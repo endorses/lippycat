@@ -92,6 +92,31 @@ func NewEventStore(capacity int) *EventStore {
 	}
 }
 
+// ResizeBuffer changes retention capacity, preserving the newest arrivals and
+// their stable identities. A changed capacity invalidates projection cursors.
+func (s *EventStore) ResizeBuffer(size int) {
+	if size < 1 {
+		size = 1
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if size == s.capacity {
+		return
+	}
+
+	count := min(s.count, size)
+	dropped := s.count - count
+	items := make([]components.EventItem, size)
+	for i := 0; i < count; i++ {
+		items[i] = s.itemLocked(dropped + i)
+	}
+	s.items = items
+	s.capacity, s.count, s.head = size, count, count%size
+	s.evicted += uint64(dropped)
+	s.visible = make([]bool, size)
+	s.ensureVisibleSelectionLocked()
+}
+
 func (s *EventStore) AddEvent(event events.Event) bool {
 	return s.AddBatch([]events.Event{event}) == 1
 }
@@ -571,8 +596,8 @@ func (s *EventStore) itemLocked(index int) components.EventItem {
 func (s *EventStore) ensureVisibleSelectionLocked() {
 	s.projectionRevision++
 	s.visibleEvicted = 0
-	// All callers change filters, so refresh visibility before repairing the
-	// selected ID. Ingestion maintains this cache directly for new arrivals.
+	// Filters and resizing rebuild visibility before repairing the selected ID.
+	// Ingestion maintains this cache directly for new arrivals.
 	clear(s.visible)
 	s.firstVisible, s.lastVisible = -1, -1
 	for i := 0; i < s.count; i++ {

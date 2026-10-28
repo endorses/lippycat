@@ -14,6 +14,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/tui/components"
 	"github.com/endorses/lippycat/internal/pkg/tui/filters"
 	"github.com/endorses/lippycat/internal/pkg/tui/store"
+	"github.com/spf13/viper"
 )
 
 // FileOverwriteData holds information about a file pending overwrite confirmation
@@ -202,6 +203,20 @@ func (m Model) handleUpdateBufferSizeMsg(msg components.UpdateBufferSizeMsg) (Mo
 	m.uiState.SettingsView.SaveBufferSize()
 
 	return m, filterCmd
+}
+
+// handleUpdateEventBufferSizeMsg applies event retention without restarting capture.
+func (m Model) handleUpdateEventBufferSizeMsg(msg components.UpdateEventBufferSizeMsg) (Model, tea.Cmd) {
+	if msg.Size <= 0 {
+		return m, m.uiState.Toast.Show("Event buffer size must be a positive integer", components.ToastError, components.ToastDurationShort)
+	}
+	if m.captureMode != components.CaptureModeOffline && m.offlineSession == nil {
+		m.eventStore.ResizeBuffer(msg.Size)
+		m.eventViewDirty = true
+	}
+	viper.Set("watch.event_buffer_size", msg.Size)
+	writePreferences()
+	return m, nil
 }
 
 // handleAddNodeMsg handles adding a new remote processor node

@@ -12,6 +12,7 @@ import (
 
 // RemoteSettings encapsulates all settings for remote (processor/hunter) capture mode
 type RemoteSettings struct {
+	eventBufferSettings
 	nodesFileInput    textinput.Model
 	bufferInput       textinput.Model
 	nodesHighlighting string
@@ -33,9 +34,10 @@ func NewRemoteSettings(nodesFile string, bufferSize int, theme themes.Theme) *Re
 	nodesFileInput.SetValue(nodesFile)
 
 	return &RemoteSettings{
-		nodesFileInput:    nodesFileInput,
-		bufferInput:       bufferInput,
-		nodesHighlighting: LoadNodesHighlightingPreference(),
+		eventBufferSettings: newEventBufferSettings(bufferSize),
+		nodesFileInput:      nodesFileInput,
+		bufferInput:         bufferInput,
+		nodesHighlighting:   LoadNodesHighlightingPreference(),
 	}
 }
 
@@ -49,9 +51,10 @@ func (rs *RemoteSettings) Validate() error {
 // ToRestartMsg converts remote settings to a restart message
 func (rs *RemoteSettings) ToRestartMsg() RestartCaptureMsg {
 	return RestartCaptureMsg{
-		Mode:       2, // CaptureModeRemote
-		NodesFile:  rs.nodesFileInput.Value(),
-		BufferSize: rs.GetBufferSize(),
+		EventBufferSize: rs.GetEventBufferSize(),
+		Mode:            2, // CaptureModeRemote
+		NodesFile:       rs.nodesFileInput.Value(),
+		BufferSize:      rs.GetBufferSize(),
 		// Note: Remote mode doesn't use BPF filter (filtering happens on remote nodes)
 	}
 }
@@ -70,9 +73,9 @@ func (rs *RemoteSettings) GetBPFFilter() string {
 	return ""
 }
 
-// GetFocusableFieldCount returns nodesFile(1), buffer(2), highlighting(3)
+// GetFocusableFieldCount returns nodesFile(1), packet buffer(2), event buffer(3), highlighting(4)
 func (rs *RemoteSettings) GetFocusableFieldCount() int {
-	return 3
+	return 4
 }
 
 // Render renders the remote mode fields
@@ -108,11 +111,13 @@ func (rs *RemoteSettings) Render(params RenderParams) []string {
 		}
 	}
 	sections = append(sections, bufferStyle.Width(boxWidth).Render(
-		params.LabelStyle.Render("Buffer Size:")+" "+rs.bufferInput.View(),
+		params.LabelStyle.Render("Packet Buffer Size:")+" "+rs.bufferInput.View(),
 	))
 
+	sections = append(sections, rs.renderEventBuffer(params, 3, boxWidth))
+
 	highlightStyle := params.UnfocusedStyle
-	if params.FocusIndex == 3 {
+	if params.FocusIndex == 4 {
 		highlightStyle = params.SelectedStyle
 	}
 	sections = append(sections, highlightStyle.Width(boxWidth).Render(
@@ -124,6 +129,9 @@ func (rs *RemoteSettings) Render(params RenderParams) []string {
 
 // HandleKey handles keyboard input for remote mode
 func (rs *RemoteSettings) HandleKey(key string, params KeyHandlerParams) KeyHandlerResult {
+	if params.FocusIndex == 3 {
+		return rs.handleEventBufferKey(key, params)
+	}
 	result := KeyHandlerResult{
 		Editing: params.Editing,
 	}
@@ -145,7 +153,7 @@ func (rs *RemoteSettings) HandleKey(key string, params KeyHandlerParams) KeyHand
 				}
 			}
 
-		case 3: // Presentation preference changes immediately, without restarting capture.
+		case 4: // Presentation preference changes immediately, without restarting capture.
 			if rs.nodesHighlighting == "quiet" {
 				rs.nodesHighlighting = "normal"
 			} else {
@@ -196,6 +204,9 @@ func (rs *RemoteSettings) UpdateTheme(theme themes.Theme) {
 
 // Update passes bubbletea messages to inputs when editing
 func (rs *RemoteSettings) Update(msg tea.Msg, focusIndex int) tea.Cmd {
+	if focusIndex == 3 {
+		return rs.updateEventBuffer(msg)
+	}
 	var cmd tea.Cmd
 	switch focusIndex {
 	case 1:
@@ -207,9 +218,13 @@ func (rs *RemoteSettings) Update(msg tea.Msg, focusIndex int) tea.Cmd {
 }
 
 // FocusField focuses the text input at the given field index.
-// Remote mode: field 1 = nodes file, field 2 = buffer.
+// Remote mode: field 1 = nodes file, field 2 = packet buffer, field 3 = event buffer.
 // Also saves the current value for restoration on Escape.
 func (rs *RemoteSettings) FocusField(fieldIndex int) {
+	if fieldIndex == 3 {
+		rs.focusEventBuffer()
+		return
+	}
 	switch fieldIndex {
 	case 1:
 		rs.savedNodesFileValue = rs.nodesFileInput.Value()

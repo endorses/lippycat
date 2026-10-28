@@ -24,7 +24,7 @@ func TestSettingsNodesHighlightingKeyboardAndMouse(t *testing.T) {
 			require.Nil(t, s.Update(point))
 			cmd = s.Update(point)
 		} else {
-			for range 3 {
+			for range 4 {
 				s.Update(tea.KeyMsg{Type: tea.KeyDown})
 			}
 			cmd = s.Update(tea.KeyMsg{Type: tea.KeyEnter})

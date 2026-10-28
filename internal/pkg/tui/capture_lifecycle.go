@@ -18,6 +18,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/tui/components"
+	"github.com/endorses/lippycat/internal/pkg/tui/components/settings"
 	"github.com/endorses/lippycat/internal/pkg/tui/store"
 	"github.com/endorses/lippycat/internal/pkg/voip"
 )
@@ -87,6 +88,11 @@ func (m Model) handleRestartCaptureMsg(msg components.RestartCaptureMsg) (Model,
 	// partial flows from different inputs cannot be presented as one timeline.
 	m.resetCaptureInspection()
 	m.eventStore.Reset()
+	eventBufferSize := msg.EventBufferSize
+	if eventBufferSize <= 0 {
+		eventBufferSize = settings.LoadEventBufferSize(msg.BufferSize)
+	}
+	m.eventStore.ResizeBuffer(eventBufferSize)
 	m.eventStore.ClearUserFilters()
 	m.eventStore.SetPaused(false)
 

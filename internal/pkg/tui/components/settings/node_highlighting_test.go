@@ -27,7 +27,7 @@ func TestRemoteHighlightingToggleDoesNotRestart(t *testing.T) {
 	viper.Set("watch.nodes_highlighting", "quiet")
 	rs := NewRemoteSettings("", 10000, themes.Solarized())
 	for _, want := range []string{"normal", "quiet"} {
-		result := rs.HandleKey("enter", KeyHandlerParams{FocusIndex: 3})
+		result := rs.HandleKey("enter", KeyHandlerParams{FocusIndex: 4})
 		require.False(t, result.Editing)
 		require.False(t, result.TriggerRestart)
 		require.False(t, result.TriggerBufferUpdate)

@@ -18,6 +18,7 @@ import (
 
 // LiveSettings encapsulates all settings for live capture mode
 type LiveSettings struct {
+	eventBufferSettings
 	selectedIfaces map[string]bool
 	promiscuous    bool
 	bufferInput    textinput.Model
@@ -71,11 +72,12 @@ func NewLiveSettings(currentInterface string, bufferSize int, promiscuous bool, 
 	bufferInput, filterInput := CreateCommonInputs(bufferSize, filter)
 
 	return &LiveSettings{
-		selectedIfaces: selectedIfaces,
-		promiscuous:    promiscuous,
-		bufferInput:    bufferInput,
-		filterInput:    filterInput,
-		interfaceList:  interfaceList,
+		eventBufferSettings: newEventBufferSettings(bufferSize),
+		selectedIfaces:      selectedIfaces,
+		promiscuous:         promiscuous,
+		bufferInput:         bufferInput,
+		filterInput:         filterInput,
+		interfaceList:       interfaceList,
 	}
 }
 
@@ -146,11 +148,12 @@ func (ls *LiveSettings) Validate() error {
 // ToRestartMsg converts live settings to a restart message
 func (ls *LiveSettings) ToRestartMsg() RestartCaptureMsg {
 	return RestartCaptureMsg{
-		Mode:        0, // CaptureModeLive
-		Interface:   ls.GetInterface(),
-		Filter:      ls.GetBPFFilter(),
-		BufferSize:  ls.GetBufferSize(),
-		Promiscuous: ls.promiscuous,
+		EventBufferSize: ls.GetEventBufferSize(),
+		Mode:            0, // CaptureModeLive
+		Interface:       ls.GetInterface(),
+		Filter:          ls.GetBPFFilter(),
+		BufferSize:      ls.GetBufferSize(),
+		Promiscuous:     ls.promiscuous,
 	}
 }
 
@@ -188,9 +191,9 @@ func (ls *LiveSettings) GetBPFFilter() string {
 	return ls.filterInput.Value()
 }
 
-// GetFocusableFieldCount returns 4: interface(1), promiscuous(2), buffer(3), filter(4)
+// GetFocusableFieldCount returns 5: interface(1), promiscuous(2), packet buffer(3), event buffer(4), filter(5)
 func (ls *LiveSettings) GetFocusableFieldCount() int {
-	return 4
+	return 5
 }
 
 // Render renders the live mode fields
@@ -244,12 +247,14 @@ func (ls *LiveSettings) Render(params RenderParams) []string {
 		}
 	}
 	sections = append(sections, bufferStyle.Width(boxWidth).Render(
-		params.LabelStyle.Render("Buffer Size:")+" "+ls.bufferInput.View(),
+		params.LabelStyle.Render("Packet Buffer Size:")+" "+ls.bufferInput.View(),
 	))
 
-	// Filter field (focus index 4)
+	sections = append(sections, ls.renderEventBuffer(params, 4, boxWidth))
+
+	// Filter field (focus index 5)
 	filterStyle := params.UnfocusedStyle
-	if params.FocusIndex == 4 {
+	if params.FocusIndex == 5 {
 		if params.Editing {
 			filterStyle = params.EditingStyle
 		} else {
@@ -265,6 +270,9 @@ func (ls *LiveSettings) Render(params RenderParams) []string {
 
 // HandleKey handles keyboard input for live mode
 func (ls *LiveSettings) HandleKey(key string, params KeyHandlerParams) KeyHandlerResult {
+	if params.FocusIndex == 4 {
+		return ls.handleEventBufferKey(key, params)
+	}
 	result := KeyHandlerResult{
 		Editing: params.Editing,
 	}
@@ -295,7 +303,7 @@ func (ls *LiveSettings) HandleKey(key string, params KeyHandlerParams) KeyHandle
 				result.TriggerBufferUpdate = true
 			}
 
-		case 4: // Filter
+		case 5: // Filter
 			result.Editing = !params.Editing
 			if result.Editing {
 				ls.savedFilterValue = ls.filterInput.Value()
@@ -313,7 +321,7 @@ func (ls *LiveSettings) HandleKey(key string, params KeyHandlerParams) KeyHandle
 				ls.bufferInput.SetValue(ls.savedBufferValue)
 				ls.bufferInput.Blur()
 				result.Editing = false
-			case 4: // Filter - cancel edit, restore original value
+			case 5: // Filter - cancel edit, restore original value
 				ls.filterInput.SetValue(ls.savedFilterValue)
 				ls.filterInput.Blur()
 				result.Editing = false
@@ -398,28 +406,35 @@ func (ls *LiveSettings) SetSize(width, height int) {
 
 // Update passes bubbletea messages to inputs when editing
 func (ls *LiveSettings) Update(msg tea.Msg, focusIndex int) tea.Cmd {
+	if focusIndex == 4 {
+		return ls.updateEventBuffer(msg)
+	}
 	var cmd tea.Cmd
 	switch focusIndex {
 	case 3:
 		ls.bufferInput, cmd = ls.bufferInput.Update(msg)
-	case 4:
+	case 5:
 		ls.filterInput, cmd = ls.filterInput.Update(msg)
 	}
 	return cmd
 }
 
 // FocusField focuses the text input at the given field index.
-// Live mode: field 3 = buffer, field 4 = filter.
+// Live mode: field 3 = packet buffer, field 4 = event buffer, field 5 = filter.
 // Field 1 saves interface selection; field 2 is an immediate toggle.
 // Also saves the current value for restoration on Escape.
 func (ls *LiveSettings) FocusField(fieldIndex int) {
+	if fieldIndex == 4 {
+		ls.focusEventBuffer()
+		return
+	}
 	switch fieldIndex {
 	case 1:
 		ls.SaveInterfaceState()
 	case 3:
 		ls.savedBufferValue = ls.bufferInput.Value()
 		ls.bufferInput.Focus()
-	case 4:
+	case 5:
 		ls.savedFilterValue = ls.filterInput.Value()
 		ls.filterInput.Focus()
 	}

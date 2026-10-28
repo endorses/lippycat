@@ -82,10 +82,12 @@ func TestSettingsOutsideClickRestoresInputs(t *testing.T) {
 		value string
 	}{
 		{"live buffer", CaptureModeLive, 3, "512"},
-		{"live filter", CaptureModeLive, 4, "udp"},
+		{"live event buffer", CaptureModeLive, 4, "512"},
+		{"live filter", CaptureModeLive, 5, "udp"},
 		{"offline buffer", CaptureModeOffline, 2, "512"},
 		{"offline filter", CaptureModeOffline, 3, "udp"},
 		{"remote buffer", CaptureModeRemote, 2, "512"},
+		{"remote event buffer", CaptureModeRemote, 3, "512"},
 	} {
 		for _, size := range [][2]int{{200, 50}, {90, 12}} {
 			t.Run(fmt.Sprintf("%s/%dx%d", tc.name, size[0], size[1]), func(t *testing.T) {
@@ -104,6 +106,7 @@ func TestSettingsOutsideClickRestoresInputs(t *testing.T) {
 				s.SetSize(size[0], size[1])
 				s.View()
 				s.viewport.GotoBottom()
+				s.scrollToFocusedField()
 				inside := settingsInputPoint(t, &s, tc.value)
 				require.Nil(t, s.CancelInputOnOutsideClick(inside))
 				require.True(t, s.IsEditing())

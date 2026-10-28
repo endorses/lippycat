@@ -15,6 +15,7 @@ import (
 
 // OfflineSettings encapsulates all settings for offline (PCAP file) capture mode
 type OfflineSettings struct {
+	eventBufferSettings
 	installedFiles []string
 	installedInput string
 	pcapFileInput  textinput.Model
@@ -39,9 +40,10 @@ func NewOfflineSettings(pcapFile string, bufferSize int, filter string, theme th
 	pcapFileInput.SetValue(pcapFile)
 
 	return &OfflineSettings{
-		pcapFileInput: pcapFileInput,
-		bufferInput:   bufferInput,
-		filterInput:   filterInput,
+		eventBufferSettings: newEventBufferSettings(bufferSize),
+		pcapFileInput:       pcapFileInput,
+		bufferInput:         bufferInput,
+		filterInput:         filterInput,
 	}
 }
 
@@ -102,10 +104,11 @@ func (os *OfflineSettings) Validate() error {
 // ToRestartMsg converts offline settings to a restart message
 func (os *OfflineSettings) ToRestartMsg() RestartCaptureMsg {
 	return RestartCaptureMsg{
-		Mode:       1, // CaptureModeOffline
-		PCAPFiles:  os.parsePCAPFiles(),
-		Filter:     os.GetBPFFilter(),
-		BufferSize: os.GetBufferSize(),
+		EventBufferSize: os.GetEventBufferSize(),
+		Mode:            1, // CaptureModeOffline
+		PCAPFiles:       os.parsePCAPFiles(),
+		Filter:          os.GetBPFFilter(),
+		BufferSize:      os.GetBufferSize(),
 	}
 }
 
@@ -161,7 +164,7 @@ func (os *OfflineSettings) Render(params RenderParams) []string {
 		}
 	}
 	sections = append(sections, bufferStyle.Width(boxWidth).Render(
-		params.LabelStyle.Render("Live/remote & event buffer:")+" "+os.bufferInput.View(),
+		params.LabelStyle.Render("Live/remote packet buffer:")+" "+os.bufferInput.View(),
 	))
 
 	// Filter field (focus index 3)

@@ -20,6 +20,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/pcap"
 	"github.com/endorses/lippycat/internal/pkg/sysmetrics"
 	"github.com/endorses/lippycat/internal/pkg/tui/components"
+	"github.com/endorses/lippycat/internal/pkg/tui/components/settings"
 	"github.com/endorses/lippycat/internal/pkg/tui/store"
 	"github.com/endorses/lippycat/internal/pkg/tui/themes"
 	"github.com/google/gopacket/layers"
@@ -229,7 +230,7 @@ func NewModel(bufferSize int, maxCalls int, interfaceName string, bpfFilter stri
 	// Initialize data stores
 	packetStore := store.NewPacketStore(bufferSize)
 	callStore := store.NewCallStore(maxCalls)
-	eventStore := store.NewEventStore(bufferSize)
+	eventStore := store.NewEventStore(settings.LoadEventBufferSize(bufferSize))
 	connectionMgr := store.NewConnectionManager()
 	uiState := store.NewUIState(theme)
 
@@ -883,6 +884,8 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case components.UpdateBufferSizeMsg:
 		return m.handleUpdateBufferSizeMsg(msg)
+	case components.UpdateEventBufferSizeMsg:
+		return m.handleUpdateEventBufferSizeMsg(msg)
 	case components.RestartCaptureMsg:
 		return m.handleRestartCaptureMsg(msg)
 	case components.AddNodeMsg:

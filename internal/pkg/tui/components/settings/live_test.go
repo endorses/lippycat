@@ -342,9 +342,9 @@ func TestLiveSettings_HandleKey_FilterEditing(t *testing.T) {
 	theme := themes.Solarized()
 	ls := NewLiveSettings("eth0", 10000, false, "", theme)
 
-	// Test entering edit mode for filter (focus index 4)
+	// Test entering edit mode for filter (focus index 5)
 	params := KeyHandlerParams{
-		FocusIndex: 4,
+		FocusIndex: 5,
 		Editing:    false,
 	}
 	result := ls.HandleKey("enter", params)
@@ -381,7 +381,7 @@ func TestLiveSettings_HandleKey_Escape(t *testing.T) {
 		},
 		{
 			name:                 "escape from filter editing - cancel without triggering restart",
-			focusIndex:           4,
+			focusIndex:           5,
 			initialEditing:       true,
 			wantEditing:          false,
 			wantTriggerRestart:   false,
@@ -419,7 +419,7 @@ func TestLiveSettings_GetFocusableFieldCount(t *testing.T) {
 	ls := NewLiveSettings("eth0", 10000, false, "", theme)
 
 	count := ls.GetFocusableFieldCount()
-	assert.Equal(t, 4, count, "Live mode should have 4 focusable fields: interface, promiscuous, buffer, filter")
+	assert.Equal(t, 5, count, "Live mode should have 5 focusable fields: interface, promiscuous, packet buffer, event buffer, filter")
 }
 
 func TestLiveSettings_SaveInterfaceState(t *testing.T) {

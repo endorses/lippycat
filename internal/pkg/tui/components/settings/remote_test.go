@@ -246,5 +246,5 @@ func TestRemoteSettings_GetFocusableFieldCount(t *testing.T) {
 	rs := NewRemoteSettings("/tmp/nodes.yaml", 10000, theme)
 
 	count := rs.GetFocusableFieldCount()
-	assert.Equal(t, 3, count, "Remote mode should have 3 focusable fields: nodes file, buffer, highlighting")
+	assert.Equal(t, 4, count, "Remote mode should have 4 focusable fields: nodes file, packet buffer, event buffer, highlighting")
 }

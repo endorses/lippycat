@@ -25,6 +25,8 @@ type ModeSettings interface {
     HandleKey(key string, params KeyHandlerParams) KeyHandlerResult
     GetFocusableFieldCount() int
     GetBufferSize() int
+    GetEventBufferSize() int
+    SetEventBufferSize(size int)
     GetBPFFilter() string
     SetSize(width, height int)
     UpdateTheme(theme themes.Theme)
@@ -36,9 +38,11 @@ type ModeSettings interface {
 
 Each mode is a self-contained struct:
 
-- **`LiveSettings`**: Encapsulates interface list, promiscuous mode, buffer, filter
+- **`LiveSettings`**: Encapsulates interface list, promiscuous mode, packet buffer, event buffer, filter
 - **`OfflineSettings`**: Encapsulates PCAP file path, buffer, filter
-- **`RemoteSettings`**: Encapsulates nodes file path, buffer (no filter)
+- **`RemoteSettings`**: Encapsulates nodes file path, packet buffer, event buffer, Nodes highlighting (no filter)
+
+Live and remote modes expose independent **Packet Buffer Size** and **Event Buffer Size** fields. Event edits require a positive integer and emit `UpdateEventBufferSizeMsg` immediately without restarting capture; Escape restores the committed value. `watch.event_buffer_size` persists the event preference and falls back to the packet capacity for older configurations. Offline mode retains this preference through mode switches and form rebuilds without exposing an event buffer control.
 
 ### Factory Pattern
 

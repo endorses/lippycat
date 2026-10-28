@@ -25,6 +25,114 @@ func testEvent(id, source string, kind events.Kind) events.Event {
 	}
 }
 
+func TestEventStoreResizePreservesNewestArrivals(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		capacity int
+		size     int
+	}{
+		{name: "grow wrapped", capacity: 3, size: 6},
+		{name: "shrink wrapped", capacity: 3, size: 2},
+		{name: "grow partial", capacity: 6, size: 8},
+		{name: "shrink partial", capacity: 6, size: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := NewEventStore(tc.capacity)
+			for _, id := range []string{"one", "two", "three", "four", "five"} {
+				store.AddEvent(testEvent(id, "a", events.KindDNS))
+			}
+			require.True(t, store.SelectByID("four"))
+			before := store.GetNewEvents(EventCursor{})
+			stats := store.Stats()
+			retained := min(len(before.Items), tc.size)
+
+			store.ResizeBuffer(tc.size)
+
+			after := store.GetNewEvents(before.Cursor)
+			require.True(t, after.FullRefresh)
+			assert.Equal(t, before.Items[len(before.Items)-retained:], after.Items)
+			assert.Equal(t, before.Cursor.ArrivalSequence, after.Cursor.ArrivalSequence)
+			assert.Equal(t, "four", after.SelectedID)
+			stats.Evicted += uint64(len(before.Items) - retained)
+			stats.Retained = uint64(retained)
+			assert.Equal(t, stats, store.Stats())
+
+			store.AddEvent(testEvent("six", "a", events.KindDNS))
+			delta := store.GetNewEvents(after.Cursor)
+			assert.False(t, delta.FullRefresh)
+			require.Len(t, delta.Items, 1)
+			assert.Equal(t, "six", delta.Items[0].Event.Envelope().EventID)
+			assert.Equal(t, uint64(6), delta.Items[0].ArrivalSequence)
+			assert.Equal(t, min(retained+1, tc.size), len(store.Events()))
+			if retained == tc.size {
+				assert.Equal(t, 1, delta.Trimmed)
+				assert.Equal(t, "five", delta.SelectedID)
+			} else {
+				assert.Zero(t, delta.Trimmed)
+				assert.Equal(t, "four", delta.SelectedID)
+			}
+		})
+	}
+}
+
+func TestEventStoreResizePreservesFiltersAndInspection(t *testing.T) {
+	store := NewEventStore(5)
+	store.AddBatch([]events.Event{
+		testEvent("one", "a", events.KindDNS),
+		testEvent("two", "a", events.KindDNS),
+		testEvent("three", "b", events.KindDNS),
+		testEvent("four", "a", events.KindHTTP),
+		testEvent("five", "a", events.KindDNS),
+	})
+	store.SetKindFilter([]events.Kind{events.KindDNS})
+	store.SetSourceFilter([]string{"a"})
+	require.NoError(t, store.AddUserFilter("kind:dns"))
+	store.SetInspecting(true, "one")
+	store.SetPaused(true)
+	store.AddEvent(testEvent("paused", "a", events.KindDNS))
+	store.RecordTransportLoss("subscriber_overflow", 3)
+	before := store.GetNewEvents(EventCursor{})
+
+	store.ResizeBuffer(4)
+
+	after := store.GetNewEvents(before.Cursor)
+	require.True(t, after.FullRefresh)
+	require.Len(t, after.Items, 2)
+	assert.Equal(t, "two", after.Items[0].Event.Envelope().EventID)
+	assert.Equal(t, "five", after.Items[1].Event.Envelope().EventID)
+	assert.Equal(t, "two", after.SelectedID, "evicted inspected selection moves to oldest visible arrival")
+	assert.Equal(t, []string{"kind:dns"}, store.UserFilterDescriptions())
+	assert.True(t, store.Paused())
+	assert.Equal(t, EventStoreStats{
+		Arrived: 6, Retained: 4, Evicted: 1, Paused: 1, TransportLost: 3,
+		TransportLossByKind: map[string]uint64{"subscriber_overflow": 3},
+	}, store.Stats())
+	store.SetInspecting(false, "")
+	assert.Equal(t, "five", store.SelectedID(), "inspection still restores following after resize")
+	store.SetPaused(false)
+	store.AddEvent(testEvent("six", "a", events.KindDNS))
+	assert.Equal(t, "six", store.SelectedID())
+}
+
+func TestEventStoreResizeEmptyInvalidAndUnchangedCapacity(t *testing.T) {
+	store := NewEventStore(3)
+	before := store.GetNewEvents(EventCursor{})
+	store.ResizeBuffer(3)
+	assert.False(t, store.GetNewEvents(before.Cursor).FullRefresh)
+	store.ResizeBuffer(0)
+	after := store.GetNewEvents(before.Cursor)
+	assert.True(t, after.FullRefresh)
+	assert.Empty(t, after.Items)
+	assert.Empty(t, after.SelectedID)
+	store.AddBatch([]events.Event{testEvent("one", "a", events.KindDNS), testEvent("two", "a", events.KindDNS)})
+	require.Len(t, store.Events(), 1)
+	assert.Equal(t, "two", store.SelectedID())
+	assert.Equal(t, uint64(1), store.Stats().Evicted)
+	before = store.GetNewEvents(EventCursor{})
+	store.ResizeBuffer(-1)
+	assert.False(t, store.GetNewEvents(before.Cursor).FullRefresh, "invalid sizes clamp to the existing capacity of one")
+}
+
 func TestEventStoreSelectionSurvivesAppendAndEviction(t *testing.T) {
 	store := NewEventStore(2)
 	require.True(t, store.AddEvent(testEvent("one", "a", events.KindDNS)))

@@ -27,17 +27,21 @@ const (
 
 // RestartCaptureMsg is sent when capture needs to be restarted
 type RestartCaptureMsg struct {
-	Mode        CaptureMode
-	Interface   string
-	PCAPFiles   []string // Paths to PCAP files (offline mode)
-	NodesFile   string   // For remote mode: path to nodes YAML file
-	Filter      string
-	BufferSize  int
-	Promiscuous bool
+	Mode            CaptureMode
+	Interface       string
+	PCAPFiles       []string // Paths to PCAP files (offline mode)
+	NodesFile       string   // For remote mode: path to nodes YAML file
+	Filter          string
+	EventBufferSize int
+	BufferSize      int
+	Promiscuous     bool
 }
 
 // UpdateBufferSizeMsg is sent when buffer size changes
 type UpdateBufferSizeMsg = settings.UpdateBufferSizeMsg
+
+// UpdateEventBufferSizeMsg changes the live/remote event capacity immediately.
+type UpdateEventBufferSizeMsg = settings.UpdateEventBufferSizeMsg
 
 // UpdateNodesHighlightingMsg changes the remote Nodes presentation preference.
 type UpdateNodesHighlightingMsg = settings.UpdateNodesHighlightingMsg
@@ -155,6 +159,7 @@ func (s *SettingsView) SetNodesFile(path string) {
 	// Create a new remote mode with the specified file
 	if s.modeType == settings.CaptureModeRemote {
 		bufferSize := s.currentMode.GetBufferSize()
+		eventBufferSize := s.currentMode.GetEventBufferSize()
 		s.currentMode = s.factory.CreateMode(
 			settings.CaptureModeRemote,
 			bufferSize,
@@ -164,6 +169,7 @@ func (s *SettingsView) SetNodesFile(path string) {
 			"",    // pcapFile
 			path,  // nodesFile
 		)
+		s.currentMode.SetEventBufferSize(eventBufferSize)
 	}
 }
 
@@ -188,6 +194,11 @@ func (s *SettingsView) SetSize(width, height int) {
 // GetBufferSize returns the configured buffer size
 func (s *SettingsView) GetBufferSize() int {
 	return s.currentMode.GetBufferSize()
+}
+
+// GetEventBufferSize returns the configured live/remote event capacity.
+func (s *SettingsView) GetEventBufferSize() int {
+	return s.currentMode.GetEventBufferSize()
 }
 
 // GetBPFFilter returns the configured BPF filter
@@ -296,13 +307,14 @@ func (s *SettingsView) restartCapture() tea.Cmd {
 	modeMsg := s.currentMode.ToRestartMsg()
 	return func() tea.Msg {
 		return RestartCaptureMsg{
-			Mode:        s.modeType,
-			Interface:   modeMsg.Interface,
-			PCAPFiles:   modeMsg.PCAPFiles,
-			NodesFile:   modeMsg.NodesFile,
-			Filter:      modeMsg.Filter,
-			BufferSize:  modeMsg.BufferSize,
-			Promiscuous: modeMsg.Promiscuous,
+			Mode:            s.modeType,
+			Interface:       modeMsg.Interface,
+			PCAPFiles:       modeMsg.PCAPFiles,
+			NodesFile:       modeMsg.NodesFile,
+			Filter:          modeMsg.Filter,
+			BufferSize:      modeMsg.BufferSize,
+			EventBufferSize: modeMsg.EventBufferSize,
+			Promiscuous:     modeMsg.Promiscuous,
 		}
 	}
 }
@@ -311,6 +323,8 @@ func (s *SettingsView) restartCapture() tea.Cmd {
 func (s *SettingsView) SaveBufferSize() {
 	bufferSize := s.GetBufferSize()
 	viper.Set("watch.buffer_size", bufferSize)
+	// Freeze the independent event preference when migrating older configurations.
+	viper.Set("watch.event_buffer_size", s.GetEventBufferSize())
 
 	// Write to config file
 	if err := viper.WriteConfig(); err != nil {
@@ -349,6 +363,7 @@ func (s *SettingsView) Update(msg tea.Msg) tea.Cmd {
 
 	// Handle FileSelectedMsg from file dialogs
 	if fileMsg, ok := msg.(FileSelectedMsg); ok {
+		eventBufferSize := s.currentMode.GetEventBufferSize()
 		fullPath := fileMsg.Path()
 		s.errorMessage = ""
 
@@ -373,6 +388,8 @@ func (s *SettingsView) Update(msg tea.Msg) tea.Cmd {
 			)
 			s.modeType = settings.CaptureModeRemote
 		}
+
+		s.currentMode.SetEventBufferSize(eventBufferSize)
 
 		// Trigger restart with the new settings
 		return s.restartCapture()
@@ -431,9 +448,7 @@ func (s *SettingsView) Update(msg tea.Msg) tea.Cmd {
 						return settings.UpdateBufferSizeMsg{Size: s.GetBufferSize()}
 					}
 				}
-				if result.ErrorMessage != "" {
-					s.errorMessage = result.ErrorMessage
-				}
+				s.errorMessage = result.ErrorMessage
 				if result.Cmd != nil {
 					return result.Cmd
 				}
@@ -481,7 +496,7 @@ func (s *SettingsView) Update(msg tea.Msg) tea.Cmd {
 				s.nodesFileDialog.Activate()
 				return nil
 			}
-			if s.modeType == settings.CaptureModeRemote && clickedField == 3 {
+			if s.modeType == settings.CaptureModeRemote && clickedField == 4 {
 				result := s.currentMode.HandleKey("enter", settings.KeyHandlerParams{FocusIndex: clickedField})
 				return result.Cmd
 			}
@@ -894,18 +909,19 @@ func (s *SettingsView) scrollToFocusedField() {
 		return
 	}
 
-	// Rough estimate: each field is about 3-4 lines tall
-	linesPerField := 3
-	estimatedY := s.focusIndex * linesPerField
-
-	// Scroll to make sure the focused field is visible
-	// If it's below the viewport, scroll down
-	if estimatedY > s.viewport.YOffset+s.viewport.Height-3 {
-		s.viewport.SetYOffset(estimatedY - s.viewport.Height + 3)
+	sections := s.renderSections()
+	content := lipgloss.JoinVertical(lipgloss.Left, sections...)
+	s.viewport.SetContent(lipgloss.Place(s.width, s.height, lipgloss.Center, lipgloss.Center, content))
+	top := max(0, s.height-lipgloss.Height(content)) / 2
+	for _, section := range sections[:s.focusIndex+1] {
+		top += lipgloss.Height(section)
 	}
-	// If it's above the viewport, scroll up
-	if estimatedY < s.viewport.YOffset {
-		s.viewport.SetYOffset(estimatedY)
+	bottom := top + lipgloss.Height(sections[s.focusIndex+1])
+	if bottom > s.viewport.YOffset+s.viewport.Height {
+		s.viewport.SetYOffset(bottom - s.viewport.Height)
+	}
+	if top < s.viewport.YOffset {
+		s.viewport.SetYOffset(top)
 	}
 }
 
@@ -934,10 +950,11 @@ func (s *SettingsView) GetSettings() string {
 		details = fmt.Sprintf("Nodes File: %s", msg.NodesFile)
 	}
 
-	return fmt.Sprintf("Mode: %s\n%s\nBuffer Size: %d\nBPF Filter: %s",
+	return fmt.Sprintf("Mode: %s\n%s\nPacket Buffer Size: %d\nEvent Buffer Size: %d\nBPF Filter: %s",
 		modeStr,
 		details,
 		s.GetBufferSize(),
+		s.GetEventBufferSize(),
 		s.GetBPFFilter(),
 	)
 }

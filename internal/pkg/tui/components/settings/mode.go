@@ -50,6 +50,10 @@ type ModeSettings interface {
 	// Used by the parent to access this common field across all modes.
 	GetBufferSize() int
 
+	// Event capacity is independent of the packet buffer and survives mode changes.
+	GetEventBufferSize() int
+	SetEventBufferSize(size int)
+
 	// GetBPFFilter returns the configured BPF filter.
 	// May return empty string for modes that don't support BPF filtering.
 	GetBPFFilter() string
@@ -75,13 +79,14 @@ type ModeSettings interface {
 
 // RestartCaptureMsg is sent when capture needs to be restarted with new settings.
 type RestartCaptureMsg struct {
-	Mode        int      // 0=Live, 1=Offline, 2=Remote
-	Interface   string   // Comma-separated interface names (live mode)
-	PCAPFiles   []string // Paths to PCAP files (offline mode)
-	NodesFile   string   // Path to nodes YAML file (remote mode)
-	Filter      string   // BPF filter expression
-	BufferSize  int      // Packet buffer size
-	Promiscuous bool     // Promiscuous mode enabled (live mode)
+	Mode            int      // 0=Live, 1=Offline, 2=Remote
+	Interface       string   // Comma-separated interface names (live mode)
+	PCAPFiles       []string // Paths to PCAP files (offline mode)
+	NodesFile       string   // Path to nodes YAML file (remote mode)
+	Filter          string   // BPF filter expression
+	EventBufferSize int      // Live/remote event buffer capacity
+	BufferSize      int      // Packet buffer size
+	Promiscuous     bool     // Promiscuous mode enabled (live mode)
 }
 
 // RenderParams contains parameters needed for rendering mode-specific fields.

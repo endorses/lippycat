@@ -136,7 +136,7 @@ func (f *ModeFactory) SwitchMode(newMode CaptureMode, currentMode ModeSettings) 
 	}
 
 	// Create new mode with preserved settings
-	return f.CreateMode(
+	mode := f.CreateMode(
 		newMode,
 		bufferSize,
 		filter,       // preserved or reset depending on mode
@@ -145,6 +145,10 @@ func (f *ModeFactory) SwitchMode(newMode CaptureMode, currentMode ModeSettings) 
 		"",           // pcapFile (reset)
 		"",           // nodesFile (reset)
 	)
+	if currentMode != nil {
+		mode.SetEventBufferSize(currentMode.GetEventBufferSize())
+	}
+	return mode
 }
 
 // UpdateTheme updates the theme for the factory.

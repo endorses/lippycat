@@ -315,11 +315,20 @@ effect immediately without restarting capture and is saved as
 
 ## Configuration
 
+In live and remote **Settings**, **Packet Buffer Size** and **Event Buffer Size**
+control retention independently. Press `Enter` to edit and again to apply without
+restarting capture; `Esc` cancels. Shrinking a buffer keeps its newest entries.
+The settings are saved as `watch.buffer_size` and `watch.event_buffer_size`.
+Until an event buffer preference is saved, it defaults to the packet buffer size
+(10,000 by default). Offline event browsing continues to cover the complete
+disk-backed event history.
+
 All flags can be specified in the configuration file:
 
 ```yaml
 watch:
   buffer_size: 10000
+  event_buffer_size: 10000 # independent live/remote event retention
   nodes_highlighting: normal # normal or quiet
   gpu:
     enabled: false

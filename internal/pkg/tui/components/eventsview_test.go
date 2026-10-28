@@ -32,7 +32,8 @@ func TestEventsViewTimelineUsesPacketListChrome(t *testing.T) {
 	assert.Contains(t, rendered, "Time")
 	assert.Contains(t, rendered, "Event")
 	assert.Contains(t, rendered, "Origin")
-	assert.Contains(t, rendered, "Src IP:Port -> Dst IP:Port")
+	assert.Contains(t, rendered, "Src IP:Port")
+	assert.Contains(t, rendered, "Dst IP:Port")
 	assert.NotContains(t, rendered, "> 00:00:01.000")
 	assert.Contains(t, rendered, "╭")
 	assert.Contains(t, rendered, "╯")
@@ -64,7 +65,8 @@ func TestEventTimelineRowsKeepColumnsAlignedWithLongValues(t *testing.T) {
 		"12:34:56.789",
 		"unexpectedly-long-event-kind",
 		"unexpectedly-long-processor-node-name",
-		"2001:db8:ffff:ffff:ffff:ffff:ffff:ffff:65535 -> 2001:db8::1:65535",
+		"2001:db8:ffff:ffff:ffff:ffff:ffff:ffff:65535",
+		"2001:db8::1:65535",
 		"summary",
 		120,
 	)
@@ -72,39 +74,44 @@ func TestEventTimelineRowsKeepColumnsAlignedWithLongValues(t *testing.T) {
 	kindStart := eventTimeWidth + 1
 	columns := eventTimelineColumnWidths(120)
 	originStart := kindStart + columns.kind + 1
-	flowStart := originStart + columns.origin + 1
-	infoStart := flowStart + columns.flow + 1
+	srcStart := originStart + columns.origin + 1
+	dstStart := srcStart + columns.src + 1
+	infoStart := dstStart + columns.dst + 1
 	headerRunes := []rune(header)
 	rowRunes := []rune(row)
 	assert.Equal(t, "Event", strings.TrimSpace(string(headerRunes[kindStart:originStart-1])))
-	assert.Equal(t, "Origin", strings.TrimSpace(string(headerRunes[originStart:flowStart-1])))
-	assert.Equal(t, "Src IP:Port -> Dst IP:Port", strings.TrimSpace(string(headerRunes[flowStart:infoStart-1])))
+	assert.Equal(t, "Origin", strings.TrimSpace(string(headerRunes[originStart:srcStart-1])))
+	assert.Equal(t, "Src IP:Port", strings.TrimSpace(string(headerRunes[srcStart:dstStart-1])))
+	assert.Equal(t, "Dst IP:Port", strings.TrimSpace(string(headerRunes[dstStart:infoStart-1])))
+	assert.Equal(t, "2001:db8::1:65535", strings.TrimSpace(string(rowRunes[dstStart:infoStart-1])))
 	assert.Equal(t, "Info", strings.TrimSpace(string(headerRunes[infoStart:])))
 	assert.Equal(t, "summary", strings.TrimSpace(string(rowRunes[infoStart:])))
 	assert.Equal(t, 120, len(rowRunes))
 }
 
-func TestEventTimelineFlowColumnFitsFullIPv4Endpoints(t *testing.T) {
-	flow := "255.255.255.255:65535 -> 255.255.255.255:65535"
-	row := []rune(eventTimelineRow("12:34:56.789", "tls", "processor", flow, "TLS 1.3", 140))
+func TestEventTimelineColumnsFitFullIPv4Endpoints(t *testing.T) {
+	src, dst := "255.255.255.255:65535", "198.51.100.255:65535"
+	row := []rune(eventTimelineRow("12:34:56.789", "tls", "processor", src, dst, "TLS 1.3", 140))
 	columns := eventTimelineColumnWidths(140)
-	flowStart := columns.time + 1 + columns.kind + 1 + columns.origin + 1
-	infoStart := flowStart + columns.flow + 1
+	srcStart := columns.time + 1 + columns.kind + 1 + columns.origin + 1
+	dstStart := srcStart + columns.src + 1
+	infoStart := dstStart + columns.dst + 1
 
-	assert.Equal(t, flow, strings.TrimSpace(string(row[flowStart:infoStart-1])))
+	assert.Equal(t, src, strings.TrimSpace(string(row[srcStart:dstStart-1])))
+	assert.Equal(t, dst, strings.TrimSpace(string(row[dstStart:infoStart-1])))
 	assert.Equal(t, "TLS 1.3", strings.TrimSpace(string(row[infoStart:])))
 }
 
 func TestEventTimelineInfoStartsAtFixedColumn(t *testing.T) {
 	columns := eventTimelineColumnWidths(140)
-	infoStart := columns.time + 1 + columns.kind + 1 + columns.origin + 1 + columns.flow + 1
+	infoStart := columns.time + 1 + columns.kind + 1 + columns.origin + 1 + columns.src + 1 + columns.dst + 1
 	for _, info := range []string{
 		"query qtype=1 rcode=0",
 		"  TLS 1.3 ",
 		" GET example.org status=200",
 		"  S0 0s",
 	} {
-		row := []rune(eventTimelineRow("12:34:56.789", "event", "processor", "192.0.2.1:1 -> 192.0.2.2:2", info, 140))
+		row := []rune(eventTimelineRow("12:34:56.789", "event", "processor", "192.0.2.1:1", "192.0.2.2:2", info, 140))
 		assert.Equal(t, strings.TrimSpace(info), strings.TrimSpace(string(row[infoStart:])))
 		assert.NotEqual(t, ' ', row[infoStart])
 	}
@@ -116,26 +123,35 @@ func TestEventTimelineColumnsContractResponsively(t *testing.T) {
 
 	assert.Equal(t, eventKindWidth, wide.kind)
 	assert.Greater(t, wide.origin, eventOriginWidth)
-	assert.Greater(t, wide.flow, eventFlowWidth)
+	assert.Greater(t, wide.src, eventEndpointWidth)
+	assert.Greater(t, wide.dst, eventEndpointWidth)
 	assert.Equal(t, eventKindMinWidth, narrow.kind)
-	assert.Equal(t, eventOriginMinWidth, narrow.origin)
-	assert.GreaterOrEqual(t, narrow.flow, eventFlowMinWidth)
-	assert.Equal(t, 80, len([]rune(eventTimelineRow("12:34:56.789", "file_metadata", "processor-long", "192.0.2.1:12345 -> 198.51.100.2:443", "summary", 80))))
+	assert.GreaterOrEqual(t, narrow.origin, eventOriginMinWidth)
+	assert.Less(t, narrow.origin, eventOriginWidth)
+	assert.GreaterOrEqual(t, narrow.src, eventEndpointMinWidth)
+	assert.GreaterOrEqual(t, narrow.dst, eventEndpointMinWidth)
+	assert.Equal(t, 80, len([]rune(eventTimelineRow("12:34:56.789", "file_metadata", "processor-long", "192.0.2.1:12345", "198.51.100.2:443", "summary", 80))))
 }
 
 func TestEventTimelineUsesSurplusWidthForEndpointsAndOrigin(t *testing.T) {
-	flow := "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff:65535 -> ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff:65535"
+	src := "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff:65535"
+	dst := "2001:db8:ffff:ffff:ffff:ffff:ffff:ffff:65535"
 	origin := "processor-with-a-long-name"
-	wide := eventTimelineRow("12:34:56.789", "conn", compactNode(origin), flow, "TLS SF 21s", 194)
-	require.Contains(t, wide, flow)
+	wide := eventTimelineRow("12:34:56.789", "conn", compactNode(origin), src, dst, "TLS SF 21s", 194)
+	require.Contains(t, wide, src)
+	require.Contains(t, wide, dst)
 	require.Contains(t, wide, origin)
 	require.Contains(t, wide, "TLS SF 21s")
 	previous := eventTimelineColumnWidths(70)
 	for width := 71; width <= 300; width++ {
 		columns := eventTimelineColumnWidths(width)
-		require.GreaterOrEqual(t, columns.flow, previous.flow)
+		require.GreaterOrEqual(t, columns.src, previous.src)
+		require.GreaterOrEqual(t, columns.dst, previous.dst)
+		require.InDelta(t, columns.src, columns.dst, 1)
+		require.LessOrEqual(t, columns.src, 45)
+		require.LessOrEqual(t, columns.dst, 45)
 		require.GreaterOrEqual(t, columns.origin, previous.origin)
-		require.GreaterOrEqual(t, width-columns.time-columns.kind-columns.origin-columns.flow-4, eventInfoMinWidth)
+		require.GreaterOrEqual(t, width-columns.time-columns.kind-columns.origin-columns.src-columns.dst-5, eventInfoMinWidth)
 		previous = columns
 	}
 }
@@ -146,7 +162,7 @@ func TestEventTimelineResizeReformatsCachedRows(t *testing.T) {
 	env := event.Envelope()
 	env.NodeID = "processor-with-a-long-name"
 	env.Flow.SourceAddress = netip.MustParseAddr("ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff")
-	env.Flow.DestinationAddress = env.Flow.SourceAddress
+	env.Flow.DestinationAddress = netip.MustParseAddr("2001:db8:ffff:ffff:ffff:ffff:ffff:ffff")
 	env.Flow.SourcePort, env.Flow.DestinationPort = 65535, 65535
 	v.SetEvents([]EventItem{{Event: events.NewDNSEvent(env)}})
 	var wide string
@@ -156,7 +172,8 @@ func TestEventTimelineResizeReformatsCachedRows(t *testing.T) {
 		require.Equal(t, width, lipgloss.Width(rendered))
 		if width == 200 {
 			require.Contains(t, rendered, env.NodeID)
-			require.Contains(t, rendered, env.Flow.SourceAddress.String()+":65535 -> "+env.Flow.DestinationAddress.String()+":65535")
+			require.Contains(t, rendered, env.Flow.SourceAddress.String()+":65535")
+			require.Contains(t, rendered, env.Flow.DestinationAddress.String()+":65535")
 			if wide != "" {
 				require.Equal(t, wide, rendered)
 			}

@@ -25,12 +25,12 @@ const (
 	eventTimeWidth     = 12
 	eventKindWidth     = 13
 	eventOriginWidth   = 16
-	// 46 fits two maximum-length IPv4 address:port endpoints plus the arrow.
-	eventFlowWidth      = 46
-	eventKindMinWidth   = 4
-	eventOriginMinWidth = 5
-	eventFlowMinWidth   = 24
-	eventInfoMinWidth   = 10
+	// 21 fits a maximum-length IPv4 address:port endpoint.
+	eventEndpointWidth    = 21
+	eventKindMinWidth     = 4
+	eventOriginMinWidth   = 5
+	eventEndpointMinWidth = 12
+	eventInfoMinWidth     = 10
 )
 
 // EventItem is the immutable presentation record retained by EventStore.
@@ -998,20 +998,21 @@ func (v *EventsView) eventColor(kind events.Kind) lipgloss.Color {
 }
 
 func eventTimelineHeader(width int) string {
-	return eventTimelineRow("Time", "Event", "Origin", "Src IP:Port -> Dst IP:Port", "Info", width)
+	return eventTimelineRow("Time", "Event", "Origin", "Src IP:Port", "Dst IP:Port", "Info", width)
 }
 
-func eventTimelineRow(timestamp, kind, origin, flow, info string, width int) string {
-	return eventTimelineRowWithColumns(timestamp, kind, origin, flow, info, width, eventTimelineColumnWidths(width))
+func eventTimelineRow(timestamp, kind, origin, src, dst, info string, width int) string {
+	return eventTimelineRowWithColumns(timestamp, kind, origin, src, dst, info, width, eventTimelineColumnWidths(width))
 }
 
-func eventTimelineRowWithColumns(timestamp, kind, origin, flow, info string, width int, columns eventTimelineWidths) string {
+func eventTimelineRowWithColumns(timestamp, kind, origin, src, dst, info string, width int, columns eventTimelineWidths) string {
 	info = strings.TrimSpace(sanitizeEventText(info))
 	row := strings.Join([]string{
 		fitEventCells(sanitizeEventText(timestamp), columns.time),
 		fitEventCells(sanitizeEventText(kind), columns.kind),
 		fitEventCells(sanitizeEventText(origin), columns.origin),
-		fitEventCells(sanitizeEventText(flow), columns.flow), info,
+		fitEventCells(sanitizeEventText(src), columns.src),
+		fitEventCells(sanitizeEventText(dst), columns.dst), info,
 	}, " ")
 	return fitEventCells(row, width)
 }
@@ -1040,16 +1041,16 @@ func fitEventCells(value string, width int) string {
 }
 
 type eventTimelineWidths struct {
-	time, kind, origin, flow int
+	time, kind, origin, src, dst int
 }
 
 func eventTimelineColumnWidths(width int) eventTimelineWidths {
 	columns := eventTimelineWidths{
 		time: eventTimeWidth, kind: eventKindMinWidth,
-		origin: eventOriginMinWidth, flow: eventFlowMinWidth,
+		origin: eventOriginMinWidth, src: eventEndpointMinWidth, dst: eventEndpointMinWidth,
 	}
-	const separators = 4
-	remaining := width - columns.time - columns.kind - columns.origin - columns.flow - eventInfoMinWidth - separators
+	const separators = 5
+	remaining := width - columns.time - columns.kind - columns.origin - columns.src - columns.dst - eventInfoMinWidth - separators
 	if remaining <= 0 {
 		return columns
 	}
@@ -1058,19 +1059,24 @@ func eventTimelineColumnWidths(width int) eventTimelineWidths {
 		*current += extra
 		remaining -= extra
 	}
+	growEndpoints := func(extra int) {
+		columns.src += (extra + 1) / 2
+		columns.dst += extra / 2
+		remaining -= extra
+	}
 	// Preserve endpoint readability first. Event kind and origin can safely
 	// contract to their short forms in narrower split layouts.
-	grow(&columns.flow, eventFlowWidth)
+	growEndpoints(min(remaining, 2*eventEndpointWidth-columns.src-columns.dst))
 	grow(&columns.origin, eventOriginWidth)
 	grow(&columns.kind, eventKindWidth)
 	// Share surplus space between endpoints, origin, and Info. Keep bounded
 	// fields at useful maxima; Info receives everything left over.
-	const flowMaxWidth = 94 // Two full IPv6 addresses with ports and " -> ".
+	const endpointMaxWidth = 45 // A full IPv6 address with port.
 	const originMaxWidth = 32
 	const infoPreferredWidth = 26
 	remaining -= min(remaining, infoPreferredWidth-eventInfoMinWidth)
 	extra := remaining
-	grow(&columns.flow, min(flowMaxWidth, columns.flow+extra*2/3))
+	growEndpoints(min(2*endpointMaxWidth-columns.src-columns.dst, extra*2/3))
 	grow(&columns.origin, min(originMaxWidth, columns.origin+extra/6))
 	return columns
 }

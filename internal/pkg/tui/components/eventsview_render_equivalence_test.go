@@ -74,12 +74,14 @@ func legacyEventTimeline(v *EventsView, width, height int, focused bool) string 
 		if i == selected {
 			style = style.Foreground(v.theme.SelectionFg).Background(v.theme.SelectionBg).Bold(true)
 		}
-		endpoints := fmt.Sprintf("%s:%d -> %s:%d", env.Flow.SourceAddress, env.Flow.SourcePort, env.Flow.DestinationAddress, env.Flow.DestinationPort)
+		src := fmt.Sprintf("%s:%d", env.Flow.SourceAddress, env.Flow.SourcePort)
+		dst := fmt.Sprintf("%s:%d", env.Flow.DestinationAddress, env.Flow.DestinationPort)
 		line := legacyEventTimelineRow(
 			env.Timestamp.Format("15:04:05.000"),
 			string(item.Event.Kind()),
 			legacyCompactNode(env.NodeID),
-			endpoints,
+			src,
+			dst,
 			eventSummary(item.Event),
 			contentWidth,
 		)
@@ -96,17 +98,18 @@ func legacyEventTimeline(v *EventsView, width, height int, focused bool) string 
 }
 
 func legacyEventTimelineHeader(width int) string {
-	return legacyEventTimelineRow("Time", "Event", "Origin", "Src IP:Port -> Dst IP:Port", "Info", width)
+	return legacyEventTimelineRow("Time", "Event", "Origin", "Src IP:Port", "Dst IP:Port", "Info", width)
 }
 
-func legacyEventTimelineRow(timestamp, kind, origin, flow, info string, width int) string {
+func legacyEventTimelineRow(timestamp, kind, origin, src, dst, info string, width int) string {
 	info = strings.TrimSpace(legacySanitizeEventText(info))
 	columns := legacyEventTimelineColumnWidths(width)
 	row := strings.Join([]string{
 		legacyFitRunes(timestamp, columns.time),
 		legacyFitRunes(kind, columns.kind),
 		legacyFitRunes(origin, columns.origin),
-		legacyFitRunes(flow, columns.flow),
+		legacyFitRunes(src, columns.src),
+		legacyFitRunes(dst, columns.dst),
 		info,
 	}, " ")
 	return legacyPadRunes(legacyTruncateRunes(row, width), width)
@@ -262,12 +265,14 @@ func TestEventsViewTimelineLegacyEquivalence(t *testing.T) {
 func TestEventTimelineUnicodeCellAlignment(t *testing.T) {
 	const width = 140
 	columns := eventTimelineColumnWidths(width)
-	flowStart := columns.time + 1 + columns.kind + 1 + columns.origin + 1
-	infoStart := flowStart + columns.flow + 1
+	srcStart := columns.time + 1 + columns.kind + 1 + columns.origin + 1
+	dstStart := srcStart + columns.src + 1
+	infoStart := dstStart + columns.dst + 1
 	for _, origin := range []string{"节点", "cafe\u0301", "🛰️📡", strings.Repeat("界", 40)} {
-		row := eventTimelineRow("12:34:56.789", "dns", origin, "FLOW", "INFO", width)
+		row := eventTimelineRow("12:34:56.789", "dns", origin, "SOURCE", "DESTINATION", "INFO", width)
 		require.Equal(t, width, lipgloss.Width(row), "origin %q", origin)
-		require.Equal(t, flowStart, lipgloss.Width(row[:strings.Index(row, "FLOW")]), "origin %q", origin)
+		require.Equal(t, srcStart, lipgloss.Width(row[:strings.Index(row, "SOURCE")]), "origin %q", origin)
+		require.Equal(t, dstStart, lipgloss.Width(row[:strings.Index(row, "DESTINATION")]), "origin %q", origin)
 		require.Equal(t, infoStart, lipgloss.Width(row[:strings.Index(row, "INFO")]), "origin %q", origin)
 	}
 	for _, width := range []int{24, 65, 100, 160} {

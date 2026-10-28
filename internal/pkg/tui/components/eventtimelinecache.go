@@ -110,8 +110,9 @@ func (v *EventsView) buildTimelineCache(width, height int, previous *eventTimeli
 			if item != nil && item.Event != nil {
 				env := item.Event.Envelope()
 				kind = item.Event.Kind()
-				endpoints := fmt.Sprintf("%s:%d -> %s:%d", env.Flow.SourceAddress, env.Flow.SourcePort, env.Flow.DestinationAddress, env.Flow.DestinationPort)
-				plain = eventTimelineRowWithColumns(v.displayEventTimestamp(env.Timestamp).Format("15:04:05.000"), string(kind), compactNode(env.NodeID), endpoints, eventSummary(item.Event), contentWidth, c.columns)
+				src := fmt.Sprintf("%s:%d", env.Flow.SourceAddress, env.Flow.SourcePort)
+				dst := fmt.Sprintf("%s:%d", env.Flow.DestinationAddress, env.Flow.DestinationPort)
+				plain = eventTimelineRowWithColumns(v.displayEventTimestamp(env.Timestamp).Format("15:04:05.000"), string(kind), compactNode(env.NodeID), src, dst, eventSummary(item.Event), contentWidth, c.columns)
 			}
 			plain = fitEventCells(sanitizeEventText(plain), contentWidth)
 			style, ok := c.styles[kind]

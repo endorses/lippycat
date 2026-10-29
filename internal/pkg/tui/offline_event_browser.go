@@ -51,6 +51,7 @@ type offlineEventBrowserState struct {
 	detailScroll        int
 	detailScrollArrival uint64
 	detailScrollValid   bool
+	detailPending       bool // The installed selection has not yet had visible detail layout prepared.
 }
 
 type offlineEventBrowseMsg struct {
@@ -319,10 +320,7 @@ func (m *Model) syncOfflineEventBrowser() tea.Cmd {
 	}
 	if m.uiState.ViewMode != "events" || m.uiState.Tabs.GetActive() != 0 {
 		if s := m.offlineEventBrowse; s != nil && s.requested {
-			if s.current != nil && s.current.selected != nil {
-				_, _, s.detailScroll = m.uiState.EventsView.DetailsScrollState()
-				s.detailScrollArrival, s.detailScrollValid = s.current.selected.ArrivalSequence, true
-			}
+			m.rememberOfflineEventDetailScroll(s)
 			m.cancelOfflineEventReads()
 			m.uiState.EventsView.SetVirtualDetail(nil)
 			m.uiState.EventsView.SetVirtualWindow(m.offlineEventCount(), m.uiState.EventsView.LogicalOffset(), nil)
@@ -333,6 +331,9 @@ func (m *Model) syncOfflineEventBrowser() tea.Cmd {
 			s.owner.mu.Unlock()
 			return func() tea.Msg { return offlineCleanupMsg{err: s.owner.releaseResult(old)} }
 		}
+		return nil
+	}
+	if !m.presentationLayerVisible() {
 		return nil
 	}
 	if err := m.ensureOfflineEventBrowser(); err != nil {
@@ -350,16 +351,13 @@ func (m *Model) syncOfflineEventBrowser() tea.Cmd {
 	if s.requested && s.cursor == cursor && s.offset == offset && s.rows == rows {
 		return nil
 	}
-	if s.current != nil && s.current.selected != nil {
-		_, _, s.detailScroll = v.DetailsScrollState()
-		s.detailScrollArrival, s.detailScrollValid = s.current.selected.ArrivalSequence, true
-	}
+	m.rememberOfflineEventDetailScroll(s)
 	// A complete prefetched viewport and its cursor already have a lease.
 	if r := s.current; r != nil && offset >= r.page.Row && offset-r.page.Row+uint64(max(1, rows)) <= uint64(len(r.items)) && cursor >= r.page.Row && cursor-r.page.Row < uint64(len(r.items)) {
 		s.cursor, s.offset, s.rows, s.requested = cursor, offset, rows, true
 		r.selected = &r.items[cursor-r.page.Row]
+		s.detailPending = true
 		v.SetVirtualDetail(r.selected)
-		m.presentOfflineRelated(r.selected.Event)
 		m.prepareEventsViewLayout()
 		return nil
 	}
@@ -377,6 +375,40 @@ func (m *Model) syncOfflineEventBrowser() tea.Cmd {
 		s.owner.mu.Unlock()
 	}
 	return s.owner.load(offline.Token{Dataset: s.owner.dataset.Generation(), Revision: s.owner.dataset.Revision(), Query: s.queryGeneration, Request: s.request}, offset, cursor, rows, offlinePageBudget(m.offlineInstalled.Limits))
+}
+
+func (m *Model) rememberOfflineEventDetailScroll(s *offlineEventBrowserState) {
+	// A hidden result has not populated its viewport yet. Reading that viewport
+	// would overwrite the saved offset with the previous selection's position.
+	if s.current == nil || s.current.selected == nil || s.detailPending {
+		return
+	}
+	_, _, s.detailScroll = m.uiState.EventsView.DetailsScrollState()
+	s.detailScrollArrival, s.detailScrollValid = s.current.selected.ArrivalSequence, true
+}
+
+// restoreOfflineEventDetailScroll runs after visible detail layout. Retaining
+// leases while hidden must not consume the one pending scroll restoration.
+func (m *Model) restoreOfflineEventDetailScroll() {
+	s := m.offlineEventBrowse
+	if s == nil || !s.detailPending || s.current == nil || s.current.selected == nil ||
+		m.uiState.ViewMode != "events" || !m.capturePresentationVisible() {
+		return
+	}
+	l := m.captureLayout()
+	if l.Details.Width <= 0 || l.Details.Height <= 0 {
+		return
+	}
+	selected, ok := m.uiState.EventsView.DetailSelection()
+	if !ok || selected.ArrivalSequence != s.current.selected.ArrivalSequence {
+		return
+	}
+	m.presentOfflineRelated(selected.Event)
+	m.uiState.EventsView.PrepareDetails(l.Details.Width, l.Details.Height)
+	if s.detailScrollValid && s.detailScrollArrival == selected.ArrivalSequence {
+		m.uiState.EventsView.SetDetailsScrollOffset(s.detailScroll)
+	}
+	s.detailPending = false
 }
 
 func (m *Model) offlineEventCount() uint64 {
@@ -410,17 +442,12 @@ func (m Model) handleOfflineEventBrowse(msg offlineEventBrowseMsg) (Model, tea.C
 	}
 	old := s.current
 	s.current = r
+	s.detailPending = r.selected != nil
 	s.owner.mu.Lock()
 	s.owner.current = r
 	s.owner.mu.Unlock()
 	m.uiState.EventsView.SetVirtualWindow(m.offlineEventCount(), r.page.Row, r.items)
 	m.uiState.EventsView.SetVirtualDetail(r.selected)
 	m.prepareEventsViewLayout()
-	if r.selected != nil {
-		if s.detailScrollValid && s.detailScrollArrival == r.selected.ArrivalSequence {
-			m.uiState.EventsView.SetDetailsScrollOffset(s.detailScroll)
-		}
-		m.presentOfflineRelated(r.selected.Event)
-	}
 	return m, func() tea.Msg { return offlineCleanupMsg{err: msg.owner.releaseResult(old)} }
 }

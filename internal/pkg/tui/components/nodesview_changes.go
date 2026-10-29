@@ -103,12 +103,9 @@ func (n *NodesView) AdvanceChanges(now time.Time) bool {
 	}
 	n.changeState = n.changes.Snapshot()
 	n.recentChange = n.changes.RecentText(now)
-	if n.ready {
-		// Expiry must not recenter a graph or undo the user's scroll position.
-		offset := n.viewport.YOffset
-		n.viewport.SetContent(n.renderContent())
-		n.viewport.SetYOffset(offset)
-	}
+	// Expiry continues while hidden, but viewport formatting waits until entry.
+	// Unlike topology/selection changes, expiry does not request recentering.
+	n.presentationDirty = true
 	return true
 }
 

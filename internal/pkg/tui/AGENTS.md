@@ -683,6 +683,39 @@ remote tap/processor-local events use their capture source when it is exactly
 `NodeID + "-local"`. Stored event identities remain unchanged; ordinary remote
 nodes keep exact-node matching and absent IDs retain wildcard behavior.
 
+### Visibility-Aware Presentation
+
+`presentation_refresh.go` extends the event view's dirty refresh model to
+packet/call projections, DNS/HTTP/email lists, Nodes viewport content, and
+Statistics. Packet and call deliveries update their bounded stores and mark
+presentation dirty. Protocol components ingest and correlate immediately, but
+`PreparePresentation` builds their sorted, owned display snapshots only for the
+visible Capture subview. HTTP retention is enforced during ingestion, independently
+of sorting. Do not add new retention limits as part of presentation scheduling.
+
+The shared tick refreshes the visible view at the existing cadence. Tab/subview
+entry, meaningful input, resize, and dismissal of a full-screen layer synchronize
+immediately. Mouse motion and release must not force expensive preparation.
+Modals, the developer console, and text-selection snapshots cover the underlying
+view; continue ingestion while deferring its presentation. Full-area packet
+inspection also defers the hidden packet list until it becomes visible again.
+
+Nodes source state, selection, admission data, and highlight expiry remain current
+while hidden; `PreparePresentation` formats the viewport and applies pending
+selection scrolling. Statistics retains latest fleet/call metric snapshots and
+derives them during explicit preparation. Rate, CPU, and active-call history
+sampling continue while hidden, including paused/offline sampling. Explicit
+statistics getters and exports keep their current data semantics. `View` does
+not synchronize these projections or derive their metrics.
+
+Prepare capture layout only for visible panes, while preserving inspection
+transitions independently of formatting. Call details reuse prepared content
+until data, correlation, theme, selection, width, compact layout, or the displayed
+duration changes. Offline browser source pages and detail pins keep their lease
+ownership and accounting; incoming detail pins are presented only when their
+pane is visible, restoring saved scrolling once. Full-screen layers suppress
+new browser reads without discarding valid retained pins.
+
 ### Rendering Optimization
 
 `EventsView.PrepareLayout` prepares timeline styles, responsive column widths,

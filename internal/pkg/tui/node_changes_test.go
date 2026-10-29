@@ -23,6 +23,12 @@ func nodeChangeModel() Model {
 	return m
 }
 
+// Explicit presentation preparation mirrors visible model ticks and entry.
+func nodeChangeView(m Model) string {
+	m.uiState.NodesView.PreparePresentation()
+	return m.uiState.NodesView.View()
+}
+
 func nodeJoin(owner, id string) TopologyUpdateMsg {
 	return TopologyUpdateMsg{ProcessorAddr: "root", Update: &management.TopologyUpdate{
 		ProcessorId: owner, UpdateType: management.TopologyUpdateType_TOPOLOGY_HUNTER_CONNECTED,
@@ -68,43 +74,43 @@ func TestNodeResourcesPreservedAcrossTopologyConversions(t *testing.T) {
 func TestNodeChangesTopologyAndPollingDeduplicate(t *testing.T) {
 	m := nodeChangeModel()
 	m, _ = m.handleTopologyUpdateMsg(nodeJoin("root-id", "edge"))
-	require.Contains(t, m.uiState.NodesView.View(), "edge joined")
-	require.Contains(t, m.uiState.NodesView.View(), "NEW")
+	require.Contains(t, nodeChangeView(m), "edge joined")
+	require.Contains(t, nodeChangeView(m), "NEW")
 	require.True(t, m.connectionMgr.HuntersByProcessor["root"][0].StatsUnavailable)
 
 	m, _ = m.handleHunterStatusMsg(HunterStatusMsg{ProcessorAddr: "root", Hunters: []components.HunterInfo{{ID: "edge", CPUPercent: 24, ActiveFilters: 5}}})
-	require.NotContains(t, m.uiState.NodesView.View(), "↑", "first metrics establish a quiet baseline")
+	require.NotContains(t, nodeChangeView(m), "↑", "first metrics establish a quiet baseline")
 	m, _ = m.handleTopologyUpdateMsg(nodeJoin("root-id", "edge"))
-	require.NotContains(t, m.uiState.NodesView.View(), "more)", "duplicate join is not a second event")
+	require.NotContains(t, nodeChangeView(m), "more)", "duplicate join is not a second event")
 
 	msg := TopologyUpdateMsg{ProcessorAddr: "root", Update: &management.TopologyUpdate{ProcessorId: "root-id", UpdateType: management.TopologyUpdateType_TOPOLOGY_HUNTER_DISCONNECTED,
 		Event: &management.TopologyUpdate_HunterDisconnected{HunterDisconnected: &management.HunterDisconnectedEvent{HunterId: "edge"}}}}
 	m, _ = m.handleTopologyUpdateMsg(msg)
 	require.Empty(t, m.connectionMgr.HuntersByProcessor["root"])
-	require.Contains(t, m.uiState.NodesView.View(), "edge disconnected")
-	require.Contains(t, m.uiState.NodesView.View(), "+1 more")
+	require.Contains(t, nodeChangeView(m), "edge disconnected")
+	require.Contains(t, nodeChangeView(m), "+1 more")
 	m, _ = m.handleTopologyUpdateMsg(msg)
-	require.Contains(t, m.uiState.NodesView.View(), "+1 more")
-	require.NotContains(t, m.uiState.NodesView.View(), "+2 more")
+	require.Contains(t, nodeChangeView(m), "+1 more")
+	require.NotContains(t, nodeChangeView(m), "+2 more")
 }
 
 func TestNodeChangesPollFirstJoinAndSnapshotBaseline(t *testing.T) {
 	m := nodeChangeModel()
 	m, _ = m.handleHunterStatusMsg(HunterStatusMsg{ProcessorAddr: "root", Hunters: []components.HunterInfo{{ID: "edge", CPUPercent: 24}}})
-	require.NotContains(t, m.uiState.NodesView.View(), "NEW")
+	require.NotContains(t, nodeChangeView(m), "NEW")
 	m, _ = m.handleTopologyUpdateMsg(nodeJoin("root-id", "edge"))
-	require.Contains(t, m.uiState.NodesView.View(), "NEW")
-	require.Contains(t, m.uiState.NodesView.View(), "edge joined")
+	require.Contains(t, nodeChangeView(m), "NEW")
+	require.Contains(t, nodeChangeView(m), "edge joined")
 	m, _ = m.handleTopologyUpdateMsg(nodeJoin("root-id", "edge"))
-	require.NotContains(t, m.uiState.NodesView.View(), "more)")
+	require.NotContains(t, nodeChangeView(m), "more)")
 
 	m = nodeChangeModel()
 	m, _ = m.handleTopologyReceivedMsg(TopologyReceivedMsg{Address: "root", Topology: &management.ProcessorNode{
 		Address: "root", ProcessorId: "root-id", Hunters: []*management.ConnectedHunter{{HunterId: "initial"}},
 	}})
 	m, _ = m.handleTopologyUpdateMsg(nodeJoin("root-id", "initial"))
-	require.NotContains(t, m.uiState.NodesView.View(), "NEW")
-	require.NotContains(t, m.uiState.NodesView.View(), "joined")
+	require.NotContains(t, nodeChangeView(m), "NEW")
+	require.NotContains(t, nodeChangeView(m), "joined")
 }
 
 func TestNodeChangesEstablishmentWithoutTopologyRemainsBaseline(t *testing.T) {
@@ -118,8 +124,8 @@ func TestNodeChangesEstablishmentWithoutTopologyRemainsBaseline(t *testing.T) {
 		}
 		m, _ = m.handleProcessorConnectedMsg(ProcessorConnectedMsg{Address: "root"})
 		m, _ = m.handleTopologyUpdateMsg(nodeJoin("root-id", "edge"))
-		require.NotContains(t, m.uiState.NodesView.View(), "NEW")
-		require.NotContains(t, m.uiState.NodesView.View(), "joined")
+		require.NotContains(t, nodeChangeView(m), "NEW")
+		require.NotContains(t, nodeChangeView(m), "joined")
 	}
 	m := nodeChangeModel()
 	m.connectionMgr.Processors["root"].State = store.ProcessorStateConnecting
@@ -128,8 +134,8 @@ func TestNodeChangesEstablishmentWithoutTopologyRemainsBaseline(t *testing.T) {
 	m, _ = m.handleTopologyUpdateMsg(msg)
 	m, _ = m.handleProcessorConnectedMsg(ProcessorConnectedMsg{Address: "root"})
 	m, _ = m.handleTopologyUpdateMsg(msg)
-	require.NotContains(t, m.uiState.NodesView.View(), "NEW")
-	require.NotContains(t, m.uiState.NodesView.View(), "joined")
+	require.NotContains(t, nodeChangeView(m), "NEW")
+	require.NotContains(t, nodeChangeView(m), "joined")
 }
 
 func TestNodeChangesProcessorRegistrationAndSelfOriginReconnect(t *testing.T) {
@@ -144,8 +150,8 @@ func TestNodeChangesProcessorRegistrationAndSelfOriginReconnect(t *testing.T) {
 	m, _ = m.handleTopologyUpdateMsg(msg)
 	require.Equal(t, "root", m.connectionMgr.Processors["child"].UpstreamAddr)
 	require.True(t, m.nodeWithinSource("child", "root"))
-	require.Contains(t, m.uiState.NodesView.View(), "child")
-	require.NotContains(t, m.uiState.NodesView.View(), "more)", "same processor reconnect snapshot is not a second join")
+	require.Contains(t, nodeChangeView(m), "child")
+	require.NotContains(t, nodeChangeView(m), "more)", "same processor reconnect snapshot is not a second join")
 }
 
 func TestNodeChangesFreshMetricsBaselineAfterReconnect(t *testing.T) {
@@ -156,29 +162,29 @@ func TestNodeChangesFreshMetricsBaselineAfterReconnect(t *testing.T) {
 	require.True(t, m.connectionMgr.HuntersByProcessor["root"][0].StatsUnavailable)
 	m, _ = m.handleProcessorConnectedMsg(ProcessorConnectedMsg{Address: "root"})
 	m, _ = m.handleHunterStatusMsg(HunterStatusMsg{ProcessorAddr: "root", Hunters: []components.HunterInfo{{ID: "edge", CPUPercent: 80, MemoryRSSBytes: 3000, PacketsCaptured: 100, ActiveFilters: 8}}})
-	view := m.uiState.NodesView.View()
+	view := nodeChangeView(m)
 	require.Contains(t, view, "80%")
 	require.NotContains(t, view, "↑")
 	require.NotContains(t, view, "+7")
 	m, _ = m.handleHunterStatusMsg(HunterStatusMsg{ProcessorAddr: "root", Hunters: []components.HunterInfo{{ID: "edge", CPUPercent: 90, MemoryRSSBytes: 3000, PacketsCaptured: 110, ActiveFilters: 8}}})
-	require.NotContains(t, m.uiState.NodesView.View(), "↑")
-	require.Contains(t, m.uiState.NodesView.View(), "110")
+	require.NotContains(t, nodeChangeView(m), "↑")
+	require.Contains(t, nodeChangeView(m), "110")
 }
 
 func TestNodeChangesSubscriptionsAndInitialSnapshotsStayQuiet(t *testing.T) {
 	m := nodeChangeModel()
 	m.connectionMgr.Processors["root"].State = store.ProcessorStateConnecting
 	m, _ = m.handleTopologyUpdateMsg(nodeJoin("root-id", "initial"))
-	require.NotContains(t, m.uiState.NodesView.View(), "joined")
+	require.NotContains(t, nodeChangeView(m), "joined")
 	m.connectionMgr.Processors["root"].State = store.ProcessorStateConnected
 	m.connectionMgr.Processors["root"].SubscribedHunters = []string{}
 	m.uiState.NodesView.SetProcessors(m.getProcessorInfoList())
 	m, _ = m.handleTopologyUpdateMsg(nodeJoin("root-id", "hidden"))
-	require.NotContains(t, m.uiState.NodesView.View(), "joined")
+	require.NotContains(t, nodeChangeView(m), "joined")
 	m.connectionMgr.Processors["root"].SubscribedHunters = nil
 	m.uiState.NodesView.SetProcessors(m.getProcessorInfoList())
-	require.NotContains(t, m.uiState.NodesView.View(), "NEW")
-	require.NotContains(t, m.uiState.NodesView.View(), "disconnected")
+	require.NotContains(t, nodeChangeView(m), "NEW")
+	require.NotContains(t, nodeChangeView(m), "disconnected")
 }
 
 func TestNodeChangesScopedIdentityAndForwardedOrigin(t *testing.T) {
@@ -207,15 +213,15 @@ func TestNodeChangesParentLossAndRecovery(t *testing.T) {
 	m.connectionMgr.HuntersByProcessor["root"] = []components.HunterInfo{{ID: "edge", CPUPercent: 12}}
 	m.uiState.NodesView.SetProcessors(m.getProcessorInfoList())
 	m, _ = m.handleProcessorDisconnectedMsg(ProcessorDisconnectedMsg{Address: "root"})
-	view := ansi.Strip(m.uiState.NodesView.View())
+	view := ansi.Strip(nodeChangeView(m))
 	require.Contains(t, view, "root disconnected")
 	require.NotContains(t, view, "edge disconnected")
 	require.Len(t, m.connectionMgr.HuntersByProcessor["root"], 1)
 	m, _ = m.handleProcessorDisconnectedMsg(ProcessorDisconnectedMsg{Address: "root"})
-	require.NotContains(t, m.uiState.NodesView.View(), "more)")
+	require.NotContains(t, nodeChangeView(m), "more)")
 	m, _ = m.handleProcessorConnectedMsg(ProcessorConnectedMsg{Address: "root"})
-	require.Contains(t, m.uiState.NodesView.View(), "RECOVERED")
-	require.Contains(t, m.uiState.NodesView.View(), "root recovered")
+	require.Contains(t, nodeChangeView(m), "RECOVERED")
+	require.Contains(t, nodeChangeView(m), "root recovered")
 }
 
 func TestNodeChangesExpireOnPausedTickInAnotherTab(t *testing.T) {
@@ -224,13 +230,13 @@ func TestNodeChangesExpireOnPausedTickInAnotherTab(t *testing.T) {
 	m.connectionMgr.Processors["root"] = &store.ProcessorConnection{Address: "root", State: store.ProcessorStateConnected}
 	m.uiState.NodesView.SetProcessors(m.getProcessorInfoList())
 	m, _ = m.handleTopologyUpdateMsg(nodeJoin("", "edge"))
-	require.Contains(t, m.uiState.NodesView.View(), "NEW")
+	require.Contains(t, nodeChangeView(m), "NEW")
 	m.uiState.Paused = true
 	m.uiState.Tabs.SetActive(2)
 	m, cmd := m.handleTickMsg(TickMsg{Time: time.Now().Add(31 * time.Second)})
 	require.NotNil(t, cmd, "the existing idle tick chain continues")
-	require.NotContains(t, m.uiState.NodesView.View(), "NEW")
-	require.NotContains(t, m.uiState.NodesView.View(), "joined")
+	require.NotContains(t, nodeChangeView(m), "NEW")
+	require.NotContains(t, nodeChangeView(m), "joined")
 	m.uiState.Tabs.SetActive(1)
-	require.NotContains(t, m.uiState.NodesView.View(), "NEW")
+	require.NotContains(t, nodeChangeView(m), "NEW")
 }

@@ -67,7 +67,7 @@ func (m Model) handleWindowSizeMsg(msg tea.WindowSizeMsg) (Model, tea.Cmd) {
 
 	m.prepareCaptureLayout()
 
-	if m.uiState.ViewMode == "events" {
+	if m.capturePresentationVisible() && m.uiState.ViewMode == "events" {
 		m.syncEventsView()
 	}
 	return m, helpCmd
@@ -129,19 +129,12 @@ func (m Model) handleTickMsg(msg TickMsg) (Model, tea.Cmd) {
 			m.processPendingPackets(pendingPackets)
 		}
 
-		// Use incremental updates to avoid O(n) copies on every tick
-		// This only copies new packets instead of the entire buffer
-		m.updatePacketListIncremental()
-		m.refreshEventsView(now)
-
-		// Update details panel if showing details
-		if m.uiState.ShowDetails {
-			m.updateDetailsPanel()
-		}
+		m.refreshVisiblePresentation(now, false)
 
 		// Record rates for statistics sparklines (~1 Hz)
 		// Rate tracker expects samples at ~1 second intervals
 		if now.Sub(m.lastRateRecord) >= time.Second {
+			m.syncCallStatistics()
 			m.uiState.StatisticsView.RecordRates()
 
 			// Update TUI process metrics (CPU/RAM)
@@ -156,11 +149,12 @@ func (m Model) handleTickMsg(msg TickMsg) (Model, tea.Cmd) {
 		eventCmds = append(eventCmds, tickCmd())
 		return m, tea.Batch(eventCmds...)
 	}
-	m.refreshEventsView(now)
+	m.refreshVisiblePresentation(now, false)
 
 	// When paused but still capturing: only update TUI metrics
 	if m.uiState.Paused && m.uiState.Capturing {
 		if m.metricsCollector != nil {
+			m.syncCallStatistics()
 			metrics := m.metricsCollector.Get()
 			m.uiState.StatisticsView.UpdateTUIMetrics(metrics.CPUPercent, metrics.MemoryRSSBytes)
 		}
@@ -569,16 +563,8 @@ func (m Model) handleCaptureCompleteMsg(msg CaptureCompleteMsg) (Model, tea.Cmd)
 		eventCmds = append(eventCmds, cmd)
 	}
 
-	// Do a final packet list update
-	m.updatePacketListIncremental()
-	if m.uiState.ViewMode == "events" {
-		m.syncEventsView()
-	}
-
-	// Update details panel if showing
-	if m.uiState.ShowDetails {
-		m.updateDetailsPanel()
-	}
+	// Flush visible final state; hidden projections catch up on entry.
+	m.refreshVisiblePresentation(time.Now(), true)
 
 	// Get final packet count from store for the toast message
 	_, _, totalPackets, _ := m.packetStore.GetBufferInfo()

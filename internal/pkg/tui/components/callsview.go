@@ -392,12 +392,18 @@ type CallsView struct {
 	correlatedCallMu sync.RWMutex               // Protect concurrent access to correlatedCalls
 
 	// Details viewport for scrollable content
-	detailsViewport      viewport.Model
-	detailsViewportReady bool
-	lastSelectedCallID   string // Track which call details are rendered
-	inspecting           bool
-	resumeFollowing      bool
-	inspectedCall        *Call
+	detailsViewport            viewport.Model
+	detailsViewportReady       bool
+	lastSelectedCallID         string // Track which call details are rendered
+	detailsDirty               bool
+	detailsPrepared            bool
+	detailsCompact             bool
+	detailsDurationSecond      int64
+	correlationRevision        uint64 // Protected by correlatedCallMu
+	detailsCorrelationRevision uint64
+	inspecting                 bool
+	resumeFollowing            bool
+	inspectedCall              *Call
 }
 
 // CorrelatedCall represents a correlated call with multiple legs
@@ -441,6 +447,9 @@ func NewCallsView() CallsView {
 
 // SetTheme sets the color theme
 func (cv *CallsView) SetTheme(theme themes.Theme) {
+	if cv.theme != theme {
+		cv.detailsDirty = true
+	}
 	cv.theme = theme
 }
 
@@ -452,6 +461,7 @@ func (cv *CallsView) SetSize(width, height int) {
 
 // SetCalls updates the call list
 func (cv *CallsView) SetCalls(calls []Call) {
+	cv.detailsDirty = true
 	oldLen := len(cv.calls)
 	wasAtTop := (oldLen == 0) || (cv.selected == 0)
 	wasAtBottom := (oldLen == 0) || (cv.selected >= oldLen-1)
@@ -714,14 +724,17 @@ func (cv *CallsView) SetSelected(index int) {
 func (cv *CallsView) ClearCorrelatedCalls() {
 	cv.correlatedCallMu.Lock()
 	clear(cv.correlatedCalls)
+	cv.correlationRevision++
 	cv.correlatedCallMu.Unlock()
-	cv.lastSelectedCallID = ""
 }
 
 // SetCorrelatedCalls updates the correlated calls data
 func (cv *CallsView) SetCorrelatedCalls(correlatedCallsInfo []types.CorrelatedCallInfo) {
 	cv.correlatedCallMu.Lock()
 	defer cv.correlatedCallMu.Unlock()
+	if len(correlatedCallsInfo) > 0 {
+		cv.correlationRevision++
+	}
 
 	// Import types package at the top of the file
 	// Convert types.CorrelatedCallInfo to internal CorrelatedCall
@@ -921,10 +934,15 @@ func (cv *CallsView) detailCall() *Call {
 // PrepareDetails commits detail sizing and content before rendering/input.
 // Hidden panes retain their scroll state; only selecting another call resets it.
 func (cv *CallsView) PrepareDetails(width, height int) {
+	cv.prepareDetailsAt(width, height, time.Now())
+}
+
+func (cv *CallsView) prepareDetailsAt(width, height int, now time.Time) {
 	if width <= 0 || height <= 0 {
 		return
 	}
 	_, _, cw, ch := DetailPaneGeometry(width, height)
+	widthChanged := cv.detailsViewport.Width != cw
 	if !cv.detailsViewportReady {
 		cv.detailsViewport = viewport.New(cw, ch)
 		cv.detailsViewportReady = true
@@ -933,15 +951,39 @@ func (cv *CallsView) PrepareDetails(width, height int) {
 	cv.detailsViewport.Width, cv.detailsViewport.Height = cw, ch
 	call := cv.detailCall()
 	if call == nil {
-		cv.detailsViewport.SetContent("")
+		if cv.detailsPrepared {
+			cv.detailsViewport.SetContent("")
+		}
 		cv.lastSelectedCallID = ""
+		cv.detailsPrepared = false
 		return
 	}
-	cv.detailsViewport.SetContent(wrapDetailContent(cv.renderCallDetailsContent(call, cw), cw, height < 12))
+	duration := call.Duration
+	if call.State == CallStateActive || call.State == CallStateRTPOnly {
+		duration = now.Sub(call.StartTime)
+	}
+	durationSecond := int64(duration / time.Second)
+	compact := height < 12
+	cv.correlatedCallMu.RLock()
+	correlationRevision := cv.correlationRevision
+	cv.correlatedCallMu.RUnlock()
+	if cv.detailsPrepared && !cv.detailsDirty && !widthChanged &&
+		call.CallID == cv.lastSelectedCallID && compact == cv.detailsCompact &&
+		durationSecond == cv.detailsDurationSecond && correlationRevision == cv.detailsCorrelationRevision {
+		// Height changes only need to clamp the existing viewport offset.
+		cv.detailsViewport.SetYOffset(offset)
+		return
+	}
+	cv.detailsViewport.SetContent(wrapDetailContent(cv.renderCallDetailsContent(call, cw, duration), cw, compact))
 	if call.CallID != cv.lastSelectedCallID {
 		offset = 0
 	}
 	cv.lastSelectedCallID = call.CallID
+	cv.detailsPrepared = true
+	cv.detailsDirty = false
+	cv.detailsCompact = compact
+	cv.detailsDurationSecond = durationSecond
+	cv.detailsCorrelationRevision = correlationRevision
 	cv.detailsViewport.SetYOffset(offset)
 	if cv.inspecting {
 		copy := *call
@@ -1250,7 +1292,7 @@ func truncateCallsView(s string, width int) string {
 }
 
 // renderCallDetailsContent generates call details content for the viewport
-func (cv *CallsView) renderCallDetailsContent(selectedCall *Call, width int) string {
+func (cv *CallsView) renderCallDetailsContent(selectedCall *Call, width int, duration time.Duration) string {
 	// Look up correlated call data
 	cv.correlatedCallMu.RLock()
 	correlatedCall, hasCorrelation := cv.correlatedCalls[selectedCall.CallID]
@@ -1312,11 +1354,6 @@ func (cv *CallsView) renderCallDetailsContent(selectedCall *Call, width int) str
 		content.WriteString(fmt.Sprintf("Ended: %s\n", selectedCall.EndTime.Format("2006-01-02 15:04:05.000")))
 	}
 
-	// Calculate duration
-	duration := selectedCall.Duration
-	if selectedCall.State == CallStateActive || selectedCall.State == CallStateRTPOnly {
-		duration = time.Since(selectedCall.StartTime)
-	}
 	content.WriteString(fmt.Sprintf("Duration: %s\n", nodesview.FormatDuration(int64(duration))))
 
 	if selectedCall.Codec != "" {

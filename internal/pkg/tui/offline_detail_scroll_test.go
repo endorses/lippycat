@@ -10,7 +10,9 @@ import (
 )
 
 func TestOfflineDetailScrollSurvivesSameCursorViewportReload(t *testing.T) {
-	m := loadOfflineBrowser(t, readyOfflineBrowser(t))
+	m := readyOfflineBrowser(t)
+	m.uiState.ShowDetails = true
+	m = loadOfflineBrowser(t, m)
 	m.uiState.DetailsPanel.SetSize(40, 8)
 	m.uiState.DetailsPanel.SetScrollOffset(5)
 	_, _, offset := m.uiState.DetailsPanel.ScrollState()
@@ -37,7 +39,9 @@ func TestOfflineDetailScrollSurvivesSameCursorViewportReload(t *testing.T) {
 }
 
 func TestOfflineDetailScrollSurvivesHiddenBrowserRelease(t *testing.T) {
-	m := loadOfflineBrowser(t, readyOfflineBrowser(t))
+	m := readyOfflineBrowser(t)
+	m.uiState.ShowDetails = true
+	m = loadOfflineBrowser(t, m)
 	m.uiState.DetailsPanel.SetSize(40, 8)
 	m.uiState.DetailsPanel.SetScrollOffset(5)
 	m.uiState.ViewMode = "events"

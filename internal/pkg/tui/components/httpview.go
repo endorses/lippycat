@@ -3,7 +3,9 @@
 package components
 
 import (
+	"container/heap"
 	"fmt"
+	"maps"
 	"sort"
 	"strings"
 	"time"
@@ -39,6 +41,29 @@ type HTTPRequest struct {
 	BodyPreview  string
 }
 
+// retainedHTTPRequestHeap keeps the oldest request available for bounded ingestion
+// without rebuilding or sorting the display projection while hidden.
+type retainedHTTPRequestHeap []*HTTPRequest
+
+func (h retainedHTTPRequestHeap) Len() int { return len(h) }
+func (h retainedHTTPRequestHeap) Less(i, j int) bool {
+	if !h[i].Timestamp.Equal(h[j].Timestamp) {
+		return h[i].Timestamp.Before(h[j].Timestamp)
+	}
+	return h[i].RequestID < h[j].RequestID
+}
+func (h retainedHTTPRequestHeap) Swap(i, j int) { h[i], h[j] = h[j], h[i] }
+func (h *retainedHTTPRequestHeap) Push(value any) {
+	*h = append(*h, value.(*HTTPRequest))
+}
+func (h *retainedHTTPRequestHeap) Pop() any {
+	last := len(*h) - 1
+	request := (*h)[last]
+	(*h)[last] = nil
+	*h = (*h)[:last]
+	return request
+}
+
 // HTTPView displays aggregated HTTP requests
 type HTTPView struct {
 	requests    []HTTPRequest
@@ -49,7 +74,9 @@ type HTTPView struct {
 	height      int
 	theme       themes.Theme
 	showDetails bool
-	autoScroll  bool // Whether to auto-scroll to top when new requests arrive
+	autoScroll  bool // Whether to follow the newest request
+	dirty       bool // Retained data differs from the prepared presentation
+	retained    retainedHTTPRequestHeap
 }
 
 // NewHTTPView creates a new HTTP view
@@ -109,7 +136,7 @@ func (hv *HTTPView) UpdateFromPacket(pkt *types.PacketDisplay) {
 			DstPort:     pkt.DstPort,
 			RequestSize: pkt.HTTPData.ContentLength,
 			QueryString: pkt.HTTPData.QueryString,
-			Headers:     pkt.HTTPData.Headers,
+			Headers:     maps.Clone(pkt.HTTPData.Headers),
 		}
 		hv.requestMap[requestID] = request
 	} else if exists && pkt.HTTPData.Type == "response" {
@@ -146,41 +173,67 @@ func (hv *HTTPView) UpdateFromPacket(pkt *types.PacketDisplay) {
 		hv.requestMap[requestID] = request
 	}
 
-	// Rebuild sorted list
-	hv.rebuildRequestList()
+	if request == nil || (exists && pkt.HTTPData.Type != "response") {
+		return
+	}
+	if !exists {
+		heap.Push(&hv.retained, request)
+		// Enforce retention during ingestion, including while the view is hidden.
+		const maxRequests = 1000
+		if len(hv.requestMap) > maxRequests {
+			oldest := heap.Pop(&hv.retained).(*HTTPRequest)
+			delete(hv.requestMap, oldest.RequestID)
+		}
+	}
+	hv.dirty = true
 }
 
-// rebuildRequestList rebuilds the sorted request list from the map
-func (hv *HTTPView) rebuildRequestList() {
+// IsPresentationDirty reports whether retained data needs a presentation refresh.
+func (hv *HTTPView) IsPresentationDirty() bool {
+	return hv.dirty
+}
+
+// PreparePresentation synchronizes the displayed snapshot with retained requests.
+// Ingestion and rendering do not rebuild this projection.
+func (hv *HTTPView) PreparePresentation() {
+	if !hv.dirty {
+		return
+	}
+	selectedID := ""
+	if selected := hv.GetSelected(); selected != nil {
+		selectedID = selected.RequestID
+	}
 	hv.requests = make([]HTTPRequest, 0, len(hv.requestMap))
 	for _, r := range hv.requestMap {
-		hv.requests = append(hv.requests, *r)
+		snapshot := *r
+		snapshot.Headers = maps.Clone(r.Headers)
+		hv.requests = append(hv.requests, snapshot)
 	}
 
 	// Sort by timestamp (chronological - oldest first, newest last)
 	sort.Slice(hv.requests, func(i, j int) bool {
-		return hv.requests[i].Timestamp.Before(hv.requests[j].Timestamp)
+		if !hv.requests[i].Timestamp.Equal(hv.requests[j].Timestamp) {
+			return hv.requests[i].Timestamp.Before(hv.requests[j].Timestamp)
+		}
+		return hv.requests[i].RequestID < hv.requests[j].RequestID
 	})
 
-	// Limit to max 1000 requests to prevent memory growth
-	const maxRequests = 1000
-	if len(hv.requests) > maxRequests {
-		// Remove oldest requests (at the beginning of the list)
-		oldRequests := hv.requests[:len(hv.requests)-maxRequests]
-		for _, r := range oldRequests {
-			delete(hv.requestMap, r.RequestID)
+	// Preserve inspection by request identity if following has been disabled.
+	for i := range hv.requests {
+		if hv.requests[i].RequestID == selectedID {
+			hv.selected = i
+			break
 		}
-		hv.requests = hv.requests[len(hv.requests)-maxRequests:]
 	}
 
 	// Auto-scroll to bottom when new requests arrive (newest at bottom)
 	if hv.autoScroll && len(hv.requests) > 0 {
 		hv.selected = len(hv.requests) - 1
-		hv.adjustOffset()
-	} else if hv.selected >= len(hv.requests) && len(hv.requests) > 0 {
-		// Adjust selection if needed when not auto-scrolling
-		hv.selected = len(hv.requests) - 1
+	} else if hv.selected >= len(hv.requests) {
+		hv.selected = max(0, len(hv.requests)-1)
 	}
+	hv.adjustOffset()
+	hv.dirty = false
 }
 
 // GetSelected returns the currently selected request
@@ -663,7 +716,7 @@ func (hv *HTTPView) renderRequestDetails(req *HTTPRequest, width, height int) st
 
 // Count returns the number of tracked requests
 func (hv *HTTPView) Count() int {
-	return len(hv.requests)
+	return len(hv.requestMap)
 }
 
 // Clear resets the HTTP view
@@ -673,4 +726,6 @@ func (hv *HTTPView) Clear() {
 	hv.selected = 0
 	hv.offset = 0
 	hv.autoScroll = true // Re-enable auto-scroll on clear
+	hv.retained = nil
+	hv.dirty = false
 }

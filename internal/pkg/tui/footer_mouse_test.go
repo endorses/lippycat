@@ -114,7 +114,8 @@ func TestFooterMouseSettingsInterfaceEditor(t *testing.T) {
 
 func TestFooterMouseSpaceCancelsSettingsInputAndPauses(t *testing.T) {
 	m := footerMouseModel(t, 3)
-	for range 4 {
+	// Mode, interface, promiscuous, packet buffer, event buffer, then BPF.
+	for range 5 {
 		m = updateEventRenderModel(t, m, tea.KeyMsg{Type: tea.KeyDown})
 	}
 	m = clickFooterHint(t, m, "Enter: edit/toggle")

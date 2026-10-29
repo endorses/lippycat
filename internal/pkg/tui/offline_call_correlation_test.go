@@ -15,6 +15,7 @@ func TestOfflinePublicationClearsForeignCallCorrelation(t *testing.T) {
 	foreign := CorrelatedCallUpdateMsg{CorrelatedCalls: []types.CorrelatedCallInfo{{CorrelationID: "foreign", Legs: []types.CallLegInfo{{CallID: "shared-call", HunterID: "foreign-hunter"}, {CallID: "second-leg", HunterID: "other-hunter"}}}}}
 	m, _ = m.handleCorrelatedCallUpdateMsg(foreign)
 	m, _ = m.handleCallUpdateMsg(CallUpdateMsg{Calls: []types.CallInfo{{CallID: "shared-call", Hunters: []string{"remote"}}}})
+	m.syncCallView() // Explicit detail inspection prepares the deferred projection.
 	m.uiState.CallsView.PrepareDetails(120, 50)
 	require.Contains(t, m.uiState.CallsView.RenderDetails(120, 50, true), "foreign-hunter")
 	failed := open
@@ -33,6 +34,7 @@ func TestOfflinePublicationClearsForeignCallCorrelation(t *testing.T) {
 	result.session.Calls = []types.CallInfo{{CallID: "shared-call", Hunters: []string{"Local"}}}
 	m, cleanup := m.completeOffline(result)
 	cleanup()
+	m.syncCallView()
 	m.uiState.CallsView.PrepareDetails(120, 50)
 	require.NotContains(t, m.uiState.CallsView.RenderDetails(120, 50, true), "foreign-hunter")
 }

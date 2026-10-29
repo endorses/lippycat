@@ -68,6 +68,7 @@ type EventsView struct {
 	detailsViewport         viewport.Model
 	detailsViewportReady    bool
 	detailsSelectedID       string
+	detailsDirty            bool
 	inspecting              bool
 	inspectedEvent          *EventItem
 	timelineCache           eventTimelineCache
@@ -122,12 +123,13 @@ func (v *EventsView) PrepareDetails(detailsWidth, detailsHeight int) {
 	if found {
 		selectedID = v.detailSelectionKey(item)
 	}
-	if v.detailsSelectedID == selectedID && found && !widthChanged {
+	if v.detailsSelectedID == selectedID && found && !widthChanged && !v.detailsDirty {
 		v.detailsViewport.SetYOffset(v.detailsViewport.YOffset)
 		return
 	}
 	if !found {
 		v.detailsSelectedID = ""
+		v.detailsDirty = false
 		v.detailsViewport.SetContent("")
 		v.detailsViewport.GotoTop()
 		return
@@ -135,6 +137,7 @@ func (v *EventsView) PrepareDetails(detailsWidth, detailsHeight int) {
 	selectionChanged := v.detailsSelectedID != selectedID
 	v.detailsSelectedID = selectedID
 	v.detailsViewport.SetContent(v.renderEventDetailsContent(item, contentWidth))
+	v.detailsDirty = false
 	if selectionChanged {
 		v.detailsViewport.GotoTop()
 	} else {
@@ -635,32 +638,13 @@ func (v *EventsView) SetRelatedPacketsAvailable(available bool) {
 // An asynchronous availability update belongs to the same selected event;
 // preserve the user's reading position while replacing only its notice.
 func (v *EventsView) invalidateRelatedDetails() {
-	if v.virtual {
-		if item, ok := v.DetailSelection(); ok && v.detailsViewportReady {
-			offset := v.detailsViewport.YOffset
-			v.detailsViewport.SetContent(v.renderEventDetailsContent(item, v.detailsViewport.Width))
-			v.detailsViewport.SetYOffset(offset)
-			return
-		}
+	if v.virtual || v.inspecting || v.offlinePacketNavigation {
+		// Retain the prepared identity so a notice update preserves scrolling.
+		// Hidden panes wait for explicit layout instead of formatting here.
+		v.detailsDirty = true
+	} else {
 		v.detailsSelectedID = ""
-		return
 	}
-	if v.inspecting && v.inspectedEvent != nil && v.detailsViewportReady {
-		offset := v.detailsViewport.YOffset
-		v.detailsViewport.SetContent(v.renderEventDetailsContent(*v.inspectedEvent, v.detailsViewport.Width))
-		v.detailsViewport.SetYOffset(offset)
-		return
-	}
-
-	if v.offlinePacketNavigation && v.detailsViewportReady && v.selectedID != "" && v.detailsSelectedID == v.selectedID {
-		if i := v.indexByID(v.selectedID); i >= 0 {
-			offset := v.detailsViewport.YOffset
-			v.detailsViewport.SetContent(v.renderEventDetailsContent(v.items[i], v.detailsViewport.Width))
-			v.detailsViewport.SetYOffset(offset)
-			return
-		}
-	}
-	v.detailsSelectedID = ""
 }
 
 func (v *EventsView) RenderTimeline(width, height int, focused bool) string {

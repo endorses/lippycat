@@ -4,6 +4,7 @@ package components
 
 import (
 	"fmt"
+	"maps"
 	"sort"
 	"strings"
 	"time"
@@ -50,6 +51,7 @@ type DNSQueriesView struct {
 	height      int
 	theme       themes.Theme
 	showDetails bool
+	dirty       bool // Retained data differs from the prepared presentation
 
 	// DNS query correlation for RTT calculation
 	// Key: transaction ID (uint16), Value: pending query info
@@ -186,26 +188,52 @@ func (dv *DNSQueriesView) UpdateFromPacket(pkt *types.PacketDisplay) {
 
 	query.LastSeen = pkt.Timestamp
 
-	// Rebuild sorted list
-	dv.rebuildQueryList()
+	// Presentation is prepared only when this view is visible.
+	dv.dirty = true
 }
 
-// rebuildQueryList rebuilds the sorted query list from the map
-func (dv *DNSQueriesView) rebuildQueryList() {
+// IsPresentationDirty reports whether retained data needs a presentation refresh.
+func (dv *DNSQueriesView) IsPresentationDirty() bool {
+	return dv.dirty
+}
+
+// PreparePresentation synchronizes the displayed snapshot with retained DNS data.
+// Ingestion and rendering do not rebuild this projection.
+func (dv *DNSQueriesView) PreparePresentation() {
+	if !dv.dirty {
+		return
+	}
+	selectedDomain := ""
+	if selected := dv.GetSelected(); selected != nil {
+		selectedDomain = selected.Domain
+	}
 	dv.queries = make([]DNSQuery, 0, len(dv.queryMap))
 	for _, q := range dv.queryMap {
-		dv.queries = append(dv.queries, *q)
+		snapshot := *q
+		snapshot.RecordTypes = maps.Clone(q.RecordTypes)
+		dv.queries = append(dv.queries, snapshot)
 	}
 
 	// Sort by query count (descending)
 	sort.Slice(dv.queries, func(i, j int) bool {
-		return dv.queries[i].QueryCount > dv.queries[j].QueryCount
+		if dv.queries[i].QueryCount != dv.queries[j].QueryCount {
+			return dv.queries[i].QueryCount > dv.queries[j].QueryCount
+		}
+		return dv.queries[i].Domain < dv.queries[j].Domain
 	})
 
-	// Adjust selection if needed
-	if dv.selected >= len(dv.queries) && len(dv.queries) > 0 {
-		dv.selected = len(dv.queries) - 1
+	// Keep the selected domain stable when activity changes the sort order.
+	for i := range dv.queries {
+		if dv.queries[i].Domain == selectedDomain {
+			dv.selected = i
+			break
+		}
 	}
+	if dv.selected >= len(dv.queries) {
+		dv.selected = max(0, len(dv.queries)-1)
+	}
+	dv.adjustOffset()
+	dv.dirty = false
 }
 
 // updateAverageRTT updates the average RTT for a domain query
@@ -710,7 +738,7 @@ func (dv *DNSQueriesView) renderQueryDetails(query *DNSQuery, width, height int)
 
 // Count returns the number of tracked domains
 func (dv *DNSQueriesView) Count() int {
-	return len(dv.queries)
+	return len(dv.queryMap)
 }
 
 // Clear resets the queries view
@@ -721,4 +749,5 @@ func (dv *DNSQueriesView) Clear() {
 	dv.orphanResponses = make(map[uint16]orphanDNSResponse)
 	dv.selected = 0
 	dv.offset = 0
+	dv.dirty = false
 }

@@ -16,6 +16,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/offline"
 	"github.com/endorses/lippycat/internal/pkg/remotecapture"
 	"github.com/endorses/lippycat/internal/pkg/tui/components"
+	"github.com/endorses/lippycat/internal/pkg/tui/store"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 )
@@ -112,6 +113,9 @@ func TestSSHRemoteTypedStreamReachesEventsAndReportsLegacyOmission(t *testing.T)
 			})
 			model := NewModel(64, 8, "", "", nil, false, true, "", false)
 			t.Cleanup(model.Shutdown)
+			// This delivery test retains the entire fixture, independent of a
+			// smaller event-buffer preference installed by other settings tests.
+			model.eventStore = store.NewEventStore(max(64, len(batch.Events)))
 			model.uiState.Width, model.uiState.Height = 200, 36
 			model.uiState.ViewMode = "events"
 			handler := newRemoteTUIEventHandler(nil, model.pendingRemoteEvents)
@@ -127,8 +131,14 @@ func TestSSHRemoteTypedStreamReachesEventsAndReportsLegacyOmission(t *testing.T)
 				}
 				updated, _ := model.Update(EventBatchMsg{Batches: batches})
 				model = updated.(Model)
-				received = true
-				return true
+				// STARTED controls may arrive separately from the data batch.
+				// Wait for the expected delivery rather than any control-only drain.
+				if legacy {
+					received = model.eventStore.Stats().TransportLost > 0
+				} else {
+					received = len(model.eventStore.Events()) > 0
+				}
+				return received
 			}, 5*time.Second, time.Millisecond)
 			require.True(t, received)
 			if legacy {
@@ -143,7 +153,7 @@ func TestSSHRemoteTypedStreamReachesEventsAndReportsLegacyOmission(t *testing.T)
 			model.uiState.SelectedProtocol = components.Protocol{Name: "SSH", BPFFilter: "protocol:SSH"}
 			model.syncEventsView()
 			selected, ok := model.uiState.EventsView.DetailSelection()
-			require.True(t, ok)
+			require.True(t, ok, "filtered event selection missing: stats=%+v, source events=%d", model.eventStore.Stats(), len(batch.Events))
 			event := selected.Event.(events.SSHEvent)
 			require.Equal(t, events.SSHRoleClient, event.Role)
 			require.Equal(t, "lippycat_fixture_client", event.SoftwareVersion)

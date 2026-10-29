@@ -44,6 +44,7 @@ type offlineBrowserState struct {
 	rows           int
 	current        *offlineBrowseResult
 	requested      bool
+	detailPending  bool // The retained pin has not yet been presented in a visible detail pane.
 	// Scroll retention contains only scalar identity/position, never leased packet data.
 	detailScroll       int
 	detailScrollCursor uint64
@@ -256,6 +257,9 @@ func (m *Model) syncOfflineBrowser() tea.Cmd {
 		cutoff := s.request
 		return func() tea.Msg { return offlineCleanupMsg{err: errors.Join(err, s.owner.drainBefore(done, cutoff))} }
 	}
+	if !m.presentationLayerVisible() {
+		return nil
+	}
 	if m.offlineBrowse == nil {
 		state, err := m.packetBrowserFor(m.offlineDataset())
 		if err != nil {
@@ -341,19 +345,14 @@ func (m Model) handleOfflineBrowse(msg offlineBrowseMsg) (Model, tea.Cmd) {
 	}
 	m.uiState.PacketList.SetVirtualPackets(m.offlinePacketCount(), r.page.Row, packets)
 	m.uiState.PacketList.SetAnalysisPending(r.token.Revision == offline.BaseRevision)
-	m.uiState.DetailsPanel.SetAnalysisPending(r.token.Revision == offline.BaseRevision)
 	m.uiState.DetailsPanel.SetPacket(nil)
-	if r.detail != nil {
-		m.uiState.DetailsPanel.SetPacket(&r.detail.Value.Packet)
-		if s.matchesDetailScroll(r.token, r.cursor) {
-			m.uiState.DetailsPanel.SetScrollOffset(s.detailScroll)
-		}
-	}
 	old := s.current
 	s.current = r
+	s.detailPending = r.detail != nil
 	s.owner.mu.Lock()
 	s.owner.current = r
 	s.owner.mu.Unlock()
+	m.updateDetailsPanel()
 	if err := msg.owner.release(old); err != nil {
 		return m, m.uiState.Toast.Show(err.Error(), components.ToastError, components.ToastDurationLong)
 	}
@@ -384,7 +383,7 @@ func offlinePageBudget(limits offline.ResourceLimits) uint64 {
 // An in-flight replacement has no pin and must not replace the saved position
 // with the loading viewport's zero offset.
 func (m *Model) rememberOfflineDetailScroll(s *offlineBrowserState) {
-	if s.current == nil || s.current.detail == nil {
+	if s.current == nil || s.current.detail == nil || s.detailPending {
 		return
 	}
 	_, _, s.detailScroll = m.uiState.DetailsPanel.ScrollState()

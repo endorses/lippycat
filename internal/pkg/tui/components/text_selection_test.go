@@ -104,6 +104,7 @@ func TestStatisticsTextSelectionContainsCardsAtEveryLayoutWidth(t *testing.T) {
 			s := NewStatisticsView()
 			s.SetSize(width, 12)
 			s.SetStatistics(&Statistics{TotalPackets: 10, ProtocolCounts: NewBoundedCounter(100), SourceCounts: NewBoundedCounter(100), DestCounts: NewBoundedCounter(100)})
+			s.PreparePresentation(true)
 			_ = s.View()
 			_, ok := s.TextSelectionAt(0, 0)
 			require.False(t, ok, "subview controls must remain clickable")

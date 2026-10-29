@@ -92,6 +92,9 @@ func (m *Model) requestOfflineRelated() tea.Cmd {
 		}
 		return nil
 	}
+	if !m.capturePresentationVisible() {
+		return nil
+	}
 	selected, ok := m.uiState.EventsView.DetailSelection()
 	if !ok {
 		m.cancelOfflineRelated()

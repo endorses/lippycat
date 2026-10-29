@@ -4,6 +4,7 @@ package components
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -41,6 +42,7 @@ type EmailView struct {
 	height      int
 	theme       themes.Theme
 	showDetails bool
+	dirty       bool // Retained data differs from the prepared presentation
 }
 
 // NewEmailView creates a new Email view
@@ -135,26 +137,52 @@ func (ev *EmailView) UpdateFromPacket(pkt *types.PacketDisplay) {
 
 	session.LastSeen = pkt.Timestamp
 
-	// Rebuild sorted list
-	ev.rebuildSessionList()
+	// Presentation is prepared only when this view is visible.
+	ev.dirty = true
 }
 
-// rebuildSessionList rebuilds the sorted session list from the map
-func (ev *EmailView) rebuildSessionList() {
+// IsPresentationDirty reports whether retained data needs a presentation refresh.
+func (ev *EmailView) IsPresentationDirty() bool {
+	return ev.dirty
+}
+
+// PreparePresentation synchronizes the displayed snapshot with retained sessions.
+// Ingestion and rendering do not rebuild this projection.
+func (ev *EmailView) PreparePresentation() {
+	if !ev.dirty {
+		return
+	}
+	selectedID := ""
+	if selected := ev.GetSelected(); selected != nil {
+		selectedID = selected.SessionID
+	}
 	ev.sessions = make([]EmailSession, 0, len(ev.sessionMap))
 	for _, s := range ev.sessionMap {
-		ev.sessions = append(ev.sessions, *s)
+		snapshot := *s
+		snapshot.RcptTo = slices.Clone(s.RcptTo)
+		ev.sessions = append(ev.sessions, snapshot)
 	}
 
 	// Sort by last seen (most recent first)
 	sort.Slice(ev.sessions, func(i, j int) bool {
-		return ev.sessions[i].LastSeen.After(ev.sessions[j].LastSeen)
+		if !ev.sessions[i].LastSeen.Equal(ev.sessions[j].LastSeen) {
+			return ev.sessions[i].LastSeen.After(ev.sessions[j].LastSeen)
+		}
+		return ev.sessions[i].SessionID < ev.sessions[j].SessionID
 	})
 
-	// Adjust selection if needed
-	if ev.selected >= len(ev.sessions) && len(ev.sessions) > 0 {
-		ev.selected = len(ev.sessions) - 1
+	// Keep the selected session stable when activity changes the sort order.
+	for i := range ev.sessions {
+		if ev.sessions[i].SessionID == selectedID {
+			ev.selected = i
+			break
+		}
 	}
+	if ev.selected >= len(ev.sessions) {
+		ev.selected = max(0, len(ev.sessions)-1)
+	}
+	ev.adjustOffset()
+	ev.dirty = false
 }
 
 // GetSelected returns the currently selected session
@@ -579,7 +607,7 @@ func (ev *EmailView) renderSessionDetails(session *EmailSession, width, height i
 
 // Count returns the number of tracked sessions
 func (ev *EmailView) Count() int {
-	return len(ev.sessions)
+	return len(ev.sessionMap)
 }
 
 // Clear resets the email view
@@ -588,4 +616,5 @@ func (ev *EmailView) Clear() {
 	ev.sessionMap = make(map[string]*EmailSession)
 	ev.selected = 0
 	ev.offset = 0
+	ev.dirty = false
 }

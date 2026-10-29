@@ -23,6 +23,7 @@ func changeViewFixture() (NodesView, []ProcessorInfo, *time.Time) {
 	n.SetSize(150, 20)
 	p := []ProcessorInfo{{Address: "processor-b", ConnectionState: ProcessorConnectionStateConnected, Hunters: []HunterInfo{{ID: "hunter", Hostname: "edge", CPUPercent: 10, MemoryRSSBytes: 1000000, ActiveFilters: 2, PacketsCaptured: 10}}}}
 	n.SetProcessors(p)
+	n.PreparePresentation()
 	return n, p, &now
 }
 
@@ -34,12 +35,14 @@ func TestNodesChangesRemoteBaselineAndExpiry(t *testing.T) {
 	p[0].Hunters[0].ActiveFilters = 15
 	n.SetProcessors(p)
 	assert.True(t, n.changeState[key].FiltersChanged)
+	n.PreparePresentation()
 	assert.Contains(t, ansi.Strip(n.View()), "+13")
 	*now = now.Add(500 * time.Millisecond)
 	n.SetProcessors(p)
 	*now = now.Add(500 * time.Millisecond)
 	assert.True(t, n.AdvanceChanges(*now))
 	assert.False(t, n.changeState[key].FiltersChanged)
+	n.PreparePresentation()
 	assert.NotContains(t, ansi.Strip(n.View()), "↑")
 	assert.False(t, n.AdvanceChanges(now.Add(time.Second)))
 	n.SetRemoteChanges(false)
@@ -83,16 +86,19 @@ func TestNodesChangesEventSlotFixedAndShortTerminals(t *testing.T) {
 	n.NodeJoined(p[0].Address, "new", "new-edge")
 	p[0].Hunters = append(p[0].Hunters, HunterInfo{ID: "new", Hostname: "new-edge"})
 	n.SetProcessors(p)
+	n.PreparePresentation()
 	assert.Equal(t, baselineHeight, len(strings.Split(n.View(), "\n")))
 	lines := strings.Split(ansi.Strip(n.View()), "\n")
 	assert.Contains(t, lines[len(lines)-1], "new-edge joined")
 	*now = now.Add(30 * time.Second)
 	n.AdvanceChanges(*now)
+	n.PreparePresentation()
 	assert.Equal(t, baselineHeight, len(strings.Split(n.View(), "\n")))
 	assert.Empty(t, n.recentChange)
 	n.SetSize(40, 5)
 	assert.Zero(t, n.recentEventHeight())
 	assert.Equal(t, 5, n.viewport.Height)
+	n.PreparePresentation()
 	assert.Len(t, strings.Split(n.View(), "\n"), 5)
 }
 
@@ -104,6 +110,7 @@ func TestNodesChangesEventSlotExcludedFromInputAndScrollbar(t *testing.T) {
 	n.SetSize(150, 10)
 	n.SetProcessors(p)
 	n.selectedIndex, n.selectedProcessorAddr = -1, p[0].Address
+	n.PreparePresentation()
 	n.viewport.SetYOffset(0)
 	// Guard the reserved event line even if an offscreen node has that content
 	// line number. Mouse coordinates include five lines of surrounding TUI.
@@ -138,9 +145,11 @@ func TestNodesChangesQuietAndViewSwitchPreserveExpiry(t *testing.T) {
 	p[0].Hunters[0].ActiveFilters = 15
 	p[0].Hunters[0].MemoryRSSBytes = 2000000
 	n.SetProcessors(p)
+	n.PreparePresentation()
 	before := ansi.Strip(n.View())
 	n.SetHighlightMode("quiet")
 	assert.Equal(t, "quiet", n.highlightMode)
+	n.PreparePresentation()
 	assert.Equal(t, before, ansi.Strip(n.View()), "quiet keeps textual change markers")
 	key := nodesview.NodeKey{ProcessorAddr: p[0].Address, HunterID: "hunter"}
 	change := n.changeState[key]
@@ -148,11 +157,13 @@ func TestNodesChangesQuietAndViewSwitchPreserveExpiry(t *testing.T) {
 	require.True(t, n.ToggleView())
 	assert.Equal(t, "graph", n.GetViewMode())
 	assert.Equal(t, change, n.changeState[key])
+	n.PreparePresentation()
 	assert.Contains(t, ansi.Strip(n.View()), "+13")
 	*now = now.Add(500 * time.Millisecond)
 	n.AdvanceChanges(*now)
 	assert.False(t, n.changeState[key].FiltersChanged)
 	require.True(t, n.ToggleView())
+	n.PreparePresentation()
 	assert.NotContains(t, ansi.Strip(n.View()), "↑", "switching back cannot replay expired cues")
 	n.SetHighlightMode("unknown")
 	assert.Equal(t, "normal", n.highlightMode)
@@ -167,9 +178,11 @@ func TestNodesChangesExpiryPreservesScrollPosition(t *testing.T) {
 	n.SetProcessors(p)
 	p[0].Hunters[0].ActiveFilters = 90
 	n.SetProcessors(p)
+	n.PreparePresentation()
 	n.viewport.SetYOffset(10)
 	require.Equal(t, 10, n.viewport.YOffset)
 	*now = now.Add(time.Second)
 	require.True(t, n.AdvanceChanges(*now))
+	n.PreparePresentation()
 	assert.Equal(t, 10, n.viewport.YOffset)
 }

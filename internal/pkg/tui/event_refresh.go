@@ -23,7 +23,7 @@ func presentationRefreshPolicy(base time.Duration, recentDropRate int64) (interv
 // Ingestion marks dirty even while another tab/view is active; entering the
 // event view explicitly synchronizes that retained state.
 func (m *Model) refreshEventsView(now time.Time) {
-	if !m.eventViewDirty || m.uiState.Tabs.GetActive() != 0 || m.uiState.ViewMode != "events" {
+	if !m.eventViewDirty || !m.capturePresentationVisible() || m.uiState.ViewMode != "events" {
 		return
 	}
 	interval, _ := presentationRefreshPolicy(m.packetListUpdateInterval, GetBridgeStats().RecentDropRate)

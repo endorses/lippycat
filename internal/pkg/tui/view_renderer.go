@@ -22,6 +22,9 @@ func (m Model) View() string {
 	if m.textSelection != nil && m.textSelectionAllowed() {
 		return m.textSelection.View()
 	}
+	if m.uiState.DevConsole != nil && m.uiState.DevConsole.IsVisible() {
+		return m.uiState.DevConsole.View()
+	}
 
 	if m.uiState.Tabs.GetActive() == 0 && m.responsiveCaptureView() {
 		header, tabs, bottom := m.captureChrome()
@@ -30,9 +33,6 @@ func (m Model) View() string {
 			if part != "" {
 				parts = append(parts, part)
 			}
-		}
-		if m.uiState.DevConsole != nil && m.uiState.DevConsole.IsVisible() {
-			return m.uiState.DevConsole.View()
 		}
 		view := fitCapturePane(strings.Join(parts, "\n"), m.uiState.Width, m.uiState.Height)
 		return m.overlayToast(view)
@@ -74,11 +74,6 @@ func (m Model) View() string {
 	bottomArea := m.renderBottomArea(footerView)
 
 	fullView := lipgloss.JoinVertical(lipgloss.Left, mainView, bottomArea)
-
-	// Render dev console overlay if visible (LOG_LEVEL=DEBUG only)
-	if m.uiState.DevConsole != nil && m.uiState.DevConsole.IsVisible() {
-		return m.uiState.DevConsole.View()
-	}
 
 	return m.overlayToast(fitCapturePane(fullView, m.uiState.Width, m.uiState.Height))
 }

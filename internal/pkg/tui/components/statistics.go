@@ -290,7 +290,11 @@ type StatisticsView struct {
 	maxTalkersShown int           // Number of top talkers to show (default 10)
 
 	// Phase 4: Distributed mode
-	distributedStats *DistributedStats // Aggregated distributed fleet statistics
+	distributedStats      *DistributedStats // Aggregated distributed fleet statistics
+	pendingHunters        []HunterInfo
+	pendingProcessors     []ProcessorInfo
+	distributedDirty      bool
+	distributedUpdateTime time.Time
 
 	// Phase 5: Protocol-specific stats
 	tlsObservationsComplete bool
@@ -298,6 +302,9 @@ type StatisticsView struct {
 	protocolRegistry        *ProtocolStatsRegistry // Registry of protocol stats providers
 	voipProvider            *VoIPStatsProvider     // VoIP-specific stats provider
 	selectedProtocol        string                 // Currently selected protocol filter
+	pendingCalls            []Call
+	pendingActiveCalls      int
+	voipDirty               bool
 
 	// Phase 6: TUI process metrics
 	cpuTracker *CPUTracker // CPU usage history for sparkline
@@ -346,6 +353,9 @@ func NewStatisticsView() StatisticsView {
 
 // SetTheme updates the theme
 func (s *StatisticsView) SetTheme(theme themes.Theme) {
+	if s.theme != theme {
+		s.dirty = true
+	}
 	s.theme = theme
 	if s.queueBar != nil {
 		s.queueBar.SetTheme(theme)
@@ -394,10 +404,6 @@ func (s *StatisticsView) SetSize(width, height int) {
 	if !s.ready {
 		s.viewport = viewport.New(s.width, height)
 		s.ready = true
-		// Set initial content if stats are already available
-		if s.stats != nil {
-			s.viewport.SetContent(s.renderContent())
-		}
 	} else {
 		s.viewport.Width = s.width
 		s.viewport.Height = height
@@ -425,10 +431,11 @@ func (s *StatisticsView) SetBridgeStats(bridgeStats *BridgeStatistics) {
 
 // SetVisible marks whether the statistics tab is currently visible
 func (s *StatisticsView) SetVisible(visible bool) {
-	s.isVisible = visible
-	if visible {
-		s.dirty = true // Force re-render when becoming visible
+	if visible && !s.isVisible {
+		s.dirty = true
+		s.lastRender = time.Time{} // Catch up immediately on entry.
 	}
+	s.isVisible = visible
 }
 
 // RecordRates records rate samples based on current statistics.
@@ -455,8 +462,8 @@ func (s *StatisticsView) UpdateTUIMetrics(cpuPercent float64, memoryRSSBytes uin
 	}
 
 	// Record active call sample for VoIP sparkline (synchronized with CPU)
-	if s.voipProvider != nil {
-		s.voipProvider.RecordActiveCallSample()
+	if s.voipProvider != nil && s.voipProvider.activeCallTracker != nil {
+		s.voipProvider.activeCallTracker.Record(s.pendingActiveCalls)
 	}
 
 	s.dirty = true
@@ -497,17 +504,48 @@ func (s *StatisticsView) UpdateDropsFromBridge() {
 
 // GetDistributedStats returns the distributed fleet statistics.
 func (s *StatisticsView) GetDistributedStats() *DistributedStats {
+	s.prepareDistributedStats()
 	return s.distributedStats
 }
 
 // UpdateDistributedStats updates the distributed stats from hunter/processor data.
 // This is called when HunterStatusMsg is received.
 func (s *StatisticsView) UpdateDistributedStats(hunters []HunterInfo, processors []ProcessorInfo) {
+	// Retain one owned snapshot, replacing superseded deliveries. Nested fields
+	// unused by statistics are discarded rather than sharing mutable node state.
+	s.pendingHunters = statisticsHunterSnapshot(hunters)
+	s.pendingProcessors = append([]ProcessorInfo(nil), processors...)
+	for i := range s.pendingProcessors {
+		s.pendingProcessors[i].Hunters = statisticsHunterSnapshot(processors[i].Hunters)
+		s.pendingProcessors[i].ProcessorPath = nil
+		s.pendingProcessors[i].CaptureInterfaces = nil
+	}
+	s.distributedUpdateTime = time.Now()
+	s.distributedDirty = true
+	s.dirty = true
+}
+
+func statisticsHunterSnapshot(hunters []HunterInfo) []HunterInfo {
+	snapshot := append([]HunterInfo(nil), hunters...)
+	for i := range snapshot {
+		snapshot[i].MediaAdmission = nil
+		snapshot[i].Capabilities = nil
+		snapshot[i].Interfaces = nil
+	}
+	return snapshot
+}
+
+func (s *StatisticsView) prepareDistributedStats() {
+	if !s.distributedDirty {
+		return
+	}
+	hunters, processors := s.pendingHunters, s.pendingProcessors
 	if s.distributedStats == nil {
 		s.distributedStats = NewDistributedStats()
 	}
 
 	ds := s.distributedStats
+	*ds = DistributedStats{} // Include percentage/average fields when a fleet empties.
 
 	// Reset counters
 	ds.TotalProcessors = len(processors)
@@ -663,12 +701,15 @@ func (s *StatisticsView) UpdateDistributedStats(hunters []HunterInfo, processors
 		ds.OverallDropRate = float64(ds.TotalPacketsDropped) / float64(ds.TotalPacketsCaptured) * 100
 	}
 
-	ds.LastUpdate = time.Now()
-	s.dirty = true
+	ds.LastUpdate = s.distributedUpdateTime
+	s.distributedDirty = false
 }
 
 // HasDistributedData returns true if there is distributed data available.
 func (s *StatisticsView) HasDistributedData() bool {
+	if s.distributedDirty {
+		return len(s.pendingHunters) > 0
+	}
 	return s.distributedStats != nil && s.distributedStats.TotalHunters > 0
 }
 
@@ -676,8 +717,27 @@ func (s *StatisticsView) HasDistributedData() bool {
 // This should be called whenever the call list changes.
 func (s *StatisticsView) UpdateVoIPCalls(calls []Call) {
 	if s.voipProvider != nil {
-		s.voipProvider.UpdateCalls(calls)
+		s.pendingCalls = make([]Call, len(calls))
+		s.pendingActiveCalls = 0
+		for i, call := range calls {
+			// Retain only metric inputs, without call content or endpoint arrays.
+			s.pendingCalls[i] = Call{
+				State: call.State, Codec: call.Codec, MOS: call.MOS,
+				Jitter: call.Jitter, PacketLoss: call.PacketLoss, Duration: call.Duration,
+			}
+			if call.State == CallStateActive {
+				s.pendingActiveCalls++
+			}
+		}
+		s.voipDirty = true
 		s.dirty = true
+	}
+}
+
+func (s *StatisticsView) prepareVoIPStats() {
+	if s.voipDirty && s.voipProvider != nil {
+		s.voipProvider.UpdateCalls(s.pendingCalls)
+		s.voipDirty = false
 	}
 }
 
@@ -701,6 +761,9 @@ func (s *StatisticsView) HasProtocolStats() bool {
 		return false
 	}
 	provider := s.protocolRegistry.Get(s.selectedProtocol)
+	if provider == s.voipProvider && s.voipDirty {
+		return len(s.pendingCalls) > 0
+	}
 	return provider != nil && provider.IsActive()
 }
 
@@ -919,6 +982,23 @@ func (s *StatisticsView) Update(msg tea.Msg) tea.Cmd {
 	return cmd
 }
 
+// PreparePresentation refreshes derived metrics and rendered content for a visible
+// statistics view. Pass true for immediate user interactions; periodic refreshes
+// retain the existing 500 ms presentation cadence.
+func (s *StatisticsView) PreparePresentation(force ...bool) {
+	immediate := len(force) > 0 && force[0]
+	if !immediate && !s.lastRender.IsZero() && time.Since(s.lastRender) < 500*time.Millisecond {
+		return
+	}
+	s.prepareDistributedStats()
+	s.prepareVoIPStats()
+	if s.ready && s.dirty {
+		s.viewport.SetContent(s.renderContent())
+		s.dirty = false
+		s.lastRender = time.Now()
+	}
+}
+
 // View renders the statistics view
 func (s *StatisticsView) View() string {
 	if !s.ready {
@@ -933,15 +1013,6 @@ func (s *StatisticsView) View() string {
 			Height(s.height)
 		empty := emptyStyle.Render("No statistics available yet...")
 		return OverlayScrollbar(empty, s.displayWidth-1, 0, RenderScrollbar(0, s.height, 0, s.height, s.theme))
-	}
-
-	// Lazy rendering: only re-render if dirty and throttle to max 2Hz (500ms)
-	// This avoids expensive GetTopN() sorts on every 50ms tick
-	const renderThrottle = 500 * time.Millisecond
-	if s.dirty && time.Since(s.lastRender) >= renderThrottle {
-		s.viewport.SetContent(s.renderContent())
-		s.dirty = false
-		s.lastRender = time.Now()
 	}
 
 	view := s.viewport.View()

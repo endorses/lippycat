@@ -56,6 +56,7 @@ func TestOfflineEmptyDatasetStatisticsRemainVisible(t *testing.T) {
 	s := NewStatisticsView()
 	s.SetSize(100, 30)
 	s.SetOfflineStatistics(offline.Statistics{}, offline.Statistics{})
+	s.PreparePresentation(true)
 	require.Contains(t, s.View(), "Global dataset: 0 packets")
 	require.Contains(t, s.View(), "Matching query: 0 packets")
 }
@@ -64,6 +65,7 @@ func TestClearOfflineStatisticsImmediatelyRemovesScope(t *testing.T) {
 	s := NewStatisticsView()
 	s.SetSize(100, 30)
 	s.SetOfflineStatistics(offline.Statistics{Packets: 10000}, offline.Statistics{Packets: 3})
+	s.PreparePresentation(true)
 	require.Contains(t, s.View(), "Global dataset: 10000 packets")
 	s.ClearOfflineStatistics()
 	s.SetStatistics(&Statistics{
@@ -72,6 +74,7 @@ func TestClearOfflineStatisticsImmediatelyRemovesScope(t *testing.T) {
 		SourceCounts:   NewBoundedCounter(10000),
 		DestCounts:     NewBoundedCounter(10000),
 	})
+	s.PreparePresentation(true)
 	require.NotContains(t, s.View(), "Global dataset")
 	require.NotContains(t, s.View(), "Matching query")
 }

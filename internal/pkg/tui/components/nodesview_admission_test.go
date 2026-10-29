@@ -23,6 +23,7 @@ func TestNodesViewAdmissionSelectedStatusBothLayouts(t *testing.T) {
 			n.selectedIndex = -1
 			n.UpdateMediaAdmission("example:5555", status)
 			status.Scopes[0].Reason = "still private"
+			n.PreparePresentation()
 			output := ansi.Strip(n.View())
 			require.Contains(t, output, "unknown calls 2")
 			require.Contains(t, output, "degraded 2s")
@@ -40,6 +41,7 @@ func TestNodesViewAdmissionSelectedStatusBothLayouts(t *testing.T) {
 			n.SetProcessors([]ProcessorInfo{{Address: "example:5555", Hunters: []types.HunterInfo{{ID: "edge", MediaAdmission: status}}}})
 			n.selectedIndex = 0
 			n.updateViewportContent()
+			n.PreparePresentation()
 			require.Contains(t, ansi.Strip(n.View()), "unknown calls 2")
 		})
 	}
@@ -52,6 +54,7 @@ func TestNodesViewAdmissionOlderPeerAbsentReplayDiagnostics(t *testing.T) {
 	n.selectedProcessorAddr = "example:5555"
 	n.selectedIndex = -1
 	n.UpdateMediaAdmission("example:5555", &management.MediaAdmissionStatus{Enabled: true, Scopes: []*management.MediaAdmissionScope{{Domain: 1, State: "enforcing"}}})
+	n.PreparePresentation()
 	output := ansi.Strip(n.View())
 	require.Contains(t, output, "RTP admission domain 1: enforcing")
 	require.NotContains(t, output, "Replay guards", "older peers do not report a replay pool or configured window")

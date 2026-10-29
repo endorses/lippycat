@@ -225,6 +225,9 @@ func (m *Model) prepareCaptureLayout() {
 	if previousInspection == "packets" && m.captureInspectionMode != "packets" {
 		m.updateDetailsPanel()
 	}
+	if !m.capturePresentationVisible() {
+		return
+	}
 	switch m.uiState.ViewMode {
 	case "events":
 		m.prepareEventsViewLayout()

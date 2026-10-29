@@ -135,16 +135,9 @@ func (m *Model) setCaptureView(view string) {
 	m.uiState.ViewMode = view
 	if view == "events" {
 		m.eventStore.SetKindFilter(eventKindsForProtocol(m.uiState.SelectedProtocol.Name))
-		m.syncEventsView()
-		return
+		m.eventViewDirty = true
 	}
-	if view == "packets" && m.offlineSession == nil {
-		if !m.packetStore.HasFilter() {
-			m.uiState.PacketList.SetPackets(m.getPacketsInOrder())
-		} else {
-			m.uiState.PacketList.SetPackets(m.packetStore.FilteredPackets)
-		}
-	}
+	m.syncVisiblePresentationOnEntry()
 }
 
 // moveEventSelection starts relative navigation from the event the user sees.
@@ -269,7 +262,7 @@ func (m *Model) syncEventsViewOnTabEntry() {
 // prepareEventsViewLayout owns the dimensions used by event rendering and
 // hit-testing, and prepares details before Bubble Tea calls View.
 func (m *Model) prepareEventsViewLayout() {
-	if m.uiState.EventsView == nil || m.uiState.ViewMode != "events" {
+	if m.uiState.EventsView == nil || m.uiState.ViewMode != "events" || !m.capturePresentationVisible() {
 		return
 	}
 	l := m.captureLayout()
@@ -279,6 +272,7 @@ func (m *Model) prepareEventsViewLayout() {
 	} else {
 		m.uiState.EventsView.PrepareLayout(l.List.Width, l.List.Height, l.Details.Width, l.Details.Height)
 	}
+	m.restoreOfflineEventDetailScroll()
 }
 
 func (m *Model) syncTLSObservationStatistics() {

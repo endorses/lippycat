@@ -81,6 +81,7 @@ func TestModelRelatedPacketCaptureIdentity(t *testing.T) {
 
 func TestModelRelatedPacketNoticeFollowsRetentionAndSelection(t *testing.T) {
 	m := NewModel(2, 8, "", "", nil, false, true, "", true)
+	m.uiState.Tabs.SetActive(0)
 	m.uiState.ViewMode = "events"
 	m.uiState.EventShowDetails = true
 	m.uiState.Width, m.uiState.Height = 160, 30

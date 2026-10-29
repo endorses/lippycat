@@ -58,8 +58,10 @@ func TestNodeResourceLevelsSurviveQuietResizeAndViewChanges(t *testing.T) {
 	}
 	want := nodesview.NodeChanges{CPU: nodesview.ResourceHigh, Memory: nodesview.ResourceHigh}
 	require.Equal(t, want, n.changeState[key])
+	n.PreparePresentation()
 	before := n.View()
 	n.SetHighlightMode("quiet")
+	n.PreparePresentation()
 	assert.Equal(t, before, n.View(), "quiet does not suppress persistent foregrounds")
 	assert.NotContains(t, ansi.Strip(n.View()), "↑")
 	assert.NotContains(t, ansi.Strip(n.View()), "↓")
@@ -69,6 +71,7 @@ func TestNodeResourceLevelsSurviveQuietResizeAndViewChanges(t *testing.T) {
 	n.SetSize(100, 20)
 	require.True(t, n.ToggleView())
 	assert.Equal(t, want, n.changeState[key])
+	n.PreparePresentation()
 	assert.Contains(t, ansi.Strip(n.View()), "360%")
 	n.ResetChanges()
 	assert.Equal(t, nodesview.NodeChanges{}, n.changeState[key])

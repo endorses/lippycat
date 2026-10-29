@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/endorses/lippycat/internal/pkg/offline"
 	"github.com/endorses/lippycat/internal/pkg/tui/components"
 	"github.com/endorses/lippycat/internal/pkg/voip"
 )
@@ -19,10 +20,22 @@ func (m *Model) getPacketsInOrder() []components.PacketDisplay {
 // updateDetailsPanel updates the details panel with the currently selected packet
 func (m *Model) updateDetailsPanel() {
 	if m.offlineSession != nil {
+		if !m.packetDetailsVisible() {
+			return
+		}
 		s := m.offlineBrowse
 		// An unchanged selection already has its detail or loading/error state
 		// managed by the browser. Repeated navigation must preserve that state.
 		if s != nil && s.requested && s.cursor == m.uiState.PacketList.LogicalCursor() {
+			if s.detailPending && s.current != nil && s.current.cursor == s.cursor && s.current.detail != nil {
+				r := s.current
+				m.uiState.DetailsPanel.SetAnalysisPending(r.token.Revision == offline.BaseRevision)
+				m.uiState.DetailsPanel.SetPacket(&r.detail.Value.Packet)
+				if s.matchesDetailScroll(r.token, r.cursor) {
+					m.uiState.DetailsPanel.SetScrollOffset(s.detailScroll)
+				}
+				s.detailPending = false
+			}
 			return
 		}
 		if s == nil || s.current == nil || s.current.detail == nil || s.current.cursor != m.uiState.PacketList.LogicalCursor() {
@@ -36,6 +49,9 @@ func (m *Model) updateDetailsPanel() {
 
 	if len(packets) == 0 {
 		m.uiState.DetailsPanel.SetPacket(nil)
+		return
+	}
+	if !m.packetDetailsVisible() {
 		return
 	}
 
@@ -139,6 +155,7 @@ func (m *Model) updatePacketListIncremental() {
 	if m.offlineSession != nil {
 		return
 	}
+	m.packetViewDirty = false
 	hasFilter := m.packetStore.HasFilter()
 
 	// Detect filter state change (requires full refresh)
@@ -263,6 +280,7 @@ func (m *Model) processPendingPackets(packets []components.PacketDisplay) {
 
 	// Add packets to store in batch (single lock acquisition)
 	m.packetStore.AddPacketBatch(filteredPackets)
+	m.packetViewDirty = true
 	m.eventViewDirty = true // Packet retention can change the selected event's related-packet notice.
 
 	// Live local statistics come from the exact pre-sampling ingress accumulator.

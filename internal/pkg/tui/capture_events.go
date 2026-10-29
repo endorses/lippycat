@@ -157,6 +157,7 @@ func (m Model) handlePacketBatchMsg(msg PacketBatchMsg) (Model, tea.Cmd) {
 
 		// Add packets to store in batch (single lock acquisition)
 		m.packetStore.AddPacketBatch(filteredPackets)
+		m.packetViewDirty = true
 		m.eventViewDirty = true
 
 		// Update statistics for all packets in batch (single view update at the end)
@@ -194,23 +195,7 @@ func (m Model) handlePacketBatchMsg(msg PacketBatchMsg) (Model, tea.Cmd) {
 			m.backgroundProcessor.SubmitBatch(filteredPackets, linkType)
 		}
 
-		// Packet and event presentation share the same pressure policy.
-		updateInterval, moderatePressure := presentationRefreshPolicy(m.packetListUpdateInterval, GetBridgeStats().RecentDropRate)
-		now := time.Now()
-
-		if now.Sub(m.lastPacketListUpdate) >= updateInterval {
-			m.updatePacketListIncremental()
-			m.lastPacketListUpdate = now
-		}
-
-		// Update details panel if showing details (throttled to reduce CPU usage)
-		// Skip details updates entirely when under moderate/severe pressure (expensive hex dumps)
-		if m.uiState.ShowDetails && !moderatePressure {
-			if now.Sub(m.lastDetailsPanelUpdate) >= m.detailsPanelUpdateInterval {
-				m.updateDetailsPanel()
-				m.lastDetailsPanelUpdate = now
-			}
-		}
+		// Presentation is coalesced by the recurring tick or explicit interaction.
 	}
 	return m, nil
 }
@@ -240,6 +225,7 @@ func (m Model) handlePacketMsg(msg PacketMsg) (Model, tea.Cmd) {
 
 		// Add packet using PacketStore method
 		m.packetStore.AddPacket(packet)
+		m.packetViewDirty = true
 		m.eventViewDirty = true
 
 		// Update statistics counters (lightweight, no view rebuild)
@@ -267,22 +253,7 @@ func (m Model) handlePacketMsg(msg PacketMsg) (Model, tea.Cmd) {
 			m.backgroundProcessor.Submit(packet, packet.LinkType)
 		}
 
-		// Packet and event presentation share the same pressure policy.
-		updateInterval, moderatePressure := presentationRefreshPolicy(m.packetListUpdateInterval, GetBridgeStats().RecentDropRate)
-		now := time.Now()
-
-		if now.Sub(m.lastPacketListUpdate) >= updateInterval {
-			m.updatePacketListIncremental()
-			m.lastPacketListUpdate = now
-		}
-
-		// Update details panel if showing details (skip when under moderate/severe pressure)
-		if m.uiState.ShowDetails && !moderatePressure {
-			if now.Sub(m.lastDetailsPanelUpdate) >= m.detailsPanelUpdateInterval {
-				m.updateDetailsPanel()
-				m.lastDetailsPanelUpdate = now
-			}
-		}
+		// Presentation is coalesced by the recurring tick or explicit interaction.
 	}
 	return m, nil
 }
@@ -330,16 +301,8 @@ func (m Model) handleCallUpdateMsg(msg CallUpdateMsg) (Model, tea.Cmd) {
 	// Add/update calls in the store (doesn't replace entire list)
 	m.callStore.AddOrUpdateCalls(tuiCalls)
 
-	// Update the CallsView with filtered or all calls
-	allCalls := m.callStore.GetCallsInOrder()
-	if m.callStore.HasFilter() {
-		m.uiState.CallsView.SetCalls(m.callStore.GetFilteredCalls())
-	} else {
-		m.uiState.CallsView.SetCalls(allCalls)
-	}
-
-	// Update VoIP stats provider for Statistics tab
-	m.uiState.StatisticsView.UpdateVoIPCalls(allCalls)
+	m.callViewDirty = true
+	m.callStatisticsDirty = true
 
 	return m, nil
 }

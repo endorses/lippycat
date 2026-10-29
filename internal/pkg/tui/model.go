@@ -191,6 +191,12 @@ type Model struct {
 	eventViewDirty      bool
 	lastEventViewUpdate time.Time
 
+	packetViewDirty               bool
+	callViewDirty                 bool
+	callStatisticsDirty           bool
+	lastCapturePresentationUpdate time.Time
+	lastNodesPresentationUpdate   time.Time
+
 	// Rate tracking - record rates every 1 second for statistics sparklines
 	lastRateRecord time.Time // Last time rate was recorded
 
@@ -436,6 +442,20 @@ func (m *Model) Shutdown() {
 
 // Update handles messages and updates the model
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	previousTab, previousView := m.uiState.Tabs.GetActive(), m.uiState.ViewMode
+	previousLayerVisible := m.presentationLayerVisible()
+	previousSession, previousRevision := m.offlineSession, m.offlineView
+	explicitPresentation := false
+	switch msg.(type) {
+	case tea.KeyMsg, tea.WindowSizeMsg, tea.ResumeMsg:
+		explicitPresentation = true
+	case tea.MouseMsg:
+		explicitPresentation = msg.(tea.MouseMsg).Action == tea.MouseActionPress
+	}
+	if explicitPresentation {
+		// Explicit interaction starts from the current visible projection.
+		m.refreshVisiblePresentation(time.Now(), true)
+	}
 	var cancelCmd tea.Cmd
 	var modalCmd tea.Cmd
 	modalHandled := false
@@ -486,6 +506,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	cmd = tea.Batch(modalCmd, cancelCmd, cmd)
 	if next, ok := updated.(Model); ok {
+		if explicitPresentation || previousTab != next.uiState.Tabs.GetActive() || previousView != next.uiState.ViewMode ||
+			previousLayerVisible != next.presentationLayerVisible() || previousSession != next.offlineSession || previousRevision != next.offlineView {
+			next.refreshVisiblePresentation(time.Now(), true)
+		}
 		if !next.textSelectionAllowed() {
 			next.captureResizeDrag = nil
 		}
@@ -646,11 +670,12 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.offlineProgress.Elapsed = time.Since(m.offlineStarted)
 			}
 			if m.metricsCollector != nil {
+				m.syncCallStatistics()
 				metrics := m.metricsCollector.Get()
 				m.uiState.StatisticsView.UpdateTUIMetrics(metrics.CPUPercent, metrics.MemoryRSSBytes)
 			}
 			if !m.offlineOpening {
-				m.refreshEventsView(time.Now())
+				m.refreshVisiblePresentation(time.Now(), false)
 			}
 			return m, slowTickCmd()
 		}

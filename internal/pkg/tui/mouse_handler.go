@@ -85,9 +85,7 @@ func (m Model) handleMouse(msg tea.MouseMsg) (Model, tea.Cmd) {
 		if clickedTab >= 0 {
 			m.scrollDrag = ""
 			m.uiState.Tabs.SetActive(clickedTab)
-			if clickedTab == 0 && m.uiState.ViewMode == "events" {
-				m.syncEventsViewOnTabEntry()
-			}
+			m.syncVisiblePresentationOnEntry()
 			// Trigger async content loading when switching to Help tab
 			if clickedTab == 4 && m.uiState.HelpView.NeedsContentLoad() {
 				return m, m.uiState.HelpView.LoadContentAsync()

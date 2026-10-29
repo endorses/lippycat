@@ -75,6 +75,8 @@ type NodesView struct {
 	showModal               bool           // Whether add node modal is visible
 	viewport                viewport.Model // Viewport for scrolling
 	ready                   bool           // Whether viewport is initialized
+	presentationDirty       bool           // Node content needs to be formatted for display
+	selectionScrollPending  bool           // Preserve user scrolling for highlight-only changes
 	viewMode                string         // "table" or "graph" - current view mode
 	graphViewTargetAddr     string         // The processor address whose graph is being viewed (stays fixed in graph mode)
 
@@ -876,13 +878,33 @@ func (n *NodesView) GetHuntersForProcessor(processorAddr string) []HunterInfo {
 	return []HunterInfo{}
 }
 
-// updateViewportContent updates the viewport with current content
+// updateViewportContent invalidates presentation without formatting hidden nodes.
 func (n *NodesView) updateViewportContent() {
-	if !n.ready {
+	n.presentationDirty = true
+	n.selectionScrollPending = true
+}
+
+// IsPresentationDirty reports whether the viewport needs a presentation refresh.
+func (n *NodesView) IsPresentationDirty() bool {
+	return n.presentationDirty
+}
+
+// PreparePresentation refreshes the visible viewport after retained node state
+// changes. Source updates and rendering do not format viewport content.
+func (n *NodesView) PreparePresentation() {
+	if !n.ready || !n.presentationDirty {
 		return
 	}
+	offset := n.viewport.YOffset
 	n.viewport.SetContent(n.renderContent())
-	n.scrollToSelection()
+	if n.selectionScrollPending {
+		n.scrollToSelection()
+	} else {
+		// Highlight expiry must not recenter graphs or undo manual scrolling.
+		n.viewport.SetYOffset(offset)
+	}
+	n.presentationDirty = false
+	n.selectionScrollPending = false
 }
 
 // scrollToSelection scrolls the viewport to keep the selected node visible

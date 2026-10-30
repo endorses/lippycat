@@ -64,7 +64,7 @@ func NewStreamingWriter(config Config, filterFunc FilterFunc) (*StreamingWriter,
 	}
 
 	// Create PCAP writer
-	pcapWriter := pcapgo.NewWriter(file)
+	pcapWriter := pcapgo.NewWriterNanos(file)
 	if err := pcapWriter.WriteFileHeader(config.Snaplen, config.LinkType); err != nil {
 		if closeErr := file.Close(); closeErr != nil {
 			logger.Error("Failed to close file during error cleanup", "error", closeErr, "file", config.FilePath)
@@ -112,6 +112,12 @@ func (w *StreamingWriter) WritePacket(pkt types.PacketDisplay) error {
 		return nil // Packet filtered out
 	}
 
+	ci, rawData, err := PacketDisplayToGopacket(pkt)
+	if err == nil {
+		if err := ValidateCaptureInfo(ci, rawData, w.config.Snaplen); err != nil {
+			return err
+		}
+	}
 	select {
 	case w.packetChan <- pkt:
 		return nil
@@ -182,6 +188,9 @@ func (w *StreamingWriter) writePacketToFile(pkt types.PacketDisplay) error {
 		return nil
 	}
 
+	if err := ValidateCaptureInfo(ci, rawData, w.config.Snaplen); err != nil {
+		return err
+	}
 	// Write packet
 	if err := w.writer.WritePacket(ci, rawData); err != nil {
 		return fmt.Errorf("failed to write packet: %w", err)

@@ -36,7 +36,7 @@ func TestHuntPersistentFlagContract(t *testing.T) {
 		"event-spool-dir": "/var/tmp/lippycat-event-spool", "event-spool-exhaustion-policy": "drop_oldest",
 		"event-spool-max-age": "24h0m0s", "event-spool-max-bytes": "1073741824", "forward-mode": "packets",
 		"hunter-id": "", "id": "", "insecure": "false", "interface": "[any]",
-		"no-filter-policy": "deny", "pcap-buffer-size": "16777216", "processor": "", "promisc": "false", "sip-buffer-size": "0", "slow-interval-ms": "100",
+		"no-filter-policy": "deny", "pcap-buffer-size": "16777216", "processor": "", "promisc": "false", "sip-buffer-size": "0", "slow-interval-ms": "100", "snaplen": "262144",
 		"processors": "[]", "processor-attempt-timeout": "10s", "processor-reconnect-attempts": "1",
 		"packet-delivery-profile": "best-effort", "packet-ack-scope": "",
 		"ssh-analysis": "true", "ssh-analysis-max-bytes": "33554432", "ssh-analysis-max-flows": "1024",
@@ -78,6 +78,7 @@ func TestHuntProtocolCLIContract(t *testing.T) {
 
 func TestHuntViperBindingContract(t *testing.T) {
 	bindings := map[string]*pflag.Flag{
+		"hunter.capture.snaplen":   HuntCmd.PersistentFlags().Lookup("snaplen"),
 		"hunter.api_key":           HuntCmd.PersistentFlags().Lookup("api-key"),
 		"hunter.voip.sms.keywords": voipHuntCmd.Flags().Lookup("sms-keywords"), "hunter.voip.sms.keywords_file": voipHuntCmd.Flags().Lookup("sms-keywords-file"),
 		"hunter.voip.signalling_policy": voipHuntCmd.Flags().Lookup("signalling-policy"), "hunter.voip.media_policy": voipHuntCmd.Flags().Lookup("media-policy"),
@@ -138,12 +139,12 @@ func bindingFixture(flagType, original string) string {
 
 func TestHuntRenderedHelpSnapshots(t *testing.T) {
 	want := map[string]string{
-		"hunt":  "50ba4f3664459add07e15d8590bc7acccc746790c956b2b1acb48c38e9081d80",
-		"dns":   "b29fcf6f4c3440466a7516d117c34567f08dc95e3b5e70541fa3ce8aa2a8f8f1",
-		"http":  "2f0b4aa379f659c231b6a6d1621b736a76b8e07d76fa1b93f70e23775ac77120",
-		"tls":   "ac6339c7f2845df17155c787fc993fa13b80e900464b650c0d3423629ad64811",
-		"email": "861ec35f8d48ea111cd2ceb28d1a6f60e219d5eb2aaa1914f7f7bb89cb73a864",
-		"voip":  "747ae840a336cb695fb59ea3be8bb15eb83253299fd1d38d419725237b1a665f",
+		"hunt":  "4384294cb816950e24ff0fd1dc980841856dad805d9fa177f61d8cc1f82268fe",
+		"dns":   "5940afbb666855645d0f68e095495a439665463494a8b4d366d60e0602a6c660",
+		"http":  "6877ab48b2c32ae54c1b6e5783428b699c4fc3774949c36f51245e128ea92852",
+		"tls":   "0f4a049e5c39f95022b8982e8cda4291245c9fd0942143435e854a2307647deb",
+		"email": "49d5835d5050bf87d882b08860cc0e3f0b465820f3a6ba2402286583f5af6994",
+		"voip":  "80b8b5abf86ecc144653be7d6a6636eb0b0928d8bf2b33ee7459a800ab9e00b2",
 	}
 	commands := map[string]*cobra.Command{"hunt": HuntCmd, "dns": dnsHuntCmd, "http": httpHuntCmd, "tls": tlsHuntCmd, "email": emailHuntCmd, "voip": voipHuntCmd}
 	for name, cmd := range commands {

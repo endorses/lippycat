@@ -25,13 +25,12 @@ import (
 var eventPolicyFlags *pflag.FlagSet
 
 type hunterConfigSpec struct {
-	protocol            protocolcatalog.Spec
-	bpfFilter           string
-	voIPMode            bool
-	enableVoIPFilter    bool
-	useGPUFlag          bool
-	includeDiskBuffer   bool
-	includeFilterPolicy bool
+	protocol          protocolcatalog.Spec
+	bpfFilter         string
+	voIPMode          bool
+	enableVoIPFilter  bool
+	useGPUFlag        bool
+	includeDiskBuffer bool
 }
 
 // protocolHunterConfigSpec adapts a shared protocol registration to the hunter
@@ -39,13 +38,12 @@ type hunterConfigSpec struct {
 func protocolHunterConfigSpec(name, bpfFilter string) hunterConfigSpec {
 	protocol := protocolcatalog.MustLookup(name)
 	return hunterConfigSpec{
-		protocol:            protocol,
-		bpfFilter:           bpfFilter,
-		voIPMode:            protocol.Hunter.VoIPMode,
-		enableVoIPFilter:    protocol.Hunter.EnableVoIPFilter,
-		useGPUFlag:          protocol.Hunter.UseGPUConfig,
-		includeDiskBuffer:   protocol.Hunter.IncludeDiskBuffer,
-		includeFilterPolicy: protocol.Hunter.IncludeFilterPolicy,
+		protocol:          protocol,
+		bpfFilter:         bpfFilter,
+		voIPMode:          protocol.Hunter.VoIPMode,
+		enableVoIPFilter:  protocol.Hunter.EnableVoIPFilter,
+		useGPUFlag:        protocol.Hunter.UseGPUConfig,
+		includeDiskBuffer: protocol.Hunter.IncludeDiskBuffer,
 	}
 }
 
@@ -66,6 +64,7 @@ func buildHunterConfig(spec hunterConfigSpec) hunter.Config {
 		VoIPMode:                   spec.voIPMode,
 		EnableVoIPFilter:           spec.enableVoIPFilter,
 		SupportedFilterTypes:       append([]string(nil), spec.protocol.SupportedFilterTypes...),
+		NoFilterPolicy:             cmdutil.GetStringConfig("hunter.no_filter_policy", noFilterPolicy),
 		TLSEnabled:                 !cmdutil.GetBoolConfig("insecure", insecureAllowed),
 		TLSCertFile:                cmdutil.GetStringConfig("hunter.tls.cert_file", tlsCertFile),
 		TLSKeyFile:                 cmdutil.GetStringConfig("hunter.tls.key_file", tlsKeyFile),
@@ -97,9 +96,6 @@ func buildHunterConfig(spec hunterConfigSpec) hunter.Config {
 		config.DiskBufferDir = cmdutil.GetStringConfig("hunter.disk_buffer.dir", diskBufferDir)
 		config.DiskBufferMaxSize = uint64(cmdutil.GetIntConfig("hunter.disk_buffer.max_mb", diskBufferMaxSize)) * 1024 * 1024
 	}
-	if spec.includeFilterPolicy {
-		config.NoFilterPolicy = cmdutil.GetStringConfig("hunter.no_filter_policy", noFilterPolicy)
-	}
 	return config
 }
 
@@ -110,6 +106,10 @@ func buildHunterConfigChecked(spec hunterConfigSpec) (hunter.Config, error) {
 		return hunter.Config{}, err
 	}
 	config.APIKey = key
+	config.NoFilterPolicy, err = resolveHunterNoFilterPolicy(viper.GetViper(), eventPolicyFlags)
+	if err != nil {
+		return hunter.Config{}, err
+	}
 	if spec.voIPMode {
 		if err := viper.UnmarshalKey("hunter.voip.media_rules", &config.MediaRules); err != nil {
 			return hunter.Config{}, fmt.Errorf("decode hunter media rules: %w", err)

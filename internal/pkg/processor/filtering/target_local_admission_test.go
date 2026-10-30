@@ -70,11 +70,7 @@ func TestIPSelectorRoutingPreservesExplicitPortPacketPredicate(t *testing.T) {
 				require.NoError(t, gopacket.SerializeLayers(buf, gopacket.SerializeOptions{FixLengths: true, ComputeChecksums: true}, ethernet, ip, udp, gopacket.Payload("ordinary UDP")))
 				require.Equal(t, tc.want, predicate.Matches(gopacket.CaptureInfo{CaptureLength: len(buf.Bytes()), Length: len(buf.Bytes())}, buf.Bytes()), "destination=%s port=%d", tc.destination, tc.port)
 			}
-			if applicationSelectors {
-				require.Len(t, app.GetFilters(), 1)
-			} else {
-				require.Empty(t, app.GetFilters())
-			}
+			require.Len(t, app.GetFilters(), 1, "IP selection retains direct application attribution in either capture mode")
 		})
 	}
 }

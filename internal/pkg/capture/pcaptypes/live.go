@@ -17,12 +17,22 @@ type liveInterface struct {
 	Device          string
 	handle          *pcap.Handle
 	socketAdmission bool
+	snaplen         int
 }
 
 // ConfigureSocketAdmission selects a drainable live ring and host timestamps.
 // It is called before handle activation only for explicitly enabled admission.
 func (iface *liveInterface) ConfigureSocketAdmission() error {
 	iface.socketAdmission = true
+	return nil
+}
+
+// ConfigureSnaplen selects the capture byte limit for the next activation.
+func (iface *liveInterface) ConfigureSnaplen(value int) error {
+	if err := ValidateSnaplen(value); err != nil {
+		return err
+	}
+	iface.snaplen = value
 	return nil
 }
 
@@ -34,7 +44,13 @@ func (iface *liveInterface) SetHandle() error {
 	}
 
 	promiscuous := viper.GetViper().GetBool("promiscuous")
-	snapshotLen := int32(MaxPcapSnapshotLen)
+	snapshotLen := iface.snaplen
+	if snapshotLen == 0 {
+		snapshotLen = DefaultLiveSnapshotLen
+	}
+	if err := ValidateSnaplen(snapshotLen); err != nil {
+		return err
+	}
 
 	// Use configurable timeout to allow graceful shutdown and prevent orphaned goroutines
 	// BlockForever causes capture goroutines to hang when context is cancelled
@@ -61,7 +77,7 @@ func (iface *liveInterface) SetHandle() error {
 	}
 	defer inactive.CleanUp()
 
-	if err := inactive.SetSnapLen(int(snapshotLen)); err != nil {
+	if err := inactive.SetSnapLen(snapshotLen); err != nil {
 		return err
 	}
 	if err := inactive.SetPromisc(promiscuous); err != nil {
@@ -92,6 +108,11 @@ func (iface *liveInterface) SetHandle() error {
 		return err
 	}
 
+	if handle.SnapLen() != snapshotLen {
+		effective := handle.SnapLen()
+		handle.Close()
+		return &SnaplenMismatchError{Requested: snapshotLen, Effective: effective}
+	}
 	iface.handle = handle
 	return nil
 }

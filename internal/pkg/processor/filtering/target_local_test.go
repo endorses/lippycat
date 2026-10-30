@@ -243,8 +243,9 @@ func TestLocalTarget_ApplyFilter(t *testing.T) {
 
 		assert.NoError(t, err)
 		assert.Equal(t, uint32(1), count)
-		// Filter is stored but not applied (empty BPF)
-		assert.Equal(t, 1, target.FilterCount())
+		// Disabled definitions remain configured, but are not effective policy.
+		assert.Zero(t, target.FilterCount())
+		assert.Empty(t, target.GetActiveFilters())
 	})
 }
 
@@ -690,11 +691,13 @@ func TestLocalTarget_FilterRouting(t *testing.T) {
 		assert.Contains(t, lastBPF, "port 5060")
 		assert.Contains(t, lastBPF, "host 192.168.1.1")
 
-		// App filter should have only SIP user
+		// IP remains direct userspace selection authority as well as a
+		// capture restriction; SIP and IP IDs are both available for attribution.
 		filters := appFilter.GetFilters()
-		require.Len(t, filters, 1)
-		assert.Equal(t, "alice", filters[0].Pattern)
-		assert.Equal(t, management.FilterType_FILTER_SIP_USER, filters[0].Type)
+		require.Len(t, filters, 2)
+		assert.Equal(t, management.FilterType_FILTER_IP_ADDRESS, filters[0].Type)
+		assert.Equal(t, "alice", filters[1].Pattern)
+		assert.Equal(t, management.FilterType_FILTER_SIP_USER, filters[1].Type)
 	})
 }
 

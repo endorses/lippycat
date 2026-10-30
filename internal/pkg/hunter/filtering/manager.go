@@ -4,12 +4,15 @@ package filtering
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"sync"
 	"time"
 
 	"github.com/endorses/lippycat/api/gen/management"
 	"github.com/endorses/lippycat/internal/pkg/constants"
+	sharedfilter "github.com/endorses/lippycat/internal/pkg/filtering"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"google.golang.org/protobuf/proto"
 )
@@ -39,9 +42,11 @@ type Manager struct {
 	hunterID     string
 	sharedPolicy *sharedPolicyConsumer
 	// Serialize state changes through capture/application publication.
-	applyMu sync.Mutex
-	mu      sync.RWMutex
-	filters []*management.Filter
+	applyMu        sync.Mutex
+	mu             sync.RWMutex
+	filters        []*management.Filter // Detached effective policy.
+	desiredFilters []*management.Filter // Complete ordinary desired policy.
+	supportedTypes map[string]bool
 
 	// Dependencies
 	captureRestarter  CaptureRestarter
@@ -52,6 +57,99 @@ type Manager struct {
 	pendingInitial    []*management.Filter
 	hasPendingInitial bool
 	filterValidator   func([]*management.Filter) error
+}
+
+// SetSupportedFilterTypes installs the startup-only advertised producer catalog.
+// A nil catalog leaves concrete matcher capability as the restriction. An explicit
+// empty catalog allows no active selectors. Installed/pending policy is revalidated
+// before the catalog can change; call before capture/registration starts.
+func (m *Manager) SetSupportedFilterTypes(kinds []string) error {
+	m.applyMu.Lock()
+	defer m.applyMu.Unlock()
+	var supported map[string]bool
+	if kinds != nil {
+		supported = make(map[string]bool, len(kinds))
+		for _, kind := range kinds {
+			supported[kind] = true
+		}
+	}
+	m.mu.RLock()
+	desired := cloneFilters(m.desiredFilters)
+	pending := cloneFilters(m.pendingInitial)
+	hasPending := m.hasPendingInitial
+	m.mu.RUnlock()
+	if _, _, err := m.candidateWithCapabilities(desired, supported); err != nil {
+		return err
+	}
+	if hasPending {
+		if _, _, err := m.candidateWithCapabilities(pending, supported); err != nil {
+			return err
+		}
+	}
+	m.supportedTypes = supported
+	if m.sharedPolicy != nil {
+		m.sharedPolicy.supported = nil
+		if kinds != nil {
+			m.sharedPolicy.supported = make(map[string]bool, len(kinds))
+			for _, kind := range kinds {
+				m.sharedPolicy.supported[kind] = true
+			}
+		}
+	}
+	return nil
+}
+
+func (m *Manager) candidate(raw []*management.Filter) ([]*management.Filter, []*management.Filter, error) {
+	return m.candidateWithCapabilities(raw, m.supportedTypes)
+}
+
+func (m *Manager) candidateWithCapabilities(raw []*management.Filter, supported map[string]bool) ([]*management.Filter, []*management.Filter, error) {
+	desired, err := sharedfilter.DeduplicateFilterDefinitions(raw)
+	if err != nil {
+		return nil, nil, err
+	}
+	m.mu.RLock()
+	updater := m.appFilterUpdater
+	m.mu.RUnlock()
+	effective, err := sharedfilter.ProjectCapturePolicy(desired, sharedfilter.CapturePolicyOptions{
+		SourceID: m.hunterID,
+		Supports: func(kind management.FilterType) bool {
+			if !sharedfilter.SupportsCaptureFilterType(kind) {
+				return false
+			}
+			if supported != nil && !supported[sharedfilter.FilterTypeToString(kind)] {
+				return false
+			}
+			if supports, ok := updater.(interface {
+				SupportsFilterType(management.FilterType) bool
+			}); ok {
+				return supports.SupportsFilterType(kind)
+			}
+			return true
+		},
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	if m.filterValidator != nil {
+		if err := m.filterValidator(effective); err != nil {
+			return nil, nil, err
+		}
+	}
+	return desired, effective, nil
+}
+
+func updateApplication(updater ApplicationFilterUpdater, filters []*management.Filter) error {
+	if updater == nil {
+		return nil
+	}
+	if checked, ok := updater.(interface {
+		UpdateFiltersChecked([]*management.Filter) error
+	}); ok {
+		return checked.UpdateFiltersChecked(cloneFilters(filters))
+	}
+	updater.UpdateFilters(cloneFilters(filters))
+	return nil
 }
 
 // SetFilterValidator installs a startup-only source-policy constraint.
@@ -85,7 +183,10 @@ func (m *Manager) SetApplicationFilterUpdater(updater ApplicationFilterUpdater) 
 	m.mu.Unlock()
 	// Cached policy may precede Start's matcher; publish the verified snapshot.
 	if applied && updater != nil {
-		updater.UpdateFilters(filters)
+		if err := updateApplication(updater, filters); err != nil {
+			logger.Error("Failed to initialize application policy", "error", err)
+			m.disconnectMarker.MarkDisconnected()
+		}
 	}
 }
 
@@ -94,10 +195,7 @@ func (m *Manager) GetFilters() []*management.Filter {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
-	// Return a copy to prevent external modification
-	filtersCopy := make([]*management.Filter, len(m.filters))
-	copy(filtersCopy, m.filters)
-	return filtersCopy
+	return cloneFilters(m.filters)
 }
 
 // GetFilterCount returns the number of active filters (thread-safe)
@@ -116,48 +214,29 @@ func (m *Manager) SetInitialFilters(filters []*management.Filter) error {
 }
 
 func (m *Manager) setInitialFilters(filters []*management.Filter) error {
-	if m.filterValidator != nil {
-		if err := m.filterValidator(filters); err != nil {
-			return err
-		}
-	}
 	m.applyMu.Lock()
 	defer m.applyMu.Unlock()
-	m.mu.Lock()
-	// Packet forwarding can reconcile immediately. Event forwarding waits for
-	// the transport to start before publishing a new policy/session boundary.
-	if m.policyCoordinator == nil && (m.initialApplied || len(m.filters) > 0) {
-		m.mu.Unlock()
-		return m.replaceSnapshot(filters)
+	desired, effective, err := m.candidate(filters)
+	if err != nil {
+		return err
 	}
-	if m.initialApplied {
-		if filtersEqual(m.filters, filters) {
+	m.mu.Lock()
+	initial := !m.initialApplied
+	if !initial && m.policyCoordinator != nil {
+		if filtersEqual(m.filters, effective) {
+			m.pendingInitial = nil
+			m.hasPendingInitial = false
+			m.desiredFilters = desired
 			m.mu.Unlock()
 			return nil
 		}
-		m.pendingInitial = cloneFilters(filters)
+		m.pendingInitial = desired
 		m.hasPendingInitial = true
 		m.mu.Unlock()
 		return nil
 	}
-	appFilterUpdater := m.appFilterUpdater
 	m.mu.Unlock()
-
-	// Update application filter if configured (for hot-reload support)
-	// Note: Phase 2 removed sipusers sync - ApplicationFilter handles all filter types
-	if appFilterUpdater != nil {
-		appFilterUpdater.UpdateFilters(filters)
-	}
-	if containsAnyBPF(filters) {
-		if err := m.captureRestarter.ApplyInitialFilters(filters); err != nil {
-			return err
-		}
-	}
-	m.mu.Lock()
-	m.initialApplied = true
-	m.filters = append([]*management.Filter(nil), filters...)
-	m.mu.Unlock()
-	return nil
+	return m.applyCandidate(desired, effective, initial, nil)
 }
 
 func (m *Manager) ApplyPendingInitial() {
@@ -186,10 +265,15 @@ func (m *Manager) ApplyPendingInitialWithHistoricalReplay(startReplay func() err
 		return nil
 	}
 	next := m.pendingInitial
+	m.mu.Unlock()
+	if err := m.replaceSnapshotWithHistoricalReplay(next, startReplay); err != nil {
+		return err
+	}
+	m.mu.Lock()
 	m.pendingInitial = nil
 	m.hasPendingInitial = false
 	m.mu.Unlock()
-	return m.replaceSnapshotWithHistoricalReplay(next, startReplay)
+	return nil
 }
 
 func filtersEqual(left, right []*management.Filter) bool {
@@ -312,8 +396,7 @@ func (m *Manager) Subscribe(ctx, connCtx context.Context, mgmtClient management.
 	}
 }
 
-// handleUpdate applies filter updates from processor
-// Routes updates by filter type: BPF filters require restart, app-level filters hot-reload
+// handleUpdate builds a detached desired candidate before installing any part.
 func (m *Manager) handleUpdate(update *management.FilterUpdate) {
 	if m.sharedPolicy != nil {
 		logger.Error("Rejected unsigned filter update in shared mode")
@@ -322,167 +405,56 @@ func (m *Manager) handleUpdate(update *management.FilterUpdate) {
 	}
 	m.applyMu.Lock()
 	defer m.applyMu.Unlock()
+	var next []*management.Filter
 	if update != nil && update.Snapshot {
-		if err := m.replaceSnapshot(update.Filters); err != nil {
-			logger.Error("Failed to apply filter snapshot", "error", err)
+		next = update.Filters
+	} else {
+		if update == nil || update.Filter == nil || update.Filter.Id == "" {
+			logger.Error("Rejected invalid filter update")
+			m.disconnectMarker.MarkDisconnected()
+			return
 		}
-		return
-	}
-	if update == nil || update.Filter == nil {
-		logger.Warn("Ignoring invalid filter update", "operation", "no-op")
-		return
-	}
-
-	logger.Info("Received filter update",
-		"type", update.UpdateType,
-		"filter_id", update.Filter.Id,
-		"filter_type", update.Filter.Type)
-
-	m.mu.Lock()
-	previousFilters := append([]*management.Filter(nil), m.filters...)
-	filtersChanged := false
-	// A type change can remove a BPF restriction even when the replacement is
-	// an application filter. Inspect the installed filter before replacing it.
-	needsRestart := m.containsBPFFilter(update.Filter)
-	for _, f := range m.filters {
-		if f.Id == update.Filter.Id && m.containsBPFFilter(f) {
-			needsRestart = true
-			break
-		}
-	}
-
-	switch update.UpdateType {
-	case management.FilterUpdateType_UPDATE_ADD, management.FilterUpdateType_UPDATE_MODIFY:
-		// MODIFY is an idempotent upsert. This is important when a filter's
-		// target scope expands: newly included hunters have never seen the ID.
-		found := false
-		modified := false
-		newFilters := make([]*management.Filter, 0, len(m.filters)+1)
-		for _, f := range m.filters {
-			if f.Id == update.Filter.Id {
-				if !found {
+		m.mu.RLock()
+		next = cloneFilters(m.desiredFilters)
+		m.mu.RUnlock()
+		switch update.UpdateType {
+		case management.FilterUpdateType_UPDATE_ADD, management.FilterUpdateType_UPDATE_MODIFY:
+			found := false
+			for i, f := range next {
+				if f.Id == update.Filter.Id {
+					next[i] = update.Filter
 					found = true
-					modified = !proto.Equal(f, update.Filter)
-					newFilters = append(newFilters, update.Filter)
-				} else {
-					// Collapse any pre-existing duplicate IDs while upserting.
-					modified = true
+					break
 				}
-				continue
 			}
-			newFilters = append(newFilters, f)
-		}
-		if !found {
-			newFilters = append(newFilters, update.Filter)
-			filtersChanged = true
-			logger.Info("Filter installed from modify update",
-				"operation", "modify-as-add",
-				"filter_id", update.Filter.Id,
-				"pattern", update.Filter.Pattern)
-		} else if modified {
-			filtersChanged = true
-			logger.Info("Filter modified",
-				"operation", "modify",
-				"filter_id", update.Filter.Id,
-				"pattern", update.Filter.Pattern)
-		} else {
-			logger.Info("Filter update made no change",
-				"operation", "no-op",
-				"filter_id", update.Filter.Id,
-				"update_type", update.UpdateType)
-		}
-		m.filters = newFilters
-
-	case management.FilterUpdateType_UPDATE_DELETE:
-		// Delete filter
-		for i, f := range m.filters {
-			if f.Id == update.Filter.Id {
-				m.filters = append(m.filters[:i], m.filters[i+1:]...)
-				filtersChanged = true
-				logger.Info("Filter deleted", "operation", "delete", "filter_id", update.Filter.Id)
-				break
+			if !found {
+				next = append(next, update.Filter)
 			}
-		}
-		if !filtersChanged {
-			logger.Info("Filter update made no change",
-				"operation", "no-op",
-				"filter_id", update.Filter.Id,
-				"update_type", update.UpdateType)
-		}
-	}
-
-	if m.filterValidator != nil {
-		if err := m.filterValidator(m.filters); err != nil {
-			m.filters = previousFilters
-			m.mu.Unlock()
-			logger.Error("Rejected incompatible source filter update", "error", err)
+		case management.FilterUpdateType_UPDATE_DELETE:
+			for i, f := range next {
+				if f.Id == update.Filter.Id {
+					next = append(next[:i], next[i+1:]...)
+					break
+				}
+			}
+		default:
+			logger.Error("Rejected unknown filter update operation")
 			m.disconnectMarker.MarkDisconnected()
 			return
 		}
 	}
-	// Get current filters and appFilterUpdater before unlocking
-	currentFilters := append([]*management.Filter(nil), m.filters...)
-	appFilterUpdater := m.appFilterUpdater
-	policyCoordinator := m.policyCoordinator
-	m.mu.Unlock()
-
-	// Apply filters based on type
-	if filtersChanged {
-		apply := func() error {
-			if needsRestart {
-				if appFilterUpdater != nil {
-					appFilterUpdater.UpdateFilters(currentFilters)
-				}
-				logger.Info("BPF filter changed, restarting capture", "active_filters", len(currentFilters))
-
-				return m.captureRestarter.Restart(currentFilters)
-			} else if appFilterUpdater != nil {
-				// Application-level filter changed - hot-reload without restart
-				// Note: Phase 2 removed sipusers sync - ApplicationFilter handles all filter types
-				logger.Info("Application-level filter changed, hot-reloading (no restart)",
-					"active_filters", len(currentFilters))
-
-				// Update application filter without restarting capture
-				appFilterUpdater.UpdateFilters(currentFilters)
-				if policyCoordinator != nil {
-					return m.captureRestarter.Restart(currentFilters)
-				}
-				return nil
-			} else {
-				// No app filter updater - fall back to restart (backward compatibility)
-				logger.Info("Application-level filter changed but no updater set, restarting capture",
-					"active_filters", len(currentFilters))
-
-				return m.captureRestarter.Restart(currentFilters)
-			}
-		}
-		var err error
-		if policyCoordinator != nil {
-			err = policyCoordinator.ApplyPolicyChange(apply)
-		} else {
-			err = apply()
-		}
-		if err != nil {
-			m.mu.Lock()
-			m.filters = previousFilters
-			m.mu.Unlock()
-			logger.Error("Failed to apply filter policy change", "error", err)
-		}
+	if err := m.replaceSnapshot(next); err != nil {
+		logger.Error("Failed to apply filter policy candidate", "error", err)
+		m.disconnectMarker.MarkDisconnected()
 	}
-}
-
-// containsBPFFilter checks whether a filter changes kernel capture visibility.
-// RADIUS filters expand visibility to competing requests and responses.
-func (m *Manager) containsBPFFilter(filter *management.Filter) bool {
-	return filter.Type == management.FilterType_FILTER_BPF ||
-		filter.Type == management.FilterType_FILTER_RADIUS_USERNAME || filter.Type == management.FilterType_FILTER_RADIUS_MAC ||
-		filter.Type == management.FilterType_FILTER_RADIUS_ATTRIBUTE || filter.Type == management.FilterType_FILTER_RADIUS_COMPOUND
 }
 
 func cloneFilters(filters []*management.Filter) []*management.Filter {
 	var current []*management.Filter
 	for _, f := range filters {
-		if f != nil {
+		if f == nil {
+			current = append(current, nil)
+		} else {
 			current = append(current, proto.Clone(f).(*management.Filter))
 		}
 	}
@@ -496,33 +468,51 @@ func (m *Manager) replaceSnapshot(filters []*management.Filter) error {
 }
 
 func (m *Manager) replaceSnapshotWithHistoricalReplay(filters []*management.Filter, startReplay func() error) error {
-	if m.filterValidator != nil {
-		if err := m.filterValidator(filters); err != nil {
-			return err
-		}
+	desired, current, err := m.candidate(filters)
+	if err != nil {
+		return err
 	}
-	current := cloneFilters(filters)
-	m.mu.Lock()
-	previous := m.filters
+	return m.applyCandidate(desired, current, false, startReplay)
+}
+
+// applyCandidate commits manager state only after downstream installation succeeds.
+// Capture and matcher publication still require a wider producer transaction.
+func (m *Manager) applyCandidate(desired, current []*management.Filter, initial bool, startReplay func() error) error {
+	m.mu.RLock()
+	previous := cloneFilters(m.filters)
 	updater := m.appFilterUpdater
 	coordinator := m.policyCoordinator
 	unchanged := filtersEqual(previous, current)
-	m.mu.Unlock()
-	if unchanged {
+	m.mu.RUnlock()
+	if unchanged && !initial {
+		m.mu.Lock()
+		m.desiredFilters = desired
+		m.pendingInitial = nil
+		m.hasPendingInitial = false
+		m.initialApplied = true
+		m.mu.Unlock()
 		return nil
 	}
 	needsRestart := containsAnyBPF(previous) || containsAnyBPF(current)
+	applicationPublished := false
 	apply := func() error {
-		if updater != nil {
-			updater.UpdateFilters(current)
+		if err := updateApplication(updater, current); err != nil {
+			return fmt.Errorf("install application policy: %w", err)
 		}
-		if needsRestart || updater == nil || coordinator != nil {
-			return m.captureRestarter.Restart(current)
+		applicationPublished = updater != nil
+		if initial {
+			if containsAnyBPF(current) {
+				return m.captureRestarter.ApplyInitialFilters(cloneFilters(current))
+			}
+		} else if needsRestart || updater == nil || coordinator != nil {
+			return m.captureRestarter.Restart(cloneFilters(current))
 		}
 		return nil
 	}
 	var err error
-	if scoped, ok := coordinator.(interface {
+	if initial {
+		err = apply()
+	} else if scoped, ok := coordinator.(interface {
 		ApplyPolicyChangeWithHistoricalReplay(func() error, func() error) error
 	}); ok && startReplay != nil {
 		err = scoped.ApplyPolicyChangeWithHistoricalReplay(apply, startReplay)
@@ -532,13 +522,17 @@ func (m *Manager) replaceSnapshotWithHistoricalReplay(filters []*management.Filt
 		err = apply()
 	}
 	if err != nil {
-		if updater != nil {
-			updater.UpdateFilters(previous)
+		if applicationPublished {
+			return errors.Join(err, updateApplication(updater, previous))
 		}
 		return err
 	}
 	m.mu.Lock()
-	m.filters = current
+	m.filters = cloneFilters(current)
+	m.desiredFilters = cloneFilters(desired)
+	m.pendingInitial = nil
+	m.hasPendingInitial = false
+	m.initialApplied = true
 	m.mu.Unlock()
 	return nil
 }

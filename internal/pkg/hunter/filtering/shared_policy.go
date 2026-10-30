@@ -47,7 +47,7 @@ func (m *Manager) InitializeSharedPolicy(config filterpolicy.Config, supportedTy
 		return err
 	}
 	policy := &sharedPolicyConsumer{config: config, state: state, supported: make(map[string]bool), ready: make(chan struct{})}
-	if len(supportedTypes) == 0 {
+	if supportedTypes == nil {
 		supportedTypes = []string{"bpf", "ip_address"}
 	}
 	for _, kind := range supportedTypes {
@@ -128,25 +128,19 @@ func (m *Manager) InitializePolicy(ctx context.Context, connection grpc.ClientCo
 }
 
 func (m *Manager) sharedFilters(snapshot *management.PolicySnapshot) ([]*management.Filter, error) {
-	var result []*management.Filter
-	for _, filter := range snapshot.Filters {
-		targeted := len(filter.TargetHunters) == 0
-		for _, id := range filter.TargetHunters {
-			targeted = targeted || id == m.hunterID
-		}
-		if !targeted {
-			continue
-		}
-		kind := filtercodec.FilterTypeToString(filter.Type)
-		if !m.sharedPolicy.supported[kind] {
-			if !filter.Enabled {
-				continue
-			}
-			return nil, fmt.Errorf("shared policy targets hunter with unsupported filter type %s", kind)
-		}
-		result = append(result, filter)
+	if snapshot == nil {
+		return nil, filtercodec.ErrEffectivePolicy
 	}
-	return result, nil
+	_, filters, err := m.candidate(snapshot.Filters)
+	if err != nil {
+		return nil, err
+	}
+	for _, filter := range filters {
+		if m.sharedPolicy.supported != nil && !m.sharedPolicy.supported[filtercodec.FilterTypeToString(filter.Type)] {
+			return nil, filtercodec.ErrEffectivePolicy
+		}
+	}
+	return filters, nil
 }
 
 func (m *Manager) installSharedPolicy(snapshot *management.SignedPolicySnapshot, initial bool) error {

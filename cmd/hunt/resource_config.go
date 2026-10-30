@@ -15,6 +15,7 @@ import (
 )
 
 var (
+	snaplenSetting      = cmdutil.CountSetting{Key: "hunter.capture.snaplen", Flag: "snaplen", Environment: "LIPPYCAT_HUNTER_CAPTURE_SNAPLEN", Default: pcaptypes.DefaultPcapSnapshotLen}
 	bufferSetting       = cmdutil.CountSetting{Key: "hunter.buffer_size", Flag: "buffer-size", Environment: "LIPPYCAT_HUNTER_BUFFER_SIZE", Default: 10000}
 	sipSetting          = cmdutil.CountSetting{Key: "hunter.sip_buffer_size", Flag: "sip-buffer-size", Environment: "LIPPYCAT_HUNTER_SIP_BUFFER_SIZE"}
 	batchSetting        = cmdutil.CountSetting{Key: "hunter.batch_size", Flag: "batch-size", Environment: "LIPPYCAT_HUNTER_BATCH_SIZE", Default: 64}
@@ -35,7 +36,7 @@ func resolveHunterResources(config hunter.Config) (hunter.Config, error) {
 // Binding and strict resolution share the same settings so live capture's
 // existing Viper reader observes the value validated by the command.
 func bindHunterResourceSettings(v *viper.Viper, flags *pflag.FlagSet) error {
-	for _, setting := range []cmdutil.CountSetting{bufferSetting, sipSetting, batchSetting, batchTimeoutSetting, batchQueueSetting, slowIntervalSetting, pcapBufferSetting, diskBufferSetting} {
+	for _, setting := range []cmdutil.CountSetting{snaplenSetting, bufferSetting, sipSetting, batchSetting, batchTimeoutSetting, batchQueueSetting, slowIntervalSetting, pcapBufferSetting, diskBufferSetting} {
 		if flags != nil && flags.Lookup(setting.Flag) != nil {
 			if err := v.BindPFlag(setting.Key, flags.Lookup(setting.Flag)); err != nil {
 				return fmt.Errorf("bind resource flag %s: %w", setting.Flag, err)
@@ -84,6 +85,14 @@ func resolveHunterResourcesFrom(v *viper.Viper, flags *pflag.FlagSet, config hun
 		}
 		*field.target = time.Duration(value) * time.Millisecond
 	}
+	snaplen, err := snaplenSetting.Resolve(v, flags)
+	if err != nil {
+		return hunter.Config{}, err
+	}
+	if err := pcaptypes.ValidateSnaplen(snaplen); err != nil {
+		return hunter.Config{}, fmt.Errorf("%s: %w", snaplenSetting.Key, err)
+	}
+	config.Snaplen = snaplen
 	kernelBytes, err := pcapBufferSetting.Resolve(v, flags)
 	if err != nil {
 		return hunter.Config{}, err

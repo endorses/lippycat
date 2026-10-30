@@ -14,18 +14,30 @@ Hunters capture packets at the network edge and forward matched packets to proce
 ## Basic Usage
 
 ```bash
-# Standard hunter mode
+# Standard hunter mode (waits for applicable processor filters)
 lc hunt --processor processor.example.com:55555 --interface eth0
 
-# Multiple interfaces
+# Multiple interfaces (waits for applicable processor filters)
 lc hunt --processor 192.168.1.100:55555 -i eth0,eth1
 
-# With custom hunter ID
+# With custom hunter ID (waits for applicable processor filters)
 lc hunt --processor processor:55555 --id edge-01
 
-# VoIP hunter with call buffering
+# VoIP hunter with call buffering (waits for applicable processor filters)
 lc hunt voip --processor processor:55555
 ```
+
+## Capture Selection and Snaplen
+
+Capture selection defaults to `deny` for every hunter protocol and for the shared application-filter library. With no enabled filter applicable to this exact hunter ID, no packets are selected. Intentional broad capture requires `--no-filter-policy allow`, `LIPPYCAT_HUNTER_NO_FILTER_POLICY=allow`, or YAML `hunter.no_filter_policy: allow`; explicit flags override environment, YAML, then the default. Only exact lowercase `allow` and `deny` are accepted. This setting does not override active selectors, protocol/BPF restrictions or transport exclusions.
+
+Filter targets use exact hunter IDs; disabled filters and rules targeted elsewhere do not contribute to selection or active counts. Conflicting duplicate IDs are rejected before definition publication. Advertised filter types reflect implemented capture matchers: uncompiled HTTP selectors, `CALL_ID` and `CODEC` are omitted, and an unsupported selector in active applicable policy is rejected. A BPF-only policy restricts capture but does not grant application-level selection. Direct IP matches retain their filter IDs alongside other matches.
+
+`--snaplen` sets captured bytes per packet for hunt and tap (default: `262144`; accepted range: `1..1048576`). Hunter configuration uses `hunter.capture.snaplen` or `LIPPYCAT_HUNTER_CAPTURE_SNAPLEN`; tap uses `tap.capture.snaplen` or `LIPPYCAT_TAP_CAPTURE_SNAPLEN`. Explicit flags override the documented environment variable, YAML, then the default. CLI, environment and quoted YAML counts require decimal digits without signs or whitespace; native YAML values must be integers. Zero, fractions, units and overflow are rejected. Startup reports requested and effective snaplen for each source. Unsupported requests or backend clamping fail startup and close the capture generation.
+
+Programmatic capture options retain `0` as omission, preserving the backend or file-header default. Shared sniff/watch live capture keeps its existing `65535` default when no snaplen is requested. PCAP output headers accommodate the format's unsigned 32-bit record capacity; writers preserve packet bytes and captured/original lengths, and reject invalid or unrepresentable records before writing. An explicit writer `Config.Snaplen` remains a smaller enforced output bound; output never silently truncates a record to fit it.
+
+New PCAP files preserve nanosecond capture timestamps. Existing files are not rewritten.
 
 ## Processor Failover
 
@@ -93,7 +105,7 @@ PCAPs, feed packet views or a virtual interface, redo analysis with a different
 policy, or recover packet evidence that was not retained at the edge.
 
 ```bash
-sudo lc hunt -P processor:55555 -i eth0 --forward-mode events \
+sudo lc hunt --no-filter-policy allow -P processor:55555 -i eth0 --forward-mode events \
   --event-delivery-profile reliable \
   --event-spool-dir /var/lib/lippycat/event-spool --tls-ca ca.crt
 ```
@@ -200,7 +212,7 @@ credential-adjacent data.
 
 ### `lc hunt` - General Hunter Mode
 
-Captures all packets (or BPF-filtered packets) and forwards to processor.
+Captures packets selected by the applicable filters and forwards them to the processor. With no applicable filters, the default `deny` policy forwards none.
 
 **Processor Selection:**
 
@@ -216,6 +228,8 @@ Configure either a scalar processor or an ordered candidate list.
 - `-I, --id` - Unique hunter identifier (default: hostname)
 - `-i, --interface` - Network interfaces to capture (comma-separated, default: any)
 - `-f, --filter` - BPF filter expression
+- `--snaplen` - Captured bytes per packet (default: 262144; range: 1..1048576)
+- `--no-filter-policy` - Selection with no applicable filters: `deny` (default) or explicit `allow`
 - `-p, --promisc` - Enable promiscuous mode
 - `--esp-null` - Decapsulate ESP as NULL-encrypted using ESP trailer/SPI validation (off by default)
 - `--esp-heuristic` - Decapsulate ESP by sniffing payload content for SIP (off by default)
@@ -290,13 +304,13 @@ DNS hunter mode captures and forwards DNS queries/responses to the processor.
 
 ```bash
 # DNS hunter with TLS
-lc hunt dns \
+lc hunt dns --no-filter-policy allow \
   --processor processor:55555 \
   -i eth0 \
   --tls-ca ca.crt
 
 # DNS hunter UDP-only with custom port
-lc hunt dns \
+lc hunt dns --no-filter-policy allow \
   --processor processor:55555 \
   -i eth0 \
   --dns-port 53,5353 \
@@ -329,13 +343,13 @@ Email hunter mode captures and forwards email protocol traffic (SMTP, IMAP, POP3
 
 ```bash
 # Email hunter capturing all protocols
-lc hunt email \
+lc hunt email --no-filter-policy allow \
   --processor processor:55555 \
   -i eth0 \
   --tls-ca ca.crt
 
 # SMTP-only hunter with sender filtering
-lc hunt email \
+lc hunt email --no-filter-policy allow \
   --processor processor:55555 \
   -i eth0 \
   --protocol smtp \
@@ -365,13 +379,13 @@ HTTP hunter mode captures and forwards HTTP traffic to the processor for content
 
 ```bash
 # HTTP hunter
-lc hunt http \
+lc hunt http --no-filter-policy allow \
   --processor processor:55555 \
   -i eth0 \
   --tls-ca ca.crt
 
 # HTTP hunter with host filtering
-lc hunt http \
+lc hunt http --no-filter-policy allow \
   --processor processor:55555 \
   -i eth0 \
   --host "*.example.com" \
@@ -400,13 +414,13 @@ TLS hunter mode captures TLS handshakes and forwards them to the processor for f
 
 ```bash
 # TLS hunter
-lc hunt tls \
+lc hunt tls --no-filter-policy allow \
   --processor processor:55555 \
   -i eth0 \
   --tls-ca ca.crt
 
 # TLS hunter with multiple ports
-lc hunt tls \
+lc hunt tls --no-filter-policy allow \
   --processor processor:55555 \
   -i eth0 \
   --tls-port 443,8443 \

@@ -59,6 +59,7 @@ func TestSSHActualTapRuntimeProducesControlledHandshakeLog(t *testing.T) {
 		EventQueueSize: 64, GracefulShutdownTimeout: 100 * time.Millisecond,
 		LogConfig: &processor.StructuredLogConfig{Enabled: true, Directory: directory, Format: "json", Streams: []string{"ssh"}, QueueSize: 32},
 	}, "tcp port 2222", protocolcatalog.MustLookup("generic"), tapRuntimeHooks{ConfigureSourceConfig: func(config *source.LocalSourceConfig) {
+		config.Snaplen = 0 // The injected offline source retains its file header.
 		config.Interfaces, config.BatchSize, config.BatchTimeout, config.BufferSize = []string{"capture0"}, 1, time.Millisecond, 128
 		config.CaptureInterfaces = func() []pcaptypes.PcapInterface { return []pcaptypes.PcapInterface{fixture} }
 	}})

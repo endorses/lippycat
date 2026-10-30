@@ -21,13 +21,17 @@ func (af *ApplicationFilter) updateSelectionFingerprintsLocked(filters []*manage
 	af.selectionDefinitions = make(map[string][32]byte, len(filters))
 	af.selectionFingerprints = make(map[string][32]byte, len(filters))
 	for _, filter := range filters {
-		if filter == nil {
+		if filter == nil || filter.Type == management.FilterType_FILTER_BPF {
 			continue
 		}
 		semantic := proto.Clone(filter).(*management.Filter)
 		semantic.Description = ""
 		semantic.Revision = 0
-		sort.Strings(semantic.TargetHunters)
+		// Eligibility has already been projected for this producer. Changes to
+		// another producer's targeting or distribution do not change our live
+		// selecting predicate; withdrawal from this producer removes it entirely.
+		semantic.TargetHunters = nil
+		semantic.DistributionScope = management.FilterDistributionScope_FILTER_DISTRIBUTION_SCOPE_DISTRIBUTED
 		encoded, err := (proto.MarshalOptions{Deterministic: true}).Marshal(semantic)
 		if err != nil {
 			panic(err)

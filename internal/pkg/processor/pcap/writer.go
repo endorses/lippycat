@@ -11,6 +11,7 @@ import (
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/constants"
 	"github.com/endorses/lippycat/internal/pkg/logger"
+	pcaputil "github.com/endorses/lippycat/internal/pkg/pcap"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 	"github.com/google/gopacket/pcapgo"
@@ -47,7 +48,7 @@ func NewWriter(filePath string) (*Writer, error) {
 		return nil, fmt.Errorf("failed to create PCAP file: %w", err)
 	}
 
-	pcapWriter := pcapgo.NewWriter(file)
+	pcapWriter := pcapgo.NewWriterNanos(file)
 
 	// Defer writing the PCAP file header until the first packet arrives,
 	// so we can use its actual link type instead of assuming Ethernet.
@@ -164,7 +165,7 @@ func (w *Writer) writePacketBatch(packets []*data.CapturedPacket) {
 		if linkType == 0 {
 			linkType = layers.LinkTypeEthernet // fallback for legacy packets without LinkType
 		}
-		if err := w.writer.WriteFileHeader(65536, linkType); err != nil {
+		if err := w.writer.WriteFileHeader(constants.DefaultPCAPSnapLen, linkType); err != nil {
 			logger.Error("Failed to write PCAP header", "error", err, "link_type", linkType)
 			return
 		}
@@ -184,7 +185,7 @@ func (w *Writer) writePacketBatch(packets []*data.CapturedPacket) {
 		}
 
 		// Write packet
-		if err := w.writer.WritePacket(ci, pkt.Data); err != nil {
+		if err := writeValidatedPacket(w.writer, ci, pkt.Data); err != nil {
 			batchErrors++
 			w.writeErrors.Add(1)
 			consecErrors := w.consecErrors.Add(1)
@@ -222,4 +223,11 @@ func (w *Writer) writePacketBatch(packets []*data.CapturedPacket) {
 			"errors", batchErrors,
 			"success_rate", float64(len(packets)-batchErrors)/float64(len(packets))*100)
 	}
+}
+
+func writeValidatedPacket(writer *pcapgo.Writer, ci gopacket.CaptureInfo, data []byte) error {
+	if err := pcaputil.ValidateCaptureInfo(ci, data, constants.DefaultPCAPSnapLen); err != nil {
+		return err
+	}
+	return writer.WritePacket(ci, data)
 }

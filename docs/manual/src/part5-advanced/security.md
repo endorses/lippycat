@@ -524,6 +524,12 @@ LIPPYCAT_HUNTER_API_KEY="$HUNTER_API_KEY" lc hunt \
 
 Hunters validate API keys and load TLS certificates, keys, and trust roots before opening capture, initializing persistent state, or starting VoIP admission. TLS credential/trust paths, TLS server-name overrides, and enabled certificate-verification skipping cannot be combined with `--insecure`. With `LIPPYCAT_PRODUCTION=true` (case-insensitive), hunters reject both `--insecure` and `--tls-skip-verify`.
 
+## Capture Selection Defaults {#capture-selection-defaults}
+
+Capture selection defaults to `deny` for every hunter protocol and for the shared application-filter library. With no enabled filter applicable to this exact hunter ID, no packets are selected. Intentional broad capture requires `--no-filter-policy allow`, `LIPPYCAT_HUNTER_NO_FILTER_POLICY=allow`, or YAML `hunter.no_filter_policy: allow`; explicit flags override environment, YAML, then the default. Only exact lowercase `allow` and `deny` are accepted. This setting does not override active selectors, protocol/BPF restrictions or transport exclusions.
+
+Filter targets use exact hunter IDs; disabled filters and rules targeted elsewhere do not contribute to selection or active counts. Conflicting duplicate IDs are rejected before definition publication. Advertised filter types reflect implemented capture matchers: uncompiled HTTP selectors, `CALL_ID` and `CODEC` are omitted, and an unsupported selector in active applicable policy is rejected. A BPF-only policy restricts capture but does not grant application-level selection. Direct IP matches retain their filter IDs alongside other matches.
+
 ## Decrypting Captured TLS Traffic {#decrypting-captured-tls-traffic}
 
 The previous sections covered TLS for lippycat's own gRPC connections. This section covers a different use case: decrypting TLS-encrypted traffic that lippycat has _captured_ — HTTPS, SMTPS, IMAPS, and other TLS-wrapped protocols flowing through the monitored network.
@@ -562,7 +568,7 @@ For live capture in tap mode:
 <!-- i18n:skip -->
 
 ```bash
-sudo lc tap http -i eth0 --tls-keylog /tmp/sslkeys.log
+sudo lc tap http --no-filter-policy allow -i eth0 --tls-keylog /tmp/sslkeys.log
 ```
 
 For real-time key injection via a named pipe, create the pipe:
@@ -578,7 +584,7 @@ Start tap with the pipe:
 <!-- i18n:skip -->
 
 ```bash
-sudo lc tap http -i eth0 --tls-keylog-pipe /tmp/sslkeys.pipe &
+sudo lc tap http --no-filter-policy allow -i eth0 --tls-keylog-pipe /tmp/sslkeys.pipe &
 ```
 
 Start the target application with the same pipe:
@@ -623,7 +629,7 @@ Capture with the key log on the hunter:
 <!-- i18n:skip -->
 
 ```bash
-sudo lc hunt http -i eth0 \
+sudo lc hunt http --no-filter-policy allow -i eth0 \
   --processor central:55555 \
   --tls-keylog /tmp/sslkeys.log \
   --tls-ca ca.crt

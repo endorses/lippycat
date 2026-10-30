@@ -20,6 +20,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/constants"
 	"github.com/endorses/lippycat/internal/pkg/events/protoadapter"
 	"github.com/endorses/lippycat/internal/pkg/failover"
+	sharedfilter "github.com/endorses/lippycat/internal/pkg/filtering"
 	"github.com/endorses/lippycat/internal/pkg/hunter/eventforwarding"
 	"github.com/endorses/lippycat/internal/pkg/hunter/forwarding"
 	learnedwire "github.com/endorses/lippycat/internal/pkg/learnedrules/wire"
@@ -696,18 +697,8 @@ func (m *Manager) register() error {
 		hostname = m.config.HunterID // Final fallback to hunter ID
 	}
 
-	// Determine filter capabilities based on hunter mode
-	var filterTypes []string
-	if len(m.config.SupportedFilterTypes) > 0 {
-		// Use explicitly configured filter types
-		filterTypes = m.config.SupportedFilterTypes
-	} else if m.config.VoIPMode {
-		// VoIP hunter - supports all filter types (call buffering + RTP association)
-		filterTypes = []string{"bpf", "ip_address", "sip_user", "phone_number", "call_id", "codec", "sip_uri"}
-	} else {
-		// Generic hunter - only BPF and IP filters (no call buffering)
-		filterTypes = []string{"bpf", "ip_address"}
-	}
+	// Use the same concrete catalog as matching and signed-policy validation.
+	filterTypes := sharedfilter.CaptureFilterCatalog(m.config.SupportedFilterTypes, m.config.VoIPMode, m.config.RADIUSIngress, true)
 
 	requestedMode := management.ForwardingMode_FORWARDING_MODE_PACKETS
 	if m.config.ForwardMode == "events" {
@@ -716,7 +707,6 @@ func (m *Manager) register() error {
 	var radiusVersion uint32
 	if m.config.RADIUSIngress {
 		radiusVersion = 1
-		filterTypes = append(append([]string(nil), filterTypes...), "radius_username", "radius_mac", "radius_attribute", "radius_compound")
 	}
 
 	features := []string{"tcp_reassembly", "connection_tracking", "file_metadata"}

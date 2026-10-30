@@ -19,7 +19,7 @@ import (
 )
 
 func resourceSettings() []cmdutil.CountSetting {
-	return []cmdutil.CountSetting{bufferSetting, sipSetting, batchSetting, batchTimeoutSetting, batchQueueSetting, slowIntervalSetting, pcapBufferSetting, diskBufferSetting}
+	return []cmdutil.CountSetting{snaplenSetting, bufferSetting, sipSetting, batchSetting, batchTimeoutSetting, batchQueueSetting, slowIntervalSetting, pcapBufferSetting, diskBufferSetting}
 }
 
 func resourceFixture(t *testing.T) (*viper.Viper, *pflag.FlagSet) {
@@ -200,4 +200,28 @@ func TestHunterSelectedKernelNullRejectsBeforeRuntime(t *testing.T) {
 	_, err = resolveHunterResourcesFrom(v, flags, hunter.Config{})
 	require.NoError(t, err)
 	require.Equal(t, pcapBufferSetting.Default, v.GetInt(pcapBufferSetting.Key))
+}
+
+func TestHunterSnaplenDefaultPrecedenceAndBounds(t *testing.T) {
+	v, flags := resourceFixture(t)
+	config, err := resolveHunterResourcesFrom(v, flags, hunter.Config{})
+	require.NoError(t, err)
+	require.Equal(t, 262144, config.Snaplen)
+	require.NoError(t, v.ReadConfig(strings.NewReader("hunter:\n  capture:\n    snaplen: 1\n")))
+	config, err = resolveHunterResourcesFrom(v, flags, hunter.Config{})
+	require.NoError(t, err)
+	require.Equal(t, 1, config.Snaplen)
+	t.Setenv(snaplenSetting.Environment, "1048576")
+	config, err = resolveHunterResourcesFrom(v, flags, hunter.Config{})
+	require.NoError(t, err)
+	require.Equal(t, 1048576, config.Snaplen)
+	require.NoError(t, flags.Set("snaplen", "96"))
+	config, err = resolveHunterResourcesFrom(v, flags, hunter.Config{})
+	require.NoError(t, err)
+	require.Equal(t, 96, config.Snaplen)
+	for _, text := range []string{"0", "1048577"} {
+		require.NoError(t, flags.Set("snaplen", text))
+		_, err = resolveHunterResourcesFrom(v, flags, hunter.Config{})
+		require.ErrorContains(t, err, "hunter.capture.snaplen")
+	}
 }

@@ -12,6 +12,7 @@ import (
 
 	"github.com/endorses/lippycat/internal/pkg/constants"
 	"github.com/endorses/lippycat/internal/pkg/logger"
+	pcaputil "github.com/endorses/lippycat/internal/pkg/pcap"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 	"github.com/google/gopacket/pcapgo"
@@ -97,12 +98,17 @@ func NewAutoRotatePcapWriter(config *AutoRotateConfig) (*AutoRotatePcapWriter, e
 	return writer, nil
 }
 
-// WritePacket writes a packet to the current auto-rotating PCAP file
-func (w *AutoRotatePcapWriter) WritePacket(timestamp time.Time, data []byte, linkType layers.LinkType) error {
+// WritePacket writes a packet to the current auto-rotating PCAP file. Optional
+// metadata preserves captured/original lengths; omitted metadata describes complete bytes.
+func (w *AutoRotatePcapWriter) WritePacket(timestamp time.Time, data []byte, linkType layers.LinkType, metadata ...gopacket.CaptureInfo) error {
 	if w == nil || !w.config.Enabled {
 		return nil
 	}
 
+	ci, err := pcaputil.ResolveCaptureInfo(timestamp, data, constants.DefaultPCAPSnapLen, metadata...)
+	if err != nil {
+		return err
+	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
@@ -124,13 +130,6 @@ func (w *AutoRotatePcapWriter) WritePacket(timestamp time.Time, data []byte, lin
 		if err := w.createNewFile(timestamp); err != nil {
 			return fmt.Errorf("failed to create new auto-rotate PCAP file: %w", err)
 		}
-	}
-
-	// Create CaptureInfo for raw packet
-	ci := gopacket.CaptureInfo{
-		Timestamp:     timestamp,
-		CaptureLength: len(data),
-		Length:        len(data),
 	}
 
 	// Write packet
@@ -234,7 +233,7 @@ func (w *AutoRotatePcapWriter) createNewFile(timestamp time.Time) error {
 	if linkType == 0 {
 		linkType = layers.LinkTypeEthernet
 	}
-	pcapWriter := pcapgo.NewWriter(file)
+	pcapWriter := pcapgo.NewWriterNanos(file)
 	if err := pcapWriter.WriteFileHeader(constants.DefaultPCAPSnapLen, linkType); err != nil {
 		if closeErr := file.Close(); closeErr != nil {
 			logger.Error("Failed to close file during error cleanup", "error", closeErr, "file", filePath)

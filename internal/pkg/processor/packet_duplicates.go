@@ -13,6 +13,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/processor/source"
 	"github.com/endorses/lippycat/internal/pkg/types"
 	"github.com/endorses/lippycat/internal/pkg/vinterface"
+	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 	"google.golang.org/protobuf/proto"
 )
@@ -221,9 +222,9 @@ func (p *Processor) writeConsumerSessionPacket(batch *source.PacketBatch, index 
 	}
 	var err error
 	if admission != nil {
-		err = p.sessionOutputManager.writePacketWithAdmission(admission, meta.CallId, meta.FromUser, meta.ToUser, time.Unix(0, packet.TimestampNs), packet.Data, layers.LinkType(packet.LinkType), packet.Metadata.Rtp != nil)
+		err = p.sessionOutputManager.writePacketWithAdmission(admission, meta.CallId, meta.FromUser, meta.ToUser, time.Unix(0, packet.TimestampNs), packet.Data, layers.LinkType(packet.LinkType), packet.Metadata.Rtp != nil, gopacket.CaptureInfo{Timestamp: time.Unix(0, packet.TimestampNs), CaptureLength: int(packet.CaptureLength), Length: int(packet.OriginalLength)})
 	} else {
-		err = p.sessionOutputManager.WritePacket(meta.CallId, meta.FromUser, meta.ToUser, time.Unix(0, packet.TimestampNs), packet.Data, layers.LinkType(packet.LinkType), packet.Metadata.Rtp != nil)
+		err = p.sessionOutputManager.WritePacket(meta.CallId, meta.FromUser, meta.ToUser, time.Unix(0, packet.TimestampNs), packet.Data, layers.LinkType(packet.LinkType), packet.Metadata.Rtp != nil, gopacket.CaptureInfo{Timestamp: time.Unix(0, packet.TimestampNs), CaptureLength: int(packet.CaptureLength), Length: int(packet.OriginalLength)})
 	}
 	finishPacketConsumer(claim, err == nil)
 	return err

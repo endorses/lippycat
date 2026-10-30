@@ -128,21 +128,24 @@ flowchart TB
 ```
 
 **When to use Tap Mode:**
+
 - Single-machine VoIP capture with per-call PCAP
 - Standalone deployments with TUI monitoring
 - Edge nodes that need local capture AND TUI serving
 - Development/testing before distributed deployment
 
 **When to use Hunter/Processor:**
+
 - Multi-machine distributed capture
 - Network segmentation (capture in DMZ, analyze elsewhere)
 - High-scale deployments (hundreds of capture points)
 - Centralized analysis with multiple capture sources
 
 **Quick Start:**
+
 ```bash
 # Standalone VoIP capture with TUI
-sudo lc tap voip -i eth0 --sipuser alicent --insecure
+sudo lc tap voip -i eth0 --sipuser alicent --insecure --no-filter-policy allow
 
 # Connect TUI
 lc watch remote --addr localhost:55555 --insecure
@@ -204,6 +207,7 @@ flowchart LR
 **NEW:** Hierarchical management enables real-time topology updates and transparent operation proxying across processor chains.
 
 **Key Features:**
+
 - **Real-time topology updates** propagate upstream from leaf processors to root
 - **Transparent management proxying** allows TUI to control hunters on downstream processors
 - **Streaming topology subscription** replaces polling for instant updates
@@ -212,6 +216,7 @@ flowchart LR
 - **Hierarchy depth limits** (max: 10 levels) for performance and latency control
 
 **Example Topology:**
+
 ```mermaid
 flowchart TB
     TUI[TUI Client]
@@ -241,6 +246,7 @@ flowchart TB
 ```
 
 **How It Works:**
+
 1. **Topology Propagation**: When Hunter 5 connects to Processor C, the event flows:
    - Processor C publishes `HunterConnected` event
    - Event propagates to Processor B
@@ -258,15 +264,16 @@ flowchart TB
 
 **Hierarchy Depth Guidelines:**
 
-| Depth | Use Case | Latency | Status |
-|-------|----------|---------|--------|
-| 0-1 | Direct hunters, single edge processor | <100ms | Optimal |
-| 2-3 | Regional aggregation, multi-site | 100-500ms | Recommended |
-| 4-6 | Large enterprise, geographic distribution | 500ms-2s | Acceptable |
-| 7-9 | Complex hierarchies, extreme distribution | 2s-5s | Performance warning |
-| 10+ | Not recommended | >5s | Rejected |
+| Depth | Use Case                                  | Latency   | Status              |
+| ----- | ----------------------------------------- | --------- | ------------------- |
+| 0-1   | Direct hunters, single edge processor     | <100ms    | Optimal             |
+| 2-3   | Regional aggregation, multi-site          | 100-500ms | Recommended         |
+| 4-6   | Large enterprise, geographic distribution | 500ms-2s  | Acceptable          |
+| 7-9   | Complex hierarchies, extreme distribution | 2s-5s     | Performance warning |
+| 10+   | Not recommended                           | >5s       | Rejected            |
 
 **Operation Latency by Depth:**
+
 - Base timeout: 5 seconds
 - Per-hop timeout: +500ms per level
 - Examples:
@@ -276,6 +283,7 @@ flowchart TB
   - Depth 10 (max): ~10s max
 
 **Best Practices:**
+
 - Keep depth ≤3 for optimal performance
 - Use regional aggregation for geographic distribution
 - Monitor operation latency metrics
@@ -291,6 +299,7 @@ flowchart TB
 Tap nodes combine local capture with processor capabilities on a single machine.
 
 **Features:**
+
 - Local packet capture from network interfaces
 - Per-call PCAP writing (VoIP)
 - Auto-rotating PCAP writing (non-VoIP)
@@ -299,11 +308,13 @@ Tap nodes combine local capture with processor capabilities on a single machine.
 - Command hooks for PCAP/call completion
 
 **Use Cases:**
+
 - Single-machine VoIP monitoring
 - Edge deployments with local TUI access
 - Development and testing
 
 **Resource Usage:**
+
 - Memory: ~300-400MB (with per-call PCAP)
 - CPU: Depends on traffic volume and PCAP writing
 - Disk: Depends on captured traffic
@@ -313,6 +324,7 @@ Tap nodes combine local capture with processor capabilities on a single machine.
 Hunters capture packets at the network edge and forward them to processors.
 
 **Features:**
+
 - Live packet capture from network interfaces
 - BPF filtering support
 - Packet batching (default: 64 packets per batch)
@@ -322,6 +334,7 @@ Hunters capture packets at the network edge and forward them to processors.
 - Health status reporting via heartbeat
 
 **Resource Usage:**
+
 - Memory: ~50MB per hunter
 - CPU: Minimal (depends on traffic volume)
 - Network: Depends on captured traffic
@@ -331,6 +344,7 @@ Hunters capture packets at the network edge and forward them to processors.
 Processors receive packets from multiple hunters and optionally forward to upstream processors.
 
 **Features:**
+
 - Receives from multiple hunters
 - Writes packets to PCAP file
 - Distributes filters to hunters
@@ -340,6 +354,7 @@ Processors receive packets from multiple hunters and optionally forward to upstr
 - Statistics aggregation
 
 **Resource Usage:**
+
 - Memory: Scales with number of hunters
 - CPU: Minimal overhead per hunter
 - Disk I/O: Depends on packet volume
@@ -357,60 +372,71 @@ make build
 ### 2. Basic Setup (Hub-and-Spoke)
 
 **Terminal 1 - Start Processor:**
+
 ```bash
 sudo lc process --listen :55555 --write-file /tmp/captured.pcap --stats
 ```
 
 **Terminal 2 - Start Hunter:**
+
 ```bash
-sudo lc hunt --processor localhost:55555 --interface any
+sudo lc hunt --processor localhost:55555 --interface any --no-filter-policy allow
 ```
 
 ### 3. Hierarchical Setup (3-Tier)
 
 **Terminal 1 - Central Processor:**
+
 ```bash
 sudo lc process --listen :50053 --write-file /tmp/central.pcap
 ```
 
 **Terminal 2 - Regional Processor:**
+
 ```bash
 sudo lc process --listen :50052 --upstream localhost:50053
 ```
 
 **Terminal 3 - Edge Processor:**
+
 ```bash
 sudo lc process --listen :55555 --upstream localhost:50052
 ```
 
 **Terminal 4 - Hunter:**
+
 ```bash
-sudo lc hunt --processor localhost:55555 --interface any
+sudo lc hunt --processor localhost:55555 --interface any --no-filter-policy allow
 ```
 
 ### 4. Multi-Level Management with TUI (v0.3.0+)
 
 **Terminal 1 - Root Processor:**
+
 ```bash
 sudo lc process --listen :55555 --write-file /tmp/root.pcap
 ```
 
 **Terminal 2 - Downstream Processor:**
+
 ```bash
 sudo lc process --listen :50052 --upstream localhost:55555
 ```
 
 **Terminal 3 - Hunter (connected to downstream):**
+
 ```bash
-sudo lc hunt --processor localhost:50052 --interface any
+sudo lc hunt --processor localhost:50052 --interface any --no-filter-policy allow
 ```
 
 **Terminal 4 - TUI (connected to root, can manage all hunters):**
+
 ```bash
 lc watch remote --addr localhost:55555 --insecure
 ```
 
 **Features:**
+
 - TUI shows hunters from both root and downstream processors
 - Real-time topology updates when hunters connect/disconnect
 - Create/delete filters on any hunter through transparent proxying
@@ -428,15 +454,15 @@ lc watch remote --addr localhost:55555 --insecure
 lc hunt [flags]
 ```
 
-| Flag | Description | Default |
-|------|-------------|---------|
-| `--processor <host:port>` | Single processor address; alternatively use `--processors` | - |
-| `--hunter-id <id>` | Unique hunter identifier | hostname |
-| `--interface <iface>` | Network interface to capture | any |
-| `--filter <bpf>` | BPF filter expression | "" |
-| `--batch-size <n>` | Packets per batch | 64 |
-| `--batch-timeout <ms>` | Batch timeout in milliseconds | 100 |
-| `--buffer-size <n>` | Packet buffer size | 10000 |
+| Flag                      | Description                                                | Default  |
+| ------------------------- | ---------------------------------------------------------- | -------- |
+| `--processor <host:port>` | Single processor address; alternatively use `--processors` | -        |
+| `--hunter-id <id>`        | Unique hunter identifier                                   | hostname |
+| `--interface <iface>`     | Network interface to capture                               | any      |
+| `--filter <bpf>`          | BPF filter expression                                      | ""       |
+| `--batch-size <n>`        | Packets per batch                                          | 64       |
+| `--batch-timeout <ms>`    | Batch timeout in milliseconds                              | 100      |
+| `--buffer-size <n>`       | Packet buffer size                                         | 10000    |
 
 #### Processor
 
@@ -444,13 +470,13 @@ lc hunt [flags]
 lc process [flags]
 ```
 
-| Flag | Description | Default |
-|------|-------------|---------|
-| `--listen <host:port>` | Listen address for hunters | :55555 |
-| `--upstream <host:port>` | Upstream processor (hierarchical) | "" |
-| `--max-hunters <n>` | Maximum concurrent hunters | 100 |
-| `--write-file <path>` | PCAP output file | "" |
-| `--stats` | Display statistics | true |
+| Flag                     | Description                       | Default |
+| ------------------------ | --------------------------------- | ------- |
+| `--listen <host:port>`   | Listen address for hunters        | :55555  |
+| `--upstream <host:port>` | Upstream processor (hierarchical) | ""      |
+| `--max-hunters <n>`      | Maximum concurrent hunters        | 100     |
+| `--write-file <path>`    | PCAP output file                  | ""      |
+| `--stats`                | Display statistics                | true    |
 
 ### Configuration File
 
@@ -482,25 +508,37 @@ processor:
 
 ### Packet Capture and Forwarding
 
+Capture selection defaults to `deny` for every hunter protocol and for the shared application-filter library. With no enabled filter applicable to this exact hunter ID, no packets are selected. Intentional broad capture requires `--no-filter-policy allow`, `LIPPYCAT_HUNTER_NO_FILTER_POLICY=allow`, or YAML `hunter.no_filter_policy: allow`; explicit flags override environment, YAML, then the default. Only exact lowercase `allow` and `deny` are accepted. This setting does not override active selectors, protocol/BPF restrictions or transport exclusions.
+
+`--snaplen` sets captured bytes per packet for hunt and tap (default: `262144`; accepted range: `1..1048576`). Hunter configuration uses `hunter.capture.snaplen` or `LIPPYCAT_HUNTER_CAPTURE_SNAPLEN`; tap uses `tap.capture.snaplen` or `LIPPYCAT_TAP_CAPTURE_SNAPLEN`. Explicit flags override the documented environment variable, YAML, then the default. CLI, environment and quoted YAML counts require decimal digits without signs or whitespace; native YAML values must be integers. Zero, fractions, units and overflow are rejected. Startup reports requested and effective snaplen for each source. Unsupported requests or backend clamping fail startup and close the capture generation.
+
+Programmatic capture options retain `0` as omission, preserving the backend or file-header default. Shared sniff/watch live capture keeps its existing `65535` default when no snaplen is requested. PCAP output headers accommodate the format's unsigned 32-bit record capacity; writers preserve packet bytes and captured/original lengths, and reject invalid or unrepresentable records before writing. An explicit writer `Config.Snaplen` remains a smaller enforced output bound; output never silently truncates a record to fit it.
+
+New PCAP files preserve nanosecond capture timestamps. Existing files are not rewritten.
+
 **Capture:**
+
 - Live network interface capture using libpcap
 - Offline PCAP file reading (hunters can read from files)
 - BPF filtering at capture time
 - Configurable ring buffer
 
 **Batching:**
+
 - Packets are batched before transmission
 - Configurable batch size (default: 64 packets)
 - Configurable timeout (default: 100ms)
 - 64x reduction in gRPC overhead
 
 **Forwarding:**
+
 - Bidirectional gRPC streaming
 - Flow control with acknowledgments
 - Preserves original timestamps
 - Maintains hunter ID through all tiers
 
 **Performance:**
+
 - ~10,000 packets/sec per hunter
 - <100ms end-to-end latency
 - Minimal CPU and memory overhead
@@ -510,23 +548,27 @@ processor:
 Processors can distribute filters to hunters in real-time.
 
 **Filter Types:**
+
 - `FILTER_SIP_USER` - SIP From/To headers
 - `FILTER_PHONE_NUMBER` - Phone numbers with wildcards
 - `FILTER_IP_ADDRESS` - IP addresses or CIDR ranges
-- `FILTER_CALL_ID` - SIP Call-IDs
-- `FILTER_CODEC` - Audio/video codecs
 - `FILTER_BPF` - Custom BPF filters
 
+Filter targets use exact hunter IDs; disabled filters and rules targeted elsewhere do not contribute to selection or active counts. Conflicting duplicate IDs are rejected before definition publication. Advertised filter types reflect implemented capture matchers: uncompiled HTTP selectors, `CALL_ID` and `CODEC` are omitted, and an unsupported selector in active applicable policy is rejected. A BPF-only policy restricts capture but does not grant application-level selection. Direct IP matches retain their filter IDs alongside other matches.
+
 **Operations:**
+
 - `UPDATE_ADD` - Add new filter
 - `UPDATE_MODIFY` - Modify existing filter
 - `UPDATE_DELETE` - Delete filter
 
 **Targeting:**
+
 - Broadcast to all hunters
 - Target specific hunter by ID
 
 **Example (using grpcurl):**
+
 ```bash
 # Add filter to all hunters
 grpcurl -plaintext -d '{
@@ -557,18 +599,21 @@ grpcurl -plaintext -d '{
 ### Health Monitoring
 
 **Heartbeat Streaming:**
+
 - Hunters send heartbeat every 5 seconds
 - Includes current statistics and status
 - Processors respond with acknowledgment
 - Stale detection after 30 seconds
 
 **Hunter Status:**
+
 - `STATUS_HEALTHY` - Normal operation
 - `STATUS_WARNING` - Buffer >80% or drop rate >10%
 - `STATUS_ERROR` - Connection timeout or critical error
 - `STATUS_STOPPING` - Graceful shutdown in progress
 
 **Statistics Reported:**
+
 - Packets captured
 - Packets matched (by filters)
 - Packets forwarded
@@ -577,6 +622,7 @@ grpcurl -plaintext -d '{
 - Active filters count
 
 **Processor Monitoring:**
+
 - Tracks all connected hunters
 - Aggregates statistics
 - Detects stale/disconnected hunters
@@ -596,12 +642,14 @@ for selection options and packet/event retention limits.
 The TUI includes a "Nodes" tab for monitoring hunters.
 
 **Access:**
+
 ```bash
 lc watch
 # Press Tab key twice to switch to Nodes tab
 ```
 
 **Display:**
+
 - Hunter ID
 - Hostname
 - Status (color-coded)
@@ -611,6 +659,7 @@ lc watch
 - Active filters count
 
 **Navigation:**
+
 - `j` / `↓` - Select next hunter
 - `k` / `↑` - Select previous hunter
 - `Tab` - Next tab
@@ -618,6 +667,7 @@ lc watch
 - `q` - Quit
 
 **Status Colors:**
+
 - Green (HEALTHY) - Normal operation
 - Yellow (WARNING) - High buffer or drops
 - Red (ERROR) - Connection timeout
@@ -652,6 +702,7 @@ flowchart LR
 ```
 
 **Configuration:**
+
 ```yaml
 # Hunter at each office
 hunter:
@@ -724,17 +775,20 @@ flowchart LR
 ### Installation
 
 **1. Build binary:**
+
 ```bash
 make build
 sudo cp lc /usr/local/bin/
 ```
 
 **2. Set capabilities (optional, avoids sudo):**
+
 ```bash
 sudo setcap cap_net_raw,cap_net_admin=eip /usr/local/bin/lc
 ```
 
 **3. Create configuration:**
+
 ```bash
 mkdir -p ~/.config
 vi ~/.config/lippycat.yaml
@@ -743,6 +797,7 @@ vi ~/.config/lippycat.yaml
 ### Systemd Services
 
 **Processor Service (`/etc/systemd/system/lippycat-processor.service`):**
+
 ```ini
 [Unit]
 Description=Lippycat Processor
@@ -760,6 +815,7 @@ WantedBy=multi-user.target
 ```
 
 **Hunter Service (`/etc/systemd/system/lippycat-hunter.service`):**
+
 ```ini
 [Unit]
 Description=Lippycat Hunter
@@ -777,6 +833,7 @@ WantedBy=multi-user.target
 ```
 
 **Enable and start:**
+
 ```bash
 sudo systemctl enable lippycat-processor
 sudo systemctl start lippycat-processor
@@ -788,12 +845,14 @@ sudo systemctl start lippycat-hunter
 ### Firewall Configuration
 
 **Processor:**
+
 ```bash
 # Allow hunters to connect
 sudo iptables -A INPUT -p tcp --dport 55555 -j ACCEPT
 ```
 
 **Hunter:**
+
 ```bash
 # Allow outbound to processor
 sudo iptables -A OUTPUT -p tcp --dport 55555 -j ACCEPT
@@ -802,6 +861,7 @@ sudo iptables -A OUTPUT -p tcp --dport 55555 -j ACCEPT
 ### Monitoring
 
 **Check status:**
+
 ```bash
 # Processor stats (every 5s)
 sudo lc process --listen :55555 --stats
@@ -814,6 +874,7 @@ sudo journalctl -u lippycat-processor -f
 ```
 
 **Verify PCAP output:**
+
 ```bash
 # Check file is being written
 ls -lh /var/log/lippycat/capture.pcap
@@ -887,12 +948,15 @@ sudo lc process \
 **Error:** `failed to connect to processor: connection refused`
 
 **Solutions:**
+
 1. Verify processor is running:
+
    ```bash
    sudo netstat -tlnp | grep 55555
    ```
 
 2. Check firewall:
+
    ```bash
    sudo iptables -L -n | grep 55555
    ```
@@ -905,19 +969,23 @@ sudo lc process \
 ### No Packets Being Forwarded
 
 **Checklist:**
+
 1. Verify hunter is capturing:
+
    ```bash
    # Check hunter logs for "Sent packet batch"
    sudo journalctl -u lippycat-hunter -f
    ```
 
 2. Verify processor is receiving:
+
    ```bash
    # Check processor logs for "Received packet batch"
    sudo journalctl -u lippycat-processor -f
    ```
 
 3. Check BPF filter:
+
    ```bash
    # Test filter
    sudo tcpdump -i any <your-bpf-filter>
@@ -934,11 +1002,13 @@ sudo lc process \
 **Hunter keeps reconnecting:**
 
 1. Check network connectivity:
+
    ```bash
    ping processor-host
    ```
 
 2. Check processor is accepting connections:
+
    ```bash
    sudo netstat -tlnp | grep 55555
    ```
@@ -949,6 +1019,7 @@ sudo lc process \
    ```
 
 **Max attempts exceeded:**
+
 - Hunter gives up after 10 attempts (~5 minutes)
 - Check processor availability
 - Verify network path
@@ -957,11 +1028,13 @@ sudo lc process \
 ### PCAP File Issues
 
 **File is empty:**
+
 - Wait for batch flush (default 100ms)
 - Or use Ctrl+C for graceful shutdown
 - Check processor logs for write errors
 
 **File is huge:**
+
 - Apply BPF filter to reduce capture
 - Use filter distribution to be more selective
 - Rotate PCAP files periodically
@@ -971,16 +1044,19 @@ sudo lc process \
 **Hunter reporting drops:**
 
 1. Increase buffer size:
+
    ```bash
    --buffer-size 50000
    ```
 
 2. Increase batch size:
+
    ```bash
    --batch-size 128
    ```
 
 3. Reduce batch timeout:
+
    ```bash
    --batch-timeout 50
    ```
@@ -998,19 +1074,23 @@ sudo lc process \
 **Error:** `operation failed in chain: processor "proc-b" unreachable`
 
 **Solutions:**
+
 1. Check processor health:
+
    ```bash
    # Verify downstream processor is running
    ssh proc-b systemctl status lippycat-processor
    ```
 
 2. Check network connectivity:
+
    ```bash
    # Test connection from upstream to downstream
    telnet proc-b 55555
    ```
 
 3. Verify TLS certificates (if enabled):
+
    ```bash
    # Check certificate validity
    openssl x509 -in /path/to/cert.crt -noout -dates
@@ -1032,11 +1112,13 @@ sudo lc process \
 **Cause:** Operation took longer than configured timeout for hierarchy depth.
 
 **Solutions:**
+
 1. Check hierarchy depth:
    - Depth >7 has high latency (2s-5s)
    - Consider restructuring to reduce depth
 
 2. Verify network latency:
+
    ```bash
    # Measure latency between processors
    ping -c 10 downstream-processor
@@ -1046,6 +1128,7 @@ sudo lc process \
    ```
 
 3. Check processor load:
+
    ```bash
    # High CPU/memory can slow operations
    top -bn1 | grep lippycat
@@ -1061,19 +1144,23 @@ sudo lc process \
 **Symptom:** TUI doesn't show new hunters on downstream processors
 
 **Solutions:**
+
 1. Verify topology subscription is active:
+
    ```bash
    # Check TUI logs for subscription errors
    journalctl -u lippycat-tui -f | grep -i "topology"
    ```
 
 2. Check downstream processor registration:
+
    ```bash
    # On upstream processor, verify downstream is registered
    journalctl -u lippycat-processor -f | grep "Downstream processor registered"
    ```
 
 3. Test topology stream health:
+
    ```bash
    # Look for stream reconnection messages
    journalctl -u lippycat-processor -f | grep "topology stream"
@@ -1088,17 +1175,20 @@ sudo lc process \
 **Error:** `authorization token invalid` or `token expired`
 
 **Solutions:**
+
 1. Check token expiration (5-minute TTL):
    - Operations must complete within 5 minutes of token issuance
    - For deep hierarchies, this should be sufficient
 
 2. Verify token signature:
+
    ```bash
    # Check processor certificate is valid
    openssl x509 -in /path/to/processor.crt -noout -text
    ```
 
 3. Check clock synchronization:
+
    ```bash
    # Ensure all processors have synchronized clocks
    timedatectl status
@@ -1116,7 +1206,9 @@ sudo lc process \
 **Symptom:** Subtree shows as "unreachable" in TUI
 
 **Solutions:**
+
 1. Check network partition:
+
    ```bash
    # From upstream processor, test downstream connectivity
    ping downstream-processor
@@ -1124,6 +1216,7 @@ sudo lc process \
    ```
 
 2. Check processor status:
+
    ```bash
    # On downstream processor
    systemctl status lippycat-processor
@@ -1139,6 +1232,7 @@ sudo lc process \
    - Should recover within 1-2 minutes
 
 4. Manual reconnection:
+
    ```bash
    # Restart downstream processor to force reconnection
    sudo systemctl restart lippycat-processor
@@ -1156,12 +1250,14 @@ sudo lc process \
 **Cause:** Attempting to register processor that would exceed max depth of 10 levels.
 
 **Solutions:**
+
 1. Restructure hierarchy:
    - Flatten deep chains
    - Use hub-and-spoke instead of deep chains
    - Combine intermediate processors
 
 2. Example restructuring:
+
    ```
    # Before (depth 11 - rejected)
    TUI → P1 → P2 → P3 → P4 → P5 → P6 → P7 → P8 → P9 → P10 → P11 → Hunter
@@ -1184,11 +1280,13 @@ sudo lc process \
 **Cause:** Processor attempting to register would create a loop (A → B → C → A).
 
 **Solutions:**
+
 1. Check upstream chain:
    - Verify processor hierarchy configuration
    - Ensure each processor has unique upstream
 
 2. Fix configuration:
+
    ```bash
    # Check processor's configured upstream
    grep upstream_addr ~/.config/lippycat.yaml
@@ -1198,6 +1296,7 @@ sudo lc process \
    ```
 
 3. Example cycle (INCORRECT):
+
    ```
    Processor A --upstream--> Processor B
    Processor B --upstream--> Processor C
@@ -1216,6 +1315,7 @@ sudo lc process \
 **Symptom:** Operations slow or timing out in hierarchies with depth >5
 
 **Mitigation:**
+
 1. Monitor operation latency:
    - Expected: base 5s + (depth × 500ms)
    - Depth 7 = 8.5s max
@@ -1226,6 +1326,7 @@ sudo lc process \
    - Use regional aggregation for non-critical monitoring
 
 3. Check processor resources:
+
    ```bash
    # CPU usage should be low
    top -bn1 | grep lippycat
@@ -1248,6 +1349,7 @@ sudo lc process \
 ### gRPC Services
 
 **Data Service (Port 55555):**
+
 ```protobuf
 service DataService {
   rpc StreamPackets(stream PacketBatch) returns (stream StreamControl);
@@ -1255,6 +1357,7 @@ service DataService {
 ```
 
 **Management Service (Port 55555):**
+
 ```protobuf
 service ManagementService {
   rpc RegisterHunter(HunterRegistration) returns (RegistrationResponse);
@@ -1278,6 +1381,7 @@ service ManagementService {
 ### Message Flow
 
 **Startup:**
+
 1. Hunter connects to processor (gRPC)
 2. Hunter registers (RegisterHunter RPC)
 3. Processor responds with initial filters
@@ -1286,6 +1390,7 @@ service ManagementService {
 6. Hunter starts packet stream
 
 **Normal Operation:**
+
 1. Hunter captures packets
 2. Hunter batches packets (64 default)
 3. Hunter sends batch via StreamPackets
@@ -1294,6 +1399,7 @@ service ManagementService {
 6. Processor writes to PCAP file
 
 **Hierarchical Forwarding:**
+
 1. Edge processor receives from hunter
 2. Edge writes to local PCAP (optional)
 3. Edge forwards to regional processor
@@ -1302,6 +1408,7 @@ service ManagementService {
 6. Acks flow back down the chain
 
 **Reconnection:**
+
 1. Stream error detected
 2. Hunter marks disconnected
 3. Monitor triggers reconnection
@@ -1311,6 +1418,7 @@ service ManagementService {
 7. Resume packet forwarding
 
 **Multi-Level Topology (v0.3.0+):**
+
 1. TUI connects to root processor
 2. TUI calls `SubscribeTopology()` RPC
 3. Processor sends initial topology snapshot
@@ -1327,6 +1435,7 @@ service ManagementService {
    - Result propagates back to TUI
 
 **Topology Events:**
+
 - `TOPOLOGY_HUNTER_CONNECTED` - New hunter registered
 - `TOPOLOGY_HUNTER_DISCONNECTED` - Hunter disconnected
 - `TOPOLOGY_HUNTER_STATUS_CHANGED` - Hunter health status changed
@@ -1343,6 +1452,7 @@ service ManagementService {
 All gRPC connections support TLS encryption with mutual authentication:
 
 **Command Line Flags:**
+
 ```bash
 # Processor with TLS
 lc process --listen :55555 \
@@ -1358,6 +1468,7 @@ sudo lc hunt --processor processor.example.com:55555 \
 ```
 
 **Configuration File:**
+
 ```yaml
 # Global TLS config
 tls:
@@ -1388,6 +1499,7 @@ See `test/testcerts/generate_test_certs.sh` for example certificate generation w
 TUI clients can selectively subscribe to specific hunters:
 
 **Usage:**
+
 1. Connect to a processor in TUI remote mode
 2. Press `s` on a processor to open hunter selector
 3. Use arrow keys to navigate, Enter to toggle selection
@@ -1396,6 +1508,7 @@ TUI clients can selectively subscribe to specific hunters:
 6. Press `d` on a hunter to unsubscribe
 
 **Benefits:**
+
 - Reduce bandwidth by only receiving packets from relevant hunters
 - Focus monitoring on specific network segments
 - Multiple TUI clients can subscribe to different hunters independently
@@ -1425,18 +1538,21 @@ TUI clients can selectively subscribe to specific hunters:
 ### Planned Features
 
 **High Priority:**
+
 - Persistent packet buffering during disconnect
 - Sequence tracking and batch resume
 - Filter application (SIP user, phone number matching)
 - Role-based access control (RBAC)
 
 **Medium Priority:**
+
 - Token-based authentication
 - Compression (zstd/lz4)
 - Metrics export (Prometheus)
 - Enhanced filtering capabilities
 
 **Low Priority:**
+
 - Web dashboard
 - OpenTelemetry tracing
 - Kubernetes operator
@@ -1447,22 +1563,26 @@ TUI clients can selectively subscribe to specific hunters:
 ## Performance Characteristics
 
 ### Throughput
+
 - **Per Hunter:** ~10,000 packets/sec
 - **Batch Size:** 64 packets (default)
 - **Batch Timeout:** 100ms (default)
 - **gRPC Efficiency:** 64x reduction in calls
 
 ### Latency
+
 - **End-to-End:** <100ms
 - **Heartbeat Interval:** 5 seconds
 - **Stale Detection:** 30 seconds
 
 ### Scalability
+
 - **Max Hunters:** Configurable (default 100)
 - **Tested:** Up to 10 concurrent hunters
 - **Memory per Hunter:** ~50MB
 
 ### Reconnection
+
 - **Detection:** Immediate on error
 - **Max Attempts:** 10 (configurable)
 - **Max Backoff:** 60 seconds
@@ -1519,6 +1639,7 @@ A: Tokens have a 5-minute TTL. If an operation fails due to expired token, the T
 ## Support
 
 For issues or questions:
+
 - Check logs: `journalctl -u lippycat-hunter -f`
 - Review troubleshooting section above
 - Check GitHub issues: https://github.com/endorses/lippycat/issues

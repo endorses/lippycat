@@ -76,6 +76,8 @@ func (t *LocalTarget) ApplyApplicationPolicy(policy LocalFilterPolicy) {
 // It applies BPF filters at the kernel level and routes VoIP filters
 // to an ApplicationFilter for userspace matching.
 type LocalTarget struct {
+	sourceID           string
+	effectivePolicy    LocalFilterPolicy
 	centralOnlyFilters bool
 	processorMedia     bool
 	mu                 sync.RWMutex
@@ -110,6 +112,9 @@ func (t *LocalTarget) SetCoordinator(coordinator LocalFilterCoordinator) {
 
 // LocalTargetConfig contains configuration for LocalTarget.
 type LocalTargetConfig struct {
+	// SourceID is the exact local capture identity used by TargetHunters.
+	// Empty retains the standalone source default "local".
+	SourceID       string
 	ProcessorMedia bool
 	// CentralOnlyFilters keeps local-only selectors out of capture configuration.
 	// The processor's parsed SIP matcher owns their selection instead.
@@ -124,7 +129,12 @@ type LocalTargetConfig struct {
 
 // NewLocalTarget creates a new LocalTarget for local filtering.
 func NewLocalTarget(cfg LocalTargetConfig) *LocalTarget {
+	if cfg.SourceID == "" {
+		cfg.SourceID = "local"
+	}
 	return &LocalTarget{
+		sourceID:               cfg.SourceID,
+		effectivePolicy:        LocalFilterPolicy{BaseBPF: cfg.BaseBPF, BPFExpression: cfg.BaseBPF},
 		centralOnlyFilters:     cfg.CentralOnlyFilters,
 		processorMedia:         cfg.ProcessorMedia,
 		filters:                make(map[string]*management.Filter),
@@ -195,12 +205,15 @@ func (t *LocalTarget) validateFilterCapability(filter *management.Filter) error 
 }
 
 func (t *LocalTarget) ValidateFilter(filter *management.Filter) error {
-	if err := t.validateFilterCapability(filter); err != nil {
-		return err
+	if filter == nil || filter.Id == "" {
+		return ErrFilterInvalid
 	}
 	t.mutationMu.Lock()
 	defer t.mutationMu.Unlock()
-	_, next := t.candidateState(func(filters map[string]*management.Filter) { filters[filter.Id] = cloneFilter(filter) })
+	_, next, err := t.candidateState(func(filters map[string]*management.Filter) { filters[filter.Id] = cloneFilter(filter) })
+	if err != nil {
+		return err
+	}
 	t.mu.RLock()
 	updater := t.bpfUpdater
 	t.mu.RUnlock()
@@ -221,13 +234,12 @@ func (t *LocalTarget) ApplyFilter(filter *management.Filter) (uint32, error) {
 		return 0, nil
 	}
 
-	if err := t.validateFilterCapability(filter); err != nil {
-		return 0, err
-	}
-
-	previous, next := t.candidateState(func(filters map[string]*management.Filter) {
+	previous, next, err := t.candidateState(func(filters map[string]*management.Filter) {
 		filters[filter.Id] = cloneFilter(filter)
 	})
+	if err != nil {
+		return 0, err
+	}
 	_, exists := previous.filters[filter.Id]
 
 	action := "added"
@@ -257,15 +269,13 @@ func (t *LocalTarget) ApplyFilterBatch(filters []*management.Filter) (uint32, er
 		return 0, nil
 	}
 
-	for _, f := range filters {
-		if f != nil {
-			if err := t.validateFilterCapability(f); err != nil {
-				return 0, err
-			}
-		}
+	canonical, err := sharedfilter.DeduplicateFilterDefinitions(filters)
+	if err != nil {
+		return 0, ErrFilterInvalid
 	}
+	filters = canonical
 	var count uint32
-	previous, next := t.candidateState(func(candidate map[string]*management.Filter) {
+	previous, next, err := t.candidateState(func(candidate map[string]*management.Filter) {
 		for _, filter := range filters {
 			if filter == nil || filter.Id == "" {
 				continue
@@ -274,22 +284,16 @@ func (t *LocalTarget) ApplyFilterBatch(filters []*management.Filter) (uint32, er
 			count++
 		}
 	})
+	if err != nil {
+		return 0, err
+	}
 
-	// Count enabled filters by type
-	var enabledApp, disabledCount int
+	// Runtime counts come from the same applicable projection as the matchers.
+	enabledApp := len(next.policy.ApplicationFilters)
+	disabledCount := 0
 	for _, f := range next.filters {
 		if !f.Enabled {
 			disabledCount++
-			continue
-		}
-		switch f.Type {
-		case management.FilterType_FILTER_SIP_USER,
-			management.FilterType_FILTER_PHONE_NUMBER,
-			management.FilterType_FILTER_CALL_ID,
-			management.FilterType_FILTER_CODEC,
-			management.FilterType_FILTER_RADIUS_USERNAME, management.FilterType_FILTER_RADIUS_MAC,
-			management.FilterType_FILTER_RADIUS_ATTRIBUTE, management.FilterType_FILTER_RADIUS_COMPOUND:
-			enabledApp++
 		}
 	}
 	logger.Info("LocalTarget batch filter update",
@@ -315,9 +319,12 @@ func (t *LocalTarget) RemoveFilter(filterID string) (uint32, error) {
 		return 0, nil
 	}
 
-	previous, next := t.candidateState(func(filters map[string]*management.Filter) {
+	previous, next, err := t.candidateState(func(filters map[string]*management.Filter) {
 		delete(filters, filterID)
 	})
+	if err != nil {
+		return 0, err
+	}
 	_, exists := previous.filters[filterID]
 	if !exists {
 		return 0, nil
@@ -338,12 +345,7 @@ func (t *LocalTarget) RemoveFilter(filterID string) (uint32, error) {
 func (t *LocalTarget) GetActiveFilters() []*management.Filter {
 	t.mu.RLock()
 	defer t.mu.RUnlock()
-
-	filters := make([]*management.Filter, 0, len(t.filters))
-	for _, f := range t.filters {
-		filters = append(filters, cloneFilter(f))
-	}
-	return filters
+	return cloneFilterSlice(t.effectivePolicy.Filters)
 }
 
 // SupportsFilterType returns true if this target can handle the given filter type.
@@ -358,22 +360,29 @@ func (t *LocalTarget) SupportsFilterType(filterType management.FilterType) bool 
 		return ok && matchOK && source.SupportsRADIUS() && matcher.SupportsRADIUS()
 	}
 	switch filterType {
-	case management.FilterType_FILTER_BPF,
-		management.FilterType_FILTER_IP_ADDRESS:
-		// These are converted to BPF (kernel-level)
+	case management.FilterType_FILTER_BPF:
 		return true
-	case management.FilterType_FILTER_SIP_USER,
-		management.FilterType_FILTER_PHONE_NUMBER,
-		management.FilterType_FILTER_CALL_ID,
-		management.FilterType_FILTER_CODEC,
-		management.FilterType_FILTER_RADIUS_USERNAME, management.FilterType_FILTER_RADIUS_MAC,
-		management.FilterType_FILTER_RADIUS_ATTRIBUTE, management.FilterType_FILTER_RADIUS_COMPOUND:
-		// These require ApplicationFilter (userspace)
-		// Only supported if we have an app filter configured
-		t.mu.RLock()
-		hasAppFilter := t.appFilterFunc != nil
-		t.mu.RUnlock()
-		return hasAppFilter
+	}
+	t.mu.RLock()
+	app := t.appFilterFunc
+	t.mu.RUnlock()
+	if capabilities, ok := app.(interface {
+		SupportsFilterType(management.FilterType) bool
+	}); ok {
+		return capabilities.SupportsFilterType(filterType)
+	}
+	// IP also supplies application attribution when a matcher is installed.
+	// Typed matchers must support it; legacy and kernel-only targets retain
+	// their established IP capture support.
+	if filterType == management.FilterType_FILTER_IP_ADDRESS {
+		return true
+	}
+	// Preserve the established custom-app contract; typed implementations
+	// declare their actual compiled families rather than inheriting this list.
+	switch filterType {
+	case management.FilterType_FILTER_SIP_USER, management.FilterType_FILTER_PHONE_NUMBER,
+		management.FilterType_FILTER_CALL_ID, management.FilterType_FILTER_CODEC:
+		return app != nil
 	default:
 		return false
 	}
@@ -383,7 +392,7 @@ func (t *LocalTarget) SupportsFilterType(filterType management.FilterType) bool 
 func (t *LocalTarget) FilterCount() int {
 	t.mu.RLock()
 	defer t.mu.RUnlock()
-	return len(t.filters)
+	return len(t.effectivePolicy.Filters)
 }
 
 func (t *LocalTarget) applyPolicy(policy LocalFilterPolicy, bpfUpdater BPFUpdater, appFilter AppFilterUpdater) error {
@@ -452,15 +461,15 @@ type localTargetState struct {
 	policy  LocalFilterPolicy
 }
 
-func (t *LocalTarget) candidateState(mutate func(map[string]*management.Filter)) (localTargetState, localTargetState) {
+func (t *LocalTarget) candidateState(mutate func(map[string]*management.Filter)) (localTargetState, localTargetState, error) {
 	t.mu.RLock()
-	previous := localTargetState{filters: cloneFilterMap(t.filters), baseBPF: t.baseBPF}
+	previous := localTargetState{filters: cloneFilterMap(t.filters), baseBPF: t.baseBPF, policy: clonePolicy(t.effectivePolicy)}
 	t.mu.RUnlock()
 	next := localTargetState{filters: cloneFilterMap(previous.filters), baseBPF: previous.baseBPF}
 	mutate(next.filters)
-	previous.policy = t.buildPolicy(previous.baseBPF, previous.filters)
-	next.policy = t.buildPolicy(next.baseBPF, next.filters)
-	return previous, next
+	var err error
+	next.policy, err = t.buildPolicy(next.baseBPF, next.filters)
+	return previous, next, err
 }
 
 func (t *LocalTarget) reconcileCandidate(previous, next localTargetState) error {
@@ -472,6 +481,11 @@ func (t *LocalTarget) reconcileCandidate(previous, next localTargetState) error 
 	bpfUpdater := t.bpfUpdater
 	appFilter := t.appFilterFunc
 	t.mu.RUnlock()
+	if validator, ok := bpfUpdater.(interface{ ValidateBPFFilter(string) error }); ok {
+		if err := validator.ValidateBPFFilter(next.policy.BPFExpression); err != nil {
+			return ErrFilterInvalid
+		}
+	}
 	if coordinator != nil {
 		return coordinator.ReconcileLocalFilterChange(LocalFilterChange{
 			Previous: clonePolicy(previous.policy),
@@ -485,6 +499,7 @@ func (t *LocalTarget) commitCandidate(next localTargetState) {
 	t.mu.Lock()
 	t.filters = cloneFilterMap(next.filters)
 	t.baseBPF = next.baseBPF
+	t.effectivePolicy = clonePolicy(next.policy)
 	if t.coordinator != nil {
 		t.lastAppliedBPF = next.policy.BPFExpression
 		t.hasAppliedBPF = true
@@ -492,31 +507,41 @@ func (t *LocalTarget) commitCandidate(next localTargetState) {
 	t.mu.Unlock()
 }
 
-func (t *LocalTarget) buildPolicy(baseBPF string, filters map[string]*management.Filter) LocalFilterPolicy {
-	all := make([]*management.Filter, 0, len(filters))
-	var bpfFilters, appFilters []*management.Filter
-	for _, filter := range filters {
-		f := cloneFilter(filter)
-		all = append(all, f)
-		if t.centralOnlyFilters && f.DistributionScope == management.FilterDistributionScope_FILTER_DISTRIBUTION_SCOPE_LOCAL_ONLY {
-			continue
+func (t *LocalTarget) buildPolicy(baseBPF string, filters map[string]*management.Filter) (LocalFilterPolicy, error) {
+	raw := make([]*management.Filter, 0, len(filters))
+	var central []*management.Filter
+	for _, f := range filters {
+		raw = append(raw, f)
+		if t.centralOnlyFilters && f.Enabled && f.DistributionScope == management.FilterDistributionScope_FILTER_DISTRIBUTION_SCOPE_LOCAL_ONLY {
+			if err := t.validateFilterCapability(f); err != nil {
+				return LocalFilterPolicy{}, err
+			}
+			central = append(central, cloneFilter(f))
 		}
-		if !f.Enabled {
-			continue
+	}
+	effective, err := sharedfilter.ProjectCapturePolicy(raw, sharedfilter.CapturePolicyOptions{SourceID: t.sourceID, IncludeLocalOnly: !t.centralOnlyFilters})
+	if err != nil {
+		return LocalFilterPolicy{}, ErrFilterInvalid
+	}
+	all := append(cloneFilterSlice(effective), central...)
+	var bpfFilters, appFilters []*management.Filter
+	for _, f := range effective {
+		if err := t.validateFilterCapability(f); err != nil {
+			return LocalFilterPolicy{}, err
 		}
 		switch f.Type {
 		case management.FilterType_FILTER_BPF:
 			bpfFilters = append(bpfFilters, f)
 		case management.FilterType_FILTER_IP_ADDRESS:
-			if t.applicationIPSelectors {
-				appFilters = append(appFilters, f)
-			} else {
+			// IP is selection authority even when kernel BPF also narrows
+			// capture. Userspace must retain direct matching IDs and proofs.
+			appFilters = append(appFilters, f)
+			if !t.applicationIPSelectors {
 				bpfFilters = append(bpfFilters, f)
 			}
-		case management.FilterType_FILTER_SIP_USER, management.FilterType_FILTER_PHONE_NUMBER,
-			management.FilterType_FILTER_CALL_ID, management.FilterType_FILTER_CODEC,
-			management.FilterType_FILTER_RADIUS_USERNAME, management.FilterType_FILTER_RADIUS_MAC,
-			management.FilterType_FILTER_RADIUS_ATTRIBUTE, management.FilterType_FILTER_RADIUS_COMPOUND:
+		default:
+			// Projection and the installed app's capability predicate have
+			// already validated this applicable userspace family.
 			appFilters = append(appFilters, f)
 		}
 	}
@@ -549,7 +574,7 @@ func (t *LocalTarget) buildPolicy(baseBPF string, filters map[string]*management
 			bpfExpr = exclusion
 		}
 	}
-	return LocalFilterPolicy{BaseBPF: baseBPF, BPFExpression: bpfExpr, Filters: all, ApplicationFilters: appFilters}
+	return LocalFilterPolicy{BaseBPF: baseBPF, BPFExpression: bpfExpr, Filters: all, ApplicationFilters: appFilters}, nil
 }
 
 // SetTransportExclusion changes transport suppression independently of policy
@@ -562,8 +587,13 @@ func (t *LocalTarget) SetTransportExclusion(exclusion string) error {
 	t.transportExclusion = exclusion
 	base, filters, updater := t.baseBPF, cloneFilterMap(t.filters), t.bpfUpdater
 	t.mu.Unlock()
-	policy := t.buildPolicy(base, filters)
-	var err error
+	policy, err := t.buildPolicy(base, filters)
+	if err != nil {
+		t.mu.Lock()
+		t.transportExclusion = previous
+		t.mu.Unlock()
+		return err
+	}
 	if transport, ok := updater.(interface{ SetTransportBPFFilter(string) error }); ok {
 		err = transport.SetTransportBPFFilter(policy.BPFExpression)
 	} else if updater != nil {
@@ -576,6 +606,7 @@ func (t *LocalTarget) SetTransportExclusion(exclusion string) error {
 		return err
 	}
 	t.lastAppliedBPF, t.hasAppliedBPF = policy.BPFExpression, true
+	t.effectivePolicy = clonePolicy(policy)
 	return nil
 }
 
@@ -719,9 +750,15 @@ func (t *LocalTarget) ipAddressToBPF(pattern string) string {
 func (t *LocalTarget) SetBaseBPF(bpf string) error {
 	t.mutationMu.Lock()
 	defer t.mutationMu.Unlock()
-	previous, next := t.candidateState(func(map[string]*management.Filter) {})
+	previous, next, err := t.candidateState(func(map[string]*management.Filter) {})
+	if err != nil {
+		return err
+	}
 	next.baseBPF = bpf
-	next.policy = t.buildPolicy(next.baseBPF, next.filters)
+	next.policy, err = t.buildPolicy(next.baseBPF, next.filters)
+	if err != nil {
+		return err
+	}
 	if err := t.reconcileCandidate(previous, next); err != nil {
 		return err
 	}

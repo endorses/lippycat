@@ -4,6 +4,8 @@ package hunter
 
 import (
 	"bytes"
+	"errors"
+	"fmt"
 	"net"
 	"net/netip"
 	"strings"
@@ -31,9 +33,9 @@ import (
 type NoFilterPolicy string
 
 const (
-	// NoFilterPolicyAllow allows all packets when no filters are set (default, current behavior)
+	// NoFilterPolicyAllow explicitly allows packets when no selectors are set.
 	NoFilterPolicyAllow NoFilterPolicy = "allow"
-	// NoFilterPolicyDeny blocks all packets when no filters are set (useful for remote-configured nodes)
+	// NoFilterPolicyDeny blocks packets when no selectors are set (default).
 	NoFilterPolicyDeny NoFilterPolicy = "deny"
 )
 
@@ -53,6 +55,8 @@ type ApplicationFilter struct {
 	// outside mu (and may safely query the authoritative application filter).
 	admissionMu       sync.Mutex
 	admissionObserver func([]netip.Prefix, bool) error
+	sourceID          string
+	policyPublished   bool
 
 	radiusFilters  []radiusApplicationFilter
 	gpuAccel       *gpuaccel.GPUAccelerator
@@ -116,36 +120,35 @@ func NewApplicationFilter(config *gpuaccel.GPUConfig) (*ApplicationFilter, error
 	}
 
 	af := &ApplicationFilter{
-		config:                         config,
-		detector:                       detector.InitDefault(), // Use centralized detector for accurate protocol detection
-		sipUsers:                       make([]parsedFilter, 0),
-		sipURIs:                        make([]parsedFilter, 0),
-		phoneNumbers:                   make([]parsedFilter, 0),
-		ipAddresses:                    make([]string, 0),
-		imsiFilters:                    make(map[string]string),
-		imeiFilters:                    make(map[string]string),
-		patterns:                       make([]gpuaccel.GPUPattern, 0),
-		acPatterns:                     make([]ahocorasick.Pattern, 0),
-		acMatcher:                      ahocorasick.NewBufferedMatcherWithAlgorithm(acAlgorithm), // Aho-Corasick for SIP users
-		phoneMatcher:                   phonematcher.New(),                                       // Bloom+hash for phone numbers (LI-optimized)
-		sipURIPatterns:                 make([]ahocorasick.Pattern, 0),
-		sipURIMatcher:                  ahocorasick.NewBufferedMatcherWithAlgorithm(acAlgorithm), // Separate AC for SIPURI
-		dnsMatcher:                     filter.NewDNSMatcher(),                                   // DNS domain matcher
-		emailMatcher:                   filter.NewEmailMatcher(),                                 // Email address/subject matcher
-		tlsMatcher:                     filter.NewTLSMatcher(),                                   // TLS SNI/JA3/JA3S/JA4 matcher
-		tlsParser:                      tls.NewParser(),                                          // TLS handshake parser
-		acPatternToFilterID:            make(map[int]string),
-		phoneNumberToFilterID:          make(map[string][]string),
-		sipURIPatternToFilterID:        make(map[int]string),
-		exactIPv4:                      make(map[netip.Addr][]string),
-		exactIPv6:                      make(map[netip.Addr][]string),
-		cidrTreeV4:                     generics_tree.NewTreeV4[string](),
-		cidrTreeV6:                     generics_tree.NewTreeV6[string](),
-		hasCIDRFilters:                 false,
-		enabled:                        config != nil && config.Enabled,
-		gpuACBuilt:                     false,
-		noFilterPolicy:                 NoFilterPolicyAllow, // Default: allow all when no filters
-		unfilteredSelectionFingerprint: newSelectionLifetime(),
+		config:                  config,
+		detector:                detector.InitDefault(), // Use centralized detector for accurate protocol detection
+		sipUsers:                make([]parsedFilter, 0),
+		sipURIs:                 make([]parsedFilter, 0),
+		phoneNumbers:            make([]parsedFilter, 0),
+		ipAddresses:             make([]string, 0),
+		imsiFilters:             make(map[string]string),
+		imeiFilters:             make(map[string]string),
+		patterns:                make([]gpuaccel.GPUPattern, 0),
+		acPatterns:              make([]ahocorasick.Pattern, 0),
+		acMatcher:               ahocorasick.NewBufferedMatcherWithAlgorithm(acAlgorithm), // Aho-Corasick for SIP users
+		phoneMatcher:            phonematcher.New(),                                       // Bloom+hash for phone numbers (LI-optimized)
+		sipURIPatterns:          make([]ahocorasick.Pattern, 0),
+		sipURIMatcher:           ahocorasick.NewBufferedMatcherWithAlgorithm(acAlgorithm), // Separate AC for SIPURI
+		dnsMatcher:              filter.NewDNSMatcher(),                                   // DNS domain matcher
+		emailMatcher:            filter.NewEmailMatcher(),                                 // Email address/subject matcher
+		tlsMatcher:              filter.NewTLSMatcher(),                                   // TLS SNI/JA3/JA3S/JA4 matcher
+		tlsParser:               tls.NewParser(),                                          // TLS handshake parser
+		acPatternToFilterID:     make(map[int]string),
+		phoneNumberToFilterID:   make(map[string][]string),
+		sipURIPatternToFilterID: make(map[int]string),
+		exactIPv4:               make(map[netip.Addr][]string),
+		exactIPv6:               make(map[netip.Addr][]string),
+		cidrTreeV4:              generics_tree.NewTreeV4[string](),
+		cidrTreeV6:              generics_tree.NewTreeV6[string](),
+		hasCIDRFilters:          false,
+		enabled:                 config != nil && config.Enabled,
+		gpuACBuilt:              false,
+		noFilterPolicy:          NoFilterPolicyDeny,
 	}
 
 	// Initialize GPU accelerator if enabled
@@ -167,8 +170,8 @@ func NewApplicationFilter(config *gpuaccel.GPUConfig) (*ApplicationFilter, error
 }
 
 // SetNoFilterPolicy sets the policy for when no filters are configured.
-// NoFilterPolicyAllow (default) allows all packets when no filters are set.
-// NoFilterPolicyDeny blocks all packets when no filters are set.
+// NoFilterPolicyAllow explicitly allows packets when no selectors are set.
+// NoFilterPolicyDeny (default) blocks packets when no selectors are set.
 func (af *ApplicationFilter) SetNoFilterPolicy(policy NoFilterPolicy) {
 	af.admissionMu.Lock()
 	defer af.admissionMu.Unlock()
@@ -208,13 +211,54 @@ func filteringToGPUPatternType(pt filtering.PatternType) gpuaccel.PatternType {
 	}
 }
 
-// UpdateFilters updates the filter list from processor
-// This method supports hot-reload without restarting capture for application-level filters
-func (af *ApplicationFilter) UpdateFilters(filters []*management.Filter) {
+// SetSourceID binds target eligibility before the first policy is installed.
+// A producer cannot reinterpret retained selection by changing its identity.
+func (af *ApplicationFilter) SetSourceID(sourceID string) error {
 	af.admissionMu.Lock()
 	defer af.admissionMu.Unlock()
+	if strings.TrimSpace(sourceID) == "" {
+		return errors.New("application filter source identity is required")
+	}
+	if af.policyPublished && af.sourceID != sourceID {
+		return errors.New("application filter source identity is already bound")
+	}
+	af.sourceID = sourceID
+	return nil
+}
+
+// SupportsFilterType reports the families this matcher can compile. BPF is
+// accepted as capture-only policy and never supplies an application identity.
+func (af *ApplicationFilter) SupportsFilterType(kind management.FilterType) bool {
+	return filtering.SupportsCaptureFilterType(kind)
+}
+
+// UpdateFilters preserves the last valid policy when a legacy void caller
+// submits an invalid candidate. Policy coordinators should use the checked API.
+func (af *ApplicationFilter) UpdateFilters(filters []*management.Filter) {
+	if err := af.UpdateFiltersChecked(filters); err != nil {
+		logger.Error("Rejected application filter policy", "error", err)
+	}
+}
+
+// UpdateFiltersChecked validates one detached effective policy before any
+// matcher, proof lifetime or admission observer can see a candidate mutation.
+func (af *ApplicationFilter) UpdateFiltersChecked(filters []*management.Filter) error {
+	af.admissionMu.Lock()
+	defer af.admissionMu.Unlock()
+	effective, err := filtering.ProjectCapturePolicy(filters, filtering.CapturePolicyOptions{SourceID: af.sourceID, IncludeLocalOnly: true, Supports: af.SupportsFilterType})
+	if err != nil {
+		return err
+	}
+	filters = effective
+	// Build CPU matchers before publishing positional IDs or proof lifetimes.
+	// A previous automaton must never match under the replacement ID map.
+	acMatcher, sipURIMatcher, err := prepareApplicationSIPMatchers(filters, af.acMatcher.GetAlgorithm(), af.sipURIMatcher.GetAlgorithm())
+	if err != nil {
+		return err
+	}
 	af.mu.Lock()
 	defer af.publishAdmissionAndUnlock()
+	af.policyPublished = true
 
 	af.updateSelectionFingerprintsLocked(filters)
 	af.updateRADIUSFiltersLocked(filters)
@@ -457,8 +501,8 @@ func (af *ApplicationFilter) UpdateFilters(filters []*management.Filter) {
 		}
 	}
 
-	// Trigger background rebuild of AC automaton for CPU
-	af.acMatcher.UpdatePatterns(af.acPatterns)
+	// Publish the already-built matcher with its positional ID map.
+	af.acMatcher = acMatcher
 
 	// Update PhoneNumberMatcher with exact phone number patterns
 	// Uses bloom filter + hash set for O(1) suffix matching (LI-optimized)
@@ -477,8 +521,8 @@ func (af *ApplicationFilter) UpdateFilters(filters []*management.Filter) {
 		af.sipURIPatternToFilterID[patternID] = f.id
 	}
 
-	// Trigger background rebuild of SIPURI AC automaton
-	af.sipURIMatcher.UpdatePatterns(af.sipURIPatterns)
+	// Publish the already-built SIPURI matcher with its positional ID map.
+	af.sipURIMatcher = sipURIMatcher
 
 	// Build AC automaton in GPU backend if enabled (SIP users only)
 	// Phone numbers use CPU PhoneNumberMatcher (bloom+hash) which is already O(1) and ~90ns
@@ -512,6 +556,42 @@ func (af *ApplicationFilter) UpdateFilters(filters []*management.Filter) {
 			}
 		}
 	}
+	return nil
+}
+
+// prepareApplicationSIPMatchers preserves the compiler's family ordering and
+// positional IDs while keeping any build failure outside published AF state.
+func prepareApplicationSIPMatchers(filters []*management.Filter, algorithm, uriAlgorithm ahocorasick.Algorithm) (*ahocorasick.BufferedMatcher, *ahocorasick.BufferedMatcher, error) {
+	var users, phones, uris []ahocorasick.Pattern
+	for _, filter := range filters {
+		pattern, kind := filtering.ParsePattern(filter.Pattern)
+		switch filter.Type {
+		case management.FilterType_FILTER_SIP_USER:
+			users = append(users, ahocorasick.Pattern{ID: len(users), Text: pattern, Type: kind})
+		case management.FilterType_FILTER_PHONE_NUMBER:
+			// Keep the position of exact phones as well: wildcard phone IDs
+			// are offset by all SIP users and their original phone position.
+			phones = append(phones, ahocorasick.Pattern{ID: len(phones), Text: pattern, Type: kind})
+		case management.FilterType_FILTER_SIP_URI:
+			uris = append(uris, ahocorasick.Pattern{ID: len(uris), Text: pattern, Type: kind})
+		}
+	}
+	patterns := append([]ahocorasick.Pattern(nil), users...)
+	for _, phone := range phones {
+		if phone.Type != filtering.PatternTypeContains || !phonematcher.IsDigitsOnly(phone.Text) {
+			phone.ID += len(users)
+			patterns = append(patterns, phone)
+		}
+	}
+	matcher := ahocorasick.NewBufferedMatcherWithAlgorithm(algorithm)
+	if err := matcher.UpdatePatternsSync(patterns); err != nil {
+		return nil, nil, fmt.Errorf("prepare SIP identity matcher: %w", err)
+	}
+	uriMatcher := ahocorasick.NewBufferedMatcherWithAlgorithm(uriAlgorithm)
+	if err := uriMatcher.UpdatePatternsSync(uris); err != nil {
+		return nil, nil, fmt.Errorf("prepare SIP URI matcher: %w", err)
+	}
+	return matcher, uriMatcher, nil
 }
 
 type packetMatchScope uint8

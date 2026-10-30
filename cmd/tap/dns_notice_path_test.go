@@ -60,6 +60,7 @@ func TestDNSNoticeActualTapRuntimeWritesNoticeLogWithoutCommand(t *testing.T) {
 	require.NoError(t, frames.WriteFileHeader(65535, layers.LinkTypeEthernet))
 	runtime, err := newTapRuntime(processor.Config{ProcessorID: "tap-notice", ListenAddr: "127.0.0.1:0", FilterFile: filepath.Join(t.TempDir(), "managed", "filters.yaml"), EventAnalysis: &policy, EventQueueSize: 32, GracefulShutdownTimeout: 100 * time.Millisecond,
 		LogConfig: &processor.StructuredLogConfig{Enabled: true, Directory: directory, Format: "json", Streams: []string{"notice"}, QueueSize: 16}}, "udp port 53", protocolcatalog.MustLookup("dns"), tapRuntimeHooks{ConfigureSourceConfig: func(config *source.LocalSourceConfig) {
+		config.Snaplen = 0 // The injected offline source retains its file header.
 		config.Interfaces, config.BatchSize, config.BatchTimeout, config.BufferSize = []string{"capture0"}, 1, time.Millisecond, 16
 		config.CaptureInterfaces = func() []pcaptypes.PcapInterface { return []pcaptypes.PcapInterface{fixture} }
 	}})

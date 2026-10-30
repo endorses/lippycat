@@ -10,6 +10,7 @@ import (
 
 	"github.com/endorses/lippycat/internal/pkg/callregistry"
 	"github.com/endorses/lippycat/internal/pkg/voip"
+	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 )
 
@@ -151,6 +152,7 @@ func (m *SessionOutputManager) WritePacket(
 	data []byte,
 	linkType layers.LinkType,
 	isRTP bool,
+	metadata ...gopacket.CaptureInfo,
 ) error {
 	if m == nil {
 		return nil
@@ -170,7 +172,7 @@ func (m *SessionOutputManager) WritePacket(
 	}
 	defer m.writesWG.Done()
 
-	return writer.WritePacket(callID, from, to, timestamp, data, linkType, isRTP)
+	return writer.WritePacket(callID, from, to, timestamp, data, linkType, isRTP, metadata...)
 }
 
 func (m *SessionOutputManager) writePacketWithAdmission(
@@ -180,6 +182,7 @@ func (m *SessionOutputManager) writePacketWithAdmission(
 	data []byte,
 	linkType layers.LinkType,
 	isRTP bool,
+	metadata ...gopacket.CaptureInfo,
 ) error {
 	if m == nil {
 		return nil
@@ -198,7 +201,7 @@ func (m *SessionOutputManager) writePacketWithAdmission(
 		return nil
 	}
 	defer m.writesWG.Done()
-	return writer.writePacketWithAdmission(admission, callID, from, to, timestamp, data, linkType, isRTP)
+	return writer.writePacketWithAdmission(admission, callID, from, to, timestamp, data, linkType, isRTP, metadata...)
 }
 
 // Close is safe for concurrent use and preserves shutdown ordering: stop the

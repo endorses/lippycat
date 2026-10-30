@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/api/gen/management"
-	sharedfilter "github.com/endorses/lippycat/internal/pkg/filtering"
 	"github.com/endorses/lippycat/internal/pkg/securestore"
 	"google.golang.org/protobuf/proto"
 )
@@ -206,6 +205,10 @@ func (m *Manager) installCaptureSnapshot(signed *management.SignedPolicySnapshot
 }
 
 func (m *Manager) installCaptureSnapshotWithHistoricalReplay(signed *management.SignedPolicySnapshot, filters []*management.Filter, startReplay func() error) error {
+	desired, filters, err := m.candidate(filters)
+	if err != nil {
+		return err
+	}
 	encoded, err := proto.MarshalOptions{Deterministic: true}.Marshal(signed)
 	if err != nil {
 		return err
@@ -217,8 +220,8 @@ func (m *Manager) installCaptureSnapshotWithHistoricalReplay(signed *management.
 		previous := cloneFilters(m.filters)
 		updater := m.appFilterUpdater
 		m.mu.RUnlock()
-		if updater != nil {
-			updater.UpdateFilters(filters)
+		if err := updateApplication(updater, filters); err != nil {
+			return err
 		}
 		changed := !filtersEqual(previous, filters)
 		if active, ok := m.captureRestarter.(interface{ CaptureActive() bool }); ok {
@@ -226,14 +229,12 @@ func (m *Manager) installCaptureSnapshotWithHistoricalReplay(signed *management.
 		}
 		if changed {
 			if err := m.captureRestarter.Restart(filters); err != nil {
-				if updater != nil {
-					updater.UpdateFilters(previous)
-				}
-				return err
+				return errors.Join(err, updateApplication(updater, previous))
 			}
 		}
 		m.mu.Lock()
 		m.filters = cloneFilters(filters)
+		m.desiredFilters = cloneFilters(desired)
 		m.initialApplied = true
 		m.mu.Unlock()
 		lease := &m.sharedPolicy.lease
@@ -241,7 +242,10 @@ func (m *Manager) installCaptureSnapshotWithHistoricalReplay(signed *management.
 		now := time.Now()
 		lease.encoded = append([]byte(nil), encoded...)
 		lease.snapshot = proto.Clone(signed.Snapshot).(*management.PolicySnapshot)
-		lease.authorizedIDs = m.captureSelectionIndex(lease.snapshot)
+		lease.authorizedIDs = make(map[string]struct{}, len(filters))
+		for _, filter := range filters {
+			lease.authorizedIDs[filter.Id] = struct{}{}
+		}
 		lease.lastWall = now.UnixNano()
 		lease.deadline = now.Add(time.Duration(signed.Snapshot.ValidUntilNs - now.UnixNano()))
 		lease.fault = false
@@ -309,17 +313,15 @@ func (m *Manager) CaptureSelectionAllowed(ids []string) bool {
 }
 func (m *Manager) captureSelectionIndex(snapshot *management.PolicySnapshot) map[string]struct{} {
 	ids := make(map[string]struct{})
-	for _, filter := range snapshot.Filters {
-		if !sharedfilter.IsDistributedFilter(filter) || !filter.Enabled || filter.Id == "" {
-			continue
-		}
-		applies := len(filter.TargetHunters) == 0
-		for _, source := range filter.TargetHunters {
-			applies = applies || source == m.hunterID
-		}
-		if applies {
-			ids[filter.Id] = struct{}{}
-		}
+	if snapshot == nil {
+		return ids
+	}
+	filters, err := m.sharedFilters(snapshot)
+	if err != nil {
+		return ids
+	}
+	for _, filter := range filters {
+		ids[filter.Id] = struct{}{}
 	}
 	return ids
 }

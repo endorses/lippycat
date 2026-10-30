@@ -413,6 +413,7 @@ Hunter nodes capture packets at the network edge and forward them to a processor
 | `hunter.failover.retry_initial`         | duration | `"1s"`                            | Positive initial endpoint retry delay before jitter.                                                       |
 | `hunter.failover.retry_max`             | duration | `"60s"`                           | Positive maximum retry delay; must not be less than the initial delay.                                     |
 | `hunter.interfaces`                     | list     | `["any"]`                         | Network interfaces to capture from.                                                                        |
+| `hunter.capture.snaplen`                | integer  | `262144`                          | Captured bytes per packet; range `1..1048576`, unsupported backend requests fail.                          |
 | `hunter.bpf_filter`                     | string   | `""`                              | BPF filter expression for kernel-level packet filtering. See [BPF Filter Reference](bpf-reference.md).     |
 | `hunter.buffer_size`                    | integer  | `10000`                           | Internal packet buffer size (number of packets).                                                           |
 | `hunter.sip_buffer_size`                | integer  | `0`                               | SIP priority-lane capacity; `0` automatically matches `hunter.buffer_size`.                                |
@@ -430,12 +431,15 @@ Hunter nodes capture packets at the network edge and forward them to a processor
 | `hunter.debug_listen`                   | string   | `""`                              | Optional pprof debug HTTP listen address. Loopback-only unless `hunter.debug_allow_non_loopback` is true.  |
 | `hunter.debug_allow_non_loopback`       | boolean  | `false`                           | Allow the pprof listener to bind non-loopback addresses.                                                   |
 
+The empty applicable-filter policy uses `hunter.no_filter_policy` or `LIPPYCAT_HUNTER_NO_FILTER_POLICY`; `--no-filter-policy` takes precedence. Only lowercase `allow` and `deny` are valid, and `deny` is the default for every hunter protocol. `allow` remains subject to explicit capture restrictions and does not bypass active application selectors.
+
 #### Hunter Resource Settings {#hunter-resource-settings}
 
 Hunter resource settings below resolve explicit CLI flags, their documented environment variables, YAML, then defaults. CLI values, environment values, and quoted YAML strings require decimal digits without whitespace, signs, fractions, exponent notation, or units. Native YAML values must be integers; booleans, floats, lists, and mappings are rejected. The signed `pcap_buffer_size` exception permits a leading sign. Overflow is rejected before allocation, duration conversion, capture, or persistent-store initialization.
 
 | CLI flag               | YAML key                    | Environment variable                 | Default and unit      |
 | ---------------------- | --------------------------- | ------------------------------------ | --------------------- |
+| `--snaplen`            | `hunter.capture.snaplen`    | `LIPPYCAT_HUNTER_CAPTURE_SNAPLEN`    | 262144 bytes          |
 | `--buffer-size`        | `hunter.buffer_size`        | `LIPPYCAT_HUNTER_BUFFER_SIZE`        | 10000 packets         |
 | `--sip-buffer-size`    | `hunter.sip_buffer_size`    | `LIPPYCAT_HUNTER_SIP_BUFFER_SIZE`    | 0 (automatic) packets |
 | `--batch-size`         | `hunter.batch_size`         | `LIPPYCAT_HUNTER_BATCH_SIZE`         | 64 packets            |
@@ -701,6 +705,7 @@ Tap combines local capture with processor capabilities. See [Standalone Mode wit
 | `tap.write_file`               | string   | `""`      | Path for unified PCAP output.                                                                             |
 | `tap.command_concurrency`      | integer  | `10`      | Max concurrent command hook executions.                                                                   |
 | `tap.command_timeout`          | duration | `"30s"`   | Command hook timeout.                                                                                     |
+| `tap.capture.snaplen`          | integer  | `262144`  | Captured bytes per packet; range `1..1048576`, environment `LIPPYCAT_TAP_CAPTURE_SNAPLEN`.                |
 | `tap.no_filter_policy`         | string   | `"deny"`  | Behavior when no filters are configured: `"allow"` captures all matching packets, `"deny"` captures none. |
 | `tap.debug_listen`             | string   | `""`      | Optional pprof debug HTTP listen address. Loopback-only unless `tap.debug_allow_non_loopback` is true.    |
 | `tap.debug_allow_non_loopback` | boolean  | `false`   | Allow the pprof listener to bind non-loopback addresses.                                                  |

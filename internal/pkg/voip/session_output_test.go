@@ -83,6 +83,7 @@ func TestSessionOutputManagerReplayReopensWithoutTruncating(t *testing.T) {
 	manager := NewSessionOutputManager(cfg)
 	manager.replayFiles = make(map[string]layers.LinkType)
 	packet := testOutputPacket()
+	packet.Metadata().Timestamp = time.Unix(1234, 567891).UTC()
 	for range 2 {
 		require.NoError(t, manager.OpenSession("repeat", layers.LinkTypeEthernet))
 		require.NoError(t, manager.WritePacket("repeat", packet, PacketTypeSIP))
@@ -96,9 +97,10 @@ func TestSessionOutputManagerReplayReopensWithoutTruncating(t *testing.T) {
 		reader, err := pcapgo.NewReader(file)
 		require.NoError(t, err)
 		for range 2 {
-			data, _, err := reader.ReadPacketData()
+			data, metadata, err := reader.ReadPacketData()
 			require.NoError(t, err)
 			require.Equal(t, packet.Data(), data)
+			require.True(t, packet.Metadata().Timestamp.Equal(metadata.Timestamp))
 		}
 		_, _, err = reader.ReadPacketData()
 		require.ErrorIs(t, err, io.EOF)

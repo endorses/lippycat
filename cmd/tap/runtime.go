@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/endorses/lippycat/internal/pkg/capture/pcaptypes"
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
 	"github.com/endorses/lippycat/internal/pkg/constants"
 	"github.com/endorses/lippycat/internal/pkg/eventconfig"
@@ -149,7 +150,7 @@ func newTapRuntime(config processor.Config, effectiveBPF string, protocol protoc
 
 	sourceConfig.BPFFilter = effectiveBPF
 	localSource := source.NewLocalSource(sourceConfig)
-	localTarget = filtering.NewLocalTarget(filtering.LocalTargetConfig{BaseBPF: effectiveBPF, ApplicationIPSelectors: hooks.ApplicationIPSelectors, CentralOnlyFilters: config.MediaRules.Enabled, ProcessorMedia: hooks.ProcessorMedia})
+	localTarget = filtering.NewLocalTarget(filtering.LocalTargetConfig{SourceID: localSource.SourceID(), BaseBPF: effectiveBPF, ApplicationIPSelectors: hooks.ApplicationIPSelectors, CentralOnlyFilters: config.MediaRules.Enabled, ProcessorMedia: hooks.ProcessorMedia})
 	localTarget.SetBPFUpdater(localSource)
 	if err := localTarget.SetTransportExclusion(exclusions.Filter()); err != nil {
 		return nil, errors.Join(err, p.Shutdown())
@@ -161,6 +162,10 @@ func newTapRuntime(config processor.Config, effectiveBPF string, protocol protoc
 	}
 	appFilter, err := createApplicationFilter(gpuConfig)
 	if err != nil {
+		return nil, errors.Join(err, p.Shutdown())
+	}
+	if err := appFilter.SetSourceID(localSource.SourceID()); err != nil {
+		appFilter.Close()
 		return nil, errors.Join(err, p.Shutdown())
 	}
 	localSource.SetApplicationFilter(appFilter)
@@ -244,12 +249,22 @@ func tapSourceConfig(config processor.Config, effectiveBPF string, protocol prot
 	}
 }
 
+var tapSnaplenSetting = cmdutil.CountSetting{Key: "tap.capture.snaplen", Flag: "snaplen", Environment: "LIPPYCAT_TAP_CAPTURE_SNAPLEN", Default: pcaptypes.DefaultPcapSnapshotLen}
+
 func tapSourceConfigChecked(config processor.Config, effectiveBPF string, protocol protocolcatalog.Spec) (source.LocalSourceConfig, error) {
 	sourceConfig := tapSourceConfig(config, effectiveBPF, protocol)
 	sipCapacity, err := cmdutil.GetIntConfigStrict("tap.sip_buffer_size", sipBufferSize)
 	if err != nil {
 		return source.LocalSourceConfig{}, err
 	}
+	requested, err := tapSnaplenSetting.Resolve(viper.GetViper(), filterStoreFlags)
+	if err != nil {
+		return source.LocalSourceConfig{}, err
+	}
+	if err := pcaptypes.ValidateSnaplen(requested); err != nil {
+		return source.LocalSourceConfig{}, fmt.Errorf("%s: %w", tapSnaplenSetting.Key, err)
+	}
+	sourceConfig.Snaplen = requested
 	sourceConfig.SIPBufferSize = sipCapacity
 	return sourceConfig, nil
 }

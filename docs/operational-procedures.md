@@ -1,6 +1,7 @@
 # Operational Procedures
 
 ## Overview
+
 This document provides standardized operational procedures for managing lippycat in production environments. It includes deployment guidelines, monitoring procedures, incident response, and maintenance tasks.
 
 ## Production Deployment
@@ -8,6 +9,7 @@ This document provides standardized operational procedures for managing lippycat
 ### Pre-Deployment Checklist
 
 #### System Requirements
+
 - [ ] Go 1.24+ installed (for building)
 - [ ] libpcap development libraries installed
 - [ ] Root/sudo access for network capture
@@ -16,6 +18,7 @@ This document provides standardized operational procedures for managing lippycat
 - [ ] Network interfaces configured and accessible
 
 #### Configuration Validation
+
 ```bash
 # Test with sample traffic
 lc sniff voip --read-file test-sip-tcp.pcap --tcp-performance-mode balanced
@@ -31,6 +34,7 @@ lc sniff voip --tcp-performance-mode throughput --max-goroutines 2000
 ### Deployment Procedure
 
 1. **Install Binary**
+
    ```bash
    make build
    sudo cp lc /usr/local/bin/
@@ -39,6 +43,7 @@ lc sniff voip --tcp-performance-mode throughput --max-goroutines 2000
    ```
 
 2. **Create Configuration**
+
    ```bash
    sudo mkdir -p /etc/lippycat
    sudo cp config.yaml /etc/lippycat/
@@ -47,6 +52,7 @@ lc sniff voip --tcp-performance-mode throughput --max-goroutines 2000
    ```
 
 3. **Create Service (systemd)**
+
    ```bash
    sudo tee /etc/systemd/system/lippycat.service << EOF
    [Unit]
@@ -105,6 +111,7 @@ Protect event spools, WALs, logs, and TUI transport. Leave
 unless the monitoring purpose requires them.
 
 #### Daily Health Check
+
 ```bash
 #!/bin/bash
 # daily-health-check.sh
@@ -132,6 +139,9 @@ echo -e "\n=== Health Check Complete ==="
 ```
 
 #### For Distributed Deployments
+
+If a connected hunter forwards no traffic, first inspect its enabled filters and exact target IDs. The default empty-filter policy is `deny` for every protocol. Provision applicable processor filters, or explicitly select `--no-filter-policy allow` for intentional broad capture within the configured BPF/protocol restrictions. An unsupported active selector is an error; a BPF restriction alone does not grant application-level selection. For capture startup failures, inspect the source, operation, and requested/effective snaplen before retrying the connection.
+
 ```bash
 # Check processor status (requires running processor)
 lc show status -P processor:55555 --tls-ca ca.crt
@@ -146,6 +156,7 @@ lc show topology -P processor:55555 --tls-ca ca.crt
 ### Log Management
 
 #### Log Rotation Configuration
+
 ```bash
 # /etc/logrotate.d/lippycat
 /var/log/lippycat/*.log {
@@ -163,6 +174,7 @@ lc show topology -P processor:55555 --tls-ca ca.crt
 ```
 
 #### Log Analysis Scripts
+
 ```bash
 # error-analysis.sh
 #!/bin/bash
@@ -188,17 +200,21 @@ grep -i "error\|critical\|fatal" "$LOG_FILE" |
 ### Critical Alerts Response
 
 #### High Memory Usage (>500MB)
+
 **Severity:** Critical
 **Response Time:** Immediate
 
 **Immediate Actions:**
+
 1. Check current memory usage:
+
    ```bash
    ps aux | grep lc
    top -p $(pgrep -f "lc.*sniff")
    ```
 
 2. Capture a heap profile if the node was started with a loopback debug listener:
+
    ```bash
    # Supported on tap, process, and hunt
    lc tap voip -i eth0 --debug-listen 127.0.0.1:6060
@@ -210,6 +226,7 @@ grep -i "error\|critical\|fatal" "$LOG_FILE" |
    `--debug-allow-non-loopback`.
 
 3. If memory continues growing:
+
    ```bash
    # Switch to memory optimization mode
    sudo systemctl stop lippycat
@@ -224,17 +241,21 @@ grep -i "error\|critical\|fatal" "$LOG_FILE" |
    ```
 
 #### Service Down
+
 **Severity:** Critical
 **Response Time:** Immediate
 
 **Recovery Steps:**
+
 1. Check service status:
+
    ```bash
    sudo systemctl status lippycat
    journalctl -u lippycat --lines=50
    ```
 
 2. Attempt restart:
+
    ```bash
    sudo systemctl restart lippycat
    sleep 30
@@ -250,21 +271,25 @@ grep -i "error\|critical\|fatal" "$LOG_FILE" |
 ### Escalation Procedures
 
 #### Level 1: Automatic Recovery
+
 - Service restarts automatically
 - Alerts generated but system recovers
 - **Action:** Monitor for patterns
 
 #### Level 2: Operator Intervention
+
 - Service fails to restart automatically
 - Critical resource exhaustion
 - **Action:** Follow incident response procedures
 
 #### Level 3: Engineering Escalation
+
 - Persistent failures after operator intervention
 - Unknown error conditions
 - **Action:** Collect diagnostic data and escalate
 
 #### Diagnostic Data Collection
+
 ```bash
 #!/bin/bash
 # collect-diagnostics.sh
@@ -310,6 +335,7 @@ echo "Diagnostic data collected: lippycat_diagnostics_$TIMESTAMP.tar.gz"
 ### Weekly Maintenance
 
 #### Log Cleanup
+
 ```bash
 #!/bin/bash
 # log-cleanup.sh
@@ -336,6 +362,7 @@ echo "Log cleanup complete"
 ### Monthly Maintenance
 
 #### Security Review
+
 ```bash
 #!/bin/bash
 # security-review.sh
@@ -366,12 +393,15 @@ echo "- Update to latest release if security patches available"
 ### Complete System Recovery
 
 #### Service Won't Start
+
 1. **Check Configuration:**
+
    ```bash
    lc show config
    ```
 
 2. **Reset to Minimal Configuration:**
+
    ```bash
    sudo cp /etc/lippycat/config.yaml /etc/lippycat/config.yaml.backup
    sudo tee /etc/lippycat/config.yaml.minimal << EOF
@@ -390,7 +420,9 @@ echo "- Update to latest release if security patches available"
    ```
 
 #### Data Recovery
+
 1. **PCAP File Recovery:**
+
    ```bash
    # Check for corrupted PCAP files
    find /var/lib/lippycat/pcap -name "*.pcap" -exec file {} \; | grep -v "tcpdump"
@@ -408,6 +440,7 @@ echo "- Update to latest release if security patches available"
 ### Disaster Recovery
 
 #### Complete Reinstallation
+
 ```bash
 #!/bin/bash
 # disaster-recovery.sh
@@ -460,12 +493,15 @@ For sustained eviction, reduce capture scope or tune the shared
 ## Contact Information
 
 ### Support Escalation
+
 - **Level 1:** Operations team (immediate response)
 - **Level 2:** Engineering team (within 4 hours)
 - **Level 3:** Development team (next business day)
 
 ### Documentation Updates
+
 This document should be reviewed and updated:
+
 - After any major configuration changes
 - Following significant incidents
 - Monthly during maintenance reviews

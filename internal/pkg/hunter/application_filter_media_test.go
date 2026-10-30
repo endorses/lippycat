@@ -3,6 +3,7 @@
 package hunter
 
 import (
+	"fmt"
 	"net"
 	"sync"
 	"testing"
@@ -30,7 +31,11 @@ func TestMatchPacketLevelWithIDs(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			af, err := NewApplicationFilter(nil)
 			require.NoError(t, err)
-			af.UpdateFilters([]*management.Filter{{Id: tt.wantID, Type: management.FilterType_FILTER_IP_ADDRESS, Pattern: tt.filter}})
+			id := tt.wantID
+			if id == "" {
+				id = "nonmatching-selector"
+			}
+			require.NoError(t, af.UpdateFiltersChecked([]*management.Filter{{Id: id, Type: management.FilterType_FILTER_IP_ADDRESS, Pattern: tt.filter, Enabled: true}}))
 			matched, ids := af.MatchPacketLevelWithIDs(mediaScopePacket(t, tt.ipv6, rtpPayloadContainingSIPIdentity()))
 			require.Equal(t, tt.want, matched)
 			if tt.want {
@@ -45,6 +50,7 @@ func TestMatchPacketLevelWithIDs(t *testing.T) {
 func TestMatchPacketLevelWithIDsNoFilterPolicyIsGlobal(t *testing.T) {
 	af, err := NewApplicationFilter(nil)
 	require.NoError(t, err)
+	af.SetNoFilterPolicy(NoFilterPolicyAllow)
 	packet := mediaScopePacket(t, false, rtpPayloadContainingSIPIdentity())
 	matched, ids := af.MatchPacketLevelWithIDs(packet)
 	require.True(t, matched)
@@ -54,7 +60,7 @@ func TestMatchPacketLevelWithIDsNoFilterPolicyIsGlobal(t *testing.T) {
 	require.False(t, matched)
 	require.Empty(t, ids)
 
-	af.UpdateFilters([]*management.Filter{{Id: "identity", Type: management.FilterType_FILTER_SIP_USER, Pattern: "synthetic-user"}})
+	require.NoError(t, af.UpdateFiltersChecked([]*management.Filter{{Id: "identity", Type: management.FilterType_FILTER_SIP_USER, Pattern: "synthetic-user", Enabled: true}}))
 	af.SetNoFilterPolicy(NoFilterPolicyAllow)
 	matched, ids = af.MatchPacketLevelWithIDs(packet)
 	require.False(t, matched, "configured out-of-scope filters must disable the no-filter allowance")
@@ -67,13 +73,13 @@ func TestClassifiedMediaSkipsIdentityMatchingInFullAPIs(t *testing.T) {
 	filters := make([]*management.Filter, 0, 400)
 	for i := 0; i < 100; i++ {
 		filters = append(filters,
-			&management.Filter{Id: "sip", Type: management.FilterType_FILTER_SIP_USER, Pattern: "synthetic-user"},
-			&management.Filter{Id: "phone", Type: management.FilterType_FILTER_PHONE_NUMBER, Pattern: "15550102000"},
-			&management.Filter{Id: "imsi", Type: management.FilterType_FILTER_IMSI, Pattern: "001010000001234"},
-			&management.Filter{Id: "imei", Type: management.FilterType_FILTER_IMEI, Pattern: "990000000001234"},
+			&management.Filter{Id: fmt.Sprintf("sip-%d", i), Type: management.FilterType_FILTER_SIP_USER, Pattern: "synthetic-user", Enabled: true},
+			&management.Filter{Id: fmt.Sprintf("phone-%d", i), Type: management.FilterType_FILTER_PHONE_NUMBER, Pattern: "15550102000", Enabled: true},
+			&management.Filter{Id: fmt.Sprintf("imsi-%d", i), Type: management.FilterType_FILTER_IMSI, Pattern: "001010000001234", Enabled: true},
+			&management.Filter{Id: fmt.Sprintf("imei-%d", i), Type: management.FilterType_FILTER_IMEI, Pattern: "990000000001234", Enabled: true},
 		)
 	}
-	af.UpdateFilters(filters)
+	require.NoError(t, af.UpdateFiltersChecked(filters))
 	for _, payload := range [][]byte{rtpPayloadContainingSIPIdentity(), {0x80, 200, 0, 1, 0, 0, 0, 1}} {
 		packet := mediaScopePacket(t, false, payload)
 		classification := af.detector.Detect(packet)
@@ -95,16 +101,20 @@ func TestConcurrentFullAndPacketLevelMatchingDuringFilterUpdates(t *testing.T) {
 	media := mediaScopePacket(t, false, rtpPayloadContainingSIPIdentity())
 	sip := mediaScopePacket(t, false, []byte("INVITE sip:peer@example.invalid SIP/2.0\r\nFrom: <sip:synthetic-user@example.invalid>\r\nTo: <sip:peer@example.invalid>\r\nCall-ID: synthetic-call\r\nContent-Length: 0\r\n\r\n"))
 	filterSets := [][]*management.Filter{
-		{{Id: "ip", Type: management.FilterType_FILTER_IP_ADDRESS, Pattern: "192.0.2.10"}},
-		{{Id: "sip", Type: management.FilterType_FILTER_SIP_USER, Pattern: "synthetic-user"}},
+		{{Id: "ip", Type: management.FilterType_FILTER_IP_ADDRESS, Pattern: "192.0.2.10", Enabled: true}},
+		{{Id: "sip", Type: management.FilterType_FILTER_SIP_USER, Pattern: "synthetic-user", Enabled: true}},
 	}
 
+	updateErrors := make(chan error, 1)
 	var wg sync.WaitGroup
 	wg.Add(3)
 	go func() {
 		defer wg.Done()
 		for i := 0; i < 200; i++ {
-			af.UpdateFilters(filterSets[i%len(filterSets)])
+			if err := af.UpdateFiltersChecked(filterSets[i%len(filterSets)]); err != nil {
+				updateErrors <- err
+				return
+			}
 		}
 	}()
 	go func() {
@@ -121,6 +131,11 @@ func TestConcurrentFullAndPacketLevelMatchingDuringFilterUpdates(t *testing.T) {
 		}
 	}()
 	wg.Wait()
+	select {
+	case err := <-updateErrors:
+		require.NoError(t, err)
+	default:
+	}
 }
 
 func rtpPayloadContainingSIPIdentity() []byte {

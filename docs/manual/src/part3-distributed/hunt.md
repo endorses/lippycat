@@ -72,6 +72,18 @@ Hunters retain a live source's interface index when the capture backend provides
 
 A processor registration response may omit its assigned hunter ID for legacy compatibility. A nonempty assigned ID must match the configured hunter ID; a mismatch stops setup before policy publication or connection readiness.
 
+### Capture Selection and Snaplen {#capture-selection-and-snaplen}
+
+Capture selection defaults to `deny` for every hunter protocol and for the shared application-filter library. With no enabled filter applicable to this exact hunter ID, no packets are selected. Intentional broad capture requires `--no-filter-policy allow`, `LIPPYCAT_HUNTER_NO_FILTER_POLICY=allow`, or YAML `hunter.no_filter_policy: allow`; explicit flags override environment, YAML, then the default. Only exact lowercase `allow` and `deny` are accepted. This setting does not override active selectors, protocol/BPF restrictions or transport exclusions.
+
+Filter targets use exact hunter IDs; disabled filters and rules targeted elsewhere do not contribute to selection or active counts. Conflicting duplicate IDs are rejected before definition publication. Advertised filter types reflect implemented capture matchers: uncompiled HTTP selectors, `CALL_ID` and `CODEC` are omitted, and an unsupported selector in active applicable policy is rejected. A BPF-only policy restricts capture but does not grant application-level selection. Direct IP matches retain their filter IDs alongside other matches.
+
+`--snaplen` sets captured bytes per packet for hunt and tap (default: `262144`; accepted range: `1..1048576`). Hunter configuration uses `hunter.capture.snaplen` or `LIPPYCAT_HUNTER_CAPTURE_SNAPLEN`; tap uses `tap.capture.snaplen` or `LIPPYCAT_TAP_CAPTURE_SNAPLEN`. Explicit flags override the documented environment variable, YAML, then the default. CLI, environment and quoted YAML counts require decimal digits without signs or whitespace; native YAML values must be integers. Zero, fractions, units and overflow are rejected. Startup reports requested and effective snaplen for each source. Unsupported requests or backend clamping fail startup and close the capture generation.
+
+Programmatic capture options retain `0` as omission, preserving the backend or file-header default. Shared sniff/watch live capture keeps its existing `65535` default when no snaplen is requested. PCAP output headers accommodate the format's unsigned 32-bit record capacity; writers preserve packet bytes and captured/original lengths, and reject invalid or unrepresentable records before writing. An explicit writer `Config.Snaplen` remains a smaller enforced output bound; output never silently truncates a record to fit it.
+
+New PCAP files preserve nanosecond capture timestamps. Existing files are not rewritten.
+
 ### Your First Distributed Capture {#your-first-distributed-capture}
 
 Start a processor (see [Chapter 8](process.md) for full details):
@@ -90,7 +102,7 @@ In Terminal 2, start a hunter:
 <!-- i18n:skip -->
 
 ```bash
-sudo lc hunt --processor localhost:55555 -i eth0 --tls-ca ca.crt
+sudo lc hunt --processor localhost:55555 -i eth0 --tls-ca ca.crt --no-filter-policy allow
 ```
 
 The hunter captures packets on `eth0`, batches them, and streams them to the processor via gRPC. The processor writes everything to `captured.pcap`.
@@ -138,7 +150,7 @@ or provide packet-dependent output for that producer.
 <!-- i18n:skip -->
 
 ```bash
-sudo lc hunt -P processor:55555 -i eth0 --forward-mode events \
+sudo lc hunt --no-filter-policy allow -P processor:55555 -i eth0 --forward-mode events \
   --event-delivery-profile reliable \
   --event-spool-dir /var/lib/lippycat/event-spool --tls-ca ca.crt
 ```
@@ -181,7 +193,7 @@ Then start the hunter in insecure mode (testing only):
 <!-- i18n:skip -->
 
 ```bash
-sudo lc hunt --processor localhost:55555 -i eth0 --insecure
+sudo lc hunt --processor localhost:55555 -i eth0 --insecure --no-filter-policy allow
 ```
 
 ## Protocol-Specific Hunters {#protocol-specific-hunters}
@@ -291,7 +303,7 @@ DNS hunter:
 <!-- i18n:skip -->
 
 ```bash
-sudo lc hunt dns --processor processor:55555 -i eth0 --tls-ca ca.crt
+sudo lc hunt dns --no-filter-policy allow --processor processor:55555 -i eth0 --tls-ca ca.crt
 ```
 
 UDP-only DNS hunter with custom ports:
@@ -299,7 +311,7 @@ UDP-only DNS hunter with custom ports:
 <!-- i18n:skip -->
 
 ```bash
-sudo lc hunt dns --processor processor:55555 -i eth0 \
+sudo lc hunt dns --no-filter-policy allow --processor processor:55555 -i eth0 \
   --dns-port 53,5353 --udp-only --tls-ca ca.crt
 ```
 
@@ -314,7 +326,7 @@ HTTP hunter with host filtering:
 <!-- i18n:skip -->
 
 ```bash
-sudo lc hunt http --processor processor:55555 -i eth0 \
+sudo lc hunt http --no-filter-policy allow --processor processor:55555 -i eth0 \
   --host "*.example.com" --http-port 80,8080 --tls-ca ca.crt
 ```
 
@@ -329,7 +341,7 @@ TLS hunter on multiple ports:
 <!-- i18n:skip -->
 
 ```bash
-sudo lc hunt tls --processor processor:55555 -i eth0 \
+sudo lc hunt tls --no-filter-policy allow --processor processor:55555 -i eth0 \
   --tls-port 443,8443 --tls-ca ca.crt
 ```
 
@@ -344,7 +356,7 @@ SMTP-only email hunter with sender filtering:
 <!-- i18n:skip -->
 
 ```bash
-sudo lc hunt email --processor processor:55555 -i eth0 \
+sudo lc hunt email --no-filter-policy allow --processor processor:55555 -i eth0 \
   --protocol smtp --sender "*@suspicious.com" --tls-ca ca.crt
 ```
 
@@ -360,7 +372,7 @@ and structured-log projections redact credential-bearing attributes:
 <!-- i18n:skip -->
 
 ```bash
-sudo lc hunt radius --processor processor:55555 -i mirror0 \
+sudo lc hunt radius --no-filter-policy allow --processor processor:55555 -i mirror0 \
   --radius-username 'alice@example.test' --tls-ca ca.crt
 ```
 

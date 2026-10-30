@@ -8,6 +8,7 @@ import (
 	"unsafe"
 
 	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/capture/pcaptypes"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 )
 
@@ -15,6 +16,11 @@ import (
 // arithmetic before a queue, capture source or persistent store is created. CLI
 // resolution separately rejects an explicit zero for positive-only settings.
 func NormalizeResourceConfig(config Config) (Config, error) {
+	if config.Snaplen != 0 {
+		if err := pcaptypes.ValidateSnaplen(config.Snaplen); err != nil {
+			return Config{}, fmt.Errorf("hunter.capture.snaplen: %w", err)
+		}
+	}
 	for _, field := range []struct {
 		name  string
 		value *int

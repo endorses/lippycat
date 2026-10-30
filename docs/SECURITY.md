@@ -17,6 +17,7 @@ These features are designed for sensitive deployments where VoIP traffic data re
 
 ## Table of Contents
 
+- [Capture Selection Defaults](#capture-selection-defaults)
 - [TLS Transport Encryption](#tls-transport-encryption)
 - [Call-ID Sanitization](#call-id-sanitization)
 - [Encrypted Managed Storage](#encrypted-managed-storage)
@@ -24,6 +25,12 @@ These features are designed for sensitive deployments where VoIP traffic data re
 - [PCAP File Permissions](#pcap-file-permissions)
 - [Content-Length Bounds Validation](#content-length-bounds-validation)
 - [Security Best Practices](#security-best-practices)
+
+## Capture Selection Defaults
+
+Capture selection defaults to `deny` for every hunter protocol and for the shared application-filter library. With no enabled filter applicable to this exact hunter ID, no packets are selected. Intentional broad capture requires `--no-filter-policy allow`, `LIPPYCAT_HUNTER_NO_FILTER_POLICY=allow`, or YAML `hunter.no_filter_policy: allow`; explicit flags override environment, YAML, then the default. Only exact lowercase `allow` and `deny` are accepted. This setting does not override active selectors, protocol/BPF restrictions or transport exclusions.
+
+Filter targets use exact hunter IDs; disabled filters and rules targeted elsewhere do not contribute to selection or active counts. Conflicting duplicate IDs are rejected before definition publication. Advertised filter types reflect implemented capture matchers: uncompiled HTTP selectors, `CALL_ID` and `CODEC` are omitted, and an unsupported selector in active applicable policy is rejected. A BPF-only policy restricts capture but does not grant application-level selection. Direct IP matches retain their filter IDs alongside other matches.
 
 ## TLS Transport Encryption
 

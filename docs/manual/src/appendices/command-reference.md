@@ -548,12 +548,13 @@ lc tap [flags]
 
 **Capture**
 
-| Flag                 | Short | Type   | Default    | Description                        |
-| -------------------- | ----- | ------ | ---------- | ---------------------------------- |
-| `--interface`        | `-i`  | string | `any`      | Network interface(s) to capture on |
-| `--filter`           | `-f`  | string |            | BPF filter expression              |
-| `--promisc`          | `-p`  | bool   | `false`    | Enable promiscuous mode            |
-| `--pcap-buffer-size` |       | int    | `16777216` | PCAP kernel buffer size (bytes)    |
+| Flag                 | Short | Type   | Default    | Description                                                        |
+| -------------------- | ----- | ------ | ---------- | ------------------------------------------------------------------ |
+| `--interface`        | `-i`  | string | `any`      | Network interface(s) to capture on                                 |
+| `--filter`           | `-f`  | string |            | BPF filter expression                                              |
+| `--promisc`          | `-p`  | bool   | `false`    | Enable promiscuous mode                                            |
+| `--pcap-buffer-size` |       | int    | `16777216` | PCAP kernel buffer size (bytes)                                    |
+| `--snaplen`          |       | int    | `262144`   | Captured bytes per packet, `1..1048576`; unsupported requests fail |
 
 **Batching**
 
@@ -745,41 +746,42 @@ Hunter node for distributed edge capture. Captures packets and forwards them to 
 lc hunt [flags]
 ```
 
-| Flag                              | Short | Type     | Default                         | Description                                                     |
-| --------------------------------- | ----- | -------- | ------------------------------- | --------------------------------------------------------------- |
-| `--processor`                     | `-P`  | string   |                                 | Single processor address; use this or `--processors`            |
-| `--processors`                    |       | strings  |                                 | Ordered processor candidate addresses                           |
-| `--processor-attempt-timeout`     |       | duration | `10s`                           | Deadline for each processor setup attempt                       |
-| `--processor-reconnect-attempts`  |       | int      | `1`                             | Active processor retries; `0` advances immediately              |
-| `--forward-mode`                  |       | string   | `packets`                       | Upstream representation: `packets` or `events`                  |
-| `--event-fallback-to-packets`     |       | bool     | `false`                         | Explicitly allow packet fallback after failed event negotiation |
-| `--event-delivery-profile`        |       | string   | `reliable`                      | `reliable` or `memory-only` event delivery                      |
-| `--event-spool-dir`               |       | string   | `/var/tmp/lippycat-event-spool` | Recoverable event spool                                         |
-| `--event-spool-max-bytes`         |       | uint     | `1073741824`                    | Spool byte limit (0 = unlimited)                                |
-| `--event-spool-max-age`           |       | duration | `24h`                           | Spool age limit (0 = unlimited)                                 |
-| `--event-spool-exhaustion-policy` |       | string   | `drop_oldest`                   | `drop_oldest` or `drop_new`                                     |
-| `--api-key`                       |       | string   |                                 | Optional processor API key; requires TLS                        |
-| `--id`                            | `-I`  | string   |                                 | Hunter identifier                                               |
-| `--interface`                     | `-i`  | string   | `any`                           | Network interface(s) to capture on                              |
-| `--filter`                        | `-f`  | string   |                                 | BPF filter expression                                           |
-| `--promisc`                       | `-p`  | bool     | `false`                         | Enable promiscuous mode                                         |
-| `--buffer-size`                   | `-b`  | int      | `10000`                         | Internal packet buffer size                                     |
-| `--sip-buffer-size`               |       | int      | `0`                             | SIP priority size; 0 automatically matches `--buffer-size`      |
-| `--batch-size`                    |       | int      | `64`                            | Packets per batch                                               |
-| `--batch-timeout`                 |       | int      | `100`                           | Maximum batch wait time in milliseconds                         |
-| `--slow-interval-ms`              |       | int      | `100`                           | Minimum SLOW data admission spacing in milliseconds             |
-| `--batch-queue-size`              |       | int      | `1000`                          | Batch queue depth (0 defaults to 1000)                          |
-| `--pcap-buffer-size`              |       | int      | `16777216`                      | PCAP kernel buffer size (bytes)                                 |
-| `--disk-buffer`                   |       | bool     | `false`                         | Enable disk-based buffer for backpressure                       |
-| `--disk-buffer-dir`               |       | string   |                                 | Directory for disk buffer files                                 |
-| `--disk-buffer-max-mb`            |       | int      | `1024`                          | Disk buffer limit (binary MiB; 0 selects 1024)                  |
-| `--enable-voip-filter`            |       | bool     | `false`                         | Enable VoIP packet filtering                                    |
-| `--gpu-backend`                   | `-g`  | string   | `auto`                          | GPU backend                                                     |
-| `--gpu-batch-size`                |       | int      | `100`                           | Packets per GPU batch                                           |
-| `--no-filter-policy`              |       | string   | `deny`                          | Behavior when no filters exist: `allow` or `deny`               |
-| `--debug-listen`                  |       | string   |                                 | Enable pprof listener, loopback-only by default                 |
-| `--debug-allow-non-loopback`      |       | bool     | `false`                         | Permit pprof listener on non-loopback addresses                 |
-| `--insecure`                      |       | bool     | `false`                         | Disable TLS                                                     |
+| Flag                              | Short | Type     | Default                         | Description                                                        |
+| --------------------------------- | ----- | -------- | ------------------------------- | ------------------------------------------------------------------ |
+| `--processor`                     | `-P`  | string   |                                 | Single processor address; use this or `--processors`               |
+| `--processors`                    |       | strings  |                                 | Ordered processor candidate addresses                              |
+| `--processor-attempt-timeout`     |       | duration | `10s`                           | Deadline for each processor setup attempt                          |
+| `--processor-reconnect-attempts`  |       | int      | `1`                             | Active processor retries; `0` advances immediately                 |
+| `--forward-mode`                  |       | string   | `packets`                       | Upstream representation: `packets` or `events`                     |
+| `--event-fallback-to-packets`     |       | bool     | `false`                         | Explicitly allow packet fallback after failed event negotiation    |
+| `--event-delivery-profile`        |       | string   | `reliable`                      | `reliable` or `memory-only` event delivery                         |
+| `--event-spool-dir`               |       | string   | `/var/tmp/lippycat-event-spool` | Recoverable event spool                                            |
+| `--event-spool-max-bytes`         |       | uint     | `1073741824`                    | Spool byte limit (0 = unlimited)                                   |
+| `--event-spool-max-age`           |       | duration | `24h`                           | Spool age limit (0 = unlimited)                                    |
+| `--event-spool-exhaustion-policy` |       | string   | `drop_oldest`                   | `drop_oldest` or `drop_new`                                        |
+| `--api-key`                       |       | string   |                                 | Optional processor API key; requires TLS                           |
+| `--id`                            | `-I`  | string   |                                 | Hunter identifier                                                  |
+| `--interface`                     | `-i`  | string   | `any`                           | Network interface(s) to capture on                                 |
+| `--filter`                        | `-f`  | string   |                                 | BPF filter expression                                              |
+| `--promisc`                       | `-p`  | bool     | `false`                         | Enable promiscuous mode                                            |
+| `--buffer-size`                   | `-b`  | int      | `10000`                         | Internal packet buffer size                                        |
+| `--sip-buffer-size`               |       | int      | `0`                             | SIP priority size; 0 automatically matches `--buffer-size`         |
+| `--batch-size`                    |       | int      | `64`                            | Packets per batch                                                  |
+| `--batch-timeout`                 |       | int      | `100`                           | Maximum batch wait time in milliseconds                            |
+| `--slow-interval-ms`              |       | int      | `100`                           | Minimum SLOW data admission spacing in milliseconds                |
+| `--batch-queue-size`              |       | int      | `1000`                          | Batch queue depth (0 defaults to 1000)                             |
+| `--pcap-buffer-size`              |       | int      | `16777216`                      | PCAP kernel buffer size (bytes)                                    |
+| `--snaplen`                       |       | int      | `262144`                        | Captured bytes per packet, `1..1048576`; unsupported requests fail |
+| `--disk-buffer`                   |       | bool     | `false`                         | Enable disk-based buffer for backpressure                          |
+| `--disk-buffer-dir`               |       | string   |                                 | Directory for disk buffer files                                    |
+| `--disk-buffer-max-mb`            |       | int      | `1024`                          | Disk buffer limit (binary MiB; 0 selects 1024)                     |
+| `--enable-voip-filter`            |       | bool     | `false`                         | Enable VoIP packet filtering                                       |
+| `--gpu-backend`                   | `-g`  | string   | `auto`                          | GPU backend                                                        |
+| `--gpu-batch-size`                |       | int      | `100`                           | Packets per GPU batch                                              |
+| `--no-filter-policy`              |       | string   | `deny`                          | Behavior when no filters exist: `allow` or `deny`                  |
+| `--debug-listen`                  |       | string   |                                 | Enable pprof listener, loopback-only by default                    |
+| `--debug-allow-non-loopback`      |       | bool     | `false`                         | Permit pprof listener on non-loopback addresses                    |
+| `--insecure`                      |       | bool     | `false`                         | Disable TLS                                                        |
 
 Plus [TLS Client Flags](#tls-client-flags) (`--tls-ca`, `--tls-cert`, `--tls-key`, `--tls-skip-verify`).
 

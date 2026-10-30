@@ -35,19 +35,18 @@ func TestBuildHunterConfigProtocolFixtures(t *testing.T) {
 	diskBufferMaxSize = 17
 
 	tests := []struct {
-		name               string
-		wantVoIP           bool
-		wantVoIPFilter     bool
-		wantFilterTypes    []string
-		wantDiskBuffer     bool
-		wantNoFilterPolicy string
+		name            string
+		wantVoIP        bool
+		wantVoIPFilter  bool
+		wantFilterTypes []string
+		wantDiskBuffer  bool
 	}{
 		{name: "dns", wantFilterTypes: []string{"bpf", "ip_address", "dns_domain"}},
 		{name: "http", wantFilterTypes: []string{"bpf", "ip_address", "http_host", "http_path"}},
 		{name: "tls", wantFilterTypes: []string{"bpf", "ip_address", "tls_sni", "tls_ja3", "tls_ja3s", "tls_ja4"}},
 		{name: "email", wantFilterTypes: []string{"bpf", "ip_address", "email_address", "email_subject"}},
-		{name: "voip", wantVoIP: true, wantVoIPFilter: true, wantNoFilterPolicy: "deny"},
-		{name: "generic", wantDiskBuffer: true, wantNoFilterPolicy: "deny"},
+		{name: "voip", wantVoIP: true, wantVoIPFilter: true},
+		{name: "generic", wantDiskBuffer: true},
 	}
 
 	for _, tt := range tests {
@@ -80,7 +79,7 @@ func TestBuildHunterConfigProtocolFixtures(t *testing.T) {
 			assert.Equal(t, "client.key", config.TLSKeyFile)
 			assert.Equal(t, "ca.crt", config.TLSCAFile)
 			assert.Equal(t, tt.wantDiskBuffer, config.DiskBufferEnabled)
-			assert.Equal(t, tt.wantNoFilterPolicy, config.NoFilterPolicy)
+			assert.Equal(t, "deny", config.NoFilterPolicy)
 			if tt.wantDiskBuffer {
 				assert.Equal(t, "/var/tmp/lippycat-test-buffer", config.DiskBufferDir)
 				assert.Equal(t, uint64(17*1024*1024), config.DiskBufferMaxSize)

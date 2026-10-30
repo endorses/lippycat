@@ -23,6 +23,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/events"
 	"github.com/endorses/lippycat/internal/pkg/events/protoadapter"
 	"github.com/endorses/lippycat/internal/pkg/failover"
+	sharedfilter "github.com/endorses/lippycat/internal/pkg/filtering"
 	"github.com/endorses/lippycat/internal/pkg/filterpolicy"
 	"github.com/endorses/lippycat/internal/pkg/gpuaccel"
 	huntercapture "github.com/endorses/lippycat/internal/pkg/hunter/capture"
@@ -90,6 +91,7 @@ type Config struct {
 	HunterID             string
 	APIKey               string // Optional processor credential; never include in diagnostics.
 	Interfaces           []string
+	Snaplen              int // Zero selects the live backend default; explicit values are bytes.
 	BPFFilter            string
 	BufferSize           int
 	SIPBufferSize        int
@@ -121,7 +123,7 @@ type Config struct {
 	DiskBufferDir     string // Directory for disk buffer (default: /var/tmp/lippycat-buffer)
 	DiskBufferMaxSize uint64 // Maximum disk buffer size in bytes (default: 1GB)
 	// Filter policy
-	NoFilterPolicy string // Policy when no filters: "allow" (default) or "deny"
+	NoFilterPolicy string // Policy when no filters: "deny" (default) or explicit "allow".
 	// Normalized event forwarding. Packet forwarding remains the compatibility default.
 	ForwardMode                string
 	EventFallbackToPackets     bool
@@ -183,6 +185,12 @@ func New(config Config) (*Hunter, error) {
 	if err != nil {
 		return nil, err
 	}
+	if config.NoFilterPolicy == "" {
+		config.NoFilterPolicy = "deny"
+	}
+	if config.NoFilterPolicy != "deny" && config.NoFilterPolicy != "allow" {
+		return nil, errors.New("hunter.no_filter_policy must be allow or deny")
+	}
 	if err := ValidateSecurityConfig(config); err != nil {
 		return nil, err
 	}
@@ -240,6 +248,10 @@ func New(config Config) (*Hunter, error) {
 		config.Interfaces = interfaces
 	}
 
+	// Validate cached policy against the expected default capture path. Start
+	// refines this catalog after an optional custom processor is installed.
+	config.SupportedFilterTypes = sharedfilter.CaptureFilterCatalog(config.SupportedFilterTypes, config.VoIPMode, !config.VoIPMode, true)
+
 	// Create main context for initialization (will be replaced in Start())
 	// This is just for the capture manager constructor
 	ctx := context.Background()
@@ -250,6 +262,8 @@ func New(config Config) (*Hunter, error) {
 		admissionInstaller = config.MediaAdmission.Installer()
 	}
 	captureManager := huntercapture.New(huntercapture.Config{
+		HunterID:              config.HunterID,
+		Snaplen:               config.Snaplen,
 		ReassembleIPFragments: config.VoIPMode,
 		CaptureInterfaces:     config.CaptureInterfaces,
 		FilterInstaller:       admissionInstaller,
@@ -291,6 +305,9 @@ func New(config Config) (*Hunter, error) {
 
 	// Create filter manager with capture restarter interface
 	h.filterManager = filtering.New(config.HunterID, captureManager, h)
+	if err := h.filterManager.SetSupportedFilterTypes(config.SupportedFilterTypes); err != nil {
+		return nil, fmt.Errorf("configure hunter filter capabilities: %w", err)
+	}
 	if h.mediaRules != nil && h.config.VoIPMode {
 		h.filterManager.SetFilterValidator(validateProcessorMediaFilters)
 	} else if h.config.LearnedRuntime != nil {
@@ -418,11 +435,11 @@ func (h *Hunter) Start(ctx context.Context) error {
 		logger.Warn("Failed to initialize application filter, continuing without it", "error", err)
 	} else {
 		h.applicationFilter = appFilter
-
-		// Apply no-filter policy if configured
-		if h.config.NoFilterPolicy == "deny" {
-			appFilter.SetNoFilterPolicy(NoFilterPolicyDeny)
+		if err := appFilter.SetSourceID(h.config.HunterID); err != nil {
+			return err
 		}
+
+		appFilter.SetNoFilterPolicy(NoFilterPolicy(h.config.NoFilterPolicy))
 
 		logger.Info("Application filter initialized",
 			"gpu_enabled", h.config.EnableVoIPFilter,
@@ -456,6 +473,11 @@ func (h *Hunter) Start(ctx context.Context) error {
 			h.applicationFilter.Close()
 		}
 	}()
+
+	radiusIngress, err := h.finalizeFilterCapabilities()
+	if err != nil {
+		return err
+	}
 
 	// Initialize DNS processor if tunneling detection is enabled
 	if viper.GetBool("dns.detect_tunneling") {
@@ -515,7 +537,7 @@ func (h *Hunter) Start(ctx context.Context) error {
 			SlowInterval:          h.config.SlowInterval,
 			VoIPMode:              h.config.VoIPMode,
 			SupportedFilterTypes:  h.config.SupportedFilterTypes,
-			RADIUSIngress:         !h.config.VoIPMode && h.applicationFilter != nil && h.packetProcessor == nil,
+			RADIUSIngress:         radiusIngress,
 			TLSEnabled:            h.config.TLSEnabled,
 			TLSCertFile:           h.config.TLSCertFile,
 			TLSKeyFile:            h.config.TLSKeyFile,

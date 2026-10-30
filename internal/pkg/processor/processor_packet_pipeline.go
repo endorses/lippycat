@@ -408,7 +408,7 @@ func (p *Processor) processBatch(batch *source.PacketBatch) {
 				}
 				timestamp := time.Unix(0, packet.TimestampNs)
 				linkType := layers.LinkType(packet.LinkType)
-				writeErr := p.autoRotatePcapWriter.WritePacket(timestamp, packet.Data, linkType)
+				writeErr := p.autoRotatePcapWriter.WritePacket(timestamp, packet.Data, linkType, gopacket.CaptureInfo{Timestamp: timestamp, CaptureLength: int(packet.CaptureLength), Length: int(packet.OriginalLength)})
 				finishPacketConsumer(claim, writeErr == nil)
 				if writeErr != nil {
 					logger.Warn("Failed to write packet to auto-rotate PCAP", "error", writeErr)

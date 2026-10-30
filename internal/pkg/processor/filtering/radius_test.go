@@ -22,7 +22,7 @@ func TestRADIUSCapabilityRequiresVersionAndType(t *testing.T) {
 	require.Zero(t, m.Count())
 	require.Contains(t, err.Error(), "capability")
 	local := NewLocalTarget(LocalTargetConfig{})
-	_, err = local.ApplyFilter(&management.Filter{Id: "radius", Revision: 1, Type: ft, Pattern: "alice"})
+	_, err = local.ApplyFilter(&management.Filter{Id: "radius", Revision: 1, Type: ft, Pattern: "alice", Enabled: true})
 	require.Error(t, err)
 	require.Zero(t, local.FilterCount())
 }

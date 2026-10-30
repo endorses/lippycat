@@ -43,7 +43,7 @@ func NewOneShotWriter(config Config) (*OneShotWriter, error) {
 	}
 
 	// Create PCAP writer
-	pcapWriter := pcapgo.NewWriter(file)
+	pcapWriter := pcapgo.NewWriterNanos(file)
 	if err := pcapWriter.WriteFileHeader(config.Snaplen, config.LinkType); err != nil {
 		if closeErr := file.Close(); closeErr != nil {
 			logger.Error("Failed to close file during error cleanup", "error", closeErr, "file", config.FilePath)
@@ -81,6 +81,9 @@ func (w *OneShotWriter) WritePacket(pkt types.PacketDisplay) error {
 		return nil
 	}
 
+	if err := ValidateCaptureInfo(ci, rawData, w.config.Snaplen); err != nil {
+		return err
+	}
 	// Write packet
 	if err := w.writer.WritePacket(ci, rawData); err != nil {
 		return fmt.Errorf("failed to write packet: %w", err)

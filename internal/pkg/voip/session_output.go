@@ -8,8 +8,9 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/endorses/lippycat/internal/pkg/capture/pcaptypes"
+	"github.com/endorses/lippycat/internal/pkg/constants"
 	"github.com/endorses/lippycat/internal/pkg/logger"
+	pcaputil "github.com/endorses/lippycat/internal/pkg/pcap"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 	"github.com/google/gopacket/pcapgo"
@@ -121,10 +122,10 @@ func (m *SessionOutputManager) OpenSession(callID string, linkType layers.LinkTy
 		}
 		return fmt.Errorf("create RTP file: %w", err)
 	}
-	s.sipWriter, s.rtpWriter = pcapgo.NewWriter(s.sipFile), pcapgo.NewWriter(s.rtpFile)
+	s.sipWriter, s.rtpWriter = pcapgo.NewWriterNanos(s.sipFile), pcapgo.NewWriterNanos(s.rtpFile)
 	if !appendRecords {
-		if err = s.sipWriter.WriteFileHeader(pcaptypes.MaxPcapSnapshotLen, linkType); err == nil {
-			err = s.rtpWriter.WriteFileHeader(pcaptypes.MaxPcapSnapshotLen, linkType)
+		if err = s.sipWriter.WriteFileHeader(constants.DefaultPCAPSnapLen, linkType); err == nil {
+			err = s.rtpWriter.WriteFileHeader(constants.DefaultPCAPSnapLen, linkType)
 		}
 	}
 	if err != nil {
@@ -173,6 +174,9 @@ func (m *SessionOutputManager) WritePacket(callID string, packet gopacket.Packet
 	defer s.mu.Unlock()
 	if s.closed {
 		return ErrWriterNotInitialized
+	}
+	if err := pcaputil.ValidateCaptureInfo(packet.Metadata().CaptureInfo, packet.Data(), constants.DefaultPCAPSnapLen); err != nil {
+		return err
 	}
 	if typ == PacketTypeSIP {
 		return s.sipWriter.WritePacket(packet.Metadata().CaptureInfo, packet.Data())

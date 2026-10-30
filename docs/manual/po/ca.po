@@ -38945,3 +38945,86 @@ msgstr ""
 "rebut signat de lot o de pèrdua confirmat més recentment en el flux "
 "actual. Les repeticions no tornen a atorgar la custòdia ni eliminen la "
 "feina pendent més recent."
+
+#: src/part3-distributed/hunt.md:75 src/part3-distributed/tap.md:84
+msgid "Capture Selection and Snaplen"
+msgstr "Selecció de captura i snaplen"
+
+#: src/part3-distributed/hunt.md:77 src/part5-advanced/security.md:529
+msgid "Capture selection defaults to `deny` for every hunter protocol and for the shared application-filter library. With no enabled filter applicable to this exact hunter ID, no packets are selected. Intentional broad capture requires `--no-filter-policy allow`, `LIPPYCAT_HUNTER_NO_FILTER_POLICY=allow`, or YAML `hunter.no_filter_policy: allow`; explicit flags override environment, YAML, then the default. Only exact lowercase `allow` and `deny` are accepted. This setting does not override active selectors, protocol/BPF restrictions or transport exclusions."
+msgstr "La selecció de captura utilitza `deny` per defecte en tots els protocols Hunter i en la biblioteca compartida de filtres d’aplicació. Sense cap filtre habilitat aplicable a aquest identificador Hunter exacte, no se selecciona cap paquet. La captura àmplia intencionada requereix `--no-filter-policy allow`, `LIPPYCAT_HUNTER_NO_FILTER_POLICY=allow` o YAML `hunter.no_filter_policy: allow`; els indicadors explícits tenen prioritat sobre l’entorn, el YAML i el valor per defecte. Només s’accepten els valors exactes en minúscules `allow` i `deny`. Aquesta opció no anul·la els selectors actius, les restriccions de protocol/BPF ni les exclusions del transport."
+
+#: src/part3-distributed/hunt.md:79 src/part5-advanced/security.md:531
+msgid "Filter targets use exact hunter IDs; disabled filters and rules targeted elsewhere do not contribute to selection or active counts. Conflicting duplicate IDs are rejected before definition publication. Advertised filter types reflect implemented capture matchers: uncompiled HTTP selectors, `CALL_ID` and `CODEC` are omitted, and an unsupported selector in active applicable policy is rejected. A BPF-only policy restricts capture but does not grant application-level selection. Direct IP matches retain their filter IDs alongside other matches."
+msgstr "Els destinataris dels filtres utilitzen identificadors Hunter exactes; els filtres deshabilitats i les regles destinades a altres nodes no contribueixen a la selecció ni als recomptes actius. Els identificadors duplicats amb definicions contradictòries es rebutgen abans de publicar les definicions. Els tipus de filtre anunciats corresponen als mecanismes de coincidència de captura implementats: s’ometen els selectors HTTP no compilats, `CALL_ID` i `CODEC`, i es rebutja qualsevol selector no admès de la política activa aplicable. Una política només BPF restringeix la captura, però no autoritza la selecció a nivell d’aplicació. Les coincidències IP directes conserven els identificadors de filtre juntament amb altres coincidències."
+
+#: src/part3-distributed/hunt.md:81 src/part3-distributed/tap.md:88
+msgid "`--snaplen` sets captured bytes per packet for hunt and tap (default: `262144`; accepted range: `1..1048576`). Hunter configuration uses `hunter.capture.snaplen` or `LIPPYCAT_HUNTER_CAPTURE_SNAPLEN`; tap uses `tap.capture.snaplen` or `LIPPYCAT_TAP_CAPTURE_SNAPLEN`. Explicit flags override the documented environment variable, YAML, then the default. CLI, environment and quoted YAML counts require decimal digits without signs or whitespace; native YAML values must be integers. Zero, fractions, units and overflow are rejected. Startup reports requested and effective snaplen for each source. Unsupported requests or backend clamping fail startup and close the capture generation."
+msgstr "`--snaplen` estableix els bytes capturats per paquet per a hunt i tap (valor per defecte: `262144`; interval admès: `1..1048576`). La configuració Hunter utilitza `hunter.capture.snaplen` o `LIPPYCAT_HUNTER_CAPTURE_SNAPLEN`; tap utilitza `tap.capture.snaplen` o `LIPPYCAT_TAP_CAPTURE_SNAPLEN`. Els indicadors explícits tenen prioritat sobre la variable d’entorn documentada, el YAML i el valor per defecte. Els valors de la CLI, de l’entorn i del YAML entre cometes requereixen dígits decimals sense signes ni espais; els valors YAML natius han de ser enters. Es rebutgen el zero, les fraccions, les unitats i els desbordaments. L’arrencada informa de la snaplen sol·licitada i efectiva de cada font. Les peticions no admeses o la limitació pel backend fan fallar l’arrencada i tanquen la generació de captura."
+
+#: src/part3-distributed/hunt.md:83 src/part3-distributed/tap.md:90
+msgid "Programmatic capture options retain `0` as omission, preserving the backend or file-header default. Shared sniff/watch live capture keeps its existing `65535` default when no snaplen is requested. PCAP output headers accommodate the format's unsigned 32-bit record capacity; writers preserve packet bytes and captured/original lengths, and reject invalid or unrepresentable records before writing. An explicit writer `Config.Snaplen` remains a smaller enforced output bound; output never silently truncates a record to fit it."
+msgstr "Les opcions programàtiques de captura conserven `0` com a valor omès i mantenen el valor per defecte del backend o de la capçalera del fitxer. La captura en viu compartida de sniff/watch manté el valor per defecte existent `65535` quan no es demana cap snaplen. Les capçaleres de sortida PCAP admeten la capacitat de registre de 32 bits sense signe del format; els escriptors conserven els bytes dels paquets i les longituds capturades/originals, i rebutgen els registres invàlids o no representables abans d’escriure’ls. Un valor explícit `Config.Snaplen` de l’escriptor continua sent un límit de sortida inferior obligatori; la sortida mai no trunca silenciosament un registre per ajustar-lo a aquest límit."
+
+#: src/part3-distributed/hunt.md:85 src/part3-distributed/tap.md:92
+msgid "New PCAP files preserve nanosecond capture timestamps. Existing files are not rewritten."
+msgstr "Els fitxers PCAP nous conserven les marques de temps de captura amb precisió de nanosegons. Els fitxers existents no es reescriuen."
+
+#: src/part3-distributed/tap.md:86
+msgid "Tap also defaults to `--no-filter-policy deny`. For intentional broad capture without applicable managed filters, use `--no-filter-policy allow` or YAML `tap.no_filter_policy: allow`. Active selectors and explicit protocol/BPF restrictions still apply. Disabled filters and rules targeted to another exact source ID cannot grant selection; conflicting duplicate IDs and unsupported active selectors are rejected."
+msgstr "Tap també utilitza `--no-filter-policy deny` per defecte. Per a una captura àmplia intencionada sense filtres gestionats aplicables, utilitzeu `--no-filter-policy allow` o YAML `tap.no_filter_policy: allow`. Els selectors actius i les restriccions explícites de protocol/BPF continuen aplicant-se. Els filtres deshabilitats i les regles destinades a un altre identificador de font exacte no poden autoritzar la selecció; els identificadors duplicats contradictoris i els selectors actius no admesos es rebutgen."
+
+#: src/part4-administration/operations.md:291
+msgid "If a connected hunter forwards no traffic, first inspect its enabled filters and exact target IDs. The default empty-filter policy is `deny` for every protocol. Provision applicable processor filters, or explicitly select `--no-filter-policy allow` for intentional broad capture within the configured BPF/protocol restrictions. An unsupported active selector is an error; a BPF restriction alone does not grant application-level selection. For capture startup failures, inspect the source, operation, and requested/effective snaplen before retrying the connection."
+msgstr "Si un Hunter connectat no reenvia trànsit, reviseu primer els filtres habilitats i els identificadors de destinació exactes. La política per defecte amb filtres buits és `deny` per a tots els protocols. Configureu filtres de processador aplicables o seleccioneu explícitament `--no-filter-policy allow` per a una captura àmplia intencionada dins de les restriccions BPF/de protocol configurades. Un selector actiu no admès és un error; una restricció BPF sola no autoritza la selecció a nivell d’aplicació. Davant d’errors d’arrencada de captura, reviseu la font, l’operació i la snaplen sol·licitada/efectiva abans de reintentar la connexió."
+
+#: src/part5-advanced/security.md:527
+msgid "Capture Selection Defaults"
+msgstr "Valors per defecte de la selecció de captura"
+
+#: src/appendices/command-reference.md:557
+#: src/appendices/command-reference.md:774
+#: src/appendices/config-reference.md:442
+msgid "`--snaplen`"
+msgstr "`--snaplen`"
+
+#: src/appendices/command-reference.md:557
+#: src/appendices/command-reference.md:774
+#: src/appendices/config-reference.md:416
+#: src/appendices/config-reference.md:708
+msgid "`262144`"
+msgstr "`262144`"
+
+#: src/appendices/command-reference.md:557
+#: src/appendices/command-reference.md:774
+msgid "Captured bytes per packet, `1..1048576`; unsupported requests fail"
+msgstr "Bytes capturats per paquet, `1..1048576`; les peticions no admeses fallen"
+
+#: src/appendices/config-reference.md:416
+#: src/appendices/config-reference.md:442
+msgid "`hunter.capture.snaplen`"
+msgstr "`hunter.capture.snaplen`"
+
+#: src/appendices/config-reference.md:416
+msgid "Captured bytes per packet; range `1..1048576`, unsupported backend requests fail."
+msgstr "Bytes capturats per paquet; interval `1..1048576`, les peticions de backend no admeses fallen."
+
+#: src/appendices/config-reference.md:434
+msgid "The empty applicable-filter policy uses `hunter.no_filter_policy` or `LIPPYCAT_HUNTER_NO_FILTER_POLICY`; `--no-filter-policy` takes precedence. Only lowercase `allow` and `deny` are valid, and `deny` is the default for every hunter protocol. `allow` remains subject to explicit capture restrictions and does not bypass active application selectors."
+msgstr "La política amb filtres aplicables buits utilitza `hunter.no_filter_policy` o `LIPPYCAT_HUNTER_NO_FILTER_POLICY`; `--no-filter-policy` té prioritat. Només són vàlids els valors en minúscules `allow` i `deny`, i `deny` és el valor per defecte de tots els protocols Hunter. `allow` continua subjecte a les restriccions explícites de captura i no evita els selectors d’aplicació actius."
+
+#: src/appendices/config-reference.md:442
+msgid "`LIPPYCAT_HUNTER_CAPTURE_SNAPLEN`"
+msgstr "`LIPPYCAT_HUNTER_CAPTURE_SNAPLEN`"
+
+#: src/appendices/config-reference.md:442
+msgid "262144 bytes"
+msgstr "262144 bytes"
+
+#: src/appendices/config-reference.md:708
+msgid "`tap.capture.snaplen`"
+msgstr "`tap.capture.snaplen`"
+
+#: src/appendices/config-reference.md:708
+msgid "Captured bytes per packet; range `1..1048576`, environment `LIPPYCAT_TAP_CAPTURE_SNAPLEN`."
+msgstr "Bytes capturats per paquet; interval `1..1048576`, entorn `LIPPYCAT_TAP_CAPTURE_SNAPLEN`."

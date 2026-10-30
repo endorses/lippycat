@@ -18,17 +18,27 @@ TLS is enabled by default. Use `--insecure` for local testing without TLS.
 
 ```bash
 # Standalone capture on eth0 (insecure, local testing only)
-sudo lc tap --interface eth0 --insecure
+sudo lc tap --no-filter-policy allow --interface eth0 --insecure
 
 # With TLS for TUI connections (secure, production)
-sudo lc tap -i eth0 --tls-cert server.crt --tls-key server.key
+sudo lc tap --no-filter-policy allow -i eth0 --tls-cert server.crt --tls-key server.key
 
 # With auto-rotating PCAP writing (insecure, local testing)
-sudo lc tap -i eth0 --auto-rotate-pcap --auto-rotate-pcap-dir /var/pcaps --insecure
+sudo lc tap --no-filter-policy allow -i eth0 --auto-rotate-pcap --auto-rotate-pcap-dir /var/pcaps --insecure
 
 # Hierarchical mode (forward to central processor)
-sudo lc tap -i eth0 --processor central-processor:55555 --tls-ca ca.crt
+sudo lc tap --no-filter-policy allow -i eth0 --processor central-processor:55555 --tls-ca ca.crt
 ```
+
+## Capture Selection and Snaplen
+
+Tap also defaults to `--no-filter-policy deny`. For intentional broad capture without applicable managed filters, use `--no-filter-policy allow` or YAML `tap.no_filter_policy: allow`. Active selectors and explicit protocol/BPF restrictions still apply. Disabled filters and rules targeted to another exact source ID cannot grant selection; conflicting duplicate IDs and unsupported active selectors are rejected.
+
+`--snaplen` sets captured bytes per packet for hunt and tap (default: `262144`; accepted range: `1..1048576`). Hunter configuration uses `hunter.capture.snaplen` or `LIPPYCAT_HUNTER_CAPTURE_SNAPLEN`; tap uses `tap.capture.snaplen` or `LIPPYCAT_TAP_CAPTURE_SNAPLEN`. Explicit flags override the documented environment variable, YAML, then the default. CLI, environment and quoted YAML counts require decimal digits without signs or whitespace; native YAML values must be integers. Zero, fractions, units and overflow are rejected. Startup reports requested and effective snaplen for each source. Unsupported requests or backend clamping fail startup and close the capture generation.
+
+Programmatic capture options retain `0` as omission, preserving the backend or file-header default. Shared sniff/watch live capture keeps its existing `65535` default when no snaplen is requested. PCAP output headers accommodate the format's unsigned 32-bit record capacity; writers preserve packet bytes and captured/original lengths, and reject invalid or unrepresentable records before writing. An explicit writer `Config.Snaplen` remains a smaller enforced output bound; output never silently truncates a record to fit it.
+
+New PCAP files preserve nanosecond capture timestamps. Existing files are not rewritten.
 
 ## Managed Filter Storage
 
@@ -65,7 +75,7 @@ Tap uses the same normalized event and file-log pipeline as `process`. Enable it
 on the parent command (flags are inherited by protocol subcommands):
 
 ```bash
-sudo lc tap http -i eth0 --insecure \
+sudo lc tap http --no-filter-policy allow -i eth0 --insecure \
   --log-dir /var/log/lippycat \
   --log-streams conn,http,files
 ```
@@ -102,7 +112,7 @@ Inventory CIDRs filter observed subjects, not capture or other analysis work.
 
 ### `lc tap` - General Standalone Capture
 
-Captures all packets (or BPF-filtered packets) and provides processor capabilities.
+Captures selected packets and provides processor capabilities. Use `--no-filter-policy allow` for broad capture when no applicable managed filters exist.
 
 ### `lc tap voip` - VoIP Standalone Capture
 
@@ -110,16 +120,16 @@ VoIP-optimized capture with SIP/RTP analysis, per-call PCAP writing enabled by d
 
 ```bash
 # VoIP capture with SIP user filtering
-sudo lc tap voip --interface eth0 --sip-user alicent --insecure
+sudo lc tap voip --no-filter-policy allow --interface eth0 --sip-user alicent --insecure
 
 # UDP-only VoIP capture (bypass TCP reassembly)
-sudo lc tap voip -i eth0 --udp-only --sip-port 5060 --insecure
+sudo lc tap voip --no-filter-policy allow -i eth0 --udp-only --sip-port 5060 --insecure
 
 # High-performance VoIP capture
-sudo lc tap voip -i eth0 --tcp-performance-mode high_performance --insecure
+sudo lc tap voip --no-filter-policy allow -i eth0 --tcp-performance-mode high_performance --insecure
 
 # Limit active buffered TCP SIP connections
-sudo lc tap voip -i eth0 --tcp-max-streams 2000 --insecure
+sudo lc tap voip --no-filter-policy allow -i eth0 --tcp-max-streams 2000 --insecure
 ```
 
 `--tcp-max-streams` sets `voip.max_streams` (default `0`, unlimited). A positive
@@ -136,13 +146,13 @@ DNS-optimized capture with tunneling detection and alerting.
 
 ```bash
 # DNS capture with tunneling detection
-sudo lc tap dns --interface eth0 --insecure
+sudo lc tap dns --no-filter-policy allow --interface eth0 --insecure
 
 # DNS capture with custom ports
-sudo lc tap dns -i eth0 --dns-port 53,5353 --udp-only --insecure
+sudo lc tap dns --no-filter-policy allow -i eth0 --dns-port 53,5353 --udp-only --insecure
 
 # DNS capture with tunneling alerts
-sudo lc tap dns -i eth0 \
+sudo lc tap dns --no-filter-policy allow -i eth0 \
   --tunneling-command 'echo "ALERT: %domain% score=%score%" >> /var/log/tunneling.log' \
   --tunneling-threshold 0.7 \
   --tunneling-debounce 5m \
@@ -155,20 +165,20 @@ Email-optimized capture for SMTP, IMAP, and POP3 protocols.
 
 ```bash
 # Email capture (all protocols)
-sudo lc tap email --interface eth0 --insecure
+sudo lc tap email --no-filter-policy allow --interface eth0 --insecure
 
 # SMTP only
-sudo lc tap email -i eth0 --protocol smtp --insecure
+sudo lc tap email --no-filter-policy allow -i eth0 --protocol smtp --insecure
 
 # IMAP only with mailbox filtering
-sudo lc tap email -i eth0 --protocol imap --mailbox "INBOX" --insecure
+sudo lc tap email --no-filter-policy allow -i eth0 --protocol imap --mailbox "INBOX" --insecure
 
 # Filter by sender/recipient
-sudo lc tap email -i eth0 --sender "*@suspicious.com" --insecure
-sudo lc tap email -i eth0 --recipient "admin@*" --insecure
+sudo lc tap email --no-filter-policy allow -i eth0 --sender "*@suspicious.com" --insecure
+sudo lc tap email --no-filter-policy allow -i eth0 --recipient "admin@*" --insecure
 
 # Email capture with auto-rotating PCAP
-sudo lc tap email -i eth0 \
+sudo lc tap email --no-filter-policy allow -i eth0 \
   --auto-rotate-pcap \
   --auto-rotate-pcap-dir /var/email/pcaps \
   --insecure
@@ -180,22 +190,22 @@ HTTP-optimized capture with content filtering and HTTPS decryption support.
 
 ```bash
 # HTTP capture
-sudo lc tap http --interface eth0 --insecure
+sudo lc tap http --no-filter-policy allow --interface eth0 --insecure
 
 # Filter by host
-sudo lc tap http -i eth0 --host "*.example.com" --insecure
+sudo lc tap http --no-filter-policy allow -i eth0 --host "*.example.com" --insecure
 
 # Filter by path
-sudo lc tap http -i eth0 --path "/api/*" --insecure
+sudo lc tap http --no-filter-policy allow -i eth0 --path "/api/*" --insecure
 
 # Filter by method
-sudo lc tap http -i eth0 --method "POST,PUT,DELETE" --insecure
+sudo lc tap http --no-filter-policy allow -i eth0 --method "POST,PUT,DELETE" --insecure
 
 # HTTPS decryption with keylog
-sudo lc tap http -i eth0 --tls-keylog /tmp/sslkeys.log --insecure
+sudo lc tap http --no-filter-policy allow -i eth0 --tls-keylog /tmp/sslkeys.log --insecure
 
 # HTTP capture with auto-rotating PCAP
-sudo lc tap http -i eth0 \
+sudo lc tap http --no-filter-policy allow -i eth0 \
   --auto-rotate-pcap \
   --auto-rotate-pcap-dir /var/http/pcaps \
   --insecure
@@ -207,16 +217,16 @@ TLS-optimized capture with fingerprint analysis and SNI filtering.
 
 ```bash
 # TLS capture
-sudo lc tap tls --interface eth0 --insecure
+sudo lc tap tls --no-filter-policy allow --interface eth0 --insecure
 
 # Filter by SNI pattern
-sudo lc tap tls -i eth0 --sni "*.example.com" --insecure
+sudo lc tap tls --no-filter-policy allow -i eth0 --sni "*.example.com" --insecure
 
 # Multiple TLS ports
-sudo lc tap tls -i eth0 --tls-port 443,8443 --insecure
+sudo lc tap tls --no-filter-policy allow -i eth0 --tls-port 443,8443 --insecure
 
 # TLS capture with auto-rotating PCAP
-sudo lc tap tls -i eth0 \
+sudo lc tap tls --no-filter-policy allow -i eth0 \
   --auto-rotate-pcap \
   --auto-rotate-pcap-dir /var/tls/pcaps \
   --insecure
@@ -285,7 +295,7 @@ events. Unified, rotating, and per-call PCAP writers and their post-write hooks
 remain local in event mode:
 
 ```bash
-sudo lc tap -i eth0 -P central:55555 --forward-mode events \
+sudo lc tap --no-filter-policy allow -i eth0 -P central:55555 --forward-mode events \
   --auto-rotate-pcap --auto-rotate-pcap-dir /var/lib/lippycat/pcap \
   --event-spool-dir /var/lib/lippycat/event-spool --tls-ca ca.crt
 ```
@@ -363,7 +373,7 @@ event range as loss.
 
 ```bash
 # Compress PCAP files after writing
-lc tap -i eth0 --auto-rotate-pcap --pcap-command 'gzip %pcap%' --insecure
+lc tap --no-filter-policy allow -i eth0 --auto-rotate-pcap --pcap-command 'gzip %pcap%' --insecure
 ```
 
 ### Virtual Interface
@@ -412,7 +422,7 @@ These flags are only available with the `lc tap voip` subcommand:
 After finalization, a distinct INVITE can start a new generation. Its media waits for an answered INVITE and a matching newly advertised SDP port. Reused prior-generation SDP ports, observed RTP port pairs, and observed SSRCs are conservatively rejected, even when legitimate; post-restart ACK/BYE requires matching dialog tags. The rejections are counted in SIP retry telemetry. The writer idle timeout cannot close a matched-503 call before its retry deadline.
 
 ```bash
-lc tap voip -i eth0 \
+lc tap voip --no-filter-policy allow -i eth0 \
   --per-call-pcap \
   --per-call-pcap-dir /var/capture/calls \
   --per-call-pcap-pattern "{timestamp}_{callid}.pcap" \
@@ -439,7 +449,7 @@ lc tap voip -i eth0 \
 
 ```bash
 # Notify on call completion
-lc tap voip -i eth0 --voip-command 'notify.sh %callid% %caller% %called%' --insecure
+lc tap voip --no-filter-policy allow -i eth0 --voip-command 'notify.sh %callid% %caller% %called%' --insecure
 ```
 
 #### Performance Tuning
@@ -553,14 +563,14 @@ These flags are only available with the `lc tap tls` subcommand:
 
 ```bash
 # Alert on DNS tunneling detection
-sudo lc tap dns -i eth0 \
+sudo lc tap dns --no-filter-policy allow -i eth0 \
   --tunneling-command 'echo "ALERT: %domain% score=%score%" >> /var/log/tunneling.log' \
   --tunneling-threshold 0.7 \
   --tunneling-debounce 5m \
   --insecure
 
 # Send to SIEM
-sudo lc tap dns -i eth0 \
+sudo lc tap dns --no-filter-policy allow -i eth0 \
   --tunneling-command 'curl -X POST https://siem.example.com/alert \
     -d "domain=%domain%&score=%score%&entropy=%entropy%&queries=%queries%&srcips=%srcips%&time=%timestamp%"' \
   --tunneling-threshold 0.8 \
@@ -592,7 +602,7 @@ sudo lc tap dns -i eth0 \
 When you need full VoIP analysis on a single machine:
 
 ```bash
-sudo lc tap voip -i eth0 \
+sudo lc tap voip --no-filter-policy allow -i eth0 \
   --sip-user alicent,robb \
   --per-call-pcap \
   --per-call-pcap-dir /var/voip/calls \
@@ -610,7 +620,7 @@ lc watch remote --addr localhost:55555 --tls-ca ca.crt
 When you need DNS monitoring with tunneling detection on a single machine:
 
 ```bash
-sudo lc tap dns -i eth0 \
+sudo lc tap dns --no-filter-policy allow -i eth0 \
   --auto-rotate-pcap \
   --auto-rotate-pcap-dir /var/dns/pcaps \
   --tunneling-command '/opt/scripts/alert.sh %domain% %score% %srcips%' \
@@ -630,7 +640,7 @@ Deploy tap nodes at edge locations, forwarding to central processor:
 
 ```bash
 # Edge tap node
-sudo lc tap voip -i eth0 \
+sudo lc tap voip --no-filter-policy allow -i eth0 \
   --processor central-processor:55555 \
   --tls-cert edge.crt --tls-key edge.key --tls-ca ca.crt
 
@@ -645,7 +655,7 @@ lc process --listen 0.0.0.0:55555 \
 Quick capture without TLS:
 
 ```bash
-sudo lc tap -i lo --insecure
+sudo lc tap --no-filter-policy allow -i lo --insecure
 ```
 
 ### Virtual Interface Integration
@@ -654,7 +664,7 @@ Expose filtered traffic to third-party tools:
 
 ```bash
 # Capture and expose on virtual interface
-sudo lc tap voip -i eth0 --virtual-interface --insecure
+sudo lc tap voip --no-filter-policy allow -i eth0 --virtual-interface --insecure
 
 # Monitor with Wireshark
 wireshark -i lc0
@@ -743,8 +753,8 @@ Set `LIPPYCAT_PRODUCTION=true` to enforce TLS (blocks `--insecure`):
 
 ```bash
 export LIPPYCAT_PRODUCTION=true
-lc tap -i eth0 --insecure  # ERROR: cannot use --insecure in production mode
-lc tap -i eth0 --tls-cert server.crt --tls-key server.key  # OK
+lc tap --no-filter-policy allow -i eth0 --insecure  # ERROR: cannot use --insecure in production mode
+lc tap --no-filter-policy allow -i eth0 --tls-cert server.crt --tls-key server.key  # OK
 ```
 
 ### TLS Configuration
@@ -752,7 +762,7 @@ lc tap -i eth0 --tls-cert server.crt --tls-key server.key  # OK
 **Server TLS (One-Way Authentication):**
 
 ```bash
-lc tap -i eth0 \
+lc tap --no-filter-policy allow -i eth0 \
   --tls-cert /etc/lippycat/certs/server.crt \
   --tls-key /etc/lippycat/certs/server.key
 ```
@@ -760,7 +770,7 @@ lc tap -i eth0 \
 **Mutual TLS (Two-Way Authentication):**
 
 ```bash
-lc tap -i eth0 \
+lc tap --no-filter-policy allow -i eth0 \
   --tls-cert /etc/lippycat/certs/server.crt \
   --tls-key /etc/lippycat/certs/server.key \
   --tls-ca /etc/lippycat/certs/ca.crt \
@@ -929,26 +939,26 @@ capture filter.
 
 ```bash
 # Low latency
-lc tap -i eth0 --batch-size 32 --batch-timeout 50 --insecure
+lc tap --no-filter-policy allow -i eth0 --batch-size 32 --batch-timeout 50 --insecure
 
 # High throughput
-lc tap -i eth0 --batch-size 256 --batch-timeout 500 --insecure
+lc tap --no-filter-policy allow -i eth0 --batch-size 256 --batch-timeout 500 --insecure
 ```
 
 ### VoIP TCP Performance
 
 ```bash
 # Balanced (default)
-lc tap voip -i eth0 --tcp-performance-mode balanced --insecure
+lc tap voip --no-filter-policy allow -i eth0 --tcp-performance-mode balanced --insecure
 
 # High-traffic environments
-lc tap voip -i eth0 --tcp-performance-mode high_performance --insecure
+lc tap voip --no-filter-policy allow -i eth0 --tcp-performance-mode high_performance --insecure
 
 # Benchmark-proven multi-core reassembly; independent flows may run in parallel
-lc tap voip -i eth0 --tcp-reassembly-shards 4 --insecure
+lc tap voip --no-filter-policy allow -i eth0 --tcp-reassembly-shards 4 --insecure
 
 # Low latency real-time analysis
-lc tap voip -i eth0 --tcp-performance-mode low_latency --insecure
+lc tap voip --no-filter-policy allow -i eth0 --tcp-performance-mode low_latency --insecure
 ```
 
 TCP reassembly sharding is opt-in. Both directions of one connection always use
@@ -987,7 +997,7 @@ openssl s_client -connect localhost:55555 -CAfile ca.crt
 
 ```bash
 # Reduce buffer sizes
-lc tap -i eth0 --buffer-size 5000 --sip-buffer-size 2500 --max-subscribers 20 --insecure
+lc tap --no-filter-policy allow -i eth0 --buffer-size 5000 --sip-buffer-size 2500 --max-subscribers 20 --insecure
 ```
 
 ## See Also

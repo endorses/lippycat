@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -32,6 +33,7 @@ type Manager struct {
 	radiusPorts       []uint16
 	radiusBoundary    atomic.Int64
 	// Configuration
+	hunterID         string
 	interfaces       []string
 	baseFilter       string
 	bufferSize       int
@@ -54,6 +56,8 @@ type Manager struct {
 
 // Config contains capture manager configuration
 type Config struct {
+	HunterID              string
+	Snaplen               int
 	ReassembleIPFragments bool
 	FilterInstaller       capture.FilterInstaller
 	// CaptureInterfaces optionally supplies capture devices for embedding/tests.
@@ -71,9 +75,10 @@ type Config struct {
 // New creates a new capture manager
 func New(config Config, mainCtx context.Context) *Manager {
 	m := &Manager{
-		captureOptions:    capture.CaptureOptions{ReassembleIPFragments: config.ReassembleIPFragments, FilterInstaller: config.FilterInstaller},
+		captureOptions:    capture.CaptureOptions{Snaplen: config.Snaplen, ReassembleIPFragments: config.ReassembleIPFragments, FilterInstaller: config.FilterInstaller},
 		captureInterfaces: config.CaptureInterfaces,
 		radiusPorts:       append([]uint16(nil), config.RADIUSPorts...),
+		hunterID:          config.HunterID,
 		interfaces:        config.Interfaces,
 		baseFilter:        config.BaseFilter,
 		bufferSize:        config.BufferSize,
@@ -148,12 +153,15 @@ func (m *Manager) prepareBuffer() error {
 }
 
 func (m *Manager) start(dynamicFilters []*management.Filter) error {
-	// Build combined BPF filter
-	bpfFilter := m.buildCombinedBPFFilter(dynamicFilters)
+	effective, err := sharedfilter.ProjectCapturePolicy(dynamicFilters, sharedfilter.CapturePolicyOptions{SourceID: m.hunterID})
+	if err != nil {
+		return fmt.Errorf("validate capture filters: %w", err)
+	}
+	bpfFilter := m.buildCombinedBPFFilter(effective)
 
 	logger.Info("Starting packet capture",
 		"interfaces", m.interfaces,
-		"filter", bpfFilter)
+		"active_filters", len(effective))
 
 	// Create capture context
 	m.captureCtx, m.captureCancel = context.WithCancel(m.mainCtx)
@@ -214,6 +222,11 @@ func (m *Manager) Restart(dynamicFilters []*management.Filter) error {
 }
 
 func (m *Manager) restart(dynamicFilters []*management.Filter, policyBoundary bool) error {
+	effective, err := sharedfilter.ProjectCapturePolicy(dynamicFilters, sharedfilter.CapturePolicyOptions{SourceID: m.hunterID})
+	if err != nil {
+		return fmt.Errorf("validate replacement capture filters: %w", err)
+	}
+	dynamicFilters = effective
 	m.lifecycleMu.Lock()
 	defer m.lifecycleMu.Unlock()
 	if m.captureDone == nil {
@@ -261,6 +274,11 @@ func (m *Manager) restart(dynamicFilters []*management.Filter, policyBoundary bo
 // discarded so they cannot enter either forwarding mode under the wrong
 // capture scope.
 func (m *Manager) ApplyInitialFilters(dynamicFilters []*management.Filter) error {
+	effective, err := sharedfilter.ProjectCapturePolicy(dynamicFilters, sharedfilter.CapturePolicyOptions{SourceID: m.hunterID})
+	if err != nil {
+		return fmt.Errorf("validate initial capture filters: %w", err)
+	}
+	dynamicFilters = effective
 	m.lifecycleMu.Lock()
 	defer m.lifecycleMu.Unlock()
 	if m.captureDone == nil {
@@ -441,7 +459,8 @@ func (m *Manager) buildCombinedBPFFilter(filters []*management.Filter) string {
 
 	// Collect dynamic BPF filters (only enabled ones)
 	for _, filter := range filters {
-		if !filter.Enabled {
+		if filter == nil || !filter.Enabled || !sharedfilter.IsDistributedFilter(filter) ||
+			(len(filter.TargetHunters) > 0 && (m.hunterID == "" || !slices.Contains(filter.TargetHunters, m.hunterID))) {
 			continue
 		}
 

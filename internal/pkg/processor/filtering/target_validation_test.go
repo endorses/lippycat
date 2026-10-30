@@ -63,9 +63,16 @@ func TestLocalReconciliationErrorsHideSelectors(t *testing.T) {
 }
 
 func TestLocalValidationRejectsUnavailableEnabledMatchers(t *testing.T) {
-	for _, kind := range []management.FilterType{management.FilterType_FILTER_SIP_USER, management.FilterType_FILTER_PHONE_NUMBER, management.FilterType_FILTER_DNS_DOMAIN} {
+	for _, tc := range []struct {
+		kind    management.FilterType
+		pattern string
+	}{
+		{management.FilterType_FILTER_SIP_USER, "alice"},
+		{management.FilterType_FILTER_PHONE_NUMBER, "15551234567"},
+		{management.FilterType_FILTER_DNS_DOMAIN, "example.test"},
+	} {
 		target := NewLocalTarget(LocalTargetConfig{})
-		f := &management.Filter{Id: "candidate", Type: kind, Pattern: "example", Enabled: true}
+		f := &management.Filter{Id: "candidate", Type: tc.kind, Pattern: tc.pattern, Enabled: true}
 		require.ErrorIs(t, target.ValidateFilter(f), ErrLocalFilterCapability)
 		_, err := target.ApplyFilter(f)
 		require.ErrorIs(t, err, ErrLocalFilterCapability)

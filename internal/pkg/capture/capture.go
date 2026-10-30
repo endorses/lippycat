@@ -636,6 +636,9 @@ func (pb *PacketBuffer) CloseInputs() {
 // preserves original fragments so validation and packet sinks see captured bytes.
 // Dedicated VoIP capture opts into reassembly for SIP messages exceeding the MTU.
 type CaptureOptions struct {
+	// Snaplen requests a byte limit before activation. Zero keeps the source's
+	// existing default; immutable sources retain their header.
+	Snaplen int
 	// FilterInstaller opts into coordinated socket-filter preparation. Nil uses classic libpcap filtering.
 	FilterInstaller       FilterInstaller
 	domainState           *captureDomainState
@@ -769,6 +772,15 @@ func initWithBufferAndTelemetryReady(ctx context.Context, ifaces []pcaptypes.Pca
 	}
 	ctx, cancelGeneration := context.WithCancel(ctx)
 	defer cancelGeneration()
+	requestedSnaplen := 0
+	if len(options) > 0 {
+		requestedSnaplen = options[len(options)-1].Snaplen
+	}
+	if requestedSnaplen != 0 {
+		if err := pcaptypes.ValidateSnaplen(requestedSnaplen); err != nil {
+			return reportReady(nil, err)
+		}
+	}
 	installer := captureFilterInstaller(options)
 	requireAllReaders := ready != nil || installer != nil
 	packetBuffer := buffer
@@ -915,12 +927,28 @@ func initWithBufferAndTelemetryReady(ctx context.Context, ifaces []pcaptypes.Pca
 					}
 				}
 			}
+			if requestedSnaplen != 0 {
+				configurable, ok := pif.(interface{ ConfigureSnaplen(int) error })
+				if !ok {
+					failSource("configure snaplen", errors.New("source cannot configure snaplen"), "source does not support requested snaplen")
+					return
+				}
+				if err := configurable.ConfigureSnaplen(requestedSnaplen); err != nil {
+					failSource("configure snaplen", err, "source rejected requested snaplen")
+					return
+				}
+			}
 			err := pif.SetHandle()
 			if err != nil {
 				if partial, _ := pif.Handle(); partial != nil {
 					partial.Close()
 				}
-				failSource("open interface", err)
+				var mismatch *pcaptypes.SnaplenMismatchError
+				if errors.As(err, &mismatch) {
+					failSource("activate snaplen", err, mismatch.Error())
+				} else {
+					failSource("open interface", err)
+				}
 				return
 			}
 			handle, err := pif.Handle()
@@ -934,6 +962,14 @@ func initWithBufferAndTelemetryReady(ctx context.Context, ifaces []pcaptypes.Pca
 				failSource("obtain interface handle", err)
 				return
 			}
+			if requestedSnaplen != 0 && handle.SnapLen() != requestedSnaplen {
+				effective := handle.SnapLen()
+				handle.Close()
+				mismatch := &pcaptypes.SnaplenMismatchError{Requested: requestedSnaplen, Effective: effective}
+				failSource("activate snaplen", mismatch, mismatch.Error())
+				return
+			}
+			logger.Info("Capture source snaplen", "source", pif.Name(), "requested_snaplen", requestedSnaplen, "effective_snaplen", handle.SnapLen())
 			// Mark that at least one capture succeeded
 			captureSuccessCount.Add(1)
 			var handleMu sync.Mutex

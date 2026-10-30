@@ -68,6 +68,7 @@ var (
 	hunterIDDeprecated string // deprecated, use hunterID
 	interfaces         []string
 	bpfFilter          string
+	snaplen            int
 	pcapBufferSize     int
 	bufferSize         int
 	sipBufferSize      int
@@ -122,6 +123,7 @@ func init() {
 	HuntCmd.PersistentFlags().StringSliceVarP(&interfaces, "interface", "i", []string{"any"}, "Network interfaces to capture (comma-separated)")
 	HuntCmd.PersistentFlags().StringVarP(&bpfFilter, "filter", "f", "", "BPF filter expression")
 	HuntCmd.PersistentFlags().BoolVarP(&promiscuous, "promisc", "p", false, "Enable promiscuous mode")
+	cmdutil.RegisterCountFlag(HuntCmd.PersistentFlags(), &snaplen, snaplenSetting, "", "Captured bytes per packet (1..1048576; unsupported requests fail)")
 	cmdutil.RegisterCountFlag(HuntCmd.PersistentFlags(), &pcapBufferSize, pcapBufferSetting, "", "Kernel pcap buffer size in bytes (nonpositive = default 16MiB)")
 
 	// Performance tuning (persistent for subcommands)
@@ -175,6 +177,7 @@ func init() {
 	_ = viper.BindPFlag("hunter.hunter_id", HuntCmd.PersistentFlags().Lookup("id"))
 	_ = viper.BindPFlag("hunter.interfaces", HuntCmd.PersistentFlags().Lookup("interface"))
 	_ = viper.BindPFlag("hunter.bpf_filter", HuntCmd.PersistentFlags().Lookup("filter"))
+	_ = viper.BindPFlag("hunter.capture.snaplen", HuntCmd.PersistentFlags().Lookup("snaplen"))
 	_ = viper.BindPFlag("hunter.buffer_size", HuntCmd.PersistentFlags().Lookup("buffer-size"))
 	_ = viper.BindPFlag("hunter.sip_buffer_size", HuntCmd.PersistentFlags().Lookup("sip-buffer-size"))
 	_ = viper.BindEnv("hunter.sip_buffer_size", "LIPPYCAT_HUNTER_SIP_BUFFER_SIZE")
@@ -200,6 +203,9 @@ func init() {
 	_ = viper.BindPFlag("hunter.tls.skip_verify", HuntCmd.PersistentFlags().Lookup("tls-skip-verify"))
 	_ = viper.BindPFlag("hunter.insecure", HuntCmd.PersistentFlags().Lookup("insecure"))
 	_ = viper.BindPFlag("hunter.no_filter_policy", HuntCmd.PersistentFlags().Lookup("no-filter-policy"))
+	if err := viper.BindEnv("hunter.no_filter_policy", "LIPPYCAT_HUNTER_NO_FILTER_POLICY"); err != nil {
+		panic(fmt.Errorf("bind hunter no-filter policy environment: %w", err))
+	}
 	_ = viper.BindPFlag("hunter.forward_mode", HuntCmd.PersistentFlags().Lookup("forward-mode"))
 	_ = viper.BindPFlag("hunter.packets.delivery_profile", HuntCmd.PersistentFlags().Lookup("packet-delivery-profile"))
 	_ = viper.BindPFlag("hunter.packets.ack_scope", HuntCmd.PersistentFlags().Lookup("packet-ack-scope"))

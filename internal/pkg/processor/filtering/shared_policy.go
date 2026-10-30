@@ -150,15 +150,17 @@ func (m *Manager) validateSharedRevision(old, next *management.Filter) error {
 func (t *LocalTarget) ReplaceSharedSnapshot(namespace string, filters []*management.Filter) error {
 	t.mutationMu.Lock()
 	defer t.mutationMu.Unlock()
+	canonical, err := filtercodec.DeduplicateFilterDefinitions(filters)
+	if err != nil {
+		return ErrFilterInvalid
+	}
+	filters = canonical
 	for _, filter := range filters {
 		if filter == nil || !strings.HasPrefix(filter.Id, namespace) {
 			return ErrFilterInvalid
 		}
-		if err := t.validateFilterCapability(filter); err != nil {
-			return err
-		}
 	}
-	previous, next := t.candidateState(func(candidate map[string]*management.Filter) {
+	previous, next, err := t.candidateState(func(candidate map[string]*management.Filter) {
 		for id := range candidate {
 			if strings.HasPrefix(id, namespace) {
 				delete(candidate, id)
@@ -168,6 +170,9 @@ func (t *LocalTarget) ReplaceSharedSnapshot(namespace string, filters []*managem
 			candidate[filter.Id] = cloneFilter(filter)
 		}
 	})
+	if err != nil {
+		return err
+	}
 	if err := t.reconcileCandidate(previous, next); err != nil {
 		return errors.New("failed to reconcile shared local filter policy")
 	}

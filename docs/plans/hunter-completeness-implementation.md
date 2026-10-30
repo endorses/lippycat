@@ -2,7 +2,7 @@
 
 Date: 2026-10-30
 
-Status: In progress; configuration, authentication, capture activation, attribution and paced admission increments verified
+Status: In progress; configuration, authentication, capture activation, attribution, pacing, effective-policy projection and capture-record increments verified
 
 Branch: `main`
 
@@ -159,6 +159,18 @@ wire adapters and hunter/tap conversion. Replay interface IDs stay file-scoped;
 absent indices stay unknown. Link encoding and durable formats are unchanged;
 cooked-v2 support remains open.
 
+### Compatibility decisions for effective policy and capture records
+
+| Boundary                       | Implemented decision                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Empty application selection    | Hunter and tap default to `deny`. Existing unrestricted deployments must explicitly select `--no-filter-policy allow` or the corresponding command configuration/environment setting. BPF remains a capture restriction and supplies no application match ID.                                                                                                                                                                                                              |
+| Effective policy               | Disabled and differently targeted rules remain desired state but cannot select or contribute to active counts. Eligibility uses the actual source ID; an unknown source cannot inherit targeted rules. Identical duplicate definitions collapse; conflicting IDs, malformed active rules and unsupported active families reject the candidate.                                                                                                                             |
+| Capability advertisement       | Advertise the intersection of the configured catalog and the installed capture/application path. An explicitly empty catalog stays empty. Previously advertised but unimplemented HTTP/CALL_ID/CODEC branches no longer appear supported. Existing stream-aware HTTP work remains open.                                                                                                                                                                                    |
+| Selection continuity           | Target changes affecting other sources and nonpredicate description/revision/scope changes preserve an eligible continuous predicate. Disabling, removing, changing or retargeting away revokes that predicate's old evidence permanently.                                                                                                                                                                                                                                 |
+| Live snaplen                   | Hunter and tap request 262,144 bytes by default; explicit requests accept 1–1,048,576 bytes and require exact backend activation. Other shared capture consumers keep their existing default when no request is supplied. Immutable test/file sources retain their headers when no live request is supplied.                                                                                                                                                               |
+| PCAP output                    | New files use standard nanosecond-resolution PCAP and an output header capacity of `MaxUint32`, preserving larger complete captures without introducing a new packet-size admission limit. Explicit writer snaplen bounds still apply. Validate captured/original lengths and unsigned 32-bit timestamp seconds before writing and preserve supplied metadata; bytes-only legacy writer callers retain their complete-record interpretation. Existing files are unchanged. |
+| Remaining publication boundary | Validation precedes matcher/capture/count mutation, but complete off-path backend construction and atomic rollback across matcher and live capture publication remain open. No signed wire or durable record format changes in this increment.                                                                                                                                                                                                                             |
+
 The resource resolver covers the documented YAML application path. Untracked
 direct `viper.ReadConfig` callers do not acquire selected-file null provenance;
 JSON numeric normalization and the full leaf-level alias/object-shape contract
@@ -179,6 +191,7 @@ Primary files: [root variants](../../cmd/root_hunter.go),
 - [ ] Resolve explicit CLI, documented environment, selected-file and default values in that order. Preserve explicit false/zero; do not let parser defaults override supplied values.
 - [ ] Bind documented `LIPPYCAT_` variables consistently, including dotted-key translation and packet/SIP/batch/kernel resource settings. Parse unsigned decimal counts, strict booleans, explicit-unit durations and typed list values without permissive coercion.
 - [x] Resolve packet/SIP capacities, batch size/queue/timeout, SLOW interval, disk size and kernel buffer through strict integer surfaces with documented environment bindings; reject invalid ranges and checked allocation/duration/byte overflow before hunter allocation. Keep broader configuration typing and aliases open below.
+- [x] Resolve hunter empty-selection policy and hunter/tap live snaplen through their CLI/environment/configuration surfaces, with documented defaults and strict rejection of invalid explicit values before capture allocation.
 - [ ] Merge complementary root/hunter alias leaves for `voip`, `events`, `packets` and `filter_policy`; accept identical duplicates and reject conflicting values or object/scalar shapes at one priority. Keep shared `http` and hunter selection `hunter.http` distinct.
 - [ ] Validate all resolved types, ranges, cross-field relationships, duration/byte multiplication and allocation overflow before capture, stores or retry loops. Reject negative batch capacity as an error instead of allowing a channel-allocation panic.
 - [ ] Validate interface/backend selection and TLS roots/client certificate-key pairs early. Normalize the production boolean case-insensitively and reject insecure production combinations before activation.
@@ -249,7 +262,9 @@ Primary files: [application filter](../../internal/pkg/hunter/application_filter
 [forwarding](../../internal/pkg/hunter/forwarding/manager.go), and
 [VoIP integration](../../internal/pkg/voip).
 
-- [ ] Project enabled, exactly targeted rules into one effective policy before building every matcher, capture restriction and active-filter count. Reject malformed/unsupported active rules and contradictory duplicate IDs.
+- [x] Project enabled, exactly targeted rules into one effective policy before building every matcher, capture restriction and active-filter count. Reject malformed/unsupported active rules and contradictory duplicate IDs.
+- [x] Default hunter/tap application selection to deny and require explicit allow for unrestricted selection. Exclude capture-only BPF from application selection identities.
+- [x] Derive advertised filter capabilities from the installed capture/application path; preserve an explicitly empty catalog and reject active unsupported families before publication.
 - [ ] Distinguish an absent authoritative policy from initialized empty policy. Make empty allow/deny explicit; selectors for a different protocol must not become an empty policy.
 - [ ] Preserve local/remote BPF composition without attributing BPF as an application identity. Validate capture expressions before publication.
 - [ ] Build and validate a complete candidate off-path, coordinate capture installation and retained work, then publish atomically. Unify initial/snapshot/incremental rollback and rejected/pending/applied outcomes.
@@ -278,7 +293,8 @@ Primary files: [hunter capture manager](../../internal/pkg/hunter/capture/manage
 
 - [x] Extend the coordinated readiness/rollback path to ordinary live capture: every requested source must open, install restrictions and activate before reporting capture ready.
 - [x] Return interface, privilege, backend and BPF failures to the CLI; close previously activated sources and keep local failures out of processor retry classification.
-- [ ] Thread snaplen through all live backends; report requested and effective values and fail an explicit unsupported request rather than silently truncating to a smaller backend limit.
+- [x] Thread snaplen through all live backends; report requested and effective values and fail an explicit unsupported request rather than silently truncating to a smaller backend limit.
+- [x] Preserve captured/original lengths and nanosecond timestamps in affected packet output writers; reject inconsistent metadata or explicit output-header overflow without truncation.
 - [ ] Widen link-type handling end to end and add Linux cooked-v2 decoding/interface identity. Audit capture, envelopes, readers, adapters, protobuf conversion, PCAP writing and consumers for narrowing casts.
 - [ ] Replace fixed-order packet replacement with bounded traversal of supported encapsulations. Preserve original bytes/link type and describe each derived view and observation scope.
 - [ ] Define unsupported nesting/depth and malformed tunnel outcomes explicitly; opaque/unsupported content must not gain a positive semantic match.
@@ -287,6 +303,7 @@ Primary files: [hunter capture manager](../../internal/pkg/hunter/capture/manage
 Verification:
 
 - [x] Start multiple interfaces with one failing open or filter install; assert rollback and one local startup error with no partially active advertised hunter.
+- [x] Exercise snaplen range, unsupported configuration and activated-value mismatch through injected sources; round-trip records larger than 65,535 bytes with distinct captured/original lengths and submicrosecond timestamps through shared and processor writers.
 - [ ] Exercise snaplen boundaries, captured/original length and timestamp preservation, Ethernet/cooked/cooked-v2/raw formats and interface identity.
 - [ ] Test supported nested VXLAN/ESP-NULL arrangements, depth exhaustion and malformed frames; verify raw output remains original while matching uses the declared derived view.
 
@@ -547,7 +564,7 @@ checks open. No phase is marked complete by a narrower package test.
 | 3 selection lifetimes                        | `b069568b`              | Local capture-policy and hunter selection-proof race tests cover equivalent renewal, removal/reintroduction, change/revert and allow-deny-allow                                         | Final queue/send revalidation and durable provenance remain open                           |
 | 7 control validation and event offer history | `b069568b`              | Raw control envelope, event control and event spool recovery race tests; omitted legacy offer metadata checked in journal and checkpoint recovery                                       | Pacing, admission, paused event loss progress and broader receipt history remain open      |
 
-The capture/pacing increment (this commit) adds the following evidence:
+The capture/pacing increment (`464dca2a`) adds the following evidence:
 
 | Phase/task                            | Checks and observed outcome                                                                                                                                                                                                                          | Remaining limitations                                                                                   |
 | ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
@@ -580,3 +597,26 @@ of offer metadata before conservative replay (journal and checkpoint paths).
 `make build-matrix` passes non-CUDA builds, test-package compilation and vet
 for the supported role/LI partitions. CUDA link checks remain explicitly skipped
 until run on a configured CUDA builder.
+
+### Effective-policy and capture-record increment
+
+| Phase/task                             | Checks and observed outcome                                                                                                                                                                                                                                                                                                                                                                                                                             | Remaining limitations                                                                                   |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| 1 empty-selection and snaplen settings | Hunter CLI/environment/YAML tests cover omitted, explicit allow/deny, invalid/null/type-invalid settings and valid higher-priority overrides. Hunter/tap snaplen tests cover defaults, strict integer surfaces, range and allocation-free rejection.                                                                                                                                                                                                    | General typed values, aliases and configuration diagnostics remain open.                                |
+| 3 effective policy and capabilities    | Shared projection and hunter/tap tests cover disabled/exact-target eligibility, unknown source identity, identical/conflicting duplicate IDs, malformed second rules, unsupported active families and preserved desired state. Actual installed paths constrain registration capabilities; explicit empty catalogs stay empty even with RADIUS ingress.                                                                                                 | Full candidate/backend atomic publication and general pattern normalization remain open.                |
+| 3 matcher identity publication         | CPU and SIMD regression tests replace prebuilt SIP-user/phone/URI automata and transition automatic AC to linear matching. Removed text cannot acquire a replacement ID or selection proof; prepared CPU matchers swap with their positional maps under the application lock.                                                                                                                                                                           | CUDA device execution is not tested; final transport and durable proof checks remain open.              |
+| 3 local tap parity                     | Tap race tests cover exact source binding, central-only versus capture rules, malformed candidate preservation and direct IP selection IDs/proofs even when IP also contributes to kernel restrictions.                                                                                                                                                                                                                                                 | Complete live capture/matcher rollback remains open.                                                    |
+| 4 snaplen activation                   | Injected sources test pre-open configuration, invalid/unsupported requests, exact activated-value checks and generation rollback. Requested/effective values are reported per source.                                                                                                                                                                                                                                                                   | Privileged live-device activation is not executed; cooked-v2 and broader provenance tasks remain open.  |
+| 4 PCAP record fidelity                 | Shared, unified, rotating and per-call writers retain original/captured lengths and nanosecond timestamps. One-shot/streaming tests round-trip 70,000-byte records through Go/native readers and a 2 MiB record through the Go reader. Explicit output bounds and invalid metadata reject without shortened writes. Timestamp tests reject underflow/overflow/zero Go time before record writes and round-trip both unsigned 32-bit seconds boundaries. | Native-reader qualification above 70,000 bytes is not claimed; link-width/provenance work remains open. |
+| 13 operator documentation              | Command/deployment/security guides and English manual describe default-deny migration, exact targets, truthful capabilities, snaplen, output bounds and timestamp precision. German and Catalan translations each cover 6,000 current messages; 47 manual checks and all three manual editions pass.                                                                                                                                                    | Full-plan qualification remains open.                                                                   |
+
+Focused race checks pass for shared filtering, hunter policy/capture/connection,
+hunter/tap application publication, command configuration and affected packet
+writers. No dependency, signed-wire input or durable storage format changes are
+introduced by this increment.
+
+The effective-policy/capture-record increment passes `make GOFLAGS=-p=2 test`
+(all-tag and LI suites), `make GOFLAGS=-p=2 build-matrix verify-no-li`,
+focused ownership/publication/writer race suites, `make manual-check` and
+all-edition `make manual`. CUDA device checks and privileged live capture remain
+unexecuted. The rest of this plan remains open as marked above.

@@ -14,6 +14,7 @@ import (
 
 	"github.com/endorses/lippycat/internal/pkg/constants"
 	"github.com/endorses/lippycat/internal/pkg/logger"
+	pcaputil "github.com/endorses/lippycat/internal/pkg/pcap"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 	"github.com/google/gopacket/pcapgo"
@@ -302,16 +303,17 @@ func (pwm *PcapWriterManager) getOrCreateWriter(callID, from, to string, generat
 }
 
 // WritePacket obtains a manager lifecycle lease for the complete lookup/create
-// and write operation. Finalization takes the exclusive manager lock, so a
+// and write operation. Optional metadata preserves captured/original lengths.
+// Finalization takes the exclusive manager lock, so a
 // writer cannot be detached or closed between lookup and packet serialization.
-func (pwm *PcapWriterManager) WritePacket(callID, from, to string, timestamp time.Time, data []byte, linkType layers.LinkType, isRTP bool) error {
-	return pwm.writePacketGeneration(callID, from, to, timestamp, data, linkType, isRTP, 0)
+func (pwm *PcapWriterManager) WritePacket(callID, from, to string, timestamp time.Time, data []byte, linkType layers.LinkType, isRTP bool, metadata ...gopacket.CaptureInfo) error {
+	return pwm.writePacketGeneration(callID, from, to, timestamp, data, linkType, isRTP, 0, metadata...)
 }
 
 // writePacketGeneration rejects work submitted through a retained writer handle
 // when its generation no longer owns callID. Direct manager writes pass zero and
 // intentionally target the current generation.
-func (pwm *PcapWriterManager) writePacketGeneration(callID, from, to string, timestamp time.Time, data []byte, linkType layers.LinkType, isRTP bool, requiredGeneration uint64) error {
+func (pwm *PcapWriterManager) writePacketGeneration(callID, from, to string, timestamp time.Time, data []byte, linkType layers.LinkType, isRTP bool, requiredGeneration uint64, metadata ...gopacket.CaptureInfo) error {
 	if pwm == nil || !pwm.config.Enabled {
 		return nil
 	}
@@ -329,13 +331,13 @@ func (pwm *PcapWriterManager) writePacketGeneration(callID, from, to string, tim
 	if requiredGeneration != 0 && admission.Generation() != requiredGeneration {
 		return fmt.Errorf("%w: call %q generation %d is no longer current", ErrCallPcapWriterClosed, callID, requiredGeneration)
 	}
-	return pwm.writePacketWithAdmission(admission, callID, from, to, timestamp, data, linkType, isRTP)
+	return pwm.writePacketWithAdmission(admission, callID, from, to, timestamp, data, linkType, isRTP, metadata...)
 }
 
 // writePacketWithAdmission performs the irreversible PCAP acceptance step under
 // a packet-scoped admission already held by the processor pipeline. This keeps
 // LI and PCAP on the same side of a concurrent finalization boundary.
-func (pwm *PcapWriterManager) writePacketWithAdmission(admission *CallAdmission, callID, from, to string, timestamp time.Time, data []byte, linkType layers.LinkType, isRTP bool) error {
+func (pwm *PcapWriterManager) writePacketWithAdmission(admission *CallAdmission, callID, from, to string, timestamp time.Time, data []byte, linkType layers.LinkType, isRTP bool, metadata ...gopacket.CaptureInfo) error {
 	if pwm == nil || !pwm.config.Enabled || admission == nil {
 		return nil
 	}
@@ -354,9 +356,9 @@ func (pwm *PcapWriterManager) writePacketWithAdmission(admission *CallAdmission,
 	var closedPath string
 	var writeErr error
 	if isRTP {
-		closedPath, writeErr = writer.writeRTPPacket(timestamp, data, linkType)
+		closedPath, writeErr = writer.writeRTPPacket(timestamp, data, linkType, metadata...)
 	} else {
-		closedPath, writeErr = writer.writeSIPPacket(timestamp, data, linkType)
+		closedPath, writeErr = writer.writeSIPPacket(timestamp, data, linkType, metadata...)
 	}
 	// Claim callback order while the manager lease still prevents finalization.
 	// The callback itself runs after the manager lock is released.
@@ -467,25 +469,29 @@ func (writer *CallPcapWriter) createInitialFiles() error {
 }
 
 // WriteSIPPacket writes a SIP packet to the SIP PCAP file
-func (writer *CallPcapWriter) WriteSIPPacket(timestamp time.Time, data []byte, linkType layers.LinkType) error {
+func (writer *CallPcapWriter) WriteSIPPacket(timestamp time.Time, data []byte, linkType layers.LinkType, metadata ...gopacket.CaptureInfo) error {
 	if writer == nil {
 		return nil
 	}
 	if writer.manager != nil {
-		return writer.manager.writePacketGeneration(writer.callID, writer.from, writer.to, timestamp, data, linkType, false, writer.generation)
+		return writer.manager.writePacketGeneration(writer.callID, writer.from, writer.to, timestamp, data, linkType, false, writer.generation, metadata...)
 	}
 	writer.reserveCallback()
 	defer writer.completeCallback()
-	closedPath, err := writer.writeSIPPacket(timestamp, data, linkType)
+	closedPath, err := writer.writeSIPPacket(timestamp, data, linkType, metadata...)
 	writer.notifyFileClosed(closedPath)
 	return err
 }
 
-func (writer *CallPcapWriter) writeSIPPacket(timestamp time.Time, data []byte, linkType layers.LinkType) (string, error) {
+func (writer *CallPcapWriter) writeSIPPacket(timestamp time.Time, data []byte, linkType layers.LinkType, metadata ...gopacket.CaptureInfo) (string, error) {
 	if writer == nil {
 		return "", nil
 	}
 
+	ci, captureErr := pcaputil.ResolveCaptureInfo(timestamp, data, constants.DefaultPCAPSnapLen, metadata...)
+	if captureErr != nil {
+		return "", captureErr
+	}
 	writer.mu.Lock()
 	if writer.closed {
 		writer.mu.Unlock()
@@ -518,13 +524,6 @@ func (writer *CallPcapWriter) writeSIPPacket(timestamp time.Time, data []byte, l
 		}
 	}
 
-	// Create CaptureInfo for raw packet
-	ci := gopacket.CaptureInfo{
-		Timestamp:     timestamp,
-		CaptureLength: len(data),
-		Length:        len(data),
-	}
-
 	// Write packet to SIP file
 	if err := writer.sipWriter.WritePacket(ci, data); err != nil {
 		return closedPath, fmt.Errorf("failed to write SIP packet: %w", err)
@@ -538,25 +537,29 @@ func (writer *CallPcapWriter) writeSIPPacket(timestamp time.Time, data []byte, l
 }
 
 // WriteRTPPacket writes an RTP packet to the RTP PCAP file
-func (writer *CallPcapWriter) WriteRTPPacket(timestamp time.Time, data []byte, linkType layers.LinkType) error {
+func (writer *CallPcapWriter) WriteRTPPacket(timestamp time.Time, data []byte, linkType layers.LinkType, metadata ...gopacket.CaptureInfo) error {
 	if writer == nil {
 		return nil
 	}
 	if writer.manager != nil {
-		return writer.manager.writePacketGeneration(writer.callID, writer.from, writer.to, timestamp, data, linkType, true, writer.generation)
+		return writer.manager.writePacketGeneration(writer.callID, writer.from, writer.to, timestamp, data, linkType, true, writer.generation, metadata...)
 	}
 	writer.reserveCallback()
 	defer writer.completeCallback()
-	closedPath, err := writer.writeRTPPacket(timestamp, data, linkType)
+	closedPath, err := writer.writeRTPPacket(timestamp, data, linkType, metadata...)
 	writer.notifyFileClosed(closedPath)
 	return err
 }
 
-func (writer *CallPcapWriter) writeRTPPacket(timestamp time.Time, data []byte, linkType layers.LinkType) (string, error) {
+func (writer *CallPcapWriter) writeRTPPacket(timestamp time.Time, data []byte, linkType layers.LinkType, metadata ...gopacket.CaptureInfo) (string, error) {
 	if writer == nil {
 		return "", nil
 	}
 
+	ci, captureErr := pcaputil.ResolveCaptureInfo(timestamp, data, constants.DefaultPCAPSnapLen, metadata...)
+	if captureErr != nil {
+		return "", captureErr
+	}
 	writer.mu.Lock()
 	if writer.closed {
 		writer.mu.Unlock()
@@ -587,13 +590,6 @@ func (writer *CallPcapWriter) writeRTPPacket(timestamp time.Time, data []byte, l
 		if err != nil {
 			return closedPath, fmt.Errorf("failed to rotate RTP PCAP file: %w", err)
 		}
-	}
-
-	// Create CaptureInfo for raw packet
-	ci := gopacket.CaptureInfo{
-		Timestamp:     timestamp,
-		CaptureLength: len(data),
-		Length:        len(data),
 	}
 
 	// Write packet to RTP file
@@ -700,7 +696,7 @@ func (writer *CallPcapWriter) openCallPcapFile(filePath string) (*os.File, *pcap
 		actualPath = generationFilePath(filePath, time.Now().UnixNano(), attempt)
 	}
 
-	pcapWriter := pcapgo.NewWriter(file)
+	pcapWriter := pcapgo.NewWriterNanos(file)
 	if err := pcapWriter.WriteFileHeader(constants.DefaultPCAPSnapLen, linkType); err != nil {
 		if closeErr := file.Close(); closeErr != nil {
 			logger.Error("Failed to close file during error cleanup", "error", closeErr, "file", actualPath)

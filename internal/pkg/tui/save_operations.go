@@ -106,7 +106,7 @@ func (m *Model) startOneShotSave(filePath string) tea.Cmd {
 		writer, err := pcap.NewOneShotWriter(pcap.Config{
 			FilePath: filePath,
 			LinkType: linkType,
-			Snaplen:  65536,
+			Snaplen:  pcap.DefaultConfig().Snaplen,
 		})
 		if err != nil {
 			return SaveCompleteMsg{
@@ -164,7 +164,7 @@ func (m *Model) startStreamingSave(filePath string) tea.Cmd {
 	writer, err := pcap.NewStreamingWriter(pcap.Config{
 		FilePath:     filePath,
 		LinkType:     linkType,
-		Snaplen:      65536,
+		Snaplen:      pcap.DefaultConfig().Snaplen,
 		SyncInterval: 5 * time.Second,
 	}, filterFunc)
 

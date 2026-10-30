@@ -560,10 +560,10 @@ func TestMatchWithGPU_SIPURINamedAutomaton(t *testing.T) {
 
 	// Update filters with both SIPUser and SIPURI filters
 	filters := []*management.Filter{
-		{Type: management.FilterType_FILTER_SIP_USER, Pattern: "alice"},
-		{Type: management.FilterType_FILTER_SIP_URI, Pattern: "bob@example.com"},
+		{Id: "active-fixture-1", Enabled: true, Type: management.FilterType_FILTER_SIP_USER, Pattern: "alice"},
+		{Id: "active-fixture-2", Enabled: true, Type: management.FilterType_FILTER_SIP_URI, Pattern: "bob@example.com"},
 	}
-	af.UpdateFilters(filters)
+	assert.NoError(t, af.UpdateFiltersChecked(filters))
 
 	// Verify both GPU automatons are built
 	assert.True(t, af.gpuACBuilt, "GPU AC automaton should be built for SIPUser")
@@ -617,10 +617,10 @@ func TestIPFilterOptimization(t *testing.T) {
 		assert.NoError(t, err)
 
 		filters := []*management.Filter{
-			{Type: management.FilterType_FILTER_IP_ADDRESS, Pattern: "192.168.1.1"},
-			{Type: management.FilterType_FILTER_IP_ADDRESS, Pattern: "10.0.0.1"},
+			{Id: "active-fixture-3", Enabled: true, Type: management.FilterType_FILTER_IP_ADDRESS, Pattern: "192.168.1.1"},
+			{Id: "active-fixture-4", Enabled: true, Type: management.FilterType_FILTER_IP_ADDRESS, Pattern: "10.0.0.1"},
 		}
-		af.UpdateFilters(filters)
+		assert.NoError(t, af.UpdateFiltersChecked(filters))
 
 		assert.Equal(t, 2, len(af.exactIPv4), "Should have 2 exact IPv4 addresses")
 		assert.Equal(t, 0, len(af.exactIPv6), "Should have no IPv6 addresses")
@@ -632,10 +632,10 @@ func TestIPFilterOptimization(t *testing.T) {
 		assert.NoError(t, err)
 
 		filters := []*management.Filter{
-			{Type: management.FilterType_FILTER_IP_ADDRESS, Pattern: "2001:db8::1"},
-			{Type: management.FilterType_FILTER_IP_ADDRESS, Pattern: "::1"},
+			{Id: "active-fixture-5", Enabled: true, Type: management.FilterType_FILTER_IP_ADDRESS, Pattern: "2001:db8::1"},
+			{Id: "active-fixture-6", Enabled: true, Type: management.FilterType_FILTER_IP_ADDRESS, Pattern: "::1"},
 		}
-		af.UpdateFilters(filters)
+		assert.NoError(t, af.UpdateFiltersChecked(filters))
 
 		assert.Equal(t, 0, len(af.exactIPv4), "Should have no IPv4 addresses")
 		assert.Equal(t, 2, len(af.exactIPv6), "Should have 2 exact IPv6 addresses")
@@ -647,10 +647,10 @@ func TestIPFilterOptimization(t *testing.T) {
 		assert.NoError(t, err)
 
 		filters := []*management.Filter{
-			{Type: management.FilterType_FILTER_IP_ADDRESS, Pattern: "10.0.0.0/8"},
-			{Type: management.FilterType_FILTER_IP_ADDRESS, Pattern: "192.168.0.0/16"},
+			{Id: "active-fixture-7", Enabled: true, Type: management.FilterType_FILTER_IP_ADDRESS, Pattern: "10.0.0.0/8"},
+			{Id: "active-fixture-8", Enabled: true, Type: management.FilterType_FILTER_IP_ADDRESS, Pattern: "192.168.0.0/16"},
 		}
-		af.UpdateFilters(filters)
+		assert.NoError(t, af.UpdateFiltersChecked(filters))
 
 		assert.Equal(t, 0, len(af.exactIPv4), "CIDR should not be in exact map")
 		assert.True(t, af.hasCIDRFilters, "Should have CIDR filters")
@@ -661,10 +661,10 @@ func TestIPFilterOptimization(t *testing.T) {
 		assert.NoError(t, err)
 
 		filters := []*management.Filter{
-			{Type: management.FilterType_FILTER_IP_ADDRESS, Pattern: "2001:db8::/32"},
-			{Type: management.FilterType_FILTER_IP_ADDRESS, Pattern: "fe80::/10"},
+			{Id: "active-fixture-9", Enabled: true, Type: management.FilterType_FILTER_IP_ADDRESS, Pattern: "2001:db8::/32"},
+			{Id: "active-fixture-10", Enabled: true, Type: management.FilterType_FILTER_IP_ADDRESS, Pattern: "fe80::/10"},
 		}
-		af.UpdateFilters(filters)
+		assert.NoError(t, af.UpdateFiltersChecked(filters))
 
 		assert.Equal(t, 0, len(af.exactIPv6), "CIDR should not be in exact map")
 		assert.True(t, af.hasCIDRFilters, "Should have CIDR filters")
@@ -675,12 +675,12 @@ func TestIPFilterOptimization(t *testing.T) {
 		assert.NoError(t, err)
 
 		filters := []*management.Filter{
-			{Type: management.FilterType_FILTER_IP_ADDRESS, Pattern: "192.168.1.1"},   // exact IPv4
-			{Type: management.FilterType_FILTER_IP_ADDRESS, Pattern: "10.0.0.0/8"},    // CIDR IPv4
-			{Type: management.FilterType_FILTER_IP_ADDRESS, Pattern: "2001:db8::1"},   // exact IPv6
-			{Type: management.FilterType_FILTER_IP_ADDRESS, Pattern: "2001:db8::/32"}, // CIDR IPv6
+			{Id: "active-fixture-11", Enabled: true, Type: management.FilterType_FILTER_IP_ADDRESS, Pattern: "192.168.1.1"},   // exact IPv4
+			{Id: "active-fixture-12", Enabled: true, Type: management.FilterType_FILTER_IP_ADDRESS, Pattern: "10.0.0.0/8"},    // CIDR IPv4
+			{Id: "active-fixture-13", Enabled: true, Type: management.FilterType_FILTER_IP_ADDRESS, Pattern: "2001:db8::1"},   // exact IPv6
+			{Id: "active-fixture-14", Enabled: true, Type: management.FilterType_FILTER_IP_ADDRESS, Pattern: "2001:db8::/32"}, // CIDR IPv6
 		}
-		af.UpdateFilters(filters)
+		assert.NoError(t, af.UpdateFiltersChecked(filters))
 
 		assert.Equal(t, 1, len(af.exactIPv4), "Should have 1 exact IPv4")
 		assert.Equal(t, 1, len(af.exactIPv6), "Should have 1 exact IPv6")
@@ -692,10 +692,10 @@ func TestIPFilterOptimization(t *testing.T) {
 		assert.NoError(t, err)
 
 		filters := []*management.Filter{
-			{Id: "filter-1", Type: management.FilterType_FILTER_IP_ADDRESS, Pattern: "192.168.1.1"},
-			{Id: "filter-2", Type: management.FilterType_FILTER_IP_ADDRESS, Pattern: "10.0.0.1"},
+			{Enabled: true, Id: "filter-1", Type: management.FilterType_FILTER_IP_ADDRESS, Pattern: "192.168.1.1"},
+			{Enabled: true, Id: "filter-2", Type: management.FilterType_FILTER_IP_ADDRESS, Pattern: "10.0.0.1"},
 		}
-		af.UpdateFilters(filters)
+		assert.NoError(t, af.UpdateFiltersChecked(filters))
 
 		// Test matching IPs (matchSingleIP now returns (filterID, matched))
 		filterID, matched := af.matchSingleIP(mustParseAddr("192.168.1.1"))
@@ -718,10 +718,10 @@ func TestIPFilterOptimization(t *testing.T) {
 		assert.NoError(t, err)
 
 		filters := []*management.Filter{
-			{Id: "cidr-10", Type: management.FilterType_FILTER_IP_ADDRESS, Pattern: "10.0.0.0/8"},      // Class A
-			{Id: "cidr-192", Type: management.FilterType_FILTER_IP_ADDRESS, Pattern: "192.168.0.0/16"}, // Class C private
+			{Enabled: true, Id: "cidr-10", Type: management.FilterType_FILTER_IP_ADDRESS, Pattern: "10.0.0.0/8"},      // Class A
+			{Enabled: true, Id: "cidr-192", Type: management.FilterType_FILTER_IP_ADDRESS, Pattern: "192.168.0.0/16"}, // Class C private
 		}
-		af.UpdateFilters(filters)
+		assert.NoError(t, af.UpdateFiltersChecked(filters))
 
 		// Test IPs within 10.0.0.0/8
 		_, matched := af.matchSingleIP(mustParseAddr("10.0.0.1"))
@@ -751,10 +751,10 @@ func TestIPFilterOptimization(t *testing.T) {
 		assert.NoError(t, err)
 
 		filters := []*management.Filter{
-			{Id: "ipv6-1", Type: management.FilterType_FILTER_IP_ADDRESS, Pattern: "2001:db8::1"},
-			{Id: "ipv6-2", Type: management.FilterType_FILTER_IP_ADDRESS, Pattern: "::1"},
+			{Enabled: true, Id: "ipv6-1", Type: management.FilterType_FILTER_IP_ADDRESS, Pattern: "2001:db8::1"},
+			{Enabled: true, Id: "ipv6-2", Type: management.FilterType_FILTER_IP_ADDRESS, Pattern: "::1"},
 		}
-		af.UpdateFilters(filters)
+		assert.NoError(t, af.UpdateFiltersChecked(filters))
 
 		// Test matching IPs
 		_, matched := af.matchSingleIP(mustParseAddr("2001:db8::1"))
@@ -774,10 +774,10 @@ func TestIPFilterOptimization(t *testing.T) {
 		assert.NoError(t, err)
 
 		filters := []*management.Filter{
-			{Id: "cidr-2001", Type: management.FilterType_FILTER_IP_ADDRESS, Pattern: "2001:db8::/32"},
-			{Id: "cidr-fe80", Type: management.FilterType_FILTER_IP_ADDRESS, Pattern: "fe80::/10"},
+			{Enabled: true, Id: "cidr-2001", Type: management.FilterType_FILTER_IP_ADDRESS, Pattern: "2001:db8::/32"},
+			{Enabled: true, Id: "cidr-fe80", Type: management.FilterType_FILTER_IP_ADDRESS, Pattern: "fe80::/10"},
 		}
-		af.UpdateFilters(filters)
+		assert.NoError(t, af.UpdateFiltersChecked(filters))
 
 		// Test IPs within 2001:db8::/32
 		_, matched := af.matchSingleIP(mustParseAddr("2001:db8::1"))
@@ -803,10 +803,10 @@ func TestIPFilterOptimization(t *testing.T) {
 		assert.NoError(t, err)
 
 		filters := []*management.Filter{
-			{Id: "exact-ip", Type: management.FilterType_FILTER_IP_ADDRESS, Pattern: "192.168.1.1"},   // exact
-			{Id: "cidr-ip", Type: management.FilterType_FILTER_IP_ADDRESS, Pattern: "192.168.0.0/16"}, // CIDR
+			{Enabled: true, Id: "exact-ip", Type: management.FilterType_FILTER_IP_ADDRESS, Pattern: "192.168.1.1"},   // exact
+			{Enabled: true, Id: "cidr-ip", Type: management.FilterType_FILTER_IP_ADDRESS, Pattern: "192.168.0.0/16"}, // CIDR
 		}
-		af.UpdateFilters(filters)
+		assert.NoError(t, af.UpdateFiltersChecked(filters))
 
 		// Exact IP should match with exact filter (checked first)
 		filterID, matched := af.matchSingleIP(mustParseAddr("192.168.1.1"))
@@ -825,17 +825,17 @@ func TestIPFilterOptimization(t *testing.T) {
 
 		// First update
 		filters1 := []*management.Filter{
-			{Id: "filter-old", Type: management.FilterType_FILTER_IP_ADDRESS, Pattern: "192.168.1.1"},
+			{Enabled: true, Id: "filter-old", Type: management.FilterType_FILTER_IP_ADDRESS, Pattern: "192.168.1.1"},
 		}
-		af.UpdateFilters(filters1)
+		assert.NoError(t, af.UpdateFiltersChecked(filters1))
 		_, matched := af.matchSingleIP(mustParseAddr("192.168.1.1"))
 		assert.True(t, matched, "Should match after first update")
 
 		// Second update with different IP
 		filters2 := []*management.Filter{
-			{Id: "filter-new", Type: management.FilterType_FILTER_IP_ADDRESS, Pattern: "10.0.0.1"},
+			{Enabled: true, Id: "filter-new", Type: management.FilterType_FILTER_IP_ADDRESS, Pattern: "10.0.0.1"},
 		}
-		af.UpdateFilters(filters2)
+		assert.NoError(t, af.UpdateFiltersChecked(filters2))
 
 		_, matched = af.matchSingleIP(mustParseAddr("192.168.1.1"))
 		assert.False(t, matched, "Old IP should not match after update")
@@ -860,10 +860,10 @@ func TestMatchWithCPUAndReturnIDs(t *testing.T) {
 		assert.NoError(t, err)
 
 		filters := []*management.Filter{
-			{Id: "sip-alice", Type: management.FilterType_FILTER_SIP_USER, Pattern: "alice"},
-			{Id: "sip-bob", Type: management.FilterType_FILTER_SIP_USER, Pattern: "bob"},
+			{Enabled: true, Id: "sip-alice", Type: management.FilterType_FILTER_SIP_USER, Pattern: "alice"},
+			{Enabled: true, Id: "sip-bob", Type: management.FilterType_FILTER_SIP_USER, Pattern: "bob"},
 		}
-		af.UpdateFilters(filters)
+		assert.NoError(t, af.UpdateFiltersChecked(filters))
 
 		payload := []byte(`INVITE sip:someone@example.com SIP/2.0
 From: Alice <sip:alice@example.com>;tag=123
@@ -881,9 +881,9 @@ Call-ID: abc123
 		assert.NoError(t, err)
 
 		filters := []*management.Filter{
-			{Id: "phone-target", Type: management.FilterType_FILTER_PHONE_NUMBER, Pattern: "49123456789"},
+			{Enabled: true, Id: "phone-target", Type: management.FilterType_FILTER_PHONE_NUMBER, Pattern: "49123456789"},
 		}
-		af.UpdateFilters(filters)
+		assert.NoError(t, af.UpdateFiltersChecked(filters))
 
 		payload := []byte(`INVITE sip:+49123456789@carrier.com SIP/2.0
 From: <sip:+49123456789@carrier.com>;tag=123
@@ -900,9 +900,9 @@ Call-ID: abc123
 		assert.NoError(t, err)
 
 		filters := []*management.Filter{
-			{Id: "uri-alice", Type: management.FilterType_FILTER_SIP_URI, Pattern: "alice@example.com"},
+			{Enabled: true, Id: "uri-alice", Type: management.FilterType_FILTER_SIP_URI, Pattern: "alice@example.com"},
 		}
-		af.UpdateFilters(filters)
+		assert.NoError(t, af.UpdateFiltersChecked(filters))
 
 		payload := []byte(`INVITE sip:robb@example.com SIP/2.0
 From: Alice <sip:alice@example.com>;tag=123
@@ -919,9 +919,9 @@ Call-ID: abc123
 		assert.NoError(t, err)
 
 		filters := []*management.Filter{
-			{Id: "sip-target", Type: management.FilterType_FILTER_SIP_USER, Pattern: "target"},
+			{Enabled: true, Id: "sip-target", Type: management.FilterType_FILTER_SIP_USER, Pattern: "target"},
 		}
-		af.UpdateFilters(filters)
+		assert.NoError(t, af.UpdateFiltersChecked(filters))
 
 		payload := []byte(`INVITE sip:other@example.com SIP/2.0
 From: Someone <sip:someone@example.com>;tag=123
@@ -939,9 +939,9 @@ Call-ID: abc123
 
 		// Same user appears in multiple headers - should only return filter ID once
 		filters := []*management.Filter{
-			{Id: "sip-alice", Type: management.FilterType_FILTER_SIP_USER, Pattern: "alice"},
+			{Enabled: true, Id: "sip-alice", Type: management.FilterType_FILTER_SIP_USER, Pattern: "alice"},
 		}
-		af.UpdateFilters(filters)
+		assert.NoError(t, af.UpdateFiltersChecked(filters))
 
 		payload := []byte(`INVITE sip:alice@example.com SIP/2.0
 From: Alice <sip:alice@example.com>;tag=123
@@ -962,12 +962,12 @@ func TestFilterIDMappings(t *testing.T) {
 		assert.NoError(t, err)
 
 		filters := []*management.Filter{
-			{Id: "sip-alice", Type: management.FilterType_FILTER_SIP_USER, Pattern: "alice"},
-			{Id: "phone-target", Type: management.FilterType_FILTER_PHONE_NUMBER, Pattern: "49123456789"},
-			{Id: "uri-bob", Type: management.FilterType_FILTER_SIP_URI, Pattern: "bob@example.com"},
-			{Id: "ip-server", Type: management.FilterType_FILTER_IP_ADDRESS, Pattern: "192.168.1.1"},
+			{Enabled: true, Id: "sip-alice", Type: management.FilterType_FILTER_SIP_USER, Pattern: "alice"},
+			{Enabled: true, Id: "phone-target", Type: management.FilterType_FILTER_PHONE_NUMBER, Pattern: "49123456789"},
+			{Enabled: true, Id: "uri-bob", Type: management.FilterType_FILTER_SIP_URI, Pattern: "bob@example.com"},
+			{Enabled: true, Id: "ip-server", Type: management.FilterType_FILTER_IP_ADDRESS, Pattern: "192.168.1.1"},
 		}
-		af.UpdateFilters(filters)
+		assert.NoError(t, af.UpdateFiltersChecked(filters))
 
 		// Verify AC pattern to filter ID mapping
 		assert.NotEmpty(t, af.acPatternToFilterID, "AC pattern mapping should be populated")

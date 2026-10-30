@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/endorses/lippycat/internal/pkg/constants"
 	"github.com/endorses/lippycat/internal/pkg/types"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
@@ -30,7 +31,7 @@ type PcapWriter interface {
 type Config struct {
 	FilePath     string          // Path to output PCAP file
 	LinkType     layers.LinkType // Link layer type (usually Ethernet)
-	Snaplen      uint32          // Snapshot length (usually 65536)
+	Snaplen      uint32          // Maximum captured record bytes accepted by this file
 	SyncInterval time.Duration   // How often to sync to disk (streaming only, 0 = after each packet)
 	BufferSize   int             // Write buffer size (streaming only)
 }
@@ -39,7 +40,7 @@ type Config struct {
 func DefaultConfig() Config {
 	return Config{
 		LinkType:     layers.LinkTypeEthernet,
-		Snaplen:      65536,
+		Snaplen:      constants.DefaultPCAPSnapLen,
 		SyncInterval: 5 * time.Second,
 		BufferSize:   1000,
 	}

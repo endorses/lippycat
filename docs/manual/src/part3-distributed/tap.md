@@ -59,7 +59,7 @@ post-write hooks continue to work:
 <!-- i18n:skip -->
 
 ```bash
-sudo lc tap -i eth0 -P central:55555 --forward-mode events \
+sudo lc tap --no-filter-policy allow -i eth0 -P central:55555 --forward-mode events \
   --auto-rotate-pcap --auto-rotate-pcap-dir /var/lib/lippycat/pcap \
   --event-spool-dir /var/lib/lippycat/event-spool --tls-ca ca.crt
 ```
@@ -81,6 +81,16 @@ be stored, forwarding stops instead of hiding the loss. For recovery behavior
 and the safe response to startup or durability errors, see
 [Event spool storage and recovery](../part4-administration/operations.md#event-spool-storage-and-recovery).
 
+## Capture Selection and Snaplen {#capture-selection-and-snaplen}
+
+Tap also defaults to `--no-filter-policy deny`. For intentional broad capture without applicable managed filters, use `--no-filter-policy allow` or YAML `tap.no_filter_policy: allow`. Active selectors and explicit protocol/BPF restrictions still apply. Disabled filters and rules targeted to another exact source ID cannot grant selection; conflicting duplicate IDs and unsupported active selectors are rejected.
+
+`--snaplen` sets captured bytes per packet for hunt and tap (default: `262144`; accepted range: `1..1048576`). Hunter configuration uses `hunter.capture.snaplen` or `LIPPYCAT_HUNTER_CAPTURE_SNAPLEN`; tap uses `tap.capture.snaplen` or `LIPPYCAT_TAP_CAPTURE_SNAPLEN`. Explicit flags override the documented environment variable, YAML, then the default. CLI, environment and quoted YAML counts require decimal digits without signs or whitespace; native YAML values must be integers. Zero, fractions, units and overflow are rejected. Startup reports requested and effective snaplen for each source. Unsupported requests or backend clamping fail startup and close the capture generation.
+
+Programmatic capture options retain `0` as omission, preserving the backend or file-header default. Shared sniff/watch live capture keeps its existing `65535` default when no snaplen is requested. PCAP output headers accommodate the format's unsigned 32-bit record capacity; writers preserve packet bytes and captured/original lengths, and reject invalid or unrepresentable records before writing. An explicit writer `Config.Snaplen` remains a smaller enforced output bound; output never silently truncates a record to fit it.
+
+New PCAP files preserve nanosecond capture timestamps. Existing files are not rewritten.
+
 ## Basic Usage {#basic-usage}
 
 ### Structured protocol logs {#structured-protocol-logs}
@@ -91,7 +101,7 @@ by `tap dns`, `tap http`, and the other protocol subcommands:
 <!-- i18n:skip -->
 
 ```bash
-sudo lc tap dns -i eth0 --insecure \
+sudo lc tap dns --no-filter-policy allow -i eth0 --insecure \
   --log-dir /var/log/lippycat --log-streams conn,dns
 ```
 
@@ -107,7 +117,7 @@ Standalone capture with TLS:
 <!-- i18n:skip -->
 
 ```bash
-sudo lc tap -i eth0 --tls-cert server.crt --tls-key server.key
+sudo lc tap --no-filter-policy allow -i eth0 --tls-cert server.crt --tls-key server.key
 ```
 
 For local testing without TLS:
@@ -115,7 +125,7 @@ For local testing without TLS:
 <!-- i18n:skip -->
 
 ```bash
-sudo lc tap -i eth0 --insecure
+sudo lc tap --no-filter-policy allow -i eth0 --insecure
 ```
 
 Connect the TUI to the tap node:
@@ -149,7 +159,7 @@ VoIP capture with SIP user filtering:
 <!-- i18n:skip -->
 
 ```bash
-sudo lc tap voip -i eth0 --sip-user alicent --insecure
+sudo lc tap voip --no-filter-policy allow -i eth0 --sip-user alicent --insecure
 ```
 
 VoIP capture with TLS and a per-call PCAP directory:
@@ -157,7 +167,7 @@ VoIP capture with TLS and a per-call PCAP directory:
 <!-- i18n:skip -->
 
 ```bash
-sudo lc tap voip -i eth0 \
+sudo lc tap voip --no-filter-policy allow -i eth0 \
   --per-call-pcap-dir /var/voip/calls \
   --tls-cert server.crt --tls-key server.key
 ```
@@ -167,7 +177,7 @@ VoIP capture narrowed to a SIP port:
 <!-- i18n:skip -->
 
 ```bash
-sudo lc tap voip -i eth0 --sip-port 5060 --insecure
+sudo lc tap voip --no-filter-policy allow -i eth0 --sip-port 5060 --insecure
 ```
 
 Selective media capture on Linux:
@@ -175,7 +185,7 @@ Selective media capture on Linux:
 <!-- i18n:skip -->
 
 ```bash
-sudo lc tap voip -i eth0 --sip-user alicent \
+sudo lc tap voip --no-filter-policy allow -i eth0 --sip-user alicent \
   --rtp-ebpf --sip-port 5060 --insecure
 ```
 
@@ -190,7 +200,7 @@ High-performance VoIP capture:
 <!-- i18n:skip -->
 
 ```bash
-sudo lc tap voip -i eth0 --tcp-performance-mode high_performance --insecure
+sudo lc tap voip --no-filter-policy allow -i eth0 --tcp-performance-mode high_performance --insecure
 ```
 
 Per-call PCAP creates separate SIP and RTP files for each call:
@@ -207,7 +217,7 @@ VoIP command hooks work the same as on the processor:
 <!-- i18n:skip -->
 
 ```bash
-sudo lc tap voip -i eth0 \
+sudo lc tap voip --no-filter-policy allow -i eth0 \
   --voip-command '/opt/scripts/process-call.sh %callid% %dirname%' \
   --insecure
 ```
@@ -221,7 +231,7 @@ DNS capture with tunneling alerts:
 <!-- i18n:skip -->
 
 ```bash
-sudo lc tap dns -i eth0 \
+sudo lc tap dns --no-filter-policy allow -i eth0 \
   --tunneling-command 'echo "ALERT: %domain% score=%score%" >> /var/log/tunneling.log' \
   --tunneling-threshold 0.7 \
   --insecure
@@ -232,7 +242,7 @@ DNS capture with custom ports:
 <!-- i18n:skip -->
 
 ```bash
-sudo lc tap dns -i eth0 --dns-port 53,5353 --udp-only --insecure
+sudo lc tap dns --no-filter-policy allow -i eth0 --dns-port 53,5353 --udp-only --insecure
 ```
 
 ### HTTP (`tap http`) {#http-tap-http}
@@ -244,7 +254,7 @@ HTTP capture with host filtering:
 <!-- i18n:skip -->
 
 ```bash
-sudo lc tap http -i eth0 --host "*.example.com" --insecure
+sudo lc tap http --no-filter-policy allow -i eth0 --host "*.example.com" --insecure
 ```
 
 HTTP capture with HTTPS decryption:
@@ -252,7 +262,7 @@ HTTP capture with HTTPS decryption:
 <!-- i18n:skip -->
 
 ```bash
-sudo lc tap http -i eth0 --tls-keylog /tmp/sslkeys.log --insecure
+sudo lc tap http --no-filter-policy allow -i eth0 --tls-keylog /tmp/sslkeys.log --insecure
 ```
 
 ### TLS (`tap tls`) {#tls-tap-tls}
@@ -264,7 +274,7 @@ TLS capture with SNI filtering:
 <!-- i18n:skip -->
 
 ```bash
-sudo lc tap tls -i eth0 --sni "*.example.com" --insecure
+sudo lc tap tls --no-filter-policy allow -i eth0 --sni "*.example.com" --insecure
 ```
 
 ### Email (`tap email`) {#email-tap-email}
@@ -276,7 +286,7 @@ SMTP-only email capture:
 <!-- i18n:skip -->
 
 ```bash
-sudo lc tap email -i eth0 --protocol smtp --insecure
+sudo lc tap email --no-filter-policy allow -i eth0 --protocol smtp --insecure
 ```
 
 Email capture with sender filtering:
@@ -284,7 +294,7 @@ Email capture with sender filtering:
 <!-- i18n:skip -->
 
 ```bash
-sudo lc tap email -i eth0 --sender "*@suspicious.com" --insecure
+sudo lc tap email --no-filter-policy allow -i eth0 --sender "*@suspicious.com" --insecure
 ```
 
 ### RADIUS (`tap radius`) {#radius-tap-radius}
@@ -295,7 +305,7 @@ outputs such as PCAP, structured logs, and remote TUI display:
 <!-- i18n:skip -->
 
 ```bash
-sudo lc tap radius -i mirror0 --radius-port 1645,1646 \
+sudo lc tap radius --no-filter-policy allow -i mirror0 --radius-port 1645,1646 \
   --log-dir /var/log/lippycat --log-streams radius --insecure
 ```
 
@@ -313,7 +323,7 @@ Unified PCAP:
 <!-- i18n:skip -->
 
 ```bash
-sudo lc tap -i eth0 --write-file /var/capture/all.pcap --insecure
+sudo lc tap --no-filter-policy allow -i eth0 --write-file /var/capture/all.pcap --insecure
 ```
 
 Per-call PCAP, which is enabled by default for `tap voip`:
@@ -321,7 +331,7 @@ Per-call PCAP, which is enabled by default for `tap voip`:
 <!-- i18n:skip -->
 
 ```bash
-sudo lc tap voip -i eth0 \
+sudo lc tap voip --no-filter-policy allow -i eth0 \
   --per-call-pcap --per-call-pcap-dir /var/capture/calls --insecure
 ```
 
@@ -330,7 +340,7 @@ Auto-rotating PCAP:
 <!-- i18n:skip -->
 
 ```bash
-sudo lc tap -i eth0 \
+sudo lc tap --no-filter-policy allow -i eth0 \
   --auto-rotate-pcap --auto-rotate-pcap-dir /var/capture/bursts \
   --auto-rotate-idle-timeout 30s --auto-rotate-max-size 100M --insecure
 ```
@@ -346,7 +356,7 @@ Start the tap with TLS:
 <!-- i18n:skip -->
 
 ```bash
-sudo lc tap voip -i eth0 --tls-cert server.crt --tls-key server.key
+sudo lc tap voip --no-filter-policy allow -i eth0 --tls-cert server.crt --tls-key server.key
 ```
 
 Connect the TUI from another terminal:
@@ -362,7 +372,7 @@ For local development, use `--insecure` on both tap and TUI:
 <!-- i18n:skip -->
 
 ```bash
-sudo lc tap voip -i eth0 --insecure
+sudo lc tap voip --no-filter-policy allow -i eth0 --insecure
 ```
 
 <!-- i18n:skip -->
@@ -380,7 +390,7 @@ An edge tap captures locally and forwards to the central processor:
 <!-- i18n:skip -->
 
 ```bash
-sudo lc tap voip -i eth0 \
+sudo lc tap voip --no-filter-policy allow -i eth0 \
   --processor central-processor:55555 \
   --tls-cert edge.crt --tls-key edge.key --tls-ca ca.crt
 ```
@@ -441,7 +451,7 @@ Capture and expose traffic on a virtual interface:
 <!-- i18n:skip -->
 
 ```bash
-sudo lc tap voip -i eth0 --virtual-interface --insecure
+sudo lc tap voip --no-filter-policy allow -i eth0 --virtual-interface --insecure
 ```
 
 Monitor with Wireshark:

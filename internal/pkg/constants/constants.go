@@ -189,9 +189,9 @@ const (
 	// DefaultPCAPSyncInterval is the default interval for syncing PCAP files to disk
 	DefaultPCAPSyncInterval = 5 * time.Second
 
-	// DefaultPCAPSnapLen is the snapshot length for PCAP files (64KB - 1)
-	// This is the maximum packet data captured per packet
-	DefaultPCAPSnapLen = 65536
+	// DefaultPCAPSnapLen uses the PCAP format capacity for shared output files.
+	// Individual writer configurations may impose a smaller explicit bound.
+	DefaultPCAPSnapLen = 1<<32 - 1
 
 	// DefaultMaxFilesPerCall is the maximum number of PCAP files per call for rotation
 	DefaultMaxFilesPerCall = 10

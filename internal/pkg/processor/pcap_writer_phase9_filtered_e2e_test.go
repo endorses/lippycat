@@ -183,5 +183,6 @@ func phase9TCPSIPPacket(t *testing.T, payload string) capture.PacketInfo {
 	buf := gopacket.NewSerializeBuffer()
 	require.NoError(t, gopacket.SerializeLayers(buf, gopacket.SerializeOptions{FixLengths: true, ComputeChecksums: true}, eth, ip, tcp, gopacket.Payload([]byte(payload))))
 	packet := gopacket.NewPacket(buf.Bytes(), layers.LayerTypeEthernet, gopacket.Default)
+	packet.Metadata().CaptureInfo = gopacket.CaptureInfo{Timestamp: time.Now(), CaptureLength: len(buf.Bytes()), Length: len(buf.Bytes())}
 	return capture.PacketInfo{Packet: packet, LinkType: layers.LinkTypeEthernet, Interface: "phase9-test"}
 }

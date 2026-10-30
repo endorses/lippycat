@@ -56,7 +56,7 @@ func TestModifyIsIdempotentUpsertForApplicationFilters(t *testing.T) {
 	coordinator := &recordingPolicyCoordinator{}
 	manager.SetPolicyChangeCoordinator(coordinator)
 
-	filter := &management.Filter{
+	filter := &management.Filter{Enabled: true,
 		Id:      "retargeted-filter",
 		Type:    management.FilterType_FILTER_SIP_USER,
 		Pattern: "alice@example.com",
@@ -82,7 +82,7 @@ func TestModifyIsIdempotentUpsertForApplicationFilters(t *testing.T) {
 	require.Equal(t, 1, restarter.calls)
 	require.Equal(t, 1, coordinator.calls)
 
-	changed := &management.Filter{
+	changed := &management.Filter{Enabled: true,
 		Id:      filter.Id,
 		Type:    filter.Type,
 		Pattern: "bob@example.com",
@@ -146,7 +146,7 @@ func TestModifyUpsertCoversCPU_GPUCapableAndLIFilterTypes(t *testing.T) {
 			updater := &recordingApplicationUpdater{}
 			manager := New("hunter", &recordingRestarter{}, noopDisconnectMarker{})
 			manager.SetApplicationFilterUpdater(updater)
-			filter := &management.Filter{Id: "li-or-admin-filter", Type: tt.filterType, Pattern: tt.pattern}
+			filter := &management.Filter{Enabled: true, Id: "li-or-admin-filter", Type: tt.filterType, Pattern: tt.pattern}
 			update := &management.FilterUpdate{UpdateType: management.FilterUpdateType_UPDATE_MODIFY, Filter: filter}
 
 			manager.handleUpdate(update)
@@ -163,7 +163,7 @@ func TestModifyUpsertRebuildsBPFStateOncePerEffectiveChange(t *testing.T) {
 	manager := New("hunter-b", restarter, noopDisconnectMarker{})
 	coordinator := &recordingPolicyCoordinator{}
 	manager.SetPolicyChangeCoordinator(coordinator)
-	filter := &management.Filter{
+	filter := &management.Filter{Enabled: true,
 		Id:      "gpu-capable-filter",
 		Type:    management.FilterType_FILTER_BPF,
 		Pattern: "udp port 5060",
@@ -207,8 +207,8 @@ func TestChangedReconnectFiltersUsePolicyCoordinator(t *testing.T) {
 	manager := New("hunter", restarter, noopDisconnectMarker{})
 	manager.SetApplicationFilterUpdater(updater)
 	manager.SetPolicyChangeCoordinator(coordinator)
-	first := []*management.Filter{{Id: "one", Type: management.FilterType_FILTER_SIP_USER, Pattern: "alice"}}
-	second := []*management.Filter{{Id: "one", Type: management.FilterType_FILTER_SIP_USER, Pattern: "bob"}}
+	first := []*management.Filter{{Enabled: true, Id: "one", Type: management.FilterType_FILTER_SIP_USER, Pattern: "alice"}}
+	second := []*management.Filter{{Enabled: true, Id: "one", Type: management.FilterType_FILTER_SIP_USER, Pattern: "bob"}}
 	require.NoError(t, manager.SetInitialFilters(first))
 	require.Equal(t, 1, updater.calls)
 	require.NoError(t, manager.SetInitialFilters(first))
@@ -227,7 +227,7 @@ func TestInitialBPFFiltersReplaceRunningCaptureWithoutPolicyRotation(t *testing.
 	coordinator := &recordingPolicyCoordinator{}
 	manager := New("hunter", restarter, noopDisconnectMarker{})
 	manager.SetPolicyChangeCoordinator(coordinator)
-	filters := []*management.Filter{{Id: "initial-bpf", Type: management.FilterType_FILTER_BPF, Pattern: "udp port 53"}}
+	filters := []*management.Filter{{Enabled: true, Id: "initial-bpf", Type: management.FilterType_FILTER_BPF, Pattern: "udp port 53"}}
 
 	require.NoError(t, manager.SetInitialFilters(filters))
 	require.Equal(t, 1, restarter.calls)
@@ -235,25 +235,21 @@ func TestInitialBPFFiltersReplaceRunningCaptureWithoutPolicyRotation(t *testing.
 	require.Zero(t, coordinator.calls, "the unused initial event session must not rotate")
 }
 
-func TestModifyCollapsesDuplicateIDs(t *testing.T) {
+func TestIncrementalUpsertKeepsDesiredIDsUnique(t *testing.T) {
 	updater := &recordingApplicationUpdater{}
 	manager := New("hunter", &recordingRestarter{}, noopDisconnectMarker{})
 	manager.SetApplicationFilterUpdater(updater)
-	manager.filters = []*management.Filter{
-		{Id: "same", Type: management.FilterType_FILTER_SIP_USER, Pattern: "old-a"},
-		{Id: "same", Type: management.FilterType_FILTER_SIP_USER, Pattern: "old-b"},
-	}
-
+	old := &management.Filter{Enabled: true, Id: "same", Type: management.FilterType_FILTER_SIP_USER, Pattern: "old"}
+	require.NoError(t, manager.SetInitialFilters([]*management.Filter{old, old}))
+	require.Equal(t, 1, manager.GetFilterCount())
 	manager.handleUpdate(&management.FilterUpdate{
 		UpdateType: management.FilterUpdateType_UPDATE_MODIFY,
-		Filter: &management.Filter{
-			Id: "same", Type: management.FilterType_FILTER_SIP_USER, Pattern: "new",
-		},
+		Filter:     &management.Filter{Enabled: true, Id: "same", Type: management.FilterType_FILTER_SIP_USER, Pattern: "new"},
 	})
-
 	require.Len(t, manager.GetFilters(), 1)
+	require.Len(t, manager.desiredFilters, 1)
 	require.Equal(t, "new", manager.GetFilters()[0].Pattern)
-	require.Equal(t, 1, updater.calls)
+	require.Equal(t, 2, updater.calls)
 }
 
 func TestInvalidUpdateIsNoOp(t *testing.T) {
@@ -273,7 +269,7 @@ func TestEmptyReconnectPolicyUsesCoordinator(t *testing.T) {
 	manager := New("hunter", restarter, noopDisconnectMarker{})
 	manager.SetApplicationFilterUpdater(updater)
 	manager.SetPolicyChangeCoordinator(coordinator)
-	initial := []*management.Filter{{Id: "radius", Type: management.FilterType_FILTER_RADIUS_USERNAME, Pattern: "alice"}}
+	initial := []*management.Filter{{Revision: 1, Enabled: true, Id: "radius", Type: management.FilterType_FILTER_RADIUS_USERNAME, Pattern: "alice"}}
 	require.NoError(t, manager.SetInitialFilters(initial))
 	require.Equal(t, 1, restarter.calls)
 	require.NoError(t, manager.SetInitialFilters(nil))
@@ -292,7 +288,7 @@ func TestSnapshotPolicyUsesCoordinator(t *testing.T) {
 	manager := New("hunter", restarter, noopDisconnectMarker{})
 	manager.SetApplicationFilterUpdater(updater)
 	manager.SetPolicyChangeCoordinator(coordinator)
-	initial := []*management.Filter{{Id: "sip", Type: management.FilterType_FILTER_SIP_USER, Pattern: "alice"}}
+	initial := []*management.Filter{{Enabled: true, Id: "sip", Type: management.FilterType_FILTER_SIP_USER, Pattern: "alice"}}
 	require.NoError(t, manager.SetInitialFilters(initial))
 	manager.handleUpdate(&management.FilterUpdate{Snapshot: true, Filters: initial})
 	require.Zero(t, coordinator.calls)

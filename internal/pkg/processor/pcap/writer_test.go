@@ -115,3 +115,25 @@ func TestWriterQueueRaceWithStopDoesNotPanic(t *testing.T) {
 	writer.Stop()
 	wg.Wait()
 }
+
+func TestWriterPreservesLargeTruncatedRecord(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "large.pcap")
+	writer, err := NewWriter(path)
+	require.NoError(t, err)
+	writer.Start(t.Context())
+	raw := make([]byte, 70000)
+	require.True(t, writer.QueuePackets([]*data.CapturedPacket{{Data: raw, CaptureLength: 70000, OriginalLength: 90000, LinkType: 1, TimestampNs: 1234000567891}}))
+	writer.Stop()
+	file, err := os.Open(path)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, file.Close()) }()
+	reader, err := pcapgo.NewReader(file)
+	require.NoError(t, err)
+	require.Equal(t, uint32(1<<32-1), reader.Snaplen())
+	got, ci, err := reader.ReadPacketData()
+	require.NoError(t, err)
+	require.Equal(t, raw, got)
+	require.Equal(t, 70000, ci.CaptureLength)
+	require.Equal(t, 90000, ci.Length)
+	require.Equal(t, int64(1234000567891), ci.Timestamp.UnixNano())
+}

@@ -405,6 +405,9 @@ type LocalSourceConfig struct {
 	// BPFFilter is the initial BPF filter expression
 	BPFFilter string
 
+	// Snaplen requests captured bytes per packet; zero selects the live backend default.
+	Snaplen int
+
 	// BatchSize is the number of packets per batch (default: 100)
 	BatchSize int
 
@@ -807,7 +810,7 @@ func (s *LocalSource) capturePackets(ctx context.Context, filter string, done ch
 	capture.InitWithBufferReady(ctx, devices, filter, s.packetBuffer.Load(), func(links []layers.LinkType, err error) {
 		started = err == nil
 		ready <- captureStartResult{links: links, err: err}
-	}, capture.CaptureOptions{ReassembleIPFragments: s.config.ProtocolMode == "voip", FilterInstaller: s.config.FilterInstaller})
+	}, capture.CaptureOptions{Snaplen: s.config.Snaplen, ReassembleIPFragments: s.config.ProtocolMode == "voip", FilterInstaller: s.config.FilterInstaller})
 	if started && ctx.Err() == nil {
 		select {
 		case s.captureError <- errors.New("local capture stopped unexpectedly"):

@@ -288,6 +288,8 @@ echo -e "\n=== Health Check Complete ==="
 
 ### Monitoring Hunter Connections {#monitoring-hunter-connections}
 
+If a connected hunter forwards no traffic, first inspect its enabled filters and exact target IDs. The default empty-filter policy is `deny` for every protocol. Provision applicable processor filters, or explicitly select `--no-filter-policy allow` for intentional broad capture within the configured BPF/protocol restrictions. An unsupported active selector is an error; a BPF restriction alone does not grant application-level selection. For capture startup failures, inspect the source, operation, and requested/effective snaplen before retrying the connection.
+
 Watch the hunter count in real time:
 
 <!-- i18n:skip -->

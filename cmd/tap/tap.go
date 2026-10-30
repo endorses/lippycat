@@ -101,6 +101,7 @@ var (
 	interfaces     []string
 	bpfFilter      string
 	promiscuous    bool
+	snaplen        int
 	pcapBufferSize int
 	bufferSize     int
 	sipBufferSize  int
@@ -200,6 +201,7 @@ func init() {
 	TapCmd.PersistentFlags().StringSliceVarP(&interfaces, "interface", "i", []string{"any"}, "Network interfaces to capture (comma-separated)")
 	TapCmd.PersistentFlags().StringVarP(&bpfFilter, "filter", "f", "", "BPF filter expression")
 	TapCmd.PersistentFlags().BoolVarP(&promiscuous, "promisc", "p", false, "Enable promiscuous mode")
+	cmdutil.RegisterCountFlag(TapCmd.PersistentFlags(), &snaplen, tapSnaplenSetting, "", "Captured bytes per packet (1..1048576; unsupported requests fail)")
 	TapCmd.PersistentFlags().IntVar(&pcapBufferSize, "pcap-buffer-size", 16*1024*1024, "Kernel pcap buffer size in bytes (default 16MB, increase for high-traffic interfaces)")
 	TapCmd.PersistentFlags().IntVarP(&bufferSize, "buffer-size", "b", 10000, "Packet buffer size")
 	TapCmd.PersistentFlags().IntVar(&sipBufferSize, "sip-buffer-size", 0, "SIP priority buffer size (0 = match packet buffer size)")
@@ -328,6 +330,8 @@ func init() {
 	// Also bind to "promiscuous" for pcaptypes/live.go which reads this key
 	_ = viper.BindPFlag("promiscuous", TapCmd.PersistentFlags().Lookup("promisc"))
 	// Bind pcap buffer size for pcaptypes/live.go which reads this key
+	_ = viper.BindPFlag("tap.capture.snaplen", TapCmd.PersistentFlags().Lookup("snaplen"))
+	_ = viper.BindEnv("tap.capture.snaplen", "LIPPYCAT_TAP_CAPTURE_SNAPLEN")
 	_ = viper.BindPFlag("pcap_buffer_size", TapCmd.PersistentFlags().Lookup("pcap-buffer-size"))
 	_ = viper.BindPFlag("tap.buffer_size", TapCmd.PersistentFlags().Lookup("buffer-size"))
 	_ = viper.BindPFlag("tap.sip_buffer_size", TapCmd.PersistentFlags().Lookup("sip-buffer-size"))
@@ -663,6 +667,10 @@ func runTapProtocol(cmd *cobra.Command, args []string, protocol protocolcatalog.
 // This is a shared helper for all tap subcommands to avoid duplication.
 // The gpuConfig parameter controls GPU acceleration for VoIP filtering.
 func createApplicationFilter(gpuConfig GPUConfig) (*hunter.ApplicationFilter, error) {
+	effectiveNoFilterPolicy := cmdutil.GetStringConfig("tap.no_filter_policy", noFilterPolicy)
+	if effectiveNoFilterPolicy != "allow" && effectiveNoFilterPolicy != "deny" {
+		return nil, fmt.Errorf("tap.no_filter_policy must be allow or deny")
+	}
 	// Convert tap GPUConfig to gpuaccel.GPUConfig.
 	var acceleratorConfig *gpuaccel.GPUConfig
 	if gpuConfig.EnableVoIPFilter {
@@ -678,11 +686,7 @@ func createApplicationFilter(gpuConfig GPUConfig) (*hunter.ApplicationFilter, er
 		return nil, fmt.Errorf("failed to create application filter: %w", err)
 	}
 
-	// Apply no-filter policy if configured
-	effectiveNoFilterPolicy := cmdutil.GetStringConfig("tap.no_filter_policy", noFilterPolicy)
-	if effectiveNoFilterPolicy == "deny" {
-		appFilter.SetNoFilterPolicy(hunter.NoFilterPolicyDeny)
-	}
+	appFilter.SetNoFilterPolicy(hunter.NoFilterPolicy(effectiveNoFilterPolicy))
 
 	return appFilter, nil
 }

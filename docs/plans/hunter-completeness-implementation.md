@@ -593,7 +593,29 @@ actual bounded lookahead allocations alive until worker exit; clearing compariso
 metadata does not authorize early slot/budget release. Offline SIP tracks the same
 live copied-buffer positions through consumption and validated gap recovery.
 
-SMTP preview/session metadata and generic pipe-reader pipelines remain open.
+General SMTP retains raw MAIL/RCPT and all pending DATA evidence, including body
+bytes omitted from previews, inside the existing shared 1 MiB framing envelope.
+Oversized pending transactions now abort; checked body-size representation bounds
+apply before mutation. MAIL replacement, RSET, QUIT and successful local DATA
+completion release metadata and evidence. Fresh diagnostic parsing prevents stale
+DATA authority from leaking into later commands.
+
+The opt-in connection-aware capture reader registry tracks the existing SG copies
+through queue, pump and parser ownership with exact raw logical offsets and
+per-direction sequence positions. Local reader closure leaves its peer healthy;
+conflict, known gap and queue overflow fence both halves. A shared short lock
+serializes fault publication with semantic admission, without holding it through
+handlers. Unconverted legacy readers retain their existing behavior.
+
+CLI HTTP adopts separate directional readers and atomic message handoff. Headers
+and captured body previews remain owned; discarded body tails and validated chunk
+framing release ranges promptly. `HTTPStreamFactoryConfig.MaxHeaderBytes` adds a
+resident metadata bound of 1 MiB by default across start lines, headers and
+trailers, with individual chunk-size lines bounded separately. This is an
+operational resource limit, not a performance acceptance gate. The worker cap
+counts each direction and serializes reservation with shutdown. Normal shutdown
+interrupts and joins copy/parser/pump workers; replay drains native EOF first.
+Standalone email reader adapters and scoped hunter SMTP sessions remain open.
 This coverage does not complete aggregate payload/contributor/metadata accounting.
 
 Comparison of the remaining bytes copied into application parsers or worker
@@ -645,6 +667,8 @@ Primary modules: [packet buffering](../../internal/pkg/capture/capture.go),
 - [ ] Extend conflict comparison to bytes retained by application parsers and worker queues, with explicit bounded ownership and release.
 - [x] Add sequence-aware application preflight and general runtime ownership for incomplete per-direction framing buffers and copied TLS payloads, trimming consumed bytes without retaining history.
 - [x] Preserve pending HTTP/TLS header authority, SSH parser/probe and pending-banner bytes, and live/offline SIP framing through exact consumption and semantic handoff checkpoints.
+- [x] Track opt-in bidirectional capture reader ownership through queue, pump, parser consumption and atomic handler handoff; adopt it for CLI HTTP with bounded headers, serialized directional worker admission and joined shutdown.
+- [x] Retain general SMTP transaction command/header/body evidence and conservative capture provenance inside the shared framing envelope; release metadata and evidence on transaction reset/completion and reject unrepresentable body counts before mutation.
 - [ ] Complete ownership comparison for pending derived metadata, SMTP previews, SSH parser internals, reader pipelines and SIP worker/parser buffers; include their metadata reservations in the shared envelope.
 - [ ] Bound scoped mail sessions, total retained bytes and per-session content/contributors; implement stale-session cleanup and explicit loss instead of silent oldest-packet discard.
 
@@ -2098,3 +2122,65 @@ or extra performance gate is introduced; remaining plan requirements stay open.
 
 `make GOFLAGS=-p=2 build-matrix verify-no-li` also passes supported role/LI
 builds, package compilation, vetting and non-LI implementation exclusion.
+
+### HTTP reader and general SMTP transaction ownership
+
+The shared capture adapter now offers an opt-in bidirectional connection with
+explicit consumed-range release and an atomic semantic handoff gate. Original SG
+copies remain comparable through queueing, pump writes, copied read-ahead and
+parser-held metadata. Reverse admission is attempted once per generation. Local
+reader closure stops and joins only that half; a known gap, queue loss or conflict
+fences both directions. Checked logical offsets reject representation overflow
+before wrap, and ordinary EOF still permits final semantic handoff.
+
+CLI HTTP adopts that adapter with separate parser workers and one session identity
+for both directions, including server-first capture. The configured worker cap
+counts directional workers and serializes reservation with shutdown. Retained
+headers and captured body previews remain comparable; discarded body tails and
+validated chunk framing release their logical ranges without releasing buffered
+lookahead. Handler admission releases only the completed message atomically with
+the shared fault check. Safe-reader cancellation interrupts the source and joins
+copy, cancellation, parser and pump workers. Replay closes admission and drains
+normal EOF before cancellation.
+
+The new typed `HTTPStreamFactoryConfig.MaxHeaderBytes` bounds start lines, headers
+and trailers together, defaulting to 1 MiB. Chunk-size lines use an individual bound
+rather than a cumulative streamed-body work limit; existing header/trailer counts
+remain. This adds a resident metadata limit and does not add a performance gate,
+request-method correlation or additional HTTP framing support.
+
+General SMTP now retains original MAIL/RCPT and pending DATA command, header,
+framing and body evidence under the existing shared 1 MiB connection envelope.
+Oversized pending transactions abort rather than stream unbounded unverifiable
+state. Body-size representation is checked before mutation. Replacement MAIL,
+RSET, QUIT and local DATA completion clear evidence and transaction fields. The
+capture scope and partial flags of retained envelope commands contribute to later
+envelope diagnostics and DATA completion; reset releases that provenance too.
+
+Native and parser regressions cover queue/pump/parser retention, release holes,
+sequence wrap, exact duplicates with new tails, normalized headers and body
+previews, independent directions, local refusal/closure, shared faults, EOF,
+near-limit logical counters, concurrent worker admission/shutdown and bounded
+headers/trailers. SMTP regressions cover command/body conflicts, many callbacks,
+opposite-direction envelope pressure, representation bounds, fresh generations,
+field reset and conservative transaction provenance.
+
+Standalone SMTP/IMAP/POP3/multiprotocol reader adapters still need directional
+ownership, admission and shutdown integration. Scoped hunter mail-session limits,
+producer-wide payload/contributor/metadata reservations and remote integrity
+telemetry remain open. The parent ownership and accounting tasks stay unchecked;
+no wire or durable format changes are introduced.
+
+`make GOFLAGS=-p=2 test` passes the complete all-tag, integration and LI suites.
+Complete affected race suites pass for capture, general event analysis, native
+reassembly, HTTP, email, VoIP, pipeline/adapters, processor/local source, hunter
+and TUI. Review of shared reader and HTTP cancellation/admission/checkpoints found
+no further actionable defect; SMTP review added the transaction-provenance fix
+and reset regressions before final verification.
+
+`make GOFLAGS=-p=2 build-matrix verify-no-li` passes supported non-CUDA role/LI
+compilation, vetting and non-LI exclusion. `make manual-check` passes 47 checks;
+German and Catalan cover all 6,107 current messages each. `make manual` builds and
+verifies every edition with the existing mdBook/gettext version warning. No new
+dependency, wire/durable format or performance acceptance gate is introduced.
+Live NIC/TAP, CUDA device and Windows native execution are not claimed.

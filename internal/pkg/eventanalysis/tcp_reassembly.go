@@ -116,6 +116,8 @@ type applicationStream struct {
 	marks                []reassemblyMark
 	email                *emailparser.Parser
 	emailMetadata        types.EmailMetadata
+	smtpEvidence         []byte
+	smtpRanges           []applicationSequenceRange
 	smtpInData           bool
 	smtpInBody           bool
 	smtpBody             strings.Builder
@@ -183,7 +185,8 @@ func (s *applicationStream) CompareRetainedOverlap(direction reassembly.TCPFlowD
 	if half != nil {
 		differing := compareApplicationRanges(half.buffer, half.bufferRanges, sequence, incoming) +
 			compareApplicationRanges(half.tlsHandshake, half.tlsRanges, sequence, incoming) +
-			compareApplicationRanges(half.tlsHeaders, half.tlsHeaderRanges, sequence, incoming)
+			compareApplicationRanges(half.tlsHeaders, half.tlsHeaderRanges, sequence, incoming) +
+			compareApplicationRanges(half.smtpEvidence, half.smtpRanges, sequence, incoming)
 		if differing != 0 {
 			return differing
 		}
@@ -311,9 +314,9 @@ func (s *applicationStream) ReassembledSG(sg reassembly.ScatterGather, _ reassem
 	half := s.applicationHalf(direction)
 	half.partial = half.partial || skip != 0
 	chunk := sg.Fetch(available)
-	retained := len(s.buffer)
+	retained := len(s.buffer) + len(s.smtpEvidence)
 	if s.reverse != nil {
-		retained += len(s.reverse.buffer)
+		retained += len(s.reverse.buffer) + len(s.reverse.smtpEvidence)
 	}
 	if retained+len(chunk) > maxReassembledApplicationBytes {
 		s.abortIntegrity()
@@ -362,6 +365,7 @@ func (s *applicationStream) abortIntegrity() {
 func (s *applicationStream) clearApplicationState() {
 	s.buffer, s.bufferStorage, s.marks = nil, nil, nil
 	s.email, s.emailMetadata = nil, types.EmailMetadata{}
+	s.smtpEvidence, s.smtpRanges = nil, nil
 	s.smtpInData, s.smtpInBody = false, false
 	s.smtpBody = strings.Builder{}
 	s.smtpBodySize, s.smtpBodyTruncated = 0, false
@@ -678,24 +682,28 @@ func (s *applicationStream) parseSMTP(fromServer bool) {
 		}
 		line := strings.TrimRight(string(s.buffer[:end+1]), "\r\n")
 		mark := s.contextThrough(end + 1)
-		s.consume(end + 1)
 		if !fromServer && s.smtpInData {
+			// Keep original framing and content, not normalized preview text. A
+			// pending completion still depends on every body byte and line ending.
+			if s.smtpInBody && line != "." && !s.canAddSMTPBody(line) {
+				s.abortIntegrity()
+				return
+			}
+			s.retainSMTPLine(end + 1)
+			s.consume(end + 1)
 			s.mergeSMTPContext(mark)
 			if line == "." {
 				metadata := &data.EmailMetadata{
 					MailFrom: s.emailMetadata.MailFrom, RcptTo: append([]string(nil), s.emailMetadata.RcptTo...),
 					Subject: s.emailMetadata.Subject, MessageId: s.emailMetadata.MessageID,
-					ContentType: s.emailMetadata.ContentType, BodySize: int32(s.smtpBodySize), // #nosec G115 -- bounded by the reassembly limit
+					ContentType: s.emailMetadata.ContentType, BodySize: int32(s.smtpBodySize), // #nosec G115 -- checked before every addition
 					BodyTruncated: s.smtpBodyTruncated,
 				}
 				if s.runtime.cfg.IncludeEmailBodyPreview {
 					metadata.BodyPreview = s.smtpBody.String()
 				}
 				s.emit(s.smtpContext.ctx, s.smtpContext.ci, nil, nil, metadata)
-				s.smtpInData, s.smtpInBody = false, false
-				s.smtpBody.Reset()
-				s.smtpBodySize, s.smtpBodyTruncated = 0, false
-				s.smtpContextSet = false
+				s.resetSMTPTransaction()
 				continue
 			}
 			if !s.smtpInBody {
@@ -706,16 +714,40 @@ func (s *applicationStream) parseSMTP(fromServer bool) {
 			s.captureSMTPBody(line)
 			continue
 		}
-		recognized := s.email.ParseLine(line, &s.emailMetadata, fromServer)
-		if recognized && !fromServer && s.emailMetadata.Command == "DATA" {
-			s.smtpInData = true
-			s.smtpInBody = false
-			s.smtpContext, s.smtpContextSet = mark, true
+		// The parser is stateless. Parse commands into fresh diagnostics so a
+		// stale DATA command or unrelated HELO/banner cannot acquire authority.
+		parsed := types.EmailMetadata{}
+		recognized := s.email.ParseLine(line, &parsed, fromServer)
+		if recognized && !fromServer {
+			switch parsed.Command {
+			case "MAIL":
+				s.resetSMTPTransaction()
+				s.emailMetadata.MailFrom = parsed.MailFrom
+				s.retainSMTPLine(end + 1)
+				s.mergeSMTPContext(mark)
+			case "RCPT":
+				s.emailMetadata.RcptTo = append(s.emailMetadata.RcptTo, parsed.RcptTo...)
+				s.retainSMTPLine(end + 1)
+				s.mergeSMTPContext(mark)
+			case "DATA":
+				s.retainSMTPLine(end + 1)
+				s.smtpInData = true
+				s.mergeSMTPContext(mark)
+			case "RSET", "QUIT":
+				s.resetSMTPTransaction()
+			}
 		}
-		if !recognized && s.emailMetadata.Subject == "" && s.emailMetadata.MessageID == "" {
+		s.consume(end + 1)
+		if !recognized {
 			continue
 		}
-		metadata := &data.EmailMetadata{MailFrom: s.emailMetadata.MailFrom, RcptTo: append([]string(nil), s.emailMetadata.RcptTo...), Subject: s.emailMetadata.Subject, MessageId: s.emailMetadata.MessageID}
+		metadata := &data.EmailMetadata{MailFrom: s.emailMetadata.MailFrom, RcptTo: append([]string(nil), s.emailMetadata.RcptTo...)}
+		// Diagnostics may expose the pending transaction envelope too. Its
+		// retained commands contribute conservative scope and partial flags,
+		// while this line continues to supply the observation timestamp.
+		if s.smtpContextSet {
+			mark = mergeCaptureMarks(s.smtpContext, mark)
+		}
 		s.emit(mark.ctx, mark.ci, nil, nil, metadata)
 	}
 }

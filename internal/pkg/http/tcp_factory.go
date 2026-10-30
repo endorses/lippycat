@@ -29,6 +29,10 @@ type HTTPMessageHandler interface {
 
 // httpStreamFactory manages TCP stream creation for HTTP.
 type httpStreamFactory struct {
+	admissionMu      sync.Mutex
+	readers          map[*capture.TCPStreamReader]struct{}
+	shutdownOnce     sync.Once
+	shutdownDone     chan struct{}
 	ctx              context.Context
 	cancel           context.CancelFunc
 	activeGoroutines int64
@@ -44,8 +48,9 @@ type httpStreamFactory struct {
 	portsMu     sync.RWMutex
 
 	// Body capture configuration
-	captureBody bool
-	maxBodySize int
+	captureBody    bool
+	maxBodySize    int
+	maxHeaderBytes int
 }
 
 // HTTPStreamFactoryConfig holds configuration for the factory.
@@ -55,7 +60,12 @@ type HTTPStreamFactoryConfig struct {
 	ServerPorts     []uint16
 	CaptureBody     bool // Enable body content capture
 	MaxBodySize     int  // Maximum body size to capture (bytes), 0 = default 64KB
+	MaxHeaderBytes  int  // Maximum start/header/trailer bytes per message; 0 = default 1 MiB.
 }
+
+// DefaultMaxHTTPHeaderBytes follows the existing general application framing
+// envelope, bounding retained HTTP metadata independently of streamed body size.
+const DefaultMaxHTTPHeaderBytes = 1 << 20
 
 // DefaultHTTPStreamFactoryConfig returns default configuration.
 func DefaultHTTPStreamFactoryConfig() HTTPStreamFactoryConfig {
@@ -91,15 +101,22 @@ func NewHTTPStreamFactory(ctx context.Context, handler HTTPMessageHandler, confi
 		maxBodySize = 64 * 1024 // 64KB default
 	}
 
+	maxHeaders := config.MaxHeaderBytes
+	if maxHeaders <= 0 {
+		maxHeaders = DefaultMaxHTTPHeaderBytes
+	}
 	factory := &httpStreamFactory{
-		ctx:           ctx,
-		cancel:        cancel,
-		maxGoroutines: config.MaxGoroutines,
-		handler:       handler,
-		cleanupTicker: time.NewTicker(config.CleanupInterval),
-		serverPorts:   make(map[uint16]bool),
-		captureBody:   config.CaptureBody,
-		maxBodySize:   maxBodySize,
+		readers:        make(map[*capture.TCPStreamReader]struct{}),
+		shutdownDone:   make(chan struct{}),
+		maxHeaderBytes: maxHeaders,
+		ctx:            ctx,
+		cancel:         cancel,
+		maxGoroutines:  config.MaxGoroutines,
+		handler:        handler,
+		cleanupTicker:  time.NewTicker(config.CleanupInterval),
+		serverPorts:    make(map[uint16]bool),
+		captureBody:    config.CaptureBody,
+		maxBodySize:    maxBodySize,
 	}
 
 	// Initialize server ports map
@@ -116,38 +133,40 @@ func NewHTTPStreamFactory(ctx context.Context, handler HTTPMessageHandler, confi
 
 // New creates a new HTTP stream (implements reassembly.StreamFactory).
 func (f *httpStreamFactory) New(net, transport gopacket.Flow, tcp *layers.TCP, ac reassembly.AssemblerContext) reassembly.Stream {
-	rs, reader := capture.NewTCPHalfStream()
-
-	// Check goroutine limit
-	current := atomic.LoadInt64(&f.activeGoroutines)
-	if current >= int64(f.maxGoroutines) {
-		logger.Warn("HTTP stream dropped: goroutine limit reached",
-			"active", current,
-			"max", f.maxGoroutines)
-		// Close the reader so the adapter's pump goroutine exits.
-		_ = reader.Close()
-		return rs
-	}
-
-	// Determine if this is from server (source port is a known server port)
-	srcPort := uint16(transport.Src().Raw()[0])<<8 | uint16(transport.Src().Raw()[1])
-
-	isFromServer := f.isServerPort(srcPort)
-
-	// Create session ID from flow
 	sessionID := createHTTPSessionID(net, transport)
-
-	// Create and start stream
-	stream := createHTTPStream(reader, f.ctx, f, net, transport.Reverse(), isFromServer, sessionID)
-
-	atomic.AddInt64(&f.activeGoroutines, 1)
-	f.streamWorkers.Add(1)
-	go func() {
-		defer f.streamWorkers.Done()
-		stream.run()
-	}()
-
-	return rs
+	connection := capture.NewTCPStreamConnection(func(c *capture.TCPStreamConnection, direction reassembly.TCPFlowDirection) bool {
+		f.admissionMu.Lock()
+		defer f.admissionMu.Unlock()
+		if atomic.LoadInt32(&f.closed) != 0 || f.ctx.Err() != nil || atomic.LoadInt64(&f.activeGoroutines) >= int64(f.maxGoroutines) {
+			return false
+		}
+		// Admission is serialized with shutdown and reserves the same worker
+		// budget for each direction before creating a pipe pump or worker.
+		reader := c.NewHalf(direction)
+		if reader == nil {
+			return false
+		}
+		network, tcpFlow := net, transport
+		if direction == reassembly.TCPDirServerToClient {
+			network, tcpFlow = network.Reverse(), tcpFlow.Reverse()
+		}
+		src := tcpFlow.Src().Raw()
+		isFromServer := len(src) == 2 && f.isServerPort(uint16(src[0])<<8|uint16(src[1]))
+		stream := createHTTPStream(reader, f.ctx, f, network, tcpFlow.Reverse(), isFromServer, sessionID)
+		f.readers[reader] = struct{}{}
+		atomic.AddInt64(&f.activeGoroutines, 1)
+		f.streamWorkers.Add(1)
+		go func() {
+			defer f.streamWorkers.Done()
+			defer func() { f.admissionMu.Lock(); delete(f.readers, reader); f.admissionMu.Unlock() }()
+			stream.run()
+		}()
+		return true
+	})
+	if connection == nil {
+		return nil
+	}
+	return connection
 }
 
 // isServerPort checks if a port is configured as a server port.
@@ -198,16 +217,36 @@ func (f *httpStreamFactory) Close() {
 	_ = f.Shutdown()
 }
 
+// closeAdmission also protects replay's drain-before-cancel boundary: no worker
+// can call WaitGroup.Add once the drain starts.
+func (f *httpStreamFactory) closeAdmission() {
+	f.admissionMu.Lock()
+	atomic.StoreInt32(&f.closed, 1)
+	f.admissionMu.Unlock()
+}
+
 func (f *httpStreamFactory) Shutdown() error {
-	if !atomic.CompareAndSwapInt32(&f.closed, 0, 1) {
-		return nil
-	}
-
-	f.cancel()
-	f.cleanupTicker.Stop()
-	f.allWorkers.Wait()
-
-	logger.Info("HTTP stream factory closed")
+	f.shutdownOnce.Do(func() {
+		f.closeAdmission()
+		f.cancel()
+		f.cleanupTicker.Stop()
+		f.admissionMu.Lock()
+		readers := make([]*capture.TCPStreamReader, 0, len(f.readers))
+		for reader := range f.readers {
+			readers = append(readers, reader)
+		}
+		f.admissionMu.Unlock()
+		for _, reader := range readers {
+			if err := reader.Close(); err != nil {
+				logger.Error("Failed to close HTTP reader", "operation", "shutdown", "error", err)
+			}
+		}
+		f.allWorkers.Wait()
+		f.streamWorkers.Wait()
+		logger.Info("HTTP stream factory closed")
+		close(f.shutdownDone)
+	})
+	<-f.shutdownDone
 	return nil
 }
 

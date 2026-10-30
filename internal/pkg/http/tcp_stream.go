@@ -7,6 +7,9 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"math"
+
+	"github.com/endorses/lippycat/internal/pkg/capture"
 	"strconv"
 	"strings"
 	"sync"
@@ -30,6 +33,8 @@ type HTTPStream struct {
 	isFromServer bool
 	sessionID    string
 	parser       *Parser
+	ownership    *capture.TCPStreamReader
+	headerBytes  int
 
 	// Body capture state
 	bodyBuffer     strings.Builder     // Accumulated body content
@@ -43,83 +48,155 @@ type HTTPStream struct {
 
 // safeHTTPReader wraps a reassembled byte stream to provide interruptible reads.
 type safeHTTPReader struct {
-	pipeReader *io.PipeReader
-	pipeWriter *io.PipeWriter
-	bufReader  *bufio.Reader
-	ctx        context.Context
-	cancel     context.CancelFunc
-	copyDone   chan struct{}
-	closeOnce  sync.Once
+	pipeReader    *io.PipeReader
+	pipeWriter    *io.PipeWriter
+	bufReader     *bufio.Reader
+	ctx           context.Context
+	cancel        context.CancelFunc
+	source        io.Reader
+	copyDone      chan struct{}
+	watchDone     chan struct{}
+	interruptOnce sync.Once
+	closeOnce     sync.Once
+	consumed      int64
+}
+
+func logHTTPPipeClose(operation string, err error) {
+	if err != nil {
+		logger.Error("Failed to close HTTP stream pipe", "operation", operation, "error", err)
+	}
 }
 
 func newSafeHTTPReader(reader io.Reader, ctx context.Context) *safeHTTPReader {
-	pipeReader, pipeWriter := io.Pipe()
+	pr, pw := io.Pipe()
 	ctx, cancel := context.WithCancel(ctx)
-
-	sr := &safeHTTPReader{
-		pipeReader: pipeReader,
-		pipeWriter: pipeWriter,
-		bufReader:  bufio.NewReader(pipeReader),
-		ctx:        ctx,
-		cancel:     cancel,
-		copyDone:   make(chan struct{}),
-	}
-
-	// Start copy goroutine
+	sr := &safeHTTPReader{pipeReader: pr, pipeWriter: pw, bufReader: bufio.NewReader(pr), ctx: ctx, cancel: cancel, source: reader, copyDone: make(chan struct{}), watchDone: make(chan struct{})}
 	go func() {
 		defer close(sr.copyDone)
-		defer pipeWriter.Close()
-
+		defer func() { logHTTPPipeClose("close_copy_writer", pw.Close()) }()
 		if reader == nil {
-			pipeWriter.CloseWithError(io.ErrClosedPipe)
+			logHTTPPipeClose("nil_source", pw.CloseWithError(io.ErrClosedPipe))
 			return
 		}
-
 		buf := make([]byte, 4096)
 		for {
-			select {
-			case <-ctx.Done():
+			if ctx.Err() != nil {
 				return
-			default:
 			}
-
 			n, err := reader.Read(buf)
 			if n > 0 {
-				if _, writeErr := pipeWriter.Write(buf[:n]); writeErr != nil {
+				if _, writeErr := pw.Write(buf[:n]); writeErr != nil {
 					return
 				}
 			}
 			if err != nil {
 				if err != io.EOF {
-					pipeWriter.CloseWithError(err)
+					logHTTPPipeClose("copy_source_error", pw.CloseWithError(err))
 				}
 				return
 			}
 		}
 	}()
-
+	go func() {
+		defer close(sr.watchDone)
+		select {
+		case <-ctx.Done():
+			sr.interrupt()
+		case <-sr.copyDone:
+		}
+	}()
 	return sr
 }
 
+func (sr *safeHTTPReader) interrupt() {
+	sr.interruptOnce.Do(func() {
+		logHTTPPipeClose("interrupt_reader", sr.pipeReader.CloseWithError(sr.ctx.Err()))
+		logHTTPPipeClose("interrupt_writer", sr.pipeWriter.CloseWithError(sr.ctx.Err()))
+		// Production sources own an interruptible pipe. Finite readers used by
+		// parser helpers finish naturally after their downstream write is closed.
+		if closer, ok := sr.source.(io.Closer); ok {
+			logHTTPPipeClose("close_source", closer.Close())
+		}
+	})
+}
+
+func (sr *safeHTTPReader) consume(n int) error {
+	if int64(n) > math.MaxInt64-sr.consumed {
+		return fmt.Errorf("HTTP consumed offset exceeds representable range")
+	}
+	sr.consumed += int64(n)
+	return nil
+}
+
 func (sr *safeHTTPReader) ReadLine() (string, error) {
+	return sr.readLineLimit(DefaultMaxHTTPHeaderBytes)
+}
+
+func (sr *safeHTTPReader) readLineLimit(limit int) (string, error) {
 	if sr.ctx.Err() != nil {
 		return "", sr.ctx.Err()
 	}
-	return sr.bufReader.ReadString('\n')
+	if limit <= 0 {
+		return "", fmt.Errorf("HTTP header byte limit exceeded")
+	}
+	var line strings.Builder
+	for {
+		fragment, err := sr.bufReader.ReadSlice('\n')
+		if consumeErr := sr.consume(len(fragment)); consumeErr != nil {
+			return "", consumeErr
+		}
+		if len(fragment) > limit-line.Len() {
+			return "", fmt.Errorf("HTTP header byte limit exceeded")
+		}
+		line.Write(fragment)
+		if err == bufio.ErrBufferFull {
+			continue
+		}
+		return line.String(), err
+	}
 }
 
 func (sr *safeHTTPReader) Read(p []byte) (int, error) {
 	if sr.ctx.Err() != nil {
 		return 0, sr.ctx.Err()
 	}
-	return sr.bufReader.Read(p)
+	n, err := sr.bufReader.Read(p)
+	if consumeErr := sr.consume(n); consumeErr != nil {
+		return n, consumeErr
+	}
+	return n, err
 }
 
 func (sr *safeHTTPReader) close() {
 	sr.closeOnce.Do(func() {
 		sr.cancel()
-		sr.pipeReader.Close()
+		sr.interrupt()
+		<-sr.copyDone
+		<-sr.watchDone
+		sr.bufReader = nil
 	})
+}
+
+func (s *HTTPStream) headerLimit() int {
+	if s.factory != nil && s.factory.maxHeaderBytes > 0 {
+		return s.factory.maxHeaderBytes
+	}
+	return DefaultMaxHTTPHeaderBytes
+}
+func (s *HTTPStream) readHeaderLine() (string, error) {
+	line, err := s.safeReader.readLineLimit(s.headerLimit() - s.headerBytes)
+	s.headerBytes += len(line)
+	return line, err
+}
+func (s *HTTPStream) releaseRange(begin, end int64) {
+	if s.ownership != nil {
+		s.ownership.ReleaseRange(begin, end)
+	}
+}
+func (s *HTTPStream) discardThrough() {
+	if s.ownership != nil {
+		s.ownership.CommitThrough(s.safeReader.consumed)
+	}
 }
 
 func (s *HTTPStream) run() {
@@ -132,7 +209,7 @@ func (s *HTTPStream) run() {
 	defer func() {
 		s.safeReader.close()
 		// Close the reassembly reader so the adapter's pump goroutine unblocks.
-		_ = s.reader.Close()
+		logHTTPPipeClose("close_stream_reader", s.reader.Close())
 
 		if s.factory != nil {
 			atomic.AddInt64(&s.factory.activeGoroutines, -1)
@@ -151,8 +228,9 @@ func (s *HTTPStream) run() {
 		default:
 		}
 
-		// Read request/response line
-		line, err := s.safeReader.ReadLine()
+		// Read request/response line, bounded together with its headers/trailers.
+		s.headerBytes = 0
+		line, err := s.readHeaderLine()
 		if err != nil {
 			if err != io.EOF && s.ctx.Err() == nil {
 				logger.Debug("HTTP stream read error", "error", err)
@@ -162,6 +240,7 @@ func (s *HTTPStream) run() {
 
 		line = strings.TrimRight(line, "\r\n")
 		if line == "" {
+			s.discardThrough()
 			continue
 		}
 
@@ -184,10 +263,19 @@ func (s *HTTPStream) run() {
 				}
 			}
 
-			// Notify handler
+			// The gate and release are one transaction with overlap comparison.
+			// A handler admitted before a fault may finish; later handoffs cannot start.
+			if s.ownership != nil && !s.ownership.BeginHandoff(s.safeReader.consumed) {
+				return
+			}
 			if s.factory != nil && s.factory.handler != nil {
 				s.factory.handler.HandleHTTPMessage(metadata, s.sessionID, s.flow)
 			}
+			if s.ownership != nil {
+				s.ownership.EndHandoff()
+			}
+		} else {
+			s.discardThrough()
 		}
 	}
 }
@@ -195,7 +283,7 @@ func (s *HTTPStream) run() {
 // readHeaders reads HTTP headers until empty line.
 func (s *HTTPStream) readHeaders(metadata *types.HTTPMetadata) error {
 	for i := 0; i < 100; i++ {
-		line, err := s.safeReader.ReadLine()
+		line, err := s.readHeaderLine()
 		if err != nil {
 			return err
 		}
@@ -288,6 +376,10 @@ func (s *HTTPStream) appendBody(body *strings.Builder, total *int, maxSize int, 
 		return fmt.Errorf("HTTP body size exceeds representable range")
 	}
 	*total += len(data)
+	if s.safeReader != nil {
+		keep := min(len(data), max(0, maxSize-body.Len()))
+		s.releaseRange(s.safeReader.consumed-int64(len(data))+int64(keep), s.safeReader.consumed)
+	}
 	if remaining := maxSize - body.Len(); remaining > 0 {
 		if len(data) > remaining {
 			data = data[:remaining]
@@ -325,7 +417,8 @@ func (s *HTTPStream) readFixedBody(body *strings.Builder, total *int, maxSize in
 
 func (s *HTTPStream) readChunkedBody(body *strings.Builder, total *int, maxSize int) error {
 	for {
-		line, err := s.safeReader.ReadLine()
+		begin := s.safeReader.consumed
+		line, err := s.safeReader.readLineLimit(s.headerLimit())
 		if err != nil {
 			return err
 		}
@@ -334,13 +427,15 @@ func (s *HTTPStream) readChunkedBody(body *strings.Builder, total *int, maxSize 
 		if err != nil || size < 0 {
 			return fmt.Errorf("invalid HTTP chunk length")
 		}
+		s.releaseRange(begin, s.safeReader.consumed)
 		if size == 0 {
-			// Trailers terminate only at their empty line, never at an error.
 			for i := 0; i < 100; i++ {
-				line, err := s.safeReader.ReadLine()
+				begin = s.safeReader.consumed
+				line, err = s.readHeaderLine()
 				if err != nil {
 					return err
 				}
+				s.releaseRange(begin, s.safeReader.consumed)
 				if line == "\r\n" || line == "\n" {
 					return nil
 				}
@@ -350,13 +445,15 @@ func (s *HTTPStream) readChunkedBody(body *strings.Builder, total *int, maxSize 
 		if err := s.readFixedBody(body, total, maxSize, size); err != nil {
 			return err
 		}
-		line, err = s.safeReader.ReadLine()
+		begin = s.safeReader.consumed
+		line, err = s.safeReader.readLineLimit(2)
 		if err != nil {
 			return err
 		}
 		if line != "\r\n" && line != "\n" {
 			return fmt.Errorf("invalid HTTP chunk delimiter")
 		}
+		s.releaseRange(begin, s.safeReader.consumed)
 	}
 }
 
@@ -370,7 +467,9 @@ func createHTTPStream(
 	isFromServer bool,
 	sessionID string,
 ) *HTTPStream {
+	ownership, _ := reader.(*capture.TCPStreamReader)
 	return &HTTPStream{
+		ownership:    ownership,
 		reader:       reader,
 		ctx:          ctx,
 		factory:      factory,

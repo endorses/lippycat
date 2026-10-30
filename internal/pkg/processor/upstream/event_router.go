@@ -252,6 +252,9 @@ func NewEventRouter(manager *Manager, config EventRouterConfig) (*EventRouter, e
 	if manager == nil || config.SpoolDirectory == "" {
 		return nil, fmt.Errorf("new upstream event router: manager and spool directory are required")
 	}
+	if err := manager.validateConfiguredTransport(); err != nil {
+		return nil, err
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	r := &EventRouter{manager: manager, config: config, routes: make(map[eventRouteKey]*eventRoute), ctx: ctx, cancel: cancel}
 	if err := r.loadExisting(); err != nil {
@@ -262,6 +265,9 @@ func NewEventRouter(manager *Manager, config EventRouterConfig) (*EventRouter, e
 }
 
 func (r *EventRouter) loadExisting() error {
+	if err := r.manager.validateTransport(); err != nil {
+		return err
+	}
 	nodes, err := os.ReadDir(r.config.SpoolDirectory)
 	if os.IsNotExist(err) {
 		return nil
@@ -282,6 +288,9 @@ func (r *EventRouter) loadExisting() error {
 				continue
 			}
 			dir := filepath.Join(r.config.SpoolDirectory, node.Name(), sessionDir.Name())
+			if err := r.manager.validateTransport(); err != nil {
+				return err
+			}
 			spool, err := eventspool.Open(eventspool.Config{Directory: dir, MaxBytes: r.config.MaxBytes, MaxRecordBytes: r.config.MaxRecordBytes, MaxAge: r.config.MaxAge, Policy: r.config.Policy})
 			if err != nil {
 				return err
@@ -311,6 +320,9 @@ func (r *EventRouter) loadExisting() error {
 }
 
 func (r *EventRouter) HandleEvent(ctx context.Context, event events.Event) error {
+	if err := r.manager.validateTransport(); err != nil {
+		return err
+	}
 	if !r.manager.ForwardingEvents() {
 		return nil
 	}
@@ -355,6 +367,9 @@ func (r *EventRouter) HandleEvent(ctx context.Context, event events.Event) error
 }
 
 func (r *EventRouter) newRoute(nodeID, sessionID string) (*eventRoute, error) {
+	if err := r.manager.validateTransport(); err != nil {
+		return nil, err
+	}
 	dir := filepath.Join(r.config.SpoolDirectory, identityPathPart(nodeID), identityPathPart(sessionID))
 	spool, err := eventspool.Open(eventspool.Config{Directory: dir, MaxBytes: r.config.MaxBytes, MaxRecordBytes: r.config.MaxRecordBytes, MaxAge: r.config.MaxAge, Policy: r.config.Policy})
 	if err != nil {
@@ -429,6 +444,11 @@ func (r *EventRouter) serve(ctx context.Context, client *eventforwarding.Client)
 		service, generation := r.manager.eventGeneration()
 		if service == nil || generation == nil {
 			time.Sleep(100 * time.Millisecond)
+			continue
+		}
+		if err := r.manager.validateTransport(); err != nil {
+			logger.Warn("Upstream event stream rejected", "error", err)
+			r.manager.disconnectGeneration(generation)
 			continue
 		}
 		attemptCtx, cancelAttempt := context.WithCancel(ctx)

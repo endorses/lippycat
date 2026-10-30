@@ -52,6 +52,23 @@ func ProductionMode() bool {
 	return enabled || err != nil
 }
 
+// ValidateClientTransport checks the common production policy before a caller
+// acquires resources or dials, including when TLS is disabled. It does not
+// require client certificates; protocols may impose their own authentication.
+func ValidateClientTransport(tlsEnabled, skipVerify bool) error {
+	production, err := ValidateProductionMode()
+	if err != nil {
+		return err
+	}
+	if production && !tlsEnabled {
+		return fmt.Errorf("LIPPYCAT_PRODUCTION=true does not allow plaintext client connections")
+	}
+	if production && skipVerify {
+		return fmt.Errorf("LIPPYCAT_PRODUCTION=true blocks TLSSkipVerify=true (insecure certificate validation)")
+	}
+	return nil
+}
+
 // BuildServerCredentials creates TLS credentials for a gRPC server
 // Supports optional mutual TLS (mTLS) with client certificate verification
 func BuildServerCredentials(config ServerConfig) (credentials.TransportCredentials, error) {
@@ -112,9 +129,7 @@ func BuildServerCredentials(config ServerConfig) (credentials.TransportCredentia
 // BuildClientCredentials creates TLS credentials for a gRPC client
 // Supports optional mutual TLS (mTLS) with client certificate authentication
 func BuildClientCredentials(config ClientConfig) (credentials.TransportCredentials, error) {
-	// Check for production mode (via environment variable)
-	productionMode, err := ValidateProductionMode()
-	if err != nil {
+	if err := ValidateClientTransport(true, config.SkipVerify); err != nil {
 		return nil, err
 	}
 
@@ -135,9 +150,6 @@ func BuildClientCredentials(config ClientConfig) (credentials.TransportCredentia
 			"recommendation", "only use in testing environments",
 			"severity", "HIGH")
 
-		if productionMode {
-			return nil, fmt.Errorf("LIPPYCAT_PRODUCTION=true blocks TLSSkipVerify=true (insecure certificate validation)")
-		}
 	}
 
 	// Load CA certificate if provided

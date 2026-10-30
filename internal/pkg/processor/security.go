@@ -5,6 +5,7 @@ package processor
 import (
 	"fmt"
 
+	"github.com/endorses/lippycat/internal/pkg/processor/upstream"
 	"github.com/endorses/lippycat/internal/pkg/tlsutil"
 	"google.golang.org/grpc/credentials"
 )
@@ -23,6 +24,23 @@ func validateProcessorSecurityConfig(config Config) (credentials.TransportCreden
 		}
 		if !config.TLSClientAuth {
 			return nil, fmt.Errorf("LIPPYCAT_PRODUCTION=true requires TLSClientAuth=true for mutual TLS authentication")
+		}
+	}
+	if config.UpstreamAddr != "" || len(config.UpstreamProcessors) != 0 {
+		address := config.UpstreamAddr
+		if len(config.UpstreamProcessors) != 0 {
+			address = ""
+		}
+		if _, err := upstream.NormalizeTransportEndpoints(address, config.UpstreamProcessors, config.TLSEnabled); err != nil {
+			return nil, err
+		}
+		if err := tlsutil.ValidateClientTransport(config.TLSEnabled, false); err != nil {
+			return nil, err
+		}
+		if config.TLSEnabled {
+			if _, err := tlsutil.BuildClientCredentials(tlsutil.ClientConfig{CAFile: config.TLSCAFile, CertFile: config.TLSCertFile, KeyFile: config.TLSKeyFile}); err != nil {
+				return nil, fmt.Errorf("processor upstream TLS configuration: %w", err)
+			}
 		}
 	}
 	if !config.TLSEnabled {

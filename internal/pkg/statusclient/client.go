@@ -40,6 +40,9 @@ type StatusClient struct {
 
 // NewStatusClient creates a new status client connected to a processor
 func NewStatusClient(config ClientConfig) (*StatusClient, error) {
+	if err := tlsutil.ValidateClientTransport(config.TLSEnabled, config.TLSSkipVerify); err != nil {
+		return nil, err
+	}
 	if config.Address == "" {
 		return nil, fmt.Errorf("processor address is required")
 	}
@@ -51,7 +54,7 @@ func NewStatusClient(config ClientConfig) (*StatusClient, error) {
 	}
 
 	// Build dial options
-	opts := []grpc.DialOption{}
+	opts := tlsutil.ClientTransportPolicyDialOptions(config.TLSEnabled, config.TLSSkipVerify)
 
 	// Configure TLS if enabled
 	if config.TLSEnabled {

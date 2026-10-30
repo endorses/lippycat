@@ -121,6 +121,9 @@ func NewClientWithConfig(config *ClientConfig, handler types.EventHandler) (*Cli
 	if config == nil {
 		return nil, fmt.Errorf("remote client configuration is required")
 	}
+	if err := tlsutil.ValidateClientTransport(config.TLSEnabled, config.TLSSkipVerify); err != nil {
+		return nil, err
+	}
 	policy, err := eventconfig.Resolve(config.EventAnalysis)
 	if err != nil {
 		return nil, fmt.Errorf("monitoring event configuration: %w", err)
@@ -170,12 +173,12 @@ func NewClientWithConfig(config *ClientConfig, handler types.EventHandler) (*Cli
 	}
 
 	// Build dial options
-	opts := []grpc.DialOption{
+	opts := append(tlsutil.ClientTransportPolicyDialOptions(config.TLSEnabled, config.TLSSkipVerify),
 		grpc.WithContextDialer(func(ctx context.Context, addr string) (net.Conn, error) {
 			return dialer.DialContext(ctx, "tcp", addr)
 		}),
 		grpc.WithKeepaliveParams(keepaliveParams),
-	}
+	)
 
 	// Configure TLS if enabled
 	if config.TLSEnabled {

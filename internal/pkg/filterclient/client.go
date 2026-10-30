@@ -40,6 +40,9 @@ type FilterClient struct {
 
 // NewFilterClient creates a new filter client connected to a processor
 func NewFilterClient(config ClientConfig) (*FilterClient, error) {
+	if err := tlsutil.ValidateClientTransport(config.TLSEnabled, config.TLSSkipVerify); err != nil {
+		return nil, err
+	}
 	if config.Address == "" {
 		return nil, fmt.Errorf("processor address is required")
 	}
@@ -51,7 +54,7 @@ func NewFilterClient(config ClientConfig) (*FilterClient, error) {
 	}
 
 	// Build dial options
-	opts := []grpc.DialOption{}
+	opts := tlsutil.ClientTransportPolicyDialOptions(config.TLSEnabled, config.TLSSkipVerify)
 
 	// Configure TLS if enabled
 	if config.TLSEnabled {

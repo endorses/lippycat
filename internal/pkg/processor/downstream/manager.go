@@ -162,8 +162,15 @@ func (m *Manager) SetTopologyPublisher(publisher TopologyPublisher) {
 
 // Register registers a downstream processor
 func (m *Manager) Register(processorID, listenAddress, version string, contracts ...ForwardingContract) error {
+	opts, err := m.dialOptions()
+	if err != nil {
+		return err
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if err := m.validateTransport(); err != nil {
+		return err
+	}
 
 	now := time.Now()
 	contract := ForwardingContract{Mode: management.ForwardingMode_FORWARDING_MODE_PACKETS}
@@ -189,26 +196,6 @@ func (m *Manager) Register(processorID, listenAddress, version string, contracts
 
 		// Create new gRPC client FIRST before closing old connection
 		// This ensures the existing goroutine can use the new client immediately
-		var opts []grpc.DialOption
-		if m.tlsInsecure {
-			opts = append(opts, grpc.WithTransportCredentials(insecure.NewCredentials()))
-		} else {
-			tlsCreds, err := tlsutil.BuildClientCredentials(tlsutil.ClientConfig{
-				CAFile:             m.tlsCAFile,
-				CertFile:           m.tlsCertFile,
-				KeyFile:            m.tlsKeyFile,
-				SkipVerify:         m.tlsSkipVerify,
-				ServerNameOverride: m.tlsServerName,
-			})
-			if err != nil {
-				logger.Error("Failed to build TLS credentials for downstream processor on re-registration",
-					"processor_id", processorID,
-					"address", listenAddress,
-					"error", err)
-				return fmt.Errorf("build TLS credentials: %w", err)
-			}
-			opts = append(opts, grpc.WithTransportCredentials(tlsCreds))
-		}
 
 		// Create fresh connection directly (not through pool) to ensure it's valid
 		conn, err := grpc.DialContext(m.ctx, listenAddress, opts...)
@@ -255,26 +242,6 @@ func (m *Manager) Register(processorID, listenAddress, version string, contracts
 		"version", version)
 
 	// Create gRPC client to this downstream processor using connection pool
-	var opts []grpc.DialOption
-	if m.tlsInsecure {
-		opts = append(opts, grpc.WithTransportCredentials(insecure.NewCredentials()))
-	} else {
-		tlsCreds, err := tlsutil.BuildClientCredentials(tlsutil.ClientConfig{
-			CAFile:             m.tlsCAFile,
-			CertFile:           m.tlsCertFile,
-			KeyFile:            m.tlsKeyFile,
-			SkipVerify:         m.tlsSkipVerify,
-			ServerNameOverride: m.tlsServerName,
-		})
-		if err != nil {
-			logger.Error("Failed to build TLS credentials for downstream processor",
-				"processor_id", processorID,
-				"address", listenAddress,
-				"error", err)
-			return fmt.Errorf("build TLS credentials: %w", err)
-		}
-		opts = append(opts, grpc.WithTransportCredentials(tlsCreds))
-	}
 
 	conn, err := grpcpool.Get(m.connPool, m.ctx, listenAddress, opts...)
 	if err != nil {
@@ -361,6 +328,9 @@ func (m *Manager) Get(processorID string) *ProcessorInfo {
 
 // GetTopology recursively queries all downstream processors for their topology
 func (m *Manager) GetTopology(ctx context.Context, myProcessorID string, myStatus management.ProcessorStatus, myUpstream string, myHunters []*management.ConnectedHunter, nodeType management.NodeType, captureInterfaces []string) (*management.ProcessorNode, error) {
+	if err := m.validateTransport(); err != nil {
+		return nil, err
+	}
 	m.mu.RLock()
 	downstreams := make([]*ProcessorInfo, 0, len(m.downstreams))
 	for _, proc := range m.downstreams {
@@ -417,6 +387,9 @@ func (m *Manager) GetTopology(ctx context.Context, myProcessorID string, myStatu
 // This should be called after a downstream processor registers to start receiving
 // real-time topology updates from it.
 func (m *Manager) SubscribeToDownstream(proc *ProcessorInfo) error {
+	if err := m.validateTransport(); err != nil {
+		return err
+	}
 	// Create context for this subscription
 	ctx, cancel := context.WithCancel(m.ctx)
 
@@ -600,6 +573,9 @@ func (m *Manager) receiveTopologyUpdates(proc *ProcessorInfo, stream management.
 // After reconnection, it queries GetTopology() to get the full state (including hunters)
 // and publishes a PROCESSOR_CONNECTED event with the complete topology.
 func (m *Manager) reconnectTopologyStream(proc *ProcessorInfo) error {
+	if err := m.validateTransport(); err != nil {
+		return err
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -781,6 +757,9 @@ func (m *Manager) Shutdown(timeout time.Duration) {
 //
 // Returns the filter update result or an error with chain context.
 func (m *Manager) ForwardUpdateFilter(ctx context.Context, downstreamID string, req *management.ProcessorFilterRequest, processorPath []string, currentProcessorID string) (*management.FilterUpdateResult, error) {
+	if err := m.validateTransport(); err != nil {
+		return nil, err
+	}
 	downstream := m.Get(downstreamID)
 	if downstream == nil {
 		logger.Error("Downstream processor not found for forwarding",
@@ -835,6 +814,9 @@ func (m *Manager) ForwardUpdateFilter(ctx context.Context, downstreamID string, 
 //
 // Returns the filter update result or an error with chain context.
 func (m *Manager) ForwardDeleteFilter(ctx context.Context, downstreamID string, req *management.ProcessorFilterDeleteRequest, processorPath []string, currentProcessorID string) (*management.FilterUpdateResult, error) {
+	if err := m.validateTransport(); err != nil {
+		return nil, err
+	}
 	downstream := m.Get(downstreamID)
 	if downstream == nil {
 		logger.Error("Downstream processor not found for forwarding",
@@ -887,6 +869,9 @@ func (m *Manager) ForwardDeleteFilter(ctx context.Context, downstreamID string, 
 //
 // Returns the filter response or an error with chain context.
 func (m *Manager) ForwardGetFilters(ctx context.Context, downstreamID string, req *management.ProcessorFilterQuery, processorPath []string, currentProcessorID string) (*management.FilterResponse, error) {
+	if err := m.validateTransport(); err != nil {
+		return nil, err
+	}
 	downstream := m.Get(downstreamID)
 	if downstream == nil {
 		logger.Error("Downstream processor not found for forwarding",
@@ -1062,6 +1047,30 @@ func (m *Manager) performHealthCheck(interval time.Duration) {
 // GetPoolStats returns statistics about the connection pool
 func (m *Manager) GetPoolStats() grpcpool.Stats {
 	return grpcpool.GetStats(m.connPool)
+}
+
+func (m *Manager) validateTransport() error {
+	return tlsutil.ValidateClientTransport(!m.tlsInsecure, m.tlsSkipVerify)
+}
+
+// dialOptions validates configured credentials before registration changes any
+// downstream identity/profile state. Reused RPCs retain cheap policy guards.
+func (m *Manager) dialOptions() ([]grpc.DialOption, error) {
+	if err := m.validateTransport(); err != nil {
+		return nil, err
+	}
+	opts := tlsutil.ClientTransportPolicyDialOptions(!m.tlsInsecure, m.tlsSkipVerify)
+	if m.tlsInsecure {
+		return append(opts, grpc.WithTransportCredentials(insecure.NewCredentials())), nil
+	}
+	credentials, err := tlsutil.BuildClientCredentials(tlsutil.ClientConfig{
+		CAFile: m.tlsCAFile, CertFile: m.tlsCertFile, KeyFile: m.tlsKeyFile,
+		SkipVerify: m.tlsSkipVerify, ServerNameOverride: m.tlsServerName,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("build downstream TLS credentials: %w", err)
+	}
+	return append(opts, grpc.WithTransportCredentials(credentials)), nil
 }
 
 // Close closes all downstream connections and cancels topology subscriptions

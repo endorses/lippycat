@@ -41,3 +41,21 @@ func TestInvalidProductionModeRejectsCredentialBuildersBeforeFileAccess(t *testi
 	require.ErrorContains(t, err, "LIPPYCAT_PRODUCTION must be true or false")
 	require.NotContains(t, err.Error(), "sensitive-invalid")
 }
+
+func TestClientTransportPolicyPreservesDisabledAndVerifiedTLSModes(t *testing.T) {
+	for _, production := range []string{"", " \t", "false", " FaLsE "} {
+		t.Setenv("LIPPYCAT_PRODUCTION", production)
+		require.NoError(t, ValidateClientTransport(false, false))
+		require.NoError(t, ValidateClientTransport(true, true))
+	}
+	t.Setenv("LIPPYCAT_PRODUCTION", "TRUE")
+	require.NoError(t, ValidateClientTransport(true, false), "generic client policy must not require client certificates")
+	require.Error(t, ValidateClientTransport(false, false))
+	require.Error(t, ValidateClientTransport(true, true))
+	t.Setenv("LIPPYCAT_PRODUCTION", "sensitive-invalid")
+	for _, enabled := range []bool{false, true} {
+		err := ValidateClientTransport(enabled, false)
+		require.ErrorContains(t, err, "must be true or false")
+		require.NotContains(t, err.Error(), "sensitive-invalid")
+	}
+}

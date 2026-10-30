@@ -122,15 +122,8 @@ func NewManager(config Config, packetsForwarded *atomic.Uint64) *Manager {
 	if config.OutboundQueueSize <= 0 {
 		config.OutboundQueueSize = defaultOutboundQueueSize
 	}
-	endpoints, endpointErr := failover.NormalizeEndpoints(config.Address, config.Endpoints)
+	endpoints, endpointErr := NormalizeTransportEndpoints(config.Address, config.Endpoints, config.TLSEnabled)
 	config.Endpoints = endpoints
-	if !config.TLSEnabled {
-		for _, endpoint := range endpoints {
-			if endpoint.TLSServerName != "" {
-				endpointErr = errors.Join(endpointErr, errors.New("tls_server_name requires TLS"))
-			}
-		}
-	}
 	normalized, configErr := failover.NormalizeConfig(config.Failover)
 	config.Failover = normalized
 	ctx, cancel := context.WithCancel(context.Background())
@@ -149,6 +142,9 @@ func NewManager(config Config, packetsForwarded *atomic.Uint64) *Manager {
 // Start begins the upstream connection manager (runs in background)
 // It handles initial connection and automatic reconnection on failure.
 func (m *Manager) Start() error {
+	if err := m.validateConfiguredTransport(); err != nil {
+		return err
+	}
 	if m.configErr != nil {
 		return m.configErr
 	}
@@ -258,13 +254,11 @@ func (m *Manager) connectAndRegister() error {
 }
 
 func (m *Manager) connectEndpoint(endpoint failover.Endpoint) error {
+	if err := m.validateTransport(); err != nil {
+		return err
+	}
 	attemptCtx, cancelAttempt := context.WithTimeout(m.ctx, m.config.Failover.AttemptTimeout)
 	defer cancelAttempt()
-	if m.config.OnEndpoint != nil {
-		if err := m.config.OnEndpoint(attemptCtx, endpoint); err != nil {
-			return err
-		}
-	}
 	logger.Info("Connecting to upstream processor", "addr", endpoint.Address)
 
 	// Create gRPC connection with TLS if enabled
@@ -278,6 +272,7 @@ func (m *Manager) connectEndpoint(endpoint failover.Endpoint) error {
 			PermitWithoutStream: true,             // Send pings even without active streams
 		}),
 	}
+	opts = append(opts, tlsutil.ClientTransportPolicyDialOptions(m.config.TLSEnabled, false)...)
 
 	if m.config.TLSEnabled {
 		tlsCreds, err := tlsutil.BuildClientCredentials(tlsutil.ClientConfig{
@@ -295,6 +290,14 @@ func (m *Manager) connectEndpoint(endpoint failover.Endpoint) error {
 		opts = append(opts, grpc.WithTransportCredentials(insecure.NewCredentials()))
 		logger.Warn("Using insecure upstream connection (no TLS)",
 			"security_risk", "packet data transmitted in cleartext")
+	}
+	if m.config.OnEndpoint != nil {
+		if err := m.config.OnEndpoint(attemptCtx, endpoint); err != nil {
+			return err
+		}
+	}
+	if err := m.validateTransport(); err != nil {
+		return err
 	}
 
 	conn, err := grpcpool.Get(m.connPool, attemptCtx, endpoint.Address, opts...)
@@ -629,6 +632,11 @@ func (m *Manager) TryForward(batch *data.PacketBatch) bool {
 	if batch == nil {
 		return false
 	}
+	if err := m.validateTransport(); err != nil {
+		m.recordDropped(batch, "transport policy rejected forwarding")
+		logger.Warn("Upstream packet forwarding rejected", "error", err)
+		return false
+	}
 	m.mu.Lock()
 	generation := m.generation
 	m.mu.Unlock()
@@ -719,6 +727,12 @@ func (m *Manager) sendBatches(generation *connection) {
 			// send another batch on this obsolete generation.
 			if generation.ctx.Err() != nil {
 				m.recordDropped(batch, "generation cancelled")
+				return
+			}
+			if err := m.validateTransport(); err != nil {
+				m.recordDropped(batch, "transport policy rejected send")
+				logger.Warn("Upstream packet send rejected", "error", err)
+				m.disconnectGeneration(generation)
 				return
 			}
 			generation.inFlight.Add(1)
@@ -844,6 +858,27 @@ func (m *Manager) ActiveAddress() string { m.mu.Lock(); defer m.mu.Unlock(); ret
 
 // Configured is independent of current upstream availability.
 func (m *Manager) Configured() bool { return len(m.config.Endpoints) > 0 }
+
+// validateTransport checks current production policy without rereading
+// credential files or changing an already verified TLS session.
+func (m *Manager) validateTransport() error {
+	return tlsutil.ValidateClientTransport(m.config.TLSEnabled, false)
+}
+
+func (m *Manager) validateConfiguredTransport() error {
+	if err := m.validateTransport(); err != nil {
+		return err
+	}
+	if m.configErr != nil {
+		return m.configErr
+	}
+	if m.config.TLSEnabled {
+		if _, err := tlsutil.BuildClientCredentials(tlsutil.ClientConfig{CAFile: m.config.TLSCAFile, CertFile: m.config.TLSCertFile, KeyFile: m.config.TLSKeyFile}); err != nil {
+			return fmt.Errorf("upstream TLS configuration: %w", err)
+		}
+	}
+	return nil
+}
 
 func (m *Manager) eventGeneration() (eventsv1.EventServiceClient, *connection) {
 	m.mu.Lock()

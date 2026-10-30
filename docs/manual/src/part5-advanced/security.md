@@ -421,6 +421,10 @@ Lippycat does not currently implement CRL or OCSP checking. To revoke a compromi
 
 `LIPPYCAT_PRODUCTION` accepts `true` or `false` case-insensitively after trimming whitespace. Unset, empty, or whitespace-only values disable production mode; any other nonempty value stops startup without printing that value. Production mode blocks plaintext transport and skipped certificate verification. Processor and tap serving require mutual TLS, including client-certificate authentication; API keys do not replace that requirement.
 
+Production transport policy also covers remote administration and monitoring, processor upstream forwarding, and connections to downstream processors. Plaintext transport and enabled certificate-verification skipping are rejected before dialing; new requests and outgoing stream sends on reused connections are checked again. Reconnects and forwarding recovery enforce the same policy. Recovery checks transport settings and configured credentials before opening retained forwarding spools.
+
+The client policy permits verified TLS without a client certificate. Supply `--tls-cert` and `--tls-key` when the receiving server requires mutual TLS, as production processor and tap servers do.
+
 Enable production mode with:
 
 <!-- i18n:skip -->

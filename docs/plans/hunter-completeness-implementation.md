@@ -2,7 +2,7 @@
 
 Date: 2026-10-30
 
-Status: In progress; configuration, authentication, capture activation, attribution, pacing, effective-policy projection, capture records, selected-file aliases and role transport preflight increments verified
+Status: In progress; configuration, selection, capture, pacing and transport-policy increments verified
 
 Branch: `main`
 
@@ -198,7 +198,7 @@ Primary files: [root variants](../../cmd/root_hunter.go),
 - [ ] Validate interface/backend selection and TLS roots/client certificate-key pairs early. Normalize the production boolean case-insensitively and reject insecure production combinations before activation.
 - [x] Resolve the role's `insecure`, hunter/watch `tls.skip_verify` and tap/processor `tls.client_auth` switches with strict boolean input and explicit-false precedence. Preserve compatible root `insecure` file fallback without letting generic getters mask the role's canonical setting.
 - [x] Reject malformed production mode at hunt/tap/process/watch CLI preflight and hunter/processor library construction; enforce the existing production TLS/mTLS rules before their debug listeners, capture, stores or output initialization. Keep the broader direct-client egress audit separate.
-- [ ] Apply the same production plaintext/verification policy to typed gRPC management, remote-capture and processor routing clients before dial, registration mutation, pool/callback access or recovered-event store initialization; recheck reconnect paths without imposing a new client-certificate requirement.
+- [x] Apply the same production plaintext/verification policy to typed gRPC management, remote-capture and processor routing clients before dial, registration mutation, pool/callback access or recovered-event store initialization; recheck reconnect paths without imposing a new client-certificate requirement.
 - [x] Preserve verified TLS/mTLS for reliable raw delivery and the current TLS 1.3 floor. Record and test any explicit verified TLS 1.2 interoperability decision before changing the supported security policy; never weaken it automatically to connect a peer.
 - [x] Add a hunter API-key setting with 1–4,096 printable ASCII bytes; redact before formatting errors and attach `x-api-key` to registration, heartbeat, filters, policy/media controls, packet/event streams and reconnect RPCs. Keep credential use within the required transport policy.
 - [ ] Expose requested/effective values, units, scope and active/inapplicable/unsupported status in configuration diagnostics without secrets.
@@ -662,7 +662,7 @@ under all six role tags. The hook tests observe normalized aliases and sanitized
 conflict failures before publication. No dependency, wire or storage format
 changes are introduced.
 
-### Transport switches and production preflight increment
+### Transport switches and production preflight increment (`42426f6a`)
 
 Canonical role `insecure` values now reach the checked runtime configuration;
 changed CLI flags (including explicit false) outrank documented environment
@@ -713,3 +713,45 @@ storage format changes are introduced. CUDA device checks remain unexecuted.
 Command/security references and both manual translations describe the migration;
 `make manual-check manual` passes 47 tests, covers all 6,022 current messages in
 German/Catalan and builds all three editions.
+
+### Typed gRPC client and routing transport policy
+
+Filter/status clients and remote capture (including its legacy plaintext
+constructor) now validate production policy before dialing. Upstream and
+downstream managers use the same guard before callbacks, pool access,
+registration changes and reconnects. Their private immutable transport pools do
+not mix configurations. Shared chained RPC interceptors additionally protect
+cached clients, new stream requests and outgoing stream sends/close operations.
+They do not reload credential files per message or retroactively close receive
+streams. These guards supplement early validation; they supply no transport
+credentials themselves.
+
+Event-router construction checks configured transport before recovering retained
+spools, and new-route admission repeats the policy check. Existing malformed
+upstream endpoint errors now precede recovery too. A shared pure endpoint
+normalizer retains the existing rule that a plaintext endpoint cannot specify a
+TLS server name. Active-upstream processor construction reuses it and validates
+configured client credentials before filter, packet/call output, keylog and spool
+state. Inactive upstream behavior is unchanged.
+
+This is the existing production plaintext/verification rule, not a new generic
+client-certificate requirement. Actual verified TLS 1.3 connections succeed
+without a client certificate when the receiving server allows that authentication
+profile; production lippycat processor/tap servers keep their existing mTLS rule.
+Dependency versions, wire products and retained formats are unchanged.
+
+Resolver-spy tests observe unsafe/malformed constructors rejected before dial.
+Real loopback tests cover each management/remote client and cached downstream
+raw-client RPCs, including policy changes between calls. Stream tests cover open,
+send and close boundaries. Router tests preserve missing destinations and an
+already locked recovered spool when configured transport is invalid. Direct
+processor-constructor tests leave configured state/output parents absent.
+Affected client and full upstream/downstream race suites pass.
+
+`make GOFLAGS=-p=2 test` passes all-tag and LI suites;
+`make GOFLAGS=-p=2 build-matrix verify-no-li` passes. CUDA device checks remain
+unexecuted. Security documentation and the manual cover the operational behavior;
+`make manual-check manual` passes 47 checks, translates all 6,024 current messages
+in German/Catalan and builds all three editions. This closes the named typed
+client/routing task, not the remaining configuration, lifecycle, scope, resource,
+protocol, wire or full-plan qualification tasks.

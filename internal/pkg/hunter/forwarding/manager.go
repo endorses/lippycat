@@ -32,6 +32,21 @@ type PacketProcessor interface {
 	ProcessPacket(pktInfo capture.PacketInfo) bool
 }
 
+// CaptureFilterTypeProvider declares the selecting families implemented by a
+// typed custom processor. Startup intersects this with the requested catalog;
+// it does not imply support for generic RADIUS observation ingress.
+type CaptureFilterTypeProvider interface {
+	SupportedCaptureFilterTypes() []string
+}
+
+// SelectionPolicyContinuity is an explicit opt-in for retained analyzers that
+// freeze ordinary selecting lifetimes on every original contribution and check
+// them again at final forwarding admission. Unqualified analyzers keep their
+// strict capture-generation boundary, even when the kernel BPF is unchanged.
+type SelectionPolicyContinuity interface {
+	PreservesSelectionLifetimes() bool
+}
+
 type rtpAttributionProvider interface {
 	RTPAttributionStats() voip.RTPAttributionStats
 }
@@ -684,6 +699,19 @@ func (m *Manager) ApplyCapturePolicy(encoded []byte, apply func() error) error {
 	m.capturePolicy = append([]byte(nil), encoded...)
 	m.batchMu.Unlock()
 	return nil
+}
+
+// ApplySelectionPolicy publishes ordinary matcher-only changes without revoking
+// the unchanged capture authority. Delayed owners retain their capture stamp;
+// their predicate-lifetime callbacks still revalidate before admission/sealing.
+func (m *Manager) ApplySelectionPolicy(apply func() error) error {
+	m.processingMu.Lock()
+	defer m.processingMu.Unlock()
+	m.SendBatch()
+	if apply == nil {
+		return nil
+	}
+	return apply()
 }
 
 func (m *Manager) WithCaptureBoundary(apply func() error) error {

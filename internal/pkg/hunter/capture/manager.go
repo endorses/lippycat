@@ -465,6 +465,19 @@ func (m *Manager) PrepareProcessor(ctx context.Context, endpoint failover.Endpoi
 
 // buildCombinedBPFFilter builds a combined BPF filter from config and dynamic filters
 func (m *Manager) buildCombinedBPFFilter(filters []*management.Filter) string {
+	return m.buildCaptureBPFFilter(filters, m.buildProcessorPortExclusionFilter())
+}
+
+// CapturePolicyEquivalent compares effective kernel restrictions using one
+// processor-exclusion snapshot. Branch order and duplicate terms are preserved:
+// encapsulation primitives can change libpcap decoding offsets for later terms.
+// RADIUS widening, base constraints, targeting and configured ports stay included.
+func (m *Manager) CapturePolicyEquivalent(previous, current []*management.Filter) bool {
+	exclusion := m.buildProcessorPortExclusionFilter()
+	return m.buildCaptureBPFFilter(previous, exclusion) == m.buildCaptureBPFFilter(current, exclusion)
+}
+
+func (m *Manager) buildCaptureBPFFilter(filters []*management.Filter, processorExclusion string) string {
 	var dynamicFilters []string
 	hasRADIUS := false
 
@@ -487,9 +500,6 @@ func (m *Manager) buildCombinedBPFFilter(filters []*management.Filter) string {
 			}
 		}
 	}
-
-	// Build processor port exclusion filter (automatic)
-	processorExclusion := m.buildProcessorPortExclusionFilter()
 
 	// Build final filter
 	var finalFilter string

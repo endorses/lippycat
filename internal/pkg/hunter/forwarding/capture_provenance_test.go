@@ -110,3 +110,31 @@ func TestTypedMediaProofRequiresValidationWithoutGlobalProvenanceLease(t *testin
 	_, err = m.AddObservedPacket(proof())
 	require.ErrorIs(t, err, ErrCaptureProvenance, "missing proof validator fails closed")
 }
+
+func TestSelectionPolicyPreservesCaptureAuthorityAndSealsPriorCustody(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var accepted []*pipeline.PacketBatch
+	m := New(Config{BatchSize: 10, RequireCaptureProvenance: true, CaptureAllowed: func(time.Time) bool { return true }, ValidateCaptureSelection: func(*pipeline.PacketEnvelope) bool { return true }, InitialCapturePolicy: []byte("authority"), BatchSink: func(batch *pipeline.PacketBatch) error { accepted = append(accepted, batch); return nil }}, &flowStats{}, nil, ctx, nil)
+	defer m.Wait()
+	generation := m.captureGeneration
+	info := sipPacketInfo(t)
+	capture.StampCapturePolicy(info.Packet, generation)
+	_, err := m.AddObservedPacket(convertPacket(info, nil))
+	require.NoError(t, err)
+	require.NoError(t, m.ApplySelectionPolicy(func() error {
+		require.Len(t, accepted, 1, "prior custody seals before new matcher publication")
+		require.Equal(t, generation, m.captureGeneration)
+		return nil
+	}))
+	require.Equal(t, []byte("authority"), m.capturePolicy)
+	require.True(t, m.WithObservedCaptureBoundary(generation, func() bool { return true }))
+	_, err = m.AddObservedPacket(convertPacket(info, nil))
+	require.NoError(t, err)
+	m.SendBatch()
+	require.Len(t, accepted, 2)
+	require.NoError(t, m.ApplyCapturePolicy([]byte("authority"), func() error { return nil }))
+	require.NotEqual(t, generation, m.captureGeneration, "even an equivalent signed authority install retains its explicit fence")
+	_, err = m.AddObservedPacket(convertPacket(info, nil))
+	require.ErrorIs(t, err, ErrCaptureProvenance)
+}

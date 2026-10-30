@@ -945,6 +945,23 @@ func (h *Hunter) analyzeEvents() {
 	}
 }
 
+// ApplyApplicationPolicyChange preserves capture only when the filter manager
+// has proved the effective capture restriction unchanged. Event publication
+// retains its strict producer-session/replay boundary and capture restart.
+func (h *Hunter) ApplyApplicationPolicyChange(hotReload, restartCapture, startReplay func() error) error {
+	continuity, qualified := h.packetProcessor.(forwarding.SelectionPolicyContinuity)
+	if h.config.ForwardMode == "events" || h.config.LearnedRuntime != nil || h.mediaRules != nil || h.config.RADIUSOnly || h.config.RADIUSMatcher != nil || !qualified || !continuity.PreservesSelectionLifetimes() {
+		return h.ApplyPolicyChangeWithHistoricalReplay(restartCapture, startReplay)
+	}
+	if h.packetProducer != nil {
+		return h.packetProducer.ApplySelectionPolicy(hotReload)
+	}
+	if hotReload == nil {
+		return nil
+	}
+	return hotReload()
+}
+
 // ApplyPolicyChange creates a strict analysis-authority boundary around an
 // effective live filter change. Old-session state is flushed and acknowledged
 // before the new policy becomes visible, so one producer session never spans

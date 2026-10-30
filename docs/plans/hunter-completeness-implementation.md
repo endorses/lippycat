@@ -825,7 +825,8 @@ Primary modules: [hunter protocol setup](../../cmd/hunt),
 - [x] Share bounded, capture-ordered SMTP control state across directional reader factories and scoped hunter generations; require captured DATA approval, decode dot transparency/folded headers and stop plaintext interpretation after successful STARTTLS.
 - [x] Apply the shared control rules to general event SMTP reconstruction with nonblocking approval queries, retained authorizing replies, conservative reply provenance, role validation and a shared raw-framing/control budget; qualify raw processor, local-source and hunter event transport paths.
 - [x] Select completed hunter SMTP envelopes and unfolded subjects using bounded capture-time predicate lifetimes; retain packet-local IP provenance, local-filter conjunction and admission/seal revalidation without reviving withdrawn rules.
-- [ ] Preserve independently surviving SMTP selection across coordinated ordinary policy changes without weakening genuine capture-authority generation fences; qualify actual filter-manager publication rather than direct matcher updates alone.
+- [x] Preserve independently surviving SMTP selection across coordinated ordinary policy changes without weakening genuine capture-authority generation fences; qualify actual filter-manager publication rather than direct matcher updates alone.
+- [x] Preserve the concrete typed SMTP selector catalog through startup capability finalization; exclude unrelated RADIUS ingress and reject unsupported installed or pending policies before capture.
 - [x] Detach completed SMTP transaction originals with ordered client/authorizing-reply frontiers; preserve later queued transactions across delayed completion/reset callbacks and refuse indivisible raw packets crossing a completion boundary.
 - [ ] Support indivisible raw packets contributing to multiple SMTP transactions without leaking later bytes, losing contributor evidence or reviving selection after a policy change.
 - [ ] Honor body-capture opt-in and content limits; remove default sender/recipient/subject diagnostic disclosure or require an explicit sensitive-output setting.
@@ -2575,3 +2576,62 @@ forwarding, event analysis and processor packages. `make manual-check` passes
 version warning. No dependency, performance acceptance gate, wire format or
 durable format changes. CUDA device/link execution, live NIC/TAP and native
 Windows execution are not claimed. Broader plan items remain open.
+
+### Qualified SMTP continuity across ordinary policy publication
+
+Ordinary reliable SMTP packet policy publication now preserves pending
+contributions when the actual capture restriction is unchanged. The filter
+manager supplies separate matcher-only and restart callbacks; the producer seals
+prior accepted custody, publishes the matcher and retains the capture generation.
+SMTP capture-time proofs continue to intersect and revalidate, so a surviving
+independent predicate remains usable while removed, re-added or newly introduced
+predicates cannot authorize earlier contributions. Signed capture snapshots still
+use their existing authority fence, including equivalent-token installations.
+
+The capture manager compares the effective filter using one processor-exclusion
+snapshot, including local base constraints, source targeting, configured RADIUS
+ports and implicit RADIUS widening. BPF branches keep their exact order and
+duplicates: libpcap encapsulation primitives can change subsequent decode offsets.
+A real libpcap regression proves that VLAN-first and TCP-first OR expressions
+select different results for the same generated untagged TCP frame. Their
+policies therefore remain distinct rather than being sorted or deduplicated.
+Metadata and ID changes with an unchanged ordered restriction remain eligible.
+
+Continuity is explicit and false by default. The scoped SMTP processor opts in
+only with a capture-time remote selection provider. Event forwarding, other
+retained analyzers and mixed learned/media/RADIUS paths retain their strict
+boundaries; older coordinators/restarters retain compatible conservative behavior.
+This does not qualify VoIP, generic RADIUS or learned-rule lifetime integration.
+The earlier matcher-local-only limitation is resolved for the qualified SMTP
+packet path, not for those broader plan items.
+
+Startup now accepts the concrete typed selector catalog instead of requiring
+packet-local matcher callbacks from the SMTP processor. The custom declaration
+only narrows requested, implemented families and does not enable RADIUS ingress.
+Actual email/IP selectors survive finalization with the hunter selection
+provider; legacy standalone forwarders claim only kernel BPF. Unsupported
+installed or pending policies still fail before capture starts.
+
+A reliable integration test uses the production constructor's automatic
+coordinator, protocol catalog, startup capability finalizer, packet producer,
+native SMTP reconstruction and durable local spool. It verifies original bytes
+and timestamps, surviving attribution, withdrawal/re-addition, no historical
+selection by a new rule, unchanged BPF identity, strict unqualified-owner fallback
+and changed capture restriction. The test opens neither a physical capture
+interface nor a network sender. Filtering regressions cover replay callback
+routing, legacy compatibility, update failures and rollback; capture regressions
+include RADIUS widening and ordered encapsulation expressions. Broader producer,
+cryptographic, transport and parser ownership requirements remain open.
+
+Verification passes `make GOFLAGS=-p=2 test build-matrix verify-no-li`, including
+the all-tag and LI suites, supported binary/package partitions, vetting and
+non-LI exclusion. Race checks pass hunter, filtering, capture, forwarding and
+email; focused catalog/publication/error-path checks pass repeated runs. One
+initial full run missed the existing DNS notice status assertion deadline while
+the log showed the peer's capability rejection; three isolated repetitions and
+the final complete run passed without DNS changes. `make manual-check` passes
+47 checks with all 6,115 current messages translated in German and Catalan;
+`make manual` builds and verifies every edition with the existing mdBook/gettext
+version warning. No dependency, performance acceptance gate, wire format or
+storage format changes. CUDA device/link execution, live NIC/TAP and native
+Windows execution are not claimed. Remaining plan items stay open.

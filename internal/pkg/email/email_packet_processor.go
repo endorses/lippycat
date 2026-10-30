@@ -95,6 +95,22 @@ func newEmailPacketProcessor(parent context.Context, forwarder EmailPacketForwar
 	return p, nil
 }
 
+// SupportedCaptureFilterTypes reports the concrete completed-message and
+// packet-local selectors enforced by the SMTP forwarding path.
+func (p *EmailPacketProcessor) SupportedCaptureFilterTypes() []string {
+	if !p.PreservesSelectionLifetimes() {
+		return []string{"bpf"}
+	}
+	return []string{"bpf", "ip_address", "email_address", "email_subject"}
+}
+
+// PreservesSelectionLifetimes opts the scoped SMTP path into ordinary matcher
+// updates only when its forwarder supplies capture-time remote selection proof.
+// Legacy standalone consumers make no such promise about remote predicates.
+func (p *EmailPacketProcessor) PreservesSelectionLifetimes() bool {
+	return p != nil && p.handler != nil && p.handler.selectionProvider != nil
+}
+
 func mailPacketKey(info capture.PacketInfo, tcp *layers.TCP) (MailSessionKey, error) {
 	scope := info.ObservationScope
 	if !scope.Available() {

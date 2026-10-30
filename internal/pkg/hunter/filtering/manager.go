@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"sync"
 	"time"
 
@@ -35,6 +36,13 @@ type ApplicationFilterUpdater interface {
 
 type PolicyChangeCoordinator interface {
 	ApplyPolicyChange(func() error) error
+}
+
+// applicationPolicyCoordinator distinguishes a matcher-only publication from
+// a capture change. The coordinator chooses one installation callback according
+// to its producer mode and preserves any generation-bound replay handoff.
+type applicationPolicyCoordinator interface {
+	ApplyApplicationPolicyChange(hotReload func() error, restartCapture func() error, startReplay func() error) error
 }
 
 // Manager handles filter subscription and updates from processor
@@ -475,6 +483,41 @@ func (m *Manager) replaceSnapshotWithHistoricalReplay(filters []*management.Filt
 	return m.applyCandidate(desired, current, false, startReplay)
 }
 
+// sameBPFPatterns preserves the exact ordered sequence of effective BPF
+// patterns. Encapsulation terms such as vlan and mpls change subsequent decoder
+// offsets, so OR branches cannot be reordered or deduplicated safely.
+func sameBPFPatterns(left, right []*management.Filter) bool {
+	patterns := func(filters []*management.Filter) []string {
+		var result []string
+		for _, filter := range filters {
+			if filter != nil && filter.Enabled && filter.Type == management.FilterType_FILTER_BPF && filter.Pattern != "" {
+				result = append(result, filter.Pattern)
+			}
+		}
+		return result
+	}
+	return slices.Equal(patterns(left), patterns(right))
+}
+
+func capturePolicyEquivalent(restarter CaptureRestarter, previous, current []*management.Filter) bool {
+	if comparator, ok := restarter.(interface {
+		CapturePolicyEquivalent([]*management.Filter, []*management.Filter) bool
+	}); ok {
+		return comparator.CapturePolicyEquivalent(previous, current)
+	}
+	hasRADIUS := func(filters []*management.Filter) bool {
+		for _, filter := range filters {
+			if filter != nil && filter.Enabled && sharedfilter.IsRADIUSFilter(filter.Type) {
+				return true
+			}
+		}
+		return false
+	}
+	// Older restarters cannot expose the complete kernel expression. Conservatively
+	// preserve their RADIUS widening boundary in addition to exact BPF patterns.
+	return sameBPFPatterns(previous, current) && hasRADIUS(previous) == hasRADIUS(current)
+}
+
 // applyCandidate commits manager state only after downstream installation succeeds.
 // Capture and matcher publication still require a wider producer transaction.
 func (m *Manager) applyCandidate(desired, current []*management.Filter, initial bool, startReplay func() error) error {
@@ -495,11 +538,17 @@ func (m *Manager) applyCandidate(desired, current []*management.Filter, initial 
 	}
 	needsRestart := containsAnyBPF(previous) || containsAnyBPF(current)
 	applicationPublished := false
-	apply := func() error {
+	hotReload := func() error {
 		if err := updateApplication(updater, current); err != nil {
 			return fmt.Errorf("install application policy: %w", err)
 		}
 		applicationPublished = updater != nil
+		return nil
+	}
+	apply := func() error {
+		if err := hotReload(); err != nil {
+			return err
+		}
 		if initial {
 			if containsAnyBPF(current) {
 				return m.captureRestarter.ApplyInitialFilters(cloneFilters(current))
@@ -512,6 +561,8 @@ func (m *Manager) applyCandidate(desired, current []*management.Filter, initial 
 	var err error
 	if initial {
 		err = apply()
+	} else if application, ok := coordinator.(applicationPolicyCoordinator); ok && updater != nil && capturePolicyEquivalent(m.captureRestarter, previous, current) {
+		err = application.ApplyApplicationPolicyChange(hotReload, apply, startReplay)
 	} else if scoped, ok := coordinator.(interface {
 		ApplyPolicyChangeWithHistoricalReplay(func() error, func() error) error
 	}); ok && startReplay != nil {

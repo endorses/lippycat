@@ -295,6 +295,43 @@ Verification:
 
 ## Phase 4 — Make capture activation and packet provenance complete
 
+Link-width compatibility decision, before implementation: use a 32-bit local
+`layers.LinkType` to preserve the existing protobuf field without aliasing unknown
+values. File link codes remain limited to 16 bits: classic PCAP readers extract
+the low word independently of its additional-information flags, and classic
+PCAP/PCAPNG writers reject unrepresentable codes before writing headers. This
+follows libpcap's [link-word definitions](https://github.com/the-tcpdump-group/libpcap/blob/master/pcap/pcap.h)
+and the active [PCAP format draft](https://datatracker.ietf.org/doc/draft-ietf-opsawg-pcap/).
+Unknown codes remain unknown; widening does not itself add a decoder.
+
+Compact completed datasets are temporary and already reject incompatible schema
+minors. Change their minor and record schema from 7 to 8 together, requiring
+rebuilding older caches rather than migrating or interpreting changed rows as
+old data. Version the temporary raw/locator sort keys when consuming their
+reserved padding for full-width codes. Durable raw spool protobuf bytes and
+normalized event payloads retain their existing formats.
+
+Existing registration, raw stream and packet-subscription contracts do not
+negotiate general link width. Older consumers narrow values above 255. The
+foundation therefore restricts raw egress to the legacy range with explicit
+errors and existing drop accounting for ordinary packets; reliable send failure
+must retain pending durable data. Do not repurpose learned-evidence or event
+versions as a link capability. Full cooked-v2 support, including typed peer
+negotiation and decoder/interface/transform integration, remains a later checked
+increment. No new dependency or performance gate is needed.
+
+The existing vendored `pcap.TestBPFInstruction` fixture failed with libpcap
+1.11.0 because it compared exact compiler instruction order. An isolated archive
+of unchanged commit `ae13886d5171a21e8d7310a47d35311a1c79ef6e` reproduced
+instruction 1 expected `{21 0 5 34525}` versus received `{21 0 2 2048}`.
+The corrected test keeps the handwritten instruction fixtures, executes the
+compiler output against packet expectations, and adds positive/negative TCP flag
+and IPv4/IPv6 UDP cases plus truncated-header rejection. With only this test fix
+applied to the isolated committed fork, the complete `pcap` race suite passes
+under libpcap 1.11.0. There is no compiler, runtime or dependency change in this
+fix. Width-foundation integration remains in progress; no new width task is
+checked off by that independent test result.
+
 Primary files: [hunter capture manager](../../internal/pkg/hunter/capture/manager.go),
 [capture engine](../../internal/pkg/capture/capture.go),
 [live source](../../internal/pkg/capture/pcaptypes/live.go),
@@ -306,6 +343,9 @@ Primary files: [hunter capture manager](../../internal/pkg/hunter/capture/manage
 - [x] Thread snaplen through all live backends; report requested and effective values and fail an explicit unsupported request rather than silently truncating to a smaller backend limit.
 - [x] Preserve captured/original lengths and nanosecond timestamps in affected packet output writers; reject inconsistent metadata or explicit output-header overflow without truncation.
 - [ ] Widen link-type handling end to end and add Linux cooked-v2 decoding/interface identity. Audit capture, envelopes, readers, adapters, protobuf conversion, PCAP writing and consumers for narrowing casts.
+- [ ] Preserve full-width numeric link identity through the shared enum, unknown decoders, wire adapters, readers and temporary indexes; reject unrepresentable output values before writing file headers.
+- [ ] Add a typed wide-link receive capability before enabling wide raw delivery to processors, relays and packet subscribers. Until negotiated, reject values above 255 visibly and preserve reliable custody.
+- [ ] Add cooked-v2 decoding, capture-host interface identity and correct fragment/ESP framing, then verify all consumers before advertising support.
 - [ ] Replace fixed-order packet replacement with bounded traversal of supported encapsulations. Preserve original bytes/link type and describe each derived view and observation scope.
 - [ ] Define unsupported nesting/depth and malformed tunnel outcomes explicitly; opaque/unsupported content must not gain a positive semantic match.
 - [ ] Integrate the same source readiness, identity and provenance behavior in tap and applicable shared consumers.

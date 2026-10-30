@@ -11,6 +11,7 @@ import (
 	"io"
 	"io/ioutil"
 	"log"
+	"net"
 	"os"
 	"testing"
 
@@ -157,6 +158,8 @@ func TestBPFInstruction(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	defer handle.Close()
+
 	cntr := 0
 	oversizedBpfInstructionBuffer := [MaxBpfInstructions + 1]BPFInstruction{}
 
@@ -248,16 +251,77 @@ func TestBPFInstruction(t *testing.T) {
 			} else if expected.Error {
 				t.Error("expected error but didn't see one")
 			} else {
-				if len(bpf) != len(expected.BpfInstruction) {
-					t.Errorf("expected %d instructions, got %d", len(expected.BpfInstruction), len(bpf))
+				// libpcap may reorder equivalent instructions across releases.
+				// Execute the compiled program rather than pinning its bytecode.
+				compiled, err := handle.NewBPFInstructionFilter(bpf)
+				if err != nil {
+					t.Fatal("load compiled instructions:", err)
 				}
-				for i := 0; i < len(bpf); i++ {
-					if bpf[i] != expected.BpfInstruction[i] {
-						t.Errorf("expected instruction %d = %d, got %d", i, expected.BpfInstruction[i], bpf[i])
-					}
+				if matches := compiled.Matches(ci, data); matches != expected.Result {
+					t.Errorf("compiled filter %q matched %v, want %v", expected.Filter, matches, expected.Result)
 				}
 			}
 		}
+	}
+}
+
+// Positive and negative cases prevent equivalent compiler output from being
+// confused with a program that simply rejects every packet.
+func TestCompiledBPFInstructionBehavior(t *testing.T) {
+	handle, err := OpenOffline("test_ethernet.pcap")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer handle.Close()
+	for _, tc := range []struct {
+		name, filter        string
+		ipv6, udp, syn, ack bool
+		want                bool
+	}{
+		{name: "synack-match", filter: "tcp[tcpflags] & (tcp-syn|tcp-ack) == (tcp-syn|tcp-ack)", syn: true, ack: true, want: true},
+		{name: "synack-reject-ack", filter: "tcp[tcpflags] & (tcp-syn|tcp-ack) == (tcp-syn|tcp-ack)", ack: true},
+		{name: "synack-reject-syn", filter: "tcp[tcpflags] & (tcp-syn|tcp-ack) == (tcp-syn|tcp-ack)", syn: true},
+		{name: "ack-match", filter: "tcp[tcpflags] & (tcp-syn|tcp-ack) == tcp-ack", ack: true, want: true},
+		{name: "ack-reject-synack", filter: "tcp[tcpflags] & (tcp-syn|tcp-ack) == tcp-ack", syn: true, ack: true},
+		{name: "udp-ipv4-match", filter: "udp", udp: true, want: true},
+		{name: "udp-ipv6-match", filter: "udp", ipv6: true, udp: true, want: true},
+		{name: "udp-reject-tcp-ipv4", filter: "udp"},
+		{name: "udp-reject-tcp-ipv6", filter: "udp", ipv6: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			protocol := layers.IPProtocolTCP
+			var transport gopacket.SerializableLayer = &layers.TCP{SrcPort: 12345, DstPort: 80, SYN: tc.syn, ACK: tc.ack}
+			if tc.udp {
+				protocol = layers.IPProtocolUDP
+				transport = &layers.UDP{SrcPort: 12345, DstPort: 53}
+			}
+			ethernet := &layers.Ethernet{EthernetType: layers.EthernetTypeIPv4, SrcMAC: net.HardwareAddr{0, 1, 2, 3, 4, 5}, DstMAC: net.HardwareAddr{6, 7, 8, 9, 10, 11}}
+			var network gopacket.SerializableLayer = &layers.IPv4{Version: 4, TTL: 64, Protocol: protocol, SrcIP: net.IPv4(192, 0, 2, 1), DstIP: net.IPv4(192, 0, 2, 2)}
+			if tc.ipv6 {
+				ethernet.EthernetType = layers.EthernetTypeIPv6
+				network = &layers.IPv6{Version: 6, HopLimit: 64, NextHeader: protocol, SrcIP: net.ParseIP("2001:db8::1"), DstIP: net.ParseIP("2001:db8::2")}
+			}
+			buffer := gopacket.NewSerializeBuffer()
+			if err := gopacket.SerializeLayers(buffer, gopacket.SerializeOptions{FixLengths: true}, ethernet, network, transport, gopacket.Payload{1, 2, 3}); err != nil {
+				t.Fatal(err)
+			}
+			instructions, err := CompileBPFFilter(layers.LinkTypeEthernet, 65535, tc.filter)
+			if err != nil {
+				t.Fatal(err)
+			}
+			filter, err := handle.NewBPFInstructionFilter(instructions)
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw := buffer.Bytes()
+			ci := gopacket.CaptureInfo{CaptureLength: len(raw), Length: len(raw)}
+			if got := filter.Matches(ci, raw); got != tc.want {
+				t.Errorf("compiled filter matched %v, want %v", got, tc.want)
+			}
+			if filter.Matches(gopacket.CaptureInfo{CaptureLength: 1, Length: 1}, raw[:1]) {
+				t.Error("compiled filter accepted a truncated Ethernet header")
+			}
+		})
 	}
 }
 

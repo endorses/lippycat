@@ -493,6 +493,16 @@ For sustained capacity rejection, reduce capture scope or tune the common
 `ipv4_defrag` limits with memory headroom using the keys in
 [PERFORMANCE.md](PERFORMANCE.md#ipv4-fragment-retention-and-outcomes).
 
+For IPv6, inspect `IPv6 defragmenter heartbeat`. Its pool covers all capture
+domains once and separates reassembled and atomic packets from rejected
+fragments, expired entries and retained state. A conflict barrier occupies a
+datagram slot until its existing deadline but releases payload immediately;
+rejected traffic cannot renew it. Quota rejection preserves other admitted
+datagrams. CLI capture currently uses the documented aggregate defaults; these
+IPv6 limits do not yet have dedicated CLI/environment/YAML controls. The
+[manual](manual/src/part5-advanced/performance.md#ipv6-fragment-reassembly)
+describes scope, units, atomic processing and typed embedding overrides.
+
 ## Contact Information
 
 ### Support Escalation

@@ -12,6 +12,16 @@ Expiry occurs at the configured idle deadline before lookup, even between mainte
 
 IPv4 reassembly telemetry separates observed fragment attempts, completed datagrams, rejected incoming fragments, expired datagrams and in-flight state. The capacity-eviction field remains for compatibility but this admission policy does not increment it. Expiry counts removed incomplete datagrams; duplicates remain observed attempts. The legacy `ip_fragments` and `reassembled` counters mix IPv4, IPv6 and disabled-reassembly traffic, so their ratio does not measure completeness. Rising rejection or expiry alone cannot locate upstream packet loss.
 
+## IPv6 Fragment Reassembly {#ipv6-fragment-reassembly}
+
+IPv6 reassembly uses one retention pool per capture activation or ordered input pass. Capture domains and file arguments have separate correlation maps; adding a scope does not multiply the budget. Defaults are 4,096 retained datagram slots, 16,384 fragment copies, 16 MiB retained payload and 8,192 fragments per datagram, with a 30-second idle deadline. Retained zero-offset extension headers count toward payload bytes. These bounds cover retention, not total process memory.
+
+Exact duplicate ranges add no retention and do not refresh expiry. Every other overlap is rejected, including byte-identical partial overlap. Conflicts or malformed fragments invalidate the retained datagram, release its payload and keep a bounded conflict barrier until its prior deadline. Rejected traffic cannot renew the barrier. Datagram slots include barriers. Incoming work at quota is rejected without evicting another scope.
+
+When reconstruction is enabled, atomic IPv6 fragments are processed independently. A matching identification value cannot make an atomic fragment complete or invalidate queued fragments or barriers; retention pressure does not suppress atomic processing. Capture with reconstruction disabled preserves original frames, including atomic fragments. The zero-offset fragment supplies the IPv6 header, extension prefix and protocol choice; capture time and link framing describe the completing frame. File readers advance shared capture-time expiry before BPF. Live maintenance does not use wall time to expire offline queues, and backward timestamps cannot restore expired state.
+
+Closing a scope releases its reservations and fences late state or clock updates without closing siblings. CLI capture currently uses these defaults. Applications embedding capture can override typed limits with `IPv6DefragConfig`, `CaptureOptions.IPv6Defrag` and `WithIPv6DefragConfig`; dedicated CLI, environment and YAML controls are not available. Local pool snapshots and `IPv6 defragmenter heartbeat` distinguish attempts, completed datagrams, atomic packets, rejected fragments, expired entries and retained state. Retained datagram slots and expiry counts include conflict barriers.
+
 ## TCP Performance Profiles {#tcp-performance-profiles}
 
 TCP performance profiles are pre-tuned parameter sets that configure 17-19 internal settings in one flag. They control TCP reassembly behavior, memory allocation, buffer strategies, and I/O threading. Unless you have specific requirements, choosing the right profile is the single most impactful optimization you can make.

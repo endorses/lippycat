@@ -1,283 +1,468 @@
-// Package capture provides network packet capture functionality.
-// This file contains a custom IPv6 datagram defragmenter.
-//
-// gopacket ships ip4defrag but no IPv6 equivalent. A fragmented IPv6
-// datagram therefore arrives with its transport header (UDP/TCP) stranded
-// behind the Fragment extension header: gopacket leaves the payload
-// undecoded, TransportLayer() returns nil, and the packet is dropped.
-//
-// This is critical for VoIP: large SIP INVITEs routinely fragment over
-// IPv6 on IMS/VXLAN tunnels. Without reassembly the call surfaces with
-// neither INVITE nor SDP, so RTP ports are never registered and every
-// audio packet ends up unmatched ("RTP-only" calls).
-//
-// ESP-encapsulated IPv6 fragments are handled separately by
-// decapsulateIPv6FragmentESP; callers route only non-ESP fragments here.
 package capture
 
 import (
+	"bytes"
+	"container/heap"
 	"errors"
-	"fmt"
 	"sort"
 	"sync"
 	"time"
 
-	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 )
 
-// Fragment bounds per RFC 8200 §4.5.
 const (
-	// IPv6MaximumPayloadSize bounds a reassembled datagram. The IPv6
-	// payload length field is 16 bits; jumbograms are out of scope.
-	IPv6MaximumPayloadSize = 65535
-
-	// IPv6MaximumFragmentOffset is the largest fragment offset value
-	// (13-bit field, expressed in 8-byte units).
-	IPv6MaximumFragmentOffset = 8191
-
-	// IPv6MaximumFragmentListLen caps fragments per flow (DoS protection).
+	IPv6MaximumPayloadSize     = 65535
+	IPv6MaximumFragmentOffset  = 8191
 	IPv6MaximumFragmentListLen = 8192
 )
 
-// IPv6Defragmenter reassembles fragmented IPv6 datagrams. State is keyed by
-// (source IP, destination IP, fragment identification) per RFC 8200 §4.5.
-//
-// Scope is deliberately small: in-memory, bounded, TTL eviction. Losing the
-// occasional reassembly under load is acceptable; corrupting state is not.
+// IPv6DefragConfig bounds one shared pool, including all isolated scopes.
+// Retained payload bytes include zero-offset extension headers. Zero selects
+// an operational default; these limits do not establish performance targets.
+type IPv6DefragConfig struct {
+	MaxDatagrams, MaxFragments, MaxPayloadBytes, MaxFragmentsPerDatagram int
+	StaleAge                                                             time.Duration
+}
+
+func defaultIPv6DefragConfig() IPv6DefragConfig {
+	return IPv6DefragConfig{4096, 16384, 16 << 20, IPv6MaximumFragmentListLen, 30 * time.Second}
+}
+
+func (c IPv6DefragConfig) Resolve() (IPv6DefragConfig, error) {
+	d := defaultIPv6DefragConfig()
+	for _, pair := range []struct {
+		value    *int
+		fallback int
+	}{
+		{&c.MaxDatagrams, d.MaxDatagrams}, {&c.MaxFragments, d.MaxFragments},
+		{&c.MaxPayloadBytes, d.MaxPayloadBytes}, {&c.MaxFragmentsPerDatagram, d.MaxFragmentsPerDatagram},
+	} {
+		if *pair.value < 0 {
+			return c, errors.New("IPv6 reassembly limits must be non-negative")
+		}
+		if *pair.value == 0 {
+			*pair.value = pair.fallback
+		}
+	}
+	if c.StaleAge < 0 {
+		return c, errors.New("IPv6 reassembly stale age must be non-negative")
+	}
+	if c.StaleAge == 0 {
+		c.StaleAge = d.StaleAge
+	}
+	if c.MaxDatagrams > c.MaxFragments || c.MaxFragmentsPerDatagram > c.MaxFragments || c.MaxFragmentsPerDatagram > IPv6MaximumFragmentListLen || c.MaxPayloadBytes < 8 {
+		return c, errors.New("inconsistent IPv6 reassembly limits")
+	}
+	return c, nil
+}
+
+// RetainedDatagrams includes conflict barriers. Gauges count actual retained
+// copies; atomic packets never enter retained state.
+type IPv6DefragSnapshot struct {
+	ObservedFragments, CompletedDatagrams, AtomicDatagrams, RejectedFragments, ExpiredDatagrams uint64
+	RetainedDatagrams, InFlightFragments, InFlightPayloadBytes, PoisonedDatagrams               int
+}
+
+type ipv6Pool struct {
+	mu        sync.Mutex
+	config    IPv6DefragConfig
+	stats     IPv6DefragSnapshot
+	oldest    ipv6FlowHeap
+	highWater time.Time
+	clockSet  bool
+	serial    uint64
+}
+
+// IPv6Defragmenter isolates keys while sharing admission, expiry and accounting
+// with sibling scopes. One lock avoids cross-owner expiry lock inversion.
 type IPv6Defragmenter struct {
-	mu      sync.Mutex
+	pool    *ipv6Pool
 	ipFlows map[ipv6FlowKey]*ipv6FragmentList
+	stats   IPv6DefragSnapshot
+	closed  bool
 }
 
-// NewIPv6Defragmenter creates a defragmenter with an initialized flow map.
 func NewIPv6Defragmenter() *IPv6Defragmenter {
-	return &IPv6Defragmenter{
-		ipFlows: make(map[ipv6FlowKey]*ipv6FragmentList),
+	return newIPv6Owner(&ipv6Pool{config: defaultIPv6DefragConfig()})
+}
+func NewIPv6DefragmenterWithConfig(config IPv6DefragConfig) (*IPv6Defragmenter, error) {
+	resolved, err := config.Resolve()
+	if err != nil {
+		return nil, err
 	}
+	return newIPv6Owner(&ipv6Pool{config: resolved}), nil
+}
+func newIPv6Owner(pool *ipv6Pool) *IPv6Defragmenter {
+	return &IPv6Defragmenter{pool: pool, ipFlows: make(map[ipv6FlowKey]*ipv6FragmentList)}
 }
 
-// ipv6FlowKey uniquely identifies a fragmented IPv6 datagram.
+// NewScope creates a separate key namespace without another retention budget.
+func (d *IPv6Defragmenter) NewScope() *IPv6Defragmenter { return newIPv6Owner(d.pool) }
+func (d *IPv6Defragmenter) Snapshot() IPv6DefragSnapshot {
+	d.pool.mu.Lock()
+	defer d.pool.mu.Unlock()
+	return d.stats
+}
+func (d *IPv6Defragmenter) AggregateSnapshot() IPv6DefragSnapshot {
+	d.pool.mu.Lock()
+	defer d.pool.mu.Unlock()
+	return d.pool.stats
+}
+
 type ipv6FlowKey struct {
-	flow gopacket.Flow // src/dst IP pair
-	id   uint32        // Fragment header Identification field
+	flow gopacket.Flow
+	id   uint32
 }
-
-// ipv6Fragment is one received fragment, copied out of the capture buffer.
 type ipv6Fragment struct {
-	offset uint16 // byte offset from the start of the reassembled payload
+	offset uint16
 	data   []byte
+	more   bool
 }
-
-// ipv6FragmentList accumulates the fragments of a single datagram.
 type ipv6FragmentList struct {
-	pieces        []ipv6Fragment
-	nextHeader    layers.IPProtocol // inner protocol (same in every fragment header)
-	highest       int               // highest offset+len seen
-	current       int               // total payload bytes received
-	totalLen      int               // -1 until the final fragment (M=0) arrives
-	finalReceived bool
-	lastSeen      time.Time
+	owner                      *IPv6Defragmenter
+	key                        ipv6FlowKey
+	pieces                     []ipv6Fragment
+	first                      *layers.IPv6
+	prefix                     []byte
+	nextHeader                 layers.IPProtocol
+	highest, current, totalLen int
+	finalReceived, poisoned    bool
+	lastSeen                   time.Time
+	serial                     uint64
+	heapIndex                  int
+}
+type ipv6FlowHeap []*ipv6FragmentList
+
+func (h ipv6FlowHeap) Len() int { return len(h) }
+func (h ipv6FlowHeap) Less(i, j int) bool {
+	if h[i].lastSeen.Equal(h[j].lastSeen) {
+		return h[i].serial < h[j].serial
+	}
+	return h[i].lastSeen.Before(h[j].lastSeen)
+}
+func (h ipv6FlowHeap) Swap(i, j int) { h[i], h[j] = h[j], h[i]; h[i].heapIndex = i; h[j].heapIndex = j }
+func (h *ipv6FlowHeap) Push(v any) {
+	f := v.(*ipv6FragmentList)
+	f.heapIndex = len(*h)
+	*h = append(*h, f)
+}
+func (h *ipv6FlowHeap) Pop() any {
+	old := *h
+	f := old[len(old)-1]
+	old[len(old)-1] = nil
+	*h = old[:len(old)-1]
+	f.heapIndex = -1
+	return f
 }
 
-// DefragIPv6 attempts to reassemble one IPv6 fragment.
-//
-// Returns:
-//   - (*layers.IPv6, nil) — reassembled datagram once all fragments arrived
-//   - (nil, nil)          — fragment stored, waiting for more
-//   - (nil, error)        — fragment rejected (malformed or DoS guard)
-func (d *IPv6Defragmenter) DefragIPv6(ip6 *layers.IPv6, frag *layers.IPv6Fragment) (*layers.IPv6, error) {
-	return d.DefragIPv6WithTimestamp(ip6, frag, time.Now())
+func (d *IPv6Defragmenter) DefragIPv6(ip *layers.IPv6, frag *layers.IPv6Fragment) (*layers.IPv6, error) {
+	return d.DefragIPv6WithTimestamp(ip, frag, time.Now())
 }
-
-// DefragIPv6WithTimestamp is like DefragIPv6 but uses the provided
-// timestamp for TTL decisions — useful when replaying PCAP files.
-func (d *IPv6Defragmenter) DefragIPv6WithTimestamp(ip6 *layers.IPv6, frag *layers.IPv6Fragment, t time.Time) (*layers.IPv6, error) {
-	if ip6 == nil || frag == nil {
-		return nil, errors.New("defrag6: nil IPv6 or fragment layer")
+func (d *IPv6Defragmenter) DefragIPv6WithTimestamp(ip *layers.IPv6, frag *layers.IPv6Fragment, t time.Time) (*layers.IPv6, error) {
+	p := d.pool
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if d.closed {
+		return nil, errors.New("defrag6: scope is closed")
 	}
-
-	if frag.FragmentOffset > IPv6MaximumFragmentOffset {
-		return nil, fmt.Errorf("defrag6: fragment offset too large (%d > %d)",
-			frag.FragmentOffset, IPv6MaximumFragmentOffset)
+	p.advanceLocked(t)
+	d.stats.ObservedFragments++
+	p.stats.ObservedFragments++
+	reject := func(err error) (*layers.IPv6, error) {
+		d.stats.RejectedFragments++
+		p.stats.RejectedFragments++
+		return nil, err
 	}
-
-	payload := frag.LayerPayload()
-	if len(payload) == 0 {
-		return nil, errors.New("defrag6: empty fragment payload")
+	if ip == nil || frag == nil {
+		return reject(errors.New("defrag6: nil IPv6 or fragment layer"))
 	}
-
-	offsetBytes := int(frag.FragmentOffset) * 8
-	if offsetBytes+len(payload) > IPv6MaximumPayloadSize {
-		return nil, fmt.Errorf("defrag6: fragment would exceed maximum IPv6 payload size (%d > %d)",
-			offsetBytes+len(payload), IPv6MaximumPayloadSize)
+	atomic := frag.FragmentOffset == 0 && !frag.MoreFragments
+	keyed := ip.SrcIP.To16() != nil && ip.DstIP.To16() != nil
+	var key ipv6FlowKey
+	if keyed {
+		key = ipv6FlowKey{gopacket.NewFlow(layers.EndpointIPv6, ip.SrcIP.To16(), ip.DstIP.To16()), frag.Identification}
 	}
-
-	// Non-final fragments must be a multiple of 8 bytes — the offset field
-	// is in 8-byte units, so a non-aligned non-final fragment is malformed.
-	if frag.MoreFragments && len(payload)%8 != 0 {
-		return nil, errors.New("defrag6: non-final fragment not a multiple of 8 bytes")
+	fl := d.ipFlows[key]
+	malformed := func(err error) (*layers.IPv6, error) {
+		// Atomic fragments are independent even when an ID collides (RFC 6946).
+		if keyed && !atomic && fl != nil {
+			p.poisonLocked(fl)
+		}
+		return reject(err)
 	}
-
-	key := ipv6FlowKey{flow: ip6.NetworkFlow(), id: frag.Identification}
-
-	d.mu.Lock()
-	defer d.mu.Unlock()
-
-	fl, exists := d.ipFlows[key]
-	if !exists {
-		fl = &ipv6FragmentList{totalLen: -1}
+	payload, prefix, next, err := ipv6FragmentView(ip, frag)
+	if err != nil {
+		return malformed(err)
+	}
+	start := int(frag.FragmentOffset) * 8
+	if frag.FragmentOffset > IPv6MaximumFragmentOffset || len(payload) > IPv6MaximumPayloadSize-start {
+		return malformed(errors.New("defrag6: fragment would exceed maximum IPv6 payload size or offset"))
+	}
+	if !atomic && (len(payload) == 0 || (frag.MoreFragments && len(payload)%8 != 0)) {
+		return malformed(errors.New("defrag6: empty or non-aligned IPv6 fragment payload"))
+	}
+	if atomic {
+		out := ipv6HeaderCopy(ip)
+		out.NextHeader = next
+		out.Payload = append(append([]byte(nil), prefix...), payload...)
+		out.Length = uint16(len(out.Payload))
+		d.stats.AtomicDatagrams++
+		p.stats.AtomicDatagrams++
+		return out, nil
+	}
+	if fl != nil && fl.poisoned {
+		return reject(errors.New("defrag6: datagram invalidated until expiry"))
+	}
+	end := start + len(payload)
+	final := !frag.MoreFragments
+	if fl != nil {
+		if fl.finalReceived && (end > fl.totalLen || (!final && end >= fl.totalLen) || (final && end != fl.totalLen)) {
+			return malformed(errors.New("defrag6: conflicting final bounds"))
+		}
+		duplicate := false
+		for _, piece := range fl.pieces {
+			otherStart, otherEnd := int(piece.offset), int(piece.offset)+len(piece.data)
+			if final && (otherEnd > end || (piece.more && otherEnd >= end)) {
+				return malformed(errors.New("defrag6: conflicting final bounds"))
+			}
+			if start == otherStart && end == otherEnd && frag.MoreFragments == piece.more && bytes.Equal(payload, piece.data) {
+				duplicate = true
+			} else if max(start, otherStart) < min(end, otherEnd) {
+				return malformed(errors.New("defrag6: overlapping IPv6 fragments"))
+			}
+		}
+		if start == 0 && fl.first != nil && (next != fl.first.NextHeader || !bytes.Equal(prefix, fl.prefix) || frag.NextHeader != fl.nextHeader) {
+			return malformed(errors.New("defrag6: conflicting first-fragment headers"))
+		}
+		if duplicate {
+			return nil, nil
+		}
+	}
+	prefixSize := 0
+	if fl != nil {
+		prefixSize = len(fl.prefix)
+	}
+	if start == 0 {
+		prefixSize = len(prefix)
+	}
+	highest := end
+	if fl != nil {
+		highest = max(highest, fl.highest)
+	}
+	if prefixSize > IPv6MaximumPayloadSize-highest {
+		return malformed(errors.New("defrag6: reassembled IPv6 payload exceeds maximum length"))
+	}
+	addBytes := len(payload)
+	if start == 0 && (fl == nil || fl.first == nil) {
+		addBytes += len(prefix)
+	}
+	if (fl == nil && p.stats.RetainedDatagrams >= p.config.MaxDatagrams) || p.stats.InFlightFragments >= p.config.MaxFragments || addBytes > p.config.MaxPayloadBytes-p.stats.InFlightPayloadBytes || (fl != nil && len(fl.pieces) >= p.config.MaxFragmentsPerDatagram) {
+		return reject(errors.New("defrag6: reassembly capacity exhausted"))
+	}
+	if fl == nil {
+		p.serial++
+		fl = &ipv6FragmentList{owner: d, key: key, totalLen: -1, lastSeen: p.highWater, serial: p.serial}
 		d.ipFlows[key] = fl
+		heap.Push(&p.oldest, fl)
+		d.stats.RetainedDatagrams++
+		p.stats.RetainedDatagrams++
 	}
-
-	// DoS guard: bound fragments per flow.
-	if len(fl.pieces)+1 > IPv6MaximumFragmentListLen {
-		delete(d.ipFlows, key)
-		return nil, fmt.Errorf("defrag6: fragment list exceeded maximum size (%d)",
-			IPv6MaximumFragmentListLen)
+	if start == 0 && fl.first == nil {
+		fl.first = ipv6HeaderCopy(ip)
+		fl.first.NextHeader = next
+		fl.prefix = copyIPv6Bytes(prefix)
+		fl.nextHeader = frag.NextHeader
 	}
-
-	// Copy the fragment bytes out: the capture buffer may be reused before
-	// reassembly completes.
-	dup := make([]byte, len(payload))
-	copy(dup, payload)
-	fl.pieces = append(fl.pieces, ipv6Fragment{offset: uint16(offsetBytes), data: dup})
-	fl.current += len(dup)
-	fl.nextHeader = frag.NextHeader // identical across every fragment header
-	fl.lastSeen = t
-	if end := offsetBytes + len(dup); end > fl.highest {
-		fl.highest = end
-	}
-	if !frag.MoreFragments {
+	fl.pieces = append(fl.pieces, ipv6Fragment{uint16(start), copyIPv6Bytes(payload), frag.MoreFragments})
+	fl.current += len(payload)
+	fl.highest = max(fl.highest, end)
+	if final {
 		fl.finalReceived = true
-		fl.totalLen = offsetBytes + len(dup)
+		fl.totalLen = end
 	}
-
-	// Not done until the final fragment has arrived and every byte is in.
-	if !fl.finalReceived || fl.current != fl.totalLen {
+	d.stats.InFlightFragments++
+	p.stats.InFlightFragments++
+	d.stats.InFlightPayloadBytes += addBytes
+	p.stats.InFlightPayloadBytes += addBytes
+	if p.highWater.After(fl.lastSeen) {
+		fl.lastSeen = p.highWater
+		heap.Fix(&p.oldest, fl.heapIndex)
+	}
+	if !fl.finalReceived || fl.current != fl.totalLen || fl.first == nil {
 		return nil, nil
 	}
-
-	out, err := fl.build(ip6)
-	delete(d.ipFlows, key)
-	return out, err
-}
-
-// DiscardOlderThan removes fragment lists not updated since time t and
-// returns the number discarded. Call periodically to bound memory use.
-func (d *IPv6Defragmenter) DiscardOlderThan(t time.Time) int {
-	var count int
-	d.mu.Lock()
-	for key, fl := range d.ipFlows {
-		if fl.lastSeen.Before(t) {
-			delete(d.ipFlows, key)
-			count++
-		}
+	sort.Slice(fl.pieces, func(i, j int) bool { return fl.pieces[i].offset < fl.pieces[j].offset })
+	out := ipv6HeaderCopy(fl.first)
+	out.Payload = make([]byte, 0, len(fl.prefix)+fl.totalLen)
+	out.Payload = append(out.Payload, fl.prefix...)
+	for _, piece := range fl.pieces {
+		out.Payload = append(out.Payload, piece.data...)
 	}
-	d.mu.Unlock()
-	return count
-}
-
-// inFlight reports how many incomplete datagrams are buffered.
-// Exposed for tests and diagnostics.
-func (d *IPv6Defragmenter) inFlight() int {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	return len(d.ipFlows)
-}
-
-// build stitches the fragments into a complete IPv6 layer. It sorts by
-// offset and verifies the pieces are contiguous (no gaps, no overlaps);
-// anything else is rejected rather than producing a corrupt datagram.
-func (fl *ipv6FragmentList) build(ip6 *layers.IPv6) (*layers.IPv6, error) {
-	sort.Slice(fl.pieces, func(i, j int) bool {
-		return fl.pieces[i].offset < fl.pieces[j].offset
-	})
-
-	payload := make([]byte, 0, fl.totalLen)
-	var expect uint16
-	for _, p := range fl.pieces {
-		if p.offset != expect {
-			return nil, errors.New("defrag6: hole or overlap in fragment sequence")
-		}
-		payload = append(payload, p.data...)
-		expect = p.offset + uint16(len(p.data))
-	}
-
-	// Reassembled datagram: Fragment extension header dropped, NextHeader
-	// set to the inner protocol. Length is recomputed on serialization.
-	out := &layers.IPv6{
-		Version:      ip6.Version,
-		TrafficClass: ip6.TrafficClass,
-		FlowLabel:    ip6.FlowLabel,
-		Length:       uint16(len(payload)),
-		NextHeader:   fl.nextHeader,
-		HopLimit:     ip6.HopLimit,
-		SrcIP:        ip6.SrcIP,
-		DstIP:        ip6.DstIP,
-	}
-	out.Payload = payload
+	out.Length = uint16(len(out.Payload))
+	d.stats.CompletedDatagrams++
+	p.stats.CompletedDatagrams++
+	p.removeLocked(fl)
 	return out, nil
 }
+func ipv6HeaderCopy(ip *layers.IPv6) *layers.IPv6 {
+	return &layers.IPv6{Version: ip.Version, TrafficClass: ip.TrafficClass, FlowLabel: ip.FlowLabel, NextHeader: ip.NextHeader, HopLimit: ip.HopLimit, SrcIP: append([]byte(nil), ip.SrcIP.To16()...), DstIP: append([]byte(nil), ip.DstIP.To16()...)}
+}
 
-// rebuildReassembledIPv6Packet produces a complete gopacket.Packet from a
-// reassembled IPv6 layer, so downstream decoding sees an intact transport
-// layer. It is the IPv6 analogue of rebuildReassembledPacket and preserves
-// the original Ethernet/VLAN framing and capture metadata.
-func rebuildReassembledIPv6Packet(original gopacket.Packet, reassembledIP *layers.IPv6, linkType layers.LinkType) gopacket.Packet {
-	if linkType == layers.LinkTypeLinuxSLL || linkType == layers.LinkTypeLinuxSLL2 {
-		return rebuildCookedPacket(original, reassembledIP, reassembledIP.Payload, linkType)
+func copyIPv6Bytes(data []byte) []byte {
+	out := make([]byte, len(data))
+	copy(out, data)
+	return out
+}
+
+// Close releases and fences this scope, without closing its sibling scopes.
+func (d *IPv6Defragmenter) Close() {
+	d.pool.mu.Lock()
+	defer d.pool.mu.Unlock()
+	if d.closed {
+		return
 	}
-	buf := gopacket.NewSerializeBuffer()
-	opts := gopacket.SerializeOptions{
-		FixLengths:       true,
-		ComputeChecksums: true,
+	d.closed = true
+	for _, fl := range d.ipFlows {
+		d.pool.removeLocked(fl)
 	}
-
-	var ethLayer *layers.Ethernet
-	if eth := original.Layer(layers.LayerTypeEthernet); eth != nil {
-		ethLayer = eth.(*layers.Ethernet)
+}
+func (p *ipv6Pool) releasePayloadLocked(fl *ipv6FragmentList) {
+	fragments, n := len(fl.pieces), fl.current+len(fl.prefix)
+	fl.owner.stats.InFlightFragments -= fragments
+	p.stats.InFlightFragments -= fragments
+	fl.owner.stats.InFlightPayloadBytes -= n
+	p.stats.InFlightPayloadBytes -= n
+	fl.pieces = nil
+	fl.prefix = nil
+	fl.first = nil
+	fl.current = 0
+}
+func (p *ipv6Pool) poisonLocked(fl *ipv6FragmentList) {
+	if fl.poisoned {
+		return
 	}
-
-	// Preserve a VLAN tag if present — it sits between Ethernet and IP.
-	var dot1qLayer *layers.Dot1Q
-	if dot1q := original.Layer(layers.LayerTypeDot1Q); dot1q != nil {
-		dot1qLayer = dot1q.(*layers.Dot1Q)
+	p.releasePayloadLocked(fl)
+	fl.poisoned = true
+	fl.owner.stats.PoisonedDatagrams++
+	p.stats.PoisonedDatagrams++
+}
+func (p *ipv6Pool) removeLocked(fl *ipv6FragmentList) {
+	delete(fl.owner.ipFlows, fl.key)
+	heap.Remove(&p.oldest, fl.heapIndex)
+	p.releasePayloadLocked(fl)
+	fl.owner.stats.RetainedDatagrams--
+	p.stats.RetainedDatagrams--
+	if fl.poisoned {
+		fl.owner.stats.PoisonedDatagrams--
+		p.stats.PoisonedDatagrams--
 	}
-
-	var err error
-	switch {
-	case ethLayer != nil && dot1qLayer != nil:
-		err = gopacket.SerializeLayers(buf, opts,
-			ethLayer, dot1qLayer, reassembledIP,
-			gopacket.Payload(reassembledIP.Payload))
-	case ethLayer != nil:
-		err = gopacket.SerializeLayers(buf, opts,
-			ethLayer, reassembledIP,
-			gopacket.Payload(reassembledIP.Payload))
-	default:
-		// No Ethernet layer (loopback or raw IP capture).
-		err = gopacket.SerializeLayers(buf, opts,
-			reassembledIP,
-			gopacket.Payload(reassembledIP.Payload))
+}
+func (p *ipv6Pool) discardLocked(cutoff time.Time) int {
+	n := 0
+	for len(p.oldest) > 0 && !p.oldest[0].lastSeen.After(cutoff) {
+		fl := p.oldest[0]
+		fl.owner.stats.ExpiredDatagrams++
+		p.stats.ExpiredDatagrams++
+		p.removeLocked(fl)
+		n++
 	}
-
-	if err != nil {
-		logger.Debug("Failed to serialize reassembled IPv6 packet", "error", err)
-		return original // incomplete, but better than dropping outright
+	return n
+}
+func (p *ipv6Pool) advanceLocked(t time.Time) {
+	if !p.clockSet || t.After(p.highWater) {
+		p.highWater = t
+		p.clockSet = true
 	}
+	p.discardLocked(p.highWater.Add(-p.config.StaleAge))
+}
 
-	newPacket := gopacket.NewPacket(buf.Bytes(), linkType, gopacket.Default)
-
-	// Preserve original capture metadata (timestamp, lengths).
-	if original.Metadata() != nil {
-		newMeta := newPacket.Metadata()
-		newMeta.Timestamp = original.Metadata().Timestamp
-		newMeta.InterfaceIndex = original.Metadata().InterfaceIndex
-		newMeta.CaptureLength = len(buf.Bytes())
-		newMeta.Length = len(buf.Bytes())
+// AdvanceTime applies one high-water clock and inclusive expiry to all scopes.
+func (d *IPv6Defragmenter) AdvanceTime(t time.Time) {
+	d.pool.mu.Lock()
+	defer d.pool.mu.Unlock()
+	if d.closed {
+		return
 	}
+	d.pool.advanceLocked(t)
+}
+func (d *IPv6Defragmenter) DiscardOlderThan(t time.Time) int {
+	d.pool.mu.Lock()
+	defer d.pool.mu.Unlock()
+	if d.closed {
+		return 0
+	}
+	return d.pool.discardLocked(t)
+}
+func (d *IPv6Defragmenter) inFlight() int { return d.Snapshot().RetainedDatagrams }
 
-	return newPacket
+// ipv6FragmentView checks the current outer extension chain and removes only
+// its Fragment header. Layer-only callers supply a direct fragment.
+func ipv6FragmentView(ip *layers.IPv6, frag *layers.IPv6Fragment) (payload, prefix []byte, next layers.IPProtocol, err error) {
+	bad := func() (a, b []byte, c layers.IPProtocol, e error) {
+		return nil, nil, 0, errors.New("defrag6: invalid or truncated IPv6 fragment framing")
+	}
+	if ip.Version != 6 || ip.SrcIP.To16() == nil || ip.DstIP.To16() == nil || ip.FlowLabel > 0xfffff {
+		return bad()
+	}
+	if len(ip.Contents) == 0 && len(ip.Payload) == 0 && ip.HopByHop == nil {
+		if len(frag.Payload) > IPv6MaximumPayloadSize-8 {
+			return bad()
+		}
+		return frag.Payload, nil, frag.NextHeader, nil
+	}
+	if len(ip.Contents) != 40 || ip.Length == 0 {
+		return bad()
+	}
+	var hbh []byte
+	if ip.HopByHop != nil {
+		hbh = ip.HopByHop.LayerContents()
+	}
+	if len(hbh) > int(ip.Length) || len(ip.Payload) < int(ip.Length)-len(hbh) {
+		return bad()
+	}
+	raw := make([]byte, int(ip.Length))
+	copy(raw, hbh)
+	copy(raw[len(hbh):], ip.Payload)
+	protocol := ip.NextHeader
+	offset, previous := 0, -1
+	for protocol != layers.IPProtocolIPv6Fragment {
+		if offset > len(raw)-2 {
+			return bad()
+		}
+		n := 0
+		switch protocol {
+		case layers.IPProtocolIPv6HopByHop, layers.IPProtocolIPv6Routing, layers.IPProtocolIPv6Destination:
+			n = (int(raw[offset+1]) + 1) * 8
+		case layers.IPProtocolAH:
+			n = (int(raw[offset+1]) + 2) * 4
+			if n < 12 {
+				return bad()
+			}
+		default:
+			return bad()
+		}
+		if n < 8 || n > len(raw)-offset {
+			return bad()
+		}
+		protocol = layers.IPProtocol(raw[offset])
+		previous = offset
+		offset += n
+	}
+	if offset > len(raw)-8 || len(frag.Contents) != 8 || !bytes.Equal(raw[offset:offset+8], frag.Contents) {
+		return bad()
+	}
+	payload = raw[offset+8:]
+	if len(frag.Payload) < len(payload) || !bytes.Equal(payload, frag.Payload[:len(payload)]) {
+		return bad()
+	}
+	prefix = raw[:offset]
+	if previous >= 0 {
+		prefix[previous] = byte(frag.NextHeader)
+		next = ip.NextHeader
+	} else {
+		next = frag.NextHeader
+	}
+	return payload, prefix, next, nil
 }

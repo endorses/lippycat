@@ -42,7 +42,7 @@ func newCaptureDomainStates(ifaces []pcaptypes.PcapInterface, installer FilterIn
 		if err != nil {
 			return nil, err
 		}
-		states[domain] = &captureDomainState{ipv4: v4, ipv6: NewIPv6Defragmenter(), esp: newTTLCache[uint32, layers.IPProtocol](5 * time.Minute), fragments: newTTLCache[uint32, ipv6FragInfo](30 * time.Second)}
+		states[domain] = &captureDomainState{ipv4: v4, ipv6: base6.NewScope(), esp: newTTLCache[uint32, layers.IPProtocol](5 * time.Minute), fragments: newTTLCache[uint32, ipv6FragInfo](30 * time.Second)}
 	}
 	return states, nil
 }

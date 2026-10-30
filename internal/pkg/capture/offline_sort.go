@@ -95,6 +95,10 @@ func RunOfflineSortedStream(ctx context.Context, devices []pcaptypes.PcapInterfa
 	if storage == nil {
 		return nil, errors.New("offline sorting requires storage")
 	}
+	ctx, err = withOfflineIPv6Pool(ctx)
+	if err != nil {
+		return nil, err
+	}
 	files := &offlineSortFiles{}
 	defer func() {
 		if closeErr := files.Close(); closeErr != nil {

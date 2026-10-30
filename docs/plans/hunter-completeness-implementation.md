@@ -444,6 +444,35 @@ Verification:
 
 ## Phase 5 — Enforce resource envelopes and safe reconstruction
 
+IPv6 pool compatibility decisions: share one admission/expiry owner across
+isolated correlation maps in a capture activation or ordered input pass. Retain
+the existing 8,192-fragment per-datagram cap and 30-second idle default; use
+aggregate operational defaults of 4,096 retained datagram slots, 16,384 fragment
+copies and 16 MiB payload, drawing on existing bounded capture/file envelopes.
+These are resource defaults, not latency/throughput qualifications. Typed
+`IPv6DefragConfig` overrides are functional through capture options and ordered
+reader context; portable CLI/environment/YAML controls remain under the open
+fragment-configuration task, without advertising an ineffective flag.
+
+Ignore exact duplicate ranges without refreshing idle retention. Reject every
+other overlap, including byte-identical partial overlap, and release payloads
+immediately. Retain a bounded conflict barrier in its already reserved datagram
+slot until the existing deadline; do not refresh it on further rejected input.
+Atomic offset-zero/M-zero fragments bypass queued datagrams, barriers and
+retention pressure. Use zero-offset per-fragment headers and next-header choice,
+retain validated extension prefixes and include their copies in the byte budget.
+These choices follow the applicable overlap/first-header rules in
+[RFC 8200 section 4.5](https://www.rfc-editor.org/rfc/rfc8200.html#section-4.5)
+and independent atomic processing in
+[RFC 6946](https://www.rfc-editor.org/rfc/rfc6946.html).
+
+Use a shared nondecreasing high-water clock and inclusive expiry before use;
+expire offline state from capture time rather than the live maintenance clock.
+Closing a scope releases its reservations and fences late mutations without
+closing siblings. Expose local/pool snapshots separately and report the shared
+pool once. Keep wire/storage formats and capture-domain grouping unchanged;
+broader producer reservations and ESP transformation/cache work remain open.
+
 IPv4 compatibility decisions: keep existing configured limits and reject incoming
 fragments at capacity without evicting retained datagrams. Exact duplicate
 intervals with equal bytes and terminal status consume no additional retention
@@ -477,7 +506,7 @@ Primary modules: [packet buffering](../../internal/pkg/capture/capture.go),
 - [ ] Make SIP promotion capacity, idle time, port hints and packet-local partial-prefix hints configurable. Use complete-prefix default, deterministic least-active eviction with insertion tie-break and scoped bidirectional keys.
 - [ ] Handle initial SYN versus SYN-ACK, FIN/RST and expiry-before-refresh correctly. Keep hinting independent of application reassembly and refresh only on qualifying traffic.
 - [x] Harden IPv4: compare duplicate/overlapping bytes, invalidate conflicts, preserve the zero-offset header, validate non-final alignment and terminal bounds, expire before use and default to rejecting incoming work at quota.
-- [ ] Add IPv6 aggregate datagram/fragment/payload and per-datagram limits with early conflict invalidation and correct atomic-fragment handling. Share budgets across scoped owners rather than multiply them.
+- [x] Add IPv6 aggregate datagram/fragment/payload and per-datagram limits with early conflict invalidation and correct atomic-fragment handling. Share budgets across scoped owners rather than multiply them.
 - [ ] Expose fragment scopes, units/defaults, expiry/rejection/eviction reasons and optional explicit eviction policy through validated configuration.
 - [ ] Reject explicit unlimited detector settings in bounded operation and retain separate flow/cache/SIP-pair pressure, expiry and eviction diagnostics.
 - [ ] Refuse new general TCP connections at quota without flushing admitted streams. Consolidate payload/metadata accounting and preserve existing bidirectional SIP quota behavior across shards.
@@ -1546,3 +1575,51 @@ complete at 6,089 current messages. `make manual-check` passes 47 checks, and
 `make manual` builds/verifies all three editions with only the existing
 mdBook/gettext version warning. No dependency, wire/durable format or performance
 gate changes. The remaining plan phases stay open.
+
+### IPv6 shared admission, conflict and lifetime boundaries
+
+IPv6 reconstruction now shares one bounded pool across isolated capture-domain
+owners and across input files in each ordered reading pass, including locator
+ordering. Datagram slots, retained fragment copies, payload bytes (including
+zero-offset extension prefixes) and per-datagram fragments have validated typed
+limits. Pressure rejects incoming work without evicting admitted datagrams.
+Local snapshots retain per-owner accounting; telemetry reports the shared pool
+once. Portable CLI/environment/YAML fragment controls remain open.
+
+Exact duplicates consume no additional capacity and do not refresh idle age.
+Other overlaps, contradictory terminal bounds and malformed keyed fragments
+release retained content immediately and leave a bounded conflict barrier until
+its existing deadline. Atomic fragments reconstruct independently of queued or
+invalidated datagrams with the same identifier. Capture with reconstruction
+disabled preserves original fragment bytes, including atomic fragments.
+Reconstruction owns the zero-offset header, addresses and extension prefix;
+nonzero fragments cannot select the output next-header protocol.
+
+A shared nondecreasing clock expires state at the idle deadline before use.
+Offline readers use capture time, including BPF-excluded records, rather than
+wall-clock maintenance. Scope closure fences late mutations and releases its
+reservations without closing siblings. EOF releases an incomplete file's state
+before another input is primed. Reconstruction only pairs an outer IPv6 header
+with its own extension-chain fragment. General tunnel traversal, the separate
+non-atomic ESP path, broader producer reservations and full contributor
+provenance remain open; no wire or durable format changes are claimed.
+
+Tests cover shared limits and isolated keys, concurrent owners, quota recovery,
+exact duplicates, conflicting overlaps and final bounds, atomic independence at
+capacity and behind conflict barriers, owned headers and extension-prefix byte
+accounting, inclusive expiry, backward time and closed-owner fencing. File-backed
+coverage exercises raw preservation, reconstruction, typed validation before
+opening input, shared telemetry and incomplete-input EOF release. Complete
+capture, hunter core/capture-manager, processor local-source and pipeline race
+suites pass; a final complete capture race run also passes after the locator
+reader hookup. `make GOFLAGS=-p=2 test` passes all-tag, integration and LI tests;
+`make GOFLAGS=-p=2 build-matrix verify-no-li` passes supported builds, compilation,
+vetting and LI exclusion. Live NIC/TAP, CUDA device and Windows native execution
+are not claimed.
+
+Operator documentation and the English manual describe defaults, pool scope,
+conflict barriers, raw-mode behavior and local counters. German and Catalan
+catalogs each translate all 6,094 current messages. `make manual-check` passes
+47 checks and `make manual` builds/verifies all three editions, with only the
+existing mdBook/gettext version warning. No dependency or performance gate
+changes. The remaining plan tasks stay open.

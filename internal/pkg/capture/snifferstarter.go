@@ -185,6 +185,10 @@ func runOfflineOrderedStream(ctx context.Context, devices []pcaptypes.PcapInterf
 		return fmt.Errorf("offline capture supports at most %d sources (got %d); use fewer input files", MaxOfflineSources, len(devices))
 	}
 	parentCtx := ctx
+	ctx, err = withOfflineIPv6Pool(ctx)
+	if err != nil {
+		return err
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	cursors := make([]*offlineCursor, 0, len(devices))

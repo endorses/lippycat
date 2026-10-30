@@ -133,11 +133,14 @@ func TestIPv6Defragmenter_NonContiguousRejected(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, out, "datagram with a hole must not complete")
 
-	// A duplicate of the first fragment makes the byte count reach
-	// totalLen while leaving the hole — build() must reject it.
+	// A duplicate must not inflate coverage or fill the hole.
 	out, err = d.DefragIPv6(ip6, mkV6Frag(layers.IPProtocolUDP, 0, true, 7, bytes.Repeat([]byte{1}, 8)))
-	require.Error(t, err, "non-contiguous fragments must be rejected")
+	require.NoError(t, err)
 	assert.Nil(t, out)
+	require.Equal(t, 16, d.Snapshot().InFlightPayloadBytes)
+	out, err = d.DefragIPv6(ip6, mkV6Frag(layers.IPProtocolUDP, 1, true, 7, bytes.Repeat([]byte{3}, 8)))
+	require.NoError(t, err)
+	require.NotNil(t, out)
 }
 
 // Malformed fragments are rejected: a non-final fragment must be a

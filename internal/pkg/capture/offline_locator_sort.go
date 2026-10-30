@@ -246,6 +246,10 @@ func PrepareOfflineLocatorStream(ctx context.Context, devices []pcaptypes.PcapIn
 	if len(devices) > MaxOfflineSources {
 		return nil, fmt.Errorf("offline capture supports at most %d sources", MaxOfflineSources)
 	}
+	ctx, err = withOfflineIPv6Pool(ctx)
+	if err != nil {
+		return nil, err
+	}
 	s := &OfflineLocatorStream{storage: storage, backings: storage.NewBackingRegistry(), devices: append([]pcaptypes.PcapInterface(nil), devices...), ordering: "direct"}
 	s.progress = progress
 	retainedBytes := uint64(8192 + len(devices)*1024)

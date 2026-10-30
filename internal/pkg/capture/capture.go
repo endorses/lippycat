@@ -657,6 +657,7 @@ type CaptureOptions struct {
 	domainState           *captureDomainState
 	ReassembleIPFragments bool
 	IPv4Defrag            IPv4DefragConfig
+	IPv6Defrag            IPv6DefragConfig
 	// ReassembleIPFragmentsWhen overrides the static option for interactive
 	// sessions. The callback must be safe for concurrent capture workers.
 	ReassembleIPFragmentsWhen func() bool
@@ -769,6 +770,10 @@ func resolveIPv4CaptureOptions(options []CaptureOptions) ([]CaptureOptions, erro
 		}
 	}
 	last.IPv4Defrag = config
+	last.IPv6Defrag, err = last.IPv6Defrag.Resolve()
+	if err != nil {
+		return nil, fmt.Errorf("IPv6 defragmentation configuration: %w", err)
+	}
 	return options, nil
 }
 
@@ -853,7 +858,15 @@ func initWithBufferAndTelemetryReady(ctx context.Context, ifaces []pcaptypes.Pca
 	// Shared IPv6 defragmenter — same rationale. gopacket has no built-in
 	// IPv6 reassembly, so without this a fragmented IPv6 SIP INVITE is
 	// dropped (transport header stranded behind the Fragment ext header).
-	sharedV6Defragmenter := NewIPv6Defragmenter()
+	v6Config := IPv6DefragConfig{}
+	if len(options) > 0 {
+		v6Config = options[len(options)-1].IPv6Defrag
+	}
+	sharedV6Defragmenter, err := NewIPv6DefragmenterWithConfig(v6Config)
+	if err != nil {
+		return reportReady(nil, newStartupError("", "initialize IPv6 reassembly", err, "invalid reassembly configuration"))
+	}
+	telemetry.ipv6 = sharedV6Defragmenter
 	domainStates, err := newCaptureDomainStates(ifaces, installer, sharedDefragmenter, sharedV6Defragmenter)
 	if err != nil {
 		return reportReady(nil, newStartupError("", "initialize capture domains", err, "invalid domain reassembly configuration"))
@@ -861,6 +874,11 @@ func initWithBufferAndTelemetryReady(ctx context.Context, ifaces []pcaptypes.Pca
 	for _, state := range domainStates {
 		telemetry.ipv4Domains = append(telemetry.ipv4Domains, state.ipv4)
 	}
+	defer func() {
+		for _, state := range domainStates {
+			state.ipv6.Close()
+		}
+	}()
 
 	// Start a single cleanup goroutine for stale fragments (shared across all interfaces)
 	cleanupCtx, stopCleanup := context.WithCancel(ctx)
@@ -894,14 +912,25 @@ func initWithBufferAndTelemetryReady(ctx context.Context, ifaces []pcaptypes.Pca
 						"ipv4_datagrams_in_flight", s.InFlightDatagrams,
 						"ipv4_fragments_in_flight", s.InFlightFragments,
 						"ipv4_payload_bytes_in_flight", s.InFlightPayloadBytes)
+					v6 := sharedV6Defragmenter.AggregateSnapshot()
+					logger.Info("IPv6 defragmenter heartbeat",
+						"ipv6_fragments_observed", v6.ObservedFragments,
+						"ipv6_datagrams_completed", v6.CompletedDatagrams,
+						"ipv6_atomic_datagrams", v6.AtomicDatagrams,
+						"ipv6_fragments_rejected", v6.RejectedFragments,
+						"ipv6_datagrams_expired", v6.ExpiredDatagrams,
+						"ipv6_retained_datagrams", v6.RetainedDatagrams,
+						"ipv6_poisoned_datagrams", v6.PoisonedDatagrams,
+						"ipv6_fragments_in_flight", v6.InFlightFragments,
+						"ipv6_payload_bytes_in_flight", v6.InFlightPayloadBytes)
 				}
 				if discarded > 0 {
 					logger.Debug("Discarded stale IP fragments", "count", discarded)
 				}
+				if !offlineInput {
+					sharedV6Defragmenter.AdvanceTime(time.Now())
+				}
 				for _, state := range domainStates {
-					if n := state.ipv6.DiscardOlderThan(time.Now().Add(-30 * time.Second)); n > 0 {
-						logger.Debug("Discarded stale IPv6 fragments", "count", n)
-					}
 					if n := state.esp.Sweep(); n > 0 {
 						logger.Debug("Swept stale ESP SPI cache entries", "count", n)
 					}
@@ -1448,12 +1477,15 @@ func captureFromPreparedHandle(ctx context.Context, iface pcaptypes.PcapInterfac
 				// Ordinary visible records also advance fragment expiry; sweep
 				// cadence must not extend an expired datagram's admission window.
 				defragmenter.AdvanceTime(packet.Metadata().Timestamp)
+				v6defragmenter.AdvanceTime(packet.Metadata().Timestamp)
 				if lastOfflineSweep.IsZero() || packet.Metadata().Timestamp.Sub(lastOfflineSweep) >= defragmenter.config.SweepInterval {
 					defragmenter.DiscardOlderThan(packet.Metadata().Timestamp.Add(-defragmenter.config.StaleAge))
 					lastOfflineSweep = packet.Metadata().Timestamp
 				}
 			}
 			fragmented := isIPFragment(packet)
+			atomicFragment := outerIPv6FragmentLayer(packet)
+			atomic := atomicFragment != nil && atomicFragment.FragmentOffset == 0 && !atomicFragment.MoreFragments
 			reassemble := false
 			if fragmented && len(options) > 0 {
 				option := options[len(options)-1]
@@ -1466,7 +1498,7 @@ func captureFromPreparedHandle(ctx context.Context, iface pcaptypes.PcapInterfac
 				if packet.Layer(layers.LayerTypeIPv4) != nil {
 					telemetry.observeFragment(iface.Name(), true, reassemble)
 				} else if frag, ok := packet.Layer(layers.LayerTypeIPv6Fragment).(*layers.IPv6Fragment); ok {
-					telemetry.observeFragment(iface.Name(), false, reassemble && frag.NextHeader != layers.IPProtocolESP)
+					telemetry.observeFragment(iface.Name(), false, reassemble && (atomic || frag.NextHeader != layers.IPProtocolESP))
 				}
 			}
 			if fragmented && !reassemble {
@@ -1523,13 +1555,19 @@ func captureFromPreparedHandle(ctx context.Context, iface pcaptypes.PcapInterfac
 				// the Fragment extension header and would otherwise be dropped.
 				// ESP-encapsulated IPv6 fragments are left to decapsulateIPv6FragmentESP
 				// below; only non-ESP fragments are reassembled here.
-				if fragLayer := packet.Layer(layers.LayerTypeIPv6Fragment); fragLayer != nil {
-					if frag, ok := fragLayer.(*layers.IPv6Fragment); ok && frag.NextHeader != layers.IPProtocolESP {
+				if fragLayer := packet.Layer(layers.LayerTypeIPv6Fragment); fragLayer != nil && fragLayer == outerIPv6FragmentLayer(packet) {
+					if frag, ok := fragLayer.(*layers.IPv6Fragment); ok && (frag.NextHeader != layers.IPProtocolESP || atomic) {
 						if ip6Layer := packet.Layer(layers.LayerTypeIPv6); ip6Layer != nil {
 							ip6 := ip6Layer.(*layers.IPv6)
 							fragmentsReceived.Add(1)
 
-							reassembledIP6, err := v6defragmenter.DefragIPv6(ip6, frag)
+							var reassembledIP6 *layers.IPv6
+							var err error
+							if offlineInput {
+								reassembledIP6, err = v6defragmenter.DefragIPv6WithTimestamp(ip6, frag, packet.Metadata().Timestamp)
+							} else {
+								reassembledIP6, err = v6defragmenter.DefragIPv6(ip6, frag)
+							}
 							if err != nil {
 								logger.Debug("IPv6 defragmentation error",
 									"error", err,

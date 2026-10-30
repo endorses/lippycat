@@ -24,6 +24,9 @@ func cloneCaptureOptions(options []CaptureOptions) []CaptureOptions {
 
 func validateTypedCaptureOptions(options []CaptureOptions) error {
 	for _, option := range options {
+		if _, err := option.IPv6Defrag.Resolve(); err != nil {
+			return newStartupError("", "configure IPv6 reassembly", err, "invalid IPv6 reassembly configuration")
+		}
 		if option.ESPConfig != nil {
 			if err := option.ESPConfig.Validate(); err != nil {
 				return newStartupError("", "configure ESP normalization", err, "invalid ESP configuration")

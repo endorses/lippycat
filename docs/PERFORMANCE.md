@@ -1085,3 +1085,13 @@ costs, and SDP-to-publication timing. Separate expected pre-match loss and the
 publication interval from unexpected post-publication rejection. Shadow changes
 load and cannot stand in for enforcement measurements. The 100 calls/s example is
 workload context; there is no new performance acceptance gate.
+
+## IPv6 Fragment Reassembly
+
+IPv6 reassembly uses one retention pool per capture activation or ordered input pass. Capture domains and file arguments have separate correlation maps; adding a scope does not multiply the budget. Defaults are 4,096 retained datagram slots, 16,384 fragment copies, 16 MiB retained payload and 8,192 fragments per datagram, with a 30-second idle deadline. Retained zero-offset extension headers count toward payload bytes. These bounds cover retention, not total process memory.
+
+Exact duplicate ranges add no retention and do not refresh expiry. Every other overlap is rejected, including byte-identical partial overlap. Conflicts or malformed fragments invalidate the retained datagram, release its payload and keep a bounded conflict barrier until its prior deadline. Rejected traffic cannot renew the barrier. Datagram slots include barriers. Incoming work at quota is rejected without evicting another scope.
+
+When reconstruction is enabled, atomic IPv6 fragments are processed independently. A matching identification value cannot make an atomic fragment complete or invalidate queued fragments or barriers; retention pressure does not suppress atomic processing. Capture with reconstruction disabled preserves original frames, including atomic fragments. The zero-offset fragment supplies the IPv6 header, extension prefix and protocol choice; capture time and link framing describe the completing frame. File readers advance shared capture-time expiry before BPF. Live maintenance does not use wall time to expire offline queues, and backward timestamps cannot restore expired state.
+
+Closing a scope releases its reservations and fences late state or clock updates without closing siblings. CLI capture currently uses these defaults. Applications embedding capture can override typed limits with `IPv6DefragConfig`, `CaptureOptions.IPv6Defrag` and `WithIPv6DefragConfig`; dedicated CLI, environment and YAML controls are not available. Local pool snapshots and `IPv6 defragmenter heartbeat` distinguish attempts, completed datagrams, atomic packets, rejected fragments, expired entries and retained state. Retained datagram slots and expiry counts include conflict barriers.

@@ -37,6 +37,8 @@ type Telemetry struct {
 	FragmentIngress map[string]FragmentIngress
 	// IPv4Defrag sums distinct observation domains once, never once per interface.
 	IPv4Defrag IPv4DefragSnapshot
+	// IPv6Defrag is the shared pool snapshot, counted once across all scopes.
+	IPv6Defrag IPv6DefragSnapshot
 }
 
 type FragmentIngress struct {
@@ -60,6 +62,7 @@ type telemetryCollector struct {
 	fragmentIngress map[string]FragmentIngress
 	ipv4            *IPv4Defragmenter
 	ipv4Domains     []*IPv4Defragmenter
+	ipv6            *IPv6Defragmenter
 }
 
 type interfaceTelemetry struct {
@@ -139,6 +142,9 @@ func (c *telemetryCollector) report(interfaceName string, received, kernelDrops,
 		snapshot.IPv4Defrag = sumIPv4Defrag(c.ipv4Domains)
 	} else if c.ipv4 != nil {
 		snapshot.IPv4Defrag = c.ipv4.Snapshot()
+	}
+	if c.ipv6 != nil {
+		snapshot.IPv6Defrag = c.ipv6.AggregateSnapshot()
 	}
 	if buffer != nil {
 		bufferSnapshot := buffer.Snapshot()

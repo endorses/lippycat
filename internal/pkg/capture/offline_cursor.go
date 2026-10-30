@@ -70,7 +70,11 @@ func newOfflineCursor(ctx context.Context, dev pcaptypes.PcapInterface, filter s
 	if err != nil {
 		return nil, err
 	}
-	c := &offlineCursor{espConfig: espConfig, path: dev.Name(), sourceIndex: sourceIndex, ip4: ipv4Defrag, ip6: NewIPv6Defragmenter()}
+	v6, err := offlineIPv6Owner(ctx)
+	if err != nil {
+		return nil, err
+	}
+	c := &offlineCursor{espConfig: espConfig, path: dev.Name(), sourceIndex: sourceIndex, ip4: ipv4Defrag, ip6: v6}
 	c.spiCache = newTTLCache[uint32, layers.IPProtocol](5 * time.Minute)
 	c.fragCache = newTTLCache[uint32, ipv6FragInfo](30 * time.Second)
 	var input io.Reader
@@ -201,6 +205,9 @@ func (c *offlineCursor) Close() error {
 	}
 	c.closed = true
 	c.ip4 = nil
+	if c.ip6 != nil {
+		c.ip6.Close()
+	}
 	c.ip6 = nil
 	c.spiCache = nil
 	c.fragCache = nil
@@ -259,6 +266,11 @@ func (c *offlineCursor) next(ctx context.Context, decoder *offlinePacketDecoder)
 						return PacketInfo{}, e
 					}
 				}
+				// No later record can complete this file's fragments. Release its
+				// shared-pool reservations before priming another input argument.
+				if c.ip6 != nil {
+					c.ip6.Close()
+				}
 				return PacketInfo{}, io.EOF
 			}
 			if err == io.EOF {
@@ -272,6 +284,7 @@ func (c *offlineCursor) next(ctx context.Context, decoder *offlinePacketDecoder)
 		// Advance expiry before BPF: excluded/non-IPv4 records still establish
 		// replay time, and backward timestamps cannot revive old fragments.
 		c.ip4.AdvanceTime(ci.Timestamp)
+		c.ip6.AdvanceTime(ci.Timestamp)
 		// Provenance is explicit: every transform defaults to derived backing,
 		// including subslices of a previously reassembled or rewritten packet.
 		derived := false
@@ -289,7 +302,6 @@ func (c *offlineCursor) next(ctx context.Context, decoder *offlinePacketDecoder)
 		}
 		if c.cleanup.IsZero() || ci.Timestamp.Sub(c.cleanup) >= c.ip4.config.SweepInterval {
 			c.ip4.DiscardOlderThan(ci.Timestamp.Add(-c.ip4.config.StaleAge))
-			c.ip6.DiscardOlderThan(ci.Timestamp.Add(-30 * time.Second))
 			c.spiCache.Sweep()
 			c.fragCache.Sweep()
 			c.cleanup = ci.Timestamp
@@ -341,8 +353,8 @@ func (c *offlineCursor) next(ctx context.Context, decoder *offlinePacketDecoder)
 		// Reassemble plain (non-ESP) IPv6 fragments. gopacket has no built-in
 		// IPv6 reassembly; ESP-encapsulated fragments are handled by
 		// decapsulateIPv6FragmentESP below.
-		if fragLayer := newPacket.Layer(layers.LayerTypeIPv6Fragment); fragLayer != nil {
-			if frag, ok := fragLayer.(*layers.IPv6Fragment); ok && frag.NextHeader != layers.IPProtocolESP {
+		if fragLayer := newPacket.Layer(layers.LayerTypeIPv6Fragment); fragLayer != nil && fragLayer == outerIPv6FragmentLayer(newPacket) {
+			if frag, ok := fragLayer.(*layers.IPv6Fragment); ok && (frag.NextHeader != layers.IPProtocolESP || (frag.FragmentOffset == 0 && !frag.MoreFragments)) {
 				if ip6Layer := newPacket.Layer(layers.LayerTypeIPv6); ip6Layer != nil {
 					ip6 := ip6Layer.(*layers.IPv6)
 					c.fragmentEstimate += 2 * len(data)
@@ -436,7 +448,8 @@ func (c *offlineCursor) next(ctx context.Context, decoder *offlinePacketDecoder)
 }
 
 func (c *offlineCursor) checkFragments() error {
-	flows := len(c.ip4.ipFlows) + len(c.ip6.ipFlows)
+	v6 := c.ip6.Snapshot()
+	flows := len(c.ip4.ipFlows) + v6.RetainedDatagrams
 	if flows <= offlineMaxFragmentFlows && c.fragmentEstimate <= offlineMaxFragmentBytes {
 		return nil
 	}
@@ -447,11 +460,7 @@ func (c *offlineCursor) checkFragments() error {
 			bytes += cap(ip.Contents) + cap(ip.Payload)
 		}
 	}
-	for _, f := range c.ip6.ipFlows {
-		for _, p := range f.pieces {
-			bytes += cap(p.data)
-		}
-	}
+	bytes += v6.InFlightPayloadBytes
 	c.fragmentEstimate = bytes
 	if flows > offlineMaxFragmentFlows || bytes > offlineMaxFragmentBytes {
 		return fmt.Errorf("offline source %q fragment budget exceeded (%d flows, %d bytes); supported limits are %d flows and %d bytes", c.path, flows, bytes, offlineMaxFragmentFlows, offlineMaxFragmentBytes)

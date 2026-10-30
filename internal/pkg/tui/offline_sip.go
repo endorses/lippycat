@@ -72,6 +72,7 @@ type offlineSIPStream struct {
 	factory            *offlineSIPFactory
 	network, transport gopacket.Flow
 	data               [2][]byte
+	ranges             [2][]offlineSIPSequenceRange
 	closed             bool
 	failed             bool
 	packetID           [2]offline.PacketID
@@ -95,9 +96,35 @@ func (s *offlineSIPStream) Accept(tcp *layers.TCP, ci gopacket.CaptureInfo, dir 
 	*start = true
 	return s.factory.err == nil
 }
-func (s *offlineSIPStream) clear(i int) { s.factory.buffered -= len(s.data[i]); s.data[i] = nil }
+
+type offlineSIPSequenceRange struct {
+	begin, end int
+	sequence   reassembly.Sequence
+}
+
+func (s *offlineSIPStream) clear(i int) {
+	s.factory.buffered -= len(s.data[i])
+	s.data[i], s.ranges[i] = nil, nil
+}
 func (s *offlineSIPStream) consume(i, n int) {
 	s.factory.buffered -= n
+	kept := s.ranges[i][:0]
+	for _, span := range s.ranges[i] {
+		if span.end <= n {
+			continue
+		}
+		if span.begin < n {
+			span.sequence = span.sequence.Add(n - span.begin)
+			span.begin = n
+		}
+		span.begin -= n
+		span.end -= n
+		kept = append(kept, span)
+	}
+	s.ranges[i] = kept
+	if len(kept) == 0 {
+		s.ranges[i] = nil
+	}
 	s.data[i] = bytes.Clone(s.data[i][n:])
 	if len(s.data[i]) == 0 {
 		s.data[i] = nil
@@ -162,6 +189,21 @@ func (s *offlineSIPStream) ReassembledSG(sg reassembly.ScatterGather, ac reassem
 		next := make([]byte, len(s.data[i])+take)
 		copy(next, s.data[i])
 		copy(next[len(s.data[i]):], data[:take])
+		// Positions describe only the owned bytes appended from this SG.
+		reassembly.ForEachSequenceRange(sg, func(begin, end int, sequence reassembly.Sequence) {
+			lo, hi := max(begin, consumedSG), min(end, consumedSG+take)
+			if lo >= hi {
+				return
+			}
+			span := offlineSIPSequenceRange{begin: previous + lo - consumedSG, end: previous + hi - consumedSG, sequence: sequence.Add(lo - begin)}
+			ranges := s.ranges[i]
+			if last := len(ranges) - 1; last >= 0 && ranges[last].end == span.begin && ranges[last].sequence.Add(ranges[last].end-ranges[last].begin) == span.sequence {
+				ranges[last].end = span.end
+			} else {
+				ranges = append(ranges, span)
+			}
+			s.ranges[i] = ranges
+		})
 		s.data[i] = next
 		s.factory.buffered += take
 		data = data[take:]
@@ -285,4 +327,40 @@ func offlineSIPSource(info gopacket.CaptureInfo) pipeline.SourceProvenance {
 		}
 	}
 	return pipeline.SourceProvenance{}
+}
+
+// CompareRetainedOverlap borrows only the current synchronous framing owner.
+// Emitted messages and discarded resynchronization prefixes are not history.
+// Native pages are checked separately before this optional consumer callback.
+func (s *offlineSIPStream) CompareRetainedOverlap(direction reassembly.TCPFlowDirection, sequence reassembly.Sequence, incoming []byte) int {
+	if s.closed || s.failed {
+		return 0
+	}
+	i := 0
+	if direction == reassembly.TCPDirServerToClient {
+		i = 1
+	}
+	differing := 0
+	for _, span := range s.ranges[i] {
+		// Widen before negating: the antipodal sequence difference may be MinInt32.
+		offset := int64(sequence.Difference(span.sequence))
+		length := span.end - span.begin
+		if offset >= int64(len(incoming)) || offset <= -int64(length) {
+			continue
+		}
+		inputOffset, retainedOffset := 0, 0
+		if offset < 0 {
+			retainedOffset = int(-offset)
+		} else {
+			inputOffset = int(offset)
+		}
+		n := min(len(incoming)-inputOffset, length-retainedOffset)
+		retained := s.data[i][span.begin+retainedOffset : span.begin+retainedOffset+n]
+		for j, b := range retained {
+			if b != incoming[inputOffset+j] {
+				differing++
+			}
+		}
+	}
+	return differing
 }

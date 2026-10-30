@@ -565,10 +565,36 @@ over existing application bytes without copying payload or retaining released
 history. Coalesce consecutive extents, trim consumed prefixes and transfer TLS
 record payload positions before consuming record headers. Release extents with
 completion, semantic abort and SSH takeover; keep SSH's existing shared connection
-roles and reservation ownership. Header-derived pending metadata, SMTP preview
-normalization, SSH parser internals, pipe readers and SIP worker ownership remain
-open. Native and general buffer/TLS coverage does not complete all application
-comparison or aggregate payload/contributor/metadata accounting.
+roles and reservation ownership. Retain pending close-delimited HTTP headers in
+the same framing buffer until EOF, using an explicit body offset rather than
+consuming their authority early. Copy only the five TLS record-header bytes while
+that record still contributes pending handshake payload; release them after its
+last contribution is consumed, including coalesced successor handshakes. Count
+those headers inside the existing shared TLS byte envelope. Empty TLS records
+contribute neither retained input nor pending handshake metadata authority.
+
+SSH retains exact positions for incomplete lines/packets and its bounded split
+signature probe. Preserve ordinary `Feed` callers, add positioned feeding and a
+borrowing visitor, and compare only actual filled bytes rather than allocated
+packet capacity or duplicate header copies. A parsed banner remains live pending
+metadata until the half's terminal event; borrow its existing string and retain
+only fixed sequence/terminator facts. Stop, terminal output, EOF and conflict
+release comparison ownership while preserving existing reservation accounting.
+
+SIP owns original copied chunks through queues, reader state, bufio lookahead,
+normalized framing, embedded-CR replay and rearm. Exact raw-byte checkpoints,
+rather than normalized string lengths or reader-return boundaries, release
+consumed input. Compare/fence and message admission/release use the same short
+ownership lock; parsing, handlers and blocking I/O remain outside it. Keep
+one-time notification cleanup distinct from preflight fencing. Publish worker
+completion before draining its old queue under the existing rearm lock, so racing
+sends cannot strand ownership. An admitted blocked handler may finish and keep
+actual bounded lookahead allocations alive until worker exit; clearing comparison
+metadata does not authorize early slot/budget release. Offline SIP tracks the same
+live copied-buffer positions through consumption and validated gap recovery.
+
+SMTP preview/session metadata and generic pipe-reader pipelines remain open.
+This coverage does not complete aggregate payload/contributor/metadata accounting.
 
 Comparison of the remaining bytes copied into application parsers or worker
 queues is still required; released or previously emitted bytes are not verified.
@@ -618,6 +644,7 @@ Primary modules: [packet buffering](../../internal/pkg/capture/capture.go),
 - [x] Compare native queued/`KeepFrom` bytes before mutation or delivery; reject whole conflicting segments and fence affected semantic generations without refreshing failed traffic.
 - [ ] Extend conflict comparison to bytes retained by application parsers and worker queues, with explicit bounded ownership and release.
 - [x] Add sequence-aware application preflight and general runtime ownership for incomplete per-direction framing buffers and copied TLS payloads, trimming consumed bytes without retaining history.
+- [x] Preserve pending HTTP/TLS header authority, SSH parser/probe and pending-banner bytes, and live/offline SIP framing through exact consumption and semantic handoff checkpoints.
 - [ ] Complete ownership comparison for pending derived metadata, SMTP previews, SSH parser internals, reader pipelines and SIP worker/parser buffers; include their metadata reservations in the shared envelope.
 - [ ] Bound scoped mail sessions, total retained bytes and per-session content/contributors; implement stale-session cleanup and explicit loss instead of silent oldest-packet discard.
 
@@ -631,6 +658,7 @@ Verification:
 - [x] Test native retained overlap geometry, identical retransmission, SYN payload and sequence wrap, both-direction cleanup, failed-generation aging/replacement, semantic fences, reader closure, queue overflow and incomplete HTTP framing.
 - [ ] Test parser/worker-held conflicting bytes and metadata exhaustion independently of payload exhaustion.
 - [x] Test general buffer/TLS conflicts after native release, whole-suffix rejection, identical retransmission, sequence wrap, consumed-prefix release, fragmented-input extent coalescing, opposite-direction isolation and shared framing-limit enforcement.
+- [x] Test pending HTTP/TLS headers, SSH framing/banners, SIP queue/read-ahead/message/replay/rearm ownership, publication/cancellation races, and offline copied buffers through conflict, commit, discard, gaps and fresh generations.
 - [ ] Check ownership/loss accounting after parser error, cancellation, EOF, timeout and shutdown; use race checks for affected concurrent owners.
 
 ## Phase 6 — Unify shutdown and reconnect ownership
@@ -1991,3 +2019,82 @@ catalogs translate all 6,105/6,105 current messages per language;
 edition with only the existing mdBook/gettext version warning. No new dependency,
 wire/durable format or performance gate is introduced. Remaining ownership,
 aggregate resource accounting and other plan requirements remain unchecked.
+
+### Pending protocol metadata and SIP parser ownership
+
+General close-delimited HTTP now retains original headers and their sequence
+ranges in its existing framing buffer until EOF. A body offset excludes headers
+from body preview/length. Header growth, identical retransmissions with new body
+suffixes, header conflicts after buffer growth and exact framing-capacity pressure
+are checked without a second header-payload allocation. TLS retains five raw
+record-header bytes and their positions while copied payload still contributes to
+an incomplete handshake. Their payload-end checkpoints survive a record containing
+both a complete handshake and an incomplete successor. Header and payload bytes
+share the existing TLS ceiling; empty records create no pending evidence. Tests
+verify identical/conflicting headers, successor retention, release after completion
+and exact-capacity rejection with cleanup.
+
+SSH's compatible positioned feeding and borrowing visitor expose only filled
+line/header/packet bytes, excluding duplicated headers and unused allocation.
+Native sequence provenance follows bounded split signature recognition, including
+SYN payload and wrap, into both parser halves. Pending identification metadata
+borrows the existing banner string with fixed sequence and LF/CRLF facts until
+terminal output. Tests compare actual retained banner, header and partial packet
+bytes after native release, preserve benign retransmissions, avoid comparing
+released terminal history, fence both directions, release reservations and recover
+on a fresh SYN. Existing SSH roles, HASSH, HTTP-boundary and gap fixtures pass.
+
+Live SIP now keeps sequence/logical-offset ranges over the actual owned SG chunk
+copies until semantic admission or discard. Ownership crosses channel/current/
+pending chunks, bufio read-ahead, normalized start lines, body reads and rearm
+prefix concatenation. Raw consumption checkpoints account for embedded-CR replay
+and reset at transport/capture-policy boundaries. Complete messages release input
+atomically with handler admission; malformed or missing-Call-ID messages release
+without handoff. Preflight fences admission before returning a detected conflict,
+while the assembler notification still performs cancellation, diagnostic counting
+and queue cleanup exactly once. No payload-history copy is introduced.
+
+SIP worker completion publishes its terminal gate before draining the old queue
+under the same lock that serializes rearm. A concurrent publication either lands
+in that old queue or observes completion and drains its own send. Cancellation
+retains actual lookahead/queue ownership while an admitted callback blocks, then
+releases it when that worker exits; a later rearm cannot inherit stale ranges.
+Native and parser tests cover queued/body/lookahead conflicts, LF normalization,
+embedded-CR replay, positive/capture-policy gaps, malformed input and EOF,
+mid-range release, atomic fencing, split rearm probes, reverse/wrapped sequence
+positions, unknown external sequence support, cancellation/rearm and publication
+races. Existing gap/provenance fixtures are preserved.
+
+Offline SIP also compares live copied-buffer bytes per direction. Logical extents
+coalesce contiguous input, survive bounded append/compaction and trim on message
+consumption. Gap reset, conflict, EOF and completion clear their ranges. Actual
+native tests preserve identical retransmissions with new tails, skip emitted
+history, isolate equal sequence positions in opposite directions, count one
+conflicting byte, clear both halves and recover only in a fresh generation.
+
+Generic pipe-reader ownership/checkpoints, transformed SMTP preview/session
+metadata, its bounded per-session content/contributors and producer-wide payload
+and metadata reservations remain open. In particular, new comparison entries do
+not prove aggregate allocation enforcement or permit releasing a blocked worker's
+actual allocations early. No wire or durable format, configured default or new
+performance acceptance requirement changes.
+
+Complete affected race suites pass for native reassembly, capture, general event
+analysis, SSH, VoIP, pipeline and adapters, processor, hunter core/capture-manager,
+local source, HTTP, email and TUI. New focused SIP cancellation/rearm and publication
+race fixtures pass without modifying existing gap/provenance expectations. The
+final `make GOFLAGS=-p=2 test` passes the complete all-tag, integration and LI
+suites, including the existing peer-capability status test. Loopback and
+private-store fixtures run outside the sandbox. Reviews of HTTP/TLS/SSH and SIP
+ownership found no remaining actionable defect in this increment.
+
+The performance guide and English manual describe the new boundaries and the
+remaining generic-reader/SMTP and aggregate-accounting work. German and Catalan
+catalogs translate all 6,106/6,106 current messages per language;
+`make manual-check` passes 47 checks, and `make manual` builds and verifies all
+three editions with only the existing mdBook/gettext version warning. Live NIC/TAP,
+CUDA device and Windows native execution are not claimed. No dependency changes
+or extra performance gate is introduced; remaining plan requirements stay open.
+
+`make GOFLAGS=-p=2 build-matrix verify-no-li` also passes supported role/LI
+builds, package compilation, vetting and non-LI implementation exclusion.

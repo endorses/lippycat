@@ -31,13 +31,14 @@ type sshConnection struct {
 }
 
 type sshHalf struct {
-	parser         sshparser.Stream
-	identification *sshparser.Identification
-	last           reassemblyMark
-	observed       bool
-	partial        bool
-	filtered       bool
-	terminal       bool
+	parser                 sshparser.Stream
+	identification         *sshparser.Identification
+	identificationPosition sshparser.IdentificationPosition
+	last                   reassemblyMark
+	observed               bool
+	partial                bool
+	filtered               bool
+	terminal               bool
 }
 
 // An embedded, allocation-free prefix probe recognizes a split SSH signature
@@ -47,6 +48,8 @@ type sshIdentificationProbe struct {
 	matched, lineBytes, scanned, lines int
 	partial, filtered, disabled, gap   bool
 	last                               reassemblyMark
+	sequence                           reassembly.Sequence
+	positioned                         bool
 }
 
 func sshHalfIndex(direction reassembly.TCPFlowDirection) int {
@@ -76,7 +79,7 @@ func (s *applicationStream) observeSSHRole(tcp *layers.TCP, direction reassembly
 	}
 }
 
-func (p *sshIdentificationProbe) scan(data []byte, mark reassemblyMark) (int, bool) {
+func (p *sshIdentificationProbe) scan(data []byte, mark reassemblyMark, sequence reassembly.Sequence, positioned bool) (int, bool) {
 	if p.disabled {
 		return 0, false
 	}
@@ -90,6 +93,11 @@ func (p *sshIdentificationProbe) scan(data []byte, mark reassemblyMark) (int, bo
 			return 0, false
 		}
 		if p.lineBytes == p.matched && p.matched < len("SSH-") && b == "SSH-"[p.matched] {
+			if p.matched == 0 {
+				p.sequence, p.positioned = sequence.Add(offset), positioned
+			} else {
+				p.positioned = p.positioned && positioned && sequence.Add(offset) == p.sequence.Add(p.matched)
+			}
 			p.matched++
 			p.lineBytes++
 			if p.matched == len("SSH-") {
@@ -134,7 +142,7 @@ func (s *applicationStream) admitSSH() bool {
 		if probe.gap {
 			half.parser.Stop(sshparser.StopGap)
 		} else if probe.matched != 0 && probe.matched < len("SSH-") {
-			s.feedSSH(i, []byte("SSH-"[:probe.matched]), probe.last)
+			s.feedSSH(i, []byte("SSH-"[:probe.matched]), probe.last, probe.sequence, probe.positioned)
 		}
 	}
 	return true
@@ -178,13 +186,7 @@ func (s *applicationStream) reassembleSSH(sg reassembly.ScatterGather, skip int)
 			return false
 		}
 	}
-	start := 0
-	reassembly.ForEachCaptureInfo(sg, func(end int, ci gopacket.CaptureInfo) {
-		if end <= start || end > len(chunk) {
-			return
-		}
-		data := chunk[start:end]
-		start = end
+	process := func(data []byte, ci gopacket.CaptureInfo, sequence reassembly.Sequence, positioned bool) {
 		ctx, ok := captureContext(ci)
 		if !ok {
 			return
@@ -194,12 +196,14 @@ func (s *applicationStream) reassembleSSH(sg reassembly.ScatterGather, skip int)
 			mark.ctx.partial = true
 		}
 		if s.ssh == nil {
-			offset, recognized := s.sshProbe[index].scan(data, mark)
+			offset, recognized := s.sshProbe[index].scan(data, mark, sequence, positioned)
 			if !recognized || !s.admitSSH() {
 				return
 			}
-			s.feedSSH(index, []byte("SSH-"), mark)
+			probe := &s.sshProbe[index]
+			s.feedSSH(index, []byte("SSH-"), mark, probe.sequence, probe.positioned)
 			data = data[offset:]
+			sequence = sequence.Add(offset)
 		}
 		if skip > 0 {
 			half := &s.ssh.halves[index]
@@ -210,12 +214,24 @@ func (s *applicationStream) reassembleSSH(sg reassembly.ScatterGather, skip int)
 			s.emitSSHTerminal(index, nil)
 			return
 		}
-		s.feedSSH(index, data, mark)
-	})
+		s.feedSSH(index, data, mark, sequence, positioned)
+	}
+	if !reassembly.ForEachSequenceRange(sg, func(begin, end int, sequence reassembly.Sequence) {
+		process(chunk[begin:end], sg.CaptureInfo(begin), sequence, true)
+	}) {
+		start := 0
+		reassembly.ForEachCaptureInfo(sg, func(end int, ci gopacket.CaptureInfo) {
+			if end <= start || end > len(chunk) {
+				return
+			}
+			process(chunk[start:end], ci, 0, false)
+			start = end
+		})
+	}
 	return s.ssh != nil || s.sshRejected
 }
 
-func (s *applicationStream) feedSSH(index int, payload []byte, mark reassemblyMark) {
+func (s *applicationStream) feedSSH(index int, payload []byte, mark reassemblyMark, sequence reassembly.Sequence, positioned bool) {
 	half := &s.ssh.halves[index]
 	if len(payload) == 0 || half.terminal {
 		return
@@ -227,15 +243,22 @@ func (s *applicationStream) feedSSH(index int, payload []byte, mark reassemblyMa
 		s.emitSSHTerminal(index, nil)
 		return
 	}
-	err := half.parser.Feed(payload, func(observation sshparser.Observation) {
+	emit := func(observation sshparser.Observation) {
 		if observation.Identification != nil {
 			half.identification = observation.Identification
+			half.identificationPosition = observation.IdentificationPosition
 			s.emitSSH(index, events.SSHStatusBanner, events.SSHReasonNone, nil)
 		}
 		if observation.KEXINIT != nil {
 			s.emitSSHTerminal(index, observation.KEXINIT)
 		}
-	})
+	}
+	var err error
+	if positioned {
+		err = half.parser.FeedAt(payload, uint32(sequence), emit)
+	} else {
+		err = half.parser.Feed(payload, emit)
+	}
 	if err != nil {
 		s.runtime.stats.Invalid++
 	}
@@ -340,4 +363,59 @@ func (s *applicationStream) closeSSH() {
 	s.runtime.stats.SSH.ActiveFlows--
 	s.runtime.stats.SSH.ReservedBytes -= sshFlowReservationBytes
 	s.ssh = nil
+}
+
+// compareSSHRetainedOverlap reads live parser framing, split identification
+// prefixes, and banner fields retained for a pending terminal observation.
+// Completed observations alone never justify retaining retransmission history.
+func (s *applicationStream) compareSSHRetainedOverlap(direction reassembly.TCPFlowDirection, sequence reassembly.Sequence, incoming []byte) int {
+	index := sshHalfIndex(direction)
+	differing := 0
+	compare := func(position uint32, retained []byte) {
+		differing += compareApplicationRanges(retained, []applicationSequenceRange{{begin: 0, end: len(retained), sequence: reassembly.Sequence(position)}}, sequence, incoming)
+	}
+	if s.ssh != nil {
+		half := &s.ssh.halves[index]
+		half.parser.ForEachRetained(compare)
+		if !half.terminal && half.identification != nil && half.identificationPosition.Known {
+			position := reassembly.Sequence(half.identificationPosition.Sequence)
+			banner := half.identification.Banner
+			differing += compareSSHRetainedString(banner, position, sequence, incoming)
+			terminator := "\n"
+			if half.identificationPosition.CRLF {
+				terminator = "\r\n"
+			}
+			differing += compareSSHRetainedString(terminator, position.Add(len(banner)), sequence, incoming)
+		}
+	} else {
+		probe := &s.sshProbe[index]
+		if !probe.disabled && probe.positioned && probe.matched > 0 {
+			compare(uint32(probe.sequence), []byte("SSH-"[:probe.matched]))
+		}
+	}
+	return differing
+}
+
+// compareSSHRetainedString borrows an immutable pending field without allocating
+// a byte copy. Sequence arithmetic remains modulo 2^32, like native raw owners.
+func compareSSHRetainedString(retained string, position, sequence reassembly.Sequence, incoming []byte) int {
+	offset := sequence.Difference(position)
+	inputOffset, retainedOffset := offset, 0
+	if offset < 0 {
+		if offset <= -len(retained) {
+			return 0
+		}
+		inputOffset, retainedOffset = 0, -offset
+	}
+	if inputOffset >= len(incoming) {
+		return 0
+	}
+	differing := 0
+	n := min(len(incoming)-inputOffset, len(retained)-retainedOffset)
+	for i := 0; i < n; i++ {
+		if retained[retainedOffset+i] != incoming[inputOffset+i] {
+			differing++
+		}
+	}
+	return differing
 }

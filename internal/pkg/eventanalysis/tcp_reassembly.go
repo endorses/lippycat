@@ -99,44 +99,48 @@ type applicationStream struct {
 	// The native stream owns a connection slot and SSH's bidirectional state.
 	// Generic framing has a separate state for each direction; reverse is
 	// allocated only when that direction carries application bytes.
-	owner             *applicationStream
-	reverse           *applicationStream
-	bufferRanges      []applicationSequenceRange
-	tlsRanges         []applicationSequenceRange
-	runtime           *Runtime
-	netFlow, tcpFlow  gopacket.Flow
-	flowKey           reassemblyFlowKey
-	completed         bool
-	integrityFailed   bool
-	buffer            []byte
-	bufferStorage     []byte
-	marks             []reassemblyMark
-	email             *emailparser.Parser
-	emailMetadata     types.EmailMetadata
-	smtpInData        bool
-	smtpInBody        bool
-	smtpBody          strings.Builder
-	smtpBodySize      int
-	smtpBodyTruncated bool
-	smtpContext       reassemblyMark
-	smtpContextSet    bool
-	partial           bool
-	protocolHint      string
-	framedProtocol    string
-	dnsFramingLost    bool
-	tlsHandshake      []byte
-	tlsRecordVersion  uint16
-	tlsContext        reassemblyMark
-	tlsContextSet     bool
-	httpCloseBody     *types.HTTPMetadata
-	httpCloseContext  reassemblyMark
-	ssh               *sshConnection
-	sshProbe          [2]sshIdentificationProbe
-	sshRejected       bool
-	sshRoleKnown      bool
-	sshRoleConflict   bool
-	sshClientHalf     int
-	sshRoleEvidence   events.SSHRoleEvidence
+	owner                *applicationStream
+	reverse              *applicationStream
+	bufferRanges         []applicationSequenceRange
+	tlsRanges            []applicationSequenceRange
+	tlsHeaders           []byte
+	tlsHeaderRanges      []applicationSequenceRange
+	tlsHeaderPayloadEnds []int
+	runtime              *Runtime
+	netFlow, tcpFlow     gopacket.Flow
+	flowKey              reassemblyFlowKey
+	completed            bool
+	integrityFailed      bool
+	buffer               []byte
+	bufferStorage        []byte
+	marks                []reassemblyMark
+	email                *emailparser.Parser
+	emailMetadata        types.EmailMetadata
+	smtpInData           bool
+	smtpInBody           bool
+	smtpBody             strings.Builder
+	smtpBodySize         int
+	smtpBodyTruncated    bool
+	smtpContext          reassemblyMark
+	smtpContextSet       bool
+	partial              bool
+	protocolHint         string
+	framedProtocol       string
+	dnsFramingLost       bool
+	tlsHandshake         []byte
+	tlsRecordVersion     uint16
+	tlsContext           reassemblyMark
+	tlsContextSet        bool
+	httpCloseBody        *types.HTTPMetadata
+	httpCloseHeaderBytes int
+	httpCloseContext     reassemblyMark
+	ssh                  *sshConnection
+	sshProbe             [2]sshIdentificationProbe
+	sshRejected          bool
+	sshRoleKnown         bool
+	sshRoleConflict      bool
+	sshClientHalf        int
+	sshRoleEvidence      events.SSHRoleEvidence
 }
 
 type reassemblyMark struct {
@@ -173,11 +177,20 @@ func (s *applicationStream) CompareRetainedOverlap(direction reassembly.TCPFlowD
 	if direction == reassembly.TCPDirServerToClient {
 		half = s.reverse
 	}
-	if half == nil || s.completed || s.integrityFailed {
+	if s.completed || s.integrityFailed {
 		return 0
 	}
-	return compareApplicationRanges(half.buffer, half.bufferRanges, sequence, incoming) +
-		compareApplicationRanges(half.tlsHandshake, half.tlsRanges, sequence, incoming)
+	if half != nil {
+		differing := compareApplicationRanges(half.buffer, half.bufferRanges, sequence, incoming) +
+			compareApplicationRanges(half.tlsHandshake, half.tlsRanges, sequence, incoming) +
+			compareApplicationRanges(half.tlsHeaders, half.tlsHeaderRanges, sequence, incoming)
+		if differing != 0 {
+			return differing
+		}
+	}
+	// SSH can own a prefix before a reverse generic half exists. Check it
+	// separately so prospective generic bytes are never counted twice.
+	return s.compareSSHRetainedOverlap(direction, sequence, incoming)
 }
 
 func compareApplicationRanges(buffer []byte, ranges []applicationSequenceRange, sequence reassembly.Sequence, incoming []byte) int {
@@ -353,10 +366,12 @@ func (s *applicationStream) clearApplicationState() {
 	s.smtpBody = strings.Builder{}
 	s.smtpBodySize, s.smtpBodyTruncated = 0, false
 	s.smtpContext, s.smtpContextSet = reassemblyMark{}, false
-	s.tlsHandshake = nil
+	s.tlsHandshake, s.tlsHeaders = nil, nil
+	s.tlsHeaderRanges, s.tlsHeaderPayloadEnds = nil, nil
 	s.tlsRecordVersion = 0
 	s.tlsContext, s.tlsContextSet = reassemblyMark{}, false
 	s.httpCloseBody, s.httpCloseContext = nil, reassemblyMark{}
+	s.httpCloseHeaderBytes = 0
 	s.bufferRanges, s.tlsRanges = nil, nil
 }
 
@@ -401,9 +416,10 @@ func (s *applicationStream) ReassemblyComplete(reassembly.AssemblerContext) bool
 func (s *applicationStream) completeApplication() {
 	if s.httpCloseBody != nil {
 		metadata := s.httpCloseBody
-		metadata.BodyPreview = string(s.buffer)
-		metadata.BodySize = len(s.buffer)
-		metadata.ContentLength = int64(len(s.buffer))
+		body := s.buffer[s.httpCloseHeaderBytes:]
+		metadata.BodyPreview = string(body)
+		metadata.BodySize = len(body)
+		metadata.ContentLength = int64(len(body))
 		mark := s.contextThrough(len(s.buffer))
 		mark = mergeCaptureMarks(s.httpCloseContext, mark)
 		s.consume(len(s.buffer))
@@ -489,7 +505,10 @@ func (s *applicationStream) parseHTTP() {
 		if metadata.StatusCode != 0 && !hasContentLength && responseMayHaveCloseDelimitedBody(metadata.StatusCode) {
 			s.httpCloseBody = metadata
 			s.httpCloseContext = s.contextThrough(frameEnd)
-			s.consume(frameEnd)
+			// Headers still authorize pending derived metadata until EOF. Keep
+			// their original bytes and extents within the same framing limit;
+			// consuming them now would leave copied fields unverifiable.
+			s.httpCloseHeaderBytes = frameEnd
 			return
 		}
 		messageEnd := frameEnd + int(bodyLength)
@@ -568,7 +587,9 @@ func (s *applicationStream) parseTLS() {
 		}
 		frame := s.buffer[:length]
 		mark := s.contextThrough(length)
-		if frame[0] != tlsparser.RecordTypeHandshake {
+		if frame[0] != tlsparser.RecordTypeHandshake || len(frame) == 5 {
+			// An empty record contributes no handshake byte or pending
+			// metadata authority; do not retain or merge it as evidence.
 			s.consume(length)
 			continue
 		}
@@ -576,14 +597,21 @@ func (s *applicationStream) parseTLS() {
 		if s.owner != nil {
 			owner = s.owner
 		}
-		retained := len(owner.tlsHandshake)
+		retained := len(owner.tlsHandshake) + len(owner.tlsHeaders)
 		if owner.reverse != nil {
-			retained += len(owner.reverse.tlsHandshake)
+			retained += len(owner.reverse.tlsHandshake) + len(owner.reverse.tlsHeaders)
 		}
-		if retained+len(frame)-5 > maxReassembledApplicationBytes {
+		if len(frame) > 5 && retained+len(frame) > maxReassembledApplicationBytes {
 			s.runtime.stats.Invalid++
 			s.abortIntegrity()
 			return
+		}
+		if len(frame) > 5 {
+			// Record headers remain framing evidence for copied handshake
+			// payload until its last contributed byte has been consumed.
+			s.tlsHeaderRanges = transferApplicationRanges(s.tlsHeaderRanges, s.bufferRanges, 0, 5, len(s.tlsHeaders))
+			s.tlsHeaders = append(s.tlsHeaders, frame[:5]...)
+			s.tlsHeaderPayloadEnds = append(s.tlsHeaderPayloadEnds, len(s.tlsHandshake)+len(frame)-5)
 		}
 		s.tlsRanges = transferApplicationRanges(s.tlsRanges, s.bufferRanges, 5, length, len(s.tlsHandshake))
 		s.consume(length)
@@ -596,8 +624,8 @@ func (s *applicationStream) parseTLS() {
 			handshakeLength := int(s.tlsHandshake[1])<<16 | int(s.tlsHandshake[2])<<8 | int(s.tlsHandshake[3])
 			messageEnd := handshakeLength + 4
 			if messageEnd > maxReassembledApplicationBytes {
-				s.tlsHandshake = s.tlsHandshake[:0]
-				s.tlsRanges = nil
+				s.tlsHandshake, s.tlsHeaders = nil, nil
+				s.tlsRanges, s.tlsHeaderRanges, s.tlsHeaderPayloadEnds = nil, nil, nil
 				s.partial = true
 				s.runtime.stats.Invalid++
 				break
@@ -606,8 +634,7 @@ func (s *applicationStream) parseTLS() {
 				break
 			}
 			metadata := tlsparser.NewParser().ParseHandshake(s.tlsRecordVersion, s.tlsHandshake[:messageEnd])
-			s.tlsHandshake = s.tlsHandshake[messageEnd:]
-			s.tlsRanges = trimApplicationRanges(s.tlsRanges, messageEnd)
+			s.consumeTLSHandshake(messageEnd)
 			if metadata != nil {
 				s.emit(s.tlsContext.ctx, s.tlsContext.ci, protocolmeta.TLSToProto(metadata), nil, nil)
 			}
@@ -616,6 +643,28 @@ func (s *applicationStream) parseTLS() {
 			s.tlsContextSet = false
 		}
 	}
+}
+
+// consumeTLSHandshake releases raw record headers only when all payload they
+// framed has left the pending handshake owner. A coalesced record can contribute
+// to a completed handshake and to its incomplete successor.
+func (s *applicationStream) consumeTLSHandshake(count int) {
+	s.tlsHandshake = s.tlsHandshake[count:]
+	s.tlsRanges = trimApplicationRanges(s.tlsRanges, count)
+	drop := 0
+	for drop < len(s.tlsHeaderPayloadEnds) && s.tlsHeaderPayloadEnds[drop] <= count {
+		drop++
+	}
+	if drop == len(s.tlsHeaderPayloadEnds) {
+		s.tlsHeaders, s.tlsHeaderRanges, s.tlsHeaderPayloadEnds = nil, nil, nil
+		return
+	}
+	s.tlsHeaderPayloadEnds = s.tlsHeaderPayloadEnds[drop:]
+	for i := range s.tlsHeaderPayloadEnds {
+		s.tlsHeaderPayloadEnds[i] -= count
+	}
+	s.tlsHeaders = s.tlsHeaders[5*drop:]
+	s.tlsHeaderRanges = trimApplicationRanges(s.tlsHeaderRanges, 5*drop)
 }
 
 func (s *applicationStream) parseSMTP(fromServer bool) {

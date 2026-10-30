@@ -332,7 +332,7 @@ func (m *Manager) connectionManager(wg *sync.WaitGroup) {
 	for m.ctx.Err() == nil {
 		endpoint, index, wait := selector.Next(time.Now())
 		if wait > 0 {
-			m.setSelection("waiting", "", "all processors cooling down")
+			m.setCooldownSelection()
 			timer := time.NewTimer(wait)
 			select {
 			case <-m.ctx.Done():
@@ -488,6 +488,21 @@ func (m *Manager) setSelection(state, endpoint, reason string) {
 	m.statusMu.Lock()
 	defer m.statusMu.Unlock()
 	m.status.State, m.status.AttemptEndpoint, m.status.Reason = state, endpoint, reason
+}
+
+// A cooldown is the durable observation window for the last failed attempt.
+// Replacing its reason immediately makes capability/authorization failures
+// visible only for the few instructions between retrying and waiting.
+func (m *Manager) setCooldownSelection() {
+	m.statusMu.Lock()
+	defer m.statusMu.Unlock()
+	reason := "all processors cooling down"
+	if m.status.State == "retrying" && m.status.Reason != "" {
+		reason += ": " + m.status.Reason
+	} else if m.status.State == "waiting" && m.status.Reason != "" {
+		reason = m.status.Reason
+	}
+	m.status.State, m.status.AttemptEndpoint, m.status.ActiveEndpoint, m.status.Reason = "waiting", "", "", reason
 }
 
 func (m *Manager) publishAcceptedMode() {

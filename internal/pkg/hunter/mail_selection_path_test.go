@@ -112,21 +112,32 @@ func TestMailSelectionActualCaptureToSealedBatch(t *testing.T) {
 					require.True(t, ok)
 					require.True(t, original.Packet.Metadata().Timestamp.Equal(env.CaptureTime))
 					require.NotZero(t, env.Source.CapturePolicyGeneration)
-					require.Equal(t, tt.ids, env.MatchedFilterIDs)
-					require.Equal(t, tt.direct, env.DirectMatchedFilterIDs)
-					require.Equal(t, tt.inherited, env.InheritedMatchedFilterIDs)
 					metadata := &data.PacketMetadata{}
 					require.NoError(t, proto.Unmarshal(env.Metadata.Payload, metadata))
-					require.Equal(t, "captured approval", metadata.Email.Subject)
-					require.Equal(t, "sender@example.test", metadata.Email.MailFrom)
-					require.Equal(t, []string{"recipient@example.test"}, metadata.Email.RcptTo)
 					tcp := original.Packet.TransportLayer().(*layers.TCP)
 					require.Equal(t, uint32(tcp.SrcPort), metadata.SrcPort)
 					require.Equal(t, uint32(tcp.DstPort), metadata.DstPort)
 					require.Equal(t, original.Packet.NetworkLayer().NetworkFlow().Src().String(), metadata.SrcIp)
+					text := string(tcp.Payload)
+					control := text == "220 ready\r\n" || text == "250 accepted\r\n"
+					if metadata.Email == nil {
+						require.True(t, tt.allow || len(tt.direct) > 0, "flow-only original needs independent captured policy evidence")
+						require.True(t, len(tcp.Payload) == 0 || control, "message payload must retain completed metadata: %q", text)
+						require.Equal(t, tt.direct, env.MatchedFilterIDs)
+						require.Equal(t, tt.direct, env.DirectMatchedFilterIDs)
+						require.Empty(t, env.InheritedMatchedFilterIDs)
+						require.Empty(t, metadata.Info)
+						continue
+					}
+					require.False(t, control, "control-only original cannot carry completed email metadata")
+					require.Equal(t, tt.ids, env.MatchedFilterIDs)
+					require.Equal(t, tt.direct, env.DirectMatchedFilterIDs)
+					require.Equal(t, tt.inherited, env.InheritedMatchedFilterIDs)
+					require.Equal(t, "captured approval", metadata.Email.Subject)
+					require.Equal(t, "sender@example.test", metadata.Email.MailFrom)
+					require.Equal(t, []string{"recipient@example.test"}, metadata.Email.RcptTo)
 					if len(tcp.Payload) > 0 {
 						bodyOriginals++
-						require.NotContains(t, string(tcp.Payload), "250 accepted")
 					}
 				}
 			}

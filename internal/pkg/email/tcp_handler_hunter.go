@@ -115,6 +115,10 @@ func (h *EmailHunterHandler) handleSession(session *MailBufferSession, m *types.
 }
 
 func (h *EmailHunterHandler) handleSessionMatching(session *MailBufferSession, m *types.EmailMetadata, match func(capture.PacketInfo) bool) {
+	h.handleClassifiedSession(session, m, match, nil)
+}
+
+func (h *EmailHunterHandler) handleClassifiedSession(session *MailBufferSession, m *types.EmailMetadata, match, contributes func(capture.PacketInfo) bool) {
 	if h == nil || h.store == nil || session == nil || m == nil {
 		return
 	}
@@ -142,17 +146,38 @@ func (h *EmailHunterHandler) handleSessionMatching(session *MailBufferSession, m
 		h.store.Abort(session, "forwarder_unavailable")
 		return
 	}
-	lease := h.store.AcquireMatching(session, contentBytes, match)
+	lease := h.store.AcquireClassified(session, contentBytes, match, contributes)
 	if lease == nil {
 		return
 	}
 	defer lease.Release()
 	metadata := &data.PacketMetadata{Email: &data.EmailMetadata{MailFrom: m.MailFrom, RcptTo: append([]string(nil), m.RcptTo...), Subject: m.Subject, MessageId: m.MessageID, ContentType: m.ContentType, BodyPreview: m.BodyPreview, BodySize: int32(m.BodySize), BodyTruncated: m.BodyTruncated}}
+	h.forwardClassifiedLease(session, lease, m, metadata, contributes)
+}
+
+func (h *EmailHunterHandler) handleOriginalPrefix(session *MailBufferSession, ready func(capture.PacketInfo) bool) {
+	if _, ok := h.selectionProvider.(MailOriginalSelectionProvider); !ok {
+		return
+	}
+	lease := h.store.AcquireReadyPrefix(session, ready)
+	if lease == nil {
+		return
+	}
+	defer lease.Release()
+	h.forwardClassifiedLease(session, lease, nil, nil, func(capture.PacketInfo) bool { return false })
+}
+
+func (h *EmailHunterHandler) forwardClassifiedLease(session *MailBufferSession, lease *MailBufferLease, m *types.EmailMetadata, metadata *data.PacketMetadata, contributes func(capture.PacketInfo) bool) {
 	original, hasOriginal := h.forwarder.(EmailPacketInfoForwarder)
 	for index, packet := range lease.Packets() {
 		var err error
 		snapshot, common := lease.Selection(index)
-		local, ok := common.(*mailLocalSelection)
+		message := contributes == nil || contributes(packet)
+		evidence := common
+		if !message {
+			evidence = snapshot
+		}
+		local, ok := evidence.(*mailLocalSelection)
 		if !ok || local.lifetime == nil {
 			lease.Discard(index)
 			continue
@@ -163,8 +188,14 @@ func (h *EmailHunterHandler) handleSessionMatching(session *MailBufferSession, m
 			lease.Discard(index)
 			continue
 		}
-		if h.selectionProvider != nil {
-			selected, selectionErr := h.SelectMailContribution(snapshot, common, m)
+		if !message || h.selectionProvider != nil {
+			var selected MailSelectedContribution
+			var selectionErr error
+			if message {
+				selected, selectionErr = h.SelectMailContribution(snapshot, common, m)
+			} else {
+				selected, selectionErr = h.SelectMailOriginal(snapshot)
+			}
 			if selectionErr != nil {
 				h.store.Abort(session, "selection_invalid")
 				logger.Error("Invalid mail contribution selection", "error", selectionErr)
@@ -174,7 +205,11 @@ func (h *EmailHunterHandler) handleSessionMatching(session *MailBufferSession, m
 				lease.Discard(index)
 				continue
 			}
-			err = selected.Forward(packet, metadata, localCurrent)
+			selectedMetadata := metadata
+			if !message {
+				selectedMetadata = nil
+			}
+			err = selected.Forward(packet, selectedMetadata, localCurrent)
 		} else if hasOriginal {
 			err = original.ForwardEmailPacket(packet, metadata)
 		} else {
@@ -195,6 +230,7 @@ func (h *EmailHunterHandler) UpdateContentFilter(filter *ContentFilter) {
 	h.filterLifetime = &mailLocalFilterLifetime{}
 	h.filterMu.Unlock()
 }
+
 func (h *EmailHunterHandler) GetSessionCount() int {
 	if h == nil || h.store == nil {
 		return 0

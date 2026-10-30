@@ -13,11 +13,18 @@ import (
 type hunterMailCompletionHandler struct{ generation *hunterMailGeneration }
 
 func (h *hunterMailCompletionHandler) HandleSMTPLine(_ string, m *types.EmailMetadata, _ string, _ gopacket.Flow) {
-	h.generation.processor.handler.handleSession(h.generation.session, m)
+	g := h.generation
+	g.publication.Lock()
+	defer g.publication.Unlock()
+	g.processor.handler.handleSession(g.session, m)
+	g.forwardIndependentPrefix()
 }
 
 func (h *hunterMailCompletionHandler) HandleSMTPComplete(m *types.EmailMetadata, clientBegin, clientEnd, serverBegin, serverEnd int64) {
 	g := h.generation
+	g.publication.Lock()
+	defer g.publication.Unlock()
+	g.forwardIndependentPrefix()
 	g.mu.Lock()
 	starts, known := g.firstSeq, g.firstKnown
 	g.mu.Unlock()
@@ -25,6 +32,12 @@ func (h *hunterMailCompletionHandler) HandleSMTPComplete(m *types.EmailMetadata,
 		g.processor.store.Abort(g.session, "transaction_boundary")
 		return
 	}
+	view := g.smtp.snapshotOwnership([2]int64{clientBegin, serverBegin}, [2]int64{clientEnd, serverEnd})
+	if view == nil {
+		g.processor.store.Abort(g.session, "ownership_limit")
+		return
+	}
+	defer view.Release()
 	begins := [2]int64{clientBegin, serverBegin}
 	ends := [2]int64{clientEnd, serverEnd}
 	if g.smtp.clientDir == reassembly.TCPDirServerToClient {
@@ -46,10 +59,25 @@ func (h *hunterMailCompletionHandler) HandleSMTPComplete(m *types.EmailMetadata,
 		}
 		delta := int64(int32(start - (starts[dir] + uint32(ends[dir]))))
 		if len(tcp.Payload) == 0 {
-			return delta <= 0 && int32(start-(starts[dir]+uint32(begins[dir]))) >= 0, false
+			return false, false // headers carry no completed-message field evidence
 		}
 		fromBegin := int64(int32(start - (starts[dir] + uint32(begins[dir]))))
-		return delta < 0 && fromBegin+int64(len(tcp.Payload)) > 0, (delta < 0 && delta+int64(len(tcp.Payload)) > 0) || (fromBegin < 0 && fromBegin+int64(len(tcp.Payload)) > 0)
+		within := delta < 0 && fromBegin+int64(len(tcp.Payload)) > 0
+		crosses = (delta < 0 && delta+int64(len(tcp.Payload)) > 0) || (fromBegin < 0 && fromBegin+int64(len(tcp.Payload)) > 0)
+		if within && !crosses {
+			role := dir
+			if g.smtp.clientDir == reassembly.TCPDirServerToClient {
+				role = 1 - dir
+			}
+			begin := ends[dir] + delta
+			end := begin + int64(len(tcp.Payload))
+			if !view.owns(role, begin, end, clientBegin) {
+				// A separate control-only original has no message authority. An
+				// original sharing such bytes with this transaction stays indivisible.
+				return false, view.touchesOwner(role, begin, end, clientBegin)
+			}
+		}
+		return within, crosses
 	}
 	// A raw packet crossing either transaction boundary cannot be detached without
 	// also disclosing another transaction's application bytes. Refuse that generation instead of
@@ -71,9 +99,13 @@ func (h *hunterMailCompletionHandler) HandleSMTPComplete(m *types.EmailMetadata,
 		store.Abort(g.session, "transaction_boundary")
 		return
 	}
-	store.DiscardMatching(g.session, func(info capture.PacketInfo) bool {
+	g.processor.handler.handleClassifiedSession(g.session, m, func(info capture.PacketInfo) bool {
+		within, crosses := classify(info)
+		if within || crosses {
+			return within && !crosses
+		}
 		tcp, ok := info.Packet.TransportLayer().(*layers.TCP)
-		if !ok || info.Packet.NetworkLayer() == nil {
+		if !ok || info.Packet.NetworkLayer() == nil || len(tcp.Payload) == 0 {
 			return false
 		}
 		dir := 0
@@ -84,13 +116,16 @@ func (h *hunterMailCompletionHandler) HandleSMTPComplete(m *types.EmailMetadata,
 		if tcp.SYN {
 			start++
 		}
-		fromBegin := int64(int32(start - (starts[dir] + uint32(begins[dir]))))
-		return fromBegin+int64(len(tcp.Payload)) <= 0
-	})
-	g.processor.handler.handleSessionMatching(g.session, m, func(info capture.PacketInfo) bool {
+		fromEnd := int64(int32(start - (starts[dir] + uint32(ends[dir]))))
+		return fromEnd+int64(len(tcp.Payload)) <= 0
+	}, func(info capture.PacketInfo) bool {
 		before, crosses := classify(info)
 		return before && !crosses
 	})
+	g.smtp.completeOwnership(clientBegin)
+	g.smtp.retireOwnership([2]int64{clientEnd, serverEnd})
+	view.Release()
+	g.forwardIndependentPrefix()
 }
 
 // Reset drops only client originals wholly consumed by this command. Server
@@ -98,6 +133,8 @@ func (h *hunterMailCompletionHandler) HandleSMTPComplete(m *types.EmailMetadata,
 // next completion or native teardown; a delayed reset cannot drain them.
 func (h *hunterMailCompletionHandler) HandleSMTPReset(m *types.EmailMetadata, clientEnd int64) {
 	g := h.generation
+	g.publication.Lock()
+	defer g.publication.Unlock()
 	client := 0
 	if g.smtp.clientDir == reassembly.TCPDirServerToClient {
 		client = 1
@@ -109,6 +146,8 @@ func (h *hunterMailCompletionHandler) HandleSMTPReset(m *types.EmailMetadata, cl
 		g.processor.store.Abort(g.session, "transaction_boundary")
 		return
 	}
+	g.smtp.completeOwnership(clientEnd - 1)
+	g.forwardIndependentPrefix()
 	g.processor.handler.handleSessionMatching(g.session, m, func(info capture.PacketInfo) bool {
 		tcp, ok := info.Packet.TransportLayer().(*layers.TCP)
 		if !ok || info.Packet.NetworkLayer() == nil {
@@ -127,4 +166,5 @@ func (h *hunterMailCompletionHandler) HandleSMTPReset(m *types.EmailMetadata, cl
 		}
 		return int64(int32(start-(base+uint32(clientEnd))))+int64(len(tcp.Payload)) <= 0
 	})
+	g.smtp.retireOwnership([2]int64{clientEnd, 0})
 }

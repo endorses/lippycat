@@ -828,6 +828,7 @@ Primary modules: [hunter protocol setup](../../cmd/hunt),
 - [x] Preserve independently surviving SMTP selection across coordinated ordinary policy changes without weakening genuine capture-authority generation fences; qualify actual filter-manager publication rather than direct matcher updates alone.
 - [x] Preserve the concrete typed SMTP selector catalog through startup capability finalization; exclude unrelated RADIUS ingress and reject unsupported installed or pending policies before capture.
 - [x] Detach completed SMTP transaction originals with ordered client/authorizing-reply frontiers; preserve later queued transactions across delayed completion/reset callbacks and refuse indivisible raw packets crossing a completion boundary.
+- [x] Classify native SMTP transaction/control/unavailable/encrypted ranges before reader handoff, reserve ledger and immutable snapshot metadata against scoped limits, and publish separate controls only with their own captured packet evidence and local guard. Drain eligible trailing originals at normal EOF without borrowing completed-message fields.
 - [x] Introduce process-local grouped SMTP selection evaluation with one policy snapshot, separate packet IP evidence and whole-original flat attribution; retain the one-owner production wiring while native shared ownership remains unavailable.
 - [ ] Support indivisible raw packets contributing to multiple SMTP transactions without leaking later bytes, losing contributor evidence or reviving selection after a policy change.
 - [ ] Honor body-capture opt-in and content limits; remove default sender/recipient/subject diagnostic disclosure or require an explicit sensitive-output setting.
@@ -896,6 +897,7 @@ Primary modules: [hunter statistics](../../internal/pkg/hunter/stats),
 - [ ] Keep reliable progress, attempts/replays, duplicate receipts, retained age/bytes, loss coverage and fault/uncertainty separate; telemetry must never mutate ownership. Handle wall-clock changes and unknown restored age explicitly.
 - [ ] Distinguish count-only event loss before identity allocation from exact range coverage afterward; retain terminal pending loss visibility even when no later ordinary event is produced.
 - [ ] Implement fault-aware health for connecting, negotiating, ready, retry/cooldown, stopping and terminal failure. A successful heartbeat cannot erase capture/auth/authority/durability failure.
+- [x] Preserve the last setup or negotiation failure in selection status while all processor candidates cool down; retain it across timer waits and replace it when the next connection attempt starts.
 - [ ] Define pressure/loss warning units, numerator/denominator and sample lifetime; unknown/zero captured denominator yields unavailable percentage.
 - [ ] Preserve safe default diagnostics and consistent field meaning across hunter, processor and tap consumers.
 
@@ -2678,3 +2680,58 @@ does not modify manual content, dependencies, wire/storage formats or performanc
 acceptance gates. CUDA link/device checks, live NIC/TAP and native Windows
 execution are not claimed. Native shared-original support and the broader plan
 remain incomplete.
+
+### Native SMTP classification and independent control publication
+
+The capture-ordered observer now records bounded semantic ranges for transaction
+commands, DATA and associated replies, separate controls, unavailable lines and
+encrypted tails. Transaction identity is a client-stream offset within the exact
+native generation. Final DATA replies keep that identity after the parser retires
+the corresponding DATA decision. Raw originals enter scoped retention before
+native callbacks; classifications precede directional reader handoff.
+
+Store-owned metadata reservations charge ledger descriptors, allocated range
+capacity and immutable completion views against configured session, content and
+aggregate byte limits. Reservations pin their session through parser EOF and
+blocked publication, then release during terminal cleanup. This is scoped SMTP
+accounting, not complete producer-wide physical-memory accounting.
+
+Separate controls and final replies never inherit email predicates or completed
+message metadata. They may publish through their own captured IP or explicit
+empty-policy lifetime only when the local selector permits it, with flow-only
+metadata and packet-local attribution. Pending message originals retain their
+capture-time evidence until completion. Native parser callbacks serialize
+publication, and a normal EOF drain covers trailing FINs or unknown lines that
+arrive after the last line callback. Mixed control/transaction and shared
+multi-transaction originals remain refused; the retained original/owner graph in
+[smtp-shared-original-ownership.md](smtp-shared-original-ownership.md) remains open.
+
+Actual producer/native/forwarder tests verify separate controls, local positive
+selector refusal, original bytes and capture facts, packet-local attribution,
+server-first roles, sequence wrap, mixed-original refusal and late EOF barriers.
+Quota tests cover exact limits, aggregate pressure, immutable snapshots and
+terminal pins. Affected email, hunter, connection, filtering, forwarding, analyzer
+and processor race suites pass. The manual and Catalan/German translations describe
+the limited behavior without claiming shared-original support.
+
+The required suite also exposed selection status overwriting a real DNS peer
+negotiation rejection with the generic cooldown message. Cooldown now retains the
+last failure until the next attempt; deterministic status and cancellation tests
+and repeated actual DNS negotiation tests verify the correction. Retry timing,
+route choice and negotiation enforcement are unchanged. No wire/storage format,
+dependency or performance acceptance target changes are introduced.
+
+Final validation for this increment: `make GOFLAGS=-p=2 test build-matrix
+verify-no-li`, the affected package race suite, `make manual-check` and
+`make manual` pass. The build matrix caught and corrected a missing build tag on
+the new connection status test before commit. CUDA link/device, live capture and
+native Windows checks are not claimed. The manual build retains its existing
+nonfatal mdbook/gettext version warning.
+
+Review also found header-only ACKs interleaved with pending message originals
+could be delayed until after later body packets. Completion now acquires such
+predecessors in the same ordered lease, determined under the store lock and
+fenced by future/unavailable payload. ACKs do not contribute message evidence;
+trailing FINs remain queued behind the final reply. Actual producer tests
+interleave ACKs, require every independently eligible original exactly once and
+assert increasing original capture sequence.

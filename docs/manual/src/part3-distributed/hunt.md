@@ -115,7 +115,7 @@ The hunter captures packets on `eth0`, batches them, and streams them to the pro
 
 Use `--processors relay-a:55555,relay-b:55555` instead of `--processor` for ordered alternatives. One processor is active at a time. Startup tries candidates in order; failed setup or reconnection advances to another candidate. A working backup stays active when an earlier candidate recovers. There is no automatic failback. This feature works without LI or a common central processor.
 
-`--processor-attempt-timeout` bounds each setup attempt (default `10s`). `--processor-reconnect-attempts` defaults to `1`; `0` advances immediately after disconnection. Unavailable candidates have separate exponential backoff with jitter. YAML `retry_initial` and `retry_max` default to `1s` and `60s`. Durations must be positive, the initial delay must not exceed the maximum, and the reconnect count must be nonnegative.
+`--processor-attempt-timeout` bounds each setup attempt (default `10s`). `--processor-reconnect-attempts` defaults to `1`; `0` advances immediately after disconnection. Unavailable candidates have separate exponential backoff with jitter. YAML `retry_initial` and `retry_max` default to `1s` and `60s`. Durations must be positive, the initial delay must not exceed the maximum, and the reconnect count must be nonnegative. While all processors are cooling down, selection status retains the last setup or negotiation failure reason until the next attempt.
 
 <!-- i18n:skip -->
 
@@ -365,7 +365,7 @@ Remote email-address selectors match the completed SMTP envelope sender and ever
 
 Reliable SMTP packet forwarding preserves pending transactions across ordinary selector updates when capture restrictions stay unchanged. Retained originals still need an uninterrupted matching rule; removing and re-adding a rule cannot authorize its earlier bytes. BPF branch order and duplicate branches remain significant to capture-policy comparison. Changes to capture restrictions or signed capture authority retain the capture-generation boundary. Event forwarding and mixed learned/RADIUS capture retain their existing policy boundaries.
 
-Original packets remain bounded by the configured mail buffer limits, including retained selection metadata. Delayed completion and reset callbacks preserve later queued transactions. A raw packet spanning a completed transaction boundary aborts that mail generation because bytes belonging to different transactions cannot be separated while preserving the original packet.
+Original packets, selection evidence and ownership metadata count against the configured mail session and aggregate buffer limits. The hunter distinguishes transaction, control, unavailable and encrypted byte ranges. Separately captured control-only originals do not inherit selection from a completed message. Delayed completions and resets preserve later queued transactions. An indivisible original mixing transaction bytes with control bytes or another transaction aborts that mail generation. Originals shared across transactions are not yet supported.
 
 SMTP-only email hunter with sender filtering:
 

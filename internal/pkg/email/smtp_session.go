@@ -4,7 +4,6 @@ import (
 	"context"
 	"math"
 	"strconv"
-	"strings"
 	"sync"
 
 	"github.com/endorses/lippycat/internal/pkg/capture"
@@ -63,6 +62,9 @@ type smtpSession struct {
 	protocolFailed        bool
 	authActive            bool
 	continuations         map[int64]struct{}
+	ownership             *smtpOwnershipLedger
+	ownershipSnapshots    int
+	ownershipClosed       bool
 }
 
 func newSMTPSession(limit int) *smtpSession {
@@ -209,6 +211,22 @@ func (s *smtpSession) observe(sg reassembly.ScatterGather) bool {
 
 func (s *smtpSession) observeLocked(sg reassembly.ScatterGather) bool {
 	if s.opaqueState {
+		if s.ownership == nil {
+			return true
+		}
+		dir, _, _, skip := sg.Info()
+		i := 0
+		if dir != s.clientDir {
+			i = 1
+		}
+		n, _ := sg.Lengths()
+		if skip > 0 || int64(n) > math.MaxInt64-s.next[i] || n < 0 {
+			return false
+		}
+		if n > 0 && !s.appendOwnershipLocked(i, s.next[i], s.next[i]+int64(n), smtpOwnershipEncrypted, 0) {
+			return false
+		}
+		s.next[i] += int64(n)
 		return true
 	}
 	dir, _, _, skip := sg.Info()
@@ -224,7 +242,7 @@ func (s *smtpSession) observeLocked(sg reassembly.ScatterGather) bool {
 	if int64(len(bytes)) > math.MaxInt64-s.next[i] {
 		return false
 	}
-	for _, b := range bytes {
+	for position, b := range bytes {
 		// Bind a reply at its first captured byte, including an explicit lack
 		// of a pending command. A later command cannot inherit an earlier
 		// partial line or multiline reply when its final line is delivered.
@@ -251,21 +269,37 @@ func (s *smtpSession) observeLocked(sg reassembly.ScatterGather) bool {
 		if b != '\n' {
 			continue
 		}
-		line := strings.TrimSuffix(strings.TrimSuffix(string(s.buffers[i]), "\n"), "\r")
+		line := smtpOwnershipLine(s.buffers[i])
 		begin, end := s.lineBegin[i], s.next[i]
 		s.buffers[i] = nil
 		s.lineBegin[i] = end
+		kind, transaction := smtpOwnershipUnavailable, int64(0)
 		if i == 0 {
-			if !s.observeClient(line, begin, end) {
+			var accepted bool
+			kind, transaction, accepted = s.observeClient(line, begin, end)
+			if !accepted {
 				return false
 			}
 		} else {
+			if s.ownership != nil {
+				kind, transaction = s.serverOwnershipLocked(line)
+			}
 			s.observeServer(line, begin, end)
 			if s.protocolFailed {
 				return false
 			}
 		}
+		if !s.appendOwnershipLocked(i, begin, end, kind, transaction) {
+			return false
+		}
 		if s.opaqueState {
+			remaining := int64(len(bytes) - position - 1)
+			if remaining > 0 && s.ownership != nil {
+				if !s.appendOwnershipLocked(i, end, end+remaining, smtpOwnershipEncrypted, 0) {
+					return false
+				}
+				s.next[i] += remaining
+			}
 			return true
 		}
 	}
@@ -280,7 +314,11 @@ func (s *smtpSession) reserveControl(extra int) bool {
 }
 
 func (s *smtpSession) controlBytesLocked() int {
-	return len(s.buffers[0]) + len(s.buffers[1]) + 64*len(s.commands) + 64*len(s.data) + 64*len(s.continuations)
+	bytes := len(s.buffers[0]) + len(s.buffers[1]) + 64*len(s.commands) + 64*len(s.data) + 64*len(s.continuations) + s.ownershipSnapshots
+	if s.ownership != nil {
+		bytes += s.ownership.bytes
+	}
+	return bytes
 }
 
 func (s *smtpSession) holdReply(data *smtpDataDecision, begin, end int64) bool {
@@ -296,11 +334,12 @@ func (s *smtpSession) holdReply(data *smtpDataDecision, begin, end int64) bool {
 	data.replyBegin, data.replyEnd = begin, end
 	return true
 }
-func (s *smtpSession) observeClient(line string, begin, end int64) bool {
+func (s *smtpSession) observeClient(line string, begin, end int64) (smtpOwnershipKind, int64, bool) {
 	if s.inData {
+		transaction := s.activeData.clientBegin
 		if line == "." {
 			if !s.reserveControl(64) {
-				return false
+				return smtpOwnershipUnavailable, 0, false
 			}
 			s.inData = false
 			s.activeData = nil
@@ -309,28 +348,28 @@ func (s *smtpSession) observeClient(line string, begin, end int64) bool {
 			s.transactionReplyKnown = false
 			s.commands = append(s.commands, smtpControlCommand{name: "DATA_END", end: end, transactionBegin: previousBegin})
 		}
-		return true
+		return smtpOwnershipTransaction, transaction, true
 	}
 	if s.tlsPending != nil {
-		return true
+		return smtpOwnershipControl, 0, true
 	}
 	if s.authActive {
 		if !s.reserveControl(64) {
-			return false
+			return smtpOwnershipUnavailable, 0, false
 		}
 		s.continuations[end] = struct{}{}
-		return true
+		return smtpOwnershipControl, 0, true
 	}
 	parsed := types.EmailMetadata{}
 	if !s.parser.ParseLine(line, &parsed, false) {
-		return true
+		return smtpOwnershipUnavailable, 0, true
 	}
 	extra := 64
 	if parsed.Command == "DATA" {
 		extra += 64
 	}
 	if !s.reserveControl(extra) {
-		return false
+		return smtpOwnershipUnavailable, 0, false
 	}
 	command := smtpControlCommand{name: parsed.Command, end: end}
 	if command.name == "MAIL" {
@@ -358,7 +397,12 @@ func (s *smtpSession) observeClient(line string, begin, end int64) bool {
 		command.tlsReady = s.tlsPending
 	}
 	s.commands = append(s.commands, command)
-	return true
+	switch command.name {
+	case "MAIL", "RCPT", "DATA":
+		return smtpOwnershipTransaction, command.transactionBegin, true
+	default:
+		return smtpOwnershipControl, 0, true
+	}
 }
 func (s *smtpSession) observeServer(line string, begin, end int64) {
 	if len(line) < 3 {

@@ -12,6 +12,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/observationscope"
 	"github.com/google/gopacket"
+	"github.com/google/gopacket/layers"
 )
 
 // MailSessionKey contains immutable local source facts and a canonical TCP tuple.
@@ -35,6 +36,7 @@ type MailBufferSession struct {
 	heldPackets          int
 	heldBytes            uint64
 	workers, leases      int
+	metadataReservations int
 	contentBytes         int
 	failed, ended        bool
 	abortHook            func(string)
@@ -78,10 +80,11 @@ type MailBufferStore struct {
 	selectionLifetime *struct{ marker byte }
 }
 
-// EmailTCPBufferStats is an owner-local snapshot. TotalPackets/RetainedBytes
-// include queued and in-flight originals plus logical selection evidence.
-// Selection counters identify that metadata portion. Pool fields remain zero: no reuse pool
-// retains released packet references.
+// EmailTCPBufferStats is an owner-local snapshot. TotalPackets counts queued and
+// in-flight originals; RetainedBytes also includes logical selection evidence
+// and scoped metadata reservations. The metadata/selection counters identify
+// those portions. Detached content retains its separate InFlightContentBytes
+// counter. Pool fields remain zero: no reuse pool retains packet references.
 type EmailTCPBufferStats struct {
 	ActiveBuffers          int    `json:"active_buffers"`
 	TotalPackets           int    `json:"total_packets"`
@@ -90,6 +93,7 @@ type EmailTCPBufferStats struct {
 	RetainedBytes          uint64 `json:"retained_bytes"`
 	InFlightPackets        int    `json:"in_flight_packets"`
 	InFlightBytes          uint64 `json:"in_flight_bytes"`
+	RetainedMetadataBytes  uint64 `json:"retained_metadata_bytes"`
 	RetainedSelectionBytes uint64 `json:"retained_selection_bytes"`
 	InFlightSelectionBytes uint64 `json:"in_flight_selection_bytes"`
 	InFlightContentBytes   uint64 `json:"in_flight_content_bytes"`
@@ -348,7 +352,7 @@ func (s *MailBufferStore) dropQueuedLocked(session *MailBufferSession, lost bool
 	return uint64(count)
 }
 func (s *MailBufferStore) retireLocked(session *MailBufferSession) {
-	if !session.ended || session.workers != 0 || session.leases != 0 {
+	if !session.ended || session.workers != 0 || session.leases != 0 || session.metadataReservations != 0 {
 		return
 	}
 	s.dropQueuedLocked(session, false)
@@ -499,6 +503,102 @@ func (s *MailBufferStore) Stats() EmailTCPBufferStats {
 	return s.stats
 }
 
+// MailMetadataReservation pins owner-scoped metadata and its session until
+// Release. It never invokes loss or cancellation callbacks, so callers may use
+// it while holding protocol state locks. All methods serialize through store.mu.
+type MailMetadataReservation struct {
+	store    *MailBufferStore
+	session  *MailBufferSession
+	bytes    int
+	released bool
+}
+
+func (s *MailBufferStore) metadataFitsLocked(session *MailBufferSession, bytes int) bool {
+	if bytes < 0 || bytes > s.cfg.MaxContentBytes-session.contentBytes-session.selectionBytes {
+		return false
+	}
+	return session.heldBytes <= s.cfg.MaxSessionBytes && s.stats.RetainedBytes <= s.cfg.MaxBytes && uint64(bytes) <= s.cfg.MaxSessionBytes-session.heldBytes && uint64(bytes) <= s.cfg.MaxBytes-s.stats.RetainedBytes
+}
+func (s *MailBufferStore) chargeMetadataLocked(session *MailBufferSession, bytes int) {
+	session.contentBytes += bytes
+	session.heldBytes += uint64(bytes)
+	s.stats.RetainedBytes += uint64(bytes)
+	s.stats.RetainedMetadataBytes += uint64(bytes)
+}
+func (s *MailBufferStore) releaseMetadataLocked(session *MailBufferSession, bytes int) {
+	session.contentBytes -= bytes
+	session.heldBytes -= uint64(bytes)
+	s.stats.RetainedBytes -= uint64(bytes)
+	s.stats.RetainedMetadataBytes -= uint64(bytes)
+}
+
+// ReserveMetadata accepts a nonnegative initial size. Zero creates a pinned,
+// growable reservation. Refusal leaves state untouched and runs no callbacks.
+func (s *MailBufferStore) ReserveMetadata(session *MailBufferSession, bytes int) *MailMetadataReservation {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || !s.ownsLocked(session) || session.failed || session.ended || session.metadataReservations == math.MaxInt || !s.metadataFitsLocked(session, bytes) {
+		return nil
+	}
+	reservation := &MailMetadataReservation{store: s, session: session, bytes: bytes}
+	s.chargeMetadataLocked(session, bytes)
+	session.metadataReservations++
+	return reservation
+}
+
+// Grow adds a nonnegative amount while the owner is live. An existing
+// reservation may grow after End while parser workers are still draining. It
+// refuses changes after the last worker exits, Abort, Close or Release.
+func (r *MailMetadataReservation) Grow(extra int) bool {
+	if r == nil || r.store == nil {
+		return false
+	}
+	s := r.store
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if r.released || s.closed || !s.ownsLocked(r.session) || r.session.failed || r.session.ended && r.session.workers == 0 || extra < 0 || extra > math.MaxInt-r.bytes || !s.metadataFitsLocked(r.session, extra) {
+		return false
+	}
+	s.chargeMetadataLocked(r.session, extra)
+	r.bytes += extra
+	return true
+}
+
+// Shrink releases a nonnegative amount without closing the reservation. It
+// works after End, Abort or Close; invalid amounts and released handles refuse.
+func (r *MailMetadataReservation) Shrink(bytes int) bool {
+	if r == nil || r.store == nil {
+		return false
+	}
+	s := r.store
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if r.released || bytes < 0 || bytes > r.bytes {
+		return false
+	}
+	s.releaseMetadataLocked(r.session, bytes)
+	r.bytes -= bytes
+	return true
+}
+
+// Release drops the remaining metadata charge and session pin exactly once.
+func (r *MailMetadataReservation) Release() {
+	if r == nil || r.store == nil {
+		return
+	}
+	s := r.store
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if r.released {
+		return
+	}
+	r.released = true
+	s.releaseMetadataLocked(r.session, r.bytes)
+	r.bytes = 0
+	r.session.metadataReservations--
+	s.retireLocked(r.session)
+}
+
 // MailBufferLease owns detached original packets and their quota reservations.
 // Abort does not revoke an already admitted external forwarding call; Release
 // must run after that owner stops using both originals and associated content.
@@ -521,10 +621,34 @@ func (s *MailBufferStore) Acquire(session *MailBufferSession, contentBytes int) 
 // AcquireMatching detaches only original packets belonging to this completion.
 // match must be a pure, nonblocking predicate over immutable packet facts.
 func (s *MailBufferStore) AcquireMatching(session *MailBufferSession, contentBytes int, match func(capture.PacketInfo) bool) *MailBufferLease {
+	return s.AcquireClassified(session, contentBytes, match, nil)
+}
+
+// AcquireClassified preserves original queue order while computing common
+// message evidence only from contributors. Other selected originals retain their
+// independent snapshots; control bytes cannot change a message's proof lifetime.
+// Header-only originals preceding a contributor in the classified queue prefix
+// join the same lease without contributing message evidence.
+// Both predicates must be pure and nonblocking over immutable capture facts.
+func (s *MailBufferStore) AcquireClassified(session *MailBufferSession, contentBytes int, match, contributes func(capture.PacketInfo) bool) *MailBufferLease {
+	return s.acquireClassified(session, contentBytes, match, contributes, false)
+}
+
+// AcquireReadyPrefix detaches only consecutive independent originals at the
+// queue head. A pending message or unclassified original blocks later records;
+// no message contribution evidence is discarded to permit early publication.
+func (s *MailBufferStore) AcquireReadyPrefix(session *MailBufferSession, ready func(capture.PacketInfo) bool) *MailBufferLease {
+	return s.acquireClassified(session, 0, ready, func(capture.PacketInfo) bool { return false }, true)
+}
+
+func (s *MailBufferStore) acquireClassified(session *MailBufferSession, contentBytes int, match, contributes func(capture.PacketInfo) bool, prefix bool) *MailBufferLease {
 	s.mu.Lock()
 	var events []mailBufferLoss
 	defer func() { s.unlockNotify(events) }()
 	if !s.ownsLocked(session) || session.failed {
+		return nil
+	}
+	if prefix && len(session.packets) > 0 && match != nil && !match(session.packets[0]) {
 		return nil
 	}
 	if contentBytes < 0 || contentBytes > s.cfg.MaxContentBytes-session.contentBytes-session.selectionBytes || uint64(max(0, contentBytes)) > math.MaxUint64-s.stats.InFlightContentBytes {
@@ -537,9 +661,31 @@ func (s *MailBufferStore) AcquireMatching(session *MailBufferSession, contentByt
 	var common MailSelectionSnapshot
 	var selectedBytes uint64
 	selectionBytes := 0
+	stopped := false
+	lastContributor := -1
+	if !prefix && contributes != nil {
+		for i, packet := range session.packets {
+			tcp, ok := packet.Packet.TransportLayer().(*layers.TCP)
+			header := ok && len(tcp.Payload) == 0
+			if match != nil && !match(packet) && !header {
+				break // future or unavailable payload fences the ordered prefix
+			}
+			if contributes(packet) {
+				lastContributor = i
+			}
+		}
+	}
 	for i, packet := range session.packets {
 		selection := session.selections[i]
-		if match != nil && !match(packet) {
+		bridge := false
+		if i < lastContributor {
+			tcp, ok := packet.Packet.TransportLayer().(*layers.TCP)
+			bridge = ok && len(tcp.Payload) == 0
+		}
+		if stopped || !bridge && match != nil && !match(packet) {
+			if prefix {
+				stopped = true
+			}
 			remaining = append(remaining, packet)
 			remainingSelections = append(remainingSelections, selection)
 			continue
@@ -550,6 +696,9 @@ func (s *MailBufferStore) AcquireMatching(session *MailBufferSession, contentByt
 		if selection != nil {
 			selectionBytes += selection.Bytes()
 			selectedBytes += uint64(selection.Bytes())
+			if contributes != nil && !contributes(packet) {
+				continue
+			}
 			if common == nil {
 				common = selection
 			} else {

@@ -320,6 +320,7 @@ func TestAllCandidatesDownBackoffIsCancellable(t *testing.T) {
 	cfg.Failover.RetryMax = time.Hour
 	manager, stopped := startFailoverManagerWithFilters(t, cfg, nil, &mockFilterManager{})
 	require.Eventually(t, func() bool { return manager.Status().State == "waiting" }, time.Second, time.Millisecond)
+	require.Contains(t, manager.Status().Reason, "processor unavailable", "cooldown must preserve the actual registration failure")
 	require.Equal(t, int32(1), primary.registrations.Load())
 	require.Equal(t, int32(1), backup.registrations.Load())
 	manager.Stop()

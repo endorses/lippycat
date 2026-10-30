@@ -16,8 +16,9 @@ import (
 // The current SMTP buffer supplies one owner. Multiple owners must not be wired
 // to it until native byte classification and retained-original ownership exist.
 type mailPacketSelection struct {
-	direct capturepolicy.FilterSelectionProof
-	owners []capturepolicy.FilterSelectionProof
+	direct     capturepolicy.FilterSelectionProof
+	owners     []capturepolicy.FilterSelectionProof
+	unfiltered [32]byte // independent captured empty-policy allow, never an IP ID
 }
 
 // currentMailPacketSelection evaluates the entire expression under one policy
@@ -42,7 +43,7 @@ func (af *ApplicationFilter) currentMailPacketSelection(selection mailPacketSele
 		}
 	}
 	sort.Strings(direct)
-	selected = len(direct) != 0
+	selected = len(direct) != 0 || selection.unfiltered != ([32]byte{}) && current(unfilteredSelection, selection.unfiltered)
 	if len(selection.owners) == 0 {
 		return selected, direct, nil
 	}

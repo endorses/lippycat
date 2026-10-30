@@ -196,3 +196,133 @@ func TestHunterMailRefusesCoalescedPreviousAcceptanceAndCurrentReplies(t *testin
 	require.Eventually(t, func() bool { return p.GetBufferStats().AbortedSessions == 1 }, time.Second, time.Millisecond)
 	require.Empty(t, f.results)
 }
+
+func TestHunterMailControlOriginalsDoNotInheritMessageSelection(t *testing.T) {
+	for _, mode := range []string{"client-first", "server-first", "sequence-wrap"} {
+		t.Run(mode, func(t *testing.T) {
+			f := &processorMailForwarder{results: make(chan processorMailResult, 16)}
+			p, clock := processorMail(t, MailBufferConfig{}, false, f)
+			p.UpdateContentFilter(NewContentFilter(ContentFilterConfig{SubjectPatterns: []string{"selected"}}))
+			scope := mailScope(t, "explicit-ownership-"+mode)
+			client, server := uint32(100), uint32(40100)
+			discarded := uint64(2)
+			if mode == "sequence-wrap" {
+				client = ^uint32(0) - 20
+			}
+			if mode == "server-first" {
+				greeting := "220 unrelated greeting\r\n"
+				p.ProcessPacket(processorMailDirectionalPacket(t, scope, server, true, true, greeting, clock.Now()))
+				server += 1 + uint32(len(greeting))
+				discarded++
+			}
+			clientParts := []string{"MAIL FROM:<selected@example.test>\r\n", "NOOP private-control\r\n", "RCPT TO:<second@example.test>\r\nDATA\r\n"}
+			for i, text := range clientParts {
+				p.ProcessPacket(processorMailPacket(t, scope, client, i == 0, text, clock.Now()))
+				client += uint32(len(text))
+				if i == 0 {
+					client++
+				}
+			}
+			for _, text := range []string{"250 sender\r\n", "250 private-control\r\n", "250 recipient\r\n354 continue\r\n"} {
+				p.ProcessPacket(processorMailDirectionalPacket(t, scope, server, false, true, text, clock.Now()))
+				server += uint32(len(text))
+			}
+			p.ProcessPacket(processorMailPacket(t, scope, client, false, "Subject: selected\r\n\r\nbody\r\n.\r\n", clock.Now()))
+			for range 5 {
+				result := processorMailTake(t, f)
+				require.Equal(t, "selected", result.metadata.Email.Subject)
+				require.NotContains(t, string(result.info.Packet.Data()), "private-control")
+				require.NotContains(t, string(result.info.Packet.Data()), "unrelated greeting")
+				require.Equal(t, scope, result.info.ObservationScope)
+			}
+			require.Eventually(t, func() bool { return p.GetBufferStats().TotalPackets == 0 }, time.Second, time.Millisecond)
+			require.Empty(t, f.results)
+			require.Equal(t, discarded, p.GetBufferStats().DiscardedPackets)
+			require.Zero(t, p.GetBufferStats().AbortedSessions)
+			p.Close()
+			require.Zero(t, p.GetBufferStats().RetainedMetadataBytes)
+			require.Zero(t, p.GetBufferStats().RetainedBytes)
+			require.Zero(t, p.GetBufferStats().ActiveBuffers)
+		})
+	}
+}
+
+func TestHunterMailRefusesIndivisibleTransactionAndControlOriginals(t *testing.T) {
+	for _, side := range []string{"client", "server"} {
+		t.Run(side, func(t *testing.T) {
+			f := &processorMailForwarder{results: make(chan processorMailResult, 16)}
+			p, clock := processorMail(t, MailBufferConfig{}, false, f)
+			p.UpdateContentFilter(NewContentFilter(ContentFilterConfig{SubjectPatterns: []string{"selected"}}))
+			scope := mailScope(t, "mixed-control-"+side)
+			clientParts := []string{"MAIL FROM:<selected@example.test>\r\n", "NOOP private-control\r\n", "DATA\r\n"}
+			serverParts := []string{"250 sender\r\n", "250 private-control\r\n", "354 continue\r\n"}
+			if side == "client" {
+				clientParts = []string{strings.Join(clientParts, "")}
+			} else {
+				serverParts = []string{strings.Join(serverParts, "")}
+			}
+			client, server := uint32(100), uint32(40100)
+			for i, text := range clientParts {
+				p.ProcessPacket(processorMailPacket(t, scope, client, i == 0, text, clock.Now()))
+				client += uint32(len(text))
+				if i == 0 {
+					client++
+				}
+			}
+			for _, text := range serverParts {
+				p.ProcessPacket(processorMailDirectionalPacket(t, scope, server, false, true, text, clock.Now()))
+				server += uint32(len(text))
+			}
+			p.ProcessPacket(processorMailPacket(t, scope, client, false, "Subject: selected\r\n\r\nbody\r\n.\r\n", clock.Now()))
+			require.Eventually(t, func() bool { return p.GetBufferStats().AbortedSessions == 1 }, time.Second, time.Millisecond)
+			require.Empty(t, f.results)
+			require.EqualValues(t, 5, p.GetBufferStats().LostPackets)
+			p.Close()
+			require.Zero(t, p.GetBufferStats().RetainedMetadataBytes)
+			require.Zero(t, p.GetBufferStats().RetainedBytes)
+		})
+	}
+}
+
+func TestHunterMailOwnershipMetadataRemainsChargedDuringBlockedClose(t *testing.T) {
+	f := &processorMailForwarder{results: make(chan processorMailResult, 8), entered: make(chan struct{}), release: make(chan struct{})}
+	p, clock := processorMail(t, MailBufferConfig{}, false, f)
+	released := false
+	defer func() {
+		if !released {
+			close(f.release)
+		}
+	}()
+	scope := mailScope(t, "blocked-ownership-close")
+	client := processorMailStartData(t, p, scope, 100, "MAIL FROM:<one@example.test>\r\nDATA\r\n", clock.Now())
+	p.ProcessPacket(processorMailPacket(t, scope, client, false, "Subject: selected\r\n\r\nbody\r\n.\r\n", clock.Now()))
+	select {
+	case <-f.entered:
+	case <-time.After(time.Second):
+		t.Fatal("message handoff did not begin")
+	}
+	closed := make(chan struct{})
+	go func() { p.Close(); close(closed) }()
+	require.Eventually(t, func() bool {
+		p.ingress.Lock()
+		defer p.ingress.Unlock()
+		return p.closed
+	}, time.Second, time.Millisecond)
+	require.Positive(t, p.GetBufferStats().RetainedMetadataBytes)
+	require.Positive(t, p.GetBufferStats().RetainedBytes)
+	select {
+	case <-closed:
+		t.Fatal("close released a live forwarding owner")
+	default:
+	}
+	close(f.release)
+	released = true
+	select {
+	case <-closed:
+	case <-time.After(time.Second):
+		t.Fatal("close did not finish after the handoff released")
+	}
+	require.Zero(t, p.GetBufferStats().RetainedMetadataBytes)
+	require.Zero(t, p.GetBufferStats().RetainedBytes)
+	require.Zero(t, p.GetBufferStats().ActiveBuffers)
+}

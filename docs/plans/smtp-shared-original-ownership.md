@@ -2,7 +2,7 @@
 
 Date: 2026-10-31
 
-Status: In progress; grouped selection verified, native shared ownership and qualification incomplete
+Status: In progress; grouped selection and native classification verified; retained original graph and shared-original qualification incomplete
 
 Branch: `main`
 
@@ -78,10 +78,10 @@ Ethernet/IP/TCP headers remain original provenance; they do not manufacture a
 message owner. A selected owner cannot absorb an unclassified prefix, suffix,
 other transaction, authentication exchange or encrypted payload.
 
-- [ ] Register raw ownership before native reconstruction can trigger an asynchronous parser callback. Publish range classifications from `smtpSession.observe` before handing the corresponding bytes to directional readers.
-- [ ] Associate MAIL, RCPT, DATA, accepted DATA content and authorizing replies with stable originating transactions. Preserve captured command/reply order, multiline replies and first-byte association even when parser workers lag.
-- [ ] Keep the final reply to DATA_END associated with its originating transaction. A later MAIL or 354 cannot acquire that earlier reply merely because it remains queued.
-- [ ] Classify nontransaction commands, greetings and other control ranges explicitly. Define which, if any, have independent publication authority; do not assign them to the nearest selected transaction by default.
+- [x] Register raw ownership before native reconstruction can trigger an asynchronous parser callback. Publish range classifications from `smtpSession.observe` before handing the corresponding bytes to directional readers.
+- [x] Associate MAIL, RCPT, DATA, accepted DATA content and authorizing replies with stable originating transactions. Preserve captured command/reply order, multiline replies and first-byte association even when parser workers lag.
+- [x] Keep the final reply to DATA_END associated with its originating transaction. A later MAIL or 354 cannot acquire that earlier reply merely because it remains queued.
+- [x] Classify nontransaction commands, greetings and other control ranges explicitly. Define which, if any, have independent publication authority; do not assign them to the nearest selected transaction by default.
 - [ ] Mark an original's coverage sealed only when its entire payload interval is classified. Completion of one owner is insufficient if the same original contains an unresolved later command or transaction.
 - [ ] Preserve original bytes, link format, timestamps, lengths and scope on publication. Never trim a shared packet into a synthetic capture or publish it once for each owner.
 - [ ] Resolve overlapping retransmissions through existing integrity checks before assigning ranges. Identical retransmissions must map to the correct original transaction; conflicting bytes invalidate affected interpretation.
@@ -178,3 +178,44 @@ made. CUDA link/device, live capture and native Windows checks are not claimed.
 | Task                                            | Implementation                                                                                                                      | Checks and observed result                                                                                                                                                                                                                                       | Remaining limitation                                                                                                                                                 |
 | ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Grouped selection and truthful flat attribution | [Packet selection evaluator](../../internal/pkg/hunter/mail_packet_selection.go), existing one-owner provider and producer callback | Producer admission/sealing tests pass for disjoint alternatives, common IDs, nonmatches, withdrawal/re-addition, independent IP, local guard, empty-policy lifetimes, atomic policy evaluation and flow-only metadata. Hunter/email/forwarding race checks pass. | Native shared-original classification, graph retention, metadata/proof reservations and end-to-end qualification remain open; crossing originals are still rejected. |
+
+### Native classification prerequisite
+
+Native observer integration is now verified for transaction, control, unavailable
+and encrypted ranges, including first-byte reply binding and final DATA replies
+after decision retirement. Stable transaction IDs are scoped client offsets.
+The original raw store precedes native callbacks and the observer publishes range
+classifications before reader handoff. Immutable range views and ledger capacity
+have checked scoped metadata reservations; EOF parser workers and blocked
+publication retain their pins until release.
+
+Actual hunter producer tests qualify separate controls under captured IP and
+explicit empty-policy evidence, local positive-selector refusal, truthful flow-only
+metadata, original capture facts, capture order for the exercised traces and late
+EOF FIN/unknown-line drain. Email-only traces exclude separate controls; indivisible
+mixed originals still abort. The affected email/hunter/connection/filtering/
+forwarding/analyzer/processor race suite passes. The manual and ca/de translations
+now describe these bounded semantics.
+
+These checks do not qualify shared multi-transaction originals. The store still
+uses completion leases rather than a retained original/owner graph, and the
+native provider still supplies one owner. Non-destructive resolution, multi-owner
+proof retention, complete coverage sealing, retransmission history and aggregate
+physical accounting remain unchecked above. The earlier evidence-table limitation
+about missing native classification and scoped metadata reservations is superseded
+by this prerequisite only; the remaining graph and qualification limitations stand.
+
+Final validation for this increment: `make GOFLAGS=-p=2 test build-matrix
+verify-no-li`, the affected package race suite, `make manual-check` and
+`make manual` pass. The build matrix caught and corrected a missing build tag on
+the new connection status test before commit. CUDA link/device, live capture and
+native Windows checks are not claimed. The manual build retains its existing
+nonfatal mdbook/gettext version warning.
+
+Review also found header-only ACKs interleaved with pending message originals
+could be delayed until after later body packets. Completion now acquires such
+predecessors in the same ordered lease, determined under the store lock and
+fenced by future/unavailable payload. ACKs do not contribute message evidence;
+trailing FINs remain queued behind the final reply. Actual producer tests
+interleave ACKs, require every independently eligible original exactly once and
+assert increasing original capture sequence.

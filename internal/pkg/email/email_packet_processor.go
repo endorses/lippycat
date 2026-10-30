@@ -304,13 +304,14 @@ type hunterMailGeneration struct {
 	network, transport                      gopacket.Flow
 	namespace                               string
 	*capture.TCPStreamConnection
-	processor *EmailPacketProcessor
-	session   *MailBufferSession
-	smtp      *smtpSession
-	first     *hunterMailContext
-	mu        sync.Mutex
-	ended     bool
-	cancel    context.CancelFunc
+	processor   *EmailPacketProcessor
+	session     *MailBufferSession
+	smtp        *smtpSession
+	first       *hunterMailContext
+	mu          sync.Mutex
+	publication sync.Mutex
+	ended       bool
+	cancel      context.CancelFunc
 }
 
 func (f *hunterMailFactory) New(_ gopacket.Flow, _ gopacket.Flow, _ *layers.TCP, input reassembly.AssemblerContext) reassembly.Stream {
@@ -335,6 +336,17 @@ func (f *hunterMailFactory) New(_ gopacket.Flow, _ gopacket.Flow, _ *layers.TCP,
 	ctx, cancel := context.WithCancel(p.ctx)
 	generation := &hunterMailGeneration{processor: p, session: session, first: ac, cancel: cancel, namespace: ac.namespace, lifetime: true, last: ac.now}
 	generation.smtp = newSMTPSession(f.config.MaxPendingBytes)
+	metadata := p.store.ReserveMetadata(session, 0)
+	if metadata == nil || !generation.smtp.enableOwnership(metadata) {
+		if metadata != nil {
+			metadata.Release()
+		}
+		cancel()
+		p.store.Abort(session, "ownership_limit")
+		p.store.End(session)
+		generation.releaseLifetime()
+		return nil
+	}
 	network := ac.info.Packet.NetworkLayer().NetworkFlow()
 	transport := ac.info.Packet.TransportLayer().(*layers.TCP).TransportFlow()
 	firstIsServer := false
@@ -376,6 +388,9 @@ func (f *hunterMailFactory) New(_ gopacket.Flow, _ gopacket.Flow, _ *layers.TCP,
 				done := generation.parserWorkers == 0 && generation.ended
 				opaqueDone := generation.parserWorkers == 0 && generation.smtp.opaque()
 				generation.mu.Unlock()
+				if done || opaqueDone {
+					generation.smtp.releaseOwnership()
+				}
 				if opaqueDone {
 					p.store.Discard(session)
 				}
@@ -387,6 +402,14 @@ func (f *hunterMailFactory) New(_ gopacket.Flow, _ gopacket.Flow, _ *layers.TCP,
 			generation.mu.Lock()
 			ended := generation.ended
 			generation.mu.Unlock()
+			if ended && ctx.Err() == nil && !generation.smtp.opaque() {
+				// FINs and unrecognized trailing lines may arrive after the last
+				// parsed-line callback. Drain legitimate EOF while this worker
+				// still pins metadata and can reserve an immutable ownership view.
+				generation.publication.Lock()
+				generation.forwardIndependentPrefix()
+				generation.publication.Unlock()
+			}
 			if !ended && ctx.Err() == nil && !generation.smtp.opaque() {
 				p.store.Abort(session, "parser_end")
 			}
@@ -394,6 +417,7 @@ func (f *hunterMailFactory) New(_ gopacket.Flow, _ gopacket.Flow, _ *layers.TCP,
 	})
 	if stream == nil {
 		cancel()
+		generation.smtp.releaseOwnership()
 		p.store.Abort(session, "worker_limit")
 		p.store.End(session)
 		generation.releaseLifetime()
@@ -502,6 +526,7 @@ func (g *hunterMailGeneration) ReassemblyComplete(context reassembly.AssemblerCo
 	g.mu.Unlock()
 	result := g.TCPStreamConnection.ReassemblyComplete(context)
 	if idle {
+		g.smtp.releaseOwnership()
 		g.cancel()
 	}
 	g.processor.store.End(g.session)

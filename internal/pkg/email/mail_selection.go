@@ -27,6 +27,13 @@ type MailSelectionProvider interface {
 	SelectMailContribution(MailSelectionSnapshot, MailSelectionSnapshot, *types.EmailMetadata) (MailSelectedContribution, error)
 }
 
+// MailOriginalSelectionProvider selects an independent original without
+// borrowing fields from a completed SMTP transaction. The handler permits this
+// path only when no local positive content selector requires unavailable fields.
+type MailOriginalSelectionProvider interface {
+	SelectMailOriginal(MailSelectionSnapshot) (MailSelectedContribution, error)
+}
+
 // Forward must carry the supplied local predicate guard through both producer
 // acceptance and sealing. A nil Forward represents an ordinary non-match.
 type MailSelectedContribution struct {
@@ -111,4 +118,22 @@ func (h *EmailHunterHandler) SelectMailContribution(snapshot, common MailSelecti
 		return MailSelectedContribution{}, nil
 	}
 	return h.selectionProvider.SelectMailContribution(packet.remote, shared.remote, m)
+}
+
+func (h *EmailHunterHandler) SelectMailOriginal(snapshot MailSelectionSnapshot) (MailSelectedContribution, error) {
+	packet, ok := snapshot.(*mailLocalSelection)
+	if !ok || packet.lifetime == nil {
+		return MailSelectedContribution{}, fmt.Errorf("invalid independent mail original selection")
+	}
+	h.filterMu.RLock()
+	allowed := h.filterLifetime == packet.lifetime && (h.contentFilter == nil || !h.contentFilter.HasFilters())
+	h.filterMu.RUnlock()
+	if !allowed {
+		return MailSelectedContribution{}, nil
+	}
+	provider, ok := h.selectionProvider.(MailOriginalSelectionProvider)
+	if !ok {
+		return MailSelectedContribution{}, nil
+	}
+	return provider.SelectMailOriginal(packet.remote)
 }

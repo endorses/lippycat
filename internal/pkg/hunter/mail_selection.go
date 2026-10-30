@@ -215,3 +215,30 @@ func (h *Hunter) SelectMailContribution(snapshot, common email.MailSelectionSnap
 }
 
 var _ email.MailSelectionProvider = (*Hunter)(nil)
+
+func (h *Hunter) SelectMailOriginal(snapshot email.MailSelectionSnapshot) (email.MailSelectedContribution, error) {
+	packet, ok := snapshot.(*mailSelectionSnapshot)
+	if !ok || packet == nil || packet.owner == nil || packet.owner != h.applicationFilter {
+		return email.MailSelectedContribution{}, errMailSelectionScope
+	}
+	af := packet.owner
+	af.mu.RLock()
+	selection := mailPacketSelection{direct: make(capturepolicy.FilterSelectionProof)}
+	for _, candidate := range packet.direct {
+		if current, exists := af.selectionFingerprints[candidate.id]; exists && current == candidate.lifetime {
+			selection.direct[candidate.id] = candidate.lifetime
+		}
+	}
+	if packet.unfiltered && len(af.selectionFingerprints) == 0 && af.noFilterPolicy == NoFilterPolicyAllow && af.unfilteredSelectionFingerprint == packet.unfilteredLifetime {
+		selection.unfiltered = packet.unfilteredLifetime
+	}
+	af.mu.RUnlock()
+	if len(selection.direct) == 0 && selection.unfiltered == ([32]byte{}) {
+		return email.MailSelectedContribution{}, nil
+	}
+	return email.MailSelectedContribution{Forward: func(info capture.PacketInfo, metadata *data.PacketMetadata, localGuard func() bool) error {
+		return h.forwardSelectedEmailPacket(info, metadata, selection, localGuard)
+	}}, nil
+}
+
+var _ email.MailOriginalSelectionProvider = (*Hunter)(nil)

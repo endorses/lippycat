@@ -105,6 +105,35 @@ func (s Scope) InterfaceName() string     { return s.interfaceName }
 func (s Scope) InputFile() string         { return s.inputFile }
 func (s Scope) IPVersion() uint8          { return s.ipVersion }
 
+// WithOriginalIPv4 records the original input frame's outer IP version. For a
+// reassembled view this is the completing frame, not every contributing frame.
+// An unavailable scope remains unavailable.
+func (s Scope) WithOriginalIPv4() Scope {
+	if s.Available() {
+		s.ipVersion = IPv4
+	}
+	return s
+}
+
+// WithOriginalIPv6 is the IPv6 counterpart of WithOriginalIPv4.
+func (s Scope) WithOriginalIPv6() Scope {
+	if s.Available() {
+		s.ipVersion = IPv6
+	}
+	return s
+}
+
+// WithInterfaceIndex records a supplied physical interface index, including a
+// known zero when the caller's backend defines one. It never infers an index
+// from a name or file interface ID. An unavailable scope remains unavailable.
+func (s Scope) WithInterfaceIndex(index uint32) Scope {
+	if s.Available() {
+		s.interfaceIndex = index
+		s.interfaceIndexKnown = true
+	}
+	return s
+}
+
 func (s Scope) InterfaceIndex() (uint32, bool) {
 	return s.interfaceIndex, s.interfaceIndexKnown
 }

@@ -3,6 +3,7 @@ package capture
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -640,6 +641,10 @@ func (pb *PacketBuffer) CloseInputs() {
 // preserves original fragments so validation and packet sinks see captured bytes.
 // Dedicated VoIP capture opts into reassembly for SIP messages exceeding the MTU.
 type CaptureOptions struct {
+	// SourceNodeID opts into local physical capture provenance. Empty preserves
+	// unscoped capture. Each activation gets a new epoch, not a delivery session.
+	SourceNodeID string
+	sourceScope  observationscope.Scope
 	// Snaplen requests a byte limit before activation. Zero keeps the source's
 	// existing default; immutable sources retain their header.
 	Snaplen int
@@ -785,6 +790,14 @@ func initWithBufferAndTelemetryReady(ctx context.Context, ifaces []pcaptypes.Pca
 			return reportReady(nil, err)
 		}
 	}
+	sourceNodeID := ""
+	if len(options) > 0 {
+		sourceNodeID = options[len(options)-1].SourceNodeID
+	}
+	sourceScopes, err := prepareObservationSources(ifaces, sourceNodeID, rand.Reader)
+	if err != nil {
+		return reportReady(nil, err)
+	}
 	installer := captureFilterInstaller(options)
 	requireAllReaders := ready != nil || installer != nil
 	packetBuffer := buffer
@@ -889,9 +902,9 @@ func initWithBufferAndTelemetryReady(ctx context.Context, ifaces []pcaptypes.Pca
 		}
 	}()
 
-	for _, iface := range ifaces {
+	for sourceIndex, iface := range ifaces {
 		wg.Add(1)
-		go func(pif pcaptypes.PcapInterface) {
+		go func(sourceIndex int, pif pcaptypes.PcapInterface) {
 			defer wg.Done()
 
 			reportFailure := func(err error) {
@@ -913,6 +926,9 @@ func initWithBufferAndTelemetryReady(ctx context.Context, ifaces []pcaptypes.Pca
 				workerOptions = []CaptureOptions{{}}
 			}
 			workerOptions[len(workerOptions)-1].domainState = domainState
+			if sourceScopes != nil {
+				workerOptions[len(workerOptions)-1].sourceScope = sourceScopes[sourceIndex]
+			}
 			logger.Debug("Capture goroutine starting", "interface", pif.Name())
 			defer logger.Debug("Capture goroutine exiting", "interface", pif.Name())
 			if ctx.Err() != nil {
@@ -1037,7 +1053,7 @@ func initWithBufferAndTelemetryReady(ctx context.Context, ifaces []pcaptypes.Pca
 			}
 			close(captureDone)
 			<-cancelWatcherDone
-		}(iface)
+		}(sourceIndex, iface)
 	}
 	links := make([]layers.LinkType, 0, len(ifaces))
 	attachments := make([]PreparedFilter, 0, len(ifaces))
@@ -1220,6 +1236,10 @@ func captureFromPreparedHandle(ctx context.Context, iface pcaptypes.PcapInterfac
 	}
 	sourceLinkType := handle.LinkType()
 	handleMu.Unlock()
+	sourceScope := observationscope.Scope{}
+	if len(options) > 0 {
+		sourceScope = options[len(options)-1].sourceScope
+	}
 	packetSource := gopacket.NewPacketSource(handle, sourceLinkType)
 	offlineInput := false
 	if source, ok := iface.(interface{ IsOffline() bool }); ok {
@@ -1383,6 +1403,7 @@ func captureFromPreparedHandle(ctx context.Context, iface pcaptypes.PcapInterfac
 			// A derived view changes only this record's link type. The next
 			// packet starts with the capture backend's original representation.
 			linkType := sourceLinkType
+			observationScope := originalRecordScope(sourceScope, packet)
 			if observer, ok := captureFilterInstaller(options).(interface {
 				RecordObservedPacket(string, []byte)
 			}); ok && packet.Metadata().Length == len(packet.Data()) && packet.Metadata().CaptureLength == packet.Metadata().Length {
@@ -1515,9 +1536,13 @@ func captureFromPreparedHandle(ctx context.Context, iface pcaptypes.PcapInterfac
 			}
 
 			pktInfo := PacketInfo{
-				LinkType:  linkType,
-				Packet:    packet,
-				Interface: filepath.Base(iface.Name()), // Use basename for display (removes path for PCAP files)
+				ObservationScope: observationScope,
+				LinkType:         linkType,
+				Packet:           packet,
+				Interface:        filepath.Base(iface.Name()), // Use basename for display (removes path for PCAP files)
+			}
+			if observationScope.Available() {
+				StampObservationScope(packet, observationScope)
 			}
 			observePacket(&pktInfo)
 			buffer.Send(pktInfo)

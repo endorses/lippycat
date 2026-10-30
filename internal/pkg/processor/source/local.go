@@ -810,7 +810,7 @@ func (s *LocalSource) capturePackets(ctx context.Context, filter string, done ch
 	capture.InitWithBufferReady(ctx, devices, filter, s.packetBuffer.Load(), func(links []layers.LinkType, err error) {
 		started = err == nil
 		ready <- captureStartResult{links: links, err: err}
-	}, capture.CaptureOptions{Snaplen: s.config.Snaplen, ReassembleIPFragments: s.config.ProtocolMode == "voip", FilterInstaller: s.config.FilterInstaller})
+	}, capture.CaptureOptions{SourceNodeID: s.SourceID(), Snaplen: s.config.Snaplen, ReassembleIPFragments: s.config.ProtocolMode == "voip", FilterInstaller: s.config.FilterInstaller})
 	if started && ctx.Err() == nil {
 		select {
 		case s.captureError <- errors.New("local capture stopped unexpectedly"):

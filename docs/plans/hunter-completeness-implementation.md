@@ -245,6 +245,7 @@ Primary modules: [capture](../../internal/pkg/capture),
 - [ ] Define one observation identity containing producer/capture epoch, source/interface or file argument/section/interface identity, IP version, ordered VLAN identity and supported tunnel scope. Keep unknown scope distinct.
 - [x] Add a bounded immutable comparable local scope value for supplied producer/session/epoch, physical source/file identifiers, IP version, known/unknown domain and ordered VLAN/VXLAN/ESP facts; keep physical provenance separate from correlation policy and authority.
 - [x] Preserve explicitly supplied scope through local packet/envelope adapters, hunter conversion and packet-only forwarding, synthesized SIP, tap ordinary/injected batching and local event projections. Preserve byte-range marks without changing stream/correlation keys or wire/storage schemas.
+- [x] Mint physical activation scope in hunter/tap shared capture before observer publication: validate every source identity before opening handles, share one fresh capture epoch per invocation, and retain exact source name, original outer IP version and supplied live interface index across transformations. Keep unavailable delivery/domain/encapsulation/file facts explicit.
 - [x] Preserve supplied live backend interface indices through capture, derived views, pipeline/wire adapters and hunter/tap conversion; keep file-domain interface IDs separate and unknown live indices uninferred. Reset each record's effective link type so a transformed predecessor cannot relabel it.
 - [ ] Carry identity through fragments, TCP streams, detector flows, SIP scheduling/predecessors, DNS/RADIUS correlation, mail buffers, media association and event generation.
 - [ ] Preserve original and derived packet representations explicitly, including original lengths/time/link type and transformation provenance. Define the decoded view used for matching.
@@ -816,7 +817,7 @@ vetting and LI exclusion checks. CUDA device checks and privileged live capture
 remain unexecuted. This increment changes no manual content or operator setting;
 full source stamping, isolation and shutdown qualification remain open.
 
-### Hunter run ownership and CLI completion
+### Hunter run ownership and CLI completion (`8ade8c75`)
 
 Each hunter instance now admits one run. Concurrent starts return
 `ErrHunterRunning`; a completed instance returns `ErrHunterAlreadyStarted` and
@@ -866,3 +867,55 @@ All five affected hunter CLI/core/capture/connection/forwarding race suites pass
 and `make GOFLAGS=-p=2 build-matrix verify-no-li` passes supported builds, vetting
 and LI exclusion. CUDA device/live privilege qualification remains unexecuted.
 No wire, retained format, dependency or operator setting changes are introduced.
+
+### Physical capture activation scope
+
+Hunter and tap now opt into shared capture's local provenance using their
+configured hunter ID or local processor source ID. Before any source setup
+worker opens a handle, capture validates the node ID and every exact source
+name against the local scope representation. Invalid identities and random-source
+failures return sanitized readiness errors, preserving the cause and admitting
+no partial source generation. The optional internal `SourceNodeID` setting is
+not a new CLI/configuration surface; its empty default preserves ordinary shared
+sniff/watch capture behavior.
+
+Each invocation creates one fresh 128-bit random capture-activation epoch shared
+by its sources. It represents physical handle activation, independently of
+reliable-raw custody epochs, event sessions, RADIUS state and authorization.
+Actual handle replacement creates a new epoch. Forwarding does not mint or
+relabel it. Producer session, observation domain and encapsulation remain
+unavailable; neither a fallback zero domain nor an apparent empty tunnel stack
+supplies missing knowledge.
+
+Each original input record adds its supplied representable live backend index
+and outer IPv4/IPv6 family before fragment reconstruction or decapsulation. The
+immutable scalar updates preserve the validated base without allocating/copying
+identifiers or introducing a fallible constructor in the packet loop. Absent,
+negative and unrepresentable backend indices stay unavailable. Generic libpcap
+offline sources record their exact input name and outer family without turning
+a file-local interface index into a physical index or inventing argument,
+section/interface IDs. This does not add hunter offline replay support.
+
+The retained value and final packet stamp are present before capture observers
+or downstream queues can publish the packet. Exact source names remain distinct
+from legacy basename display labels. Existing fragment reconstruction may
+combine contributors across interfaces; scope describes the input/completing
+frame producing that view, not a complete contributor list. This increment does
+not preserve discarded outer bytes, reconstruct tunnel layers, isolate analyzer
+state or change existing fragment-sharing domains. Wire, JSON and retained
+formats still omit the local value.
+
+Tests reject an invalid later source before even the first handle opens, share
+an epoch across sources and refresh it on actual invocation replacement, retain
+outer IPv6 identity through VXLAN normalization to IPv4, and observe scope/stamp
+inside the capture observer and queued records. Scalar-update tests preserve
+independent facts and unavailable scope. Generic opt-out and offline fixtures
+retain unavailable facts rather than inventing identities. Actual hunter and
+tap owner-wiring tests verify their source IDs reach the observer boundary.
+
+All eight affected capture/scope/hunter/tap/analysis package race suites pass;
+the focused capture/scope tests also pass with fresh execution. The full all-tag
+and LI suites pass with `make GOFLAGS=-p=2 test`.
+`make GOFLAGS=-p=2 build-matrix verify-no-li` passes supported builds, vetting and
+LI exclusion. CUDA device and privileged live-interface qualification remain
+unexecuted. No dependency, manual content or operator setting changes are made.

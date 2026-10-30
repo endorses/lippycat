@@ -225,8 +225,26 @@ func (h *UDPPacketHandler) matchesFilterWithMetadata(packet gopacket.Packet, m *
 	})
 }
 
+// udpPacketMetadataView borrows immutable bytes and decoded layers while owning
+// the metadata needed by packet-only forwarding callbacks.
+type udpPacketMetadataView struct {
+	gopacket.Packet
+	metadata gopacket.PacketMetadata
+}
+
+func (p *udpPacketMetadataView) Metadata() *gopacket.PacketMetadata { return &p.metadata }
+
 // HandleUDPPacket processes a UDP packet (SIP or RTP) with buffering
 func (h *UDPPacketHandler) HandleUDPPacket(pkt capture.PacketInfo, layer *layers.UDP) bool {
+	// Buffered media and legacy forwarding callbacks retain only the packet.
+	// Other consumers may already share the captured packet, so a changed stamp
+	// belongs to a private metadata view rather than the borrowed original.
+	if pkt.ObservationScope.Available() && pkt.Packet != nil && pkt.Packet.Metadata() != nil && capture.PacketObservationScope(pkt.Packet) != pkt.ObservationScope {
+		view := &udpPacketMetadataView{Packet: pkt.Packet, metadata: *pkt.Packet.Metadata()}
+		view.metadata.AncillaryData = append([]any(nil), view.metadata.AncillaryData...)
+		capture.StampObservationScope(view, pkt.ObservationScope)
+		pkt.Packet = view
+	}
 	// Processor rules can authorize RTP/RTCP on ports conventionally used by SIP.
 	if h.capturePolicy.policies.Media == MediaProcessor && validRemoteMediaPayload(layer.Payload) {
 		return h.handleRTPPacket(pkt, layer)

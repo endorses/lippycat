@@ -5,6 +5,8 @@ import (
 	"context"
 	"net/netip"
 	"time"
+
+	"github.com/endorses/lippycat/internal/pkg/observationscope"
 )
 
 // Kind is the stable wire label for a normalized event class.
@@ -42,11 +44,14 @@ type FlowTuple struct {
 // and the processor hops that handled it. It contains no transport-specific
 // values and is preserved by event projections.
 type SourceProvenance struct {
-	CaptureSource    string   `json:"capture_source"`
-	InterfaceName    string   `json:"interface_name"`
-	InterfaceIndex   uint32   `json:"interface_index"`
-	InputFile        string   `json:"input_file"`
-	ProcessorNodeIDs []string `json:"processor_node_ids"`
+	// ObservationScope preserves local capture facts across event projections.
+	// It is not part of the event JSON or wire schema and grants no authority.
+	ObservationScope observationscope.Scope `json:"-"`
+	CaptureSource    string                 `json:"capture_source"`
+	InterfaceName    string                 `json:"interface_name"`
+	InterfaceIndex   uint32                 `json:"interface_index"`
+	InputFile        string                 `json:"input_file"`
+	ProcessorNodeIDs []string               `json:"processor_node_ids"`
 }
 
 // Envelope contains provenance and flow identity shared by every event.

@@ -1085,6 +1085,10 @@ func (h *Hunter) handleFlowControl(ctrl *data.StreamControl) {
 // convertPacket converts capture.PacketInfo to the normalized pipeline format.
 func (h *Hunter) convertPacket(pktInfo capture.PacketInfo) *pipeline.PacketEnvelope {
 	pkt := pktInfo.Packet
+	scope := pktInfo.ObservationScope
+	if !scope.Available() {
+		scope = capture.PacketObservationScope(pkt)
+	}
 
 	captureLen := 0
 	originalLen := 0
@@ -1123,6 +1127,7 @@ func (h *Hunter) convertPacket(pktInfo capture.PacketInfo) *pipeline.PacketEnvel
 			Kind:                    pipeline.SourceLiveCapture,
 			NodeID:                  h.config.HunterID,
 			InterfaceName:           pktInfo.Interface,
+			ObservationScope:        scope,
 			InterfaceIndex:          capture.CaptureInterfaceIndex(pkt),
 			CapturePolicyGeneration: capture.CapturePolicyGeneration(pkt),
 		},
@@ -1213,6 +1218,7 @@ func (h *Hunter) ForwardPacketWithCaptureSelectionProof(packet gopacket.Packet, 
 			Kind:                    pipeline.SourceLiveCapture,
 			NodeID:                  h.config.HunterID,
 			InterfaceName:           interfaceName,
+			ObservationScope:        capture.PacketObservationScope(packet),
 			InterfaceIndex:          capture.CaptureInterfaceIndex(packet),
 			CapturePolicyGeneration: capture.CapturePolicyGeneration(packet),
 		},

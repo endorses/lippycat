@@ -14,6 +14,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/capture/pcaptypes"
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
 	"github.com/endorses/lippycat/internal/pkg/logger"
+	"github.com/endorses/lippycat/internal/pkg/observationscope"
 	"github.com/endorses/lippycat/internal/pkg/offline"
 	"github.com/endorses/lippycat/internal/pkg/radius"
 	sharedsip "github.com/endorses/lippycat/internal/pkg/sip"
@@ -24,6 +25,9 @@ import (
 )
 
 type PacketInfo struct {
+	// ObservationScope retains supplied local capture identity. It grants no
+	// selection authority and does not change correlation domains on its own.
+	ObservationScope  observationscope.Scope
 	queuedTCP         *queuedTCPFlow // internal regular-lane ordering marker
 	RADIUS            *radius.Observation
 	Provenance        *offline.PacketProvenance // Immutable normalized-byte locator; nil on legacy/live paths.

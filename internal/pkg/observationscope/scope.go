@@ -1,0 +1,140 @@
+// Package observationscope holds immutable, local observation facts. Scope
+// describes provenance; it supplies neither authorization nor correlation policy.
+package observationscope
+
+import (
+	"errors"
+	"strings"
+	"unicode/utf8"
+)
+
+// These are local metadata representability bounds, not capture limits or
+// performance acceptance targets. Oversized facts are rejected, never truncated.
+const (
+	MaxIdentifierBytes           = 4096
+	MaxEncapsulationLayers       = 16
+	MaxEncapsulationBytes        = MaxEncapsulationLayers * vxlanLayerBytes
+	UnknownIPVersion       uint8 = 0
+	IPv4                   uint8 = 4
+	IPv6                   uint8 = 6
+)
+
+var ErrInvalidScope = errors.New("invalid observation scope")
+
+// Facts contains only supplied facts. Empty strings and unknown numeric fields
+// remain unavailable. Backend interface indices and file interface IDs have
+// separate namespaces; zero may be explicitly known in either namespace.
+type Facts struct {
+	NodeID, ProducerSessionID, CaptureEpoch string
+	InterfaceName, InputFile                string
+	InterfaceIndex                          uint32
+	InterfaceIndexKnown                     bool
+	FileArgumentIndex                       uint32
+	FileArgumentIndexKnown                  bool
+	FileSectionID                           uint32
+	FileSectionIDKnown                      bool
+	FileInterfaceID                         uint32
+	FileInterfaceIDKnown                    bool
+	ObservationDomain                       uint32
+	ObservationDomainKnown                  bool
+	IPVersion                               uint8
+	// Known empty encapsulation differs from unavailable encapsulation.
+	EncapsulationKnown bool
+	Layers             []Layer
+}
+
+// Scope is immutable and comparable by its facts. Its zero value is unavailable.
+// The private string stores ordered layer facts compactly; it is not a wire or
+// storage format. No layer array is embedded in every packet carrying a scope.
+type Scope struct {
+	nodeID, producerSessionID, captureEpoch string
+	interfaceName, inputFile                string
+	interfaceIndex                          uint32
+	fileArgumentIndex                       uint32
+	fileSectionID                           uint32
+	fileInterfaceID                         uint32
+	observationDomain                       uint32
+	interfaceIndexKnown                     bool
+	fileArgumentIndexKnown                  bool
+	fileSectionIDKnown                      bool
+	fileInterfaceIDKnown                    bool
+	observationDomainKnown                  bool
+	ipVersion                               uint8
+	encapsulationKnown                      bool
+	layers                                  string
+}
+
+// New copies supplied facts without filling absent identities or deriving
+// correlation-sharing rules. Zero facts return the unavailable zero value.
+func New(f Facts) (Scope, error) {
+	for _, identifier := range []string{f.NodeID, f.ProducerSessionID, f.CaptureEpoch, f.InterfaceName, f.InputFile} {
+		if len(identifier) > MaxIdentifierBytes || !utf8.ValidString(identifier) {
+			return Scope{}, ErrInvalidScope
+		}
+	}
+	if (!f.InterfaceIndexKnown && f.InterfaceIndex != 0) ||
+		(!f.FileArgumentIndexKnown && f.FileArgumentIndex != 0) ||
+		(!f.FileSectionIDKnown && f.FileSectionID != 0) ||
+		(!f.FileInterfaceIDKnown && f.FileInterfaceID != 0) ||
+		(!f.ObservationDomainKnown && f.ObservationDomain != 0) ||
+		(f.IPVersion != UnknownIPVersion && f.IPVersion != IPv4 && f.IPVersion != IPv6) ||
+		(!f.EncapsulationKnown && len(f.Layers) != 0) || len(f.Layers) > MaxEncapsulationLayers {
+		return Scope{}, ErrInvalidScope
+	}
+	layers, err := encodeLayers(f.Layers)
+	if err != nil {
+		return Scope{}, err
+	}
+	return Scope{
+		nodeID: strings.Clone(f.NodeID), producerSessionID: strings.Clone(f.ProducerSessionID), captureEpoch: strings.Clone(f.CaptureEpoch),
+		interfaceName: strings.Clone(f.InterfaceName), inputFile: strings.Clone(f.InputFile),
+		interfaceIndex: f.InterfaceIndex, interfaceIndexKnown: f.InterfaceIndexKnown,
+		fileArgumentIndex: f.FileArgumentIndex, fileArgumentIndexKnown: f.FileArgumentIndexKnown,
+		fileSectionID: f.FileSectionID, fileSectionIDKnown: f.FileSectionIDKnown,
+		fileInterfaceID: f.FileInterfaceID, fileInterfaceIDKnown: f.FileInterfaceIDKnown,
+		observationDomain: f.ObservationDomain, observationDomainKnown: f.ObservationDomainKnown,
+		ipVersion: f.IPVersion, encapsulationKnown: f.EncapsulationKnown, layers: layers,
+	}, nil
+}
+
+func (s Scope) Available() bool           { return s != (Scope{}) }
+func (s Scope) NodeID() string            { return s.nodeID }
+func (s Scope) ProducerSessionID() string { return s.producerSessionID }
+func (s Scope) CaptureEpoch() string      { return s.captureEpoch }
+func (s Scope) InterfaceName() string     { return s.interfaceName }
+func (s Scope) InputFile() string         { return s.inputFile }
+func (s Scope) IPVersion() uint8          { return s.ipVersion }
+
+func (s Scope) InterfaceIndex() (uint32, bool) {
+	return s.interfaceIndex, s.interfaceIndexKnown
+}
+func (s Scope) FileArgumentIndex() (uint32, bool) {
+	return s.fileArgumentIndex, s.fileArgumentIndexKnown
+}
+func (s Scope) FileSectionID() (uint32, bool) { return s.fileSectionID, s.fileSectionIDKnown }
+func (s Scope) FileInterfaceID() (uint32, bool) {
+	return s.fileInterfaceID, s.fileInterfaceIDKnown
+}
+func (s Scope) ObservationDomain() (uint32, bool) {
+	return s.observationDomain, s.observationDomainKnown
+}
+
+// Encapsulation returns a detached ordered layer slice and its availability.
+func (s Scope) Encapsulation() ([]Layer, bool) {
+	return decodeLayers(s.layers), s.encapsulationKnown
+}
+
+// Facts returns a detached construction value; editing its fields or layers
+// cannot change this scope or another packet holding a copy of it.
+func (s Scope) Facts() Facts {
+	return Facts{
+		NodeID: s.nodeID, ProducerSessionID: s.producerSessionID, CaptureEpoch: s.captureEpoch,
+		InterfaceName: s.interfaceName, InputFile: s.inputFile,
+		InterfaceIndex: s.interfaceIndex, InterfaceIndexKnown: s.interfaceIndexKnown,
+		FileArgumentIndex: s.fileArgumentIndex, FileArgumentIndexKnown: s.fileArgumentIndexKnown,
+		FileSectionID: s.fileSectionID, FileSectionIDKnown: s.fileSectionIDKnown,
+		FileInterfaceID: s.fileInterfaceID, FileInterfaceIDKnown: s.fileInterfaceIDKnown,
+		ObservationDomain: s.observationDomain, ObservationDomainKnown: s.observationDomainKnown,
+		IPVersion: s.ipVersion, EncapsulationKnown: s.encapsulationKnown, Layers: decodeLayers(s.layers),
+	}
+}

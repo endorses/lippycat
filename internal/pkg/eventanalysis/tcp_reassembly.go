@@ -484,7 +484,7 @@ func sameCaptureMark(mark reassemblyMark, ctx reassemblyContext, ci gopacket.Cap
 }
 
 func sameSource(a, b Source) bool {
-	if a.NodeID != b.NodeID || a.CaptureSource != b.CaptureSource || a.InterfaceName != b.InterfaceName || a.InterfaceIndex != b.InterfaceIndex || a.InputFile != b.InputFile || a.CaptureScope != b.CaptureScope || a.Partial != b.Partial || len(a.ProcessorNodeIDs) != len(b.ProcessorNodeIDs) {
+	if a.ObservationScope != b.ObservationScope || a.NodeID != b.NodeID || a.CaptureSource != b.CaptureSource || a.InterfaceName != b.InterfaceName || a.InterfaceIndex != b.InterfaceIndex || a.InputFile != b.InputFile || a.CaptureScope != b.CaptureScope || a.Partial != b.Partial || len(a.ProcessorNodeIDs) != len(b.ProcessorNodeIDs) {
 		return false
 	}
 	for i := range a.ProcessorNodeIDs {

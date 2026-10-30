@@ -960,6 +960,10 @@ func (m *Manager) AddObservedPacket(envelope *pipeline.PacketEnvelope) (bool, er
 // matchedFilterIDs contains IDs of filters that matched this packet (for LI correlation)
 func convertPacket(pktInfo capture.PacketInfo, matchedFilterIDs []string) *pipeline.PacketEnvelope {
 	pkt := pktInfo.Packet
+	scope := pktInfo.ObservationScope
+	if !scope.Available() {
+		scope = capture.PacketObservationScope(pkt)
+	}
 
 	captureLen := 0
 	originalLen := 0
@@ -998,7 +1002,7 @@ func convertPacket(pktInfo capture.PacketInfo, matchedFilterIDs []string) *pipel
 		CaptureLength:          captureLen,
 		OriginalLength:         originalLen,
 		LinkType:               pktInfo.LinkType,
-		Source:                 pipeline.SourceProvenance{Kind: pipeline.SourceLiveCapture, NodeID: "", InterfaceName: pktInfo.Interface, InterfaceIndex: capture.CaptureInterfaceIndex(pkt), CapturePolicyGeneration: capture.CapturePolicyGeneration(pkt)},
+		Source:                 pipeline.SourceProvenance{Kind: pipeline.SourceLiveCapture, NodeID: "", InterfaceName: pktInfo.Interface, InterfaceIndex: capture.CaptureInterfaceIndex(pkt), ObservationScope: scope, CapturePolicyGeneration: capture.CapturePolicyGeneration(pkt)},
 		Stages:                 stages,
 		MatchedFilterIDs:       matchedFilterIDs, // For LI correlation
 		DirectMatchedFilterIDs: append([]string(nil), matchedFilterIDs...),

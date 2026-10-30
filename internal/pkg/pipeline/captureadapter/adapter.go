@@ -40,7 +40,10 @@ func ResetFromPacketInfo(e *pipeline.PacketEnvelope, info capture.PacketInfo, ki
 		interfaceIndex = info.SourceInterfaceID
 	}
 	e.RADIUS = info.RADIUS.Clone()
-	e.Source = pipeline.SourceProvenance{Kind: sourceKind, InterfaceName: info.Interface, InputFile: info.SourcePath, InterfaceIndex: interfaceIndex, ArgumentIndex: info.SourceIndex, LogicalSequence: info.SourceSequence, PacketProvenance: info.Provenance}
+	e.Source = pipeline.SourceProvenance{ObservationScope: info.ObservationScope, Kind: sourceKind, InterfaceName: info.Interface, InputFile: info.SourcePath, InterfaceIndex: interfaceIndex, ArgumentIndex: info.SourceIndex, LogicalSequence: info.SourceSequence, PacketProvenance: info.Provenance}
+	if !e.Source.ObservationScope.Available() {
+		e.Source.ObservationScope = capture.PacketObservationScope(info.Packet)
+	}
 	e.Source.CapturePolicyGeneration = capture.CapturePolicyGeneration(info.Packet)
 }
 
@@ -51,7 +54,10 @@ func ToPacketInfo(e *pipeline.PacketEnvelope) capture.PacketInfo {
 	if e == nil {
 		return capture.PacketInfo{}
 	}
-	info := capture.PacketInfo{RADIUS: e.RADIUS.Clone(), Packet: e.Packet(), LinkType: e.LinkType, Interface: e.Source.InterfaceName, SourcePath: e.Source.InputFile, SourceIndex: e.Source.ArgumentIndex, SourceSequence: e.Source.LogicalSequence, Provenance: e.Source.PacketProvenance}
+	info := capture.PacketInfo{ObservationScope: e.Source.ObservationScope, RADIUS: e.RADIUS.Clone(), Packet: e.Packet(), LinkType: e.LinkType, Interface: e.Source.InterfaceName, SourcePath: e.Source.InputFile, SourceIndex: e.Source.ArgumentIndex, SourceSequence: e.Source.LogicalSequence, Provenance: e.Source.PacketProvenance}
+	if !info.ObservationScope.Available() {
+		info.ObservationScope = capture.PacketObservationScope(info.Packet)
+	}
 	if e.Source.Kind == pipeline.SourcePCAPReplay {
 		info.SourceInterfaceID = e.Source.InterfaceIndex
 	}

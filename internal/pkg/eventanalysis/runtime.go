@@ -26,6 +26,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/inventory"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/ntp"
+	"github.com/endorses/lippycat/internal/pkg/observationscope"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
 	"github.com/endorses/lippycat/internal/pkg/protocolmeta"
 	"github.com/endorses/lippycat/internal/pkg/radius"
@@ -37,6 +38,9 @@ import (
 
 // Source identifies the analysis authority and capture provenance for an input.
 type Source struct {
+	// ObservationScope is a supplied local capture fact, never an authorization
+	// or a replacement for the analysis runtime's current correlation keys.
+	ObservationScope                                observationscope.Scope
 	NodeID, CaptureSource, InterfaceName, InputFile string
 	CaptureEpoch                                    string
 	InterfaceIndex                                  uint32
@@ -317,6 +321,22 @@ func (r *Runtime) ObservePacket(source Source, info capture.PacketInfo) error {
 	if source.InterfaceName == "" {
 		source.InterfaceName = info.Interface
 	}
+	if source.InterfaceIndex == 0 {
+		if info.SourcePath != "" {
+			source.InterfaceIndex = info.SourceInterfaceID
+		} else {
+			source.InterfaceIndex = capture.CaptureInterfaceIndex(info.Packet)
+		}
+	}
+	if source.InputFile == "" {
+		source.InputFile = info.SourcePath
+	}
+	if !source.ObservationScope.Available() {
+		source.ObservationScope = info.ObservationScope
+		if !source.ObservationScope.Available() {
+			source.ObservationScope = capture.PacketObservationScope(info.Packet)
+		}
+	}
 	meta, protocolHint := protocolmeta.EnrichForReassembly(info.Packet)
 	if meta == nil {
 		r.stats.Invalid++
@@ -595,7 +615,7 @@ func (r *Runtime) envelope(source Source, meta *data.PacketMetadata, ts time.Tim
 	if nodeID == "" {
 		nodeID = source.CaptureSource
 	}
-	env := events.Envelope{Timestamp: ts, NodeID: nodeID, Flow: flow, CaptureScope: scope, Partial: partial, Provenance: events.SourceProvenance{CaptureSource: source.CaptureSource, InterfaceName: source.InterfaceName, InterfaceIndex: source.InterfaceIndex, InputFile: source.InputFile, ProcessorNodeIDs: append([]string(nil), source.ProcessorNodeIDs...)}}
+	env := events.Envelope{Timestamp: ts, NodeID: nodeID, Flow: flow, CaptureScope: scope, Partial: partial, Provenance: events.SourceProvenance{ObservationScope: source.ObservationScope, CaptureSource: source.CaptureSource, InterfaceName: source.InterfaceName, InterfaceIndex: source.InterfaceIndex, InputFile: source.InputFile, ProcessorNodeIDs: append([]string(nil), source.ProcessorNodeIDs...)}}
 	return r.identity.Enrich(env)
 }
 

@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/callregistry"
+	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/observationscope"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/captureadapter"
 	"github.com/endorses/lippycat/internal/pkg/processor/source"
@@ -94,11 +96,15 @@ func TestTapTCPRemoteDialogPreservesActualSource(t *testing.T) {
 	require.NoError(t, handler.SetCapturePolicies(CapturePolicies{Media: MediaProcessor}, resolver))
 	event, err := sharedsip.Parse(tapPolicyMessage(), sharedsip.ParseOptions{Timestamp: time.Unix(1, 0)})
 	require.NoError(t, err)
-	require.True(t, handler.HandleParsedSIPMessageFromSource(tapPolicyMessage(), event, "192.0.2.1:5060", "198.51.100.2:5060", testNetFlow(t, "192.0.2.1", "198.51.100.2"), testTransportFlow(t, 5060, 5060), pipeline.SourceProvenance{Kind: pipeline.SourceLiveCapture, InterfaceName: "media"}))
+	scope, err := observationscope.New(observationscope.Facts{CaptureEpoch: "tap-capture", InterfaceName: "media", ObservationDomainKnown: true})
+	require.NoError(t, err)
+	require.True(t, handler.HandleParsedSIPMessageFromSource(tapPolicyMessage(), event, "192.0.2.1:5060", "198.51.100.2:5060", testNetFlow(t, "192.0.2.1", "198.51.100.2"), testTransportFlow(t, 5060, 5060), pipeline.SourceProvenance{Kind: pipeline.SourceLiveCapture, InterfaceName: "media", ObservationScope: scope}))
 	handler.Close()
 	require.Len(t, ch, 1)
 	injected := <-ch
 	require.Equal(t, "media", injected.PacketInfo.Interface)
+	require.Equal(t, scope, injected.PacketInfo.ObservationScope)
+	require.Equal(t, scope, capture.PacketObservationScope(injected.PacketInfo.Packet))
 }
 
 type tapProofFilter struct {

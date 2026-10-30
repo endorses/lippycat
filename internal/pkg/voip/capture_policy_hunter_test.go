@@ -12,6 +12,7 @@ import (
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/callregistry"
 	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/observationscope"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	sharedsip "github.com/endorses/lippycat/internal/pkg/sip"
 	"github.com/endorses/lippycat/internal/pkg/sipflow"
@@ -223,11 +224,14 @@ func TestHunterTCPPolicyPreservesCompletingSegmentSource(t *testing.T) {
 	event, err := sharedsip.Parse(message, sharedsip.ParseOptions{Timestamp: captured})
 	require.NoError(t, err)
 	nf, tf := hunterFlow(t)
-	require.True(t, handler.HandleParsedSIPMessageFromSource(message, event, "192.0.2.1:5060", "198.51.100.2:5060", nf, tf, pipeline.SourceProvenance{Kind: pipeline.SourceLiveCapture, InterfaceName: "media-domain", InterfaceIndex: 12}))
+	scope, err := observationscope.New(observationscope.Facts{NodeID: "hunter", CaptureEpoch: "capture-1", InterfaceName: "media-domain", InterfaceIndex: 12, InterfaceIndexKnown: true, ObservationDomainKnown: true})
+	require.NoError(t, err)
+	require.True(t, handler.HandleParsedSIPMessageFromSource(message, event, "192.0.2.1:5060", "198.51.100.2:5060", nf, tf, pipeline.SourceProvenance{Kind: pipeline.SourceLiveCapture, InterfaceName: "media-domain", InterfaceIndex: 12, ObservationScope: scope}))
 	handler.Close()
 	require.Equal(t, 1, forwarder.count())
 	require.Equal(t, "media-domain", forwarder.records[0].iface)
 	require.Equal(t, captured, forwarder.records[0].packet.Metadata().Timestamp)
+	require.Equal(t, scope, capture.PacketObservationScope(forwarder.records[0].packet))
 }
 
 func TestHunterProcessorRulesOverrideConventionalPortClassification(t *testing.T) {
@@ -239,12 +243,17 @@ func TestHunterProcessorRulesOverrideConventionalPortClassification(t *testing.T
 	handler.SetApplicationFilter(&hunterIdentityFilter{needle: "absent"})
 	require.NoError(t, handler.SetCapturePolicies(CapturePolicies{Signalling: SignallingAll, Media: MediaProcessor}, &policyRemoteResolver{active: true}))
 	// SIP uses a non-standard port, while RTP happens to use a SIP source port.
+	scope, err := observationscope.New(observationscope.Facts{CaptureEpoch: "udp-original", ObservationDomainKnown: true})
+	require.NoError(t, err)
 	sipPacket := createUDPPacket(5080, 5080, policySIPMessage("INVITE", "alice", "alice-tag"))
-	require.True(t, handler.HandleUDPPacket(capture.PacketInfo{Packet: sipPacket, Interface: "media-domain", LinkType: layers.LinkTypeEthernet}, sipPacket.TransportLayer().(*layers.UDP)))
+	require.True(t, handler.HandleUDPPacket(capture.PacketInfo{Packet: sipPacket, Interface: "media-domain", LinkType: layers.LinkTypeEthernet, ObservationScope: scope}, sipPacket.TransportLayer().(*layers.UDP)))
 	rtpPacket := createUDPPacket(5060, 45000, []byte{0x80, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1})
-	require.True(t, handler.HandleUDPPacket(capture.PacketInfo{Packet: rtpPacket, Interface: "media-domain", LinkType: layers.LinkTypeEthernet}, rtpPacket.TransportLayer().(*layers.UDP)))
+	require.True(t, handler.HandleUDPPacket(capture.PacketInfo{Packet: rtpPacket, Interface: "media-domain", LinkType: layers.LinkTypeEthernet, ObservationScope: scope}, rtpPacket.TransportLayer().(*layers.UDP)))
 	handler.Close()
 	require.Equal(t, 2, forwarder.count())
+	for _, record := range forwarder.records {
+		require.Equal(t, scope, capture.PacketObservationScope(record.packet))
+	}
 }
 
 func TestHunterAllSignallingClearsWithdrawnInheritedEvidenceAtRelease(t *testing.T) {

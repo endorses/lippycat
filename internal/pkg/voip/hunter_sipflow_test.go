@@ -13,6 +13,7 @@ import (
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/callregistry"
 	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/observationscope"
 	"github.com/endorses/lippycat/internal/pkg/voip/sipusers"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
@@ -402,7 +403,13 @@ func TestHunterUDPBuffersUntilSDPThenForwardsStickyDialog(t *testing.T) {
 	invite := []byte("INVITE sip:bob@example.test SIP/2.0\r\nFrom: <sip:alice@example.test>\r\nTo: <sip:bob@example.test>\r\nCall-ID: udp-sticky\r\nCSeq: 1 INVITE\r\nContent-Length: 0\r\n\r\n")
 	p1 := createUDPPacket(5060, 5060, invite)
 	p1.Metadata().Timestamp = time.Unix(100, 0)
-	require.False(t, handler.HandleUDPPacket(capture.PacketInfo{Packet: p1, Interface: "eth-test", LinkType: layers.LinkTypeEthernet}, p1.TransportLayer().(*layers.UDP)))
+	outer, err := observationscope.NewVLANLayer(0x88a8, 7)
+	require.NoError(t, err)
+	inner, err := observationscope.NewVLANLayer(0x8100, 12)
+	require.NoError(t, err)
+	scope, err := observationscope.New(observationscope.Facts{CaptureEpoch: "buffered-udp", InterfaceName: "eth-test", ObservationDomainKnown: true, EncapsulationKnown: true, Layers: []observationscope.Layer{outer, inner}})
+	require.NoError(t, err)
+	require.False(t, handler.HandleUDPPacket(capture.PacketInfo{Packet: p1, Interface: "eth-test", LinkType: layers.LinkTypeEthernet, ObservationScope: scope}, p1.TransportLayer().(*layers.UDP)))
 	require.Equal(t, 0, forwarder.count(), "pre-SDP signalling must remain buffered")
 
 	filter.set("never-present")
@@ -417,4 +424,14 @@ func TestHunterUDPBuffersUntilSDPThenForwardsStickyDialog(t *testing.T) {
 	p3 := createUDPPacket(5060, 5060, bye)
 	require.True(t, handler.HandleUDPPacket(capture.PacketInfo{Packet: p3, Interface: "eth-test", LinkType: layers.LinkTypeEthernet}, p3.TransportLayer().(*layers.UDP)))
 	require.Eventually(t, func() bool { return forwarder.count() == 3 }, time.Second, time.Millisecond)
+	handler.Close()
+	forwarder.mu.Lock()
+	defer forwarder.mu.Unlock()
+	require.NotSame(t, p1, forwarder.records[0].packet)
+	require.Same(t, &p1.Data()[0], &forwarder.records[0].packet.Data()[0], "metadata view must retain immutable captured bytes")
+	require.False(t, capture.PacketObservationScope(p1).Available(), "the original captured packet remains borrowed and unchanged")
+	require.Equal(t, scope, capture.PacketObservationScope(forwarder.records[0].packet), "buffered release retains original scope, including ordered encapsulation")
+	for _, record := range forwarder.records[1:] {
+		require.False(t, capture.PacketObservationScope(record.packet).Available(), "later packets cannot borrow a buffered packet's scope")
+	}
 }

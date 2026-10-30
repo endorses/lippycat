@@ -226,6 +226,8 @@ func (h *HunterForwardHandler) handleObservedSIPMessage(sipMessage []byte, event
 	pkt.SourcePath = source.InputFile
 	pkt.SourceIndex = source.ArgumentIndex
 	pkt.SourceSequence = source.LogicalSequence
+	pkt.ObservationScope = source.ObservationScope
+	capture.StampObservationScope(pkt.Packet, pkt.ObservationScope)
 	capture.StampCapturePolicy(pkt.Packet, source.CapturePolicyGeneration)
 	if handled, forwarded := h.capturePolicy.policySIP(pkt, event, sipMessage, callID, sharedsip.OptionsForEndpoints(capturedAt, srcEndpoint, dstEndpoint), h.appFilter, h.orchestrator, h.tracker, h.bufferMgr, h.admission); handled {
 		discardTCPBufferedPackets(netFlow, transportFlow)

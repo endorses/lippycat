@@ -2,7 +2,7 @@
 
 Date: 2026-10-30
 
-Status: In progress; configuration, selection, capture, pacing and transport-policy increments verified
+Status: In progress; configuration, selection, capture, pacing, transport-policy and local scope increments verified
 
 Branch: `main`
 
@@ -243,6 +243,8 @@ Primary modules: [capture](../../internal/pkg/capture),
 [hunter statistics](../../internal/pkg/hunter/stats).
 
 - [ ] Define one observation identity containing producer/capture epoch, source/interface or file argument/section/interface identity, IP version, ordered VLAN identity and supported tunnel scope. Keep unknown scope distinct.
+- [x] Add a bounded immutable comparable local scope value for supplied producer/session/epoch, physical source/file identifiers, IP version, known/unknown domain and ordered VLAN/VXLAN/ESP facts; keep physical provenance separate from correlation policy and authority.
+- [x] Preserve explicitly supplied scope through local packet/envelope adapters, hunter conversion and packet-only forwarding, synthesized SIP, tap ordinary/injected batching and local event projections. Preserve byte-range marks without changing stream/correlation keys or wire/storage schemas.
 - [x] Preserve supplied live backend interface indices through capture, derived views, pipeline/wire adapters and hunter/tap conversion; keep file-domain interface IDs separate and unknown live indices uninferred. Reset each record's effective link type so a transformed predecessor cannot relabel it.
 - [ ] Carry identity through fragments, TCP streams, detector flows, SIP scheduling/predecessors, DNS/RADIUS correlation, mail buffers, media association and event generation.
 - [ ] Preserve original and derived packet representations explicitly, including original lengths/time/link type and transformation provenance. Define the decoded view used for matching.
@@ -714,7 +716,7 @@ Command/security references and both manual translations describe the migration;
 `make manual-check manual` passes 47 tests, covers all 6,022 current messages in
 German/Catalan and builds all three editions.
 
-### Typed gRPC client and routing transport policy
+### Typed gRPC client and routing transport policy (`cef061b4`)
 
 Filter/status clients and remote capture (including its legacy plaintext
 constructor) now validate production policy before dialing. Upstream and
@@ -755,3 +757,59 @@ unexecuted. Security documentation and the manual cover the operational behavior
 in German/Catalan and builds all three editions. This closes the named typed
 client/routing task, not the remaining configuration, lifecycle, scope, resource,
 protocol, wire or full-plan qualification tasks.
+
+### Local observation-scope foundation
+
+`observationscope.Scope` now carries validated supplied facts as one immutable,
+comparable value. Producer, session, capture epoch, interface name/backend index,
+file path/argument/section/interface, IP version and observation domain remain
+independently available. Known zero indices/domains and known-empty encapsulation
+are distinct from unavailable facts. Ordered typed VLAN, VXLAN and ESP layers
+retain their supplied endpoints and identifiers; VLAN TCI retains priority/DEI
+as well as its VID. Correlation consumers must deliberately choose their sharing
+policy instead of treating every physical fact as a correlation boundary.
+
+Identifiers accept at most 4,096 UTF-8 bytes each and the local encapsulation value
+accepts at most 16 layers. Constructors reject invalid/unrepresentable facts
+without truncation or value-bearing errors. These bounds describe this local
+metadata representation, not packet admission, a decoder nesting limit or a
+performance gate. The private ordered encoding is an implementation detail;
+accessors return detached layer values. Scope contains no maps, slices or pointer
+identity, preserving existing provenance comparisons in SIP byte-range handling.
+
+Local packet/envelope conversions, hunter ordinary/final packet callbacks,
+synthesized hunter/tap SIP, tap ordinary/injected batching and local analysis/event
+projections retain explicitly supplied scope. Packet-only callbacks use a typed
+ancillary stamp; newly synthesized packets own their metadata. A UDP callback
+whose stamp differs uses a private metadata view while sharing immutable captured
+bytes/layers. Read-only adapters never stamp or clear a borrowed packet. Existing
+stamps are a fallback when the new scope field is unavailable. Explicit local
+event source facts retain precedence, while missing interface indices and input
+paths now survive the local analysis adapter. Reassembly capture marks preserve
+different supplied scopes without merging their metadata ranges.
+
+This increment provides the local carrier and its integration seams. It does not
+automatically mint a complete scope at every source, recover discarded outer
+headers, infer identity from tuples, partition existing stream/fragment/detector
+state, or change explicitly shared observation domains. Original/derived view
+capture, producer-wide accounting and the remaining state-key migrations stay
+open. Scope supplies neither authenticated identity nor selection authority, and
+does not populate legacy authorization/domain fields. JSON, protobuf, durable
+packet/event and offline event formats are unchanged; those boundaries do not
+persist the new local value. No dependency is added.
+
+Focused tests cover comparable equality and every supplied identity fact,
+ordered encapsulation and source namespaces, caller/accessor mutation isolation,
+representation bounds, adapter round trips/reset, borrowed-packet concurrency,
+source precedence, local TLS analysis, byte-range marks, synthesized SIP,
+immediate/buffered UDP forwarding and both tap batching lanes. Event
+clone/producer projections retain scope; event JSON/protobuf and packet protobuf
+remain identical with or without it, and decoding does not invent unavailable
+scope.
+
+All ten affected package race suites pass, including local analysis fixtures
+requiring loopback access. `make GOFLAGS=-p=2 test` passes the all-tag and LI suites;
+`make GOFLAGS=-p=2 build-matrix verify-no-li` passes supported build partitions,
+vetting and LI exclusion checks. CUDA device checks and privileged live capture
+remain unexecuted. This increment changes no manual content or operator setting;
+full source stamping, isolation and shutdown qualification remain open.

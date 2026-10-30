@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/api/gen/learnedevidence"
+	"github.com/endorses/lippycat/internal/pkg/observationscope"
 	"github.com/endorses/lippycat/internal/pkg/offline"
 	"github.com/endorses/lippycat/internal/pkg/radius"
 	"github.com/google/gopacket"
@@ -25,6 +26,9 @@ const (
 // SourceProvenance describes where a packet was observed. Batch fields are set
 // only for transports that batch packets.
 type SourceProvenance struct {
+	// ObservationScope is immutable local capture identity, independent of
+	// transport/selection authority. Current wire adapters do not serialize it.
+	ObservationScope       observationscope.Scope
 	ObservationDomain      uint32
 	ObservationDomainKnown bool
 	// CapturePolicyGeneration is a local producer capability, never serialized.

@@ -1047,7 +1047,7 @@ func (s *LocalSource) batchingWorkerWithInjection(input <-chan capture.PacketInf
 			}
 
 			// Add to batch
-			envelope, err := s.normalizeLocalPacket(pbPkt)
+			envelope, err := s.normalizeObservedLocalPacket(pbPkt, injectedPkt.PacketInfo)
 			if err != nil {
 				s.stats.AddDropped(1)
 				logger.Error("Failed to normalize injected local packet", "error", err)
@@ -1264,7 +1264,7 @@ func (s *LocalSource) batchingWorkerWithInjection(input <-chan capture.PacketInf
 			}
 
 			// Add to batch
-			envelope, err := s.normalizeLocalPacket(pbPkt)
+			envelope, err := s.normalizeObservedLocalPacket(pbPkt, pktInfo)
 			if err != nil {
 				s.stats.AddDropped(1)
 				logger.Error("Failed to normalize local packet", "error", err)
@@ -1377,6 +1377,24 @@ func (s *LocalSource) normalizeLocalPacket(packet *data.CapturedPacket) (*pipeli
 		Kind:   pipeline.SourceLiveCapture,
 		NodeID: s.SourceID(),
 	})
+}
+
+// normalizeObservedLocalPacket retains local facts across the protobuf-backed
+// metadata normalization step. These facts are not serialized by that adapter.
+func (s *LocalSource) normalizeObservedLocalPacket(packet *data.CapturedPacket, info capture.PacketInfo) (*pipeline.PacketEnvelope, error) {
+	envelope, err := s.normalizeLocalPacket(packet)
+	if err != nil {
+		return nil, err
+	}
+	envelope.Source.ObservationScope = info.ObservationScope
+	if !envelope.Source.ObservationScope.Available() {
+		envelope.Source.ObservationScope = capture.PacketObservationScope(info.Packet)
+	}
+	envelope.Source.InputFile = info.SourcePath
+	envelope.Source.ArgumentIndex = info.SourceIndex
+	envelope.Source.LogicalSequence = info.SourceSequence
+	envelope.Source.PacketProvenance = info.Provenance
+	return envelope, nil
 }
 
 // Batches returns the channel that receives packet batches.

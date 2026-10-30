@@ -227,9 +227,20 @@ for the change superseding the initial strict-rejection policy.
 The compact source index is the production backend for `watch file`, currently
 schema 2.8. Its effective link-type column uses four bytes instead of the
 previous one-byte column, preserving the full 16-bit file code. Unregistered
-link codes remain opaque; retaining them does not add protocol or SLL2 decoding.
+link codes remain opaque. Registered Linux cooked v2 (SLL2, code 276) frames
+use the common decoder, BPF, converter, event-analysis and packet-detail paths;
+supported fragment/ESP-NULL transforms retain the original cooked prefix.
+Virtual-interface conversion separately validates supported cooked IP framing.
+Numeric preservation alone does not establish decoder support.
 Earlier temporary datasets must be rebuilt by reopening the original captures;
 there is no persisted-session migration.
+
+The SLL2 capture-host interface index is separate from the file interface domain:
+PCAPNG IDB indices remain file-scoped source/reassembly identifiers. Local
+observation facts retain the supplied host index without replacing the file ID.
+This does not define complete observation-scope transport, tunnel traversal
+identity or the identities of every reassembly contributor.
+
 Oracle schema 8 remains a differential test backend. Milestone B publishes a
 complete immutable base before ordered analysis and a separate completed revision
 after finalized metadata. See the

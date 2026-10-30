@@ -842,7 +842,7 @@ func (m *Manager) sendBatch(batch *pipeline.PacketBatch) bool {
 
 	wireBatch, err := grpcadapter.ToPacketBatch(batch)
 	if err == nil {
-		err = packetwire.ValidateLegacyLinkTypes(wireBatch)
+		err = packetwire.ValidateBatchLinkTypes(wireBatch, packetwire.PeerLinkTypeBits(stream))
 	}
 	if errors.Is(err, packetwire.ErrWideLinkTypeUnsupported) {
 		logger.Warn("Discarding packet batch unsupported by raw peer", "error", err, "sequence", batch.Sequence)

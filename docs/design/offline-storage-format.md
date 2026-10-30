@@ -290,7 +290,9 @@ counts original frames. `Interface` preserves source/reassembly attribution.
 `Length` independently retains the display length. Schema 2.8 stores effective
 `LinkType` in four bytes (`u32`), replacing schema 2.7's one-byte column. Stored
 file link codes remain bounded to `0..65535`; a wider storage slot does not add
-a decoder or negotiate remote peer support. Address and port strings,
+a decoder or negotiate remote peer support. SLL2 (276) has a registered decoder;
+its original header preserves the capture-host ifindex independently of
+`Interface`, which remains the file-scoped interface identifier. Address and port strings,
 Protocol and Info in completed revision 1 are exact presentation/search values,
 preserving empty ports versus the string `0` and all existing accessor quirks.
 Base revision 0 retains only fields declared B-ready by the field inventory;

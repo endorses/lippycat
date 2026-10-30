@@ -70,6 +70,7 @@ func (p *Processor) StreamPackets(stream data.DataService_StreamPacketsServer) e
 	var hunterID string // Track which hunter this stream belongs to
 	var forwardingContract *hunter.PacketStreamContract
 	var learnedEvidenceVersions []uint32
+	first := true
 
 	defer func() {
 		if hunterID != "" {
@@ -108,6 +109,10 @@ func (p *Processor) StreamPackets(stream data.DataService_StreamPacketsServer) e
 			return status.Error(codes.FailedPrecondition, "packet stream registration was replaced")
 		}
 
+		if err := packetwire.ValidateBatchLinkTypes(batch, forwardingContract.RawLinkTypeBits()); err != nil {
+			return status.Error(codes.FailedPrecondition, err.Error())
+		}
+
 		if err := learnedwire.ValidateBatchEvidence(batch, p.acceptLearnedEvidenceVersions(learnedEvidenceVersions)); err != nil {
 			return status.Errorf(codes.FailedPrecondition, "packet evidence contract: %v", err)
 		}
@@ -134,6 +139,11 @@ func (p *Processor) StreamPackets(stream data.DataService_StreamPacketsServer) e
 			LearnedEvidenceVersions: append([]uint32(nil), learnedEvidenceVersions...),
 		}
 
+		if first {
+			ack.RawLinkTypeBits = packetwire.WireLinkTypeSelection(forwardingContract.RawLinkTypeOffer(), forwardingContract.RawLinkTypeBits())
+			first = false
+		}
+
 		if err := stream.Send(ack); err != nil {
 			// Log error but don't close stream - hunter may recover
 			// Closing stream would disconnect the hunter unnecessarily
@@ -158,6 +168,10 @@ func (p *Processor) StreamPackets(stream data.DataService_StreamPacketsServer) e
 // For production deployments, set LIPPYCAT_PRODUCTION=true to enforce mutual TLS.
 func (p *Processor) RegisterHunter(ctx context.Context, req *management.HunterRegistration) (*management.RegistrationResponse, error) {
 	hunterID := req.HunterId
+	bits, err := packetwire.NegotiateLinkTypeBits(req.RawLinkTypeBits, packetwire.FullLinkTypeBits)
+	if err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
 	mode, apiMajor, kinds, profileRevision, notice, err := p.negotiateEventForwarding(req.EventForwarding)
 	if err != nil {
 		return nil, status.Error(codes.FailedPrecondition, err.Error())
@@ -175,6 +189,7 @@ func (p *Processor) RegisterHunter(ctx context.Context, req *management.HunterRe
 		EventAPIMajor:           apiMajor,
 		EventKinds:              kinds,
 		SemanticProfileRevision: profileRevision,
+		RawLinkTypeBits:         bits, RawLinkTypeOffer: req.RawLinkTypeBits,
 	})
 	if err != nil {
 		if err == hunter.ErrMaxHuntersReached {
@@ -191,9 +206,10 @@ func (p *Processor) RegisterHunter(ctx context.Context, req *management.HunterRe
 	filters := p.filterManager.GetForHunter(hunterID)
 
 	return &management.RegistrationResponse{
-		Accepted:   true,
-		AssignedId: hunterID,
-		Filters:    filters,
+		RawLinkTypeBits: packetwire.WireLinkTypeSelection(req.RawLinkTypeBits, bits),
+		Accepted:        true,
+		AssignedId:      hunterID,
+		Filters:         filters,
 		Config: &management.ProcessorConfig{
 			BatchSize:            64,
 			BatchTimeoutMs:       constants.ProcessorBatchTimeoutMs,
@@ -691,6 +707,10 @@ func (p *Processor) ListAvailableHunters(ctx context.Context, req *management.Li
 
 // RegisterProcessor registers a downstream processor that forwards packets to this processor
 func (p *Processor) RegisterProcessor(ctx context.Context, req *management.ProcessorRegistration) (*management.ProcessorRegistrationResponse, error) {
+	bits, err := packetwire.NegotiateLinkTypeBits(req.RawLinkTypeBits, packetwire.FullLinkTypeBits)
+	if err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
 	mode, apiMajor, kinds, profileRevision, notice, negotiationErr := p.negotiateEventForwarding(req.EventForwarding)
 	if negotiationErr != nil {
 		return nil, status.Error(codes.FailedPrecondition, negotiationErr.Error())
@@ -738,8 +758,8 @@ func (p *Processor) RegisterProcessor(ctx context.Context, req *management.Proce
 		}
 	}
 
-	err := p.downstreamManager.Register(req.ProcessorId, req.ListenAddress, req.Version, downstream.ForwardingContract{
-		Mode: mode, EventAPIMajor: apiMajor, EventKinds: kinds, SemanticProfileRevision: profileRevision,
+	err = p.downstreamManager.Register(req.ProcessorId, req.ListenAddress, req.Version, downstream.ForwardingContract{
+		Mode: mode, EventAPIMajor: apiMajor, EventKinds: kinds, SemanticProfileRevision: profileRevision, RawLinkTypeBits: bits,
 	})
 	if err != nil {
 		return &management.ProcessorRegistrationResponse{
@@ -811,6 +831,7 @@ func (p *Processor) RegisterProcessor(ctx context.Context, req *management.Proce
 		Accepted:               true,
 		UpstreamProcessorId:    p.config.ProcessorID,
 		RawRelayVersion:        1,
+		RawLinkTypeBits:        packetwire.WireLinkTypeSelection(req.RawLinkTypeBits, bits),
 		AcceptedForwardingMode: mode, AcceptedEventApiMajor: apiMajor, AcceptedEventKinds: kinds, AcceptedSemanticProfileRevision: profileRevision, ForwardingNotice: notice,
 	}, nil
 }
@@ -1376,6 +1397,10 @@ func (p *Processor) RequestAuthToken(ctx context.Context, req *management.AuthTo
 //
 // For production deployments, set LIPPYCAT_PRODUCTION=true to enforce mutual TLS.
 func (p *Processor) SubscribePackets(req *data.SubscribeRequest, stream data.DataService_SubscribePacketsServer) error {
+	bits, err := packetwire.NegotiateLinkTypeBits(req.RawLinkTypeBits, packetwire.FullLinkTypeBits)
+	if err != nil {
+		return status.Error(codes.InvalidArgument, err.Error())
+	}
 	clientID := req.ClientId
 	if clientID == "" {
 		nextID := p.subscriberManager.NextID()
@@ -1480,7 +1505,7 @@ func (p *Processor) SubscribePackets(req *data.SubscribeRequest, stream data.Dat
 				}
 			}
 
-			if err := packetwire.ValidateLegacyLinkTypes(batch); err != nil {
+			if err := packetwire.ValidateBatchLinkTypes(batch, bits); err != nil {
 				return status.Error(codes.FailedPrecondition, err.Error())
 			}
 

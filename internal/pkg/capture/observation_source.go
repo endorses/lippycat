@@ -56,12 +56,15 @@ func prepareObservationSources(ifaces []pcaptypes.PcapInterface, nodeID string, 
 // originalRecordScope adds only representable facts supplied by this record.
 // The outer IP version precedes transformations. Existing reassembly may combine
 // contributors; these facts identify the completing input frame, not all of them.
-// Unsupported backend indices stay unavailable, as in CaptureInterfaceIndex.
+// A cooked-v2 header supplies its capture-host index even in a file. That fact
+// is separate from the file reader's interface-description namespace.
 func originalRecordScope(base observationscope.Scope, packet gopacket.Packet) observationscope.Scope {
 	if !base.Available() || packet == nil {
 		return base
 	}
-	if base.InputFile() == "" {
+	if index := cookedInterfaceIndex(packet); index != 0 {
+		base = base.WithInterfaceIndex(index)
+	} else if base.InputFile() == "" {
 		if index := CaptureInterfaceIndex(packet); index != 0 {
 			base = base.WithInterfaceIndex(index)
 		}

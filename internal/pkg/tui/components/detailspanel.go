@@ -814,6 +814,8 @@ func (d *DetailsPanel) renderLayerSummary(contentWidth int) string {
 		decoder = layers.LayerTypeIPv6
 	case layers.LinkTypeLinuxSLL:
 		decoder = layers.LayerTypeLinuxSLL
+	case layers.LinkTypeLinuxSLL2:
+		decoder = layers.LayerTypeLinuxSLL2
 	default:
 		// Unknown link type, skip layer summary
 		return ""
@@ -856,6 +858,10 @@ func (d *DetailsPanel) renderLayerSummary(contentWidth int) string {
 		} else {
 			sb.WriteString(linkStyle.Render(fmt.Sprintf("%s → %s", ethLayer.SrcMAC, ethLayer.DstMAC)))
 		}
+		sb.WriteString("\n")
+	} else if sll, ok := packet.Layer(layers.LayerTypeLinuxSLL2).(*layers.LinuxSLL2); ok {
+		sb.WriteString(labelStyle.Render("LinuxSLL2 "))
+		sb.WriteString(linkStyle.Render(fmt.Sprintf("%s  IfIndex=%d  [%s]", sll.Addr, sll.InterfaceIndex, sll.EthernetType)))
 		sb.WriteString("\n")
 	} else if sll := packet.Layer(layers.LayerTypeLinuxSLL); sll != nil {
 		sllLayer := sll.(*layers.LinuxSLL)

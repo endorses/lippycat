@@ -9,6 +9,7 @@ import (
 	"github.com/endorses/lippycat/api/gen/management"
 	"github.com/endorses/lippycat/internal/pkg/grpcpool"
 	"github.com/endorses/lippycat/internal/pkg/logger"
+	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/processor/proxy"
 	"github.com/endorses/lippycat/internal/pkg/tlsutil"
 	"google.golang.org/grpc"
@@ -25,6 +26,7 @@ type ProcessorInfo struct {
 	// mu protects all fields below from concurrent access
 	mu sync.Mutex
 
+	RawLinkTypeBits         uint32
 	PacketGeneration        uint64
 	ForwardingMode          management.ForwardingMode
 	EventAPIMajor           uint32
@@ -49,6 +51,7 @@ type ProcessorInfo struct {
 // ForwardingContract records the event profile accepted for a downstream
 // processor registration. Event ingress must remain within this contract.
 type ForwardingContract struct {
+	RawLinkTypeBits         uint32
 	PacketGeneration        uint64
 	Mode                    management.ForwardingMode
 	EventAPIMajor           uint32
@@ -69,6 +72,7 @@ func (p *ProcessorInfo) GetForwardingContract() ForwardingContract {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return ForwardingContract{
+		RawLinkTypeBits:         p.RawLinkTypeBits,
 		PacketGeneration:        p.PacketGeneration,
 		Mode:                    p.ForwardingMode,
 		EventAPIMajor:           p.EventAPIMajor,
@@ -178,6 +182,12 @@ func (m *Manager) Register(processorID, listenAddress, version string, contracts
 		contract = contracts[0]
 	}
 
+	bits, err := packetwire.NormalizeLinkTypeBits(contract.RawLinkTypeBits)
+	if err != nil {
+		return err
+	}
+	contract.RawLinkTypeBits = bits
+
 	// Check if already registered
 	if existing, exists := m.downstreams[processorID]; exists {
 		logger.Info("Downstream processor re-registered",
@@ -188,6 +198,7 @@ func (m *Manager) Register(processorID, listenAddress, version string, contracts
 		existing.Version = version
 		existing.mu.Lock()
 		existing.PacketGeneration++
+		existing.RawLinkTypeBits = contract.RawLinkTypeBits
 		existing.ForwardingMode = contract.Mode
 		existing.EventAPIMajor = contract.EventAPIMajor
 		existing.EventKinds = append(existing.EventKinds[:0], contract.EventKinds...)
@@ -255,6 +266,7 @@ func (m *Manager) Register(processorID, listenAddress, version string, contracts
 	client := management.NewManagementServiceClient(conn)
 
 	proc := &ProcessorInfo{
+		RawLinkTypeBits:         contract.RawLinkTypeBits,
 		PacketGeneration:        1,
 		ProcessorID:             processorID,
 		ListenAddress:           listenAddress,

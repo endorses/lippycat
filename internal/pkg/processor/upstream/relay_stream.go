@@ -17,10 +17,11 @@ type relayStream struct {
 	data.RelayDataService_StreamRelayPacketsClient
 	relayID          string
 	evidenceVersions []uint32
+	bits             uint32
 }
 
 func (s *relayStream) Send(batch *data.PacketBatch) error {
-	if err := packetwire.ValidateLegacyLinkTypes(batch); err != nil {
+	if err := packetwire.ValidateBatchLinkTypes(batch, s.RawLinkTypeBits()); err != nil {
 		return err
 	}
 	if err := learnedwire.ValidateBatchEvidence(batch, s.evidenceVersions); err != nil {
@@ -29,7 +30,11 @@ func (s *relayStream) Send(batch *data.PacketBatch) error {
 	return s.RelayDataService_StreamRelayPacketsClient.Send(&data.RelayPacketMessage{RelayId: s.relayID, ProtocolVersion: 1, Batch: batch})
 }
 
-func openRelayStream(ctx context.Context, conn *grpc.ClientConn, relayID string) (upstreamStream, error) {
+func openRelayStream(ctx context.Context, conn *grpc.ClientConn, relayID string, registered ...uint32) (upstreamStream, error) {
+	limit := packetwire.LegacyLinkTypeBits
+	if len(registered) > 0 {
+		limit = registered[0]
+	}
 	stream, err := data.NewRelayDataServiceClient(conn).StreamRelayPackets(ctx)
 	if err != nil {
 		return nil, err
@@ -42,20 +47,41 @@ func openRelayStream(ctx context.Context, conn *grpc.ClientConn, relayID string)
 			}
 		}
 	}()
-	if err := stream.Send(&data.RelayPacketMessage{RelayId: relayID, ProtocolVersion: 1, LearnedEvidenceVersions: []uint32{learnedwire.EvidenceVersion}}); err != nil {
+	if err := stream.Send(&data.RelayPacketMessage{RelayId: relayID, ProtocolVersion: 1, LearnedEvidenceVersions: []uint32{learnedwire.EvidenceVersion}, RawLinkTypeBits: packetwire.FullLinkTypeBits}); err != nil {
 		return nil, fmt.Errorf("send relay open: %w", err)
 	}
 	ack, err := stream.Recv()
 	if err != nil {
 		return nil, fmt.Errorf("relay open rejected: %w", err)
 	}
+	bits, err := packetwire.ValidateLinkTypeSelection(limit, ack.GetRawLinkTypeBits())
+	if err != nil {
+		return nil, err
+	}
+	if ack == nil || ack.Error != "" || ack.FlowControl < data.FlowControl_FLOW_CONTINUE || ack.FlowControl > data.FlowControl_FLOW_RESUME {
+		return nil, fmt.Errorf("invalid relay readiness")
+	}
 	if ack.GetAckSequence() != 0 {
 		return nil, fmt.Errorf("relay open returned unexpected acknowledgment %d", ack.GetAckSequence())
 	}
 	ready = true
-	return &relayStream{RelayDataService_StreamRelayPacketsClient: stream, relayID: relayID, evidenceVersions: learnedwire.AcceptEvidenceVersions(ack.LearnedEvidenceVersions)}, nil
+	return &relayStream{RelayDataService_StreamRelayPacketsClient: stream, relayID: relayID, bits: bits, evidenceVersions: learnedwire.AcceptEvidenceVersions(ack.LearnedEvidenceVersions)}, nil
 }
 
 func (s *relayStream) LearnedEvidenceVersions() []uint32 {
 	return append([]uint32(nil), s.evidenceVersions...)
+}
+
+func (s *relayStream) RawLinkTypeBits() uint32 {
+	if s.bits == 0 {
+		return packetwire.LegacyLinkTypeBits
+	}
+	return s.bits
+}
+func (s *relayStream) Recv() (*data.StreamControl, error) {
+	control, err := s.RelayDataService_StreamRelayPacketsClient.Recv()
+	if err == nil && (control == nil || control.RawLinkTypeBits != 0) {
+		return nil, fmt.Errorf("relay raw link-type negotiation changed after readiness")
+	}
+	return control, err
 }

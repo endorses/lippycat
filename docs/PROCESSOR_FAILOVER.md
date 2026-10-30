@@ -181,6 +181,8 @@ clobbers existing evidence, and never recreates a missing identity, snapshot or
 usage ledger. Changing domain, authority, signing pin, owner or bound state identity
 requires an explicit migration; deleting files or resetting keys is not recovery.
 
+Raw link-layer code width is negotiated independently of relay and learned-evidence versions. Missing capability information limits a hop to 8-bit codes (`0..255`); a selected 32-bit contract preserves wider codes without promising a decoder. Registration and stream readiness fix the usable width for that connection. Central reliable relays intersect downstream offers with actual upstream support. The legacy direct-stream fallback remains 8-bit because it has no width readiness exchange. Rejection leaves reliable origin batches pending under their retention policy; ordinary forwarding reports packet loss.
+
 ## Reliable raw packet setup
 
 Choose a stable source ID, logical destination and receipt signer. Every route used

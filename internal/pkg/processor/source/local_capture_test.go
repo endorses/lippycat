@@ -48,11 +48,15 @@ func TestLocalCaptureValidatesSyntaxAndEveryKnownLinkType(t *testing.T) {
 	defer s.radiusProcessor.Close()
 	require.Error(t, s.ValidateBPFFilter("udp and SECRET_INVALID_SELECTOR ("))
 	require.NoError(t, s.ValidateBPFFilter("wlan type mgt"), "first-start syntax must allow non-Ethernet capture")
+	require.NoError(t, s.ValidateBPFFilter("ifindex 17"), "first-start syntax must include the cooked v2 link catalog")
 	s.captureLinks = []layers.LinkType{layers.LinkTypeIEEE802_11, layers.LinkTypeEthernet}
 	err := s.ValidateBPFFilter("wlan type mgt")
 	require.Error(t, err, "all configured link types must support the expression")
 	require.NotContains(t, err.Error(), "wlan")
 	require.NoError(t, s.ValidateBPFFilter("udp"))
+	s.captureLinks = []layers.LinkType{layers.LinkTypeLinuxSLL2}
+	require.NoError(t, s.ValidateBPFFilter("udp dst port 2000"), "confirmed cooked v2 capture must compile with its actual DLT")
+	require.Error(t, s.ValidateBPFFilter("wlan type mgt"), "confirmed cooked framing must not borrow another link's successful compilation")
 }
 
 func TestLocalCaptureStartupFailureAndUnexpectedExitCloseBatches(t *testing.T) {

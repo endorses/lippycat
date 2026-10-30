@@ -78,6 +78,9 @@ message HunterRegistration {
     HunterCapabilities capabilities = 5;
 
     EventForwardingCapabilities event_forwarding = 6;
+    // Numeric raw link-code preservation, independent of decoder support.
+    // Omitted/0 means legacy 8 bits; only explicit 8 or 32 is supported.
+    uint32 raw_link_type_bits = 7;
 }
 
 enum ForwardingMode {
@@ -115,6 +118,9 @@ message ProcessorRegistration {
     // connects to intermediate2, which connects to intermediate1, which connects to root
     repeated string upstream_chain = 4;
     EventForwardingCapabilities event_forwarding = 5;
+    // Numeric raw link-code preservation, independent of decoder support.
+    // Omitted/0 means legacy 8 bits; only explicit 8 or 32 is supported.
+    uint32 raw_link_type_bits = 6;
 }
 
 // ProcessorRegistrationResponse from upstream after processor registration
@@ -135,6 +141,10 @@ message ProcessorRegistrationResponse {
     string forwarding_notice = 8;
     // Zero means legacy direct-style packet streaming only.
     uint32 raw_relay_version = 9;
+    // Numeric raw link-code preservation, independent of decoder support.
+    // Omitted/0 means legacy 8 bits; only explicit 8 or 32 is supported.
+    // Selected width; omit when the registration offer was omitted.
+    uint32 raw_link_type_bits = 10;
 }
 
 // HunterCapabilities describes what a hunter can do
@@ -177,6 +187,10 @@ message RegistrationResponse {
     repeated int32 accepted_event_kinds = 8;
     uint32 accepted_semantic_profile_revision = 9;
     string forwarding_notice = 10;
+    // Numeric raw link-code preservation, independent of decoder support.
+    // Omitted/0 means legacy 8 bits; only explicit 8 or 32 is supported.
+    // Selected width; omit when the registration offer was omitted.
+    uint32 raw_link_type_bits = 11;
 }
 
 // ProcessorConfig sent to hunter

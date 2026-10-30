@@ -28,6 +28,8 @@ func ResetFromPacketInfo(e *pipeline.PacketEnvelope, info capture.PacketInfo, ki
 		switch {
 		case info.Packet.Layer(layers.LayerTypeEthernet) != nil:
 			linkType = layers.LinkTypeEthernet
+		case info.Packet.Layer(layers.LayerTypeLinuxSLL2) != nil:
+			linkType = layers.LinkTypeLinuxSLL2
 		case info.Packet.Layer(layers.LayerTypeLinuxSLL) != nil:
 			linkType = layers.LinkTypeLinuxSLL
 		case info.Packet.Layer(layers.LayerTypeIPv4) != nil || info.Packet.Layer(layers.LayerTypeIPv6) != nil:

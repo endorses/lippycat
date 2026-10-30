@@ -3,7 +3,7 @@
 package layers
 
 // Created by gen2.go, don't edit manually
-// Generated at 2026-10-30 15:12:59.649693059 +0100 CET m=+0.000314443
+// Generated at 2026-10-30 16:27:09.980153852 +0100 CET m=+0.000061036
 
 import (
 	"fmt"
@@ -28,27 +28,33 @@ func init() {
 
 // Decoder calls LinkTypeMetadata.DecodeWith's decoder.
 func (a LinkType) Decode(data []byte, p gopacket.PacketBuilder) error {
-	if uint64(a) >= uint64(len(LinkTypeMetadata)) {
+	metadata, ok := lookupLinkTypeMetadata(a)
+	if !ok {
 		unknown := errorDecoderForLinkType(a)
 		return &unknown
 	}
-	return LinkTypeMetadata[a].DecodeWith.Decode(data, p)
+	return metadata.DecodeWith.Decode(data, p)
+
 }
 
 // String returns LinkTypeMetadata.Name.
 func (a LinkType) String() string {
-	if uint64(a) >= uint64(len(LinkTypeMetadata)) {
+	metadata, ok := lookupLinkTypeMetadata(a)
+	if !ok {
 		return "UnknownLinkType"
 	}
-	return LinkTypeMetadata[a].Name
+	return metadata.Name
+
 }
 
 // LayerType returns LinkTypeMetadata.LayerType.
 func (a LinkType) LayerType() gopacket.LayerType {
-	if uint64(a) >= uint64(len(LinkTypeMetadata)) {
+	metadata, ok := lookupLinkTypeMetadata(a)
+	if !ok {
 		return 0
 	}
-	return LinkTypeMetadata[a].LayerType
+	return metadata.LayerType
+
 }
 
 type errorDecoderForLinkType uint32

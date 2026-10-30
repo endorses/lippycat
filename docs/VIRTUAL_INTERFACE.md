@@ -6,10 +6,12 @@ lippycat can create virtual network interfaces (TAP/TUN) to expose filtered pack
 
 **Status:** Production-ready (Linux only, v0.2.10+)
 
-Virtual-interface conversion rejects unsupported capture link codes above 255
-instead of treating their bytes as raw IP. This includes code 276; retaining an
-opaque frame in local capture or PCAP storage does not enable TAP/TUN injection
-for that framing.
+Virtual-interface conversion supports Linux cooked v2 (SLL2, code 276) for
+supported IP hardware/protocol framing. It validates the 20-byte cooked header,
+any VLAN tags and the IPv4/IPv6 header before extracting IP for TUN or creating
+an Ethernet frame for TAP. Malformed headers, opaque cooked hardware/protocol
+selectors and other unsupported link codes above 255 are rejected. Preserving
+an opaque frame in local capture or PCAP storage does not enable its injection.
 
 ## Quick Start
 
@@ -140,7 +142,7 @@ virtual_interface:
   type: tap
   buffer_size: 4096
   startup_delay: 3s
-  replay_timing: true  # For PCAP replay only
+  replay_timing: true # For PCAP replay only
 ```
 
 **Note:** CLI flags override YAML configuration.

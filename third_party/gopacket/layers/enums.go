@@ -126,7 +126,20 @@ const (
 	LinkTypeFC2Framed      LinkType = 225
 	LinkTypeIPv4           LinkType = 228
 	LinkTypeIPv6           LinkType = 229
+	LinkTypeLinuxSLL2      LinkType = 276
 )
+
+// Keep the public legacy table unchanged. Registered full-width link types use
+// this private sparse table rather than a table sized by the largest link code.
+var wideLinkTypeMetadata = map[LinkType]EnumMetadata{}
+
+func lookupLinkTypeMetadata(link LinkType) (EnumMetadata, bool) {
+	if uint64(link) < uint64(len(LinkTypeMetadata)) {
+		return LinkTypeMetadata[link], true
+	}
+	metadata, ok := wideLinkTypeMetadata[link]
+	return metadata, ok
+}
 
 // PPPoECode is the PPPoE code enum, taken from http://tools.ietf.org/html/rfc2516
 type PPPoECode uint8
@@ -384,6 +397,7 @@ func initActualTypeData() {
 	LinkTypeMetadata[LinkTypeIEEE80211Radio] = EnumMetadata{DecodeWith: gopacket.DecodeFunc(decodeRadioTap), Name: "RadioTap"}
 	LinkTypeMetadata[LinkTypeLinuxUSB] = EnumMetadata{DecodeWith: gopacket.DecodeFunc(decodeUSB), Name: "USB"}
 	LinkTypeMetadata[LinkTypeLinuxSLL] = EnumMetadata{DecodeWith: gopacket.DecodeFunc(decodeLinuxSLL), Name: "Linux SLL"}
+	wideLinkTypeMetadata[LinkTypeLinuxSLL2] = EnumMetadata{DecodeWith: gopacket.DecodeFunc(decodeLinuxSLL2), Name: "Linux SLL2", LayerType: LayerTypeLinuxSLL2}
 	LinkTypeMetadata[LinkTypePrismHeader] = EnumMetadata{DecodeWith: gopacket.DecodeFunc(decodePrismHeader), Name: "Prism"}
 
 	FDDIFrameControlMetadata[FDDIFrameControlLLC] = EnumMetadata{DecodeWith: gopacket.DecodeFunc(decodeLLC), Name: "LLC"}

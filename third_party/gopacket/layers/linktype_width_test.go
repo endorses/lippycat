@@ -8,7 +8,7 @@ import (
 )
 
 func TestLinkTypeFullWidthUnknownCodes(t *testing.T) {
-	for _, code := range []uint32{256, 276, 65535, 65536, ^uint32(0)} {
+	for _, code := range []uint32{256, 277, 65535, 65536, ^uint32(0)} {
 		link := LinkType(code)
 		if uint32(link) != code {
 			t.Fatalf("link type narrowed from %d to %d", code, link)

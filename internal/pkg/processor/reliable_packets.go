@@ -16,6 +16,8 @@ import (
 	learnedwire "github.com/endorses/lippycat/internal/pkg/learnedrules/wire"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/packetreceipt"
+	"github.com/endorses/lippycat/internal/pkg/packetwire"
+	"github.com/endorses/lippycat/internal/pkg/processor/downstream"
 	"github.com/endorses/lippycat/internal/pkg/processor/hunter"
 	"github.com/endorses/lippycat/internal/pkg/processor/source"
 	"google.golang.org/grpc"
@@ -212,9 +214,14 @@ func (p *Processor) StreamReliablePackets(stream data.ReliablePacketService_Stre
 	if open.ProtocolVersion != packetreceipt.ProtocolVersion || packetreceipt.ValidIdentity(open.Identity) != nil || open.Batch != nil || len(open.Losses) > 0 || open.LossGeneration != 0 || open.RetireSession {
 		return status.Error(codes.InvalidArgument, "reliable raw stream requires version 1 identity open")
 	}
+	if _, err := packetwire.NormalizeLinkTypeBits(open.RawLinkTypeBits); err != nil {
+		return status.Error(codes.InvalidArgument, err.Error())
+	}
 	id := open.Identity
+	registeredBits := packetwire.LegacyLinkTypeBits
 	var contract *hunter.PacketStreamContract
 	var relayGeneration uint64
+	var relayRegistration *downstream.ProcessorInfo
 	if open.RelayId == "" {
 		if !radiusStreamSourceTrusted(stream.Context(), id.SourceId) {
 			return status.Error(codes.Unauthenticated, "reliable raw source must match verified client certificate")
@@ -224,6 +231,7 @@ func (p *Processor) StreamReliablePackets(stream data.ReliablePacketService_Stre
 		if !ok {
 			return status.Error(codes.FailedPrecondition, "reliable raw stream requires packet-mode registration")
 		}
+		registeredBits = contract.RawLinkTypeBits()
 	} else if !p.reliableRelayAuthorized(stream.Context(), open.RelayId, id.SourceId) {
 		return status.Error(codes.PermissionDenied, "reliable raw relay origin delegation rejected")
 	} else {
@@ -231,19 +239,26 @@ func (p *Processor) StreamReliablePackets(stream data.ReliablePacketService_Stre
 		if registered == nil {
 			return status.Error(codes.FailedPrecondition, "raw relay registration expired")
 		}
-		relayGeneration = registered.GetForwardingContract().PacketGeneration
+		relayRegistration = registered
+		relayContract := registered.GetForwardingContract()
+		relayGeneration = relayContract.PacketGeneration
+		registeredBits = relayContract.RawLinkTypeBits
+	}
+	bits, err := packetwire.NegotiateLinkTypeBits(open.RawLinkTypeBits, registeredBits, packetwire.FullLinkTypeBits)
+	if err != nil {
+		return status.Error(codes.InvalidArgument, err.Error())
 	}
 	validateGeneration := func() bool {
 		if contract != nil {
 			return p.hunterManager.ValidatePacketStream(id.SourceId, contract)
 		}
 		current := p.downstreamManager.Get(open.RelayId)
-		return current != nil && current.GetForwardingContract().PacketGeneration == relayGeneration && p.reliableRelayAuthorized(stream.Context(), open.RelayId, id.SourceId)
+		return current == relayRegistration && current != nil && current.GetForwardingContract().PacketGeneration == relayGeneration && p.reliableRelayAuthorized(stream.Context(), open.RelayId, id.SourceId)
 	}
 	// Central scope traverses relays without claiming local custody. Only the
 	// configured destination can sign the receipt that retires origin data.
 	if id.AckScope == "central" && (p.packetCustody == nil || p.config.PacketCustody.Store.DestinationID != id.DestinationId) {
-		return p.proxyReliablePackets(stream, open, validateGeneration)
+		return p.proxyReliablePackets(stream, open, validateGeneration, bits)
 	}
 	if p.packetCustody == nil || p.config.PacketCustody.Store.DestinationID != id.DestinationId {
 		return status.Error(codes.FailedPrecondition, "requested durable raw destination unavailable")
@@ -256,7 +271,7 @@ func (p *Processor) StreamReliablePackets(stream data.ReliablePacketService_Stre
 	if err := p.packetCustody.signer.Sign(ready); err != nil {
 		return status.Error(codes.Internal, "raw receipt signing unavailable")
 	}
-	if err := stream.Send(&data.ReliablePacketControl{ProtocolVersion: 1, Identity: id, Receipt: ready, LearnedEvidenceVersions: learnedEvidenceVersions, Control: &data.StreamControl{FlowControl: p.flowController.Determine()}}); err != nil {
+	if err := stream.Send(&data.ReliablePacketControl{ProtocolVersion: 1, Identity: id, Receipt: ready, RawLinkTypeBits: packetwire.WireLinkTypeSelection(open.RawLinkTypeBits, bits), LearnedEvidenceVersions: learnedEvidenceVersions, Control: &data.StreamControl{FlowControl: p.flowController.Determine()}}); err != nil {
 		return err
 	}
 	for {
@@ -267,7 +282,7 @@ func (p *Processor) StreamReliablePackets(stream data.ReliablePacketService_Stre
 		if err != nil {
 			return err
 		}
-		if message.ProtocolVersion != 1 || !proto.Equal(message.Identity, id) || message.RelayId != open.RelayId {
+		if message.ProtocolVersion != 1 || !proto.Equal(message.Identity, id) || message.RelayId != open.RelayId || message.RawLinkTypeBits != 0 {
 			return status.Error(codes.InvalidArgument, "reliable raw stream contract changed")
 		}
 		if !validateGeneration() {
@@ -280,6 +295,9 @@ func (p *Processor) StreamReliablePackets(stream data.ReliablePacketService_Stre
 			return status.Error(codes.Unavailable, "raw policy not ready")
 		}
 		if message.Batch != nil {
+			if err := packetwire.ValidateBatchLinkTypes(message.Batch, bits); err != nil {
+				return status.Error(codes.FailedPrecondition, err.Error())
+			}
 			if err := learnedwire.ValidateBatchEvidence(message.Batch, p.acceptLearnedEvidenceVersions(learnedEvidenceVersions)); err != nil {
 				return status.Errorf(codes.FailedPrecondition, "reliable evidence contract: %v", err)
 			}
@@ -331,7 +349,11 @@ func (p *Processor) reliableRelayAuthorized(ctx context.Context, relayID, origin
 	return false
 }
 
-func (p *Processor) proxyReliablePackets(stream data.ReliablePacketService_StreamReliablePacketsServer, open *data.ReliablePacketMessage, validateGeneration func() bool) error {
+func (p *Processor) proxyReliablePackets(stream data.ReliablePacketService_StreamReliablePacketsServer, open *data.ReliablePacketMessage, validateGeneration func() bool, limits ...uint32) error {
+	limit := packetwire.LegacyLinkTypeBits
+	if len(limits) > 0 {
+		limit = limits[0]
+	}
 	if p.upstreamManager == nil {
 		return status.Error(codes.FailedPrecondition, "central receipt route unavailable")
 	}
@@ -346,6 +368,7 @@ func (p *Processor) proxyReliablePackets(stream data.ReliablePacketService_Strea
 	}()
 	message := proto.Clone(open).(*data.ReliablePacketMessage)
 	message.RelayId = p.config.ProcessorID
+	message.RawLinkTypeBits = packetwire.WireLinkTypeSelection(open.RawLinkTypeBits, limit)
 	if err := upstream.Send(message); err != nil {
 		return err
 	}
@@ -353,6 +376,19 @@ func (p *Processor) proxyReliablePackets(stream data.ReliablePacketService_Strea
 	if err != nil {
 		return err
 	}
+	if ready == nil || ready.ProtocolVersion != packetreceipt.ProtocolVersion || !proto.Equal(ready.Identity, open.Identity) || len(ready.ProtoReflect().GetUnknown()) != 0 || ready.Control != nil && (ready.Control.RawLinkTypeBits != 0 || len(ready.Control.ProtoReflect().GetUnknown()) != 0) {
+		return status.Error(codes.FailedPrecondition, "invalid upstream reliable readiness")
+	}
+	bits, err := packetwire.ValidateLinkTypeSelection(message.RawLinkTypeBits, ready.RawLinkTypeBits)
+	if err != nil {
+		return status.Error(codes.FailedPrecondition, err.Error())
+	}
+	bits, err = packetwire.NegotiateLinkTypeBits(bits, limit, packetwire.PeerLinkTypeBits(upstream))
+	if err != nil {
+		return status.Error(codes.FailedPrecondition, err.Error())
+	}
+	ready = proto.Clone(ready).(*data.ReliablePacketControl)
+	ready.RawLinkTypeBits = packetwire.WireLinkTypeSelection(open.RawLinkTypeBits, bits)
 	learnedEvidenceVersions := learnedwire.AcceptEvidenceVersions(ready.LearnedEvidenceVersions)
 	if len(learnedwire.AcceptEvidenceVersions(open.LearnedEvidenceVersions)) == 0 {
 		learnedEvidenceVersions = nil
@@ -369,7 +405,7 @@ func (p *Processor) proxyReliablePackets(stream data.ReliablePacketService_Strea
 		if err != nil {
 			return err
 		}
-		if message.ProtocolVersion != 1 || !proto.Equal(message.Identity, open.Identity) || message.RelayId != open.RelayId {
+		if message.ProtocolVersion != 1 || !proto.Equal(message.Identity, open.Identity) || message.RelayId != open.RelayId || message.RawLinkTypeBits != 0 {
 			return status.Error(codes.InvalidArgument, "raw relay stream contract changed")
 		}
 		if !validateGeneration() {
@@ -379,6 +415,9 @@ func (p *Processor) proxyReliablePackets(stream data.ReliablePacketService_Strea
 			return status.Error(codes.PermissionDenied, "raw relay delegation revoked")
 		}
 		if message.Batch != nil {
+			if err := packetwire.ValidateBatchLinkTypes(message.Batch, bits); err != nil {
+				return status.Error(codes.FailedPrecondition, err.Error())
+			}
 			if err := learnedwire.ValidateBatchEvidence(message.Batch, learnedEvidenceVersions); err != nil {
 				return status.Errorf(codes.FailedPrecondition, "central relay evidence contract: %v", err)
 			}

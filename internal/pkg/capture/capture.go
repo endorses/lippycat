@@ -1404,6 +1404,11 @@ func captureFromPreparedHandle(ctx context.Context, iface pcaptypes.PcapInterfac
 			// packet starts with the capture backend's original representation.
 			linkType := sourceLinkType
 			observationScope := originalRecordScope(sourceScope, packet)
+			var originalLiveIndex uint32
+			if !offlineInput {
+				originalLiveIndex = cookedInterfaceIndex(packet)
+				stampLiveInterfaceIndex(packet, originalLiveIndex)
+			}
 			if observer, ok := captureFilterInstaller(options).(interface {
 				RecordObservedPacket(string, []byte)
 			}); ok && packet.Metadata().Length == len(packet.Data()) && packet.Metadata().CaptureLength == packet.Metadata().Length {
@@ -1535,6 +1540,7 @@ func captureFromPreparedHandle(ctx context.Context, iface pcaptypes.PcapInterfac
 				}
 			}
 
+			stampLiveInterfaceIndex(packet, originalLiveIndex)
 			pktInfo := PacketInfo{
 				ObservationScope: observationScope,
 				LinkType:         linkType,
@@ -1634,6 +1640,9 @@ func isIPFragment(packet gopacket.Packet) bool {
 // The original packet is used to preserve metadata (timestamp, capture info).
 // The reassembled IPv4 layer contains the complete payload across all fragments.
 func rebuildReassembledPacket(original gopacket.Packet, reassembledIP *layers.IPv4, linkType layers.LinkType) gopacket.Packet {
+	if linkType == layers.LinkTypeLinuxSLL || linkType == layers.LinkTypeLinuxSLL2 {
+		return rebuildCookedPacket(original, reassembledIP, reassembledIP.Payload, linkType)
+	}
 	// Serialize the reassembled IPv4 layer back to bytes
 	// We need to build a complete packet: Ethernet + IPv4 + payload
 	buf := gopacket.NewSerializeBuffer()
@@ -2100,11 +2109,18 @@ func decapsulateESPNullWithCacheConfig(packet gopacket.Packet, espNullSPICache *
 	if packet.Layer(layers.LayerTypeEthernet) == nil {
 		if packet.Layer(layers.LayerTypeLinuxSLL) != nil {
 			linkType = layers.LinkTypeLinuxSLL
+		} else if packet.Layer(layers.LayerTypeLinuxSLL2) != nil {
+			linkType = layers.LinkTypeLinuxSLL2
 		} else {
 			return packet, false
 		}
 	}
 
+	if linkType == layers.LinkTypeLinuxSLL || linkType == layers.LinkTypeLinuxSLL2 {
+		if _, ok := cookedIPPrefix(packet, linkType); !ok {
+			return packet, false
+		}
+	}
 	innerPacket := gopacket.NewPacket(newRaw, linkType, gopacket.Default)
 
 	// Verify the expected transport layer is present in the rebuilt packet.
@@ -2126,8 +2142,8 @@ func decapsulateESPNullWithCacheConfig(packet gopacket.Packet, espNullSPICache *
 		innerMeta := innerPacket.Metadata()
 		innerMeta.Timestamp = meta.Timestamp
 		innerMeta.InterfaceIndex = meta.InterfaceIndex
-		innerMeta.CaptureLength = meta.CaptureLength
-		innerMeta.Length = meta.Length
+		innerMeta.CaptureLength = len(newRaw)
+		innerMeta.Length = len(newRaw)
 	}
 
 	logger.Debug("ESP-NULL decapsulation",
@@ -2334,11 +2350,18 @@ func decapsulateIPv6FragmentESPWithCachesConfig(packet gopacket.Packet, espNullS
 	if packet.Layer(layers.LayerTypeEthernet) == nil {
 		if packet.Layer(layers.LayerTypeLinuxSLL) != nil {
 			linkType = layers.LinkTypeLinuxSLL
+		} else if packet.Layer(layers.LayerTypeLinuxSLL2) != nil {
+			linkType = layers.LinkTypeLinuxSLL2
 		} else {
 			return packet, false
 		}
 	}
 
+	if linkType == layers.LinkTypeLinuxSLL || linkType == layers.LinkTypeLinuxSLL2 {
+		if _, ok := cookedIPPrefix(packet, linkType); !ok {
+			return packet, false
+		}
+	}
 	innerPacket := gopacket.NewPacket(newRaw, linkType, gopacket.Default)
 
 	// Verify the expected transport layer is present.
@@ -2359,8 +2382,8 @@ func decapsulateIPv6FragmentESPWithCachesConfig(packet gopacket.Packet, espNullS
 		innerMeta := innerPacket.Metadata()
 		innerMeta.Timestamp = meta.Timestamp
 		innerMeta.InterfaceIndex = meta.InterfaceIndex
-		innerMeta.CaptureLength = meta.CaptureLength
-		innerMeta.Length = meta.Length
+		innerMeta.CaptureLength = len(newRaw)
+		innerMeta.Length = len(newRaw)
 	}
 
 	logger.Debug("IPv6-fragment ESP-NULL decapsulation",

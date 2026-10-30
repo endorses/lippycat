@@ -79,6 +79,9 @@ func ConvertToIP(pkt *types.PacketDisplay) ([]byte, error) {
 
 // extractIPPacket extracts the IP packet from raw data, stripping Ethernet or LinuxSLL header if present.
 func extractIPPacket(rawData []byte, linkType layers.LinkType) ([]byte, error) {
+	if linkType == layers.LinkTypeLinuxSLL2 {
+		return extractSLL2IP(rawData)
+	}
 	if linkType > 255 {
 		return nil, fmt.Errorf("unsupported virtual-interface framing link type %d", linkType)
 	}
@@ -107,6 +110,13 @@ func extractIPPacket(rawData []byte, linkType layers.LinkType) ([]byte, error) {
 // prependEthernetHeader adds an Ethernet header to raw IP packet data.
 // Uses buffer pool to minimize allocations.
 func prependEthernetHeader(rawData []byte, linkType layers.LinkType) ([]byte, error) {
+	if linkType == layers.LinkTypeLinuxSLL2 {
+		ip, err := extractSLL2IP(rawData)
+		if err != nil {
+			return nil, err
+		}
+		return prependEthernetHeader(ip, layers.LinkTypeRaw)
+	}
 	if linkType > 255 {
 		return nil, fmt.Errorf("unsupported virtual-interface framing link type %d", linkType)
 	}
@@ -180,6 +190,42 @@ func prependEthernetHeader(rawData []byte, linkType layers.LinkType) ([]byte, er
 	}
 
 	return frame, nil
+}
+
+// extractSLL2IP follows only the decoder's supported hardware/protocol framing.
+// An IP-looking payload under an opaque cooked header is not an IP packet.
+func extractSLL2IP(raw []byte) ([]byte, error) {
+	var header layers.LinuxSLL2
+	if err := header.DecodeFromBytes(raw, gopacket.NilDecodeFeedback); err != nil {
+		return nil, fmt.Errorf("invalid LinuxSLL2 header: %w", err)
+	}
+	if header.NextLayerType() == gopacket.LayerTypePayload {
+		return nil, fmt.Errorf("unsupported LinuxSLL2 hardware/protocol framing")
+	}
+	protocol, ip := header.EthernetType, raw[20:]
+	for protocol == layers.EthernetTypeDot1Q || protocol == layers.EthernetTypeQinQ {
+		if len(ip) < 4 {
+			return nil, fmt.Errorf("truncated LinuxSLL2 VLAN header")
+		}
+		protocol, ip = layers.EthernetType(binary.BigEndian.Uint16(ip[2:4])), ip[4:]
+	}
+	switch protocol {
+	case layers.EthernetTypeIPv4:
+		if len(ip) < 20 || ip[0]>>4 != 4 {
+			return nil, fmt.Errorf("invalid LinuxSLL2 IPv4 header")
+		}
+		headerLen, totalLen := int(ip[0]&15)*4, int(binary.BigEndian.Uint16(ip[2:4]))
+		if headerLen < 20 || totalLen < headerLen || totalLen > len(ip) {
+			return nil, fmt.Errorf("invalid LinuxSLL2 IPv4 lengths")
+		}
+	case layers.EthernetTypeIPv6:
+		if len(ip) < 40 || ip[0]>>4 != 6 || int(binary.BigEndian.Uint16(ip[4:6])) > len(ip)-40 {
+			return nil, fmt.Errorf("invalid LinuxSLL2 IPv6 header or length")
+		}
+	default:
+		return nil, fmt.Errorf("unsupported LinuxSLL2 IP protocol 0x%04x", uint16(protocol))
+	}
+	return ip, nil
 }
 
 // reconstructIPPacket builds an IP packet from PacketDisplay fields (without Ethernet header).

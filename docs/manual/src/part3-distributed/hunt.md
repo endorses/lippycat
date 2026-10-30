@@ -134,7 +134,9 @@ An explicit CLI selector replaces configured selectors, including the other sele
 
 Raw packets default to best effort. Optional reliable raw delivery uses explicitly initialized stores and signed receiver or central receipts; signed shared policy can reconcile cold backup filters. See [Failover and Reliable Delivery](processor-failover.md#failover-and-reliable-delivery) for authenticated relay delegation, configuration, provisioning, upgrade order and the exact retention and delivery limits.
 
-Raw packet forwarding and remote packet subscriptions reject link-layer codes above `255` until typed peer support is negotiated. Ordinary forwarding reports these rejections as packet loss; reliable raw batches remain retained and pending under the configured retention rules. Preserving a code locally does not establish remote decoder support.
+Raw packet forwarding and remote packet subscriptions negotiate support for either 8-bit or 32-bit link-layer codes. Missing capability information means 8-bit support (`0..255`); mutually negotiated 32-bit support preserves wider codes, including SLL2 (`276`). The selected width stays fixed for that connection. A legacy upstream raw fallback without stream negotiation remains limited to 8 bits.
+
+Packets outside the selected width are rejected. Ordinary forwarding counts these rejections as packet loss; reliable raw batches remain retained and pending under the configured retention rules. Numeric preservation does not guarantee a decoder or virtual-interface support for that link type.
 
 ## Packet or Event Forwarding {#packet-or-event-forwarding}
 

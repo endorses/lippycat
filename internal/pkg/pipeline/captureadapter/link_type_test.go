@@ -3,6 +3,7 @@ package captureadapter
 import (
 	"fmt"
 	"math"
+	"net"
 	"testing"
 	"time"
 
@@ -17,7 +18,7 @@ import (
 )
 
 func TestWideCaptureLinkTypeSurvivesLocalAndWireAdapters(t *testing.T) {
-	for _, code := range []uint32{256, 276, 65535, 65536, math.MaxUint32} {
+	for _, code := range []uint32{256, 277, 65535, 65536, math.MaxUint32} {
 		t.Run(fmt.Sprint(code), func(t *testing.T) {
 			raw := []byte{0x45, 1, 2, 3}
 			originalBytes := append([]byte(nil), raw...)
@@ -65,4 +66,36 @@ func TestWideCaptureLinkTypeSurvivesLocalAndWireAdapters(t *testing.T) {
 			require.Equal(t, originalBytes, out.Packet.Data())
 		})
 	}
+}
+
+func TestCookedV2InferenceAndRoundTripKeepFrameAndFileInterfaceDistinct(t *testing.T) {
+	header := &layers.LinuxSLL2{EthernetType: layers.EthernetTypeIPv4, InterfaceIndex: 0x10203, AddrType: 1, Addr: net.HardwareAddr{2, 0, 0, 0, 0, 1}}
+	ip := &layers.IPv4{Version: 4, TTL: 64, SrcIP: net.IPv4(192, 0, 2, 1), DstIP: net.IPv4(192, 0, 2, 2), Protocol: layers.IPProtocolUDP}
+	udp := &layers.UDP{SrcPort: 1000, DstPort: 2000}
+	require.NoError(t, udp.SetNetworkLayerForChecksum(ip))
+	buf := gopacket.NewSerializeBuffer()
+	require.NoError(t, gopacket.SerializeLayers(buf, gopacket.SerializeOptions{FixLengths: true, ComputeChecksums: true}, header, ip, udp, gopacket.Payload("capture")))
+	raw := append([]byte(nil), buf.Bytes()...)
+	packet := gopacket.NewPacket(raw, layers.LinkTypeLinuxSLL2, gopacket.NoCopy)
+	ci := gopacket.CaptureInfo{Timestamp: time.Unix(1700000000, 123456789), CaptureLength: len(raw), Length: len(raw) + 8, InterfaceIndex: 7, AncillaryData: []any{"file metadata"}}
+	packet.Metadata().CaptureInfo = ci
+	info := capture.PacketInfo{Packet: packet, Interface: "input.pcapng", SourceInterfaceID: 7}
+	envelope := FromPacketInfo(info, pipeline.SourcePCAPReplay)
+	require.Equal(t, layers.LinkTypeLinuxSLL2, envelope.LinkType, "missing link type must infer cooked v2 before considering raw IP")
+	require.EqualValues(t, 7, envelope.Source.InterfaceIndex, "the file IDB is not the cooked capture-host ifindex")
+	wire, err := grpcadapter.ToCapturedPacket(envelope)
+	require.NoError(t, err)
+	restored, err := grpcadapter.FromCapturedPacket(wire, pipeline.SourceProvenance{Kind: pipeline.SourcePCAPReplay})
+	require.NoError(t, err)
+	out := ToPacketInfo(restored)
+	require.Equal(t, layers.LinkTypeLinuxSLL2, out.LinkType)
+	require.EqualValues(t, 7, out.SourceInterfaceID)
+	require.Equal(t, raw, out.Packet.Data())
+	require.Equal(t, ci.Timestamp.UnixNano(), out.Packet.Metadata().Timestamp.UnixNano())
+	require.Equal(t, ci.CaptureLength, out.Packet.Metadata().CaptureLength)
+	require.Equal(t, ci.Length, out.Packet.Metadata().Length)
+	require.EqualValues(t, header.InterfaceIndex, out.Packet.Layer(layers.LayerTypeLinuxSLL2).(*layers.LinuxSLL2).InterfaceIndex)
+	require.NotNil(t, out.Packet.Layer(layers.LayerTypeUDP))
+	require.Equal(t, ci, packet.Metadata().CaptureInfo, "normalization must not modify borrowed packet metadata")
+	require.Equal(t, buf.Bytes(), packet.Data())
 }

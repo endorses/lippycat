@@ -311,19 +311,41 @@ old data. Version the temporary raw/locator sort keys when consuming their
 reserved padding for full-width codes. Durable raw spool protobuf bytes and
 normalized event payloads retain their existing formats.
 
-Existing registration, raw stream and packet-subscription contracts do not
-negotiate general link width. Older consumers narrow values above 255. The
-foundation therefore restricts raw egress to the legacy range with explicit
+At the full-width foundation boundary, registration, raw streams and packet
+subscriptions did not negotiate general link width. Older consumers narrow
+values above 255. That foundation restricted raw egress to the legacy range with explicit
 errors and existing drop accounting for ordinary packets; reliable send failure
 must retain pending durable data. Do not repurpose learned-evidence or event
-versions as a link capability. Full cooked-v2 support, including typed peer
-negotiation and decoder/interface/transform integration, remains a later checked
-increment. No new dependency or performance gate is needed.
+versions as a link capability. The following cooked-v2 increment adds typed peer
+negotiation and decoder/interface/transform integration. No new runtime dependency
+or performance gate is needed.
 
 Local capture and offline readers may retain unregistered codes as opaque frames;
-numeric preservation does not establish decoding, matching or cooked-v2 capture
-support. Virtual-interface conversion rejects unsupported wide framing before
+numeric preservation does not itself establish decoding or matching support.
+Virtual-interface conversion rejects unsupported wide framing before
 allocation or byte inspection, rather than guessing that it is already raw IP.
+
+Cooked-v2/width negotiation decision before the additive wire change: a dedicated
+`raw_link_type_bits` offer/selection accepts only omitted/zero (legacy eight
+bits), explicit 8, or 32. Width describes numeric preservation independently of
+decoder support. Offers belong to hunter/processor registration, reliable/relay
+open envelopes and packet subscription requests; selections belong to matching
+registration/readiness responses. Keep this field out of `PacketBatch`, signed
+identities/receipts and durable payloads. Omit the response field entirely for an
+omitted legacy offer, since older strict control readers reject unknown fields.
+Malformed values, selections wider than an offer, and capability changes after
+readiness fail before payload admission. Freeze the intersection with the exact
+registration/transport generation; central reliable proxies additionally limit
+it to actual upstream readiness before replying downstream. The unprobed legacy
+upstream direct-stream fallback stays at eight bits. Never rewrite queued or
+retained data, infer support from unrelated versions, or retire custody to fit a
+narrower successor route.
+
+SLL2 capture-host interface indices are per-record physical facts. They remain
+separate from section-local PCAPNG interface IDs even for file inputs, and must
+not overwrite those file IDs or be resolved against the current host. Cooked
+fragment reconstruction preserves the completing frame's prefix and decoder;
+broader original/derived retention and encapsulation traversal remain open.
 
 The existing vendored `pcap.TestBPFInstruction` fixture failed with libpcap
 1.11.0 because it compared exact compiler instruction order. An isolated archive
@@ -334,8 +356,7 @@ compiler output against packet expectations, and adds positive/negative TCP flag
 and IPv4/IPv6 UDP cases plus truncated-header rejection. With only this test fix
 applied to the isolated committed fork, the complete `pcap` race suite passes
 under libpcap 1.11.0. There is no compiler, runtime or dependency change in this
-fix. Width-foundation integration remains in progress; no new width task is
-checked off by that independent test result.
+fix. No width task is checked off by that independent test result.
 
 Primary files: [hunter capture manager](../../internal/pkg/hunter/capture/manager.go),
 [capture engine](../../internal/pkg/capture/capture.go),
@@ -347,11 +368,11 @@ Primary files: [hunter capture manager](../../internal/pkg/hunter/capture/manage
 - [x] Return interface, privilege, backend and BPF failures to the CLI; close previously activated sources and keep local failures out of processor retry classification.
 - [x] Thread snaplen through all live backends; report requested and effective values and fail an explicit unsupported request rather than silently truncating to a smaller backend limit.
 - [x] Preserve captured/original lengths and nanosecond timestamps in affected packet output writers; reject inconsistent metadata or explicit output-header overflow without truncation.
-- [ ] Widen link-type handling end to end and add Linux cooked-v2 decoding/interface identity. Audit capture, envelopes, readers, adapters, protobuf conversion, PCAP writing and consumers for narrowing casts.
+- [x] Widen link-type handling end to end and add Linux cooked-v2 decoding/interface identity. Audit capture, envelopes, readers, adapters, protobuf conversion, PCAP writing and consumers for narrowing casts.
 - [x] Preserve full-width numeric link identity through the shared enum, unknown decoders, wire adapters, readers and temporary indexes; reject unrepresentable output values before writing file headers.
 - [x] Refuse unnegotiated wide-link raw egress at actual peer boundaries, count local best-effort discards without stopping subsequent sends, and preserve reliable pending custody across refusal/recovery.
-- [ ] Add a typed wide-link receive capability before enabling wide raw delivery to processors, relays and packet subscribers. Until negotiated, reject values above 255 visibly and preserve reliable custody.
-- [ ] Add cooked-v2 decoding, capture-host interface identity and correct fragment/ESP framing, then verify all consumers before advertising support.
+- [x] Add a typed wide-link receive capability before enabling wide raw delivery to processors, relays and packet subscribers. Until negotiated, reject values above 255 visibly and preserve reliable custody.
+- [x] Add cooked-v2 decoding, capture-host interface identity and correct fragment/ESP framing, then verify all consumers before advertising support.
 - [ ] Replace fixed-order packet replacement with bounded traversal of supported encapsulations. Preserve original bytes/link type and describe each derived view and observation scope.
 - [ ] Define unsupported nesting/depth and malformed tunnel outcomes explicitly; opaque/unsupported content must not gain a positive semantic match.
 - [ ] Integrate the same source readiness, identity and provenance behavior in tap and applicable shared consumers.
@@ -360,7 +381,7 @@ Verification:
 
 - [x] Start multiple interfaces with one failing open or filter install; assert rollback and one local startup error with no partially active advertised hunter.
 - [x] Exercise snaplen range, unsupported configuration and activated-value mismatch through injected sources; round-trip records larger than 65,535 bytes with distinct captured/original lengths and submicrosecond timestamps through shared and processor writers.
-- [ ] Exercise snaplen boundaries, captured/original length and timestamp preservation, Ethernet/cooked/cooked-v2/raw formats and interface identity.
+- [x] Exercise snaplen boundaries, captured/original length and timestamp preservation, Ethernet/cooked/cooked-v2/raw formats and interface identity.
 - [ ] Test supported nested VXLAN/ESP-NULL arrangements, depth exhaustion and malformed frames; verify raw output remains original while matching uses the declared derived view.
 
 ## Phase 5 — Enforce resource envelopes and safe reconstruction
@@ -1101,7 +1122,96 @@ The schema/operator guides and manual document opaque unknown frames and the
 legacy raw-peer boundary. Both German and Catalan catalogs translate all 6,028
 current messages. `make manual-check` passes 47 checks and `make manual` builds
 all three editions; the pre-existing mdBook/gettext version warning is unchanged.
-No dependency is added or upgraded. CUDA device and Windows native execution,
-SLL2 decoding/interface/transform integration and typed wide-link negotiation
-remain unexecuted or open as stated above. Broader observation-scope, resource,
-policy, shutdown and delivery tasks remain unchecked.
+No dependency was added or upgraded. At this foundation boundary, CUDA device
+and Windows native execution were unexecuted; SLL2 decoding/interface/transform
+integration and typed wide-link negotiation remained for the following
+increment. Broader observation-scope, resource, policy, shutdown and delivery
+tasks remain unchecked.
+
+### Cooked-v2 capture and typed raw link width
+
+Linux cooked v2 (SLL2, code 276) now has a registered decoder and serializer in
+the vendored capture library. The 20-byte network-order header retains the full
+capture-host interface index, reported hardware-address length and stored
+address prefix. Short headers and nonzero reserved fields fail decoding;
+unsupported hardware or protocol selectors remain opaque. Sparse metadata for
+wide registered link codes leaves the public 256-entry legacy table bounded and
+preserves unknown full-width identities. Existing cooked-v1 address extraction
+also bounds its stored address prefix.
+
+Physical source scope records a nonzero outer SLL2 header index for live and file
+inputs. A private live-capture stamp preserves it through replacement views and
+packet-only adapters even when local observation scope is disabled. Original
+backend metadata is unchanged. File reader/PCAPNG IDB indices retain their own
+namespace; header indices are not resolved against the current host, and do not
+fabricate file interface, section or argument identities. Tests distinguish
+header index 17 from file IDB 2, exercise zero/malformed headers and the maximal
+32-bit index, and observe live/file VXLAN output with scope enabled and disabled.
+Observation scope remains local metadata; this increment adds no scope wire or
+durable schema.
+
+Cooked-v1/v2 IPv4 and IPv6 reconstruction copies the completing frame's exact
+cooked and ordered VLAN prefix around the replacement network payload. ESP-NULL
+replacement retains the cooked decoder and effective record lengths. Focused
+fixtures cover actual fragments, VLAN stacks, address-length variants and
+malformed framing. Shared adapters, BPF preflight/offline filtering, packet
+details, non-IP event classification, RADIUS and virtual-interface conversion
+recognize SLL2. TAP/TUN conversion additionally validates supported cooked
+hardware, ordered VLAN framing and the complete corresponding IP header before
+extracting or constructing a frame; other unsupported wide codes still fail.
+
+The additive `raw_link_type_bits` field implements the compatibility decision
+above across hunter/processor registration, ordinary readiness, reliable and
+relay open/readiness, and packet subscriptions. Only omitted/zero, 8 and 32 are
+valid; legacy omission remains eight-bit and replies to omitted offers leave the
+field absent. Unknown widths, a selection above its offer and post-readiness
+capability changes fail before payload admission. Batch checks cover both queue
+and actual send/receive boundaries without rewriting payloads. Reliable relays
+pin the registration object and generation, preventing unregister/re-register
+from reusing an old wider contract even when its numeric generation repeats.
+Central reliable forwarding intersects actual upstream readiness; the unprobed
+legacy upstream direct fallback remains eight-bit.
+
+Transport matrix tests exercise omitted/8/32 and invalid widths, registration
+replacement, mixed-batch atomic rejection, modern/legacy subscribers and actual
+verified-TLS central relay routes with upstream registration 32 but readiness 8.
+Rejected reliable batches produce neither custody records nor receipts. A
+retained SLL2 batch survives narrow-peer refusal and close/reopen, then sends
+unchanged to a wide peer with the same content digest. `PacketBatch`, raw
+identities, signed receipts and durable formats are unchanged.
+
+Generated message files use protoc 36.2, protoc-gen-go 1.36.12 and
+protoc-gen-go-grpc 1.6.2. The tools were checked against their primary release
+sources and built/downloaded in task-local storage; the protoc archive matched
+SHA-256 `121f6c7afe1d4d0e3ea6aab9432038599250134cbf4474cb1167d2c7decd4278`.
+The generation matches the existing plugin versions and does not update runtime
+dependencies or global tools. Release sources:
+[protoc](https://github.com/protocolbuffers/protobuf/releases/tag/v36.2),
+[Go messages](https://github.com/protocolbuffers/protobuf-go/releases), and
+[Go gRPC](https://github.com/grpc/grpc-go/releases/tag/cmd/protoc-gen-go-grpc/v1.6.2).
+
+Full affected race suites pass for capture, packet-wire helpers, capture
+adapters, event analysis, RADIUS, packet details, virtual interfaces, processor
+local source, hunter connection/ordinary/reliable forwarding, learned wire,
+processor core/hunter/downstream/upstream and remote capture. The final full
+processor and connection race suites include the registration-object fence
+regression. The vendored `layers`, `pcapgo` and `pcap` race suites also pass.
+Private-store/namespace and loopback integration checks run outside the sandbox;
+this does not claim privileged live capture or TAP injection.
+
+`make GOFLAGS=-p=2 test` passes the complete all-tag suite (including the
+integration package) and LI package suite. `make GOFLAGS=-p=2 build-matrix
+verify-no-li` passes supported non-CUDA role/LI builds, package compilation,
+vetting and LI exclusion.
+
+Operator, storage and offline contract guides and the affected English manual
+content now describe SLL2, index namespaces and width negotiation. German and
+Catalan catalogs each translate all 6,029 current messages. `make manual-check`
+passes 47 checks and `make manual` builds all three editions; the existing
+mdBook/gettext version warning remains unchanged.
+
+Complete original/derived retention, bounded encapsulation traversal, contributor
+scope/reassembly keys and the broader identity/resource/policy/delivery phases
+remain open. Historical general ESP cache-update ordering and captured-padding
+offset behavior are not qualified by the cooked framing tests. CUDA device and
+Windows native execution are not run.

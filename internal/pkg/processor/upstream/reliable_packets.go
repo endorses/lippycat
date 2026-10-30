@@ -26,22 +26,51 @@ func (m *Manager) OpenReliablePacketStream(ctx context.Context) (data.ReliablePa
 		cancel()
 		return nil, err
 	}
-	return &reliableGenerationStream{ReliablePacketService_StreamReliablePacketsClient: stream, cleanup: func() { stop(); cancel() }}, nil
+	return &reliableGenerationStream{ReliablePacketService_StreamReliablePacketsClient: stream, registrationBits: generation.registrationBits, cleanup: func() { stop(); cancel() }}, nil
 }
 
 type reliableGenerationStream struct {
 	data.ReliablePacketService_StreamReliablePacketsClient
-	once    sync.Once
-	cleanup func()
+	mu               sync.Mutex
+	offered          uint32
+	selected         uint32
+	registrationBits uint32
+	opened           bool
+	ready            bool
+	once             sync.Once
+	cleanup          func()
 }
 
 func (s *reliableGenerationStream) Send(message *data.ReliablePacketMessage) error {
+	s.mu.Lock()
 	if message != nil {
-		if err := packetwire.ValidateLegacyLinkTypes(message.Batch); err != nil {
+		if s.opened && message.RawLinkTypeBits != 0 {
+			s.mu.Unlock()
+			return errors.New("reliable relay raw link-type offer changed")
+		}
+		if !s.opened && message.Batch == nil {
+			if _, err := packetwire.NormalizeLinkTypeBits(message.RawLinkTypeBits); err != nil {
+				s.mu.Unlock()
+				return err
+			}
+			s.offered = message.RawLinkTypeBits
+			s.opened = true
+		}
+		if err := packetwire.ValidateBatchLinkTypes(message.Batch, s.selected); err != nil {
+			s.mu.Unlock()
 			return err
 		}
 	}
+	s.mu.Unlock()
 	return s.ReliablePacketService_StreamReliablePacketsClient.Send(message)
+}
+func (s *reliableGenerationStream) RawLinkTypeBits() uint32 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.selected == 0 {
+		return packetwire.LegacyLinkTypeBits
+	}
+	return s.selected
 }
 
 func (s *reliableGenerationStream) CloseSend() error {
@@ -53,6 +82,28 @@ func (s *reliableGenerationStream) Recv() (*data.ReliablePacketControl, error) {
 	message, err := s.ReliablePacketService_StreamReliablePacketsClient.Recv()
 	if err != nil {
 		s.once.Do(s.cleanup)
+	}
+	if err == nil {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if message == nil || message.Control != nil && message.Control.RawLinkTypeBits != 0 {
+			return nil, errors.New("invalid reliable relay width control")
+		}
+		if s.ready {
+			if message.RawLinkTypeBits != 0 {
+				return nil, errors.New("reliable relay width changed after readiness")
+			}
+		} else {
+			bits, widthErr := packetwire.ValidateLinkTypeSelection(s.offered, message.RawLinkTypeBits)
+			if widthErr != nil {
+				return nil, widthErr
+			}
+			if _, widthErr = packetwire.ValidateLinkTypeSelection(s.registrationBits, bits); widthErr != nil {
+				return nil, widthErr
+			}
+			s.selected = bits
+			s.ready = true
+		}
 	}
 	return message, err
 }

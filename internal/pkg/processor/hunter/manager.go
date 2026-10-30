@@ -6,6 +6,7 @@ import (
 
 	"github.com/endorses/lippycat/api/gen/management"
 	"github.com/endorses/lippycat/internal/pkg/logger"
+	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -22,6 +23,8 @@ type ConnectedHunter struct {
 	RemoteAddr                    string
 	Interfaces                    []string
 	Capabilities                  *management.HunterCapabilities // Filter capabilities advertised by hunter
+	RawLinkTypeBits               uint32
+	RawLinkTypeOffer              uint32
 	ForwardingMode                management.ForwardingMode
 	EventAPIMajor                 uint32
 	EventKinds                    []int32
@@ -68,6 +71,8 @@ type ConnectedHunter struct {
 // ForwardingContract is the processor-authoritative transport contract
 // accepted during registration. It is replaced atomically on re-registration.
 type ForwardingContract struct {
+	RawLinkTypeBits         uint32
+	RawLinkTypeOffer        uint32
 	Mode                    management.ForwardingMode
 	EventAPIMajor           uint32
 	EventKinds              []int32
@@ -80,6 +85,9 @@ type ForwardingContract struct {
 type PacketStreamContract struct {
 	hunter *ConnectedHunter
 }
+
+func (c *PacketStreamContract) RawLinkTypeBits() uint32  { return c.hunter.RawLinkTypeBits }
+func (c *PacketStreamContract) RawLinkTypeOffer() uint32 { return c.hunter.RawLinkTypeOffer }
 
 // Manager manages connected hunter nodes
 type Manager struct {
@@ -135,7 +143,14 @@ func (m *Manager) Register(hunterID, hostname string, interfaces []string, capab
 	if len(contracts) != 0 {
 		contract = contracts[0]
 	}
+	bits, err := packetwire.NormalizeLinkTypeBits(contract.RawLinkTypeBits)
+	if err != nil {
+		m.mu.Unlock()
+		return nil, false, err
+	}
 	hunter := &ConnectedHunter{
+		RawLinkTypeBits:         bits,
+		RawLinkTypeOffer:        contract.RawLinkTypeOffer,
 		ID:                      hunterID,
 		Hostname:                hostname,
 		Interfaces:              interfaces,

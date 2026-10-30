@@ -64,6 +64,10 @@ message ReliablePacketMessage {
     // Kept outside PacketBatch so custody digest/receipts remain unchanged.
     bool current_capture = 8;
     repeated uint32 learned_evidence_versions = 9;
+    // Numeric raw link-code preservation, independent of decoder support.
+    // Omitted/0 means legacy 8 bits; only explicit 8 or 32 is supported.
+    // Offer on the payload-free open only; later messages must omit it.
+    uint32 raw_link_type_bits = 10;
 }
 
 message RawPacketReceipt {
@@ -87,6 +91,10 @@ message ReliablePacketControl {
     RawPacketIdentity identity = 3;
     RawPacketReceipt receipt = 4;
     repeated uint32 learned_evidence_versions = 5;
+    // Numeric raw link-code preservation, independent of decoder support.
+    // Omitted/0 means legacy 8 bits; only explicit 8 or 32 is supported.
+    // Selection at readiness only. Omit for an omitted legacy offer.
+    uint32 raw_link_type_bits = 6;
 }
 
 message RelayPacketMessage {
@@ -94,6 +102,10 @@ message RelayPacketMessage {
     uint32 protocol_version = 2;
     PacketBatch batch = 3;
     repeated uint32 learned_evidence_versions = 4;
+    // Numeric raw link-code preservation, independent of decoder support.
+    // Omitted/0 means legacy 8 bits; only explicit 8 or 32 is supported.
+    // Offer on the payload-free open only; later messages must omit it.
+    uint32 raw_link_type_bits = 5;
 }
 
 // PacketBatch contains multiple packets captured by a hunter
@@ -567,6 +579,10 @@ message StreamControl {
     // Error message (if any)
     string error = 3;
     repeated uint32 learned_evidence_versions = 4;
+    // Numeric raw link-code preservation, independent of decoder support.
+    // Omitted/0 means legacy 8 bits; only explicit 8 or 32 is supported.
+    // Selection at readiness only. Omit for an omitted legacy offer.
+    uint32 raw_link_type_bits = 5;
 }
 
 // FlowControl signals
@@ -601,6 +617,9 @@ message SubscribeRequest {
     // Explicitly indicates whether hunter_ids filter is set
     // This distinguishes between "not set" (subscribe to all) and "empty list" (subscribe to none)
     bool has_hunter_filter = 4;
+    // Numeric raw link-code preservation, independent of decoder support.
+    // Omitted/0 means legacy 8 bits; only explicit 8 or 32 is supported.
+    uint32 raw_link_type_bits = 5;
 }
 
 // CorrelatedCallUpdate contains information about a call correlated across B2BUA boundaries

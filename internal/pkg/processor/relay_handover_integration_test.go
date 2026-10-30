@@ -63,11 +63,12 @@ func (p relayTestPKI) identity(t *testing.T, id string) (tls.Certificate, string
 	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}, certFile, keyFile
 }
 
-func serveRelayTestProcessor(t *testing.T, p *Processor, pair tls.Certificate, roots *x509.CertPool) string {
+func serveRelayTestProcessor(t *testing.T, p *Processor, pair tls.Certificate, roots *x509.CertPool, options ...grpc.ServerOption) string {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
-	server := grpc.NewServer(grpc.Creds(credentials.NewTLS(&tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{pair}, ClientCAs: roots, ClientAuth: tls.RequireAndVerifyClientCert})))
+	options = append(options, grpc.Creds(credentials.NewTLS(&tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{pair}, ClientCAs: roots, ClientAuth: tls.RequireAndVerifyClientCert})))
+	server := grpc.NewServer(options...)
 	p.registerGRPCServices(server)
 	done := make(chan error, 1)
 	go func() { done <- server.Serve(listener) }()

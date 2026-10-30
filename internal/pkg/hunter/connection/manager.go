@@ -25,6 +25,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/hunter/forwarding"
 	learnedwire "github.com/endorses/lippycat/internal/pkg/learnedrules/wire"
 	"github.com/endorses/lippycat/internal/pkg/logger"
+	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/tlsutil"
 	"github.com/endorses/lippycat/internal/pkg/version"
 	"github.com/spf13/viper"
@@ -720,10 +721,11 @@ func (m *Manager) register() error {
 		features = append(features, protoadapter.InventoryProductionFeature)
 	}
 	req := &management.HunterRegistration{
-		HunterId:   m.config.HunterID,
-		Hostname:   hostname,
-		Interfaces: m.config.Interfaces,
-		Version:    version.GetVersion(),
+		RawLinkTypeBits: packetwire.FullLinkTypeBits,
+		HunterId:        m.config.HunterID,
+		Hostname:        hostname,
+		Interfaces:      m.config.Interfaces,
+		Version:         version.GetVersion(),
 		Capabilities: &management.HunterCapabilities{
 			FilterTypes:         filterTypes,
 			RadiusFilterVersion: radiusVersion,
@@ -748,6 +750,9 @@ func (m *Manager) register() error {
 
 	if !resp.Accepted {
 		return fmt.Errorf("registration rejected: %s", resp.Error)
+	}
+	if _, err := packetwire.ValidateLinkTypeSelection(packetwire.FullLinkTypeBits, resp.RawLinkTypeBits); err != nil {
+		return fmt.Errorf("registration raw link-type selection: %w", err)
 	}
 	// A missing assignment is the legacy request-identity contract. A different
 	// assignment cannot rename capture or retained work already owned locally.
@@ -884,9 +889,20 @@ func (m *Manager) startStreaming() error {
 		if err := validatePacketControl(control); err != nil {
 			return err
 		}
+		bits, err := packetwire.ValidateLinkTypeSelection(m.registration.GetRawLinkTypeBits(), control.RawLinkTypeBits)
+		if err != nil {
+			return fmt.Errorf("packet readiness raw link-type selection: %w", err)
+		}
+		registeredBits, err := packetwire.NormalizeLinkTypeBits(m.registration.GetRawLinkTypeBits())
+		if err != nil {
+			return err
+		}
+		if m.config.OpenPacketStream == nil && bits != registeredBits {
+			return errors.New("packet readiness changed registration raw link-type selection")
+		}
 		if m.config.OpenPacketStream == nil {
 			m.streamMu.Lock()
-			m.stream = learnedwire.NewPacketStream(stream, control.GetLearnedEvidenceVersions())
+			m.stream = learnedwire.NewPacketStream(stream, control.GetLearnedEvidenceVersions(), bits)
 			m.streamMu.Unlock()
 		}
 		m.firstControl = control

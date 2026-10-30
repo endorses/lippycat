@@ -47,6 +47,19 @@ func ExtractPacketFields(pkt gopacket.Packet) PacketFields {
 		return fields
 	}
 
+	// A cooked frame may intentionally retain opaque non-IP payload.
+	if sll, ok := pkt.Layer(layers.LayerTypeLinuxSLL2).(*layers.LinuxSLL2); ok && pkt.NetworkLayer() == nil {
+		fields.Protocol = "LinuxSLL2"
+		if len(sll.Addr) > 0 {
+			fields.SrcIP = sll.Addr.String()
+		}
+		fields.Info = fmt.Sprintf("Type: 0x%04x IfIndex: %d", uint16(sll.EthernetType), sll.InterfaceIndex)
+		if pkt.ErrorLayer() != nil {
+			fields.Info = "Decode failed: " + pkt.ErrorLayer().Error().Error()
+		}
+		return fields
+	}
+
 	// Check for Linux SLL (cooked capture) - fast path
 	if sllLayer := pkt.Layer(layers.LayerTypeLinuxSLL); sllLayer != nil {
 		if pkt.NetworkLayer() == nil {

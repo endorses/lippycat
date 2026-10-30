@@ -235,7 +235,7 @@ Up to 64 regular-file
 sources are supported; PCAP and single-section, single-interface PCAPNG files may
 be mixed. Split multi-section/interface PCAPNG captures before opening them.
 
-File inputs preserve the full 16-bit link-layer code in PCAP and PCAPNG records. Codes without a registered decoder remain opaque: packet bytes and capture metadata are retained, but protocol decoding is unavailable. This does not add Linux cooked v2 (SLL2) decoding.
+File inputs preserve the full 16-bit link-layer code in PCAP and PCAPNG records. Linux cooked v2 (SLL2, code `276`) supports IPv4/IPv6 decoding, packet details, source BPF filtering, and IP fragment/ESP-NULL processing where enabled. Its capture-host interface index stays distinct from the PCAPNG file interface ID. Unsupported cooked hardware or protocol selectors and unregistered link codes remain opaque; packet bytes and capture metadata are retained.
 
 **File mode flags:**
 

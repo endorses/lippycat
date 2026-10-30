@@ -10,6 +10,7 @@ import (
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/api/gen/management"
 	learnedwire "github.com/endorses/lippycat/internal/pkg/learnedrules/wire"
+	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/processor/source"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -63,8 +64,12 @@ func (p *Processor) StreamRelayPackets(stream data.RelayDataService_StreamRelayP
 	if contract.Mode != management.ForwardingMode_FORWARDING_MODE_PACKETS {
 		return status.Error(codes.FailedPrecondition, "relay registration is not packet mode")
 	}
+	bits, err := packetwire.NegotiateLinkTypeBits(open.RawLinkTypeBits, contract.RawLinkTypeBits, packetwire.FullLinkTypeBits)
+	if err != nil {
+		return status.Error(codes.InvalidArgument, err.Error())
+	}
 	learnedEvidenceVersions := p.acceptLearnedEvidenceVersions(open.LearnedEvidenceVersions)
-	if err := stream.Send(&data.StreamControl{LearnedEvidenceVersions: learnedEvidenceVersions, FlowControl: p.flowController.Determine()}); err != nil {
+	if err := stream.Send(&data.StreamControl{RawLinkTypeBits: packetwire.WireLinkTypeSelection(open.RawLinkTypeBits, bits), LearnedEvidenceVersions: learnedEvidenceVersions, FlowControl: p.flowController.Determine()}); err != nil {
 		return err
 	}
 	for {
@@ -75,7 +80,7 @@ func (p *Processor) StreamRelayPackets(stream data.RelayDataService_StreamRelayP
 		if err != nil {
 			return err
 		}
-		if message.GetProtocolVersion() != 1 || message.GetRelayId() != relayID || message.GetBatch() == nil {
+		if message.GetProtocolVersion() != 1 || message.GetRelayId() != relayID || message.GetBatch() == nil || message.RawLinkTypeBits != 0 {
 			return status.Error(codes.InvalidArgument, "relay stream identity or envelope changed")
 		}
 		current := p.downstreamManager.Get(relayID)
@@ -95,6 +100,9 @@ func (p *Processor) StreamRelayPackets(stream data.RelayDataService_StreamRelayP
 		}
 		if p.filterProcessingBlocked() {
 			return status.Error(codes.Unavailable, "filter policy is faulted")
+		}
+		if err := packetwire.ValidateBatchLinkTypes(batch, bits); err != nil {
+			return status.Error(codes.FailedPrecondition, err.Error())
 		}
 		if err := learnedwire.ValidateBatchEvidence(batch, p.acceptLearnedEvidenceVersions(learnedEvidenceVersions)); err != nil {
 			return status.Errorf(codes.FailedPrecondition, "relayed evidence contract: %v", err)

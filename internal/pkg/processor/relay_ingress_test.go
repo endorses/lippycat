@@ -9,12 +9,15 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"fmt"
 	"math/big"
 	"net"
 	"testing"
 	"time"
 
 	"github.com/endorses/lippycat/api/gen/data"
+	"github.com/endorses/lippycat/api/gen/management"
+	"github.com/endorses/lippycat/internal/pkg/processor/downstream"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -132,4 +135,51 @@ func TestRelayIngressRegistrationReplacementInvalidatesOldStream(t *testing.T) {
 	require.NoError(t, stream.Send(&data.RelayPacketMessage{RelayId: "relay.test", ProtocolVersion: 1, Batch: &data.PacketBatch{HunterId: "edge-a", Sequence: 1}}))
 	_, err = stream.Recv()
 	require.Equal(t, codes.FailedPrecondition, status.Code(err))
+}
+
+func TestRelayRawWidthIntersectsRegistrationAndRejectsChanges(t *testing.T) {
+	for _, registered := range []uint32{0, 8, 32} {
+		for _, offer := range []uint32{0, 8, 32, 16} {
+			t.Run(fmt.Sprintf("%d/%d", registered, offer), func(t *testing.T) {
+				p, err := newTestProcessor(t, Config{ProcessorID: "central", ListenAddr: "127.0.0.1:0", RelayOrigins: map[string][]string{"relay.test": {"edge"}}})
+				require.NoError(t, err)
+				require.NoError(t, p.downstreamManager.Register("relay.test", "127.0.0.1:1", "test", downstream.ForwardingContract{Mode: management.ForwardingMode_FORWARDING_MODE_PACKETS, RawLinkTypeBits: registered}))
+				ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+				defer cancel()
+				stream, err := data.NewRelayDataServiceClient(relayTestConnection(t, p, "relay.test")).StreamRelayPackets(ctx)
+				require.NoError(t, err)
+				require.NoError(t, stream.Send(&data.RelayPacketMessage{RelayId: "relay.test", ProtocolVersion: 1, RawLinkTypeBits: offer}))
+				ready, err := stream.Recv()
+				if offer == 16 {
+					require.Equal(t, codes.InvalidArgument, status.Code(err))
+					return
+				}
+				require.NoError(t, err)
+				expected := uint32(8)
+				if registered == 32 && offer == 32 {
+					expected = 32
+				}
+				if offer == 0 {
+					require.Zero(t, ready.RawLinkTypeBits)
+				} else {
+					require.Equal(t, expected, ready.RawLinkTypeBits)
+				}
+				batch := &data.PacketBatch{HunterId: "edge", Sequence: 1, Packets: []*data.CapturedPacket{{LinkType: 1, Data: []byte{1}}, {LinkType: 276, Data: []byte{2}}}}
+				require.NoError(t, stream.Send(&data.RelayPacketMessage{RelayId: "relay.test", ProtocolVersion: 1, Batch: batch}))
+				ack, err := stream.Recv()
+				if expected == 8 {
+					require.Equal(t, codes.FailedPrecondition, status.Code(err))
+					require.Zero(t, p.packetsReceived.Load())
+					return
+				}
+				require.NoError(t, err)
+				require.Zero(t, ack.RawLinkTypeBits)
+				require.EqualValues(t, 2, p.packetsReceived.Load())
+				require.NoError(t, stream.Send(&data.RelayPacketMessage{RelayId: "relay.test", ProtocolVersion: 1, Batch: batch, RawLinkTypeBits: 32}))
+				_, err = stream.Recv()
+				require.Equal(t, codes.InvalidArgument, status.Code(err))
+				require.EqualValues(t, 2, p.packetsReceived.Load())
+			})
+		}
+	}
 }

@@ -527,6 +527,11 @@ func capturedNonIPFrame(packet gopacket.Packet) bool {
 			etherType, found = header.EthernetType, true
 		case *layers.LinuxSLL:
 			etherType, found = header.EthernetType, true
+		case *layers.LinuxSLL2:
+			if header.NextLayerType() == gopacket.LayerTypePayload {
+				return true // Unsupported cooked hardware/protocol remains opaque.
+			}
+			etherType, found = header.EthernetType, true
 		case *layers.Dot1Q:
 			if len(header.LayerContents()) >= 4 {
 				etherType, found = header.Type, true

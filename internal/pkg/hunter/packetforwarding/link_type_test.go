@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/api/gen/data"
+	"github.com/endorses/lippycat/internal/pkg/packetreceipt"
 	"github.com/endorses/lippycat/internal/pkg/packetspool"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/stretchr/testify/require"
@@ -50,4 +51,15 @@ func TestWideLinkSendFailurePreservesDurableBatchAcrossReopen(t *testing.T) {
 	after, err := proto.MarshalOptions{Deterministic: true}.Marshal(pending[0])
 	require.NoError(t, err)
 	require.Equal(t, before, after, "receipt-bound protobuf bytes and wide link identity must survive refusal and recovery")
+	oldDigest, err := packetreceipt.BatchDigest(pending[0])
+	require.NoError(t, err)
+	modernSink := &recordingCaptureSend{}
+	modern := &Stream{ReliablePacketService_StreamReliablePacketsClient: modernSink, identity: stream.identity, spool: spool, ready: true, rawLinkTypeBits: 32}
+	require.NoError(t, modern.Send(pending[0]))
+	require.Len(t, modernSink.messages, 1)
+	require.Same(t, pending[0], modernSink.messages[0].Batch)
+	newDigest, err := packetreceipt.BatchDigest(modernSink.messages[0].Batch)
+	require.NoError(t, err)
+	require.Equal(t, oldDigest, newDigest)
+	require.Equal(t, 1, spool.Status().PendingRecords, "sending without a signed receipt does not transfer custody")
 }

@@ -1589,7 +1589,7 @@ func (s *LocalSource) ValidateBPFFilter(filter string) error {
 
 func validateLocalBPFFilter(filter string, links []layers.LinkType) error {
 	if len(links) == 0 {
-		for _, link := range []layers.LinkType{layers.LinkTypeEthernet, layers.LinkTypeLinuxSLL, layers.LinkTypeIEEE802_11, layers.LinkTypeIEEE80211Radio, layers.LinkTypeRaw, layers.LinkTypeNull, layers.LinkTypePPP} {
+		for _, link := range []layers.LinkType{layers.LinkTypeEthernet, layers.LinkTypeLinuxSLL, layers.LinkTypeLinuxSLL2, layers.LinkTypeIEEE802_11, layers.LinkTypeIEEE80211Radio, layers.LinkTypeRaw, layers.LinkTypeNull, layers.LinkTypePPP} {
 			if _, err := pcap.CompileBPFFilter(link, pcaptypes.MaxPcapSnapshotLen, filter); err == nil {
 				return nil
 			}

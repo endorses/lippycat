@@ -60,10 +60,12 @@ type upstreamStream interface {
 // connection owns all outbound operations for exactly one stream generation.
 // In particular, only sender calls Send and CloseSend.
 type connection struct {
-	stream upstreamStream
-	queue  chan *data.PacketBatch
-	ctx    context.Context
-	cancel context.CancelFunc
+	stream           upstreamStream
+	rawLinkTypeBits  uint32
+	registrationBits uint32
+	queue            chan *data.PacketBatch
+	ctx              context.Context
+	cancel           context.CancelFunc
 
 	accepting      atomic.Bool
 	inFlight       atomic.Int64
@@ -318,6 +320,7 @@ func (m *Manager) connectEndpoint(endpoint failover.Endpoint) error {
 	var acceptedKinds []eventsv1.EventKind
 	var upstreamID string
 	var rawRelayVersion uint32
+	registeredBits := packetwire.LegacyLinkTypeBits
 
 	// Register this processor with upstream
 	if m.config.ProcessorID != "" && m.config.ListenAddress != "" {
@@ -331,6 +334,7 @@ func (m *Manager) connectEndpoint(endpoint failover.Endpoint) error {
 		}
 		allowFallback := m.config.EventFallbackToPackets && !m.modeNegotiated.Load()
 		regResp, err := mgmtClient.RegisterProcessor(attemptCtx, &management.ProcessorRegistration{
+			RawLinkTypeBits: packetwire.FullLinkTypeBits,
 			ProcessorId:     m.config.ProcessorID,
 			ListenAddress:   m.config.ListenAddress,
 			Version:         "dev", // TODO: Use actual version
@@ -338,6 +342,10 @@ func (m *Manager) connectEndpoint(endpoint failover.Endpoint) error {
 		})
 		if err != nil {
 			return fmt.Errorf("failed to register with upstream processor: %w", err)
+		}
+		registeredBits, err = packetwire.ValidateLinkTypeSelection(packetwire.FullLinkTypeBits, regResp.GetRawLinkTypeBits())
+		if err != nil {
+			return fmt.Errorf("upstream registration raw link-type selection: %w", err)
 		}
 		if !regResp.Accepted {
 			return fmt.Errorf("upstream processor rejected registration: %s", regResp.Error)
@@ -386,7 +394,7 @@ func (m *Manager) connectEndpoint(endpoint failover.Endpoint) error {
 	// attempt deadline. Stop its cancellation hook before committing the generation.
 	generationCtx, generationCancel := context.WithCancel(m.ctx)
 	stopAttempt := context.AfterFunc(attemptCtx, generationCancel)
-	generation := &connection{queue: make(chan *data.PacketBatch, m.config.OutboundQueueSize), ctx: generationCtx, cancel: generationCancel}
+	generation := &connection{registrationBits: registeredBits, queue: make(chan *data.PacketBatch, m.config.OutboundQueueSize), ctx: generationCtx, cancel: generationCancel}
 	if effectiveMode != "events" {
 		var stream upstreamStream
 		var err error
@@ -399,7 +407,7 @@ func (m *Manager) connectEndpoint(endpoint failover.Endpoint) error {
 				stream = learnedwire.NewPacketStream(legacy, nil)
 			}
 		case 1:
-			stream, err = openRelayStream(generationCtx, conn, m.config.ProcessorID)
+			stream, err = openRelayStream(generationCtx, conn, m.config.ProcessorID, registeredBits)
 		default:
 			err = fmt.Errorf("unsupported upstream raw relay version %d", rawRelayVersion)
 		}
@@ -409,6 +417,7 @@ func (m *Manager) connectEndpoint(endpoint failover.Endpoint) error {
 			return fmt.Errorf("create upstream stream: %w", err)
 		}
 		generation.stream = stream
+		generation.rawLinkTypeBits = packetwire.PeerLinkTypeBits(stream)
 	}
 
 	if !stopAttempt() || attemptCtx.Err() != nil || generationCtx.Err() != nil {
@@ -638,11 +647,6 @@ func (m *Manager) TryForward(batch *data.PacketBatch) bool {
 		logger.Warn("Upstream packet forwarding rejected", "error", err)
 		return false
 	}
-	if err := packetwire.ValidateLegacyLinkTypes(batch); err != nil {
-		m.recordDropped(batch, "raw link type unsupported by peer contract")
-		logger.Warn("Upstream packet forwarding rejected", "error", err)
-		return false
-	}
 	m.mu.Lock()
 	generation := m.generation
 	m.mu.Unlock()
@@ -650,6 +654,12 @@ func (m *Manager) TryForward(batch *data.PacketBatch) bool {
 	if generation == nil {
 		m.recordDropped(batch, "stream unavailable")
 		logger.Debug("Upstream stream not available, dropping batch")
+		return false
+	}
+
+	if err := packetwire.ValidateBatchLinkTypes(batch, generation.rawLinkTypeBits); err != nil {
+		m.recordDropped(batch, "raw link type unsupported by peer contract")
+		logger.Warn("Upstream packet forwarding rejected", "error", err)
 		return false
 	}
 
@@ -741,7 +751,7 @@ func (m *Manager) sendBatches(generation *connection) {
 				m.disconnectGeneration(generation)
 				return
 			}
-			if err := packetwire.ValidateLegacyLinkTypes(batch); err != nil {
+			if err := packetwire.ValidateBatchLinkTypes(batch, generation.rawLinkTypeBits); err != nil {
 				m.recordDropped(batch, "raw link type unsupported by peer contract")
 				logger.Warn("Upstream packet send rejected", "error", err)
 				m.disconnectGeneration(generation)

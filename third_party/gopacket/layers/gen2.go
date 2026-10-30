@@ -38,25 +38,31 @@ import (
 var funcsTmpl = template.Must(template.New("foo").Parse(`
 // Decoder calls {{.Name}}Metadata.DecodeWith's decoder.
 func (a {{.Name}}) Decode(data []byte, p gopacket.PacketBuilder) error {
-	{{if eq .Name "LinkType"}}if uint64(a) >= uint64(len(LinkTypeMetadata)) {
+	{{if eq .Name "LinkType"}}metadata, ok := lookupLinkTypeMetadata(a)
+	if !ok {
 		unknown := errorDecoderForLinkType(a)
 		return &unknown
 	}
-	{{end}}return {{.Name}}Metadata[a].DecodeWith.Decode(data, p)
+	return metadata.DecodeWith.Decode(data, p)
+	{{else}}return {{.Name}}Metadata[a].DecodeWith.Decode(data, p){{end}}
 }
 // String returns {{.Name}}Metadata.Name.
 func (a {{.Name}}) String() string {
-	{{if eq .Name "LinkType"}}if uint64(a) >= uint64(len(LinkTypeMetadata)) {
+	{{if eq .Name "LinkType"}}metadata, ok := lookupLinkTypeMetadata(a)
+	if !ok {
 		return "UnknownLinkType"
 	}
-	{{end}}return {{.Name}}Metadata[a].Name
+	return metadata.Name
+	{{else}}return {{.Name}}Metadata[a].Name{{end}}
 }
 // LayerType returns {{.Name}}Metadata.LayerType.
 func (a {{.Name}}) LayerType() gopacket.LayerType {
-	{{if eq .Name "LinkType"}}if uint64(a) >= uint64(len(LinkTypeMetadata)) {
+	{{if eq .Name "LinkType"}}metadata, ok := lookupLinkTypeMetadata(a)
+	if !ok {
 		return 0
 	}
-	{{end}}return {{.Name}}Metadata[a].LayerType
+	return metadata.LayerType
+	{{else}}return {{.Name}}Metadata[a].LayerType{{end}}
 }
 
 type errorDecoderFor{{.Name}} {{if eq .Name "LinkType"}}uint32{{else}}int{{end}}

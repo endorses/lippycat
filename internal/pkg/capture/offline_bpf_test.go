@@ -25,6 +25,8 @@ func TestOfflineBPFNativeLinkTypes(t *testing.T) {
 	}{
 		{name: "raw IPv4", linkType: layers.LinkTypeRaw},
 		{name: "raw IPv6", linkType: layers.LinkTypeRaw, ipv6: true},
+		{name: "cooked v2 IPv4", linkType: layers.LinkTypeLinuxSLL2, prefix: []byte{8, 0, 0, 0, 0, 0, 0, 17, 0, 1, 0, 6, 2, 0, 0, 0, 0, 1, 0, 0}},
+		{name: "cooked v2 IPv6", linkType: layers.LinkTypeLinuxSLL2, ipv6: true, prefix: []byte{0x86, 0xdd, 0, 0, 0, 0, 0, 17, 0, 1, 0, 6, 2, 0, 0, 0, 0, 1, 0, 0}},
 		{name: "loopback", linkType: layers.LinkTypeLoop, prefix: []byte{0, 0, 0, 2}},
 		{name: "ATM", linkType: layers.LinkTypeATM_RFC1483, prefix: []byte{0xaa, 0xaa, 3, 0, 0, 0, 8, 0}},
 	} {

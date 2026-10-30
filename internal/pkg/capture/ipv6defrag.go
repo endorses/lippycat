@@ -226,6 +226,9 @@ func (fl *ipv6FragmentList) build(ip6 *layers.IPv6) (*layers.IPv6, error) {
 // layer. It is the IPv6 analogue of rebuildReassembledPacket and preserves
 // the original Ethernet/VLAN framing and capture metadata.
 func rebuildReassembledIPv6Packet(original gopacket.Packet, reassembledIP *layers.IPv6, linkType layers.LinkType) gopacket.Packet {
+	if linkType == layers.LinkTypeLinuxSLL || linkType == layers.LinkTypeLinuxSLL2 {
+		return rebuildCookedPacket(original, reassembledIP, reassembledIP.Payload, linkType)
+	}
 	buf := gopacket.NewSerializeBuffer()
 	opts := gopacket.SerializeOptions{
 		FixLengths:       true,

@@ -14,7 +14,7 @@ func TestVirtualInterfaceRejectsWideUnknownFramingWithoutInspectingPayload(t *te
 	// A valid-looking IP header must not turn unsupported physical framing into
 	// raw IP merely because its first nibble resembles a network-layer version.
 	ipv4 := []byte{0x45, 0, 0, 20, 0, 0, 0, 0, 64, 17, 0, 0, 192, 0, 2, 1, 192, 0, 2, 2}
-	for _, code := range []uint32{256, 276, 65535, 65536, ^uint32(0)} {
+	for _, code := range []uint32{256, 277, 65535, 65536, ^uint32(0)} {
 		for _, convert := range []struct {
 			name string
 			fn   func(*types.PacketDisplay) ([]byte, error)

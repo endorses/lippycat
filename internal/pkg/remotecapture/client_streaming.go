@@ -15,6 +15,7 @@ import (
 	eventsv1 "github.com/endorses/lippycat/api/gen/events/v1"
 	"github.com/endorses/lippycat/internal/pkg/events/protoadapter"
 	"github.com/endorses/lippycat/internal/pkg/logger"
+	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/types"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -46,6 +47,7 @@ func (c *Client) StreamPacketsWithFilter(hunterIDs []string) error {
 	// Subscribe to packet stream using the new SubscribePackets RPC
 	// ClientId is omitted - processor will auto-generate a unique ID
 	req := &data.SubscribeRequest{
+		RawLinkTypeBits: packetwire.FullLinkTypeBits,
 		HunterIds:       hunterIDs,        // Filter by specific hunters
 		HasHunterFilter: hunterIDs != nil, // Set flag to distinguish nil from []
 	}

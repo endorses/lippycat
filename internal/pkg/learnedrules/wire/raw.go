@@ -1,6 +1,7 @@
 package wire
 
 import (
+	"errors"
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/learnedrules"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
@@ -47,16 +48,37 @@ func ValidateBatchEvidence(batch *data.PacketBatch, accepted []uint32) error {
 type PacketStream struct {
 	data.DataService_StreamPacketsClient
 	versions []uint32
+	bits     uint32
+	widthErr error
 }
 
-func NewPacketStream(stream data.DataService_StreamPacketsClient, versions []uint32) *PacketStream {
-	return &PacketStream{DataService_StreamPacketsClient: stream, versions: AcceptEvidenceVersions(versions)}
+func NewPacketStream(stream data.DataService_StreamPacketsClient, versions []uint32, selected ...uint32) *PacketStream {
+	bits := packetwire.LegacyLinkTypeBits
+	if len(selected) > 0 {
+		bits = selected[0]
+	}
+	bits, err := packetwire.NormalizeLinkTypeBits(bits)
+	return &PacketStream{DataService_StreamPacketsClient: stream, versions: AcceptEvidenceVersions(versions), bits: bits, widthErr: err}
+}
+func (s *PacketStream) RawLinkTypeBits() uint32 { return s.bits }
+func (s *PacketStream) Recv() (*data.StreamControl, error) {
+	if s.widthErr != nil {
+		return nil, s.widthErr
+	}
+	control, err := s.DataService_StreamPacketsClient.Recv()
+	if err == nil && (control == nil || control.RawLinkTypeBits != 0) {
+		return nil, errors.New("raw link-type negotiation changed after readiness")
+	}
+	return control, err
 }
 func (s *PacketStream) LearnedEvidenceVersions() []uint32 {
 	return append([]uint32(nil), s.versions...)
 }
 func (s *PacketStream) Send(batch *data.PacketBatch) error {
-	if err := packetwire.ValidateLegacyLinkTypes(batch); err != nil {
+	if s.widthErr != nil {
+		return s.widthErr
+	}
+	if err := packetwire.ValidateBatchLinkTypes(batch, s.bits); err != nil {
 		return err
 	}
 	if err := ValidateBatchEvidence(batch, s.versions); err != nil {

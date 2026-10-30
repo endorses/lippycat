@@ -2,7 +2,7 @@
 
 Date: 2026-10-30
 
-Status: In progress; configuration, authentication, capture activation, attribution, pacing, effective-policy projection and capture-record increments verified
+Status: In progress; configuration, authentication, capture activation, attribution, pacing, effective-policy projection, capture records and selected-file alias increments verified
 
 Branch: `main`
 
@@ -193,6 +193,7 @@ Primary files: [root variants](../../cmd/root_hunter.go),
 - [x] Resolve packet/SIP capacities, batch size/queue/timeout, SLOW interval, disk size and kernel buffer through strict integer surfaces with documented environment bindings; reject invalid ranges and checked allocation/duration/byte overflow before hunter allocation. Keep broader configuration typing and aliases open below.
 - [x] Resolve hunter empty-selection policy and hunter/tap live snaplen through their CLI/environment/configuration surfaces, with documented defaults and strict rejection of invalid explicit values before capture allocation.
 - [ ] Merge complementary root/hunter alias leaves for `voip`, `events`, `packets` and `filter_policy`; accept identical duplicates and reject conflicting values or object/scalar shapes at one priority. Keep shared `http` and hunter selection `hunter.http` distinct.
+- [x] Normalize those aliases within the selected file before runtime settings are consumed, preserving typed duplicates, explicit false/zero/null leaves, snapshot identity and higher-priority overrides. Document the file-only boundary separately from environment alias handling.
 - [ ] Validate all resolved types, ranges, cross-field relationships, duration/byte multiplication and allocation overflow before capture, stores or retry loops. Reject negative batch capacity as an error instead of allowing a channel-allocation panic.
 - [ ] Validate interface/backend selection and TLS roots/client certificate-key pairs early. Normalize the production boolean case-insensitively and reject insecure production combinations before activation.
 - [x] Preserve verified TLS/mTLS for reliable raw delivery and the current TLS 1.3 floor. Record and test any explicit verified TLS 1.2 interoperability decision before changing the supported security policy; never weaken it automatically to connect a peer.
@@ -598,7 +599,7 @@ of offer metadata before conservative replay (journal and checkpoint paths).
 for the supported role/LI partitions. CUDA link checks remain explicitly skipped
 until run on a configured CUDA builder.
 
-### Effective-policy and capture-record increment
+### Effective-policy and capture-record increment (`f4bb3bfb`)
 
 | Phase/task                             | Checks and observed outcome                                                                                                                                                                                                                                                                                                                                                                                                                             | Remaining limitations                                                                                   |
 | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
@@ -620,3 +621,40 @@ The effective-policy/capture-record increment passes `make GOFLAGS=-p=2 test`
 focused ownership/publication/writer race suites, `make manual-check` and
 all-edition `make manual`. CUDA device checks and privileged live capture remain
 unexecuted. The rest of this plan remains open as marked above.
+
+### Selected-file alias increment
+
+The selected-file layer now recursively combines the four root/hunter alias
+families before publishing runtime configuration. Complementary leaves and
+identical typed duplicates are accepted; conflicting values, lists or
+object/scalar shapes are errors identifying keys without printing values. Both
+file spellings receive detached merged objects. This does not introduce new
+environment aliases or general scalar parsing; the broader alias task remains
+open for environment resolution. `http`, `hunter.http` and `processor` stay independent.
+
+Alias family sections must be objects. Nested explicit null leaves retain their
+presence for their owning validators; explicit false/zero remain values. A
+previously accepted `hunter: null` without alias data keeps its existing loader
+behavior. Adding alias data beneath a scalar/null hunter parent is rejected as an
+incompatible shape. Existing contradictory file aliases that previously depended
+on separate consumers choosing different values now fail at load time. Explicit
+CLI and documented environment values still outrank normalized file values.
+
+`cmdutil` tests and race checks cover recursive merges, duplicate/conflict types,
+null ancestors/leaves, defaults and CLI/environment precedence, replacement and
+reload of selected files, clone isolation and rejection without partial runtime
+publication. A real checked hunter builder test first reproduced rejection of a
+complementary shared-policy profile, then passed with merged event analysis,
+transport, packet delivery, VoIP and policy settings after replacing the original
+pathname. It also verifies independent processor and HTTP namespaces.
+
+The command guide and configuration reference document the aliases and a
+complementary example. `make manual-check manual` passes 47 checks and builds all
+three editions; German and Catalan each cover 6,003 current messages.
+
+The alias increment passes `make GOFLAGS=-p=2 test` (all-tag and LI suites),
+`make GOFLAGS=-p=2 build-matrix verify-no-li`, focused cmdutil and hunter
+consumer race tests, and the root configuration hook tests executed separately
+under all six role tags. The hook tests observe normalized aliases and sanitized
+conflict failures before publication. No dependency, wire or storage format
+changes are introduced.

@@ -71,9 +71,21 @@ func readConfigFile(v *viper.Viper, path string) error {
 	if err := source.ReadConfig(bytes.NewReader(contents)); err != nil {
 		return fmt.Errorf("read configuration file %q: %w", path, err)
 	}
+	aliases, err := hunterFileAliases(source)
+	if err != nil {
+		return fmt.Errorf("read configuration file %q: %w", path, err)
+	}
+	// Merge only the validated file layer. Set would outrank explicit flags and
+	// environment, and comparing the bound runtime view would mix priorities.
+	if err := source.MergeConfigMap(cloneFileAliasValue(aliases).(map[string]any)); err != nil {
+		return fmt.Errorf("normalize selected configuration aliases: %w", err)
+	}
 	v.SetConfigFile(path)
 	if err := v.ReadConfig(bytes.NewReader(contents)); err != nil {
 		return fmt.Errorf("read configuration file %q: %w", path, err)
+	}
+	if err := v.MergeConfigMap(cloneFileAliasValue(aliases).(map[string]any)); err != nil {
+		return fmt.Errorf("normalize configuration aliases: %w", err)
 	}
 	rememberSelectedConfigNulls(v, source, path)
 	return nil

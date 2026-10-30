@@ -24,6 +24,27 @@ When the same setting is specified in multiple places, lippycat applies this pre
 3. **Configuration file** — YAML values from the config file
 4. **Defaults** — Built-in defaults shown in this reference
 
+In YAML files, the root `voip`, `events`, `packets`, and `filter_policy` mappings are aliases of `hunter.voip`, `hunter.events`, `hunter.packets`, and `hunter.filter_policy`. Complementary nested settings merge recursively and are available under both spellings. Repeating a leaf is allowed only when its value and type agree; conflicting values or types, or a mapping paired with a scalar, stop startup. Diagnostics name the conflicting keys without printing their values.
+
+Each family section must be a mapping. Explicit `null` leaves inside it still undergo the setting's normal validation. These aliases add no environment-variable names and do not apply to `http`/`hunter.http` or `processor` settings. Explicit CLI flags still override documented environment variables, then normalized file settings, then defaults.
+
+Complementary sections can be split between the two spellings:
+
+<!-- i18n:skip -->
+
+```yaml
+voip:
+  max_streams: 1000
+events:
+  inventory:
+    enabled: false
+hunter:
+  voip:
+    udp_only: true
+  events:
+    delivery_profile: reliable
+```
+
 ### Viewing Active Configuration {#viewing-active-configuration}
 
 To see the full active configuration (with all sources merged):

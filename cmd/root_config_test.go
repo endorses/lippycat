@@ -58,3 +58,35 @@ func TestRootConfigPreservesDefaultsAndEnvironment(t *testing.T) {
 		})
 	}
 }
+
+func TestRootConfigNormalizesHunterFileAliases(t *testing.T) {
+	previousFile, previousViper := cfgFile, *viper.GetViper()
+	t.Cleanup(func() {
+		cfgFile = previousFile
+		*viper.GetViper() = previousViper
+	})
+	for _, invalid := range []bool{false, true} {
+		t.Run(map[bool]string{false: "complementary", true: "conflicting"}[invalid], func(t *testing.T) {
+			viper.Reset()
+			cfgFile = filepath.Join(t.TempDir(), "selected.yaml")
+			contents := "events:\n  inventory:\n    enabled: false\nhunter:\n  events:\n    delivery_profile: memory_only\n"
+			if invalid {
+				contents = "packets:\n  trusted_cert: secret-left\nhunter:\n  packets:\n    trusted_cert: secret-right\n"
+			}
+			require.NoError(t, os.WriteFile(cfgFile, []byte(contents), 0600))
+			err := rootCmd.PersistentPreRunE(&cobra.Command{Use: "probe"}, nil)
+			if invalid {
+				require.ErrorContains(t, err, "hunter.packets.trusted_cert")
+				require.NotContains(t, err.Error(), "secret-left")
+				require.NotContains(t, err.Error(), "secret-right")
+				require.False(t, viper.IsSet("packets.trusted_cert"))
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, "memory_only", viper.GetString("events.delivery_profile"))
+			require.Equal(t, "memory_only", viper.GetString("hunter.events.delivery_profile"))
+			require.True(t, viper.InConfig("hunter.events.inventory.enabled"))
+			require.False(t, viper.GetBool("hunter.events.inventory.enabled"))
+		})
+	}
+}

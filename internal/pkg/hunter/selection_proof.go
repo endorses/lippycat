@@ -3,18 +3,23 @@
 package hunter
 
 import (
+	"crypto/rand"
 	"crypto/sha256"
+	"sort"
+
 	"github.com/endorses/lippycat/api/gen/management"
 	"github.com/endorses/lippycat/internal/pkg/voip/capturepolicy"
 	"github.com/google/gopacket"
 	"google.golang.org/protobuf/proto"
-	"sort"
 )
 
 const unfilteredSelection = "\x00unfiltered"
 
 func (af *ApplicationFilter) updateSelectionFingerprintsLocked(filters []*management.Filter) {
-	af.selectionFingerprints = make(map[string][32]byte)
+	previousDefinitions := af.selectionDefinitions
+	previousFingerprints := af.selectionFingerprints
+	af.selectionDefinitions = make(map[string][32]byte, len(filters))
+	af.selectionFingerprints = make(map[string][32]byte, len(filters))
 	for _, filter := range filters {
 		if filter == nil {
 			continue
@@ -27,12 +32,31 @@ func (af *ApplicationFilter) updateSelectionFingerprintsLocked(filters []*manage
 		if err != nil {
 			panic(err)
 		} // generated filter messages contain no fallible custom marshalers
-		af.selectionFingerprints[filter.Id] = sha256.Sum256(encoded)
+		definition := sha256.Sum256(encoded)
+		af.selectionDefinitions[filter.Id] = definition
+		if previous, exists := previousDefinitions[filter.Id]; exists && previous == definition {
+			af.selectionFingerprints[filter.Id] = previousFingerprints[filter.Id]
+		} else {
+			af.selectionFingerprints[filter.Id] = newSelectionLifetime()
+		}
 	}
+	af.updateUnfilteredSelectionLocked()
 }
 
-func (af *ApplicationFilter) unfilteredFingerprintLocked() [32]byte {
-	return sha256.Sum256([]byte("unfiltered:" + string(af.noFilterPolicy)))
+// A proof is process-local evidence of one uninterrupted predicate lifetime,
+// never a deterministic authorization that can be recreated after revocation or
+// restart. rand.Text supplies a fresh cryptographically random lifetime without
+// a wrapping generation counter.
+func newSelectionLifetime() [32]byte {
+	return sha256.Sum256([]byte(rand.Text()))
+}
+
+func (af *ApplicationFilter) updateUnfilteredSelectionLocked() {
+	if af.noFilterPolicy != NoFilterPolicyAllow || len(af.selectionFingerprints) != 0 {
+		af.unfilteredSelectionFingerprint = [32]byte{}
+	} else if af.unfilteredSelectionFingerprint == ([32]byte{}) {
+		af.unfilteredSelectionFingerprint = newSelectionLifetime()
+	}
 }
 
 func (af *ApplicationFilter) MatchPacketWithSelectionProof(packet gopacket.Packet) (bool, []string, capturepolicy.FilterSelectionProof) {
@@ -49,7 +73,7 @@ func (af *ApplicationFilter) MatchPacketWithSelectionProof(packet gopacket.Packe
 		}
 	}
 	if len(ids) == 0 && len(af.selectionFingerprints) == 0 && af.noFilterPolicy == NoFilterPolicyAllow {
-		proof[unfilteredSelection] = af.unfilteredFingerprintLocked()
+		proof[unfilteredSelection] = af.unfilteredSelectionFingerprint
 	}
 	return matched, ids, proof
 }
@@ -60,7 +84,7 @@ func (af *ApplicationFilter) CurrentSelection(proof capturepolicy.FilterSelectio
 	var ids []string
 	for id, fingerprint := range proof {
 		if id == unfilteredSelection {
-			if len(af.selectionFingerprints) == 0 && af.noFilterPolicy == NoFilterPolicyAllow && fingerprint == af.unfilteredFingerprintLocked() {
+			if len(af.selectionFingerprints) == 0 && af.noFilterPolicy == NoFilterPolicyAllow && fingerprint == af.unfilteredSelectionFingerprint {
 				return true, nil
 			}
 		} else if current, ok := af.selectionFingerprints[id]; ok && current == fingerprint {

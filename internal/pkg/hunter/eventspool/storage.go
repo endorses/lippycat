@@ -166,6 +166,7 @@ func (s *Spool) resolveJournal(base manifest) (manifest, uint64, error) {
 			base.SourceNodeID, base.ProducerSessionID = tx.SourceNodeID, tx.ProducerSessionID
 			base.LastEventSequence, base.LastBatchSequence = tx.LastEventSequence, tx.LastBatchSequence
 			base.RetiredBatchSequence = tx.RetiredBatchSequence
+			base.OfferedBatchSequence = tx.OfferedBatchSequence
 			base.SessionPolicy = tx.SessionPolicy
 			replayed++
 		}
@@ -209,6 +210,7 @@ func (s *Spool) commit(tx transaction) (retErr error) {
 		tx.SourceNodeID, tx.ProducerSessionID = s.singleSource, s.singleProducer
 		tx.LastEventSequence, tx.LastBatchSequence = s.lastEventSequence, s.lastBatchSequence
 		tx.RetiredBatchSequence = max(tx.RetiredBatchSequence, s.retiredBatchSequence)
+		tx.OfferedBatchSequence = max(tx.OfferedBatchSequence, s.offeredBatchSequence)
 		if s.sessionPolicy != nil {
 			copyPolicy := *s.sessionPolicy
 			tx.SessionPolicy = &copyPolicy
@@ -526,6 +528,7 @@ func (s *Spool) applyTransaction(tx transaction) error {
 	s.singleSource, s.singleProducer = tx.SourceNodeID, tx.ProducerSessionID
 	s.lastEventSequence, s.lastBatchSequence = tx.LastEventSequence, tx.LastBatchSequence
 	s.retiredBatchSequence = tx.RetiredBatchSequence
+	s.offeredBatchSequence = tx.OfferedBatchSequence
 	if tx.SessionPolicy != nil {
 		copyPolicy := *tx.SessionPolicy
 		s.sessionPolicy = &copyPolicy
@@ -563,7 +566,7 @@ func (s *Spool) rotateCheckpoint() error {
 	return s.retryCleanup([]string{filepath.Base(journalPath(s.config.Directory, oldGeneration))})
 }
 func (s *Spool) publishCheckpoint() error {
-	m := manifest{Version: manifestVersion, Generation: s.generation, AppliedTransactions: s.txSequence, LogicalBytes: s.bytes, PendingLosses: cloneLosses(s.pendingLosses), SourceNodeID: s.singleSource, ProducerSessionID: s.singleProducer, LastEventSequence: s.lastEventSequence, LastBatchSequence: s.lastBatchSequence, RetiredBatchSequence: s.retiredBatchSequence, SessionPolicy: s.sessionPolicy}
+	m := manifest{Version: manifestVersion, Generation: s.generation, AppliedTransactions: s.txSequence, LogicalBytes: s.bytes, PendingLosses: cloneLosses(s.pendingLosses), SourceNodeID: s.singleSource, ProducerSessionID: s.singleProducer, LastEventSequence: s.lastEventSequence, LastBatchSequence: s.lastBatchSequence, RetiredBatchSequence: s.retiredBatchSequence, OfferedBatchSequence: s.offeredBatchSequence, SessionPolicy: s.sessionPolicy}
 	for _, r := range s.records {
 		m.Records = append(m.Records, toManifestRecord(r))
 	}

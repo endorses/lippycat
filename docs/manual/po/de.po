@@ -1397,10 +1397,6 @@ msgstr "Befehlsbaum"
 msgid "Global Flags"
 msgstr "Globale Optionen"
 
-#: src/appendices/command-reference.md:65
-msgid "These flags apply to all commands."
-msgstr "Diese Optionen gelten für alle Befehle."
-
 #: src/appendices/command-reference.md:67
 #: src/appendices/command-reference.md:83
 #: src/appendices/command-reference.md:94
@@ -1658,11 +1654,6 @@ msgstr "Typ"
 #: src/appendices/command-reference.md:69
 msgid "Path to config file"
 msgstr "Pfad zur Konfigurationsdatei"
-
-#: src/appendices/command-reference.md:69
-#: src/part5-advanced/troubleshooting.md:1114
-msgid "`$HOME/.config/lippycat/config.yaml`"
-msgstr "`$HOME/.config/lippycat/config.yaml`"
 
 #: src/appendices/command-reference.md:69
 msgid "`--config`"
@@ -6163,38 +6154,9 @@ msgstr ""
 msgid "Configuration File Locations"
 msgstr "Speicherorte der Konfigurationsdatei"
 
-#: src/appendices/config-reference.md:7
-msgid ""
-"lippycat searches for a configuration file in the following locations, in "
-"order of priority:"
-msgstr ""
-"lippycat sucht in folgender Prioritätsreihenfolge nach einer "
-"Konfigurationsdatei:"
-
 #: src/appendices/config-reference.md:9
 msgid "Path specified with `-c` / `--config` flag (highest priority)"
 msgstr "Mit `-c` / `--config` angegebener Pfad (höchste Priorität)"
-
-#: src/appendices/config-reference.md:10
-#: src/part1-foundations/installation.md:142
-msgid "`$HOME/.config/lippycat/config.yaml` (preferred)"
-msgstr "`$HOME/.config/lippycat/config.yaml` (bevorzugt)"
-
-#: src/appendices/config-reference.md:11
-#: src/part1-foundations/installation.md:143
-msgid "`$HOME/.config/lippycat.yaml` (XDG standard)"
-msgstr "`$HOME/.config/lippycat.yaml` (XDG-Standard)"
-
-#: src/appendices/config-reference.md:12
-#: src/part1-foundations/installation.md:144
-msgid "`$HOME/.lippycat.yaml` (legacy)"
-msgstr "`$HOME/.lippycat.yaml` (veraltet)"
-
-#: src/appendices/config-reference.md:14
-msgid "The first file found is used. Only one configuration file is loaded."
-msgstr ""
-"Die erste gefundene Datei wird verwendet. Es wird nur eine "
-"Konfigurationsdatei geladen."
 
 #: src/appendices/config-reference.md:16
 msgid "Precedence Rules"
@@ -17211,11 +17173,6 @@ msgstr "Aho-Corasick für kleinere Filtersätze erzwingen:"
 #: src/part3-distributed/tap.md:445 src/part5-advanced/security.md:252
 msgid "Configuration File"
 msgstr "Konfigurationsdatei"
-
-#: src/part3-distributed/hunt.md:518
-msgid "All hunt flags can be set in `~/.config/lippycat/config.yaml`:"
-msgstr ""
-"Alle Hunt-Flags lassen sich in `~/.config/lippycat/config.yaml` setzen:"
 
 #: src/part3-distributed/hunt.md:546
 msgid "Flag values take precedence over config file values."
@@ -29807,25 +29764,6 @@ msgstr "Prüfen, welche Konfigurationsdatei geladen wird:"
 msgid "Validate YAML syntax:"
 msgstr "YAML-Syntax prüfen:"
 
-#: src/part5-advanced/troubleshooting.md:1113
-msgid ""
-"Place the config file in one of the expected locations (in priority order):"
-msgstr ""
-"Konfigurationsdatei an einem erwarteten Ort ablegen (in "
-"Prioritätsreihenfolge):"
-
-#: src/part5-advanced/troubleshooting.md:1115
-msgid "`$HOME/.config/lippycat.yaml`"
-msgstr "`$HOME/.config/lippycat.yaml`"
-
-#: src/part5-advanced/troubleshooting.md:1116
-msgid "`$HOME/.lippycat.yaml`"
-msgstr "`$HOME/.lippycat.yaml`"
-
-#: src/part5-advanced/troubleshooting.md:1118
-msgid "Or specify it explicitly:"
-msgstr "Oder ausdrücklich angeben:"
-
 #: src/part5-advanced/troubleshooting.md:1126
 msgid ""
 "Restart lippycat after any configuration change. Configuration is read once "
@@ -38710,3 +38648,183 @@ msgstr ""
 "Metadatenverlauf; Basisrevision 0 zeigt die Analyse als ausstehend. Live-/"
 "Remote-Events behält seinen begrenzten Verlauf. Paketdetails erhalten keine "
 "unabhängige Verarbeitung von SSH-Metadaten."
+
+#: src/part1-foundations/installation.md:142
+#: src/appendices/config-reference.md:10
+msgid "`~/.config/lippycat/config.yaml` (preferred)"
+msgstr "`~/.config/lippycat/config.yaml` (bevorzugt)"
+
+#: src/part1-foundations/installation.md:143
+#: src/appendices/config-reference.md:11
+msgid "`~/.config/lippycat.yaml` (XDG standard)"
+msgstr "`~/.config/lippycat.yaml` (XDG-Standard)"
+
+#: src/part1-foundations/installation.md:144
+#: src/appendices/config-reference.md:12
+msgid "`~/.lippycat.yaml` (legacy)"
+msgstr "`~/.lippycat.yaml` (älteres Format)"
+
+#: src/part1-foundations/installation.md:146
+#: src/appendices/config-reference.md:14
+msgid ""
+"An explicit `--config` path selects only that file. Otherwise, lippycat "
+"loads the first existing file in the list; missing automatic files are "
+"allowed. A selected file that cannot be read or parsed stops startup, "
+"without falling back or merging another file."
+msgstr ""
+"Ein expliziter Pfad mit `--config` wählt ausschließlich diese Datei aus. "
+"Andernfalls lädt lippycat die erste vorhandene Datei in der Liste; "
+"fehlende automatisch gesuchte Dateien sind zulässig. Kann eine "
+"ausgewählte Datei nicht gelesen oder geparst werden, wird der Start "
+"abgebrochen. Dabei wird weder auf eine andere Datei zurückgegriffen noch "
+"eine weitere Datei zusammengeführt."
+
+#: src/part1-foundations/installation.md:148
+#: src/appendices/config-reference.md:16
+msgid ""
+"Here, `~` means the effective user's account home, resolved independently "
+"of `HOME` and `SUDO_USER`. Under `sudo`, automatic discovery therefore "
+"uses the effective account's home; use `--config` to select another "
+"account's file explicitly."
+msgstr ""
+"Hier bezeichnet `~` das Home-Verzeichnis des effektiven Benutzerkontos, "
+"das unabhängig von `HOME` und `SUDO_USER` ermittelt wird. Unter `sudo` "
+"verwendet die automatische Suche daher das Home-Verzeichnis des "
+"effektiven Kontos. Wählen Sie mit `--config` ausdrücklich die Datei eines "
+"anderen Kontos aus."
+
+#: src/part3-distributed/hunt.md:62 src/appendices/command-reference.md:761
+msgid "`--api-key`"
+msgstr "`--api-key`"
+
+#: src/part3-distributed/hunt.md:62 src/appendices/command-reference.md:761
+msgid "Optional processor API key; requires TLS"
+msgstr "Optionaler API-Schlüssel für den Prozessor; erfordert TLS"
+
+#: src/part3-distributed/hunt.md:565
+msgid ""
+"Hunter settings can be set in YAML. See [Configuration File Locations](../"
+"appendices/config-reference.md#configuration-file-locations) for "
+"effective-user home discovery and selected-file errors."
+msgstr ""
+"Hunter-Einstellungen können in YAML angegeben werden. Unter [Speicherorte "
+"der Konfigurationsdateien](../appendices/config-"
+"reference.md#configuration-file-locations) werden die Suche im Home-"
+"Verzeichnis des effektiven Benutzers und Fehler bei ausgewählten Dateien "
+"erläutert."
+
+#: src/part3-distributed/hunt.md:567 src/appendices/config-reference.md:445
+msgid ""
+"Hunter credentials use `--api-key`, `LIPPYCAT_HUNTER_API_KEY`, or "
+"`hunter.api_key`, in that precedence order. See [API Key Authentication]"
+"(../part5-advanced/security.md#api-key-authentication) for validation and "
+"transport requirements."
+msgstr ""
+"Hunter-Zugangsdaten werden mit `--api-key`, `LIPPYCAT_HUNTER_API_KEY` "
+"oder `hunter.api_key` in dieser Prioritätsreihenfolge festgelegt. Unter "
+"[API-Schlüssel-Authentifizierung](../part5-advanced/security.md#api-key-"
+"authentication) werden die Anforderungen an Validierung und Übertragung "
+"erläutert."
+
+#: src/part5-advanced/security.md:514
+msgid ""
+"Hunter credentials use `--api-key`, `LIPPYCAT_HUNTER_API_KEY`, or YAML "
+"`hunter.api_key`, in that precedence order. Omit all three to send no "
+"credential; an explicitly empty value is an error. Keys must contain 1–"
+"4096 printable ASCII bytes. YAML values must be strings; whitespace is "
+"preserved. Invalid-value errors never echo the key. Hunters require TLS "
+"for API keys and send `x-api-key` on every data and management RPC and "
+"stream, including reconnects."
+msgstr ""
+"Hunter-Zugangsdaten werden mit `--api-key`, `LIPPYCAT_HUNTER_API_KEY` "
+"oder dem YAML-Schlüssel `hunter.api_key` in dieser Prioritätsreihenfolge "
+"festgelegt. Lassen Sie alle drei weg, um keine Zugangsdaten zu senden; "
+"ein explizit leerer Wert ist ein Fehler. Schlüssel müssen 1–4096 "
+"druckbare ASCII-Bytes enthalten. YAML-Werte müssen Zeichenfolgen sein; "
+"Leerzeichen bleiben erhalten. Fehlermeldungen zu ungültigen Werten geben "
+"den Schlüssel niemals aus. Hunter erfordern TLS für API-Schlüssel und "
+"senden `x-api-key` bei jedem Daten- und Verwaltungs-RPC sowie jedem "
+"Stream, auch nach einem Verbindungsaufbau."
+
+#: src/part5-advanced/security.md:516
+msgid ""
+"Use an environment variable to avoid placing the key directly in a "
+"command argument:"
+msgstr ""
+"Verwenden Sie eine Umgebungsvariable, damit der Schlüssel nicht direkt in "
+"einem Befehlsargument steht:"
+
+#: src/part5-advanced/security.md:525
+msgid ""
+"Hunters validate API keys and load TLS certificates, keys, and trust "
+"roots before opening capture, initializing persistent state, or starting "
+"VoIP admission. Explicit TLS settings cannot be combined with `--"
+"insecure`. With `LIPPYCAT_PRODUCTION=true` (case-insensitive), hunters "
+"reject both `--insecure` and `--tls-skip-verify`."
+msgstr ""
+"Hunter validieren API-Schlüssel und laden TLS-Zertifikate, Schlüssel und "
+"Vertrauensanker, bevor sie die Paketerfassung öffnen, persistenten "
+"Zustand initialisieren oder die VoIP-Zulassung starten. Explizite TLS-"
+"Einstellungen können nicht mit `--insecure` kombiniert werden. Bei "
+"`LIPPYCAT_PRODUCTION=true` (ohne Beachtung der Groß- und Kleinschreibung) "
+"weisen Hunter sowohl `--insecure` als auch `--tls-skip-verify` zurück."
+
+#: src/part5-advanced/troubleshooting.md:1113
+msgid ""
+"Place the config file in one of the expected locations under the "
+"effective user's home (in priority order):"
+msgstr ""
+"Legen Sie die Konfigurationsdatei an einem der erwarteten Speicherorte im "
+"Home-Verzeichnis des effektiven Benutzers ab (in Prioritätsreihenfolge):"
+
+#: src/part5-advanced/troubleshooting.md:1114
+#: src/appendices/command-reference.md:72
+msgid "`~/.config/lippycat/config.yaml`"
+msgstr "`~/.config/lippycat/config.yaml`"
+
+#: src/part5-advanced/troubleshooting.md:1115
+msgid "`~/.config/lippycat.yaml`"
+msgstr "`~/.config/lippycat.yaml`"
+
+#: src/part5-advanced/troubleshooting.md:1116
+msgid "`~/.lippycat.yaml`"
+msgstr "`~/.lippycat.yaml`"
+
+#: src/part5-advanced/troubleshooting.md:1118
+msgid ""
+"Or specify it explicitly. A missing, unreadable, or malformed selected "
+"file is a startup error; fix that file or select a different path:"
+msgstr ""
+"Oder geben Sie die Datei explizit an. Eine fehlende, unlesbare oder "
+"fehlerhafte ausgewählte Datei führt zu einem Startfehler; korrigieren Sie "
+"die Datei oder wählen Sie einen anderen Pfad:"
+
+#: src/appendices/command-reference.md:68
+msgid ""
+"These flags apply to all commands. See [Configuration File Locations]"
+"(config-reference.md#configuration-file-locations) for effective-user "
+"home discovery, exclusive explicit paths, and selected-file errors."
+msgstr ""
+"Diese Flags gelten für alle Befehle. Unter [Speicherorte der "
+"Konfigurationsdateien](config-reference.md#configuration-file-locations) "
+"werden die Suche im Home-Verzeichnis des effektiven Benutzers, die "
+"ausschließliche Auswahl expliziter Pfade und Fehler bei ausgewählten "
+"Dateien erläutert."
+
+#: src/appendices/config-reference.md:7
+msgid ""
+"lippycat selects a configuration file from the following locations, in "
+"order of priority:"
+msgstr ""
+"lippycat wählt eine Konfigurationsdatei an den folgenden Speicherorten in "
+"dieser Prioritätsreihenfolge aus:"
+
+#: src/appendices/config-reference.md:437
+msgid "`hunter.api_key`"
+msgstr "`hunter.api_key`"
+
+#: src/appendices/config-reference.md:437
+msgid "Optional API key for processor authentication; requires TLS."
+msgstr ""
+"Optionaler API-Schlüssel zur Authentifizierung am Prozessor; erfordert "
+"TLS."

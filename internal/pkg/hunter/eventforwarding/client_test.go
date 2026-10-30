@@ -215,6 +215,8 @@ func TestHandleControlAcceptsCumulativeAckFromPreviousStream(t *testing.T) {
 		require.True(t, result.Stored)
 	}
 
+	require.NoError(t, spool.MarkOffered("hunter", "session", 3))
+
 	// On reconnect, the receiver can deduplicate the first retransmission and
 	// cumulatively ACK later batches that it durably admitted on the old stream.
 	_, highest, rewind, err := client.handleControl(context.Background(), controlResult{control: &eventsv1.EventIngressControl{
@@ -252,7 +254,10 @@ func TestHandleControlRejectsMalformedNackRanges(t *testing.T) {
 }
 
 func TestHandleControlAcceptsUnorderedOverlappingNackRanges(t *testing.T) {
-	client, _ := newTestClient(t)
+	client, spool := newTestClient(t)
+	_, err := client.Enqueue(ingressBatch(3))
+	require.NoError(t, err)
+	require.NoError(t, spool.MarkOffered("hunter", "session", 3))
 	_, highest, rewind, err := client.handleControl(context.Background(), controlResult{control: &eventsv1.EventIngressControl{
 		Kind: eventsv1.EventIngressControlKind_EVENT_INGRESS_CONTROL_KIND_NACK,
 		NackBatchRanges: []*eventsv1.SequenceRange{

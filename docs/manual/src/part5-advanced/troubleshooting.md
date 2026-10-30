@@ -1110,12 +1110,12 @@ python3 -c "import yaml; yaml.safe_load(open('config.yaml'))"
 
 **Solution:**
 
-1. Place the config file in one of the expected locations (in priority order):
-   - `$HOME/.config/lippycat/config.yaml`
-   - `$HOME/.config/lippycat.yaml`
-   - `$HOME/.lippycat.yaml`
+1. Place the config file in one of the expected locations under the effective user's home (in priority order):
+   - `~/.config/lippycat/config.yaml`
+   - `~/.config/lippycat.yaml`
+   - `~/.lippycat.yaml`
 
-2. Or specify it explicitly:
+2. Or specify it explicitly. A missing, unreadable, or malformed selected file is a startup error; fix that file or select a different path:
 
    <!-- i18n:skip -->
 

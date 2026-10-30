@@ -57,6 +57,7 @@ security:
 ```
 
 **Key Requirements:**
+
 - Keys should be cryptographically random (minimum 32 characters recommended)
 - Use a secure key generator (e.g., `openssl rand -base64 32`)
 - Never commit keys to version control
@@ -72,6 +73,7 @@ This enables API key authentication using keys defined in the config file.
 ### Production Mode Enforcement
 
 When `LIPPYCAT_PRODUCTION=true` is set, the processor requires **either**:
+
 - Mutual TLS (`--tls-client-auth`), **or**
 - API key authentication (`--api-key-auth`)
 
@@ -84,29 +86,37 @@ Without one of these, the processor will refuse to start.
 Hunters must provide an API key when connecting to a processor with API key authentication enabled.
 
 **Via Flag:**
+
 ```bash
 lc hunt --processor processor:55555 \
-  --api-key "hunter-production-abc123def456"
+  --tls-ca ca.crt --api-key "$HUNTER_API_KEY"
 ```
 
 **Via Config File:**
+
 ```yaml
 hunter:
   processor_addr: "processor:55555"
-  api_key: "hunter-production-abc123def456"
+  api_key: "replace-with-your-secret"
+  tls:
+    ca_file: "ca.crt"
 ```
 
 **Via Environment Variable:**
+
 ```bash
-export LIPPYCAT_API_KEY="hunter-production-abc123def456"
-lc hunt --processor processor:55555
+LIPPYCAT_HUNTER_API_KEY="$HUNTER_API_KEY" lc hunt \
+  --processor processor:55555 --tls-ca ca.crt
 ```
+
+Explicit `--api-key` takes precedence over `LIPPYCAT_HUNTER_API_KEY`, then YAML `hunter.api_key`. Omit all three to send no credential. An explicitly empty value is rejected. Keys must contain 1–4096 printable ASCII bytes. YAML values must be strings; whitespace is preserved. Malformed-value errors never echo the secret. Hunters require TLS and attach `x-api-key` to every data and management RPC and stream, including reconnects. Validation happens before capture or persistent state is initialized.
 
 ### TUI Configuration
 
 TUI clients must provide an API key when connecting to remote processors:
 
 **Via Flag:**
+
 ```bash
 lc tui --remote \
   --nodes-file nodes.yaml \
@@ -114,6 +124,7 @@ lc tui --remote \
 ```
 
 **Via Config File:**
+
 ```yaml
 tui:
   remote: true
@@ -122,6 +133,7 @@ tui:
 ```
 
 **Via Environment Variable:**
+
 ```bash
 export LIPPYCAT_API_KEY="tui-monitoring-jkl345mno678"
 lc tui --remote --nodes-file nodes.yaml
@@ -140,6 +152,7 @@ openssl rand -base64 32
 ```
 
 **Best Practices:**
+
 - Generate unique keys for each hunter/client group
 - Use descriptive descriptions for audit trails
 - Rotate keys periodically
@@ -177,12 +190,14 @@ Successful authentications are logged at debug level:
 ### When to Use API Key Authentication
 
 **Suitable for:**
+
 - Development and testing environments
 - Internal networks with controlled access
 - Environments where certificate management is impractical
 - Combined with TLS encryption for transport security
 
 **Not suitable for:**
+
 - Public-facing deployments without TLS
 - Environments with strict compliance requirements (prefer mTLS)
 - Untrusted networks
@@ -199,15 +214,15 @@ Successful authentications are logged at debug level:
 
 ### Comparison with mTLS
 
-| Feature | API Key Auth | Mutual TLS |
-|---------|-------------|------------|
-| **Ease of setup** | Simple | Complex |
-| **Key management** | Manual rotation | Certificate lifecycle |
-| **Transport security** | Requires separate TLS | Built-in |
-| **Identity verification** | Key-based | Certificate-based |
-| **Compliance** | May not meet requirements | Industry standard |
-| **Performance** | Minimal overhead | TLS handshake overhead |
-| **Audit trail** | Logged by description | Logged by CN/DN |
+| Feature                   | API Key Auth              | Mutual TLS             |
+| ------------------------- | ------------------------- | ---------------------- |
+| **Ease of setup**         | Simple                    | Complex                |
+| **Key management**        | Manual rotation           | Certificate lifecycle  |
+| **Transport security**    | Requires separate TLS     | Built-in               |
+| **Identity verification** | Key-based                 | Certificate-based      |
+| **Compliance**            | May not meet requirements | Industry standard      |
+| **Performance**           | Minimal overhead          | TLS handshake overhead |
+| **Audit trail**           | Logged by description     | Logged by CN/DN        |
 
 ## Method-Role Mapping
 
@@ -215,31 +230,31 @@ The following table shows which role is required for each gRPC method:
 
 ### Data Service Methods (`lippycat.data.DataService`)
 
-| Method | Required Role | Description |
-|--------|--------------|-------------|
-| `StreamPackets` | `hunter` | Bidirectional stream for packet transmission |
-| `SubscribePackets` | `subscriber` | Subscribe to packet stream |
-| `SubscribeCorrelatedCalls` | `subscriber` | Subscribe to correlated call updates |
+| Method                     | Required Role | Description                                  |
+| -------------------------- | ------------- | -------------------------------------------- |
+| `StreamPackets`            | `hunter`      | Bidirectional stream for packet transmission |
+| `SubscribePackets`         | `subscriber`  | Subscribe to packet stream                   |
+| `SubscribeCorrelatedCalls` | `subscriber`  | Subscribe to correlated call updates         |
 
 ### Management Service Methods (`lippycat.management.ManagementService`)
 
-| Method | Required Role | Description |
-|--------|--------------|-------------|
-| `RegisterHunter` | `hunter` | Register hunter with processor |
-| `RegisterProcessor` | `hunter` | Register downstream processor |
-| `Heartbeat` | `hunter` | Maintain connection and report status |
-| `GetFilters` | `hunter` | Retrieve current filter configuration |
-| `SubscribeFilters` | `hunter` | Stream for real-time filter updates |
-| `GetHunterStatus` | `subscriber` | Get status of connected hunters |
-| `ListAvailableHunters` | `subscriber` | List hunters available for subscription |
-| `GetTopology` | `subscriber` | Get complete downstream topology |
-| `SubscribeTopology` | `subscriber` | Subscribe to topology changes |
-| `GetFiltersFromProcessor` | `subscriber` | Query filters from specific processor |
-| `RequestAuthToken` | `subscriber` | Request auth token for proxied operations |
-| `UpdateFilter` | `admin` | Add or modify a filter |
-| `DeleteFilter` | `admin` | Remove a filter |
-| `UpdateFilterOnProcessor` | `admin` | Update filter on specific processor |
-| `DeleteFilterOnProcessor` | `admin` | Delete filter from specific processor |
+| Method                    | Required Role | Description                               |
+| ------------------------- | ------------- | ----------------------------------------- |
+| `RegisterHunter`          | `hunter`      | Register hunter with processor            |
+| `RegisterProcessor`       | `hunter`      | Register downstream processor             |
+| `Heartbeat`               | `hunter`      | Maintain connection and report status     |
+| `GetFilters`              | `hunter`      | Retrieve current filter configuration     |
+| `SubscribeFilters`        | `hunter`      | Stream for real-time filter updates       |
+| `GetHunterStatus`         | `subscriber`  | Get status of connected hunters           |
+| `ListAvailableHunters`    | `subscriber`  | List hunters available for subscription   |
+| `GetTopology`             | `subscriber`  | Get complete downstream topology          |
+| `SubscribeTopology`       | `subscriber`  | Subscribe to topology changes             |
+| `GetFiltersFromProcessor` | `subscriber`  | Query filters from specific processor     |
+| `RequestAuthToken`        | `subscriber`  | Request auth token for proxied operations |
+| `UpdateFilter`            | `admin`       | Add or modify a filter                    |
+| `DeleteFilter`            | `admin`       | Remove a filter                           |
+| `UpdateFilterOnProcessor` | `admin`       | Update filter on specific processor       |
+| `DeleteFilterOnProcessor` | `admin`       | Delete filter from specific processor     |
 
 **Note:** Admin role satisfies all requirements.
 
@@ -250,6 +265,7 @@ The following table shows which role is required for each gRPC method:
 **Problem:** `Authentication failed: invalid API key`
 
 **Solutions:**
+
 1. Verify the API key is correct (check for typos)
 2. Ensure the key is defined in the processor's config file
 3. Check if the processor was restarted after config changes
@@ -258,6 +274,7 @@ The following table shows which role is required for each gRPC method:
 **Problem:** `Authentication failed: insufficient permissions`
 
 **Solutions:**
+
 1. Check the role of your API key
 2. Ensure hunter keys are used for hunters, subscriber keys for TUI
 3. Consider using an admin key if multiple roles are needed
@@ -265,9 +282,10 @@ The following table shows which role is required for each gRPC method:
 **Problem:** `Authentication failed: missing API key in metadata`
 
 **Solutions:**
+
 1. Ensure `--api-key` flag is provided
 2. Check config file has `api_key` field set
-3. Verify environment variable `LIPPYCAT_API_KEY` is exported
+3. For hunters, verify `LIPPYCAT_HUNTER_API_KEY` is exported; other clients use their documented credential setting
 4. Ensure the hunter/TUI client is sending the key in metadata
 
 ### Configuration Issues
@@ -338,15 +356,18 @@ lc watch remote \
 ### Package: `internal/pkg/auth`
 
 **Files:**
+
 - `types.go` - Core types (Config, APIKey, Role, errors)
 - `validator.go` - API key validation logic
 - `interceptor.go` - gRPC interceptors for authentication
 - `validator_test.go` - Unit tests
 
 **Integration Points:**
+
 - `internal/pkg/processor/processor.go` - Adds interceptors to gRPC server
 - `cmd/process/process.go` - Loads config and passes to processor
-- `cmd/hunt/hunt.go` - Sends API key in metadata (future)
+- `cmd/hunt/hunt.go` - Resolves hunter API keys before runtime initialization
+- `internal/pkg/hunter/connection` - Sends API key metadata on data and management RPCs and streams
 - `cmd/tui/tui.go` - Sends API key in metadata (future)
 
 ### gRPC Metadata

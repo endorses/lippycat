@@ -15,6 +15,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/failover"
 	"github.com/endorses/lippycat/internal/pkg/hunter"
 	"github.com/endorses/lippycat/internal/pkg/logger"
+	"github.com/endorses/lippycat/internal/pkg/tlsutil"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )
@@ -137,6 +138,7 @@ func init() {
 	// TLS configuration (security) - persistent for subcommands
 	// TLS is enabled by default unless --insecure is explicitly set
 	HuntCmd.PersistentFlags().StringVar(&tlsCertFile, "tls-cert", "", "Path to client TLS certificate (for mutual TLS)")
+	HuntCmd.PersistentFlags().String("api-key", "", "Processor API key (prefer LIPPYCAT_HUNTER_API_KEY to avoid shell history)")
 	HuntCmd.PersistentFlags().StringVar(&tlsKeyFile, "tls-key", "", "Path to client TLS key (for mutual TLS)")
 	HuntCmd.PersistentFlags().StringVar(&tlsCAFile, "tls-ca", "", "Path to CA certificate for server verification")
 	HuntCmd.PersistentFlags().BoolVar(&tlsSkipVerify, "tls-skip-verify", false, "Skip TLS certificate verification (INSECURE - testing only)")
@@ -182,6 +184,8 @@ func init() {
 	_ = viper.BindPFlag("hunter.disk_buffer.dir", HuntCmd.PersistentFlags().Lookup("disk-buffer-dir"))
 	_ = viper.BindPFlag("hunter.disk_buffer.max_mb", HuntCmd.PersistentFlags().Lookup("disk-buffer-max-mb"))
 	_ = viper.BindPFlag("hunter.tls.cert_file", HuntCmd.PersistentFlags().Lookup("tls-cert"))
+	_ = viper.BindPFlag("hunter.api_key", HuntCmd.PersistentFlags().Lookup("api-key"))
+	_ = viper.BindEnv("hunter.api_key", "LIPPYCAT_HUNTER_API_KEY")
 	_ = viper.BindPFlag("hunter.tls.key_file", HuntCmd.PersistentFlags().Lookup("tls-key"))
 	_ = viper.BindPFlag("hunter.tls.ca_file", HuntCmd.PersistentFlags().Lookup("tls-ca"))
 	_ = viper.BindPFlag("hunter.tls.skip_verify", HuntCmd.PersistentFlags().Lookup("tls-skip-verify"))
@@ -213,7 +217,7 @@ func runHuntProtocol(cmd *cobra.Command, args []string, protocol, effectiveBPF s
 	logger.Info("Starting lippycat in hunter mode", "protocol", protocol)
 
 	// Production mode enforcement: check early before creating config
-	productionMode := os.Getenv("LIPPYCAT_PRODUCTION") == "true"
+	productionMode := tlsutil.ProductionMode()
 	if productionMode {
 		if cmdutil.GetBoolConfig("insecure", insecureAllowed) {
 			return fmt.Errorf("LIPPYCAT_PRODUCTION=true does not allow --insecure flag")
@@ -228,6 +232,9 @@ func runHuntProtocol(cmd *cobra.Command, args []string, protocol, effectiveBPF s
 	}
 	if configure != nil {
 		configure(&config)
+	}
+	if err := hunter.ValidateSecurityConfig(config); err != nil {
+		return err
 	}
 
 	// Validate TLS configuration: CA file required when TLS is enabled

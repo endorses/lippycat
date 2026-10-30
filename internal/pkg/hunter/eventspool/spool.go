@@ -118,6 +118,7 @@ type manifest struct {
 	PendingLosses                                              []*eventsv1.EventLoss `json:"pending_losses,omitempty"`
 	SourceNodeID, ProducerSessionID                            string
 	LastEventSequence, LastBatchSequence, RetiredBatchSequence uint64
+	OfferedBatchSequence                                       uint64         `json:"offered_batch_sequence,omitempty"`
 	SessionPolicy                                              *SessionPolicy `json:"session_policy,omitempty"`
 }
 type transaction struct {
@@ -128,6 +129,7 @@ type transaction struct {
 	PendingLosses                                              []*eventsv1.EventLoss `json:"pending_losses,omitempty"`
 	SourceNodeID, ProducerSessionID                            string
 	LastEventSequence, LastBatchSequence, RetiredBatchSequence uint64
+	OfferedBatchSequence                                       uint64         `json:"offered_batch_sequence,omitempty"`
 	SessionPolicy                                              *SessionPolicy `json:"session_policy,omitempty"`
 	ResetSession                                               bool           `json:"reset_session,omitempty"`
 }
@@ -198,6 +200,7 @@ type Spool struct {
 	identitySet, homogeneous                                                  bool
 	singleSource, singleProducer                                              string
 	lastEventSequence, lastBatchSequence, retiredBatchSequence                uint64
+	offeredBatchSequence                                                      uint64
 	checkpointRecordBase                                                      int
 	commitCount                                                               uint64
 	sessionPolicy                                                             *SessionPolicy
@@ -388,6 +391,9 @@ func (s *Spool) loadManifest(m manifest) error {
 	if m.LastEventSequence < observedEvent {
 		return errors.New("read event spool manifest: high-water marks underreport active state")
 	}
+	if m.OfferedBatchSequence > m.LastBatchSequence {
+		return errors.New("read event spool manifest: offered batch sequence exceeds high-water mark")
+	}
 	if m.RetiredBatchSequence > m.LastBatchSequence {
 		return errors.New("read event spool manifest: retired batch sequence exceeds high-water mark")
 	}
@@ -403,6 +409,7 @@ func (s *Spool) loadManifest(m manifest) error {
 	s.singleSource, s.singleProducer = m.SourceNodeID, m.ProducerSessionID
 	s.lastEventSequence, s.lastBatchSequence = m.LastEventSequence, m.LastBatchSequence
 	s.retiredBatchSequence = m.RetiredBatchSequence
+	s.offeredBatchSequence = m.OfferedBatchSequence
 	if m.SessionPolicy != nil {
 		copyPolicy := *m.SessionPolicy
 		s.sessionPolicy = &copyPolicy
@@ -739,12 +746,66 @@ func (s *Spool) RetainLosses(losses []*eventsv1.EventLoss) (RetentionResult, err
 	return RetentionResult{Committed: committed}, err
 }
 
+// MarkOffered durably records send admission before the network write. A send
+// failure cannot prove the peer did not receive the message; this frontier is
+// therefore retained across stream replacement and restart.
+func (s *Spool) MarkOffered(source, session string, sequence uint64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.mutable(); err != nil {
+		return err
+	}
+	if !s.singleSession(source, session) || sequence == 0 || sequence > s.lastBatchSequence {
+		return errors.New("mark offered event batch: invalid session or sequence")
+	}
+	if sequence <= s.offeredBatchSequence {
+		return nil
+	}
+	if _, ok := s.index[identityKey(source, session, sequence)]; !ok {
+		return errors.New("mark offered event batch: batch is not retained")
+	}
+	return s.commit(transaction{Version: manifestVersion, Generation: s.generation, Sequence: s.txSequence + 1, OfferedBatchSequence: sequence, PendingLosses: cloneLosses(s.pendingLosses)})
+}
+
+// OfferedThrough returns the historical frontier for this fixed producer.
+func (s *Spool) OfferedThrough(source, session string) (uint64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.mutable(); err != nil {
+		return 0, err
+	}
+	if !s.identitySet {
+		return 0, nil
+	}
+	if !s.singleSession(source, session) {
+		return 0, errors.New("event offered frontier: producer identity mismatch")
+	}
+	return s.offeredBatchSequence, nil
+}
+
+// AckOffered rejects an ACK outside durable send history before changing custody.
+func (s *Spool) AckOffered(source, session string, sequence uint64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.mutable(); err != nil {
+		return err
+	}
+	if sequence > s.offeredBatchSequence || s.identitySet && !s.singleSession(source, session) {
+		return errors.New("event ACK exceeds durable offered history or has wrong identity")
+	}
+	return s.ackLocked(source, session, sequence)
+}
+
 func (s *Spool) Ack(source, session string, sequence uint64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.mutable(); err != nil {
 		return err
 	}
+	return s.ackLocked(source, session, sequence)
+}
+
+func (s *Spool) ackLocked(source, session string, sequence uint64) error {
 	s.retryKnownCleanup()
 	var remove []string
 	retired := s.retiredBatchSequence
@@ -1023,6 +1084,7 @@ func (s *Spool) Recover() error {
 	s.singleSource, s.singleProducer = "", ""
 	s.lastEventSequence, s.lastBatchSequence = 0, 0
 	s.retiredBatchSequence = 0
+	s.offeredBatchSequence = 0
 	s.sessionPolicy = nil
 	s.cleanupErr = nil
 	s.orphanFailures = nil

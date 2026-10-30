@@ -90,8 +90,9 @@ func (a RemoteCallAssociation) SameSelection(b RemoteCallAssociation) bool {
 	return a.CallID == b.CallID && a.Lifetime == b.Lifetime && a.SelectionRevision == b.SelectionRevision && a.CapturePolicyRevision == b.CapturePolicyRevision && a.ProcessorID == b.ProcessorID && a.ControlGeneration == b.ControlGeneration && bytes.Equal(a.CaptureSelectionProof, b.CaptureSelectionProof)
 }
 
-// FilterSelectionProof freezes semantic filter definitions at direct matching.
-// Lease renewals preserve the proof; same-ID pattern replacement invalidates it.
+// FilterSelectionProof freezes process-local predicate lifetimes at direct
+// matching. Equivalent renewals preserve evidence; replacement, removal and
+// re-addition cannot restore an old proof. It is not durable signed authority.
 type FilterSelectionProof map[string][32]byte
 
 type SelectionProofMatcher interface {

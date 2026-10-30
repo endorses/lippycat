@@ -87,6 +87,7 @@ type Config struct {
 	Processors           []failover.Endpoint
 	Failover             failover.Config
 	HunterID             string
+	APIKey               string // Optional processor credential; never include in diagnostics.
 	Interfaces           []string
 	BPFFilter            string
 	BufferSize           int
@@ -174,6 +175,9 @@ type Hunter struct {
 
 // New creates a new hunter instance
 func New(config Config) (*Hunter, error) {
+	if err := ValidateSecurityConfig(config); err != nil {
+		return nil, err
+	}
 	policy, policyErr := eventconfig.Resolve(config.EventAnalysis)
 	if policyErr != nil {
 		return nil, fmt.Errorf("event analysis configuration: %w", policyErr)
@@ -484,6 +488,7 @@ func (h *Hunter) Start(ctx context.Context) error {
 	// Create and start connection manager (handles initial connect and reconnections)
 	h.connectionManager = connection.New(
 		connection.Config{
+			APIKey:             h.config.APIKey,
 			OpenPacketStream:   h.reliablePacketStreamFactory(),
 			OpenMediaRules:     h.openMediaRules,
 			InventoryEnabled:   h.config.EventAnalysis.Inventory.Enabled,

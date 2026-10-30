@@ -59,6 +59,7 @@ Most capture flags (`-i`, `-f`, `--sip-port`, `--rtp-port-range`) carry over. Wh
 | `--batch-size`                        | Packets per gRPC batch (default: 64)                                           |
 | `--batch-timeout`                     | Batch send timeout in ms (default: 100)                                        |
 | `--batch-queue-size`                  | Batch queue buffer (default: 1000)                                             |
+| `--api-key`                           | Optional processor API key; requires TLS                                       |
 | `--tls-cert`, `--tls-key`, `--tls-ca` | TLS certificates                                                               |
 | `--insecure`                          | Disable TLS (testing only)                                                     |
 | `--disk-buffer`                       | Enable disk overflow buffer                                                    |
@@ -561,7 +562,9 @@ sudo lc hunt --processor processor:55555 -i eth0 \
 
 ## Configuration File {#configuration-file}
 
-All hunt flags can be set in `~/.config/lippycat/config.yaml`:
+Hunter settings can be set in YAML. See [Configuration File Locations](../appendices/config-reference.md#configuration-file-locations) for effective-user home discovery and selected-file errors.
+
+Hunter credentials use `--api-key`, `LIPPYCAT_HUNTER_API_KEY`, or `hunter.api_key`, in that precedence order. See [API Key Authentication](../part5-advanced/security.md#api-key-authentication) for validation and transport requirements.
 
 <!-- i18n:skip -->
 

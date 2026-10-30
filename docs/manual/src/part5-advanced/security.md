@@ -511,6 +511,19 @@ security:
 
 Clients send the key as gRPC metadata named `x-api-key`. In production mode, lippycat requires either mTLS or API key authentication when mutual TLS is not enabled.
 
+Hunter credentials use `--api-key`, `LIPPYCAT_HUNTER_API_KEY`, or YAML `hunter.api_key`, in that precedence order. Omit all three to send no credential; an explicitly empty value is an error. Keys must contain 1–4096 printable ASCII bytes. YAML values must be strings; whitespace is preserved. Invalid-value errors never echo the key. Hunters require TLS for API keys and send `x-api-key` on every data and management RPC and stream, including reconnects.
+
+Use an environment variable to avoid placing the key directly in a command argument:
+
+<!-- i18n:skip -->
+
+```bash
+LIPPYCAT_HUNTER_API_KEY="$HUNTER_API_KEY" lc hunt \
+  --processor processor:55555 --tls-ca ca.crt
+```
+
+Hunters validate API keys and load TLS certificates, keys, and trust roots before opening capture, initializing persistent state, or starting VoIP admission. Explicit TLS settings cannot be combined with `--insecure`. With `LIPPYCAT_PRODUCTION=true` (case-insensitive), hunters reject both `--insecure` and `--tls-skip-verify`.
+
 ## Decrypting Captured TLS Traffic {#decrypting-captured-tls-traffic}
 
 The previous sections covered TLS for lippycat's own gRPC connections. This section covers a different use case: decrypting TLS-encrypted traffic that lippycat has _captured_ — HTTPS, SMTPS, IMAPS, and other TLS-wrapped protocols flowing through the monitored network.

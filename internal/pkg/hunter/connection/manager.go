@@ -42,6 +42,7 @@ type Config struct {
 	OpenMediaRules   func(lifetimeCtx, setupCtx context.Context, conn grpc.ClientConnInterface) (func() error, error)
 	OpenPacketStream func(lifetimeCtx, setupCtx context.Context, conn grpc.ClientConnInterface) (data.DataService_StreamPacketsClient, error)
 	HunterID         string
+	APIKey           string // Optional processor credential; never include in diagnostics.
 	Interfaces       []string
 	BufferSize       int
 	BatchSize        int
@@ -316,11 +317,9 @@ func (m *Manager) connectionManager(wg *sync.WaitGroup) {
 		m.failStartup(errors.New("at least one processor is required"))
 		return
 	}
-	if m.config.TLSEnabled {
-		if _, err := m.buildTLSCredentials(); err != nil {
-			m.failStartup(fmt.Errorf("processor TLS configuration: %w", err))
-			return
-		}
+	if err := ValidateSecurityConfig(m.config); err != nil {
+		m.failStartup(err)
+		return
 	}
 	m.statusMu.Lock()
 	m.status.Candidates = append([]failover.Endpoint(nil), endpoints...)
@@ -513,9 +512,11 @@ func (m *Manager) connectAndRegister() error {
 	return nil
 }
 
-// connectToProcessor establishes gRPC connections
-func (m *Manager) connectToProcessor() error {
-	logger.Info("Connecting to processor", "addr", m.endpointAddress())
+// dialOptions supplies the shared transport and RPC policy for each generation.
+func (m *Manager) dialOptions() ([]grpc.DialOption, error) {
+	if err := ValidateSecurityConfig(m.config); err != nil {
+		return nil, err
+	}
 
 	// Create custom dialer with TCP keepalive
 	// This provides defense-in-depth with gRPC keepalive
@@ -569,7 +570,7 @@ func (m *Manager) connectToProcessor() error {
 	if m.config.TLSEnabled {
 		tlsCreds, err := m.buildTLSCredentials()
 		if err != nil {
-			return fmt.Errorf("failed to build TLS credentials: %w", err)
+			return nil, fmt.Errorf("failed to build TLS credentials: %w", err)
 		}
 		opts = append(opts, grpc.WithTransportCredentials(tlsCreds))
 		logger.Info("Using TLS for gRPC connection", "skip_verify", m.config.TLSSkipVerify)
@@ -578,6 +579,21 @@ func (m *Manager) connectToProcessor() error {
 		logger.Warn("Using insecure gRPC connection (no TLS)",
 			"security_risk", "packet data transmitted in cleartext")
 	}
+
+	if m.config.APIKey != "" {
+		opts = append(opts, grpc.WithPerRPCCredentials(apiKeyCredentials{key: m.config.APIKey}))
+	}
+
+	return opts, nil
+}
+
+// connectToProcessor establishes gRPC connections.
+func (m *Manager) connectToProcessor() error {
+	opts, err := m.dialOptions()
+	if err != nil {
+		return err
+	}
+	logger.Info("Connecting to processor", "addr", m.endpointAddress())
 
 	// Connect data channel
 	dataConn, err := grpc.NewClient(m.endpointAddress(), opts...)

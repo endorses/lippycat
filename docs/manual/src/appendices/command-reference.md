@@ -65,13 +65,13 @@ lc
 
 ## Global Flags {#global-flags}
 
-These flags apply to all commands.
+These flags apply to all commands. See [Configuration File Locations](config-reference.md#configuration-file-locations) for effective-user home discovery, exclusive explicit paths, and selected-file errors.
 
-| Flag        | Short | Type   | Default                              | Description               |
-| ----------- | ----- | ------ | ------------------------------------ | ------------------------- |
-| `--config`  | `-c`  | string | `$HOME/.config/lippycat/config.yaml` | Path to config file       |
-| `--help`    | `-h`  |        |                                      | Help for the command      |
-| `--version` | `-v`  |        |                                      | Print version information |
+| Flag        | Short | Type   | Default                          | Description               |
+| ----------- | ----- | ------ | -------------------------------- | ------------------------- |
+| `--config`  | `-c`  | string | `~/.config/lippycat/config.yaml` | Path to config file       |
+| `--help`    | `-h`  |        |                                  | Help for the command      |
+| `--version` | `-v`  |        |                                  | Print version information |
 
 ---
 
@@ -758,6 +758,7 @@ lc hunt [flags]
 | `--event-spool-max-bytes`         |       | uint     | `1073741824`                    | Spool byte limit (0 = unlimited)                                |
 | `--event-spool-max-age`           |       | duration | `24h`                           | Spool age limit (0 = unlimited)                                 |
 | `--event-spool-exhaustion-policy` |       | string   | `drop_oldest`                   | `drop_oldest` or `drop_new`                                     |
+| `--api-key`                       |       | string   |                                 | Optional processor API key; requires TLS                        |
 | `--id`                            | `-I`  | string   |                                 | Hunter identifier                                               |
 | `--interface`                     | `-i`  | string   | `any`                           | Network interface(s) to capture on                              |
 | `--filter`                        | `-f`  | string   |                                 | BPF filter expression                                           |

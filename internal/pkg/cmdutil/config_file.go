@@ -1,0 +1,95 @@
+package cmdutil
+
+import (
+	"fmt"
+	"os"
+	"os/user"
+	"path/filepath"
+	"strconv"
+
+	"github.com/spf13/cobra"
+	"github.com/spf13/viper"
+)
+
+// LoadConfigFile loads exactly one configuration file. An explicit path is
+// exclusive. Otherwise, the first existing supported path in the effective
+// user's home is selected; errors for that file never trigger a fallback.
+// An absent automatic configuration is valid and leaves defaults intact.
+func LoadConfigFile(v *viper.Viper, explicitPath string) error {
+	if explicitPath != "" {
+		return readConfigFile(v, explicitPath)
+	}
+
+	home, err := effectiveUserHome(os.Geteuid(), user.LookupId)
+	if err != nil {
+		return err
+	}
+	return loadConfigFileFromHome(v, home)
+}
+
+func effectiveUserHome(uid int, lookup func(string) (*user.User, error)) (string, error) {
+	account, err := lookup(strconv.Itoa(uid))
+	if err != nil {
+		return "", fmt.Errorf("look up effective user %d for configuration: %w", uid, err)
+	}
+	if account.HomeDir == "" || !filepath.IsAbs(account.HomeDir) {
+		return "", fmt.Errorf("effective user %d has no absolute home directory", uid)
+	}
+	return account.HomeDir, nil
+}
+
+func loadConfigFileFromHome(v *viper.Viper, home string) error {
+	for _, path := range []string{
+		filepath.Join(home, ".config", "lippycat", "config.yaml"),
+		filepath.Join(home, ".config", "lippycat.yaml"),
+		filepath.Join(home, ".lippycat.yaml"),
+	} {
+		// Lstat selects even a dangling symlink, so a broken selected file
+		// produces an error instead of silently using a lower-priority file.
+		if _, err := os.Lstat(path); err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return fmt.Errorf("inspect configuration file %q: %w", path, err)
+		}
+		return readConfigFile(v, path)
+	}
+	return nil
+}
+
+func readConfigFile(v *viper.Viper, path string) error {
+	v.SetConfigFile(path)
+	if err := v.ReadInConfig(); err != nil {
+		return fmt.Errorf("read configuration file %q: %w", path, err)
+	}
+	return nil
+}
+
+// InstallConfigLoader runs load before the selected persistent pre-run hook and
+// propagates configuration errors through Cobra. Wrapping each existing hook
+// preserves Cobra's nearest-parent hook behavior, including command groups that
+// define their own validation. Call after registering the command tree.
+func InstallConfigLoader(root *cobra.Command, load func() error) {
+	var install func(*cobra.Command)
+	install = func(command *cobra.Command) {
+		if command == root || command.PersistentPreRunE != nil || command.PersistentPreRun != nil {
+			runE, run := command.PersistentPreRunE, command.PersistentPreRun
+			command.PersistentPreRunE = func(cmd *cobra.Command, args []string) error {
+				if err := load(); err != nil {
+					return err
+				}
+				if runE != nil {
+					return runE(cmd, args)
+				}
+				if run != nil {
+					run(cmd, args)
+				}
+				return nil
+			}
+		}
+		for _, child := range command.Commands() {
+			install(child)
+		}
+	}
+	install(root)
+}

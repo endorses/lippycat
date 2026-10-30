@@ -89,12 +89,14 @@ type ApplicationFilter struct {
 	cidrTreeV6     *generics_tree.TreeV6[string] // Radix tree for IPv6 CIDR matching (tag = filter ID)
 	hasCIDRFilters bool                          // Whether any CIDR filters are present
 
-	mu                    sync.RWMutex
-	enabled               bool
-	gpuACBuilt            bool // Whether GPU has default (SIPUser+PhoneNumber) AC automaton built
-	gpuSIPURIACBuilt      bool // Whether GPU has SIPURI AC automaton built
-	selectionFingerprints map[string][32]byte
-	noFilterPolicy        NoFilterPolicy // Policy when no filters are configured (allow/deny)
+	mu                             sync.RWMutex
+	enabled                        bool
+	gpuACBuilt                     bool // Whether GPU has default (SIPUser+PhoneNumber) AC automaton built
+	gpuSIPURIACBuilt               bool // Whether GPU has SIPURI AC automaton built
+	selectionFingerprints          map[string][32]byte
+	selectionDefinitions           map[string][32]byte
+	unfilteredSelectionFingerprint [32]byte
+	noFilterPolicy                 NoFilterPolicy // Policy when no filters are configured (allow/deny)
 }
 
 // NewApplicationFilter creates a new application-layer filter with optional GPU acceleration
@@ -114,35 +116,36 @@ func NewApplicationFilter(config *gpuaccel.GPUConfig) (*ApplicationFilter, error
 	}
 
 	af := &ApplicationFilter{
-		config:                  config,
-		detector:                detector.InitDefault(), // Use centralized detector for accurate protocol detection
-		sipUsers:                make([]parsedFilter, 0),
-		sipURIs:                 make([]parsedFilter, 0),
-		phoneNumbers:            make([]parsedFilter, 0),
-		ipAddresses:             make([]string, 0),
-		imsiFilters:             make(map[string]string),
-		imeiFilters:             make(map[string]string),
-		patterns:                make([]gpuaccel.GPUPattern, 0),
-		acPatterns:              make([]ahocorasick.Pattern, 0),
-		acMatcher:               ahocorasick.NewBufferedMatcherWithAlgorithm(acAlgorithm), // Aho-Corasick for SIP users
-		phoneMatcher:            phonematcher.New(),                                       // Bloom+hash for phone numbers (LI-optimized)
-		sipURIPatterns:          make([]ahocorasick.Pattern, 0),
-		sipURIMatcher:           ahocorasick.NewBufferedMatcherWithAlgorithm(acAlgorithm), // Separate AC for SIPURI
-		dnsMatcher:              filter.NewDNSMatcher(),                                   // DNS domain matcher
-		emailMatcher:            filter.NewEmailMatcher(),                                 // Email address/subject matcher
-		tlsMatcher:              filter.NewTLSMatcher(),                                   // TLS SNI/JA3/JA3S/JA4 matcher
-		tlsParser:               tls.NewParser(),                                          // TLS handshake parser
-		acPatternToFilterID:     make(map[int]string),
-		phoneNumberToFilterID:   make(map[string]string),
-		sipURIPatternToFilterID: make(map[int]string),
-		exactIPv4:               make(map[netip.Addr]string),
-		exactIPv6:               make(map[netip.Addr]string),
-		cidrTreeV4:              generics_tree.NewTreeV4[string](),
-		cidrTreeV6:              generics_tree.NewTreeV6[string](),
-		hasCIDRFilters:          false,
-		enabled:                 config != nil && config.Enabled,
-		gpuACBuilt:              false,
-		noFilterPolicy:          NoFilterPolicyAllow, // Default: allow all when no filters
+		config:                         config,
+		detector:                       detector.InitDefault(), // Use centralized detector for accurate protocol detection
+		sipUsers:                       make([]parsedFilter, 0),
+		sipURIs:                        make([]parsedFilter, 0),
+		phoneNumbers:                   make([]parsedFilter, 0),
+		ipAddresses:                    make([]string, 0),
+		imsiFilters:                    make(map[string]string),
+		imeiFilters:                    make(map[string]string),
+		patterns:                       make([]gpuaccel.GPUPattern, 0),
+		acPatterns:                     make([]ahocorasick.Pattern, 0),
+		acMatcher:                      ahocorasick.NewBufferedMatcherWithAlgorithm(acAlgorithm), // Aho-Corasick for SIP users
+		phoneMatcher:                   phonematcher.New(),                                       // Bloom+hash for phone numbers (LI-optimized)
+		sipURIPatterns:                 make([]ahocorasick.Pattern, 0),
+		sipURIMatcher:                  ahocorasick.NewBufferedMatcherWithAlgorithm(acAlgorithm), // Separate AC for SIPURI
+		dnsMatcher:                     filter.NewDNSMatcher(),                                   // DNS domain matcher
+		emailMatcher:                   filter.NewEmailMatcher(),                                 // Email address/subject matcher
+		tlsMatcher:                     filter.NewTLSMatcher(),                                   // TLS SNI/JA3/JA3S/JA4 matcher
+		tlsParser:                      tls.NewParser(),                                          // TLS handshake parser
+		acPatternToFilterID:            make(map[int]string),
+		phoneNumberToFilterID:          make(map[string]string),
+		sipURIPatternToFilterID:        make(map[int]string),
+		exactIPv4:                      make(map[netip.Addr]string),
+		exactIPv6:                      make(map[netip.Addr]string),
+		cidrTreeV4:                     generics_tree.NewTreeV4[string](),
+		cidrTreeV6:                     generics_tree.NewTreeV6[string](),
+		hasCIDRFilters:                 false,
+		enabled:                        config != nil && config.Enabled,
+		gpuACBuilt:                     false,
+		noFilterPolicy:                 NoFilterPolicyAllow, // Default: allow all when no filters
+		unfilteredSelectionFingerprint: newSelectionLifetime(),
 	}
 
 	// Initialize GPU accelerator if enabled
@@ -173,6 +176,7 @@ func (af *ApplicationFilter) SetNoFilterPolicy(policy NoFilterPolicy) {
 	defer af.publishAdmissionAndUnlock()
 
 	af.noFilterPolicy = policy
+	af.updateUnfilteredSelectionLocked()
 	logger.Info("No-filter policy updated", "policy", string(policy))
 }
 

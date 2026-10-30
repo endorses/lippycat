@@ -22,6 +22,7 @@ func TestHuntPersistentFlagContract(t *testing.T) {
 	assert.Contains(t, HuntCmd.Long, "lc hunt --processor processor.example.com:55555")
 
 	want := map[string]string{
+		"api-key":            "",
 		"dns-analysis-ports": "[53,5353]", "dns-notice-debounce": "5m0s", "dns-notice-max-domains": "5000", "dns-notice-max-source-ips": "64", "dns-notice-max-subdomains": "100", "dns-notice-retention": "1h0m0s", "dns-notice-threshold": "0.7", "dns-notices": "false",
 		"dhcp-association-max-bytes": "4194304", "dhcp-association-max-entries": "4096", "dhcp-association-timeout": "2m0s",
 		"ntp-association-max-bytes": "4194304", "ntp-association-max-entries": "4096", "ntp-association-timeout": "30s",
@@ -77,6 +78,7 @@ func TestHuntProtocolCLIContract(t *testing.T) {
 
 func TestHuntViperBindingContract(t *testing.T) {
 	bindings := map[string]*pflag.Flag{
+		"hunter.api_key":           HuntCmd.PersistentFlags().Lookup("api-key"),
 		"hunter.voip.sms.keywords": voipHuntCmd.Flags().Lookup("sms-keywords"), "hunter.voip.sms.keywords_file": voipHuntCmd.Flags().Lookup("sms-keywords-file"),
 		"hunter.voip.signalling_policy": voipHuntCmd.Flags().Lookup("signalling-policy"), "hunter.voip.media_policy": voipHuntCmd.Flags().Lookup("media-policy"),
 		"hunter.packets.delivery_profile": HuntCmd.PersistentFlags().Lookup("packet-delivery-profile"), "hunter.packets.ack_scope": HuntCmd.PersistentFlags().Lookup("packet-ack-scope"),
@@ -135,12 +137,12 @@ func bindingFixture(flagType, original string) string {
 
 func TestHuntRenderedHelpSnapshots(t *testing.T) {
 	want := map[string]string{
-		"hunt":  "d9103df06fd2e3240b99b5f6b8746eb8a4e54eee2bafd363446212ac3653f218",
-		"dns":   "772b083fe774c6a2ee9fc3b9b2ee4d214c84ba0c2e610d83e6a3b7b2a53e9585",
-		"http":  "84312331ae003a4a20daf2868ab36662175c077fc53a2e132b2cfb8b5335d0a5",
-		"tls":   "f43eb3185efd557e8740872829edb5ed033abda671d9913712f63d092463c8a1",
-		"email": "eab4836ec892aaf93a25a59bcb417e48854d6c0940560da217a0b4f6392a1cf0",
-		"voip":  "5181a5eb3c4b800aebfc78dee3adc5fb70664974434fb9e951a7908ecf9219cc",
+		"hunt":  "eabc93290e3ce1c929a18e539cfe3aee88d31645ee147bc7b43c424f8e19e8de",
+		"dns":   "b273a1c0368b66d1d618b835410ccc757c98111d616fc991e522a8ac7e3856e2",
+		"http":  "fee068cc6edc6b0b6cd922e9765a18c6521bac880f0d6b4f7f0b5d2420858384",
+		"tls":   "c27c86f20083eb01c1d25e521836efc59b6746e578f8cc7989bf887ba82cbb08",
+		"email": "933ef5c370eaddb35d1d537f418b6e823059732c10945399f7661ef2cb30f72c",
+		"voip":  "9d07405ceaaeff3e0b605d55d91bbeeac9caafe67de34224e03db73a3db4754a",
 	}
 	commands := map[string]*cobra.Command{"hunt": HuntCmd, "dns": dnsHuntCmd, "http": httpHuntCmd, "tls": tlsHuntCmd, "email": emailHuntCmd, "voip": voipHuntCmd}
 	for name, cmd := range commands {

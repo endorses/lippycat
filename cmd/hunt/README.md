@@ -262,6 +262,7 @@ Configure either a scalar processor or an ordered candidate list.
 
 **TLS/Security (TLS enabled by default):**
 
+- `--api-key` - Optional processor API key (requires TLS); also `LIPPYCAT_HUNTER_API_KEY` or YAML `hunter.api_key`
 - `--tls-cert` - Path to client TLS certificate (for mutual TLS)
 - `--tls-key` - Path to client TLS key (for mutual TLS)
 - `--tls-ca` - Path to CA certificate for server verification (required for TLS)
@@ -510,7 +511,7 @@ To add filters, configure them in the processor's filter file (see [cmd/process/
 
 ### Production Mode Enforcement
 
-Set `LIPPYCAT_PRODUCTION=true` to block the `--insecure` flag:
+Set `LIPPYCAT_PRODUCTION=true` to reject both `--insecure` and `--tls-skip-verify` for hunters. The value `true` is recognized case-insensitively:
 
 ```bash
 export LIPPYCAT_PRODUCTION=true
@@ -551,6 +552,19 @@ lc hunt --processor localhost:55555 --insecure
 ```
 
 **Security Warning:** Displays prominent banner when TLS is disabled.
+
+Hunters validate API keys and load TLS certificates, keys, and trust roots before opening capture, initializing persistent state, or starting VoIP admission. Explicit TLS settings cannot be combined with `--insecure`.
+
+### API Key Authentication
+
+Use `LIPPYCAT_HUNTER_API_KEY` with a TLS connection when the processor requires an API key:
+
+```bash
+LIPPYCAT_HUNTER_API_KEY="$HUNTER_API_KEY" lc hunt \
+  --processor processor:55555 --tls-ca ca.crt
+```
+
+An explicit `--api-key` overrides the environment, which overrides YAML `hunter.api_key`. Omit all three to send no credential. An explicitly empty value is an error. Keys must contain 1–4096 printable ASCII bytes. YAML values must be strings; whitespace is preserved. Invalid-value errors never echo the key. Hunters send the key as `x-api-key` on all data and management RPCs and streams, including reconnects. API keys require TLS.
 
 See [docs/SECURITY.md](../../docs/SECURITY.md#tls-transport-encryption) for complete TLS setup.
 
@@ -667,7 +681,13 @@ lc hunt --enable-voip-filter --gpu-backend cpu-simd
 
 ## Configuration File
 
-All flags can be specified in `~/.config/lippycat/config.yaml`:
+Automatic configuration discovery checks `~/.config/lippycat/config.yaml`, `~/.config/lippycat.yaml`, and `~/.lippycat.yaml`, in that order.
+
+An explicit `--config` path selects only that file. Otherwise, lippycat loads the first existing file in the list; missing automatic files are allowed. A selected file that cannot be read or parsed stops startup, without falling back or merging another file.
+
+Here, `~` means the effective user's account home, resolved independently of `HOME` and `SUDO_USER`. Under `sudo`, automatic discovery therefore uses the effective account's home; use `--config` to select another account's file explicitly.
+
+Hunter settings can be specified in YAML:
 
 ```yaml
 hunter:

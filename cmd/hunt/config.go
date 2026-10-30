@@ -4,6 +4,7 @@ package hunt
 
 import (
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/failover"
 	"github.com/endorses/lippycat/internal/pkg/filterpolicy"
 	"github.com/endorses/lippycat/internal/pkg/hunter"
+	"github.com/endorses/lippycat/internal/pkg/hunter/connection"
 	"github.com/endorses/lippycat/internal/pkg/protocolcatalog"
 	"github.com/endorses/lippycat/internal/pkg/voip"
 	"github.com/spf13/pflag"
@@ -53,6 +55,7 @@ func buildHunterConfig(spec hunterConfigSpec) hunter.Config {
 		EventAnalysis:              eventconfig.FromViper(viper.GetViper()),
 		ProcessorAddr:              cmdutil.GetStringConfig("hunter.processor_addr", processorAddr),
 		HunterID:                   cmdutil.GetStringConfig("hunter.hunter_id", hunterID),
+		APIKey:                     viper.GetString("hunter.api_key"),
 		Interfaces:                 cmdutil.GetStringSliceConfig("hunter.interfaces", interfaces),
 		BPFFilter:                  spec.bpfFilter,
 		BufferSize:                 cmdutil.GetIntConfig("hunter.buffer_size", bufferSize),
@@ -102,6 +105,11 @@ func buildHunterConfig(spec hunterConfigSpec) hunter.Config {
 
 func buildHunterConfigChecked(spec hunterConfigSpec) (hunter.Config, error) {
 	config := buildHunterConfig(spec)
+	key, err := resolveHunterAPIKey(viper.GetViper(), eventPolicyFlags)
+	if err != nil {
+		return hunter.Config{}, err
+	}
+	config.APIKey = key
 	if spec.voIPMode {
 		if err := viper.UnmarshalKey("hunter.voip.media_rules", &config.MediaRules); err != nil {
 			return hunter.Config{}, fmt.Errorf("decode hunter media rules: %w", err)
@@ -151,6 +159,37 @@ func buildHunterConfigChecked(spec hunterConfigSpec) (hunter.Config, error) {
 		}
 	}
 	return config, nil
+}
+
+func resolveHunterAPIKey(v *viper.Viper, flags *pflag.FlagSet) (string, error) {
+	var value any
+	provided := false
+	if flags != nil && flags.Lookup("api-key") != nil && flags.Changed("api-key") {
+		value = flags.Lookup("api-key").Value.String()
+		provided = true
+	} else if env, ok := os.LookupEnv("LIPPYCAT_HUNTER_API_KEY"); ok {
+		value, provided = env, true
+	} else {
+		value = v.Get("hunter.api_key")
+		provided = v.InConfig("hunter.api_key") || (value != nil && value != "")
+		// InConfig treats YAML null as missing. An explicit null credential is
+		// still a malformed setting and must not disable authentication silently.
+		if section, ok := v.Get("hunter").(map[string]any); ok {
+			_, present := section["api_key"]
+			provided = provided || present
+		}
+	}
+	if !provided {
+		return "", nil
+	}
+	key, ok := value.(string)
+	if !ok || key == "" {
+		return "", fmt.Errorf("hunter API key must contain 1–4096 printable ASCII bytes")
+	}
+	if err := connection.ValidateAPIKey(key); err != nil {
+		return "", err
+	}
+	return key, nil
 }
 
 func validateHunterForwardingConfig(config hunter.Config) error {

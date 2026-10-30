@@ -16,6 +16,7 @@ import (
 	"github.com/endorses/lippycat/cmd/sniff"
 	"github.com/endorses/lippycat/cmd/tap"
 	"github.com/endorses/lippycat/cmd/watch"
+	"github.com/endorses/lippycat/internal/pkg/cmdutil"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/version"
 	"github.com/spf13/cobra"
@@ -52,48 +53,28 @@ func addSubCommandPalattes() {
 }
 
 func init() {
-	cobra.OnInitialize(initConfig)
-
 	// Initialize structured logging
 	logger.Initialize()
 
 	addSubCommandPalattes()
+	cmdutil.InstallConfigLoader(rootCmd, initConfig)
 
-	rootCmd.PersistentFlags().StringVarP(&cfgFile, "config", "c", "", "config file (default is $HOME/.config/lippycat/config.yaml)")
+	rootCmd.PersistentFlags().StringVarP(&cfgFile, "config", "c", "", "config file (default: effective user's ~/.config/lippycat/config.yaml)")
 
 	rootCmd.Flags().BoolP("toggle", "t", false, "Help message for toggle")
 }
 
-func initConfig() {
-	if cfgFile != "" {
-		viper.SetConfigFile(cfgFile)
-	} else {
-		home, err := os.UserHomeDir()
-		cobra.CheckErr(err)
-
-		// Priority order for config files:
-		// 1. ~/.config/lippycat/config.yaml (preferred, with directory for other files)
-		// 2. ~/.config/lippycat.yaml (XDG standard)
-		// 3. ~/.lippycat.yaml (legacy)
-		viper.AddConfigPath(home + "/.config/lippycat")
-		viper.AddConfigPath(home + "/.config")
-		viper.AddConfigPath(home)
-		viper.SetConfigType("yaml")
-
-		// Try "config" name first (in ~/.config/lippycat/config.yaml)
-		viper.SetConfigName("config")
-		if err := viper.ReadInConfig(); err != nil {
-			// Fall back to "lippycat" name
-			viper.SetConfigName("lippycat")
-		}
-	}
-
+func initConfig() error {
 	viper.AutomaticEnv()
 
-	// Set defaults for capture configuration
-	viper.SetDefault("pcap_timeout_ms", 200) // 200ms default for pcap read timeout
+	// Set defaults for capture configuration.
+	viper.SetDefault("pcap_timeout_ms", 200)
 
-	if err := viper.ReadInConfig(); err == nil {
-		logger.Debug("using config file", "path", viper.ConfigFileUsed())
+	if err := cmdutil.LoadConfigFile(viper.GetViper(), cfgFile); err != nil {
+		return err
 	}
+	if path := viper.ConfigFileUsed(); path != "" {
+		logger.Debug("using config file", "path", path)
+	}
+	return nil
 }

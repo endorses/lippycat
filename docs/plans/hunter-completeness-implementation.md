@@ -1,0 +1,537 @@
+# Hunter completeness implementation plan
+
+Date: 2026-10-30
+
+Status: In progress; configuration, authentication, selection-lifetime and control-validation increments verified
+
+Branch: `main`
+
+Assessment baseline: `e774552d59df33c6c09bf02fdb505c020214637e`
+
+Research: [Hunter completeness assessment](../research/hunter-completeness-assessment.md)
+
+## Objective and scope
+
+Complete the hunter's capture, selection, analysis, transport, durability and
+diagnostic behavior using its existing architecture. Deliver usable live packet
+capture first, then complete the additional guarantees of reliable packets,
+protocol events, shared policy, individual analyzers and offline replay. Keep
+existing SIP/media negotiation, SMS, ECH, RADIUS, SSH, DNS notices, custody,
+private storage and failover implementations; extend their missing boundaries.
+
+This document plans implementation. Creating it does not complete any runtime
+task or establish executed behavior. Every task starts unchecked. During
+implementation, verify each task before checking it off, record concrete evidence
+in this file, format the affected files, and commit the implementation and plan
+updates together. Use meaningful filenames describing their responsibility.
+
+Include corresponding processor changes where a wire or storage boundary needs
+both peers. Implement applicable capture, analysis, policy, resource and diagnostic
+behavior in tap through shared components. Tap's local path remains free of an
+artificial hunter-to-local-processor gRPC hop. Preserve sniff/watch behavior where
+shared capture or parser code changes.
+
+No runtime rewrite, processor clustering, analysis-state replication, simultaneous
+multi-destination capture or automatic failback is included. Do not add throughput,
+CPU/RSS, soak or restart-performance gates. Enforce configured resource limits,
+cryptographic bounds, authorization, expiry and durability as correctness rules.
+Timing defaults below are configurable behavior, not performance qualifications.
+
+## Delivery sequence and dependencies
+
+| Phase | Deliverable                                                                  | Dependencies                                      |
+| ----- | ---------------------------------------------------------------------------- | ------------------------------------------------- |
+| 0     | Reconciled implementation inventory and compatibility decisions              | Assessment                                        |
+| 1     | Deterministic configuration, early security checks and API-key client        | 0                                                 |
+| 2     | Shared observation identity, clocks, ownership and accounting interfaces     | 0; typed settings from 1                          |
+| 3     | Coherent policy publication, continuous selection and final authority checks | 1–2                                               |
+| 4     | All-source live activation, complete link identity and transform provenance  | 1–2; policy boundary from 3                       |
+| 5     | Producer-wide resource bounds and reconstruction correctness                 | 2–4                                               |
+| 6     | Common bounded shutdown and capture-lifetime reconnect behavior              | 2–4; extend joins as later workers are added      |
+| 7     | Sender readiness, strict raw/event controls and persistent flow control      | 1–3, 6                                            |
+| 8     | Destination-bound durable recovery and persistent access state               | 2–3, 7; migration decisions from 0                |
+| 9     | Canonical signed-wire validation and coordinated compatibility               | 0, 3, 7–8                                         |
+| 10    | Stream-aware selection and complete protocol integration                     | 2–5, 7; applicable wire work from 9               |
+| 11    | Bounded hunter offline sources and replay lifecycle                          | 1–6, 10; applicable delivery work from 7–9        |
+| 12    | Complete telemetry, availability and fault-aware health                      | Interfaces from 2; instrumentation alongside 3–11 |
+| 13    | Integrated qualification, documentation and release evidence                 | Implemented scope from 1–12                       |
+
+The sequence describes shared prerequisites, not a requirement to postpone a
+focused fix until every earlier optional feature is complete. Configuration
+errors, capture activation, policy, resource enforcement and shutdown fixes can
+ship with their own checks. Optional profiles need their own completed dependency
+set and qualification; incomplete reliable/event/offline work must remain visibly
+unsupported rather than silently downgrade another mode.
+
+## Invariants throughout implementation
+
+- [ ] Preserve original captured bytes, lengths, time and source identity; identify derived representations separately and count an original observation once.
+- [ ] Keep local and remote capture restrictions conjunctive, remote BPF branches disjunctive within that family, and application selection independent of capture admission.
+- [ ] Make each selection decision use one effective immutable policy; neither scheduling hints nor media candidates grant output authority.
+- [ ] Never revive historical selection by reusing an ID, re-adding a predicate, changing an endpoint or relabeling a producer.
+- [ ] Preserve all directly matching IDs and distinguish inherited evidence; ambiguity must not assign arbitrary ownership or suppress an independent direct match.
+- [ ] Keep durable identity/content checks, commit-before-retirement, exact loss coverage, exclusive ownership and uncertainty barriers intact.
+- [ ] Keep all enabled state finite within its declared scope; workers, interfaces and observation domains share producer-wide reservations where limits are aggregate.
+- [ ] Retire each queue/payload reservation exactly once and keep policy rejection, kernel loss, packet loss and event loss distinguishable.
+- [ ] Maintain one active sender/control generation per route; cancelled or stale owners cannot mutate a replacement or outlive store ownership.
+- [ ] Preserve tap parity and build-tag isolation; optional LI, CUDA and live privileges must not become prerequisites for ordinary operation.
+
+These checklist items are verified during the affected phases and at integration;
+they are not assertions that the baseline already satisfies every invariant.
+
+## Phase 0 — Reconcile the baseline and define upgrade boundaries
+
+Primary files: [assessment](../research/hunter-completeness-assessment.md),
+[hunter runtime](../../internal/pkg/hunter/hunter.go),
+[protocol catalog](../../internal/pkg/protocolcatalog/catalog.go),
+[failover plan](hunter-processor-failover.md), and
+[event transport plan](structured-protocol-event-transport-and-tui.md).
+
+- [x] Recheck only findings affected by changes since the recorded baseline; attach fixes already present to their tests rather than reimplementing them.
+- [x] Inventory generic hunt and each protocol command, packet/event delivery modes, local/processor/shared policy ownership, supported backends/link formats and build tags.
+- [x] Record a capability matrix distinguishing implemented runtime behavior, command wiring, negotiated support and executed tests. Keep advanced SIP/media, SMS, ECH, RADIUS, SSH and DNS notices credited where already implemented.
+- [x] Identify consumers of shared capture/parser/policy APIs in tap, sniff, watch and processor so each change has an explicit integration owner.
+- [ ] Define upgrade behavior for changed defaults, ordinary queued selection proofs, legacy destination-less event spools, receipt/media signing inputs and producer identity. Record old/new peer and retained-data compatibility in this plan before changing a format.
+- [ ] Define reusable deterministic fixtures and observation barriers for configuration, publication, queue admission, actual send, durable receipt, final loss and shutdown. Reuse current test helpers and captures.
+- [ ] Check the latest stable release of any dependency/tool actually added or updated during implementation; retain an older version only for a recorded compatibility reason. Inspect applicable CI notices without introducing unrelated upgrades.
+
+Exit evidence: the affected call sites and storage/wire transitions are named,
+with compatibility outcomes and a bounded test list for each. No whole-project
+rewrite is required to make progress.
+
+### Reconciled inventory and integration ownership
+
+The implementation began at the assessment's exact baseline. The command and
+capability inventory below follows the protocol catalog and actual constructors;
+existing test coverage does not imply every remaining boundary is complete.
+
+| Command/capability | Current wiring                                                                                 | Existing evidence / remaining scope                                                                  |
+| ------------------ | ---------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| Generic hunt       | Shared capture, application filtering, packet/event runtime; optional GPU and disk settings    | Command configuration/runtime tests; activation and resource work remains                            |
+| DNS                | Port/query capture restrictions, domain selection and optional notices                         | `dns_notice_path_test.go`; legacy stream/correlation consolidation remains                           |
+| TLS/ECH            | SNI/fingerprint matcher and event TLS/ECH observations                                         | `eventanalysis/ech_test.go`; complete-field selection/fingerprint hardening remains                  |
+| HTTP               | Packet-local command processor; remote HTTP branches and HTTPS side products remain incomplete | CLI/configuration coverage; phase 10 owns framing and capability completion                          |
+| Email              | SMTP stream factory even when IMAP/POP3/all is requested                                       | CLI/configuration coverage; phase 10 owns protocol wiring/transactions                               |
+| RADIUS             | Dedicated configuration into common typed selection/forwarding                                 | `forwarding/radius_test.go`; capture-lifetime reconnect preservation remains                         |
+| VoIP/SMS           | SIP assembler, call/media tracker, selection proofs and bounded multipart machinery            | Admission/negotiation/retirement and `hunter_sms_test.go`; shared scope/lifetime integration remains |
+| SSH                | Common event runtime with negotiated SSH/HASSH; no dedicated hunter command                    | `ssh_path_test.go`; common overlap/scope work remains                                                |
+| Packet delivery    | Default best effort, optional reliable raw with destination and signed receipts                | Reliable integration and new raw-control tests; pacing/readiness/destination-access tasks remain     |
+| Event delivery     | API 1 / semantic revision 1, explicit reliable/memory-only negotiation and configured fallback | Negotiation/eventforwarding suites; destination binding, pacing and paused loss progress remain      |
+| Build/backend      | Hunt in `hunter`/`all`; libpcap live sources; CUDA opt-in stub/implementation separation       | Root smoke tests across six variants; cooked-v2/offline integration remains                          |
+
+Responsibility stays with the existing owners: `cmdutil` owns root discovery;
+`cmd/hunt` resolves hunter options; `hunter/connection` attaches transport-wide
+credentials; `hunter/filtering` and the shared application matcher own policy;
+`capture`/`pipeline` own source representations and reservations; shared analyzers
+serve hunter plus processor/tap/sniff/watch consumers; processor ingress verifies
+wire products. Tap uses these local components without local hunter gRPC.
+
+### Compatibility decisions for the first increment
+
+| Boundary                 | Implemented decision                                                                                                                                                                                        |
+| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Config loading           | First existing exact YAML path under effective-account home; selected errors are fatal; explicit paths exclusive; no file-format change                                                                     |
+| API keys                 | Optional additive setting; explicit empty/null/type-invalid settings rejected; flag > documented environment > selected file; TLS required; existing TLS 1.3 and reliable mTLS preserved                    |
+| Local selection evidence | Fresh opaque process-local lifetime per new/reintroduced predicate; equivalent continuous renewal preserves evidence; no durable proof/schema migration introduced                                          |
+| Event offer history      | Additive manifest/journal `offered_batch_sequence`; missing legacy field reads as zero, so replay proves fresh offers before ACK; identity/content remain unchanged                                         |
+| Event downgrade          | Older senders may discard additive offer history, requiring conservative replay on a later upgrade; they cannot claim the new future-ACK protection                                                         |
+| Raw controls             | Pointer presence distinguishes absent flow from explicit zero/CONTINUE; control-only and signed-zero readiness supported; receipt-only retains flow; ordinary ACK accepts zero or exact signed receipt echo |
+| Signing/dependencies     | Signed byte inputs, signing authorities and dependency versions unchanged in this increment                                                                                                                 |
+
+Destination-less event migration, durable selection provenance, new signing
+formats and changed defaults remain open under their owning phases. No endpoint
+or current configuration is used to invent historical destination authority.
+
+## Phase 1 — Resolve configuration and security before side effects
+
+Primary files: [root variants](../../cmd/root_hunter.go),
+[hunt settings](../../cmd/hunt/config.go),
+[configuration helpers](../../internal/pkg/cmdutil/config.go),
+[event settings](../../internal/pkg/eventconfig/config.go),
+[policy settings](../../internal/pkg/filterpolicy/config.go),
+[TLS utilities](../../internal/pkg/tlsutil/tlsutil.go), and
+[connection manager](../../internal/pkg/hunter/connection/manager.go).
+
+- [x] Centralize file discovery across applicable root variants: explicit path selects only that file; automatic discovery selects the first existing supported path under the effective user's home. Fail selected-file read/parse errors and distinguish them from no automatic file.
+- [ ] Resolve explicit CLI, documented environment, selected-file and default values in that order. Preserve explicit false/zero; do not let parser defaults override supplied values.
+- [ ] Bind documented `LIPPYCAT_` variables consistently, including dotted-key translation and packet/SIP/batch/kernel resource settings. Parse unsigned decimal counts, strict booleans, explicit-unit durations and typed list values without permissive coercion.
+- [ ] Merge complementary root/hunter alias leaves for `voip`, `events`, `packets` and `filter_policy`; accept identical duplicates and reject conflicting values or object/scalar shapes at one priority. Keep shared `http` and hunter selection `hunter.http` distinct.
+- [ ] Validate all resolved types, ranges, cross-field relationships, duration/byte multiplication and allocation overflow before capture, stores or retry loops. Reject negative batch capacity as an error instead of allowing a channel-allocation panic.
+- [ ] Validate interface/backend selection and TLS roots/client certificate-key pairs early. Normalize the production boolean case-insensitively and reject insecure production combinations before activation.
+- [x] Preserve verified TLS/mTLS for reliable raw delivery and the current TLS 1.3 floor. Record and test any explicit verified TLS 1.2 interoperability decision before changing the supported security policy; never weaken it automatically to connect a peer.
+- [x] Add a hunter API-key setting with 1–4,096 printable ASCII bytes; redact before formatting errors and attach `x-api-key` to registration, heartbeat, filters, policy/media controls, packet/event streams and reconnect RPCs. Keep credential use within the required transport policy.
+- [ ] Expose requested/effective values, units, scope and active/inapplicable/unsupported status in configuration diagnostics without secrets.
+- [ ] Introduce new settings with their owning implementation phases; until functional, reject explicit requests instead of exposing accepted but ineffective flags.
+
+### Behavior settings to implement
+
+| Setting                                      | Default / accepted behavior                                                    | Owning phase |
+| -------------------------------------------- | ------------------------------------------------------------------------------ | ------------ |
+| `hunter.no_filter_policy`                    | `deny`; explicit `allow` remains available within capture and authority bounds | 3            |
+| `hunter.capture.snaplen` / `--snaplen`       | 262,144 bytes; range 1–1,048,576                                               | 4            |
+| `hunter.capture_payload_bytes`               | 67,108,864 retained input bytes; regular share `floor(3 × total / 4)`          | 5            |
+| `hunter.sip_priority.port_hints`             | `false`; explicit cleartext configured-port hints                              | 5            |
+| `hunter.sip_priority.partial_prefix_hints`   | `false`; optional packet-local TCP prefix hint                                 | 5            |
+| `hunter.sip_priority.promotion_max_flows`    | 4,096 producer-wide bidirectional promotions                                   | 5            |
+| `hunter.sip_priority.promotion_idle_timeout` | `120s`; positive duration                                                      | 5            |
+| `hunter.shutdown_drain_timeout_ms`           | 5,000 ms; positive, no greater than total                                      | 6            |
+| `hunter.shutdown_timeout_ms`                 | 10,000 ms; positive total budget                                               | 6            |
+| `hunter.slow_interval_ms`                    | 100 ms between actual data admissions while SLOW                               | 7            |
+| `hunter.destination_access`                  | `enabled` or `blocked`; persisted destination state controls recovery          | 8            |
+| `hunter.offline.*`                           | Ordered files, finite repeat, reader limits and explicit replay policy         | 11           |
+
+Give new portable settings corresponding documented CLI/environment surfaces;
+environment names use `LIPPYCAT_` plus the uppercase full path with underscores.
+Document the deny-default behavior change and a concrete explicit-allow migration.
+
+Verification:
+
+- [ ] Exercise every setting through CLI, environment and YAML with effective-value assertions, including omitted versus explicit false/zero.
+- [x] Cover malformed/missing explicit files, selected-file failure without fallback and root/effective-home discovery.
+- [ ] Cover complementary/conflicting aliases and a shared processor object.
+- [ ] Cover malformed lower-priority values replaced by a valid override, unrelated invalid leaves, overflow, negative capacities and unsupported explicit capabilities with no capture/store side effects.
+- [x] Reject insecure reliable delivery, invalid trust roots, incomplete client certificate/key pairs and production verification bypass before capture or store side effects.
+- [x] Use an in-process authenticated peer to observe API-key metadata on every RPC family and reconnect, and assert credentials never appear in errors or default logs.
+
+## Phase 2 — Establish shared identity, clocks and ownership
+
+Primary modules: [capture](../../internal/pkg/capture),
+[pipeline](../../internal/pkg/pipeline),
+[event analysis](../../internal/pkg/eventanalysis),
+[detector](../../internal/pkg/detector), and
+[hunter statistics](../../internal/pkg/hunter/stats).
+
+- [ ] Define one observation identity containing producer/capture epoch, source/interface or file argument/section/interface identity, IP version, ordered VLAN identity and supported tunnel scope. Keep unknown scope distinct.
+- [ ] Carry identity through fragments, TCP streams, detector flows, SIP scheduling/predecessors, DNS/RADIUS correlation, mail buffers, media association and event generation.
+- [ ] Preserve original and derived packet representations explicitly, including original lengths/time/link type and transformation provenance. Define the decoded view used for matching.
+- [ ] Inject a coherent monotonic live clock and a per-pass capture-time high-water clock for replay. Keep credential validity, authorization, reconnect/pacing and shutdown on their own appropriate clocks.
+- [ ] Introduce shared producer-wide reservations for retained payload and separately bounded metadata; specify transfer/release ownership between input lanes, merger output, collector, decoder and transport/spool.
+- [ ] Define counter units, owner/reset lifetimes and observation boundaries now: original capture, selected product, intentional rejection, best-effort send, unique custody commit, event loss and final local packet loss.
+- [ ] Provide immutable snapshot/test barriers and a metric epoch without mutating custody, consuming a spool or advancing authority.
+
+Verification:
+
+- [ ] Feed identical tuples through separate interfaces/VLANs/tunnels/files/epochs and prove no correlation, promotion, identity inheritance or reassembly leakage.
+- [ ] Test backward packet timestamps, wall-clock jumps, expiry exactly at its deadline and independent authorization expiry during paused replay.
+- [ ] Exercise reservation transfers and all error/cancellation exits; check aggregate usage across multiple workers/domains rather than only each instance.
+
+## Phase 3 — Publish coherent policy and preserve selection lifetimes
+
+Primary files: [application filter](../../internal/pkg/hunter/application_filter.go),
+[selection proofs](../../internal/pkg/hunter/selection_proof.go),
+[policy manager](../../internal/pkg/hunter/filtering/manager.go),
+[pattern matching](../../internal/pkg/filtering),
+[forwarding](../../internal/pkg/hunter/forwarding/manager.go), and
+[VoIP integration](../../internal/pkg/voip).
+
+- [ ] Project enabled, exactly targeted rules into one effective policy before building every matcher, capture restriction and active-filter count. Reject malformed/unsupported active rules and contradictory duplicate IDs.
+- [ ] Distinguish an absent authoritative policy from initialized empty policy. Make empty allow/deny explicit; selectors for a different protocol must not become an empty policy.
+- [ ] Preserve local/remote BPF composition without attributing BPF as an application identity. Validate capture expressions before publication.
+- [ ] Build and validate a complete candidate off-path, coordinate capture installation and retained work, then publish atomically. Unify initial/snapshot/incremental rollback and rejected/pending/applied outcomes.
+- [x] Bind each selecting predicate to semantic definition and uninterrupted lifetime. Preserve equivalent renewals/description edits; invalidate changed, removed/re-added and allow-deny-allow evidence permanently for old bytes.
+- [ ] Carry reconstructable selection evidence through memory/disk queues and applicable restart/replay. Revalidate at final transport admission, trim revoked IDs and require a surviving original match. Never convert ordinary local evidence into signed durable authority.
+- [ ] Prevent newly enabled predicates from selecting previously retained bytes or earlier parts of a reconstructed message. Preserve capture-policy boundaries through asynchronous callbacks.
+- [ ] Return all matching IDs for overlapping CIDRs, duplicate exact addresses, normalized phones/fingerprints and mixed families. Keep direct and inherited attribution distinct and deduplicated.
+- [ ] Consolidate ASCII normalization and validation: SIP contains/prefix/suffix and escaped literal stars; whole-field domain/HTTP/email glob semantics; terminal-dot/host authority handling; phone schemes, international prefixes and punctuation; JA3/JA3S versus JA4 case rules.
+- [ ] Reject invalid patterns/escapes instead of reinterpretation, and preserve explicitly defined compound RADIUS AND semantics within ordinary selector OR composition.
+- [ ] Integrate applicable policy/lifetime checks with local tap publication, SIP/media/SMS buffers and processor-granted media; preserve independent direct selection under ambiguous inherited ownership.
+
+Verification:
+
+- [ ] Revoke/change/remove/re-add predicates while work waits in each memory/disk/SIP/event/reliable stage; cover equivalent renewal, partial revocation and allow-deny-allow.
+- [ ] Fail the second rule, BPF compilation or capture installation and verify no mixed old/new policy or partially rolled-back matcher remains.
+- [ ] Compare complete attribution sets across scalar/batch and advertised accelerated paths, including overlapping addresses/phones/fingerprints and malformed fields.
+- [ ] Test complete messages spanning publication boundaries and recovery of ordinary versus authenticated authority evidence.
+
+## Phase 4 — Make capture activation and packet provenance complete
+
+Primary files: [hunter capture manager](../../internal/pkg/hunter/capture/manager.go),
+[capture engine](../../internal/pkg/capture/capture.go),
+[live source](../../internal/pkg/capture/pcaptypes/live.go),
+[link types](../../third_party/gopacket/layers/enums.go), and
+[pipeline envelopes](../../internal/pkg/pipeline).
+
+- [ ] Extend the coordinated readiness/rollback path to ordinary live capture: every requested source must open, install restrictions and activate before reporting capture ready.
+- [ ] Return interface, privilege, backend and BPF failures to the CLI; close previously activated sources and keep local failures out of processor retry classification.
+- [ ] Thread snaplen through all live backends; report requested and effective values and fail an explicit unsupported request rather than silently truncating to a smaller backend limit.
+- [ ] Widen link-type handling end to end and add Linux cooked-v2 decoding/interface identity. Audit capture, envelopes, readers, adapters, protobuf conversion, PCAP writing and consumers for narrowing casts.
+- [ ] Replace fixed-order packet replacement with bounded traversal of supported encapsulations. Preserve original bytes/link type and describe each derived view and observation scope.
+- [ ] Define unsupported nesting/depth and malformed tunnel outcomes explicitly; opaque/unsupported content must not gain a positive semantic match.
+- [ ] Integrate the same source readiness, identity and provenance behavior in tap and applicable shared consumers.
+
+Verification:
+
+- [ ] Start multiple interfaces with one failing open or filter install; assert rollback and one local startup error with no partially active advertised hunter.
+- [ ] Exercise snaplen boundaries, captured/original length and timestamp preservation, Ethernet/cooked/cooked-v2/raw formats and interface identity.
+- [ ] Test supported nested VXLAN/ESP-NULL arrangements, depth exhaustion and malformed frames; verify raw output remains original while matching uses the declared derived view.
+
+## Phase 5 — Enforce resource envelopes and safe reconstruction
+
+Primary modules: [packet buffering](../../internal/pkg/capture/capture.go),
+[SIP classifier](../../internal/pkg/capture/sip_flow_classifier.go),
+[IPv4 reconstruction](../../internal/pkg/capture/defrag.go),
+[IPv6 reconstruction](../../internal/pkg/capture/ipv6defrag.go),
+[detector](../../internal/pkg/detector),
+[TCP engine](../../internal/pkg/reassembly), and
+[protocol buffers](../../internal/pkg/email/tcp_buffer.go).
+
+- [ ] Add shared retained-input byte admission and the regular-lane share while preserving separate packet capacities, SIP-first service, fallback counters and TCP predecessor ordering.
+- [ ] Bound merger/output/collector payload explicitly and release reservations exactly once through success, fallback, overflow, transfer, cancellation and forced shutdown. Count shared allocations once.
+- [ ] Make SIP promotion capacity, idle time, port hints and packet-local partial-prefix hints configurable. Use complete-prefix default, deterministic least-active eviction with insertion tie-break and scoped bidirectional keys.
+- [ ] Handle initial SYN versus SYN-ACK, FIN/RST and expiry-before-refresh correctly. Keep hinting independent of application reassembly and refresh only on qualifying traffic.
+- [ ] Harden IPv4: compare duplicate/overlapping bytes, invalidate conflicts, preserve the zero-offset header, validate non-final alignment and terminal bounds, expire before use and default to rejecting incoming work at quota.
+- [ ] Add IPv6 aggregate datagram/fragment/payload and per-datagram limits with early conflict invalidation and correct atomic-fragment handling. Share budgets across scoped owners rather than multiply them.
+- [ ] Expose fragment scopes, units/defaults, expiry/rejection/eviction reasons and optional explicit eviction policy through validated configuration.
+- [ ] Reject explicit unlimited detector settings in bounded operation and retain separate flow/cache/SIP-pair pressure, expiry and eviction diagnostics.
+- [ ] Refuse new general TCP connections at quota without flushing admitted streams. Consolidate payload/metadata accounting and preserve existing bidirectional SIP quota behavior across shards.
+- [ ] Detect conflicting TCP overlaps before interpreting retained bytes; identical retransmissions remain nonduplicating. Stop affected semantic interpretation after an unrecoverable gap/conflict.
+- [ ] Bound scoped mail sessions, total retained bytes and per-session content/contributors; implement stale-session cleanup and explicit loss instead of silent oldest-packet discard.
+
+Verification:
+
+- [ ] Exercise every configured limit at its boundary, over capacity and after release across multiple interfaces/workers; assert correct scope and no budget multiplication.
+- [ ] Preserve existing SIP priority/demotion/predecessor tests and add deterministic promotion eviction, deadline expiry and scope-collision cases.
+- [ ] Test duplicate versus conflicting IPv4/IPv6 fragments, alignment, atomic fragments, out-of-order completion and pressure without evicting existing work by default.
+- [ ] Test TCP identical/conflicting overlap, new-connection rejection without collateral flush and metadata exhaustion independently of payload exhaustion.
+- [ ] Check ownership/loss accounting after parser error, cancellation, EOF, timeout and shutdown; use race checks for affected concurrent owners.
+
+## Phase 6 — Unify shutdown and reconnect ownership
+
+Primary files: [CLI runtime](../../cmd/hunt/runtime.go),
+[hunter lifecycle](../../internal/pkg/hunter/hunter.go),
+[connection cleanup](../../internal/pkg/hunter/connection/manager.go), and
+[forwarding lifecycle](../../internal/pkg/hunter/forwarding/manager.go).
+
+- [ ] Replace protocol sleeps and conditional joins with one shutdown coordinator using the first stop request's monotonic origin, drain budget and total budget.
+- [ ] Fence new capture immediately; finalize bounded analyses, seal/drain work, retain unsettled durable records, then cancel and join every sender/receiver before store close.
+- [ ] Include nested heartbeat/control readers and late callbacks in ownership/join tracking. Repeated stops share the original deadline and cannot restart drain.
+- [ ] Return clean, incomplete-delivery, cleanup-failure and deadline-exceeded outcomes with unsettled responsibilities; preserve the original capture/auth/authority/durability error as the terminal cause.
+- [ ] Define safe deadline handling for uncooperative owners: fence mutation and retain exclusive store ownership until workers cannot access it. Do not turn a timed-out join into permission for concurrent store close.
+- [ ] Keep packet-derived DNS/RADIUS/SIP/mail and decoder state owned by capture lifetime; reconnect replaces stream ownership without resetting correlation or metrics. Actual capture epoch changes reset the appropriate analysis state.
+- [ ] Preserve sticky failover, endpoint cooldown, stale-disconnect rejection and cancellation-before-generation-replacement behavior.
+
+Verification:
+
+- [ ] Stop while capture, parsing, stream send/receive, spool commit or heartbeat is blocked; verify the defined result and no mutation after resource release.
+- [ ] Cover repeated signals, early completion, drain expiry and total expiry with injected clocks and barriers rather than long sleeps.
+- [ ] Reconnect between a RADIUS/DNS request and response and within a segmented message; preserve correlation for the same capture lifetime and invalidate it for a new epoch.
+
+## Phase 7 — Correct sender readiness, controls and pacing
+
+Primary files: [connection setup](../../internal/pkg/hunter/connection/manager.go),
+[packet sender](../../internal/pkg/hunter/forwarding/manager.go),
+[reliable raw stream](../../internal/pkg/hunter/packetforwarding/client.go),
+[event sender](../../internal/pkg/hunter/eventforwarding/client.go), and
+[event spool](../../internal/pkg/hunter/eventspool/spool.go).
+
+- [ ] Add a data-admission barrier released only after stream attachment, initial flow control and required initial policy are coherent. Queue/spool backlog must not race initial PAUSE or policy application.
+- [x] Accept valid readiness, flow-only, receipt-only and combined raw controls according to field presence. Validate the whole envelope before readiness, pacing, ACK or custody mutation.
+- [x] Reject wrong version/identity, invalid field combinations, nonpermitted ordinary ACK fields, unknown enums and control errors without retiring records.
+- [x] Honor initial event PAUSE before offering backlog; reject malformed/unknown controls and validate ACK/NACK against persisted offered history rather than only the current stream's counters.
+- [ ] Apply initial event SLOW as a persistent paced state as well as later SLOW transitions.
+- [x] Persist enough offer/history information to reject future ACKs after restart while permitting legitimate previous-stream cumulative ACKs. Do not discard payload on an unproven ACK.
+- [ ] Replace ticker-phase and one-shot SLOW delays with a persistent monotonic admission deadline based on the last actual data send admission; apply it to every affected product.
+- [ ] Handle PAUSE→SLOW→RESUME/CONTINUE consistently without blocking ACK/control processing. Cancel waits promptly and avoid stale ticker bursts after idle periods.
+- [ ] Permit raw and event loss-only progress while data is paused, without advancing or consuming ordinary payload incorrectly.
+- [ ] Validate assigned hunter identity: accept the configured identity or reject incompatible assignment without relabeling queued/retained data.
+- [ ] Keep best-effort forwarded counts at successful whole-message send and reliable counts at unique durably committed custody; retries/duplicate receipts add no new unique delivery.
+
+Verification:
+
+- [ ] Use preloaded memory/disk/spool backlog with initial PAUSE, delayed policy, rejected ingress and failed stream attachment; prove no premature send or dequeue loss.
+- [ ] Test valid field-presence variants and malformed combined controls atomically, including a valid receipt attached to invalid flow/error/ACK fields.
+- [ ] Exercise out-of-history ACK, prior-stream ACK, duplicate receipt, wrong identity and restart with pending losses without unauthorized retirement.
+- [ ] Check SLOW spacing after idle/control changes with an injected clock and verify loss-only progress during PAUSE.
+
+## Phase 8 — Bind retained work to destinations and persist access state
+
+Primary modules: [raw packet configuration](../../internal/pkg/hunter/packetforwarding),
+[raw retention](../../internal/pkg/hunter/reliable_packets.go),
+[event spool](../../internal/pkg/hunter/eventspool),
+[private storage](../../internal/pkg/securestore), and
+[connection selection](../../internal/pkg/hunter/connection).
+
+- [ ] Add authenticated logical destination binding to event session policy, manifests, replay, ACK authority and policy fingerprints. Preserve source/session/epoch/sequences and original destination on every retained record/loss.
+- [ ] Treat endpoint changes as routing only within the configured authenticated destination; unrelated endpoints cannot inherit backlog or acknowledge it.
+- [ ] Version the event storage change and implement explicit recovery for legacy destination-less directories. Require verifiable migration input or quarantine with an actionable error; do not guess historical authority from the current address list.
+- [ ] Add persisted enabled/blocked destination state and reason. Classify authenticated revocation or destination permission failure separately from network failure and invalid/untrusted peer input.
+- [ ] Stop new reliable production for a blocked destination across endpoint failover and restart; preserve existing custody, historical identity and valid receipt processing.
+- [ ] Require explicit authenticated same-destination re-enable; omission, startup defaults and endpoint edits cannot erase a persisted block.
+- [ ] Implement administrative purge with exact committed loss coverage before deletion. Preserve uncertain state on failed commit/cleanup and prevent stale control generations from unblocking a destination.
+- [ ] Document directory ownership and rollback/upgrade behavior for raw/event stores, including unsupported downgrade and independent destination namespaces.
+
+Verification:
+
+- [ ] Recover retained events/raw records across same-destination endpoint failover, unrelated destination change, blocked restart and explicit re-enable.
+- [ ] Upgrade a legacy event directory, reject ambiguous migration, and inject failure before/after manifest publication without relabeling or deleting evidence.
+- [ ] Verify block persistence, receipt handling while blocked, forged/untrusted control rejection and purge failure/uncertainty with exact loss retention.
+
+## Phase 9 — Validate signed wire bytes and coordinate peer compatibility
+
+Primary modules: [policy signatures](../../internal/pkg/filterpolicy),
+[receipt validation](../../internal/pkg/packetreceipt),
+[protobuf schemas](../../api/proto),
+[generated transport code](../../api/gen), and
+[processor ingress](../../internal/pkg/processor).
+
+- [ ] Define versioned canonical byte/signature vectors for policy, media grants and raw receipts, including the exact signed input/domain separation, ordering and unknown-field behavior.
+- [ ] Validate bounded raw signed bytes before lossy typed decoding: duplicate singular/map/oneof fields, nonminimal encodings, nested lengths, recursion, field counts and unknown content.
+- [ ] Enforce the policy envelope before allocation: 4 MiB, 10,000 filters, depth 32 and 100,000 traversed fields, with checked identifier/collection bounds. Retain stronger valid key/certificate checks.
+- [ ] Implement matching producer/verifier changes on hunter and processor, regenerate affected schemas with the project's tooling and explicitly negotiate/reject incompatible revisions.
+- [ ] Version receipt/media signature-input changes; never silently substitute a prefix or reinterpret a queued signed artifact under a different format.
+- [ ] Preserve pinned signer, authority/domain/owner/revision, destination, content digest, sequence and durable commit checks for all supported versions.
+- [ ] Keep verified reliable TLS/mTLS and the recorded TLS version policy intact across old/new wire negotiation; an encoding mismatch cannot trigger a security downgrade.
+- [ ] Define retained-data upgrade/replay and key rotation behavior, including records signed under a supported earlier format and unsupported downgrade.
+
+Verification:
+
+- [ ] Check golden bytes/signatures across both peers, supported algorithm/key profiles, malformed ambiguous encodings and exact size/depth/field boundaries.
+- [ ] Exercise old/new peer combinations with explicit acceptance or rejection, restart with earlier retained artifacts, key rotation and corruption/commit uncertainty.
+- [ ] Confirm no malformed wire control retires custody or weakens ordinary-versus-signed authority separation.
+
+## Phase 10 — Complete stream-aware protocol selection and integration
+
+Primary modules: [hunter protocol setup](../../cmd/hunt),
+[event runtime](../../internal/pkg/eventanalysis),
+[application matching](../../internal/pkg/hunter/application_filter.go),
+[HTTP](../../internal/pkg/http), [mail](../../internal/pkg/email),
+[TLS](../../internal/pkg/tls), [DNS](../../internal/pkg/dns), and
+[VoIP](../../internal/pkg/voip).
+
+### Common message pipeline
+
+- [ ] Observe/reconstruct bounded eligible traffic before field-based positive selection. Avoid rejecting split DNS/TLS/HTTP/mail fields before their bytes reach reassembly.
+- [ ] Preserve contributing original packets, direction, observation scope, truncation/conflict status and policy lifetime; select completed messages and inherited responses using explicit evidence.
+- [ ] Unify protocol-port configuration, framing/resource limits and packet/event semantics. Unsupported/encrypted fields remain unavailable and cannot satisfy positive predicates.
+- [ ] Consolidate the legacy DNS tracker with scoped bounded correlation including transport ports, high-water/live clock semantics and framed TCP handling.
+- [ ] Preserve capture-lifetime RADIUS typed matching, compound criteria, malformed-input rejection, request/response ambiguity and correlation through transport reconnect.
+
+### HTTP and HTTPS
+
+- [ ] Replace packet-local hunter HTTP interpretation with shared bounded stream framing, including configured nondefault ports, request/response association and HEAD response semantics.
+- [ ] Reject ambiguous Transfer-Encoding/Content-Length, duplicate conflicting lengths and invalid framing; stop the affected direction rather than resynchronize unsafely.
+- [ ] Wire remote host/URL matcher branches and canonical host/path/query views; unavailable/unrecognized content must not bypass a configured positive selector.
+- [ ] Wire body/header/content limits and keyword selection to the actual retained content with explicit capture enablement.
+- [ ] Complete matched-session TLS-key delivery, authorization and decryption before advertising HTTPS content filtering; otherwise reject that explicit mode. Reliable key side products need their own acknowledged identity/retention path.
+
+### TLS and ECH
+
+- [ ] Require complete unambiguous ClientHello/ServerHello extension framing before fingerprints; reject duplicate/invalid extensions and compute valid no-extension fingerprints.
+- [ ] Keep legacy and negotiated versions separate, correct JA3S, handle HelloRetryRequest explicitly and validate GREASE/list/order behavior for JA3/JA3S/JA4.
+- [ ] Preserve ECH offer counts and ClientHello availability; opaque inner names remain unavailable across packet and event selection.
+
+### SMTP, IMAP and POP3
+
+- [ ] Wire the declared SMTP/IMAP/POP3/all hunter modes to the appropriate analyzer and remote field extraction; reject a mode until its implementation is usable.
+- [ ] Implement bidirectional SMTP transaction state: successful DATA response, dot unstuffing, folded headers, MAIL/RSET envelope reset, transaction correlation and STARTTLS opacity.
+- [ ] Honor body-capture opt-in and content limits; remove default sender/recipient/subject diagnostic disclosure or require an explicit sensitive-output setting.
+- [ ] Integrate bounded scoped mail sessions and stale cleanup from phase 5 into both command and event paths.
+
+### SIP, media, SMS, SSH and DNS notices
+
+- [ ] Preserve existing negotiation and multipart machinery while applying common scope, conflict, lifetime and final-output checks.
+- [ ] Extend focused SIP tests into complete packet/event paths for forks, provisional/late offers, PRACK, UPDATE/re-INVITE, endpoint retirement/reuse and ambiguous ownership with surviving direct selection.
+- [ ] Verify complete-message SMS decoding/assembly, duplicate/conflicting multipart parts, contributor limits, expiry and selection revocation between parts without trusting supplied completion status.
+- [ ] Verify SSH direction/role/cleartext/HASSH handling and DNS notice scope, bounded evidence, detector generation and negotiated kinds through actual hunter/processor paths.
+- [ ] Keep unsupported-kind, analysis and transport loss visible without folding event counts into packet totals.
+
+Verification:
+
+- [ ] For each affected protocol, run complete, every relevant segmented boundary, retransmitted, coalesced, truncated, malformed, ambiguous and resource-exhausted inputs through both command packet and event paths.
+- [ ] Assert selected original bytes and complete attribution, not just parser fields; include publication boundaries and response inheritance.
+- [ ] Compare real hunter/processor output with equivalent local tap behavior and retain existing ECH/SMS/RADIUS/SSH/DNS-notice integration coverage.
+- [ ] Assert explicit rejection of unsupported HTTPS/mail modes and no content/credential leakage in default diagnostics.
+
+## Phase 11 — Add bounded offline hunter capture
+
+Primary modules: [hunter source manager](../../internal/pkg/hunter/capture/manager.go),
+[shared capture readers](../../internal/pkg/capture),
+[hunter configuration](../../cmd/hunt/config.go), and
+[protocol runtime](../../internal/pkg/eventanalysis).
+
+- [ ] Add ordered `hunter.offline.files` / repeated `--read-file`; selecting files suppresses omitted live `any`, while explicitly combining live sources and files fails.
+- [ ] Reuse bounded PCAP/PCAPNG/GZIP readers, source order by default, no deduplication and one finite pass by default. Reject zero/unlimited repeats and explicitly unsupported timestamp sorting.
+- [ ] Expose reader budgets and reconcile these proposed configurable defaults with shared-reader constraints: packet 1 MiB, decoded record 16 MiB, producer reader buffering 64 MiB, task-owned temporary storage 1 GiB, 1,024 file arguments and 4,096 aggregate active interface descriptors. Enforce checked `max_packet_bytes + 16 <= max_record_bytes <= max_reader_bytes`; these are operational limits, not performance gates.
+- [ ] Validate lengths, alignment, interfaces, endianness, timestamp resolution/offset/overflow, compressed trailers and concatenated members before accepting affected records. File snaplen must not trigger whole-file allocation.
+- [ ] Preserve file argument/section/interface/record identity and original timestamps. Mark timestamp-less records synthetic using the current high-water time or zero before the first timed record.
+- [ ] Apply high-water expiry before each valid record; backward timestamps cannot revive state. New passes revalidate inputs, get new capture epochs and reset fragments/TCP/detector/promotions/media/SMS/mail analysis without renewing authorization.
+- [ ] Implement unpaced backpressure without capture-loss accounting and optional cancellable timestamp pacing; connection waits do not advance the replay clock.
+- [ ] Detect changed input identity during a pass, distinguish EOF from corruption/cancellation and finalize incomplete analyses without invented future timestamps.
+- [ ] Release all reader reservations and task-owned temporary files on failure/cancel/EOF. Deliver prior accepted records with an explicit final source failure if later input is corrupt.
+- [ ] Support packet/event and applicable reliable output without relabeling replay as new capture attempts; integrate equivalent local file-source behavior in tap.
+
+Verification:
+
+- [ ] Exercise ordered repeated paths, multiple PCAPNG sections/interfaces, both timestamp precisions/byte orders, synthetic timestamps and backward time.
+- [ ] Cover truncated/corrupt/oversized records, GZIP concatenation/checksum/trailing garbage, changing input, unsupported sorting, every reader limit and failed cleanup.
+- [ ] Pause/reconnect mid-pass, cancel during backpressure/pacing and replay multiple passes; assert identity, expiry, state reset, finalization and reservation recovery.
+
+## Phase 12 — Complete telemetry and health publication
+
+Primary modules: [hunter statistics](../../internal/pkg/hunter/stats),
+[connection status](../../internal/pkg/hunter/connection/manager.go),
+[system metrics](../../internal/pkg/sysmetrics),
+[batch statistics](../../internal/pkg/hunter/forwarding/manager.go), and
+[wire fields](../../api/proto).
+
+- [ ] Increment original captured records at initial hunter ownership before queue admission; synthetic reconstruction, event production and retries are not new captures.
+- [ ] Separate selected products, intentional policy rejection, successful best-effort handoff, unique committed custody, exact final packet loss and event losses by stage/reason.
+- [ ] Preserve cumulative capture/process counters through route and buffer replacement; reconstruct durable gauges independently after restart. Saturate counters with sticky markers rather than wrap.
+- [ ] Replace the generic-drop alias to batch-channel loss with actual stage counters and account shutdown/retirement/revocation separately. Successful SIP demotion remains nonloss.
+- [ ] Publish actual slot occupancy/capacity and unique owned bytes from reservation owners. Distinguish absent queues and unavailable/zero-capacity samples in local diagnostics and compatible legacy fields.
+- [ ] Publish metric epoch, units, scope, availability and saturation where existing wire fields are insufficient. Use the controlled snapshot barrier to compare heartbeat/batch definitions.
+- [ ] Preserve coherent CPU/RSS/capacity/timestamp sampling and unavailable first CPU sample. Resolve current memory cgroup membership/ancestor limits and changes; distinguish failed RSS/limit reads from measured zero.
+- [ ] Keep reliable progress, attempts/replays, duplicate receipts, retained age/bytes, loss coverage and fault/uncertainty separate; telemetry must never mutate ownership. Handle wall-clock changes and unknown restored age explicitly.
+- [ ] Distinguish count-only event loss before identity allocation from exact range coverage afterward; retain terminal pending loss visibility even when no later ordinary event is produced.
+- [ ] Implement fault-aware health for connecting, negotiating, ready, retry/cooldown, stopping and terminal failure. A successful heartbeat cannot erase capture/auth/authority/durability failure.
+- [ ] Define pressure/loss warning units, numerator/denominator and sample lifetime; unknown/zero captured denominator yields unavailable percentage.
+- [ ] Preserve safe default diagnostics and consistent field meaning across hunter, processor and tap consumers.
+
+Verification:
+
+- [ ] Observe counters at controlled queue/send/receipt barriers, including queue full before dequeue, failed whole-message send, duplicate replay/ACK, event-only output and shutdown discard.
+- [ ] Replace routes/buffers, restart with retained work, saturate counters and compare heartbeat/batch snapshots without resets or double counting.
+- [ ] Test unavailable/initial samples, fractional CPU quota, nested/changing memory limits and wall-clock changes.
+- [ ] Keep a healthy heartbeat while injecting a fatal producer/storage/authority fault and verify health and terminal cause remain truthful.
+
+## Phase 13 — Qualify integrations and publish operator documentation
+
+- [ ] Maintain a public coverage ledger linking each assessment finding to its implementation, focused tests and result. Mark unsupported/not-run distinctly from passed and record source/schema/storage revisions.
+- [ ] Qualify generic and protocol hunters in best-effort packets and supported event/reliable profiles, with processor-owned/shared policy, enabled/blocked destinations and single/sticky-failover routes as applicable.
+- [ ] Exercise source activation, policy change, scope collision, resource exhaustion, malformed control, restart recovery, signed-wire compatibility and bounded shutdown in integrated scenarios. Use subprocess crash tests only where needed for actual durability boundaries.
+- [ ] Verify local tap parity and targeted sniff/watch/processor regressions for changed shared APIs. Validate all relevant `all`, `hunter`, `processor`, `tap`, `cli`, `tui` and LI combinations; run CUDA-specific checks only where the dependency/toolchain is available.
+- [ ] Run focused Go tests with the applicable build tags and race checks for ownership changes. Run `make test` for the required all-tag suite and LI package suite, `make build-matrix` for affected build partitions, and `make verify-no-li` for LI exclusion. Ask before tests requiring execution outside the sandbox or live capture privileges; do not report those checks as passed when unavailable.
+- [ ] Update command references, effective configuration, defaults, failure/health meanings, destination unblock/purge procedures, storage/wire migration and explicit unsupported-mode errors alongside each implemented behavior.
+- [ ] Update affected English manual content and every configured translation in `docs/manual/languages.json`; review changed fuzzy entries and preserve examples/links/heading IDs. Run `make manual-check` and `make manual` for every edition.
+- [ ] Format files before staging and commit each verified implementation increment together with checked plan tasks and evidence. Record any remaining blocked checks and their concrete cause without marking their tasks complete.
+
+Each deliverable is ready when its behavior and failure transitions are observed
+through the real command/transport boundary, its migration behavior is explicit,
+and its applicable shared consumers retain their guarantees. Exploratory
+benchmarks may inform subsequent tuning; they do not create additional acceptance
+gates for this plan.
+
+## Implementation evidence log
+
+Append evidence as work completes using this table; leave unrelated or unexecuted
+checks open. No phase is marked complete by a narrower package test.
+
+| Phase/task | Implementation revision | Checks and observed outcome | Remaining limitations |
+| ---------- | ----------------------- | --------------------------- | --------------------- |
+| —          | —                       | —                           | —                     |
+
+The first increment's documentation passes `make manual-check` (47 tests; German
+and Catalan each cover 5,949 current messages) and `make manual` for all three
+editions. Existing mdBook/Gettext version warnings are nonblocking. The source
+changes also pass focused race suites for hunter, connection, hunt command, TLS
+utilities, local capture-policy evidence, raw packet controls, event forwarding
+and event spool recovery.
+
+The required `make test` suite passes both `go test -tags all ./...` and
+`go test -tags li ./internal/pkg/li/...`. `make verify-no-li` passes. The
+legacy event-spool recovery test additionally checks actual persisted omission
+of offer metadata before conservative replay (journal and checkpoint paths).
+
+`make build-matrix` passes non-CUDA builds, test-package compilation and vet
+for the supported role/LI partitions. CUDA link checks remain explicitly skipped
+until run on a configured CUDA builder.

@@ -4,14 +4,16 @@ This appendix documents every configuration key in lippycat's YAML configuration
 
 ## Configuration File Locations {#configuration-file-locations}
 
-lippycat searches for a configuration file in the following locations, in order of priority:
+lippycat selects a configuration file from the following locations, in order of priority:
 
 1. Path specified with `-c` / `--config` flag (highest priority)
-2. `$HOME/.config/lippycat/config.yaml` (preferred)
-3. `$HOME/.config/lippycat.yaml` (XDG standard)
-4. `$HOME/.lippycat.yaml` (legacy)
+2. `~/.config/lippycat/config.yaml` (preferred)
+3. `~/.config/lippycat.yaml` (XDG standard)
+4. `~/.lippycat.yaml` (legacy)
 
-The first file found is used. Only one configuration file is loaded.
+An explicit `--config` path selects only that file. Otherwise, lippycat loads the first existing file in the list; missing automatic files are allowed. A selected file that cannot be read or parsed stops startup, without falling back or merging another file.
+
+Here, `~` means the effective user's account home, resolved independently of `HOME` and `SUDO_USER`. Under `sudo`, automatic discovery therefore uses the effective account's home; use `--config` to select another account's file explicitly.
 
 ### Precedence Rules {#precedence-rules}
 
@@ -432,12 +434,15 @@ Hunter nodes capture packets at the network edge and forward them to a processor
 
 | Key                      | Type    | Default | Description                                                             |
 | ------------------------ | ------- | ------- | ----------------------------------------------------------------------- |
+| `hunter.api_key`         | string  | `""`    | Optional API key for processor authentication; requires TLS.            |
 | `hunter.tls.cert_file`   | string  | `""`    | Path to client TLS certificate (for mTLS).                              |
 | `hunter.tls.key_file`    | string  | `""`    | Path to client TLS private key.                                         |
 | `hunter.tls.ca_file`     | string  | `""`    | Path to CA certificate for verifying the processor.                     |
 | `hunter.tls.skip_verify` | boolean | `false` | Skip TLS certificate verification (insecure, testing only).             |
 | `hunter.tls.ports`       | string  | `"443"` | TLS ports for protocol detection.                                       |
 | `hunter.insecure`        | boolean | `false` | Disable TLS for local testing. Blocked when `LIPPYCAT_PRODUCTION=true`. |
+
+Hunter credentials use `--api-key`, `LIPPYCAT_HUNTER_API_KEY`, or `hunter.api_key`, in that precedence order. See [API Key Authentication](../part5-advanced/security.md#api-key-authentication) for validation and transport requirements.
 
 #### Hunter Protocol Filters {#hunter-protocol-filters}
 

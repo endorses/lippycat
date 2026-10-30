@@ -7,6 +7,7 @@ import (
 	"crypto/x509"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"google.golang.org/grpc/credentials"
@@ -28,6 +29,11 @@ type ClientConfig struct {
 	SkipVerify         bool   // Skip certificate verification (INSECURE - testing only)
 	ServerNameOverride string // Override server name for verification
 	UseSystemCertPool  bool   // Use system certificate pool as fallback
+}
+
+// ProductionMode reports whether production transport restrictions are enabled.
+func ProductionMode() bool {
+	return strings.EqualFold(strings.TrimSpace(os.Getenv("LIPPYCAT_PRODUCTION")), "true")
 }
 
 // BuildServerCredentials creates TLS credentials for a gRPC server
@@ -88,7 +94,7 @@ func BuildServerCredentials(config ServerConfig) (credentials.TransportCredentia
 // Supports optional mutual TLS (mTLS) with client certificate authentication
 func BuildClientCredentials(config ClientConfig) (credentials.TransportCredentials, error) {
 	// Check for production mode (via environment variable)
-	productionMode := os.Getenv("LIPPYCAT_PRODUCTION") == "true"
+	productionMode := ProductionMode()
 
 	// #nosec G402 -- InsecureSkipVerify is user-configurable, documented as testing-only
 	tlsConfig := &tls.Config{

@@ -33,6 +33,7 @@ type Stream struct {
 	lossAcked        uint64
 	changed          chan struct{}
 	ready            bool
+	flow             data.FlowControl
 	evidenceVersions []uint32
 	cancel           context.CancelFunc
 }
@@ -84,28 +85,56 @@ func (s *Stream) Recv() (*data.StreamControl, error) {
 	if err != nil {
 		return nil, err
 	}
-	if control.ProtocolVersion != 1 || !proto.Equal(control.Identity, s.identity) || control.Control == nil {
+	if control == nil || control.ProtocolVersion != 1 || !proto.Equal(control.Identity, s.identity) || len(control.ProtoReflect().GetUnknown()) != 0 || control.Control == nil && control.Receipt == nil {
 		return nil, errors.New("raw receipt transport contract mismatch")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	receipt := control.Receipt
-	if !s.ready {
-		if err := s.verifier.Verify(receipt, s.identity, nil); err != nil {
-			return nil, err
+	// Scalar flow_control has no presence in protobuf. A present control owns
+	// its flow value (including zero/CONTINUE); a receipt-only envelope leaves
+	// the last flow unchanged. Ordinary ACKs can only echo a signed receipt.
+	if ctrl := control.Control; ctrl != nil {
+		if len(ctrl.ProtoReflect().GetUnknown()) != 0 || ctrl.Error != "" || ctrl.FlowControl < data.FlowControl_FLOW_CONTINUE || ctrl.FlowControl > data.FlowControl_FLOW_RESUME {
+			return nil, errors.New("invalid durable raw flow control")
 		}
-		if receipt.Sequence != 0 || receipt.LossGeneration != 0 || receipt.Retired || len(receipt.Losses) > 0 || len(receipt.ContentSha256) > 0 {
-			return nil, errors.New("invalid durable raw stream readiness")
+		if ctrl.AckSequence != 0 && (receipt == nil || ctrl.AckSequence != receipt.Sequence) {
+			return nil, errors.New("unsigned or inconsistent durable raw ACK")
+		}
+		if len(ctrl.LearnedEvidenceVersions) != 0 {
+			return nil, errors.New("durable raw evidence negotiation must use envelope")
+		}
+	}
+	if s.ready && len(control.LearnedEvidenceVersions) != 0 {
+		return nil, errors.New("durable raw evidence negotiation changed after readiness")
+	}
+	result := &data.StreamControl{FlowControl: s.flow}
+	if control.Control != nil {
+		result = proto.Clone(control.Control).(*data.StreamControl)
+	}
+	if !s.ready {
+		if receipt != nil {
+			if err := s.verifier.Verify(receipt, s.identity, nil); err != nil {
+				return nil, err
+			}
+			if receipt.Sequence != 0 || receipt.LossGeneration != 0 || receipt.Retired || len(receipt.Losses) > 0 || len(receipt.ContentSha256) > 0 {
+				return nil, errors.New("invalid durable raw stream readiness")
+			}
 		}
 		s.ready = true
 		s.evidenceVersions = learnedwire.AcceptEvidenceVersions(control.LearnedEvidenceVersions)
-		control.Control.LearnedEvidenceVersions = append([]uint32(nil), s.evidenceVersions...)
-		return control.Control, nil
+		result.LearnedEvidenceVersions = append([]uint32(nil), s.evidenceVersions...)
+		s.flow = result.FlowControl
+		return result, nil
 	}
 	if receipt == nil {
-		return nil, errors.New("durable raw transport omitted receipt")
+		s.flow = result.FlowControl
+		return result, nil
 	}
 	if receipt.Sequence > 0 {
+		if receipt.LossGeneration != 0 || len(receipt.Losses) != 0 || receipt.Retired {
+			return nil, errors.New("invalid durable raw batch receipt fields")
+		}
 		if s.expected == nil || receipt.Sequence != s.expected.Sequence {
 			return nil, errors.New("unexpected durable raw receipt sequence")
 		}
@@ -118,6 +147,9 @@ func (s *Stream) Recv() (*data.StreamControl, error) {
 		s.acked = receipt.Sequence
 		s.expected = nil
 	} else {
+		if receipt.Retired || len(receipt.ContentSha256) != 0 {
+			return nil, errors.New("invalid durable raw loss receipt fields")
+		}
 		if err := s.verifier.Verify(receipt, s.identity, nil); err != nil {
 			return nil, err
 		}
@@ -134,7 +166,8 @@ func (s *Stream) Recv() (*data.StreamControl, error) {
 	case s.changed <- struct{}{}:
 	default:
 	}
-	return control.Control, nil
+	s.flow = result.FlowControl
+	return result, nil
 }
 
 func sameLosses(a, b []*data.RawPacketLossRange) bool {

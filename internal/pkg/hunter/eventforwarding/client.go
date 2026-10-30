@@ -287,6 +287,9 @@ func (c *Client) serve(ctx context.Context, stream Stream, cancelStream context.
 	if err != nil {
 		return fmt.Errorf("serve event forwarding: receive acceptance: %w", err)
 	}
+	if err := validateControl(accepted, true); err != nil {
+		return err
+	}
 	if accepted.GetKind() != eventsv1.EventIngressControlKind_EVENT_INGRESS_CONTROL_KIND_ACCEPTED {
 		return fmt.Errorf("serve event forwarding: profile rejected: %s", accepted.GetError())
 	}
@@ -312,7 +315,7 @@ func (c *Client) serve(ctx context.Context, stream Stream, cancelStream context.
 	default:
 	}
 	highestSent := uint64(0)
-	paused := false
+	paused := accepted.GetFlowControl() == int32(data.FlowControl_FLOW_PAUSE)
 	var cached []*eventsv1.ProtocolEventBatch
 	needFetch := true
 serveLoop:
@@ -351,6 +354,9 @@ serveLoop:
 				sequence := next.GetBatchSequence()
 				if sequence <= highestSent || !c.spool.Contains(c.config.SourceNodeID, c.config.ProducerSessionID, sequence) {
 					continue
+				}
+				if err := c.spool.MarkOffered(c.config.SourceNodeID, c.config.ProducerSessionID, sequence); err != nil {
+					return fmt.Errorf("serve event forwarding: record offer %d: %w", sequence, err)
 				}
 				if err := stream.Send(&eventsv1.EventIngressMessage{Message: &eventsv1.EventIngressMessage_Batch{Batch: next}}); err != nil {
 					return fmt.Errorf("serve event forwarding: send batch %d: %w", sequence, err)
@@ -395,6 +401,21 @@ func (c *Client) handleControl(ctx context.Context, result controlResult, paused
 		return paused, highestSent, false, fmt.Errorf("serve event forwarding: receive control: %w", result.err)
 	}
 	ctrl := result.control
+	if err := validateControl(ctrl, false); err != nil {
+		return paused, highestSent, false, err
+	}
+	frontier, err := c.spool.OfferedThrough(c.config.SourceNodeID, c.config.ProducerSessionID)
+	if err != nil {
+		return paused, highestSent, false, err
+	}
+	if ctrl.GetCumulativeAckSequence() > frontier {
+		return paused, highestSent, false, errors.New("serve event forwarding: ACK exceeds durable offered history")
+	}
+	for _, r := range ctrl.GetNackBatchRanges() {
+		if r == nil || r.GetFirst() == 0 || r.GetLast() < r.GetFirst() || r.GetLast() > frontier {
+			return paused, highestSent, false, errors.New("serve event forwarding: invalid NACK batch ranges")
+		}
+	}
 	switch ctrl.GetFlowControl() {
 	case int32(data.FlowControl_FLOW_PAUSE):
 		paused = true
@@ -411,15 +432,10 @@ func (c *Client) handleControl(ctx context.Context, result controlResult, paused
 	}
 	switch ctrl.GetKind() {
 	case eventsv1.EventIngressControlKind_EVENT_INGRESS_CONTROL_KIND_ACK:
-		if err := c.spool.Ack(c.config.SourceNodeID, c.config.ProducerSessionID, ctrl.GetCumulativeAckSequence()); err != nil {
+		if err := c.spool.AckOffered(c.config.SourceNodeID, c.config.ProducerSessionID, ctrl.GetCumulativeAckSequence()); err != nil {
 			return paused, highestSent, false, err
 		}
 	case eventsv1.EventIngressControlKind_EVENT_INGRESS_CONTROL_KIND_NACK:
-		for _, r := range ctrl.GetNackBatchRanges() {
-			if r == nil || r.GetFirst() == 0 || r.GetLast() < r.GetFirst() || r.GetLast() > highestSent {
-				return paused, highestSent, false, errors.New("serve event forwarding: invalid NACK batch ranges")
-			}
-		}
 		rewind := false
 		for _, r := range ctrl.GetNackBatchRanges() {
 			if r.GetFirst() <= highestSent {
@@ -432,6 +448,43 @@ func (c *Client) handleControl(ctx context.Context, result controlResult, paused
 		// Flow state is handled above because processors may attach it to ACKs.
 	}
 	return paused, highestSent, false, nil
+}
+
+// All scalar fields in this wire API use proto3 defaults. Kind determines which
+// fields may carry values; flow zero is explicitly CONTINUE on every control.
+func validateControl(ctrl *eventsv1.EventIngressControl, initial bool) error {
+	if ctrl == nil || len(ctrl.ProtoReflect().GetUnknown()) != 0 || ctrl.GetError() != "" {
+		return errors.New("serve event forwarding: malformed control or processor error")
+	}
+	if ctrl.GetFlowControl() < int32(data.FlowControl_FLOW_CONTINUE) || ctrl.GetFlowControl() > int32(data.FlowControl_FLOW_RESUME) {
+		return errors.New("serve event forwarding: invalid flow control")
+	}
+	if initial {
+		if ctrl.Kind != eventsv1.EventIngressControlKind_EVENT_INGRESS_CONTROL_KIND_ACCEPTED || ctrl.CumulativeAckSequence != 0 || len(ctrl.NackBatchRanges) != 0 {
+			return errors.New("serve event forwarding: invalid acceptance control")
+		}
+		return nil
+	}
+	if ctrl.AcceptedProfile != eventsv1.IngressProfile_INGRESS_PROFILE_UNSPECIFIED {
+		return errors.New("serve event forwarding: unexpected accepted profile")
+	}
+	switch ctrl.Kind {
+	case eventsv1.EventIngressControlKind_EVENT_INGRESS_CONTROL_KIND_ACK:
+		if len(ctrl.NackBatchRanges) != 0 {
+			return errors.New("serve event forwarding: ACK contains NACK ranges")
+		}
+	case eventsv1.EventIngressControlKind_EVENT_INGRESS_CONTROL_KIND_NACK:
+		if len(ctrl.NackBatchRanges) == 0 {
+			return errors.New("serve event forwarding: empty NACK ranges")
+		}
+	case eventsv1.EventIngressControlKind_EVENT_INGRESS_CONTROL_KIND_FLOW:
+		if ctrl.CumulativeAckSequence != 0 || len(ctrl.NackBatchRanges) != 0 {
+			return errors.New("serve event forwarding: flow control contains acknowledgement")
+		}
+	default:
+		return errors.New("serve event forwarding: unknown control kind")
+	}
+	return nil
 }
 
 type controlResult struct {

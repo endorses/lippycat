@@ -239,6 +239,10 @@ Configuration files (priority order):
 2. `~/.config/lippycat.yaml`
 3. `~/.lippycat.yaml`
 
+An explicit `--config` path selects only that file. Otherwise, lippycat loads the first existing file in the list; missing automatic files are allowed. A selected file that cannot be read or parsed stops startup, without falling back or merging another file.
+
+Here, `~` means the effective user's account home, resolved independently of `HOME` and `SUDO_USER`. Under `sudo`, automatic discovery therefore uses the effective account's home; use `--config` to select another account's file explicitly.
+
 See `example-config.yaml` for configuration options.
 
 ### Basic Config Example

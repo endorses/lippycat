@@ -548,9 +548,31 @@ clears semantic state before native pages are released; it must not block or
 reenter the assembler. No additional tuple map or unbounded payload history is
 introduced.
 
-Comparison of bytes already copied into application parsers or worker queues is
-still required. Native-page coverage does not fulfill that requirement and does
-not verify already released or previously emitted bytes. Known conflicts fence
+Application ownership compatibility decisions: extend strict native preflight
+with an optional synchronous `StreamRetainedOverlapChecker`; forward it through
+the capture wrapper. Check native pages first and consult the application owner
+only when native bytes do not conflict. Counter bytes describe the detecting
+owner's differences, not a union or sum of duplicate copies. Existing `Stream`
+and `ScatterGather` interfaces remain compatible. An optional sequence-range
+visitor exposes actual native container positions, including saved/queued data,
+SYN normalization and wrap; external implementations without positions return
+unsupported without inventing a sequence from capture metadata.
+
+General event framing keeps separate directional state within one admitted
+connection. Preserve the existing connection framing and TLS handshake limits
+across both directions rather than multiplying them. Track live sequence extents
+over existing application bytes without copying payload or retaining released
+history. Coalesce consecutive extents, trim consumed prefixes and transfer TLS
+record payload positions before consuming record headers. Release extents with
+completion, semantic abort and SSH takeover; keep SSH's existing shared connection
+roles and reservation ownership. Header-derived pending metadata, SMTP preview
+normalization, SSH parser internals, pipe readers and SIP worker ownership remain
+open. Native and general buffer/TLS coverage does not complete all application
+comparison or aggregate payload/contributor/metadata accounting.
+
+Comparison of the remaining bytes copied into application parsers or worker
+queues is still required; released or previously emitted bytes are not verified.
+Known conflicts fence
 general analysis, SIP workers, generic reader adapters and offline SIP. General
 analysis stops after known unrecoverable gaps; preserve SSH's affected-direction
 gap handling and the existing bounded SIP gap recovery. A SIP handler admitted
@@ -595,6 +617,8 @@ Primary modules: [packet buffering](../../internal/pkg/capture/capture.go),
 - [ ] Detect conflicting TCP overlaps before interpreting retained bytes; identical retransmissions remain nonduplicating. Stop affected semantic interpretation after an unrecoverable gap/conflict.
 - [x] Compare native queued/`KeepFrom` bytes before mutation or delivery; reject whole conflicting segments and fence affected semantic generations without refreshing failed traffic.
 - [ ] Extend conflict comparison to bytes retained by application parsers and worker queues, with explicit bounded ownership and release.
+- [x] Add sequence-aware application preflight and general runtime ownership for incomplete per-direction framing buffers and copied TLS payloads, trimming consumed bytes without retaining history.
+- [ ] Complete ownership comparison for pending derived metadata, SMTP previews, SSH parser internals, reader pipelines and SIP worker/parser buffers; include their metadata reservations in the shared envelope.
 - [ ] Bound scoped mail sessions, total retained bytes and per-session content/contributors; implement stale-session cleanup and explicit loss instead of silent oldest-packet discard.
 
 Verification:
@@ -606,6 +630,7 @@ Verification:
 - [ ] Test TCP identical/conflicting overlap and metadata exhaustion independently of payload exhaustion.
 - [x] Test native retained overlap geometry, identical retransmission, SYN payload and sequence wrap, both-direction cleanup, failed-generation aging/replacement, semantic fences, reader closure, queue overflow and incomplete HTTP framing.
 - [ ] Test parser/worker-held conflicting bytes and metadata exhaustion independently of payload exhaustion.
+- [x] Test general buffer/TLS conflicts after native release, whole-suffix rejection, identical retransmission, sequence wrap, consumed-prefix release, fragmented-input extent coalescing, opposite-direction isolation and shared framing-limit enforcement.
 - [ ] Check ownership/loss accounting after parser error, cancellation, EOF, timeout and shutdown; use race checks for affected concurrent owners.
 
 ## Phase 6 — Unify shutdown and reconnect ownership
@@ -1897,3 +1922,72 @@ dependency, wire/durable format or performance acceptance gate is introduced.
 suites against the final changes. Loopback and private-store fixtures run outside
 the sandbox. Remaining parser/worker comparison, shared resource accounting,
 telemetry and other plan requirements stay open.
+
+### Sequence-aware general application retention
+
+Strict native preflight now consults an optional application-owned overlap checker
+before `Accept`, age refresh, native mutation or byte delivery. The capture
+observer forwards the interface explicitly. A sequence-range visitor reports
+native scatter-gather containers' actual payload positions, including queued and
+saved bytes across wrap. Unknown external implementations get no inferred
+sequence. Native conflicts take precedence; local conflict bytes count differences
+from the detecting owner once, rather than adding native/application copies.
+
+The general event runtime compares actual incomplete framing bytes after native
+pages have been released. Sequence extents use logical offsets that survive
+buffer compaction, coalesce contiguous segmentation and release consumed prefixes.
+TLS transfers extents for copied handshake payloads before consuming each record;
+record headers leave real holes in sequence coverage. Completing a handshake
+trims its ranges. No original-payload history or new duplicate payload allocation
+is introduced. Incomplete SMTP lines and HTTP/DNS/TLS framing in the general
+buffer participate; transformed or header-derived pending state is not claimed.
+
+Generic framing previously shared one buffer and parser state across both TCP
+halves. Each direction now has its own state and event endpoint orientation while
+one native connection still owns admission, failure and completion. Both directions
+share the existing connection framing and TLS handshake byte ceilings. SSH remains
+connection-shared, recognizes HTTP prefixes in the correct direction and releases
+prospective general bytes/ranges on takeover. Conflict cleanup and normal
+completion release both directional owners without releasing a slot twice.
+
+Actual runtime regressions cover delivered SYN payload conflicts through sequence
+wrap, identical retransmission, rejection of an overlapping segment's new suffix,
+release of already emitted prefixes, fragmented-input metadata coalescing, TLS
+payload copied across records (including split handshake headers), completed
+handshake release, and opposite directions with equal sequence positions. A
+bidirectional HTTP fixture preserves the incomplete request while a reverse
+response emits independently; a pressure fixture reaches the exact existing
+framing limit across both halves, then aborts both on the next byte. Native and
+capture tests cover callback ordering, unknown sequence fallback, duplicate-copy
+counter avoidance, saved/queued multipage positions and wrapper forwarding.
+
+Pending header-derived metadata, transformed SMTP previews, SSH parser internals,
+generic reader pipelines and SIP workers still need explicit ownership/checkpoint
+integration. Their raw-byte provenance and metadata reservations cannot be replaced
+by retaining every consumed byte until connection close. Those requirements and
+the aggregate accounting task remain open.
+
+Complete affected race suites pass for native reassembly, capture, general event
+analysis, VoIP, pipeline and adapters, processor, hunter core/capture-manager,
+local source, HTTP, email and TUI. An ambiguous half-sequence-space difference is
+rejected as disjoint before negation, avoiding integer overflow on 32-bit hosts.
+The focused native regression also executes successfully with `GOARCH=386` and
+`CGO_ENABLED=0` outside the sandbox; the sandbox rejects that binary's syscalls.
+This verifies that regression, not an entire additional platform qualification.
+
+`make GOFLAGS=-p=2 test` passes the final complete all-tag, integration and LI
+suites. One earlier full-suite attempt timed out in
+`TestDNSNoticeActualHunterRejectsPeerWithoutNoticeSupport` while waiting for the
+processor-selection rejection reason, despite logs showing the required peer
+rejection. The affected hunter race suite and the already-started final full-suite
+rerun pass it. This records an intermittent status-observation failure; no change
+to that test, its deadline or the connection/status path is included here.
+
+`make GOFLAGS=-p=2 build-matrix verify-no-li` passes supported role/LI compilation,
+vetting and non-LI exclusion. Performance guidance and all three manual editions
+describe the expanded coverage and its remaining boundaries. German and Catalan
+catalogs translate all 6,105/6,105 current messages per language;
+`make manual-check` passes 47 checks, and `make manual` builds and verifies every
+edition with only the existing mdBook/gettext version warning. No new dependency,
+wire/durable format or performance gate is introduced. Remaining ownership,
+aggregate resource accounting and other plan requirements remain unchecked.

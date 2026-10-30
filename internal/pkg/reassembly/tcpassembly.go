@@ -122,6 +122,27 @@ func ForEachCaptureInfo(sg ScatterGather, visit func(end int, ci gopacket.Captur
 	}
 }
 
+// ForEachSequenceRange visits the wire sequence ranges covering sg. begin and
+// end are offsets into sg.Fetch, and sequence identifies the byte at begin.
+// Visits are synchronous and their data is valid only during ReassembledSG.
+// Saved bytes and queued packets retain their own normalized payload sequences,
+// including across sequence wrap. Empty containers are skipped.
+//
+// It returns true when the implementation supplies complete sequence coverage.
+// Other ScatterGather implementations remain compatible: false means sequence
+// information is unavailable, and visit is not called. Capture metadata cannot
+// safely reconstruct sequence numbers, so there is no inferred fallback.
+func ForEachSequenceRange(sg ScatterGather, visit func(begin, end int, sequence Sequence)) bool {
+	spans, ok := sg.(interface {
+		forEachSequenceRange(func(int, int, Sequence))
+	})
+	if !ok {
+		return false
+	}
+	spans.forEachSequenceRange(visit)
+	return true
+}
+
 // byteContainer is either a page or a livePacket
 type byteContainer interface {
 	getBytes() []byte
@@ -198,6 +219,19 @@ func (rl *reassemblyObject) forEachCaptureInfo(visit func(int, gopacket.CaptureI
 		}
 		end += length
 		visit(end, r.captureInfo())
+	}
+}
+
+func (rl *reassemblyObject) forEachSequenceRange(visit func(int, int, Sequence)) {
+	begin := 0
+	for _, r := range rl.all {
+		length := r.length()
+		if length == 0 {
+			continue
+		}
+		end := begin + length
+		visit(begin, end, r.getSeq())
+		begin = end
 	}
 }
 
@@ -553,11 +587,13 @@ var DefaultAssemblerOptions = AssemblerOptions{
 // options of each assembler you create to change their behavior.
 type AssemblerOptions struct {
 	// RejectConflictingOverlaps compares incoming payload against retained
-	// queued and KeepFrom pages before mutation or delivery. A conflict reports
+	// queued and KeepFrom pages and optional application-owned ranges before
+	// mutation or delivery. A conflict reports
 	// StreamDiscontinuityObserver once and fails the connection generation until
 	// teardown, aging, or a new SYN generation. Consumers must implement that
 	// observer to clear parser state before eventual normal completion. Bytes
-	// already released by reassembly are not historical verification coverage.
+	// released by every participating owner are not historical verification
+	// coverage. See StreamRetainedOverlapChecker for application ownership.
 	// False preserves the native utility's permissive overlap behavior.
 	RejectConflictingOverlaps bool
 	// MaxBufferedPagesTotal is an upper limit on the total number of pages to
@@ -815,7 +851,15 @@ func (a *Assembler) AssembleWithContext(netFlow gopacket.Flow, t *layers.TCP, ac
 		seq = seq.Add(1)
 	}
 	if a.RejectConflictingOverlaps {
-		if differing := conflictingRetainedBytes(half, seq, t.Payload); differing != 0 {
+		differing := conflictingRetainedBytes(half, seq, t.Payload)
+		// Stop at the first detecting owner. Native pages are already checked;
+		// do not count overlapping application/native copies more than once.
+		if differing == 0 && len(t.Payload) != 0 {
+			if checker, ok := half.stream.(StreamRetainedOverlapChecker); ok {
+				differing = max(0, checker.CompareRetainedOverlap(half.dir, seq, t.Payload))
+			}
+		}
+		if differing != 0 {
 			conn.failed = true
 			if observer, ok := half.stream.(StreamDiscontinuityObserver); ok {
 				observer.ReassemblyDiscontinuity(Discontinuity{Reason: ConflictingOverlap, Direction: half.dir, Sequence: seq, Bytes: differing, Context: ac})
@@ -929,6 +973,11 @@ func conflictingRetainedBytes(half *halfconnection, start Sequence, incoming []b
 			offset := start.Difference(p.seq)
 			incomingOffset, retainedOffset := offset, 0
 			if incomingOffset < 0 {
+				// Check disjoint ranges before negation: the ambiguous half-
+				// sequence-space difference is MinInt32 on 32-bit hosts.
+				if offset <= -len(p.bytes) {
+					continue
+				}
 				incomingOffset, retainedOffset = 0, -offset
 			}
 			if incomingOffset >= len(incoming) || retainedOffset >= len(p.bytes) {

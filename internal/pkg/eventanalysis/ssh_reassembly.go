@@ -124,7 +124,10 @@ func (s *applicationStream) admitSSH() bool {
 	stats.ReservedBytes += sshFlowReservationBytes
 	stats.Admitted++
 	// A protocol identification supersedes the generic prospective buffer.
-	s.consume(len(s.buffer))
+	s.clearApplicationState()
+	if s.reverse != nil {
+		s.reverse.clearApplicationState()
+	}
 	for i := range s.ssh.halves {
 		half, probe := &s.ssh.halves[i], &s.sshProbe[i]
 		half.partial, half.filtered = probe.partial, probe.filtered
@@ -152,19 +155,26 @@ func (s *applicationStream) reassembleSSH(sg reassembly.ScatterGather, skip int)
 	available, _ := sg.Lengths()
 	chunk := sg.Fetch(available)
 	if s.ssh == nil {
-		if s.framedProtocol == "" {
+		genericHalf := s
+		if direction == reassembly.TCPDirServerToClient {
+			genericHalf = s.reverse
+		}
+		if genericHalf == nil || genericHalf.framedProtocol == "" {
 			// Inspect only the bounded first-line prefix. A valid HTTP start
 			// line owns its following headers/body before the complete request
 			// can be emitted, including coalesced and segmented messages. Port
 			// numbers and unvalidated packet hints cannot claim this boundary.
 			var prefix [8193]byte
-			n := copy(prefix[:], s.buffer)
+			n := 0
+			if genericHalf != nil {
+				n = copy(prefix[:], genericHalf.buffer)
+			}
 			n += copy(prefix[n:], chunk)
 			if httpparser.NewParser().RecognizesPayload(prefix[:n]) {
-				s.framedProtocol = "http"
+				s.applicationHalf(direction).framedProtocol = "http"
 			}
 		}
-		if s.framedProtocol != "" {
+		if s.framedProtocol != "" || (s.reverse != nil && s.reverse.framedProtocol != "") {
 			return false
 		}
 	}

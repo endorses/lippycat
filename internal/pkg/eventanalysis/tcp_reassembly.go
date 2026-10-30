@@ -96,6 +96,13 @@ func (f *applicationFactory) New(netFlow, tcpFlow gopacket.Flow, tcp *layers.TCP
 }
 
 type applicationStream struct {
+	// The native stream owns a connection slot and SSH's bidirectional state.
+	// Generic framing has a separate state for each direction; reverse is
+	// allocated only when that direction carries application bytes.
+	owner             *applicationStream
+	reverse           *applicationStream
+	bufferRanges      []applicationSequenceRange
+	tlsRanges         []applicationSequenceRange
 	runtime           *Runtime
 	netFlow, tcpFlow  gopacket.Flow
 	flowKey           reassemblyFlowKey
@@ -138,6 +145,123 @@ type reassemblyMark struct {
 	ci  gopacket.CaptureInfo
 }
 
+// applicationSequenceRange describes actual bytes in the current application
+// buffer, not retransmission history. Offsets survive buffer compaction.
+type applicationSequenceRange struct {
+	begin, end int
+	sequence   reassembly.Sequence
+}
+
+func (s *applicationStream) applicationHalf(direction reassembly.TCPFlowDirection) *applicationStream {
+	if direction != reassembly.TCPDirServerToClient {
+		return s
+	}
+	if s.reverse == nil {
+		s.reverse = &applicationStream{
+			owner: s, runtime: s.runtime, netFlow: s.netFlow.Reverse(),
+			tcpFlow: s.tcpFlow.Reverse(), flowKey: s.flowKey, partial: s.partial,
+		}
+	}
+	return s.reverse
+}
+
+// CompareRetainedOverlap borrows the actual incomplete framing buffer. Native
+// pages are checked separately before this hook. Runtime's mutex serializes both
+// parser mutation and the assembler's preflight callback.
+func (s *applicationStream) CompareRetainedOverlap(direction reassembly.TCPFlowDirection, sequence reassembly.Sequence, incoming []byte) int {
+	half := s
+	if direction == reassembly.TCPDirServerToClient {
+		half = s.reverse
+	}
+	if half == nil || s.completed || s.integrityFailed {
+		return 0
+	}
+	return compareApplicationRanges(half.buffer, half.bufferRanges, sequence, incoming) +
+		compareApplicationRanges(half.tlsHandshake, half.tlsRanges, sequence, incoming)
+}
+
+func compareApplicationRanges(buffer []byte, ranges []applicationSequenceRange, sequence reassembly.Sequence, incoming []byte) int {
+	differing := 0
+	for _, span := range ranges {
+		offset := sequence.Difference(span.sequence)
+		inputOffset, retainedOffset := offset, 0
+		if inputOffset < 0 {
+			if offset <= -(span.end - span.begin) {
+				continue
+			}
+			inputOffset, retainedOffset = 0, -offset
+		}
+		if inputOffset >= len(incoming) || retainedOffset >= span.end-span.begin {
+			continue
+		}
+		n := min(len(incoming)-inputOffset, span.end-span.begin-retainedOffset)
+		retained := buffer[span.begin+retainedOffset : span.begin+retainedOffset+n]
+		for i, b := range retained {
+			if b != incoming[inputOffset+i] {
+				differing++
+			}
+		}
+	}
+	return differing
+}
+
+// appendApplicationRange coalesces only adjacent bytes with consecutive wire
+// positions. In particular, separate TLS record payloads exclude record headers.
+func appendApplicationRange(ranges []applicationSequenceRange, span applicationSequenceRange) []applicationSequenceRange {
+	if span.begin >= span.end {
+		return ranges
+	}
+	if last := len(ranges) - 1; last >= 0 {
+		previous := &ranges[last]
+		if previous.end == span.begin && previous.sequence.Add(previous.end-previous.begin) == span.sequence {
+			previous.end = span.end
+			return ranges
+		}
+	}
+	return append(ranges, span)
+}
+
+func trimApplicationRanges(ranges []applicationSequenceRange, count int) []applicationSequenceRange {
+	kept := ranges[:0]
+	for _, span := range ranges {
+		if span.end <= count {
+			continue
+		}
+		if span.begin < count {
+			span.sequence = span.sequence.Add(count - span.begin)
+			span.begin = count
+		}
+		span.begin -= count
+		span.end -= count
+		kept = append(kept, span)
+	}
+	if len(kept) == 0 {
+		return nil
+	}
+	return kept
+}
+
+func transferApplicationRanges(dst, src []applicationSequenceRange, begin, end, base int) []applicationSequenceRange {
+	for _, span := range src {
+		lo, hi := max(begin, span.begin), min(end, span.end)
+		if lo >= hi {
+			continue
+		}
+		dst = appendApplicationRange(dst, applicationSequenceRange{
+			begin: base + lo - begin, end: base + hi - begin,
+			sequence: span.sequence.Add(lo - span.begin),
+		})
+	}
+	return dst
+}
+
+func (s *applicationStream) appendSequenceRanges(sg reassembly.ScatterGather) {
+	base := len(s.buffer)
+	reassembly.ForEachSequenceRange(sg, func(begin, end int, sequence reassembly.Sequence) {
+		s.bufferRanges = appendApplicationRange(s.bufferRanges, applicationSequenceRange{begin: base + begin, end: base + end, sequence: sequence})
+	})
+}
+
 func (s *applicationStream) Accept(tcp *layers.TCP, _ gopacket.CaptureInfo, direction reassembly.TCPFlowDirection, _ reassembly.Sequence, start *bool, _ reassembly.AssemblerContext) bool {
 	if s.integrityFailed {
 		return false
@@ -161,10 +285,7 @@ func (s *applicationStream) ReassembledSG(sg reassembly.ScatterGather, _ reassem
 		s.partial = true
 		return
 	}
-	_, _, _, skip := sg.Info()
-	if skip != 0 {
-		s.partial = true
-	}
+	direction, _, _, skip := sg.Info()
 	if s.reassembleSSH(sg, skip) {
 		return
 	}
@@ -174,14 +295,21 @@ func (s *applicationStream) ReassembledSG(sg reassembly.ScatterGather, _ reassem
 		s.abortIntegrity()
 		return
 	}
+	half := s.applicationHalf(direction)
+	half.partial = half.partial || skip != 0
 	chunk := sg.Fetch(available)
-	if len(s.buffer)+len(chunk) > maxReassembledApplicationBytes {
+	retained := len(s.buffer)
+	if s.reverse != nil {
+		retained += len(s.reverse.buffer)
+	}
+	if retained+len(chunk) > maxReassembledApplicationBytes {
 		s.abortIntegrity()
 		return
 	}
-	s.appendMarks(sg)
-	s.appendBuffer(chunk)
-	s.parse()
+	half.appendMarks(sg)
+	half.appendSequenceRanges(sg)
+	half.appendBuffer(chunk)
+	half.parse()
 }
 
 // ReassemblyDiscontinuity handles faults even when no bytes are delivered.
@@ -193,11 +321,32 @@ func (s *applicationStream) ReassemblyDiscontinuity(fault reassembly.Discontinui
 }
 
 func (s *applicationStream) abortIntegrity() {
+	if s.owner != nil {
+		s.owner.abortIntegrity()
+		return
+	}
 	if s.integrityFailed || s.completed {
 		return
 	}
 	s.integrityFailed, s.partial, s.dnsFramingLost = true, true, true
 	s.runtime.stats.ReassemblyAborts++
+	s.clearApplicationState()
+	if s.reverse != nil {
+		s.reverse.integrityFailed = true
+		s.reverse.clearApplicationState()
+	}
+	// Already published SSH findings stand, but integrity loss cannot manufacture
+	// ordinary EOF completion or a KEX result from ambiguous retained bytes.
+	if s.ssh != nil {
+		s.runtime.stats.SSH.ActiveFlows--
+		s.runtime.stats.SSH.ReservedBytes -= sshFlowReservationBytes
+		s.ssh = nil
+	}
+	s.sshProbe = [2]sshIdentificationProbe{}
+	s.sshRejected = true
+}
+
+func (s *applicationStream) clearApplicationState() {
 	s.buffer, s.bufferStorage, s.marks = nil, nil, nil
 	s.email, s.emailMetadata = nil, types.EmailMetadata{}
 	s.smtpInData, s.smtpInBody = false, false
@@ -208,15 +357,7 @@ func (s *applicationStream) abortIntegrity() {
 	s.tlsRecordVersion = 0
 	s.tlsContext, s.tlsContextSet = reassemblyMark{}, false
 	s.httpCloseBody, s.httpCloseContext = nil, reassemblyMark{}
-	// Already published SSH findings stand, but integrity loss cannot manufacture
-	// ordinary EOF completion or a KEX result from ambiguous retained bytes.
-	if s.ssh != nil {
-		s.runtime.stats.SSH.ActiveFlows--
-		s.runtime.stats.SSH.ReservedBytes -= sshFlowReservationBytes
-		s.ssh = nil
-	}
-	s.sshProbe = [2]sshIdentificationProbe{}
-	s.sshRejected = true
+	s.bufferRanges, s.tlsRanges = nil, nil
 }
 
 // appendBuffer runs between parser invocations, after their frame aliases have
@@ -249,6 +390,15 @@ func (s *applicationStream) ReassemblyComplete(reassembly.AssemblerContext) bool
 		return true
 	}
 	s.closeSSH()
+	s.completeApplication()
+	if s.reverse != nil {
+		s.reverse.completed = true
+		s.reverse.completeApplication()
+	}
+	return true
+}
+
+func (s *applicationStream) completeApplication() {
 	if s.httpCloseBody != nil {
 		metadata := s.httpCloseBody
 		metadata.BodyPreview = string(s.buffer)
@@ -263,7 +413,7 @@ func (s *applicationStream) ReassemblyComplete(reassembly.AssemblerContext) bool
 	if len(s.buffer) != 0 {
 		s.runtime.stats.Invalid++
 	}
-	return true
+	s.clearApplicationState()
 }
 
 func (s *applicationStream) parse() {
@@ -418,16 +568,25 @@ func (s *applicationStream) parseTLS() {
 		}
 		frame := s.buffer[:length]
 		mark := s.contextThrough(length)
-		s.consume(length)
 		if frame[0] != tlsparser.RecordTypeHandshake {
+			s.consume(length)
 			continue
 		}
-		if len(s.tlsHandshake)+len(frame)-5 > maxReassembledApplicationBytes {
-			s.tlsHandshake = s.tlsHandshake[:0]
-			s.partial = true
+		owner := s
+		if s.owner != nil {
+			owner = s.owner
+		}
+		retained := len(owner.tlsHandshake)
+		if owner.reverse != nil {
+			retained += len(owner.reverse.tlsHandshake)
+		}
+		if retained+len(frame)-5 > maxReassembledApplicationBytes {
 			s.runtime.stats.Invalid++
-			continue
+			s.abortIntegrity()
+			return
 		}
+		s.tlsRanges = transferApplicationRanges(s.tlsRanges, s.bufferRanges, 5, length, len(s.tlsHandshake))
+		s.consume(length)
 		if len(s.tlsHandshake) == 0 {
 			s.tlsRecordVersion = binary.BigEndian.Uint16(frame[1:3])
 		}
@@ -438,6 +597,7 @@ func (s *applicationStream) parseTLS() {
 			messageEnd := handshakeLength + 4
 			if messageEnd > maxReassembledApplicationBytes {
 				s.tlsHandshake = s.tlsHandshake[:0]
+				s.tlsRanges = nil
 				s.partial = true
 				s.runtime.stats.Invalid++
 				break
@@ -447,6 +607,7 @@ func (s *applicationStream) parseTLS() {
 			}
 			metadata := tlsparser.NewParser().ParseHandshake(s.tlsRecordVersion, s.tlsHandshake[:messageEnd])
 			s.tlsHandshake = s.tlsHandshake[messageEnd:]
+			s.tlsRanges = trimApplicationRanges(s.tlsRanges, messageEnd)
 			if metadata != nil {
 				s.emit(s.tlsContext.ctx, s.tlsContext.ci, protocolmeta.TLSToProto(metadata), nil, nil)
 			}
@@ -589,6 +750,7 @@ func (s *applicationStream) consume(count int) {
 		kept = append(kept, mark)
 	}
 	s.marks = kept
+	s.bufferRanges = trimApplicationRanges(s.bufferRanges, count)
 }
 
 func (s *applicationStream) mergeTLSContext(mark reassemblyMark) {

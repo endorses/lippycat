@@ -126,6 +126,15 @@ func (s *observedStream) ReassemblyDiscontinuity(fault reassembly.Discontinuity)
 	}
 }
 
+// CompareRetainedOverlap preserves the optional application ownership hook
+// across the observer wrapper, whose embedded Stream does not expose it.
+func (s *observedStream) CompareRetainedOverlap(direction reassembly.TCPFlowDirection, sequence reassembly.Sequence, incoming []byte) int {
+	if checker, ok := s.Stream.(reassembly.StreamRetainedOverlapChecker); ok {
+		return checker.CompareRetainedOverlap(direction, sequence, incoming)
+	}
+	return 0
+}
+
 // NewTCPAssembler creates a reassembly-backed assembler for the given factory.
 func NewTCPAssembler(factory reassembly.StreamFactory) *TCPAssembler {
 	return NewTCPAssemblerWithLimits(factory, DefaultMaxBufferedPagesPerConnection, DefaultMaxBufferedPagesTotal)

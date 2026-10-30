@@ -616,7 +616,8 @@ operational resource limit, not a performance acceptance gate. The worker cap
 counts each direction and serializes reservation with shutdown. Normal shutdown
 interrupts and joins copy/parser/pump workers; replay drains native EOF first.
 Email reader adapters now use tracked directional ownership and bounded pending
-transactions as described below. Scoped hunter SMTP sessions remain open.
+transactions as described below. Hunter SMTP raw retention is scoped and bounded
+as described below; complete shared mail accounting and mode integration remain open.
 This coverage does not complete aggregate payload/contributor/metadata accounting.
 
 Comparison of the remaining bytes copied into application parsers or worker
@@ -673,6 +674,7 @@ Primary modules: [packet buffering](../../internal/pkg/capture/capture.go),
 - [x] Adopt tracked directional ownership, serialized worker admission, joined shutdown and bounded pending SMTP/IMAP/POP3 framing in standalone and multiprotocol email factories; preserve raw transaction/literal authority and capture-order POP3 correlation.
 - [ ] Complete ownership comparison for pending derived metadata, SMTP previews, SSH parser internals, reader pipelines and SIP worker/parser buffers; include their metadata reservations in the shared envelope.
 - [ ] Bound scoped mail sessions, total retained bytes and per-session content/contributors; implement stale-session cleanup and explicit loss instead of silent oldest-packet discard.
+- [x] Replace global hunter SMTP packet buffers with per-capture, scoped native-generation owners; bound session/packet/raw-byte/content retention, count detached leases, expire before refresh and report loss without silent oldest-packet removal.
 
 Verification:
 
@@ -2257,3 +2259,79 @@ vetting and non-LI exclusion. `make manual-check` passes 47 checks with all
 verifies every edition with the existing mdBook/gettext version warning. No new
 dependency or performance gate is introduced. Live NIC/TAP, CUDA device and
 Windows native execution are not claimed. Remaining plan work stays open.
+
+### Scoped hunter SMTP retention and exact native namespaces
+
+Hunter SMTP packet buffers now belong to one capture-lifetime processor instead
+of a package-global tuple map and reuse pool. Typed `SMTPStreamFactoryConfig.HunterBuffer`
+settings define session, aggregate packet/raw-byte, per-session packet/raw-byte,
+content and idle limits. Defaults are 1,000 sessions, 100,000 packets and 64 MiB
+of captured bytes in total; each session permits 1,000 packets, 8 MiB of captured
+bytes and 1 MiB of detached content. Idle expiry defaults to 60 seconds. Negative
+signed settings fail checked construction before runtime allocation.
+
+The native key now accepts an optional exact `ReassemblyNamespace()` context
+string. Existing callers keep the empty namespace; both directions reverse into
+the same namespace, while source namespaces remain distinct before native overlap
+preflight. Mail supplies observation facts and capture-policy generation, fills
+missing supplied interface/file facts individually and removes only physical
+interface facts when an explicit observation domain groups mirrors. File,
+producer, epoch and encapsulation facts remain separate. Original endpoints and
+capture context remain unchanged; no digest collision can merge source identity.
+
+Each admitted native generation owns a private token and callback binding. Its
+first original is admitted before workers can observe bytes. Worker admission
+remains shared across the processor. A replacement SYN never stages its packet in
+its predecessor's store; old callbacks and queued retirement requests cannot drain
+or close the replacement. Native retained-page contexts release their temporary
+full-packet reference after ingress while preserving immutable capture facts.
+
+A targeted `CloseStream` operation through native, capture and pipeline layers
+releases the exact native tuple/namespace without factory admission, synthetic
+packets or collateral flushing. Abort hooks enqueue retirement rather than
+reentering the assembler. After native pages are released, a bounded failed-owner
+barrier retains its session slot and rejects old payload and the same opening SYN
+until teardown, a distinct opening SYN or its unchanged idle deadline. Failure
+cannot refresh that deadline. Worker/lease reservations survive cancellation,
+expiry and replacement until their actual owners finish; child parser contexts
+are cancelled after normal EOF draining as well as on failure.
+
+Raw packet and detached forwarding-lease reservations share the same configured
+packet/byte limits. Overflow invalidates the affected generation and reports its
+held originals plus the refused incoming observation once. Native conflicting
+preflight occurs before raw admission, so its rejected incoming original is added
+explicitly to the same loss report. No oldest-packet discard or unrelated-session
+eviction remains. Expiry is inclusive and precedes refresh; offline capture high
+water cannot move backward or advance from background wall time.
+
+The hunter handler uses the parser's complete metadata snapshot rather than an
+unbounded, racy tuple-keyed envelope map. It validates content/recipient bytes and
+int32 body-size representation before copying or forwarding. No-match/reset is
+intentional discard; failed forwarding is counted locally while transport retains
+its own loss accounting. The original-PacketInfo forwarding adapter preserves
+file/interface/record identity, provenance, original/captured lengths, timestamp,
+link type and capture-policy facts through the actual producer boundary. Body
+capture is opt-in; default hunter diagnostics no longer print sender, recipient
+or subject values. The capture-body switch resolves strict CLI, environment and
+YAML values before runtime, retaining explicit CLI false over lower-priority
+opt-in and rejecting invalid boolean values without printing their contents.
+
+The broad scoped-mail integration task remains open for declared IMAP/POP3 hunter
+modes and common command/event-path integration. Shared producer-wide payload,
+contributor and metadata/backing reservations also remain open; local mail limits
+do not claim to complete those envelopes. No wire or durable format changes,
+external dependency or performance acceptance gate is introduced.
+
+Verification for this increment passes the store, handler, processor, native
+namespace, targeted retirement and actual hunter producer-boundary regressions.
+The affected email, native/capture/pipeline, hunter, processor, VoIP, HTTP and TUI
+packages pass race checks; hunter command configuration also passes its complete
+package race suite. After the final source-isolation and CLI precedence fixes,
+the full email race suite, `make GOFLAGS=-p=2 test` (all-tag and LI packages) and
+`make GOFLAGS=-p=2 build-matrix verify-no-li` pass, including supported build
+partitions and vetting. Final review finds no additional actionable defect.
+`make manual-check` passes 47 checks with all 6,110 current messages translated
+in German and Catalan; `make manual` builds and verifies every edition with the
+existing mdBook/gettext version warning. CUDA device/link execution and live
+NIC/TAP or native Windows execution are not claimed. Remaining plan tasks stay
+open.

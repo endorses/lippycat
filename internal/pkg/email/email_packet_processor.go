@@ -4,188 +4,579 @@ package email
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"sync"
 	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/logger"
+	"github.com/endorses/lippycat/internal/pkg/observationscope"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/captureadapter"
+	"github.com/endorses/lippycat/internal/pkg/reassembly"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 )
 
-// EmailPacketProcessor processes email packets (SMTP) with TCP reassembly for hunter mode.
-// It buffers TCP packets and feeds them to the assembler for SMTP parsing.
-// When a complete email is detected (DATA_COMPLETE), the handler applies content filtering
-// and forwards matched sessions to the processor.
+// EmailPacketProcessor owns raw retention and parser generations for one capture
+// lifetime. Transport reconnects do not replace it or multiply its budgets.
 type EmailPacketProcessor struct {
-	ctx       context.Context
-	cancel    context.CancelFunc
-	assembler *pipeline.ReassemblyEngine
-	handler   *EmailHunterHandler
-	workers   sync.WaitGroup
-	closeOnce sync.Once
+	generationsMu     sync.Mutex
+	generations       map[MailSessionKey]*hunterMailGeneration
+	retireMu          sync.Mutex
+	pendingRetire     []*hunterMailGeneration
+	wake              chan struct{}
+	ctx               context.Context
+	cancel            context.CancelFunc
+	assembler         *pipeline.ReassemblyEngine
+	handler           *EmailHunterHandler
+	store             *MailBufferStore
+	factory           *hunterMailFactory
+	clock             pipeline.Clock
+	ingress           sync.Mutex
+	closed            bool
+	clockSet, offline bool
+	highWater         time.Time
+	workers           sync.WaitGroup
+	closeOnce         sync.Once
 }
 
-// NewEmailPacketProcessor creates a packet processor for email capture in hunter mode.
-// It sets up TCP reassembly with the provided handler for content filtering.
-func NewEmailPacketProcessor(ctx context.Context, forwarder EmailPacketForwarder, contentFilter *ContentFilter, config SMTPStreamFactoryConfig) *EmailPacketProcessor {
-	ctx, cancel := context.WithCancel(ctx)
-	// Create email hunter handler
-	handler := NewEmailHunterHandler(forwarder, contentFilter)
-
-	// Enable body capture for content filtering
-	config.CaptureBody = true
+func NewEmailPacketProcessor(ctx context.Context, forwarder EmailPacketForwarder, filter *ContentFilter, config SMTPStreamFactoryConfig) *EmailPacketProcessor {
+	p, err := NewEmailPacketProcessorChecked(ctx, forwarder, filter, config)
+	if err != nil {
+		logger.Error("Invalid email packet processor configuration", "error", err)
+	}
+	return p
+}
+func NewEmailPacketProcessorChecked(ctx context.Context, forwarder EmailPacketForwarder, filter *ContentFilter, config SMTPStreamFactoryConfig) (*EmailPacketProcessor, error) {
+	return newEmailPacketProcessor(ctx, forwarder, filter, config, pipeline.DefaultReassemblyConfig().Clock)
+}
+func newEmailPacketProcessor(parent context.Context, forwarder EmailPacketForwarder, filter *ContentFilter, config SMTPStreamFactoryConfig, clock pipeline.Clock) (*EmailPacketProcessor, error) {
+	store, err := NewMailBufferStore(config.HunterBuffer)
+	if err != nil {
+		return nil, fmt.Errorf("configure hunter mail buffers: %w", err)
+	}
+	if clock == nil {
+		return nil, fmt.Errorf("email clock is required")
+	}
+	ctx, cancel := context.WithCancel(parent)
+	if reporter, ok := forwarder.(EmailLossReporter); ok {
+		store.SetLossHandler(reporter.RecordEmailLoss)
+	}
+	if config.MaxGoroutines <= 0 {
+		config.MaxGoroutines = 1000
+	}
 	if config.MaxBodySize <= 0 {
-		config.MaxBodySize = 64 * 1024 // 64KB default
+		config.MaxBodySize = 64 * 1024
 	}
-
-	// Create SMTP stream factory with hunter handler
-	factory := NewSMTPStreamFactory(ctx, handler, config)
-
-	// Create assembler
-	assembler := pipeline.NewReassemblyEngine(factory, pipeline.ReassemblyConfig{
-		FlushInterval: 30 * time.Second,
-		IdleTimeout:   60 * time.Second,
-	})
-
-	processor := &EmailPacketProcessor{
-		ctx:       ctx,
-		cancel:    cancel,
-		assembler: assembler,
-		handler:   handler,
+	if config.MaxPendingBytes <= 0 {
+		config.MaxPendingBytes = DefaultMaxEmailPendingBytes
 	}
-	processor.workers.Add(1)
+	if len(config.ServerPorts) == 0 {
+		config.ServerPorts = DefaultSMTPPorts
+	}
+	p := &EmailPacketProcessor{ctx: ctx, cancel: cancel, store: store, clock: clock, wake: make(chan struct{}, 1), generations: make(map[MailSessionKey]*hunterMailGeneration)}
+	p.handler = newEmailHunterHandlerWithStore(forwarder, filter, store)
+	p.factory = &hunterMailFactory{processor: p, config: config}
+	p.factory.workers = newEmailWorkerLifecycle(ctx, config.MaxGoroutines, &p.factory.active)
+	p.assembler = pipeline.NewReassemblyEngine(p.factory, pipeline.ReassemblyConfig{FlushInterval: 30 * time.Second, IdleTimeout: store.Config().IdleTimeout, Clock: clock})
+	p.workers.Add(2)
 	go func() {
-		defer processor.workers.Done()
-		if err := assembler.Run(ctx); err != nil {
-			logger.Error("Email TCP reassembly engine stopped", "error", err)
+		defer p.workers.Done()
+		if err := p.assembler.Run(ctx); err != nil {
+			logger.Error("Email reassembly stopped", "error", err)
 		}
 	}()
-
-	// Start background cleanup goroutine
-	processor.workers.Add(1)
-	go processor.cleanupRoutine()
-
-	logger.Info("Email packet processor initialized with TCP reassembly",
-		"capture_body", config.CaptureBody,
-		"max_body_size", config.MaxBodySize,
-		"server_ports", config.ServerPorts)
-
-	return processor
+	go p.cleanupRoutine()
+	return p, nil
 }
 
-// ProcessPacket processes an email packet and returns true if it should be forwarded immediately.
-// For TCP packets, returns false (handled by assembler), for non-TCP returns false (dropped).
-func (p *EmailPacketProcessor) ProcessPacket(pktInfo capture.PacketInfo) bool {
-	packet := pktInfo.Packet
+func mailPacketKey(info capture.PacketInfo, tcp *layers.TCP) (MailSessionKey, error) {
+	scope := info.ObservationScope
+	if !scope.Available() {
+		scope = capture.PacketObservationScope(info.Packet)
+	}
+	facts := scope.Facts()
+	// Fill each missing supplied fact independently: a partial producer/epoch
+	// scope does not erase known PacketInfo interface or file identity.
+	if facts.InterfaceName == "" {
+		facts.InterfaceName = info.Interface
+	}
+	if facts.InputFile == "" && info.SourcePath != "" {
+		facts.InputFile = info.SourcePath
+	}
+	if info.SourcePath != "" && facts.InputFile == info.SourcePath {
+		if !facts.FileArgumentIndexKnown {
+			facts.FileArgumentIndex = info.SourceIndex
+			facts.FileArgumentIndexKnown = true
+		}
+		if !facts.FileInterfaceIDKnown {
+			facts.FileInterfaceID = info.SourceInterfaceID
+			facts.FileInterfaceIDKnown = true
+		}
+	}
+	// An explicit observation domain groups physical mirror interfaces only.
+	// File identity, epoch, producer and encapsulation remain distinct facts.
+	if facts.ObservationDomainKnown {
+		facts.InterfaceName = ""
+		facts.InterfaceIndex = 0
+		facts.InterfaceIndexKnown = false
+	}
+	projected, err := observationscope.New(facts)
+	if err != nil {
+		return MailSessionKey{}, err
+	}
+	return MailSessionKey{Scope: projected, Flow: createSessionID(info.Packet.NetworkLayer().NetworkFlow(), tcp.TransportFlow()), PolicyGeneration: capture.CapturePolicyGeneration(info.Packet)}, nil
+}
 
-	// Check if this is a network packet
+type hunterMailContext struct {
+	captureInfo gopacket.CaptureInfo
+	namespace   string
+	info        capture.PacketInfo
+	key         MailSessionKey
+	now         time.Time
+}
+
+func (c *hunterMailContext) ReassemblyNamespace() string          { return c.namespace }
+func (c *hunterMailContext) GetCaptureInfo() gopacket.CaptureInfo { return c.captureInfo }
+func (p *EmailPacketProcessor) ProcessPacket(info capture.PacketInfo) bool {
+	p.ingress.Lock()
+	defer p.ingress.Unlock()
+	if p.closed {
+		return false
+	}
+	defer p.retirePending()
+	packet := info.Packet
+	if packet == nil {
+		return false
+	}
+	scope := info.ObservationScope
+	if !scope.Available() {
+		scope = capture.PacketObservationScope(packet)
+	}
+	offline := info.SourcePath != "" || info.Provenance != nil || scope.InputFile() != ""
+	if p.clockSet && offline != p.offline {
+		p.store.Reject("clock_source", 1)
+		return false
+	}
+	p.clockSet = true
+	p.offline = offline
+	now := p.clock.Now()
+	kind := pipeline.SourceLiveCapture
+	if offline {
+		kind = pipeline.SourcePCAPReplay
+		if packet.Metadata() != nil && packet.Metadata().Timestamp.After(p.highWater) {
+			p.highWater = packet.Metadata().Timestamp
+		}
+		now = p.highWater
+	}
+	// Expiry precedes admission/refresh. Capture-time aging never advances from
+	// background wall time and cannot move backward with input timestamps.
+	p.expireBarriers(now)
+	p.store.Expire(now)
+	p.retirePending()
+	if offline {
+		if err := p.assembler.FlushOlderThan(now.Add(-p.store.Config().IdleTimeout)); err != nil {
+			logger.Error("Expire email reassembly", "error", err)
+		}
+	}
 	if packet.NetworkLayer() == nil {
-		logger.Debug("Dropping non-network packet in email mode")
 		return false
 	}
-
-	// Check if it has a transport layer
-	if packet.TransportLayer() == nil {
-		logger.Debug("Dropping non-transport packet in email mode")
+	tcp, ok := packet.TransportLayer().(*layers.TCP)
+	if !ok {
 		return false
 	}
-
-	// Handle based on transport protocol
-	switch layer := packet.TransportLayer().(type) {
-	case *layers.TCP:
-		// TCP packets - buffer and feed to assembler
-		p.handleTCPPacket(pktInfo, layer)
-		// Return false - packets are forwarded by handler after filter matching
-		return false
-
-	case *layers.UDP:
-		// SMTP is TCP-only, drop UDP packets
-		logger.Debug("Dropping UDP packet in email mode",
-			"src_port", layer.SrcPort,
-			"dst_port", layer.DstPort)
-		return false
-
-	default:
-		logger.Debug("Dropping non-TCP/UDP packet in email mode",
-			"type", packet.TransportLayer().LayerType())
+	key, err := mailPacketKey(info, tcp)
+	if err != nil {
+		p.store.Reject("invalid_scope", 1)
 		return false
 	}
+	if p.rejectFailedGeneration(key, tcp, packet.NetworkLayer().NetworkFlow(), now, packet.Metadata().Timestamp) {
+		return false
+	}
+	namespaceBytes, err := json.Marshal(struct {
+		Scope  observationscope.Facts
+		Policy uint64
+	}{key.Scope.Facts(), key.PolicyGeneration})
+	if err != nil {
+		p.store.Reject("invalid_scope", 1)
+		return false
+	}
+	ac := &hunterMailContext{info: info, key: key, now: now, namespace: string(namespaceBytes)}
+	if packet.Metadata() != nil {
+		ac.captureInfo = packet.Metadata().CaptureInfo
+	}
+	if err := p.assembler.AssembleWithContext(captureadapter.FromPacketInfo(info, kind), ac); err != nil {
+		p.store.Reject("assembly", 1)
+		logger.Error("Assemble email TCP packet", "error", err)
+	}
+	// Native saved-page contexts retain only immutable capture facts, not a
+	// second unaccounted reference to the full original packet allocation.
+	ac.info = capture.PacketInfo{}
+	p.retirePending()
+	return false
 }
-
-// handleTCPPacket buffers and processes a TCP packet through the assembler.
-func (p *EmailPacketProcessor) handleTCPPacket(pktInfo capture.PacketInfo, tcpLayer *layers.TCP) {
-	packet := pktInfo.Packet
-
-	// Get network flow for buffering and assembly
-	netFlow := packet.NetworkLayer().NetworkFlow()
-
-	// Create session ID from flow
-	sessionID := createSessionIDFromFlows(netFlow, tcpLayer)
-
-	// Buffer the packet for potential forwarding
-	BufferEmailTCPPacket(sessionID, pktInfo)
-
-	// Feed to TCP assembler for stream reconstruction
-	if err := p.assembler.Assemble(captureadapter.FromPacketInfo(pktInfo, pipeline.SourceLiveCapture)); err != nil {
-		logger.Error("Failed to assemble email TCP packet", "error", err)
-	}
-}
-
-// createSessionIDFromFlows creates a session ID from network and transport flows.
-func createSessionIDFromFlows(netFlow gopacket.Flow, tcpLayer *layers.TCP) string {
-	// Create transport flow using TCP's built-in method
-	transportFlow := tcpLayer.TransportFlow()
-	return createSessionID(netFlow, transportFlow)
-}
-
-// cleanupRoutine periodically cleans up stale buffers and old assembler streams.
 func (p *EmailPacketProcessor) cleanupRoutine() {
 	defer p.workers.Done()
-	ticker := time.NewTicker(30 * time.Second)
+	ticker := p.clock.NewTicker(30 * time.Second)
 	defer ticker.Stop()
-
 	for {
 		select {
 		case <-p.ctx.Done():
 			return
-		case <-ticker.C:
-			// Clean up old email TCP buffers
-			CleanupOldEmailBuffers(60 * time.Second)
+		case <-p.wake:
+			p.ingress.Lock()
+			if !p.closed {
+				p.retirePending()
+			}
+			p.ingress.Unlock()
+		case <-ticker.C():
+			p.ingress.Lock()
+			if !p.closed {
+				now := p.clock.Now()
+				if p.offline {
+					now = p.highWater
+				}
+				p.expireBarriers(now)
+				p.store.Expire(now)
+				p.retirePending()
+			}
+			p.ingress.Unlock()
+		}
+	}
+}
+func (p *EmailPacketProcessor) UpdateContentFilter(filter *ContentFilter) {
+	p.handler.UpdateContentFilter(filter)
+}
+func (p *EmailPacketProcessor) GetHandler() *EmailHunterHandler     { return p.handler }
+func (p *EmailPacketProcessor) GetBufferStats() EmailTCPBufferStats { return p.store.Stats() }
+func (p *EmailPacketProcessor) Close() {
+	p.closeOnce.Do(func() {
+		p.ingress.Lock()
+		p.closed = true
+		p.ingress.Unlock()
+		p.cancel()
+		if err := p.assembler.Close(); err != nil {
+			logger.Error("Close email reassembly", "error", err)
+		}
+		p.workers.Wait()
+		p.generationsMu.Lock()
+		remaining := p.generations
+		p.generations = make(map[MailSessionKey]*hunterMailGeneration)
+		p.generationsMu.Unlock()
+		for _, g := range remaining {
+			g.releaseLifetime()
+		}
+		p.store.Clear()
+		p.retireMu.Lock()
+		p.pendingRetire = nil
+		p.retireMu.Unlock()
+	})
+}
 
-			// Cleanup stale handler sessions
-			p.handler.CleanupStaleSessions()
+type hunterMailFactory struct {
+	processor *EmailPacketProcessor
+	config    SMTPStreamFactoryConfig
+	workers   *emailWorkerLifecycle
+	active    int64
+}
+type hunterMailGeneration struct {
+	parserWorkers                           int
+	lifetime, barrier                       bool
+	last                                    time.Time
+	synKnown, firstKnown, ackKnown, hasData [2]bool
+	synSeq, firstSeq, ackSeq                [2]uint32
+	created                                 [2]time.Time
+	network, transport                      gopacket.Flow
+	namespace                               string
+	*capture.TCPStreamConnection
+	processor *EmailPacketProcessor
+	session   *MailBufferSession
+	first     *hunterMailContext
+	mu        sync.Mutex
+	ended     bool
+	cancel    context.CancelFunc
+}
+
+func (f *hunterMailFactory) New(_ gopacket.Flow, _ gopacket.Flow, _ *layers.TCP, input reassembly.AssemblerContext) reassembly.Stream {
+	ac, ok := input.(*hunterMailContext)
+	if !ok {
+		return nil
+	}
+	p := f.processor
+	session := p.store.Open(ac.key, ac.now)
+	if session == nil {
+		p.store.Reject("session_limit", 1)
+		return nil
+	}
+	if !p.store.Buffer(session, ac.info, ac.now) {
+		p.store.End(session)
+		return nil
+	}
+	if !p.store.WorkerStart(session) {
+		p.store.End(session)
+		return nil
+	}
+	ctx, cancel := context.WithCancel(p.ctx)
+	generation := &hunterMailGeneration{processor: p, session: session, first: ac, cancel: cancel, namespace: ac.namespace, lifetime: true, last: ac.now}
+	network := ac.info.Packet.NetworkLayer().NetworkFlow()
+	transport := ac.info.Packet.TransportLayer().(*layers.TCP).TransportFlow()
+	generation.network, generation.transport = network, transport
+	var stream reassembly.Stream
+	stream = f.workers.connection(func(reader *capture.TCPStreamReader, dir reassembly.TCPFlowDirection) func() {
+		admitted := p.store.WorkerStart(session)
+		if admitted {
+			generation.mu.Lock()
+			generation.parserWorkers++
+			generation.mu.Unlock()
+		}
+		net, ports := emailDirectionalFlows(network, transport, dir)
+		server := false
+		for _, port := range f.config.ServerPorts {
+			if port == emailSourcePort(ports) {
+				server = true
+				break
+			}
+		}
+		facade := &smtpStreamFactory{handler: p.handler.ForSession(session), captureBody: f.config.CaptureBody, maxBodySize: f.config.MaxBodySize, maxPendingBytes: f.config.MaxPendingBytes}
+		parser := createSMTPStream(reader, ctx, facade, net, ports.Reverse(), server, createSessionID(network, transport))
+		return func() {
+			if !admitted {
+				return
+			}
+			defer func() {
+				p.store.WorkerDone(session)
+				generation.mu.Lock()
+				generation.parserWorkers--
+				done := generation.parserWorkers == 0 && generation.ended
+				generation.mu.Unlock()
+				if done {
+					cancel()
+				}
+			}()
+			parser.run()
+			generation.mu.Lock()
+			ended := generation.ended
+			generation.mu.Unlock()
+			if !ended && ctx.Err() == nil {
+				p.store.Abort(session, "parser_end")
+			}
+		}
+	})
+	if stream == nil {
+		cancel()
+		p.store.Abort(session, "worker_limit")
+		p.store.End(session)
+		generation.releaseLifetime()
+		return nil
+	}
+	generation.TCPStreamConnection = stream.(*capture.TCPStreamConnection)
+	p.generationsMu.Lock()
+	p.generations[ac.key] = generation
+	p.generationsMu.Unlock()
+	p.store.SetAbortHandler(session, func(reason string) {
+		generation.mu.Lock()
+		generation.barrier = !generation.ended && reason != "session_expired" && reason != "store_closed"
+		generation.mu.Unlock()
+		generation.TCPStreamConnection.ReassemblyDiscontinuity(reassembly.Discontinuity{Reason: reassembly.QueueOverflow})
+		cancel()
+		p.retireMu.Lock()
+		p.pendingRetire = append(p.pendingRetire, generation)
+		p.retireMu.Unlock()
+		select {
+		case p.wake <- struct{}{}:
+		default:
+		}
+	})
+	return generation
+}
+
+func (f *hunterMailFactory) Shutdown() error {
+	f.workers.shutdown(func() { f.processor.cancel() })
+	return nil
+}
+func (g *hunterMailGeneration) Accept(tcp *layers.TCP, ci gopacket.CaptureInfo, dir reassembly.TCPFlowDirection, next reassembly.Sequence, start *bool, context reassembly.AssemblerContext) bool {
+	ac, ok := context.(*hunterMailContext)
+	if !ok || ac.key != g.session.Key() {
+		g.processor.store.Reject("namespace_collision", 1)
+		return false
+	}
+	first := ac == g.first
+	if first {
+		g.first = nil
+	}
+	if !first && !g.processor.store.Buffer(g.session, ac.info, ac.now) {
+		return false
+	}
+	accepted := g.TCPStreamConnection.Accept(tcp, ci, dir, next, start, context)
+	if accepted {
+		g.mu.Lock()
+		index := 0
+		if dir == reassembly.TCPDirServerToClient {
+			index = 1
+		}
+		if !g.firstKnown[index] {
+			g.firstKnown[index] = true
+			g.firstSeq[index] = tcp.Seq
+			if tcp.SYN {
+				g.firstSeq[index]++
+			}
+			g.created[index] = ci.Timestamp
+		}
+		if tcp.SYN && !g.synKnown[index] {
+			g.synKnown[index] = true
+			g.synSeq[index] = tcp.Seq
+		}
+		if tcp.ACK {
+			g.ackKnown[index] = true
+			g.ackSeq[index] = tcp.Ack
+		}
+		if len(tcp.Payload) > 0 {
+			g.hasData[index] = true
+		}
+		if ac.now.After(g.last) {
+			g.last = ac.now
+		}
+		g.mu.Unlock()
+	}
+	return accepted
+}
+func (g *hunterMailGeneration) ReassemblyDiscontinuity(d reassembly.Discontinuity) {
+	// Native preflight rejects a conflicting segment before Accept can retain
+	// its original. Gaps and queue faults have already passed raw admission.
+	if d.Reason == reassembly.ConflictingOverlap {
+		g.processor.store.AbortWithIncoming(g.session, "integrity", 1)
+	} else {
+		g.processor.store.Abort(g.session, "integrity")
+	}
+}
+func (g *hunterMailGeneration) ReassemblyComplete(context reassembly.AssemblerContext) bool {
+	g.mu.Lock()
+	g.ended = true
+	idle := g.parserWorkers == 0
+	g.mu.Unlock()
+	result := g.TCPStreamConnection.ReassemblyComplete(context)
+	if idle {
+		g.cancel()
+	}
+	g.processor.store.End(g.session)
+	p := g.processor
+	g.mu.Lock()
+	barrier := g.barrier
+	g.mu.Unlock()
+	if !barrier {
+		g.releaseLifetime()
+		p.generationsMu.Lock()
+		if p.generations[g.session.Key()] == g {
+			delete(p.generations, g.session.Key())
+		}
+		p.generationsMu.Unlock()
+	}
+	return result
+}
+
+// retirePending runs only after native callbacks return, under ingress. Hooks
+// cannot reenter the assembler; a bounded generation keeps its slot until native
+// retirement and all parser/forwarding owners have acknowledged completion.
+func (p *EmailPacketProcessor) retirePending() {
+	p.retireMu.Lock()
+	pending := p.pendingRetire
+	p.pendingRetire = nil
+	p.retireMu.Unlock()
+	for _, g := range pending {
+		p.generationsMu.Lock()
+		current := p.generations[g.session.Key()] == g
+		p.generationsMu.Unlock()
+		if !current {
+			continue
+		}
+		if _, err := p.assembler.CloseStream(g.network, g.transport, g.namespace); err != nil {
+			logger.Error("Retire email TCP generation", "error", err)
 		}
 	}
 }
 
-// UpdateContentFilter updates the content filter configuration at runtime.
-func (p *EmailPacketProcessor) UpdateContentFilter(filter *ContentFilter) {
-	p.handler.UpdateContentFilter(filter)
+func (g *hunterMailGeneration) releaseLifetime() {
+	g.mu.Lock()
+	held := g.lifetime
+	g.lifetime = false
+	g.mu.Unlock()
+	if held {
+		g.processor.store.WorkerDone(g.session)
+	}
 }
-
-// GetHandler returns the email hunter handler.
-func (p *EmailPacketProcessor) GetHandler() *EmailHunterHandler {
-	return p.handler
-}
-
-// GetBufferStats returns TCP buffer statistics.
-func (p *EmailPacketProcessor) GetBufferStats() EmailTCPBufferStats {
-	return GetEmailTCPBufferStats()
-}
-
-// Close gracefully shuts down the processor.
-func (p *EmailPacketProcessor) Close() {
-	p.closeOnce.Do(func() {
-		p.cancel()
-		if p.assembler != nil {
-			if err := p.assembler.Close(); err != nil {
-				logger.Error("Failed to close email TCP reassembly engine", "error", err)
-			}
+func (p *EmailPacketProcessor) expireBarriers(now time.Time) {
+	var expired []*hunterMailGeneration
+	p.generationsMu.Lock()
+	for _, g := range p.generations {
+		g.mu.Lock()
+		expire := g.barrier && !now.Before(g.last.Add(p.store.Config().IdleTimeout))
+		g.mu.Unlock()
+		if expire {
+			expired = append(expired, g)
 		}
-		p.workers.Wait()
-		logger.Info("Email packet processor closed")
-	})
+	}
+	p.generationsMu.Unlock()
+	for _, g := range expired {
+		if _, err := p.assembler.CloseStream(g.network, g.transport, g.namespace); err != nil {
+			logger.Error("Expire failed email generation", "error", err)
+		}
+		p.generationsMu.Lock()
+		if p.generations[g.session.Key()] == g {
+			delete(p.generations, g.session.Key())
+		}
+		p.generationsMu.Unlock()
+		g.releaseLifetime()
+	}
+}
+func (p *EmailPacketProcessor) rejectFailedGeneration(key MailSessionKey, tcp *layers.TCP, network gopacket.Flow, now, at time.Time) bool {
+	p.generationsMu.Lock()
+	g := p.generations[key]
+	if g == nil {
+		p.generationsMu.Unlock()
+		return false
+	}
+	g.mu.Lock()
+	blocked := g.barrier
+	fresh := false
+	if blocked && tcp.SYN && !tcp.ACK {
+		dir := 0
+		if network != g.network || tcp.TransportFlow() != g.transport {
+			dir = 1
+		}
+		reverse := 1 - dir
+		switch {
+		case g.synKnown[dir]:
+			fresh = tcp.Seq != g.synSeq[dir]
+		case g.firstKnown[dir]:
+			fresh = tcp.Seq+1 != g.firstSeq[dir]
+		case g.ackKnown[reverse] && tcp.Seq+1 == g.ackSeq[reverse]:
+		case !g.hasData[reverse] && !g.ackKnown[reverse]:
+		default:
+			fresh = at.IsZero() || !at.Before(g.created[reverse])
+		}
+	}
+	g.mu.Unlock()
+	teardown := blocked && (tcp.RST || tcp.FIN)
+	p.generationsMu.Unlock()
+	if fresh || teardown {
+		if _, err := p.assembler.CloseStream(g.network, g.transport, g.namespace); err != nil {
+			logger.Error("Retire failed email generation", "error", err)
+		}
+		p.generationsMu.Lock()
+		if p.generations[key] == g {
+			delete(p.generations, key)
+		}
+		p.generationsMu.Unlock()
+		g.releaseLifetime()
+		if fresh {
+			return false
+		}
+	}
+	if blocked {
+		p.store.Reject("failed_generation", 1)
+	}
+	return blocked
 }

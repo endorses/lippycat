@@ -466,17 +466,19 @@ type StreamPoolObserver interface {
 	RecordReplacementDrop(bytes uint64)
 }
 
-type key [2]gopacket.Flow
+// Namespace is part of the exact comparable map key. Go's map hashes every
+// struct field, and equality still compares the full string after hashing.
+type key struct {
+	network, transport gopacket.Flow
+	namespace          string
+}
 
 func (k *key) String() string {
-	return fmt.Sprintf("%s:%s", k[0], k[1])
+	return fmt.Sprintf("%s:%s", k.network, k.transport)
 }
 
 func (k *key) Reverse() key {
-	return key{
-		k[0].Reverse(),
-		k[1].Reverse(),
-	}
+	return key{network: k.network.Reverse(), transport: k.transport.Reverse(), namespace: k.namespace}
 }
 
 const assemblerReturnValueInitialSize = 16
@@ -703,6 +705,15 @@ type AssemblerContext interface {
 	GetCaptureInfo() gopacket.CaptureInfo
 }
 
+// StreamNamespaceProvider optionally isolates native connection ownership before
+// connection lookup, generation selection, or overlap comparison. The returned
+// string is an exact local identity, not a correlation policy or authorization.
+// It must remain immutable for the context's lifetime. Empty preserves the
+// unnamespaced behavior of callers that implement only AssemblerContext.
+type StreamNamespaceProvider interface {
+	ReassemblyNamespace() string
+}
+
 // Implements AssemblerContext for Assemble()
 type assemblerSimpleContext gopacket.CaptureInfo
 
@@ -715,6 +726,35 @@ func (asc *assemblerSimpleContext) GetCaptureInfo() gopacket.CaptureInfo {
 func (a *Assembler) Assemble(netFlow gopacket.Flow, t *layers.TCP) {
 	ctx := assemblerSimpleContext(gopacket.CaptureInfo{Timestamp: time.Now()})
 	a.AssembleWithContext(netFlow, t, &ctx)
+}
+
+// CloseStream retires only the exact native namespace and bidirectional tuple.
+// It releases queued bytes without delivering them and completes the stream
+// once. Callers must fence semantic interpretation first when retirement is
+// caused by a fault. Like Assemble, this method requires assembler serialization.
+// It never creates a stream or admits an unmatched control packet.
+func (a *Assembler) CloseStream(netFlow, transportFlow gopacket.Flow, namespace string) bool {
+	k := key{network: netFlow, transport: transportFlow, namespace: namespace}
+	a.connPool.mu.Lock()
+	conn, _, _ := a.connPool.getHalf(k)
+	if conn == nil {
+		a.connPool.mu.Unlock()
+		return false
+	}
+	conn.pins++
+	a.connPool.mu.Unlock()
+	conn.mu.Lock()
+	defer a.connPool.release(conn)
+	defer conn.mu.Unlock()
+	if a.connPool.isRetired(conn) {
+		return false
+	}
+	a.closeHalfConnection(conn, &conn.c2s)
+	a.closeHalfConnection(conn, &conn.s2c)
+	// Explicit retirement cannot leave a completed semantic owner in the pool,
+	// including utilities whose completion callback normally requests retention.
+	a.connPool.remove(conn)
+	return true
 }
 
 type assemblerAction struct {
@@ -824,7 +864,10 @@ func (a *Assembler) AssembleWithContext(netFlow gopacket.Flow, t *layers.TCP, ac
 	var rev *halfconnection
 
 	a.ret = a.ret[:0]
-	key := key{netFlow, t.TransportFlow()}
+	key := key{network: netFlow, transport: t.TransportFlow()}
+	if scoped, ok := ac.(StreamNamespaceProvider); ok {
+		key.namespace = scoped.ReassemblyNamespace()
+	}
 	ci := ac.GetCaptureInfo()
 	timestamp := ci.Timestamp
 

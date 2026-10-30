@@ -77,7 +77,7 @@ func TestStreamPoolRefusalClosesPendingCreationForReverseWaiter(t *testing.T) {
 	f := &admissionFactory{refuse: true, onNew: func() { close(entered); <-unblock }}
 	p := NewStreamPool(f)
 	syn := retentionPacket(50568, 5060, true, false)
-	k := key{netFlow, syn.TransportFlow()}
+	k := key{network: netFlow, transport: syn.TransportFlow()}
 	created := make(chan *connection, 1)
 	go func() {
 		conn, _, _ := p.getConnection(k, false, time.Now(), &syn, nil)

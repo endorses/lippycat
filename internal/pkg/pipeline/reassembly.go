@@ -197,6 +197,17 @@ func (e *ReassemblyEngine) FlushOlderThan(cutoff time.Time) error {
 	return nil
 }
 
+// CloseStream retires one exact tuple and native namespace under the engine's
+// lifecycle gate. It does not flush unrelated flows or deliver queued bytes.
+func (e *ReassemblyEngine) CloseStream(netFlow, transportFlow gopacket.Flow, namespace string) (bool, error) {
+	e.stateMu.RLock()
+	defer e.stateMu.RUnlock()
+	if e.closed {
+		return false, ErrReassemblyClosed
+	}
+	return e.shards[FlowShard(netFlow, transportFlow, len(e.shards))].CloseStream(netFlow, transportFlow, namespace), nil
+}
+
 func (e *ReassemblyEngine) flushOlderThan(cutoff time.Time) {
 	for _, shard := range e.shards {
 		shard.FlushCloseOlderThan(cutoff)

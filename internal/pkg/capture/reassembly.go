@@ -218,6 +218,15 @@ func (a *TCPAssembler) AssembleWithContext(netFlow gopacket.Flow, tcp *layers.TC
 	a.asm.AssembleWithContext(netFlow, tcp, ac)
 }
 
+// CloseStream synchronously retires an exact native tuple and namespace without
+// flushing queued bytes or affecting another connection. Fault owners must fence
+// their interpretation before calling it; callbacks must not reenter this API.
+func (a *TCPAssembler) CloseStream(netFlow, transportFlow gopacket.Flow, namespace string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.asm.CloseStream(netFlow, transportFlow, namespace)
+}
+
 // AssembleTCP implements the transitional packet-assembler contract used while
 // production composition roots migrate to pipeline.ReassemblyEngine.
 func (a *TCPAssembler) AssembleTCP(netFlow gopacket.Flow, tcp *layers.TCP, ts time.Time) error {

@@ -105,7 +105,7 @@ func integrityConnection(t *testing.T, a *Assembler, port layers.TCPPort) *conne
 	tcp.SetInternalPortsForTesting()
 	a.connPool.mu.RLock()
 	defer a.connPool.mu.RUnlock()
-	conn := a.connPool.conns[key{netFlow, tcp.TransportFlow()}]
+	conn := a.connPool.conns[key{network: netFlow, transport: tcp.TransportFlow()}]
 	require.NotNil(t, conn)
 	return conn
 }

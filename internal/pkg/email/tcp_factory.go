@@ -37,6 +37,7 @@ type smtpStreamFactory struct {
 
 // SMTPStreamFactoryConfig holds configuration for the factory.
 type SMTPStreamFactoryConfig struct {
+	HunterBuffer    MailBufferConfig // Hunter-owned raw session retention; unused by standalone readers.
 	MaxGoroutines   int
 	MaxPendingBytes int // Maximum pending parser frame/transaction bytes; 0 = default 1 MiB.
 	CleanupInterval time.Duration

@@ -3,241 +3,178 @@
 package email
 
 import (
+	"math"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/endorses/lippycat/api/gen/data"
+	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/types"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 )
 
-// EmailPacketForwarder is an interface for forwarding packets (implemented by Hunter).
+// EmailPacketForwarder preserves compatibility with existing packet consumers.
 type EmailPacketForwarder interface {
-	// ForwardPacketWithMetadata forwards a packet with embedded metadata, interface name, and link type
-	ForwardPacketWithMetadata(packet gopacket.Packet, metadata *data.PacketMetadata, interfaceName string, linkType layers.LinkType) error
+	ForwardPacketWithMetadata(gopacket.Packet, *data.PacketMetadata, string, layers.LinkType) error
 }
 
-// EmailHunterHandler handles SMTP messages for hunter mode.
-// It accumulates email metadata, applies content filtering including body keywords,
-// and forwards matched email sessions to the processor.
+// EmailPacketInfoForwarder preserves the original capture provenance as well as
+// packet bytes, interface and link type. Production forwarding uses this path.
+type EmailPacketInfoForwarder interface {
+	ForwardEmailPacket(capture.PacketInfo, *data.PacketMetadata) error
+}
+
+// EmailLossReporter receives scoped email buffering losses without importing a
+// particular hunter implementation into this package.
+type EmailLossReporter interface {
+	RecordEmailLoss(reason string, packets uint64)
+}
+
+// EmailHunterHandler filters complete immutable SMTP transaction snapshots.
+// Packet ownership belongs to its store, never to a tuple-indexed metadata map.
 type EmailHunterHandler struct {
 	forwarder     EmailPacketForwarder
+	filterMu      sync.RWMutex
 	contentFilter *ContentFilter
-
-	// Session state tracking (accumulates envelope data across SMTP commands)
-	sessions   map[string]*emailSession
-	sessionsMu sync.RWMutex
+	store         *MailBufferStore
+	forwardErrors atomic.Uint64
 }
 
-// emailSession tracks the state of an SMTP session for filtering decisions.
-type emailSession struct {
-	sessionID string
-	flow      gopacket.Flow
-
-	// Accumulated envelope data
-	mailFrom  string
-	rcptTo    []string
-	subject   string
-	messageID string
-
-	// Body data (from DATA_COMPLETE)
-	bodyPreview   string
-	bodySize      int
-	bodyTruncated bool
-	contentType   string
-
-	// State
-	matched  bool // Already matched and forwarded
-	complete bool // DATA_COMPLETE received
-}
-
-// NewEmailHunterHandler creates a handler for hunter packet forwarding with content filtering.
-func NewEmailHunterHandler(forwarder EmailPacketForwarder, contentFilter *ContentFilter) *EmailHunterHandler {
-	return &EmailHunterHandler{
-		forwarder:     forwarder,
-		contentFilter: contentFilter,
-		sessions:      make(map[string]*emailSession),
+func NewEmailHunterHandler(forwarder EmailPacketForwarder, filter *ContentFilter) *EmailHunterHandler {
+	store, err := NewMailBufferStore(MailBufferConfig{})
+	if err != nil {
+		logger.Error("Failed to initialize email buffer store", "error", err)
+		return nil
 	}
+	return newEmailHunterHandlerWithStore(forwarder, filter, store)
+}
+func newEmailHunterHandlerWithStore(forwarder EmailPacketForwarder, filter *ContentFilter, store *MailBufferStore) *EmailHunterHandler {
+	return &EmailHunterHandler{forwarder: forwarder, contentFilter: filter, store: store}
 }
 
-// HandleSMTPLine processes SMTP lines and applies content filtering.
-// Called by TCP reassembly for each SMTP command/response.
-func (h *EmailHunterHandler) HandleSMTPLine(line string, metadata *types.EmailMetadata, sessionID string, flow gopacket.Flow) {
-	if metadata == nil {
+type emailHunterSessionHandler struct {
+	handler *EmailHunterHandler
+	session *MailBufferSession
+}
+
+// ForSession binds callbacks to a specific native generation. A callback from a
+// retired generation cannot drain packets belonging to its replacement.
+func (h *EmailHunterHandler) ForSession(session *MailBufferSession) SMTPMessageHandler {
+	return &emailHunterSessionHandler{h, session}
+}
+func (s *emailHunterSessionHandler) HandleSMTPLine(_ string, m *types.EmailMetadata, _ string, _ gopacket.Flow) {
+	s.handler.handleSession(s.session, m)
+}
+
+// HandleSMTPLine remains source compatible for standalone callers. String IDs
+// cannot identify native generations, so this entry point never drains packets.
+// Production callers must bind a session with ForSession.
+func (h *EmailHunterHandler) HandleSMTPLine(string, *types.EmailMetadata, string, gopacket.Flow) {}
+
+// emailMetadataBytes validates the snapshot before copying recipients or
+// reserving detached packet ownership. Subtraction checks cannot wrap on input.
+func emailMetadataBytes(m *types.EmailMetadata, limit int) (int, bool) {
+	if m == nil || m.BodySize < 0 || uint64(m.BodySize) > math.MaxInt32 || limit < 0 {
+		return 0, false
+	}
+	total := 0
+	add := func(text string) bool {
+		if len(text) > limit-total {
+			return false
+		}
+		total += len(text)
+		return true
+	}
+	for _, text := range []string{m.Protocol, m.MailFrom, m.Subject, m.MessageID, m.ContentType, m.Command, m.ResponseText, m.AuthMethod, m.AuthUser, m.SessionID, m.ServerBanner, m.ClientHelo, m.BodyPreview, m.IMAPTag, m.IMAPCommand, m.IMAPMailbox, m.IMAPStatus, m.POP3Command, m.POP3Status} {
+		if !add(text) {
+			return 0, false
+		}
+	}
+	for _, list := range [][]string{m.RcptTo, m.IMAPFlags} {
+		for _, text := range list {
+			if !add(text) {
+				return 0, false
+			}
+		}
+	}
+	return total, true
+}
+func (h *EmailHunterHandler) handleSession(session *MailBufferSession, m *types.EmailMetadata) {
+	if h == nil || h.store == nil || session == nil || m == nil {
 		return
 	}
-
-	h.sessionsMu.Lock()
-	session, exists := h.sessions[sessionID]
-	if !exists {
-		session = &emailSession{
-			sessionID: sessionID,
-			flow:      flow,
-		}
-		h.sessions[sessionID] = session
-	}
-	h.sessionsMu.Unlock()
-
-	// Skip if already matched and forwarded
-	if session.matched {
-		return
-	}
-
-	// Accumulate envelope data based on command type
-	switch metadata.Command {
-	case "MAIL":
-		if metadata.MailFrom != "" {
-			session.mailFrom = metadata.MailFrom
-		}
-
-	case "RCPT":
-		// RcptTo accumulates across multiple RCPT commands
-		if len(metadata.RcptTo) > 0 {
-			session.rcptTo = append(session.rcptTo, metadata.RcptTo...)
-		}
-
-	case "DATA_COMPLETE":
-		// Complete message with headers and body
-		session.subject = metadata.Subject
-		session.messageID = metadata.MessageID
-		session.bodyPreview = metadata.BodyPreview
-		session.bodySize = metadata.BodySize
-		session.bodyTruncated = metadata.BodyTruncated
-		session.contentType = metadata.ContentType
-		session.complete = true
-
-		// Now apply content filter
-		h.checkAndForward(session)
-
+	switch m.Command {
 	case "RSET", "QUIT":
-		// Transaction reset or session end
-		h.cleanupSession(sessionID)
-	}
-}
-
-// checkAndForward applies content filter and forwards matched sessions.
-func (h *EmailHunterHandler) checkAndForward(session *emailSession) {
-	// Build metadata for content filter
-	filterMetadata := &types.EmailMetadata{
-		MailFrom:      session.mailFrom,
-		RcptTo:        session.rcptTo,
-		Subject:       session.subject,
-		MessageID:     session.messageID,
-		BodyPreview:   session.bodyPreview,
-		BodySize:      session.bodySize,
-		BodyTruncated: session.bodyTruncated,
-	}
-
-	// Apply content filter (includes body keyword matching via Aho-Corasick)
-	if h.contentFilter != nil && h.contentFilter.HasFilters() {
-		if !h.contentFilter.Match(filterMetadata) {
-			// No match - discard buffered packets
-			logger.Debug("Email session filtered out",
-				"session_id", session.sessionID,
-				"mail_from", session.mailFrom,
-				"subject", truncateSubject(session.subject, 50))
-			DiscardEmailBufferedPackets(session.sessionID)
-			h.cleanupSession(session.sessionID)
-			return
-		}
-	}
-
-	// Session matched! Get buffered packets and forward
-	session.matched = true
-
-	bufferedPackets := GetEmailBufferedPackets(session.sessionID)
-	if len(bufferedPackets) == 0 {
-		logger.Warn("Email session matched but no buffered packets",
-			"session_id", session.sessionID)
-		h.cleanupSession(session.sessionID)
+		h.store.Discard(session)
+		return
+	case "DATA_COMPLETE":
+	default:
 		return
 	}
-
-	logger.Info("Email session matched filter, forwarding to processor",
-		"session_id", session.sessionID,
-		"mail_from", session.mailFrom,
-		"rcpt_to", session.rcptTo,
-		"subject", truncateSubject(session.subject, 50),
-		"buffered_packets", len(bufferedPackets))
-
-	// Create protobuf metadata for email
-	pbMetadata := &data.PacketMetadata{
-		Email: &data.EmailMetadata{
-			MailFrom:      session.mailFrom,
-			RcptTo:        session.rcptTo,
-			Subject:       session.subject,
-			MessageId:     session.messageID,
-			BodyPreview:   session.bodyPreview,
-			BodySize:      int32(session.bodySize),
-			BodyTruncated: session.bodyTruncated,
-			ContentType:   session.contentType,
-		},
+	contentBytes, ok := emailMetadataBytes(m, h.store.Config().MaxContentBytes)
+	if !ok {
+		h.store.Abort(session, "metadata_limit")
+		return
 	}
-
-	// Forward all buffered TCP packets with metadata
-	for _, pkt := range bufferedPackets {
-		if err := h.forwarder.ForwardPacketWithMetadata(pkt.Packet, pbMetadata, pkt.Interface, pkt.LinkType); err != nil {
-			logger.Error("Failed to forward email TCP packet",
-				"session_id", session.sessionID,
-				"error", err)
+	h.filterMu.RLock()
+	filter := h.contentFilter
+	h.filterMu.RUnlock()
+	if filter != nil && filter.HasFilters() && !filter.Match(m) {
+		h.store.Discard(session)
+		return
+	}
+	if h.forwarder == nil {
+		h.store.Abort(session, "forwarder_unavailable")
+		return
+	}
+	lease := h.store.Acquire(session, contentBytes)
+	if lease == nil {
+		return
+	}
+	defer lease.Release()
+	metadata := &data.PacketMetadata{Email: &data.EmailMetadata{MailFrom: m.MailFrom, RcptTo: append([]string(nil), m.RcptTo...), Subject: m.Subject, MessageId: m.MessageID, ContentType: m.ContentType, BodyPreview: m.BodyPreview, BodySize: int32(m.BodySize), BodyTruncated: m.BodyTruncated}}
+	original, hasOriginal := h.forwarder.(EmailPacketInfoForwarder)
+	for _, packet := range lease.Packets() {
+		var err error
+		if hasOriginal {
+			err = original.ForwardEmailPacket(packet, metadata)
+		} else {
+			err = h.forwarder.ForwardPacketWithMetadata(packet.Packet, metadata, packet.Interface, packet.LinkType)
+		}
+		if err != nil {
+			// Transport owns its own queue/drop accounting. Count this failed handoff
+			// once locally without manufacturing a second raw capture loss.
+			h.forwardErrors.Add(1)
+			logger.Error("Failed to forward email TCP packet", "error", err)
 		}
 	}
-
-	// Cleanup after forwarding
-	h.cleanupSession(session.sessionID)
 }
 
-// cleanupSession removes session tracking state.
-func (h *EmailHunterHandler) cleanupSession(sessionID string) {
-	h.sessionsMu.Lock()
-	delete(h.sessions, sessionID)
-	h.sessionsMu.Unlock()
-}
-
-// UpdateContentFilter updates the content filter configuration.
-// Thread-safe for runtime filter updates from processor.
 func (h *EmailHunterHandler) UpdateContentFilter(filter *ContentFilter) {
-	h.sessionsMu.Lock()
+	h.filterMu.Lock()
 	h.contentFilter = filter
-	h.sessionsMu.Unlock()
-
-	if filter != nil && filter.HasFilters() {
-		logger.Info("Email hunter content filter updated",
-			"has_sender_patterns", len(filter.senderPatterns) > 0,
-			"has_recipient_patterns", len(filter.recipientPatterns) > 0,
-			"has_subject_patterns", len(filter.subjectPatterns) > 0,
-			"has_keywords", filter.keywordsMatcher != nil)
-	}
+	h.filterMu.Unlock()
 }
-
-// GetSessionCount returns the number of active sessions being tracked.
 func (h *EmailHunterHandler) GetSessionCount() int {
-	h.sessionsMu.RLock()
-	defer h.sessionsMu.RUnlock()
-	return len(h.sessions)
-}
-
-// CleanupStaleSessions removes sessions that have been inactive.
-// Call periodically to prevent memory leaks from abandoned sessions.
-func (h *EmailHunterHandler) CleanupStaleSessions() {
-	h.sessionsMu.Lock()
-	defer h.sessionsMu.Unlock()
-
-	// Note: Sessions are cleaned up when:
-	// 1. Filter match/no-match decision is made
-	// 2. RSET or QUIT commands are received
-	// TCP buffer cleanup handles packet memory via CleanupOldEmailBuffers()
-
-	// For incomplete sessions without recent activity, the TCP buffer
-	// cleanup will handle the packet memory, and these sessions will
-	// be cleaned up when the buffer is cleaned.
-}
-
-// truncateSubject truncates subject for logging.
-func truncateSubject(subject string, maxLen int) string {
-	if len(subject) <= maxLen {
-		return subject
+	if h == nil || h.store == nil {
+		return 0
 	}
-	return subject[:maxLen] + "..."
+	return h.store.Stats().ActiveBuffers
+}
+func (h *EmailHunterHandler) ForwardErrorCount() uint64 { return h.forwardErrors.Load() }
+
+// CleanupStaleSessions serves standalone wall-clock owners. Replay processors
+// expire their own stores using the capture clock instead.
+func (h *EmailHunterHandler) CleanupStaleSessions() {
+	if h != nil && h.store != nil {
+		h.store.Expire(time.Now())
+	}
+}
+func (h *EmailHunterHandler) Close() {
+	if h != nil && h.store != nil {
+		h.store.Close()
+	}
 }

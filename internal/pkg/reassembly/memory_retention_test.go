@@ -82,7 +82,7 @@ func TestStreamPoolReleasesCompletedStreams(t *testing.T) {
 			syn := retentionPacket(50123, 5060, true, false)
 			a.Assemble(netFlow, &syn)
 			p.mu.RLock()
-			original := p.conns[key{netFlow, syn.TransportFlow()}]
+			original := p.conns[key{network: netFlow, transport: syn.TransportFlow()}]
 			p.mu.RUnlock()
 			if original == nil {
 				t.Fatal("missing active connection")
@@ -111,7 +111,7 @@ func TestStreamPoolReleasesCompletedStreams(t *testing.T) {
 			// reusing the completed Stream in either direction.
 			a.Assemble(netFlow, &syn)
 			p.mu.RLock()
-			reused := p.conns[key{netFlow, syn.TransportFlow()}]
+			reused := p.conns[key{network: netFlow, transport: syn.TransportFlow()}]
 			p.mu.RUnlock()
 			if reused != original {
 				t.Fatalf("connection slab %p was not reused; got %p", original, reused)
@@ -173,7 +173,7 @@ func TestStreamPoolWaitsForOutstandingAssemblerPointer(t *testing.T) {
 	f := &retentionFactory{}
 	p := NewStreamPool(f)
 	tcp := retentionPacket(50234, 5060, true, false)
-	k := key{netFlow, tcp.TransportFlow()}
+	k := key{network: netFlow, transport: tcp.TransportFlow()}
 	conn, _, _ := p.getConnection(k, false, time.Now(), &tcp, nil)
 	if conn == nil {
 		t.Fatal("missing connection")
@@ -260,7 +260,7 @@ func TestStreamPoolEndLookupWaitsForReverseCreation(t *testing.T) {
 	}}
 	p := NewStreamPool(f)
 	tcp := retentionPacket(50456, 5060, true, false)
-	k := key{netFlow, tcp.TransportFlow()}
+	k := key{network: netFlow, transport: tcp.TransportFlow()}
 	created := make(chan *connection, 1)
 	go func() {
 		conn, _, _ := p.getConnection(k, false, time.Now(), &tcp, nil)

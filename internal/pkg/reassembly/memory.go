@@ -190,6 +190,7 @@ func (p *StreamPool) remove(conn *connection) {
 func (p *StreamPool) recycle(conn *connection) {
 	conn.c2s.stream = nil
 	conn.s2c.stream = nil
+	conn.key = key{} // release namespace storage before retaining the free slab
 	p.free = append(p.free, conn)
 }
 
@@ -317,7 +318,7 @@ func (p *StreamPool) getConnection(k key, end bool, ts time.Time, tcp *layers.TC
 					p.mu.Unlock()
 				}
 			}()
-			s := p.factory.New(k[0], k[1], tcp, ac)
+			s := p.factory.New(k.network, k.transport, tcp, ac)
 			p.mu.Lock()
 			if s != nil {
 				conn, half, rev = p.newConnection(k, s, ts)

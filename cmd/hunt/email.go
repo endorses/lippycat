@@ -17,6 +17,8 @@ import (
 )
 
 var (
+	hunterEmailCaptureBodySetting = cmdutil.BoolSetting{Key: "hunter.email.capture_body", Flag: "capture-body", Environment: "LIPPYCAT_HUNTER_EMAIL_CAPTURE_BODY"}
+
 	// Email-specific flags for hunter mode
 	hunterEmailPorts     string
 	hunterEmailImapPorts string
@@ -92,7 +94,7 @@ func init() {
 	emailHuntCmd.Flags().StringVar(&hunterEmailKeywords, "keywords", "", "Body/subject keywords (comma-separated)")
 	emailHuntCmd.Flags().StringVar(&hunterEmailMailbox, "mailbox", "", "IMAP mailbox name patterns (comma-separated, glob-style)")
 	emailHuntCmd.Flags().StringVar(&hunterEmailCommand, "command", "", "IMAP/POP3 command patterns (comma-separated, glob-style, e.g., FETCH, RETR)")
-	emailHuntCmd.Flags().BoolVar(&hunterCaptureBody, "capture-body", false, "Enable body capture for keyword filtering")
+	cmdutil.RegisterBoolFlag(emailHuntCmd.Flags(), &hunterCaptureBody, hunterEmailCaptureBodySetting, "", "Enable body capture for keyword filtering")
 	emailHuntCmd.Flags().IntVar(&hunterMaxBodySize, "max-body-size", 65536, "Max body size to capture in bytes (default: 64KB)")
 
 	// Bind to viper
@@ -116,6 +118,10 @@ func runEmailHunt(cmd *cobra.Command, args []string) error {
 	_, securityErr := cmdutil.ResolveSecurityTransport(viper.GetViper(), eventPolicyFlags, "hunter", false)
 	if securityErr != nil {
 		return securityErr
+	}
+	captureBody, err := hunterEmailCaptureBodySetting.Resolve(viper.GetViper(), cmd.Flags())
+	if err != nil {
+		return err
 	}
 
 	// Determine protocol and ports
@@ -242,9 +248,12 @@ func runEmailHunt(cmd *cobra.Command, args []string) error {
 			contentFilter := buildEmailContentFilter()
 			smtpConfig := email.SMTPStreamFactoryConfig{
 				MaxGoroutines: 1000, CleanupInterval: 30 * time.Second, ServerPorts: ports,
-				CaptureBody: hunterCaptureBody || len(hunterEmailKeywords) > 0, MaxBodySize: hunterMaxBodySize,
+				CaptureBody: captureBody, MaxBodySize: hunterMaxBodySize,
 			}
-			processor := email.NewEmailPacketProcessor(ctx, h, contentFilter, smtpConfig)
+			processor, err := email.NewEmailPacketProcessorChecked(ctx, h, contentFilter, smtpConfig)
+			if err != nil {
+				return nil, err
+			}
 			h.SetPacketProcessor(processor)
 			logger.Info("Email hunter initialized with TCP reassembly and content filtering",
 				"protocol", protocol, "has_sender_filter", len(hunterEmailSender) > 0,

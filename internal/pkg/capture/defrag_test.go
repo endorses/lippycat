@@ -47,6 +47,7 @@ func TestIPv4DefragmenterConcurrentFragmentsAndCleanup(t *testing.T) {
 	}
 	require.Equal(t, 0, d.Snapshot().InFlightDatagrams)
 	// Force the removal-first order too, independent of scheduler luck.
+	base = base.Add(10 * time.Second) // Later than the previous high-water time.
 	first := createIPv4Fragment("192.0.2.1", "198.51.100.1", 99, 0, true, []byte("AAAAAAAA"))
 	_, err := d.DefragIPv4WithTimestamp(first, base)
 	require.NoError(t, err)
@@ -62,7 +63,7 @@ func TestIPv4DefragmenterBoundsAndRecovery(t *testing.T) {
 	d, err := NewIPv4DefragmenterWithConfig(IPv4DefragConfig{MaxDatagrams: 2, MaxFragments: 3, MaxPayloadBytes: 24, MaxFragmentsPerDatagram: 2})
 	require.NoError(t, err)
 	base := time.Unix(100, 0)
-	for id := uint16(1); id <= 3; id++ {
+	for id := uint16(1); id <= 2; id++ {
 		_, err := d.DefragIPv4WithTimestamp(createIPv4Fragment("192.0.2.1", "198.51.100.1", id, 0, true, []byte("AAAAAAAA")), base.Add(time.Duration(id)*time.Second))
 		require.NoError(t, err)
 		s := d.Snapshot()
@@ -70,11 +71,16 @@ func TestIPv4DefragmenterBoundsAndRecovery(t *testing.T) {
 		require.LessOrEqual(t, s.InFlightFragments, 3)
 		require.LessOrEqual(t, s.InFlightPayloadBytes, 24)
 	}
-	require.Equal(t, uint64(1), d.Snapshot().CapacityEvictions)
-	_, err = d.DefragIPv4WithTimestamp(createIPv4Fragment("192.0.2.1", "198.51.100.1", 3, 8, true, []byte("BBBBBBBB")), base.Add(4*time.Second))
+	_, err = d.DefragIPv4WithTimestamp(createIPv4Fragment("192.0.2.1", "198.51.100.1", 3, 0, true, []byte("AAAAAAAA")), base.Add(3*time.Second))
+	require.ErrorContains(t, err, "capacity exhausted")
+	require.Zero(t, d.Snapshot().CapacityEvictions)
+	_, err = d.DefragIPv4WithTimestamp(createIPv4Fragment("192.0.2.1", "198.51.100.1", 2, 8, true, []byte("BBBBBBBB")), base.Add(4*time.Second))
 	require.NoError(t, err)
-	_, err = d.DefragIPv4WithTimestamp(createIPv4Fragment("192.0.2.1", "198.51.100.1", 3, 16, false, []byte("CCCC")), base.Add(5*time.Second))
+	_, err = d.DefragIPv4WithTimestamp(createIPv4Fragment("192.0.2.1", "198.51.100.1", 2, 16, false, []byte("CCCC")), base.Add(5*time.Second))
 	require.ErrorContains(t, err, "fragment list exceeded maximum")
+	// Expiry releases the rejected producer's old retained state; no unrelated
+	// datagram was evicted to make room for it.
+	d.AdvanceTime(base.Add(time.Minute))
 	_, err = d.DefragIPv4WithTimestamp(createIPv4Fragment("192.0.2.1", "198.51.100.1", 4, 0, true, []byte("AAAAAAAA")), base.Add(6*time.Second))
 	require.NoError(t, err)
 	result, err := d.DefragIPv4WithTimestamp(createIPv4Fragment("192.0.2.1", "198.51.100.1", 4, 8, false, []byte("CCCC")), base.Add(7*time.Second))
@@ -83,7 +89,7 @@ func TestIPv4DefragmenterBoundsAndRecovery(t *testing.T) {
 	require.Equal(t, []byte("AAAAAAAACCCC"), result.Payload)
 }
 
-func TestIPv4DefragmenterCapacityProtectsIncomingExistingFlow(t *testing.T) {
+func TestIPv4DefragmenterCapacityPreservesOtherAdmittedFlows(t *testing.T) {
 	d, err := NewIPv4DefragmenterWithConfig(IPv4DefragConfig{MaxDatagrams: 2, MaxFragments: 2, MaxPayloadBytes: 16, MaxFragmentsPerDatagram: 2})
 	require.NoError(t, err)
 	base := time.Unix(100, 0)
@@ -92,13 +98,12 @@ func TestIPv4DefragmenterCapacityProtectsIncomingExistingFlow(t *testing.T) {
 		require.NoError(t, err)
 	}
 	result, err := d.DefragIPv4WithTimestamp(createIPv4Fragment("192.0.2.1", "198.51.100.1", 1, 8, false, []byte("DONE")), base.Add(3*time.Second))
-	require.NoError(t, err)
-	require.NotNil(t, result)
-	require.Equal(t, []byte("AAAAAAAADONE"), result.Payload)
+	require.ErrorContains(t, err, "capacity exhausted")
+	require.Nil(t, result)
 	snapshot := d.Snapshot()
-	require.Equal(t, uint64(1), snapshot.CompletedDatagrams)
-	require.Equal(t, uint64(1), snapshot.CapacityEvictions)
-	require.Zero(t, snapshot.InFlightDatagrams)
+	require.Zero(t, snapshot.CompletedDatagrams)
+	require.Zero(t, snapshot.CapacityEvictions)
+	require.Equal(t, 2, snapshot.InFlightDatagrams)
 }
 
 func TestIPv4DefragmenterRejectsWhenOnlyProtectedFlowRemains(t *testing.T) {
@@ -193,7 +198,7 @@ func TestIPv4DefragmenterStaleRemovalCannotDeleteReplacement(t *testing.T) {
 func TestIPv4DefragmenterOverlapDoesNotOvercountRetention(t *testing.T) {
 	d := NewIPv4Defragmenter()
 	first := createIPv4Fragment("192.0.2.1", "198.51.100.1", 73, 0, true, []byte("ABCDEFGHIJKLMNOP"))
-	overlap := createIPv4Fragment("192.0.2.1", "198.51.100.1", 73, 8, false, []byte("xxxxxxxxYYYY"))
+	overlap := createIPv4Fragment("192.0.2.1", "198.51.100.1", 73, 8, false, []byte("IJKLMNOPYYYY"))
 	_, err := d.DefragIPv4(first)
 	require.NoError(t, err)
 	result, err := d.DefragIPv4(overlap)
@@ -260,8 +265,8 @@ func createIPv4Fragment(srcIP, dstIP string, id uint16, offset uint16, moreFragm
 		FragOffset: offset / 8, // Convert bytes to 8-byte units
 		TTL:        64,
 		Protocol:   layers.IPProtocolUDP,
-		SrcIP:      net.ParseIP(srcIP),
-		DstIP:      net.ParseIP(dstIP),
+		SrcIP:      net.ParseIP(srcIP).To4(),
+		DstIP:      net.ParseIP(dstIP).To4(),
 	}
 	// Set payload via the embedded BaseLayer
 	ip.BaseLayer.Payload = payload
@@ -480,9 +485,7 @@ func TestIPv4Defragmenter_ReassembledPacketWouldExceedMaxSize(t *testing.T) {
 	d := NewIPv4Defragmenter()
 
 	// Create fragment where offset + length > IPv4MaximumSize
-	frag := createIPv4Fragment("10.0.0.1", "10.0.0.2", 1234, 65000, true, []byte("AAAAAAAA"))
-	// Manually set a large length that would overflow when combined with offset
-	frag.Length = 1000
+	frag := createIPv4Fragment("10.0.0.1", "10.0.0.2", 1234, 65000, true, make([]byte, 1024))
 
 	_, err := d.DefragIPv4(frag)
 	assert.Error(t, err)

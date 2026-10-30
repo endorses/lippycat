@@ -982,16 +982,14 @@ across interfaces or successive heartbeats.
 
 ### IPv4 fragment retention and outcomes
 
-Live hunt, tap, sniff, and watch capture share one IPv4 defragmenter across
-interfaces. Incomplete datagrams are bounded by the common `ipv4_defrag`
+Live hunt, tap, sniff, and watch capture share IPv4 reassembly across interfaces
+within a capture domain. Incomplete datagrams are bounded by the common `ipv4_defrag`
 configuration. Defaults are 4,096 active datagrams, 16,384 retained fragments,
 16 MiB of retained payload, 128 fragments per datagram, 30 seconds stale age,
-and a 5 second sweep. A new fragment evicts the least recently observed
-datagram when a limit would be exceeded. When the fragment belongs to an
-existing datagram, that datagram is protected and the oldest other datagram is
-evicted; if no other datagram can free enough capacity, the incoming fragment
-is rejected. Equal timestamps evict in creation order. A fragment larger than
-the payload budget or beyond the per-datagram limit is rejected. Zero
+and a 5 second maintenance sweep. Admission at any limit rejects the incoming
+fragment without evicting admitted datagrams. A fragment larger than the payload
+budget or beyond the per-datagram limit is rejected. These limits apply to each
+reassembler; capture-domain partitioning can create separate state owners. Zero
 configuration values select defaults; negative and
 inconsistent values are rejected before live capture starts. Empty environment
 overrides and malformed integer or duration values are rejected. Viper treats
@@ -1012,10 +1010,23 @@ ipv4_defrag:
 ```
 
 For example, `LIPPYCAT_IPV4_DEFRAG_MAX_DATAGRAMS=2048` overrides the first
-limit. Offline ordered PCAP scanning uses packet timestamps for expiry rather
-than wall time. It also retains its combined IPv4/IPv6 offline safety budget
+limit. Offline ordered PCAP scanning uses a nondecreasing capture-time high-water
+mark for expiry rather than wall time. Every valid input record advances it,
+including records excluded by BPF. The shared libpcap loop advances it for each
+visible offline record. Expiry occurs exactly at the idle deadline before lookup,
+even between sweeps; backward timestamps cannot restore expired fragments. Exact
+duplicates do not refresh idle age. Offline scanning also retains its combined IPv4/IPv6 safety budget
 (4,096 flows and 16 MiB), so raising IPv4 limits alone does not raise that
 combined limit.
+
+Identical duplicate intervals and terminal status consume no additional retention.
+Partial overlaps are accepted only when every overlapping byte agrees. Conflicting
+bytes, contradictory final bounds and malformed fragments with a valid datagram
+key invalidate that datagram, releasing its retained state. Non-final payloads
+must be positive multiples of eight; final payloads of one through seven bytes
+remain valid. Rebuilt IPv4 views use the owned zero-offset header, including its
+options and padding, while capture timestamp and link framing describe the
+completing frame. This does not establish provenance for every contributing frame.
 
 The compatibility `ip_fragments` and `reassembled` fields in each interface's
 capture heartbeat still mix IPv4 and IPv6, including fragments observed while
@@ -1024,25 +1035,31 @@ reassembly is disabled. Do not divide them to estimate completeness. New
 `ipv4_fragments_attempted_interface` fields (and IPv6 equivalents) are ingress
 counts for that interface. The separate `IPv4 defragmenter heartbeat` is one
 shared session snapshot: observed fragment attempts, completed datagrams,
-rejected fragments, expired datagrams, capacity evictions, and current retained
+rejected fragments, expired datagrams, and current retained
 state. Its counters are cumulative and reset when capture starts; in-flight
 values are gauges. The local TUI statistics view shows the shared IPv4
 outcomes. These counters are not repeated per interface in distributed status.
+The capacity-eviction field remains for compatibility but this admission policy
+does not increment it. Rejection counts incoming fragment attempts; expiry counts
+removed incomplete datagrams. Duplicate attempts remain observed fragments but
+do not add retained slots or bytes.
 
 A completed datagram is known to have reassembled at the sensor. An expired or
-evicted datagram was incomplete there; counters alone cannot identify whether
+invalidated datagram was incomplete there; counters alone cannot identify whether
 an upstream fragment was lost. For incomplete SIP/SDP, check kernel and buffer
-drops alongside IPv4 expiry and eviction, then inspect packet timestamps and
+drops alongside IPv4 expiry and rejection, then inspect packet timestamps and
 fragment IDs in the original capture. A first-fragment flood that drives
-eviction is capacity pressure, even when the kernel reports no drops.
+capacity rejection is retention pressure, even when the kernel reports no drops.
 
-On an i9-13900HX, a synthetic two-fragment benchmark measured 1,021–1,039
+The following historical measurements predate the overlap, ownership and expiry
+checks described above; they do not measure the current reassembler. On an
+i9-13900HX, a synthetic two-fragment benchmark measured 1,021–1,039
 ns/op and 4,560 B/op before the bounded implementation, versus 1,102–1,212
 ns/op and 4,656 B/op after it (200 ms runs, two samples each). The bounded
 version retained no more than its configured caps in the synthetic
 first-fragment flood test. Its mostly unfragmented path measured 24–25 ns/op
 and 0 B/op, versus 23 ns/op and 0 B/op before the change. These short
-microbenchmarks guide default selection; production throughput depends on
+microbenchmarks informed the earlier default selection; production throughput depends on
 traffic mix and packet sizes.
 
 For the parallel two-fragment workload, a temporary benchmark-only timer

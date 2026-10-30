@@ -480,13 +480,16 @@ IPv4/IPv6 fragment ingress fields in `Capture heartbeat` with the session-wide
 `IPv4 defragmenter heartbeat`. The old `ip_fragments` and `reassembled`
 counters include both IP families and disabled-reassembly traffic; their ratio
 does not measure completion. The IPv4 snapshot reports cumulative completions,
-invalid or capacity-rejected fragments, stale expiry, capacity eviction, and
-in-flight state. Rising expiry or eviction means incomplete datagrams at this
-sensor. It does not identify where an individual fragment disappeared.
+invalid or capacity-rejected fragments, stale expiry, and in-flight state.
+Admission at quota rejects incoming fragments without evicting admitted datagrams;
+the legacy capacity-eviction field does not increase under this policy. Conflicting
+overlaps or terminal bounds invalidate that datagram. Expiry happens at its idle
+deadline before use, independently of maintenance sweeps. Rising rejection or
+expiry does not identify where an individual fragment disappeared.
 
 Check the original PCAP's fragment ID, source and destination, protocol,
 offsets, and capture timestamps. Then compare kernel and PacketBuffer drops.
-For sustained eviction, reduce capture scope or tune the shared
+For sustained capacity rejection, reduce capture scope or tune the common
 `ipv4_defrag` limits with memory headroom using the keys in
 [PERFORMANCE.md](PERFORMANCE.md#ipv4-fragment-retention-and-outcomes).
 

@@ -21,7 +21,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestOfflineIPv4ExpiryUsesConfiguredSweepInterval(t *testing.T) {
+func TestOfflineIPv4ExpiryPrecedesConfiguredSweep(t *testing.T) {
 	for _, key := range []string{"ipv4_defrag.stale_age", "ipv4_defrag.sweep_interval"} {
 		original := viper.Get(key)
 		t.Cleanup(func() { viper.Set(key, original) })
@@ -34,7 +34,9 @@ func TestOfflineIPv4ExpiryUsesConfiguredSweepInterval(t *testing.T) {
 		seconds     int64
 		wantPackets int
 	}{
-		{"inside sweep", 2, 1},
+		{"before deadline", 0, 1},
+		{"at deadline", 1, 0},
+		{"inside sweep", 2, 0},
 		{"after sweep", 12, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

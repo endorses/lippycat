@@ -2,6 +2,16 @@
 
 lippycat ships with sensible defaults, but production deployments often benefit from tuning. This chapter walks through the performance levers available — starting with TCP performance profiles (the easiest win), progressing through GPU acceleration and pattern matching algorithms. Each section builds on the capture and distributed concepts covered in Parts II and III.
 
+## IPv4 Fragment Reassembly {#ipv4-fragment-reassembly}
+
+The common `ipv4_defrag` settings bound each IPv4 reassembler. Defaults are `max_datagrams: 4096`, `max_fragments: 16384`, `max_payload_bytes: 16777216`, `max_fragments_per_datagram: 128`, `stale_age: 30s` and `sweep_interval: 5s`. Zero selects the existing default. Environment names use `LIPPYCAT_IPV4_DEFRAG_` followed by the uppercase key, for example `LIPPYCAT_IPV4_DEFRAG_MAX_DATAGRAMS`. Capture-domain partitioning can create separate reassemblers; these are payload-retention limits, not total process memory limits.
+
+When a limit is reached, the incoming fragment is rejected without evicting admitted datagrams. Exact duplicate intervals with identical bytes and terminal status consume no additional retained slots or bytes and do not refresh idle age. Partial overlaps are accepted only when all overlapping bytes agree. Conflicting bytes, contradictory final bounds and malformed fragments with a valid datagram key invalidate that datagram and release its retained state. Non-final payloads must be positive multiples of eight; final payloads of one through seven bytes remain valid.
+
+Expiry occurs at the configured idle deadline before lookup, even between maintenance sweeps. Ordered file readers advance a nondecreasing capture-time high-water mark for every valid input record, including records excluded by BPF. The shared libpcap loop advances it for each visible offline record. Backward timestamps cannot restore expired fragments. Live reassembly uses the live clock. Rebuilt IPv4 views preserve the owned zero-offset header, including options and padding; timestamp and link framing describe the completing frame, rather than every contributing frame.
+
+IPv4 reassembly telemetry separates observed fragment attempts, completed datagrams, rejected incoming fragments, expired datagrams and in-flight state. The capacity-eviction field remains for compatibility but this admission policy does not increment it. Expiry counts removed incomplete datagrams; duplicates remain observed attempts. The legacy `ip_fragments` and `reassembled` counters mix IPv4, IPv6 and disabled-reassembly traffic, so their ratio does not measure completeness. Rising rejection or expiry alone cannot locate upstream packet loss.
+
 ## TCP Performance Profiles {#tcp-performance-profiles}
 
 TCP performance profiles are pre-tuned parameter sets that configure 17-19 internal settings in one flag. They control TCP reassembly behavior, memory allocation, buffer strategies, and I/O threading. Unless you have specific requirements, choosing the right profile is the single most impactful optimization you can make.

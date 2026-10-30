@@ -1444,9 +1444,14 @@ func captureFromPreparedHandle(ctx context.Context, iface pcaptypes.PcapInterfac
 			}); ok && packet.Metadata().Length == len(packet.Data()) && packet.Metadata().CaptureLength == packet.Metadata().Length {
 				observer.RecordObservedPacket(iface.Name(), packet.Data())
 			}
-			if offlineInput && (lastOfflineSweep.IsZero() || packet.Metadata().Timestamp.Sub(lastOfflineSweep) >= defragmenter.config.SweepInterval) {
-				defragmenter.DiscardOlderThan(packet.Metadata().Timestamp.Add(-defragmenter.config.StaleAge))
-				lastOfflineSweep = packet.Metadata().Timestamp
+			if offlineInput {
+				// Ordinary visible records also advance fragment expiry; sweep
+				// cadence must not extend an expired datagram's admission window.
+				defragmenter.AdvanceTime(packet.Metadata().Timestamp)
+				if lastOfflineSweep.IsZero() || packet.Metadata().Timestamp.Sub(lastOfflineSweep) >= defragmenter.config.SweepInterval {
+					defragmenter.DiscardOlderThan(packet.Metadata().Timestamp.Add(-defragmenter.config.StaleAge))
+					lastOfflineSweep = packet.Metadata().Timestamp
+				}
 			}
 			fragmented := isIPFragment(packet)
 			reassemble := false
@@ -1670,8 +1675,9 @@ func isIPFragment(packet gopacket.Packet) bool {
 // The original packet is used to preserve metadata (timestamp, capture info).
 // The reassembled IPv4 layer contains the complete payload across all fragments.
 func rebuildReassembledPacket(original gopacket.Packet, reassembledIP *layers.IPv4, linkType layers.LinkType) gopacket.Packet {
+	serializedIP := ipv4ReassemblySerializer{reassembledIP}
 	if linkType == layers.LinkTypeLinuxSLL || linkType == layers.LinkTypeLinuxSLL2 {
-		return rebuildCookedPacket(original, reassembledIP, reassembledIP.Payload, linkType)
+		return rebuildCookedPacket(original, serializedIP, reassembledIP.Payload, linkType)
 	}
 	// Serialize the reassembled IPv4 layer back to bytes
 	// We need to build a complete packet: Ethernet + IPv4 + payload
@@ -1701,20 +1707,20 @@ func rebuildReassembledPacket(original gopacket.Packet, reassembledIP *layers.IP
 		err = gopacket.SerializeLayers(buf, opts,
 			ethLayer,
 			dot1qLayer,
-			reassembledIP,
+			serializedIP,
 			gopacket.Payload(reassembledIP.Payload),
 		)
 	} else if ethLayer != nil {
 		// Standard Ethernet packet without VLAN: Ethernet + IPv4 + payload
 		err = gopacket.SerializeLayers(buf, opts,
 			ethLayer,
-			reassembledIP,
+			serializedIP,
 			gopacket.Payload(reassembledIP.Payload),
 		)
 	} else {
 		// No Ethernet layer (e.g., loopback or raw IP capture)
 		err = gopacket.SerializeLayers(buf, opts,
-			reassembledIP,
+			serializedIP,
 			gopacket.Payload(reassembledIP.Payload),
 		)
 	}

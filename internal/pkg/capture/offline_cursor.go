@@ -269,6 +269,9 @@ func (c *offlineCursor) next(ctx context.Context, decoder *offlinePacketDecoder)
 		if err := ctx.Err(); err != nil {
 			return PacketInfo{}, err
 		}
+		// Advance expiry before BPF: excluded/non-IPv4 records still establish
+		// replay time, and backward timestamps cannot revive old fragments.
+		c.ip4.AdvanceTime(ci.Timestamp)
 		// Provenance is explicit: every transform defaults to derived backing,
 		// including subslices of a previously reassembled or rewritten packet.
 		derived := false

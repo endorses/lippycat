@@ -444,6 +444,26 @@ Verification:
 
 ## Phase 5 — Enforce resource envelopes and safe reconstruction
 
+IPv4 compatibility decisions: keep existing configured limits and reject incoming
+fragments at capacity without evicting retained datagrams. Exact duplicate
+intervals with equal bytes and terminal status consume no additional retention
+and do not refresh idle age. Accept partial overlaps only when all shared bytes
+agree; conflicting bytes, malformed keyed fragments and contradictory terminal
+bounds invalidate that datagram. Preserve an owned zero-offset header, including
+options, and enforce the full length against it. Small final fragments remain
+valid; non-final payloads must be positive multiples of eight. Header/alignment
+rules follow [RFC 791, section 3.2](https://www.rfc-editor.org/rfc/rfc791#section-3.2);
+conflict rejection is this application's conservative interpretation policy.
+
+Expire state at its idle deadline before lookup/admission, independently of sweep
+cadence. A per-defragmenter high-water clock prevents backward input time from
+restoring expired state. The ordered reader advances it for every valid input
+record, including records excluded by BPF; the shared capture loop advances it
+for visible offline records. Live callers keep their live clock. Retain the
+legacy capacity-eviction field with no new evictions. Do not add an eviction
+option, change capture-domain grouping, claim aggregate producer reservations
+are complete or change wire/storage formats in this increment.
+
 Primary modules: [packet buffering](../../internal/pkg/capture/capture.go),
 [SIP classifier](../../internal/pkg/capture/sip_flow_classifier.go),
 [IPv4 reconstruction](../../internal/pkg/capture/defrag.go),
@@ -456,7 +476,7 @@ Primary modules: [packet buffering](../../internal/pkg/capture/capture.go),
 - [ ] Bound merger/output/collector payload explicitly and release reservations exactly once through success, fallback, overflow, transfer, cancellation and forced shutdown. Count shared allocations once.
 - [ ] Make SIP promotion capacity, idle time, port hints and packet-local partial-prefix hints configurable. Use complete-prefix default, deterministic least-active eviction with insertion tie-break and scoped bidirectional keys.
 - [ ] Handle initial SYN versus SYN-ACK, FIN/RST and expiry-before-refresh correctly. Keep hinting independent of application reassembly and refresh only on qualifying traffic.
-- [ ] Harden IPv4: compare duplicate/overlapping bytes, invalidate conflicts, preserve the zero-offset header, validate non-final alignment and terminal bounds, expire before use and default to rejecting incoming work at quota.
+- [x] Harden IPv4: compare duplicate/overlapping bytes, invalidate conflicts, preserve the zero-offset header, validate non-final alignment and terminal bounds, expire before use and default to rejecting incoming work at quota.
 - [ ] Add IPv6 aggregate datagram/fragment/payload and per-datagram limits with early conflict invalidation and correct atomic-fragment handling. Share budgets across scoped owners rather than multiply them.
 - [ ] Expose fragment scopes, units/defaults, expiry/rejection/eviction reasons and optional explicit eviction policy through validated configuration.
 - [ ] Reject explicit unlimited detector settings in bounded operation and retain separate flow/cache/SIP-pair pressure, expiry and eviction diagnostics.
@@ -1463,3 +1483,66 @@ ID compatibility and interface syntax. German and Catalan each translate all
 builds and verifies all three editions. The existing mdBook/gettext version
 warning is unchanged. Live NIC/TAP, CUDA device and Windows native execution are
 not claimed.
+
+### IPv4 conflict, expiry and admission boundaries
+
+IPv4 reassembly now compares every overlap before admission. Exact duplicate
+intervals with equal bytes and final status consume no additional retention and
+do not refresh idle age; same-offset extensions and partial overlaps are admitted
+only when shared bytes agree. Conflicting overlap, malformed keyed input
+or contradictory final bounds invalidates that datagram, even if the incoming
+fragment would also exceed capacity. Valid whole-datagram calls to the reassembly
+API supersede old incomplete state with the same key. Four-byte and IPv4-mapped
+address representations use the same IPv4 key without changing capture domains.
+
+Validation covers version, addresses, header/option lengths, flags, captured
+payload length, non-final eight-byte alignment, nonempty fragments, offsets and
+terminal bounds. Complete length uses the actual zero-offset header, including
+when that header arrives last. Retained IP addresses, header/options/padding and
+payload are detached from decoder/caller storage. The output header comes from
+offset zero rather than the completing fragment. A dedicated rebuild serializer
+preserves extra option padding, with ordinary header/checksum bytes checked
+against the established serializer. Timestamp and link framing still describe
+the completing frame; full original/contributor provenance remains open.
+
+Existing limits now reject incoming work without collateral datagram eviction.
+Quota rejection leaves admitted state intact; completion, expiry, conflict and
+whole-datagram replacement release it. Removed heap slots also clear their
+payload references, so unused heap capacity cannot retain discarded datagrams
+behind zero gauges. The compatibility capacity-eviction field remains available
+but the new admission policy does not increment it. Defaults and per-reassembler
+scope are unchanged; aggregate producer reservations and IPv6 bounds stay open.
+
+`AdvanceTime` and insertion share an inclusive idle-expiry boundary under the
+same lock. The nondecreasing high-water time prevents backward timestamps from
+restoring prior state. Ordered readers advance before BPF for every valid record;
+the shared packet loop advances for every visible offline record. Existing
+maintenance sweeps do not extend admission lifetime. No packet-age rejection,
+persistent tombstone, authorization-clock change or new eviction option is added.
+
+Focused adversarial tests cover equal and conflicting overlaps, same-offset
+extension, final-bound contradictions, malformed keyed fragments at capacity,
+detached first headers, maximum complete lengths in both arrival orders, exact
+expiry, duplicate non-refresh, address representations, quota recovery and heap
+reference release. File-backed tests exercise the actual shared capture loop and
+ordered cursor, including conflict rejection before semantic output, an ordinary
+BPF-excluded record advancing expiry before a backward final fragment, and
+first-header padding with completing-frame time. Existing cross-interface,
+small-final-fragment, cooked framing and concurrency coverage remains intact.
+
+Complete capture, hunter core/capture-manager, processor local-source and
+pipeline race suites pass. Final `make GOFLAGS=-p=2 test` passes all-tag tests,
+integration and LI suites; `make GOFLAGS=-p=2 build-matrix verify-no-li` passes
+role/LI builds, compilation, vetting and LI exclusion. Affected suites and the
+complete test entry point run outside the sandbox for their private-store and
+loopback fixtures. Live NIC/TAP, CUDA device and Windows native execution are not
+claimed.
+
+Operator documentation now describes rejection, conflict and expiry behavior,
+counter units and unchanged limit scope. Historical pre-hardening benchmark
+observations are labeled separately from current behavior. The English manual
+and German/Catalan catalogs include all five new messages; each translation is
+complete at 6,089 current messages. `make manual-check` passes 47 checks, and
+`make manual` builds/verifies all three editions with only the existing
+mdBook/gettext version warning. No dependency, wire/durable format or performance
+gate changes. The remaining plan phases stay open.

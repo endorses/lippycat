@@ -13,6 +13,7 @@
 package capture
 
 import (
+	"bytes"
 	"container/heap"
 	"container/list"
 	"errors"
@@ -42,7 +43,7 @@ const (
 	IPv4MaximumFragmentListLen = 8192
 )
 
-// IPv4DefragConfig bounds incomplete datagrams retained by one capture session.
+// IPv4DefragConfig bounds incomplete datagrams retained by one reassembler.
 // Zero values select defaults; negative values are invalid.
 type IPv4DefragConfig struct {
 	MaxDatagrams            int
@@ -82,7 +83,7 @@ func (c IPv4DefragConfig) Resolve() (IPv4DefragConfig, error) {
 }
 
 // IPv4DefragSnapshot is cumulative for one defragmenter, except InFlight fields.
-// Rejected counts invalid input and fragments that cannot fit even after eviction.
+// Rejected counts invalid fragments and incoming fragments that cannot fit.
 type IPv4DefragSnapshot struct {
 	ObservedFragments    uint64
 	CompletedDatagrams   uint64
@@ -104,6 +105,8 @@ type IPv4Defragmenter struct {
 	config     IPv4DefragConfig
 	stats      IPv4DefragSnapshot
 	nextSerial uint64
+	highWater  time.Time
+	clockSet   bool
 }
 
 // NewIPv4Defragmenter creates a new defragmenter with an initialized flow map.
@@ -165,6 +168,7 @@ func (h *flowHeap) Push(x any)   { fl := x.(*fragmentList); fl.heapIndex = len(*
 func (h *flowHeap) Pop() any {
 	old := *h
 	fl := old[len(old)-1]
+	old[len(old)-1] = nil // Removed payloads must not remain owned by heap capacity.
 	*h = old[:len(old)-1]
 	fl.heapIndex = -1
 	return fl
@@ -195,31 +199,50 @@ func (d *IPv4Defragmenter) DefragIPv4(in *layers.IPv4) (*layers.IPv4, error) {
 
 // DefragIPv4WithTimestamp is like DefragIPv4 but uses the provided timestamp
 // instead of time.Now(). Useful for processing PCAP files where packet
-// timestamps should be used for fragment timeout decisions.
+// timestamps should be used for fragment timeout decisions. Expiry uses the
+// greatest timestamp seen by this reassembler, including AdvanceTime calls.
 func (d *IPv4Defragmenter) DefragIPv4WithTimestamp(in *layers.IPv4, t time.Time) (*layers.IPv4, error) {
-	// Check if packet needs defragmentation
-	if d.dontDefrag(in) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.advanceTimeLocked(t)
+	fragmented := in != nil && !d.dontDefrag(in)
+	if fragmented {
+		d.stats.ObservedFragments++
+	}
+	// A malformed address cannot identify an existing IPv4 datagram. Other
+	// invalid fields must not leave previously retained bytes eligible to finish.
+	var key ipv4FlowKey
+	keyed := in != nil && in.SrcIP.To4() != nil && in.DstIP.To4() != nil
+	if keyed {
+		key = ipv4FlowKey{flow: gopacket.NewFlow(layers.EndpointIPv4, in.SrcIP.To4(), in.DstIP.To4()), id: in.Id, protocol: in.Protocol}
+	}
+	if err := d.securityChecks(in); err != nil {
+		if fragmented {
+			d.stats.RejectedFragments++
+		}
+		if fl := d.ipFlows[key]; keyed && fl != nil {
+			d.removeLocked(fl)
+		}
+		return nil, err
+	}
+	if !fragmented {
+		// A whole datagram supersedes incomplete fragments with the same ID.
+		if fl := d.ipFlows[key]; fl != nil {
+			d.removeLocked(fl)
+		}
 		return in, nil
 	}
 
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	d.stats.ObservedFragments++
-	if err := d.securityChecks(in); err != nil {
-		d.stats.RejectedFragments++
-		return nil, err
-	}
-
-	// Create flow key for this fragment
-	key := ipv4FlowKey{
-		flow:     in.NetworkFlow(),
-		id:       in.Id,
-		protocol: in.Protocol,
-	}
-
 	fl, exists := d.ipFlows[key]
-	for e := flFront(fl); e != nil; e = e.Next() {
-		if e.Value.(*layers.IPv4).FragOffset == in.FragOffset {
+	if exists {
+		duplicate, err := fl.validate(in)
+		if err != nil {
+			d.stats.RejectedFragments++
+			d.removeLocked(fl)
+			return nil, err
+		}
+		if duplicate {
+			// Retransmissions do not consume capacity or refresh idle retention.
 			return nil, nil
 		}
 	}
@@ -232,42 +255,33 @@ func (d *IPv4Defragmenter) DefragIPv4WithTimestamp(in *layers.IPv4, t time.Time)
 		d.stats.RejectedFragments++
 		return nil, fmt.Errorf("defrag: fragment list exceeded maximum size (%d)", d.config.MaxFragmentsPerDatagram)
 	}
-	// No other eviction can make this fragment fit while preserving its own
-	// incomplete datagram. Reject before discarding unrelated flows.
 	if exists && (fl.List.Len() >= d.config.MaxFragments || fragBytes > d.config.MaxPayloadBytes-fl.payloadBytes) {
 		d.stats.RejectedFragments++
 		return nil, errors.New("defrag: protected datagram exceeds capacity")
 	}
-	for len(d.ipFlows)+boolInt(!exists) > d.config.MaxDatagrams || d.stats.InFlightFragments+1 > d.config.MaxFragments || d.stats.InFlightPayloadBytes+fragBytes > d.config.MaxPayloadBytes {
-		victim := d.oldestExceptLocked(fl)
-		if victim == nil {
-			break
-		}
-		if d.removeLocked(victim) {
-			d.stats.CapacityEvictions++
-		}
-	}
-	if len(d.ipFlows)+boolInt(!exists) > d.config.MaxDatagrams || d.stats.InFlightFragments+1 > d.config.MaxFragments || d.stats.InFlightPayloadBytes+fragBytes > d.config.MaxPayloadBytes {
+	// Admission pressure cannot discard another admitted datagram. Subtraction
+	// checks also avoid overflow with large explicitly configured byte limits.
+	if (!exists && len(d.ipFlows) >= d.config.MaxDatagrams) || d.stats.InFlightFragments >= d.config.MaxFragments || fragBytes > d.config.MaxPayloadBytes-d.stats.InFlightPayloadBytes {
 		d.stats.RejectedFragments++
 		return nil, errors.New("defrag: capacity exhausted")
 	}
 	if !exists {
 		d.nextSerial++
-		fl = &fragmentList{key: key, LastSeen: t, serial: d.nextSerial}
+		fl = &fragmentList{key: key, LastSeen: d.highWater, serial: d.nextSerial}
 		d.ipFlows[key] = fl
 		heap.Push(&d.oldest, fl)
 	}
 	d.stats.InFlightFragments++
 	d.stats.InFlightPayloadBytes += fragBytes
 	fl.payloadBytes += fragBytes
-	out, err := fl.insert(in)
+	out, err := fl.insert(cloneIPv4Fragment(in))
 	if err != nil {
 		d.stats.RejectedFragments++
 		d.removeLocked(fl)
 		return nil, err
 	}
-	if t.After(fl.LastSeen) {
-		fl.LastSeen = t
+	if d.highWater.After(fl.LastSeen) {
+		fl.LastSeen = d.highWater
 		heap.Fix(&d.oldest, fl.heapIndex)
 	}
 	if out != nil {
@@ -277,61 +291,45 @@ func (d *IPv4Defragmenter) DefragIPv4WithTimestamp(in *layers.IPv4, t time.Time)
 	return out, nil
 }
 
-// The second-oldest flow is one of the root's children in a min-heap.
-// This preserves an existing incoming datagram without scanning all flows.
-func (d *IPv4Defragmenter) oldestExceptLocked(protected *fragmentList) *fragmentList {
-	if len(d.oldest) == 0 {
-		return nil
-	}
-	if d.oldest[0] != protected {
-		return d.oldest[0]
-	}
-	if len(d.oldest) == 1 {
-		return nil
-	}
-	index := 1
-	if len(d.oldest) > 2 && d.oldest.Less(2, 1) {
-		index = 2
-	}
-	return d.oldest[index]
-}
-
-func boolInt(v bool) int {
-	if v {
-		return 1
-	}
-	return 0
-}
-func flFront(fl *fragmentList) *list.Element {
-	if fl == nil {
-		return nil
-	}
-	return fl.List.Front()
-}
-
-// DiscardOlderThan removes all fragment lists that haven't been updated
-// since time t. Returns the number of flows discarded.
-// This should be called periodically to prevent memory leaks from
-// incomplete fragment sequences.
-func (d *IPv4Defragmenter) DiscardOlderThan(t time.Time) int {
-	var count int
+// AdvanceTime expires idle datagrams before the next lookup. Offline readers
+// call it for every valid record, including non-IPv4 or filtered-out records.
+// Backward timestamps never move the clock back or revive expired state.
+func (d *IPv4Defragmenter) AdvanceTime(t time.Time) {
 	d.mu.Lock()
-	for len(d.oldest) > 0 && d.oldest[0].LastSeen.Before(t) {
+	defer d.mu.Unlock()
+	d.advanceTimeLocked(t)
+}
+
+func (d *IPv4Defragmenter) advanceTimeLocked(t time.Time) {
+	if !d.clockSet || t.After(d.highWater) {
+		d.highWater, d.clockSet = t, true
+	}
+	d.discardThroughLocked(d.highWater.Add(-d.config.StaleAge))
+}
+
+func (d *IPv4Defragmenter) discardThroughLocked(cutoff time.Time) int {
+	count := 0
+	for len(d.oldest) > 0 && !d.oldest[0].LastSeen.After(cutoff) {
 		if d.removeLocked(d.oldest[0]) {
 			count++
 			d.stats.ExpiredDatagrams++
 		}
 	}
-	d.mu.Unlock()
 	return count
+}
+
+// DiscardOlderThan removes fragment lists whose latest update was at or before
+// time t. Returns the number of flows discarded.
+// This should be called periodically to prevent memory leaks from
+// incomplete fragment sequences.
+func (d *IPv4Defragmenter) DiscardOlderThan(t time.Time) int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.discardThroughLocked(t)
 }
 
 // dontDefrag returns true if the packet doesn't need defragmentation
 func (d *IPv4Defragmenter) dontDefrag(ip *layers.IPv4) bool {
-	// Don't defrag packets with DF (Don't Fragment) flag
-	if ip.Flags&layers.IPv4DontFragment != 0 {
-		return true
-	}
 	// Don't defrag non-fragmented packets (MF=0 and offset=0)
 	if ip.Flags&layers.IPv4MoreFragments == 0 && ip.FragOffset == 0 {
 		return true
@@ -350,8 +348,11 @@ func (d *IPv4Defragmenter) dontDefrag(ip *layers.IPv4) bool {
 // This is critical for SIP/VoIP where large INVITEs can fragment such that
 // the final piece is 1-7 bytes (e.g., "13\r\n\r\n" = 7 bytes).
 func (d *IPv4Defragmenter) securityChecks(ip *layers.IPv4) error {
-	if ip.IHL < 5 || ip.Length < uint16(ip.IHL)*4 {
+	if ip == nil || ip.Version != 4 || ip.SrcIP.To4() == nil || ip.DstIP.To4() == nil || ip.IHL < 5 || ip.IHL > 15 || ip.Length < uint16(ip.IHL)*4 {
 		return errors.New("defrag: invalid IPv4 fragment length")
+	}
+	if ip.Flags & ^(layers.IPv4MoreFragments|layers.IPv4DontFragment) != 0 || (!d.dontDefrag(ip) && ip.Flags&layers.IPv4DontFragment != 0) {
+		return errors.New("defrag: invalid IPv4 fragment flags")
 	}
 	// Calculate fragment payload size (total length - IP header length)
 	fragSize := ip.Length - uint16(ip.IHL)*4
@@ -365,6 +366,9 @@ func (d *IPv4Defragmenter) securityChecks(ip *layers.IPv4) error {
 		return fmt.Errorf("defrag: non-final fragment too small (%d < %d bytes)",
 			fragSize, IPv4MinimumFragmentSize)
 	}
+	if (!isFinalFragment && fragSize%8 != 0) || (!d.dontDefrag(ip) && fragSize == 0) {
+		return errors.New("defrag: invalid IPv4 fragment alignment or empty payload")
+	}
 
 	// Validate fragment offset is within bounds
 	if ip.FragOffset > IPv4MaximumFragmentOffset {
@@ -376,15 +380,114 @@ func (d *IPv4Defragmenter) securityChecks(ip *layers.IPv4) error {
 	fragOffsetBytes := uint32(ip.FragOffset) * 8
 
 	// Ensure reassembled packet won't exceed maximum IP size
-	if fragOffsetBytes+uint32(ip.Length) > IPv4MaximumSize {
+	// Nonzero fragments need not carry all options from the first header.
+	// Check the minimum header here, then the actual first header in validate.
+	if fragOffsetBytes+uint32(fragSize)+20 > IPv4MaximumSize {
 		return fmt.Errorf("defrag: fragment would exceed maximum IP size (%d > %d)",
-			fragOffsetBytes+uint32(ip.Length), IPv4MaximumSize)
+			fragOffsetBytes+uint32(fragSize)+20, IPv4MaximumSize)
 	}
 	if int(fragSize) != len(ip.Payload) {
 		return errors.New("defrag: invalid IPv4 fragment length")
 	}
+	if err := validateIPv4Options(ip); err != nil {
+		return err
+	}
 
 	return nil
+}
+
+// validate runs before quota admission. A conflict invalidates the old datagram
+// even when the conflicting fragment itself would not fit the retention budget.
+func (fl *fragmentList) validate(in *layers.IPv4) (bool, error) {
+	start, end := int(in.FragOffset)*8, int(in.FragOffset)*8+len(in.Payload)
+	final := in.Flags&layers.IPv4MoreFragments == 0
+	if fl.FinalReceived && (end > int(fl.finalEnd) || (!final && end >= int(fl.finalEnd)) || (final && end != int(fl.finalEnd))) {
+		return false, errors.New("defrag: conflicting IPv4 terminal bounds")
+	}
+	firstHeader := 20
+	if in.FragOffset == 0 {
+		firstHeader = int(in.IHL) * 4
+	}
+	duplicate := false
+	for e := fl.List.Front(); e != nil; e = e.Next() {
+		frag := e.Value.(*layers.IPv4)
+		otherStart := int(frag.FragOffset) * 8
+		otherEnd := otherStart + len(frag.Payload)
+		if frag.FragOffset == 0 {
+			firstHeader = int(frag.IHL) * 4
+			if in.FragOffset == 0 && !sameIPv4Options(in, frag) {
+				return false, errors.New("defrag: conflicting IPv4 first header")
+			}
+		}
+		if final && (otherEnd > end || (frag.Flags&layers.IPv4MoreFragments != 0 && otherEnd >= end)) {
+			return false, errors.New("defrag: conflicting IPv4 terminal bounds")
+		}
+		lo, hi := max(start, otherStart), min(end, otherEnd)
+		if lo < hi && !bytes.Equal(in.Payload[lo-start:hi-start], frag.Payload[lo-otherStart:hi-otherStart]) {
+			return false, errors.New("defrag: conflicting IPv4 fragment overlap")
+		}
+		if start == otherStart && end == otherEnd && in.Flags&layers.IPv4MoreFragments == frag.Flags&layers.IPv4MoreFragments {
+			duplicate = true
+		}
+	}
+	if max(end, int(fl.Highest))+firstHeader > IPv4MaximumSize {
+		return false, errors.New("defrag: reassembled packet would exceed maximum IP size")
+	}
+	return duplicate, nil
+}
+
+func validateIPv4Options(ip *layers.IPv4) error {
+	size := 20
+	for i, option := range ip.Options {
+		switch option.OptionType {
+		case 0, 1:
+			if len(option.OptionData) != 0 || (option.OptionType == 0 && i != len(ip.Options)-1) {
+				return errors.New("defrag: invalid IPv4 options")
+			}
+			size++
+		default:
+			if option.OptionLength < 2 || len(option.OptionData) != int(option.OptionLength)-2 {
+				return errors.New("defrag: invalid IPv4 options")
+			}
+			size += int(option.OptionLength)
+		}
+		if size > 60 {
+			return errors.New("defrag: invalid IPv4 options")
+		}
+	}
+	if len(ip.Padding) > 60-size || size+len(ip.Padding) != int(ip.IHL)*4 || (len(ip.Contents) != 0 && len(ip.Contents) != int(ip.IHL)*4) {
+		return errors.New("defrag: invalid IPv4 options or header length")
+	}
+	return nil
+}
+
+func sameIPv4Options(a, b *layers.IPv4) bool {
+	if a.IHL != b.IHL || !bytes.Equal(a.Padding, b.Padding) || len(a.Options) != len(b.Options) {
+		return false
+	}
+	for i, option := range a.Options {
+		other := b.Options[i]
+		if option.OptionType != other.OptionType || option.OptionLength != other.OptionLength || !bytes.Equal(option.OptionData, other.OptionData) {
+			return false
+		}
+	}
+	return true
+}
+
+// Capture decoders may borrow backing bytes. Retained state owns every slice,
+// including options and the first header used after out-of-order completion.
+func cloneIPv4Fragment(in *layers.IPv4) *layers.IPv4 {
+	out := *in
+	out.SrcIP = append([]byte(nil), in.SrcIP...)
+	out.DstIP = append([]byte(nil), in.DstIP...)
+	out.Contents = append([]byte(nil), in.Contents...)
+	out.Payload = append([]byte(nil), in.Payload...)
+	out.Padding = append([]byte(nil), in.Padding...)
+	out.Options = append([]layers.IPv4Option(nil), in.Options...)
+	for i := range out.Options {
+		out.Options[i].OptionData = append([]byte(nil), in.Options[i].OptionData...)
+	}
+	return &out
 }
 
 // insert adds a fragment to the list and returns the reassembled packet
@@ -392,18 +495,14 @@ func (d *IPv4Defragmenter) securityChecks(ip *layers.IPv4) error {
 func (fl *fragmentList) insert(in *layers.IPv4) (*layers.IPv4, error) {
 	fragOffset := in.FragOffset * 8 // Convert to bytes
 
-	// Insert fragment in offset order (BSD-Right strategy: latest first)
-	// This handles overlapping and out-of-order fragments correctly
+	// All overlap bytes have already been checked; equal-start fragments can
+	// still add novel bytes and must not be silently treated as duplicates.
 	if fragOffset >= fl.Highest {
 		fl.List.PushBack(in)
 	} else {
 		inserted := false
 		for e := fl.List.Front(); e != nil; e = e.Next() {
 			frag := e.Value.(*layers.IPv4)
-			if in.FragOffset == frag.FragOffset {
-				// Duplicate fragment, ignore
-				return nil, nil
-			}
 			if in.FragOffset < frag.FragOffset {
 				fl.List.InsertBefore(in, e)
 				inserted = true
@@ -444,7 +543,7 @@ func (fl *fragmentList) insert(in *layers.IPv4) (*layers.IPv4, error) {
 			}
 		}
 		if covered == fl.finalEnd {
-			return fl.build(in)
+			return fl.build()
 		}
 	}
 
@@ -452,7 +551,7 @@ func (fl *fragmentList) insert(in *layers.IPv4) (*layers.IPv4, error) {
 }
 
 // build reassembles fragments into a complete IPv4 packet
-func (fl *fragmentList) build(in *layers.IPv4) (*layers.IPv4, error) {
+func (fl *fragmentList) build() (*layers.IPv4, error) {
 	var payload []byte
 	var currentOffset uint16
 
@@ -480,23 +579,16 @@ func (fl *fragmentList) build(in *layers.IPv4) (*layers.IPv4, error) {
 		}
 	}
 
-	// Create reassembled IPv4 layer
-	out := &layers.IPv4{
-		Version:    in.Version,
-		IHL:        in.IHL,
-		TOS:        in.TOS,
-		Length:     uint16(in.IHL)*4 + uint16(len(payload)),
-		Id:         in.Id,
-		Flags:      0, // Clear fragment flags
-		FragOffset: 0, // Clear fragment offset
-		TTL:        in.TTL,
-		Protocol:   in.Protocol,
-		Checksum:   0, // Will be recalculated during serialization
-		SrcIP:      in.SrcIP,
-		DstIP:      in.DstIP,
-		Options:    in.Options,
-		Padding:    in.Padding,
+	first := fl.List.Front().Value.(*layers.IPv4)
+	if first.FragOffset != 0 || int(first.IHL)*4+len(payload) > IPv4MaximumSize {
+		return nil, errors.New("defrag: invalid reassembled IPv4 header or length")
 	}
+	out := cloneIPv4Fragment(first)
+	out.Length = uint16(int(first.IHL)*4 + len(payload))
+	out.Flags, out.FragOffset, out.Checksum = 0, 0, 0
+	// The old serialized contents describe a fragment. Serialization rebuilds
+	// the complete header from the owned first-header fields/options/padding.
+	out.Contents = nil
 	out.Payload = payload
 
 	return out, nil

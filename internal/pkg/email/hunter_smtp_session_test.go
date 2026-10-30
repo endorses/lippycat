@@ -7,8 +7,38 @@ import (
 	"testing"
 	"time"
 
+	"github.com/endorses/lippycat/internal/pkg/observationscope"
 	"github.com/stretchr/testify/require"
 )
+
+func TestHunterSMTPEncapsulationNamespacesDoNotCollideBeforeNativePreflight(t *testing.T) {
+	f := &processorMailForwarder{results: make(chan processorMailResult, 16)}
+	p, clock := processorMail(t, MailBufferConfig{}, true, f)
+	scopes := make([]observationscope.Scope, 2)
+	for i := range scopes {
+		layer, err := observationscope.NewVLANLayer(0x8100, uint16(i+1))
+		require.NoError(t, err)
+		scopes[i], err = observationscope.New(observationscope.Facts{InterfaceName: "mirror", CaptureEpoch: "epoch", EncapsulationKnown: true, Layers: []observationscope.Layer{layer}})
+		require.NoError(t, err)
+	}
+	first := processorMailStartData(t, p, scopes[0], 100, "MAIL FROM:<a@example.test>\r\nDATA\r\n", clock.Now())
+	second := processorMailStartData(t, p, scopes[1], 100, "MAIL FROM:<b@example.test>\r\nDATA\r\n", clock.Now())
+	p.ProcessPacket(processorMailPacket(t, scopes[0], first, false, "Subject: first\r\n\r\none\r\n.\r\n", clock.Now()))
+	p.ProcessPacket(processorMailPacket(t, scopes[1], second, false, "Subject: second\r\n\r\ntwo\r\n.\r\n", clock.Now()))
+	counts := map[string]int{}
+	for i := 0; i < 6; i++ {
+		result := processorMailTake(t, f)
+		counts[result.metadata.Email.Subject]++
+		if result.metadata.Email.Subject == "first" {
+			require.Equal(t, scopes[0], result.info.ObservationScope)
+		} else {
+			require.Equal(t, scopes[1], result.info.ObservationScope)
+		}
+	}
+	require.Equal(t, map[string]int{"first": 3, "second": 3}, counts)
+	require.Zero(t, p.GetBufferStats().AbortedSessions)
+	require.Zero(t, p.GetBufferStats().LostPackets)
+}
 
 func TestHunterSMTPApprovalCannotCrossObservationScope(t *testing.T) {
 	f := &processorMailForwarder{results: make(chan processorMailResult, 16)}

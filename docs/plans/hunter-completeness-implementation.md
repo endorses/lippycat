@@ -310,6 +310,7 @@ Primary modules: [capture](../../internal/pkg/capture),
 - [x] Mint physical activation scope in hunter/tap shared capture before observer publication: validate every source identity before opening handles, share one fresh capture epoch per invocation, and retain exact source name, original outer IP version and supplied live interface index across transformations. Keep unavailable delivery/domain/encapsulation/file facts explicit.
 - [x] Preserve supplied live backend interface indices through capture, derived views, pipeline/wire adapters and hunter/tap conversion; keep file-domain interface IDs separate and unknown live indices uninferred. Reset each record's effective link type so a transformed predecessor cannot relabel it.
 - [ ] Carry identity through fragments, TCP streams, detector flows, SIP scheduling/predecessors, DNS/RADIUS correlation, mail buffers, media association and event generation.
+- [x] Use exact complete local observation namespaces for general event TCP reassembly and hunter SMTP, preserving original endpoints, known-zero facts and ordered encapsulation before native lookup or overlap preflight.
 - [ ] Preserve original and derived packet representations explicitly, including original lengths/time/link type and transformation provenance. Define the decoded view used for matching.
 - [ ] Inject a coherent monotonic live clock and a per-pass capture-time high-water clock for replay. Keep credential validity, authorization, reconnect/pacing and shutdown on their own appropriate clocks.
 - [ ] Introduce shared producer-wide reservations for retained payload and separately bounded metadata; specify transfer/release ownership between input lanes, merger output, collector, decoder and transport/spool.
@@ -822,6 +823,7 @@ Primary modules: [hunter protocol setup](../../cmd/hunt),
 - [x] Reject unsupported hunter IMAP/POP3/all modes and inactive mail options before startup side effects; default to plaintext SMTP on ports 25/587 and resolve its CLI/environment/YAML settings strictly.
 - [ ] Implement bidirectional SMTP transaction state: successful DATA response, dot unstuffing, folded headers, MAIL/RSET envelope reset, transaction correlation and STARTTLS opacity.
 - [x] Share bounded, capture-ordered SMTP control state across directional reader factories and scoped hunter generations; require captured DATA approval, decode dot transparency/folded headers and stop plaintext interpretation after successful STARTTLS.
+- [x] Apply the shared control rules to general event SMTP reconstruction with nonblocking approval queries, retained authorizing replies, conservative reply provenance, role validation and a shared raw-framing/control budget; qualify raw processor, local-source and hunter event transport paths.
 - [ ] Honor body-capture opt-in and content limits; remove default sender/recipient/subject diagnostic disclosure or require an explicit sensitive-output setting.
 - [ ] Integrate bounded scoped mail sessions and stale cleanup from phase 5 into both command and event paths.
 
@@ -2417,3 +2419,93 @@ editions, with the existing mdBook/gettext version warning. No dependency,
 performance acceptance gate or wire/storage format is introduced. CUDA device,
 live NIC/TAP and native Windows execution are not claimed. Remaining plan work
 stays open.
+
+### General SMTP event reconstruction and complete native scope identity
+
+General event SMTP reconstruction now uses the same `email.SMTPControl` observer
+as directional reader factories and scoped hunter sessions. Its synchronous
+parser queries approval rather than waiting for a future packet while holding
+the runtime mutex. Native delivery observes control bytes before interpretation;
+partial and multiline replies bind at their first byte, and unavailable,
+malformed, rejected or late 354 approval cannot authorize DATA. AUTH continuation
+offsets cannot become commands. The event path decodes dot transparency, unfolds
+headers, resets MAIL/RSET envelope ownership and stops plaintext interpretation
+at successful STARTTLS.
+
+Original authorizing reply bytes, sequence extents and conservative capture marks
+stay owned alongside client command/header/body evidence until the dependent
+transaction completes or resets. A conflicting retransmission of a provisional
+multiline 354 reply fences interpretation even after the server diagnostic has
+been consumed. Filtered/partial reply provenance contributes to completion;
+the final client byte retains the completion timestamp. EOF never supplies
+missing authorization or a terminator. Captured SYN/SYN-ACK establishes roles on
+custom ports, with a unique known plaintext server port as fallback. Ambiguous
+hint-only captures without role evidence remain unavailable. Known HTTP framing
+retains precedence over hints inside its body. Implicit TLS port 465 is handled
+as TLS, even if bytes or supplied hints look like SMTP.
+Late promotion after earlier unclassified payload is refused: otherwise the
+control observer would miss bytes that the parser later consumes, allowing
+unobserved AUTH or partial replies to acquire incorrect semantics. Reconstructing
+bounded eligible traffic before positive protocol classification remains common
+pipeline work; the rejection does not claim that integration complete.
+
+Partial control-line copies and control descriptors reserve their share of the
+existing 1 MiB connection envelope before allocation, together with retained raw
+framing/evidence from both halves and the incoming chunk. The external synchronous
+consumer owns reply originals, so the controller does not charge that same raw
+allocation twice. Actual consumer completion releases reply descriptors and
+reservations without requiring a reader goroutine. Complete producer-wide
+preview, folded-header, metadata and allocator backing accounting remains open.
+
+General native reassembly no longer substitutes hashed synthetic endpoints.
+Original IPv4/IPv6 and transport flows now reach the native assembler with an
+exact local namespace. `observationscope.Scope.LocalKey` encodes every immutable
+scope field, including numeric availability flags and the private ordered layer
+encoding. General namespace composition additionally retains logical source,
+node and capture-epoch facts. Source identifiers are validated before admission;
+only one last-source namespace is cached. An explicit observation domain removes
+physical interface duplication while retaining logical input, file, epoch,
+producer and encapsulation identity. No wire or durable format changes.
+
+This also corrects hunter SMTP namespace construction: generic JSON encoding of
+scope facts omitted private `Layer` fields, allowing different encapsulations to
+reach the same native overlap preflight despite distinct mail-store keys. Hunter
+SMTP now combines the complete exact scope key with capture-policy generation.
+An actual two-VLAN, identical-tuple/sequence trace with different MAIL payloads
+proves both sessions complete without collateral integrity abort or loss.
+
+Generated original SMTP traces exercise approved, rejected, missing-reply and
+STARTTLS cases through raw processor batch ingress and the actual local capture
+source using a controlled libpcap stream. They verify completed envelopes,
+unfolded subjects, final-byte timestamps and attachment metadata, while ignoring
+supplied raw-packet completion metadata. An actual TLS hunter event transport,
+authorized event subscription and `smtp.log` test verifies the same positive and
+negative behavior without reparsing transported events at the processor. A later
+DNS observation supplies the production queue barrier for negative assertions.
+Metadata-only legacy event input remains a separate compatibility surface; these
+checks do not claim to validate its supplied fields against absent originals.
+
+Completed-message remote email selection, IMAP/POP3 hunter analyzers and broader
+selection-lifetime/resource integration remain open. Existing SMTP helper-only
+compatibility does not serve as production-path evidence. No dependency or
+performance acceptance gate is introduced.
+
+Verification passes the shared controller's caller-budget and external reply
+release tests, exact scope-key/namespace tests and native VLAN session isolation.
+Focused general SMTP cases cover server-first and custom-port roles, implicit
+TLS, AUTH, folded headers, decoded dot transparency, reset/rejection, first-byte
+reply association, late classification, retained reply conflicts, scope/partial
+union, opposite-half budget pressure and incomplete EOF. The actual hunter TLS
+transport/subscription/log test and raw processor/local capture-source parity
+tests pass for approved, rejected, unavailable-approval and STARTTLS traces.
+
+After the final late-classification fix, `make GOFLAGS=-p=2 test` passes the all-tag
+and LI suites, including the complete integration package.
+`make GOFLAGS=-p=2 build-matrix verify-no-li` passes supported build partitions,
+vetting and non-LI exclusion. Race checks pass email, observation scope, complete
+event analysis (including localhost SSH regression fixtures), capture, pipeline,
+hunter, processor, HTTP and VoIP packages. `make manual-check` passes 47 checks
+with all 6,112 current messages translated in German and Catalan; `make manual`
+builds and verifies every edition with the existing mdBook/gettext version
+warning. CUDA device/link execution, live NIC/TAP and native Windows execution
+are not claimed. Remaining plan items stay open.

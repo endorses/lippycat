@@ -82,6 +82,9 @@ func TestCaptureMarksKeepDifferentObservationFacts(t *testing.T) {
 	require.Len(t, s.marks, 3)
 	require.Equal(t, []int{2, 3, 4}, []int{s.marks[0].end, s.marks[1].end, s.marks[2].end})
 	require.Equal(t, b, s.marks[1].ctx.source.ObservationScope)
-	// This is capture-mark preservation, not a change to stream namespaces.
-	require.Equal(t, sourceReassemblyKey(Source{ObservationScope: a}), sourceReassemblyKey(Source{ObservationScope: b}))
+	aKey, err := sourceReassemblyKey(Source{ObservationScope: a})
+	require.NoError(t, err)
+	bKey, err := sourceReassemblyKey(Source{ObservationScope: b})
+	require.NoError(t, err)
+	require.NotEqual(t, aKey, bKey, "capture epochs also separate native stream ownership")
 }

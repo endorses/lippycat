@@ -7,8 +7,10 @@ import (
 	"testing"
 	"time"
 
+	emailparser "github.com/endorses/lippycat/internal/pkg/email"
 	"github.com/endorses/lippycat/internal/pkg/events"
 	"github.com/endorses/lippycat/internal/pkg/reassembly"
+	"github.com/endorses/lippycat/internal/pkg/types"
 	"github.com/stretchr/testify/require"
 )
 
@@ -24,9 +26,50 @@ func smtpOwnershipRuntime(t *testing.T) (*Runtime, *applicationStream, func(uint
 		stream = s
 	}
 	require.NotNil(t, stream)
+	nextClient := uint32(1001)
+	serverSeq := uint32(20000)
+	inData := false
 	return r, stream, func(seq uint32, text string) {
-		require.NoError(t, r.ObservePacket(source, tcpPacket(t, 40000, 25, seq, false, []byte(text), now)))
+		if seq < nextClient {
+			require.NoError(t, r.ObservePacket(source, tcpPacket(t, 40000, 25, seq, false, []byte(text), now)))
+			return
+		}
+		for text != "" {
+			line, rest, found := strings.Cut(text, "\n")
+			chunk := text
+			if found {
+				chunk = line + "\n"
+			}
+			require.NoError(t, r.ObservePacket(source, tcpPacket(t, 40000, 25, seq, false, []byte(chunk), now)))
+			seq += uint32(len(chunk))
+			nextClient = seq
+			trimmed := strings.TrimRight(chunk, "\r\n")
+			if inData {
+				if trimmed == "." {
+					inData = false
+					reply := "250 accepted\r\n"
+					require.NoError(t, r.ObservePacket(source, smtpParityPacket(t, true, serverSeq, false, reply, now)))
+					serverSeq += uint32(len(reply))
+				}
+			} else if found {
+				parsed := types.EmailMetadata{}
+				if emailparser.NewParser().ParseLine(trimmed, &parsed, false) {
+					reply := "250 accepted\r\n"
+					if parsed.Command == "DATA" {
+						reply = "354 continue\r\n"
+						inData = true
+					}
+					require.NoError(t, r.ObservePacket(source, smtpParityPacket(t, true, serverSeq, false, reply, now)))
+					serverSeq += uint32(len(reply))
+				}
+			}
+			if !found {
+				break
+			}
+			text = rest
+		}
 	}
+
 }
 
 func TestSMTPOwnershipNativePendingConflict(t *testing.T) {
@@ -93,12 +136,12 @@ func TestSMTPOwnershipConnectionEnvelopeAcrossCallbacks(t *testing.T) {
 	send(1001, prefix)
 	seq := uint32(1001 + len(prefix))
 	line := strings.Repeat("x", 4094) + "\r\n"
-	for len(s.smtpEvidence)+len(line) <= maxReassembledApplicationBytes {
+	for len(s.smtpEvidence)+2*len(line)+len(s.reverse.smtpEvidence)+s.smtpControl.ControlBytes() <= maxReassembledApplicationBytes {
 		send(seq, line)
 		seq += uint32(len(line))
 	}
 	require.False(t, s.integrityFailed)
-	require.Greater(t, len(s.smtpEvidence), maxReassembledApplicationBytes-len(line))
+	require.Greater(t, len(s.smtpEvidence), maxReassembledApplicationBytes-3*len(line))
 	send(seq, line)
 	require.True(t, s.integrityFailed)
 	require.Empty(t, s.smtpEvidence)
@@ -143,8 +186,12 @@ func TestSMTPOwnershipCompletedFieldsDoNotLeakIntoLaterEvents(t *testing.T) {
 	source := Source{NodeID: "node"}
 	now := time.Unix(13000, 0)
 	require.NoError(t, r.ObservePacket(source, tcpPacket(t, 40000, 25, 1000, true, nil, now)))
-	first := "MAIL FROM:<alice@example.test>\r\nDATA\r\nSubject: old\r\n\r\nbody\r\n.\r\n"
-	require.NoError(t, r.ObservePacket(source, tcpPacket(t, 40000, 25, 1001, false, []byte(first), now)))
+	commands := "MAIL FROM:<alice@example.test>\r\nDATA\r\n"
+	body := "Subject: old\r\n\r\nbody\r\n.\r\n"
+	first := commands + body
+	require.NoError(t, r.ObservePacket(source, tcpPacket(t, 40000, 25, 1001, false, []byte(commands), now)))
+	require.NoError(t, r.ObservePacket(source, smtpParityPacket(t, true, 20000, false, "250 sender\r\n354 continue\r\n", now)))
+	require.NoError(t, r.ObservePacket(source, tcpPacket(t, 40000, 25, 1001+uint32(len(commands)), false, []byte(body), now)))
 	require.NoError(t, r.ObservePacket(source, tcpPacket(t, 40000, 25, 1001+uint32(len(first)), false, []byte("NOOP\r\n"), now)))
 	r.EOF()
 	require.NoError(t, d.Close(context.Background()))
@@ -152,7 +199,7 @@ func TestSMTPOwnershipCompletedFieldsDoNotLeakIntoLaterEvents(t *testing.T) {
 	defer sink.mu.Unlock()
 	var smtp []events.SMTPEvent
 	for _, event := range sink.events {
-		if e, ok := event.(events.SMTPEvent); ok {
+		if e, ok := event.(events.SMTPEvent); ok && e.Envelope().Flow.SourcePort != 25 {
 			smtp = append(smtp, e)
 		}
 	}
@@ -201,6 +248,9 @@ func TestSMTPOwnershipTransactionProvenanceIncludesEnvelopeCommands(t *testing.T
 					}
 					require.NoError(t, r.ObservePacket(source, tcpPacket(t, 40000, 25, seq, false, []byte(text), at.Add(time.Duration(i+1)*time.Second))))
 					seq += uint32(len(text))
+					if i == 3 {
+						require.NoError(t, r.ObservePacket(base, smtpParityPacket(t, true, 20000, false, "250 sender\r\n250 recipient\r\n250 noop\r\n354 continue\r\n", at.Add(4*time.Second))))
+					}
 				}
 				r.EOF()
 				require.NoError(t, dispatcher.Close(context.Background()))
@@ -208,7 +258,7 @@ func TestSMTPOwnershipTransactionProvenanceIncludesEnvelopeCommands(t *testing.T
 				defer sink.mu.Unlock()
 				var smtp []events.SMTPEvent
 				for _, event := range sink.events {
-					if e, ok := event.(events.SMTPEvent); ok {
+					if e, ok := event.(events.SMTPEvent); ok && e.Envelope().Flow.SourcePort != 25 {
 						smtp = append(smtp, e)
 					}
 				}
@@ -237,9 +287,43 @@ func TestSMTPOwnershipTransactionProvenanceResets(t *testing.T) {
 			base := Source{NodeID: "smtp-reset", CaptureScope: events.CaptureScopeFull}
 			require.NoError(t, r.ObservePacket(base, tcpPacket(t, 40000, 25, 1000, true, nil, at)))
 			seq := uint32(1001)
+			serverSeq := uint32(20000)
+			inData := false
 			send := func(source Source, text string) {
-				require.NoError(t, r.ObservePacket(source, tcpPacket(t, 40000, 25, seq, false, []byte(text), at)))
-				seq += uint32(len(text))
+				for text != "" {
+					line, rest, found := strings.Cut(text, "\n")
+					chunk := text
+					if found {
+						chunk = line + "\n"
+					}
+					require.NoError(t, r.ObservePacket(source, tcpPacket(t, 40000, 25, seq, false, []byte(chunk), at)))
+					seq += uint32(len(chunk))
+					trimmed := strings.TrimRight(chunk, "\r\n")
+					reply := ""
+					if inData {
+						if trimmed == "." {
+							inData = false
+							reply = "250 accepted\r\n"
+						}
+					} else if found {
+						parsed := types.EmailMetadata{}
+						if emailparser.NewParser().ParseLine(trimmed, &parsed, false) {
+							reply = "250 accepted\r\n"
+							if parsed.Command == "DATA" {
+								reply = "354 continue\r\n"
+								inData = true
+							}
+						}
+					}
+					if reply != "" {
+						require.NoError(t, r.ObservePacket(base, smtpParityPacket(t, true, serverSeq, false, reply, at)))
+						serverSeq += uint32(len(reply))
+					}
+					if !found {
+						break
+					}
+					text = rest
+				}
 			}
 			flagged := base
 			flagged.Partial, flagged.CaptureScope = true, events.CaptureScopeFiltered

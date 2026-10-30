@@ -4,7 +4,7 @@ package email
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/binary"
 	"fmt"
 	"sync"
 	"time"
@@ -199,14 +199,7 @@ func (p *EmailPacketProcessor) ProcessPacket(info capture.PacketInfo) bool {
 	if p.rejectFailedGeneration(key, tcp, packet.NetworkLayer().NetworkFlow(), now, packet.Metadata().Timestamp) {
 		return false
 	}
-	namespaceBytes, err := json.Marshal(struct {
-		Scope  observationscope.Facts
-		Policy uint64
-	}{key.Scope.Facts(), key.PolicyGeneration})
-	if err != nil {
-		p.store.Reject("invalid_scope", 1)
-		return false
-	}
+	namespaceBytes := binary.BigEndian.AppendUint64([]byte(key.Scope.LocalKey()), key.PolicyGeneration)
 	ac := &hunterMailContext{info: info, key: key, now: now, namespace: string(namespaceBytes)}
 	if packet.Metadata() != nil {
 		ac.captureInfo = packet.Metadata().CaptureInfo

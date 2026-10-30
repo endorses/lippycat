@@ -732,7 +732,9 @@ func TestRuntimeReassemblesSMTPDataForFileAnalysis(t *testing.T) {
 	base := time.Unix(300, 0)
 	payload := []byte("DATA\r\nContent-Type: multipart/mixed; boundary=x\r\nSubject: attachment\r\n\r\n--x\r\nContent-Type: text/plain\r\nContent-Disposition: attachment; filename=a.txt\r\n\r\nhello\r\n--x--\r\n.\r\n")
 	require.NoError(t, r.ObservePacket(Source{NodeID: "node"}, tcpPacket(t, 40000, 25, 1000, true, nil, base)))
-	require.NoError(t, r.ObservePacket(Source{NodeID: "node"}, tcpPacket(t, 40000, 25, 1001, false, payload, base.Add(time.Second))))
+	require.NoError(t, r.ObservePacket(Source{NodeID: "node"}, tcpPacket(t, 40000, 25, 1001, false, []byte("DATA\r\n"), base.Add(time.Second))))
+	require.NoError(t, r.ObservePacket(Source{NodeID: "node"}, smtpParityPacket(t, true, 20000, false, "354 continue\r\n", base.Add(time.Second))))
+	require.NoError(t, r.ObservePacket(Source{NodeID: "node"}, tcpPacket(t, 40000, 25, 1007, false, payload[len("DATA\r\n"):], base.Add(time.Second))))
 	r.EOF()
 	require.NoError(t, dispatcher.Close(context.Background()))
 

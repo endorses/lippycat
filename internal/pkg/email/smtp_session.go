@@ -31,30 +31,31 @@ type smtpControlCommand struct {
 // authorizing responses remain owned until both their diagnostic and dependent
 // transaction have finished. No released payload history is retained.
 type smtpSession struct {
-	mu              sync.Mutex
-	limit           int
-	clientDir       reassembly.TCPFlowDirection
-	buffers         [2][]byte
-	next, lineBegin [2]int64
-	commands        []smtpControlCommand
-	data            map[int64]*smtpDataDecision
-	readers         [2]*capture.TCPStreamReader
-	inData          bool
-	opaqueState     bool
-	cutoff          [2]int64
-	tlsPending      chan struct{}
-	tlsEnd          int64
-	ended           bool
-	serverConsumed  int64
-	parser          *Parser
-	activeData      *smtpDataDecision
-	replyCode       int
-	replyBegin      int64
-	replyCommandEnd int64
-	heldReplyBytes  int
-	protocolFailed  bool
-	authActive      bool
-	continuations   map[int64]struct{}
+	mu                sync.Mutex
+	limit             int
+	clientDir         reassembly.TCPFlowDirection
+	buffers           [2][]byte
+	next, lineBegin   [2]int64
+	commands          []smtpControlCommand
+	data              map[int64]*smtpDataDecision
+	readers           [2]*capture.TCPStreamReader
+	inData            bool
+	opaqueState       bool
+	cutoff            [2]int64
+	tlsPending        chan struct{}
+	tlsEnd            int64
+	ended             bool
+	serverConsumed    int64
+	parser            *Parser
+	activeData        *smtpDataDecision
+	replyCode         int
+	replyBegin        int64
+	replyCommandEnd   int64
+	heldReplyBytes    int
+	externalOwnership bool
+	protocolFailed    bool
+	authActive        bool
+	continuations     map[int64]struct{}
 }
 
 func newSMTPSession(limit int) *smtpSession {
@@ -141,15 +142,17 @@ func (s *smtpSession) finishData(end int64) {
 }
 func (s *smtpSession) releaseRepliesLocked() {
 	server := s.readers[1]
-	if server == nil {
+	if server == nil && !s.externalOwnership {
 		return
 	}
 	for end, data := range s.data {
-		if data.finished && data.replyEnd != 0 && server.DeliveredOffset() >= data.replyEnd {
+		if data.finished && data.replyEnd != 0 && (s.externalOwnership || server.DeliveredOffset() >= data.replyEnd) {
 			// Release after the server parser has explicitly acknowledged consumption,
 			// rather than after raw Read's potentially larger buffered lookahead.
 			if s.serverConsumed >= data.replyEnd {
-				server.ReleaseRange(data.replyBegin, data.replyEnd)
+				if server != nil {
+					server.ReleaseRange(data.replyBegin, data.replyEnd)
+				}
 				s.heldReplyBytes -= int(data.replyEnd - data.replyBegin)
 				delete(s.data, end)
 			}
@@ -185,6 +188,10 @@ func (s *smtpSession) fail() { s.end() }
 func (s *smtpSession) observe(sg reassembly.ScatterGather) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.observeLocked(sg)
+}
+
+func (s *smtpSession) observeLocked(sg reassembly.ScatterGather) bool {
 	if s.opaqueState {
 		return true
 	}
@@ -220,7 +227,7 @@ func (s *smtpSession) observe(sg reassembly.ScatterGather) bool {
 		if i == 0 && s.inData && (s.activeData == nil || !s.activeData.approved) {
 			return false
 		}
-		if len(s.buffers[0])+len(s.buffers[1])+64*len(s.commands)+64*len(s.data)+64*len(s.continuations)+s.heldReplyBytes >= s.limit {
+		if !s.reserveControl(1) {
 			return false
 		}
 		s.buffers[i] = append(s.buffers[i], b)
@@ -249,7 +256,15 @@ func (s *smtpSession) observe(sg reassembly.ScatterGather) bool {
 	return true
 }
 func (s *smtpSession) reserveControl(extra int) bool {
-	return extra <= s.limit-len(s.buffers[0])-len(s.buffers[1])-64*len(s.commands)-64*len(s.data)-64*len(s.continuations)-s.heldReplyBytes
+	held := s.heldReplyBytes
+	if s.externalOwnership {
+		held = 0
+	}
+	return extra <= s.limit-s.controlBytesLocked()-held
+}
+
+func (s *smtpSession) controlBytesLocked() int {
+	return len(s.buffers[0]) + len(s.buffers[1]) + 64*len(s.commands) + 64*len(s.data) + 64*len(s.continuations)
 }
 
 func (s *smtpSession) holdReply(data *smtpDataDecision, begin, end int64) bool {

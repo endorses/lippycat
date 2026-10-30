@@ -3,6 +3,7 @@
 package observationscope
 
 import (
+	"encoding/binary"
 	"errors"
 	"strings"
 	"unicode/utf8"
@@ -104,6 +105,36 @@ func (s Scope) CaptureEpoch() string      { return s.captureEpoch }
 func (s Scope) InterfaceName() string     { return s.interfaceName }
 func (s Scope) InputFile() string         { return s.inputFile }
 func (s Scope) IPVersion() uint8          { return s.ipVersion }
+
+// LocalKey preserves every scope fact in an exact, length-delimited namespace.
+// It is not a digest, display value, authorization, wire or storage format.
+// Encapsulation uses the owned private encoding rather than a serialization of
+// Layer's intentionally unexported fields.
+func (s Scope) LocalKey() string {
+	key := []byte("observation-scope-v1\x00")
+	for _, text := range []string{s.nodeID, s.producerSessionID, s.captureEpoch, s.interfaceName, s.inputFile, s.layers} {
+		key = binary.BigEndian.AppendUint32(key, uint32(len(text)))
+		key = append(key, text...)
+	}
+	for _, number := range []struct {
+		value uint32
+		known bool
+	}{{s.interfaceIndex, s.interfaceIndexKnown}, {s.fileArgumentIndex, s.fileArgumentIndexKnown}, {s.fileSectionID, s.fileSectionIDKnown}, {s.fileInterfaceID, s.fileInterfaceIDKnown}, {s.observationDomain, s.observationDomainKnown}} {
+		if number.known {
+			key = append(key, 1)
+		} else {
+			key = append(key, 0)
+		}
+		key = binary.BigEndian.AppendUint32(key, number.value)
+	}
+	key = append(key, s.ipVersion)
+	if s.encapsulationKnown {
+		key = append(key, 1)
+	} else {
+		key = append(key, 0)
+	}
+	return string(key)
+}
 
 // WithOriginalIPv4 records the original input frame's outer IP version. For a
 // reassembled view this is the completing frame, not every contributing frame.

@@ -118,7 +118,7 @@ type Runtime struct {
 	tcpAssembler      *capture.TCPAssembler
 	activeTCPFlows    map[reassemblyFlowKey]*applicationStream
 	namespaceSource   reassemblySourceKey
-	namespaceValue    uint64
+	namespaceValue    string
 	namespaceValid    bool
 	associationKey    associationScopeKey
 	associationValue  string

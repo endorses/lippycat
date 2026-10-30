@@ -2,18 +2,18 @@ package eventanalysis
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"encoding/binary"
-	"fmt"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	emailparser "github.com/endorses/lippycat/internal/pkg/email"
 	"github.com/endorses/lippycat/internal/pkg/events"
 	httpparser "github.com/endorses/lippycat/internal/pkg/http"
+	"github.com/endorses/lippycat/internal/pkg/observationscope"
 	"github.com/endorses/lippycat/internal/pkg/protocolmeta"
 	"github.com/endorses/lippycat/internal/pkg/reassembly"
 	tlsparser "github.com/endorses/lippycat/internal/pkg/tls"
@@ -24,14 +24,9 @@ import (
 
 const maxReassembledApplicationBytes = 1 << 20
 
-var endpointNamespacedNetwork = gopacket.RegisterEndpointType(1000, gopacket.EndpointTypeMetadata{
-	Name: "namespaced-network",
-	Formatter: func(raw []byte) string {
-		return fmt.Sprintf("%x", raw)
-	},
-})
-
 type reassemblyContext struct {
+	captureInfo  gopacket.CaptureInfo
+	namespace    string
 	source       Source
 	scope        events.CaptureScope
 	partial      bool
@@ -41,19 +36,18 @@ type reassemblyContext struct {
 	flowKey      reassemblyFlowKey
 }
 
+func (c reassemblyContext) GetCaptureInfo() gopacket.CaptureInfo { return c.captureInfo }
+func (c reassemblyContext) ReassemblyNamespace() string          { return c.namespace }
+
 // reassemblySourceKey prevents packets captured by independent producers or
 // inputs from being combined merely because they share a network 5-tuple.
 type reassemblySourceKey struct {
-	nodeID         string
-	captureEpoch   string
-	captureSource  string
-	interfaceName  string
-	interfaceIndex uint32
-	inputFile      string
+	nodeID, captureEpoch, captureSource string
+	observationScope                    observationscope.Scope
 }
 
 type reassemblyFlowKey struct {
-	namespace uint64
+	namespace string
 	endpointA reassemblyEndpoint
 	endpointB reassemblyEndpoint
 }
@@ -63,12 +57,43 @@ type reassemblyEndpoint struct {
 	transport gopacket.Endpoint
 }
 
-func sourceReassemblyKey(source Source) reassemblySourceKey {
-	return reassemblySourceKey{
-		nodeID: source.NodeID, captureSource: source.CaptureSource, captureEpoch: source.CaptureEpoch,
-		interfaceName: source.InterfaceName, interfaceIndex: source.InterfaceIndex,
-		inputFile: source.InputFile,
+func sourceReassemblyKey(source Source) (reassemblySourceKey, error) {
+	for _, text := range []string{source.NodeID, source.CaptureEpoch, source.CaptureSource, source.InterfaceName, source.InputFile} {
+		if len(text) > observationscope.MaxIdentifierBytes || !utf8.ValidString(text) {
+			return reassemblySourceKey{}, observationscope.ErrInvalidScope
+		}
 	}
+	facts := source.ObservationScope.Facts()
+	physicalName := facts.InterfaceName
+	if facts.NodeID == "" {
+		facts.NodeID = source.NodeID
+	}
+	if facts.CaptureEpoch == "" {
+		facts.CaptureEpoch = source.CaptureEpoch
+	}
+	if facts.InterfaceName == "" {
+		facts.InterfaceName = source.InterfaceName
+	}
+	if !facts.InterfaceIndexKnown && source.InterfaceIndex != 0 {
+		facts.InterfaceIndex, facts.InterfaceIndexKnown = source.InterfaceIndex, true
+	}
+	if facts.InputFile == "" {
+		facts.InputFile = source.InputFile
+	}
+	captureSource := source.CaptureSource
+	if facts.ObservationDomainKnown {
+		// Domain equivalence groups physical mirror interfaces only. Capture
+		// epochs, producer sessions, file identities and tunnel layers survive.
+		if captureSource != "" && (captureSource == physicalName || captureSource == source.InterfaceName) {
+			captureSource = ""
+		}
+		facts.InterfaceName, facts.InterfaceIndex, facts.InterfaceIndexKnown = "", 0, false
+	}
+	scope, err := observationscope.New(facts)
+	if err != nil {
+		return reassemblySourceKey{}, err
+	}
+	return reassemblySourceKey{nodeID: source.NodeID, captureEpoch: source.CaptureEpoch, captureSource: captureSource, observationScope: scope}, nil
 }
 
 type applicationFactory struct{ runtime *Runtime }
@@ -91,6 +116,10 @@ func (f *applicationFactory) New(netFlow, tcpFlow gopacket.Flow, tcp *layers.TCP
 		return nil
 	}
 	stream := &applicationStream{runtime: f.runtime, netFlow: netFlow, tcpFlow: tcpFlow, flowKey: flowKey, partial: tcp == nil || !tcp.SYN}
+	if tcp != nil && tcp.SYN {
+		stream.smtpRoleKnown = true
+		stream.smtpFirstIsServer = tcp.ACK
+	}
 	f.runtime.activeTCPFlows[flowKey] = stream
 	return stream
 }
@@ -110,6 +139,7 @@ type applicationStream struct {
 	netFlow, tcpFlow     gopacket.Flow
 	flowKey              reassemblyFlowKey
 	completed            bool
+	applicationObserved  bool
 	integrityFailed      bool
 	buffer               []byte
 	bufferStorage        []byte
@@ -125,6 +155,12 @@ type applicationStream struct {
 	smtpBodyTruncated    bool
 	smtpContext          reassemblyMark
 	smtpContextSet       bool
+	smtpControl          *emailparser.SMTPControl
+	smtpRoleKnown        bool
+	smtpFirstIsServer    bool
+	smtpOffset           int64
+	smtpDataEnd          int64
+	smtpFoldedHeader     string
 	partial              bool
 	protocolHint         string
 	framedProtocol       string
@@ -296,7 +332,7 @@ func (s *applicationStream) ReassembledSG(sg reassembly.ScatterGather, _ reassem
 		return
 	}
 	ci := sg.CaptureInfo(available - 1)
-	_, ok := captureContext(ci)
+	ctx, ok := captureContext(ci)
 	if !ok {
 		s.partial = true
 		return
@@ -314,9 +350,44 @@ func (s *applicationStream) ReassembledSG(sg reassembly.ScatterGather, _ reassem
 	half := s.applicationHalf(direction)
 	half.partial = half.partial || skip != 0
 	chunk := sg.Fetch(available)
+	priorApplication := s.applicationObserved
+	s.applicationObserved = true
 	retained := len(s.buffer) + len(s.smtpEvidence)
 	if s.reverse != nil {
 		retained += len(s.reverse.buffer) + len(s.reverse.smtpEvidence)
+	}
+	srcPort, dstPort := flowPort(s.tcpFlow.Src()), flowPort(s.tcpFlow.Dst())
+	srcSMTP, dstSMTP := isSMTPPort(srcPort), isSMTPPort(dstPort)
+	higherFraming := half.framedProtocol == "http" || half.httpCloseBody != nil || half.isDNSStream(ctx.protocolHint) || ctx.protocolHint == "tls" || isTLSPort(srcPort) || isTLSPort(dstPort) || ctx.protocolHint == "http" || isHTTPPort(srcPort) || isHTTPPort(dstPort)
+	isSMTP := s.smtpControl != nil || !higherFraming && (ctx.protocolHint == "smtp" || srcSMTP || dstSMTP)
+	if isSMTP {
+		if s.smtpControl == nil {
+			// Earlier unclassified bytes may include control lines from either
+			// direction. Their original cross-direction delivery order is no
+			// longer available for bootstrapping SMTP authority from a late hint.
+			if priorApplication {
+				s.abortIntegrity()
+				return
+			}
+			// A detector hint alone does not establish which endpoint owns server
+			// replies. Refuse ambiguous roles rather than inventing DATA authority.
+			if !s.smtpRoleKnown {
+				if srcSMTP == dstSMTP {
+					s.abortIntegrity()
+					return
+				}
+				s.smtpRoleKnown = true
+				s.smtpFirstIsServer = srcSMTP
+			}
+			s.smtpControl = emailparser.NewSMTPControl(maxReassembledApplicationBytes, s.smtpFirstIsServer)
+		}
+		if s.smtpControl.Opaque() {
+			return
+		}
+		if !s.smtpControl.ObserveWithBudget(sg, maxReassembledApplicationBytes-retained-len(chunk)) {
+			s.abortIntegrity()
+			return
+		}
 	}
 	if retained+len(chunk) > maxReassembledApplicationBytes {
 		s.abortIntegrity()
@@ -326,6 +397,14 @@ func (s *applicationStream) ReassembledSG(sg reassembly.ScatterGather, _ reassem
 	half.appendSequenceRanges(sg)
 	half.appendBuffer(chunk)
 	half.parse()
+	if isSMTP && s.smtpControl != nil && s.smtpControl.Opaque() {
+		s.resetSMTPTransaction()
+		s.buffer, s.bufferStorage, s.bufferRanges, s.marks = nil, nil, nil, nil
+		if s.reverse != nil {
+			s.reverse.resetSMTPTransaction()
+			s.reverse.buffer, s.reverse.bufferStorage, s.reverse.bufferRanges, s.reverse.marks = nil, nil, nil, nil
+		}
+	}
 }
 
 // ReassemblyDiscontinuity handles faults even when no bytes are delivered.
@@ -346,6 +425,9 @@ func (s *applicationStream) abortIntegrity() {
 	}
 	s.integrityFailed, s.partial, s.dnsFramingLost = true, true, true
 	s.runtime.stats.ReassemblyAborts++
+	if s.smtpControl != nil {
+		s.smtpControl.Fail()
+	}
 	s.clearApplicationState()
 	if s.reverse != nil {
 		s.reverse.integrityFailed = true
@@ -370,6 +452,9 @@ func (s *applicationStream) clearApplicationState() {
 	s.smtpBody = strings.Builder{}
 	s.smtpBodySize, s.smtpBodyTruncated = 0, false
 	s.smtpContext, s.smtpContextSet = reassemblyMark{}, false
+	s.smtpControl = nil
+	s.smtpDataEnd = 0
+	s.smtpFoldedHeader = ""
 	s.tlsHandshake, s.tlsHeaders = nil, nil
 	s.tlsHeaderRanges, s.tlsHeaderPayloadEnds = nil, nil
 	s.tlsRecordVersion = 0
@@ -398,6 +483,9 @@ func (s *applicationStream) appendBuffer(chunk []byte) {
 }
 
 func (s *applicationStream) ReassemblyComplete(reassembly.AssemblerContext) bool {
+	if s.smtpControl != nil {
+		s.smtpControl.End()
+	}
 	if s.completed {
 		return true
 	}
@@ -448,6 +536,8 @@ func (s *applicationStream) parse() {
 	}
 	srcPort, dstPort := flowPort(s.tcpFlow.Src()), flowPort(s.tcpFlow.Dst())
 	switch {
+	case s.smtpOwner().smtpControl != nil:
+		s.parseSMTP(s.smtpFromServer())
 	case s.isDNSStream(s.protocolHint):
 		s.parseDNS()
 	case s.protocolHint == "tls" || isTLSPort(srcPort) || isTLSPort(dstPort):
@@ -455,7 +545,7 @@ func (s *applicationStream) parse() {
 	case s.protocolHint == "http" || isHTTPPort(srcPort) || isHTTPPort(dstPort):
 		s.parseHTTP()
 	case s.protocolHint == "smtp" || isSMTPPort(srcPort) || isSMTPPort(dstPort):
-		s.parseSMTP(isSMTPPort(srcPort))
+		s.parseSMTP(s.smtpFromServer())
 	}
 }
 
@@ -486,6 +576,9 @@ func (s *applicationStream) parseHTTP() {
 			s.runtime.stats.Invalid++
 			continue
 		}
+		// Once headers establish an HTTP body, packet-local SMTP signatures
+		// inside that body cannot replace its positive framing boundary.
+		s.framedProtocol = "http"
 		if strings.Contains(strings.ToLower(metadata.Headers["transfer-encoding"]), "chunked") {
 			messageEnd, body, complete, valid := chunkedMessage(s.buffer, frameEnd)
 			if !valid {
@@ -675,47 +768,78 @@ func (s *applicationStream) parseSMTP(fromServer bool) {
 	if s.email == nil {
 		s.email = emailparser.NewParser()
 	}
+	owner := s.smtpOwner()
+	control := owner.smtpControl
 	for {
+		if control != nil && !control.AllowRead(fromServer, s.smtpOffset) {
+			return
+		}
+		if !fromServer && s.smtpInData && control != nil {
+			resolved, approved := control.DataDecision(s.smtpDataEnd)
+			if resolved && !approved {
+				s.resetSMTPTransaction()
+			}
+		}
 		end := bytes.IndexByte(s.buffer, '\n')
 		if end < 0 {
 			return
 		}
-		line := strings.TrimRight(string(s.buffer[:end+1]), "\r\n")
-		mark := s.contextThrough(end + 1)
+		count := end + 1
+		begin := s.smtpOffset
+		raw := string(s.buffer[:count])
+		line := strings.TrimSuffix(strings.TrimSuffix(raw, "\n"), "\r")
+		mark := s.contextThrough(count)
+		if !fromServer && control != nil && control.Continuation(begin+int64(count)) {
+			s.consumeSMTP(count)
+			continue
+		}
 		if !fromServer && s.smtpInData {
-			// Keep original framing and content, not normalized preview text. A
-			// pending completion still depends on every body byte and line ending.
+			if control != nil {
+				resolved, approved := control.DataDecision(s.smtpDataEnd)
+				if !resolved || !approved {
+					s.abortIntegrity()
+					return
+				}
+			}
+			if line != "." && strings.HasPrefix(line, "..") {
+				line = line[1:]
+			}
 			if s.smtpInBody && line != "." && !s.canAddSMTPBody(line) {
 				s.abortIntegrity()
 				return
 			}
-			s.retainSMTPLine(end + 1)
-			s.consume(end + 1)
+			s.retainSMTPLine(count)
+			s.consumeSMTP(count)
 			s.mergeSMTPContext(mark)
 			if line == "." {
-				metadata := &data.EmailMetadata{
-					MailFrom: s.emailMetadata.MailFrom, RcptTo: append([]string(nil), s.emailMetadata.RcptTo...),
-					Subject: s.emailMetadata.Subject, MessageId: s.emailMetadata.MessageID,
-					ContentType: s.emailMetadata.ContentType, BodySize: int32(s.smtpBodySize), // #nosec G115 -- checked before every addition
-					BodyTruncated: s.smtpBodyTruncated,
-				}
+				s.flushSMTPHeader()
+				metadata := &data.EmailMetadata{MailFrom: s.emailMetadata.MailFrom, RcptTo: append([]string(nil), s.emailMetadata.RcptTo...), Subject: s.emailMetadata.Subject, MessageId: s.emailMetadata.MessageID, ContentType: s.emailMetadata.ContentType, BodySize: int32(s.smtpBodySize), BodyTruncated: s.smtpBodyTruncated}
 				if s.runtime.cfg.IncludeEmailBodyPreview {
 					metadata.BodyPreview = s.smtpBody.String()
 				}
-				s.emit(s.smtpContext.ctx, s.smtpContext.ci, nil, nil, metadata)
+				completion := s.smtpContext
+				if server := s.smtpServerHalf(); server != nil && server.smtpContextSet {
+					completion = mergeCaptureMarks(server.smtpContext, completion)
+				}
+				s.emit(completion.ctx, completion.ci, nil, nil, metadata)
 				s.resetSMTPTransaction()
 				continue
 			}
 			if !s.smtpInBody {
-				s.email.ParseDataHeader(line, &s.emailMetadata)
-				s.smtpInBody = line == ""
+				if line == "" {
+					s.flushSMTPHeader()
+					s.smtpInBody = true
+				} else if strings.HasPrefix(line, " ") || strings.HasPrefix(line, "\t") {
+					s.smtpFoldedHeader += " " + strings.TrimSpace(line)
+				} else {
+					s.flushSMTPHeader()
+					s.smtpFoldedHeader = line
+				}
 				continue
 			}
 			s.captureSMTPBody(line)
 			continue
 		}
-		// The parser is stateless. Parse commands into fresh diagnostics so a
-		// stale DATA command or unrelated HELO/banner cannot acquire authority.
 		parsed := types.EmailMetadata{}
 		recognized := s.email.ParseLine(line, &parsed, fromServer)
 		if recognized && !fromServer {
@@ -723,28 +847,33 @@ func (s *applicationStream) parseSMTP(fromServer bool) {
 			case "MAIL":
 				s.resetSMTPTransaction()
 				s.emailMetadata.MailFrom = parsed.MailFrom
-				s.retainSMTPLine(end + 1)
+				s.retainSMTPLine(count)
 				s.mergeSMTPContext(mark)
 			case "RCPT":
 				s.emailMetadata.RcptTo = append(s.emailMetadata.RcptTo, parsed.RcptTo...)
-				s.retainSMTPLine(end + 1)
+				s.retainSMTPLine(count)
 				s.mergeSMTPContext(mark)
 			case "DATA":
-				s.retainSMTPLine(end + 1)
+				s.retainSMTPLine(count)
 				s.smtpInData = true
+				s.smtpDataEnd = begin + int64(count)
 				s.mergeSMTPContext(mark)
 			case "RSET", "QUIT":
 				s.resetSMTPTransaction()
 			}
 		}
-		s.consume(end + 1)
+		if fromServer && control != nil && control.ServerRangeHeld(begin, begin+int64(count)) {
+			s.retainSMTPLine(count)
+			s.mergeSMTPContext(mark)
+		}
+		s.consumeSMTP(count)
+		if fromServer && control != nil {
+			control.ServerConsumed(begin, s.smtpOffset)
+		}
 		if !recognized {
 			continue
 		}
 		metadata := &data.EmailMetadata{MailFrom: s.emailMetadata.MailFrom, RcptTo: append([]string(nil), s.emailMetadata.RcptTo...)}
-		// Diagnostics may expose the pending transaction envelope too. Its
-		// retained commands contribute conservative scope and partial flags,
-		// while this line continues to supply the observation timestamp.
 		if s.smtpContextSet {
 			mark = mergeCaptureMarks(s.smtpContext, mark)
 		}
@@ -962,11 +1091,11 @@ func isHTTPPort(port uint16) bool {
 	}
 }
 
-func isTLSPort(port uint16) bool { return port == 443 || port == 8443 }
+func isTLSPort(port uint16) bool { return port == 443 || port == 465 || port == 8443 }
 
 func isSMTPPort(port uint16) bool {
 	switch port {
-	case 25, 465, 587, 2525:
+	case 25, 587, 2525:
 		return true
 	default:
 		return false
@@ -977,6 +1106,7 @@ func (r *Runtime) resetReassembly() {
 	r.tcpAssembler = capture.NewTCPAssembler(&applicationFactory{runtime: r})
 	r.activeTCPFlows = make(map[reassemblyFlowKey]*applicationStream)
 	r.namespaceSource = reassemblySourceKey{}
+	r.namespaceValue = ""
 	r.namespaceValid = false
 }
 
@@ -991,56 +1121,60 @@ func (r *Runtime) observeTCP(source Source, packet gopacket.Packet, timestamp ti
 	if scope == "" {
 		scope = events.CaptureScopeFull
 	}
-	namespace := r.cachedSourceNamespace(source)
+	namespace, err := r.cachedSourceNamespace(source)
+	if err != nil {
+		r.stats.Invalid++
+		return
+	}
 	netFlow := packet.NetworkLayer().NetworkFlow()
 	portFlow := tcp.TransportFlow()
 	flowKey := canonicalReassemblyFlowKey(namespace, netFlow, portFlow)
-	srcEndpoint := namespacedEndpoint(namespace, netFlow.Src())
-	dstEndpoint := namespacedEndpoint(namespace, netFlow.Dst())
-	namespacedFlow := gopacket.NewFlow(endpointNamespacedNetwork, srcEndpoint[:], dstEndpoint[:])
-	r.tcpAssembler.AssembleCaptureInfo(namespacedFlow, tcp, gopacket.CaptureInfo{
-		Timestamp:     timestamp,
-		AncillaryData: []interface{}{reassemblyContext{source: source, scope: scope, partial: partial, protocolHint: protocolHint, netFlow: netFlow, tcpFlow: portFlow, flowKey: flowKey}},
-	})
+	context := reassemblyContext{namespace: namespace, source: source, scope: scope, partial: partial, protocolHint: protocolHint, netFlow: netFlow, tcpFlow: portFlow, flowKey: flowKey}
+	// Keep the existing immutable ancillary capture marks while providing the
+	// exact native namespace before connection lookup and overlap comparison.
+	context.captureInfo = gopacket.CaptureInfo{Timestamp: timestamp, AncillaryData: []interface{}{context}}
+	r.tcpAssembler.AssembleWithContext(netFlow, tcp, context)
 }
 
-func sourceNamespace(source Source) uint64 {
-	key := sourceReassemblyKey(source)
-	h := sha256.New()
-	for _, value := range []string{key.nodeID, key.captureEpoch, key.captureSource, key.interfaceName, strconv.FormatUint(uint64(key.interfaceIndex), 10), key.inputFile} {
-		_, _ = h.Write([]byte(value))
-		_, _ = h.Write([]byte{0})
+// encodeSourceNamespace combines complete scope and logical source facts in an
+// exact local namespace. Scope.LocalKey includes private encapsulation identity.
+func encodeSourceNamespace(key reassemblySourceKey) string {
+	encoded := []byte("event-analysis-scope-v1\x00")
+	for _, value := range []string{key.nodeID, key.captureEpoch, key.captureSource, key.observationScope.LocalKey()} {
+		encoded = binary.BigEndian.AppendUint32(encoded, uint32(len(value)))
+		encoded = append(encoded, value...)
 	}
-	var digest [sha256.Size]byte
-	return binary.BigEndian.Uint64(h.Sum(digest[:0]))
+	return string(encoded)
+}
+
+func sourceNamespace(source Source) (string, error) {
+	key, err := sourceReassemblyKey(source)
+	if err != nil {
+		return "", err
+	}
+	return encodeSourceNamespace(key), nil
 }
 
 // Capture sources are commonly repeated for an entire input. Keep only the
 // last key; multi-source replay never grows an auxiliary source cache.
-func (r *Runtime) cachedSourceNamespace(source Source) uint64 {
-	key := sourceReassemblyKey(source)
+func (r *Runtime) cachedSourceNamespace(source Source) (string, error) {
+	key, err := sourceReassemblyKey(source)
+	if err != nil {
+		return "", err
+	}
 	if !r.namespaceValid || key != r.namespaceSource {
 		r.namespaceSource = key
-		r.namespaceValue = sourceNamespace(source)
+		r.namespaceValue = encodeSourceNamespace(key)
 		r.namespaceValid = true
 	}
-	return r.namespaceValue
+	return r.namespaceValue, nil
 }
 
-func canonicalReassemblyFlowKey(namespace uint64, netFlow, tcpFlow gopacket.Flow) reassemblyFlowKey {
+func canonicalReassemblyFlowKey(namespace string, netFlow, tcpFlow gopacket.Flow) reassemblyFlowKey {
 	a := reassemblyEndpoint{network: netFlow.Src(), transport: tcpFlow.Src()}
 	b := reassemblyEndpoint{network: netFlow.Dst(), transport: tcpFlow.Dst()}
 	if b.network.LessThan(a.network) || (b.network == a.network && b.transport.LessThan(a.transport)) {
 		a, b = b, a
 	}
 	return reassemblyFlowKey{namespace: namespace, endpointA: a, endpointB: b}
-}
-
-func namespacedEndpoint(namespace uint64, endpoint gopacket.Endpoint) [16]byte {
-	var identity [16 + gopacket.MaxEndpointSize]byte
-	binary.BigEndian.PutUint64(identity[:], namespace)
-	binary.BigEndian.PutUint64(identity[8:], uint64(endpoint.EndpointType()))
-	n := copy(identity[16:], endpoint.Raw())
-	sum := sha256.Sum256(identity[:16+n])
-	return [16]byte(sum[:16])
 }

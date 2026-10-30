@@ -473,6 +473,18 @@ Hunter nodes capture packets at the network edge and forward them to a processor
 | `hunter.debug_listen`                   | string   | `""`                              | Optional pprof debug HTTP listen address. Loopback-only unless `hunter.debug_allow_non_loopback` is true.  |
 | `hunter.debug_allow_non_loopback`       | boolean  | `false`                           | Allow the pprof listener to bind non-loopback addresses.                                                   |
 
+Hunter event-spool age defaults to `24h`; explicit `0` means unlimited. An explicit `--event-spool-max-age` value overrides `LIPPYCAT_HUNTER_EVENTS_SPOOL_MAX_AGE`, then the normalized selected YAML file, then the default. The YAML key is `hunter.events.spool.max_age`; `events.spool.max_age` remains a file spelling alias, with no additional environment alias.
+
+Use a nonnegative Go duration string such as `30m`, `1.5h`, `1h30m`, `0`, `0s`, or `0.0s`, without surrounding whitespace. YAML also accepts integer `0`; nonzero bare integers, floating-point values, booleans, `null`, and collections are rejected. Negative spellings, including `-0s`, and nonzero strings that Go would truncate to zero, such as `0.5ns` or `+0.5ns`, are rejected so they cannot silently disable the age limit. Empty, malformed, or overflowing durations are also rejected before hunter stores or capture start. A valid higher-priority source can override an invalid lower-priority value. This validation applies only to hunter event-spool age.
+
+<!-- i18n:skip -->
+
+```bash
+sudo env LIPPYCAT_HUNTER_EVENTS_SPOOL_MAX_AGE=6h \
+  lc hunt --processor processor:55555 -i eth0 \
+  --tls-ca ca.crt --forward-mode events
+```
+
 The empty applicable-filter policy uses `hunter.no_filter_policy` or `LIPPYCAT_HUNTER_NO_FILTER_POLICY`; `--no-filter-policy` takes precedence. Only lowercase `allow` and `deny` are valid, and `deny` is the default for every hunter protocol. `allow` remains subject to explicit capture restrictions and does not bypass active application selectors.
 
 #### Hunter Resource Settings {#hunter-resource-settings}

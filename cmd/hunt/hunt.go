@@ -41,6 +41,9 @@ Example:
 		if _, err := resolveHunterResources(hunter.Config{}); err != nil {
 			return err
 		}
+		if _, err := resolveHunterEventSpoolMaxAge(viper.GetViper(), eventPolicyFlags); err != nil {
+			return err
+		}
 		if err := capture.ValidateIPv4DefragConfig(); err != nil {
 			return err
 		}
@@ -171,7 +174,7 @@ func init() {
 	HuntCmd.PersistentFlags().StringVar(&eventDeliveryProfile, "event-delivery-profile", "reliable", "Event delivery profile: reliable or memory-only")
 	HuntCmd.PersistentFlags().StringVar(&eventSpoolDir, "event-spool-dir", "/var/tmp/lippycat-event-spool", "Crash-recoverable event spool directory")
 	HuntCmd.PersistentFlags().Uint64Var(&eventSpoolMaxBytes, "event-spool-max-bytes", 1<<30, "Maximum event spool size in bytes (0 = unlimited)")
-	HuntCmd.PersistentFlags().DurationVar(&eventSpoolMaxAge, "event-spool-max-age", 24*time.Hour, "Maximum age of event batches in the spool (0 = unlimited)")
+	HuntCmd.PersistentFlags().DurationVar(&eventSpoolMaxAge, "event-spool-max-age", defaultEventSpoolMaxAge, "Maximum age of event batches in the spool (0 = unlimited)")
 	HuntCmd.PersistentFlags().StringVar(&eventSpoolExhaustionPolicy, "event-spool-exhaustion-policy", "drop_oldest", "Event spool exhaustion policy: drop_oldest or drop_new")
 
 	// Bind to viper for config file support
@@ -217,7 +220,9 @@ func init() {
 	_ = viper.BindPFlag("hunter.events.delivery_profile", HuntCmd.PersistentFlags().Lookup("event-delivery-profile"))
 	_ = viper.BindPFlag("hunter.events.spool.dir", HuntCmd.PersistentFlags().Lookup("event-spool-dir"))
 	_ = viper.BindPFlag("hunter.events.spool.max_bytes", HuntCmd.PersistentFlags().Lookup("event-spool-max-bytes"))
-	_ = viper.BindPFlag("hunter.events.spool.max_age", HuntCmd.PersistentFlags().Lookup("event-spool-max-age"))
+	if err := bindHunterEventSpoolMaxAge(viper.GetViper(), HuntCmd.PersistentFlags()); err != nil {
+		panic(err)
+	}
 	_ = viper.BindPFlag("hunter.events.spool.exhaustion_policy", HuntCmd.PersistentFlags().Lookup("event-spool-exhaustion-policy"))
 
 	// ESP-NULL decapsulation

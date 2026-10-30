@@ -209,6 +209,9 @@ type Spool struct {
 // Open exclusively owns the directory until Close. The manifest and committed
 // journal are authoritative; record-only legacy directories are migrated.
 func Open(config Config) (_ *Spool, retErr error) {
+	if config.MaxAge < 0 {
+		return nil, errors.New("open event spool: MaxAge must be non-negative")
+	}
 	if config.Directory == "" {
 		return nil, errors.New("open event spool: directory is required")
 	}

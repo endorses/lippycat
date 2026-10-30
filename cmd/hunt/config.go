@@ -104,7 +104,12 @@ func buildHunterConfigChecked(spec hunterConfigSpec) (hunter.Config, error) {
 	if err != nil {
 		return hunter.Config{}, err
 	}
+	maxAge, err := resolveHunterEventSpoolMaxAge(viper.GetViper(), eventPolicyFlags)
+	if err != nil {
+		return hunter.Config{}, err
+	}
 	config := buildHunterConfig(spec)
+	config.EventSpoolMaxAge = maxAge
 	config.TLSEnabled, config.TLSSkipVerify = !security.Insecure, security.SkipVerify
 	key, err := resolveHunterAPIKey(viper.GetViper(), eventPolicyFlags)
 	if err != nil {

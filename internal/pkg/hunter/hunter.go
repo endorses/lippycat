@@ -190,6 +190,9 @@ func New(config Config) (*Hunter, error) {
 	if err != nil {
 		return nil, err
 	}
+	if config.EventSpoolMaxAge < 0 {
+		return nil, errors.New("hunter.events.spool.max_age must be non-negative (0 = unlimited)")
+	}
 	if config.NoFilterPolicy == "" {
 		config.NoFilterPolicy = "deny"
 	}

@@ -192,6 +192,8 @@ Primary files: [root variants](../../cmd/root_hunter.go),
 - [ ] Bind documented `LIPPYCAT_` variables consistently, including dotted-key translation and packet/SIP/batch/kernel resource settings. Parse unsigned decimal counts, strict booleans, explicit-unit durations and typed list values without permissive coercion.
 - [x] Resolve packet/SIP capacities, batch size/queue/timeout, SLOW interval, disk size and kernel buffer through strict integer surfaces with documented environment bindings; reject invalid ranges and checked allocation/duration/byte overflow before hunter allocation. Keep broader configuration typing and aliases open below.
 - [x] Resolve hunter empty-selection policy and hunter/tap live snaplen through their CLI/environment/configuration surfaces, with documented defaults and strict rejection of invalid explicit values before capture allocation.
+- [x] Resolve hunter event-spool age strictly as changed duration flag, canonical environment, normalized selected file and 24-hour default; preserve explicit zero unlimited retention and reject malformed/negative/overflowing or wrongly typed selected values before debug, store or capture startup.
+- [x] Reject negative event-spool age in direct hunter construction and spool opening before persistent ownership or filesystem effects; preserve existing zero, deadline and recovery semantics.
 - [ ] Merge complementary root/hunter alias leaves for `voip`, `events`, `packets` and `filter_policy`; accept identical duplicates and reject conflicting values or object/scalar shapes at one priority. Keep shared `http` and hunter selection `hunter.http` distinct.
 - [x] Normalize those aliases within the selected file before runtime settings are consumed, preserving typed duplicates, explicit false/zero/null leaves, snapshot identity and higher-priority overrides. Document the file-only boundary separately from environment alias handling.
 - [ ] Validate all resolved types, ranges, cross-field relationships, duration/byte multiplication and allocation overflow before capture, stores or retry loops. Reject negative batch capacity as an error instead of allowing a channel-allocation panic.
@@ -218,6 +220,7 @@ Primary files: [root variants](../../cmd/root_hunter.go),
 | `hunter.shutdown_drain_timeout_ms`           | 5,000 ms; positive, no greater than total                                      | 6            |
 | `hunter.shutdown_timeout_ms`                 | 10,000 ms; positive total budget                                               | 6            |
 | `hunter.slow_interval_ms`                    | 100 ms between actual data admissions while SLOW                               | 7            |
+| `hunter.events.spool.max_age`                | `24h`; nonnegative Go duration; explicit `0` means unlimited                   | 1            |
 | `hunter.destination_access`                  | `enabled` or `blocked`; persisted destination state controls recovery          | 8            |
 | `hunter.offline.*`                           | Ordered files, finite repeat, reader limits and explicit replay policy         | 11           |
 
@@ -920,7 +923,7 @@ and LI suites pass with `make GOFLAGS=-p=2 test`.
 LI exclusion. CUDA device and privileged live-interface qualification remain
 unexecuted. No dependency, manual content or operator setting changes are made.
 
-### Original IP family validation
+### Original IP family validation (`e90a1080`)
 
 The source-scope helper requires a corresponding complete outer header and its
 declared IPv4/IPv6 version before recording a family. A decoder-created layer
@@ -933,3 +936,56 @@ Fresh focused capture race tests pass for malformed decoder/header combinations,
 ordinary source facts and scope preservation across transforms. The malformed
 cases first reproduced the incorrect positive family. Broader source-activation
 qualification above remains the preceding increment's evidence.
+
+### Strict hunter event-spool age
+
+Hunter event-spool age now resolves through its checked configuration boundary:
+an explicit `--event-spool-max-age` value precedes
+`LIPPYCAT_HUNTER_EVENTS_SPOOL_MAX_AGE`, then the normalized selected YAML file,
+then the existing `24h` default. The root `events.spool.max_age` spelling remains
+a file-only alias. Explicit zero remains unlimited retention. Missing canonical
+environment bindings no longer leave the documented variable ineffective.
+
+The resolver accepts nonnegative Go duration strings and native YAML integer
+zero. Nonzero bare integers, floating-point values, booleans, null values or
+ancestors, collections, whitespace, malformed/overflowing values and negative
+durations are errors. Valid higher-priority values can override invalid age
+leaves. Resolution reads the selected snapshot without rereading a replaced
+pathname; selected-file/environment errors identify the setting without echoing
+its contents. The checked builder and inherited CLI preflight validate before hunter construction
+or an optional debug listener. Broader configuration typing remains open.
+
+Raw duration text is validated before the duration flag normalizes it. Negative
+spellings (including minus zero) and nonzero strings that Go truncates to zero
+are rejected, so a request such as `0.5ns` or `-0.5ns` cannot silently become
+unlimited retention. Genuine zero spellings such as `0`, `0s` and `0.0s` remain
+available. Positive parsed durations retain Go's duration semantics; this is not
+a broader precision migration. The wrapper preserves the flag's duration type,
+help/default/string behavior and value/changed state after a failed set; repeated
+binding installs it once.
+
+Direct hunter construction and event-spool opening additionally reject negative
+typed durations before acquiring persistent ownership, recovering records or
+creating directories. Explicit zero, the existing strict age comparison (retain
+at equality, expire after it), exhaustion-policy behavior and overdue-record
+recovery remain unchanged. No new expiry-on-open behavior or retained format is
+introduced. This is the hunter configuration parser and the shared spool's
+invalid-bound guard; other roles' duration parsing is not migrated.
+
+Focused tests cover root/namespaced aliases, defaults/zero, exact precedence,
+invalid types/null ancestors/overflow, no pathname reread, actual checked-builder
+and pre-debug consumption, direct constructor rejection and spool rejection
+before filesystem/lock/recovery effects. Existing spool bytes and ownership stay
+unchanged after invalid open. Injected-clock tests retain equality and distinguish
+the following nanosecond under both exhaustion policies, preserving unlimited
+zero and overdue recovery.
+
+The final full all-tag/LI suites pass with `make GOFLAGS=-p=2 test`; affected
+hunter command/core, event-spool and capture race suites pass.
+`make GOFLAGS=-p=2 build-matrix verify-no-li` passes supported builds, vetting and
+LI exclusion, also rechecking the original-IP-family follow-up. The hunter guide
+and both manual translations document the formats/precedence and zero-sentinel
+rule. `make manual-check manual` passes 47 tests, translates all 6,026 current
+messages in German/Catalan and builds all three editions. CUDA device and
+privileged live capture qualification remain unexecuted. No dependency or
+wire/storage format changes are introduced.

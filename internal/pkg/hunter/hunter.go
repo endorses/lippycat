@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -39,6 +38,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/mediaadmission"
 	"github.com/endorses/lippycat/internal/pkg/mediarules"
+	"github.com/endorses/lippycat/internal/pkg/observationscope"
 	"github.com/endorses/lippycat/internal/pkg/packetreceipt"
 	"github.com/endorses/lippycat/internal/pkg/packetspool"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
@@ -244,24 +244,19 @@ func New(config Config) (*Hunter, error) {
 	if config.HunterID == "" {
 		return nil, fmt.Errorf("hunter ID is required")
 	}
+	if _, err := observationscope.New(observationscope.Facts{NodeID: config.HunterID}); err != nil {
+		return nil, errors.New("hunter.id is not a representable observation identity")
+	}
+	config.Interfaces, err = capture.NormalizeLiveInterfaceNames(config.Interfaces)
+	if err != nil {
+		return nil, err
+	}
 	// Set defaults for flow control if not configured
 	if config.MaxBufferedBatches == 0 {
 		config.MaxBufferedBatches = 10 // Default: buffer up to 10 batches
 	}
 
-	// Admission routes SIP state and kernel keys by the concrete device name.
-	// Normalize the capture list once so both sides use the same names.
-	if config.MediaAdmission != nil && config.MediaAdmission.Config.Enabled {
-		var interfaces []string
-		for _, list := range config.Interfaces {
-			for _, name := range strings.Split(list, ",") {
-				if name = strings.TrimSpace(name); name != "" {
-					interfaces = append(interfaces, name)
-				}
-			}
-		}
-		config.Interfaces = interfaces
-	}
+	// Capture and media admission consume the same owned, normalized names.
 
 	// Validate cached policy against the expected default capture path. Start
 	// refines this catalog after an optional custom processor is installed.

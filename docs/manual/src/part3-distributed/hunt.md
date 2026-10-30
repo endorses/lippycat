@@ -72,6 +72,8 @@ Hunters retain a live source's interface index when the capture backend provides
 
 A processor registration response may omit its assigned hunter ID for legacy compatibility. A nonempty assigned ID must match the configured hunter ID; a mismatch stops setup before policy publication or connection readiness.
 
+Use `--id` (`-I`) for hunter identity and `--interface` (`-i`) for capture sources. Deprecated `--hunter-id` still works alone, but cannot be combined with `--id`. See [Hunter Strings and Interfaces](../appendices/config-reference.md#hunter-strings-and-interfaces) for exact environment names, source precedence, empty-value behavior and interface-list syntax.
+
 Common hunter switches, including promiscuous capture, ESP handling, legacy disk overflow, event fallback, debug binding and shared analysis toggles, use strict boolean values and preserve explicit `false` overrides. See [Hunter Boolean Settings](../appendices/config-reference.md#hunter-boolean-settings) for the nine switches, their exact environment names, defaults and precedence.
 
 ### Capture Selection and Snaplen {#capture-selection-and-snaplen}

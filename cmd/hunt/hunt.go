@@ -4,7 +4,6 @@ package hunt
 
 import (
 	"fmt"
-	"os"
 	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/capture"
@@ -35,40 +34,39 @@ Example:
   lc hunt --processor 192.168.1.100:55555 --interface eth0
   lc hunt --processor processor:55555 --id edge-01`,
 	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
+		// Resolve and validate the common transport before the optional debug
+		// listener or protocol admission setup can acquire resources.
 		if _, err := cmdutil.ResolveSecurityTransport(viper.GetViper(), eventPolicyFlags, "hunter", false); err != nil {
 			return err
 		}
-		if _, err := resolveHunterResources(hunter.Config{}); err != nil {
+		common, err := resolveHunterCommonConfig(viper.GetViper(), eventPolicyFlags)
+		if err != nil {
 			return err
 		}
-		if _, err := resolveHunterEventSpoolMaxAge(viper.GetViper(), eventPolicyFlags); err != nil {
+		config, err := buildHunterConfigChecked(genericHunterConfigSpec(common.BPFFilter), common)
+		if err != nil {
 			return err
 		}
-		if _, err := eventSpoolBytesSetting.Resolve(viper.GetViper(), eventPolicyFlags); err != nil {
+		if err := hunter.ValidateSecurityConfig(config); err != nil {
 			return err
+		}
+		if config.TLSEnabled && config.TLSCAFile == "" && !config.TLSSkipVerify {
+			return fmt.Errorf("TLS enabled but no CA certificate provided\n\n" +
+				"For TLS connections, provide a CA certificate: --tls-ca=/path/to/ca.crt\n" +
+				"Or skip verification (INSECURE - testing only): --tls-skip-verify\n" +
+				"Or disable TLS entirely (NOT RECOMMENDED): --insecure")
 		}
 		booleans, err := resolveHunterBooleans(viper.GetViper(), eventPolicyFlags)
 		if err != nil {
 			return err
 		}
-		if _, err := resolveHunterDiskDirectory(viper.GetViper(), eventPolicyFlags); err != nil {
-			return err
-		}
 		if err := capture.ValidateIPv4DefragConfig(); err != nil {
 			return err
 		}
-		if err := debugserver.StartPprofFromConfig(
-			cmdutil.GetStringConfig("hunter.debug_listen", debugListen),
-			booleans.value(debugAccessSetting),
-		); err != nil {
+		if err := debugserver.StartPprofFromConfig(common.DebugListen, booleans.value(debugAccessSetting)); err != nil {
 			return err
 		}
-		// Handle deprecated --hunter-id flag migration to --id
-		if cmd.Flags().Changed("hunter-id") {
-			if cmd.Flags().Changed("id") {
-				return fmt.Errorf("cannot use both --hunter-id (deprecated) and --id; use --id only")
-			}
-			hunterID = hunterIDDeprecated
+		if eventPolicyFlags != nil && eventPolicyFlags.Lookup("hunter-id") != nil && eventPolicyFlags.Changed("hunter-id") {
 			logger.Warn("--hunter-id is deprecated, use --id instead")
 		}
 		return nil
@@ -250,16 +248,33 @@ func init() {
 	if err := bindHunterBooleanSettings(viper.GetViper(), eventPolicyFlags); err != nil {
 		panic(err)
 	}
+	if err := bindHunterCommonSettings(viper.GetViper(), eventPolicyFlags); err != nil {
+		panic(err)
+	}
 	if err := viper.BindEnv(hunterDiskDirectoryKey, hunterDiskDirectoryEnvironment); err != nil {
 		panic(fmt.Errorf("bind hunter disk directory environment: %w", err))
 	}
 }
 
 func runHunt(cmd *cobra.Command, args []string) error {
-	return runHuntProtocol(cmd, args, "generic", cmdutil.GetStringConfig("hunter.bpf_filter", bpfFilter), nil)
+	common, err := resolveHunterCommonConfig(viper.GetViper(), eventPolicyFlags)
+	if err != nil {
+		return err
+	}
+	return runHuntProtocol(cmd, args, "generic", common.BPFFilter, nil, common)
 }
 
-func runHuntProtocol(cmd *cobra.Command, args []string, protocol, effectiveBPF string, configure func(*hunter.Config)) error {
+func runHuntProtocol(cmd *cobra.Command, args []string, protocol, effectiveBPF string, configure func(*hunter.Config), candidates ...hunterCommonConfig) error {
+	var common hunterCommonConfig
+	if len(candidates) > 0 {
+		common = candidates[0]
+	} else {
+		var err error
+		common, err = resolveHunterCommonConfig(viper.GetViper(), eventPolicyFlags)
+		if err != nil {
+			return err
+		}
+	}
 	logger.Info("Starting lippycat in hunter mode", "protocol", protocol)
 
 	_, securityErr := cmdutil.ResolveSecurityTransport(viper.GetViper(), eventPolicyFlags, "hunter", false)
@@ -268,7 +283,7 @@ func runHuntProtocol(cmd *cobra.Command, args []string, protocol, effectiveBPF s
 	}
 
 	// Get configuration (flags override config file)
-	config, err := buildHunterConfigChecked(protocolHunterConfigSpec(protocol, effectiveBPF))
+	config, err := buildHunterConfigChecked(protocolHunterConfigSpec(protocol, effectiveBPF), common)
 	if err != nil {
 		return err
 	}
@@ -300,15 +315,6 @@ func runHuntProtocol(cmd *cobra.Command, args []string, protocol, effectiveBPF s
 		logger.Info("  Security: TLS ENABLED ✓")
 		logger.Info("  All traffic to processor will be encrypted")
 		logger.Info("═══════════════════════════════════════════════════════════")
-	}
-
-	// Set default hunter ID to hostname if not specified
-	if config.HunterID == "" {
-		hostname, err := os.Hostname()
-		if err != nil {
-			return fmt.Errorf("failed to get hostname: %w", err)
-		}
-		config.HunterID = hostname
 	}
 
 	// Validate configuration

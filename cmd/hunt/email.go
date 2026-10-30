@@ -5,7 +5,6 @@ package hunt
 import (
 	"context"
 	"fmt"
-	"os"
 	"strings"
 	"time"
 
@@ -182,7 +181,11 @@ func runEmailHunt(cmd *cobra.Command, args []string) error {
 
 	// Build email filter
 	filterBuilder := email.NewFilterBuilder()
-	baseBPFFilter := cmdutil.GetStringConfig("hunter.bpf_filter", bpfFilter)
+	common, err := resolveHunterCommonConfig(viper.GetViper(), eventPolicyFlags)
+	if err != nil {
+		return err
+	}
+	baseBPFFilter := common.BPFFilter
 	filterConfig := email.FilterConfig{
 		Ports:      ports,
 		Protocol:   protocol,
@@ -196,7 +199,7 @@ func runEmailHunt(cmd *cobra.Command, args []string) error {
 		"effective_filter", effectiveBPFFilter)
 
 	// Get configuration (reuse flags from parent command)
-	config, err := buildHunterConfigChecked(protocolHunterConfigSpec("email", effectiveBPFFilter))
+	config, err := buildHunterConfigChecked(protocolHunterConfigSpec("email", effectiveBPFFilter), common)
 	if err != nil {
 		return err
 	}
@@ -221,15 +224,6 @@ func runEmailHunt(cmd *cobra.Command, args []string) error {
 		logger.Info("  Security: TLS ENABLED ✓")
 		logger.Info("  All traffic to processor will be encrypted")
 		logger.Info("═══════════════════════════════════════════════════════════")
-	}
-
-	// Set default hunter ID
-	if config.HunterID == "" {
-		hostname, err := os.Hostname()
-		if err != nil {
-			return fmt.Errorf("failed to get hostname: %w", err)
-		}
-		config.HunterID = hostname
 	}
 
 	// Validate configuration

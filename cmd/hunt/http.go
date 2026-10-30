@@ -5,7 +5,6 @@ package hunt
 import (
 	"context"
 	"fmt"
-	"os"
 	"strings"
 
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
@@ -124,7 +123,11 @@ func runHTTPHunt(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("invalid --http-port value: %w", err)
 	}
 
-	baseBPFFilter := cmdutil.GetStringConfig("hunter.bpf_filter", bpfFilter)
+	common, err := resolveHunterCommonConfig(viper.GetViper(), eventPolicyFlags)
+	if err != nil {
+		return err
+	}
+	baseBPFFilter := common.BPFFilter
 	filterConfig := http.FilterConfig{
 		Ports:      ports,
 		BaseFilter: baseBPFFilter,
@@ -155,7 +158,7 @@ func runHTTPHunt(cmd *cobra.Command, args []string) error {
 	}
 
 	// Get configuration (reuse flags from parent command)
-	config, err := buildHunterConfigChecked(protocolHunterConfigSpec("http", effectiveBPFFilter))
+	config, err := buildHunterConfigChecked(protocolHunterConfigSpec("http", effectiveBPFFilter), common)
 	if err != nil {
 		return err
 	}
@@ -180,15 +183,6 @@ func runHTTPHunt(cmd *cobra.Command, args []string) error {
 		logger.Info("  Security: TLS ENABLED ✓")
 		logger.Info("  All traffic to processor will be encrypted")
 		logger.Info("═══════════════════════════════════════════════════════════")
-	}
-
-	// Set default hunter ID
-	if config.HunterID == "" {
-		hostname, err := os.Hostname()
-		if err != nil {
-			return fmt.Errorf("failed to get hostname: %w", err)
-		}
-		config.HunterID = hostname
 	}
 
 	// Validate configuration

@@ -196,6 +196,7 @@ Primary files: [root variants](../../cmd/root_hunter.go),
 - [x] Reject negative event-spool age in direct hunter construction and spool opening before persistent ownership or filesystem effects; preserve existing zero, deadline and recovery semantics.
 - [x] Resolve hunter event-spool byte capacity as an unsigned 64-bit count through explicit CLI, canonical environment, normalized selected file and the 1 GiB default; preserve explicit zero unlimited and reject malformed selected values before debug, store or capture startup.
 - [x] Resolve common hunter capture/ESP, disk overflow, event fallback, debug access and DNS-notice/inventory/SSH switches as strict booleans with explicit-false precedence and typed runtime projection; preserve their established defaults and make inherited disk overflow functional in each protocol hunter.
+- [x] Resolve common hunter identity, interface lists, base BPF, TLS paths, debug address and packet/event mode/profile strings into an owned candidate before debug or protocol setup. Use that same candidate for each command's base-BPF composition and checked runtime configuration.
 - [ ] Merge complementary root/hunter alias leaves for `voip`, `events`, `packets` and `filter_policy`; accept identical duplicates and reject conflicting values or object/scalar shapes at one priority. Keep shared `http` and hunter selection `hunter.http` distinct.
 - [x] Normalize those aliases within the selected file before runtime settings are consumed, preserving typed duplicates, explicit false/zero/null leaves, snapshot identity and higher-priority overrides. Document the file-only boundary separately from environment alias handling.
 - [ ] Validate all resolved types, ranges, cross-field relationships, duration/byte multiplication and allocation overflow before capture, stores or retry loops. Reject negative batch capacity as an error instead of allowing a channel-allocation panic.
@@ -238,6 +239,30 @@ paths before startup. This also removes the old unchanged-flag-default override
 of a selected file's directory.
 Do not change other command roles, protocol-local switches, CUDA-only options,
 capture limits, durable formats or selection authority in this increment.
+
+Common string/list compatibility decision before implementation: use changed CLI,
+exact full-key `LIPPYCAT_` environment, typed selected file and existing defaults.
+Scalar values must be strings without NUL; explicit empty ID/BPF/TLS/debug values
+remain selected, with empty ID resolving to hostname for the checked runtime.
+Preserve existing empty enum/profile aliases and case/hyphen normalization, then
+validate the resulting domain. Packet receipt scope retains its existing
+case-sensitive domain and empty receiver default when reliable. Null, boolean,
+numeric and collection values must not become strings or omitted defaults.
+Canonical `hunter.id` and the legacy `hunter.hunter_id` file spelling merge at
+one file priority: identical typed duplicates are accepted, conflicts rejected.
+The deprecated CLI alias remains usable; both CLI spellings together fail before
+debug startup, and no legacy environment alias is added.
+
+Interface CLI values retain the repeated/comma-separated StringSlice surface;
+the exact environment variable uses one RFC 4180 CSV record, and YAML requires a
+native list of strings. An explicit empty list is invalid; `any` is an ordinary
+chosen value, not an omission sentinel. Return owned ordered names, expand the
+existing comma-joined entry spelling once, preserve exact spaces/order/duplicates
+and reject empty, NUL, invalid UTF-8 or unrepresentable observation identifiers.
+Capture and media admission use the same normalized names without re-splitting
+or hostname/device inference. This does not add interface discovery privileges,
+change file-source semantics, mutate raw Viper input, alter wire/durable formats
+or introduce performance gates.
 
 ### Behavior settings to implement
 
@@ -1380,3 +1405,61 @@ and verifies all three editions; the existing mdBook/gettext version warning is
 unchanged. No dependency, durable format, capture limit or performance gate is
 added or changed. Remaining plan phases and broader configuration migration stay
 open.
+
+### Common hunter strings, source names and validation order
+
+Common identity, interfaces, base BPF, TLS credential paths, debug address and
+packet/event mode/profile strings now resolve through changed CLI, exact
+documented environment, selected native file value and existing defaults. Native
+strings are required; booleans, numbers, collections, null ancestors and NUL
+bytes fail with key-only diagnostics. Explicit empty strings remain selected,
+including an empty base filter overriding a configured filter. Established empty
+profile aliases and case/hyphen normalization remain unchanged. The packet
+decoder excludes the two already selected profile/scope leaves, so malformed
+lower-priority representations cannot defeat a valid explicit override.
+
+Each of the seven command paths composes protocol BPF from its common candidate
+and passes that same candidate into checked runtime construction. It owns its
+interface list and does not publish common values through `Viper.Set`. The
+canonical `hunter.id` and legacy `hunter.hunter_id` file spellings accept equal
+typed duplicates and reject conflicts before publishing a selected file. The
+deprecated CLI alias no longer mutates global identity, and supplying both flags
+fails before debug setup. Empty selected identity falls back to hostname once in
+the checked builder; final identity must fit the existing observation scope.
+
+CLI interfaces retain repeated/comma-separated StringSlice syntax. The exact
+environment setting accepts one nonempty CSV record; YAML requires a native
+string list. The selected list replaces other sources, including explicit
+`any`. Capture and media admission use the same owned normalized names. Legacy
+comma-joined entries expand once; exact spaces, order and duplicates survive.
+Empty, NUL, invalid UTF-8 and over-bound names fail before capture allocation.
+Direct library callers with separately supplied capture sources can still omit
+configured live names; file sources and custom device factories retain their
+own source facts.
+
+Preflight checks common values, cross-field constraints and TLS credentials
+before the optional debug listener. The CLI's established CA-presence rule also
+runs before debug setup; the library's system-root policy is unchanged. Full
+command and core race suites cover authoritative overrides, candidate reuse,
+all seven protocols, final identity bounds, invalid selected values and alias or
+TLS failure before debug initialization. Capture race checks include normalized
+list ownership and failure before capture generation or queue allocation.
+
+Final `make GOFLAGS=-p=2 test` passes the complete all-tag suite, integration
+package and LI suite. `make GOFLAGS=-p=2 build-matrix verify-no-li` passes role/LI
+builds, package compilation, vetting and LI exclusion. Cmdutil, hunter command,
+shared capture, hunter core and hunter-capture race suites pass. An earlier full
+run timed out while observing the expected DNS peer-rejection diagnostic; the
+final complete run and core race run pass without changing that test or its
+runtime. Private-store, namespace and loopback checks run outside the sandbox.
+
+Broader protocol-local configuration, backend selection, diagnostics, resource,
+policy and delivery tasks remain open. This increment does not change dependency
+versions, wire/durable formats, capture limits or performance requirements.
+
+The README and manual document exact environment names, defaults, empty values,
+ID compatibility and interface syntax. German and Catalan each translate all
+6,084 current messages. `make manual-check` passes 47 checks, and `make manual`
+builds and verifies all three editions. The existing mdBook/gettext version
+warning is unchanged. Live NIC/TAP, CUDA device and Windows native execution are
+not claimed.

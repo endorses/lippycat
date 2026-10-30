@@ -5,7 +5,6 @@ package hunt
 import (
 	"context"
 	"fmt"
-	"os"
 	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/capture/admissionintegration"
@@ -130,7 +129,11 @@ func runVoIPHunt(cmd *cobra.Command, args []string) error {
 	}
 
 	// Build optimized BPF filter using VoIPFilterBuilder
-	baseBPFFilter := cmdutil.GetStringConfig("hunter.bpf_filter", bpfFilter)
+	common, err := resolveHunterCommonConfig(viper.GetViper(), eventPolicyFlags)
+	if err != nil {
+		return err
+	}
+	baseBPFFilter := common.BPFFilter
 	effectiveBPFFilter := baseBPFFilter
 
 	// Parse BPF filter optimization flags (from flags or viper config)
@@ -201,7 +204,7 @@ func runVoIPHunt(cmd *cobra.Command, args []string) error {
 		}
 	}
 	// Get configuration (reuse flags from parent command)
-	config, err := buildHunterConfigChecked(protocolHunterConfigSpec("voip", effectiveBPFFilter))
+	config, err := buildHunterConfigChecked(protocolHunterConfigSpec("voip", effectiveBPFFilter), common)
 	if err != nil {
 		return err
 	}
@@ -229,15 +232,6 @@ func runVoIPHunt(cmd *cobra.Command, args []string) error {
 		logger.Info("  Security: TLS ENABLED ✓")
 		logger.Info("  All traffic to processor will be encrypted")
 		logger.Info("═══════════════════════════════════════════════════════════")
-	}
-
-	// Set default hunter ID
-	if config.HunterID == "" {
-		hostname, err := os.Hostname()
-		if err != nil {
-			return fmt.Errorf("failed to get hostname: %w", err)
-		}
-		config.HunterID = hostname
 	}
 
 	// Validate configuration

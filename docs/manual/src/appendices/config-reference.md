@@ -491,6 +491,36 @@ sudo env LIPPYCAT_HUNTER_EVENTS_SPOOL_MAX_AGE=6h \
 
 The empty applicable-filter policy uses `hunter.no_filter_policy` or `LIPPYCAT_HUNTER_NO_FILTER_POLICY`; `--no-filter-policy` takes precedence. Only lowercase `allow` and `deny` are valid, and `deny` is the default for every hunter protocol. `allow` remains subject to explicit capture restrictions and does not bypass active application selectors.
 
+#### Hunter Strings and Interfaces {#hunter-strings-and-interfaces}
+
+The common hunter settings below resolve an explicit CLI flag first, then the exact documented environment variable, the selected YAML file, and the default. An explicitly present empty environment value is selected. Scalar YAML settings require strings: numbers, booleans, `null`, collections and NUL bytes are rejected without coercion. Invalid selected string types or mode/profile names stop startup before debug listeners, stores or capture; a valid higher-priority value can override an invalid lower-priority leaf. These rules apply to the listed common hunter settings.
+
+| CLI flag                          | YAML key                                | Environment variable                             | Default                         |
+| --------------------------------- | --------------------------------------- | ------------------------------------------------ | ------------------------------- |
+| `--id` (`-I`)                     | `hunter.id`                             | `LIPPYCAT_HUNTER_ID`                             | `""`                            |
+| `--interface` (`-i`)              | `hunter.interfaces`                     | `LIPPYCAT_HUNTER_INTERFACES`                     | `["any"]`                       |
+| `--filter` (`-f`)                 | `hunter.bpf_filter`                     | `LIPPYCAT_HUNTER_BPF_FILTER`                     | `""`                            |
+| `--tls-cert`                      | `hunter.tls.cert_file`                  | `LIPPYCAT_HUNTER_TLS_CERT_FILE`                  | `""`                            |
+| `--tls-key`                       | `hunter.tls.key_file`                   | `LIPPYCAT_HUNTER_TLS_KEY_FILE`                   | `""`                            |
+| `--tls-ca`                        | `hunter.tls.ca_file`                    | `LIPPYCAT_HUNTER_TLS_CA_FILE`                    | `""`                            |
+| `--forward-mode`                  | `hunter.forward_mode`                   | `LIPPYCAT_HUNTER_FORWARD_MODE`                   | `packets`                       |
+| `--event-delivery-profile`        | `hunter.events.delivery_profile`        | `LIPPYCAT_HUNTER_EVENTS_DELIVERY_PROFILE`        | `reliable`                      |
+| `--event-spool-dir`               | `hunter.events.spool.dir`               | `LIPPYCAT_HUNTER_EVENTS_SPOOL_DIR`               | `/var/tmp/lippycat-event-spool` |
+| `--event-spool-exhaustion-policy` | `hunter.events.spool.exhaustion_policy` | `LIPPYCAT_HUNTER_EVENTS_SPOOL_EXHAUSTION_POLICY` | `drop_oldest`                   |
+| `--debug-listen`                  | `hunter.debug_listen`                   | `LIPPYCAT_HUNTER_DEBUG_LISTEN`                   | `""`                            |
+| `--packet-delivery-profile`       | `hunter.packets.delivery_profile`       | `LIPPYCAT_HUNTER_PACKETS_DELIVERY_PROFILE`       | `best-effort`                   |
+| `--packet-ack-scope`              | `hunter.packets.ack_scope`              | `LIPPYCAT_HUNTER_PACKETS_ACK_SCOPE`              | `""`                            |
+
+Empty ID, BPF, TLS-path and debug-listen values clear lower-priority values; an empty ID then uses the hostname. Reliable event forwarding requires a nonempty event-spool directory.
+
+Empty forwarding mode, event delivery profile, spool exhaustion policy and raw delivery profile select `packets`, `reliable`, `drop_oldest` and `best-effort` respectively. These names are case-insensitive; only event/raw delivery profiles also normalize hyphens to underscores. Values are not trimmed. Receipt scope accepts only empty, `receiver` or `central`, case-sensitively; empty becomes `receiver` in reliable raw mode.
+
+The canonical ID is `hunter.id` with `--id` (`-I`) or `LIPPYCAT_HUNTER_ID`. The legacy file key `hunter.hunter_id` remains an alias; duplicate file definitions must agree in value and type, and conflicts fail file loading. Values still undergo string validation. There is no legacy environment alias. Deprecated `--hunter-id` remains a CLI alias when used alone; combining it with `--id` is rejected before debug startup, even if their values agree.
+
+`--interface` accepts repeated flags and comma-separated values. `LIPPYCAT_HUNTER_INTERFACES` accepts one RFC 4180 CSV record; YAML accepts only a native list of strings, not a scalar or a mixed/null list. Existing comma-joined entries are split once across all sources. Names preserve exact spaces and order; there is no trimming, deduplication or inferred source. Each name must be nonempty, valid UTF-8, NUL-free and at most `4096` bytes. An explicit empty list is invalid. A supplied list replaces lower-priority lists and the omitted `["any"]` default; interface existence and capture-access failures remain activation errors.
+
+The root `events`/`packets` and `hunter.events`/`hunter.packets` mappings remain file aliases only; they add no environment-variable names.
+
 #### Hunter Boolean Settings {#hunter-boolean-settings}
 
 The nine common hunter switches below resolve an explicitly changed CLI flag first, then the exact documented environment variable, the selected YAML file, and the default. A bare boolean flag means `true`; an explicit value such as `--inventory=false` overrides lower-priority sources. Native YAML booleans and full `true`/`false` strings are accepted case-insensitively, including `TrUe`. Whitespace, numeric values, abbreviated forms, `on`/`off`, `null`, collections and empty strings are rejected when selected; an explicitly empty environment value is invalid. A valid higher-priority value can override an invalid lower-priority leaf. These rules apply to the listed hunter switches.

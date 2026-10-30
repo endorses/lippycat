@@ -119,6 +119,7 @@ func TestCheckedCommonHunterBooleanProjectionAndProtocolDiskWiring(t *testing.T)
 	v, flags := hunterBooleanFixture(t)
 	*viper.GetViper(), eventPolicyFlags = *v, flags
 	viper.Set("hunter.processor_addr", "processor.example:55555")
+	viper.Set("hunter.forward_mode", "events") // Event fallback requires event mode.
 	for _, setting := range hunterBooleanSettings() {
 		t.Setenv(setting.Environment, "TrUe")
 	}

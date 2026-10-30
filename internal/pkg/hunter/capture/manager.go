@@ -81,7 +81,7 @@ func New(config Config, mainCtx context.Context) *Manager {
 		captureInterfaces: config.CaptureInterfaces,
 		radiusPorts:       append([]uint16(nil), config.RADIUSPorts...),
 		hunterID:          config.HunterID,
-		interfaces:        config.Interfaces,
+		interfaces:        append([]string(nil), config.Interfaces...),
 		baseFilter:        config.BaseFilter,
 		bufferSize:        config.BufferSize,
 		sipBufferSize:     config.SIPBufferSize,
@@ -155,6 +155,14 @@ func (m *Manager) prepareBuffer() error {
 }
 
 func (m *Manager) start(dynamicFilters []*management.Filter) error {
+	names, err := capture.NormalizeLiveInterfaceNames(m.interfaces)
+	if err != nil {
+		return err
+	}
+	if len(names) == 0 && m.captureInterfaces == nil {
+		return errors.New("capture requires at least one interface")
+	}
+	m.interfaces = names
 	effective, err := sharedfilter.ProjectCapturePolicy(dynamicFilters, sharedfilter.CapturePolicyOptions{SourceID: m.hunterID})
 	if err != nil {
 		return fmt.Errorf("validate capture filters: %w", err)
@@ -181,9 +189,7 @@ func (m *Manager) start(dynamicFilters []*management.Filter) error {
 	// Create PCAP interfaces
 	var devices []pcaptypes.PcapInterface
 	for _, iface := range m.interfaces {
-		for _, device := range strings.Split(iface, ",") {
-			devices = append(devices, pcaptypes.CreateLiveInterface(device))
-		}
+		devices = append(devices, pcaptypes.CreateLiveInterface(iface))
 	}
 
 	if m.captureInterfaces != nil {

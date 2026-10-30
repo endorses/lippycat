@@ -3,7 +3,6 @@
 package hunt
 
 import (
-	"github.com/endorses/lippycat/internal/pkg/cmdutil"
 	"github.com/endorses/lippycat/internal/pkg/hunter"
 	"github.com/endorses/lippycat/internal/pkg/radiusconfig"
 	"github.com/spf13/cobra"
@@ -15,13 +14,17 @@ var radiusHuntCmd = &cobra.Command{Use: "radius", Short: "Capture visible RADIUS
 	if err != nil {
 		return err
 	}
-	return runHuntProtocol(cmd, args, "radius", c.BPF(cmdutil.GetStringConfig("hunter.bpf_filter", bpfFilter)), func(config *hunter.Config) {
+	common, err := resolveHunterCommonConfig(viper.GetViper(), eventPolicyFlags)
+	if err != nil {
+		return err
+	}
+	return runHuntProtocol(cmd, args, "radius", c.BPF(common.BPFFilter), func(config *hunter.Config) {
 		config.RADIUSOnly = true
 		config.RADIUSPorts = c.Ports
 		config.RADIUSScope = c.Scope
 		config.RADIUSCorrelation = c.Correlation
 		config.RADIUSMatcher = c.Matcher
-	})
+	}, common)
 }}
 
 func init() { radiusconfig.RegisterFlags(radiusHuntCmd); HuntCmd.AddCommand(radiusHuntCmd) }

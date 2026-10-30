@@ -50,6 +50,23 @@ func hunterFileAliases(source *viper.Viper) (map[string]any, error) {
 		patch[family] = cloneFileAliasValue(merged)
 		hunterPatch[family] = merged
 	}
+	canonical, canonicalPresent := selectedSection(source, keys, "hunter.id")
+	legacy, legacyPresent := selectedSection(source, keys, "hunter.hunter_id")
+	if canonicalPresent || legacyPresent {
+		parent, _ := selectedSection(source, keys, "hunter")
+		if _, object := parent.(map[string]any); !object {
+			return nil, fmt.Errorf("configuration alias parent %q must be an object", "hunter")
+		}
+		if canonicalPresent && legacyPresent && !reflect.DeepEqual(canonical, legacy) {
+			return nil, fmt.Errorf("configuration aliases %q and %q have conflicting values", "hunter.id", "hunter.hunter_id")
+		}
+		value := canonical
+		if !canonicalPresent {
+			value = legacy
+		}
+		hunterPatch["hunter_id"] = cloneFileAliasValue(value)
+		hunterPatch["id"] = cloneFileAliasValue(value)
+	}
 	if len(hunterPatch) > 0 {
 		patch["hunter"] = hunterPatch
 	}

@@ -62,7 +62,7 @@ func TestStopClosesPacketBufferAfterCaptureStops(t *testing.T) {
 }
 
 func TestStartRejectsNegativeSIPBufferBeforeCapture(t *testing.T) {
-	m := New(Config{BufferSize: 8, SIPBufferSize: -1}, context.Background())
+	m := New(Config{Interfaces: []string{"eth0"}, BufferSize: 8, SIPBufferSize: -1}, context.Background())
 
 	err := m.Start(nil)
 
@@ -358,10 +358,8 @@ func (testAdmissionInstaller) Prepare(context.Context, *pcap.Handle, string, str
 func TestAdmissionStartWaitsForReadinessFailure(t *testing.T) {
 	m := New(Config{BufferSize: 8, SIPBufferSize: 3, FilterInstaller: testAdmissionInstaller{}}, t.Context())
 	require.ErrorContains(t, m.Start(nil), "capture requires at least one interface")
-	select {
-	case <-m.captureDone:
-	default:
-		t.Fatal("startup failure returned before capture generation closed")
-	}
+	require.Nil(t, m.captureDone, "invalid source selection must fail before creating a capture generation")
+	require.Nil(t, m.captureCtx)
+	require.Nil(t, m.packetBuffer)
 	m.Stop()
 }

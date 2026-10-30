@@ -4,7 +4,6 @@ package hunt
 
 import (
 	"fmt"
-	"os"
 
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
 	"github.com/endorses/lippycat/internal/pkg/logger"
@@ -67,7 +66,11 @@ func runTLSHunt(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("invalid --tls-port value: %w", err)
 	}
 
-	baseBPFFilter := cmdutil.GetStringConfig("hunter.bpf_filter", bpfFilter)
+	common, err := resolveHunterCommonConfig(viper.GetViper(), eventPolicyFlags)
+	if err != nil {
+		return err
+	}
+	baseBPFFilter := common.BPFFilter
 	filterConfig := tls.FilterConfig{
 		Ports:      ports,
 		BaseFilter: baseBPFFilter,
@@ -79,7 +82,7 @@ func runTLSHunt(cmd *cobra.Command, args []string) error {
 		"effective_filter", effectiveBPFFilter)
 
 	// Get configuration (reuse flags from parent command)
-	config, err := buildHunterConfigChecked(protocolHunterConfigSpec("tls", effectiveBPFFilter))
+	config, err := buildHunterConfigChecked(protocolHunterConfigSpec("tls", effectiveBPFFilter), common)
 	if err != nil {
 		return err
 	}
@@ -104,15 +107,6 @@ func runTLSHunt(cmd *cobra.Command, args []string) error {
 		logger.Info("  Security: TLS ENABLED")
 		logger.Info("  All traffic to processor will be encrypted")
 		logger.Info("═══════════════════════════════════════════════════════════")
-	}
-
-	// Set default hunter ID
-	if config.HunterID == "" {
-		hostname, err := os.Hostname()
-		if err != nil {
-			return fmt.Errorf("failed to get hostname: %w", err)
-		}
-		config.HunterID = hostname
 	}
 
 	// Validate configuration

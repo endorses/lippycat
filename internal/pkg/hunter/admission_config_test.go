@@ -21,12 +21,13 @@ func TestAdmissionNormalizesCaptureInterfaces(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := original
-		if enabled {
-			want = []string{"eth0", "eth1", "eth2", "eth3"}
-		}
+		// Admission and ordinary capture must use the same exact device names.
+		want := []string{" eth0", " eth1 ", "eth2", " ", " eth3"}
 		if !reflect.DeepEqual(h.config.Interfaces, want) {
 			t.Fatalf("enabled=%v: interfaces=%q, want %q", enabled, h.config.Interfaces, want)
+		}
+		if err := h.Close(); err != nil {
+			t.Fatal(err)
 		}
 	}
 	if original[0] != " eth0, eth1 " {

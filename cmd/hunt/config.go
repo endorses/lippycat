@@ -14,6 +14,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/filterpolicy"
 	"github.com/endorses/lippycat/internal/pkg/hunter"
 	"github.com/endorses/lippycat/internal/pkg/hunter/connection"
+	"github.com/endorses/lippycat/internal/pkg/observationscope"
 	"github.com/endorses/lippycat/internal/pkg/protocolcatalog"
 	"github.com/endorses/lippycat/internal/pkg/voip"
 	"github.com/spf13/pflag"
@@ -99,7 +100,17 @@ func buildHunterConfig(spec hunterConfigSpec) hunter.Config {
 	return config
 }
 
-func buildHunterConfigChecked(spec hunterConfigSpec) (hunter.Config, error) {
+func buildHunterConfigChecked(spec hunterConfigSpec, candidates ...hunterCommonConfig) (hunter.Config, error) {
+	var common hunterCommonConfig
+	var err error
+	if len(candidates) > 0 {
+		common = candidates[0]
+	} else {
+		common, err = resolveHunterCommonConfig(viper.GetViper(), eventPolicyFlags)
+		if err != nil {
+			return hunter.Config{}, err
+		}
+	}
 	security, err := cmdutil.ResolveSecurityTransport(viper.GetViper(), eventPolicyFlags, "hunter", false)
 	if err != nil {
 		return hunter.Config{}, err
@@ -121,6 +132,7 @@ func buildHunterConfigChecked(spec hunterConfigSpec) (hunter.Config, error) {
 		return hunter.Config{}, err
 	}
 	config := buildHunterConfig(spec)
+	common.apply(&config)
 	booleans.apply(&config)
 	config.DiskBufferDir = diskDirectory
 	config.EventSpoolMaxAge = maxAge
@@ -160,11 +172,24 @@ func buildHunterConfigChecked(spec hunterConfigSpec) (hunter.Config, error) {
 	if err != nil {
 		return hunter.Config{}, err
 	}
-	if err := viper.UnmarshalKey("hunter.packets", &config.Packets); err != nil {
+	// The common leaves have already been selected and checked. Exclude their
+	// lower-priority file representations from decoding the remaining packet
+	// settings so a valid explicit override is authoritative even over a map.
+	packetValues := make(map[string]any)
+	for key, value := range viper.GetStringMap("hunter.packets") {
+		if key != "delivery_profile" && key != "ack_scope" {
+			packetValues[key] = value
+		}
+	}
+	packetConfig := viper.New()
+	if err := packetConfig.MergeConfigMap(packetValues); err != nil {
 		return hunter.Config{}, fmt.Errorf("decode hunter packet delivery: %w", err)
 	}
-	config.Packets.DeliveryProfile = viper.GetString("hunter.packets.delivery_profile")
-	config.Packets.AckScope = viper.GetString("hunter.packets.ack_scope")
+	if err := packetConfig.Unmarshal(&config.Packets); err != nil {
+		return hunter.Config{}, fmt.Errorf("decode hunter packet delivery: %w", err)
+	}
+	config.Packets.DeliveryProfile = common.PacketDeliveryProfile
+	config.Packets.AckScope = common.PacketAckScope
 	config.Packets, err = config.Packets.Normalize()
 	if err != nil {
 		return hunter.Config{}, err
@@ -181,6 +206,18 @@ func buildHunterConfigChecked(spec hunterConfigSpec) (hunter.Config, error) {
 				return hunter.Config{}, fmt.Errorf("processor TLS server name requires TLS (cannot use with --insecure)")
 			}
 		}
+	}
+	if config.HunterID == "" {
+		config.HunterID, err = os.Hostname()
+		if err != nil {
+			return hunter.Config{}, fmt.Errorf("failed to get hostname: %w", err)
+		}
+	}
+	if _, err := observationscope.New(observationscope.Facts{NodeID: config.HunterID}); err != nil {
+		return hunter.Config{}, fmt.Errorf("hunter.id must be a valid observation source identifier")
+	}
+	if err := validateHunterForwardingConfig(config); err != nil {
+		return hunter.Config{}, err
 	}
 	return config, nil
 }

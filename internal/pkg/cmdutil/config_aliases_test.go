@@ -240,3 +240,76 @@ func TestFileAliasPatchDetachesObjectsAndListRecords(t *testing.T) {
 	require.False(t, source.GetBool("hunter.events.inventory.enabled"))
 	require.False(t, source.InConfig("events.inventory.enabled"))
 }
+
+func TestSelectedHunterIdentityFileAliasesPreserveTypeAndOtherKeys(t *testing.T) {
+	for _, contents := range []string{
+		"hunter:\n  id: edge\n",
+		"hunter:\n  hunter_id: edge\n",
+		"hunter:\n  id: edge\n  hunter_id: edge\n",
+	} {
+		v := viper.New()
+		path := filepath.Join(t.TempDir(), "selected.yaml")
+		writeConfiguration(t, path, contents+"  interfaces: [capture0]\nprocessor: {id: central}\nhttp: {host: untouched}\n")
+		require.NoError(t, LoadConfigFile(v, path))
+		require.Equal(t, "edge", v.Get("hunter.id"))
+		require.Equal(t, "edge", v.Get("hunter.hunter_id"))
+		require.Equal(t, []string{"capture0"}, v.GetStringSlice("hunter.interfaces"))
+		require.Equal(t, "central", v.Get("processor.id"))
+		require.Equal(t, "untouched", v.Get("http.host"))
+	}
+	for _, value := range []string{"null", "false", "0", `"0"`, "[]", "[one, two]", "{name: value}"} {
+		v := viper.New()
+		path := filepath.Join(t.TempDir(), "selected.yaml")
+		writeConfiguration(t, path, "hunter:\n  id: "+value+"\n  hunter_id: "+value+"\n")
+		require.NoError(t, LoadConfigFile(v, path), "same typed malformed scalar definitions are not alias conflicts")
+		require.Equal(t, v.Get("hunter.id"), v.Get("hunter.hunter_id"))
+		if value == "null" {
+			require.True(t, SelectedConfigExplicitlyNull(v, "hunter.id"))
+			require.True(t, SelectedConfigExplicitlyNull(v, "hunter.hunter_id"))
+		}
+	}
+	v := viper.New()
+	path := filepath.Join(t.TempDir(), "selected.yaml")
+	writeConfiguration(t, path, "hunter: {id: null}\n")
+	require.NoError(t, LoadConfigFile(v, path))
+	require.True(t, SelectedConfigExplicitlyNull(v, "hunter.id"))
+	require.True(t, SelectedConfigExplicitlyNull(v, "hunter.hunter_id"))
+}
+
+func TestSelectedHunterIdentityAliasConflictsRejectAtomically(t *testing.T) {
+	v := viper.New()
+	previous := filepath.Join(t.TempDir(), "previous.yaml")
+	writeConfiguration(t, previous, "hunter: {id: original}\nevents: {optional: null}\n")
+	require.NoError(t, LoadConfigFile(v, previous))
+	for _, pair := range [][2]string{{"SECRET_ONE", "SECRET_TWO"}, {"0", `"0"`}, {"null", `""`}, {"false", "0"}, {"[one, two]", "[two, one]"}, {"{field: one}", "{field: two}"}} {
+		path := filepath.Join(t.TempDir(), "invalid.yaml")
+		writeConfiguration(t, path, "voip: {max_streams: 99}\nhunter:\n  id: "+pair[0]+"\n  hunter_id: "+pair[1]+"\n")
+		err := LoadConfigFile(v, path)
+		require.ErrorContains(t, err, "hunter.id")
+		require.ErrorContains(t, err, "hunter.hunter_id")
+		require.NotContains(t, err.Error(), "SECRET")
+		require.Equal(t, previous, v.ConfigFileUsed())
+		require.Equal(t, "original", v.Get("hunter.id"))
+		require.Equal(t, "original", v.Get("hunter.hunter_id"))
+		require.False(t, v.InConfig("voip.max_streams"))
+		require.True(t, SelectedConfigExplicitlyNull(v, "hunter.events.optional"))
+	}
+}
+
+func TestHunterIdentityFileAliasDoesNotRaiseItsPriority(t *testing.T) {
+	setting := StringSetting{Key: "hunter.hunter_id", Flag: "id", Environment: "LIPPYCAT_TEST_CANONICAL_ID", Default: "default"}
+	v, flags := stringFixture(t, setting, "hunter: {id: selected}\n")
+	value, err := setting.Resolve(v, flags)
+	require.NoError(t, err)
+	require.Equal(t, "selected", value)
+	t.Setenv(setting.Environment, "environment")
+	value, err = setting.Resolve(v, flags)
+	require.NoError(t, err)
+	require.Equal(t, "environment", value)
+	require.NoError(t, flags.Set(setting.Flag, ""))
+	value, err = setting.Resolve(v, flags)
+	require.NoError(t, err)
+	require.Empty(t, value)
+	// The loader's alias patch never introduces runtime override priority.
+	require.Equal(t, "selected", v.GetString("hunter.id"))
+}

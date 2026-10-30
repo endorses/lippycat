@@ -58,9 +58,6 @@ func newOfflinePCAPReader(reader io.Reader) (*offlinePCAPReader, error) {
 		return nil, fmt.Errorf("unknown PCAP minor version %d", minor)
 	}
 	linkType := r.order.Uint32(header[20:24]) & 0xffff
-	if linkType > 255 {
-		return nil, fmt.Errorf("unsupported PCAP link type %d: packet decoder supports only 8-bit link types", linkType)
-	}
 	r.linkType = layers.LinkType(linkType)
 	r.context = offline.CaptureContext{Format: offline.CaptureFormatPCAP, ByteOrder: offline.CaptureLittleEndian, LinkType: linkType, Snaplen: r.order.Uint32(header[16:20]), TimestampResolutionBase: 10, TimestampResolutionExponent: 6}
 	if r.order == binary.BigEndian {

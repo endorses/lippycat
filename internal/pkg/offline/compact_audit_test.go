@@ -19,7 +19,7 @@ func TestCompactAuditRejectInvalidContextBeforePublication(t *testing.T) {
 			case "byte-order":
 				provenance.Context.ByteOrder = CaptureBigEndian + 1
 			case "link-type":
-				provenance.Context.LinkType = 256
+				provenance.Context.LinkType = 65536
 			}
 			require.Error(t, b.AppendCompact(context.Background(), detail, provenance))
 			require.Error(t, b.AppendCompact(context.Background(), detail, provenance))

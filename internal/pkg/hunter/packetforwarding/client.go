@@ -15,6 +15,7 @@ import (
 	learnedwire "github.com/endorses/lippycat/internal/pkg/learnedrules/wire"
 	"github.com/endorses/lippycat/internal/pkg/packetreceipt"
 	"github.com/endorses/lippycat/internal/pkg/packetspool"
+	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/proto"
 )
@@ -66,6 +67,9 @@ func (s *Stream) boundedSend(timeout time.Duration, send func() error) error {
 }
 
 func (s *Stream) Send(batch *data.PacketBatch) error {
+	if err := packetwire.ValidateLegacyLinkTypes(batch); err != nil {
+		return err
+	}
 	if batch.Sequence == 0 && len(batch.Packets) == 0 {
 		return s.ReliablePacketService_StreamReliablePacketsClient.Send(&data.ReliablePacketMessage{ProtocolVersion: 1, Identity: s.identity, LearnedEvidenceVersions: []uint32{learnedwire.EvidenceVersion}})
 	}

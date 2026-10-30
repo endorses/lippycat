@@ -243,6 +243,8 @@ func (b *DiskOverflowBuffer) Close() error {
 
 // GetMetrics returns current buffer metrics
 func (b *DiskOverflowBuffer) GetMetrics() DiskBufferMetrics {
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	return DiskBufferMetrics{
 		CurrentBytes:   b.currentSize.Load(),
 		MaxBytes:       b.maxDiskBytes,

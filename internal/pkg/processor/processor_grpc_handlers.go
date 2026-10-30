@@ -51,6 +51,7 @@ import (
 	sharedfilter "github.com/endorses/lippycat/internal/pkg/filtering"
 	learnedwire "github.com/endorses/lippycat/internal/pkg/learnedrules/wire"
 	"github.com/endorses/lippycat/internal/pkg/logger"
+	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/processor/downstream"
 	"github.com/endorses/lippycat/internal/pkg/processor/hunter"
 	"github.com/endorses/lippycat/internal/pkg/processor/proxy"
@@ -1456,15 +1457,6 @@ func (p *Processor) SubscribePackets(req *data.SubscribeRequest, stream data.Dat
 				return nil
 			}
 
-			// Apply BPF filter if specified
-			if bpfFilter != nil {
-				batch = bpfFilter.FilterBatch(batch)
-				if batch == nil {
-					// All packets filtered out, skip this batch
-					continue
-				}
-			}
-
 			// Filter by hunter IDs if filter is explicitly set
 			// has_hunter_filter = false: send all packets (no filter)
 			// has_hunter_filter = true + empty list: send no packets (explicit opt-out)
@@ -1484,6 +1476,19 @@ func (p *Processor) SubscribePackets(req *data.SubscribeRequest, stream data.Dat
 					}
 				}
 				if !found {
+					continue
+				}
+			}
+
+			if err := packetwire.ValidateLegacyLinkTypes(batch); err != nil {
+				return status.Error(codes.FailedPrecondition, err.Error())
+			}
+
+			// Apply BPF filter if specified
+			if bpfFilter != nil {
+				batch = bpfFilter.FilterBatch(batch)
+				if batch == nil {
+					// All packets filtered out, skip this batch
 					continue
 				}
 			}

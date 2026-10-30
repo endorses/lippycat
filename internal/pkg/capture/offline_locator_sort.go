@@ -25,7 +25,7 @@ import (
 const locatorKeyBytes = 192
 const locatorHeaderBytes = 16
 
-var locatorHeader = [locatorHeaderBytes]byte{'L', 'C', 'L', 'O', 'R', 'D', 'E', 'R', 1, 0, 192, 0}
+var locatorHeader = [locatorHeaderBytes]byte{'L', 'C', 'L', 'O', 'R', 'D', 'E', 'R', 2, 0, 192, 0}
 
 const locatorRunKeys = 2048
 const locatorReadBuffer = 16 << 10
@@ -57,6 +57,9 @@ func putLocatorKey(k *locatorKey, p PacketInfo) error {
 	if v == nil {
 		return errors.New("normalized packet has no backing provenance")
 	}
+	if p.LinkType > math.MaxUint16 || v.OriginalLinkType > math.MaxUint16 || v.Context.LinkType > math.MaxUint16 {
+		return errors.New("invalid locator physical link type")
+	}
 	ci, original := v.EffectiveCapture, v.OriginalCapture
 	for _, n := range []int{ci.CaptureLength, ci.Length, original.CaptureLength, original.Length} {
 		if n < 0 || uint64(n) > math.MaxUint32 {
@@ -79,11 +82,11 @@ func putLocatorKey(k *locatorKey, p PacketInfo) error {
 	put32(72, uint32(ci.CaptureLength))
 	put32(76, uint32(ci.Length))
 	put32(80, uint32(ci.InterfaceIndex))
-	k[84] = byte(p.LinkType)
+	put32(152, uint32(p.LinkType))
 	if v.Derived {
 		k[85] = 1
 	}
-	k[86] = byte(v.OriginalLinkType)
+	put32(156, uint32(v.OriginalLinkType))
 	put64(88, v.PhysicalOrdinal)
 	put64(96, uint64(original.Timestamp.Unix()))
 	put32(104, uint32(original.Timestamp.Nanosecond()))
@@ -113,13 +116,18 @@ func (k *locatorKey) validate(sources int) error {
 	if uint64(binary.LittleEndian.Uint32(k[12:])) >= uint64(sources) || binary.LittleEndian.Uint32(k[8:]) >= 1e9 || binary.LittleEndian.Uint32(k[104:]) >= 1e9 || k.locator().Offset < 0 || k.locator().Length > offlineMaxPacketBytes || binary.LittleEndian.Uint32(k[72:]) != k.locator().Length {
 		return errors.New("invalid offline locator ordering record")
 	}
-	if binary.LittleEndian.Uint32(k[132:]) > 255 || binary.LittleEndian.Uint32(k[116:]) != binary.LittleEndian.Uint32(k[128:]) || (k[122] != 2 && k[122] != 10) || (k[122] == 2 && k[123] > 63) || (k[122] == 10 && k[123] > 19) {
+	if binary.LittleEndian.Uint32(k[132:]) > math.MaxUint16 || binary.LittleEndian.Uint32(k[152:]) > math.MaxUint16 || binary.LittleEndian.Uint32(k[156:]) > math.MaxUint16 || binary.LittleEndian.Uint32(k[116:]) != binary.LittleEndian.Uint32(k[128:]) || (k[122] != 2 && k[122] != 10) || (k[122] == 2 && k[123] > 63) || (k[122] == 10 && k[123] > 19) {
 		return errors.New("invalid offline locator decoding context")
 	}
-	if k[85] > 1 || k[87] != 0 || k[148] > 1 || k[120] < byte(offline.CaptureFormatPCAP) || k[120] > byte(offline.CaptureFormatPCAPNG) || k[121] < byte(offline.CaptureLittleEndian) || k[121] > byte(offline.CaptureBigEndian) {
+	if k[85] > 1 || k[84] != 0 || k[86] != 0 || k[87] != 0 || k[148] > 1 || k[120] < byte(offline.CaptureFormatPCAP) || k[120] > byte(offline.CaptureFormatPCAPNG) || k[121] < byte(offline.CaptureLittleEndian) || k[121] > byte(offline.CaptureBigEndian) {
 		return errors.New("invalid offline locator context")
 	}
-	for _, b := range k[149:188] {
+	for _, b := range k[149:152] {
+		if b != 0 {
+			return errors.New("invalid offline locator reserved bytes")
+		}
+	}
+	for _, b := range k[160:188] {
 		if b != 0 {
 			return errors.New("invalid offline locator reserved bytes")
 		}
@@ -142,7 +150,7 @@ func (k locatorKey) packetWithDecoder(data []byte, devices []pcaptypes.PcapInter
 	u64 := func(off int) uint64 { return binary.LittleEndian.Uint64(k[off:]) }
 	ci := gopacket.CaptureInfo{Timestamp: time.Unix(int64(u64(0)), int64(u32(8))).UTC(), CaptureLength: int(u32(72)), Length: int(u32(76)), InterfaceIndex: int(u32(80))}
 	source := u32(12)
-	link := layers.LinkType(k[84])
+	link := layers.LinkType(u32(152))
 	var packet gopacket.Packet
 	if decoder == nil {
 		packet = gopacket.NewPacket(data, link, gopacket.DecodeOptions{NoCopy: true, DecodeStreamsAsDatagrams: true})
@@ -156,7 +164,7 @@ func (k locatorKey) packetWithDecoder(data []byte, devices []pcaptypes.PcapInter
 	} else {
 		p.Provenance = &decoder.provenance
 	}
-	*p.Provenance = offline.PacketProvenance{Locator: k.locator(), Derived: k[85] != 0, SourceIndex: source, SourcePath: p.SourcePath, LogicalSequence: p.SourceSequence, PhysicalOrdinal: u64(88), EffectiveCapture: ci, EffectiveLinkType: link, OriginalLinkType: layers.LinkType(k[86]), OriginalCapture: gopacket.CaptureInfo{Timestamp: time.Unix(int64(u64(96)), int64(u32(104))).UTC(), CaptureLength: int(u32(108)), Length: int(u32(112)), InterfaceIndex: int(u32(116))}, Context: offline.CaptureContext{Format: offline.CaptureFormat(k[120]), ByteOrder: offline.CaptureByteOrder(k[121]), TimestampResolutionBase: k[122], TimestampResolutionExponent: k[123], SectionID: u32(124), InterfaceID: u32(128), LinkType: u32(132), Snaplen: u32(136), TimestampOffset: int64(u64(140)), TimestampMissing: k[148] != 0}}
+	*p.Provenance = offline.PacketProvenance{Locator: k.locator(), Derived: k[85] != 0, SourceIndex: source, SourcePath: p.SourcePath, LogicalSequence: p.SourceSequence, PhysicalOrdinal: u64(88), EffectiveCapture: ci, EffectiveLinkType: link, OriginalLinkType: layers.LinkType(u32(156)), OriginalCapture: gopacket.CaptureInfo{Timestamp: time.Unix(int64(u64(96)), int64(u32(104))).UTC(), CaptureLength: int(u32(108)), Length: int(u32(112)), InterfaceIndex: int(u32(116))}, Context: offline.CaptureContext{Format: offline.CaptureFormat(k[120]), ByteOrder: offline.CaptureByteOrder(k[121]), TimestampResolutionBase: k[122], TimestampResolutionExponent: k[123], SectionID: u32(124), InterfaceID: u32(128), LinkType: u32(132), Snaplen: u32(136), TimestampOffset: int64(u64(140)), TimestampMissing: k[148] != 0}}
 	return p
 }
 

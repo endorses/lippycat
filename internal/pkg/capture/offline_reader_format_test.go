@@ -136,11 +136,19 @@ func TestOfflineCursorPCAPNGSimplePacketTimestamp(t *testing.T) {
 	require.True(t, packet.Packet.Metadata().Timestamp.IsZero(), "simple packets have no timestamp, regardless of interface offset")
 }
 
-func TestOfflineCursorRejectsWidePCAPNGLinkTypes(t *testing.T) {
+func TestOfflineCursorPreservesWidePCAPNGLinkTypes(t *testing.T) {
 	for _, order := range []binary.ByteOrder{binary.LittleEndian, binary.BigEndian} {
-		for _, linkType := range []uint16{257, 276} {
-			_, err := cursorFromBytes(t, readerTestNGCapture(order, nil, 0, linkType, 6, []uint64{100}, 60))
-			require.ErrorContains(t, err, "unsupported PCAPNG link type")
+		for _, linkType := range []uint16{256, 257, 276, 65535} {
+			c, err := cursorFromBytes(t, readerTestNGCapture(order, nil, 0, linkType, 6, []uint64{100}, 60))
+			require.NoError(t, err)
+			packet, err := c.Next(context.Background())
+			require.NoError(t, err)
+			require.Equal(t, layers.LinkType(linkType), packet.LinkType)
+			location := c.reader.(interface{ PacketLocation() offlinePacketLocation }).PacketLocation()
+			require.Equal(t, uint32(linkType), location.Context.LinkType)
+			require.Equal(t, uint32(0), location.Context.InterfaceID)
+			require.Len(t, packet.Packet.Data(), 60)
+			require.NotNil(t, packet.Packet.ErrorLayer(), "unregistered framing stays unknown")
 		}
 	}
 }
@@ -149,7 +157,7 @@ func TestOfflineCursorPCAPNativeLinkType(t *testing.T) {
 	for _, order := range []binary.ByteOrder{binary.LittleEndian, binary.BigEndian} {
 		for _, compressed := range []bool{false, true} {
 			for _, nano := range []bool{false, true} {
-				for _, linkType := range []uint32{1, 0x24000001, 257, 276} {
+				for _, linkType := range []uint32{1, 0x24000001, 256, 257, 276, 0x24000114, 65535} {
 					header := make([]byte, 24+16+60)
 					magic := uint32(0xa1b2c3d4)
 					if nano {
@@ -172,14 +180,12 @@ func TestOfflineCursorPCAPNativeLinkType(t *testing.T) {
 						header = out.Bytes()
 					}
 					c, err := cursorFromBytes(t, header)
-					if linkType&0xffff > 255 {
-						require.ErrorContains(t, err, "unsupported PCAP link type")
-						continue
-					}
 					require.NoError(t, err)
 					packet, err := c.Next(context.Background())
 					require.NoError(t, err)
-					require.Equal(t, layers.LinkTypeEthernet, packet.LinkType)
+					require.Equal(t, layers.LinkType(linkType&0xffff), packet.LinkType)
+					location := c.reader.(interface{ PacketLocation() offlinePacketLocation }).PacketLocation()
+					require.Equal(t, uint32(linkType&0xffff), location.Context.LinkType)
 					require.Equal(t, time.Unix(100, 0).UTC(), packet.Packet.Metadata().Timestamp)
 					_, err = c.Next(context.Background())
 					require.ErrorIs(t, err, io.EOF)

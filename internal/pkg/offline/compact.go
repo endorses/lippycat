@@ -30,7 +30,8 @@ const compactHeaderBytes = 32
 // Other minor versions are rejected; temporary completed datasets are not migrated.
 // Minor 5 appends owned SMS metadata to the VoIP override schema.
 // Minor 7 binds each stream to its exact immutable analysis revision.
-const compactSchemaMinor = 7
+// Minor 8 widens packet link-layer codes to preserve the full physical LinkType.
+const compactSchemaMinor = 8
 const compactBlockHeaderBytes = 72
 const compactRows = 128
 const compactRowSlotBytes = 1024
@@ -246,7 +247,7 @@ func (b *Builder) validateCompactDetail(ctx context.Context, detail Detail, prov
 	if detail.Packet.Length < 0 {
 		return errors.New("compact invalid packet length")
 	}
-	if err := validateCompactContext(provenance.Context, uint32(provenance.OriginalLinkType)); err != nil {
+	if err := validateCompactContext(provenance.Context, uint32(provenance.OriginalLinkType), detail.Packet.LinkType); err != nil {
 		return err
 	}
 	if provenance.OriginalCapture.CaptureLength < 0 || provenance.OriginalCapture.Length < 0 || uint64(provenance.OriginalCapture.CaptureLength) > math.MaxUint32 || uint64(provenance.OriginalCapture.Length) > math.MaxUint32 {
@@ -275,8 +276,8 @@ func (b *Builder) validateCompactDetail(ctx context.Context, detail Detail, prov
 	return nil
 }
 
-func validateCompactContext(ctx CaptureContext, originalLink uint32) error {
-	if ctx.LinkType > math.MaxUint8 || originalLink > math.MaxUint8 || ctx.Format > CaptureFormatPCAPNG || ctx.ByteOrder > CaptureBigEndian {
+func validateCompactContext(ctx CaptureContext, originalLink uint32, effectiveLink layers.LinkType) error {
+	if ctx.LinkType > math.MaxUint16 || originalLink > math.MaxUint16 || effectiveLink > math.MaxUint16 || ctx.Format > CaptureFormatPCAPNG || ctx.ByteOrder > CaptureBigEndian {
 		return errors.New("compact invalid original decoding context")
 	}
 	return nil
@@ -628,7 +629,7 @@ func (d *diskDataset) readCompactRow(ctx context.Context, id PacketID, withMetad
 		d.storage.releaseMemory(held)
 		return row, overrides, 0, err
 	}
-	if err = validateCompactContext(row.Context, row.OriginalLink); err != nil {
+	if err = validateCompactContext(row.Context, row.OriginalLink, row.LinkType); err != nil {
 		d.storage.releaseMemory(held)
 		return row, overrides, 0, err
 	}

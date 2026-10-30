@@ -134,6 +134,8 @@ An explicit CLI selector replaces configured selectors, including the other sele
 
 Raw packets default to best effort. Optional reliable raw delivery uses explicitly initialized stores and signed receiver or central receipts; signed shared policy can reconcile cold backup filters. See [Failover and Reliable Delivery](processor-failover.md#failover-and-reliable-delivery) for authenticated relay delegation, configuration, provisioning, upgrade order and the exact retention and delivery limits.
 
+Raw packet forwarding and remote packet subscriptions reject link-layer codes above `255` until typed peer support is negotiated. Ordinary forwarding reports these rejections as packet loss; reliable raw batches remain retained and pending under the configured retention rules. Preserving a code locally does not establish remote decoder support.
+
 ## Packet or Event Forwarding {#packet-or-event-forwarding}
 
 Hunters default to `--forward-mode packets` for compatibility. The processor

@@ -23,6 +23,12 @@ func awaitEventDeadline(t *testing.T, clock *manualclock.Clock) {
 	}
 }
 
+func advanceEventPacingClock(t *testing.T, clock *manualclock.Clock, elapsed time.Duration) {
+	t.Helper()
+	require.Eventually(t, func() bool { return clock.AdvanceIfScheduled(elapsed) }, time.Second, time.Millisecond,
+		"event pacing deadline was not live before advancing the clock")
+}
+
 func TestEventSlowDeadlinesKeepControlsResponsive(t *testing.T) {
 	clock := manualclock.New()
 	spool, err := eventspool.Open(eventspool.Config{Directory: t.TempDir()})
@@ -65,9 +71,9 @@ func TestEventSlowDeadlinesKeepControlsResponsive(t *testing.T) {
 	// ACK is processed during SLOW's deadline, without waiting for the clock.
 	stream.controls <- &eventsv1.EventIngressControl{Kind: eventsv1.EventIngressControlKind_EVENT_INGRESS_CONTROL_KIND_ACK, CumulativeAckSequence: 1, FlowControl: int32(data.FlowControl_FLOW_SLOW)}
 	require.Eventually(t, func() bool { return !spool.Contains("sensor", producer.SessionID(), 1) }, time.Second, time.Millisecond)
-	clock.Advance(99 * time.Millisecond)
+	advanceEventPacingClock(t, clock, 99*time.Millisecond)
 	require.Never(t, func() bool { return len(sent) > 0 }, 10*time.Millisecond, time.Millisecond)
-	clock.Advance(time.Millisecond)
+	advanceEventPacingClock(t, clock, time.Millisecond)
 	receive(2)
 
 	clock.Advance(24 * time.Hour)

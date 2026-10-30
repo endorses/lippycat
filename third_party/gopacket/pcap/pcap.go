@@ -624,6 +624,13 @@ func (p *Handle) SetLinkType(dlt layers.LinkType) error {
 	return p.pcapSetDatalink(dlt)
 }
 
+func validateNativeLinkType(linkType layers.LinkType) error {
+	if linkType > 2147483647 {
+		return fmt.Errorf("link type %d exceeds the native signed 32-bit DLT range", linkType)
+	}
+	return nil
+}
+
 // DatalinkValToName returns pcap_datalink_val_to_name as string
 func DatalinkValToName(dlt int) string {
 	return pcapDatalinkValToName(dlt)

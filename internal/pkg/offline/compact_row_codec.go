@@ -2,6 +2,7 @@ package offline
 
 import (
 	"errors"
+	"math"
 	"reflect"
 )
 
@@ -100,7 +101,7 @@ func (e *compactRowEncoder) row(r *compactRow) {
 	e.endColumn()
 	e.uint(uint64(r.Length), 8)
 	e.endColumn()
-	e.uint(uint64(r.LinkType), 1)
+	e.uint(uint64(r.LinkType), 4)
 	e.endColumn()
 	e.projection(&r.Projection)
 	e.endColumn()
@@ -154,6 +155,13 @@ func (e *compactRowEncoder) projection(p *compactProjection) {
 
 var compactRowMemory = uint64(reflect.TypeOf(compactRow{}).Size())
 
+func validateCompactRowLinkTypes(r *compactRow) error {
+	if r.LinkType > math.MaxUint16 || r.OriginalLink > math.MaxUint16 || r.Context.LinkType > math.MaxUint16 {
+		return errors.New("invalid compact physical link type")
+	}
+	return nil
+}
+
 func encodeCompactRow(r *compactRow, max uint64, prefix int) ([]byte, error) {
 	return encodeCompactRowInto(r, max, prefix, nil)
 }
@@ -171,6 +179,9 @@ func encodeCompactRowWithEnds(r *compactRow, max uint64, prefix int, buffer []by
 
 	if r == nil || prefix < 0 || max > uint64(int(^uint(0)>>1)-prefix) || compactRowMemory > max {
 		return nil, errors.New("invalid compact row or memory budget")
+	}
+	if err := validateCompactRowLinkTypes(r); err != nil {
+		return nil, err
 	}
 	memory := compactRowMemory
 	p := &r.Projection

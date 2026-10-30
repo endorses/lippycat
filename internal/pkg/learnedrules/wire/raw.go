@@ -3,6 +3,7 @@ package wire
 import (
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/learnedrules"
+	"github.com/endorses/lippycat/internal/pkg/packetwire"
 )
 
 func AcceptEvidenceVersions(offered []uint32) []uint32 {
@@ -55,6 +56,9 @@ func (s *PacketStream) LearnedEvidenceVersions() []uint32 {
 	return append([]uint32(nil), s.versions...)
 }
 func (s *PacketStream) Send(batch *data.PacketBatch) error {
+	if err := packetwire.ValidateLegacyLinkTypes(batch); err != nil {
+		return err
+	}
 	if err := ValidateBatchEvidence(batch, s.versions); err != nil {
 		return err
 	}

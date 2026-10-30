@@ -320,6 +320,11 @@ versions as a link capability. Full cooked-v2 support, including typed peer
 negotiation and decoder/interface/transform integration, remains a later checked
 increment. No new dependency or performance gate is needed.
 
+Local capture and offline readers may retain unregistered codes as opaque frames;
+numeric preservation does not establish decoding, matching or cooked-v2 capture
+support. Virtual-interface conversion rejects unsupported wide framing before
+allocation or byte inspection, rather than guessing that it is already raw IP.
+
 The existing vendored `pcap.TestBPFInstruction` fixture failed with libpcap
 1.11.0 because it compared exact compiler instruction order. An isolated archive
 of unchanged commit `ae13886d5171a21e8d7310a47d35311a1c79ef6e` reproduced
@@ -343,7 +348,8 @@ Primary files: [hunter capture manager](../../internal/pkg/hunter/capture/manage
 - [x] Thread snaplen through all live backends; report requested and effective values and fail an explicit unsupported request rather than silently truncating to a smaller backend limit.
 - [x] Preserve captured/original lengths and nanosecond timestamps in affected packet output writers; reject inconsistent metadata or explicit output-header overflow without truncation.
 - [ ] Widen link-type handling end to end and add Linux cooked-v2 decoding/interface identity. Audit capture, envelopes, readers, adapters, protobuf conversion, PCAP writing and consumers for narrowing casts.
-- [ ] Preserve full-width numeric link identity through the shared enum, unknown decoders, wire adapters, readers and temporary indexes; reject unrepresentable output values before writing file headers.
+- [x] Preserve full-width numeric link identity through the shared enum, unknown decoders, wire adapters, readers and temporary indexes; reject unrepresentable output values before writing file headers.
+- [x] Refuse unnegotiated wide-link raw egress at actual peer boundaries, count local best-effort discards without stopping subsequent sends, and preserve reliable pending custody across refusal/recovery.
 - [ ] Add a typed wide-link receive capability before enabling wide raw delivery to processors, relays and packet subscribers. Until negotiated, reject values above 255 visibly and preserve reliable custody.
 - [ ] Add cooked-v2 decoding, capture-host interface identity and correct fragment/ESP framing, then verify all consumers before advertising support.
 - [ ] Replace fixed-order packet replacement with bounded traversal of supported encapsulations. Preserve original bytes/link type and describe each derived view and observation scope.
@@ -573,6 +579,7 @@ Primary modules: [hunter statistics](../../internal/pkg/hunter/stats),
 - [ ] Preserve cumulative capture/process counters through route and buffer replacement; reconstruct durable gauges independently after restart. Saturate counters with sticky markers rather than wrap.
 - [ ] Replace the generic-drop alias to batch-channel loss with actual stage counters and account shutdown/retirement/revocation separately. Successful SIP demotion remains nonloss.
 - [ ] Publish actual slot occupancy/capacity and unique owned bytes from reservation owners. Distinguish absent queues and unavailable/zero-capacity samples in local diagnostics and compatible legacy fields.
+- [x] Synchronize overflow-buffer sequence/stat snapshots with concurrent reads and writes so pending counts remain coherent without a data race.
 - [ ] Publish metric epoch, units, scope, availability and saturation where existing wire fields are insufficient. Use the controlled snapshot barrier to compare heartbeat/batch definitions.
 - [ ] Preserve coherent CPU/RSS/capacity/timestamp sampling and unavailable first CPU sample. Resolve current memory cgroup membership/ancestor limits and changes; distinguish failed RSS/limit reads from measured zero.
 - [ ] Keep reliable progress, attempts/replays, duplicate receipts, retained age/bytes, loss coverage and fault/uncertainty separate; telemetry must never mutate ownership. Handle wall-clock changes and unknown restored age explicitly.
@@ -1029,3 +1036,72 @@ rule. `make manual-check manual` passes 47 tests, translates all 6,026 current
 messages in German/Catalan and builds all three editions. CUDA device and
 privileged live capture qualification remain unexecuted. No dependency or
 wire/storage format changes are introduced.
+
+### Full-width link identity and raw peer boundaries
+
+The shared `layers.LinkType` now retains 32-bit values. Its existing 256-entry
+metadata table remains bounded: unregistered values return an unknown name,
+unknown layer and an error containing the complete numeric code, rather than
+wrapping or indexing past the table. Native DLT setters/compiler entry points
+reject values outside their signed 32-bit argument range before native calls.
+The public native link getter cannot return an error; a negative native value
+remains an unknown full-width value. ARP/DHCP hardware-type fields share the enum,
+so their serializers separately enforce their own 16-/8-bit fields before buffer
+or `FixLengths` mutation.
+
+Classic PCAP readers extract the low 16-bit link code independently of the
+network word's additional information. PCAP/PCAPNG writers validate representable
+file codes before emitting headers or advancing interface state. The bounded
+file readers retain full-width codes and capture context in both endiannesses,
+including compressed/nanosecond classic PCAP. Unknown formats remain opaque;
+this increment adds no SLL2 decoder, capture-host interface extraction, transform
+framing or advertised capability. TAP/TUN conversion rejects unsupported wide
+framing even when the bytes resemble a raw IPv4 packet.
+
+Compact storage is now 2.8 and the differential oracle is version 8. Effective
+compact link codes occupy four bytes; original/context codes remain independent
+four-byte fields. Generic/hot row codecs, column descriptors, raw scans and
+schema fingerprints agree. Completed rows reject file codes above 65535 before
+publication, and physical enum decoding rejects them before assignment. Version-2 temporary locator/raw sort keys use reserved
+padding for full-width codes and explicitly reject older artifacts. Older
+completed caches require rebuilding from source; durable raw/event formats and
+signed content are unchanged.
+
+Raw egress checks cover ordinary hunter streams, upstream queue/send and relay
+paths, reliable origin/relay streams, and packet subscriptions. Without a typed
+receive capability, a value above 255 cannot reach a peer that might narrow it.
+Ordinary forwarding counts the whole rejected batch and continues on its usable
+stream without pacing admission or starting the RPC timeout. Reliable refusal
+establishes no new expected receipt and preserves the exact pending protobuf
+bytes across close/reopen. Packet subscriptions return `FailedPrecondition` for
+an eligible unsupported batch; excluded hunter batches do not terminate them.
+Pure normalized event delivery is unaffected.
+
+Qualification also corrected the earlier packet/event deadline-clock test
+adaptations from `464dca2a`: the first SLOW admission is immediate, and later fake-time advances
+atomically require a live timer. Stopped-timer notifications cannot advance time
+before its replacement is installed. This changes no production pacing behavior.
+Concurrent overflow metrics now take the buffer mutex while reading sequence and
+atomic-stat snapshots; a read/write/metrics race regression exercises real FIFO
+disk operations. The metrics fix does not change retention or disk policy.
+
+Final qualification passes `make GOFLAGS=-p=2 test` for all-tag and LI suites,
+plus `make GOFLAGS=-p=2 build-matrix verify-no-li` for supported role/LI builds,
+vetting and LI exclusion. Full race suites pass for capture, offline, pipeline
+adapters, learned wire, hunter core/capture/overflow/ordinary/reliable forwarding,
+processor core/source/upstream, remote capture, PCAP, TUI components, virtual
+interfaces and the fork's `layers`, `pcapgo` and `pcap` packages. The initial
+forwarding race run exposed the stale fake-timer notification in the earlier
+fixture; full packet/event/overflow race suites pass after its correction, and
+focused packet/event pacing runs each pass ten iterations. Namespace/private
+ownership checks ran outside the sandbox; no live TAP or capture privileges are
+claimed.
+
+The schema/operator guides and manual document opaque unknown frames and the
+legacy raw-peer boundary. Both German and Catalan catalogs translate all 6,028
+current messages. `make manual-check` passes 47 checks and `make manual` builds
+all three editions; the pre-existing mdBook/gettext version warning is unchanged.
+No dependency is added or upgraded. CUDA device and Windows native execution,
+SLL2 decoding/interface/transform integration and typed wide-link negotiation
+remain unexecuted or open as stated above. Broader observation-scope, resource,
+policy, shutdown and delivery tasks remain unchecked.

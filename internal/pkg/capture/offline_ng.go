@@ -148,9 +148,6 @@ func (r *checkedNGReader) Read(p []byte) (int, error) {
 			if r.interfaces > 1 {
 				return 0, fmt.Errorf("PCAPNG with multiple interfaces is unsupported; split interfaces into separate capture files")
 			}
-			if linkType := r.order.Uint16(block[8:10]); linkType > 255 {
-				return 0, fmt.Errorf("unsupported PCAPNG link type %d: packet decoder supports only 8-bit link types", linkType)
-			}
 			r.snaplen = r.order.Uint32(block[12:16])
 			r.linkType = uint32(r.order.Uint16(block[8:10]))
 			r.resolution = 6 // Default applies only when if_tsresol is absent.

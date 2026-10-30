@@ -89,7 +89,7 @@ func RADIUSFromProto(p *data.CapturedPacket) (*radius.Observation, error) {
 		return nil, nil
 	}
 	r := p.Radius
-	if r.Version != 1 || r.ServicePort == 0 || r.ServicePort > 65535 || p.LinkType > 255 {
+	if r.Version != 1 || r.ServicePort == 0 || r.ServicePort > 65535 || p.LinkType > 65535 {
 		return nil, fmt.Errorf("unsupported RADIUS transport profile")
 	}
 	scope, err := radiusScopeFromProto(r.Scope)

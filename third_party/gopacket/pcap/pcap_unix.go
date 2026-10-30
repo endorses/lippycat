@@ -5,6 +5,7 @@
 // that can be found in the LICENSE file in the root of the source
 // tree.
 //
+//go:build !windows
 // +build !windows
 
 package pcap
@@ -381,6 +382,9 @@ func (p *Handle) pcapListDatalinks() (datalinks []Datalink, err error) {
 }
 
 func pcapOpenDead(linkType layers.LinkType, captureLength int) (*Handle, error) {
+	if err := validateNativeLinkType(linkType); err != nil {
+		return nil, err
+	}
 	cptr := C.pcap_open_dead(C.int(linkType), C.int(captureLength))
 	if cptr == nil {
 		return nil, errors.New("error opening dead capture")
@@ -403,6 +407,9 @@ func (p *Handle) pcapDatalink() layers.LinkType {
 }
 
 func (p *Handle) pcapSetDatalink(dlt layers.LinkType) error {
+	if err := validateNativeLinkType(dlt); err != nil {
+		return err
+	}
 	if C.pcap_set_datalink(p.cptr, C.int(dlt)) < 0 {
 		return p.pcapGeterr()
 	}

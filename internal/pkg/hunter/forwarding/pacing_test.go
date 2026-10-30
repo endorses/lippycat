@@ -31,6 +31,12 @@ func awaitPacingTimer(t *testing.T, clock *manualclock.Clock) {
 	}
 }
 
+func advancePacingClock(t *testing.T, clock *manualclock.Clock, elapsed time.Duration) {
+	t.Helper()
+	require.Eventually(t, func() bool { return clock.AdvanceIfScheduled(elapsed) }, time.Second, time.Millisecond,
+		"pacing deadline was not live before advancing the clock")
+}
+
 func TestPersistentSlowDeadlinesForPacketSenders(t *testing.T) {
 	for _, durable := range []bool{false, true} {
 		t.Run(map[bool]string{false: "best_effort", true: "reliable"}[durable], func(t *testing.T) {
@@ -68,10 +74,9 @@ func TestPersistentSlowDeadlinesForPacketSenders(t *testing.T) {
 			}
 			manager.ReleaseAdmission()
 			awaitSend(t, stream.sent)
-			awaitPacingTimer(t, clock)
-			clock.Advance(99 * time.Millisecond)
+			advancePacingClock(t, clock, 99*time.Millisecond)
 			require.Never(t, func() bool { return len(stream.sent) > 0 }, 10*time.Millisecond, time.Millisecond)
-			clock.Advance(time.Millisecond)
+			advancePacingClock(t, clock, time.Millisecond)
 			awaitSend(t, stream.sent)
 
 			// Idle time never leaves a buffered tick that can release a second burst.
@@ -214,11 +219,10 @@ func TestSlowDeadlineSurvivesPacketConnectionGeneration(t *testing.T) {
 			second, secondStream, cancelSecond := start()
 			defer cancelSecond()
 			queue <- &pipeline.PacketBatch{Sequence: 2}
-			awaitPacingTimer(t, clock)
 			require.Never(t, func() bool { return len(secondStream.sent) > 0 }, 10*time.Millisecond, time.Millisecond)
-			clock.Advance(74 * time.Millisecond)
+			advancePacingClock(t, clock, 74*time.Millisecond)
 			require.Never(t, func() bool { return len(secondStream.sent) > 0 }, 10*time.Millisecond, time.Millisecond)
-			clock.Advance(time.Millisecond)
+			advancePacingClock(t, clock, time.Millisecond)
 			awaitSend(t, secondStream.sent)
 			cancelSecond()
 			second.Wait()

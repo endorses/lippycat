@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	"github.com/endorses/lippycat/api/gen/data"
+	"github.com/endorses/lippycat/internal/pkg/packetwire"
 )
 
 // OpenReliablePacketStream uses the committed management route and registration.
@@ -32,6 +33,15 @@ type reliableGenerationStream struct {
 	data.ReliablePacketService_StreamReliablePacketsClient
 	once    sync.Once
 	cleanup func()
+}
+
+func (s *reliableGenerationStream) Send(message *data.ReliablePacketMessage) error {
+	if message != nil {
+		if err := packetwire.ValidateLegacyLinkTypes(message.Batch); err != nil {
+			return err
+		}
+	}
+	return s.ReliablePacketService_StreamReliablePacketsClient.Send(message)
 }
 
 func (s *reliableGenerationStream) CloseSend() error {

@@ -17,6 +17,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/grpcpool"
 	learnedwire "github.com/endorses/lippycat/internal/pkg/learnedrules/wire"
 	"github.com/endorses/lippycat/internal/pkg/logger"
+	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/tlsutil"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
@@ -637,6 +638,11 @@ func (m *Manager) TryForward(batch *data.PacketBatch) bool {
 		logger.Warn("Upstream packet forwarding rejected", "error", err)
 		return false
 	}
+	if err := packetwire.ValidateLegacyLinkTypes(batch); err != nil {
+		m.recordDropped(batch, "raw link type unsupported by peer contract")
+		logger.Warn("Upstream packet forwarding rejected", "error", err)
+		return false
+	}
 	m.mu.Lock()
 	generation := m.generation
 	m.mu.Unlock()
@@ -731,6 +737,12 @@ func (m *Manager) sendBatches(generation *connection) {
 			}
 			if err := m.validateTransport(); err != nil {
 				m.recordDropped(batch, "transport policy rejected send")
+				logger.Warn("Upstream packet send rejected", "error", err)
+				m.disconnectGeneration(generation)
+				return
+			}
+			if err := packetwire.ValidateLegacyLinkTypes(batch); err != nil {
+				m.recordDropped(batch, "raw link type unsupported by peer contract")
 				logger.Warn("Upstream packet send rejected", "error", err)
 				m.disconnectGeneration(generation)
 				return

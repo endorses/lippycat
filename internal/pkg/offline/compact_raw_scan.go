@@ -155,7 +155,7 @@ func (q *diskQuery) iterateCompactRaw(ctx context.Context, visit func(RawRecord)
 		if _, err := row.source(d.compact); err != nil {
 			return err
 		}
-		if err := validateCompactContext(row.Context, row.OriginalLink); err != nil {
+		if err := validateCompactContext(row.Context, row.OriginalLink, row.LinkType); err != nil {
 			return err
 		}
 		descriptor, err := d.compact.registry.Describe(row.Locator.BackingID)

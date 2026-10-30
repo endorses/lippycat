@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/types"
+	"github.com/google/gopacket/layers"
 )
 
 // The declaration-order oracle format is little endian. The 32-byte frame has magic, version, kind,
@@ -31,6 +32,7 @@ type detailWire struct {
 }
 
 var timestampType = reflect.TypeOf(time.Time{})
+var physicalLinkType = reflect.TypeOf(layers.LinkType(0))
 
 // recordFields borrows record fields in declaration-order wire order, avoiding a second
 // boxed copy of PacketDisplay. The framing code does not retain these values.
@@ -166,6 +168,9 @@ func (e *encoder) number(n uint64) error {
 	return e.put(b[:])
 }
 func (e *encoder) value(v reflect.Value) error {
+	if v.Type() == physicalLinkType && v.Uint() > math.MaxUint16 {
+		return fmt.Errorf("invalid offline physical link type")
+	}
 	if v.Type() == timestampType {
 		t := v.Interface().(time.Time)
 		if err := e.number(uint64(t.Unix())); err != nil {
@@ -405,6 +410,9 @@ func (d *decoder) value(v reflect.Value) error {
 		}
 		if v.OverflowUint(n) {
 			return fmt.Errorf("offline integer overflow")
+		}
+		if v.Type() == physicalLinkType && n > math.MaxUint16 {
+			return fmt.Errorf("invalid offline physical link type")
 		}
 		v.SetUint(n)
 	case reflect.Float64:

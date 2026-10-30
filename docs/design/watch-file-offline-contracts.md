@@ -145,7 +145,7 @@ container allocation before allocating; checksummed 32-byte frames replace the
 provisional 20-byte JSON frames. The schema layout is pinned by a recursive
 fingerprint test, so changing protocol metadata cannot silently change storage.
 
-Oracle schema 7 private session directories contain separate `summaries`, `details`, `offsets`,
+Oracle schema 8 private session directories contain separate `summaries`, `details`, `offsets`,
 query match vectors and completion manifests. Summary/detail streams use the
 16-byte `LCODATA` header, and offsets use kind 3 followed by fixed 32-byte
 entries: summary offset/length and detail offset/length, all little-endian uint64.
@@ -224,8 +224,13 @@ for the change superseding the initial strict-rejection policy.
 
 ## Compact source index contracts
 
-The compact source index is the production backend for `watch file`.
-Oracle schema 7 remains a differential test backend. Milestone B publishes a
+The compact source index is the production backend for `watch file`, currently
+schema 2.8. Its effective link-type column uses four bytes instead of the
+previous one-byte column, preserving the full 16-bit file code. Unregistered
+link codes remain opaque; retaining them does not add protocol or SLL2 decoding.
+Earlier temporary datasets must be rebuilt by reopening the original captures;
+there is no persisted-session migration.
+Oracle schema 8 remains a differential test backend. Milestone B publishes a
 complete immutable base before ordered analysis and a separate completed revision
 after finalized metadata. See the
 [full field inventory](watch-file-packet-field-inventory.md) and

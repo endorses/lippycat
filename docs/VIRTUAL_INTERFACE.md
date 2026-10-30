@@ -6,6 +6,11 @@ lippycat can create virtual network interfaces (TAP/TUN) to expose filtered pack
 
 **Status:** Production-ready (Linux only, v0.2.10+)
 
+Virtual-interface conversion rejects unsupported capture link codes above 255
+instead of treating their bytes as raw IP. This includes code 276; retaining an
+opaque frame in local capture or PCAP storage does not enable TAP/TUN injection
+for that framing.
+
 ## Quick Start
 
 ```bash
@@ -36,6 +41,7 @@ wireshark -i lc0
 ```
 
 **Benefits:**
+
 - No need to pre-filter with tcpdump/editcap
 - Real-time filtering during replay
 - Works with lippycat's protocol analyzers (VoIP call tracking, etc.)
@@ -57,6 +63,7 @@ snort -i lc0 -c voip-rules.conf &
 ```
 
 **Benefits:**
+
 - VoIP-specific protocol detection before tool integration
 - Multiple tools can consume the same stream
 - Pre-filtered stream reduces tool overhead
@@ -82,6 +89,7 @@ wireshark -i lc0
 ```
 
 **Benefits:**
+
 - Centralized monitoring of geographically distributed capture
 - Single Wireshark instance shows traffic from all hunters
 - Encrypted transmission between sites (TLS)
@@ -101,6 +109,7 @@ snort -i lc0 -c /etc/snort/snort.conf -A full
 ```
 
 **Benefits:**
+
 - Reduced IDS overhead (pre-filtered stream)
 - Protocol-specific rules can focus on relevant traffic
 - Works with any IDS/IPS that supports network interfaces
@@ -143,11 +152,13 @@ virtual_interface:
 **Default mode.** Injects full Ethernet frames with reconstructed MAC headers.
 
 **Use when:**
+
 - Full packet visibility needed
 - Protocol dissectors require Ethernet headers
 - General-purpose analysis in Wireshark
 
 **Example:**
+
 ```bash
 sudo lc sniff voip -i eth0 --virtual-interface --vif-type tap
 ```
@@ -157,11 +168,13 @@ sudo lc sniff voip -i eth0 --virtual-interface --vif-type tap
 Strips Ethernet headers, injects IP packets only.
 
 **Use when:**
+
 - IP-layer analysis only
 - Slightly lower overhead needed
 - Routing integration
 
 **Example:**
+
 ```bash
 sudo lc sniff voip -i eth0 --virtual-interface --vif-type tun
 ```
@@ -185,6 +198,7 @@ lc sniff voip -i eth0 --virtual-interface
 ```
 
 **Benefits:**
+
 - No need to run entire process as root
 - Capability is dropped after interface creation
 - Follows principle of least privilege
@@ -196,6 +210,7 @@ sudo lc sniff voip -i eth0 --virtual-interface
 ```
 
 **Drawbacks:**
+
 - Entire process runs with root privileges
 - Increases security risk
 - Not necessary with file capabilities
@@ -252,13 +267,13 @@ zeek -i lc0 /usr/share/zeek/site/local.zeek
 
 ## Performance Characteristics
 
-| Metric | Value | Notes |
-|--------|-------|-------|
-| Injection rate | 546k pps | Measured with batch processing |
-| Latency (avg) | 1.83µs | Capture → TAP write |
-| Memory/packet | 1177 bytes | Buffered channel overhead |
-| Queue size | 4096 packets | Configurable via `--vif-buffer-size` |
-| Drop rate | < 0.1% | Under normal load (< 100k pps) |
+| Metric         | Value        | Notes                                |
+| -------------- | ------------ | ------------------------------------ |
+| Injection rate | 546k pps     | Measured with batch processing       |
+| Latency (avg)  | 1.83µs       | Capture → TAP write                  |
+| Memory/packet  | 1177 bytes   | Buffered channel overhead            |
+| Queue size     | 4096 packets | Configurable via `--vif-buffer-size` |
+| Drop rate      | < 0.1%       | Under normal load (< 100k pps)       |
 
 **Tuning for higher throughput:**
 
@@ -283,29 +298,32 @@ tcpdump -i lc0 -tttt -n
 ```
 
 **How it works:**
+
 - Calculates inter-packet delays from PCAP timestamps
 - Sleeps between injections to match original timing
 - Useful for realistic traffic replay scenarios
 
 **Comparison with tcpreplay:**
 
-| Feature | lippycat | tcpreplay |
-|---------|----------|-----------|
-| Filtering during replay | ✅ Yes | ❌ No (requires pre-filtering) |
-| Protocol analysis | ✅ Yes (VoIP call tracking) | ❌ No |
-| Timing preservation | ✅ Yes | ✅ Yes |
-| Speed multiplier | ❌ No (Phase 3) | ✅ Yes |
+| Feature                 | lippycat                    | tcpreplay                      |
+| ----------------------- | --------------------------- | ------------------------------ |
+| Filtering during replay | ✅ Yes                      | ❌ No (requires pre-filtering) |
+| Protocol analysis       | ✅ Yes (VoIP call tracking) | ❌ No                          |
+| Timing preservation     | ✅ Yes                      | ✅ Yes                         |
+| Speed multiplier        | ❌ No (Phase 3)             | ✅ Yes                         |
 
 ## Troubleshooting
 
 ### Permission Denied
 
 **Symptom:**
+
 ```
 ERROR Failed to create virtual interface: permission denied
 ```
 
 **Solution:**
+
 ```bash
 # Option 1: File capabilities
 sudo setcap cap_net_admin+ep /usr/local/bin/lc
@@ -317,6 +335,7 @@ sudo lc sniff voip -i eth0 --virtual-interface
 ### Interface Already Exists
 
 **Symptom:**
+
 ```
 ERROR Failed to create virtual interface: file exists
 ```
@@ -324,6 +343,7 @@ ERROR Failed to create virtual interface: file exists
 **Cause:** Interface `lc0` already exists from previous run.
 
 **Solution:**
+
 ```bash
 # Delete existing interface
 sudo ip link delete lc0
@@ -337,11 +357,13 @@ lc sniff voip -i eth0 --virtual-interface --vif-name lc-voip0
 **Symptom:** Wireshark shows interface but no packets.
 
 **Possible causes:**
+
 1. **Startup delay:** Wait 3 seconds for injection to start (default `--vif-startup-delay`)
 2. **Filters:** Packets may be filtered out by lippycat's filters (e.g., `--sipuser` filter)
 3. **Permissions:** Wireshark may need `CAP_NET_RAW` to capture
 
 **Solution:**
+
 ```bash
 # Reduce startup delay for testing
 lc sniff voip -i eth0 --virtual-interface --vif-startup-delay 1s
@@ -357,6 +379,7 @@ sudo setcap cap_net_raw+ep /usr/bin/dumpcap
 **Cause:** Injection queue overflow (consumer too slow or buffer too small).
 
 **Solution:**
+
 ```bash
 # Increase buffer size
 lc sniff voip -i eth0 --virtual-interface --vif-buffer-size 16384
@@ -372,6 +395,7 @@ lc sniff voip -i eth0 --virtual-interface --bpf "not icmp"
 **Cause:** Unclean shutdown (SIGKILL, crash).
 
 **Solution:**
+
 ```bash
 # Manual cleanup
 sudo ip link delete lc0
@@ -381,15 +405,16 @@ sudo ip link delete lc0
 
 ## Platform Support
 
-| Platform | TAP | TUN | Status |
-|----------|-----|-----|--------|
-| Linux    | ✅  | ✅  | Production |
+| Platform | TAP | TUN | Status      |
+| -------- | --- | --- | ----------- |
+| Linux    | ✅  | ✅  | Production  |
 | macOS    | ❌  | ❌  | Unsupported |
 | Windows  | ❌  | ❌  | Unsupported |
 
 **Workarounds for unsupported platforms:**
 
 ### macOS
+
 ```bash
 # Use Docker with Linux VM
 docker run -it --rm --privileged --network host \
@@ -398,6 +423,7 @@ docker run -it --rm --privileged --network host \
 ```
 
 ### Windows
+
 ```bash
 # Use WSL2 (full Linux kernel support)
 wsl --install
@@ -465,12 +491,14 @@ wireshark -i lc-central
 **Limitation:** Original packet timestamps are not preserved when injecting packets into TAP/TUN interfaces.
 
 **Technical Details:**
+
 - When packets are written to `/dev/net/tun`, the Linux kernel assigns them the **current time** as their timestamp
 - There is no standard mechanism in Linux to set custom timestamps for injected packets through TAP/TUN devices
 - Tools capturing from the virtual interface (tcpdump, Wireshark) will see "now" timestamps, not the original capture timestamps
 - This applies to both live capture and PCAP replay modes
 
 **Impact:**
+
 - **PCAP replay:** When replaying a PCAP file with `lc sniff voip -r capture.pcap --virtual-interface`, timestamps in the output will reflect the replay time, not the original capture time
 - **Distributed mode:** Timestamps reflect when packets arrive at the processor, not when they were captured by hunters
 - **Timing analysis:** Inter-packet timing is preserved (via `--vif-replay-timing`), but absolute timestamps are not
@@ -478,12 +506,14 @@ wireshark -i lc-central
 **Workarounds:**
 
 1. **Use timing replay mode** for inter-packet delay preservation:
+
    ```bash
    # Preserves relative timing between packets (tcpreplay-like)
    sudo lc sniff voip -r capture.pcap --virtual-interface --vif-replay-timing
    ```
 
 2. **Write PCAP directly** instead of using virtual interface:
+
    ```bash
    # Preserves original timestamps in PCAP file
    lc sniff voip -r original.pcap --sipuser alice -w filtered.pcap
@@ -497,6 +527,7 @@ wireshark -i lc-central
    ```
 
 **Why this is a kernel limitation:**
+
 - TAP/TUN interfaces are designed for **packet injection**, not **packet replay with historical timestamps**
 - The kernel's `struct sk_buff` (socket buffer) timestamp is set by the network driver/stack based on packet arrival time
 - SO_TIMESTAMPING socket options control **how** timestamps are generated (hardware/software), but not the timestamp **value**
@@ -506,6 +537,7 @@ wireshark -i lc-central
   - There's no mechanism to embed PCAP-NG metadata blocks into kernel network packets
 
 **Future Research:**
+
 - Linux kernel patches to support custom timestamp injection (would require kernel changes)
 - AF_XDP-based alternatives with custom timestamp control (experimental)
 - User-space packet processing frameworks (DPDK, netmap) with timestamp control

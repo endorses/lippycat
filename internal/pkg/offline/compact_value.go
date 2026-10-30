@@ -13,7 +13,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/types"
 )
 
-// Schema-v2 field order remains the prefix of schema-v2.6, independent of Go
+// Schema-v2 field order remains the prefix of schema-v2.8, independent of Go
 // declaration order. Packet observation-domain fields are appended to rows.
 // Field additions require an explicit schema-version decision. Integer
 // widths follow the declared fixed-width types; Go int is always signed 64-bit.
@@ -171,6 +171,9 @@ func decodeCompactValue(data []byte, target any, max uint64) error {
 }
 
 func (e *compactEncoder) value(v reflect.Value) error {
+	if v.Type() == physicalLinkType && v.Uint() > math.MaxUint16 {
+		return fmt.Errorf("invalid compact physical link type")
+	}
 	if v.Type() == compactProjectionType {
 		presence := v.Field(compactProjectionPresenceIndex).Uint()
 		if presence & ^uint64(31) != 0 {
@@ -383,6 +386,9 @@ func (d *compactDecoder) value(v reflect.Value) error {
 		if v.OverflowUint(n) {
 			return fmt.Errorf("compact integer overflow")
 		}
+		if v.Type() == physicalLinkType && n > math.MaxUint16 {
+			return fmt.Errorf("invalid compact physical link type")
+		}
 		v.SetUint(n)
 	case reflect.Float64:
 		n, err := d.number()
@@ -480,6 +486,11 @@ func (d *compactDecoder) value(v reflect.Value) error {
 // encodeCompactFields returns schema-ordered top-level columns. Concatenating
 // the returned fields is exactly encodeCompactValue's row representation.
 func encodeCompactFields(value any, max uint64) ([][]byte, error) {
+	if row, ok := value.(compactRow); ok {
+		if err := validateCompactRowLinkTypes(&row); err != nil {
+			return nil, err
+		}
+	}
 	v := reflect.ValueOf(value)
 	if !v.IsValid() {
 		return nil, fmt.Errorf("invalid compact column value")

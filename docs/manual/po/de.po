@@ -208,8 +208,8 @@ msgstr "Beispiel"
 #: src/appendices/bpf-reference.md:13 src/appendices/bpf-reference.md:25
 #: src/appendices/bpf-reference.md:48 src/appendices/command-reference.md:250
 #: src/appendices/command-reference.md:1330
-#: src/appendices/config-reference.md:173 src/part3-distributed/hunt.md:327
-#: src/part3-distributed/hunt.md:389 src/part4-administration/cli-admin.md:501
+#: src/appendices/config-reference.md:173 src/part3-distributed/hunt.md:329
+#: src/part3-distributed/hunt.md:391 src/part4-administration/cli-admin.md:501
 #: src/part5-advanced/structured-protocol-logs.md:41
 #: src/part5-advanced/troubleshooting.md:435
 msgid "Meaning"
@@ -3803,7 +3803,7 @@ msgid "`5m`"
 msgstr "`5m`"
 
 #: src/appendices/command-reference.md:304
-#: src/part2-local-capture/watch-local.md:313
+#: src/part2-local-capture/watch-local.md:315
 msgid "Commands"
 msgstr "Befehle"
 
@@ -8079,7 +8079,7 @@ msgstr ""
 msgid "`voip.enable_state_tcp_timeouts`"
 msgstr "`voip.enable_state_tcp_timeouts`"
 
-#: src/appendices/config-reference.md:360 src/part3-distributed/hunt.md:323
+#: src/appendices/config-reference.md:360 src/part3-distributed/hunt.md:325
 msgid "Flow Control"
 msgstr "Flusssteuerung"
 
@@ -8121,7 +8121,7 @@ msgstr "`voip.memory_optimization`"
 
 #: src/appendices/config-reference.md:369
 #: src/part1-foundations/installation.md:74
-#: src/part2-local-capture/sniff.md:499 src/part3-distributed/hunt.md:435
+#: src/part2-local-capture/sniff.md:499 src/part3-distributed/hunt.md:437
 #: src/part5-advanced/performance.md:231
 msgid "GPU Acceleration"
 msgstr "GPU-Beschleunigung"
@@ -14164,7 +14164,7 @@ msgstr ""
 "mit `lc process`](../part3-distributed/process.md) und [Eigenständiger "
 "Betrieb mit `lc tap`](../part3-distributed/tap.md)."
 
-#: src/part2-local-capture/sniff.md:466 src/part3-distributed/hunt.md:381
+#: src/part2-local-capture/sniff.md:466 src/part3-distributed/hunt.md:383
 msgid "Performance Tuning"
 msgstr "Leistungsoptimierung"
 
@@ -14189,7 +14189,7 @@ msgstr "Geeignet für"
 msgid "Memory Budget"
 msgstr "Speicherbudget"
 
-#: src/part2-local-capture/sniff.md:472 src/part3-distributed/hunt.md:429
+#: src/part2-local-capture/sniff.md:472 src/part3-distributed/hunt.md:431
 msgid "Profile"
 msgstr "Profil"
 
@@ -14217,7 +14217,7 @@ msgstr "`throughput`"
 msgid "200 MB"
 msgstr "200 MB"
 
-#: src/part2-local-capture/sniff.md:476 src/part3-distributed/hunt.md:431
+#: src/part2-local-capture/sniff.md:476 src/part3-distributed/hunt.md:433
 msgid "Real-time analysis"
 msgstr "Echtzeitanalyse"
 
@@ -15220,7 +15220,7 @@ msgstr ""
 "und die gespeicherte Ereignishistorie; konfigurieren Sie den Offline-"
 "Speicher über die oben genannten Flags oder YAML-Schlüssel."
 
-#: src/part2-local-capture/watch-local.md:257
+#: src/part2-local-capture/watch-local.md:259
 msgid ""
 "Disk accounting includes summaries, details, offsets, manifests, event "
 "records, and query files; the ready and replacement datasets share the "
@@ -15275,7 +15275,7 @@ msgstr ""
 "kann den Zugriff über das eigene Handle erhalten, sofern das Betriebssystem "
 "dies unterstützt."
 
-#: src/part2-local-capture/watch-local.md:275
+#: src/part2-local-capture/watch-local.md:277
 msgid ""
 "Choose `--offline-backing-policy snapshot` to create validated private "
 "input copies before indexing. Their full size counts against the disk "
@@ -15295,7 +15295,7 @@ msgstr ""
 "Quellintegritätsprüfungen; lassen Sie Eingaben während der "
 "Hintergrundanalyse und aller gepinnten Exporte unverändert."
 
-#: src/part2-local-capture/watch-local.md:238
+#: src/part2-local-capture/watch-local.md:240
 msgid ""
 "Press `w` to export the last completed matching query (or all packets with "
 "no packet filter). Export streams a fixed snapshot to nanosecond PCAP, "
@@ -15320,11 +15320,11 @@ msgstr ""
 "Ziel und entfernen temporäre Ausgaben. Der Export benötigt zusätzlichen "
 "freien Platz beim Ziel, außerhalb des Plattenbudgets der Sitzung."
 
-#: src/part2-local-capture/watch-local.md:248
+#: src/part2-local-capture/watch-local.md:250
 msgid "TLS Decryption"
 msgstr "TLS-Entschlüsselung"
 
-#: src/part2-local-capture/watch-local.md:250
+#: src/part2-local-capture/watch-local.md:252
 msgid ""
 "If you have a TLS key log file (e.g., from `SSLKEYLOGFILE` environment "
 "variable), you can decrypt HTTPS traffic in file analysis:"
@@ -15333,31 +15333,31 @@ msgstr ""
 "Umgebungsvariable `SSLKEYLOGFILE`), können Sie HTTPS-Verkehr bei der "
 "Dateianalyse entschlüsseln:"
 
-#: src/part2-local-capture/watch-local.md:258
+#: src/part2-local-capture/watch-local.md:260
 msgid "TUI Features"
 msgstr "TUI-Funktionen"
 
-#: src/part2-local-capture/watch-local.md:272
+#: src/part2-local-capture/watch-local.md:274
 msgid "Statistics Tab"
 msgstr "Statistics-Tab"
 
-#: src/part2-local-capture/watch-local.md:274
+#: src/part2-local-capture/watch-local.md:276
 msgid "Press `Alt+3` to view real-time traffic statistics:"
 msgstr "Drücken Sie `Alt+3`, um Verkehrsstatistiken in Echtzeit anzuzeigen:"
 
-#: src/part2-local-capture/watch-local.md:276
+#: src/part2-local-capture/watch-local.md:278
 msgid "Protocol breakdown and packet counts"
 msgstr "Protokollverteilung und Paketzahlen"
 
-#: src/part2-local-capture/watch-local.md:277
+#: src/part2-local-capture/watch-local.md:279
 msgid "Traffic rates"
 msgstr "Verkehrsraten"
 
-#: src/part2-local-capture/watch-local.md:278
+#: src/part2-local-capture/watch-local.md:280
 msgid "Distributed node statistics (when connected to processors)"
 msgstr "Statistiken verteilter Knoten (bei Verbindung mit Prozessoren)"
 
-#: src/part2-local-capture/watch-local.md:280
+#: src/part2-local-capture/watch-local.md:282
 msgid ""
 "The packet-detail view is deliberately bounded during live capture. Exact "
 "ingress counters continue to account for every valid packet, while the "
@@ -15379,7 +15379,7 @@ msgstr ""
 "durchgehenden Detailerhalt ab dem gültigen TUI-Eingang; sie messen weder die "
 "Integrität der Erfassung noch in PCAP geschriebene Pakete."
 
-#: src/part2-local-capture/watch-local.md:289
+#: src/part2-local-capture/watch-local.md:291
 msgid ""
 "Recognized SIP packets bypass adaptive detail sampling, but they can still "
 "be lost at the later batch-queue or pending-ring stages. Offline PCAP replay "
@@ -15391,7 +15391,7 @@ msgstr ""
 "Die Offline-PCAP-Wiedergabe nutzt einen getrennten Pfad, der alle "
 "ausstehenden Pakete erhält und keine Live-Ringpuffer-Verdrängung übernimmt."
 
-#: src/part2-local-capture/watch-local.md:293
+#: src/part2-local-capture/watch-local.md:295
 msgid ""
 "All of these TUI counters are cumulative for the current session. Do not add "
 "successive snapshots. A low retained percentage means packet rows are an "
@@ -15405,7 +15405,7 @@ msgstr ""
 "für Verkehrsraten und eine PCAP-Ausgabe, wenn vollständige Paketnachweise "
 "erforderlich sind."
 
-#: src/part2-local-capture/watch-local.md:298
+#: src/part2-local-capture/watch-local.md:300
 msgid ""
 "Toggle between Overview and Distributed sub-views with `v` or the `1`/`2` "
 "keys. Export statistics to JSON with `e`."
@@ -15413,44 +15413,44 @@ msgstr ""
 "Wechseln Sie mit `v` oder den Tasten `1`/`2` zwischen den Unteransichten "
 "Overview und Distributed. Exportieren Sie Statistiken mit `e` als JSON."
 
-#: src/part2-local-capture/watch-local.md:300
+#: src/part2-local-capture/watch-local.md:302
 msgid "Settings Tab"
 msgstr "Settings-Tab"
 
-#: src/part2-local-capture/watch-local.md:302
+#: src/part2-local-capture/watch-local.md:304
 msgid "Press `Alt+4` to view and modify capture settings:"
 msgstr ""
 "Drücken Sie `Alt+4`, um Erfassungseinstellungen anzuzeigen und zu ändern:"
 
-#: src/part2-local-capture/watch-local.md:304
+#: src/part2-local-capture/watch-local.md:306
 msgid "Interface selection"
 msgstr "Schnittstellenauswahl"
 
-#: src/part2-local-capture/watch-local.md:305
+#: src/part2-local-capture/watch-local.md:307
 msgid "BPF filter configuration"
 msgstr "BPF-Filterkonfiguration"
 
-#: src/part2-local-capture/watch-local.md:307
+#: src/part2-local-capture/watch-local.md:309
 msgid "Help Tab"
 msgstr "Help-Tab"
 
-#: src/part2-local-capture/watch-local.md:309
+#: src/part2-local-capture/watch-local.md:311
 msgid "Press `?` to open the searchable help system:"
 msgstr "Drücken Sie `?`, um das durchsuchbare Hilfesystem zu öffnen:"
 
-#: src/part2-local-capture/watch-local.md:311
+#: src/part2-local-capture/watch-local.md:313
 msgid "Keybindings reference"
 msgstr "Tastenkürzelreferenz"
 
-#: src/part2-local-capture/watch-local.md:312
+#: src/part2-local-capture/watch-local.md:314
 msgid "Filter syntax"
 msgstr "Filtersyntax"
 
-#: src/part2-local-capture/watch-local.md:314
+#: src/part2-local-capture/watch-local.md:316
 msgid "Workflows"
 msgstr "Arbeitsabläufe"
 
-#: src/part2-local-capture/watch-local.md:316
+#: src/part2-local-capture/watch-local.md:318
 msgid ""
 "Search with `/`, navigate results with `n`/`N`. Jump to sections with `1`\\-"
 "`4`."
@@ -15458,11 +15458,11 @@ msgstr ""
 "Suchen Sie mit `/` und navigieren Sie mit `n`/`N` durch die Ergebnisse. "
 "Springen Sie mit `1`\\-`4` zu Abschnitten."
 
-#: src/part2-local-capture/watch-local.md:318
+#: src/part2-local-capture/watch-local.md:320
 msgid "Toast Notifications"
 msgstr "Kurzbenachrichtigungen"
 
-#: src/part2-local-capture/watch-local.md:320
+#: src/part2-local-capture/watch-local.md:322
 msgid ""
 "Status messages appear as toast notifications at the bottom of the screen, "
 "auto-dismissing after 2-5 seconds. Types include success (green), error "
@@ -15475,11 +15475,11 @@ msgstr ""
 "Meldungen ersetzen einander — beispielsweise ersetzt „Resumed“ die Meldung "
 "„Paused“."
 
-#: src/part2-local-capture/watch-local.md:322
+#: src/part2-local-capture/watch-local.md:324
 msgid "Saving Packets"
 msgstr "Pakete speichern"
 
-#: src/part2-local-capture/watch-local.md:324
+#: src/part2-local-capture/watch-local.md:326
 msgid ""
 "Press `w` on the Capture tab to save displayed packets to a PCAP file. A "
 "file dialog opens to choose the output path. Press `w` again to stop "
@@ -15489,7 +15489,7 @@ msgstr ""
 "speichern. Ein Dateidialog öffnet sich zur Wahl des Ausgabepfads. Drücken "
 "Sie erneut `w`, um das Schreiben des Streams in die Datei zu stoppen."
 
-#: src/part2-local-capture/watch-local.md:328
+#: src/part2-local-capture/watch-local.md:330
 msgid ""
 "Now that you're comfortable with local capture (CLI and TUI), you're ready "
 "to learn about distributed capture in [Part III](../part3-distributed/"
@@ -16458,19 +16458,19 @@ msgstr ""
 msgid "For quick local testing without TLS:"
 msgstr "Für schnelle lokale Tests ohne TLS:"
 
-#: src/part3-distributed/hunt.md:137
+#: src/part3-distributed/hunt.md:139
 msgid "Start the processor in insecure mode (testing only):"
 msgstr "Prozessor im unsicheren Modus starten (nur für Tests):"
 
-#: src/part3-distributed/hunt.md:145
+#: src/part3-distributed/hunt.md:147
 msgid "Then start the hunter in insecure mode (testing only):"
 msgstr "Anschließend Hunter im unsicheren Modus starten (nur für Tests):"
 
-#: src/part3-distributed/hunt.md:153
+#: src/part3-distributed/hunt.md:155
 msgid "Protocol-Specific Hunters"
 msgstr "Protokollspezifische Hunter"
 
-#: src/part3-distributed/hunt.md:155
+#: src/part3-distributed/hunt.md:157
 msgid ""
 "Like `sniff`, `hunt` has protocol subcommands that add specialized filtering "
 "and analysis."
@@ -16478,11 +16478,11 @@ msgstr ""
 "Wie `sniff` besitzt `hunt` Protokollunterbefehle, die spezialisierte "
 "Filterung und Analyse ergänzen."
 
-#: src/part3-distributed/hunt.md:157
+#: src/part3-distributed/hunt.md:159
 msgid "VoIP Hunter (`hunt voip`)"
 msgstr "VoIP-Hunter (`hunt voip`)"
 
-#: src/part3-distributed/hunt.md:159
+#: src/part3-distributed/hunt.md:161
 msgid ""
 "The VoIP hunter is the most commonly used mode. It captures SIP/RTP traffic "
 "with intelligent call buffering — packets are held locally until a call "
@@ -16495,31 +16495,31 @@ msgstr ""
 "Anrufe werden am Netzwerkrand verworfen, wodurch die Bandbreite um über 90 % "
 "sinkt."
 
-#: src/part3-distributed/hunt.md:161
+#: src/part3-distributed/hunt.md:163
 msgid "VoIP hunter with TLS:"
 msgstr "VoIP-Hunter mit TLS:"
 
-#: src/part3-distributed/hunt.md:169
+#: src/part3-distributed/hunt.md:171
 msgid "VoIP hunter with BPF optimization for a specific SIP port:"
 msgstr "VoIP-Hunter mit BPF-Optimierung für einen bestimmten SIP-Port:"
 
-#: src/part3-distributed/hunt.md:193
+#: src/part3-distributed/hunt.md:195
 msgid "VoIP hunter with a custom RTP port range:"
 msgstr "VoIP-Hunter mit eigenem RTP-Portbereich:"
 
-#: src/part3-distributed/hunt.md:202
+#: src/part3-distributed/hunt.md:204
 msgid "VoIP hunter with mutual TLS:"
 msgstr "VoIP-Hunter mit gegenseitigem TLS:"
 
-#: src/part3-distributed/hunt.md:224
+#: src/part3-distributed/hunt.md:226
 msgid "Hunter captures SIP and RTP packets"
 msgstr "Hunter erfasst SIP- und RTP-Pakete"
 
-#: src/part3-distributed/hunt.md:225
+#: src/part3-distributed/hunt.md:227
 msgid "Packets are buffered locally, grouped by SIP Call-ID"
 msgstr "Pakete werden lokal nach SIP Call-ID gruppiert gepuffert"
 
-#: src/part3-distributed/hunt.md:226
+#: src/part3-distributed/hunt.md:228
 msgid ""
 "Filter subscription receives filters from the processor (SIP user, phone "
 "number, IP)"
@@ -16527,18 +16527,18 @@ msgstr ""
 "Filterabonnement empfängt Filter vom Prozessor (SIP-Benutzer, Telefonnummer, "
 "IP)"
 
-#: src/part3-distributed/hunt.md:227
+#: src/part3-distributed/hunt.md:229
 msgid "Buffered packets are matched against filters"
 msgstr "Gepufferte Pakete werden mit Filtern abgeglichen"
 
-#: src/part3-distributed/hunt.md:228
+#: src/part3-distributed/hunt.md:230
 msgid ""
 "Only matched calls are forwarded — SIP signaling and associated RTP media"
 msgstr ""
 "Nur passende Anrufe werden weitergeleitet — SIP-Signalisierung und "
 "zugehörige RTP-Medien"
 
-#: src/part3-distributed/hunt.md:230
+#: src/part3-distributed/hunt.md:232
 msgid ""
 "Filters are managed centrally by the processor and pushed to hunters. "
 "Hunters don't configure call filters locally. Use `lc set filter` / `lc rm "
@@ -16550,76 +16550,76 @@ msgstr ""
 "rm filter` für Änderungen im laufenden Betrieb; zur CLI-Administration siehe "
 "[Kapitel 10](../part4-administration/cli-admin.md)."
 
-#: src/part3-distributed/hunt.md:232
+#: src/part3-distributed/hunt.md:234
 msgid "DNS Hunter (`hunt dns`)"
 msgstr "DNS-Hunter (`hunt dns`)"
 
-#: src/part3-distributed/hunt.md:234
+#: src/part3-distributed/hunt.md:236
 msgid "Captures DNS queries and responses for forwarding to the processor."
 msgstr ""
 "Erfasst DNS-Anfragen und -Antworten zur Weiterleitung an den Prozessor."
 
-#: src/part3-distributed/hunt.md:236
+#: src/part3-distributed/hunt.md:238
 msgid "DNS hunter:"
 msgstr "DNS-Hunter:"
 
-#: src/part3-distributed/hunt.md:244
+#: src/part3-distributed/hunt.md:246
 msgid "UDP-only DNS hunter with custom ports:"
 msgstr "Reiner UDP-DNS-Hunter mit eigenen Ports:"
 
-#: src/part3-distributed/hunt.md:253
+#: src/part3-distributed/hunt.md:255
 msgid "**DNS-specific flags**: `--dns-port` (default: 53), `--udp-only`."
 msgstr "**DNS-spezifische Flags**: `--dns-port` (Standard: 53), `--udp-only`."
 
-#: src/part3-distributed/hunt.md:255
+#: src/part3-distributed/hunt.md:257
 msgid "HTTP Hunter (`hunt http`)"
 msgstr "HTTP-Hunter (`hunt http`)"
 
-#: src/part3-distributed/hunt.md:257
+#: src/part3-distributed/hunt.md:259
 msgid ""
 "Captures HTTP traffic with optional host/path/method filtering at the edge."
 msgstr ""
 "Erfasst HTTP-Verkehr mit optionaler Host-/Pfad-/Methodenfilterung am "
 "Netzwerkrand."
 
-#: src/part3-distributed/hunt.md:259
+#: src/part3-distributed/hunt.md:261
 msgid "HTTP hunter with host filtering:"
 msgstr "HTTP-Hunter mit Hostfilterung:"
 
-#: src/part3-distributed/hunt.md:268
+#: src/part3-distributed/hunt.md:270
 msgid "**HTTP-specific flags**: `--http-port`, `--host`, `--path`, `--method`."
 msgstr ""
 "**HTTP-spezifische Flags**: `--http-port`, `--host`, `--path`, `--method`."
 
-#: src/part3-distributed/hunt.md:270
+#: src/part3-distributed/hunt.md:272
 msgid "TLS Hunter (`hunt tls`)"
 msgstr "TLS-Hunter (`hunt tls`)"
 
-#: src/part3-distributed/hunt.md:272
+#: src/part3-distributed/hunt.md:274
 msgid "Captures TLS handshakes for fingerprint analysis (JA3/JA3S/JA4)."
 msgstr "Erfasst TLS-Handshakes zur Fingerabdruckanalyse (JA3/JA3S/JA4)."
 
-#: src/part3-distributed/hunt.md:274
+#: src/part3-distributed/hunt.md:276
 msgid "TLS hunter on multiple ports:"
 msgstr "TLS-Hunter auf mehreren Ports:"
 
-#: src/part3-distributed/hunt.md:283
+#: src/part3-distributed/hunt.md:285
 msgid "**TLS-specific flags**: `--tls-port` (default: 443)."
 msgstr "**TLS-spezifische Flags**: `--tls-port` (Standard: 443)."
 
-#: src/part3-distributed/hunt.md:285
+#: src/part3-distributed/hunt.md:287
 msgid "Email Hunter (`hunt email`)"
 msgstr "E-Mail-Hunter (`hunt email`)"
 
-#: src/part3-distributed/hunt.md:287
+#: src/part3-distributed/hunt.md:289
 msgid "Captures SMTP, IMAP, and POP3 traffic with address filtering."
 msgstr "Erfasst SMTP-, IMAP- und POP3-Verkehr mit Adressfilterung."
 
-#: src/part3-distributed/hunt.md:289
+#: src/part3-distributed/hunt.md:291
 msgid "SMTP-only email hunter with sender filtering:"
 msgstr "Reiner SMTP-E-Mail-Hunter mit Absenderfilterung:"
 
-#: src/part3-distributed/hunt.md:298
+#: src/part3-distributed/hunt.md:300
 msgid ""
 "**Email-specific flags**: `--protocol` (smtp/imap/pop3/all), `--smtp-port`, "
 "`--imap-port`, `--pop3-port`, `--address`, `--sender`, `--recipient`."
@@ -16627,11 +16627,11 @@ msgstr ""
 "**E-Mail-spezifische Flags**: `--protocol` (smtp/imap/pop3/all), `--smtp-"
 "port`, `--imap-port`, `--pop3-port`, `--address`, `--sender`, `--recipient`."
 
-#: src/part3-distributed/hunt.md:300
+#: src/part3-distributed/hunt.md:302
 msgid "RADIUS Hunter (`hunt radius`)"
 msgstr "RADIUS-Hunter (`hunt radius`)"
 
-#: src/part3-distributed/hunt.md:302
+#: src/part3-distributed/hunt.md:304
 msgid ""
 "Captures visible UDP RADIUS authentication and accounting traffic, applies "
 "exact identity criteria at the edge, and forwards selected packets and their "
@@ -16644,7 +16644,7 @@ msgstr ""
 "weiter. Reguläre Anzeigen und strukturierte Log-Projektionen entfernen "
 "Attribute mit Zugangsdaten:"
 
-#: src/part3-distributed/hunt.md:314
+#: src/part3-distributed/hunt.md:316
 msgid ""
 "The RADIUS subcommand shares its port, identity, scope, and bounded-"
 "correlation flags with `sniff radius` and `tap radius`. See [RADIUS capture "
@@ -16656,78 +16656,78 @@ msgstr ""
 "Tabelle und Einschränkungen verteilter Installationen finden Sie unter "
 "[RADIUS-Erfassung und POI](../part5-advanced/radius.md)."
 
-#: src/part3-distributed/hunt.md:319
+#: src/part3-distributed/hunt.md:321
 msgid "Resilience and Flow Control"
 msgstr "Ausfallsicherheit und Flusssteuerung"
 
-#: src/part3-distributed/hunt.md:321
+#: src/part3-distributed/hunt.md:323
 msgid ""
 "Hunters are designed to survive network disruptions and processor outages."
 msgstr ""
 "Hunter sind darauf ausgelegt, Netzwerkunterbrechungen und Prozessorausfälle "
 "zu überstehen."
 
-#: src/part3-distributed/hunt.md:325
+#: src/part3-distributed/hunt.md:327
 msgid ""
 "The processor sends flow control signals to hunters via heartbeat responses:"
 msgstr ""
 "Der Prozessor sendet Flusssteuerungssignale in Heartbeat-Antworten an Hunter:"
 
-#: src/part3-distributed/hunt.md:327
+#: src/part3-distributed/hunt.md:329
 msgid "Hunter Response"
 msgstr "Hunter-Reaktion"
 
-#: src/part3-distributed/hunt.md:327 src/part3-distributed/process.md:202
+#: src/part3-distributed/hunt.md:329 src/part3-distributed/process.md:202
 #: src/part5-advanced/lawful-interception.md:336
 #: src/part5-advanced/troubleshooting.md:599
 msgid "State"
 msgstr "Zustand"
 
-#: src/part3-distributed/hunt.md:329
+#: src/part3-distributed/hunt.md:331
 msgid "Normal operation"
 msgstr "Normalbetrieb"
 
-#: src/part3-distributed/hunt.md:329
+#: src/part3-distributed/hunt.md:331
 msgid "Send at full rate"
 msgstr "Mit voller Rate senden"
 
-#: src/part3-distributed/hunt.md:329
+#: src/part3-distributed/hunt.md:331
 msgid "`CONTINUE`"
 msgstr "`CONTINUE`"
 
-#: src/part3-distributed/hunt.md:330
+#: src/part3-distributed/hunt.md:332
 msgid "Processor queue 30-70% full"
 msgstr "Prozessorwarteschlange zu 30–70 % gefüllt"
 
-#: src/part3-distributed/hunt.md:330
+#: src/part3-distributed/hunt.md:332
 msgid "`SLOW`"
 msgstr "`SLOW`"
 
-#: src/part3-distributed/hunt.md:331
+#: src/part3-distributed/hunt.md:333
 msgid "Processor queue >90% full"
 msgstr "Prozessorwarteschlange zu >90 % gefüllt"
 
-#: src/part3-distributed/hunt.md:331 src/part5-advanced/troubleshooting.md:603
+#: src/part3-distributed/hunt.md:333 src/part5-advanced/troubleshooting.md:603
 msgid "Stop sending, buffer locally"
 msgstr "Senden anhalten, lokal puffern"
 
-#: src/part3-distributed/hunt.md:331
+#: src/part3-distributed/hunt.md:333
 msgid "`PAUSE`"
 msgstr "`PAUSE`"
 
-#: src/part3-distributed/hunt.md:332
+#: src/part3-distributed/hunt.md:334
 msgid "Queue below threshold"
 msgstr "Warteschlange unter Schwellwert"
 
-#: src/part3-distributed/hunt.md:332
+#: src/part3-distributed/hunt.md:334
 msgid "Resume normal operation"
 msgstr "Normalbetrieb fortsetzen"
 
-#: src/part3-distributed/hunt.md:332
+#: src/part3-distributed/hunt.md:334
 msgid "`RESUME`"
 msgstr "`RESUME`"
 
-#: src/part3-distributed/hunt.md:334
+#: src/part3-distributed/hunt.md:336
 msgid ""
 "Flow control is based on the processor's PCAP write queue utilization. Slow "
 "TUI clients do not trigger flow control — they receive selective packet "
@@ -16737,11 +16737,11 @@ msgstr ""
 "Schreibwarteschlange des Prozessors. Langsame TUI-Clients lösen keine "
 "Flusssteuerung aus — stattdessen werden für sie Pakete selektiv verworfen."
 
-#: src/part3-distributed/hunt.md:336
+#: src/part3-distributed/hunt.md:338
 msgid "Automatic Reconnection"
 msgstr "Automatische Wiederverbindung"
 
-#: src/part3-distributed/hunt.md:338
+#: src/part3-distributed/hunt.md:340
 msgid ""
 "When the connection to the processor is lost, the hunter reconnects "
 "automatically:"
@@ -16749,100 +16749,100 @@ msgstr ""
 "Bei Verlust der Verbindung zum Prozessor verbindet sich der Hunter "
 "automatisch erneut:"
 
-#: src/part3-distributed/hunt.md:340
+#: src/part3-distributed/hunt.md:342
 msgid "Attempt"
 msgstr "Versuch"
 
-#: src/part3-distributed/hunt.md:340
+#: src/part3-distributed/hunt.md:342
 msgid "Backoff"
 msgstr "Wartezeit"
 
-#: src/part3-distributed/hunt.md:340
+#: src/part3-distributed/hunt.md:342
 msgid "Total Time"
 msgstr "Gesamtzeit"
 
-#: src/part3-distributed/hunt.md:342 src/part4-administration/cli-admin.md:504
+#: src/part3-distributed/hunt.md:344 src/part4-administration/cli-admin.md:504
 #: src/part5-advanced/performance.md:25 src/part5-advanced/performance.md:26
 msgid "1"
 msgstr "1"
 
-#: src/part3-distributed/hunt.md:342
+#: src/part3-distributed/hunt.md:344
 msgid "1s"
 msgstr "1s"
 
-#: src/part3-distributed/hunt.md:343 src/part4-administration/cli-admin.md:505
+#: src/part3-distributed/hunt.md:345 src/part4-administration/cli-admin.md:505
 msgid "2"
 msgstr "2"
 
-#: src/part3-distributed/hunt.md:343
+#: src/part3-distributed/hunt.md:345
 msgid "2s"
 msgstr "2s"
 
-#: src/part3-distributed/hunt.md:343
+#: src/part3-distributed/hunt.md:345
 msgid "3s"
 msgstr "3s"
 
-#: src/part3-distributed/hunt.md:344 src/part4-administration/cli-admin.md:506
+#: src/part3-distributed/hunt.md:346 src/part4-administration/cli-admin.md:506
 msgid "3"
 msgstr "3"
 
-#: src/part3-distributed/hunt.md:344
+#: src/part3-distributed/hunt.md:346
 msgid "4s"
 msgstr "4s"
 
-#: src/part3-distributed/hunt.md:344
+#: src/part3-distributed/hunt.md:346
 msgid "7s"
 msgstr "7s"
 
-#: src/part3-distributed/hunt.md:345
+#: src/part3-distributed/hunt.md:347
 msgid "15s"
 msgstr "15s"
 
-#: src/part3-distributed/hunt.md:345 src/part4-administration/cli-admin.md:507
+#: src/part3-distributed/hunt.md:347 src/part4-administration/cli-admin.md:507
 msgid "4"
 msgstr "4"
 
-#: src/part3-distributed/hunt.md:345
+#: src/part3-distributed/hunt.md:347
 msgid "8s"
 msgstr "8s"
 
-#: src/part3-distributed/hunt.md:346
+#: src/part3-distributed/hunt.md:348
 msgid "16s"
 msgstr "16s"
 
-#: src/part3-distributed/hunt.md:346
+#: src/part3-distributed/hunt.md:348
 msgid "31s"
 msgstr "31s"
 
-#: src/part3-distributed/hunt.md:346
+#: src/part3-distributed/hunt.md:348
 msgid "5"
 msgstr "5"
 
-#: src/part3-distributed/hunt.md:347
+#: src/part3-distributed/hunt.md:349
 msgid "32s"
 msgstr "32s"
 
-#: src/part3-distributed/hunt.md:347
+#: src/part3-distributed/hunt.md:349
 msgid "6"
 msgstr "6"
 
-#: src/part3-distributed/hunt.md:347
+#: src/part3-distributed/hunt.md:349
 msgid "63s"
 msgstr "63s"
 
-#: src/part3-distributed/hunt.md:348
+#: src/part3-distributed/hunt.md:350
 msgid "60s"
 msgstr "60s"
 
-#: src/part3-distributed/hunt.md:348
+#: src/part3-distributed/hunt.md:350
 msgid "7-10"
 msgstr "7-10"
 
-#: src/part3-distributed/hunt.md:348
+#: src/part3-distributed/hunt.md:350
 msgid "~5 minutes"
 msgstr "~5 Minuten"
 
-#: src/part3-distributed/hunt.md:350
+#: src/part3-distributed/hunt.md:352
 msgid ""
 "During reconnection, packet capture continues. Regular and SIP-priority "
 "input lanes are bounded separately, followed by a bounded merged-output "
@@ -16858,18 +16858,18 @@ msgstr ""
 "und benötigen mehr Speicher; anhaltende Überlast wird dadurch nicht "
 "verlustfrei."
 
-#: src/part3-distributed/hunt.md:356
+#: src/part3-distributed/hunt.md:358
 msgid "Disk Overflow Buffer"
 msgstr "Festplattenpuffer"
 
-#: src/part3-distributed/hunt.md:358
+#: src/part3-distributed/hunt.md:360
 msgid ""
 "For extended disconnections (hours, days), enable the disk overflow buffer:"
 msgstr ""
 "Aktivieren Sie für längere Verbindungsunterbrechungen (Stunden, Tage) den "
 "Festplattenpuffer:"
 
-#: src/part3-distributed/hunt.md:367
+#: src/part3-distributed/hunt.md:369
 msgid ""
 "When the memory queue fills, batches overflow to disk. When the connection "
 "is restored, disk batches feed back into the memory queue (FIFO ordering, "
@@ -16880,22 +16880,22 @@ msgstr ""
 "Verbindung fließen sie zurück in die Speicherwarteschlange (FIFO-"
 "Reihenfolge, älteste zuerst)."
 
-#: src/part3-distributed/hunt.md:369
+#: src/part3-distributed/hunt.md:371
 msgid "`--disk-buffer` — enable disk overflow"
 msgstr "`--disk-buffer` — Festplattenpuffer aktivieren"
 
-#: src/part3-distributed/hunt.md:370
+#: src/part3-distributed/hunt.md:372
 msgid ""
 "`--disk-buffer-dir` — buffer directory (default: `/var/tmp/lippycat-buffer`)"
 msgstr ""
 "`--disk-buffer-dir` — Pufferverzeichnis (Standard: `/var/tmp/lippycat-"
 "buffer`)"
 
-#: src/part3-distributed/hunt.md:373
+#: src/part3-distributed/hunt.md:375
 msgid "Circuit Breaker"
 msgstr "Circuit Breaker"
 
-#: src/part3-distributed/hunt.md:375
+#: src/part3-distributed/hunt.md:377
 msgid ""
 "When the processor is down for an extended period, the circuit breaker "
 "prevents connection thrashing:"
@@ -16903,25 +16903,25 @@ msgstr ""
 "Bei längerem Prozessorausfall verhindert der Circuit Breaker ständige "
 "Verbindungsversuche:"
 
-#: src/part3-distributed/hunt.md:377
+#: src/part3-distributed/hunt.md:379
 msgid "Opens after 5 consecutive connection failures"
 msgstr "Öffnet nach 5 aufeinanderfolgenden Verbindungsfehlern"
 
-#: src/part3-distributed/hunt.md:378
+#: src/part3-distributed/hunt.md:380
 msgid "Waits 30 seconds before allowing retry"
 msgstr "Wartet 30 Sekunden vor einem erneuten Versuch"
 
-#: src/part3-distributed/hunt.md:379
+#: src/part3-distributed/hunt.md:381
 msgid "Half-open state: allows limited test connections before full recovery"
 msgstr ""
 "Halboffener Zustand: erlaubt begrenzte Testverbindungen vor vollständiger "
 "Wiederherstellung"
 
-#: src/part3-distributed/hunt.md:383
+#: src/part3-distributed/hunt.md:385
 msgid "Capture Buffer Pressure"
 msgstr "Druck auf Erfassungspuffer"
 
-#: src/part3-distributed/hunt.md:385
+#: src/part3-distributed/hunt.md:387
 msgid ""
 "Use the per-lane length and capacity gauges to identify whether the regular, "
 "SIP-priority, or merged-output lane is saturated. Interpret the SIP counters "
@@ -16931,11 +16931,11 @@ msgstr ""
 "reguläre, SIP-priorisierte oder gemeinsame Ausgabekanal ausgelastet ist. "
 "Interpretieren Sie SIP-Zähler als aufeinanderfolgende Ergebnisse:"
 
-#: src/part3-distributed/hunt.md:389
+#: src/part3-distributed/hunt.md:391
 msgid "Counter"
 msgstr "Zähler"
 
-#: src/part3-distributed/hunt.md:391
+#: src/part3-distributed/hunt.md:393
 msgid ""
 "Packets recognized and routed through the SIP-priority path, including "
 "packets later demoted or finally dropped."
@@ -16943,11 +16943,11 @@ msgstr ""
 "Erkannte Pakete, die den SIP-Prioritätspfad durchlaufen, einschließlich "
 "später herabgestufter oder endgültig verworfener Pakete."
 
-#: src/part3-distributed/hunt.md:391
+#: src/part3-distributed/hunt.md:393
 msgid "`sip_priority_classified`"
 msgstr "`sip_priority_classified`"
 
-#: src/part3-distributed/hunt.md:392
+#: src/part3-distributed/hunt.md:394
 msgid ""
 "Classified SIP packets retained in the regular lane after the priority lane "
 "filled. Demotions are not packet loss."
@@ -16955,21 +16955,21 @@ msgstr ""
 "Klassifizierte SIP-Pakete, die nach Füllung des Prioritätskanals im "
 "regulären Kanal erhalten bleiben. Herabstufung ist kein Paketverlust."
 
-#: src/part3-distributed/hunt.md:392
+#: src/part3-distributed/hunt.md:394
 msgid "`capture_buffer_sip_demotions`"
 msgstr "`capture_buffer_sip_demotions`"
 
-#: src/part3-distributed/hunt.md:393
+#: src/part3-distributed/hunt.md:395
 msgid "Classified SIP packets rejected by both input lanes and therefore lost."
 msgstr ""
 "Klassifizierte SIP-Pakete, die von beiden Eingangskanälen abgelehnt wurden "
 "und daher verloren sind."
 
-#: src/part3-distributed/hunt.md:393
+#: src/part3-distributed/hunt.md:395
 msgid "`capture_buffer_sip_drops`"
 msgstr "`capture_buffer_sip_drops`"
 
-#: src/part3-distributed/hunt.md:395
+#: src/part3-distributed/hunt.md:397
 msgid ""
 "Persistent growth in the output lane points to downstream processing or "
 "forwarding throughput rather than an input-capacity problem alone."
@@ -16978,11 +16978,11 @@ msgstr ""
 "Verarbeitung oder Weiterleitung statt allein auf mangelnde Eingangskapazität "
 "hin."
 
-#: src/part3-distributed/hunt.md:398
+#: src/part3-distributed/hunt.md:400
 msgid "Batch Configuration"
 msgstr "Batch-Konfiguration"
 
-#: src/part3-distributed/hunt.md:400
+#: src/part3-distributed/hunt.md:402
 msgid ""
 "Batching controls how packets are aggregated before sending. Larger batches "
 "reduce gRPC overhead but increase latency:"
@@ -16990,97 +16990,97 @@ msgstr ""
 "Batching steuert die Bündelung von Paketen vor dem Senden. Größere Batches "
 "senken den gRPC-Aufwand, erhöhen aber die Latenz:"
 
-#: src/part3-distributed/hunt.md:402 src/part5-advanced/performance.md:309
+#: src/part3-distributed/hunt.md:404 src/part5-advanced/performance.md:309
 msgid "For low-latency, real-time monitoring:"
 msgstr "Für Echtzeitüberwachung mit geringer Latenz:"
 
-#: src/part3-distributed/hunt.md:411 src/part5-advanced/performance.md:487
+#: src/part3-distributed/hunt.md:413 src/part5-advanced/performance.md:487
 msgid "For high-throughput bulk capture:"
 msgstr "Für Massenerfassung mit hohem Durchsatz:"
 
-#: src/part3-distributed/hunt.md:420
+#: src/part3-distributed/hunt.md:422
 msgid "For the balanced default profile:"
 msgstr "Für das ausgewogene Standardprofil:"
 
-#: src/part3-distributed/hunt.md:429
+#: src/part3-distributed/hunt.md:431
 msgid "Batch Size"
 msgstr "Batch-Größe"
 
-#: src/part3-distributed/hunt.md:429
+#: src/part3-distributed/hunt.md:431
 msgid "Timeout"
 msgstr "Zeitlimit"
 
-#: src/part3-distributed/hunt.md:429
+#: src/part3-distributed/hunt.md:431
 #: src/part5-advanced/lawful-interception.md:388
 #: src/part5-advanced/security.md:13
 msgid "Use Case"
 msgstr "Anwendungsfall"
 
-#: src/part3-distributed/hunt.md:431
+#: src/part3-distributed/hunt.md:433
 msgid "16-32"
 msgstr "16-32"
 
-#: src/part3-distributed/hunt.md:431
+#: src/part3-distributed/hunt.md:433
 msgid "50-100ms"
 msgstr "50-100ms"
 
-#: src/part3-distributed/hunt.md:431
+#: src/part3-distributed/hunt.md:433
 msgid "Low latency"
 msgstr "Niedrige Latenz"
 
-#: src/part3-distributed/hunt.md:432
+#: src/part3-distributed/hunt.md:434
 msgid "100-200ms"
 msgstr "100-200ms"
 
-#: src/part3-distributed/hunt.md:432
+#: src/part3-distributed/hunt.md:434
 msgid "64-128"
 msgstr "64-128"
 
-#: src/part3-distributed/hunt.md:432 src/part5-advanced/performance.md:21
+#: src/part3-distributed/hunt.md:434 src/part5-advanced/performance.md:21
 msgid "Balanced"
 msgstr "Ausgewogen"
 
-#: src/part3-distributed/hunt.md:432
+#: src/part3-distributed/hunt.md:434
 msgid "General monitoring"
 msgstr "Allgemeine Überwachung"
 
-#: src/part3-distributed/hunt.md:433
+#: src/part3-distributed/hunt.md:435
 msgid "256-512"
 msgstr "256-512"
 
-#: src/part3-distributed/hunt.md:433
+#: src/part3-distributed/hunt.md:435
 msgid "500-1000ms"
 msgstr "500-1000ms"
 
-#: src/part3-distributed/hunt.md:433
+#: src/part3-distributed/hunt.md:435
 msgid "Bulk capture, archival"
 msgstr "Massenerfassung, Archivierung"
 
-#: src/part3-distributed/hunt.md:433
+#: src/part3-distributed/hunt.md:435
 msgid "High throughput"
 msgstr "Hoher Durchsatz"
 
-#: src/part3-distributed/hunt.md:437
+#: src/part3-distributed/hunt.md:439
 msgid "These flags are available in CUDA builds."
 msgstr "Diese Flags sind in CUDA-Builds verfügbar."
 
-#: src/part3-distributed/hunt.md:439
+#: src/part3-distributed/hunt.md:441
 msgid "Enable GPU-accelerated VoIP pattern matching at the edge:"
 msgstr "GPU-beschleunigten VoIP-Musterabgleich am Netzwerkrand aktivieren:"
 
-#: src/part3-distributed/hunt.md:441
+#: src/part3-distributed/hunt.md:443
 msgid "To auto-detect the best backend:"
 msgstr "Bestes Backend automatisch erkennen:"
 
-#: src/part3-distributed/hunt.md:450
+#: src/part3-distributed/hunt.md:452
 msgid "To force CUDA on NVIDIA GPUs:"
 msgstr "CUDA auf NVIDIA-GPUs erzwingen:"
 
-#: src/part3-distributed/hunt.md:459
+#: src/part3-distributed/hunt.md:461
 msgid "To use CPU SIMD without requiring a GPU:"
 msgstr "CPU-SIMD ohne GPU verwenden:"
 
-#: src/part3-distributed/hunt.md:468
+#: src/part3-distributed/hunt.md:470
 msgid ""
 "GPU acceleration is most valuable at high packet rates (>10,000 pps) with "
 "many concurrent SIP calls. See [Chapter 14: Performance](../part5-advanced/"
@@ -17090,11 +17090,11 @@ msgstr ""
 "gleichzeitigen SIP-Anrufen am nützlichsten. Benchmarks finden Sie in "
 "[Kapitel 14: Leistung](../part5-advanced/performance.md)."
 
-#: src/part3-distributed/hunt.md:470
+#: src/part3-distributed/hunt.md:472
 msgid "BPF Filter Optimization"
 msgstr "BPF-Filteroptimierung"
 
-#: src/part3-distributed/hunt.md:472
+#: src/part3-distributed/hunt.md:474
 msgid ""
 "For VoIP hunters on TCP-heavy networks, use BPF flags to skip TCP traffic "
 "and focus on SIP/RTP:"
@@ -17102,15 +17102,15 @@ msgstr ""
 "Für VoIP-Hunter in Netzwerken mit viel TCP-Verkehr können Sie BPF-Flags "
 "verwenden, um TCP-Verkehr zu überspringen und SIP/RTP gezielt zu erfassen:"
 
-#: src/part3-distributed/hunt.md:474
+#: src/part3-distributed/hunt.md:476
 msgid "To restrict capture to a specific SIP port:"
 msgstr "Erfassung auf einen bestimmten SIP-Port beschränken:"
 
-#: src/part3-distributed/hunt.md:483
+#: src/part3-distributed/hunt.md:485
 msgid "To restrict both the SIP port and RTP range:"
 msgstr "Sowohl SIP-Port als auch RTP-Bereich beschränken:"
 
-#: src/part3-distributed/hunt.md:492
+#: src/part3-distributed/hunt.md:494
 msgid ""
 "The older VoIP `--udp-only` flag is still accepted for compatibility but "
 "hidden and deprecated because it can miss TCP SIP traffic."
@@ -17119,11 +17119,11 @@ msgstr ""
 "akzeptiert, ist aber verborgen und abgekündigt, da es SIP-Verkehr über TCP "
 "übersehen kann."
 
-#: src/part3-distributed/hunt.md:494
+#: src/part3-distributed/hunt.md:496
 msgid "Pattern Matching Algorithm"
 msgstr "Musterabgleichsalgorithmus"
 
-#: src/part3-distributed/hunt.md:496
+#: src/part3-distributed/hunt.md:498
 msgid ""
 "For large filter sets, the Aho-Corasick algorithm provides ~265x faster "
 "matching than linear scan:"
@@ -17131,7 +17131,7 @@ msgstr ""
 "Bei großen Filtersätzen bietet der Aho-Corasick-Algorithmus etwa 265-mal "
 "schnelleren Abgleich als eine lineare Suche:"
 
-#: src/part3-distributed/hunt.md:498
+#: src/part3-distributed/hunt.md:500
 msgid ""
 "To auto-select Aho-Corasick for 100 or more patterns and linear matching "
 "otherwise:"
@@ -17139,16 +17139,16 @@ msgstr ""
 "Aho-Corasick bei mindestens 100 Mustern und ansonsten linearen Abgleich "
 "automatisch wählen:"
 
-#: src/part3-distributed/hunt.md:507
+#: src/part3-distributed/hunt.md:509
 msgid "To force Aho-Corasick for smaller filter sets:"
 msgstr "Aho-Corasick für kleinere Filtersätze erzwingen:"
 
-#: src/part3-distributed/hunt.md:516 src/part3-distributed/process.md:572
+#: src/part3-distributed/hunt.md:518 src/part3-distributed/process.md:572
 #: src/part3-distributed/tap.md:445 src/part5-advanced/security.md:252
 msgid "Configuration File"
 msgstr "Konfigurationsdatei"
 
-#: src/part3-distributed/hunt.md:546
+#: src/part3-distributed/hunt.md:548
 msgid "Flag values take precedence over config file values."
 msgstr "Flag-Werte haben Vorrang vor Werten der Konfigurationsdatei."
 
@@ -30807,11 +30807,11 @@ msgstr ""
 "[selektive VoIP-Medienerfassung](../part5-advanced/voip.md#selective-media-"
 "capture-with-ebpf) beschrieben."
 
-#: src/part3-distributed/hunt.md:178
+#: src/part3-distributed/hunt.md:180
 msgid "VoIP hunter with selective media capture on Linux:"
 msgstr "VoIP-Hunter mit selektiver Medienerfassung unter Linux:"
 
-#: src/part3-distributed/hunt.md:187 src/part3-distributed/tap.md:172
+#: src/part3-distributed/hunt.md:189 src/part3-distributed/tap.md:172
 msgid ""
 "With `--rtp-ebpf`, RTP/RTCP endpoints are learned from matched calls' SDP; "
 "`--rtp-port-range` is unnecessary. `--sip-port` is optional and narrows "
@@ -31313,11 +31313,11 @@ msgstr ""
 "Paketerfassung und wird als `watch.nodes_highlighting` in der "
 "Konfigurationsdatei gespeichert."
 
-#: src/part2-local-capture/watch-local.md:260
+#: src/part2-local-capture/watch-local.md:262
 msgid "Clickable Dialogs"
 msgstr "Anklickbare Dialoge"
 
-#: src/part2-local-capture/watch-local.md:262
+#: src/part2-local-capture/watch-local.md:264
 msgid ""
 "Dialogs support mouse and keyboard input. Click an enabled button to act, or "
 "use `Tab` / `Shift+Tab` to focus controls and `Enter` / `Space` to activate "
@@ -31333,7 +31333,7 @@ msgstr ""
 "mit dem Mausrad über einer Liste können Sie darin scrollen. Ein Klick "
 "außerhalb eines Dialogs schließt nur dessen sichtbare Ebene."
 
-#: src/part2-local-capture/watch-local.md:264
+#: src/part2-local-capture/watch-local.md:266
 msgid ""
 "In the protocol selector, click a row and choose **Apply**, or double-click "
 "the row to apply it. The description stays below the list so selection does "
@@ -31344,7 +31344,7 @@ msgstr ""
 "unterhalb der Liste, sodass sich die anderen Zeilen bei einem Auswahlwechsel "
 "nicht verschieben."
 
-#: src/part2-local-capture/watch-local.md:266
+#: src/part2-local-capture/watch-local.md:268
 msgid ""
 "File dialogs provide clickable path breadcrumbs, **Up**, **New folder**, and "
 "**Show details** controls. Single-click selects a row; **Open** opens a file "
@@ -31362,7 +31362,7 @@ msgstr ""
 "schließt. Dieselben Bedienelemente stehen in den Dateiauswahldialogen im "
 "Settings-Tab zur Verfügung."
 
-#: src/part2-local-capture/watch-local.md:268
+#: src/part2-local-capture/watch-local.md:270
 msgid ""
 "In save mode, selecting an existing file fills its name and double-clicking "
 "focuses the filename without saving. Choose **Save** to submit the filename. "
@@ -31375,7 +31375,7 @@ msgstr ""
 "bestätigt **Replace** das Überschreiben; **Keep editing** kehrt zum "
 "Dateidialog zurück und behält den Namen bei."
 
-#: src/part2-local-capture/watch-local.md:270
+#: src/part2-local-capture/watch-local.md:272
 msgid ""
 "Offline opening and filtering dialogs expose **Cancel** and remain visible "
 "while cleanup finishes. Cancellation cannot be submitted again while in "
@@ -32496,7 +32496,7 @@ msgstr ""
 "details}} gezeigten Detailbereich ein- oder auszublenden. Er zeigt die "
 "Metadaten, Protokollschichten und den Hexdump des ausgewählten Pakets."
 
-#: src/part3-distributed/hunt.md:161
+#: src/part3-distributed/hunt.md:163
 msgid ""
 "**Upgrade behavior:** VoIP hunters now receive application filters with eBPF "
 "disabled. An earlier interface mismatch could select calls broadly despite "
@@ -34573,7 +34573,7 @@ msgstr ""
 "<figcaption>Paketerfassung in DMZ und internen Netzwerksegmenten.</"
 "figcaption>\n"
 
-#: src/part3-distributed/hunt.md:237
+#: src/part3-distributed/hunt.md:239
 msgid "<figcaption>VoIP hunter buffering and filtering flow.</figcaption>\n"
 msgstr ""
 "<figcaption>Ablauf der Pufferung und Filterung im VoIP-Hunter.</figcaption>\n"
@@ -34783,7 +34783,7 @@ msgstr ""
 "hierarchischer Weiterleitung durch die Firewall, wie in {{#figure fig-dmz-"
 "topology}} dargestellt:"
 
-#: src/part3-distributed/hunt.md:220
+#: src/part3-distributed/hunt.md:222
 msgid "**How call buffering works** ({{#figure fig-voip-hunter-flow}}):"
 msgstr ""
 "**So funktioniert die Anrufpufferung** ({{#figure fig-voip-hunter-flow}}):"
@@ -38675,7 +38675,7 @@ msgstr "`--api-key`"
 msgid "Optional processor API key; requires TLS"
 msgstr "Optionaler API-Schlüssel für den Prozessor; erfordert TLS"
 
-#: src/part3-distributed/hunt.md:565
+#: src/part3-distributed/hunt.md:567
 msgid ""
 "Hunter settings can be set in YAML. See [Configuration File Locations](../"
 "appendices/config-reference.md#configuration-file-locations) for "
@@ -38687,7 +38687,7 @@ msgstr ""
 "Verzeichnis des effektiven Benutzers und Fehler bei ausgewählten Dateien "
 "erläutert."
 
-#: src/part3-distributed/hunt.md:567 src/appendices/config-reference.md:445
+#: src/part3-distributed/hunt.md:569 src/appendices/config-reference.md:445
 msgid ""
 "Hunter credentials use `--api-key`, `LIPPYCAT_HUNTER_API_KEY`, or "
 "`hunter.api_key`, in that precedence order. See [API Key Authentication]"
@@ -38810,11 +38810,11 @@ msgstr ""
 "Weiterleitungspuffer. Quelle und Vorgang bleiben in Diagnosen sichtbar, "
 "während sensible Backend- und Filtertexte ausgeblendet werden."
 
-#: src/part3-distributed/hunt.md:379
+#: src/part3-distributed/hunt.md:381
 msgid "Space data send admissions"
 msgstr "Datenübermittlungen mit zeitlichem Abstand zulassen"
 
-#: src/part3-distributed/hunt.md:385
+#: src/part3-distributed/hunt.md:387
 msgid ""
 "`--slow-interval-ms` sets the minimum spacing between data-batch send "
 "admissions during `SLOW` (default: 100 milliseconds). The first admission "
@@ -38837,7 +38837,7 @@ msgstr ""
 "bei Abbruch; Ereignisdatensätze, die ausschließlich Verluste melden, "
 "umgehen den SLOW-Datentimer."
 
-#: src/part3-distributed/hunt.md:422
+#: src/part3-distributed/hunt.md:424
 msgid ""
 "`--disk-buffer-max-mb` — maximum disk usage in binary MiB (default: 1024; "
 "`0` selects 1024)"
@@ -38845,7 +38845,7 @@ msgstr ""
 "`--disk-buffer-max-mb` — maximale Datenträgernutzung in binären MiB "
 "(Standard: 1024; `0` wählt 1024)"
 
-#: src/part3-distributed/hunt.md:432
+#: src/part3-distributed/hunt.md:434
 msgid ""
 "See [Hunter Resource Settings](../appendices/config-reference.md#hunter-"
 "resource-settings) for flag, environment, and YAML sources, strict "
@@ -38856,7 +38856,7 @@ msgstr ""
 "und YAML als Quellen sowie die strenge Ganzzahlsyntax, Einheiten und "
 "automatischen Werte erläutert."
 
-#: src/part3-distributed/hunt.md:569
+#: src/part3-distributed/hunt.md:571
 msgid ""
 "Application-filter attribution includes every matching rule ID for "
 "overlapping exact IP and CIDR rules, distinct phone rules sharing or "
@@ -39074,7 +39074,7 @@ msgstr ""
 "die Einrichtung vor der Veröffentlichung der Richtlinie oder der "
 "Verbindungsbereitschaft."
 
-#: src/part3-distributed/hunt.md:376
+#: src/part3-distributed/hunt.md:378
 msgid ""
 "Reliable raw delivery accepts an exact repeat of the most recently "
 "committed signed batch or loss receipt in the current stream. Repeats do "
@@ -39445,3 +39445,32 @@ msgstr ""
 "einen ungültigen Wert niedrigerer Priorität überschreiben. Diese "
 "Validierung gilt ausschließlich für die Altersgrenze des "
 "Hunter-Ereignisspools."
+
+#: src/part2-local-capture/watch-local.md:238
+msgid ""
+"File inputs preserve the full 16-bit link-layer code in PCAP and PCAPNG "
+"records. Codes without a registered decoder remain opaque: packet bytes and "
+"capture metadata are retained, but protocol decoding is unavailable. This "
+"does not add Linux cooked v2 (SLL2) decoding."
+msgstr ""
+"Dateieingaben bewahren den vollständigen 16-Bit-Link-Layer-Code in PCAP- und "
+"PCAPNG-Datensätzen. Codes ohne registrierten Decoder bleiben opak: "
+"Paketbytes und Mitschnittmetadaten bleiben erhalten, aber eine "
+"Protokolldekodierung ist nicht verfügbar. Dies fügt keine Dekodierung von "
+"Linux cooked v2 (SLL2) hinzu."
+
+#: src/part3-distributed/hunt.md:137
+msgid ""
+"Raw packet forwarding and remote packet subscriptions reject link-layer "
+"codes above `255` until typed peer support is negotiated. Ordinary "
+"forwarding reports these rejections as packet loss; reliable raw batches "
+"remain retained and pending under the configured retention rules. Preserving "
+"a code locally does not establish remote decoder support."
+msgstr ""
+"Die Weiterleitung von Rohpaketen und entfernte Paketabonnements weisen Link-"
+"Layer-Codes über `255` zurück, bis eine typisierte Unterstützung durch die "
+"Gegenstelle ausgehandelt wird. Die gewöhnliche Weiterleitung meldet diese "
+"Zurückweisungen als Paketverlust; zuverlässige Rohpaket-Batches bleiben "
+"gemäß den konfigurierten Aufbewahrungsregeln gespeichert und ausstehend. Die "
+"lokale Bewahrung eines Codes belegt keine Decoder-Unterstützung der "
+"Gegenstelle."

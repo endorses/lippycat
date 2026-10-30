@@ -41,10 +41,11 @@ preserves ownership when removal fails so it can be retried.
 The 48-byte event query header includes revision at byte 40 in its checksum.
 Pages, details and pins preserve the exact generation/revision/query token.
 
-## Schema 7: legacy differential oracle
+## Schema 8: legacy differential oracle
 
-Version 7 includes current RADIUS, SIP/SMS, observation-domain and ECH metadata in
-`PacketDisplay`. Earlier oracle versions are rejected before decoding. Packet
+Version 8 preserves full 16-bit file link-layer codes alongside current RADIUS,
+SIP/SMS, observation-domain and ECH metadata in `PacketDisplay`. Earlier oracle
+versions are rejected before decoding. Packet
 payload layout is unchanged by the addition of analysis revision; the completion
 manifest carries that revision and analysis version `2`. Compact major version 2
 identifies the separate format below; no migration or persisted-session reuse is
@@ -63,7 +64,7 @@ All integers are little endian. Each stream starts with a 16-byte header:
 | Byte offset | Width | Value                             |
 | ----------- | ----- | --------------------------------- |
 | 0           | 8     | `LCODATA` followed by a zero byte |
-| 8           | 2     | Schema version, currently 7       |
+| 8           | 2     | Schema version, currently 8       |
 | 10          | 2     | Stream kind                       |
 | 12          | 4     | Reserved, must be zero            |
 
@@ -114,7 +115,7 @@ normalized to UTC on decode. Monotonic clock readings and display time zones are
 not persisted. This retains precision beyond UnixNano's range and supports the
 zero time and timestamps outside JSON's four-digit year restriction.
 
-`TestCodecSchemaV7Shape` pins a SHA-256 fingerprint of both wire structures and
+`TestCodecSchemaV8Shape` pins a SHA-256 fingerprint of both wire structures and
 all recursively included protocol metadata field names, types and order. Any
 metadata field addition or layout change fails the test and requires an explicit
 schema-version decision. `TestCodecAllMetadataRoundTrip` fills every supported
@@ -129,15 +130,17 @@ the cache is not a hard RSS limit. Storage must reserve serialization and read
 working space under its shared cache policy before invoking the codec, in addition
 to accounting for retained and pinned records. Oversized records fail explicitly.
 
-## Schema 2.7: compact immutable packet revisions
+## Schema 2.8: compact immutable packet revisions
 
-The production `watch file` path uses schema 2.7 for complete immutable packet
+The production `watch file` path uses schema 2.8 for complete immutable packet
 revisions. `NewCompactBaseBuilder` finalizes base revision 0 before ordered
 analysis; `NewCompactRevisionBuilder` creates independent completed revision 1
 metadata over shared validated backings. `NewCompactBuilder` still creates a
-completed revision directly for synchronous callers. Oracle schema 7 remains a
+completed revision directly for synchronous callers. Oracle schema 8 remains a
 differential test backend. There is no persisted-session opener or cross-process
-reuse; oracle schema 7 is never interpreted as compact schema 2.
+reuse; oracle schema 8 is never interpreted as compact schema 2. Temporary
+datasets from earlier schemas must be rebuilt by reopening the original captures;
+there is no persisted-session migration.
 
 This implementation refines the **unshipped phase-0 layout proposal**. Base and
 analysis columns share row blocks within each revision; text and compound values use
@@ -165,7 +168,7 @@ Each of the three indexed files begins with this 32-byte little-endian header:
 | ------ | ----- | ------------------------------- |
 | 0      | 8     | `LCOV2DAT`                      |
 | 8      | 2     | Schema major: 2                 |
-| 10     | 2     | Schema minor: 7                 |
+| 10     | 2     | Schema minor: 8                 |
 | 12     | 2     | Stream kind                     |
 | 14     | 2     | Flags: zero                     |
 | 16     | 8     | Dataset generation              |
@@ -204,11 +207,11 @@ Metadata replacement blocks currently contain one row. Both encoded payload and
 decoded allocations must fit configured limits; an oversized first row fails
 explicitly. Buffered rows and eventual disk bytes are charged before admission.
 
-Schema 2.7 binds stream/block identities to the exact analysis revision. Current
+Schema 2.8 binds stream/block identities to the exact analysis revision. Current
 rows also retain observation-domain value/availability, SIP/SMS and ECH metadata.
 RADIUS remains at mask bit 5 in the sparse metadata override sequence; its owned
 attribute slices participate in cloning and memory accounting. Readers reject
-all earlier minor versions, including 2.6, before reading blocks.
+all earlier minor versions, including 2.7, before reading blocks.
 The optional independent DEFLATE blocks introduced in 2.1 remain supported;
 unknown encoding flags are rejected. The directory stores physical block
 lengths; the header stores the exact expanded length, bounded before allocation.
@@ -272,7 +275,7 @@ order.
 | 23  | Device                     | ref       |
 | 24  | Transport                  | u8        |
 | 25  | Length                     | i64       |
-| 26  | LinkType                   | u8        |
+| 26  | LinkType                   | u32       |
 | 27  | Projection                 | ref       |
 | 28  | NodeRef                    | u32       |
 | 29  | DeviceRef                  | u32       |
@@ -284,7 +287,10 @@ order.
 `Sequence` is the per-argument normalized logical sequence; `PhysicalOrdinal`
 counts original frames. `Interface` preserves source/reassembly attribution.
 `Captured`, `Original`, `Timestamp` and `LinkType` are effective export metadata;
-`Length` independently retains the display length. Address and port strings,
+`Length` independently retains the display length. Schema 2.8 stores effective
+`LinkType` in four bytes (`u32`), replacing schema 2.7's one-byte column. Stored
+file link codes remain bounded to `0..65535`; a wider storage slot does not add
+a decoder or negotiate remote peer support. Address and port strings,
 Protocol and Info in completed revision 1 are exact presentation/search values,
 preserving empty ports versus the string `0` and all existing accessor quirks.
 Base revision 0 retains only fields declared B-ready by the field inventory;
@@ -397,7 +403,7 @@ are rebuilt from amended rows before publication.
 `TestCompactValueSchemaFingerprint` pins field IDs/order, exact types, widths,
 value representation and sparse projection groups with SHA-256. Field coverage,
 round-trip, fixed-width golden-byte, nil/empty, malformed-container and truncation
-tests supplement this check. The oracle schema-7 fingerprint remains independent.
+tests supplement this check. The oracle schema-8 fingerprint remains independent.
 The explicit VoIP sequence appends `CSeqNumber`, `ViaBranch`, and typed `SMS`
 after `MergeFromCallID`; SMS preserves segment/concatenation/assembly metadata.
 The TLS sequence appends `ClientHelloObserved` and `ECHOffered` after `RiskFlags`.
@@ -417,7 +423,7 @@ The private JSON `manifest` has these actual top-level fields:
 `Version` (2), `Generation`, `Revision`, `Sources`, `Count`, `Statistics`, `StreamLengths`,
 `AnalysisVersion` (`"2"`), `Complete` (true), `CompactRegistries`, and `Compact`.
 `CompactRegistries` contains `Labels` and `Contexts`; internal accounting fields
-are not serialized. `Compact` contains `SchemaMajor` (2), `SchemaMinor` (7),
+are not serialized. `Compact` contains `SchemaMajor` (2), `SchemaMinor` (8),
 `NormalizationVersion`, `AnalyzerVersion`, `DecoderVersion`,
 `FilterSemanticsVersion` (each `"1"`), `BaseComplete` (true), `AnalysisComplete`
 (true only for completed revision 1), `AnalysisRevision` (0 or 1), `FileSHA256`,

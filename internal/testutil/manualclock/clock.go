@@ -49,6 +49,23 @@ func (t *timer) Stop() bool {
 func (c *Clock) Advance(d time.Duration) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.advance(d)
+}
+
+// AdvanceIfScheduled atomically checks for a live timer and advances time. A
+// Scheduled notification alone can refer to a timer already stopped by a flow
+// change; callers must not advance past an asynchronous replacement timer.
+func (c *Clock) AdvanceIfScheduled(d time.Duration) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.timers) == 0 {
+		return false
+	}
+	c.advance(d)
+	return true
+}
+
+func (c *Clock) advance(d time.Duration) {
 	c.now = c.now.Add(d)
 	for t, deadline := range c.timers {
 		if !deadline.After(c.now) {

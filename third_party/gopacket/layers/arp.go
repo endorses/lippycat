@@ -68,6 +68,9 @@ func (arp *ARP) DecodeFromBytes(data []byte, df gopacket.DecodeFeedback) error {
 // SerializationBuffer, implementing gopacket.SerializableLayer.
 // See the docs for gopacket.SerializableLayer for more info.
 func (arp *ARP) SerializeTo(b gopacket.SerializeBuffer, opts gopacket.SerializeOptions) error {
+	if arp.AddrType > 65535 {
+		return fmt.Errorf("ARP hardware type %d exceeds the 16-bit field range", arp.AddrType)
+	}
 	size := 8 + len(arp.SourceHwAddress) + len(arp.SourceProtAddress) + len(arp.DstHwAddress) + len(arp.DstProtAddress)
 	bytes, err := b.PrependBytes(size)
 	if err != nil {

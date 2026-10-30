@@ -215,8 +215,8 @@ func schemaShape(t reflect.Type, b *strings.Builder) {
 	}
 	b.WriteByte(']')
 }
-func TestCodecSchemaV7Shape(t *testing.T) {
-	require.EqualValues(t, 7, RecordSchemaVersion)
+func TestCodecSchemaV8Shape(t *testing.T) {
+	require.EqualValues(t, 8, RecordSchemaVersion)
 	var b strings.Builder
 	schemaShape(reflect.TypeOf(summaryWire{}), &b)
 	schemaShape(reflect.TypeOf(detailWire{}), &b)

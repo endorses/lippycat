@@ -7,6 +7,7 @@ import (
 	"github.com/endorses/lippycat/api/gen/data"
 	learnedwire "github.com/endorses/lippycat/internal/pkg/learnedrules/wire"
 	"github.com/endorses/lippycat/internal/pkg/logger"
+	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"google.golang.org/grpc"
 )
 
@@ -19,6 +20,9 @@ type relayStream struct {
 }
 
 func (s *relayStream) Send(batch *data.PacketBatch) error {
+	if err := packetwire.ValidateLegacyLinkTypes(batch); err != nil {
+		return err
+	}
 	if err := learnedwire.ValidateBatchEvidence(batch, s.evidenceVersions); err != nil {
 		return err
 	}

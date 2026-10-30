@@ -15,6 +15,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/hunter/buffer"
 	"github.com/endorses/lippycat/internal/pkg/hunter/pacing"
 	"github.com/endorses/lippycat/internal/pkg/logger"
+	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
 	"github.com/endorses/lippycat/internal/pkg/protocolmeta"
@@ -839,12 +840,22 @@ func (m *Manager) sendBatch(batch *pipeline.PacketBatch) bool {
 		return true
 	}
 
+	wireBatch, err := grpcadapter.ToPacketBatch(batch)
+	if err == nil {
+		err = packetwire.ValidateLegacyLinkTypes(wireBatch)
+	}
+	if errors.Is(err, packetwire.ErrWideLinkTypeUnsupported) {
+		logger.Warn("Discarding packet batch unsupported by raw peer", "error", err, "sequence", batch.Sequence)
+		m.statsCollector.IncrementDropped(uint64(len(batch.Packets)))
+		// Best-effort rejection is local to this batch. The stream remains
+		// usable for later legacy frames; no RPC or send admission occurred.
+		return true
+	}
 	timedOut := atomic.Bool{}
 	timer := time.AfterFunc(m.config.SendTimeout, func() {
 		timedOut.Store(true)
 		m.signalDisconnect()
 	})
-	wireBatch, err := grpcadapter.ToPacketBatch(batch)
 	if err == nil {
 		m.pacer.Admit()
 		err = stream.Send(wireBatch)
@@ -991,7 +1002,7 @@ func convertPacket(pktInfo capture.PacketInfo, matchedFilterIDs []string) *pipel
 			"timestamp_source", "forwarding_fallback")
 	}
 
-	// Packet field conversions (safe: lengths are from pcap, LinkType is enum < 300)
+	// Capture metadata supplies the lengths and the full-width link code.
 	stages := pipeline.StageProvenance(0)
 	if len(matchedFilterIDs) > 0 {
 		stages = stages.With(pipeline.StageFiltered)

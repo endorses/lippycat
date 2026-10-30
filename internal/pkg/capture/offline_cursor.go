@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"compress/gzip"
 	"context"
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -124,7 +123,7 @@ func newOfflineCursor(ctx context.Context, dev pcaptypes.PcapInterface, filter s
 		}
 		c.reader, c.linkType = &offlineNGPacketReader{reader: r, framing: framing}, r.LinkType()
 	} else {
-		// Inspect the native link type before pcapgo narrows it to uint8.
+		// Validate framing before constructing the bounded record reader.
 		// Keep its existing support for gzip-compressed classic PCAP inputs.
 		// Registry inputs already reference the decompressed spool. Unwrapping
 		// another gzip layer would make parser offsets refer to different bytes.
@@ -173,7 +172,7 @@ func offlineBPFLinkType(linkType layers.LinkType) (layers.LinkType, error) {
 		return linkType, nil
 	}
 	native := pcap.DatalinkNameToVal(name)
-	if native < 0 || native > 255 {
+	if native < 0 {
 		return 0, fmt.Errorf("unsupported native BPF link type %d for %s", native, name)
 	}
 	return layers.LinkType(native), nil
@@ -184,21 +183,12 @@ func validateOfflinePCAPHeader(reader *bufio.Reader) error {
 	if err != nil {
 		return fmt.Errorf("read PCAP header: %w", err)
 	}
-	var order binary.ByteOrder
 	switch string(header[:4]) {
-	case "\xd4\xc3\xb2\xa1", "\x4d\x3c\xb2\xa1":
-		order = binary.LittleEndian
-	case "\xa1\xb2\xc3\xd4", "\xa1\xb2\x3c\x4d":
-		order = binary.BigEndian
+	case "\xd4\xc3\xb2\xa1", "\x4d\x3c\xb2\xa1", "\xa1\xb2\xc3\xd4", "\xa1\xb2\x3c\x4d":
+		return nil
 	default:
 		return fmt.Errorf("unrecognized PCAP magic %x", header[:4])
 	}
-	// The upper 16 bits carry additional information such as FCS length.
-	linkType := order.Uint32(header[20:24]) & 0xffff
-	if linkType > 255 {
-		return fmt.Errorf("unsupported PCAP link type %d: packet decoder supports only 8-bit link types", linkType)
-	}
-	return nil
 }
 
 func (c *offlineCursor) Close() error {

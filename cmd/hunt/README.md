@@ -90,6 +90,8 @@ See [processor failover and reliable packets](../../docs/PROCESSOR_FAILOVER.md) 
 relay origin delegation, source/receiver YAML, receipt scopes, offline provisioning,
 shared policy, encryption, operational limits and optional LI authority.
 
+Raw packet forwarding and remote packet subscriptions reject link-layer codes above `255` until typed peer support is negotiated. Ordinary forwarding reports these rejections as packet loss; reliable raw batches remain retained and pending under the configured retention rules. Preserving a code locally does not establish remote decoder support.
+
 ## Forwarding Modes
 
 `--forward-mode packets` is the compatibility default. It sends selected raw

@@ -64,6 +64,9 @@ func NewNgWriter(w io.Writer, linkType layers.LinkType) (*NgWriter, error) {
 //
 // Written files are in little endian format. Interface timestamp resolution is fixed to 9 (to match time.Time).
 func NewNgWriterInterface(w io.Writer, intf NgInterface, options NgWriterOptions) (*NgWriter, error) {
+	if err := validateFileLinkType(intf.LinkType); err != nil {
+		return nil, err
+	}
 	ret := &NgWriter{
 		w:       bufio.NewWriter(w),
 		options: options,
@@ -235,6 +238,9 @@ func (w *NgWriter) writeSectionHeader() error {
 
 // AddInterface adds the specified interface to the file, excluding statistics. Interface timestamp resolution is fixed to 9 (to match time.Time). Empty values are not written.
 func (w *NgWriter) AddInterface(intf NgInterface) (id int, err error) {
+	if err := validateFileLinkType(intf.LinkType); err != nil {
+		return 0, err
+	}
 	id = int(w.intf)
 	w.intf++
 

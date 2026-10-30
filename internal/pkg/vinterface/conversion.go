@@ -79,6 +79,9 @@ func ConvertToIP(pkt *types.PacketDisplay) ([]byte, error) {
 
 // extractIPPacket extracts the IP packet from raw data, stripping Ethernet or LinuxSLL header if present.
 func extractIPPacket(rawData []byte, linkType layers.LinkType) ([]byte, error) {
+	if linkType > 255 {
+		return nil, fmt.Errorf("unsupported virtual-interface framing link type %d", linkType)
+	}
 	// Handle LinuxSLL (Linux cooked capture) - strip 16-byte SLL header
 	if linkType == layers.LinkTypeLinuxSLL {
 		if len(rawData) < 16 {
@@ -104,6 +107,9 @@ func extractIPPacket(rawData []byte, linkType layers.LinkType) ([]byte, error) {
 // prependEthernetHeader adds an Ethernet header to raw IP packet data.
 // Uses buffer pool to minimize allocations.
 func prependEthernetHeader(rawData []byte, linkType layers.LinkType) ([]byte, error) {
+	if linkType > 255 {
+		return nil, fmt.Errorf("unsupported virtual-interface framing link type %d", linkType)
+	}
 	// If already has Ethernet header, return as-is
 	if linkType == layers.LinkTypeEthernet && len(rawData) >= 14 {
 		return rawData, nil

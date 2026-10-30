@@ -426,6 +426,7 @@ func TestLongDurationFlowTransitionsWithFakeClock(t *testing.T) {
 		m.AddPacketToBatch(packet())
 		m.SendBatch()
 	}
+	clock.Advance(24 * time.Hour)
 	select {
 	case <-stream.sent:
 		t.Fatal("batch sent while paused")
@@ -433,8 +434,11 @@ func TestLongDurationFlowTransitionsWithFakeClock(t *testing.T) {
 	}
 
 	m.HandleFlowControl(&data.StreamControl{FlowControl: data.FlowControl_FLOW_SLOW})
-	for day := 1; day <= 3; day++ {
-		clock.Advance(24 * time.Hour)
+	// The first admission is immediate. Later fake-time advances must observe
+	// a live deadline, not race the sender's asynchronous timer installation.
+	awaitSend(t, stream.sent)
+	for day := 2; day <= 3; day++ {
+		require.Eventually(t, func() bool { return clock.AdvanceIfScheduled(24 * time.Hour) }, time.Second, time.Millisecond)
 		select {
 		case <-stream.sent:
 		case <-time.After(time.Second):

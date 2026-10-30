@@ -481,6 +481,9 @@ func (p *Handle) pcapListDatalinks() (datalinks []Datalink, err error) {
 }
 
 func pcapOpenDead(linkType layers.LinkType, captureLength int) (*Handle, error) {
+	if err := validateNativeLinkType(linkType); err != nil {
+		return nil, err
+	}
 	err := LoadWinPCAP()
 	if err != nil {
 		return nil, err
@@ -512,6 +515,9 @@ func (p *Handle) pcapDatalink() layers.LinkType {
 }
 
 func (p *Handle) pcapSetDatalink(dlt layers.LinkType) error {
+	if err := validateNativeLinkType(dlt); err != nil {
+		return err
+	}
 	ret, _, _ := syscall.Syscall(pcapSetDatalinkPtr, 2, uintptr(p.cptr), uintptr(dlt), 0)
 	if pcapCint(ret) < 0 {
 		return p.pcapGeterr()

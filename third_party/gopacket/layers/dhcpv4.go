@@ -78,7 +78,7 @@ func (o DHCPMsgType) String() string {
 	}
 }
 
-//DHCPMagic is the RFC 2131 "magic cooke" for DHCP.
+// DHCPMagic is the RFC 2131 "magic cooke" for DHCP.
 var DHCPMagic uint32 = 0x63825363
 
 // DHCPv4 contains data for a single DHCP packet.
@@ -196,6 +196,9 @@ func (d *DHCPv4) Len() uint16 {
 // SerializationBuffer, implementing gopacket.SerializableLayer.
 // See the docs for gopacket.SerializableLayer for more info.
 func (d *DHCPv4) SerializeTo(b gopacket.SerializeBuffer, opts gopacket.SerializeOptions) error {
+	if d.HardwareType > 255 {
+		return fmt.Errorf("DHCP hardware type %d exceeds the 8-bit field range", d.HardwareType)
+	}
 	plen := int(d.Len())
 
 	data, err := b.PrependBytes(plen)

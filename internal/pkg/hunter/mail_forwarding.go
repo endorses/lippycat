@@ -4,6 +4,7 @@ package hunter
 
 import (
 	"fmt"
+	"sort"
 
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/capture"
@@ -11,7 +12,6 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/pipeline/captureadapter"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
 	"github.com/endorses/lippycat/internal/pkg/protocolmeta"
-	"github.com/endorses/lippycat/internal/pkg/voip/capturepolicy"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -35,7 +35,12 @@ func (h *Hunter) ForwardEmailPacket(info capture.PacketInfo, metadata *data.Pack
 // forwardSelectedEmailPacket preserves capture-time selecting evidence until the
 // producer seals custody. Ordinary predicate lifetimes never become signed
 // capture artifacts or acquire authorization from transported metadata.
-func (h *Hunter) forwardSelectedEmailPacket(info capture.PacketInfo, metadata *data.PacketMetadata, proof, direct capturepolicy.FilterSelectionProof, localGuard func() bool) error {
+func (h *Hunter) forwardSelectedEmailPacket(info capture.PacketInfo, metadata *data.PacketMetadata, selection mailPacketSelection, localGuard func() bool) error {
+	// Singular completed metadata requires exactly one semantic owner. Raw IP
+	// selection without an owner and shared originals carry flow metadata only.
+	if len(selection.owners) != 1 {
+		metadata = &data.PacketMetadata{}
+	}
 	flow, _ := protocolmeta.EnrichForReassembly(info.Packet)
 	if flow != nil {
 		if metadata != nil {
@@ -51,23 +56,18 @@ func (h *Hunter) forwardSelectedEmailPacket(info capture.PacketInfo, metadata *d
 		if h.applicationFilter == nil || localGuard != nil && !localGuard() {
 			return false
 		}
-		matched, ids := h.applicationFilter.CurrentSelection(proof)
+		matched, direct, inherited := h.applicationFilter.currentMailPacketSelection(selection)
 		if !matched {
 			return false
 		}
+		ids := append(append([]string(nil), direct...), inherited...)
+		sort.Strings(ids)
 		env.MatchedFilterIDs = ids
 		if len(ids) > 0 {
 			env.Stages = env.Stages.With(pipeline.StageFiltered)
 		}
-		env.DirectMatchedFilterIDs = nil
-		env.InheritedMatchedFilterIDs = nil
-		for _, id := range ids {
-			if _, ok := direct[id]; ok {
-				env.DirectMatchedFilterIDs = append(env.DirectMatchedFilterIDs, id)
-			} else {
-				env.InheritedMatchedFilterIDs = append(env.InheritedMatchedFilterIDs, id)
-			}
-		}
+		env.DirectMatchedFilterIDs = direct
+		env.InheritedMatchedFilterIDs = inherited
 		return true
 	})
 }

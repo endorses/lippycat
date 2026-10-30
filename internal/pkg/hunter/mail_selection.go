@@ -198,18 +198,19 @@ func (h *Hunter) SelectMailContribution(snapshot, common email.MailSelectionSnap
 	}
 	for _, candidate := range packet.direct {
 		if current, exists := af.selectionFingerprints[candidate.id]; exists && current == candidate.lifetime {
-			proof[candidate.id], direct[candidate.id] = candidate.lifetime, candidate.lifetime
+			direct[candidate.id] = candidate.lifetime
 		}
 	}
 	if packet.unfiltered && shared.unfiltered && packet.unfilteredLifetime == shared.unfilteredLifetime && len(af.selectionFingerprints) == 0 && af.noFilterPolicy == NoFilterPolicyAllow && af.unfilteredSelectionFingerprint == shared.unfilteredLifetime {
 		proof[unfilteredSelection] = shared.unfilteredLifetime
 	}
 	af.mu.RUnlock()
-	if len(proof) == 0 {
+	if len(proof) == 0 && len(direct) == 0 {
 		return email.MailSelectedContribution{}, nil
 	}
+	selection := mailPacketSelection{direct: direct, owners: []capturepolicy.FilterSelectionProof{proof}}
 	return email.MailSelectedContribution{Forward: func(info capture.PacketInfo, metadata *data.PacketMetadata, localGuard func() bool) error {
-		return h.forwardSelectedEmailPacket(info, metadata, proof, direct, localGuard)
+		return h.forwardSelectedEmailPacket(info, metadata, selection, localGuard)
 	}}, nil
 }
 

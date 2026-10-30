@@ -828,9 +828,15 @@ Primary modules: [hunter protocol setup](../../cmd/hunt),
 - [x] Preserve independently surviving SMTP selection across coordinated ordinary policy changes without weakening genuine capture-authority generation fences; qualify actual filter-manager publication rather than direct matcher updates alone.
 - [x] Preserve the concrete typed SMTP selector catalog through startup capability finalization; exclude unrelated RADIUS ingress and reject unsupported installed or pending policies before capture.
 - [x] Detach completed SMTP transaction originals with ordered client/authorizing-reply frontiers; preserve later queued transactions across delayed completion/reset callbacks and refuse indivisible raw packets crossing a completion boundary.
+- [x] Introduce process-local grouped SMTP selection evaluation with one policy snapshot, separate packet IP evidence and whole-original flat attribution; retain the one-owner production wiring while native shared ownership remains unavailable.
 - [ ] Support indivisible raw packets contributing to multiple SMTP transactions without leaking later bytes, losing contributor evidence or reviving selection after a policy change.
 - [ ] Honor body-capture opt-in and content limits; remove default sender/recipient/subject diagnostic disclosure or require an explicit sensitive-output setting.
 - [ ] Integrate bounded scoped mail sessions and stale cleanup from phase 5 into both command and event paths.
+
+Continue shared-original work using the detailed
+[SMTP ownership plan](smtp-shared-original-ownership.md). Its native range
+classification, retained-owner graph and production qualification remain open;
+grouped-evaluator tests alone do not establish multi-transaction capture support.
 
 ### SIP, media, SMS, SSH and DNS notices
 
@@ -2635,3 +2641,40 @@ the final complete run passed without DNS changes. `make manual-check` passes
 version warning. No dependency, performance acceptance gate, wire format or
 storage format changes. CUDA device/link execution, live NIC/TAP and native
 Windows execution are not claimed. Remaining plan items stay open.
+
+### Grouped SMTP selection prerequisite
+
+The ordinary SMTP provider now keeps packet-local IP evidence separate from its
+completed-message owner proof. The producer evaluates owner alternatives with OR
+within each owner and AND across owners, using one application-policy read lock
+at acceptance and sealing. An independent original-packet IP predicate remains
+eligible when a message owner loses its remote selection, subject to the local
+guard and existing capture-authority checks. Empty owner groups do not imply
+allow; explicit empty-policy evidence retains its uninterrupted lifetime.
+
+Flat transport attribution is deliberately narrower than ordinary eligibility:
+inherited IDs must independently cover every owner of the original. Different
+alternatives that jointly select separate owners cannot become a union of
+per-consumer claims. This avoids giving each downstream consumer authority over
+another owner's bytes. Direct IP IDs remain separate; ordinary process-local
+proofs still do not become signed capture evidence. Helper calls with zero or
+multiple semantic owners carry flow-only SMTP metadata and preserve caller
+metadata and original bytes.
+
+The production native SMTP path still constructs exactly one owner. It continues
+to reject raw originals crossing transaction boundaries. Tests supplying grouped
+evidence to the actual packet producer verify the algebra, admission/seal
+revalidation, attribution, local guard, empty-policy transitions and metadata;
+they do not establish native multi-transaction ownership. The detailed
+[SMTP ownership plan](smtp-shared-original-ownership.md) retains the required
+bounded graph, native classifications, retirement, reservation and production
+integration work as unchecked tasks.
+
+Verification passes `make GOFLAGS=-p=2 test build-matrix verify-no-li`, including
+the all-tag and LI suites, supported binary/package partitions, vetting and
+non-LI exclusion. Focused producer/selection checks and the complete hunter,
+email and forwarding race suites pass after the metadata review fix. The change
+does not modify manual content, dependencies, wire/storage formats or performance
+acceptance gates. CUDA link/device checks, live NIC/TAP and native Windows
+execution are not claimed. Native shared-original support and the broader plan
+remain incomplete.

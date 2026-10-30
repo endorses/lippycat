@@ -1,0 +1,180 @@
+# SMTP shared original ownership implementation plan
+
+Date: 2026-10-31
+
+Status: In progress; grouped selection verified, native shared ownership and qualification incomplete
+
+Branch: `main`
+
+Parent plan: [Hunter completeness implementation](hunter-completeness-implementation.md)
+
+## Scope and delivery boundary
+
+Support one captured SMTP packet whose application bytes belong to multiple
+transactions without slicing, synthesizing or duplicating that original. Keep
+the existing one-owner path and its capture-time selection lifetimes. The current
+fail-closed treatment of indivisible transaction crossings remains authoritative
+until the shared path and its failure transitions are verified.
+
+A process-local grouped selection evaluator is a prerequisite. Adding that
+evaluator to the existing one-owner path does not implement shared ownership,
+native classification, delayed release or multi-transaction forwarding.
+
+This work uses existing packet, metadata, policy and spool formats. It introduces
+no wire or storage change. Any later proposal to serialize coverage, grouped
+proofs, transaction IDs or multiple email metadata records requires a separate
+compatibility review before implementation, including producer/consumer changes,
+negotiation, retained-data recovery and downgrade behavior. Local lifetime tokens
+must never become signed authority or a recoverable wire claim.
+
+Configured resource limits, expiry, authorization and custody remain correctness
+requirements. No throughput, latency, RSS, soak or restart-performance gate is
+introduced. Implementation tasks remain unchecked until supported by recorded
+evidence.
+
+## Grouped-evaluator prerequisite
+
+The existing one-owner SMTP path now supplies an owner group and separate
+packet-local IP evidence to a process-local evaluator. This does not activate
+native shared-original support. The graph and production integration tasks below
+remain unchecked.
+
+- [x] Evaluate OR alternatives within each owner and AND across owners under one application-policy read lock; preserve independent packet-local IP selection.
+- [x] Recheck grouped selection at producer acceptance and sealing. Empty owner groups deny semantic selection; empty-policy allow requires its captured uninterrupted lifetime.
+- [x] Restrict flat inherited IDs to current predicates present in every owner; keep packet-local direct attribution separate. Different owner-specific alternatives must not become a union of per-consumer claims.
+- [x] Use flow-only SMTP metadata when the helper has no semantic owner or multiple owners, without mutating caller metadata or original capture bytes.
+
+## Ownership and API responsibilities
+
+The email package owns raw originals, native byte ranges, transaction lifecycle,
+local content selection and resource reservations. The hunter package owns
+ordinary remote predicate evidence, grouped evaluation, final attribution and
+publication through the existing producer. Parser callbacks report completed
+facts; they cannot detach arbitrary originals or grant authority by metadata.
+
+| Owner                     | Proposed responsibility                                                                                        | Existing integration points                                               |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| Native SMTP observer      | Establish transaction identities, command/reply association and classified stream ranges before reader handoff | `internal/pkg/email/smtp_session.go`, `tcp_stream.go`                     |
+| Hunter mail generation    | Map native stream offsets to original TCP payload intervals within one scoped generation                       | `internal/pkg/email/email_packet_processor.go`, `mail_boundary_hunter.go` |
+| Mail buffer store         | Own the bounded original/owner graph, verdicts, references and atomic release decisions                        | `internal/pkg/email/tcp_buffer.go`, `hunter_buffer_config.go`             |
+| Email handler             | Apply local content selection and report immutable owner completion or rejection                               | `internal/pkg/email/tcp_handler_hunter.go`, `mail_selection.go`           |
+| Hunter selection provider | Freeze predicate lifetimes, construct bounded grouped evidence and revalidate it                               | `internal/pkg/hunter/mail_selection.go`, `mail_forwarding.go`             |
+| Packet producer           | Recheck local evidence and capture authority at acceptance and sealing; preserve existing custody behavior     | `internal/pkg/hunter/forwarding/manager.go`                               |
+
+### Establish the internal contracts
+
+- [ ] Define generation-local transaction and original-observation identities. Use existing source/epoch/scope facts; tuple text, a display session ID or TCP sequence alone cannot identify an owner. Handle identity exhaustion explicitly.
+- [ ] Define half-open directional stream ranges with checked offsets and explicit classification state. Preserve sequence-wrap handling without comparing unrelated generations or treating arbitrarily old sequences as current.
+- [ ] Replace completion-driven detachment with internal operations for registering an original, assigning classified ranges, resolving an owner and acquiring only publication-ready originals. Name the operations by responsibility and document lock/ownership contracts.
+- [ ] Add store-owned reference types and internal `RegisterOriginal`, `AssignRanges`, `ResolveOwner` and `AcquireReady` boundaries, or equivalent responsibility-based names. Keep existing `Buffer`/lease callers working through adapters while integration proceeds; callbacks carry references and immutable facts instead of mutable graph records.
+- [ ] Keep one store record for each original observation and immutable capture-time snapshot. Owner edges reference that record; they do not copy raw payload or create a second original count.
+- [ ] Represent owner state explicitly: pending, completed match, completed nonmatch, abandoned, unavailable or failed. Native closure, parser completion and successful SMTP delivery are distinct facts.
+- [ ] Preserve existing one-owner behavior through the same contracts rather than maintaining a second selection implementation.
+
+## Native classification and complete coverage
+
+Message-derived eligibility requires complete coverage of an original's application payload.
+Ethernet/IP/TCP headers remain original provenance; they do not manufacture a
+message owner. A selected owner cannot absorb an unclassified prefix, suffix,
+other transaction, authentication exchange or encrypted payload.
+
+- [ ] Register raw ownership before native reconstruction can trigger an asynchronous parser callback. Publish range classifications from `smtpSession.observe` before handing the corresponding bytes to directional readers.
+- [ ] Associate MAIL, RCPT, DATA, accepted DATA content and authorizing replies with stable originating transactions. Preserve captured command/reply order, multiline replies and first-byte association even when parser workers lag.
+- [ ] Keep the final reply to DATA_END associated with its originating transaction. A later MAIL or 354 cannot acquire that earlier reply merely because it remains queued.
+- [ ] Classify nontransaction commands, greetings and other control ranges explicitly. Define which, if any, have independent publication authority; do not assign them to the nearest selected transaction by default.
+- [ ] Mark an original's coverage sealed only when its entire payload interval is classified. Completion of one owner is insufficient if the same original contains an unresolved later command or transaction.
+- [ ] Preserve original bytes, link format, timestamps, lengths and scope on publication. Never trim a shared packet into a synthetic capture or publish it once for each owner.
+- [ ] Resolve overlapping retransmissions through existing integrity checks before assigning ranges. Identical retransmissions must map to the correct original transaction; conflicting bytes invalidate affected interpretation.
+- [ ] Define late-retransmission handling after owner completion and retirement. Retain only bounded terminal summaries or sequence frontiers with bounded holes; when historical ownership is unavailable, reject semantic inheritance explicitly instead of attaching the packet to a new transaction.
+- [ ] Keep any independent whole-packet selection available according to its original capture-time evidence. It cannot turn unavailable message fields into a positive content match.
+
+## Selection algebra and attribution
+
+For ordinary remote selection, a shared original may qualify through an
+independent whole-packet IP predicate, or through every relevant owner having a
+surviving selecting predicate. Within one owner's original evidence, predicates
+are OR alternatives; across owners, their requirements are conjunctive. An
+explicit empty-policy allow is its own uninterrupted lifetime, not an empty group
+that becomes true accidentally. Local selectors remain a separate conjunction.
+
+Conceptually, publication requires:
+
+```text
+current capture authority
+AND current local selection for every applicable owner
+AND (surviving whole-packet IP proof
+     OR (surviving owner-1 alternatives AND ... AND owner-N alternatives))
+```
+
+Unknown or unresolved coverage does not satisfy the owner branch. Independent
+packet selection bypasses remote message predicates only; it does not bypass a
+configured local positive selector or an applicable capture/LI restriction.
+
+- [ ] Specify bounded immutable grouped evidence in the hunter selection provider. Keep packet-local IP evidence separate from message-derived groups and keep local lifetime guards explicit.
+- [ ] Intersect capture-time candidate lifetimes across all contributors to each completed message before constructing that owner's alternatives. New rules cannot select earlier message bytes.
+- [ ] Evaluate each owner group independently against current lifetimes. Revocation may remove alternatives within a group; it cannot be hidden by a surviving predicate belonging only to another owner.
+- [ ] Preserve equivalent renewals, permanently reject removed/re-added lifetimes for old bytes, and cover allow-deny-allow transitions without reviving empty-policy evidence.
+- [ ] Revalidate the complete conjunction at producer acceptance and sealing. Do not replace it with `CurrentSelection` over a flat union, whose semantics are OR.
+- [ ] Define attribution separately from eligibility. Return only claims the existing output schema can express truthfully, distinguishing independent packet IP selection from inherited message evidence.
+- [ ] Keep LI task delivery fail-closed for shared originals unless the emitted task/filter claim independently authorizes the whole packet. Joint coverage by rule A on one transaction and rule B on another must not send both transactions to each individual task through flat union IDs.
+- [ ] Preserve signed capture generation, lease expiry, destination permission and authenticated authority checks independently of ordinary grouped evidence. Keep signed/event/learned/media boundaries strict as required by their existing owners.
+- [ ] Continue opting into ordinary policy continuity only for processors that preserve these contribution lifetimes. Helpers, wrappers and routers cannot acquire that capability accidentally.
+
+## Deferred release, metadata and retirement
+
+- [ ] Hold a shared original until the coverage and verdicts required by its chosen selection branch are complete. The message-derived branch waits for every relevant owner; independent whole-packet selection still satisfies all applicable local positive selectors. Detach atomically at most once; completion callbacks cannot race a second detachment.
+- [ ] Preserve future originals and unresolved owners when an earlier owner completes. Avoid holding the store mutex while matching mutable policy or calling a forwarder.
+- [ ] Emit singular email metadata only when it describes the original truthfully. For a multi-transaction original use flow-only SMTP metadata with the existing schema; never copy one owner's sender, subject or body onto other owners' bytes.
+- [ ] Allow unrelated, fully resolved originals to progress without silently bypassing any established TCP predecessor requirement. Define how queued shared originals affect ordering.
+- [ ] Resolve RSET, replacement MAIL, rejected DATA and QUIT against their exact owner ranges. Abandoning one transaction must neither erase future originals nor grant authority over its abandoned bytes.
+- [ ] Handle STARTTLS at the accepted directional cutoffs. Encrypted tails require explicit classification and cannot inherit plaintext email selection; a shared plaintext/encrypted original remains indivisible.
+- [ ] On EOF, gap, corruption, parser failure, expiry or shutdown, resolve remaining ownership explicitly. Incomplete content cannot become a completed match, and EOF does not invent future timestamps or SMTP success.
+- [ ] Retain bounded resolved summaries while later captured replies or already-owned originals still reference them. Retire a summary only after its classification obligations, original references and detached publication guards are settled.
+- [ ] Keep transport reconnect independent of the graph's capture lifetime. Fence or retire graph state on actual capture epoch, pass or authoritative policy boundaries according to existing lifecycle rules.
+
+## Resource reservations and accounting
+
+- [ ] Charge original records, range descriptors, owner records, owner-original links, terminal summaries, grouped proofs and retained metadata before allocation. Reuse existing session/producer envelopes and document each scope; add a setting only if an existing envelope cannot express the required bound.
+- [ ] Keep original payload charged once even when several owners reference it. Share immutable owner summaries by reference and retain their reservations while queued callbacks or leases can still use them.
+- [ ] Bound owner/link growth independently of packet count: one packet can contain many SMTP commands. Check multiplication, offset and counter overflow before mutation.
+- [ ] Define deterministic refusal on exhaustion that preserves admitted ownership and prevents partial publication. Resource pressure cannot resolve unknown coverage as selected.
+- [ ] Release every reservation exactly once through match, nonmatch, reset, parser fault, rejected handoff, cancellation, EOF and shutdown. Preserve detached lease accounting until external use stops.
+- [ ] Count each original's final outcome once. Multiple rejecting owners do not create multiple packet drops; intentional nonmatch/abandonment remains separate from integrity/resource/incomplete-analysis loss and transport-owned failures.
+- [ ] Expose pending shared originals, owner/link usage and terminal reasons through existing safe diagnostics or explicitly scoped additions. Do not disclose email content in default logs.
+
+## Production integration and verification
+
+Tests must exercise the actual email processor, native observer, handler,
+capability finalizer, hunter policy coordinator and packet producer. A grouped
+evaluator unit test or a manually constructed owner ledger is insufficient to
+claim shared-original support.
+
+- [ ] Verify ordinary one-owner traces first, including legacy non-provider consumers and unsupported capability rejection. Keep unrelated analyzer paths on their existing strict policy boundary.
+- [ ] Feed a captured original spanning two and then three transactions through native SMTP reconstruction. Verify that every emitted byte belongs to the original and that it is published only once.
+- [ ] Cover all owners matching the same predicate, different OR alternatives per owner, one nonmatch, one unresolved owner and independent whole-packet IP selection. Assert local-filter conjunction in every branch.
+- [ ] Block the first completion while later transactions arrive. Verify sealed coverage, deferred publication, bounded reservations and preservation of future originals under callback scheduling changes.
+- [ ] Revoke one owner's only predicate after another owner completes, add a new matching rule, remove/re-add a prior rule, and revoke between producer acceptance and sealing. Assert no authority revival and correct surviving attribution.
+- [ ] Exercise coalesced abandoned/replacement MAIL, previous acceptance/current replies, multiline replies, DATA rejection, resets, EOF, QUIT and STARTTLS plaintext/encrypted tails. Verify explicit outcomes for every original.
+- [ ] Cover TCP sequence wrap, identical/conflicting overlap, late retransmission after completion and after bounded history retirement, scoped tuple reuse and actual capture epoch replacement.
+- [ ] Run real best-effort packet and reliable local-spool paths with the protocol email catalog and the real startup finalizer. Verify original source facts, truthful metadata, attribution, exact retained records and no duplicate custody from multiple owner completions.
+- [ ] Verify LI handling with distinct owner rules/tasks so flat IDs cannot expose unrelated bytes; preserve ordinary-versus-signed authority separation and signed expiry/generation checks.
+- [ ] Exhaust each reservation class, cancel blocked publication and shut down with pending owners/leases. Check all releases and packet outcomes, including race checks for changed concurrent ownership.
+- [ ] Run affected shared-consumer regressions for SMTP event parsing and applicable local tap paths. Record unsupported combinations explicitly rather than claiming parity from helper presence.
+- [ ] Run focused package and relevant build checks. Ask before tests requiring execution outside the sandbox or live capture privileges; record unavailable checks as not run.
+- [ ] Update command documentation and affected manual translations when behavior becomes available; run `make manual-check` and `make manual` if manual content changes.
+- [ ] Format files before staging. Commit each verified implementation increment with corresponding checked plan tasks and concrete evidence; keep unresolved shared-original tasks open.
+
+## Evidence log
+
+No end-to-end shared-original qualification is established by this plan. The
+grouped-evaluator prerequisite is verified separately from native integration.
+
+The required `make GOFLAGS=-p=2 test build-matrix verify-no-li` run passes the
+all-tag and LI suites, binary/package partitions, vetting and non-LI exclusion.
+Focused producer/selection checks and full hunter/email/forwarding race suites
+also pass after review. No manual content or wire/storage format changes were
+made. CUDA link/device, live capture and native Windows checks are not claimed.
+
+| Task                                            | Implementation                                                                                                                      | Checks and observed result                                                                                                                                                                                                                                       | Remaining limitation                                                                                                                                                 |
+| ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Grouped selection and truthful flat attribution | [Packet selection evaluator](../../internal/pkg/hunter/mail_packet_selection.go), existing one-owner provider and producer callback | Producer admission/sealing tests pass for disjoint alternatives, common IDs, nonmatches, withdrawal/re-addition, independent IP, local guard, empty-policy lifetimes, atomic policy evaluation and flow-only metadata. Hunter/email/forwarding race checks pass. | Native shared-original classification, graph retention, metadata/proof reservations and end-to-end qualification remain open; crossing originals are still rejected. |

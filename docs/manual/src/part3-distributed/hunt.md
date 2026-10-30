@@ -359,7 +359,7 @@ sudo lc hunt tls --no-filter-policy allow --processor processor:55555 -i eth0 \
 
 ### Email Hunter (`hunt email`) {#email-hunter-hunt-email}
 
-Captures SMTP, IMAP, and POP3 traffic with address filtering.
+Captures plaintext SMTP transactions with local sender, recipient and subject filtering. The default ports are `25,587`. IMAP, POP3, `all`, mailbox/command filters and implicit TLS ports are currently unsupported and fail startup before capture or the optional debug listener starts.
 
 SMTP-only email hunter with sender filtering:
 
@@ -370,7 +370,7 @@ sudo lc hunt email --no-filter-policy allow --processor processor:55555 -i eth0 
   --protocol smtp --sender "*@suspicious.com" --tls-ca ca.crt
 ```
 
-**Email-specific flags**: `--protocol` (smtp/imap/pop3/all), `--smtp-port`, `--imap-port`, `--pop3-port`, `--address`, `--sender`, `--recipient`.
+**Email-specific flags**: `--protocol` (`smtp`), `--smtp-port`, `--sender`, `--recipient`, `--subject`, `--keywords`, `--capture-body`, `--max-body-size`. Body previews require explicit capture enablement; keywords never enable capture implicitly. Settings resolve CLI, exact `LIPPYCAT_HUNTER_EMAIL_*` environment variables, YAML `hunter.email`, then defaults.
 
 ### RADIUS Hunter (`hunt radius`) {#radius-hunter-hunt-radius}
 

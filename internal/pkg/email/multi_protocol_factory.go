@@ -124,12 +124,15 @@ func (f *MultiProtocolFactory) New(net, transport gopacket.Flow, tcp *layers.TCP
 		pop3.handler = f.handler
 	}
 	session := &pop3Session{}
+	smtpState := newSMTPSession(f.maxPendingBytes)
 	connection := f.workers.connection(func(reader *capture.TCPStreamReader, dir reassembly.TCPFlowDirection) func() {
 		network, tcpFlow := emailDirectionalFlows(net, transport, dir)
 		fromServer := f.isServerPort(emailSourcePort(tcpFlow))
 		switch protocol {
 		case "SMTP":
-			return createSMTPStream(reader, f.ctx, smtp, network, tcpFlow.Reverse(), fromServer, sessionID).run
+			stream := createSMTPStream(reader, f.ctx, smtp, network, tcpFlow.Reverse(), fromServer, sessionID)
+			stream.session = smtpState
+			return stream.run
 		case "IMAP":
 			return createIMAPStream(reader, f.ctx, imap, network, tcpFlow.Reverse(), fromServer, sessionID).run
 		default:
@@ -140,6 +143,9 @@ func (f *MultiProtocolFactory) New(net, transport gopacket.Flow, tcp *layers.TCP
 	})
 	if connection == nil {
 		return nil
+	}
+	if protocol == "SMTP" {
+		return newSMTPConnection(connection.(*capture.TCPStreamConnection), smtpState, f.isServerPort(src))
 	}
 	if protocol == "POP3" {
 		return newPOP3Connection(connection.(*capture.TCPStreamConnection), session, f.isServerPort(src), f.maxPendingBytes)

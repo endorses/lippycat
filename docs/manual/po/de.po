@@ -40517,3 +40517,129 @@ msgstr ""
 "Transportfehlern getrennt. Die umfassendere Anbindung des "
 "IMAP/POP3-Hunter-Modus und die Integration in den gemeinsamen "
 "Ereignispfad bleiben eigenständige Arbeiten."
+
+#: src/part3-distributed/hunt.md:362
+msgid ""
+"Captures plaintext SMTP transactions with local sender, recipient and "
+"subject filtering. The default ports are `25,587`. IMAP, POP3, `all`, "
+"mailbox/command filters and implicit TLS ports are currently unsupported "
+"and fail startup before capture or the optional debug listener starts."
+msgstr ""
+"Erfasst SMTP-Transaktionen im Klartext mit lokaler Filterung nach Absender,"
+" Empfänger und Betreff. Die Standardports sind `25,587`. IMAP, POP3, `all`,"
+" Postfach-/Befehlsfilter und Ports für implizites TLS werden derzeit nicht "
+"unterstützt und führen vor Beginn der Paketerfassung oder dem Start des "
+"optionalen Debug-Listeners zu einem Startfehler."
+
+#: src/part3-distributed/hunt.md:373
+msgid ""
+"**Email-specific flags**: `--protocol` (`smtp`), `--smtp-port`, `--sender`,"
+" `--recipient`, `--subject`, `--keywords`, `--capture-body`, "
+"`--max-body-size`. Body previews require explicit capture enablement; "
+"keywords never enable capture implicitly. Settings resolve CLI, exact "
+"`LIPPYCAT_HUNTER_EMAIL_*` environment variables, YAML `hunter.email`, then "
+"defaults."
+msgstr ""
+"**E-Mail-spezifische Flags**: `--protocol` (`smtp`), `--smtp-port`, "
+"`--sender`, `--recipient`, `--subject`, `--keywords`, `--capture-body`, "
+"`--max-body-size`. Inhaltsvorschauen erfordern eine explizite Aktivierung "
+"der Inhaltserfassung; Schlüsselwörter aktivieren die Erfassung niemals "
+"implizit. Einstellungen werden in dieser Reihenfolge aufgelöst: CLI, die "
+"exakten Umgebungsvariablen `LIPPYCAT_HUNTER_EMAIL_*`, YAML `hunter.email`, "
+"dann Standardwerte."
+
+#: src/appendices/command-reference.md:890
+msgid ""
+"Plaintext SMTP hunter with local content filtering. IMAP, POP3, `all`, "
+"mailbox/command filters and implicit TLS content analysis are currently "
+"unsupported and fail startup."
+msgstr ""
+"SMTP-Hunter für Klartext mit lokaler Inhaltsfilterung. IMAP, POP3, `all`, "
+"Postfach-/Befehlsfilter und die Inhaltsanalyse bei implizitem TLS werden "
+"derzeit nicht unterstützt und führen zu einem Startfehler."
+
+#: src/appendices/command-reference.md:902
+msgid "`smtp`"
+msgstr "`smtp`"
+
+#: src/appendices/command-reference.md:902
+msgid "Only `smtp` is supported"
+msgstr "Nur `smtp` wird unterstützt"
+
+#: src/appendices/command-reference.md:903
+msgid "`25,587`"
+msgstr "`25,587`"
+
+#: src/appendices/command-reference.md:904
+#: src/appendices/command-reference.md:905
+#: src/appendices/command-reference.md:909
+#: src/appendices/command-reference.md:910
+msgid "Unsupported; explicit option fails startup"
+msgstr "Nicht unterstützt; explizite Angabe führt zu einem Startfehler"
+
+#: src/appendices/config-reference.md:610
+msgid "`\"25,587\"`"
+msgstr "`\"25,587\"`"
+
+#: src/appendices/config-reference.md:610
+msgid "Plaintext SMTP ports."
+msgstr "SMTP-Ports für Klartext."
+
+#: src/appendices/config-reference.md:611
+#: src/appendices/config-reference.md:612
+#: src/appendices/config-reference.md:619
+#: src/appendices/config-reference.md:620
+msgid "Unsupported; explicit setting fails startup."
+msgstr "Nicht unterstützt; explizite Einstellung führt zu einem Startfehler."
+
+#: src/appendices/config-reference.md:613
+msgid "`\"smtp\"`"
+msgstr "`\"smtp\"`"
+
+#: src/appendices/config-reference.md:613
+msgid "Only `\"smtp\"` is supported."
+msgstr "Nur `\"smtp\"` wird unterstützt."
+
+#: src/appendices/config-reference.md:623
+msgid ""
+"Hunter email settings resolve CLI, exact `LIPPYCAT_HUNTER_EMAIL_*` "
+"environment variables, YAML, then defaults. Explicit empty/invalid ports, "
+"duplicate ports, implicit TLS ports and unsupported modes fail startup. "
+"Body capture remains opt-in; `max_body_size` must be a positive decimal "
+"integer representable by the email metadata format. These hunter "
+"restrictions do not change `sniff email` or `tap email` mode selection."
+msgstr ""
+"Die E-Mail-Einstellungen des Hunters werden in dieser Reihenfolge "
+"aufgelöst: CLI, die exakten Umgebungsvariablen `LIPPYCAT_HUNTER_EMAIL_*`, "
+"YAML, dann Standardwerte. Explizit leere/ungültige Portangaben, doppelte "
+"Ports, Ports für implizites TLS und nicht unterstützte Modi führen zu einem"
+" Startfehler. Die Inhaltserfassung muss weiterhin explizit aktiviert "
+"werden; `max_body_size` muss eine positive dezimale Ganzzahl sein, die im "
+"E-Mail-Metadatenformat darstellbar ist. Diese Hunter-Einschränkungen ändern"
+" die Modusauswahl von `sniff email` oder `tap email` nicht."
+
+#: src/part5-advanced/performance.md:163
+msgid ""
+"SMTP reader factories and the hunter share bounded control state observed "
+"in native TCP delivery order, before parser workers run. A DATA completion "
+"requires a captured, correctly associated 354 reply before message content;"
+" rejected or unavailable approval cannot authorize a message. Dot "
+"transparency and folded headers affect decoded metadata while original "
+"bytes remain retained for integrity comparison. A successful STARTTLS reply"
+" ends plaintext parsing and hunter mail retention; later encrypted bytes "
+"cannot satisfy content filters. These reader changes do not yet complete "
+"the separate general event SMTP transaction path or IMAP/POP3 hunter "
+"integration."
+msgstr ""
+"SMTP-Reader-Factories und der Hunter teilen sich begrenzten Steuerzustand, "
+"der in der nativen TCP-Übermittlungsreihenfolge erfasst wird, bevor "
+"Parser-Worker laufen. Ein DATA-Abschluss erfordert eine mitgeschnittene, "
+"korrekt zugeordnete 354-Antwort vor dem Nachrichteninhalt; abgelehnte oder "
+"nicht verfügbare Zustimmung kann keine Nachricht autorisieren. "
+"Punkttransparenz und gefaltete Header beeinflussen die dekodierten "
+"Metadaten, während die Originalbytes für den Integritätsvergleich erhalten "
+"bleiben. Eine erfolgreiche STARTTLS-Antwort beendet die Klartextanalyse und"
+" die E-Mail-Aufbewahrung des Hunters; spätere verschlüsselte Bytes können "
+"keine Inhaltsfilter erfüllen. Diese Reader-Änderungen vervollständigen noch"
+" nicht den separaten allgemeinen SMTP-Transaktionspfad für Ereignisse oder "
+"die IMAP-/POP3-Hunter-Integration."

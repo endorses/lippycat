@@ -887,7 +887,7 @@ Inherits all `lc hunt` flags, plus:
 
 ### `lc hunt email` {#lc-hunt-email}
 
-Email-specific hunter with edge filtering.
+Plaintext SMTP hunter with local content filtering. IMAP, POP3, `all`, mailbox/command filters and implicit TLS content analysis are currently unsupported and fail startup.
 
 <!-- i18n:skip -->
 
@@ -897,20 +897,20 @@ lc hunt email [flags]
 
 Inherits all `lc hunt` flags, plus:
 
-| Flag              | Type   | Default      | Description                                      |
-| ----------------- | ------ | ------------ | ------------------------------------------------ |
-| `--protocol`      | string | `all`        | Email protocol: `smtp`, `imap`, `pop3`, or `all` |
-| `--smtp-port`     | string | `25,587,465` | SMTP ports                                       |
-| `--imap-port`     | string | `143,993`    | IMAP ports                                       |
-| `--pop3-port`     | string | `110,995`    | POP3 ports                                       |
-| `--sender`        | string |              | Sender patterns                                  |
-| `--recipient`     | string |              | Recipient patterns                               |
-| `--subject`       | string |              | Subject patterns                                 |
-| `--mailbox`       | string |              | IMAP mailbox patterns                            |
-| `--command`       | string |              | IMAP/POP3 command patterns                       |
-| `--keywords`      | string |              | Body/subject keywords                            |
-| `--capture-body`  | bool   | `false`      | Enable body capture                              |
-| `--max-body-size` | int    | `65536`      | Maximum body capture size                        |
+| Flag              | Type   | Default   | Description                                |
+| ----------------- | ------ | --------- | ------------------------------------------ |
+| `--protocol`      | string | `smtp`    | Only `smtp` is supported                   |
+| `--smtp-port`     | string | `25,587`  | SMTP ports                                 |
+| `--imap-port`     | string | `143,993` | Unsupported; explicit option fails startup |
+| `--pop3-port`     | string | `110,995` | Unsupported; explicit option fails startup |
+| `--sender`        | string |           | Sender patterns                            |
+| `--recipient`     | string |           | Recipient patterns                         |
+| `--subject`       | string |           | Subject patterns                           |
+| `--mailbox`       | string |           | Unsupported; explicit option fails startup |
+| `--command`       | string |           | Unsupported; explicit option fails startup |
+| `--keywords`      | string |           | Body/subject keywords                      |
+| `--capture-body`  | bool   | `false`   | Enable body capture                        |
+| `--max-body-size` | int    | `65536`   | Maximum body capture size                  |
 
 ---
 

@@ -605,20 +605,22 @@ tap:
 
 **`hunter.email` — Email filtering:**
 
-| Key                          | Type    | Default        | Description         |
-| ---------------------------- | ------- | -------------- | ------------------- |
-| `hunter.email.smtp_ports`    | string  | `"25,587,465"` | SMTP ports.         |
-| `hunter.email.imap_ports`    | string  | `"143,993"`    | IMAP ports.         |
-| `hunter.email.pop3_ports`    | string  | `"110,995"`    | POP3 ports.         |
-| `hunter.email.protocol`      | string  | `"all"`        | Protocol filter.    |
-| `hunter.email.capture_body`  | boolean | `false`        | Capture email body. |
-| `hunter.email.max_body_size` | integer | `65536`        | Max body size.      |
-| `hunter.email.sender`        | string  | `""`           | Sender filter.      |
-| `hunter.email.recipient`     | string  | `""`           | Recipient filter.   |
-| `hunter.email.subject`       | string  | `""`           | Subject filter.     |
-| `hunter.email.mailbox`       | string  | `""`           | Mailbox filter.     |
-| `hunter.email.command`       | string  | `""`           | Command filter.     |
-| `hunter.email.keywords`      | string  | `""`           | Content keywords.   |
+| Key                          | Type    | Default     | Description                                  |
+| ---------------------------- | ------- | ----------- | -------------------------------------------- |
+| `hunter.email.smtp_ports`    | string  | `"25,587"`  | Plaintext SMTP ports.                        |
+| `hunter.email.imap_ports`    | string  | `"143,993"` | Unsupported; explicit setting fails startup. |
+| `hunter.email.pop3_ports`    | string  | `"110,995"` | Unsupported; explicit setting fails startup. |
+| `hunter.email.protocol`      | string  | `"smtp"`    | Only `"smtp"` is supported.                  |
+| `hunter.email.capture_body`  | boolean | `false`     | Capture email body.                          |
+| `hunter.email.max_body_size` | integer | `65536`     | Max body size.                               |
+| `hunter.email.sender`        | string  | `""`        | Sender filter.                               |
+| `hunter.email.recipient`     | string  | `""`        | Recipient filter.                            |
+| `hunter.email.subject`       | string  | `""`        | Subject filter.                              |
+| `hunter.email.mailbox`       | string  | `""`        | Unsupported; explicit setting fails startup. |
+| `hunter.email.command`       | string  | `""`        | Unsupported; explicit setting fails startup. |
+| `hunter.email.keywords`      | string  | `""`        | Content keywords.                            |
+
+Hunter email settings resolve CLI, exact `LIPPYCAT_HUNTER_EMAIL_*` environment variables, YAML, then defaults. Explicit empty/invalid ports, duplicate ports, implicit TLS ports and unsupported modes fail startup. Body capture remains opt-in; `max_body_size` must be a positive decimal integer representable by the email metadata format. These hunter restrictions do not change `sniff email` or `tap email` mode selection.
 
 **`hunter.voip` — VoIP filtering:**
 

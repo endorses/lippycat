@@ -113,11 +113,17 @@ func NewSMTPStreamFactory(ctx context.Context, handler SMTPMessageHandler, confi
 // New creates a new SMTP stream (implements reassembly.StreamFactory).
 func (f *smtpStreamFactory) New(net, transport gopacket.Flow, tcp *layers.TCP, ac reassembly.AssemblerContext) reassembly.Stream {
 	sessionID := createSessionID(net, transport)
-	return f.workers.connection(func(reader *capture.TCPStreamReader, dir reassembly.TCPFlowDirection) func() {
+	session := newSMTPSession(f.maxPendingBytes)
+	connection := f.workers.connection(func(reader *capture.TCPStreamReader, dir reassembly.TCPFlowDirection) func() {
 		network, tcpFlow := emailDirectionalFlows(net, transport, dir)
 		stream := createSMTPStream(reader, f.ctx, f, network, tcpFlow.Reverse(), f.isServerPort(emailSourcePort(tcpFlow)), sessionID)
+		stream.session = session
 		return stream.run
 	})
+	if connection == nil {
+		return nil
+	}
+	return newSMTPConnection(connection.(*capture.TCPStreamConnection), session, f.isServerPort(emailSourcePort(transport)))
 }
 
 // isServerPort checks if a port is configured as a server port.

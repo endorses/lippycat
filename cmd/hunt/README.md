@@ -343,29 +343,25 @@ lc hunt dns --no-filter-policy allow \
 
 ### `lc hunt email` - Email Hunter Mode
 
-Email hunter mode captures and forwards email protocol traffic (SMTP, IMAP, POP3) to the processor.
+Email hunter mode selects complete plaintext SMTP transactions and forwards their retained original packets to the processor. The default SMTP ports are `25,587`.
 
-**Features:**
-
-- SMTP, IMAP, POP3 capture
-- Protocol-specific filtering at edge
-- Session correlation forwarding
-- Address pattern matching
+Explicit `imap`, `pop3` and `all` modes, IMAP/POP3 port options, mailbox/command filters and implicit TLS ports fail startup until those hunter paths are implemented. STARTTLS ciphertext is unavailable for plaintext content filtering.
 
 **Email-Specific Flags:**
 
-- `--protocol` - Email protocol: `smtp`, `imap`, `pop3`, `all` (default: `all`)
-- `--smtp-port` - SMTP port(s) (default: `25,587,465`)
-- `--imap-port` - IMAP port(s) (default: `143,993`)
-- `--pop3-port` - POP3 port(s) (default: `110,995`)
-- `--address` - Filter by email address pattern (glob-style)
-- `--sender` - Filter by sender address pattern (glob-style)
-- `--recipient` - Filter by recipient address pattern (glob-style)
+- `--protocol` - `smtp` (default); other modes are currently unsupported
+- `--smtp-port` - Distinct decimal SMTP ports (default: `25,587`)
+- `--sender`, `--recipient`, `--subject` - Local glob patterns
+- `--keywords` - Subject/body keywords; body matching requires explicit `--capture-body`
+- `--capture-body` - Enable bounded body previews (default: `false`)
+- `--max-body-size` - Positive preview byte limit (default: `65536`)
+
+Email settings resolve explicit CLI, exact `LIPPYCAT_HUNTER_EMAIL_*` environment variables, YAML `hunter.email` settings, then defaults. Explicit false overrides lower-priority body capture. Keywords never enable it implicitly. Invalid or unsupported settings fail before capture or the optional debug listener starts.
 
 **Example:**
 
 ```bash
-# Email hunter capturing all protocols
+# Plaintext SMTP hunter
 lc hunt email --no-filter-policy allow \
   --processor processor:55555 \
   -i eth0 \

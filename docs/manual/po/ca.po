@@ -40362,3 +40362,130 @@ msgstr ""
 "còmput de fallades de transport. La connexió més àmplia del mode Hunter "
 "IMAP/POP3 i la integració al camí d’esdeveniments comú continuen sent "
 "tasques separades."
+
+#: src/part3-distributed/hunt.md:362
+msgid ""
+"Captures plaintext SMTP transactions with local sender, recipient and "
+"subject filtering. The default ports are `25,587`. IMAP, POP3, `all`, "
+"mailbox/command filters and implicit TLS ports are currently unsupported "
+"and fail startup before capture or the optional debug listener starts."
+msgstr ""
+"Captura transaccions SMTP en text clar amb filtratge local per remitent, "
+"destinatari i assumpte. Els ports predeterminats són `25,587`. Actualment "
+"no s’admeten IMAP, POP3, `all`, els filtres de bústia/ordre ni els ports de"
+" TLS implícit; aquestes opcions fan fallar l’inici abans de començar la "
+"captura o l’escolta de depuració opcional."
+
+#: src/part3-distributed/hunt.md:373
+msgid ""
+"**Email-specific flags**: `--protocol` (`smtp`), `--smtp-port`, `--sender`,"
+" `--recipient`, `--subject`, `--keywords`, `--capture-body`, "
+"`--max-body-size`. Body previews require explicit capture enablement; "
+"keywords never enable capture implicitly. Settings resolve CLI, exact "
+"`LIPPYCAT_HUNTER_EMAIL_*` environment variables, YAML `hunter.email`, then "
+"defaults."
+msgstr ""
+"**Opcions específiques de correu electrònic**: `--protocol` (`smtp`), "
+"`--smtp-port`, `--sender`, `--recipient`, `--subject`, `--keywords`, "
+"`--capture-body`, `--max-body-size`. Les previsualitzacions del cos "
+"requereixen que se n’activi explícitament la captura; les paraules clau no "
+"activen mai la captura implícitament. Els paràmetres es resolen en aquest "
+"ordre: CLI, les variables d’entorn exactes `LIPPYCAT_HUNTER_EMAIL_*`, YAML "
+"`hunter.email` i, finalment, els valors predeterminats."
+
+#: src/appendices/command-reference.md:890
+msgid ""
+"Plaintext SMTP hunter with local content filtering. IMAP, POP3, `all`, "
+"mailbox/command filters and implicit TLS content analysis are currently "
+"unsupported and fail startup."
+msgstr ""
+"Hunter SMTP en text clar amb filtratge local del contingut. Actualment no "
+"s’admeten IMAP, POP3, `all`, els filtres de bústia/ordre ni l’anàlisi del "
+"contingut amb TLS implícit; aquestes opcions fan fallar l’inici."
+
+#: src/appendices/command-reference.md:902
+msgid "`smtp`"
+msgstr "`smtp`"
+
+#: src/appendices/command-reference.md:902
+msgid "Only `smtp` is supported"
+msgstr "Només s’admet `smtp`"
+
+#: src/appendices/command-reference.md:903
+msgid "`25,587`"
+msgstr "`25,587`"
+
+#: src/appendices/command-reference.md:904
+#: src/appendices/command-reference.md:905
+#: src/appendices/command-reference.md:909
+#: src/appendices/command-reference.md:910
+msgid "Unsupported; explicit option fails startup"
+msgstr "No s’admet; especificar explícitament l’opció fa fallar l’inici"
+
+#: src/appendices/config-reference.md:610
+msgid "`\"25,587\"`"
+msgstr "`\"25,587\"`"
+
+#: src/appendices/config-reference.md:610
+msgid "Plaintext SMTP ports."
+msgstr "Ports SMTP en text clar."
+
+#: src/appendices/config-reference.md:611
+#: src/appendices/config-reference.md:612
+#: src/appendices/config-reference.md:619
+#: src/appendices/config-reference.md:620
+msgid "Unsupported; explicit setting fails startup."
+msgstr "No s’admet; establir explícitament el paràmetre fa fallar l’inici."
+
+#: src/appendices/config-reference.md:613
+msgid "`\"smtp\"`"
+msgstr "`\"smtp\"`"
+
+#: src/appendices/config-reference.md:613
+msgid "Only `\"smtp\"` is supported."
+msgstr "Només s’admet `\"smtp\"`."
+
+#: src/appendices/config-reference.md:623
+msgid ""
+"Hunter email settings resolve CLI, exact `LIPPYCAT_HUNTER_EMAIL_*` "
+"environment variables, YAML, then defaults. Explicit empty/invalid ports, "
+"duplicate ports, implicit TLS ports and unsupported modes fail startup. "
+"Body capture remains opt-in; `max_body_size` must be a positive decimal "
+"integer representable by the email metadata format. These hunter "
+"restrictions do not change `sniff email` or `tap email` mode selection."
+msgstr ""
+"Els paràmetres de correu electrònic del Hunter es resolen en aquest ordre: "
+"CLI, les variables d’entorn exactes `LIPPYCAT_HUNTER_EMAIL_*`, YAML i, "
+"finalment, els valors predeterminats. Els ports explícitament buits/no "
+"vàlids, els ports duplicats, els ports de TLS implícit i els modes no "
+"admesos fan fallar l’inici. La captura del cos continua requerint una "
+"activació explícita; `max_body_size` ha de ser un enter decimal positiu "
+"representable en el format de metadades de correu electrònic. Aquestes "
+"restriccions del Hunter no canvien la selecció de mode de `sniff email` ni "
+"de `tap email`."
+
+#: src/part5-advanced/performance.md:163
+msgid ""
+"SMTP reader factories and the hunter share bounded control state observed "
+"in native TCP delivery order, before parser workers run. A DATA completion "
+"requires a captured, correctly associated 354 reply before message content;"
+" rejected or unavailable approval cannot authorize a message. Dot "
+"transparency and folded headers affect decoded metadata while original "
+"bytes remain retained for integrity comparison. A successful STARTTLS reply"
+" ends plaintext parsing and hunter mail retention; later encrypted bytes "
+"cannot satisfy content filters. These reader changes do not yet complete "
+"the separate general event SMTP transaction path or IMAP/POP3 hunter "
+"integration."
+msgstr ""
+"Les factories de lectors SMTP i el Hunter comparteixen un estat de control "
+"acotat, observat en l’ordre natiu de transmissió TCP abans que s’executin "
+"els treballadors del parser. La compleció de DATA requereix una resposta "
+"354 capturada i associada correctament abans del contingut del missatge; "
+"una aprovació rebutjada o no disponible no pot autoritzar un missatge. La "
+"transparència de punts i les capçaleres plegades afecten les metadades "
+"descodificades, mentre que els bytes originals es conserven per comparar-ne"
+" la integritat. Una resposta STARTTLS satisfactòria finalitza l’anàlisi en "
+"text clar i la retenció de correu del Hunter; els bytes xifrats posteriors "
+"no poden satisfer els filtres de contingut. Aquests canvis dels lectors "
+"encara no completen el camí general separat de transaccions SMTP per a "
+"esdeveniments ni la integració IMAP/POP3 del Hunter."

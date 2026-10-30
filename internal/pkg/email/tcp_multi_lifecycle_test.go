@@ -104,11 +104,13 @@ func TestEmailMultiFactoryUsesFullSMTPTransactionParser(t *testing.T) {
 	a := capture.NewTCPAssembler(f)
 	defer f.Shutdown()
 	defer a.FlushAll()
-	input := "MAIL FROM:<alice@example.test>\r\nRCPT TO:<bob@example.test>\r\nDATA\r\nSubject: routed\r\n\r\nabcdef\r\n.\r\n"
+	input := "MAIL FROM:<alice@example.test>\r\nRCPT TO:<bob@example.test>\r\nDATA\r\n"
 	a.Assemble(lifecycleEmailNet, lifecycleEmailTCP(12345, 25, 100, true, input), time.Unix(100, 0))
+	a.Assemble(lifecycleEmailNet.Reverse(), lifecycleEmailTCP(25, 12345, 900, false, "250 sender\r\n250 recipient\r\n354 continue\r\n"), time.Unix(100, 0))
+	a.Assemble(lifecycleEmailNet, lifecycleEmailTCP(12345, 25, uint32(101+len(input)), false, "Subject: routed\r\n\r\nabcdef\r\n.\r\n"), time.Unix(100, 0))
 	a.FlushAll()
 	require.NoError(t, (&replayEmailFactory{f}).Shutdown())
-	require.Len(t, h.messages, 4)
+	require.Len(t, h.messages, 7)
 	complete := 0
 	for len(h.messages) > 0 {
 		m := <-h.messages

@@ -5,6 +5,7 @@ package email
 import (
 	"context"
 	"net"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -61,15 +62,39 @@ func (f *processorMailForwarder) ForwardEmailPacket(info capture.PacketInfo, m *
 }
 func (f *processorMailForwarder) RecordEmailLoss(_ string, n uint64) { f.losses.Add(n) }
 func processorMailPacket(t *testing.T, scope observationscope.Scope, seq uint32, syn bool, text string, at time.Time) capture.PacketInfo {
+	return processorMailDirectionalPacket(t, scope, seq, syn, false, text, at)
+}
+func processorMailDirectionalPacket(t *testing.T, scope observationscope.Scope, seq uint32, syn, server bool, text string, at time.Time) capture.PacketInfo {
 	t.Helper()
 	ip := &layers.IPv4{Version: 4, IHL: 5, TTL: 64, Protocol: layers.IPProtocolTCP, SrcIP: net.IPv4(10, 0, 0, 1), DstIP: net.IPv4(10, 0, 0, 2)}
 	tcp := &layers.TCP{SrcPort: 12345, DstPort: 25, Seq: seq, SYN: syn, Window: 4096}
+	if server {
+		ip.SrcIP, ip.DstIP = ip.DstIP, ip.SrcIP
+		tcp.SrcPort, tcp.DstPort = tcp.DstPort, tcp.SrcPort
+	}
 	require.NoError(t, tcp.SetNetworkLayerForChecksum(ip))
 	b := gopacket.NewSerializeBuffer()
 	require.NoError(t, gopacket.SerializeLayers(b, gopacket.SerializeOptions{FixLengths: true, ComputeChecksums: true}, ip, tcp, gopacket.Payload(text)))
 	packet := gopacket.NewPacket(b.Bytes(), layers.LayerTypeIPv4, gopacket.Default)
 	packet.Metadata().CaptureInfo = gopacket.CaptureInfo{Timestamp: at, CaptureLength: len(b.Bytes()), Length: len(b.Bytes()) + 8}
 	return capture.PacketInfo{Packet: packet, ObservationScope: scope, Interface: scope.InterfaceName(), LinkType: layers.LinkTypeRaw}
+}
+
+// Admit commands and their captured server replies before the client body.
+// This deliberately does not wait for either parser worker to run.
+func processorMailStartData(t *testing.T, p *EmailPacketProcessor, scope observationscope.Scope, seq uint32, commands string, at time.Time) uint32 {
+	t.Helper()
+	p.ProcessPacket(processorMailPacket(t, scope, seq, true, commands, at))
+	responses := ""
+	for _, command := range strings.Split(strings.TrimSuffix(commands, "\r\n"), "\r\n") {
+		if command == "DATA" {
+			responses += "354 continue\r\n"
+		} else {
+			responses += "250 OK\r\n"
+		}
+	}
+	p.ProcessPacket(processorMailDirectionalPacket(t, scope, seq+40000, false, true, responses, at))
+	return seq + 1 + uint32(len(commands))
 }
 func processorMail(t *testing.T, cfg MailBufferConfig, body bool, f *processorMailForwarder) (*EmailPacketProcessor, *processorMailClock) {
 	t.Helper()
@@ -89,19 +114,30 @@ func processorMailTake(t *testing.T, f *processorMailForwarder) processorMailRes
 		return processorMailResult{}
 	}
 }
+func TestEmailProcessorCheckedRejectsNegativeLimits(t *testing.T) {
+	for _, config := range []SMTPStreamFactoryConfig{
+		{MaxGoroutines: -1}, {MaxBodySize: -1}, {MaxPendingBytes: -1}, {CleanupInterval: -time.Nanosecond},
+	} {
+		p, err := NewEmailPacketProcessorChecked(context.Background(), nil, nil, config)
+		require.Error(t, err)
+		require.Nil(t, p)
+	}
+}
 func TestEmailProcessorScopedNativeAndOwnerIsolation(t *testing.T) {
 	f := &processorMailForwarder{results: make(chan processorMailResult, 16)}
 	p, clock := processorMail(t, MailBufferConfig{}, false, f)
 	a, b := mailScope(t, "a"), mailScope(t, "b")
-	prefix := "MAIL FROM:<one@example.test>\r\nDATA\r\nSubject: scoped\r\n\r\nbody\r\n"
-	p.ProcessPacket(processorMailPacket(t, a, 100, true, prefix, clock.Now()))
-	p.ProcessPacket(processorMailPacket(t, b, uint32(101+len(prefix)), false, ".\r\n", clock.Now()))
+	commands := "MAIL FROM:<one@example.test>\r\nDATA\r\n"
+	seq := processorMailStartData(t, p, a, 100, commands, clock.Now())
+	prefix := "Subject: scoped\r\n\r\nbody\r\n"
+	p.ProcessPacket(processorMailPacket(t, a, seq, false, prefix, clock.Now()))
+	p.ProcessPacket(processorMailPacket(t, b, seq+uint32(len(prefix)), false, ".\r\n", clock.Now()))
 	// A second capture owner with the same tuple/namespace cannot consume p's raw
 	// retention or complete its parser either.
 	other, _ := processorMail(t, MailBufferConfig{}, false, &processorMailForwarder{results: make(chan processorMailResult, 4)})
-	other.ProcessPacket(processorMailPacket(t, a, uint32(101+len(prefix)), false, ".\r\n", clock.Now()))
-	p.ProcessPacket(processorMailPacket(t, a, uint32(101+len(prefix)), false, ".\r\n", clock.Now()))
-	for i := 0; i < 2; i++ {
+	other.ProcessPacket(processorMailPacket(t, a, seq+uint32(len(prefix)), false, ".\r\n", clock.Now()))
+	p.ProcessPacket(processorMailPacket(t, a, seq+uint32(len(prefix)), false, ".\r\n", clock.Now()))
+	for i := 0; i < 4; i++ {
 		result := processorMailTake(t, f)
 		require.Equal(t, a, result.info.ObservationScope)
 		require.Empty(t, result.metadata.Email.BodyPreview, "body capture must remain opt-in")
@@ -119,10 +155,13 @@ func TestEmailProcessorScopeFactsAndMirrorDomainProjection(t *testing.T) {
 	require.NoError(t, err)
 	f := &processorMailForwarder{results: make(chan processorMailResult, 8)}
 	p, c := processorMail(t, MailBufferConfig{}, true, f)
-	prefix := "DATA\r\n\r\nbody\r\n"
-	p.ProcessPacket(processorMailPacket(t, first, 100, true, prefix, c.Now()))
-	p.ProcessPacket(processorMailPacket(t, second, uint32(101+len(prefix)), false, ".\r\n", c.Now()))
+	seq := processorMailStartData(t, p, first, 100, "DATA\r\n", c.Now())
+	prefix := "\r\nbody\r\n"
+	p.ProcessPacket(processorMailPacket(t, first, seq, false, prefix, c.Now()))
+	p.ProcessPacket(processorMailPacket(t, second, seq+uint32(len(prefix)), false, ".\r\n", c.Now()))
 	require.Equal(t, "body", processorMailTake(t, f).metadata.Email.BodyPreview)
+	processorMailTake(t, f)
+	processorMailTake(t, f)
 	processorMailTake(t, f)
 	require.Empty(t, f.results)
 	// Other supplied facts are never erased by physical mirror grouping.
@@ -160,22 +199,24 @@ func TestEmailProcessorOverflowDropsWholeGenerationAndReleasesNative(t *testing.
 	p.ProcessPacket(processorMailPacket(t, scope, 100, true, prefix+".\r\n", c.Now()))
 	require.Empty(t, f.results)
 	// A fresh generation is admitted after resources are actually released.
-	p.ProcessPacket(processorMailPacket(t, scope, 900, true, "DATA\r\n\r\nnew\r\n.\r\n", c.Now()))
-	require.Equal(t, "new", processorMailTake(t, f).metadata.Email.BodyPreview)
+	p.ProcessPacket(processorMailPacket(t, scope, 900, true, "MAIL FROM:<fresh@example.test>\r\n", c.Now()))
+	require.Equal(t, 1, p.GetBufferStats().TotalPackets)
+	require.Empty(t, f.results)
 }
 func TestEmailProcessorCaptureHighWaterExpiryCannotUseWallOrBackwardTime(t *testing.T) {
 	f := &processorMailForwarder{results: make(chan processorMailResult, 8)}
 	p, c := processorMail(t, MailBufferConfig{IdleTimeout: time.Second}, false, f)
 	scope := mailScope(t, "offline")
-	packet := processorMailPacket(t, scope, 100, true, "DATA\r\n", time.Unix(100, 0))
+	prefix := "MAIL FROM:<a@example.test>"
+	packet := processorMailPacket(t, scope, 100, true, prefix, time.Unix(100, 0))
 	packet.SourcePath = "input.pcap"
 	p.ProcessPacket(packet)
 	c.advance(24 * time.Hour)
-	packet = processorMailPacket(t, scope, 107, false, "\r\n", time.Unix(99, 0))
+	packet = processorMailPacket(t, scope, uint32(101+len(prefix)), false, "\r\n", time.Unix(99, 0))
 	packet.SourcePath = "input.pcap"
 	p.ProcessPacket(packet)
 	require.Zero(t, p.GetBufferStats().ExpiredSessions)
-	packet = processorMailPacket(t, scope, 109, false, "body\r\n", time.Unix(101, 0))
+	packet = processorMailPacket(t, scope, uint32(103+len(prefix)), false, "NOOP\r\n", time.Unix(101, 0))
 	packet.SourcePath = "input.pcap"
 	p.ProcessPacket(packet)
 	require.EqualValues(t, 1, p.GetBufferStats().ExpiredSessions)
@@ -188,7 +229,8 @@ func TestEmailProcessorLateOldRetirementCannotCloseReplacement(t *testing.T) {
 	defer once.Do(func() { close(f.release) })
 	p, c := processorMail(t, MailBufferConfig{MaxSessions: 4}, true, f)
 	scope := mailScope(t, "a")
-	p.ProcessPacket(processorMailPacket(t, scope, 100, true, "DATA\r\nSubject: old\r\n\r\nold\r\n.\r\n", c.Now()))
+	seq := processorMailStartData(t, p, scope, 100, "DATA\r\n", c.Now())
+	p.ProcessPacket(processorMailPacket(t, scope, seq, false, "Subject: old\r\n\r\nold\r\n.\r\n", c.Now()))
 	select {
 	case <-f.entered:
 	case <-time.After(time.Second):
@@ -201,12 +243,13 @@ func TestEmailProcessorLateOldRetirementCannotCloseReplacement(t *testing.T) {
 	}
 	p.generationsMu.Unlock()
 	require.NotNil(t, old)
-	prefix := "DATA\r\nSubject: new\r\n\r\nnew\r\n"
-	p.ProcessPacket(processorMailPacket(t, scope, 900, true, prefix, c.Now()))
+	seq = processorMailStartData(t, p, scope, 900, "DATA\r\n", c.Now())
+	prefix := "Subject: new\r\n\r\nnew\r\n"
+	p.ProcessPacket(processorMailPacket(t, scope, seq, false, prefix, c.Now()))
 	p.store.Abort(old.session, "late_old")
-	p.ProcessPacket(processorMailPacket(t, scope, uint32(901+len(prefix)), false, ".\r\n", c.Now()))
+	p.ProcessPacket(processorMailPacket(t, scope, seq+uint32(len(prefix)), false, ".\r\n", c.Now()))
 	found := false
-	for i := 0; i < 3; i++ {
+	for i := 0; i < 7; i++ {
 		if processorMailTake(t, f).metadata.Email.Subject == "new" {
 			found = true
 			break

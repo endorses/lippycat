@@ -1,0 +1,143 @@
+//go:build hunter || all
+
+package hunt
+
+import (
+	"fmt"
+	"math"
+	"os"
+	"strconv"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/endorses/lippycat/internal/pkg/cmdutil"
+	"github.com/endorses/lippycat/internal/pkg/email"
+	"github.com/spf13/pflag"
+	"github.com/spf13/viper"
+)
+
+var hunterEmailProtocolSetting = cmdutil.StringSetting{Key: "hunter.email.protocol", Flag: "protocol", Environment: "LIPPYCAT_HUNTER_EMAIL_PROTOCOL", Default: "smtp"}
+var hunterEmailPortsSetting = cmdutil.StringSetting{Key: "hunter.email.smtp_ports", Flag: "smtp-port", Environment: "LIPPYCAT_HUNTER_EMAIL_SMTP_PORTS", Default: "25,587"}
+var hunterEmailBodySizeSetting = cmdutil.CountSetting{Key: "hunter.email.max_body_size", Flag: "max-body-size", Environment: "LIPPYCAT_HUNTER_EMAIL_MAX_BODY_SIZE", Default: 65536}
+
+func hunterEmailTextSetting(leaf, flag string) cmdutil.StringSetting {
+	return cmdutil.StringSetting{Key: "hunter.email." + leaf, Flag: flag, Environment: "LIPPYCAT_HUNTER_EMAIL_" + strings.ToUpper(leaf)}
+}
+
+type hunterEmailConfig struct {
+	Protocol    string
+	Ports       []uint16
+	CaptureBody bool
+	MaxBodySize int
+	Content     email.ContentFilterConfig
+}
+
+func emailSettingExplicit(v *viper.Viper, flags *pflag.FlagSet, setting cmdutil.StringSetting) bool {
+	if flags != nil && flags.Lookup(setting.Flag) != nil && flags.Changed(setting.Flag) {
+		return true
+	}
+	if _, present := os.LookupEnv(setting.Environment); setting.Environment != "" && present {
+		return true
+	}
+	return v.InConfig(setting.Key) || cmdutil.SelectedConfigExplicitlyNull(v, setting.Key)
+}
+
+// Resolve before logging or starting the runtime. Rejected values can contain
+// message content, so errors identify settings without copying their values.
+func resolveHunterEmailConfig(v *viper.Viper, flags *pflag.FlagSet) (hunterEmailConfig, error) {
+	var result hunterEmailConfig
+	protocol, err := hunterEmailProtocolSetting.Resolve(v, flags)
+	if err != nil {
+		return result, err
+	}
+	if protocol != "smtp" {
+		return result, fmt.Errorf("%s supports only smtp; imap, pop3 and all are not implemented in hunter mode", hunterEmailProtocolSetting.Key)
+	}
+	result.Protocol = protocol
+	for _, item := range []struct{ leaf, flag string }{{"imap_ports", "imap-port"}, {"pop3_ports", "pop3-port"}, {"mailbox", "mailbox"}, {"command", "command"}} {
+		setting := hunterEmailTextSetting(item.leaf, item.flag)
+		if emailSettingExplicit(v, flags, setting) {
+			return result, fmt.Errorf("%s is unsupported by the SMTP hunter", setting.Key)
+		}
+	}
+	ports, err := hunterEmailPortsSetting.Resolve(v, flags)
+	if err != nil {
+		return result, err
+	}
+	result.Ports, err = parseHunterEmailPorts(ports)
+	if err != nil {
+		return result, err
+	}
+	result.CaptureBody, err = hunterEmailCaptureBodySetting.Resolve(v, flags)
+	if err != nil {
+		return result, err
+	}
+	result.MaxBodySize, err = hunterEmailBodySizeSetting.Resolve(v, flags)
+	if err != nil {
+		return result, err
+	}
+	if result.MaxBodySize <= 0 || uint64(result.MaxBodySize) > math.MaxInt32 {
+		return result, fmt.Errorf("%s must be between 1 and 2147483647 bytes", hunterEmailBodySizeSetting.Key)
+	}
+	for _, item := range []struct {
+		leaf, flag string
+		target     *[]string
+	}{
+		{"sender", "sender", &result.Content.SenderPatterns},
+		{"recipient", "recipient", &result.Content.RecipientPatterns},
+		{"subject", "subject", &result.Content.SubjectPatterns},
+		{"keywords", "keywords", &result.Content.Keywords},
+	} {
+		setting := hunterEmailTextSetting(item.leaf, item.flag)
+		text, err := setting.Resolve(v, flags)
+		if err != nil {
+			return result, err
+		}
+		// Empty is an explicit clearing value for an optional local selector.
+		// Keep it selected rather than falling back to a lower-priority pattern.
+		if text == "" {
+			continue
+		}
+		for _, part := range strings.Split(text, ",") {
+			part = strings.TrimSpace(part)
+			if part == "" || !utf8.ValidString(part) || strings.ContainsFunc(part, unicode.IsControl) {
+				return result, fmt.Errorf("%s must contain nonempty comma-separated text without control characters", setting.Key)
+			}
+			*item.target = append(*item.target, part)
+		}
+	}
+	return result, nil
+}
+
+func parseHunterEmailPorts(text string) ([]uint16, error) {
+	invalid := func() ([]uint16, error) {
+		return nil, fmt.Errorf("%s must contain distinct decimal ports from 1 through 65535", hunterEmailPortsSetting.Key)
+	}
+	parts := strings.Split(text, ",")
+	if len(parts) > 65535 {
+		return invalid()
+	}
+	ports := make([]uint16, 0, len(parts))
+	seen := make(map[uint16]struct{}, len(parts))
+	for _, part := range parts {
+		part = strings.TrimSpace(part)
+		if part == "" || strings.ContainsFunc(part, func(r rune) bool { return r < '0' || r > '9' }) {
+			return invalid()
+		}
+		value, err := strconv.ParseUint(part, 10, 16)
+		if err != nil || value == 0 {
+			return invalid()
+		}
+		port := uint16(value)
+		if port == 465 || port == 993 || port == 995 {
+			return nil, fmt.Errorf("%s cannot include implicit TLS ports: encrypted email content analysis is unsupported", hunterEmailPortsSetting.Key)
+		}
+		if _, duplicate := seen[port]; duplicate {
+			return invalid()
+		}
+		seen[port] = struct{}{}
+		ports = append(ports, port)
+	}
+	return ports, nil
+}

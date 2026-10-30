@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/types"
 	"github.com/google/gopacket"
@@ -34,6 +35,9 @@ type SMTPStream struct {
 	isFromServer bool
 	sessionID    string
 	parser       *Parser
+	session      *smtpSession
+	dataEnd      int64
+	foldedHeader string
 
 	envelope     types.EmailMetadata
 	pendingBytes int
@@ -67,6 +71,7 @@ func (s *SMTPStream) resetTransaction() {
 	s.pendingBytes = 0
 	s.pending = false
 	s.inData = false
+	s.foldedHeader = ""
 	s.headerMetadata = nil
 	s.resetBodyCapture()
 }
@@ -94,7 +99,15 @@ func (s *SMTPStream) run() {
 		s.safeReader.close()
 		s.resetTransaction()
 	}()
+	if s.session != nil {
+		if reader, ok := s.reader.(*capture.TCPStreamReader); ok {
+			s.session.setReader(reader, s.isFromServer)
+		}
+	}
 	for {
+		if s.session != nil && !s.session.allowRead(s.isFromServer, s.safeReader.consumed) {
+			return
+		}
 		if s.ctx.Err() != nil {
 			return
 		}
@@ -110,28 +123,54 @@ func (s *SMTPStream) run() {
 			}
 			return
 		}
-		line := strings.TrimRight(raw, "\r\n")
+		line := strings.TrimSuffix(strings.TrimSuffix(raw, "\n"), "\r")
 		if s.inData {
 			if !s.retainLine(s.safeReader.consumed - begin) {
 				return
 			}
 			if line == "." {
+				s.flushFoldedHeader()
+				if s.session != nil && !s.session.waitData(s.ctx, s.dataEnd) {
+					s.session.finishData(s.dataEnd)
+					s.safeReader.discardThrough(s.safeReader.consumed)
+					s.resetTransaction()
+					continue
+				}
 				if !s.processDataContent(nil) {
 					return
 				}
+				if s.session != nil {
+					s.session.finishData(s.dataEnd)
+				}
 				s.resetTransaction()
 			} else if s.inBodyMode {
+				if strings.HasPrefix(line, "..") {
+					line = line[1:]
+				}
 				if !s.captureBodyLine(line) {
 					return
 				}
 			} else if line == "" {
+				s.flushFoldedHeader()
 				s.inBodyMode = true
 			} else {
-				s.parser.ParseDataHeader(line, s.headerMetadata)
+				if strings.HasPrefix(line, "..") {
+					line = line[1:]
+				}
+				if strings.HasPrefix(line, " ") || strings.HasPrefix(line, "\t") {
+					s.foldedHeader += " " + strings.TrimSpace(line)
+				} else {
+					s.flushFoldedHeader()
+					s.foldedHeader = line
+				}
 			}
 			continue
 		}
 
+		if !s.isFromServer && s.session != nil && s.session.continuation(s.safeReader.consumed) {
+			s.safeReader.releaseRange(begin, s.safeReader.consumed)
+			continue
+		}
 		metadata := &types.EmailMetadata{}
 		if !s.parser.ParseLine(line, metadata, s.isFromServer) {
 			// Unrecognized commands do not authorize the pending envelope.
@@ -154,6 +193,7 @@ func (s *SMTPStream) run() {
 				// an observed server 354 remains a response diagnostic and cannot
 				// place its independent server reader into client content mode.
 				s.inData = true
+				s.dataEnd = s.safeReader.consumed
 				s.headerMetadata = &types.EmailMetadata{Protocol: "SMTP", Command: "DATA_HEADERS", MailFrom: s.envelope.MailFrom, RcptTo: append([]string(nil), s.envelope.RcptTo...)}
 				retained = true
 			case "RSET", "QUIT":
@@ -165,12 +205,35 @@ func (s *SMTPStream) run() {
 		if retained && !s.retainLine(s.safeReader.consumed-begin) {
 			return
 		}
-		if !s.notify(line, metadata, !s.pending) {
+		release := !s.pending
+		if s.isFromServer && s.session != nil {
+			release = false
+		}
+		if !s.notify(line, metadata, release) {
 			return
+		}
+		if s.isFromServer && s.session != nil {
+			s.session.serverDone(begin, s.safeReader.consumed)
+		}
+		if !s.isFromServer && metadata.Command == "STARTTLS" && s.session != nil {
+			s.session.waitTLS(s.ctx)
+		}
+		if !s.isFromServer && metadata.Command == "DATA" && s.session != nil && !s.session.waitData(s.ctx, s.dataEnd) {
+			s.session.finishData(s.dataEnd)
+			s.safeReader.discardThrough(s.safeReader.consumed)
+			s.resetTransaction()
+			continue
 		}
 		if s.pending && !retained {
 			s.safeReader.releaseRange(begin, s.safeReader.consumed)
 		}
+	}
+}
+
+func (s *SMTPStream) flushFoldedHeader() {
+	if s.foldedHeader != "" {
+		s.parser.ParseDataHeader(s.foldedHeader, s.headerMetadata)
+		s.foldedHeader = ""
 	}
 }
 

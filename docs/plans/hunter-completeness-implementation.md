@@ -819,7 +819,9 @@ Primary modules: [hunter protocol setup](../../cmd/hunt),
 ### SMTP, IMAP and POP3
 
 - [ ] Wire the declared SMTP/IMAP/POP3/all hunter modes to the appropriate analyzer and remote field extraction; reject a mode until its implementation is usable.
+- [x] Reject unsupported hunter IMAP/POP3/all modes and inactive mail options before startup side effects; default to plaintext SMTP on ports 25/587 and resolve its CLI/environment/YAML settings strictly.
 - [ ] Implement bidirectional SMTP transaction state: successful DATA response, dot unstuffing, folded headers, MAIL/RSET envelope reset, transaction correlation and STARTTLS opacity.
+- [x] Share bounded, capture-ordered SMTP control state across directional reader factories and scoped hunter generations; require captured DATA approval, decode dot transparency/folded headers and stop plaintext interpretation after successful STARTTLS.
 - [ ] Honor body-capture opt-in and content limits; remove default sender/recipient/subject diagnostic disclosure or require an explicit sensitive-output setting.
 - [ ] Integrate bounded scoped mail sessions and stale cleanup from phase 5 into both command and event paths.
 
@@ -2335,3 +2337,83 @@ in German and Catalan; `make manual` builds and verifies every edition with the
 existing mdBook/gettext version warning. CUDA device/link execution and live
 NIC/TAP or native Windows execution are not claimed. Remaining plan tasks stay
 open.
+
+### Captured SMTP approval and explicit hunter mode support
+
+SMTP reader factories, the multiprotocol SMTP branch and scoped hunter generations
+now share one bounded control observer per native connection. It observes TCP
+scatter/gather delivery before parser scheduling, correlates captured commands
+and replies and records immutable per-DATA approval decisions. DATA content must
+follow its associated captured 354 reply. Missing, rejected, malformed,
+contradictory multiline or late approval cannot authorize earlier content. Each
+reply binds at its first captured byte, including an explicit absence of a pending
+command; later commands cannot inherit earlier partial or multiline replies. A
+rejected DATA resets the reader transaction before subsequent commands, while
+MAIL replacement and RSET discard the preceding envelope. AUTH continuations are
+classified by captured offsets and cannot manufacture DATA/MAIL commands.
+
+A complete dot-terminated DATA snapshot includes unfolded headers and decoded dot
+transparency. Original command, content and authorizing response bytes stay owned
+for conflict checks until their consumers finish, including the first line of a
+multiline 354 reply while its final line has not arrived. The control observer
+checks partial-line and descriptor capacity before adding retained state; these
+local parser reservations do not replace producer-wide accounting. Completion
+means the captured DATA body ended; it does not claim final delivery success.
+Held authorizing reply bytes are charged cumulatively across multiline replies
+and pending transactions, so repeated short reply lines cannot bypass the limit.
+
+A correctly associated successful STARTTLS reply sets client/server plaintext
+cutoffs and drains queued plaintext. Later TLS records cannot become SMTP
+commands or message fields. Scoped hunter raw retention stops for encrypted
+records; remaining queued plaintext is intentionally discarded only after parser
+and admitted forwarding callbacks finish. This transition does not manufacture
+an integrity failure or packet loss. Native EOF resolves unavailable approvals,
+and failure wakes waiting readers through the existing integrity/cancellation
+boundary.
+Client bytes captured while STARTTLS awaits its reply fence the generation;
+they cannot become plaintext commands after an upgrade rejection.
+
+`hunt email` now defaults to `smtp` and plaintext ports `25,587`. Explicit `imap`,
+`pop3`, `all`, IMAP/POP3 port settings, mailbox/command filters and conventional
+implicit-TLS ports fail startup. Those modes had all been routed through the SMTP
+parser, so accepting their names did not provide working analysis. Existing
+configurations selecting them must choose a supported capture path; implementing
+the missing hunter analyzers remains required. No new decryption support is
+claimed. Supported settings use strict CLI, exact `LIPPYCAT_HUNTER_EMAIL_*`
+environment variables, native YAML values and defaults, in that order. Selected
+empty/invalid required port or mode values are errors; an explicit empty optional
+content selector clears its lower-priority pattern. Explicit false keeps body capture disabled over
+lower-priority opt-in. Keyword selection never enables body capture implicitly.
+Preflight runs before the optional debug listener as well as before capture and
+processor runtime setup. Error messages and normal startup logs do not echo
+content selectors or arbitrary BPF expressions.
+
+Reader factories and the hunter now share these SMTP semantics. The separate
+general/event SMTP parser, completed-message remote email selection and complete
+mail mode integration still require work. The broader phase 10 items stay open;
+this increment does not claim packet/event parity, complete contributor ownership,
+producer-wide resource accounting or new wire/storage compatibility.
+
+Verification passes native factory and scoped hunter traces for captured approval,
+rejected/missing/early/late replies, partial and multiline replies begun before
+commands, AUTH continuation classification, folded headers, dot transparency,
+reset, scoped approval isolation, STARTTLS cutoffs and premature commands,
+multiline reply conflict after parser consumption, cumulative reply capacity and
+EOF/shutdown. The multiprotocol SMTP branch uses the same state and its existing
+transaction regression now supplies actual server replies. Command checks cover
+source priority, typed input rejection, explicit empty selector clearing,
+body opt-in, configured BPF ports and unsupported mode rejection through RunE and
+inherited preflight. Rendered help was inspected before its snapshots changed.
+
+`make GOFLAGS=-p=2 test` passes the complete all-tag and LI suites.
+`make GOFLAGS=-p=2 build-matrix verify-no-li` passes supported build partitions,
+vetting and non-LI exclusion. The affected hunt/email/capture/pipeline/hunter/
+processor/eventanalysis/HTTP/VoIP packages pass race checks, including a final
+complete hunt command race run after the optional-selector clearing adjustment.
+The final review findings have regressions and the full email race suite passes
+with their fixes. `make manual-check` passes 47 checks with all 6,110 current
+messages translated in German and Catalan; `make manual` builds and verifies all
+editions, with the existing mdBook/gettext version warning. No dependency,
+performance acceptance gate or wire/storage format is introduced. CUDA device,
+live NIC/TAP and native Windows execution are not claimed. Remaining plan work
+stays open.

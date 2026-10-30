@@ -38,41 +38,28 @@ var (
 
 var emailHuntCmd = &cobra.Command{
 	Use:   "email",
-	Short: "Run as Email hunter with SMTP/IMAP/POP3 filtering",
-	Long: `Run lippycat in Email hunter mode with TCP reassembly and content filtering.
+	Short: "Run as Email hunter with SMTP filtering",
+	Long: `Run lippycat in SMTP hunter mode with TCP reassembly and content filtering.
 
-Email hunter mode captures SMTP, IMAP, and POP3 traffic, reassembles TCP streams,
-applies content filtering (including body keyword matching), and forwards matched
-email sessions to the processor.
+The hunter currently supports plaintext SMTP on configured ports (default: 25,587).
+IMAP, POP3, all-protocol mode and implicit TLS content analysis are unsupported
+and fail before capture starts. STARTTLS ciphertext is not plaintext email.
 
 Features:
-- Multi-protocol support: SMTP, IMAP, POP3
-- TCP stream reassembly for complete message parsing
-- Sender/recipient address filtering (glob patterns)
-- Subject line filtering (glob patterns)
-- Mailbox name filtering (IMAP, glob patterns)
-- Command filtering (IMAP/POP3 commands, glob patterns)
-- Body content keyword filtering (Aho-Corasick)
-- Efficient forwarding to processor
+- SMTP TCP stream reassembly
+- Envelope sender/recipient and subject filtering (glob patterns)
+- Subject keyword matching; body keyword matching requires --capture-body
+- Bounded body previews controlled by --max-body-size
 
-Protocol Selection:
-  --protocol smtp    SMTP only (ports 25, 465, 587)
-  --protocol imap    IMAP only (ports 143, 993)
-  --protocol pop3    POP3 only (ports 110, 995)
-  --protocol all     All email protocols (default)
-
-Filters can be specified locally (flags) or pushed from the processor.
-Local filters apply in addition to processor-pushed filters.
+Keywords do not enable body capture. Local content filters apply to complete
+SMTP transactions; configured capture-policy checks still apply at forwarding.
 
 Example:
   lc hunt email --processor processor:55555
   lc hunt email --processor 192.168.1.100:55555 --interface eth0
-  lc hunt email --processor processor:55555 --protocol imap
   lc hunt email --processor processor:55555 --smtp-port 25,587,2525
-  lc hunt email --processor processor:55555 --sender "*@suspicious.com"
-  lc hunt email --processor processor:55555 --keywords "confidential,secret" --capture-body
-  lc hunt email --processor processor:55555 --protocol imap --mailbox "INBOX"
-  lc hunt email --processor processor:55555 --protocol pop3 --command "RETR"`,
+  lc hunt email --processor processor:55555 --sender "*@example.com"
+  lc hunt email --processor processor:55555 --keywords "confidential,secret" --capture-body`,
 	RunE: runEmailHunt,
 }
 
@@ -80,22 +67,22 @@ func init() {
 	HuntCmd.AddCommand(emailHuntCmd)
 
 	// Protocol selection
-	emailHuntCmd.Flags().StringVar(&hunterEmailProtocol, "protocol", "all", "Email protocol to capture: smtp, imap, pop3, all")
+	emailHuntCmd.Flags().StringVar(&hunterEmailProtocol, "protocol", "smtp", "Email protocol: smtp (imap, pop3 and all are unsupported)")
 
 	// Port configuration
-	emailHuntCmd.Flags().StringVar(&hunterEmailPorts, "smtp-port", "25,587,465", "SMTP port(s) to capture, comma-separated")
-	emailHuntCmd.Flags().StringVar(&hunterEmailImapPorts, "imap-port", "143,993", "IMAP port(s) to capture, comma-separated")
-	emailHuntCmd.Flags().StringVar(&hunterEmailPop3Ports, "pop3-port", "110,995", "POP3 port(s) to capture, comma-separated")
+	emailHuntCmd.Flags().StringVar(&hunterEmailPorts, "smtp-port", "25,587", "Plaintext SMTP ports, comma-separated (implicit TLS ports unsupported)")
+	emailHuntCmd.Flags().StringVar(&hunterEmailImapPorts, "imap-port", "143,993", "Unsupported in hunter mode; specifying this option fails startup")
+	emailHuntCmd.Flags().StringVar(&hunterEmailPop3Ports, "pop3-port", "110,995", "Unsupported in hunter mode; specifying this option fails startup")
 
 	// Content filter flags for local filtering
 	emailHuntCmd.Flags().StringVar(&hunterEmailSender, "sender", "", "Sender address patterns (comma-separated, glob-style)")
 	emailHuntCmd.Flags().StringVar(&hunterEmailRecipient, "recipient", "", "Recipient address patterns (comma-separated, glob-style)")
 	emailHuntCmd.Flags().StringVar(&hunterEmailSubject, "subject", "", "Subject patterns (comma-separated, glob-style)")
 	emailHuntCmd.Flags().StringVar(&hunterEmailKeywords, "keywords", "", "Body/subject keywords (comma-separated)")
-	emailHuntCmd.Flags().StringVar(&hunterEmailMailbox, "mailbox", "", "IMAP mailbox name patterns (comma-separated, glob-style)")
-	emailHuntCmd.Flags().StringVar(&hunterEmailCommand, "command", "", "IMAP/POP3 command patterns (comma-separated, glob-style, e.g., FETCH, RETR)")
+	emailHuntCmd.Flags().StringVar(&hunterEmailMailbox, "mailbox", "", "Unsupported in SMTP hunter mode")
+	emailHuntCmd.Flags().StringVar(&hunterEmailCommand, "command", "", "Unsupported in SMTP hunter mode")
 	cmdutil.RegisterBoolFlag(emailHuntCmd.Flags(), &hunterCaptureBody, hunterEmailCaptureBodySetting, "", "Enable body capture for keyword filtering")
-	emailHuntCmd.Flags().IntVar(&hunterMaxBodySize, "max-body-size", 65536, "Max body size to capture in bytes (default: 64KB)")
+	cmdutil.RegisterCountFlag(emailHuntCmd.Flags(), &hunterMaxBodySize, hunterEmailBodySizeSetting, "", "Maximum captured body preview in bytes (positive decimal integer)")
 
 	// Bind to viper
 	_ = viper.BindPFlag("hunter.email.protocol", emailHuntCmd.Flags().Lookup("protocol"))
@@ -113,77 +100,16 @@ func init() {
 }
 
 func runEmailHunt(cmd *cobra.Command, args []string) error {
-	logger.Info("Starting lippycat in Email hunter mode")
-
+	mailConfig, err := resolveHunterEmailConfig(viper.GetViper(), cmd.Flags())
+	if err != nil {
+		return err
+	}
 	_, securityErr := cmdutil.ResolveSecurityTransport(viper.GetViper(), eventPolicyFlags, "hunter", false)
 	if securityErr != nil {
 		return securityErr
 	}
-	captureBody, err := hunterEmailCaptureBodySetting.Resolve(viper.GetViper(), cmd.Flags())
-	if err != nil {
-		return err
-	}
-
-	// Determine protocol and ports
-	protocol := hunterEmailProtocol
-	if protocol == "" {
-		protocol = "all"
-	}
-
-	// Build port list based on protocol selection
-	var ports []uint16
-	switch protocol {
-	case "smtp":
-		parsed, err := email.ParsePorts(hunterEmailPorts)
-		if err != nil {
-			return fmt.Errorf("invalid SMTP port specification: %w", err)
-		}
-		ports = parsed
-	case "imap":
-		parsed, err := email.ParsePorts(hunterEmailImapPorts)
-		if err != nil {
-			return fmt.Errorf("invalid IMAP port specification: %w", err)
-		}
-		if len(parsed) == 0 {
-			ports = email.DefaultIMAPPorts
-		} else {
-			ports = parsed
-		}
-	case "pop3":
-		parsed, err := email.ParsePorts(hunterEmailPop3Ports)
-		if err != nil {
-			return fmt.Errorf("invalid POP3 port specification: %w", err)
-		}
-		if len(parsed) == 0 {
-			ports = email.DefaultPOP3Ports
-		} else {
-			ports = parsed
-		}
-	case "all":
-		// Combine all protocol ports
-		var allPorts []uint16
-		smtpParsed, err := email.ParsePorts(hunterEmailPorts)
-		if err == nil && len(smtpParsed) > 0 {
-			allPorts = append(allPorts, smtpParsed...)
-		} else {
-			allPorts = append(allPorts, email.DefaultSMTPPorts...)
-		}
-		imapParsed, err := email.ParsePorts(hunterEmailImapPorts)
-		if err == nil && len(imapParsed) > 0 {
-			allPorts = append(allPorts, imapParsed...)
-		} else {
-			allPorts = append(allPorts, email.DefaultIMAPPorts...)
-		}
-		pop3Parsed, err := email.ParsePorts(hunterEmailPop3Ports)
-		if err == nil && len(pop3Parsed) > 0 {
-			allPorts = append(allPorts, pop3Parsed...)
-		} else {
-			allPorts = append(allPorts, email.DefaultPOP3Ports...)
-		}
-		ports = allPorts
-	default:
-		return fmt.Errorf("invalid protocol: %s (valid: smtp, imap, pop3, all)", protocol)
-	}
+	logger.Info("Starting lippycat in SMTP hunter mode")
+	protocol, ports := mailConfig.Protocol, mailConfig.Ports
 
 	// Build email filter
 	filterBuilder := email.NewFilterBuilder()
@@ -201,8 +127,7 @@ func runEmailHunt(cmd *cobra.Command, args []string) error {
 
 	logger.Info("Email BPF filter configured",
 		"protocol", protocol,
-		"ports", ports,
-		"effective_filter", effectiveBPFFilter)
+		"ports", ports)
 
 	// Get configuration (reuse flags from parent command)
 	config, err := buildHunterConfigChecked(protocolHunterConfigSpec("email", effectiveBPFFilter), common)
@@ -241,55 +166,28 @@ func runEmailHunt(cmd *cobra.Command, args []string) error {
 		"hunter_id", config.HunterID,
 		"processor", config.ProcessorAddr,
 		"interfaces", config.Interfaces,
-		"smtp_ports", hunterEmailPorts)
+		"smtp_ports", ports)
 
 	return runCatalogHunterRuntime(config, "email", hunterRuntimeHooks{
 		setup: func(ctx context.Context, h *hunter.Hunter) (func(), error) {
-			contentFilter := buildEmailContentFilter()
+			contentFilter := email.NewContentFilter(mailConfig.Content)
 			smtpConfig := email.SMTPStreamFactoryConfig{
 				MaxGoroutines: 1000, CleanupInterval: 30 * time.Second, ServerPorts: ports,
-				CaptureBody: captureBody, MaxBodySize: hunterMaxBodySize,
+				CaptureBody: mailConfig.CaptureBody, MaxBodySize: mailConfig.MaxBodySize,
 			}
 			processor, err := email.NewEmailPacketProcessorChecked(ctx, h, contentFilter, smtpConfig)
 			if err != nil {
 				return nil, err
 			}
 			h.SetPacketProcessor(processor)
-			logger.Info("Email hunter initialized with TCP reassembly and content filtering",
-				"protocol", protocol, "has_sender_filter", len(hunterEmailSender) > 0,
-				"has_recipient_filter", len(hunterEmailRecipient) > 0, "has_subject_filter", len(hunterEmailSubject) > 0,
-				"has_mailbox_filter", len(hunterEmailMailbox) > 0, "has_command_filter", len(hunterEmailCommand) > 0,
-				"has_keywords", len(hunterEmailKeywords) > 0, "capture_body", smtpConfig.CaptureBody)
+			logger.Info("SMTP hunter initialized with TCP reassembly and content filtering",
+				"protocol", protocol, "has_sender_filter", len(mailConfig.Content.SenderPatterns) > 0,
+				"has_recipient_filter", len(mailConfig.Content.RecipientPatterns) > 0,
+				"has_subject_filter", len(mailConfig.Content.SubjectPatterns) > 0,
+				"has_keywords", len(mailConfig.Content.Keywords) > 0, "capture_body", smtpConfig.CaptureBody)
 			return processor.Close, nil
 		},
 	})
-}
-
-// buildEmailContentFilter creates a ContentFilter from command-line flags.
-func buildEmailContentFilter() *email.ContentFilter {
-	cfg := email.ContentFilterConfig{}
-
-	// Parse comma-separated patterns
-	if hunterEmailSender != "" {
-		cfg.SenderPatterns = splitAndTrim(hunterEmailSender)
-	}
-	if hunterEmailRecipient != "" {
-		cfg.RecipientPatterns = splitAndTrim(hunterEmailRecipient)
-	}
-	if hunterEmailSubject != "" {
-		cfg.SubjectPatterns = splitAndTrim(hunterEmailSubject)
-	}
-	if hunterEmailMailbox != "" {
-		cfg.MailboxPatterns = splitAndTrim(hunterEmailMailbox)
-	}
-	if hunterEmailCommand != "" {
-		cfg.CommandPatterns = splitAndTrim(hunterEmailCommand)
-	}
-	if hunterEmailKeywords != "" {
-		cfg.Keywords = splitAndTrim(hunterEmailKeywords)
-	}
-
-	return email.NewContentFilter(cfg)
 }
 
 // splitAndTrim splits a comma-separated string and trims whitespace.

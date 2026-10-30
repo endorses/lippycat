@@ -53,6 +53,9 @@ func NewEmailPacketProcessorChecked(ctx context.Context, forwarder EmailPacketFo
 	return newEmailPacketProcessor(ctx, forwarder, filter, config, pipeline.DefaultReassemblyConfig().Clock)
 }
 func newEmailPacketProcessor(parent context.Context, forwarder EmailPacketForwarder, filter *ContentFilter, config SMTPStreamFactoryConfig, clock pipeline.Clock) (*EmailPacketProcessor, error) {
+	if config.MaxGoroutines < 0 || config.MaxBodySize < 0 || config.MaxPendingBytes < 0 || config.CleanupInterval < 0 {
+		return nil, fmt.Errorf("negative email processor limit")
+	}
 	store, err := NewMailBufferStore(config.HunterBuffer)
 	if err != nil {
 		return nil, fmt.Errorf("configure hunter mail buffers: %w", err)
@@ -294,6 +297,7 @@ type hunterMailGeneration struct {
 	*capture.TCPStreamConnection
 	processor *EmailPacketProcessor
 	session   *MailBufferSession
+	smtp      *smtpSession
 	first     *hunterMailContext
 	mu        sync.Mutex
 	ended     bool
@@ -321,8 +325,17 @@ func (f *hunterMailFactory) New(_ gopacket.Flow, _ gopacket.Flow, _ *layers.TCP,
 	}
 	ctx, cancel := context.WithCancel(p.ctx)
 	generation := &hunterMailGeneration{processor: p, session: session, first: ac, cancel: cancel, namespace: ac.namespace, lifetime: true, last: ac.now}
+	generation.smtp = newSMTPSession(f.config.MaxPendingBytes)
 	network := ac.info.Packet.NetworkLayer().NetworkFlow()
 	transport := ac.info.Packet.TransportLayer().(*layers.TCP).TransportFlow()
+	firstIsServer := false
+	for _, port := range f.config.ServerPorts {
+		firstIsServer = firstIsServer || port == emailSourcePort(transport)
+	}
+	generation.smtp.clientDir = reassembly.TCPDirClientToServer
+	if firstIsServer {
+		generation.smtp.clientDir = reassembly.TCPDirServerToClient
+	}
 	generation.network, generation.transport = network, transport
 	var stream reassembly.Stream
 	stream = f.workers.connection(func(reader *capture.TCPStreamReader, dir reassembly.TCPFlowDirection) func() {
@@ -342,6 +355,7 @@ func (f *hunterMailFactory) New(_ gopacket.Flow, _ gopacket.Flow, _ *layers.TCP,
 		}
 		facade := &smtpStreamFactory{handler: p.handler.ForSession(session), captureBody: f.config.CaptureBody, maxBodySize: f.config.MaxBodySize, maxPendingBytes: f.config.MaxPendingBytes}
 		parser := createSMTPStream(reader, ctx, facade, net, ports.Reverse(), server, createSessionID(network, transport))
+		parser.session = generation.smtp
 		return func() {
 			if !admitted {
 				return
@@ -351,7 +365,11 @@ func (f *hunterMailFactory) New(_ gopacket.Flow, _ gopacket.Flow, _ *layers.TCP,
 				generation.mu.Lock()
 				generation.parserWorkers--
 				done := generation.parserWorkers == 0 && generation.ended
+				opaqueDone := generation.parserWorkers == 0 && generation.smtp.opaque()
 				generation.mu.Unlock()
+				if opaqueDone {
+					p.store.Discard(session)
+				}
 				if done {
 					cancel()
 				}
@@ -360,7 +378,7 @@ func (f *hunterMailFactory) New(_ gopacket.Flow, _ gopacket.Flow, _ *layers.TCP,
 			generation.mu.Lock()
 			ended := generation.ended
 			generation.mu.Unlock()
-			if !ended && ctx.Err() == nil {
+			if !ended && ctx.Err() == nil && !generation.smtp.opaque() {
 				p.store.Abort(session, "parser_end")
 			}
 		}
@@ -380,6 +398,7 @@ func (f *hunterMailFactory) New(_ gopacket.Flow, _ gopacket.Flow, _ *layers.TCP,
 		generation.mu.Lock()
 		generation.barrier = !generation.ended && reason != "session_expired" && reason != "store_closed"
 		generation.mu.Unlock()
+		generation.smtp.fail()
 		generation.TCPStreamConnection.ReassemblyDiscontinuity(reassembly.Discontinuity{Reason: reassembly.QueueOverflow})
 		cancel()
 		p.retireMu.Lock()
@@ -407,7 +426,7 @@ func (g *hunterMailGeneration) Accept(tcp *layers.TCP, ci gopacket.CaptureInfo, 
 	if first {
 		g.first = nil
 	}
-	if !first && !g.processor.store.Buffer(g.session, ac.info, ac.now) {
+	if !first && !g.smtp.opaque() && !g.processor.store.Buffer(g.session, ac.info, ac.now) {
 		return false
 	}
 	accepted := g.TCPStreamConnection.Accept(tcp, ci, dir, next, start, context)
@@ -443,7 +462,21 @@ func (g *hunterMailGeneration) Accept(tcp *layers.TCP, ci gopacket.CaptureInfo, 
 	}
 	return accepted
 }
+
+func (g *hunterMailGeneration) ReassembledSG(sg reassembly.ScatterGather, ac reassembly.AssemblerContext) {
+	if !g.smtp.observe(sg) {
+		g.ReassemblyDiscontinuity(reassembly.Discontinuity{Reason: reassembly.QueueOverflow})
+		return
+	}
+	g.TCPStreamConnection.ReassembledSG(sg, ac)
+	if g.smtp.opaque() {
+		// Drain already queued plaintext. Later encrypted records cannot enter
+		// either parser or raw mail retention; native lifecycle remains intact.
+		g.TCPStreamConnection.ReassemblyComplete(ac)
+	}
+}
 func (g *hunterMailGeneration) ReassemblyDiscontinuity(d reassembly.Discontinuity) {
+	g.smtp.fail()
 	// Native preflight rejects a conflicting segment before Accept can retain
 	// its original. Gaps and queue faults have already passed raw admission.
 	if d.Reason == reassembly.ConflictingOverlap {
@@ -453,6 +486,7 @@ func (g *hunterMailGeneration) ReassemblyDiscontinuity(d reassembly.Discontinuit
 	}
 }
 func (g *hunterMailGeneration) ReassemblyComplete(context reassembly.AssemblerContext) bool {
+	g.smtp.end()
 	g.mu.Lock()
 	g.ended = true
 	idle := g.parserWorkers == 0

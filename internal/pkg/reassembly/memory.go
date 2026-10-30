@@ -319,8 +319,10 @@ func (p *StreamPool) getConnection(k key, end bool, ts time.Time, tcp *layers.TC
 			}()
 			s := p.factory.New(k[0], k[1], tcp, ac)
 			p.mu.Lock()
-			conn, half, rev = p.newConnection(k, s, ts)
-			p.conns[k] = conn
+			if s != nil {
+				conn, half, rev = p.newConnection(k, s, ts)
+				p.conns[k] = conn
+			}
 			delete(p.creating, k)
 			close(pending)
 			p.mu.Unlock()

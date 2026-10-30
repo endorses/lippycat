@@ -172,7 +172,7 @@ func (f *sipStreamFactory) New(net, transport gopacket.Flow, tcp *layers.TCP, ac
 	f.lifecycleMu.Lock()
 	defer f.lifecycleMu.Unlock()
 	if atomic.LoadInt32(&f.closed) != 0 {
-		return &discardStream{}
+		return nil
 	}
 
 	// bufferedSIPStream uses a BUFFERED channel with non-blocking sends so
@@ -181,15 +181,17 @@ func (f *sipStreamFactory) New(net, transport gopacket.Flow, tcp *layers.TCP, ac
 
 	// voip.max_streams caps admitted buffered TCP connections (0 = unlimited).
 	// Both SIP directions share one admission slot. Beyond the cap, new
-	// connections discard data while still occupying reassembly entries.
+	// connections are refused without retaining a reassembly entry.
 	// Reserve the slot atomically across reassembly shards and rearm attempts.
 	current, reserved := f.reserveStreamSlot()
 	if !reserved {
 		tcpStreamMetrics.mu.Lock()
+		// Count each refused admission attempt, including retries of a tuple.
+		// Other legacy droppedStreams updates retain their existing semantics.
 		tcpStreamMetrics.droppedStreams++
 		tcpStreamMetrics.mu.Unlock()
 		f.logStreamLimit(current)
-		return &discardStream{}
+		return nil
 	}
 
 	// Log if we're over the soft limit (for monitoring, not enforcement).

@@ -76,7 +76,11 @@ type observedStreamFactory struct {
 }
 
 func (f observedStreamFactory) New(netFlow, tcpFlow gopacket.Flow, tcp *layers.TCP, ac reassembly.AssemblerContext) reassembly.Stream {
-	return &observedStream{Stream: f.factory.New(netFlow, tcpFlow, tcp, ac), stats: f.stats, explicitFlush: f.explicitFlush}
+	stream := f.factory.New(netFlow, tcpFlow, tcp, ac)
+	if stream == nil {
+		return nil
+	}
+	return &observedStream{Stream: stream, stats: f.stats, explicitFlush: f.explicitFlush}
 }
 
 type observedStream struct {

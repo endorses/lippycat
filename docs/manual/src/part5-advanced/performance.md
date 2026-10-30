@@ -132,6 +132,14 @@ mix. Tune `processor.detection_workers` alongside the shard count; extra shards
 cannot help if too few workers feed them. Return to `--tcp-reassembly-shards 1`
 if resource use or integrity telemetry regresses.
 
+### General TCP Analysis Admission {#general-tcp-analysis-admission}
+
+The shared event-analysis runtime used by hunter event forwarding and processor/tap protocol analysis bounds admitted TCP connections. When its connection quota is full, it refuses a new connection without flushing admitted HTTP, TLS, DNS, SMTP or SSH streams. Both directions share one slot. Only actual stream creation reserves a slot; unmatched teardown controls do not. A replacement connection on a reused tuple retires its predecessor before reserving the new generation. Completion, idle expiry, EOF and runtime reset release slots through the normal assembler lifecycle.
+
+The internal `MaxReassemblyStreams` setting inherits the resolved connection limit when omitted (100,000 by default). `Stats.ReassemblyRejected` counts refused admission attempts, including repeated attempts for the same unadmitted connection. It is not a unique-connection count or evidence of raw packet loss. Tap includes these refusals in its existing aggregate analysis-loss status. This limit is separate from SIP buffered-stream limits, out-of-order page limits and application payload/metadata retention; a connection-count cap alone is not a complete memory bound.
+
+SIP buffered-stream admission uses the same refusal mechanism when its configured stream cap is full or its factory has closed. Rejected attempts retain no native connection or discard stream, and later packets can retry when capacity returns. The shared SIP slot counter still covers both directions and all reassembly shards. Existing `voip.max_streams` / `--tcp-max-streams` settings and their zero-for-unlimited behavior are unchanged. Repeated refusals can increment stream-drop diagnostics more than once for a connection; these diagnostics do not measure unique network loss.
+
 ### SIP Capture Priority and Its Limits {#sip-capture-priority-and-its-limits}
 
 The capture buffer gives recognized SIP signaling a separately sized priority lane. In automatic mode (`sip_buffer_size: 0` or `--sip-buffer-size 0`), its packet capacity matches the regular capture buffer. A positive value is an explicit override: larger values add bounded-burst headroom and consume more memory, while smaller values reduce memory and allow demotion sooner.

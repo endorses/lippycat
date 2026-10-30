@@ -82,13 +82,24 @@ func (f *applicationFactory) New(netFlow, tcpFlow gopacket.Flow, tcp *layers.TCP
 			flowKey = ctx.flowKey
 		}
 	}
-	return &applicationStream{runtime: f.runtime, netFlow: netFlow, tcpFlow: tcpFlow, flowKey: flowKey, partial: tcp == nil || !tcp.SYN}
+	// Runtime serializes assembler callbacks under its mutex. Reserve only
+	// actual connections, after the assembler has handled orphan controls and
+	// retired any predecessor generation. A refusal must not allocate a pool
+	// entry or disturb an already admitted connection.
+	if len(f.runtime.activeTCPFlows) >= f.runtime.cfg.MaxReassemblyStreams {
+		f.runtime.stats.ReassemblyRejected++
+		return nil
+	}
+	stream := &applicationStream{runtime: f.runtime, netFlow: netFlow, tcpFlow: tcpFlow, flowKey: flowKey, partial: tcp == nil || !tcp.SYN}
+	f.runtime.activeTCPFlows[flowKey] = stream
+	return stream
 }
 
 type applicationStream struct {
 	runtime           *Runtime
 	netFlow, tcpFlow  gopacket.Flow
 	flowKey           reassemblyFlowKey
+	completed         bool
 	buffer            []byte
 	bufferStorage     []byte
 	marks             []reassemblyMark
@@ -192,7 +203,13 @@ func (s *applicationStream) appendBuffer(chunk []byte) {
 }
 
 func (s *applicationStream) ReassemblyComplete(reassembly.AssemblerContext) bool {
-	delete(s.runtime.activeTCPFlows, s.flowKey)
+	if s.completed {
+		return true
+	}
+	s.completed = true
+	if s.runtime.activeTCPFlows[s.flowKey] == s {
+		delete(s.runtime.activeTCPFlows, s.flowKey)
+	}
 	s.closeSSH()
 	if s.httpCloseBody != nil {
 		metadata := s.httpCloseBody
@@ -677,7 +694,7 @@ func isSMTPPort(port uint16) bool {
 
 func (r *Runtime) resetReassembly() {
 	r.tcpAssembler = capture.NewTCPAssembler(&applicationFactory{runtime: r})
-	r.activeTCPFlows = make(map[reassemblyFlowKey]struct{})
+	r.activeTCPFlows = make(map[reassemblyFlowKey]*applicationStream)
 	r.namespaceSource = reassemblySourceKey{}
 	r.namespaceValid = false
 }
@@ -697,13 +714,6 @@ func (r *Runtime) observeTCP(source Source, packet gopacket.Packet, timestamp ti
 	netFlow := packet.NetworkLayer().NetworkFlow()
 	portFlow := tcp.TransportFlow()
 	flowKey := canonicalReassemblyFlowKey(namespace, netFlow, portFlow)
-	if _, exists := r.activeTCPFlows[flowKey]; !exists {
-		if len(r.activeTCPFlows) >= r.cfg.MaxReassemblyStreams {
-			closed := r.tcpAssembler.FlushAll()
-			r.stats.ReassemblyEvicted += uint64(closed)
-		}
-		r.activeTCPFlows[flowKey] = struct{}{}
-	}
 	srcEndpoint := namespacedEndpoint(namespace, netFlow.Src())
 	dstEndpoint := namespacedEndpoint(namespace, netFlow.Dst())
 	namespacedFlow := gopacket.NewFlow(endpointNamespacedNetwork, srcEndpoint[:], dstEndpoint[:])

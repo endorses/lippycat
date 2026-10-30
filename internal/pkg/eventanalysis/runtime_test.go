@@ -496,7 +496,8 @@ func TestRuntimeBoundsTCPReassemblyStreamsUnderFlowChurn(t *testing.T) {
 		require.NoError(t, r.ObservePacket(source, tcpPacket(t, uint16(40000+i), 80, 1000, true, nil, base.Add(time.Duration(i)*time.Second))))
 		require.LessOrEqual(t, len(r.activeTCPFlows), 2)
 	}
-	require.Greater(t, r.Stats().ReassemblyEvicted, uint64(0), "capacity eviction must remain observable")
+	require.Equal(t, uint64(8), r.Stats().ReassemblyRejected, "new-connection refusals must remain observable")
+	require.Zero(t, r.Stats().ReassemblyEvicted, "new flows must not evict admitted connections")
 }
 
 func TestRuntimeReassemblesTLSHandshakeAcrossRecords(t *testing.T) {

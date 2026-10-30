@@ -71,7 +71,10 @@ type Config struct {
 	IncludeEmailBodyPreview bool
 	Now                     func() time.Time
 	ExpiryInterval          time.Duration
-	MaxReassemblyStreams    int
+	// MaxReassemblyStreams bounds actual bidirectional TCP connections in this
+	// runtime. Non-positive values inherit the resolved Connections.MaxFlows.
+	// At capacity, new connections are refused without flushing admitted ones.
+	MaxReassemblyStreams int
 	// LiveExpiry advances connection expiry by local elapsed time when capture is
 	// idle, anchored to the latest capture timestamp. Leave it disabled for
 	// deterministic offline replay, where packet timestamps and EOF exclusively
@@ -84,7 +87,10 @@ type Config struct {
 }
 
 type Stats struct {
-	Observed, Emitted, Invalid, Dropped, ReassemblyEvicted        uint64
+	Observed, Emitted, Invalid, Dropped, ReassemblyEvicted uint64
+	// ReassemblyRejected counts new-connection admission attempts refused at
+	// capacity, including retries; it is not a unique-packet loss count.
+	ReassemblyRejected                                            uint64
 	TLSClientHelloCount, TLSECHOfferedCount                       uint64
 	DNSNotices, DNSSuppressed, DNSNoticeDropped, DNSActionDropped uint64
 	DNS                                                           dnsparser.TunnelingStats
@@ -107,7 +113,7 @@ type Runtime struct {
 	identity          *flowid.Cache
 	connections       *conntrack.Tracker
 	tcpAssembler      *capture.TCPAssembler
-	activeTCPFlows    map[reassemblyFlowKey]struct{}
+	activeTCPFlows    map[reassemblyFlowKey]*applicationStream
 	namespaceSource   reassemblySourceKey
 	namespaceValue    uint64
 	namespaceValid    bool

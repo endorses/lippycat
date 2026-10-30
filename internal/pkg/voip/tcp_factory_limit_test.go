@@ -33,7 +33,7 @@ func TestSipStreamFactory_MaxStreamsCap(t *testing.T) {
 	assert.IsType(t, &bufferedSIPStream{}, first, "first stream is under the cap")
 
 	second := factory.New(netFlow, transportFlow, &layers.TCP{}, nil)
-	assert.IsType(t, &discardStream{}, second, "stream past the cap is discarded")
+	assert.Nil(t, second, "stream past the cap is refused without a pool entry")
 }
 
 func TestSipStreamFactory_MaxStreamsCapIsAtomicAcrossShards(t *testing.T) {

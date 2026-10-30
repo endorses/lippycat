@@ -516,6 +516,26 @@ projection for TCP predecessor ordering. Keep telemetry observational and use
 file capture time rather than wall time. No wire/durable format changes or
 performance gates accompany this default change.
 
+TCP admission compatibility decisions: reject a new general analysis connection
+at the existing resolved `MaxReassemblyStreams` quota without flushing admitted
+streams. Register only actual factory-created connections and retain an owner
+pointer for each generation; repeated/stale completion cannot release its
+replacement. Preserve the existing default inherited from the resolved connection
+limit (100,000 when omitted). Add an explicit native stream-factory nil refusal
+contract which creates no connection, slab or discard entry and releases pending
+creation waiters. A later packet may retry admission after capacity returns.
+
+Use that refusal contract for SIP factory closure and configured stream-quota
+pressure too. Preserve its existing shared bidirectional/sharded CAS reservation,
+worker/rearm release and `voip.max_streams` / `--tcp-max-streams` zero-for-unlimited
+behavior. Repeated refused attempts may increment stream-drop diagnostics more
+than once for a tuple. General `ReassemblyRejected` likewise counts admission
+attempts, not unique connections or raw packet loss; retain `ReassemblyEvicted`
+for compatibility without quota-triggered increments. Include general refusals
+in tap's existing analysis-loss status. No wire/storage shapes, default limits,
+SIP parsing authority or performance gates change. Aggregate application payload,
+contributor/metadata and queued-page accounting remain separate open work.
+
 Primary modules: [packet buffering](../../internal/pkg/capture/capture.go),
 [SIP classifier](../../internal/pkg/capture/sip_flow_classifier.go),
 [IPv4 reconstruction](../../internal/pkg/capture/defrag.go),
@@ -532,7 +552,8 @@ Primary modules: [packet buffering](../../internal/pkg/capture/capture.go),
 - [x] Add IPv6 aggregate datagram/fragment/payload and per-datagram limits with early conflict invalidation and correct atomic-fragment handling. Share budgets across scoped owners rather than multiply them.
 - [ ] Expose fragment scopes, units/defaults, expiry/rejection/eviction reasons and optional explicit eviction policy through validated configuration.
 - [ ] Reject explicit unlimited detector settings in bounded operation and retain separate flow/cache/SIP-pair pressure, expiry and eviction diagnostics.
-- [ ] Refuse new general TCP connections at quota without flushing admitted streams. Consolidate payload/metadata accounting and preserve existing bidirectional SIP quota behavior across shards.
+- [x] Refuse new general TCP connections at quota without flushing admitted streams; preserve existing bidirectional SIP quota behavior across shards without retaining refused native connections.
+- [ ] Consolidate TCP payload/metadata accounting, including application buffers, contributors and queued-page retention across the relevant shared owners.
 - [ ] Detect conflicting TCP overlaps before interpreting retained bytes; identical retransmissions remain nonduplicating. Stop affected semantic interpretation after an unrecoverable gap/conflict.
 - [ ] Bound scoped mail sessions, total retained bytes and per-session content/contributors; implement stale-session cleanup and explicit loss instead of silent oldest-packet discard.
 
@@ -541,7 +562,8 @@ Verification:
 - [ ] Exercise every configured limit at its boundary, over capacity and after release across multiple interfaces/workers; assert correct scope and no budget multiplication.
 - [x] Preserve existing SIP priority/demotion/predecessor tests and add deterministic promotion eviction, deadline expiry and scope-collision cases.
 - [ ] Test duplicate versus conflicting IPv4/IPv6 fragments, alignment, atomic fragments, out-of-order completion and pressure without evicting existing work by default.
-- [ ] Test TCP identical/conflicting overlap, new-connection rejection without collateral flush and metadata exhaustion independently of payload exhaustion.
+- [x] Test new-connection rejection without collateral flush, shared bidirectional/sharded SIP quota, orphan controls, tuple replacement, ownership release and retry after capacity returns.
+- [ ] Test TCP identical/conflicting overlap and metadata exhaustion independently of payload exhaustion.
 - [ ] Check ownership/loss accounting after parser error, cancellation, EOF, timeout and shutdown; use race checks for affected concurrent owners.
 
 ## Phase 6 — Unify shutdown and reconnect ownership
@@ -1712,3 +1734,62 @@ per language. `make manual-check` passes 47 checks and `make manual` builds and
 verifies every edition with only the existing mdBook/gettext version warning.
 Files are formatted and no dependency, wire/durable format or performance gate
 changes are introduced. The remaining plan work stays open.
+
+### TCP admission without collateral flush or refused connection retention
+
+General event-analysis connection pressure now rejects the new factory admission
+instead of calling `FlushAll`. Existing partial HTTP/TLS/DNS/SMTP/SSH analysis
+continues in its admitted connection. Actual creation owns the slot, so unmatched
+teardown controls leave no phantom entry and a new-SYN tuple replacement remains
+counted after retiring its predecessor. Completion is idempotent and removes only
+its own generation. Both directions share the same connection slot.
+
+The native stream pool now accepts nil factory results as explicit refusal.
+Refusal clears pending creation markers and wakes waiting lookups without a pool
+entry, slab allocation or discard stream. The capture observer preserves nil
+instead of wrapping it into a non-nil stream. SIP closed/quota paths use the same
+contract while retaining the existing shared CAS limit, worker/rearm lifecycle,
+configuration defaults and bidirectional/sharded quota. A refused tuple can retry
+when a slot returns. The obsolete SIP discard stream was removed.
+
+`eventanalysis.Stats.ReassemblyRejected` counts refused general admission
+attempts, including retries. The existing compatibility eviction field remains
+available but quota pressure no longer increments it. Tap's virtual hunter adds
+refusals to aggregate analysis-loss status without counting them as raw capture or
+forwarding loss. Individual refusal attempts and stream-drop diagnostics do not
+establish unique connection or network-loss counts. Separate hunter telemetry and
+broader diagnostic requirements remain under their open tasks.
+
+Focused regressions preserve a real split HTTP request while unrelated/repeated
+SYNs exceed quota, then complete that request. Coverage also checks reverse
+traffic, two-half completion and capacity recovery, tuple replacement plus stale
+completion, orphan FIN/RST, and concurrent native refusal cleanup without slab or
+connection retention. Actual SIP capture/sharded-engine tests flood refused keys,
+verify only admitted native streams survive, preserve shared slot counts, drain,
+and retry a formerly refused tuple. A processor status test drives three actual
+admission attempts against one slot, observes two analysis refusals, and confirms
+raw capture-loss fields stay zero. Focused race checks pass for these paths.
+
+Connection-count correctness does not complete aggregate TCP payload/metadata
+accounting or conflicting-overlap interpretation. Application buffer capacities,
+per-capture contributors/marks, queued contexts and page-cache retention still
+need the separate shared-envelope work. The plan retains those requirements as
+unchecked tasks; no connection-count bound is presented as a complete RSS or
+payload-byte envelope.
+
+Complete race suites pass for native reassembly, capture, event analysis, VoIP,
+pipeline and adapters, processor, hunter core/capture-manager and local source.
+`make GOFLAGS=-p=2 test` passes all-tag tests, integration and LI suites. Tests
+requiring network/private-store fixtures run outside the sandbox. Live NIC/TAP,
+CUDA device and Windows native execution are not claimed.
+
+Performance guidance and the English manual describe rejection, retry, quota
+scope and counter units. German and Catalan catalogs include all four new
+messages and translate 6,100/6,100 current messages per language.
+`make manual-check` passes 47 checks; `make manual` builds and verifies all three
+editions with only the existing mdBook/gettext version warning. No dependency,
+wire/durable format or performance gate changes are introduced. Remaining
+resource-envelope, interpretation, lifecycle and other plan tasks stay open.
+
+`make GOFLAGS=-p=2 build-matrix verify-no-li` also passes supported role/LI
+builds, compilation, vetting and non-LI implementation exclusion.

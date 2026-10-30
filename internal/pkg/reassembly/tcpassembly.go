@@ -423,6 +423,8 @@ type Stream interface {
 // new TCP session.
 type StreamFactory interface {
 	// New should return a new stream for the given TCP key.
+	// Returning nil refuses this packet's new connection without retaining a
+	// pool entry or invoking stream callbacks. A later packet may retry admission.
 	New(netFlow, tcpFlow gopacket.Flow, tcp *layers.TCP, ac AssemblerContext) Stream
 }
 
@@ -685,7 +687,7 @@ func (a *Assembler) connectionForPacket(key key, t *layers.TCP, timestamp time.T
 		conn, half, rev := a.connPool.getConnection(key, !t.SYN && len(t.Payload) == 0, timestamp, t, ac)
 		if conn == nil {
 			if *debugLog {
-				log.Printf("%v got empty packet on otherwise empty connection", key)
+				log.Printf("%v connection was not admitted", key)
 			}
 			return nil, nil, nil
 		}

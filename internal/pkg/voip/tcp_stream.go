@@ -169,18 +169,6 @@ func (g *streamGap) merge(other streamGap) {
 	g.droppedBytes += other.droppedBytes
 }
 
-// discardStream is returned by the factory when the voip.max_streams cap is hit.
-// It satisfies reassembly.Stream without allocating buffers or goroutines.
-type discardStream struct{}
-
-func (d *discardStream) Accept(tcp *layers.TCP, ci gopacket.CaptureInfo, dir reassembly.TCPFlowDirection, nextSeq reassembly.Sequence, start *bool, ac reassembly.AssemblerContext) bool {
-	return false
-}
-
-func (d *discardStream) ReassembledSG(sg reassembly.ScatterGather, ac reassembly.AssemblerContext) {}
-
-func (d *discardStream) ReassemblyComplete(ac reassembly.AssemblerContext) bool { return true }
-
 // newBufferedSIPStream creates one reassembly.Stream with independent readers
 // for the two TCP sequence spaces. Both readers start immediately.
 // Both netFlow (IP addresses) and transportFlow (ports) are needed to construct

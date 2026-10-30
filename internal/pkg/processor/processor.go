@@ -1201,7 +1201,7 @@ func (p *Processor) SynthesizeVirtualHunter() *management.ConnectedHunter {
 			RtpOwnershipAmbiguous:         stats.RTPOwnershipAmbiguous,
 			IdentityInheritanceSuppressed: stats.IdentityInheritanceSuppressed,
 			CaptureLosses:                 stats.PacketsDropped + upstreamLosses.Capture,
-			AnalysisLosses:                eventRuntimeStats.Invalid + eventRuntimeStats.Dropped + eventRuntimeStats.ReassemblyEvicted + upstreamLosses.Analysis,
+			AnalysisLosses:                eventRuntimeStats.Invalid + eventRuntimeStats.Dropped + eventRuntimeStats.ReassemblyEvicted + eventRuntimeStats.ReassemblyRejected + upstreamLosses.Analysis,
 			QueueLosses:                   eventDispatcherStats.Dropped + eventDispatcherStats.SinkDropped + upstreamLosses.Queue,
 			UnsupportedKindLosses:         upstreamLosses.UnsupportedKind,
 			TransportLosses:               upstreamLosses.Transport,

@@ -66,11 +66,18 @@ func originalRecordScope(base observationscope.Scope, packet gopacket.Packet) ob
 			base = base.WithInterfaceIndex(index)
 		}
 	}
-	switch packet.NetworkLayer().(type) {
+	// Decoders can publish a network-layer object even when the capture is
+	// truncated or its version nibble contradicts the chosen link decoder.
+	// Record only a supplied version from a complete corresponding header.
+	switch network := packet.NetworkLayer().(type) {
 	case *layers.IPv4:
-		base = base.WithOriginalIPv4()
+		if network.Version == 4 && network.IHL >= 5 && len(network.LayerContents()) >= int(network.IHL)*4 {
+			base = base.WithOriginalIPv4()
+		}
 	case *layers.IPv6:
-		base = base.WithOriginalIPv6()
+		if network.Version == 6 && len(network.LayerContents()) >= 40 {
+			base = base.WithOriginalIPv6()
+		}
 	}
 	return base
 }

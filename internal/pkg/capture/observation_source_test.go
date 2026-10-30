@@ -145,6 +145,31 @@ func TestOriginalRecordScopeUsesOnlyOriginalBackendFacts(t *testing.T) {
 	require.EqualValues(t, 4, index)
 }
 
+func TestOriginalRecordScopeDoesNotInferIPVersionFromDecoderChoice(t *testing.T) {
+	base, err := observationscope.New(observationscope.Facts{NodeID: "node", CaptureEpoch: "epoch", InterfaceName: "source"})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name    string
+		decoder gopacket.Decoder
+		raw     []byte
+	}{
+		{name: "IPv4-label-with-version-six", decoder: layers.LayerTypeIPv4, raw: append([]byte{0x65, 0, 0, 20}, make([]byte, 16)...)},
+		{name: "IPv6-label-with-version-four", decoder: layers.LayerTypeIPv6, raw: append([]byte{0x40}, make([]byte, 39)...)},
+		{name: "truncated-IPv4-header", decoder: layers.LayerTypeIPv4, raw: []byte{0x45}},
+		{name: "truncated-IPv6-header", decoder: layers.LayerTypeIPv6, raw: []byte{0x60}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			packet := gopacket.NewPacket(tc.raw, tc.decoder, gopacket.Default)
+			packet.Metadata().InterfaceIndex = 37
+			got := originalRecordScope(base, packet)
+			require.Equal(t, observationscope.UnknownIPVersion, got.IPVersion(), "a chosen decoder alone is not an observed version")
+			index, known := got.InterfaceIndex()
+			require.True(t, known)
+			require.EqualValues(t, 37, index, "malformed network bytes do not erase a supplied physical fact")
+		})
+	}
+}
+
 func observationHandle(t *testing.T, frames [][]byte) *pcap.Handle {
 	t.Helper()
 	f, err := os.Create(filepath.Join(t.TempDir(), "source.pcap"))

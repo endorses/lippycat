@@ -868,7 +868,7 @@ and `make GOFLAGS=-p=2 build-matrix verify-no-li` passes supported builds, vetti
 and LI exclusion. CUDA device/live privilege qualification remains unexecuted.
 No wire, retained format, dependency or operator setting changes are introduced.
 
-### Physical capture activation scope
+### Physical capture activation scope (`1a491f2a`)
 
 Hunter and tap now opt into shared capture's local provenance using their
 configured hunter ID or local processor source ID. Before any source setup
@@ -919,3 +919,17 @@ and LI suites pass with `make GOFLAGS=-p=2 test`.
 `make GOFLAGS=-p=2 build-matrix verify-no-li` passes supported builds, vetting and
 LI exclusion. CUDA device and privileged live-interface qualification remain
 unexecuted. No dependency, manual content or operator setting changes are made.
+
+### Original IP family validation
+
+The source-scope helper requires a corresponding complete outer header and its
+declared IPv4/IPv6 version before recording a family. A decoder-created layer
+object alone is insufficient: malformed/truncated input can still contain such
+an object. Contradictory version nibbles and incomplete headers leave the family
+unavailable while retaining supplied physical interface facts. This changes no
+packet bytes, parser selection, correlation key or wire product.
+
+Fresh focused capture race tests pass for malformed decoder/header combinations,
+ordinary source facts and scope preservation across transforms. The malformed
+cases first reproduced the incorrect positive family. Broader source-activation
+qualification above remains the preceding increment's evidence.

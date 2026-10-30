@@ -58,13 +58,19 @@ Most capture flags (`-i`, `-f`, `--sip-port`, `--rtp-port-range`) carry over. Wh
 | `--sip-buffer-size`                   | SIP priority-lane size (default: 0, automatically matches `--buffer-size`)     |
 | `--batch-size`                        | Packets per gRPC batch (default: 64)                                           |
 | `--batch-timeout`                     | Batch send timeout in ms (default: 100)                                        |
-| `--batch-queue-size`                  | Batch queue buffer (default: 1000)                                             |
+| `--batch-queue-size`                  | Batch queue capacity (default: 1000; 0 = automatic 1000)                       |
 | `--api-key`                           | Optional processor API key; requires TLS                                       |
 | `--tls-cert`, `--tls-key`, `--tls-ca` | TLS certificates                                                               |
 | `--insecure`                          | Disable TLS (testing only)                                                     |
 | `--disk-buffer`                       | Enable disk overflow buffer                                                    |
 | `--no-filter-policy`                  | Whether to forward all or no packets when no filters exist (`deny` by default) |
 | `--debug-listen`                      | Optional pprof listener for diagnostics                                        |
+
+Hunters report capture startup success only after every configured source has opened and installed its BPF filter. If any source or filter fails, startup stops locally and closes the entire generation before returning an error; no packets from that partial generation enter forwarding buffers. Source and operation remain visible in diagnostics, while sensitive backend and filter text stays redacted.
+
+Hunters retain a live source's interface index when the capture backend provides it. Missing indices remain unknown; no index is inferred from interface names or inner tunnel packets.
+
+A processor registration response may omit its assigned hunter ID for legacy compatibility. A nonempty assigned ID must match the configured hunter ID; a mismatch stops setup before policy publication or connection readiness.
 
 ### Your First Distributed Capture {#your-first-distributed-capture}
 
@@ -367,6 +373,8 @@ and distributed deployment constraints.
 
 Hunters are designed to survive network disruptions and processor outages.
 
+Reliable raw delivery accepts an exact repeat of the most recently committed signed batch or loss receipt in the current stream. Repeats do not grant custody again or clear newer outstanding work.
+
 ### Flow Control {#flow-control}
 
 The processor sends flow control signals to hunters via heartbeat responses:
@@ -374,11 +382,13 @@ The processor sends flow control signals to hunters via heartbeat responses:
 | State      | Meaning                     | Hunter Response              |
 | ---------- | --------------------------- | ---------------------------- |
 | `CONTINUE` | Normal operation            | Send at full rate            |
-| `SLOW`     | Processor queue 30-70% full | Increase batch timeout       |
+| `SLOW`     | Processor queue 30-70% full | Space data send admissions   |
 | `PAUSE`    | Processor queue >90% full   | Stop sending, buffer locally |
 | `RESUME`   | Queue below threshold       | Resume normal operation      |
 
 Flow control is based on the processor's PCAP write queue utilization. Slow TUI clients do not trigger flow control — they receive selective packet drops instead.
+
+`--slow-interval-ms` sets the minimum spacing between data-batch send admissions during `SLOW` (default: 100 milliseconds). The first admission without prior send history is immediate; subsequent admissions use the last actual admission time, without an idle timer burst. `CONTINUE` and `RESUME` remove the delay; `PAUSE` blocks data admission, and returning to `SLOW` retains the deadline. Packet and event forwarding preserve this timing across reconnects within the running hunter. Pacing waits end on cancellation; event loss-only records bypass the SLOW data timer.
 
 ### Automatic Reconnection {#automatic-reconnection}
 
@@ -415,7 +425,7 @@ When the memory queue fills, batches overflow to disk. When the connection is re
 
 - `--disk-buffer` — enable disk overflow
 - `--disk-buffer-dir` — buffer directory (default: `/var/tmp/lippycat-buffer`)
-- `--disk-buffer-max-mb` — maximum disk usage in MB (default: 1024)
+- `--disk-buffer-max-mb` — maximum disk usage in binary MiB (default: 1024; `0` selects 1024)
 
 ### Circuit Breaker {#circuit-breaker}
 
@@ -424,6 +434,8 @@ When the processor is down for an extended period, the circuit breaker prevents 
 - Opens after 5 consecutive connection failures
 - Waits 30 seconds before allowing retry
 - Half-open state: allows limited test connections before full recovery
+
+See [Hunter Resource Settings](../appendices/config-reference.md#hunter-resource-settings) for flag, environment, and YAML sources, strict integer syntax, units, and automatic values.
 
 ## Performance Tuning {#performance-tuning}
 
@@ -559,6 +571,8 @@ To force Aho-Corasick for smaller filter sets:
 sudo lc hunt --processor processor:55555 -i eth0 \
   --pattern-algorithm aho-corasick --tls-ca ca.crt
 ```
+
+Application-filter attribution includes every matching rule ID for overlapping exact IP and CIDR rules, distinct phone rules sharing or overlapping suffixes, and multiple TLS fingerprint rules with the same value. An ID appears once even when both endpoints or repeated headers match. Each packet is evaluated against one stable policy snapshot, so a concurrent replacement cannot mix rule generations.
 
 ## Configuration File {#configuration-file}
 

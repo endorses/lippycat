@@ -14,6 +14,7 @@ import (
 	eventsv1 "github.com/endorses/lippycat/api/gen/events/v1"
 	"github.com/endorses/lippycat/internal/pkg/events/protoadapter"
 	"github.com/endorses/lippycat/internal/pkg/hunter/eventspool"
+	"github.com/endorses/lippycat/internal/pkg/hunter/pacing"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 )
 
@@ -30,6 +31,7 @@ type Config struct {
 	EventKinds              []eventsv1.EventKind
 	Profile                 eventsv1.IngressProfile
 	SlowInterval            time.Duration
+	Clock                   pacing.Clock
 	OnLoss                  func(eventsv1.LossKind, uint64)
 	RelayNodeID             string
 }
@@ -44,6 +46,8 @@ type Client struct {
 	negotiated    bool
 	spool         *eventspool.Spool
 	wake          chan struct{}
+	pacer         *pacing.Limiter
+	flowControl   atomic.Int32
 
 	batchFetches atomic.Uint64
 	// controlReceived is a deterministic test seam invoked after a received
@@ -77,9 +81,12 @@ func New(config Config, spool *eventspool.Spool) (*Client, error) {
 		config.Profile = eventsv1.IngressProfile_INGRESS_PROFILE_RELIABLE
 	}
 	if config.SlowInterval <= 0 {
-		config.SlowInterval = 25 * time.Millisecond
+		config.SlowInterval = 100 * time.Millisecond
 	}
-	return &Client{config: config, spool: spool, wake: make(chan struct{}, 1)}, nil
+	if config.Clock == nil {
+		config.Clock = pacing.RealClock{}
+	}
+	return &Client{config: config, spool: spool, wake: make(chan struct{}, 1), pacer: pacing.New(config.Clock, config.SlowInterval)}, nil
 }
 
 // SetAcceptedKinds applies registration negotiation without rewriting durable
@@ -315,11 +322,15 @@ func (c *Client) serve(ctx context.Context, stream Stream, cancelStream context.
 	default:
 	}
 	highestSent := uint64(0)
+	c.flowControl.Store(accepted.GetFlowControl())
 	paused := accepted.GetFlowControl() == int32(data.FlowControl_FLOW_PAUSE)
 	var cached []*eventsv1.ProtocolEventBatch
 	needFetch := true
 serveLoop:
 	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		// Give ACK/NACK and flow-control messages priority between batches. This
 		// bounds overshoot to one batch when the processor asks us to pause.
 		select {
@@ -337,6 +348,8 @@ serveLoop:
 			continue
 		default:
 		}
+		var pacingTimer pacing.Timer
+		var pacingReady <-chan time.Time
 		if !paused {
 			if len(cached) == 0 && needFetch {
 				var err error
@@ -349,14 +362,26 @@ serveLoop:
 			}
 			for len(cached) > 0 {
 				next := cached[0]
-				cached[0] = nil
-				cached = cached[1:]
 				sequence := next.GetBatchSequence()
 				if sequence <= highestSent || !c.spool.Contains(c.config.SourceNodeID, c.config.ProducerSessionID, sequence) {
+					cached[0] = nil
+					cached = cached[1:]
 					continue
 				}
+				if len(next.Events) > 0 && c.flowControl.Load() == int32(data.FlowControl_FLOW_SLOW) {
+					if remaining := c.pacer.Remaining(); remaining > 0 {
+						pacingTimer = c.config.Clock.NewTimer(remaining)
+						pacingReady = pacingTimer.Chan()
+						break
+					}
+				}
+				cached[0] = nil
+				cached = cached[1:]
 				if err := c.spool.MarkOffered(c.config.SourceNodeID, c.config.ProducerSessionID, sequence); err != nil {
 					return fmt.Errorf("serve event forwarding: record offer %d: %w", sequence, err)
+				}
+				if len(next.Events) > 0 {
+					c.pacer.Admit()
 				}
 				if err := stream.Send(&eventsv1.EventIngressMessage{Message: &eventsv1.EventIngressMessage_Batch{Batch: next}}); err != nil {
 					return fmt.Errorf("serve event forwarding: send batch %d: %w", sequence, err)
@@ -368,14 +393,18 @@ serveLoop:
 			// batch. Fetch the next window before waiting: the enqueue wake may
 			// already have been consumed while paused, and older ACK retirement
 			// does not produce a wake at all.
-			if needFetch {
+			if needFetch && len(cached) == 0 {
 				continue serveLoop
 			}
 		}
 
 		select {
 		case <-ctx.Done():
+			if pacingTimer != nil {
+				pacingTimer.Stop()
+			}
 			return ctx.Err()
+		case <-pacingReady:
 		case <-c.wake:
 			needFetch = true
 		case result := <-controls:
@@ -383,12 +412,18 @@ serveLoop:
 			var rewind bool
 			paused, highestSent, rewind, handleErr = c.handleControl(ctx, result, paused, highestSent)
 			if handleErr != nil {
+				if pacingTimer != nil {
+					pacingTimer.Stop()
+				}
 				return handleErr
 			}
 			if rewind {
 				cached = nil
 				needFetch = true
 			}
+		}
+		if pacingTimer != nil {
+			pacingTimer.Stop()
 		}
 	}
 }
@@ -416,20 +451,6 @@ func (c *Client) handleControl(ctx context.Context, result controlResult, paused
 			return paused, highestSent, false, errors.New("serve event forwarding: invalid NACK batch ranges")
 		}
 	}
-	switch ctrl.GetFlowControl() {
-	case int32(data.FlowControl_FLOW_PAUSE):
-		paused = true
-	case int32(data.FlowControl_FLOW_RESUME), int32(data.FlowControl_FLOW_CONTINUE):
-		paused = false
-	case int32(data.FlowControl_FLOW_SLOW):
-		timer := time.NewTimer(c.config.SlowInterval)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return paused, highestSent, false, ctx.Err()
-		case <-timer.C:
-		}
-	}
 	switch ctrl.GetKind() {
 	case eventsv1.EventIngressControlKind_EVENT_INGRESS_CONTROL_KIND_ACK:
 		if err := c.spool.AckOffered(c.config.SourceNodeID, c.config.ProducerSessionID, ctrl.GetCumulativeAckSequence()); err != nil {
@@ -443,11 +464,13 @@ func (c *Client) handleControl(ctx context.Context, result controlResult, paused
 				rewind = true
 			}
 		}
-		return paused, highestSent, rewind, nil
+		c.flowControl.Store(ctrl.GetFlowControl())
+		return ctrl.GetFlowControl() == int32(data.FlowControl_FLOW_PAUSE), highestSent, rewind, nil
 	case eventsv1.EventIngressControlKind_EVENT_INGRESS_CONTROL_KIND_FLOW:
-		// Flow state is handled above because processors may attach it to ACKs.
+		// All valid controls carry flow state, including ACKs and NACKs.
 	}
-	return paused, highestSent, false, nil
+	c.flowControl.Store(ctrl.GetFlowControl())
+	return ctrl.GetFlowControl() == int32(data.FlowControl_FLOW_PAUSE), highestSent, false, nil
 }
 
 // All scalar fields in this wire API use proto3 defaults. Kind determines which

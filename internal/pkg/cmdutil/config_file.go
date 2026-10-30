@@ -1,6 +1,7 @@
 package cmdutil
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"os/user"
@@ -58,10 +59,23 @@ func loadConfigFileFromHome(v *viper.Viper, home string) error {
 }
 
 func readConfigFile(v *viper.Viper, path string) error {
-	v.SetConfigFile(path)
-	if err := v.ReadInConfig(); err != nil {
+	contents, err := os.ReadFile(path)
+	if err != nil {
 		return fmt.Errorf("read configuration file %q: %w", path, err)
 	}
+	// The unbound view retains explicit null presence in AllKeys, whereas the
+	// runtime view can mask null behind flags/defaults. Decode the same bytes
+	// for both so a replaced file cannot change the validated source midway.
+	source := viper.New()
+	source.SetConfigFile(path)
+	if err := source.ReadConfig(bytes.NewReader(contents)); err != nil {
+		return fmt.Errorf("read configuration file %q: %w", path, err)
+	}
+	v.SetConfigFile(path)
+	if err := v.ReadConfig(bytes.NewReader(contents)); err != nil {
+		return fmt.Errorf("read configuration file %q: %w", path, err)
+	}
+	rememberSelectedConfigNulls(v, source, path)
 	return nil
 }
 

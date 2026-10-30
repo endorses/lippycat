@@ -54,7 +54,7 @@ func dnsNoticeHunterPacket(t *testing.T) capture.PacketInfo {
 
 func startDNSNoticeHunter(t *testing.T, address, certificate, key string) (*Hunter, func()) {
 	t.Helper()
-	h, err := New(Config{HunterID: "edge", ProcessorAddr: address, ForwardMode: "events", EventAnalysis: dnsNoticeHunterPolicy(), EventDeliveryProfile: "memory_only", EventSpoolDir: t.TempDir(), BufferSize: 16, BatchSize: 1, BatchTimeout: time.Millisecond,
+	h, err := New(Config{CaptureInterfaces: emptyPathCaptureInterfaces(t), HunterID: "edge", ProcessorAddr: address, ForwardMode: "events", EventAnalysis: dnsNoticeHunterPolicy(), EventDeliveryProfile: "memory_only", EventSpoolDir: t.TempDir(), BufferSize: 16, BatchSize: 1, BatchTimeout: time.Millisecond,
 		TLSEnabled: true, TLSCAFile: certificate, TLSCertFile: certificate, TLSKeyFile: key, NoFilterPolicy: "allow", Failover: failover.Config{AttemptTimeout: time.Second, RetryInitial: 10 * time.Millisecond, RetryMax: 20 * time.Millisecond}})
 	require.NoError(t, err)
 	// Keep actual lifecycle, filtering, runtime, spooling and transport; only

@@ -94,10 +94,8 @@ func TestProtectedMixedLocalLearnedCaptureReachesX3(t *testing.T) {
 			t.Errorf("close pcap reader: %v", err)
 		}
 	}()
-	ready := make(chan struct{})
-	close(ready)
 	local := source.NewLocalSource(source.LocalSourceConfig{ProcessorID: p.config.ProcessorID, ProtocolMode: "voip", Interfaces: []string{"capture0"}, BatchSize: 1, BatchTimeout: 10 * time.Millisecond, CaptureInterfaces: func() []pcaptypes.PcapInterface {
-		return []pcaptypes.PcapInterface{&gatedLearnedInterface{ready: ready, open: func() (*pcap.Handle, error) { return pcap.OpenOfflineFile(reader) }}}
+		return []pcaptypes.PcapInterface{&gatedLearnedInterface{open: func() (*pcap.Handle, error) { return pcap.OpenOfflineFile(reader) }}}
 	}})
 	local.SetApplicationFilter(denyDiagnosticFilter{})
 	validator := func(packet *pipeline.PacketEnvelope) bool {

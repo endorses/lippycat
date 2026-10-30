@@ -78,13 +78,13 @@ type ApplicationFilter struct {
 	tlsParser    *tls.Parser          // TLS handshake parser for metadata extraction
 
 	// Filter ID mappings for LI correlation
-	acPatternToFilterID     map[int]string    // AC pattern ID -> filter ID (for SIPUser/PhoneNumber AC patterns)
-	phoneNumberToFilterID   map[string]string // Normalized phone number -> filter ID (for PhoneNumberMatcher)
-	sipURIPatternToFilterID map[int]string    // SIPURI AC pattern ID -> filter ID
+	acPatternToFilterID     map[int]string      // AC pattern ID -> filter ID (for SIPUser/PhoneNumber AC patterns)
+	phoneNumberToFilterID   map[string][]string // Normalized phone number -> filter IDs (for PhoneNumberMatcher)
+	sipURIPatternToFilterID map[int]string      // SIPURI AC pattern ID -> filter ID
 
 	// IP filter data structures for O(1) exact matching and O(prefix) CIDR matching
-	exactIPv4      map[netip.Addr]string         // Hash map for O(1) exact IPv4 lookup (value = filter ID)
-	exactIPv6      map[netip.Addr]string         // Hash map for O(1) exact IPv6 lookup (value = filter ID)
+	exactIPv4      map[netip.Addr][]string       // Hash map for O(1) exact IPv4 lookup (value = filter IDs)
+	exactIPv6      map[netip.Addr][]string       // Hash map for O(1) exact IPv6 lookup (value = filter IDs)
 	cidrTreeV4     *generics_tree.TreeV4[string] // Radix tree for IPv4 CIDR matching (tag = filter ID)
 	cidrTreeV6     *generics_tree.TreeV6[string] // Radix tree for IPv6 CIDR matching (tag = filter ID)
 	hasCIDRFilters bool                          // Whether any CIDR filters are present
@@ -135,10 +135,10 @@ func NewApplicationFilter(config *gpuaccel.GPUConfig) (*ApplicationFilter, error
 		tlsMatcher:                     filter.NewTLSMatcher(),                                   // TLS SNI/JA3/JA3S/JA4 matcher
 		tlsParser:                      tls.NewParser(),                                          // TLS handshake parser
 		acPatternToFilterID:            make(map[int]string),
-		phoneNumberToFilterID:          make(map[string]string),
+		phoneNumberToFilterID:          make(map[string][]string),
 		sipURIPatternToFilterID:        make(map[int]string),
-		exactIPv4:                      make(map[netip.Addr]string),
-		exactIPv6:                      make(map[netip.Addr]string),
+		exactIPv4:                      make(map[netip.Addr][]string),
+		exactIPv6:                      make(map[netip.Addr][]string),
 		cidrTreeV4:                     generics_tree.NewTreeV4[string](),
 		cidrTreeV6:                     generics_tree.NewTreeV6[string](),
 		hasCIDRFilters:                 false,
@@ -231,15 +231,15 @@ func (af *ApplicationFilter) UpdateFilters(filters []*management.Filter) {
 	af.gpuSIPURIACBuilt = false
 
 	// Reset IP filter data structures
-	af.exactIPv4 = make(map[netip.Addr]string)
-	af.exactIPv6 = make(map[netip.Addr]string)
+	af.exactIPv4 = make(map[netip.Addr][]string)
+	af.exactIPv6 = make(map[netip.Addr][]string)
 	af.cidrTreeV4 = generics_tree.NewTreeV4[string]()
 	af.cidrTreeV6 = generics_tree.NewTreeV6[string]()
 	af.hasCIDRFilters = false
 
 	// Reset filter ID mappings
 	af.acPatternToFilterID = make(map[int]string)
-	af.phoneNumberToFilterID = make(map[string]string)
+	af.phoneNumberToFilterID = make(map[string][]string)
 	af.sipURIPatternToFilterID = make(map[int]string)
 	af.imsiFilters = make(map[string]string)
 	af.imeiFilters = make(map[string]string)
@@ -305,31 +305,31 @@ func (af *ApplicationFilter) UpdateFilters(filters []*management.Filter) {
 				if prefix.Addr().Is4() {
 					ipv4Addr, _, _ := patricia.ParseFromNetIPPrefix(prefix)
 					if ipv4Addr != nil {
-						af.cidrTreeV4.Set(*ipv4Addr, filter.Id)
+						af.cidrTreeV4.Add(*ipv4Addr, filter.Id, nil)
 						af.hasCIDRFilters = true
 					}
 				} else {
 					_, ipv6Addr, _ := patricia.ParseFromNetIPPrefix(prefix)
 					if ipv6Addr != nil {
-						af.cidrTreeV6.Set(*ipv6Addr, filter.Id)
+						af.cidrTreeV6.Add(*ipv6Addr, filter.Id, nil)
 						af.hasCIDRFilters = true
 					}
 				}
 			} else if addr, err := netip.ParseAddr(filter.Pattern); err == nil {
 				// Exact IP address - add to hash map for O(1) lookup
 				if addr.Is4() {
-					af.exactIPv4[addr] = filter.Id
+					af.exactIPv4[addr] = append(af.exactIPv4[addr], filter.Id)
 				} else {
-					af.exactIPv6[addr] = filter.Id
+					af.exactIPv6[addr] = append(af.exactIPv6[addr], filter.Id)
 				}
 			} else {
 				// Legacy fallback: try net.ParseIP for non-standard formats
 				if ip := net.ParseIP(filter.Pattern); ip != nil {
 					if addr, ok := netip.AddrFromSlice(ip); ok {
 						if addr.Is4() {
-							af.exactIPv4[addr.Unmap()] = filter.Id
+							af.exactIPv4[addr.Unmap()] = append(af.exactIPv4[addr.Unmap()], filter.Id)
 						} else {
-							af.exactIPv6[addr] = filter.Id
+							af.exactIPv6[addr] = append(af.exactIPv6[addr], filter.Id)
 						}
 					}
 				} else {
@@ -453,7 +453,7 @@ func (af *ApplicationFilter) UpdateFilters(filters []*management.Filter) {
 			// Pure digit pattern (LI use case) - use PhoneNumberMatcher
 			exactPhonePatterns = append(exactPhonePatterns, f.pattern)
 			// Map normalized phone number to filter ID for LI correlation
-			af.phoneNumberToFilterID[f.pattern] = f.id
+			af.phoneNumberToFilterID[f.pattern] = append(af.phoneNumberToFilterID[f.pattern], f.id)
 		}
 	}
 
@@ -683,9 +683,9 @@ func (af *ApplicationFilter) matchSIPHeadersWithCPUAndReturnIDs(sipHeaders sipHe
 	// Exact PhoneNumber matching: use PhoneNumberMatcher
 	if af.phoneMatcher.Size() > 0 && len(usernames) > 0 {
 		for _, username := range usernames {
-			if matchedPhone, ok := af.phoneMatcher.Match(username); ok {
-				if filterID, found := af.phoneNumberToFilterID[matchedPhone]; found && filterID != "" {
-					if !seen[filterID] {
+			for _, matchedPhone := range af.phoneMatcher.MatchAll(username) {
+				for _, filterID := range af.phoneNumberToFilterID[matchedPhone] {
+					if filterID != "" && !seen[filterID] {
 						seen[filterID] = true
 						matchedFilterIDs = append(matchedFilterIDs, filterID)
 					}
@@ -1246,31 +1246,61 @@ func (af *ApplicationFilter) matchIPAddress(packet gopacket.Packet) []string {
 	dstAddr, dstOk := netip.AddrFromSlice(dstIPBytes)
 
 	var matchedIDs []string
-
-	// Check source IP
 	if srcOk {
-		if filterID, matched := af.matchSingleIP(srcAddr); matched {
-			matchedIDs = append(matchedIDs, filterID)
+		matchedIDs = af.appendIPMatches(matchedIDs, srcAddr)
+	}
+	if dstOk {
+		matchedIDs = af.appendIPMatches(matchedIDs, dstAddr)
+	}
+	// A predicate may match both endpoints. Preserve every independently
+	// matching predicate, including duplicate-address and overlapping prefixes.
+	seen := make(map[string]struct{}, len(matchedIDs))
+	unique := matchedIDs[:0]
+	for _, id := range matchedIDs {
+		if _, exists := seen[id]; !exists {
+			seen[id] = struct{}{}
+			unique = append(unique, id)
 		}
 	}
+	return unique
+}
 
-	// Check destination IP
-	if dstOk {
-		if filterID, matched := af.matchSingleIP(dstAddr); matched {
-			// Avoid duplicates if same filter matches both src and dst
-			if len(matchedIDs) == 0 || matchedIDs[0] != filterID {
-				matchedIDs = append(matchedIDs, filterID)
+func (af *ApplicationFilter) appendIPMatches(ids []string, addr netip.Addr) []string {
+	addr = addr.Unmap()
+	if addr.Is4() {
+		ids = append(ids, af.exactIPv4[addr]...)
+		if af.hasCIDRFilters {
+			v4, _, _ := patricia.ParseFromNetIPAddr(addr)
+			if v4 != nil {
+				ids = af.cidrTreeV4.FindTagsAppend(ids, *v4)
+			}
+		}
+	} else {
+		ids = append(ids, af.exactIPv6[addr]...)
+		if af.hasCIDRFilters {
+			_, v6, _ := patricia.ParseFromNetIPAddr(addr)
+			if v6 != nil {
+				ids = af.cidrTreeV6.FindTagsAppend(ids, *v6)
 			}
 		}
 	}
-
-	return matchedIDs
+	return ids
 }
 
-// matchIPAddressBool checks if packet source or destination IP matches any filter
-// Returns true if any filter matches (for backward compatibility)
+// Boolean-only paths need no attribution allocation or full prefix enumeration.
 func (af *ApplicationFilter) matchIPAddressBool(packet gopacket.Packet) bool {
-	return len(af.matchIPAddress(packet)) > 0
+	network := packet.NetworkLayer()
+	if network == nil {
+		return false
+	}
+	for _, endpoint := range []gopacket.Endpoint{network.NetworkFlow().Src(), network.NetworkFlow().Dst()} {
+		if addr, ok := netip.AddrFromSlice(endpoint.Raw()); ok {
+			if _, matched := af.matchSingleIP(addr); matched {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // matchSingleIP checks if a single IP address matches any filter (exact or CIDR)
@@ -1284,8 +1314,8 @@ func (af *ApplicationFilter) matchSingleIP(addr netip.Addr) (string, bool) {
 
 	if addr.Is4() {
 		// O(1) exact match check
-		if filterID, found := af.exactIPv4[addr]; found {
-			return filterID, true
+		if filterIDs, found := af.exactIPv4[addr]; found {
+			return filterIDs[0], true
 		}
 
 		// O(prefix) CIDR match check via radix tree
@@ -1299,8 +1329,8 @@ func (af *ApplicationFilter) matchSingleIP(addr netip.Addr) (string, bool) {
 		}
 	} else {
 		// O(1) exact match check
-		if filterID, found := af.exactIPv6[addr]; found {
-			return filterID, true
+		if filterIDs, found := af.exactIPv6[addr]; found {
+			return filterIDs[0], true
 		}
 
 		// O(prefix) CIDR match check via radix tree

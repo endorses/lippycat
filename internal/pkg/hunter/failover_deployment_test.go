@@ -145,7 +145,8 @@ func TestHunterFailoverIndependentProcessorDeployment(t *testing.T) {
 			installFailoverFilter(t, primary)
 			installFailoverFilter(t, backup)
 			h, err := New(Config{
-				HunterID: "edge", Processors: []failover.Endpoint{{Address: primary.address}, {Address: backup.address}},
+				CaptureInterfaces: emptyPathCaptureInterfaces(t),
+				HunterID:          "edge", Processors: []failover.Endpoint{{Address: primary.address}, {Address: backup.address}},
 				Failover:   failover.Config{AttemptTimeout: time.Second, ReconnectAttempts: 0, RetryInitial: 10 * time.Millisecond, RetryMax: 20 * time.Millisecond},
 				BufferSize: 32, BatchSize: 1, BatchTimeout: 10 * time.Millisecond, NoFilterPolicy: "deny",
 				ForwardMode: mode, EventDeliveryProfile: "memory_only", EventSpoolDir: t.TempDir(),

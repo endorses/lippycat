@@ -150,6 +150,10 @@ func (m *Manager) sharedFilters(snapshot *management.PolicySnapshot) ([]*managem
 }
 
 func (m *Manager) installSharedPolicy(snapshot *management.SignedPolicySnapshot, initial bool) error {
+	return m.installSharedPolicyWithHistoricalReplay(snapshot, initial, nil)
+}
+
+func (m *Manager) installSharedPolicyWithHistoricalReplay(snapshot *management.SignedPolicySnapshot, initial bool, startReplay func() error) error {
 	if err := m.checkAndAccountCaptureSnapshot(snapshot); err != nil {
 		return err
 	}
@@ -164,7 +168,7 @@ func (m *Manager) installSharedPolicy(snapshot *management.SignedPolicySnapshot,
 			return err
 		}
 		if policy.config.Owner == "li" {
-			return m.installCaptureSnapshot(snapshot, filters)
+			return m.installCaptureSnapshotWithHistoricalReplay(snapshot, filters, startReplay)
 		}
 		if m.sharedSelectionSnapshotRequired(verified) {
 			if m.filterValidator != nil {
@@ -183,14 +187,14 @@ func (m *Manager) installSharedPolicy(snapshot *management.SignedPolicySnapshot,
 			// The same producer boundary installs matching filters and signed
 			// grant evidence. Later ordinary replacements, including version 1
 			// withdrawals, must also replace the previously installed evidence.
-			return m.installCaptureSnapshot(snapshot, filters)
+			return m.installCaptureSnapshotWithHistoricalReplay(snapshot, filters, startReplay)
 		}
 		if initial {
 			return m.setInitialFilters(filters)
 		}
 		m.applyMu.Lock()
 		defer m.applyMu.Unlock()
-		return m.replaceSnapshot(filters)
+		return m.replaceSnapshotWithHistoricalReplay(filters, startReplay)
 	})
 	if err != nil {
 		policy.lease.mu.Lock()
@@ -213,6 +217,10 @@ func (m *Manager) installSharedPolicy(snapshot *management.SignedPolicySnapshot,
 }
 
 func (m *Manager) applyPendingSharedPolicy() error {
+	return m.applyPendingSharedPolicyWithHistoricalReplay(nil)
+}
+
+func (m *Manager) applyPendingSharedPolicyWithHistoricalReplay(startReplay func() error) error {
 	policy := m.sharedPolicy
 	policy.mu.Lock()
 	defer policy.mu.Unlock()
@@ -220,7 +228,7 @@ func (m *Manager) applyPendingSharedPolicy() error {
 		return nil
 	}
 	snapshot := policy.pending
-	if err := m.installSharedPolicy(snapshot, false); err != nil {
+	if err := m.installSharedPolicyWithHistoricalReplay(snapshot, false, startReplay); err != nil {
 		return err
 	}
 	policy.pending = nil

@@ -522,7 +522,7 @@ LIPPYCAT_HUNTER_API_KEY="$HUNTER_API_KEY" lc hunt \
   --processor processor:55555 --tls-ca ca.crt
 ```
 
-Hunters validate API keys and load TLS certificates, keys, and trust roots before opening capture, initializing persistent state, or starting VoIP admission. Explicit TLS settings cannot be combined with `--insecure`. With `LIPPYCAT_PRODUCTION=true` (case-insensitive), hunters reject both `--insecure` and `--tls-skip-verify`.
+Hunters validate API keys and load TLS certificates, keys, and trust roots before opening capture, initializing persistent state, or starting VoIP admission. TLS credential/trust paths, TLS server-name overrides, and enabled certificate-verification skipping cannot be combined with `--insecure`. With `LIPPYCAT_PRODUCTION=true` (case-insensitive), hunters reject both `--insecure` and `--tls-skip-verify`.
 
 ## Decrypting Captured TLS Traffic {#decrypting-captured-tls-traffic}
 

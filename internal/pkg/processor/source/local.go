@@ -1748,7 +1748,7 @@ func convertPacketInfo(pktInfo capture.PacketInfo) *data.CapturedPacket {
 		TimestampNs:    timestampNs,
 		CaptureLength:  uint32(captureLen),  // #nosec G115
 		OriginalLength: uint32(originalLen), // #nosec G115
-		InterfaceIndex: 0,
+		InterfaceIndex: capture.CaptureInterfaceIndex(pkt),
 		LinkType:       uint32(pktInfo.LinkType), // #nosec G115
 		InterfaceName:  pktInfo.Interface,
 	}

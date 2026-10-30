@@ -154,7 +154,7 @@ func newReliableVoIPBoundaryFixture(t *testing.T, configure ...func(*reliableVoI
 	management.RegisterFilterPolicyServiceServer(f.server, f.policy)
 	serverDone := make(chan error, 1)
 	policyConfig.SigningKeyFile = ""
-	hunterConfig := Config{HunterID: "edge", Processors: []failover.Endpoint{{Address: listener.Addr().String()}}, Failover: failover.Config{AttemptTimeout: time.Second, RetryInitial: 10 * time.Millisecond, RetryMax: 20 * time.Millisecond}, BufferSize: 32, BatchSize: 1, BatchTimeout: 10 * time.Millisecond, TLSEnabled: true, TLSCAFile: certificate, TLSCertFile: certificate, TLSKeyFile: key, NoFilterPolicy: "deny", ForwardMode: "packets", VoIPMode: true, VoIPSignallingPolicy: "matched", VoIPMediaPolicy: "local", SupportedFilterTypes: []string{"sip_user"}, FilterPolicy: policyConfig, Packets: delivery}
+	hunterConfig := Config{CaptureInterfaces: emptyPathCaptureInterfaces(t), HunterID: "edge", Processors: []failover.Endpoint{{Address: listener.Addr().String()}}, Failover: failover.Config{AttemptTimeout: time.Second, RetryInitial: 10 * time.Millisecond, RetryMax: 20 * time.Millisecond}, BufferSize: 32, BatchSize: 1, BatchTimeout: 10 * time.Millisecond, TLSEnabled: true, TLSCAFile: certificate, TLSCertFile: certificate, TLSKeyFile: key, NoFilterPolicy: "deny", ForwardMode: "packets", VoIPMode: true, VoIPSignallingPolicy: "matched", VoIPMediaPolicy: "local", SupportedFilterTypes: []string{"sip_user"}, FilterPolicy: policyConfig, Packets: delivery}
 	for _, setup := range configure {
 		setup(f, f.server, &hunterConfig)
 	}

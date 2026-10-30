@@ -5583,10 +5583,6 @@ msgid "`--disk-buffer-dir`"
 msgstr "`--disk-buffer-dir`"
 
 #: src/appendices/command-reference.md:759
-msgid "Maximum disk buffer size (MB)"
-msgstr "Mida màxima de la memòria intermèdia en disc (MB)"
-
-#: src/appendices/command-reference.md:759
 msgid "`--disk-buffer-max-mb`"
 msgstr "`--disk-buffer-max-mb`"
 
@@ -8890,10 +8886,6 @@ msgid "`hunter.batch_timeout_ms`"
 msgstr "`hunter.batch_timeout_ms`"
 
 #: src/appendices/config-reference.md:414
-msgid "Size of the batch send queue (0 = default)."
-msgstr "Mida de la cua d'enviament de lots (0 = per defecte)."
-
-#: src/appendices/config-reference.md:414
 msgid "`hunter.batch_queue_size`"
 msgstr "`hunter.batch_queue_size`"
 
@@ -9389,10 +9381,6 @@ msgstr "`\"/var/tmp/lippycat-buffer\"`"
 #: src/appendices/config-reference.md:507
 msgid "`hunter.disk_buffer.dir`"
 msgstr "`hunter.disk_buffer.dir`"
-
-#: src/appendices/config-reference.md:508
-msgid "Maximum disk buffer size in MB."
-msgstr "Mida màxima de la memòria intermèdia en disc en MB."
 
 #: src/appendices/config-reference.md:508
 msgid "`hunter.disk_buffer.max_mb`"
@@ -17208,10 +17196,6 @@ msgstr "Paquets per lot gRPC (per defecte: 64)"
 msgid "Batch send timeout in ms (default: 100)"
 msgstr "Temps d'espera d'enviament de lot en ms (per defecte: 100)"
 
-#: src/part3-distributed/hunt.md:61
-msgid "Batch queue buffer (default: 1000)"
-msgstr "Buffer de la cua de lots (per defecte: 1000)"
-
 #: src/part3-distributed/hunt.md:62
 msgid "TLS certificates"
 msgstr "Certificats TLS"
@@ -17648,10 +17632,6 @@ msgid "`CONTINUE`"
 msgstr "`CONTINUE`"
 
 #: src/part3-distributed/hunt.md:339
-msgid "Increase batch timeout"
-msgstr "Augmentar el temps d'espera del lot"
-
-#: src/part3-distributed/hunt.md:339
 msgid "Processor queue 30-70% full"
 msgstr "Cua del processador plena entre un 30 i un 70%"
 
@@ -17844,10 +17824,6 @@ msgid ""
 msgstr ""
 "`--disk-buffer-dir` — directori del buffer (per defecte: `/var/tmp/lippycat-"
 "buffer`)"
-
-#: src/part3-distributed/hunt.md:380
-msgid "`--disk-buffer-max-mb` — maximum disk usage in MB (default: 1024)"
-msgstr "`--disk-buffer-max-mb` — ús màxim de disc en MB (per defecte: 1024)"
 
 #: src/part3-distributed/hunt.md:382
 msgid "Circuit Breaker"
@@ -38617,21 +38593,6 @@ msgstr ""
 "Utilitzeu una variable d’entorn per evitar posar la clau directament en "
 "un argument de l’ordre:"
 
-#: src/part5-advanced/security.md:525
-msgid ""
-"Hunters validate API keys and load TLS certificates, keys, and trust "
-"roots before opening capture, initializing persistent state, or starting "
-"VoIP admission. Explicit TLS settings cannot be combined with `--"
-"insecure`. With `LIPPYCAT_PRODUCTION=true` (case-insensitive), hunters "
-"reject both `--insecure` and `--tls-skip-verify`."
-msgstr ""
-"Els nodes Hunter validen les claus API i carreguen els certificats TLS, "
-"les claus i les arrels de confiança abans d’obrir la captura, "
-"inicialitzar l’estat persistent o iniciar l’admissió VoIP. Els paràmetres "
-"TLS explícits no es poden combinar amb `--insecure`. Amb "
-"`LIPPYCAT_PRODUCTION=true` (sense distingir majúscules de minúscules), "
-"els nodes Hunter rebutgen tant `--insecure` com `--tls-skip-verify`."
-
 #: src/part5-advanced/troubleshooting.md:1113
 msgid ""
 "Place the config file in one of the expected locations under the "
@@ -38688,3 +38649,299 @@ msgstr "`hunter.api_key`"
 #: src/appendices/config-reference.md:437
 msgid "Optional API key for processor authentication; requires TLS."
 msgstr "Clau API opcional per autenticar-se al processador; requereix TLS."
+
+#: src/part3-distributed/hunt.md:61
+msgid "Batch queue capacity (default: 1000; 0 = automatic 1000)"
+msgstr ""
+"Capacitat de la cua de lots (per defecte: 1000; 0 = automàticament 1000)"
+
+#: src/part3-distributed/hunt.md:69
+msgid ""
+"Hunters report capture startup success only after every configured source "
+"has opened and installed its BPF filter. If any source or filter fails, "
+"startup stops locally and closes the entire generation before returning "
+"an error; no packets from that partial generation enter forwarding "
+"buffers. Source and operation remain visible in diagnostics, while "
+"sensitive backend and filter text stays redacted."
+msgstr ""
+"Els nodes Hunter només informen de l’arrencada correcta de la captura "
+"després d’obrir totes les fonts configurades i instal·lar-hi el filtre "
+"BPF. Si falla alguna font o filtre, l’arrencada s’atura localment i tanca "
+"tota la generació abans de retornar un error; cap paquet d’aquella "
+"generació parcial entra als búfers de reenviament. La font i l’operació "
+"continuen visibles als diagnòstics, mentre que s’oculten els textos "
+"sensibles del rerefons i dels filtres."
+
+#: src/part3-distributed/hunt.md:379
+msgid "Space data send admissions"
+msgstr "Separeu les admissions d’enviament de dades"
+
+#: src/part3-distributed/hunt.md:385
+msgid ""
+"`--slow-interval-ms` sets the minimum spacing between data-batch send "
+"admissions during `SLOW` (default: 100 milliseconds). The first admission "
+"without prior send history is immediate; subsequent admissions use the "
+"last actual admission time, without an idle timer burst. `CONTINUE` and "
+"`RESUME` remove the delay; `PAUSE` blocks data admission, and returning "
+"to `SLOW` retains the deadline. Packet and event forwarding preserve this "
+"timing across reconnects within the running hunter. Pacing waits end on "
+"cancellation; event loss-only records bypass the SLOW data timer."
+msgstr ""
+"`--slow-interval-ms` estableix la separació mínima entre admissions "
+"d’enviament de lots de dades durant `SLOW` (per defecte: 100 "
+"mil·lisegons). La primera admissió sense historial previ d’enviaments és "
+"immediata; les següents utilitzen l’hora de l’última admissió real, sense "
+"ràfegues causades per un temporitzador inactiu. `CONTINUE` i `RESUME` "
+"eliminen el retard; `PAUSE` bloqueja l’admissió de dades, i el retorn a "
+"`SLOW` conserva el termini. El reenviament de paquets i d’esdeveniments "
+"conserva aquesta temporització durant les reconnexions dins del Hunter en "
+"execució. Les esperes de temporització acaben amb la cancel·lació; els "
+"registres d’esdeveniments que només notifiquen pèrdues eviten el "
+"temporitzador de dades SLOW."
+
+#: src/part3-distributed/hunt.md:422
+msgid ""
+"`--disk-buffer-max-mb` — maximum disk usage in binary MiB (default: 1024; "
+"`0` selects 1024)"
+msgstr ""
+"`--disk-buffer-max-mb` — ús màxim del disc en MiB binaris (per defecte: "
+"1024; `0` selecciona 1024)"
+
+#: src/part3-distributed/hunt.md:432
+msgid ""
+"See [Hunter Resource Settings](../appendices/config-reference.md#hunter-"
+"resource-settings) for flag, environment, and YAML sources, strict "
+"integer syntax, units, and automatic values."
+msgstr ""
+"Consulteu [Paràmetres de recursos del Hunter](../appendices/config-"
+"reference.md#hunter-resource-settings) per als indicadors, les variables "
+"d’entorn i el YAML com a fonts, la sintaxi estricta d’enters, les unitats "
+"i els valors automàtics."
+
+#: src/part3-distributed/hunt.md:569
+msgid ""
+"Application-filter attribution includes every matching rule ID for "
+"overlapping exact IP and CIDR rules, distinct phone rules sharing or "
+"overlapping suffixes, and multiple TLS fingerprint rules with the same "
+"value. An ID appears once even when both endpoints or repeated headers "
+"match. Each packet is evaluated against one stable policy snapshot, so a "
+"concurrent replacement cannot mix rule generations."
+msgstr ""
+"L’atribució dels filtres d’aplicació inclou tots els identificadors de "
+"regles coincidents per a regles IP exactes i CIDR superposades, regles "
+"telefòniques diferents amb sufixos iguals o superposats i diverses regles "
+"d’empremta TLS amb el mateix valor. Cada identificador apareix una vegada "
+"encara que coincideixin els dos extrems o capçaleres repetides. Cada "
+"paquet s’avalua amb una única instantània estable de la política, de "
+"manera que una substitució concurrent no pot barrejar generacions de "
+"regles."
+
+#: src/part5-advanced/security.md:525
+msgid ""
+"Hunters validate API keys and load TLS certificates, keys, and trust "
+"roots before opening capture, initializing persistent state, or starting "
+"VoIP admission. TLS credential/trust paths, TLS server-name overrides, "
+"and enabled certificate-verification skipping cannot be combined with `--"
+"insecure`. With `LIPPYCAT_PRODUCTION=true` (case-insensitive), hunters "
+"reject both `--insecure` and `--tls-skip-verify`."
+msgstr ""
+"Els nodes Hunter validen les claus API i carreguen els certificats TLS, "
+"les claus i les arrels de confiança abans d’obrir la captura, "
+"inicialitzar l’estat persistent o iniciar l’admissió VoIP. Els camins de "
+"credencials i confiança TLS, les substitucions del nom de servidor TLS i "
+"l’omissió activada de la verificació dels certificats no es poden "
+"combinar amb `--insecure`. Amb `LIPPYCAT_PRODUCTION=true` (sense "
+"distingir majúscules de minúscules), els nodes Hunter rebutgen tant `--"
+"insecure` com `--tls-skip-verify`."
+
+#: src/part5-advanced/performance.md:544
+msgid ""
+"See [Hunter Flow Control](../part3-distributed/hunt.md#flow-control) for "
+"persistent SLOW pacing and `--slow-interval-ms`."
+msgstr ""
+"Consulteu [Control de flux del Hunter](../part3-distributed/hunt.md#flow-"
+"control) per a la temporització SLOW persistent i `--slow-interval-ms`."
+
+#: src/appendices/command-reference.md:769
+msgid "Maximum batch wait time in milliseconds"
+msgstr "Temps màxim d’espera del lot en mil·lisegons"
+
+#: src/appendices/command-reference.md:770
+#: src/appendices/config-reference.md:444
+msgid "`--slow-interval-ms`"
+msgstr "`--slow-interval-ms`"
+
+#: src/appendices/command-reference.md:770
+msgid "Minimum SLOW data admission spacing in milliseconds"
+msgstr "Separació mínima d’admissió de dades SLOW en mil·lisegons"
+
+#: src/appendices/command-reference.md:775
+msgid "Disk buffer limit (binary MiB; 0 selects 1024)"
+msgstr "Límit del búfer de disc (MiB binaris; 0 selecciona 1024)"
+
+#: src/appendices/command-reference.md:786
+msgid ""
+"See [Hunter Resource Settings](config-reference.md#hunter-resource-"
+"settings) for strict syntax, source precedence, bounds, and automatic "
+"values."
+msgstr ""
+"Consulteu [Paràmetres de recursos del Hunter](config-reference.md#hunter-"
+"resource-settings) per a la sintaxi estricta, la prioritat de les fonts, "
+"els límits i els valors automàtics."
+
+#: src/appendices/config-reference.md:421
+msgid "Batch send queue capacity; `0` selects 1000 batches."
+msgstr "Capacitat de la cua d’enviament de lots; `0` selecciona 1000 lots."
+
+#: src/appendices/config-reference.md:433
+msgid "Hunter Resource Settings"
+msgstr "Paràmetres de recursos del Hunter"
+
+#: src/appendices/config-reference.md:435
+msgid ""
+"Hunter resource settings below resolve explicit CLI flags, their "
+"documented environment variables, YAML, then defaults. CLI values, "
+"environment values, and quoted YAML strings require decimal digits "
+"without whitespace, signs, fractions, exponent notation, or units. Native "
+"YAML values must be integers; booleans, floats, lists, and mappings are "
+"rejected. The signed `pcap_buffer_size` exception permits a leading sign. "
+"Overflow is rejected before allocation, duration conversion, capture, or "
+"persistent-store initialization."
+msgstr ""
+"Els paràmetres de recursos del Hunter següents es resolen en l’ordre "
+"indicadors CLI explícits, variables d’entorn documentades, YAML i valors "
+"per defecte. Els valors CLI, els d’entorn i les cadenes YAML entre "
+"cometes requereixen dígits decimals sense espais, signes, fraccions, "
+"notació exponencial ni unitats. Els valors YAML natius han de ser enters; "
+"es rebutgen els booleans, els nombres de coma flotant, les llistes i els "
+"mapes. L’excepció amb signe `pcap_buffer_size` permet un signe inicial. "
+"Es rebutgen els desbordaments abans d’assignar memòria, convertir "
+"durades, capturar o inicialitzar l’emmagatzematge persistent."
+
+#: src/appendices/config-reference.md:437
+msgid "Default and unit"
+msgstr "Valor per defecte i unitat"
+
+#: src/appendices/config-reference.md:439
+msgid "`LIPPYCAT_HUNTER_BUFFER_SIZE`"
+msgstr "`LIPPYCAT_HUNTER_BUFFER_SIZE`"
+
+#: src/appendices/config-reference.md:439
+msgid "10000 packets"
+msgstr "10000 paquets"
+
+#: src/appendices/config-reference.md:440
+msgid "`LIPPYCAT_HUNTER_SIP_BUFFER_SIZE`"
+msgstr "`LIPPYCAT_HUNTER_SIP_BUFFER_SIZE`"
+
+#: src/appendices/config-reference.md:440
+msgid "0 (automatic) packets"
+msgstr "0 (automàtic) paquets"
+
+#: src/appendices/config-reference.md:441
+msgid "`LIPPYCAT_HUNTER_BATCH_SIZE`"
+msgstr "`LIPPYCAT_HUNTER_BATCH_SIZE`"
+
+#: src/appendices/config-reference.md:441
+msgid "64 packets"
+msgstr "64 paquets"
+
+#: src/appendices/config-reference.md:442
+msgid "`LIPPYCAT_HUNTER_BATCH_TIMEOUT_MS`"
+msgstr "`LIPPYCAT_HUNTER_BATCH_TIMEOUT_MS`"
+
+#: src/appendices/config-reference.md:442
+#: src/appendices/config-reference.md:444
+msgid "100 milliseconds"
+msgstr "100 mil·lisegons"
+
+#: src/appendices/config-reference.md:443
+msgid "`LIPPYCAT_HUNTER_BATCH_QUEUE_SIZE`"
+msgstr "`LIPPYCAT_HUNTER_BATCH_QUEUE_SIZE`"
+
+#: src/appendices/config-reference.md:443
+msgid "1000 batches"
+msgstr "1000 lots"
+
+#: src/appendices/config-reference.md:444
+msgid "`hunter.slow_interval_ms`"
+msgstr "`hunter.slow_interval_ms`"
+
+#: src/appendices/config-reference.md:444
+msgid "`LIPPYCAT_HUNTER_SLOW_INTERVAL_MS`"
+msgstr "`LIPPYCAT_HUNTER_SLOW_INTERVAL_MS`"
+
+#: src/appendices/config-reference.md:445
+msgid "`LIPPYCAT_PCAP_BUFFER_SIZE`"
+msgstr "`LIPPYCAT_PCAP_BUFFER_SIZE`"
+
+#: src/appendices/config-reference.md:445
+msgid "16777216 bytes"
+msgstr "16777216 bytes"
+
+#: src/appendices/config-reference.md:446
+msgid "`LIPPYCAT_HUNTER_DISK_BUFFER_MAX_MB`"
+msgstr "`LIPPYCAT_HUNTER_DISK_BUFFER_MAX_MB`"
+
+#: src/appendices/config-reference.md:446
+msgid "1024 binary MiB"
+msgstr "1024 MiB binaris"
+
+#: src/appendices/config-reference.md:448
+msgid ""
+"Packet-buffer and batch sizes, batch timeout, and SLOW interval must be "
+"positive. SIP capacity and batch queue accept `0` to select the regular "
+"capacity and 1000 batches respectively. Disk-buffer capacity uses binary "
+"MiB; `0` selects 1024 MiB. Nonpositive kernel-buffer values select "
+"16777216 bytes; positive values must fit libpcap's signed 32-bit byte "
+"range. Aggregate buffer sizes and MiB-to-byte conversions are checked for "
+"overflow."
+msgstr ""
+"Les mides del búfer de paquets i dels lots, el temps d’espera del lot i "
+"l’interval SLOW han de ser positius. La capacitat SIP i la cua de lots "
+"accepten `0` per seleccionar la capacitat normal i 1000 lots, "
+"respectivament. La capacitat del búfer de disc utilitza MiB binaris; `0` "
+"selecciona 1024 MiB. Els valors no positius del búfer del nucli "
+"seleccionen 16777216 bytes; els valors positius han de cabre en el rang "
+"de bytes amb signe de 32 bits de libpcap. Es comproven els desbordaments "
+"de les mides agregades dels búfers i de les conversions de MiB a bytes."
+
+#: src/appendices/config-reference.md:535
+msgid "Legacy disk buffer limit in binary MiB; `0` selects 1024 MiB."
+msgstr ""
+"Límit del búfer de disc antic en MiB binaris; `0` selecciona 1024 MiB."
+
+#: src/part3-distributed/hunt.md:71
+msgid ""
+"Hunters retain a live source's interface index when the capture backend "
+"provides it. Missing indices remain unknown; no index is inferred from "
+"interface names or inner tunnel packets."
+msgstr ""
+"Els nodes Hunter conserven l’índex d’interfície d’una font en viu quan el "
+"rerefons de captura el proporciona. Els índexs absents continuen sent "
+"desconeguts; no es dedueix cap índex dels noms d’interfície ni dels "
+"paquets interiors dels túnels."
+
+#: src/part3-distributed/hunt.md:73
+msgid ""
+"A processor registration response may omit its assigned hunter ID for "
+"legacy compatibility. A nonempty assigned ID must match the configured "
+"hunter ID; a mismatch stops setup before policy publication or connection "
+"readiness."
+msgstr ""
+"Una resposta de registre del processador pot ometre l’identificador "
+"Hunter assignat per compatibilitat amb versions antigues. Un "
+"identificador assignat no buit ha de coincidir amb l’identificador Hunter "
+"configurat; una discrepància atura la configuració abans de publicar la "
+"política o que la connexió estigui preparada."
+
+#: src/part3-distributed/hunt.md:376
+msgid ""
+"Reliable raw delivery accepts an exact repeat of the most recently "
+"committed signed batch or loss receipt in the current stream. Repeats do "
+"not grant custody again or clear newer outstanding work."
+msgstr ""
+"La transmissió fiable de dades en brut accepta una repetició exacta del "
+"rebut signat de lot o de pèrdua confirmat més recentment en el flux "
+"actual. Les repeticions no tornen a atorgar la custòdia ni eliminen la "
+"feina pendent més recent."

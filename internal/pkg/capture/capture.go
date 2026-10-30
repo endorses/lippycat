@@ -662,17 +662,17 @@ func InitWithContext(ctx context.Context, ifaces []pcaptypes.PcapInterface, filt
 // cumulative libpcap and PacketBuffer drop statistics.
 func InitWithContextAndTelemetry(ctx context.Context, ifaces []pcaptypes.PcapInterface, filter string, packetProcessor func(ch <-chan PacketInfo, assembler *TCPAssembler), assembler *TCPAssembler, pauseFn func() bool, telemetryCallback TelemetryCallback, options ...CaptureOptions) {
 	if err := InitWithContextAndTelemetryChecked(ctx, ifaces, filter, packetProcessor, assembler, pauseFn, telemetryCallback, options...); err != nil {
-		logger.Error("Invalid packet buffer configuration", "error", err)
+		logger.Error("Packet capture failed", "error", err)
 	}
 }
 
 // InitWithContextAndTelemetryChecked is the error-returning generic capture
-// entry point. It resolves packet_buffer_size and sip_buffer_size before any
-// capture goroutine starts, allowing command owners to reject invalid values.
+// entry point. It validates configuration and prepares every source and filter
+// before admitting packets, returning startup errors to the command owner.
 func InitWithContextAndTelemetryChecked(ctx context.Context, ifaces []pcaptypes.PcapInterface, filter string, packetProcessor func(ch <-chan PacketInfo, assembler *TCPAssembler), assembler *TCPAssembler, pauseFn func() bool, telemetryCallback TelemetryCallback, options ...CaptureOptions) error {
 	options, err := resolveIPv4CaptureOptions(options)
 	if err != nil {
-		return err
+		return newStartupError("", "resolve IPv4 defragmentation configuration", err, "invalid reassembly configuration")
 	}
 	bufferConfig, err := getPacketBufferConfig()
 	if err != nil {
@@ -687,26 +687,34 @@ func InitWithContextAndTelemetryChecked(ctx context.Context, ifaces []pcaptypes.
 	}
 	defer packetBuffer.Close()
 
-	initWithBufferAndTelemetry(ctx, ifaces, filter, packetBuffer, packetProcessor, assembler, telemetryCallback, options...)
-	return nil
+	return initWithBufferAndTelemetry(ctx, ifaces, filter, packetBuffer, packetProcessor, assembler, telemetryCallback, options...)
 }
 
 // InitWithBuffer starts packet capture with an external PacketBuffer
 // This allows the caller to own the buffer and read from it directly, avoiding
 // double-buffering when the processor would just copy packets to another buffer.
 func InitWithBuffer(ctx context.Context, ifaces []pcaptypes.PcapInterface, filter string, buffer *PacketBuffer, packetProcessor func(ch <-chan PacketInfo, assembler *TCPAssembler), assembler *TCPAssembler, options ...CaptureOptions) {
+	if err := InitWithBufferChecked(ctx, ifaces, filter, buffer, packetProcessor, assembler, options...); err != nil {
+		logger.Error("Packet capture failed", "error", err)
+	}
+}
+
+// InitWithBufferChecked preserves external buffer ownership while returning
+// configuration and all-source startup errors. Successful startup admits packets
+// only after every source has opened and installed its filter.
+func InitWithBufferChecked(ctx context.Context, ifaces []pcaptypes.PcapInterface, filter string, buffer *PacketBuffer, packetProcessor func(ch <-chan PacketInfo, assembler *TCPAssembler), assembler *TCPAssembler, options ...CaptureOptions) error {
 	var err error
 	options, err = resolveIPv4CaptureOptions(options)
 	if err != nil {
-		logger.Error("Invalid IPv4 defragmentation configuration", "error", err)
-		return
+		return newStartupError("", "resolve IPv4 defragmentation configuration", err, "invalid reassembly configuration")
 	}
-	initWithBufferAndTelemetry(ctx, ifaces, filter, buffer, packetProcessor, assembler, nil, options...)
+	return initWithBufferAndTelemetry(ctx, ifaces, filter, buffer, packetProcessor, assembler, nil, options...)
 }
 
 // InitWithBufferReady reports readiness only after every configured interface has
 // opened and installed its filter. No interface admits packets before that gate.
-// Failure closes the entire generation before reporting a redacted error. The
+// Failure closes the entire generation before reporting the source and cause;
+// filter compiler diagnostics remain redacted to protect selectors. The
 // callback runs exactly once and must not block; this function then owns capture
 // until cancellation or completion, retaining caller ownership of buffer.
 func InitWithBufferReady(ctx context.Context, ifaces []pcaptypes.PcapInterface, filter string, buffer *PacketBuffer, ready func([]layers.LinkType, error), options ...CaptureOptions) {
@@ -715,13 +723,14 @@ func InitWithBufferReady(ctx context.Context, ifaces []pcaptypes.PcapInterface, 
 	}
 	resolved, err := resolveIPv4CaptureOptions(options)
 	if err != nil {
-		ready(nil, errors.New("capture configuration is invalid"))
+		ready(nil, newStartupError("", "resolve IPv4 defragmentation configuration", err, "invalid reassembly configuration"))
 		return
 	}
 	if len(ifaces) == 0 {
 		ready(nil, errors.New("capture requires at least one interface"))
 		return
 	}
+	// Startup errors are delivered to ready before this call returns.
 	initWithBufferAndTelemetryReady(ctx, ifaces, filter, buffer, nil, nil, nil, ready, resolved...)
 }
 
@@ -744,23 +753,24 @@ func resolveIPv4CaptureOptions(options []CaptureOptions) ([]CaptureOptions, erro
 	return options, nil
 }
 
-func initWithBufferAndTelemetry(ctx context.Context, ifaces []pcaptypes.PcapInterface, filter string, buffer *PacketBuffer, packetProcessor func(ch <-chan PacketInfo, assembler *TCPAssembler), assembler *TCPAssembler, telemetryCallback TelemetryCallback, options ...CaptureOptions) {
-	initWithBufferAndTelemetryReady(ctx, ifaces, filter, buffer, packetProcessor, assembler, telemetryCallback, nil, options...)
+func initWithBufferAndTelemetry(ctx context.Context, ifaces []pcaptypes.PcapInterface, filter string, buffer *PacketBuffer, packetProcessor func(ch <-chan PacketInfo, assembler *TCPAssembler), assembler *TCPAssembler, telemetryCallback TelemetryCallback, options ...CaptureOptions) error {
+	return initWithBufferAndTelemetryReady(ctx, ifaces, filter, buffer, packetProcessor, assembler, telemetryCallback, nil, options...)
 }
 
-func initWithBufferAndTelemetryReady(ctx context.Context, ifaces []pcaptypes.PcapInterface, filter string, buffer *PacketBuffer, packetProcessor func(ch <-chan PacketInfo, assembler *TCPAssembler), assembler *TCPAssembler, telemetryCallback TelemetryCallback, ready func([]layers.LinkType, error), options ...CaptureOptions) {
+func initWithBufferAndTelemetryReady(ctx context.Context, ifaces []pcaptypes.PcapInterface, filter string, buffer *PacketBuffer, packetProcessor func(ch <-chan PacketInfo, assembler *TCPAssembler), assembler *TCPAssembler, telemetryCallback TelemetryCallback, ready func([]layers.LinkType, error), options ...CaptureOptions) error {
+	reportReady := func(links []layers.LinkType, err error) error {
+		if ready != nil {
+			ready(links, err)
+		}
+		return err
+	}
+	if len(ifaces) == 0 {
+		return reportReady(nil, errors.New("capture requires at least one interface"))
+	}
 	ctx, cancelGeneration := context.WithCancel(ctx)
 	defer cancelGeneration()
 	installer := captureFilterInstaller(options)
-	if installer != nil && ready == nil {
-		// Custom socket admission always needs the all-interface startup barrier,
-		// even when a legacy owner does not consume an explicit readiness result.
-		ready = func(_ []layers.LinkType, err error) {
-			if err != nil {
-				logger.Error("Socket admission capture startup failed", "error", err)
-			}
-		}
-	}
+	requireAllReaders := ready != nil || installer != nil
 	packetBuffer := buffer
 	telemetry := newTelemetryCollector(telemetryCallback)
 	telemetry.admission = captureAdmissionStatus(options)
@@ -782,11 +792,7 @@ func initWithBufferAndTelemetryReady(ctx context.Context, ifaces []pcaptypes.Pca
 	}
 	sharedDefragmenter, err := NewIPv4DefragmenterWithConfig(defragConfig)
 	if err != nil {
-		logger.Error("Invalid IPv4 defragmentation configuration", "error", err)
-		if ready != nil {
-			ready(nil, errors.New("capture configuration is invalid"))
-		}
-		return
+		return reportReady(nil, newStartupError("", "initialize IPv4 defragmentation", err, "invalid reassembly configuration"))
 	}
 	telemetry.ipv4 = sharedDefragmenter
 	offlineInput := false
@@ -810,10 +816,7 @@ func initWithBufferAndTelemetryReady(ctx context.Context, ifaces []pcaptypes.Pca
 	sharedV6Defragmenter := NewIPv6Defragmenter()
 	domainStates, err := newCaptureDomainStates(ifaces, installer, sharedDefragmenter, sharedV6Defragmenter)
 	if err != nil {
-		if ready != nil {
-			ready(nil, errors.New("capture domain reassembly initialization failed"))
-		}
-		return
+		return reportReady(nil, newStartupError("", "initialize capture domains", err, "invalid domain reassembly configuration"))
 	}
 	for _, state := range domainStates {
 		telemetry.ipv4Domains = append(telemetry.ipv4Domains, state.ipv4)
@@ -875,15 +878,18 @@ func initWithBufferAndTelemetryReady(ctx context.Context, ifaces []pcaptypes.Pca
 		go func(pif pcaptypes.PcapInterface) {
 			defer wg.Done()
 
-			reportFailure := func(message string) {
-				if ready != nil {
-					startup <- startupResult{err: errors.New(message)}
-					cancelGeneration()
-				}
+			reportFailure := func(err error) {
+				startup <- startupResult{err: err}
+				cancelGeneration()
 			}
 			if pif == nil {
-				reportFailure("capture interface is unavailable")
+				reportFailure(errors.New("capture interface is unavailable"))
 				return
+			}
+			failSource := func(operation string, err error, safeDetail ...string) {
+				failure := newStartupError(pif.Name(), operation, err, safeDetail...)
+				logger.Error("Capture source setup failed", "source", pif.Name(), "operation", operation, "error", failure)
+				reportFailure(failure)
 			}
 			domainState := domainStates[captureScope(installer, pif.Name())]
 			workerOptions := append([]CaptureOptions(nil), options...)
@@ -893,33 +899,28 @@ func initWithBufferAndTelemetryReady(ctx context.Context, ifaces []pcaptypes.Pca
 			workerOptions[len(workerOptions)-1].domainState = domainState
 			logger.Debug("Capture goroutine starting", "interface", pif.Name())
 			defer logger.Debug("Capture goroutine exiting", "interface", pif.Name())
-			if ready != nil && ctx.Err() != nil {
-				reportFailure("capture startup was cancelled")
+			if ctx.Err() != nil {
+				reportFailure(newStartupError(pif.Name(), "startup", ctx.Err()))
 				return
 			}
 			if installer != nil {
 				if source, ok := pif.(interface{ IsOffline() bool }); ok && source.IsOffline() {
-					reportFailure("socket admission requires live capture")
+					failSource("configure socket admission", errors.New("socket admission requires live capture"), "socket admission requires live capture")
 					return
 				}
 				if configurable, ok := pif.(interface{ ConfigureSocketAdmission() error }); ok {
 					if err := configurable.ConfigureSocketAdmission(); err != nil {
-						reportFailure("socket admission capture configuration failed")
+						failSource("configure socket admission", err)
 						return
 					}
 				}
 			}
 			err := pif.SetHandle()
 			if err != nil {
-				if ready != nil {
-					if partial, _ := pif.Handle(); partial != nil {
-						partial.Close()
-					}
+				if partial, _ := pif.Handle(); partial != nil {
+					partial.Close()
 				}
-				if ready == nil {
-					logger.Error("Error setting pcap handle", "error", err, "interface", pif.Name())
-				}
-				reportFailure("capture interface could not be opened")
+				failSource("open interface", err)
 				return
 			}
 			handle, err := pif.Handle()
@@ -927,10 +928,10 @@ func initWithBufferAndTelemetryReady(ctx context.Context, ifaces []pcaptypes.Pca
 				if handle != nil {
 					handle.Close()
 				}
-				if ready == nil {
-					logger.Error("Error getting pcap handle", "error", err, "interface", pif.Name())
+				if err == nil {
+					err = errors.New("no handle returned")
 				}
-				reportFailure("capture interface handle is unavailable")
+				failSource("obtain interface handle", err)
 				return
 			}
 			// Mark that at least one capture succeeded
@@ -947,19 +948,19 @@ func initWithBufferAndTelemetryReady(ctx context.Context, ifaces []pcaptypes.Pca
 					}
 				}
 			}()
-			if ready != nil {
-				attachment, err = prepareCaptureFilter(ctx, handle, pif.Name(), filter, installer)
-				if err != nil {
-					reportFailure(err.Error())
-					return
-				}
-				telemetry.recordStartupDiscards(attachment)
-				startup <- startupResult{link: handle.LinkType(), attachment: attachment}
-				select {
-				case <-startGate:
-				case <-ctx.Done():
-					return
-				}
+			attachment, err = prepareCaptureFilter(ctx, handle, pif.Name(), filter, installer)
+			if err != nil {
+				// FilterInstaller promises safe diagnostics, while the classic
+				// compiler path already removes expressions and compiler text.
+				failSource("install capture filter", err, err.Error())
+				return
+			}
+			telemetry.recordStartupDiscards(attachment)
+			startup <- startupResult{link: handle.LinkType(), attachment: attachment}
+			select {
+			case <-startGate:
+			case <-ctx.Done():
+				return
 			}
 
 			// Close handle when context is cancelled to unblock packet reads
@@ -988,58 +989,50 @@ func initWithBufferAndTelemetryReady(ctx context.Context, ifaces []pcaptypes.Pca
 				handle.Close() // This will cause packetSource.Packets() channel to close
 			}()
 
-			if ready == nil {
-				captureFromInterface(ctx, pif, filter, packetBuffer, domainState.ipv4, domainState.ipv6, telemetry, &handleMu, workerOptions...)
-			} else {
-				preparedOptions := workerOptions
-				captureFromPreparedHandle(ctx, pif, handle, packetBuffer, domainState.ipv4, domainState.ipv6, telemetry, &handleMu, preparedOptions...)
-				// Managed capture requires every configured interface. One reader's
-				// unexpected exit stops the entire generation for owner recovery.
-				if ctx.Err() == nil {
-					cancelGeneration()
-				}
+			captureFromPreparedHandle(ctx, pif, handle, packetBuffer, domainState.ipv4, domainState.ipv6, telemetry, &handleMu, workerOptions...)
+			// Managed live capture requires every configured reader. Offline EOF
+			// is normal completion and must not truncate another input file.
+			if requireAllReaders && !offlineInput && ctx.Err() == nil {
+				cancelGeneration()
 			}
 			close(captureDone)
 			<-cancelWatcherDone
 		}(iface)
 	}
-	if ready != nil {
-		links := make([]layers.LinkType, 0, len(ifaces))
-		attachments := make([]PreparedFilter, 0, len(ifaces))
-		var startupErr error
-		for range ifaces {
-			result := <-startup
-			if result.err != nil && startupErr == nil {
-				startupErr = result.err
-			}
-			links = append(links, result.link)
-			if result.attachment != nil {
-				attachments = append(attachments, result.attachment)
+	links := make([]layers.LinkType, 0, len(ifaces))
+	attachments := make([]PreparedFilter, 0, len(ifaces))
+	var startupErr error
+	for range ifaces {
+		result := <-startup
+		if result.err != nil && startupErr == nil {
+			startupErr = result.err
+		}
+		links = append(links, result.link)
+		if result.attachment != nil {
+			attachments = append(attachments, result.attachment)
+		}
+	}
+	if startupErr == nil {
+		startupErr = ctx.Err()
+	}
+	if startupErr == nil {
+		for _, attachment := range attachments {
+			if err := attachment.Activate(); err != nil {
+				startupErr = fmt.Errorf("activate socket admission: %w", err)
+				break
 			}
 		}
 		if startupErr == nil {
 			startupErr = ctx.Err()
 		}
-		if startupErr == nil {
-			for _, attachment := range attachments {
-				if err := attachment.Activate(); err != nil {
-					startupErr = fmt.Errorf("activate socket admission: %w", err)
-					break
-				}
-			}
-			if startupErr == nil {
-				startupErr = ctx.Err()
-			}
-		}
-		if startupErr != nil {
-			cancelGeneration()
-			wg.Wait()
-			ready(nil, startupErr)
-			return
-		}
-		close(startGate)
-		ready(links, nil)
 	}
+	if startupErr != nil {
+		cancelGeneration()
+		wg.Wait()
+		return reportReady(nil, startupErr)
+	}
+	close(startGate)
+	reportReady(links, nil)
 
 	// If packetProcessor is provided, start it in a goroutine
 	// If nil, the caller is responsible for reading from buffer.Receive()
@@ -1079,7 +1072,7 @@ func initWithBufferAndTelemetryReady(ctx context.Context, ifaces []pcaptypes.Pca
 		// need completion to mean every reader and handle has stopped. There is
 		// no processor to wait for on this path: its WaitGroup is already done.
 		<-captureFinishedCh
-		return
+		return nil
 	}
 
 	shutdownCh := make(chan struct{})
@@ -1108,28 +1101,28 @@ func initWithBufferAndTelemetryReady(ctx context.Context, ifaces []pcaptypes.Pca
 	select {
 	case <-done:
 		// Completed normally (before or after shutdown)
-		return
+		return nil
 	case <-captureFinishedCh:
 		// All captures finished - wait for processor to drain
 		select {
 		case <-done:
-			return
+			return nil
 		case <-time.After(500 * time.Millisecond):
 			// Force exit if processor doesn't finish quickly
-			return
+			return nil
 		}
 	case <-shutdownCh:
 		// Shutdown started, now wait with timeout for processor to finish draining
 		select {
 		case <-done:
 			// Processor finished draining
-			return
+			return nil
 		case <-time.After(2 * time.Second):
 			// Force exit after timeout
 			if packetProcessor != nil {
 				logger.Warn("Forcing shutdown after drain timeout", "timeout", "2s")
 			}
-			return
+			return nil
 		}
 	}
 }
@@ -1185,9 +1178,9 @@ func captureFromPreparedHandle(ctx context.Context, iface pcaptypes.PcapInterfac
 		handleMu.Unlock()
 		return
 	}
-	linkType := handle.LinkType()
+	sourceLinkType := handle.LinkType()
 	handleMu.Unlock()
-	packetSource := gopacket.NewPacketSource(handle, linkType)
+	packetSource := gopacket.NewPacketSource(handle, sourceLinkType)
 	offlineInput := false
 	if source, ok := iface.(interface{ IsOffline() bool }); ok {
 		offlineInput = source.IsOffline()
@@ -1347,6 +1340,9 @@ func captureFromPreparedHandle(ctx context.Context, iface pcaptypes.PcapInterfac
 				return
 			}
 
+			// A derived view changes only this record's link type. The next
+			// packet starts with the capture backend's original representation.
+			linkType := sourceLinkType
 			if observer, ok := captureFilterInstaller(options).(interface {
 				RecordObservedPacket(string, []byte)
 			}); ok && packet.Metadata().Length == len(packet.Data()) && packet.Metadata().CaptureLength == packet.Metadata().Length {
@@ -1632,6 +1628,7 @@ func rebuildReassembledPacket(original gopacket.Packet, reassembledIP *layers.IP
 	if original.Metadata() != nil {
 		newMeta := newPacket.Metadata()
 		newMeta.Timestamp = original.Metadata().Timestamp
+		newMeta.InterfaceIndex = original.Metadata().InterfaceIndex
 		newMeta.CaptureLength = len(buf.Bytes())
 		newMeta.Length = len(buf.Bytes())
 	}
@@ -1668,6 +1665,7 @@ func decapsulateVXLAN(packet gopacket.Packet) (gopacket.Packet, bool) {
 	if meta := packet.Metadata(); meta != nil {
 		innerMeta := innerPacket.Metadata()
 		innerMeta.Timestamp = meta.Timestamp
+		innerMeta.InterfaceIndex = meta.InterfaceIndex
 		innerMeta.CaptureLength = len(innerData)
 		innerMeta.Length = len(innerData)
 	}
@@ -2062,6 +2060,7 @@ func decapsulateESPNullWithCacheConfig(packet gopacket.Packet, espNullSPICache *
 	if meta := packet.Metadata(); meta != nil {
 		innerMeta := innerPacket.Metadata()
 		innerMeta.Timestamp = meta.Timestamp
+		innerMeta.InterfaceIndex = meta.InterfaceIndex
 		innerMeta.CaptureLength = meta.CaptureLength
 		innerMeta.Length = meta.Length
 	}
@@ -2294,6 +2293,7 @@ func decapsulateIPv6FragmentESPWithCachesConfig(packet gopacket.Packet, espNullS
 	if meta := packet.Metadata(); meta != nil {
 		innerMeta := innerPacket.Metadata()
 		innerMeta.Timestamp = meta.Timestamp
+		innerMeta.InterfaceIndex = meta.InterfaceIndex
 		innerMeta.CaptureLength = meta.CaptureLength
 		innerMeta.Length = meta.Length
 	}

@@ -37,6 +37,9 @@ Example:
   lc hunt --processor 192.168.1.100:55555 --interface eth0
   lc hunt --processor processor:55555 --id edge-01`,
 	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
+		if _, err := resolveHunterResources(hunter.Config{}); err != nil {
+			return err
+		}
 		if err := capture.ValidateIPv4DefragConfig(); err != nil {
 			return err
 		}
@@ -71,6 +74,7 @@ var (
 	batchSize          int
 	batchTimeout       int
 	batchQueueSize     int
+	slowIntervalMS     int
 	promiscuous        bool
 	// Disk buffer flags (nuclear-proof resilience)
 	diskBufferEnabled bool
@@ -118,14 +122,15 @@ func init() {
 	HuntCmd.PersistentFlags().StringSliceVarP(&interfaces, "interface", "i", []string{"any"}, "Network interfaces to capture (comma-separated)")
 	HuntCmd.PersistentFlags().StringVarP(&bpfFilter, "filter", "f", "", "BPF filter expression")
 	HuntCmd.PersistentFlags().BoolVarP(&promiscuous, "promisc", "p", false, "Enable promiscuous mode")
-	HuntCmd.PersistentFlags().IntVar(&pcapBufferSize, "pcap-buffer-size", 16*1024*1024, "Kernel pcap buffer size in bytes (default 16MB, increase for high-traffic interfaces)")
+	cmdutil.RegisterCountFlag(HuntCmd.PersistentFlags(), &pcapBufferSize, pcapBufferSetting, "", "Kernel pcap buffer size in bytes (nonpositive = default 16MiB)")
 
 	// Performance tuning (persistent for subcommands)
-	HuntCmd.PersistentFlags().IntVarP(&bufferSize, "buffer-size", "b", 10000, "Packet buffer size")
-	HuntCmd.PersistentFlags().IntVar(&sipBufferSize, "sip-buffer-size", 0, "SIP priority buffer size (0 = match packet buffer size)")
-	HuntCmd.PersistentFlags().IntVarP(&batchSize, "batch-size", "", 64, "Packets per batch sent to processor")
-	HuntCmd.PersistentFlags().IntVarP(&batchTimeout, "batch-timeout", "", 100, "Batch timeout in milliseconds")
-	HuntCmd.PersistentFlags().IntVarP(&batchQueueSize, "batch-queue-size", "", 0, "Batch queue buffer size (0 = default: 1000)")
+	cmdutil.RegisterCountFlag(HuntCmd.PersistentFlags(), &bufferSize, bufferSetting, "b", "Packet buffer size")
+	cmdutil.RegisterCountFlag(HuntCmd.PersistentFlags(), &sipBufferSize, sipSetting, "", "SIP priority buffer size (0 = match packet buffer size)")
+	cmdutil.RegisterCountFlag(HuntCmd.PersistentFlags(), &batchSize, batchSetting, "", "Packets per batch sent to processor")
+	cmdutil.RegisterCountFlag(HuntCmd.PersistentFlags(), &batchTimeout, batchTimeoutSetting, "", "Batch timeout in milliseconds")
+	cmdutil.RegisterCountFlag(HuntCmd.PersistentFlags(), &batchQueueSize, batchQueueSetting, "", "Batch queue buffer size (0 = default: 1000)")
+	cmdutil.RegisterCountFlag(HuntCmd.PersistentFlags(), &slowIntervalMS, slowIntervalSetting, "", "Minimum data admission spacing while SLOW, in milliseconds")
 
 	// VoIP filtering with GPU acceleration (only registered in CUDA builds)
 	RegisterGPUFlags(HuntCmd)
@@ -133,7 +138,7 @@ func init() {
 	// Disk overflow buffer (nuclear-proof resilience) - persistent for subcommands
 	HuntCmd.PersistentFlags().BoolVar(&diskBufferEnabled, "disk-buffer", false, "Enable disk overflow buffer (for extended disconnections)")
 	HuntCmd.PersistentFlags().StringVar(&diskBufferDir, "disk-buffer-dir", "/var/tmp/lippycat-buffer", "Directory for disk buffer files")
-	HuntCmd.PersistentFlags().IntVar(&diskBufferMaxSize, "disk-buffer-max-mb", 1024, "Maximum disk buffer size in megabytes")
+	cmdutil.RegisterCountFlag(HuntCmd.PersistentFlags(), &diskBufferMaxSize, diskBufferSetting, "", "Maximum disk buffer size in megabytes")
 
 	// TLS configuration (security) - persistent for subcommands
 	// TLS is enabled by default unless --insecure is explicitly set
@@ -176,6 +181,10 @@ func init() {
 	_ = viper.BindPFlag("hunter.batch_size", HuntCmd.PersistentFlags().Lookup("batch-size"))
 	_ = viper.BindPFlag("hunter.batch_timeout_ms", HuntCmd.PersistentFlags().Lookup("batch-timeout"))
 	_ = viper.BindPFlag("hunter.batch_queue_size", HuntCmd.PersistentFlags().Lookup("batch-queue-size"))
+	_ = viper.BindPFlag("hunter.slow_interval_ms", HuntCmd.PersistentFlags().Lookup("slow-interval-ms"))
+	if err := bindHunterResourceSettings(viper.GetViper(), eventPolicyFlags); err != nil {
+		panic(err)
+	}
 	_ = viper.BindPFlag("promiscuous", HuntCmd.PersistentFlags().Lookup("promisc"))
 	_ = viper.BindPFlag("pcap_buffer_size", HuntCmd.PersistentFlags().Lookup("pcap-buffer-size"))
 	// GPU viper bindings (only in CUDA builds)
@@ -281,9 +290,6 @@ func runHuntProtocol(cmd *cobra.Command, args []string, protocol, effectiveBPF s
 		"buffer_size", config.BufferSize,
 		"batch_size", config.BatchSize)
 
-	logger.Info("Hunter started successfully",
-		"processor", config.ProcessorAddr,
-		"hunter_id", config.HunterID)
 	return runCatalogHunterRuntime(config, protocol, hunterRuntimeHooks{shutdownDelay: constants.GracefulShutdownTimeout})
 }
 

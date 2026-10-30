@@ -2,7 +2,7 @@
 
 Date: 2026-10-30
 
-Status: In progress; configuration, authentication, selection-lifetime and control-validation increments verified
+Status: In progress; configuration, authentication, capture activation, attribution and paced admission increments verified
 
 Branch: `main`
 
@@ -142,6 +142,29 @@ Destination-less event migration, durable selection provenance, new signing
 formats and changed defaults remain open under their owning phases. No endpoint
 or current configuration is used to invent historical destination authority.
 
+### Compatibility decisions for the capture and pacing increment
+
+| Boundary                  | Implemented decision                                                                                                                                                                                                                                                                                                                                                                                                          |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Integer resource settings | Explicit flag > documented environment > selected YAML > default; CLI/environment and YAML string counts require unsigned decimal digits; native YAML values must be integers, with fractions and booleans rejected. Existing nonpositive kernel-buffer sentinel still selects 16 MiB; queue zero still selects 1,000 batches. Library-omitted batch size now resolves to 64; explicitly requested CLI/YAML zero is rejected. |
+| Source presence           | The selected file is decoded from one byte snapshot; null presence survives bound defaults. Valid explicit flag/environment overrides can replace an invalid lower-priority leaf. General alias merging and non-count typing remain open.                                                                                                                                                                                     |
+| SLOW behavior             | Configurable 100 ms default replaces the former internal 25 ms default. Admission deadlines use elapsed time and survive route reconnects; no wire/schema or durable-format change.                                                                                                                                                                                                                                           |
+| Capture startup           | Ordinary sources now use coordinated readiness and rollback. Selected-source failures return a sanitized typed cause before capture is reported ready; existing void shared APIs remain available. Blocked backend openers do not yet have bounded cancellation.                                                                                                                                                              |
+| Attribution               | Overlapping addresses, normalized phone suffixes and duplicate fingerprint predicates retain every matching ID. Existing boolean matching APIs remain available; additional IDs are additive attribution, without changing captured bytes.                                                                                                                                                                                    |
+| Registration identity     | A nonempty assignment differing from the configured hunter ID is rejected before policy or readiness publication. Legacy omitted assignment retains the requested identity; retained work is never renamed.                                                                                                                                                                                                                   |
+| Repeated raw receipts     | Exact repeats of the most recent committed batch and loss receipts in the same stream are harmless and add no custody progress. The bounded in-memory cache does not establish acceptance of arbitrary earlier receipts or restored history.                                                                                                                                                                                  |
+
+Supplied live backend interface indices also survive ordinary/derived views,
+wire adapters and hunter/tap conversion. Replay interface IDs stay file-scoped;
+absent indices stay unknown. Link encoding and durable formats are unchanged;
+cooked-v2 support remains open.
+
+The resource resolver covers the documented YAML application path. Untracked
+direct `viper.ReadConfig` callers do not acquire selected-file null provenance;
+JSON numeric normalization and the full leaf-level alias/object-shape contract
+remain part of phase 1. Broader capture scope and original/derived representation
+work remain part of phases 2 and 4.
+
 ## Phase 1 — Resolve configuration and security before side effects
 
 Primary files: [root variants](../../cmd/root_hunter.go),
@@ -155,6 +178,7 @@ Primary files: [root variants](../../cmd/root_hunter.go),
 - [x] Centralize file discovery across applicable root variants: explicit path selects only that file; automatic discovery selects the first existing supported path under the effective user's home. Fail selected-file read/parse errors and distinguish them from no automatic file.
 - [ ] Resolve explicit CLI, documented environment, selected-file and default values in that order. Preserve explicit false/zero; do not let parser defaults override supplied values.
 - [ ] Bind documented `LIPPYCAT_` variables consistently, including dotted-key translation and packet/SIP/batch/kernel resource settings. Parse unsigned decimal counts, strict booleans, explicit-unit durations and typed list values without permissive coercion.
+- [x] Resolve packet/SIP capacities, batch size/queue/timeout, SLOW interval, disk size and kernel buffer through strict integer surfaces with documented environment bindings; reject invalid ranges and checked allocation/duration/byte overflow before hunter allocation. Keep broader configuration typing and aliases open below.
 - [ ] Merge complementary root/hunter alias leaves for `voip`, `events`, `packets` and `filter_policy`; accept identical duplicates and reject conflicting values or object/scalar shapes at one priority. Keep shared `http` and hunter selection `hunter.http` distinct.
 - [ ] Validate all resolved types, ranges, cross-field relationships, duration/byte multiplication and allocation overflow before capture, stores or retry loops. Reject negative batch capacity as an error instead of allowing a channel-allocation panic.
 - [ ] Validate interface/backend selection and TLS roots/client certificate-key pairs early. Normalize the production boolean case-insensitively and reject insecure production combinations before activation.
@@ -202,6 +226,7 @@ Primary modules: [capture](../../internal/pkg/capture),
 [hunter statistics](../../internal/pkg/hunter/stats).
 
 - [ ] Define one observation identity containing producer/capture epoch, source/interface or file argument/section/interface identity, IP version, ordered VLAN identity and supported tunnel scope. Keep unknown scope distinct.
+- [x] Preserve supplied live backend interface indices through capture, derived views, pipeline/wire adapters and hunter/tap conversion; keep file-domain interface IDs separate and unknown live indices uninferred. Reset each record's effective link type so a transformed predecessor cannot relabel it.
 - [ ] Carry identity through fragments, TCP streams, detector flows, SIP scheduling/predecessors, DNS/RADIUS correlation, mail buffers, media association and event generation.
 - [ ] Preserve original and derived packet representations explicitly, including original lengths/time/link type and transformation provenance. Define the decoded view used for matching.
 - [ ] Inject a coherent monotonic live clock and a per-pass capture-time high-water clock for replay. Keep credential validity, authorization, reconnect/pacing and shutdown on their own appropriate clocks.
@@ -231,7 +256,7 @@ Primary files: [application filter](../../internal/pkg/hunter/application_filter
 - [x] Bind each selecting predicate to semantic definition and uninterrupted lifetime. Preserve equivalent renewals/description edits; invalidate changed, removed/re-added and allow-deny-allow evidence permanently for old bytes.
 - [ ] Carry reconstructable selection evidence through memory/disk queues and applicable restart/replay. Revalidate at final transport admission, trim revoked IDs and require a surviving original match. Never convert ordinary local evidence into signed durable authority.
 - [ ] Prevent newly enabled predicates from selecting previously retained bytes or earlier parts of a reconstructed message. Preserve capture-policy boundaries through asynchronous callbacks.
-- [ ] Return all matching IDs for overlapping CIDRs, duplicate exact addresses, normalized phones/fingerprints and mixed families. Keep direct and inherited attribution distinct and deduplicated.
+- [x] Return all matching IDs for overlapping CIDRs, duplicate exact addresses, normalized phones/fingerprints and mixed families. Keep direct and inherited attribution distinct and deduplicated.
 - [ ] Consolidate ASCII normalization and validation: SIP contains/prefix/suffix and escaped literal stars; whole-field domain/HTTP/email glob semantics; terminal-dot/host authority handling; phone schemes, international prefixes and punctuation; JA3/JA3S versus JA4 case rules.
 - [ ] Reject invalid patterns/escapes instead of reinterpretation, and preserve explicitly defined compound RADIUS AND semantics within ordinary selector OR composition.
 - [ ] Integrate applicable policy/lifetime checks with local tap publication, SIP/media/SMS buffers and processor-granted media; preserve independent direct selection under ambiguous inherited ownership.
@@ -251,8 +276,8 @@ Primary files: [hunter capture manager](../../internal/pkg/hunter/capture/manage
 [link types](../../third_party/gopacket/layers/enums.go), and
 [pipeline envelopes](../../internal/pkg/pipeline).
 
-- [ ] Extend the coordinated readiness/rollback path to ordinary live capture: every requested source must open, install restrictions and activate before reporting capture ready.
-- [ ] Return interface, privilege, backend and BPF failures to the CLI; close previously activated sources and keep local failures out of processor retry classification.
+- [x] Extend the coordinated readiness/rollback path to ordinary live capture: every requested source must open, install restrictions and activate before reporting capture ready.
+- [x] Return interface, privilege, backend and BPF failures to the CLI; close previously activated sources and keep local failures out of processor retry classification.
 - [ ] Thread snaplen through all live backends; report requested and effective values and fail an explicit unsupported request rather than silently truncating to a smaller backend limit.
 - [ ] Widen link-type handling end to end and add Linux cooked-v2 decoding/interface identity. Audit capture, envelopes, readers, adapters, protobuf conversion, PCAP writing and consumers for narrowing casts.
 - [ ] Replace fixed-order packet replacement with bounded traversal of supported encapsulations. Preserve original bytes/link type and describe each derived view and observation scope.
@@ -261,7 +286,7 @@ Primary files: [hunter capture manager](../../internal/pkg/hunter/capture/manage
 
 Verification:
 
-- [ ] Start multiple interfaces with one failing open or filter install; assert rollback and one local startup error with no partially active advertised hunter.
+- [x] Start multiple interfaces with one failing open or filter install; assert rollback and one local startup error with no partially active advertised hunter.
 - [ ] Exercise snaplen boundaries, captured/original length and timestamp preservation, Ethernet/cooked/cooked-v2/raw formats and interface identity.
 - [ ] Test supported nested VXLAN/ESP-NULL arrangements, depth exhaustion and malformed frames; verify raw output remains original while matching uses the declared derived view.
 
@@ -324,16 +349,16 @@ Primary files: [connection setup](../../internal/pkg/hunter/connection/manager.g
 [event sender](../../internal/pkg/hunter/eventforwarding/client.go), and
 [event spool](../../internal/pkg/hunter/eventspool/spool.go).
 
-- [ ] Add a data-admission barrier released only after stream attachment, initial flow control and required initial policy are coherent. Queue/spool backlog must not race initial PAUSE or policy application.
+- [x] Add a data-admission barrier released only after stream attachment, initial flow control and required initial policy are coherent. Queue/spool backlog must not race initial PAUSE or policy application.
 - [x] Accept valid readiness, flow-only, receipt-only and combined raw controls according to field presence. Validate the whole envelope before readiness, pacing, ACK or custody mutation.
 - [x] Reject wrong version/identity, invalid field combinations, nonpermitted ordinary ACK fields, unknown enums and control errors without retiring records.
 - [x] Honor initial event PAUSE before offering backlog; reject malformed/unknown controls and validate ACK/NACK against persisted offered history rather than only the current stream's counters.
-- [ ] Apply initial event SLOW as a persistent paced state as well as later SLOW transitions.
+- [x] Apply initial event SLOW as a persistent paced state as well as later SLOW transitions.
 - [x] Persist enough offer/history information to reject future ACKs after restart while permitting legitimate previous-stream cumulative ACKs. Do not discard payload on an unproven ACK.
-- [ ] Replace ticker-phase and one-shot SLOW delays with a persistent monotonic admission deadline based on the last actual data send admission; apply it to every affected product.
-- [ ] Handle PAUSE→SLOW→RESUME/CONTINUE consistently without blocking ACK/control processing. Cancel waits promptly and avoid stale ticker bursts after idle periods.
+- [x] Replace ticker-phase and one-shot SLOW delays with a persistent monotonic admission deadline based on the last actual data send admission; apply it to every affected product.
+- [x] Handle PAUSE→SLOW→RESUME/CONTINUE consistently without blocking ACK/control processing. Cancel waits promptly and avoid stale ticker bursts after idle periods.
 - [ ] Permit raw and event loss-only progress while data is paused, without advancing or consuming ordinary payload incorrectly.
-- [ ] Validate assigned hunter identity: accept the configured identity or reject incompatible assignment without relabeling queued/retained data.
+- [x] Validate assigned hunter identity: accept the configured identity or reject incompatible assignment without relabeling queued/retained data.
 - [ ] Keep best-effort forwarded counts at successful whole-message send and reliable counts at unique durably committed custody; retries/duplicate receipts add no new unique delivery.
 
 Verification:
@@ -516,9 +541,29 @@ gates for this plan.
 Append evidence as work completes using this table; leave unrelated or unexecuted
 checks open. No phase is marked complete by a narrower package test.
 
-| Phase/task | Implementation revision | Checks and observed outcome | Remaining limitations |
-| ---------- | ----------------------- | --------------------------- | --------------------- |
-| —          | —                       | —                           | —                     |
+| Phase/task                                   | Implementation revision | Checks and observed outcome                                                                                                                                                             | Remaining limitations                                                                      |
+| -------------------------------------------- | ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| 0; 1 configuration/security                  | `b069568b`              | Inventory and compatibility tables above; root discovery smoke tests across six roles; API-key/TLS authenticated-peer tests; `make test`, `make build-matrix`, `make verify-no-li` pass | General typed settings, aliases, diagnostics and unsupported capability checks remain open |
+| 3 selection lifetimes                        | `b069568b`              | Local capture-policy and hunter selection-proof race tests cover equivalent renewal, removal/reintroduction, change/revert and allow-deny-allow                                         | Final queue/send revalidation and durable provenance remain open                           |
+| 7 control validation and event offer history | `b069568b`              | Raw control envelope, event control and event spool recovery race tests; omitted legacy offer metadata checked in journal and checkpoint recovery                                       | Pacing, admission, paused event loss progress and broader receipt history remain open      |
+
+The capture/pacing increment (this commit) adds the following evidence:
+
+| Phase/task                            | Checks and observed outcome                                                                                                                                                                                                                          | Remaining limitations                                                                                   |
+| ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| 1 integer resources and null presence | `cmdutil` and `cmd/hunt` race suites cover flag/environment/YAML precedence, explicit zero/null, strict integer types, multiplication/allocation bounds and no-store validation failures                                                             | General aliases, non-count types, JSON numeric normalization and configuration diagnostics remain open  |
+| 2; 4 supplied source identity         | Capture, pipeline/captureadapter/grpcadapter and hunter/tap conversion tests preserve supplied interface indices; mixed VXLAN/raw record regression prevents stale link labeling                                                                     | Complete observation scope, original/derived retention, cooked-v2 and link widening remain open         |
+| 3 complete match attribution          | IPv4/IPv6 exact duplicates, overlapping/duplicate CIDRs, both endpoints, phone suffixes/duplicates and concurrent TLS fingerprint publication pass hunter/tap race tests; partial revocation retains only surviving proof IDs                        | Effective rule projection, normalization, stream selection and final handoff remain open                |
+| 4 all-source startup                  | Ordinary multi-source startup waits for open/filter readiness; open/BPF/install failures roll back all sources; typed sanitized causes preserve `errors.Is`/`errors.As`                                                                              | Uncooperative opener cancellation and uniform shutdown deadlines remain open                            |
+| 7 admission and pacing                | Memory/disk/event backlog and initial PAUSE/pending-policy barriers; deterministic SLOW, idle, control, cancellation and reconnect deadlines; actual Hunter changed-policy historical replay/ACK/session rotation; stale captured-producer rejection | Paused event loss-only progress, broader restored receipt history and lifecycle unification remain open |
+| 7 identity and receipt repeats        | Registration rejects incompatible assignments before publication; raw race tests repeat exact committed batch/loss receipts while later work is outstanding without custody mutation                                                                 | Arbitrary earlier or cross-stream receipt acceptance is not established                                 |
+| 13 increment qualification            | `make test`, `make build-matrix`, `make verify-no-li`; affected hunter/capture/pipeline race suites and tap race suites; affected real all-tag integrations plus LI generated-input path; `make manual-check` and all-edition `make manual` pass     | CUDA checks remain unexecuted; full-plan qualification and remaining phase tasks remain open            |
+
+The capture/pacing manual update passes 47 checks, with German and Catalan each
+covering 5,981 current messages. Tests using injected input now provide real empty
+PCAP sources, and generated learned-input tests expose their file headers before
+gating packet records. They retain real source opening/filter installation and
+the production lifecycle instead of bypassing readiness.
 
 The first increment's documentation passes `make manual-check` (47 tests; German
 and Catalan each cover 5,949 current messages) and `make manual` for all three

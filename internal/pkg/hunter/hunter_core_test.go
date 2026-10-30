@@ -151,7 +151,7 @@ func TestGetStatsCollector(t *testing.T) {
 func TestCaptureLossStatsSampleBufferOverflowOnce(t *testing.T) {
 	hunter, err := New(Config{ProcessorAddr: "processor:55555", HunterID: "hunter-loss", BufferSize: 1})
 	require.NoError(t, err)
-	require.NoError(t, hunter.captureManager.Start(nil))
+	require.NoError(t, hunter.captureManager.PrepareBuffer())
 	defer hunter.captureManager.Stop()
 	buffer := hunter.captureManager.GetPacketBuffer()
 	require.NotNil(t, buffer)
@@ -174,7 +174,7 @@ func TestHunterThreadsSIPBufferCapacityToCaptureManager(t *testing.T) {
 		SIPBufferSize: 3,
 	})
 	require.NoError(t, err)
-	require.NoError(t, hunter.captureManager.Start(nil))
+	require.NoError(t, hunter.captureManager.PrepareBuffer())
 	defer hunter.captureManager.Stop()
 
 	snapshot := hunter.captureManager.GetPacketBuffer().Snapshot()
@@ -464,9 +464,9 @@ func TestBatchSizeConfiguration(t *testing.T) {
 		expectedBatch int
 	}{
 		{
-			name:          "zero batch size",
+			name:          "omitted library batch size uses default",
 			batchSize:     0,
-			expectedBatch: 0,
+			expectedBatch: 64,
 		},
 		{
 			name:          "custom batch size",

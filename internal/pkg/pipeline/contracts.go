@@ -38,9 +38,11 @@ type SourceProvenance struct {
 	CaptureEpoch            string
 	InterfaceName           string
 	InputFile               string
-	InterfaceIndex          uint32
-	BatchSequence           uint64
-	BatchTimestamp          time.Time
+	// InterfaceIndex is scoped to this source: a backend interface index for
+	// live capture, or an input-file interface ID for PCAP replay.
+	InterfaceIndex uint32
+	BatchSequence  uint64
+	BatchTimestamp time.Time
 }
 
 // Stage is a named pipeline capability. It is deliberately a bit set rather
@@ -189,10 +191,17 @@ func (e *PacketEnvelope) Packet() gopacket.Packet {
 	}
 	e.decodeOnce.Do(func() {
 		e.packet = gopacket.NewPacket(e.Data, e.LinkType, gopacket.NoCopy)
+		interfaceIndex := int(e.Source.InterfaceIndex)
+		if interfaceIndex < 0 {
+			// A wire/file ID can exceed int on 32-bit hosts. Retain the
+			// original scoped ID on Source without inventing a negative index.
+			interfaceIndex = 0
+		}
 		e.packet.Metadata().CaptureInfo = gopacket.CaptureInfo{
-			Timestamp:     e.CaptureTime,
-			CaptureLength: e.CaptureLength,
-			Length:        e.OriginalLength,
+			Timestamp:      e.CaptureTime,
+			CaptureLength:  e.CaptureLength,
+			Length:         e.OriginalLength,
+			InterfaceIndex: interfaceIndex,
 		}
 		e.Stages = e.Stages.With(StageDecoded)
 	})

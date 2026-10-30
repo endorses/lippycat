@@ -974,7 +974,7 @@ func TestFilterIDMappings(t *testing.T) {
 
 		// Verify phone number to filter ID mapping
 		assert.Contains(t, af.phoneNumberToFilterID, "49123456789", "Phone number mapping should be populated")
-		assert.Equal(t, "phone-target", af.phoneNumberToFilterID["49123456789"])
+		assert.Equal(t, []string{"phone-target"}, af.phoneNumberToFilterID["49123456789"])
 
 		// Verify SIPURI pattern to filter ID mapping
 		assert.NotEmpty(t, af.sipURIPatternToFilterID, "SIPURI pattern mapping should be populated")
@@ -983,6 +983,6 @@ func TestFilterIDMappings(t *testing.T) {
 		addr := mustParseAddr("192.168.1.1")
 		filterID, exists := af.exactIPv4[addr]
 		assert.True(t, exists, "IP should be in exactIPv4")
-		assert.Equal(t, "ip-server", filterID, "IP filter ID should be stored")
+		assert.Equal(t, []string{"ip-server"}, filterID, "IP filter ID should be stored")
 	})
 }

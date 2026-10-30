@@ -271,6 +271,7 @@ func rebuildReassembledIPv6Packet(original gopacket.Packet, reassembledIP *layer
 	if original.Metadata() != nil {
 		newMeta := newPacket.Metadata()
 		newMeta.Timestamp = original.Metadata().Timestamp
+		newMeta.InterfaceIndex = original.Metadata().InterfaceIndex
 		newMeta.CaptureLength = len(buf.Bytes())
 		newMeta.Length = len(buf.Bytes())
 	}

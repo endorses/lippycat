@@ -113,11 +113,10 @@ func diagnosticFrame(t *testing.T, ipv6, tcp bool, sourcePort, destinationPort u
 	return b.Bytes()
 }
 
-// gatedLearnedInterface uses a generated PCAP through an actual libpcap handle;
-// capture installs its real preceding BPF before the producer sees any packets.
+// gatedLearnedInterface opens an actual libpcap handle before readiness. Input
+// producers gate packet records, so startup/BPF installation can finish while
+// ReadPacketData waits for generated input after control-plane synchronization.
 type gatedLearnedInterface struct {
-	ready  <-chan struct{}
-	path   string
 	mu     sync.Mutex
 	handle *pcap.Handle
 	open   func() (*pcap.Handle, error)
@@ -125,14 +124,7 @@ type gatedLearnedInterface struct {
 
 func (i *gatedLearnedInterface) Name() string { return "capture0" }
 func (i *gatedLearnedInterface) SetHandle() error {
-	<-i.ready
-	var handle *pcap.Handle
-	var err error
-	if i.open != nil {
-		handle, err = i.open()
-	} else {
-		handle, err = pcap.OpenOffline(i.path)
-	}
+	handle, err := i.open()
 	i.mu.Lock()
 	i.handle = handle
 	i.mu.Unlock()
@@ -144,18 +136,42 @@ func (i *gatedLearnedInterface) Handle() (*pcap.Handle, error) {
 	return i.handle, nil
 }
 
-func diagnosticPCAP(t *testing.T, frames ...[]byte) string {
+func diagnosticPCAP(t *testing.T, ready <-chan struct{}, frames ...[]byte) *gatedLearnedInterface {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "generated.pcap")
-	file, err := os.Create(path)
+	reader, writer, err := os.Pipe()
 	require.NoError(t, err)
-	writer := pcapgo.NewWriter(file)
-	require.NoError(t, writer.WriteFileHeader(65535, layers.LinkTypeEthernet))
-	for _, raw := range frames {
-		require.NoError(t, writer.WritePacket(gopacket.CaptureInfo{Timestamp: time.Now(), CaptureLength: len(raw), Length: len(raw)}, raw))
-	}
-	require.NoError(t, file.Close())
-	return path
+	stream := pcapgo.NewWriter(writer)
+	// libpcap can consume the global header and install its real BPF while the
+	// first packet record remains gated on learned-rule synchronization.
+	require.NoError(t, stream.WriteFileHeader(65535, layers.LinkTypeEthernet))
+	stop := make(chan struct{})
+	produced := make(chan error, 1)
+	closeWriter := sync.OnceValue(writer.Close)
+	go func() {
+		var writeErr error
+		select {
+		case <-ready:
+			for _, raw := range frames {
+				if err := stream.WritePacket(gopacket.CaptureInfo{Timestamp: time.Now(), CaptureLength: len(raw), Length: len(raw)}, raw); err != nil {
+					writeErr = err
+					break
+				}
+			}
+		case <-stop:
+		}
+		produced <- errors.Join(writeErr, closeWriter())
+	}()
+	t.Cleanup(func() {
+		close(stop)
+		require.NoError(t, closeWriter())
+		if err := <-produced; err != nil && !errors.Is(err, os.ErrClosed) {
+			t.Errorf("produce generated diagnostic PCAP: %v", err)
+		}
+		if err := reader.Close(); err != nil && !errors.Is(err, syscall.EBADF) && !errors.Is(err, os.ErrClosed) {
+			t.Errorf("close transferred diagnostic reader: %v", err)
+		}
+	})
+	return &gatedLearnedInterface{open: func() (*pcap.Handle, error) { return pcap.OpenOfflineFile(reader) }}
 }
 
 func readDiagnosticPCAP(t *testing.T, path string) [][]byte {
@@ -210,9 +226,9 @@ func TestDiagnosticAdapterActualRemoteHunterAndOrdinaryOutput(t *testing.T) {
 	var releaseOnce sync.Once
 	releaseCapture := func() { releaseOnce.Do(func() { close(ready) }) }
 	first, second := diagnosticFrame(t, false, false, 40000, 45000, 1), diagnosticFrame(t, true, true, 40000, 45001, 2)
-	input := diagnosticPCAP(t, first, second, diagnosticFrame(t, false, false, 45000, 40000, 3), diagnosticFrame(t, false, true, 40000, 45000, 4))
+	input := diagnosticPCAP(t, ready, first, second, diagnosticFrame(t, false, false, 45000, 40000, 3), diagnosticFrame(t, false, true, 40000, 45000, 4))
 	h, err := edge.New(edge.Config{HunterID: "edge", ProcessorAddr: p.ListenAddr(), LearnedRuntime: sourceRuntime, TLSEnabled: true, TLSCertFile: edgeCertificate, TLSKeyFile: edgeKey, TLSCAFile: pki.caFile, TLSServerNameOverride: "central", NoFilterPolicy: "deny", BatchSize: 1, BatchTimeout: 10 * time.Millisecond, BufferSize: 16, CaptureInterfaces: func() []pcaptypes.PcapInterface {
-		return []pcaptypes.PcapInterface{&gatedLearnedInterface{ready: ready, path: input}}
+		return []pcaptypes.PcapInterface{input}
 	}})
 	require.NoError(t, err)
 	hctx, hcancel := context.WithCancel(ctx)
@@ -286,9 +302,7 @@ func TestDiagnosticAdapterActualLocalTapAndOrdinaryOutput(t *testing.T) {
 	require.NoError(t, err)
 	stream := pcapgo.NewWriter(writer)
 	require.NoError(t, stream.WriteFileHeader(65535, layers.LinkTypeEthernet))
-	for _, raw := range [][]byte{first, second, diagnosticFrame(t, false, true, 40000, 45000, 13)} {
-		require.NoError(t, stream.WritePacket(gopacket.CaptureInfo{Timestamp: time.Now(), CaptureLength: len(raw), Length: len(raw)}, raw))
-	}
+	frames := [][]byte{first, second, diagnosticFrame(t, false, true, 40000, 45000, 13)}
 	var closeWriter sync.Once
 	finishInput := func() { closeWriter.Do(func() { require.NoError(t, writer.Close()) }) }
 	t.Cleanup(func() {
@@ -300,8 +314,20 @@ func TestDiagnosticAdapterActualLocalTapAndOrdinaryOutput(t *testing.T) {
 	ready := make(chan struct{})
 	var once sync.Once
 	release := func() { once.Do(func() { close(ready) }) }
+	produced := make(chan error, 1)
+	go func() {
+		<-ready
+		for _, raw := range frames {
+			if err := stream.WritePacket(gopacket.CaptureInfo{Timestamp: time.Now(), CaptureLength: len(raw), Length: len(raw)}, raw); err != nil {
+				produced <- err
+				return
+			}
+		}
+		produced <- nil
+	}()
+	t.Cleanup(func() { release(); finishInput(); require.NoError(t, <-produced) })
 	local := source.NewLocalSource(source.LocalSourceConfig{ProcessorID: "central", ProtocolMode: "generic", Interfaces: []string{"capture0"}, BatchSize: 1, BatchTimeout: 10 * time.Millisecond, CaptureInterfaces: func() []pcaptypes.PcapInterface {
-		return []pcaptypes.PcapInterface{&gatedLearnedInterface{ready: ready, open: func() (*pcap.Handle, error) { return pcap.OpenOfflineFile(reader) }}}
+		return []pcaptypes.PcapInterface{&gatedLearnedInterface{open: func() (*pcap.Handle, error) { return pcap.OpenOfflineFile(reader) }}}
 	}})
 	local.SetApplicationFilter(denyDiagnosticFilter{})
 	require.NoError(t, local.SetLearnedRuntime(runtime, nil))

@@ -111,12 +111,12 @@ func TestReliableRawOfflineProductionRestartAndReceiverReceipt(t *testing.T) {
 	spoolConfig, err := delivery.SpoolConfig("edge")
 	require.NoError(t, err)
 	require.NoError(t, packetspool.Initialize(spoolConfig))
-	config := Config{HunterID: "edge", Processors: []failover.Endpoint{{Address: address}}, Failover: failover.Config{AttemptTimeout: 100 * time.Millisecond, ReconnectAttempts: 0, RetryInitial: 10 * time.Millisecond, RetryMax: 20 * time.Millisecond}, BufferSize: 16, BatchSize: 1, BatchTimeout: 10 * time.Millisecond, TLSEnabled: true, TLSCAFile: certificate, TLSCertFile: certificate, TLSKeyFile: key, NoFilterPolicy: "allow", Packets: delivery}
+	config := Config{CaptureInterfaces: emptyPathCaptureInterfaces(t), HunterID: "edge", Processors: []failover.Endpoint{{Address: address}}, Failover: failover.Config{AttemptTimeout: 100 * time.Millisecond, ReconnectAttempts: 0, RetryInitial: 10 * time.Millisecond, RetryMax: 20 * time.Millisecond}, BufferSize: 16, BatchSize: 1, BatchTimeout: 10 * time.Millisecond, TLSEnabled: true, TLSCAFile: certificate, TLSCertFile: certificate, TLSKeyFile: key, NoFilterPolicy: "allow", Packets: delivery}
 	config.Processors = append([]failover.Endpoint{{Address: legacyListener.Addr().String()}}, config.Processors...)
 	h, err := New(config)
 	require.NoError(t, err)
-	// An empty interface list opens no capture device. Feed the production
-	// capture queue with synthetic packets; no external test PCAP is required.
+	// The synthetic empty source satisfies real startup; feed the production
+	// capture queue with generated packets for disconnected durable production.
 	require.NoError(t, h.captureManager.PrepareBuffer())
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)

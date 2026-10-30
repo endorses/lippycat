@@ -47,6 +47,7 @@ type Config struct {
 	BufferSize       int
 	BatchSize        int
 	BatchTimeout     time.Duration
+	SlowInterval     time.Duration
 	VoIPMode         bool // Determines filter capabilities advertised to processor (legacy)
 	// Filter capabilities advertised to processor
 	InventoryEnabled     bool
@@ -370,34 +371,45 @@ func (m *Manager) connectionManager(wg *sync.WaitGroup) {
 			continue
 		}
 
-		// A new route must not inherit peer-owned PAUSE state.
-		if m.flowControlHandler != nil {
-			m.flowControlHandler(&data.StreamControl{FlowControl: data.FlowControl_FLOW_CONTINUE})
-		}
 		if m.acceptedMode == management.ForwardingMode_FORWARDING_MODE_PACKETS {
 			forwarder := m.forwardingFactory.CreateForwardingManager(m.connCtx, m.stream)
 			forwarder.SetDisconnectCallback(func() { m.markGenerationDisconnected(generation) })
 			m.clientsMu.Lock()
 			m.forwardingManager = forwarder
 			m.clientsMu.Unlock()
-			if m.firstControl != nil && m.flowControlHandler != nil {
-				m.flowControlHandler(m.firstControl)
+			if m.firstControl != nil {
+				forwarder.HandleFlowControl(m.firstControl)
 			}
 			m.firstControl = nil
-			m.connWg.Add(2)
-			go forwarder.ForwardPackets(&m.connWg)
+			m.connWg.Add(1)
 			go m.handleStreamControl()
 		}
-		if policy, ok := m.filterManager.(interface{ ApplyPendingInitialE() error }); ok {
-			if err := policy.ApplyPendingInitialE(); err != nil {
-				logger.Error("Failed to apply processor policy", "processor", endpoint.Address, "error", err)
-				m.setSelection("retrying", endpoint.Address, err.Error())
-				m.cleanup()
-				selector.Failed(index, time.Now())
-				continue
+		var startHistoricalReplay func() error
+		if m.acceptedMode == management.ForwardingMode_FORWARDING_MODE_EVENTS && m.eventSetupCommit != nil {
+			oldForwarder := m.getEventForwarder()
+			commitHistorical := m.eventSetupCommit
+			generationCtx := m.connCtx
+			startHistoricalReplay = func() error {
+				if generationCtx.Err() != nil || m.generation.Load() != generation || m.getEventForwarder() != oldForwarder {
+					return errors.New("historical event replay generation or producer changed")
+				}
+				return commitHistorical()
 			}
+		}
+		var pendingErr error
+		if policy, ok := m.filterManager.(interface{ ApplyPendingInitialWithHistoricalReplay(func() error) error }); ok {
+			pendingErr = policy.ApplyPendingInitialWithHistoricalReplay(startHistoricalReplay)
+		} else if policy, ok := m.filterManager.(interface{ ApplyPendingInitialE() error }); ok {
+			pendingErr = policy.ApplyPendingInitialE()
 		} else {
 			m.filterManager.ApplyPendingInitial()
+		}
+		if pendingErr != nil {
+			logger.Error("Failed to apply processor policy", "processor", endpoint.Address, "error", pendingErr)
+			m.setSelection("retrying", endpoint.Address, pendingErr.Error())
+			m.cleanup()
+			selector.Failed(index, time.Now())
+			continue
 		}
 		// Successful policy rotation may deliberately replace the producer and
 		// cancel this generation. Reconnect that route without publishing it ready.
@@ -406,6 +418,20 @@ func (m *Manager) connectionManager(wg *sync.WaitGroup) {
 			selector.Connected(index)
 			selector.Disconnected(index)
 			continue
+		}
+		if m.eventSetupCommit != nil {
+			if err := m.eventSetupCommit(); err != nil {
+				logger.Error("Failed to commit event ingress readiness", "error", err)
+				m.cleanup()
+				selector.Failed(index, time.Now())
+				continue
+			}
+		}
+		if m.acceptedMode == management.ForwardingMode_FORWARDING_MODE_PACKETS {
+			forwarder := m.GetForwardingManager()
+			forwarder.ReleaseAdmission()
+			m.connWg.Add(1)
+			go forwarder.ForwardPackets(&m.connWg)
 		}
 		selector.Connected(index)
 		m.reconnectAttempts = 0
@@ -505,9 +531,6 @@ func (m *Manager) connectAndRegister() error {
 			return fmt.Errorf("initialize temporary media rules: %w", err)
 		}
 		m.mediaRulesRun = run
-	}
-	if m.eventSetupCommit != nil {
-		return m.eventSetupCommit()
 	}
 	return nil
 }
@@ -736,6 +759,11 @@ func (m *Manager) register() error {
 	if !resp.Accepted {
 		return fmt.Errorf("registration rejected: %s", resp.Error)
 	}
+	// A missing assignment is the legacy request-identity contract. A different
+	// assignment cannot rename capture or retained work already owned locally.
+	if resp.AssignedId != "" && resp.AssignedId != m.config.HunterID {
+		return errors.New("registration assigned an incompatible hunter identity")
+	}
 	accepted := resp.GetAcceptedForwardingMode()
 	if accepted == management.ForwardingMode_FORWARDING_MODE_UNSPECIFIED {
 		accepted = management.ForwardingMode_FORWARDING_MODE_PACKETS
@@ -831,6 +859,13 @@ func (m *Manager) boundedSetup(operation func() error) error {
 	}
 }
 
+func validatePacketControl(control *data.StreamControl) error {
+	if control == nil || control.Error != "" || control.FlowControl < data.FlowControl_FLOW_CONTINUE || control.FlowControl > data.FlowControl_FLOW_RESUME {
+		return errors.New("processor rejected packet ingress or sent invalid flow control")
+	}
+	return nil
+}
+
 // startStreaming verifies admission with a zero-packet, sequence-zero control
 // probe. This sends no captured traffic and never enters forwarding statistics.
 // Legacy packet peers ACK ordinary empty batches, so no new RPC is required.
@@ -855,6 +890,9 @@ func (m *Manager) startStreaming() error {
 		control, err := stream.Recv()
 		if err != nil {
 			return fmt.Errorf("packet ingress readiness: %w", err)
+		}
+		if err := validatePacketControl(control); err != nil {
+			return err
 		}
 		if m.config.OpenPacketStream == nil {
 			m.streamMu.Lock()
@@ -902,16 +940,30 @@ func (m *Manager) startEventStreaming() error {
 	}()
 	select {
 	case <-ready:
+		var commitOnce sync.Once
+		var commitErr error
 		m.eventSetupCommit = func() error {
-			close(proceed)
-			select {
-			case err := <-committed:
-				return err
-			case err := <-exited:
-				return err
-			case <-m.registrationContext().Done():
-				return m.registrationContext().Err()
-			}
+			commitOnce.Do(func() {
+				// Bind admission to the producer actually captured by Serve,
+				// rather than a later connection-loop pointer snapshot. Hold
+				// the producer lock through release so replacement cannot race
+				// this identity check and open a stale producer's stream.
+				m.eventForwarderMu.RLock()
+				if ctx.Err() != nil || m.generation.Load() != generation || m.eventForwarder != forwarder {
+					m.eventForwarderMu.RUnlock()
+					commitErr = errors.New("event ingress setup generation or producer changed")
+					return
+				}
+				close(proceed)
+				m.eventForwarderMu.RUnlock()
+				select {
+				case commitErr = <-committed:
+				case commitErr = <-exited:
+				case <-ctx.Done():
+					commitErr = ctx.Err()
+				}
+			})
+			return commitErr
 		}
 		return nil
 	case err := <-exited:
@@ -978,6 +1030,11 @@ func (m *Manager) handleStreamControl() {
 			return
 		}
 
+		if err := validatePacketControl(ctrl); err != nil {
+			logger.Error("Invalid packet stream control", "error", err)
+			m.markGenerationDisconnected(generation)
+			return
+		}
 		logger.Debug("Received flow control",
 			"ack_sequence", ctrl.AckSequence,
 			"flow_control", ctrl.FlowControl)
@@ -985,6 +1042,8 @@ func (m *Manager) handleStreamControl() {
 		// Delegate to flow control handler (hunter → forwarding manager)
 		if m.flowControlHandler != nil {
 			m.flowControlHandler(ctrl)
+		} else if forwarder := m.GetForwardingManager(); forwarder != nil {
+			forwarder.HandleFlowControl(ctrl)
 		}
 	}
 }

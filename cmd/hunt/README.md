@@ -228,7 +228,8 @@ Configure either a scalar processor or an ordered candidate list.
   `--buffer-size`; default: `0`)
 - `--batch-size` - Packets per batch sent to processor (default: 64)
 - `--batch-timeout` - Batch timeout in milliseconds (default: 100ms)
-- `--batch-queue-size` - Batch queue buffer size (default: 1000, 0 = auto)
+- `--batch-queue-size` - Batch queue capacity (default: 1000 batches; 0 = automatic 1000)
+- `--slow-interval-ms` - Minimum data send spacing during SLOW, in milliseconds (default: 100)
 
 **VoIP Filtering:**
 
@@ -248,7 +249,7 @@ Configure either a scalar processor or an ordered candidate list.
 
 - `--disk-buffer` - Enable disk overflow buffer for extended disconnections
 - `--disk-buffer-dir` - Directory for buffer files (default: /var/tmp/lippycat-buffer)
-- `--disk-buffer-max-mb` - Maximum disk buffer size in MB (default: 1024)
+- `--disk-buffer-max-mb` - Maximum disk buffer size in binary MiB (default: 1024; 0 = automatic 1024)
 
 **Upstream Forwarding:**
 
@@ -553,7 +554,7 @@ lc hunt --processor localhost:55555 --insecure
 
 **Security Warning:** Displays prominent banner when TLS is disabled.
 
-Hunters validate API keys and load TLS certificates, keys, and trust roots before opening capture, initializing persistent state, or starting VoIP admission. Explicit TLS settings cannot be combined with `--insecure`.
+Hunters validate API keys and load TLS certificates, keys, and trust roots before opening capture, initializing persistent state, or starting VoIP admission. TLS credential/trust paths, TLS server-name overrides, and enabled certificate-verification skipping cannot be combined with `--insecure`.
 
 ### API Key Authentication
 
@@ -569,6 +570,8 @@ An explicit `--api-key` overrides the environment, which overrides YAML `hunter.
 See [docs/SECURITY.md](../../docs/SECURITY.md#tls-transport-encryption) for complete TLS setup.
 
 ## Resilience Features
+
+Reliable raw delivery accepts an exact repeat of the most recently committed signed batch or loss receipt in the current stream. Repeats do not grant custody again or clear newer outstanding work.
 
 ### Disk Overflow Buffer
 
@@ -731,6 +734,18 @@ hunter:
 
 promiscuous: false
 ```
+
+Hunters report capture startup success only after every configured source has opened and installed its BPF filter. If any source or filter fails, startup stops locally and closes the entire generation before returning an error; no packets from that partial generation enter forwarding buffers. Source and operation remain visible in diagnostics, while sensitive backend and filter text stays redacted.
+
+Hunters retain a live source's interface index when the capture backend provides it. Missing indices remain unknown; no index is inferred from interface names or inner tunnel packets.
+
+A processor registration response may omit its assigned hunter ID for legacy compatibility. A nonempty assigned ID must match the configured hunter ID; a mismatch stops setup before policy publication or connection readiness.
+
+See the [hunter resource reference](../../docs/manual/src/appendices/config-reference.md#hunter-resource-settings) for all eight resource flag, environment, and YAML sources, strict integer syntax, units, and automatic values.
+
+`--slow-interval-ms` sets the minimum spacing between data-batch send admissions during `SLOW` (default: 100 milliseconds). The first admission without prior send history is immediate; subsequent admissions use the last actual admission time, without an idle timer burst. `CONTINUE` and `RESUME` remove the delay; `PAUSE` blocks data admission, and returning to `SLOW` retains the deadline. Packet and event forwarding preserve this timing across reconnects within the running hunter. Pacing waits end on cancellation; event loss-only records bypass the SLOW data timer.
+
+Application-filter attribution includes every matching rule ID for overlapping exact IP and CIDR rules, distinct phone rules sharing or overlapping suffixes, and multiple TLS fingerprint rules with the same value. An ID appears once even when both endpoints or repeated headers match. Each packet is evaluated against one stable policy snapshot, so a concurrent replacement cannot mix rule generations.
 
 ## Best Practices
 

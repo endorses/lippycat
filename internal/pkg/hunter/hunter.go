@@ -31,6 +31,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/hunter/eventspool"
 	"github.com/endorses/lippycat/internal/pkg/hunter/filtering"
 	"github.com/endorses/lippycat/internal/pkg/hunter/forwarding"
+	"github.com/endorses/lippycat/internal/pkg/hunter/pacing"
 	"github.com/endorses/lippycat/internal/pkg/hunter/packetforwarding"
 	"github.com/endorses/lippycat/internal/pkg/hunter/stats"
 	core "github.com/endorses/lippycat/internal/pkg/learnedrules"
@@ -94,7 +95,8 @@ type Config struct {
 	SIPBufferSize        int
 	BatchSize            int
 	BatchTimeout         time.Duration
-	BatchQueueSize       int // Number of batches to buffer for async sending (0 = default: 1000)
+	SlowInterval         time.Duration // Minimum data admission spacing while SLOW.
+	BatchQueueSize       int           // Number of batches to buffer for async sending (0 = default: 1000)
 	// Flow control settings
 	MaxBufferedBatches int           // Max batches to buffer before blocking (0 = unlimited)
 	SendTimeout        time.Duration // Timeout for sending batches (0 = no timeout)
@@ -137,6 +139,7 @@ type Hunter struct {
 	packetSpool           *packetspool.Spool
 	packetReceiptVerifier *packetreceipt.Verifier
 	packetProducer        *forwarding.Manager
+	packetPacer           *pacing.Limiter
 	config                Config
 
 	// Managers
@@ -175,6 +178,11 @@ type Hunter struct {
 
 // New creates a new hunter instance
 func New(config Config) (*Hunter, error) {
+	var err error
+	config, err = NormalizeResourceConfig(config)
+	if err != nil {
+		return nil, err
+	}
 	if err := ValidateSecurityConfig(config); err != nil {
 		return nil, err
 	}
@@ -213,16 +221,9 @@ func New(config Config) (*Hunter, error) {
 	if config.HunterID == "" {
 		return nil, fmt.Errorf("hunter ID is required")
 	}
-	if config.SIPBufferSize < 0 {
-		return nil, fmt.Errorf("sip_buffer_size must be non-negative, got %d", config.SIPBufferSize)
-	}
-
 	// Set defaults for flow control if not configured
 	if config.MaxBufferedBatches == 0 {
 		config.MaxBufferedBatches = 10 // Default: buffer up to 10 batches
-	}
-	if config.SendTimeout == 0 {
-		config.SendTimeout = 5 * time.Second // Default: 5s timeout
 	}
 
 	// Admission routes SIP state and kernel keys by the concrete device name.
@@ -269,6 +270,7 @@ func New(config Config) (*Hunter, error) {
 	}
 
 	h := &Hunter{
+		packetPacer:    pacing.New(pacing.RealClock{}, config.SlowInterval),
 		config:         config,
 		statsCollector: stats.New(),
 		captureManager: captureManager,
@@ -510,6 +512,7 @@ func (h *Hunter) Start(ctx context.Context) error {
 			BufferSize:            h.config.BufferSize,
 			BatchSize:             h.config.BatchSize,
 			BatchTimeout:          h.config.BatchTimeout,
+			SlowInterval:          h.config.SlowInterval,
 			VoIPMode:              h.config.VoIPMode,
 			SupportedFilterTypes:  h.config.SupportedFilterTypes,
 			RADIUSIngress:         !h.config.VoIPMode && h.applicationFilter != nil && h.packetProcessor == nil,
@@ -846,7 +849,7 @@ func (h *Hunter) newEventForwarder(spool *eventspool.Spool, sessionID string) (*
 	if h.config.EventDeliveryProfile == "memory_only" {
 		profile = eventsv1.IngressProfile_INGRESS_PROFILE_MEMORY_ONLY
 	}
-	return eventforwarding.New(eventforwarding.Config{SourceNodeID: h.config.HunterID, ProducerSessionID: sessionID, EventAPIMajor: 1, SemanticProfileRevision: 1, EventKinds: protoadapter.SupportedKinds(h.config.EventAnalysis != nil && h.config.EventAnalysis.Inventory.Enabled), Profile: profile, OnLoss: func(kind eventsv1.LossKind, count uint64) {
+	return eventforwarding.New(eventforwarding.Config{SlowInterval: h.config.SlowInterval, SourceNodeID: h.config.HunterID, ProducerSessionID: sessionID, EventAPIMajor: 1, SemanticProfileRevision: 1, EventKinds: protoadapter.SupportedKinds(h.config.EventAnalysis != nil && h.config.EventAnalysis.Inventory.Enabled), Profile: profile, OnLoss: func(kind eventsv1.LossKind, count uint64) {
 		switch kind {
 		case eventsv1.LossKind_LOSS_KIND_TRANSPORT:
 			h.statsCollector.IncrementTransportLoss(count)
@@ -896,6 +899,13 @@ func (h *Hunter) analyzeEvents() {
 // before the new policy becomes visible, so one producer session never spans
 // two filtering policies.
 func (h *Hunter) ApplyPolicyChange(apply func() error) error {
+	return h.ApplyPolicyChangeWithHistoricalReplay(apply, nil)
+}
+
+// ApplyPolicyChangeWithHistoricalReplay releases only the fenced old producer's
+// accepted stream. New production stays behind eventMu and policy publication;
+// historical custody must drain before this producer identity can be rotated.
+func (h *Hunter) ApplyPolicyChangeWithHistoricalReplay(apply func() error, startReplay func() error) error {
 	if apply == nil {
 		return nil
 	}
@@ -949,6 +959,14 @@ func (h *Hunter) ApplyPolicyChange(apply func() error) error {
 		return fmt.Errorf("flush event session before policy change: %w", err)
 	}
 	h.sampleEventQueueLosses(h.eventDispatcher)
+	if startReplay != nil && h.eventSpool.HasPending() {
+		if err := startReplay(); err != nil {
+			if h.cancel != nil {
+				h.cancel()
+			}
+			return fmt.Errorf("start fenced historical event replay: %w", err)
+		}
+	}
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
 	for h.eventSpool.HasPending() {
@@ -1018,6 +1036,7 @@ func (h *Hunter) CreateForwardingManager(connCtx context.Context, stream data.Da
 			config.ExternalProducer = true
 		}
 	}
+	config.DeferAdmission = true
 	fwdMgr := forwarding.New(
 		config,
 		h.statsCollector,
@@ -1082,6 +1101,7 @@ func (h *Hunter) convertPacket(pktInfo capture.PacketInfo) *pipeline.PacketEnvel
 			Kind:                    pipeline.SourceLiveCapture,
 			NodeID:                  h.config.HunterID,
 			InterfaceName:           pktInfo.Interface,
+			InterfaceIndex:          capture.CaptureInterfaceIndex(pkt),
 			CapturePolicyGeneration: capture.CapturePolicyGeneration(pkt),
 		},
 		// TODO: Add metadata extraction (SIP, RTP, etc.)
@@ -1171,6 +1191,7 @@ func (h *Hunter) ForwardPacketWithCaptureSelectionProof(packet gopacket.Packet, 
 			Kind:                    pipeline.SourceLiveCapture,
 			NodeID:                  h.config.HunterID,
 			InterfaceName:           interfaceName,
+			InterfaceIndex:          capture.CaptureInterfaceIndex(packet),
 			CapturePolicyGeneration: capture.CapturePolicyGeneration(packet),
 		},
 		Stages:                    stages,

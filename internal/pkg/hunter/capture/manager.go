@@ -179,10 +179,7 @@ func (m *Manager) start(dynamicFilters []*management.Filter) error {
 	if m.captureInterfaces != nil {
 		devices = m.captureInterfaces()
 	}
-	var ready chan error
-	if m.captureOptions.FilterInstaller != nil {
-		ready = make(chan error, 1)
-	}
+	ready := make(chan error, 1)
 
 	// Create done channel to signal when capture goroutines exit
 	m.captureDone = make(chan struct{})
@@ -199,19 +196,13 @@ func (m *Manager) start(dynamicFilters []*management.Filter) error {
 		//
 		// By passing nil as the processor, we indicate that we own the buffer and
 		// will read from it externally (via the forwarding manager).
-		if ready != nil {
-			capture.InitWithBufferReady(m.captureCtx, devices, bpfFilter, m.packetBuffer, func(_ []layers.LinkType, err error) { ready <- err }, m.captureOptions)
-		} else {
-			capture.InitWithBuffer(m.captureCtx, devices, bpfFilter, m.packetBuffer, nil, nil, m.captureOptions)
-		}
+		capture.InitWithBufferReady(m.captureCtx, devices, bpfFilter, m.packetBuffer, func(_ []layers.LinkType, err error) { ready <- err }, m.captureOptions)
 	}()
 
-	if ready != nil {
-		if err := <-ready; err != nil {
-			m.captureCancel()
-			<-m.captureDone
-			return fmt.Errorf("initialize socket admission capture: %w", err)
-		}
+	if err := <-ready; err != nil {
+		m.captureCancel()
+		<-m.captureDone
+		return fmt.Errorf("initialize packet capture: %w", err)
 	}
 	logger.Info("Packet capture started", "interfaces", m.interfaces)
 	return nil

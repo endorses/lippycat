@@ -123,11 +123,10 @@ func buildHunterConfigChecked(spec hunterConfigSpec) (hunter.Config, error) {
 		}
 		config.VoIPSignallingPolicy, config.VoIPMediaPolicy = string(policies.Signalling), string(policies.Media)
 	}
-	sipCapacity, err := cmdutil.GetIntConfigStrict("hunter.sip_buffer_size", sipBufferSize)
+	config, err = resolveHunterResources(config)
 	if err != nil {
 		return hunter.Config{}, err
 	}
-	config.SIPBufferSize = sipCapacity
 	endpoints, selection, err := failover.Resolve(viper.GetViper(), eventPolicyFlags, "hunter", "hunter.processor_addr", "processor")
 	if err != nil {
 		return hunter.Config{}, err

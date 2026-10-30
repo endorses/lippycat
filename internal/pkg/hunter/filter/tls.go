@@ -16,26 +16,26 @@ import (
 type TLSMatcher struct {
 	BaseProtocolMatcher
 	sniPatterns []ParsedPattern
-	ja3Hashes   map[string]string // hash -> filter ID
-	ja3sHashes  map[string]string // hash -> filter ID
-	ja4Patterns map[string]string // pattern -> filter ID
+	ja3Hashes   map[string][]string // hash -> filter IDs
+	ja3sHashes  map[string][]string // hash -> filter IDs
+	ja4Patterns map[string][]string // pattern -> filter IDs
 }
 
 // NewTLSMatcher creates a new TLS matcher.
 func NewTLSMatcher() *TLSMatcher {
 	return &TLSMatcher{
-		ja3Hashes:   make(map[string]string),
-		ja3sHashes:  make(map[string]string),
-		ja4Patterns: make(map[string]string),
+		ja3Hashes:   make(map[string][]string),
+		ja3sHashes:  make(map[string][]string),
+		ja4Patterns: make(map[string][]string),
 	}
 }
 
 // UpdateFilters updates the matcher with new TLS filters.
 func (m *TLSMatcher) UpdateFilters(filters []*management.Filter) {
 	sniPatterns := make([]ParsedPattern, 0)
-	ja3Hashes := make(map[string]string)
-	ja3sHashes := make(map[string]string)
-	ja4Patterns := make(map[string]string)
+	ja3Hashes := make(map[string][]string)
+	ja3sHashes := make(map[string][]string)
+	ja4Patterns := make(map[string][]string)
 
 	for _, f := range filters {
 		if !f.Enabled {
@@ -55,17 +55,17 @@ func (m *TLSMatcher) UpdateFilters(filters []*management.Filter) {
 		case management.FilterType_FILTER_TLS_JA3:
 			// JA3 fingerprints are 32-char hex MD5 hashes - exact match
 			hash := strings.ToLower(strings.TrimSpace(f.Pattern))
-			ja3Hashes[hash] = f.Id
+			ja3Hashes[hash] = append(ja3Hashes[hash], f.Id)
 
 		case management.FilterType_FILTER_TLS_JA3S:
 			// JA3S fingerprints are 32-char hex MD5 hashes - exact match
 			hash := strings.ToLower(strings.TrimSpace(f.Pattern))
-			ja3sHashes[hash] = f.Id
+			ja3sHashes[hash] = append(ja3sHashes[hash], f.Id)
 
 		case management.FilterType_FILTER_TLS_JA4:
 			// JA4 fingerprints have format like t13d1516h2_8daaf6152771_b186095e22bb
 			pattern := strings.TrimSpace(f.Pattern)
-			ja4Patterns[pattern] = f.Id
+			ja4Patterns[pattern] = append(ja4Patterns[pattern], f.Id)
 		}
 	}
 
@@ -113,8 +113,8 @@ func (m *TLSMatcher) MatchJA3(fingerprint string) (matched bool, filterID string
 	defer m.mu.RUnlock()
 
 	hash := strings.ToLower(strings.TrimSpace(fingerprint))
-	if id, found := m.ja3Hashes[hash]; found {
-		return true, id
+	if ids, found := m.ja3Hashes[hash]; found {
+		return true, ids[0]
 	}
 	return false, ""
 }
@@ -125,8 +125,8 @@ func (m *TLSMatcher) MatchJA3S(fingerprint string) (matched bool, filterID strin
 	defer m.mu.RUnlock()
 
 	hash := strings.ToLower(strings.TrimSpace(fingerprint))
-	if id, found := m.ja3sHashes[hash]; found {
-		return true, id
+	if ids, found := m.ja3sHashes[hash]; found {
+		return true, ids[0]
 	}
 	return false, ""
 }
@@ -137,8 +137,8 @@ func (m *TLSMatcher) MatchJA4(fingerprint string) (matched bool, filterID string
 	defer m.mu.RUnlock()
 
 	pattern := strings.TrimSpace(fingerprint)
-	if id, found := m.ja4Patterns[pattern]; found {
-		return true, id
+	if ids, found := m.ja4Patterns[pattern]; found {
+		return true, ids[0]
 	}
 	return false, ""
 }
@@ -146,49 +146,36 @@ func (m *TLSMatcher) MatchJA4(fingerprint string) (matched bool, filterID string
 // MatchTLSHandshake checks SNI and all fingerprints against TLS filters.
 // Returns true if any filter matches.
 func (m *TLSMatcher) MatchTLSHandshake(sni, ja3, ja3s, ja4 string) (matched bool, filterIDs []string) {
-	seen := make(map[string]bool)
-
-	// Check SNI
-	if sni != "" {
-		if ok, ids := m.MatchSNI(sni); ok {
-			for _, id := range ids {
-				if !seen[id] {
-					seen[id] = true
-					filterIDs = append(filterIDs, id)
-				}
+	// One handshake uses one immutable matcher publication, including every
+	// fingerprint and SNI branch. Do not acquire separate snapshots per field.
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	seen := make(map[string]struct{})
+	appendIDs := func(ids []string) {
+		for _, id := range ids {
+			if _, exists := seen[id]; !exists {
+				seen[id] = struct{}{}
+				filterIDs = append(filterIDs, id)
 			}
-			matched = true
 		}
 	}
-
-	// Check JA3
+	if sni != "" {
+		for _, pattern := range m.sniPatterns {
+			if filtering.MatchGlob(pattern.Original, sni) {
+				appendIDs([]string{pattern.ID})
+			}
+		}
+	}
 	if ja3 != "" {
-		if ok, id := m.MatchJA3(ja3); ok && !seen[id] {
-			seen[id] = true
-			filterIDs = append(filterIDs, id)
-			matched = true
-		}
+		appendIDs(m.ja3Hashes[strings.ToLower(strings.TrimSpace(ja3))])
 	}
-
-	// Check JA3S
 	if ja3s != "" {
-		if ok, id := m.MatchJA3S(ja3s); ok && !seen[id] {
-			seen[id] = true
-			filterIDs = append(filterIDs, id)
-			matched = true
-		}
+		appendIDs(m.ja3sHashes[strings.ToLower(strings.TrimSpace(ja3s))])
 	}
-
-	// Check JA4
 	if ja4 != "" {
-		if ok, id := m.MatchJA4(ja4); ok && !seen[id] {
-			seen[id] = true
-			filterIDs = append(filterIDs, id)
-			matched = true
-		}
+		appendIDs(m.ja4Patterns[strings.TrimSpace(ja4)])
 	}
-
-	return matched, filterIDs
+	return len(filterIDs) > 0, filterIDs
 }
 
 // HasFilters returns true if there are any active filters.

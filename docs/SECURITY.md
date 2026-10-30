@@ -146,7 +146,7 @@ lc process \
   --tls-ca /etc/lippycat/certs/ca-cert.pem
 ```
 
-Hunters load TLS certificates, keys, and trust roots and validate optional API keys before capture, persistent state, or VoIP admission starts. Explicit TLS settings cannot be combined with `--insecure`. When `LIPPYCAT_PRODUCTION=true` (case-insensitive), hunters reject `--insecure` and `--tls-skip-verify`. See [API Key Authentication](API_KEY_AUTHENTICATION.md#hunter-configuration) for hunter credential sources and validation.
+Hunters load TLS certificates, keys, and trust roots and validate optional API keys before capture, persistent state, or VoIP admission starts. TLS credential/trust paths, TLS server-name overrides, and enabled certificate-verification skipping cannot be combined with `--insecure`. When `LIPPYCAT_PRODUCTION=true` (case-insensitive), hunters reject `--insecure` and `--tls-skip-verify`. See [API Key Authentication](API_KEY_AUTHENTICATION.md#hunter-configuration) for hunter credential sources and validation.
 
 #### 3. Start Hunter with TLS
 

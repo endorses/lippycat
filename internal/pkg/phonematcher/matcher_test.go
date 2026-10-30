@@ -42,6 +42,18 @@ func TestMatcher_Basic(t *testing.T) {
 	assert.Empty(t, matched)
 }
 
+func TestMatchAllPreservesOverlappingSuffixesAndMinLength(t *testing.T) {
+	m := New()
+	m.UpdatePatterns([]string{"49123456789", "49123456789", "9123456789", "123456789", "49999999999"})
+	require.Equal(t, []string{"49123456789", "9123456789"}, m.MatchAll("sip:+49123456789@carrier.test;user=phone"))
+	require.Empty(t, m.MatchAll("+49111111111"))
+	first, matched := m.Match("+49123456789")
+	require.True(t, matched)
+	require.Equal(t, "49123456789", first, "boolean compatibility keeps its longest-match early exit")
+	m.UpdatePatterns(nil)
+	require.Empty(t, m.MatchAll("+49123456789"))
+}
+
 func TestMatcher_SuffixMatching(t *testing.T) {
 	m := New()
 	m.UpdatePatterns([]string{

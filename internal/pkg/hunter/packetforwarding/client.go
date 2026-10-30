@@ -31,6 +31,8 @@ type Stream struct {
 	lossSnapshot     packetspool.LossCoverage
 	acked            uint64
 	lossAcked        uint64
+	lastBatchReceipt *data.RawPacketReceipt
+	lastLossReceipt  *data.RawPacketReceipt
 	changed          chan struct{}
 	ready            bool
 	flow             data.FlowControl
@@ -131,6 +133,15 @@ func (s *Stream) Recv() (*data.StreamControl, error) {
 		s.flow = result.FlowControl
 		return result, nil
 	}
+	// Keep only the most recent committed receipt of each kind. Repeating those
+	// exact authenticated bytes cannot advance custody, wake the sender again,
+	// or replace the currently outstanding batch/loss snapshot. Envelope checks
+	// above still apply to controls attached to a repeated receipt.
+	if s.lastBatchReceipt != nil && proto.Equal(receipt, s.lastBatchReceipt) ||
+		s.lastLossReceipt != nil && proto.Equal(receipt, s.lastLossReceipt) {
+		s.flow = result.FlowControl
+		return result, nil
+	}
 	if receipt.Sequence > 0 {
 		if receipt.LossGeneration != 0 || len(receipt.Losses) != 0 || receipt.Retired {
 			return nil, errors.New("invalid durable raw batch receipt fields")
@@ -145,6 +156,7 @@ func (s *Stream) Recv() (*data.StreamControl, error) {
 			return nil, fmt.Errorf("commit verified raw receipt: %w", err)
 		}
 		s.acked = receipt.Sequence
+		s.lastBatchReceipt = proto.Clone(receipt).(*data.RawPacketReceipt)
 		s.expected = nil
 	} else {
 		if receipt.Retired || len(receipt.ContentSha256) != 0 {
@@ -160,6 +172,7 @@ func (s *Stream) Recv() (*data.StreamControl, error) {
 			return nil, err
 		}
 		s.lossAcked = receipt.LossGeneration
+		s.lastLossReceipt = proto.Clone(receipt).(*data.RawPacketReceipt)
 		s.losses = nil
 	}
 	select {

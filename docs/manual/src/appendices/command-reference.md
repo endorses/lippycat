@@ -766,12 +766,13 @@ lc hunt [flags]
 | `--buffer-size`                   | `-b`  | int      | `10000`                         | Internal packet buffer size                                     |
 | `--sip-buffer-size`               |       | int      | `0`                             | SIP priority size; 0 automatically matches `--buffer-size`      |
 | `--batch-size`                    |       | int      | `64`                            | Packets per batch                                               |
-| `--batch-timeout`                 |       | duration | `100ms`                         | Maximum batch wait time                                         |
+| `--batch-timeout`                 |       | int      | `100`                           | Maximum batch wait time in milliseconds                         |
+| `--slow-interval-ms`              |       | int      | `100`                           | Minimum SLOW data admission spacing in milliseconds             |
 | `--batch-queue-size`              |       | int      | `1000`                          | Batch queue depth (0 defaults to 1000)                          |
 | `--pcap-buffer-size`              |       | int      | `16777216`                      | PCAP kernel buffer size (bytes)                                 |
 | `--disk-buffer`                   |       | bool     | `false`                         | Enable disk-based buffer for backpressure                       |
 | `--disk-buffer-dir`               |       | string   |                                 | Directory for disk buffer files                                 |
-| `--disk-buffer-max-mb`            |       | int      | `1024`                          | Maximum disk buffer size (MB)                                   |
+| `--disk-buffer-max-mb`            |       | int      | `1024`                          | Disk buffer limit (binary MiB; 0 selects 1024)                  |
 | `--enable-voip-filter`            |       | bool     | `false`                         | Enable VoIP packet filtering                                    |
 | `--gpu-backend`                   | `-g`  | string   | `auto`                          | GPU backend                                                     |
 | `--gpu-batch-size`                |       | int      | `100`                           | Packets per GPU batch                                           |
@@ -781,6 +782,8 @@ lc hunt [flags]
 | `--insecure`                      |       | bool     | `false`                         | Disable TLS                                                     |
 
 Plus [TLS Client Flags](#tls-client-flags) (`--tls-ca`, `--tls-cert`, `--tls-key`, `--tls-skip-verify`).
+
+See [Hunter Resource Settings](config-reference.md#hunter-resource-settings) for strict syntax, source precedence, bounds, and automatic values.
 
 See [Chapter 7: Edge Capture with `lc hunt`](../part3-distributed/hunt.md).
 

@@ -13,6 +13,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/constants"
 	"github.com/endorses/lippycat/internal/pkg/hunter/buffer"
+	"github.com/endorses/lippycat/internal/pkg/hunter/pacing"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
@@ -127,26 +128,17 @@ type Config struct {
 	// Zero uses constants.DefaultSendTimeout.
 	SendTimeout time.Duration
 
-	// Clock is injectable for deterministic pacing tests. Nil uses wall time.
+	// Clock is injectable for deterministic pacing tests. Nil uses monotonic live time.
 	Clock Clock
+	// AdmissionLimiter is shared by successive senders for one capture lifetime.
+	// Its clock must match Clock. Nil creates a sender-local limiter.
+	AdmissionLimiter *pacing.Limiter
+	// DeferAdmission requires ReleaseAdmission after initial policy and flow.
+	DeferAdmission bool
 }
 
-// Ticker is the subset of time.Ticker used by the sender.
-type Ticker interface {
-	Chan() <-chan time.Time
-	Stop()
-}
-
-// Clock creates reusable tickers without a timer or goroutine per batch.
-type Clock interface {
-	NewTicker(time.Duration) Ticker
-}
-
-type realClock struct{}
-type realTicker struct{ *time.Ticker }
-
-func (realClock) NewTicker(d time.Duration) Ticker { return realTicker{time.NewTicker(d)} }
-func (t realTicker) Chan() <-chan time.Time        { return t.C }
+// Clock is injectable for monotonic sender pacing.
+type Clock = pacing.Clock
 
 // Manager handles packet batching and forwarding to processor
 type Manager struct {
@@ -159,6 +151,8 @@ type Manager struct {
 	streamMu        sync.Mutex
 	streamReady     chan struct{}
 	streamReadyOnce sync.Once
+	admissionReady  chan struct{}
+	admissionOnce   sync.Once
 
 	// Batching
 	batchMu       sync.Mutex
@@ -180,8 +174,8 @@ type Manager struct {
 	flowControlState atomic.Int32  // FlowControl enum value
 	paused           atomic.Bool   // Whether sending is paused
 	flowChanged      chan struct{} // wakes the sender when transmission policy changes
-	slowSendInterval time.Duration
 	clock            Clock
+	pacer            *pacing.Limiter
 
 	// Connection health tracking
 	consecutiveFailures atomic.Int32 // Track consecutive send failures
@@ -208,13 +202,13 @@ type Manager struct {
 // The queue is provided externally to survive reconnections
 func New(config Config, statsCollector StatsCollector, packetBufferProv PacketBufferProvider, connCtx context.Context, batchQueue chan *pipeline.PacketBatch) *Manager {
 	if config.SlowSendInterval <= 0 {
-		config.SlowSendInterval = 25 * time.Millisecond
+		config.SlowSendInterval = 100 * time.Millisecond
 	}
 	if config.SendTimeout <= 0 {
 		config.SendTimeout = constants.DefaultSendTimeout
 	}
 	if config.Clock == nil {
-		config.Clock = realClock{}
+		config.Clock = pacing.RealClock{}
 	}
 	m := &Manager{
 		config:            config,
@@ -224,11 +218,19 @@ func New(config Config, statsCollector StatsCollector, packetBufferProv PacketBu
 		connCtx:           connCtx,
 		batchQueue:        batchQueue, // Use provided persistent queue
 		flowChanged:       make(chan struct{}, 1),
-		slowSendInterval:  config.SlowSendInterval,
 		clock:             config.Clock,
 		streamReady:       make(chan struct{}),
+		admissionReady:    make(chan struct{}),
+		pacer:             config.AdmissionLimiter,
 		capturePolicy:     append([]byte(nil), config.InitialCapturePolicy...),
 		captureGeneration: captureGenerations.Add(1),
+	}
+
+	if m.pacer == nil {
+		m.pacer = pacing.New(config.Clock, config.SlowSendInterval)
+	}
+	if !config.DeferAdmission {
+		m.ReleaseAdmission()
 	}
 
 	var radiusErr error
@@ -273,6 +275,59 @@ func (m *Manager) SetStream(stream data.DataService_StreamPacketsClient) {
 	m.streamMu.Unlock()
 	if stream != nil {
 		m.streamReadyOnce.Do(func() { close(m.streamReady) })
+	}
+}
+
+// ReleaseAdmission releases data only after attachment, initial flow and policy
+// are coherent. It is safe to call repeatedly; cancellation keeps failed setup
+// from consuming the persistent queue or retained spool.
+func (m *Manager) ReleaseAdmission() {
+	m.admissionOnce.Do(func() { close(m.admissionReady) })
+}
+
+func (m *Manager) waitAdmission() bool {
+	for _, ready := range []<-chan struct{}{m.streamReady, m.admissionReady} {
+		select {
+		case <-m.connCtx.Done():
+			return false
+		case <-ready:
+		}
+	}
+	return m.connCtx.Err() == nil
+}
+
+// waitDataAdmission always recomputes from the last actual data admission.
+// Timer cancellation and control changes cannot leave a stale buffered tick.
+func (m *Manager) waitDataAdmission(ctx context.Context) error {
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		state := m.GetFlowControlState()
+		if state == data.FlowControl_FLOW_PAUSE {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-m.flowChanged:
+			}
+			continue
+		}
+		if state != data.FlowControl_FLOW_SLOW {
+			return nil
+		}
+		remaining := m.pacer.Remaining()
+		if remaining <= 0 {
+			return nil
+		}
+		timer := m.clock.NewTimer(remaining)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-m.flowChanged:
+			timer.Stop()
+		case <-timer.Chan():
+		}
 	}
 }
 
@@ -639,37 +694,18 @@ func (m *Manager) WithCaptureBoundary(apply func() error) error {
 func (m *Manager) durableSender() {
 	defer m.senderWg.Done()
 	defer m.closeStream()
-	select {
-	case <-m.connCtx.Done():
+	if !m.waitAdmission() {
 		return
-	case <-m.streamReady:
 	}
 	m.streamMu.Lock()
 	stream := m.stream
 	m.streamMu.Unlock()
-	slow := m.clock.NewTicker(m.slowSendInterval)
-	defer slow.Stop()
 	wait := func(ctx context.Context) error {
-		for {
-			if m.paused.Load() {
-				select {
-				case <-ctx.Done():
-					return ctx.Err()
-				case <-m.flowChanged:
-				}
-				continue
-			}
-			if m.GetFlowControlState() == data.FlowControl_FLOW_SLOW {
-				select {
-				case <-ctx.Done():
-					return ctx.Err()
-				case <-m.flowChanged:
-					continue
-				case <-slow.Chan():
-				}
-			}
-			return nil
+		if err := m.waitDataAdmission(ctx); err != nil {
+			return err
 		}
+		m.pacer.Admit()
+		return nil
 	}
 	for m.connCtx.Err() == nil {
 		count, err := m.config.DurableSendNext(m.connCtx, stream, wait)
@@ -713,8 +749,9 @@ func (m *Manager) writeBatchToDisk(batch *pipeline.PacketBatch) {
 func (m *Manager) batchSender() {
 	defer m.senderWg.Done()
 	defer m.closeStream()
-	slowTicker := m.clock.NewTicker(m.slowSendInterval)
-	defer slowTicker.Stop()
+	if !m.waitAdmission() {
+		return
+	}
 
 	// Create ticker for checking disk buffer (only if enabled)
 	var diskCheckTicker *time.Ticker
@@ -728,14 +765,8 @@ func (m *Manager) batchSender() {
 	var pending *pipeline.PacketBatch
 	for {
 		if pending != nil && !m.paused.Load() {
-			if m.GetFlowControlState() == data.FlowControl_FLOW_SLOW {
-				select {
-				case <-m.connCtx.Done():
-					return
-				case <-m.flowChanged:
-					continue
-				case <-slowTicker.Chan():
-				}
+			if err := m.waitDataAdmission(m.connCtx); err != nil {
+				return
 			}
 			if !m.sendBatch(pending) {
 				return
@@ -815,6 +846,7 @@ func (m *Manager) sendBatch(batch *pipeline.PacketBatch) bool {
 	})
 	wireBatch, err := grpcadapter.ToPacketBatch(batch)
 	if err == nil {
+		m.pacer.Admit()
 		err = stream.Send(wireBatch)
 	}
 	timer.Stop()
@@ -966,7 +998,7 @@ func convertPacket(pktInfo capture.PacketInfo, matchedFilterIDs []string) *pipel
 		CaptureLength:          captureLen,
 		OriginalLength:         originalLen,
 		LinkType:               pktInfo.LinkType,
-		Source:                 pipeline.SourceProvenance{Kind: pipeline.SourceLiveCapture, NodeID: "", InterfaceName: pktInfo.Interface, CapturePolicyGeneration: capture.CapturePolicyGeneration(pkt)},
+		Source:                 pipeline.SourceProvenance{Kind: pipeline.SourceLiveCapture, NodeID: "", InterfaceName: pktInfo.Interface, InterfaceIndex: capture.CaptureInterfaceIndex(pkt), CapturePolicyGeneration: capture.CapturePolicyGeneration(pkt)},
 		Stages:                 stages,
 		MatchedFilterIDs:       matchedFilterIDs, // For LI correlation
 		DirectMatchedFilterIDs: append([]string(nil), matchedFilterIDs...),

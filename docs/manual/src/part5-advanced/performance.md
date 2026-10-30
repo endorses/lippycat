@@ -541,6 +541,8 @@ Processors track their internal load (PCAP write queue depth, upstream backlog) 
 | 70-90%              | PAUSE               | Stop sending      |
 | < 30% (after PAUSE) | RESUME              | Resume sending    |
 
+See [Hunter Flow Control](../part3-distributed/hunt.md#flow-control) for persistent SLOW pacing and `--slow-interval-ms`.
+
 If you see SLOW or PAUSE signals in processor logs ([Chapter 12](../part4-administration/operations.md)), the processor is becoming a bottleneck. Options:
 
 1. Add more processors and split hunters across them.

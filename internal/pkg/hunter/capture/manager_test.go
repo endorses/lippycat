@@ -10,6 +10,7 @@ import (
 	"github.com/endorses/lippycat/api/gen/management"
 	"github.com/endorses/lippycat/internal/pkg/bpfutil"
 	capturepkg "github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/capture/pcaptypes"
 	"github.com/google/gopacket/pcap"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -18,7 +19,9 @@ import (
 func TestRADIUSRestartBoundaryWaitsForOldCapture(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	m := New(Config{BufferSize: 8, SIPBufferSize: 3}, ctx)
+	m := New(Config{BufferSize: 8, SIPBufferSize: 3, CaptureInterfaces: func() []pcaptypes.PcapInterface {
+		return []pcaptypes.PcapInterface{&startupTestInterface{path: startupCapturePath(t, 0)}}
+	}}, ctx)
 	oldDone := make(chan struct{})
 	m.captureDone = oldDone
 	var lastOldPacket time.Time
@@ -38,7 +41,7 @@ func TestRADIUSRestartBoundaryWaitsForOldCapture(t *testing.T) {
 	select {
 	case <-m.captureDone:
 	case <-time.After(time.Second):
-		t.Fatal("empty replacement capture did not stop")
+		t.Fatal("replacement capture did not stop at EOF")
 	}
 }
 

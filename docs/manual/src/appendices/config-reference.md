@@ -418,7 +418,7 @@ Hunter nodes capture packets at the network edge and forward them to a processor
 | `hunter.sip_buffer_size`                | integer  | `0`                               | SIP priority-lane capacity; `0` automatically matches `hunter.buffer_size`.                                |
 | `hunter.batch_size`                     | integer  | `64`                              | Number of packets per gRPC batch to the processor.                                                         |
 | `hunter.batch_timeout_ms`               | integer  | `100`                             | Maximum time in ms to wait before sending an incomplete batch.                                             |
-| `hunter.batch_queue_size`               | integer  | `0`                               | Size of the batch send queue (0 = default).                                                                |
+| `hunter.batch_queue_size`               | integer  | `1000`                            | Batch send queue capacity; `0` selects 1000 batches.                                                       |
 | `hunter.no_filter_policy`               | string   | `"deny"`                          | Behavior when no processor filters are configured: `"allow"` forwards all packets, `"deny"` forwards none. |
 | `hunter.forward_mode`                   | string   | `"packets"`                       | Upstream representation: `"packets"` or `"events"`.                                                        |
 | `hunter.events.fallback_to_packets`     | boolean  | `false`                           | Explicitly allow packet fallback when event negotiation fails.                                             |
@@ -429,6 +429,23 @@ Hunter nodes capture packets at the network edge and forward them to a processor
 | `hunter.events.spool.exhaustion_policy` | string   | `"drop_oldest"`                   | `"drop_oldest"` or `"drop_new"`; losses are reported.                                                      |
 | `hunter.debug_listen`                   | string   | `""`                              | Optional pprof debug HTTP listen address. Loopback-only unless `hunter.debug_allow_non_loopback` is true.  |
 | `hunter.debug_allow_non_loopback`       | boolean  | `false`                           | Allow the pprof listener to bind non-loopback addresses.                                                   |
+
+#### Hunter Resource Settings {#hunter-resource-settings}
+
+Hunter resource settings below resolve explicit CLI flags, their documented environment variables, YAML, then defaults. CLI values, environment values, and quoted YAML strings require decimal digits without whitespace, signs, fractions, exponent notation, or units. Native YAML values must be integers; booleans, floats, lists, and mappings are rejected. The signed `pcap_buffer_size` exception permits a leading sign. Overflow is rejected before allocation, duration conversion, capture, or persistent-store initialization.
+
+| CLI flag               | YAML key                    | Environment variable                 | Default and unit      |
+| ---------------------- | --------------------------- | ------------------------------------ | --------------------- |
+| `--buffer-size`        | `hunter.buffer_size`        | `LIPPYCAT_HUNTER_BUFFER_SIZE`        | 10000 packets         |
+| `--sip-buffer-size`    | `hunter.sip_buffer_size`    | `LIPPYCAT_HUNTER_SIP_BUFFER_SIZE`    | 0 (automatic) packets |
+| `--batch-size`         | `hunter.batch_size`         | `LIPPYCAT_HUNTER_BATCH_SIZE`         | 64 packets            |
+| `--batch-timeout`      | `hunter.batch_timeout_ms`   | `LIPPYCAT_HUNTER_BATCH_TIMEOUT_MS`   | 100 milliseconds      |
+| `--batch-queue-size`   | `hunter.batch_queue_size`   | `LIPPYCAT_HUNTER_BATCH_QUEUE_SIZE`   | 1000 batches          |
+| `--slow-interval-ms`   | `hunter.slow_interval_ms`   | `LIPPYCAT_HUNTER_SLOW_INTERVAL_MS`   | 100 milliseconds      |
+| `--pcap-buffer-size`   | `pcap_buffer_size`          | `LIPPYCAT_PCAP_BUFFER_SIZE`          | 16777216 bytes        |
+| `--disk-buffer-max-mb` | `hunter.disk_buffer.max_mb` | `LIPPYCAT_HUNTER_DISK_BUFFER_MAX_MB` | 1024 binary MiB       |
+
+Packet-buffer and batch sizes, batch timeout, and SLOW interval must be positive. SIP capacity and batch queue accept `0` to select the regular capacity and 1000 batches respectively. Disk-buffer capacity uses binary MiB; `0` selects 1024 MiB. Nonpositive kernel-buffer values select 16777216 bytes; positive values must fit libpcap's signed 32-bit byte range. Aggregate buffer sizes and MiB-to-byte conversions are checked for overflow.
 
 #### Hunter TLS {#hunter-tls}
 
@@ -511,11 +528,11 @@ tap:
 
 When the connection to the processor is interrupted, the hunter can buffer packets to disk:
 
-| Key                          | Type    | Default                      | Description                                      |
-| ---------------------------- | ------- | ---------------------------- | ------------------------------------------------ |
-| `hunter.disk_buffer.enabled` | boolean | `false`                      | Enable disk buffering for network interruptions. |
-| `hunter.disk_buffer.dir`     | string  | `"/var/tmp/lippycat-buffer"` | Directory for disk buffer files.                 |
-| `hunter.disk_buffer.max_mb`  | integer | `1024`                       | Maximum disk buffer size in MB.                  |
+| Key                          | Type    | Default                      | Description                                                   |
+| ---------------------------- | ------- | ---------------------------- | ------------------------------------------------------------- |
+| `hunter.disk_buffer.enabled` | boolean | `false`                      | Enable disk buffering for network interruptions.              |
+| `hunter.disk_buffer.dir`     | string  | `"/var/tmp/lippycat-buffer"` | Directory for disk buffer files.                              |
+| `hunter.disk_buffer.max_mb`  | integer | `1024`                       | Legacy disk buffer limit in binary MiB; `0` selects 1024 MiB. |
 
 ### `processor` — Processor Node {#processor--processor-node}
 

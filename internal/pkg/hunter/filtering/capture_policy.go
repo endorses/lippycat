@@ -202,6 +202,10 @@ func (m *Manager) checkAndAccountCaptureSnapshot(signed *management.SignedPolicy
 }
 
 func (m *Manager) installCaptureSnapshot(signed *management.SignedPolicySnapshot, filters []*management.Filter) error {
+	return m.installCaptureSnapshotWithHistoricalReplay(signed, filters, nil)
+}
+
+func (m *Manager) installCaptureSnapshotWithHistoricalReplay(signed *management.SignedPolicySnapshot, filters []*management.Filter, startReplay func() error) error {
 	encoded, err := proto.MarshalOptions{Deterministic: true}.Marshal(signed)
 	if err != nil {
 		return err
@@ -247,7 +251,11 @@ func (m *Manager) installCaptureSnapshot(signed *management.SignedPolicySnapshot
 	m.mu.RLock()
 	coordinator := m.policyCoordinator
 	m.mu.RUnlock()
-	if owner, ok := coordinator.(captureSnapshotCoordinator); ok {
+	if scoped, ok := coordinator.(interface {
+		ApplyCaptureSnapshotWithHistoricalReplay([]byte, func() error, func() error) error
+	}); ok && startReplay != nil {
+		err = scoped.ApplyCaptureSnapshotWithHistoricalReplay(encoded, apply, startReplay)
+	} else if owner, ok := coordinator.(captureSnapshotCoordinator); ok {
 		err = owner.ApplyCaptureSnapshot(encoded, apply)
 	} else {
 		err = apply()

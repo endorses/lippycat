@@ -170,6 +170,36 @@ func (m *Matcher) Match(observed string) (matched string, ok bool) {
 	return "", false
 }
 
+// MatchAll returns every independently matching suffix, longest first. Boolean
+// consumers can retain Match's early exit; attribution must not choose just one
+// purpose when overlapping watched numbers match the same observation.
+func (m *Matcher) MatchAll(observed string) []string {
+	state := m.state.Load()
+	if len(state.watchlist) == 0 {
+		return nil
+	}
+	digits := NormalizeToDigits(observed)
+	if len(digits) < state.minLength {
+		return nil
+	}
+	var matches []string
+	for _, length := range state.lengths {
+		if length > len(digits) {
+			continue
+		}
+		if length < state.minLength {
+			break
+		}
+		suffix := digits[len(digits)-length:]
+		if state.bloom.TestString(suffix) {
+			if _, exists := state.watchlist[suffix]; exists {
+				matches = append(matches, suffix)
+			}
+		}
+	}
+	return matches
+}
+
 // MatchWithDetails returns detailed match information including the observed digits.
 func (m *Matcher) MatchWithDetails(observed string) (MatchResult, bool) {
 	state := m.state.Load()

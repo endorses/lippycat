@@ -35,8 +35,12 @@ func ResetFromPacketInfo(e *pipeline.PacketEnvelope, info capture.PacketInfo, ki
 		}
 	}
 	e.ResetDecodedPacket(info.Packet, linkType)
+	interfaceIndex := capture.CaptureInterfaceIndex(info.Packet)
+	if sourceKind == pipeline.SourcePCAPReplay {
+		interfaceIndex = info.SourceInterfaceID
+	}
 	e.RADIUS = info.RADIUS.Clone()
-	e.Source = pipeline.SourceProvenance{Kind: sourceKind, InterfaceName: info.Interface, InputFile: info.SourcePath, InterfaceIndex: info.SourceInterfaceID, ArgumentIndex: info.SourceIndex, LogicalSequence: info.SourceSequence, PacketProvenance: info.Provenance}
+	e.Source = pipeline.SourceProvenance{Kind: sourceKind, InterfaceName: info.Interface, InputFile: info.SourcePath, InterfaceIndex: interfaceIndex, ArgumentIndex: info.SourceIndex, LogicalSequence: info.SourceSequence, PacketProvenance: info.Provenance}
 	e.Source.CapturePolicyGeneration = capture.CapturePolicyGeneration(info.Packet)
 }
 
@@ -47,7 +51,11 @@ func ToPacketInfo(e *pipeline.PacketEnvelope) capture.PacketInfo {
 	if e == nil {
 		return capture.PacketInfo{}
 	}
-	return capture.PacketInfo{RADIUS: e.RADIUS.Clone(), Packet: e.Packet(), LinkType: e.LinkType, Interface: e.Source.InterfaceName, SourcePath: e.Source.InputFile, SourceIndex: e.Source.ArgumentIndex, SourceSequence: e.Source.LogicalSequence, SourceInterfaceID: e.Source.InterfaceIndex, Provenance: e.Source.PacketProvenance}
+	info := capture.PacketInfo{RADIUS: e.RADIUS.Clone(), Packet: e.Packet(), LinkType: e.LinkType, Interface: e.Source.InterfaceName, SourcePath: e.Source.InputFile, SourceIndex: e.Source.ArgumentIndex, SourceSequence: e.Source.LogicalSequence, Provenance: e.Source.PacketProvenance}
+	if e.Source.Kind == pipeline.SourcePCAPReplay {
+		info.SourceInterfaceID = e.Source.InterfaceIndex
+	}
+	return info
 }
 
 // ForEach normalizes a local capture stream at its ingress boundary and invokes

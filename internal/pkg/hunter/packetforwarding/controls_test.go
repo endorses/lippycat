@@ -69,6 +69,8 @@ func TestRawInitialControlOnlyReadiness(t *testing.T) {
 func TestRawPresenceVariantsAndWholeEnvelopeValidation(t *testing.T) {
 	signer, verifier := rawAuthority(t)
 	config := packetspool.Config{Directory: filepath.Join(t.TempDir(), "spool"), SourceID: "hunter", DestinationID: "central", AckScope: "central", Protection: "private"}
+	now := time.Now()
+	config.Clock = func() time.Time { return now }
 	require.NoError(t, packetspool.Initialize(config))
 	spool, err := packetspool.Open(config)
 	require.NoError(t, err)
@@ -123,6 +125,32 @@ func TestRawPresenceVariantsAndWholeEnvelopeValidation(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, data.FlowControl_FLOW_PAUSE, ctrl.FlowControl)
 	require.Zero(t, spool.Status().PendingRecords)
+	// An exact replay of the committed signed receipt is harmless, including
+	// while a later batch is outstanding. It must not retire that later batch.
+	_, err = spool.Enqueue(&data.PacketBatch{HunterId: "hunter", Packets: []*data.CapturedPacket{{Data: []byte{2}}}})
+	require.NoError(t, err)
+	later, err := spool.BatchesAfter(0, 1)
+	require.NoError(t, err)
+	s.expected = proto.Clone(later[0]).(*data.PacketBatch)
+	committed := spool.Status()
+	_, err = s.Recv()
+	require.NoError(t, err)
+	require.Equal(t, committed, spool.Status())
+	require.Equal(t, later[0], s.expected)
+	require.Equal(t, batch.Sequence, s.acked)
+	// Invalid controls remain invalid even when the receipt is already known.
+	wire.control.Control = &data.StreamControl{FlowControl: data.FlowControl(99)}
+	_, err = s.Recv()
+	require.Error(t, err)
+	require.Equal(t, committed, spool.Status())
+	require.Equal(t, data.FlowControl_FLOW_PAUSE, s.flow)
+	// A changed signature is not the authenticated duplicate cached locally.
+	wire.control.Control = nil
+	wire.control.Receipt = proto.Clone(receipt).(*data.RawPacketReceipt)
+	wire.control.Receipt.Signature[0] ^= 1
+	_, err = s.Recv()
+	require.Error(t, err)
+	require.Equal(t, committed, spool.Status())
 	// An unsigned ordinary ACK cannot make progress even after a valid receipt.
 	wire.control = &data.ReliablePacketControl{ProtocolVersion: 1, Identity: identity, Control: &data.StreamControl{AckSequence: batch.Sequence}}
 	_, err = s.Recv()

@@ -13,6 +13,7 @@ import (
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
+	"github.com/endorses/lippycat/internal/testutil/manualclock"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 	"github.com/stretchr/testify/assert"
@@ -36,15 +37,6 @@ type recordingStream struct {
 	sequences []uint64
 	sent      chan struct{}
 }
-
-type fakeTicker struct{ ch chan time.Time }
-
-func (t *fakeTicker) Chan() <-chan time.Time { return t.ch }
-func (*fakeTicker) Stop()                    {}
-
-type fakeClock struct{ ticker *fakeTicker }
-
-func (c *fakeClock) NewTicker(time.Duration) Ticker { return c.ticker }
 
 func (s *recordingStream) Send(batch *data.PacketBatch) error {
 	s.mu.Lock()
@@ -421,8 +413,7 @@ func TestSlowPacesSenderWithoutBlockingBatching(t *testing.T) {
 func TestLongDurationFlowTransitionsWithFakeClock(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	ticker := &fakeTicker{ch: make(chan time.Time, 8)}
-	clock := &fakeClock{ticker: ticker}
+	clock := manualclock.New()
 	queue := make(chan *pipeline.PacketBatch, 8)
 	m := New(Config{BatchSize: 1, SlowSendInterval: time.Second, Clock: clock}, &flowStats{}, nil, ctx, queue)
 	stream := &recordingStream{ctx: ctx, sent: make(chan struct{}, 8)}
@@ -442,9 +433,8 @@ func TestLongDurationFlowTransitionsWithFakeClock(t *testing.T) {
 	}
 
 	m.HandleFlowControl(&data.StreamControl{FlowControl: data.FlowControl_FLOW_SLOW})
-	base := time.Unix(0, 0)
 	for day := 1; day <= 3; day++ {
-		ticker.ch <- base.Add(time.Duration(day) * 24 * time.Hour)
+		clock.Advance(24 * time.Hour)
 		select {
 		case <-stream.sent:
 		case <-time.After(time.Second):

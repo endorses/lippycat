@@ -35,7 +35,7 @@ func startSSHHunter(t *testing.T, address, certificate, key string) (*Hunter, fu
 	t.Helper()
 	policy := eventconfig.Default()
 	policy.Inventory.Enabled = false
-	h, err := New(Config{HunterID: "ssh-edge", ProcessorAddr: address, ForwardMode: "events", EventAnalysis: &policy, EventDeliveryProfile: "memory_only", EventSpoolDir: t.TempDir(), BufferSize: 4096, BatchSize: 16, BatchTimeout: time.Millisecond,
+	h, err := New(Config{CaptureInterfaces: emptyPathCaptureInterfaces(t), HunterID: "ssh-edge", ProcessorAddr: address, ForwardMode: "events", EventAnalysis: &policy, EventDeliveryProfile: "memory_only", EventSpoolDir: t.TempDir(), BufferSize: 4096, BatchSize: 16, BatchTimeout: time.Millisecond,
 		TLSEnabled: true, TLSCAFile: certificate, TLSCertFile: certificate, TLSKeyFile: key, NoFilterPolicy: "allow", Failover: failover.Config{AttemptTimeout: time.Second, RetryInitial: 10 * time.Millisecond, RetryMax: 20 * time.Millisecond}})
 	require.NoError(t, err)
 	require.NoError(t, h.captureManager.PrepareBuffer())

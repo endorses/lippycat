@@ -5354,10 +5354,6 @@ msgid "`--disk-buffer-dir`"
 msgstr "`--disk-buffer-dir`"
 
 #: src/appendices/command-reference.md:758
-msgid "Maximum disk buffer size (MB)"
-msgstr "Maximale Größe des Festplattenpuffers (MB)"
-
-#: src/appendices/command-reference.md:758
 msgid "`--disk-buffer-max-mb`"
 msgstr "`--disk-buffer-max-mb`"
 
@@ -8333,10 +8329,6 @@ msgid "`hunter.batch_timeout_ms`"
 msgstr "`hunter.batch_timeout_ms`"
 
 #: src/appendices/config-reference.md:410
-msgid "Size of the batch send queue (0 = default)."
-msgstr "Größe der Batch-Sendewarteschlange (0 = Standardwert)."
-
-#: src/appendices/config-reference.md:410
 msgid "`hunter.batch_queue_size`"
 msgstr "`hunter.batch_queue_size`"
 
@@ -8832,10 +8824,6 @@ msgstr "`\"/var/tmp/lippycat-buffer\"`"
 #: src/appendices/config-reference.md:503
 msgid "`hunter.disk_buffer.dir`"
 msgstr "`hunter.disk_buffer.dir`"
-
-#: src/appendices/config-reference.md:504
-msgid "Maximum disk buffer size in MB."
-msgstr "Maximale Größe des Festplattenpuffers in MB."
 
 #: src/appendices/config-reference.md:504
 msgid "`hunter.disk_buffer.max_mb`"
@@ -16320,10 +16308,6 @@ msgstr "Pakete pro gRPC-Batch (Standard: 64)"
 msgid "Batch send timeout in ms (default: 100)"
 msgstr "Batch-Sendezeitlimit in ms (Standard: 100)"
 
-#: src/part3-distributed/hunt.md:61
-msgid "Batch queue buffer (default: 1000)"
-msgstr "Batch-Warteschlangenpuffer (Standard: 1000)"
-
 #: src/part3-distributed/hunt.md:62
 msgid "TLS certificates"
 msgstr "TLS-Zertifikate"
@@ -16712,10 +16696,6 @@ msgid "`CONTINUE`"
 msgstr "`CONTINUE`"
 
 #: src/part3-distributed/hunt.md:330
-msgid "Increase batch timeout"
-msgstr "Batch-Zeitlimit erhöhen"
-
-#: src/part3-distributed/hunt.md:330
 msgid "Processor queue 30-70% full"
 msgstr "Prozessorwarteschlange zu 30–70 % gefüllt"
 
@@ -16910,12 +16890,6 @@ msgid ""
 msgstr ""
 "`--disk-buffer-dir` — Pufferverzeichnis (Standard: `/var/tmp/lippycat-"
 "buffer`)"
-
-#: src/part3-distributed/hunt.md:371
-msgid "`--disk-buffer-max-mb` — maximum disk usage in MB (default: 1024)"
-msgstr ""
-"`--disk-buffer-max-mb` — maximal belegter Speicherplatz in MB (Standard: "
-"1024)"
 
 #: src/part3-distributed/hunt.md:373
 msgid "Circuit Breaker"
@@ -38754,21 +38728,6 @@ msgstr ""
 "Verwenden Sie eine Umgebungsvariable, damit der Schlüssel nicht direkt in "
 "einem Befehlsargument steht:"
 
-#: src/part5-advanced/security.md:525
-msgid ""
-"Hunters validate API keys and load TLS certificates, keys, and trust "
-"roots before opening capture, initializing persistent state, or starting "
-"VoIP admission. Explicit TLS settings cannot be combined with `--"
-"insecure`. With `LIPPYCAT_PRODUCTION=true` (case-insensitive), hunters "
-"reject both `--insecure` and `--tls-skip-verify`."
-msgstr ""
-"Hunter validieren API-Schlüssel und laden TLS-Zertifikate, Schlüssel und "
-"Vertrauensanker, bevor sie die Paketerfassung öffnen, persistenten "
-"Zustand initialisieren oder die VoIP-Zulassung starten. Explizite TLS-"
-"Einstellungen können nicht mit `--insecure` kombiniert werden. Bei "
-"`LIPPYCAT_PRODUCTION=true` (ohne Beachtung der Groß- und Kleinschreibung) "
-"weisen Hunter sowohl `--insecure` als auch `--tls-skip-verify` zurück."
-
 #: src/part5-advanced/troubleshooting.md:1113
 msgid ""
 "Place the config file in one of the expected locations under the "
@@ -38828,3 +38787,300 @@ msgid "Optional API key for processor authentication; requires TLS."
 msgstr ""
 "Optionaler API-Schlüssel zur Authentifizierung am Prozessor; erfordert "
 "TLS."
+
+#: src/part3-distributed/hunt.md:61
+msgid "Batch queue capacity (default: 1000; 0 = automatic 1000)"
+msgstr ""
+"Kapazität der Batch-Warteschlange (Standard: 1000; 0 = automatisch 1000)"
+
+#: src/part3-distributed/hunt.md:69
+msgid ""
+"Hunters report capture startup success only after every configured source "
+"has opened and installed its BPF filter. If any source or filter fails, "
+"startup stops locally and closes the entire generation before returning "
+"an error; no packets from that partial generation enter forwarding "
+"buffers. Source and operation remain visible in diagnostics, while "
+"sensitive backend and filter text stays redacted."
+msgstr ""
+"Hunter melden den erfolgreichen Start der Paketerfassung erst, nachdem "
+"jede konfigurierte Quelle geöffnet und ihr BPF-Filter installiert wurde. "
+"Scheitert eine Quelle oder ein Filter, wird der Start lokal abgebrochen "
+"und die gesamte Generation geschlossen, bevor ein Fehler zurückgegeben "
+"wird; keine Pakete aus dieser unvollständigen Generation gelangen in die "
+"Weiterleitungspuffer. Quelle und Vorgang bleiben in Diagnosen sichtbar, "
+"während sensible Backend- und Filtertexte ausgeblendet werden."
+
+#: src/part3-distributed/hunt.md:379
+msgid "Space data send admissions"
+msgstr "Datenübermittlungen mit zeitlichem Abstand zulassen"
+
+#: src/part3-distributed/hunt.md:385
+msgid ""
+"`--slow-interval-ms` sets the minimum spacing between data-batch send "
+"admissions during `SLOW` (default: 100 milliseconds). The first admission "
+"without prior send history is immediate; subsequent admissions use the "
+"last actual admission time, without an idle timer burst. `CONTINUE` and "
+"`RESUME` remove the delay; `PAUSE` blocks data admission, and returning "
+"to `SLOW` retains the deadline. Packet and event forwarding preserve this "
+"timing across reconnects within the running hunter. Pacing waits end on "
+"cancellation; event loss-only records bypass the SLOW data timer."
+msgstr ""
+"`--slow-interval-ms` legt den Mindestabstand zwischen Zulassungen zum "
+"Senden von Daten-Batches während `SLOW` fest (Standard: 100 "
+"Millisekunden). Die erste Zulassung ohne vorherige Übermittlung erfolgt "
+"sofort; spätere Zulassungen verwenden den Zeitpunkt der letzten "
+"tatsächlichen Zulassung, ohne einen Sendestoß durch einen Leerlauf-Timer. "
+"`CONTINUE` und `RESUME` entfernen die Verzögerung; `PAUSE` blockiert die "
+"Datenzulassung, und die Rückkehr zu `SLOW` behält die Frist bei. Paket- "
+"und Ereignisweiterleitung bewahren diese Zeitsteuerung bei erneuten "
+"Verbindungen innerhalb des laufenden Hunters. Taktungswartezeiten enden "
+"bei Abbruch; Ereignisdatensätze, die ausschließlich Verluste melden, "
+"umgehen den SLOW-Datentimer."
+
+#: src/part3-distributed/hunt.md:422
+msgid ""
+"`--disk-buffer-max-mb` — maximum disk usage in binary MiB (default: 1024; "
+"`0` selects 1024)"
+msgstr ""
+"`--disk-buffer-max-mb` — maximale Datenträgernutzung in binären MiB "
+"(Standard: 1024; `0` wählt 1024)"
+
+#: src/part3-distributed/hunt.md:432
+msgid ""
+"See [Hunter Resource Settings](../appendices/config-reference.md#hunter-"
+"resource-settings) for flag, environment, and YAML sources, strict "
+"integer syntax, units, and automatic values."
+msgstr ""
+"Unter [Hunter-Ressourceneinstellungen](../appendices/config-"
+"reference.md#hunter-resource-settings) werden Flags, Umgebungsvariablen "
+"und YAML als Quellen sowie die strenge Ganzzahlsyntax, Einheiten und "
+"automatischen Werte erläutert."
+
+#: src/part3-distributed/hunt.md:569
+msgid ""
+"Application-filter attribution includes every matching rule ID for "
+"overlapping exact IP and CIDR rules, distinct phone rules sharing or "
+"overlapping suffixes, and multiple TLS fingerprint rules with the same "
+"value. An ID appears once even when both endpoints or repeated headers "
+"match. Each packet is evaluated against one stable policy snapshot, so a "
+"concurrent replacement cannot mix rule generations."
+msgstr ""
+"Die Zuordnung durch Anwendungsfilter umfasst jede passende Regel-ID bei "
+"überlappenden exakten IP- und CIDR-Regeln, verschiedenen Telefonregeln "
+"mit gleichen oder überlappenden Suffixen sowie mehreren TLS-"
+"Fingerabdruckregeln mit demselben Wert. Eine ID erscheint nur einmal, "
+"auch wenn beide Endpunkte oder wiederholte Header passen. Jedes Paket "
+"wird anhand eines stabilen Richtlinien-Snapshots ausgewertet, sodass ein "
+"gleichzeitiger Austausch keine Regelgenerationen vermischen kann."
+
+#: src/part5-advanced/security.md:525
+msgid ""
+"Hunters validate API keys and load TLS certificates, keys, and trust "
+"roots before opening capture, initializing persistent state, or starting "
+"VoIP admission. TLS credential/trust paths, TLS server-name overrides, "
+"and enabled certificate-verification skipping cannot be combined with `--"
+"insecure`. With `LIPPYCAT_PRODUCTION=true` (case-insensitive), hunters "
+"reject both `--insecure` and `--tls-skip-verify`."
+msgstr ""
+"Hunter validieren API-Schlüssel und laden TLS-Zertifikate, Schlüssel und "
+"Vertrauensanker, bevor sie die Paketerfassung öffnen, persistenten "
+"Zustand initialisieren oder die VoIP-Zulassung starten. Pfade für TLS-"
+"Zugangsdaten und Vertrauensanker, TLS-Servernamenüberschreibungen und das "
+"aktivierte Überspringen der Zertifikatsprüfung können nicht mit `--"
+"insecure` kombiniert werden. Bei `LIPPYCAT_PRODUCTION=true` (ohne "
+"Beachtung der Groß- und Kleinschreibung) weisen Hunter sowohl `--"
+"insecure` als auch `--tls-skip-verify` zurück."
+
+#: src/part5-advanced/performance.md:544
+msgid ""
+"See [Hunter Flow Control](../part3-distributed/hunt.md#flow-control) for "
+"persistent SLOW pacing and `--slow-interval-ms`."
+msgstr ""
+"Unter [Hunter-Flusskontrolle](../part3-distributed/hunt.md#flow-control) "
+"werden die anhaltende SLOW-Taktung und `--slow-interval-ms` erläutert."
+
+#: src/appendices/command-reference.md:769
+msgid "Maximum batch wait time in milliseconds"
+msgstr "Maximale Batch-Wartezeit in Millisekunden"
+
+#: src/appendices/command-reference.md:770
+#: src/appendices/config-reference.md:444
+msgid "`--slow-interval-ms`"
+msgstr "`--slow-interval-ms`"
+
+#: src/appendices/command-reference.md:770
+msgid "Minimum SLOW data admission spacing in milliseconds"
+msgstr "Mindestabstand der SLOW-Datenzulassung in Millisekunden"
+
+#: src/appendices/command-reference.md:775
+msgid "Disk buffer limit (binary MiB; 0 selects 1024)"
+msgstr "Limit des Datenträgerpuffers (binäre MiB; 0 wählt 1024)"
+
+#: src/appendices/command-reference.md:786
+msgid ""
+"See [Hunter Resource Settings](config-reference.md#hunter-resource-"
+"settings) for strict syntax, source precedence, bounds, and automatic "
+"values."
+msgstr ""
+"Unter [Hunter-Ressourceneinstellungen](config-reference.md#hunter-"
+"resource-settings) werden die strenge Syntax, Quellenpriorität, Grenzen "
+"und automatischen Werte erläutert."
+
+#: src/appendices/config-reference.md:421
+msgid "Batch send queue capacity; `0` selects 1000 batches."
+msgstr "Kapazität der Batch-Sendewarteschlange; `0` wählt 1000 Batches."
+
+#: src/appendices/config-reference.md:433
+msgid "Hunter Resource Settings"
+msgstr "Hunter-Ressourceneinstellungen"
+
+#: src/appendices/config-reference.md:435
+msgid ""
+"Hunter resource settings below resolve explicit CLI flags, their "
+"documented environment variables, YAML, then defaults. CLI values, "
+"environment values, and quoted YAML strings require decimal digits "
+"without whitespace, signs, fractions, exponent notation, or units. Native "
+"YAML values must be integers; booleans, floats, lists, and mappings are "
+"rejected. The signed `pcap_buffer_size` exception permits a leading sign. "
+"Overflow is rejected before allocation, duration conversion, capture, or "
+"persistent-store initialization."
+msgstr ""
+"Die folgenden Hunter-Ressourceneinstellungen werden in der Reihenfolge "
+"explizite CLI-Flags, dokumentierte Umgebungsvariablen, YAML und "
+"Standardwerte aufgelöst. CLI-Werte, Umgebungswerte und YAML-Zeichenfolgen "
+"in Anführungszeichen erfordern Dezimalziffern ohne Leerzeichen, "
+"Vorzeichen, Brüche, Exponentialschreibweise oder Einheiten. Native YAML-"
+"Werte müssen Ganzzahlen sein; boolesche Werte, Gleitkommazahlen, Listen "
+"und Zuordnungen werden abgelehnt. Die vorzeichenbehaftete Ausnahme "
+"`pcap_buffer_size` erlaubt ein führendes Vorzeichen. Überläufe werden vor "
+"Speicherzuweisung, Umrechnung in Zeitspannen, Paketerfassung oder "
+"Initialisierung persistenter Speicher abgelehnt."
+
+#: src/appendices/config-reference.md:437
+msgid "Default and unit"
+msgstr "Standard und Einheit"
+
+#: src/appendices/config-reference.md:439
+msgid "`LIPPYCAT_HUNTER_BUFFER_SIZE`"
+msgstr "`LIPPYCAT_HUNTER_BUFFER_SIZE`"
+
+#: src/appendices/config-reference.md:439
+msgid "10000 packets"
+msgstr "10000 Pakete"
+
+#: src/appendices/config-reference.md:440
+msgid "`LIPPYCAT_HUNTER_SIP_BUFFER_SIZE`"
+msgstr "`LIPPYCAT_HUNTER_SIP_BUFFER_SIZE`"
+
+#: src/appendices/config-reference.md:440
+msgid "0 (automatic) packets"
+msgstr "0 (automatisch) Pakete"
+
+#: src/appendices/config-reference.md:441
+msgid "`LIPPYCAT_HUNTER_BATCH_SIZE`"
+msgstr "`LIPPYCAT_HUNTER_BATCH_SIZE`"
+
+#: src/appendices/config-reference.md:441
+msgid "64 packets"
+msgstr "64 Pakete"
+
+#: src/appendices/config-reference.md:442
+msgid "`LIPPYCAT_HUNTER_BATCH_TIMEOUT_MS`"
+msgstr "`LIPPYCAT_HUNTER_BATCH_TIMEOUT_MS`"
+
+#: src/appendices/config-reference.md:442
+#: src/appendices/config-reference.md:444
+msgid "100 milliseconds"
+msgstr "100 Millisekunden"
+
+#: src/appendices/config-reference.md:443
+msgid "`LIPPYCAT_HUNTER_BATCH_QUEUE_SIZE`"
+msgstr "`LIPPYCAT_HUNTER_BATCH_QUEUE_SIZE`"
+
+#: src/appendices/config-reference.md:443
+msgid "1000 batches"
+msgstr "1000 Batches"
+
+#: src/appendices/config-reference.md:444
+msgid "`hunter.slow_interval_ms`"
+msgstr "`hunter.slow_interval_ms`"
+
+#: src/appendices/config-reference.md:444
+msgid "`LIPPYCAT_HUNTER_SLOW_INTERVAL_MS`"
+msgstr "`LIPPYCAT_HUNTER_SLOW_INTERVAL_MS`"
+
+#: src/appendices/config-reference.md:445
+msgid "`LIPPYCAT_PCAP_BUFFER_SIZE`"
+msgstr "`LIPPYCAT_PCAP_BUFFER_SIZE`"
+
+#: src/appendices/config-reference.md:445
+msgid "16777216 bytes"
+msgstr "16777216 Bytes"
+
+#: src/appendices/config-reference.md:446
+msgid "`LIPPYCAT_HUNTER_DISK_BUFFER_MAX_MB`"
+msgstr "`LIPPYCAT_HUNTER_DISK_BUFFER_MAX_MB`"
+
+#: src/appendices/config-reference.md:446
+msgid "1024 binary MiB"
+msgstr "1024 binäre MiB"
+
+#: src/appendices/config-reference.md:448
+msgid ""
+"Packet-buffer and batch sizes, batch timeout, and SLOW interval must be "
+"positive. SIP capacity and batch queue accept `0` to select the regular "
+"capacity and 1000 batches respectively. Disk-buffer capacity uses binary "
+"MiB; `0` selects 1024 MiB. Nonpositive kernel-buffer values select "
+"16777216 bytes; positive values must fit libpcap's signed 32-bit byte "
+"range. Aggregate buffer sizes and MiB-to-byte conversions are checked for "
+"overflow."
+msgstr ""
+"Paketpuffer- und Batch-Größen, Batch-Timeout und SLOW-Intervall müssen "
+"positiv sein. SIP-Kapazität und Batch-Warteschlange akzeptieren `0`, um "
+"die reguläre Kapazität beziehungsweise 1000 Batches auszuwählen. Die "
+"Kapazität des Datenträgerpuffers verwendet binäre MiB; `0` wählt 1024 "
+"MiB. Nichtpositive Kernel-Pufferwerte wählen 16777216 Bytes; positive "
+"Werte müssen in den vorzeichenbehafteten 32-Bit-Bytebereich von libpcap "
+"passen. Aggregierte Puffergrößen und Umrechnungen von MiB in Bytes werden "
+"auf Überlauf geprüft."
+
+#: src/appendices/config-reference.md:535
+msgid "Legacy disk buffer limit in binary MiB; `0` selects 1024 MiB."
+msgstr ""
+"Limit des bisherigen Datenträgerpuffers in binären MiB; `0` wählt 1024 "
+"MiB."
+
+#: src/part3-distributed/hunt.md:71
+msgid ""
+"Hunters retain a live source's interface index when the capture backend "
+"provides it. Missing indices remain unknown; no index is inferred from "
+"interface names or inner tunnel packets."
+msgstr ""
+"Hunter behalten den Schnittstellenindex einer Live-Quelle bei, wenn das "
+"Erfassungs-Backend ihn bereitstellt. Fehlende Indizes bleiben unbekannt; "
+"aus Schnittstellennamen oder inneren Tunnelpaketen wird kein Index "
+"abgeleitet."
+
+#: src/part3-distributed/hunt.md:73
+msgid ""
+"A processor registration response may omit its assigned hunter ID for "
+"legacy compatibility. A nonempty assigned ID must match the configured "
+"hunter ID; a mismatch stops setup before policy publication or connection "
+"readiness."
+msgstr ""
+"Eine Registrierungsantwort des Prozessors darf aus Kompatibilitätsgründen "
+"die zugewiesene Hunter-ID weglassen. Eine nichtleere zugewiesene ID muss "
+"mit der konfigurierten Hunter-ID übereinstimmen; eine Abweichung beendet "
+"die Einrichtung vor der Veröffentlichung der Richtlinie oder der "
+"Verbindungsbereitschaft."
+
+#: src/part3-distributed/hunt.md:376
+msgid ""
+"Reliable raw delivery accepts an exact repeat of the most recently "
+"committed signed batch or loss receipt in the current stream. Repeats do "
+"not grant custody again or clear newer outstanding work."
+msgstr ""
+"Die zuverlässige Rohdatenübermittlung akzeptiert eine exakte Wiederholung "
+"der zuletzt festgeschriebenen signierten Batch- oder Verlustbestätigung "
+"im aktuellen Stream. Wiederholungen erteilen keine erneute "
+"Verwahrungszusage und entfernen keine neueren ausstehenden Aufgaben."

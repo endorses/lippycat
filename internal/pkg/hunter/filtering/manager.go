@@ -167,8 +167,16 @@ func (m *Manager) ApplyPendingInitial() {
 }
 
 func (m *Manager) ApplyPendingInitialE() error {
+	return m.ApplyPendingInitialWithHistoricalReplay(nil)
+}
+
+// ApplyPendingInitialWithHistoricalReplay supplies a generation-bound replay
+// handoff only to the coordinator of a changed policy. The coordinator may use
+// it after fencing and closing the old producer, before draining its session.
+// Initial/unchanged policies never release this handoff.
+func (m *Manager) ApplyPendingInitialWithHistoricalReplay(startReplay func() error) error {
 	if m.sharedPolicy != nil {
-		return m.applyPendingSharedPolicy()
+		return m.applyPendingSharedPolicyWithHistoricalReplay(startReplay)
 	}
 	m.applyMu.Lock()
 	defer m.applyMu.Unlock()
@@ -181,7 +189,7 @@ func (m *Manager) ApplyPendingInitialE() error {
 	m.pendingInitial = nil
 	m.hasPendingInitial = false
 	m.mu.Unlock()
-	return m.replaceSnapshot(next)
+	return m.replaceSnapshotWithHistoricalReplay(next, startReplay)
 }
 
 func filtersEqual(left, right []*management.Filter) bool {
@@ -484,6 +492,10 @@ func cloneFilters(filters []*management.Filter) []*management.Filter {
 // replaceSnapshot replaces the complete registration/reconnect policy, including
 // deleted filters. Publish once so application matching never sees partial policy.
 func (m *Manager) replaceSnapshot(filters []*management.Filter) error {
+	return m.replaceSnapshotWithHistoricalReplay(filters, nil)
+}
+
+func (m *Manager) replaceSnapshotWithHistoricalReplay(filters []*management.Filter, startReplay func() error) error {
 	if m.filterValidator != nil {
 		if err := m.filterValidator(filters); err != nil {
 			return err
@@ -510,7 +522,11 @@ func (m *Manager) replaceSnapshot(filters []*management.Filter) error {
 		return nil
 	}
 	var err error
-	if coordinator != nil {
+	if scoped, ok := coordinator.(interface {
+		ApplyPolicyChangeWithHistoricalReplay(func() error, func() error) error
+	}); ok && startReplay != nil {
+		err = scoped.ApplyPolicyChangeWithHistoricalReplay(apply, startReplay)
+	} else if coordinator != nil {
 		err = coordinator.ApplyPolicyChange(apply)
 	} else {
 		err = apply()

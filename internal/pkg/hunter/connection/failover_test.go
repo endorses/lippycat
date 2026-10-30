@@ -43,6 +43,7 @@ type candidateProcessor struct {
 	opened               chan *eventsv1.EventIngressOpen
 	batches              chan *eventsv1.ProtocolEventBatch
 	probes               atomic.Int32
+	packetBatches        chan *data.PacketBatch
 }
 
 func (s *candidateProcessor) RegisterHunter(ctx context.Context, req *management.HunterRegistration) (*management.RegistrationResponse, error) {
@@ -87,6 +88,9 @@ func (s *candidateProcessor) StreamPackets(stream data.DataService_StreamPackets
 		}
 		if batch.Sequence == 0 && len(batch.Packets) == 0 && batch.TimestampNs > 0 {
 			s.probes.Add(1)
+		}
+		if batch.Sequence > 0 && s.packetBatches != nil {
+			s.packetBatches <- batch
 		}
 		if err := stream.Send(&data.StreamControl{AckSequence: batch.Sequence, FlowControl: data.FlowControl_FLOW_CONTINUE}); err != nil {
 			return err
@@ -145,7 +149,7 @@ func startCandidate(t *testing.T, service *candidateProcessor) string {
 type liveForwardingFactory struct{ capture *mockCaptureManager }
 
 func (f *liveForwardingFactory) CreateForwardingManager(ctx context.Context, stream data.DataService_StreamPacketsClient) *forwarding.Manager {
-	manager := forwarding.New(forwarding.Config{BatchSize: 1, BatchTimeout: time.Second}, &teardownStats{}, f.capture, ctx, make(chan *pipeline.PacketBatch))
+	manager := forwarding.New(forwarding.Config{BatchSize: 1, BatchTimeout: time.Second, DeferAdmission: true}, &teardownStats{}, f.capture, ctx, make(chan *pipeline.PacketBatch))
 	manager.SetStream(stream)
 	return manager
 }

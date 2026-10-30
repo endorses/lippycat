@@ -911,3 +911,15 @@ func TestConvertPacketInfo(t *testing.T) {
 		// For now, we just verify the function doesn't panic
 	})
 }
+
+func TestConvertPacketInfoPreservesBackendInterfaceIndex(t *testing.T) {
+	packet := buildUDPPacket(t, 5060, "SIP/2.0 200 OK\r\n\r\n")
+	packet.Packet.Metadata().InterfaceIndex = 37
+	packet.SourceInterfaceID = 99
+	converted := convertPacketInfo(packet)
+	require.EqualValues(t, 37, converted.InterfaceIndex)
+	require.Equal(t, packet.Interface, converted.InterfaceName)
+	require.Equal(t, packet.Packet.Metadata().Timestamp.UnixNano(), converted.TimestampNs)
+	packet.Packet.Metadata().InterfaceIndex = -1
+	require.Zero(t, convertPacketInfo(packet).InterfaceIndex)
+}

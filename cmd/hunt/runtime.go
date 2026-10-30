@@ -5,9 +5,7 @@ package hunt
 import (
 	"context"
 	"fmt"
-	"time"
 
-	"github.com/endorses/lippycat/internal/pkg/constants"
 	"github.com/endorses/lippycat/internal/pkg/hunter"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/protocolcatalog"
@@ -17,12 +15,15 @@ import (
 // hunterRuntimeHooks describes analyzer setup surrounding the common hunter
 // lifecycle. Protocol identity and capabilities come only from the catalog.
 type hunterRuntimeHooks struct {
-	setup         func(context.Context, *hunter.Hunter) (func(), error)
-	start         func(context.Context, *hunter.Hunter) error
-	shutdownDelay time.Duration
+	setup func(context.Context, *hunter.Hunter) (func(), error)
+	start func(context.Context, *hunter.Hunter) error
 }
 
 func runHunterRuntime(config hunter.Config, protocol protocolcatalog.Spec, hooks hunterRuntimeHooks) error {
+	return runHunterRuntimeWithContext(context.Background(), config, protocol, hooks)
+}
+
+func runHunterRuntimeWithContext(parent context.Context, config hunter.Config, protocol protocolcatalog.Spec, hooks hunterRuntimeHooks) error {
 	if err := validateHunterForwardingConfig(config); err != nil {
 		return err
 	}
@@ -39,7 +40,7 @@ func runHunterRuntime(config hunter.Config, protocol protocolcatalog.Spec, hooks
 		}
 	}()
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	cleanupSignals := signals.SetupHandler(ctx, cancel)
 	defer cleanupSignals()
@@ -58,32 +59,26 @@ func runHunterRuntime(config hunter.Config, protocol protocolcatalog.Spec, hooks
 	if start == nil {
 		start = func(ctx context.Context, h *hunter.Hunter) error { return h.Start(ctx) }
 	}
-	errChan := make(chan error, constants.ErrorChannelBuffer)
-	finished := make(chan struct{})
+	result := make(chan error, 1)
 	go func() {
-		defer close(finished)
-		if err := start(ctx, h); err != nil {
-			errChan <- err
-		}
+		result <- start(ctx, h)
 	}()
 
+	var runErr error
 	select {
-	case err := <-errChan:
-		if config.MediaAdmission != nil {
-			cancel()
-			<-finished
-		}
-		return fmt.Errorf("hunter error: %w", err)
+	case runErr = <-result:
+		cancel()
 	case <-ctx.Done():
-		if config.MediaAdmission != nil {
-			<-finished
-		}
 		logger.Info("Shutdown signal received, stopping hunter...", "protocol", protocol.Name)
-		if hooks.shutdownDelay > 0 {
-			time.Sleep(hooks.shutdownDelay)
-		}
-		return nil
+		// Protocol cleanup and persistent-store release must follow the actual
+		// owner, including ordinary capture without media admission. Keep its
+		// error when cancellation and a failed run become ready together.
+		runErr = <-result
 	}
+	if runErr != nil {
+		return fmt.Errorf("hunter error: %w", runErr)
+	}
+	return nil
 }
 
 func runCatalogHunterRuntime(config hunter.Config, name string, hooks hunterRuntimeHooks) error {

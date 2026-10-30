@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/hunter"
 	"github.com/endorses/lippycat/internal/pkg/protocolcatalog"
@@ -18,9 +19,12 @@ func TestRunHunterRuntimeUsesProtocolHooksAndCleansUp(t *testing.T) {
 	cleanupCalled := false
 
 	err := runHunterRuntime(hunter.Config{ProcessorAddr: "processor:55555", HunterID: "test"}, protocolcatalog.Spec{Name: "test", Analyzer: "test"}, hunterRuntimeHooks{
-		setup: func(context.Context, *hunter.Hunter) (func(), error) {
+		setup: func(ctx context.Context, _ *hunter.Hunter) (func(), error) {
 			setupCalled = true
-			return func() { cleanupCalled = true }, nil
+			return func() {
+				require.ErrorIs(t, ctx.Err(), context.Canceled, "cancel protocol workers before their cleanup")
+				cleanupCalled = true
+			}, nil
 		},
 		start: func(context.Context, *hunter.Hunter) error { return wantErr },
 	})
@@ -40,4 +44,89 @@ func TestRunHunterRuntimeWrapsSetupFailure(t *testing.T) {
 
 	require.ErrorIs(t, err, wantErr)
 	require.ErrorContains(t, err, "failed to initialize dns hunter")
+}
+
+func TestOrdinaryHunterCancellationWaitsForOwnerAndPreservesResult(t *testing.T) {
+	for _, runErr := range []error{nil, errors.New("owner cleanup failed")} {
+		name := "success"
+		if runErr != nil {
+			name = "error"
+		}
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			entered := make(chan struct{})
+			observedCancel := make(chan struct{})
+			release := make(chan struct{})
+			ownerReturned := make(chan struct{})
+			cleaned := make(chan struct{})
+			prematureCleanup := make(chan struct{}, 1)
+			result := make(chan error, 1)
+			go func() {
+				result <- runHunterRuntimeWithContext(ctx, hunter.Config{ProcessorAddr: "processor:55555", HunterID: "test"}, protocolcatalog.MustLookup("dns"), hunterRuntimeHooks{
+					setup: func(context.Context, *hunter.Hunter) (func(), error) {
+						return func() {
+							select {
+							case <-ownerReturned:
+							default:
+								prematureCleanup <- struct{}{}
+							}
+							close(cleaned)
+						}, nil
+					},
+					start: func(ctx context.Context, _ *hunter.Hunter) error {
+						defer close(ownerReturned)
+						close(entered)
+						<-ctx.Done()
+						close(observedCancel)
+						<-release
+						return runErr
+					},
+				})
+			}()
+			<-entered
+			cancel()
+			<-observedCancel
+			// The owner is deliberately held after observing cancellation.
+			// Time here is only a scheduling window, not a shutdown deadline.
+			select {
+			case err := <-result:
+				close(release)
+				t.Fatalf("runtime returned before its owner: %v", err)
+			case <-time.After(30 * time.Millisecond):
+			}
+			close(release)
+			select {
+			case err := <-result:
+				if runErr == nil {
+					require.NoError(t, err)
+				} else {
+					require.ErrorIs(t, err, runErr)
+				}
+			case <-time.After(time.Second):
+				t.Fatal("runtime did not finish after owner release")
+			}
+			<-cleaned
+			require.Empty(t, prematureCleanup)
+		})
+	}
+}
+
+func TestHunterRuntimeAcceptsSuccessfulOwnerReturnWithoutSignal(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	result := make(chan error, 1)
+	go func() {
+		result <- runHunterRuntimeWithContext(ctx, hunter.Config{ProcessorAddr: "processor:55555", HunterID: "test"}, protocolcatalog.MustLookup("dns"), hunterRuntimeHooks{
+			start: func(context.Context, *hunter.Hunter) error { return nil },
+		})
+	}()
+	select {
+	case err := <-result:
+		require.NoError(t, err)
+	case <-time.After(time.Second):
+		cancel()
+		<-result
+		t.Fatal("runtime ignored a successful owner return")
+	}
 }

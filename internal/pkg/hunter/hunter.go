@@ -136,6 +136,11 @@ type Config struct {
 
 // Hunter represents a hunter node
 type Hunter struct {
+	lifecycleMu           sync.Mutex
+	lifecycleStarted      bool
+	lifecycleRunning      bool
+	lifecycleCloseDone    chan struct{}
+	lifecycleCloseErr     error
 	mediaRules            *hunterMediaRules
 	packetReplay          atomic.Uint64
 	packetSpool           *packetspool.Spool
@@ -338,6 +343,10 @@ func (h *Hunter) SetPacketProcessor(processor forwarding.PacketProcessor) {
 
 // Start begins hunter operation
 func (h *Hunter) Start(ctx context.Context) error {
+	if err := h.beginRun(); err != nil {
+		return err
+	}
+	defer h.finishRun()
 	h.ctx, h.cancel = context.WithCancel(ctx)
 	defer h.cancel()
 	defer h.closeReliablePackets()
@@ -347,7 +356,6 @@ func (h *Hunter) Start(ctx context.Context) error {
 				logger.Error("Close temporary hunter media rules", "error", err)
 			}
 		}()
-		h.maintainMediaRules()
 	}
 	defer func() {
 		if err := h.filterManager.CloseSharedPolicy(); err != nil {
@@ -383,30 +391,6 @@ func (h *Hunter) Start(ctx context.Context) error {
 	metricsCollector := sysmetrics.New()
 	metricsCollector.Start(h.ctx)
 	defer metricsCollector.Stop()
-
-	// Periodically update stats with system metrics
-	var lastCaptureLosses int64
-	h.wg.Add(1)
-	go func() {
-		defer h.wg.Done()
-		ticker := time.NewTicker(time.Second)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-h.ctx.Done():
-				return
-			case <-ticker.C:
-				h.statsCollector.SetSystemMetrics(metricsCollector.Get())
-				h.updateCaptureLossStats(&lastCaptureLosses)
-				h.eventMu.RLock()
-				dispatcher := h.eventDispatcher
-				h.eventMu.RUnlock()
-				if dispatcher != nil {
-					h.sampleEventQueueLosses(dispatcher)
-				}
-			}
-		}
-	}()
 
 	// Initialize application filter (always, for hot-reload support)
 	// GPU acceleration is only enabled if VoIP filtering is enabled
@@ -500,7 +484,41 @@ func (h *Hunter) Start(ctx context.Context) error {
 		return err
 	}
 	defer h.captureManager.Stop()
-	defer func() { h.cancel(); h.wg.Wait() }()
+	defer func() {
+		h.cancel()
+		h.wg.Wait()
+		// A timed Stop must never permit stores to close while a capture
+		// owner remains alive. Join only after connection callbacks finish,
+		// since policy callbacks can themselves hold the capture lifecycle lock.
+		if err := h.captureManager.Quiesce(context.Background()); err != nil {
+			logger.Error("Join hunter capture ownership", "error", err)
+		}
+	}()
+	h.maintainMediaRules()
+	// Periodically update stats with system metrics
+	var lastCaptureLosses int64
+	h.wg.Add(1)
+	go func() {
+		defer h.wg.Done()
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-h.ctx.Done():
+				return
+			case <-ticker.C:
+				h.statsCollector.SetSystemMetrics(metricsCollector.Get())
+				h.updateCaptureLossStats(&lastCaptureLosses)
+				h.eventMu.RLock()
+				dispatcher := h.eventDispatcher
+				h.eventMu.RUnlock()
+				if dispatcher != nil {
+					h.sampleEventQueueLosses(dispatcher)
+				}
+			}
+		}
+	}()
+
 	captureStarted := h.filterManager.SharedStartupReady()
 	h.startReliablePacketProducer()
 	if captureStarted {

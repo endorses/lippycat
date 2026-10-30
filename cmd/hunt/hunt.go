@@ -9,7 +9,6 @@ import (
 
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
-	"github.com/endorses/lippycat/internal/pkg/constants"
 	"github.com/endorses/lippycat/internal/pkg/debugserver"
 	"github.com/endorses/lippycat/internal/pkg/eventconfig"
 	"github.com/endorses/lippycat/internal/pkg/failover"
@@ -297,7 +296,7 @@ func runHuntProtocol(cmd *cobra.Command, args []string, protocol, effectiveBPF s
 		"buffer_size", config.BufferSize,
 		"batch_size", config.BatchSize)
 
-	return runCatalogHunterRuntime(config, protocol, hunterRuntimeHooks{shutdownDelay: constants.GracefulShutdownTimeout})
+	return runCatalogHunterRuntime(config, protocol, hunterRuntimeHooks{})
 }
 
 func genericHunterConfigSpec(filter string) hunterConfigSpec {

@@ -2,7 +2,7 @@
 
 Date: 2026-10-30
 
-Status: In progress; configuration, selection, capture, pacing, transport-policy and local scope increments verified
+Status: In progress; configuration, selection, capture, pacing, transport-policy, local scope and hunter ownership increments verified
 
 Branch: `main`
 
@@ -351,6 +351,8 @@ Primary files: [CLI runtime](../../cmd/hunt/runtime.go),
 [forwarding lifecycle](../../internal/pkg/hunter/forwarding/manager.go).
 
 - [ ] Replace protocol sleeps and conditional joins with one shutdown coordinator using the first stop request's monotonic origin, drain budget and total budget.
+- [x] Replace the hunter CLI's ordinary sleep/conditional join with an unconditional start-hook result join; accept successful early completion and preserve a run error that arrives during cancellation before protocol/store cleanup.
+- [x] Guard each hunter instance's single run and persistent-store release: reject active close/repeated start, serialize concurrent closes, delay tracked worker launch until its join is installed, and prove capture-owner quiescence before releasing run ownership or stores.
 - [ ] Fence new capture immediately; finalize bounded analyses, seal/drain work, retain unsettled durable records, then cancel and join every sender/receiver before store close.
 - [ ] Include nested heartbeat/control readers and late callbacks in ownership/join tracking. Repeated stops share the original deadline and cannot restart drain.
 - [ ] Return clean, incomplete-delivery, cleanup-failure and deadline-exceeded outcomes with unsettled responsibilities; preserve the original capture/auth/authority/durability error as the terminal cause.
@@ -758,7 +760,7 @@ in German/Catalan and builds all three editions. This closes the named typed
 client/routing task, not the remaining configuration, lifecycle, scope, resource,
 protocol, wire or full-plan qualification tasks.
 
-### Local observation-scope foundation
+### Local observation-scope foundation (`58054bc4`)
 
 `observationscope.Scope` now carries validated supplied facts as one immutable,
 comparable value. Producer, session, capture epoch, interface name/backend index,
@@ -813,3 +815,54 @@ requiring loopback access. `make GOFLAGS=-p=2 test` passes the all-tag and LI su
 vetting and LI exclusion checks. CUDA device checks and privileged live capture
 remain unexecuted. This increment changes no manual content or operator setting;
 full source stamping, isolation and shutdown qualification remain open.
+
+### Hunter run ownership and CLI completion
+
+Each hunter instance now admits one run. Concurrent starts return
+`ErrHunterRunning`; a completed instance returns `ErrHunterAlreadyStarted` and
+an instance claimed by close returns `ErrHunterClosed`. `Close` during a run
+returns `ErrHunterRunning` before reading or closing run-owned resource pointers.
+Callers cancel the run, join `Start`, then retry close. Concurrent closes after
+construction/completion perform cleanup once and share its original result.
+Closing an instance also prevents a later run from acquiring its resources.
+
+The run retains ownership through its final cleanup action. Media maintenance
+and the metrics sampler now start only after their unconditional cancel/join
+defer is installed, so earlier initialization failures cannot race those workers
+against store cleanup. After tracked workers and connection callbacks join,
+shutdown proves capture quiescence before closing its buffer or persistent
+stores. This avoids accepting the capture manager's timed `Stop` return as proof
+that a stalled capture owner has exited. The predecessor transport-owner fence is
+unchanged.
+
+The common hunter CLI now receives exactly one result, including successful
+completion, from its start hook. Every cancellation path waits for that result
+before protocol cleanup or persistent-store release. Normal completion cancels
+protocol contexts before their cleanup too. The ordinary command's fixed sleep
+and admission-only join condition are removed. A run error arriving during
+cancellation remains the returned cause, including the existing
+`context.Canceled` result from an interrupted shared-policy startup; cancellation
+no longer hides that outcome.
+
+This is an ownership/correctness increment. An uncooperative worker, opener or
+capture cleanup can still hold shutdown indefinitely, retaining its owner and
+store locks. No drain deadline, total deadline, forced termination or successful
+delivery claim is introduced. Bounded shutdown, responsibility reporting,
+untracked nested receivers, tap coordination and capture-lifetime analyzer
+ownership remain open in phase 6. Store-cleanup errors logged by `Start` still
+need the broader terminal-result integration; the retained close result covers
+concurrent calls to `Close` itself.
+
+Barrier tests hold real capture attachment cleanup while checking that `Start`
+does not finish, active close is rejected and a second raw spool owner receives
+`ErrLocked`. Releasing the capture owner allows completion and reopening. Other
+tests cover single-run rejection, close-before-start, concurrent closes sharing
+one original failure, ordinary CLI cancellation waiting for held nil/error
+results, cancellation before protocol cleanup and successful completion without
+a signal. These tests use scheduling watchdogs, not shutdown performance gates.
+
+The full all-tag and LI test suites pass with `make GOFLAGS=-p=2 test`.
+All five affected hunter CLI/core/capture/connection/forwarding race suites pass,
+and `make GOFLAGS=-p=2 build-matrix verify-no-li` passes supported builds, vetting
+and LI exclusion. CUDA device/live privilege qualification remains unexecuted.
+No wire, retained format, dependency or operator setting changes are introduced.

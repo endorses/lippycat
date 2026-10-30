@@ -1,0 +1,151 @@
+//go:build hunter || all
+
+package hunter
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/capture/pcaptypes"
+	huntercapture "github.com/endorses/lippycat/internal/pkg/hunter/capture"
+	"github.com/endorses/lippycat/internal/pkg/hunter/filtering"
+	"github.com/endorses/lippycat/internal/pkg/packetspool"
+	"github.com/endorses/lippycat/internal/pkg/securestore"
+	"github.com/google/gopacket/layers"
+	"github.com/google/gopacket/pcap"
+	"github.com/google/gopacket/pcapgo"
+	"github.com/stretchr/testify/require"
+)
+
+func TestHunterLifecycleIsSingleRunAndCloseNeverTouchesActiveResources(t *testing.T) {
+	h := &Hunter{}
+	require.NoError(t, h.beginRun())
+	require.ErrorIs(t, h.Start(context.Background()), ErrHunterRunning)
+	closed := false
+	require.ErrorIs(t, h.closeWhenIdle(func() error { closed = true; return nil }), ErrHunterRunning)
+	require.False(t, closed)
+	h.finishRun()
+	require.ErrorIs(t, h.Start(context.Background()), ErrHunterAlreadyStarted)
+	require.NoError(t, h.Close())
+	require.ErrorIs(t, h.Start(context.Background()), ErrHunterClosed)
+
+	h = &Hunter{}
+	require.NoError(t, h.Close())
+	require.ErrorIs(t, h.Start(context.Background()), ErrHunterClosed)
+}
+
+func TestHunterConcurrentCloseSharesOriginalFailure(t *testing.T) {
+	h := &Hunter{}
+	entered, release := make(chan struct{}), make(chan struct{})
+	var calls atomic.Int32
+	want := errors.New("original close failure")
+	closeResources := func() error {
+		calls.Add(1)
+		close(entered)
+		<-release
+		return want
+	}
+	results := make(chan error, 8)
+	go func() { results <- h.closeWhenIdle(closeResources) }()
+	<-entered
+	require.ErrorIs(t, h.Start(context.Background()), ErrHunterClosed)
+	for range 7 {
+		go func() { results <- h.closeWhenIdle(closeResources) }()
+	}
+	close(release)
+	for range 8 {
+		require.ErrorIs(t, <-results, want)
+	}
+	require.EqualValues(t, 1, calls.Load())
+	require.ErrorIs(t, h.Close(), want, "later closes must retain the original result")
+}
+
+type lifecycleCaptureInterface struct {
+	path   string
+	handle *pcap.Handle
+}
+
+func (i *lifecycleCaptureInterface) Name() string                  { return "lifecycle-source" }
+func (i *lifecycleCaptureInterface) Handle() (*pcap.Handle, error) { return i.handle, nil }
+func (i *lifecycleCaptureInterface) SetHandle() (err error) {
+	i.handle, err = pcap.OpenOffline(i.path)
+	return err
+}
+
+type lifecycleFilterInstaller struct{ attachment *lifecycleAttachment }
+
+func (i lifecycleFilterInstaller) Prepare(context.Context, *pcap.Handle, string, string) (capture.PreparedFilter, error) {
+	return i.attachment, nil
+}
+
+type lifecycleAttachment struct {
+	entered, release chan struct{}
+	once             sync.Once
+	cancel           func()
+}
+
+func (*lifecycleAttachment) Activate() error { return nil }
+func (a *lifecycleAttachment) Close() error {
+	a.once.Do(func() { a.cancel(); close(a.entered) })
+	<-a.release
+	return nil
+}
+
+func TestHunterStartRetainsStoreUntilCaptureOwnerActuallyExits(t *testing.T) {
+	config := packetspool.Config{Directory: filepath.Join(t.TempDir(), "spool"), SourceID: "edge", DestinationID: "central", AckScope: packetspool.Central, Protection: packetspool.Private}
+	require.NoError(t, packetspool.Initialize(config))
+	spool, err := packetspool.Open(config)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, spool.Close()) })
+	h, err := New(Config{HunterID: "edge", ProcessorAddr: "127.0.0.1:1", BufferSize: 8, NoFilterPolicy: "allow"})
+	require.NoError(t, err)
+	h.packetSpool = spool
+	file, err := os.Create(filepath.Join(t.TempDir(), "empty.pcap"))
+	require.NoError(t, err)
+	require.NoError(t, pcapgo.NewWriter(file).WriteFileHeader(65535, layers.LinkTypeEthernet))
+	require.NoError(t, file.Close())
+	attachment := &lifecycleAttachment{entered: make(chan struct{}), release: make(chan struct{}), cancel: func() { h.cancel() }}
+	release := sync.OnceFunc(func() { close(attachment.release) })
+	t.Cleanup(release)
+	h.captureManager = huntercapture.New(huntercapture.Config{BufferSize: 8, FilterInstaller: lifecycleFilterInstaller{attachment}, CaptureInterfaces: func() []pcaptypes.PcapInterface {
+		return []pcaptypes.PcapInterface{&lifecycleCaptureInterface{path: file.Name()}}
+	}}, context.Background())
+	h.filterManager = filtering.New("edge", h.captureManager, h)
+	finished := make(chan error, 1)
+	go func() { finished <- h.Start(context.Background()) }()
+	select {
+	case <-attachment.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("capture owner did not reach cleanup barrier")
+	}
+	require.ErrorIs(t, h.Close(), ErrHunterRunning)
+	second, err := packetspool.Open(config)
+	if second != nil {
+		require.NoError(t, second.Close())
+	}
+	require.ErrorIs(t, err, securestore.ErrLocked, "stalled capture must retain exclusive durable ownership")
+	select {
+	case err := <-finished:
+		t.Fatalf("Start returned before capture cleanup completed: %v", err)
+	default:
+	}
+	release()
+	select {
+	case err := <-finished:
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("hunter did not join released capture owner")
+	}
+	require.NoError(t, h.Close())
+	reopened, err := packetspool.Open(config)
+	require.NoError(t, err)
+	require.NoError(t, reopened.Close())
+	require.ErrorIs(t, h.Start(context.Background()), ErrHunterClosed)
+}

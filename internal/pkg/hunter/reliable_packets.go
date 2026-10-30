@@ -165,19 +165,22 @@ func (h *Hunter) closeReliablePackets() {
 }
 
 // Close releases persistent ownership after construction or a completed run.
-// Callers must first cancel and join Start when a run is still active.
+// An active run returns ErrHunterRunning without touching its resources. Callers
+// must cancel and join Start before retrying. Concurrent closes share one result.
 func (h *Hunter) Close() error {
-	var err error
-	if h.packetProducer != nil {
-		err = errors.Join(err, h.packetProducer.Close())
-	}
-	if h.packetSpool != nil {
-		err = errors.Join(err, h.packetSpool.Close())
-	}
-	if h.filterManager != nil {
-		err = errors.Join(err, h.filterManager.CloseSharedPolicy())
-	}
-	return err
+	return h.closeWhenIdle(func() error {
+		var err error
+		if h.packetProducer != nil {
+			err = errors.Join(err, h.packetProducer.Close())
+		}
+		if h.packetSpool != nil {
+			err = errors.Join(err, h.packetSpool.Close())
+		}
+		if h.filterManager != nil {
+			err = errors.Join(err, h.filterManager.CloseSharedPolicy())
+		}
+		return err
+	})
 }
 
 func (h *Hunter) packetForwardingConfig() forwarding.Config {

@@ -112,7 +112,17 @@ func buildHunterConfigChecked(spec hunterConfigSpec) (hunter.Config, error) {
 	if err != nil {
 		return hunter.Config{}, err
 	}
+	booleans, err := resolveHunterBooleans(viper.GetViper(), eventPolicyFlags)
+	if err != nil {
+		return hunter.Config{}, err
+	}
+	diskDirectory, err := resolveHunterDiskDirectory(viper.GetViper(), eventPolicyFlags)
+	if err != nil {
+		return hunter.Config{}, err
+	}
 	config := buildHunterConfig(spec)
+	booleans.apply(&config)
+	config.DiskBufferDir = diskDirectory
 	config.EventSpoolMaxAge = maxAge
 	config.EventSpoolMaxBytes = maxBytes
 	config.TLSEnabled, config.TLSSkipVerify = !security.Insecure, security.SkipVerify

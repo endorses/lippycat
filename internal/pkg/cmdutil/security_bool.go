@@ -155,37 +155,41 @@ func selectedSecurityBool(v *viper.Viper, key string) (securityBoolState, bool) 
 	return securityBoolState{}, false
 }
 
-// Only boolean states for these security leaves enter selected-file metadata;
-// malformed strings/collections are represented by an invalid marker.
+// Only parsed states for this fixed set of security and hunter boolean leaves
+// enter selected-file metadata. Malformed values are invalid markers; no raw
+// strings, collections, or credentials are retained across typed publication.
 func securityBoolSnapshot(source *viper.Viper) map[string]securityBoolState {
 	states := make(map[string]securityBoolState)
+	keys := []string{
+		"insecure", "promiscuous", "esp_null", "esp_heuristic",
+		"hunter.disk_buffer.enabled", "hunter.events.fallback_to_packets", "hunter.debug_allow_non_loopback",
+		"events.dns.notices", "hunter.events.dns.notices",
+		"events.inventory.enabled", "hunter.events.inventory.enabled",
+		"events.ssh.enabled", "hunter.events.ssh.enabled",
+	}
 	for _, role := range []string{"hunter", "tap", "processor", "watch"} {
 		for _, suffix := range []string{"insecure", "tls.skip_verify", "tls.client_auth"} {
-			key := role + "." + suffix
-			if source.InConfig(key) {
-				states[key] = parseSecurityBool(source.Get(key))
-				continue
-			}
-			ancestor := role
-			if strings.HasPrefix(suffix, "tls.") {
-				ancestor += ".tls"
-			}
-			for {
-				if source.InConfig(ancestor) {
-					if _, object := source.Get(ancestor).(map[string]any); !object {
-						states[key] = securityBoolState{}
-					}
-				}
-				index := strings.LastIndexByte(ancestor, '.')
-				if index < 0 {
-					break
-				}
-				ancestor = ancestor[:index]
-			}
+			keys = append(keys, role+"."+suffix)
 		}
 	}
-	if source.InConfig("insecure") {
-		states["insecure"] = parseSecurityBool(source.Get("insecure"))
+	for _, key := range keys {
+		if source.InConfig(key) {
+			states[key] = parseSecurityBool(source.Get(key))
+			continue
+		}
+		ancestor := key
+		for {
+			index := strings.LastIndexByte(ancestor, '.')
+			if index < 0 {
+				break
+			}
+			ancestor = ancestor[:index]
+			if source.InConfig(ancestor) {
+				if _, object := source.Get(ancestor).(map[string]any); !object {
+					states[key] = securityBoolState{}
+				}
+			}
+		}
 	}
 	return states
 }
@@ -220,7 +224,7 @@ func (f *securityBoolFlag) Set(text string) error {
 }
 
 // InstallSecurityFlagErrors prevents pflag's outer error from echoing an
-// invalid security value. Other flag errors retain the normal Cobra behavior.
+// invalid strict boolean value. Other flag errors retain the normal Cobra behavior.
 func InstallSecurityFlagErrors(cmd *cobra.Command) {
 	previous := cmd.FlagErrorFunc()
 	cmd.SetFlagErrorFunc(func(command *cobra.Command, err error) error {

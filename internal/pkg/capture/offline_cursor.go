@@ -58,6 +58,10 @@ func newOfflineCursor(ctx context.Context, dev pcaptypes.PcapInterface, filter s
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	espConfig := offlineESPConfigFromContext(ctx)
+	if err := espConfig.Validate(); err != nil {
+		return nil, newStartupError("", "configure offline ESP normalization", err, "invalid ESP configuration")
+	}
 	ipv4Config, err := IPv4DefragConfigFromViper()
 	if err != nil {
 		return nil, fmt.Errorf("IPv4 defragmentation configuration: %w", err)
@@ -66,7 +70,7 @@ func newOfflineCursor(ctx context.Context, dev pcaptypes.PcapInterface, filter s
 	if err != nil {
 		return nil, err
 	}
-	c := &offlineCursor{espConfig: offlineESPConfigFromContext(ctx), path: dev.Name(), sourceIndex: sourceIndex, ip4: ipv4Defrag, ip6: NewIPv6Defragmenter()}
+	c := &offlineCursor{espConfig: espConfig, path: dev.Name(), sourceIndex: sourceIndex, ip4: ipv4Defrag, ip6: NewIPv6Defragmenter()}
 	c.spiCache = newTTLCache[uint32, layers.IPProtocol](5 * time.Minute)
 	c.fragCache = newTTLCache[uint32, ipv6FragInfo](30 * time.Second)
 	var input io.Reader

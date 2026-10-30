@@ -58,21 +58,25 @@ var specs = map[string]Spec{
 		Name:                 "dns",
 		Analyzer:             AnalyzerDNS,
 		SupportedFilterTypes: []string{"bpf", "ip_address", "dns_domain"},
+		Hunter:               HunterSpec{IncludeDiskBuffer: true},
 	},
 	"email": {
 		Name:                 "email",
 		Analyzer:             AnalyzerEmail,
 		SupportedFilterTypes: []string{"bpf", "ip_address", "email_address", "email_subject"},
+		Hunter:               HunterSpec{IncludeDiskBuffer: true},
 	},
 	"http": {
 		Name:                 "http",
 		Analyzer:             AnalyzerHTTP,
 		SupportedFilterTypes: []string{"bpf", "ip_address", "http_host", "http_path"},
+		Hunter:               HunterSpec{IncludeDiskBuffer: true},
 	},
 	"tls": {
 		Name:                 "tls",
 		Analyzer:             AnalyzerTLS,
 		SupportedFilterTypes: []string{"bpf", "ip_address", "tls_sni", "tls_ja3", "tls_ja3s", "tls_ja4"},
+		Hunter:               HunterSpec{IncludeDiskBuffer: true},
 	},
 	"voip": {
 		Name:     "voip",
@@ -82,6 +86,7 @@ var specs = map[string]Spec{
 			EnableVoIPFilter:    true,
 			UseGPUConfig:        true,
 			IncludeFilterPolicy: true,
+			IncludeDiskBuffer:   true,
 		},
 	},
 }

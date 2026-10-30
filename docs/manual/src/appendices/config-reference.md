@@ -491,6 +491,26 @@ sudo env LIPPYCAT_HUNTER_EVENTS_SPOOL_MAX_AGE=6h \
 
 The empty applicable-filter policy uses `hunter.no_filter_policy` or `LIPPYCAT_HUNTER_NO_FILTER_POLICY`; `--no-filter-policy` takes precedence. Only lowercase `allow` and `deny` are valid, and `deny` is the default for every hunter protocol. `allow` remains subject to explicit capture restrictions and does not bypass active application selectors.
 
+#### Hunter Boolean Settings {#hunter-boolean-settings}
+
+The nine common hunter switches below resolve an explicitly changed CLI flag first, then the exact documented environment variable, the selected YAML file, and the default. A bare boolean flag means `true`; an explicit value such as `--inventory=false` overrides lower-priority sources. Native YAML booleans and full `true`/`false` strings are accepted case-insensitively, including `TrUe`. Whitespace, numeric values, abbreviated forms, `on`/`off`, `null`, collections and empty strings are rejected when selected; an explicitly empty environment value is invalid. A valid higher-priority value can override an invalid lower-priority leaf. These rules apply to the listed hunter switches.
+
+| CLI flag                      | YAML key                            | Environment variable                         | Default |
+| ----------------------------- | ----------------------------------- | -------------------------------------------- | ------- |
+| `--promisc` (`-p`)            | `promiscuous`                       | `LIPPYCAT_PROMISCUOUS`                       | `false` |
+| `--esp-null`                  | `esp_null`                          | `LIPPYCAT_ESP_NULL`                          | `false` |
+| `--esp-heuristic`             | `esp_heuristic`                     | `LIPPYCAT_ESP_HEURISTIC`                     | `false` |
+| `--disk-buffer`               | `hunter.disk_buffer.enabled`        | `LIPPYCAT_HUNTER_DISK_BUFFER_ENABLED`        | `false` |
+| `--event-fallback-to-packets` | `hunter.events.fallback_to_packets` | `LIPPYCAT_HUNTER_EVENTS_FALLBACK_TO_PACKETS` | `false` |
+| `--debug-allow-non-loopback`  | `hunter.debug_allow_non_loopback`   | `LIPPYCAT_HUNTER_DEBUG_ALLOW_NON_LOOPBACK`   | `false` |
+| `--dns-notices`               | `events.dns.notices`                | `LIPPYCAT_EVENTS_DNS_NOTICES`                | `false` |
+| `--inventory`                 | `events.inventory.enabled`          | `LIPPYCAT_EVENTS_INVENTORY_ENABLED`          | `true`  |
+| `--ssh-analysis`              | `events.ssh.enabled`                | `LIPPYCAT_EVENTS_SSH_ENABLED`                | `true`  |
+
+DNS notices retain a legacy fallback when the canonical CLI/environment/YAML setting is omitted: `dns.detect_tunneling` still applies, or a nonempty `processor.tunneling_command` enables detection if the legacy setting is also absent. Explicit canonical `false` overrides that fallback. The table’s `false` default applies when neither path enables detection; legacy protocol-local parsing is unchanged.
+
+The root `events` and `hunter.events` mappings remain YAML file aliases; they do not create additional environment names. Use the exact environment variable listed for each setting.
+
 #### Hunter Resource Settings {#hunter-resource-settings}
 
 Hunter resource settings below resolve explicit CLI flags, their documented environment variables, YAML, then defaults. CLI values, environment values, and quoted YAML strings require decimal digits without whitespace, signs, fractions, exponent notation, or units. Native YAML values must be integers; booleans, floats, lists, and mappings are rejected. The signed `pcap_buffer_size` exception permits a leading sign. Overflow is rejected before allocation, duration conversion, capture, or persistent-store initialization.
@@ -587,6 +607,10 @@ tap:
 | `hunter.voip_filter.gpu_batch_size` | integer | `100`    | Batch size for GPU filter processing.              |
 
 #### Disk Buffer {#disk-buffer}
+
+In best-effort packet mode, the legacy disk overflow buffer is available to every hunter protocol. Reliable raw delivery rejects this buffer and uses its own retained store; the event spool remains separate.
+
+For the disk directory, an explicit `--disk-buffer-dir` overrides `LIPPYCAT_HUNTER_DISK_BUFFER_DIR`, then selected YAML `hunter.disk_buffer.dir`, then `/var/tmp/lippycat-buffer`. The selected value must be a nonempty string without a NUL byte. Spaces in paths are preserved; values are not trimmed. A selected wrong type, empty string or NUL byte is rejected before debug listeners, stores or capture start. A valid higher-priority value can override an invalid lower-priority value.
 
 When the connection to the processor is interrupted, the hunter can buffer packets to disk:
 

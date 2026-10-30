@@ -47,12 +47,19 @@ Example:
 		if _, err := eventSpoolBytesSetting.Resolve(viper.GetViper(), eventPolicyFlags); err != nil {
 			return err
 		}
+		booleans, err := resolveHunterBooleans(viper.GetViper(), eventPolicyFlags)
+		if err != nil {
+			return err
+		}
+		if _, err := resolveHunterDiskDirectory(viper.GetViper(), eventPolicyFlags); err != nil {
+			return err
+		}
 		if err := capture.ValidateIPv4DefragConfig(); err != nil {
 			return err
 		}
 		if err := debugserver.StartPprofFromConfig(
 			cmdutil.GetStringConfig("hunter.debug_listen", debugListen),
-			cmdutil.GetBoolConfig("hunter.debug_allow_non_loopback", debugAllowNonLoopback),
+			booleans.value(debugAccessSetting),
 		); err != nil {
 			return err
 		}
@@ -121,6 +128,9 @@ func init() {
 	_ = viper.BindEnv("hunter.insecure", "LIPPYCAT_HUNTER_INSECURE")
 	eventPolicyFlags = HuntCmd.PersistentFlags()
 	eventconfig.Register(eventPolicyFlags)
+	for _, setting := range []cmdutil.BoolSetting{dnsNoticesSetting, inventorySetting, sshSetting} {
+		cmdutil.WrapBoolFlag(eventPolicyFlags.Lookup(setting.Flag), setting)
+	}
 	// Processor selectors (persistent so subcommands inherit them).
 	HuntCmd.PersistentFlags().StringVarP(&processorAddr, "processor", "P", "", "Processor address (host:port)")
 	failover.Register(HuntCmd.PersistentFlags(), viper.GetViper(), "hunter")
@@ -133,7 +143,7 @@ func init() {
 	HuntCmd.PersistentFlags().Lookup("hunter-id").Hidden = true
 	HuntCmd.PersistentFlags().StringSliceVarP(&interfaces, "interface", "i", []string{"any"}, "Network interfaces to capture (comma-separated)")
 	HuntCmd.PersistentFlags().StringVarP(&bpfFilter, "filter", "f", "", "BPF filter expression")
-	HuntCmd.PersistentFlags().BoolVarP(&promiscuous, "promisc", "p", false, "Enable promiscuous mode")
+	cmdutil.RegisterBoolFlag(HuntCmd.PersistentFlags(), &promiscuous, promiscSetting, "p", "Enable promiscuous mode")
 	cmdutil.RegisterCountFlag(HuntCmd.PersistentFlags(), &snaplen, snaplenSetting, "", "Captured bytes per packet (1..1048576; unsupported requests fail)")
 	cmdutil.RegisterCountFlag(HuntCmd.PersistentFlags(), &pcapBufferSize, pcapBufferSetting, "", "Kernel pcap buffer size in bytes (nonpositive = default 16MiB)")
 
@@ -149,7 +159,7 @@ func init() {
 	RegisterGPUFlags(HuntCmd)
 
 	// Disk overflow buffer (nuclear-proof resilience) - persistent for subcommands
-	HuntCmd.PersistentFlags().BoolVar(&diskBufferEnabled, "disk-buffer", false, "Enable disk overflow buffer (for extended disconnections)")
+	cmdutil.RegisterBoolFlag(HuntCmd.PersistentFlags(), &diskBufferEnabled, diskEnabledSetting, "", "Enable disk overflow buffer (for extended disconnections)")
 	HuntCmd.PersistentFlags().StringVar(&diskBufferDir, "disk-buffer-dir", "/var/tmp/lippycat-buffer", "Directory for disk buffer files")
 	cmdutil.RegisterCountFlag(HuntCmd.PersistentFlags(), &diskBufferMaxSize, diskBufferSetting, "", "Maximum disk buffer size in megabytes")
 
@@ -163,18 +173,18 @@ func init() {
 	cmdutil.RegisterSecurityBoolFlag(HuntCmd.PersistentFlags(), &insecureAllowed, "insecure", "hunter.insecure", "Allow insecure connections without TLS (must be explicitly set)")
 
 	// ESP-NULL Decapsulation (persistent for voip subcommand)
-	HuntCmd.PersistentFlags().BoolVar(&espNull, "esp-null", false, "Assume all ESP traffic is NULL-encrypted (skip content heuristics)")
-	HuntCmd.PersistentFlags().BoolVar(&espHeuristic, "esp-heuristic", false, "Detect ESP-NULL traffic by sniffing payload content (off by default)")
+	cmdutil.RegisterBoolFlag(HuntCmd.PersistentFlags(), &espNull, espNullSetting, "", "Assume all ESP traffic is NULL-encrypted (skip content heuristics)")
+	cmdutil.RegisterBoolFlag(HuntCmd.PersistentFlags(), &espHeuristic, espHeuristicSetting, "", "Detect ESP-NULL traffic by sniffing payload content (off by default)")
 	HuntCmd.PersistentFlags().IntVar(&espICVSize, "esp-icv-size", -1, "ESP ICV size in bytes (0, 8, 12, 16; -1 = auto-detect). Requires --esp-null")
 	HuntCmd.PersistentFlags().StringVar(&debugListen, "debug-listen", "", "Enable pprof debug HTTP listener on address (loopback only by default, e.g. 127.0.0.1:6060)")
-	HuntCmd.PersistentFlags().BoolVar(&debugAllowNonLoopback, "debug-allow-non-loopback", false, "Allow pprof debug listener to bind non-loopback addresses")
+	cmdutil.RegisterBoolFlag(HuntCmd.PersistentFlags(), &debugAllowNonLoopback, debugAccessSetting, "", "Allow pprof debug listener to bind non-loopback addresses")
 
 	// Filter policy configuration
 	HuntCmd.PersistentFlags().StringVar(&noFilterPolicy, "no-filter-policy", "deny", "Behavior when no filters are configured: 'allow' (match all) or 'deny' (match none)")
 	HuntCmd.PersistentFlags().StringVar(&forwardMode, "forward-mode", "packets", "Upstream forwarding mode: packets or events")
 	HuntCmd.PersistentFlags().String("packet-delivery-profile", "best-effort", "Raw packet delivery profile: best-effort or reliable")
 	HuntCmd.PersistentFlags().String("packet-ack-scope", "", "Reliable raw receipt scope: receiver (default) or central")
-	HuntCmd.PersistentFlags().BoolVar(&eventFallbackToPackets, "event-fallback-to-packets", false, "Allow an event-mode session to visibly fall back to packet forwarding when negotiation fails")
+	cmdutil.RegisterBoolFlag(HuntCmd.PersistentFlags(), &eventFallbackToPackets, eventFallbackSetting, "", "Allow an event-mode session to visibly fall back to packet forwarding when negotiation fails")
 	HuntCmd.PersistentFlags().StringVar(&eventDeliveryProfile, "event-delivery-profile", "reliable", "Event delivery profile: reliable or memory-only")
 	HuntCmd.PersistentFlags().StringVar(&eventSpoolDir, "event-spool-dir", "/var/tmp/lippycat-event-spool", "Crash-recoverable event spool directory")
 	cmdutil.RegisterUint64CountFlag(HuntCmd.PersistentFlags(), &eventSpoolMaxBytes, eventSpoolBytesSetting, "", "Maximum event spool size in bytes (0 = unlimited)")
@@ -237,6 +247,12 @@ func init() {
 	_ = viper.BindPFlag("esp_icv_size", HuntCmd.PersistentFlags().Lookup("esp-icv-size"))
 	_ = viper.BindPFlag("hunter.debug_listen", HuntCmd.PersistentFlags().Lookup("debug-listen"))
 	_ = viper.BindPFlag("hunter.debug_allow_non_loopback", HuntCmd.PersistentFlags().Lookup("debug-allow-non-loopback"))
+	if err := bindHunterBooleanSettings(viper.GetViper(), eventPolicyFlags); err != nil {
+		panic(err)
+	}
+	if err := viper.BindEnv(hunterDiskDirectoryKey, hunterDiskDirectoryEnvironment); err != nil {
+		panic(fmt.Errorf("bind hunter disk directory environment: %w", err))
+	}
 }
 
 func runHunt(cmd *cobra.Command, args []string) error {

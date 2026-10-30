@@ -41,11 +41,11 @@ func TestBuildHunterConfigProtocolFixtures(t *testing.T) {
 		wantFilterTypes []string
 		wantDiskBuffer  bool
 	}{
-		{name: "dns", wantFilterTypes: []string{"bpf", "ip_address", "dns_domain"}},
-		{name: "http", wantFilterTypes: []string{"bpf", "ip_address", "http_host", "http_path"}},
-		{name: "tls", wantFilterTypes: []string{"bpf", "ip_address", "tls_sni", "tls_ja3", "tls_ja3s", "tls_ja4"}},
-		{name: "email", wantFilterTypes: []string{"bpf", "ip_address", "email_address", "email_subject"}},
-		{name: "voip", wantVoIP: true, wantVoIPFilter: true},
+		{name: "dns", wantFilterTypes: []string{"bpf", "ip_address", "dns_domain"}, wantDiskBuffer: true},
+		{name: "http", wantFilterTypes: []string{"bpf", "ip_address", "http_host", "http_path"}, wantDiskBuffer: true},
+		{name: "tls", wantFilterTypes: []string{"bpf", "ip_address", "tls_sni", "tls_ja3", "tls_ja3s", "tls_ja4"}, wantDiskBuffer: true},
+		{name: "email", wantFilterTypes: []string{"bpf", "ip_address", "email_address", "email_subject"}, wantDiskBuffer: true},
+		{name: "voip", wantVoIP: true, wantVoIPFilter: true, wantDiskBuffer: true},
 		{name: "generic", wantDiskBuffer: true},
 	}
 

@@ -609,6 +609,10 @@ Reliable raw delivery accepts an exact repeat of the most recently committed sig
 
 ### Disk Overflow Buffer
 
+In best-effort packet mode, the legacy disk overflow buffer is available to every hunter protocol. Reliable raw delivery rejects this buffer and uses its own retained store; the event spool remains separate.
+
+For the disk directory, an explicit `--disk-buffer-dir` overrides `LIPPYCAT_HUNTER_DISK_BUFFER_DIR`, then selected YAML `hunter.disk_buffer.dir`, then `/var/tmp/lippycat-buffer`. The selected value must be a nonempty string without a NUL byte. Spaces in paths are preserved; values are not trimmed. A selected wrong type, empty string or NUL byte is rejected before debug listeners, stores or capture start. A valid higher-priority value can override an invalid lower-priority value.
+
 When enabled, hunters buffer packets to disk when the memory queue is full (during extended disconnections):
 
 ```bash
@@ -799,6 +803,26 @@ See the [hunter resource reference](../../docs/manual/src/appendices/config-refe
 `--slow-interval-ms` sets the minimum spacing between data-batch send admissions during `SLOW` (default: 100 milliseconds). The first admission without prior send history is immediate; subsequent admissions use the last actual admission time, without an idle timer burst. `CONTINUE` and `RESUME` remove the delay; `PAUSE` blocks data admission, and returning to `SLOW` retains the deadline. Packet and event forwarding preserve this timing across reconnects within the running hunter. Pacing waits end on cancellation; event loss-only records bypass the SLOW data timer.
 
 Application-filter attribution includes every matching rule ID for overlapping exact IP and CIDR rules, distinct phone rules sharing or overlapping suffixes, and multiple TLS fingerprint rules with the same value. An ID appears once even when both endpoints or repeated headers match. Each packet is evaluated against one stable policy snapshot, so a concurrent replacement cannot mix rule generations.
+
+### Common Boolean Settings
+
+The nine common hunter switches below resolve an explicitly changed CLI flag first, then the exact documented environment variable, the selected YAML file, and the default. A bare boolean flag means `true`; an explicit value such as `--inventory=false` overrides lower-priority sources. Native YAML booleans and full `true`/`false` strings are accepted case-insensitively, including `TrUe`. Whitespace, numeric values, abbreviated forms, `on`/`off`, `null`, collections and empty strings are rejected when selected; an explicitly empty environment value is invalid. A valid higher-priority value can override an invalid lower-priority leaf. These rules apply to the listed hunter switches.
+
+| CLI flag                      | YAML key                            | Environment variable                         | Default |
+| ----------------------------- | ----------------------------------- | -------------------------------------------- | ------- |
+| `--promisc` (`-p`)            | `promiscuous`                       | `LIPPYCAT_PROMISCUOUS`                       | `false` |
+| `--esp-null`                  | `esp_null`                          | `LIPPYCAT_ESP_NULL`                          | `false` |
+| `--esp-heuristic`             | `esp_heuristic`                     | `LIPPYCAT_ESP_HEURISTIC`                     | `false` |
+| `--disk-buffer`               | `hunter.disk_buffer.enabled`        | `LIPPYCAT_HUNTER_DISK_BUFFER_ENABLED`        | `false` |
+| `--event-fallback-to-packets` | `hunter.events.fallback_to_packets` | `LIPPYCAT_HUNTER_EVENTS_FALLBACK_TO_PACKETS` | `false` |
+| `--debug-allow-non-loopback`  | `hunter.debug_allow_non_loopback`   | `LIPPYCAT_HUNTER_DEBUG_ALLOW_NON_LOOPBACK`   | `false` |
+| `--dns-notices`               | `events.dns.notices`                | `LIPPYCAT_EVENTS_DNS_NOTICES`                | `false` |
+| `--inventory`                 | `events.inventory.enabled`          | `LIPPYCAT_EVENTS_INVENTORY_ENABLED`          | `true`  |
+| `--ssh-analysis`              | `events.ssh.enabled`                | `LIPPYCAT_EVENTS_SSH_ENABLED`                | `true`  |
+
+DNS notices retain a legacy fallback when the canonical CLI/environment/YAML setting is omitted: `dns.detect_tunneling` still applies, or a nonempty `processor.tunneling_command` enables detection if the legacy setting is also absent. Explicit canonical `false` overrides that fallback. The table’s `false` default applies when neither path enables detection; legacy protocol-local parsing is unchanged.
+
+The root `events` and `hunter.events` mappings remain YAML file aliases; they do not create additional environment names. Use the exact environment variable listed for each setting.
 
 ## Best Practices
 

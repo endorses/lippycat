@@ -25,6 +25,7 @@ func TestCatalog(t *testing.T) {
 		assert.Equal(t, name, spec.Name)
 		assert.Equal(t, AnalyzerKind(name), spec.Analyzer)
 		assert.Equal(t, filterTypes, spec.SupportedFilterTypes)
+		assert.True(t, spec.Hunter.IncludeDiskBuffer, name)
 	}
 }
 
@@ -46,10 +47,11 @@ func TestVoIPHunterPolicyIsPartOfRegistration(t *testing.T) {
 		EnableVoIPFilter:    true,
 		UseGPUConfig:        true,
 		IncludeFilterPolicy: true,
+		IncludeDiskBuffer:   true,
 	}, voip.Hunter)
 
 	for _, name := range []string{"dns", "email", "http", "tls"} {
-		assert.Zero(t, MustLookup(name).Hunter, name)
+		assert.Equal(t, HunterSpec{IncludeDiskBuffer: true}, MustLookup(name).Hunter, name)
 	}
 
 	assert.Equal(t, HunterSpec{

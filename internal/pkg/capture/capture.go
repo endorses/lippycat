@@ -648,6 +648,10 @@ type CaptureOptions struct {
 	// Snaplen requests a byte limit before activation. Zero keeps the source's
 	// existing default; immutable sources retain their header.
 	Snaplen int
+	// Optional typed settings are copied when capture takes ownership. Nil keeps
+	// the legacy shared configuration behavior for existing capture callers.
+	Promiscuous *bool
+	ESPConfig   *OfflineESPConfig
 	// FilterInstaller opts into coordinated socket-filter preparation. Nil uses classic libpcap filtering.
 	FilterInstaller       FilterInstaller
 	domainState           *captureDomainState
@@ -682,6 +686,9 @@ func InitWithContextAndTelemetry(ctx context.Context, ifaces []pcaptypes.PcapInt
 // entry point. It validates configuration and prepares every source and filter
 // before admitting packets, returning startup errors to the command owner.
 func InitWithContextAndTelemetryChecked(ctx context.Context, ifaces []pcaptypes.PcapInterface, filter string, packetProcessor func(ch <-chan PacketInfo, assembler *TCPAssembler), assembler *TCPAssembler, pauseFn func() bool, telemetryCallback TelemetryCallback, options ...CaptureOptions) error {
+	if err := validateTypedCaptureOptions(options); err != nil {
+		return err
+	}
 	options, err := resolveIPv4CaptureOptions(options)
 	if err != nil {
 		return newStartupError("", "resolve IPv4 defragmentation configuration", err, "invalid reassembly configuration")
@@ -770,11 +777,15 @@ func initWithBufferAndTelemetry(ctx context.Context, ifaces []pcaptypes.PcapInte
 }
 
 func initWithBufferAndTelemetryReady(ctx context.Context, ifaces []pcaptypes.PcapInterface, filter string, buffer *PacketBuffer, packetProcessor func(ch <-chan PacketInfo, assembler *TCPAssembler), assembler *TCPAssembler, telemetryCallback TelemetryCallback, ready func([]layers.LinkType, error), options ...CaptureOptions) error {
+	options = cloneCaptureOptions(options)
 	reportReady := func(links []layers.LinkType, err error) error {
 		if ready != nil {
 			ready(links, err)
 		}
 		return err
+	}
+	if err := validateTypedCaptureOptions(options); err != nil {
+		return reportReady(nil, err)
 	}
 	if len(ifaces) == 0 {
 		return reportReady(nil, errors.New("capture requires at least one interface"))
@@ -956,6 +967,23 @@ func initWithBufferAndTelemetryReady(ctx context.Context, ifaces []pcaptypes.Pca
 				if err := configurable.ConfigureSnaplen(requestedSnaplen); err != nil {
 					failSource("configure snaplen", err, "source rejected requested snaplen")
 					return
+				}
+			}
+			if requested := workerOptions[len(workerOptions)-1].Promiscuous; requested != nil {
+				offline := false
+				if source, ok := pif.(interface{ IsOffline() bool }); ok {
+					offline = source.IsOffline()
+				}
+				if !offline {
+					configurable, ok := pif.(interface{ ConfigurePromiscuous(bool) error })
+					if !ok {
+						failSource("configure promiscuous mode", errors.New("source cannot configure promiscuous mode"), "source does not support requested promiscuous mode")
+						return
+					}
+					if err := configurable.ConfigurePromiscuous(*requested); err != nil {
+						failSource("configure promiscuous mode", err, "source rejected requested promiscuous mode")
+						return
+					}
 				}
 			}
 			err := pif.SetHandle()
@@ -1237,8 +1265,10 @@ func captureFromPreparedHandle(ctx context.Context, iface pcaptypes.PcapInterfac
 	sourceLinkType := handle.LinkType()
 	handleMu.Unlock()
 	sourceScope := observationscope.Scope{}
+	var espConfig *OfflineESPConfig
 	if len(options) > 0 {
 		sourceScope = options[len(options)-1].sourceScope
+		espConfig = options[len(options)-1].ESPConfig
 	}
 	packetSource := gopacket.NewPacketSource(handle, sourceLinkType)
 	offlineInput := false
@@ -1531,10 +1561,10 @@ func captureFromPreparedHandle(ctx context.Context, iface pcaptypes.PcapInterfac
 				// Handle ESP with NULL cipher - common in IMS/VoLTE where ESP transport
 				// mode provides integrity without encryption. Must run after VXLAN
 				// decapsulation so it sees the inner packets from VXLAN tunnels.
-				if ESPDecapEnabled() {
-					if inner, ok := decapsulateESPNullWithCache(packet, scopeESP); ok {
+				if captureESPEnabled(espConfig) {
+					if inner, ok := decapsulateESPNullWithCache(packet, scopeESP, espConfig); ok {
 						packet = inner
-					} else if inner, ok := decapsulateIPv6FragmentESPWithCaches(packet, scopeESP, scopeFragments); ok {
+					} else if inner, ok := decapsulateIPv6FragmentESPWithCaches(packet, scopeESP, scopeFragments, espConfig); ok {
 						packet = inner
 					}
 				}
@@ -1771,11 +1801,11 @@ var espCommonICVSizes = []int{12, 16, 8, 0}
 // encrypted ciphertext, so it doubles as validation. On any implausible trailer it
 // returns ok=false so callers can fall back safely rather than emit garbage.
 func espTrailerInnerEnd(espPayload []byte, icvSize int) (innerEnd int, nextHdr byte, ok bool) {
-	if icvSize < 0 {
+	if icvSize < 0 || len(espPayload) < 3 {
 		return 0, 0, false
 	}
 	// Need at least: ICV + 1 byte pad_len + 1 byte next_hdr + ≥1 inner byte.
-	if len(espPayload) < icvSize+2+1 {
+	if icvSize > len(espPayload)-3 {
 		return 0, 0, false
 	}
 
@@ -1898,7 +1928,14 @@ func decapsulateESPNull(packet gopacket.Packet) (gopacket.Packet, bool) {
 }
 
 // decapsulateESPNullWithCache permits isolated offline source state.
-func decapsulateESPNullWithCache(packet gopacket.Packet, espNullSPICache *ttlCache[uint32, layers.IPProtocol]) (gopacket.Packet, bool) {
+func decapsulateESPNullWithCache(packet gopacket.Packet, espNullSPICache *ttlCache[uint32, layers.IPProtocol], configs ...*OfflineESPConfig) (gopacket.Packet, bool) {
+	if len(configs) > 0 && configs[0] != nil {
+		config := *configs[0]
+		if !config.Enabled {
+			return packet, false
+		}
+		return decapsulateESPNullWithCacheConfig(packet, espNullSPICache, config.Explicit, config.ICVSize)
+	}
 	espNull, icvSize := getESPNullConfig()
 	return decapsulateESPNullWithCacheConfig(packet, espNullSPICache, espNull, icvSize)
 }
@@ -2170,7 +2207,14 @@ func decapsulateIPv6FragmentESP(packet gopacket.Packet) (gopacket.Packet, bool) 
 }
 
 // decapsulateIPv6FragmentESPWithCaches permits isolated offline source state.
-func decapsulateIPv6FragmentESPWithCaches(packet gopacket.Packet, espNullSPICache *ttlCache[uint32, layers.IPProtocol], ipv6FragIDCache *ttlCache[uint32, ipv6FragInfo]) (gopacket.Packet, bool) {
+func decapsulateIPv6FragmentESPWithCaches(packet gopacket.Packet, espNullSPICache *ttlCache[uint32, layers.IPProtocol], ipv6FragIDCache *ttlCache[uint32, ipv6FragInfo], configs ...*OfflineESPConfig) (gopacket.Packet, bool) {
+	if len(configs) > 0 && configs[0] != nil {
+		config := *configs[0]
+		if !config.Enabled {
+			return packet, false
+		}
+		return decapsulateIPv6FragmentESPWithCachesConfig(packet, espNullSPICache, ipv6FragIDCache, config.Explicit, config.ICVSize)
+	}
 	espNull, icvSize := getESPNullConfig()
 	return decapsulateIPv6FragmentESPWithCachesConfig(packet, espNullSPICache, ipv6FragIDCache, espNull, icvSize)
 }

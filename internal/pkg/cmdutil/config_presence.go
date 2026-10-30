@@ -16,7 +16,7 @@ type selectedConfigPresence struct {
 }
 
 // Metadata belongs to the live configuration owner without keeping temporary
-// Vipers alive. Only null key names, validated security boolean states, and the
+// Vipers alive. Only null key names, validated fixed-list boolean states, and the
 // selected path are retained; raw values and credentials never enter the registry.
 var selectedConfigSources = struct {
 	sync.Mutex

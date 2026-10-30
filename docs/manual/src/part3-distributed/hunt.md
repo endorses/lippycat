@@ -72,6 +72,8 @@ Hunters retain a live source's interface index when the capture backend provides
 
 A processor registration response may omit its assigned hunter ID for legacy compatibility. A nonempty assigned ID must match the configured hunter ID; a mismatch stops setup before policy publication or connection readiness.
 
+Common hunter switches, including promiscuous capture, ESP handling, legacy disk overflow, event fallback, debug binding and shared analysis toggles, use strict boolean values and preserve explicit `false` overrides. See [Hunter Boolean Settings](../appendices/config-reference.md#hunter-boolean-settings) for the nine switches, their exact environment names, defaults and precedence.
+
 ### Capture Selection and Snaplen {#capture-selection-and-snaplen}
 
 Capture selection defaults to `deny` for every hunter protocol and for the shared application-filter library. With no enabled filter applicable to this exact hunter ID, no packets are selected. Intentional broad capture requires `--no-filter-policy allow`, `LIPPYCAT_HUNTER_NO_FILTER_POLICY=allow`, or YAML `hunter.no_filter_policy: allow`; explicit flags override environment, YAML, then the default. Only exact lowercase `allow` and `deny` are accepted. This setting does not override active selectors, protocol/BPF restrictions or transport exclusions.
@@ -429,6 +431,10 @@ a positive override. Larger queues add burst headroom and memory use; they do
 not make sustained overload lossless.
 
 ### Disk Overflow Buffer {#disk-overflow-buffer}
+
+In best-effort packet mode, the legacy disk overflow buffer is available to every hunter protocol. Reliable raw delivery rejects this buffer and uses its own retained store; the event spool remains separate.
+
+For the disk directory, an explicit `--disk-buffer-dir` overrides `LIPPYCAT_HUNTER_DISK_BUFFER_DIR`, then selected YAML `hunter.disk_buffer.dir`, then `/var/tmp/lippycat-buffer`. The selected value must be a nonempty string without a NUL byte. Spaces in paths are preserved; values are not trimmed. A selected wrong type, empty string or NUL byte is rejected before debug listeners, stores or capture start. A valid higher-priority value can override an invalid lower-priority value.
 
 For extended disconnections (hours, days), enable the disk overflow buffer:
 

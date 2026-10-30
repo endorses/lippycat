@@ -58,6 +58,8 @@ type Manager struct {
 type Config struct {
 	HunterID              string
 	Snaplen               int
+	Promiscuous           *bool
+	ESPConfig             *capture.OfflineESPConfig
 	ReassembleIPFragments bool
 	FilterInstaller       capture.FilterInstaller
 	// CaptureInterfaces optionally supplies capture devices for embedding/tests.
@@ -75,7 +77,7 @@ type Config struct {
 // New creates a new capture manager
 func New(config Config, mainCtx context.Context) *Manager {
 	m := &Manager{
-		captureOptions:    capture.CaptureOptions{SourceNodeID: config.HunterID, Snaplen: config.Snaplen, ReassembleIPFragments: config.ReassembleIPFragments, FilterInstaller: config.FilterInstaller},
+		captureOptions:    (capture.CaptureOptions{SourceNodeID: config.HunterID, Snaplen: config.Snaplen, Promiscuous: config.Promiscuous, ESPConfig: config.ESPConfig, ReassembleIPFragments: config.ReassembleIPFragments, FilterInstaller: config.FilterInstaller}).Clone(),
 		captureInterfaces: config.CaptureInterfaces,
 		radiusPorts:       append([]uint16(nil), config.RADIUSPorts...),
 		hunterID:          config.HunterID,

@@ -92,6 +92,8 @@ type Config struct {
 	APIKey               string // Optional processor credential; never include in diagnostics.
 	Interfaces           []string
 	Snaplen              int // Zero selects the live backend default; explicit values are bytes.
+	Promiscuous          *bool
+	ESPConfig            *capture.OfflineESPConfig
 	BPFFilter            string
 	BufferSize           int
 	SIPBufferSize        int
@@ -185,6 +187,11 @@ type Hunter struct {
 
 // New creates a new hunter instance
 func New(config Config) (*Hunter, error) {
+	if config.ESPConfig != nil {
+		if err := config.ESPConfig.Validate(); err != nil {
+			return nil, fmt.Errorf("hunter ESP configuration: %w", err)
+		}
+	}
 	var err error
 	config, err = NormalizeResourceConfig(config)
 	if err != nil {
@@ -265,6 +272,8 @@ func New(config Config) (*Hunter, error) {
 	ctx := context.Background()
 
 	// Create capture manager (will be recreated with proper context in Start())
+	typedCapture := (capture.CaptureOptions{Promiscuous: config.Promiscuous, ESPConfig: config.ESPConfig}).Clone()
+	config.Promiscuous, config.ESPConfig = typedCapture.Promiscuous, typedCapture.ESPConfig
 	var admissionInstaller capture.FilterInstaller
 	if config.MediaAdmission != nil {
 		admissionInstaller = config.MediaAdmission.Installer()
@@ -272,6 +281,8 @@ func New(config Config) (*Hunter, error) {
 	captureManager := huntercapture.New(huntercapture.Config{
 		HunterID:              config.HunterID,
 		Snaplen:               config.Snaplen,
+		Promiscuous:           config.Promiscuous,
+		ESPConfig:             config.ESPConfig,
 		ReassembleIPFragments: config.VoIPMode,
 		CaptureInterfaces:     config.CaptureInterfaces,
 		FilterInstaller:       admissionInstaller,

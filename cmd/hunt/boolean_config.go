@@ -1,0 +1,140 @@
+//go:build hunter || all
+
+package hunt
+
+import (
+	"fmt"
+	"os"
+	"strings"
+
+	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/cmdutil"
+	"github.com/endorses/lippycat/internal/pkg/hunter"
+	"github.com/spf13/pflag"
+	"github.com/spf13/viper"
+)
+
+var (
+	promiscSetting       = cmdutil.BoolSetting{Key: "promiscuous", Flag: "promisc", Environment: "LIPPYCAT_PROMISCUOUS"}
+	espNullSetting       = cmdutil.BoolSetting{Key: "esp_null", Flag: "esp-null", Environment: "LIPPYCAT_ESP_NULL"}
+	espHeuristicSetting  = cmdutil.BoolSetting{Key: "esp_heuristic", Flag: "esp-heuristic", Environment: "LIPPYCAT_ESP_HEURISTIC"}
+	diskEnabledSetting   = cmdutil.BoolSetting{Key: "hunter.disk_buffer.enabled", Flag: "disk-buffer", Environment: "LIPPYCAT_HUNTER_DISK_BUFFER_ENABLED"}
+	eventFallbackSetting = cmdutil.BoolSetting{Key: "hunter.events.fallback_to_packets", Flag: "event-fallback-to-packets", Environment: "LIPPYCAT_HUNTER_EVENTS_FALLBACK_TO_PACKETS"}
+	debugAccessSetting   = cmdutil.BoolSetting{Key: "hunter.debug_allow_non_loopback", Flag: "debug-allow-non-loopback", Environment: "LIPPYCAT_HUNTER_DEBUG_ALLOW_NON_LOOPBACK"}
+	dnsNoticesSetting    = cmdutil.BoolSetting{Key: "events.dns.notices", Flag: "dns-notices", Environment: "LIPPYCAT_EVENTS_DNS_NOTICES"}
+	inventorySetting     = cmdutil.BoolSetting{Key: "events.inventory.enabled", Flag: "inventory", Environment: "LIPPYCAT_EVENTS_INVENTORY_ENABLED", Default: true}
+	sshSetting           = cmdutil.BoolSetting{Key: "events.ssh.enabled", Flag: "ssh-analysis", Environment: "LIPPYCAT_EVENTS_SSH_ENABLED", Default: true}
+)
+
+func hunterBooleanSettings() []cmdutil.BoolSetting {
+	return []cmdutil.BoolSetting{promiscSetting, espNullSetting, espHeuristicSetting, diskEnabledSetting, eventFallbackSetting, debugAccessSetting, dnsNoticesSetting, inventorySetting, sshSetting}
+}
+
+type hunterBooleans struct {
+	values             map[string]bool
+	dnsNoticesProvided bool
+}
+
+func (values hunterBooleans) value(setting cmdutil.BoolSetting) bool {
+	return values.values[setting.Key]
+}
+
+func bindHunterBooleanSettings(v *viper.Viper, flags *pflag.FlagSet) error {
+	for _, setting := range hunterBooleanSettings() {
+		if flags != nil && flags.Lookup(setting.Flag) != nil {
+			if err := v.BindPFlag(setting.Key, flags.Lookup(setting.Flag)); err != nil {
+				return fmt.Errorf("bind hunter boolean flag %s: %w", setting.Flag, err)
+			}
+		}
+		if err := v.BindEnv(setting.Key, setting.Environment); err != nil {
+			return fmt.Errorf("bind hunter boolean environment %s: %w", setting.Environment, err)
+		}
+	}
+	return nil
+}
+
+func resolveHunterBooleans(v *viper.Viper, flags *pflag.FlagSet) (hunterBooleans, error) {
+	if err := bindHunterBooleanSettings(v, flags); err != nil {
+		return hunterBooleans{}, err
+	}
+	values := hunterBooleans{values: make(map[string]bool, len(hunterBooleanSettings()))}
+	_, environmentProvided := os.LookupEnv(dnsNoticesSetting.Environment)
+	values.dnsNoticesProvided = environmentProvided || v.InConfig(dnsNoticesSetting.Key) || flags != nil && flags.Lookup(dnsNoticesSetting.Flag) != nil && flags.Changed(dnsNoticesSetting.Flag)
+	if section, ok := v.Get("events.dns").(map[string]any); ok {
+		_, provided := section["notices"]
+		values.dnsNoticesProvided = values.dnsNoticesProvided || provided
+	}
+	for _, setting := range hunterBooleanSettings() {
+		value, err := setting.Resolve(v, flags)
+		if err != nil {
+			return hunterBooleans{}, err
+		}
+		values.values[setting.Key] = value
+	}
+	return values, nil
+}
+
+// Project into the owned runtime candidate. Neither raw Viper input nor the
+// shared event readers decide these switches again after strict resolution.
+func (values hunterBooleans) apply(config *hunter.Config) {
+	promisc := values.value(promiscSetting)
+	config.Promiscuous = &promisc
+	esp := capture.FreezeOfflineESPConfig()
+	esp.Explicit = values.value(espNullSetting)
+	esp.Enabled = esp.Explicit || values.value(espHeuristicSetting)
+	config.ESPConfig = &esp
+	config.DiskBufferEnabled = values.value(diskEnabledSetting)
+	config.EventFallbackToPackets = values.value(eventFallbackSetting)
+	config.EventAnalysis.Inventory.Enabled = values.value(inventorySetting)
+	dns := config.EventAnalysis.EffectiveDNS()
+	if values.dnsNoticesProvided {
+		dns.DetectTunneling = values.value(dnsNoticesSetting)
+	} else if viper.IsSet("dns.detect_tunneling") {
+		// The unchanged canonical flag default must not mask the established
+		// DNS-command/configuration fallback. Explicit canonical false wins.
+		dns.DetectTunneling = viper.GetBool("dns.detect_tunneling")
+	} else if viper.GetString("processor.tunneling_command") != "" {
+		dns.DetectTunneling = true
+	}
+	config.EventAnalysis.DNS = &dns
+	ssh := config.EventAnalysis.EffectiveSSH()
+	ssh.Enabled = values.value(sshSetting)
+	config.EventAnalysis.SSH = &ssh
+}
+
+const (
+	hunterDiskDirectoryKey         = "hunter.disk_buffer.dir"
+	hunterDiskDirectoryEnvironment = "LIPPYCAT_HUNTER_DISK_BUFFER_DIR"
+	defaultHunterDiskDirectory     = "/var/tmp/lippycat-buffer"
+)
+
+func resolveHunterDiskDirectory(v *viper.Viper, flags *pflag.FlagSet) (string, error) {
+	var raw any
+	if flags != nil && flags.Lookup("disk-buffer-dir") != nil && flags.Changed("disk-buffer-dir") {
+		raw = flags.Lookup("disk-buffer-dir").Value.String()
+	} else if text, present := os.LookupEnv(hunterDiskDirectoryEnvironment); present {
+		raw = text
+	} else {
+		if cmdutil.SelectedConfigExplicitlyNull(v, hunterDiskDirectoryKey) {
+			return "", invalidHunterDiskDirectory()
+		}
+		if section, ok := v.Get("hunter.disk_buffer").(map[string]any); ok {
+			if value, present := section["dir"]; present && value == nil {
+				return "", invalidHunterDiskDirectory()
+			}
+		}
+		raw = v.Get(hunterDiskDirectoryKey)
+		if raw == nil {
+			return defaultHunterDiskDirectory, nil
+		}
+	}
+	value, ok := raw.(string)
+	if !ok || value == "" || strings.ContainsRune(value, 0) {
+		return "", invalidHunterDiskDirectory()
+	}
+	return value, nil
+}
+
+func invalidHunterDiskDirectory() error {
+	return fmt.Errorf("%s must be a non-empty path string without NUL bytes", hunterDiskDirectoryKey)
+}

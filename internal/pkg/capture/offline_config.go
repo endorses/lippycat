@@ -2,6 +2,7 @@ package capture
 
 import (
 	"context"
+	"errors"
 
 	"github.com/spf13/viper"
 )
@@ -11,6 +12,17 @@ type OfflineESPConfig struct {
 	Enabled  bool
 	Explicit bool
 	ICVSize  int
+}
+
+// Validate rejects unrepresentable explicit policies. Legacy Viper readers keep
+// their existing normalization; typed callers must supply a supported ICV size.
+func (cfg OfflineESPConfig) Validate() error {
+	switch cfg.ICVSize {
+	case -1, 0, 8, 12, 16:
+		return nil
+	default:
+		return errors.New("ESP ICV size must be -1, 0, 8, 12 or 16 bytes")
+	}
 }
 
 type offlineESPContextKey struct{}

@@ -18,6 +18,21 @@ type liveInterface struct {
 	handle          *pcap.Handle
 	socketAdmission bool
 	snaplen         int
+	promiscuous     *bool
+}
+
+// ConfigurePromiscuous selects an explicit mode for the next activation.
+// The value is owned by the interface; false does not fall back to global state.
+func (iface *liveInterface) ConfigurePromiscuous(value bool) error {
+	iface.promiscuous = &value
+	return nil
+}
+
+func (iface *liveInterface) promiscuousMode() bool {
+	if iface.promiscuous != nil {
+		return *iface.promiscuous
+	}
+	return viper.GetViper().GetBool("promiscuous")
 }
 
 // ConfigureSocketAdmission selects a drainable live ring and host timestamps.
@@ -43,7 +58,7 @@ func (iface *liveInterface) SetHandle() error {
 		iface.handle = nil
 	}
 
-	promiscuous := viper.GetViper().GetBool("promiscuous")
+	promiscuous := iface.promiscuousMode()
 	snapshotLen := iface.snaplen
 	if snapshotLen == 0 {
 		snapshotLen = DefaultLiveSnapshotLen

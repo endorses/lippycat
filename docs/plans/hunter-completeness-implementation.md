@@ -195,6 +195,7 @@ Primary files: [root variants](../../cmd/root_hunter.go),
 - [x] Resolve hunter event-spool age strictly as changed duration flag, canonical environment, normalized selected file and 24-hour default; preserve explicit zero unlimited retention and reject malformed/negative/overflowing or wrongly typed selected values before debug, store or capture startup.
 - [x] Reject negative event-spool age in direct hunter construction and spool opening before persistent ownership or filesystem effects; preserve existing zero, deadline and recovery semantics.
 - [x] Resolve hunter event-spool byte capacity as an unsigned 64-bit count through explicit CLI, canonical environment, normalized selected file and the 1 GiB default; preserve explicit zero unlimited and reject malformed selected values before debug, store or capture startup.
+- [x] Resolve common hunter capture/ESP, disk overflow, event fallback, debug access and DNS-notice/inventory/SSH switches as strict booleans with explicit-false precedence and typed runtime projection; preserve their established defaults and make inherited disk overflow functional in each protocol hunter.
 - [ ] Merge complementary root/hunter alias leaves for `voip`, `events`, `packets` and `filter_policy`; accept identical duplicates and reject conflicting values or object/scalar shapes at one priority. Keep shared `http` and hunter selection `hunter.http` distinct.
 - [x] Normalize those aliases within the selected file before runtime settings are consumed, preserving typed duplicates, explicit false/zero/null leaves, snapshot identity and higher-priority overrides. Document the file-only boundary separately from environment alias handling.
 - [ ] Validate all resolved types, ranges, cross-field relationships, duration/byte multiplication and allocation overflow before capture, stores or retry loops. Reject negative batch capacity as an error instead of allowing a channel-allocation panic.
@@ -217,6 +218,26 @@ text before pflag can interpret signs or base prefixes. Valid higher-priority
 values override invalid lower-priority leaves; an invalid selected value fails
 before debug listeners, stores or capture. Do not change spool accounting,
 retention, persisted payloads or other roles' configuration behavior.
+
+Common hunter boolean compatibility decision before implementation: accept
+native booleans and case-insensitive complete `true`/`false` text, preserving
+bare boolean flags, explicit false and existing defaults. Resolve changed CLI,
+the documented full-key `LIPPYCAT_` environment variable, selected file, then
+default; empty environment, numeric/abbreviated text, whitespace, null and
+collections fail before debug/capture/store startup. Keep shared capture YAML
+keys `promiscuous`, `esp_null` and `esp_heuristic`, and shared event-analysis keys
+under `events`; the normalized hunter/root event file aliases do not introduce
+environment aliases. Carry typed shared capture booleans in the activation's
+owned configuration, and project event-analysis switches into its snapshot so
+permissive getters cannot reinterpret mixed-case input. Extend the common disk
+overflow wiring to all protocol hunters instead of silently ignoring their
+inherited flag; reliable raw delivery retains its existing overflow rejection.
+Resolve the disk directory as changed CLI, canonical environment, selected file
+and existing `/var/tmp/lippycat-buffer` default; reject non-string, empty and NUL
+paths before startup. This also removes the old unchanged-flag-default override
+of a selected file's directory.
+Do not change other command roles, protocol-local switches, CUDA-only options,
+capture limits, durable formats or selection authority in this increment.
 
 ### Behavior settings to implement
 
@@ -1274,3 +1295,88 @@ and accepted input types. German and Catalan catalogs each translate all 6,032
 current messages. `make manual-check` passes 47 checks and `make manual` builds
 and verifies all three editions. The existing mdBook/gettext version warning is
 unchanged. Broader strict configuration and later plan phases remain open.
+
+### Common hunter booleans and owned capture settings
+
+Nine common hunter switches now use strict boolean resolution: promiscuous
+capture, explicit/heuristic ESP-NULL, legacy disk overflow, event fallback,
+non-loopback debug access, DNS notices, inventory and SSH analysis. The changed
+flag overrides its documented exact environment variable, then the selected
+file, then its existing default. Native booleans and complete case-insensitive
+`true`/`false` strings are accepted; numeric/abbreviated spellings, whitespace,
+empty environment, null and collections fail before debug/capture/store startup.
+Explicit false remains authoritative, including switches whose default is true.
+Bare flags, `--flag=false`, the promiscuous `-p` shorthand, help defaults and
+`GetBool` behavior are preserved. Typed flag errors use the existing safe Cobra
+diagnostic path.
+
+The default DNS-notice switch does not mask the established
+`dns.detect_tunneling` or command fallback when the canonical switch is absent;
+an explicitly supplied canonical false still overrides legacy true. Fixed
+selected-file metadata retains only validated boolean states/invalid markers for
+these leaves and their normalized event aliases, without raw value retention or
+path rereads. Tests cover both event file spellings, exact environment names,
+native/string values, invalid lower-priority overrides, explicit false and
+mixed-case inputs across all nine settings.
+
+Owned promiscuous/ESP options now travel from hunter configuration through its
+capture manager into each activation. Scalar pointers are detached at ownership
+boundaries, and optional nil settings preserve existing shared callers' behavior.
+Live sources configure typed promiscuous mode before handle activation; a supplied
+false cannot fall back to ambient true, unsupported live sources fail with source
+context, and file sources skip the irrelevant mode. ESP loop admission and both
+direct/IPv6-fragment normalization paths use the supplied activation policy
+instead of the global lazy configuration. No `Viper.Set` publication or new cache
+scope is introduced. The event switches project directly into the owned analysis
+configuration. Invalid common booleans are tested before debug initialization;
+fake source hooks and actual file-backed packet loops verify typed settings,
+ownership, unchanged raw configuration and ESP behavior. Privileged NIC
+activation is not claimed.
+
+Every protocol hunter now enables the existing common disk-overflow path, so its
+inherited flag is functional rather than silently ignored outside generic/RADIUS
+capture. The selected directory follows changed CLI,
+`LIPPYCAT_HUNTER_DISK_BUFFER_DIR`, selected file and the unchanged
+`/var/tmp/lippycat-buffer` default. Non-string, empty and NUL-containing values
+fail before startup; path spaces are preserved. An unchanged flag default no
+longer masks a selected YAML directory. The shared forwarding backend and
+retention are unchanged; reliable raw delivery still rejects legacy destructive
+overflow, and event custody retains its independent spool. Existing buffer-open
+failure reporting is not broadened into a startup guarantee by this increment.
+
+Complete race suites pass for `cmdutil`, hunter commands, protocol catalog,
+hunter core, capture, capture backends and the hunter capture manager. The final
+hunter-command race run includes the DNS fallback regression, and the hunter-core
+run includes constructor ownership. Capture tests cover authoritative false,
+backend hook ordering/failure, typed ESP direct/fragment processing and legacy
+nil options. Broader protocol-specific/CUDA-only boolean migration, remaining
+configuration types, resource envelopes, policy and delivery phases stay open.
+
+Typed ESP options enforce the existing allowed ICV sizes (`-1`, `0`, `8`, `12`,
+`16`) before shared capture allocation/activation and at hunter construction
+before persistent state. Ordered offline cursors validate the same typed context
+before opening backing files. Unsupported typed requests fail rather than bypass the
+legacy configuration's bounds. Independently, the ESP trailer helper uses
+subtraction-based length checks, so arbitrary extreme integer input cannot
+overflow an addition and index outside the payload. Regressions exercise maximal
+and minimal integers, every shared capture entry path without handle activation,
+and invalid hunter construction without creating persistent directories. Existing
+legacy Viper normalization behavior is unchanged.
+
+Final qualification after the last offline guard passes
+`make GOFLAGS=-p=2 test` for the complete all-tag suite (including integration)
+and LI suite, plus `make GOFLAGS=-p=2 build-matrix verify-no-li` for supported
+non-CUDA role/LI builds, package compilation, vetting and LI exclusion. Full
+capture, backend, hunter-capture and hunter-core race suites pass after the ICV
+guard; the complete capture race suite also passes after the final ordered
+offline check. Namespace/private-store and loopback checks run outside the
+sandbox; live NIC/TAP, CUDA device and Windows native execution are not run.
+
+The hunter README and affected manual describe all nine settings and exact
+environment names, DNS fallback compatibility, all-protocol ordinary overflow
+and directory precedence. German and Catalan catalogs each translate all 6,055
+current messages. `make manual-check` passes 47 checks and `make manual` builds
+and verifies all three editions; the existing mdBook/gettext version warning is
+unchanged. No dependency, durable format, capture limit or performance gate is
+added or changed. Remaining plan phases and broader configuration migration stay
+open.

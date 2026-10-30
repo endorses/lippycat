@@ -1,15 +1,12 @@
 package email
 
 import (
-	"bufio"
 	"context"
 	"io"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"time"
 
-	"github.com/endorses/lippycat/internal/pkg/logger"
+	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/types"
 	"github.com/google/gopacket"
 )
@@ -22,6 +19,7 @@ type POP3MessageHandler interface {
 
 // POP3Stream represents a TCP stream that processes POP3 protocol.
 type POP3Stream struct {
+	session      *pop3Session
 	reader       io.ReadCloser
 	safeReader   *safePOP3Reader
 	ctx          context.Context
@@ -41,242 +39,154 @@ type POP3Stream struct {
 	inHeaders   bool            // Still in headers section (RETR/TOP)
 }
 
-// safePOP3Reader wraps a tcpreader.ReaderStream to provide interruptible reads.
-type safePOP3Reader struct {
-	pipeReader *io.PipeReader
-	pipeWriter *io.PipeWriter
-	bufReader  *bufio.Reader
-	ctx        context.Context
-	cancel     context.CancelFunc
-	copyDone   chan struct{}
-	closeOnce  sync.Once
-}
+type safePOP3Reader = safeMailReader
 
 func newSafePOP3Reader(reader io.Reader, ctx context.Context) *safePOP3Reader {
-	pipeReader, pipeWriter := io.Pipe()
-	ctx, cancel := context.WithCancel(ctx)
-
-	sr := &safePOP3Reader{
-		pipeReader: pipeReader,
-		pipeWriter: pipeWriter,
-		bufReader:  bufio.NewReader(pipeReader),
-		ctx:        ctx,
-		cancel:     cancel,
-		copyDone:   make(chan struct{}),
+	return newSafeMailReader(reader, ctx)
+}
+func (s *POP3Stream) pendingLimit() int {
+	if s.factory != nil && s.factory.maxPendingBytes > 0 {
+		return s.factory.maxPendingBytes
 	}
-
-	// Start copy goroutine
-	go func() {
-		defer close(sr.copyDone)
-		defer pipeWriter.Close()
-
-		if reader == nil {
-			pipeWriter.CloseWithError(io.ErrClosedPipe)
+	return DefaultMaxEmailPendingBytes
+}
+func (s *POP3Stream) emit(line string, m *types.EmailMetadata, release bool) bool {
+	return s.safeReader.handoff(s.safeReader.consumed, release, func() {
+		if s.factory != nil && s.factory.handler != nil {
+			s.factory.handler.HandlePOP3Line(line, m, s.sessionID, s.flow)
+		}
+	})
+}
+func (s *POP3Stream) run() {
+	s.safeReader = newSafePOP3Reader(s.reader, s.ctx)
+	defer s.safeReader.close()
+	if s.session != nil && !s.isFromServer {
+		if r, ok := s.reader.(*capture.TCPStreamReader); ok {
+			s.session.setClientReader(r)
+		}
+	}
+	var command pop3Command
+	var hasCommand bool
+	var transactionStart int64
+	for {
+		limit := s.pendingLimit()
+		if s.inMultiline {
+			limit -= int(s.safeReader.consumed - transactionStart)
+		}
+		begin := s.safeReader.consumed
+		if s.session != nil && s.isFromServer {
+			s.session.serverThrough(begin)
+		}
+		raw, err := s.safeReader.readLineLimit(limit)
+		if err != nil {
 			return
 		}
-
-		buf := make([]byte, 4096)
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			default:
+		line := strings.TrimRight(raw, "\r\n")
+		if s.inMultiline {
+			if line == "." {
+				s.inMultiline = false
+				if command.content {
+					m := &types.EmailMetadata{Protocol: "POP3", IsServer: true, POP3Status: "+OK", POP3Command: command.name, BodySize: s.bodySize}
+					content := s.bodyBuffer.String()
+					s.extractHeadersFromBody(content, m)
+					m.BodyPreview = sanitizeUTF8(content)
+					m.BodyTruncated = s.factory != nil && s.factory.captureBody && s.bodySize > s.factory.maxBodySize
+					if !s.emit("", m, true) {
+						return
+					}
+				} else {
+					s.safeReader.discardThrough(s.safeReader.consumed)
+				}
+				if hasCommand {
+					s.session.finish()
+				}
+				s.bodyBuffer = strings.Builder{}
+				s.bodySize = 0
+				hasCommand = false
+				continue
 			}
-
-			n, err := reader.Read(buf)
-			if n > 0 {
-				if _, writeErr := pipeWriter.Write(buf[:n]); writeErr != nil {
+			if strings.HasPrefix(line, "..") {
+				line = line[1:]
+			}
+			if len(line) >= int(^uint(0)>>1)-s.bodySize {
+				return
+			}
+			s.bodySize += len(line) + 1
+			if command.content {
+				if s.factory != nil && s.factory.captureBody {
+					remaining := s.factory.maxBodySize - s.bodyBuffer.Len()
+					if remaining > 0 {
+						if s.bodyBuffer.Len() > 0 {
+							s.bodyBuffer.WriteByte('\n')
+							remaining--
+						}
+						s.bodyBuffer.WriteString(line[:min(len(line), remaining)])
+					}
+				}
+				if s.inHeaders {
+					if line == "" {
+						s.inHeaders = false
+					} else {
+						m := &types.EmailMetadata{Protocol: "POP3", IsServer: true}
+						s.parser.ParseLine(line, m, true)
+						if !s.emit(line, m, false) {
+							return
+						}
+					}
+				}
+			} else {
+				m := &types.EmailMetadata{Protocol: "POP3", IsServer: true}
+				s.parser.ParseLine(line, m, true)
+				if !s.emit(line, m, false) {
 					return
 				}
 			}
-			if err != nil {
-				if err != io.EOF {
-					pipeWriter.CloseWithError(err)
-				}
-				return
-			}
-		}
-	}()
-
-	return sr
-}
-
-func (sr *safePOP3Reader) ReadLine() (string, error) {
-	if sr.ctx.Err() != nil {
-		return "", sr.ctx.Err()
-	}
-	return sr.bufReader.ReadString('\n')
-}
-
-func (sr *safePOP3Reader) close() {
-	sr.closeOnce.Do(func() {
-		sr.cancel()
-		sr.pipeReader.Close()
-	})
-}
-
-func (s *POP3Stream) run() {
-	logger.Debug("POP3 stream starting",
-		"flow", s.flow.String(),
-		"is_from_server", s.isFromServer)
-
-	s.safeReader = newSafePOP3Reader(s.reader, s.ctx)
-
-	defer func() {
-		s.safeReader.close()
-		// Close the reassembly reader so the adapter's pump goroutine unblocks.
-		_ = s.reader.Close()
-
-		if s.factory != nil {
-			atomic.AddInt64(&s.factory.activeGoroutines, -1)
-		}
-
-		logger.Debug("POP3 stream completed",
-			"flow", s.flow.String(),
-			"duration", time.Since(s.createdAt))
-	}()
-
-	for {
-		select {
-		case <-s.ctx.Done():
-			return
-		default:
-		}
-
-		line, err := s.safeReader.ReadLine()
-		if err != nil {
-			if err != io.EOF && s.ctx.Err() == nil {
-				logger.Debug("POP3 stream read error", "error", err)
-			}
-			return
-		}
-
-		line = strings.TrimRight(line, "\r\n")
-
-		// Handle multi-line response
-		if s.inMultiline && s.isFromServer {
-			s.handleMultilineLine(line)
 			continue
 		}
-
-		// Parse POP3 line
-		metadata := &types.EmailMetadata{}
-		if s.parser.ParseLine(line, metadata, s.isFromServer) {
-			// Track client commands for multi-line detection
-			if !s.isFromServer {
-				s.lastCommand = metadata.POP3Command
+		m := &types.EmailMetadata{}
+		recognized := s.parser.ParseLine(line, m, s.isFromServer)
+		if !s.isFromServer {
+			if s.session != nil && s.session.clientContinuation(begin) {
+				s.session.clientThrough(s.safeReader.consumed)
+				continue
 			}
-
-			// Check for +OK responses that start multi-line
-			if s.isFromServer && metadata.POP3Status == "+OK" {
-				switch s.lastCommand {
-				case "LIST", "UIDL", "CAPA":
-					// These return multi-line without message body
-					s.inMultiline = true
-					s.inHeaders = false
-				case "RETR", "TOP":
-					// These return multi-line with message content
-					s.inMultiline = true
-					s.inHeaders = true
-					s.bodyBuffer.Reset()
-					s.bodySize = 0
+			// Observed commands remain authoritative until their response, including
+			// when the client worker is scheduled after the server worker.
+			if recognized {
+				if !s.emit(line, m, s.session == nil) {
+					return
 				}
+			} else if s.session == nil {
+				s.safeReader.discardThrough(s.safeReader.consumed)
 			}
-
-			// Notify handler
-			if s.factory != nil && s.factory.handler != nil {
-				s.factory.handler.HandlePOP3Line(line, metadata, s.sessionID, s.flow)
+			if s.session != nil {
+				s.session.clientThrough(s.safeReader.consumed)
 			}
+			continue
 		}
-	}
-}
-
-// handleMultilineLine handles lines in a multi-line response.
-func (s *POP3Stream) handleMultilineLine(line string) {
-	// Check for terminator
-	if line == "." {
-		s.inMultiline = false
-
-		// If we were in RETR/TOP, emit the completed message
-		if s.lastCommand == "RETR" || s.lastCommand == "TOP" {
-			metadata := &types.EmailMetadata{
-				Protocol:   "POP3",
-				IsServer:   true,
-				POP3Status: "+OK",
-			}
-
-			// Parse captured body for headers
-			bodyContent := s.bodyBuffer.String()
-			s.extractHeadersFromBody(bodyContent, metadata)
-
-			metadata.BodyPreview = sanitizeUTF8(bodyContent)
-			metadata.BodySize = s.bodySize
-			metadata.BodyTruncated = s.bodySize > s.factory.maxBodySize
-
-			// Emit complete message
-			if s.factory != nil && s.factory.handler != nil {
-				s.factory.handler.HandlePOP3Line("", metadata, s.sessionID, s.flow)
-			}
+		status := line == "+OK" || strings.HasPrefix(line, "+OK ") || line == "-ERR" || strings.HasPrefix(line, "-ERR ")
+		hasCommand = false
+		if s.session != nil && status {
+			command, hasCommand = s.session.first(begin)
 		}
-
-		s.bodyBuffer.Reset()
-		s.bodySize = 0
-		s.inHeaders = false
-		return
-	}
-
-	// Handle byte-stuffed lines (leading . is doubled)
-	if strings.HasPrefix(line, "..") {
-		line = line[1:]
-	}
-
-	s.bodySize += len(line) + 1 // +1 for newline
-
-	// For RETR/TOP, capture the content
-	if s.lastCommand == "RETR" || s.lastCommand == "TOP" {
-		// Check for header/body boundary
-		if s.inHeaders && line == "" {
-			s.inHeaders = false
-		}
-
-		// Capture body if enabled
-		if s.factory.captureBody {
-			if s.bodyBuffer.Len() < s.factory.maxBodySize {
-				if s.bodyBuffer.Len() > 0 {
-					s.bodyBuffer.WriteString("\n")
-				}
-				remaining := s.factory.maxBodySize - s.bodyBuffer.Len()
-				if len(line) <= remaining {
-					s.bodyBuffer.WriteString(line)
-				} else {
-					s.bodyBuffer.WriteString(line[:remaining])
-				}
+		startMultiline := recognized && m.POP3Status == "+OK" && hasCommand && command.multiline
+		if recognized {
+			if !s.emit(line, m, !startMultiline) {
+				return
 			}
+		} else {
+			s.safeReader.discardThrough(s.safeReader.consumed)
+			continue
 		}
-
-		// Parse headers in real-time
-		if s.inHeaders {
-			metadata := &types.EmailMetadata{
-				Protocol: "POP3",
-				IsServer: true,
-			}
-			s.parser.ParseLine(line, metadata, true)
-
-			// Emit header lines with partial metadata
-			if s.factory != nil && s.factory.handler != nil {
-				s.factory.handler.HandlePOP3Line(line, metadata, s.sessionID, s.flow)
-			}
-		}
-	} else {
-		// For LIST/UIDL/CAPA, emit each line
-		metadata := &types.EmailMetadata{
-			Protocol: "POP3",
-			IsServer: true,
-		}
-		s.parser.ParseLine(line, metadata, true)
-
-		if s.factory != nil && s.factory.handler != nil {
-			s.factory.handler.HandlePOP3Line(line, metadata, s.sessionID, s.flow)
+		if startMultiline {
+			s.inMultiline = true
+			s.inHeaders = command.content
+			transactionStart = s.safeReader.consumed - int64(len(raw))
+			s.bodyBuffer = strings.Builder{}
+			s.bodySize = 0
+		} else if hasCommand {
+			s.session.finish()
+			hasCommand = false
 		}
 	}
 }

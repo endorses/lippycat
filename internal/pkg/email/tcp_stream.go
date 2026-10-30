@@ -1,12 +1,9 @@
 package email
 
 import (
-	"bufio"
 	"context"
 	"io"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/logger"
@@ -38,6 +35,11 @@ type SMTPStream struct {
 	sessionID    string
 	parser       *Parser
 
+	envelope     types.EmailMetadata
+	pendingBytes int
+	pending      bool
+	inData       bool
+
 	// Body capture state
 	bodyBuffer     strings.Builder      // Accumulated body content
 	bodySize       int                  // Total body size seen
@@ -46,199 +48,157 @@ type SMTPStream struct {
 	headerMetadata *types.EmailMetadata // Parsed header metadata (before body)
 }
 
-// safeSMTPReader wraps a tcpreader.ReaderStream to provide interruptible reads.
-type safeSMTPReader struct {
-	pipeReader *io.PipeReader
-	pipeWriter *io.PipeWriter
-	bufReader  *bufio.Reader
-	ctx        context.Context
-	cancel     context.CancelFunc
-	copyDone   chan struct{}
-	closeOnce  sync.Once
-}
+// SMTP uses the shared bounded, cancellation-aware mail reader.
+type safeSMTPReader = safeMailReader
 
 func newSafeSMTPReader(reader io.Reader, ctx context.Context) *safeSMTPReader {
-	pipeReader, pipeWriter := io.Pipe()
-	ctx, cancel := context.WithCancel(ctx)
-
-	sr := &safeSMTPReader{
-		pipeReader: pipeReader,
-		pipeWriter: pipeWriter,
-		bufReader:  bufio.NewReader(pipeReader),
-		ctx:        ctx,
-		cancel:     cancel,
-		copyDone:   make(chan struct{}),
-	}
-
-	// Start copy goroutine
-	go func() {
-		defer close(sr.copyDone)
-		defer pipeWriter.Close()
-
-		if reader == nil {
-			pipeWriter.CloseWithError(io.ErrClosedPipe)
-			return
-		}
-
-		buf := make([]byte, 4096)
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			default:
-			}
-
-			n, err := reader.Read(buf)
-			if n > 0 {
-				if _, writeErr := pipeWriter.Write(buf[:n]); writeErr != nil {
-					return
-				}
-			}
-			if err != nil {
-				if err != io.EOF {
-					pipeWriter.CloseWithError(err)
-				}
-				return
-			}
-		}
-	}()
-
-	return sr
+	return newSafeMailReader(reader, ctx)
 }
 
-func (sr *safeSMTPReader) ReadLine() (string, error) {
-	if sr.ctx.Err() != nil {
-		return "", sr.ctx.Err()
+func (s *SMTPStream) pendingLimit() int {
+	if s.factory != nil && s.factory.maxPendingBytes > 0 {
+		return s.factory.maxPendingBytes
 	}
-	return sr.bufReader.ReadString('\n')
+	return DefaultMaxEmailPendingBytes
 }
 
-func (sr *safeSMTPReader) close() {
-	sr.closeOnce.Do(func() {
-		sr.cancel()
-		sr.pipeReader.Close()
+func (s *SMTPStream) resetTransaction() {
+	s.envelope = types.EmailMetadata{}
+	s.pendingBytes = 0
+	s.pending = false
+	s.inData = false
+	s.headerMetadata = nil
+	s.resetBodyCapture()
+}
+
+func (s *SMTPStream) retainLine(bytes int64) bool {
+	if bytes < 0 || bytes > int64(s.pendingLimit()-s.pendingBytes) {
+		return false
+	}
+	s.pendingBytes += int(bytes)
+	s.pending = true
+	return true
+}
+
+func (s *SMTPStream) notify(line string, metadata *types.EmailMetadata, release bool) bool {
+	return s.safeReader.handoff(s.safeReader.consumed, release, func() {
+		if s.factory != nil && s.factory.handler != nil {
+			s.factory.handler.HandleSMTPLine(line, metadata, s.sessionID, s.flow)
+		}
 	})
 }
 
 func (s *SMTPStream) run() {
-	logger.Debug("SMTP stream starting",
-		"flow", s.flow.String(),
-		"is_from_server", s.isFromServer)
-
 	s.safeReader = newSafeSMTPReader(s.reader, s.ctx)
-
 	defer func() {
 		s.safeReader.close()
-		// Close the reassembly reader so the adapter's pump goroutine unblocks.
-		_ = s.reader.Close()
-
-		if s.factory != nil {
-			atomic.AddInt64(&s.factory.activeGoroutines, -1)
-		}
-
-		logger.Debug("SMTP stream completed",
-			"flow", s.flow.String(),
-			"duration", time.Since(s.createdAt))
+		s.resetTransaction()
 	}()
-
-	// Process lines
-	inData := false
-	var dataLines []string
-
 	for {
-		select {
-		case <-s.ctx.Done():
+		if s.ctx.Err() != nil {
 			return
-		default:
 		}
-
-		line, err := s.safeReader.ReadLine()
+		begin := s.safeReader.consumed
+		limit := DefaultMaxEmailPendingBytes
+		if s.inData {
+			limit = min(limit, s.pendingLimit()-s.pendingBytes)
+		}
+		raw, err := s.safeReader.readLineLimit(limit)
 		if err != nil {
 			if err != io.EOF && s.ctx.Err() == nil {
 				logger.Debug("SMTP stream read error", "error", err)
 			}
 			return
 		}
-
-		line = strings.TrimRight(line, "\r\n")
-
-		// Handle DATA mode
-		if inData {
+		line := strings.TrimRight(raw, "\r\n")
+		if s.inData {
+			if !s.retainLine(s.safeReader.consumed - begin) {
+				return
+			}
 			if line == "." {
-				// End of DATA - finalize message with body
-				inData = false
-				s.processDataContent(dataLines)
-				dataLines = nil
-				s.resetBodyCapture()
-			} else if s.inBodyMode {
-				// We're in body mode - capture body content
-				s.captureBodyLine(line)
-			} else {
-				// Still in headers
-				dataLines = append(dataLines, line)
-				// Check for empty line (end of headers)
-				if line == "" {
-					s.inBodyMode = true
-					// Process headers now, body will follow
-					s.processDataHeaders(dataLines)
+				if !s.processDataContent(nil) {
+					return
 				}
+				s.resetTransaction()
+			} else if s.inBodyMode {
+				if !s.captureBodyLine(line) {
+					return
+				}
+			} else if line == "" {
+				s.inBodyMode = true
+			} else {
+				s.parser.ParseDataHeader(line, s.headerMetadata)
 			}
 			continue
 		}
 
-		// Parse SMTP line
 		metadata := &types.EmailMetadata{}
-		if s.parser.ParseLine(line, metadata, s.isFromServer) {
-			// Check for DATA command
-			if !s.isFromServer && metadata.Command == "DATA" {
-				// Wait for 354 response to enter data mode
+		if !s.parser.ParseLine(line, metadata, s.isFromServer) {
+			// Unrecognized commands do not authorize the pending envelope.
+			s.safeReader.releaseRange(begin, s.safeReader.consumed)
+			continue
+		}
+		retained := false
+		if !s.isFromServer {
+			switch metadata.Command {
+			case "MAIL":
+				s.resetTransaction()
+				s.safeReader.discardThrough(begin)
+				s.envelope.MailFrom = metadata.MailFrom
+				retained = true
+			case "RCPT":
+				s.envelope.RcptTo = append(s.envelope.RcptTo, metadata.RcptTo...)
+				retained = true
+			case "DATA":
+				// Each direction has its own parser. Enter client DATA here;
+				// an observed server 354 remains a response diagnostic and cannot
+				// place its independent server reader into client content mode.
+				s.inData = true
+				s.headerMetadata = &types.EmailMetadata{Protocol: "SMTP", Command: "DATA_HEADERS", MailFrom: s.envelope.MailFrom, RcptTo: append([]string(nil), s.envelope.RcptTo...)}
+				retained = true
+			case "RSET", "QUIT":
+				s.resetTransaction()
 			}
-			// Check for 354 response (ready for data)
-			if s.isFromServer && metadata.ResponseCode == 354 {
-				inData = true
-				s.inBodyMode = false // Start in header mode
-			}
-
-			// Notify handler
-			if s.factory != nil && s.factory.handler != nil {
-				s.factory.handler.HandleSMTPLine(line, metadata, s.sessionID, s.flow)
-			}
+			metadata.MailFrom = s.envelope.MailFrom
+			metadata.RcptTo = append([]string(nil), s.envelope.RcptTo...)
+		}
+		if retained && !s.retainLine(s.safeReader.consumed-begin) {
+			return
+		}
+		if !s.notify(line, metadata, !s.pending) {
+			return
+		}
+		if s.pending && !retained {
+			s.safeReader.releaseRange(begin, s.safeReader.consumed)
 		}
 	}
 }
 
 // captureBodyLine adds a line to the body buffer if body capture is enabled.
-func (s *SMTPStream) captureBodyLine(line string) {
-	// Track total body size (including line separators)
-	lineLen := len(line) + 1 // +1 for newline
-	s.bodySize += lineLen
-
-	// Skip capture if factory doesn't have body capture enabled
-	if s.factory == nil || !s.factory.captureBody {
-		return
+func (s *SMTPStream) captureBodyLine(line string) bool {
+	maxInt := int(^uint(0) >> 1)
+	if s.bodySize < 0 || len(line) >= maxInt-s.bodySize {
+		return false
 	}
-
-	// Check if we've exceeded the max body size
-	if s.bodyTruncated {
-		return // Already truncated, don't add more
+	s.bodySize += len(line) + 1
+	if s.factory == nil || !s.factory.captureBody || s.bodyTruncated {
+		return true
 	}
-
 	maxBodySize := s.factory.maxBodySize
-	if s.bodyBuffer.Len()+lineLen > maxBodySize {
-		// Would exceed limit - truncate
-		remaining := maxBodySize - s.bodyBuffer.Len()
-		if remaining > 0 {
-			s.bodyBuffer.WriteString(line[:remaining])
-		}
+	if maxBodySize <= 0 {
+		maxBodySize = 64 * 1024
+	}
+	text := line
+	if s.bodyBuffer.Len() != 0 {
+		text = "\n" + text
+	}
+	remaining := max(0, maxBodySize-s.bodyBuffer.Len())
+	if len(text) > remaining {
+		text = text[:remaining]
 		s.bodyTruncated = true
-		return
 	}
-
-	// Add line to buffer
-	if s.bodyBuffer.Len() > 0 {
-		s.bodyBuffer.WriteString("\n")
-	}
-	s.bodyBuffer.WriteString(line)
+	s.bodyBuffer.WriteString(text)
+	return true
 }
 
 // resetBodyCapture resets the body capture state for the next message.
@@ -264,43 +224,20 @@ func (s *SMTPStream) processDataHeaders(lines []string) {
 }
 
 // processDataContent emits the complete message with headers and body.
-func (s *SMTPStream) processDataContent(headerLines []string) {
-	if s.factory == nil || s.factory.handler == nil {
-		return
-	}
-
-	// Use previously parsed headers or parse now if not available
-	var metadata *types.EmailMetadata
-	if s.headerMetadata != nil {
-		metadata = s.headerMetadata
-	} else {
-		// Parse headers now (fallback)
-		metadata = &types.EmailMetadata{
-			Protocol: "SMTP",
-			IsServer: false,
-		}
+func (s *SMTPStream) processDataContent(headerLines []string) bool {
+	metadata := s.headerMetadata
+	if metadata == nil {
+		metadata = &types.EmailMetadata{Protocol: "SMTP", MailFrom: s.envelope.MailFrom, RcptTo: append([]string(nil), s.envelope.RcptTo...)}
 		for _, line := range headerLines {
 			s.parser.ParseDataHeader(line, metadata)
 		}
 	}
-
-	// Update command to indicate complete message
 	metadata.Command = "DATA_COMPLETE"
-
-	// Add body content if captured (sanitize for UTF-8 to prevent protobuf errors)
-	if s.factory.captureBody && s.bodyBuffer.Len() > 0 {
+	if s.factory != nil && s.factory.captureBody {
 		metadata.BodyPreview = sanitizeUTF8(s.bodyBuffer.String())
 	}
-	metadata.BodySize = s.bodySize
-	metadata.BodyTruncated = s.bodyTruncated
-
-	// Emit if we have meaningful content
-	if metadata.MessageID != "" || metadata.Subject != "" || metadata.BodyPreview != "" {
-		s.factory.handler.HandleSMTPLine("", metadata, s.sessionID, s.flow)
-	}
-
-	// Clear header metadata for next message
-	s.headerMetadata = nil
+	metadata.BodySize, metadata.BodyTruncated = s.bodySize, s.bodyTruncated
+	return s.notify("", metadata, true)
 }
 
 // createSMTPStream creates a new SMTP stream.

@@ -22,7 +22,8 @@ type pop3StreamFactory struct {
 	handler          POP3MessageHandler
 	cleanupTicker    *time.Ticker
 	allWorkers       sync.WaitGroup
-	closed           int32
+	workers          *emailWorkerLifecycle
+	maxPendingBytes  int
 
 	// Track server ports to determine direction
 	serverPorts map[uint16]bool
@@ -36,6 +37,7 @@ type pop3StreamFactory struct {
 // POP3StreamFactoryConfig holds configuration for the factory.
 type POP3StreamFactoryConfig struct {
 	MaxGoroutines   int
+	MaxPendingBytes int // Maximum pending parser frame/transaction bytes; 0 = default 1 MiB.
 	CleanupInterval time.Duration
 	ServerPorts     []uint16
 	CaptureBody     bool // Enable body content capture
@@ -71,16 +73,23 @@ func NewPOP3StreamFactory(ctx context.Context, handler POP3MessageHandler, confi
 		maxBodySize = 64 * 1024 // 64KB default
 	}
 
-	factory := &pop3StreamFactory{
-		ctx:           ctx,
-		cancel:        cancel,
-		maxGoroutines: config.MaxGoroutines,
-		handler:       handler,
-		cleanupTicker: time.NewTicker(config.CleanupInterval),
-		serverPorts:   make(map[uint16]bool),
-		captureBody:   config.CaptureBody,
-		maxBodySize:   maxBodySize,
+	maxPendingBytes := config.MaxPendingBytes
+	if maxPendingBytes <= 0 {
+		maxPendingBytes = DefaultMaxEmailPendingBytes
 	}
+	factory := &pop3StreamFactory{
+		maxPendingBytes: maxPendingBytes,
+		ctx:             ctx,
+		cancel:          cancel,
+		maxGoroutines:   config.MaxGoroutines,
+		handler:         handler,
+		cleanupTicker:   time.NewTicker(config.CleanupInterval),
+		serverPorts:     make(map[uint16]bool),
+		captureBody:     config.CaptureBody,
+		maxBodySize:     maxBodySize,
+	}
+
+	factory.workers = newEmailWorkerLifecycle(ctx, config.MaxGoroutines, &factory.activeGoroutines)
 
 	// Initialize server ports map
 	for _, port := range config.ServerPorts {
@@ -96,33 +105,18 @@ func NewPOP3StreamFactory(ctx context.Context, handler POP3MessageHandler, confi
 
 // New creates a new POP3 stream (implements reassembly.StreamFactory).
 func (f *pop3StreamFactory) New(net, transport gopacket.Flow, tcp *layers.TCP, ac reassembly.AssemblerContext) reassembly.Stream {
-	rs, reader := capture.NewTCPHalfStream()
-
-	// Check goroutine limit
-	current := atomic.LoadInt64(&f.activeGoroutines)
-	if current >= int64(f.maxGoroutines) {
-		logger.Warn("POP3 stream dropped: goroutine limit reached",
-			"active", current,
-			"max", f.maxGoroutines)
-		_ = reader.Close()
-		return rs
-	}
-
-	// Determine if this is from server (source port is a known server port)
-	srcPort := uint16(transport.Src().Raw()[0])<<8 | uint16(transport.Src().Raw()[1])
-
-	isFromServer := f.isServerPort(srcPort)
-
-	// Create session ID from flow
 	sessionID := createSessionID(net, transport)
-
-	// Create and start stream
-	stream := createPOP3Stream(reader, f.ctx, f, net, transport.Reverse(), isFromServer, sessionID)
-
-	atomic.AddInt64(&f.activeGoroutines, 1)
-	go stream.run()
-
-	return rs
+	session := &pop3Session{}
+	connection := f.workers.connection(func(reader *capture.TCPStreamReader, dir reassembly.TCPFlowDirection) func() {
+		network, tcpFlow := emailDirectionalFlows(net, transport, dir)
+		stream := createPOP3Stream(reader, f.ctx, f, network, tcpFlow.Reverse(), f.isServerPort(emailSourcePort(tcpFlow)), sessionID)
+		stream.session = session
+		return stream.run
+	})
+	if connection == nil {
+		return nil
+	}
+	return newPOP3Connection(connection.(*capture.TCPStreamConnection), session, f.isServerPort(emailSourcePort(transport)), f.maxPendingBytes)
 }
 
 // isServerPort checks if a port is configured as a server port.
@@ -152,17 +146,16 @@ func (f *pop3StreamFactory) cleanupRoutine() {
 	}
 }
 
-// Close shuts down the factory.
+// Close shuts down the factory and joins all owned readers and workers.
 func (f *pop3StreamFactory) Close() {
-	if !atomic.CompareAndSwapInt32(&f.closed, 0, 1) {
-		return
+	if err := f.Shutdown(); err != nil {
+		logger.Error("Failed to shut down POP3 factory", "error", err)
 	}
-
-	f.cancel()
-	f.cleanupTicker.Stop()
+}
+func (f *pop3StreamFactory) Shutdown() error {
+	f.workers.shutdown(func() { f.cancel(); f.cleanupTicker.Stop() })
 	f.allWorkers.Wait()
-
-	logger.Info("POP3 stream factory closed")
+	return nil
 }
 
 // GetActiveGoroutines returns the current number of active goroutines.

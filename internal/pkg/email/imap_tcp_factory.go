@@ -22,7 +22,8 @@ type imapStreamFactory struct {
 	handler          IMAPMessageHandler
 	cleanupTicker    *time.Ticker
 	allWorkers       sync.WaitGroup
-	closed           int32
+	workers          *emailWorkerLifecycle
+	maxPendingBytes  int
 
 	// Track server ports to determine direction
 	serverPorts map[uint16]bool
@@ -32,6 +33,7 @@ type imapStreamFactory struct {
 // IMAPStreamFactoryConfig holds configuration for the factory.
 type IMAPStreamFactoryConfig struct {
 	MaxGoroutines   int
+	MaxPendingBytes int // Maximum pending parser frame/transaction bytes; 0 = default 1 MiB.
 	CleanupInterval time.Duration
 	ServerPorts     []uint16
 }
@@ -59,14 +61,21 @@ func NewIMAPStreamFactory(ctx context.Context, handler IMAPMessageHandler, confi
 		config.ServerPorts = DefaultIMAPPorts
 	}
 
-	factory := &imapStreamFactory{
-		ctx:           ctx,
-		cancel:        cancel,
-		maxGoroutines: config.MaxGoroutines,
-		handler:       handler,
-		cleanupTicker: time.NewTicker(config.CleanupInterval),
-		serverPorts:   make(map[uint16]bool),
+	maxPendingBytes := config.MaxPendingBytes
+	if maxPendingBytes <= 0 {
+		maxPendingBytes = DefaultMaxEmailPendingBytes
 	}
+	factory := &imapStreamFactory{
+		maxPendingBytes: maxPendingBytes,
+		ctx:             ctx,
+		cancel:          cancel,
+		maxGoroutines:   config.MaxGoroutines,
+		handler:         handler,
+		cleanupTicker:   time.NewTicker(config.CleanupInterval),
+		serverPorts:     make(map[uint16]bool),
+	}
+
+	factory.workers = newEmailWorkerLifecycle(ctx, config.MaxGoroutines, &factory.activeGoroutines)
 
 	// Initialize server ports map
 	for _, port := range config.ServerPorts {
@@ -82,33 +91,12 @@ func NewIMAPStreamFactory(ctx context.Context, handler IMAPMessageHandler, confi
 
 // New creates a new IMAP stream (implements reassembly.StreamFactory).
 func (f *imapStreamFactory) New(net, transport gopacket.Flow, tcp *layers.TCP, ac reassembly.AssemblerContext) reassembly.Stream {
-	rs, reader := capture.NewTCPHalfStream()
-
-	// Check goroutine limit
-	current := atomic.LoadInt64(&f.activeGoroutines)
-	if current >= int64(f.maxGoroutines) {
-		logger.Warn("IMAP stream dropped: goroutine limit reached",
-			"active", current,
-			"max", f.maxGoroutines)
-		_ = reader.Close()
-		return rs
-	}
-
-	// Determine if this is from server (source port is a known server port)
-	srcPort := uint16(transport.Src().Raw()[0])<<8 | uint16(transport.Src().Raw()[1])
-
-	isFromServer := f.isServerPort(srcPort)
-
-	// Create session ID from flow
 	sessionID := createSessionID(net, transport)
-
-	// Create and start stream
-	stream := createIMAPStream(reader, f.ctx, f, net, transport.Reverse(), isFromServer, sessionID)
-
-	atomic.AddInt64(&f.activeGoroutines, 1)
-	go stream.run()
-
-	return rs
+	return f.workers.connection(func(reader *capture.TCPStreamReader, dir reassembly.TCPFlowDirection) func() {
+		network, tcpFlow := emailDirectionalFlows(net, transport, dir)
+		stream := createIMAPStream(reader, f.ctx, f, network, tcpFlow.Reverse(), f.isServerPort(emailSourcePort(tcpFlow)), sessionID)
+		return stream.run
+	})
 }
 
 // isServerPort checks if a port is configured as a server port.
@@ -138,17 +126,16 @@ func (f *imapStreamFactory) cleanupRoutine() {
 	}
 }
 
-// Close shuts down the factory.
+// Close shuts down the factory and joins all owned readers and workers.
 func (f *imapStreamFactory) Close() {
-	if !atomic.CompareAndSwapInt32(&f.closed, 0, 1) {
-		return
+	if err := f.Shutdown(); err != nil {
+		logger.Error("Failed to shut down IMAP factory", "error", err)
 	}
-
-	f.cancel()
-	f.cleanupTicker.Stop()
+}
+func (f *imapStreamFactory) Shutdown() error {
+	f.workers.shutdown(func() { f.cancel(); f.cleanupTicker.Stop() })
 	f.allWorkers.Wait()
-
-	logger.Info("IMAP stream factory closed")
+	return nil
 }
 
 // GetActiveGoroutines returns the current number of active goroutines.

@@ -4,7 +4,6 @@ package email
 
 import (
 	"context"
-	"io"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -12,10 +11,16 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/reassembly"
-	"github.com/endorses/lippycat/internal/pkg/types"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 )
+
+// EmailMessageHandler receives complete messages from every supported email protocol.
+type EmailMessageHandler interface {
+	SMTPMessageHandler
+	IMAPMessageHandler
+	POP3MessageHandler
+}
 
 // MultiProtocolFactory routes TCP streams to the appropriate email protocol handler.
 type MultiProtocolFactory struct {
@@ -25,11 +30,10 @@ type MultiProtocolFactory struct {
 	maxGoroutines    int
 	cleanupTicker    *time.Ticker
 	allWorkers       sync.WaitGroup
-	streamWorkers    sync.WaitGroup
-	closed           int32
+	workers          *emailWorkerLifecycle
 
 	// Protocol-specific handlers
-	handler *cliEmailHandler
+	handler EmailMessageHandler
 
 	// Port maps for protocol detection
 	smtpPorts map[uint16]bool
@@ -37,44 +41,61 @@ type MultiProtocolFactory struct {
 	pop3Ports map[uint16]bool
 
 	// Configuration
-	protocol    string
-	captureBody bool
-	maxBodySize int
+	protocol        string
+	captureBody     bool
+	maxBodySize     int
+	maxPendingBytes int
 }
 
 // MultiProtocolFactoryConfig holds configuration for the factory.
 type MultiProtocolFactoryConfig struct {
-	Protocol    string
-	CaptureBody bool
-	MaxBodySize int
-	SMTPPorts   map[uint16]bool
-	IMAPPorts   map[uint16]bool
-	POP3Ports   map[uint16]bool
+	MaxGoroutines   int // Directional worker limit; 0 = default 3000.
+	MaxPendingBytes int // Maximum pending parser frame/transaction bytes; 0 = default 1 MiB.
+	Protocol        string
+	CaptureBody     bool
+	MaxBodySize     int
+	SMTPPorts       map[uint16]bool
+	IMAPPorts       map[uint16]bool
+	POP3Ports       map[uint16]bool
 }
 
 // NewMultiProtocolFactory creates a new multi-protocol stream factory.
-func NewMultiProtocolFactory(ctx context.Context, handler *cliEmailHandler, config MultiProtocolFactoryConfig) *MultiProtocolFactory {
+func NewMultiProtocolFactory(ctx context.Context, handler EmailMessageHandler, config MultiProtocolFactoryConfig) *MultiProtocolFactory {
+	// Preserve the former concrete handler argument's typed-nil behavior.
+	if cli, ok := handler.(*cliEmailHandler); ok && cli == nil {
+		handler = nil
+	}
 	ctx, cancel := context.WithCancel(ctx)
 
-	maxGoroutines := 3000 // Higher limit for multi-protocol
+	maxGoroutines := config.MaxGoroutines
+	if maxGoroutines <= 0 {
+		maxGoroutines = 3000
+	}
+	maxPendingBytes := config.MaxPendingBytes
+	if maxPendingBytes <= 0 {
+		maxPendingBytes = DefaultMaxEmailPendingBytes
+	}
 	maxBodySize := config.MaxBodySize
 	if maxBodySize <= 0 {
 		maxBodySize = 64 * 1024
 	}
 
 	factory := &MultiProtocolFactory{
-		ctx:           ctx,
-		cancel:        cancel,
-		maxGoroutines: maxGoroutines,
-		cleanupTicker: time.NewTicker(30 * time.Second),
-		handler:       handler,
-		smtpPorts:     config.SMTPPorts,
-		imapPorts:     config.IMAPPorts,
-		pop3Ports:     config.POP3Ports,
-		protocol:      config.Protocol,
-		captureBody:   config.CaptureBody,
-		maxBodySize:   maxBodySize,
+		maxPendingBytes: maxPendingBytes,
+		ctx:             ctx,
+		cancel:          cancel,
+		maxGoroutines:   maxGoroutines,
+		cleanupTicker:   time.NewTicker(30 * time.Second),
+		handler:         handler,
+		smtpPorts:       config.SMTPPorts,
+		imapPorts:       config.IMAPPorts,
+		pop3Ports:       config.POP3Ports,
+		protocol:        config.Protocol,
+		captureBody:     config.CaptureBody,
+		maxBodySize:     maxBodySize,
 	}
+
+	factory.workers = newEmailWorkerLifecycle(ctx, maxGoroutines, &factory.activeGoroutines)
 
 	// Start cleanup routine
 	factory.allWorkers.Add(1)
@@ -85,65 +106,45 @@ func NewMultiProtocolFactory(ctx context.Context, handler *cliEmailHandler, conf
 
 // New creates a new stream based on the port (implements reassembly.StreamFactory).
 func (f *MultiProtocolFactory) New(net, transport gopacket.Flow, tcp *layers.TCP, ac reassembly.AssemblerContext) reassembly.Stream {
-	rs, reader := capture.NewTCPHalfStream()
-
-	// Check goroutine limit
-	current := atomic.LoadInt64(&f.activeGoroutines)
-	if current >= int64(f.maxGoroutines) {
-		logger.Warn("Email stream dropped: goroutine limit reached",
-			"active", current,
-			"max", f.maxGoroutines)
-		_ = reader.Close()
-		return rs
-	}
-
-	// Determine protocol from port
-	srcPort := uint16(transport.Src().Raw()[0])<<8 | uint16(transport.Src().Raw()[1])
-	dstPort := uint16(transport.Dst().Raw()[0])<<8 | uint16(transport.Dst().Raw()[1])
-
-	protocol := f.detectProtocol(srcPort, dstPort)
+	src, dst := emailSourcePort(transport), emailSourcePort(transport.Reverse())
+	protocol := f.detectProtocol(src, dst)
 	if protocol == "" {
-		// Unknown protocol - nothing will consume it, so close the reader.
-		_ = reader.Close()
-		return rs
+		return nil
 	}
-
-	// Determine if this is from server
-	isFromServer := f.isServerPort(srcPort)
-
-	// Create session ID from flow
 	sessionID := createSessionID(net, transport)
-
-	// Create and start appropriate stream
-	atomic.AddInt64(&f.activeGoroutines, 1)
-
-	switch protocol {
-	case "SMTP":
-		stream := f.createSMTPStream(reader, net, transport, isFromServer, sessionID)
-		f.streamWorkers.Add(1)
-		go func() {
-			defer f.streamWorkers.Done()
-			stream.run()
-		}()
-	case "IMAP":
-		stream := f.createIMAPStream(reader, net, transport, isFromServer, sessionID)
-		f.streamWorkers.Add(1)
-		go func() {
-			defer f.streamWorkers.Done()
-			stream.run()
-		}()
-	case "POP3":
-		stream := f.createPOP3Stream(reader, net, transport, isFromServer, sessionID)
-		f.streamWorkers.Add(1)
-		go func() {
-			defer f.streamWorkers.Done()
-			stream.run()
-		}()
-	default:
-		atomic.AddInt64(&f.activeGoroutines, -1)
+	// The standalone and multiprotocol paths share parser implementations. These
+	// lightweight facades carry protocol options only; the outer lifecycle owns
+	// every worker and its active counter.
+	smtp := &smtpStreamFactory{captureBody: f.captureBody, maxBodySize: f.maxBodySize, maxPendingBytes: f.maxPendingBytes}
+	imap := &imapStreamFactory{maxPendingBytes: f.maxPendingBytes}
+	pop3 := &pop3StreamFactory{captureBody: f.captureBody, maxBodySize: f.maxBodySize, maxPendingBytes: f.maxPendingBytes}
+	if f.handler != nil {
+		smtp.handler = f.handler
+		imap.handler = f.handler
+		pop3.handler = f.handler
 	}
-
-	return rs
+	session := &pop3Session{}
+	connection := f.workers.connection(func(reader *capture.TCPStreamReader, dir reassembly.TCPFlowDirection) func() {
+		network, tcpFlow := emailDirectionalFlows(net, transport, dir)
+		fromServer := f.isServerPort(emailSourcePort(tcpFlow))
+		switch protocol {
+		case "SMTP":
+			return createSMTPStream(reader, f.ctx, smtp, network, tcpFlow.Reverse(), fromServer, sessionID).run
+		case "IMAP":
+			return createIMAPStream(reader, f.ctx, imap, network, tcpFlow.Reverse(), fromServer, sessionID).run
+		default:
+			stream := createPOP3Stream(reader, f.ctx, pop3, network, tcpFlow.Reverse(), fromServer, sessionID)
+			stream.session = session
+			return stream.run
+		}
+	})
+	if connection == nil {
+		return nil
+	}
+	if protocol == "POP3" {
+		return newPOP3Connection(connection.(*capture.TCPStreamConnection), session, f.isServerPort(src), f.maxPendingBytes)
+	}
+	return connection
 }
 
 // detectProtocol determines the email protocol based on ports.
@@ -164,70 +165,6 @@ func (f *MultiProtocolFactory) detectProtocol(srcPort, dstPort uint16) string {
 // isServerPort checks if a port is a known server port.
 func (f *MultiProtocolFactory) isServerPort(port uint16) bool {
 	return f.smtpPorts[port] || f.imapPorts[port] || f.pop3Ports[port]
-}
-
-// createSMTPStream creates an SMTP stream.
-func (f *MultiProtocolFactory) createSMTPStream(
-	reader io.ReadCloser,
-	net, transport gopacket.Flow,
-	isFromServer bool,
-	sessionID string,
-) *smtpStreamWrapper {
-	return &smtpStreamWrapper{
-		reader:       reader,
-		ctx:          f.ctx,
-		factory:      f,
-		flow:         net,
-		reverseFlow:  transport.Reverse(),
-		isFromServer: isFromServer,
-		sessionID:    sessionID,
-		createdAt:    time.Now(),
-		parser:       NewParser(),
-		captureBody:  f.captureBody,
-		maxBodySize:  f.maxBodySize,
-	}
-}
-
-// createIMAPStream creates an IMAP stream.
-func (f *MultiProtocolFactory) createIMAPStream(
-	reader io.ReadCloser,
-	net, transport gopacket.Flow,
-	isFromServer bool,
-	sessionID string,
-) *imapStreamWrapper {
-	return &imapStreamWrapper{
-		reader:       reader,
-		ctx:          f.ctx,
-		factory:      f,
-		flow:         net,
-		reverseFlow:  transport.Reverse(),
-		isFromServer: isFromServer,
-		sessionID:    sessionID,
-		createdAt:    time.Now(),
-		parser:       NewIMAPParser(),
-	}
-}
-
-// createPOP3Stream creates a POP3 stream.
-func (f *MultiProtocolFactory) createPOP3Stream(
-	reader io.ReadCloser,
-	net, transport gopacket.Flow,
-	isFromServer bool,
-	sessionID string,
-) *pop3StreamWrapper {
-	return &pop3StreamWrapper{
-		reader:       reader,
-		ctx:          f.ctx,
-		factory:      f,
-		flow:         net,
-		reverseFlow:  transport.Reverse(),
-		isFromServer: isFromServer,
-		sessionID:    sessionID,
-		createdAt:    time.Now(),
-		parser:       NewPOP3Parser(),
-		captureBody:  f.captureBody,
-		maxBodySize:  f.maxBodySize,
-	}
 }
 
 // cleanupRoutine periodically performs cleanup tasks.
@@ -255,185 +192,12 @@ func (f *MultiProtocolFactory) Close() {
 }
 
 func (f *MultiProtocolFactory) Shutdown() error {
-	if !atomic.CompareAndSwapInt32(&f.closed, 0, 1) {
-		return nil
-	}
-
-	f.cancel()
-	f.cleanupTicker.Stop()
+	f.workers.shutdown(func() { f.cancel(); f.cleanupTicker.Stop() })
 	f.allWorkers.Wait()
-
-	logger.Info("Multi-protocol email factory closed")
 	return nil
 }
 
 // GetActiveGoroutines returns the current number of active goroutines.
 func (f *MultiProtocolFactory) GetActiveGoroutines() int64 {
 	return atomic.LoadInt64(&f.activeGoroutines)
-}
-
-// smtpStreamWrapper wraps an SMTP stream for the multi-protocol factory.
-type smtpStreamWrapper struct {
-	reader       io.ReadCloser
-	ctx          context.Context
-	factory      *MultiProtocolFactory
-	flow         gopacket.Flow
-	reverseFlow  gopacket.Flow
-	createdAt    time.Time
-	isFromServer bool
-	sessionID    string
-	parser       *Parser
-
-	captureBody bool
-	maxBodySize int
-}
-
-func (s *smtpStreamWrapper) run() {
-	defer func() {
-		atomic.AddInt64(&s.factory.activeGoroutines, -1)
-	}()
-	defer func() { _ = s.reader.Close() }()
-
-	sr := newSafeSMTPReader(s.reader, s.ctx)
-	defer sr.close()
-
-	inData := false
-
-	for {
-		select {
-		case <-s.ctx.Done():
-			return
-		default:
-		}
-
-		line, err := sr.ReadLine()
-		if err != nil {
-			return
-		}
-
-		line = trimLine(line)
-
-		// Handle DATA mode
-		if inData {
-			if line == "." {
-				inData = false
-			}
-			continue
-		}
-
-		// Parse SMTP line
-		metadata := &types.EmailMetadata{}
-		if s.parser.ParseLine(line, metadata, s.isFromServer) {
-			if s.isFromServer && metadata.ResponseCode == 354 {
-				inData = true
-			}
-
-			if s.factory.handler != nil {
-				s.factory.handler.HandleSMTPLine(line, metadata, s.sessionID, s.flow)
-			}
-		}
-	}
-}
-
-// imapStreamWrapper wraps an IMAP stream for the multi-protocol factory.
-type imapStreamWrapper struct {
-	reader       io.ReadCloser
-	ctx          context.Context
-	factory      *MultiProtocolFactory
-	flow         gopacket.Flow
-	reverseFlow  gopacket.Flow
-	createdAt    time.Time
-	isFromServer bool
-	sessionID    string
-	parser       *IMAPParser
-}
-
-func (s *imapStreamWrapper) run() {
-	defer func() {
-		atomic.AddInt64(&s.factory.activeGoroutines, -1)
-	}()
-	defer func() { _ = s.reader.Close() }()
-
-	sr := newSafeIMAPReader(s.reader, s.ctx)
-	defer sr.close()
-
-	for {
-		select {
-		case <-s.ctx.Done():
-			return
-		default:
-		}
-
-		line, err := sr.ReadLine()
-		if err != nil {
-			return
-		}
-
-		line = trimLine(line)
-
-		// Parse IMAP line
-		metadata := &types.EmailMetadata{}
-		if s.parser.ParseLine(line, metadata, s.isFromServer) {
-			if s.factory.handler != nil {
-				s.factory.handler.HandleIMAPLine(line, metadata, s.sessionID, s.flow)
-			}
-		}
-	}
-}
-
-// pop3StreamWrapper wraps a POP3 stream for the multi-protocol factory.
-type pop3StreamWrapper struct {
-	reader       io.ReadCloser
-	ctx          context.Context
-	factory      *MultiProtocolFactory
-	flow         gopacket.Flow
-	reverseFlow  gopacket.Flow
-	createdAt    time.Time
-	isFromServer bool
-	sessionID    string
-	parser       *POP3Parser
-
-	captureBody bool
-	maxBodySize int
-}
-
-func (s *pop3StreamWrapper) run() {
-	defer func() {
-		atomic.AddInt64(&s.factory.activeGoroutines, -1)
-	}()
-	defer func() { _ = s.reader.Close() }()
-
-	sr := newSafePOP3Reader(s.reader, s.ctx)
-	defer sr.close()
-
-	for {
-		select {
-		case <-s.ctx.Done():
-			return
-		default:
-		}
-
-		line, err := sr.ReadLine()
-		if err != nil {
-			return
-		}
-
-		line = trimLine(line)
-
-		// Parse POP3 line
-		metadata := &types.EmailMetadata{}
-		if s.parser.ParseLine(line, metadata, s.isFromServer) {
-			if s.factory.handler != nil {
-				s.factory.handler.HandlePOP3Line(line, metadata, s.sessionID, s.flow)
-			}
-		}
-	}
-}
-
-// trimLine removes trailing CRLF from a line.
-func trimLine(line string) string {
-	for len(line) > 0 && (line[len(line)-1] == '\r' || line[len(line)-1] == '\n') {
-		line = line[:len(line)-1]
-	}
-	return line
 }

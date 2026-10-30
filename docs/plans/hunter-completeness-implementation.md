@@ -615,7 +615,8 @@ trailers, with individual chunk-size lines bounded separately. This is an
 operational resource limit, not a performance acceptance gate. The worker cap
 counts each direction and serializes reservation with shutdown. Normal shutdown
 interrupts and joins copy/parser/pump workers; replay drains native EOF first.
-Standalone email reader adapters and scoped hunter SMTP sessions remain open.
+Email reader adapters now use tracked directional ownership and bounded pending
+transactions as described below. Scoped hunter SMTP sessions remain open.
 This coverage does not complete aggregate payload/contributor/metadata accounting.
 
 Comparison of the remaining bytes copied into application parsers or worker
@@ -669,6 +670,7 @@ Primary modules: [packet buffering](../../internal/pkg/capture/capture.go),
 - [x] Preserve pending HTTP/TLS header authority, SSH parser/probe and pending-banner bytes, and live/offline SIP framing through exact consumption and semantic handoff checkpoints.
 - [x] Track opt-in bidirectional capture reader ownership through queue, pump, parser consumption and atomic handler handoff; adopt it for CLI HTTP with bounded headers, serialized directional worker admission and joined shutdown.
 - [x] Retain general SMTP transaction command/header/body evidence and conservative capture provenance inside the shared framing envelope; release metadata and evidence on transaction reset/completion and reject unrepresentable body counts before mutation.
+- [x] Adopt tracked directional ownership, serialized worker admission, joined shutdown and bounded pending SMTP/IMAP/POP3 framing in standalone and multiprotocol email factories; preserve raw transaction/literal authority and capture-order POP3 correlation.
 - [ ] Complete ownership comparison for pending derived metadata, SMTP previews, SSH parser internals, reader pipelines and SIP worker/parser buffers; include their metadata reservations in the shared envelope.
 - [ ] Bound scoped mail sessions, total retained bytes and per-session content/contributors; implement stale-session cleanup and explicit loss instead of silent oldest-packet discard.
 
@@ -2184,3 +2186,74 @@ German and Catalan cover all 6,107 current messages each. `make manual` builds a
 verifies every edition with the existing mdBook/gettext version warning. No new
 dependency, wire/durable format or performance acceptance gate is introduced.
 Live NIC/TAP, CUDA device and Windows native execution are not claimed.
+
+### Directional email readers and bounded transaction ownership
+
+Standalone SMTP, IMAP and POP3 factories and the multiprotocol factory now share
+tracked directional capture readers, serialized worker admission and joined
+shutdown. Admission reserves each directional parser before creating its pump;
+refusal returns nil and reverse refusal leaves the admitted half healthy. Worker
+wrappers own the active counter until the parser and reader have stopped. Replay
+closes admission and drains ordinary EOF before cancellation. One interruptible
+buffered reader replaces the former duplicate pipe/copy implementations, counts
+original consumed bytes and joins its cancellation watcher and owned source pump.
+
+Multiprotocol routing delegates to the same parser implementations through a
+composite handler interface; existing CLI handlers implement that interface.
+Typed `MaxPendingBytes` settings default to 1 MiB per pending parser frame or
+transaction. The multiprotocol factory also exposes `MaxGoroutines` with its
+existing 3,000-worker default. These are operational resource limits, separate
+from the still-open shared producer payload/contributor/metadata envelope.
+
+SMTP enters DATA on the client command, retaining raw MAIL/RCPT, DATA, headers and
+all body/framing evidence through local completion or explicit reset. Server 354
+remains a diagnostic in the server direction. Preview omission/truncation does not
+release pending transaction authority; checked body counts reject representation
+overflow. Pending transactions and individual lines stop at their configured
+bounds without emitting partial DATA completion.
+
+IMAP validates decimal literal sizes without overflow and reads exactly the
+original declared bytes, including binary data and CRLF. The literal marker stays
+owned through the content handoff, while buffered following responses remain
+independently owned. Zero-length literals are valid; invalid, incomplete and
+over-capacity literals cannot emit completed content. Header extraction from
+complete literals visits individual header lines rather than normalizing the
+wire length or swallowing a following response.
+
+POP3 observes client commands synchronously in native delivery order and records
+server input watermarks before parser workers run. A delayed greeting cannot
+consume a later command. Only actual status responses advance the command queue;
+recognized non-status diagnostics do not. LIST/UIDL with an argument are
+single-line; RETR/TOP and applicable command forms use bounded multiline framing.
+SASL challenges attach the following client continuation to AUTH instead of
+shifting later response association, including continuations that resemble a
+command. Original command ranges release only after both the client callback and
+matching server response have completed. Pending body/header evidence remains
+owned through multiline completion, even when preview bytes are omitted.
+
+The command queue and fixed-size capture-order marks have configured bounds;
+representation checks precede logical-offset and body-count changes. Those local
+limits do not prove shared aggregate allocation or scoped hunter mail-session
+limits. The parent ownership/accounting tasks and those independent requirements
+remain unchecked. No wire or durable format changes are introduced.
+
+Complete email race checks pass with actual native assemblers, covering both
+orientations, separate flows/shared session identity, bounded admission before
+pump creation, concurrent shutdown, normal EOF/replay drain, incomplete/conflicting
+SMTP content, IMAP binary and zero-length literals, pending raw marker/content
+conflicts, exact and over-capacity bounds, and preservation of following responses.
+POP3 tests cover command evidence after client diagnostics, raw body/header
+conflicts, pipelined single-line LIST and RETR, delayed queued greetings,
+non-status diagnostics, SASL continuations and pending queue/content bounds.
+Review identified and corrected POP3 status/continuation association before final
+verification; a regression preserves the former typed-nil CLI handler behavior.
+
+`make GOFLAGS=-p=2 test` passes the complete all-tag, integration and LI suites on
+the final source. Complete affected race suites pass for email, capture, general
+event analysis, hunter, processor/local source, pipeline/adapters, TUI and VoIP.
+`make GOFLAGS=-p=2 build-matrix verify-no-li` passes supported role/LI compilation,
+vetting and non-LI exclusion. `make manual-check` passes 47 checks with all
+6,108 current messages translated in German and Catalan; `make manual` builds and
+verifies every edition with the existing mdBook/gettext version warning. No new
+dependency or performance gate is introduced. Live NIC/TAP, CUDA device and
+Windows native execution are not claimed. Remaining plan work stays open.

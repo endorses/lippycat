@@ -7,6 +7,6 @@ package email
 type replayEmailFactory struct{ *MultiProtocolFactory }
 
 func (f *replayEmailFactory) Shutdown() error {
-	f.streamWorkers.Wait()
+	f.workers.drain()
 	return f.MultiProtocolFactory.Shutdown()
 }

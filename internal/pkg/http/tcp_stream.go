@@ -5,6 +5,7 @@ package http
 import (
 	"bufio"
 	"context"
+	"fmt"
 	"io"
 	"strconv"
 	"strings"
@@ -172,11 +173,15 @@ func (s *HTTPStream) run() {
 
 		if s.parser.ParseLine(line, metadata, s.isFromServer) {
 			// Read headers
-			s.readHeaders(metadata)
+			if err := s.readHeaders(metadata); err != nil {
+				return
+			}
 
 			// Check for body
-			if s.shouldReadBody(metadata) && s.factory != nil && s.factory.captureBody {
-				s.readBody(metadata)
+			if s.shouldReadBody(metadata) {
+				if err := s.readBody(metadata); err != nil {
+					return
+				}
 			}
 
 			// Notify handler
@@ -188,21 +193,19 @@ func (s *HTTPStream) run() {
 }
 
 // readHeaders reads HTTP headers until empty line.
-func (s *HTTPStream) readHeaders(metadata *types.HTTPMetadata) {
-	for i := 0; i < 100; i++ { // Limit header count
+func (s *HTTPStream) readHeaders(metadata *types.HTTPMetadata) error {
+	for i := 0; i < 100; i++ {
 		line, err := s.safeReader.ReadLine()
 		if err != nil {
-			return
+			return err
 		}
-
 		line = strings.TrimRight(line, "\r\n")
 		if line == "" {
-			// End of headers
-			return
+			return nil
 		}
-
 		s.parser.ParseLine(line, metadata, s.isFromServer)
 	}
+	return fmt.Errorf("HTTP header count exceeded")
 }
 
 // shouldReadBody determines if we should read the body.
@@ -226,114 +229,134 @@ func (s *HTTPStream) shouldReadBody(metadata *types.HTTPMetadata) bool {
 		}
 	}
 
-	return false
+	_, hasLength := metadata.Headers["content-length"]
+	return metadata.Type == "response" && !hasLength
 }
 
 // readBody reads the HTTP body.
-func (s *HTTPStream) readBody(metadata *types.HTTPMetadata) {
-	maxBodySize := 64 * 1024 // Default 64KB
-	if s.factory != nil && s.factory.maxBodySize > 0 {
-		maxBodySize = s.factory.maxBodySize
-	}
-
-	var bodyBuilder strings.Builder
-	var totalSize int
-
-	// Check for chunked encoding
-	if te, ok := metadata.Headers["transfer-encoding"]; ok && strings.Contains(strings.ToLower(te), "chunked") {
-		s.readChunkedBody(&bodyBuilder, &totalSize, maxBodySize)
-	} else if metadata.ContentLength > 0 {
-		s.readFixedBody(&bodyBuilder, &totalSize, maxBodySize, metadata.ContentLength)
-	}
-
-	metadata.BodyPreview = bodyBuilder.String()
-	metadata.BodySize = totalSize
-	metadata.BodyTruncated = totalSize > maxBodySize
-}
-
-// readFixedBody reads a fixed-length body.
-func (s *HTTPStream) readFixedBody(builder *strings.Builder, totalSize *int, maxSize int, length int64) {
-	remaining := length
-	buf := make([]byte, 4096)
-
-	for remaining > 0 {
-		toRead := int(remaining)
-		if toRead > len(buf) {
-			toRead = len(buf)
+func (s *HTTPStream) readBody(metadata *types.HTTPMetadata) error {
+	// Framing is mandatory even when previews are disabled. A zero preview
+	// bound discards body bytes incrementally instead of retaining them.
+	captureBody := s.factory != nil && s.factory.captureBody
+	maxBodySize := 0
+	if captureBody {
+		maxBodySize = 64 * 1024
+		if s.factory.maxBodySize > 0 {
+			maxBodySize = s.factory.maxBodySize
 		}
-
-		n, err := s.safeReader.Read(buf[:toRead])
-		if n > 0 {
-			*totalSize += n
-			remaining -= int64(n)
-
-			if builder.Len() < maxSize {
-				toWrite := n
-				if builder.Len()+toWrite > maxSize {
-					toWrite = maxSize - builder.Len()
-				}
-				builder.Write(buf[:toWrite])
+	}
+	var body strings.Builder
+	var total int
+	var err error
+	if te, ok := metadata.Headers["transfer-encoding"]; ok && strings.Contains(strings.ToLower(te), "chunked") {
+		err = s.readChunkedBody(&body, &total, maxBodySize)
+	} else if metadata.ContentLength > 0 {
+		err = s.readFixedBody(&body, &total, maxBodySize, metadata.ContentLength)
+	} else {
+		// Only ordinary EOF completes a close-delimited response. A pipe
+		// integrity error must never be interpreted as the closing delimiter.
+		buf := make([]byte, 4096)
+		for {
+			n, readErr := s.safeReader.Read(buf)
+			if appendErr := s.appendBody(&body, &total, maxBodySize, buf[:n]); appendErr != nil {
+				err = appendErr
+				break
+			}
+			if readErr == io.EOF {
+				break
+			}
+			if readErr != nil {
+				err = readErr
+				break
 			}
 		}
-		if err != nil {
-			return
-		}
 	}
+	if err != nil {
+		return err
+	}
+	metadata.BodyPreview = body.String()
+	metadata.BodySize = total
+	metadata.BodyTruncated = captureBody && total > maxBodySize
+	return nil
 }
 
-// readChunkedBody reads a chunked transfer-encoded body.
-func (s *HTTPStream) readChunkedBody(builder *strings.Builder, totalSize *int, maxSize int) {
+func (s *HTTPStream) appendBody(body *strings.Builder, total *int, maxSize int, data []byte) error {
+	// BodySize is an int. Streaming without preview retention must still
+	// reject an unrepresentable count before changing the count or preview.
+	maxInt := int(^uint(0) >> 1)
+	if *total < 0 || len(data) > maxInt-*total {
+		return fmt.Errorf("HTTP body size exceeds representable range")
+	}
+	*total += len(data)
+	if remaining := maxSize - body.Len(); remaining > 0 {
+		if len(data) > remaining {
+			data = data[:remaining]
+		}
+		body.Write(data)
+	}
+	return nil
+}
+
+// readFixedBody requires every declared byte; EOF before that is incomplete.
+func (s *HTTPStream) readFixedBody(body *strings.Builder, total *int, maxSize int, length int64) error {
+	buf := make([]byte, 4096)
+	for remaining := length; remaining > 0; {
+		toRead := len(buf)
+		if remaining < int64(toRead) {
+			toRead = int(remaining)
+		}
+		n, err := s.safeReader.Read(buf[:toRead])
+		if appendErr := s.appendBody(body, total, maxSize, buf[:n]); appendErr != nil {
+			return appendErr
+		}
+		remaining -= int64(n)
+		if err != nil {
+			if err == io.EOF {
+				if remaining == 0 {
+					return nil
+				}
+				return io.ErrUnexpectedEOF
+			}
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *HTTPStream) readChunkedBody(body *strings.Builder, total *int, maxSize int) error {
 	for {
-		// Read chunk size line
 		line, err := s.safeReader.ReadLine()
 		if err != nil {
-			return
+			return err
 		}
-
-		line = strings.TrimRight(line, "\r\n")
-		// Parse chunk size (hex)
 		sizeText, _, _ := strings.Cut(strings.TrimSpace(line), ";")
 		size, err := strconv.ParseInt(sizeText, 16, 64)
 		if err != nil || size < 0 {
-			return
+			return fmt.Errorf("invalid HTTP chunk length")
 		}
-
 		if size == 0 {
-			// Last chunk
-			// Read trailing CRLF
-			_, _ = s.safeReader.ReadLine()
-			return
-		}
-
-		// Read chunk data
-		remaining := size
-		buf := make([]byte, 4096)
-		for remaining > 0 {
-			toRead := int(remaining)
-			if toRead > len(buf) {
-				toRead = len(buf)
-			}
-
-			n, err := s.safeReader.Read(buf[:toRead])
-			if n > 0 {
-				*totalSize += n
-				remaining -= int64(n)
-
-				if builder.Len() < maxSize {
-					toWrite := n
-					if builder.Len()+toWrite > maxSize {
-						toWrite = maxSize - builder.Len()
-					}
-					builder.Write(buf[:toWrite])
+			// Trailers terminate only at their empty line, never at an error.
+			for i := 0; i < 100; i++ {
+				line, err := s.safeReader.ReadLine()
+				if err != nil {
+					return err
+				}
+				if line == "\r\n" || line == "\n" {
+					return nil
 				}
 			}
-			if err != nil {
-				return
-			}
+			return fmt.Errorf("HTTP trailer count exceeded")
 		}
-
-		// Read trailing CRLF after chunk
-		_, _ = s.safeReader.ReadLine()
+		if err := s.readFixedBody(body, total, maxSize, size); err != nil {
+			return err
+		}
+		line, err = s.safeReader.ReadLine()
+		if err != nil {
+			return err
+		}
+		if line != "\r\n" && line != "\n" {
+			return fmt.Errorf("invalid HTTP chunk delimiter")
+		}
 	}
 }
 

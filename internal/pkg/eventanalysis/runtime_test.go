@@ -802,6 +802,13 @@ func TestRuntimeReassemblesLargeQueuedPacket(t *testing.T) {
 					matched = append(matched, event.(events.HTTPEvent))
 				}
 			}
+			if flush {
+				// EOF exposes a known one-byte hole after the observed SYN. A complete
+				// looking HTTP start beyond that hole does not re-establish framing.
+				require.Empty(t, matched)
+				require.EqualValues(t, 1, r.Stats().ReassemblyAborts)
+				return
+			}
 			require.Len(t, matched, 1)
 			require.Equal(t, "example.test", matched[0].Host)
 			require.Equal(t, queuedAt, matched[0].Envelope().Timestamp)

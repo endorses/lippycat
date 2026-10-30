@@ -65,6 +65,7 @@ type sourcedSIPMessageHandler interface {
 type bufferedSIPStream struct {
 	// The assembler sees the root stream. Each TCP half has its own reader and
 	// framing state; root coordinates their shared admission slot and teardown.
+	integrity      atomic.Uint64 // root only: sticky fault bit and admitted handler handoffs
 	root           *bufferedSIPStream
 	reverse        *bufferedSIPStream
 	workerMu       sync.Mutex // root only: workers, slot, and terminal metrics
@@ -232,10 +233,81 @@ func (s *bufferedSIPStream) half(dir reassembly.TCPFlowDirection) *bufferedSIPSt
 	return s
 }
 
+const sipIntegrityFault uint64 = 1 << 63
+
+// integrityFenced covers both TCP directions for this connection generation.
+func (s *bufferedSIPStream) integrityFenced() bool {
+	return s.connection().integrity.Load()&sipIntegrityFault != 0
+}
+
+// beginMessageHandoff linearizes handler admission against transport faults.
+// A previously admitted handler may finish; the assembler never waits for its
+// parsing, external I/O or application callback to return.
+func (s *bufferedSIPStream) beginMessageHandoff() bool {
+	state := &s.connection().integrity
+	for {
+		old := state.Load()
+		if old&sipIntegrityFault != 0 {
+			return false
+		}
+		if state.CompareAndSwap(old, old+1) {
+			return true
+		}
+	}
+}
+
+func (s *bufferedSIPStream) endMessageHandoff() { s.connection().integrity.Add(^uint64(0)) }
+
+// ReassemblyDiscontinuity invalidates semantic interpretation only for an
+// ambiguous conflicting overlap. Sequence gaps keep the established recoverable
+// SG-skip framing behavior; no bytes from a conflict may re-arm this generation.
+func (s *bufferedSIPStream) ReassemblyDiscontinuity(event reassembly.Discontinuity) {
+	if event.Reason != reassembly.ConflictingOverlap {
+		return
+	}
+	root := s.connection()
+	for {
+		old := root.integrity.Load()
+		if old&sipIntegrityFault != 0 {
+			return
+		}
+		if root.integrity.CompareAndSwap(old, old|sipIntegrityFault) {
+			break
+		}
+	}
+	atomic.AddInt64(&tcpStreamMetrics.conflictingOverlapAborts, 1)
+	for _, half := range []*bufferedSIPStream{root, root.reverse} {
+		if half == nil {
+			continue
+		}
+		half.rearmPrefix = nil
+		half.pendingGap = streamGap{}
+		if half.cancel != nil {
+			half.cancel()
+		}
+		// Only the assembler sends or closes these queues. Receiving concurrently
+		// with their worker is safe and releases all unconsumed retained chunks.
+		for {
+			select {
+			case _, ok := <-half.dataChan:
+				if !ok {
+					goto drained
+				}
+			default:
+				goto drained
+			}
+		}
+	drained:
+	}
+}
+
 // Accept starts passive capture only from payload, never an orphan control.
 // Connection generations and delayed SYNs are handled by the assembler; a SYN
 // retransmission must not reset SIP framing or discard state in a live half.
 func (s *bufferedSIPStream) Accept(tcp *layers.TCP, ci gopacket.CaptureInfo, dir reassembly.TCPFlowDirection, nextSeq reassembly.Sequence, start *bool, ac reassembly.AssemblerContext) bool {
+	if s.integrityFenced() {
+		return false
+	}
 	if nextSeq < 0 && tcp != nil && !tcp.SYN && len(tcp.Payload) == 0 {
 		atomic.AddInt64(&tcpStreamMetrics.acceptRejectedControls, 1)
 		return false
@@ -260,7 +332,7 @@ func (s *bufferedSIPStream) ReassembledSG(sg reassembly.ScatterGather, ac reasse
 	// Permanently closed by ReassemblyComplete (gopacket has evicted the
 	// connection); a reused 4-tuple gets a fresh Stream via factory.New, so there
 	// is nothing to do here.
-	if atomic.LoadInt32(&s.closed) != 0 {
+	if atomic.LoadInt32(&s.closed) != 0 || s.integrityFenced() {
 		return
 	}
 	dir, _, _, skip := sg.Info()
@@ -389,7 +461,7 @@ func (s *bufferedSIPStream) rearm() bool {
 	root := s.connection()
 	root.workerMu.Lock()
 	defer root.workerMu.Unlock()
-	if atomic.LoadInt32(&root.closed) != 0 || atomic.LoadInt32(&s.finished) == 0 {
+	if atomic.LoadInt32(&root.closed) != 0 || root.integrityFenced() || atomic.LoadInt32(&s.finished) == 0 {
 		return false
 	}
 	newAdmission := root.liveWorkers == 0
@@ -634,6 +706,12 @@ func readBoundedLine(reader *bufio.Reader, limit int) (string, error) {
 }
 
 func (r *streamChunkReader) Read(dst []byte) (int, error) {
+	if r.stream.integrityFenced() {
+		r.current = nil
+		r.pending = nil
+		r.spans = nil
+		return 0, context.Canceled
+	}
 	for len(r.current) == 0 {
 		if r.pending != nil {
 			chunk := *r.pending
@@ -697,6 +775,12 @@ func (r *streamChunkReader) Read(dst []byte) (int, error) {
 			return 0, errReadTimeout
 		}
 	}
+	if r.stream.integrityFenced() {
+		r.current = nil
+		r.pending = nil
+		r.spans = nil
+		return 0, context.Canceled
+	}
 	data := r.current
 	if len(r.spans) > 0 {
 		span := r.spans[0]
@@ -747,6 +831,9 @@ func (s *bufferedSIPStream) processSIPFromReader(reader io.Reader) {
 		}
 	}()
 	for {
+		if s.integrityFenced() {
+			return
+		}
 		select {
 		case <-s.ctx.Done():
 			return
@@ -1141,9 +1228,16 @@ func (s *bufferedSIPStream) processSipMessage(sipMessage []byte, timestamps ...t
 }
 
 func (s *bufferedSIPStream) processSipMessageFromSource(sipMessage []byte, capturedAt time.Time, source pipeline.SourceProvenance) {
+	if s.integrityFenced() {
+		return
+	}
 	srcEndpoint, dstEndpoint := s.getEndpoints()
 	event, err := sharedsip.Parse(sipMessage, sharedsip.OptionsForEndpoints(capturedAt, srcEndpoint, dstEndpoint))
 	if err == nil && event.CallID != "" {
+		if !s.beginMessageHandoff() {
+			return
+		}
+		defer s.endMessageHandoff()
 		callID := event.CallID
 		// Increment SIP messages detected counter (voip package)
 		IncrementSIPMessagesDetected()

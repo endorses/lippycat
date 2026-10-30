@@ -21,6 +21,7 @@
 package reassembly
 
 import (
+	"bytes"
 	"encoding/hex"
 	"flag"
 	"fmt"
@@ -60,16 +61,11 @@ type Sequence int64
 // The number returned is the sequence difference, so 4.Difference(8) will
 // return 4.
 //
-// It handles rollovers by considering any sequence in the first quarter of the
-// uint32 space to be after any sequence in the last quarter of that space, thus
-// wrapping the uint32 space.
+// Ordering uses modulo-2^32 serial arithmetic. Compared ranges must be less
+// than half the sequence space apart. The exactly half-space case is ambiguous
+// and is deterministically represented as a negative difference.
 func (s Sequence) Difference(t Sequence) int {
-	if s > uint32Max-uint32Max/4 && t < uint32Max/4 {
-		t += uint32Max
-	} else if t > uint32Max-uint32Max/4 && s < uint32Max/4 {
-		s += uint32Max
-	}
-	return int(t - s)
+	return int(int32(uint32(t) - uint32(s)))
 }
 
 // Add adds an integer to a sequence and returns the resulting sequence.
@@ -506,11 +502,13 @@ type connection struct {
 	pins      int
 	retired   bool
 	completed bool // protected by mu: notify the stream at most once
+	failed    bool // protected by mu: sticky integrity barrier for this generation
 }
 
 func (c *connection) reset(k key, s Stream, ts time.Time) {
 	c.key = k
 	c.completed = false
+	c.failed = false
 	base := halfconnection{
 		nextSeq:  invalidSequence,
 		synSeq:   invalidSequence,
@@ -554,6 +552,14 @@ var DefaultAssemblerOptions = AssemblerOptions{
 // AssemblerOptions controls the behavior of each assembler.  Modify the
 // options of each assembler you create to change their behavior.
 type AssemblerOptions struct {
+	// RejectConflictingOverlaps compares incoming payload against retained
+	// queued and KeepFrom pages before mutation or delivery. A conflict reports
+	// StreamDiscontinuityObserver once and fails the connection generation until
+	// teardown, aging, or a new SYN generation. Consumers must implement that
+	// observer to clear parser state before eventual normal completion. Bytes
+	// already released by reassembly are not historical verification coverage.
+	// False preserves the native utility's permissive overlap behavior.
+	RejectConflictingOverlaps bool
 	// MaxBufferedPagesTotal is an upper limit on the total number of pages to
 	// buffer while waiting for out-of-order packets.  Once this limit is
 	// reached, the assembler will degrade to flushing every connection it
@@ -792,6 +798,35 @@ func (a *Assembler) AssembleWithContext(netFlow gopacket.Flow, t *layers.TCP, ac
 	}
 	defer a.connPool.release(conn)
 	defer conn.mu.Unlock()
+	if conn.failed {
+		// Failed payload cannot refresh the barrier's age or reach Accept. A
+		// later teardown can release it after the semantic owner was notified.
+		if t.RST {
+			a.closeHalfConnection(conn, &conn.c2s)
+			a.closeHalfConnection(conn, &conn.s2c)
+		} else if t.FIN {
+			a.closeHalfConnection(conn, half)
+		}
+		return
+	}
+	seq := Sequence(t.Seq)
+	synStart := t.SYN && half.nextSeq == invalidSequence
+	if t.SYN {
+		seq = seq.Add(1)
+	}
+	if a.RejectConflictingOverlaps {
+		if differing := conflictingRetainedBytes(half, seq, t.Payload); differing != 0 {
+			conn.failed = true
+			if observer, ok := half.stream.(StreamDiscontinuityObserver); ok {
+				observer.ReassemblyDiscontinuity(Discontinuity{Reason: ConflictingOverlap, Direction: half.dir, Sequence: seq, Bytes: differing, Context: ac})
+			}
+			// A semantic owner sees the failure before either direction loses
+			// retained bytes. Do not synthesize normal completion here.
+			a.discardRetainedPages(&conn.c2s)
+			a.discardRetainedPages(&conn.s2c)
+			return
+		}
+	}
 	if t.SYN && half.synSeq == invalidSequence {
 		half.synSeq = Sequence(t.Seq)
 	}
@@ -822,7 +857,7 @@ func (a *Assembler) AssembleWithContext(netFlow gopacket.Flow, t *layers.TCP, ac
 	if len(t.Payload) > 0 {
 		half.hasData = true
 	}
-	seq, ack, bytes := Sequence(t.Seq), Sequence(t.Ack), t.Payload
+	ack, bytes := Sequence(t.Ack), t.Payload
 	if t.ACK {
 		half.ackSeq = ack
 	}
@@ -837,7 +872,6 @@ func (a *Assembler) AssembleWithContext(netFlow gopacket.Flow, t *layers.TCP, ac
 			if *debugLog {
 				log.Printf("%v saw first SYN packet, returning immediately, seq=%v", key, seq)
 			}
-			seq = seq.Add(1)
 			half.nextSeq = seq
 			half.firstSeq = seq
 			action.queue = false
@@ -867,7 +901,7 @@ func (a *Assembler) AssembleWithContext(netFlow gopacket.Flow, t *layers.TCP, ac
 		}
 	}
 
-	action = a.handleBytes(bytes, seq, half, t.SYN, t.RST || t.FIN, action, ac)
+	action = a.handleBytes(bytes, seq, half, synStart, t.RST || t.FIN, action, ac)
 	if len(a.ret) > 0 {
 		action.nextSeq = a.sendToConnection(conn, half, ac)
 	}
@@ -880,6 +914,51 @@ func (a *Assembler) AssembleWithContext(netFlow gopacket.Flow, t *layers.TCP, ac
 	if *debugLog {
 		log.Printf("%v nextSeq:%d", key, half.nextSeq)
 	}
+}
+
+// conflictingRetainedBytes compares only bytes still owned by this half. It
+// runs before trimming old prefixes or changing queued pages, so a conflict
+// rejects the entire incoming segment, including any previously unseen suffix.
+func conflictingRetainedBytes(half *halfconnection, start Sequence, incoming []byte) int {
+	if len(incoming) == 0 {
+		return 0
+	}
+	differing := 0
+	for _, first := range []*page{half.first, half.saved} {
+		for p := first; p != nil; p = p.next {
+			offset := start.Difference(p.seq)
+			incomingOffset, retainedOffset := offset, 0
+			if incomingOffset < 0 {
+				incomingOffset, retainedOffset = 0, -offset
+			}
+			if incomingOffset >= len(incoming) || retainedOffset >= len(p.bytes) {
+				continue
+			}
+			length := min(len(incoming)-incomingOffset, len(p.bytes)-retainedOffset)
+			old, next := p.bytes[retainedOffset:retainedOffset+length], incoming[incomingOffset:incomingOffset+length]
+			if bytes.Equal(old, next) {
+				continue
+			}
+			for i, b := range old {
+				if b != next[i] {
+					differing++
+				}
+			}
+		}
+	}
+	return differing
+}
+
+func (a *Assembler) discardRetainedPages(half *halfconnection) {
+	for _, first := range []*page{half.first, half.saved} {
+		for p := first; p != nil; {
+			next := p.next
+			a.pc.replace(p)
+			half.pages--
+			p = next
+		}
+	}
+	half.first, half.last, half.saved = nil, nil, nil
 }
 
 // Overlap strategies:
@@ -1218,6 +1297,11 @@ func (a *Assembler) cleanSG(half *halfconnection, ac AssemblerContext) {
 	for _, r := range a.cacheSG.all[ndx:] {
 		preConvertLen := r.length()
 		first, last, nb := r.convertToPages(a.pc, skip, ac)
+		if _, alreadyRetained := r.(*page); !alreadyRetained {
+			// Keeping live delivery creates new owned pages. Queued or saved
+			// pages are already charged and remain owned across this callback.
+			half.pages += nb
+		}
 
 		// Update skip count as we move from one container to the next.
 		if delta := preConvertLen - r.length(); delta > skip {
@@ -1278,7 +1362,7 @@ func (a *Assembler) addPending(half *halfconnection, firstSeq Sequence) int {
 		var next *page
 		for p := half.saved; p != nil; p = next {
 			next = p.next
-			p.release(a.pc)
+			half.pages -= p.release(a.pc)
 		}
 		half.saved = nil
 		ret = []byteContainer{}

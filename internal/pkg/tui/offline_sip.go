@@ -32,6 +32,7 @@ type offlineSIPFactory struct {
 	Flushing                           bool
 	OnEvent                            func(offline.PacketID, sharedsip.Event) error
 	maxMessage, maxStreams, maxContent int
+	integrityFaults                    uint64 // affected native generations, not packets or bytes
 }
 
 const offlineSIPBufferLimit = 16 << 20
@@ -53,6 +54,10 @@ func newOfflineSIPFactory(h *TUISIPHandler, configs ...voip.Config) *offlineSIPF
 	}
 	return f
 }
+
+// IntegrityFaults counts native generations fenced by conflicting retained bytes.
+func (f *offlineSIPFactory) IntegrityFaults() uint64 { return f.integrityFaults }
+
 func (f *offlineSIPFactory) Err() error      { return f.err }
 func (f *offlineSIPFactory) Shutdown() error { return f.err }
 func (f *offlineSIPFactory) New(n, t gopacket.Flow, _ *layers.TCP, _ reassembly.AssemblerContext) reassembly.Stream {
@@ -68,12 +73,16 @@ type offlineSIPStream struct {
 	network, transport gopacket.Flow
 	data               [2][]byte
 	closed             bool
+	failed             bool
 	packetID           [2]offline.PacketID
 	timestamp          [2]time.Time
 	source             [2]pipeline.SourceProvenance
 }
 
 func (s *offlineSIPStream) Accept(tcp *layers.TCP, ci gopacket.CaptureInfo, dir reassembly.TCPFlowDirection, _ reassembly.Sequence, start *bool, _ reassembly.AssemblerContext) bool {
+	if s.closed || s.failed {
+		return false
+	}
 	i := 0
 	if dir == reassembly.TCPDirServerToClient {
 		i = 1
@@ -103,8 +112,24 @@ func (s *offlineSIPStream) ReassemblyComplete(_ reassembly.AssemblerContext) boo
 	}
 	return true
 }
+func (s *offlineSIPStream) ReassemblyDiscontinuity(d reassembly.Discontinuity) {
+	if d.Reason != reassembly.ConflictingOverlap {
+		return
+	}
+	if s.closed || s.failed {
+		return
+	}
+	s.failed = true
+	s.factory.integrityFaults++
+	s.clear(0)
+	s.clear(1)
+	s.packetID = [2]offline.PacketID{}
+	s.timestamp = [2]time.Time{}
+	s.source = [2]pipeline.SourceProvenance{}
+}
+
 func (s *offlineSIPStream) ReassembledSG(sg reassembly.ScatterGather, ac reassembly.AssemblerContext) {
-	if s.factory.err != nil {
+	if s.closed || s.failed || s.factory.err != nil {
 		return
 	}
 	dir, _, _, skip := sg.Info()

@@ -21,6 +21,7 @@ func TestResetTCPStreamMetricsStartsNewCaptureSession(t *testing.T) {
 	factory.RecordOrphanControl()
 	factory.RecordReplacementDrop(31)
 	atomic.AddInt64(&tcpStreamMetrics.acceptRejectedControls, 1)
+	atomic.AddInt64(&tcpStreamMetrics.conflictingOverlapAborts, 1)
 
 	before := GetTCPStreamMetrics()
 	require.Equal(t, int64(1), before.PostReassemblyDroppedChunks)
@@ -29,6 +30,7 @@ func TestResetTCPStreamMetricsStartsNewCaptureSession(t *testing.T) {
 	require.EqualValues(t, 1, before.RearmKeepaliveChunks)
 	require.EqualValues(t, 1, before.OrphanControls)
 	require.EqualValues(t, 1, before.AcceptRejectedControls)
+	require.EqualValues(t, 1, before.ConflictingOverlapAborts)
 	require.EqualValues(t, 31, before.ReplacementDroppedBytes)
 
 	ResetTCPStreamMetrics()
@@ -45,5 +47,6 @@ func TestResetTCPStreamMetricsStartsNewCaptureSession(t *testing.T) {
 	require.Zero(t, after.RearmKeepaliveChunks)
 	require.Zero(t, after.OrphanControls)
 	require.Zero(t, after.AcceptRejectedControls)
+	require.Zero(t, after.ConflictingOverlapAborts)
 	require.Zero(t, after.ReplacementDroppedBytes)
 }

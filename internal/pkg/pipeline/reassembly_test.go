@@ -340,3 +340,26 @@ func TestReassemblyEnginePreservesConfiguredBounds(t *testing.T) {
 	assert.Equal(t, 7, perConnection)
 	assert.Equal(t, 19, total)
 }
+
+func TestReassemblyEngineAggregatesStrictIntegrityAcrossShards(t *testing.T) {
+	const shards = 4
+	factory := &testReassemblyFactory{}
+	engine := NewReassemblyEngine(factory, ReassemblyConfig{ShardCount: shards, MaxBufferedPagesPerConnection: 8, MaxBufferedPagesTotal: 32})
+	defer func() { require.NoError(t, engine.Close()) }()
+	for shard := range shards {
+		network, tcp := flowForShard(t, shard, shards)
+		require.NoError(t, engine.AssembleTCP(network, tcp, time.Unix(100, 0)))
+		queued := *tcp
+		queued.SYN, queued.Seq = false, 10
+		queued.Payload = []byte("AAAA")
+		require.NoError(t, engine.AssembleTCP(network, &queued, time.Unix(101, 0)))
+		require.NoError(t, engine.AssembleTCP(network, &queued, time.Unix(101, 0)))
+		require.EqualValues(t, shard, engine.LimitStats().ConflictingOverlapEvents, "identical retransmission must not cause an integrity event")
+		queued.Payload = []byte("ABAA")
+		require.NoError(t, engine.AssembleTCP(network, &queued, time.Unix(102, 0)))
+	}
+	require.EqualValues(t, shards, engine.LimitStats().ConflictingOverlapEvents)
+	require.EqualValues(t, shards, engine.LimitStats().ConflictingOverlapBytes, "count differing retained bytes, not entire dropped segments")
+	require.NoError(t, engine.Close())
+	require.EqualValues(t, shards, factory.completed.Load(), "only the existing generation barriers require normal cleanup")
+}

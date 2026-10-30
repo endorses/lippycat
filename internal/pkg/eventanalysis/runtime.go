@@ -88,6 +88,9 @@ type Config struct {
 
 type Stats struct {
 	Observed, Emitted, Invalid, Dropped, ReassemblyEvicted uint64
+	// ReassemblyAborts counts connection generations whose semantic framing
+	// was irrecoverably lost; it is not a raw packet-loss count.
+	ReassemblyAborts uint64
 	// ReassemblyRejected counts new-connection admission attempts refused at
 	// capacity, including retries; it is not a unique-packet loss count.
 	ReassemblyRejected                                            uint64

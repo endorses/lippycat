@@ -57,6 +57,8 @@ type ReassemblyLimitStats struct {
 	NormalMissingBytes           atomic.Uint64
 	ExplicitFlushDiscontinuities atomic.Uint64
 	ExplicitFlushMissingBytes    atomic.Uint64
+	ConflictingOverlapEvents     atomic.Uint64
+	ConflictingOverlapBytes      atomic.Uint64
 }
 
 // ReassemblyLimitSnapshot is a consistent, copyable view of retention releases.
@@ -67,6 +69,8 @@ type ReassemblyLimitSnapshot struct {
 	NormalMissingBytes           uint64
 	ExplicitFlushDiscontinuities uint64
 	ExplicitFlushMissingBytes    uint64
+	ConflictingOverlapEvents     uint64
+	ConflictingOverlapBytes      uint64
 }
 
 type observedStreamFactory struct {
@@ -90,7 +94,7 @@ type observedStream struct {
 }
 
 func (s *observedStream) ReassembledSG(sg reassembly.ScatterGather, ac reassembly.AssemblerContext) {
-	_, _, _, skip := sg.Info()
+	direction, _, _, skip := sg.Info()
 	// Explicit age/all flushes can expose gaps too; exclude those so this metric
 	// describes forced delivery observed during normal packet assembly. The
 	// callback does not say whether a page limit caused the delivery.
@@ -105,8 +109,21 @@ func (s *observedStream) ReassembledSG(sg reassembly.ScatterGather, ac reassembl
 			s.stats.NormalDiscontinuities.Add(1)
 			s.stats.NormalMissingBytes.Add(missing)
 		}
+		s.ReassemblyDiscontinuity(reassembly.Discontinuity{Reason: reassembly.SequenceGap, MissingBytes: skip, Context: ac, Direction: direction})
 	}
 	s.Stream.ReassembledSG(sg, ac)
+}
+
+// ReassemblyDiscontinuity explicitly forwards the optional observer interface;
+// embedding reassembly.Stream alone does not preserve it.
+func (s *observedStream) ReassemblyDiscontinuity(fault reassembly.Discontinuity) {
+	if fault.Reason == reassembly.ConflictingOverlap {
+		s.stats.ConflictingOverlapEvents.Add(1)
+		s.stats.ConflictingOverlapBytes.Add(uint64(max(0, fault.Bytes)))
+	}
+	if observer, ok := s.Stream.(reassembly.StreamDiscontinuityObserver); ok {
+		observer.ReassemblyDiscontinuity(fault)
+	}
 }
 
 // NewTCPAssembler creates a reassembly-backed assembler for the given factory.
@@ -129,6 +146,7 @@ func NewTCPAssemblerWithLimits(factory reassembly.StreamFactory, perConnection, 
 		factory: factory, stats: &a.stats, explicitFlush: &a.explicitFlush,
 	})
 	asm := reassembly.NewAssembler(pool)
+	asm.RejectConflictingOverlaps = true
 	asm.MaxBufferedPagesPerConnection = perConnection
 	asm.MaxBufferedPagesTotal = total
 	a.pool, a.asm = pool, asm
@@ -154,6 +172,8 @@ func (a *TCPAssembler) LimitStats() ReassemblyLimitSnapshot {
 		NormalMissingBytes:           a.stats.NormalMissingBytes.Load(),
 		ExplicitFlushDiscontinuities: a.stats.ExplicitFlushDiscontinuities.Load(),
 		ExplicitFlushMissingBytes:    a.stats.ExplicitFlushMissingBytes.Load(),
+		ConflictingOverlapEvents:     a.stats.ConflictingOverlapEvents.Load(),
+		ConflictingOverlapBytes:      a.stats.ConflictingOverlapBytes.Load(),
 	}
 }
 

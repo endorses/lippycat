@@ -536,6 +536,44 @@ in tap's existing analysis-loss status. No wire/storage shapes, default limits,
 SIP parsing authority or performance gates change. Aggregate application payload,
 contributor/metadata and queued-page accounting remain separate open work.
 
+TCP integrity compatibility decisions: production capture assemblers enable
+strict comparison against native queued and `KeepFrom` pages before accepting,
+mutating or delivering incoming payload. The raw native utility retains its
+permissive default for compatibility with existing direct users. Byte-identical
+retransmissions remain benign. A differing overlap rejects the entire incoming
+payload, clears retained pages in both directions and keeps a failed generation
+in its existing connection slot until teardown, expiry or a distinct opening SYN.
+Failed traffic cannot refresh its idle age. An optional synchronous observer
+clears semantic state before native pages are released; it must not block or
+reenter the assembler. No additional tuple map or unbounded payload history is
+introduced.
+
+Comparison of bytes already copied into application parsers or worker queues is
+still required. Native-page coverage does not fulfill that requirement and does
+not verify already released or previously emitted bytes. Known conflicts fence
+general analysis, SIP workers, generic reader adapters and offline SIP. General
+analysis stops after known unrecoverable gaps; preserve SSH's affected-direction
+gap handling and the existing bounded SIP gap recovery. A SIP handler admitted
+before the atomic fence may finish; later handoffs and old-generation rearming
+are refused.
+
+`NewTCPHalfStream` now returns a lifecycle-owning `*TCPStreamReader` rather than
+`*io.PipeReader`; existing inferred and `io.ReadCloser` consumers remain compatible,
+but explicitly typed callers must update. Closing the reader also joins its pump.
+Queue overflow and known gaps abort with an integrity error instead of joining
+bytes across loss. HTTP consumes complete supported header/body framing even
+when previews are disabled; incomplete framing delays or suppresses its event.
+Integrity errors cannot complete close-delimited bodies as ordinary EOF does.
+This does not add request-method correlation or broaden supported HTTP framing.
+
+Local conflict counters count events and differing retained bytes. General
+`ReassemblyAborts` counts failed semantic generations; SIP exposes
+`ConflictingOverlapAborts`, and offline SIP exposes `IntegrityFaults`. Tap includes
+general aborts in its existing analysis-loss aggregate without changing raw packet
+loss. Remote telemetry, aggregate TCP byte/metadata envelopes and parser-held
+comparison remain open. No wire/storage format, configured limit, new dependency
+or performance acceptance target changes.
+
 Primary modules: [packet buffering](../../internal/pkg/capture/capture.go),
 [SIP classifier](../../internal/pkg/capture/sip_flow_classifier.go),
 [IPv4 reconstruction](../../internal/pkg/capture/defrag.go),
@@ -555,6 +593,8 @@ Primary modules: [packet buffering](../../internal/pkg/capture/capture.go),
 - [x] Refuse new general TCP connections at quota without flushing admitted streams; preserve existing bidirectional SIP quota behavior across shards without retaining refused native connections.
 - [ ] Consolidate TCP payload/metadata accounting, including application buffers, contributors and queued-page retention across the relevant shared owners.
 - [ ] Detect conflicting TCP overlaps before interpreting retained bytes; identical retransmissions remain nonduplicating. Stop affected semantic interpretation after an unrecoverable gap/conflict.
+- [x] Compare native queued/`KeepFrom` bytes before mutation or delivery; reject whole conflicting segments and fence affected semantic generations without refreshing failed traffic.
+- [ ] Extend conflict comparison to bytes retained by application parsers and worker queues, with explicit bounded ownership and release.
 - [ ] Bound scoped mail sessions, total retained bytes and per-session content/contributors; implement stale-session cleanup and explicit loss instead of silent oldest-packet discard.
 
 Verification:
@@ -564,6 +604,8 @@ Verification:
 - [ ] Test duplicate versus conflicting IPv4/IPv6 fragments, alignment, atomic fragments, out-of-order completion and pressure without evicting existing work by default.
 - [x] Test new-connection rejection without collateral flush, shared bidirectional/sharded SIP quota, orphan controls, tuple replacement, ownership release and retry after capacity returns.
 - [ ] Test TCP identical/conflicting overlap and metadata exhaustion independently of payload exhaustion.
+- [x] Test native retained overlap geometry, identical retransmission, SYN payload and sequence wrap, both-direction cleanup, failed-generation aging/replacement, semantic fences, reader closure, queue overflow and incomplete HTTP framing.
+- [ ] Test parser/worker-held conflicting bytes and metadata exhaustion independently of payload exhaustion.
 - [ ] Check ownership/loss accounting after parser error, cancellation, EOF, timeout and shutdown; use race checks for affected concurrent owners.
 
 ## Phase 6 — Unify shutdown and reconnect ownership
@@ -1793,3 +1835,65 @@ resource-envelope, interpretation, lifecycle and other plan tasks stay open.
 
 `make GOFLAGS=-p=2 build-matrix verify-no-li` also passes supported role/LI
 builds, compilation, vetting and non-LI implementation exclusion.
+
+### Native TCP integrity checks and semantic fencing
+
+Production capture now compares incoming TCP payload with native queued and
+`KeepFrom` bytes before mutation or delivery. Identical retransmissions remain
+nonduplicating. A conflict rejects the entire segment, synchronously notifies its
+semantic owner, releases both directions' native pages and retains a failed
+connection generation until its normal lifecycle ends. Failed traffic cannot
+refresh that generation's age. Payload sequence normalization accounts for SYN
+on retransmission, and serial arithmetic handles the full 32-bit wrap boundary.
+Keeping live delivery pages now charges their native page count correctly,
+and discarding noncontiguous saved pages releases that charge. A regression
+checks live retention, gap-triggered saved-page discard and final cleanup against
+both per-half and page-cache ownership.
+
+General analysis clears partial HTTP, TLS, DNS, SMTP and SSH state on known
+conflict; an integrity failure cannot turn into a successful close-delimited HTTP
+completion. Known general framing gaps abort interpretation while existing SSH
+directional gap behavior and bounded SIP gap recovery remain intact. SIP fences
+both workers and queued message handoffs atomically without joining blocked
+handlers in the native callback. A handler already admitted before the fence may
+finish; later old-generation handoffs and rearming are refused. Offline SIP uses
+the same sticky conflict boundary and permits fresh-SYN recovery.
+
+The generic bounded reader aborts on conflict, known gaps or queue overflow. Its
+owned reader closes and joins idle or blocked pumps, releasing queued bytes.
+HTTP requires complete supported framing with previews enabled or disabled,
+streams discarded body data without retaining a full body, and rejects terminal
+integrity errors rather than treating them as ordinary EOF. The concrete reader
+return type and HTTP event timing changes are recorded above for compatibility.
+
+Local diagnostics distinguish differing native retained bytes, semantic aborts
+and SIP/offline faults from raw capture loss. The virtual hunter reports general
+semantic aborts in analysis loss; four-shard coverage verifies native conflict
+aggregation. This increment does not complete parser/worker-held comparison,
+shared payload/contributor/metadata accounting or remote diagnostic projection.
+Those requirements remain unchecked.
+
+Complete affected race suites pass for native reassembly, capture, general event
+analysis, VoIP, pipeline and adapters, processor, hunter core/capture-manager,
+local source, HTTP, email and TUI, including the final saved-page ownership fix.
+Tests cover queued and saved overlap geometry, identical retransmissions,
+whole-segment rejection, SYN data and sequence wrap, two-direction invalidation,
+failed-traffic aging, teardown and fresh-SYN recovery. Semantic regressions cover
+close-delimited HTTP completion, valid contiguous large-packet reconstruction,
+known gaps, both SIP workers with blocked handlers, generic queue loss and reader
+closure, and HTTP framing with previews enabled or disabled. Checked HTTP body
+counts reject integer overflow before mutation without imposing a new byte cap.
+
+`make GOFLAGS=-p=2 build-matrix verify-no-li` passes supported role/LI builds,
+package compilation, vetting and non-LI implementation exclusion. Performance
+guidance and the English manual describe coverage and its limits; German and
+Catalan catalogs translate all 6,105/6,105 current messages per language.
+`make manual-check` passes 47 checks, and `make manual` builds and verifies all
+three editions with only the existing mdBook/gettext version warning. Live
+NIC/TAP, CUDA hardware and Windows native execution are not claimed. No new
+dependency, wire/durable format or performance acceptance gate is introduced.
+
+`make GOFLAGS=-p=2 test` also passes the complete all-tag, integration and LI
+suites against the final changes. Loopback and private-store fixtures run outside
+the sandbox. Remaining parser/worker comparison, shared resource accounting,
+telemetry and other plan requirements stay open.

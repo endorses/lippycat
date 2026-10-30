@@ -44,4 +44,22 @@ func TestVirtualHunterReportsReassemblyAdmissionLossWithoutPacketLoss(t *testing
 	require.EqualValues(t, 2, status.AnalysisLosses, "refused analysis admissions must remain visible at the existing status boundary")
 	require.Zero(t, status.PacketsDropped, "analysis refusal does not imply raw capture or forwarding loss")
 	require.Zero(t, status.CaptureLosses)
+	// The admitted connection can independently lose semantic integrity. Report
+	// that once, without relabeling either rejection or corruption as packet loss.
+	for _, payload := range []string{"ORIGINAL", "CONFLICT"} {
+		ip := &layers.IPv4{Version: 4, IHL: 5, TTL: 64, Protocol: layers.IPProtocolTCP, SrcIP: net.IPv4(192, 0, 2, 1), DstIP: net.IPv4(192, 0, 2, 2)}
+		tcp := &layers.TCP{SrcPort: 40000, DstPort: 80, Seq: 109}
+		require.NoError(t, tcp.SetNetworkLayerForChecksum(ip))
+		buffer := gopacket.NewSerializeBuffer()
+		require.NoError(t, gopacket.SerializeLayers(buffer, gopacket.SerializeOptions{FixLengths: true, ComputeChecksums: true}, ip, tcp, gopacket.Payload(payload)))
+		packet := gopacket.NewPacket(buffer.Bytes(), layers.LayerTypeIPv4, gopacket.Default)
+		packet.Metadata().CaptureInfo = gopacket.CaptureInfo{Timestamp: time.Unix(103, 0), CaptureLength: len(buffer.Bytes()), Length: len(buffer.Bytes())}
+		require.NoError(t, runtime.ObservePacket(eventanalysis.Source{NodeID: "tap", CaptureSource: "tap-local"}, capture.PacketInfo{Packet: packet, LinkType: layers.LinkTypeRaw}))
+	}
+	require.EqualValues(t, 1, runtime.Stats().ReassemblyAborts)
+	status = p.SynthesizeVirtualHunter().GetStats()
+	require.EqualValues(t, 3, status.AnalysisLosses)
+	require.Zero(t, status.PacketsDropped)
+	require.Zero(t, status.CaptureLosses)
+
 }

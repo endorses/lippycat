@@ -8122,7 +8122,7 @@ msgstr "`voip.memory_optimization`"
 #: src/appendices/config-reference.md:369
 #: src/part1-foundations/installation.md:74
 #: src/part2-local-capture/sniff.md:499 src/part3-distributed/hunt.md:449
-#: src/part5-advanced/performance.md:250
+#: src/part5-advanced/performance.md:260
 msgid "GPU Acceleration"
 msgstr "GPU-Beschleunigung"
 
@@ -11322,7 +11322,7 @@ msgstr ""
 
 #: src/appendices/filter-reference.md:109
 #: src/part1-foundations/core-concepts.md:65
-#: src/part5-advanced/performance.md:450
+#: src/part5-advanced/performance.md:460
 msgid "BPF Filters"
 msgstr "BPF-Filter"
 
@@ -11579,7 +11579,7 @@ msgstr ""
 "command` und `--voip-command` konfiguriert. Siehe [Zentrale Aggregation mit "
 "`lc process`](../part3-distributed/process.md)."
 
-#: src/appendices/glossary.md:19 src/part5-advanced/performance.md:317
+#: src/appendices/glossary.md:19 src/part5-advanced/performance.md:327
 msgid "**CUDA**"
 msgstr "**CUDA**"
 
@@ -13006,7 +13006,7 @@ msgstr ""
 "neu bauen und überschreiben, müssen Sie die Capability erneut setzen."
 
 #: src/part1-foundations/installation.md:138
-#: src/part5-advanced/performance.md:410
+#: src/part5-advanced/performance.md:420
 #: src/part5-advanced/sip-call-leg-correlation.md:51
 #: src/part5-advanced/sip-call-leg-correlation.md:212
 msgid "Configuration"
@@ -14181,7 +14181,7 @@ msgstr ""
 "bietet vorkonfigurierte Leistungsprofile über `-M` / `--tcp-performance-"
 "mode`:"
 
-#: src/part2-local-capture/sniff.md:472 src/part5-advanced/performance.md:386
+#: src/part2-local-capture/sniff.md:472 src/part5-advanced/performance.md:396
 msgid "Best For"
 msgstr "Geeignet für"
 
@@ -14285,7 +14285,7 @@ msgstr ""
 "Die GPU-Flags für `sniff voip` werden nur in CUDA-Builds registriert, "
 "beispielsweise in mit `make build-cuda` erstellten Binärdateien."
 
-#: src/part2-local-capture/sniff.md:511 src/part5-advanced/performance.md:315
+#: src/part2-local-capture/sniff.md:511 src/part5-advanced/performance.md:325
 msgid "Backend"
 msgstr "Backend"
 
@@ -16990,11 +16990,11 @@ msgstr ""
 "Batching steuert die Bündelung von Paketen vor dem Senden. Größere Batches "
 "senken den gRPC-Aufwand, erhöhen aber die Latenz:"
 
-#: src/part3-distributed/hunt.md:412 src/part5-advanced/performance.md:338
+#: src/part3-distributed/hunt.md:412 src/part5-advanced/performance.md:348
 msgid "For low-latency, real-time monitoring:"
 msgstr "Für Echtzeitüberwachung mit geringer Latenz:"
 
-#: src/part3-distributed/hunt.md:421 src/part5-advanced/performance.md:516
+#: src/part3-distributed/hunt.md:421 src/part5-advanced/performance.md:526
 msgid "For high-throughput bulk capture:"
 msgstr "Für Massenerfassung mit hohem Durchsatz:"
 
@@ -17308,7 +17308,7 @@ msgstr "Hostname"
 #: src/part3-distributed/process.md:82 src/part3-distributed/process.md:83
 #: src/part4-administration/operations.md:561
 #: src/part5-advanced/lawful-interception.md:517
-#: src/part5-advanced/performance.md:403
+#: src/part5-advanced/performance.md:413
 msgid "100"
 msgstr "100"
 
@@ -21232,7 +21232,7 @@ msgid "Direction"
 msgstr "Richtung"
 
 #: src/part5-advanced/lawful-interception.md:291
-#: src/part5-advanced/performance.md:328
+#: src/part5-advanced/performance.md:338
 msgid "Operation"
 msgstr "Vorgang"
 
@@ -22234,7 +22234,7 @@ msgid "Target-to-Filter Mapping"
 msgstr "Zuordnung von Zielen zu Filtern"
 
 #: src/part5-advanced/lawful-interception.md:641
-#: src/part5-advanced/performance.md:386
+#: src/part5-advanced/performance.md:396
 msgid "Algorithm"
 msgstr "Algorithmus"
 
@@ -23000,7 +23000,7 @@ msgstr "NumCPU x 2"
 msgid "**Buffer strategy**"
 msgstr "**Pufferstrategie**"
 
-#: src/part5-advanced/performance.md:47 src/part5-advanced/performance.md:388
+#: src/part5-advanced/performance.md:47 src/part5-advanced/performance.md:398
 msgid "Adaptive"
 msgstr "Adaptiv"
 
@@ -23262,10 +23262,102 @@ msgstr ""
 "unterschiedlichen Netzwerkverluste."
 
 #: src/part5-advanced/performance.md:143
+msgid "TCP Integrity Boundaries"
+msgstr "TCP-Integritätsgrenzen"
+
+#: src/part5-advanced/performance.md:145
+msgid ""
+"Capture assemblers compare incoming TCP payload with queued and `KeepFrom`\\-"
+"retained bytes before modifying or delivering them. Identical overlaps remain "
+"nonduplicating. A differing overlap rejects the entire incoming segment, "
+"releases retained pages in both directions and fences that connection "
+"generation. Later payload cannot revive it or refresh its failed-state age; "
+"teardown, idle expiry, EOF or a distinct opening SYN eventually retires it. "
+"Payload sequence positions consistently account for SYN and wrap from "
+"`0xffffffff` to zero."
+msgstr ""
+"Die Assembler der Paketerfassung vergleichen eingehende TCP-Nutzdaten mit "
+"gepufferten Bytes und mit Bytes, die über `KeepFrom` aufbewahrt werden, bevor "
+"sie diese ändern oder übermitteln. Identische Überlappungen duplizieren keine "
+"Daten. Eine Überlappung mit abweichenden Bytes weist das gesamte eingehende "
+"Segment ab, gibt aufbewahrte Seiten in beiden Richtungen frei und sperrt "
+"diese Verbindungsgeneration. Spätere Nutzdaten können sie weder reaktivieren "
+"noch ihre Ablauffrist im Fehlerzustand verlängern; Verbindungsabbau, Ablauf "
+"der Leerlauffrist, EOF oder ein abweichender öffnender SYN beenden sie "
+"schließlich. Die Sequenzpositionen der Nutzdaten berücksichtigen SYN "
+"durchgängig und wechseln beim Umlauf von `0xffffffff` zu null."
+
+#: src/part5-advanced/performance.md:147
+msgid ""
+"This comparison covers bytes still retained by the native assembler. Bytes "
+"already handed to parser or worker buffers require a separate comparison "
+"boundary, which remains incomplete; released history is not retained or "
+"retrospectively verified. A successful comparison therefore does not prove "
+"that every historical retransmission was identical. Original captured packets "
+"remain separate from derived semantic interpretation."
+msgstr ""
+"Dieser Vergleich erfasst Bytes, die der native Assembler noch aufbewahrt. "
+"Bereits an Parser- oder Worker-Puffer übergebene Bytes benötigen eine "
+"separate Vergleichsgrenze, deren Umsetzung noch unvollständig ist; "
+"freigegebene historische Daten werden weder aufbewahrt noch nachträglich "
+"geprüft. Ein erfolgreicher Vergleich beweist daher nicht, dass jede frühere "
+"erneute Übertragung identisch war. Die ursprünglich erfassten Pakete bleiben "
+"von der abgeleiteten semantischen Interpretation getrennt."
+
+#: src/part5-advanced/performance.md:149
+msgid ""
+"Detected conflicts clear incomplete protocol state before normal completion "
+"can emit a result. General HTTP/TLS/SMTP/DNS framing stops after a known "
+"unrecoverable gap, and SSH preserves its directional terminal-gap behavior. "
+"Live and offline SIP keep their existing bounded gap resynchronization, but a "
+"conflicting overlap permanently fences both directions of that generation. "
+"Handler handoffs admitted before the fence may finish; later handoffs and "
+"rearm are blocked. Generic pipe readers also abort on queue loss, and reader "
+"closure releases an idle or blocked pump. HTTP requires complete supported "
+"header/body framing even with body previews disabled; an integrity error "
+"cannot act as ordinary EOF for a close-delimited response."
+msgstr ""
+"Erkannte Konflikte löschen unvollständigen Protokollzustand, bevor ein "
+"normaler Abschluss ein Ergebnis ausgeben kann. Die allgemeine HTTP-/TLS-/"
+"SMTP-/DNS-Nachrichtenabgrenzung endet nach einer bekannten, nicht behebbaren "
+"Lücke; SSH behält sein richtungsspezifisches Verhalten bei endgültigen Lücken "
+"bei. SIP im Live- und Offlinebetrieb behält die bestehende begrenzte "
+"Neusynchronisierung nach Lücken bei, eine widersprüchliche Überlappung sperrt "
+"jedoch dauerhaft beide Richtungen dieser Generation. Bereits vor der Sperre "
+"zugelassene Übergaben an Handler dürfen abgeschlossen werden; spätere "
+"Übergaben und die erneute Aktivierung bleiben gesperrt. Generische Pipe-Leser "
+"brechen auch bei Warteschlangenverlusten ab, und das Schließen des Lesers "
+"gibt eine untätige oder blockierte Pump-Goroutine frei. HTTP erfordert auch "
+"bei deaktivierter Body-Vorschau eine vollständige, unterstützte Header-/Body-"
+"Abgrenzung; ein Integritätsfehler darf bei einer durch das Verbindungsende "
+"begrenzten Antwort nicht als normales EOF gelten."
+
+#: src/part5-advanced/performance.md:151
+msgid ""
+"Local assembler snapshots expose `ConflictingOverlapEvents` and "
+"`ConflictingOverlapBytes` (differing retained bytes, not the full rejected "
+"segment). General analysis exposes `ReassemblyAborts`; SIP exposes "
+"`ConflictingOverlapAborts`, and offline SIP exposes `IntegrityFaults()`. "
+"These count integrity boundaries, not unique raw packets lost. Tap includes "
+"general semantic aborts in aggregate analysis-loss status. Payload/"
+"contributor accounting and complete remote integrity telemetry remain "
+"separate work."
+msgstr ""
+"Lokale Assembler-Snapshots stellen `ConflictingOverlapEvents` und "
+"`ConflictingOverlapBytes` bereit (abweichende aufbewahrte Bytes, nicht das "
+"gesamte abgewiesene Segment). Die allgemeine Analyse stellt "
+"`ReassemblyAborts` bereit, SIP `ConflictingOverlapAborts` und Offline-SIP "
+"`IntegrityFaults()`. Diese Werte zählen Integritätsgrenzen, nicht die Anzahl "
+"unterschiedlicher verlorener Rohpakete. Tap berücksichtigt allgemeine "
+"semantische Abbrüche im zusammengefassten Status für Analyseverluste. "
+"Nutzdaten- und Beitragsbilanzierung sowie eine vollständige entfernte "
+"Integritätstelemetrie bleiben separate Aufgaben."
+
+#: src/part5-advanced/performance.md:153
 msgid "SIP Capture Priority and Its Limits"
 msgstr "SIP-Erfassungspriorität und ihre Grenzen"
 
-#: src/part5-advanced/performance.md:153
+#: src/part5-advanced/performance.md:163
 msgid ""
 "The priority lane is bounded, not a lossless guarantee. When it is full, a "
 "recognized SIP packet falls back to the regular lane. If both lanes are "
@@ -23289,7 +23381,7 @@ msgstr ""
 "Erfassungs- und Verarbeitungsverluststufen, bevor Sie eine Grundursache "
 "zuordnen."
 
-#: src/part5-advanced/performance.md:162
+#: src/part5-advanced/performance.md:172
 msgid ""
 "`sip_priority_classified` is the inclusive number of packets recognized and "
 "routed through the SIP-priority path. It includes packets accepted by that "
@@ -23306,11 +23398,11 @@ msgstr ""
 "Herabstufungen weisen auf eingeschränkte Prioritätsbehandlung hin; nur "
 "endgültige SIP-Verluste fließen in die Paketverlustsummen ein."
 
-#: src/part5-advanced/performance.md:169
+#: src/part5-advanced/performance.md:179
 msgid "Detector Capacity and Retention"
 msgstr "Detektorkapazität und Aufbewahrung"
 
-#: src/part5-advanced/performance.md:171
+#: src/part5-advanced/performance.md:181
 msgid ""
 "The protocol detector defaults to 100,000 active flow contexts and 100,000 "
 "cached results. Configure the bounds independently:"
@@ -23319,7 +23411,7 @@ msgstr ""
 "100.000 zwischengespeicherte Ergebnisse begrenzt. Konfigurieren Sie die "
 "Grenzen unabhängig:"
 
-#: src/part5-advanced/performance.md:182
+#: src/part5-advanced/performance.md:192
 msgid ""
 "When a new key arrives at a full structure, the detector evicts an oldest "
 "10% batch (at least one entry), then admits the key. This hysteresis avoids "
@@ -23335,7 +23427,7 @@ msgstr ""
 "Kapazitätsdruck ist deshalb ein Aufbewahrungssignal und kein Nachweis für "
 "Paketverluste."
 
-#: src/part5-advanced/performance.md:188
+#: src/part5-advanced/performance.md:198
 msgid ""
 "Lowering `detector.max_flows` reduces memory and the size of an individual "
 "eviction pause, but preserves protocol history for fewer flows. Under a "
@@ -23357,7 +23449,7 @@ msgstr ""
 "negative Werte deaktivieren die jeweilige Grenze und sollten nur zusammen "
 "mit einer anderen zuverlässigen Speicherbegrenzung verwendet werden."
 
-#: src/part5-advanced/performance.md:197
+#: src/part5-advanced/performance.md:207
 msgid ""
 "Tune against representative high-cardinality traffic and change one cap at a "
 "time. A good setting makes resident memory plateau without recurring "
@@ -23368,11 +23460,11 @@ msgstr ""
 "Speicherverbrauch ein Plateau erreichen, ohne wiederkehrenden Druck bei "
 "jedem Heartbeat oder höhere Erfassungsverluste."
 
-#: src/part5-advanced/performance.md:201
+#: src/part5-advanced/performance.md:211
 msgid "Acceptance Criteria"
 msgstr "Abnahmekriterien"
 
-#: src/part5-advanced/performance.md:203
+#: src/part5-advanced/performance.md:213
 msgid ""
 "Production release evidence must cover sustained-at-cap flow and cache "
 "benchmarks at 1,000, 10,000, and 100,000 entries and a concurrent detector "
@@ -23392,7 +23484,7 @@ msgstr ""
 "ist das Paketpuffer-Latenzbudget entsprechend dem standardmäßigen Hunter-/"
 "Tap-Batch-Timeout."
 
-#: src/part5-advanced/performance.md:211
+#: src/part5-advanced/performance.md:221
 msgid ""
 "Record average throughput, tail insertion latency, and eviction-batch "
 "latency. The 100 ms wall-clock result is release evidence tied to the host, "
@@ -23406,11 +23498,11 @@ msgstr ""
 "Testdaten gebunden ist; es ist kein portabler CI-Grenzwert. CI sollte "
 "stattdessen Kardinalitätsskalierung und Speicherzuweisungsverhalten prüfen."
 
-#: src/part5-advanced/performance.md:216
+#: src/part5-advanced/performance.md:226
 msgid "Capacity Telemetry"
 msgstr "Kapazitätstelemetrie"
 
-#: src/part5-advanced/performance.md:218
+#: src/part5-advanced/performance.md:228
 msgid ""
 "Detector telemetry appears below `HunterStats.detector` in each heartbeat; "
 "tap uses the same fields for its local source:"
@@ -23418,7 +23510,7 @@ msgstr ""
 "Die Detektortelemetrie erscheint unter `HunterStats.detector` in jedem "
 "Heartbeat; Tap verwendet dieselben Felder für seine lokale Quelle:"
 
-#: src/part5-advanced/performance.md:221 src/part5-advanced/radius.md:335
+#: src/part5-advanced/performance.md:231 src/part5-advanced/radius.md:335
 #: src/part5-advanced/structured-protocol-logs.md:116
 #: src/part5-advanced/structured-protocol-logs.md:147
 #: src/part5-advanced/structured-protocol-logs.md:163
@@ -23428,59 +23520,59 @@ msgstr ""
 msgid "Fields"
 msgstr "Felder"
 
-#: src/part5-advanced/performance.md:221
+#: src/part5-advanced/performance.md:231
 msgid "Semantics"
 msgstr "Bedeutung"
 
-#: src/part5-advanced/performance.md:223
+#: src/part5-advanced/performance.md:233
 msgid "Current gauges"
 msgstr "Aktuelle Messwerte"
 
-#: src/part5-advanced/performance.md:223
+#: src/part5-advanced/performance.md:233
 msgid "`flow_entries`, `cache_entries`"
 msgstr "`flow_entries`, `cache_entries`"
 
-#: src/part5-advanced/performance.md:224
+#: src/part5-advanced/performance.md:234
 msgid "Cumulative capacity evictions"
 msgstr "Kumulierte kapazitätsbedingte Verdrängungen"
 
-#: src/part5-advanced/performance.md:224
+#: src/part5-advanced/performance.md:234
 msgid "`flow_evictions`, `cache_evictions`"
 msgstr "`flow_evictions`, `cache_evictions`"
 
-#: src/part5-advanced/performance.md:225
+#: src/part5-advanced/performance.md:235
 msgid "Cumulative TTL removals"
 msgstr "Kumulierte TTL-bedingte Entfernungen"
 
-#: src/part5-advanced/performance.md:225
+#: src/part5-advanced/performance.md:235
 msgid "`flow_expired_removals`, `cache_expired_removals`"
 msgstr "`flow_expired_removals`, `cache_expired_removals`"
 
-#: src/part5-advanced/performance.md:226
+#: src/part5-advanced/performance.md:236
 msgid "Cumulative eviction-batch events"
 msgstr "Kumulierte Verdrängungsbatch-Ereignisse"
 
-#: src/part5-advanced/performance.md:226
+#: src/part5-advanced/performance.md:236
 msgid "`flow_pressure_episodes`, `cache_pressure_episodes`"
 msgstr "`flow_pressure_episodes`, `cache_pressure_episodes`"
 
-#: src/part5-advanced/performance.md:227
+#: src/part5-advanced/performance.md:237
 msgid "Latest batch duration snapshots"
 msgstr "Momentaufnahmen der letzten Batchdauer"
 
-#: src/part5-advanced/performance.md:227
+#: src/part5-advanced/performance.md:237
 msgid "`flow_last_eviction_duration_ns`, `cache_last_eviction_duration_ns`"
 msgstr "`flow_last_eviction_duration_ns`, `cache_last_eviction_duration_ns`"
 
-#: src/part5-advanced/performance.md:228
+#: src/part5-advanced/performance.md:238
 msgid "Latest batch-size snapshots"
 msgstr "Momentaufnahmen der letzten Batchgröße"
 
-#: src/part5-advanced/performance.md:228
+#: src/part5-advanced/performance.md:238
 msgid "`flow_last_eviction_batch_size`, `cache_last_eviction_batch_size`"
 msgstr "`flow_last_eviction_batch_size`, `cache_last_eviction_batch_size`"
 
-#: src/part5-advanced/performance.md:230
+#: src/part5-advanced/performance.md:240
 msgid ""
 "Counters are monotonic for one detector lifetime and reset when a new "
 "detector or capture process starts. Heartbeats are snapshots, so do not sum "
@@ -23500,7 +23592,7 @@ msgstr ""
 "Quellen, die der Gesamtheit beitreten oder sie verlassen, und halten Sie "
 "Flow- und Cache-Werte getrennt."
 
-#: src/part5-advanced/performance.md:237
+#: src/part5-advanced/performance.md:247
 msgid ""
 "The last eviction duration and last batch size describe the most recently "
 "completed event and replace their previous values. Do not sum or rate these "
@@ -23513,7 +23605,7 @@ msgstr ""
 "Stichproben extern, wenn Mittelwert, Maximum oder Randbereich der Latenz "
 "relevant sind."
 
-#: src/part5-advanced/performance.md:242
+#: src/part5-advanced/performance.md:252
 msgid ""
 "Trend `flow_last_eviction_duration_ns` while entry gauges remain near their "
 "cap. At the default 100,000-flow cap, batching improves throughput and total "
@@ -23534,7 +23626,7 @@ msgstr ""
 "Durchsatzrückgang. Korrelieren Sie Detektordruck mit Paketpufferbelegung und "
 "benannten Verlustzählern."
 
-#: src/part5-advanced/performance.md:252
+#: src/part5-advanced/performance.md:262
 msgid ""
 "GPU acceleration speeds up capture-side application-filter matching against "
 "values already extracted by the protocol parsers. It does not parse SIP or "
@@ -23545,33 +23637,33 @@ msgstr ""
 "extrahiert wurden. Sie parst kein SIP und extrahiert keine Call-IDs; diese "
 "Vorgänge bleiben auf der CPU."
 
-#: src/part5-advanced/performance.md:254
+#: src/part5-advanced/performance.md:264
 msgid "Backend Selection"
 msgstr "Backend-Auswahl"
 
-#: src/part5-advanced/performance.md:277
+#: src/part5-advanced/performance.md:287
 msgid "Select a backend explicitly or let auto-detection choose:"
 msgstr ""
 "Wählen Sie ein Backend ausdrücklich aus oder überlassen Sie die Auswahl der "
 "automatischen Erkennung:"
 
-#: src/part5-advanced/performance.md:279
+#: src/part5-advanced/performance.md:289
 msgid "Auto-detect the backend (recommended):"
 msgstr "Backend automatisch erkennen (empfohlen):"
 
-#: src/part5-advanced/performance.md:287
+#: src/part5-advanced/performance.md:297
 msgid "Force CUDA:"
 msgstr "CUDA erzwingen:"
 
-#: src/part5-advanced/performance.md:295
+#: src/part5-advanced/performance.md:305
 msgid "Force CPU SIMD:"
 msgstr "CPU-SIMD erzwingen:"
 
-#: src/part5-advanced/performance.md:303
+#: src/part5-advanced/performance.md:313
 msgid "Disable acceleration entirely:"
 msgstr "Beschleunigung vollständig deaktivieren:"
 
-#: src/part5-advanced/performance.md:311
+#: src/part5-advanced/performance.md:321
 msgid ""
 "For `sniff voip`, `hunt`, and `tap`, these GPU flags are registered only in "
 "CUDA builds. `watch live` exposes its own GPU flags in standard builds."
@@ -23579,51 +23671,51 @@ msgstr ""
 "Für `sniff voip`, `hunt` und `tap` werden diese GPU-Flags nur in CUDA-Builds "
 "registriert. `watch live` bietet eigene GPU-Flags in Standardbuilds."
 
-#: src/part5-advanced/performance.md:313
+#: src/part5-advanced/performance.md:323
 msgid "Backend Requirements"
 msgstr "Backend-Anforderungen"
 
-#: src/part5-advanced/performance.md:315
+#: src/part5-advanced/performance.md:325
 msgid "Hardware"
 msgstr "Hardware"
 
-#: src/part5-advanced/performance.md:315
+#: src/part5-advanced/performance.md:325
 msgid "Software"
 msgstr "Software"
 
-#: src/part5-advanced/performance.md:315 src/part5-advanced/voip.md:36
+#: src/part5-advanced/performance.md:325 src/part5-advanced/voip.md:36
 msgid "Status"
 msgstr "Status"
 
-#: src/part5-advanced/performance.md:317
+#: src/part5-advanced/performance.md:327
 msgid "Build with `-tags cuda`"
 msgstr "Mit `-tags cuda` bauen"
 
-#: src/part5-advanced/performance.md:317
+#: src/part5-advanced/performance.md:327
 msgid "CUDA Toolkit 11.0+, nvidia-driver 470+"
 msgstr "CUDA Toolkit 11.0+, nvidia-driver 470+"
 
-#: src/part5-advanced/performance.md:317
+#: src/part5-advanced/performance.md:327
 msgid "NVIDIA GPU, Compute 6.0+ (Pascal or newer)"
 msgstr "NVIDIA-GPU, Compute 6.0+ (Pascal oder neuer)"
 
-#: src/part5-advanced/performance.md:318
+#: src/part5-advanced/performance.md:328
 msgid "**CPU SIMD**"
 msgstr "**CPU-SIMD**"
 
-#: src/part5-advanced/performance.md:318
+#: src/part5-advanced/performance.md:328
 msgid "Always available"
 msgstr "Immer verfügbar"
 
-#: src/part5-advanced/performance.md:318
+#: src/part5-advanced/performance.md:328
 msgid "Any x86_64 CPU"
 msgstr "Beliebige x86_64-CPU"
 
-#: src/part5-advanced/performance.md:318
+#: src/part5-advanced/performance.md:328
 msgid "None (built-in)"
 msgstr "Keine (integriert)"
 
-#: src/part5-advanced/performance.md:320
+#: src/part5-advanced/performance.md:330
 msgid ""
 "The CPU SIMD backend uses AVX2 instructions when available, falling back to "
 "SSE4.2. It requires no special hardware or drivers and performs well on "
@@ -23633,7 +23725,7 @@ msgstr ""
 "greift sonst auf SSE4.2 zurück. Es benötigt weder spezielle Hardware noch "
 "Treiber und arbeitet auf modernen CPUs leistungsfähig."
 
-#: src/part5-advanced/performance.md:322
+#: src/part5-advanced/performance.md:332
 msgid ""
 "The `opencl` value remains accepted for configuration compatibility, but the "
 "OpenCL backend is not implemented. Auto-detection skips it, and an explicit "
@@ -23644,47 +23736,47 @@ msgstr ""
 "automatische Erkennung überspringt es; bei ausdrücklicher Auswahl fällt das "
 "System nach fehlgeschlagener Initialisierung auf CPU-Abgleich zurück."
 
-#: src/part5-advanced/performance.md:324
+#: src/part5-advanced/performance.md:334
 msgid "Benchmark Results"
 msgstr "Benchmark-Ergebnisse"
 
-#: src/part5-advanced/performance.md:326
+#: src/part5-advanced/performance.md:336
 msgid "Benchmarks measured on Intel i9-13900HX with 64 packets per batch:"
 msgstr "Benchmarks auf einem Intel i9-13900HX mit 64 Paketen pro Batch:"
 
-#: src/part5-advanced/performance.md:328
+#: src/part5-advanced/performance.md:338
 msgid "Per-Packet Latency"
 msgstr "Latenz pro Paket"
 
-#: src/part5-advanced/performance.md:328 src/part5-advanced/security.md:477
+#: src/part5-advanced/performance.md:338 src/part5-advanced/security.md:477
 msgid "Throughput"
 msgstr "Durchsatz"
 
-#: src/part5-advanced/performance.md:330
+#: src/part5-advanced/performance.md:340
 msgid "29.7 Kpkts/s"
 msgstr "29,7 Kpkts/s"
 
-#: src/part5-advanced/performance.md:330
+#: src/part5-advanced/performance.md:340
 msgid "525 ns"
 msgstr "525 ns"
 
-#: src/part5-advanced/performance.md:330
+#: src/part5-advanced/performance.md:340
 msgid "Pattern matching (GPU batch)"
 msgstr "Musterabgleich (GPU-Batch)"
 
-#: src/part5-advanced/performance.md:331
+#: src/part5-advanced/performance.md:341
 msgid "29.9 Kpkts/s"
 msgstr "29,9 Kpkts/s"
 
-#: src/part5-advanced/performance.md:331
+#: src/part5-advanced/performance.md:341
 msgid "530 ns"
 msgstr "530 ns"
 
-#: src/part5-advanced/performance.md:331
+#: src/part5-advanced/performance.md:341
 msgid "Pattern matching (CPU SIMD)"
 msgstr "Musterabgleich (CPU-SIMD)"
 
-#: src/part5-advanced/performance.md:332
+#: src/part5-advanced/performance.md:342
 msgid ""
 "CPU SIMD performance is comparable to GPU batching at moderate packet rates. "
 "Treat these pattern-matching microbenchmarks as comparative figures rather "
@@ -23694,23 +23786,23 @@ msgstr ""
 "vergleichbar. Betrachten Sie diese Mikrobenchmarks zum Musterabgleich als "
 "Vergleichswerte und nicht als Durchsatz der vollständigen SIP-Verarbeitung."
 
-#: src/part5-advanced/performance.md:334
+#: src/part5-advanced/performance.md:344
 msgid "Batch Size Tuning"
 msgstr "Batchgröße abstimmen"
 
-#: src/part5-advanced/performance.md:336
+#: src/part5-advanced/performance.md:346
 msgid "Batch size controls the trade-off between throughput and latency:"
 msgstr "Die Batchgröße steuert den Zielkonflikt zwischen Durchsatz und Latenz:"
 
-#: src/part5-advanced/performance.md:346
+#: src/part5-advanced/performance.md:356
 msgid "For balanced, general production use:"
 msgstr "Für ausgewogenen allgemeinen Produktivbetrieb:"
 
-#: src/part5-advanced/performance.md:354
+#: src/part5-advanced/performance.md:364
 msgid "For maximum throughput in high-volume captures:"
 msgstr "Für maximalen Durchsatz bei Erfassungen mit hohem Verkehrsaufkommen:"
 
-#: src/part5-advanced/performance.md:362
+#: src/part5-advanced/performance.md:372
 msgid ""
 "Larger batches amortize per-batch overhead but add latency (packets wait "
 "until the batch fills or a timeout fires). For VoIP monitoring where real-"
@@ -23723,15 +23815,15 @@ msgstr ""
 "1024. Verwenden Sie für umfangreiche PCAP-Analyse oder Edge-Erfassung mit "
 "hohem Durchsatz 2048–4096."
 
-#: src/part5-advanced/performance.md:364
+#: src/part5-advanced/performance.md:374
 msgid "YAML Configuration"
 msgstr "YAML-Konfiguration"
 
-#: src/part5-advanced/performance.md:378
+#: src/part5-advanced/performance.md:388
 msgid "Pattern Matching Algorithms"
 msgstr "Algorithmen zum Musterabgleich"
 
-#: src/part5-advanced/performance.md:380
+#: src/part5-advanced/performance.md:390
 msgid ""
 "When filtering traffic against large sets of SIP usernames, phone numbers, "
 "or other identifiers, the choice of pattern matching algorithm has a "
@@ -23741,51 +23833,51 @@ msgstr ""
 "Telefonnummern oder anderen Kennungen beeinflusst die Wahl des "
 "Abgleichalgorithmus die Leistung erheblich."
 
-#: src/part5-advanced/performance.md:382
+#: src/part5-advanced/performance.md:392
 msgid "Algorithm Options"
 msgstr "Algorithmusoptionen"
 
-#: src/part5-advanced/performance.md:384
+#: src/part5-advanced/performance.md:394
 msgid "Set the algorithm with `--pattern-algorithm`:"
 msgstr "Setzen Sie den Algorithmus mit `--pattern-algorithm`:"
 
-#: src/part5-advanced/performance.md:386
+#: src/part5-advanced/performance.md:396
 msgid "Time Complexity"
 msgstr "Zeitkomplexität"
 
-#: src/part5-advanced/performance.md:388
+#: src/part5-advanced/performance.md:398
 msgid "General use — selects the optimal algorithm at runtime"
 msgstr "Allgemeine Verwendung – wählt zur Laufzeit den optimalen Algorithmus"
 
-#: src/part5-advanced/performance.md:388
+#: src/part5-advanced/performance.md:398
 msgid "`auto` (default)"
 msgstr "`auto` (Standard)"
 
-#: src/part5-advanced/performance.md:389
+#: src/part5-advanced/performance.md:399
 msgid "O(n x m)"
 msgstr "O(n x m)"
 
-#: src/part5-advanced/performance.md:389
+#: src/part5-advanced/performance.md:399
 msgid "Small pattern sets (fewer than 100 patterns)"
 msgstr "Kleine Mustermengen (weniger als 100 Muster)"
 
-#: src/part5-advanced/performance.md:389
+#: src/part5-advanced/performance.md:399
 msgid "`linear`"
 msgstr "`linear`"
 
-#: src/part5-advanced/performance.md:390
+#: src/part5-advanced/performance.md:400
 msgid "Large pattern sets (100+ patterns)"
 msgstr "Große Mustermengen (100 oder mehr Muster)"
 
-#: src/part5-advanced/performance.md:390
+#: src/part5-advanced/performance.md:400
 msgid "O(n + m + z)"
 msgstr "O(n + m + z)"
 
-#: src/part5-advanced/performance.md:390
+#: src/part5-advanced/performance.md:400
 msgid "`aho-corasick`"
 msgstr "`aho-corasick`"
 
-#: src/part5-advanced/performance.md:392
+#: src/part5-advanced/performance.md:402
 msgid ""
 "Where _n_ is input length, _m_ is total pattern length, and _z_ is the "
 "number of matches."
@@ -23793,7 +23885,7 @@ msgstr ""
 "Dabei ist _n_ die Eingabelänge, _m_ die gesamte Musterlänge und _z_ die "
 "Anzahl der Treffer."
 
-#: src/part5-advanced/performance.md:394
+#: src/part5-advanced/performance.md:404
 msgid ""
 "In `auto` mode, lippycat switches to Aho-Corasick when the pattern count "
 "reaches 100. Below that threshold, linear scan avoids the overhead of "
@@ -23803,107 +23895,107 @@ msgstr ""
 "100 erreicht. Unterhalb dieser Grenze vermeidet lineare Suche den Aufwand "
 "zum Aufbau des Automaten."
 
-#: src/part5-advanced/performance.md:396
+#: src/part5-advanced/performance.md:406
 msgid "Performance at Scale"
 msgstr "Leistung bei großen Mustermengen"
 
-#: src/part5-advanced/performance.md:398
+#: src/part5-advanced/performance.md:408
 msgid "The difference becomes dramatic as pattern counts grow:"
 msgstr "Der Unterschied wird mit steigender Musteranzahl deutlich:"
 
-#: src/part5-advanced/performance.md:400
+#: src/part5-advanced/performance.md:410
 msgid "Aho-Corasick"
 msgstr "Aho-Corasick"
 
-#: src/part5-advanced/performance.md:400
+#: src/part5-advanced/performance.md:410
 msgid "Linear Scan"
 msgstr "Lineare Suche"
 
-#: src/part5-advanced/performance.md:400
+#: src/part5-advanced/performance.md:410
 msgid "Pattern Count"
 msgstr "Musteranzahl"
 
-#: src/part5-advanced/performance.md:400
+#: src/part5-advanced/performance.md:410
 msgid "Speedup"
 msgstr "Beschleunigung"
 
-#: src/part5-advanced/performance.md:402
+#: src/part5-advanced/performance.md:412
 msgid "0.8 us"
 msgstr "0,8 us"
 
-#: src/part5-advanced/performance.md:402
+#: src/part5-advanced/performance.md:412
 msgid "1.2 us"
 msgstr "1,2 us"
 
-#: src/part5-advanced/performance.md:402
+#: src/part5-advanced/performance.md:412
 msgid "1.5x"
 msgstr "1,5x"
 
-#: src/part5-advanced/performance.md:402
+#: src/part5-advanced/performance.md:412
 msgid "10"
 msgstr "10"
 
-#: src/part5-advanced/performance.md:403
+#: src/part5-advanced/performance.md:413
 msgid "0.9 us"
 msgstr "0,9 us"
 
-#: src/part5-advanced/performance.md:403
+#: src/part5-advanced/performance.md:413
 msgid "12 us"
 msgstr "12 us"
 
-#: src/part5-advanced/performance.md:403
+#: src/part5-advanced/performance.md:413
 msgid "13x"
 msgstr "13x"
 
-#: src/part5-advanced/performance.md:404
+#: src/part5-advanced/performance.md:414
 msgid "1,000"
 msgstr "1.000"
 
-#: src/part5-advanced/performance.md:404
+#: src/part5-advanced/performance.md:414
 msgid "1.0 us"
 msgstr "1,0 us"
 
-#: src/part5-advanced/performance.md:404
+#: src/part5-advanced/performance.md:414
 msgid "120 us"
 msgstr "120 us"
 
-#: src/part5-advanced/performance.md:404
+#: src/part5-advanced/performance.md:414
 msgid "120x"
 msgstr "120x"
 
-#: src/part5-advanced/performance.md:405
+#: src/part5-advanced/performance.md:415
 msgid "1.1 us"
 msgstr "1,1 us"
 
-#: src/part5-advanced/performance.md:405
+#: src/part5-advanced/performance.md:415
 msgid "1.2 ms"
 msgstr "1,2 ms"
 
-#: src/part5-advanced/performance.md:405
+#: src/part5-advanced/performance.md:415
 msgid "10,000"
 msgstr "10.000"
 
-#: src/part5-advanced/performance.md:405
+#: src/part5-advanced/performance.md:415
 msgid "~1,100x"
 msgstr "~1.100x"
 
-#: src/part5-advanced/performance.md:406
+#: src/part5-advanced/performance.md:416
 msgid "1.3 us"
 msgstr "1,3 us"
 
-#: src/part5-advanced/performance.md:406
+#: src/part5-advanced/performance.md:416
 msgid "100,000"
 msgstr "100.000"
 
-#: src/part5-advanced/performance.md:406
+#: src/part5-advanced/performance.md:416
 msgid "12 ms"
 msgstr "12 ms"
 
-#: src/part5-advanced/performance.md:406
+#: src/part5-advanced/performance.md:416
 msgid "~9,200x"
 msgstr "~9.200x"
 
-#: src/part5-advanced/performance.md:408
+#: src/part5-advanced/performance.md:418
 msgid ""
 "Aho-Corasick match time remains nearly constant regardless of pattern count "
 "because all patterns are compiled into a finite automaton that processes "
@@ -23913,24 +24005,24 @@ msgstr ""
 "nahezu konstant, weil alle Muster in einen endlichen Automaten übersetzt "
 "werden, der jedes Eingabebyte genau einmal verarbeitet."
 
-#: src/part5-advanced/performance.md:412
+#: src/part5-advanced/performance.md:422
 msgid "Use automatic selection for most deployments:"
 msgstr ""
 "Verwenden Sie für die meisten Bereitstellungen die automatische Auswahl:"
 
-#: src/part5-advanced/performance.md:420
+#: src/part5-advanced/performance.md:430
 msgid "Force Aho-Corasick for large filter lists:"
 msgstr "Erzwingen Sie Aho-Corasick für große Filterlisten:"
 
-#: src/part5-advanced/performance.md:430
+#: src/part5-advanced/performance.md:440
 msgid "Use a linear scan for a handful of patterns:"
 msgstr "Verwenden Sie eine lineare Suche für eine Handvoll Muster:"
 
-#: src/part5-advanced/performance.md:438
+#: src/part5-advanced/performance.md:448
 msgid "In YAML:"
 msgstr "In YAML:"
 
-#: src/part5-advanced/performance.md:448
+#: src/part5-advanced/performance.md:458
 msgid ""
 "Memory usage for Aho-Corasick is modest: 100,000 patterns averaging 20 "
 "characters each consume under 100 MB for the full automaton. For lawful "
@@ -23943,7 +24035,7 @@ msgstr ""
 "Telekommunikationsüberwachung mit Zehntausenden Zielen ([Kapitel 17](lawful-"
 "interception.md)) ist Aho-Corasick die einzig praktikable Wahl."
 
-#: src/part5-advanced/performance.md:452
+#: src/part5-advanced/performance.md:462
 msgid ""
 "BPF (Berkeley Packet Filter) filters run in kernel space, discarding "
 "unwanted packets before they reach lippycat. This is the most efficient form "
@@ -23955,19 +24047,19 @@ msgstr ""
 "effizienteste Filterform, da abgewiesene Pakete die Grenze zwischen Kernel- "
 "und Benutzerbereich nie überschreiten."
 
-#: src/part5-advanced/performance.md:454
+#: src/part5-advanced/performance.md:464
 msgid "Capture only SIP traffic:"
 msgstr "Nur SIP-Verkehr erfassen:"
 
-#: src/part5-advanced/performance.md:462
+#: src/part5-advanced/performance.md:472
 msgid "Capture SIP and an RTP port range:"
 msgstr "SIP und einen RTP-Portbereich erfassen:"
 
-#: src/part5-advanced/performance.md:471
+#: src/part5-advanced/performance.md:481
 msgid "Capture traffic for a specific host:"
 msgstr "Verkehr für einen bestimmten Host erfassen:"
 
-#: src/part5-advanced/performance.md:479
+#: src/part5-advanced/performance.md:489
 msgid ""
 "In VoIP deployments, explicit SIP and RTP port constraints are the safest "
 "way to reduce userspace load without dropping SIP-over-TCP:"
@@ -23976,7 +24068,7 @@ msgstr ""
 "der sicherste Weg, die Last im Benutzerbereich zu reduzieren, ohne SIP-over-"
 "TCP zu verwerfen:"
 
-#: src/part5-advanced/performance.md:488
+#: src/part5-advanced/performance.md:498
 msgid ""
 "See [Appendix C: BPF Filter Reference](../appendices/bpf-reference.md) for "
 "the full filter syntax."
@@ -23984,11 +24076,11 @@ msgstr ""
 "Die vollständige Filtersyntax finden Sie in [Anhang C: BPF-Filterreferenz]"
 "(../appendices/bpf-reference.md)."
 
-#: src/part5-advanced/performance.md:490
+#: src/part5-advanced/performance.md:500
 msgid "Distributed Scaling"
 msgstr "Verteilte Skalierung"
 
-#: src/part5-advanced/performance.md:492
+#: src/part5-advanced/performance.md:502
 msgid ""
 "Distributed deployments ([Chapter 6](../part3-distributed/architecture.md)) "
 "introduce additional tuning dimensions: batch parameters control gRPC "
@@ -24001,11 +24093,11 @@ msgstr ""
 "reduziert die Bandbreite und hierarchische Topologien verteilen die Last auf "
 "mehrere Ebenen."
 
-#: src/part5-advanced/performance.md:494
+#: src/part5-advanced/performance.md:504
 msgid "Hunter Batch Parameters"
 msgstr "Hunter-Batchparameter"
 
-#: src/part5-advanced/performance.md:496
+#: src/part5-advanced/performance.md:506
 msgid ""
 "Hunters batch packets before sending them to the processor over gRPC. Tune "
 "`--batch-size` and `--batch-timeout` based on the latency-throughput trade-"
@@ -24015,15 +24107,15 @@ msgstr ""
 "Stimmen Sie `--batch-size` und `--batch-timeout` auf den gewünschten "
 "Zielkonflikt zwischen Latenz und Durchsatz ab:"
 
-#: src/part5-advanced/performance.md:498
+#: src/part5-advanced/performance.md:508
 msgid "For low-latency monitoring with few calls:"
 msgstr "Für Überwachung mit geringer Latenz und wenigen Anrufen:"
 
-#: src/part5-advanced/performance.md:507
+#: src/part5-advanced/performance.md:517
 msgid "For the balanced production default:"
 msgstr "Für den ausgewogenen Produktionsstandard:"
 
-#: src/part5-advanced/performance.md:525
+#: src/part5-advanced/performance.md:535
 msgid ""
 "Larger batches reduce gRPC overhead per packet but increase the maximum time "
 "a packet waits before transmission (the batch timeout, in milliseconds)."
@@ -24032,11 +24124,11 @@ msgstr ""
 "maximale Wartezeit eines Pakets vor der Übertragung (den Batch-Timeout in "
 "Millisekunden)."
 
-#: src/part5-advanced/performance.md:527
+#: src/part5-advanced/performance.md:537
 msgid "Edge Filtering"
 msgstr "Filterung am Netzwerkrand"
 
-#: src/part5-advanced/performance.md:529
+#: src/part5-advanced/performance.md:539
 msgid ""
 "One of the biggest performance wins in distributed mode is filtering at the "
 "edge. When hunters use VoIP-specific subcommands and GPU-accelerated "
@@ -24048,16 +24140,16 @@ msgstr ""
 "beschleunigte Filter verwenden, können sie das zum Prozessor weitergeleitete "
 "Verkehrsvolumen um über 90 % reduzieren:"
 
-#: src/part5-advanced/performance.md:531
+#: src/part5-advanced/performance.md:541
 msgid "Create the edge filter:"
 msgstr "Erstellen Sie den Filter am Netzwerkrand:"
 
-#: src/part5-advanced/performance.md:540
+#: src/part5-advanced/performance.md:550
 msgid "Start the hunter with edge filtering and GPU acceleration:"
 msgstr ""
 "Starten Sie den Hunter mit Filterung am Netzwerkrand und GPU-Beschleunigung:"
 
-#: src/part5-advanced/performance.md:550
+#: src/part5-advanced/performance.md:560
 msgid ""
 "The processor pushes the `alicent` SIP-user filter to the hunter. The hunter "
 "buffers calls at the edge and forwards only matching calls, so the processor "
@@ -24067,11 +24159,11 @@ msgstr ""
 "Hunter puffert Anrufe am Netzwerkrand und leitet nur passende Anrufe weiter, "
 "sodass der Prozessor lediglich einen Bruchteil des Rohverkehrs erhält."
 
-#: src/part5-advanced/performance.md:552
+#: src/part5-advanced/performance.md:562
 msgid "Processor Capacity"
 msgstr "Prozessorkapazität"
 
-#: src/part5-advanced/performance.md:554
+#: src/part5-advanced/performance.md:564
 msgid ""
 "Processors track their internal load (PCAP write queue depth, upstream "
 "backlog) and signal flow control to hunters when overloaded:"
@@ -24080,75 +24172,75 @@ msgstr ""
 "Schreibwarteschlange, Rückstau zum vorgelagerten Prozessor) und senden bei "
 "Überlast Flusskontrollsignale an Hunter:"
 
-#: src/part5-advanced/performance.md:556
+#: src/part5-advanced/performance.md:566
 msgid "Flow Control Signal"
 msgstr "Flusskontrollsignal"
 
-#: src/part5-advanced/performance.md:556
+#: src/part5-advanced/performance.md:566
 #: src/part5-advanced/troubleshooting.md:599
 msgid "Hunter Behavior"
 msgstr "Hunter-Verhalten"
 
-#: src/part5-advanced/performance.md:556
+#: src/part5-advanced/performance.md:566
 #: src/part5-advanced/troubleshooting.md:599
 msgid "Queue Utilization"
 msgstr "Warteschlangenauslastung"
 
-#: src/part5-advanced/performance.md:558
+#: src/part5-advanced/performance.md:568
 #: src/part5-advanced/troubleshooting.md:601
 msgid "CONTINUE"
 msgstr "CONTINUE"
 
-#: src/part5-advanced/performance.md:558
+#: src/part5-advanced/performance.md:568
 #: src/part5-advanced/troubleshooting.md:601
 msgid "Normal sending"
 msgstr "Normal senden"
 
-#: src/part5-advanced/performance.md:558
+#: src/part5-advanced/performance.md:568
 #: src/part5-advanced/troubleshooting.md:601
 msgid "\\< 30%"
 msgstr "\\< 30 %"
 
-#: src/part5-advanced/performance.md:559
+#: src/part5-advanced/performance.md:569
 msgid "30-70%"
 msgstr "30–70 %"
 
-#: src/part5-advanced/performance.md:559
+#: src/part5-advanced/performance.md:569
 msgid "Reduce batch rate"
 msgstr "Batchrate reduzieren"
 
-#: src/part5-advanced/performance.md:559
+#: src/part5-advanced/performance.md:569
 #: src/part5-advanced/troubleshooting.md:602
 msgid "SLOW"
 msgstr "SLOW"
 
-#: src/part5-advanced/performance.md:560
+#: src/part5-advanced/performance.md:570
 msgid "70-90%"
 msgstr "70–90 %"
 
-#: src/part5-advanced/performance.md:560
+#: src/part5-advanced/performance.md:570
 #: src/part5-advanced/troubleshooting.md:603
 msgid "PAUSE"
 msgstr "PAUSE"
 
-#: src/part5-advanced/performance.md:560
+#: src/part5-advanced/performance.md:570
 msgid "Stop sending"
 msgstr "Senden anhalten"
 
-#: src/part5-advanced/performance.md:561
+#: src/part5-advanced/performance.md:571
 #: src/part5-advanced/troubleshooting.md:604
 msgid "RESUME"
 msgstr "RESUME"
 
-#: src/part5-advanced/performance.md:561
+#: src/part5-advanced/performance.md:571
 msgid "Resume sending"
 msgstr "Senden fortsetzen"
 
-#: src/part5-advanced/performance.md:561
+#: src/part5-advanced/performance.md:571
 msgid "\\< 30% (after PAUSE)"
 msgstr "\\< 30 % (nach PAUSE)"
 
-#: src/part5-advanced/performance.md:565
+#: src/part5-advanced/performance.md:575
 msgid ""
 "If you see SLOW or PAUSE signals in processor logs ([Chapter 12](../part4-"
 "administration/operations.md)), the processor is becoming a bottleneck. "
@@ -24158,18 +24250,18 @@ msgstr ""
 "part4-administration/operations.md)), wird der Prozessor zum Engpass. "
 "Möglichkeiten:"
 
-#: src/part5-advanced/performance.md:567
+#: src/part5-advanced/performance.md:577
 msgid "Add more processors and split hunters across them."
 msgstr ""
 "Fügen Sie weitere Prozessoren hinzu und verteilen Sie die Hunter auf diese."
 
-#: src/part5-advanced/performance.md:568
+#: src/part5-advanced/performance.md:578
 msgid "Enable edge filtering to reduce inbound volume."
 msgstr ""
 "Aktivieren Sie die Filterung am Netzwerkrand, um das Eingangsvolumen zu "
 "reduzieren."
 
-#: src/part5-advanced/performance.md:569
+#: src/part5-advanced/performance.md:579
 msgid ""
 "Use hierarchical mode: regional processors aggregate from local hunters, "
 "then forward to a central processor."
@@ -24177,11 +24269,11 @@ msgstr ""
 "Verwenden Sie den hierarchischen Modus: Regionale Prozessoren aggregieren "
 "lokale Hunter und leiten dann an einen zentralen Prozessor weiter."
 
-#: src/part5-advanced/performance.md:571
+#: src/part5-advanced/performance.md:581
 msgid "Hierarchical Topologies"
 msgstr "Hierarchische Topologien"
 
-#: src/part5-advanced/performance.md:573
+#: src/part5-advanced/performance.md:583
 msgid ""
 "For large-scale deployments (50+ hunters), a two-tier hierarchy avoids "
 "overloading a single processor:"
@@ -24189,7 +24281,7 @@ msgstr ""
 "Für große Bereitstellungen (50 oder mehr Hunter) verhindert eine zweistufige "
 "Hierarchie die Überlastung eines einzelnen Prozessors:"
 
-#: src/part5-advanced/performance.md:581
+#: src/part5-advanced/performance.md:591
 msgid ""
 "Each regional processor handles 10 hunters and applies protocol analysis "
 "before forwarding summaries upstream. This reduces the central processor's "
@@ -24202,11 +24294,11 @@ msgstr ""
 "Topologiekonfiguration siehe [Kapitel 6](../part3-distributed/"
 "architecture.md)."
 
-#: src/part5-advanced/performance.md:583
+#: src/part5-advanced/performance.md:593
 msgid "Environment-Specific Tuning"
 msgstr "Umgebungsspezifische Optimierung"
 
-#: src/part5-advanced/performance.md:585
+#: src/part5-advanced/performance.md:595
 msgid ""
 "Different deployment environments call for different combinations of the "
 "techniques above. Here are tested configurations for common scenarios."
@@ -24215,11 +24307,11 @@ msgstr ""
 "Kombinationen der oben beschriebenen Verfahren. Hier finden Sie getestete "
 "Konfigurationen für gängige Szenarien."
 
-#: src/part5-advanced/performance.md:587
+#: src/part5-advanced/performance.md:597
 msgid "Embedded Systems (Raspberry Pi, ARM SBCs)"
 msgstr "Eingebettete Systeme (Raspberry Pi, ARM-SBCs)"
 
-#: src/part5-advanced/performance.md:597
+#: src/part5-advanced/performance.md:607
 msgid ""
 "Expect 10-50 concurrent calls. The `memory` profile keeps TCP buffers "
 "conservative. Enable `--memory-optimization` to aggressively reclaim buffers."
@@ -24228,19 +24320,19 @@ msgstr ""
 "TCP-Puffergrößen niedrig. Aktivieren Sie `--memory-optimization`, um Puffer "
 "konsequent freizugeben."
 
-#: src/part5-advanced/performance.md:599
+#: src/part5-advanced/performance.md:609
 msgid "Virtual Machines"
 msgstr "Virtuelle Maschinen"
 
-#: src/part5-advanced/performance.md:609
+#: src/part5-advanced/performance.md:619
 msgid "Adjust TCP buffer limits based on the RAM allocated to the VM."
 msgstr "Passen Sie die TCP-Puffergrenzen an den der VM zugewiesenen RAM an."
 
-#: src/part5-advanced/performance.md:611
+#: src/part5-advanced/performance.md:621
 msgid "Bare Metal Servers"
 msgstr "Physische Server"
 
-#: src/part5-advanced/performance.md:621
+#: src/part5-advanced/performance.md:631
 msgid ""
 "On dedicated hardware with 8+ GB RAM and a modern CPU, use the `throughput` "
 "profile. If you have an NVIDIA GPU and have built with `-tags cuda`, add `--"
@@ -24253,11 +24345,11 @@ msgstr ""
 "oder SIMD-Auswahl das beste Backend bestimmt. Verteilen Sie die Erfassung "
 "bei Schnittstellen mit 10GbE oder mehr auf zusätzliche Hunter."
 
-#: src/part5-advanced/performance.md:623
+#: src/part5-advanced/performance.md:633
 msgid "Kubernetes / Containers"
 msgstr "Kubernetes / Container"
 
-#: src/part5-advanced/performance.md:646
+#: src/part5-advanced/performance.md:656
 msgid ""
 "Match the TCP profile to the container's memory limit — the `balanced` "
 "profile's 100 MB fits comfortably within a 2 GB container. GPU passthrough "
@@ -24267,11 +24359,11 @@ msgstr ""
 "100 MB des Profils `balanced` passen problemlos in einen 2-GB-Container. GPU-"
 "Durchreichung an Container ist möglich, aber komplex."
 
-#: src/part5-advanced/performance.md:648
+#: src/part5-advanced/performance.md:658
 msgid "Distributed Hunter on Constrained Edge"
 msgstr "Verteilter Hunter auf ressourcenbegrenztem Edge-Gerät"
 
-#: src/part5-advanced/performance.md:650
+#: src/part5-advanced/performance.md:660
 msgid ""
 "For hunters deployed on small edge devices that forward to a central "
 "processor:"
@@ -24279,7 +24371,7 @@ msgstr ""
 "Für Hunter auf kleinen Edge-Geräten, die an einen zentralen Prozessor "
 "weiterleiten:"
 
-#: src/part5-advanced/performance.md:661
+#: src/part5-advanced/performance.md:671
 msgid ""
 "SIP/RTP port constraints reduce capture load without dropping TCP SIP. Small "
 "batch sizes keep memory usage predictable. If you are using a CUDA build, "
@@ -24291,11 +24383,11 @@ msgstr ""
 "Ergänzen Sie bei einem CUDA-Build `--enable-voip-filter --gpu-backend cpu-"
 "simd` für beschleunigten Abgleich am Netzwerkrand ohne GPU-Hardware."
 
-#: src/part5-advanced/performance.md:663
+#: src/part5-advanced/performance.md:673
 msgid "Memory Profiling"
 msgstr "Speicherprofilierung"
 
-#: src/part5-advanced/performance.md:665
+#: src/part5-advanced/performance.md:675
 msgid ""
 "When tuning, it helps to observe actual memory usage. Enable pprof for Go's "
 "built-in memory profiler:"
@@ -24303,11 +24395,11 @@ msgstr ""
 "Bei der Optimierung hilft es, den tatsächlichen Speicherverbrauch zu "
 "beobachten. Aktivieren Sie pprof für den integrierten Go-Speicherprofiler:"
 
-#: src/part5-advanced/performance.md:673
+#: src/part5-advanced/performance.md:683
 msgid "In another terminal, capture a heap profile:"
 msgstr "Erfassen Sie in einem anderen Terminal ein Heap-Profil:"
 
-#: src/part5-advanced/performance.md:681
+#: src/part5-advanced/performance.md:691
 msgid ""
 "The `--debug-listen` flag is available on `tap`, `process`, and `hunt`, and "
 "accepts loopback addresses by default. To expose pprof on a non-loopback "
@@ -24320,50 +24412,50 @@ msgstr ""
 "Bereitstellungen können weiter `LC_PPROF_ADDR=127.0.0.1:6060` verwenden, "
 "wenn das Flag weggelassen wird."
 
-#: src/part5-advanced/performance.md:686
+#: src/part5-advanced/performance.md:696
 msgid "For quick checks without pprof:"
 msgstr "Für schnelle Prüfungen ohne pprof:"
 
-#: src/part5-advanced/performance.md:688
+#: src/part5-advanced/performance.md:698
 msgid "Watch memory usage over time:"
 msgstr "Beobachten Sie den Speicherverbrauch im Zeitverlauf:"
 
-#: src/part5-advanced/performance.md:696
+#: src/part5-advanced/performance.md:706
 msgid "If memory grows continuously, check for:"
 msgstr ""
 "Wenn der Speicherverbrauch kontinuierlich wächst, prüfen Sie Folgendes:"
 
-#: src/part5-advanced/performance.md:698
+#: src/part5-advanced/performance.md:708
 msgid "TCP stream timeout too high (stale buffers not released)"
 msgstr "TCP-Stream-Timeout zu hoch (veraltete Puffer werden nicht freigegeben)"
 
-#: src/part5-advanced/performance.md:699
+#: src/part5-advanced/performance.md:709
 msgid "Buffer count too high for available RAM"
 msgstr "Pufferanzahl für den verfügbaren RAM zu hoch"
 
-#: src/part5-advanced/performance.md:700
+#: src/part5-advanced/performance.md:710
 msgid "Missing `--memory-optimization` flag on constrained systems"
 msgstr ""
 "Fehlendes Flag `--memory-optimization` auf ressourcenbegrenzten Systemen"
 
-#: src/part5-advanced/performance.md:702
+#: src/part5-advanced/performance.md:712
 #: src/part5-advanced/troubleshooting.md:1283
 msgid "Quick Reference"
 msgstr "Kurzreferenz"
 
-#: src/part5-advanced/performance.md:704
+#: src/part5-advanced/performance.md:714
 msgid "Goal"
 msgstr "Ziel"
 
-#: src/part5-advanced/performance.md:704
+#: src/part5-advanced/performance.md:714
 msgid "What to Tune"
 msgstr "Anzupassende Einstellungen"
 
-#: src/part5-advanced/performance.md:706
+#: src/part5-advanced/performance.md:716
 msgid "Reduce memory usage"
 msgstr "Speicherverbrauch reduzieren"
 
-#: src/part5-advanced/performance.md:706
+#: src/part5-advanced/performance.md:716
 msgid ""
 "`--tcp-performance-mode minimal`, `--memory-optimization`, `--max-tcp-"
 "buffers`"
@@ -24371,11 +24463,11 @@ msgstr ""
 "`--tcp-performance-mode minimal`, `--memory-optimization`, `--max-tcp-"
 "buffers`"
 
-#: src/part5-advanced/performance.md:707
+#: src/part5-advanced/performance.md:717
 msgid "Increase throughput"
 msgstr "Durchsatz erhöhen"
 
-#: src/part5-advanced/performance.md:707
+#: src/part5-advanced/performance.md:717
 msgid ""
 "`--tcp-performance-mode throughput` for `sniff voip`, `--tcp-performance-"
 "mode high_performance` for `tap voip`"
@@ -24383,11 +24475,11 @@ msgstr ""
 "`--tcp-performance-mode throughput` für `sniff voip`, `--tcp-performance-"
 "mode high_performance` für `tap voip`"
 
-#: src/part5-advanced/performance.md:708
+#: src/part5-advanced/performance.md:718
 msgid "Reduce latency"
 msgstr "Latenz reduzieren"
 
-#: src/part5-advanced/performance.md:708
+#: src/part5-advanced/performance.md:718
 msgid ""
 "`--tcp-performance-mode latency` for `sniff voip`, `--tcp-performance-mode "
 "low_latency` for `tap voip`"
@@ -24395,29 +24487,29 @@ msgstr ""
 "`--tcp-performance-mode latency` für `sniff voip`, `--tcp-performance-mode "
 "low_latency` für `tap voip`"
 
-#: src/part5-advanced/performance.md:709
+#: src/part5-advanced/performance.md:719
 msgid "Distribute hunters, filter at edge, hierarchical processors"
 msgstr ""
 "Hunter verteilen, am Netzwerkrand filtern, hierarchische Prozessoren "
 "verwenden"
 
-#: src/part5-advanced/performance.md:709
+#: src/part5-advanced/performance.md:719
 msgid "Scale across segments"
 msgstr "Über Netzwerksegmente skalieren"
 
-#: src/part5-advanced/performance.md:710
+#: src/part5-advanced/performance.md:720
 msgid "Handle large filter lists"
 msgstr "Große Filterlisten verarbeiten"
 
-#: src/part5-advanced/performance.md:710
+#: src/part5-advanced/performance.md:720
 msgid "`--pattern-algorithm aho-corasick`, `--pattern-buffer-mb 128`"
 msgstr "`--pattern-algorithm aho-corasick`, `--pattern-buffer-mb 128`"
 
-#: src/part5-advanced/performance.md:711
+#: src/part5-advanced/performance.md:721
 msgid "Capture at 10GbE+"
 msgstr "Mit 10GbE oder mehr erfassen"
 
-#: src/part5-advanced/performance.md:711
+#: src/part5-advanced/performance.md:721
 msgid "scale out with additional hunters"
 msgstr "mit zusätzlichen Huntern horizontal skalieren"
 
@@ -34665,7 +34757,7 @@ msgstr ""
 "<figcaption>Weiterleitung von TLS-Sitzungsschlüsseln vom Hunter zum "
 "Prozessor.</figcaption>\n"
 
-#: src/part5-advanced/performance.md:271
+#: src/part5-advanced/performance.md:281
 msgid "<figcaption>Automatic GPU backend selection.</figcaption>\n"
 msgstr "<figcaption>Automatische Auswahl des GPU-Backends.</figcaption>\n"
 
@@ -34907,7 +34999,7 @@ msgstr ""
 "mit den erfassten Paketen an den Prozessor weiter, wie in {{#figure fig-"
 "session-key-forwarding}} dargestellt:"
 
-#: src/part5-advanced/performance.md:256
+#: src/part5-advanced/performance.md:266
 msgid ""
 "lippycat probes available backends in priority order and selects the best "
 "one, as shown in {{#figure fig-gpu-backend-selection}}:"
@@ -38923,7 +39015,7 @@ msgstr ""
 "Beachtung der Groß- und Kleinschreibung) weisen Hunter sowohl `--"
 "insecure` als auch `--tls-skip-verify` zurück."
 
-#: src/part5-advanced/performance.md:563
+#: src/part5-advanced/performance.md:573
 msgid ""
 "See [Hunter Flow Control](../part3-distributed/hunt.md#flow-control) for "
 "persistent SLOW pacing and `--slow-interval-ms`."
@@ -40151,7 +40243,7 @@ msgstr ""
 "abgewiesene Fragmente, abgelaufene Einträge und aufbewahrten Zustand. "
 "Aufbewahrte Datagrammplätze und Ablaufzähler schließen Konfliktsperren ein."
 
-#: src/part5-advanced/performance.md:145
+#: src/part5-advanced/performance.md:155
 msgid ""
 "The capture buffer gives recognized SIP signaling a separately sized "
 "priority lane. In automatic mode (`sip_buffer_size: 0` or `--sip-buffer-size "
@@ -40168,7 +40260,7 @@ msgstr ""
 "Speicher; kleinere Werte verringern den Speicherbedarf und ermöglichen eine "
 "frühere Herabstufung."
 
-#: src/part5-advanced/performance.md:147
+#: src/part5-advanced/performance.md:157
 msgid ""
 "TCP scheduling promotion starts with a complete, recognizable SIP start line "
 "in one packet. It protects later segments in both directions, including "
@@ -40190,7 +40282,7 @@ msgstr ""
 "Kapazitätsdruck die am längsten nicht aktive Hochstufung verdrängt. Nicht "
 "erkannter Verkehr legt keinen Hochstufungszustand an."
 
-#: src/part5-advanced/performance.md:149
+#: src/part5-advanced/performance.md:159
 msgid ""
 "Hunter and tap expose `--sip-priority-promotion-max-flows` and `--sip-"
 "priority-promotion-idle-timeout` for positive limits. Optional `--sip-"
@@ -40215,7 +40307,7 @@ msgstr ""
 "aufgeteiltem Anfang im regulären Kanal; ein späterer vollständiger Anfang "
 "kann die Verbindung hochstufen."
 
-#: src/part5-advanced/performance.md:151
+#: src/part5-advanced/performance.md:161
 msgid ""
 "Expiry occurs at the idle deadline before classification. Payload on an "
 "existing promoted flow refreshes activity; ACK-only traffic does not. An "

@@ -302,6 +302,8 @@ func (e *ReassemblyEngine) LimitStats() capture.ReassemblyLimitSnapshot {
 		total.NormalMissingBytes += stats.NormalMissingBytes
 		total.ExplicitFlushDiscontinuities += stats.ExplicitFlushDiscontinuities
 		total.ExplicitFlushMissingBytes += stats.ExplicitFlushMissingBytes
+		total.ConflictingOverlapEvents += stats.ConflictingOverlapEvents
+		total.ConflictingOverlapBytes += stats.ConflictingOverlapBytes
 	}
 	return total
 }

@@ -43,6 +43,7 @@ type tcpStreamMetricsInternal struct {
 	acceptRejectedControls       int64
 	orphanControls               int64
 	replacementDroppedBytes      int64
+	conflictingOverlapAborts     int64
 }
 
 // TCPStreamMetrics represents TCP stream statistics without mutexes for external use
@@ -79,6 +80,7 @@ type TCPStreamMetrics struct {
 	AcceptRejectedControls       int64 `json:"accept_rejected_controls"`
 	OrphanControls               int64 `json:"orphan_controls"`
 	ReplacementDroppedBytes      int64 `json:"replacement_dropped_bytes"`
+	ConflictingOverlapAborts     int64 `json:"conflicting_overlap_aborts"`
 }
 
 var tcpStreamMetrics = &tcpStreamMetricsInternal{
@@ -116,6 +118,7 @@ func ResetTCPStreamMetrics() {
 	tcpStreamMetrics.acceptRejectedControls = 0
 	tcpStreamMetrics.orphanControls = 0
 	tcpStreamMetrics.replacementDroppedBytes = 0
+	tcpStreamMetrics.conflictingOverlapAborts = 0
 	tcpStreamMetrics.lastMetricsUpdate = time.Now()
 }
 
@@ -154,6 +157,7 @@ func GetTCPStreamMetrics() TCPStreamMetrics {
 		AcceptRejectedControls:       atomic.LoadInt64(&tcpStreamMetrics.acceptRejectedControls),
 		OrphanControls:               atomic.LoadInt64(&tcpStreamMetrics.orphanControls),
 		ReplacementDroppedBytes:      atomic.LoadInt64(&tcpStreamMetrics.replacementDroppedBytes),
+		ConflictingOverlapAborts:     atomic.LoadInt64(&tcpStreamMetrics.conflictingOverlapAborts),
 	}
 }
 

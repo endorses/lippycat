@@ -100,6 +100,7 @@ type applicationStream struct {
 	netFlow, tcpFlow  gopacket.Flow
 	flowKey           reassemblyFlowKey
 	completed         bool
+	integrityFailed   bool
 	buffer            []byte
 	bufferStorage     []byte
 	marks             []reassemblyMark
@@ -138,18 +139,24 @@ type reassemblyMark struct {
 }
 
 func (s *applicationStream) Accept(tcp *layers.TCP, _ gopacket.CaptureInfo, direction reassembly.TCPFlowDirection, _ reassembly.Sequence, start *bool, _ reassembly.AssemblerContext) bool {
+	if s.integrityFailed {
+		return false
+	}
 	*start = true
 	s.observeSSHRole(tcp, direction)
 	return true
 }
 
 func (s *applicationStream) ReassembledSG(sg reassembly.ScatterGather, _ reassembly.AssemblerContext) {
+	if s.integrityFailed {
+		return
+	}
 	available, _ := sg.Lengths()
 	if available == 0 {
 		return
 	}
 	ci := sg.CaptureInfo(available - 1)
-	ctx, ok := captureContext(ci)
+	_, ok := captureContext(ci)
 	if !ok {
 		s.partial = true
 		return
@@ -161,27 +168,55 @@ func (s *applicationStream) ReassembledSG(sg reassembly.ScatterGather, _ reassem
 	if s.reassembleSSH(sg, skip) {
 		return
 	}
-	if skip > 0 && s.isDNSStream(ctx.protocolHint) {
-		// A known byte gap destroys DNS frame alignment. Do not guess a new
-		// prefix by joining pre-gap data with post-gap bytes. A new connection
-		// gets a new stream and can establish framing normally.
-		s.dnsFramingLost = true
-		s.consume(len(s.buffer))
+	if skip > 0 {
+		// Without a protocol-specific resynchronization contract, missing sequence
+		// space destroys framing. SSH has already handled its directional boundary.
+		s.abortIntegrity()
 		return
 	}
 	chunk := sg.Fetch(available)
 	if len(s.buffer)+len(chunk) > maxReassembledApplicationBytes {
-		s.consume(len(s.buffer))
-		if s.isDNSStream(ctx.protocolHint) {
-			s.dnsFramingLost = true
-		}
-		s.partial = true
-		s.runtime.stats.Invalid++
+		s.abortIntegrity()
 		return
 	}
 	s.appendMarks(sg)
 	s.appendBuffer(chunk)
 	s.parse()
+}
+
+// ReassemblyDiscontinuity handles faults even when no bytes are delivered.
+// Positive gaps retain SSH's existing directional stop semantics in ReassembledSG.
+func (s *applicationStream) ReassemblyDiscontinuity(fault reassembly.Discontinuity) {
+	if fault.Reason == reassembly.ConflictingOverlap || fault.Reason == reassembly.QueueOverflow {
+		s.abortIntegrity()
+	}
+}
+
+func (s *applicationStream) abortIntegrity() {
+	if s.integrityFailed || s.completed {
+		return
+	}
+	s.integrityFailed, s.partial, s.dnsFramingLost = true, true, true
+	s.runtime.stats.ReassemblyAborts++
+	s.buffer, s.bufferStorage, s.marks = nil, nil, nil
+	s.email, s.emailMetadata = nil, types.EmailMetadata{}
+	s.smtpInData, s.smtpInBody = false, false
+	s.smtpBody = strings.Builder{}
+	s.smtpBodySize, s.smtpBodyTruncated = 0, false
+	s.smtpContext, s.smtpContextSet = reassemblyMark{}, false
+	s.tlsHandshake = nil
+	s.tlsRecordVersion = 0
+	s.tlsContext, s.tlsContextSet = reassemblyMark{}, false
+	s.httpCloseBody, s.httpCloseContext = nil, reassemblyMark{}
+	// Already published SSH findings stand, but integrity loss cannot manufacture
+	// ordinary EOF completion or a KEX result from ambiguous retained bytes.
+	if s.ssh != nil {
+		s.runtime.stats.SSH.ActiveFlows--
+		s.runtime.stats.SSH.ReservedBytes -= sshFlowReservationBytes
+		s.ssh = nil
+	}
+	s.sshProbe = [2]sshIdentificationProbe{}
+	s.sshRejected = true
 }
 
 // appendBuffer runs between parser invocations, after their frame aliases have
@@ -209,6 +244,9 @@ func (s *applicationStream) ReassemblyComplete(reassembly.AssemblerContext) bool
 	s.completed = true
 	if s.runtime.activeTCPFlows[s.flowKey] == s {
 		delete(s.runtime.activeTCPFlows, s.flowKey)
+	}
+	if s.integrityFailed {
+		return true
 	}
 	s.closeSSH()
 	if s.httpCloseBody != nil {

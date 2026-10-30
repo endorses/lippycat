@@ -271,6 +271,7 @@ or introduce performance gates.
 | `hunter.no_filter_policy`                    | `deny`; explicit `allow` remains available within capture and authority bounds | 3            |
 | `hunter.capture.snaplen` / `--snaplen`       | 262,144 bytes; range 1–1,048,576                                               | 4            |
 | `hunter.capture_payload_bytes`               | 67,108,864 retained input bytes; regular share `floor(3 × total / 4)`          | 5            |
+| `hunter.sip_priority.cleartext_ports`        | `["5060"]`; owned decimal-string list, explicit empty disables port matching   | 5            |
 | `hunter.sip_priority.port_hints`             | `false`; explicit cleartext configured-port hints                              | 5            |
 | `hunter.sip_priority.partial_prefix_hints`   | `false`; optional packet-local TCP prefix hint                                 | 5            |
 | `hunter.sip_priority.promotion_max_flows`    | 4,096 producer-wide bidirectional promotions                                   | 5            |
@@ -493,6 +494,28 @@ legacy capacity-eviction field with no new evictions. Do not add an eviction
 option, change capture-domain grouping, claim aggregate producer reservations
 are complete or change wire/storage formats in this increment.
 
+SIP scheduling compatibility decisions: change the default promotion pool from
+65,536 candidate flows with concatenated prefixes to 4,096 scheduling promotions
+with complete packet-local SIP starts. Keep the existing 120-second idle default.
+Partial TCP prefix and cleartext TCP/UDP port hints are separate opt-ins; default
+ports contain only 5060, while an explicit empty list disables port matching.
+Expose positive promotion capacity/idle settings and both hint switches with
+strict CLI/environment/YAML selection in hunt and tap. Keep typed port lists
+owned after configuration. These settings never grant semantic or output
+authority and do not control application TCP reassembly.
+
+Use a global least-active heap with immutable insertion order breaking equal-time
+ties. Expire inclusively before lookup with nondecreasing capture time; ordinary
+non-TCP records also advance expiry. Only payload on an existing promotion
+refreshes activity; protected ACK/control packets retain priority without
+refreshing. Opening SYN resets tuple state, SYN-ACK preserves it, and FIN/RST is
+classified before removal without creating lasting terminal state. Separate
+supplied node/session/epoch, domain, file and encapsulation identities while
+preserving mirrored physical interfaces in their supplied domain. Use the same
+projection for TCP predecessor ordering. Keep telemetry observational and use
+file capture time rather than wall time. No wire/durable format changes or
+performance gates accompany this default change.
+
 Primary modules: [packet buffering](../../internal/pkg/capture/capture.go),
 [SIP classifier](../../internal/pkg/capture/sip_flow_classifier.go),
 [IPv4 reconstruction](../../internal/pkg/capture/defrag.go),
@@ -503,8 +526,8 @@ Primary modules: [packet buffering](../../internal/pkg/capture/capture.go),
 
 - [ ] Add shared retained-input byte admission and the regular-lane share while preserving separate packet capacities, SIP-first service, fallback counters and TCP predecessor ordering.
 - [ ] Bound merger/output/collector payload explicitly and release reservations exactly once through success, fallback, overflow, transfer, cancellation and forced shutdown. Count shared allocations once.
-- [ ] Make SIP promotion capacity, idle time, port hints and packet-local partial-prefix hints configurable. Use complete-prefix default, deterministic least-active eviction with insertion tie-break and scoped bidirectional keys.
-- [ ] Handle initial SYN versus SYN-ACK, FIN/RST and expiry-before-refresh correctly. Keep hinting independent of application reassembly and refresh only on qualifying traffic.
+- [x] Make SIP promotion capacity, idle time, port hints and packet-local partial-prefix hints configurable. Use complete-prefix default, deterministic least-active eviction with insertion tie-break and scoped bidirectional keys.
+- [x] Handle initial SYN versus SYN-ACK, FIN/RST and expiry-before-refresh correctly. Keep hinting independent of application reassembly and refresh only on qualifying traffic.
 - [x] Harden IPv4: compare duplicate/overlapping bytes, invalidate conflicts, preserve the zero-offset header, validate non-final alignment and terminal bounds, expire before use and default to rejecting incoming work at quota.
 - [x] Add IPv6 aggregate datagram/fragment/payload and per-datagram limits with early conflict invalidation and correct atomic-fragment handling. Share budgets across scoped owners rather than multiply them.
 - [ ] Expose fragment scopes, units/defaults, expiry/rejection/eviction reasons and optional explicit eviction policy through validated configuration.
@@ -516,7 +539,7 @@ Primary modules: [packet buffering](../../internal/pkg/capture/capture.go),
 Verification:
 
 - [ ] Exercise every configured limit at its boundary, over capacity and after release across multiple interfaces/workers; assert correct scope and no budget multiplication.
-- [ ] Preserve existing SIP priority/demotion/predecessor tests and add deterministic promotion eviction, deadline expiry and scope-collision cases.
+- [x] Preserve existing SIP priority/demotion/predecessor tests and add deterministic promotion eviction, deadline expiry and scope-collision cases.
 - [ ] Test duplicate versus conflicting IPv4/IPv6 fragments, alignment, atomic fragments, out-of-order completion and pressure without evicting existing work by default.
 - [ ] Test TCP identical/conflicting overlap, new-connection rejection without collateral flush and metadata exhaustion independently of payload exhaustion.
 - [ ] Check ownership/loss accounting after parser error, cancellation, EOF, timeout and shutdown; use race checks for affected concurrent owners.
@@ -1623,3 +1646,69 @@ catalogs each translate all 6,094 current messages. `make manual-check` passes
 47 checks and `make manual` builds/verifies all three editions, with only the
 existing mdBook/gettext version warning. No dependency or performance gate
 changes. The remaining plan tasks stay open.
+
+### Configurable scoped SIP scheduling and capture clocks
+
+Hunter and tap now expose positive promotion capacity and idle-time settings,
+independent optional port/partial-prefix hints and an owned cleartext port list.
+Selected sources follow changed CLI, exact environment, YAML and default order;
+malformed types, null/invalid parent structures, explicit zero/negative limits,
+overflow, invalid port tokens and malformed CSV fail before debug or capture
+startup. Flag failures preserve the previous value and report setting names
+without echoing input. Every protocol uses the common hunter candidate or shared
+tap source composition. Library callers receive the same validation/defaults
+through hunter, capture manager, packet buffer and local-source settings.
+
+The shared pool now stores only scheduling promotions, with a 4,096-flow default
+and 120-second idle default. Full starts are packet-local; optional partial TCP
+hints never concatenate payloads or track application reassembly. Optional port
+hints accept nonempty TCP/UDP payloads only on the selected cleartext list
+(default 5060; explicit empty disables matches). Promotion remains scheduling
+metadata and supplies no parser, policy or output authority.
+
+A global least-active heap gives deterministic capacity eviction, breaking equal
+times by insertion order. Nonqualifying unpromoted traffic does not allocate or
+evict state. Expiry occurs inclusively before classification; non-TCP records
+also advance the nondecreasing capture clock. Promoted payload continuations
+refresh activity; protected ACK/control packets do not. Opening SYN resets state,
+SYN-ACK preserves it, and FIN/RST is classified before removal without creating
+lasting terminal state. Heap removal clears its backing reference.
+
+Promotion and regular-lane predecessor keys use the same projection. Supplied
+node/session/epoch, known versus unknown domain, file identity and encapsulation
+remain distinct; physical mirrored interfaces within a supplied domain remain
+grouped. File packets also retain their supplied path/argument/interface identity even
+when observation stamps omit an argument index. The shared capture loop now
+populates file source fields and emitted logical sequence without requiring a
+configured provenance node; original contributor provenance remains open. Actual packet-buffer send paths use file
+capture time or the injected live clock, and telemetry does not advance either.
+This preserves priority fallback, drop attribution and same-scope predecessor
+ordering while preventing unrelated domains from blocking or inheriting priority.
+
+Focused tests verify configuration precedence, failed-set atomicity, ownership,
+pre-debug rejection, all protocol composition paths, default/optional hints,
+no-prefix concatenation, exact expiry, qualifying refresh, SYN/SYN-ACK/teardown,
+capacity and insertion tie-breaking, shared budgets and scoped collisions.
+Packet-buffer tests cover both send methods, observational telemetry, physical
+mirrors, cross-domain predecessors, and expiry by an ordinary UDP record before
+a backward TCP timestamp. A file-backed shared-loop test verifies clock choice,
+expiry and source fields with no configured provenance node. Existing
+priority/fallback/order tests and complete
+capture, hunter core/capture-manager and processor local-source race suites pass;
+hunter and tap CLI contracts, rendered help and focused race suites also pass.
+
+Final `make GOFLAGS=-p=2 test` passes all-tag, integration and LI suites after the
+file-capture clock/source-field fix. `make GOFLAGS=-p=2 build-matrix verify-no-li`
+passes supported role/LI builds, compilation, vetting and implementation
+exclusion. A final complete capture race suite and focused regression run pass
+after source sequencing and stamped-file argument isolation checks. Tests with
+network/private-store fixtures run outside the sandbox; live NIC/TAP, CUDA device
+and Windows native execution are not claimed.
+
+Hunter/tap command documentation and performance guidance describe the changed
+default and optional hints. The English manual and German/Catalan catalogs
+include all four revised paragraphs, with 6,096/6,096 current messages translated
+per language. `make manual-check` passes 47 checks and `make manual` builds and
+verifies every edition with only the existing mdBook/gettext version warning.
+Files are formatted and no dependency, wire/durable format or performance gate
+changes are introduced. The remaining plan work stays open.

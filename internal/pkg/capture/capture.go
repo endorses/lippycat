@@ -146,6 +146,7 @@ type PacketBuffer struct {
 	heartbeatFn   func() []any   // optional bounded fields appended to capture heartbeats
 	heartbeatMu   sync.RWMutex   // protects heartbeatFn
 	sipFlows      *tcpSIPFlowClassifier
+	now           func() time.Time
 }
 
 // SetHeartbeatFieldsProvider installs a callback for bounded, source-specific
@@ -187,6 +188,13 @@ func newPacketBufferWithRuntime(ctx context.Context, config PacketBufferConfig, 
 	if err != nil {
 		return nil, err
 	}
+	sipFlows, err := newTCPSIPFlowClassifierWithConfig(config.SIPPriority)
+	if err != nil {
+		return nil, err
+	}
+	if now == nil {
+		now = time.Now
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	pb := &PacketBuffer{
 		ch:         make(chan PacketInfo, resolved.RegularCapacity),
@@ -197,7 +205,8 @@ func newPacketBufferWithRuntime(ctx context.Context, config PacketBufferConfig, 
 		bufferSize: resolved.RegularCapacity,
 		resolved:   resolved,
 		closed:     0,
-		sipFlows:   newTCPSIPFlowClassifier(),
+		sipFlows:   sipFlows,
+		now:        now,
 	}
 	pb.overflowGate = newOverflowSummaryGate(summaryInterval, now, emit)
 
@@ -337,7 +346,7 @@ func (pb *PacketBuffer) Send(pkt PacketInfo) bool {
 	}
 
 	// Fast SIP detection - route SIP to priority channel
-	isSIP := pb.isSIPPacket(pkt.Packet)
+	isSIP := pb.isSIPPacketInfo(pkt)
 
 	if isSIP {
 		atomic.AddInt64(&pb.sipClassified, 1)
@@ -423,7 +432,7 @@ func (pb *PacketBuffer) SendBlocking(pkt PacketInfo) bool {
 	}
 
 	// Fast SIP detection - route SIP to priority channel
-	isSIP := pb.isSIPPacket(pkt.Packet)
+	isSIP := pb.isSIPPacketInfo(pkt)
 
 	if isSIP {
 		atomic.AddInt64(&pb.sipClassified, 1)
@@ -449,26 +458,36 @@ func (pb *PacketBuffer) SendBlocking(pkt PacketInfo) bool {
 // isSIPPacket performs fast SIP detection on a packet.
 // Checks for common SIP methods and responses in TCP/UDP payload.
 func (pb *PacketBuffer) isSIPPacket(pkt gopacket.Packet) bool {
+	return pb.isSIPPacketInfo(PacketInfo{Packet: pkt})
+}
+
+func (pb *PacketBuffer) isSIPPacketInfo(info PacketInfo) bool {
+	pkt := info.Packet
 	if pkt == nil {
 		return false
 	}
 
-	transLayer := pkt.TransportLayer()
-	if transLayer == nil {
-		return false
+	now := time.Now
+	if pb.now != nil {
+		now = pb.now
 	}
-
-	var payload []byte
-	switch trans := transLayer.(type) {
+	scope := packetSchedulingScope(info)
+	var t time.Time
+	if info.SourcePath != "" || info.Provenance != nil || scope.InputFile() != "" {
+		t = pkt.Metadata().Timestamp
+	} else {
+		t = now()
+	}
+	switch trans := pkt.TransportLayer().(type) {
 	case *layers.TCP:
-		return pb.sipFlows.classify(pkt.NetworkLayer(), trans, time.Now())
+		return pb.sipFlows.classifyPacket(info, t)
 	case *layers.UDP:
-		payload = trans.LayerPayload()
+		pb.sipFlows.advanceTime(t)
+		return pb.sipFlows.classifyUDP(trans)
 	default:
+		pb.sipFlows.advanceTime(t)
 		return false
 	}
-
-	return isSIPBytes(payload)
 }
 
 // isSIPBytes performs fast SIP detection using byte comparison.
@@ -556,7 +575,7 @@ func (pb *PacketBuffer) reportBufferPressure(final bool) {
 // GetSIPFlowClassifierStats returns cumulative classifier telemetry and the
 // current bounded flow-state cardinality.
 func (pb *PacketBuffer) GetSIPFlowClassifierStats() (SIPFlowClassifierStats, int) {
-	return pb.sipFlows.snapshot(time.Now())
+	return pb.sipFlows.snapshotCurrent()
 }
 
 func (pb *PacketBuffer) Close() {
@@ -645,6 +664,7 @@ type CaptureOptions struct {
 	// unscoped capture. Each activation gets a new epoch, not a delivery session.
 	SourceNodeID string
 	sourceScope  observationscope.Scope
+	sourceIndex  uint32
 	// Snaplen requests a byte limit before activation. Zero keeps the source's
 	// existing default; immutable sources retain their header.
 	Snaplen int
@@ -965,6 +985,11 @@ func initWithBufferAndTelemetryReady(ctx context.Context, ifaces []pcaptypes.Pca
 			if len(workerOptions) == 0 {
 				workerOptions = []CaptureOptions{{}}
 			}
+			if uint64(sourceIndex) > uint64(^uint32(0)) {
+				reportFailure(errors.New("capture source argument index exceeds uint32"))
+				return
+			}
+			workerOptions[len(workerOptions)-1].sourceIndex = uint32(sourceIndex)
 			workerOptions[len(workerOptions)-1].domainState = domainState
 			if sourceScopes != nil {
 				workerOptions[len(workerOptions)-1].sourceScope = sourceScopes[sourceIndex]
@@ -1294,6 +1319,7 @@ func captureFromPreparedHandle(ctx context.Context, iface pcaptypes.PcapInterfac
 	sourceLinkType := handle.LinkType()
 	handleMu.Unlock()
 	sourceScope := observationscope.Scope{}
+	var offlineSequence uint64
 	var espConfig *OfflineESPConfig
 	if len(options) > 0 {
 		sourceScope = options[len(options)-1].sourceScope
@@ -1619,6 +1645,17 @@ func captureFromPreparedHandle(ctx context.Context, iface pcaptypes.PcapInterfac
 				LinkType:         linkType,
 				Packet:           packet,
 				Interface:        filepath.Base(iface.Name()), // Use basename for display (removes path for PCAP files)
+			}
+			if offlineInput {
+				pktInfo.SourcePath = iface.Name()
+				pktInfo.SourceSequence = offlineSequence
+				offlineSequence++
+				if len(options) > 0 {
+					pktInfo.SourceIndex = options[len(options)-1].sourceIndex
+				}
+				if packet.Metadata().InterfaceIndex >= 0 {
+					pktInfo.SourceInterfaceID = uint32(packet.Metadata().InterfaceIndex)
+				}
 			}
 			if observationScope.Available() {
 				StampObservationScope(packet, observationScope)

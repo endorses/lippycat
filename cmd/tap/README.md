@@ -242,6 +242,17 @@ sudo lc tap tls --no-filter-policy allow -i eth0 \
 - `-b, --buffer-size` - Packet buffer size (default: 10000)
 - `--sip-buffer-size` - SIP priority-lane size (`0` automatically matches
   `--buffer-size`; default: `0`)
+- `--sip-priority-promotion-max-flows` - Maximum bidirectional SIP scheduling
+  promotions (positive integer, default: `4096`)
+- `--sip-priority-promotion-idle-timeout` - Positive Go duration before an idle
+  SIP scheduling promotion expires (default: `2m0s`)
+- `--sip-priority-port-hints` - Enable configured cleartext-port scheduling hints
+  (default: `false`)
+- `--sip-priority-partial-prefix-hints` - Enable packet-local partial SIP-prefix
+  scheduling hints (default: `false`)
+- `--sip-priority-cleartext-ports` - Cleartext ports eligible for optional hints
+  (comma-separated decimal ports, default: `5060`; explicit empty list disables
+  port matches)
 - `--batch-size` - Packets per batch (default: 100)
 - `--batch-timeout` - Batch timeout in milliseconds (default: 100)
 - `--esp-null` - Decapsulate ESP as NULL-encrypted using ESP trailer/SPI validation (off by default)
@@ -938,6 +949,40 @@ loss totals:
 Use the regular, SIP, and output length/capacity gauges to locate saturation.
 Persistent overload still requires more downstream throughput or a narrower
 capture filter.
+
+SIP scheduling promotions use a bounded bidirectional flow table. A complete
+packet-local SIP start line can promote a flow; incomplete-prefix and cleartext
+port hints are optional and disabled by default. Port `5061` is not a default
+cleartext hint. These hints only choose a capture buffer lane: they do not grant
+filter permission or replace SIP parsing and TCP reassembly.
+
+The five `--sip-priority-*` settings apply to tap and every protocol subcommand.
+Each setting resolves an explicit flag, its exact environment variable, the
+selected configuration file, then its default. For example:
+
+```yaml
+tap:
+  sip_priority:
+    promotion_max_flows: 4096
+    promotion_idle_timeout: 2m0s
+    port_hints: false
+    partial_prefix_hints: false
+    cleartext_ports: ['5060', '5070']
+```
+
+The environment variables are `LIPPYCAT_TAP_SIP_PRIORITY_PROMOTION_MAX_FLOWS`,
+`LIPPYCAT_TAP_SIP_PRIORITY_PROMOTION_IDLE_TIMEOUT`,
+`LIPPYCAT_TAP_SIP_PRIORITY_PORT_HINTS`,
+`LIPPYCAT_TAP_SIP_PRIORITY_PARTIAL_PREFIX_HINTS`, and
+`LIPPYCAT_TAP_SIP_PRIORITY_CLEARTEXT_PORTS`. The last uses one non-empty CSV record
+of decimal ports from `1` through `65535`; YAML requires a list of strings.
+Use `cleartext_ports: []` or `--sip-priority-cleartext-ports=` for no port matches.
+Explicit `false` overrides lower-priority hints. Booleans accept only native
+booleans or full `true`/`false` words, case-insensitively. Flow counts require
+unsigned decimal integers within the platform integer range; zero is invalid.
+The idle timeout requires a positive, representable Go duration string with units.
+Empty environment values and malformed values fail before the debug listener or
+capture starts.
 
 ### Batch Configuration
 

@@ -37,6 +37,7 @@ type Manager struct {
 	interfaces       []string
 	baseFilter       string
 	bufferSize       int
+	sipPriority      capture.SIPPriorityConfig
 	sipBufferSize    int
 	processorAddr    string // Legacy processor address (for automatic port exclusion)
 	processors       []failover.Endpoint
@@ -68,8 +69,9 @@ type Config struct {
 	Interfaces        []string // Network interfaces to capture on
 	BaseFilter        string   // Base BPF filter
 	BufferSize        int      // Packet buffer size
-	SIPBufferSize     int      // SIP priority buffer size (0 = match BufferSize)
-	ProcessorAddr     string   // Processor address (for automatic port exclusion)
+	SIPPriority       capture.SIPPriorityConfig
+	SIPBufferSize     int    // SIP priority buffer size (0 = match BufferSize)
+	ProcessorAddr     string // Processor address (for automatic port exclusion)
 	Processors        []failover.Endpoint
 	ResolveProcessor  func(context.Context, string) ([]netip.Addr, error)
 }
@@ -85,6 +87,7 @@ func New(config Config, mainCtx context.Context) *Manager {
 		baseFilter:        config.BaseFilter,
 		bufferSize:        config.BufferSize,
 		sipBufferSize:     config.SIPBufferSize,
+		sipPriority:       config.SIPPriority.Clone(),
 		processorAddr:     config.ProcessorAddr,
 		processors:        append([]failover.Endpoint(nil), config.Processors...),
 		mainCtx:           mainCtx,
@@ -146,7 +149,7 @@ func (m *Manager) prepareBuffer() error {
 	if m.packetBuffer != nil {
 		return nil
 	}
-	buffer, err := capture.NewPacketBufferWithConfig(m.mainCtx, capture.PacketBufferConfig{RegularCapacity: m.bufferSize, SIPCapacity: m.sipBufferSize})
+	buffer, err := capture.NewPacketBufferWithConfig(m.mainCtx, capture.PacketBufferConfig{RegularCapacity: m.bufferSize, SIPCapacity: m.sipBufferSize, SIPPriority: m.sipPriority})
 	if err != nil {
 		return fmt.Errorf("create packet buffer: %w", err)
 	}

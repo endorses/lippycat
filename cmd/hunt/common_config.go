@@ -30,6 +30,7 @@ type hunterCommonConfig struct {
 	PacketDeliveryProfile      string
 	PacketAckScope             string
 	DebugListen                string
+	SIPPriority                capture.SIPPriorityConfig
 }
 
 type hunterCommonStringField struct {
@@ -150,10 +151,16 @@ func resolveHunterCommonConfig(v *viper.Viper, flags *pflag.FlagSet) (hunterComm
 	if c.ForwardMode == "events" && c.EventDeliveryProfile == "reliable" && c.EventSpoolDir == "" {
 		return hunterCommonConfig{}, fmt.Errorf("hunter.events.spool.dir must be non-empty for reliable event delivery")
 	}
+	var priorityErr error
+	c.SIPPriority, priorityErr = resolveHunterSIPPriorityConfig(v, flags)
+	if priorityErr != nil {
+		return hunterCommonConfig{}, priorityErr
+	}
 	return c, nil
 }
 
 func (c hunterCommonConfig) apply(config *hunter.Config) {
+	config.SIPPriority = c.SIPPriority.Clone()
 	config.HunterID = c.ID
 	config.Interfaces = append([]string(nil), c.Interfaces...)
 	config.TLSCertFile, config.TLSKeyFile, config.TLSCAFile = c.TLSCertFile, c.TLSKeyFile, c.TLSCAFile

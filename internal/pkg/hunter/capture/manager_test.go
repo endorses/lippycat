@@ -363,3 +363,15 @@ func TestAdmissionStartWaitsForReadinessFailure(t *testing.T) {
 	require.Nil(t, m.packetBuffer)
 	m.Stop()
 }
+
+func TestSIPPriorityManagerConfigOwnsPortsAndValidatesBeforeCapture(t *testing.T) {
+	ports := []uint16{5070}
+	m := New(Config{BufferSize: 8, SIPPriority: capturepkg.SIPPriorityConfig{PromotionMaxFlows: 2, PortHints: true, CleartextPorts: ports}}, t.Context())
+	ports[0] = 5060
+	require.Equal(t, []uint16{5070}, m.sipPriority.CleartextPorts)
+	require.NoError(t, m.PrepareBuffer())
+	m.Stop()
+	invalid := New(Config{BufferSize: 8, SIPPriority: capturepkg.SIPPriorityConfig{PromotionMaxFlows: -1}}, t.Context())
+	require.Error(t, invalid.PrepareBuffer())
+	require.Nil(t, invalid.GetPacketBuffer())
+}

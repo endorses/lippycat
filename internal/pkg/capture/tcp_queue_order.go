@@ -24,7 +24,7 @@ func packetTCPFlow(pkt PacketInfo) (tcpSIPFlowKey, bool) {
 	if !ok {
 		return tcpSIPFlowKey{}, false
 	}
-	key, _, ok := makeTCPSIPFlowKey(pkt.Packet.NetworkLayer(), tcp)
+	key, _, ok := makePacketTCPSIPFlowKey(pkt, tcp)
 	return key, ok
 }
 

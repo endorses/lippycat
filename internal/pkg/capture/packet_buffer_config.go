@@ -13,6 +13,7 @@ const defaultOverflowSummaryInterval = time.Minute
 // PacketBufferConfig describes the three bounded lanes owned by a PacketBuffer.
 // A zero SIPCapacity or OutputCapacity selects the regular lane capacity.
 type PacketBufferConfig struct {
+	SIPPriority     SIPPriorityConfig
 	RegularCapacity int
 	SIPCapacity     int
 	OutputCapacity  int

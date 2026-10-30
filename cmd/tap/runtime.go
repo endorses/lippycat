@@ -266,6 +266,10 @@ func tapSourceConfigChecked(config processor.Config, effectiveBPF string, protoc
 	}
 	sourceConfig.Snaplen = requested
 	sourceConfig.SIPBufferSize = sipCapacity
+	sourceConfig.SIPPriority, err = resolveTapSIPPriorityConfig(viper.GetViper(), filterStoreFlags)
+	if err != nil {
+		return source.LocalSourceConfig{}, err
+	}
 	return sourceConfig, nil
 }
 

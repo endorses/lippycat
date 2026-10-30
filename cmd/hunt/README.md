@@ -258,6 +258,11 @@ Configure either a scalar processor or an ordered candidate list.
 - `-b, --buffer-size` - Packet buffer size (default: 10000)
 - `--sip-buffer-size` - SIP priority-lane size (`0` automatically matches
   `--buffer-size`; default: `0`)
+- `--sip-priority-promotion-max-flows` - Maximum bidirectional TCP SIP scheduling promotions (default: 4096)
+- `--sip-priority-promotion-idle-timeout` - Positive promotion idle duration (default: `120s`)
+- `--sip-priority-port-hints` - Allow configured cleartext ports as scheduling hints (default: `false`)
+- `--sip-priority-partial-prefix-hints` - Allow packet-local partial TCP SIP prefixes as scheduling hints (default: `false`)
+- `--sip-priority-cleartext-ports` - Cleartext ports for optional port hints (comma-separated; default: `5060`)
 - `--batch-size` - Packets per batch sent to processor (default: 64)
 - `--batch-timeout` - Batch timeout in milliseconds (default: 100ms)
 - `--batch-queue-size` - Batch queue capacity (default: 1000 batches; 0 = automatic 1000)
@@ -655,6 +660,40 @@ default, `--sip-buffer-size 0` gives the SIP lane the same packet capacity as
 `--buffer-size`. A positive value sets an explicit SIP capacity, which can
 reduce memory use at the cost of less protected burst headroom.
 
+By default, a complete SIP method or response prefix promotes a bidirectional
+TCP flow for scheduling. Continuation segments and connection controls then
+retain priority; controls alone do not extend its payload idle deadline. The
+promotion table holds at most 4096 flows with a `120s` idle timeout. At capacity,
+the least recently active promotion is removed, with insertion order breaking
+ties. These scheduling hints do not parse a SIP message, reassemble its content,
+or grant permission to forward packets.
+
+Port hints and packet-local partial TCP prefix hints are separately opt-in.
+`--sip-priority-port-hints` permits nonempty TCP or UDP payload on the configured
+cleartext ports; the default set is `5060`, excluding TLS port `5061`.
+`--sip-priority-partial-prefix-hints` can promote a TCP flow from a partial prefix
+within one packet; it does not combine packet payloads. An explicit empty
+`--sip-priority-cleartext-ports ''` or YAML list `[]` disables port matches.
+
+These settings use changed CLI flags, then their exact environment variables,
+then YAML, then defaults. The YAML keys are under `hunter.sip_priority`:
+
+| YAML leaf                | Environment variable                                  |
+| ------------------------ | ----------------------------------------------------- |
+| `promotion_max_flows`    | `LIPPYCAT_HUNTER_SIP_PRIORITY_PROMOTION_MAX_FLOWS`    |
+| `promotion_idle_timeout` | `LIPPYCAT_HUNTER_SIP_PRIORITY_PROMOTION_IDLE_TIMEOUT` |
+| `port_hints`             | `LIPPYCAT_HUNTER_SIP_PRIORITY_PORT_HINTS`             |
+| `partial_prefix_hints`   | `LIPPYCAT_HUNTER_SIP_PRIORITY_PARTIAL_PREFIX_HINTS`   |
+| `cleartext_ports`        | `LIPPYCAT_HUNTER_SIP_PRIORITY_CLEARTEXT_PORTS`        |
+
+The flow limit is a positive decimal integer within the platform `int` range.
+Idle time must be a positive Go duration with units; zero, negative, overflow and
+values rounding to zero are rejected. Booleans accept only `true` or `false`
+(case insensitive). YAML ports must be a list of decimal strings between `1`
+and `65535`, such as `["5060", "5070"]`; CLI and environment ports use CSV.
+Explicit false overrides lower-priority true. Invalid selected settings fail
+before the optional debug listener starts.
+
 The SIP counters describe successive outcomes rather than three independent
 loss totals:
 
@@ -761,6 +800,12 @@ hunter:
   # Performance
   buffer_size: 10000
   sip_buffer_size: 0 # Automatic: match buffer_size
+  sip_priority:
+    promotion_max_flows: 4096
+    promotion_idle_timeout: 120s
+    port_hints: false
+    partial_prefix_hints: false
+    cleartext_ports: ["5060"]
   batch_size: 64
   batch_timeout_ms: 100
   batch_queue_size: 1000

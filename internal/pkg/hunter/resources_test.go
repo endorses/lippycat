@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/filterpolicy"
 	"github.com/stretchr/testify/require"
 )
@@ -65,5 +66,17 @@ func TestInvalidResourcesFailBeforeAllocationAndPersistentState(t *testing.T) {
 			_, statErr := os.Stat(root)
 			require.ErrorIs(t, statErr, os.ErrNotExist)
 		})
+	}
+}
+
+func TestSIPPriorityLibraryConfigOwnsPortsAndRejectsInvalidLimits(t *testing.T) {
+	ports := []uint16{5070}
+	config, err := NormalizeResourceConfig(Config{SIPPriority: capture.SIPPriorityConfig{PromotionMaxFlows: 3, PromotionIdleTimeout: time.Second, PortHints: true, CleartextPorts: ports}})
+	require.NoError(t, err)
+	ports[0] = 5060
+	require.Equal(t, []uint16{5070}, config.SIPPriority.CleartextPorts)
+	for _, policy := range []capture.SIPPriorityConfig{{PromotionMaxFlows: -1}, {PromotionIdleTimeout: -time.Second}, {CleartextPorts: []uint16{0}}} {
+		_, err := New(Config{ProcessorAddr: "processor:55555", SIPPriority: policy})
+		require.ErrorContains(t, err, "sip_priority")
 	}
 }

@@ -72,6 +72,9 @@ Examples:
 		if err := capture.ValidateIPv4DefragConfig(); err != nil {
 			return err
 		}
+		if _, err := resolveTapSIPPriorityConfig(viper.GetViper(), filterStoreFlags); err != nil {
+			return err
+		}
 		if err := debugserver.StartPprofFromConfig(
 			cmdutil.GetStringConfig("tap.debug_listen", debugListen),
 			cmdutil.GetBoolConfig("tap.debug_allow_non_loopback", debugAllowNonLoopback),
@@ -199,6 +202,11 @@ var (
 
 func init() {
 	cmdutil.InstallSecurityFlagErrors(TapCmd)
+	installTapSIPPriorityFlagErrors(TapCmd)
+	registerTapSIPPriorityFlags(TapCmd.PersistentFlags())
+	if err := bindTapSIPPrioritySettings(viper.GetViper(), TapCmd.PersistentFlags()); err != nil {
+		panic(err)
+	}
 	_ = viper.BindEnv("tap.tls.client_auth", "LIPPYCAT_TAP_TLS_CLIENT_AUTH")
 	_ = viper.BindEnv("tap.insecure", "LIPPYCAT_TAP_INSECURE")
 	// ============================================================

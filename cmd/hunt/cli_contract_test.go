@@ -28,6 +28,8 @@ func TestHuntPersistentFlagContract(t *testing.T) {
 		"ntp-association-max-bytes": "4194304", "ntp-association-max-entries": "4096", "ntp-association-timeout": "30s",
 		"inventory": "true", "inventory-local-cidrs": "[]", "inventory-max-bytes": "8388608", "inventory-max-entries": "16384",
 		"inventory-retention": "24h0m0s", "inventory-scope-max-bytes": "2097152", "inventory-scope-max-entries": "4096",
+		"sip-priority-promotion-max-flows": "4096", "sip-priority-promotion-idle-timeout": "2m0s",
+		"sip-priority-port-hints": "false", "sip-priority-partial-prefix-hints": "false", "sip-priority-cleartext-ports": "[5060]",
 		"batch-queue-size": "1000", "batch-size": "64", "batch-timeout": "100",
 		"buffer-size": "10000", "debug-allow-non-loopback": "false", "debug-listen": "",
 		"disk-buffer": "false", "disk-buffer-dir": "/var/tmp/lippycat-buffer", "disk-buffer-max-mb": "1024",
@@ -86,9 +88,14 @@ func TestHuntViperBindingContract(t *testing.T) {
 		"hunter.processor_addr": HuntCmd.PersistentFlags().Lookup("processor"), "hunter.id": HuntCmd.PersistentFlags().Lookup("id"), "hunter.hunter_id": HuntCmd.PersistentFlags().Lookup("id"),
 		"hunter.processors": HuntCmd.PersistentFlags().Lookup("processors"), "hunter.failover.attempt_timeout": HuntCmd.PersistentFlags().Lookup("processor-attempt-timeout"), "hunter.failover.reconnect_attempts": HuntCmd.PersistentFlags().Lookup("processor-reconnect-attempts"),
 		"hunter.interfaces": HuntCmd.PersistentFlags().Lookup("interface"), "hunter.bpf_filter": HuntCmd.PersistentFlags().Lookup("filter"), "hunter.buffer_size": HuntCmd.PersistentFlags().Lookup("buffer-size"),
-		"hunter.sip_buffer_size":  HuntCmd.PersistentFlags().Lookup("sip-buffer-size"),
-		"hunter.slow_interval_ms": HuntCmd.PersistentFlags().Lookup("slow-interval-ms"),
-		"hunter.batch_size":       HuntCmd.PersistentFlags().Lookup("batch-size"), "hunter.batch_timeout_ms": HuntCmd.PersistentFlags().Lookup("batch-timeout"), "hunter.batch_queue_size": HuntCmd.PersistentFlags().Lookup("batch-queue-size"),
+		sipPromotionFlowsSetting.Key: HuntCmd.PersistentFlags().Lookup(sipPromotionFlowsSetting.Flag),
+		sipPromotionIdleSetting.Key:  HuntCmd.PersistentFlags().Lookup(sipPromotionIdleSetting.Flag),
+		sipPortHintsSetting.Key:      HuntCmd.PersistentFlags().Lookup(sipPortHintsSetting.Flag),
+		sipPartialHintsSetting.Key:   HuntCmd.PersistentFlags().Lookup(sipPartialHintsSetting.Flag),
+		sipCleartextPortsSetting.Key: HuntCmd.PersistentFlags().Lookup(sipCleartextPortsSetting.Flag),
+		"hunter.sip_buffer_size":     HuntCmd.PersistentFlags().Lookup("sip-buffer-size"),
+		"hunter.slow_interval_ms":    HuntCmd.PersistentFlags().Lookup("slow-interval-ms"),
+		"hunter.batch_size":          HuntCmd.PersistentFlags().Lookup("batch-size"), "hunter.batch_timeout_ms": HuntCmd.PersistentFlags().Lookup("batch-timeout"), "hunter.batch_queue_size": HuntCmd.PersistentFlags().Lookup("batch-queue-size"),
 		"promiscuous": HuntCmd.PersistentFlags().Lookup("promisc"), "pcap_buffer_size": HuntCmd.PersistentFlags().Lookup("pcap-buffer-size"),
 		"hunter.disk_buffer.enabled": HuntCmd.PersistentFlags().Lookup("disk-buffer"), "hunter.disk_buffer.dir": HuntCmd.PersistentFlags().Lookup("disk-buffer-dir"), "hunter.disk_buffer.max_mb": HuntCmd.PersistentFlags().Lookup("disk-buffer-max-mb"),
 		"hunter.tls.cert_file": HuntCmd.PersistentFlags().Lookup("tls-cert"), "hunter.tls.key_file": HuntCmd.PersistentFlags().Lookup("tls-key"), "hunter.tls.ca_file": HuntCmd.PersistentFlags().Lookup("tls-ca"), "hunter.tls.skip_verify": HuntCmd.PersistentFlags().Lookup("tls-skip-verify"),
@@ -107,14 +114,32 @@ func TestHuntViperBindingContract(t *testing.T) {
 			require.NotNil(t, flag)
 			original, originalChanged := flag.Value.String(), flag.Changed
 			fixture := bindingFixture(flag.Value.Type(), original)
-			require.NoError(t, flag.Value.Set(fixture))
+			if key == sipCleartextPortsSetting.Key {
+				fixture = "5070,5071"
+			}
+			var originalPorts []string
+			if key == sipCleartextPortsSetting.Key {
+				ports := flag.Value.(pflag.SliceValue)
+				originalPorts = ports.GetSlice()
+				require.NoError(t, ports.Replace([]string{"5070", "5071"}))
+			} else {
+				require.NoError(t, flag.Value.Set(fixture))
+			}
 			flag.Changed = true
 			t.Cleanup(func() {
-				require.NoError(t, flag.Value.Set(original))
+				if key == sipCleartextPortsSetting.Key {
+					require.NoError(t, flag.Value.(pflag.SliceValue).Replace(originalPorts))
+				} else {
+					require.NoError(t, flag.Value.Set(original))
+				}
 				flag.Changed = originalChanged
 			})
 			if flag.Value.Type() == "stringSlice" {
-				assert.Equal(t, []string{"phase-seven-a", "phase-seven-b"}, viper.Get(key), "Viper key is not bound to --%s", flag.Name)
+				expected := []string{"phase-seven-a", "phase-seven-b"}
+				if key == sipCleartextPortsSetting.Key {
+					expected = []string{"5070", "5071"}
+				}
+				assert.Equal(t, expected, viper.Get(key), "Viper key is not bound to --%s", flag.Name)
 			} else {
 				assert.Equal(t, flag.Value.String(), fmt.Sprint(viper.Get(key)), "Viper key is not bound to --%s", flag.Name)
 			}
@@ -139,12 +164,12 @@ func bindingFixture(flagType, original string) string {
 
 func TestHuntRenderedHelpSnapshots(t *testing.T) {
 	want := map[string]string{
-		"hunt":  "4384294cb816950e24ff0fd1dc980841856dad805d9fa177f61d8cc1f82268fe",
-		"dns":   "5940afbb666855645d0f68e095495a439665463494a8b4d366d60e0602a6c660",
-		"http":  "6877ab48b2c32ae54c1b6e5783428b699c4fc3774949c36f51245e128ea92852",
-		"tls":   "0f4a049e5c39f95022b8982e8cda4291245c9fd0942143435e854a2307647deb",
-		"email": "49d5835d5050bf87d882b08860cc0e3f0b465820f3a6ba2402286583f5af6994",
-		"voip":  "80b8b5abf86ecc144653be7d6a6636eb0b0928d8bf2b33ee7459a800ab9e00b2",
+		"hunt":  "bcddc4f7ec5d7b8471d60730e5e8080705bb6b537c00d2decb05774d0c09e167",
+		"dns":   "ca42a1de70f6504206594daddaf888d1794d89e7e9dc9a045f85ea2b680b1e60",
+		"http":  "167cd7a8b0067bca0dc15ffc0480d39f3e583a457805497ad9dc6b4ac0110be9",
+		"tls":   "a128392f82dd3e8f3b5e8043e8f11cd50b1f6e3f44d9cf5cf53850cef4e220fb",
+		"email": "7b77464a89f71d59d5af7a6fa668641db72731ef5a11765d9d0831efa65dc017",
+		"voip":  "8e1fde2c462f4135f6b7db5834908967e07e88b3d8074f2f73917452ff489562",
 	}
 	commands := map[string]*cobra.Command{"hunt": HuntCmd, "dns": dnsHuntCmd, "http": httpHuntCmd, "tls": tlsHuntCmd, "email": emailHuntCmd, "voip": voipHuntCmd}
 	for name, cmd := range commands {

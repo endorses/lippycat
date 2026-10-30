@@ -923,3 +923,21 @@ func TestConvertPacketInfoPreservesBackendInterfaceIndex(t *testing.T) {
 	packet.Packet.Metadata().InterfaceIndex = -1
 	require.Zero(t, convertPacketInfo(packet).InterfaceIndex)
 }
+
+func TestLocalSourceSIPPriorityConfigOwnsPortsAndValidatesBeforeCapture(t *testing.T) {
+	ports := []uint16{5070}
+	cfg := DefaultLocalSourceConfig()
+	cfg.SIPPriority = capture.SIPPriorityConfig{PromotionMaxFlows: 3, PortHints: true, CleartextPorts: ports}
+	s := NewLocalSource(cfg)
+	s.ctx = t.Context()
+	ports[0] = 5060
+	require.Equal(t, []uint16{5070}, s.config.SIPPriority.CleartextPorts)
+	buffer, err := s.newPacketBuffer()
+	require.NoError(t, err)
+	buffer.Close()
+	cfg.SIPPriority.PromotionMaxFlows = -1
+	invalid := NewLocalSource(cfg)
+	invalid.ctx = t.Context()
+	_, err = invalid.newPacketBuffer()
+	require.Error(t, err)
+}

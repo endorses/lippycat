@@ -122,6 +122,7 @@ var (
 func init() {
 	cmdutil.InstallSecurityFlagErrors(HuntCmd)
 	installHunterSpoolSizeFlagErrors(HuntCmd)
+	installHunterSIPPriorityFlagErrors(HuntCmd)
 	_ = viper.BindEnv("hunter.tls.skip_verify", "LIPPYCAT_HUNTER_TLS_SKIP_VERIFY")
 	_ = viper.BindEnv("hunter.insecure", "LIPPYCAT_HUNTER_INSECURE")
 	eventPolicyFlags = HuntCmd.PersistentFlags()
@@ -144,6 +145,11 @@ func init() {
 	cmdutil.RegisterBoolFlag(HuntCmd.PersistentFlags(), &promiscuous, promiscSetting, "p", "Enable promiscuous mode")
 	cmdutil.RegisterCountFlag(HuntCmd.PersistentFlags(), &snaplen, snaplenSetting, "", "Captured bytes per packet (1..1048576; unsupported requests fail)")
 	cmdutil.RegisterCountFlag(HuntCmd.PersistentFlags(), &pcapBufferSize, pcapBufferSetting, "", "Kernel pcap buffer size in bytes (nonpositive = default 16MiB)")
+
+	registerHunterSIPPriorityFlags(HuntCmd.PersistentFlags())
+	if err := bindHunterSIPPrioritySettings(viper.GetViper(), HuntCmd.PersistentFlags()); err != nil {
+		panic(err)
+	}
 
 	// Performance tuning (persistent for subcommands)
 	cmdutil.RegisterCountFlag(HuntCmd.PersistentFlags(), &bufferSize, bufferSetting, "b", "Packet buffer size")

@@ -2,8 +2,12 @@ package capture
 
 import (
 	"bytes"
+	"container/heap"
+	"slices"
 	"sync"
 	"time"
+
+	"github.com/endorses/lippycat/internal/pkg/observationscope"
 
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
@@ -11,9 +15,7 @@ import (
 
 const (
 	tcpSIPFlowIdleTimeout = 2 * time.Minute
-	tcpSIPFlowMaxEntries  = 65536
-	tcpSIPPrefixMaxBytes  = 1024
-	tcpSIPFlowEvictSample = 16
+	tcpSIPFlowMaxEntries  = 4096
 )
 
 var sipStartPrefixes = [][]byte{
@@ -30,27 +32,57 @@ type tcpSIPEndpoint struct {
 }
 
 type tcpSIPFlowKey struct {
-	first  tcpSIPEndpoint
-	second tcpSIPEndpoint
+	scope                      observationscope.Scope
+	legacyFile                 bool
+	inputPath                  string
+	inputIndex, inputInterface uint32
+	first                      tcpSIPEndpoint
+	second                     tcpSIPEndpoint
 }
 
 type tcpSIPFlowState struct {
-	lastSeen time.Time
-	prefix   [2][]byte
-	promoted bool
+	key       tcpSIPFlowKey
+	lastSeen  time.Time
+	insertion uint64
+	index     int
 }
 
-// tcpSIPFlowClassifier protects TCP segments after a credible SIP start has
-// been observed on either connection direction. State and retained prefixes are
-// strictly bounded. Capture joined in the middle of a connection remains on the
-// regular lane until a recognizable SIP start is seen; if the SIP lane fills,
-// PacketBuffer falls back to the regular lane and attributes a drop only when
-// both lanes are full.
+type tcpSIPFlowHeap []*tcpSIPFlowState
+
+func (h tcpSIPFlowHeap) Len() int { return len(h) }
+func (h tcpSIPFlowHeap) Less(i, j int) bool {
+	if h[i].lastSeen.Equal(h[j].lastSeen) {
+		return h[i].insertion < h[j].insertion
+	}
+	return h[i].lastSeen.Before(h[j].lastSeen)
+}
+func (h tcpSIPFlowHeap) Swap(i, j int) { h[i], h[j] = h[j], h[i]; h[i].index = i; h[j].index = j }
+func (h *tcpSIPFlowHeap) Push(x any) {
+	state := x.(*tcpSIPFlowState)
+	state.index = len(*h)
+	*h = append(*h, state)
+}
+func (h *tcpSIPFlowHeap) Pop() any {
+	old := *h
+	state := old[len(old)-1]
+	old[len(old)-1] = nil
+	*h = old[:len(old)-1]
+	state.index = -1
+	return state
+}
+
+// tcpSIPFlowClassifier retains only promoted scheduling hints. It examines
+// packet-local bytes, never concatenates payloads or reconstructs applications.
+// One owner bounds all scoped bidirectional promotions together.
 type tcpSIPFlowClassifier struct {
 	mu          sync.Mutex
 	flows       map[tcpSIPFlowKey]*tcpSIPFlowState
+	activity    tcpSIPFlowHeap
 	idleTimeout time.Duration
 	maxEntries  int
+	config      SIPPriorityConfig
+	highWater   time.Time
+	insertion   uint64
 	stats       SIPFlowClassifierStats
 }
 
@@ -66,111 +98,153 @@ type SIPFlowClassifierStats struct {
 }
 
 func newTCPSIPFlowClassifier() *tcpSIPFlowClassifier {
-	return &tcpSIPFlowClassifier{
-		flows:       make(map[tcpSIPFlowKey]*tcpSIPFlowState),
-		idleTimeout: tcpSIPFlowIdleTimeout,
-		maxEntries:  tcpSIPFlowMaxEntries,
+	// The zero config is valid by construction.
+	return newResolvedTCPSIPFlowClassifier(SIPPriorityConfig{PromotionMaxFlows: tcpSIPFlowMaxEntries, PromotionIdleTimeout: tcpSIPFlowIdleTimeout, CleartextPorts: []uint16{5060}})
+}
+
+func newTCPSIPFlowClassifierWithConfig(config SIPPriorityConfig) (*tcpSIPFlowClassifier, error) {
+	resolved, err := config.Resolve()
+	if err != nil {
+		return nil, err
 	}
+	return newResolvedTCPSIPFlowClassifier(resolved), nil
+}
+
+func newResolvedTCPSIPFlowClassifier(config SIPPriorityConfig) *tcpSIPFlowClassifier {
+	return &tcpSIPFlowClassifier{flows: make(map[tcpSIPFlowKey]*tcpSIPFlowState), idleTimeout: config.PromotionIdleTimeout, maxEntries: config.PromotionMaxFlows, config: config}
 }
 
 func (c *tcpSIPFlowClassifier) classify(network gopacket.NetworkLayer, tcp *layers.TCP, now time.Time) bool {
-	key, direction, ok := makeTCPSIPFlowKey(network, tcp)
-	if !ok {
-		return mightBeSIP(tcp.LayerPayload())
-	}
+	return c.classifyScoped(observationscope.Scope{}, network, tcp, now)
+}
 
+func (c *tcpSIPFlowClassifier) classifyScoped(scope observationscope.Scope, network gopacket.NetworkLayer, tcp *layers.TCP, now time.Time) bool {
+	if tcp == nil {
+		return false
+	}
+	key, _, ok := makeScopedTCPSIPFlowKey(scope, network, tcp)
+	return c.classifyKey(key, ok, tcp, now)
+}
+
+func (c *tcpSIPFlowClassifier) classifyPacket(info PacketInfo, now time.Time) bool {
+	if info.Packet == nil {
+		return false
+	}
+	tcp, ok := info.Packet.TransportLayer().(*layers.TCP)
+	if !ok || tcp == nil {
+		return false
+	}
+	key, _, valid := makePacketTCPSIPFlowKey(info, tcp)
+	return c.classifyKey(key, valid, tcp, now)
+}
+
+func (c *tcpSIPFlowClassifier) classifyKey(key tcpSIPFlowKey, valid bool, tcp *layers.TCP, now time.Time) bool {
+	payload := tcp.LayerPayload()
 	c.mu.Lock()
 	defer c.mu.Unlock()
-
+	now = c.advance(now)
+	if !valid {
+		return c.qualifies(tcp, payload)
+	}
 	state := c.flows[key]
-	if state != nil && now.Sub(state.lastSeen) > c.idleTimeout {
-		delete(c.flows, key)
-		c.stats.IdleExpirations++
+	// Only an opening SYN invalidates an existing tuple incarnation. A reverse
+	// SYN-ACK can follow a payload-bearing SYN or an observed SIP start.
+	if tcp.SYN && !tcp.ACK && state != nil {
+		c.remove(state)
 		state = nil
 	}
-	// Any observed handshake packet starts a new incarnation of a reused tuple.
-	// Reset on SYN-ACK too: capture may have missed the opening SYN, and retaining
-	// an old promotion would then protect unrelated payload on the reused tuple.
-	if tcp.SYN {
-		delete(c.flows, key)
-		state = nil
-	}
-
-	payload := tcp.LayerPayload()
-	if state == nil && len(payload) > 0 {
-		c.makeRoom(now)
-		state = &tcpSIPFlowState{lastSeen: now}
-		c.flows[key] = state
-	}
-
 	isSIP := false
 	if state != nil {
-		state.lastSeen = now
-		if state.promoted {
-			isSIP = true
-			c.stats.ClassifiedSegments++
-		} else if len(payload) > 0 {
-			prefix := appendSIPPrefix(state.prefix[direction], payload)
-			state.prefix[direction] = prefix
-			if mightBeSIP(prefix) {
-				state.promoted = true
-				c.stats.Promotions++
-				state.prefix = [2][]byte{}
-				isSIP = true
-			} else if !couldStartSIP(prefix) {
-				state.prefix[direction] = nil
+		// Existing connection controls keep their scheduling protection without
+		// extending the payload activity deadline.
+		isSIP = true
+		c.stats.ClassifiedSegments++
+		if len(payload) > 0 {
+			state.lastSeen = now
+			heap.Fix(&c.activity, state.index)
+		}
+	} else if c.qualifies(tcp, payload) {
+		isSIP = true
+		c.stats.Promotions++
+		if !tcp.FIN && !tcp.RST {
+			if len(c.flows) >= c.maxEntries {
+				c.remove(c.activity[0])
+				c.stats.CapacityEvictions++
 			}
+			c.insertion++
+			state = &tcpSIPFlowState{key: key, lastSeen: now, insertion: c.insertion}
+			c.flows[key] = state
+			heap.Push(&c.activity, state)
 		}
 	}
-
 	if tcp.FIN || tcp.RST {
 		if state != nil {
 			c.stats.ConnectionCloses++
+			c.remove(state)
 		}
-		delete(c.flows, key)
 	}
 	return isSIP
 }
 
-func (c *tcpSIPFlowClassifier) makeRoom(now time.Time) {
-	if len(c.flows) < c.maxEntries {
-		return
+func (c *tcpSIPFlowClassifier) qualifies(tcp *layers.TCP, payload []byte) bool {
+	if len(payload) == 0 {
+		return false
 	}
-	var oldestKey tcpSIPFlowKey
-	oldest := now
-	found := false
-	inspected := 0
-	for key, state := range c.flows {
-		if now.Sub(state.lastSeen) > c.idleTimeout {
-			delete(c.flows, key)
-			c.stats.IdleExpirations++
-			if len(c.flows) < c.maxEntries {
-				return
-			}
-		}
-		if !found || state.lastSeen.Before(oldest) {
-			oldestKey, oldest, found = key, state.lastSeen, true
-		}
-		inspected++
-		if inspected == tcpSIPFlowEvictSample {
-			break
-		}
+	if mightBeSIP(payload) {
+		return true
 	}
-	if found {
-		delete(c.flows, oldestKey)
-		c.stats.CapacityEvictions++
+	if c.config.PartialPrefixHints && couldStartSIP(payload) {
+		return true
 	}
+	return c.portHint(uint16(tcp.SrcPort), uint16(tcp.DstPort))
+}
+
+// classifyUDP uses packet-local evidence only; UDP never creates a TCP
+// promotion or uses the optional TCP partial-prefix hint.
+func (c *tcpSIPFlowClassifier) classifyUDP(udp *layers.UDP) bool {
+	if udp == nil || len(udp.LayerPayload()) == 0 {
+		return false
+	}
+	return mightBeSIP(udp.LayerPayload()) || c.portHint(uint16(udp.SrcPort), uint16(udp.DstPort))
+}
+
+func (c *tcpSIPFlowClassifier) portHint(source, destination uint16) bool {
+	return c.config.PortHints && (slices.Contains(c.config.CleartextPorts, source) || slices.Contains(c.config.CleartextPorts, destination))
+}
+
+func (c *tcpSIPFlowClassifier) remove(state *tcpSIPFlowState) {
+	delete(c.flows, state.key)
+	heap.Remove(&c.activity, state.index)
+}
+
+func (c *tcpSIPFlowClassifier) advance(now time.Time) time.Time {
+	if now.After(c.highWater) {
+		c.highWater = now
+	}
+	for len(c.activity) > 0 && !c.activity[0].lastSeen.Add(c.idleTimeout).After(c.highWater) {
+		c.remove(c.activity[0])
+		c.stats.IdleExpirations++
+	}
+	return c.highWater
+}
+
+func (c *tcpSIPFlowClassifier) advanceTime(now time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.advance(now)
 }
 
 func (c *tcpSIPFlowClassifier) snapshot(now time.Time) (SIPFlowClassifierStats, int) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for key, state := range c.flows {
-		if now.Sub(state.lastSeen) > c.idleTimeout {
-			delete(c.flows, key)
-			c.stats.IdleExpirations++
-		}
-	}
+	c.advance(now)
+	return c.stats, len(c.flows)
+}
+
+// snapshotCurrent observes state without advancing the owner's capture clock.
+func (c *tcpSIPFlowClassifier) snapshotCurrent() (SIPFlowClassifierStats, int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	return c.stats, len(c.flows)
 }
 
@@ -178,17 +252,8 @@ func (c *tcpSIPFlowClassifier) clear() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	clear(c.flows)
-}
-
-func appendSIPPrefix(prefix, payload []byte) []byte {
-	remaining := tcpSIPPrefixMaxBytes - len(prefix)
-	if remaining <= 0 {
-		return prefix
-	}
-	if len(payload) > remaining {
-		payload = payload[:remaining]
-	}
-	return append(prefix, payload...)
+	clear(c.activity)
+	c.activity = nil
 }
 
 func couldStartSIP(prefix []byte) bool {
@@ -200,13 +265,63 @@ func couldStartSIP(prefix []byte) bool {
 	return false
 }
 
+func packetSchedulingScope(info PacketInfo) observationscope.Scope {
+	if info.ObservationScope.Available() {
+		return info.ObservationScope
+	}
+	return PacketObservationScope(info.Packet)
+}
+
+func makePacketTCPSIPFlowKey(info PacketInfo, tcp *layers.TCP) (tcpSIPFlowKey, int, bool) {
+	if info.Packet == nil {
+		return tcpSIPFlowKey{}, 0, false
+	}
+	scope := packetSchedulingScope(info)
+	key, direction, ok := makeScopedTCPSIPFlowKey(scope, info.Packet.NetworkLayer(), tcp)
+	if ok && (info.SourcePath != "" || info.Provenance != nil) {
+		key.legacyFile = true
+		key.inputPath = info.SourcePath
+		key.inputIndex = info.SourceIndex
+		key.inputInterface = info.SourceInterfaceID
+	}
+	return key, direction, ok
+}
+
+func makeScopedTCPSIPFlowKey(scope observationscope.Scope, network gopacket.NetworkLayer, tcp *layers.TCP) (tcpSIPFlowKey, int, bool) {
+	key, direction, ok := makeTCPSIPFlowKey(network, tcp)
+	if !ok {
+		return key, direction, false
+	}
+	facts := scope.Facts()
+	// Physical mirror interfaces share correlation within their explicitly
+	// supplied domain. File identities remain separate observation namespaces.
+	facts.InterfaceName = ""
+	facts.InterfaceIndex = 0
+	facts.InterfaceIndexKnown = false
+	projected, err := observationscope.New(facts)
+	if err != nil {
+		return tcpSIPFlowKey{}, 0, false
+	}
+	key.scope = projected
+	return key, direction, true
+}
+
 func makeTCPSIPFlowKey(network gopacket.NetworkLayer, tcp *layers.TCP) (tcpSIPFlowKey, int, bool) {
+	if tcp == nil {
+		return tcpSIPFlowKey{}, 0, false
+	}
 	var source, destination tcpSIPEndpoint
 	switch ip := network.(type) {
 	case *layers.IPv4:
+		if ip == nil || ip.SrcIP.To4() == nil || ip.DstIP.To4() == nil {
+			return tcpSIPFlowKey{}, 0, false
+		}
 		copy(source.address[12:], ip.SrcIP.To4())
 		copy(destination.address[12:], ip.DstIP.To4())
 	case *layers.IPv6:
+		if ip == nil || ip.SrcIP.To16() == nil || ip.DstIP.To16() == nil {
+			return tcpSIPFlowKey{}, 0, false
+		}
 		copy(source.address[:], ip.SrcIP.To16())
 		copy(destination.address[:], ip.DstIP.To16())
 		source.ipv6, destination.ipv6 = true, true

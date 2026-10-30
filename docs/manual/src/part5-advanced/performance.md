@@ -134,22 +134,13 @@ if resource use or integrity telemetry regresses.
 
 ### SIP Capture Priority and Its Limits {#sip-capture-priority-and-its-limits}
 
-The capture buffer gives recognized SIP signaling a separately sized priority
-lane. In automatic mode (`sip_buffer_size: 0` or `--sip-buffer-size 0`), its
-packet capacity matches the regular capture buffer. A positive value is an
-explicit override: larger values add bounded-burst headroom and consume more
-memory, while smaller values reduce memory and allow demotion sooner. For SIP
-over TCP, recognition is stateful: after a credible SIP start line is observed,
-later header and body segments in both directions of that connection use the
-priority lane. The flow classifier retains at most 65,536 entries, keeps at
-most 1 KiB of possible start-line prefix per direction, expires idle entries
-after two minutes, and removes entries on TCP FIN or RST.
+The capture buffer gives recognized SIP signaling a separately sized priority lane. In automatic mode (`sip_buffer_size: 0` or `--sip-buffer-size 0`), its packet capacity matches the regular capture buffer. A positive value is an explicit override: larger values add bounded-burst headroom and consume more memory, while smaller values reduce memory and allow demotion sooner.
 
-This protection starts only after a recognizable SIP start. When capture joins
-an established TCP connection midstream, or while a start line is still split
-across incomplete segments, those packets use the regular lane. They can
-therefore be shed during overload before the flow is promoted. A later complete
-recognizable start can still promote the connection.
+TCP scheduling promotion starts with a complete, recognizable SIP start line in one packet. It protects later segments in both directions, including connection controls, without concatenating TCP payloads or replacing application reassembly. The default pool holds 4,096 promotions across all scoped flows in one capture buffer, with a 120-second idle timeout. Equal activity times evict the earliest insertion; otherwise capacity evicts the least recently active promotion. Unrecognized traffic does not allocate promotion state.
+
+Hunter and tap expose `--sip-priority-promotion-max-flows` and `--sip-priority-promotion-idle-timeout` for positive limits. Optional `--sip-priority-partial-prefix-hints` recognizes only a packet-local TCP prefix; `--sip-priority-port-hints` recognizes nonempty TCP/UDP payloads on `--sip-priority-cleartext-ports` (default: `5060`). Both hints default to false. An explicit empty port list disables port matching. These hints affect scheduling only and never grant selection or output permission. Without a qualifying start or enabled hint, midstream and split-start packets remain in the regular lane; a later complete start can promote the connection.
+
+Expiry occurs at the idle deadline before classification. Payload on an existing promoted flow refreshes activity; ACK-only traffic does not. An initial SYN resets tuple state, while SYN-ACK preserves it. FIN/RST is classified before removing state. Supplied capture epochs, observation domains, file identities and encapsulation separate scheduling keys; physical mirror interfaces in the same supplied domain share them. File packets use capture time, live packets use the live clock, and backward timestamps cannot revive expired promotion. Reading telemetry does not advance this clock.
 
 The priority lane is bounded, not a lossless guarantee. When it is full, a
 recognized SIP packet falls back to the regular lane. If both lanes are full,

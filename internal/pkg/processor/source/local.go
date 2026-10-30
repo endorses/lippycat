@@ -420,6 +420,9 @@ type LocalSourceConfig struct {
 	// SIPBufferSize is the SIP priority buffer size. Zero matches BufferSize.
 	SIPBufferSize int
 
+	// SIPPriority configures scheduling hints; it never grants output authority.
+	SIPPriority capture.SIPPriorityConfig
+
 	// BatchBuffer is the channel buffer size for batches (default: 1000)
 	BatchBuffer int
 
@@ -454,6 +457,7 @@ func DefaultLocalSourceConfig() LocalSourceConfig {
 
 // NewLocalSource creates a new LocalSource for local packet capture.
 func NewLocalSource(cfg LocalSourceConfig) *LocalSource {
+	cfg.SIPPriority = cfg.SIPPriority.Clone()
 	// Apply defaults
 	if cfg.BatchSize == 0 {
 		cfg.BatchSize = 100
@@ -649,6 +653,7 @@ func (s *LocalSource) newPacketBuffer() (*capture.PacketBuffer, error) {
 	packetBuffer, err := capture.NewPacketBufferWithConfig(s.ctx, capture.PacketBufferConfig{
 		RegularCapacity: s.config.BufferSize,
 		SIPCapacity:     s.config.SIPBufferSize,
+		SIPPriority:     s.config.SIPPriority,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("sip_buffer_size: %w", err)

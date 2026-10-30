@@ -16,6 +16,11 @@ import (
 // arithmetic before a queue, capture source or persistent store is created. CLI
 // resolution separately rejects an explicit zero for positive-only settings.
 func NormalizeResourceConfig(config Config) (Config, error) {
+	var err error
+	config.SIPPriority, err = config.SIPPriority.Resolve()
+	if err != nil {
+		return Config{}, fmt.Errorf("hunter.sip_priority: %w", err)
+	}
 	if config.Snaplen != 0 {
 		if err := pcaptypes.ValidateSnaplen(config.Snaplen); err != nil {
 			return Config{}, fmt.Errorf("hunter.capture.snaplen: %w", err)

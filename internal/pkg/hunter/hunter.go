@@ -96,6 +96,7 @@ type Config struct {
 	ESPConfig            *capture.OfflineESPConfig
 	BPFFilter            string
 	BufferSize           int
+	SIPPriority          capture.SIPPriorityConfig
 	SIPBufferSize        int
 	BatchSize            int
 	BatchTimeout         time.Duration
@@ -286,6 +287,7 @@ func New(config Config) (*Hunter, error) {
 		BaseFilter:            config.BPFFilter,
 		BufferSize:            config.BufferSize,
 		SIPBufferSize:         config.SIPBufferSize,
+		SIPPriority:           config.SIPPriority,
 		ProcessorAddr:         config.ProcessorAddr,
 		Processors:            append([]failover.Endpoint(nil), config.Processors...),
 	}, ctx)

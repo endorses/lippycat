@@ -149,6 +149,10 @@ path, while events-mode hunters run analysis for their upstream event consumer.
 
 ### Reliable event spool operation
 
+Hunter event-spool byte capacity defaults to `1073741824` bytes (1 GiB); `0` means unlimited logical byte capacity. An explicit `--event-spool-max-bytes` value overrides `LIPPYCAT_HUNTER_EVENTS_SPOOL_MAX_BYTES`, then the normalized selected YAML file, then the default. The YAML key is `hunter.events.spool.max_bytes`; `events.spool.max_bytes` is a file alias only, with no additional environment alias.
+
+Accepted values range from `0` to `18446744073709551615` (unsigned 64-bit). CLI values, environment values and quoted YAML strings require ASCII decimal digits only; leading zeros in text are decimal. Signs, prefixes, whitespace, suffixes, fractional/exponent notation, empty text and overflow are rejected in these textual values. Native YAML values must decode to a nonnegative integer; floating-point values, booleans, `null` and collections are rejected. Invalid selected values stop startup before debug listeners, stores or capture; a valid higher-priority value can override an invalid lower-priority value. This validation applies only to hunter event-spool byte capacity; retention and storage accounting are unchanged.
+
 Hunter event-spool age defaults to `24h`; explicit `0` means unlimited. An explicit `--event-spool-max-age` value overrides `LIPPYCAT_HUNTER_EVENTS_SPOOL_MAX_AGE`, then the normalized selected YAML file, then the default. The YAML key is `hunter.events.spool.max_age`; `events.spool.max_age` remains a file spelling alias, with no additional environment alias.
 
 Use a nonnegative Go duration string such as `30m`, `1.5h`, `1h30m`, `0`, `0s`, or `0.0s`, without surrounding whitespace. YAML also accepts integer `0`; nonzero bare integers, floating-point values, booleans, `null`, and collections are rejected. Negative spellings, including `-0s`, and nonzero strings that Go would truncate to zero, such as `0.5ns` or `+0.5ns`, are rejected so they cannot silently disable the age limit. Empty, malformed, or overflowing durations are also rejected before hunter stores or capture start. A valid higher-priority source can override an invalid lower-priority value. This validation applies only to hunter event-spool age.
@@ -285,7 +289,7 @@ Configure either a scalar processor or an ordered candidate list.
 - `--event-fallback-to-packets` - Explicitly allow packet fallback after event negotiation fails
 - `--event-delivery-profile` - `reliable` (default) or `memory-only`
 - `--event-spool-dir` - Recoverable event spool directory
-- `--event-spool-max-bytes` - Spool byte limit (0 = unlimited)
+- `--event-spool-max-bytes` - Logical spool byte limit (default: 1073741824; 0 = unlimited)
 - `--event-spool-max-age` - Spool age limit (0 = unlimited)
 - `--event-spool-exhaustion-policy` - `drop_oldest` (default) or `drop_new`
 

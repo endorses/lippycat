@@ -108,3 +108,122 @@ func (f *decimalCountFlag) Set(text string) error {
 	*f.target = value
 	return nil
 }
+
+// Uint64Setting resolves a full-width unsigned count using explicit CLI,
+// its exact environment variable, selected configuration, then the default.
+// Explicit zero is a value and never falls through to a lower-priority source.
+type Uint64Setting struct {
+	Key, Flag, Environment string
+	Default                uint64
+}
+
+func (s Uint64Setting) Resolve(v *viper.Viper, flags *pflag.FlagSet) (uint64, error) {
+	var raw any
+	if flags != nil && flags.Lookup(s.Flag) != nil && flags.Changed(s.Flag) {
+		raw = flags.Lookup(s.Flag).Value.String()
+	} else if env, found := os.LookupEnv(s.Environment); s.Environment != "" && found {
+		raw = env
+	} else {
+		if SelectedConfigExplicitlyNull(v, s.Key) {
+			return 0, s.invalid()
+		}
+		// A nested file value must retain its native type. Reading its root
+		// avoids a bound leaf's flag/default masking null or malformed objects,
+		// including for callers using ReadConfig directly without our loader.
+		parts := strings.Split(strings.ToLower(s.Key), ".")
+		if len(parts) > 1 && v.InConfig(parts[0]) {
+			value := v.Get(parts[0])
+			for _, part := range parts[1:] {
+				object, ok := value.(map[string]any)
+				if !ok {
+					return 0, s.invalid()
+				}
+				value, ok = object[part]
+				if !ok {
+					break
+				}
+				if value == nil {
+					return 0, s.invalid()
+				}
+			}
+			if value != nil {
+				raw = value
+			}
+		}
+		if raw == nil {
+			raw = v.Get(s.Key)
+		}
+		if raw == nil {
+			return s.Default, nil
+		}
+	}
+	value, err := parseDecimalUint64(raw)
+	if err != nil {
+		return 0, s.invalid()
+	}
+	return value, nil
+}
+
+// Uint64CountError identifies a safe diagnostic without retaining the rejected
+// value. CLI callers can unwrap pflag's value-echoing error to this cause.
+type Uint64CountError struct{ key string }
+
+func (e *Uint64CountError) Error() string {
+	return e.key + " must be an unsigned decimal integer within the uint64 range"
+}
+
+func (s Uint64Setting) invalid() error { return &Uint64CountError{key: s.Key} }
+
+func parseDecimalUint64(raw any) (uint64, error) {
+	var text string
+	if value, ok := raw.(string); ok {
+		text = value
+	} else if raw != nil {
+		value := reflect.ValueOf(raw)
+		switch value.Kind() {
+		case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+			if value.Int() < 0 {
+				return 0, fmt.Errorf("unsigned decimal integer required")
+			}
+			return uint64(value.Int()), nil
+		case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+			return value.Uint(), nil
+		}
+	}
+	if text == "" {
+		return 0, fmt.Errorf("unsigned decimal integer required")
+	}
+	for i := range len(text) {
+		if text[i] < '0' || text[i] > '9' {
+			return 0, fmt.Errorf("unsigned decimal digits required")
+		}
+	}
+	value, err := strconv.ParseUint(text, 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("unsigned decimal integer exceeds uint64 range")
+	}
+	return value, nil
+}
+
+// RegisterUint64CountFlag retains pflag's uint64/GetUint64 surface while
+// validating the original spelling before signs or prefixes are normalized.
+func RegisterUint64CountFlag(flags *pflag.FlagSet, target *uint64, setting Uint64Setting, shorthand, usage string) {
+	*target = setting.Default
+	flags.VarP(&decimalUint64Flag{target: target, setting: setting}, setting.Flag, shorthand, usage)
+}
+
+type decimalUint64Flag struct {
+	target  *uint64
+	setting Uint64Setting
+}
+
+func (f *decimalUint64Flag) String() string { return strconv.FormatUint(*f.target, 10) }
+func (f *decimalUint64Flag) Type() string   { return "uint64" }
+func (f *decimalUint64Flag) Set(text string) error {
+	value, err := parseDecimalUint64(text)
+	if err != nil {
+		return f.setting.invalid()
+	}
+	*f.target = value
+	return nil
+}

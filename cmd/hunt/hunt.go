@@ -44,6 +44,9 @@ Example:
 		if _, err := resolveHunterEventSpoolMaxAge(viper.GetViper(), eventPolicyFlags); err != nil {
 			return err
 		}
+		if _, err := eventSpoolBytesSetting.Resolve(viper.GetViper(), eventPolicyFlags); err != nil {
+			return err
+		}
 		if err := capture.ValidateIPv4DefragConfig(); err != nil {
 			return err
 		}
@@ -113,6 +116,7 @@ var (
 
 func init() {
 	cmdutil.InstallSecurityFlagErrors(HuntCmd)
+	installHunterSpoolSizeFlagErrors(HuntCmd)
 	_ = viper.BindEnv("hunter.tls.skip_verify", "LIPPYCAT_HUNTER_TLS_SKIP_VERIFY")
 	_ = viper.BindEnv("hunter.insecure", "LIPPYCAT_HUNTER_INSECURE")
 	eventPolicyFlags = HuntCmd.PersistentFlags()
@@ -173,7 +177,7 @@ func init() {
 	HuntCmd.PersistentFlags().BoolVar(&eventFallbackToPackets, "event-fallback-to-packets", false, "Allow an event-mode session to visibly fall back to packet forwarding when negotiation fails")
 	HuntCmd.PersistentFlags().StringVar(&eventDeliveryProfile, "event-delivery-profile", "reliable", "Event delivery profile: reliable or memory-only")
 	HuntCmd.PersistentFlags().StringVar(&eventSpoolDir, "event-spool-dir", "/var/tmp/lippycat-event-spool", "Crash-recoverable event spool directory")
-	HuntCmd.PersistentFlags().Uint64Var(&eventSpoolMaxBytes, "event-spool-max-bytes", 1<<30, "Maximum event spool size in bytes (0 = unlimited)")
+	cmdutil.RegisterUint64CountFlag(HuntCmd.PersistentFlags(), &eventSpoolMaxBytes, eventSpoolBytesSetting, "", "Maximum event spool size in bytes (0 = unlimited)")
 	HuntCmd.PersistentFlags().DurationVar(&eventSpoolMaxAge, "event-spool-max-age", defaultEventSpoolMaxAge, "Maximum age of event batches in the spool (0 = unlimited)")
 	HuntCmd.PersistentFlags().StringVar(&eventSpoolExhaustionPolicy, "event-spool-exhaustion-policy", "drop_oldest", "Event spool exhaustion policy: drop_oldest or drop_new")
 
@@ -219,7 +223,9 @@ func init() {
 	_ = viper.BindPFlag("hunter.events.fallback_to_packets", HuntCmd.PersistentFlags().Lookup("event-fallback-to-packets"))
 	_ = viper.BindPFlag("hunter.events.delivery_profile", HuntCmd.PersistentFlags().Lookup("event-delivery-profile"))
 	_ = viper.BindPFlag("hunter.events.spool.dir", HuntCmd.PersistentFlags().Lookup("event-spool-dir"))
-	_ = viper.BindPFlag("hunter.events.spool.max_bytes", HuntCmd.PersistentFlags().Lookup("event-spool-max-bytes"))
+	if err := bindHunterEventSpoolMaxBytes(viper.GetViper(), HuntCmd.PersistentFlags()); err != nil {
+		panic(err)
+	}
 	if err := bindHunterEventSpoolMaxAge(viper.GetViper(), HuntCmd.PersistentFlags()); err != nil {
 		panic(err)
 	}

@@ -194,6 +194,7 @@ Primary files: [root variants](../../cmd/root_hunter.go),
 - [x] Resolve hunter empty-selection policy and hunter/tap live snaplen through their CLI/environment/configuration surfaces, with documented defaults and strict rejection of invalid explicit values before capture allocation.
 - [x] Resolve hunter event-spool age strictly as changed duration flag, canonical environment, normalized selected file and 24-hour default; preserve explicit zero unlimited retention and reject malformed/negative/overflowing or wrongly typed selected values before debug, store or capture startup.
 - [x] Reject negative event-spool age in direct hunter construction and spool opening before persistent ownership or filesystem effects; preserve existing zero, deadline and recovery semantics.
+- [x] Resolve hunter event-spool byte capacity as an unsigned 64-bit count through explicit CLI, canonical environment, normalized selected file and the 1 GiB default; preserve explicit zero unlimited and reject malformed selected values before debug, store or capture startup.
 - [ ] Merge complementary root/hunter alias leaves for `voip`, `events`, `packets` and `filter_policy`; accept identical duplicates and reject conflicting values or object/scalar shapes at one priority. Keep shared `http` and hunter selection `hunter.http` distinct.
 - [x] Normalize those aliases within the selected file before runtime settings are consumed, preserving typed duplicates, explicit false/zero/null leaves, snapshot identity and higher-priority overrides. Document the file-only boundary separately from environment alias handling.
 - [ ] Validate all resolved types, ranges, cross-field relationships, duration/byte multiplication and allocation overflow before capture, stores or retry loops. Reject negative batch capacity as an error instead of allowing a channel-allocation panic.
@@ -205,6 +206,17 @@ Primary files: [root variants](../../cmd/root_hunter.go),
 - [x] Add a hunter API-key setting with 1–4,096 printable ASCII bytes; redact before formatting errors and attach `x-api-key` to registration, heartbeat, filters, policy/media controls, packet/event streams and reconnect RPCs. Keep credential use within the required transport policy.
 - [ ] Expose requested/effective values, units, scope and active/inapplicable/unsupported status in configuration diagnostics without secrets.
 - [ ] Introduce new settings with their owning implementation phases; until functional, reject explicit requests instead of exposing accepted but ineffective flags.
+
+Unsigned event-spool byte compatibility decision before implementation:
+`hunter.events.spool.max_bytes` retains its existing 1 GiB default and full
+unsigned 64-bit range; explicit zero remains unlimited logical spool capacity.
+Resolve changed CLI, canonical `LIPPYCAT_HUNTER_EVENTS_SPOOL_MAX_BYTES`, normalized
+selected-file value, then default. The root `events` spelling remains a file
+alias only. Preserve the `uint64` flag/help surface, but require decimal digit
+text before pflag can interpret signs or base prefixes. Valid higher-priority
+values override invalid lower-priority leaves; an invalid selected value fails
+before debug listeners, stores or capture. Do not change spool accounting,
+retention, persisted payloads or other roles' configuration behavior.
 
 ### Behavior settings to implement
 
@@ -1215,3 +1227,50 @@ scope/reassembly keys and the broader identity/resource/policy/delivery phases
 remain open. Historical general ESP cache-update ordering and captured-padding
 offset behavior are not qualified by the cooked framing tests. CUDA device and
 Windows native execution are not run.
+
+### Strict hunter event-spool byte capacity
+
+Hunter event-spool byte capacity now uses a typed full-width unsigned resolver
+before optional debug listeners and checked runtime configuration. Its unchanged
+default is 1,073,741,824 logical bytes; explicit zero remains unlimited. The
+changed `--event-spool-max-bytes` flag overrides canonical
+`LIPPYCAT_HUNTER_EVENTS_SPOOL_MAX_BYTES`, then the normalized selected YAML file,
+then the default. The root `events.spool.max_bytes` file alias adds no environment
+alias and resolution does not reread a changed path.
+
+The shared `Uint64Setting` helper accepts unsigned ASCII decimal CLI/environment
+or string values and nonnegative native integer values through the complete
+64-bit range. It rejects malformed text, signs, whitespace, prefixes, units,
+floats, booleans, collections, null leaves/ancestors and overflow before an
+invalid value can become an unintended limit. Native YAML integer spellings have
+already been normalized by the YAML parser; the textual spelling checks apply
+to CLI, environment and quoted string values. Higher-priority valid values can
+replace invalid lower-priority values, including an explicit zero. Existing
+platform-`int`/signed resource parsing is unchanged.
+
+The `uint64` flag type, help default and `GetUint64` behavior are preserved;
+digit strings with leading zeros are decimal. Failed flag assignments leave the
+previous value intact. The typed diagnostic retains only the setting name, and
+the hunter's Cobra error handler unwraps pflag's value-echoing wrapper while
+preserving the existing security flag handler.
+
+Tests cover root/canonical file aliases, selected snapshot identity, null
+ancestors, malformed lower-priority overrides, empty canonical environment,
+explicit-zero precedence, native/string maximal values and actual Cobra errors.
+All generic and protocol checked builders reject invalid bytes before startup;
+the preflight regression supplies an invalid debug address to prove byte
+validation precedes listener initialization. Complete `cmdutil` and hunter
+command race suites pass. No spool accounting, retention, durable schema,
+fingerprint, other-role behavior, dependency or performance gate changes.
+
+Final qualification passes `make GOFLAGS=-p=2 test`, including the complete
+all-tag integration package and LI suite, and `make GOFLAGS=-p=2 build-matrix
+verify-no-li` for supported non-CUDA role/LI builds, package compilation, vetting
+and LI exclusion. Namespace/loopback checks run outside the sandbox. No live
+capture, TAP injection, CUDA device or Windows native execution is claimed.
+
+The hunter README and manual explain the byte-limit range, canonical environment
+and accepted input types. German and Catalan catalogs each translate all 6,032
+current messages. `make manual-check` passes 47 checks and `make manual` builds
+and verifies all three editions. The existing mdBook/gettext version warning is
+unchanged. Broader strict configuration and later plan phases remain open.

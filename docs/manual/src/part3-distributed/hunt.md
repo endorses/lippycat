@@ -166,6 +166,8 @@ be lost if the processor crashes. Configure byte/age limits and choose
 
 ### Operating the reliable event spool {#operating-the-reliable-event-spool}
 
+`--event-spool-max-bytes` defaults to `1073741824` bytes (1 GiB); `0` leaves logical byte capacity unlimited. Use `LIPPYCAT_HUNTER_EVENTS_SPOOL_MAX_BYTES` or `hunter.events.spool.max_bytes` for configuration. Values must fit an unsigned 64-bit integer; text uses decimal digits only. See [hunter configuration](../appendices/config-reference.md#hunter--hunter-node) for precedence, accepted YAML types and rejection rules.
+
 Give each hunter its own spool directory and monitor both its configured limit
 and filesystem free space. Encoded record payloads are limited to 4 MiB even
 when total spool storage is unlimited; if an event or its exact loss report

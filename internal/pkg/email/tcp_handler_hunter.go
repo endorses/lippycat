@@ -36,11 +36,13 @@ type EmailLossReporter interface {
 // EmailHunterHandler filters complete immutable SMTP transaction snapshots.
 // Packet ownership belongs to its store, never to a tuple-indexed metadata map.
 type EmailHunterHandler struct {
-	forwarder     EmailPacketForwarder
-	filterMu      sync.RWMutex
-	contentFilter *ContentFilter
-	store         *MailBufferStore
-	forwardErrors atomic.Uint64
+	forwarder         EmailPacketForwarder
+	filterMu          sync.RWMutex
+	contentFilter     *ContentFilter
+	filterLifetime    *mailLocalFilterLifetime
+	selectionProvider MailSelectionProvider
+	store             *MailBufferStore
+	forwardErrors     atomic.Uint64
 }
 
 func NewEmailHunterHandler(forwarder EmailPacketForwarder, filter *ContentFilter) *EmailHunterHandler {
@@ -52,7 +54,13 @@ func NewEmailHunterHandler(forwarder EmailPacketForwarder, filter *ContentFilter
 	return newEmailHunterHandlerWithStore(forwarder, filter, store)
 }
 func newEmailHunterHandlerWithStore(forwarder EmailPacketForwarder, filter *ContentFilter, store *MailBufferStore) *EmailHunterHandler {
-	return &EmailHunterHandler{forwarder: forwarder, contentFilter: filter, store: store}
+	h := &EmailHunterHandler{forwarder: forwarder, contentFilter: filter, store: store, filterLifetime: &mailLocalFilterLifetime{}}
+	h.selectionProvider, _ = forwarder.(MailSelectionProvider)
+	if err := store.SetSelectionProvider(h); err != nil {
+		logger.Error("Failed to configure mail selection", "error", err)
+		return nil
+	}
+	return h
 }
 
 type emailHunterSessionHandler struct {
@@ -103,12 +111,16 @@ func emailMetadataBytes(m *types.EmailMetadata, limit int) (int, bool) {
 	return total, true
 }
 func (h *EmailHunterHandler) handleSession(session *MailBufferSession, m *types.EmailMetadata) {
+	h.handleSessionMatching(session, m, nil)
+}
+
+func (h *EmailHunterHandler) handleSessionMatching(session *MailBufferSession, m *types.EmailMetadata, match func(capture.PacketInfo) bool) {
 	if h == nil || h.store == nil || session == nil || m == nil {
 		return
 	}
 	switch m.Command {
 	case "RSET", "QUIT":
-		h.store.Discard(session)
+		h.store.DiscardMatching(session, match)
 		return
 	case "DATA_COMPLETE":
 	default:
@@ -123,23 +135,47 @@ func (h *EmailHunterHandler) handleSession(session *MailBufferSession, m *types.
 	filter := h.contentFilter
 	h.filterMu.RUnlock()
 	if filter != nil && filter.HasFilters() && !filter.Match(m) {
-		h.store.Discard(session)
+		h.store.DiscardMatching(session, match)
 		return
 	}
 	if h.forwarder == nil {
 		h.store.Abort(session, "forwarder_unavailable")
 		return
 	}
-	lease := h.store.Acquire(session, contentBytes)
+	lease := h.store.AcquireMatching(session, contentBytes, match)
 	if lease == nil {
 		return
 	}
 	defer lease.Release()
 	metadata := &data.PacketMetadata{Email: &data.EmailMetadata{MailFrom: m.MailFrom, RcptTo: append([]string(nil), m.RcptTo...), Subject: m.Subject, MessageId: m.MessageID, ContentType: m.ContentType, BodyPreview: m.BodyPreview, BodySize: int32(m.BodySize), BodyTruncated: m.BodyTruncated}}
 	original, hasOriginal := h.forwarder.(EmailPacketInfoForwarder)
-	for _, packet := range lease.Packets() {
+	for index, packet := range lease.Packets() {
 		var err error
-		if hasOriginal {
+		snapshot, common := lease.Selection(index)
+		local, ok := common.(*mailLocalSelection)
+		if !ok || local.lifetime == nil {
+			lease.Discard(index)
+			continue
+		}
+		localToken := local.lifetime
+		localCurrent := func() bool { h.filterMu.RLock(); defer h.filterMu.RUnlock(); return h.filterLifetime == localToken }
+		if !localCurrent() {
+			lease.Discard(index)
+			continue
+		}
+		if h.selectionProvider != nil {
+			selected, selectionErr := h.SelectMailContribution(snapshot, common, m)
+			if selectionErr != nil {
+				h.store.Abort(session, "selection_invalid")
+				logger.Error("Invalid mail contribution selection", "error", selectionErr)
+				return
+			}
+			if selected.Forward == nil {
+				lease.Discard(index)
+				continue
+			}
+			err = selected.Forward(packet, metadata, localCurrent)
+		} else if hasOriginal {
 			err = original.ForwardEmailPacket(packet, metadata)
 		} else {
 			err = h.forwarder.ForwardPacketWithMetadata(packet.Packet, metadata, packet.Interface, packet.LinkType)
@@ -156,6 +192,7 @@ func (h *EmailHunterHandler) handleSession(session *MailBufferSession, m *types.
 func (h *EmailHunterHandler) UpdateContentFilter(filter *ContentFilter) {
 	h.filterMu.Lock()
 	h.contentFilter = filter
+	h.filterLifetime = &mailLocalFilterLifetime{}
 	h.filterMu.Unlock()
 }
 func (h *EmailHunterHandler) GetSessionCount() int {

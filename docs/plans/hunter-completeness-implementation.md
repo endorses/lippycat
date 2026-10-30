@@ -824,6 +824,10 @@ Primary modules: [hunter protocol setup](../../cmd/hunt),
 - [ ] Implement bidirectional SMTP transaction state: successful DATA response, dot unstuffing, folded headers, MAIL/RSET envelope reset, transaction correlation and STARTTLS opacity.
 - [x] Share bounded, capture-ordered SMTP control state across directional reader factories and scoped hunter generations; require captured DATA approval, decode dot transparency/folded headers and stop plaintext interpretation after successful STARTTLS.
 - [x] Apply the shared control rules to general event SMTP reconstruction with nonblocking approval queries, retained authorizing replies, conservative reply provenance, role validation and a shared raw-framing/control budget; qualify raw processor, local-source and hunter event transport paths.
+- [x] Select completed hunter SMTP envelopes and unfolded subjects using bounded capture-time predicate lifetimes; retain packet-local IP provenance, local-filter conjunction and admission/seal revalidation without reviving withdrawn rules.
+- [ ] Preserve independently surviving SMTP selection across coordinated ordinary policy changes without weakening genuine capture-authority generation fences; qualify actual filter-manager publication rather than direct matcher updates alone.
+- [x] Detach completed SMTP transaction originals with ordered client/authorizing-reply frontiers; preserve later queued transactions across delayed completion/reset callbacks and refuse indivisible raw packets crossing a completion boundary.
+- [ ] Support indivisible raw packets contributing to multiple SMTP transactions without leaking later bytes, losing contributor evidence or reviving selection after a policy change.
 - [ ] Honor body-capture opt-in and content limits; remove default sender/recipient/subject diagnostic disclosure or require an explicit sensitive-output setting.
 - [ ] Integrate bounded scoped mail sessions and stale cleanup from phase 5 into both command and event paths.
 
@@ -2509,3 +2513,65 @@ with all 6,112 current messages translated in German and Catalan; `make manual`
 builds and verifies every edition with the existing mdBook/gettext version
 warning. CUDA device/link execution, live NIC/TAP and native Windows execution
 are not claimed. Remaining plan items stay open.
+
+### Completed SMTP selection and transaction contribution ownership
+
+The hunter's scoped SMTP packet path now selects immutable completed envelopes
+and unfolded subjects against capture-time ordinary predicate lifetimes. Each
+retained contribution owns a bounded snapshot of eligible email predicates,
+packet-local IP matches and the global empty-policy lifetime. Completion
+intersects message candidates across its actual originals before evaluating the
+sender, every recipient and the subject; unavailable fields cannot match a
+wildcard. Local content criteria remain conjunctive. Other protocol selectors do
+not turn an active remote policy into an empty allow policy. Removal, semantic
+replacement, re-addition and local filter replacement cannot revive historical
+contributions. At the matcher boundary, an unchanged independent selecting
+predicate survives withdrawal of another rule.
+
+The same observed-packet producer rechecks current selection at admission and
+sealing, trims withdrawn IDs and retains direct IP versus inherited email
+attribution. Original bytes, scope, interface, link type, capture timestamps and
+capture-policy generation remain attached; completed email fields overlay
+endpoint metadata derived from each original. Ordinary local proofs never become
+signed capture artifacts. Existing capture-generation, expiry and signed capture
+evidence validation remain in force, after selection attribution is refreshed. Coordinated
+policy publication still fences old capture generations, so matcher-local
+alternative-survival tests do not qualify continuity across that production
+boundary. Preserving independent ordinary selections there remains open.
+
+Selection snapshots are reserved before copying within the existing mail content,
+per-session byte and aggregate byte limits. Detached packet leases retain their
+snapshot and common-proof reservations until the owner releases them. Intentional
+remote nonmatches and withdrawn local lifetimes increment discard accounting
+once; actual producer errors keep their separate forwarding-error accounting.
+This does not claim producer-wide physical allocation accounting complete.
+
+The capture-ordered SMTP observer now carries client transaction starts and the
+first replies to their MAIL/RCPT/DATA commands into completion callbacks. Lower
+and upper TCP byte frontiers exclude abandoned envelopes, previous acceptance
+responses and future queued transactions. Delayed RSET callbacks discard only
+consumed client originals. Coalesced replies to commands within one transaction
+remain usable. An indivisible raw packet crossing either transaction boundary
+aborts its generation rather than disclosing another transaction under the
+selected message. Supporting originals shared by multiple transactions remains
+explicitly open, alongside IMAP/POP3 and broader common-pipeline integration.
+
+Actual producer ingress, scoped native SMTP reconstruction, hunter forwarding and
+sealed-batch tests exercise unfolded subjects, envelope addresses, remote email/IP
+OR, local conjunction, default deny, explicit empty allow, another-protocol-only
+policies, original provenance and direct/inherited attribution. Focused lifetime
+checks cover withdrawal/re-addition before completion, admission and sealing,
+surviving alternatives, local replacement and exact metadata limits. Native
+blocked-callback tests queue three transactions and a reset; replacement-envelope,
+previous-acceptance and both-direction coalesced-boundary cases protect the
+contribution ranges.
+
+Verification passes `make GOFLAGS=-p=2 test build-matrix verify-no-li` against the
+frozen source, including the complete all-tag and LI suites, supported build
+partitions, vetting and non-LI exclusion. Race checks pass email, hunter,
+forwarding, event analysis and processor packages. `make manual-check` passes
+47 checks with all 6,114 current messages translated in German and Catalan;
+`make manual` builds and verifies every edition with the existing mdBook/gettext
+version warning. No dependency, performance acceptance gate, wire format or
+durable format changes. CUDA device/link execution, live NIC/TAP and native
+Windows execution are not claimed. Broader plan items remain open.

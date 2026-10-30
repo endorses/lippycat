@@ -46,6 +46,8 @@ func TestEmailHunterLegacyForwarderCompatibility(t *testing.T) {
 	store, session := handlerOwnedStore(t, MailBufferConfig{})
 	f := &legacyEmailForwarder{}
 	h := newEmailHunterHandlerWithStore(f, nil, store)
+	require.NotNil(t, h)
+	require.True(t, store.Buffer(session, handlerOwnedPacket(t), time.Unix(10, 0)))
 	h.ForSession(session).HandleSMTPLine("", completeOwnedMail(), "", gopacket.Flow{})
 	require.NotNil(t, f.packet)
 	require.Equal(t, "vlan7", f.interfaceName)
@@ -86,7 +88,6 @@ func handlerOwnedStore(t *testing.T, cfg MailBufferConfig) (*MailBufferStore, *M
 	t.Cleanup(store.Close)
 	session := store.Open(MailSessionKey{Flow: "tuple"}, time.Unix(10, 0))
 	require.NotNil(t, session)
-	require.True(t, store.Buffer(session, handlerOwnedPacket(t), time.Unix(10, 0)))
 	return store, session
 }
 func completeOwnedMail() *types.EmailMetadata {
@@ -97,6 +98,8 @@ func TestEmailHunterBoundSnapshotForwardsOriginalProvenance(t *testing.T) {
 	store, session := handlerOwnedStore(t, MailBufferConfig{})
 	f := &ownedEmailForwarder{}
 	h := newEmailHunterHandlerWithStore(f, nil, store)
+	require.NotNil(t, h)
+	require.True(t, store.Buffer(session, handlerOwnedPacket(t), time.Unix(10, 0)))
 	bound := h.ForSession(session)
 	bound.HandleSMTPLine("", &types.EmailMetadata{Command: "MAIL", MailFrom: "stale@example.test"}, "display", gopacket.Flow{})
 	bound.HandleSMTPLine("", &types.EmailMetadata{Command: "RCPT", RcptTo: []string{"duplicate@example.test"}}, "display", gopacket.Flow{})
@@ -125,6 +128,8 @@ func TestEmailHunterBlockedLeaseKeepsReservationsAfterOwnerClose(t *testing.T) {
 	store, session := handlerOwnedStore(t, MailBufferConfig{})
 	f := &ownedEmailForwarder{entered: make(chan struct{}), release: make(chan struct{})}
 	h := newEmailHunterHandlerWithStore(f, nil, store)
+	require.NotNil(t, h)
+	require.True(t, store.Buffer(session, handlerOwnedPacket(t), time.Unix(10, 0)))
 	done := make(chan struct{})
 	var release sync.Once
 	unblock := func() { release.Do(func() { close(f.release) }) }
@@ -164,6 +169,8 @@ func TestEmailHunterRetiredCallbackAndLegacyIDCannotDrainReplacement(t *testing.
 	store, old := handlerOwnedStore(t, MailBufferConfig{})
 	f := &ownedEmailForwarder{}
 	h := newEmailHunterHandlerWithStore(f, nil, store)
+	require.NotNil(t, h)
+	require.True(t, store.Buffer(old, handlerOwnedPacket(t), time.Unix(10, 0)))
 	stale := h.ForSession(old)
 	store.End(old)
 	replacement := store.Open(old.Key(), time.Unix(11, 0))
@@ -201,6 +208,8 @@ func TestEmailHunterRejectsUnrepresentableAndOversizedMetadata(t *testing.T) {
 			}
 			f := &ownedEmailForwarder{}
 			h := newEmailHunterHandlerWithStore(f, nil, store)
+			require.NotNil(t, h)
+			require.True(t, store.Buffer(session, handlerOwnedPacket(t), time.Unix(10, 0)))
 			h.ForSession(session).HandleSMTPLine("", m, "", gopacket.Flow{})
 			require.Empty(t, f.packets)
 			require.EqualValues(t, 1, losses)
@@ -218,6 +227,8 @@ func TestEmailHunterIntentionalDiscardAndResetAreNotCaptureLoss(t *testing.T) {
 			f := &ownedEmailForwarder{}
 			filter := NewContentFilter(ContentFilterConfig{SubjectPatterns: []string{"never"}})
 			h := newEmailHunterHandlerWithStore(f, filter, store)
+			require.NotNil(t, h)
+			require.True(t, store.Buffer(session, handlerOwnedPacket(t), time.Unix(10, 0)))
 			m := completeOwnedMail()
 			m.Command = command
 			h.ForSession(session).HandleSMTPLine("", m, "", gopacket.Flow{})
@@ -232,6 +243,8 @@ func TestEmailHunterFilterReplacementAndForwardErrors(t *testing.T) {
 	store, session := handlerOwnedStore(t, MailBufferConfig{})
 	f := &ownedEmailForwarder{err: errors.New("transport rejected")}
 	h := newEmailHunterHandlerWithStore(f, nil, store)
+	require.NotNil(t, h)
+	require.True(t, store.Buffer(session, handlerOwnedPacket(t), time.Unix(10, 0)))
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -241,6 +254,12 @@ func TestEmailHunterFilterReplacementAndForwardErrors(t *testing.T) {
 	}()
 	h.ForSession(session).HandleSMTPLine("", completeOwnedMail(), "", gopacket.Flow{})
 	<-done
-	require.EqualValues(t, 1, h.ForwardErrorCount())
+	// A concurrent replacement may retire the captured local lifetime before
+	// handoff. Every attempted transport call is still counted exactly once.
+	require.EqualValues(t, len(f.packets), h.ForwardErrorCount())
+	prior := h.ForwardErrorCount()
+	require.True(t, store.Buffer(session, handlerOwnedPacket(t), time.Unix(10, 0)))
+	h.ForSession(session).HandleSMTPLine("", completeOwnedMail(), "", gopacket.Flow{})
+	require.Equal(t, prior+1, h.ForwardErrorCount())
 	require.Zero(t, store.Stats().TotalPackets)
 }

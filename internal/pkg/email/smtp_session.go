@@ -18,12 +18,16 @@ type smtpDataDecision struct {
 	ready                        chan struct{}
 	resolved, approved, finished bool
 	replyBegin, replyEnd         int64
+	clientBegin                  int64
+	transactionReplyBegin        int64
+	transactionReplyKnown        bool
 }
 type smtpControlCommand struct {
-	name     string
-	data     *smtpDataDecision
-	end      int64
-	tlsReady chan struct{}
+	name             string
+	transactionBegin int64
+	data             *smtpDataDecision
+	end              int64
+	tlsReady         chan struct{}
 }
 
 // smtpSession observes control lines in native capture order. Parser scheduling
@@ -31,31 +35,34 @@ type smtpControlCommand struct {
 // authorizing responses remain owned until both their diagnostic and dependent
 // transaction have finished. No released payload history is retained.
 type smtpSession struct {
-	mu                sync.Mutex
-	limit             int
-	clientDir         reassembly.TCPFlowDirection
-	buffers           [2][]byte
-	next, lineBegin   [2]int64
-	commands          []smtpControlCommand
-	data              map[int64]*smtpDataDecision
-	readers           [2]*capture.TCPStreamReader
-	inData            bool
-	opaqueState       bool
-	cutoff            [2]int64
-	tlsPending        chan struct{}
-	tlsEnd            int64
-	ended             bool
-	serverConsumed    int64
-	parser            *Parser
-	activeData        *smtpDataDecision
-	replyCode         int
-	replyBegin        int64
-	replyCommandEnd   int64
-	heldReplyBytes    int
-	externalOwnership bool
-	protocolFailed    bool
-	authActive        bool
-	continuations     map[int64]struct{}
+	mu                    sync.Mutex
+	limit                 int
+	clientDir             reassembly.TCPFlowDirection
+	buffers               [2][]byte
+	next, lineBegin       [2]int64
+	commands              []smtpControlCommand
+	data                  map[int64]*smtpDataDecision
+	readers               [2]*capture.TCPStreamReader
+	inData                bool
+	opaqueState           bool
+	cutoff                [2]int64
+	tlsPending            chan struct{}
+	tlsEnd                int64
+	ended                 bool
+	serverConsumed        int64
+	parser                *Parser
+	activeData            *smtpDataDecision
+	transactionBegin      int64
+	transactionReplyBegin int64
+	transactionReplyKnown bool
+	replyCode             int
+	replyBegin            int64
+	replyCommandEnd       int64
+	heldReplyBytes        int
+	externalOwnership     bool
+	protocolFailed        bool
+	authActive            bool
+	continuations         map[int64]struct{}
 }
 
 func newSMTPSession(limit int) *smtpSession {
@@ -129,6 +136,15 @@ func (s *smtpSession) waitTLS(ctx context.Context) {
 		}
 	}
 }
+func (s *smtpSession) completedRange(commandEnd int64) (int64, int64, int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if decision := s.data[commandEnd]; decision != nil && decision.approved && decision.transactionReplyKnown {
+		return decision.clientBegin, decision.transactionReplyBegin, decision.replyEnd
+	}
+	return 0, 0, 0
+}
+
 func (s *smtpSession) finishData(end int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -240,7 +256,7 @@ func (s *smtpSession) observeLocked(sg reassembly.ScatterGather) bool {
 		s.buffers[i] = nil
 		s.lineBegin[i] = end
 		if i == 0 {
-			if !s.observeClient(line, end) {
+			if !s.observeClient(line, begin, end) {
 				return false
 			}
 		} else {
@@ -280,7 +296,7 @@ func (s *smtpSession) holdReply(data *smtpDataDecision, begin, end int64) bool {
 	data.replyBegin, data.replyEnd = begin, end
 	return true
 }
-func (s *smtpSession) observeClient(line string, end int64) bool {
+func (s *smtpSession) observeClient(line string, begin, end int64) bool {
 	if s.inData {
 		if line == "." {
 			if !s.reserveControl(64) {
@@ -288,7 +304,10 @@ func (s *smtpSession) observeClient(line string, end int64) bool {
 			}
 			s.inData = false
 			s.activeData = nil
-			s.commands = append(s.commands, smtpControlCommand{name: "DATA_END", end: end})
+			previousBegin := s.transactionBegin
+			s.transactionBegin = end
+			s.transactionReplyKnown = false
+			s.commands = append(s.commands, smtpControlCommand{name: "DATA_END", end: end, transactionBegin: previousBegin})
 		}
 		return true
 	}
@@ -314,11 +333,20 @@ func (s *smtpSession) observeClient(line string, end int64) bool {
 		return false
 	}
 	command := smtpControlCommand{name: parsed.Command, end: end}
+	if command.name == "MAIL" {
+		s.transactionBegin = begin
+		s.transactionReplyKnown = false
+	}
+	if command.name == "RSET" {
+		s.transactionBegin = end
+		s.transactionReplyKnown = false
+	}
+	command.transactionBegin = s.transactionBegin
 	if command.name == "AUTH" {
 		s.authActive = true
 	}
 	if command.name == "DATA" {
-		data := &smtpDataDecision{ready: make(chan struct{})}
+		data := &smtpDataDecision{ready: make(chan struct{}), clientBegin: s.transactionBegin, transactionReplyBegin: s.transactionReplyBegin, transactionReplyKnown: s.transactionReplyKnown}
 		command.data = data
 		s.data[end] = data
 		s.activeData = data
@@ -371,6 +399,16 @@ func (s *smtpSession) observeServer(line string, begin, end int64) {
 		return
 	}
 	command := s.commands[0]
+	if command.name == "MAIL" || command.name == "RCPT" || command.name == "DATA" {
+		if command.transactionBegin == s.transactionBegin && !s.transactionReplyKnown {
+			s.transactionReplyBegin, s.transactionReplyKnown = first, true
+		}
+		for _, decision := range s.data {
+			if decision.clientBegin == command.transactionBegin && !decision.transactionReplyKnown {
+				decision.transactionReplyBegin, decision.transactionReplyKnown = first, true
+			}
+		}
+	}
 	if command.name == "AUTH" {
 		if code == 334 {
 			return

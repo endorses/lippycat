@@ -955,11 +955,11 @@ func (m *Manager) AddObservedPacket(envelope *pipeline.PacketEnvelope) (bool, er
 		m.statsCollector.IncrementDropped(1)
 		return false, ErrCaptureProvenance
 	}
-	if !m.validCaptureEvidence(envelope) {
+	if envelope.CurrentCaptureSelection != nil && !envelope.CurrentCaptureSelection() {
 		m.statsCollector.IncrementDropped(1)
 		return false, ErrCaptureProvenance
 	}
-	if envelope.CurrentCaptureSelection != nil && !envelope.CurrentCaptureSelection() {
+	if !m.validCaptureEvidence(envelope) {
 		m.statsCollector.IncrementDropped(1)
 		return false, ErrCaptureProvenance
 	}

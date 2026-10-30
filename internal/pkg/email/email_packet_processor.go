@@ -346,7 +346,7 @@ func (f *hunterMailFactory) New(_ gopacket.Flow, _ gopacket.Flow, _ *layers.TCP,
 				break
 			}
 		}
-		facade := &smtpStreamFactory{handler: p.handler.ForSession(session), captureBody: f.config.CaptureBody, maxBodySize: f.config.MaxBodySize, maxPendingBytes: f.config.MaxPendingBytes}
+		facade := &smtpStreamFactory{handler: &hunterMailCompletionHandler{generation: generation}, captureBody: f.config.CaptureBody, maxBodySize: f.config.MaxBodySize, maxPendingBytes: f.config.MaxPendingBytes}
 		parser := createSMTPStream(reader, ctx, facade, net, ports.Reverse(), server, createSessionID(network, transport))
 		parser.session = generation.smtp
 		return func() {

@@ -3,6 +3,7 @@
 package email
 
 import (
+	"fmt"
 	"math"
 	"strings"
 	"sync"
@@ -22,20 +23,23 @@ type MailSessionKey struct {
 }
 
 type MailBufferSession struct {
-	store           *MailBufferStore
-	key             MailSessionKey
-	id              uint64
-	last            time.Time
-	packets         []capture.PacketInfo
-	queuedBytes     uint64
-	heldPackets     int
-	heldBytes       uint64
-	workers, leases int
-	contentBytes    int
-	failed, ended   bool
-	abortHook       func(string)
-	hookCalled      bool
-	failedReason    string
+	store                *MailBufferStore
+	key                  MailSessionKey
+	id                   uint64
+	last                 time.Time
+	packets              []capture.PacketInfo
+	selections           []MailSelectionSnapshot
+	queuedSelectionBytes int
+	selectionBytes       int
+	queuedBytes          uint64
+	heldPackets          int
+	heldBytes            uint64
+	workers, leases      int
+	contentBytes         int
+	failed, ended        bool
+	abortHook            func(string)
+	hookCalled           bool
+	failedReason         string
 }
 
 func (s *MailBufferSession) ID() uint64 {
@@ -62,34 +66,39 @@ type mailBufferLoss struct {
 // Packet/byte reservations include detached leases until Release, even after
 // abort, expiry, generation replacement, EOF or shutdown.
 type MailBufferStore struct {
-	mu        sync.Mutex
-	cfg       MailBufferConfig
-	sessions  map[*MailBufferSession]struct{}
-	nextID    uint64
-	watermark time.Time
-	closed    bool
-	stats     EmailTCPBufferStats
-	onLoss    func(string, uint64)
+	mu                sync.Mutex
+	cfg               MailBufferConfig
+	sessions          map[*MailBufferSession]struct{}
+	nextID            uint64
+	watermark         time.Time
+	closed            bool
+	stats             EmailTCPBufferStats
+	onLoss            func(string, uint64)
+	selectionProvider MailSelectionProvider
+	selectionLifetime *struct{ marker byte }
 }
 
 // EmailTCPBufferStats is an owner-local snapshot. TotalPackets/RetainedBytes
-// include queued and in-flight originals. Pool fields remain zero: no reuse pool
+// include queued and in-flight originals plus logical selection evidence.
+// Selection counters identify that metadata portion. Pool fields remain zero: no reuse pool
 // retains released packet references.
 type EmailTCPBufferStats struct {
-	ActiveBuffers        int    `json:"active_buffers"`
-	TotalPackets         int    `json:"total_packets"`
-	PoolSize             int    `json:"pool_size"`
-	PoolAvailable        int    `json:"pool_available"`
-	RetainedBytes        uint64 `json:"retained_bytes"`
-	InFlightPackets      int    `json:"in_flight_packets"`
-	InFlightBytes        uint64 `json:"in_flight_bytes"`
-	InFlightContentBytes uint64 `json:"in_flight_content_bytes"`
-	RejectedSessions     uint64 `json:"rejected_sessions"`
-	RejectedPackets      uint64 `json:"rejected_packets"`
-	ExpiredSessions      uint64 `json:"expired_sessions"`
-	AbortedSessions      uint64 `json:"aborted_sessions"`
-	LostPackets          uint64 `json:"lost_packets"`
-	DiscardedPackets     uint64 `json:"discarded_packets"`
+	ActiveBuffers          int    `json:"active_buffers"`
+	TotalPackets           int    `json:"total_packets"`
+	PoolSize               int    `json:"pool_size"`
+	PoolAvailable          int    `json:"pool_available"`
+	RetainedBytes          uint64 `json:"retained_bytes"`
+	InFlightPackets        int    `json:"in_flight_packets"`
+	InFlightBytes          uint64 `json:"in_flight_bytes"`
+	RetainedSelectionBytes uint64 `json:"retained_selection_bytes"`
+	InFlightSelectionBytes uint64 `json:"in_flight_selection_bytes"`
+	InFlightContentBytes   uint64 `json:"in_flight_content_bytes"`
+	RejectedSessions       uint64 `json:"rejected_sessions"`
+	RejectedPackets        uint64 `json:"rejected_packets"`
+	ExpiredSessions        uint64 `json:"expired_sessions"`
+	AbortedSessions        uint64 `json:"aborted_sessions"`
+	LostPackets            uint64 `json:"lost_packets"`
+	DiscardedPackets       uint64 `json:"discarded_packets"`
 }
 
 func NewMailBufferStore(cfg MailBufferConfig) (*MailBufferStore, error) {
@@ -100,6 +109,18 @@ func NewMailBufferStore(cfg MailBufferConfig) (*MailBufferStore, error) {
 	return &MailBufferStore{cfg: normalized, sessions: make(map[*MailBufferSession]struct{})}, nil
 }
 func (s *MailBufferStore) Config() MailBufferConfig { return s.cfg }
+
+// SetSelectionProvider configures the immutable contribution boundary before retention.
+func (s *MailBufferStore) SetSelectionProvider(provider MailSelectionProvider) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.stats.TotalPackets != 0 {
+		return fmt.Errorf("mail selection provider changed after retention")
+	}
+	s.selectionProvider = provider
+	s.selectionLifetime = &struct{ marker byte }{}
+	return nil
+}
 func (s *MailBufferStore) SetLossHandler(handler func(string, uint64)) {
 	s.mu.Lock()
 	s.onLoss = handler
@@ -160,6 +181,48 @@ func (s *MailBufferStore) Reject(reason string, packets uint64) {
 }
 
 func (s *MailBufferStore) Buffer(session *MailBufferSession, info capture.PacketInfo, now time.Time) bool {
+	// Validate ownership and reserve the incoming raw span in the offered
+	// snapshot budget before invoking a policy provider outside the store lock.
+	s.mu.Lock()
+	var preEvents []mailBufferLoss
+	now = s.clockLocked(now)
+	s.expireLocked(now, &preEvents)
+	if s.closed || !s.ownsLocked(session) || session.failed || session.ended || info.Packet == nil {
+		s.stats.RejectedPackets++
+		s.stats.LostPackets++
+		s.unlockNotify(append(preEvents, mailBufferLoss{reason: "packet_refused", packets: 1}))
+		return false
+	}
+	rawBytes := uint64(len(info.Packet.Data()))
+	if session.heldPackets >= s.cfg.MaxSessionPackets || s.stats.TotalPackets >= s.cfg.MaxPackets || rawBytes > s.cfg.MaxSessionBytes-session.heldBytes || rawBytes > s.cfg.MaxBytes-s.stats.RetainedBytes {
+		s.stats.RejectedPackets++
+		s.stats.LostPackets++
+		s.abortLocked(session, "packet_limit", &preEvents)
+		preEvents[len(preEvents)-1].packets++
+		s.unlockNotify(preEvents)
+		return false
+	}
+	provider := s.selectionProvider
+	providerLifetime := s.selectionLifetime
+	limit := s.cfg.MaxContentBytes - session.selectionBytes - session.contentBytes
+	sessionRemaining := s.cfg.MaxSessionBytes - session.heldBytes - rawBytes
+	aggregateRemaining := s.cfg.MaxBytes - s.stats.RetainedBytes - rawBytes
+	if uint64(limit) > sessionRemaining {
+		limit = int(sessionRemaining)
+	}
+	if uint64(limit) > aggregateRemaining {
+		limit = int(aggregateRemaining)
+	}
+	s.unlockNotify(preEvents)
+	var selection MailSelectionSnapshot
+	var selectionErr error
+	if provider != nil && info.Packet != nil {
+		selection, selectionErr = provider.SnapshotMailSelection(info, limit)
+	}
+	selectionBytes := 0
+	if selection != nil {
+		selectionBytes = selection.Bytes()
+	}
 	s.mu.Lock()
 	var events []mailBufferLoss
 	defer func() { s.unlockNotify(events) }()
@@ -171,6 +234,13 @@ func (s *MailBufferStore) Buffer(session *MailBufferSession, info capture.Packet
 		events = append(events, mailBufferLoss{reason: "packet_refused", packets: 1})
 		return false
 	}
+	if providerLifetime != s.selectionLifetime || selectionErr != nil || provider != nil && selection == nil || selectionBytes < 0 || selectionBytes > s.cfg.MaxContentBytes-session.selectionBytes-session.contentBytes {
+		s.stats.RejectedPackets++
+		s.stats.LostPackets++
+		s.abortLocked(session, "selection_limit", &events)
+		events[len(events)-1].packets++
+		return false
+	}
 	if len(info.Interface) > observationscope.MaxIdentifierBytes || len(info.SourcePath) > observationscope.MaxIdentifierBytes {
 		s.stats.RejectedPackets++
 		s.stats.LostPackets++
@@ -178,7 +248,7 @@ func (s *MailBufferStore) Buffer(session *MailBufferSession, info capture.Packet
 		events[len(events)-1].packets++
 		return false
 	}
-	size := uint64(len(info.Packet.Data()))
+	size := uint64(len(info.Packet.Data())) + uint64(selectionBytes)
 	if session.heldPackets >= s.cfg.MaxSessionPackets || s.stats.TotalPackets >= s.cfg.MaxPackets || size > s.cfg.MaxSessionBytes-session.heldBytes || size > s.cfg.MaxBytes-s.stats.RetainedBytes {
 		s.stats.RejectedPackets++
 		s.stats.LostPackets++
@@ -208,6 +278,10 @@ func (s *MailBufferStore) Buffer(session *MailBufferSession, info capture.Packet
 	info.Interface = strings.Clone(info.Interface)
 	info.SourcePath = strings.Clone(info.SourcePath)
 	session.packets = append(session.packets, info)
+	session.selections = append(session.selections, selection)
+	session.queuedSelectionBytes += selectionBytes
+	session.selectionBytes += selectionBytes
+	s.stats.RetainedSelectionBytes += uint64(selectionBytes)
 	session.queuedBytes += size
 	session.heldPackets++
 	session.heldBytes += size
@@ -263,6 +337,11 @@ func (s *MailBufferStore) dropQueuedLocked(session *MailBufferSession, lost bool
 	} else {
 		s.stats.DiscardedPackets += uint64(count)
 	}
+	s.stats.RetainedSelectionBytes -= uint64(session.queuedSelectionBytes)
+	session.selectionBytes -= session.queuedSelectionBytes
+	session.queuedSelectionBytes = 0
+	clear(session.selections)
+	session.selections = nil
 	clear(session.packets)
 	session.packets = nil
 	session.queuedBytes = 0
@@ -340,12 +419,51 @@ func (s *MailBufferStore) SetAbortHandler(session *MailBufferSession, handler fu
 	}
 }
 
-func (s *MailBufferStore) Discard(session *MailBufferSession) {
+func (s *MailBufferStore) Discard(session *MailBufferSession) { s.DiscardMatching(session, nil) }
+
+// DiscardMatching drops matching queued contributions without touching later
+// transaction originals or detached leases. A nil predicate matches all.
+func (s *MailBufferStore) DiscardMatching(session *MailBufferSession, match func(capture.PacketInfo) bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.ownsLocked(session) {
-		s.dropQueuedLocked(session, false)
+	if !s.ownsLocked(session) {
+		return
 	}
+	if match == nil {
+		s.dropQueuedLocked(session, false)
+		return
+	}
+	packets := session.packets[:0]
+	selections := session.selections[:0]
+	count, selectionBytes := 0, 0
+	var bytes uint64
+	for i, packet := range session.packets {
+		selection := session.selections[i]
+		if match(packet) {
+			count++
+			bytes += uint64(len(packet.Packet.Data()))
+			if selection != nil {
+				selectionBytes += selection.Bytes()
+				bytes += uint64(selection.Bytes())
+			}
+		} else {
+			packets = append(packets, packet)
+			selections = append(selections, selection)
+		}
+	}
+	clear(session.packets[len(packets):])
+	clear(session.selections[len(selections):])
+	session.packets = packets
+	session.selections = selections
+	session.queuedBytes -= bytes
+	session.heldBytes -= bytes
+	session.heldPackets -= count
+	session.queuedSelectionBytes -= selectionBytes
+	session.selectionBytes -= selectionBytes
+	s.stats.RetainedBytes -= bytes
+	s.stats.TotalPackets -= count
+	s.stats.RetainedSelectionBytes -= uint64(selectionBytes)
+	s.stats.DiscardedPackets += uint64(count)
 }
 func (s *MailBufferStore) expireLocked(now time.Time, events *[]mailBufferLoss) {
 	for session := range s.sessions {
@@ -385,37 +503,102 @@ func (s *MailBufferStore) Stats() EmailTCPBufferStats {
 // Abort does not revoke an already admitted external forwarding call; Release
 // must run after that owner stops using both originals and associated content.
 type MailBufferLease struct {
-	store        *MailBufferStore
-	session      *MailBufferSession
-	packets      []capture.PacketInfo
-	bytes        uint64
-	contentBytes int
-	once         sync.Once
+	store          *MailBufferStore
+	session        *MailBufferSession
+	packets        []capture.PacketInfo
+	selections     []MailSelectionSnapshot
+	common         MailSelectionSnapshot
+	selectionBytes int
+	bytes          uint64
+	contentBytes   int
+	once           sync.Once
 }
 
 func (s *MailBufferStore) Acquire(session *MailBufferSession, contentBytes int) *MailBufferLease {
+	return s.AcquireMatching(session, contentBytes, nil)
+}
+
+// AcquireMatching detaches only original packets belonging to this completion.
+// match must be a pure, nonblocking predicate over immutable packet facts.
+func (s *MailBufferStore) AcquireMatching(session *MailBufferSession, contentBytes int, match func(capture.PacketInfo) bool) *MailBufferLease {
 	s.mu.Lock()
 	var events []mailBufferLoss
 	defer func() { s.unlockNotify(events) }()
 	if !s.ownsLocked(session) || session.failed {
 		return nil
 	}
-	if contentBytes < 0 || contentBytes > s.cfg.MaxContentBytes-session.contentBytes || uint64(max(0, contentBytes)) > math.MaxUint64-s.stats.InFlightContentBytes {
+	if contentBytes < 0 || contentBytes > s.cfg.MaxContentBytes-session.contentBytes-session.selectionBytes || uint64(max(0, contentBytes)) > math.MaxUint64-s.stats.InFlightContentBytes {
 		s.abortLocked(session, "metadata_limit", &events)
 		return nil
 	}
-	if len(session.packets) == 0 {
+	limit := s.cfg.MaxContentBytes - session.contentBytes - session.selectionBytes - contentBytes
+	var packets, remaining []capture.PacketInfo
+	var selections, remainingSelections []MailSelectionSnapshot
+	var common MailSelectionSnapshot
+	var selectedBytes uint64
+	selectionBytes := 0
+	for i, packet := range session.packets {
+		selection := session.selections[i]
+		if match != nil && !match(packet) {
+			remaining = append(remaining, packet)
+			remainingSelections = append(remainingSelections, selection)
+			continue
+		}
+		packets = append(packets, packet)
+		selections = append(selections, selection)
+		selectedBytes += uint64(len(packet.Packet.Data()))
+		if selection != nil {
+			selectionBytes += selection.Bytes()
+			selectedBytes += uint64(selection.Bytes())
+			if common == nil {
+				common = selection
+			} else {
+				merged, err := common.Intersect(selection, limit)
+				if err != nil || merged == nil {
+					s.abortLocked(session, "selection_limit", &events)
+					return nil
+				}
+				common = merged
+			}
+		}
+	}
+	if len(packets) == 0 {
 		return nil
 	}
-	lease := &MailBufferLease{store: s, session: session, packets: session.packets, bytes: session.queuedBytes, contentBytes: contentBytes}
-	session.packets = nil
-	session.queuedBytes = 0
+	commonBytes := 0
+	if common != nil {
+		commonBytes = common.Bytes()
+	}
+	if commonBytes < 0 || commonBytes > limit || uint64(commonBytes) > s.cfg.MaxSessionBytes-session.heldBytes || uint64(commonBytes) > s.cfg.MaxBytes-s.stats.RetainedBytes {
+		s.abortLocked(session, "selection_limit", &events)
+		return nil
+	}
+	lease := &MailBufferLease{store: s, session: session, packets: packets, selections: selections, common: common, bytes: selectedBytes + uint64(commonBytes), selectionBytes: selectionBytes + commonBytes, contentBytes: contentBytes}
+	clear(session.packets)
+	clear(session.selections)
+	session.packets = remaining
+	session.selections = remainingSelections
+	session.queuedBytes -= selectedBytes
+	session.queuedSelectionBytes -= selectionBytes
 	session.leases++
 	session.contentBytes += contentBytes
-	s.stats.InFlightPackets += len(lease.packets)
+	session.selectionBytes += commonBytes
+	session.heldBytes += uint64(commonBytes)
+	s.stats.RetainedBytes += uint64(commonBytes)
+	s.stats.RetainedSelectionBytes += uint64(commonBytes)
+	s.stats.InFlightPackets += len(packets)
 	s.stats.InFlightBytes += lease.bytes
+	s.stats.InFlightSelectionBytes += uint64(lease.selectionBytes)
 	s.stats.InFlightContentBytes += uint64(contentBytes)
 	return lease
+}
+
+// Selection returns the packet-local and completion-common immutable evidence.
+func (l *MailBufferLease) Selection(index int) (MailSelectionSnapshot, MailSelectionSnapshot) {
+	if l == nil || index < 0 || index >= len(l.selections) {
+		return nil, nil
+	}
+	return l.selections[index], l.common
 }
 func (l *MailBufferLease) Packets() []capture.PacketInfo {
 	if l == nil {
@@ -423,6 +606,25 @@ func (l *MailBufferLease) Packets() []capture.PacketInfo {
 	}
 	return l.packets
 }
+
+// Discard records an intentional non-match once for this detached original.
+// The quota reservation remains owned by the lease until Release, including
+// while another contribution is blocked in an external forwarding call.
+func (l *MailBufferLease) Discard(index int) {
+	if l == nil {
+		return
+	}
+	s := l.store
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if index < 0 || index >= len(l.packets) || l.packets[index].Packet == nil {
+		return
+	}
+	l.packets[index] = capture.PacketInfo{}
+	l.selections[index] = nil
+	s.stats.DiscardedPackets++
+}
+
 func (l *MailBufferLease) Release() {
 	if l == nil {
 		return
@@ -437,13 +639,19 @@ func (l *MailBufferLease) Release() {
 		s.stats.InFlightPackets -= count
 		s.stats.InFlightBytes -= l.bytes
 		s.stats.InFlightContentBytes -= uint64(l.contentBytes)
+		s.stats.RetainedSelectionBytes -= uint64(l.selectionBytes)
+		s.stats.InFlightSelectionBytes -= uint64(l.selectionBytes)
 		session := l.session
 		session.heldPackets -= count
 		session.heldBytes -= l.bytes
 		session.leases--
 		session.contentBytes -= l.contentBytes
+		session.selectionBytes -= l.selectionBytes
 		clear(l.packets)
 		l.packets = nil
+		clear(l.selections)
+		l.selections = nil
+		l.common = nil
 		s.retireLocked(session)
 	})
 }

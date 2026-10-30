@@ -10,6 +10,9 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/captureadapter"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
+	"github.com/endorses/lippycat/internal/pkg/protocolmeta"
+	"github.com/endorses/lippycat/internal/pkg/voip/capturepolicy"
+	"google.golang.org/protobuf/proto"
 )
 
 // RecordEmailLoss keeps semantic loss notices separate from the known number
@@ -26,6 +29,50 @@ func (h *Hunter) RecordEmailLoss(reason string, packets uint64) {
 // ForwardEmailPacket retains original source identity through the same observed
 // packet producer and current capture-policy checks used by immediate forwarding.
 func (h *Hunter) ForwardEmailPacket(info capture.PacketInfo, metadata *data.PacketMetadata) error {
+	return h.forwardEmailPacket(info, metadata, nil)
+}
+
+// forwardSelectedEmailPacket preserves capture-time selecting evidence until the
+// producer seals custody. Ordinary predicate lifetimes never become signed
+// capture artifacts or acquire authorization from transported metadata.
+func (h *Hunter) forwardSelectedEmailPacket(info capture.PacketInfo, metadata *data.PacketMetadata, proof, direct capturepolicy.FilterSelectionProof, localGuard func() bool) error {
+	flow, _ := protocolmeta.EnrichForReassembly(info.Packet)
+	if flow != nil {
+		if metadata != nil {
+			metadata = proto.Clone(metadata).(*data.PacketMetadata)
+		} else {
+			metadata = &data.PacketMetadata{}
+		}
+		metadata.SrcIp, metadata.DstIp = flow.SrcIp, flow.DstIp
+		metadata.SrcPort, metadata.DstPort, metadata.Transport = flow.SrcPort, flow.DstPort, flow.Transport
+		metadata.Protocol = "SMTP"
+	}
+	return h.forwardEmailPacket(info, metadata, func(env *pipeline.PacketEnvelope) bool {
+		if h.applicationFilter == nil || localGuard != nil && !localGuard() {
+			return false
+		}
+		matched, ids := h.applicationFilter.CurrentSelection(proof)
+		if !matched {
+			return false
+		}
+		env.MatchedFilterIDs = ids
+		if len(ids) > 0 {
+			env.Stages = env.Stages.With(pipeline.StageFiltered)
+		}
+		env.DirectMatchedFilterIDs = nil
+		env.InheritedMatchedFilterIDs = nil
+		for _, id := range ids {
+			if _, ok := direct[id]; ok {
+				env.DirectMatchedFilterIDs = append(env.DirectMatchedFilterIDs, id)
+			} else {
+				env.InheritedMatchedFilterIDs = append(env.InheritedMatchedFilterIDs, id)
+			}
+		}
+		return true
+	})
+}
+
+func (h *Hunter) forwardEmailPacket(info capture.PacketInfo, metadata *data.PacketMetadata, selection func(*pipeline.PacketEnvelope) bool) error {
 	if info.Packet == nil {
 		return fmt.Errorf("cannot forward nil email packet")
 	}
@@ -55,6 +102,9 @@ func (h *Hunter) ForwardEmailPacket(info capture.PacketInfo, metadata *data.Pack
 	env.Source.ObservationDomain, env.Source.ObservationDomainKnown = scope.ObservationDomain()
 	if !env.Source.ObservationDomainKnown {
 		env.Source.ObservationDomain, env.Source.ObservationDomainKnown = h.captureObservationDomain(info.Interface)
+	}
+	if selection != nil {
+		env.CurrentCaptureSelection = func() bool { return selection(env) }
 	}
 	full, err := manager.AddObservedPacket(env)
 	if err != nil {

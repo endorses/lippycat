@@ -23,6 +23,13 @@ type SMTPMessageHandler interface {
 	HandleSMTPLine(line string, metadata *types.EmailMetadata, sessionID string, flow gopacket.Flow)
 }
 
+// smtpCompletedMessageHandler receives the exact ordered byte frontier. Native
+// hunter owners use it to keep later transactions out of asynchronous leases.
+type smtpCompletedMessageHandler interface {
+	HandleSMTPComplete(*types.EmailMetadata, int64, int64, int64, int64)
+	HandleSMTPReset(*types.EmailMetadata, int64)
+}
+
 // SMTPStream represents a TCP stream that processes SMTP protocol.
 type SMTPStream struct {
 	reader       io.ReadCloser
@@ -88,7 +95,14 @@ func (s *SMTPStream) retainLine(bytes int64) bool {
 func (s *SMTPStream) notify(line string, metadata *types.EmailMetadata, release bool) bool {
 	return s.safeReader.handoff(s.safeReader.consumed, release, func() {
 		if s.factory != nil && s.factory.handler != nil {
-			s.factory.handler.HandleSMTPLine(line, metadata, s.sessionID, s.flow)
+			if completed, ok := s.factory.handler.(smtpCompletedMessageHandler); ok && metadata.Command == "DATA_COMPLETE" && s.session != nil {
+				clientBegin, serverBegin, serverEnd := s.session.completedRange(s.dataEnd)
+				completed.HandleSMTPComplete(metadata, clientBegin, s.safeReader.consumed, serverBegin, serverEnd)
+			} else if scoped, ok := s.factory.handler.(smtpCompletedMessageHandler); ok && !s.isFromServer && (metadata.Command == "RSET" || metadata.Command == "QUIT") {
+				scoped.HandleSMTPReset(metadata, s.safeReader.consumed)
+			} else {
+				s.factory.handler.HandleSMTPLine(line, metadata, s.sessionID, s.flow)
+			}
 		}
 	})
 }

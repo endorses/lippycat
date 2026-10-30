@@ -345,6 +345,10 @@ lc hunt dns --no-filter-policy allow \
 
 Email hunter mode selects complete plaintext SMTP transactions and forwards their retained original packets to the processor. The default SMTP ports are `25,587`.
 
+Remote email-address selectors match the completed SMTP envelope sender and every recipient; subject selectors match the unfolded Subject header. Remote email and per-packet IP matches combine with OR, and local content filters must also match. The default empty-policy behavior is deny; `--no-filter-policy allow` permits an explicitly empty remote policy. Rules added or re-added after a contribution was captured cannot select its historical bytes. Selection is checked again at producer admission and batch sealing.
+
+Original packets remain bounded by the configured mail buffer limits, including retained selection metadata. Delayed completion and reset callbacks preserve later queued transactions. A raw packet spanning a completed transaction boundary aborts that mail generation because bytes belonging to different transactions cannot be separated while preserving the original packet.
+
 Explicit `imap`, `pop3` and `all` modes, IMAP/POP3 port options, mailbox/command filters and implicit TLS ports fail startup until those hunter paths are implemented. STARTTLS ciphertext is unavailable for plaintext content filtering.
 
 **Email-Specific Flags:**

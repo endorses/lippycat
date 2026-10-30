@@ -99,6 +99,7 @@ type ApplicationFilter struct {
 	gpuSIPURIACBuilt               bool // Whether GPU has SIPURI AC automaton built
 	selectionFingerprints          map[string][32]byte
 	selectionDefinitions           map[string][32]byte
+	mailSelectionRules             []mailSelectionRule
 	unfilteredSelectionFingerprint [32]byte
 	noFilterPolicy                 NoFilterPolicy // Policy when no filters are configured (allow/deny)
 }
@@ -261,6 +262,7 @@ func (af *ApplicationFilter) UpdateFiltersChecked(filters []*management.Filter) 
 	af.policyPublished = true
 
 	af.updateSelectionFingerprintsLocked(filters)
+	af.updateMailSelectionRulesLocked(filters)
 	af.updateRADIUSFiltersLocked(filters)
 
 	// Clear existing

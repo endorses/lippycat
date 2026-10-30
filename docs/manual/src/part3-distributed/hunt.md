@@ -361,6 +361,10 @@ sudo lc hunt tls --no-filter-policy allow --processor processor:55555 -i eth0 \
 
 Captures plaintext SMTP transactions with local sender, recipient and subject filtering. The default ports are `25,587`. IMAP, POP3, `all`, mailbox/command filters and implicit TLS ports are currently unsupported and fail startup before capture or the optional debug listener starts.
 
+Remote email-address selectors match the completed SMTP envelope sender and every recipient; subject selectors match the unfolded Subject header. Remote email and per-packet IP matches combine with OR, and local content filters must also match. The default empty-policy behavior is deny; `--no-filter-policy allow` permits an explicitly empty remote policy. Rules added or re-added after a contribution was captured cannot select its historical bytes. Selection is checked again at producer admission and batch sealing.
+
+Original packets remain bounded by the configured mail buffer limits, including retained selection metadata. Delayed completion and reset callbacks preserve later queued transactions. A raw packet spanning a completed transaction boundary aborts that mail generation because bytes belonging to different transactions cannot be separated while preserving the original packet.
+
 SMTP-only email hunter with sender filtering:
 
 <!-- i18n:skip -->

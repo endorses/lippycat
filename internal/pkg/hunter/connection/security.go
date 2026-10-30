@@ -28,11 +28,15 @@ func ValidateAPIKey(key string) error {
 // ValidateSecurityConfig loads credential files before any capture or store is
 // opened. Dialing repeats validation so reconnects do not ignore changed files.
 func ValidateSecurityConfig(config Config) error {
+	productionMode, err := tlsutil.ValidateProductionMode()
+	if err != nil {
+		return err
+	}
 	if err := ValidateAPIKey(config.APIKey); err != nil {
 		return err
 	}
 	if !config.TLSEnabled {
-		if tlsutil.ProductionMode() {
+		if productionMode {
 			return errors.New("LIPPYCAT_PRODUCTION=true does not allow insecure hunter connections")
 		}
 		if config.APIKey != "" {
@@ -43,7 +47,7 @@ func ValidateSecurityConfig(config Config) error {
 		}
 		return nil
 	}
-	_, err := tlsutil.BuildClientCredentials(tlsutil.ClientConfig{
+	_, err = tlsutil.BuildClientCredentials(tlsutil.ClientConfig{
 		CAFile: config.TLSCAFile, CertFile: config.TLSCertFile,
 		KeyFile: config.TLSKeyFile, SkipVerify: config.TLSSkipVerify,
 		ServerNameOverride: config.TLSServerNameOverride,

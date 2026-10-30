@@ -15,7 +15,6 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/failover"
 	"github.com/endorses/lippycat/internal/pkg/hunter"
 	"github.com/endorses/lippycat/internal/pkg/logger"
-	"github.com/endorses/lippycat/internal/pkg/tlsutil"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )
@@ -37,6 +36,9 @@ Example:
   lc hunt --processor 192.168.1.100:55555 --interface eth0
   lc hunt --processor processor:55555 --id edge-01`,
 	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
+		if _, err := cmdutil.ResolveSecurityTransport(viper.GetViper(), eventPolicyFlags, "hunter", false); err != nil {
+			return err
+		}
 		if _, err := resolveHunterResources(hunter.Config{}); err != nil {
 			return err
 		}
@@ -108,6 +110,9 @@ var (
 )
 
 func init() {
+	cmdutil.InstallSecurityFlagErrors(HuntCmd)
+	_ = viper.BindEnv("hunter.tls.skip_verify", "LIPPYCAT_HUNTER_TLS_SKIP_VERIFY")
+	_ = viper.BindEnv("hunter.insecure", "LIPPYCAT_HUNTER_INSECURE")
 	eventPolicyFlags = HuntCmd.PersistentFlags()
 	eventconfig.Register(eventPolicyFlags)
 	// Processor selectors (persistent so subcommands inherit them).
@@ -148,8 +153,8 @@ func init() {
 	HuntCmd.PersistentFlags().String("api-key", "", "Processor API key (prefer LIPPYCAT_HUNTER_API_KEY to avoid shell history)")
 	HuntCmd.PersistentFlags().StringVar(&tlsKeyFile, "tls-key", "", "Path to client TLS key (for mutual TLS)")
 	HuntCmd.PersistentFlags().StringVar(&tlsCAFile, "tls-ca", "", "Path to CA certificate for server verification")
-	HuntCmd.PersistentFlags().BoolVar(&tlsSkipVerify, "tls-skip-verify", false, "Skip TLS certificate verification (INSECURE - testing only)")
-	HuntCmd.PersistentFlags().BoolVar(&insecureAllowed, "insecure", false, "Allow insecure connections without TLS (must be explicitly set)")
+	cmdutil.RegisterSecurityBoolFlag(HuntCmd.PersistentFlags(), &tlsSkipVerify, "tls-skip-verify", "hunter.tls.skip_verify", "Skip TLS certificate verification (INSECURE - testing only)")
+	cmdutil.RegisterSecurityBoolFlag(HuntCmd.PersistentFlags(), &insecureAllowed, "insecure", "hunter.insecure", "Allow insecure connections without TLS (must be explicitly set)")
 
 	// ESP-NULL Decapsulation (persistent for voip subcommand)
 	HuntCmd.PersistentFlags().BoolVar(&espNull, "esp-null", false, "Assume all ESP traffic is NULL-encrypted (skip content heuristics)")
@@ -231,13 +236,9 @@ func runHunt(cmd *cobra.Command, args []string) error {
 func runHuntProtocol(cmd *cobra.Command, args []string, protocol, effectiveBPF string, configure func(*hunter.Config)) error {
 	logger.Info("Starting lippycat in hunter mode", "protocol", protocol)
 
-	// Production mode enforcement: check early before creating config
-	productionMode := tlsutil.ProductionMode()
-	if productionMode {
-		if cmdutil.GetBoolConfig("insecure", insecureAllowed) {
-			return fmt.Errorf("LIPPYCAT_PRODUCTION=true does not allow --insecure flag")
-		}
-		logger.Info("Production mode: TLS encryption enforced")
+	_, securityErr := cmdutil.ResolveSecurityTransport(viper.GetViper(), eventPolicyFlags, "hunter", false)
+	if securityErr != nil {
+		return securityErr
 	}
 
 	// Get configuration (flags override config file)

@@ -485,9 +485,11 @@ errors; explicitly omitting the store loses restart continuity. Activity is pers
 at the next maintenance commit, so crash recovery uses the last durable retention
 boundary.
 
+Processor transport switches use `--insecure`, `LIPPYCAT_PROCESSOR_INSECURE`, or YAML `processor.insecure`, and `--tls-client-auth`, `LIPPYCAT_PROCESSOR_TLS_CLIENT_AUTH`, or `processor.tls.client_auth`. Explicit flags, including `=false`, override the documented environment variable, then YAML, then the default `false`. Values must be full `true` or `false`, case-insensitively without whitespace; YAML booleans are also accepted. The root YAML `insecure` key is a fallback only when `processor.insecure` is absent; opposite valid file values are rejected even with a higher-priority override. See [transport security settings](../../docs/SECURITY.md#transport-security-settings) for validation and compatibility details.
+
 ### Production Mode Enforcement
 
-Set `LIPPYCAT_PRODUCTION=true` to block the `--insecure` flag and require mutual authentication:
+Set `LIPPYCAT_PRODUCTION=true` to block the `--insecure` flag and require mutual authentication. The environment variable accepts `true` or `false` case-insensitively after trimming whitespace. Unset, empty, or whitespace-only values disable production mode; any other nonempty value stops startup without printing that value:
 
 ```bash
 export LIPPYCAT_PRODUCTION=true

@@ -41,3 +41,14 @@ func TestNewValidatesSecurityBeforePersistentState(t *testing.T) {
 		})
 	}
 }
+
+func TestHunterRejectsMalformedProductionBeforePersistentState(t *testing.T) {
+	t.Setenv("LIPPYCAT_PRODUCTION", "sensitive-invalid")
+	root := filepath.Join(t.TempDir(), "persistent")
+	h, err := New(Config{HunterID: "edge", ProcessorAddr: "processor:55555", EventSpoolDir: root})
+	require.Nil(t, h)
+	require.ErrorContains(t, err, "LIPPYCAT_PRODUCTION must be true or false")
+	require.NotContains(t, err.Error(), "sensitive-invalid")
+	_, statErr := os.Stat(root)
+	require.ErrorIs(t, statErr, os.ErrNotExist)
+}

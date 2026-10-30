@@ -31,14 +31,33 @@ type ClientConfig struct {
 	UseSystemCertPool  bool   // Use system certificate pool as fallback
 }
 
-// ProductionMode reports whether production transport restrictions are enabled.
+// ValidateProductionMode parses the common transport policy without disclosing
+// an invalid environment value. Empty (including whitespace) preserves the
+// disabled default; nonempty values must be true or false, ignoring case.
+func ValidateProductionMode() (bool, error) {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("LIPPYCAT_PRODUCTION"))) {
+	case "", "false":
+		return false, nil
+	case "true":
+		return true, nil
+	default:
+		return false, fmt.Errorf("LIPPYCAT_PRODUCTION must be true or false")
+	}
+}
+
+// ProductionMode preserves the boolean API for callers that cannot return an
+// error. Invalid configuration enables restrictions rather than plaintext.
 func ProductionMode() bool {
-	return strings.EqualFold(strings.TrimSpace(os.Getenv("LIPPYCAT_PRODUCTION")), "true")
+	enabled, err := ValidateProductionMode()
+	return enabled || err != nil
 }
 
 // BuildServerCredentials creates TLS credentials for a gRPC server
 // Supports optional mutual TLS (mTLS) with client certificate verification
 func BuildServerCredentials(config ServerConfig) (credentials.TransportCredentials, error) {
+	if _, err := ValidateProductionMode(); err != nil {
+		return nil, err
+	}
 	if config.CertFile == "" || config.KeyFile == "" {
 		return nil, fmt.Errorf("TLS enabled but certificate or key file not specified")
 	}
@@ -94,7 +113,10 @@ func BuildServerCredentials(config ServerConfig) (credentials.TransportCredentia
 // Supports optional mutual TLS (mTLS) with client certificate authentication
 func BuildClientCredentials(config ClientConfig) (credentials.TransportCredentials, error) {
 	// Check for production mode (via environment variable)
-	productionMode := ProductionMode()
+	productionMode, err := ValidateProductionMode()
+	if err != nil {
+		return nil, err
+	}
 
 	// #nosec G402 -- InsecureSkipVerify is user-configurable, documented as testing-only
 	tlsConfig := &tls.Config{

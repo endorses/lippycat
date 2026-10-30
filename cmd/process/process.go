@@ -57,6 +57,9 @@ Examples:
     --li-delivery-tls-cert delivery.crt --li-delivery-tls-key delivery.key \
     --li-delivery-tls-ca mdf-ca.crt`,
 	PreRunE: func(cmd *cobra.Command, args []string) error {
+		if _, err := cmdutil.ResolveSecurityTransport(viper.GetViper(), filterStoreFlags, "processor", true); err != nil {
+			return err
+		}
 		if err := debugserver.StartPprofFromConfig(
 			cmdutil.GetStringConfig("processor.debug_listen", debugListen),
 			cmdutil.GetBoolConfig("processor.debug_allow_non_loopback", debugAllowNonLoopback),
@@ -156,6 +159,9 @@ var (
 )
 
 func init() {
+	cmdutil.InstallSecurityFlagErrors(ProcessCmd)
+	_ = viper.BindEnv("processor.tls.client_auth", "LIPPYCAT_PROCESSOR_TLS_CLIENT_AUTH")
+	_ = viper.BindEnv("processor.insecure", "LIPPYCAT_PROCESSOR_INSECURE")
 	// Required flags
 	ProcessCmd.Flags().StringVarP(&listenAddr, "listen", "l", fmt.Sprintf(":%d", constants.DefaultGRPCPort), "Listen address for hunter connections (host:port)")
 
@@ -200,8 +206,8 @@ func init() {
 	ProcessCmd.Flags().StringVar(&tlsCertFile, "tls-cert", "", "Path to server TLS certificate")
 	ProcessCmd.Flags().StringVar(&tlsKeyFile, "tls-key", "", "Path to server TLS key")
 	ProcessCmd.Flags().StringVar(&tlsCAFile, "tls-ca", "", "Path to CA certificate for client verification (mutual TLS)")
-	ProcessCmd.Flags().BoolVar(&tlsClientAuth, "tls-client-auth", false, "Require client certificate authentication (mutual TLS)")
-	ProcessCmd.Flags().BoolVar(&insecureAllowed, "insecure", false, "Allow insecure connections without TLS (must be explicitly set)")
+	cmdutil.RegisterSecurityBoolFlag(ProcessCmd.Flags(), &tlsClientAuth, "tls-client-auth", "processor.tls.client_auth", "Require client certificate authentication (mutual TLS)")
+	cmdutil.RegisterSecurityBoolFlag(ProcessCmd.Flags(), &insecureAllowed, "insecure", "processor.insecure", "Allow insecure connections without TLS (must be explicitly set)")
 
 	// API Key Authentication
 	ProcessCmd.Flags().BoolVar(&apiKeyAuthEnabled, "api-key-auth", false, "Enable API key authentication (config file required for keys)")
@@ -319,16 +325,9 @@ func init() {
 func runProcess(cmd *cobra.Command, args []string) error {
 	logger.Info("Starting lippycat in processor mode")
 
-	// Production mode enforcement: check early before creating config
-	productionMode := os.Getenv("LIPPYCAT_PRODUCTION") == "true"
-	if productionMode {
-		if cmdutil.GetBoolConfig("insecure", insecureAllowed) {
-			return fmt.Errorf("LIPPYCAT_PRODUCTION=true does not allow --insecure flag")
-		}
-		if !tlsClientAuth && !viper.GetBool("processor.tls.client_auth") {
-			return fmt.Errorf("LIPPYCAT_PRODUCTION=true requires mutual TLS (--tls-client-auth)")
-		}
-		logger.Info("Production mode: TLS mutual authentication enforced")
+	security, securityErr := cmdutil.ResolveSecurityTransport(viper.GetViper(), filterStoreFlags, "processor", true)
+	if securityErr != nil {
+		return securityErr
 	}
 
 	// Build per-call PCAP config if enabled
@@ -490,11 +489,11 @@ func runProcess(cmd *cobra.Command, args []string) error {
 		TunnelingDebounce:           tunnelingDebounceDuration,
 		EnableDetection:             cmdutil.GetBoolConfig("processor.enable_detection", enableDetection),
 		// TLS configuration (enabled by default unless --insecure is set)
-		TLSEnabled:    !cmdutil.GetBoolConfig("insecure", insecureAllowed),
+		TLSEnabled:    !security.Insecure,
 		TLSCertFile:   cmdutil.GetStringConfig("processor.tls.cert_file", tlsCertFile),
 		TLSKeyFile:    cmdutil.GetStringConfig("processor.tls.key_file", tlsKeyFile),
 		TLSCAFile:     cmdutil.GetStringConfig("processor.tls.ca_file", tlsCAFile),
-		TLSClientAuth: cmdutil.GetBoolConfig("processor.tls.client_auth", tlsClientAuth),
+		TLSClientAuth: security.ClientAuth,
 		// API Key Authentication
 		AuthConfig: authConfig,
 		// Virtual interface configuration

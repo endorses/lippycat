@@ -349,6 +349,9 @@ type Processor struct {
 
 // New creates a new processor instance
 func New(config Config) (_ *Processor, constructorErr error) {
+	if _, err := validateProcessorSecurityConfig(config); err != nil {
+		return nil, err
+	}
 	if config.LITaskFilterDistributionScope == "" {
 		config.LITaskFilterDistributionScope = "distributed"
 	}

@@ -59,9 +59,6 @@ func runFile(cmd *cobra.Command, args []string) {
 		}
 	}
 
-	// Set TLS configuration in viper for use by TUI components (if user switches to remote mode)
-	configureTLSViper(cmd)
-
 	// Validate TLS keylog if specified
 	if fileTLSKeylog != "" {
 		decryptConfig := tls.DecryptConfig{
@@ -98,17 +95,17 @@ func runFile(cmd *cobra.Command, args []string) {
 	}
 
 	// Create TUI model for offline file mode
-	// Pass insecureAllowed so TLS settings work if user switches to remote mode in TUI
+	// Pass the checked transport policy for later remote switching in the TUI.
 	model := tui.NewModel(
 		bufferSize,
 		maxCalls,
 		"", // interfaceName - not used for file mode
 		fileFilter,
-		args,            // pcapFiles - all files from args
-		false,           // promiscuous - not applicable
-		false,           // startInRemoteMode
-		"",              // nodesFilePath
-		insecureAllowed, // insecure - passed for remote mode switching
+		args,                                // pcapFiles - all files from args
+		false,                               // promiscuous - not applicable
+		false,                               // startInRemoteMode
+		"",                                  // nodesFilePath
+		!viper.GetBool("watch.tls.enabled"), // insecure - passed for remote mode switching
 	)
 
 	failed := false

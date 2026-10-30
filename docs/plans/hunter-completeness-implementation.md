@@ -2,7 +2,7 @@
 
 Date: 2026-10-30
 
-Status: In progress; configuration, authentication, capture activation, attribution, pacing, effective-policy projection, capture records and selected-file alias increments verified
+Status: In progress; configuration, authentication, capture activation, attribution, pacing, effective-policy projection, capture records, selected-file aliases and role transport preflight increments verified
 
 Branch: `main`
 
@@ -196,6 +196,9 @@ Primary files: [root variants](../../cmd/root_hunter.go),
 - [x] Normalize those aliases within the selected file before runtime settings are consumed, preserving typed duplicates, explicit false/zero/null leaves, snapshot identity and higher-priority overrides. Document the file-only boundary separately from environment alias handling.
 - [ ] Validate all resolved types, ranges, cross-field relationships, duration/byte multiplication and allocation overflow before capture, stores or retry loops. Reject negative batch capacity as an error instead of allowing a channel-allocation panic.
 - [ ] Validate interface/backend selection and TLS roots/client certificate-key pairs early. Normalize the production boolean case-insensitively and reject insecure production combinations before activation.
+- [x] Resolve the role's `insecure`, hunter/watch `tls.skip_verify` and tap/processor `tls.client_auth` switches with strict boolean input and explicit-false precedence. Preserve compatible root `insecure` file fallback without letting generic getters mask the role's canonical setting.
+- [x] Reject malformed production mode at hunt/tap/process/watch CLI preflight and hunter/processor library construction; enforce the existing production TLS/mTLS rules before their debug listeners, capture, stores or output initialization. Keep the broader direct-client egress audit separate.
+- [ ] Apply the same production plaintext/verification policy to typed gRPC management, remote-capture and processor routing clients before dial, registration mutation, pool/callback access or recovered-event store initialization; recheck reconnect paths without imposing a new client-certificate requirement.
 - [x] Preserve verified TLS/mTLS for reliable raw delivery and the current TLS 1.3 floor. Record and test any explicit verified TLS 1.2 interoperability decision before changing the supported security policy; never weaken it automatically to connect a peer.
 - [x] Add a hunter API-key setting with 1–4,096 printable ASCII bytes; redact before formatting errors and attach `x-api-key` to registration, heartbeat, filters, policy/media controls, packet/event streams and reconnect RPCs. Keep credential use within the required transport policy.
 - [ ] Expose requested/effective values, units, scope and active/inapplicable/unsupported status in configuration diagnostics without secrets.
@@ -622,7 +625,7 @@ focused ownership/publication/writer race suites, `make manual-check` and
 all-edition `make manual`. CUDA device checks and privileged live capture remain
 unexecuted. The rest of this plan remains open as marked above.
 
-### Selected-file alias increment
+### Selected-file alias increment (`10e93377`)
 
 The selected-file layer now recursively combines the four root/hunter alias
 families before publishing runtime configuration. Complementary leaves and
@@ -658,3 +661,55 @@ consumer race tests, and the root configuration hook tests executed separately
 under all six role tags. The hook tests observe normalized aliases and sanitized
 conflict failures before publication. No dependency, wire or storage format
 changes are introduced.
+
+### Transport switches and production preflight increment
+
+Canonical role `insecure` values now reach the checked runtime configuration;
+changed CLI flags (including explicit false) outrank documented environment
+values, the selected file and defaults. Hunter/watch skip-verification and
+tap/processor client-authentication switches use the same checked boundary.
+Boolean flags retain their existing names, help types and bare-flag behavior,
+but require full case-insensitive true/false. These switches also accept native
+YAML booleans; numbers, abbreviations, surrounding whitespace, empty values,
+null and collections are rejected when selected. This is not a general boolean
+parser migration.
+
+The legacy root `insecure` remains a file-only fallback. Identical valid root and
+canonical values are accepted; opposite valid values are a configuration conflict
+even under a higher-priority override. Invalid lower-priority leaves can still be
+overridden by valid higher-priority settings. Selected-file metadata retains
+only parsed valid/invalid boolean states, not raw values or credentials. Direct
+Viper fixtures retain their existing supported configuration path without
+mistaking bound flag values for file declarations.
+
+Production mode accepts trimmed case-insensitive true/false; unset, empty and
+whitespace-only values remain disabled. Other nonempty values produce a safe
+configuration error. The legacy boolean production helper fails closed on such
+errors. Hunter connection validation and shared TLS builders use the checked
+parser. Processor construction validates the existing TLS/mTLS requirements and
+configured credentials before managed stores/output; startup rechecks before
+recovery/listening. API keys still do not replace the existing production server
+mTLS requirement. TLS 1.3 and client verification remain unchanged.
+
+Hunt/tap/process check their transport switches and production policy before
+debug startup. Every watch mode uses checked values before TUI/capture setup so
+later remote switching retains the same policy. A broader audit of direct gRPC
+client constructors, routing reconnects and recovered-event initialization remains
+open under the separate task above; this increment does not assert those branches
+are already protected.
+
+Focused all-tag and race suites cover helper/CLI precedence, malformed/null input,
+selected-file replacement, safe flag errors, namespaced checked-config consumption,
+pre-debug failures, every watch mode and server/client credential boundaries.
+The root flag regression first observed numeric booleans accepted and now verifies
+rejection without flag mutation for hunt/tap/process. The production integration
+regression now requires constructor rejection before state-directory creation,
+including mixed-case values, rather than allowing construction until Start.
+Positive TLS fixtures use real certificates for the earlier credential check.
+
+`make GOFLAGS=-p=2 test` passes all-tag and LI suites;
+`make GOFLAGS=-p=2 build-matrix verify-no-li` passes. No dependency, wire or
+storage format changes are introduced. CUDA device checks remain unexecuted.
+Command/security references and both manual translations describe the migration;
+`make manual-check manual` passes 47 tests, covers all 6,022 current messages in
+German/Catalan and builds all three editions.

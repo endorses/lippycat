@@ -419,7 +419,9 @@ Lippycat does not currently implement CRL or OCSP checking. To revoke a compromi
 
 ## Production Mode {#production-mode}
 
-Setting the `LIPPYCAT_PRODUCTION` environment variable blocks insecure operation:
+`LIPPYCAT_PRODUCTION` accepts `true` or `false` case-insensitively after trimming whitespace. Unset, empty, or whitespace-only values disable production mode; any other nonempty value stops startup without printing that value. Production mode blocks plaintext transport and skipped certificate verification. Processor and tap serving require mutual TLS, including client-certificate authentication; API keys do not replace that requirement.
+
+Enable production mode with:
 
 <!-- i18n:skip -->
 
@@ -427,7 +429,7 @@ Setting the `LIPPYCAT_PRODUCTION` environment variable blocks insecure operation
 export LIPPYCAT_PRODUCTION=true
 ```
 
-With this set, any attempt to use `--insecure` is rejected at startup:
+With production mode enabled, any attempt to use `--insecure` is rejected at startup:
 
 <!-- i18n:skip -->
 
@@ -446,7 +448,9 @@ Environment="LIPPYCAT_PRODUCTION=true"
 ExecStart=/usr/local/bin/lc process --listen :55555 --config /etc/lippycat/config.yaml
 ```
 
-Without `--insecure` and without TLS certificates, nodes refuse to start — there is no silent fallback to cleartext.
+Without an explicit insecure setting and without TLS certificates, nodes refuse to start — there is no silent fallback to cleartext. Configure `--tls-cert`, `--tls-key`, `--tls-ca`, and `--tls-client-auth` for processor and tap serving in production.
+
+See [Transport Security Booleans](../appendices/config-reference.md#transport-security-booleans) for accepted values, environment variables, explicit `false` overrides, and the legacy root-file fallback. These settings are validated before debug listeners, capture, persistent stores, or output initialization.
 
 ### Insecure Mode {#insecure-mode}
 

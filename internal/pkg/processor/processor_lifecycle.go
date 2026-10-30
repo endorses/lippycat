@@ -31,7 +31,6 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"os"
 	"syscall"
 	"time"
 
@@ -59,6 +58,13 @@ func (p *Processor) Start(ctx context.Context) (startErr error) {
 			startErr = errors.Join(startErr, p.Shutdown())
 		}
 	}()
+
+	// Repeat policy and file validation before lifecycle side effects, since
+	// environment and credential files can change after construction.
+	tlsCreds, err := validateProcessorSecurityConfig(p.config)
+	if err != nil {
+		return err
+	}
 
 	if err := p.prepareLIStorage(); err != nil {
 		return fmt.Errorf("prepare LI storage: %w", err)
@@ -173,14 +179,7 @@ func (p *Processor) Start(ctx context.Context) (startErr error) {
 		}),
 	}
 
-	// Check for production mode (via environment variable)
-	productionMode := os.Getenv("LIPPYCAT_PRODUCTION") == "true"
-
 	if p.config.TLSEnabled {
-		tlsCreds, err := p.buildTLSCredentials()
-		if err != nil {
-			return fmt.Errorf("failed to build TLS credentials: %w", err)
-		}
 		serverOpts = append(serverOpts, grpc.Creds(tlsCreds))
 
 		if p.config.TLSClientAuth {
@@ -192,9 +191,6 @@ func (p *Processor) Start(ctx context.Context) (startErr error) {
 				"recommendation", "enable TLSClientAuth for production deployments",
 				"impact", "any network client can register as hunter and access packet data")
 
-			if productionMode {
-				return fmt.Errorf("LIPPYCAT_PRODUCTION=true requires TLSClientAuth=true for mutual TLS authentication")
-			}
 		}
 	} else {
 		logger.Warn("gRPC server using insecure connection (no TLS)",
@@ -202,9 +198,6 @@ func (p *Processor) Start(ctx context.Context) (startErr error) {
 			"recommendation", "enable TLS with mutual authentication for production deployments",
 			"severity", "CRITICAL")
 
-		if productionMode {
-			return fmt.Errorf("LIPPYCAT_PRODUCTION=true requires TLS to be enabled")
-		}
 	}
 
 	// Add API key authentication if configured
@@ -219,13 +212,6 @@ func (p *Processor) Start(ctx context.Context) (startErr error) {
 			"num_keys", len(p.config.AuthConfig.APIKeys),
 			"security", "API key validation on all gRPC methods")
 
-		// In production mode, require either mTLS OR API key auth
-		if productionMode && !p.config.TLSClientAuth {
-			logger.Info("Production mode: API key authentication replaces mTLS requirement")
-		}
-	} else if productionMode && !p.config.TLSClientAuth {
-		// In production mode without mTLS, require API key auth
-		return fmt.Errorf("LIPPYCAT_PRODUCTION=true without mTLS requires API key authentication (set security.api_keys in config)")
 	}
 
 	p.grpcServer = grpc.NewServer(serverOpts...)

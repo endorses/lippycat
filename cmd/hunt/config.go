@@ -65,7 +65,7 @@ func buildHunterConfig(spec hunterConfigSpec) hunter.Config {
 		EnableVoIPFilter:           spec.enableVoIPFilter,
 		SupportedFilterTypes:       append([]string(nil), spec.protocol.SupportedFilterTypes...),
 		NoFilterPolicy:             cmdutil.GetStringConfig("hunter.no_filter_policy", noFilterPolicy),
-		TLSEnabled:                 !cmdutil.GetBoolConfig("insecure", insecureAllowed),
+		TLSEnabled:                 !cmdutil.GetBoolConfig("hunter.insecure", insecureAllowed),
 		TLSCertFile:                cmdutil.GetStringConfig("hunter.tls.cert_file", tlsCertFile),
 		TLSKeyFile:                 cmdutil.GetStringConfig("hunter.tls.key_file", tlsKeyFile),
 		TLSCAFile:                  cmdutil.GetStringConfig("hunter.tls.ca_file", tlsCAFile),
@@ -100,7 +100,12 @@ func buildHunterConfig(spec hunterConfigSpec) hunter.Config {
 }
 
 func buildHunterConfigChecked(spec hunterConfigSpec) (hunter.Config, error) {
+	security, err := cmdutil.ResolveSecurityTransport(viper.GetViper(), eventPolicyFlags, "hunter", false)
+	if err != nil {
+		return hunter.Config{}, err
+	}
 	config := buildHunterConfig(spec)
+	config.TLSEnabled, config.TLSSkipVerify = !security.Insecure, security.SkipVerify
 	key, err := resolveHunterAPIKey(viper.GetViper(), eventPolicyFlags)
 	if err != nil {
 		return hunter.Config{}, err

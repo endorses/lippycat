@@ -612,29 +612,17 @@ func TestProcessor_Shutdown_WithUpstream(t *testing.T) {
 	}
 }
 
-// TestProcessor_Start_WithTLSProductionMode tests production mode requirements
+// Start revalidates a policy changed after construction before opening a listener.
 func TestProcessor_Start_WithTLSProductionMode(t *testing.T) {
-	// Set production mode via environment variable
-	os.Setenv("LIPPYCAT_PRODUCTION", "true")
-	defer os.Unsetenv("LIPPYCAT_PRODUCTION")
-
-	processor, err := newTestProcessor(t, Config{
-		ProcessorID: "test-processor",
-		ListenAddr:  "localhost:0",
-		MaxHunters:  10,
-		TLSEnabled:  false, // Production mode requires TLS
-	})
+	t.Setenv("LIPPYCAT_PRODUCTION", "false")
+	processor, err := newTestProcessor(t, Config{ProcessorID: "test-processor", ListenAddr: "localhost:0", MaxHunters: 10})
 	require.NoError(t, err)
-
+	t.Setenv("LIPPYCAT_PRODUCTION", " TrUe ")
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-
 	err = processor.Start(ctx)
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "LIPPYCAT_PRODUCTION=true requires TLS")
-	require.NotNil(t, processor.listener)
-	_, acceptErr := processor.listener.Accept()
-	assert.ErrorIs(t, acceptErr, net.ErrClosed)
+	require.ErrorContains(t, err, "LIPPYCAT_PRODUCTION=true requires TLS")
+	require.Nil(t, processor.listener, "production rejection must precede listener creation")
 	assert.ErrorIs(t, processor.eventBroadcaster.HandleEvent(context.Background(), events.NewDNSEvent(testEventEnvelope("node-a", 1))), broadcast.ErrClosed)
 }
 

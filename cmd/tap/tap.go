@@ -66,6 +66,9 @@ Examples:
     --li-x1-tls-cert x1-server.crt --li-x1-tls-key x1-server.key \
     --li-delivery-tls-cert delivery.crt --li-delivery-tls-key delivery.key`,
 	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
+		if _, err := cmdutil.ResolveSecurityTransport(viper.GetViper(), filterStoreFlags, "tap", true); err != nil {
+			return err
+		}
 		if err := capture.ValidateIPv4DefragConfig(); err != nil {
 			return err
 		}
@@ -195,6 +198,9 @@ var (
 )
 
 func init() {
+	cmdutil.InstallSecurityFlagErrors(TapCmd)
+	_ = viper.BindEnv("tap.tls.client_auth", "LIPPYCAT_TAP_TLS_CLIENT_AUTH")
+	_ = viper.BindEnv("tap.insecure", "LIPPYCAT_TAP_INSECURE")
 	// ============================================================
 	// Capture Configuration (persistent for voip subcommand)
 	// ============================================================
@@ -301,7 +307,7 @@ func init() {
 	TapCmd.PersistentFlags().StringVar(&tlsCertFile, "tls-cert", "", "Path to server TLS certificate")
 	TapCmd.PersistentFlags().StringVar(&tlsKeyFile, "tls-key", "", "Path to server TLS key")
 	TapCmd.PersistentFlags().StringVar(&tlsCAFile, "tls-ca", "", "Path to CA certificate for client verification")
-	TapCmd.PersistentFlags().BoolVar(&tlsClientAuth, "tls-client-auth", false, "Require client certificate authentication")
+	cmdutil.RegisterSecurityBoolFlag(TapCmd.PersistentFlags(), &tlsClientAuth, "tls-client-auth", "tap.tls.client_auth", "Require client certificate authentication")
 
 	// TLS keylog flags (for decryption support)
 	TapCmd.PersistentFlags().StringVar(&tlsKeylogDir, "tls-keylog-dir", "", "Directory to write TLS session keys (NSS keylog format, Wireshark-compatible)")
@@ -310,7 +316,7 @@ func init() {
 	TapCmd.PersistentFlags().BoolVar(&apiKeyAuthEnabled, "api-key-auth", false, "Enable API key authentication")
 
 	// Security (persistent for voip subcommand)
-	TapCmd.PersistentFlags().BoolVar(&insecureAllowed, "insecure", false, "Allow insecure connections without TLS")
+	cmdutil.RegisterSecurityBoolFlag(TapCmd.PersistentFlags(), &insecureAllowed, "insecure", "tap.insecure", "Allow insecure connections without TLS")
 
 	// ============================================================
 	// Filter Policy Configuration (persistent for voip subcommand)
@@ -446,16 +452,9 @@ func runTap(cmd *cobra.Command, args []string) error {
 func runTapProtocol(cmd *cobra.Command, args []string, protocol protocolcatalog.Spec, effectiveBPF string, hooks tapRuntimeHooks) error {
 	logger.Info("Starting lippycat in standalone tap mode", "protocol", protocol.Name)
 
-	// Production mode enforcement: check early before creating config
-	productionMode := os.Getenv("LIPPYCAT_PRODUCTION") == "true"
-	if productionMode {
-		if cmdutil.GetBoolConfig("insecure", insecureAllowed) {
-			return fmt.Errorf("LIPPYCAT_PRODUCTION=true does not allow --insecure flag")
-		}
-		if !tlsClientAuth && !viper.GetBool("tap.tls.client_auth") {
-			return fmt.Errorf("LIPPYCAT_PRODUCTION=true requires mutual TLS (--tls-client-auth)")
-		}
-		logger.Info("Production mode: TLS mutual authentication enforced")
+	security, securityErr := cmdutil.ResolveSecurityTransport(viper.GetViper(), filterStoreFlags, "tap", true)
+	if securityErr != nil {
+		return securityErr
 	}
 
 	// Build auto-rotate PCAP config if enabled
@@ -566,11 +565,11 @@ func runTapProtocol(cmd *cobra.Command, args []string, protocol protocolcatalog.
 		CommandExecutorConfig:     commandExecutorConfig,
 		EnableDetection:           cmdutil.GetBoolConfig("tap.enable_detection", enableDetection),
 		// TLS configuration (TLS enabled by default unless --insecure is set)
-		TLSEnabled:    !cmdutil.GetBoolConfig("insecure", insecureAllowed),
+		TLSEnabled:    !security.Insecure,
 		TLSCertFile:   cmdutil.GetStringConfig("tap.tls.cert_file", tlsCertFile),
 		TLSKeyFile:    cmdutil.GetStringConfig("tap.tls.key_file", tlsKeyFile),
 		TLSCAFile:     cmdutil.GetStringConfig("tap.tls.ca_file", tlsCAFile),
-		TLSClientAuth: cmdutil.GetBoolConfig("tap.tls.client_auth", tlsClientAuth),
+		TLSClientAuth: security.ClientAuth,
 		// API Key Authentication
 		AuthConfig: authConfig,
 		// Virtual interface configuration

@@ -134,16 +134,9 @@ func init() {
 func runHTTPTap(cmd *cobra.Command, args []string) error {
 	logger.Info("Starting lippycat in standalone HTTP tap mode")
 
-	// Production mode enforcement: check early before creating config
-	productionMode := os.Getenv("LIPPYCAT_PRODUCTION") == "true"
-	if productionMode {
-		if cmdutil.GetBoolConfig("insecure", insecureAllowed) {
-			return fmt.Errorf("LIPPYCAT_PRODUCTION=true does not allow --insecure flag")
-		}
-		if !tlsClientAuth && !viper.GetBool("tap.tls.client_auth") {
-			return fmt.Errorf("LIPPYCAT_PRODUCTION=true requires mutual TLS (--tls-client-auth)")
-		}
-		logger.Info("Production mode: TLS mutual authentication enforced")
+	security, securityErr := cmdutil.ResolveSecurityTransport(viper.GetViper(), filterStoreFlags, "tap", true)
+	if securityErr != nil {
+		return securityErr
 	}
 
 	// Set HTTP filter patterns from flags
@@ -335,11 +328,11 @@ func runHTTPTap(cmd *cobra.Command, args []string) error {
 		DisplayStats:              true,
 		AutoRotateConfig:          autoRotateConfig,
 		EnableDetection:           true, // Enable protocol detection
-		TLSEnabled:                !cmdutil.GetBoolConfig("insecure", insecureAllowed),
+		TLSEnabled:                !security.Insecure,
 		TLSCertFile:               cmdutil.GetStringConfig("tap.tls.cert_file", tlsCertFile),
 		TLSKeyFile:                cmdutil.GetStringConfig("tap.tls.key_file", tlsKeyFile),
 		TLSCAFile:                 cmdutil.GetStringConfig("tap.tls.ca_file", tlsCAFile),
-		TLSClientAuth:             cmdutil.GetBoolConfig("tap.tls.client_auth", tlsClientAuth),
+		TLSClientAuth:             security.ClientAuth,
 		AuthConfig:                authConfig,
 		VirtualInterface:          cmdutil.GetBoolConfig("tap.virtual_interface", virtualInterface),
 		VirtualInterfaceName:      cmdutil.GetStringConfig("tap.vif_name", virtualInterfaceName),

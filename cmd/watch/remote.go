@@ -42,18 +42,8 @@ var (
 )
 
 func runRemote(cmd *cobra.Command, args []string) {
-	// Check production mode
-	productionMode := os.Getenv("LIPPYCAT_PRODUCTION") == "true"
-	if productionMode && insecureAllowed {
-		fmt.Fprintln(os.Stderr, "Error: LIPPYCAT_PRODUCTION=true does not allow --insecure flag")
-		os.Exit(1)
-	}
-
-	// Set TLS configuration in viper for use by TUI components
-	configureTLSViper(cmd)
-
 	// Validate TLS configuration when TLS is enabled (remote mode requires server connection)
-	tlsEnabled := !insecureAllowed
+	tlsEnabled := viper.GetBool("watch.tls.enabled")
 	effectiveCAFile := viper.GetString("watch.tls.ca_file")
 	effectiveSkipVerify := viper.GetBool("watch.tls.skip_verify")
 	if tlsEnabled && effectiveCAFile == "" && !effectiveSkipVerify {
@@ -106,7 +96,7 @@ func runRemote(cmd *cobra.Command, args []string) {
 		false,           // promiscuous - not applicable
 		true,            // startInRemoteMode
 		remoteNodesFile, // nodesFilePath
-		insecureAllowed, // insecure
+		!tlsEnabled,     // insecure
 		remoteProcessors...,
 	)
 	failed := false

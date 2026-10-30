@@ -53,9 +53,6 @@ var (
 )
 
 func runLive(cmd *cobra.Command, args []string) {
-	// Set TLS configuration in viper for use by TUI components (if user switches to remote mode)
-	configureTLSViper(cmd)
-
 	// Handle debug logging - if specified, write logs to file instead of disabling
 	if liveDebugLog != "" {
 		f, err := os.OpenFile(liveDebugLog, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
@@ -88,7 +85,7 @@ func runLive(cmd *cobra.Command, args []string) {
 
 	// Create TUI model for live capture mode
 	// Live mode: no pcapFiles, not remote, no nodesFile
-	// Pass insecureAllowed so TLS settings work if user switches to remote mode in TUI
+	// Pass the checked transport policy for later remote switching in the TUI.
 	model := tui.NewModel(
 		bufferSize,
 		maxCalls,
@@ -96,9 +93,9 @@ func runLive(cmd *cobra.Command, args []string) {
 		liveFilter,
 		nil, // pcapFiles - nil for live mode
 		livePromiscuous,
-		false,           // startInRemoteMode
-		"",              // nodesFilePath
-		insecureAllowed, // insecure - passed for remote mode switching
+		false,                               // startInRemoteMode
+		"",                                  // nodesFilePath
+		!viper.GetBool("watch.tls.enabled"), // insecure - passed for remote mode switching
 	)
 	failed := false
 	defer func() {

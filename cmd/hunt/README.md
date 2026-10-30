@@ -524,9 +524,11 @@ To add filters, configure them in the processor's filter file (see [cmd/process/
 
 ## Security
 
+Hunter transport switches use `--insecure`, `LIPPYCAT_HUNTER_INSECURE`, or YAML `hunter.insecure`, and `--tls-skip-verify`, `LIPPYCAT_HUNTER_TLS_SKIP_VERIFY`, or `hunter.tls.skip_verify`. Explicit flags, including `=false`, override the documented environment variable, then YAML, then the default `false`. Values must be full `true` or `false`, case-insensitively without whitespace; YAML booleans are also accepted. The root YAML `insecure` key is a fallback only when `hunter.insecure` is absent; opposite valid file values are rejected even with a higher-priority override. See [transport security settings](../../docs/SECURITY.md#transport-security-settings) for validation and compatibility details.
+
 ### Production Mode Enforcement
 
-Set `LIPPYCAT_PRODUCTION=true` to reject both `--insecure` and `--tls-skip-verify` for hunters. The value `true` is recognized case-insensitively:
+Set `LIPPYCAT_PRODUCTION=true` to reject both `--insecure` and `--tls-skip-verify` for hunters. The environment variable accepts `true` or `false` case-insensitively after trimming whitespace. Unset, empty, or whitespace-only values disable production mode; any other nonempty value stops startup without printing that value:
 
 ```bash
 export LIPPYCAT_PRODUCTION=true

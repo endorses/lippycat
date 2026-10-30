@@ -67,7 +67,7 @@ Lippycat enforces TLS by default in v0.2.0+ with a **secure-by-default** approac
 - ✅ **TLS Required**: Hunters and processors refuse to start without TLS unless explicitly allowed
 - ✅ **Mutual TLS Supported**: Processor can require client certificates for hunter authentication
 - ✅ **Certificate Verification**: Server certificates validated against trusted CA by default
-- ⚠️ **Insecure Mode**: Requires explicit `--insecure` flag with prominent warnings
+- ⚠️ **Insecure Mode**: Requires explicit opt-in with prominent warnings
 
 ### Quick Start
 
@@ -172,6 +172,29 @@ lc hunt \
   --tls-key /etc/lippycat/certs/client-key.pem \
   --tls-ca /etc/lippycat/certs/ca-cert.pem
 ```
+
+### Transport Security Settings
+
+Transport security switches for `hunt`, `tap`, `process`, and `watch remote` accept native YAML booleans or full `true`/`false` strings, case-insensitively and without surrounding whitespace. Numeric values, abbreviated forms, `on`/`off`, empty strings, `null`, and collections are rejected when selected. A bare boolean flag means `true`; explicit `--insecure=false`, `--tls-skip-verify=false`, or `--tls-client-auth=false` overrides lower-priority sources for the command that supports it.
+
+| Command        | CLI flag            | YAML key                    | Environment variable                 |
+| -------------- | ------------------- | --------------------------- | ------------------------------------ |
+| `hunt`         | `--insecure`        | `hunter.insecure`           | `LIPPYCAT_HUNTER_INSECURE`           |
+| `hunt`         | `--tls-skip-verify` | `hunter.tls.skip_verify`    | `LIPPYCAT_HUNTER_TLS_SKIP_VERIFY`    |
+| `tap`          | `--insecure`        | `tap.insecure`              | `LIPPYCAT_TAP_INSECURE`              |
+| `tap`          | `--tls-client-auth` | `tap.tls.client_auth`       | `LIPPYCAT_TAP_TLS_CLIENT_AUTH`       |
+| `process`      | `--insecure`        | `processor.insecure`        | `LIPPYCAT_PROCESSOR_INSECURE`        |
+| `process`      | `--tls-client-auth` | `processor.tls.client_auth` | `LIPPYCAT_PROCESSOR_TLS_CLIENT_AUTH` |
+| `watch remote` | `--insecure`        | `watch.insecure`            | `LIPPYCAT_WATCH_INSECURE`            |
+| `watch remote` | `--tls-skip-verify` | `watch.tls.skip_verify`     | `LIPPYCAT_WATCH_TLS_SKIP_VERIFY`     |
+
+The same value and precedence rules apply to `watch remote`; validation runs before TUI construction.
+
+These switches resolve explicit CLI flags, their documented environment variables, namespaced YAML, then defaults. The root YAML key `insecure` remains a file-only fallback when the role has no namespaced `insecure` entry. Identical valid root and namespaced values are allowed; opposite valid values stop startup even if a flag or environment variable would override them. An invalid lower-priority leaf can be overridden by a valid higher-priority source. Configuration-file and environment-value errors identify the setting without printing its value.
+
+`LIPPYCAT_PRODUCTION` accepts `true` or `false` case-insensitively after trimming whitespace. Unset, empty, or whitespace-only values disable production mode; any other nonempty value stops startup without printing that value. Production mode blocks plaintext transport and skipped certificate verification. Processor and tap serving require mutual TLS, including client-certificate authentication; API keys do not replace that requirement.
+
+Hunter, tap, and processor startup validate these transport switches and production mode before debug listeners, capture, persistent stores, or output initialization. These strict boolean rules apply to the transport settings listed here; other boolean settings retain their existing validation.
 
 ### Configuration via YAML
 

@@ -433,49 +433,27 @@ func TestIntegration_TLS_ServerNameVerification(t *testing.T) {
 
 // TestIntegration_TLS_ProductionModeEnforcement tests production mode enforcement
 func TestIntegration_TLS_ProductionModeEnforcement(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
+	for _, mode := range []string{"true", "TRUE", " True "} {
+		t.Run(mode, func(t *testing.T) {
+			t.Setenv("LIPPYCAT_PRODUCTION", mode)
+			stateDir := filepath.Join(t.TempDir(), "uncreated")
+			config := processor.Config{
+				ListenAddr:     "127.0.0.1:0",
+				TLSEnabled:     false,
+				MaxHunters:     10,
+				MaxSubscribers: 5,
+				FilterFile:     filepath.Join(stateDir, "filters.yaml"),
+			}
+			proc, err := processor.New(config)
+			if proc != nil {
+				t.Cleanup(func() { require.NoError(t, proc.Shutdown()) })
+			}
+			require.ErrorContains(t, err, "LIPPYCAT_PRODUCTION")
+			require.Nil(t, proc, "insecure production configuration must fail at construction")
+			_, err = os.Stat(stateDir)
+			require.ErrorIs(t, err, os.ErrNotExist, "security validation must precede persistent state creation")
+		})
 	}
-
-	certsDir := filepath.Join("testcerts")
-
-	// Skip if certificates don't exist (not in integration test environment)
-	if _, err := os.Stat(filepath.Join(certsDir, "ca-cert.pem")); os.IsNotExist(err) {
-		t.Skip("Skipping TLS test: certificates not found (run in integration test environment with generated certs)")
-	}
-
-	// Set production mode
-	originalValue := os.Getenv("LIPPYCAT_PRODUCTION")
-	os.Setenv("LIPPYCAT_PRODUCTION", "true")
-	defer os.Setenv("LIPPYCAT_PRODUCTION", originalValue)
-
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-
-	// Try to start processor without TLS in production mode
-	config := &processor.Config{
-		ListenAddr:     "127.0.0.1:0", // Dynamic port
-		TLSEnabled:     false,         // Insecure in production
-		MaxHunters:     10,
-		MaxSubscribers: 5,
-		FilterFile:     privateIntegrationFilterPath(t),
-	}
-
-	proc, err := processor.New(*config)
-	if err != nil {
-		t.Fatalf("Failed to create processor: %v", err)
-	}
-	err = proc.Start(ctx)
-
-	// Should fail in production mode without TLS
-	if err == nil {
-		proc.Shutdown()
-		t.Fatal("Expected processor to fail without TLS in production mode")
-	}
-
-	assert.Contains(t, err.Error(), "LIPPYCAT_PRODUCTION", "Error should mention production mode")
-
-	t.Logf("✓ Production mode enforcement test: Insecure config correctly rejected")
 }
 
 // startTLSProcessorResult contains the result of starting a TLS processor

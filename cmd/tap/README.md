@@ -391,7 +391,7 @@ lc tap --no-filter-policy allow -i eth0 --auto-rotate-pcap --pcap-command 'gzip 
 
 ### TLS/Security
 
-TLS is enabled by default unless `--insecure` is explicitly set.
+TLS is enabled by default unless insecure transport is explicitly enabled.
 
 - `--tls-cert` - Path to server TLS certificate (required unless --insecure)
 - `--tls-key` - Path to server TLS key (required unless --insecure)
@@ -747,14 +747,18 @@ boundary.
 
 TLS is enabled by default. Use `--insecure` for local testing without TLS.
 
+Tap transport switches use `--insecure`, `LIPPYCAT_TAP_INSECURE`, or YAML `tap.insecure`, and `--tls-client-auth`, `LIPPYCAT_TAP_TLS_CLIENT_AUTH`, or `tap.tls.client_auth`. Explicit flags, including `=false`, override the documented environment variable, then YAML, then the default `false`. Values must be full `true` or `false`, case-insensitively without whitespace; YAML booleans are also accepted. The root YAML `insecure` key is a fallback only when `tap.insecure` is absent; opposite valid file values are rejected even with a higher-priority override. See [transport security settings](../../docs/SECURITY.md#transport-security-settings) for validation and compatibility details.
+
 ### Production Mode Enforcement
 
-Set `LIPPYCAT_PRODUCTION=true` to enforce TLS (blocks `--insecure`):
+Set `LIPPYCAT_PRODUCTION=true` to enforce mutual TLS for tap serving and block `--insecure`. The environment variable accepts `true` or `false` case-insensitively after trimming whitespace. Unset, empty, or whitespace-only values disable production mode; any other nonempty value stops startup without printing that value:
 
 ```bash
 export LIPPYCAT_PRODUCTION=true
 lc tap --no-filter-policy allow -i eth0 --insecure  # ERROR: cannot use --insecure in production mode
-lc tap --no-filter-policy allow -i eth0 --tls-cert server.crt --tls-key server.key  # OK
+lc tap --no-filter-policy allow -i eth0 \
+  --tls-cert server.crt --tls-key server.key \
+  --tls-ca ca.crt --tls-client-auth  # OK
 ```
 
 ### TLS Configuration

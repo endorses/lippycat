@@ -281,6 +281,8 @@ func TestMaxHunters(t *testing.T) {
 
 // TestConfigValidation tests configuration validation
 func TestConfigValidation(t *testing.T) {
+	certFile, keyFile, _, cleanup := createTestCerts(t)
+	defer cleanup()
 	tests := []struct {
 		name    string
 		config  Config
@@ -303,8 +305,8 @@ func TestConfigValidation(t *testing.T) {
 				EnableDetection: true,
 				UpstreamAddr:    "upstream:50052",
 				TLSEnabled:      true,
-				TLSCertFile:     "/path/to/cert.pem",
-				TLSKeyFile:      "/path/to/key.pem",
+				TLSCertFile:     certFile,
+				TLSKeyFile:      keyFile,
 			},
 			wantErr: false,
 		},

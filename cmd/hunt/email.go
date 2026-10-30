@@ -114,13 +114,9 @@ func init() {
 func runEmailHunt(cmd *cobra.Command, args []string) error {
 	logger.Info("Starting lippycat in Email hunter mode")
 
-	// Production mode enforcement
-	productionMode := os.Getenv("LIPPYCAT_PRODUCTION") == "true"
-	if productionMode {
-		if cmdutil.GetBoolConfig("insecure", insecureAllowed) {
-			return fmt.Errorf("LIPPYCAT_PRODUCTION=true does not allow --insecure flag")
-		}
-		logger.Info("Production mode: TLS encryption enforced")
+	_, securityErr := cmdutil.ResolveSecurityTransport(viper.GetViper(), eventPolicyFlags, "hunter", false)
+	if securityErr != nil {
+		return securityErr
 	}
 
 	// Determine protocol and ports

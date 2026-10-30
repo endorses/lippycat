@@ -55,13 +55,9 @@ func init() {
 func runTLSHunt(cmd *cobra.Command, args []string) error {
 	logger.Info("Starting lippycat in TLS hunter mode")
 
-	// Production mode enforcement
-	productionMode := os.Getenv("LIPPYCAT_PRODUCTION") == "true"
-	if productionMode {
-		if cmdutil.GetBoolConfig("insecure", insecureAllowed) {
-			return fmt.Errorf("LIPPYCAT_PRODUCTION=true does not allow --insecure flag")
-		}
-		logger.Info("Production mode: TLS encryption enforced")
+	_, securityErr := cmdutil.ResolveSecurityTransport(viper.GetViper(), eventPolicyFlags, "hunter", false)
+	if securityErr != nil {
+		return securityErr
 	}
 
 	// Build TLS filter

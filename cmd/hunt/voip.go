@@ -15,7 +15,6 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/mediaadmission"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/smsconfig"
-	"github.com/endorses/lippycat/internal/pkg/tlsutil"
 	"github.com/endorses/lippycat/internal/pkg/voip"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -125,13 +124,9 @@ func runVoIPHunt(cmd *cobra.Command, args []string) error {
 	logger.Info("Starting lippycat in VoIP hunter mode")
 	logger.Info("VoIP filters will be received from processor via filter subscription")
 
-	// Production mode enforcement
-	productionMode := tlsutil.ProductionMode()
-	if productionMode {
-		if cmdutil.GetBoolConfig("insecure", insecureAllowed) {
-			return fmt.Errorf("LIPPYCAT_PRODUCTION=true does not allow --insecure flag")
-		}
-		logger.Info("Production mode: TLS encryption enforced")
+	_, securityErr := cmdutil.ResolveSecurityTransport(viper.GetViper(), eventPolicyFlags, "hunter", false)
+	if securityErr != nil {
+		return securityErr
 	}
 
 	// Build optimized BPF filter using VoIPFilterBuilder

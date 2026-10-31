@@ -12,7 +12,6 @@ import (
 
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/observationscope"
-	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 )
 
@@ -38,6 +37,7 @@ type MailBufferSession struct {
 	queuedSelectionBytes int
 	selectionBytes       int
 	queuedBytes          uint64
+	queuedIdentityBytes  uint64
 	heldPackets          int
 	heldBytes            uint64
 	workers, leases      int
@@ -92,8 +92,8 @@ type MailBufferStore struct {
 
 // EmailTCPBufferStats is an owner-local snapshot. TotalPackets counts queued and
 // in-flight originals; RetainedBytes also includes logical selection evidence
-// and scoped metadata reservations (including fixed session identity and queue
-// and lease backing capacity). RetainedSessionBytes identifies the session
+// and scoped metadata reservations (including session and original source
+// identity, and queue and lease backing capacity). RetainedSessionBytes identifies the session
 // descriptor and immutable identity text subset of RetainedMetadataBytes; it uses
 // session/aggregate bytes rather than contentBytes and persists until the final
 // owner retires. The metadata/selection counters identify those portions.
@@ -113,7 +113,7 @@ type EmailTCPBufferStats struct {
 	InFlightSelectionBytes uint64 `json:"in_flight_selection_bytes"`
 	InFlightContentBytes   uint64 `json:"in_flight_content_bytes"`
 	// Admission reservations precede the provider callback and original
-	// admission. Their raw/snapshot bytes are included in RetainedBytes; their
+	// admission. Their raw/source-identity/snapshot bytes are included in RetainedBytes; their
 	// packet slots are excluded from TotalPackets until admission succeeds.
 	InFlightAdmissionPackets int    `json:"in_flight_admission_packets"`
 	InFlightAdmissionBytes   uint64 `json:"in_flight_admission_bytes"`
@@ -291,8 +291,8 @@ func (s *MailBufferStore) growQueueLocked(session *MailBufferSession) bool {
 }
 
 func (s *MailBufferStore) Buffer(session *MailBufferSession, info capture.PacketInfo, now time.Time) bool {
-	// Validate ownership and reserve the incoming raw span in the offered
-	// snapshot budget before invoking a policy provider outside the store lock.
+	// Validate ownership and reserve the incoming raw span and source identity
+	// before offering the remaining snapshot budget to a provider outside the lock.
 	s.mu.Lock()
 	var preEvents []mailBufferLoss
 	now = s.clockLocked(now)
@@ -303,8 +303,17 @@ func (s *MailBufferStore) Buffer(session *MailBufferSession, info capture.Packet
 		s.unlockNotify(append(preEvents, mailBufferLoss{reason: "packet_refused", packets: 1}))
 		return false
 	}
+	identityBytes, identityOK := mailOriginalIdentitySize(info)
+	if !identityOK {
+		s.stats.RejectedPackets++
+		s.stats.LostPackets++
+		s.abortLocked(session, "packet_metadata", &preEvents)
+		preEvents[len(preEvents)-1].packets++
+		s.unlockNotify(preEvents)
+		return false
+	}
 	rawBytes := uint64(len(info.Packet.Data()))
-	if session.heldPackets >= s.cfg.MaxSessionPackets-session.admissions || s.stats.TotalPackets >= s.cfg.MaxPackets-s.stats.InFlightAdmissionPackets || rawBytes > s.cfg.MaxSessionBytes-session.heldBytes || rawBytes > s.cfg.MaxBytes-s.stats.RetainedBytes {
+	if identityBytes > math.MaxUint64-rawBytes || session.heldPackets >= s.cfg.MaxSessionPackets-session.admissions || s.stats.TotalPackets >= s.cfg.MaxPackets-s.stats.InFlightAdmissionPackets || rawBytes+identityBytes > s.cfg.MaxSessionBytes-session.heldBytes || rawBytes+identityBytes > s.cfg.MaxBytes-s.stats.RetainedBytes {
 		s.stats.RejectedPackets++
 		s.stats.LostPackets++
 		s.abortLocked(session, "packet_limit", &preEvents)
@@ -312,11 +321,12 @@ func (s *MailBufferStore) Buffer(session *MailBufferSession, info capture.Packet
 		s.unlockNotify(preEvents)
 		return false
 	}
+	originalBytes := rawBytes + identityBytes
 	provider := s.selectionProvider
 	providerLifetime := s.selectionLifetime
 	limit := s.cfg.MaxContentBytes - session.selectionBytes - session.contentBytes
-	sessionRemaining := s.cfg.MaxSessionBytes - session.heldBytes - rawBytes
-	aggregateRemaining := s.cfg.MaxBytes - s.stats.RetainedBytes - rawBytes
+	sessionRemaining := s.cfg.MaxSessionBytes - session.heldBytes - originalBytes
+	aggregateRemaining := s.cfg.MaxBytes - s.stats.RetainedBytes - originalBytes
 	if uint64(limit) > sessionRemaining {
 		limit = int(sessionRemaining)
 	}
@@ -326,14 +336,15 @@ func (s *MailBufferStore) Buffer(session *MailBufferSession, info capture.Packet
 	if provider == nil {
 		limit = 0
 	}
-	// Pin raw bytes and a packet slot before allocation-free budget preflight.
+	// Pin raw/source-identity bytes and a packet slot before budget preflight.
 	// Snapshot allocation obtains its own checked reservation below; no provider
 	// callback runs under mu. Charges survive abort/EOF/Close until return.
 	session.admissions++
-	session.heldBytes += rawBytes
-	s.stats.RetainedBytes += rawBytes
+	session.heldBytes += originalBytes
+	s.stats.RetainedBytes += originalBytes
+	s.stats.RetainedMetadataBytes += identityBytes
 	s.stats.InFlightAdmissionPackets++
-	s.stats.InFlightAdmissionBytes += rawBytes
+	s.stats.InFlightAdmissionBytes += originalBytes
 	s.unlockNotify(preEvents)
 	var selection MailSelectionSnapshot
 	budget := limit
@@ -351,11 +362,12 @@ func (s *MailBufferStore) Buffer(session *MailBufferSession, info capture.Packet
 		}
 		reserved = false
 		session.admissions--
-		session.heldBytes -= rawBytes
-		s.stats.RetainedBytes -= rawBytes
+		session.heldBytes -= originalBytes
+		s.stats.RetainedBytes -= originalBytes
+		s.stats.RetainedMetadataBytes -= identityBytes
 		s.releaseMetadataLocked(session, snapshotReserved)
 		s.stats.InFlightAdmissionPackets--
-		s.stats.InFlightAdmissionBytes -= rawBytes + uint64(snapshotReserved)
+		s.stats.InFlightAdmissionBytes -= originalBytes + uint64(snapshotReserved)
 	}
 	defer func() {
 		selection = nil
@@ -408,15 +420,8 @@ func (s *MailBufferStore) Buffer(session *MailBufferSession, info capture.Packet
 		events[len(events)-1].packets++
 		return false
 	}
-	if len(info.Interface) > observationscope.MaxIdentifierBytes || len(info.SourcePath) > observationscope.MaxIdentifierBytes {
-		s.stats.RejectedPackets++
-		s.stats.LostPackets++
-		s.abortLocked(session, "packet_metadata", &events)
-		events[len(events)-1].packets++
-		return false
-	}
-	size := uint64(len(info.Packet.Data())) + uint64(selectionBytes)
-	if session.heldPackets > s.cfg.MaxSessionPackets-session.admissions || s.stats.TotalPackets > s.cfg.MaxPackets-s.stats.InFlightAdmissionPackets || size > s.cfg.MaxSessionBytes-session.heldBytes+rawBytes+uint64(limit) || size > s.cfg.MaxBytes-s.stats.RetainedBytes+rawBytes+uint64(limit) {
+	size := originalBytes + uint64(selectionBytes)
+	if session.heldPackets > s.cfg.MaxSessionPackets-session.admissions || s.stats.TotalPackets > s.cfg.MaxPackets-s.stats.InFlightAdmissionPackets || size > s.cfg.MaxSessionBytes-session.heldBytes+originalBytes+uint64(limit) || size > s.cfg.MaxBytes-s.stats.RetainedBytes+originalBytes+uint64(limit) {
 		s.stats.RejectedPackets++
 		s.stats.LostPackets++
 		s.abortLocked(session, "packet_limit", &events)
@@ -434,7 +439,7 @@ func (s *MailBufferStore) Buffer(session *MailBufferSession, info capture.Packet
 		s.stats.InFlightAdmissionBytes -= uint64(excess)
 		snapshotReserved = selectionBytes
 	}
-	// Queue backing is reserved while raw and snapshot admission remain pinned.
+	// Queue backing is reserved while original and snapshot admission remain pinned.
 	// Failure cannot allocate a replacement or hide the old backing charge.
 	if !s.growQueueLocked(session) {
 		s.stats.RejectedPackets++
@@ -443,41 +448,26 @@ func (s *MailBufferStore) Buffer(session *MailBufferSession, info capture.Packet
 		events[len(events)-1].packets++
 		return false
 	}
-	// Transfer the reservation into admitted raw/selection accounting under mu.
-	releaseAdmission()
-	// Detach raw decoder backing before an asynchronous parser/forwarder can
-	// outlive the capture backend's reusable frame. Immutable provenance objects
-	// remain shared; mutable metadata slices are detached.
-	owned := make([]byte, len(info.Packet.Data()))
-	copy(owned, info.Packet.Data())
-	var decoder gopacket.Decoder = info.LinkType
-	if info.LinkType == 0 {
-		decoder = gopacket.LayerTypePayload
-		if layers := info.Packet.Layers(); len(layers) > 0 {
-			decoder = layers[0].LayerType()
-		}
-	}
-	packet := gopacket.NewPacket(owned, decoder, gopacket.DecodeOptions{NoCopy: true})
-	if metadata := info.Packet.Metadata(); metadata != nil {
-		*packet.Metadata() = *metadata
-		if metadata.AncillaryData != nil {
-			packet.Metadata().AncillaryData = make([]any, len(metadata.AncillaryData))
-			copy(packet.Metadata().AncillaryData, metadata.AncillaryData)
-		}
-	}
-	info.Packet = packet
-	info.Interface = strings.Clone(info.Interface)
-	info.SourcePath = strings.Clone(info.SourcePath)
+	// Clone while original, identity, snapshot and queue backing remain reserved.
+	// Then transfer those existing charges to queue ownership without a gap.
+	info = cloneMailOriginal(info, originalBytes, identityBytes)
+	reserved = false
+	session.admissions--
+	s.stats.InFlightAdmissionPackets--
+	s.stats.InFlightAdmissionBytes -= originalBytes + uint64(snapshotReserved)
+	// Snapshot evidence changes from temporary metadata to retained selection;
+	// identity stays metadata and neither transfer changes the total byte charge.
+	session.contentBytes -= snapshotReserved
+	s.stats.RetainedMetadataBytes -= uint64(snapshotReserved)
 	session.packets = append(session.packets, info)
 	session.selections = append(session.selections, selection)
 	session.queuedSelectionBytes += selectionBytes
 	session.selectionBytes += selectionBytes
 	s.stats.RetainedSelectionBytes += uint64(selectionBytes)
 	session.queuedBytes += size
+	session.queuedIdentityBytes += identityBytes
 	session.heldPackets++
-	session.heldBytes += size
 	s.stats.TotalPackets++
-	s.stats.RetainedBytes += size
 	if now.After(session.last) {
 		session.last = now
 	}
@@ -523,6 +513,8 @@ func (s *MailBufferStore) dropQueuedLocked(session *MailBufferSession, lost bool
 	session.heldBytes -= session.queuedBytes
 	s.stats.TotalPackets -= count
 	s.stats.RetainedBytes -= session.queuedBytes
+	s.stats.RetainedMetadataBytes -= session.queuedIdentityBytes
+	session.queuedIdentityBytes = 0
 	if lost {
 		s.stats.LostPackets += uint64(count)
 	} else {
@@ -712,12 +704,13 @@ func (s *MailBufferStore) DiscardMatching(session *MailBufferSession, match func
 	packets := session.packets[:0]
 	selections := session.selections[:0]
 	count, selectionBytes := 0, 0
-	var bytes uint64
+	var bytes, identityBytes uint64
 	for i, packet := range session.packets {
 		selection := session.selections[i]
 		if match(packet) {
 			count++
-			bytes += uint64(len(packet.Packet.Data()))
+			bytes += mailOriginalBytes(packet.Packet)
+			identityBytes += mailOriginalIdentityBytes(packet.Packet)
 			if selection != nil {
 				selectionBytes += selection.Bytes()
 				bytes += uint64(selection.Bytes())
@@ -735,6 +728,8 @@ func (s *MailBufferStore) DiscardMatching(session *MailBufferSession, match func
 		s.releaseQueueBackingLocked(session)
 	}
 	session.queuedBytes -= bytes
+	session.queuedIdentityBytes -= identityBytes
+	s.stats.RetainedMetadataBytes -= identityBytes
 	session.heldBytes -= bytes
 	session.heldPackets -= count
 	session.queuedSelectionBytes -= selectionBytes
@@ -936,6 +931,7 @@ type MailBufferLease struct {
 	common         MailSelectionSnapshot
 	selectionBytes int
 	bytes          uint64
+	identityBytes  uint64
 	contentBytes   int
 	backingBytes   int // legacy lease descriptor and exact-capacity detached arrays
 	once           sync.Once
@@ -987,7 +983,7 @@ func (s *MailBufferStore) acquireClassified(session *MailBufferSession, contentB
 		return nil
 	}
 	var common MailSelectionSnapshot
-	var selectedBytes uint64
+	var selectedBytes, identityBytes uint64
 	selectionBytes := 0
 	lastContributor := -1
 	if !prefix && contributes != nil {
@@ -1061,7 +1057,8 @@ func (s *MailBufferStore) acquireClassified(session *MailBufferSession, contentB
 		}
 		packets = append(packets, packet)
 		selections = append(selections, selection)
-		selectedBytes += uint64(len(packet.Packet.Data()))
+		selectedBytes += mailOriginalBytes(packet.Packet)
+		identityBytes += mailOriginalIdentityBytes(packet.Packet)
 		if selection != nil {
 			selectionBytes += selection.Bytes()
 			selectedBytes += uint64(selection.Bytes())
@@ -1097,7 +1094,7 @@ func (s *MailBufferStore) acquireClassified(session *MailBufferSession, contentB
 		return nil
 	}
 	commonBytes := commonReserved
-	lease := &MailBufferLease{store: s, session: session, packets: packets, selections: selections, common: common, bytes: selectedBytes + uint64(commonBytes), selectionBytes: selectionBytes + commonBytes, contentBytes: contentBytes, backingBytes: descriptorBytes}
+	lease := &MailBufferLease{store: s, session: session, packets: packets, selections: selections, common: common, bytes: selectedBytes + uint64(commonBytes), identityBytes: identityBytes, selectionBytes: selectionBytes + commonBytes, contentBytes: contentBytes, backingBytes: descriptorBytes}
 	s.releaseQueueBackingLocked(session)
 	detachedBytes, _ := mailQueueBackingSize(selectedCount)
 	lease.backingBytes += detachedBytes
@@ -1106,6 +1103,7 @@ func (s *MailBufferStore) acquireClassified(session *MailBufferSession, contentB
 	session.packets = remaining
 	session.selections = remainingSelections
 	session.queuedBytes -= selectedBytes
+	session.queuedIdentityBytes -= identityBytes
 	session.queuedSelectionBytes -= selectionBytes
 	session.leases++
 	// Transfer the already reserved common result from temporary metadata to
@@ -1164,6 +1162,7 @@ func (l *MailBufferLease) Release() {
 		count := len(l.packets)
 		s.stats.TotalPackets -= count
 		s.stats.RetainedBytes -= l.bytes
+		s.stats.RetainedMetadataBytes -= l.identityBytes
 		s.releaseMetadataLocked(l.session, l.backingBytes)
 		l.backingBytes = 0
 		s.stats.InFlightPackets -= count

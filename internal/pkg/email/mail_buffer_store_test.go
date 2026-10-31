@@ -22,6 +22,12 @@ func mailStorePacket(data string) capture.PacketInfo {
 	packet.Metadata().Length = len(data) + 4
 	return capture.PacketInfo{Packet: packet, Interface: "eth0"}
 }
+func mailStoreIdentityBytes(t *testing.T, count int) int {
+	t.Helper()
+	size, ok := mailOriginalIdentitySize(mailStorePacket("x"))
+	require.True(t, ok)
+	return count * int(size)
+}
 func mailStore(t *testing.T, cfg MailBufferConfig) *MailBufferStore {
 	t.Helper()
 	store, err := NewMailBufferStore(cfg)
@@ -121,7 +127,7 @@ func TestMailBufferOwnsRawBytesAndCaptureMetadata(t *testing.T) {
 
 func TestMailBufferQuotaIncludesDetachedLeasesAndDoesNotEvictOthers(t *testing.T) {
 	base := mailSessionBytes(MailSessionKey{Flow: "a"})
-	store := mailStore(t, MailBufferConfig{MaxSessions: 2, MaxPackets: 3, MaxBytes: uint64(12+mailQueueBytes(t, 3)+mailLeaseBackingBytes(t, 2)) + 2*base, MaxSessionPackets: 2, MaxSessionBytes: uint64(8+mailQueueBytes(t, 2)+mailLeaseBackingBytes(t, 2)) + base})
+	store := mailStore(t, MailBufferConfig{MaxSessions: 2, MaxPackets: 3, MaxBytes: uint64(12+mailQueueBytes(t, 3)+mailLeaseBackingBytes(t, 2)+mailStoreIdentityBytes(t, 3)) + 2*base, MaxSessionPackets: 2, MaxSessionBytes: uint64(8+mailQueueBytes(t, 2)+mailLeaseBackingBytes(t, 2)+mailStoreIdentityBytes(t, 2)) + base})
 	now := time.Unix(100, 0)
 	a := store.Open(MailSessionKey{Flow: "a"}, now)
 	b := store.Open(MailSessionKey{Flow: "b"}, now)
@@ -134,10 +140,10 @@ func TestMailBufferQuotaIncludesDetachedLeasesAndDoesNotEvictOthers(t *testing.T
 	lease := store.Acquire(a, 4)
 	require.NotNil(t, lease)
 	require.Equal(t, 2, store.Stats().InFlightPackets)
-	require.Equal(t, uint64(8), store.Stats().InFlightBytes)
+	require.Equal(t, uint64(8+mailStoreIdentityBytes(t, 2)), store.Stats().InFlightBytes)
 	require.False(t, store.Buffer(b, mailStorePacket("efgh"), now))
 	require.Equal(t, 2, store.Stats().TotalPackets)
-	require.EqualValues(t, uint64(8+mailLeaseBackingBytes(t, 2))+2*base, store.Stats().RetainedBytes)
+	require.EqualValues(t, uint64(8+mailLeaseBackingBytes(t, 2)+mailStoreIdentityBytes(t, 2))+2*base, store.Stats().RetainedBytes)
 	require.Equal(t, uint64(2), store.Stats().LostPackets)
 	store.End(b)
 	require.Equal(t, 1, store.Stats().ActiveBuffers)
@@ -265,7 +271,7 @@ func TestMailBufferConcurrentCloseAndLeaseReleaseKeepChargesUntilRelease(t *test
 		require.NotNil(t, lease)
 		store.Clear()
 		require.Equal(t, 1, store.Stats().ActiveBuffers)
-		require.EqualValues(t, uint64(4+mailLeaseBackingBytes(t, 1))+mailSessionBytes(session.Key()), store.Stats().RetainedBytes)
+		require.EqualValues(t, uint64(4+mailLeaseBackingBytes(t, 1)+mailStoreIdentityBytes(t, 1))+mailSessionBytes(session.Key()), store.Stats().RetainedBytes)
 		var wg sync.WaitGroup
 		for _, fn := range []func(){store.Clear, func() { store.End(session) }, func() { store.WorkerDone(session) }, lease.Release, lease.Release} {
 			wg.Add(1)
@@ -302,7 +308,7 @@ func TestMailBufferExpiryKeepsDetachedLeaseAndWorkerReservations(t *testing.T) {
 	store.Expire(now.Add(time.Second))
 	require.Equal(t, 1, store.Stats().ActiveBuffers)
 	require.Equal(t, 1, store.Stats().TotalPackets)
-	require.EqualValues(t, uint64(4+mailLeaseBackingBytes(t, 1))+mailSessionBytes(session.Key()), store.Stats().RetainedBytes)
+	require.EqualValues(t, uint64(4+mailLeaseBackingBytes(t, 1)+mailStoreIdentityBytes(t, 1))+mailSessionBytes(session.Key()), store.Stats().RetainedBytes)
 	require.Nil(t, store.Open(MailSessionKey{Flow: "new"}, now.Add(time.Second)))
 	require.Equal(t, "data", string(lease.Packets()[0].Packet.Data()))
 	store.WorkerDone(session)
@@ -314,7 +320,7 @@ func TestMailBufferExpiryKeepsDetachedLeaseAndWorkerReservations(t *testing.T) {
 
 func TestMailBufferExactlyConfiguredCapacityAndSingleOverflowReport(t *testing.T) {
 	base := mailSessionBytes(MailSessionKey{Flow: "f"})
-	store := mailStore(t, MailBufferConfig{MaxPackets: 1, MaxBytes: uint64(4+mailQueueBytes(t, 1)) + base, MaxSessionPackets: 1, MaxSessionBytes: uint64(4+mailQueueBytes(t, 1)) + base})
+	store := mailStore(t, MailBufferConfig{MaxPackets: 1, MaxBytes: uint64(4+mailQueueBytes(t, 1)+mailStoreIdentityBytes(t, 1)) + base, MaxSessionPackets: 1, MaxSessionBytes: uint64(4+mailQueueBytes(t, 1)+mailStoreIdentityBytes(t, 1)) + base})
 	session := store.Open(MailSessionKey{Flow: "f"}, time.Unix(100, 0))
 	require.True(t, store.Buffer(session, mailStorePacket("four"), time.Unix(100, 0)))
 	calls := 0

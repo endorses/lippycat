@@ -145,6 +145,7 @@ configured local positive selector or an applicable capture/LI restriction.
 - [x] Reserve legacy common evidence before the first and every replacement intersection, keep old/new results charged together, validate each offered bound and transfer final evidence to lease selection custody without duplicating charges.
 - [x] Expose fixed first-session-abort reason counters with store lifetime and session units; preserve the first cause, group unknown text without retaining labels and saturate counts with a sticky marker.
 - [x] Reserve fixed session descriptors and retained identity text before admission against session/aggregate byte envelopes; use an intrusive registered-session list, retain charges through final owner release and expose the session subportion separately from parser/proof content.
+- [x] Reserve per-original identity descriptors and interface/path/scope text before provider callbacks and cloning; carry original charges through discard and both lease paths without dropping reservations during construction.
 - [x] Reserve retained abort callback text before cloning under existing content/session/aggregate limits, use static recognized reasons at exhaustion and retain dynamic text through notification completion and final session retirement.
 - [x] Preserve exact raw and ancillary slice capacity while cloning retained originals; verify mutation isolation without relying on append growth headroom.
 - [ ] Charge original records, range descriptors, owner records, owner-original links, terminal summaries, grouped proofs and retained metadata before allocation. Reuse existing session/producer envelopes and document each scope; add a setting only if an existing envelope cannot express the required bound.
@@ -803,14 +804,15 @@ output. CUDA device/link, live NIC and native Windows execution are not claimed.
 
 ### Remaining per-original backing work
 
-The store's raw-byte reservation currently measures `len(Packet.Data())`.
-Packet retention also includes cloned interface/source-path text, immutable scope
-text, provenance descriptors and ancillary arrays, RADIUS observations, and the
-packet decoder's retained layers and application objects. Those charges must
-follow the original through queue compaction, graph detachment and legacy leases;
-recomputing raw length at each transfer cannot preserve a complete backing charge.
+The store now carries an original's raw-byte and source-identity charge in its
+owned packet representation, through queue compaction, graph detachment and legacy
+leases. The current identity portion covers its descriptor, cloned interface and
+source-path text, and immutable scope text from each retained carrier. Additional
+provenance, ancillary arrays/referents, RADIUS observations and decoder layer and
+application backing still need reservations. Their charges must extend the same
+carried contract rather than reconstructing raw length at transfer boundaries.
 
-- [ ] Introduce an owned-original representation with an immutable retained-size contract; use that charge in buffer admission, discard, graph acquisition and legacy acquisition/release.
+- [x] Introduce an owned-original representation with an immutable retained-size contract; use that charge in buffer admission, discard, graph acquisition and legacy acquisition/release.
 - [ ] Reserve source identity/provenance metadata before cloning and define ownership of ancillary elements and RADIUS backing. Preserve immutable source facts and detach mutable backing rather than silently dropping it.
 - [ ] Bound retained decoder allocations for all supported link types, IP/TCP options, IPv6 extensions, nested frames, application records and decode failures. Do not use a raw-length estimate as exact accounting.
 - [ ] Qualify metadata refusal before construction, overlapping admission, detached callbacks, abort and final retirement under the existing configured byte envelopes.
@@ -904,3 +906,49 @@ exclusion. Complete affected email, hunter and pipeline race suites pass with
 and rebuilt editions contain the diagnostic access/cadence and shutdown ownership
 text. CUDA device/link, live NIC and native Windows execution are not claimed.
 Broader original-backing and lifecycle/authority requirements remain open.
+
+### Carried original identity reservations
+
+Retained mail originals now have a private owned-packet descriptor carrying their
+raw and identity byte charge. The descriptor wraps the existing independently
+cloned decoder packet; it does not retain the capture backend's source packet or
+change decoded views, link types, capture metadata, selection or wire output.
+Identity covers that descriptor, cloned interface/source-path text and immutable
+scope text from both the explicit packet-info carrier and recognized packet
+stamp. Each carrier is charged conservatively even when it shares equal text.
+
+Admission validates identifier bounds and raw-plus-identity arithmetic before
+provider budgeting, selection snapshot construction or retained cloning. Identity
+uses existing session and aggregate byte envelopes, appears in retained metadata
+and total/admission bytes, and stays outside the parser/proof content envelope.
+Reservations remain live through blocked provider calls and terminal cleanup.
+Cloning now runs while original, snapshot and queue backing are still reserved;
+commit transfers their existing charges into queue/selection ownership without
+an uncharged allocation interval.
+
+Discard, queue cleanup, legacy classification and graph acquisition use each
+original's carried charge. Exact identity metadata transfers to detached leases
+and releases with their final ownership, even after abort or shutdown. Mixed-size
+originals no longer rely on raw-length reconstruction at these boundaries.
+Existing budget fixtures include identity only in the owning envelopes and
+preserve their content limits, refusal stages and zero-retirement checks.
+
+Focused tests qualify exact and one-byte-short budgets, pre-provider refusal,
+allocation-free sizing, cloned source text/raw bytes, explicit/stamped/equal and
+different scope carriers, mixed discard/detachment, graph abort, blocked budget
+callbacks and final retirement. A synchronous construction probe verifies the
+admission reservation remains charged while clone code reads source data.
+Complete decoder, provenance, ancillary and RADIUS backing accounting remains
+open; this change establishes the carried charge and reserves source identity.
+
+Validation for carried original identity reservations:
+`make GOFLAGS=-p=2 test build-matrix verify-no-li` passes, including integration,
+LI suites, supported non-CUDA binaries/package partitions, vetting and non-LI
+exclusion. Complete affected email, hunter and pipeline race suites pass with
+`all` tags, including the construction reservation probe. Focused original
+identity race cases also pass three repetitions. `make manual-check manual`
+passes with complete current Catalan/German translations and the new paragraph
+verified in all three rendered editions. Defaults, selectors, decoded views and
+wire formats are unchanged. CUDA device/link, live NIC and native Windows
+execution are not claimed. Remaining decoder/provenance/ancillary/RADIUS backing
+and broader lifecycle/authority qualification stay open.

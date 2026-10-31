@@ -33,12 +33,12 @@ func TestMailQueueBackingCapacityAndDiscard(t *testing.T) {
 	}
 	require.Equal(t, 4, cap(session.packets))
 	require.Equal(t, 4, cap(session.selections))
-	require.EqualValues(t, mailQueueBytes(t, 4), store.Stats().RetainedMetadataBytes-store.Stats().RetainedSessionBytes)
-	require.EqualValues(t, 3+mailQueueBytes(t, 4), store.Stats().RetainedBytes-store.Stats().RetainedSessionBytes)
+	require.EqualValues(t, mailQueueBytes(t, 4)+mailStoreIdentityBytes(t, 3), store.Stats().RetainedMetadataBytes-store.Stats().RetainedSessionBytes)
+	require.EqualValues(t, 3+mailQueueBytes(t, 4)+mailStoreIdentityBytes(t, 3), store.Stats().RetainedBytes-store.Stats().RetainedSessionBytes)
 	store.DiscardMatching(session, func(info capture.PacketInfo) bool { return info.SourceSequence == 2 })
 	require.Len(t, session.packets, 2)
 	require.Equal(t, 4, cap(session.packets), "compaction retains the allocation")
-	require.EqualValues(t, mailQueueBytes(t, 4), store.Stats().RetainedMetadataBytes-store.Stats().RetainedSessionBytes)
+	require.EqualValues(t, mailQueueBytes(t, 4)+mailStoreIdentityBytes(t, 2), store.Stats().RetainedMetadataBytes-store.Stats().RetainedSessionBytes)
 	store.DiscardMatching(session, func(capture.PacketInfo) bool { return true })
 	require.Nil(t, session.packets)
 	require.Nil(t, session.selections)
@@ -60,9 +60,9 @@ func TestMailQueueGrowthReservesOldAndNewBeforeAllocation(t *testing.T) {
 			case "content":
 				cfg.MaxContentBytes = queue - 1
 			case "session":
-				cfg.MaxSessionBytes = uint64(queue+1) + mailSessionBytes(MailSessionKey{Flow: "growth"})
+				cfg.MaxSessionBytes = uint64(queue+1+mailStoreIdentityBytes(t, 2)) + mailSessionBytes(MailSessionKey{Flow: "growth"})
 			case "aggregate":
-				cfg.MaxBytes = uint64(queue+1) + mailSessionBytes(MailSessionKey{Flow: "growth"})
+				cfg.MaxBytes = uint64(queue+1+mailStoreIdentityBytes(t, 2)) + mailSessionBytes(MailSessionKey{Flow: "growth"})
 			}
 			store := mailStore(t, cfg)
 			now := time.Unix(10, 0)
@@ -111,7 +111,7 @@ func TestMailLegacySplitTransfersExactArrayChargeUntilLeaseRelease(t *testing.T)
 			require.Equal(t, 2, cap(session.selections))
 			require.Equal(t, mailQueueBytes(t, 2), session.queueBackingBytes)
 			require.Equal(t, mailLeaseBackingBytes(t, 1), lease.backingBytes)
-			require.EqualValues(t, mailLeaseBackingBytes(t, 1)+mailQueueBytes(t, 2), store.Stats().RetainedMetadataBytes-store.Stats().RetainedSessionBytes)
+			require.EqualValues(t, mailLeaseBackingBytes(t, 1)+mailQueueBytes(t, 2)+mailStoreIdentityBytes(t, 3), store.Stats().RetainedMetadataBytes-store.Stats().RetainedSessionBytes)
 			switch terminal {
 			case "abort":
 				store.Abort(session, "cancelled")
@@ -128,9 +128,10 @@ func TestMailLegacySplitTransfersExactArrayChargeUntilLeaseRelease(t *testing.T)
 			if terminal == "end" {
 				remainingBytes = mailQueueBytes(t, 2)
 				remainingRaw = 2
+				remainingBytes += mailStoreIdentityBytes(t, 2)
 			}
-			require.EqualValues(t, mailLeaseBackingBytes(t, 1)+remainingBytes, store.Stats().RetainedMetadataBytes-store.Stats().RetainedSessionBytes)
-			require.EqualValues(t, 1+mailLeaseBackingBytes(t, 1)+remainingBytes+remainingRaw, store.Stats().RetainedBytes-store.Stats().RetainedSessionBytes)
+			require.EqualValues(t, mailLeaseBackingBytes(t, 1)+remainingBytes+mailStoreIdentityBytes(t, 1), store.Stats().RetainedMetadataBytes-store.Stats().RetainedSessionBytes)
+			require.EqualValues(t, 1+mailLeaseBackingBytes(t, 1)+remainingBytes+remainingRaw+mailStoreIdentityBytes(t, 1), store.Stats().RetainedBytes-store.Stats().RetainedSessionBytes)
 			require.Equal(t, "x", string(lease.Packets()[0].Packet.Data()))
 			lease.Release()
 			lease.Release()
@@ -187,9 +188,9 @@ func TestMailLegacySplitReservesReplacementBeforeDroppingOldBacking(t *testing.T
 			case "content":
 				cfg.MaxContentBytes = replacement - 1
 			case "session":
-				cfg.MaxSessionBytes = uint64(replacement+1) + mailSessionBytes(MailSessionKey{Flow: "split-refusal"})
+				cfg.MaxSessionBytes = uint64(replacement+1+mailStoreIdentityBytes(t, 2)) + mailSessionBytes(MailSessionKey{Flow: "split-refusal"})
 			case "aggregate":
-				cfg.MaxBytes = uint64(replacement+1) + mailSessionBytes(MailSessionKey{Flow: "split-refusal"})
+				cfg.MaxBytes = uint64(replacement+1+mailStoreIdentityBytes(t, 2)) + mailSessionBytes(MailSessionKey{Flow: "split-refusal"})
 			}
 			store := mailStore(t, cfg)
 			now := time.Unix(10, 0)
@@ -230,8 +231,8 @@ func TestMailQueueGrowthKeepsActualSnapshotChargedAndRefundsUnusedBound(t *testi
 			require.Equal(t, 1, snapshotCalls)
 			if extra == 0 {
 				require.EqualValues(t, 16, store.Stats().RetainedSelectionBytes)
-				require.EqualValues(t, mailQueueBytes(t, 1), store.Stats().RetainedMetadataBytes-store.Stats().RetainedSessionBytes)
-				require.EqualValues(t, mailQueueBytes(t, 1)+17, store.Stats().RetainedBytes-store.Stats().RetainedSessionBytes)
+				require.EqualValues(t, mailQueueBytes(t, 1)+mailStoreIdentityBytes(t, 1), store.Stats().RetainedMetadataBytes-store.Stats().RetainedSessionBytes)
+				require.EqualValues(t, mailQueueBytes(t, 1)+17+mailStoreIdentityBytes(t, 1), store.Stats().RetainedBytes-store.Stats().RetainedSessionBytes)
 			} else {
 				require.EqualValues(t, 1, store.Stats().LostPackets)
 				require.Equal(t, mailSessionBytes(session.Key()), store.Stats().RetainedBytes)

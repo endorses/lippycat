@@ -845,6 +845,7 @@ Primary modules: [hunter protocol setup](../../cmd/hunt),
 - [x] Reserve SMTP session descriptor and retained identity footprint before allocation; keep its session/aggregate charge through final owner retirement, replace uncharged map backing with an intrusive registry and expose fixed session bytes separately from content.
 - [x] Bound retained SMTP abort callback text through final callback/session retirement and preserve exact-capacity raw/ancillary copies without weakening first-cause diagnostics.
 - [x] Publish safe native SMTP buffer snapshots through existing debug logging on cleanup ticks and shutdown; preserve live detached ownership and fixed abort counters without content labels or logging under capture/store locks.
+- [x] Carry SMTP original raw/source-identity charges through admission, cloning, queueing, discard, graph and legacy leases; reserve descriptors and retained text before provider callbacks without consuming the parser/proof content limit.
 - [x] Qualify native shared-original attribution at real LI manager task lookup using explicit synthetic mappings, preserving common-only task claims and leaving unsupported SMTP delivery and signed authority qualification explicit.
 - [x] Serialize packet batch detachment through final selection release and custody admission so concurrent timer/parser flushes preserve original order; keep release outside the batching mutex and prove ordering at blocked-release barriers for sink and queue outputs.
 - [ ] Support indivisible raw packets contributing to multiple SMTP transactions without leaking later bytes, losing contributor evidence or reviving selection after a policy change.
@@ -3241,3 +3242,49 @@ exclusion. Complete affected email, hunter and pipeline race suites pass with
 and rebuilt editions contain the diagnostic access/cadence and shutdown ownership
 text. CUDA device/link, live NIC and native Windows execution are not claimed.
 Broader original-backing and lifecycle/authority requirements remain open.
+
+### Carried original identity reservations
+
+Retained mail originals now have a private owned-packet descriptor carrying their
+raw and identity byte charge. The descriptor wraps the existing independently
+cloned decoder packet; it does not retain the capture backend's source packet or
+change decoded views, link types, capture metadata, selection or wire output.
+Identity covers that descriptor, cloned interface/source-path text and immutable
+scope text from both the explicit packet-info carrier and recognized packet
+stamp. Each carrier is charged conservatively even when it shares equal text.
+
+Admission validates identifier bounds and raw-plus-identity arithmetic before
+provider budgeting, selection snapshot construction or retained cloning. Identity
+uses existing session and aggregate byte envelopes, appears in retained metadata
+and total/admission bytes, and stays outside the parser/proof content envelope.
+Reservations remain live through blocked provider calls and terminal cleanup.
+Cloning now runs while original, snapshot and queue backing are still reserved;
+commit transfers their existing charges into queue/selection ownership without
+an uncharged allocation interval.
+
+Discard, queue cleanup, legacy classification and graph acquisition use each
+original's carried charge. Exact identity metadata transfers to detached leases
+and releases with their final ownership, even after abort or shutdown. Mixed-size
+originals no longer rely on raw-length reconstruction at these boundaries.
+Existing budget fixtures include identity only in the owning envelopes and
+preserve their content limits, refusal stages and zero-retirement checks.
+
+Focused tests qualify exact and one-byte-short budgets, pre-provider refusal,
+allocation-free sizing, cloned source text/raw bytes, explicit/stamped/equal and
+different scope carriers, mixed discard/detachment, graph abort, blocked budget
+callbacks and final retirement. A synchronous construction probe verifies the
+admission reservation remains charged while clone code reads source data.
+Complete decoder, provenance, ancillary and RADIUS backing accounting remains
+open; this change establishes the carried charge and reserves source identity.
+
+Validation for carried original identity reservations:
+`make GOFLAGS=-p=2 test build-matrix verify-no-li` passes, including integration,
+LI suites, supported non-CUDA binaries/package partitions, vetting and non-LI
+exclusion. Complete affected email, hunter and pipeline race suites pass with
+`all` tags, including the construction reservation probe. Focused original
+identity race cases also pass three repetitions. `make manual-check manual`
+passes with complete current Catalan/German translations and the new paragraph
+verified in all three rendered editions. Defaults, selectors, decoded views and
+wire formats are unchanged. CUDA device/link, live NIC and native Windows
+execution are not claimed. Remaining decoder/provenance/ancillary/RADIUS backing
+and broader lifecycle/authority qualification stay open.

@@ -239,9 +239,10 @@ func (s *MailBufferStore) acquireGraphReady(session *MailBufferSession, independ
 	}
 	info, selection, _ := graph.packet()
 	n := selection.Bytes()
-	bytes := uint64(len(info.Packet.Data())) + uint64(n)
+	identityBytes := mailOriginalIdentityBytes(info.Packet)
+	bytes := mailOriginalBytes(info.Packet) + uint64(n)
 	// Transfer the queued ownership without copying packet data or selection.
-	raw := &MailBufferLease{store: s, session: session, packets: []capture.PacketInfo{info}, selections: []MailSelectionSnapshot{selection}, bytes: bytes, selectionBytes: n}
+	raw := &MailBufferLease{store: s, session: session, packets: []capture.PacketInfo{info}, selections: []MailSelectionSnapshot{selection}, bytes: bytes, identityBytes: identityBytes, selectionBytes: n}
 	session.packets[0] = capture.PacketInfo{}
 	session.packets = session.packets[1:]
 	session.selections[0] = nil
@@ -252,6 +253,7 @@ func (s *MailBufferStore) acquireGraphReady(session *MailBufferSession, independ
 		s.releaseQueueBackingLocked(session)
 	}
 	session.queuedBytes -= bytes
+	session.queuedIdentityBytes -= identityBytes
 	session.queuedSelectionBytes -= n
 	session.leases++
 	s.stats.InFlightPackets++

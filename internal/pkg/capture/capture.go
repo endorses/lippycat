@@ -663,8 +663,12 @@ type CaptureOptions struct {
 	// SourceNodeID opts into local physical capture provenance. Empty preserves
 	// unscoped capture. Each activation gets a new epoch, not a delivery session.
 	SourceNodeID string
-	sourceScope  observationscope.Scope
-	sourceIndex  uint32
+	// OnCaptureActivation publishes the capture-owned physical epoch after every
+	// source is ready and before any source can enqueue packets. A failure prevents
+	// activation. Requires SourceNodeID; callbacks must not wait for packet input.
+	OnCaptureActivation func(string) error
+	sourceScope         observationscope.Scope
+	sourceIndex         uint32
 	// Snaplen requests a byte limit before activation. Zero keeps the source's
 	// existing default; immutable sources retain their header.
 	Snaplen int
@@ -829,6 +833,13 @@ func initWithBufferAndTelemetryReady(ctx context.Context, ifaces []pcaptypes.Pca
 	sourceNodeID := ""
 	if len(options) > 0 {
 		sourceNodeID = options[len(options)-1].SourceNodeID
+	}
+	var onActivation func(string) error
+	if len(options) > 0 {
+		onActivation = options[len(options)-1].OnCaptureActivation
+	}
+	if onActivation != nil && sourceNodeID == "" {
+		return reportReady(nil, errors.New("capture activation observer requires a source node identity"))
 	}
 	sourceScopes, err := prepareObservationSources(ifaces, sourceNodeID, rand.Reader)
 	if err != nil {
@@ -1168,6 +1179,13 @@ func initWithBufferAndTelemetryReady(ctx context.Context, ifaces []pcaptypes.Pca
 		cancelGeneration()
 		wg.Wait()
 		return reportReady(nil, startupErr)
+	}
+	if onActivation != nil {
+		if err := onActivation(sourceScopes[0].CaptureEpoch()); err != nil {
+			cancelGeneration()
+			wg.Wait()
+			return reportReady(nil, newStartupError("", "publish capture activation", err))
+		}
 	}
 	close(startGate)
 	reportReady(links, nil)

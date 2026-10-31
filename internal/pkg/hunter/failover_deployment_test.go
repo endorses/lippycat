@@ -174,6 +174,10 @@ func TestHunterFailoverIndependentProcessorDeployment(t *testing.T) {
 			packets, err := eventfixture.NetworkMessages()
 			require.NoError(t, err)
 			request, response := packets[3], packets[4]
+			if mode == "events" {
+				request = eventFixtureInActiveCapture(t, h, request)
+				response = eventFixtureInActiveCapture(t, h, response)
+			}
 			require.True(t, h.captureManager.GetPacketBuffer().Send(request))
 			first := primary.sink.nextNTP(t)
 			require.Equal(t, events.AssociationRequest, first.Association)
@@ -185,6 +189,9 @@ func TestHunterFailoverIndependentProcessorDeployment(t *testing.T) {
 			require.NotEmpty(t, first.Envelope().ProducerSessionID)
 			primary.stop()
 			waitFailoverSelection(t, h, backup.address, 1)
+			if mode == "events" {
+				require.Equal(t, response.ObservationScope.CaptureEpoch(), h.captureManager.ActiveCaptureEpoch(), "transport failover preserves physical capture")
+			}
 			require.True(t, h.captureManager.GetPacketBuffer().Send(response))
 			second := backup.sink.nextNTP(t)
 			require.Equal(t, "edge", second.Envelope().NodeID)

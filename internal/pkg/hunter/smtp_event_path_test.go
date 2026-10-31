@@ -66,7 +66,7 @@ func TestSMTPActualHunterEventsRequireCapturedApproval(t *testing.T) {
 			packets, err := eventfixture.SMTPExchange(approval, time.Now())
 			require.NoError(t, err)
 			for _, packet := range packets {
-				require.True(t, h.captureManager.GetPacketBuffer().Send(packet))
+				require.True(t, h.captureManager.GetPacketBuffer().Send(eventFixtureInActiveCapture(t, h, packet)))
 			}
 			// A later DNS observation is a production queue barrier, so negative
 			// SMTP assertions do not depend on an arbitrary quiet-period sleep.
@@ -74,7 +74,7 @@ func TestSMTPActualHunterEventsRequireCapturedApproval(t *testing.T) {
 			require.NoError(t, gopacket.SerializeLayers(buffer, gopacket.SerializeOptions{FixLengths: true}, &layers.DNS{ID: 990, Questions: []layers.DNSQuestion{{Name: []byte("smtp-barrier.test"), Type: layers.DNSTypeA, Class: layers.DNSClassIN}}}))
 			barrier, err := eventfixture.NetworkDatagram("192.0.2.10", "192.0.2.53", 44000, 53, buffer.Bytes(), time.Now().Add(time.Second))
 			require.NoError(t, err)
-			require.True(t, h.captureManager.GetPacketBuffer().Send(barrier))
+			require.True(t, h.captureManager.GetPacketBuffer().Send(eventFixtureInActiveCapture(t, h, barrier)))
 			messages := 0
 			barrierSeen := false
 			for !barrierSeen {

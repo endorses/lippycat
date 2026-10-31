@@ -1,0 +1,58 @@
+//go:build hunter || all
+
+package hunter
+
+import (
+	"time"
+
+	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/eventanalysis"
+	"github.com/endorses/lippycat/internal/pkg/events"
+	"github.com/endorses/lippycat/internal/pkg/logger"
+)
+
+// analyzeEventPacket acquires the analysis/publication boundary AFTER dequeue.
+// A dequeued packet is invisible to queue draining; its physical capture epoch
+// must still belong to the active capture before it can mutate replacement state.
+func (h *Hunter) analyzeEventPacket(info capture.PacketInfo) {
+	h.eventMu.RLock()
+	defer h.eventMu.RUnlock()
+	h.statsCollector.IncrementCaptured()
+	scope := info.ObservationScope
+	stamped := capture.PacketObservationScope(info.Packet)
+	if !scope.Available() {
+		scope = stamped
+	}
+	if h.captureManager == nil || scope.NodeID() != h.config.HunterID ||
+		!h.captureManager.OwnsCaptureEpoch(scope.CaptureEpoch()) ||
+		stamped.Available() && stamped.CaptureEpoch() != scope.CaptureEpoch() {
+		h.statsCollector.IncrementDropped(1)
+		return
+	}
+	// A physical epoch is correlation identity, not an authorization lease.
+	if h.filterManager == nil || !h.filterManager.CaptureAllowed(time.Now()) {
+		h.statsCollector.IncrementDropped(1)
+		return
+	}
+	if h.eventRuntime == nil {
+		h.statsCollector.IncrementDropped(1)
+		h.statsCollector.IncrementAnalysisLoss(1)
+		return
+	}
+	if h.packetProcessor != nil {
+		if !h.packetProcessor.ProcessPacket(info) {
+			return
+		}
+		h.statsCollector.IncrementMatched()
+	} else if h.applicationFilter != nil {
+		if matched, _ := h.applicationFilter.MatchPacketWithIDs(info.Packet); !matched {
+			return
+		}
+		h.statsCollector.IncrementMatched()
+	}
+	if err := h.eventRuntime.ObservePacket(eventanalysis.Source{NodeID: h.config.HunterID, CaptureSource: h.config.HunterID, InterfaceName: info.Interface, CaptureScope: events.CaptureScopeFiltered}, info); err != nil {
+		h.statsCollector.IncrementDropped(1)
+		h.statsCollector.IncrementAnalysisLoss(1)
+		logger.Debug("Hunter event analysis skipped packet", "error", err)
+	}
+}

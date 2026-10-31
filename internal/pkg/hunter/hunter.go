@@ -985,28 +985,7 @@ func (h *Hunter) analyzeEvents() {
 			if !ok {
 				return
 			}
-			h.eventMu.RLock()
-			h.statsCollector.IncrementCaptured()
-			if h.packetProcessor != nil {
-				if !h.packetProcessor.ProcessPacket(info) {
-					h.eventMu.RUnlock()
-					continue
-				}
-				h.statsCollector.IncrementMatched()
-			} else if h.applicationFilter != nil {
-				if matched, _ := h.applicationFilter.MatchPacketWithIDs(info.Packet); !matched {
-					h.eventMu.RUnlock()
-					continue
-				}
-				h.statsCollector.IncrementMatched()
-			}
-			err := h.eventRuntime.ObservePacket(eventanalysis.Source{NodeID: h.config.HunterID, CaptureSource: h.config.HunterID, InterfaceName: info.Interface, CaptureScope: events.CaptureScopeFiltered}, info)
-			h.eventMu.RUnlock()
-			if err != nil {
-				h.statsCollector.IncrementDropped(1)
-				h.statsCollector.IncrementAnalysisLoss(1)
-				logger.Debug("Hunter event analysis skipped packet", "error", err)
-			}
+			h.analyzeEventPacket(info)
 		}
 	}
 }

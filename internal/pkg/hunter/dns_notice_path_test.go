@@ -118,7 +118,7 @@ func TestDNSNoticeActualHunterTransportWritesNoticeLog(t *testing.T) {
 		return selection.GetState() == "connected" && selection.GetActiveEndpoint() == receiver.ListenAddr()
 	}, 5*time.Second, time.Millisecond)
 	packet := dnsNoticeHunterPacket(t)
-	require.True(t, h.captureManager.GetPacketBuffer().Send(packet))
+	require.True(t, h.captureManager.GetPacketBuffer().Send(eventFixtureInActiveCapture(t, h, packet)))
 	var notice events.NoticeEvent
 	select {
 	case notice = <-sink.notices:

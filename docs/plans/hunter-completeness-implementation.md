@@ -3927,3 +3927,43 @@ fixes, and `make manual-check manual`. The matrix covers supported non-CUDA role
 and LI partitions and vetting; CUDA link builds require their configured builder.
 The rendered HTTP help and flag contract were reviewed and updated for the new
 resource settings and explicit packet-only mode.
+
+### Event capture activation and signed publication boundary
+
+Capture publishes its own physical epoch only after every source has completed
+setup and filter attachment, before opening the shared packet/observer gate.
+Failed activation publishes no packets. Hunter capture replacement clears the old
+epoch before setup; successful reopens mint a new epoch. Quiesce preserves the
+old identity for old-runtime draining, and a transport-only replacement retains
+the active physical identity.
+
+Event analysis validates that identity after dequeue and under the publication
+read lock, before calling any custom packet processor, matcher or runtime.
+Unknown, stale, foreign-node or contradictory stamped epochs are rejected.
+Capture authority remains a separate current lease check: possessing an epoch
+never grants capture permission. Rejected originals count as dropped packets,
+without fabricating kernel or event-analysis loss.
+
+Subscribed signed capture snapshots now enter the same event-session boundary as
+ordinary semantic policy changes. Old runtime EOF events and the closed dispatcher
+must acquire and finish old-session custody before the replacement matcher and
+producer become available. Existing historical event identities are retained.
+
+Regressions hold an already-dequeued packet behind the publication writer while
+its real source is reopened, verify all-source prequeue publication and failed
+replacement, and exercise an actual signed policy subscription with pending
+EOF-generated connection custody and explicit ACK. Transport integration fixtures
+now supply physical capture identity before queue insertion; failover explicitly
+asserts that the identity survives destination replacement.
+
+This is prerequisite progress on capture/policy integration. The broad common
+message-pipeline tasks remain unchecked. Completed-message HTTP event selection,
+configured event framing ports and completion-time authority still need wiring
+before HTTP event mode can be enabled.
+
+Verification passes: `make GOFLAGS=-p=2 test build-matrix verify-no-li`, the
+complete affected capture/hunter/filtering/connection/event-forwarding and
+event-analysis race suites, and focused actual DNS/SMTP/SSH/failover/signed
+subscription regressions under the race detector. The supported non-CUDA role
+and LI matrix includes vetting; CUDA remains assigned to a configured builder.
+Independent read-only review found no new lifecycle or lock-ordering defect.

@@ -27,11 +27,12 @@ import (
 
 // Manager handles packet capture lifecycle
 type Manager struct {
-	lifecycleMu       sync.Mutex
-	captureOptions    capture.CaptureOptions
-	captureInterfaces func() []pcaptypes.PcapInterface
-	radiusPorts       []uint16
-	radiusBoundary    atomic.Int64
+	lifecycleMu        sync.Mutex
+	captureOptions     capture.CaptureOptions
+	captureInterfaces  func() []pcaptypes.PcapInterface
+	radiusPorts        []uint16
+	radiusBoundary     atomic.Int64
+	activeCaptureEpoch atomic.Pointer[string]
 	// Configuration
 	hunterID         string
 	interfaces       []string
@@ -130,6 +131,22 @@ func (m *Manager) CaptureActive() bool {
 	}
 }
 
+// ActiveCaptureEpoch is the capture-owned activation published before any
+// source queues packets. Empty means no successfully activated scoped source.
+func (m *Manager) ActiveCaptureEpoch() string {
+	epoch := m.activeCaptureEpoch.Load()
+	if epoch == nil {
+		return ""
+	}
+	return *epoch
+}
+
+// OwnsCaptureEpoch fails closed for missing or unknown capture identity. A
+// transport replacement does not rotate it; a physical source reopen does.
+func (m *Manager) OwnsCaptureEpoch(epoch string) bool {
+	return epoch != "" && epoch == m.ActiveCaptureEpoch()
+}
+
 // Start begins packet capture with the given BPF filter
 func (m *Manager) Start(dynamicFilters []*management.Filter) error {
 	m.lifecycleMu.Lock()
@@ -199,6 +216,18 @@ func (m *Manager) start(dynamicFilters []*management.Filter) error {
 		devices = m.captureInterfaces()
 	}
 	ready := make(chan error, 1)
+	// Source setup cannot inherit an earlier activation, including on failure.
+	m.activeCaptureEpoch.Store(nil)
+	options := m.captureOptions.Clone()
+	if m.hunterID != "" {
+		options.OnCaptureActivation = func(epoch string) error {
+			if epoch == "" {
+				return errors.New("capture activation epoch is unavailable")
+			}
+			m.activeCaptureEpoch.Store(&epoch)
+			return nil
+		}
+	}
 
 	// Create done channel to signal when capture goroutines exit
 	m.captureDone = make(chan struct{})
@@ -215,7 +244,7 @@ func (m *Manager) start(dynamicFilters []*management.Filter) error {
 		//
 		// By passing nil as the processor, we indicate that we own the buffer and
 		// will read from it externally (via the forwarding manager).
-		capture.InitWithBufferReady(m.captureCtx, devices, bpfFilter, m.packetBuffer, func(_ []layers.LinkType, err error) { ready <- err }, m.captureOptions)
+		capture.InitWithBufferReady(m.captureCtx, devices, bpfFilter, m.packetBuffer, func(_ []layers.LinkType, err error) { ready <- err }, options)
 	}()
 
 	if err := <-ready; err != nil {

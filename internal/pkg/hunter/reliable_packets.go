@@ -201,6 +201,9 @@ func (h *Hunter) ApplyCaptureSnapshotWithHistoricalReplay(encoded []byte, apply 
 // ApplyCaptureSnapshot keeps signed authority changes on the same boundary as
 // packet matching and retained raw batches; control reconnection stays separate.
 func (h *Hunter) ApplyCaptureSnapshot(encoded []byte, apply func() error) error {
+	if h.config.ForwardMode == "events" {
+		return h.ApplyPolicyChangeWithHistoricalReplay(apply, nil)
+	}
 	if h.packetProducer == nil {
 		return apply()
 	}

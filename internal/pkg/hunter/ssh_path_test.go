@@ -103,7 +103,7 @@ func TestSSHActualHunterTransportSubscriptionAndLog(t *testing.T) {
 	packets, err := eventfixture.SSHMessages()
 	require.NoError(t, err)
 	for _, packet := range packets {
-		require.True(t, h.captureManager.GetPacketBuffer().Send(packet))
+		require.True(t, h.captureManager.GetPacketBuffer().Send(eventFixtureInActiveCapture(t, h, packet)))
 	}
 	var observed []events.SSHEvent
 	for len(observed) < 4 {
@@ -278,14 +278,14 @@ func TestSSHActualHunterReportsOptionalUnsupportedKindLoss(t *testing.T) {
 	packets, err := eventfixture.SSHMessages()
 	require.NoError(t, err)
 	for _, packet := range packets {
-		require.True(t, h.captureManager.GetPacketBuffer().Send(packet))
+		require.True(t, h.captureManager.GetPacketBuffer().Send(eventFixtureInActiveCapture(t, h, packet)))
 	}
 	// Unsupported observations remain explicit durable loss coverage until a
 	// supported event or Flush carries them. A following DNS observation is a
 	// production barrier which sends the pending carrier without shutting down.
 	dns := dnsNoticeHunterPacket(t)
 	dns.Packet.Metadata().Timestamp = packets[len(packets)-1].Packet.Metadata().Timestamp.Add(time.Second)
-	require.True(t, h.captureManager.GetPacketBuffer().Send(dns))
+	require.True(t, h.captureManager.GetPacketBuffer().Send(eventFixtureInActiveCapture(t, h, dns)))
 	var count uint64
 	for count < 4 {
 		select {

@@ -809,11 +809,13 @@ The store now carries an original's raw-byte and source-identity charge in its
 owned packet representation, through queue compaction, graph detachment and legacy
 leases. Its metadata portion covers the owned descriptor, cloned interface and
 source-path text, provenance descriptor/path, exact packet/provenance ancillary
-arrays and recognized capture-stamp descriptors/scope text. Unknown ancillary
-referents, RADIUS observations and decoder layer/application backing still need
-reservations. Their charges must extend the same carried contract rather than
-reconstructing raw length at transfer boundaries.
+arrays, recognized capture-stamp descriptors/scope text and independently
+owned attached RADIUS observations. Unknown ancillary referents and decoder
+layer/application backing still need reservations. Their charges must extend the
+same carried contract rather than reconstructing raw length at transfer
+boundaries.
 
+- [x] Reserve and detach complete attached RADIUS observation backing before callbacks/cloning; retain the charge through queueing, cancellation and both lease paths until final release.
 - [x] Introduce an owned-original representation with an immutable retained-size contract; use that charge in buffer admission, discard, graph acquisition and legacy acquisition/release.
 - [ ] Reserve source identity/provenance metadata before cloning and define ownership of ancillary elements and RADIUS backing. Preserve immutable source facts and detach mutable backing rather than silently dropping it.
 - [ ] Bound retained decoder allocations for all supported link types, IP/TCP options, IPv6 extensions, nested frames, application records and decode failures. Do not use a raw-length estimate as exact accounting.
@@ -996,3 +998,38 @@ rendered editions. No dependency, setting/default or wire format changes are
 introduced. CUDA device/link, live NIC and native Windows execution are not
 claimed. Unknown ancillary referents, complete decoder/RADIUS backing and broader
 lifecycle/authority qualification remain open.
+
+### Attached RADIUS observation backing
+
+SMTP original admission now includes attached RADIUS observations in its carried
+metadata charge before provider callbacks or cloning. The allocation-free size
+walk uses checked arithmetic for the observation/message descriptors, packet and
+attribute bytes, vendor attributes, NAS arrays/values, direct/inherited criteria
+and every owned text field. Immutable address zones are conservatively charged per
+reference; runtime time locations remain shared. No new limits are introduced.
+
+A separate retained-clone API preserves all observation values and nil/empty
+slices while giving text and every mutable slice independent, exact-capacity
+backing. Existing general-purpose RADIUS cloning remains unchanged. The mail
+clone runs under its existing live admission reservation. Its charge stays outside
+the parser/proof content limit and follows queue, discard and detached legacy or
+graph custody through cancellation, abort and shutdown until final release.
+Cloning carries evidence without granting selection authority.
+
+RADIUS tests cover all graph fields, independent aliased input, exact capacities,
+nil/empty preservation, overflow and allocation-free sizing. Mail tests cover the
+additional charge, source mutation isolation, one-byte-short refusal before
+providers/queue allocation, exact admission outside the content limit, blocked
+provider shutdown and both detached lease paths with final zero retirement.
+Unknown ancillary referents, complete decoder backing and broader lifecycle and
+authority qualification remain open.
+
+Validation for attached RADIUS backing:
+`make GOFLAGS=-p=2 test build-matrix verify-no-li` passes, including integration,
+LI suites, supported non-CUDA binaries/package partitions, vetting and non-LI
+exclusion. Complete affected RADIUS, capture, email, hunter and pipeline race
+suites pass with `all` tags. `make manual-check manual` passes with complete
+Catalan/German translations; the new paragraph is verified in all three rendered
+editions. No dependencies, settings/defaults or wire formats change. CUDA
+hardware/link, live NIC and native Windows execution are not claimed. The broader
+ownership and authority tasks remain incomplete.

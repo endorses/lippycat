@@ -847,6 +847,7 @@ Primary modules: [hunter protocol setup](../../cmd/hunt),
 - [x] Publish safe native SMTP buffer snapshots through existing debug logging on cleanup ticks and shutdown; preserve live detached ownership and fixed abort counters without content labels or logging under capture/store locks.
 - [x] Carry SMTP original raw/source-identity charges through admission, cloning, queueing, discard, graph and legacy leases; reserve descriptors and retained text before provider callbacks without consuming the parser/proof content limit.
 - [x] Extend carried SMTP metadata charges to provenance descriptors/path and exact ancillary arrays, including recognized capture-stamp backing; detach source containers before retention and preserve quota/lifetime ownership.
+- [x] Reserve and independently clone attached RADIUS observation backing before SMTP admission callbacks; carry all descriptor, array and text charges through cancellation and detached legacy/graph leases until release.
 - [x] Qualify native shared-original attribution at real LI manager task lookup using explicit synthetic mappings, preserving common-only task claims and leaving unsupported SMTP delivery and signed authority qualification explicit.
 - [x] Serialize packet batch detachment through final selection release and custody admission so concurrent timer/parser flushes preserve original order; keep release outside the batching mutex and prove ordering at blocked-release barriers for sink and queue outputs.
 - [ ] Support indivisible raw packets contributing to multiple SMTP transactions without leaking later bytes, losing contributor evidence or reviving selection after a policy change.
@@ -3331,3 +3332,38 @@ rendered editions. No dependency, setting/default or wire format changes are
 introduced. CUDA device/link, live NIC and native Windows execution are not
 claimed. Unknown ancillary referents, complete decoder/RADIUS backing and broader
 lifecycle/authority qualification remain open.
+
+### Attached RADIUS observation backing
+
+SMTP original admission now includes attached RADIUS observations in its carried
+metadata charge before provider callbacks or cloning. The allocation-free size
+walk uses checked arithmetic for the observation/message descriptors, packet and
+attribute bytes, vendor attributes, NAS arrays/values, direct/inherited criteria
+and every owned text field. Immutable address zones are conservatively charged per
+reference; runtime time locations remain shared. No new limits are introduced.
+
+A separate retained-clone API preserves all observation values and nil/empty
+slices while giving text and every mutable slice independent, exact-capacity
+backing. Existing general-purpose RADIUS cloning remains unchanged. The mail
+clone runs under its existing live admission reservation. Its charge stays outside
+the parser/proof content limit and follows queue, discard and detached legacy or
+graph custody through cancellation, abort and shutdown until final release.
+Cloning carries evidence without granting selection authority.
+
+RADIUS tests cover all graph fields, independent aliased input, exact capacities,
+nil/empty preservation, overflow and allocation-free sizing. Mail tests cover the
+additional charge, source mutation isolation, one-byte-short refusal before
+providers/queue allocation, exact admission outside the content limit, blocked
+provider shutdown and both detached lease paths with final zero retirement.
+Unknown ancillary referents, complete decoder backing and broader lifecycle and
+authority qualification remain open.
+
+Validation for attached RADIUS backing:
+`make GOFLAGS=-p=2 test build-matrix verify-no-li` passes, including integration,
+LI suites, supported non-CUDA binaries/package partitions, vetting and non-LI
+exclusion. Complete affected RADIUS, capture, email, hunter and pipeline race
+suites pass with `all` tags. `make manual-check manual` passes with complete
+Catalan/German translations; the new paragraph is verified in all three rendered
+editions. No dependencies, settings/defaults or wire formats change. CUDA
+hardware/link, live NIC and native Windows execution are not claimed. The broader
+ownership and authority tasks remain incomplete.

@@ -17,8 +17,9 @@ import (
 // it moves between the queue, graph and detached leases. Packet embeds a fresh
 // decoder over privately copied bytes; it never retains the source packet.
 // The metadata charge covers its descriptor, source/provenance identity text,
-// provenance descriptor and exact ancillary arrays. Decoder allocations and
-// unknown ancillary referents remain outside this reservation.
+// provenance descriptor, exact ancillary arrays and attached RADIUS observations.
+// Decoder allocations and unknown ancillary referents remain outside this
+// reservation.
 type mailOwnedOriginal struct {
 	gopacket.Packet
 	bytes         uint64
@@ -27,8 +28,8 @@ type mailOwnedOriginal struct {
 
 // mailOriginalMetadataSize is allocation free and precedes provider callbacks.
 // Scope text is immutable and shared, but charged conservatively per carrier,
-// including every recognized ancillary stamp and its fixed descriptor. Metadata uses session/aggregate
-// bytes, outside the parser/proof content limit.
+// including every recognized ancillary stamp and its fixed descriptor. Metadata
+// uses session/aggregate bytes, outside the parser/proof content limit.
 func mailOriginalMetadataSize(info capture.PacketInfo) (uint64, bool) {
 	if len(info.Interface) > observationscope.MaxIdentifierBytes || len(info.SourcePath) > observationscope.MaxIdentifierBytes {
 		return 0, false
@@ -66,6 +67,10 @@ func mailOriginalMetadataSize(info capture.PacketInfo) (uint64, bool) {
 			!ancillary(p.OriginalCapture.AncillaryData) || !ancillary(p.EffectiveCapture.AncillaryData) {
 			return 0, false
 		}
+	}
+	radiusBytes, ok := info.RADIUS.RetainedCloneSize()
+	if !ok || !add(radiusBytes) {
+		return 0, false
 	}
 	return n, true
 }
@@ -119,6 +124,7 @@ func cloneMailOriginal(info capture.PacketInfo, bytes, metadataBytes uint64) cap
 		provenance.EffectiveCapture.AncillaryData = cloneMailAncillary(provenance.EffectiveCapture.AncillaryData)
 		info.Provenance = &provenance
 	}
+	info.RADIUS = info.RADIUS.CloneRetained()
 	info.Packet = &mailOwnedOriginal{Packet: packet, bytes: bytes, metadataBytes: metadataBytes}
 	info.Interface = strings.Clone(info.Interface)
 	info.SourcePath = strings.Clone(info.SourcePath)

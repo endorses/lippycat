@@ -22,6 +22,10 @@ func (r *Runtime) observeDNSNotice(env events.Envelope, metadata *data.DNSMetada
 	scope := ""
 	if len(scopes) > 0 {
 		scope = scopes[0]
+		if scope == "" {
+			r.stats.Invalid++
+			return
+		}
 	}
 	decision := r.dnsTunneling.AnalyzeScopedAt(&types.DNSMetadata{QueryName: metadata.QueryName, QueryType: metadata.QueryType, IsResponse: metadata.IsResponse}, env.NodeID, env.Flow.SourceAddress.String(), env.Timestamp, scope)
 	if decision.Suppressed {

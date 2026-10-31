@@ -477,15 +477,19 @@ func (r *Runtime) observeDecodedCaptured(source Source, raw *data.CapturedPacket
 	}
 	connObservation := conntrack.FromPacket(packet, env, raw.Metadata.Protocol)
 	connObservation.AnalysisScope = r.associationScope(source, env)
-	connObservation.InventoryEligible = eligible
-	connObservation.UDP = udpEvidence
-	connEvents, inventoryProof, err := r.connections.ObserveWithInventory(connObservation)
-	if err != nil {
-		return time.Time{}, fmt.Errorf("observe connection: %w", err)
-	}
-	r.emitInventory(inventoryProof)
-	for _, ev := range connEvents {
-		r.emitConnection(ev)
+	// Empty scope means source normalization failed, not a default namespace.
+	// Preserve stateless metadata while refusing correlation and inventory state.
+	if connObservation.AnalysisScope != "" {
+		connObservation.InventoryEligible = eligible
+		connObservation.UDP = udpEvidence
+		connEvents, inventoryProof, err := r.connections.ObserveWithInventory(connObservation)
+		if err != nil {
+			return time.Time{}, fmt.Errorf("observe connection: %w", err)
+		}
+		r.emitInventory(inventoryProof)
+		for _, ev := range connEvents {
+			r.emitConnection(ev)
+		}
 	}
 	if _, tcp := packet.TransportLayer().(*layers.TCP); tcp {
 		// Packet-local analyzers may recognize an incomplete TCP segment. Wait

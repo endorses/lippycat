@@ -1098,14 +1098,16 @@ func (s *applicationStream) emitApplication(ctx reassemblyContext, ci gopacket.C
 	}
 	analysisScope := s.runtime.associationScope(ctx.source, env)
 	eligible := s.runtime.cfg.Policy.Inventory.Enabled && !ci.Timestamp.Before(s.runtime.watermark) && ci.Timestamp.After(s.runtime.expiryWatermark.Add(-s.runtime.cfg.Connections.IdleTimeout))
-	if err := s.runtime.connections.SetAnalyzedService(env, analysisScope, service, eligible); err != nil {
-		s.runtime.stats.Invalid++
-	} else if eligible {
-		proof, err := s.runtime.connections.InventoryObservation(env, analysisScope)
-		if err != nil {
+	if analysisScope != "" {
+		if err := s.runtime.connections.SetAnalyzedService(env, analysisScope, service, eligible); err != nil {
 			s.runtime.stats.Invalid++
-		} else {
-			s.runtime.emitInventory(proof)
+		} else if eligible {
+			proof, err := s.runtime.connections.InventoryObservation(env, analysisScope)
+			if err != nil {
+				s.runtime.stats.Invalid++
+			} else {
+				s.runtime.emitInventory(proof)
+			}
 		}
 	}
 	s.runtime.emitMetadata(env, metadata, analysisScope)

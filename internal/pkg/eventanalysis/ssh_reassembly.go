@@ -324,8 +324,10 @@ func (s *applicationStream) emitSSH(index int, status events.SSHStatus, reason e
 		// A validated identification is positive service evidence. The existing
 		// inventory tracker deliberately supports its own separate proof set;
 		// this call labels the connection without extending that policy.
-		if err := s.runtime.connections.SetAnalyzedService(env, s.runtime.associationScope(mark.ctx.source, env), "SSH", false); err != nil {
-			s.runtime.stats.Invalid++
+		if scope := s.runtime.associationScope(mark.ctx.source, env); scope != "" {
+			if err := s.runtime.connections.SetAnalyzedService(env, scope, "SSH", false); err != nil {
+				s.runtime.stats.Invalid++
+			}
 		}
 	}
 	if kex != nil {

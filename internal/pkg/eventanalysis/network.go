@@ -2,7 +2,8 @@ package eventanalysis
 
 import (
 	"crypto/sha256"
-	"fmt"
+	"encoding/binary"
+	"encoding/hex"
 	"net/netip"
 
 	"github.com/endorses/lippycat/internal/pkg/conntrack"
@@ -13,21 +14,64 @@ import (
 	"github.com/google/gopacket/layers"
 )
 
-// associationScope is independent of flow direction, since DHCP exchanges span
-// multiple broadcast/unicast flows. Quoted components avoid delimiter aliases.
+// Association keys share the native stream's source projection: explicitly
+// equivalent mirror domains share physical interfaces, while producer/session,
+// capture epochs, file identities and ordered encapsulation remain separate.
+// The public event provenance stays unchanged; only the internal scope is hashed.
 type associationScopeKey struct {
-	node, analysisEpoch, captureEpoch, captureSource, interfaceName, inputFile string
-	generation                                                                 uint64
-	interfaceIndex                                                             uint32
+	node, analysisEpoch string
+	generation          uint64
+	source              reassemblySourceKey
 }
 
-func (r *Runtime) associationScope(source Source, env events.Envelope) string {
+func effectiveAssociationSource(source Source, env events.Envelope) Source {
 	p := env.Provenance
-	key := associationScopeKey{env.NodeID, r.cfg.AnalysisEpoch, source.CaptureEpoch, p.CaptureSource, p.InterfaceName, p.InputFile, r.generation, p.InterfaceIndex}
+	if source.NodeID == "" {
+		source.NodeID = env.NodeID
+	}
+	if source.CaptureSource == "" {
+		source.CaptureSource = p.CaptureSource
+	}
+	if source.InterfaceName == "" {
+		source.InterfaceName = p.InterfaceName
+	}
+	if source.InterfaceIndex == 0 {
+		source.InterfaceIndex = p.InterfaceIndex
+	}
+	if source.InputFile == "" {
+		source.InputFile = p.InputFile
+	}
+	if !source.ObservationScope.Available() {
+		source.ObservationScope = p.ObservationScope
+	}
+	return source
+}
+
+// associationScope is direction-independent because DHCP exchanges may change
+// their broadcast/unicast flow. Invalid source facts cannot share a fallback
+// association namespace. Callers suppress stateful inheritance for empty scope.
+func (r *Runtime) associationScope(source Source, env events.Envelope) string {
+	normalized, err := sourceReassemblyKey(effectiveAssociationSource(source, env))
+	if err != nil {
+		// Native stream admission and DNS notice admission report invalid source
+		// facts at their boundaries. Avoid counting the same TCP packet twice.
+		r.associationValid = false
+		r.associationValue = ""
+		r.associationDigest = [32]byte{}
+		return ""
+	}
+	key := associationScopeKey{node: env.NodeID, analysisEpoch: r.cfg.AnalysisEpoch, generation: r.generation, source: normalized}
 	if !r.associationValid || key != r.associationKey {
-		r.associationKey = key
-		r.associationValue = fmt.Sprintf("%q/%q/%q/%d/%q/%q/%d/%q", env.NodeID, r.cfg.AnalysisEpoch, source.CaptureEpoch, r.generation, p.CaptureSource, p.InterfaceName, p.InterfaceIndex, p.InputFile)
+		encoded := []byte("event-analysis-association-v2\x00")
+		for _, value := range []string{key.node, key.analysisEpoch, encodeSourceNamespace(key.source)} {
+			encoded = binary.BigEndian.AppendUint32(encoded, uint32(len(value)))
+			encoded = append(encoded, value...)
+		}
+		encoded = binary.BigEndian.AppendUint64(encoded, key.generation)
+		privateDigest := sha256.Sum256(encoded)
+		r.associationValue = "event-association-v2:" + hex.EncodeToString(privateDigest[:])
 		r.associationDigest = sha256.Sum256([]byte(r.associationValue))
+		r.associationKey = key
 		r.associationValid = true
 	}
 	return r.associationValue

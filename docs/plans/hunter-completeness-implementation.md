@@ -3796,3 +3796,33 @@ cleanup before checking released admission and run outside the factory mutex.
 Catalan and German each cover all 6137 current messages; the updated HTTP and DNS
 paragraphs are present in English, Catalan and German HTML. The implementation
 plan remains active beyond these verified increments.
+
+## Association scope isolation increment
+
+Stateful DNS notice evidence/debounce, DHCP/NTP association, connection accounting
+and inventory now use the same normalized source identity as native TCP streams.
+The private association key retains supplied producer/session, capture epoch,
+file identity, observation domain and ordered encapsulation facts. Explicitly
+equivalent mirror domains share physical interfaces while independent capture
+identities remain separate. Internal association identifiers are opaque hashes;
+private namespace components are not added to public provenance.
+
+Invalid source identity does not enter a shared empty/default association bucket.
+Stateless metadata remains available, while connection/service/inventory and
+DNS/DHCP/NTP inheritance fail closed. Native TCP admission still reports its
+existing single invalid-source diagnostic.
+
+Verification: focused normal and race checks with `cli` tags cover every supplied
+scope fact, known-zero versus unavailable facts, mirror equivalence, actual DHCP
+and NTP exchanges, DNS evidence/debounce, private-key nonserialization and invalid
+source state rejection. The complete `eventanalysis` race suite also passes with
+`cli` tags. This is a focused increment; aggregate observation/selection checklist
+items remain open until their other consumers are verified.
+
+The ongoing HTTP event integration audit found an additional boundary requirement:
+`analyzeEvents` dequeues before acquiring `eventMu`, so visible-queue draining
+alone cannot exclude a previously dequeued packet from a replacement runtime.
+Event analysis needs capture-generation admission and completed-message selection
+before HTTP service/file publication, preserving independent connection/inventory
+behavior. Packet-mode stream-selection work does not prove this event-mode
+requirement; the broader HTTP integration task remains open.

@@ -85,7 +85,15 @@ func (s *SMTPStream) resetTransaction() {
 	s.envelope = types.EmailMetadata{}
 	s.pendingBytes = 0
 	s.pending = false
+	s.resetData()
+}
+
+// A rejected DATA command has not consumed the envelope. Keep its evidence and
+// accumulated pending budget for a later DATA retry or additional recipient;
+// transaction completion or an explicit reset releases that evidence.
+func (s *SMTPStream) resetData() {
 	s.inData = false
+	s.dataEnd = 0
 	s.foldedHeader = ""
 	s.headerMetadata = nil
 	s.resetBodyCapture()
@@ -245,8 +253,7 @@ func (s *SMTPStream) run() {
 		}
 		if !s.isFromServer && metadata.Command == "DATA" && s.session != nil && !s.session.waitData(s.ctx, s.dataEnd) {
 			s.session.finishData(s.dataEnd)
-			s.safeReader.discardThrough(s.safeReader.consumed)
-			s.resetTransaction()
+			s.resetData()
 			continue
 		}
 		if s.pending && !retained {

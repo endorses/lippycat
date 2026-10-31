@@ -155,8 +155,12 @@ claim shared-original support.
 - [x] Verify ordinary one-owner traces first, including legacy non-provider consumers and unsupported capability rejection. Keep unrelated analyzer paths on their existing strict policy boundary.
 - [x] Feed a captured original spanning two and then three transactions through native SMTP reconstruction. Verify that every emitted byte belongs to the original and that it is published only once.
 - [x] Cover all owners matching the same predicate, different OR alternatives per owner, one nonmatch, one unresolved owner and independent whole-packet IP selection. Assert local-filter conjunction in every branch.
+- [x] Hold the native generation publication mutex before the first owner resolves, capture all originals of three transactions through the real native parser/store path, and verify sealed coverage, retained reservations and ordered single publication after release. This uses a bounded fixture provider; actual Hunter producer coverage remains separate.
 - [ ] Block the first completion while later transactions arrive. Verify sealed coverage, deferred publication, bounded reservations and preservation of future originals under callback scheduling changes.
 - [x] Revoke one owner's only predicate after another owner completes, add a new matching rule, remove/re-add a prior rule, and revoke between producer acceptance and sealing. Assert no authority revival and correct surviving attribution.
+- [x] Preserve the envelope and cumulative pending budget across rejected DATA retries, including added recipients and address/subject selection through native originals. Verify RSET/replacement, rejected DATA/replacement and failed STARTTLS control originals cannot borrow later message content.
+- [ ] Distinguish parser resource/read failures from clean EOF even when native FIN arrives before parser completion; require scheduling-independent terminal outcomes.
+- [ ] Stop plaintext message interpretation after QUIT, including coalesced or later forged transaction commands.
 - [ ] Exercise coalesced abandoned/replacement MAIL, previous acceptance/current replies, multiline replies, DATA rejection, resets, EOF, QUIT and STARTTLS plaintext/encrypted tails. Verify explicit outcomes for every original.
 - [ ] Cover TCP sequence wrap, identical/conflicting overlap, late retransmission after completion and after bounded history retirement, scoped tuple reuse and actual capture epoch replacement.
 - [x] Run real best-effort packet and reliable local-spool paths with the protocol email catalog and the real startup finalizer. Verify original source facts, truthful metadata, attribution, exact retained records and no duplicate custody from multiple owner completions.
@@ -391,3 +395,42 @@ email, hunter and its forwarding/connection/filtering packages, pipeline/adapter
 analyzer and processor race suites pass. Focused graph, native retransmission and
 blocked-publication regressions pass under race three times. Manual content is
 unchanged. CUDA link/device, live NIC and native Windows checks are not claimed.
+
+### Rejected DATA envelope lifetime and control selection
+
+An initial DATA rejection previously reset the parser envelope while native
+transaction ownership retained its original MAIL offset. Native regression
+traces reproduced both lost address selection and missing sender/recipient
+metadata on a later subject-selected DATA retry. DATA rejection now preserves
+the envelope, retained command input and cumulative pending-byte accounting,
+clearing only DATA/header/body state. A subsequent recipient joins the same
+envelope; each retry continues to consume the configured pending limit.
+General factory and bounded-reader tests cover this shared SMTP behavior.
+
+Native hunter traces qualify address/subject selection across temporary and
+sequence-error DATA replies, recipient addition and multiline approval. Additional
+original-by-original tests qualify coalesced RSET/replacement MAIL, rejected
+DATA/replacement MAIL and failed STARTTLS followed by valid mail. Control and
+abandoned originals cannot inherit the later subject; independently captured IP
+authority stays flow-only, with the mandatory local content guard preserved.
+The entire control-transition row remains open for successful STARTTLS tails,
+QUIT termination, parser-fault timing and remaining reset/fault combinations.
+
+A separate same-package native scheduling test holds the existing generation
+publication mutex before the first parser completion can resolve its owner.
+Capture still classifies all ten originals across three transactions, with three
+unresolved owners, complete range coverage and configured raw/metadata bounds.
+After release, eight payload originals publish once in capture order; shared
+originals have flow-only metadata and singular originals retain truthful message
+metadata. All raw, selection and graph accounting drains. The test uses a bounded
+fixture provider and a positive local content selector, without production hooks;
+it does not replace actual Hunter selection/producer qualification.
+
+Validation for DATA retry/control scheduling: `make GOFLAGS=-p=2 test
+build-matrix verify-no-li` passes, including full integration, LI tests, supported
+non-CUDA binary/package partitions and vetting. Affected email, hunter and its
+forwarding/connection/filtering packages, pipeline/adapters, analyzer and processor
+race suites pass. Focused retry/control and deferred-completion tests pass under
+race three times. Code review found no actionable defect in this increment.
+Manual content is unchanged; CUDA link/device, live NIC and native Windows
+execution are not claimed.

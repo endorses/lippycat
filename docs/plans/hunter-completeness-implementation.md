@@ -834,6 +834,7 @@ Primary modules: [hunter protocol setup](../../cmd/hunt),
 - [x] Introduce process-local grouped SMTP selection evaluation with one policy snapshot, separate packet IP evidence and whole-original flat attribution; retain the one-owner production wiring while native shared ownership remains unavailable.
 - [x] Activate the bounded retained-original graph for native SMTP best-effort and reliable packet paths; qualify shared owner conjunction, truthful metadata/IDs, early independent packet selection and coordinated predicate revocation.
 - [x] Preserve native SMTP ownership for identical full/partial retransmissions while raw proof remains retained, fence conflicts through external publication leases, and refuse historical semantic inheritance after raw release.
+- [x] Preserve SMTP envelope fields, retained input and cumulative pending-byte limits across rejected DATA retries; qualify address/subject selection, added recipients and truthful native packet metadata.
 - [ ] Support indivisible raw packets contributing to multiple SMTP transactions without leaking later bytes, losing contributor evidence or reviving selection after a policy change.
 - [ ] Honor body-capture opt-in and content limits; remove default sender/recipient/subject diagnostic disclosure or require an explicit sensitive-output setting.
 - [ ] Integrate bounded scoped mail sessions and stale cleanup from phase 5 into both command and event paths.
@@ -2835,3 +2836,42 @@ email, hunter and its forwarding/connection/filtering packages, pipeline/adapter
 analyzer and processor race suites pass. Focused graph, native retransmission and
 blocked-publication regressions pass under race three times. Manual content is
 unchanged. CUDA link/device, live NIC and native Windows checks are not claimed.
+
+### SMTP rejected DATA and control boundaries
+
+Rejecting the initial DATA command now clears only DATA/header/body state.
+Captured sender and recipient evidence stays attached to the same transaction,
+including recipients added before another DATA attempt. Earlier retained input
+and accumulated pending bytes remain live until transaction completion or reset;
+rejections cannot reset the configured resource limit. Native address and subject
+selectors now see the complete envelope and publish truthful metadata for its
+original contributors. This follows the distinction between an initial DATA
+rejection and end-of-data buffer consumption in
+[RFC 5321](https://www.rfc-editor.org/rfc/rfc5321.html#section-4.1.1.4).
+
+Actual native hunter tests cover temporary/sequence DATA rejection, retry with an
+added recipient, multiline approval, coalesced RSET/replacement MAIL, rejected
+DATA followed by a replacement MAIL, and failed STARTTLS followed by valid mail.
+Every payload original has an explicit expected outcome under email selection,
+independent IP and mandatory local content selection. General SMTP factory and
+bounded-reader tests cover the same envelope lifetime and retry accumulation.
+Remaining control work includes explicit parser failure outcomes when native FIN
+outruns the parser, stopping interpretation after QUIT, successful STARTTLS tails
+and the broader failure/exhaustion/LI matrix in the ownership plan.
+
+Native callback scheduling is also verified separately with the existing
+publication mutex held before owner resolution while three transactions arrive.
+Native coverage advances without callbacks resolving their owners; raw and
+metadata reservations remain bounded, and release publishes the eight eligible
+originals once in capture order before all accounting drains. This same-package
+test uses a bounded fixture provider; actual Hunter producer coverage is supplied
+by the native integration tests rather than inferred from that fixture.
+
+Validation for DATA retry/control scheduling: `make GOFLAGS=-p=2 test
+build-matrix verify-no-li` passes, including full integration, LI tests, supported
+non-CUDA binary/package partitions and vetting. Affected email, hunter and its
+forwarding/connection/filtering packages, pipeline/adapters, analyzer and processor
+race suites pass. Focused retry/control and deferred-completion tests pass under
+race three times. Code review found no actionable defect in this increment.
+Manual content is unchanged; CUDA link/device, live NIC and native Windows
+execution are not claimed.

@@ -43,6 +43,9 @@ remain unchecked.
 - [x] Recheck grouped selection at producer acceptance and sealing. Empty owner groups deny semantic selection; empty-policy allow requires its captured uninterrupted lifetime.
 - [x] Restrict flat inherited IDs to current predicates present in every owner; keep packet-local direct attribution separate. Different owner-specific alternatives must not become a union of per-consumer claims.
 - [x] Use flow-only SMTP metadata when the helper has no semantic owner or multiple owners, without mutating caller metadata or original capture bytes.
+- [x] Construct bounded grouped provider proofs from captured packet/common snapshots, enforce every local owner selector, and preflight descriptor/text budgets without allocation.
+- [x] Retain live SMTP provider proof reservations through producer acceptance and sealing; release on rejection, sealing, terminal discard or close, including EOF parser drain.
+- [x] Implement the internal bounded original/owner graph core with non-destructive completion, full-range coverage, ordered leases and native-closure pins; verify it independently before activating native shared originals.
 
 ## Ownership and API responsibilities
 
@@ -219,3 +222,72 @@ fenced by future/unavailable payload. ACKs do not contribute message evidence;
 trailing FINs remain queued behind the final reply. Actual producer tests
 interleave ACKs, require every independently eligible original exactly once and
 assert increasing original capture sequence.
+
+### Retained graph core and producer proof custody
+
+The optional grouped provider now constructs per-owner alternatives directly from
+captured packet and common-message snapshots. It validates every applicable local
+selector and captured local lifetime, preserves independent packet evidence, and
+uses the existing atomic grouped evaluator at admission and sealing. Actual
+provider-to-producer tests cover disjoint alternatives, truthful flat-ID
+intersection, withdrawal/re-addition, empty-policy lifetimes, foreign scopes,
+local guards and finite proof budgets. This is provider qualification, not native
+multi-transaction qualification.
+
+The live one-owner handler now reserves its proof budget before construction.
+Allocation-free preflight uses a checked upper bound from captured candidate
+counts and ID lengths, including temporary owner-adapter descriptors. Unused
+space is released after construction. Reserving all remaining session headroom
+was rejected during testing because concurrent raw admission could encounter
+artificial exhaustion. The final implementation reserves only the bounded proof
+budget and retains its actual logical charge until the producer's final check.
+
+`PacketEnvelope.ReleaseCaptureSelection` is process-local. Producer admission
+transfers release responsibility even on rejection. Sealing clears the callback
+and releases reservations before external batch custody; close discards pending
+callbacks and fences late admission. Releases run outside the batching lock and
+must not reenter capture-policy mutation. Adapter tests verify neither callbacks
+nor release hooks cross transport. Detached EOF publication can reserve while a
+worker/lease still owns the session; queued proofs keep the terminal session
+charged through store shutdown until producer release.
+
+The internal graph core retains borrowed originals and capture snapshots once,
+uses generation-local monotonic observation references, and records contiguous
+classified coverage with deduplicated owner edges. Every discovered contribution
+intersects its owner's evidence before resolution. Completion freezes copied
+metadata and local verdicts without detaching raw originals. Ordered leases wait
+for complete coverage and resolved owners, retain summary references through
+release, and distinguish message-only coverage from controls, unavailable or
+encrypted bytes. Native closure is independent of parser completion. Descriptor,
+range, edge, common evidence, metadata and lease allocations have checked quota
+reservations; tests cover two/three owners, delayed completion, exact limits,
+foreign/stale references, exhaustion and shutdown with a live lease.
+
+Native integration remains open. The store still uses the existing completion
+path; the graph is not yet the active raw-owner index. Wiring capture registration,
+all available native ranges, owner resolution, reply obligations and atomic ready
+acquisition into that path is the next required work. Full shared best-effort and
+reliable-spool traces, revocation through native shared ownership, late history,
+LI handling and producer-wide physical accounting remain unqualified. No wire,
+storage, dependency or performance acceptance target change is introduced.
+
+The core also has an explicit native-proven final-reply reference operation.
+It binds a server-direction original to an existing resolved, native-open owner
+without intersecting or replacing completed-message evidence. The reply retains
+its own captured snapshot for subsequent grouped selection. Unknown, unresolved,
+closed or retired owners refuse; metadata and policy hints cannot manufacture the
+native command association. Native wiring must distinguish these reply references
+from contributions that establish a message's completion proof.
+
+An actual native producer regression queues selected originals across EOF and raw
+store shutdown. Proof metadata remains charged while queued and releases exactly
+once on successful sealing, withdrawal before sealing or producer close. Native
+raw/source/selection regressions and the full affected package race suite pass.
+
+Validation for this increment: `make GOFLAGS=-p=2 test build-matrix verify-no-li`
+passes, including the distributed integration suite, LI tests, supported binary
+and package partitions, vetting and non-LI exclusion. The final affected email,
+hunter, forwarding, pipeline/adapters, analyzer and processor race suite passes.
+Focused graph and native queued-proof regressions pass under race five times.
+Manual content is unchanged. CUDA link/device, live capture and native Windows
+checks are not claimed.

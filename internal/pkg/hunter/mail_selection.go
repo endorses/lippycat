@@ -181,64 +181,159 @@ func mailCandidateMatches(c mailSelectionCandidate, m *types.EmailMetadata) bool
 }
 
 func (h *Hunter) SelectMailContribution(snapshot, common email.MailSelectionSnapshot, completed *types.EmailMetadata) (email.MailSelectedContribution, error) {
-	packet, ok := snapshot.(*mailSelectionSnapshot)
-	shared, valid := common.(*mailSelectionSnapshot)
-	if !ok || !valid || packet == nil || shared == nil || completed == nil || packet.owner != shared.owner || packet.owner != h.applicationFilter {
-		return email.MailSelectedContribution{}, errMailSelectionScope
-	}
-	af := packet.owner
-	af.mu.RLock()
-	proof, direct := make(capturepolicy.FilterSelectionProof), make(capturepolicy.FilterSelectionProof)
-	for _, c := range shared.candidates {
-		at := sort.Search(len(packet.candidates), func(i int) bool { return packet.candidates[i].id >= c.id })
-		current, exists := af.selectionFingerprints[c.id]
-		if at < len(packet.candidates) && sameMailCandidate(packet.candidates[at], c) && exists && current == c.lifetime && mailCandidateMatches(c, completed) {
-			proof[c.id] = c.lifetime
-		}
-	}
-	for _, candidate := range packet.direct {
-		if current, exists := af.selectionFingerprints[candidate.id]; exists && current == candidate.lifetime {
-			direct[candidate.id] = candidate.lifetime
-		}
-	}
-	if packet.unfiltered && shared.unfiltered && packet.unfilteredLifetime == shared.unfilteredLifetime && len(af.selectionFingerprints) == 0 && af.noFilterPolicy == NoFilterPolicyAllow && af.unfilteredSelectionFingerprint == shared.unfilteredLifetime {
-		proof[unfilteredSelection] = shared.unfilteredLifetime
-	}
-	af.mu.RUnlock()
-	if len(proof) == 0 && len(direct) == 0 {
-		return email.MailSelectedContribution{}, nil
-	}
-	selection := mailPacketSelection{direct: direct, owners: []capturepolicy.FilterSelectionProof{proof}}
-	return email.MailSelectedContribution{Forward: func(info capture.PacketInfo, metadata *data.PacketMetadata, localGuard func() bool) error {
-		return h.forwardSelectedEmailPacket(info, metadata, selection, localGuard)
-	}}, nil
+	return h.SelectMailOriginalOwners(snapshot, []email.MailOwnerSelection{{Common: common, Metadata: completed}}, int(^uint(0)>>1))
 }
 
 var _ email.MailSelectionProvider = (*Hunter)(nil)
 
 func (h *Hunter) SelectMailOriginal(snapshot email.MailSelectionSnapshot) (email.MailSelectedContribution, error) {
+	return h.SelectMailOriginalOwners(snapshot, nil, int(^uint(0)>>1))
+}
+
+var _ email.MailOriginalSelectionProvider = (*Hunter)(nil)
+
+// The charge describes owned logical evidence: map headers, entries and their
+// owned ID text, the owner slice and forwarding closure. Go allocator overhead
+// is deliberately not represented as physical-memory accounting.
+const mailProofMapBytes = int(unsafe.Sizeof(capturepolicy.FilterSelectionProof{}))
+const mailProofEntryBytes = int(unsafe.Sizeof(mailSelectionIdentity{}))
+const mailGroupedSelectionBytes = int(unsafe.Sizeof(mailPacketSelection{})) + int(unsafe.Sizeof((*Hunter)(nil))) + int(unsafe.Sizeof(email.MailSelectedContribution{})) + int(unsafe.Sizeof((func(capture.PacketInfo, *data.PacketMetadata, func() bool, func()) error)(nil)))
+
+// mailGroupedBaseBudget charges the shared retained representation and both
+// the map-valued owner slice elements and their logical map headers.
+func mailGroupedBaseBudget(ownerCount, limit int) (int, error) {
+	total := 0
+	if ownerCount < 0 || !chargeMailSelection(&total, limit, mailGroupedSelectionBytes, mailProofMapBytes) || ownerCount > (limit-total)/mailProofMapBytes {
+		return 0, errMailSelectionLimit
+	}
+	if !chargeMailSelection(&total, limit, ownerCount*mailProofMapBytes) || ownerCount > (limit-total)/mailProofMapBytes || !chargeMailSelection(&total, limit, ownerCount*mailProofMapBytes) {
+		return 0, errMailSelectionLimit
+	}
+	return total, nil
+}
+
+// MailOriginalOwnersBudget uses a static captured-candidate upper bound rather
+// than mutable match results. Every inherited proof is a subset of this packet's
+// candidates, irrespective of the common owner snapshots or subsequent policy
+// withdrawals. No metadata adapter, map, slice or closure is allocated here.
+func (h *Hunter) MailOriginalOwnersBudget(snapshot email.MailSelectionSnapshot, ownerCount int) (int, error) {
+	packet, ok := snapshot.(*mailSelectionSnapshot)
+	if !ok || packet == nil || packet.owner == nil || packet.owner != h.applicationFilter {
+		return 0, errMailSelectionScope
+	}
+	af := packet.owner
+	af.mu.RLock()
+	defer af.mu.RUnlock()
+	limit := int(^uint(0) >> 1)
+	total, err := mailGroupedBaseBudget(ownerCount, limit)
+	if err != nil {
+		return 0, err
+	}
+	for _, candidate := range packet.direct {
+		if !chargeMailSelection(&total, limit, mailProofEntryBytes, len(candidate.id)) {
+			return 0, errMailSelectionLimit
+		}
+	}
+	perOwner := 0
+	for _, candidate := range packet.candidates {
+		if !chargeMailSelection(&perOwner, limit, mailProofEntryBytes, len(candidate.id)) {
+			return 0, errMailSelectionLimit
+		}
+	}
+	if packet.unfiltered && !chargeMailSelection(&perOwner, limit, mailProofEntryBytes, len(unfilteredSelection)) {
+		return 0, errMailSelectionLimit
+	}
+	if perOwner != 0 && ownerCount > (limit-total)/perOwner {
+		return 0, errMailSelectionLimit
+	}
+	if !chargeMailSelection(&total, limit, ownerCount*perOwner) {
+		return 0, errMailSelectionLimit
+	}
+	return total, nil
+}
+
+var _ email.MailGroupedSelectionBudgetProvider = (*Hunter)(nil)
+
+func (h *Hunter) SelectMailOriginalOwners(snapshot email.MailSelectionSnapshot, owners []email.MailOwnerSelection, limit int) (email.MailSelectedContribution, error) {
 	packet, ok := snapshot.(*mailSelectionSnapshot)
 	if !ok || packet == nil || packet.owner == nil || packet.owner != h.applicationFilter {
 		return email.MailSelectedContribution{}, errMailSelectionScope
 	}
-	af := packet.owner
-	af.mu.RLock()
-	selection := mailPacketSelection{direct: make(capturepolicy.FilterSelectionProof)}
-	for _, candidate := range packet.direct {
-		if current, exists := af.selectionFingerprints[candidate.id]; exists && current == candidate.lifetime {
-			selection.direct[candidate.id] = candidate.lifetime
+	for _, owner := range owners {
+		shared, valid := owner.Common.(*mailSelectionSnapshot)
+		if !valid || shared == nil || shared.owner != packet.owner || owner.Metadata == nil {
+			return email.MailSelectedContribution{}, errMailSelectionScope
 		}
 	}
-	if packet.unfiltered && len(af.selectionFingerprints) == 0 && af.noFilterPolicy == NoFilterPolicyAllow && af.unfilteredSelectionFingerprint == packet.unfilteredLifetime {
-		selection.unfiltered = packet.unfilteredLifetime
+	af := packet.owner
+	af.mu.RLock()
+	defer af.mu.RUnlock()
+	current := func(candidate mailSelectionIdentity) bool {
+		fingerprint, exists := af.selectionFingerprints[candidate.id]
+		return exists && fingerprint == candidate.lifetime
 	}
-	af.mu.RUnlock()
-	if len(selection.direct) == 0 && selection.unfiltered == ([32]byte{}) {
+	matching := func(shared *mailSelectionSnapshot, metadata *types.EmailMetadata, visit func(string, [32]byte) bool) bool {
+		for _, candidate := range shared.candidates {
+			at := sort.Search(len(packet.candidates), func(i int) bool { return packet.candidates[i].id >= candidate.id })
+			if at < len(packet.candidates) && sameMailCandidate(packet.candidates[at], candidate) && current(candidate.mailSelectionIdentity) && mailCandidateMatches(candidate, metadata) {
+				if !visit(candidate.id, candidate.lifetime) {
+					return false
+				}
+			}
+		}
+		if packet.unfiltered && shared.unfiltered && packet.unfilteredLifetime == shared.unfilteredLifetime && len(af.selectionFingerprints) == 0 && af.noFilterPolicy == NoFilterPolicyAllow && af.unfilteredSelectionFingerprint == shared.unfilteredLifetime {
+			return visit(unfilteredSelection, shared.unfilteredLifetime)
+		}
+		return true
+	}
+	total, err := mailGroupedBaseBudget(len(owners), limit)
+	if err != nil {
+		return email.MailSelectedContribution{}, err
+	}
+	directCount := 0
+	for _, candidate := range packet.direct {
+		if current(candidate) {
+			if !chargeMailSelection(&total, limit, mailProofEntryBytes, len(candidate.id)) {
+				return email.MailSelectedContribution{}, errMailSelectionLimit
+			}
+			directCount++
+		}
+	}
+	allOwners := len(owners) != 0
+	for _, owner := range owners {
+		count := 0
+		if !matching(owner.Common.(*mailSelectionSnapshot), owner.Metadata, func(id string, _ [32]byte) bool {
+			count++
+			return chargeMailSelection(&total, limit, mailProofEntryBytes, len(id))
+		}) {
+			return email.MailSelectedContribution{}, errMailSelectionLimit
+		}
+		allOwners = allOwners && count != 0
+	}
+	unfiltered := packet.unfiltered && len(af.selectionFingerprints) == 0 && af.noFilterPolicy == NoFilterPolicyAllow && af.unfilteredSelectionFingerprint == packet.unfilteredLifetime
+	if directCount == 0 && !unfiltered && !allOwners {
 		return email.MailSelectedContribution{}, nil
 	}
-	return email.MailSelectedContribution{Forward: func(info capture.PacketInfo, metadata *data.PacketMetadata, localGuard func() bool) error {
-		return h.forwardSelectedEmailPacket(info, metadata, selection, localGuard)
+	selection := mailPacketSelection{direct: make(capturepolicy.FilterSelectionProof, directCount), owners: make([]capturepolicy.FilterSelectionProof, len(owners))}
+	for _, candidate := range packet.direct {
+		if current(candidate) {
+			selection.direct[strings.Clone(candidate.id)] = candidate.lifetime
+		}
+	}
+	if unfiltered {
+		selection.unfiltered = packet.unfilteredLifetime
+	}
+	for index, owner := range owners {
+		proof := make(capturepolicy.FilterSelectionProof)
+		matching(owner.Common.(*mailSelectionSnapshot), owner.Metadata, func(id string, lifetime [32]byte) bool { proof[strings.Clone(id)] = lifetime; return true })
+		selection.owners[index] = proof
+	}
+	retained := func(info capture.PacketInfo, metadata *data.PacketMetadata, localGuard func() bool, release func()) error {
+		return h.forwardSelectedEmailPacket(info, metadata, selection, localGuard, release)
+	}
+	return email.MailSelectedContribution{Bytes: total, ForwardRetained: retained, Forward: func(info capture.PacketInfo, metadata *data.PacketMetadata, localGuard func() bool) error {
+		return retained(info, metadata, localGuard, nil)
 	}}, nil
 }
 
-var _ email.MailOriginalSelectionProvider = (*Hunter)(nil)
+var _ email.MailGroupedSelectionProvider = (*Hunter)(nil)

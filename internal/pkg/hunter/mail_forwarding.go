@@ -35,7 +35,7 @@ func (h *Hunter) ForwardEmailPacket(info capture.PacketInfo, metadata *data.Pack
 // forwardSelectedEmailPacket preserves capture-time selecting evidence until the
 // producer seals custody. Ordinary predicate lifetimes never become signed
 // capture artifacts or acquire authorization from transported metadata.
-func (h *Hunter) forwardSelectedEmailPacket(info capture.PacketInfo, metadata *data.PacketMetadata, selection mailPacketSelection, localGuard func() bool) error {
+func (h *Hunter) forwardSelectedEmailPacket(info capture.PacketInfo, metadata *data.PacketMetadata, selection mailPacketSelection, localGuard func() bool, release ...func()) error {
 	// Singular completed metadata requires exactly one semantic owner. Raw IP
 	// selection without an owner and shared originals carry flow metadata only.
 	if len(selection.owners) != 1 {
@@ -69,10 +69,22 @@ func (h *Hunter) forwardSelectedEmailPacket(info capture.PacketInfo, metadata *d
 		env.DirectMatchedFilterIDs = direct
 		env.InheritedMatchedFilterIDs = inherited
 		return true
-	})
+	}, release...)
 }
 
-func (h *Hunter) forwardEmailPacket(info capture.PacketInfo, metadata *data.PacketMetadata, selection func(*pipeline.PacketEnvelope) bool) error {
+func (h *Hunter) forwardEmailPacket(info capture.PacketInfo, metadata *data.PacketMetadata, selection func(*pipeline.PacketEnvelope) bool, release ...func()) error {
+	// Until admission transfers the envelope, every local error still belongs
+	// to this caller. The producer owns release even when it rejects admission.
+	var releaseSelection func()
+	if len(release) > 0 {
+		releaseSelection = release[0]
+	}
+	transferred := false
+	defer func() {
+		if !transferred && releaseSelection != nil {
+			releaseSelection()
+		}
+	}()
 	if info.Packet == nil {
 		return fmt.Errorf("cannot forward nil email packet")
 	}
@@ -106,6 +118,8 @@ func (h *Hunter) forwardEmailPacket(info capture.PacketInfo, metadata *data.Pack
 	if selection != nil {
 		env.CurrentCaptureSelection = func() bool { return selection(env) }
 	}
+	env.ReleaseCaptureSelection = releaseSelection
+	transferred = true
 	full, err := manager.AddObservedPacket(env)
 	if err != nil {
 		return err

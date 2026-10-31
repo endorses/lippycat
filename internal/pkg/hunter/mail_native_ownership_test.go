@@ -455,3 +455,72 @@ func TestMailNativeLateEOFControlOriginalsThroughActualProducer(t *testing.T) {
 		}
 	}
 }
+
+func TestMailNativeQueuedProofRemainsChargedThroughEOFClose(t *testing.T) {
+	for _, terminal := range []string{"seal", "withdraw before seal", "producer close"} {
+		t.Run(terminal, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			collector := stats.New()
+			buffer := capture.NewPacketBuffer(ctx, 32)
+			batches := make(chan *pipeline.PacketBatch, 32)
+			manager := forwarding.New(forwarding.Config{HunterID: "queued-proof", BatchSize: 100, BatchTimeout: time.Hour, RequireCaptureProvenance: true, CaptureAllowed: func(time.Time) bool { return true }, ValidateCaptureSelection: func(*pipeline.PacketEnvelope) bool { return true }, InitialCapturePolicy: []byte("queued-proof"), BatchSink: func(batch *pipeline.PacketBatch) error { batches <- batch; return nil }}, collector, mailForwardingBufferProvider{buffer}, ctx, nil)
+			af, err := NewApplicationFilter(nil)
+			require.NoError(t, err)
+			require.NoError(t, af.UpdateFiltersChecked([]*management.Filter{{Id: "subject", Type: management.FilterType_FILTER_EMAIL_SUBJECT, Pattern: "captured approval", Enabled: true}}))
+			h := &Hunter{config: Config{HunterID: "queued-proof"}, packetProducer: manager, applicationFilter: af, statsCollector: collector}
+			processor, err := email.NewEmailPacketProcessorChecked(ctx, h, nil, email.SMTPStreamFactoryConfig{})
+			require.NoError(t, err)
+			processed := make(chan struct{}, 32)
+			manager.SetPacketProcessor(selectedMailPathProcessor{processor, processed})
+			var workers sync.WaitGroup
+			workers.Add(1)
+			go manager.ForwardPackets(&workers)
+			defer func() {
+				cancel()
+				workers.Wait()
+				processor.Close()
+				buffer.Close()
+				require.NoError(t, manager.Close())
+				af.Close()
+			}()
+			originals := nativeControlMailOriginals(t, false)
+			for _, info := range originals {
+				require.True(t, buffer.Send(info))
+			}
+			for range originals {
+				select {
+				case <-processed:
+				case <-time.After(time.Second):
+					t.Fatal("capture queue did not drain")
+				}
+			}
+			require.Eventually(t, func() bool {
+				snapshot := processor.GetBufferStats()
+				return snapshot.TotalPackets == 0 && snapshot.InFlightContentBytes == 0 && snapshot.RetainedSelectionBytes == 0 && snapshot.RetainedMetadataBytes > 0
+			}, time.Second, time.Millisecond, "only producer-owned proof reservations should remain after native EOF")
+			require.Empty(t, batches, "proof is still queued before sealing")
+			processor.Close()
+			retained := processor.GetBufferStats()
+			require.Positive(t, retained.RetainedMetadataBytes, "closing the raw owner cannot free a queued producer guard")
+			require.Equal(t, 1, retained.ActiveBuffers)
+			if terminal == "withdraw before seal" {
+				require.NoError(t, af.UpdateFiltersChecked(nil))
+			}
+			if terminal == "producer close" {
+				require.NoError(t, manager.Close())
+			} else {
+				manager.SendBatch()
+			}
+			final := processor.GetBufferStats()
+			require.Zero(t, final.ActiveBuffers)
+			require.Zero(t, final.RetainedMetadataBytes)
+			require.Zero(t, final.RetainedBytes)
+			if terminal == "seal" {
+				require.Len(t, batches, 1)
+				require.Len(t, (<-batches).Packets, 5)
+			} else {
+				require.Empty(t, batches)
+			}
+		})
+	}
+}

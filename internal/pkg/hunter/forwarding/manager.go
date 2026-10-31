@@ -175,6 +175,7 @@ type Manager struct {
 	processingMu  sync.Mutex
 	capturePolicy []byte
 	currentBatch  []*pipeline.PacketEnvelope
+	batchClosed   bool // batchMu; terminal admission fence
 	batchSequence uint64
 
 	// Batch sending (async)
@@ -566,13 +567,7 @@ func (m *Manager) ForwardPackets(wg *sync.WaitGroup) {
 				}
 
 				// Add to current batch with minimal lock duration
-				m.batchMu.Lock()
-				m.currentBatch = append(m.currentBatch, envelope)
-				batchLen := len(m.currentBatch)
-				m.batchMu.Unlock()
-
-				// Check size outside lock
-				if batchLen >= m.config.BatchSize {
+				if m.AddPacketToBatch(envelope) {
 					m.SendBatch()
 				}
 			}()
@@ -587,6 +582,9 @@ func (m *Manager) ForwardPackets(wg *sync.WaitGroup) {
 // SendBatch queues the current batch for async sending
 func (m *Manager) SendBatch() {
 	m.batchMu.Lock()
+	// Preserve every original reference before in-place compaction. Releases
+	// run outside batchMu and before any batch sink, including rejected packets.
+	releases := append([]*pipeline.PacketEnvelope(nil), m.currentBatch...)
 	kept := m.currentBatch[:0]
 	for _, envelope := range m.currentBatch {
 		if envelope.CurrentCaptureSelection != nil && !envelope.CurrentCaptureSelection() {
@@ -607,6 +605,7 @@ func (m *Manager) SendBatch() {
 	m.currentBatch = kept
 	if len(m.currentBatch) == 0 {
 		m.batchMu.Unlock()
+		releaseLocalSelections(releases)
 		return
 	}
 
@@ -656,6 +655,7 @@ func (m *Manager) SendBatch() {
 	// Reset batch
 	m.currentBatch = make([]*pipeline.PacketEnvelope, 0, m.config.BatchSize)
 	m.batchMu.Unlock()
+	releaseLocalSelections(releases)
 	if m.config.BatchSink != nil {
 		if err := m.config.BatchSink(batch); err != nil {
 			logger.Error("Failed to retain raw packet batch", "sequence", batch.Sequence, "error", err)
@@ -956,6 +956,14 @@ func (m *Manager) recordSendFailure() {
 // Used by ForwardPacketWithMetadata for pre-constructed packets
 func (m *Manager) AddPacketToBatch(envelope *pipeline.PacketEnvelope) bool {
 	m.batchMu.Lock()
+	if m.batchClosed || envelope == nil {
+		m.batchMu.Unlock()
+		if envelope != nil {
+			m.statsCollector.IncrementDropped(1)
+			envelope.ReleaseLocalSelection()
+		}
+		return false
+	}
 	m.currentBatch = append(m.currentBatch, envelope)
 	batchLen := len(m.currentBatch)
 	m.batchMu.Unlock()
@@ -972,8 +980,18 @@ var ErrCaptureProvenance = errors.New("packet capture authority is expired or be
 // batchMu linearizes both paths with policy replacement without lock recursion.
 func (m *Manager) AddObservedPacket(envelope *pipeline.PacketEnvelope) (bool, error) {
 	m.batchMu.Lock()
-	defer m.batchMu.Unlock()
+	accepted := false
+	defer func() {
+		m.batchMu.Unlock()
+		if !accepted {
+			envelope.ReleaseLocalSelection()
+		}
+	}()
 	if envelope == nil {
+		return false, ErrCaptureProvenance
+	}
+	if m.batchClosed {
+		m.statsCollector.IncrementDropped(1)
 		return false, ErrCaptureProvenance
 	}
 	if m.config.ObservationDomain != nil && !envelope.Source.ObservationDomainKnown {
@@ -992,6 +1010,7 @@ func (m *Manager) AddObservedPacket(envelope *pipeline.PacketEnvelope) (bool, er
 		return false, ErrCaptureProvenance
 	}
 	m.currentBatch = append(m.currentBatch, envelope)
+	accepted = true
 	return len(m.currentBatch) >= m.config.BatchSize, nil
 }
 
@@ -1060,11 +1079,24 @@ func (m *Manager) IsPaused() bool {
 
 // Close cleans up resources (disk buffer, etc.)
 func (m *Manager) Close() error {
+	m.batchMu.Lock()
+	m.batchClosed = true
+	pending := m.currentBatch
+	m.currentBatch = nil
+	m.batchMu.Unlock()
+	m.statsCollector.IncrementDropped(uint64(len(pending)))
+	releaseLocalSelections(pending)
 	m.radiusProcessor.Close()
 	if m.diskBuffer != nil {
 		return m.diskBuffer.Close()
 	}
 	return nil
+}
+
+func releaseLocalSelections(packets []*pipeline.PacketEnvelope) {
+	for _, packet := range packets {
+		packet.ReleaseLocalSelection()
+	}
 }
 
 // GetDiskBufferMetrics returns disk buffer metrics (if enabled)

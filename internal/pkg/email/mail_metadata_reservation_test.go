@@ -246,3 +246,34 @@ func TestMailMetadataReservationExistingHandleGrowsDuringEOFWorkerDrain(t *testi
 	require.Zero(t, store.Stats().RetainedMetadataBytes)
 	require.Zero(t, store.Stats().RetainedBytes)
 }
+
+func TestMailPublicationMetadataExactBudgetAndDetachedEOFPin(t *testing.T) {
+	store, err := NewMailBufferStore(MailBufferConfig{})
+	require.NoError(t, err)
+	session := store.Open(MailSessionKey{}, time.Now())
+	require.NotNil(t, session)
+	require.True(t, store.WorkerStart(session))
+	// Parser EOF can precede final publication, but no new raw generation starts.
+	store.End(session)
+	require.Nil(t, store.ReserveMetadata(session, 1))
+	proof := store.ReservePublicationMetadata(session, 128)
+	require.NotNil(t, proof)
+	require.EqualValues(t, 128, store.Stats().RetainedMetadataBytes)
+	require.EqualValues(t, 128, store.Stats().RetainedBytes)
+	// A proof budget cannot monopolize the owner's remaining content headroom.
+	small := store.ReservePublicationMetadata(session, 64)
+	require.NotNil(t, small)
+	require.EqualValues(t, 192, store.Stats().RetainedMetadataBytes)
+	require.True(t, proof.Shrink(32))
+	small.Release()
+	store.WorkerDone(session)
+	require.Equal(t, 1, store.Stats().ActiveBuffers, "queued producer proof pins terminal owner")
+	require.Nil(t, store.ReservePublicationMetadata(session, 1))
+	store.Close()
+	require.EqualValues(t, 96, store.Stats().RetainedMetadataBytes)
+	proof.Release()
+	proof.Release()
+	require.Zero(t, store.Stats().ActiveBuffers)
+	require.Zero(t, store.Stats().RetainedBytes)
+	require.Zero(t, store.Stats().RetainedMetadataBytes)
+}

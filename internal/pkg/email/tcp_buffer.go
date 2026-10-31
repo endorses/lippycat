@@ -546,6 +546,21 @@ func (s *MailBufferStore) ReserveMetadata(session *MailBufferSession, bytes int)
 	return reservation
 }
 
+// ReservePublicationMetadata reserves an exact preflight proof budget before
+// the selector allocates. A detached lease permits normal EOF publication;
+// failed and closed owners refuse new reservations.
+func (s *MailBufferStore) ReservePublicationMetadata(session *MailBufferSession, bytes int) *MailMetadataReservation {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || !s.ownsLocked(session) || session.failed || session.ended && session.workers == 0 && session.leases == 0 || session.metadataReservations == math.MaxInt || !s.metadataFitsLocked(session, bytes) {
+		return nil
+	}
+	reservation := &MailMetadataReservation{store: s, session: session, bytes: bytes}
+	s.chargeMetadataLocked(session, bytes)
+	session.metadataReservations++
+	return reservation
+}
+
 // Grow adds a nonnegative amount while the owner is live. An existing
 // reservation may grow after End while parser workers are still draining. It
 // refuses changes after the last worker exits, Abort, Close or Release.

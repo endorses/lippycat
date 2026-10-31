@@ -191,17 +191,35 @@ func (h *EmailHunterHandler) forwardClassifiedLease(session *MailBufferSession, 
 		if !message || h.selectionProvider != nil {
 			var selected MailSelectedContribution
 			var selectionErr error
-			if message {
+			var proofReservation *MailMetadataReservation
+			proofLimit := 0
+			if _, grouped := h.selectionProvider.(MailGroupedSelectionProvider); grouped {
+				var owners []MailOwnerSelection
+				if message {
+					owners = []MailOwnerSelection{{Common: common, Metadata: m}}
+				}
+				proofLimit, selectionErr = h.MailOriginalOwnersBudget(snapshot, owners)
+				if selectionErr == nil {
+					proofReservation = h.store.ReservePublicationMetadata(session, proofLimit)
+				}
+				if selectionErr != nil || proofReservation == nil {
+					h.store.Abort(session, "selection_limit")
+					return
+				}
+				selected, selectionErr = h.SelectMailOriginalOwners(snapshot, owners, proofLimit)
+			} else if message {
 				selected, selectionErr = h.SelectMailContribution(snapshot, common, m)
 			} else {
 				selected, selectionErr = h.SelectMailOriginal(snapshot)
 			}
 			if selectionErr != nil {
+				proofReservation.Release()
 				h.store.Abort(session, "selection_invalid")
 				logger.Error("Invalid mail contribution selection", "error", selectionErr)
 				return
 			}
 			if selected.Forward == nil {
+				proofReservation.Release()
 				lease.Discard(index)
 				continue
 			}
@@ -209,7 +227,16 @@ func (h *EmailHunterHandler) forwardClassifiedLease(session *MailBufferSession, 
 			if !message {
 				selectedMetadata = nil
 			}
-			err = selected.Forward(packet, selectedMetadata, localCurrent)
+			if proofReservation != nil {
+				if selected.ForwardRetained == nil || selected.Bytes < 0 || selected.Bytes > proofLimit || !proofReservation.Shrink(proofLimit-selected.Bytes) {
+					proofReservation.Release()
+					h.store.Abort(session, "selection_invalid")
+					return
+				}
+				err = selected.ForwardRetained(packet, selectedMetadata, localCurrent, proofReservation.Release)
+			} else {
+				err = selected.Forward(packet, selectedMetadata, localCurrent)
+			}
 		} else if hasOriginal {
 			err = original.ForwardEmailPacket(packet, metadata)
 		} else {

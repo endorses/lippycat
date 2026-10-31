@@ -14,6 +14,9 @@ import (
 // MailSelectionSnapshot is immutable process-local selecting evidence. Bytes
 // accounts its owned logical representation. Intersect is a pure bounded
 // operation: it must neither consult mutable policy nor retain its arguments.
+// Its result must fit within the smaller input's Bytes representation, allowing
+// owners to reserve an intersection budget before allocation without reserving
+// an entire configured session envelope.
 type MailSelectionSnapshot interface {
 	Bytes() int
 	Intersect(MailSelectionSnapshot, int) (MailSelectionSnapshot, error)
@@ -34,10 +37,39 @@ type MailOriginalSelectionProvider interface {
 	SelectMailOriginal(MailSelectionSnapshot) (MailSelectedContribution, error)
 }
 
+// MailOwnerSelection contains the immutable predicate lifetimes common to every
+// original contributing to one completed transaction and its completed facts.
+// Callers retain both inputs until selection returns; providers do not mutate or
+// retain them.
+type MailOwnerSelection struct {
+	Common   MailSelectionSnapshot
+	Metadata *types.EmailMetadata
+}
+
+// MailGroupedSelectionProvider selects a whole original against all applicable
+// owners. limit bounds the owned logical proof and forwarding closure before
+// allocation. Independent packet selection never bypasses local owner filters.
+type MailGroupedSelectionProvider interface {
+	SelectMailOriginalOwners(MailSelectionSnapshot, []MailOwnerSelection, int) (MailSelectedContribution, error)
+}
+
+// MailGroupedSelectionBudgetProvider calculates a no-allocation upper bound
+// from immutable captured packet evidence. Each owner proof is a subset of the
+// packet candidates. The caller reserves the returned bytes before selection.
+type MailGroupedSelectionBudgetProvider interface {
+	MailOriginalOwnersBudget(MailSelectionSnapshot, int) (int, error)
+}
+
 // Forward must carry the supplied local predicate guard through both producer
 // acceptance and sealing. A nil Forward represents an ordinary non-match.
 type MailSelectedContribution struct {
+	// Bytes is the logical retained proof/closure charge, excluding caller inputs.
+	Bytes   int
 	Forward func(capture.PacketInfo, *data.PacketMetadata, func() bool) error
+	// ForwardRetained transfers release to producer custody. The producer invokes
+	// it exactly once after rejection, sealing or discard, outside its batching
+	// lock. Release must not reenter capture-policy mutation.
+	ForwardRetained func(capture.PacketInfo, *data.PacketMetadata, func() bool, func()) error
 }
 
 type mailLocalFilterLifetime struct{ marker byte }
@@ -136,4 +168,90 @@ func (h *EmailHunterHandler) SelectMailOriginal(snapshot MailSelectionSnapshot) 
 		return MailSelectedContribution{}, nil
 	}
 	return provider.SelectMailOriginal(packet.remote)
+}
+
+// SelectMailOriginalOwners applies the mandatory local conjunction before
+// constructing remote evidence. The caller supplies a lifetime guard to Forward
+// and keeps it valid until producer sealing, as on the one-owner path.
+func (h *EmailHunterHandler) SelectMailOriginalOwners(snapshot MailSelectionSnapshot, owners []MailOwnerSelection, limit int) (MailSelectedContribution, error) {
+	packet, ok := snapshot.(*mailLocalSelection)
+	if !ok || packet == nil || packet.lifetime == nil || limit < 0 {
+		return MailSelectedContribution{}, fmt.Errorf("invalid grouped mail original selection")
+	}
+	h.filterMu.RLock()
+	allowed := h.filterLifetime == packet.lifetime
+	positive := h.contentFilter != nil && h.contentFilter.HasFilters()
+	if len(owners) == 0 && positive {
+		allowed = false
+	}
+	for _, owner := range owners {
+		common, valid := owner.Common.(*mailLocalSelection)
+		if !valid || common == nil || common.lifetime != packet.lifetime || owner.Metadata == nil {
+			allowed = false
+			break
+		}
+		if positive && !h.contentFilter.Match(owner.Metadata) {
+			allowed = false
+			break
+		}
+	}
+	h.filterMu.RUnlock()
+	if !allowed {
+		return MailSelectedContribution{}, nil
+	}
+	provider, ok := h.selectionProvider.(MailGroupedSelectionProvider)
+	if !ok {
+		return MailSelectedContribution{}, nil
+	}
+	// This temporary adapter has no retained references after selection. Bound
+	// it before allocation using the same supplied envelope as the remote proof.
+	ownerBytes := int(unsafe.Sizeof(MailOwnerSelection{}))
+	if len(owners) > limit/ownerBytes {
+		return MailSelectedContribution{}, fmt.Errorf("grouped mail owner adapter exceeds limit")
+	}
+	remote := make([]MailOwnerSelection, len(owners))
+	for i, owner := range owners {
+		remote[i] = MailOwnerSelection{Common: owner.Common.(*mailLocalSelection).remote, Metadata: owner.Metadata}
+	}
+	remaining := limit - len(remote)*ownerBytes
+	selected, err := provider.SelectMailOriginalOwners(packet.remote, remote, remaining)
+	if err != nil {
+		return MailSelectedContribution{}, err
+	}
+	if selected.Bytes < 0 || selected.Bytes > remaining {
+		return MailSelectedContribution{}, fmt.Errorf("oversized grouped mail proof")
+	}
+	return selected, nil
+}
+
+var _ MailGroupedSelectionProvider = (*EmailHunterHandler)(nil)
+
+// MailOriginalOwnersBudget includes the temporary remote-owner adapter and a
+// retained proof bound. It never allocates an unwrapped owner slice before the
+// caller has obtained its reservation.
+func (h *EmailHunterHandler) MailOriginalOwnersBudget(snapshot MailSelectionSnapshot, owners []MailOwnerSelection) (int, error) {
+	packet, ok := snapshot.(*mailLocalSelection)
+	if !ok || packet == nil || packet.lifetime == nil {
+		return 0, fmt.Errorf("invalid grouped mail budget snapshot")
+	}
+	for _, owner := range owners {
+		common, valid := owner.Common.(*mailLocalSelection)
+		if !valid || common == nil || common.lifetime == nil || common.lifetime != packet.lifetime || owner.Metadata == nil {
+			return 0, fmt.Errorf("invalid grouped mail budget owner")
+		}
+	}
+	provider, ok := h.selectionProvider.(MailGroupedSelectionBudgetProvider)
+	if !ok {
+		return 0, fmt.Errorf("mail selection provider has no grouped budget")
+	}
+	budget, err := provider.MailOriginalOwnersBudget(packet.remote, len(owners))
+	if err != nil {
+		return 0, err
+	}
+	max := int(^uint(0) >> 1)
+	ownerBytes := int(unsafe.Sizeof(MailOwnerSelection{}))
+	if budget < 0 || len(owners) > (max-budget)/ownerBytes {
+		return 0, fmt.Errorf("grouped mail adapter budget overflow")
+	}
+	return budget + len(owners)*ownerBytes, nil
 }

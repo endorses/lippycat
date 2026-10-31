@@ -825,6 +825,8 @@ Primary modules: [hunter protocol setup](../../cmd/hunt),
 - [x] Share bounded, capture-ordered SMTP control state across directional reader factories and scoped hunter generations; require captured DATA approval, decode dot transparency/folded headers and stop plaintext interpretation after successful STARTTLS.
 - [x] Apply the shared control rules to general event SMTP reconstruction with nonblocking approval queries, retained authorizing replies, conservative reply provenance, role validation and a shared raw-framing/control budget; qualify raw processor, local-source and hunter event transport paths.
 - [x] Select completed hunter SMTP envelopes and unfolded subjects using bounded capture-time predicate lifetimes; retain packet-local IP provenance, local-filter conjunction and admission/seal revalidation without reviving withdrawn rules.
+- [x] Preflight and reserve live SMTP provider proof metadata before construction, transfer reservations through producer custody, and release them after the final check or terminal discard, including normal EOF and close.
+- [x] Implement and independently verify the bounded retained-original/owner graph core and grouped provider contract; keep native multi-transaction activation and end-to-end qualification open.
 - [x] Preserve independently surviving SMTP selection across coordinated ordinary policy changes without weakening genuine capture-authority generation fences; qualify actual filter-manager publication rather than direct matcher updates alone.
 - [x] Preserve the concrete typed SMTP selector catalog through startup capability finalization; exclude unrelated RADIUS ingress and reject unsupported installed or pending policies before capture.
 - [x] Detach completed SMTP transaction originals with ordered client/authorizing-reply frontiers; preserve later queued transactions across delayed completion/reset callbacks and refuse indivisible raw packets crossing a completion boundary.
@@ -2735,3 +2737,37 @@ fenced by future/unavailable payload. ACKs do not contribute message evidence;
 trailing FINs remain queued behind the final reply. Actual producer tests
 interleave ACKs, require every independently eligible original exactly once and
 assert increasing original capture sequence.
+
+### Grouped provider, retained graph core and proof custody
+
+The [SMTP ownership subplan](smtp-shared-original-ownership.md) records a verified
+bounded grouped provider, allocation-free proof-size preflight and an internal
+non-destructive original/owner graph core. The live one-owner path now charges
+immutable proof/closure metadata until producer sealing or terminal discard,
+including EOF and store shutdown. A process-local release hook transfers with
+producer admission, ends before external batch custody, and never crosses the
+wire. Producer close fences late callbacks and releases pending proof owners.
+
+Provider tests exercise all-owner local selection, disjoint alternatives,
+flat-ID intersection, captured empty-policy and IP branches, withdrawal/re-addition
+and final producer guards. Graph tests exercise partial coverage, two/three owners,
+completion ordering, immutable metadata, exact quota refusal, reference exhaustion
+and live-lease teardown. Native SMTP regression traces still use the existing
+one-owner completion path. The graph must now be wired into raw registration,
+native range assignment, reply closure and ready acquisition before shared
+multi-transaction originals can be advertised. Parent completeness requirements
+and native shared-original tasks remain open.
+
+Actual native tests also verify queued proof reservations across EOF and raw-store
+shutdown, with final release on successful seal, revocation or producer close.
+The internal graph distinguishes completed-message contributors from native-proven
+server reply references so a later acceptance reply cannot widen an earlier
+message proof. Native activation remains the next integration step.
+
+Validation for this increment: `make GOFLAGS=-p=2 test build-matrix verify-no-li`
+passes, including the distributed integration suite, LI tests, supported binary
+and package partitions, vetting and non-LI exclusion. The final affected email,
+hunter, forwarding, pipeline/adapters, analyzer and processor race suite passes.
+Focused graph and native queued-proof regressions pass under race five times.
+Manual content is unchanged. CUDA link/device, live capture and native Windows
+checks are not claimed.

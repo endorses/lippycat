@@ -111,7 +111,12 @@ type PacketEnvelope struct {
 	LearnedCaptureEvidence *learnedevidence.LearnedCaptureEvidence
 	// CurrentCaptureSelection rechecks ephemeral selection at producer acceptance.
 	// It is local-only and is never decoded from a transport metadata claim.
-	CurrentCaptureSelection   func() bool
+	CurrentCaptureSelection func() bool
+	// ReleaseCaptureSelection releases reservations retained by the local
+	// selection callback. Admission transfers this responsibility to the
+	// producer, including rejection. It runs once after the final selection
+	// check or discard, before sealed packets leave the producer.
+	ReleaseCaptureSelection   func()
 	Data                      []byte
 	LinkType                  layers.LinkType
 	CaptureTime               time.Time
@@ -128,8 +133,28 @@ type PacketEnvelope struct {
 	// RADIUSValidationError rejects metadata claims without suppressing raw packet sinks.
 	RADIUSValidationError error
 
-	decodeOnce sync.Once
-	packet     gopacket.Packet
+	decodeOnce           sync.Once
+	selectionReleaseOnce sync.Once
+	packet               gopacket.Packet
+}
+
+// ReleaseLocalSelection ends process-local selection ownership. The owning
+// stage must serialize this operation with callback evaluation and must not
+// reuse the envelope for another admission. Release callbacks may reserve or
+// release owner metadata; callers invoke them outside the packet batching lock.
+// They must not enter capture-policy mutation, whose boundary can enclose sealing.
+func (p *PacketEnvelope) ReleaseLocalSelection() {
+	if p == nil {
+		return
+	}
+	p.selectionReleaseOnce.Do(func() {
+		release := p.ReleaseCaptureSelection
+		p.CurrentCaptureSelection = nil
+		p.ReleaseCaptureSelection = nil
+		if release != nil {
+			release()
+		}
+	})
 }
 
 // PacketBatch preserves transport ordering provenance while keeping packets normalized.

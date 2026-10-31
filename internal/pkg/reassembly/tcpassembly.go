@@ -294,6 +294,8 @@ func (dir TCPFlowDirection) Reverse() TCPFlowDirection {
 // avoids memory allocation.  Used pages are stored in a doubly-linked list in
 // a connection.
 type page struct {
+	retention           PageRetention
+	retentionContext    AssemblerContext
 	bytes               []byte
 	seq                 Sequence
 	prev, next          *page
@@ -349,11 +351,14 @@ func (p *page) String() string {
 
 /* livePacket: implements a byteContainer */
 type livePacket struct {
-	bytes []byte
-	start bool
-	end   bool
-	ac    AssemblerContext
-	seq   Sequence
+	retention        PageRetention
+	retentionContext AssemblerContext
+	reservedPages    int
+	bytes            []byte
+	start            bool
+	end              bool
+	ac               AssemblerContext
+	seq              Sequence
 }
 
 func (lp *livePacket) getBytes() []byte {
@@ -384,11 +389,17 @@ func (lp *livePacket) isPacket() bool {
 // Creates a page (or set of pages) from a TCP packet: returns the first and last
 // page in its doubly-linked list of new pages.
 func (lp *livePacket) convertToPages(pc *pageCache, skip int, ac AssemblerContext) (*page, *page, int) {
+	if !lp.reservePages(pc, skip, ac) {
+		return nil, nil, 0
+	}
+	retention, retentionContext := lp.retention, lp.retentionContext
+	lp.retention, lp.retentionContext, lp.reservedPages = nil, nil, 0
 	ts := lp.captureInfo().Timestamp
 	first := pc.next(ts)
+	first.retention, first.retentionContext = retention, retentionContext
 	current := first
 	current.prev = nil
-	first.ac = ac
+	first.ac = retentionContext
 	first.continuationContext = nil
 	numPages := 1
 	seq, bytes := lp.seq.Add(skip), lp.bytes[skip:]
@@ -405,10 +416,11 @@ func (lp *livePacket) convertToPages(pc *pageCache, skip int, ac AssemblerContex
 		}
 		seq = seq.Add(length)
 		current.next = pc.next(ts)
+		current.next.retention, current.next.retentionContext = retention, retentionContext
 		current.next.prev = current
 		current = current.next
 		current.ac = nil
-		current.continuationContext = ac
+		current.continuationContext = retentionContext
 		numPages++
 	}
 	return first, current, numPages
@@ -588,6 +600,9 @@ var DefaultAssemblerOptions = AssemblerOptions{
 // AssemblerOptions controls the behavior of each assembler.  Modify the
 // options of each assembler you create to change their behavior.
 type AssemblerOptions struct {
+	// PageRetention optionally bounds active queued and KeepFrom page ownership.
+	// Refusal fails the connection generation instead of forcing gap delivery.
+	PageRetention PageRetention
 	// RejectConflictingOverlaps compares incoming payload against retained
 	// queued and KeepFrom pages and optional application-owned ranges before
 	// mutation or delivery. A conflict reports
@@ -758,8 +773,9 @@ func (a *Assembler) CloseStream(netFlow, transportFlow gopacket.Flow, namespace 
 }
 
 type assemblerAction struct {
-	nextSeq Sequence
-	queue   bool
+	retentionFailed bool
+	nextSeq         Sequence
+	queue           bool
 }
 
 // connectionForPacket returns a pinned connection with its mutex held. Retry
@@ -859,6 +875,7 @@ func (a *Assembler) retireForReplacement(conn *connection) {
 //	zero or one call to ReassembledSG on a single stream
 //	zero or one call to ReassemblyComplete on the same stream
 func (a *Assembler) AssembleWithContext(netFlow gopacket.Flow, t *layers.TCP, ac AssemblerContext) {
+	defer a.clearScratch()
 	var conn *connection
 	var half *halfconnection
 	var rev *halfconnection
@@ -868,6 +885,7 @@ func (a *Assembler) AssembleWithContext(netFlow gopacket.Flow, t *layers.TCP, ac
 	if scoped, ok := ac.(StreamNamespaceProvider); ok {
 		key.namespace = scoped.ReassemblyNamespace()
 	}
+	a.pc.retention = a.PageRetention
 	ci := ac.GetCaptureInfo()
 	timestamp := ci.Timestamp
 
@@ -989,6 +1007,10 @@ func (a *Assembler) AssembleWithContext(netFlow gopacket.Flow, t *layers.TCP, ac
 	}
 
 	action = a.handleBytes(bytes, seq, half, synStart, t.RST || t.FIN, action, ac)
+	if action.retentionFailed {
+		a.failPageRetention(conn, half, ac, false)
+		return
+	}
 	if len(a.ret) > 0 {
 		action.nextSeq = a.sendToConnection(conn, half, ac)
 	}
@@ -1064,7 +1086,7 @@ func (a *Assembler) discardRetainedPages(half *halfconnection) {
 //      1) discard new overlapping part
 //      2) overwrite queued part
 
-func (a *Assembler) checkOverlap(half *halfconnection, queue bool, ac AssemblerContext) {
+func (a *Assembler) checkOverlap(half *halfconnection, queue bool, ac AssemblerContext) bool {
 	var next *page
 	cur := half.last
 	bytes := a.cacheLP.bytes
@@ -1170,6 +1192,9 @@ func (a *Assembler) checkOverlap(half *halfconnection, queue bool, ac AssemblerC
 	a.cacheLP.seq = start
 	if len(bytes) > 0 && queue {
 		p, p2, numPages := a.cacheLP.convertToPages(a.pc, 0, ac)
+		if p == nil {
+			return false
+		}
 		half.queuedPackets++
 		half.queuedBytes += len(bytes)
 		half.pages += numPages
@@ -1199,6 +1224,7 @@ func (a *Assembler) checkOverlap(half *halfconnection, queue bool, ac AssemblerC
 		}
 	}
 	a.dump("After checkOverlap", half)
+	return true
 }
 
 // Warning: this is a low-level dumper, i.e. a.ret or a.cacheSG might
@@ -1279,7 +1305,10 @@ func (a *Assembler) handleBytes(bytes []byte, seq Sequence, half *halfconnection
 	a.cacheLP.ac = ac
 
 	if action.queue {
-		a.checkOverlap(half, true, ac)
+		if !a.checkOverlap(half, true, ac) {
+			action.retentionFailed = true
+			return action
+		}
 		if (a.MaxBufferedPagesPerConnection > 0 && half.pages >= a.MaxBufferedPagesPerConnection) ||
 			(a.MaxBufferedPagesTotal > 0 && a.pc.used >= a.MaxBufferedPagesTotal) {
 			if *debugLog {
@@ -1334,7 +1363,8 @@ func (a *Assembler) buildSG(half *halfconnection) (bool, Sequence) {
 	return a.ret[len(a.ret)-1].isEnd(), nextSeq
 }
 
-func (a *Assembler) cleanSG(half *halfconnection, ac AssemblerContext) {
+func (a *Assembler) cleanSG(half *halfconnection, ac AssemblerContext) bool {
+	a.pc.retention = a.PageRetention
 	cur := 0
 	ndx := 0
 	skip := 0
@@ -1360,6 +1390,24 @@ func (a *Assembler) cleanSG(half *halfconnection, ac AssemblerContext) {
 		}
 		if !found {
 			ndx++
+		}
+	}
+	// Preflight every live retained contributor before releasing or relinking
+	// existing pages. Native SG contains at most the current live packet; queued
+	// contributors already own their reservations.
+	preflightSkip := skip
+	for offset, container := range a.cacheSG.all[ndx:] {
+		if live, ok := container.(*livePacket); ok {
+			if !live.reservePages(a.pc, preflightSkip, ac) {
+				for _, reserved := range a.cacheSG.all[ndx : ndx+offset] {
+					if previous, ok := reserved.(*livePacket); ok {
+						previous.cancelPageReservation()
+					}
+				}
+				return false
+			}
+		} else {
+			preflightSkip = 0
 		}
 	}
 	// Release consumed pages
@@ -1416,17 +1464,22 @@ func (a *Assembler) cleanSG(half *halfconnection, ac AssemblerContext) {
 		log.Printf("%s\n", a.Dump())
 		a.dump("after cleanSG()", half)
 	}
+	return true
 }
 
 // sendToConnection sends the current values in a.ret to the connection, closing
 // the connection if the last thing sent had End set.
 func (a *Assembler) sendToConnection(conn *connection, half *halfconnection, ac AssemblerContext) Sequence {
+	defer a.clearScratch()
 	if *debugLog {
 		log.Printf("sendToConnection\n")
 	}
 	end, nextSeq := a.buildSG(half)
 	half.stream.ReassembledSG(&a.cacheSG, ac)
-	a.cleanSG(half, ac)
+	if !a.cleanSG(half, ac) {
+		a.failPageRetention(conn, half, ac, true)
+		return invalidSequence
+	}
 	if end {
 		a.closeHalfConnection(conn, half)
 	}

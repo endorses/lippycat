@@ -17519,11 +17519,25 @@ msgstr ""
 msgid "HTTP hunter with host filtering:"
 msgstr "Node Hunter HTTP amb filtratge d'amfitrió:"
 
-#: src/part3-distributed/hunt.md:287
-msgid "**HTTP-specific flags**: `--http-port`, `--host`, `--path`, `--method`."
-msgstr ""
-"**Opcions específiques d'HTTP**: `--http-port`, `--host`, `--path`, `--"
-"method`."
+#: src/part3-distributed/hunt.md:343
+msgid "**HTTP-specific flags**: `--http-port`, `--host`, `--path`, `--method`, `--status`, `--keywords`, `--capture-body`, `--max-body-size`, `--http-buffer-bytes`, `--http-max-sessions`, `--http-max-header-bytes`."
+msgstr "**Opcions específiques d’HTTP**: `--http-port`, `--host`, `--path`, `--method`, `--status`, `--keywords`, `--capture-body`, `--max-body-size`, `--http-buffer-bytes`, `--http-max-sessions`, `--http-max-header-bytes`."
+
+#: src/part3-distributed/hunt.md:345
+msgid "Use `--forward-mode events` to send selected normalized HTTP and file-metadata events instead of original packets. Local content predicates and remote IP/host/URL alternatives select complete reconstructed messages, including captured request authority for responses. HTTP content selectors do not suppress independent connection and inventory observations about capture-eligible traffic. Packet mode retains its original-byte and shared-message ownership rules."
+msgstr "Utilitzeu `--forward-mode events` per enviar esdeveniments HTTP normalitzats i de metadades de fitxers seleccionats en lloc dels paquets originals. Els predicats locals de contingut i les alternatives remotes d’IP/amfitrió/URL seleccionen missatges reconstruïts complets, amb les respostes vinculades a peticions capturades. Els selectors de contingut HTTP no suprimeixen les observacions independents de connexions i inventari sobre el trànsit elegible per a la captura. El mode de paquets conserva les regles sobre els bytes originals i la propietat dels missatges compartits."
+
+#: src/part3-distributed/hunt.md:347
+msgid "`--http-buffer-bytes` defaults to 67108864 bytes and bounds aggregate active HTTP retention across interfaces and sessions. In packet mode it covers retained originals, framing, metadata and selection evidence; in event mode it covers active framing, provenance and parser workspace. This is logical accounting, not an RSS limit. The byte limit can refuse another session before `--http-max-sessions` is reached. Connection/inventory trackers, event queues, accepted file analysis and transport custody retain their separate limits."
+msgstr "`--http-buffer-bytes` té un valor predeterminat de 67108864 bytes i limita la retenció HTTP activa agregada entre interfícies i sessions. En el mode de paquets cobreix els originals retinguts, la delimitació, les metadades i l’evidència de selecció; en el mode d’esdeveniments cobreix la delimitació activa, la procedència i l’espai de treball de l’analitzador. És una comptabilització lògica, no un límit d’RSS. El límit de bytes pot rebutjar una altra sessió abans d’arribar a `--http-max-sessions`. Els seguidors de connexions/inventari, les cues d’esdeveniments, l’anàlisi de fitxers acceptats i la custòdia del transport conserven els seus límits separats."
+
+#: src/part3-distributed/hunt.md:349
+msgid "Event mode has a combined 1 MiB framing envelope per connection. Body keyword matching requires `--capture-body` and inspects at most `--max-body-size` preview bytes; header and preview limits above the event envelope are rejected before startup. Resource exhaustion stops affected HTTP framing rather than skipping ahead to another header; new admission can require a fresh TCP connection. Reservation refusals contribute to analysis-loss diagnostics without inventing packet loss or missing-event sequence ranges."
+msgstr "El mode d’esdeveniments té un límit combinat de delimitació d’1 MiB per connexió. La cerca de paraules clau al cos requereix `--capture-body` i inspecciona com a màxim `--max-body-size` bytes de vista prèvia; els límits de capçaleres i de vista prèvia superiors al límit del mode d’esdeveniments es rebutgen abans de l’inici. L’esgotament de recursos atura la delimitació HTTP afectada en lloc de saltar a una altra capçalera; l’admissió nova pot requerir una connexió TCP nova. Els rebutjos de reserves contribueixen als diagnòstics de pèrdues d’anàlisi sense inventar pèrdues de paquets ni intervals de seqüència d’esdeveniments absents."
+
+#: src/part3-distributed/hunt.md:351
+msgid "HTTP event mode rejects `--event-fallback-to-packets`. HTTPS content decryption and matched-session TLS-key delivery remain unavailable; nonempty `--tls-keylog` and `--tls-keylog-pipe` settings are rejected before startup."
+msgstr "El mode d’esdeveniments HTTP rebutja `--event-fallback-to-packets`. El desxifratge de contingut HTTPS i el lliurament de claus TLS per a sessions seleccionades continuen sense estar disponibles; els valors no buits de `--tls-keylog` i `--tls-keylog-pipe` es rebutgen abans de l’inici."
 
 #: src/part3-distributed/hunt.md:289
 msgid "TLS Hunter (`hunt tls`)"

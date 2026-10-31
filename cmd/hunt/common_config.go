@@ -38,6 +38,8 @@ type hunterCommonStringField struct {
 	destination *string
 }
 
+var hunterForwardModeSetting = cmdutil.StringSetting{Key: "hunter.forward_mode", Flag: "forward-mode", Environment: "LIPPYCAT_HUNTER_FORWARD_MODE", Default: "packets"}
+
 var hunterInterfacesSetting = cmdutil.StringListSetting{
 	Key: "hunter.interfaces", Flag: "interface", Environment: "LIPPYCAT_HUNTER_INTERFACES", Default: []string{"any"},
 }
@@ -49,7 +51,7 @@ func (c *hunterCommonConfig) stringFields() []hunterCommonStringField {
 		{cmdutil.StringSetting{Key: "hunter.tls.cert_file", Flag: "tls-cert", Environment: "LIPPYCAT_HUNTER_TLS_CERT_FILE"}, &c.TLSCertFile},
 		{cmdutil.StringSetting{Key: "hunter.tls.key_file", Flag: "tls-key", Environment: "LIPPYCAT_HUNTER_TLS_KEY_FILE"}, &c.TLSKeyFile},
 		{cmdutil.StringSetting{Key: "hunter.tls.ca_file", Flag: "tls-ca", Environment: "LIPPYCAT_HUNTER_TLS_CA_FILE"}, &c.TLSCAFile},
-		{cmdutil.StringSetting{Key: "hunter.forward_mode", Flag: "forward-mode", Environment: "LIPPYCAT_HUNTER_FORWARD_MODE", Default: "packets"}, &c.ForwardMode},
+		{hunterForwardModeSetting, &c.ForwardMode},
 		{cmdutil.StringSetting{Key: "hunter.events.delivery_profile", Flag: "event-delivery-profile", Environment: "LIPPYCAT_HUNTER_EVENTS_DELIVERY_PROFILE", Default: "reliable"}, &c.EventDeliveryProfile},
 		{cmdutil.StringSetting{Key: "hunter.events.spool.dir", Flag: "event-spool-dir", Environment: "LIPPYCAT_HUNTER_EVENTS_SPOOL_DIR", Default: "/var/tmp/lippycat-event-spool"}, &c.EventSpoolDir},
 		{cmdutil.StringSetting{Key: "hunter.events.spool.exhaustion_policy", Flag: "event-spool-exhaustion-policy", Environment: "LIPPYCAT_HUNTER_EVENTS_SPOOL_EXHAUSTION_POLICY", Default: "drop_oldest"}, &c.EventSpoolExhaustionPolicy},

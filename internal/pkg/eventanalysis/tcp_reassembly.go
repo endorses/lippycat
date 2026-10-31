@@ -112,9 +112,28 @@ func (f *applicationFactory) New(netFlow, tcpFlow gopacket.Flow, tcp *layers.TCP
 	// entry or disturb an already admitted connection.
 	if len(f.runtime.activeTCPFlows) >= f.runtime.cfg.MaxReassemblyStreams {
 		f.runtime.stats.ReassemblyRejected++
+		if f.runtime.httpRetention != nil {
+			f.runtime.httpRequireSYN = true
+		}
 		return nil
 	}
-	stream := &applicationStream{runtime: f.runtime, netFlow: netFlow, tcpFlow: tcpFlow, flowKey: flowKey, partial: tcp == nil || !tcp.SYN}
+	reservation := uint64(0)
+	if f.runtime.httpRetention != nil {
+		if !f.runtime.configuredHTTPFlow(tcpFlow) {
+			return nil
+		}
+		if f.runtime.httpRequireSYN && (tcp == nil || !tcp.SYN || tcp.ACK) {
+			f.runtime.stats.ReassemblyRejected++
+			return nil
+		}
+		reservation = f.runtime.httpWorkspace + httpFixedConnectionBytes() + uint64(len(flowKey.namespace))
+		if !f.runtime.httpRetention.reserve(reservation, "workspace") {
+			f.runtime.httpRequireSYN = true
+			f.runtime.stats.ReassemblyRejected++
+			return nil
+		}
+	}
+	stream := &applicationStream{retainedWorkspace: reservation, runtime: f.runtime, netFlow: netFlow, tcpFlow: tcpFlow, flowKey: flowKey, partial: tcp == nil || !tcp.SYN}
 	if tcp != nil && tcp.SYN {
 		stream.smtpRoleKnown = true
 		stream.smtpFirstIsServer = tcp.ACK
@@ -127,6 +146,11 @@ type applicationStream struct {
 	// The native stream owns a connection slot and SSH's bidirectional state.
 	// Generic framing has a separate state for each direction; reverse is
 	// allocated only when that direction carries application bytes.
+	retainedWorkspace    uint64
+	retainedBuffer       uint64
+	retainedMarks        uint64
+	retainedRanges       uint64
+	retainedContextMax   uint64
 	owner                *applicationStream
 	reverse              *applicationStream
 	bufferRanges         []applicationSequenceRange
@@ -331,7 +355,9 @@ func (s *applicationStream) Accept(tcp *layers.TCP, _ gopacket.CaptureInfo, dire
 		return false
 	}
 	*start = true
-	s.observeSSHRole(tcp, direction)
+	if s.runtime.httpRetention == nil {
+		s.observeSSHRole(tcp, direction)
+	}
 	return true
 }
 
@@ -366,7 +392,26 @@ func (s *applicationStream) ReassembledSG(sg reassembly.ScatterGather, _ reassem
 		s.abortIntegrity()
 		return
 	}
+	if s.runtime.httpRetention != nil {
+		retained := len(s.buffer)
+		if s.reverse != nil {
+			retained += len(s.reverse.buffer)
+		}
+		if available > maxReassembledApplicationBytes-retained {
+			s.abortIntegrity()
+			return
+		}
+		if !s.runtime.httpRetention.reserve(uint64(available), "buffer") {
+			s.abortIntegrity()
+			return
+		}
+		defer s.runtime.httpRetention.release(uint64(available))
+	}
 	half := s.applicationHalf(direction)
+	if !half.prepareHTTPStorage(sg, available) {
+		s.abortIntegrity()
+		return
+	}
 	half.partial = half.partial || skip != 0
 	chunk := sg.Fetch(available)
 	priorApplication := s.applicationObserved
@@ -499,6 +544,7 @@ func (s *applicationStream) clearApplicationState() {
 	s.httpCloseBody, s.httpCloseContext = nil, reassemblyMark{}
 	s.httpCloseHeaderBytes = 0
 	s.bufferRanges, s.tlsRanges = nil, nil
+	s.releaseHTTPDynamic()
 }
 
 // appendBuffer runs between parser invocations, after their frame aliases have
@@ -506,6 +552,10 @@ func (s *applicationStream) clearApplicationState() {
 // partial frames move the buffer's start forward.
 func (s *applicationStream) appendBuffer(chunk []byte) {
 	needed := len(s.buffer) + len(chunk)
+	if s.runtime != nil && s.runtime.httpRetention != nil && needed > cap(s.bufferStorage) {
+		s.abortIntegrity()
+		return
+	}
 	if needed > cap(s.buffer) {
 		if needed <= cap(s.bufferStorage) {
 			copy(s.bufferStorage, s.buffer)
@@ -520,6 +570,21 @@ func (s *applicationStream) appendBuffer(chunk []byte) {
 }
 
 func (s *applicationStream) ReassemblyComplete(reassembly.AssemblerContext) bool {
+	if !s.completed && s.runtime.httpRetention != nil {
+		defer func() {
+			s.clearApplicationState()
+			if s.reverse != nil {
+				s.reverse.clearApplicationState()
+				s.reverse = nil
+			}
+			s.httpControl = nil
+			s.httpCloseContext = reassemblyMark{}
+			s.flowKey = reassemblyFlowKey{}
+			s.runtime.httpRetention.release(s.retainedWorkspace)
+			s.retainedWorkspace = 0
+		}()
+	}
+
 	if s.smtpControl != nil {
 		s.smtpControl.End()
 	}
@@ -999,8 +1064,13 @@ func (s *applicationStream) consume(count int) {
 		mark.end -= count
 		kept = append(kept, mark)
 	}
+	clear(s.marks[len(kept):])
 	s.marks = kept
+	originalRanges := s.bufferRanges
 	s.bufferRanges = trimApplicationRanges(s.bufferRanges, count)
+	if s.runtime != nil && s.runtime.httpRetention != nil && len(s.bufferRanges) == 0 {
+		s.bufferRanges = originalRanges[:0]
+	}
 }
 
 func (s *applicationStream) mergeTLSContext(mark reassemblyMark) {
@@ -1150,7 +1220,11 @@ func isSMTPPort(port uint16) bool {
 
 func (r *Runtime) resetReassembly() {
 	r.tcpAssembler = capture.NewTCPAssembler(&applicationFactory{runtime: r})
+	if r.httpRetention != nil {
+		r.tcpAssembler.SetPageRetention(r.httpRetention)
+	}
 	r.activeTCPFlows = make(map[reassemblyFlowKey]*applicationStream)
+	r.httpRequireSYN = false
 	r.namespaceSource = reassemblySourceKey{}
 	r.namespaceValue = ""
 	r.namespaceValid = false
@@ -1167,7 +1241,38 @@ func (r *Runtime) observeTCP(source Source, packet gopacket.Packet, timestamp ti
 	if scope == "" {
 		scope = events.CaptureScopeFull
 	}
-	namespace, err := r.cachedSourceNamespace(source)
+	if r.httpRetention != nil && !r.configuredHTTPFlow(tcp.TransportFlow()) {
+		return
+	}
+	var namespace string
+	var err error
+	if r.httpRetention != nil {
+		for _, text := range []string{source.NodeID, source.CaptureEpoch, source.CaptureSource, source.InterfaceName, source.InputFile} {
+			if len(text) > observationscope.MaxIdentifierBytes || !utf8.ValidString(text) {
+				r.stats.Invalid++
+				return
+			}
+		}
+		temporary := sourceContextReservation(source, protocolHint) + uint64(len(scope))
+		if !r.httpRetention.reserve(temporary, "metadata") {
+			// No namespace may be allocated before this reservation. The exact
+			// affected flow is therefore unknown: fence existing semantic
+			// owners, and require an explicit generation start for new owners.
+			for _, stream := range r.activeTCPFlows {
+				stream.abortIntegrity()
+			}
+			r.httpRequireSYN = true
+			r.stats.ReassemblyRejected++
+			return
+		}
+		defer r.httpRetention.release(temporary)
+		source = ownedHTTPSource(source)
+		scope = events.CaptureScope(strings.Clone(string(scope)))
+		protocolHint = strings.Clone(protocolHint)
+		namespace, err = sourceNamespace(source)
+	} else {
+		namespace, err = r.cachedSourceNamespace(source)
+	}
 	if err != nil {
 		r.stats.Invalid++
 		return

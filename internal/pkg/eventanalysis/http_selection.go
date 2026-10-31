@@ -35,14 +35,18 @@ func (f HTTPMessageSelectorFunc) MatchHTTPMessage(input HTTPMessageSelectionInpu
 
 // HTTPConfig supplies an explicit completed-message selection profile. The
 // existing combined bidirectional application/control framing envelope still
-// applies. These settings introduce no aggregate capture-buffer accounting.
+// applies. A positive MaxRetainedBytes also accounts shared active HTTP framing
+// ownership across connections and sources; zero preserves legacy internal
+// per-connection accounting. Independent trackers, output queues and empty
+// native cache capacity are outside this logical framing budget.
 // Body limits bound the selector's preview, not accepted file analysis content.
 type HTTPConfig struct {
-	Ports          []uint16
-	MaxHeaderBytes int
-	CaptureBody    bool
-	MaxBodySize    int
-	Selector       HTTPMessageSelector
+	MaxRetainedBytes uint64
+	Ports            []uint16
+	MaxHeaderBytes   int
+	CaptureBody      bool
+	MaxBodySize      int
+	Selector         HTTPMessageSelector
 }
 
 // Validate checks explicit bounds without constructing a runtime or dispatcher.
@@ -56,6 +60,16 @@ func (c *HTTPConfig) Validate() error {
 	for _, port := range c.Ports {
 		if port == 0 {
 			return fmt.Errorf("HTTP event ports must be nonzero")
+		}
+	}
+	if c.MaxRetainedBytes > 0 {
+		workspace, err := HTTPFramingReservation(*c)
+		if err != nil {
+			return err
+		}
+		minimum := uint64(workspace) + httpFixedConnectionBytes()
+		if c.MaxRetainedBytes < minimum {
+			return fmt.Errorf("HTTP retained byte limit %d is below minimum connection reservation %d", c.MaxRetainedBytes, minimum)
 		}
 	}
 	return nil

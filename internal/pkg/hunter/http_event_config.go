@@ -15,13 +15,13 @@ import (
 	httpcapture "github.com/endorses/lippycat/internal/pkg/http"
 )
 
-// HTTPEventConfig selects completed HTTP messages in the event runtime. It uses
-// the runtime's existing finite per-connection framing envelope and connection
-// limit; it does not implement the raw HTTP aggregate retention settings. The
-// command keeps event mode unavailable until those settings have event parity.
+// HTTPEventConfig selects completed HTTP messages with configured framing,
+// preview, session and aggregate analysis-retention bounds. Zero aggregate bytes
+// preserves the legacy internal profile; commands supply an explicit bound.
 type HTTPEventConfig struct {
 	Ports                                    []uint16
 	MaxHeaderBytes, MaxBodySize, MaxSessions int
+	MaxRetainedBytes                         uint64 `json:",omitempty"`
 	Content                                  httpcapture.ContentFilterConfig
 }
 
@@ -43,24 +43,31 @@ func normalizeHTTPEventConfig(config Config) (Config, error) {
 	owned.Content.UserAgentPatterns = slices.Clone(owned.Content.UserAgentPatterns)
 	owned.Content.ContentTypePatterns = slices.Clone(owned.Content.ContentTypePatterns)
 	owned.Content.Keywords = slices.Clone(owned.Content.Keywords)
-	if owned.MaxSessions <= 0 {
-		return config, fmt.Errorf("HTTP event maximum sessions must be positive")
-	}
-	for _, status := range owned.Content.StatusCodes {
-		if !validHTTPEventStatus(status) {
-			return config, fmt.Errorf("invalid HTTP event status selector %q", status)
-		}
-	}
-	parser := owned.parserConfig(nil)
-	if err := parser.Validate(); err != nil {
+	if err := owned.Validate(); err != nil {
 		return config, err
 	}
 	config.HTTPEvents = &owned
 	return config, nil
 }
 
+// Validate checks the typed selection profile before any capture or store opens.
+func (c *HTTPEventConfig) Validate() error {
+	if c == nil {
+		return nil
+	}
+	if c.MaxSessions <= 0 {
+		return fmt.Errorf("HTTP event maximum sessions must be positive")
+	}
+	for _, status := range c.Content.StatusCodes {
+		if !validHTTPEventStatus(status) {
+			return fmt.Errorf("invalid HTTP event status selector %q", status)
+		}
+	}
+	return c.parserConfig(nil).Validate()
+}
+
 func (c *HTTPEventConfig) parserConfig(selector eventanalysis.HTTPMessageSelector) *eventanalysis.HTTPConfig {
-	return &eventanalysis.HTTPConfig{Ports: c.Ports, MaxHeaderBytes: c.MaxHeaderBytes, CaptureBody: c.Content.CaptureBody, MaxBodySize: c.MaxBodySize, Selector: selector}
+	return &eventanalysis.HTTPConfig{Ports: c.Ports, MaxHeaderBytes: c.MaxHeaderBytes, CaptureBody: c.Content.CaptureBody, MaxBodySize: c.MaxBodySize, MaxRetainedBytes: c.MaxRetainedBytes, Selector: selector}
 }
 
 func (h *Hunter) eventAnalysisFingerprint(base string) string {

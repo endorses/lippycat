@@ -16586,10 +16586,25 @@ msgstr ""
 msgid "HTTP hunter with host filtering:"
 msgstr "HTTP-Hunter mit Hostfilterung:"
 
-#: src/part3-distributed/hunt.md:278
-msgid "**HTTP-specific flags**: `--http-port`, `--host`, `--path`, `--method`."
-msgstr ""
-"**HTTP-spezifische Flags**: `--http-port`, `--host`, `--path`, `--method`."
+#: src/part3-distributed/hunt.md:343
+msgid "**HTTP-specific flags**: `--http-port`, `--host`, `--path`, `--method`, `--status`, `--keywords`, `--capture-body`, `--max-body-size`, `--http-buffer-bytes`, `--http-max-sessions`, `--http-max-header-bytes`."
+msgstr "**HTTP-spezifische Flags**: `--http-port`, `--host`, `--path`, `--method`, `--status`, `--keywords`, `--capture-body`, `--max-body-size`, `--http-buffer-bytes`, `--http-max-sessions`, `--http-max-header-bytes`."
+
+#: src/part3-distributed/hunt.md:345
+msgid "Use `--forward-mode events` to send selected normalized HTTP and file-metadata events instead of original packets. Local content predicates and remote IP/host/URL alternatives select complete reconstructed messages, including captured request authority for responses. HTTP content selectors do not suppress independent connection and inventory observations about capture-eligible traffic. Packet mode retains its original-byte and shared-message ownership rules."
+msgstr "Verwenden Sie `--forward-mode events`, um ausgewählte normalisierte HTTP- und Dateimetadatenereignisse anstelle der Originalpakete zu senden. Lokale Inhaltsprädikate und entfernte IP-/Host-/URL-Alternativen wählen vollständig rekonstruierte Nachrichten aus; Antworten werden dabei anhand erfasster Anfragen zugeordnet. HTTP-Inhaltsselektoren unterdrücken keine unabhängigen Verbindungs- und Inventarbeobachtungen zum erfassbaren Verkehr. Der Paketmodus behält seine Regeln für Originalbytes und die Zuordnung gemeinsam genutzter Nachrichten bei."
+
+#: src/part3-distributed/hunt.md:347
+msgid "`--http-buffer-bytes` defaults to 67108864 bytes and bounds aggregate active HTTP retention across interfaces and sessions. In packet mode it covers retained originals, framing, metadata and selection evidence; in event mode it covers active framing, provenance and parser workspace. This is logical accounting, not an RSS limit. The byte limit can refuse another session before `--http-max-sessions` is reached. Connection/inventory trackers, event queues, accepted file analysis and transport custody retain their separate limits."
+msgstr "`--http-buffer-bytes` hat den Standardwert 67108864 Bytes und begrenzt die gesamte aktive HTTP-Vorhaltung über Schnittstellen und Sitzungen hinweg. Im Paketmodus umfasst dies vorgehaltene Originale, Nachrichtengrenzen, Metadaten und Auswahlbelege; im Ereignismodus aktive Nachrichtengrenzen, Herkunftsdaten und Parser-Arbeitsbereich. Dies ist eine logische Bilanzierung, keine RSS-Grenze. Die Byte-Grenze kann eine weitere Sitzung ablehnen, bevor `--http-max-sessions` erreicht ist. Verbindungs-/Inventarverfolgung, Ereigniswarteschlangen, die Analyse akzeptierter Dateien und die Transportverwahrung behalten ihre getrennten Grenzen."
+
+#: src/part3-distributed/hunt.md:349
+msgid "Event mode has a combined 1 MiB framing envelope per connection. Body keyword matching requires `--capture-body` and inspects at most `--max-body-size` preview bytes; header and preview limits above the event envelope are rejected before startup. Resource exhaustion stops affected HTTP framing rather than skipping ahead to another header; new admission can require a fresh TCP connection. Reservation refusals contribute to analysis-loss diagnostics without inventing packet loss or missing-event sequence ranges."
+msgstr "Der Ereignismodus hat pro Verbindung eine gemeinsame Grenze von 1 MiB für die Nachrichtenabgrenzung. Die Stichwortsuche im Nachrichtentext erfordert `--capture-body` und untersucht höchstens `--max-body-size` Vorschau-Bytes; Header- und Vorschaugrenzen oberhalb der Grenze des Ereignismodus werden vor dem Start abgelehnt. Ressourcenerschöpfung stoppt die betroffene HTTP-Abgrenzung, statt zum nächsten Header zu springen; eine neue Zulassung kann eine neue TCP-Verbindung erfordern. Abgelehnte Reservierungen fließen in die Diagnose von Analyseverlusten ein, ohne Paketverluste oder fehlende Ereignissequenzbereiche zu erfinden."
+
+#: src/part3-distributed/hunt.md:351
+msgid "HTTP event mode rejects `--event-fallback-to-packets`. HTTPS content decryption and matched-session TLS-key delivery remain unavailable; nonempty `--tls-keylog` and `--tls-keylog-pipe` settings are rejected before startup."
+msgstr "Der HTTP-Ereignismodus lehnt `--event-fallback-to-packets` ab. HTTPS-Inhaltsentschlüsselung und TLS-Schlüsselübertragung für ausgewählte Sitzungen bleiben nicht verfügbar; nicht leere Werte für `--tls-keylog` und `--tls-keylog-pipe` werden vor dem Start abgelehnt."
 
 #: src/part3-distributed/hunt.md:280
 msgid "TLS Hunter (`hunt tls`)"

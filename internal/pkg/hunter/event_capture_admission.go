@@ -53,9 +53,24 @@ func (h *Hunter) analyzeEventPacket(info capture.PacketInfo) {
 		}
 		h.statsCollector.IncrementMatched()
 	}
-	if err := h.eventRuntime.ObservePacket(eventanalysis.Source{NodeID: h.config.HunterID, CaptureSource: h.config.HunterID, InterfaceName: info.Interface, CaptureScope: events.CaptureScopeFiltered}, info); err != nil {
+	var before uint64
+	boundedHTTP := h.config.HTTPEvents != nil && h.config.HTTPEvents.MaxRetainedBytes > 0
+	if boundedHTTP {
+		before = h.eventRuntime.HTTPRetentionStats().Rejected
+	}
+	err := h.eventRuntime.ObservePacket(eventanalysis.Source{NodeID: h.config.HunterID, CaptureSource: h.config.HunterID, InterfaceName: info.Interface, CaptureScope: events.CaptureScopeFiltered}, info)
+	var refused uint64
+	if boundedHTTP {
+		refused = h.eventRuntime.HTTPRetentionStats().Rejected - before
+		// These are refused analysis reservations, not a count of missing
+		// HTTP messages, kernel packets or fabricated event sequence ranges.
+		h.statsCollector.IncrementAnalysisLoss(refused)
+	}
+	if err != nil {
 		h.statsCollector.IncrementDropped(1)
-		h.statsCollector.IncrementAnalysisLoss(1)
+		if refused == 0 {
+			h.statsCollector.IncrementAnalysisLoss(1)
+		}
 		logger.Debug("Hunter event analysis skipped packet", "error", err)
 	}
 }

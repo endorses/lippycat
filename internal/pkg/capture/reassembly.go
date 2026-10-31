@@ -5,6 +5,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unsafe"
 
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/reassembly"
@@ -93,6 +94,10 @@ type observedStream struct {
 	explicitFlush *atomic.Bool
 }
 
+// ObservedStreamRetentionBytes accounts the active wrapper descriptor without
+// constructing one. Native stream descriptors and allocator caches are separate.
+func ObservedStreamRetentionBytes() int { return int(unsafe.Sizeof(observedStream{})) }
+
 func (s *observedStream) ReassembledSG(sg reassembly.ScatterGather, ac reassembly.AssemblerContext) {
 	direction, _, _, skip := sg.Info()
 	// Explicit age/all flushes can expose gaps too; exclude those so this metric
@@ -160,6 +165,14 @@ func NewTCPAssemblerWithLimits(factory reassembly.StreamFactory, perConnection, 
 	asm.MaxBufferedPagesTotal = total
 	a.pool, a.asm = pool, asm
 	return a
+}
+
+// SetPageRetention installs optional active native page accounting. Existing
+// pages keep their original reservation owner until release.
+func (a *TCPAssembler) SetPageRetention(retention reassembly.PageRetention) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.asm.PageRetention = retention
 }
 
 // BufferedPageLimits exposes the active bounds for diagnostics and tests.

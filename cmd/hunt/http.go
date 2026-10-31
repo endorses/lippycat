@@ -39,10 +39,15 @@ var httpHuntCmd = &cobra.Command{
 	Long: `Run lippycat in HTTP hunter mode with stream-aware content filtering.
 
 HTTP hunter mode captures HTTP traffic, applies local content filters to
-completed HTTP messages reconstructed across TCP segments, and forwards selected
-original packets to the processor. Every message sharing an original must satisfy
-local selection. Remote HTTP predicates retain capture-time policy evidence.
-HTTP hunter supports packet forwarding; event mode is unavailable.
+completed HTTP messages reconstructed across TCP segments. Packet mode forwards
+selected originals; every message sharing an original must satisfy local selection,
+and remote predicates retain capture-time evidence. Event mode forwards selected
+HTTP and file-metadata events. Connection and inventory observations describe
+capture-eligible traffic independently of HTTP content selection.
+
+Use --forward-mode events for normalized output. Event mode uses a 1 MiB
+per-connection framing envelope and enforces --http-buffer-bytes across sessions.
+It does not support --event-fallback-to-packets.
 
 Features:
 - TCP stream reconstruction and captured request/response association
@@ -89,8 +94,8 @@ func init() {
 		target  *int
 		usage   string
 	}{
-		{hunterHTTPBufferBytesSetting, &hunterHTTPBufferBytes, "Aggregate logical bytes for retained HTTP originals, framing and selection"},
-		{hunterHTTPMaxSessionsSetting, &hunterHTTPMaxSessions, "Maximum HTTP sessions and directional parser workers"},
+		{hunterHTTPBufferBytesSetting, &hunterHTTPBufferBytes, "Aggregate logical HTTP retention: originals/proofs in packet mode, framing/provenance in event mode"},
+		{hunterHTTPMaxSessionsSetting, &hunterHTTPMaxSessions, "Maximum HTTP sessions (and packet-mode directional parser workers)"},
 		{hunterHTTPHeaderBytesSetting, &hunterHTTPMaxHeaderBytes, "Maximum HTTP start/header/trailer bytes per message"},
 	} {
 		cmdutil.RegisterCountFlag(httpHuntCmd.Flags(), item.target, item.setting, "", item.usage)
@@ -183,20 +188,13 @@ func runHTTPHunt(cmd *cobra.Command, args []string) error {
 		"interfaces", config.Interfaces,
 		"http_ports", effective.Ports)
 
-	if config.ForwardMode == "events" {
-		return fmt.Errorf("HTTP hunter event forwarding is unavailable; select --forward-mode packets")
-	}
-	processorConfig, err := effective.streamProcessorConfig(config.BufferSize)
-	if err != nil {
+	if err := effective.applyForwardingConfig(&config); err != nil {
 		return err
-	}
-	config.HTTPPacketProcessorFactory = func(ctx context.Context, h *hunter.Hunter) (*http.HTTPPacketProcessor, error) {
-		return http.NewHTTPPacketProcessor(ctx, h, http.NewContentFilter(effective.Content), processorConfig)
 	}
 	return runCatalogHunterRuntime(config, "http", hunterRuntimeHooks{
 		setup: func(_ context.Context, h *hunter.Hunter) (func(), error) {
-			// The constructor installs the owned stream processor before cached
-			// policy validation and capability publication.
+			// The constructor installs the concrete packet/event selector before
+			// cached policy validation and capability publication.
 			logger.Info("HTTP hunter initialized with content filtering",
 				"has_host_filter", len(effective.Content.HostPatterns) > 0, "has_path_filter", len(effective.Content.URLPatterns) > 0,
 				"has_method_filter", len(effective.Content.Methods) > 0, "has_keywords", len(effective.Content.Keywords) > 0,

@@ -411,7 +411,7 @@ HTTP hunter mode captures and forwards HTTP traffic to the processor for content
 - Method and status filtering
 - TCP stream forwarding
 
-HTTP hunter filtering reconstructs complete messages across TCP segments using captured request/response association. Selected original packets retain their bytes, lengths, timestamps and source identity. Every message sharing an original must satisfy local content filters; remote HTTP evidence must cover every owner. Independent IP or explicit empty-policy selection may forward unavailable HTTP payload only without local content filters. Unknown payload never acquires HTTP field evidence. HTTPS content filtering and TLS key delivery are unavailable: nonempty `--tls-keylog` or `--tls-keylog-pipe` settings fail before startup. HTTP event mode remains unavailable in the command while aggregate HTTP event-retention accounting is completed.
+HTTP hunter filtering reconstructs complete messages across TCP segments using captured request/response association. Selected original packets retain their bytes, lengths, timestamps and source identity. Every message sharing an original must satisfy local content filters; remote HTTP evidence must cover every owner. Independent IP or explicit empty-policy selection may forward unavailable HTTP payload only without local content filters. Unknown payload never acquires HTTP field evidence. HTTPS content filtering and TLS key delivery are unavailable: nonempty `--tls-keylog` or `--tls-keylog-pipe` settings fail before startup. HTTP event mode is available with `--forward-mode events`; it selects completed HTTP and associated file-metadata events while retaining independent connection and inventory observations. HTTP event mode rejects raw packet fallback.
 
 HTTP settings use explicit flags, then `LIPPYCAT_HUNTER_HTTP_*` environment variables, then `hunter.http.*` YAML values, then defaults. Supported suffixes/keys are `PORTS`/`ports`, `HOST`/`host`, `PATH`/`path`, `METHOD`/`method`, `STATUS`/`status`, `KEYWORDS`/`keywords`, `CAPTURE_BODY`/`capture_body`, `MAX_BODY_SIZE`/`max_body_size`, `BUFFER_BYTES`/`buffer_bytes`, `MAX_SESSIONS`/`max_sessions`, `MAX_HEADER_BYTES`/`max_header_bytes`, `TLS_KEYLOG`/`tls_keylog`, and `TLS_KEYLOG_PIPE`/`tls_keylog_pipe`. Empty selector values clear lower-priority selectors. Ports must be distinct decimal values from 1 through 65535; the preview byte limit must be positive.
 
@@ -420,7 +420,7 @@ Body preview matching requires `--capture-body` and inspects at most `--max-body
 **HTTP-Specific Flags:**
 
 - `--http-port` - HTTP port(s) (default: `80,8080,8000,3000,8888`)
-- `--http-buffer-bytes` - Aggregate logical original/framing/metadata/proof retention (default: `67108864`); retained packet count also uses `--buffer-size`
+- `--http-buffer-bytes` - Aggregate logical HTTP retention (default: `67108864`): retained originals/framing/metadata/proofs in packet mode; active framing/provenance/parser workspace in event mode. Packet retention also uses `--buffer-size`.
 - `--http-max-sessions` - Maximum sessions and parser workers (default: `1000`)
 - `--http-max-header-bytes` - Start/header/trailer limit per message (default: `1048576`)
 - `--host` - Filter by host pattern (glob-style)
@@ -446,6 +446,8 @@ lc hunt http --no-filter-policy allow \
   --http-port 80,8080 \
   --tls-ca ca.crt
 ```
+
+Event mode uses a combined 1 MiB framing envelope per connection. Header and body-preview settings above that envelope fail before startup. Byte reservations can limit admitted sessions below `--http-max-sessions`; quota refusal stops affected framing without resynchronizing from a later header. New admission can require a fresh TCP connection. Analysis-loss diagnostics count refused reservations, not fabricated packet loss or missing-event sequence ranges. The HTTP byte budget is logical accounting, not an RSS bound; independent trackers, event queues, accepted file analysis and transport custody keep separate bounds.
 
 ### `lc hunt tls` - TLS Hunter Mode
 

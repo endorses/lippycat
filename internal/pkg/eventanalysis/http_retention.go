@@ -1,0 +1,241 @@
+package eventanalysis
+
+import (
+	"math"
+	"strings"
+	"sync"
+	"unsafe"
+
+	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/events"
+	"github.com/endorses/lippycat/internal/pkg/observationscope"
+	"github.com/endorses/lippycat/internal/pkg/reassembly"
+	"github.com/google/gopacket"
+)
+
+// HTTPRetentionStats describes active logical ownership, not heap RSS or packet
+// loss. Empty native caches and independent connection/inventory state are not
+// HTTP message retention. Rejected counts refused reservation attempts.
+type HTTPRetentionStats struct {
+	Used, Peak, Limit, Rejected                                        uint64
+	WorkspaceRejected, BufferRejected, MetadataRejected, PagesRejected uint64
+}
+type httpRetentionBudget struct {
+	mu    sync.Mutex
+	stats HTTPRetentionStats
+}
+
+func (b *httpRetentionBudget) rejectLocked(kind string) {
+	b.stats.Rejected++
+	switch kind {
+	case "workspace":
+		b.stats.WorkspaceRejected++
+	case "buffer":
+		b.stats.BufferRejected++
+	case "metadata":
+		b.stats.MetadataRejected++
+	case "pages":
+		b.stats.PagesRejected++
+	}
+}
+func (b *httpRetentionBudget) reject(kind string) bool {
+	if b != nil {
+		b.mu.Lock()
+		b.rejectLocked(kind)
+		b.mu.Unlock()
+	}
+	return false
+}
+func (b *httpRetentionBudget) reserve(n uint64, kind string) bool {
+	if b == nil {
+		return true
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if n > b.stats.Limit-b.stats.Used {
+		b.rejectLocked(kind)
+		return false
+	}
+	b.stats.Used += n
+	b.stats.Peak = max(b.stats.Peak, b.stats.Used)
+	return true
+}
+func (b *httpRetentionBudget) release(n uint64) {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if n > b.stats.Used {
+		panic("HTTP retention release exceeds reservation")
+	}
+	b.stats.Used -= n
+}
+func (b *httpRetentionBudget) snapshot() HTTPRetentionStats {
+	if b == nil {
+		return HTTPRetentionStats{}
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.stats
+}
+func (r *Runtime) HTTPRetentionStats() HTTPRetentionStats { return r.httpRetention.snapshot() }
+
+func contextRetentionBytes(c reassemblyContext) uint64 {
+	s := c.source
+	n := uint64(2*unsafe.Sizeof(c)+unsafe.Sizeof(any(nil))) + uint64(len(c.namespace)+len(c.protocolHint)+len(s.NodeID)+len(s.CaptureEpoch)+len(s.CaptureSource)+len(s.InterfaceName)+len(s.InputFile)+len(s.CaptureScope)+len(c.scope)+s.ObservationScope.RetainedTextBytes())
+	n += uint64(len(s.ProcessorNodeIDs)) * uint64(unsafe.Sizeof(""))
+	for _, v := range s.ProcessorNodeIDs {
+		n += uint64(len(v))
+	}
+	return n
+}
+
+// Before source normalization or namespace encoding, offer space for owned
+// context plus the temporary scope/key encodings. The LocalKey encoding uses
+// six text lengths, five tagged uint32 fields and two one-byte flags. Source
+// fallback fields can add at most the supplied identifier lengths.
+func sourceContextReservation(source Source, hint string) uint64 {
+	c := reassemblyContext{source: source, protocolHint: hint}
+	base := contextRetentionBytes(c)
+	text := uint64(source.ObservationScope.RetainedTextBytes() + len(source.NodeID) + len(source.CaptureEpoch) + len(source.CaptureSource) + len(source.InterfaceName) + len(source.InputFile))
+	scopeKey := uint64(len("observation-scope-v1\x00")+6*4+5*5+2) + text
+	namespace := uint64(len("event-analysis-scope-v1\x00")+4*4) + scopeKey + uint64(len(source.NodeID)+len(source.CaptureEpoch)+len(source.CaptureSource))
+	// Encoding append growth and temporary conversions coexist with final text.
+	return base + 4*(text+scopeKey+namespace) + uint64(2*observationscope.MaxEncapsulationLayers)*uint64(unsafe.Sizeof(observationscope.Layer{})) + uint64(reassembly.ConnectionRetentionBytes()) + uint64(capture.ObservedStreamRetentionBytes())
+}
+func ownedHTTPSource(s Source) Source {
+	s.NodeID = strings.Clone(s.NodeID)
+	s.CaptureEpoch = strings.Clone(s.CaptureEpoch)
+	s.CaptureSource = strings.Clone(s.CaptureSource)
+	s.InterfaceName = strings.Clone(s.InterfaceName)
+	s.InputFile = strings.Clone(s.InputFile)
+	s.CaptureScope = events.CaptureScope(strings.Clone(string(s.CaptureScope)))
+	if len(s.ProcessorNodeIDs) > 0 {
+		ids := make([]string, len(s.ProcessorNodeIDs))
+		for i, v := range s.ProcessorNodeIDs {
+			ids[i] = strings.Clone(v)
+		}
+		s.ProcessorNodeIDs = ids
+	} else {
+		s.ProcessorNodeIDs = nil
+	}
+	return s
+}
+
+func (b *httpRetentionBudget) ReservePages(count int, ac reassembly.AssemblerContext) bool {
+	n := reassembly.PageRetentionBytes(count)
+	if n < 0 || count < 0 {
+		return b.reject("pages")
+	}
+	var extra uint64
+	if c, ok := ac.(reassemblyContext); ok {
+		extra = contextRetentionBytes(c)
+	}
+	if count > 0 && extra > (math.MaxUint64-uint64(n))/uint64(count) {
+		return b.reject("pages")
+	}
+	return b.reserve(uint64(n)+uint64(count)*extra, "pages")
+}
+func (b *httpRetentionBudget) ReleasePages(count int, ac reassembly.AssemblerContext) {
+	n := reassembly.PageRetentionBytes(count)
+	if n < 0 {
+		panic("invalid released HTTP page count")
+	}
+	extra := uint64(0)
+	if c, ok := ac.(reassemblyContext); ok {
+		extra = contextRetentionBytes(c)
+	}
+	b.release(uint64(n) + uint64(count)*extra)
+}
+
+// prepareHTTPStorage preflights every replacement before copying application
+// bytes or constructing span arrays. Old and new capacities coexist during copy
+// and are both charged. Context slots retain their maximum offered ownership
+// envelope; consumed slots are zeroed, and capacity remains charged until EOF.
+func (s *applicationStream) prepareHTTPStorage(sg reassembly.ScatterGather, available int) bool {
+	b := s.runtime.httpRetention
+	if b == nil {
+		return true
+	}
+	marks, ranges := 0, 0
+	contextMax := s.retainedContextMax
+	reassembly.ForEachCaptureInfo(sg, func(_ int, ci gopacket.CaptureInfo) {
+		if c, ok := captureContext(ci); ok {
+			marks++
+			contextMax = max(contextMax, contextRetentionBytes(c))
+		}
+	})
+	reassembly.ForEachSequenceRange(sg, func(_, _ int, _ reassembly.Sequence) { ranges++ })
+	nextCap := func(old, needed int) int {
+		if needed <= old {
+			return old
+		}
+		return max(needed, min(maxReassembledApplicationBytes, max(1, old)*2))
+	}
+	bc := nextCap(cap(s.bufferStorage), len(s.buffer)+available)
+	mc := nextCap(cap(s.marks), len(s.marks)+marks)
+	rc := nextCap(cap(s.bufferRanges), len(s.bufferRanges)+ranges)
+	newBuffer, newMarks, newRanges := uint64(0), uint64(0), uint64(0)
+	markSize := uint64(unsafe.Sizeof(reassemblyMark{}))
+	if contextMax > math.MaxUint64-markSize || mc > 0 && contextMax+markSize > math.MaxUint64/uint64(mc) {
+		return b.reject("metadata")
+	}
+	if bc != cap(s.bufferStorage) {
+		newBuffer = uint64(bc)
+	}
+	if mc != cap(s.marks) {
+		newMarks = uint64(mc) * (uint64(unsafe.Sizeof(reassemblyMark{})) + contextMax)
+	} else if contextMax > s.retainedContextMax {
+		newMarks = uint64(mc) * (contextMax - s.retainedContextMax)
+	}
+	if rc != cap(s.bufferRanges) {
+		newRanges = uint64(rc) * uint64(unsafe.Sizeof(applicationSequenceRange{}))
+	}
+	if newMarks > math.MaxUint64-newRanges {
+		return b.reject("metadata")
+	}
+	if !b.reserve(newBuffer, "buffer") {
+		return false
+	}
+	if !b.reserve(newMarks+newRanges, "metadata") {
+		b.release(newBuffer)
+		return false
+	}
+	if bc != cap(s.bufferStorage) {
+		v := make([]byte, bc)
+		copy(v, s.buffer)
+		s.buffer = v[:len(s.buffer)]
+		s.bufferStorage = v
+		b.release(s.retainedBuffer)
+		s.retainedBuffer = uint64(bc)
+	}
+	if mc != cap(s.marks) {
+		v := make([]reassemblyMark, len(s.marks), mc)
+		copy(v, s.marks)
+		s.marks = v
+		b.release(s.retainedMarks)
+		s.retainedMarks = uint64(mc) * (uint64(unsafe.Sizeof(reassemblyMark{})) + contextMax)
+	} else {
+		s.retainedMarks += newMarks
+	}
+	if rc != cap(s.bufferRanges) {
+		v := make([]applicationSequenceRange, len(s.bufferRanges), rc)
+		copy(v, s.bufferRanges)
+		s.bufferRanges = v
+		b.release(s.retainedRanges)
+		s.retainedRanges = uint64(rc) * uint64(unsafe.Sizeof(applicationSequenceRange{}))
+	}
+	s.retainedContextMax = contextMax
+	return true
+}
+func httpFixedConnectionBytes() uint64 {
+	return uint64(2*unsafe.Sizeof(applicationStream{})+unsafe.Sizeof(reassemblyFlowKey{})+unsafe.Sizeof((*applicationStream)(nil))) + uint64(reassembly.ConnectionRetentionBytes()) + uint64(capture.ObservedStreamRetentionBytes())
+}
+func (s *applicationStream) releaseHTTPDynamic() {
+	if s.runtime == nil || s.runtime.httpRetention == nil {
+		return
+	}
+	s.runtime.httpRetention.release(s.retainedBuffer + s.retainedMarks + s.retainedRanges)
+	s.retainedBuffer, s.retainedMarks, s.retainedRanges, s.retainedContextMax = 0, 0, 0, 0
+}

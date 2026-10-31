@@ -10,6 +10,7 @@ import (
 
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
 	"github.com/endorses/lippycat/internal/pkg/http"
+	"github.com/endorses/lippycat/internal/pkg/hunter"
 	"github.com/endorses/lippycat/internal/pkg/types"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -302,4 +303,52 @@ func TestHTTPHunterFramingBudgetRejectedDuringEarlyModeValidation(t *testing.T) 
 	v, command := hunterHTTPModeFixture(t)
 	require.NoError(t, command.Flags().Set(hunterHTTPBufferBytesSetting.Flag, "8"))
 	require.ErrorContains(t, validateHunterHTTPMode(v, command.Flags()), "buffer_bytes")
+}
+
+func TestHTTPHunterMapsConfiguredEventRetentionAndRawProcessor(t *testing.T) {
+	v, command := hunterHTTPModeFixture(t)
+	c, err := resolveHunterHTTPConfig(v, command.Flags())
+	require.NoError(t, err)
+	packets := hunter.Config{ForwardMode: "packets", BufferSize: 16}
+	require.NoError(t, c.applyForwardingConfig(&packets))
+	require.NotNil(t, packets.HTTPPacketProcessorFactory)
+	require.Nil(t, packets.HTTPEvents)
+	events := hunter.Config{ForwardMode: "events", BufferSize: 16}
+	require.NoError(t, c.applyForwardingConfig(&events))
+	require.Nil(t, events.HTTPPacketProcessorFactory)
+	require.NotNil(t, events.HTTPEvents)
+	require.EqualValues(t, 64<<20, events.HTTPEvents.MaxRetainedBytes)
+	require.Equal(t, c.MaxSessions, events.HTTPEvents.MaxSessions)
+	require.Equal(t, c.MaxHeaderBytes, events.HTTPEvents.MaxHeaderBytes)
+	require.Equal(t, c.MaxBodySize, events.HTTPEvents.MaxBodySize)
+	require.Equal(t, c.Content, events.HTTPEvents.Content)
+	require.Equal(t, []uint16{80, 8080, 8000, 3000, 8888}, events.HTTPEvents.Ports)
+	events.EventFallbackToPackets = true
+	require.ErrorContains(t, c.applyForwardingConfig(&events), "fallback")
+}
+
+func TestHTTPHunterEventValidationPrecedesRuntimeResources(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		key   string
+		value any
+	}{
+		{"tiny aggregate", "hunter.http.buffer_bytes", 8},
+		{"large header", "hunter.http.max_header_bytes", 2 << 20},
+		{"large body preview", "hunter.http.max_body_size", 2 << 20},
+		{"raw fallback", "hunter.events.fallback_to_packets", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v, command := hunterHTTPModeFixture(t)
+			v.Set("hunter.forward_mode", "EVENTS")
+			v.Set(tc.key, tc.value)
+			require.Error(t, validateHunterHTTPMode(v, command.Flags()))
+		})
+	}
+	v, command := hunterHTTPModeFixture(t)
+	v.Set("hunter.forward_mode", "events")
+	require.NoError(t, validateHunterHTTPMode(v, command.Flags()))
+	t.Setenv(hunterForwardModeSetting.Environment, "packets")
+	require.NoError(t, command.Flags().Set("max-body-size", "2097152"))
+	require.NoError(t, validateHunterHTTPMode(v, command.Flags()), "packet-mode preview is not silently constrained to the event framing envelope")
 }

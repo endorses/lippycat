@@ -3,6 +3,8 @@
 package hunter
 
 import (
+	"crypto/sha256"
+	"fmt"
 	"testing"
 
 	"github.com/endorses/lippycat/internal/pkg/eventconfig"
@@ -11,7 +13,7 @@ import (
 )
 
 func httpEventConfigFixture() *HTTPEventConfig {
-	return &HTTPEventConfig{Ports: []uint16{18080}, MaxHeaderBytes: 4096, MaxBodySize: 64, MaxSessions: 4, Content: httpcapture.ContentFilterConfig{Methods: []string{"GET"}}}
+	return &HTTPEventConfig{Ports: []uint16{18080}, MaxHeaderBytes: 4096, MaxBodySize: 64, MaxSessions: 4, MaxRetainedBytes: 64 << 20, Content: httpcapture.ContentFilterConfig{Methods: []string{"GET"}}}
 }
 
 func TestHTTPEventConfigOwnsLocalPolicyAndBindsSession(t *testing.T) {
@@ -63,4 +65,17 @@ func TestHTTPEventConfigRejectsUnsupportedCombinationsBeforeCapture(t *testing.T
 	for _, status := range []string{"", "99", "600", "200-199", "2x", "2xy", "20a"} {
 		require.False(t, validHTTPEventStatus(status), status)
 	}
+}
+
+func TestHTTPEventLegacyUnboundedFingerprintCompatibility(t *testing.T) {
+	profile := httpEventConfigFixture()
+	profile.MaxRetainedBytes = 0
+	h, err := New(Config{HunterID: "http-edge", ProcessorAddr: "processor:55555", ForwardMode: "events", HTTPEvents: profile})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, h.Close()) })
+	// The committed pre-ledger profile shape had no aggregate-byte field. Its
+	// pending internal-profile records keep their binding when the bound is absent.
+	legacy := `{"HTTP":{"Ports":[18080],"MaxHeaderBytes":4096,"MaxBodySize":64,"MaxSessions":4,"Content":{"HostPatterns":null,"URLPatterns":null,"Methods":["GET"],"StatusCodes":null,"UserAgentPatterns":null,"ContentTypePatterns":null,"CaptureBody":false,"Keywords":null}},"NoFilterPolicy":"deny","CaptureBPF":""}`
+	sum := sha256.Sum256(append([]byte(eventconfig.Default().Fingerprint()+"\x00http-completed-selection-v1\x00"), []byte(legacy)...))
+	require.Equal(t, fmt.Sprintf("http-completed-selection-v1:%x", sum), h.eventSessionPolicy("session").AnalysisFingerprint)
 }

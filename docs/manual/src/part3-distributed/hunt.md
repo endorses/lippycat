@@ -340,7 +340,15 @@ sudo lc hunt http --no-filter-policy allow --processor processor:55555 -i eth0 \
   --host "*.example.com" --http-port 80,8080 --tls-ca ca.crt
 ```
 
-**HTTP-specific flags**: `--http-port`, `--host`, `--path`, `--method`.
+**HTTP-specific flags**: `--http-port`, `--host`, `--path`, `--method`, `--status`, `--keywords`, `--capture-body`, `--max-body-size`, `--http-buffer-bytes`, `--http-max-sessions`, `--http-max-header-bytes`.
+
+Use `--forward-mode events` to send selected normalized HTTP and file-metadata events instead of original packets. Local content predicates and remote IP/host/URL alternatives select complete reconstructed messages, including captured request authority for responses. HTTP content selectors do not suppress independent connection and inventory observations about capture-eligible traffic. Packet mode retains its original-byte and shared-message ownership rules.
+
+`--http-buffer-bytes` defaults to 67108864 bytes and bounds aggregate active HTTP retention across interfaces and sessions. In packet mode it covers retained originals, framing, metadata and selection evidence; in event mode it covers active framing, provenance and parser workspace. This is logical accounting, not an RSS limit. The byte limit can refuse another session before `--http-max-sessions` is reached. Connection/inventory trackers, event queues, accepted file analysis and transport custody retain their separate limits.
+
+Event mode has a combined 1 MiB framing envelope per connection. Body keyword matching requires `--capture-body` and inspects at most `--max-body-size` preview bytes; header and preview limits above the event envelope are rejected before startup. Resource exhaustion stops affected HTTP framing rather than skipping ahead to another header; new admission can require a fresh TCP connection. Reservation refusals contribute to analysis-loss diagnostics without inventing packet loss or missing-event sequence ranges.
+
+HTTP event mode rejects `--event-fallback-to-packets`. HTTPS content decryption and matched-session TLS-key delivery remain unavailable; nonempty `--tls-keylog` and `--tls-keylog-pipe` settings are rejected before startup.
 
 ### TLS Hunter (`hunt tls`) {#tls-hunter-hunt-tls}
 

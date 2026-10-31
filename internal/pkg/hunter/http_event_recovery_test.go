@@ -17,7 +17,7 @@ import (
 
 func TestHTTPEventRecoveryBindsCompletedSelectionProfile(t *testing.T) {
 	for _, drained := range []bool{false, true} {
-		for _, change := range []string{"unchanged", "local method", "ports", "preview", "sessions", "empty policy", "capture restriction"} {
+		for _, change := range []string{"unchanged", "local method", "ports", "preview", "sessions", "aggregate bytes", "empty policy", "capture restriction"} {
 			t.Run(change+map[bool]string{false: " pending", true: " drained"}[drained], func(t *testing.T) {
 				const node = "http-edge"
 				const session = "30313233343536373839616263646566"
@@ -52,6 +52,8 @@ func TestHTTPEventRecoveryBindsCompletedSelectionProfile(t *testing.T) {
 					nextConfig.HTTPEvents.MaxBodySize++
 				case "sessions":
 					nextConfig.HTTPEvents.MaxSessions++
+				case "aggregate bytes":
+					nextConfig.HTTPEvents.MaxRetainedBytes *= 2
 				case "empty policy":
 					nextConfig.NoFilterPolicy = "allow"
 				case "capture restriction":

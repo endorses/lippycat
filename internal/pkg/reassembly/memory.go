@@ -24,6 +24,7 @@ var memLog = flag.Bool("assembly_memuse_log", defaultDebug, "If true, the github
 // pageCache is a concurrency-unsafe store of page objects we use to avoid
 // memory allocation as much as we can.
 type pageCache struct {
+	retention    PageRetention
 	free         []*page
 	pcSize       int
 	size, used   int
@@ -112,10 +113,17 @@ func (c *pageCache) replace(p *page) {
 	if *memLog {
 		log.Printf("replacing %s\n", p)
 	}
-	p.prev = nil
-	p.next = nil
-	p.ac = nil
-	p.continuationContext = nil
+	retention, context := p.retention, p.retentionContext
+	p.prev, p.next = nil, nil
+	p.bytes = nil
+	p.ac, p.continuationContext = nil, nil
+	p.retention, p.retentionContext = nil, nil
+	p.seq = 0
+	p.seen = time.Time{}
+	p.start, p.end = false, false
+	if retention != nil {
+		retention.ReleasePages(1, context)
+	}
 	c.free = append(c.free, p)
 }
 

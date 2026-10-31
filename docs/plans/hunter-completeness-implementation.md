@@ -4038,3 +4038,90 @@ three repetitions after that gate. The supported non-CUDA role/LI matrix include
 vetting and implementation exclusion; CUDA qualification remains assigned to its
 configured builder. Independent review covered selection, recovery, policy
 publication, locking, fallback refusal and explicit-port behavior.
+
+### Aggregate HTTP event retention and command activation
+
+HTTP event framing now shares a producer-runtime byte ledger across capture
+sources, interfaces and native connections. Admission reserves derived parser
+workspace, active native/capture/application descriptors and source namespace
+ownership before a new connection can allocate framing state. The workspace
+covers bounded control state, directional retained headers, active parser
+scratch, chunk/body/protobuf copies and synchronous event projections. Its size
+comes from the actual bounded representations rather than an empirical RSS
+estimate or a performance target.
+
+Application storage growth reserves both old and replacement capacities before
+copying. Capture marks and sequence ranges have explicitly reserved capacities;
+mark slots include detached source/provenance ownership. Consumed slots clear
+references while reusable storage remains charged. Source/context encoding and
+coalesced scatter/gather scratch also preflight their temporary ownership. The
+budgeted profile admits only configured HTTP ports into application framing, so
+unrelated protocol state cannot bypass this ledger. Connection and inventory
+trackers retain their independent bounds and observations.
+
+Native reassembly now has optional active-page reservation hooks. Queued input
+and `KeepFrom` retention reserve the entire required page set before page checkout
+or copying. Pages retain the original accounting owner and context through
+release, including cross-assembler ownership. Multi-contribution preflight rolls
+back earlier reservations on refusal before relinking. Refusal fences the native
+generation and cleans both directions without manufacturing a missing sequence
+gap. Cache returns and reusable assembly scratch clear borrowed references;
+empty allocator slabs remain outside active logical accounting.
+
+Workspace/session refusal preserves already admitted connections and requires a
+fresh client SYN for subsequent new admission instead of treating later HTTP
+headers as a new passive generation. A failed context reservation before exact
+flow lookup conservatively stops potentially affected existing HTTP owners and
+uses the same fresh-connection boundary. Per-generation buffer/page failures
+remain terminal for that generation. EOF, close, reset, expiry and overlap abort
+release their owners exactly once; the fixed workspace remains owned through
+synchronous EOF emission and native retirement. Usage, peak, limit and refusal
+categories are available as runtime retention statistics. Hunter analysis-loss
+metrics count refused reservations without inventing packet/kernel loss or
+missing-event sequence coverage.
+
+The HTTP command now supports `--forward-mode events` with its existing typed
+ports, local selectors, preview/header/session settings and
+`--http-buffer-bytes`. Impossible byte limits and event framing/preview settings
+fail before debug, capture or store initialization. The existing combined event
+framing envelope remains 1 MiB per connection. Packet fallback is explicitly
+rejected for this HTTP event profile. Raw packet mode retains its native retained
+original/owner graph and separate framing configuration. Aggregate byte settings
+also bind the event-session fingerprint, so resizing cannot reinterpret pending
+historical custody.
+
+The HTTP byte scope covers active logical framing/provenance and parser
+workspace, not heap/RSS, allocator bucket/cache overhead, independent
+connection/inventory state, selector-owned work, event queues, accepted file
+analysis or transport custody. Those components retain their separate bounds.
+A conservative parser reservation can refuse another connection before the
+configured maximum session count is reached. This increment completes command
+activation for the bounded HTTP event path; broad cross-protocol resource and
+message-pipeline tasks remain unchecked.
+
+Regressions cover aggregate source pressure, exact-limit and overflow refusal,
+high-fragment metadata growth, native queued-page denial, detached provenance,
+consumed-slot cleanup, zero retained ownership after all terminal paths, existing
+owner survival after new-workspace refusal, passive-header refusal after quota
+recovery, and fresh-SYN admission. Actual hunter/processor TLS transport now uses
+the bounded profile. Early command projection and a real rejected-startup smoke
+check verify that an impossible byte limit creates no event spool. The reviewed
+HTTP help snapshot and operator README describe the new mode. English manual
+content and Catalan/German catalogs are updated together; all 6144 current
+messages in each translation are complete, and all three editions build.
+
+The aggregate field is omitted from a zero-bound legacy internal profile's
+fingerprint encoding, preserving its pre-ledger binding. A fixed pre-ledger JSON
+fixture verifies this compatibility, while positive aggregate-bound changes still
+reject pending-policy reuse and rotate drained sessions.
+
+Final checks pass: `make GOFLAGS=-p=2 test build-matrix verify-no-li`, complete
+affected native/capture/event-analysis/HTTP/hunter/connection/command/email race
+suites (with the reviewed help snapshot updated), repeated final HTTP hunter
+race checks, and focused final configuration/recovery compatibility race checks.
+`make manual-check manual` passes all 47 tooling tests and builds all three
+editions with complete current Catalan/German translations. Rendered HTTP help
+and rejected-startup behavior were inspected. The supported non-CUDA role/LI
+matrix includes vetting and implementation exclusion; CUDA remains assigned to
+its configured builder. Independent reviews found no further active-ownership,
+release-order, overflow or locking defects.

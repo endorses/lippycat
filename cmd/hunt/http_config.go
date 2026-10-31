@@ -3,6 +3,7 @@
 package hunt
 
 import (
+	"context"
 	"fmt"
 	"strconv"
 	"strings"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
 	"github.com/endorses/lippycat/internal/pkg/http"
+	"github.com/endorses/lippycat/internal/pkg/hunter"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
@@ -62,6 +64,21 @@ type hunterHTTPConfig struct {
 func validateHunterHTTPMode(v *viper.Viper, flags *pflag.FlagSet) error {
 	effective, err := resolveHunterHTTPConfig(v, flags)
 	if err != nil {
+		return err
+	}
+	mode, err := hunterForwardModeSetting.Resolve(v, flags)
+	if err != nil {
+		return err
+	}
+	if strings.EqualFold(mode, "events") {
+		fallback, err := eventFallbackSetting.Resolve(v, flags)
+		if err != nil {
+			return err
+		}
+		if fallback {
+			return fmt.Errorf("HTTP event selection does not support packet fallback")
+		}
+		_, err = effective.eventProcessorConfig()
 		return err
 	}
 	// Validate the framing/retention relationship before pre-run debug setup.
@@ -230,4 +247,46 @@ func (c hunterHTTPConfig) streamProcessorConfig(packetLimit int) (http.HTTPHunte
 		return http.HTTPHunterProcessorConfig{}, fmt.Errorf("hunter.http.buffer_bytes must exceed the configured HTTP framing reservation (%d bytes)", framing)
 	}
 	return http.HTTPHunterProcessorConfig{Stream: stream, FramingBytes: framing, Reassembly: pipeline.DefaultReassemblyConfig(), Buffer: http.HunterBufferConfig{MaxBytes: uint64(c.BufferBytes), MaxPackets: packetLimit, MaxSessions: c.MaxSessions, MaxContentBytes: c.BufferBytes, MaxBodySize: c.MaxBodySize}}, nil
+}
+
+// eventProcessorConfig maps the same resolved settings into the completed event
+// path. Its aggregate ledger and existing per-connection envelope are additional
+// framing constraints, validated before the runtime allocates capture resources.
+func (c hunterHTTPConfig) eventProcessorConfig() (*hunter.HTTPEventConfig, error) {
+	if c.BufferBytes <= 0 {
+		return nil, fmt.Errorf("hunter.http.buffer_bytes must be positive")
+	}
+	ports := make([]uint16, len(c.Ports))
+	for i, port := range c.Ports {
+		ports[i] = uint16(port)
+	}
+	result := &hunter.HTTPEventConfig{Ports: ports, MaxHeaderBytes: c.MaxHeaderBytes, MaxBodySize: c.MaxBodySize, MaxSessions: c.MaxSessions, MaxRetainedBytes: uint64(c.BufferBytes), Content: c.Content}
+	if err := result.Validate(); err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+func (c hunterHTTPConfig) applyForwardingConfig(config *hunter.Config) error {
+	if config.ForwardMode == "events" {
+		if config.EventFallbackToPackets {
+			return fmt.Errorf("HTTP event selection does not support packet fallback")
+		}
+		event, err := c.eventProcessorConfig()
+		if err != nil {
+			return err
+		}
+		config.HTTPEvents = event
+		config.HTTPPacketProcessorFactory = nil
+		return nil
+	}
+	processor, err := c.streamProcessorConfig(config.BufferSize)
+	if err != nil {
+		return err
+	}
+	config.HTTPEvents = nil
+	config.HTTPPacketProcessorFactory = func(ctx context.Context, h *hunter.Hunter) (*http.HTTPPacketProcessor, error) {
+		return http.NewHTTPPacketProcessor(ctx, h, http.NewContentFilter(c.Content), processor)
+	}
+	return nil
 }

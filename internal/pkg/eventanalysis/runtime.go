@@ -88,6 +88,7 @@ type Config struct {
 }
 
 type Stats struct {
+	HTTPRetention                                          HTTPRetentionStats
 	Observed, Emitted, Invalid, Dropped, ReassemblyEvicted uint64
 	// ReassemblyAborts counts connection generations whose semantic framing
 	// was irrecoverably lost; it is not a raw packet-loss count.
@@ -106,6 +107,9 @@ type Stats struct {
 
 type Runtime struct {
 	mu                sync.Mutex
+	httpRetention     *httpRetentionBudget
+	httpWorkspace     uint64
+	httpRequireSYN    bool
 	cfg               Config
 	dhcp              *dhcp.Tracker
 	ntp               *ntp.Associator
@@ -193,6 +197,14 @@ func New(cfg Config) (*Runtime, error) {
 		cfg.DetectorGeneration = cfg.AnalysisEpoch
 	}
 	r := &Runtime{cfg: cfg}
+	if cfg.HTTP != nil && cfg.HTTP.MaxRetainedBytes > 0 {
+		workspace, err := HTTPFramingReservation(*cfg.HTTP)
+		if err != nil {
+			return nil, fmt.Errorf("HTTP retention workspace: %w", err)
+		}
+		r.httpWorkspace = uint64(workspace)
+		r.httpRetention = &httpRetentionBudget{stats: HTTPRetentionStats{Limit: cfg.HTTP.MaxRetainedBytes}}
+	}
 	if err := r.resetState(); err != nil {
 		return nil, err
 	}
@@ -819,6 +831,7 @@ func (r *Runtime) EOF() {
 	r.inventory.Reset()
 	r.resetClocks()
 	r.generation++
+	r.httpRequireSYN = false
 }
 func (r *Runtime) Reset() error {
 	r.mu.Lock()
@@ -860,6 +873,7 @@ func (r *Runtime) Stats() Stats {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	stats := r.stats
+	stats.HTTPRetention = r.HTTPRetentionStats()
 	stats.DHCP = r.dhcp.Stats()
 	stats.NTP = r.ntp.Stats()
 	stats.Inventory = r.inventory.Stats()

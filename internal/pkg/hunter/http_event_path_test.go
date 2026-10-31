@@ -19,9 +19,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The typed internal profile exercises production capture identity, selection,
-// event custody and transport. The CLI still refuses event mode until its raw
-// aggregate-retention settings have equivalent event accounting.
+// Exercise production capture identity, aggregate analysis retention, completed
+// selection, event custody and transport through the command's typed profile.
 func TestHTTPActualHunterCompletedSelectionTransport(t *testing.T) {
 	pair, certificate, key, roots := rawIntegrationCertificate(t)
 	receiver := startFailoverProcessor(t, processor.Config{ProcessorID: "http-receiver", ListenAddr: "127.0.0.1:0", FilterFile: filepath.Join(t.TempDir(), "managed", "filters.yaml"), TLSEnabled: true, TLSClientAuth: true, TLSCAFile: certificate, TLSCertFile: certificate, TLSKeyFile: key, EventIngressProfile: "memory_only", EventQueueSize: 32, GracefulShutdownTimeout: 100 * time.Millisecond}, pair, roots, events.KindHTTP)

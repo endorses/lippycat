@@ -128,6 +128,7 @@ configured local positive selector or an applicable capture/LI restriction.
 - [x] Hold a shared original until the coverage and verdicts required by its chosen selection branch are complete. The message-derived branch waits for every relevant owner; independent whole-packet selection still satisfies all applicable local positive selectors. Detach atomically at most once; completion callbacks cannot race a second detachment.
 - [x] Preserve future originals and unresolved owners when an earlier owner completes. Avoid holding the store mutex while matching mutable policy or calling a forwarder.
 - [x] Emit singular email metadata only when it describes the original truthfully. For a multi-transaction original use flow-only SMTP metadata with the existing schema; never copy one owner's sender, subject or body onto other owners' bytes.
+- [x] Preserve batch detachment-to-custody order across concurrent flushes while final selection reservations release outside the batching mutex; prove that blocked earlier proof release cannot let later sink or memory-queue admission overtake it.
 - [ ] Allow unrelated, fully resolved originals to progress without silently bypassing any established TCP predecessor requirement. Define how queued shared originals affect ordering.
 - [x] Resolve RSET, replacement MAIL, rejected DATA and QUIT against their exact owner ranges. Abandoning one transaction must neither erase future originals nor grant authority over its abandoned bytes.
 - [x] Handle STARTTLS at the accepted directional cutoffs. Encrypted tails require explicit classification and cannot inherit plaintext email selection; a shared plaintext/encrypted original remains indivisible.
@@ -137,6 +138,8 @@ configured local positive selector or an applicable capture/LI restriction.
 
 ## Resource reservations and accounting
 
+- [x] Reserve pending raw spans, packet slots and provider snapshot allocation before construction; keep admission charges through provider return after termination, and bound concurrent content/session/aggregate use. Use allocation-free exact snapshot budgets for the hunter and its local wrapper.
+- [x] Expose quota-bounded graph gauges for pending shared originals, retained originals/owners/links/ranges and detached leases in the existing buffer snapshot, including closed graphs held by publication.
 - [ ] Charge original records, range descriptors, owner records, owner-original links, terminal summaries, grouped proofs and retained metadata before allocation. Reuse existing session/producer envelopes and document each scope; add a setting only if an existing envelope cannot express the required bound.
 - [x] Keep original payload charged once even when several owners reference it. Share immutable owner summaries by reference and retain their reservations while queued callbacks or leases can still use them.
 - [x] Bound owner/link growth independently of packet count: one packet can contain many SMTP commands. Check multiplication, offset and counter overflow before mutation.
@@ -595,4 +598,58 @@ binary/package partitions, vetting and non-LI exclusion. The email and hunter
 (including forwarding, connection and filtering) race suites pass. Focused native
 reset/replacement and detached-proof-refusal tests pass under race three times.
 Review found no actionable issue. Manual content is unchanged; CUDA device/link,
+live NIC and native Windows execution are not claimed.
+
+### Snapshot admission reservations and safe graph gauges
+
+Snapshot construction previously ran outside the store mutex with only a
+calculated budget. Concurrent admissions could spend the same aggregate or
+session remainder before either result was charged. The store now pins a raw
+span and packet slot before allocation-free budget preflight, validates the
+result against current capacity, then reserves the snapshot bound before calling
+the constructor. Admissions pin their session through abort, expiry, EOF and
+store close; result rejection or admission transfers/releases every charge once.
+Provider replacement is rejected while an admission is in flight. A result cannot
+exceed its original offered bound even if another reservation has since released
+capacity. Existing packet and content limits include concurrent admissions.
+
+The hunter and local email wrapper implement allocation-free exact snapshot
+budgeting. Sizing and construction use the same policy scan, and construction
+checks its reserved bound under the policy lock. Policy growth between calls
+therefore refuses allocation beyond that bound. Providers without this capability
+retain a conservative available-envelope reservation. Exact production budgeting
+avoids reserving unused content capacity that concurrent parser work needs.
+
+The existing owner-local buffer snapshot now includes allocation-free gauges for
+retained graph originals, owners, unresolved owners, owner links, classified
+ranges, leases and pending shared originals. Pending means a queued original
+with at least two known owners and incomplete coverage or an unresolved owner;
+ready originals waiting behind predecessors are excluded. Detached originals and
+closed graphs remain visible until lease release. Gauges contain counts only.
+Tests exercise the actual hunter pending-owner boundary and store lifecycle
+transitions, including independent publication with unresolved owners.
+
+Concurrent allocation, invalid budgets/results, original-offer enforcement,
+provider replacement, packet/content limits and terminal cleanup have focused
+regressions. Complete physical backing/queue/decoder accounting, other reservation
+classes, broad terminal-fault qualification and LI integration remain open.
+
+The all-tag qualification also exposed a downstream flush race: after detaching
+an earlier batch under the batching mutex, selection release ran outside that
+mutex while another flush could deliver a newer batch first. A dedicated sealing
+mutex now covers detachment, final proof release and sink or queue admission.
+Release remains outside the batching mutex; release callbacks cannot recursively
+seal or mutate capture policy. A deterministic regression failed against the
+prior implementation for both direct sink and memory-queue custody by blocking
+the earlier proof release and observing the newer batch overtake it.
+
+Validation for snapshot admission, graph diagnostics and sealing order:
+`make GOFLAGS=-p=2 test build-matrix verify-no-li` passes, including integration,
+LI tests, supported non-CUDA binary/package partitions, vetting and non-LI
+exclusion. The complete affected email, hunter (including forwarding, connection
+and filtering) and pipeline/adapters race suites pass with `all` tags. Focused
+admission/native proof-refusal tests pass under race ten times, forwarding
+sealing tests ten times and original STARTTLS ordering tests twenty times.
+Snapshot sizing and refusal allocation checks pass. Review found no remaining
+actionable issue in these changes. Manual content is unchanged; CUDA device/link,
 live NIC and native Windows execution are not claimed.

@@ -142,7 +142,8 @@ type PacketEnvelope struct {
 // stage must serialize this operation with callback evaluation and must not
 // reuse the envelope for another admission. Release callbacks may reserve or
 // release owner metadata; callers invoke them outside the packet batching lock.
-// They must not enter capture-policy mutation, whose boundary can enclose sealing.
+// They must not initiate another producer seal or enter capture-policy mutation,
+// whose boundaries can enclose this final release.
 func (p *PacketEnvelope) ReleaseLocalSelection() {
 	if p == nil {
 		return

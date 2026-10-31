@@ -3,6 +3,7 @@
 package email
 
 import (
+	"errors"
 	"fmt"
 	"unsafe"
 
@@ -28,6 +29,14 @@ type MailSelectionSnapshot interface {
 type MailSelectionProvider interface {
 	SnapshotMailSelection(capture.PacketInfo, int) (MailSelectionSnapshot, error)
 	SelectMailContribution(MailSelectionSnapshot, MailSelectionSnapshot, *types.EmailMetadata) (MailSelectedContribution, error)
+}
+
+// MailSnapshotSelectionBudgetProvider preflights snapshot allocation without
+// allocating or retaining packet/policy state. A later policy update may cause
+// SnapshotMailSelection to refuse the reserved bound; it must never exceed it.
+// Providers without this capability receive a conservative available envelope.
+type MailSnapshotSelectionBudgetProvider interface {
+	MailSnapshotSelectionBudget(capture.PacketInfo, int) (int, error)
 }
 
 // MailOriginalSelectionProvider selects an independent original without
@@ -111,6 +120,30 @@ func (s *mailLocalSelection) Intersect(other MailSelectionSnapshot, limit int) (
 	}
 	return result, nil
 }
+
+var (
+	errMailLocalSnapshotBudget  = errors.New("local mail selection exceeds limit")
+	errMailRemoteSnapshotBudget = errors.New("invalid remote mail snapshot budget")
+)
+
+func (h *EmailHunterHandler) MailSnapshotSelectionBudget(info capture.PacketInfo, limit int) (int, error) {
+	if limit < mailLocalSelectionBytes {
+		return 0, errMailLocalSnapshotBudget
+	}
+	if h.selectionProvider == nil {
+		return mailLocalSelectionBytes, nil
+	}
+	remaining := limit - mailLocalSelectionBytes
+	if provider, ok := h.selectionProvider.(MailSnapshotSelectionBudgetProvider); ok {
+		remote, err := provider.MailSnapshotSelectionBudget(info, remaining)
+		if err != nil || remote < 0 || remote > remaining {
+			return 0, errMailRemoteSnapshotBudget
+		}
+		return mailLocalSelectionBytes + remote, nil
+	}
+	return limit, nil
+}
+
 func (h *EmailHunterHandler) SnapshotMailSelection(info capture.PacketInfo, limit int) (MailSelectionSnapshot, error) {
 	if limit < mailLocalSelectionBytes {
 		return nil, fmt.Errorf("local mail selection exceeds limit")

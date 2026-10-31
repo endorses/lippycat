@@ -62,6 +62,58 @@ func chargeMailSelection(total *int, limit int, amounts ...int) bool {
 	return true
 }
 
+// MailSnapshotSelectionBudget computes the owned snapshot representation without
+// allocation. SnapshotMailSelection checks the same bound again under the policy
+// lock; a policy change cannot allocate beyond the reservation it was offered.
+func (h *Hunter) MailSnapshotSelectionBudget(info capture.PacketInfo, limit int) (int, error) {
+	af := h.applicationFilter
+	if af == nil || info.Packet == nil {
+		return 0, errMailSelectionScope
+	}
+	af.mu.RLock()
+	defer af.mu.RUnlock()
+	total, _, _, err := af.mailSnapshotSelectionBudgetLocked(info, limit)
+	return total, err
+}
+
+func mailPacketAddresses(info capture.PacketInfo) (source, destination netip.Addr) {
+	if network := info.Packet.NetworkLayer(); network != nil {
+		source, _ = netip.AddrFromSlice(network.NetworkFlow().Src().Raw())
+		destination, _ = netip.AddrFromSlice(network.NetworkFlow().Dst().Raw())
+		source, destination = source.Unmap(), destination.Unmap()
+	}
+	return source, destination
+}
+
+func mailRuleMatchesIP(rule mailSelectionRule, source, destination netip.Addr) bool {
+	return rule.address.IsValid() && (rule.address == source || rule.address == destination) ||
+		rule.prefix.IsValid() && (rule.prefix.Contains(source) || rule.prefix.Contains(destination))
+}
+
+// The caller holds af.mu for reading throughout sizing or construction.
+func (af *ApplicationFilter) mailSnapshotSelectionBudgetLocked(info capture.PacketInfo, limit int) (total, candidateCount, directCount int, err error) {
+	source, destination := mailPacketAddresses(info)
+	if !chargeMailSelection(&total, limit, mailSelectionBaseBytes) {
+		return 0, 0, 0, errMailSelectionLimit
+	}
+	for _, rule := range af.mailSelectionRules {
+		if rule.kind == management.FilterType_FILTER_IP_ADDRESS {
+			if mailRuleMatchesIP(rule, source, destination) {
+				if !chargeMailSelection(&total, limit, mailSelectionIdentityBytes, len(rule.id)) {
+					return 0, 0, 0, errMailSelectionLimit
+				}
+				directCount++
+			}
+		} else {
+			if !chargeMailSelection(&total, limit, mailSelectionCandidateBytes, len(rule.id), len(rule.pattern)) {
+				return 0, 0, 0, errMailSelectionLimit
+			}
+			candidateCount++
+		}
+	}
+	return total, candidateCount, directCount, nil
+}
+
 func (h *Hunter) SnapshotMailSelection(info capture.PacketInfo, limit int) (email.MailSelectionSnapshot, error) {
 	af := h.applicationFilter
 	if af == nil || info.Packet == nil {
@@ -69,42 +121,18 @@ func (h *Hunter) SnapshotMailSelection(info capture.PacketInfo, limit int) (emai
 	}
 	af.mu.RLock()
 	defer af.mu.RUnlock()
-	var source, destination netip.Addr
-	if network := info.Packet.NetworkLayer(); network != nil {
-		source, _ = netip.AddrFromSlice(network.NetworkFlow().Src().Raw())
-		destination, _ = netip.AddrFromSlice(network.NetworkFlow().Dst().Raw())
-		source, destination = source.Unmap(), destination.Unmap()
+	total, candidateCount, directCount, err := af.mailSnapshotSelectionBudgetLocked(info, limit)
+	if err != nil {
+		return nil, err
 	}
-	matchesIP := func(rule mailSelectionRule) bool {
-		return rule.address.IsValid() && (rule.address == source || rule.address == destination) ||
-			rule.prefix.IsValid() && (rule.prefix.Contains(source) || rule.prefix.Contains(destination))
-	}
-	total, candidateCount, directCount := 0, 0, 0
-	if !chargeMailSelection(&total, limit, mailSelectionBaseBytes) {
-		return nil, errMailSelectionLimit
-	}
-	for _, rule := range af.mailSelectionRules {
-		if rule.kind == management.FilterType_FILTER_IP_ADDRESS {
-			if matchesIP(rule) {
-				if !chargeMailSelection(&total, limit, mailSelectionIdentityBytes, len(rule.id)) {
-					return nil, errMailSelectionLimit
-				}
-				directCount++
-			}
-		} else {
-			if !chargeMailSelection(&total, limit, mailSelectionCandidateBytes, len(rule.id), len(rule.pattern)) {
-				return nil, errMailSelectionLimit
-			}
-			candidateCount++
-		}
-	}
+	source, destination := mailPacketAddresses(info)
 	s := &mailSelectionSnapshot{owner: af, bytes: total, candidates: make([]mailSelectionCandidate, 0, candidateCount), direct: make([]mailSelectionIdentity, 0, directCount)}
 	if len(af.selectionFingerprints) == 0 && af.noFilterPolicy == NoFilterPolicyAllow {
 		s.unfiltered, s.unfilteredLifetime = true, af.unfilteredSelectionFingerprint
 	}
 	for _, rule := range af.mailSelectionRules {
 		if rule.kind == management.FilterType_FILTER_IP_ADDRESS {
-			if matchesIP(rule) {
+			if mailRuleMatchesIP(rule, source, destination) {
 				s.direct = append(s.direct, mailSelectionIdentity{id: strings.Clone(rule.id), lifetime: rule.lifetime})
 			}
 		} else {

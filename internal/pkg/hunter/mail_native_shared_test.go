@@ -320,8 +320,20 @@ func TestMailNativeSharedPendingOwnerDefersOriginal(t *testing.T) {
 				}
 				packets = append(packets, batch.Packets...)
 			}
+			pending := h.processor.GetBufferStats()
+			require.Positive(t, pending.PendingSharedOriginals, "diagnostics expose the original held for B's completion")
+			require.GreaterOrEqual(t, pending.GraphOwners, 2)
+			require.Positive(t, pending.GraphUnresolvedOwners)
+			require.GreaterOrEqual(t, pending.GraphOwnerLinks, 2)
 			h.feed(t, originals[6:])
 			packets = append(packets, h.finish(t)...)
+			final := h.processor.GetBufferStats()
+			require.Zero(t, final.GraphOriginals)
+			require.Zero(t, final.PendingSharedOriginals)
+			require.Zero(t, final.GraphOwners)
+			require.Zero(t, final.GraphOwnerLinks)
+			require.Zero(t, final.GraphRanges)
+			require.Zero(t, final.GraphLeases)
 			seen := assertNativeSharedOriginalFacts(t, originals, packets)
 			for seq := range shared {
 				require.Contains(t, seen, seq, "completion of all owners releases deferred original")

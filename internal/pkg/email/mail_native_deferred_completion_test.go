@@ -26,6 +26,12 @@ type deferredNativeMailProvider struct {
 	owners chan []string
 }
 
+func (p *deferredNativeMailProvider) MailSnapshotSelectionBudget(_ capture.PacketInfo, limit int) (int, error) {
+	if limit < 32 {
+		return 0, fmt.Errorf("fixture snapshot exceeds limit")
+	}
+	return 32, nil
+}
 func (p *deferredNativeMailProvider) SnapshotMailSelection(_ capture.PacketInfo, limit int) (MailSelectionSnapshot, error) {
 	if limit < 32 {
 		return nil, fmt.Errorf("fixture snapshot exceeds limit")

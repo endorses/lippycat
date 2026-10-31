@@ -839,6 +839,8 @@ Primary modules: [hunter protocol setup](../../cmd/hunt),
 - [x] End SMTP interpretation at directional QUIT cutoffs while retaining earlier reply associations and bounded raw packet selection; deny message authority to coalesced and later post-QUIT bytes.
 - [x] Preserve independent raw packet selection across accepted SMTP STARTTLS, classify encrypted tails at exact directional cutoffs, and retain reader/graph custody until actual EOF or cancellation.
 - [x] Qualify native reset/replacement reply timing through actual parser abandonment, preserving later originals and truthful selection; verify detached grouped-proof refusal and exact scoped loss/release under configured envelopes.
+- [x] Reserve SMTP raw spans, packet slots and snapshot allocation across concurrent admissions and terminal callbacks; calculate exact hunter snapshot budgets without allocating and expose safe graph ownership gauges through existing buffer diagnostics.
+- [x] Serialize packet batch detachment through final selection release and custody admission so concurrent timer/parser flushes preserve original order; keep release outside the batching mutex and prove ordering at blocked-release barriers for sink and queue outputs.
 - [ ] Support indivisible raw packets contributing to multiple SMTP transactions without leaking later bytes, losing contributor evidence or reviving selection after a policy change.
 - [ ] Honor body-capture opt-in and content limits; remove default sender/recipient/subject diagnostic disclosure or require an explicit sensitive-output setting.
 - [ ] Integrate bounded scoped mail sessions and stale cleanup from phase 5 into both command and event paths.
@@ -3012,4 +3014,45 @@ binary/package partitions, vetting and non-LI exclusion. The email and hunter
 (including forwarding, connection and filtering) race suites pass. Focused native
 reset/replacement and detached-proof-refusal tests pass under race three times.
 Review found no actionable issue. Manual content is unchanged; CUDA device/link,
+live NIC and native Windows execution are not claimed.
+
+### SMTP snapshot admission and graph diagnostics
+
+Mail snapshot construction now reserves its raw span, packet slot and bounded
+snapshot representation before allocation. Concurrent sessions cannot spend the
+same remaining capacity, and abort, EOF, expiry or store close keep an admission
+pinned until its external provider returns. Results remain constrained by the
+original offer even if capacity becomes available later. Provider replacement
+cannot cross an in-flight admission.
+
+Allocation-free sizing in the hunter and local wrapper reserves the actual
+snapshot bound; construction repeats the same policy scan and refuses policy
+growth beyond its reservation. Legacy providers retain a conservative bounded
+fallback. This prevents unused maximum reservations from starving concurrent
+native parser metadata. Buffer snapshots also expose retained originals, owners,
+unresolved owners, links, ranges, leases and pending shared originals without
+content or transaction identifiers. Closed graphs pinned by publication leases
+remain visible until release. Native hunter tests verify pending shared ownership
+before the second message completes and zero graph retention after completion.
+
+This increment closes the pre-construction snapshot reservation hole. Full
+physical backing accounting and the remaining ownership/fault/LI requirements
+remain open in the detailed ownership plan.
+
+All-tag native STARTTLS qualification exposed a later batch overtaking an earlier
+batch paused during final selection release. Sealing now serializes detachment
+through proof release and sink/queue admission, with release outside the batching
+mutex. Deterministic sink and memory-queue regressions reproduce the prior race
+by blocking the earlier proof release. This preserves native original order
+through the producer rather than weakening capture-order assertions.
+
+Validation for snapshot admission, graph diagnostics and sealing order:
+`make GOFLAGS=-p=2 test build-matrix verify-no-li` passes, including integration,
+LI tests, supported non-CUDA binary/package partitions, vetting and non-LI
+exclusion. The complete affected email, hunter (including forwarding, connection
+and filtering) and pipeline/adapters race suites pass with `all` tags. Focused
+admission/native proof-refusal tests pass under race ten times, forwarding
+sealing tests ten times and original STARTTLS ordering tests twenty times.
+Snapshot sizing and refusal allocation checks pass. Review found no remaining
+actionable issue in these changes. Manual content is unchanged; CUDA device/link,
 live NIC and native Windows execution are not claimed.

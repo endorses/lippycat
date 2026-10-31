@@ -170,6 +170,10 @@ type Manager struct {
 	admissionReady  chan struct{}
 	admissionOnce   sync.Once
 
+	// sealMu preserves detach-to-custody ordering across concurrent flushes.
+	// Selection releases run outside batchMu, but within this sealing boundary.
+	sealMu sync.Mutex
+
 	// Batching
 	batchMu       sync.Mutex
 	processingMu  sync.Mutex
@@ -581,6 +585,11 @@ func (m *Manager) ForwardPackets(wg *sync.WaitGroup) {
 
 // SendBatch queues the current batch for async sending
 func (m *Manager) SendBatch() {
+	// A later timer/parser flush must not overtake an earlier batch while its
+	// final selection reservations are released outside batchMu. Serialize the
+	// complete seal through sink or memory/disk admission, not just detachment.
+	m.sealMu.Lock()
+	defer m.sealMu.Unlock()
 	m.batchMu.Lock()
 	// Preserve every original reference before in-place compaction. Releases
 	// run outside batchMu and before any batch sink, including rejected packets.

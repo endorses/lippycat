@@ -67,6 +67,27 @@ func NewRequestTracker(config TrackerConfig) *RequestTracker {
 	return t
 }
 
+// ObserveCaptured records output statistics after connection-owned capture
+// control has supplied correlation. It never queues or consumes request authority.
+func (t *RequestTracker) ObserveCaptured(metadata *types.HTTPMetadata) {
+	if metadata == nil {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	switch metadata.Type {
+	case "request":
+		t.totalRequests++
+	case "response":
+		t.totalResponses++
+		if metadata.CorrelatedResponse {
+			t.correlatedCount++
+		} else {
+			t.uncorrelatedCount++
+		}
+	}
+}
+
 // TrackRequest records an outgoing HTTP request.
 func (t *RequestTracker) TrackRequest(srcIP, dstIP, srcPort, dstPort string, metadata *types.HTTPMetadata) {
 	if metadata.Type != "request" {

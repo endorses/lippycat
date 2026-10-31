@@ -166,6 +166,11 @@ type applicationStream struct {
 	dnsFramingLost       bool
 	tlsFramingLost       bool
 	httpFramingLost      bool
+	httpCommitted        bool
+	httpFirstIsServer    bool
+	httpControl          *httpparser.Control
+	httpOffset           int64
+	httpCloseHeaderEnd   int64
 	httpOpaque           bool
 	tlsHandshake         []byte
 	tlsRecordVersion     uint16
@@ -226,6 +231,11 @@ func (s *applicationStream) CompareRetainedOverlap(direction reassembly.TCPFlowD
 			compareApplicationRanges(half.tlsHeaders, half.tlsHeaderRanges, sequence, incoming) +
 			compareApplicationRanges(half.smtpEvidence, half.smtpRanges, sequence, incoming)
 		if differing != 0 {
+			return differing
+		}
+	}
+	if s.httpControl != nil {
+		if differing := s.httpControl.CompareRetainedOverlap(direction, sequence, incoming); differing != 0 {
 			return differing
 		}
 	}
@@ -347,7 +357,7 @@ func (s *applicationStream) ReassembledSG(sg reassembly.ScatterGather, _ reassem
 	if previousHalf != nil && (previousHalf.tlsFramingLost || previousHalf.httpFramingLost) {
 		return
 	}
-	if s.reassembleSSH(sg, skip) {
+	if !s.httpCommitted && s.reassembleSSH(sg, skip) {
 		return
 	}
 	if skip > 0 {
@@ -367,7 +377,7 @@ func (s *applicationStream) ReassembledSG(sg reassembly.ScatterGather, _ reassem
 	}
 	srcPort, dstPort := flowPort(s.tcpFlow.Src()), flowPort(s.tcpFlow.Dst())
 	srcSMTP, dstSMTP := isSMTPPort(srcPort), isSMTPPort(dstPort)
-	higherFraming := half.framedProtocol == "http" || half.httpCloseBody != nil || half.isDNSStream(ctx.protocolHint) || ctx.protocolHint == "tls" || isTLSPort(srcPort) || isTLSPort(dstPort) || ctx.protocolHint == "http" || isHTTPPort(srcPort) || isHTTPPort(dstPort)
+	higherFraming := s.httpCommitted || half.framedProtocol == "http" || half.httpCloseBody != nil || half.isDNSStream(ctx.protocolHint) || ctx.protocolHint == "tls" || isTLSPort(srcPort) || isTLSPort(dstPort) || ctx.protocolHint == "http" || isHTTPPort(srcPort) || isHTTPPort(dstPort)
 	isSMTP := s.smtpControl != nil || !higherFraming && (ctx.protocolHint == "smtp" || srcSMTP || dstSMTP)
 	if isSMTP {
 		if s.smtpControl == nil {
@@ -398,6 +408,10 @@ func (s *applicationStream) ReassembledSG(sg reassembly.ScatterGather, _ reassem
 			return
 		}
 	}
+	if !s.observeHTTPControl(sg, ctx, chunk, retained, priorApplication) {
+		s.abortIntegrity()
+		return
+	}
 	if retained+len(chunk) > maxReassembledApplicationBytes {
 		s.abortIntegrity()
 		return
@@ -406,6 +420,17 @@ func (s *applicationStream) ReassembledSG(sg reassembly.ScatterGather, _ reassem
 	half.appendSequenceRanges(sg)
 	half.appendBuffer(chunk)
 	half.parse()
+	// A rejected CONNECT/Upgrade can release a client prefix captured before
+	// the reply. Retry that buffered direction without changing capture order.
+	if s.httpControl != nil && !s.httpOpaque && !s.integrityFailed {
+		other := s
+		if half == s {
+			other = s.reverse
+		}
+		if other != nil && !other.httpFramingLost && len(other.buffer) != 0 {
+			other.parseHTTP()
+		}
+	}
 	if isSMTP && s.smtpControl != nil && s.smtpControl.Opaque() {
 		s.resetSMTPTransaction()
 		s.buffer, s.bufferStorage, s.bufferRanges, s.marks = nil, nil, nil, nil
@@ -436,6 +461,9 @@ func (s *applicationStream) abortIntegrity() {
 	s.runtime.stats.ReassemblyAborts++
 	if s.smtpControl != nil {
 		s.smtpControl.Fail()
+	}
+	if s.httpControl != nil {
+		s.httpControl.Fail()
 	}
 	s.clearApplicationState()
 	if s.reverse != nil {
@@ -495,6 +523,9 @@ func (s *applicationStream) ReassemblyComplete(reassembly.AssemblerContext) bool
 	if s.smtpControl != nil {
 		s.smtpControl.End()
 	}
+	if s.httpControl != nil {
+		s.httpControl.End()
+	}
 	if s.completed {
 		return true
 	}
@@ -525,6 +556,9 @@ func (s *applicationStream) completeApplication() {
 		mark = mergeCaptureMarks(s.httpCloseContext, mark)
 		s.consume(len(s.buffer))
 		s.emit(mark.ctx, mark.ci, nil, protocolmeta.HTTPToProto(metadata, s.runtime.cfg.IncludeHTTPHeaders), nil)
+		if control := s.httpOwner().httpControl; control != nil {
+			control.Complete(metadata.IsServer, s.httpCloseHeaderEnd)
+		}
 		s.httpCloseBody = nil
 	}
 	if len(s.buffer) != 0 {
@@ -534,6 +568,10 @@ func (s *applicationStream) completeApplication() {
 }
 
 func (s *applicationStream) parse() {
+	if s.httpOwner().httpCommitted {
+		s.parseHTTP()
+		return
+	}
 	if len(s.marks) != 0 && s.marks[len(s.marks)-1].ctx.protocolHint != "" {
 		s.protocolHint = s.marks[len(s.marks)-1].ctx.protocolHint
 	}
@@ -563,6 +601,20 @@ func (s *applicationStream) parseHTTP() {
 		return
 	}
 	for len(s.buffer) > 0 {
+		control := s.httpOwner().httpControl
+		if control == nil {
+			s.stopHTTPFraming()
+			return
+		}
+		if control.DirectionStopped(s.httpFromServer()) {
+			s.stopHTTPFraming()
+			return
+		}
+		// A pending client transition is retried after the captured server reply;
+		// the serial observer must never wait for future input under its mutex.
+		if !control.Readable(s.httpFromServer(), s.httpOffset) {
+			return
+		}
 		head, complete, err := httpparser.ParseHead(s.buffer, maxReassembledApplicationBytes)
 		if err != nil {
 			s.stopHTTPFraming()
@@ -572,9 +624,15 @@ func (s *applicationStream) parseHTTP() {
 			return
 		}
 		metadata := head.Metadata
-		// Connection-owned request context will supply HEAD/CONNECT semantics; output
-		// filtering must never supply that authority. Unassociated framing stays explicit.
-		plan := head.Plan("")
+		headerEnd := s.httpOffset + int64(head.Bytes)
+		decision, known := control.Decision(metadata.IsServer, headerEnd)
+		if !known {
+			s.stopHTTPFraming()
+			return
+		}
+		s.httpOwner().httpCommitted = true
+		plan := decision.Plan
+		decision.ApplyMetadata(metadata)
 		s.framedProtocol = "http"
 		frameEnd := head.Bytes
 		messageEnd := frameEnd
@@ -594,7 +652,8 @@ func (s *applicationStream) parseHTTP() {
 			metadata.ContentLength = int64(len(body))
 		case httpparser.BodyUntilEOF:
 			s.httpCloseBody = metadata
-			s.httpCloseContext = s.contextThrough(frameEnd)
+			s.httpCloseHeaderEnd = headerEnd
+			s.httpCloseContext = mergeHTTPRequestAuthority(s.contextThrough(frameEnd), decision)
 			// Keep raw authorizing headers comparable until normal EOF completes body.
 			s.httpCloseHeaderBytes = frameEnd
 			return
@@ -610,9 +669,11 @@ func (s *applicationStream) parseHTTP() {
 			metadata.BodyPreview = string(s.buffer[frameEnd:messageEnd])
 			metadata.BodySize = int(plan.Length)
 		}
-		mark := s.contextThrough(messageEnd)
+		mark := mergeHTTPRequestAuthority(s.contextThrough(messageEnd), decision)
 		s.consume(messageEnd)
+		s.httpOffset += int64(messageEnd)
 		s.emit(mark.ctx, mark.ci, nil, protocolmeta.HTTPToProto(metadata, s.runtime.cfg.IncludeHTTPHeaders), nil)
+		control.Complete(metadata.IsServer, headerEnd)
 		if plan.Kind == httpparser.BodyTunnel {
 			owner := s
 			if owner.owner != nil {
@@ -629,6 +690,9 @@ func (s *applicationStream) parseHTTP() {
 }
 
 func (s *applicationStream) stopHTTPFraming() {
+	if control := s.httpOwner().httpControl; control != nil {
+		control.StopDirection(s.httpFromServer(), s.httpOffset)
+	}
 	s.runtime.stats.Invalid++
 	s.httpFramingLost, s.partial = true, true
 	s.clearApplicationState()

@@ -705,6 +705,7 @@ Primary files: [CLI runtime](../../cmd/hunt/runtime.go),
 - [ ] Return clean, incomplete-delivery, cleanup-failure and deadline-exceeded outcomes with unsettled responsibilities; preserve the original capture/auth/authority/durability error as the terminal cause.
 - [ ] Define safe deadline handling for uncooperative owners: fence mutation and retain exclusive store ownership until workers cannot access it. Do not turn a timed-out join into permission for concurrent store close.
 - [ ] Keep packet-derived DNS/RADIUS/SIP/mail and decoder state owned by capture lifetime; reconnect replaces stream ownership without resetting correlation or metrics. Actual capture epoch changes reset the appropriate analysis state.
+- [x] Preserve existing packet-mode DNS tunneling evidence across transport replacement and reset it on real capture-source boundaries; keep queued old DNS metadata parse-only after a gap.
 - [ ] Preserve sticky failover, endpoint cooldown, stale-disconnect rejection and cancellation-before-generation-replacement behavior.
 
 Verification:
@@ -807,6 +808,7 @@ Primary modules: [hunter protocol setup](../../cmd/hunt),
 
 - [ ] Replace packet-local hunter HTTP interpretation with shared bounded stream framing, including configured nondefault ports, request/response association and HEAD response semantics.
 - [x] Share strict header and chunk framing between packet metadata, native HTTP readers and serial event analysis; reject TE/CL ambiguity, conflicting duplicate lengths, malformed delimiters and prohibited trailers without stream resynchronization.
+- [x] Use capture-ordered HTTP control for native readers and serial event analysis: bind responses at their first captured byte, preserve informational requests, apply HEAD framing, fence CONNECT/101 in both directions and retain authorizing request headers through dependent handoff.
 - [x] Resolve hunter HTTP ports, selectors and body settings with typed flag/environment/YAML precedence; apply configured ports to capture and packet selection, clone filter arrays and bound explicitly enabled packet-local body keyword previews.
 - [x] Reject explicit unsupported hunter HTTPS keylog file/pipe modes before debug, file, transport or capture setup; remove misleading decryption advertising.
 - [ ] Reject ambiguous Transfer-Encoding/Content-Length, duplicate conflicting lengths and invalid framing; stop the affected direction rather than resynchronize unsafely.
@@ -3739,3 +3741,58 @@ exclusion-reopen path in hunter, capture and forwarding. `make manual-check manu
 both translation catalogs cover all 6136 current messages. The new HTTP chapter
 content is present in each rendered edition. CUDA hardware and live NIC
 execution are not claimed. The broader implementation plan remains in progress.
+
+## Captured HTTP association and DNS boundary increment
+
+Native HTTP readers and serial event analysis now share a connection-owned
+controller that observes sequence-positioned bytes before directional workers or
+semantic output. Every captured request participates independently of display
+filters. A response binds the request available at its first captured header
+byte; a later request cannot acquire an earlier partial response. Informational
+responses retain that queue head, HEAD responses consume no body, and captured
+successful CONNECT/101 transitions stop HTTP interpretation in both directions.
+Post-CONNECT/Upgrade client bytes stay bounded and pending until the captured
+response resolves the transition; denial resumes them with original timestamps,
+sequence positions and conservative header provenance.
+
+Exact request header bytes remain comparable after request publication until the
+request and dependent response have both completed their semantic handoff.
+Conflicting retransmissions fence later publication. Partial/filtered request
+flags accompany derived response identity without changing response completion
+time. Terminal, directional abandonment, EOF and shutdown paths retire authority
+without claiming incomplete bodies completed. Native owner admission uses the
+existing configured worker budget even after a worker exits; header-byte limits
+remain separate from aggregate control metadata and temporary projection charges.
+Bodies stream past the control observer without whole-body retention.
+
+The CLI handler uses captured association before output filtering; its legacy
+tracker only records output statistics and cannot manufacture response authority
+from session-name parsing or worker order. Display tracking can be disabled
+while retaining framing correctness. Event analysis keeps committed HTTP control
+ahead of later SMTP/TLS/SSH hints. In particular, a CONNECT request alone no longer
+releases bytes for TLS interpretation without a captured response granting a
+transition. This is an intentional correction to earlier prospective detection.
+
+The existing hunter packet-mode DNS tunneling analyzer retains its evidence over
+transport-only reconnects. Real source replacement, including processor DNS
+exclusion changes, resets the detector after old-reader join. Old queued packets
+still yield metadata but cannot seed the new detector. Disabled or stopped
+analyzers do not rearm. This does not implement missing DNS request/response
+tracking, raw TCP DNS reconstruction, canonical event notice debounce, or general
+source-scope propagation.
+
+The broader HTTP hunter stream-selection row stays open: original contributor
+retention, remote canonical selectors, positive-selection ordering and packet/event
+handoff still require integration. The combined DNS/RADIUS/SIP/mail lifetime row
+also stays open. No hardware capture or CUDA qualification is claimed.
+
+Validation passes: `make GOFLAGS=-p=2 test build-matrix verify-no-li`, affected
+HTTP/eventanalysis/DNS/hunter/forwarding race suites, final inherited-provenance
+and abandonment event tests, three core-control race repetitions and ten final
+native HTTP race-suite repetitions. Owner-retirement assertions join final worker
+cleanup before checking released admission and run outside the factory mutex.
+
+`make manual-check manual` passes 47 manual-tool tests and builds every edition.
+Catalan and German each cover all 6137 current messages; the updated HTTP and DNS
+paragraphs are present in English, Catalan and German HTML. The implementation
+plan remains active beyond these verified increments.

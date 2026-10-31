@@ -53,15 +53,15 @@ func TestTCPHTTPPendingHeadersAndBodyShareFramingCapacity(t *testing.T) {
 	require.NoError(t, r.ObservePacket(source, tcpPacket(t, 80, 40000, 1000, true, nil, at)))
 	require.NoError(t, r.ObservePacket(source, tcpPacket(t, 80, 40000, 1001, false, []byte(header), at)))
 	sequence := uint32(1001 + len(header))
-	for remaining := maxReassembledApplicationBytes - len(header); remaining > 0; {
+	stream := onlyApplicationStream(t, r)
+	for remaining := maxReassembledApplicationBytes - len(header) - stream.httpControl.RetainedBytes(); remaining > 0; {
 		n := min(remaining, 32*1024)
 		require.NoError(t, r.ObservePacket(source, tcpPacket(t, 80, 40000, sequence, false, []byte(strings.Repeat("x", n)), at)))
 		remaining -= n
 		sequence += uint32(n)
 	}
-	stream := onlyApplicationStream(t, r)
 	require.False(t, stream.integrityFailed)
-	require.Len(t, stream.buffer, maxReassembledApplicationBytes)
+	require.Equal(t, maxReassembledApplicationBytes, len(stream.buffer)+stream.httpControl.RetainedBytes())
 	require.NoError(t, r.ObservePacket(source, tcpPacket(t, 80, 40000, sequence, false, []byte("x"), at)))
 	require.True(t, stream.integrityFailed)
 	require.Nil(t, stream.bufferStorage)

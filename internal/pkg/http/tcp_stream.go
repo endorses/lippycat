@@ -35,6 +35,7 @@ type HTTPStream struct {
 	parser       *Parser
 	ownership    *capture.TCPStreamReader
 	headerBytes  int
+	control      *Control // capture-ordered shared framing decisions for native streams
 
 	// Body capture state
 	bodyBuffer     strings.Builder     // Accumulated body content
@@ -207,6 +208,9 @@ func (s *HTTPStream) run() {
 	s.safeReader = newSafeHTTPReader(s.reader, s.ctx)
 
 	defer func() {
+		if s.control != nil && s.ctx.Err() != nil {
+			s.control.Fail()
+		}
 		s.safeReader.close()
 		// Close the reassembly reader so the adapter's pump goroutine unblocks.
 		logHTTPPipeClose("close_stream_reader", s.reader.Close())
@@ -228,8 +232,15 @@ func (s *HTTPStream) run() {
 		default:
 		}
 
+		if s.control != nil && !s.control.WaitReadable(s.ctx, s.isFromServer, s.safeReader.consumed) {
+			return
+		}
+		headerBegin := s.safeReader.consumed
 		head, err := s.readHead()
 		if err != nil {
+			if err != io.EOF || s.headerBytes != 0 {
+				s.stopControl(headerBegin)
+			}
 			if err != io.EOF && s.ctx.Err() == nil {
 				logger.Debug("HTTP stream framing stopped", "error", err)
 			}
@@ -237,17 +248,41 @@ func (s *HTTPStream) run() {
 		}
 		metadata := head.Metadata
 		if metadata.IsServer != s.isFromServer {
+			s.failControl()
 			return
 		}
 		metadata.SessionID = s.sessionID
-		plan := head.Plan("")
+		headerEnd := s.safeReader.consumed
+		var plan BodyPlan
+		if s.control != nil {
+			decision, available := s.control.Decision(s.isFromServer, headerEnd)
+			if !available {
+				s.failControl()
+				return
+			}
+			plan = decision.Plan
+			if s.factory == nil || !s.factory.disableRequestMetadata {
+				decision.ApplyMetadata(metadata)
+			}
+		} else {
+			plan = head.Plan("")
+		}
 		if plan.Kind != BodyNone && plan.Kind != BodyTunnel && !(plan.Kind == BodyFixed && plan.Length == 0) {
-			if err := s.readBody(metadata); err != nil {
+			if err := s.readBodyPlan(metadata, plan); err != nil {
+				s.stopControl(headerBegin)
 				return
 			}
 		}
 		// The gate and release are one transaction with overlap comparison.
-		if s.ownership != nil && !s.ownership.BeginHandoff(s.safeReader.consumed) {
+		admit := func() bool { return s.ownership == nil || s.ownership.BeginHandoff(s.safeReader.consumed) }
+		admitted := false
+		if s.control != nil {
+			admitted = s.control.Admit(s.isFromServer, headerEnd, admit)
+		} else {
+			admitted = admit()
+		}
+		if !admitted {
+			s.stopControl(headerBegin)
 			return
 		}
 		if s.factory != nil && s.factory.handler != nil {
@@ -256,9 +291,32 @@ func (s *HTTPStream) run() {
 		if s.ownership != nil {
 			s.ownership.EndHandoff()
 		}
+		if s.control != nil {
+			s.control.Complete(s.isFromServer, headerEnd)
+		}
 		if plan.Kind == BodyTunnel {
 			return
 		}
+	}
+}
+
+func (s *HTTPStream) stopControl(begin int64) {
+	if s.control != nil {
+		s.control.StopDirection(s.isFromServer, begin)
+	}
+}
+
+// failControl prevents a worker-side parsing failure from leaving request
+// authority alive for a delayed opposite worker.
+func (s *HTTPStream) failControl() {
+	if s.control == nil || s.control.DirectionStopped(s.isFromServer) {
+		return
+	}
+	// Captured malformed framing is already stopped directionally. A parser
+	// disagreement with otherwise valid captured authority is an integrity fault.
+	s.control.Fail()
+	if s.ownership != nil {
+		s.ownership.FailInterpretation()
 	}
 }
 
@@ -303,6 +361,10 @@ func (s *HTTPStream) shouldReadBody(metadata *types.HTTPMetadata) bool {
 
 // readBody reads the HTTP body.
 func (s *HTTPStream) readBody(metadata *types.HTTPMetadata) error {
+	return s.readBodyPlan(metadata, metadataBodyPlan(metadata))
+}
+
+func (s *HTTPStream) readBodyPlan(metadata *types.HTTPMetadata, plan BodyPlan) error {
 	// Framing is mandatory even when previews are disabled. A zero preview
 	// bound discards body bytes incrementally instead of retaining them.
 	captureBody := s.factory != nil && s.factory.captureBody
@@ -316,7 +378,6 @@ func (s *HTTPStream) readBody(metadata *types.HTTPMetadata) error {
 	var body strings.Builder
 	var total int
 	var err error
-	plan := metadataBodyPlan(metadata)
 	if plan.Kind == BodyNone || plan.Kind == BodyTunnel {
 		return nil
 	}

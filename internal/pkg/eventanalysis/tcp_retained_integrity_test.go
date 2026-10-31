@@ -134,17 +134,21 @@ func TestTCPApplicationComparisonReleasesConsumedPrefix(t *testing.T) {
 	at := time.Unix(1200, 0)
 	complete := "GET /first HTTP/1.1\r\nHost: first.test\r\n\r\n"
 	pending := "GET /second HTTP/1.1\r\nHost: "
-	require.NoError(t, r.ObservePacket(source, tcpPacket(t, 40000, 80, 100, true, []byte(complete+pending), at)))
+	observe := func(reverse bool, seq uint32, flags, payload string) {
+		require.NoError(t, r.ObservePacket(source, inventoryTCPPacket(t, "192.0.2.20", "192.0.2.80", reverse, seq, 0, flags, payload, at)))
+	}
+	observe(false, 100, "S", complete+pending)
+	observe(true, 500, "SA", "HTTP/1.1 204 No Content\r\n\r\n")
 	stream := onlyApplicationStream(t, r)
 	require.Equal(t, pending, string(stream.buffer))
 	require.Len(t, stream.bufferRanges, 1)
 	require.EqualValues(t, 101+len(complete), stream.bufferRanges[0].sequence)
-	// Already emitted bytes are outside live ownership: do not retain history
-	// or invalidate an unrelated incomplete message using a released prefix.
-	require.NoError(t, r.ObservePacket(source, tcpPacket(t, 40000, 80, 101, false, []byte("X"+complete[1:]), at)))
+	// Request and dependent response are complete: the original header is no
+	// longer authority, and an unrelated pending message keeps only its prefix.
+	observe(false, 101, "A", "X"+complete[1:])
 	require.False(t, stream.integrityFailed)
 	secondSeq := uint32(101 + len(complete))
-	require.NoError(t, r.ObservePacket(source, tcpPacket(t, 40000, 80, secondSeq, false, []byte("X"+pending[1:]), at)))
+	observe(false, secondSeq, "A", "X"+pending[1:])
 	require.True(t, stream.integrityFailed)
 }
 
@@ -245,14 +249,14 @@ func TestTCPApplicationDirectionsShareExistingFramingLimit(t *testing.T) {
 	observe(0, "A", "POST /upload HTTP/1.1\r\nContent-Length: 1048000\r\n\r\n")
 	observe(1, "A", "HTTP/1.1 200 OK\r\nContent-Length: 1048000\r\n\r\n")
 	stream := onlyApplicationStream(t, r)
-	remaining := maxReassembledApplicationBytes - len(stream.buffer) - len(stream.reverse.buffer)
+	remaining := maxReassembledApplicationBytes - len(stream.buffer) - len(stream.reverse.buffer) - stream.httpControl.RetainedBytes()
 	for index := 0; remaining > 0; index = 1 - index {
 		n := min(remaining, 32*1024)
 		observe(index, "A", strings.Repeat("x", n))
 		remaining -= n
 	}
 	require.False(t, stream.integrityFailed)
-	require.Equal(t, maxReassembledApplicationBytes, len(stream.buffer)+len(stream.reverse.buffer))
+	require.Equal(t, maxReassembledApplicationBytes, len(stream.buffer)+len(stream.reverse.buffer)+stream.httpControl.RetainedBytes())
 	observe(1, "A", "x")
 	require.True(t, stream.integrityFailed, "direction separation must not multiply the existing connection framing bound")
 	require.Nil(t, stream.bufferStorage)

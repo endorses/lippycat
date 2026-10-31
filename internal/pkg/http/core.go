@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"strings"
 	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/capture"
@@ -48,27 +47,15 @@ func (h *cliHTTPHandler) HandleHTTPMessage(metadata *types.HTTPMetadata, session
 		return
 	}
 
-	// Track request/response correlation
+	// Capture-ordered control has already established association and framing.
+	// Output selection and worker scheduling must never supply that authority.
 	if httpTracker != nil {
-		srcIP := flow.Src().String()
-		dstIP := flow.Dst().String()
-		srcPort := ""
-		dstPort := ""
-		// Extract ports from session ID if available
-		if parts := strings.Split(sessionID, "-"); len(parts) == 2 {
-			if srcParts := strings.Split(parts[0], ":"); len(srcParts) == 2 {
-				srcPort = srcParts[1]
-			}
-			if dstParts := strings.Split(parts[1], ":"); len(dstParts) == 2 {
-				dstPort = dstParts[1]
-			}
-		}
-
+		httpTracker.ObserveCaptured(metadata)
+	}
+	if httpAggregator != nil {
 		if metadata.Type == "request" {
-			httpTracker.TrackRequest(srcIP, dstIP, srcPort, dstPort, metadata)
 			httpAggregator.RecordRequest(metadata)
 		} else if metadata.Type == "response" {
-			httpTracker.CorrelateResponse(srcIP, dstIP, srcPort, dstPort, metadata)
 			httpAggregator.RecordResponse(metadata)
 		}
 	}
@@ -172,6 +159,7 @@ func consumeHTTPPass(parentCtx context.Context, packetChan <-chan capture.Packet
 	}
 
 	factoryConfig.CaptureBody = viper.GetBool("http.capture_body")
+	factoryConfig.DisableRequestMetadata = !viper.GetBool("http.track_requests")
 	if maxSize := viper.GetInt("http.max_body_size"); maxSize > 0 {
 		factoryConfig.MaxBodySize = maxSize
 	}

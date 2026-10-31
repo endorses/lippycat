@@ -432,7 +432,7 @@ func TestSSHCanonicalHTTPBodyCannotClaimHandshake(t *testing.T) {
 	}
 }
 
-func TestSSHCanonicalHTTPFrameOwnershipEndsBeforeTLS(t *testing.T) {
+func TestSSHCanonicalHTTPFrameOwnershipRequiresCapturedCONNECTGrant(t *testing.T) {
 	runtime, dispatcher, sink := sshRuntime(t, eventconfig.DefaultSSH())
 	source := Source{NodeID: "http", CaptureEpoch: "upgrade"}
 	header := []byte("CONNECT example.com:443 HTTP/1.1\r\nHost: example.com\r\n\r\n")
@@ -452,7 +452,7 @@ func TestSSHCanonicalHTTPFrameOwnershipEndsBeforeTLS(t *testing.T) {
 		}
 	}
 	require.Equal(t, 1, httpCount)
-	require.Equal(t, 1, tlsCount, "a complete HTTP message must release ownership for a later TLS handshake")
+	require.Zero(t, tlsCount, "a CONNECT request alone cannot grant tunnel interpretation")
 }
 
 func TestSSHCanonicalHTTPPortAndServerPreludeRemainEligible(t *testing.T) {

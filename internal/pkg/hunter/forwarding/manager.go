@@ -79,6 +79,13 @@ type DNSMetadataProvider interface {
 	ProcessPacket(packet gopacket.Packet) *types.DNSMetadata
 }
 
+// dnsCaptureBoundaryProvider optionally separates capture-derived DNS state
+// across real source gaps. The capture owner supplies the boundary; a transport
+// reconnect without a new source does not reset this shared provider.
+type dnsCaptureBoundaryProvider interface {
+	AdvanceBoundary(time.Time)
+}
+
 // StatsCollector provides access to hunter statistics
 type StatsCollector interface {
 	IncrementCaptured()
@@ -506,8 +513,12 @@ func (m *Manager) ForwardPackets(wg *sync.WaitGroup) {
 				var matchedFilterIDs []string
 
 				if boundary, ok := m.packetBufferProv.(interface{ CaptureBoundary() time.Time }); ok {
-					if err := m.radiusProcessor.AdvanceBoundary(boundary.CaptureBoundary()); err != nil {
+					at := boundary.CaptureBoundary()
+					if err := m.radiusProcessor.AdvanceBoundary(at); err != nil {
 						logger.Error("Failed to reset RADIUS capture epoch", "error", err)
+					}
+					if provider, ok := m.dnsMetadataProvider.(dnsCaptureBoundaryProvider); ok {
+						provider.AdvanceBoundary(at)
 					}
 				}
 				radiusMatcher, _ := m.applicationFilter.(radius.ObservationMatcher)

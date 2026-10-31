@@ -17,10 +17,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func inventoryTCPPacket(t *testing.T, client, server string, reverse bool, seq, ack uint32, flags string, payload string, at time.Time) capture.PacketInfo {
+func inventoryTCPPacket(t *testing.T, client, server string, reverse bool, seq, ack uint32, flags string, payload string, at time.Time, serverPort ...uint16) capture.PacketInfo {
 	t.Helper()
 	src, dst := net.ParseIP(client), net.ParseIP(server)
 	sp, dp := layers.TCPPort(42000), layers.TCPPort(80)
+	if len(serverPort) != 0 {
+		dp = layers.TCPPort(serverPort[0])
+	}
 	if reverse {
 		src, dst, sp, dp = dst, src, dp, sp
 	}
@@ -115,7 +118,7 @@ func TestInventoryTCPRequiresHandshakeAndParsedService(t *testing.T) {
 				require.NoError(t, dispatcher.Close(context.Background()))
 				parsedRequests := 0
 				for _, event := range sink.events {
-					if http, ok := event.(events.HTTPEvent); ok && http.Method == "GET" {
+					if http, ok := event.(events.HTTPEvent); ok && http.Method == "GET" && http.StatusCode == 0 {
 						require.Equal(t, "/inventory", http.URI)
 						parsedRequests++
 					}

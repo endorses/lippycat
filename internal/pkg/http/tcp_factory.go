@@ -31,6 +31,7 @@ type HTTPMessageHandler interface {
 type httpStreamFactory struct {
 	admissionMu      sync.Mutex
 	readers          map[*capture.TCPStreamReader]struct{}
+	controls         map[*nativeHTTPConnection]struct{}
 	shutdownOnce     sync.Once
 	shutdownDone     chan struct{}
 	ctx              context.Context
@@ -48,9 +49,12 @@ type httpStreamFactory struct {
 	portsMu     sync.RWMutex
 
 	// Body capture configuration
-	captureBody    bool
-	maxBodySize    int
-	maxHeaderBytes int
+	captureBody            bool
+	maxBodySize            int
+	maxHeaderBytes         int
+	disableRequestMetadata bool
+	// beforeRead is immutable before admission; tests can delay either worker.
+	beforeRead func(bool)
 }
 
 // HTTPStreamFactoryConfig holds configuration for the factory.
@@ -61,6 +65,9 @@ type HTTPStreamFactoryConfig struct {
 	CaptureBody     bool // Enable body content capture
 	MaxBodySize     int  // Maximum body size to capture (bytes), 0 = default 64KB
 	MaxHeaderBytes  int  // Maximum start/header/trailer bytes per message; 0 = default 1 MiB.
+	// DisableRequestMetadata hides request identity and timing on responses.
+	// Capture-ordered method authority still governs HEAD and tunnel framing.
+	DisableRequestMetadata bool
 }
 
 // DefaultMaxHTTPHeaderBytes follows the existing general application framing
@@ -106,17 +113,19 @@ func NewHTTPStreamFactory(ctx context.Context, handler HTTPMessageHandler, confi
 		maxHeaders = DefaultMaxHTTPHeaderBytes
 	}
 	factory := &httpStreamFactory{
-		readers:        make(map[*capture.TCPStreamReader]struct{}),
-		shutdownDone:   make(chan struct{}),
-		maxHeaderBytes: maxHeaders,
-		ctx:            ctx,
-		cancel:         cancel,
-		maxGoroutines:  config.MaxGoroutines,
-		handler:        handler,
-		cleanupTicker:  time.NewTicker(config.CleanupInterval),
-		serverPorts:    make(map[uint16]bool),
-		captureBody:    config.CaptureBody,
-		maxBodySize:    maxBodySize,
+		readers:                make(map[*capture.TCPStreamReader]struct{}),
+		controls:               make(map[*nativeHTTPConnection]struct{}),
+		shutdownDone:           make(chan struct{}),
+		maxHeaderBytes:         maxHeaders,
+		disableRequestMetadata: config.DisableRequestMetadata,
+		ctx:                    ctx,
+		cancel:                 cancel,
+		maxGoroutines:          config.MaxGoroutines,
+		handler:                handler,
+		cleanupTicker:          time.NewTicker(config.CleanupInterval),
+		serverPorts:            make(map[uint16]bool),
+		captureBody:            config.CaptureBody,
+		maxBodySize:            maxBodySize,
 	}
 
 	// Initialize server ports map
@@ -134,10 +143,19 @@ func NewHTTPStreamFactory(ctx context.Context, handler HTTPMessageHandler, confi
 // New creates a new HTTP stream (implements reassembly.StreamFactory).
 func (f *httpStreamFactory) New(net, transport gopacket.Flow, tcp *layers.TCP, ac reassembly.AssemblerContext) reassembly.Stream {
 	sessionID := createHTTPSessionID(net, transport)
+	source := transport.Src().Raw()
+	firstIsServer := len(source) == 2 && f.isServerPort(uint16(source[0])<<8|uint16(source[1]))
+	native := &nativeHTTPConnection{control: NewControlWithHeaderLimit(DefaultMaxHeaderBytes, f.maxHeaderBytes, firstIsServer), factory: f}
 	connection := capture.NewTCPStreamConnection(func(c *capture.TCPStreamConnection, direction reassembly.TCPFlowDirection) bool {
 		f.admissionMu.Lock()
 		defer f.admissionMu.Unlock()
 		if atomic.LoadInt32(&f.closed) != 0 || f.ctx.Err() != nil || atomic.LoadInt64(&f.activeGoroutines) >= int64(f.maxGoroutines) {
+			return false
+		}
+		// A stopped parser may leave a bounded request authority alive until
+		// its source finishes. Those owners share the existing admission budget
+		// even while no worker is running; reverse halves reuse their owner.
+		if _, exists := f.controls[native]; !exists && len(f.controls) >= f.maxGoroutines {
 			return false
 		}
 		// Admission is serialized with shutdown and reserves the same worker
@@ -150,15 +168,29 @@ func (f *httpStreamFactory) New(net, transport gopacket.Flow, tcp *layers.TCP, a
 		if direction == reassembly.TCPDirServerToClient {
 			network, tcpFlow = network.Reverse(), tcpFlow.Reverse()
 		}
-		src := tcpFlow.Src().Raw()
-		isFromServer := len(src) == 2 && f.isServerPort(uint16(src[0])<<8|uint16(src[1]))
+		isFromServer := firstIsServer
+		if direction == reassembly.TCPDirServerToClient {
+			isFromServer = !isFromServer
+		}
 		stream := createHTTPStream(reader, f.ctx, f, network, tcpFlow.Reverse(), isFromServer, sessionID)
+		stream.control = native.control
 		f.readers[reader] = struct{}{}
+		if f.controls == nil {
+			f.controls = make(map[*nativeHTTPConnection]struct{})
+		}
+		f.controls[native] = struct{}{}
+		native.lifecycle.Lock()
+		native.workers++
+		native.lifecycle.Unlock()
 		atomic.AddInt64(&f.activeGoroutines, 1)
 		f.streamWorkers.Add(1)
 		go func() {
 			defer f.streamWorkers.Done()
+			defer native.workerDone()
 			defer func() { f.admissionMu.Lock(); delete(f.readers, reader); f.admissionMu.Unlock() }()
+			if f.beforeRead != nil {
+				f.beforeRead(isFromServer)
+			}
 			stream.run()
 		}()
 		return true
@@ -166,7 +198,13 @@ func (f *httpStreamFactory) New(net, transport gopacket.Flow, tcp *layers.TCP, a
 	if connection == nil {
 		return nil
 	}
-	return connection
+	native.lifecycle.Lock()
+	native.TCPStreamConnection = connection
+	native.lifecycle.Unlock()
+	if f.ctx.Err() != nil {
+		native.abort()
+	}
+	return native
 }
 
 // isServerPort checks if a port is configured as a server port.
@@ -235,7 +273,14 @@ func (f *httpStreamFactory) Shutdown() error {
 		for reader := range f.readers {
 			readers = append(readers, reader)
 		}
+		controls := make([]*nativeHTTPConnection, 0, len(f.controls))
+		for owner := range f.controls {
+			controls = append(controls, owner)
+		}
 		f.admissionMu.Unlock()
+		for _, owner := range controls {
+			owner.abort()
+		}
 		for _, reader := range readers {
 			if err := reader.Close(); err != nil {
 				logger.Error("Failed to close HTTP reader", "operation", "shutdown", "error", err)
@@ -243,6 +288,9 @@ func (f *httpStreamFactory) Shutdown() error {
 		}
 		f.allWorkers.Wait()
 		f.streamWorkers.Wait()
+		f.admissionMu.Lock()
+		clear(f.controls)
+		f.admissionMu.Unlock()
 		logger.Info("HTTP stream factory closed")
 		close(f.shutdownDone)
 	})

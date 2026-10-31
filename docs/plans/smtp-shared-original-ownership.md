@@ -129,7 +129,7 @@ configured local positive selector or an applicable capture/LI restriction.
 - [x] Preserve future originals and unresolved owners when an earlier owner completes. Avoid holding the store mutex while matching mutable policy or calling a forwarder.
 - [x] Emit singular email metadata only when it describes the original truthfully. For a multi-transaction original use flow-only SMTP metadata with the existing schema; never copy one owner's sender, subject or body onto other owners' bytes.
 - [ ] Allow unrelated, fully resolved originals to progress without silently bypassing any established TCP predecessor requirement. Define how queued shared originals affect ordering.
-- [ ] Resolve RSET, replacement MAIL, rejected DATA and QUIT against their exact owner ranges. Abandoning one transaction must neither erase future originals nor grant authority over its abandoned bytes.
+- [x] Resolve RSET, replacement MAIL, rejected DATA and QUIT against their exact owner ranges. Abandoning one transaction must neither erase future originals nor grant authority over its abandoned bytes.
 - [x] Handle STARTTLS at the accepted directional cutoffs. Encrypted tails require explicit classification and cannot inherit plaintext email selection; a shared plaintext/encrypted original remains indivisible.
 - [ ] On EOF, gap, corruption, parser failure, expiry or shutdown, resolve remaining ownership explicitly. Incomplete content cannot become a completed match, and EOF does not invent future timestamps or SMTP success.
 - [x] Retain bounded resolved summaries while later captured replies or already-owned originals still reference them. Retire a summary only after its classification obligations, original references and detached publication guards are settled.
@@ -140,6 +140,7 @@ configured local positive selector or an applicable capture/LI restriction.
 - [ ] Charge original records, range descriptors, owner records, owner-original links, terminal summaries, grouped proofs and retained metadata before allocation. Reuse existing session/producer envelopes and document each scope; add a setting only if an existing envelope cannot express the required bound.
 - [x] Keep original payload charged once even when several owners reference it. Share immutable owner summaries by reference and retain their reservations while queued callbacks or leases can still use them.
 - [x] Bound owner/link growth independently of packet count: one packet can contain many SMTP commands. Check multiplication, offset and counter overflow before mutation.
+- [x] Qualify detached native grouped-proof reservation refusal against configured content, session-byte and aggregate-byte envelopes; refuse before selection construction, count detached and queued originals once, release all reservations and preserve an independent healthy scope.
 - [ ] Define deterministic refusal on exhaustion that preserves admitted ownership and prevents partial publication. Resource pressure cannot resolve unknown coverage as selected.
 - [ ] Release every reservation exactly once through match, nonmatch, reset, parser fault, rejected handoff, cancellation, EOF and shutdown. Preserve detached lease accounting until external use stops.
 - [ ] Count each original's final outcome once. Multiple rejecting owners do not create multiple packet drops; intentional nonmatch/abandonment remains separate from integrity/resource/incomplete-analysis loss and transport-owned failures.
@@ -560,3 +561,38 @@ native acceptance/premature-input/binary/cancellation/abandonment tests and SMTP
 reader/legacy regressions pass under race three times. Code review found no
 concrete lifecycle or authority defect. Manual content is unchanged; CUDA
 link/device, live NIC and native Windows execution are not claimed.
+
+### Reset reply timing and detached proof refusal
+
+Native producer traces now qualify both old replies captured before abandonment
+and old replies captured only after an actual parser-abandonment barrier. RSET
+coalesced with a later MAIL/RCPT/DATA and replacement MAIL preserve the later
+transaction while the earlier owner becomes unavailable. Existing abandoned-reply
+binding retains the old command association without changing common evidence;
+no production fix was needed. Subject/address selection cannot authorize an old
+or mixed response. Independently captured IP evidence may select the entire mixed
+response with flow-only metadata, subject to the local content guard. Tests check
+exact direct/inherited IDs, truthful replacement-envelope fields, original capture
+facts, ordering, single publication, zero loss and final reservation release.
+Together with the earlier DATA-retry/replacement and QUIT cases, this qualifies
+the exact reset-boundary row above; the broader fault matrix remains open.
+
+A same-package native test exercises the actual detached graph publication path
+with a bounded fixture provider requesting a proof larger than one configured
+content, session-byte or aggregate-byte envelope. Two captured transactions and
+normal FIN are queued before parser completion. At proof preflight, exactly one
+raw original is detached and its accounting is still live. Reservation refusal
+occurs before grouped selection construction, reports one selection-limit abort,
+and counts the detached observation plus queued successors exactly once; already
+discarded control originals remain separate. Every raw, selection and metadata
+reservation drains. A later healthy session using the same tuple in another
+capture scope completes without collateral loss. This qualifies that specific
+resource-failure stage, not all graph or provider reservation classes.
+
+Validation for reset timing and proof refusal: `make GOFLAGS=-p=2 test
+build-matrix verify-no-li` passes, including integration, LI, supported non-CUDA
+binary/package partitions, vetting and non-LI exclusion. The email and hunter
+(including forwarding, connection and filtering) race suites pass. Focused native
+reset/replacement and detached-proof-refusal tests pass under race three times.
+Review found no actionable issue. Manual content is unchanged; CUDA device/link,
+live NIC and native Windows execution are not claimed.

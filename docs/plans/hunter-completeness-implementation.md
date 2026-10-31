@@ -838,6 +838,7 @@ Primary modules: [hunter protocol setup](../../cmd/hunt),
 - [x] Make SMTP parser resource/read failures explicit before reader cleanup, fence both directions and prevent native FIN timing from converting a failed session into clean EOF publication.
 - [x] End SMTP interpretation at directional QUIT cutoffs while retaining earlier reply associations and bounded raw packet selection; deny message authority to coalesced and later post-QUIT bytes.
 - [x] Preserve independent raw packet selection across accepted SMTP STARTTLS, classify encrypted tails at exact directional cutoffs, and retain reader/graph custody until actual EOF or cancellation.
+- [x] Qualify native reset/replacement reply timing through actual parser abandonment, preserving later originals and truthful selection; verify detached grouped-proof refusal and exact scoped loss/release under configured envelopes.
 - [ ] Support indivisible raw packets contributing to multiple SMTP transactions without leaking later bytes, losing contributor evidence or reviving selection after a policy change.
 - [ ] Honor body-capture opt-in and content limits; remove default sender/recipient/subject diagnostic disclosure or require an explicit sensitive-output setting.
 - [ ] Integrate bounded scoped mail sessions and stale cleanup from phase 5 into both command and event paths.
@@ -2985,3 +2986,30 @@ native acceptance/premature-input/binary/cancellation/abandonment tests and SMTP
 reader/legacy regressions pass under race three times. Code review found no
 concrete lifecycle or authority defect. Manual content is unchanged; CUDA
 link/device, live NIC and native Windows execution are not claimed.
+
+### Native reset boundaries and detached proof-budget refusal
+
+Actual hunter producer tests qualify RSET plus replacement commands and
+replacement MAIL with old responses captured before and after the parser has
+abandoned the old owner. The existing reference-only abandoned-reply binding
+preserves the later transaction without widening old evidence. Subject/address,
+independent IP and local-content branches have explicit original-by-original
+outcomes, exact filter attribution, truthful replacement metadata and preserved
+capture facts/order. No production correction was needed for these cases.
+
+Native detached-publication tests also qualify proof preflight against content,
+session-byte and aggregate-byte limits using a bounded fixture provider. The
+refused original is already detached, but proof construction never starts. One
+selection-limit abort counts that original and queued successors once, keeps
+ordinary control discard separate, and releases every reservation. A same-tuple
+session in another capture scope still completes normally. This is focused
+resource-failure qualification; other reservation classes, fault transitions,
+physical accounting and LI work remain open in the detailed ownership plan.
+
+Validation for reset timing and proof refusal: `make GOFLAGS=-p=2 test
+build-matrix verify-no-li` passes, including integration, LI, supported non-CUDA
+binary/package partitions, vetting and non-LI exclusion. The email and hunter
+(including forwarding, connection and filtering) race suites pass. Focused native
+reset/replacement and detached-proof-refusal tests pass under race three times.
+Review found no actionable issue. Manual content is unchanged; CUDA device/link,
+live NIC and native Windows execution are not claimed.

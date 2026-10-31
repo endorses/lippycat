@@ -31,14 +31,15 @@ func (s *applicationStream) observeHTTPControl(sg reassembly.ScatterGather, ctx 
 			half = s.reverse
 		}
 		src, dst := flowPort(s.tcpFlow.Src()), flowPort(s.tcpFlow.Dst())
+		configured := s.runtime.configuredHTTPFlow(s.tcpFlow)
 		hint := ctx.protocolHint
 		if hint == "" && half != nil {
 			hint = half.protocolHint
 		}
-		if (half != nil && half.isDNSStream(hint)) || hint == "tls" || isTLSPort(src) || isTLSPort(dst) {
+		if !configured && ((half != nil && half.isDNSStream(hint)) || hint == "tls" || isTLSPort(src) || isTLSPort(dst)) {
 			return true
 		}
-		if hint != "http" && (half == nil || half.framedProtocol != "http") && !isHTTPPort(src) && !isHTTPPort(dst) {
+		if !configured && hint != "http" && (half == nil || half.framedProtocol != "http") && !isHTTPPort(src) && !isHTTPPort(dst) {
 			return true
 		}
 		// Earlier generic input cannot be replayed in cross-direction capture
@@ -46,18 +47,22 @@ func (s *applicationStream) observeHTTPControl(sg reassembly.ScatterGather, ctx 
 		if prior {
 			return false
 		}
-		firstIsServer := isHTTPPort(src) && !isHTTPPort(dst)
-		if httpparser.NewParser().RecognizesPayload(chunk) {
+		sourceServer, destinationServer := isHTTPPort(src), isHTTPPort(dst)
+		if configured {
+			sourceServer, destinationServer = s.runtime.configuredHTTPPort(src), s.runtime.configuredHTTPPort(dst)
+		}
+		firstIsServer := sourceServer && !destinationServer
+		if !configured && httpparser.NewParser().RecognizesPayload(chunk) {
 			currentIsServer := bytes.HasPrefix(chunk, []byte("HTTP/"))
 			firstIsServer = currentIsServer
 			if direction == reassembly.TCPDirServerToClient {
 				firstIsServer = !firstIsServer
 			}
-		} else if isHTTPPort(src) == isHTTPPort(dst) {
+		} else if sourceServer == destinationServer {
 			return false
 		}
 		s.httpFirstIsServer = firstIsServer
-		s.httpControl = httpparser.NewControl(maxReassembledApplicationBytes, firstIsServer)
+		s.httpControl = httpparser.NewControlWithHeaderLimit(maxReassembledApplicationBytes, s.runtime.httpHeaderLimit(), firstIsServer)
 	}
 	return s.httpControl.ObserveWithBudget(sg, maxReassembledApplicationBytes-retained-len(chunk)) == nil
 }

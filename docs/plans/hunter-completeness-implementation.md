@@ -3967,3 +3967,74 @@ event-analysis race suites, and focused actual DNS/SMTP/SSH/failover/signed
 subscription regressions under the race detector. The supported non-CUDA role
 and LI matrix includes vetting; CUDA remains assigned to a configured builder.
 Independent read-only review found no new lifecycle or lock-ordering defect.
+
+### Completed HTTP event admission and concrete registration
+
+The event runtime now accepts an explicit, cloned HTTP framing/selection profile.
+Configured ports establish framing and endpoint roles before a tiny first
+fragment can be mistaken for SSH, SMTP or TLS. Complete captured request authority
+continues to govern responses, informational replies, HEAD framing and opaque
+transitions even when a request itself is not selected. Ordinary selection
+rejection consumes the complete message and does not stop later framing.
+
+The completed-message callback receives typed HTTP metadata, captured transport
+addresses and an explicitly enabled bounded body preview. HTTP and associated
+file observations share the same gate; rejected HTTP cannot initiate file
+analysis. Accepted file analysis retains the full bounded message content rather
+than hashing a truncated keyword preview. Connection and inventory accounting
+retain their independent runtime behavior. Transported metadata without trusted
+completed-framer evidence cannot bypass an installed selector. EOF completion
+also checks current selection authority.
+
+An internal hunter HTTP event profile installs the concrete selector before
+cached policy validation, observes capture-eligible fragments before field
+selection, and combines local predicates with current remote IP/host/URL
+alternatives under one matcher snapshot. It uses the capture-epoch/publication
+boundary above; physical identity never substitutes for current capture
+permission. Local arrays and framing bounds are owned snapshots. Invalid explicit
+status selectors are rejected instead of silently dropping the positive group.
+Packet fallback, an additional packet processor and incompatible VoIP/raw
+profiles are refused. Configured session admission uses the existing actual
+bidirectional connection bound.
+
+HTTP framing ports, local predicates, body/header/session settings, empty-policy
+behavior and capture BPF now bind this profile's retained event-session identity.
+Changed settings cannot rewrite or reuse pending historical records; once those
+records drain, changed semantics receive a new session. Generic session
+fingerprints remain compatible.
+
+Real transport qualification exposed and fixed a capability-publication gap:
+connection registration was intersecting a validated concrete HTTP catalog with
+the generic matcher a second time, stripping host/URL selectors. Shared catalog
+projection now preserves them only for an explicitly installed concrete HTTP
+path, including retained raw HTTP. String-only claims remain unavailable;
+`http_path` still normalizes to `http_url`, and explicit empty catalogs remain
+empty across registration and reconnect.
+
+The command still rejects HTTP event mode. Its `--http-buffer-bytes` scope includes
+aggregate retained framing/metadata, while the event runtime currently has a
+per-connection application/control envelope and separate page thresholds. Those
+thresholds are not strict preallocation reservations. Aggregate byte accounting
+must cover retained buffer capacity, marks/ranges, source metadata, control state,
+queued pages and synchronous header/body projections before the command can map
+its existing resource settings into event mode. No aggregate memory or RSS claim
+is made by the internal profile, and broad common-pipeline tasks stay unchecked.
+
+Qualification covers one-byte/server-first framing on nondefault and otherwise
+conflicting protocol ports, bounded headers, complete coalesced selection,
+request-dependent HEAD/informational replies, chunked/body-preview boundaries,
+file suppression, metadata-only refusal, completion-time authority and EOF.
+Actual hunter/processor TLS transport reconstructs a split request on port 18080
+under a remote host selector and local method predicate, rejects independent
+coalesced nonmatches, preserves event identity and sends no raw substitutes.
+Recovery tests cover unchanged and changed local methods, ports, preview/session
+bounds, empty policy and capture restrictions, with pending and drained custody.
+
+Verification passes: `make GOFLAGS=-p=2 test build-matrix verify-no-li`, complete
+affected event-analysis/filtering/hunter/connection/event-forwarding/HTTP race
+suites, and a second complete normal suite after the final configured-port output
+gate. Final whole event-analysis and focused HTTP hunter race suites also pass
+three repetitions after that gate. The supported non-CUDA role/LI matrix includes
+vetting and implementation exclusion; CUDA qualification remains assigned to its
+configured builder. Independent review covered selection, recovery, policy
+publication, locking, fallback refusal and explicit-port behavior.

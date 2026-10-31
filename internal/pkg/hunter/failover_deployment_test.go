@@ -61,12 +61,15 @@ type failoverProcessorRuntime struct {
 	stop    func()
 }
 
-func startFailoverProcessor(t *testing.T, config processor.Config, pair tls.Certificate, roots *x509.CertPool) *failoverProcessorRuntime {
+func startFailoverProcessor(t *testing.T, config processor.Config, pair tls.Certificate, roots *x509.CertPool, kinds ...events.Kind) *failoverProcessorRuntime {
 	t.Helper()
 	p, err := processor.New(config)
 	require.NoError(t, err)
 	sink := &failoverEventSink{received: make(chan events.Event, 16)}
-	require.NoError(t, p.RegisterEventSink(sink, events.KindNTP))
+	if len(kinds) == 0 {
+		kinds = []events.Kind{events.KindNTP}
+	}
+	require.NoError(t, p.RegisterEventSink(sink, kinds...))
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- p.Start(ctx) }()

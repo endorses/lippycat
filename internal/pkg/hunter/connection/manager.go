@@ -56,6 +56,7 @@ type Config struct {
 	DNSNoticesEnabled    bool
 	SSHEnabled           bool
 	RADIUSIngress        bool     // Observation-aware capture and provenance transport are installed.
+	HTTPSelection        bool     // Concrete completed HTTP selection is installed; generic defaults remain false.
 	SupportedFilterTypes []string // If set, overrides VoIPMode-based defaults
 	// TLS settings
 	TLSEnabled            bool
@@ -714,7 +715,7 @@ func (m *Manager) register() error {
 	}
 
 	// Use the same concrete catalog as matching and signed-policy validation.
-	filterTypes := sharedfilter.CaptureFilterCatalog(m.config.SupportedFilterTypes, m.config.VoIPMode, m.config.RADIUSIngress, true)
+	filterTypes := sharedfilter.CaptureFilterCatalogWithHTTP(m.config.SupportedFilterTypes, m.config.VoIPMode, m.config.RADIUSIngress, true, m.config.HTTPSelection)
 
 	requestedMode := management.ForwardingMode_FORWARDING_MODE_PACKETS
 	if m.config.ForwardMode == "events" {

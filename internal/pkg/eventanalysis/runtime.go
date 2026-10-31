@@ -68,6 +68,7 @@ type Config struct {
 	Connections             conntrack.Config
 	Files                   fileanalysis.Config
 	IncludeHTTPHeaders      bool
+	HTTP                    *HTTPConfig
 	IncludeEmailBodyPreview bool
 	Now                     func() time.Time
 	ExpiryInterval          time.Duration
@@ -173,6 +174,11 @@ func New(cfg Config) (*Runtime, error) {
 	}
 	if err := cfg.Policy.Validate(); err != nil {
 		return nil, fmt.Errorf("event analysis policy: %w", err)
+	}
+	var httpErr error
+	cfg.HTTP, httpErr = normalizeHTTPConfig(cfg.HTTP)
+	if httpErr != nil {
+		return nil, httpErr
 	}
 	if cfg.AnalysisEpoch == "" {
 		// Offline callers supply their deterministic producer session. Other
@@ -651,6 +657,9 @@ func (r *Runtime) emit(ev events.Event) {
 }
 
 func (r *Runtime) emitMetadata(env events.Envelope, meta *data.PacketMetadata, scope ...string) {
+	r.emitMetadataWithCompletedHTTP(env, meta, nil, scope...)
+}
+func (r *Runtime) emitMetadataWithCompletedHTTP(env events.Envelope, meta *data.PacketMetadata, completed *types.HTTPMetadata, scope ...string) {
 	if meta.Dns != nil {
 		r.emit(MapDNS(env, meta.Dns))
 		r.observeDNSNotice(env, meta.Dns, scope)
@@ -670,7 +679,7 @@ func (r *Runtime) emitMetadata(env events.Envelope, meta *data.PacketMetadata, s
 		r.stats.TLSECHOfferedCount += tls.ECHOfferedCount
 		r.emit(tls)
 	}
-	if meta.Http != nil {
+	if meta.Http != nil && r.selectCompletedHTTP(env, completed) {
 		r.emit(MapHTTP(env, meta.Http, r.cfg.IncludeHTTPHeaders))
 		r.emitHTTPFile(env, meta.Http)
 	}

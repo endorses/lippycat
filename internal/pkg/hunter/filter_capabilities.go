@@ -11,11 +11,12 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/hunter/forwarding"
 )
 
-// HTTP is admitted only by the concrete retained raw-packet implementation.
+// HTTP is admitted only by a concrete retained-packet or completed-event path.
 // Provider strings alone cannot grant completed-message matching capability.
 func (h *Hunter) hasConcreteHTTPSelection() bool {
 	processor, ok := h.packetProcessor.(*httpcapture.HTTPPacketProcessor)
-	return ok && processor != nil && h.config.ForwardMode != "events"
+	return ok && processor != nil && h.config.ForwardMode != "events" ||
+		h.httpEventSelector != nil && h.config.HTTPEvents != nil && h.config.ForwardMode == "events"
 }
 
 func (h *Hunter) closeOwnedHTTPProcessor() {
@@ -25,44 +26,20 @@ func (h *Hunter) closeOwnedHTTPProcessor() {
 }
 
 func concreteCaptureFilterCatalog(requested []string, voip, radius, matcher, http bool) []string {
-	if !http {
-		return sharedfilter.CaptureFilterCatalog(requested, voip, radius, matcher)
-	}
-	if requested == nil {
-		requested = []string{"bpf", "ip_address"}
-	}
-	result := []string{}
-	seen := map[string]bool{}
-	for _, name := range requested {
-		if name == "http_path" {
-			name = "http_url"
-		}
-		if kind, err := sharedfilter.ParseFilterType(name); err == nil {
-			name = sharedfilter.FilterTypeToString(kind)
-		}
-		if !seen[name] && matcher && (name == "http_host" || name == "http_url") {
-			result = append(result, name)
-			seen[name] = true
-			continue
-		}
-		for _, supported := range sharedfilter.CaptureFilterCatalog([]string{name}, voip, radius, matcher) {
-			if !seen[supported] {
-				result = append(result, supported)
-				seen[supported] = true
-			}
-		}
-	}
-	return result
+	return sharedfilter.CaptureFilterCatalogWithHTTP(requested, voip, radius, matcher, http)
 }
 
 // finalizeFilterCapabilities reconciles the concrete packet path before capture
 // opens or registration advertises selectors. An incompatible cached candidate
 // fails startup without silently removing its desired selectors.
 func (h *Hunter) finalizeFilterCapabilities() (bool, error) {
+	if h.config.HTTPEvents != nil && (h.httpEventSelector == nil || h.packetProcessor != nil) {
+		return false, fmt.Errorf("HTTP event selection requires its completed-message analysis path")
+	}
 	_, receivesApplicationFilter := h.packetProcessor.(forwarding.ApplicationFilterReceiver)
 	provider, providesFilterTypes := h.packetProcessor.(forwarding.CaptureFilterTypeProvider)
 	applicationMatcher := h.applicationFilter != nil && (h.packetProcessor == nil || receivesApplicationFilter || providesFilterTypes)
-	radiusIngress := !h.config.VoIPMode && h.applicationFilter != nil && h.packetProcessor == nil
+	radiusIngress := !h.config.VoIPMode && h.applicationFilter != nil && h.packetProcessor == nil && h.httpEventSelector == nil
 	httpEnabled := h.hasConcreteHTTPSelection()
 	requested := h.config.SupportedFilterTypes
 	if httpEnabled {

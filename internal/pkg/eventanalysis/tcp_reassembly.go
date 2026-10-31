@@ -357,7 +357,7 @@ func (s *applicationStream) ReassembledSG(sg reassembly.ScatterGather, _ reassem
 	if previousHalf != nil && (previousHalf.tlsFramingLost || previousHalf.httpFramingLost) {
 		return
 	}
-	if !s.httpCommitted && s.reassembleSSH(sg, skip) {
+	if !s.httpCommitted && !s.runtime.configuredHTTPFlow(s.tcpFlow) && s.reassembleSSH(sg, skip) {
 		return
 	}
 	if skip > 0 {
@@ -377,7 +377,7 @@ func (s *applicationStream) ReassembledSG(sg reassembly.ScatterGather, _ reassem
 	}
 	srcPort, dstPort := flowPort(s.tcpFlow.Src()), flowPort(s.tcpFlow.Dst())
 	srcSMTP, dstSMTP := isSMTPPort(srcPort), isSMTPPort(dstPort)
-	higherFraming := s.httpCommitted || half.framedProtocol == "http" || half.httpCloseBody != nil || half.isDNSStream(ctx.protocolHint) || ctx.protocolHint == "tls" || isTLSPort(srcPort) || isTLSPort(dstPort) || ctx.protocolHint == "http" || isHTTPPort(srcPort) || isHTTPPort(dstPort)
+	higherFraming := s.runtime.configuredHTTPFlow(s.tcpFlow) || s.httpCommitted || half.framedProtocol == "http" || half.httpCloseBody != nil || half.isDNSStream(ctx.protocolHint) || ctx.protocolHint == "tls" || isTLSPort(srcPort) || isTLSPort(dstPort) || ctx.protocolHint == "http" || isHTTPPort(srcPort) || isHTTPPort(dstPort)
 	isSMTP := s.smtpControl != nil || !higherFraming && (ctx.protocolHint == "smtp" || srcSMTP || dstSMTP)
 	if isSMTP {
 		if s.smtpControl == nil {
@@ -555,7 +555,7 @@ func (s *applicationStream) completeApplication() {
 		mark := s.contextThrough(len(s.buffer))
 		mark = mergeCaptureMarks(s.httpCloseContext, mark)
 		s.consume(len(s.buffer))
-		s.emit(mark.ctx, mark.ci, nil, protocolmeta.HTTPToProto(metadata, s.runtime.cfg.IncludeHTTPHeaders), nil)
+		s.emitHTTP(mark, metadata)
 		if control := s.httpOwner().httpControl; control != nil {
 			control.Complete(metadata.IsServer, s.httpCloseHeaderEnd)
 		}
@@ -583,6 +583,8 @@ func (s *applicationStream) parse() {
 	}
 	srcPort, dstPort := flowPort(s.tcpFlow.Src()), flowPort(s.tcpFlow.Dst())
 	switch {
+	case s.runtime.configuredHTTPFlow(s.tcpFlow):
+		s.parseHTTP()
 	case s.smtpOwner().smtpControl != nil:
 		s.parseSMTP(s.smtpFromServer())
 	case s.isDNSStream(s.protocolHint):
@@ -615,7 +617,7 @@ func (s *applicationStream) parseHTTP() {
 		if !control.Readable(s.httpFromServer(), s.httpOffset) {
 			return
 		}
-		head, complete, err := httpparser.ParseHead(s.buffer, maxReassembledApplicationBytes)
+		head, complete, err := httpparser.ParseHead(s.buffer, s.runtime.httpHeaderLimit())
 		if err != nil {
 			s.stopHTTPFraming()
 			return
@@ -672,7 +674,7 @@ func (s *applicationStream) parseHTTP() {
 		mark := mergeHTTPRequestAuthority(s.contextThrough(messageEnd), decision)
 		s.consume(messageEnd)
 		s.httpOffset += int64(messageEnd)
-		s.emit(mark.ctx, mark.ci, nil, protocolmeta.HTTPToProto(metadata, s.runtime.cfg.IncludeHTTPHeaders), nil)
+		s.emitHTTP(mark, metadata)
 		control.Complete(metadata.IsServer, headerEnd)
 		if plan.Kind == httpparser.BodyTunnel {
 			owner := s
@@ -1065,7 +1067,7 @@ func (s *applicationStream) emit(ctx reassemblyContext, ci gopacket.CaptureInfo,
 	s.emitApplication(ctx, ci, &data.PacketMetadata{Tls: tls, Http: http, Email: email})
 }
 
-func (s *applicationStream) emitApplication(ctx reassemblyContext, ci gopacket.CaptureInfo, metadata *data.PacketMetadata) {
+func (s *applicationStream) emitApplication(ctx reassemblyContext, ci gopacket.CaptureInfo, metadata *data.PacketMetadata, completedHTTP ...*types.HTTPMetadata) {
 	metadata.SrcIp, metadata.DstIp = s.netFlow.Src().String(), s.netFlow.Dst().String()
 	metadata.SrcPort, metadata.DstPort = uint32(flowPort(s.tcpFlow.Src())), uint32(flowPort(s.tcpFlow.Dst()))
 	metadata.Transport = "tcp"
@@ -1110,7 +1112,11 @@ func (s *applicationStream) emitApplication(ctx reassemblyContext, ci gopacket.C
 			}
 		}
 	}
-	s.runtime.emitMetadata(env, metadata, analysisScope)
+	var completed *types.HTTPMetadata
+	if len(completedHTTP) > 0 {
+		completed = completedHTTP[0]
+	}
+	s.runtime.emitMetadataWithCompletedHTTP(env, metadata, completed, analysisScope)
 	s.partial = false
 }
 

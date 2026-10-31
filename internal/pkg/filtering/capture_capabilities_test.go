@@ -1,6 +1,7 @@
 package filtering
 
 import (
+	"github.com/endorses/lippycat/api/gen/management"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -38,4 +39,31 @@ func TestCaptureCatalogIntersectsImplementedProfileAndIngressCapabilities(t *tes
 			}
 		})
 	}
+}
+
+func TestCaptureCatalogHTTPRequiresExplicitConcreteSelector(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		requested     []string
+		http, matcher bool
+		want          []string
+	}{
+		{"concrete alias normalization", []string{"bpf", "http_path", "http_url", "FILTER_HTTP_HOST", "http_host"}, true, true, []string{"bpf", "http_url", "http_host"}},
+		{"generic remains unsupported", []string{"bpf", "http_host", "http_path"}, false, true, []string{"bpf"}},
+		{"concrete requires matcher", []string{"bpf", "http_host", "http_url"}, true, false, []string{"bpf"}},
+		{"unrequested not added", nil, true, true, []string{"bpf", "ip_address"}},
+		{"explicit empty", []string{}, true, true, []string{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := CaptureFilterCatalogWithHTTP(tc.requested, false, false, tc.matcher, tc.http)
+			require.Equal(t, tc.want, got)
+			require.Equal(t, got, CaptureFilterCatalogWithHTTP(got, false, false, tc.matcher, tc.http), "registration/reconnect preserves catalog")
+			if len(got) > 0 && len(tc.requested) > 0 {
+				got[0] = "mutated"
+				require.NotEqual(t, "mutated", tc.requested[0])
+			}
+		})
+	}
+	require.False(t, SupportsCaptureFilterType(management.FilterType_FILTER_HTTP_HOST))
+	require.False(t, SupportsCaptureFilterType(management.FilterType_FILTER_HTTP_URL))
 }

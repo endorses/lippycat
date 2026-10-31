@@ -123,9 +123,7 @@ func (p *Processor) ProcessPacket(pktInfo capture.PacketInfo) bool {
 	// Apply address filters if configured
 	if len(p.addressPatterns) > 0 {
 		if !p.matchesAddressPattern(metadata) {
-			logger.Debug("Email packet does not match address patterns",
-				"from", metadata.MailFrom,
-				"to", metadata.RcptTo)
+			logger.Debug("Email packet does not match address patterns")
 			return false
 		}
 	}
@@ -146,8 +144,7 @@ func (p *Processor) ProcessPacket(pktInfo capture.PacketInfo) bool {
 
 	logger.Debug("Processed email packet",
 		"command", metadata.Command,
-		"response_code", metadata.ResponseCode,
-		"from", metadata.MailFrom)
+		"response_code", metadata.ResponseCode)
 
 	return true
 }

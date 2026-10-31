@@ -851,6 +851,7 @@ Primary modules: [hunter protocol setup](../../cmd/hunt),
 - [x] Qualify native shared-original attribution at real LI manager task lookup using explicit synthetic mappings, preserving common-only task claims and leaving unsupported SMTP delivery and signed authority qualification explicit.
 - [x] Serialize packet batch detachment through final selection release and custody admission so concurrent timer/parser flushes preserve original order; keep release outside the batching mutex and prove ordering at blocked-release barriers for sink and queue outputs.
 - [ ] Support indivisible raw packets contributing to multiple SMTP transactions without leaking later bytes, losing contributor evidence or reviving selection after a policy change.
+- [x] Enforce the SMTP preview byte bound after UTF-8 sanitization, preserve original bytes and body accounting, and remove legacy packet diagnostic address values.
 - [ ] Honor body-capture opt-in and content limits; remove default sender/recipient/subject diagnostic disclosure or require an explicit sensitive-output setting.
 - [ ] Integrate bounded scoped mail sessions and stale cleanup from phase 5 into both command and event paths.
 
@@ -3367,3 +3368,39 @@ Catalan/German translations; the new paragraph is verified in all three rendered
 editions. No dependencies, settings/defaults or wire formats change. CUDA
 hardware/link, live NIC and native Windows execution are not claimed. The broader
 ownership and authority tasks remain incomplete.
+
+### SMTP preview encoding limits and diagnostic content
+
+SMTP now sanitizes each body line while appending to the bounded preview. The
+configured byte limit applies to the resulting UTF-8 text, including replacement
+characters, rather than an intermediate raw prefix. Complete code points are
+preserved; content that cannot fit sets `BodyTruncated`. Contiguous invalid byte
+runs retain the existing single-replacement semantics. Sanitization does not
+allocate a fully expanded intermediate string. Observed body-size accounting,
+explicit capture opt-in, and original capture bytes remain independent. Existing
+peers receive the same metadata fields; previews at invalid or multibyte cutoff
+boundaries may become shorter. Keyword matching uses the resulting bounded
+preview, without gaining access to omitted content. No wire format changes.
+
+The legacy packet-oriented email processor no longer logs sender/recipient
+values on selection success or rejection. Its routine debug records retain the
+operation, fixed command name and numeric response code. Native SMTP already uses
+content-free buffer diagnostics. No sensitive-output flag or new default is added.
+
+Completed-message assembler tests exercise opt-out, exact and overflowing ASCII,
+valid multibyte boundaries, invalid runs and replacement expansion, literal
+replacement characters and newline exhaustion. Native hunter processor tests
+verify preview limits, capture opt-in and body counters while forwarding the
+unaltered original. Packet-processor tests inspect actual debug records for both
+matching and rejected inputs and forbid content fields and sentinel addresses.
+Broader parser/header allocation and ownership qualification remains open.
+
+Validation for SMTP preview encoding limits and diagnostic privacy:
+`make GOFLAGS=-p=2 test build-matrix verify-no-li` passes, including integration,
+LI suites, supported non-CUDA binaries/package partitions, vetting and non-LI
+exclusion. Complete affected email, hunter and pipeline race suites pass with
+`all` tags. `make manual-check manual` passes with complete Catalan/German
+translations, and the preview paragraph is verified in all three rendered
+editions. No dependency, setting/default or wire format changes are introduced.
+CUDA hardware/link, live NIC and native Windows execution are not claimed.
+The broader implementation, ownership and authority requirements remain open.

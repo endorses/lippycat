@@ -818,6 +818,7 @@ boundaries.
 - [x] Reserve and detach complete attached RADIUS observation backing before callbacks/cloning; retain the charge through queueing, cancellation and both lease paths until final release.
 - [x] Introduce an owned-original representation with an immutable retained-size contract; use that charge in buffer admission, discard, graph acquisition and legacy acquisition/release.
 - [ ] Reserve source identity/provenance metadata before cloning and define ownership of ancillary elements and RADIUS backing. Preserve immutable source facts and detach mutable backing rather than silently dropping it.
+- [x] Enforce the encoded SMTP preview byte bound without splitting UTF-8 characters or changing raw capture bytes; verify opt-in, observed size and routine diagnostic privacy.
 - [ ] Bound retained decoder allocations for all supported link types, IP/TCP options, IPv6 extensions, nested frames, application records and decode failures. Do not use a raw-length estimate as exact accounting.
 - [ ] Qualify metadata refusal before construction, overlapping admission, detached callbacks, abort and final retirement under the existing configured byte envelopes.
 
@@ -1033,3 +1034,58 @@ Catalan/German translations; the new paragraph is verified in all three rendered
 editions. No dependencies, settings/defaults or wire formats change. CUDA
 hardware/link, live NIC and native Windows execution are not claimed. The broader
 ownership and authority tasks remain incomplete.
+
+### SMTP preview encoding limits and diagnostic content
+
+SMTP now sanitizes each body line while appending to the bounded preview. The
+configured byte limit applies to the resulting UTF-8 text, including replacement
+characters, rather than an intermediate raw prefix. Complete code points are
+preserved; content that cannot fit sets `BodyTruncated`. Contiguous invalid byte
+runs retain the existing single-replacement semantics. Sanitization does not
+allocate a fully expanded intermediate string. Observed body-size accounting,
+explicit capture opt-in, and original capture bytes remain independent. Existing
+peers receive the same metadata fields; previews at invalid or multibyte cutoff
+boundaries may become shorter. Keyword matching uses the resulting bounded
+preview, without gaining access to omitted content. No wire format changes.
+
+The legacy packet-oriented email processor no longer logs sender/recipient
+values on selection success or rejection. Its routine debug records retain the
+operation, fixed command name and numeric response code. Native SMTP already uses
+content-free buffer diagnostics. No sensitive-output flag or new default is added.
+
+Completed-message assembler tests exercise opt-out, exact and overflowing ASCII,
+valid multibyte boundaries, invalid runs and replacement expansion, literal
+replacement characters and newline exhaustion. Native hunter processor tests
+verify preview limits, capture opt-in and body counters while forwarding the
+unaltered original. Packet-processor tests inspect actual debug records for both
+matching and rejected inputs and forbid content fields and sentinel addresses.
+Broader parser/header allocation and ownership qualification remains open.
+
+### Decoder reservation implementation direction
+
+The local `third_party/gopacket` fork is the appropriate boundary for a complete
+retained decoded snapshot. `PacketBuilder.AddLayer` is too late to reserve decoder
+allocations, and `Packet.Layers()` can materialize lazy layers. Protocol graphs
+include private TCP port/option/checksum state, nested DNS arrays, SIP maps and
+private decode-error backing. Registered decoders can also replace built-in
+behavior. Neither raw-length multipliers nor an Ethernet-only clone establish
+the required ownership contract.
+
+- [ ] Define a packet-level retained snapshot contract in the local fork that preserves ordered layers, concrete typed layer views, shared layer identity, error semantics and existing formatting behavior. Account packet descriptors and layer containers.
+- [ ] Provide paired size/clone operations inside the owning layer packages, including private fields, exact slice/text backing, maps and pseudoheader references. Generated field coverage can prevent newly added layer fields from silently escaping ownership rules.
+- [ ] Keep lazy materialization out of the store's allocation-free size walk; establish its upstream reservation before decoding. Preserve the current eager path and supported custom decoder behavior.
+- [ ] Specify retained ownership for extensible decoder/error values as well as built-ins. Resolve missing contracts explicitly without silently dropping views, re-decoding in getters, or declaring a restricted link subset complete.
+- [ ] Reserve temporary clone identity tables and map backing as well as final retained state; transfer the complete charge through the existing original/lease contract and verify malformed, nested and application cases.
+
+This records the implementation boundary; no decoder accounting guarantee or new
+input restriction is introduced by the preview fix.
+
+Validation for SMTP preview encoding limits and diagnostic privacy:
+`make GOFLAGS=-p=2 test build-matrix verify-no-li` passes, including integration,
+LI suites, supported non-CUDA binaries/package partitions, vetting and non-LI
+exclusion. Complete affected email, hunter and pipeline race suites pass with
+`all` tags. `make manual-check manual` passes with complete Catalan/German
+translations, and the preview paragraph is verified in all three rendered
+editions. No dependency, setting/default or wire format changes are introduced.
+CUDA hardware/link, live NIC and native Windows execution are not claimed.
+The broader implementation, ownership and authority requirements remain open.

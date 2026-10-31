@@ -5,6 +5,7 @@ import (
 	"io"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/logger"
@@ -383,16 +384,40 @@ func (s *SMTPStream) captureBodyLine(line string) bool {
 	if maxBodySize <= 0 {
 		maxBodySize = 64 * 1024
 	}
-	text := line
-	if s.bodyBuffer.Len() != 0 {
-		text = "\n" + text
-	}
-	remaining := max(0, maxBodySize-s.bodyBuffer.Len())
-	if len(text) > remaining {
-		text = text[:remaining]
+	// Sanitize while appending, so replacement runes cannot expand an already
+	// truncated byte buffer beyond the configured preview bound. Never split a
+	// valid UTF-8 rune at that bound.
+	if s.bodyBuffer.Len() != 0 && !appendSMTPBodyPreview(&s.bodyBuffer, "\n", maxBodySize) {
 		s.bodyTruncated = true
+		return true
 	}
-	s.bodyBuffer.WriteString(text)
+	s.bodyTruncated = !appendSMTPBodyPreview(&s.bodyBuffer, line, maxBodySize)
+	return true
+}
+
+// appendSMTPBodyPreview appends a valid UTF-8 prefix within limit bytes. Like
+// strings.ToValidUTF8, one contiguous invalid byte run becomes one replacement
+// rune. It does not allocate an expanded intermediate copy of the input.
+func appendSMTPBodyPreview(dst *strings.Builder, text string, limit int) bool {
+	for len(text) > 0 {
+		runeValue, size := utf8.DecodeRuneInString(text)
+		piece := text[:size]
+		text = text[size:]
+		if runeValue == utf8.RuneError && size == 1 {
+			piece = "\uFFFD"
+			for len(text) > 0 {
+				next, n := utf8.DecodeRuneInString(text)
+				if next != utf8.RuneError || n != 1 {
+					break
+				}
+				text = text[n:]
+			}
+		}
+		if len(piece) > limit-dst.Len() {
+			return false
+		}
+		dst.WriteString(piece)
+	}
 	return true
 }
 
@@ -429,7 +454,7 @@ func (s *SMTPStream) processDataContent(headerLines []string) bool {
 	}
 	metadata.Command = "DATA_COMPLETE"
 	if s.factory != nil && s.factory.captureBody {
-		metadata.BodyPreview = sanitizeUTF8(s.bodyBuffer.String())
+		metadata.BodyPreview = s.bodyBuffer.String()
 	}
 	metadata.BodySize, metadata.BodyTruncated = s.bodySize, s.bodyTruncated
 	return s.notify("", metadata, true)

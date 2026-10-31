@@ -819,6 +819,8 @@ boundaries.
 - [x] Introduce an owned-original representation with an immutable retained-size contract; use that charge in buffer admission, discard, graph acquisition and legacy acquisition/release.
 - [ ] Reserve source identity/provenance metadata before cloning and define ownership of ancillary elements and RADIUS backing. Preserve immutable source facts and detach mutable backing rather than silently dropping it.
 - [x] Enforce the encoded SMTP preview byte bound without splitting UTF-8 characters or changing raw capture bytes; verify opt-in, observed size and routine diagnostic privacy.
+- [x] Preserve empty body lines and per-transaction preview reset; verify real native keyword selection uses only the retained preview.
+- [x] Own local content-filter pattern arrays independently of caller configuration; qualify native selection after caller-only mutation.
 - [ ] Bound retained decoder allocations for all supported link types, IP/TCP options, IPv6 extensions, nested frames, application records and decode failures. Do not use a raw-length estimate as exact accounting.
 - [ ] Qualify metadata refusal before construction, overlapping admission, detached callbacks, abort and final retirement under the existing configured byte envelopes.
 
@@ -1089,3 +1091,45 @@ translations, and the preview paragraph is verified in all three rendered
 editions. No dependency, setting/default or wire format changes are introduced.
 CUDA hardware/link, live NIC and native Windows execution are not claimed.
 The broader implementation, ownership and authority requirements remain open.
+
+### SMTP preview line fidelity and immutable local content policy
+
+Preview line separation now follows observed body lines rather than accumulated
+preview bytes. Leading empty lines therefore remain part of the normalized
+preview and consume the same configured byte limit. No new state or setting is
+introduced. Preview text, truncation and observed body-size accounting reset per
+transaction, including a truly empty body following a truncated one. Original
+packet bytes and capture metadata remain unchanged.
+
+Completed-message assembler tests exercise leading/consecutive/trailing empty
+lines, exact newline exhaustion and disabled capture. Native processor tests
+verify the same byte/size facts and same-session transaction resets. Actual local
+keyword selection admits a retained prefix, rejects a suffix beyond the preview
+limit and rejects a body-only keyword when body capture is disabled. Negative
+cases wait for final intentional-discard counters, rather than a quiet-period
+sleep or cancellation that might mask incomplete parsing.
+
+`NewContentFilter` now copies all seven configuration pattern arrays into owned
+storage and builds its keyword matcher from that snapshot. Subsequent source
+array edits cannot change an installed local policy or introduce an uncoordinated
+selection lifetime. Explicit replacement remains the supported update operation.
+All-group tests prove old/new configuration isolation; native capture tests
+mutate a subject-pattern source after commands are captured and verify both the
+surviving original match and refusal of the new caller-only pattern, preserving
+original bytes and intentional-discard/loss distinctions.
+
+These changes do not complete the broader decoded backing, ancillary ownership,
+parser allocation or signed-authority work.
+
+Validation for preview line fidelity and immutable local content policy:
+`make GOFLAGS=-p=2 test build-matrix verify-no-li` passes, including integration,
+LI suites, supported non-CUDA binaries/package partitions, vetting and non-LI
+exclusion. Complete affected email, hunter and pipeline race suites pass with
+`all` tags. Focused preview cases pass ten repetitions and the combined
+preview/policy regression cases pass three. Independent review found no
+correctness issues in the copied arrays or native discard barriers.
+`make manual-check manual` passes with complete Catalan/German translations and
+the new paragraph verified in all three rendered editions. No dependencies,
+settings/defaults or wire formats change. CUDA hardware/link, live NIC and native
+Windows execution are not claimed. Broader ownership, parser allocation and
+authority requirements remain open.

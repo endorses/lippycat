@@ -376,6 +376,7 @@ func (s *SMTPStream) captureBodyLine(line string) bool {
 	if s.bodySize < 0 || len(line) >= maxInt-s.bodySize {
 		return false
 	}
+	hadBodyLine := s.bodySize != 0
 	s.bodySize += len(line) + 1
 	if s.factory == nil || !s.factory.captureBody || s.bodyTruncated {
 		return true
@@ -387,7 +388,9 @@ func (s *SMTPStream) captureBodyLine(line string) bool {
 	// Sanitize while appending, so replacement runes cannot expand an already
 	// truncated byte buffer beyond the configured preview bound. Never split a
 	// valid UTF-8 rune at that bound.
-	if s.bodyBuffer.Len() != 0 && !appendSMTPBodyPreview(&s.bodyBuffer, "\n", maxBodySize) {
+	// Empty body lines still separate later lines, even when the preview
+	// builder has not accumulated any bytes yet.
+	if hadBodyLine && !appendSMTPBodyPreview(&s.bodyBuffer, "\n", maxBodySize) {
 		s.bodyTruncated = true
 		return true
 	}

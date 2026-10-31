@@ -47,22 +47,22 @@ type ContentFilter struct {
 // NewContentFilter creates a new email content filter.
 func NewContentFilter(config ContentFilterConfig) *ContentFilter {
 	cf := &ContentFilter{
-		senderPatterns:    config.SenderPatterns,
-		recipientPatterns: config.RecipientPatterns,
-		addressPatterns:   config.AddressPatterns,
-		subjectPatterns:   config.SubjectPatterns,
-		keywords:          config.Keywords,
-		mailboxPatterns:   config.MailboxPatterns,
-		commandPatterns:   config.CommandPatterns,
+		senderPatterns:    ownContentPatterns(config.SenderPatterns),
+		recipientPatterns: ownContentPatterns(config.RecipientPatterns),
+		addressPatterns:   ownContentPatterns(config.AddressPatterns),
+		subjectPatterns:   ownContentPatterns(config.SubjectPatterns),
+		keywords:          ownContentPatterns(config.Keywords),
+		mailboxPatterns:   ownContentPatterns(config.MailboxPatterns),
+		commandPatterns:   ownContentPatterns(config.CommandPatterns),
 	}
 
 	// Create Aho-Corasick matcher for keywords if provided
-	if len(config.Keywords) > 0 {
+	if len(cf.keywords) > 0 {
 		cf.keywordsMatcher = ahocorasick.NewBufferedMatcher()
 
 		// Convert keywords to patterns (contains matching, case-insensitive)
-		patterns := make([]ahocorasick.Pattern, len(config.Keywords))
-		for i, kw := range config.Keywords {
+		patterns := make([]ahocorasick.Pattern, len(cf.keywords))
+		for i, kw := range cf.keywords {
 			patterns[i] = ahocorasick.Pattern{
 				ID:   i,
 				Text: strings.ToLower(kw),
@@ -73,6 +73,18 @@ func NewContentFilter(config ContentFilterConfig) *ContentFilter {
 	}
 
 	return cf
+}
+
+// ownContentPatterns detaches configuration arrays at construction. A published
+// filter can only change through an explicit replacement, never a caller's later
+// edit to the source configuration. String values are immutable in Go.
+func ownContentPatterns(patterns []string) []string {
+	if patterns == nil {
+		return nil
+	}
+	owned := make([]string, len(patterns))
+	copy(owned, patterns)
+	return owned
 }
 
 // HasFilters returns true if any filters are configured.

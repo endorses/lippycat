@@ -28,6 +28,14 @@ func TestSMTPBodyPreviewUTF8ByteLimitAtCompletedMessage(t *testing.T) {
 		{"invalid run", "\xff\xfez", "\uFFFDz", 4, true, false},
 		{"literal replacement", "\uFFFDz", "\uFFFD", 3, true, true},
 		{"newline bound", "a\r\nb", "a\n", 2, true, true},
+		{"empty body line", "", "", 1, true, false},
+		{"leading empty line", "\r\nbody", "\nbody", 5, true, false},
+		{"leading empty lines", "\r\n\r\nbody", "\n\nbody", 6, true, false},
+		{"leading newline fills bound", "\r\nbody", "\n", 1, true, true},
+		{"only empty lines at bound", "\r\n\r\n", "\n\n", 2, true, false},
+		{"only empty lines exceed bound", "\r\n\r\n", "\n", 1, true, true},
+		{"trailing empty line at bound", "a\r\n", "a\n", 2, true, false},
+		{"leading empty disabled", "\r\nbody", "", 1, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := &lifecycleEmailHandler{messages: make(chan lifecycleEmailMessage, 32)}

@@ -132,7 +132,7 @@ func (f *MultiProtocolFactory) New(net, transport gopacket.Flow, tcp *layers.TCP
 		case "SMTP":
 			stream := createSMTPStream(reader, f.ctx, smtp, network, tcpFlow.Reverse(), fromServer, sessionID)
 			stream.session = smtpState
-			return stream.run
+			return func() { stream.run() }
 		case "IMAP":
 			return createIMAPStream(reader, f.ctx, imap, network, tcpFlow.Reverse(), fromServer, sessionID).run
 		default:

@@ -157,6 +157,13 @@ func (h *hunterMailCompletionHandler) HandleSMTPComplete(m *types.EmailMetadata,
 	g.forwardIndependentPrefix()
 }
 
+func (h *hunterMailCompletionHandler) HandleSMTPFailure() {
+	// A parser failure owns its outcome before reader cleanup, regardless of
+	// native FIN timing. Never wait for publication: admitted external calls may
+	// still hold that mutex and their detached leases must remain charged.
+	h.generation.processor.store.Abort(h.generation.session, "parser_end")
+}
+
 // Reset drops only client originals wholly consumed by this command. Server
 // observations and a packet sharing later client commands stay owned until the
 // next completion or native teardown; a delayed reset cannot drain them.

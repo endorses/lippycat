@@ -37,6 +37,20 @@ type smtpOrderedCommandHandler interface {
 	HandleSMTPCommand(*types.EmailMetadata, int64, int64, bool)
 }
 
+type smtpStreamFailureHandler interface {
+	HandleSMTPFailure()
+}
+
+type smtpRunResult uint8
+
+const (
+	smtpRunFailed smtpRunResult = iota
+	smtpRunEOF
+	smtpRunOpaque
+	smtpRunCanceled
+	smtpRunFenced
+)
+
 // SMTPStream represents a TCP stream that processes SMTP protocol.
 type SMTPStream struct {
 	reader       io.ReadCloser
@@ -125,9 +139,34 @@ func (s *SMTPStream) notify(line string, metadata *types.EmailMetadata, release 
 	})
 }
 
-func (s *SMTPStream) run() {
+// stoppedResult must run before close: cleanup itself cancels the reader and
+// changes its integrity state. An existing fence already owns its terminal loss.
+func (s *SMTPStream) stoppedResult() smtpRunResult {
+	if s.ctx.Err() != nil {
+		return smtpRunCanceled
+	}
+	if s.safeReader.ownership != nil && s.safeReader.ownership.IntegrityFailed() {
+		return smtpRunFenced
+	}
+	return smtpRunFailed
+}
+
+func (s *SMTPStream) run() (result smtpRunResult) {
 	s.safeReader = newSafeSMTPReader(s.reader, s.ctx)
 	defer func() {
+		if result == smtpRunFailed {
+			if s.safeReader.ownership != nil {
+				s.safeReader.ownership.FailInterpretation()
+			}
+			if s.session != nil {
+				s.session.fail()
+			}
+			if s.factory != nil {
+				if handler, ok := s.factory.handler.(smtpStreamFailureHandler); ok {
+					handler.HandleSMTPFailure()
+				}
+			}
+		}
 		s.safeReader.close()
 		s.resetTransaction()
 	}()
@@ -137,11 +176,11 @@ func (s *SMTPStream) run() {
 		}
 	}
 	for {
-		if s.session != nil && !s.session.allowRead(s.isFromServer, s.safeReader.consumed) {
-			return
-		}
 		if s.ctx.Err() != nil {
-			return
+			return smtpRunCanceled
+		}
+		if s.session != nil && !s.session.allowRead(s.isFromServer, s.safeReader.consumed) {
+			return smtpRunOpaque
 		}
 		begin := s.safeReader.consumed
 		limit := DefaultMaxEmailPendingBytes
@@ -150,16 +189,25 @@ func (s *SMTPStream) run() {
 		}
 		raw, err := s.safeReader.readLineLimit(limit)
 		if err != nil {
+			if s.ctx.Err() != nil {
+				return smtpRunCanceled
+			}
+			if err == io.EOF {
+				if stopped := s.stoppedResult(); stopped == smtpRunFenced || stopped == smtpRunCanceled {
+					return stopped
+				}
+				return smtpRunEOF
+			}
 			if err != io.EOF && s.ctx.Err() == nil {
 				logger.Debug("SMTP stream read error", "error", err)
 			}
-			return
+			return s.stoppedResult()
 		}
 		line := strings.TrimSuffix(strings.TrimSuffix(raw, "\n"), "\r")
 		s.lineBegin = begin
 		if s.inData {
 			if !s.retainLine(s.safeReader.consumed - begin) {
-				return
+				return s.stoppedResult()
 			}
 			if line == "." {
 				s.flushFoldedHeader()
@@ -170,7 +218,7 @@ func (s *SMTPStream) run() {
 					continue
 				}
 				if !s.processDataContent(nil) {
-					return
+					return s.stoppedResult()
 				}
 				if s.session != nil {
 					s.session.finishData(s.dataEnd)
@@ -181,7 +229,7 @@ func (s *SMTPStream) run() {
 					line = line[1:]
 				}
 				if !s.captureBodyLine(line) {
-					return
+					return s.stoppedResult()
 				}
 			} else if line == "" {
 				s.flushFoldedHeader()
@@ -236,14 +284,14 @@ func (s *SMTPStream) run() {
 			metadata.RcptTo = append([]string(nil), s.envelope.RcptTo...)
 		}
 		if retained && !s.retainLine(s.safeReader.consumed-begin) {
-			return
+			return s.stoppedResult()
 		}
 		release := !s.pending
 		if s.isFromServer && s.session != nil {
 			release = false
 		}
 		if !s.notify(line, metadata, release) {
-			return
+			return s.stoppedResult()
 		}
 		if s.isFromServer && s.session != nil {
 			s.session.serverDone(begin, s.safeReader.consumed)

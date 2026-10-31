@@ -159,7 +159,7 @@ claim shared-original support.
 - [ ] Block the first completion while later transactions arrive. Verify sealed coverage, deferred publication, bounded reservations and preservation of future originals under callback scheduling changes.
 - [x] Revoke one owner's only predicate after another owner completes, add a new matching rule, remove/re-add a prior rule, and revoke between producer acceptance and sealing. Assert no authority revival and correct surviving attribution.
 - [x] Preserve the envelope and cumulative pending budget across rejected DATA retries, including added recipients and address/subject selection through native originals. Verify RSET/replacement, rejected DATA/replacement and failed STARTTLS control originals cannot borrow later message content.
-- [ ] Distinguish parser resource/read failures from clean EOF even when native FIN arrives before parser completion; require scheduling-independent terminal outcomes.
+- [x] Distinguish parser resource/read failures from clean EOF even when native FIN arrives before parser completion; require scheduling-independent terminal outcomes.
 - [ ] Stop plaintext message interpretation after QUIT, including coalesced or later forged transaction commands.
 - [ ] Exercise coalesced abandoned/replacement MAIL, previous acceptance/current replies, multiline replies, DATA rejection, resets, EOF, QUIT and STARTTLS plaintext/encrypted tails. Verify explicit outcomes for every original.
 - [ ] Cover TCP sequence wrap, identical/conflicting overlap, late retransmission after completion and after bounded history retirement, scoped tuple reuse and actual capture epoch replacement.
@@ -414,7 +414,7 @@ DATA/replacement MAIL and failed STARTTLS followed by valid mail. Control and
 abandoned originals cannot inherit the later subject; independently captured IP
 authority stays flow-only, with the mandatory local content guard preserved.
 The entire control-transition row remains open for successful STARTTLS tails,
-QUIT termination, parser-fault timing and remaining reset/fault combinations.
+QUIT termination and remaining reset/fault combinations.
 
 A separate same-package native scheduling test holds the existing generation
 publication mutex before the first parser completion can resolve its owner.
@@ -434,3 +434,43 @@ race suites pass. Focused retry/control and deferred-completion tests pass under
 race three times. Code review found no actionable defect in this increment.
 Manual content is unchanged; CUDA link/device, live NIC and native Windows
 execution are not claimed.
+
+### Explicit parser termination before cleanup
+
+SMTP readers now return separate outcomes for clean EOF, opacity, cancellation,
+an existing integrity fence and a newly detected parser failure. Resource
+refusal, non-EOF source errors, unrepresentable body accounting and refused
+handoffs cannot become clean EOF merely because native FIN arrived first.
+Failure detection fences both directional handoffs and interrupts their readers,
+then records the scoped store abort before closing the parser reader. The worker
+still pins its session throughout that sequence; failure recording never waits
+for the publication mutex. Already admitted callbacks retain their existing
+completion and lease lifetime.
+
+Hunter teardown uses the explicit result to gate independent EOF and final graph
+publication. Generic and multi-protocol SMTP factories retain the same worker
+admission lifecycle and share the directional failure fence. Clean partial final
+lines remain unavailable EOF input rather than fabricated complete messages;
+prior cancellation or an existing integrity failure keeps its original terminal
+owner.
+
+A deterministic native test captures a fully framed body that exceeds the
+configured parser transaction budget while native control framing remains within
+its bound. With FIN queued before parser release and with the parser failing
+before FIN, the result is one parser abort, exact queued-original loss/control
+accounting, no completed-message output and zero final raw/proof/metadata
+retention. Reader tests verify both directions stop admitting handoffs and their
+pumps exit; outcome tests distinguish partial EOF, source failure, cancellation
+and resource refusal, including failure notification before source close.
+
+Validation for explicit parser outcomes: `make GOFLAGS=-p=2 test build-matrix
+verify-no-li` passes, including full integration, LI tests, supported non-CUDA
+binary/package partitions and vetting. Affected capture, email, hunter and its
+forwarding/connection/filtering packages, pipeline/adapters, analyzer and processor
+race suites pass. Focused parser, native FIN-order and reader-fence tests pass
+under race three times. The initial processor race run collided with the all-tag
+run because an existing call-completion test uses a fixed temporary directory;
+the processor race suite passed when rerun after the overlapping all-tag run
+finished, without source changes for that collision. Code review found no material
+locking or lifetime issue. Manual content is unchanged; CUDA link/device, live NIC
+and native Windows execution are not claimed.

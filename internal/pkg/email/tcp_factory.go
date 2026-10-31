@@ -118,7 +118,7 @@ func (f *smtpStreamFactory) New(net, transport gopacket.Flow, tcp *layers.TCP, a
 		network, tcpFlow := emailDirectionalFlows(net, transport, dir)
 		stream := createSMTPStream(reader, f.ctx, f, network, tcpFlow.Reverse(), f.isServerPort(emailSourcePort(tcpFlow)), sessionID)
 		stream.session = session
-		return stream.run
+		return func() { stream.run() }
 	})
 	if connection == nil {
 		return nil

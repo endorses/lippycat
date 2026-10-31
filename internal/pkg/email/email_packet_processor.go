@@ -395,6 +395,7 @@ func (f *hunterMailFactory) New(_ gopacket.Flow, _ gopacket.Flow, _ *layers.TCP,
 			if !admitted {
 				return
 			}
+			result := smtpRunCanceled
 			defer func() {
 				generation.mu.Lock()
 				generation.parserWorkers--
@@ -403,7 +404,7 @@ func (f *hunterMailFactory) New(_ gopacket.Flow, _ gopacket.Flow, _ *layers.TCP,
 				generation.mu.Unlock()
 				if generation.sharedOriginals && (done || opaqueDone) {
 					generation.publication.Lock()
-					generation.finishOriginalGraph(ctx.Err() == nil)
+					generation.finishOriginalGraph(ctx.Err() == nil && (result == smtpRunEOF || result == smtpRunOpaque))
 					generation.publication.Unlock()
 				}
 				p.store.WorkerDone(session)
@@ -417,7 +418,10 @@ func (f *hunterMailFactory) New(_ gopacket.Flow, _ gopacket.Flow, _ *layers.TCP,
 					cancel()
 				}
 			}()
-			parser.run()
+			result = parser.run()
+			if result != smtpRunEOF {
+				return
+			}
 			generation.mu.Lock()
 			ended := generation.ended
 			generation.mu.Unlock()

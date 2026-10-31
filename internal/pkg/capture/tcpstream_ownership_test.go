@@ -314,3 +314,23 @@ func TestTCPExternalRetainedConflictFencesLaterReaderHandoffs(t *testing.T) {
 	f.connection.ReassemblyDiscontinuity(reassembly.Discontinuity{Reason: reassembly.ConflictingOverlap})
 	awaitIntegrityPump(t, f.connection.halves[0])
 }
+
+func TestTCPReaderParserFailureFencesAndInterruptsBothDirections(t *testing.T) {
+	f := &readerOwnershipFactory{}
+	_, feed := ownershipAssembler(t, f)
+	feed(reassembly.TCPDirClientToServer, 100, true, "client pending")
+	feed(reassembly.TCPDirServerToClient, 900, false, "server pending")
+	require.True(t, f.readers[0].BeginHandoff(0))
+	f.readers[0].FailInterpretation()
+	for _, reader := range f.readers {
+		require.True(t, reader.IntegrityFailed())
+		require.False(t, reader.BeginHandoff(0))
+		_, err := io.ReadAll(reader)
+		require.ErrorIs(t, err, ErrTCPStreamIntegrity)
+	}
+	f.readers[0].EndHandoff()
+	require.Zero(t, f.connection.handoffs)
+	for _, half := range f.connection.halves {
+		awaitIntegrityPump(t, half)
+	}
+}

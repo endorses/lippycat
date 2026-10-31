@@ -532,3 +532,14 @@ func (r *TCPStreamReader) IntegrityFailed() bool {
 	defer r.stream.mu.Unlock()
 	return r.stream.failed
 }
+
+// FailInterpretation fences both directional handoffs and interrupts their
+// readers after a consumer detects an unrecoverable parsing failure. The reader
+// owns its connection even while the factory is still constructing the stream.
+func (r *TCPStreamReader) FailInterpretation() {
+	if r.stream.connection != nil {
+		r.stream.connection.ReassemblyDiscontinuity(reassembly.Discontinuity{})
+		return
+	}
+	r.stream.abort()
+}

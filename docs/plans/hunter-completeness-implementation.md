@@ -835,6 +835,7 @@ Primary modules: [hunter protocol setup](../../cmd/hunt),
 - [x] Activate the bounded retained-original graph for native SMTP best-effort and reliable packet paths; qualify shared owner conjunction, truthful metadata/IDs, early independent packet selection and coordinated predicate revocation.
 - [x] Preserve native SMTP ownership for identical full/partial retransmissions while raw proof remains retained, fence conflicts through external publication leases, and refuse historical semantic inheritance after raw release.
 - [x] Preserve SMTP envelope fields, retained input and cumulative pending-byte limits across rejected DATA retries; qualify address/subject selection, added recipients and truthful native packet metadata.
+- [x] Make SMTP parser resource/read failures explicit before reader cleanup, fence both directions and prevent native FIN timing from converting a failed session into clean EOF publication.
 - [ ] Support indivisible raw packets contributing to multiple SMTP transactions without leaking later bytes, losing contributor evidence or reviving selection after a policy change.
 - [ ] Honor body-capture opt-in and content limits; remove default sender/recipient/subject diagnostic disclosure or require an explicit sensitive-output setting.
 - [ ] Integrate bounded scoped mail sessions and stale cleanup from phase 5 into both command and event paths.
@@ -2855,9 +2856,8 @@ DATA followed by a replacement MAIL, and failed STARTTLS followed by valid mail.
 Every payload original has an explicit expected outcome under email selection,
 independent IP and mandatory local content selection. General SMTP factory and
 bounded-reader tests cover the same envelope lifetime and retry accumulation.
-Remaining control work includes explicit parser failure outcomes when native FIN
-outruns the parser, stopping interpretation after QUIT, successful STARTTLS tails
-and the broader failure/exhaustion/LI matrix in the ownership plan.
+Remaining control work includes stopping interpretation after QUIT, successful
+STARTTLS tails and the broader failure/exhaustion/LI matrix in the ownership plan.
 
 Native callback scheduling is also verified separately with the existing
 publication mutex held before owner resolution while three transactions arrive.
@@ -2875,3 +2875,33 @@ race suites pass. Focused retry/control and deferred-completion tests pass under
 race three times. Code review found no actionable defect in this increment.
 Manual content is unchanged; CUDA link/device, live NIC and native Windows
 execution are not claimed.
+
+### SMTP parser outcomes independent of native FIN
+
+The parser now reports clean EOF, opacity, cancellation, prior fencing or failure
+explicitly. A failure fences both directional reader admissions, interrupts their
+input and records the scoped store abort before reader cleanup releases retained
+input. Native FIN cannot turn a resource/read failure into a successful EOF drain.
+Hunter EOF and final graph publication use that explicit result while worker pins
+still own the session. Generic and multi-protocol SMTP factories share the same
+failure fence without changing worker admission.
+
+Native scheduling tests reproduce the previous FIN-dependent behavior with the
+same fully framed over-limit message and verify both arrival orders now report
+one parser abort, exact queued-original accounting, no completed-message
+selection and complete reservation release. Reader and outcome tests verify
+bidirectional fencing/pump exit, pre-close failure reporting, cancellation and
+clean partial EOF. This closes the parser-outcome item; QUIT termination and the
+remaining control, exhaustion and LI cases stay open in the ownership plan.
+
+Validation for explicit parser outcomes: `make GOFLAGS=-p=2 test build-matrix
+verify-no-li` passes, including full integration, LI tests, supported non-CUDA
+binary/package partitions and vetting. Affected capture, email, hunter and its
+forwarding/connection/filtering packages, pipeline/adapters, analyzer and processor
+race suites pass. Focused parser, native FIN-order and reader-fence tests pass
+under race three times. The initial processor race run collided with the all-tag
+run because an existing call-completion test uses a fixed temporary directory;
+the processor race suite passed when rerun after the overlapping all-tag run
+finished, without source changes for that collision. Code review found no material
+locking or lifetime issue. Manual content is unchanged; CUDA link/device, live NIC
+and native Windows execution are not claimed.

@@ -268,7 +268,7 @@ message HunterStats {
     // Process resident set size in bytes
     uint64 memory_rss_bytes = 8;
 
-    // Memory limit in bytes (from cgroup, 0 if unavailable)
+    // Memory limit in bytes; interpret zero using memory_limit_state.
     uint64 memory_limit_bytes = 9;
 
     // Packets shed by the regular capture-buffer lane. Cumulative per capture
@@ -343,6 +343,10 @@ message HunterStats {
     RawPacketStatus raw_packets = 41;
     MediaRuleStatus media_rules = 42;
     LearnedRuleStatus learned_rules = 43;
+    // A measured zero RSS is distinct from a failed or unsupported measurement.
+    bool memory_rss_available = 44;
+    // Finite can include zero; memory_limit_bytes alone cannot express this.
+    MemoryLimitState memory_limit_state = 45;
 }
 
 // ProcessorHeartbeat response from processor
@@ -1555,4 +1559,12 @@ message LIIRIPolicyStats {
     uint64 confirmed_objects = 4;
     uint64 suppressed = 5;
     uint64 evaluation_errors = 6;
+}
+
+// Availability of the sampled visible memory hierarchy. Zero is also the
+// compatibility value for older peers without explicit memory availability.
+enum MemoryLimitState {
+    MEMORY_LIMIT_UNAVAILABLE = 0;
+    MEMORY_LIMIT_UNLIMITED = 1;
+    MEMORY_LIMIT_FINITE = 2;
 }

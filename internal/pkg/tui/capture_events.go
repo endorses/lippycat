@@ -891,6 +891,8 @@ func (m *Model) addHunterFromTopologyUpdate(processorAddr string, hunter *manage
 		hunterInfo.MetricsSampleTimeNS = hunter.Stats.MetricsSampleTimeNs
 		hunterInfo.MemoryRSSBytes = hunter.Stats.MemoryRssBytes
 		hunterInfo.MemoryLimitBytes = hunter.Stats.MemoryLimitBytes
+		hunterInfo.MemoryRSSAvailable = hunter.Stats.MemoryRssAvailable
+		hunterInfo.MemoryLimitState = hunter.Stats.MemoryLimitState
 		hunterInfo.PacketsCaptured = hunter.Stats.PacketsCaptured
 		hunterInfo.PacketsForwarded = hunter.Stats.PacketsForwarded
 		hunterInfo.PacketsDropped = hunter.Stats.PacketsDropped
@@ -1021,6 +1023,8 @@ func (m *Model) addProcessorFromTopologyUpdate(processor *management.ProcessorNo
 				hunterInfo.MetricsSampleTimeNS = h.Stats.MetricsSampleTimeNs
 				hunterInfo.MemoryRSSBytes = h.Stats.MemoryRssBytes
 				hunterInfo.MemoryLimitBytes = h.Stats.MemoryLimitBytes
+				hunterInfo.MemoryRSSAvailable = h.Stats.MemoryRssAvailable
+				hunterInfo.MemoryLimitState = h.Stats.MemoryLimitState
 				hunterInfo.PacketsCaptured = h.Stats.PacketsCaptured
 				hunterInfo.PacketsMatched = h.Stats.PacketsMatched
 				hunterInfo.PacketsForwarded = h.Stats.PacketsForwarded
@@ -1153,6 +1157,8 @@ func (m Model) processTopologyNode(node *management.ProcessorNode, address strin
 			hunterInfo.MetricsSampleTimeNS = h.Stats.MetricsSampleTimeNs
 			hunterInfo.MemoryRSSBytes = h.Stats.MemoryRssBytes
 			hunterInfo.MemoryLimitBytes = h.Stats.MemoryLimitBytes
+			hunterInfo.MemoryRSSAvailable = h.Stats.MemoryRssAvailable
+			hunterInfo.MemoryLimitState = h.Stats.MemoryLimitState
 			hunterInfo.PacketsCaptured = h.Stats.PacketsCaptured
 			hunterInfo.PacketsMatched = h.Stats.PacketsMatched
 			hunterInfo.PacketsForwarded = h.Stats.PacketsForwarded

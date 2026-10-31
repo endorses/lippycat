@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
+	"github.com/endorses/lippycat/api/gen/management"
 	"github.com/endorses/lippycat/internal/pkg/tui/themes"
 	"github.com/endorses/lippycat/internal/pkg/types"
 )
@@ -131,7 +132,11 @@ func hunterMetricValues(hunter types.HunterInfo, change NodeChanges, filterWidth
 		visibleChange.CapturedChanged, visibleChange.ForwardedChanged = false, false
 		return "-", "-", "-", "-", fitCell("-", filterWidth), visibleChange
 	}
-	return FormatCPU(hunter.CPUPercent), FormatMemory(hunter.MemoryRSSBytes), FormatPacketNumber(hunter.PacketsCaptured), FormatPacketNumber(hunter.PacketsForwarded), filterText(hunter.ActiveFilters, change, filterWidth), visibleChange
+	memory = "-"
+	if hunter.MemoryRSSAvailable || hunter.MemoryLimitState == management.MemoryLimitState_MEMORY_LIMIT_UNAVAILABLE && hunter.MemoryRSSBytes > 0 {
+		memory = FormatPacketNumber(hunter.MemoryRSSBytes)
+	}
+	return FormatCPU(hunter.CPUPercent), memory, FormatPacketNumber(hunter.PacketsCaptured), FormatPacketNumber(hunter.PacketsForwarded), filterText(hunter.ActiveFilters, change, filterWidth), visibleChange
 }
 
 // Keep health recognizable during a highlight by moving its color to the

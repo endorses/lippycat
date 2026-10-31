@@ -313,6 +313,8 @@ func (c *Client) convertToHunterInfo(h *management.ConnectedHunter) types.Hunter
 		MetricsSampleTimeNS:          stats.MetricsSampleTimeNs,
 		MemoryRSSBytes:               stats.MemoryRssBytes,
 		MemoryLimitBytes:             stats.MemoryLimitBytes,
+		MemoryRSSAvailable:           stats.MemoryRssAvailable,
+		MemoryLimitState:             stats.MemoryLimitState,
 		Interfaces:                   h.Interfaces,
 		ProcessorAddr:                c.addr,         // Address of processor this client is connected to
 		Capabilities:                 h.Capabilities, // Hunter capabilities (filter types, etc.)

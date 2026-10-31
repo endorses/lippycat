@@ -8,6 +8,16 @@ import (
 	"time"
 )
 
+// MemoryLimitState distinguishes a failed/unavailable read from an observed
+// unlimited hierarchy and a finite bound (including an explicit zero bound).
+type MemoryLimitState int32
+
+const (
+	MemoryLimitUnavailable MemoryLimitState = iota
+	MemoryLimitUnlimited
+	MemoryLimitFinite
+)
+
 // Metrics contains the current system metrics snapshot.
 type Metrics struct {
 	// CPUPercent is process CPU usage, where 100% means one fully occupied core.
@@ -26,9 +36,13 @@ type Metrics struct {
 	// MemoryRSSBytes is the process resident set size in bytes.
 	MemoryRSSBytes uint64
 
+	// MemoryRSSAvailable distinguishes measured zero from an unavailable sample.
+	MemoryRSSAvailable bool
+
 	// MemoryLimitBytes is the memory limit from cgroup.
-	// Returns 0 if no limit is set or unavailable.
+	// Interpret zero using MemoryLimitState; it can be finite, unlimited or unknown.
 	MemoryLimitBytes uint64
+	MemoryLimitState MemoryLimitState
 }
 
 // Collector collects system metrics in the background.

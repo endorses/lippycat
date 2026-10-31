@@ -156,6 +156,8 @@ func (c *Collector) ToProto(activeFilters uint32) *management.HunterStats {
 		MetricsSampleTimeNs:           metrics.SampleTimeNS,
 		MemoryRssBytes:                metrics.MemoryRSSBytes,
 		MemoryLimitBytes:              metrics.MemoryLimitBytes,
+		MemoryRssAvailable:            metrics.MemoryRSSAvailable,
+		MemoryLimitState:              management.MemoryLimitState(metrics.MemoryLimitState),
 		CaptureLosses:                 c.captureLosses.Load(),
 		AnalysisLosses:                c.analysisLosses.Load(),
 		QueueLosses:                   c.queueLosses.Load(),

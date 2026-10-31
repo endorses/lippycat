@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 
+	"github.com/endorses/lippycat/api/gen/management"
 	"github.com/endorses/lippycat/internal/pkg/types"
 )
 
@@ -101,7 +102,10 @@ func (r *resourceObservation) observe(h types.HunterInfo, thresholds ResourceThr
 	}
 	cpu := h.CPUPercent / h.CPUCapacityCores
 	cpuKnown := h.CPUPercent >= 0 && finite(h.CPUPercent) && h.CPUCapacityCores > 0 && finite(h.CPUCapacityCores) && finite(cpu)
-	memoryKnown := h.MemoryRSSBytes > 0 && h.MemoryLimitBytes > 0
+	// Older peers provide positive numeric values without state fields. Keep
+	// their existing display behavior, but never treat zero as a measurement.
+	legacyMemory := !h.MemoryRSSAvailable && h.MemoryLimitState == management.MemoryLimitState_MEMORY_LIMIT_UNAVAILABLE && h.MemoryRSSBytes > 0 && h.MemoryLimitBytes > 0
+	memoryKnown := h.MemoryRSSAvailable && h.MemoryLimitState == management.MemoryLimitState_MEMORY_LIMIT_FINITE && h.MemoryLimitBytes > 0 || legacyMemory
 	if !cpuKnown || r.capacity != h.CPUCapacityCores {
 		r.cpu = resourceState{}
 	}

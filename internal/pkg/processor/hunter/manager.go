@@ -64,7 +64,9 @@ type ConnectedHunter struct {
 	CPUCapacityCores    float64 // Effective visible CPU capacity; zero if unknown
 	MetricsSampleTimeNS int64   // Actual CPU/memory sample Unix nanoseconds; zero if unknown
 	MemoryRssBytes      uint64  // Process RSS memory in bytes
-	MemoryLimitBytes    uint64  // Cgroup memory limit in bytes (0 if no limit)
+	MemoryRSSAvailable  bool
+	MemoryLimitState    management.MemoryLimitState
+	MemoryLimitBytes    uint64 // Cgroup bytes; interpret zero using MemoryLimitState
 	Detector            *management.DetectorTelemetry
 }
 
@@ -258,6 +260,8 @@ func (m *Manager) UpdateHeartbeat(hunterID string, timestampNs int64, status man
 			hunter.MetricsSampleTimeNS = stats.MetricsSampleTimeNs
 			hunter.MemoryRssBytes = stats.MemoryRssBytes
 			hunter.MemoryLimitBytes = stats.MemoryLimitBytes
+			hunter.MemoryRSSAvailable = stats.MemoryRssAvailable
+			hunter.MemoryLimitState = stats.MemoryLimitState
 			if stats.RtpEbpf == nil {
 				hunter.admission = nil
 			} else {

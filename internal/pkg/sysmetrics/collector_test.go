@@ -75,8 +75,14 @@ func TestCollector_CollectsMemory(t *testing.T) {
 	m := c.Get()
 	c.Stop()
 
-	// Memory RSS should be non-zero after collection
-	if m.MemoryRSSBytes == 0 {
+	// Unsupported platforms must not label runtime allocation as resident memory.
+	if runtime.GOOS != "linux" {
+		if m.MemoryRSSAvailable || m.MemoryRSSBytes != 0 || m.MemoryLimitState != MemoryLimitUnavailable {
+			t.Fatalf("expected unavailable memory sample: %+v", m)
+		}
+		return
+	}
+	if !m.MemoryRSSAvailable || m.MemoryRSSBytes == 0 {
 		t.Error("expected non-zero MemoryRSSBytes after collection")
 	}
 }

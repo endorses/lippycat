@@ -3,11 +3,9 @@
 package sysmetrics
 
 import (
-	"bufio"
 	"bytes"
 	"os"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/logger"
@@ -16,13 +14,13 @@ import (
 // platformCollector holds Linux-specific state for CPU calculation.
 type platformCollector struct {
 	// Previous CPU times for delta calculation
-	prevCPUTime   uint64    // utime + stime in clock ticks
-	prevWallTime  time.Time // Wall clock time of previous sample
-	clockTicksHz  uint64    // Clock ticks per second (usually 100)
-	memoryLimit   uint64    // Cached cgroup memory limit
-	limitChecked  bool      // Whether we've checked for cgroup limit
-	hasSample     bool      // Whether we have a previous sample for delta calculation
-	capacityError string    // Suppress repeated diagnostics for unavailable CPU capacity
+	prevCPUTime      uint64    // utime + stime in clock ticks
+	prevWallTime     time.Time // Wall clock time of previous sample
+	clockTicksHz     uint64    // Clock ticks per second (usually 100)
+	hasSample        bool      // Whether we have a previous sample for delta calculation
+	capacityError    string    // Suppress repeated diagnostics for unavailable CPU capacity
+	rssError         string
+	memoryLimitError string
 }
 
 // initPlatform initializes Linux-specific collection state.
@@ -46,15 +44,11 @@ func (c *collector) collectPlatform() Metrics {
 		c.platformData.capacityError = ""
 	}
 
-	// Read RSS from /proc/self/status
-	m.MemoryRSSBytes = readMemoryRSS()
-
-	// Get cgroup memory limit (cached after first read)
-	if !c.platformData.limitChecked {
-		c.platformData.memoryLimit = readCgroupMemoryLimit()
-		c.platformData.limitChecked = true
-	}
-	m.MemoryLimitBytes = c.platformData.memoryLimit
+	memory, rssErr, limitErr := readMemorySample(os.ReadFile)
+	m.MemoryRSSBytes, m.MemoryRSSAvailable = memory.MemoryRSSBytes, memory.MemoryRSSAvailable
+	m.MemoryLimitBytes, m.MemoryLimitState = memory.MemoryLimitBytes, memory.MemoryLimitState
+	logMemoryReadError("Process RSS unavailable", rssErr, &c.platformData.rssError)
+	logMemoryReadError("Memory limit unavailable", limitErr, &c.platformData.memoryLimitError)
 
 	// Calculate CPU percentage from delta
 	now := time.Now()
@@ -126,86 +120,14 @@ func readProcessCPUTime() uint64 {
 	return utime + stime
 }
 
-// readMemoryRSS reads VmRSS from /proc/self/status.
-func readMemoryRSS() uint64 {
-	file, err := os.Open("/proc/self/status")
-	if err != nil {
-		return 0
+// logMemoryReadError reports transitions without repeating identical failures.
+func logMemoryReadError(message string, err error, previous *string) {
+	if err == nil {
+		*previous = ""
+		return
 	}
-	defer file.Close()
-
-	scanner := bufio.NewScanner(file)
-	for scanner.Scan() {
-		line := scanner.Text()
-		if strings.HasPrefix(line, "VmRSS:") {
-			fields := strings.Fields(line)
-			if len(fields) >= 2 {
-				val, err := strconv.ParseUint(fields[1], 10, 64)
-				if err == nil {
-					// VmRSS is in kB, convert to bytes
-					return val * 1024
-				}
-			}
-			break
-		}
+	if text := err.Error(); text != *previous {
+		logger.Debug(message, "error", err)
+		*previous = text
 	}
-
-	return 0
-}
-
-// readCgroupMemoryLimit reads memory limit from cgroup.
-// Tries cgroup v2 first, then falls back to cgroup v1.
-func readCgroupMemoryLimit() uint64 {
-	// Try cgroup v2 (unified hierarchy)
-	if limit := readCgroupV2MemoryLimit(); limit > 0 {
-		return limit
-	}
-
-	// Try cgroup v1
-	if limit := readCgroupV1MemoryLimit(); limit > 0 {
-		return limit
-	}
-
-	return 0
-}
-
-// readCgroupV2MemoryLimit reads memory.max from cgroup v2.
-func readCgroupV2MemoryLimit() uint64 {
-	data, err := os.ReadFile("/sys/fs/cgroup/memory.max")
-	if err != nil {
-		return 0
-	}
-
-	s := strings.TrimSpace(string(data))
-	if s == "max" {
-		return 0 // No limit
-	}
-
-	val, err := strconv.ParseUint(s, 10, 64)
-	if err != nil {
-		return 0
-	}
-
-	return val
-}
-
-// readCgroupV1MemoryLimit reads memory.limit_in_bytes from cgroup v1.
-func readCgroupV1MemoryLimit() uint64 {
-	data, err := os.ReadFile("/sys/fs/cgroup/memory/memory.limit_in_bytes")
-	if err != nil {
-		return 0
-	}
-
-	s := strings.TrimSpace(string(data))
-	val, err := strconv.ParseUint(s, 10, 64)
-	if err != nil {
-		return 0
-	}
-
-	// Very large values indicate no limit (usually 9223372036854771712)
-	if val > 1<<62 {
-		return 0
-	}
-
-	return val
 }

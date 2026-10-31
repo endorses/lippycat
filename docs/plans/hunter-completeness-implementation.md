@@ -917,6 +917,7 @@ Primary modules: [hunter statistics](../../internal/pkg/hunter/stats),
 - [x] Synchronize overflow-buffer sequence/stat snapshots with concurrent reads and writes so pending counts remain coherent without a data race.
 - [ ] Publish metric epoch, units, scope, availability and saturation where existing wire fields are insufficient. Use the controlled snapshot barrier to compare heartbeat/batch definitions.
 - [ ] Preserve coherent CPU/RSS/capacity/timestamp sampling and unavailable first CPU sample. Resolve current memory cgroup membership/ancestor limits and changes; distinguish failed RSS/limit reads from measured zero.
+- [x] Refresh Linux memory membership and applicable visible v1/v2 ancestor limits each sample; propagate explicit RSS availability and finite/unlimited/unavailable limit state through hunter, tap, processor and TUI status without cached stale values.
 - [ ] Keep reliable progress, attempts/replays, duplicate receipts, retained age/bytes, loss coverage and fault/uncertainty separate; telemetry must never mutate ownership. Handle wall-clock changes and unknown restored age explicitly.
 - [ ] Distinguish count-only event loss before identity allocation from exact range coverage afterward; retain terminal pending loss visibility even when no later ordinary event is produced.
 - [ ] Implement fault-aware health for connecting, negotiating, ready, retry/cooldown, stopping and terminal failure. A successful heartbeat cannot erase capture/auth/authority/durability failure.
@@ -3448,3 +3449,95 @@ the new paragraph verified in all three rendered editions. No dependencies,
 settings/defaults or wire formats change. CUDA hardware/link, live NIC and native
 Windows execution are not claimed. Broader ownership, parser allocation and
 authority requirements remain open.
+
+### Fresh memory hierarchy samples and explicit availability
+
+Compatibility decision: keep `HunterStats.memory_rss_bytes` (8) and
+`memory_limit_bytes` (9), and add `memory_rss_available` (44) plus
+`memory_limit_state` (45: unavailable=0, unlimited=1, finite=2). The zero enum value
+is unknown/unavailable for older senders. Old peers ignore the additive fields;
+new processors preserve them through heartbeat, status and topology, clearing them
+when an older sender supplies a replacement sample. Positive legacy values retain
+their existing display behavior; missing availability does not establish a known
+zero or an unlimited hierarchy. No durable format or transport negotiation changes.
+
+The shared collector rereads Linux RSS, membership, mounts and applicable visible
+ancestor limits on each sample. V1 memory membership takes precedence on hybrid
+hosts, and v1 ancestors contribute only when `memory.use_hierarchy` enables their
+accounting. V2 uses the minimum applicable visible `memory.max`. Root/subtree
+mapping is validated without guessing an unrelated namespace mount. RSS validates
+kB units and checked multiplication. Missing/malformed/permission failures clear
+their independent values; measured zero, finite zero and unlimited remain distinct.
+Debug diagnostics report changing failure causes without repeating an unchanged
+failure every tick. Unsupported non-Linux RSS remains unavailable; Go `runtime.Sys`
+is no longer labeled resident memory. V1 limits in 32-bit userspace remain explicitly
+unavailable because kernel word size cannot safely be inferred from Go int width.
+RSS and v2 sampling are unaffected by that limitation.
+
+The source rules follow the kernel's [v2 hierarchy documentation](https://cdn.kernel.org/doc/html/latest/admin-guide/cgroup-v2.html)
+and [v1 hierarchy accounting](https://www.kernel.org/doc/html/latest/admin-guide/cgroup-v1/memory.html#hierarchy-support).
+Hidden ancestors are outside the visible measurement. These are sampled limits,
+not free-memory or process-specific memory reservations. The existing sampling
+interval, display thresholds and node-health rules do not change.
+
+Tests cover refreshed membership/mount/limits, ancestor minima and v1 applicability,
+hybrid hosts, unavailable/unlimited/finite-zero states, RSS zero and failure,
+malformed/escaped/outside-hierarchy paths and independent failure clearing. Status
+checks follow actual hunter snapshots, tap source snapshots, processor status and
+topology, remote conversion and all TUI topology entry points. TUI checks separate
+measured zero from unavailable and suppress utilization without a valid denominator.
+Broader CPU failure, counters, health and offline-source work remain open.
+
+The generated management schema retains the baseline generator versions:
+[protoc 36.2](https://github.com/protocolbuffers/protobuf/releases/tag/v36.2)
+and [protoc-gen-go 1.36.12](https://github.com/protocolbuffers/protobuf-go/releases/tag/v1.36.12),
+checked as current stable releases. Tools were built/extracted into task-owned
+temporary storage; the protoc archive digest was verified against official
+release metadata. Existing project runtime dependencies remain unchanged.
+Wire tests round-trip finite zero, unlimited/unavailable and future enum values,
+and simulate an older sender omitting the additive fields without losing legacy
+numeric values.
+
+### Offline-source integration prerequisites rechecked
+
+Phase 11 remains open. The current ordered-stream/repeated APIs heap-merge
+capture timestamps, reject backward times and permit unlimited repeats with
+zero; they do not implement finite argument-order hunter replay. Reuse the
+cursor/readers through a sequential visitor with frozen reader budgets, source
+provenance independent of optional backing storage, and high-water expiry.
+The current PCAPNG reader still rejects multiple sections/interfaces. Hunter
+capture uses live interfaces, and hunter completion waits on cancellation;
+finite replay needs source-result publication plus processing/transport drain
+barriers before shutdown. Queue closure alone does not prove final transport
+handoff. The existing event runtime has expiry/EOF/reset hooks, but replay must
+also disable live expiry and coordinate per-pass state reset. Adding file flags
+without these boundaries would not complete the source implementation.
+
+Memory implementation evidence lives in
+[the Linux sampler](../../internal/pkg/sysmetrics/memory_linux.go) and its
+[deterministic fixtures](../../internal/pkg/sysmetrics/memory_linux_test.go),
+[wire compatibility tests](../../api/gen/management/memory_status_test.go),
+[processor status/topology tests](../../internal/pkg/processor/resource_metrics_test.go),
+[tap source snapshots](../../internal/pkg/processor/source/resource_metrics_test.go),
+and [TUI availability cases](../../internal/pkg/tui/components/nodesview/memory_availability_test.go).
+Explicit new availability metadata takes precedence over leftover numeric fields;
+legacy fallback applies only when availability/state are absent and both legacy
+numbers are positive. A final complete TUI race run qualifies that distinction.
+
+Validation for fresh memory samples and availability:
+`make GOFLAGS=-p=2 test build-matrix verify-no-li` passes, including integration,
+LI suites, supported non-CUDA binaries/package partitions, vetting and non-LI
+exclusion. Full affected management-schema, sysmetrics, hunter stats, processor,
+remote-capture and TUI race suites pass with `all` tags. A final complete TUI race
+run passes after tightening explicit-unavailable versus legacy numeric fallback.
+`make manual-check manual` passes with complete Catalan/German translations and
+the new paragraph verified in all three rendered editions. Windows/amd64 sysmetrics
+cross-compiles; Linux/386 fixture tests cross-compile and execute successfully on
+the current 64-bit host outside sandbox seccomp. This does not claim native Windows
+or 32-bit-kernel execution. The ordinary sandbox's managed-storage owner check and
+32-bit execution filter required authorized test execution in the normal host
+context; those reruns passed. CUDA hardware/link and live NIC checks are not claimed.
+No runtime dependency, setting/default, durable-storage or authority format changes
+are introduced. The status schema adds only the documented compatible fields.
+Broader CPU failure, counters, health, parser ownership and offline integration
+requirements remain open.

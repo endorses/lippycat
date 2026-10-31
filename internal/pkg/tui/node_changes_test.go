@@ -42,7 +42,7 @@ func TestNodeResourcesPreservedAcrossTopologyConversions(t *testing.T) {
 			m := nodeChangeModel()
 			hunter := &management.ConnectedHunter{HunterId: "edge", Stats: &management.HunterStats{
 				CpuPercent: 180, CpuCapacityCores: 2, MetricsSampleTimeNs: 123,
-				MemoryRssBytes: 900, MemoryLimitBytes: 1000,
+				MemoryRssBytes: 900, MemoryLimitBytes: 1000, MemoryRssAvailable: true, MemoryLimitState: management.MemoryLimitState_MEMORY_LIMIT_FINITE,
 			}}
 			owner := "root"
 			switch path {
@@ -67,6 +67,8 @@ func TestNodeResourcesPreservedAcrossTopologyConversions(t *testing.T) {
 			require.EqualValues(t, 123, actual.MetricsSampleTimeNS)
 			require.Equal(t, 180.0, actual.CPUPercent)
 			require.EqualValues(t, 1000, actual.MemoryLimitBytes)
+			require.True(t, actual.MemoryRSSAvailable)
+			require.Equal(t, management.MemoryLimitState_MEMORY_LIMIT_FINITE, actual.MemoryLimitState)
 		})
 	}
 }

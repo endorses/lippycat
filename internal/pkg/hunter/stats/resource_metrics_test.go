@@ -14,7 +14,7 @@ func TestResourceMetricsRemainOneSampleInHeartbeat(t *testing.T) {
 	c := New()
 	require.Zero(t, c.ToProto(0).CpuCapacityCores)
 	require.Zero(t, c.ToProto(0).MetricsSampleTimeNs)
-	a := sysmetrics.Metrics{CPUPercent: 120, CPUCapacityCores: 1.5, MemoryRSSBytes: 750, MemoryLimitBytes: 1000, SampleTimeNS: 123}
+	a := sysmetrics.Metrics{CPUPercent: 120, CPUCapacityCores: 1.5, MemoryRSSBytes: 750, MemoryRSSAvailable: true, MemoryLimitState: sysmetrics.MemoryLimitFinite, MemoryLimitBytes: 1000, SampleTimeNS: 123}
 	b := sysmetrics.Metrics{CPUPercent: 240, CPUCapacityCores: 3, MemoryRSSBytes: 1500, MemoryLimitBytes: 2000, SampleTimeNS: 456}
 	c.SetSystemMetrics(a)
 	var wg sync.WaitGroup
@@ -38,5 +38,7 @@ func TestResourceMetricsRemainOneSampleInHeartbeat(t *testing.T) {
 		require.Equal(t, want.CPUCapacityCores, got.CpuCapacityCores)
 		require.Equal(t, want.MemoryRSSBytes, got.MemoryRssBytes)
 		require.Equal(t, want.MemoryLimitBytes, got.MemoryLimitBytes)
+		require.Equal(t, want.MemoryRSSAvailable, got.MemoryRssAvailable)
+		require.EqualValues(t, want.MemoryLimitState, got.MemoryLimitState)
 	}
 }

@@ -16,7 +16,10 @@ func TestResourceMetricsSurviveProcessorStatusAndTopology(t *testing.T) {
 	_, err = p.RegisterHunter(context.Background(), &management.HunterRegistration{HunterId: "edge", Hostname: "host"})
 	require.NoError(t, err)
 	for _, stats := range []*management.HunterStats{
-		{CpuPercent: 240, CpuCapacityCores: 3.5, MetricsSampleTimeNs: 123, MemoryRssBytes: 750, MemoryLimitBytes: 1000},
+		{CpuPercent: 240, CpuCapacityCores: 3.5, MetricsSampleTimeNs: 123, MemoryRssBytes: 750, MemoryRssAvailable: true, MemoryLimitState: management.MemoryLimitState_MEMORY_LIMIT_FINITE, MemoryLimitBytes: 1000},
+		{MemoryRssAvailable: true, MemoryLimitState: management.MemoryLimitState_MEMORY_LIMIT_UNLIMITED},
+		{MemoryRssAvailable: true, MemoryLimitState: management.MemoryLimitState_MEMORY_LIMIT_FINITE}, // finite zero
+		{MemoryLimitState: management.MemoryLimitState_MEMORY_LIMIT_UNAVAILABLE},
 		{CpuPercent: 120, MemoryRssBytes: 500, MemoryLimitBytes: 1000}, // Older peer after reconnect/downgrade.
 	} {
 		p.hunterManager.UpdateHeartbeat("edge", 1000, management.HunterStatus_STATUS_HEALTHY, stats)
@@ -32,6 +35,8 @@ func TestResourceMetricsSurviveProcessorStatusAndTopology(t *testing.T) {
 			require.Equal(t, stats.MetricsSampleTimeNs, got.MetricsSampleTimeNs, "status query must preserve actual sample identity")
 			require.Equal(t, stats.MemoryRssBytes, got.MemoryRssBytes)
 			require.Equal(t, stats.MemoryLimitBytes, got.MemoryLimitBytes)
+			require.Equal(t, stats.MemoryRssAvailable, got.MemoryRssAvailable)
+			require.Equal(t, stats.MemoryLimitState, got.MemoryLimitState)
 		}
 	}
 }

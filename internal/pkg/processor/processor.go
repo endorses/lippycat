@@ -1197,6 +1197,8 @@ func (p *Processor) SynthesizeVirtualHunter() *management.ConnectedHunter {
 			MetricsSampleTimeNs:           stats.MetricsSampleTimeNS,
 			MemoryRssBytes:                stats.MemoryRSSBytes,
 			MemoryLimitBytes:              stats.MemoryLimitBytes,
+			MemoryRssAvailable:            stats.MemoryRSSAvailable,
+			MemoryLimitState:              management.MemoryLimitState(stats.MemoryLimitState),
 			RtpOwnershipUnresolved:        stats.RTPOwnershipUnresolved,
 			RtpOwnershipAmbiguous:         stats.RTPOwnershipAmbiguous,
 			IdentityInheritanceSuppressed: stats.IdentityInheritanceSuppressed,

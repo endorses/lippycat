@@ -176,9 +176,11 @@ type Stats struct {
 	MetricsSampleTimeNS int64
 
 	// MemoryRSSBytes is the process resident set size in bytes
-	MemoryRSSBytes uint64
+	MemoryRSSBytes     uint64
+	MemoryRSSAvailable bool
+	MemoryLimitState   sysmetrics.MemoryLimitState
 
-	// MemoryLimitBytes is the memory limit from cgroup (0 if unavailable)
+	// MemoryLimitBytes is the cgroup limit; interpret zero using MemoryLimitState
 	MemoryLimitBytes uint64
 }
 
@@ -291,6 +293,8 @@ func (s *AtomicStats) Snapshot() Stats {
 		MetricsSampleTimeNS:           metrics.SampleTimeNS,
 		MemoryRSSBytes:                metrics.MemoryRSSBytes,
 		MemoryLimitBytes:              metrics.MemoryLimitBytes,
+		MemoryRSSAvailable:            metrics.MemoryRSSAvailable,
+		MemoryLimitState:              metrics.MemoryLimitState,
 	}
 }
 

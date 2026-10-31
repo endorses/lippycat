@@ -220,6 +220,8 @@ ancestors; it is not a guaranteed CPU reservation. RAM color compares process RS
 with the reported cgroup memory limit. This is an approximate process-to-limit
 ratio: it excludes other memory charged to the cgroup.
 
+Linux memory samples refresh RSS, cgroup membership and applicable visible ancestor limits on every collection. A failed read clears that measurement rather than retaining an earlier value. `memory_rss_available` distinguishes measured zero RSS from unavailable RSS; `memory_limit_state` distinguishes unavailable, unlimited and finite limits, including a finite zero. The Nodes view shows measured zero RSS as `0` and unavailable zero as `-`; legacy positive values remain displayable. Memory utilization needs a positive finite limit. Ancestors hidden by the namespace cannot be measured; unresolvable paths are unavailable. On cgroup v1, ancestor limits apply only with hierarchy accounting enabled. V1 limits are unavailable in 32-bit processes because kernel word size is ambiguous; RSS and v2 sampling remain supported. Platforms without an RSS backend report unavailable memory instead of substituting Go runtime allocation.
+
 Both metrics share the validated percentage thresholds
 `watch.nodes_resources.elevated` (default 70) and `watch.nodes_resources.high`
 (default 90). Values must be finite and satisfy 0 < elevated < high <= 100;

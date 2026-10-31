@@ -510,7 +510,9 @@ type HunterInfo struct {
 	CPUCapacityCores             float64 // Effective visible CPU capacity; zero if unknown/older peer
 	MetricsSampleTimeNS          int64   // CPU/memory sample Unix nanoseconds; zero if unknown/older peer
 	MemoryRSSBytes               uint64  // Process resident set size in bytes
-	MemoryLimitBytes             uint64  // Memory limit from cgroup (0 if unavailable)
+	MemoryRSSAvailable           bool
+	MemoryLimitState             management.MemoryLimitState
+	MemoryLimitBytes             uint64 // Memory limit from cgroup; interpret zero using MemoryLimitState
 	Interfaces                   []string
 	ProcessorAddr                string                         // Address of processor this hunter belongs to
 	Capabilities                 *management.HunterCapabilities // Hunter capabilities (filter types, etc.)

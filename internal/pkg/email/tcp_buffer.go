@@ -49,6 +49,8 @@ type MailBufferSession struct {
 	abortHook            func(string)
 	hookCalled           bool
 	failedReason         string
+	failedReasonBytes    int
+	abortCallbacks       uint8 // at most the first notification and one late hook
 }
 
 func (s *MailBufferSession) ID() uint64 {
@@ -65,9 +67,10 @@ func (s *MailBufferSession) Key() MailSessionKey {
 }
 
 type mailBufferLoss struct {
-	reason  string
-	packets uint64
-	hook    func(string)
+	callbackOwner *MailBufferSession // pins the session through callback execution
+	reason        string
+	packets       uint64
+	hook          func(string)
 }
 
 // MailBufferStore owns every generation and detached forwarding lease. No
@@ -165,6 +168,14 @@ func (s *MailBufferStore) SetLossHandler(handler func(string, uint64)) {
 func (s *MailBufferStore) unlockNotify(events []mailBufferLoss) {
 	handler := s.onLoss
 	s.mu.Unlock()
+	// Also release notifications skipped when an earlier callback panics.
+	defer func() {
+		for _, e := range events {
+			if e.callbackOwner != nil {
+				s.releaseAbortCallback(e.callbackOwner)
+			}
+		}
+	}()
 	for _, e := range events {
 		if e.hook != nil {
 			e.hook(e.reason)
@@ -437,7 +448,8 @@ func (s *MailBufferStore) Buffer(session *MailBufferSession, info capture.Packet
 	// Detach raw decoder backing before an asynchronous parser/forwarder can
 	// outlive the capture backend's reusable frame. Immutable provenance objects
 	// remain shared; mutable metadata slices are detached.
-	owned := append([]byte(nil), info.Packet.Data()...)
+	owned := make([]byte, len(info.Packet.Data()))
+	copy(owned, info.Packet.Data())
 	var decoder gopacket.Decoder = info.LinkType
 	if info.LinkType == 0 {
 		decoder = gopacket.LayerTypePayload
@@ -448,7 +460,10 @@ func (s *MailBufferStore) Buffer(session *MailBufferSession, info capture.Packet
 	packet := gopacket.NewPacket(owned, decoder, gopacket.DecodeOptions{NoCopy: true})
 	if metadata := info.Packet.Metadata(); metadata != nil {
 		*packet.Metadata() = *metadata
-		packet.Metadata().AncillaryData = append([]any(nil), metadata.AncillaryData...)
+		if metadata.AncillaryData != nil {
+			packet.Metadata().AncillaryData = make([]any, len(metadata.AncillaryData))
+			copy(packet.Metadata().AncillaryData, metadata.AncillaryData)
+		}
 	}
 	info.Packet = packet
 	info.Interface = strings.Clone(info.Interface)
@@ -521,7 +536,7 @@ func (s *MailBufferStore) dropQueuedLocked(session *MailBufferSession, lost bool
 	return uint64(count)
 }
 func (s *MailBufferStore) retireLocked(session *MailBufferSession) {
-	if !session.registered || !session.ended || session.workers != 0 || session.leases != 0 || session.metadataReservations != 0 || session.admissions != 0 {
+	if !session.registered || !session.ended || session.workers != 0 || session.leases != 0 || session.metadataReservations != 0 || session.admissions != 0 || session.abortCallbacks != 0 {
 		return
 	}
 	s.dropQueuedLocked(session, false)
@@ -535,6 +550,8 @@ func (s *MailBufferStore) retireLocked(session *MailBufferSession) {
 	}
 	session.previous, session.next = nil, nil
 	session.registered = false
+	s.releaseMetadataLocked(session, session.failedReasonBytes)
+	session.failedReason, session.failedReasonBytes = "", 0
 	session.heldBytes -= session.sessionBytes
 	s.stats.RetainedBytes -= session.sessionBytes
 	s.stats.RetainedMetadataBytes -= session.sessionBytes
@@ -542,6 +559,47 @@ func (s *MailBufferStore) retireLocked(session *MailBufferSession) {
 	session.sessionBytes = 0
 	s.stats.ActiveBuffers--
 }
+
+// mailStaticAbortReason returns canonical literals, never caller-owned text.
+func mailStaticAbortReason(reason string) string {
+	switch reason {
+	case "packet_limit":
+		return "packet_limit"
+	case "queue_limit":
+		return "queue_limit"
+	case "metadata_limit":
+		return "metadata_limit"
+	case "selection_limit":
+		return "selection_limit"
+	case "ownership_limit":
+		return "ownership_limit"
+	case "worker_limit":
+		return "worker_limit"
+	case "integrity":
+		return "integrity"
+	case "ownership_invalid":
+		return "ownership_invalid"
+	case "selection_invalid":
+		return "selection_invalid"
+	case "transaction_boundary":
+		return "transaction_boundary"
+	case "parser_end":
+		return "parser_end"
+	case "session_expired":
+		return "session_expired"
+	case "store_closed":
+		return "store_closed"
+	case "forwarder_unavailable":
+		return "forwarder_unavailable"
+	case "packet_metadata":
+		return "packet_metadata"
+	case "session_aborted":
+		return "session_aborted"
+	default:
+		return ""
+	}
+}
+
 func (s *MailBufferStore) abortLocked(session *MailBufferSession, reason string, events *[]mailBufferLoss) {
 	if session.failed {
 		return
@@ -549,13 +607,27 @@ func (s *MailBufferStore) abortLocked(session *MailBufferSession, reason string,
 	session.failed = true
 	// Classify the actual first cause before legacy callback text bounding.
 	s.stats.AbortReasons.record(reason)
-	if session.graph != nil {
-		session.graph.close()
-	}
+	// Reserve the first callback reason against the still-live owners before
+	// cloning it or reclaiming queued originals and graph metadata. Capacity
+	// freed by this abort cannot retroactively authorize retained caller text.
 	if len(reason) > s.cfg.MaxContentBytes {
 		reason = "session_aborted"
 	}
-	session.failedReason = strings.Clone(reason)
+	if fixed := mailStaticAbortReason(reason); fixed != "" {
+		reason = fixed
+		session.failedReason = fixed
+	} else if !s.metadataFitsLocked(session, len(reason)) {
+		reason = "session_aborted"
+		session.failedReason = reason // static fallback needs no retained allocation
+	} else {
+		s.chargeMetadataLocked(session, len(reason))
+		session.failedReasonBytes = len(reason)
+		session.failedReason = strings.Clone(reason)
+		reason = session.failedReason
+	}
+	if session.graph != nil {
+		session.graph.close()
+	}
 	var hook func(string)
 	if session.abortHook != nil && !session.hookCalled {
 		hook = session.abortHook
@@ -563,7 +635,8 @@ func (s *MailBufferStore) abortLocked(session *MailBufferSession, reason string,
 	}
 	s.stats.AbortedSessions++
 	lost := s.dropQueuedLocked(session, true)
-	*events = append(*events, mailBufferLoss{reason: reason, packets: lost, hook: hook})
+	session.abortCallbacks++
+	*events = append(*events, mailBufferLoss{callbackOwner: session, reason: reason, packets: lost, hook: hook})
 }
 
 // AbortWithIncoming includes originals rejected by native preflight before raw
@@ -604,11 +677,22 @@ func (s *MailBufferStore) SetAbortHandler(session *MailBufferSession, handler fu
 	reason := session.failedReason
 	if invoke {
 		session.hookCalled = true
+		session.abortCallbacks++
 	}
 	s.mu.Unlock()
 	if invoke {
+		defer s.releaseAbortCallback(session)
 		handler(reason)
 	}
+}
+
+// Only the first abort notification and its once-only hook can acquire these
+// pins. Neither callback runs with the store lock held.
+func (s *MailBufferStore) releaseAbortCallback(session *MailBufferSession) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	session.abortCallbacks--
+	s.retireLocked(session)
 }
 
 func (s *MailBufferStore) Discard(session *MailBufferSession) { s.DiscardMatching(session, nil) }

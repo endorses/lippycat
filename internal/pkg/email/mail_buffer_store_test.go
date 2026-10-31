@@ -82,24 +82,31 @@ func TestMailBufferOwnsRawBytesAndCaptureMetadata(t *testing.T) {
 	store := mailStore(t, MailBufferConfig{})
 	scope := mailScope(t, "capture0")
 	session := store.Open(MailSessionKey{Scope: scope, Flow: "flow"}, time.Unix(100, 0))
-	info := mailStorePacket("original")
+	info := mailStorePacket("original!")
 	info.ObservationScope = scope
 	info.SourcePath = "capture.pcap"
 	info.SourceSequence = 7
 	capture.StampObservationScope(info.Packet, scope)
 	capture.StampCapturePolicy(info.Packet, 9)
+	// Seventeen ancillary entries and nine raw bytes expose append growth
+	// headroom; retained copies must not pin capacity beyond their length.
+	for range 14 {
+		info.Packet.Metadata().AncillaryData = append(info.Packet.Metadata().AncillaryData, nil)
+	}
 	info.Packet.Metadata().AncillaryData = append(info.Packet.Metadata().AncillaryData, "original metadata")
 	timestamp := info.Packet.Metadata().Timestamp
 	require.True(t, store.Buffer(session, info, time.Unix(100, 0)))
-	copy(info.Packet.Data(), "mutated!")
+	copy(info.Packet.Data(), "mutated!!")
 	info.Packet.Metadata().Timestamp = time.Unix(999, 0)
 	info.Packet.Metadata().AncillaryData[len(info.Packet.Metadata().AncillaryData)-1] = "changed metadata"
 	lease := store.Acquire(session, 0)
 	require.NotNil(t, lease)
 	owned := lease.Packets()[0]
-	require.Equal(t, "original", string(owned.Packet.Data()))
+	require.Equal(t, "original!", string(owned.Packet.Data()))
+	require.Equal(t, len(owned.Packet.Data()), cap(owned.Packet.Data()))
+	require.Equal(t, len(owned.Packet.Metadata().AncillaryData), cap(owned.Packet.Metadata().AncillaryData))
 	require.Equal(t, timestamp, owned.Packet.Metadata().Timestamp)
-	require.Equal(t, 12, owned.Packet.Metadata().Length)
+	require.Equal(t, 13, owned.Packet.Metadata().Length)
 	require.Equal(t, "original metadata", owned.Packet.Metadata().AncillaryData[len(owned.Packet.Metadata().AncillaryData)-1])
 	require.Equal(t, scope, capture.PacketObservationScope(owned.Packet))
 	require.Equal(t, uint64(9), capture.CapturePolicyGeneration(owned.Packet))

@@ -89,7 +89,11 @@ func TestMailSessionIdentityRemainsUntilLastOwner(t *testing.T) {
 			store.WorkerDone(session)
 			lease.Release()
 			require.Equal(t, base, store.Stats().RetainedSessionBytes, "metadata still pins the identity")
-			require.Equal(t, base+3, store.Stats().RetainedMetadataBytes)
+			reasonBytes := uint64(0)
+			if reason == "abort" {
+				reasonBytes = uint64(len("fixture_failure"))
+			}
+			require.Equal(t, base+3+reasonBytes, store.Stats().RetainedMetadataBytes)
 			reservation.Release()
 			require.Zero(t, store.Stats().ActiveBuffers)
 			require.Zero(t, store.Stats().RetainedSessionBytes)

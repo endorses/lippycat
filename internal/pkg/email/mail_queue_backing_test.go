@@ -122,6 +122,9 @@ func TestMailLegacySplitTransfersExactArrayChargeUntilLeaseRelease(t *testing.T)
 				store.End(session)
 			}
 			remainingBytes, remainingRaw := 0, 0
+			if terminal == "abort" {
+				remainingBytes = len("cancelled")
+			}
 			if terminal == "end" {
 				remainingBytes = mailQueueBytes(t, 2)
 				remainingRaw = 2

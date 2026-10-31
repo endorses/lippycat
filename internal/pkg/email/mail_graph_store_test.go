@@ -216,7 +216,7 @@ func TestMailGraphStoreIndependentCopyStaysChargedAcrossAbort(t *testing.T) {
 	snapshot := s.Stats()
 	require.Zero(t, snapshot.TotalPackets)
 	require.Zero(t, snapshot.RetainedSelectionBytes, "original selection charge ended on abort")
-	expected := 16 + int(unsafe.Sizeof(mailGraphIndependentSnapshot{})) + int(unsafe.Sizeof(MailMetadataReservation{}))
+	expected := 16 + int(unsafe.Sizeof(mailGraphIndependentSnapshot{})) + int(unsafe.Sizeof(MailMetadataReservation{})) + len("test integrity failure")
 	require.EqualValues(t, uint64(expected)+mailSessionBytes(session.Key()), snapshot.RetainedMetadataBytes, "independent input remains reserved while external selection is blocked")
 	require.EqualValues(t, uint64(expected)+mailSessionBytes(session.Key()), snapshot.RetainedBytes)
 	require.Equal(t, 1, snapshot.ActiveBuffers)

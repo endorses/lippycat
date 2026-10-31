@@ -145,6 +145,8 @@ configured local positive selector or an applicable capture/LI restriction.
 - [x] Reserve legacy common evidence before the first and every replacement intersection, keep old/new results charged together, validate each offered bound and transfer final evidence to lease selection custody without duplicating charges.
 - [x] Expose fixed first-session-abort reason counters with store lifetime and session units; preserve the first cause, group unknown text without retaining labels and saturate counts with a sticky marker.
 - [x] Reserve fixed session descriptors and retained identity text before admission against session/aggregate byte envelopes; use an intrusive registered-session list, retain charges through final owner release and expose the session subportion separately from parser/proof content.
+- [x] Reserve retained abort callback text before cloning under existing content/session/aggregate limits, use static recognized reasons at exhaustion and retain dynamic text through notification completion and final session retirement.
+- [x] Preserve exact raw and ancillary slice capacity while cloning retained originals; verify mutation isolation without relying on append growth headroom.
 - [ ] Charge original records, range descriptors, owner records, owner-original links, terminal summaries, grouped proofs and retained metadata before allocation. Reuse existing session/producer envelopes and document each scope; add a setting only if an existing envelope cannot express the required bound.
 - [x] Keep original payload charged once even when several owners reference it. Share immutable owner summaries by reference and retain their reservations while queued callbacks or leases can still use them.
 - [x] Bound owner/link growth independently of packet count: one packet can contain many SMTP commands. Check multiplication, offset and counter overflow before mutation.
@@ -798,3 +800,73 @@ non-LI exclusion. Affected email, hunter and pipeline packages pass race tests
 with `all` tags. `make manual-check manual` passes for the English, German and
 Catalan editions, with the new session-accounting paragraph present in rebuilt
 output. CUDA device/link, live NIC and native Windows execution are not claimed.
+
+### Remaining per-original backing work
+
+The store's raw-byte reservation currently measures `len(Packet.Data())`.
+Packet retention also includes cloned interface/source-path text, immutable scope
+text, provenance descriptors and ancillary arrays, RADIUS observations, and the
+packet decoder's retained layers and application objects. Those charges must
+follow the original through queue compaction, graph detachment and legacy leases;
+recomputing raw length at each transfer cannot preserve a complete backing charge.
+
+- [ ] Introduce an owned-original representation with an immutable retained-size contract; use that charge in buffer admission, discard, graph acquisition and legacy acquisition/release.
+- [ ] Reserve source identity/provenance metadata before cloning and define ownership of ancillary elements and RADIUS backing. Preserve immutable source facts and detach mutable backing rather than silently dropping it.
+- [ ] Bound retained decoder allocations for all supported link types, IP/TCP options, IPv6 extensions, nested frames, application records and decode failures. Do not use a raw-length estimate as exact accounting.
+- [ ] Qualify metadata refusal before construction, overlapping admission, detached callbacks, abort and final retirement under the existing configured byte envelopes.
+
+The existing offline decoder's plain-packet fast path falls back to eager
+gopacket decoding for other inputs. Reusing that path alone would leave its
+fallback allocations unaccounted. Re-decoding raw bytes in packet getters would
+move allocations into callbacks and would not establish a reservation contract.
+A complete solution must cover those paths as well as ordinary Ethernet/TCP.
+
+The current `GetBufferStats` API exposes these gauges in process; production
+native SMTP does not yet publish them to operator diagnostics. The older
+`smtpStreamFactory` periodic log belongs to a different factory and does not
+cover `hunterMailFactory`. The native cleanup ticker and final shutdown provide
+existing local sampling points; remote hunter status has no generic diagnostic
+map and would require a separate wire change.
+
+- [ ] Publish safe native SMTP snapshots through the existing debug logging controls, outside ingress/store locks, and verify periodic/final sampling, disabled logging, retained leases and absence of content or arbitrary reason labels.
+
+### Abort callback ownership and retained text
+
+First-abort callback text now has an explicit reservation. Recognized reasons
+use canonical static literals, so an exhausted envelope cannot require cloning a
+label or retain caller-owned backing. Other bounded text reserves content,
+session and aggregate bytes before cloning, while queued originals and graph
+metadata are still live. If it does not fit, the callback receives the existing
+static `session_aborted` fallback. The original first cause still determines the
+fixed diagnostic counter; fallback does not rewrite or duplicate that cause.
+The existing maximum text-length check remains in effect.
+
+First abort notifications and once-only late hooks pin their session through
+callback execution, including static-reason callbacks. At most those two pins
+can coexist. Callbacks continue outside the store lock; concurrent End, expiry,
+close and other owner releases cannot uncharge their session or dynamic text
+early. Deferred cleanup releases every event's pin if an earlier callback
+panics, including events the callback loop has not reached. The last owner
+releases dynamic text and session identity exactly once.
+
+Raw and ancillary-array copies now use exact-length allocations and copy, so
+append capacity growth cannot retain extra slice headroom. The ownership test
+uses non-aligned lengths, mutates source bytes/metadata after admission and
+checks preserved capture facts and exact capacities. This does not account for
+all decoder objects or ancillary referents; the remaining backing work above
+remains required.
+
+Focused tests cover exact and one-byte-short content/session/aggregate budgets,
+allocation-free fallback, canonical strings under full envelopes, refusal before
+abort reclamation, late registration, first cause, blocked hook/loss callbacks,
+overlapping notification/late-hook pins, panic cleanup and final retirement.
+Targeted race tests pass three repetitions. Independent review found no
+additional actionable issue within this change's callback/accounting scope.
+
+Validation for callback ownership and exact-capacity copies:
+`make GOFLAGS=-p=2 test build-matrix verify-no-li` passes, including integration,
+LI suites, supported non-CUDA binaries/package partitions, vetting and non-LI
+exclusion. The complete affected email, hunter and pipeline race suites pass
+with `all` tags. No dependency, default, CLI setting or wire format changes are
+introduced. CUDA device/link, live NIC and native Windows execution are not
+claimed. The broader packet-backing and operator-diagnostics tasks remain open.

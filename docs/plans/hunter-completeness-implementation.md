@@ -843,6 +843,7 @@ Primary modules: [hunter protocol setup](../../cmd/hunt),
 - [x] Reserve SMTP packet/selection array capacity across old/new queue replacement and legacy lease splits; retain full graph-tail backing and detached lease charges through external release. Size scope-key text without allocating decoded layers.
 - [x] Reserve legacy SMTP common proof intersections before allocation, including old/new overlap and first-contributor copying; transfer final charge to lease selection custody and expose bounded first-abort session counters without diagnostic content labels.
 - [x] Reserve SMTP session descriptor and retained identity footprint before allocation; keep its session/aggregate charge through final owner retirement, replace uncharged map backing with an intrusive registry and expose fixed session bytes separately from content.
+- [x] Bound retained SMTP abort callback text through final callback/session retirement and preserve exact-capacity raw/ancillary copies without weakening first-cause diagnostics.
 - [x] Qualify native shared-original attribution at real LI manager task lookup using explicit synthetic mappings, preserving common-only task claims and leaving unsupported SMTP delivery and signed authority qualification explicit.
 - [x] Serialize packet batch detachment through final selection release and custody admission so concurrent timer/parser flushes preserve original order; keep release outside the batching mutex and prove ordering at blocked-release barriers for sink and queue outputs.
 - [ ] Support indivisible raw packets contributing to multiple SMTP transactions without leaking later bytes, losing contributor evidence or reviving selection after a policy change.
@@ -3163,3 +3164,44 @@ non-LI exclusion. Affected email, hunter and pipeline packages pass race tests
 with `all` tags. `make manual-check manual` passes for the English, German and
 Catalan editions, with the new session-accounting paragraph present in rebuilt
 output. CUDA device/link, live NIC and native Windows execution are not claimed.
+
+### Abort callback ownership and retained text
+
+First-abort callback text now has an explicit reservation. Recognized reasons
+use canonical static literals, so an exhausted envelope cannot require cloning a
+label or retain caller-owned backing. Other bounded text reserves content,
+session and aggregate bytes before cloning, while queued originals and graph
+metadata are still live. If it does not fit, the callback receives the existing
+static `session_aborted` fallback. The original first cause still determines the
+fixed diagnostic counter; fallback does not rewrite or duplicate that cause.
+The existing maximum text-length check remains in effect.
+
+First abort notifications and once-only late hooks pin their session through
+callback execution, including static-reason callbacks. At most those two pins
+can coexist. Callbacks continue outside the store lock; concurrent End, expiry,
+close and other owner releases cannot uncharge their session or dynamic text
+early. Deferred cleanup releases every event's pin if an earlier callback
+panics, including events the callback loop has not reached. The last owner
+releases dynamic text and session identity exactly once.
+
+Raw and ancillary-array copies now use exact-length allocations and copy, so
+append capacity growth cannot retain extra slice headroom. The ownership test
+uses non-aligned lengths, mutates source bytes/metadata after admission and
+checks preserved capture facts and exact capacities. This does not account for
+all decoder objects or ancillary referents; the remaining backing work above
+remains required.
+
+Focused tests cover exact and one-byte-short content/session/aggregate budgets,
+allocation-free fallback, canonical strings under full envelopes, refusal before
+abort reclamation, late registration, first cause, blocked hook/loss callbacks,
+overlapping notification/late-hook pins, panic cleanup and final retirement.
+Targeted race tests pass three repetitions. Independent review found no
+additional actionable issue within this change's callback/accounting scope.
+
+Validation for callback ownership and exact-capacity copies:
+`make GOFLAGS=-p=2 test build-matrix verify-no-li` passes, including integration,
+LI suites, supported non-CUDA binaries/package partitions, vetting and non-LI
+exclusion. The complete affected email, hunter and pipeline race suites pass
+with `all` tags. No dependency, default, CLI setting or wire format changes are
+introduced. CUDA device/link, live NIC and native Windows execution are not
+claimed. The broader packet-backing and operator-diagnostics tasks remain open.

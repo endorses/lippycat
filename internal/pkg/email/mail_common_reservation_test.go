@@ -67,9 +67,13 @@ func TestMailCommonReservationPrecedesEachIntersectionAndTransfersToLease(t *tes
 	require.EqualValues(t, 28, stats.RetainedSelectionBytes)
 	require.EqualValues(t, 28, stats.InFlightSelectionBytes)
 	require.EqualValues(t, mailLeaseBackingBytes(t, 3)+int(session.sessionBytes), stats.RetainedMetadataBytes)
-	for _, finish := range []func(){func() { store.End(session) }, func() { store.Abort(session, "test_cancel") }, store.Close} {
+	for i, finish := range []func(){func() { store.End(session) }, func() { store.Abort(session, "test_cancel") }, store.Close} {
 		finish()
-		require.Equal(t, stats.RetainedBytes, store.Stats().RetainedBytes, "external lease keeps its reservation")
+		reasonBytes := uint64(0)
+		if i > 0 {
+			reasonBytes = uint64(len("test_cancel"))
+		}
+		require.Equal(t, stats.RetainedBytes+reasonBytes, store.Stats().RetainedBytes, "external lease and first callback reason keep their reservations")
 	}
 	lease.Release()
 	lease.Release()

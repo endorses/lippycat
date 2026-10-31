@@ -141,18 +141,22 @@ func TestMailMetadataReservationPinsTerminalSessionsAndReleasesAfterShutdown(t *
 			case "expiry":
 				store.Expire(time.Unix(11, 0))
 			}
+			reasonBytes := 0
+			if mode == "abort" {
+				reasonBytes = len("test")
+			}
 			queued := 0
 			if mode == "EOF" {
 				queued = mailQueueBytes(t, 1)
 			}
 			require.Equal(t, 1, store.Stats().ActiveBuffers)
-			require.EqualValues(t, 12+queued+int(session.sessionBytes), store.Stats().RetainedMetadataBytes)
+			require.EqualValues(t, 12+queued+reasonBytes+int(session.sessionBytes), store.Stats().RetainedMetadataBytes)
 			require.Nil(t, store.ReserveMetadata(session, 0))
 			require.False(t, reservation.Grow(0))
 			require.False(t, reservation.Grow(1))
 			require.True(t, reservation.Shrink(4))
 			require.True(t, reservation.Shrink(0))
-			require.EqualValues(t, 8+queued+int(session.sessionBytes), store.Stats().RetainedMetadataBytes)
+			require.EqualValues(t, 8+queued+reasonBytes+int(session.sessionBytes), store.Stats().RetainedMetadataBytes)
 			reservation.Release()
 			reservation.Release()
 			require.False(t, reservation.Shrink(0))

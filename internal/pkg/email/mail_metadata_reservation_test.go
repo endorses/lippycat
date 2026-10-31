@@ -88,7 +88,9 @@ func TestMailMetadataReservationAggregateAcrossSessions(t *testing.T) {
 }
 
 func TestMailMetadataReservationSharesContentHeadroomWithDetachedLease(t *testing.T) {
-	store := mailStore(t, MailBufferConfig{MaxContentBytes: 40, MaxBytes: 100, MaxSessionBytes: 100})
+	queue := mailQueueBytes(t, 1)
+	backing := mailLeaseBackingBytes(t, 1)
+	store := mailStore(t, MailBufferConfig{MaxContentBytes: 40 + queue + backing, MaxBytes: uint64(100 + queue + backing), MaxSessionBytes: uint64(100 + queue + backing)})
 	require.NoError(t, store.SetSelectionProvider(&selectionTestProvider{snapshot: func(capture.PacketInfo, int) (MailSelectionSnapshot, error) {
 		return &selectionTestSnapshot{size: 4}, nil
 	}}))
@@ -99,18 +101,18 @@ func TestMailMetadataReservationSharesContentHeadroomWithDetachedLease(t *testin
 	defer lease.Release()
 	require.EqualValues(t, 8, store.Stats().InFlightContentBytes)
 	require.EqualValues(t, 8, store.Stats().RetainedSelectionBytes)
-	reservation := store.ReserveMetadata(session, 24)
+	reservation := store.ReserveMetadata(session, 24+queue)
 	require.NotNil(t, reservation)
 	defer reservation.Release()
-	require.EqualValues(t, 36, store.Stats().RetainedBytes)
+	require.EqualValues(t, 36+queue+backing, store.Stats().RetainedBytes)
 	before := store.Stats()
 	require.Nil(t, store.ReserveMetadata(session, 1))
 	require.False(t, reservation.Grow(1))
 	require.Equal(t, before, store.Stats())
 	lease.Release()
-	require.EqualValues(t, 24, store.Stats().RetainedBytes)
-	require.True(t, reservation.Grow(16))
-	require.EqualValues(t, 40, store.Stats().RetainedMetadataBytes)
+	require.EqualValues(t, 24+queue, store.Stats().RetainedBytes)
+	require.True(t, reservation.Grow(16+backing))
+	require.EqualValues(t, 40+queue+backing, store.Stats().RetainedMetadataBytes)
 	reservation.Release()
 	require.Zero(t, store.Stats().RetainedBytes)
 }
@@ -135,14 +137,18 @@ func TestMailMetadataReservationPinsTerminalSessionsAndReleasesAfterShutdown(t *
 			case "expiry":
 				store.Expire(time.Unix(11, 0))
 			}
+			queued := 0
+			if mode == "EOF" {
+				queued = mailQueueBytes(t, 1)
+			}
 			require.Equal(t, 1, store.Stats().ActiveBuffers)
-			require.EqualValues(t, 12, store.Stats().RetainedMetadataBytes)
+			require.EqualValues(t, 12+queued, store.Stats().RetainedMetadataBytes)
 			require.Nil(t, store.ReserveMetadata(session, 0))
 			require.False(t, reservation.Grow(0))
 			require.False(t, reservation.Grow(1))
 			require.True(t, reservation.Shrink(4))
 			require.True(t, reservation.Shrink(0))
-			require.EqualValues(t, 8, store.Stats().RetainedMetadataBytes)
+			require.EqualValues(t, 8+queued, store.Stats().RetainedMetadataBytes)
 			reservation.Release()
 			reservation.Release()
 			require.False(t, reservation.Shrink(0))

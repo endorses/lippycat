@@ -106,6 +106,15 @@ func (s Scope) InterfaceName() string     { return s.interfaceName }
 func (s Scope) InputFile() string         { return s.inputFile }
 func (s Scope) IPVersion() uint8          { return s.ipVersion }
 
+// RetainedTextBytes reports the identifier and private encoded-layer byte
+// lengths without decoding or allocating. It excludes the fixed Scope
+// descriptor. Copies of a Scope share immutable text; callers accounting
+// multiple references must choose their own ownership/deduplication boundary.
+func (s Scope) RetainedTextBytes() int {
+	return len(s.nodeID) + len(s.producerSessionID) + len(s.captureEpoch) +
+		len(s.interfaceName) + len(s.inputFile) + len(s.layers)
+}
+
 // LocalKey preserves every scope fact in an exact, length-delimited namespace.
 // It is not a digest, display value, authorization, wire or storage format.
 // Encapsulation uses the owned private encoding rather than a serialization of

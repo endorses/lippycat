@@ -37,7 +37,7 @@ func TestMailGraphStoreBorrowsAndTransfersExactlyOneOriginal(t *testing.T) {
 	require.NoError(t, s.syncGraphOwnership(session, mapping, view, true))
 	require.Equal(t, charge, s.Stats().RetainedMetadataBytes)
 	require.Same(t, original, session.graph.head.info.Packet)
-	require.Equal(t, initial.RetainedBytes+charge, s.Stats().RetainedBytes)
+	require.Equal(t, initial.RetainedBytes+charge-initial.RetainedMetadataBytes, s.Stats().RetainedBytes)
 	require.NoError(t, s.resolveGraphOwner(session, 0, &types.EmailMetadata{Protocol: "SMTP"}, mailOwnerAccepted))
 	lease, err := s.acquireGraphReady(session, true)
 	require.NoError(t, err)

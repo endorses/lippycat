@@ -140,6 +140,8 @@ configured local positive selector or an applicable capture/LI restriction.
 
 - [x] Reserve pending raw spans, packet slots and provider snapshot allocation before construction; keep admission charges through provider return after termination, and bound concurrent content/session/aggregate use. Use allocation-free exact snapshot budgets for the hunter and its local wrapper.
 - [x] Expose quota-bounded graph gauges for pending shared originals, retained originals/owners/links/ranges and detached leases in the existing buffer snapshot, including closed graphs held by publication.
+- [x] Reserve complete packet/selection queue backing capacity before allocation, including simultaneous old/new arrays during growth and legacy split. Retain graph-prefix backing until the final alias is detached; transfer exact detached legacy arrays and lease descriptors through external release.
+- [x] Preflight mail scope-key text from its retained encoding without allocating decoded encapsulation layers; preserve exact key admission at the configured metadata boundary.
 - [ ] Charge original records, range descriptors, owner records, owner-original links, terminal summaries, grouped proofs and retained metadata before allocation. Reuse existing session/producer envelopes and document each scope; add a setting only if an existing envelope cannot express the required bound.
 - [x] Keep original payload charged once even when several owners reference it. Share immutable owner summaries by reference and retain their reservations while queued callbacks or leases can still use them.
 - [x] Bound owner/link growth independently of packet count: one packet can contain many SMTP commands. Check multiplication, offset and counter overflow before mutation.
@@ -168,6 +170,7 @@ claim shared-original support.
 - [ ] Exercise coalesced abandoned/replacement MAIL, previous acceptance/current replies, multiline replies, DATA rejection, resets, EOF, QUIT and STARTTLS plaintext/encrypted tails. Verify explicit outcomes for every original.
 - [ ] Cover TCP sequence wrap, identical/conflicting overlap, late retransmission after completion and after bounded history retirement, scoped tuple reuse and actual capture epoch replacement.
 - [x] Run real best-effort packet and reliable local-spool paths with the protocol email catalog and the real startup finalizer. Verify original source facts, truthful metadata, attribution, exact retained records and no duplicate custody from multiple owner completions.
+- [x] Verify actual native two/three-owner output IDs against real LI manager task lookup with explicit synthetic task mappings: disjoint owner predicates grant no shared-original task claim, a common predicate grants only its own claim, and singular originals preserve truthful owner claims. SMTP task activation/encoding remains unsupported; this does not qualify signed capture authority.
 - [ ] Verify LI handling with distinct owner rules/tasks so flat IDs cannot expose unrelated bytes; preserve ordinary-versus-signed authority separation and signed expiry/generation checks.
 - [ ] Exhaust each reservation class, cancel blocked publication and shut down with pending owners/leases. Check all releases and packet outcomes, including race checks for changed concurrent ownership.
 - [ ] Run affected shared-consumer regressions for SMTP event parsing and applicable local tap paths. Record unsupported combinations explicitly rather than claiming parity from helper presence.
@@ -652,4 +655,55 @@ admission/native proof-refusal tests pass under race ten times, forwarding
 sealing tests ten times and original STARTTLS ordering tests twenty times.
 Snapshot sizing and refusal allocation checks pass. Review found no remaining
 actionable issue in these changes. Manual content is unchanged; CUDA device/link,
+live NIC and native Windows execution are not claimed.
+
+### Queue backing ownership and task-routing boundaries
+
+The mail store now charges packet and selection array capacity through the
+existing metadata, session-byte and aggregate-byte envelopes. Queue growth uses
+checked deterministic capacities and reserves the entire new arrays while the
+old arrays remain live. Only after copying does replacement release the old
+backing charge. Compaction preserves its full capacity charge while any retained
+original remains. A graph prefix can leave a small tail referencing the original
+large allocation; that allocation remains charged until the last tail detaches,
+whose singleton lease arrays are covered by the existing graph bridge budget.
+
+Legacy classification pre-counts exact selected/remaining capacities, reserves
+both arrays plus its lease descriptor before allocation, and transfers their
+charges to the appropriate session or lease. Aborts and failed construction
+release each reservation once; external lease arrays stay charged through EOF,
+abort, store close and intentional discard until their owner releases them.
+Incoming snapshot reservations shrink only unused provider headroom before queue
+growth; the actual snapshot stays charged throughout that allocation.
+
+Scope-key sizing no longer calls an accessor that decodes and allocates a layer
+array before admission. An allocation-free retained-text accessor reports the
+actual identifier and encoded-layer extent, with exact VLAN-sized key admission
+regressions. It excludes fixed descriptors and does not claim unique ownership
+for copied immutable scope text.
+
+Native two/three-owner hunter traces now feed exact emitted filter provenance
+and original bytes to the real LI manager's task lookup. Synthetic SIP task IDs
+are deliberately paired with email selectors only to qualify this lookup
+boundary: shared originals with disjoint owner rules route to no individual
+task; a predicate common to all owners routes only to its task. Singular originals
+keep their truthful owner claims. SMTP targets and X2/X3 encoding remain
+unsupported, and no VoIP metadata is invented. Signed capture authority and full
+SMTP LI delivery are not established by this fixture.
+
+Complete session/provenance/decoder/ancillary backing accounting and legacy
+common-proof construction preflight remain open, alongside the broader fault,
+lifecycle and signed-authority requirements above.
+
+Validation for queue capacity, scope sizing and task lookup:
+`make GOFLAGS=-p=2 test build-matrix verify-no-li` passes, including integration,
+LI tests, supported non-CUDA binary/package partitions, vetting and non-LI
+exclusion. The affected observation-scope, email, hunter (including forwarding,
+connection and filtering), pipeline and adapter race suites pass with `all`
+tags. The full email race suite and focused queue lifecycle tests pass three
+times; the native shared-original task-lookup regression passes three times
+with `all li` and race enabled. Review found no actionable issue in the scoped
+allocation and transfer paths. The command README and English, German and
+Catalan manual describe the charged queue capacity; `make manual-check manual`
+passes, and the built editions contain the translated text. CUDA device/link,
 live NIC and native Windows execution are not claimed.

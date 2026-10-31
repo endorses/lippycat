@@ -246,6 +246,11 @@ func (s *MailBufferStore) acquireGraphReady(session *MailBufferSession, independ
 	session.packets = session.packets[1:]
 	session.selections[0] = nil
 	session.selections = session.selections[1:]
+	// No graph lease aliases these arrays: its singleton bridge is separately
+	// reserved. Any retained tail still pins the full original allocation.
+	if len(session.packets) == 0 {
+		s.releaseQueueBackingLocked(session)
+	}
 	session.queuedBytes -= bytes
 	session.queuedSelectionBytes -= n
 	session.leases++

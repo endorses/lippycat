@@ -188,7 +188,7 @@ func TestEmailHunterRetiredCallbackAndLegacyIDCannotDrainReplacement(t *testing.
 func TestEmailHunterRejectsUnrepresentableAndOversizedMetadata(t *testing.T) {
 	for _, kind := range []string{"negative", "int32", "strings", "recipients"} {
 		t.Run(kind, func(t *testing.T) {
-			store, session := handlerOwnedStore(t, MailBufferConfig{MaxContentBytes: 128})
+			store, session := handlerOwnedStore(t, MailBufferConfig{MaxContentBytes: 128 + mailQueueBytes(t, 1)})
 			losses := uint64(0)
 			store.SetLossHandler(func(reason string, n uint64) { require.Equal(t, "metadata_limit", reason); losses += n })
 			m := completeOwnedMail()

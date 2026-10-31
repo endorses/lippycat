@@ -12,7 +12,7 @@ import (
 )
 
 func TestMailSnapshotAdmissionReservesAggregateBeforeProvider(t *testing.T) {
-	store := mailStore(t, MailBufferConfig{MaxBytes: 100, MaxSessionBytes: 100, MaxContentBytes: 99})
+	store := mailStore(t, MailBufferConfig{MaxBytes: uint64(100 + mailQueueBytes(t, 1)), MaxSessionBytes: uint64(100 + mailQueueBytes(t, 1)), MaxContentBytes: 99 + mailQueueBytes(t, 1)})
 	entered, release := make(chan int, 1), make(chan struct{})
 	require.NoError(t, store.SetSelectionProvider(&selectionTestProvider{snapshot: func(_ capture.PacketInfo, limit int) (MailSelectionSnapshot, error) {
 		entered <- limit
@@ -23,12 +23,12 @@ func TestMailSnapshotAdmissionReservesAggregateBeforeProvider(t *testing.T) {
 	second := store.Open(MailSessionKey{Flow: "second"}, time.Unix(10, 0))
 	done := make(chan bool, 1)
 	go func() { done <- store.Buffer(first, mailStorePacket("x"), time.Unix(10, 0)) }()
-	require.Equal(t, 99, <-entered)
+	require.Equal(t, 99+mailQueueBytes(t, 1), <-entered)
 	stats := store.Stats()
-	require.EqualValues(t, 100, stats.RetainedBytes)
-	require.EqualValues(t, 99, stats.RetainedMetadataBytes)
+	require.EqualValues(t, 100+mailQueueBytes(t, 1), stats.RetainedBytes)
+	require.EqualValues(t, 99+mailQueueBytes(t, 1), stats.RetainedMetadataBytes)
 	require.Equal(t, 1, stats.InFlightAdmissionPackets)
-	require.EqualValues(t, 100, stats.InFlightAdmissionBytes)
+	require.EqualValues(t, 100+mailQueueBytes(t, 1), stats.InFlightAdmissionBytes)
 	require.Zero(t, stats.TotalPackets)
 	require.Error(t, store.SetSelectionProvider(nil), "provider lifetime cannot change during allocation")
 	require.False(t, store.Buffer(second, mailStorePacket("x"), time.Unix(10, 0)))
@@ -36,9 +36,9 @@ func TestMailSnapshotAdmissionReservesAggregateBeforeProvider(t *testing.T) {
 	close(release)
 	require.True(t, <-done)
 	stats = store.Stats()
-	require.EqualValues(t, 9, stats.RetainedBytes)
+	require.EqualValues(t, 9+mailQueueBytes(t, 1), stats.RetainedBytes)
 	require.EqualValues(t, 8, stats.RetainedSelectionBytes)
-	require.Zero(t, stats.RetainedMetadataBytes)
+	require.EqualValues(t, mailQueueBytes(t, 1), stats.RetainedMetadataBytes)
 	require.Zero(t, stats.InFlightAdmissionPackets)
 	require.Zero(t, stats.InFlightAdmissionBytes)
 	require.Equal(t, 1, stats.TotalPackets)
@@ -127,7 +127,7 @@ func TestMailSnapshotAdmissionRefusesInvalidProviderResult(t *testing.T) {
 func TestMailSnapshotAdmissionReservesPacketSlot(t *testing.T) {
 	for _, scope := range []string{"session", "aggregate"} {
 		t.Run(scope, func(t *testing.T) {
-			cfg := MailBufferConfig{MaxContentBytes: 16}
+			cfg := MailBufferConfig{MaxContentBytes: 16 + mailQueueBytes(t, 1)}
 			if scope == "session" {
 				cfg.MaxSessionPackets = 1
 			} else {
@@ -160,9 +160,15 @@ func TestMailSnapshotAdmissionReservesPacketSlot(t *testing.T) {
 }
 
 func TestMailSnapshotAdmissionReservesContentAcrossConcurrentCalls(t *testing.T) {
-	store := mailStore(t, MailBufferConfig{MaxContentBytes: 16})
+	capacity := mailQueueBytes(t, 4)
+	budget := 16 + mailQueueBytes(t, 2)
+	store := mailStore(t, MailBufferConfig{MaxContentBytes: capacity + budget})
+	blocking := false
 	entered, release := make(chan int, 1), make(chan struct{})
 	require.NoError(t, store.SetSelectionProvider(&selectionTestProvider{snapshot: func(info capture.PacketInfo, limit int) (MailSelectionSnapshot, error) {
+		if !blocking {
+			return &selectionTestSnapshot{size: 0}, nil
+		}
 		if info.SourceSequence == 1 {
 			entered <- limit
 			<-release
@@ -172,27 +178,37 @@ func TestMailSnapshotAdmissionReservesContentAcrossConcurrentCalls(t *testing.T)
 		return &selectionTestSnapshot{size: 0}, nil
 	}}))
 	session := store.Open(MailSessionKey{Flow: "first"}, time.Unix(10, 0))
+	// Establish spare queue capacity through real admissions before the
+	// provider owns all remaining content headroom. Keep one original while
+	// intentional discard preserves the backing for concurrent append.
+	for i := uint64(10); i < 13; i++ {
+		info := mailStorePacket("p")
+		info.SourceSequence = i
+		require.True(t, store.Buffer(session, info, time.Unix(10, 0)))
+	}
+	store.DiscardMatching(session, func(info capture.PacketInfo) bool { return info.SourceSequence != 10 })
+	blocking = true
 	first := mailStorePacket("x")
 	first.SourceSequence = 1
 	done := make(chan bool, 1)
 	go func() { done <- store.Buffer(session, first, time.Unix(10, 0)) }()
-	require.Equal(t, 16, <-entered)
+	require.Equal(t, budget, <-entered)
 	require.True(t, store.Buffer(session, mailStorePacket("y"), time.Unix(10, 0)))
 	stats := store.Stats()
-	require.EqualValues(t, 18, stats.RetainedBytes)
-	require.EqualValues(t, 16, stats.RetainedMetadataBytes)
+	require.EqualValues(t, 3+capacity+budget, stats.RetainedBytes)
+	require.EqualValues(t, capacity+budget, stats.RetainedMetadataBytes)
 	require.Equal(t, 1, stats.InFlightAdmissionPackets)
-	require.Equal(t, 1, stats.TotalPackets)
+	require.Equal(t, 2, stats.TotalPackets)
 	close(release)
 	require.True(t, <-done)
 	stats = store.Stats()
-	require.EqualValues(t, 10, stats.RetainedBytes)
+	require.EqualValues(t, 11+capacity, stats.RetainedBytes)
 	require.EqualValues(t, 8, stats.RetainedSelectionBytes)
-	require.Zero(t, stats.RetainedMetadataBytes)
+	require.EqualValues(t, capacity, stats.RetainedMetadataBytes)
 	require.Zero(t, stats.InFlightAdmissionPackets)
 	require.Zero(t, stats.InFlightAdmissionBytes)
 	require.Zero(t, stats.LostPackets)
-	require.Equal(t, 2, stats.TotalPackets)
+	require.Equal(t, 3, stats.TotalPackets)
 	store.Close()
 	require.Zero(t, store.Stats().RetainedBytes)
 	require.Zero(t, store.Stats().ActiveBuffers)

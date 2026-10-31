@@ -840,6 +840,8 @@ Primary modules: [hunter protocol setup](../../cmd/hunt),
 - [x] Preserve independent raw packet selection across accepted SMTP STARTTLS, classify encrypted tails at exact directional cutoffs, and retain reader/graph custody until actual EOF or cancellation.
 - [x] Qualify native reset/replacement reply timing through actual parser abandonment, preserving later originals and truthful selection; verify detached grouped-proof refusal and exact scoped loss/release under configured envelopes.
 - [x] Reserve SMTP raw spans, packet slots and snapshot allocation across concurrent admissions and terminal callbacks; calculate exact hunter snapshot budgets without allocating and expose safe graph ownership gauges through existing buffer diagnostics.
+- [x] Reserve SMTP packet/selection array capacity across old/new queue replacement and legacy lease splits; retain full graph-tail backing and detached lease charges through external release. Size scope-key text without allocating decoded layers.
+- [x] Qualify native shared-original attribution at real LI manager task lookup using explicit synthetic mappings, preserving common-only task claims and leaving unsupported SMTP delivery and signed authority qualification explicit.
 - [x] Serialize packet batch detachment through final selection release and custody admission so concurrent timer/parser flushes preserve original order; keep release outside the batching mutex and prove ordering at blocked-release barriers for sink and queue outputs.
 - [ ] Support indivisible raw packets contributing to multiple SMTP transactions without leaking later bytes, losing contributor evidence or reviving selection after a policy change.
 - [ ] Honor body-capture opt-in and content limits; remove default sender/recipient/subject diagnostic disclosure or require an explicit sensitive-output setting.
@@ -3055,4 +3057,42 @@ admission/native proof-refusal tests pass under race ten times, forwarding
 sealing tests ten times and original STARTTLS ordering tests twenty times.
 Snapshot sizing and refusal allocation checks pass. Review found no remaining
 actionable issue in these changes. Manual content is unchanged; CUDA device/link,
+live NIC and native Windows execution are not claimed.
+
+### SMTP queue capacity and scoped LI task lookup
+
+Mail queue and legacy lease backing arrays now reserve their capacity before
+allocation, including the simultaneous old/new arrays used during replacement.
+Graph prefix detachment retains the complete original backing charge while any
+tail remains; final detachment releases it after charging its existing singleton
+bridge lease. Legacy selected/remaining arrays and lease descriptors transfer to
+their actual owner, remain charged through termination and release once external
+use stops. Updated small-budget fixtures include descriptor overhead while
+preserving the original refusal and lifecycle boundaries. Incoming snapshot
+headroom refunds retain the actual snapshot charge during queue growth.
+
+Scope-key validation now reads retained identifier/layer encoding byte lengths
+without allocating a decoded layer array. Exact VLAN-key admission and
+allocation-free sizing are covered. Fixed session descriptors, cloned provenance,
+decoder and arbitrary ancillary referents remain separate accounting work.
+
+Actual native two/three-owner outputs also qualify the LI task-lookup boundary
+with synthetic task-ID mappings. Disjoint owner predicates produce no shared
+per-task claim; a common predicate routes only to its own task, and singular
+originals keep their own claims. This fixture uses real emitted provenance and
+the real LI manager, without invented VoIP metadata. SMTP LI activation/encoding
+remains unsupported; this test does not qualify signed capture authority. The
+broader LI requirements remain open.
+
+Validation for queue capacity, scope sizing and task lookup:
+`make GOFLAGS=-p=2 test build-matrix verify-no-li` passes, including integration,
+LI tests, supported non-CUDA binary/package partitions, vetting and non-LI
+exclusion. The affected observation-scope, email, hunter (including forwarding,
+connection and filtering), pipeline and adapter race suites pass with `all`
+tags. The full email race suite and focused queue lifecycle tests pass three
+times; the native shared-original task-lookup regression passes three times
+with `all li` and race enabled. Review found no actionable issue in the scoped
+allocation and transfer paths. The command README and English, German and
+Catalan manual describe the charged queue capacity; `make manual-check manual`
+passes, and the built editions contain the translated text. CUDA device/link,
 live NIC and native Windows execution are not claimed.

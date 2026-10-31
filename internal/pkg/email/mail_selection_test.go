@@ -48,7 +48,7 @@ func (p *selectionTestProvider) SelectMailContribution(snapshot, common MailSele
 }
 
 func TestMailSelectionMatchingLeaseOwnsOnlyCompletionContributors(t *testing.T) {
-	store := mailStore(t, MailBufferConfig{MaxContentBytes: 100})
+	store := mailStore(t, MailBufferConfig{MaxContentBytes: 100 + mailQueueBytes(t, 4) + mailLeaseBackingBytes(t, 3)})
 	provider := &selectionTestProvider{snapshot: func(info capture.PacketInfo, _ int) (MailSelectionSnapshot, error) {
 		// This must be outside the store lock.
 		_ = store.Stats()
@@ -65,18 +65,18 @@ func TestMailSelectionMatchingLeaseOwnsOnlyCompletionContributors(t *testing.T) 
 		info.SourceSequence = i
 		require.True(t, store.Buffer(session, info, time.Unix(10, 0)))
 	}
-	require.EqualValues(t, 27, store.Stats().RetainedBytes)
+	require.EqualValues(t, 27+mailQueueBytes(t, 4), store.Stats().RetainedBytes)
 	lease := store.AcquireMatching(session, 4, func(info capture.PacketInfo) bool { return info.SourceSequence <= 2 })
 	require.NotNil(t, lease)
 	require.Len(t, lease.Packets(), 2)
 	snapshot, common := lease.Selection(0)
 	require.Equal(t, "old", snapshot.(*selectionTestSnapshot).lifetime)
 	require.Equal(t, "old", common.(*selectionTestSnapshot).lifetime)
-	require.EqualValues(t, 35, store.Stats().RetainedBytes)
+	require.EqualValues(t, 35+mailQueueBytes(t, 1)+mailLeaseBackingBytes(t, 2), store.Stats().RetainedBytes)
 	require.EqualValues(t, 24, store.Stats().InFlightSelectionBytes)
 	require.Equal(t, 1, len(session.packets))
 	store.Close()
-	require.EqualValues(t, 26, store.Stats().RetainedBytes)
+	require.EqualValues(t, 26+mailLeaseBackingBytes(t, 2), store.Stats().RetainedBytes)
 	require.Equal(t, 2, store.Stats().TotalPackets)
 	lease.Release()
 	lease.Release()
@@ -99,7 +99,7 @@ func TestMailSelectionDiscardCutoffPreservesFutureEvidence(t *testing.T) {
 	}
 	store.DiscardMatching(session, func(info capture.PacketInfo) bool { return info.SourceSequence < 3 })
 	require.Equal(t, 1, store.Stats().TotalPackets)
-	require.EqualValues(t, 10, store.Stats().RetainedBytes)
+	require.EqualValues(t, 10+mailQueueBytes(t, 4), store.Stats().RetainedBytes)
 	require.EqualValues(t, 8, store.Stats().RetainedSelectionBytes)
 	require.Zero(t, store.Stats().LostPackets)
 	lease := store.Acquire(session, 0)
@@ -112,12 +112,12 @@ func TestMailSelectionDiscardCutoffPreservesFutureEvidence(t *testing.T) {
 func TestMailSelectionLimitInvalidatesGenerationBeforeRawCopy(t *testing.T) {
 	for _, scope := range []string{"content", "session", "aggregate"} {
 		t.Run(scope, func(t *testing.T) {
-			cfg := MailBufferConfig{MaxContentBytes: 30}
+			cfg := MailBufferConfig{MaxContentBytes: 30 + mailQueueBytes(t, 1)}
 			if scope == "session" {
-				cfg.MaxSessionBytes = 20
+				cfg.MaxSessionBytes = uint64(20 + mailQueueBytes(t, 1))
 			}
 			if scope == "aggregate" {
-				cfg.MaxBytes = 20
+				cfg.MaxBytes = uint64(20 + mailQueueBytes(t, 1))
 			}
 			store := mailStore(t, cfg)
 			require.NoError(t, store.SetSelectionProvider(&selectionTestProvider{snapshot: func(capture.PacketInfo, int) (MailSelectionSnapshot, error) {
@@ -200,9 +200,9 @@ func TestMailSelectionSnapshotBudgetReservesIncomingRawAndSkipsRetiredOwners(t *
 		cfg  MailBufferConfig
 		want int
 	}{
-		{"content", MailBufferConfig{MaxContentBytes: 30}, 22},
-		{"session", MailBufferConfig{MaxContentBytes: 100, MaxSessionBytes: 30}, 20},
-		{"aggregate", MailBufferConfig{MaxContentBytes: 100, MaxBytes: 30}, 20},
+		{"content", MailBufferConfig{MaxContentBytes: 30 + mailQueueBytes(t, 3)}, 22 + mailQueueBytes(t, 2)},
+		{"session", MailBufferConfig{MaxContentBytes: 100 + mailQueueBytes(t, 3), MaxSessionBytes: uint64(30 + mailQueueBytes(t, 3))}, 20 + mailQueueBytes(t, 2)},
+		{"aggregate", MailBufferConfig{MaxContentBytes: 100 + mailQueueBytes(t, 3), MaxBytes: uint64(30 + mailQueueBytes(t, 3))}, 20 + mailQueueBytes(t, 2)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			store := mailStore(t, tc.cfg)

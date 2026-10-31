@@ -351,6 +351,8 @@ Reliable SMTP packet forwarding preserves pending transactions across ordinary s
 
 Original packets, owner metadata and queued selection proofs count against the configured mail buffer limits. A captured original can span multiple SMTP transactions without slicing or duplication. Message-derived selection requires complete byte classification and a surviving selector for every owner, together with every applicable local content filter. Shared originals carry flow metadata; inherited filter IDs are the intersection across owners. Captured IP or explicit empty-policy authority can select a fully classified original before message completion when no local positive content filter applies. Control, unavailable and encrypted bytes require independent packet authority. Delayed completions and resets preserve later transactions, and queued proofs remain reserved until producer sealing or discard.
 
+Reserved packet and selection queue capacity also counts against metadata, session and aggregate byte limits. Replacing a queue reserves both old and new storage temporarily. Remaining queue entries and detached leases keep their storage charged until release. A small byte budget may therefore refuse packets whose captured bytes alone would fit. Complete decoder and ancillary allocation accounting remains unfinished.
+
 Explicit `imap`, `pop3` and `all` modes, IMAP/POP3 port options, mailbox/command filters and implicit TLS ports fail startup until those hunter paths are implemented. STARTTLS ciphertext is unavailable for plaintext content filtering.
 
 **Email-Specific Flags:**

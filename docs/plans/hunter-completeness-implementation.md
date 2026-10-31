@@ -833,14 +833,15 @@ Primary modules: [hunter protocol setup](../../cmd/hunt),
 - [x] Classify native SMTP transaction/control/unavailable/encrypted ranges before reader handoff, reserve ledger and immutable snapshot metadata against scoped limits, and publish separate controls only with their own captured packet evidence and local guard. Drain eligible trailing originals at normal EOF without borrowing completed-message fields.
 - [x] Introduce process-local grouped SMTP selection evaluation with one policy snapshot, separate packet IP evidence and whole-original flat attribution; retain the one-owner production wiring while native shared ownership remains unavailable.
 - [x] Activate the bounded retained-original graph for native SMTP best-effort and reliable packet paths; qualify shared owner conjunction, truthful metadata/IDs, early independent packet selection and coordinated predicate revocation.
+- [x] Preserve native SMTP ownership for identical full/partial retransmissions while raw proof remains retained, fence conflicts through external publication leases, and refuse historical semantic inheritance after raw release.
 - [ ] Support indivisible raw packets contributing to multiple SMTP transactions without leaking later bytes, losing contributor evidence or reviving selection after a policy change.
 - [ ] Honor body-capture opt-in and content limits; remove default sender/recipient/subject diagnostic disclosure or require an explicit sensitive-output setting.
 - [ ] Integrate bounded scoped mail sessions and stale cleanup from phase 5 into both command and event paths.
 
 Continue shared-original work using the detailed
 [SMTP ownership plan](smtp-shared-original-ownership.md). Its native range
-classification, retained-owner graph and production qualification remain open;
-grouped-evaluator tests alone do not establish multi-transaction capture support.
+classification and retained-owner graph are active; remaining production failure,
+exhaustion and LI qualification stays open in that plan.
 
 ### SIP, media, SMS, SSH and DNS notices
 
@@ -2807,3 +2808,30 @@ pass five times. `make manual-check` passes 47 checks with ca/de 6116/6116 curre
 messages translated; `make manual` builds and verifies every edition, retaining
 its existing nonfatal mdbook/gettext version warning. CUDA device/link, live NIC
 and native Windows execution are not claimed.
+
+### Native SMTP retransmission proof lifetime
+
+Identical full and partial retransmissions now recover classification from actual
+byte-identical earlier originals, including raw originals held by external
+publication. Registering observations in native Accept also covers duplicates
+which produce no new reader delivery. Replayed ranges retain the same owner
+without changing common contributor evidence; a novel suffix contributes once.
+Released raw history cannot be reconstructed from a surviving owner summary.
+Independent packet selection remains subject to captured policy and local guards.
+
+Integrity checks now include graph-owned bytes after parser release and while a
+producer lease is blocked. A conflicting overlap fences later reader handoffs,
+rejects the entire incoming observation and aborts its scoped generation.
+Previously admitted external work can return while raw and proof reservations
+stay charged. Native tests check exact queued/incoming loss accounting, final
+release, original capture facts, capture order, metadata and single custody.
+The broader shared-original item remains open for the remaining failure,
+exhaustion, callback scheduling and LI matrix in the linked ownership plan.
+
+Validation for retained retransmissions: `make GOFLAGS=-p=2 test build-matrix
+verify-no-li` passes, including the full integration suite, LI tests, supported
+non-CUDA binary/package partitions and vetting. The affected capture, reassembly,
+email, hunter and its forwarding/connection/filtering packages, pipeline/adapters,
+analyzer and processor race suites pass. Focused graph, native retransmission and
+blocked-publication regressions pass under race three times. Manual content is
+unchanged. CUDA link/device, live NIC and native Windows checks are not claimed.

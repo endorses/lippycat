@@ -28,6 +28,7 @@ type mailOwnershipGraph struct {
 	limit, bytes     int
 	nextID           uint64
 	head, tail       *mailGraphOriginal
+	live             *mailGraphOriginal
 	owners           *mailGraphOwner
 	leases           int
 	closed, released bool
@@ -50,6 +51,7 @@ type mailGraphOriginal struct {
 	ranges, lastRange   *mailGraphRange
 	edges, lastEdge     *mailGraphEdge
 	next                *mailGraphOriginal
+	liveNext            *mailGraphOriginal
 	leased, released    bool
 }
 type mailGraphRange struct {
@@ -57,8 +59,9 @@ type mailGraphRange struct {
 	next  *mailGraphRange
 }
 type mailGraphEdge struct {
-	owner *mailGraphOwner
-	next  *mailGraphEdge
+	owner       *mailGraphOwner
+	contributed bool
+	next        *mailGraphEdge
 }
 type mailOwnerVerdict uint8
 
@@ -150,6 +153,8 @@ func (g *mailOwnershipGraph) registerOriginal(info capture.PacketInfo, snapshot 
 		g.tail.next = r
 	}
 	g.tail = r
+	r.liveNext = g.live
+	g.live = r
 	return mailOriginalRef{graph: g, record: r, id: r.id}, nil
 }
 func (g *mailOwnershipGraph) owner(id int64) *mailGraphOwner {
@@ -181,6 +186,9 @@ func (g *mailOwnershipGraph) assignReplyRange(ref mailOriginalRef, value smtpOwn
 }
 
 func (g *mailOwnershipGraph) assignOriginalRange(ref mailOriginalRef, value smtpOwnedRange, contributes bool) error {
+	return g.assignClassifiedRange(ref, value, contributes, nil, false)
+}
+func (g *mailOwnershipGraph) assignClassifiedRange(ref mailOriginalRef, value smtpOwnedRange, contributes bool, sourceOwner *mailGraphOwner, replay bool) error {
 	r, err := g.original(ref)
 	if err != nil {
 		return err
@@ -190,18 +198,27 @@ func (g *mailOwnershipGraph) assignOriginalRange(ref mailOriginalRef, value smtp
 	}
 	var o *mailGraphOwner
 	newEdge, newOwner := false, false
-	if !contributes && (value.kind != smtpOwnershipTransaction || r.direction != 1) {
+	var edge *mailGraphEdge
+	updateCommon := false
+	if !contributes && !replay && (value.kind != smtpOwnershipTransaction || r.direction != 1) {
 		return fmt.Errorf("native mail reply requires server transaction ownership")
 	}
 	if value.kind == smtpOwnershipTransaction {
 		o = g.owner(value.transaction)
-		if !contributes && (o == nil || o.nativeClosed || g.closureKnown && value.transaction <= g.closedThrough) {
+		if replay {
+			o = sourceOwner
+			if o == nil || o.id != value.transaction {
+				return fmt.Errorf("retained mail owner missing")
+			}
+		}
+		if !contributes && !replay && (o == nil || o.nativeClosed || g.closureKnown && value.transaction <= g.closedThrough) {
 			return fmt.Errorf("native mail reply owner unavailable")
 		}
 		found := false
 		for e := r.edges; e != nil; e = e.next {
 			if e.owner == o && o != nil {
 				found = true
+				edge = e
 				break
 			}
 		}
@@ -214,6 +231,10 @@ func (g *mailOwnershipGraph) assignOriginalRange(ref mailOriginalRef, value smtp
 			if o != nil && o.refs == math.MaxInt {
 				return fmt.Errorf("mail owner reference exhaustion")
 			}
+		}
+		updateCommon = contributes && (newEdge || edge != nil && !edge.contributed)
+		if updateCommon && (o != nil && (o.resolved || o.nativeClosed) || g.closureKnown && value.transaction <= g.closedThrough) {
+			return fmt.Errorf("late novel contribution to completed mail owner")
 		}
 	}
 	descriptors := mailGraphRangeBytes
@@ -228,7 +249,7 @@ func (g *mailOwnershipGraph) assignOriginalRange(ref mailOriginalRef, value smtp
 	}
 	var common MailSelectionSnapshot
 	commonBytes := 0
-	if newEdge && contributes {
+	if updateCommon {
 		previous := r.snapshot
 		if o != nil {
 			previous = o.common
@@ -260,13 +281,16 @@ func (g *mailOwnershipGraph) assignOriginalRange(ref mailOriginalRef, value smtp
 	}
 	if newEdge {
 		o.refs++
-		e := &mailGraphEdge{owner: o}
+		e := &mailGraphEdge{owner: o, contributed: contributes}
 		if r.lastEdge == nil {
 			r.edges = e
 		} else {
 			r.lastEdge.next = e
 		}
 		r.lastEdge = e
+	}
+	if updateCommon && edge != nil {
+		edge.contributed = true
 	}
 	n := &mailGraphRange{value: value}
 	if r.lastRange == nil {
@@ -420,6 +444,15 @@ func (l *mailGraphLease) packet() (capture.PacketInfo, MailSelectionSnapshot, bo
 	return r.info, r.snapshot, true
 }
 func (g *mailOwnershipGraph) releaseOriginal(r *mailGraphOriginal) {
+	link := &g.live
+	for *link != nil && *link != r {
+		link = &(*link).liveNext
+	}
+	if *link != r {
+		panic("mail original absent from live graph")
+	}
+	*link = r.liveNext
+	r.liveNext = nil
 	n := mailGraphOriginalBytes
 	for x := r.ranges; x != nil; x = x.next {
 		n += mailGraphRangeBytes

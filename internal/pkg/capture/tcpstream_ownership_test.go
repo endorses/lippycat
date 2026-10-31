@@ -299,3 +299,18 @@ func TestTCPReaderLegacyGateReflectsAbortAndUnknownSequenceCompatibility(t *test
 	require.Equal(t, "external", string(data))
 	require.Zero(t, c.CompareRetainedOverlap(reassembly.TCPDirClientToServer, 0, []byte("changed!")))
 }
+
+func TestTCPExternalRetainedConflictFencesLaterReaderHandoffs(t *testing.T) {
+	f := &readerOwnershipFactory{}
+	_, feed := ownershipAssembler(t, f)
+	feed(reassembly.TCPDirClientToServer, 100, true, "held raw")
+	r := f.readers[0]
+	require.True(t, r.BeginHandoff(0), "an already admitted external owner may finish")
+	f.connection.FenceRetainedInterpretation()
+	require.True(t, r.IntegrityFailed())
+	require.False(t, r.BeginHandoff(0), "external raw conflict must fence the next semantic admission")
+	r.EndHandoff()
+	require.Zero(t, f.connection.handoffs)
+	f.connection.ReassemblyDiscontinuity(reassembly.Discontinuity{Reason: reassembly.ConflictingOverlap})
+	awaitIntegrityPump(t, f.connection.halves[0])
+}

@@ -527,9 +527,10 @@ func TestMailOwnershipGraphNativeReplyRequiresOpenNativeAssociation(t *testing.T
 	before = q.used
 	require.Error(t, g.assignReplyRange(reply, smtpOwnedRange{begin: 103, end: 105, transaction: 0, kind: smtpOwnershipTransaction}), "native-closed owners reject even an existing reply edge")
 	require.Equal(t, before, q.used)
-	// Ordinary classification can finish an already discovered edge without a
-	// new contribution, permitting the test to retire the same captured original.
-	graphRange(t, g, reply, 103, 105, 0)
+	// A reference-only edge cannot turn later bytes into a novel contribution
+	// after completion. Unavailable bytes can still finish the bounded record.
+	require.Error(t, g.assignRange(reply, smtpOwnedRange{begin: 103, end: 105, transaction: 0, kind: smtpOwnershipTransaction}))
+	require.NoError(t, g.assignRange(reply, smtpOwnedRange{begin: 103, end: 105, kind: smtpOwnershipUnavailable}))
 	for _, ref := range []mailOriginalRef{message, reply} {
 		lease, err := g.acquireReady(true)
 		require.NoError(t, err)

@@ -2,7 +2,7 @@
 
 Date: 2026-10-31
 
-Status: In progress; native shared-original forwarding verified for best-effort and reliable paths; remaining failure, history and LI qualification open
+Status: In progress; native shared-original forwarding verified for best-effort and reliable paths; retained retransmissions verified; remaining failure and LI qualification open
 
 Branch: `main`
 
@@ -87,8 +87,8 @@ other transaction, authentication exchange or encrypted payload.
 - [x] Classify nontransaction commands, greetings and other control ranges explicitly. Define which, if any, have independent publication authority; do not assign them to the nearest selected transaction by default.
 - [x] Mark an original's coverage sealed only when its entire payload interval is classified. Completion of one owner is insufficient if the same original contains an unresolved later command or transaction.
 - [x] Preserve original bytes, link format, timestamps, lengths and scope on publication. Never trim a shared packet into a synthetic capture or publish it once for each owner.
-- [ ] Resolve overlapping retransmissions through existing integrity checks before assigning ranges. Identical retransmissions must map to the correct original transaction; conflicting bytes invalidate affected interpretation.
-- [ ] Define late-retransmission handling after owner completion and retirement. Retain only bounded terminal summaries or sequence frontiers with bounded holes; when historical ownership is unavailable, reject semantic inheritance explicitly instead of attaching the packet to a new transaction.
+- [x] Resolve overlapping retransmissions through existing integrity checks before assigning ranges. Identical retransmissions must map to the correct original transaction; conflicting bytes invalidate affected interpretation.
+- [x] Define late-retransmission handling after owner completion and retirement. Retain only bounded terminal summaries or sequence frontiers with bounded holes; when historical ownership is unavailable, reject semantic inheritance explicitly instead of attaching the packet to a new transaction.
 - [x] Keep any independent whole-packet selection available according to its original capture-time evidence. It cannot turn unavailable message fields into a positive content match.
 
 ## Selection algebra and attribution
@@ -340,9 +340,8 @@ translations describe the available behavior.
 
 The preceding sections are historical increments; statements that native graph
 activation remains future work are superseded here. This does not complete the
-whole qualification matrix. Native identical/conflicting and late retransmission
-cases, exhaustive reset/rejected-DATA/STARTTLS/fault transitions, explicit blocked
-completion and reservation-exhaustion paths, task-specific LI delivery and the
+whole qualification matrix. Exhaustive reset/rejected-DATA/STARTTLS/fault
+transitions, explicit blocked completion and reservation-exhaustion paths, task-specific LI delivery and the
 broader telemetry/physical-accounting requirements remain open above. No wire or
 storage format, dependency or performance gate changes are introduced.
 
@@ -356,3 +355,39 @@ pass five times. `make manual-check` passes 47 checks with ca/de 6116/6116 curre
 messages translated; `make manual` builds and verifies every edition, retaining
 its existing nonfatal mdbook/gettext version warning. CUDA device/link, live NIC
 and native Windows execution are not claimed.
+
+### Retained retransmission ownership and integrity
+
+Every accepted raw observation is registered before native reassembly can trim a
+duplicate without delivering another scatter/gather callback. Retired-prefix
+classification can reuse a still-live earlier original only after byte equality
+is checked, using its actual retained owner edge. Pending, completed and
+native-closed owners keep the same identity; replay never changes their common
+message evidence. A partial retransmission's novel suffix contributes its capture
+snapshot once. No payload clone or unbounded history cache is introduced.
+
+The live registry includes originals leased to an external producer. Integrity
+preflight checks those bytes after parser readers release them, counts differing
+incoming bytes once across duplicate retained sources, fences subsequent reader
+handoffs and rejects the whole conflicting incoming observation. Already admitted
+external publication can finish. Abort and Close retain its raw/proof charges
+until that publication returns; queued originals and the rejected incoming
+observation each receive their own loss accounting.
+
+After the last raw source is released, summaries cannot recreate historical
+message authority. Late originals receive unavailable semantic ranges; an
+independently captured IP predicate can still qualify them subject to the local
+content guard. Tests cover complete and partial retransmissions across owners,
+pending and completed owners, withdrawal/re-addition, released history, SYN and
+sequence wrap, opposite directions, descriptor refusal and blocked external
+publication. Native tests preserve bytes, capture facts, order, truthful metadata
+and single custody. Broader tuple/epoch replacement, exhaustive failure and
+exhaustion cases, blocked completion and task-specific LI coverage remain open.
+
+Validation for retained retransmissions: `make GOFLAGS=-p=2 test build-matrix
+verify-no-li` passes, including the full integration suite, LI tests, supported
+non-CUDA binary/package partitions and vetting. The affected capture, reassembly,
+email, hunter and its forwarding/connection/filtering packages, pipeline/adapters,
+analyzer and processor race suites pass. Focused graph, native retransmission and
+blocked-publication regressions pass under race three times. Manual content is
+unchanged. CUDA link/device, live NIC and native Windows checks are not claimed.

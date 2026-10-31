@@ -430,6 +430,16 @@ func (c *TCPStreamConnection) CompareRetainedOverlap(dir reassembly.TCPFlowDirec
 	return differing
 }
 
+// FenceRetainedInterpretation lets an external raw owner publish its detected
+// conflict under the same admission lock as reader handoffs. It neither closes
+// readers nor calls a native observer; the assembler performs discontinuity
+// notification after its retained-overlap checker returns.
+func (c *TCPStreamConnection) FenceRetainedInterpretation() {
+	c.mu.Lock()
+	c.markFailedLocked()
+	c.mu.Unlock()
+}
+
 // DeliveredOffset counts bytes returned by Read. A parser with read-ahead must
 // maintain its own consumed cursor; this value is not a parser checkpoint.
 func (r *TCPStreamReader) DeliveredOffset() int64 { return r.delivered.Load() }

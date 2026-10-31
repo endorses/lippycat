@@ -133,11 +133,8 @@ func (s *MailBufferStore) assignGraphOwnershipLocked(session *MailBufferSession,
 	}
 	for r := g.head; r != nil; r = r.next {
 		if r.covered < view.retired[r.direction] {
-			value := smtpOwnedRange{begin: r.covered, end: min(r.end, view.retired[r.direction]), kind: smtpOwnershipUnavailable}
-			if value.end > value.begin {
-				if err := g.assignRange(mailOriginalRef{graph: g, record: r, id: r.id}, value); err != nil {
-					return err
-				}
+			if err := g.replayRetainedPrefix(mailOriginalRef{graph: g, record: r, id: r.id}, min(r.end, view.retired[r.direction])); err != nil {
+				return err
 			}
 		}
 		for _, v := range view.ranges[r.direction] {

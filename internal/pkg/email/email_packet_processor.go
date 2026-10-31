@@ -512,8 +512,35 @@ func (g *hunterMailGeneration) Accept(tcp *layers.TCP, ci gopacket.CaptureInfo, 
 			g.last = ac.now
 		}
 		g.mu.Unlock()
+		if g.sharedOriginals && !g.smtp.opaque() {
+			// Duplicate payloads and pure TCP headers may never produce an SG.
+			// Register their raw observation before native delivery can trim them.
+			if err := g.syncOriginalGraph(); err != nil {
+				g.graphFailure(err)
+				return false
+			}
+		}
 	}
 	return accepted
+}
+
+// Native strict preflight checks reader and graph owners before Accept. Graph
+// raw originals remain comparable after the parser released its directional
+// input, including a raw lease blocked in an already admitted external call.
+func (g *hunterMailGeneration) CompareRetainedOverlap(dir reassembly.TCPFlowDirection, seq reassembly.Sequence, incoming []byte) int {
+	differing := g.TCPStreamConnection.CompareRetainedOverlap(dir, seq, incoming)
+	if differing != 0 || !g.sharedOriginals {
+		return differing
+	}
+	role := 0
+	if dir != g.smtp.clientDir {
+		role = 1
+	}
+	differing = int(g.processor.store.compareGraphRetainedOverlap(g.session, role, uint32(seq), incoming))
+	if differing != 0 {
+		g.TCPStreamConnection.FenceRetainedInterpretation()
+	}
+	return differing
 }
 
 func (g *hunterMailGeneration) ReassembledSG(sg reassembly.ScatterGather, ac reassembly.AssemblerContext) {

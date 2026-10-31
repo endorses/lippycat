@@ -369,6 +369,8 @@ Original packets, selection evidence and ownership metadata count against the co
 
 Reserved packet and selection queue capacity also counts against metadata, session and aggregate byte limits. Replacing a queue reserves both old and new storage temporarily. Remaining queue entries and detached leases keep their storage charged until release. A small byte budget may therefore refuse packets whose captured bytes alone would fit. Complete decoder and ancillary allocation accounting remains unfinished.
 
+Common selection evidence is reserved before construction, including both the previous and replacement proofs during an intersection. The mail buffer snapshot exposes `abort_reasons` for one buffer-store lifetime: each session contributes only its first abort cause. Later faults and shutdown cannot replace or duplicate that cause. Unknown reasons use `other`; counters stop at their maximum and set a sticky `saturated` flag when another increment cannot be represented. These session counts are separate from packet loss and intentional nonmatches.
+
 Independent per-packet IP selection or an explicitly allowed empty remote policy may publish a fully classified original before its messages complete, provided no local positive content filter applies. Control, unavailable and encrypted bytes require independent packet selection. Queued selection proofs remain charged against the buffer limits until producer sealing or discard; ownership evidence needed by pending transactions remains charged after an independently selected original is published.
 
 SMTP-only email hunter with sender filtering:

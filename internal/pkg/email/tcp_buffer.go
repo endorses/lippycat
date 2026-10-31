@@ -120,13 +120,14 @@ type EmailTCPBufferStats struct {
 	// owners whose coverage is incomplete or at least one owner is unresolved.
 	// A ready original waiting behind a predecessor is not pending by this
 	// definition; an independently detached original is represented by leases.
-	PendingSharedOriginals int    `json:"pending_shared_originals"`
-	RejectedSessions       uint64 `json:"rejected_sessions"`
-	RejectedPackets        uint64 `json:"rejected_packets"`
-	ExpiredSessions        uint64 `json:"expired_sessions"`
-	AbortedSessions        uint64 `json:"aborted_sessions"`
-	LostPackets            uint64 `json:"lost_packets"`
-	DiscardedPackets       uint64 `json:"discarded_packets"`
+	PendingSharedOriginals int                `json:"pending_shared_originals"`
+	RejectedSessions       uint64             `json:"rejected_sessions"`
+	RejectedPackets        uint64             `json:"rejected_packets"`
+	ExpiredSessions        uint64             `json:"expired_sessions"`
+	AbortedSessions        uint64             `json:"aborted_sessions"`
+	LostPackets            uint64             `json:"lost_packets"`
+	DiscardedPackets       uint64             `json:"discarded_packets"`
+	AbortReasons           EmailTCPAbortStats `json:"abort_reasons"`
 }
 
 func NewMailBufferStore(cfg MailBufferConfig) (*MailBufferStore, error) {
@@ -509,6 +510,8 @@ func (s *MailBufferStore) abortLocked(session *MailBufferSession, reason string,
 		return
 	}
 	session.failed = true
+	// Classify the actual first cause before legacy callback text bounding.
+	s.stats.AbortReasons.record(reason)
 	if session.graph != nil {
 		session.graph.close()
 	}
@@ -858,7 +861,6 @@ func (s *MailBufferStore) acquireClassified(session *MailBufferSession, contentB
 		s.abortLocked(session, "metadata_limit", &events)
 		return nil
 	}
-	limit := s.cfg.MaxContentBytes - session.contentBytes - session.selectionBytes - contentBytes
 	var common MailSelectionSnapshot
 	var selectedBytes uint64
 	selectionBytes := 0
@@ -904,12 +906,12 @@ func (s *MailBufferStore) acquireClassified(session *MailBufferSession, contentB
 		return nil
 	}
 	backingBytes := arrayBytes + descriptorBytes
-	limit = min(limit, s.cfg.MaxContentBytes-session.contentBytes-session.selectionBytes-contentBytes-backingBytes)
 	s.chargeMetadataLocked(session, backingBytes)
 	committed := false
+	commonReserved := 0
 	defer func() {
 		if !committed {
-			s.releaseMetadataLocked(session, backingBytes)
+			s.releaseMetadataLocked(session, backingBytes+commonReserved)
 		}
 	}()
 	packets := make([]capture.PacketInfo, 0, selectedCount)
@@ -941,29 +943,35 @@ func (s *MailBufferStore) acquireClassified(session *MailBufferSession, contentB
 			if contributes != nil && !contributes(packet) {
 				continue
 			}
-			if common == nil {
-				common = selection
-			} else {
-				merged, err := common.Intersect(selection, limit)
-				if err != nil || merged == nil {
-					s.abortLocked(session, "selection_limit", &events)
-					return nil
-				}
-				common = merged
+			previous := common
+			if previous == nil {
+				previous = selection
 			}
+			// Even the first contributor needs an independent common snapshot.
+			// Keep the previous result charged while the pure intersection builds
+			// its replacement; its representation cannot exceed either input.
+			bound := min(previous.Bytes(), selection.Bytes())
+			if bound < 0 || bound > s.cfg.MaxContentBytes-session.contentBytes-session.selectionBytes-contentBytes || !s.metadataFitsLocked(session, bound) {
+				s.abortLocked(session, "selection_limit", &events)
+				return nil
+			}
+			s.chargeMetadataLocked(session, bound)
+			merged, err := previous.Intersect(selection, bound)
+			if err != nil || merged == nil || merged.Bytes() < 0 || merged.Bytes() > bound {
+				s.releaseMetadataLocked(session, bound)
+				s.abortLocked(session, "selection_limit", &events)
+				return nil
+			}
+			mergedBytes := merged.Bytes()
+			s.releaseMetadataLocked(session, bound-mergedBytes+commonReserved)
+			commonReserved = mergedBytes
+			common = merged
 		}
 	}
 	if len(packets) == 0 {
 		return nil
 	}
-	commonBytes := 0
-	if common != nil {
-		commonBytes = common.Bytes()
-	}
-	if commonBytes < 0 || commonBytes > limit || uint64(commonBytes) > s.cfg.MaxSessionBytes-session.heldBytes || uint64(commonBytes) > s.cfg.MaxBytes-s.stats.RetainedBytes {
-		s.abortLocked(session, "selection_limit", &events)
-		return nil
-	}
+	commonBytes := commonReserved
 	lease := &MailBufferLease{store: s, session: session, packets: packets, selections: selections, common: common, bytes: selectedBytes + uint64(commonBytes), selectionBytes: selectionBytes + commonBytes, contentBytes: contentBytes, backingBytes: descriptorBytes}
 	s.releaseQueueBackingLocked(session)
 	detachedBytes, _ := mailQueueBackingSize(selectedCount)
@@ -975,10 +983,11 @@ func (s *MailBufferStore) acquireClassified(session *MailBufferSession, contentB
 	session.queuedBytes -= selectedBytes
 	session.queuedSelectionBytes -= selectionBytes
 	session.leases++
-	session.contentBytes += contentBytes
+	// Transfer the already reserved common result from temporary metadata to
+	// the lease's selection custody without adding a second retained charge.
+	session.contentBytes += contentBytes - commonBytes
 	session.selectionBytes += commonBytes
-	session.heldBytes += uint64(commonBytes)
-	s.stats.RetainedBytes += uint64(commonBytes)
+	s.stats.RetainedMetadataBytes -= uint64(commonBytes)
 	s.stats.RetainedSelectionBytes += uint64(commonBytes)
 	s.stats.InFlightPackets += len(packets)
 	s.stats.InFlightBytes += lease.bytes

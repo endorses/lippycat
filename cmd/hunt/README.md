@@ -353,6 +353,8 @@ Original packets, owner metadata and queued selection proofs count against the c
 
 Reserved packet and selection queue capacity also counts against metadata, session and aggregate byte limits. Replacing a queue reserves both old and new storage temporarily. Remaining queue entries and detached leases keep their storage charged until release. A small byte budget may therefore refuse packets whose captured bytes alone would fit. Complete decoder and ancillary allocation accounting remains unfinished.
 
+Common selection evidence is reserved before construction, including both the previous and replacement proofs during an intersection. The mail buffer snapshot exposes `abort_reasons` for one buffer-store lifetime: each session contributes only its first abort cause. Later faults and shutdown cannot replace or duplicate that cause. Unknown reasons use `other`; counters stop at their maximum and set a sticky `saturated` flag when another increment cannot be represented. These session counts are separate from packet loss and intentional nonmatches.
+
 Explicit `imap`, `pop3` and `all` modes, IMAP/POP3 port options, mailbox/command filters and implicit TLS ports fail startup until those hunter paths are implemented. STARTTLS ciphertext is unavailable for plaintext content filtering.
 
 **Email-Specific Flags:**

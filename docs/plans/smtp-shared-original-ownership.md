@@ -142,6 +142,8 @@ configured local positive selector or an applicable capture/LI restriction.
 - [x] Expose quota-bounded graph gauges for pending shared originals, retained originals/owners/links/ranges and detached leases in the existing buffer snapshot, including closed graphs held by publication.
 - [x] Reserve complete packet/selection queue backing capacity before allocation, including simultaneous old/new arrays during growth and legacy split. Retain graph-prefix backing until the final alias is detached; transfer exact detached legacy arrays and lease descriptors through external release.
 - [x] Preflight mail scope-key text from its retained encoding without allocating decoded encapsulation layers; preserve exact key admission at the configured metadata boundary.
+- [x] Reserve legacy common evidence before the first and every replacement intersection, keep old/new results charged together, validate each offered bound and transfer final evidence to lease selection custody without duplicating charges.
+- [x] Expose fixed first-session-abort reason counters with store lifetime and session units; preserve the first cause, group unknown text without retaining labels and saturate counts with a sticky marker.
 - [ ] Charge original records, range descriptors, owner records, owner-original links, terminal summaries, grouped proofs and retained metadata before allocation. Reuse existing session/producer envelopes and document each scope; add a setting only if an existing envelope cannot express the required bound.
 - [x] Keep original payload charged once even when several owners reference it. Share immutable owner summaries by reference and retain their reservations while queued callbacks or leases can still use them.
 - [x] Bound owner/link growth independently of packet count: one packet can contain many SMTP commands. Check multiplication, offset and counter overflow before mutation.
@@ -707,3 +709,46 @@ allocation and transfer paths. The command README and English, German and
 Catalan manual describe the charged queue capacity; `make manual-check manual`
 passes, and the built editions contain the translated text. CUDA device/link,
 live NIC and native Windows execution are not claimed.
+
+### Legacy common-proof construction and bounded abort diagnostics
+
+Legacy classification now constructs independent common evidence even for its
+first contributor. Each intersection reserves the smaller input representation
+before allocation while the old common result stays charged. The result must be
+nonnull, successful, nonnegative and within that bound. Unused headroom and the
+old result release only after replacement succeeds. Failure releases temporary
+arrays and proof reservations before loss notification; success transfers the
+final retained common charge from metadata to lease selection custody without
+charging it twice. External lease release still owns final cleanup after EOF,
+abort or close. Existing packet order, local lifetime and selection semantics
+remain covered by shared-consumer regressions.
+
+Buffer snapshots now expose fixed numeric `abort_reasons` fields. One session
+contributes its first abort cause once, even if another loss or shutdown follows.
+Unknown caller text contributes only to `other`; no reason string is added to
+the diagnostic schema. Counts persist for the buffer-store lifetime, use session
+units, and saturate with a sticky marker when an increment cannot be represented.
+The true fixed cause is classified before legacy callback text bounding, so a
+small content budget cannot turn a known fault into an unknown diagnostic cause.
+Existing callback behavior is preserved. Packet loss and intentional nonmatches
+remain separate observations.
+
+Tests inspect reservations during first/replacement construction, prove refusal
+before construction under each configured content/session/aggregate envelope,
+exercise malformed and intermediate results, and retain charges through external
+lease lifetime. Diagnostic tests cover real queue/packet capacity faults, first
+cause, expiry versus shutdown, text privacy and saturation. Complete session,
+provenance, decoder and ancillary backing accounting and the remaining lifecycle,
+signed-authority and fault matrix requirements remain open.
+
+Validation for common-proof construction and abort diagnostics:
+`make GOFLAGS=-p=2 test build-matrix verify-no-li` passes, including integration,
+LI tests, supported non-CUDA binary/package partitions, vetting and non-LI
+exclusion. Affected email, hunter (including forwarding, connection and
+filtering), pipeline and adapter race suites pass with `all` tags. The final
+complete email race suite passes three times, including small-budget first-cause
+classification and the new common reservation regressions. Review found no
+actionable resource-transfer or diagnostic issue. Command documentation and the
+English, German and Catalan manual describe proof overlap and counter semantics;
+`make manual-check manual` passes, and rebuilt editions contain the translated
+text. CUDA device/link, live NIC and native Windows execution are not claimed.

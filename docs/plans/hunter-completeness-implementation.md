@@ -841,6 +841,7 @@ Primary modules: [hunter protocol setup](../../cmd/hunt),
 - [x] Qualify native reset/replacement reply timing through actual parser abandonment, preserving later originals and truthful selection; verify detached grouped-proof refusal and exact scoped loss/release under configured envelopes.
 - [x] Reserve SMTP raw spans, packet slots and snapshot allocation across concurrent admissions and terminal callbacks; calculate exact hunter snapshot budgets without allocating and expose safe graph ownership gauges through existing buffer diagnostics.
 - [x] Reserve SMTP packet/selection array capacity across old/new queue replacement and legacy lease splits; retain full graph-tail backing and detached lease charges through external release. Size scope-key text without allocating decoded layers.
+- [x] Reserve legacy SMTP common proof intersections before allocation, including old/new overlap and first-contributor copying; transfer final charge to lease selection custody and expose bounded first-abort session counters without diagnostic content labels.
 - [x] Qualify native shared-original attribution at real LI manager task lookup using explicit synthetic mappings, preserving common-only task claims and leaving unsupported SMTP delivery and signed authority qualification explicit.
 - [x] Serialize packet batch detachment through final selection release and custody admission so concurrent timer/parser flushes preserve original order; keep release outside the batching mutex and prove ordering at blocked-release barriers for sink and queue outputs.
 - [ ] Support indivisible raw packets contributing to multiple SMTP transactions without leaking later bytes, losing contributor evidence or reviving selection after a policy change.
@@ -3096,3 +3097,33 @@ allocation and transfer paths. The command README and English, German and
 Catalan manual describe the charged queue capacity; `make manual-check manual`
 passes, and the built editions contain the translated text. CUDA device/link,
 live NIC and native Windows execution are not claimed.
+
+### SMTP common-proof reservations and first-cause diagnostics
+
+Legacy mail common evidence now reserves every intersection before construction,
+including the first independent copy. A replacement retains the old charge until
+success, rejects malformed or oversized results against its offered bound, and
+transfers final evidence into lease selection custody without double charging.
+Temporary arrays/proofs release on failure before loss reporting, while external
+leases retain successful evidence through termination until release.
+
+The mail buffer snapshot also exposes fixed `abort_reasons` session counters for
+its store lifetime. Each session records its first cause once; later faults and
+shutdown cannot replace it. Unknown text maps to `other`, and unrepresentable
+increments set a sticky saturation flag without wrapping. Classification uses
+the original fixed cause before bounded callback rendering, preserving existing
+callbacks and truthful diagnostics at small configured budgets. Packet loss and
+intentional nonmatches remain distinct. Session/provenance/decoder/ancillary
+backing accounting and broader lifecycle/authority requirements remain open.
+
+Validation for common-proof construction and abort diagnostics:
+`make GOFLAGS=-p=2 test build-matrix verify-no-li` passes, including integration,
+LI tests, supported non-CUDA binary/package partitions, vetting and non-LI
+exclusion. Affected email, hunter (including forwarding, connection and
+filtering), pipeline and adapter race suites pass with `all` tags. The final
+complete email race suite passes three times, including small-budget first-cause
+classification and the new common reservation regressions. Review found no
+actionable resource-transfer or diagnostic issue. Command documentation and the
+English, German and Catalan manual describe proof overlap and counter semantics;
+`make manual-check manual` passes, and rebuilt editions contain the translated
+text. CUDA device/link, live NIC and native Windows execution are not claimed.

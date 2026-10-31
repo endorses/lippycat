@@ -123,13 +123,6 @@ func TestMailNativeControlOwnershipThroughActualHunterProducer(t *testing.T) {
 					t.Fatal("capture queue did not drain")
 				}
 			}
-			if coalesced {
-				require.Eventually(t, func() bool { return processor.GetBufferStats().AbortedSessions == 1 }, time.Second, time.Millisecond)
-				processor.Close()
-				manager.SendBatch()
-				require.Empty(t, batches, "indivisible control bytes must not acquire email selection at producer sealing")
-				return
-			}
 			require.Eventually(t, func() bool { return processor.GetBufferStats().ActiveBuffers == 0 }, time.Second, time.Millisecond)
 			manager.SendBatch()
 			want := map[string]bool{
@@ -138,6 +131,11 @@ func TestMailNativeControlOwnershipThroughActualHunterProducer(t *testing.T) {
 				"250 sender\r\n":                                  false,
 				"250 recipient\r\n354 continue\r\n":               false,
 				"Subject: captured approval\r\n\r\nbody\r\n.\r\n": false,
+				"250 accepted\r\n":                                false,
+			}
+			if coalesced {
+				delete(want, "MAIL FROM:<sender@example.test>\r\n")
+				delete(want, "RCPT TO:<recipient@example.test>\r\nDATA\r\n")
 			}
 			for len(batches) > 0 {
 				batch := <-batches
@@ -173,7 +171,6 @@ func TestMailNativeControlOwnershipThroughActualHunterProducer(t *testing.T) {
 					text := string(tcp.Payload)
 					require.NotContains(t, text, "private-control")
 					require.NotContains(t, text, "unrelated greeting")
-					require.NotContains(t, text, "250 accepted")
 					if len(tcp.Payload) > 0 {
 						seen, expected := want[text]
 						require.True(t, expected, "unexpected original inherited completed email selection: %q", text)
@@ -192,12 +189,14 @@ func TestMailNativeControlOwnershipThroughActualHunterProducer(t *testing.T) {
 
 func TestMailNativeControlOriginalsUseIndependentPacketSelection(t *testing.T) {
 	for _, tc := range []struct {
-		name              string
-		ip, localPositive bool
+		name                         string
+		ip, localPositive, coalesced bool
 	}{
 		{name: "packet IP without local content selector", ip: true},
 		{name: "packet IP still obeys local positive content selector", ip: true, localPositive: true},
 		{name: "explicit empty policy allow"},
+		{name: "coalesced control and transaction use packet IP", ip: true, coalesced: true},
+		{name: "coalesced control and transaction obey local positive", ip: true, localPositive: true, coalesced: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
@@ -232,7 +231,7 @@ func TestMailNativeControlOriginalsUseIndependentPacketSelection(t *testing.T) {
 				require.NoError(t, manager.Close())
 				af.Close()
 			}()
-			originals := nativeControlMailOriginals(t, false)
+			originals := nativeControlMailOriginals(t, tc.coalesced)
 			byRaw := make(map[string]capture.PacketInfo, len(originals))
 			for _, info := range originals {
 				byRaw[string(info.Packet.Data())] = info
@@ -253,8 +252,18 @@ func TestMailNativeControlOriginalsUseIndependentPacketSelection(t *testing.T) {
 				"250 sender\r\n":                                  true,
 				"250 recipient\r\n354 continue\r\n":               true,
 				"Subject: captured approval\r\n\r\nbody\r\n.\r\n": true,
+				"250 accepted\r\n":                                true,
 			}
-			controls := map[string]int{"220 unrelated greeting\r\n": 0, "NOOP private-control\r\n": 0, "250 private-control\r\n": 0, "250 accepted\r\n": 0}
+			controls := map[string]int{"220 unrelated greeting\r\n": 0, "NOOP private-control\r\n": 0, "250 private-control\r\n": 0}
+			expectedMessages := 6
+			if tc.coalesced {
+				commands := "MAIL FROM:<sender@example.test>\r\nNOOP private-control\r\nRCPT TO:<recipient@example.test>\r\nDATA\r\n"
+				controls[commands] = 0
+				delete(controls, "NOOP private-control\r\n")
+				delete(message, "MAIL FROM:<sender@example.test>\r\n")
+				delete(message, "RCPT TO:<recipient@example.test>\r\nDATA\r\n")
+				expectedMessages = 4
+			}
 			seen := make(map[string]bool)
 			selectedMessages := 0
 			var lastSequence uint64
@@ -290,8 +299,13 @@ func TestMailNativeControlOriginalsUseIndependentPacketSelection(t *testing.T) {
 					text := string(original.Packet.TransportLayer().(*layers.TCP).Payload)
 					if message[text] {
 						selectedMessages++
-						require.NotNil(t, metadata.Email)
-						require.Equal(t, "captured approval", metadata.Email.Subject)
+						if metadata.Email == nil {
+							require.False(t, tc.localPositive, "positive local content requires completed owner metadata")
+							require.Empty(t, metadata.Info)
+							require.Equal(t, "SMTP", metadata.Protocol)
+						} else {
+							require.Equal(t, "captured approval", metadata.Email.Subject)
+						}
 					} else if _, control := controls[text]; control {
 						require.Nil(t, metadata.Email, "control-only originals must carry flow metadata only: %q", text)
 						require.Empty(t, metadata.Info)
@@ -302,9 +316,9 @@ func TestMailNativeControlOriginalsUseIndependentPacketSelection(t *testing.T) {
 					}
 				}
 			}
-			require.Equal(t, 5, selectedMessages)
+			require.Equal(t, expectedMessages, selectedMessages)
 			if tc.localPositive {
-				require.Len(t, seen, 5, "headers and controls cannot inherit local message selection")
+				require.Len(t, seen, expectedMessages, "headers and controls cannot inherit local message selection")
 			} else {
 				require.Len(t, seen, len(originals), "all independently selected originals, including interleaved ACKs, must publish")
 			}
@@ -395,7 +409,17 @@ func TestMailNativeLateEOFControlOriginalsThroughActualProducer(t *testing.T) {
 						}
 						tcp := info.Packet.TransportLayer().(*layers.TCP)
 						text := string(tcp.Payload)
-						if text == "250 accepted\r\n" || tcp.FIN || unknown && text == tail {
+						if text == "250 accepted\r\n" {
+							metadata := &data.PacketMetadata{}
+							require.NoError(t, proto.Unmarshal(env.Metadata.Payload, metadata))
+							if metadata.Email != nil {
+								require.Equal(t, "captured approval", metadata.Email.Subject)
+							} else {
+								require.Empty(t, metadata.Info)
+								require.Equal(t, "SMTP", metadata.Protocol)
+							}
+						}
+						if tcp.FIN || unknown && text == tail {
 							metadata := &data.PacketMetadata{}
 							require.NoError(t, proto.Unmarshal(env.Metadata.Payload, metadata))
 							require.Nil(t, metadata.Email, "post-message originals must remain flow-only")
@@ -517,7 +541,7 @@ func TestMailNativeQueuedProofRemainsChargedThroughEOFClose(t *testing.T) {
 			require.Zero(t, final.RetainedBytes)
 			if terminal == "seal" {
 				require.Len(t, batches, 1)
-				require.Len(t, (<-batches).Packets, 5)
+				require.Len(t, (<-batches).Packets, 6)
 			} else {
 				require.Empty(t, batches)
 			}

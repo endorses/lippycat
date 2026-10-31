@@ -30,6 +30,13 @@ type smtpCompletedMessageHandler interface {
 	HandleSMTPReset(*types.EmailMetadata, int64)
 }
 
+// Ordered parser commands carry native offsets to optional capture owners.
+// Replacement MAIL/reset cannot sweep a later command already captured ahead
+// of the parser worker.
+type smtpOrderedCommandHandler interface {
+	HandleSMTPCommand(*types.EmailMetadata, int64, int64, bool)
+}
+
 // SMTPStream represents a TCP stream that processes SMTP protocol.
 type SMTPStream struct {
 	reader       io.ReadCloser
@@ -44,6 +51,7 @@ type SMTPStream struct {
 	parser       *Parser
 	session      *smtpSession
 	dataEnd      int64
+	lineBegin    int64
 	foldedHeader string
 
 	envelope     types.EmailMetadata
@@ -100,6 +108,8 @@ func (s *SMTPStream) notify(line string, metadata *types.EmailMetadata, release 
 				completed.HandleSMTPComplete(metadata, clientBegin, s.safeReader.consumed, serverBegin, serverEnd)
 			} else if scoped, ok := s.factory.handler.(smtpCompletedMessageHandler); ok && !s.isFromServer && (metadata.Command == "RSET" || metadata.Command == "QUIT") {
 				scoped.HandleSMTPReset(metadata, s.safeReader.consumed)
+			} else if ordered, ok := s.factory.handler.(smtpOrderedCommandHandler); ok {
+				ordered.HandleSMTPCommand(metadata, s.lineBegin, s.safeReader.consumed, s.isFromServer)
 			} else {
 				s.factory.handler.HandleSMTPLine(line, metadata, s.sessionID, s.flow)
 			}
@@ -138,6 +148,7 @@ func (s *SMTPStream) run() {
 			return
 		}
 		line := strings.TrimSuffix(strings.TrimSuffix(raw, "\n"), "\r")
+		s.lineBegin = begin
 		if s.inData {
 			if !s.retainLine(s.safeReader.consumed - begin) {
 				return

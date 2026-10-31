@@ -255,3 +255,45 @@ func (h *EmailHunterHandler) MailOriginalOwnersBudget(snapshot MailSelectionSnap
 	}
 	return budget + len(owners)*ownerBytes, nil
 }
+
+// MailIndependentSnapshot makes a policy-free, bounded copy containing only
+// original packet evidence. No message candidates or metadata may be inherited.
+// Size is allocation-free; Copy must fit that size and retain no caller input.
+type MailIndependentSnapshot interface {
+	IndependentSnapshotSize() int
+	IndependentSnapshot(int) (MailSelectionSnapshot, error)
+}
+
+func (s *mailLocalSelection) IndependentSnapshotSize() int {
+	if s == nil {
+		return -1
+	}
+	size := mailLocalSelectionBytes
+	if s.remote != nil {
+		independent, ok := s.remote.(MailIndependentSnapshot)
+		if !ok {
+			return -1
+		}
+		remote := independent.IndependentSnapshotSize()
+		if remote < 0 || remote > int(^uint(0)>>1)-size {
+			return -1
+		}
+		size += remote
+	}
+	return size
+}
+func (s *mailLocalSelection) IndependentSnapshot(limit int) (MailSelectionSnapshot, error) {
+	size := s.IndependentSnapshotSize()
+	if size < 0 || size > limit {
+		return nil, fmt.Errorf("independent mail snapshot exceeds limit")
+	}
+	result := &mailLocalSelection{lifetime: s.lifetime}
+	if s.remote != nil {
+		remote, err := s.remote.(MailIndependentSnapshot).IndependentSnapshot(limit - mailLocalSelectionBytes)
+		if err != nil {
+			return nil, err
+		}
+		result.remote = remote
+	}
+	return result, nil
+}

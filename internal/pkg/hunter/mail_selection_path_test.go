@@ -102,7 +102,7 @@ func TestMailSelectionActualCaptureToSealedBatch(t *testing.T) {
 				require.Empty(t, batches)
 				return
 			}
-			require.GreaterOrEqual(t, len(batches), 5)
+			require.GreaterOrEqual(t, len(batches), 6)
 			var bodyOriginals int
 			for len(batches) > 0 {
 				batch := <-batches
@@ -119,10 +119,13 @@ func TestMailSelectionActualCaptureToSealedBatch(t *testing.T) {
 					require.Equal(t, uint32(tcp.DstPort), metadata.DstPort)
 					require.Equal(t, original.Packet.NetworkLayer().NetworkFlow().Src().String(), metadata.SrcIp)
 					text := string(tcp.Payload)
-					control := text == "220 ready\r\n" || text == "250 accepted\r\n"
+					control := text == "220 ready\r\n"
 					if metadata.Email == nil {
 						require.True(t, tt.allow || len(tt.direct) > 0, "flow-only original needs independent captured policy evidence")
-						require.True(t, len(tcp.Payload) == 0 || control, "message payload must retain completed metadata: %q", text)
+						if len(tcp.Payload) > 0 && !control {
+							bodyOriginals++ // captured IP/empty allow may publish pending owners early
+						}
+						require.Equal(t, "SMTP", metadata.Protocol)
 						require.Equal(t, tt.direct, env.MatchedFilterIDs)
 						require.Equal(t, tt.direct, env.DirectMatchedFilterIDs)
 						require.Empty(t, env.InheritedMatchedFilterIDs)
@@ -141,7 +144,7 @@ func TestMailSelectionActualCaptureToSealedBatch(t *testing.T) {
 					}
 				}
 			}
-			require.Equal(t, 5, bodyOriginals)
+			require.Equal(t, 6, bodyOriginals)
 		})
 	}
 }

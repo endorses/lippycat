@@ -170,8 +170,8 @@ func (g *mailOwnershipGraph) assignRange(ref mailOriginalRef, value smtpOwnedRan
 	return g.assignOriginalRange(ref, value, true)
 }
 
-// assignReplyRange binds a native-proven DATA_END reply to an already resolved,
-// still native-open owner. The caller must obtain that association from the
+// assignReplyRange binds a native-proven final or abandoned-envelope reply to an existing,
+// still native-open owner, before or after parser completion. The caller must obtain that association from the
 // native command queue; matching offsets or a guessed latest owner is not proof.
 // A reply keeps its own capture-time snapshot for grouped selection and local
 // lifetime guards. It neither intersects nor replaces the completed-message
@@ -195,7 +195,7 @@ func (g *mailOwnershipGraph) assignOriginalRange(ref mailOriginalRef, value smtp
 	}
 	if value.kind == smtpOwnershipTransaction {
 		o = g.owner(value.transaction)
-		if !contributes && (o == nil || !o.resolved || o.nativeClosed || g.closureKnown && value.transaction <= g.closedThrough) {
+		if !contributes && (o == nil || o.nativeClosed || g.closureKnown && value.transaction <= g.closedThrough) {
 			return fmt.Errorf("native mail reply owner unavailable")
 		}
 		found := false
@@ -299,6 +299,7 @@ func (g *mailOwnershipGraph) resolveOwner(id int64, metadata *types.EmailMetadat
 	o.metadataBytes = n
 	o.verdict = verdict
 	o.resolved = true
+	g.retireOwners()
 	return nil
 }
 
@@ -325,7 +326,7 @@ func (g *mailOwnershipGraph) retireOwners() {
 	link := &g.owners
 	for *link != nil {
 		o := *link
-		if o.refs != 0 || !o.nativeClosed {
+		if o.refs != 0 || !o.nativeClosed || !o.resolved && !g.closed {
 			link = &o.next
 			continue
 		}
@@ -342,8 +343,14 @@ func (g *mailOwnershipGraph) retireOwners() {
 // a terminal verdict. independentAllowed is a previously captured local verdict
 // for bytes without transaction fields, never a policy callback under the lock.
 // Even rejected originals produce a releasable lease so they cannot block later
-// records. The caller decides publication using the immutable evidence.
-func (g *mailOwnershipGraph) acquireReady(independentAllowed bool) (*mailGraphLease, error) {
+// records. The optional independent branch is allowed only after the caller has
+// selected captured whole-packet authority with no local positive selector. It
+// borrows no mutable pending-owner common evidence, while keeping edge pins.
+func (g *mailOwnershipGraph) acquireReady(independentAllowed bool, independentBranch ...bool) (*mailGraphLease, error) {
+	force := len(independentBranch) > 0 && independentBranch[0]
+	if force && !independentAllowed {
+		return nil, fmt.Errorf("independent mail branch lacks local permission")
+	}
 	if g.closed || g.head == nil {
 		return nil, nil
 	}
@@ -354,6 +361,9 @@ func (g *mailOwnershipGraph) acquireReady(independentAllowed bool) (*mailGraphLe
 	count := 0
 	verdict := mailOwnerAccepted
 	for e := r.edges; e != nil; e = e.next {
+		if force {
+			continue
+		}
 		if !e.owner.resolved {
 			return nil, nil
 		}
@@ -365,6 +375,9 @@ func (g *mailOwnershipGraph) acquireReady(independentAllowed bool) (*mailGraphLe
 		count++
 	}
 	onlyTransactions := r.begin != r.end
+	if force {
+		onlyTransactions = false
+	}
 	for n := r.ranges; n != nil; n = n.next {
 		if n.value.kind != smtpOwnershipTransaction {
 			onlyTransactions = false
@@ -383,6 +396,9 @@ func (g *mailOwnershipGraph) acquireReady(independentAllowed bool) (*mailGraphLe
 	summaries := make([]MailOwnerSelection, count)
 	i := 0
 	for e := r.edges; e != nil; e = e.next {
+		if force {
+			continue
+		}
 		summaries[i] = MailOwnerSelection{Common: e.owner.common, Metadata: e.owner.metadata}
 		i++
 	}

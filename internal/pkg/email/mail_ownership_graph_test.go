@@ -490,7 +490,7 @@ func TestMailOwnershipGraphNativeReplyKeepsCompletedCommonAndCaptureOrder(t *tes
 	require.Equal(t, mailGraphBytes, q.used)
 }
 
-func TestMailOwnershipGraphNativeReplyRequiresResolvedOpenNativeAssociation(t *testing.T) {
+func TestMailOwnershipGraphNativeReplyRequiresOpenNativeAssociation(t *testing.T) {
 	g, q := graphForTest(t)
 	message := graphOriginal(t, g, mailStorePacket("message"), 2, 0, 5)
 	graphRange(t, g, message, 0, 5, 0)
@@ -501,12 +501,19 @@ func TestMailOwnershipGraphNativeReplyRequiresResolvedOpenNativeAssociation(t *t
 		{begin: 100, end: 105, kind: smtpOwnershipUnavailable},
 		{begin: 100, end: 105, kind: smtpOwnershipEncrypted},
 		{begin: 100, end: 105, transaction: 99, kind: smtpOwnershipTransaction},
-		{begin: 100, end: 105, transaction: 0, kind: smtpOwnershipTransaction},
 	} {
 		require.Error(t, g.assignReplyRange(reply, value))
 		require.Equal(t, before, q.used)
 		require.Nil(t, reply.record.edges)
 	}
+	// Native proof can arrive before the parser completes. It must not
+	// intersect the completed message common proof with later reply policy.
+	common := g.owner(0).common
+	require.NoError(t, g.assignReplyRange(reply, smtpOwnedRange{begin: 100, end: 102, transaction: 0, kind: smtpOwnershipTransaction}))
+	require.Same(t, common, g.owner(0).common)
+	lease, err := g.acquireReady(true)
+	require.NoError(t, err)
+	require.Nil(t, lease)
 	// Even a known native association cannot change the owner's local rejection.
 	require.NoError(t, g.resolveOwner(0, &types.EmailMetadata{Protocol: "SMTP"}, mailOwnerRejected))
 	client := graphOriginal(t, g, mailStorePacket("client cannot supply reply association"), 7, 200, 205)
@@ -515,7 +522,7 @@ func TestMailOwnershipGraphNativeReplyRequiresResolvedOpenNativeAssociation(t *t
 	require.Equal(t, before, q.used)
 	require.Nil(t, client.record.edges)
 	require.NoError(t, g.assignRange(client, smtpOwnedRange{begin: 200, end: 205, kind: smtpOwnershipControl}))
-	require.NoError(t, g.assignReplyRange(reply, smtpOwnedRange{begin: 100, end: 103, transaction: 0, kind: smtpOwnershipTransaction}))
+	require.NoError(t, g.assignReplyRange(reply, smtpOwnedRange{begin: 102, end: 103, transaction: 0, kind: smtpOwnershipTransaction}))
 	require.NoError(t, g.closeOwnersThrough(0))
 	before = q.used
 	require.Error(t, g.assignReplyRange(reply, smtpOwnedRange{begin: 103, end: 105, transaction: 0, kind: smtpOwnershipTransaction}), "native-closed owners reject even an existing reply edge")
@@ -542,4 +549,31 @@ func TestMailOwnershipGraphNativeReplyRequiresResolvedOpenNativeAssociation(t *t
 	require.Error(t, g.assignReplyRange(late, smtpOwnedRange{begin: 105, end: 110, transaction: 0, kind: smtpOwnershipTransaction}))
 	require.Equal(t, before, q.used)
 	require.Nil(t, g.owner(0), "reply reference cannot recreate retired ownership")
+}
+
+func TestMailOwnershipGraphIndependentBranchPreservesPendingCommon(t *testing.T) {
+	g, _ := graphForTest(t)
+	first := graphOriginal(t, g, mailStorePacket("first"), 3, 0, 10)
+	graphRange(t, g, first, 0, 10, 0)
+	denied, err := g.acquireReady(false, true)
+	require.Error(t, err)
+	require.Nil(t, denied)
+	lease, err := g.acquireReady(true, true)
+	require.NoError(t, err)
+	require.NotNil(t, lease)
+	require.Empty(t, lease.owners, "independent branch cannot borrow mutable pending common snapshots")
+	previous := g.owner(0).common
+	second := graphOriginal(t, g, mailStorePacket("second"), 1, 10, 20)
+	graphRange(t, g, second, 10, 20, 0)
+	require.NotSame(t, previous, g.owner(0).common)
+	require.EqualValues(t, 1, g.owner(0).common.(*mailGraphTestSnapshot).mask, "earlier detached raw still constrained the completed owner")
+	lease.release()
+	other, err := g.acquireReady(true, true)
+	require.NoError(t, err)
+	require.NotNil(t, other)
+	other.release()
+	require.NoError(t, g.closeOwnersThrough(0))
+	require.NotNil(t, g.owner(0), "native closure cannot retire the parser's unresolved completion identity")
+	require.NoError(t, g.resolveOwner(0, &types.EmailMetadata{Subject: "complete"}, mailOwnerAccepted))
+	require.Nil(t, g.owner(0), "resolved native-closed owner retires after all originals/leases settle")
 }

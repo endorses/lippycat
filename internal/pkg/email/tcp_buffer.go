@@ -37,6 +37,7 @@ type MailBufferSession struct {
 	heldBytes            uint64
 	workers, leases      int
 	metadataReservations int
+	graph                *mailOwnershipGraph // accessed under store.mu
 	contentBytes         int
 	failed, ended        bool
 	abortHook            func(string)
@@ -364,6 +365,9 @@ func (s *MailBufferStore) abortLocked(session *MailBufferSession, reason string,
 		return
 	}
 	session.failed = true
+	if session.graph != nil {
+		session.graph.close()
+	}
 	if len(reason) > s.cfg.MaxContentBytes {
 		reason = "session_aborted"
 	}

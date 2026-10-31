@@ -12,6 +12,14 @@ import (
 // may progress independently, but the first pending message blocks the prefix.
 // Its raw contribution and capture-time predicate evidence stay in the store.
 func (g *hunterMailGeneration) forwardIndependentPrefix() {
+	if g.sharedOriginals {
+		if err := g.syncOriginalGraph(); err != nil {
+			g.graphFailure(err)
+			return
+		}
+		g.drainOriginalGraph()
+		return
+	}
 	if _, ok := g.processor.handler.selectionProvider.(MailOriginalSelectionProvider); !ok {
 		return
 	}

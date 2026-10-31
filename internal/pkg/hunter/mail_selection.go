@@ -337,3 +337,28 @@ func (h *Hunter) SelectMailOriginalOwners(snapshot email.MailSelectionSnapshot, 
 }
 
 var _ email.MailGroupedSelectionProvider = (*Hunter)(nil)
+
+func (s *mailSelectionSnapshot) IndependentSnapshotSize() int {
+	if s == nil {
+		return -1
+	}
+	size := mailSelectionBaseBytes
+	limit := int(^uint(0) >> 1)
+	for _, direct := range s.direct {
+		if !chargeMailSelection(&size, limit, mailSelectionIdentityBytes, len(direct.id)) {
+			return -1
+		}
+	}
+	return size
+}
+func (s *mailSelectionSnapshot) IndependentSnapshot(limit int) (email.MailSelectionSnapshot, error) {
+	size := s.IndependentSnapshotSize()
+	if size < 0 || size > limit {
+		return nil, errMailSelectionLimit
+	}
+	result := &mailSelectionSnapshot{owner: s.owner, bytes: size, unfiltered: s.unfiltered, unfilteredLifetime: s.unfilteredLifetime, direct: make([]mailSelectionIdentity, len(s.direct))}
+	for i, direct := range s.direct {
+		result.direct[i] = mailSelectionIdentity{id: strings.Clone(direct.id), lifetime: direct.lifetime}
+	}
+	return result, nil
+}

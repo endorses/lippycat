@@ -259,3 +259,23 @@ func TestMailGroupedProviderPreflightBoundsWithoutAllocating(t *testing.T) {
 		require.ErrorIs(t, err, errMailSelectionLimit)
 	}
 }
+
+func TestMailIndependentSnapshotCopyExcludesMessageCandidates(t *testing.T) {
+	h, af, info, _ := mailSelectionFixture(t)
+	require.NoError(t, af.UpdateFiltersChecked([]*management.Filter{{Id: "subject", Type: management.FilterType_FILTER_EMAIL_SUBJECT, Pattern: "sensitive-old-subject-*", Enabled: true}, {Id: "ip", Type: management.FilterType_FILTER_IP_ADDRESS, Pattern: "10.0.0.1", Enabled: true}}))
+	original := captureMailSelection(t, h, info).(*mailSelectionSnapshot)
+	budget := original.IndependentSnapshotSize()
+	require.Less(t, budget, original.Bytes())
+	copied, err := original.IndependentSnapshot(budget)
+	require.NoError(t, err)
+	packet := copied.(*mailSelectionSnapshot)
+	require.NotSame(t, original, packet)
+	require.Empty(t, packet.candidates)
+	require.Equal(t, original.direct, packet.direct)
+	require.Equal(t, budget, packet.Bytes())
+	_, err = original.IndependentSnapshot(budget - 1)
+	require.ErrorIs(t, err, errMailSelectionLimit)
+	selected, err := h.SelectMailOriginalOwners(copied, nil, 1<<20)
+	require.NoError(t, err)
+	require.NotNil(t, selected.Forward)
+}

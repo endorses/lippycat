@@ -25,6 +25,7 @@ type smtpOwnedRange struct {
 	begin, end  int64
 	transaction int64
 	kind        smtpOwnershipKind
+	reply       bool // native DATA_END reference, not completion evidence
 }
 
 // The owner supplies a metadata reservation before enabling the ledger. None of
@@ -60,7 +61,8 @@ func (s *smtpSession) enableOwnership(quota smtpOwnershipQuota) bool {
 	return true
 }
 
-func (s *smtpSession) appendOwnershipLocked(dir int, begin, end int64, kind smtpOwnershipKind, transaction int64) bool {
+func (s *smtpSession) appendOwnershipLocked(dir int, begin, end int64, kind smtpOwnershipKind, transaction int64, reply ...bool) bool {
+	finalReply := len(reply) != 0 && reply[0]
 	l := s.ownership
 	if l == nil {
 		return true // ordinary non-hunter consumers do not retain this ledger
@@ -74,7 +76,7 @@ func (s *smtpSession) appendOwnershipLocked(dir int, begin, end int64, kind smtp
 		if last.end != begin {
 			return false
 		}
-		if last.kind == kind && last.transaction == transaction {
+		if last.kind == kind && last.transaction == transaction && last.reply == finalReply {
 			last.end = end
 			return true
 		}
@@ -102,7 +104,7 @@ func (s *smtpSession) appendOwnershipLocked(dir int, begin, end int64, kind smtp
 			capacity = len(ranges) + 1
 		}
 	}
-	l.ranges[dir] = append(ranges, smtpOwnedRange{begin: begin, end: end, kind: kind, transaction: transaction})
+	l.ranges[dir] = append(ranges, smtpOwnedRange{begin: begin, end: end, kind: kind, transaction: transaction, reply: finalReply})
 	return true
 }
 
@@ -170,6 +172,19 @@ func (s *smtpSession) snapshotOwnershipLocked(begins, ends [2]int64) *smtpOwners
 	s.ownershipSnapshots += bytes
 	l.snapshots++
 	view := &smtpOwnershipSnapshot{session: s, ledger: l, bytes: bytes, begins: begins, ends: ends, retired: l.retired, completed: l.completed, completionKnown: l.completionKnown}
+	oldest := s.transactionBegin
+	for _, command := range s.commands {
+		switch command.name {
+		case "MAIL", "RCPT", "DATA", "DATA_END":
+			oldest = min(oldest, command.transactionBegin)
+		}
+	}
+	if s.inData && s.activeData != nil {
+		oldest = min(oldest, s.activeData.clientBegin)
+	}
+	if oldest > 0 {
+		view.closedThrough, view.closureKnown = oldest-1, true
+	}
 	for dir := range 2 {
 		view.ranges[dir] = make([]smtpOwnedRange, 0, counts[dir])
 		for _, r := range l.ranges[dir] {
@@ -190,6 +205,8 @@ type smtpOwnershipSnapshot struct {
 	retired         [2]int64
 	completed       int64
 	completionKnown bool
+	closedThrough   int64
+	closureKnown    bool
 	bytes           int
 	once            sync.Once
 }

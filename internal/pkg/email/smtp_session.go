@@ -274,6 +274,7 @@ func (s *smtpSession) observeLocked(sg reassembly.ScatterGather) bool {
 		s.buffers[i] = nil
 		s.lineBegin[i] = end
 		kind, transaction := smtpOwnershipUnavailable, int64(0)
+		finalReply := false
 		if i == 0 {
 			var accepted bool
 			kind, transaction, accepted = s.observeClient(line, begin, end)
@@ -283,13 +284,14 @@ func (s *smtpSession) observeLocked(sg reassembly.ScatterGather) bool {
 		} else {
 			if s.ownership != nil {
 				kind, transaction = s.serverOwnershipLocked(line)
+				finalReply = kind == smtpOwnershipTransaction && len(s.commands) > 0 && s.commands[0].name == "DATA_END"
 			}
 			s.observeServer(line, begin, end)
 			if s.protocolFailed {
 				return false
 			}
 		}
-		if !s.appendOwnershipLocked(i, begin, end, kind, transaction) {
+		if !s.appendOwnershipLocked(i, begin, end, kind, transaction, finalReply) {
 			return false
 		}
 		if s.opaqueState {

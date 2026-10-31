@@ -832,6 +832,7 @@ Primary modules: [hunter protocol setup](../../cmd/hunt),
 - [x] Detach completed SMTP transaction originals with ordered client/authorizing-reply frontiers; preserve later queued transactions across delayed completion/reset callbacks and refuse indivisible raw packets crossing a completion boundary.
 - [x] Classify native SMTP transaction/control/unavailable/encrypted ranges before reader handoff, reserve ledger and immutable snapshot metadata against scoped limits, and publish separate controls only with their own captured packet evidence and local guard. Drain eligible trailing originals at normal EOF without borrowing completed-message fields.
 - [x] Introduce process-local grouped SMTP selection evaluation with one policy snapshot, separate packet IP evidence and whole-original flat attribution; retain the one-owner production wiring while native shared ownership remains unavailable.
+- [x] Activate the bounded retained-original graph for native SMTP best-effort and reliable packet paths; qualify shared owner conjunction, truthful metadata/IDs, early independent packet selection and coordinated predicate revocation.
 - [ ] Support indivisible raw packets contributing to multiple SMTP transactions without leaking later bytes, losing contributor evidence or reviving selection after a policy change.
 - [ ] Honor body-capture opt-in and content limits; remove default sender/recipient/subject diagnostic disclosure or require an explicit sensitive-output setting.
 - [ ] Integrate bounded scoped mail sessions and stale cleanup from phase 5 into both command and event paths.
@@ -2771,3 +2772,38 @@ hunter, forwarding, pipeline/adapters, analyzer and processor race suite passes.
 Focused graph and native queued-proof regressions pass under race five times.
 Manual content is unchanged. CUDA link/device, live capture and native Windows
 checks are not claimed.
+
+### Native shared SMTP originals
+
+The [SMTP ownership plan](smtp-shared-original-ownership.md) now records active
+native graph integration, replacing completion-only detachment for the qualified
+hunter provider. Raw originals are retained once, classified before parser
+handoff, and released in capture order after the selected branch's requirements
+are met. Shared originals require every relevant message owner or independent
+packet evidence, with mandatory local content filters preserved. Shared metadata
+is flow-only and flat inherited IDs describe whole-original authority.
+
+Native best-effort and real reliable coordinator/spool tests verify two-owner
+client/server originals, three-transaction chains, a single three-replacement-owner
+original, server-first roles, sequence wrap, pending owners, disjoint alternatives,
+withdrawal/re-addition, new rules, local lifetime replacement and final producer
+sealing. Independent selection preserves earlier contributor evidence and uses a
+reserved independent-only snapshot across abort. Terminal publication refusal
+accounts for an already detached original once. README/manual and ca/de
+translations now describe these behaviors.
+
+The prior graph-core-only limitation is superseded by this integration. The
+broader multi-transaction item stays open until the remaining native failure,
+retransmission/history, blocked-owner, exhaustion and LI matrix is qualified.
+General protocol completeness and producer-wide physical accounting remain open.
+
+Final validation for native activation: `make GOFLAGS=-p=2 test build-matrix
+verify-no-li` passes on the final implementation, including supported non-CUDA
+binaries/package partitions and vetting. The full affected email, hunter,
+connection/filtering/forwarding, pipeline/adapters, analyzer and processor race
+suite passes. Focused native/coordinator/reliable tests pass under race three
+times; independent-copy abort and three-replacement-owner/geometry regressions
+pass five times. `make manual-check` passes 47 checks with ca/de 6116/6116 current
+messages translated; `make manual` builds and verifies every edition, retaining
+its existing nonfatal mdbook/gettext version warning. CUDA device/link, live NIC
+and native Windows execution are not claimed.

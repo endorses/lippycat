@@ -12,10 +12,35 @@ import (
 
 type hunterMailCompletionHandler struct{ generation *hunterMailGeneration }
 
+func (h *hunterMailCompletionHandler) HandleSMTPCommand(m *types.EmailMetadata, begin, _ int64, server bool) {
+	g := h.generation
+	if !g.sharedOriginals {
+		h.HandleSMTPLine("", m, "", gopacket.Flow{})
+		return
+	}
+	g.publication.Lock()
+	defer g.publication.Unlock()
+	if err := g.syncOriginalGraph(); err != nil {
+		g.graphFailure(err)
+		return
+	}
+	if !server && m.Command == "MAIL" {
+		if err := g.resolveGraphBefore(begin, false); err != nil {
+			g.graphFailure(err)
+			return
+		}
+	}
+	g.drainOriginalGraph()
+}
+
 func (h *hunterMailCompletionHandler) HandleSMTPLine(_ string, m *types.EmailMetadata, _ string, _ gopacket.Flow) {
 	g := h.generation
 	g.publication.Lock()
 	defer g.publication.Unlock()
+	if g.sharedOriginals {
+		g.forwardIndependentPrefix()
+		return
+	}
 	g.processor.handler.handleSession(g.session, m)
 	g.forwardIndependentPrefix()
 }
@@ -24,6 +49,10 @@ func (h *hunterMailCompletionHandler) HandleSMTPComplete(m *types.EmailMetadata,
 	g := h.generation
 	g.publication.Lock()
 	defer g.publication.Unlock()
+	if g.sharedOriginals {
+		g.handleGraphComplete(m, clientBegin)
+		return
+	}
 	g.forwardIndependentPrefix()
 	g.mu.Lock()
 	starts, known := g.firstSeq, g.firstKnown
@@ -135,6 +164,18 @@ func (h *hunterMailCompletionHandler) HandleSMTPReset(m *types.EmailMetadata, cl
 	g := h.generation
 	g.publication.Lock()
 	defer g.publication.Unlock()
+	if g.sharedOriginals {
+		if err := g.syncOriginalGraph(); err != nil {
+			g.graphFailure(err)
+			return
+		}
+		if err := g.resolveGraphBefore(clientEnd, false); err != nil {
+			g.graphFailure(err)
+			return
+		}
+		g.drainOriginalGraph()
+		return
+	}
 	client := 0
 	if g.smtp.clientDir == reassembly.TCPDirServerToClient {
 		client = 1

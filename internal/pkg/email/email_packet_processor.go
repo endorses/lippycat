@@ -304,14 +304,15 @@ type hunterMailGeneration struct {
 	network, transport                      gopacket.Flow
 	namespace                               string
 	*capture.TCPStreamConnection
-	processor   *EmailPacketProcessor
-	session     *MailBufferSession
-	smtp        *smtpSession
-	first       *hunterMailContext
-	mu          sync.Mutex
-	publication sync.Mutex
-	ended       bool
-	cancel      context.CancelFunc
+	processor       *EmailPacketProcessor
+	session         *MailBufferSession
+	smtp            *smtpSession
+	first           *hunterMailContext
+	mu              sync.Mutex
+	publication     sync.Mutex
+	ended           bool
+	sharedOriginals bool
+	cancel          context.CancelFunc
 }
 
 func (f *hunterMailFactory) New(_ gopacket.Flow, _ gopacket.Flow, _ *layers.TCP, input reassembly.AssemblerContext) reassembly.Stream {
@@ -358,6 +359,19 @@ func (f *hunterMailFactory) New(_ gopacket.Flow, _ gopacket.Flow, _ *layers.TCP,
 		generation.smtp.clientDir = reassembly.TCPDirServerToClient
 	}
 	generation.network, generation.transport = network, transport
+	_, grouped := p.handler.selectionProvider.(MailGroupedSelectionProvider)
+	_, budgeted := p.handler.selectionProvider.(MailGroupedSelectionBudgetProvider)
+	if grouped && budgeted {
+		if err := p.store.enableGraph(session); err != nil {
+			generation.smtp.releaseOwnership()
+			cancel()
+			p.store.Abort(session, "ownership_limit")
+			p.store.End(session)
+			generation.releaseLifetime()
+			return nil
+		}
+		generation.sharedOriginals = true
+	}
 	var stream reassembly.Stream
 	stream = f.workers.connection(func(reader *capture.TCPStreamReader, dir reassembly.TCPFlowDirection) func() {
 		admitted := p.store.WorkerStart(session)
@@ -382,12 +396,17 @@ func (f *hunterMailFactory) New(_ gopacket.Flow, _ gopacket.Flow, _ *layers.TCP,
 				return
 			}
 			defer func() {
-				p.store.WorkerDone(session)
 				generation.mu.Lock()
 				generation.parserWorkers--
 				done := generation.parserWorkers == 0 && generation.ended
 				opaqueDone := generation.parserWorkers == 0 && generation.smtp.opaque()
 				generation.mu.Unlock()
+				if generation.sharedOriginals && (done || opaqueDone) {
+					generation.publication.Lock()
+					generation.finishOriginalGraph(ctx.Err() == nil)
+					generation.publication.Unlock()
+				}
+				p.store.WorkerDone(session)
 				if done || opaqueDone {
 					generation.smtp.releaseOwnership()
 				}
@@ -418,6 +437,7 @@ func (f *hunterMailFactory) New(_ gopacket.Flow, _ gopacket.Flow, _ *layers.TCP,
 	if stream == nil {
 		cancel()
 		generation.smtp.releaseOwnership()
+		p.store.closeGraph(session)
 		p.store.Abort(session, "worker_limit")
 		p.store.End(session)
 		generation.releaseLifetime()
@@ -501,6 +521,12 @@ func (g *hunterMailGeneration) ReassembledSG(sg reassembly.ScatterGather, ac rea
 		g.ReassemblyDiscontinuity(reassembly.Discontinuity{Reason: reassembly.QueueOverflow})
 		return
 	}
+	if g.sharedOriginals {
+		if err := g.syncOriginalGraph(); err != nil {
+			g.graphFailure(err)
+			return
+		}
+	}
 	g.TCPStreamConnection.ReassembledSG(sg, ac)
 	if g.smtp.opaque() {
 		// Drain already queued plaintext. Later encrypted records cannot enter
@@ -526,6 +552,9 @@ func (g *hunterMailGeneration) ReassemblyComplete(context reassembly.AssemblerCo
 	g.mu.Unlock()
 	result := g.TCPStreamConnection.ReassemblyComplete(context)
 	if idle {
+		if g.sharedOriginals {
+			g.processor.store.closeGraph(g.session)
+		}
 		g.smtp.releaseOwnership()
 		g.cancel()
 	}

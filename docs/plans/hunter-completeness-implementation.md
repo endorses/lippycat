@@ -917,6 +917,7 @@ Primary modules: [hunter statistics](../../internal/pkg/hunter/stats),
 - [x] Synchronize overflow-buffer sequence/stat snapshots with concurrent reads and writes so pending counts remain coherent without a data race.
 - [ ] Publish metric epoch, units, scope, availability and saturation where existing wire fields are insufficient. Use the controlled snapshot barrier to compare heartbeat/batch definitions.
 - [ ] Preserve coherent CPU/RSS/capacity/timestamp sampling and unavailable first CPU sample. Resolve current memory cgroup membership/ancestor limits and changes; distinguish failed RSS/limit reads from measured zero.
+- [x] Validate Linux process CPU counters and kernel clock rate; invalidate failed/regressed samples, preserve measured zero and reset baselines across collector generations. Keep one active worker and join it on stop.
 - [x] Refresh Linux memory membership and applicable visible v1/v2 ancestor limits each sample; propagate explicit RSS availability and finite/unlimited/unavailable limit state through hunter, tap, processor and TUI status without cached stale values.
 - [ ] Keep reliable progress, attempts/replays, duplicate receipts, retained age/bytes, loss coverage and fault/uncertainty separate; telemetry must never mutate ownership. Handle wall-clock changes and unknown restored age explicitly.
 - [ ] Distinguish count-only event loss before identity allocation from exact range coverage afterward; retain terminal pending loss visibility even when no later ordinary event is produced.
@@ -3541,3 +3542,53 @@ No runtime dependency, setting/default, durable-storage or authority format chan
 are introduced. The status schema adds only the documented compatible fields.
 Broader CPU failure, counters, health, parser ownership and offline integration
 requirements remain open.
+
+### CPU sample integrity and collector ownership
+
+Linux CPU sampling reads the process clock rate from `AT_CLKTCK` in
+`/proc/self/auxv`, validating native word size, framing, terminator and a unique
+positive rate. It no longer guesses 100 ticks per second. Process counters parse
+command names containing closing parentheses, reject malformed/negative values
+and check the user/system sum before addition. Read failures, counter regressions
+and nonpositive elapsed intervals invalidate the baseline and report unavailable
+CPU. The next valid observation establishes a new baseline; a subsequent valid
+interval produces usage. Measured zero and raw usage above 100% remain valid.
+Short successful intervals retain the earlier baseline instead of repeatedly
+preventing a usable observation window. Real collection uses Go's monotonic time
+subtraction; the existing 500 ms minimum and one-second collection period remain.
+CPU, capacity and memory availability remain independent.
+
+Collector start/stop operations serialize generation ownership. Repeated starts
+keep one worker, stop cancels and joins the active worker, and restart clears both
+the published snapshot and platform baseline before a replacement starts. Parent
+cancellation also permits a replacement after its worker has exited. Snapshot
+reads and final sample publication remain possible while stop waits for a blocked
+sample; a replacement cannot overlap its predecessor. Known cancellation prevents
+another timer-triggered sample.
+
+Evidence: [CPU parser and sample fixtures](../../internal/pkg/sysmetrics/cpu_sample_linux_test.go)
+cover native and synthetic 32/64-bit auxiliary vectors in both byte orders,
+malformed/failed reads, checked addition, counter regression, short intervals,
+measured zero, multi-core usage, recovery and independent metric availability.
+[Collector lifecycle tests](../../internal/pkg/sysmetrics/collector_lifecycle_test.go)
+block real sample publication to verify concurrent start ownership, stop joining,
+restart snapshot reset and parent cancellation. Broader telemetry coherence,
+wall-clock publication, health, counters and offline-source work remain open.
+
+Focused validation: complete sysmetrics, hunter-statistics and processor-source
+race suites pass with `all` tags. Collector ownership/restart/cancellation cases
+pass 20 race-enabled repetitions. Windows/amd64 sysmetrics cross-compiles;
+Linux/386 CPU and collector fixtures cross-compile and execute on the current
+64-bit host outside sandbox seccomp. This does not claim native Windows or
+32-bit-kernel execution. `make manual-check manual` passes with complete
+Catalan/German translations and the new CPU paragraph verified in all three
+rendered editions.
+No runtime dependency, setting/default, wire or durable-storage format changes
+are introduced. CUDA hardware/link and live NIC checks are not claimed.
+
+Required repository validation also passes:
+`make GOFLAGS=-p=2 test build-matrix verify-no-li`, including the full integration
+and LI suites, supported non-CUDA binary/package builds, vetting and non-LI
+implementation exclusion. The broader Phase 12 sampling/coherence and health
+items remain unchecked; this increment closes CPU sample validity and collector
+generation ownership only.

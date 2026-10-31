@@ -65,18 +65,18 @@ func TestMailSelectionMatchingLeaseOwnsOnlyCompletionContributors(t *testing.T) 
 		info.SourceSequence = i
 		require.True(t, store.Buffer(session, info, time.Unix(10, 0)))
 	}
-	require.EqualValues(t, 27+mailQueueBytes(t, 4)+mailStoreIdentityBytes(t, 3)+int(session.sessionBytes), store.Stats().RetainedBytes)
+	require.EqualValues(t, 27+mailQueueBytes(t, 4)+mailStoreOriginalMetadataBytes(t, 3)+int(session.sessionBytes), store.Stats().RetainedBytes)
 	lease := store.AcquireMatching(session, 4, func(info capture.PacketInfo) bool { return info.SourceSequence <= 2 })
 	require.NotNil(t, lease)
 	require.Len(t, lease.Packets(), 2)
 	snapshot, common := lease.Selection(0)
 	require.Equal(t, "old", snapshot.(*selectionTestSnapshot).lifetime)
 	require.Equal(t, "old", common.(*selectionTestSnapshot).lifetime)
-	require.EqualValues(t, 35+mailQueueBytes(t, 1)+mailLeaseBackingBytes(t, 2)+mailStoreIdentityBytes(t, 3)+int(session.sessionBytes), store.Stats().RetainedBytes)
+	require.EqualValues(t, 35+mailQueueBytes(t, 1)+mailLeaseBackingBytes(t, 2)+mailStoreOriginalMetadataBytes(t, 3)+int(session.sessionBytes), store.Stats().RetainedBytes)
 	require.EqualValues(t, 24, store.Stats().InFlightSelectionBytes)
 	require.Equal(t, 1, len(session.packets))
 	store.Close()
-	require.EqualValues(t, 26+mailLeaseBackingBytes(t, 2)+mailStoreIdentityBytes(t, 2)+int(session.sessionBytes), store.Stats().RetainedBytes)
+	require.EqualValues(t, 26+mailLeaseBackingBytes(t, 2)+mailStoreOriginalMetadataBytes(t, 2)+int(session.sessionBytes), store.Stats().RetainedBytes)
 	require.Equal(t, 2, store.Stats().TotalPackets)
 	lease.Release()
 	lease.Release()
@@ -100,7 +100,7 @@ func TestMailSelectionDiscardCutoffPreservesFutureEvidence(t *testing.T) {
 	}
 	store.DiscardMatching(session, func(info capture.PacketInfo) bool { return info.SourceSequence < 3 })
 	require.Equal(t, 1, store.Stats().TotalPackets)
-	require.EqualValues(t, 10+mailQueueBytes(t, 4)+mailStoreIdentityBytes(t, 1)+int(session.sessionBytes), store.Stats().RetainedBytes)
+	require.EqualValues(t, 10+mailQueueBytes(t, 4)+mailStoreOriginalMetadataBytes(t, 1)+int(session.sessionBytes), store.Stats().RetainedBytes)
 	require.EqualValues(t, 8, store.Stats().RetainedSelectionBytes)
 	require.Zero(t, store.Stats().LostPackets)
 	lease := store.Acquire(session, 0)
@@ -116,10 +116,10 @@ func TestMailSelectionLimitInvalidatesGenerationBeforeRawCopy(t *testing.T) {
 		t.Run(scope, func(t *testing.T) {
 			cfg := MailBufferConfig{MaxContentBytes: 30 + mailQueueBytes(t, 1)}
 			if scope == "session" {
-				cfg.MaxSessionBytes = uint64(20+mailQueueBytes(t, 1)+mailStoreIdentityBytes(t, 2)) + mailSessionBytes(MailSessionKey{Flow: "tuple"})
+				cfg.MaxSessionBytes = uint64(20+mailQueueBytes(t, 1)+mailStoreOriginalMetadataBytes(t, 2)) + mailSessionBytes(MailSessionKey{Flow: "tuple"})
 			}
 			if scope == "aggregate" {
-				cfg.MaxBytes = uint64(20+mailQueueBytes(t, 1)+mailStoreIdentityBytes(t, 2)) + mailSessionBytes(MailSessionKey{Flow: "tuple"})
+				cfg.MaxBytes = uint64(20+mailQueueBytes(t, 1)+mailStoreOriginalMetadataBytes(t, 2)) + mailSessionBytes(MailSessionKey{Flow: "tuple"})
 			}
 			store := mailStore(t, cfg)
 			require.NoError(t, store.SetSelectionProvider(&selectionTestProvider{snapshot: func(capture.PacketInfo, int) (MailSelectionSnapshot, error) {
@@ -204,8 +204,8 @@ func TestMailSelectionSnapshotBudgetReservesIncomingRawAndSkipsRetiredOwners(t *
 		want int
 	}{
 		{"content", MailBufferConfig{MaxContentBytes: 30 + mailQueueBytes(t, 3)}, 22 + mailQueueBytes(t, 2)},
-		{"session", MailBufferConfig{MaxContentBytes: 100 + mailQueueBytes(t, 3), MaxSessionBytes: uint64(30+mailQueueBytes(t, 3)+mailStoreIdentityBytes(t, 2)) + mailSessionBytes(MailSessionKey{Flow: "tuple"})}, 20 + mailQueueBytes(t, 2)},
-		{"aggregate", MailBufferConfig{MaxContentBytes: 100 + mailQueueBytes(t, 3), MaxBytes: uint64(30+mailQueueBytes(t, 3)+mailStoreIdentityBytes(t, 2)) + mailSessionBytes(MailSessionKey{Flow: "tuple"})}, 20 + mailQueueBytes(t, 2)},
+		{"session", MailBufferConfig{MaxContentBytes: 100 + mailQueueBytes(t, 3), MaxSessionBytes: uint64(30+mailQueueBytes(t, 3)+mailStoreOriginalMetadataBytes(t, 2)) + mailSessionBytes(MailSessionKey{Flow: "tuple"})}, 20 + mailQueueBytes(t, 2)},
+		{"aggregate", MailBufferConfig{MaxContentBytes: 100 + mailQueueBytes(t, 3), MaxBytes: uint64(30+mailQueueBytes(t, 3)+mailStoreOriginalMetadataBytes(t, 2)) + mailSessionBytes(MailSessionKey{Flow: "tuple"})}, 20 + mailQueueBytes(t, 2)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			store := mailStore(t, tc.cfg)

@@ -107,7 +107,7 @@ func TestMailMetadataReservationSharesContentHeadroomWithDetachedLease(t *testin
 	reservation := store.ReserveMetadata(session, 24+queue)
 	require.NotNil(t, reservation)
 	defer reservation.Release()
-	require.EqualValues(t, 36+queue+backing+mailStoreIdentityBytes(t, 1)+int(session.sessionBytes), store.Stats().RetainedBytes)
+	require.EqualValues(t, 36+queue+backing+mailStoreOriginalMetadataBytes(t, 1)+int(session.sessionBytes), store.Stats().RetainedBytes)
 	before := store.Stats()
 	require.Nil(t, store.ReserveMetadata(session, 1))
 	require.False(t, reservation.Grow(1))
@@ -147,7 +147,7 @@ func TestMailMetadataReservationPinsTerminalSessionsAndReleasesAfterShutdown(t *
 			}
 			queued := 0
 			if mode == "EOF" {
-				queued = mailQueueBytes(t, 1) + mailStoreIdentityBytes(t, 1)
+				queued = mailQueueBytes(t, 1) + mailStoreOriginalMetadataBytes(t, 1)
 			}
 			require.Equal(t, 1, store.Stats().ActiveBuffers)
 			require.EqualValues(t, 12+queued+reasonBytes+int(session.sessionBytes), store.Stats().RetainedMetadataBytes)

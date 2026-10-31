@@ -846,6 +846,7 @@ Primary modules: [hunter protocol setup](../../cmd/hunt),
 - [x] Bound retained SMTP abort callback text through final callback/session retirement and preserve exact-capacity raw/ancillary copies without weakening first-cause diagnostics.
 - [x] Publish safe native SMTP buffer snapshots through existing debug logging on cleanup ticks and shutdown; preserve live detached ownership and fixed abort counters without content labels or logging under capture/store locks.
 - [x] Carry SMTP original raw/source-identity charges through admission, cloning, queueing, discard, graph and legacy leases; reserve descriptors and retained text before provider callbacks without consuming the parser/proof content limit.
+- [x] Extend carried SMTP metadata charges to provenance descriptors/path and exact ancillary arrays, including recognized capture-stamp backing; detach source containers before retention and preserve quota/lifetime ownership.
 - [x] Qualify native shared-original attribution at real LI manager task lookup using explicit synthetic mappings, preserving common-only task claims and leaving unsupported SMTP delivery and signed authority qualification explicit.
 - [x] Serialize packet batch detachment through final selection release and custody admission so concurrent timer/parser flushes preserve original order; keep release outside the batching mutex and prove ordering at blocked-release barriers for sink and queue outputs.
 - [ ] Support indivisible raw packets contributing to multiple SMTP transactions without leaking later bytes, losing contributor evidence or reviving selection after a policy change.
@@ -3288,3 +3289,45 @@ verified in all three rendered editions. Defaults, selectors, decoded views and
 wire formats are unchanged. CUDA device/link, live NIC and native Windows
 execution are not claimed. Remaining decoder/provenance/ancillary/RADIUS backing
 and broader lifecycle/authority qualification stay open.
+
+### Provenance and ancillary container backing
+
+The carried original charge now includes the provenance descriptor, its complete
+cloned source path, the packet ancillary array and the original/effective
+provenance ancillary arrays. The two capture-info records and scalar provenance
+facts remain intact. Ancillary arrays use exact-length independent allocations,
+even when their source arrays alias each other. Provenance path length has no
+new representability default: existing byte envelopes govern full preservation.
+
+A capture-owned allocation-free helper accounts recognized scope, policy and
+interface-index stamps. It charges their fixed descriptors and scope text for
+every reference, including repeated/shared carriers, without inspecting unknown
+values or treating a stamp as authorization. Source arrays/descriptors detach;
+immutable stamps and unknown element referents keep their existing semantics.
+Unknown referents remain an explicit incomplete accounting/ownership requirement.
+
+Internal identity-only ledger names now describe original metadata. The same
+existing session/aggregate byte envelopes reserve it before provider budgeting,
+selection construction and retained cloning, outside the parser/proof content
+limit. Pending admission and detached legacy/graph leases keep the entire charge
+through cancellation, abort and shutdown until actual final release. No new
+settings, public gauges, defaults or wire/storage formats are introduced.
+
+Focused tests cover exact and one-byte-short budgets, full provenance values and
+paths, aliased source arrays, immutable stamps and preserved unknown referents,
+allocation-free sizing, pre-provider refusal, blocked provider shutdown, both
+lease paths, graph abort and final retirement. Capture tests independently prove
+all recognized descriptor/text charges, repeated references, unknown exclusion
+and no allocation. Complete decoder, unknown ancillary referent and RADIUS
+backing accounting and broader lifecycle/authority qualification remain open.
+
+Validation for provenance and ancillary container backing:
+`make GOFLAGS=-p=2 test build-matrix verify-no-li` passes, including integration,
+LI suites, supported non-CUDA binaries/package partitions, vetting and non-LI
+exclusion. Complete affected capture, email, hunter and pipeline race suites pass
+with `all` tags. `make manual-check manual` passes, current Catalan/German
+translations are complete, and the new paragraph is verified in all three
+rendered editions. No dependency, setting/default or wire format changes are
+introduced. CUDA device/link, live NIC and native Windows execution are not
+claimed. Unknown ancillary referents, complete decoder/RADIUS backing and broader
+lifecycle/authority qualification remain open.

@@ -146,6 +146,7 @@ configured local positive selector or an applicable capture/LI restriction.
 - [x] Expose fixed first-session-abort reason counters with store lifetime and session units; preserve the first cause, group unknown text without retaining labels and saturate counts with a sticky marker.
 - [x] Reserve fixed session descriptors and retained identity text before admission against session/aggregate byte envelopes; use an intrusive registered-session list, retain charges through final owner release and expose the session subportion separately from parser/proof content.
 - [x] Reserve per-original identity descriptors and interface/path/scope text before provider callbacks and cloning; carry original charges through discard and both lease paths without dropping reservations during construction.
+- [x] Reserve and independently clone provenance descriptors/path and packet/original/effective ancillary arrays; charge every recognized immutable capture stamp and preserve metadata ownership through both lease paths.
 - [x] Reserve retained abort callback text before cloning under existing content/session/aggregate limits, use static recognized reasons at exhaustion and retain dynamic text through notification completion and final session retirement.
 - [x] Preserve exact raw and ancillary slice capacity while cloning retained originals; verify mutation isolation without relying on append growth headroom.
 - [ ] Charge original records, range descriptors, owner records, owner-original links, terminal summaries, grouped proofs and retained metadata before allocation. Reuse existing session/producer envelopes and document each scope; add a setting only if an existing envelope cannot express the required bound.
@@ -806,11 +807,12 @@ output. CUDA device/link, live NIC and native Windows execution are not claimed.
 
 The store now carries an original's raw-byte and source-identity charge in its
 owned packet representation, through queue compaction, graph detachment and legacy
-leases. The current identity portion covers its descriptor, cloned interface and
-source-path text, and immutable scope text from each retained carrier. Additional
-provenance, ancillary arrays/referents, RADIUS observations and decoder layer and
-application backing still need reservations. Their charges must extend the same
-carried contract rather than reconstructing raw length at transfer boundaries.
+leases. Its metadata portion covers the owned descriptor, cloned interface and
+source-path text, provenance descriptor/path, exact packet/provenance ancillary
+arrays and recognized capture-stamp descriptors/scope text. Unknown ancillary
+referents, RADIUS observations and decoder layer/application backing still need
+reservations. Their charges must extend the same carried contract rather than
+reconstructing raw length at transfer boundaries.
 
 - [x] Introduce an owned-original representation with an immutable retained-size contract; use that charge in buffer admission, discard, graph acquisition and legacy acquisition/release.
 - [ ] Reserve source identity/provenance metadata before cloning and define ownership of ancillary elements and RADIUS backing. Preserve immutable source facts and detach mutable backing rather than silently dropping it.
@@ -952,3 +954,45 @@ verified in all three rendered editions. Defaults, selectors, decoded views and
 wire formats are unchanged. CUDA device/link, live NIC and native Windows
 execution are not claimed. Remaining decoder/provenance/ancillary/RADIUS backing
 and broader lifecycle/authority qualification stay open.
+
+### Provenance and ancillary container backing
+
+The carried original charge now includes the provenance descriptor, its complete
+cloned source path, the packet ancillary array and the original/effective
+provenance ancillary arrays. The two capture-info records and scalar provenance
+facts remain intact. Ancillary arrays use exact-length independent allocations,
+even when their source arrays alias each other. Provenance path length has no
+new representability default: existing byte envelopes govern full preservation.
+
+A capture-owned allocation-free helper accounts recognized scope, policy and
+interface-index stamps. It charges their fixed descriptors and scope text for
+every reference, including repeated/shared carriers, without inspecting unknown
+values or treating a stamp as authorization. Source arrays/descriptors detach;
+immutable stamps and unknown element referents keep their existing semantics.
+Unknown referents remain an explicit incomplete accounting/ownership requirement.
+
+Internal identity-only ledger names now describe original metadata. The same
+existing session/aggregate byte envelopes reserve it before provider budgeting,
+selection construction and retained cloning, outside the parser/proof content
+limit. Pending admission and detached legacy/graph leases keep the entire charge
+through cancellation, abort and shutdown until actual final release. No new
+settings, public gauges, defaults or wire/storage formats are introduced.
+
+Focused tests cover exact and one-byte-short budgets, full provenance values and
+paths, aliased source arrays, immutable stamps and preserved unknown referents,
+allocation-free sizing, pre-provider refusal, blocked provider shutdown, both
+lease paths, graph abort and final retirement. Capture tests independently prove
+all recognized descriptor/text charges, repeated references, unknown exclusion
+and no allocation. Complete decoder, unknown ancillary referent and RADIUS
+backing accounting and broader lifecycle/authority qualification remain open.
+
+Validation for provenance and ancillary container backing:
+`make GOFLAGS=-p=2 test build-matrix verify-no-li` passes, including integration,
+LI suites, supported non-CUDA binaries/package partitions, vetting and non-LI
+exclusion. Complete affected capture, email, hunter and pipeline race suites pass
+with `all` tags. `make manual-check manual` passes, current Catalan/German
+translations are complete, and the new paragraph is verified in all three
+rendered editions. No dependency, setting/default or wire format changes are
+introduced. CUDA device/link, live NIC and native Windows execution are not
+claimed. Unknown ancillary referents, complete decoder/RADIUS backing and broader
+lifecycle/authority qualification remain open.

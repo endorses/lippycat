@@ -25,10 +25,10 @@ func originalIdentityFixture(t *testing.T) capture.PacketInfo {
 
 func TestMailOriginalIdentitySizingAndDetachedFacts(t *testing.T) {
 	info := originalIdentityFixture(t)
-	identity, ok := mailOriginalIdentitySize(info)
+	identity, ok := mailOriginalMetadataSize(info)
 	require.True(t, ok)
-	require.EqualValues(t, unsafe.Sizeof(mailOwnedOriginal{})+uintptr(len(info.Interface)+len(info.SourcePath)+info.ObservationScope.RetainedTextBytes()), identity)
-	require.Zero(t, testing.AllocsPerRun(100, func() { _, _ = mailOriginalIdentitySize(info) }))
+	require.EqualValues(t, unsafe.Sizeof(mailOwnedOriginal{})+uintptr(len(info.Packet.Metadata().AncillaryData))*unsafe.Sizeof(any(nil))+uintptr(len(info.Interface)+len(info.SourcePath)+info.ObservationScope.RetainedTextBytes()), identity)
+	require.Zero(t, testing.AllocsPerRun(100, func() { _, _ = mailOriginalMetadataSize(info) }))
 	store := mailStore(t, MailBufferConfig{})
 	session := store.Open(MailSessionKey{Flow: "original"}, time.Unix(10, 0))
 	require.True(t, store.Buffer(session, info, time.Unix(10, 0)))
@@ -40,7 +40,7 @@ func TestMailOriginalIdentitySizingAndDetachedFacts(t *testing.T) {
 	require.Equal(t, info.ObservationScope, owned.ObservationScope)
 	require.Equal(t, info.LinkType, owned.LinkType)
 	require.Equal(t, *info.Packet.Metadata(), *owned.Packet.Metadata())
-	require.Equal(t, identity, mailOriginalIdentityBytes(owned.Packet))
+	require.Equal(t, identity, mailOriginalMetadataBytes(owned.Packet))
 	require.EqualValues(t, len(info.Packet.Data())+int(identity), mailOriginalBytes(owned.Packet))
 	info.Packet.Data()[0] = '!'
 	require.Equal(t, "original", string(owned.Packet.Data()))
@@ -52,7 +52,7 @@ func TestMailOriginalIdentityPrecedesProviderAndQueueAllocation(t *testing.T) {
 	for _, kind := range []string{"session", "aggregate", "interface", "path"} {
 		t.Run(kind, func(t *testing.T) {
 			info := originalIdentityFixture(t)
-			identity, ok := mailOriginalIdentitySize(info)
+			identity, ok := mailOriginalMetadataSize(info)
 			require.True(t, ok)
 			key := MailSessionKey{Flow: "preflight"}
 			cfg := MailBufferConfig{}
@@ -88,7 +88,7 @@ func TestMailOriginalIdentityPrecedesProviderAndQueueAllocation(t *testing.T) {
 
 func TestMailOriginalIdentityExactAdmissionOutsideContent(t *testing.T) {
 	info := originalIdentityFixture(t)
-	identity, ok := mailOriginalIdentitySize(info)
+	identity, ok := mailOriginalMetadataSize(info)
 	require.True(t, ok)
 	key := MailSessionKey{Flow: "exact"}
 	queue := mailQueueBytes(t, 1)
@@ -118,18 +118,18 @@ func TestMailOriginalIdentityMixedDiscardAndDetachedLease(t *testing.T) {
 	}
 	before := store.Stats()
 	removedBytes := mailOriginalBytes(session.packets[1].Packet)
-	removedIdentity := mailOriginalIdentityBytes(session.packets[1].Packet)
+	removedIdentity := mailOriginalMetadataBytes(session.packets[1].Packet)
 	store.DiscardMatching(session, func(info capture.PacketInfo) bool { return info.SourceSequence == 2 })
 	require.Equal(t, before.RetainedBytes-removedBytes, store.Stats().RetainedBytes)
 	require.Equal(t, before.RetainedMetadataBytes-removedIdentity, store.Stats().RetainedMetadataBytes)
 	lease := store.AcquireMatching(session, 0, func(info capture.PacketInfo) bool { return info.SourceSequence == 1 })
 	require.NotNil(t, lease)
-	require.Equal(t, mailOriginalIdentityBytes(lease.Packets()[0].Packet), lease.identityBytes)
+	require.Equal(t, mailOriginalMetadataBytes(lease.Packets()[0].Packet), lease.metadataBytes)
 	require.Equal(t, mailOriginalBytes(lease.Packets()[0].Packet), lease.bytes)
 	store.Abort(session, "identity_abort")
 	store.End(session)
 	require.Equal(t, lease.bytes, store.Stats().InFlightBytes)
-	require.Equal(t, session.sessionBytes+lease.identityBytes+uint64(lease.backingBytes+session.failedReasonBytes), store.Stats().RetainedMetadataBytes)
+	require.Equal(t, session.sessionBytes+lease.metadataBytes+uint64(lease.backingBytes+session.failedReasonBytes), store.Stats().RetainedMetadataBytes)
 	lease.Release()
 	lease.Release()
 	require.Zero(t, store.Stats().RetainedBytes)
@@ -141,14 +141,14 @@ func TestMailOriginalIdentityGraphTransferSurvivesAbort(t *testing.T) {
 	store, session := graphStoreForTest(t, MailBufferConfig{})
 	info := originalIdentityFixture(t)
 	require.True(t, store.Buffer(session, info, time.Unix(10, 0)))
-	identity := mailOriginalIdentityBytes(session.packets[0].Packet)
+	identity := mailOriginalMetadataBytes(session.packets[0].Packet)
 	require.NoError(t, store.enableGraph(session))
 	require.NoError(t, store.registerGraphQueued(session, func(capture.PacketInfo) (int, int64, int64, bool) { return 0, 0, 0, true }))
 	lease, err := store.acquireGraphReady(session, true)
 	require.NoError(t, err)
 	require.NotNil(t, lease)
-	require.Equal(t, identity, lease.raw.identityBytes)
-	require.Zero(t, session.queuedIdentityBytes)
+	require.Equal(t, identity, lease.raw.metadataBytes)
+	require.Zero(t, session.queuedMetadataBytes)
 	store.Abort(session, "graph_identity_abort")
 	store.End(session)
 	store.closeGraph(session)
@@ -161,7 +161,7 @@ func TestMailOriginalIdentityGraphTransferSurvivesAbort(t *testing.T) {
 func TestMailOriginalIdentityAdmissionRemainsDuringBlockedBudget(t *testing.T) {
 	store := mailStore(t, MailBufferConfig{})
 	info := originalIdentityFixture(t)
-	identity, ok := mailOriginalIdentitySize(info)
+	identity, ok := mailOriginalMetadataSize(info)
 	require.True(t, ok)
 	entered, release := make(chan struct{}), make(chan struct{})
 	require.NoError(t, store.SetSelectionProvider(&admissionBudgetProvider{
@@ -198,10 +198,12 @@ func TestMailOriginalIdentityChargesBothScopeCarriers(t *testing.T) {
 			case "equal":
 				info.ObservationScope = mailScope(t, "stamped-source")
 			}
-			identity, ok := mailOriginalIdentitySize(info)
+			identity, ok := mailOriginalMetadataSize(info)
 			require.True(t, ok)
-			require.EqualValues(t, unsafe.Sizeof(mailOwnedOriginal{})+uintptr(len(info.Interface)+stamped.RetainedTextBytes()+info.ObservationScope.RetainedTextBytes()), identity)
-			require.Zero(t, testing.AllocsPerRun(100, func() { _, _ = mailOriginalIdentitySize(info) }))
+			stampBytes, ok := capture.AncillaryCaptureStampBytes(info.Packet.Metadata().AncillaryData)
+			require.True(t, ok)
+			require.EqualValues(t, uint64(unsafe.Sizeof(mailOwnedOriginal{}))+uint64(len(info.Packet.Metadata().AncillaryData))*uint64(unsafe.Sizeof(any(nil)))+uint64(len(info.Interface)+info.ObservationScope.RetainedTextBytes())+stampBytes, identity)
+			require.Zero(t, testing.AllocsPerRun(100, func() { _, _ = mailOriginalMetadataSize(info) }))
 			key := MailSessionKey{Flow: "carriers"}
 			bound := mailSessionBytes(key) + identity + uint64(len(info.Packet.Data())+mailQueueBytes(t, 1))
 			store := mailStore(t, MailBufferConfig{MaxBytes: bound, MaxSessionBytes: bound})
@@ -236,7 +238,7 @@ func TestMailOriginalIdentityReservationRemainsThroughClone(t *testing.T) {
 	session := store.Open(MailSessionKey{Flow: "clone"}, time.Unix(10, 0))
 	info := originalIdentityFixture(t)
 	rawBytes := uint64(len(info.Packet.Data()))
-	identity, ok := mailOriginalIdentitySize(info)
+	identity, ok := mailOriginalMetadataSize(info)
 	require.True(t, ok)
 	expected := session.sessionBytes + rawBytes + identity + uint64(mailQueueBytes(t, 1))
 	observed := 0

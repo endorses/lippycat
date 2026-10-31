@@ -51,7 +51,7 @@ func TestMailCommonReservationPrecedesEachIntersectionAndTransfersToLease(t *tes
 		// Intersect is pure and runs under store.mu. Inspect the charge directly;
 		// calling Stats here would reenter that lock.
 		require.Equal(t, mailQueueBytes(t, 4)+mailLeaseBackingBytes(t, 3)+8, session.contentBytes)
-		require.EqualValues(t, session.contentBytes+mailStoreIdentityBytes(t, 3)+int(session.sessionBytes), store.stats.RetainedMetadataBytes)
+		require.EqualValues(t, session.contentBytes+mailStoreOriginalMetadataBytes(t, 3)+int(session.sessionBytes), store.stats.RetainedMetadataBytes)
 		require.EqualValues(t, 24, store.stats.RetainedSelectionBytes)
 		return &commonReservationSnapshot{size: 4, intersect: intersect}, nil
 	}
@@ -66,7 +66,7 @@ func TestMailCommonReservationPrecedesEachIntersectionAndTransfersToLease(t *tes
 	stats := store.Stats()
 	require.EqualValues(t, 28, stats.RetainedSelectionBytes)
 	require.EqualValues(t, 28, stats.InFlightSelectionBytes)
-	require.EqualValues(t, mailLeaseBackingBytes(t, 3)+mailStoreIdentityBytes(t, 3)+int(session.sessionBytes), stats.RetainedMetadataBytes)
+	require.EqualValues(t, mailLeaseBackingBytes(t, 3)+mailStoreOriginalMetadataBytes(t, 3)+int(session.sessionBytes), stats.RetainedMetadataBytes)
 	for i, finish := range []func(){func() { store.End(session) }, func() { store.Abort(session, "test_cancel") }, store.Close} {
 		finish()
 		reasonBytes := uint64(0)
@@ -96,9 +96,9 @@ func TestMailCommonReservationRefusalSkipsConstruction(t *testing.T) {
 				case "content":
 					cfg.MaxContentBytes = bound
 				case "session":
-					cfg.MaxSessionBytes = uint64(bound+2+mailStoreIdentityBytes(t, 2)) + mailSessionBytes(MailSessionKey{Flow: "common-reservation"})
+					cfg.MaxSessionBytes = uint64(bound+2+mailStoreOriginalMetadataBytes(t, 2)) + mailSessionBytes(MailSessionKey{Flow: "common-reservation"})
 				case "aggregate":
-					cfg.MaxBytes = uint64(bound+2+mailStoreIdentityBytes(t, 2)) + mailSessionBytes(MailSessionKey{Flow: "common-reservation"})
+					cfg.MaxBytes = uint64(bound+2+mailStoreOriginalMetadataBytes(t, 2)) + mailSessionBytes(MailSessionKey{Flow: "common-reservation"})
 				}
 				calls := 0
 				var intersect func(MailSelectionSnapshot, int) (MailSelectionSnapshot, error)

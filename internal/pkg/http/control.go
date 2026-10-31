@@ -329,6 +329,15 @@ func (c *Control) DirectionStopped(server bool) bool {
 	defer c.mu.Unlock()
 	return c.halves[c.index(server)].stopped
 }
+
+// StoppedOffset identifies the first unavailable directional message boundary.
+// Earlier admitted messages may still complete on a delayed worker.
+func (c *Control) StoppedOffset(server bool) (int64, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	h := &c.halves[c.index(server)]
+	return h.stopAt, h.stopped
+}
 func (c *Control) Observe(sg reassembly.ScatterGather) error { return c.ObserveWithBudget(sg, c.limit) }
 func (c *Control) ObserveWithBudget(sg reassembly.ScatterGather, available int) error {
 	c.mu.Lock()

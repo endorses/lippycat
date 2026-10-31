@@ -1,4 +1,4 @@
-//go:build cli || all
+//go:build cli || hunter || all
 
 package http
 
@@ -11,6 +11,7 @@ import (
 	"math"
 
 	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/reassembly"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -35,6 +36,8 @@ type HTTPStream struct {
 	parser       *Parser
 	ownership    *capture.TCPStreamReader
 	headerBytes  int
+	native       *nativeHTTPConnection
+	direction    reassembly.TCPFlowDirection
 	control      *Control // capture-ordered shared framing decisions for native streams
 
 	// Body capture state
@@ -208,8 +211,13 @@ func (s *HTTPStream) run() {
 	s.safeReader = newSafeHTTPReader(s.reader, s.ctx)
 
 	defer func() {
-		if s.control != nil && s.ctx.Err() != nil {
-			s.control.Fail()
+		if s.ctx.Err() != nil {
+			if s.control != nil {
+				s.control.Fail()
+			}
+			if s.native != nil && s.native.observer != nil {
+				s.native.observer.FailHTTPStream()
+			}
 		}
 		s.safeReader.close()
 		// Close the reassembly reader so the adapter's pump goroutine unblocks.
@@ -285,11 +293,19 @@ func (s *HTTPStream) run() {
 			s.stopControl(headerBegin)
 			return
 		}
+		if s.native != nil && s.native.observer != nil {
+			s.native.observer.CompleteHTTPMessage(s.direction, headerBegin, s.safeReader.consumed, metadata)
+		}
 		if s.factory != nil && s.factory.handler != nil {
 			s.factory.handler.HandleHTTPMessage(metadata, s.sessionID, s.flow)
 		}
 		if s.ownership != nil {
 			s.ownership.EndHandoff()
+		}
+		if s.native != nil {
+			if observer, ok := s.native.observer.(HTTPMessageReleaseObserver); ok {
+				observer.ReleaseHTTPMessage(s.direction, s.safeReader.consumed)
+			}
 		}
 		if s.control != nil {
 			s.control.Complete(s.isFromServer, headerEnd)
@@ -301,6 +317,9 @@ func (s *HTTPStream) run() {
 }
 
 func (s *HTTPStream) stopControl(begin int64) {
+	if s.native != nil && s.native.observer != nil {
+		s.native.observer.StopHTTPDirection(s.direction, begin)
+	}
 	if s.control != nil {
 		s.control.StopDirection(s.isFromServer, begin)
 	}
@@ -315,6 +334,9 @@ func (s *HTTPStream) failControl() {
 	// Captured malformed framing is already stopped directionally. A parser
 	// disagreement with otherwise valid captured authority is an integrity fault.
 	s.control.Fail()
+	if s.native != nil && s.native.observer != nil {
+		s.native.observer.FailHTTPStream()
+	}
 	if s.ownership != nil {
 		s.ownership.FailInterpretation()
 	}

@@ -1,4 +1,4 @@
-//go:build cli || all
+//go:build cli || hunter || all
 
 package http
 
@@ -145,7 +145,10 @@ func (f *httpStreamFactory) New(net, transport gopacket.Flow, tcp *layers.TCP, a
 	sessionID := createHTTPSessionID(net, transport)
 	source := transport.Src().Raw()
 	firstIsServer := len(source) == 2 && f.isServerPort(uint16(source[0])<<8|uint16(source[1]))
-	native := &nativeHTTPConnection{control: NewControlWithHeaderLimit(DefaultMaxHeaderBytes, f.maxHeaderBytes, firstIsServer), factory: f}
+	native := &nativeHTTPConnection{control: NewControlWithHeaderLimit(DefaultMaxHeaderBytes, f.maxHeaderBytes, firstIsServer), factory: f, firstIsServer: firstIsServer}
+	if source, ok := ac.(HTTPStreamObserverContext); ok {
+		native.observer = source.HTTPStreamObserver()
+	}
 	connection := capture.NewTCPStreamConnection(func(c *capture.TCPStreamConnection, direction reassembly.TCPFlowDirection) bool {
 		f.admissionMu.Lock()
 		defer f.admissionMu.Unlock()
@@ -174,6 +177,8 @@ func (f *httpStreamFactory) New(net, transport gopacket.Flow, tcp *layers.TCP, a
 		}
 		stream := createHTTPStream(reader, f.ctx, f, network, tcpFlow.Reverse(), isFromServer, sessionID)
 		stream.control = native.control
+		stream.native = native
+		stream.direction = direction
 		f.readers[reader] = struct{}{}
 		if f.controls == nil {
 			f.controls = make(map[*nativeHTTPConnection]struct{})
@@ -288,6 +293,9 @@ func (f *httpStreamFactory) Shutdown() error {
 		}
 		f.allWorkers.Wait()
 		f.streamWorkers.Wait()
+		for _, owner := range controls {
+			owner.endObserver()
+		}
 		f.admissionMu.Lock()
 		clear(f.controls)
 		f.admissionMu.Unlock()

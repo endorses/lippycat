@@ -1,4 +1,4 @@
-//go:build cli || all
+//go:build cli || hunter || all
 
 package http
 
@@ -18,22 +18,47 @@ type nativeHTTPConnection struct {
 	lifecycle          sync.Mutex
 	workers            int
 	completed, retired bool
+	observer           HTTPStreamObserver
+	firstIsServer      bool
+	observerEnd        sync.Once
 }
 
 func (c *nativeHTTPConnection) ReassembledSG(sg reassembly.ScatterGather, ac reassembly.AssemblerContext) {
+	if c.observer != nil {
+		if err := c.observer.ObserveHTTPStream(sg, ac); err != nil {
+			c.ReassemblyDiscontinuity(reassembly.Discontinuity{Reason: reassembly.QueueOverflow})
+			return
+		}
+	}
 	if err := c.control.Observe(sg); err != nil {
 		c.control.Fail()
 		reason := reassembly.QueueOverflow
 		if _, _, _, skip := sg.Info(); skip > 0 {
 			reason = reassembly.SequenceGap
 		}
-		c.TCPStreamConnection.ReassemblyDiscontinuity(reassembly.Discontinuity{Reason: reason})
+		c.ReassemblyDiscontinuity(reassembly.Discontinuity{Reason: reason})
 		return
+	}
+	if c.observer != nil {
+		for _, direction := range []reassembly.TCPFlowDirection{reassembly.TCPDirClientToServer, reassembly.TCPDirServerToClient} {
+			server := c.firstIsServer != (direction == reassembly.TCPDirServerToClient)
+			if begin, stopped := c.control.StoppedOffset(server); stopped {
+				c.observer.StopHTTPDirection(direction, begin)
+			}
+		}
 	}
 	c.TCPStreamConnection.ReassembledSG(sg, ac)
 }
 func (c *nativeHTTPConnection) CompareRetainedOverlap(direction reassembly.TCPFlowDirection, sequence reassembly.Sequence, incoming []byte) int {
-	if differing := c.control.CompareRetainedOverlap(direction, sequence, incoming); differing != 0 {
+	differing := c.control.CompareRetainedOverlap(direction, sequence, incoming)
+	if observer, ok := c.observer.(HTTPRetainedOverlapObserver); ok {
+		differing = max(differing, observer.CompareHTTPRetainedOverlap(direction, sequence, incoming))
+	}
+	if differing != 0 {
+		c.control.Fail()
+		if c.observer != nil {
+			c.observer.FailHTTPStream()
+		}
 		c.TCPStreamConnection.FenceRetainedInterpretation()
 		return differing
 	}
@@ -41,6 +66,9 @@ func (c *nativeHTTPConnection) CompareRetainedOverlap(direction reassembly.TCPFl
 }
 func (c *nativeHTTPConnection) ReassemblyDiscontinuity(fault reassembly.Discontinuity) {
 	c.control.Fail()
+	if c.observer != nil {
+		c.observer.FailHTTPStream()
+	}
 	c.TCPStreamConnection.ReassemblyDiscontinuity(fault)
 }
 func (c *nativeHTTPConnection) ReassemblyComplete(ac reassembly.AssemblerContext) bool {
@@ -76,10 +104,22 @@ func (c *nativeHTTPConnection) retire() {
 	c.factory.admissionMu.Lock()
 	delete(c.factory.controls, c)
 	c.factory.admissionMu.Unlock()
+	c.endObserver()
+}
+
+func (c *nativeHTTPConnection) endObserver() {
+	c.observerEnd.Do(func() {
+		if c.observer != nil {
+			c.observer.EndHTTPStream()
+		}
+	})
 }
 
 func (c *nativeHTTPConnection) abort() {
 	c.control.Fail()
+	if c.observer != nil {
+		c.observer.FailHTTPStream()
+	}
 	c.lifecycle.Lock()
 	base := c.TCPStreamConnection
 	c.lifecycle.Unlock()

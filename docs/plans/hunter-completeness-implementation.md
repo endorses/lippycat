@@ -3826,3 +3826,23 @@ Event analysis needs capture-generation admission and completed-message selectio
 before HTTP service/file publication, preserving independent connection/inventory
 behavior. Packet-mode stream-selection work does not prove this event-mode
 requirement; the broader HTTP integration task remains open.
+
+## Shared HTTP original-owner handoff increment
+
+The existing native HTTP factory/reader/control path is now available to the
+hunter build. An optional capture-context observer receives synchronous native
+ranges before reader delivery, exact completed-message ranges including body and
+trailers, directional framing stops, integrity faults and final joined ownership
+closure. Optional retained-original overlap comparison fences the same native
+interpretation, and post-handoff release checkpoints run only after parser custody
+has released completed bytes. Shutdown joins workers before closing observers,
+including capture ending without native EOF.
+
+Verification: the complete shared HTTP race suite passes with `cli` tags; focused
+observer/shutdown tests also pass ten race repetitions. Tests cover split chunked
+messages with trailers, coalesced message boundaries, retention refusal before
+publication, capture-side malformed framing, external retained-overlap fencing,
+post-handoff checkpoints and exact-once terminal closure without EOF. The
+specialized hunter HTTP package compiles. This is the reusable handoff boundary;
+packet retention/selection and command wiring are still being integrated, and the
+HTTP completeness checklist remains open.

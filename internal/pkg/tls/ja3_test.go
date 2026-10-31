@@ -107,6 +107,6 @@ func TestCalculateJA3AndJA3SRegression(t *testing.T) {
 		Extensions:     []uint16{43, 51, 0x2a2a},
 	}
 	ja3sString, ja3sHash := CalculateJA3S(server)
-	assert.Equal(t, "771,4865,43-51", ja3sString)
-	assert.Equal(t, "f4febc55ea12b31ae17cfb7e614afda8", ja3sHash)
+	assert.Equal(t, "771,4865,43-51-10794", ja3sString)
+	assert.Equal(t, "a8c00717731a2a06e548e50a22bfcac0", ja3sHash)
 }

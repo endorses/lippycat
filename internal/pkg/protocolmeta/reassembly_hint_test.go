@@ -60,3 +60,17 @@ func BenchmarkReassemblyHintTLS(b *testing.B) {
 		})
 	}
 }
+
+func TestTLSFramingHintDoesNotAuthorizeMalformedHelloFields(t *testing.T) {
+	payload := hintTLSHello()
+	// A complete record and handshake carrying an incomplete extension header.
+	payload = append(payload, 255)
+	payload[4]++
+	payload[8]++
+	payload[len(payload)-2] = 1
+	packet := testTCPPacket(t, payload)
+	require.Nil(t, Enrich(packet, nil, false).Tls)
+	metadata, hint := EnrichForReassembly(packet)
+	require.Equal(t, "tls", hint)
+	require.Nil(t, metadata.Tls)
+}

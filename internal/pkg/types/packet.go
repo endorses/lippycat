@@ -205,12 +205,12 @@ type EmailMetadata struct {
 type TLSMetadata struct {
 	// TLS version information
 	Version       string // Human-readable version (e.g., "TLS 1.3")
-	VersionRaw    uint16 // Raw version bytes (e.g., 0x0303 for TLS 1.2)
+	VersionRaw    uint16 // Hello wire legacy_version; independent of advertised/selected Version
 	RecordVersion uint16 // Record layer version (may differ from handshake version)
 
 	// Handshake information
-	HandshakeType string // "ClientHello", "ServerHello", "Certificate", etc.
-	IsServer      bool   // True if ServerHello, false if ClientHello
+	HandshakeType string // "ClientHello", "ServerHello", "HelloRetryRequest", "Certificate", etc.
+	IsServer      bool   // True for ServerHello or HelloRetryRequest, false for ClientHello
 	SessionID     string // Hex-encoded session ID
 
 	// SNI (Server Name Indication)

@@ -418,7 +418,7 @@ func NewAggregator(maxSNIs int) *Aggregator {
 func (a *Aggregator) RecordHandshake(metadata *types.TLSMetadata, srcIP, dstIP string) {
 	a.totalHandshakes++
 
-	if metadata.IsServer {
+	if metadata.IsServer && metadata.HandshakeType == "ServerHello" {
 		a.serverHelloCount++
 	} else if metadata.ClientHelloObserved {
 		a.clientHelloCount++

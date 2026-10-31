@@ -1610,8 +1610,9 @@ func (af *ApplicationFilter) matchTLSPacket(packet gopacket.Packet) (bool, []str
 		return false, nil
 	}
 
-	// Only match on ClientHello and ServerHello (where we have fingerprints)
-	if tlsMetadata.HandshakeType != "ClientHello" && tlsMetadata.HandshakeType != "ServerHello" {
+	// A retry has the ServerHello wire format and its own JA3S, but does not
+	// establish a session. Only complete hello messages carry selector fields.
+	if tlsMetadata.HandshakeType != "ClientHello" && tlsMetadata.HandshakeType != "ServerHello" && tlsMetadata.HandshakeType != "HelloRetryRequest" {
 		return false, nil
 	}
 

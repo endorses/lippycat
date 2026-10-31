@@ -28,7 +28,8 @@ func MapTLS(env events.Envelope, m *data.TLSMetadata) events.TLSEvent {
 	if len(m.AlpnProtocols) > 0 {
 		e.NextProtocol = m.AlpnProtocols[0]
 	}
-	e.Established = m.CorrelatedPeer || strings.EqualFold(m.HandshakeType, "ServerHello")
+	e.Established = !strings.EqualFold(m.HandshakeType, "HelloRetryRequest") &&
+		(m.CorrelatedPeer || strings.EqualFold(m.HandshakeType, "ServerHello"))
 	e.JA3, e.JA3S, e.JA4 = m.Ja3, m.Ja3S, m.Ja4
 	if m.ClientHelloObserved && !m.IsServer {
 		e.ClientHelloCount = 1

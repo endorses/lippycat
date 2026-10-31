@@ -165,6 +165,7 @@ type applicationStream struct {
 	protocolHint         string
 	framedProtocol       string
 	dnsFramingLost       bool
+	tlsFramingLost       bool
 	tlsHandshake         []byte
 	tlsRecordVersion     uint16
 	tlsContext           reassemblyMark
@@ -338,6 +339,13 @@ func (s *applicationStream) ReassembledSG(sg reassembly.ScatterGather, _ reassem
 		return
 	}
 	direction, _, _, skip := sg.Info()
+	previousHalf := s
+	if direction == reassembly.TCPDirServerToClient {
+		previousHalf = s.reverse
+	}
+	if previousHalf != nil && previousHalf.tlsFramingLost {
+		return
+	}
 	if s.reassembleSSH(sg, skip) {
 		return
 	}
@@ -674,10 +682,14 @@ func chunkedMessage(payload []byte, bodyStart int) (int, []byte, bool, bool) {
 func (s *applicationStream) parseTLS() {
 	for len(s.buffer) >= 5 {
 		length := int(binary.BigEndian.Uint16(s.buffer[3:5])) + 5
-		if length > maxReassembledApplicationBytes || s.buffer[0] < 20 || s.buffer[0] > 24 || s.buffer[1] != 3 {
-			s.consume(1)
-			s.partial = true
-			continue
+		recordVersion := binary.BigEndian.Uint16(s.buffer[1:3])
+		if length > maxReassembledApplicationBytes || s.buffer[0] < 20 || s.buffer[0] > 24 ||
+			recordVersion < tlsparser.VersionSSL30 || recordVersion > tlsparser.VersionTLS13 ||
+			(s.buffer[0] == tlsparser.RecordTypeHandshake && length > 16384+5) {
+			// Invalid framing cannot safely identify the next record boundary.
+			// Stop this direction while preserving independent reverse hellos.
+			s.stopTLSFraming()
+			return
 		}
 		if len(s.buffer) < length {
 			return
@@ -721,11 +733,8 @@ func (s *applicationStream) parseTLS() {
 			handshakeLength := int(s.tlsHandshake[1])<<16 | int(s.tlsHandshake[2])<<8 | int(s.tlsHandshake[3])
 			messageEnd := handshakeLength + 4
 			if messageEnd > maxReassembledApplicationBytes {
-				s.tlsHandshake, s.tlsHeaders = nil, nil
-				s.tlsRanges, s.tlsHeaderRanges, s.tlsHeaderPayloadEnds = nil, nil, nil
-				s.partial = true
-				s.runtime.stats.Invalid++
-				break
+				s.stopTLSFraming()
+				return
 			}
 			if len(s.tlsHandshake) < messageEnd {
 				break
@@ -734,12 +743,22 @@ func (s *applicationStream) parseTLS() {
 			s.consumeTLSHandshake(messageEnd)
 			if metadata != nil {
 				s.emit(s.tlsContext.ctx, s.tlsContext.ci, protocolmeta.TLSToProto(metadata), nil, nil)
+			} else {
+				s.runtime.stats.Invalid++
 			}
 		}
 		if len(s.tlsHandshake) == 0 {
 			s.tlsContextSet = false
 		}
 	}
+}
+
+// stopTLSFraming releases pending directional state without interpreting later
+// continuation bytes as a new message or invalidating independent reverse data.
+func (s *applicationStream) stopTLSFraming() {
+	s.runtime.stats.Invalid++
+	s.tlsFramingLost, s.partial = true, true
+	s.clearApplicationState()
 }
 
 // consumeTLSHandshake releases raw record headers only when all payload they

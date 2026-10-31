@@ -11,6 +11,7 @@ import (
 
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/tls/decrypt/ciphers"
+	"github.com/endorses/lippycat/internal/pkg/tls/hello"
 	"github.com/endorses/lippycat/internal/pkg/tls/keylog"
 )
 
@@ -228,6 +229,12 @@ func (sm *SessionManager) ProcessServerHello(flowKey string, record *Record) err
 	serverRandom := ExtractServerRandom(record)
 	if serverRandom == nil {
 		return fmt.Errorf("failed to extract server random from ServerHello")
+	}
+
+	// A retry uses the ServerHello wire format but supplies no final server
+	// random or negotiated keys. Await ClientHello2 and the actual ServerHello.
+	if hello.IsRetryRandom(serverRandom) {
+		return nil
 	}
 
 	cipherSuite := ExtractCipherSuite(record)

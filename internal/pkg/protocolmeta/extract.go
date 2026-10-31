@@ -33,9 +33,10 @@ func Enrich(packet gopacket.Packet, metadata *data.PacketMetadata, includeHTTPHe
 	return metadata
 }
 
-// EnrichForReassembly extracts flow metadata and the same application hint as
-// Enrich, without constructing packet-local TLS/HTTP metadata that reassembly
-// immediately discards. Complete messages are parsed by the ordered stream path.
+// EnrichForReassembly extracts flow metadata and lightweight application framing
+// hints, without constructing packet-local TLS/HTTP metadata that reassembly
+// immediately discards. A hint does not establish valid hello fields; complete
+// messages are validated by the ordered stream path.
 func EnrichForReassembly(packet gopacket.Packet) (*data.PacketMetadata, string) {
 	if packet == nil {
 		return nil, ""

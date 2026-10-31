@@ -440,6 +440,10 @@ lc hunt http --no-filter-policy allow \
 
 TLS hunter mode captures TLS handshakes and forwards them to the processor for fingerprint analysis.
 
+TLS hello fields and fingerprints are published only after complete, unambiguous framing validation. Duplicate extensions, malformed enclosing lengths and malformed SNI, supported-group, point-format, signature-algorithm, ALPN or supported-version vectors are rejected. Unknown extension bodies remain opaque. Valid older hellos without extensions still receive fingerprints. Packet-local filtering needs a complete hello in the packet; stream event analysis can assemble TLS records and TCP segments. A HelloRetryRequest retains its own JA3S fingerprint but does not complete correlation, establish a TLS event or initialize final decryption keys.
+
+JA3 and JA3S use the hello’s wire legacy version, independently of the advertised or selected version shown as `Version`. Canonical JA3S preserves every server extension ID in wire order, including GREASE values; client JA3 excludes GREASE. Earlier builds could use the selected TLS 1.3 version in JA3S or omit server GREASE extensions. Regenerate affected stored JA3S values and `tls_ja3s` filters using the corrected recipe; legacy and corrected fingerprints are not matched interchangeably.
+
 **Features:**
 
 - TLS ClientHello/ServerHello capture

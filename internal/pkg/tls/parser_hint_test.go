@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestRecognizesPayloadMatchesFullTLSParser(t *testing.T) {
+func TestRecognizesPayloadIsFramingHint(t *testing.T) {
 	p := NewParser()
 	payload := clientHelloFixture(t)
 	for end := 0; end <= len(payload); end++ {
@@ -18,7 +18,9 @@ func TestRecognizesPayloadMatchesFullTLSParser(t *testing.T) {
 		for _, value := range []byte{0, 1, 3, 4, 22, 255} {
 			mutated := append([]byte(nil), payload...)
 			mutated[offset] = value
-			require.Equal(t, p.ParsePayload(mutated) != nil, p.RecognizesPayload(mutated), "offset %d value %d", offset, value)
+			if p.ParsePayload(mutated) != nil {
+				require.True(t, p.RecognizesPayload(mutated), "valid metadata requires a complete frame at offset %d value %d", offset, value)
+			}
 		}
 	}
 }

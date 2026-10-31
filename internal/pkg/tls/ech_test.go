@@ -39,6 +39,10 @@ func TestECHAvailabilityRequiresCompleteClientHello(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m := NewParser().ParsePayload(tc.payload)
+			if !tc.observed {
+				require.Nil(t, m)
+				return
+			}
 			require.NotNil(t, m)
 			require.Equal(t, tc.observed, m.ClientHelloObserved)
 			require.Equal(t, tc.offered, m.ECHOffered)

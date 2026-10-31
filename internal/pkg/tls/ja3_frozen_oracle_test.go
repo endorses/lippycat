@@ -97,12 +97,11 @@ func frozenCalculateJA3S(metadata *types.TLSMetadata) (ja3sString string, ja3sHa
 	// Selected cipher
 	cipherStr := strconv.Itoa(int(metadata.SelectedCipher))
 
-	// Extensions (filter out GREASE)
+	// Canonical JA3S retains all server extension IDs. This deliberate
+	// correctness update differs from the former client-style GREASE filter.
 	var extensions []string
 	for _, e := range metadata.Extensions {
-		if !frozenIsGREASE(e) {
-			extensions = append(extensions, strconv.Itoa(int(e)))
-		}
+		extensions = append(extensions, strconv.Itoa(int(e)))
 	}
 	extensionsStr := strings.Join(extensions, "-")
 

@@ -813,8 +813,8 @@ Primary modules: [hunter protocol setup](../../cmd/hunt),
 
 ### TLS and ECH
 
-- [ ] Require complete unambiguous ClientHello/ServerHello extension framing before fingerprints; reject duplicate/invalid extensions and compute valid no-extension fingerprints.
-- [ ] Keep legacy and negotiated versions separate, correct JA3S, handle HelloRetryRequest explicitly and validate GREASE/list/order behavior for JA3/JA3S/JA4.
+- [x] Require complete unambiguous ClientHello/ServerHello extension framing before fingerprints; reject duplicate/invalid extensions and compute valid no-extension fingerprints.
+- [x] Keep legacy and negotiated versions separate, correct JA3S, handle HelloRetryRequest explicitly and validate GREASE/list/order behavior for JA3/JA3S/JA4.
 - [ ] Preserve ECH offer counts and ClientHello availability; opaque inner names remain unavailable across packet and event selection.
 
 ### SMTP, IMAP and POP3
@@ -3592,3 +3592,103 @@ and LI suites, supported non-CUDA binary/package builds, vetting and non-LI
 implementation exclusion. The broader Phase 12 sampling/coherence and health
 items remain unchecked; this increment closes CPU sample validity and collector
 generation ownership only.
+
+### Complete hello framing, canonical JA3S and explicit retries
+
+Compatibility decision: existing TLS metadata fields and transport encoding are
+unchanged. `VersionRaw` now consistently retains the hello's wire legacy version;
+`Version` independently describes the advertised/selected version. TLS 1.3 JA3S
+therefore uses 771 for a wire legacy version of 0x0303. Canonical JA3S retains all
+server extension IDs in wire order; its former client-style GREASE exclusion was
+incorrect. Affected stored fingerprints and `tls_ja3s` rules need regeneration;
+no silent dual matching or reinterpretation of retained signed data is added.
+Already stored observations are not rewritten. Mixed-version analyzers can still
+produce earlier fingerprints; update analyzing capture and processing peers for
+consistent new observations. The existing handshake-type string
+identifies `HelloRetryRequest` without new schema fields. Older consumers that do
+not recognize that string can retain it as metadata; updated consumers explicitly
+exclude retries from successful correlation and TLS-event establishment.
+
+The shared parser validates entire hello/base and extension framing before
+publishing selectable fields. Session IDs, nonempty even cipher vectors,
+nonempty compression vectors, enclosing lengths and extension uniqueness are
+checked. SNI lists, groups, point formats, signature algorithms, ALPN and
+supported-version vectors must consume their complete bodies with valid element
+sizes. Server SNI acknowledgments must be empty, and server ALPN carries exactly
+one selected protocol; validated server ALPN also reaches the existing metadata
+field. Unknown extension bodies, including opaque ECH, remain framed but
+uninterpreted. Invalid hellos return no metadata, so a valid SNI prefix cannot
+survive a malformed suffix. Valid older hellos with absent/empty extension vectors
+receive JA3/JA4 or JA3S fingerprints. Both packet-local and reassembled parsing
+reject invalid record versions. Stream handshake records enforce the TLS
+plaintext length bound; invalid record framing stops the affected direction
+rather than inventing another boundary by scanning through bytes.
+
+HelloRetryRequest uses the RFC random marker through a shared helper. Its own
+wire JA3S remains selectable, while tracker completion, ServerHello counts,
+TLS-event establishment and final decryption-key initialization await an actual
+ServerHello. A later ClientHello and final ServerHello remain usable. This does
+not add full TLS endpoint negotiation validation: opaque extension semantics,
+offer/selection agreement and authentication are not inferred from a fingerprint.
+Packet-local hunter field selection remains packet-local; broader stream-aware
+selection, authority and contributor ownership remain open.
+
+Primary references: [TLS hello/extension framing and retry marker](https://www.rfc-editor.org/rfc/rfc8446.html#section-4.1),
+[optional older extension vectors](https://www.rfc-editor.org/rfc/rfc5246.html#section-7.4.1.2),
+and canonical JA3S [Python](https://raw.githubusercontent.com/salesforce/ja3/master/python/ja3s.py)
+and [Zeek](https://raw.githubusercontent.com/salesforce/ja3/master/zeek/ja3s.zeek)
+recipes, [SNI acknowledgments](https://www.rfc-editor.org/rfc/rfc6066.html#section-3)
+and [ALPN replies](https://www.rfc-editor.org/rfc/rfc7301.html#section-3.1). The independent reference regression was corrected specifically for
+server GREASE retention; literal raw inputs and digest fixtures qualify that
+change separately from implementation-versus-reference comparisons.
+
+Evidence: [hello validation fixtures](../../internal/pkg/tls/hello_validation_test.go)
+cover duplicate known/unknown/GREASE types, every enclosing/truncated base vector,
+recognized extension length mismatches and empty/odd/trailing element lists,
+no-extension fingerprints, negotiated versus legacy versions, canonical server
+GREASE retention and client JA3/JA4 ordering. The
+[shared retry marker tests](../../internal/pkg/tls/hello/retry_test.go) check every
+mutated byte, prefix and oversized input. Existing literal fingerprint vectors
+and differential implementation/reference cases remain exercised.
+[Hunter selectors](../../internal/pkg/hunter/tls_hello_selection_test.go) verify
+actual packet matching and IDs, including no surviving SNI from malformed suffixes
+and selectable retry JA3S. [Stream producer tests](../../internal/pkg/eventanalysis/tls_hello_validity_test.go)
+exercise every TCP split for valid/invalid hellos through local and transported
+packet inputs, retransmission, invalid record boundaries and retry transport
+metadata/event conversion. [Correlation](../../internal/pkg/tls/tracker_hello_test.go)
+and [decryption](../../internal/pkg/tls/decrypt/hello_retry_test.go) preserve a
+pending hello across retry and accept a later ClientHello/final ServerHello.
+
+Focused checks and complete affected TLS/decrypt/hello, event-analysis,
+protocol-metadata and hunter race suites pass. The initial full run exposed an
+existing retention-budget fixture using oversized 32 KiB plaintext records;
+that fixture now uses valid 16 KiB records while retaining its exact aggregate
+capacity, empty-record ownership and overflow assertions. Its focused and race
+checks pass. `make manual-check manual` passes with complete Catalan/German
+translations and both new operator paragraphs checked in rendered editions.
+
+Final review also preserves directional isolation: malformed TLS record framing
+clears and stops only the affected half. Later bytes cannot revive its parser,
+while an independently valid reverse hello can still produce its own event.
+The reverse-direction fixture checks both release of the stopped half's retained
+state and surviving JA3S evidence. Shared hello builders are available to every
+parser build partition; CLI aggregation assertions retain the CLI/TUI build tags.
+
+The same directional stop applies to an oversized declared handshake: later
+continuation records cannot be relabeled as a new hello after discarding its
+prefix. Completed malformed hellos increment the existing invalid-analysis
+counter while emitting no selectable fields. The direction-isolation fixture
+checks both invalid record headers and oversized declarations followed by
+plausible continuation hellos, with valid reverse JA3S still surviving.
+
+Final validation: `make GOFLAGS=-p=2 test build-matrix verify-no-li` passes against
+the final reviewed sources, including full integration and LI tests, every
+supported non-CUDA binary/package partition, vetting and non-LI implementation
+exclusion. Full affected TLS/decrypt/hello, event-analysis, protocol-metadata and
+hunter race suites pass after the oversized-handshake directional-stop fix.
+The manual and translations pass as recorded above. No dependency, setting,
+configured default, schema or durable-storage format is added or changed.
+Fingerprint corrections and mixed-version behavior are the compatibility changes
+recorded above. CUDA hardware/link and live NIC execution are not claimed.
+Broader stream selection, contributor ownership, full protocol integration,
+offline replay, transport guarantees and telemetry tasks remain open.

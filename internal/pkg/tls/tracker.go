@@ -62,7 +62,7 @@ func NewTracker(config TrackerConfig) *Tracker {
 
 // TrackClientHello records a ClientHello for correlation.
 func (t *Tracker) TrackClientHello(pkt *types.PacketDisplay, metadata *types.TLSMetadata) {
-	if metadata == nil || metadata.IsServer {
+	if metadata == nil || metadata.IsServer || metadata.HandshakeType != "ClientHello" {
 		return
 	}
 
@@ -87,7 +87,7 @@ func (t *Tracker) TrackClientHello(pkt *types.PacketDisplay, metadata *types.TLS
 
 // CorrelateServerHello correlates a ServerHello with its ClientHello.
 func (t *Tracker) CorrelateServerHello(pkt *types.PacketDisplay, metadata *types.TLSMetadata) bool {
-	if metadata == nil || !metadata.IsServer {
+	if metadata == nil || !metadata.IsServer || metadata.HandshakeType != "ServerHello" {
 		return false
 	}
 

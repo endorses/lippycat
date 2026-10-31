@@ -171,7 +171,9 @@ func TestTCPTLSHeadersAndPayloadSharePendingCapacity(t *testing.T) {
 	// consume part of the existing pending TLS byte envelope.
 	observe([]byte{1, 0x0f, 0xff, 0xfc})
 	for remaining := maxReassembledApplicationBytes - 9; remaining > 0; {
-		n := min(remaining-5, 32*1024)
+		// Individual plaintext records stay within TLS framing limits;
+		// the aggregate payload plus retained headers still fills the budget.
+		n := min(remaining-5, 16*1024)
 		require.Positive(t, n)
 		observe([]byte(strings.Repeat("x", n)))
 		remaining -= n + 5

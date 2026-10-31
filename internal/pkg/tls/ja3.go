@@ -54,7 +54,14 @@ func CalculateJA3S(metadata *types.TLSMetadata) (ja3sString string, ja3sHash str
 	input = append(input, ',')
 	input = strconv.AppendUint(input, uint64(metadata.SelectedCipher), 10)
 	input = append(input, ',')
-	input = appendJA3Values(input, metadata.Extensions)
+	// Canonical JA3S retains every server extension in wire order. GREASE
+	// removal applies to JA3 clients, not this server recipe.
+	for i, extension := range metadata.Extensions {
+		if i != 0 {
+			input = append(input, '-')
+		}
+		input = strconv.AppendUint(input, uint64(extension), 10)
+	}
 	return ja3Digest(input)
 }
 

@@ -87,9 +87,9 @@ func (p *Parser) ParsePayload(payload []byte) *types.TLSMetadata {
 	return p.ParseHandshake(recordVersion, handshake)
 }
 
-// RecognizesPayload reports whether ParsePayload would return metadata, without
-// calculating fingerprints or allocating hello fields. Reassembly uses this
-// packet-local hint before parsing the complete stream message.
+// RecognizesPayload recognizes a complete handshake frame without calculating
+// fingerprints or allocating hello fields. It is a packet-local reassembly hint;
+// hello field validity is checked separately by ParsePayload/ParseHandshake.
 func (p *Parser) RecognizesPayload(payload []byte) bool {
 	_, handshake := payloadHandshake(payload)
 	return handshake != nil
@@ -114,10 +114,7 @@ func payloadHandshake(payload []byte) (uint16, []byte) {
 	major := payload[1]
 	minor := payload[2]
 	if major != 0x03 || minor > 0x04 {
-		// Only accept SSL 3.0 through TLS 1.3
-		if major != 0x03 || minor < 0x00 {
-			return 0, nil
-		}
+		return 0, nil
 	}
 
 	// Validate record length
@@ -141,7 +138,7 @@ func payloadHandshake(payload []byte) (uint16, []byte) {
 // ParseHandshake parses one complete TLS handshake message after record-layer
 // reassembly. The slice starts at the handshake type and includes its header.
 func (p *Parser) ParseHandshake(recordVersion uint16, handshake []byte) *types.TLSMetadata {
-	if len(handshake) < 4 {
+	if recordVersion < VersionSSL30 || recordVersion > VersionTLS13 || len(handshake) < 4 {
 		return nil
 	}
 	handshakeLength := int(handshake[1])<<16 | int(handshake[2])<<8 | int(handshake[3])
@@ -158,16 +155,25 @@ func (p *Parser) ParseHandshake(recordVersion uint16, handshake []byte) *types.T
 
 	switch handshakeType {
 	case HandshakeTypeClientHello:
+		if !validHello(handshake, false) {
+			return nil
+		}
 		p.parseClientHello(handshake, metadata)
-		metadata.ClientHelloObserved = completeClientHello(handshake)
-		if metadata.ClientHelloObserved {
-			for _, extension := range metadata.Extensions {
-				metadata.ECHOffered = metadata.ECHOffered || extension == ExtensionEncryptedClientHello
-			}
+		metadata.JA3String, metadata.JA3Fingerprint = CalculateJA3(metadata)
+		metadata.JA4String, metadata.JA4Fingerprint = CalculateJA4(metadata)
+		metadata.ClientHelloObserved = true
+		for _, extension := range metadata.Extensions {
+			metadata.ECHOffered = metadata.ECHOffered || extension == ExtensionEncryptedClientHello
 		}
 	case HandshakeTypeServerHello:
+		if !validHello(handshake, true) {
+			return nil
+		}
 		metadata.IsServer = true
 		p.parseServerHello(handshake, metadata)
+		if isHelloRetryRequest(handshake) {
+			metadata.HandshakeType = "HelloRetryRequest"
+		}
 	default:
 		// For other handshake types, just set basic info
 		metadata.Version = p.versionString(recordVersion)
@@ -175,56 +181,6 @@ func (p *Parser) ParseHandshake(recordVersion uint16, handshake []byte) *types.T
 	}
 
 	return metadata
-}
-
-// completeClientHello validates the enclosing vectors without interpreting opaque
-// extension bodies. A truncated extension cannot turn absence into a false "no".
-func completeClientHello(message []byte) bool {
-	if len(message) < 39 {
-		return false
-	}
-	pos := 38 // Handshake header, legacy_version, and random.
-	sessionLength := int(message[pos])
-	pos++
-	if sessionLength > 32 || pos+sessionLength+2 > len(message) {
-		return false
-	}
-	pos += sessionLength
-	cipherLength := int(binary.BigEndian.Uint16(message[pos : pos+2]))
-	pos += 2
-	if cipherLength == 0 || cipherLength%2 != 0 || pos+cipherLength+1 > len(message) {
-		return false
-	}
-	pos += cipherLength
-	compressionLength := int(message[pos])
-	pos++
-	if compressionLength == 0 || pos+compressionLength > len(message) {
-		return false
-	}
-	pos += compressionLength
-	if pos == len(message) { // Extensions are optional before TLS 1.3.
-		return true
-	}
-	if pos+2 > len(message) {
-		return false
-	}
-	extensionsLength := int(binary.BigEndian.Uint16(message[pos : pos+2]))
-	pos += 2
-	if pos+extensionsLength != len(message) {
-		return false
-	}
-	for pos < len(message) {
-		if pos+4 > len(message) {
-			return false
-		}
-		extensionLength := int(binary.BigEndian.Uint16(message[pos+2 : pos+4]))
-		pos += 4
-		if pos+extensionLength > len(message) {
-			return false
-		}
-		pos += extensionLength
-	}
-	return true
 }
 
 // parseClientHello parses a ClientHello message.
@@ -297,11 +253,6 @@ func (p *Parser) parseClientHello(data []byte, metadata *types.TLSMetadata) {
 	}
 
 	p.parseExtensions(data[pos:pos+extensionsLen], metadata)
-
-	// Calculate exact-match fingerprints after all contributing extensions have
-	// been parsed. JA3 uses legacy_version; JA4 considers supported_versions.
-	metadata.JA3String, metadata.JA3Fingerprint = CalculateJA3(metadata)
-	metadata.JA4String, metadata.JA4Fingerprint = CalculateJA4(metadata)
 }
 
 // parseServerHello parses a ServerHello message.
@@ -421,11 +372,12 @@ func (p *Parser) parseServerExtensions(data []byte, metadata *types.TLSMetadata)
 		metadata.Extensions = append(metadata.Extensions, extType)
 
 		switch extType {
+		case ExtensionALPN:
+			metadata.ALPNProtocols = p.parseALPN(extData)
 		case ExtensionSupportedVer:
 			// TLS 1.3 uses supported_versions for real version
 			if len(extData) >= 2 {
 				realVersion := binary.BigEndian.Uint16(extData[:2])
-				metadata.VersionRaw = realVersion
 				metadata.Version = p.versionString(realVersion)
 			}
 		}
@@ -436,34 +388,20 @@ func (p *Parser) parseServerExtensions(data []byte, metadata *types.TLSMetadata)
 
 // parseSNIExtension extracts the server name from the SNI extension.
 func (p *Parser) parseSNIExtension(data []byte) string {
-	if len(data) < 5 {
-		return ""
+	// The complete list has already passed validClientExtension.
+	for pos := 2; pos+3 <= len(data); {
+		nameType := data[pos]
+		length := int(binary.BigEndian.Uint16(data[pos+1:]))
+		pos += 3
+		if pos+length > len(data) {
+			return ""
+		}
+		if nameType == SNITypeHostname {
+			return string(data[pos : pos+length])
+		}
+		pos += length
 	}
-
-	// Server Name List Length (2 bytes)
-	// Server Name Type (1 byte) - 0 for hostname
-	// Server Name Length (2 bytes)
-	// Server Name
-
-	pos := 2 // Skip list length
-	if pos+3 > len(data) {
-		return ""
-	}
-
-	nameType := data[pos]
-	if nameType != SNITypeHostname {
-		return ""
-	}
-	pos++
-
-	nameLen := int(binary.BigEndian.Uint16(data[pos : pos+2]))
-	pos += 2
-
-	if pos+nameLen > len(data) {
-		return ""
-	}
-
-	return string(data[pos : pos+nameLen])
+	return ""
 }
 
 // parseSupportedGroups extracts supported groups (elliptic curves).

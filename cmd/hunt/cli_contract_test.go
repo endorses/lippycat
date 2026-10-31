@@ -166,7 +166,7 @@ func TestHuntRenderedHelpSnapshots(t *testing.T) {
 	want := map[string]string{
 		"hunt":  "b47756279dc5617ac0919f7c5c60d3beb7c60decc96046ba405ee3f617bbdd15",
 		"dns":   "ca42a1de70f6504206594daddaf888d1794d89e7e9dc9a045f85ea2b680b1e60",
-		"http":  "167cd7a8b0067bca0dc15ffc0480d39f3e583a457805497ad9dc6b4ac0110be9",
+		"http":  "eae50a7ee9d84a396c596c333b4027a0fe4cb794cff1d36e8c2855486a61b988",
 		"tls":   "a128392f82dd3e8f3b5e8043e8f11cd50b1f6e3f44d9cf5cf53850cef4e220fb",
 		"email": "a1a9a72cb6ea8516b11264cc70ad9b6441967fe46ad63f3ee933677629260ad1",
 		"voip":  "8e1fde2c462f4135f6b7db5834908967e07e88b3d8074f2f73917452ff489562",

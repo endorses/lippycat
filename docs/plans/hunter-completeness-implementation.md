@@ -112,7 +112,7 @@ existing test coverage does not imply every remaining boundary is complete.
 | TLS/ECH            | SNI/fingerprint matcher and event TLS/ECH observations                                         | `eventanalysis/ech_test.go`; complete-field selection/fingerprint hardening remains                  |
 | HTTP               | Packet-local command processor; remote HTTP branches and HTTPS side products remain incomplete | CLI/configuration coverage; phase 10 owns framing and capability completion                          |
 | Email              | SMTP stream factory even when IMAP/POP3/all is requested                                       | CLI/configuration coverage; phase 10 owns protocol wiring/transactions                               |
-| RADIUS             | Dedicated configuration into common typed selection/forwarding                                 | `forwarding/radius_test.go`; capture-lifetime reconnect preservation remains                         |
+| RADIUS             | Dedicated configuration into common typed selection/forwarding; capture-owned reconnect state  | Production-path reconnect, source-boundary, ambiguity and current-policy tests                       |
 | VoIP/SMS           | SIP assembler, call/media tracker, selection proofs and bounded multipart machinery            | Admission/negotiation/retirement and `hunter_sms_test.go`; shared scope/lifetime integration remains |
 | SSH                | Common event runtime with negotiated SSH/HASSH; no dedicated hunter command                    | `ssh_path_test.go`; common overlap/scope work remains                                                |
 | Packet delivery    | Default best effort, optional reliable raw with destination and signed receipts                | Reliable integration and new raw-control tests; pacing/readiness/destination-access tasks remain     |
@@ -801,11 +801,14 @@ Primary modules: [hunter protocol setup](../../cmd/hunt),
 - [ ] Preserve contributing original packets, direction, observation scope, truncation/conflict status and policy lifetime; select completed messages and inherited responses using explicit evidence.
 - [ ] Unify protocol-port configuration, framing/resource limits and packet/event semantics. Unsupported/encrypted fields remain unavailable and cannot satisfy positive predicates.
 - [ ] Consolidate the legacy DNS tracker with scoped bounded correlation including transport ports, high-water/live clock semantics and framed TCP handling.
-- [ ] Preserve capture-lifetime RADIUS typed matching, compound criteria, malformed-input rejection, request/response ambiguity and correlation through transport reconnect.
+- [x] Preserve capture-lifetime RADIUS typed matching, compound criteria, malformed-input rejection, request/response ambiguity and correlation through transport reconnect.
 
 ### HTTP and HTTPS
 
 - [ ] Replace packet-local hunter HTTP interpretation with shared bounded stream framing, including configured nondefault ports, request/response association and HEAD response semantics.
+- [x] Share strict header and chunk framing between packet metadata, native HTTP readers and serial event analysis; reject TE/CL ambiguity, conflicting duplicate lengths, malformed delimiters and prohibited trailers without stream resynchronization.
+- [x] Resolve hunter HTTP ports, selectors and body settings with typed flag/environment/YAML precedence; apply configured ports to capture and packet selection, clone filter arrays and bound explicitly enabled packet-local body keyword previews.
+- [x] Reject explicit unsupported hunter HTTPS keylog file/pipe modes before debug, file, transport or capture setup; remove misleading decryption advertising.
 - [ ] Reject ambiguous Transfer-Encoding/Content-Length, duplicate conflicting lengths and invalid framing; stop the affected direction rather than resynchronize unsafely.
 - [ ] Wire remote host/URL matcher branches and canonical host/path/query views; unavailable/unrecognized content must not bypass a configured positive selector.
 - [ ] Wire body/header/content limits and keyword selection to the actual retained content with explicit capture enablement.
@@ -3692,3 +3695,47 @@ Fingerprint corrections and mixed-version behavior are the compatibility changes
 recorded above. CUDA hardware/link and live NIC execution are not claimed.
 Broader stream selection, contributor ownership, full protocol integration,
 offline replay, transport guarantees and telemetry tasks remain open.
+
+## HTTP framing and RADIUS lifetime increment
+
+HTTP packet metadata, native readers and serial event analysis now use the same
+validated complete headers, framing precedence and strict chunk grammar. Header
+count is checked before allocating split descriptors; Content-Length overflow
+errors omit captured values. Chunk previews validate the entire bounded message
+before allocating only the configured preview. Fixed-length previews exclude a
+coalesced next message. Informational, 204 and 304 responses do not consume body
+bytes. Native and event paths stop a malformed direction rather than scan for a
+new start line; the opposite event direction can continue independently.
+
+Hunter HTTP settings now reach BPF, packet processing and content filtering with
+explicit flag/environment/YAML precedence, including explicit clearing and false
+values. Positive body keyword matching requires capture opt-in and respects the
+preview limit. Nonempty keylog file/pipe configuration fails before setup. These
+changes do not complete original-packet stream selection: packet-local unknown
+payload forwarding, remote canonical selectors, captured HEAD/CONNECT association
+and native bidirectional upgrade control remain open. Independent native workers
+cannot obtain upgrade authority from their parsing order; the serial event path
+can suppress both directions after a parsed 101 response. Broader HTTP checklist
+rows stay open for those missing behaviors.
+
+The hunter owns its RADIUS capture processor and lends it to successive transport
+managers. Standalone forwarding managers retain their own processor lifecycle.
+Production-path tests replace managers while forwarding encoded packets and
+verify ordinary/compound direct evidence, inherited response references, current
+policy revision/removal checks, ambiguity, malformed counters and per-key bounds.
+Explicit capture boundaries and supplied source namespaces prevent inheritance
+across captures. Reopening capture for changed processor exclusions also advances
+the boundary after old-reader join, so potentially missed competing requests
+cannot leave a falsely unique response association. An unchanged processor peer
+preserves running capture and its epoch. DNS/SIP/mail lifetime work remains open
+separately.
+
+Framing and body semantics follow [RFC 9112 section 6.3](https://www.rfc-editor.org/rfc/rfc9112.html#section-6.3).
+
+Validation passes: `make GOFLAGS=-p=2 test build-matrix verify-no-li`, affected
+HTTP/eventanalysis/protocolmeta/command/hunter/forwarding race suites, and final
+HTTP/capture race checks. Focused RADIUS race tests also cover the final
+exclusion-reopen path in hunter, capture and forwarding. `make manual-check manual` passes all 47 manual-tool tests and builds English, Catalan and German;
+both translation catalogs cover all 6136 current messages. The new HTTP chapter
+content is present in each rendered edition. CUDA hardware and live NIC
+execution are not claimed. The broader implementation plan remains in progress.

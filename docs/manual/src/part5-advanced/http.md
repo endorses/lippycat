@@ -133,3 +133,17 @@ For keyword matching across many requests, use the Aho-Corasick bulk matcher:
 ```bash
 sudo lc sniff http -i eth0 --capture-body --keywords-file suspicious-terms.txt
 ```
+
+## Hunter HTTP Limits {#hunter-http-limits}
+
+The HTTP hunter currently filters packet-local metadata. It publishes fields only after complete, valid headers and uses configured ports in both capture and packet selection. Segmented fields and request/response association still require the shared hunter stream-selection path. Forwarded unknown payload does not prove that a content filter matched.
+
+Hunter body keyword matching requires `--capture-body` and examines at most `--max-body-size` bytes of the available body (default 65536). It excludes a coalesced next message. Chunked previews require complete, valid chunk framing; this packet processor does not reconstruct split bodies.
+
+Hunter HTTP settings use explicit flags, then `LIPPYCAT_HUNTER_HTTP_*` environment variables, then `hunter.http.*` YAML values, then defaults. The suffixes are `PORTS`, `HOST`, `PATH`, `METHOD`, `STATUS`, `KEYWORDS`, `CAPTURE_BODY`, `MAX_BODY_SIZE`, `TLS_KEYLOG`, and `TLS_KEYLOG_PIPE`; YAML uses the corresponding lowercase keys. Empty selectors clear lower-priority selectors.
+
+HTTPS content filtering and TLS key delivery are unavailable in the HTTP hunter. Nonempty `--tls-keylog` or `--tls-keylog-pipe` settings are rejected before startup. The local sniff example above does not enable hunter decryption.
+
+Shared HTTP parsing rejects conflicting Content-Length values, Transfer-Encoding combined with Content-Length, unsupported transfer codings, invalid line endings, and malformed chunk framing or trailers. Stream analysis stops the affected direction rather than scanning for another apparent message. Informational, 204, and 304 responses do not consume a body or the next response.
+
+Native HTTP reader workers do not yet share capture-ordered request and upgrade control. HEAD responses, successful CONNECT tunnels, and suppressing both directions after a protocol upgrade remain incomplete. The serial event-analysis path suppresses both directions after a parsed 101 response, but this does not complete hunter stream selection or native upgrade handling.

@@ -1,0 +1,253 @@
+//go:build hunter || all
+
+package hunt
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/endorses/lippycat/internal/pkg/cmdutil"
+	"github.com/endorses/lippycat/internal/pkg/http"
+	"github.com/endorses/lippycat/internal/pkg/types"
+	"github.com/spf13/cobra"
+	"github.com/spf13/viper"
+	"github.com/stretchr/testify/require"
+)
+
+func hunterHTTPModeFixture(t *testing.T) (*viper.Viper, *cobra.Command) {
+	t.Helper()
+	v := viper.New()
+	command := &cobra.Command{Use: "http"}
+	settings := append([]cmdutil.StringSetting{hunterHTTPPortsSetting}, hunterHTTPKeylogSettings...)
+	for _, pair := range [][2]string{{"host", "host"}, {"path", "path"}, {"method", "method"}, {"status", "status"}, {"keywords", "keywords"}} {
+		settings = append(settings, hunterHTTPTextSetting(pair[0], pair[1]))
+	}
+	for _, setting := range settings {
+		t.Setenv(setting.Environment, "")
+		require.NoError(t, os.Unsetenv(setting.Environment))
+		command.Flags().String(setting.Flag, setting.Default, "")
+		require.NoError(t, v.BindPFlag(setting.Key, command.Flags().Lookup(setting.Flag)))
+	}
+
+	for _, environment := range []string{hunterHTTPCaptureBodySetting.Environment, hunterHTTPBodySizeSetting.Environment} {
+		t.Setenv(environment, "")
+		require.NoError(t, os.Unsetenv(environment))
+	}
+	var body bool
+	var size int
+	cmdutil.RegisterBoolFlag(command.Flags(), &body, hunterHTTPCaptureBodySetting, "", "")
+	cmdutil.RegisterCountFlag(command.Flags(), &size, hunterHTTPBodySizeSetting, "", "")
+	require.NoError(t, v.BindPFlag(hunterHTTPCaptureBodySetting.Key, command.Flags().Lookup("capture-body")))
+	require.NoError(t, v.BindPFlag(hunterHTTPBodySizeSetting.Key, command.Flags().Lookup("max-body-size")))
+	return v, command
+}
+
+func readHunterHTTPModeYAML(t *testing.T, v *viper.Viper, text string) {
+	t.Helper()
+	v.SetConfigType("yaml")
+	require.NoError(t, v.ReadConfig(strings.NewReader(text)))
+}
+
+func TestHunterHTTPModeDefaultsAndExplicitClearingPriority(t *testing.T) {
+	for _, setting := range hunterHTTPKeylogSettings {
+		t.Run(setting.Flag, func(t *testing.T) {
+			v, command := hunterHTTPModeFixture(t)
+			require.NoError(t, validateHunterHTTPMode(v, command.Flags()))
+			leaf := strings.TrimPrefix(setting.Key, "hunter.http.")
+			readHunterHTTPModeYAML(t, v, "hunter:\n  http:\n    "+leaf+": /nonexistent/SECRET-file\n")
+			err := validateHunterHTTPMode(v, command.Flags())
+			require.ErrorContains(t, err, setting.Key+": HTTPS content mode is unsupported")
+			require.NotContains(t, err.Error(), "SECRET")
+
+			// An explicitly empty environment value clears the file setting.
+			t.Setenv(setting.Environment, "")
+			require.NoError(t, validateHunterHTTPMode(v, command.Flags()))
+			t.Setenv(setting.Environment, "/nonexistent/SECRET-environment")
+			err = validateHunterHTTPMode(v, command.Flags())
+			require.ErrorContains(t, err, setting.Key+": HTTPS content mode is unsupported")
+			require.NotContains(t, err.Error(), "SECRET")
+
+			// Empty CLI values override both nonempty environment and YAML.
+			require.NoError(t, command.Flags().Set(setting.Flag, ""))
+			require.NoError(t, validateHunterHTTPMode(v, command.Flags()))
+			require.NoError(t, command.Flags().Set(setting.Flag, "/nonexistent/SECRET-flag"))
+			err = validateHunterHTTPMode(v, command.Flags())
+			require.ErrorContains(t, err, setting.Key+": HTTPS content mode is unsupported")
+			require.NotContains(t, err.Error(), "SECRET")
+		})
+	}
+}
+
+func TestHunterHTTPModeRejectsNativeConfigTypesAndMalformedAncestors(t *testing.T) {
+	for _, setting := range hunterHTTPKeylogSettings {
+		for _, value := range []string{"true", "42", "[]", "{}", "null"} {
+			t.Run(setting.Flag+"/"+value, func(t *testing.T) {
+				v, command := hunterHTTPModeFixture(t)
+				leaf := strings.TrimPrefix(setting.Key, "hunter.http.")
+				readHunterHTTPModeYAML(t, v, "hunter:\n  http:\n    "+leaf+": "+value+"\n")
+				require.ErrorContains(t, validateHunterHTTPMode(v, command.Flags()), setting.Key+" must be a string")
+				// Type validation applies to the selected source only.
+				require.NoError(t, command.Flags().Set(setting.Flag, ""))
+				require.NoError(t, validateHunterHTTPMode(v, command.Flags()))
+			})
+		}
+	}
+	for _, text := range []string{"hunter: false\n", "hunter:\n  http: []\n", "hunter:\n  http: null\n"} {
+		v, command := hunterHTTPModeFixture(t)
+		readHunterHTTPModeYAML(t, v, text)
+		require.ErrorContains(t, validateHunterHTTPMode(v, command.Flags()), "hunter.http.tls_keylog must be a string")
+	}
+}
+
+func TestHunterHTTPModeRejectsNULFromSelectedFlag(t *testing.T) {
+	for _, setting := range hunterHTTPKeylogSettings {
+		t.Run(setting.Flag, func(t *testing.T) {
+			v, command := hunterHTTPModeFixture(t)
+			require.NoError(t, command.Flags().Set(setting.Flag, "SECRET\x00path"))
+			err := validateHunterHTTPMode(v, command.Flags())
+			require.ErrorContains(t, err, setting.Key+" must be a string")
+			require.NotContains(t, err.Error(), "SECRET")
+		})
+	}
+}
+
+func TestRunHTTPHuntRejectsKeylogBeforeRuntimeOrGlobalConfigMutation(t *testing.T) {
+	for _, setting := range hunterHTTPKeylogSettings {
+		for _, source := range []string{"flag", "environment", "yaml"} {
+			t.Run(setting.Flag+"/"+source, func(t *testing.T) {
+				v, command := hunterHTTPModeFixture(t)
+				path := filepath.Join(t.TempDir(), "missing", "SECRET-keylog")
+				switch source {
+				case "flag":
+					require.NoError(t, command.Flags().Set(setting.Flag, path))
+				case "environment":
+					t.Setenv(setting.Environment, path)
+				case "yaml":
+					leaf := strings.TrimPrefix(setting.Key, "hunter.http.")
+					readHunterHTTPModeYAML(t, v, "hunter:\n  http:\n    "+leaf+": "+path+"\n")
+				}
+				previous := *viper.GetViper()
+				t.Cleanup(func() { *viper.GetViper() = previous })
+				*viper.GetViper() = *v
+				before := viper.AllSettings()
+				// No processor or security settings are supplied. A nonexistent
+				// file/pipe must produce a capability error before path validation,
+				// capture or processor connection setup, without publishing globals.
+				err := runHTTPHunt(command, nil)
+				require.ErrorContains(t, err, setting.Key+": HTTPS content mode is unsupported")
+				require.NotContains(t, err.Error(), "SECRET")
+				require.Equal(t, before, viper.AllSettings())
+			})
+		}
+	}
+}
+
+func TestHunterHTTPPreRunRejectsKeylogBeforeDebugSetup(t *testing.T) {
+	v, command := hunterHTTPModeFixture(t)
+	previous, previousCommand := *viper.GetViper(), httpHuntCmd
+	t.Cleanup(func() { *viper.GetViper(), httpHuntCmd = previous, previousCommand })
+	*viper.GetViper(), httpHuntCmd = *v, command
+	require.NoError(t, command.Flags().Set("tls-keylog-pipe", "/nonexistent/SECRET-pipe"))
+	viper.Set("hunter.debug_listen", "0.0.0.0:0")
+	err := HuntCmd.PersistentPreRunE(command, nil)
+	require.ErrorContains(t, err, "hunter.http.tls_keylog_pipe: HTTPS content mode is unsupported")
+	require.NotContains(t, err.Error(), "SECRET")
+	require.NotContains(t, err.Error(), "debug")
+}
+
+func TestHunterHTTPConfigDefaultsAndSelectedFilters(t *testing.T) {
+	v, command := hunterHTTPModeFixture(t)
+	config, err := resolveHunterHTTPConfig(v, command.Flags())
+	require.NoError(t, err)
+	require.Equal(t, []int{80, 8080, 8000, 3000, 8888}, config.Ports)
+	require.False(t, config.CaptureBody)
+	require.Equal(t, 65536, config.MaxBodySize)
+	readHunterHTTPModeYAML(t, v, "hunter:\n  http:\n    ports: '18080,18081'\n    host: '*.example.test'\n    path: '/api/*'\n    method: 'post,PUT'\n    status: '4xx,500-503'\n    keywords: 'secret'\n    max_body_size: 32\n")
+	config, err = resolveHunterHTTPConfig(v, command.Flags())
+	require.NoError(t, err)
+	require.Equal(t, []int{18080, 18081}, config.Ports)
+	require.Equal(t, []string{"POST", "PUT"}, config.Content.Methods)
+	require.False(t, config.CaptureBody, "keywords must not opt in to body capture")
+	require.Equal(t, 32, config.MaxBodySize)
+	filter := http.NewContentFilter(config.Content)
+	require.True(t, filter.Match(&types.HTTPMetadata{Type: "request", Host: "api.example.test", Path: "/api/secret", Method: "POST"}))
+	require.False(t, filter.Match(&types.HTTPMetadata{Type: "request", Host: "other.test", Path: "/api/secret", Method: "POST"}))
+	require.False(t, filter.Match(&types.HTTPMetadata{Type: "request", Host: "api.example.test", Path: "/api/secret", Method: "GET"}))
+	require.Equal(t, "tcp and (port 18080 or port 18081)", http.NewFilterBuilder().Build(http.FilterConfig{Ports: config.Ports}))
+	config.Content.HostPatterns[0] = "changed"
+	again, err := resolveHunterHTTPConfig(v, command.Flags())
+	require.NoError(t, err)
+	require.Equal(t, []string{"*.example.test"}, again.Content.HostPatterns)
+}
+
+func TestHunterHTTPConfigSourcePrecedenceAndEmptySelectors(t *testing.T) {
+	v, command := hunterHTTPModeFixture(t)
+	readHunterHTTPModeYAML(t, v, "hunter:\n  http:\n    ports: '18080'\n    host: 'yaml*'\n    path: '/yaml/*'\n    method: POST\n    status: 4xx\n    keywords: yaml\n    capture_body: true\n    max_body_size: 32\n")
+	for _, pair := range [][2]string{{"PORTS", "18081"}, {"HOST", "env*"}, {"PATH", "/env/*"}, {"METHOD", "PUT"}, {"STATUS", "500-599"}, {"KEYWORDS", "environment"}, {"CAPTURE_BODY", "false"}, {"MAX_BODY_SIZE", "64"}} {
+		t.Setenv("LIPPYCAT_HUNTER_HTTP_"+pair[0], pair[1])
+	}
+	config, err := resolveHunterHTTPConfig(v, command.Flags())
+	require.NoError(t, err)
+	require.Equal(t, []int{18081}, config.Ports)
+	require.Equal(t, []string{"env*"}, config.Content.HostPatterns)
+	require.Equal(t, []string{"/env/*"}, config.Content.URLPatterns)
+	require.Equal(t, []string{"PUT"}, config.Content.Methods)
+	require.Equal(t, []string{"500-599"}, config.Content.StatusCodes)
+	require.Equal(t, []string{"environment"}, config.Content.Keywords)
+	require.False(t, config.CaptureBody)
+	require.Equal(t, 64, config.MaxBodySize)
+	for _, pair := range [][2]string{{"http-port", "18082"}, {"host", ""}, {"path", ""}, {"method", ""}, {"status", ""}, {"keywords", ""}, {"capture-body", "true"}, {"max-body-size", "96"}} {
+		require.NoError(t, command.Flags().Set(pair[0], pair[1]))
+	}
+	config, err = resolveHunterHTTPConfig(v, command.Flags())
+	require.NoError(t, err)
+	require.Equal(t, []int{18082}, config.Ports)
+	require.Empty(t, config.Content.HostPatterns)
+	require.Empty(t, config.Content.URLPatterns)
+	require.Empty(t, config.Content.Methods)
+	require.Empty(t, config.Content.StatusCodes)
+	require.Empty(t, config.Content.Keywords)
+	require.True(t, config.CaptureBody)
+	require.Equal(t, 96, config.MaxBodySize)
+}
+
+func TestHunterHTTPConfigRejectsMalformedValuesBeforeRuntime(t *testing.T) {
+	for _, test := range []struct{ key, raw string }{
+		{"ports", "true"}, {"ports", "'80,,81'"}, {"ports", "'80,80'"}, {"ports", "'0'"}, {"ports", "'65536'"}, {"ports", "''"},
+		{"host", "[]"}, {"path", "'one,,two'"}, {"method", "'BAD METHOD'"}, {"status", "'SECRET'"}, {"status", "'599-500'"}, {"status", "'6xx'"}, {"keywords", "false"},
+		{"capture_body", "'yes'"}, {"capture_body", "1"}, {"max_body_size", "0"}, {"max_body_size", "-1"}, {"max_body_size", "1.5"}, {"max_body_size", "true"}, {"max_body_size", "null"},
+	} {
+		t.Run(test.key+"/"+test.raw, func(t *testing.T) {
+			v, command := hunterHTTPModeFixture(t)
+			readHunterHTTPModeYAML(t, v, "hunter:\n  http:\n    "+test.key+": "+test.raw+"\n")
+			previous, previousCommand := *viper.GetViper(), httpHuntCmd
+			t.Cleanup(func() { *viper.GetViper(), httpHuntCmd = previous, previousCommand })
+			*viper.GetViper(), httpHuntCmd = *v, command
+			viper.Set("hunter.debug_listen", "0.0.0.0:0")
+			err := HuntCmd.PersistentPreRunE(command, nil)
+			require.ErrorContains(t, err, "hunter.http."+test.key)
+			require.NotContains(t, err.Error(), "SECRET")
+			require.NotContains(t, err.Error(), "debug")
+		})
+	}
+}
+
+func TestHunterHTTPConfigAppliesBodyPolicyAndPortSelection(t *testing.T) {
+	v, command := hunterHTTPModeFixture(t)
+	readHunterHTTPModeYAML(t, v, "hunter:\n  http:\n    ports: '18080'\n    keywords: secret\n    capture_body: true\n    max_body_size: 12\n")
+	config, err := resolveHunterHTTPConfig(v, command.Flags())
+	require.NoError(t, err)
+	processorConfig := config.processorConfig()
+	require.Equal(t, []int{18080}, processorConfig.Ports)
+	require.True(t, processorConfig.CaptureBody)
+	require.Equal(t, 12, processorConfig.MaxBodySize)
+	require.True(t, processorConfig.ContentFilter.Match(&types.HTTPMetadata{BodyPreview: "SECRET"}))
+	require.NoError(t, command.Flags().Set("capture-body", "false"))
+	config, err = resolveHunterHTTPConfig(v, command.Flags())
+	require.NoError(t, err)
+	processorConfig = config.processorConfig()
+	require.False(t, processorConfig.CaptureBody)
+	require.False(t, processorConfig.ContentFilter.Match(&types.HTTPMetadata{BodyPreview: "SECRET"}))
+}

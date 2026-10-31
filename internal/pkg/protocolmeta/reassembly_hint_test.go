@@ -3,6 +3,7 @@
 package protocolmeta
 
 import (
+	"bytes"
 	"fmt"
 	"strings"
 	"testing"
@@ -39,7 +40,15 @@ func TestReassemblyHintMatchesDiscardedFullMetadata(t *testing.T) {
 			full.Http, full.Tls = nil, nil
 			actual, hint := EnrichForReassembly(packet)
 			require.Equal(t, full, actual)
-			require.Equal(t, wantHint, hint)
+			if wantHint != "" {
+				require.Equal(t, wantHint, hint)
+			} else {
+				if hint != "" {
+					require.Equal(t, "http", hint)
+					require.Contains(t, string(payload[:end]), "\r\n")
+					require.True(t, bytes.HasPrefix(payload[:end], []byte("GET ")) || bytes.HasPrefix(payload[:end], []byte("HTTP/")))
+				}
+			}
 		}
 	}
 }
@@ -73,4 +82,17 @@ func TestTLSFramingHintDoesNotAuthorizeMalformedHelloFields(t *testing.T) {
 	metadata, hint := EnrichForReassembly(packet)
 	require.Equal(t, "tls", hint)
 	require.Nil(t, metadata.Tls)
+}
+
+func TestHTTPFramingHintDoesNotAuthorizeIncompleteOrInvalidHeaders(t *testing.T) {
+	for _, payload := range []string{
+		"GET / HTTP/1.1\r\nHost: exam",
+		"GET / HTTP/1.1\r\nContent-Length: 1\r\nTransfer-Encoding: chunked\r\n\r\n",
+	} {
+		packet := testTCPPacket(t, []byte(payload))
+		require.Nil(t, Enrich(packet, nil, false).Http)
+		metadata, hint := EnrichForReassembly(packet)
+		require.Equal(t, "http", hint)
+		require.Nil(t, metadata.Http)
+	}
 }

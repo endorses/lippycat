@@ -5,9 +5,11 @@ package capture
 import (
 	"context"
 	"errors"
+	"github.com/endorses/lippycat/internal/pkg/capture/pcaptypes"
 	"net"
 	"net/netip"
 	"testing"
+	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/failover"
 	"github.com/google/gopacket"
@@ -71,4 +73,43 @@ func TestProcessorDNSExclusionRefreshAndFailure(t *testing.T) {
 	lookupErr = errors.New("unavailable DNS")
 	require.ErrorContains(t, m.PrepareProcessor(context.Background(), endpoint, nil), "unavailable DNS")
 	require.Contains(t, m.buildProcessorPortExclusionFilter(), "host 192.0.2.11")
+}
+
+func TestRADIUSProcessorExclusionReopenPublishesBoundaryAfterReaderJoin(t *testing.T) {
+	endpoint := failover.Endpoint{Address: "relay.example:443"}
+	address := netip.MustParseAddr("192.0.2.10")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	m := New(Config{BufferSize: 8, Processors: []failover.Endpoint{endpoint}, ResolveProcessor: func(context.Context, string) ([]netip.Addr, error) { return []netip.Addr{address}, nil }, CaptureInterfaces: func() []pcaptypes.PcapInterface {
+		return []pcaptypes.PcapInterface{&startupTestInterface{path: startupCapturePath(t, 0)}}
+	}}, ctx)
+	require.NoError(t, m.PrepareProcessor(ctx, endpoint, nil))
+	require.True(t, m.CaptureBoundary().IsZero(), "preparing an endpoint before capture opens is not a source replacement")
+	require.NoError(t, m.Start(nil))
+	defer m.Stop()
+	oldDone := m.captureDone
+	require.NoError(t, m.PrepareProcessor(ctx, endpoint, nil))
+	require.Equal(t, oldDone, m.captureDone, "unchanged peer must not reopen the source")
+	require.True(t, m.CaptureBoundary().IsZero())
+	// Quiesce the initial EOF reader before installing a deterministic drain
+	// barrier. Publishing the boundary must remain after this old-reader join.
+	select {
+	case <-oldDone:
+	case <-time.After(time.Second):
+		t.Fatal("initial offline capture did not reach EOF")
+	}
+	joined := make(chan struct{})
+	m.captureDone = joined
+	var finalOldPacket time.Time
+	m.captureCancel = func() { require.True(t, m.CaptureBoundary().IsZero()); finalOldPacket = time.Now(); close(joined) }
+	address = netip.MustParseAddr("192.0.2.11")
+	require.NoError(t, m.PrepareProcessor(ctx, endpoint, nil))
+	boundary := m.CaptureBoundary()
+	require.True(t, boundary.After(finalOldPacket))
+	require.NotEqual(t, joined, m.captureDone)
+	require.Contains(t, m.buildProcessorPortExclusionFilter(), "192.0.2.11")
+	replacementDone := m.captureDone
+	require.NoError(t, m.PrepareProcessor(ctx, endpoint, nil))
+	require.Equal(t, boundary, m.CaptureBoundary(), "an unchanged reconnect preserves the new capture epoch")
+	require.Equal(t, replacementDone, m.captureDone)
 }

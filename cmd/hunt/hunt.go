@@ -39,6 +39,11 @@ Example:
 				return err
 			}
 		}
+		if cmd == httpHuntCmd {
+			if err := validateHunterHTTPMode(viper.GetViper(), cmd.Flags()); err != nil {
+				return err
+			}
+		}
 		// Resolve and validate the common transport before the optional debug
 		// listener or protocol admission setup can acquire resources.
 		if _, err := cmdutil.ResolveSecurityTransport(viper.GetViper(), eventPolicyFlags, "hunter", false); err != nil {

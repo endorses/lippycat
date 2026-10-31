@@ -229,10 +229,10 @@ func (m *Manager) start(dynamicFilters []*management.Filter) error {
 
 // Restart stops and restarts packet capture with updated filters
 func (m *Manager) Restart(dynamicFilters []*management.Filter) error {
-	return m.restart(dynamicFilters, true)
+	return m.restart(dynamicFilters)
 }
 
-func (m *Manager) restart(dynamicFilters []*management.Filter, policyBoundary bool) error {
+func (m *Manager) restart(dynamicFilters []*management.Filter) error {
 	effective, err := sharedfilter.ProjectCapturePolicy(dynamicFilters, sharedfilter.CapturePolicyOptions{SourceID: m.hunterID})
 	if err != nil {
 		return fmt.Errorf("validate replacement capture filters: %w", err)
@@ -271,11 +271,11 @@ func (m *Manager) restart(dynamicFilters []*management.Filter, policyBoundary bo
 		logger.Debug("No old capture to wait for (first start)")
 	}
 
-	// Publish the boundary only after old readers have stopped. Queued packets
-	// from their drain cannot seed or inherit association in the new epoch.
-	if policyBoundary {
-		m.radiusBoundary.Store(time.Now().UnixNano())
-	}
+	// Every source reopen can miss a competing request, including a processor
+	// exclusion refresh. Publish only after old readers stop; queued old packets
+	// cannot seed or inherit association across that capture gap. An unchanged
+	// transport peer does not call restart and preserves the existing epoch.
+	m.radiusBoundary.Store(time.Now().UnixNano())
 	logger.Debug("Starting new capture with updated filters")
 	return m.start(dynamicFilters)
 }
@@ -453,7 +453,7 @@ func (m *Manager) PrepareProcessor(ctx context.Context, endpoint failover.Endpoi
 	m.processorPeers[endpoint.Address] = normalized
 	m.processorPeersMu.Unlock()
 	if changed {
-		if err := m.restart(filters, false); err != nil {
+		if err := m.restart(filters); err != nil {
 			m.processorPeersMu.Lock()
 			m.processorPeers[endpoint.Address] = previous
 			m.processorPeersMu.Unlock()

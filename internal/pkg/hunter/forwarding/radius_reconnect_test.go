@@ -17,7 +17,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/testutil/radiusfixture"
 )
 
-func TestRADIUSForwardingManagerReconnectStartsNewCaptureEpoch(t *testing.T) {
+func TestStandaloneRADIUSForwardingManagersOwnSeparateCaptureEpochs(t *testing.T) {
 	file, err := os.Open(filepath.Join(radiusfixture.Write(t), "acceptance.pcap"))
 	require.NoError(t, err)
 	defer func() { require.NoError(t, file.Close()) }()
@@ -34,9 +34,9 @@ func TestRADIUSForwardingManagerReconnectStartsNewCaptureEpoch(t *testing.T) {
 	predicate, err := radius.CompilePredicate(radius.PredicateSpec{Kind: radius.PredicateUserName, Value: "alice@example.test", FilterID: "user", FilterRevision: 1})
 	require.NoError(t, err)
 	matcher := &radiusSourceFilter{predicate: predicate}
-	// Hunter.CreateForwardingManager constructs a new manager on each transport
-	// connection, sharing only the persistent packet batch queue. Quiesce senders
-	// so this test can inspect the queued pre-reconnect observation unchanged.
+	// Standalone managers without a borrowed capture owner represent separate
+	// capture lifetimes. Quiesce senders so this test can inspect the queued
+	// earlier observation unchanged. Hunter transports borrow one owner instead.
 	queue := make(chan *pipeline.PacketBatch, 2)
 	newManager := func() *Manager {
 		ctx, cancel := context.WithCancel(context.Background())

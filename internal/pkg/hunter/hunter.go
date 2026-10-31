@@ -150,6 +150,8 @@ type Hunter struct {
 	packetReceiptVerifier *packetreceipt.Verifier
 	packetProducer        *forwarding.Manager
 	packetPacer           *pacing.Limiter
+	radiusProcessor       *radius.CaptureProcessor // capture-lifetime owner; transports borrow it
+	radiusCloseOnce       sync.Once
 	config                Config
 
 	// Managers
@@ -252,6 +254,19 @@ func New(config Config) (*Hunter, error) {
 	if err != nil {
 		return nil, err
 	}
+	config.RADIUSPorts = append([]uint16(nil), config.RADIUSPorts...)
+	radiusScope := config.RADIUSScope
+	radiusScope.OriginNodeID = config.HunterID
+	radiusProcessor, err := radius.NewCaptureProcessorWithConfig(radiusScope, config.RADIUSCorrelation, config.RADIUSPorts...)
+	if err != nil {
+		return nil, fmt.Errorf("create hunter RADIUS capture owner: %w", err)
+	}
+	constructed := false
+	defer func() {
+		if !constructed {
+			radiusProcessor.Close()
+		}
+	}()
 	// Set defaults for flow control if not configured
 	if config.MaxBufferedBatches == 0 {
 		config.MaxBufferedBatches = 10 // Default: buffer up to 10 batches
@@ -300,12 +315,13 @@ func New(config Config) (*Hunter, error) {
 	}
 
 	h := &Hunter{
-		packetPacer:    pacing.New(pacing.RealClock{}, config.SlowInterval),
-		config:         config,
-		statsCollector: stats.New(),
-		captureManager: captureManager,
-		batchQueue:     make(chan *pipeline.PacketBatch, batchQueueSize),
-		batchQueueSize: batchQueueSize,
+		radiusProcessor: radiusProcessor,
+		packetPacer:     pacing.New(pacing.RealClock{}, config.SlowInterval),
+		config:          config,
+		statsCollector:  stats.New(),
+		captureManager:  captureManager,
+		batchQueue:      make(chan *pipeline.PacketBatch, batchQueueSize),
+		batchQueueSize:  batchQueueSize,
 	}
 
 	if config.MediaAdmission != nil {
@@ -343,7 +359,13 @@ func New(config Config) (*Hunter, error) {
 	// Note: Application filter will be wired up in Start() after initialization
 	// This allows filter manager to hot-reload app-level filters without restart
 
+	constructed = true
 	return h, nil
+}
+
+// closeRADIUSCapture releases capture state only after its single run has joined.
+func (h *Hunter) closeRADIUSCapture() {
+	h.radiusCloseOnce.Do(func() { h.radiusProcessor.Close() })
 }
 
 // SetPacketProcessor sets a custom packet processor for this hunter.
@@ -361,6 +383,7 @@ func (h *Hunter) Start(ctx context.Context) error {
 	h.ctx, h.cancel = context.WithCancel(ctx)
 	defer h.cancel()
 	defer h.closeReliablePackets()
+	defer h.closeRADIUSCapture()
 	if h.mediaRules != nil {
 		defer func() {
 			if err := h.mediaRules.store.Close(); err != nil {

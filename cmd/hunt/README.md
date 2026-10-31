@@ -411,6 +411,12 @@ HTTP hunter mode captures and forwards HTTP traffic to the processor for content
 - Method and status filtering
 - TCP stream forwarding
 
+HTTP hunter filtering currently uses packet-local metadata. Complete, valid headers are required before fields are published; segmented fields and request/response association still need the shared hunter stream-selection path. Unknown payload forwarding is not proof that a content filter matched. HTTPS content filtering and TLS key delivery are unavailable: nonempty `--tls-keylog` or `--tls-keylog-pipe` settings fail before startup.
+
+HTTP settings use explicit flags, then `LIPPYCAT_HUNTER_HTTP_*` environment variables, then `hunter.http.*` YAML values, then defaults. Supported suffixes/keys are `PORTS`/`ports`, `HOST`/`host`, `PATH`/`path`, `METHOD`/`method`, `STATUS`/`status`, `KEYWORDS`/`keywords`, `CAPTURE_BODY`/`capture_body`, `MAX_BODY_SIZE`/`max_body_size`, `TLS_KEYLOG`/`tls_keylog`, and `TLS_KEYLOG_PIPE`/`tls_keylog_pipe`. Empty selector values clear lower-priority selectors. Ports must be distinct decimal values from 1 through 65535; the preview byte limit must be positive.
+
+Body preview matching requires `--capture-body` and inspects at most `--max-body-size` bytes (default 65536) of the available packet-local body. Bytes from a coalesced next message are excluded. Chunked bodies must have complete, valid framing before their preview is available; split bodies are not reconstructed by this packet processor.
+
 **HTTP-Specific Flags:**
 
 - `--http-port` - HTTP port(s) (default: `80,8080,8000,3000,8888`)

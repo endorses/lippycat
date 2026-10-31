@@ -65,7 +65,7 @@ type HTTPStreamFactoryConfig struct {
 
 // DefaultMaxHTTPHeaderBytes follows the existing general application framing
 // envelope, bounding retained HTTP metadata independently of streamed body size.
-const DefaultMaxHTTPHeaderBytes = 1 << 20
+const DefaultMaxHTTPHeaderBytes = DefaultMaxHeaderBytes
 
 // DefaultHTTPStreamFactoryConfig returns default configuration.
 func DefaultHTTPStreamFactoryConfig() HTTPStreamFactoryConfig {

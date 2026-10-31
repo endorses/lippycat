@@ -3,6 +3,8 @@
 package http
 
 import (
+	"slices"
+
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/types"
@@ -13,6 +15,7 @@ import (
 // It implements forwarding.PacketProcessor to filter packets before forwarding.
 type Processor struct {
 	parser *Parser
+	ports  []int
 
 	// Filtering
 	hostPatterns  []string // Host patterns to match (glob-style)
@@ -23,6 +26,12 @@ type Processor struct {
 
 // ProcessorConfig holds configuration for the HTTP processor.
 type ProcessorConfig struct {
+	// Ports selects packet-local HTTP capture ports. Empty retains the known defaults.
+	Ports []int
+	// CaptureBody explicitly enables bounded body previews for local filters.
+	CaptureBody bool
+	MaxBodySize int
+
 	// HostPatterns are glob-style patterns to match hosts
 	HostPatterns []string
 
@@ -43,11 +52,19 @@ func DefaultProcessorConfig() ProcessorConfig {
 
 // NewProcessor creates a new HTTP packet processor.
 func NewProcessor(config ProcessorConfig) *Processor {
+	ports := slices.Clone(config.Ports)
+	if len(ports) == 0 {
+		ports = make([]int, len(DefaultHTTPPorts))
+		for i, port := range DefaultHTTPPorts {
+			ports[i] = int(port)
+		}
+	}
 	return &Processor{
-		parser:        NewParser(),
-		hostPatterns:  config.HostPatterns,
-		pathPatterns:  config.PathPatterns,
-		methods:       config.Methods,
+		parser:        NewParserWithConfig(ParserConfig{CaptureBody: config.CaptureBody, MaxBodySize: config.MaxBodySize}),
+		ports:         ports,
+		hostPatterns:  slices.Clone(config.HostPatterns),
+		pathPatterns:  slices.Clone(config.PathPatterns),
+		methods:       slices.Clone(config.Methods),
 		contentFilter: config.ContentFilter,
 	}
 }
@@ -78,7 +95,7 @@ func (p *Processor) ProcessPacket(pktInfo capture.PacketInfo) bool {
 	srcPort := uint16(tcp.SrcPort)
 	dstPort := uint16(tcp.DstPort)
 
-	if !IsHTTPPort(srcPort) && !IsHTTPPort(dstPort) {
+	if !p.isHTTPPort(srcPort) && !p.isHTTPPort(dstPort) {
 		return false
 	}
 
@@ -119,6 +136,15 @@ func (p *Processor) ProcessPacket(pktInfo capture.PacketInfo) bool {
 		"status", metadata.StatusCode)
 
 	return true
+}
+
+func (p *Processor) isHTTPPort(port uint16) bool {
+	for _, configured := range p.ports {
+		if configured == int(port) {
+			return true
+		}
+	}
+	return false
 }
 
 // matchesFilters checks if the metadata matches the configured filters.

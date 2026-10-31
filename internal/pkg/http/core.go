@@ -269,6 +269,7 @@ func buildContentFilterConfig() ContentFilterConfig {
 		UserAgentPatterns:   viper.GetStringSlice("http.user_agent_patterns"),
 		ContentTypePatterns: viper.GetStringSlice("http.content_type_patterns"),
 		Keywords:            viper.GetStringSlice("http.keywords"),
+		CaptureBody:         viper.GetBool("http.capture_body"),
 	}
 }
 

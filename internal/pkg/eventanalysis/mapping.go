@@ -50,10 +50,11 @@ func MapHTTP(env events.Envelope, m *data.HTTPMetadata, headers bool) events.HTT
 	if m.QueryString != "" {
 		e.URI += "?" + m.QueryString
 	}
+	hasResponseBody := m.StatusCode >= 200 && m.StatusCode != 204 && m.StatusCode != 304
 	if m.ContentLength > 0 {
-		if m.IsServer || strings.EqualFold(m.Type, "response") {
+		if (m.IsServer || strings.EqualFold(m.Type, "response")) && hasResponseBody {
 			e.ResponseBodyLength = uint64(m.ContentLength)
-		} else {
+		} else if !m.IsServer && !strings.EqualFold(m.Type, "response") {
 			e.RequestBodyLength = uint64(m.ContentLength)
 		}
 	}

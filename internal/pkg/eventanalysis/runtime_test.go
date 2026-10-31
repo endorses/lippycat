@@ -553,7 +553,7 @@ func TestObserveCapturedReassemblesPacketLocalMetadataOnNonstandardPort(t *testi
 	for index, info := range infos {
 		metadata := protocolmeta.Enrich(info.Packet, nil, false)
 		if index == 1 {
-			require.NotNil(t, metadata.Http, "fixture must exercise premature packet-local metadata")
+			require.Nil(t, metadata.Http, "incomplete packet-local headers must not publish selectable fields")
 		}
 		require.NoError(t, r.ObserveCaptured(Source{NodeID: "node"}, []*data.CapturedPacket{{
 			Data: info.Packet.Data(), TimestampNs: info.Packet.Metadata().Timestamp.UnixNano(),

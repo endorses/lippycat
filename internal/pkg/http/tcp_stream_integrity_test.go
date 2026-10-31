@@ -228,3 +228,38 @@ func TestHTTPFixedAndChunkedReadersPropagateBodySizeOverflow(t *testing.T) {
 		})
 	}
 }
+
+func TestHTTPStreamRejectsAmbiguousFramingWithoutResynchronizing(t *testing.T) {
+	for _, invalid := range []string{
+		"POST /bad HTTP/1.1\r\nContent-Length: 1\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n",
+		"POST /bad HTTP/1.1\r\nContent-Length: 1\r\nContent-Length: 2\r\n\r\nxx",
+		"POST /bad HTTP/1.1\r\nTransfer-Encoding: gzip, chunked\r\n\r\n0\r\n\r\n",
+		"POST /bad HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n1\r\nx\n0\r\n\r\n",
+		"POST /bad HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n0\r\nHost: injected.test\r\n\r\n",
+	} {
+		t.Run(invalid, func(t *testing.T) {
+			got := runIntegrityHTTP(t, invalid+"GET /smuggled HTTP/1.1\r\n\r\n", func(s *capture.TCPHalfStream) { s.ReassemblyComplete(nil) })
+			require.Empty(t, got)
+		})
+	}
+}
+
+func TestHTTPStreamNoBodyResponseDoesNotConsumeNextResponse(t *testing.T) {
+	input := "HTTP/1.1 304 Not Modified\r\nContent-Length: 999\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nend"
+	got := runIntegrityHTTP(t, input, func(s *capture.TCPHalfStream) { s.ReassemblyComplete(nil) })
+	require.Len(t, got, 2)
+	require.Empty(t, got[0].BodyPreview)
+	require.Equal(t, "end", got[1].BodyPreview)
+}
+
+func TestHTTPStreamTrailerCountBoundary(t *testing.T) {
+	for _, count := range []int{99, 100, 101} {
+		input := "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n" + strings.Repeat("X-Trailer: value\r\n", count) + "\r\n"
+		got := runIntegrityHTTP(t, input, func(s *capture.TCPHalfStream) { s.ReassemblyComplete(nil) })
+		if count <= 100 {
+			require.Len(t, got, 1)
+		} else {
+			require.Empty(t, got)
+		}
+	}
+}

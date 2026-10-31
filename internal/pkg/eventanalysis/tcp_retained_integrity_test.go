@@ -242,8 +242,8 @@ func TestTCPApplicationDirectionsShareExistingFramingLimit(t *testing.T) {
 	}
 	require.NoError(t, r.ObservePacket(source, inventoryTCPPacket(t, "192.0.2.20", "192.0.2.80", false, 100, 0, "S", "", at)))
 	require.NoError(t, r.ObservePacket(source, inventoryTCPPacket(t, "192.0.2.20", "192.0.2.80", true, 500, 0, "SA", "", at)))
-	observe(0, "A", "POST /upload HTTP/1.1\r\nContent-Length: 1048576\r\n\r\n")
-	observe(1, "A", "HTTP/1.1 200 OK\r\nContent-Length: 1048576\r\n\r\n")
+	observe(0, "A", "POST /upload HTTP/1.1\r\nContent-Length: 1048000\r\n\r\n")
+	observe(1, "A", "HTTP/1.1 200 OK\r\nContent-Length: 1048000\r\n\r\n")
 	stream := onlyApplicationStream(t, r)
 	remaining := maxReassembledApplicationBytes - len(stream.buffer) - len(stream.reverse.buffer)
 	for index := 0; remaining > 0; index = 1 - index {
@@ -263,4 +263,36 @@ func TestTCPApplicationDirectionsShareExistingFramingLimit(t *testing.T) {
 func TestApplicationOverlapHalfSequenceSpaceIsDisjoint(t *testing.T) {
 	ranges := []applicationSequenceRange{{begin: 0, end: 4, sequence: reassembly.Sequence(0x80000000)}}
 	require.Zero(t, compareApplicationRanges([]byte("held"), ranges, 0, []byte("next")))
+}
+
+func TestHTTPFramingFailureStopsOnlyItsDirection(t *testing.T) {
+	r, dispatcher, sink := testRuntime(t, 64)
+	source := Source{NodeID: "node"}
+	at := time.Unix(1700, 0)
+	observe := func(reverse bool, seq uint32, flags, payload string) {
+		require.NoError(t, r.ObservePacket(source, inventoryTCPPacket(t, "192.0.2.20", "192.0.2.80", reverse, seq, 0, flags, payload, at)))
+	}
+	observe(false, 100, "S", "")
+	observe(true, 500, "SA", "")
+	bad := "POST /bad HTTP/1.1\r\nContent-Length: 1\r\nTransfer-Encoding: chunked\r\n\r\n"
+	observe(false, 101, "A", bad)
+	observe(false, 101+uint32(len(bad)), "A", "GET /smuggled HTTP/1.1\r\n\r\n")
+	observe(true, 501, "A", "HTTP/1.1 304 Not Modified\r\nContent-Length: 999\r\n\r\nHTTP/1.1 204 No Content\r\n\r\n")
+	stream := onlyApplicationStream(t, r)
+	require.True(t, stream.httpFramingLost)
+	require.False(t, stream.reverse.httpFramingLost)
+	r.EOF()
+	require.NoError(t, dispatcher.Flush(context.Background()))
+	sink.mu.Lock()
+	defer sink.mu.Unlock()
+	var http []events.HTTPEvent
+	for _, e := range sink.events {
+		if e, ok := e.(events.HTTPEvent); ok {
+			http = append(http, e)
+		}
+	}
+	require.Len(t, http, 2)
+	require.EqualValues(t, 304, http[0].StatusCode)
+	require.Zero(t, http[0].ResponseBodyLength)
+	require.EqualValues(t, 204, http[1].StatusCode)
 }

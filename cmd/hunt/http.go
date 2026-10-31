@@ -5,13 +5,11 @@ package hunt
 import (
 	"context"
 	"fmt"
-	"strings"
 
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
 	"github.com/endorses/lippycat/internal/pkg/http"
 	"github.com/endorses/lippycat/internal/pkg/hunter"
 	"github.com/endorses/lippycat/internal/pkg/logger"
-	"github.com/endorses/lippycat/internal/pkg/tls"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )
@@ -29,7 +27,7 @@ var (
 	hunterHTTPCaptureBody bool   // Enable body capture for keyword filtering
 	hunterHTTPMaxBodySize int    // Max body size to capture (bytes)
 
-	// TLS decryption flags
+	// Reserved HTTPS content-mode flags; nonempty values are rejected.
 	hunterHTTPTLSKeylog     string // Path to SSLKEYLOGFILE
 	hunterHTTPTLSKeylogPipe string // Path to named pipe for key injection
 )
@@ -37,32 +35,26 @@ var (
 var httpHuntCmd = &cobra.Command{
 	Use:   "http",
 	Short: "Run as HTTP hunter with content filtering",
-	Long: `Run lippycat in HTTP hunter mode with TCP reassembly and content filtering.
+	Long: `Run lippycat in HTTP hunter mode with packet-local content filtering.
 
-HTTP hunter mode captures HTTP traffic, reassembles TCP streams, applies
-content filtering (including body keyword matching), and forwards matched
-HTTP requests/responses to the processor.
+HTTP hunter mode captures HTTP traffic, applies local content filters to
+HTTP messages recognized within individual packets, and forwards selected
+packets to the processor. Message selection across TCP segments and complete
+request/response association are not implemented in this path.
 
 Features:
-- HTTP TCP stream reassembly for complete message parsing
+- Packet-local HTTP header parsing
 - Port filtering (default: 80, 8080, 8000, 3000, 8888)
 - Host/path filtering (glob patterns)
 - Method and status code filtering
-- Body content keyword filtering (Aho-Corasick)
+- Body preview keyword filtering with explicit --capture-body opt-in
 - Efficient forwarding to processor
-- HTTPS decryption via SSLKEYLOGFILE (forwards encrypted + keys to processor)
 
 Filters can be specified locally (flags) or pushed from the processor.
 Local filters apply in addition to processor-pushed filters.
 
-TLS Decryption (HTTPS):
-  --tls-keylog        Path to SSLKEYLOGFILE for HTTPS decryption
-  --tls-keylog-pipe   Path to named pipe for real-time TLS key injection
-
-When TLS decryption is enabled, the hunter decrypts traffic locally to apply
-content filters, then forwards the original encrypted packets plus session
-keys to the processor. The processor stores encrypted PCAP + keylog files
-(Wireshark-compatible) for audit integrity.
+HTTPS content filtering and TLS key delivery are not implemented. Nonempty
+--tls-keylog and --tls-keylog-pipe settings are rejected before startup.
 
 Example:
   lc hunt http --processor processor:55555
@@ -71,8 +63,7 @@ Example:
   lc hunt http --processor processor:55555 --host "*.example.com"
   lc hunt http --processor processor:55555 --path "/api/*"
   lc hunt http --processor processor:55555 --method "POST,PUT"
-  lc hunt http --processor processor:55555 --keywords "password,secret" --capture-body
-  lc hunt http --processor processor:55555 --tls-keylog /tmp/sslkeys.log`,
+  lc hunt http --processor processor:55555 --keywords "password,secret" --capture-body`,
 	RunE: runHTTPHunt,
 }
 
@@ -88,12 +79,12 @@ func init() {
 	httpHuntCmd.Flags().StringVar(&hunterHTTPMethods, "method", "", "HTTP methods (comma-separated)")
 	httpHuntCmd.Flags().StringVar(&hunterHTTPStatusCodes, "status", "", "Status codes (comma-separated)")
 	httpHuntCmd.Flags().StringVar(&hunterHTTPKeywords, "keywords", "", "Body/URL keywords (comma-separated)")
-	httpHuntCmd.Flags().BoolVar(&hunterHTTPCaptureBody, "capture-body", false, "Enable body capture for keyword filtering")
-	httpHuntCmd.Flags().IntVar(&hunterHTTPMaxBodySize, "max-body-size", 65536, "Max body size to capture in bytes (default: 64KB)")
+	cmdutil.RegisterBoolFlag(httpHuntCmd.Flags(), &hunterHTTPCaptureBody, hunterHTTPCaptureBodySetting, "", "Enable body capture for keyword filtering")
+	cmdutil.RegisterCountFlag(httpHuntCmd.Flags(), &hunterHTTPMaxBodySize, hunterHTTPBodySizeSetting, "", "Max body size to capture in bytes (default: 64KB)")
 
-	// TLS decryption flags
-	httpHuntCmd.Flags().StringVar(&hunterHTTPTLSKeylog, "tls-keylog", "", "Path to SSLKEYLOGFILE for TLS decryption (HTTPS traffic)")
-	httpHuntCmd.Flags().StringVar(&hunterHTTPTLSKeylogPipe, "tls-keylog-pipe", "", "Path to named pipe for real-time TLS key injection")
+	// Reserved HTTPS content-mode flags; nonempty values are rejected.
+	httpHuntCmd.Flags().StringVar(&hunterHTTPTLSKeylog, "tls-keylog", "", "Unsupported HTTPS content mode: nonempty keylog file paths are rejected")
+	httpHuntCmd.Flags().StringVar(&hunterHTTPTLSKeylogPipe, "tls-keylog-pipe", "", "Unsupported HTTPS content mode: nonempty keylog pipe paths are rejected")
 
 	// Bind to viper
 	_ = viper.BindPFlag("hunter.http.ports", httpHuntCmd.Flags().Lookup("http-port"))
@@ -109,6 +100,10 @@ func init() {
 }
 
 func runHTTPHunt(cmd *cobra.Command, args []string) error {
+	effective, err := resolveHunterHTTPConfig(viper.GetViper(), cmd.Flags())
+	if err != nil {
+		return err
+	}
 	logger.Info("Starting lippycat in HTTP hunter mode")
 
 	_, securityErr := cmdutil.ResolveSecurityTransport(viper.GetViper(), eventPolicyFlags, "hunter", false)
@@ -118,10 +113,6 @@ func runHTTPHunt(cmd *cobra.Command, args []string) error {
 
 	// Build HTTP filter
 	filterBuilder := http.NewFilterBuilder()
-	ports, err := http.ParsePorts(hunterHTTPPorts)
-	if err != nil {
-		return fmt.Errorf("invalid --http-port value: %w", err)
-	}
 
 	common, err := resolveHunterCommonConfig(viper.GetViper(), eventPolicyFlags)
 	if err != nil {
@@ -129,33 +120,14 @@ func runHTTPHunt(cmd *cobra.Command, args []string) error {
 	}
 	baseBPFFilter := common.BPFFilter
 	filterConfig := http.FilterConfig{
-		Ports:      ports,
+		Ports:      effective.Ports,
 		BaseFilter: baseBPFFilter,
 	}
 	effectiveBPFFilter := filterBuilder.Build(filterConfig)
 
 	logger.Info("HTTP BPF filter configured",
-		"ports", hunterHTTPPorts,
+		"ports", effective.Ports,
 		"effective_filter", effectiveBPFFilter)
-
-	// Configure TLS decryption if specified
-	tlsKeylogPath := hunterHTTPTLSKeylog
-	if tlsKeylogPath == "" {
-		tlsKeylogPath = hunterHTTPTLSKeylogPipe
-	}
-	if tlsKeylogPath != "" {
-		decryptConfig := tls.DecryptConfig{
-			KeylogFile: hunterHTTPTLSKeylog,
-			KeylogPipe: hunterHTTPTLSKeylogPipe,
-		}
-		if err := decryptConfig.Validate(); err != nil {
-			return fmt.Errorf("invalid TLS keylog configuration: %w", err)
-		}
-		viper.Set("http.tls_keylog", tlsKeylogPath)
-		viper.Set("http.tls_decryption_enabled", true)
-		logger.Info("TLS decryption configured (keys will be forwarded to processor)",
-			"keylog", tlsKeylogPath)
-	}
 
 	// Get configuration (reuse flags from parent command)
 	config, err := buildHunterConfigChecked(protocolHunterConfigSpec("http", effectiveBPFFilter), common)
@@ -194,62 +166,17 @@ func runHTTPHunt(cmd *cobra.Command, args []string) error {
 		"hunter_id", config.HunterID,
 		"processor", config.ProcessorAddr,
 		"interfaces", config.Interfaces,
-		"http_ports", hunterHTTPPorts,
-		"tls_decryption", tlsKeylogPath != "")
+		"http_ports", effective.Ports)
 
 	return runCatalogHunterRuntime(config, "http", hunterRuntimeHooks{
 		setup: func(_ context.Context, h *hunter.Hunter) (func(), error) {
-			contentFilter := buildHTTPContentFilter()
-			processor := http.NewProcessor(http.ProcessorConfig{
-				HostPatterns: splitAndTrimHTTP(hunterHTTPHost), PathPatterns: splitAndTrimHTTP(hunterHTTPPath),
-				Methods: splitAndTrimHTTP(hunterHTTPMethods), ContentFilter: contentFilter,
-			})
+			processor := http.NewProcessor(effective.processorConfig())
 			h.SetPacketProcessor(processor)
 			logger.Info("HTTP hunter initialized with content filtering",
-				"has_host_filter", len(hunterHTTPHost) > 0, "has_path_filter", len(hunterHTTPPath) > 0,
-				"has_method_filter", len(hunterHTTPMethods) > 0, "has_keywords", len(hunterHTTPKeywords) > 0,
-				"capture_body", hunterHTTPCaptureBody)
+				"has_host_filter", len(effective.Content.HostPatterns) > 0, "has_path_filter", len(effective.Content.URLPatterns) > 0,
+				"has_method_filter", len(effective.Content.Methods) > 0, "has_keywords", len(effective.Content.Keywords) > 0,
+				"capture_body", effective.CaptureBody)
 			return processor.Stop, nil
 		},
 	})
-}
-
-// buildHTTPContentFilter creates a ContentFilter from command-line flags.
-func buildHTTPContentFilter() *http.ContentFilter {
-	cfg := http.ContentFilterConfig{}
-
-	// Parse comma-separated patterns
-	if hunterHTTPHost != "" {
-		cfg.HostPatterns = splitAndTrimHTTP(hunterHTTPHost)
-	}
-	if hunterHTTPPath != "" {
-		cfg.URLPatterns = splitAndTrimHTTP(hunterHTTPPath)
-	}
-	if hunterHTTPMethods != "" {
-		cfg.Methods = splitAndTrimHTTP(hunterHTTPMethods)
-	}
-	if hunterHTTPStatusCodes != "" {
-		cfg.StatusCodes = splitAndTrimHTTP(hunterHTTPStatusCodes)
-	}
-	if hunterHTTPKeywords != "" {
-		cfg.Keywords = splitAndTrimHTTP(hunterHTTPKeywords)
-	}
-
-	return http.NewContentFilter(cfg)
-}
-
-// splitAndTrimHTTP splits a comma-separated string and trims whitespace.
-func splitAndTrimHTTP(s string) []string {
-	if s == "" {
-		return nil
-	}
-	parts := strings.Split(s, ",")
-	result := make([]string, 0, len(parts))
-	for _, p := range parts {
-		p = strings.TrimSpace(p)
-		if p != "" {
-			result = append(result, p)
-		}
-	}
-	return result
 }

@@ -1,6 +1,7 @@
 package http
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 
@@ -30,12 +31,16 @@ type ContentFilterConfig struct {
 	// ContentTypePatterns filters by Content-Type header (glob-style patterns).
 	ContentTypePatterns []string
 
+	// CaptureBody permits keyword matching against a bounded body preview.
+	CaptureBody bool
+
 	// Keywords are patterns to search in URL/headers using Aho-Corasick.
 	Keywords []string
 }
 
 // ContentFilter applies content-based filtering to HTTP metadata.
 type ContentFilter struct {
+	captureBody         bool
 	hostPatterns        []string
 	urlPatterns         []string
 	methods             map[string]bool // Uppercase methods
@@ -57,11 +62,12 @@ type statusCodeFilter struct {
 // NewContentFilter creates a new HTTP content filter.
 func NewContentFilter(config ContentFilterConfig) *ContentFilter {
 	cf := &ContentFilter{
-		hostPatterns:        config.HostPatterns,
-		urlPatterns:         config.URLPatterns,
-		userAgentPatterns:   config.UserAgentPatterns,
-		contentTypePatterns: config.ContentTypePatterns,
-		keywords:            config.Keywords,
+		hostPatterns:        slices.Clone(config.HostPatterns),
+		urlPatterns:         slices.Clone(config.URLPatterns),
+		userAgentPatterns:   slices.Clone(config.UserAgentPatterns),
+		contentTypePatterns: slices.Clone(config.ContentTypePatterns),
+		keywords:            slices.Clone(config.Keywords),
+		captureBody:         config.CaptureBody,
 	}
 
 	// Parse methods (uppercase for matching)
@@ -207,7 +213,7 @@ func (cf *ContentFilter) Match(metadata *types.HTTPMetadata) bool {
 		}
 	}
 
-	// Check keyword matches (in URL and headers)
+	// Check keyword matches in URL/headers and explicitly enabled body previews.
 	if cf.keywordsMatcher != nil {
 		found := false
 
@@ -235,6 +241,9 @@ func (cf *ContentFilter) Match(metadata *types.HTTPMetadata) bool {
 			}
 		}
 
+		if !found && cf.captureBody && metadata.BodyPreview != "" {
+			found = len(cf.keywordsMatcher.Match([]byte(strings.ToLower(metadata.BodyPreview)))) > 0
+		}
 		if !found {
 			return false
 		}

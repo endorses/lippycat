@@ -4,13 +4,13 @@ package http
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"fmt"
 	"io"
 	"math"
 
 	"github.com/endorses/lippycat/internal/pkg/capture"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -228,97 +228,77 @@ func (s *HTTPStream) run() {
 		default:
 		}
 
-		// Read request/response line, bounded together with its headers/trailers.
-		s.headerBytes = 0
-		line, err := s.readHeaderLine()
+		head, err := s.readHead()
 		if err != nil {
 			if err != io.EOF && s.ctx.Err() == nil {
-				logger.Debug("HTTP stream read error", "error", err)
+				logger.Debug("HTTP stream framing stopped", "error", err)
 			}
 			return
 		}
-
-		line = strings.TrimRight(line, "\r\n")
-		if line == "" {
-			s.discardThrough()
-			continue
+		metadata := head.Metadata
+		if metadata.IsServer != s.isFromServer {
+			return
 		}
-
-		// Parse as request or response
-		metadata := &types.HTTPMetadata{
-			SessionID: s.sessionID,
-			Headers:   make(map[string]string),
-		}
-
-		if s.parser.ParseLine(line, metadata, s.isFromServer) {
-			// Read headers
-			if err := s.readHeaders(metadata); err != nil {
+		metadata.SessionID = s.sessionID
+		plan := head.Plan("")
+		if plan.Kind != BodyNone && plan.Kind != BodyTunnel && !(plan.Kind == BodyFixed && plan.Length == 0) {
+			if err := s.readBody(metadata); err != nil {
 				return
 			}
-
-			// Check for body
-			if s.shouldReadBody(metadata) {
-				if err := s.readBody(metadata); err != nil {
-					return
-				}
-			}
-
-			// The gate and release are one transaction with overlap comparison.
-			// A handler admitted before a fault may finish; later handoffs cannot start.
-			if s.ownership != nil && !s.ownership.BeginHandoff(s.safeReader.consumed) {
-				return
-			}
-			if s.factory != nil && s.factory.handler != nil {
-				s.factory.handler.HandleHTTPMessage(metadata, s.sessionID, s.flow)
-			}
-			if s.ownership != nil {
-				s.ownership.EndHandoff()
-			}
-		} else {
-			s.discardThrough()
+		}
+		// The gate and release are one transaction with overlap comparison.
+		if s.ownership != nil && !s.ownership.BeginHandoff(s.safeReader.consumed) {
+			return
+		}
+		if s.factory != nil && s.factory.handler != nil {
+			s.factory.handler.HandleHTTPMessage(metadata, s.sessionID, s.flow)
+		}
+		if s.ownership != nil {
+			s.ownership.EndHandoff()
+		}
+		if plan.Kind == BodyTunnel {
+			return
 		}
 	}
 }
 
-// readHeaders reads HTTP headers until empty line.
-func (s *HTTPStream) readHeaders(metadata *types.HTTPMetadata) error {
-	for i := 0; i < 100; i++ {
+// readHead retains bounded raw header evidence until the complete section has
+// passed shared validation. A malformed start/header never triggers rescan.
+func (s *HTTPStream) readHead() (*Head, error) {
+	s.headerBytes = 0
+	var raw bytes.Buffer
+	for lines := 0; lines < 102; lines++ {
 		line, err := s.readHeaderLine()
 		if err != nil {
-			return err
+			return nil, err
 		}
-		line = strings.TrimRight(line, "\r\n")
-		if line == "" {
-			return nil
+		if !strings.HasSuffix(line, "\r\n") {
+			return nil, fmt.Errorf("invalid HTTP line ending")
 		}
-		s.parser.ParseLine(line, metadata, s.isFromServer)
+		raw.WriteString(line)
+		if line == "\r\n" {
+			head, complete, err := ParseHead(raw.Bytes(), s.headerLimit())
+			if err != nil {
+				return nil, err
+			}
+			if !complete {
+				return nil, fmt.Errorf("incomplete HTTP header section")
+			}
+			return head, nil
+		}
 	}
-	return fmt.Errorf("HTTP header count exceeded")
+	return nil, fmt.Errorf("HTTP header count exceeded")
+}
+
+func metadataBodyPlan(metadata *types.HTTPMetadata) BodyPlan {
+	_, hasLength := metadata.Headers["content-length"]
+	return (&Head{Metadata: metadata, HasContentLength: hasLength, Chunked: strings.EqualFold(metadata.Headers["transfer-encoding"], "chunked")}).Plan("")
 }
 
 // shouldReadBody determines if we should read the body.
 func (s *HTTPStream) shouldReadBody(metadata *types.HTTPMetadata) bool {
-	// Only read body for responses with content
-	if metadata.Type == "response" {
-		// No body for 1xx, 204, 304
-		if metadata.StatusCode < 200 || metadata.StatusCode == 204 || metadata.StatusCode == 304 {
-			return false
-		}
-	}
-
-	// Check Content-Length or Transfer-Encoding
-	if metadata.ContentLength > 0 {
-		return true
-	}
-
-	if te, ok := metadata.Headers["transfer-encoding"]; ok {
-		if strings.Contains(strings.ToLower(te), "chunked") {
-			return true
-		}
-	}
-
-	_, hasLength := metadata.Headers["content-length"]
-	return metadata.Type == "response" && !hasLength
+	plan := metadataBodyPlan(metadata)
+	return plan.Kind != BodyNone && plan.Kind != BodyTunnel && !(plan.Kind == BodyFixed && plan.Length == 0)
 }
 
 // readBody reads the HTTP body.
@@ -336,10 +316,14 @@ func (s *HTTPStream) readBody(metadata *types.HTTPMetadata) error {
 	var body strings.Builder
 	var total int
 	var err error
-	if te, ok := metadata.Headers["transfer-encoding"]; ok && strings.Contains(strings.ToLower(te), "chunked") {
+	plan := metadataBodyPlan(metadata)
+	if plan.Kind == BodyNone || plan.Kind == BodyTunnel {
+		return nil
+	}
+	if plan.Kind == BodyChunked {
 		err = s.readChunkedBody(&body, &total, maxBodySize)
-	} else if metadata.ContentLength > 0 {
-		err = s.readFixedBody(&body, &total, maxBodySize, metadata.ContentLength)
+	} else if plan.Kind == BodyFixed {
+		err = s.readFixedBody(&body, &total, maxBodySize, plan.Length)
 	} else {
 		// Only ordinary EOF completes a close-delimited response. A pipe
 		// integrity error must never be interpreted as the closing delimiter.
@@ -422,21 +406,24 @@ func (s *HTTPStream) readChunkedBody(body *strings.Builder, total *int, maxSize 
 		if err != nil {
 			return err
 		}
-		sizeText, _, _ := strings.Cut(strings.TrimSpace(line), ";")
-		size, err := strconv.ParseInt(sizeText, 16, 64)
-		if err != nil || size < 0 {
-			return fmt.Errorf("invalid HTTP chunk length")
+		chunkSize, err := ParseChunkSize([]byte(line))
+		if err != nil {
+			return err
 		}
+		size := int64(chunkSize)
 		s.releaseRange(begin, s.safeReader.consumed)
 		if size == 0 {
-			for i := 0; i < 100; i++ {
+			for i := 0; i <= 100; i++ {
 				begin = s.safeReader.consumed
 				line, err = s.readHeaderLine()
 				if err != nil {
 					return err
 				}
 				s.releaseRange(begin, s.safeReader.consumed)
-				if line == "\r\n" || line == "\n" {
+				if err := ValidateTrailer([]byte(line)); err != nil {
+					return err
+				}
+				if line == "\r\n" {
 					return nil
 				}
 			}
@@ -450,7 +437,7 @@ func (s *HTTPStream) readChunkedBody(body *strings.Builder, total *int, maxSize 
 		if err != nil {
 			return err
 		}
-		if line != "\r\n" && line != "\n" {
+		if line != "\r\n" {
 			return fmt.Errorf("invalid HTTP chunk delimiter")
 		}
 		s.releaseRange(begin, s.safeReader.consumed)

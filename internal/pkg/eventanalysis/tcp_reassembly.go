@@ -3,7 +3,6 @@ package eventanalysis
 import (
 	"bytes"
 	"encoding/binary"
-	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -166,6 +165,8 @@ type applicationStream struct {
 	framedProtocol       string
 	dnsFramingLost       bool
 	tlsFramingLost       bool
+	httpFramingLost      bool
+	httpOpaque           bool
 	tlsHandshake         []byte
 	tlsRecordVersion     uint16
 	tlsContext           reassemblyMark
@@ -325,7 +326,7 @@ func (s *applicationStream) Accept(tcp *layers.TCP, _ gopacket.CaptureInfo, dire
 }
 
 func (s *applicationStream) ReassembledSG(sg reassembly.ScatterGather, _ reassembly.AssemblerContext) {
-	if s.integrityFailed {
+	if s.integrityFailed || s.httpOpaque {
 		return
 	}
 	available, _ := sg.Lengths()
@@ -343,7 +344,7 @@ func (s *applicationStream) ReassembledSG(sg reassembly.ScatterGather, _ reassem
 	if direction == reassembly.TCPDirServerToClient {
 		previousHalf = s.reverse
 	}
-	if previousHalf != nil && previousHalf.tlsFramingLost {
+	if previousHalf != nil && (previousHalf.tlsFramingLost || previousHalf.httpFramingLost) {
 		return
 	}
 	if s.reassembleSSH(sg, skip) {
@@ -558,125 +559,79 @@ func (s *applicationStream) parse() {
 }
 
 func (s *applicationStream) parseHTTP() {
-	if s.httpCloseBody != nil {
+	if s.httpCloseBody != nil || s.httpFramingLost {
 		return
 	}
-	for {
-		end := bytes.Index(s.buffer, []byte("\r\n\r\n"))
-		separator := 4
-		if end < 0 {
-			end, separator = bytes.Index(s.buffer, []byte("\n\n")), 2
-		}
-		if end < 0 {
+	for len(s.buffer) > 0 {
+		head, complete, err := httpparser.ParseHead(s.buffer, maxReassembledApplicationBytes)
+		if err != nil {
+			s.stopHTTPFraming()
 			return
 		}
-		frameEnd := end + separator
-		metadata := httpparser.NewParser().ParsePayload(s.buffer[:frameEnd])
-		if metadata == nil {
-			s.consume(frameEnd)
-			s.partial = true
-			continue
+		if !complete {
+			return
 		}
-		bodyLength := metadata.ContentLength
-		if bodyLength < 0 || bodyLength > maxReassembledApplicationBytes {
-			s.consume(frameEnd)
-			s.partial = true
-			s.runtime.stats.Invalid++
-			continue
-		}
-		// Once headers establish an HTTP body, packet-local SMTP signatures
-		// inside that body cannot replace its positive framing boundary.
+		metadata := head.Metadata
+		// Connection-owned request context will supply HEAD/CONNECT semantics; output
+		// filtering must never supply that authority. Unassociated framing stays explicit.
+		plan := head.Plan("")
 		s.framedProtocol = "http"
-		if strings.Contains(strings.ToLower(metadata.Headers["transfer-encoding"]), "chunked") {
-			messageEnd, body, complete, valid := chunkedMessage(s.buffer, frameEnd)
-			if !valid {
-				s.consume(frameEnd)
-				s.partial = true
-				s.runtime.stats.Invalid++
-				continue
+		frameEnd := head.Bytes
+		messageEnd := frameEnd
+		switch plan.Kind {
+		case httpparser.BodyChunked:
+			end, body, complete, err := httpparser.DecodeChunked(s.buffer, frameEnd, maxReassembledApplicationBytes)
+			if err != nil {
+				s.stopHTTPFraming()
+				return
 			}
 			if !complete {
 				return
 			}
+			messageEnd = end
 			metadata.BodyPreview = string(body)
 			metadata.BodySize = len(body)
 			metadata.ContentLength = int64(len(body))
-			mark := s.contextThrough(messageEnd)
-			s.consume(messageEnd)
-			s.emit(mark.ctx, mark.ci, nil, protocolmeta.HTTPToProto(metadata, s.runtime.cfg.IncludeHTTPHeaders), nil)
-			continue
-		}
-		_, hasContentLength := metadata.Headers["content-length"]
-		if metadata.StatusCode != 0 && !hasContentLength && responseMayHaveCloseDelimitedBody(metadata.StatusCode) {
+		case httpparser.BodyUntilEOF:
 			s.httpCloseBody = metadata
 			s.httpCloseContext = s.contextThrough(frameEnd)
-			// Headers still authorize pending derived metadata until EOF. Keep
-			// their original bytes and extents within the same framing limit;
-			// consuming them now would leave copied fields unverifiable.
+			// Keep raw authorizing headers comparable until normal EOF completes body.
 			s.httpCloseHeaderBytes = frameEnd
 			return
-		}
-		messageEnd := frameEnd + int(bodyLength)
-		if len(s.buffer) < messageEnd {
-			return
-		}
-		if bodyLength != 0 {
+		case httpparser.BodyFixed:
+			if plan.Length > int64(maxReassembledApplicationBytes-frameEnd) {
+				s.stopHTTPFraming()
+				return
+			}
+			messageEnd += int(plan.Length)
+			if len(s.buffer) < messageEnd {
+				return
+			}
 			metadata.BodyPreview = string(s.buffer[frameEnd:messageEnd])
-			metadata.BodySize = int(bodyLength)
+			metadata.BodySize = int(plan.Length)
 		}
 		mark := s.contextThrough(messageEnd)
 		s.consume(messageEnd)
 		s.emit(mark.ctx, mark.ci, nil, protocolmeta.HTTPToProto(metadata, s.runtime.cfg.IncludeHTTPHeaders), nil)
-	}
-}
-
-func responseMayHaveCloseDelimitedBody(status int) bool {
-	return status >= 200 && status != 204 && status != 304
-}
-
-func chunkedMessage(payload []byte, bodyStart int) (int, []byte, bool, bool) {
-	position := bodyStart
-	body := make([]byte, 0)
-	for {
-		lineEnd := bytes.IndexByte(payload[position:], '\n')
-		if lineEnd < 0 {
-			return 0, nil, false, true
-		}
-		lineEnd += position
-		sizeText, _, _ := strings.Cut(strings.TrimSpace(string(payload[position:lineEnd])), ";")
-		size, err := strconv.ParseUint(strings.TrimSpace(sizeText), 16, 64)
-		if err != nil || size > maxReassembledApplicationBytes || uint64(len(body))+size > maxReassembledApplicationBytes {
-			return 0, nil, false, false
-		}
-		position = lineEnd + 1
-		if size == 0 {
-			for {
-				trailerEnd := bytes.IndexByte(payload[position:], '\n')
-				if trailerEnd < 0 {
-					return 0, nil, false, true
-				}
-				trailerEnd += position
-				if len(bytes.TrimSpace(payload[position:trailerEnd])) == 0 {
-					return trailerEnd + 1, body, true, true
-				}
-				position = trailerEnd + 1
+		if plan.Kind == httpparser.BodyTunnel {
+			owner := s
+			if owner.owner != nil {
+				owner = owner.owner
 			}
-		}
-		chunkEnd := position + int(size)
-		if chunkEnd < position || chunkEnd >= len(payload) {
-			return 0, nil, false, true
-		}
-		body = append(body, payload[position:chunkEnd]...)
-		position = chunkEnd
-		switch {
-		case len(payload[position:]) >= 2 && payload[position] == '\r' && payload[position+1] == '\n':
-			position += 2
-		case payload[position] == '\n':
-			position++
-		default:
-			return 0, nil, false, false
+			owner.httpOpaque = true
+			owner.clearApplicationState()
+			if owner.reverse != nil {
+				owner.reverse.clearApplicationState()
+			}
+			return
 		}
 	}
+}
+
+func (s *applicationStream) stopHTTPFraming() {
+	s.runtime.stats.Invalid++
+	s.httpFramingLost, s.partial = true, true
+	s.clearApplicationState()
 }
 
 func (s *applicationStream) parseTLS() {

@@ -119,17 +119,21 @@ type Config struct {
 	CaptureAllowed           func(time.Time) bool
 	RequireCaptureProvenance bool
 	InitialCapturePolicy     []byte
-	RADIUSPorts              []uint16
-	RADIUSScope              radius.CaptureScope
-	RADIUSOnly               bool
-	RADIUSCorrelation        radius.CorrelatorConfig
-	RADIUSMatcher            radius.ObservationMatcher
-	HunterID                 string
-	BatchSize                int
-	BatchTimeout             time.Duration
-	BufferSize               int
-	BatchQueueSize           int // Number of batches to buffer for async sending (0 = default)
-	IncludeHTTPHeaders       bool
+	// CaptureRADIUSProcessor is borrowed from the capture lifetime. A transport
+	// replacement must neither recreate nor close this owner. Nil keeps the
+	// standalone manager's existing ownership of a fresh capture processor.
+	CaptureRADIUSProcessor *radius.CaptureProcessor
+	RADIUSPorts            []uint16
+	RADIUSScope            radius.CaptureScope
+	RADIUSOnly             bool
+	RADIUSCorrelation      radius.CorrelatorConfig
+	RADIUSMatcher          radius.ObservationMatcher
+	HunterID               string
+	BatchSize              int
+	BatchTimeout           time.Duration
+	BufferSize             int
+	BatchQueueSize         int // Number of batches to buffer for async sending (0 = default)
+	IncludeHTTPHeaders     bool
 
 	// Disk overflow buffer (optional)
 	DiskBufferEnabled bool   // Enable disk overflow buffer
@@ -254,10 +258,13 @@ func New(config Config, statsCollector StatsCollector, packetBufferProv PacketBu
 		m.ReleaseAdmission()
 	}
 
-	var radiusErr error
-	m.radiusProcessor, radiusErr = radius.NewCaptureProcessorWithConfig(captureScope(config), config.RADIUSCorrelation, config.RADIUSPorts...)
-	if radiusErr != nil {
-		logger.Error("Failed to initialize RADIUS capture", "error", radiusErr)
+	m.radiusProcessor = config.CaptureRADIUSProcessor
+	if m.radiusProcessor == nil {
+		var radiusErr error
+		m.radiusProcessor, radiusErr = radius.NewCaptureProcessorWithConfig(captureScope(config), config.RADIUSCorrelation, config.RADIUSPorts...)
+		if radiusErr != nil {
+			logger.Error("Failed to initialize RADIUS capture", "error", radiusErr)
+		}
 	}
 
 	// Initialize disk overflow buffer if enabled
@@ -1095,7 +1102,9 @@ func (m *Manager) Close() error {
 	m.batchMu.Unlock()
 	m.statsCollector.IncrementDropped(uint64(len(pending)))
 	releaseLocalSelections(pending)
-	m.radiusProcessor.Close()
+	if m.config.CaptureRADIUSProcessor == nil {
+		m.radiusProcessor.Close()
+	}
 	if m.diskBuffer != nil {
 		return m.diskBuffer.Close()
 	}

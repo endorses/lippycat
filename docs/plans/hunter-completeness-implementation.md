@@ -837,6 +837,7 @@ Primary modules: [hunter protocol setup](../../cmd/hunt),
 - [x] Preserve SMTP envelope fields, retained input and cumulative pending-byte limits across rejected DATA retries; qualify address/subject selection, added recipients and truthful native packet metadata.
 - [x] Make SMTP parser resource/read failures explicit before reader cleanup, fence both directions and prevent native FIN timing from converting a failed session into clean EOF publication.
 - [x] End SMTP interpretation at directional QUIT cutoffs while retaining earlier reply associations and bounded raw packet selection; deny message authority to coalesced and later post-QUIT bytes.
+- [x] Preserve independent raw packet selection across accepted SMTP STARTTLS, classify encrypted tails at exact directional cutoffs, and retain reader/graph custody until actual EOF or cancellation.
 - [ ] Support indivisible raw packets contributing to multiple SMTP transactions without leaking later bytes, losing contributor evidence or reviving selection after a policy change.
 - [ ] Honor body-capture opt-in and content limits; remove default sender/recipient/subject diagnostic disclosure or require an explicit sensitive-output setting.
 - [ ] Integrate bounded scoped mail sessions and stale cleanup from phase 5 into both command and event paths.
@@ -2857,8 +2858,8 @@ DATA followed by a replacement MAIL, and failed STARTTLS followed by valid mail.
 Every payload original has an explicit expected outcome under email selection,
 independent IP and mandatory local content selection. General SMTP factory and
 bounded-reader tests cover the same envelope lifetime and retry accumulation.
-Remaining control work includes successful STARTTLS tails and the broader
-failure/exhaustion/LI matrix in the ownership plan.
+Remaining control work includes the broader failure/exhaustion/LI matrix in the
+ownership plan.
 
 Native callback scheduling is also verified separately with the existing
 publication mutex held before owner resolution while three transactions arrive.
@@ -2948,3 +2949,39 @@ collision. Focused native QUIT, generic cutoff/drain and event provenance tests
 pass under race three times. Code review found no concrete authority, offset,
 locking or lifetime defect. Manual content is unchanged; CUDA link/device, live
 NIC and native Windows execution are not claimed.
+
+### Accepted SMTP STARTTLS and encrypted raw custody
+
+Successful STARTTLS now uses bounded terminal draining after each direction's
+plaintext cutoff. Encrypted bytes never enter SMTP line or message parsing.
+Opaque packet admission and normal FIN processing continue through the original
+graph; the previous opacity shortcuts could skip later raw packets and prevent
+native EOF. Both generic and hunter reader lifetimes now follow actual EOF,
+cancellation, expiry or failure rather than synthesized connection completion.
+
+The ordered client cutoff resolves unfinished plaintext owners after earlier
+message completions; the server cannot abandon them through read-ahead. Whole
+captured encrypted originals may still use independent packet authority, subject
+to captured policy, local content guards and final producer validation. They
+carry flow-only metadata and no inherited message claims. A mixed plaintext/
+STARTTLS/encrypted original remains indivisible and cannot use an earlier
+message's fields to expose its tail.
+
+Native producer tests cover role reversal, multiline acceptance, coalesced tails,
+forged encrypted SMTP text, subject/address/IP/local branches and truthful earlier
+message metadata. Additional traces verify encrypted packet sealing before FIN,
+binary input beyond the line budget, cancellation without FIN, unfinished-owner
+release before FIN and explicit abort for premature plaintext before acceptance.
+The message-only legacy fixture verifies normal EOF cleanup. Broader reset/fault,
+resource and LI work remains open in the ownership plan.
+
+Validation for accepted STARTTLS: `make GOFLAGS=-p=2 test build-matrix
+verify-no-li` passes, including full integration, LI tests, supported non-CUDA
+binary/package partitions and vetting. Affected capture, email, event-analysis,
+hunter and its forwarding/connection/filtering packages, pipeline/adapters,
+analyzer and processor race suites pass. Processor race tests ran after the
+all-tag suite to avoid its existing fixed temporary-directory collision. Focused
+native acceptance/premature-input/binary/cancellation/abandonment tests and SMTP
+reader/legacy regressions pass under race three times. Code review found no
+concrete lifecycle or authority defect. Manual content is unchanged; CUDA
+link/device, live NIC and native Windows execution are not claimed.

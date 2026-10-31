@@ -400,32 +400,28 @@ func (f *hunterMailFactory) New(_ gopacket.Flow, _ gopacket.Flow, _ *layers.TCP,
 				generation.mu.Lock()
 				generation.parserWorkers--
 				done := generation.parserWorkers == 0 && generation.ended
-				opaqueDone := generation.parserWorkers == 0 && generation.smtp.opaque()
 				generation.mu.Unlock()
-				if generation.sharedOriginals && (done || opaqueDone) {
+				if generation.sharedOriginals && done {
 					generation.publication.Lock()
 					generation.finishOriginalGraph(ctx.Err() == nil && (result == smtpRunEOF || result == smtpRunOpaque))
 					generation.publication.Unlock()
 				}
 				p.store.WorkerDone(session)
-				if done || opaqueDone {
+				if done {
 					generation.smtp.releaseOwnership()
-				}
-				if opaqueDone {
-					p.store.Discard(session)
 				}
 				if done {
 					cancel()
 				}
 			}()
 			result = parser.run()
-			if result != smtpRunEOF {
+			if result != smtpRunEOF && result != smtpRunOpaque {
 				return
 			}
 			generation.mu.Lock()
 			ended := generation.ended
 			generation.mu.Unlock()
-			if ended && ctx.Err() == nil && !generation.smtp.opaque() {
+			if ended && ctx.Err() == nil {
 				// FINs and unrecognized trailing lines may arrive after the last
 				// parsed-line callback. Drain legitimate EOF while this worker
 				// still pins metadata and can reserve an immutable ownership view.
@@ -433,7 +429,7 @@ func (f *hunterMailFactory) New(_ gopacket.Flow, _ gopacket.Flow, _ *layers.TCP,
 				generation.forwardIndependentPrefix()
 				generation.publication.Unlock()
 			}
-			if !ended && ctx.Err() == nil && !generation.smtp.opaque() {
+			if !ended && ctx.Err() == nil {
 				p.store.Abort(session, "parser_end")
 			}
 		}
@@ -483,7 +479,7 @@ func (g *hunterMailGeneration) Accept(tcp *layers.TCP, ci gopacket.CaptureInfo, 
 	if first {
 		g.first = nil
 	}
-	if !first && !g.smtp.opaque() && !g.processor.store.Buffer(g.session, ac.info, ac.now) {
+	if !first && !g.processor.store.Buffer(g.session, ac.info, ac.now) {
 		return false
 	}
 	accepted := g.TCPStreamConnection.Accept(tcp, ci, dir, next, start, context)
@@ -516,7 +512,7 @@ func (g *hunterMailGeneration) Accept(tcp *layers.TCP, ci gopacket.CaptureInfo, 
 			g.last = ac.now
 		}
 		g.mu.Unlock()
-		if g.sharedOriginals && !g.smtp.opaque() {
+		if g.sharedOriginals {
 			// Duplicate payloads and pure TCP headers may never produce an SG.
 			// Register their raw observation before native delivery can trim them.
 			if err := g.syncOriginalGraph(); err != nil {
@@ -559,11 +555,6 @@ func (g *hunterMailGeneration) ReassembledSG(sg reassembly.ScatterGather, ac rea
 		}
 	}
 	g.TCPStreamConnection.ReassembledSG(sg, ac)
-	if g.smtp.opaque() {
-		// Drain already queued plaintext. Later encrypted records cannot enter
-		// either parser or raw mail retention; native lifecycle remains intact.
-		g.TCPStreamConnection.ReassemblyComplete(ac)
-	}
 }
 func (g *hunterMailGeneration) ReassemblyDiscontinuity(d reassembly.Discontinuity) {
 	g.smtp.fail()

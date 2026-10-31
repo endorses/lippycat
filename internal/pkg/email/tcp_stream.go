@@ -45,6 +45,10 @@ type smtpTerminalInputHandler interface {
 	HandleSMTPTerminalInput()
 }
 
+type smtpOpaqueHandler interface {
+	HandleSMTPOpaque(int64)
+}
+
 type smtpRunResult uint8
 
 const (
@@ -184,10 +188,17 @@ func (s *SMTPStream) run() (result smtpRunResult) {
 			return smtpRunCanceled
 		}
 		if s.session != nil && s.session.quitReached(s.isFromServer, s.safeReader.consumed) {
-			return s.drainTerminalInput()
+			return s.drainTerminalInput(smtpRunEOF)
 		}
 		if s.session != nil && !s.session.allowRead(s.isFromServer, s.safeReader.consumed) {
-			return smtpRunOpaque
+			if !s.isFromServer && s.factory != nil {
+				if handler, ok := s.factory.handler.(smtpOpaqueHandler); ok {
+					if !s.safeReader.handoff(s.safeReader.consumed, false, func() { handler.HandleSMTPOpaque(s.safeReader.consumed) }) {
+						return s.stoppedResult()
+					}
+				}
+			}
+			return s.drainTerminalInput(smtpRunOpaque)
 		}
 		begin := s.safeReader.consumed
 		limit := DefaultMaxEmailPendingBytes
@@ -304,7 +315,7 @@ func (s *SMTPStream) run() (result smtpRunResult) {
 			s.session.serverDone(begin, s.safeReader.consumed)
 		}
 		if !s.isFromServer && metadata.Command == "QUIT" {
-			return s.drainTerminalInput()
+			return s.drainTerminalInput(smtpRunEOF)
 		}
 		if !s.isFromServer && metadata.Command == "STARTTLS" && s.session != nil {
 			s.session.waitTLS(s.ctx)
@@ -320,11 +331,11 @@ func (s *SMTPStream) run() (result smtpRunResult) {
 	}
 }
 
-// QUIT ends SMTP interpretation, not raw packet custody. Keep the existing
-// worker/reader pin until native EOF while draining arbitrary binary tails in
+// QUIT or accepted STARTTLS ends SMTP interpretation, not raw custody. Keep the
+// existing worker/reader pin until native EOF while draining binary tails in
 // bounded chunks. Each chunk releases only its own range: earlier authorizing
 // server replies may still be needed by a delayed message completion.
-func (s *SMTPStream) drainTerminalInput() smtpRunResult {
+func (s *SMTPStream) drainTerminalInput(eofResult smtpRunResult) smtpRunResult {
 	var buffer [4096]byte
 	for {
 		begin := s.safeReader.consumed
@@ -344,7 +355,7 @@ func (s *SMTPStream) drainTerminalInput() smtpRunResult {
 				return stopped
 			}
 			if err == io.EOF {
-				return smtpRunEOF
+				return eofResult
 			}
 			return smtpRunFailed
 		}

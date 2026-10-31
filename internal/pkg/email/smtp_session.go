@@ -496,6 +496,8 @@ func (s *smtpSession) observeServer(line string, begin, end int64) {
 		if code == 220 {
 			s.opaqueState = true
 			s.cutoff = [2]int64{command.end, end}
+			s.transactionBegin = command.end
+			s.transactionReplyKnown = false
 		}
 		if command.tlsReady != nil {
 			close(command.tlsReady)
@@ -527,9 +529,6 @@ func (c *smtpConnection) ReassembledSG(sg reassembly.ScatterGather, ac reassembl
 		return
 	}
 	c.TCPStreamConnection.ReassembledSG(sg, ac)
-	if c.session.opaque() {
-		c.TCPStreamConnection.ReassemblyComplete(ac)
-	}
 }
 func (c *smtpConnection) ReassemblyDiscontinuity(d reassembly.Discontinuity) {
 	c.session.fail()
@@ -540,8 +539,5 @@ func (c *smtpConnection) ReassemblyComplete(ac reassembly.AssemblerContext) bool
 	return c.TCPStreamConnection.ReassemblyComplete(ac)
 }
 func (c *smtpConnection) Accept(tcp *layers.TCP, ci gopacket.CaptureInfo, dir reassembly.TCPFlowDirection, next reassembly.Sequence, start *bool, ac reassembly.AssemblerContext) bool {
-	if c.session.opaque() {
-		return false
-	}
 	return c.TCPStreamConnection.Accept(tcp, ci, dir, next, start, ac)
 }

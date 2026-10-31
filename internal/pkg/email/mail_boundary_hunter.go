@@ -171,6 +171,13 @@ func (h *hunterMailCompletionHandler) HandleSMTPTerminalInput() {
 	g.forwardIndependentPrefix()
 }
 
+func (h *hunterMailCompletionHandler) HandleSMTPOpaque(clientEnd int64) {
+	// Only the ordered client transition can abandon an unfinished plaintext
+	// envelope. Server read-ahead must not resolve an earlier body before its
+	// completed-message callback has run.
+	h.HandleSMTPReset(&types.EmailMetadata{Protocol: "SMTP", Command: "STARTTLS"}, clientEnd)
+}
+
 // Reset drops only client originals wholly consumed by this command. Server
 // observations and a packet sharing later client commands stay owned until the
 // next completion or native teardown; a delayed reset cannot drain them.

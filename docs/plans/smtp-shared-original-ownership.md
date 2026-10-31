@@ -130,7 +130,7 @@ configured local positive selector or an applicable capture/LI restriction.
 - [x] Emit singular email metadata only when it describes the original truthfully. For a multi-transaction original use flow-only SMTP metadata with the existing schema; never copy one owner's sender, subject or body onto other owners' bytes.
 - [ ] Allow unrelated, fully resolved originals to progress without silently bypassing any established TCP predecessor requirement. Define how queued shared originals affect ordering.
 - [ ] Resolve RSET, replacement MAIL, rejected DATA and QUIT against their exact owner ranges. Abandoning one transaction must neither erase future originals nor grant authority over its abandoned bytes.
-- [ ] Handle STARTTLS at the accepted directional cutoffs. Encrypted tails require explicit classification and cannot inherit plaintext email selection; a shared plaintext/encrypted original remains indivisible.
+- [x] Handle STARTTLS at the accepted directional cutoffs. Encrypted tails require explicit classification and cannot inherit plaintext email selection; a shared plaintext/encrypted original remains indivisible.
 - [ ] On EOF, gap, corruption, parser failure, expiry or shutdown, resolve remaining ownership explicitly. Incomplete content cannot become a completed match, and EOF does not invent future timestamps or SMTP success.
 - [x] Retain bounded resolved summaries while later captured replies or already-owned originals still reference them. Retire a summary only after its classification obligations, original references and detached publication guards are settled.
 - [ ] Keep transport reconnect independent of the graph's capture lifetime. Fence or retire graph state on actual capture epoch, pass or authoritative policy boundaries according to existing lifecycle rules.
@@ -414,8 +414,8 @@ original-by-original tests qualify coalesced RSET/replacement MAIL, rejected
 DATA/replacement MAIL and failed STARTTLS followed by valid mail. Control and
 abandoned originals cannot inherit the later subject; independently captured IP
 authority stays flow-only, with the mandatory local content guard preserved.
-The entire control-transition row remains open for successful STARTTLS tails
-and remaining reset/fault combinations.
+The entire control-transition row remains open for the remaining reset/fault
+combinations.
 
 A separate same-package native scheduling test holds the existing generation
 publication mutex before the first parser completion can resolve its owner.
@@ -519,3 +519,44 @@ collision. Focused native QUIT, generic cutoff/drain and event provenance tests
 pass under race three times. Code review found no concrete authority, offset,
 locking or lifetime defect. Manual content is unchanged; CUDA link/device, live
 NIC and native Windows execution are not claimed.
+
+### Accepted STARTTLS retains independently authorized encrypted originals
+
+Accepted STARTTLS now transitions both parsers to the bounded terminal drain at
+their exact plaintext cutoffs. The server still parses the matched complete 220
+reply, including multiline framing; same-original encrypted tails and later
+packets are classified encrypted and receive no message authority. Native
+admission no longer skips opaque raw packets or rejects FIN because a synthetic
+completion closed the readers. Generic and hunter readers keep their existing
+worker pins until actual native EOF, cancellation, expiry or failure. Final graph
+publication and ledger release use that real lifecycle.
+
+The successful native reply advances the abandonment frontier to the STARTTLS
+command end. Only the ordered client parser transition resolves unfinished older
+envelopes, after earlier client message completions have run. Server read-ahead
+cannot abandon a valid earlier message. The existing reset and terminal hooks
+preserve capture-time authority, local selectors, exact original custody and
+producer admission/seal checks. Independent IP selection can publish whole
+encrypted originals before FIN with flow-only metadata; mixed plaintext/control/
+encrypted originals cannot borrow a prior message's sender or subject.
+
+Actual native tests cover completed-message/STARTTLS sharing, standalone and
+server-first capture, multiline acceptance, later forged MAIL/DATA text, subject
+and address rules, independent IP and mandatory local content selection. They
+verify earlier valid singular metadata, before-FIN encrypted packet sealing,
+long non-newline binary input beyond the parser line budget, cancellation without
+FIN, and abandoned plaintext-envelope release before FIN. Premature client
+plaintext before the captured acceptance aborts the generation. The legacy
+message-only fixture now supplies actual FIN and verifies zero final retention
+instead of expecting opacity to close native readers prematurely.
+
+Validation for accepted STARTTLS: `make GOFLAGS=-p=2 test build-matrix
+verify-no-li` passes, including full integration, LI tests, supported non-CUDA
+binary/package partitions and vetting. Affected capture, email, event-analysis,
+hunter and its forwarding/connection/filtering packages, pipeline/adapters,
+analyzer and processor race suites pass. Processor race tests ran after the
+all-tag suite to avoid its existing fixed temporary-directory collision. Focused
+native acceptance/premature-input/binary/cancellation/abandonment tests and SMTP
+reader/legacy regressions pass under race three times. Code review found no
+concrete lifecycle or authority defect. Manual content is unchanged; CUDA
+link/device, live NIC and native Windows execution are not claimed.

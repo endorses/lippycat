@@ -52,7 +52,7 @@ func TestHunterSMTPApprovalCannotCrossObservationScope(t *testing.T) {
 	require.Empty(t, f.results, "a captured approval from another observation cannot authorize this DATA")
 }
 
-func TestHunterSMTPStartTLSStopsRetentionAndPlaintextSelection(t *testing.T) {
+func TestHunterSMTPStartTLSStopsPlaintextSelectionAndDrainsAtEOF(t *testing.T) {
 	f := &processorMailForwarder{results: make(chan processorMailResult, 16)}
 	p, clock := processorMail(t, MailBufferConfig{}, true, f)
 	scope := mailScope(t, "a")
@@ -67,9 +67,13 @@ func TestHunterSMTPStartTLSStopsRetentionAndPlaintextSelection(t *testing.T) {
 	p.ProcessPacket(processorMailDirectionalPacket(t, scope, serverSeq, false, true, "250 accepted\r\n", clock.Now()))
 	serverSeq += uint32(len("250 accepted\r\n"))
 	startTLS := "STARTTLS\r\n"
+	approval := "220 ready\r\nSubject: ciphertext\r\n"
+	ciphertext := "DATA\r\nSubject: hidden\r\n\r\nhidden\r\n.\r\n"
 	p.ProcessPacket(processorMailPacket(t, scope, seq, false, startTLS, clock.Now()))
-	p.ProcessPacket(processorMailDirectionalPacket(t, scope, serverSeq, false, true, "220 ready\r\nSubject: ciphertext\r\n", clock.Now()))
-	p.ProcessPacket(processorMailPacket(t, scope, seq+uint32(len(startTLS)), false, "DATA\r\nSubject: hidden\r\n\r\nhidden\r\n.\r\n", clock.Now()))
+	p.ProcessPacket(processorMailDirectionalPacket(t, scope, serverSeq, false, true, approval, clock.Now()))
+	p.ProcessPacket(processorMailPacket(t, scope, seq+uint32(len(startTLS)), false, ciphertext, clock.Now()))
+	p.ProcessPacket(parserOutcomeFIN(t, processorMailPacket(t, scope, seq+uint32(len(startTLS)+len(ciphertext)), false, "", clock.Now())))
+	p.ProcessPacket(parserOutcomeFIN(t, processorMailDirectionalPacket(t, scope, serverSeq+uint32(len(approval)), false, true, "", clock.Now())))
 	require.Eventually(t, func() bool { return atomic.LoadInt64(&p.factory.active) == 0 && p.GetBufferStats().TotalPackets == 0 }, time.Second, time.Millisecond)
 	require.Zero(t, p.GetBufferStats().AbortedSessions, "successful STARTTLS is an opacity transition")
 	require.Zero(t, p.GetBufferStats().LostPackets)

@@ -167,34 +167,37 @@ func (cf *ContentFilter) HasFilters() bool {
 // Returns true if ALL configured filter groups match (AND logic between groups).
 // Within each group, patterns are OR'd (any pattern in group matches).
 func (cf *ContentFilter) Match(metadata *types.HTTPMetadata) bool {
+	if metadata == nil {
+		return !cf.HasFilters()
+	}
 	if !cf.HasFilters() {
 		return true // No filters = pass everything
 	}
 
 	// Check host patterns
 	if len(cf.hostPatterns) > 0 {
-		if metadata.Host == "" || !filtering.MatchAnyGlob(cf.hostPatterns, metadata.Host) {
+		if !matchHTTPSelectionHosts(cf.hostPatterns, metadata) {
 			return false
 		}
 	}
 
 	// Check URL patterns
 	if len(cf.urlPatterns) > 0 {
-		if metadata.Path == "" || !filtering.MatchAnyGlob(cf.urlPatterns, metadata.Path) {
+		if !matchHTTPSelectionURLs(cf.urlPatterns, metadata) {
 			return false
 		}
 	}
 
-	// Check methods (only for requests)
-	if len(cf.methods) > 0 && metadata.Type == "request" {
-		if !cf.methods[strings.ToUpper(metadata.Method)] {
+	// Check captured request method, including an associated response.
+	if len(cf.methods) > 0 {
+		if metadata.Method == "" || !cf.methods[strings.ToUpper(metadata.Method)] {
 			return false
 		}
 	}
 
-	// Check status codes (only for responses)
-	if len(cf.statusCodes) > 0 && metadata.Type == "response" {
-		if !cf.matchStatusCode(metadata.StatusCode) {
+	// A positive status selector requires an available response status.
+	if len(cf.statusCodes) > 0 {
+		if metadata.StatusCode == 0 || !cf.matchStatusCode(metadata.StatusCode) {
 			return false
 		}
 	}
@@ -290,4 +293,21 @@ func LoadUserAgentPatternsFromFile(filename string) ([]string, error) {
 // Each line is a keyword. Empty lines and lines starting with # are ignored.
 func LoadKeywordsFromFile(filename string) ([]string, error) {
 	return filtering.LoadPatternsFromFile(filename)
+}
+
+func matchHTTPSelectionHosts(patterns []string, m *types.HTTPMetadata) bool {
+	for _, p := range patterns {
+		if MatchSelectionHost(p, m) {
+			return true
+		}
+	}
+	return false
+}
+func matchHTTPSelectionURLs(patterns []string, m *types.HTTPMetadata) bool {
+	for _, p := range patterns {
+		if MatchSelectionURL(p, m, true) {
+			return true
+		}
+	}
+	return false
 }

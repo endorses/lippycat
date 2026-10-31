@@ -25,6 +25,7 @@ import (
 	sharedfilter "github.com/endorses/lippycat/internal/pkg/filtering"
 	"github.com/endorses/lippycat/internal/pkg/filterpolicy"
 	"github.com/endorses/lippycat/internal/pkg/gpuaccel"
+	httpcapture "github.com/endorses/lippycat/internal/pkg/http"
 	huntercapture "github.com/endorses/lippycat/internal/pkg/hunter/capture"
 	"github.com/endorses/lippycat/internal/pkg/hunter/connection"
 	"github.com/endorses/lippycat/internal/pkg/hunter/eventforwarding"
@@ -114,6 +115,9 @@ type Config struct {
 	GPUBatchSize         int    // Batch size for GPU processing
 	// Filter capabilities advertised to processor
 	SupportedFilterTypes []string // Filter types this hunter supports (overrides VoIPMode defaults)
+	// HTTPPacketProcessorFactory installs the concrete raw HTTP selector before
+	// cached policy validation. The hunter owns its lifetime, including no-start Close.
+	HTTPPacketProcessorFactory func(context.Context, *Hunter) (*httpcapture.HTTPPacketProcessor, error)
 	// TLS settings
 	TLSEnabled            bool   // Enable TLS encryption for gRPC connections
 	TLSCertFile           string // Path to TLS certificate file (for server verification)
@@ -167,7 +171,9 @@ type Hunter struct {
 	dnsProcessor *DNSProcessor
 
 	// Custom packet processing
-	packetProcessor forwarding.PacketProcessor // Optional custom processor for VoIP buffering, etc.
+	packetProcessor      forwarding.PacketProcessor // Optional custom processor for VoIP buffering, etc.
+	ownedHTTPProcessor   *httpcapture.HTTPPacketProcessor
+	requestedFilterTypes []string
 
 	// Persistent batch queue (survives reconnections)
 	batchQueue     chan *pipeline.PacketBatch
@@ -274,6 +280,13 @@ func New(config Config) (*Hunter, error) {
 
 	// Capture and media admission consume the same owned, normalized names.
 
+	requestedFilterTypes := config.SupportedFilterTypes
+	if requestedFilterTypes != nil {
+		requestedFilterTypes = append([]string{}, requestedFilterTypes...)
+	}
+	if config.HTTPPacketProcessorFactory != nil && config.ForwardMode == "events" {
+		return nil, errors.New("HTTP retained packet processor requires packet forwarding mode")
+	}
 	// Validate cached policy against the expected default capture path. Start
 	// refines this catalog after an optional custom processor is installed.
 	config.SupportedFilterTypes = sharedfilter.CaptureFilterCatalog(config.SupportedFilterTypes, config.VoIPMode, !config.VoIPMode, true)
@@ -315,13 +328,14 @@ func New(config Config) (*Hunter, error) {
 	}
 
 	h := &Hunter{
-		radiusProcessor: radiusProcessor,
-		packetPacer:     pacing.New(pacing.RealClock{}, config.SlowInterval),
-		config:          config,
-		statsCollector:  stats.New(),
-		captureManager:  captureManager,
-		batchQueue:      make(chan *pipeline.PacketBatch, batchQueueSize),
-		batchQueueSize:  batchQueueSize,
+		requestedFilterTypes: requestedFilterTypes,
+		radiusProcessor:      radiusProcessor,
+		packetPacer:          pacing.New(pacing.RealClock{}, config.SlowInterval),
+		config:               config,
+		statsCollector:       stats.New(),
+		captureManager:       captureManager,
+		batchQueue:           make(chan *pipeline.PacketBatch, batchQueueSize),
+		batchQueueSize:       batchQueueSize,
 	}
 
 	if config.MediaAdmission != nil {
@@ -337,10 +351,35 @@ func New(config Config) (*Hunter, error) {
 
 	// Create filter manager with capture restarter interface
 	h.filterManager = filtering.New(config.HunterID, captureManager, h)
+	if config.HTTPPacketProcessorFactory != nil {
+		processor, err := config.HTTPPacketProcessorFactory(ctx, h)
+		if err != nil {
+			if processor != nil {
+				processor.Close()
+			}
+			return nil, fmt.Errorf("initialize HTTP packet processor: %w", err)
+		}
+		if processor == nil {
+			return nil, errors.New("HTTP packet processor factory returned nil")
+		}
+		h.ownedHTTPProcessor, h.packetProcessor = processor, processor
+		defer func() {
+			if !constructed {
+				h.closeOwnedHTTPProcessor()
+			}
+		}()
+		if err := h.filterManager.SetHTTPSelectionEnabled(true); err != nil {
+			return nil, err
+		}
+		config.SupportedFilterTypes = concreteCaptureFilterCatalog(requestedFilterTypes, config.VoIPMode, false, true, true)
+		h.config.SupportedFilterTypes = config.SupportedFilterTypes
+	}
 	if err := h.filterManager.SetSupportedFilterTypes(config.SupportedFilterTypes); err != nil {
 		return nil, fmt.Errorf("configure hunter filter capabilities: %w", err)
 	}
-	if h.mediaRules != nil && h.config.VoIPMode {
+	if h.hasConcreteHTTPSelection() {
+		h.filterManager.SetFilterValidator(validateHTTPSelectionFilters)
+	} else if h.mediaRules != nil && h.config.VoIPMode {
 		h.filterManager.SetFilterValidator(validateProcessorMediaFilters)
 	} else if h.config.LearnedRuntime != nil {
 		h.filterManager.SetFilterValidator(validateGenericCaptureFilters)
@@ -383,6 +422,7 @@ func (h *Hunter) Start(ctx context.Context) error {
 	h.ctx, h.cancel = context.WithCancel(ctx)
 	defer h.cancel()
 	defer h.closeReliablePackets()
+	defer h.closeOwnedHTTPProcessor()
 	defer h.closeRADIUSCapture()
 	if h.mediaRules != nil {
 		defer func() {
@@ -472,6 +512,9 @@ func (h *Hunter) Start(ctx context.Context) error {
 				appFilter.Close()
 				return fmt.Errorf("initialize admission packet selectors: %w", err)
 			}
+		}
+		if err := appFilter.SetHTTPSelectionEnabled(h.hasConcreteHTTPSelection()); err != nil {
+			return err
 		}
 		// Wire up application filter to filter manager for hot-reload
 		h.filterManager.SetApplicationFilterUpdater(appFilter)

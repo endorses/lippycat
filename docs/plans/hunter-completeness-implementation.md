@@ -806,14 +806,14 @@ Primary modules: [hunter protocol setup](../../cmd/hunt),
 
 ### HTTP and HTTPS
 
-- [ ] Replace packet-local hunter HTTP interpretation with shared bounded stream framing, including configured nondefault ports, request/response association and HEAD response semantics.
+- [x] Replace packet-local hunter HTTP interpretation with shared bounded stream framing, including configured nondefault ports, request/response association and HEAD response semantics.
 - [x] Share strict header and chunk framing between packet metadata, native HTTP readers and serial event analysis; reject TE/CL ambiguity, conflicting duplicate lengths, malformed delimiters and prohibited trailers without stream resynchronization.
 - [x] Use capture-ordered HTTP control for native readers and serial event analysis: bind responses at their first captured byte, preserve informational requests, apply HEAD framing, fence CONNECT/101 in both directions and retain authorizing request headers through dependent handoff.
 - [x] Resolve hunter HTTP ports, selectors and body settings with typed flag/environment/YAML precedence; apply configured ports to capture and packet selection, clone filter arrays and bound explicitly enabled packet-local body keyword previews.
 - [x] Reject explicit unsupported hunter HTTPS keylog file/pipe modes before debug, file, transport or capture setup; remove misleading decryption advertising.
-- [ ] Reject ambiguous Transfer-Encoding/Content-Length, duplicate conflicting lengths and invalid framing; stop the affected direction rather than resynchronize unsafely.
-- [ ] Wire remote host/URL matcher branches and canonical host/path/query views; unavailable/unrecognized content must not bypass a configured positive selector.
-- [ ] Wire body/header/content limits and keyword selection to the actual retained content with explicit capture enablement.
+- [x] Reject ambiguous Transfer-Encoding/Content-Length, duplicate conflicting lengths and invalid framing; stop the affected direction rather than resynchronize unsafely.
+- [x] Wire remote host/URL matcher branches and canonical host/path/query views; unavailable/unrecognized content must not bypass a configured positive selector.
+- [x] Wire body/header/content limits and keyword selection to the actual retained content with explicit capture enablement.
 - [ ] Complete matched-session TLS-key delivery, authorization and decryption before advertising HTTPS content filtering; otherwise reject that explicit mode. Reliable key side products need their own acknowledged identity/retention path.
 
 ### TLS and ECH
@@ -3846,3 +3846,84 @@ post-handoff checkpoints and exact-once terminal closure without EOF. The
 specialized hunter HTTP package compiles. This is the reusable handoff boundary;
 packet retention/selection and command wiring are still being integrated, and the
 HTTP completeness checklist remains open.
+
+## Retained HTTP hunter packet integration increment
+
+`hunt http` now installs a capture-owned retained processor through the shared
+native HTTP factory, before cached policy validation. It reconstructs eligible
+TCP bytes before positive field selection and uses configured server ports for
+role/framing decisions. HTTP source namespaces retain the normalized observation
+scope, capture-policy generation and local-filter generation. This implementation
+uses strict generation separation; it does not opt into policy continuity.
+
+Original retention reserves raw/known metadata and immutable selecting snapshots
+before copying. The ownership graph covers every captured TCP payload byte with
+completed message owners, including body/chunk/trailer framing. Every owner must
+pass local filters; grouped remote evidence must select the whole original.
+Independent original-local IP or explicit empty-policy evidence can select
+unavailable HTTP payload only without local positive content filters. A failed
+independent probe preserves original order and later message selection. Early
+independent release retains charged snapshot contributions until their semantic
+ownership closes, without creating released raw retransmission history.
+
+Completed host/URL selection uses canonical authority and escaped path/query
+views. Missing fields cannot satisfy positive wildcards; conflicting absolute
+request-target and Host authorities invalidate those views. Remote URL matching
+is case-sensitive; established local path matching remains case-insensitive.
+Invalid selecting patterns fail before policy publication. Snapshots preserve
+predicate lifetime, and producer admission/sealing rechecks one grouped current
+expression. Flat inherited IDs cover every owner, rather than claiming a union
+of unrelated owners' authority. Raw shared originals carry no arbitrary singular
+HTTP metadata; independent unknown payload retains transport metadata only.
+
+Only the concrete HTTP packet processor enables/advertises HTTP selectors.
+Constructor installation preserves cached HTTP policy validation without granting
+generic or string-only capability claims. The older `http_path` catalog spelling
+normalizes to `http_url`. Original bytes, lengths, time, link type, physical source,
+transform provenance and attached RADIUS observations remain detached from caller
+buffers. Unknown mutable ancillary data is rejected before retention. Queued TCP
+contexts use owned provenance flags and intern charged routing identity, avoiding
+borrowed ancillary arrays and repeated retained namespace strings.
+
+Logical aggregate retention is configurable with `--http-buffer-bytes`; retained
+packet count also uses `--buffer-size`. Session/worker and header limits use
+`--http-max-sessions` and `--http-max-header-bytes`. Typed flags/environment/YAML
+resolution and framing-reservation relationships are validated before pre-run
+resources. Native copied bytes, metadata projections and selected proof leases
+remain charged through their actual owner. These are logical raw/known-metadata
+limits; lazy decoder allocations, Go allocator overhead, stacks and physical RSS
+are not claimed as measured or fully reserved memory.
+
+Capture finalization joins HTTP framing before the producer's final seal, while
+`FinishCapture` preserves queued proof leases until that seal. Final `Close`
+discards remaining ownership afterward. Transport reconnect alone does not invoke
+capture finalization. Shutdown without native EOF, worker refusal, quota failure,
+conflicting retained overlap and directional malformed framing have explicit
+terminal paths and release tests.
+
+HTTP event mode remains explicitly unavailable: its existing pre-reconstruction
+selection and dequeue/publication boundary still require complete event admission
+and capture-generation integration. Negotiation-only event fallback is not used
+to bypass pending event custody. HTTPS key delivery/decryption, aggregate protocol
+parity and post-seal queue/recovery evidence remain governed by their open tasks.
+
+Verification includes actual retained native tests for split/coalesced originals,
+all-owner rejection, server-first nondefault ports, captured HEAD/informational
+responses, malformed chunks/trailers, opaque tunnels, independent selection,
+policy/local lifetime changes, retained overlap, source/file/mirror boundaries,
+pre-allocation quotas, queued ancillary detachment and exact terminal release.
+Body keyword tests cover decoded text across chunks/segments, explicit opt-in,
+preview bounds and rejection of coalesced next-message borrowing. Real Hunter
+provider/producer integration verifies original packets and complete inherited
+IDs through final producer sealing. Focused store/processor race suites pass
+three repetitions; complete affected race suites also pass. Manual checks pass
+all 47 tooling tests and all three editions; Catalan and German each translate
+all 6140 current messages.
+
+Final integration checks pass: `make GOFLAGS=-p=2 test build-matrix verify-no-li`,
+complete affected HTTP/hunter/capture/event-analysis/email/pipeline race suites,
+final HTTP/hunter/filtering/forwarding/command race checks after context ownership
+fixes, and `make manual-check manual`. The matrix covers supported non-CUDA role
+and LI partitions and vetting; CUDA link builds require their configured builder.
+The rendered HTTP help and flag contract were reviewed and updated for the new
+resource settings and explicit packet-only mode.

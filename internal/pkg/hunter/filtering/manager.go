@@ -50,11 +50,12 @@ type Manager struct {
 	hunterID     string
 	sharedPolicy *sharedPolicyConsumer
 	// Serialize state changes through capture/application publication.
-	applyMu        sync.Mutex
-	mu             sync.RWMutex
-	filters        []*management.Filter // Detached effective policy.
-	desiredFilters []*management.Filter // Complete ordinary desired policy.
-	supportedTypes map[string]bool
+	applyMu              sync.Mutex
+	mu                   sync.RWMutex
+	filters              []*management.Filter // Detached effective policy.
+	desiredFilters       []*management.Filter // Complete ordinary desired policy.
+	supportedTypes       map[string]bool
+	httpSelectionEnabled bool
 
 	// Dependencies
 	captureRestarter  CaptureRestarter
@@ -65,6 +66,31 @@ type Manager struct {
 	pendingInitial    []*management.Filter
 	hasPendingInitial bool
 	filterValidator   func([]*management.Filter) error
+}
+
+// SetHTTPSelectionEnabled gates HTTP policy projection for a concrete completed
+// stream selector. Generic capability queries remain unchanged. Disable refuses
+// installed or pending HTTP policy rather than silently discarding it.
+func (m *Manager) SetHTTPSelectionEnabled(enabled bool) error {
+	m.applyMu.Lock()
+	defer m.applyMu.Unlock()
+	previous := m.httpSelectionEnabled
+	m.httpSelectionEnabled = enabled
+	m.mu.RLock()
+	desired, pending := cloneFilters(m.desiredFilters), cloneFilters(m.pendingInitial)
+	hasPending := m.hasPendingInitial
+	m.mu.RUnlock()
+	if _, _, err := m.candidateWithCapabilities(desired, m.supportedTypes); err != nil {
+		m.httpSelectionEnabled = previous
+		return err
+	}
+	if hasPending {
+		if _, _, err := m.candidateWithCapabilities(pending, m.supportedTypes); err != nil {
+			m.httpSelectionEnabled = previous
+			return err
+		}
+	}
+	return nil
 }
 
 // SetSupportedFilterTypes installs the startup-only advertised producer catalog.
@@ -122,7 +148,7 @@ func (m *Manager) candidateWithCapabilities(raw []*management.Filter, supported 
 	effective, err := sharedfilter.ProjectCapturePolicy(desired, sharedfilter.CapturePolicyOptions{
 		SourceID: m.hunterID,
 		Supports: func(kind management.FilterType) bool {
-			if !sharedfilter.SupportsCaptureFilterType(kind) {
+			if !sharedfilter.SupportsCaptureFilterType(kind) && !(m.httpSelectionEnabled && (kind == management.FilterType_FILTER_HTTP_HOST || kind == management.FilterType_FILTER_HTTP_URL)) {
 				return false
 			}
 			if supported != nil && !supported[sharedfilter.FilterTypeToString(kind)] {

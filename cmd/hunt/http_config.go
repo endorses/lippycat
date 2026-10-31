@@ -11,6 +11,7 @@ import (
 
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
 	"github.com/endorses/lippycat/internal/pkg/http"
+	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
 )
@@ -40,19 +41,32 @@ var hunterHTTPPortsSetting = cmdutil.StringSetting{Key: "hunter.http.ports", Fla
 var hunterHTTPCaptureBodySetting = cmdutil.BoolSetting{Key: "hunter.http.capture_body", Flag: "capture-body", Environment: "LIPPYCAT_HUNTER_HTTP_CAPTURE_BODY"}
 var hunterHTTPBodySizeSetting = cmdutil.CountSetting{Key: "hunter.http.max_body_size", Flag: "max-body-size", Environment: "LIPPYCAT_HUNTER_HTTP_MAX_BODY_SIZE", Default: 65536}
 
+// Retention follows the existing bounded protocol-buffer convention. Operators
+// may lower or raise the logical envelope; these values are not performance gates.
+var hunterHTTPBufferBytesSetting = cmdutil.CountSetting{Key: "hunter.http.buffer_bytes", Flag: "http-buffer-bytes", Environment: "LIPPYCAT_HUNTER_HTTP_BUFFER_BYTES", Default: 64 << 20}
+var hunterHTTPMaxSessionsSetting = cmdutil.CountSetting{Key: "hunter.http.max_sessions", Flag: "http-max-sessions", Environment: "LIPPYCAT_HUNTER_HTTP_MAX_SESSIONS", Default: 1000}
+var hunterHTTPHeaderBytesSetting = cmdutil.CountSetting{Key: "hunter.http.max_header_bytes", Flag: "http-max-header-bytes", Environment: "LIPPYCAT_HUNTER_HTTP_MAX_HEADER_BYTES", Default: http.DefaultMaxHTTPHeaderBytes}
+
 func hunterHTTPTextSetting(leaf, flag string) cmdutil.StringSetting {
 	return cmdutil.StringSetting{Key: "hunter.http." + leaf, Flag: flag, Environment: "LIPPYCAT_HUNTER_HTTP_" + strings.ToUpper(leaf)}
 }
 
 type hunterHTTPConfig struct {
-	Ports       []int
-	CaptureBody bool
-	MaxBodySize int
-	Content     http.ContentFilterConfig
+	Ports                                    []int
+	CaptureBody                              bool
+	MaxBodySize                              int
+	BufferBytes, MaxSessions, MaxHeaderBytes int
+	Content                                  http.ContentFilterConfig
 }
 
 func validateHunterHTTPMode(v *viper.Viper, flags *pflag.FlagSet) error {
-	_, err := resolveHunterHTTPConfig(v, flags)
+	effective, err := resolveHunterHTTPConfig(v, flags)
+	if err != nil {
+		return err
+	}
+	// Validate the framing/retention relationship before pre-run debug setup.
+	// Common capture validation supplies the actual positive packet count later.
+	_, err = effective.streamProcessorConfig(1)
 	return err
 }
 
@@ -80,6 +94,21 @@ func resolveHunterHTTPConfig(v *viper.Viper, flags *pflag.FlagSet) (hunterHTTPCo
 	if result.MaxBodySize <= 0 {
 		return result, fmt.Errorf("%s must be positive", hunterHTTPBodySizeSetting.Key)
 	}
+	for _, item := range []struct {
+		setting cmdutil.CountSetting
+		target  *int
+	}{
+		{hunterHTTPBufferBytesSetting, &result.BufferBytes}, {hunterHTTPMaxSessionsSetting, &result.MaxSessions}, {hunterHTTPHeaderBytesSetting, &result.MaxHeaderBytes},
+	} {
+		value, err := item.setting.Resolve(v, flags)
+		if err != nil {
+			return result, err
+		}
+		if value <= 0 {
+			return result, fmt.Errorf("%s must be positive", item.setting.Key)
+		}
+		*item.target = value
+	}
 	for _, field := range []struct {
 		leaf, flag string
 		target     *[]string
@@ -102,6 +131,14 @@ func resolveHunterHTTPConfig(v *viper.Viper, flags *pflag.FlagSet) (hunterHTTPCo
 			part = strings.TrimSpace(part)
 			if part == "" || !utf8.ValidString(part) || strings.ContainsFunc(part, unicode.IsControl) {
 				return result, fmt.Errorf("%s must contain nonempty comma-separated text without control characters", setting.Key)
+			}
+			if field.leaf == "host" {
+				if _, ok := http.CanonicalSelectionHost(part, true); !ok {
+					return result, fmt.Errorf("%s must contain valid host patterns", setting.Key)
+				}
+			}
+			if field.leaf == "path" && !http.ValidSelectionURLPattern(part) {
+				return result, fmt.Errorf("%s must contain escaped origin path patterns", setting.Key)
 			}
 			if field.leaf == "method" {
 				if strings.ContainsFunc(part, func(r rune) bool {
@@ -172,4 +209,25 @@ func (c hunterHTTPConfig) processorConfig() http.ProcessorConfig {
 	return http.ProcessorConfig{Ports: c.Ports, CaptureBody: c.CaptureBody, MaxBodySize: c.MaxBodySize,
 		HostPatterns: c.Content.HostPatterns, PathPatterns: c.Content.URLPatterns, Methods: c.Content.Methods,
 		ContentFilter: http.NewContentFilter(c.Content)}
+}
+
+func (c hunterHTTPConfig) streamProcessorConfig(packetLimit int) (http.HTTPHunterProcessorConfig, error) {
+	stream := http.DefaultHTTPStreamFactoryConfig()
+	stream.MaxGoroutines, stream.MaxHeaderBytes = c.MaxSessions, c.MaxHeaderBytes
+	stream.CaptureBody, stream.MaxBodySize = c.CaptureBody, c.MaxBodySize
+	stream.ServerPorts = make([]uint16, len(c.Ports))
+	for i, port := range c.Ports {
+		stream.ServerPorts[i] = uint16(port)
+	}
+	framing, err := http.HunterFramingReservation(stream)
+	if err != nil {
+		return http.HTTPHunterProcessorConfig{}, err
+	}
+	if packetLimit <= 0 {
+		return http.HTTPHunterProcessorConfig{}, fmt.Errorf("hunter.buffer_size must be positive for HTTP retention")
+	}
+	if framing >= c.BufferBytes {
+		return http.HTTPHunterProcessorConfig{}, fmt.Errorf("hunter.http.buffer_bytes must exceed the configured HTTP framing reservation (%d bytes)", framing)
+	}
+	return http.HTTPHunterProcessorConfig{Stream: stream, FramingBytes: framing, Reassembly: pipeline.DefaultReassemblyConfig(), Buffer: http.HunterBufferConfig{MaxBytes: uint64(c.BufferBytes), MaxPackets: packetLimit, MaxSessions: c.MaxSessions, MaxContentBytes: c.BufferBytes, MaxBodySize: c.MaxBodySize}}, nil
 }

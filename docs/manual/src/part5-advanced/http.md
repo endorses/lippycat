@@ -16,6 +16,8 @@ sudo lc sniff http -i eth0
 
 Filter by host, path, method, or status code:
 
+Positive HTTP filters require an available field: a wildcard does not match a missing host, method, status, user agent, or content type. Host matching ignores ASCII case, a valid numeric port, and a trailing dot. Path patterns match the escaped path and optional query without percent decoding; local path filters remain case-insensitive. Only `*` is a wildcard; `?` is a literal query delimiter. Conflicting absolute-target and Host authorities make positive host and path views unavailable.
+
 To filter by host:
 
 <!-- i18n:skip -->
@@ -136,14 +138,18 @@ sudo lc sniff http -i eth0 --capture-body --keywords-file suspicious-terms.txt
 
 ## Hunter HTTP Limits {#hunter-http-limits}
 
-The HTTP hunter currently filters packet-local metadata. It publishes fields only after complete, valid headers and uses configured ports in both capture and packet selection. Segmented fields and request/response association still require the shared hunter stream-selection path. Forwarded unknown payload does not prove that a content filter matched.
+The HTTP hunter reconstructs complete messages across TCP segments before applying local content filters and remote HTTP selectors. It forwards original captured packets with their original bytes, lengths, timestamps, and source identity. Every completed message sharing an original must satisfy local filters; remote message-derived evidence must cover every owner. Independent IP or explicit empty-policy selection can forward unavailable HTTP payload only when no local content filter is configured.
 
-Hunter body keyword matching requires `--capture-body` and examines at most `--max-body-size` bytes of the available body (default 65536). It excludes a coalesced next message. Chunked previews require complete, valid chunk framing; this packet processor does not reconstruct split bodies.
+Hunter body keyword matching requires `--capture-body` and examines at most `--max-body-size` body bytes (default 65536). Split bodies are reconstructed, and a coalesced next message is excluded. Selection waits for the complete message, including valid chunk framing and trailers; excess body bytes are streamed without enlarging the preview.
 
-Hunter HTTP settings use explicit flags, then `LIPPYCAT_HUNTER_HTTP_*` environment variables, then `hunter.http.*` YAML values, then defaults. The suffixes are `PORTS`, `HOST`, `PATH`, `METHOD`, `STATUS`, `KEYWORDS`, `CAPTURE_BODY`, `MAX_BODY_SIZE`, `TLS_KEYLOG`, and `TLS_KEYLOG_PIPE`; YAML uses the corresponding lowercase keys. Empty selectors clear lower-priority selectors.
+Hunter HTTP settings use explicit flags, then `LIPPYCAT_HUNTER_HTTP_*` environment variables, then `hunter.http.*` YAML values, then defaults. The suffixes are `PORTS`, `HOST`, `PATH`, `METHOD`, `STATUS`, `KEYWORDS`, `CAPTURE_BODY`, `MAX_BODY_SIZE`, `BUFFER_BYTES`, `MAX_SESSIONS`, `MAX_HEADER_BYTES`, `TLS_KEYLOG`, and `TLS_KEYLOG_PIPE`; YAML uses the corresponding lowercase keys. Empty selectors clear lower-priority selectors.
 
 HTTPS content filtering and TLS key delivery are unavailable in the HTTP hunter. Nonempty `--tls-keylog` or `--tls-keylog-pipe` settings are rejected before startup. The local sniff example above does not enable hunter decryption.
 
 Shared HTTP parsing rejects conflicting Content-Length values, Transfer-Encoding combined with Content-Length, unsupported transfer codings, invalid line endings, and malformed chunk framing or trailers. Stream analysis stops the affected direction rather than scanning for another apparent message. Informational, 204, and 304 responses do not consume a body or the next response.
 
-Native HTTP readers and serial event analysis associate responses using captured byte order before output filtering. Informational responses retain the pending request; HEAD responses have no body. A successful CONNECT response or a 101 response makes subsequent bytes opaque in both directions. Bytes following a pending CONNECT or Upgrade request wait for the captured response; a rejected transition resumes HTTP parsing. A partial response cannot acquire a later request. These framing decisions remain active when display tracking is disabled, and do not complete hunter stream selection.
+Native HTTP readers and serial event analysis associate responses using captured byte order before output filtering. Informational responses retain the pending request; HEAD responses have no body. A successful CONNECT response or a 101 response makes subsequent bytes opaque in both directions. Bytes following a pending CONNECT or Upgrade request wait for the captured response; a rejected transition resumes HTTP parsing. A partial response cannot acquire a later request. These framing decisions remain active when display tracking is disabled, and also govern hunter packet selection.
+
+`--http-buffer-bytes` bounds aggregate logical original, framing, metadata, and selection retention (default 67108864 bytes). `--buffer-size` also bounds retained HTTP packet count. `--http-max-sessions` bounds sessions and parser workers (default 1000), and `--http-max-header-bytes` bounds each message’s start/header/trailer sections (default 1048576 bytes). Framing is reserved before worker admission; configurations too small for that reservation fail before capture. These are logical resource limits, not physical Go heap or RSS measurements.
+
+The concrete HTTP packet path supports remote `HTTP_HOST` and `HTTP_URL` selection. Remote URL patterns match the escaped origin path plus optional query, case-sensitively; absolute URL patterns are rejected. Generic packet hunters do not advertise these selectors. HTTP hunter event mode is rejected until capture-generation fencing and completed-message admission are integrated.

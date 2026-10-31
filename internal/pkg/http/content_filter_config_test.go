@@ -24,7 +24,7 @@ func TestContentFilterOwnsConfiguredPatternArrays(t *testing.T) {
 		patterns[0] = "changed"
 	}
 	metadata := &types.HTTPMetadata{Type: "request", Host: "api.example.test", Path: "/selected", Method: "POST", UserAgent: "agent", ContentType: "application/json"}
-	require.True(t, filter.Match(metadata))
+	require.False(t, filter.Match(metadata), "positive status requires response evidence")
 	metadata.Type, metadata.StatusCode = "response", 200
 	require.True(t, filter.Match(metadata))
 }

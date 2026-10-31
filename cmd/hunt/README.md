@@ -31,7 +31,7 @@ lc hunt voip --processor processor:55555
 
 Capture selection defaults to `deny` for every hunter protocol and for the shared application-filter library. With no enabled filter applicable to this exact hunter ID, no packets are selected. Intentional broad capture requires `--no-filter-policy allow`, `LIPPYCAT_HUNTER_NO_FILTER_POLICY=allow`, or YAML `hunter.no_filter_policy: allow`; explicit flags override environment, YAML, then the default. Only exact lowercase `allow` and `deny` are accepted. This setting does not override active selectors, protocol/BPF restrictions or transport exclusions.
 
-Filter targets use exact hunter IDs; disabled filters and rules targeted elsewhere do not contribute to selection or active counts. Conflicting duplicate IDs are rejected before definition publication. Advertised filter types reflect implemented capture matchers: uncompiled HTTP selectors, `CALL_ID` and `CODEC` are omitted, and an unsupported selector in active applicable policy is rejected. A BPF-only policy restricts capture but does not grant application-level selection. Direct IP matches retain their filter IDs alongside other matches.
+Filter targets use exact hunter IDs; disabled filters and rules targeted elsewhere do not contribute to selection or active counts. Conflicting duplicate IDs are rejected before definition publication. Advertised filter types reflect implemented capture matchers: HTTP selectors require the concrete HTTP stream path; `CALL_ID` and `CODEC` are omitted, and an unsupported selector in active applicable policy is rejected. A BPF-only policy restricts capture but does not grant application-level selection. Direct IP matches retain their filter IDs alongside other matches.
 
 `--snaplen` sets captured bytes per packet for hunt and tap (default: `262144`; accepted range: `1..1048576`). Hunter configuration uses `hunter.capture.snaplen` or `LIPPYCAT_HUNTER_CAPTURE_SNAPLEN`; tap uses `tap.capture.snaplen` or `LIPPYCAT_TAP_CAPTURE_SNAPLEN`. Explicit flags override the documented environment variable, YAML, then the default. CLI, environment and quoted YAML counts require decimal digits without signs or whitespace; native YAML values must be integers. Zero, fractions, units and overflow are rejected. Startup reports requested and effective snaplen for each source. Unsupported requests or backend clamping fail startup and close the capture generation.
 
@@ -411,18 +411,23 @@ HTTP hunter mode captures and forwards HTTP traffic to the processor for content
 - Method and status filtering
 - TCP stream forwarding
 
-HTTP hunter filtering currently uses packet-local metadata. Complete, valid headers are required before fields are published; segmented fields and request/response association still need the shared hunter stream-selection path. Unknown payload forwarding is not proof that a content filter matched. HTTPS content filtering and TLS key delivery are unavailable: nonempty `--tls-keylog` or `--tls-keylog-pipe` settings fail before startup.
+HTTP hunter filtering reconstructs complete messages across TCP segments using captured request/response association. Selected original packets retain their bytes, lengths, timestamps and source identity. Every message sharing an original must satisfy local content filters; remote HTTP evidence must cover every owner. Independent IP or explicit empty-policy selection may forward unavailable HTTP payload only without local content filters. Unknown payload never acquires HTTP field evidence. HTTPS content filtering and TLS key delivery are unavailable: nonempty `--tls-keylog` or `--tls-keylog-pipe` settings fail before startup. HTTP event mode is rejected pending capture-generation fencing and completed-message admission.
 
-HTTP settings use explicit flags, then `LIPPYCAT_HUNTER_HTTP_*` environment variables, then `hunter.http.*` YAML values, then defaults. Supported suffixes/keys are `PORTS`/`ports`, `HOST`/`host`, `PATH`/`path`, `METHOD`/`method`, `STATUS`/`status`, `KEYWORDS`/`keywords`, `CAPTURE_BODY`/`capture_body`, `MAX_BODY_SIZE`/`max_body_size`, `TLS_KEYLOG`/`tls_keylog`, and `TLS_KEYLOG_PIPE`/`tls_keylog_pipe`. Empty selector values clear lower-priority selectors. Ports must be distinct decimal values from 1 through 65535; the preview byte limit must be positive.
+HTTP settings use explicit flags, then `LIPPYCAT_HUNTER_HTTP_*` environment variables, then `hunter.http.*` YAML values, then defaults. Supported suffixes/keys are `PORTS`/`ports`, `HOST`/`host`, `PATH`/`path`, `METHOD`/`method`, `STATUS`/`status`, `KEYWORDS`/`keywords`, `CAPTURE_BODY`/`capture_body`, `MAX_BODY_SIZE`/`max_body_size`, `BUFFER_BYTES`/`buffer_bytes`, `MAX_SESSIONS`/`max_sessions`, `MAX_HEADER_BYTES`/`max_header_bytes`, `TLS_KEYLOG`/`tls_keylog`, and `TLS_KEYLOG_PIPE`/`tls_keylog_pipe`. Empty selector values clear lower-priority selectors. Ports must be distinct decimal values from 1 through 65535; the preview byte limit must be positive.
 
-Body preview matching requires `--capture-body` and inspects at most `--max-body-size` bytes (default 65536) of the available packet-local body. Bytes from a coalesced next message are excluded. Chunked bodies must have complete, valid framing before their preview is available; split bodies are not reconstructed by this packet processor.
+Body preview matching requires `--capture-body` and inspects at most `--max-body-size` bytes (default 65536) across reconstructed body segments. Bytes from a coalesced next message are excluded. Selection waits for complete body framing and trailers; excess body bytes stream without enlarging the preview. Positive filters require available fields. Host matching folds ASCII case and removes numeric ports and terminal dots. Local path matching remains case-insensitive over the escaped origin path and optional query; remote `HTTP_URL` matching is case-sensitive. Only `*` is a wildcard; `?` is a literal query delimiter. Absolute remote URL patterns are rejected.
 
 **HTTP-Specific Flags:**
 
 - `--http-port` - HTTP port(s) (default: `80,8080,8000,3000,8888`)
+- `--http-buffer-bytes` - Aggregate logical original/framing/metadata/proof retention (default: `67108864`); retained packet count also uses `--buffer-size`
+- `--http-max-sessions` - Maximum sessions and parser workers (default: `1000`)
+- `--http-max-header-bytes` - Start/header/trailer limit per message (default: `1048576`)
 - `--host` - Filter by host pattern (glob-style)
 - `--path` - Filter by path pattern (glob-style)
 - `--method` - Filter by HTTP methods (comma-separated)
+
+Framing reservations precede worker admission; an insufficient byte envelope fails before capture. These bounds cover logical retained state, not physical Go heap or RSS. Remote `HTTP_HOST` and `HTTP_URL` selectors are advertised only by this concrete path.
 
 **Example:**
 

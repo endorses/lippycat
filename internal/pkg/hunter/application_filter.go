@@ -100,6 +100,8 @@ type ApplicationFilter struct {
 	selectionFingerprints          map[string][32]byte
 	selectionDefinitions           map[string][32]byte
 	mailSelectionRules             []mailSelectionRule
+	httpSelectionRules             []httpSelectionRule
+	httpSelectionEnabled           bool
 	unfilteredSelectionFingerprint [32]byte
 	noFilterPolicy                 NoFilterPolicy // Policy when no filters are configured (allow/deny)
 }
@@ -230,7 +232,9 @@ func (af *ApplicationFilter) SetSourceID(sourceID string) error {
 // SupportsFilterType reports the families this matcher can compile. BPF is
 // accepted as capture-only policy and never supplies an application identity.
 func (af *ApplicationFilter) SupportsFilterType(kind management.FilterType) bool {
-	return filtering.SupportsCaptureFilterType(kind)
+	af.mu.RLock()
+	defer af.mu.RUnlock()
+	return af.supportsFilterTypeLocked(kind)
 }
 
 // UpdateFilters preserves the last valid policy when a legacy void caller
@@ -251,6 +255,9 @@ func (af *ApplicationFilter) UpdateFiltersChecked(filters []*management.Filter) 
 		return err
 	}
 	filters = effective
+	if err := validateHTTPSelectionFilters(filters); err != nil {
+		return err
+	}
 	// Build CPU matchers before publishing positional IDs or proof lifetimes.
 	// A previous automaton must never match under the replacement ID map.
 	acMatcher, sipURIMatcher, err := prepareApplicationSIPMatchers(filters, af.acMatcher.GetAlgorithm(), af.sipURIMatcher.GetAlgorithm())
@@ -263,6 +270,7 @@ func (af *ApplicationFilter) UpdateFiltersChecked(filters []*management.Filter) 
 
 	af.updateSelectionFingerprintsLocked(filters)
 	af.updateMailSelectionRulesLocked(filters)
+	af.updateHTTPSelectionRulesLocked(filters)
 	af.updateRADIUSFiltersLocked(filters)
 
 	// Clear existing

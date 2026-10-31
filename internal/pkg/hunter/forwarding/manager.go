@@ -122,7 +122,11 @@ type Config struct {
 	// ExternalProducer prevents connection generations consuming capture twice.
 	ExternalProducer bool
 	// DurableSendNext sends bounded retained work and waits for verified custody.
-	DurableSendNext          func(context.Context, data.DataService_StreamPacketsClient, func(context.Context) error) (uint64, error)
+	DurableSendNext func(context.Context, data.DataService_StreamPacketsClient, func(context.Context) error) (uint64, error)
+	// FinishCapture joins capture-owned protocol workers before the final seal.
+	// A false argument denotes transport cancellation; the owner decides whether
+	// its capture lifetime has actually ended (reconnect alone must preserve it).
+	FinishCapture            func(sourceEnded bool)
 	CaptureAllowed           func(time.Time) bool
 	RequireCaptureProvenance bool
 	InitialCapturePolicy     []byte
@@ -465,13 +469,19 @@ func (m *Manager) ForwardPackets(wg *sync.WaitGroup) {
 	for {
 		select {
 		case <-m.connCtx.Done():
-			// Send remaining batch before shutdown
+			// Join capture-owned parsers before sealing their final contributions.
+			if m.config.FinishCapture != nil {
+				m.config.FinishCapture(false)
+			}
 			m.SendBatch()
 			return
 
 		case pktInfo, ok := <-m.packetBufferProv.GetPacketBuffer().Receive():
 			if !ok {
-				// Channel closed
+				// Channel closed: the source itself has finished, not just transport.
+				if m.config.FinishCapture != nil {
+					m.config.FinishCapture(true)
+				}
 				m.SendBatch()
 				return
 			}

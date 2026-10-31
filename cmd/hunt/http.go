@@ -19,13 +19,14 @@ var (
 	hunterHTTPPorts string
 
 	// Content filter flags for local filtering (in addition to processor-pushed filters)
-	hunterHTTPHost        string // Host patterns (comma-separated)
-	hunterHTTPPath        string // Path patterns (comma-separated)
-	hunterHTTPMethods     string // HTTP methods (comma-separated)
-	hunterHTTPStatusCodes string // Status codes (comma-separated)
-	hunterHTTPKeywords    string // Body/URL keyword patterns (comma-separated)
-	hunterHTTPCaptureBody bool   // Enable body capture for keyword filtering
-	hunterHTTPMaxBodySize int    // Max body size to capture (bytes)
+	hunterHTTPHost                                                         string // Host patterns (comma-separated)
+	hunterHTTPPath                                                         string // Path patterns (comma-separated)
+	hunterHTTPMethods                                                      string // HTTP methods (comma-separated)
+	hunterHTTPStatusCodes                                                  string // Status codes (comma-separated)
+	hunterHTTPKeywords                                                     string // Body/URL keyword patterns (comma-separated)
+	hunterHTTPCaptureBody                                                  bool   // Enable body capture for keyword filtering
+	hunterHTTPMaxBodySize                                                  int
+	hunterHTTPBufferBytes, hunterHTTPMaxSessions, hunterHTTPMaxHeaderBytes int // Max body size to capture (bytes)
 
 	// Reserved HTTPS content-mode flags; nonempty values are rejected.
 	hunterHTTPTLSKeylog     string // Path to SSLKEYLOGFILE
@@ -35,15 +36,16 @@ var (
 var httpHuntCmd = &cobra.Command{
 	Use:   "http",
 	Short: "Run as HTTP hunter with content filtering",
-	Long: `Run lippycat in HTTP hunter mode with packet-local content filtering.
+	Long: `Run lippycat in HTTP hunter mode with stream-aware content filtering.
 
 HTTP hunter mode captures HTTP traffic, applies local content filters to
-HTTP messages recognized within individual packets, and forwards selected
-packets to the processor. Message selection across TCP segments and complete
-request/response association are not implemented in this path.
+completed HTTP messages reconstructed across TCP segments, and forwards selected
+original packets to the processor. Every message sharing an original must satisfy
+local selection. Remote HTTP predicates retain capture-time policy evidence.
+HTTP hunter supports packet forwarding; event mode is unavailable.
 
 Features:
-- Packet-local HTTP header parsing
+- TCP stream reconstruction and captured request/response association
 - Port filtering (default: 80, 8080, 8000, 3000, 8888)
 - Host/path filtering (glob patterns)
 - Method and status code filtering
@@ -81,6 +83,19 @@ func init() {
 	httpHuntCmd.Flags().StringVar(&hunterHTTPKeywords, "keywords", "", "Body/URL keywords (comma-separated)")
 	cmdutil.RegisterBoolFlag(httpHuntCmd.Flags(), &hunterHTTPCaptureBody, hunterHTTPCaptureBodySetting, "", "Enable body capture for keyword filtering")
 	cmdutil.RegisterCountFlag(httpHuntCmd.Flags(), &hunterHTTPMaxBodySize, hunterHTTPBodySizeSetting, "", "Max body size to capture in bytes (default: 64KB)")
+
+	for _, item := range []struct {
+		setting cmdutil.CountSetting
+		target  *int
+		usage   string
+	}{
+		{hunterHTTPBufferBytesSetting, &hunterHTTPBufferBytes, "Aggregate logical bytes for retained HTTP originals, framing and selection"},
+		{hunterHTTPMaxSessionsSetting, &hunterHTTPMaxSessions, "Maximum HTTP sessions and directional parser workers"},
+		{hunterHTTPHeaderBytesSetting, &hunterHTTPMaxHeaderBytes, "Maximum HTTP start/header/trailer bytes per message"},
+	} {
+		cmdutil.RegisterCountFlag(httpHuntCmd.Flags(), item.target, item.setting, "", item.usage)
+		_ = viper.BindPFlag(item.setting.Key, httpHuntCmd.Flags().Lookup(item.setting.Flag))
+	}
 
 	// Reserved HTTPS content-mode flags; nonempty values are rejected.
 	httpHuntCmd.Flags().StringVar(&hunterHTTPTLSKeylog, "tls-keylog", "", "Unsupported HTTPS content mode: nonempty keylog file paths are rejected")
@@ -168,15 +183,25 @@ func runHTTPHunt(cmd *cobra.Command, args []string) error {
 		"interfaces", config.Interfaces,
 		"http_ports", effective.Ports)
 
+	if config.ForwardMode == "events" {
+		return fmt.Errorf("HTTP hunter event forwarding is unavailable; select --forward-mode packets")
+	}
+	processorConfig, err := effective.streamProcessorConfig(config.BufferSize)
+	if err != nil {
+		return err
+	}
+	config.HTTPPacketProcessorFactory = func(ctx context.Context, h *hunter.Hunter) (*http.HTTPPacketProcessor, error) {
+		return http.NewHTTPPacketProcessor(ctx, h, http.NewContentFilter(effective.Content), processorConfig)
+	}
 	return runCatalogHunterRuntime(config, "http", hunterRuntimeHooks{
 		setup: func(_ context.Context, h *hunter.Hunter) (func(), error) {
-			processor := http.NewProcessor(effective.processorConfig())
-			h.SetPacketProcessor(processor)
+			// The constructor installs the owned stream processor before cached
+			// policy validation and capability publication.
 			logger.Info("HTTP hunter initialized with content filtering",
 				"has_host_filter", len(effective.Content.HostPatterns) > 0, "has_path_filter", len(effective.Content.URLPatterns) > 0,
 				"has_method_filter", len(effective.Content.Methods) > 0, "has_keywords", len(effective.Content.Keywords) > 0,
 				"capture_body", effective.CaptureBody)
-			return processor.Stop, nil
+			return nil, nil
 		},
 	})
 }

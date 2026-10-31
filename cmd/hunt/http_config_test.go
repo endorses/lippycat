@@ -41,6 +41,13 @@ func hunterHTTPModeFixture(t *testing.T) (*viper.Viper, *cobra.Command) {
 	cmdutil.RegisterCountFlag(command.Flags(), &size, hunterHTTPBodySizeSetting, "", "")
 	require.NoError(t, v.BindPFlag(hunterHTTPCaptureBodySetting.Key, command.Flags().Lookup("capture-body")))
 	require.NoError(t, v.BindPFlag(hunterHTTPBodySizeSetting.Key, command.Flags().Lookup("max-body-size")))
+	for _, setting := range []cmdutil.CountSetting{hunterHTTPBufferBytesSetting, hunterHTTPMaxSessionsSetting, hunterHTTPHeaderBytesSetting} {
+		t.Setenv(setting.Environment, "")
+		require.NoError(t, os.Unsetenv(setting.Environment))
+		var n int
+		cmdutil.RegisterCountFlag(command.Flags(), &n, setting, "", "")
+		require.NoError(t, v.BindPFlag(setting.Key, command.Flags().Lookup(setting.Flag)))
+	}
 	return v, command
 }
 
@@ -172,7 +179,8 @@ func TestHunterHTTPConfigDefaultsAndSelectedFilters(t *testing.T) {
 	require.False(t, config.CaptureBody, "keywords must not opt in to body capture")
 	require.Equal(t, 32, config.MaxBodySize)
 	filter := http.NewContentFilter(config.Content)
-	require.True(t, filter.Match(&types.HTTPMetadata{Type: "request", Host: "api.example.test", Path: "/api/secret", Method: "POST"}))
+	require.False(t, filter.Match(&types.HTTPMetadata{Type: "request", Host: "api.example.test", Path: "/api/secret", Method: "POST"}), "positive status requires response evidence")
+	require.True(t, filter.Match(&types.HTTPMetadata{Type: "response", StatusCode: 500, Host: "api.example.test", Path: "/api/secret", Method: "POST"}))
 	require.False(t, filter.Match(&types.HTTPMetadata{Type: "request", Host: "other.test", Path: "/api/secret", Method: "POST"}))
 	require.False(t, filter.Match(&types.HTTPMetadata{Type: "request", Host: "api.example.test", Path: "/api/secret", Method: "GET"}))
 	require.Equal(t, "tcp and (port 18080 or port 18081)", http.NewFilterBuilder().Build(http.FilterConfig{Ports: config.Ports}))
@@ -250,4 +258,48 @@ func TestHunterHTTPConfigAppliesBodyPolicyAndPortSelection(t *testing.T) {
 	processorConfig = config.processorConfig()
 	require.False(t, processorConfig.CaptureBody)
 	require.False(t, processorConfig.ContentFilter.Match(&types.HTTPMetadata{BodyPreview: "SECRET"}))
+}
+
+func TestHTTPHunterRetentionSettingsValidateBeforeResources(t *testing.T) {
+	for _, setting := range []cmdutil.CountSetting{hunterHTTPBufferBytesSetting, hunterHTTPMaxSessionsSetting, hunterHTTPHeaderBytesSetting} {
+		t.Run(setting.Flag, func(t *testing.T) {
+			v, command := hunterHTTPModeFixture(t)
+			readHunterHTTPModeYAML(t, v, "hunter:\n  http:\n    "+strings.TrimPrefix(setting.Key, "hunter.http.")+": -1\n")
+			_, err := resolveHunterHTTPConfig(v, command.Flags())
+			require.ErrorContains(t, err, setting.Key)
+			t.Setenv(setting.Environment, "8")
+			c, err := resolveHunterHTTPConfig(v, command.Flags())
+			require.NoError(t, err)
+			_ = c
+			require.NoError(t, command.Flags().Set(setting.Flag, "0"))
+			_, err = resolveHunterHTTPConfig(v, command.Flags())
+			require.ErrorContains(t, err, setting.Key)
+		})
+	}
+	v, command := hunterHTTPModeFixture(t)
+	c, err := resolveHunterHTTPConfig(v, command.Flags())
+	require.NoError(t, err)
+	cfg, err := c.streamProcessorConfig(16)
+	require.NoError(t, err)
+	require.EqualValues(t, 64<<20, cfg.Buffer.MaxBytes)
+	require.Equal(t, 16, cfg.Buffer.MaxPackets)
+	require.Greater(t, cfg.FramingBytes, 0)
+	c.BufferBytes = cfg.FramingBytes
+	_, err = c.streamProcessorConfig(16)
+	require.ErrorContains(t, err, "buffer_bytes")
+}
+
+func TestHTTPHunterRejectsInvalidLocalCanonicalSelectors(t *testing.T) {
+	for _, pair := range [][2]string{{"host", "bad:port"}, {"path", "https://example.test/private"}, {"path", "/bad%XY"}} {
+		v, command := hunterHTTPModeFixture(t)
+		require.NoError(t, command.Flags().Set(pair[0], pair[1]))
+		_, err := resolveHunterHTTPConfig(v, command.Flags())
+		require.Error(t, err)
+	}
+}
+
+func TestHTTPHunterFramingBudgetRejectedDuringEarlyModeValidation(t *testing.T) {
+	v, command := hunterHTTPModeFixture(t)
+	require.NoError(t, command.Flags().Set(hunterHTTPBufferBytesSetting.Flag, "8"))
+	require.ErrorContains(t, validateHunterHTTPMode(v, command.Flags()), "buffer_bytes")
 }

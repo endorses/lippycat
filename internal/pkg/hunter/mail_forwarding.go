@@ -29,7 +29,7 @@ func (h *Hunter) RecordEmailLoss(reason string, packets uint64) {
 // ForwardEmailPacket retains original source identity through the same observed
 // packet producer and current capture-policy checks used by immediate forwarding.
 func (h *Hunter) ForwardEmailPacket(info capture.PacketInfo, metadata *data.PacketMetadata) error {
-	return h.forwardEmailPacket(info, metadata, nil)
+	return h.forwardRetainedPacket(info, metadata, nil)
 }
 
 // forwardSelectedEmailPacket preserves capture-time selecting evidence until the
@@ -52,7 +52,7 @@ func (h *Hunter) forwardSelectedEmailPacket(info capture.PacketInfo, metadata *d
 		metadata.SrcPort, metadata.DstPort, metadata.Transport = flow.SrcPort, flow.DstPort, flow.Transport
 		metadata.Protocol = "SMTP"
 	}
-	return h.forwardEmailPacket(info, metadata, func(env *pipeline.PacketEnvelope) bool {
+	return h.forwardRetainedPacket(info, metadata, func(env *pipeline.PacketEnvelope) bool {
 		if h.applicationFilter == nil || localGuard != nil && !localGuard() {
 			return false
 		}
@@ -72,7 +72,7 @@ func (h *Hunter) forwardSelectedEmailPacket(info capture.PacketInfo, metadata *d
 	}, release...)
 }
 
-func (h *Hunter) forwardEmailPacket(info capture.PacketInfo, metadata *data.PacketMetadata, selection func(*pipeline.PacketEnvelope) bool, release ...func()) error {
+func (h *Hunter) forwardRetainedPacket(info capture.PacketInfo, metadata *data.PacketMetadata, selection func(*pipeline.PacketEnvelope) bool, release ...func()) error {
 	// Until admission transfers the envelope, every local error still belongs
 	// to this caller. The producer owns release even when it rejects admission.
 	var releaseSelection func()
@@ -86,7 +86,7 @@ func (h *Hunter) forwardEmailPacket(info capture.PacketInfo, metadata *data.Pack
 		}
 	}()
 	if info.Packet == nil {
-		return fmt.Errorf("cannot forward nil email packet")
+		return fmt.Errorf("cannot forward nil retained packet")
 	}
 	manager := h.packetProducer
 	if manager == nil && h.connectionManager != nil {
@@ -109,7 +109,7 @@ func (h *Hunter) forwardEmailPacket(info capture.PacketInfo, metadata *data.Pack
 	var err error
 	env.Metadata, err = grpcadapter.MetadataFromProto(metadata)
 	if err != nil {
-		return fmt.Errorf("normalize email packet metadata: %w", err)
+		return fmt.Errorf("normalize retained packet metadata: %w", err)
 	}
 	env.Source.ObservationDomain, env.Source.ObservationDomainKnown = scope.ObservationDomain()
 	if !env.Source.ObservationDomainKnown {

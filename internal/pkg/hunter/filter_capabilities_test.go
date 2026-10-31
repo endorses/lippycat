@@ -4,6 +4,12 @@ package hunter
 
 import (
 	"context"
+	"errors"
+	sharedfilter "github.com/endorses/lippycat/internal/pkg/filtering"
+	"github.com/endorses/lippycat/internal/pkg/filterpolicy"
+	policyfixture "github.com/endorses/lippycat/internal/pkg/filterpolicy/testutil"
+	httpcapture "github.com/endorses/lippycat/internal/pkg/http"
+	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"testing"
 
 	"github.com/endorses/lippycat/api/gen/data"
@@ -214,4 +220,97 @@ func TestRuntimeCatalogLegacyEmailCannotAdvertiseRemoteSelectors(t *testing.T) {
 			}
 		})
 	}
+}
+
+func concreteHTTPFactory(ctx context.Context, h *Hunter) (*httpcapture.HTTPPacketProcessor, error) {
+	return httpcapture.NewHTTPPacketProcessor(ctx, h, nil, httpcapture.HTTPHunterProcessorConfig{
+		Buffer:     httpcapture.HunterBufferConfig{MaxBytes: 8 << 20, MaxPackets: 256, MaxSessions: 32, MaxContentBytes: 4 << 20, MaxBodySize: 32},
+		Stream:     httpcapture.HTTPStreamFactoryConfig{MaxGoroutines: 16, MaxHeaderBytes: 4096, MaxBodySize: 32, ServerPorts: []uint16{80}},
+		Reassembly: pipeline.DefaultReassemblyConfig(), FramingBytes: 2 << 20,
+	})
+}
+
+func TestConcreteHTTPStartupCatalog(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		requested, want []string
+	}{
+		{"requested aliases", []string{"bpf", "ip_address", "http_host", "http_path", "http_url", "FILTER_HTTP_HOST", "email_subject"}, []string{"bpf", "ip_address", "http_host", "http_url"}},
+		{"defaults", nil, []string{"bpf", "ip_address"}},
+		{"empty", []string{}, []string{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, err := New(Config{HunterID: "edge", ProcessorAddr: "processor:55555", SupportedFilterTypes: tc.requested, HTTPPacketProcessorFactory: concreteHTTPFactory})
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, h.Close()) })
+			af, err := NewApplicationFilter(nil)
+			require.NoError(t, err)
+			t.Cleanup(af.Close)
+			h.applicationFilter = af
+			_, err = h.finalizeFilterCapabilities()
+			require.NoError(t, err)
+			require.Equal(t, tc.want, h.config.SupportedFilterTypes)
+			require.False(t, sharedfilter.SupportsCaptureFilterType(management.FilterType_FILTER_HTTP_HOST))
+			require.Nil(t, h.captureManager.GetPacketBuffer())
+		})
+	}
+}
+
+func TestConcreteHTTPStartupRejectsEventModeAndFakeClaims(t *testing.T) {
+	called := false
+	_, err := New(Config{HunterID: "edge", ProcessorAddr: "processor:55555", ForwardMode: "events", HTTPPacketProcessorFactory: func(context.Context, *Hunter) (*httpcapture.HTTPPacketProcessor, error) {
+		called = true
+		return nil, nil
+	}})
+	require.ErrorContains(t, err, "requires packet forwarding mode")
+	require.False(t, called)
+	h := catalogHunter(t, Config{SupportedFilterTypes: []string{"bpf", "http_host", "http_path"}}, true)
+	t.Cleanup(func() { require.NoError(t, h.Close()) })
+	h.SetPacketProcessor(catalogTypedSelector{types: []string{"bpf", "http_host", "http_url"}})
+	_, err = h.finalizeFilterCapabilities()
+	require.NoError(t, err)
+	require.Equal(t, []string{"bpf"}, h.config.SupportedFilterTypes)
+	require.Error(t, h.filterManager.SetInitialFilters([]*management.Filter{httpSelectionFilter("host", management.FilterType_FILTER_HTTP_HOST, "example.test")}))
+}
+
+func TestConcreteHTTPStartupCachedPolicyAndDisableFence(t *testing.T) {
+	cfg, key := policyfixture.Config(t)
+	state, err := filterpolicy.Open(cfg)
+	require.NoError(t, err)
+	rule := httpSelectionFilter("shared/capture/host", management.FilterType_FILTER_HTTP_HOST, "example.test")
+	signed, err := state.Verifier().Sign(key, 1, []*management.Filter{rule})
+	require.NoError(t, err)
+	require.NoError(t, state.Accept(signed, func(*management.PolicySnapshot) error { return nil }))
+	require.NoError(t, state.Close())
+	cfg.SigningKeyFile = ""
+	cfg.Startup = "cached"
+	config := Config{HunterID: "edge", ProcessorAddr: "processor:55555", SupportedFilterTypes: []string{"bpf", "http_host", "http_path"}, FilterPolicy: cfg}
+	_, err = New(config)
+	require.Error(t, err, "generic cached HTTP policy still fails construction")
+	config.HTTPPacketProcessorFactory = concreteHTTPFactory
+	h, err := New(config)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, h.Close()) })
+	require.Len(t, h.filterManager.GetFilters(), 1)
+	af, err := NewApplicationFilter(nil)
+	require.NoError(t, err)
+	t.Cleanup(af.Close)
+	h.applicationFilter = af
+	require.NoError(t, af.SetHTTPSelectionEnabled(h.hasConcreteHTTPSelection()))
+	h.filterManager.SetApplicationFilterUpdater(af)
+	_, err = h.finalizeFilterCapabilities()
+	require.NoError(t, err)
+	require.True(t, af.SupportsFilterType(management.FilterType_FILTER_HTTP_HOST))
+	h.SetPacketProcessor(catalogPacketProcessor{})
+	_, err = h.finalizeFilterCapabilities()
+	require.Error(t, err, "installed HTTP policy cannot be stranded")
+	require.Len(t, h.filterManager.GetFilters(), 1)
+	require.True(t, af.SupportsFilterType(management.FilterType_FILTER_HTTP_HOST))
+	require.Error(t, h.filterManager.SetHTTPSelectionEnabled(false))
+}
+
+func TestConcreteHTTPFactoryFailureReturnsOriginalError(t *testing.T) {
+	sentinel := errors.New("constructor failed")
+	_, err := New(Config{HunterID: "edge", ProcessorAddr: "processor:55555", HTTPPacketProcessorFactory: func(context.Context, *Hunter) (*httpcapture.HTTPPacketProcessor, error) { return nil, sentinel }})
+	require.ErrorIs(t, err, sentinel)
 }

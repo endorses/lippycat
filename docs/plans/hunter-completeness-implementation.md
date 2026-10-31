@@ -844,6 +844,7 @@ Primary modules: [hunter protocol setup](../../cmd/hunt),
 - [x] Reserve legacy SMTP common proof intersections before allocation, including old/new overlap and first-contributor copying; transfer final charge to lease selection custody and expose bounded first-abort session counters without diagnostic content labels.
 - [x] Reserve SMTP session descriptor and retained identity footprint before allocation; keep its session/aggregate charge through final owner retirement, replace uncharged map backing with an intrusive registry and expose fixed session bytes separately from content.
 - [x] Bound retained SMTP abort callback text through final callback/session retirement and preserve exact-capacity raw/ancillary copies without weakening first-cause diagnostics.
+- [x] Publish safe native SMTP buffer snapshots through existing debug logging on cleanup ticks and shutdown; preserve live detached ownership and fixed abort counters without content labels or logging under capture/store locks.
 - [x] Qualify native shared-original attribution at real LI manager task lookup using explicit synthetic mappings, preserving common-only task claims and leaving unsupported SMTP delivery and signed authority qualification explicit.
 - [x] Serialize packet batch detachment through final selection release and custody admission so concurrent timer/parser flushes preserve original order; keep release outside the batching mutex and prove ordering at blocked-release barriers for sink and queue outputs.
 - [ ] Support indivisible raw packets contributing to multiple SMTP transactions without leaking later bytes, losing contributor evidence or reviving selection after a policy change.
@@ -3204,4 +3205,39 @@ LI suites, supported non-CUDA binaries/package partitions, vetting and non-LI
 exclusion. The complete affected email, hunter and pipeline race suites pass
 with `all` tags. No dependency, default, CLI setting or wire format changes are
 introduced. CUDA device/link, live NIC and native Windows execution are not
-claimed. The broader packet-backing and operator-diagnostics tasks remain open.
+claimed. Broader packet-backing tasks remain open; native operator sampling is
+covered by the following increment.
+
+### Native SMTP operator snapshots
+
+Native SMTP now samples its buffer store on the existing 30-second cleanup tick
+and once after shutdown cleanup when the active logger enables debug records.
+`SMTP buffer stats` contains `phase` (`periodic` or `shutdown`) and the fixed
+`buffer_stats` snapshot. Sampling is skipped before walking retained state when
+debug logging is disabled or the active level excludes it. Neither snapshot
+serialization nor output I/O holds the processor ingress or store mutex.
+
+Snapshots expose pending shared originals, original/owner/link/range and graph
+lease gauges, retained-byte portions and cumulative first-abort categories.
+Shutdown joins native workers and clears queued ownership before sampling;
+external leases or callbacks can still retain bytes and remain visible. Repeated
+Close calls do not emit duplicate shutdown records. This is local diagnostic
+output through existing `LOG_LEVEL=DEBUG` controls; remote status fields, capture
+behavior and wire formats are unchanged.
+
+Tests drive both native cleanup tickers with a deterministic clock, inspect the
+actual JSON log, compare complete snapshots with live store state and prove
+positive pending/shared and detached graph gauges. They verify queued graph
+cleanup before the shutdown sample, retained detached ownership, persistent
+fixed abort categories after retirement, disabled/INFO early return, and unlocked
+I/O. Private interface/path/epoch/flow/message/owner and arbitrary reason text
+cannot appear in these records. Focused race tests pass 20 repetitions.
+
+Validation for native SMTP operator snapshots:
+`make GOFLAGS=-p=2 test build-matrix verify-no-li` passes, including integration,
+LI suites, supported non-CUDA binaries/package partitions, vetting and non-LI
+exclusion. Complete affected email, hunter and pipeline race suites pass with
+`all` tags. `make manual-check manual` passes for English, German and Catalan,
+and rebuilt editions contain the diagnostic access/cadence and shutdown ownership
+text. CUDA device/link, live NIC and native Windows execution are not claimed.
+Broader original-backing and lifecycle/authority requirements remain open.

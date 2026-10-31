@@ -154,7 +154,7 @@ configured local positive selector or an applicable capture/LI restriction.
 - [ ] Define deterministic refusal on exhaustion that preserves admitted ownership and prevents partial publication. Resource pressure cannot resolve unknown coverage as selected.
 - [ ] Release every reservation exactly once through match, nonmatch, reset, parser fault, rejected handoff, cancellation, EOF and shutdown. Preserve detached lease accounting until external use stops.
 - [ ] Count each original's final outcome once. Multiple rejecting owners do not create multiple packet drops; intentional nonmatch/abandonment remains separate from integrity/resource/incomplete-analysis loss and transport-owned failures.
-- [ ] Expose pending shared originals, owner/link usage and terminal reasons through existing safe diagnostics or explicitly scoped additions. Do not disclose email content in default logs.
+- [x] Expose pending shared originals, owner/link usage and terminal reasons through existing safe diagnostics or explicitly scoped additions. Do not disclose email content in default logs.
 
 ## Production integration and verification
 
@@ -821,14 +821,13 @@ fallback allocations unaccounted. Re-decoding raw bytes in packet getters would
 move allocations into callbacks and would not establish a reservation contract.
 A complete solution must cover those paths as well as ordinary Ethernet/TCP.
 
-The current `GetBufferStats` API exposes these gauges in process; production
-native SMTP does not yet publish them to operator diagnostics. The older
-`smtpStreamFactory` periodic log belongs to a different factory and does not
-cover `hunterMailFactory`. The native cleanup ticker and final shutdown provide
-existing local sampling points; remote hunter status has no generic diagnostic
-map and would require a separate wire change.
+The `GetBufferStats` snapshot now feeds local native SMTP diagnostics. The
+older `smtpStreamFactory` periodic log belongs to a different factory and does
+not cover `hunterMailFactory`; native sampling uses its own existing cleanup
+ticker and final shutdown. Remote hunter status has no generic diagnostic map;
+its wire format remains unchanged by this local logging addition.
 
-- [ ] Publish safe native SMTP snapshots through the existing debug logging controls, outside ingress/store locks, and verify periodic/final sampling, disabled logging, retained leases and absence of content or arbitrary reason labels.
+- [x] Publish safe native SMTP snapshots through the existing debug logging controls, outside ingress/store locks, and verify periodic/final sampling, disabled logging, retained leases and absence of content or arbitrary reason labels.
 
 ### Abort callback ownership and retained text
 
@@ -869,4 +868,39 @@ LI suites, supported non-CUDA binaries/package partitions, vetting and non-LI
 exclusion. The complete affected email, hunter and pipeline race suites pass
 with `all` tags. No dependency, default, CLI setting or wire format changes are
 introduced. CUDA device/link, live NIC and native Windows execution are not
-claimed. The broader packet-backing and operator-diagnostics tasks remain open.
+claimed. Broader packet-backing tasks remain open; native operator sampling is
+covered by the following increment.
+
+### Native SMTP operator snapshots
+
+Native SMTP now samples its buffer store on the existing 30-second cleanup tick
+and once after shutdown cleanup when the active logger enables debug records.
+`SMTP buffer stats` contains `phase` (`periodic` or `shutdown`) and the fixed
+`buffer_stats` snapshot. Sampling is skipped before walking retained state when
+debug logging is disabled or the active level excludes it. Neither snapshot
+serialization nor output I/O holds the processor ingress or store mutex.
+
+Snapshots expose pending shared originals, original/owner/link/range and graph
+lease gauges, retained-byte portions and cumulative first-abort categories.
+Shutdown joins native workers and clears queued ownership before sampling;
+external leases or callbacks can still retain bytes and remain visible. Repeated
+Close calls do not emit duplicate shutdown records. This is local diagnostic
+output through existing `LOG_LEVEL=DEBUG` controls; remote status fields, capture
+behavior and wire formats are unchanged.
+
+Tests drive both native cleanup tickers with a deterministic clock, inspect the
+actual JSON log, compare complete snapshots with live store state and prove
+positive pending/shared and detached graph gauges. They verify queued graph
+cleanup before the shutdown sample, retained detached ownership, persistent
+fixed abort categories after retirement, disabled/INFO early return, and unlocked
+I/O. Private interface/path/epoch/flow/message/owner and arbitrary reason text
+cannot appear in these records. Focused race tests pass 20 repetitions.
+
+Validation for native SMTP operator snapshots:
+`make GOFLAGS=-p=2 test build-matrix verify-no-li` passes, including integration,
+LI suites, supported non-CUDA binaries/package partitions, vetting and non-LI
+exclusion. Complete affected email, hunter and pipeline race suites pass with
+`all` tags. `make manual-check manual` passes for English, German and Catalan,
+and rebuilt editions contain the diagnostic access/cadence and shutdown ownership
+text. CUDA device/link, live NIC and native Windows execution are not claimed.
+Broader original-backing and lifecycle/authority requirements remain open.

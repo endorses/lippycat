@@ -246,7 +246,8 @@ func (p *EmailPacketProcessor) cleanupRoutine() {
 			p.ingress.Unlock()
 		case <-ticker.C():
 			p.ingress.Lock()
-			if !p.closed {
+			sample := !p.closed
+			if sample {
 				now := p.clock.Now()
 				if p.offline {
 					now = p.highWater
@@ -256,6 +257,9 @@ func (p *EmailPacketProcessor) cleanupRoutine() {
 				p.retirePending()
 			}
 			p.ingress.Unlock()
+			if sample {
+				p.logBufferStats("periodic")
+			}
 		}
 	}
 }
@@ -285,6 +289,7 @@ func (p *EmailPacketProcessor) Close() {
 		p.retireMu.Lock()
 		p.pendingRetire = nil
 		p.retireMu.Unlock()
+		p.logBufferStats("shutdown")
 	})
 }
 

@@ -373,6 +373,8 @@ Common selection evidence is reserved before construction, including both the pr
 
 Session descriptors and retained identity text are reserved before session admission against the per-session and aggregate byte limits. Their charge appears in `retained_session_bytes`, is included in retained metadata, and stays until workers, callbacks, leases and metadata owners release the session. This fixed charge does not consume the parser/proof content limit. Identity text is charged conservatively per session, including shared immutable text. An empty or failed session may therefore retain bytes even when it holds no packets.
 
+With `LOG_LEVEL=DEBUG`, native SMTP writes a local `SMTP buffer stats` record on each 30-second cleanup tick and once after shutdown cleanup. The `phase` field is `periodic` or `shutdown`; `buffer_stats` includes pending and shared ownership counts, retained-byte gauges and cumulative fixed first-abort categories. Shutdown snapshots may retain bytes while an external lease or callback still owns state. Records contain no paths, subjects, addresses or arbitrary reason labels.
+
 Independent per-packet IP selection or an explicitly allowed empty remote policy may publish a fully classified original before its messages complete, provided no local positive content filter applies. Control, unavailable and encrypted bytes require independent packet selection. Queued selection proofs remain charged against the buffer limits until producer sealing or discard; ownership evidence needed by pending transactions remains charged after an independently selected original is published.
 
 SMTP-only email hunter with sender filtering:

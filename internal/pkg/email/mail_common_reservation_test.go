@@ -51,7 +51,7 @@ func TestMailCommonReservationPrecedesEachIntersectionAndTransfersToLease(t *tes
 		// Intersect is pure and runs under store.mu. Inspect the charge directly;
 		// calling Stats here would reenter that lock.
 		require.Equal(t, mailQueueBytes(t, 4)+mailLeaseBackingBytes(t, 3)+8, session.contentBytes)
-		require.EqualValues(t, session.contentBytes, store.stats.RetainedMetadataBytes)
+		require.EqualValues(t, session.contentBytes+int(session.sessionBytes), store.stats.RetainedMetadataBytes)
 		require.EqualValues(t, 24, store.stats.RetainedSelectionBytes)
 		return &commonReservationSnapshot{size: 4, intersect: intersect}, nil
 	}
@@ -66,7 +66,7 @@ func TestMailCommonReservationPrecedesEachIntersectionAndTransfersToLease(t *tes
 	stats := store.Stats()
 	require.EqualValues(t, 28, stats.RetainedSelectionBytes)
 	require.EqualValues(t, 28, stats.InFlightSelectionBytes)
-	require.EqualValues(t, mailLeaseBackingBytes(t, 3), stats.RetainedMetadataBytes)
+	require.EqualValues(t, mailLeaseBackingBytes(t, 3)+int(session.sessionBytes), stats.RetainedMetadataBytes)
 	for _, finish := range []func(){func() { store.End(session) }, func() { store.Abort(session, "test_cancel") }, store.Close} {
 		finish()
 		require.Equal(t, stats.RetainedBytes, store.Stats().RetainedBytes, "external lease keeps its reservation")
@@ -92,9 +92,9 @@ func TestMailCommonReservationRefusalSkipsConstruction(t *testing.T) {
 				case "content":
 					cfg.MaxContentBytes = bound
 				case "session":
-					cfg.MaxSessionBytes = uint64(bound + 2)
+					cfg.MaxSessionBytes = uint64(bound+2) + mailSessionBytes(MailSessionKey{Flow: "common-reservation"})
 				case "aggregate":
-					cfg.MaxBytes = uint64(bound + 2)
+					cfg.MaxBytes = uint64(bound+2) + mailSessionBytes(MailSessionKey{Flow: "common-reservation"})
 				}
 				calls := 0
 				var intersect func(MailSelectionSnapshot, int) (MailSelectionSnapshot, error)
@@ -109,14 +109,16 @@ func TestMailCommonReservationRefusalSkipsConstruction(t *testing.T) {
 					lossCalls++
 					require.Equal(t, "selection_limit", reason)
 					require.EqualValues(t, 2, count)
-					require.Zero(t, store.Stats().RetainedBytes)
+					require.Equal(t, session.sessionBytes, store.Stats().RetainedBytes)
+					require.Equal(t, session.sessionBytes, store.Stats().RetainedSessionBytes)
 				})
 				require.Nil(t, store.Acquire(session, 0))
 				require.Equal(t, refuseCall-1, calls)
 				require.Equal(t, 1, lossCalls)
 				require.EqualValues(t, 2, store.Stats().LostPackets)
-				require.Zero(t, store.Stats().RetainedBytes)
-				require.Zero(t, store.Stats().RetainedMetadataBytes)
+				require.Equal(t, session.sessionBytes, store.Stats().RetainedBytes)
+				require.Equal(t, session.sessionBytes, store.Stats().RetainedMetadataBytes)
+				require.Equal(t, session.sessionBytes, store.Stats().RetainedSessionBytes)
 				require.Zero(t, store.Stats().RetainedSelectionBytes)
 				store.End(session)
 				store.Close()
@@ -154,8 +156,9 @@ func TestMailCommonReservationMalformedResultsReleaseIntermediateState(t *testin
 				stats := store.Stats()
 				require.EqualValues(t, 3, stats.LostPackets)
 				require.Zero(t, stats.TotalPackets)
-				require.Zero(t, stats.RetainedBytes)
-				require.Zero(t, stats.RetainedMetadataBytes)
+				require.Equal(t, session.sessionBytes, stats.RetainedBytes)
+				require.Equal(t, session.sessionBytes, stats.RetainedMetadataBytes)
+				require.Equal(t, session.sessionBytes, stats.RetainedSessionBytes)
 				require.Zero(t, stats.RetainedSelectionBytes)
 				require.Zero(t, stats.InFlightSelectionBytes)
 				store.End(session)

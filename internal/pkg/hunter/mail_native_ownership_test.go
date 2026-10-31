@@ -520,12 +520,12 @@ func TestMailNativeQueuedProofRemainsChargedThroughEOFClose(t *testing.T) {
 			}
 			require.Eventually(t, func() bool {
 				snapshot := processor.GetBufferStats()
-				return snapshot.TotalPackets == 0 && snapshot.InFlightContentBytes == 0 && snapshot.RetainedSelectionBytes == 0 && snapshot.RetainedMetadataBytes > 0
+				return snapshot.TotalPackets == 0 && snapshot.InFlightContentBytes == 0 && snapshot.RetainedSelectionBytes == 0 && snapshot.RetainedMetadataBytes > snapshot.RetainedSessionBytes
 			}, time.Second, time.Millisecond, "only producer-owned proof reservations should remain after native EOF")
 			require.Empty(t, batches, "proof is still queued before sealing")
 			processor.Close()
 			retained := processor.GetBufferStats()
-			require.Positive(t, retained.RetainedMetadataBytes, "closing the raw owner cannot free a queued producer guard")
+			require.Greater(t, retained.RetainedMetadataBytes, retained.RetainedSessionBytes, "closing the raw owner cannot free a queued producer guard")
 			require.Equal(t, 1, retained.ActiveBuffers)
 			if terminal == "withdraw before seal" {
 				require.NoError(t, af.UpdateFiltersChecked(nil))

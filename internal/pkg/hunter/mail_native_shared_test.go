@@ -381,7 +381,7 @@ func TestMailNativeSharedOwnerPolicyLifetimes(t *testing.T) {
 			require.Eventually(t, func() bool {
 				state := h.processor.GetBufferStats()
 				if earlyIP {
-					return state.TotalPackets == 0 && state.RetainedSelectionBytes == 0 && state.RetainedMetadataBytes > 0
+					return state.TotalPackets == 0 && state.RetainedSelectionBytes == 0 && state.RetainedMetadataBytes > state.RetainedSessionBytes
 				}
 				return state.TotalPackets == 1
 			}, time.Second, time.Millisecond)
@@ -437,7 +437,7 @@ func TestMailNativeSharedQueuedProofRechecksOwnerAtSealing(t *testing.T) {
 			h.feed(t, originals)
 			require.Eventually(t, func() bool {
 				s := h.processor.GetBufferStats()
-				return s.TotalPackets == 0 && s.RetainedSelectionBytes == 0 && s.InFlightContentBytes == 0 && s.RetainedMetadataBytes > 0
+				return s.TotalPackets == 0 && s.RetainedSelectionBytes == 0 && s.InFlightContentBytes == 0 && s.RetainedMetadataBytes > s.RetainedSessionBytes
 			}, time.Second, time.Millisecond)
 			require.Empty(t, h.batches, "selected proofs are admitted but remain queued before batch sealing")
 			require.NoError(t, h.filter.UpdateFiltersChecked([]*management.Filter{b}))
@@ -491,7 +491,8 @@ func TestMailNativeSharedIndependentIPPublishesBeforePendingOwnerCompletes(t *te
 				}
 			}
 			require.Eventually(t, func() bool { return h.processor.GetBufferStats().TotalPackets == 0 }, time.Second, time.Millisecond)
-			require.Positive(t, h.processor.GetBufferStats().RetainedMetadataBytes, "pending owners retain bounded historical common evidence after raw publication")
+			retained := h.processor.GetBufferStats()
+			require.Greater(t, retained.RetainedMetadataBytes, retained.RetainedSessionBytes, "pending owners retain bounded historical common evidence after raw publication")
 			// Removing IP forces later originals to rely on B's historical common
 			// predicate evidence, including the already published shared contribution.
 			require.NoError(t, h.filter.UpdateFiltersChecked([]*management.Filter{a, b}))

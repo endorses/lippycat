@@ -239,6 +239,7 @@ func TestMailNativeQUITDrainsBinaryTailBeyondLineBudgetBeforeFIN(t *testing.T) {
 func nativeQuitResequence(t *testing.T, originals []capture.PacketInfo, payloads map[int]string) []capture.PacketInfo {
 	t.Helper()
 	seq := [2]uint32{1000, 9000}
+	var synSeen [2]bool
 	for i := range originals {
 		info := &originals[i]
 		eth := *info.Packet.Layer(layers.LayerTypeEthernet).(*layers.Ethernet)
@@ -253,6 +254,11 @@ func nativeQuitResequence(t *testing.T, originals []capture.PacketInfo, payloads
 			dir = 1
 		}
 		tcp.Seq, tcp.Ack = seq[dir], seq[1-dir]
+		if tcp.SYN && tcp.ACK && !synSeen[1-dir] {
+			// A responder-first capture still acknowledges the unseen SYN.
+			tcp.Ack++
+		}
+		synSeen[dir] = synSeen[dir] || tcp.SYN
 		require.NoError(t, tcp.SetNetworkLayerForChecksum(&ip))
 		wire := gopacket.NewSerializeBuffer()
 		require.NoError(t, gopacket.SerializeLayers(wire, gopacket.SerializeOptions{FixLengths: true, ComputeChecksums: true}, &eth, &ip, &tcp, gopacket.Payload(payload)))

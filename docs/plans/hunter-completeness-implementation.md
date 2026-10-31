@@ -842,6 +842,7 @@ Primary modules: [hunter protocol setup](../../cmd/hunt),
 - [x] Reserve SMTP raw spans, packet slots and snapshot allocation across concurrent admissions and terminal callbacks; calculate exact hunter snapshot budgets without allocating and expose safe graph ownership gauges through existing buffer diagnostics.
 - [x] Reserve SMTP packet/selection array capacity across old/new queue replacement and legacy lease splits; retain full graph-tail backing and detached lease charges through external release. Size scope-key text without allocating decoded layers.
 - [x] Reserve legacy SMTP common proof intersections before allocation, including old/new overlap and first-contributor copying; transfer final charge to lease selection custody and expose bounded first-abort session counters without diagnostic content labels.
+- [x] Reserve SMTP session descriptor and retained identity footprint before allocation; keep its session/aggregate charge through final owner retirement, replace uncharged map backing with an intrusive registry and expose fixed session bytes separately from content.
 - [x] Qualify native shared-original attribution at real LI manager task lookup using explicit synthetic mappings, preserving common-only task claims and leaving unsupported SMTP delivery and signed authority qualification explicit.
 - [x] Serialize packet batch detachment through final selection release and custody admission so concurrent timer/parser flushes preserve original order; keep release outside the batching mutex and prove ordering at blocked-release barriers for sink and queue outputs.
 - [ ] Support indivisible raw packets contributing to multiple SMTP transactions without leaking later bytes, losing contributor evidence or reviving selection after a policy change.
@@ -3127,3 +3128,38 @@ actionable resource-transfer or diagnostic issue. Command documentation and the
 English, German and Catalan manual describe proof overlap and counter semantics;
 `make manual-check manual` passes, and rebuilt editions contain the translated
 text. CUDA device/link, live NIC and native Windows execution are not claimed.
+
+### SMTP session footprint and final retirement
+
+Mail session admission now reserves its descriptor and retained flow/scope text
+before allocation under existing session/aggregate byte limits. Immutable shared
+scope text is conservatively charged per session, while the parser/proof content
+limit remains separate. Refusal neither allocates a session nor advances its
+identity. Defaults and wire/storage formats stay unchanged; configured limits
+now enforce the previously uncharged footprint.
+
+An intrusive registered-session list replaces the private map, with links inside
+the charged descriptor and constant-time membership/retirement. Expiry and close
+safely unlink all eligible entries. Session memory remains charged across empty
+queues, failed-generation barriers, pending admissions, workers, metadata and
+external leases until actual retirement. The new `retained_session_bytes` gauge
+is included in retained metadata and total bytes. Stale handles and repeated
+termination cannot uncharge replacements. Exact-budget fixtures preserve their
+original refusal stages, and native retained-proof checks exclude fixed identity
+bytes. Per-packet provenance, decoder, ancillary and remaining backing accounting
+and broader lifecycle/authority qualification remain open.
+
+Validation also corrected responder-first STARTTLS fixtures: the SYN+ACK must
+acknowledge the opening SYN's sequence byte even when that SYN is captured later.
+The old ACK described a different TCP generation, allowing its independently
+published original to interleave with the replacement generation. Both the
+fixture builder and resequencing helper now preserve the handshake; capture-order
+assertions remain strict. STARTTLS and QUIT tests pass 30 repetitions.
+
+Validation for session identity accounting:
+`make GOFLAGS=-p=2 test build-matrix verify-no-li` passes, including the main
+and LI suites, supported non-CUDA builds and package partitions, vetting and
+non-LI exclusion. Affected email, hunter and pipeline packages pass race tests
+with `all` tags. `make manual-check manual` passes for the English, German and
+Catalan editions, with the new session-accounting paragraph present in rebuilt
+output. CUDA device/link, live NIC and native Windows execution are not claimed.

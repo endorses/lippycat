@@ -19,8 +19,8 @@ func TestMailMetadataReservationExactConfiguredLimits(t *testing.T) {
 		cfg  MailBufferConfig
 	}{
 		{"content", MailBufferConfig{MaxContentBytes: 10}},
-		{"session", MailBufferConfig{MaxSessionBytes: 10}},
-		{"aggregate", MailBufferConfig{MaxBytes: 10}},
+		{"session", MailBufferConfig{MaxSessionBytes: 10 + mailSessionBytes(MailSessionKey{Flow: "flow"})}},
+		{"aggregate", MailBufferConfig{MaxBytes: 10 + mailSessionBytes(MailSessionKey{Flow: "flow"})}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			store := mailStore(t, tc.cfg)
@@ -32,24 +32,26 @@ func TestMailMetadataReservationExactConfiguredLimits(t *testing.T) {
 			reservation := store.ReserveMetadata(session, 10)
 			require.NotNil(t, reservation)
 			t.Cleanup(reservation.Release)
+			require.Equal(t, mailSessionBytes(MailSessionKey{Flow: "flow"}), store.Stats().RetainedSessionBytes)
 			require.Equal(t, 10, session.contentBytes)
-			require.EqualValues(t, 10, session.heldBytes)
-			require.EqualValues(t, 10, store.Stats().RetainedMetadataBytes)
-			require.EqualValues(t, 10, store.Stats().RetainedBytes)
+			require.EqualValues(t, 10+int(session.sessionBytes), session.heldBytes)
+			require.EqualValues(t, 10+int(session.sessionBytes), store.Stats().RetainedMetadataBytes)
+			require.EqualValues(t, 10+int(session.sessionBytes), store.Stats().RetainedBytes)
 			before := store.Stats()
 			require.False(t, reservation.Grow(1))
 			require.Nil(t, store.ReserveMetadata(session, 1))
 			require.Equal(t, before, store.Stats())
 			require.Zero(t, callbacks.Load())
 			require.True(t, reservation.Shrink(4))
-			require.EqualValues(t, 6, store.Stats().RetainedMetadataBytes)
+			require.EqualValues(t, 6+int(session.sessionBytes), store.Stats().RetainedMetadataBytes)
 			require.True(t, reservation.Grow(4))
 			reservation.Release()
 			reservation.Release()
-			require.Zero(t, store.Stats().RetainedMetadataBytes)
-			require.Zero(t, store.Stats().RetainedBytes)
+			require.Equal(t, session.sessionBytes, store.Stats().RetainedMetadataBytes)
+			require.Equal(t, session.sessionBytes, store.Stats().RetainedBytes)
+			require.Equal(t, session.sessionBytes, store.Stats().RetainedSessionBytes)
 			require.Zero(t, session.contentBytes)
-			require.Zero(t, session.heldBytes)
+			require.Equal(t, session.sessionBytes, session.heldBytes)
 			require.Zero(t, session.metadataReservations)
 			require.Zero(t, callbacks.Load())
 		})
@@ -57,7 +59,7 @@ func TestMailMetadataReservationExactConfiguredLimits(t *testing.T) {
 }
 
 func TestMailMetadataReservationAggregateAcrossSessions(t *testing.T) {
-	store := mailStore(t, MailBufferConfig{MaxBytes: 15, MaxSessionBytes: 10, MaxContentBytes: 10})
+	store := mailStore(t, MailBufferConfig{MaxBytes: 15 + mailSessionBytes(MailSessionKey{Flow: "a"}) + mailSessionBytes(MailSessionKey{Flow: "b"}) + mailSessionBytes(MailSessionKey{Flow: "c"}), MaxSessionBytes: 10 + mailSessionBytes(MailSessionKey{Flow: "a"}), MaxContentBytes: 10})
 	a := store.Open(MailSessionKey{Flow: "a"}, time.Unix(10, 0))
 	b := store.Open(MailSessionKey{Flow: "b"}, time.Unix(10, 0))
 	c := store.Open(MailSessionKey{Flow: "c"}, time.Unix(10, 0))
@@ -75,7 +77,8 @@ func TestMailMetadataReservationAggregateAcrossSessions(t *testing.T) {
 	third := store.ReserveMetadata(c, 2)
 	require.NotNil(t, third)
 	defer third.Release()
-	require.EqualValues(t, 15, store.Stats().RetainedBytes)
+	require.EqualValues(t, 15+a.sessionBytes+b.sessionBytes+c.sessionBytes, store.Stats().RetainedBytes)
+	require.Equal(t, mailSessionBytes(MailSessionKey{Flow: "a"})+mailSessionBytes(MailSessionKey{Flow: "b"})+mailSessionBytes(MailSessionKey{Flow: "c"}), store.Stats().RetainedSessionBytes)
 	for _, session := range []*MailBufferSession{a, b, c} {
 		store.End(session)
 	}
@@ -90,7 +93,7 @@ func TestMailMetadataReservationAggregateAcrossSessions(t *testing.T) {
 func TestMailMetadataReservationSharesContentHeadroomWithDetachedLease(t *testing.T) {
 	queue := mailQueueBytes(t, 1)
 	backing := mailLeaseBackingBytes(t, 1)
-	store := mailStore(t, MailBufferConfig{MaxContentBytes: 40 + queue + backing, MaxBytes: uint64(100 + queue + backing), MaxSessionBytes: uint64(100 + queue + backing)})
+	store := mailStore(t, MailBufferConfig{MaxContentBytes: 40 + queue + backing, MaxBytes: uint64(100+queue+backing) + mailSessionBytes(MailSessionKey{Flow: "flow"}), MaxSessionBytes: uint64(100+queue+backing) + mailSessionBytes(MailSessionKey{Flow: "flow"})})
 	require.NoError(t, store.SetSelectionProvider(&selectionTestProvider{snapshot: func(capture.PacketInfo, int) (MailSelectionSnapshot, error) {
 		return &selectionTestSnapshot{size: 4}, nil
 	}}))
@@ -104,17 +107,18 @@ func TestMailMetadataReservationSharesContentHeadroomWithDetachedLease(t *testin
 	reservation := store.ReserveMetadata(session, 24+queue)
 	require.NotNil(t, reservation)
 	defer reservation.Release()
-	require.EqualValues(t, 36+queue+backing, store.Stats().RetainedBytes)
+	require.EqualValues(t, 36+queue+backing+int(session.sessionBytes), store.Stats().RetainedBytes)
 	before := store.Stats()
 	require.Nil(t, store.ReserveMetadata(session, 1))
 	require.False(t, reservation.Grow(1))
 	require.Equal(t, before, store.Stats())
 	lease.Release()
-	require.EqualValues(t, 24+queue, store.Stats().RetainedBytes)
+	require.EqualValues(t, 24+queue+int(session.sessionBytes), store.Stats().RetainedBytes)
 	require.True(t, reservation.Grow(16+backing))
-	require.EqualValues(t, 40+queue+backing, store.Stats().RetainedMetadataBytes)
+	require.EqualValues(t, 40+queue+backing+int(session.sessionBytes), store.Stats().RetainedMetadataBytes)
 	reservation.Release()
-	require.Zero(t, store.Stats().RetainedBytes)
+	require.Equal(t, session.sessionBytes, store.Stats().RetainedBytes)
+	require.Equal(t, session.sessionBytes, store.Stats().RetainedSessionBytes)
 }
 
 func TestMailMetadataReservationPinsTerminalSessionsAndReleasesAfterShutdown(t *testing.T) {
@@ -142,13 +146,13 @@ func TestMailMetadataReservationPinsTerminalSessionsAndReleasesAfterShutdown(t *
 				queued = mailQueueBytes(t, 1)
 			}
 			require.Equal(t, 1, store.Stats().ActiveBuffers)
-			require.EqualValues(t, 12+queued, store.Stats().RetainedMetadataBytes)
+			require.EqualValues(t, 12+queued+int(session.sessionBytes), store.Stats().RetainedMetadataBytes)
 			require.Nil(t, store.ReserveMetadata(session, 0))
 			require.False(t, reservation.Grow(0))
 			require.False(t, reservation.Grow(1))
 			require.True(t, reservation.Shrink(4))
 			require.True(t, reservation.Shrink(0))
-			require.EqualValues(t, 8+queued, store.Stats().RetainedMetadataBytes)
+			require.EqualValues(t, 8+queued+int(session.sessionBytes), store.Stats().RetainedMetadataBytes)
 			reservation.Release()
 			reservation.Release()
 			require.False(t, reservation.Shrink(0))
@@ -182,7 +186,8 @@ func TestMailMetadataReservationValidatesInputsAndRepresentability(t *testing.T)
 	require.False(t, reservation.Grow(math.MaxInt))
 	require.Equal(t, before, store.Stats())
 	require.True(t, reservation.Shrink(math.MaxInt))
-	require.Zero(t, store.Stats().RetainedMetadataBytes)
+	require.Equal(t, session.sessionBytes, store.Stats().RetainedMetadataBytes)
+	require.Equal(t, session.sessionBytes, store.Stats().RetainedSessionBytes)
 	store.End(session)
 	require.Equal(t, 1, store.Stats().ActiveBuffers, "zero-byte reservation still owns a session pin")
 	reservation.Release()
@@ -221,7 +226,7 @@ func TestMailMetadataReservationBlockedExternalOwnerKeepsClosedSessionCharged(t 
 	}
 	store.Close()
 	require.Equal(t, 1, store.Stats().ActiveBuffers)
-	require.EqualValues(t, 12, store.Stats().RetainedMetadataBytes)
+	require.EqualValues(t, 12+int(session.sessionBytes), store.Stats().RetainedMetadataBytes)
 	close(release)
 	worker.Wait()
 	require.Zero(t, store.Stats().ActiveBuffers)
@@ -229,7 +234,7 @@ func TestMailMetadataReservationBlockedExternalOwnerKeepsClosedSessionCharged(t 
 }
 
 func TestMailMetadataReservationExistingHandleGrowsDuringEOFWorkerDrain(t *testing.T) {
-	store := mailStore(t, MailBufferConfig{MaxContentBytes: 20, MaxSessionBytes: 20, MaxBytes: 20})
+	store := mailStore(t, MailBufferConfig{MaxContentBytes: 20, MaxSessionBytes: 20 + mailSessionBytes(MailSessionKey{Flow: "flow"}), MaxBytes: 20 + mailSessionBytes(MailSessionKey{Flow: "flow"})})
 	session := store.Open(MailSessionKey{Flow: "flow"}, time.Unix(10, 0))
 	require.True(t, store.WorkerStart(session))
 	reservation := store.ReserveMetadata(session, 8)
@@ -238,7 +243,7 @@ func TestMailMetadataReservationExistingHandleGrowsDuringEOFWorkerDrain(t *testi
 	store.End(session)
 	require.Nil(t, store.ReserveMetadata(session, 0), "EOF cannot introduce a new metadata owner")
 	require.True(t, reservation.Grow(4), "already admitted parser must finish its bounded snapshot")
-	require.EqualValues(t, 12, store.Stats().RetainedMetadataBytes)
+	require.EqualValues(t, 12+int(session.sessionBytes), store.Stats().RetainedMetadataBytes)
 	store.WorkerDone(session)
 	require.Equal(t, 1, store.Stats().ActiveBuffers, "reservation remains externally owned after the parser exits")
 	before := store.Stats()
@@ -246,7 +251,7 @@ func TestMailMetadataReservationExistingHandleGrowsDuringEOFWorkerDrain(t *testi
 	require.False(t, reservation.Grow(1))
 	require.Equal(t, before, store.Stats())
 	require.True(t, reservation.Shrink(2))
-	require.EqualValues(t, 10, store.Stats().RetainedBytes)
+	require.EqualValues(t, 10+int(session.sessionBytes), store.Stats().RetainedBytes)
 	reservation.Release()
 	require.Zero(t, store.Stats().ActiveBuffers)
 	require.Zero(t, store.Stats().RetainedMetadataBytes)
@@ -264,19 +269,19 @@ func TestMailPublicationMetadataExactBudgetAndDetachedEOFPin(t *testing.T) {
 	require.Nil(t, store.ReserveMetadata(session, 1))
 	proof := store.ReservePublicationMetadata(session, 128)
 	require.NotNil(t, proof)
-	require.EqualValues(t, 128, store.Stats().RetainedMetadataBytes)
-	require.EqualValues(t, 128, store.Stats().RetainedBytes)
+	require.EqualValues(t, 128+int(session.sessionBytes), store.Stats().RetainedMetadataBytes)
+	require.EqualValues(t, 128+int(session.sessionBytes), store.Stats().RetainedBytes)
 	// A proof budget cannot monopolize the owner's remaining content headroom.
 	small := store.ReservePublicationMetadata(session, 64)
 	require.NotNil(t, small)
-	require.EqualValues(t, 192, store.Stats().RetainedMetadataBytes)
+	require.EqualValues(t, 192+int(session.sessionBytes), store.Stats().RetainedMetadataBytes)
 	require.True(t, proof.Shrink(32))
 	small.Release()
 	store.WorkerDone(session)
 	require.Equal(t, 1, store.Stats().ActiveBuffers, "queued producer proof pins terminal owner")
 	require.Nil(t, store.ReservePublicationMetadata(session, 1))
 	store.Close()
-	require.EqualValues(t, 96, store.Stats().RetainedMetadataBytes)
+	require.EqualValues(t, 96+int(session.sessionBytes), store.Stats().RetainedMetadataBytes)
 	proof.Release()
 	proof.Release()
 	require.Zero(t, store.Stats().ActiveBuffers)

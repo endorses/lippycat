@@ -144,6 +144,7 @@ configured local positive selector or an applicable capture/LI restriction.
 - [x] Preflight mail scope-key text from its retained encoding without allocating decoded encapsulation layers; preserve exact key admission at the configured metadata boundary.
 - [x] Reserve legacy common evidence before the first and every replacement intersection, keep old/new results charged together, validate each offered bound and transfer final evidence to lease selection custody without duplicating charges.
 - [x] Expose fixed first-session-abort reason counters with store lifetime and session units; preserve the first cause, group unknown text without retaining labels and saturate counts with a sticky marker.
+- [x] Reserve fixed session descriptors and retained identity text before admission against session/aggregate byte envelopes; use an intrusive registered-session list, retain charges through final owner release and expose the session subportion separately from parser/proof content.
 - [ ] Charge original records, range descriptors, owner records, owner-original links, terminal summaries, grouped proofs and retained metadata before allocation. Reuse existing session/producer envelopes and document each scope; add a setting only if an existing envelope cannot express the required bound.
 - [x] Keep original payload charged once even when several owners reference it. Share immutable owner summaries by reference and retain their reservations while queued callbacks or leases can still use them.
 - [x] Bound owner/link growth independently of packet count: one packet can contain many SMTP commands. Check multiplication, offset and counter overflow before mutation.
@@ -752,3 +753,48 @@ actionable resource-transfer or diagnostic issue. Command documentation and the
 English, German and Catalan manual describe proof overlap and counter semantics;
 `make manual-check manual` passes, and rebuilt editions contain the translated
 text. CUDA device/link, live NIC and native Windows execution are not claimed.
+
+### Session identity reservation and registry ownership
+
+Session admission now reserves the fixed session descriptor, owned flow text and
+retained scope text before allocating or cloning. Scope text is charged
+conservatively per session even when immutable backing is shared. The charge
+uses existing session and aggregate byte limits; it does not consume the parser
+and proof content envelope. Key text still satisfies its existing bounded
+representability check. A refusal allocates no session and spends no generation
+ID. Existing defaults and wire/storage formats are unchanged; small byte budgets
+can now refuse a session whose identity footprint would exceed them.
+
+The private session registry is an intrusive doubly linked list. Its links are
+part of each charged descriptor, avoiding unaccounted map backing. Membership
+and retirement remain constant-time through the store pointer and registered
+flag. Expiry and close preserve their next entry before unlinking, and stale
+handles cannot retire or uncharge replacements. Registration ends only after
+workers, admissions, metadata and detached leases release their ownership. Empty
+sessions and failed-generation barriers therefore retain their fixed charge
+until retirement; subsequent termination calls cannot release it twice.
+
+`retained_session_bytes` identifies this subportion of retained metadata and total
+bytes. Focused tests qualify exact aggregate/session admission, identity cloning,
+zero-allocation refusal, ID preservation, scope isolation, mixed list retirement,
+expiry/close and all existing owner pins. Existing resource fixtures now include
+the exact key footprint without changing their content limits or failure stages.
+Native proof-retention assertions exclude fixed session bytes so identity alone
+cannot satisfy their evidence. Per-packet provenance, decoder, ancillary and
+other retained backing accounting and the broader fault/authority matrix remain
+open.
+
+Validation also corrected responder-first STARTTLS fixtures: the SYN+ACK must
+acknowledge the opening SYN's sequence byte even when that SYN is captured later.
+The old ACK described a different TCP generation, allowing its independently
+published original to interleave with the replacement generation. Both the
+fixture builder and resequencing helper now preserve the handshake; capture-order
+assertions remain strict. STARTTLS and QUIT tests pass 30 repetitions.
+
+Validation for session identity accounting:
+`make GOFLAGS=-p=2 test build-matrix verify-no-li` passes, including the main
+and LI suites, supported non-CUDA builds and package partitions, vetting and
+non-LI exclusion. Affected email, hunter and pipeline packages pass race tests
+with `all` tags. `make manual-check manual` passes for the English, German and
+Catalan editions, with the new session-accounting paragraph present in rebuilt
+output. CUDA device/link, live NIC and native Windows execution are not claimed.

@@ -371,6 +371,8 @@ Reserved packet and selection queue capacity also counts against metadata, sessi
 
 Common selection evidence is reserved before construction, including both the previous and replacement proofs during an intersection. The mail buffer snapshot exposes `abort_reasons` for one buffer-store lifetime: each session contributes only its first abort cause. Later faults and shutdown cannot replace or duplicate that cause. Unknown reasons use `other`; counters stop at their maximum and set a sticky `saturated` flag when another increment cannot be represented. These session counts are separate from packet loss and intentional nonmatches.
 
+Session descriptors and retained identity text are reserved before session admission against the per-session and aggregate byte limits. Their charge appears in `retained_session_bytes`, is included in retained metadata, and stays until workers, callbacks, leases and metadata owners release the session. This fixed charge does not consume the parser/proof content limit. Identity text is charged conservatively per session, including shared immutable text. An empty or failed session may therefore retain bytes even when it holds no packets.
+
 Independent per-packet IP selection or an explicitly allowed empty remote policy may publish a fully classified original before its messages complete, provided no local positive content filter applies. Control, unavailable and encrypted bytes require independent packet selection. Queued selection proofs remain charged against the buffer limits until producer sealing or discard; ownership evidence needed by pending transactions remains charged after an independently selected original is published.
 
 SMTP-only email hunter with sender filtering:

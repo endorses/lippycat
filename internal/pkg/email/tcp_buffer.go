@@ -26,6 +26,9 @@ type MailSessionKey struct {
 
 type MailBufferSession struct {
 	store                *MailBufferStore
+	previous, next       *MailBufferSession
+	registered           bool
+	sessionBytes         uint64 // descriptor and retained identity text; outside contentBytes
 	key                  MailSessionKey
 	id                   uint64
 	last                 time.Time
@@ -74,7 +77,7 @@ type mailBufferLoss struct {
 type MailBufferStore struct {
 	mu                sync.Mutex
 	cfg               MailBufferConfig
-	sessions          map[*MailBufferSession]struct{}
+	sessions          *MailBufferSession // intrusive registry; links are charged in each descriptor
 	nextID            uint64
 	watermark         time.Time
 	closed            bool
@@ -86,9 +89,12 @@ type MailBufferStore struct {
 
 // EmailTCPBufferStats is an owner-local snapshot. TotalPackets counts queued and
 // in-flight originals; RetainedBytes also includes logical selection evidence
-// and scoped metadata reservations (including queue and lease backing capacity).
-// The metadata/selection counters identify
-// those portions. Detached content retains its separate InFlightContentBytes
+// and scoped metadata reservations (including fixed session identity and queue
+// and lease backing capacity). RetainedSessionBytes identifies the session
+// descriptor and immutable identity text subset of RetainedMetadataBytes; it uses
+// session/aggregate bytes rather than contentBytes and persists until the final
+// owner retires. The metadata/selection counters identify those portions.
+// Detached content retains its separate InFlightContentBytes
 // counter. Pool fields remain zero: no reuse pool retains packet references.
 type EmailTCPBufferStats struct {
 	ActiveBuffers          int    `json:"active_buffers"`
@@ -99,6 +105,7 @@ type EmailTCPBufferStats struct {
 	InFlightPackets        int    `json:"in_flight_packets"`
 	InFlightBytes          uint64 `json:"in_flight_bytes"`
 	RetainedMetadataBytes  uint64 `json:"retained_metadata_bytes"`
+	RetainedSessionBytes   uint64 `json:"retained_session_bytes"`
 	RetainedSelectionBytes uint64 `json:"retained_selection_bytes"`
 	InFlightSelectionBytes uint64 `json:"in_flight_selection_bytes"`
 	InFlightContentBytes   uint64 `json:"in_flight_content_bytes"`
@@ -135,7 +142,7 @@ func NewMailBufferStore(cfg MailBufferConfig) (*MailBufferStore, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &MailBufferStore{cfg: normalized, sessions: make(map[*MailBufferSession]struct{})}, nil
+	return &MailBufferStore{cfg: normalized}, nil
 }
 func (s *MailBufferStore) Config() MailBufferConfig { return s.cfg }
 
@@ -174,11 +181,18 @@ func (s *MailBufferStore) clockLocked(now time.Time) time.Time {
 	return s.watermark
 }
 func (s *MailBufferStore) ownsLocked(session *MailBufferSession) bool {
-	_, ok := s.sessions[session]
-	return ok && session != nil && session.store == s
+	return session != nil && session.store == s && session.registered
 }
 func mailKeyBytes(key MailSessionKey) uint64 {
 	return uint64(len(key.Flow)) + uint64(key.Scope.RetainedTextBytes())
+}
+
+// mailSessionBytes covers the fixed descriptor and its retained immutable key
+// text. Scope text is conservatively charged per session even when the caller
+// also retains it. The fixed identity charge uses the session and aggregate byte
+// envelopes, independently of the parser/proof MaxContentBytes envelope.
+func mailSessionBytes(key MailSessionKey) uint64 {
+	return uint64(unsafe.Sizeof(MailBufferSession{})) + mailKeyBytes(key)
 }
 
 func (s *MailBufferStore) Open(key MailSessionKey, now time.Time) *MailBufferSession {
@@ -187,15 +201,24 @@ func (s *MailBufferStore) Open(key MailSessionKey, now time.Time) *MailBufferSes
 	defer func() { s.unlockNotify(events) }()
 	now = s.clockLocked(now)
 	s.expireLocked(now, &events)
-	if s.closed || len(s.sessions) >= s.cfg.MaxSessions || mailKeyBytes(key) > uint64(s.cfg.MaxContentBytes) || s.nextID == math.MaxUint64 {
+	sessionBytes := mailSessionBytes(key)
+	if s.closed || s.stats.ActiveBuffers >= s.cfg.MaxSessions || mailKeyBytes(key) > uint64(s.cfg.MaxContentBytes) || s.nextID == math.MaxUint64 || sessionBytes > s.cfg.MaxSessionBytes || s.stats.RetainedBytes > s.cfg.MaxBytes || sessionBytes > s.cfg.MaxBytes-s.stats.RetainedBytes {
 		s.stats.RejectedSessions++
 
 		return nil
 	}
+	// Reserve the complete owned identity before cloning text or allocating its
+	// descriptor. No fallible operation follows this locked preflight.
+	s.stats.RetainedBytes += sessionBytes
+	s.stats.RetainedMetadataBytes += sessionBytes
+	s.stats.RetainedSessionBytes += sessionBytes
 	s.nextID++
 	key.Flow = strings.Clone(key.Flow)
-	session := &MailBufferSession{store: s, key: key, id: s.nextID, last: now}
-	s.sessions[session] = struct{}{}
+	session := &MailBufferSession{store: s, key: key, id: s.nextID, last: now, registered: true, sessionBytes: sessionBytes, heldBytes: sessionBytes, next: s.sessions}
+	if s.sessions != nil {
+		s.sessions.previous = session
+	}
+	s.sessions = session
 	s.stats.ActiveBuffers++
 	return session
 }
@@ -498,11 +521,25 @@ func (s *MailBufferStore) dropQueuedLocked(session *MailBufferSession, lost bool
 	return uint64(count)
 }
 func (s *MailBufferStore) retireLocked(session *MailBufferSession) {
-	if !session.ended || session.workers != 0 || session.leases != 0 || session.metadataReservations != 0 || session.admissions != 0 {
+	if !session.registered || !session.ended || session.workers != 0 || session.leases != 0 || session.metadataReservations != 0 || session.admissions != 0 {
 		return
 	}
 	s.dropQueuedLocked(session, false)
-	delete(s.sessions, session)
+	if session.previous != nil {
+		session.previous.next = session.next
+	} else {
+		s.sessions = session.next
+	}
+	if session.next != nil {
+		session.next.previous = session.previous
+	}
+	session.previous, session.next = nil, nil
+	session.registered = false
+	session.heldBytes -= session.sessionBytes
+	s.stats.RetainedBytes -= session.sessionBytes
+	s.stats.RetainedMetadataBytes -= session.sessionBytes
+	s.stats.RetainedSessionBytes -= session.sessionBytes
+	session.sessionBytes = 0
 	s.stats.ActiveBuffers--
 }
 func (s *MailBufferStore) abortLocked(session *MailBufferSession, reason string, events *[]mailBufferLoss) {
@@ -624,13 +661,15 @@ func (s *MailBufferStore) DiscardMatching(session *MailBufferSession, match func
 	s.stats.DiscardedPackets += uint64(count)
 }
 func (s *MailBufferStore) expireLocked(now time.Time, events *[]mailBufferLoss) {
-	for session := range s.sessions {
+	for session := s.sessions; session != nil; {
+		next := session.next
 		if !session.ended && !now.Before(session.last.Add(s.cfg.IdleTimeout)) {
 			s.stats.ExpiredSessions++
 			s.abortLocked(session, "session_expired", events)
 			session.ended = true
 			s.retireLocked(session)
 		}
+		session = next
 	}
 }
 func (s *MailBufferStore) Expire(now time.Time) {
@@ -644,10 +683,12 @@ func (s *MailBufferStore) Clear() {
 	var events []mailBufferLoss
 	defer func() { s.unlockNotify(events) }()
 	s.closed = true
-	for session := range s.sessions {
+	for session := s.sessions; session != nil; {
+		next := session.next
 		s.abortLocked(session, "store_closed", &events)
 		session.ended = true
 		s.retireLocked(session)
+		session = next
 	}
 }
 func (s *MailBufferStore) Close() { s.Clear() }
@@ -657,7 +698,7 @@ func (s *MailBufferStore) Stats() EmailTCPBufferStats {
 	stats := s.stats
 	// Walk only retained, quota-bounded descriptors. This allocates no snapshot
 	// maps and keeps packet contents, transaction IDs and metadata private.
-	for session := range s.sessions {
+	for session := s.sessions; session != nil; session = session.next {
 		g := session.graph
 		if g == nil {
 			continue

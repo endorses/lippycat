@@ -175,7 +175,7 @@ func TestSMTPOwnershipSnapshotsSurviveRetirementAndTerminalRelease(t *testing.T)
 				store.Close()
 			}
 			s.releaseOwnership()
-			require.EqualValues(t, view.bytes, store.Stats().RetainedMetadataBytes)
+			require.EqualValues(t, uint64(view.bytes)+mailSessionBytes(owner.Key()), store.Stats().RetainedMetadataBytes)
 			require.Equal(t, 1, store.Stats().ActiveBuffers)
 			require.True(t, view.owns(0, 0, s.next[0], 0))
 			view.Release()
@@ -195,17 +195,17 @@ func TestSMTPOwnershipReservesBeforeGrowthAndSnapshotCopy(t *testing.T) {
 			case "content":
 				cfg.MaxContentBytes = limit
 			case "session":
-				cfg.MaxSessionBytes = uint64(limit)
+				cfg.MaxSessionBytes = uint64(limit) + mailSessionBytes(MailSessionKey{Flow: "native-ownership"})
 			case "aggregate":
-				cfg.MaxBytes = uint64(limit)
+				cfg.MaxBytes = uint64(limit) + mailSessionBytes(MailSessionKey{Flow: "native-ownership"})
 			}
 			s, store, _ := ownedSMTPSession(t, cfg, 8192)
 			ownershipObserve(t, s, false, "MAIL FROM:<one@example.test>\r\n")
-			require.EqualValues(t, limit, store.Stats().RetainedMetadataBytes)
+			require.EqualValues(t, uint64(limit)+mailSessionBytes(MailSessionKey{Flow: "native-ownership"}), store.Stats().RetainedMetadataBytes)
 			require.Nil(t, s.snapshotOwnership([2]int64{}, s.next))
 			require.False(t, s.observe(smtpStateSG{data: []byte("NOOP\r\n")}))
 			require.Len(t, s.ownership.ranges[0], 1)
-			require.EqualValues(t, limit, store.Stats().RetainedMetadataBytes)
+			require.EqualValues(t, uint64(limit)+mailSessionBytes(MailSessionKey{Flow: "native-ownership"}), store.Stats().RetainedMetadataBytes)
 			require.Zero(t, store.Stats().AbortedSessions, "observer returns failure before the caller cancels outside its lock")
 		})
 	}

@@ -71,9 +71,9 @@ func TestMailGraphStoreQuotaRefusesWithoutCallbacks(t *testing.T) {
 			case "content":
 				cfg.MaxContentBytes = mailGraphBytes + int(unsafe.Sizeof(mailGraphStoreQuota{}))
 			case "session":
-				cfg.MaxSessionBytes = uint64(mailGraphBytes + int(unsafe.Sizeof(mailGraphStoreQuota{})))
+				cfg.MaxSessionBytes = uint64(mailGraphBytes+int(unsafe.Sizeof(mailGraphStoreQuota{}))) + mailSessionBytes(MailSessionKey{Flow: "graph"})
 			case "aggregate":
-				cfg.MaxBytes = uint64(mailGraphBytes + int(unsafe.Sizeof(mailGraphStoreQuota{})))
+				cfg.MaxBytes = uint64(mailGraphBytes+int(unsafe.Sizeof(mailGraphStoreQuota{}))) + mailSessionBytes(MailSessionKey{Flow: "graph"})
 			}
 			s, session := graphStoreForTest(t, cfg)
 			called := false
@@ -217,8 +217,8 @@ func TestMailGraphStoreIndependentCopyStaysChargedAcrossAbort(t *testing.T) {
 	require.Zero(t, snapshot.TotalPackets)
 	require.Zero(t, snapshot.RetainedSelectionBytes, "original selection charge ended on abort")
 	expected := 16 + int(unsafe.Sizeof(mailGraphIndependentSnapshot{})) + int(unsafe.Sizeof(MailMetadataReservation{}))
-	require.EqualValues(t, expected, snapshot.RetainedMetadataBytes, "independent input remains reserved while external selection is blocked")
-	require.EqualValues(t, expected, snapshot.RetainedBytes)
+	require.EqualValues(t, uint64(expected)+mailSessionBytes(session.Key()), snapshot.RetainedMetadataBytes, "independent input remains reserved while external selection is blocked")
+	require.EqualValues(t, uint64(expected)+mailSessionBytes(session.Key()), snapshot.RetainedBytes)
 	require.Equal(t, 1, snapshot.ActiveBuffers)
 	close(release)
 	<-finished

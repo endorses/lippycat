@@ -76,8 +76,8 @@ func TestMailNativeConflictingOverlapOfBlockedPublishedOriginal(t *testing.T) {
 	require.Equal(t, 1, blocked.InFlightPackets)
 	require.Positive(t, blocked.InFlightBytes)
 	require.Positive(t, blocked.InFlightSelectionBytes)
-	require.Positive(t, blocked.RetainedMetadataBytes)
-	require.Positive(t, blocked.RetainedBytes)
+	require.Greater(t, blocked.RetainedMetadataBytes, blocked.RetainedSessionBytes)
+	require.Greater(t, blocked.RetainedBytes, blocked.RetainedSessionBytes)
 	owner.feed(t, originals[6:7])
 	require.Eventually(t, func() bool { return processor.GetBufferStats().AbortedSessions == 1 }, time.Second, time.Millisecond, "native preflight must compare the externally leased source after reader commit")
 	aborted := processor.GetBufferStats()
@@ -86,7 +86,7 @@ func TestMailNativeConflictingOverlapOfBlockedPublishedOriginal(t *testing.T) {
 	require.Equal(t, 1, aborted.InFlightPackets)
 	require.Equal(t, blocked.InFlightBytes, aborted.InFlightBytes, "abort must not free the external call's raw source")
 	require.Equal(t, blocked.InFlightSelectionBytes, aborted.InFlightSelectionBytes)
-	require.Positive(t, aborted.RetainedMetadataBytes)
+	require.Greater(t, aborted.RetainedMetadataBytes, aborted.RetainedSessionBytes)
 	require.Empty(t, published, "external publication remains blocked at a concrete sink barrier")
 	owner.feed(t, originals[7:])
 	closeStarted, closeDone := make(chan struct{}), make(chan struct{})
@@ -94,8 +94,8 @@ func TestMailNativeConflictingOverlapOfBlockedPublishedOriginal(t *testing.T) {
 	<-closeStarted
 	duringClose := processor.GetBufferStats()
 	require.Equal(t, 1, duringClose.InFlightPackets)
-	require.Positive(t, duringClose.RetainedBytes)
-	require.Positive(t, duringClose.RetainedMetadataBytes)
+	require.Greater(t, duringClose.RetainedBytes, duringClose.RetainedSessionBytes)
+	require.Greater(t, duringClose.RetainedMetadataBytes, duringClose.RetainedSessionBytes)
 	// Returning the admitted sink call is the explicit lifetime boundary. Abort
 	// cannot retract this batch; it only prevents subsequent contaminated work.
 	unblock()

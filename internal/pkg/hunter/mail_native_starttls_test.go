@@ -62,6 +62,11 @@ func nativeSTARTTLSMailOriginals(t *testing.T, completed, serverFirst, multiline
 		tcp := *info.Packet.Layer(layers.LayerTypeTCP).(*layers.TCP)
 		tcp.Seq, tcp.Ack = seq[dir], seq[1-dir]
 		tcp.SYN, tcp.FIN, tcp.ACK = p.syn, p.fin, !p.syn || p.server
+		if serverFirst && i == 0 {
+			// The response acknowledges the opening SYN even when capture sees
+			// that SYN later. Its sequence byte has already been consumed.
+			tcp.Ack++
+		}
 		require.NoError(t, tcp.SetNetworkLayerForChecksum(&ip))
 		wire := gopacket.NewSerializeBuffer()
 		require.NoError(t, gopacket.SerializeLayers(wire, gopacket.SerializeOptions{FixLengths: true, ComputeChecksums: true}, &eth, &ip, &tcp, gopacket.Payload(p.text)))

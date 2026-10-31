@@ -34,10 +34,10 @@ evidence.
 
 ## Grouped-evaluator prerequisite
 
-The existing one-owner SMTP path now supplies an owner group and separate
-packet-local IP evidence to a process-local evaluator. This does not activate
-native shared-original support. The graph and production integration tasks below
-remain unchecked.
+The initial one-owner SMTP path supplied an owner group and separate packet-local
+IP evidence to a process-local evaluator. Native graph integration and production
+qualification were added in later increments recorded below. The checked tasks
+identify verified behavior; unchecked tasks retain the remaining scope.
 
 - [x] Evaluate OR alternatives within each owner and AND across owners under one application-policy read lock; preserve independent packet-local IP selection.
 - [x] Recheck grouped selection at producer acceptance and sealing. Empty owner groups deny semantic selection; empty-policy allow requires its captured uninterrupted lifetime.
@@ -160,7 +160,7 @@ claim shared-original support.
 - [x] Revoke one owner's only predicate after another owner completes, add a new matching rule, remove/re-add a prior rule, and revoke between producer acceptance and sealing. Assert no authority revival and correct surviving attribution.
 - [x] Preserve the envelope and cumulative pending budget across rejected DATA retries, including added recipients and address/subject selection through native originals. Verify RSET/replacement, rejected DATA/replacement and failed STARTTLS control originals cannot borrow later message content.
 - [x] Distinguish parser resource/read failures from clean EOF even when native FIN arrives before parser completion; require scheduling-independent terminal outcomes.
-- [ ] Stop plaintext message interpretation after QUIT, including coalesced or later forged transaction commands.
+- [x] Stop plaintext message interpretation after QUIT, including coalesced or later forged transaction commands.
 - [ ] Exercise coalesced abandoned/replacement MAIL, previous acceptance/current replies, multiline replies, DATA rejection, resets, EOF, QUIT and STARTTLS plaintext/encrypted tails. Verify explicit outcomes for every original.
 - [ ] Cover TCP sequence wrap, identical/conflicting overlap, late retransmission after completion and after bounded history retirement, scoped tuple reuse and actual capture epoch replacement.
 - [x] Run real best-effort packet and reliable local-spool paths with the protocol email catalog and the real startup finalizer. Verify original source facts, truthful metadata, attribution, exact retained records and no duplicate custody from multiple owner completions.
@@ -173,8 +173,9 @@ claim shared-original support.
 
 ## Evidence log
 
-No end-to-end shared-original qualification is established by this plan. The
-grouped-evaluator prerequisite is verified separately from native integration.
+These entries record successive implementation increments. Early prerequisite
+limitations are superseded by the later native integration and qualification
+entries; unchecked tasks above remain the current outstanding scope.
 
 The required `make GOFLAGS=-p=2 test build-matrix verify-no-li` run passes the
 all-tag and LI suites, binary/package partitions, vetting and non-LI exclusion.
@@ -413,8 +414,8 @@ original-by-original tests qualify coalesced RSET/replacement MAIL, rejected
 DATA/replacement MAIL and failed STARTTLS followed by valid mail. Control and
 abandoned originals cannot inherit the later subject; independently captured IP
 authority stays flow-only, with the mandatory local content guard preserved.
-The entire control-transition row remains open for successful STARTTLS tails,
-QUIT termination and remaining reset/fault combinations.
+The entire control-transition row remains open for successful STARTTLS tails
+and remaining reset/fault combinations.
 
 A separate same-package native scheduling test holds the existing generation
 publication mutex before the first parser completion can resolve its owner.
@@ -474,3 +475,47 @@ the processor race suite passed when rerun after the overlapping all-tag run
 finished, without source changes for that collision. Code review found no material
 locking or lifetime issue. Manual content is unchanged; CUDA link/device, live NIC
 and native Windows execution are not claimed.
+
+### Directional QUIT termination and retained originals
+
+QUIT ends client command interpretation at its captured line end. The server
+continues associating responses to commands captured before QUIT, including
+multiline and final DATA replies, until the actual queued QUIT reply completes.
+Only then does its directional cutoff apply. Same-original suffixes and later
+post-QUIT bytes become unavailable ranges. They allocate no SMTP commands,
+DATA decisions or line buffers and cannot acquire a forged message owner.
+Earlier pending replies preserve their owner references without changing common
+message evidence. QUIT text in DATA or an AUTH continuation remains content.
+
+Both parser workers keep their existing native/store lifetime pins and drain
+terminal input in fixed-size chunks until EOF or failure. A terminal graph drain
+runs through the existing reader handoff gate without releasing earlier reader
+evidence. It then releases only its consumed chunk, preserving earlier captured
+approval ranges until a delayed message completion no longer needs them.
+Publication remains outside native capture callbacks and retains policy, local
+selector and producer guards. Independent packet authority can publish intact
+post-QUIT originals with flow-only metadata; message selection cannot authorize
+a mixed message/QUIT/tail original.
+
+Native producer tests verify selected-message/QUIT/tail sharing, coalesced and
+separate abandoned envelopes, and forged later subject/address matches under
+email-only, independent IP and mandatory local content selection. Earlier valid
+singular originals keep truthful email metadata; terminal originals have no
+inherited message IDs or email fields. Independent terminal packets seal before
+FIN, including seventeen valid IPv4 originals carrying a non-newline binary tail
+larger than the default parser line budget. A missing QUIT reply followed by
+normal FIN does not restore semantic authority or leak reservations. Generic
+factory tests verify multiline reply cutoffs, QUIT inside DATA and AUTH content,
+and binary draining. Legacy direct-reader and event-analysis expectations that QUIT permits a
+new message have been corrected.
+
+Validation for QUIT termination: `make GOFLAGS=-p=2 test build-matrix
+verify-no-li` passes on the final source, including full integration, LI tests,
+supported non-CUDA binary/package partitions and vetting. Affected capture,
+email, hunter and its forwarding/connection/filtering packages, event-analysis,
+pipeline/adapters, analyzer and processor race suites pass. Processor race tests
+ran after the all-tag suite to avoid its existing fixed temporary-directory
+collision. Focused native QUIT, generic cutoff/drain and event provenance tests
+pass under race three times. Code review found no concrete authority, offset,
+locking or lifetime defect. Manual content is unchanged; CUDA link/device, live
+NIC and native Windows execution are not claimed.

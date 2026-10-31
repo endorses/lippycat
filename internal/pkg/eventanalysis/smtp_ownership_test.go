@@ -334,6 +334,16 @@ func TestSMTPOwnershipTransactionProvenanceResets(t *testing.T) {
 			require.NoError(t, dispatcher.Close(context.Background()))
 			sink.mu.Lock()
 			defer sink.mu.Unlock()
+			if reset == "QUIT\r\n" {
+				for _, event := range sink.events {
+					if e, ok := event.(events.SMTPEvent); ok {
+						// Pre-QUIT envelope/response diagnostics remain valid;
+						// only a later DATA completion could supply this subject.
+						require.Empty(t, e.Subject, "QUIT must not emit a new SMTP transaction from later DATA")
+					}
+				}
+				return
+			}
 			for _, event := range sink.events {
 				if e, ok := event.(events.SMTPEvent); ok && e.Subject == "fresh" {
 					require.Equal(t, events.CaptureScopeFull, e.Envelope().CaptureScope)

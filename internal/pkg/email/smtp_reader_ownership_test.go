@@ -201,6 +201,10 @@ func TestSMTPReaderResetsAndServerResponses(t *testing.T) {
 			text := "MAIL FROM:<old@example.test>\r\nRCPT TO:<old@example.test>\r\n" + reset + "DATA\r\nSubject: fresh\r\n\r\nbody\r\n.\r\n"
 			s := createSMTPStream(io.NopCloser(strings.NewReader(text)), context.Background(), &smtpStreamFactory{handler: h}, gopacket.Flow{}, gopacket.Flow{}, false, "test")
 			s.run()
+			if reset == "QUIT\r\n" {
+				require.Empty(t, h.completed(), "QUIT ends the SMTP session rather than opening a new empty envelope")
+				return
+			}
 			require.Len(t, h.completed(), 1)
 			m := h.completed()[0]
 			require.Empty(t, m.RcptTo)

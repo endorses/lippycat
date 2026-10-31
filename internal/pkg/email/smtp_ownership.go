@@ -25,7 +25,7 @@ type smtpOwnedRange struct {
 	begin, end  int64
 	transaction int64
 	kind        smtpOwnershipKind
-	reply       bool // native DATA_END reference, not completion evidence
+	reply       bool // native final/abandoned reply reference, not completion evidence
 }
 
 // The owner supplies a metadata reservation before enabling the ledger. None of

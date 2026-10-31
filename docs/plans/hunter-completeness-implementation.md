@@ -836,6 +836,7 @@ Primary modules: [hunter protocol setup](../../cmd/hunt),
 - [x] Preserve native SMTP ownership for identical full/partial retransmissions while raw proof remains retained, fence conflicts through external publication leases, and refuse historical semantic inheritance after raw release.
 - [x] Preserve SMTP envelope fields, retained input and cumulative pending-byte limits across rejected DATA retries; qualify address/subject selection, added recipients and truthful native packet metadata.
 - [x] Make SMTP parser resource/read failures explicit before reader cleanup, fence both directions and prevent native FIN timing from converting a failed session into clean EOF publication.
+- [x] End SMTP interpretation at directional QUIT cutoffs while retaining earlier reply associations and bounded raw packet selection; deny message authority to coalesced and later post-QUIT bytes.
 - [ ] Support indivisible raw packets contributing to multiple SMTP transactions without leaking later bytes, losing contributor evidence or reviving selection after a policy change.
 - [ ] Honor body-capture opt-in and content limits; remove default sender/recipient/subject diagnostic disclosure or require an explicit sensitive-output setting.
 - [ ] Integrate bounded scoped mail sessions and stale cleanup from phase 5 into both command and event paths.
@@ -2856,8 +2857,8 @@ DATA followed by a replacement MAIL, and failed STARTTLS followed by valid mail.
 Every payload original has an explicit expected outcome under email selection,
 independent IP and mandatory local content selection. General SMTP factory and
 bounded-reader tests cover the same envelope lifetime and retry accumulation.
-Remaining control work includes stopping interpretation after QUIT, successful
-STARTTLS tails and the broader failure/exhaustion/LI matrix in the ownership plan.
+Remaining control work includes successful STARTTLS tails and the broader
+failure/exhaustion/LI matrix in the ownership plan.
 
 Native callback scheduling is also verified separately with the existing
 publication mutex held before owner resolution while three transactions arrive.
@@ -2891,8 +2892,8 @@ same fully framed over-limit message and verify both arrival orders now report
 one parser abort, exact queued-original accounting, no completed-message
 selection and complete reservation release. Reader and outcome tests verify
 bidirectional fencing/pump exit, pre-close failure reporting, cancellation and
-clean partial EOF. This closes the parser-outcome item; QUIT termination and the
-remaining control, exhaustion and LI cases stay open in the ownership plan.
+clean partial EOF. This closes the parser-outcome item; remaining control, exhaustion and LI cases
+stay open in the ownership plan.
 
 Validation for explicit parser outcomes: `make GOFLAGS=-p=2 test build-matrix
 verify-no-li` passes, including full integration, LI tests, supported non-CUDA
@@ -2905,3 +2906,45 @@ the processor race suite passed when rerun after the overlapping all-tag run
 finished, without source changes for that collision. Code review found no material
 locking or lifetime issue. Manual content is unchanged; CUDA link/device, live NIC
 and native Windows execution are not claimed.
+
+### QUIT stops SMTP interpretation without discarding raw authority
+
+Native SMTP now records a client cutoff at the actual QUIT command and a server
+cutoff only when its queued QUIT receives a complete reply. Earlier pending
+commands and final DATA replies retain their original association. Replies to
+abandoned owners are references rather than new contributor evidence; they
+cannot widen completed-message selection. Coalesced and later post-QUIT bytes
+are explicitly unavailable for message selection rather than interpreted as new
+MAIL/DATA commands. QUIT text inside DATA or AUTH continuation is not a command.
+
+After each cutoff, the existing parser worker drains arbitrary tails in bounded
+chunks without allocating SMTP lines or metadata. It retains its reader/store
+pin until normal EOF or failure. Terminal graph callbacks use the existing
+handoff and publication gates, then release only that chunk's reader range so
+earlier authorizing replies remain available to delayed completion. Independent
+packet selection keeps its captured policy and local-filter guards; mixed
+message/QUIT/tail originals never borrow the message's subject or addresses.
+Native capture callbacks continue to classify rather than publish.
+
+Native producer tests verify selected-message/QUIT/tail sharing, coalesced and
+separate abandoned envelopes, and forged later subject/address matches under
+email-only, independent IP and mandatory local content selection. Earlier valid
+singular originals keep truthful email metadata; terminal originals have no
+inherited message IDs or email fields. Independent terminal packets seal before
+FIN, including seventeen valid IPv4 originals carrying a non-newline binary tail
+larger than the default parser line budget. A missing QUIT reply followed by
+normal FIN does not restore semantic authority or leak reservations. Generic
+factory tests verify multiline reply cutoffs, QUIT inside DATA and AUTH content,
+and binary draining. Legacy direct-reader and event-analysis expectations that QUIT permits a
+new message have been corrected.
+
+Validation for QUIT termination: `make GOFLAGS=-p=2 test build-matrix
+verify-no-li` passes on the final source, including full integration, LI tests,
+supported non-CUDA binary/package partitions and vetting. Affected capture,
+email, hunter and its forwarding/connection/filtering packages, event-analysis,
+pipeline/adapters, analyzer and processor race suites pass. Processor race tests
+ran after the all-tag suite to avoid its existing fixed temporary-directory
+collision. Focused native QUIT, generic cutoff/drain and event provenance tests
+pass under race three times. Code review found no concrete authority, offset,
+locking or lifetime defect. Manual content is unchanged; CUDA link/device, live
+NIC and native Windows execution are not claimed.

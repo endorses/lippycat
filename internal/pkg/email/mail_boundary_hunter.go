@@ -164,6 +164,13 @@ func (h *hunterMailCompletionHandler) HandleSMTPFailure() {
 	h.generation.processor.store.Abort(h.generation.session, "parser_end")
 }
 
+func (h *hunterMailCompletionHandler) HandleSMTPTerminalInput() {
+	g := h.generation
+	g.publication.Lock()
+	defer g.publication.Unlock()
+	g.forwardIndependentPrefix()
+}
+
 // Reset drops only client originals wholly consumed by this command. Server
 // observations and a packet sharing later client commands stay owned until the
 // next completion or native teardown; a delayed reset cannot drain them.

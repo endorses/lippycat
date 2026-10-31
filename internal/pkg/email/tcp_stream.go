@@ -41,6 +41,10 @@ type smtpStreamFailureHandler interface {
 	HandleSMTPFailure()
 }
 
+type smtpTerminalInputHandler interface {
+	HandleSMTPTerminalInput()
+}
+
 type smtpRunResult uint8
 
 const (
@@ -179,6 +183,9 @@ func (s *SMTPStream) run() (result smtpRunResult) {
 		if s.ctx.Err() != nil {
 			return smtpRunCanceled
 		}
+		if s.session != nil && s.session.quitReached(s.isFromServer, s.safeReader.consumed) {
+			return s.drainTerminalInput()
+		}
 		if s.session != nil && !s.session.allowRead(s.isFromServer, s.safeReader.consumed) {
 			return smtpRunOpaque
 		}
@@ -296,6 +303,9 @@ func (s *SMTPStream) run() (result smtpRunResult) {
 		if s.isFromServer && s.session != nil {
 			s.session.serverDone(begin, s.safeReader.consumed)
 		}
+		if !s.isFromServer && metadata.Command == "QUIT" {
+			return s.drainTerminalInput()
+		}
 		if !s.isFromServer && metadata.Command == "STARTTLS" && s.session != nil {
 			s.session.waitTLS(s.ctx)
 		}
@@ -306,6 +316,37 @@ func (s *SMTPStream) run() (result smtpRunResult) {
 		}
 		if s.pending && !retained {
 			s.safeReader.releaseRange(begin, s.safeReader.consumed)
+		}
+	}
+}
+
+// QUIT ends SMTP interpretation, not raw packet custody. Keep the existing
+// worker/reader pin until native EOF while draining arbitrary binary tails in
+// bounded chunks. Each chunk releases only its own range: earlier authorizing
+// server replies may still be needed by a delayed message completion.
+func (s *SMTPStream) drainTerminalInput() smtpRunResult {
+	var buffer [4096]byte
+	for {
+		begin := s.safeReader.consumed
+		n, err := s.safeReader.Read(buffer[:])
+		if n > 0 {
+			if s.factory != nil {
+				if handler, ok := s.factory.handler.(smtpTerminalInputHandler); ok {
+					if !s.safeReader.handoff(s.safeReader.consumed, false, handler.HandleSMTPTerminalInput) {
+						return s.stoppedResult()
+					}
+				}
+			}
+			s.safeReader.releaseRange(begin, s.safeReader.consumed)
+		}
+		if err != nil {
+			if stopped := s.stoppedResult(); stopped != smtpRunFailed {
+				return stopped
+			}
+			if err == io.EOF {
+				return smtpRunEOF
+			}
+			return smtpRunFailed
 		}
 	}
 }

@@ -45,6 +45,8 @@ type smtpSession struct {
 	inData                bool
 	opaqueState           bool
 	cutoff                [2]int64
+	quitKnown             [2]bool
+	quitEnd               [2]int64
 	tlsPending            chan struct{}
 	tlsEnd                int64
 	ended                 bool
@@ -83,6 +85,15 @@ func (s *smtpSession) setReader(reader *capture.TCPStreamReader, server bool) {
 	s.readers[i] = reader
 }
 func (s *smtpSession) opaque() bool { s.mu.Lock(); defer s.mu.Unlock(); return s.opaqueState }
+func (s *smtpSession) quitReached(server bool, offset int64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	i := 0
+	if server {
+		i = 1
+	}
+	return s.quitKnown[i] && offset >= s.quitEnd[i]
+}
 func (s *smtpSession) allowRead(server bool, offset int64) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -210,32 +221,32 @@ func (s *smtpSession) observe(sg reassembly.ScatterGather) bool {
 }
 
 func (s *smtpSession) observeLocked(sg reassembly.ScatterGather) bool {
-	if s.opaqueState {
+	dir, _, _, skip := sg.Info()
+	i := 0
+	if dir != s.clientDir {
+		i = 1
+	}
+	if s.opaqueState || s.quitKnown[i] {
 		if s.ownership == nil {
 			return true
-		}
-		dir, _, _, skip := sg.Info()
-		i := 0
-		if dir != s.clientDir {
-			i = 1
 		}
 		n, _ := sg.Lengths()
 		if skip > 0 || int64(n) > math.MaxInt64-s.next[i] || n < 0 {
 			return false
 		}
-		if n > 0 && !s.appendOwnershipLocked(i, s.next[i], s.next[i]+int64(n), smtpOwnershipEncrypted, 0) {
+		kind := smtpOwnershipUnavailable
+		if s.opaqueState {
+			kind = smtpOwnershipEncrypted
+		}
+		if n > 0 && !s.appendOwnershipLocked(i, s.next[i], s.next[i]+int64(n), kind, 0) {
 			return false
 		}
 		s.next[i] += int64(n)
+		s.lineBegin[i] = s.next[i]
 		return true
 	}
-	dir, _, _, skip := sg.Info()
 	if skip > 0 {
 		return false
-	}
-	i := 0
-	if dir != s.clientDir {
-		i = 1
 	}
 	n, _ := sg.Lengths()
 	bytes := sg.Fetch(n)
@@ -284,7 +295,9 @@ func (s *smtpSession) observeLocked(sg reassembly.ScatterGather) bool {
 		} else {
 			if s.ownership != nil {
 				kind, transaction = s.serverOwnershipLocked(line)
-				finalReply = kind == smtpOwnershipTransaction && len(s.commands) > 0 && s.commands[0].name == "DATA_END"
+				// Once QUIT abandons the envelope, older queued replies retain
+				// their owner without becoming new completed-message evidence.
+				finalReply = kind == smtpOwnershipTransaction && len(s.commands) > 0 && (s.commands[0].name == "DATA_END" || s.quitKnown[0])
 			}
 			s.observeServer(line, begin, end)
 			if s.protocolFailed {
@@ -294,13 +307,18 @@ func (s *smtpSession) observeLocked(sg reassembly.ScatterGather) bool {
 		if !s.appendOwnershipLocked(i, begin, end, kind, transaction, finalReply) {
 			return false
 		}
-		if s.opaqueState {
+		if s.opaqueState || s.quitKnown[i] {
 			remaining := int64(len(bytes) - position - 1)
 			if remaining > 0 && s.ownership != nil {
-				if !s.appendOwnershipLocked(i, end, end+remaining, smtpOwnershipEncrypted, 0) {
+				tailKind := smtpOwnershipUnavailable
+				if s.opaqueState {
+					tailKind = smtpOwnershipEncrypted
+				}
+				if !s.appendOwnershipLocked(i, end, end+remaining, tailKind, 0) {
 					return false
 				}
 				s.next[i] += remaining
+				s.lineBegin[i] = s.next[i]
 			}
 			return true
 		}
@@ -378,9 +396,12 @@ func (s *smtpSession) observeClient(line string, begin, end int64) (smtpOwnershi
 		s.transactionBegin = begin
 		s.transactionReplyKnown = false
 	}
-	if command.name == "RSET" {
+	if command.name == "RSET" || command.name == "QUIT" {
 		s.transactionBegin = end
 		s.transactionReplyKnown = false
+	}
+	if command.name == "QUIT" {
+		s.quitKnown[0], s.quitEnd[0] = true, end
 	}
 	command.transactionBegin = s.transactionBegin
 	if command.name == "AUTH" {
@@ -480,6 +501,9 @@ func (s *smtpSession) observeServer(line string, begin, end int64) {
 			close(command.tlsReady)
 		}
 		s.tlsPending = nil
+	}
+	if command.name == "QUIT" {
+		s.quitKnown[1], s.quitEnd[1] = true, end
 	}
 }
 

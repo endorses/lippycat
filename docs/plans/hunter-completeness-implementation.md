@@ -4125,3 +4125,20 @@ and rejected-startup behavior were inspected. The supported non-CUDA role/LI
 matrix includes vetting and implementation exclusion; CUDA remains assigned to
 its configured builder. Independent reviews found no further active-ownership,
 release-order, overflow or locking defects.
+
+### SMTP event preview parity
+
+The reconstructed SMTP event path now uses the same bounded UTF-8 preview
+append operation as native SMTP. Invalid byte runs and multibyte cutoffs cannot
+produce an invalid transport string or exceed the configured byte limit. Line
+separation follows observed wire lines, preserving leading empty lines even when
+the retained preview is initially empty. Explicit body opt-in, observed size
+accounting and per-transaction reset remain independent of retained text.
+
+Focused normal and race tests (three repetitions) pass across email, event
+analysis and hunter command packages. New reconstruction cases exercise opt-out,
+exact and truncated limits, invalid UTF-8, complete code-point boundaries, leading
+empty lines, protobuf serialization and the next transaction after truncation.
+Existing native preview and diagnostic privacy checks also pass. This parser
+correction does not complete SMTP hunter event selection or the broader mail
+checklist item; no additional checkbox is marked complete.

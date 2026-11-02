@@ -1108,8 +1108,8 @@ func mergeCaptureMarks(first, last reassemblyMark) reassemblyMark {
 }
 
 func (s *applicationStream) captureSMTPBody(line string) {
-	lineBytes := len(line) + 1
-	s.smtpBodySize += lineBytes
+	hadBodyLine := s.smtpBodySize != 0
+	s.smtpBodySize += len(line) + 1
 	if !s.runtime.cfg.IncludeEmailBodyPreview || s.smtpBodyTruncated {
 		return
 	}
@@ -1117,20 +1117,15 @@ func (s *applicationStream) captureSMTPBody(line string) {
 	if limit <= 0 || limit > maxReassembledApplicationBytes {
 		limit = maxReassembledApplicationBytes
 	}
-	remaining := int(limit) - s.smtpBody.Len()
-	if remaining <= 0 {
+	// Count prior wire lines rather than retained preview bytes: an empty first
+	// line still separates the next line, including when that separator fills the
+	// configured preview. Sanitize while appending so UTF-8 replacement cannot
+	// expand a truncated preview beyond its byte limit.
+	if hadBodyLine && !emailparser.AppendSMTPBodyPreview(&s.smtpBody, "\n", int(limit)) {
 		s.smtpBodyTruncated = true
 		return
 	}
-	text := line
-	if s.smtpBody.Len() != 0 {
-		text = "\n" + text
-	}
-	if len(text) > remaining {
-		text = text[:remaining]
-		s.smtpBodyTruncated = true
-	}
-	s.smtpBody.WriteString(text)
+	s.smtpBodyTruncated = !emailparser.AppendSMTPBodyPreview(&s.smtpBody, line, int(limit))
 }
 
 func (s *applicationStream) emit(ctx reassemblyContext, ci gopacket.CaptureInfo, tls *data.TLSMetadata, http *data.HTTPMetadata, email *data.EmailMetadata) {

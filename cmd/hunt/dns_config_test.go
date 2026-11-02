@@ -137,3 +137,42 @@ func TestHunterDNSConfigRejectsBeforeDebugSetup(t *testing.T) {
 		})
 	}
 }
+
+func TestHunterDNSCompletedEventProfileProjection(t *testing.T) {
+	for _, mode := range []string{"packets", "events"} {
+		t.Run(mode, func(t *testing.T) {
+			config := hunter.Config{ForwardMode: mode}
+			resolved := hunterDNSConfig{Ports: []uint16{18053}, UDPOnly: true}
+			resolved.apply(&config, false)
+			resolved.applyForwardingConfig(&config)
+			if mode == "packets" {
+				require.Nil(t, config.DNSEvents)
+				return
+			}
+			require.NotNil(t, config.DNSEvents)
+			require.Equal(t, []uint16{18053}, config.DNSEvents.Ports)
+			require.True(t, config.DNSEvents.UDPOnly)
+			require.Zero(t, config.DNSEvents.MaxSessions, "inherit the established runtime connection bound")
+			resolved.Ports[0] = 53
+			require.Equal(t, uint16(18053), config.DNSEvents.Ports[0])
+		})
+	}
+}
+
+func TestHunterDNSEventFallbackRejectedBeforeDebug(t *testing.T) {
+	v, flags := hunterDNSConfigFixture(t)
+	flags.String("forward-mode", "packets", "")
+	var fallback bool
+	cmdutil.RegisterBoolFlag(flags, &fallback, eventFallbackSetting, "", "")
+	require.NoError(t, flags.Set("forward-mode", "events"))
+	require.NoError(t, flags.Set(eventFallbackSetting.Flag, "true"))
+	command := &cobra.Command{Use: "dns"}
+	command.Flags().AddFlagSet(flags)
+	previous, previousCommand := *viper.GetViper(), dnsHuntCmd
+	t.Cleanup(func() { *viper.GetViper(), dnsHuntCmd = previous, previousCommand })
+	*viper.GetViper(), dnsHuntCmd = *v, command
+	viper.Set("hunter.debug_listen", "0.0.0.0:0")
+	err := HuntCmd.PersistentPreRunE(command, nil)
+	require.ErrorContains(t, err, "DNS event selection does not support packet fallback")
+	require.NotContains(t, err.Error(), "debug")
+}

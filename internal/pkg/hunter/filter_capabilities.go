@@ -33,19 +33,25 @@ func concreteCaptureFilterCatalog(requested []string, voip, radius, matcher, htt
 // opens or registration advertises selectors. An incompatible cached candidate
 // fails startup without silently removing its desired selectors.
 func (h *Hunter) finalizeFilterCapabilities() (bool, error) {
+	if h.config.DNSEvents != nil && (h.dnsEventSelector == nil || h.packetProcessor != nil) {
+		return false, fmt.Errorf("DNS event selection requires its completed-message analysis path")
+	}
 	if h.config.HTTPEvents != nil && (h.httpEventSelector == nil || h.packetProcessor != nil) {
 		return false, fmt.Errorf("HTTP event selection requires its completed-message analysis path")
 	}
 	_, receivesApplicationFilter := h.packetProcessor.(forwarding.ApplicationFilterReceiver)
 	provider, providesFilterTypes := h.packetProcessor.(forwarding.CaptureFilterTypeProvider)
 	applicationMatcher := h.applicationFilter != nil && (h.packetProcessor == nil || receivesApplicationFilter || providesFilterTypes)
-	radiusIngress := !h.config.VoIPMode && h.applicationFilter != nil && h.packetProcessor == nil && h.httpEventSelector == nil
+	radiusIngress := !h.config.VoIPMode && h.applicationFilter != nil && h.packetProcessor == nil && h.httpEventSelector == nil && h.dnsEventSelector == nil
 	httpEnabled := h.hasConcreteHTTPSelection()
 	requested := h.config.SupportedFilterTypes
 	if httpEnabled {
 		requested = h.requestedFilterTypes
 	}
 	catalog := concreteCaptureFilterCatalog(requested, h.config.VoIPMode, radiusIngress, applicationMatcher, httpEnabled)
+	if h.config.DNSEvents != nil {
+		catalog = dnsEventFilterCatalog(h.requestedFilterTypes)
+	}
 	if providesFilterTypes {
 		// A concrete selector may implement completed-message matching without
 		// receiving packet-local ApplicationFilter callbacks. Its claims only narrow

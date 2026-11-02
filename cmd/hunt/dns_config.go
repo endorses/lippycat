@@ -25,6 +25,32 @@ type hunterDNSConfig struct {
 	UDPOnly, DetectTunneling bool
 }
 
+func validateHunterDNSMode(v *viper.Viper, flags *pflag.FlagSet) error {
+	if _, err := resolveHunterDNSConfig(v, flags); err != nil {
+		return err
+	}
+	mode, err := hunterForwardModeSetting.Resolve(v, flags)
+	if err != nil {
+		return err
+	}
+	if strings.EqualFold(mode, "events") {
+		fallback, err := eventFallbackSetting.Resolve(v, flags)
+		if err != nil {
+			return err
+		}
+		if fallback {
+			return fmt.Errorf("DNS event selection does not support packet fallback")
+		}
+	}
+	return nil
+}
+
+func (c hunterDNSConfig) applyForwardingConfig(config *hunter.Config) {
+	if config.ForwardMode == "events" {
+		config.DNSEvents = &hunter.DNSEventConfig{Ports: append([]uint16(nil), c.Ports...), UDPOnly: c.UDPOnly}
+	}
+}
+
 func resolveHunterDNSConfig(v *viper.Viper, flags *pflag.FlagSet) (hunterDNSConfig, error) {
 	var result hunterDNSConfig
 	text, err := hunterDNSPortsSetting.Resolve(v, flags)
@@ -47,13 +73,14 @@ func parseHunterDNSPorts(text string) ([]uint16, error) {
 	invalid := func() ([]uint16, error) {
 		return nil, fmt.Errorf("%s must contain distinct decimal ports from 1 through 65535", hunterDNSPortsSetting.Key)
 	}
-	parts := strings.Split(text, ",")
-	if len(parts) > 65535 {
+	count := strings.Count(text, ",") + 1
+	if count > 65535 {
 		return invalid()
 	}
-	ports := make([]uint16, 0, len(parts))
-	seen := make(map[uint16]bool, len(parts))
-	for _, part := range parts {
+	ports := make([]uint16, 0, count)
+	seen := make(map[uint16]bool, count)
+	for {
+		part, rest, more := strings.Cut(text, ",")
 		part = strings.TrimSpace(part)
 		if part == "" || strings.ContainsFunc(part, func(r rune) bool { return r < '0' || r > '9' }) {
 			return invalid()
@@ -64,6 +91,10 @@ func parseHunterDNSPorts(text string) ([]uint16, error) {
 		}
 		ports = append(ports, uint16(port))
 		seen[uint16(port)] = true
+		if !more {
+			break
+		}
+		text = rest
 	}
 	return ports, nil
 }

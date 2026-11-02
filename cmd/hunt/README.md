@@ -335,7 +335,18 @@ from 1 through 65535; duplicate ports are rejected.
 
 Explicit `--dns-notices` / `events.dns.notices` settings retain precedence over
 the legacy tunneling switch. Configured DNS ports apply to capture and canonical
-DNS event analysis. Stream-aware domain selection remains incomplete.
+DNS event analysis.
+
+With `--forward-mode events`, DNS domain filters run after complete UDP or
+length-delimited TCP reconstruction. Every question name, answer owner and CNAME
+target participates; each completed message is selected independently. Rejected
+DNS messages do not produce related tunneling notices. Connection and inventory
+observations remain independent. Configured ports restrict event analysis even
+when a detector suggests DNS elsewhere, and `--udp-only` disables TCP DNS event
+reconstruction. Packet fallback is rejected for this profile. Raw packet mode
+still uses packet-local DNS selection. Pending records from an earlier profile
+must be drained using that profile before switching. Query/response correlation
+and aggregate DNS analysis byte accounting remain incomplete.
 
 **Example:**
 

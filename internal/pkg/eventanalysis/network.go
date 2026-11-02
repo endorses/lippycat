@@ -82,6 +82,12 @@ func (r *Runtime) observeNetworkDatagram(source Source, env events.Envelope, pac
 	if !ok {
 		return nil
 	}
+	if r.cfg.DNS != nil {
+		// Dedicated DNS ports take precedence over other protocol conventions.
+		// Inventory may observe validated DNS independently of output selection;
+		// DHCP/NTP output must not bypass the completed DNS selection gate.
+		return r.dnsInventoryEvidence(udp, env, captureTruncated)
+	}
 	// A transport port only selects a parser; it is never protocol evidence.
 	if udp.SrcPort == 67 || udp.SrcPort == 68 || udp.DstPort == 67 || udp.DstPort == 68 {
 		message, err := dhcp.Decode(udp.Payload)

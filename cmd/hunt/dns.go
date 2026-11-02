@@ -58,6 +58,9 @@ func init() {
 }
 
 func runDNSHunt(cmd *cobra.Command, args []string) error {
+	if err := validateHunterDNSMode(viper.GetViper(), cmd.Flags()); err != nil {
+		return err
+	}
 	logger.Info("Starting lippycat in DNS hunter mode")
 
 	_, securityErr := cmdutil.ResolveSecurityTransport(viper.GetViper(), eventPolicyFlags, "hunter", false)
@@ -94,6 +97,7 @@ func runDNSHunt(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	effective.apply(&config, booleans.dnsNoticesProvided)
+	effective.applyForwardingConfig(&config)
 	if err := config.EventAnalysis.Validate(); err != nil {
 		return err
 	}

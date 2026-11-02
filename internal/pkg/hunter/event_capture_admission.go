@@ -39,8 +39,8 @@ func (h *Hunter) analyzeEventPacket(info capture.PacketInfo) {
 		h.statsCollector.IncrementAnalysisLoss(1)
 		return
 	}
-	if h.httpEventSelector != nil {
-		// HTTP selection runs on completed messages. All capture-eligible
+	if h.httpEventSelector != nil || h.dnsEventSelector != nil {
+		// HTTP/DNS selection runs on completed messages. All capture-eligible
 		// fragments must reach reconstruction before field predicates run.
 	} else if h.packetProcessor != nil {
 		if !h.packetProcessor.ProcessPacket(info) {

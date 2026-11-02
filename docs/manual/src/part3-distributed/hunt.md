@@ -327,6 +327,12 @@ sudo lc hunt dns --no-filter-policy allow --processor processor:55555 -i eth0 \
 
 **DNS-specific flags**: `--dns-port` (default: 53), `--udp-only`.
 
+In `hunt dns --forward-mode events`, domain selection runs after a complete UDP message or length-delimited TCP message has been reconstructed. All question names, answer owner names and CNAME targets participate in matching. Each completed message is selected independently, including messages sharing a TCP segment. Rejected DNS messages do not emit related tunneling notices. Connection and inventory observations remain independent of domain selection. Packet mode still uses packet-local domain matching.
+
+The configured DNS ports restrict both capture and DNS event analysis; detector hints cannot widen that list. `--udp-only` also disables TCP DNS reconstruction in event mode. DNS event mode rejects `--event-fallback-to-packets`. Policy changes discard unfinished old analysis before replacement selection begins. Pending records from an earlier profile must be drained using that profile before switching. Query/response correlation and aggregate DNS analysis byte accounting remain incomplete.
+
+DNS settings resolve explicit flags before environment, YAML and defaults. `--dns-port` uses `LIPPYCAT_HUNTER_DNS_PORTS` or `hunter.dns.ports`; `--udp-only` uses `LIPPYCAT_HUNTER_DNS_UDP_ONLY` or `hunter.dns.udp_only`; `--detect-tunneling` uses `LIPPYCAT_DNS_DETECT_TUNNELING` or `dns.detect_tunneling`. Ports require distinct decimal values from 1 through 65535. Explicit canonical `--dns-notices` settings retain precedence over the legacy tunneling switch.
+
 ### HTTP Hunter (`hunt http`) {#http-hunter-hunt-http}
 
 Captures HTTP traffic with optional host/path/method filtering at the edge.

@@ -69,6 +69,7 @@ type Config struct {
 	Files                   fileanalysis.Config
 	IncludeHTTPHeaders      bool
 	HTTP                    *HTTPConfig
+	DNS                     *DNSConfig
 	IncludeEmailBodyPreview bool
 	Now                     func() time.Time
 	ExpiryInterval          time.Duration
@@ -178,6 +179,13 @@ func New(cfg Config) (*Runtime, error) {
 	}
 	if err := cfg.Policy.Validate(); err != nil {
 		return nil, fmt.Errorf("event analysis policy: %w", err)
+	}
+	if cfg.DNS != nil && cfg.HTTP != nil {
+		return nil, fmt.Errorf("DNS and HTTP completed-message profiles are mutually exclusive")
+	}
+	if cfg.DNS != nil {
+		owned := *cfg.DNS
+		cfg.DNS = &owned
 	}
 	var httpErr error
 	cfg.HTTP, httpErr = normalizeHTTPConfig(cfg.HTTP)
@@ -478,19 +486,21 @@ func (r *Runtime) observeDecodedCaptured(source Source, raw *data.CapturedPacket
 	eligible := r.cfg.Policy.Inventory.Enabled && !ts.Before(r.watermark) && ts.After(r.expiryWatermark.Add(-r.cfg.Connections.IdleTimeout)) && !truncated && packetEvidenceMatches(packet, env.Flow)
 	r.advanceWatermark(ts)
 	udpEvidence := r.observeNetworkDatagram(source, env, packet, truncated)
-	observation, radiusErr := grpcadapter.RADIUSFromProto(raw)
-	if radiusErr != nil {
-		logger.Debug("Skipping inconsistent RADIUS event provenance", "error", radiusErr)
-	} else {
-		if observation == nil && radius.MayContainRADIUS(packet) {
-			// Generic capture can report RADIUS without creating attribution state.
-			decoded, _, decodeErr := radius.DecodePacket(raw.Data, layers.LinkType(raw.LinkType), gopacket.CaptureInfo{Timestamp: ts, CaptureLength: int(raw.CaptureLength), Length: int(raw.OriginalLength)}, radius.CaptureScope{OriginNodeID: source.NodeID, SourceID: source.InterfaceName}, radius.Identity{})
-			if decodeErr == nil {
-				observation = decoded
+	if r.cfg.DNS == nil {
+		observation, radiusErr := grpcadapter.RADIUSFromProto(raw)
+		if radiusErr != nil {
+			logger.Debug("Skipping inconsistent RADIUS event provenance", "error", radiusErr)
+		} else {
+			if observation == nil && radius.MayContainRADIUS(packet) {
+				// Generic capture can report RADIUS without creating attribution state.
+				decoded, _, decodeErr := radius.DecodePacket(raw.Data, layers.LinkType(raw.LinkType), gopacket.CaptureInfo{Timestamp: ts, CaptureLength: int(raw.CaptureLength), Length: int(raw.OriginalLength)}, radius.CaptureScope{OriginNodeID: source.NodeID, SourceID: source.InterfaceName}, radius.Identity{})
+				if decodeErr == nil {
+					observation = decoded
+				}
 			}
-		}
-		if event, ok := events.RADIUSFromObservation(env, observation); ok {
-			r.emit(event)
+			if event, ok := events.RADIUSFromObservation(env, observation); ok {
+				r.emit(event)
+			}
 		}
 	}
 	connObservation := conntrack.FromPacket(packet, env, raw.Metadata.Protocol)
@@ -524,6 +534,7 @@ func (r *Runtime) observeDecodedCaptured(source Source, raw *data.CapturedPacket
 	} else {
 		// Keep compatibility with metadata-only captured packets.
 		metadata := raw.Metadata
+		var completedDNS *completedDNSMessage
 		if _, udp := packet.TransportLayer().(*layers.UDP); udp {
 			metadata = proto.Clone(raw.Metadata).(*data.PacketMetadata)
 			hint := protocolHint
@@ -532,10 +543,13 @@ func (r *Runtime) observeDecodedCaptured(source Source, raw *data.CapturedPacket
 			}
 			metadata.Dns = nil
 			if !truncated {
-				metadata.Dns = r.rawDNSDatagram(packet, hint)
+				completedDNS = r.rawDNSMessage(packet, hint)
+				if completedDNS != nil {
+					metadata.Dns = completedDNS.metadata
+				}
 			}
 		}
-		r.emitMetadata(env, metadata, r.associationScope(source, env))
+		r.emitCompletedMetadata(env, metadata, nil, completedDNS, r.associationScope(source, env))
 	}
 	return ts, nil
 }
@@ -672,9 +686,18 @@ func (r *Runtime) emitMetadata(env events.Envelope, meta *data.PacketMetadata, s
 	r.emitMetadataWithCompletedHTTP(env, meta, nil, scope...)
 }
 func (r *Runtime) emitMetadataWithCompletedHTTP(env events.Envelope, meta *data.PacketMetadata, completed *types.HTTPMetadata, scope ...string) {
-	if meta.Dns != nil {
+	r.emitCompletedMetadata(env, meta, completed, nil, scope...)
+}
+func (r *Runtime) emitCompletedMetadata(env events.Envelope, meta *data.PacketMetadata, completed *types.HTTPMetadata, completedDNS *completedDNSMessage, scope ...string) {
+	if meta.Dns != nil && r.selectCompletedDNS(env, completedDNS) {
 		r.emit(MapDNS(env, meta.Dns))
 		r.observeDNSNotice(env, meta.Dns, scope)
+	}
+	// A dedicated DNS profile cannot acquire output rights from transported or
+	// guessed metadata for another application. Connection/inventory observation
+	// is independent and already occurs before this application boundary.
+	if r.cfg.DNS != nil {
+		return
 	}
 	if meta.Email != nil {
 		e := events.NewSMTPEvent(env)

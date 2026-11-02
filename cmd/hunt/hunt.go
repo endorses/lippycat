@@ -35,7 +35,7 @@ Example:
   lc hunt --processor processor:55555 --id edge-01`,
 	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
 		if cmd == dnsHuntCmd {
-			if _, err := resolveHunterDNSConfig(viper.GetViper(), cmd.Flags()); err != nil {
+			if err := validateHunterDNSMode(viper.GetViper(), cmd.Flags()); err != nil {
 				return err
 			}
 		}

@@ -383,7 +383,7 @@ func (s *applicationStream) ReassembledSG(sg reassembly.ScatterGather, _ reassem
 	if previousHalf != nil && (previousHalf.tlsFramingLost || previousHalf.httpFramingLost) {
 		return
 	}
-	if !s.httpCommitted && !s.runtime.configuredHTTPFlow(s.tcpFlow) && s.reassembleSSH(sg, skip) {
+	if !s.httpCommitted && !s.runtime.configuredHTTPFlow(s.tcpFlow) && !s.runtime.configuredDNSFlow(s.tcpFlow) && s.reassembleSSH(sg, skip) {
 		return
 	}
 	if skip > 0 {
@@ -648,6 +648,8 @@ func (s *applicationStream) parse() {
 	}
 	srcPort, dstPort := flowPort(s.tcpFlow.Src()), flowPort(s.tcpFlow.Dst())
 	switch {
+	case s.runtime.configuredDNSFlow(s.tcpFlow):
+		s.parseDNS()
 	case s.runtime.configuredHTTPFlow(s.tcpFlow):
 		s.parseHTTP()
 	case s.smtpOwner().smtpControl != nil:
@@ -1133,6 +1135,16 @@ func (s *applicationStream) emit(ctx reassemblyContext, ci gopacket.CaptureInfo,
 }
 
 func (s *applicationStream) emitApplication(ctx reassemblyContext, ci gopacket.CaptureInfo, metadata *data.PacketMetadata, completedHTTP ...*types.HTTPMetadata) {
+	var completed *types.HTTPMetadata
+	if len(completedHTTP) > 0 {
+		completed = completedHTTP[0]
+	}
+	s.emitCompletedApplication(ctx, ci, metadata, completed, nil)
+}
+func (s *applicationStream) emitDNS(mark reassemblyMark, message *completedDNSMessage) {
+	s.emitCompletedApplication(mark.ctx, mark.ci, &data.PacketMetadata{Dns: message.metadata}, nil, message)
+}
+func (s *applicationStream) emitCompletedApplication(ctx reassemblyContext, ci gopacket.CaptureInfo, metadata *data.PacketMetadata, completed *types.HTTPMetadata, completedDNS *completedDNSMessage) {
 	metadata.SrcIp, metadata.DstIp = s.netFlow.Src().String(), s.netFlow.Dst().String()
 	metadata.SrcPort, metadata.DstPort = uint32(flowPort(s.tcpFlow.Src())), uint32(flowPort(s.tcpFlow.Dst()))
 	metadata.Transport = "tcp"
@@ -1177,11 +1189,7 @@ func (s *applicationStream) emitApplication(ctx reassemblyContext, ci gopacket.C
 			}
 		}
 	}
-	var completed *types.HTTPMetadata
-	if len(completedHTTP) > 0 {
-		completed = completedHTTP[0]
-	}
-	s.runtime.emitMetadataWithCompletedHTTP(env, metadata, completed, analysisScope)
+	s.runtime.emitCompletedMetadata(env, metadata, completed, completedDNS, analysisScope)
 	s.partial = false
 }
 
@@ -1235,6 +1243,9 @@ func (r *Runtime) observeTCP(source Source, packet gopacket.Packet, timestamp ti
 	}
 	if scope == "" {
 		scope = events.CaptureScopeFull
+	}
+	if r.cfg.DNS != nil && (r.cfg.DNS.UDPOnly || !r.configuredDNSFlow(tcp.TransportFlow())) {
+		return
 	}
 	if r.httpRetention != nil && !r.configuredHTTPFlow(tcp.TransportFlow()) {
 		return

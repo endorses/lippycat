@@ -4173,3 +4173,68 @@ needs configured event ports, completed-hello selection and retained-original
 ownership for shared record headers. Packet-local positive field filters can
 still reject split DNS/TLS input before reconstruction. No new checkbox is marked
 complete on the strength of command projection tests alone.
+
+### Completed DNS event selection
+
+The DNS hunter now installs a dedicated completed-message profile in event mode.
+Capture-eligible TCP fragments reach canonical reconstruction before DNS domain
+predicates run. Configured ports take precedence over competing protocol hints,
+and form an event allowlist; UDP-only also refuses TCP reconstruction. A private
+completion proof accompanies validated UDP messages and length-delimited TCP
+messages. Transported or guessed metadata cannot supply that proof.
+
+Selection evaluates every question name, answer owner and CNAME target, retaining
+the existing first-question event projection. Current applicable DNS and IP
+predicates are alternatives; unrelated active selectors cannot become empty-policy
+allow. DNS output and its tunneling notices share the completed selection gate.
+Other application metadata and competing DHCP/NTP/RADIUS output cannot bypass a
+dedicated DNS profile. Connection and inventory observations remain independent;
+DNS inventory uses configured ports and validates wire structure before decoding.
+
+The typed profile owns its ports and binds ports, UDP-only, session settings,
+empty-policy behavior and capture BPF into event recovery identity. An explicit
+analysis policy must agree with the profile's DNS ports. Packet fallback and
+incompatible HTTP/VoIP/custom processor paths are rejected. The existing physical
+capture epoch, capture lease and serialized policy-publication boundary apply to
+the new path. Unfinished old reconstruction is discarded when policy changes;
+historical accepted spool records retain their original custody. Zero session
+count inherits the established runtime connection bound, without introducing a
+new performance gate.
+
+Before dedicated-profile decoding, an allocation-free structural preflight checks
+all declared sections, complete consumption, name expansion and compression-depth
+bounds, backward compression references, known RDATA lengths and name-bearing
+fields. Unknown RDATA remains opaque. This is structural framing validation, not
+exhaustive semantic enforcement for every DNS RR extension. The existing shared
+raw metadata projection remains in use to preserve canonical answer formatting;
+validated decoded layers separately supply the full selecting name view.
+
+Qualification includes actual hunter capture identity and authenticated event
+transport with split TCP length prefixes, a second-question match, a rejected
+coalesced message and a selected barrier. Runtime tests cover configured ports
+that conflict with SSH/SMTP/HTTP/TLS conventions, UDP-only, all selecting names,
+metadata-only and other-protocol output refusal, malformed wire, independent
+connection/inventory output and notice gating. Hunter tests exercise capture
+lease refusal, current applicable policy, profile ownership, constructor/capability
+rejection, pending/drained spool recovery and unfinished reconstruction across an
+actual policy/session replacement. The manual documents the behavior in English,
+Catalan and German.
+
+The broader DNS tasks remain open: raw packet selection is still packet-local,
+query/response tracking still needs a scoped bounded canonical owner, and DNS
+analysis still lacks producer-wide aggregate retention accounting. The dedicated
+path inherits existing incomplete-buffer, connection and native-page behavior;
+those are not evidence of a new aggregate byte quota. No broad common protocol,
+identity or resource checkbox is checked off by this increment.
+
+Validation for completed DNS event selection:
+`make GOFLAGS=-p=2 test build-matrix verify-no-li` passes, including integration,
+LI suites, supported non-CUDA binary/package partitions, vetting and non-LI
+exclusion. Complete affected event-analysis, hunter and command race suites pass;
+final focused canonical/guard/recovery/transport cases pass three repetitions.
+Hunter-only command and DNS integration tests also pass. The final command port
+parser checks its representable entry count before allocating port descriptors.
+`make manual-check manual` passes with all current messages translated and all
+three editions built; the new DNS content is present in each rendered edition.
+No dependency or wire format changes are introduced. CUDA hardware/link, live NIC
+and native Windows execution are not claimed.

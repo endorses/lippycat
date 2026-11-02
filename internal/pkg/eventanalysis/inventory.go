@@ -91,7 +91,14 @@ func (r *Runtime) unicastEndpoints(flow events.FlowTuple) bool {
 // uses every question and its type/class, not merely the 16-bit transaction ID.
 // A fixed-size digest is retained by conntrack; raw query names are not retained.
 func (r *Runtime) dnsInventoryEvidence(udp *layers.UDP, env events.Envelope, truncated bool) *conntrack.UDPEvidence {
-	if !r.cfg.Policy.Inventory.Enabled || truncated || (udp.SrcPort != 53 && udp.DstPort != 53) || !r.unicastEndpoints(env.Flow) {
+	configured := udp.SrcPort == 53 || udp.DstPort == 53
+	if r.cfg.DNS != nil {
+		configured = r.isDNSPort(uint16(udp.SrcPort)) || r.isDNSPort(uint16(udp.DstPort))
+	}
+	if !r.cfg.Policy.Inventory.Enabled || truncated || !configured || !r.unicastEndpoints(env.Flow) {
+		return nil
+	}
+	if r.cfg.DNS != nil && !validateDNSWire(udp.Payload) {
 		return nil
 	}
 	var message layers.DNS

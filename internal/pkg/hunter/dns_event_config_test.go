@@ -1,0 +1,85 @@
+//go:build hunter || all
+
+package hunter
+
+import (
+	"testing"
+
+	"github.com/endorses/lippycat/internal/pkg/eventconfig"
+	"github.com/stretchr/testify/require"
+)
+
+func dnsEventConfigFixture() *DNSEventConfig { return &DNSEventConfig{Ports: []uint16{18053}} }
+func dnsEventHunterConfig() Config {
+	return Config{HunterID: "dns-edge", ProcessorAddr: "processor:55555", ForwardMode: "events", DNSEvents: dnsEventConfigFixture(), SupportedFilterTypes: []string{"bpf", "ip_address", "dns_domain"}}
+}
+func TestDNSEventConfigOwnsPortsAndBindsPolicyFingerprint(t *testing.T) {
+	original := dnsEventHunterConfig()
+	original.DNSEvents.Ports = []uint16{18054, 18053, 18053}
+	h, err := New(original)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, h.Close()) })
+	require.NotNil(t, h.dnsEventSelector)
+	require.Equal(t, []uint16{18053, 18054}, h.config.DNSEvents.Ports)
+	require.Equal(t, h.config.DNSEvents.Ports, h.config.EventAnalysis.EffectiveDNS().Ports)
+	before := h.eventSessionPolicy("session").AnalysisFingerprint
+	original.DNSEvents.Ports[0] = 53
+	original.DNSEvents.UDPOnly = true
+	require.Equal(t, before, h.eventSessionPolicy("session").AnalysisFingerprint)
+	require.Equal(t, eventconfig.Default().Fingerprint(), (&Hunter{}).eventSessionPolicy("session").AnalysisFingerprint)
+	for _, change := range []func(*Config){func(c *Config) { c.DNSEvents.Ports = []uint16{28053} }, func(c *Config) { c.DNSEvents.UDPOnly = true }, func(c *Config) { c.DNSEvents.MaxSessions = 1 }, func(c *Config) { c.NoFilterPolicy = "allow" }, func(c *Config) { c.BPFFilter = "udp port 18053" }} {
+		cfg := dnsEventHunterConfig()
+		change(&cfg)
+		other, err := New(cfg)
+		require.NoError(t, err)
+		require.NotEqual(t, (&Hunter{config: Config{DNSEvents: dnsEventConfigFixture(), NoFilterPolicy: "deny"}}).dnsEventAnalysisFingerprint("base"), other.dnsEventAnalysisFingerprint("base"))
+		require.NoError(t, other.Close())
+	}
+}
+func TestDNSEventConfigRejectsIncompatibleModesAndPolicyPorts(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(*Config)
+	}{
+		{"packets", func(c *Config) { c.ForwardMode = "packets" }}, {"fallback", func(c *Config) { c.EventFallbackToPackets = true }}, {"voip", func(c *Config) { c.VoIPMode = true }}, {"HTTP events", func(c *Config) { c.HTTPEvents = httpEventConfigFixture() }}, {"HTTP raw", func(c *Config) { c.HTTPPacketProcessorFactory = concreteHTTPFactory }}, {"emptyports", func(c *Config) { c.DNSEvents.Ports = nil }}, {"zeroport", func(c *Config) { c.DNSEvents.Ports = []uint16{0} }}, {"negative sessions", func(c *Config) { c.DNSEvents.MaxSessions = -1 }}, {"policy mismatch", func(c *Config) { policy := eventconfig.Default(); c.EventAnalysis = &policy }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := dnsEventHunterConfig()
+			tc.change(&c)
+			h, err := New(c)
+			require.Error(t, err)
+			require.Nil(t, h)
+		})
+	}
+	c := dnsEventHunterConfig()
+	policy := eventconfig.Default()
+	dns := policy.EffectiveDNS()
+	dns.Ports = []uint16{18053, 18053}
+	policy.DNS = &dns
+	c.EventAnalysis = &policy
+	h, err := New(c)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, h.Close()) })
+	require.Equal(t, []uint16{18053}, h.config.EventAnalysis.EffectiveDNS().Ports)
+	require.Equal(t, 0, h.config.DNSEvents.MaxSessions, "zero inherits the existing runtime connection bound")
+	policy.DNS.Ports[0] = 53
+	require.Equal(t, []uint16{18053}, h.config.EventAnalysis.EffectiveDNS().Ports)
+}
+func TestDNSEventConcreteCatalogAndCustomProcessorFence(t *testing.T) {
+	cfg := dnsEventHunterConfig()
+	cfg.SupportedFilterTypes = append(cfg.SupportedFilterTypes, "http_host", "tls_sni", "radius_username", "email_subject")
+	h, err := New(cfg)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, h.Close()) })
+	af, err := NewApplicationFilter(nil)
+	require.NoError(t, err)
+	t.Cleanup(af.Close)
+	h.applicationFilter = af
+	radius, err := h.finalizeFilterCapabilities()
+	require.NoError(t, err)
+	require.False(t, radius)
+	require.Equal(t, []string{"bpf", "ip_address", "dns_domain"}, h.config.SupportedFilterTypes)
+	h.SetPacketProcessor(catalogPacketProcessor{})
+	_, err = h.finalizeFilterCapabilities()
+	require.ErrorContains(t, err, "completed-message analysis path")
+}

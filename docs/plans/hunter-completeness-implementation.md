@@ -4142,3 +4142,34 @@ empty lines, protobuf serialization and the next transaction after truncation.
 Existing native preview and diagnostic privacy checks also pass. This parser
 correction does not complete SMTP hunter event selection or the broader mail
 checklist item; no additional checkbox is marked complete.
+
+### DNS and TLS command configuration projection
+
+DNS ports, UDP-only capture and the legacy tunneling switch now resolve strict
+native settings using explicit flags, canonical environment, selected YAML and
+defaults. TLS capture ports use the same priority. Port lists reject empty
+components, nondecimal text, zero, out-of-range values and duplicate numeric
+ports. Malformed selected native types and container shapes fail before the
+optional debug listener starts; a valid higher-priority value can override an
+invalid lower-priority leaf. Errors do not echo configured port text.
+
+DNS ports feed both the BPF candidate and the owned canonical DNS event policy.
+Explicit canonical DNS-notice settings preserve precedence over the legacy
+switch. The DNS command no longer publishes a global Viper override, and raw DNS
+analyzer startup consumes the resolved runtime policy. TLS ports feed capture
+BPF and configuration diagnostics. The command README documents the exact
+supported environment names and precedence.
+
+Focused normal and repeated race configuration suites pass. Full hunter command
+tests pass with both `all` and `hunter` build tags. Full email, event-analysis and
+hunter package tests pass with `all`; the initial command-package run exposed a
+nil-policy test fixture during development, corrected before the successful
+final command runs. Existing SMTP preview tests remain green.
+
+This increment does not complete the broad configuration or protocol checklist
+rows. DNS still needs completed-message domain selection before packet filtering,
+a scoped bounded query tracker and integrated resource accounting. TLS still
+needs configured event ports, completed-hello selection and retained-original
+ownership for shared record headers. Packet-local positive field filters can
+still reject split DNS/TLS input before reconstruction. No new checkbox is marked
+complete on the strength of command projection tests alone.

@@ -555,7 +555,7 @@ func (h *Hunter) Start(ctx context.Context) error {
 	}
 
 	// Initialize DNS processor if tunneling detection is enabled
-	if viper.GetBool("dns.detect_tunneling") {
+	if h.config.EventAnalysis.EffectiveDNS().DetectTunneling {
 		h.dnsProcessor = NewDNSProcessor(true)
 		logger.Info("DNS tunneling detection enabled at hunter edge")
 	}

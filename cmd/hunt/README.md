@@ -323,6 +323,20 @@ DNS hunter mode captures and forwards DNS queries/responses to the processor.
 - `--dns-port` - DNS port(s) to capture, comma-separated (default: `53`)
 - `--udp-only` - Capture UDP DNS only (ignore TCP DNS)
 
+DNS command settings use explicit flags, then the named environment variable,
+then YAML, then defaults. Ports must be a comma-separated list of decimal values
+from 1 through 65535; duplicate ports are rejected.
+
+| Flag                 | YAML key               | Environment variable            | Default |
+| -------------------- | ---------------------- | ------------------------------- | ------- |
+| `--dns-port`         | `hunter.dns.ports`     | `LIPPYCAT_HUNTER_DNS_PORTS`     | `53`    |
+| `--udp-only`         | `hunter.dns.udp_only`  | `LIPPYCAT_HUNTER_DNS_UDP_ONLY`  | `false` |
+| `--detect-tunneling` | `dns.detect_tunneling` | `LIPPYCAT_DNS_DETECT_TUNNELING` | `true`  |
+
+Explicit `--dns-notices` / `events.dns.notices` settings retain precedence over
+the legacy tunneling switch. Configured DNS ports apply to capture and canonical
+DNS event analysis. Stream-aware domain selection remains incomplete.
+
 **Example:**
 
 ```bash
@@ -469,6 +483,12 @@ JA3 and JA3S use the hello’s wire legacy version, independently of the adverti
 **TLS-Specific Flags:**
 
 - `--tls-port` - TLS port(s) to capture, comma-separated (default: `443`)
+
+`--tls-port` overrides `LIPPYCAT_HUNTER_TLS_PORTS`, which overrides the YAML key
+`hunter.tls.ports`. The default is `443`. Values must be a comma-separated list
+of decimal ports from 1 through 65535; duplicate ports are rejected. These ports
+control capture. TLS event-analysis ports and stream-aware SNI selection remain
+separate limitations.
 
 **Example:**
 

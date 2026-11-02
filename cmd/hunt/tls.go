@@ -45,13 +45,17 @@ func init() {
 
 	// TLS-specific flags (BPF-level filtering only)
 	// Note: SNI and fingerprint filtering is managed by the processor and pushed to hunters
-	tlsHuntCmd.Flags().StringVar(&hunterTLSPorts, "tls-port", "443", "TLS port(s) to capture, comma-separated (default: 443)")
+	tlsHuntCmd.Flags().StringVar(&hunterTLSPorts, hunterTLSPortsSetting.Flag, hunterTLSPortsSetting.Default, "TLS port(s) to capture, comma-separated (default: 443)")
 
 	// Bind to viper
-	_ = viper.BindPFlag("hunter.tls.ports", tlsHuntCmd.Flags().Lookup("tls-port"))
+	_ = viper.BindPFlag(hunterTLSPortsSetting.Key, tlsHuntCmd.Flags().Lookup(hunterTLSPortsSetting.Flag))
 }
 
 func runTLSHunt(cmd *cobra.Command, args []string) error {
+	effective, err := resolveHunterTLSConfig(viper.GetViper(), cmd.Flags())
+	if err != nil {
+		return err
+	}
 	logger.Info("Starting lippycat in TLS hunter mode")
 
 	_, securityErr := cmdutil.ResolveSecurityTransport(viper.GetViper(), eventPolicyFlags, "hunter", false)
@@ -61,24 +65,19 @@ func runTLSHunt(cmd *cobra.Command, args []string) error {
 
 	// Build TLS filter
 	filterBuilder := tls.NewFilterBuilder()
-	ports, err := tls.ParsePorts(hunterTLSPorts)
-	if err != nil {
-		return fmt.Errorf("invalid --tls-port value: %w", err)
-	}
-
 	common, err := resolveHunterCommonConfig(viper.GetViper(), eventPolicyFlags)
 	if err != nil {
 		return err
 	}
 	baseBPFFilter := common.BPFFilter
 	filterConfig := tls.FilterConfig{
-		Ports:      ports,
+		Ports:      effective.Ports,
 		BaseFilter: baseBPFFilter,
 	}
 	effectiveBPFFilter := filterBuilder.Build(filterConfig)
 
 	logger.Info("TLS BPF filter configured",
-		"ports", hunterTLSPorts,
+		"ports", effective.Ports,
 		"effective_filter", effectiveBPFFilter)
 
 	// Get configuration (reuse flags from parent command)
@@ -118,7 +117,7 @@ func runTLSHunt(cmd *cobra.Command, args []string) error {
 		"hunter_id", config.HunterID,
 		"processor", config.ProcessorAddr,
 		"interfaces", config.Interfaces,
-		"tls_ports", hunterTLSPorts)
+		"tls_ports", effective.Ports)
 
 	// SNI and fingerprint filtering is managed by the processor and pushed to hunters via gRPC.
 	return runCatalogHunterRuntime(config, "tls", hunterRuntimeHooks{})

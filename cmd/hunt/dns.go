@@ -48,8 +48,8 @@ func init() {
 	// DNS-specific flags (BPF-level filtering only)
 	// Note: Application-level domain filtering is managed by the processor and pushed to hunters
 	dnsHuntCmd.Flags().StringVar(&hunterDNSPorts, "dns-port", "53", "DNS port(s) to capture, comma-separated (default: 53)")
-	dnsHuntCmd.Flags().BoolVar(&hunterDNSUDPOnly, "udp-only", false, "Capture UDP DNS only (ignore TCP DNS)")
-	dnsHuntCmd.Flags().BoolVar(&hunterDNSDetectTunneling, "detect-tunneling", true, "Enable DNS tunneling detection at edge")
+	cmdutil.RegisterBoolFlag(dnsHuntCmd.Flags(), &hunterDNSUDPOnly, hunterDNSUDPOnlySetting, "", "Capture UDP DNS only (ignore TCP DNS)")
+	cmdutil.RegisterBoolFlag(dnsHuntCmd.Flags(), &hunterDNSDetectTunneling, hunterDNSTunnelingSetting, "", "Enable DNS tunneling detection at edge")
 
 	// Bind to viper
 	_ = viper.BindPFlag("hunter.dns.ports", dnsHuntCmd.Flags().Lookup("dns-port"))
@@ -65,11 +65,10 @@ func runDNSHunt(cmd *cobra.Command, args []string) error {
 		return securityErr
 	}
 
-	// Build DNS filter
-	filterBuilder := dns.NewFilterBuilder()
-	ports, err := dns.ParsePorts(hunterDNSPorts)
+	// Resolve protocol settings before building the owned runtime candidate.
+	effective, err := resolveHunterDNSConfig(viper.GetViper(), cmd.Flags())
 	if err != nil {
-		return fmt.Errorf("invalid --dns-port value: %w", err)
+		return err
 	}
 
 	common, err := resolveHunterCommonConfig(viper.GetViper(), eventPolicyFlags)
@@ -78,27 +77,32 @@ func runDNSHunt(cmd *cobra.Command, args []string) error {
 	}
 	baseBPFFilter := common.BPFFilter
 	filterConfig := dns.FilterConfig{
-		Ports:      ports,
-		UDPOnly:    hunterDNSUDPOnly,
+		Ports:      effective.Ports,
+		UDPOnly:    effective.UDPOnly,
 		BaseFilter: baseBPFFilter,
 	}
-	effectiveBPFFilter := filterBuilder.Build(filterConfig)
-
-	// Set tunneling detection config for hunter-side DNS analysis
-	detectTunneling := cmdutil.GetBoolConfig("dns.detect_tunneling", hunterDNSDetectTunneling)
-	viper.Set("dns.detect_tunneling", detectTunneling)
-
-	logger.Info("DNS BPF filter configured",
-		"udp_only", hunterDNSUDPOnly,
-		"ports", hunterDNSPorts,
-		"detect_tunneling", detectTunneling,
-		"effective_filter", effectiveBPFFilter)
+	effectiveBPFFilter := dns.NewFilterBuilder().Build(filterConfig)
 
 	// Get configuration (reuse flags from parent command)
 	config, err := buildHunterConfigChecked(protocolHunterConfigSpec("dns", effectiveBPFFilter), common)
 	if err != nil {
 		return err
 	}
+
+	booleans, err := resolveHunterBooleans(viper.GetViper(), cmd.Flags())
+	if err != nil {
+		return err
+	}
+	effective.apply(&config, booleans.dnsNoticesProvided)
+	if err := config.EventAnalysis.Validate(); err != nil {
+		return err
+	}
+
+	logger.Info("DNS BPF filter configured",
+		"udp_only", effective.UDPOnly,
+		"ports", effective.Ports,
+		"detect_tunneling", config.EventAnalysis.EffectiveDNS().DetectTunneling,
+		"effective_filter", effectiveBPFFilter)
 
 	// Validate TLS configuration: CA file required when TLS is enabled
 	if config.TLSEnabled && config.TLSCAFile == "" && !config.TLSSkipVerify {
@@ -131,8 +135,8 @@ func runDNSHunt(cmd *cobra.Command, args []string) error {
 		"hunter_id", config.HunterID,
 		"processor", config.ProcessorAddr,
 		"interfaces", config.Interfaces,
-		"dns_ports", hunterDNSPorts,
-		"udp_only", hunterDNSUDPOnly)
+		"dns_ports", effective.Ports,
+		"udp_only", effective.UDPOnly)
 
 	// Domain filtering is managed by the processor and pushed to hunters via gRPC.
 	return runCatalogHunterRuntime(config, "dns", hunterRuntimeHooks{})

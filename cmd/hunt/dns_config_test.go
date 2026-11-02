@@ -1,0 +1,139 @@
+//go:build hunter || all
+
+package hunt
+
+import (
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/endorses/lippycat/internal/pkg/cmdutil"
+	"github.com/endorses/lippycat/internal/pkg/dns"
+	"github.com/endorses/lippycat/internal/pkg/eventconfig"
+	"github.com/endorses/lippycat/internal/pkg/hunter"
+	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
+	"github.com/spf13/viper"
+	"github.com/stretchr/testify/require"
+)
+
+func hunterDNSConfigFixture(t *testing.T) (*viper.Viper, *pflag.FlagSet) {
+	t.Helper()
+	v := viper.New()
+	flags := pflag.NewFlagSet("dns", pflag.ContinueOnError)
+	for _, env := range []string{hunterDNSPortsSetting.Environment, hunterDNSUDPOnlySetting.Environment, hunterDNSTunnelingSetting.Environment} {
+		t.Setenv(env, "")
+		require.NoError(t, os.Unsetenv(env))
+	}
+	flags.String("dns-port", "53", "")
+	var udp, tunneling bool
+	cmdutil.RegisterBoolFlag(flags, &udp, hunterDNSUDPOnlySetting, "", "")
+	cmdutil.RegisterBoolFlag(flags, &tunneling, hunterDNSTunnelingSetting, "", "")
+	require.NoError(t, v.BindPFlag(hunterDNSPortsSetting.Key, flags.Lookup("dns-port")))
+	require.NoError(t, v.BindPFlag(hunterDNSUDPOnlySetting.Key, flags.Lookup("udp-only")))
+	require.NoError(t, v.BindPFlag(hunterDNSTunnelingSetting.Key, flags.Lookup("detect-tunneling")))
+	return v, flags
+}
+
+func readHunterDNSYAML(t *testing.T, v *viper.Viper, text string) {
+	t.Helper()
+	v.SetConfigType("yaml")
+	require.NoError(t, v.ReadConfig(strings.NewReader(text)))
+}
+
+func TestHunterDNSConfigPrecedenceAndProjection(t *testing.T) {
+	v, flags := hunterDNSConfigFixture(t)
+	got, err := resolveHunterDNSConfig(v, flags)
+	require.NoError(t, err)
+	require.Equal(t, hunterDNSConfig{Ports: []uint16{53}, DetectTunneling: true}, got)
+	readHunterDNSYAML(t, v, "hunter:\n  dns:\n    ports: '5353,5355'\n    udp_only: true\ndns:\n  detect_tunneling: false\n")
+	got, err = resolveHunterDNSConfig(v, flags)
+	require.NoError(t, err)
+	require.Equal(t, hunterDNSConfig{Ports: []uint16{5353, 5355}, UDPOnly: true}, got)
+	t.Setenv(hunterDNSPortsSetting.Environment, "1053")
+	t.Setenv(hunterDNSUDPOnlySetting.Environment, "false")
+	t.Setenv(hunterDNSTunnelingSetting.Environment, "true")
+	got, err = resolveHunterDNSConfig(v, flags)
+	require.NoError(t, err)
+	require.Equal(t, hunterDNSConfig{Ports: []uint16{1053}, DetectTunneling: true}, got)
+	require.NoError(t, flags.Set("dns-port", "2053,3053"))
+	require.NoError(t, flags.Set("udp-only", "true"))
+	require.NoError(t, flags.Set("detect-tunneling", "false"))
+	got, err = resolveHunterDNSConfig(v, flags)
+	require.NoError(t, err)
+	require.Equal(t, hunterDNSConfig{Ports: []uint16{2053, 3053}, UDPOnly: true}, got)
+	var config hunter.Config
+	got.apply(&config, false)
+	require.Equal(t, got.Ports, config.EventAnalysis.EffectiveDNS().Ports)
+	require.False(t, config.EventAnalysis.EffectiveDNS().DetectTunneling)
+	got.Ports[0] = 9999
+	require.Equal(t, uint16(2053), config.EventAnalysis.EffectiveDNS().Ports[0])
+	filter := dns.NewFilterBuilder().Build(dns.FilterConfig{Ports: config.EventAnalysis.EffectiveDNS().Ports, UDPOnly: got.UDPOnly})
+	require.Equal(t, "udp and (port 2053 or port 3053)", filter)
+}
+
+func TestHunterDNSConfigRejectsMalformedSelectedValues(t *testing.T) {
+	for _, text := range []string{"", "0", "65536", "-1", "+53", "53,", ",53", "53,,5353", "53,53", "1e2"} {
+		t.Run("ports_"+text, func(t *testing.T) {
+			v, flags := hunterDNSConfigFixture(t)
+			t.Setenv(hunterDNSPortsSetting.Environment, text)
+			_, err := resolveHunterDNSConfig(v, flags)
+			require.ErrorContains(t, err, hunterDNSPortsSetting.Key)
+			require.NoError(t, flags.Set("dns-port", "53"))
+			_, err = resolveHunterDNSConfig(v, flags)
+			require.NoError(t, err)
+		})
+	}
+	for _, text := range []string{"hunter:\n  dns:\n    ports: [53]\n", "hunter:\n  dns:\n    ports: 53\n", "hunter:\n  dns:\n    ports: null\n", "hunter:\n  dns:\n    udp_only: 1\n", "hunter:\n  dns: false\n", "dns:\n  detect_tunneling: 1\n", "dns:\n  detect_tunneling: null\n"} {
+		t.Run(text, func(t *testing.T) {
+			v, flags := hunterDNSConfigFixture(t)
+			readHunterDNSYAML(t, v, text)
+			_, err := resolveHunterDNSConfig(v, flags)
+			require.Error(t, err)
+		})
+	}
+	for _, setting := range []cmdutil.BoolSetting{hunterDNSUDPOnlySetting, hunterDNSTunnelingSetting} {
+		t.Run(setting.Key, func(t *testing.T) {
+			v, flags := hunterDNSConfigFixture(t)
+			t.Setenv(setting.Environment, "1")
+			_, err := resolveHunterDNSConfig(v, flags)
+			require.ErrorContains(t, err, setting.Key)
+			require.NoError(t, flags.Set(setting.Flag, "false"))
+			_, err = resolveHunterDNSConfig(v, flags)
+			require.NoError(t, err)
+			require.Error(t, flags.Set(setting.Flag, "1"))
+		})
+	}
+}
+
+func TestHunterDNSConfigPreservesCanonicalNoticeChoice(t *testing.T) {
+	for _, canonical := range []bool{false, true} {
+		policyConfig := eventconfig.Default()
+		config := hunter.Config{EventAnalysis: &policyConfig}
+		policy := config.EventAnalysis.EffectiveDNS()
+		policy.DetectTunneling = canonical
+		config.EventAnalysis.DNS = &policy
+		hunterDNSConfig{Ports: []uint16{1053}, DetectTunneling: !canonical}.apply(&config, true)
+		require.Equal(t, canonical, config.EventAnalysis.EffectiveDNS().DetectTunneling)
+		require.Equal(t, []uint16{1053}, config.EventAnalysis.EffectiveDNS().Ports)
+	}
+}
+
+func TestHunterDNSConfigRejectsBeforeDebugSetup(t *testing.T) {
+	for _, text := range []string{"hunter:\n  dns:\n    ports: '0'\n", "hunter:\n  dns:\n    udp_only: 1\n", "dns:\n  detect_tunneling: null\n"} {
+		t.Run(text, func(t *testing.T) {
+			v, flags := hunterDNSConfigFixture(t)
+			readHunterDNSYAML(t, v, text)
+			command := &cobra.Command{Use: "dns"}
+			command.Flags().AddFlagSet(flags)
+			previous, previousCommand := *viper.GetViper(), dnsHuntCmd
+			t.Cleanup(func() { *viper.GetViper(), dnsHuntCmd = previous, previousCommand })
+			*viper.GetViper(), dnsHuntCmd = *v, command
+			viper.Set("hunter.debug_listen", "0.0.0.0:0")
+			err := HuntCmd.PersistentPreRunE(command, nil)
+			require.Error(t, err)
+			require.Contains(t, err.Error(), "dns.")
+			require.NotContains(t, err.Error(), "debug")
+		})
+	}
+}

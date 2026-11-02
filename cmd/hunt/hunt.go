@@ -34,6 +34,16 @@ Example:
   lc hunt --processor 192.168.1.100:55555 --interface eth0
   lc hunt --processor processor:55555 --id edge-01`,
 	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
+		if cmd == dnsHuntCmd {
+			if _, err := resolveHunterDNSConfig(viper.GetViper(), cmd.Flags()); err != nil {
+				return err
+			}
+		}
+		if cmd == tlsHuntCmd {
+			if _, err := resolveHunterTLSConfig(viper.GetViper(), cmd.Flags()); err != nil {
+				return err
+			}
+		}
 		if cmd == emailHuntCmd {
 			if _, err := resolveHunterEmailConfig(viper.GetViper(), cmd.Flags()); err != nil {
 				return err

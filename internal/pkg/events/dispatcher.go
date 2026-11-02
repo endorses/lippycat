@@ -15,6 +15,12 @@ import (
 var ErrDispatcherStarted = errors.New("event dispatcher already started")
 
 type Config struct {
+	// OnTerminalError receives the first terminal sink or reported assignment
+	// failure after admission is fenced and before error logging. It runs on a
+	// sink worker or producer caller, after relevant admission locks are released.
+	// It must return promptly, must not block, and must not call Stop or Close.
+	OnTerminalError func(error)
+
 	QueueSize       int
 	SinkQueueSize   int
 	DropPolicy      DropPolicy
@@ -25,6 +31,33 @@ type Config struct {
 
 type IdentityAssigner interface {
 	Assign(Event) Event
+}
+
+// AssignmentErrorReporter optionally identifies a terminal failure after an
+// assigner could not provide valid delivery identity.
+type AssignmentErrorReporter interface{ AssignmentError() error }
+
+// fenceTerminal selects the first failure. Notifications are delivered only
+// after admission locks are released (or directly on a sink worker).
+func (d *Dispatcher) fenceTerminal(err error) error {
+	if err != nil && d.terminal.CompareAndSwap(false, true) {
+		return err
+	}
+	return nil
+}
+func (d *Dispatcher) notifyTerminal(err error) {
+	if err != nil && d.cfg.OnTerminalError != nil {
+		d.cfg.OnTerminalError(err)
+	}
+}
+func (d *Dispatcher) assignmentFailure(input Event) error {
+	if !supportsIdentityAssignment(input) {
+		return nil
+	}
+	if reporter, ok := d.cfg.Producer.(AssignmentErrorReporter); ok {
+		return d.fenceTerminal(reporter.AssignmentError())
+	}
+	return nil
 }
 
 type DropPolicy string
@@ -167,19 +200,27 @@ func (d *Dispatcher) Start(ctx context.Context) error {
 // It neither publishes the event nor grants authority to invoke an action.
 // Assign preserves already valid identities, so later queue admission is stable.
 func (d *Dispatcher) AssignIdentity(ev Event) Event {
+	var terminalErr error
+	defer func() { d.notifyTerminal(terminalErr) }()
 	if isNilEvent(ev) {
 		return nil
 	}
 	d.admissionMu.Lock()
 	defer d.admissionMu.Unlock()
 	if d.cfg.Producer != nil {
-		return d.cfg.Producer.Assign(ev)
+		assigned := d.cfg.Producer.Assign(ev)
+		if isNilEvent(assigned) || !hasDeliveryIdentity(assigned.Envelope()) {
+			terminalErr = d.assignmentFailure(ev)
+		}
+		return assigned
 	}
 	return ev
 }
 
 // Enqueue never waits for a sink or for queue space.
 func (d *Dispatcher) Enqueue(ev Event) bool {
+	var terminalErr error
+	defer func() { d.notifyTerminal(terminalErr) }()
 	if isNilEvent(ev) {
 		return false
 	}
@@ -192,8 +233,10 @@ func (d *Dispatcher) Enqueue(ev Event) bool {
 	d.admissionMu.Lock()
 	defer d.admissionMu.Unlock()
 	if d.cfg.Producer != nil {
+		input := ev
 		ev = d.cfg.Producer.Assign(ev)
 		if isNilEvent(ev) || !hasDeliveryIdentity(ev.Envelope()) {
+			terminalErr = d.assignmentFailure(input)
 			d.dropped.Add(1)
 			return false
 		}
@@ -221,6 +264,8 @@ func (d *Dispatcher) Enqueue(ev Event) bool {
 // It returns false without admitting any event when the queue lacks capacity.
 // This is used by transports whose ACK boundary is whole-batch queue admission.
 func (d *Dispatcher) EnqueueBatch(input []Event) bool {
+	var terminalErr error
+	defer func() { d.notifyTerminal(terminalErr) }()
 	if len(input) == 0 {
 		return true
 	}
@@ -237,8 +282,10 @@ func (d *Dispatcher) EnqueueBatch(input []Event) bool {
 			return false
 		}
 		if d.cfg.Producer != nil {
+			original := event
 			event = d.cfg.Producer.Assign(event)
 			if isNilEvent(event) || !hasDeliveryIdentity(event.Envelope()) {
+				terminalErr = d.assignmentFailure(original)
 				return false
 			}
 		}
@@ -378,8 +425,9 @@ func (d *Dispatcher) runSink(reg *registration) {
 		if err != nil {
 			var terminal terminalSinkError
 			if errors.As(err, &terminal) && terminal.TerminalSinkError() {
-				d.terminal.Store(true)
+				first := d.fenceTerminal(err)
 				failed = true
+				d.notifyTerminal(first)
 			}
 			// Publish the admission boundary before reporting the failure. A
 			// logger may block, and observers of SinkErrors must already see

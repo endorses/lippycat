@@ -100,15 +100,15 @@ func (h *Hunter) reliablePacketStreamFactory() func(context.Context, context.Con
 func (h *Hunter) retainPacketBatch(batch *pipeline.PacketBatch) error {
 	wire, err := grpcadapter.ToPacketBatch(batch)
 	if err != nil {
-		h.cancel()
+		h.failTerminal(fmt.Errorf("encode retained raw packet batch: %w", err))
 		return err
 	}
 	result, err := h.packetSpool.Enqueue(wire)
 	if err != nil && !result.Committed {
 		// An unaccounted/uncertain storage failure stops production. Enforcing a
 		// configured retention policy returns a committed drop/loss record.
+		h.failTerminal(fmt.Errorf("retain raw packet batch: %w", err))
 		logger.Error("Raw packet retention fault; stopping hunter", "error", err)
-		h.cancel()
 	}
 	if result.Dropped {
 		h.statsCollector.IncrementDropped(uint64(len(batch.Packets)))
@@ -141,9 +141,11 @@ func (h *Hunter) startReliablePacketProducer() {
 				quiesceCtx, cancel := context.WithTimeout(h.ctx, h.config.Failover.AttemptTimeout)
 				err := h.packetProducer.WithCaptureBoundary(func() error { return h.filterManager.QuiesceExpiredPolicy(quiesceCtx) })
 				cancel()
-				if err != nil && h.ctx.Err() == nil {
-					logger.Error("Unable to stop expired capture policy", "error", err)
-					h.cancel()
+				if err != nil {
+					h.failPolicyBoundary(fmt.Errorf("stop expired capture policy: %w", err))
+					if h.hasTerminalFault() {
+						logger.Error("Unable to stop expired capture policy", "error", err)
+					}
 					return
 				}
 			}
@@ -154,11 +156,13 @@ func (h *Hunter) startReliablePacketProducer() {
 func (h *Hunter) closeReliablePackets() {
 	if h.packetProducer != nil {
 		if err := h.packetProducer.Close(); err != nil {
+			h.failPolicyBoundary(fmt.Errorf("close raw packet producer: %w", err))
 			logger.Error("Close raw packet producer", "error", err)
 		}
 	}
 	if h.packetSpool != nil {
 		if err := h.packetSpool.Close(); err != nil {
+			h.failTerminal(fmt.Errorf("close raw packet spool: %w", err))
 			logger.Error("Close raw packet spool", "error", err)
 		}
 	}
@@ -210,6 +214,7 @@ func (h *Hunter) ApplyCaptureSnapshot(encoded []byte, apply func() error) error 
 	ctx, cancel := context.WithTimeout(h.ctx, h.config.Failover.AttemptTimeout)
 	defer cancel()
 	if err := h.captureManager.Quiesce(ctx); err != nil {
+		h.failPolicyBoundary(err)
 		return err
 	}
 	buffer := h.captureManager.GetPacketBuffer()
@@ -219,6 +224,7 @@ func (h *Hunter) ApplyCaptureSnapshot(encoded []byte, apply func() error) error 
 		for buffer.Snapshot().TotalLength() > 0 {
 			select {
 			case <-ctx.Done():
+				h.failPolicyBoundary(ctx.Err())
 				return ctx.Err()
 			case <-ticker.C:
 			}

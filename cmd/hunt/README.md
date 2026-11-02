@@ -94,6 +94,14 @@ Raw packet forwarding and remote packet subscriptions negotiate support for eith
 
 Packets outside the selected width are rejected. Ordinary forwarding counts these rejections as packet loss; reliable raw batches remain retained and pending under the configured retention rules. Numeric preservation does not guarantee a decoder or virtual-interface support for that link type.
 
+### Terminal failures
+
+A terminal hunter producer, storage or setup failure preserves its first cause before shutdown begins. The hunter returns that cause after capture, workers and stores finish cleanup. Later failures or healthy processor acknowledgements do not clear it. Any heartbeat still sent reports `ERROR` ahead of `STOPPING` or queue/drop warnings.
+
+Committed losses under configured retention policies and ordinary user cancellation are nonfatal. Cancellation during a policy transition is benign only when no storage failure accompanies it. Terminal event-sink faults and live event-producer sequence exhaustion stop the run. Sequences never wrap and identities are never fabricated; the final valid identity remains eligible to drain.
+
+Shutdown may close the heartbeat stream before a final `ERROR` reaches the processor. Inspect local exit errors and logs; remote status does not guarantee the terminal cause, freshness or transport generation. Not every capture failure after readiness is yet propagated through this terminal path.
+
 ## Forwarding Modes
 
 `--forward-mode packets` is the compatibility default. It sends selected raw

@@ -186,6 +186,8 @@ type Hunter struct {
 	// Control
 	ctx             context.Context
 	cancel          context.CancelFunc
+	healthMu        sync.RWMutex
+	terminalFault   error
 	wg              sync.WaitGroup
 	eventRuntime    *eventanalysis.Runtime
 	eventDispatcher *events.Dispatcher
@@ -439,11 +441,18 @@ func (h *Hunter) SetPacketProcessor(processor forwarding.PacketProcessor) {
 }
 
 // Start begins hunter operation
-func (h *Hunter) Start(ctx context.Context) error {
+func (h *Hunter) Start(ctx context.Context) (runErr error) {
 	if err := h.beginRun(); err != nil {
 		return err
 	}
 	defer h.finishRun()
+	// Registered before resource cleanup so the final result observes faults
+	// raised by owners while cancellation and cleanup are being joined.
+	defer func() {
+		if err := h.terminalError(); err != nil {
+			runErr = err
+		}
+	}()
 	h.ctx, h.cancel = context.WithCancel(ctx)
 	defer h.cancel()
 	defer h.closeReliablePackets()
@@ -452,12 +461,14 @@ func (h *Hunter) Start(ctx context.Context) error {
 	if h.mediaRules != nil {
 		defer func() {
 			if err := h.mediaRules.store.Close(); err != nil {
+				h.failTerminal(fmt.Errorf("close temporary hunter media rules: %w", err))
 				logger.Error("Close temporary hunter media rules", "error", err)
 			}
 		}()
 	}
 	defer func() {
 		if err := h.filterManager.CloseSharedPolicy(); err != nil {
+			h.failTerminal(fmt.Errorf("close hunter shared policy: %w", err))
 			logger.Error("Failed to close hunter shared policy", "error", err)
 		}
 	}()
@@ -465,7 +476,7 @@ func (h *Hunter) Start(ctx context.Context) error {
 	logger.Info("Hunter starting", "hunter_id", h.config.HunterID)
 	if h.config.ForwardMode == "events" {
 		if err := h.initializeEventForwarding(); err != nil {
-			return err
+			return h.startError(err)
 		}
 		defer func() {
 			h.eventMu.Lock()
@@ -475,11 +486,13 @@ func (h *Hunter) Start(ctx context.Context) error {
 			}
 			if h.eventDispatcher != nil {
 				if err := h.eventDispatcher.Close(context.Background()); err != nil {
+					h.failTerminal(fmt.Errorf("close hunter event dispatcher: %w", err))
 					logger.Error("Failed to close hunter event dispatcher", "error", err)
 				}
 			}
 			if h.eventSpool != nil {
 				if err := h.eventSpool.Close(); err != nil {
+					h.failTerminal(fmt.Errorf("close hunter event spool: %w", err))
 					logger.Error("Failed to close hunter event spool", "error", err)
 				}
 			}
@@ -513,13 +526,13 @@ func (h *Hunter) Start(ctx context.Context) error {
 	appFilter, err := NewApplicationFilter(gpuConfig)
 	if err != nil {
 		if h.config.MediaAdmission != nil || h.config.FilterPolicy.Owner == "li" {
-			return fmt.Errorf("initialize required admission selection filter: %w", err)
+			return h.startError(fmt.Errorf("initialize required admission selection filter: %w", err))
 		}
 		logger.Warn("Failed to initialize application filter, continuing without it", "error", err)
 	} else {
 		h.applicationFilter = appFilter
 		if err := appFilter.SetSourceID(h.config.HunterID); err != nil {
-			return err
+			return h.startError(err)
 		}
 
 		appFilter.SetNoFilterPolicy(NoFilterPolicy(h.config.NoFilterPolicy))
@@ -534,12 +547,13 @@ func (h *Hunter) Start(ctx context.Context) error {
 			if err := appFilter.SetAdmissionObserver(func(prefixes []netip.Prefix, noFilters bool) error {
 				return h.config.MediaAdmission.UpdateSelectors(h.ctx, prefixes, noFilters)
 			}); err != nil {
+				failure := h.startError(fmt.Errorf("initialize admission packet selectors: %w", err))
 				appFilter.Close()
-				return fmt.Errorf("initialize admission packet selectors: %w", err)
+				return failure
 			}
 		}
 		if err := appFilter.SetHTTPSelectionEnabled(h.hasConcreteHTTPSelection()); err != nil {
-			return err
+			return h.startError(err)
 		}
 		// Wire up application filter to filter manager for hot-reload
 		h.filterManager.SetApplicationFilterUpdater(appFilter)
@@ -562,7 +576,7 @@ func (h *Hunter) Start(ctx context.Context) error {
 
 	radiusIngress, err := h.finalizeFilterCapabilities()
 	if err != nil {
-		return err
+		return h.startError(err)
 	}
 
 	// Initialize DNS processor if tunneling detection is enabled
@@ -583,7 +597,7 @@ func (h *Hunter) Start(ctx context.Context) error {
 	// A waiting shared-policy hunter establishes authenticated policy before
 	// opening capture. Its stable queue can already serve transport readiness.
 	if err := h.captureManager.PrepareBuffer(); err != nil {
-		return err
+		return h.startError(err)
 	}
 	defer h.captureManager.Stop()
 	defer func() {
@@ -593,6 +607,7 @@ func (h *Hunter) Start(ctx context.Context) error {
 		// owner remains alive. Join only after connection callbacks finish,
 		// since policy callbacks can themselves hold the capture lifecycle lock.
 		if err := h.captureManager.Quiesce(context.Background()); err != nil {
+			h.failTerminal(fmt.Errorf("join hunter capture ownership: %w", err))
 			logger.Error("Join hunter capture ownership", "error", err)
 		}
 	}()
@@ -625,13 +640,14 @@ func (h *Hunter) Start(ctx context.Context) error {
 	h.startReliablePacketProducer()
 	if captureStarted {
 		if err := h.captureManager.Start(h.filterManager.GetFilters()); err != nil {
-			return fmt.Errorf("failed to start capture: %w", err)
+			return h.startError(fmt.Errorf("failed to start capture: %w", err))
 		}
 	}
 
 	// Create and start connection manager (handles initial connect and reconnections)
 	h.connectionManager = connection.New(
 		connection.Config{
+			HasTerminalFault:   h.hasTerminalFault,
 			APIKey:             h.config.APIKey,
 			OpenPacketStream:   h.reliablePacketStreamFactory(),
 			OpenMediaRules:     h.openMediaRules,
@@ -697,9 +713,10 @@ func (h *Hunter) Start(ctx context.Context) error {
 		case <-h.filterManager.SharedReady():
 		}
 		if err := h.captureManager.Start(h.filterManager.GetFilters()); err != nil {
-			h.cancel()
+			failure := fmt.Errorf("start capture after shared policy: %w", err)
+			h.failPolicyBoundary(failure)
 			h.wg.Wait()
-			return fmt.Errorf("start capture after shared policy: %w", err)
+			return failure
 		}
 	}
 	if h.eventRuntime != nil {
@@ -743,10 +760,8 @@ func (h *Hunter) resumeEventsAfterExhaustedDrain(lastBatch uint64) {
 	for {
 		status := h.eventSpool.Status()
 		if err := exhaustedRecoveryStatusError(status); err != nil {
+			h.failTerminal(fmt.Errorf("recover exhausted event producer: %w", err))
 			logger.Error("Exhausted event producer cannot continue durable recovery", "error", err)
-			if h.cancel != nil {
-				h.cancel()
-			}
 			return
 		}
 		if !h.eventSpool.HasPending() {
@@ -755,10 +770,8 @@ func (h *Hunter) resumeEventsAfterExhaustedDrain(lastBatch uint64) {
 		if status.PendingLosses > 0 && lastBatch != ^uint64(0) {
 			result, err := h.eventForwarder.FlushPendingLosses(lastBatch+1, 1)
 			if recoveryErr := exhaustedRecoveryPublicationError(result, err); recoveryErr != nil {
+				h.failTerminal(fmt.Errorf("publish recovered terminal event losses: %w", recoveryErr))
 				logger.Error("Failed to publish recovered terminal event losses", "error", recoveryErr)
-				if h.cancel != nil {
-					h.cancel()
-				}
 				return
 			}
 			if result.Stored {
@@ -770,10 +783,8 @@ func (h *Hunter) resumeEventsAfterExhaustedDrain(lastBatch uint64) {
 			}
 		}
 		if status.PendingRecords == 0 && status.PendingLosses > 0 {
+			h.failTerminal(errEventLossSequenceExhausted)
 			logger.Error("Exhausted event producer drained its final carrier but exact pending loss coverage cannot be assigned another batch sequence", "pending_loss_records", status.PendingLosses)
-			if h.cancel != nil {
-				h.cancel()
-			}
 			return
 		}
 		select {
@@ -795,10 +806,8 @@ func (h *Hunter) resumeEventsAfterExhaustedDrain(lastBatch uint64) {
 	}
 	if err != nil {
 		h.eventMu.Unlock()
+		h.failTerminal(fmt.Errorf("rotate exhausted event producer: %w", err))
 		logger.Error("Failed to rotate exhausted event producer after draining final batch", "error", err)
-		if h.cancel != nil {
-			h.cancel()
-		}
 		return
 	}
 	h.eventForwarder, h.eventDispatcher, h.eventRuntime = forwarder, dispatcher, runtime
@@ -963,7 +972,7 @@ func (h *Hunter) newEventPipeline(spool *eventspool.Spool, producer *events.Prod
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	dispatcher, err := events.NewDispatcher(events.Config{QueueSize: 1024, SinkQueueSize: 1024, DropPolicy: events.DropNew, Producer: producer})
+	dispatcher, err := events.NewDispatcher(events.Config{QueueSize: 1024, SinkQueueSize: 1024, DropPolicy: events.DropNew, Producer: producer, OnTerminalError: h.failTerminal})
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -1070,7 +1079,9 @@ func (h *Hunter) ApplyPolicyChangeWithHistoricalReplay(apply func() error, start
 	boundaryCtx, boundaryCancel := context.WithTimeout(h.ctx, 30*time.Second)
 	defer boundaryCancel()
 	if err := h.captureManager.Quiesce(boundaryCtx); err != nil {
-		return fmt.Errorf("quiesce capture before policy change: %w", err)
+		failure := fmt.Errorf("quiesce capture before policy change: %w", err)
+		h.failPolicyBoundary(failure)
+		return failure
 	}
 	if buffer := h.captureManager.GetPacketBuffer(); buffer != nil {
 		emptySamples := 0
@@ -1082,10 +1093,9 @@ func (h *Hunter) ApplyPolicyChangeWithHistoricalReplay(apply func() error, start
 			}
 			select {
 			case <-boundaryCtx.Done():
-				if h.cancel != nil {
-					h.cancel()
-				}
-				return fmt.Errorf("drain captured packets before policy change: %w", boundaryCtx.Err())
+				failure := fmt.Errorf("drain captured packets before policy change: %w", boundaryCtx.Err())
+				h.failPolicyBoundary(failure)
+				return failure
 			case <-time.After(time.Millisecond):
 			}
 		}
@@ -1095,18 +1105,16 @@ func (h *Hunter) ApplyPolicyChangeWithHistoricalReplay(apply func() error, start
 	h.eventRuntime.Close()
 	drainCtx := boundaryCtx
 	if err := h.eventDispatcher.Close(drainCtx); err != nil {
-		if h.cancel != nil {
-			h.cancel()
-		}
-		return fmt.Errorf("flush event session before policy change: %w", err)
+		failure := fmt.Errorf("flush event session before policy change: %w", err)
+		h.failPolicyBoundary(failure)
+		return failure
 	}
 	h.sampleEventQueueLosses(h.eventDispatcher)
 	if startReplay != nil && h.eventSpool.HasPending() {
 		if err := startReplay(); err != nil {
-			if h.cancel != nil {
-				h.cancel()
-			}
-			return fmt.Errorf("start fenced historical event replay: %w", err)
+			failure := fmt.Errorf("start fenced historical event replay: %w", err)
+			h.failPolicyBoundary(failure)
+			return failure
 		}
 	}
 	ticker := time.NewTicker(10 * time.Millisecond)
@@ -1114,38 +1122,32 @@ func (h *Hunter) ApplyPolicyChangeWithHistoricalReplay(apply func() error, start
 	for h.eventSpool.HasPending() {
 		select {
 		case <-drainCtx.Done():
-			if h.cancel != nil {
-				h.cancel()
-			}
-			return fmt.Errorf("drain event spool before policy change: %w", drainCtx.Err())
+			failure := fmt.Errorf("drain event spool before policy change: %w", drainCtx.Err())
+			h.failPolicyBoundary(failure)
+			return failure
 		case <-ticker.C:
 		}
 	}
 	producer, err := events.NewLiveProducer(h.config.HunterID)
 	if err != nil {
-		if h.cancel != nil {
-			h.cancel()
-		}
+		h.failTerminal(err)
 		return err
 	}
 	if err := h.eventSpool.ResetSession(h.eventSessionPolicy(producer.SessionID())); err != nil {
-		if h.cancel != nil {
-			h.cancel()
-		}
+		h.failTerminal(err)
 		return err
 	}
 	forwarder, dispatcher, runtime, err := h.newEventPipeline(h.eventSpool, producer, 1)
 	if err != nil {
-		if h.cancel != nil {
-			h.cancel()
-		}
+		h.failPolicyBoundary(err)
 		return err
 	}
 	if err := apply(); err != nil {
+		h.failPolicyBoundary(err)
 		runtime.Close()
-		_ = dispatcher.Close(context.Background())
-		if h.cancel != nil {
-			h.cancel()
+		if closeErr := dispatcher.Close(context.Background()); closeErr != nil {
+			h.failTerminal(fmt.Errorf("close uninstalled event pipeline: %w", closeErr))
+			logger.Error("Close uninstalled event pipeline after policy failure", "error", closeErr)
 		}
 		return err
 	}
@@ -1173,8 +1175,8 @@ func (h *Hunter) CreateForwardingManager(connCtx context.Context, stream data.Da
 		var err error
 		config, err = h.reliableSenderConfig(stream)
 		if err != nil {
+			h.failTerminal(fmt.Errorf("construct reliable raw sender: %w", err))
 			logger.Error("Cannot construct reliable raw sender", "error", err)
-			h.cancel()
 			config.ExternalProducer = true
 		}
 	}

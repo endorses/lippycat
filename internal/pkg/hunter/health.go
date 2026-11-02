@@ -1,0 +1,80 @@
+//go:build hunter || all
+
+package hunter
+
+import (
+	"context"
+	"errors"
+)
+
+var errEventLossSequenceExhausted = errors.New("exhausted event producer cannot assign remaining exact loss coverage another batch sequence")
+
+// failTerminal preserves the first run-owned failure before waking cancellation
+// observers. It never joins workers or touches capture, policy or spool state,
+// so a sink or ownership-boundary callback can use it without reentering them.
+func (h *Hunter) failTerminal(err error) {
+	if err == nil {
+		return
+	}
+	h.healthMu.Lock()
+	if h.terminalFault == nil {
+		h.terminalFault = err
+	}
+	h.healthMu.Unlock()
+	if h.cancel != nil {
+		h.cancel()
+	}
+}
+
+func (h *Hunter) terminalError() error {
+	h.healthMu.RLock()
+	defer h.healthMu.RUnlock()
+	return h.terminalFault
+}
+
+// Health polling reads only the latched cause. In particular it must not renew
+// a capture lease, sample a spool destructively or change delivery ownership.
+func (h *Hunter) hasTerminalFault() bool { return h.terminalError() != nil }
+
+// Policy boundaries can be interrupted by the caller's normal shutdown. A
+// joined storage failure still counts as a fault even if cancellation is also
+// present; only a tree containing exclusively cancellation causes is benign.
+func (h *Hunter) failPolicyBoundary(err error) {
+	if h.ctx != nil && h.ctx.Err() != nil && onlyCancellation(err) {
+		return
+	}
+	h.failTerminal(err)
+}
+
+// Capture synchronous setup failure before deferred cleanup can report a later
+// error. Preserve the original returned error and ordinary cancellation result.
+func (h *Hunter) startError(err error) error {
+	h.failPolicyBoundary(err)
+	return err
+}
+
+func onlyCancellation(err error) bool {
+	if err == nil {
+		return false
+	}
+	if terminal, ok := err.(interface{ TerminalSinkError() bool }); ok && terminal.TerminalSinkError() {
+		return false
+	}
+	switch wrapped := err.(type) {
+	case interface{ Unwrap() []error }:
+		causes := wrapped.Unwrap()
+		if len(causes) == 0 {
+			return false
+		}
+		for _, cause := range causes {
+			if !onlyCancellation(cause) {
+				return false
+			}
+		}
+		return true
+	case interface{ Unwrap() error }:
+		return onlyCancellation(wrapped.Unwrap())
+	default:
+		return err == context.Canceled || err == context.DeadlineExceeded
+	}
+}

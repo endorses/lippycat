@@ -41315,3 +41315,23 @@ msgstr "In Statistics im Remotemodus zeigt **Hunter stage losses** für jeden Hu
 #: src/part4-administration/cli-admin.md
 msgid "`show hunter`, `show topology`, and `list hunters` expose `capture_losses`, `analysis_losses`, `queue_losses`, `unsupported_kind_losses`, and `transport_losses` inside each available hunter `stats` object, including zero counters. The sibling `source_stats_reported` is `true` after a source stats report and `false` when the source has not reported; `stats` may still contain processor-owned values. An omitted flag means source availability is unknown with an older peer; a missing stats object appears as `stats: null`. Availability does not prove freshness or capture generation. These stage counts can overlap and use different units; analysis counts reported analysis opportunities or refusals. Do not sum them as packet loss or derive percentages or health from them."
 msgstr "`show hunter`, `show topology` und `list hunters` geben `capture_losses`, `analysis_losses`, `queue_losses`, `unsupported_kind_losses` und `transport_losses` im jeweiligen verfügbaren `stats`-Objekt eines Hunters aus, einschließlich Nullwerten. Das gleichrangige Feld `source_stats_reported` ist nach einer Statistikmeldung der Quelle `true` und ohne Quellenmeldung `false`; `stats` kann weiterhin prozessoreigene Werte enthalten. Ein fehlendes Kennzeichen bedeutet bei einer älteren Gegenstelle unbekannte Quellenverfügbarkeit; ein fehlendes Statistikobjekt erscheint als `stats: null`. Die Verfügbarkeit belegt weder die Aktualität noch die Mitschnittgeneration. Diese Stufenzähler können sich überschneiden und unterschiedliche Einheiten verwenden; der Analysezähler zählt gemeldete Analysegelegenheiten oder Ablehnungen. Addieren Sie sie nicht als Paketverluste und leiten Sie daraus weder Prozentsätze noch einen Zustandswert ab."
+
+
+#: src/part3-distributed/hunt.md
+msgid "Terminal Failures"
+msgstr "Endgültige Fehler"
+
+
+#: src/part3-distributed/hunt.md src/part4-administration/operations.md
+msgid "A terminal hunter producer, storage or setup failure preserves its first cause before shutdown begins. The hunter returns that cause after capture, workers and stores finish cleanup. Later failures or healthy processor acknowledgements do not clear it. Any heartbeat still sent reports `ERROR` ahead of `STOPPING` or queue/drop warnings."
+msgstr "Bei einem endgültigen Fehler des Hunter-Produzenten, des Speichers oder der Einrichtung bleibt die erste Ursache vor Beginn des Herunterfahrens erhalten. Der Hunter gibt diese Ursache zurück, nachdem Paketerfassung, Worker und Speicher bereinigt wurden. Spätere Fehler oder Bestätigungen eines gesunden Prozessors löschen sie nicht. Noch gesendete Heartbeats melden `ERROR` mit Vorrang vor `STOPPING` oder Warteschlangen-/Verlustwarnungen."
+
+
+#: src/part3-distributed/hunt.md src/part4-administration/operations.md
+msgid "Committed losses under configured retention policies and ordinary user cancellation are nonfatal. Cancellation during a policy transition is benign only when no storage failure accompanies it. Terminal event-sink faults and live event-producer sequence exhaustion stop the run. Sequences never wrap and identities are never fabricated; the final valid identity remains eligible to drain."
+msgstr "Festgeschriebene Verluste gemäß den konfigurierten Aufbewahrungsregeln und ein gewöhnlicher Abbruch durch den Benutzer sind nicht fatal. Ein Abbruch während eines Richtlinienwechsels ist nur dann unkritisch, wenn kein Speicherfehler hinzukommt. Endgültige Fehler einer Ereignissenke und ein erschöpfter Sequenzraum eines laufenden Ereignisproduzenten beenden den Lauf. Sequenzen laufen niemals über und Identitäten werden niemals erfunden; die letzte gültige Identität kann weiterhin zugestellt werden."
+
+
+#: src/part3-distributed/hunt.md src/part4-administration/operations.md
+msgid "Shutdown may close the heartbeat stream before a final `ERROR` reaches the processor. Inspect local exit errors and logs; remote status does not guarantee the terminal cause, freshness or transport generation. Not every capture failure after readiness is yet propagated through this terminal path."
+msgstr "Beim Herunterfahren kann der Heartbeat-Stream schließen, bevor ein abschließendes `ERROR` den Prozessor erreicht. Prüfen Sie lokale Fehler beim Beenden und Protokolle; der entfernte Status garantiert weder die endgültige Ursache noch Aktualität oder Transportgeneration. Noch werden nicht alle Fehler der Paketerfassung nach der Bereitschaft über diesen Fehlerpfad weitergegeben."

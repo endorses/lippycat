@@ -37,6 +37,8 @@ import (
 
 // Config contains connection manager configuration
 type Config struct {
+	// HasTerminalFault observes the run owner without mutating its state.
+	HasTerminalFault func() bool
 	ProcessorAddr    string
 	Processors       []failover.Endpoint
 	Failover         failover.Config
@@ -159,6 +161,8 @@ type Manager struct {
 
 	// Test seams for the bounded sender shutdown path. Production uses the
 	// defaults below.
+	// Test clock, set before workers start; nil preserves the production ticker.
+	heartbeatTicks      <-chan time.Time
 	forwardingExitGrace time.Duration
 	closeDataTransport  func() error
 }
@@ -1095,8 +1099,12 @@ func (m *Manager) sendHeartbeats() {
 		return
 	}
 
-	ticker := time.NewTicker(5 * time.Second)
-	defer ticker.Stop()
+	ticks := m.heartbeatTicks
+	if ticks == nil {
+		ticker := time.NewTicker(5 * time.Second)
+		defer ticker.Stop()
+		ticks = ticker.C
+	}
 
 	logger.Info("Heartbeat stream established")
 
@@ -1152,7 +1160,7 @@ func (m *Manager) sendHeartbeats() {
 			m.markGenerationDisconnected(generation)
 			return
 
-		case <-ticker.C:
+		case <-ticks:
 			// Determine hunter status based on current state
 			status := m.calculateStatus()
 
@@ -1211,6 +1219,10 @@ func (m *Manager) sendHeartbeats() {
 
 // calculateStatus determines hunter health status
 func (m *Manager) calculateStatus() management.HunterStatus {
+	// A terminal producer fault survives cancellation and healthy transport.
+	if m.config.HasTerminalFault != nil && m.config.HasTerminalFault() {
+		return management.HunterStatus_STATUS_ERROR
+	}
 	// Check if we're shutting down
 	if m.ctx.Err() != nil {
 		return management.HunterStatus_STATUS_STOPPING

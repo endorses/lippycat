@@ -176,6 +176,12 @@ sudo systemctl status lippycat-processor
 
 ## Health Checks {#health-checks}
 
+A terminal hunter producer, storage or setup failure preserves its first cause before shutdown begins. The hunter returns that cause after capture, workers and stores finish cleanup. Later failures or healthy processor acknowledgements do not clear it. Any heartbeat still sent reports `ERROR` ahead of `STOPPING` or queue/drop warnings.
+
+Committed losses under configured retention policies and ordinary user cancellation are nonfatal. Cancellation during a policy transition is benign only when no storage failure accompanies it. Terminal event-sink faults and live event-producer sequence exhaustion stop the run. Sequences never wrap and identities are never fabricated; the final valid identity remains eligible to drain.
+
+Shutdown may close the heartbeat stream before a final `ERROR` reaches the processor. Inspect local exit errors and logs; remote status does not guarantee the terminal cause, freshness or transport generation. Not every capture failure after readiness is yet propagated through this terminal path.
+
 ### Normalized event transport {#normalized-event-transport}
 
 Confirm event-mode negotiation in node logs, generate a known DNS or HTTP

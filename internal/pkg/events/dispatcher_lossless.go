@@ -11,6 +11,8 @@ import (
 // their delivery. Flush or Stop is still required to wait for sink completion.
 // Cancellation or Stop interrupts admission, but does not discard accepted work.
 func (d *Dispatcher) EnqueueLossless(ctx context.Context, ev Event) bool {
+	var terminalErr error
+	defer func() { d.notifyTerminal(terminalErr) }()
 	if isNilEvent(ev) {
 		return false
 	}
@@ -51,11 +53,17 @@ func (d *Dispatcher) EnqueueLossless(ctx context.Context, ev Event) bool {
 	default:
 	}
 	if d.cfg.Producer != nil {
+		input := ev
 		ev = d.cfg.Producer.Assign(ev)
 		if isNilEvent(ev) || !hasDeliveryIdentity(ev.Envelope()) {
+			terminalErr = d.assignmentFailure(input)
 			d.dropped.Add(1)
 			return false
 		}
+	}
+	if d.terminal.Load() {
+		d.dropped.Add(1)
+		return false
 	}
 	select {
 	case d.queue <- dispatchItem{event: ev, admittedAt: time.Now(), lossless: true}:

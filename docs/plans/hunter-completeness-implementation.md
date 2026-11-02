@@ -961,6 +961,7 @@ readers ignore the new field and retain their existing numeric display.
 - [x] Refresh Linux memory membership and applicable visible v1/v2 ancestor limits each sample; propagate explicit RSS availability and finite/unlimited/unavailable limit state through hunter, tap, processor and TUI status without cached stale values.
 - [ ] Keep reliable progress, attempts/replays, duplicate receipts, retained age/bytes, loss coverage and fault/uncertainty separate; telemetry must never mutate ownership. Handle wall-clock changes and unknown restored age explicitly.
 - [ ] Distinguish count-only event loss before identity allocation from exact range coverage afterward; retain terminal pending loss visibility even when no later ordinary event is produced.
+- [x] Preserve the hunter's first terminal setup, producer or storage cause through cancellation and owner cleanup; keep ordinary cancellation and committed retention-policy losses nonfatal, and give latched faults precedence over healthy transport and graceful stopping.
 - [ ] Implement fault-aware health for connecting, negotiating, ready, retry/cooldown, stopping and terminal failure. A successful heartbeat cannot erase capture/auth/authority/durability failure.
 - [x] Preserve the last setup or negotiation failure in selection status while all processor candidates cool down; retain it across timer waits and replace it when the next connection attempt starts.
 - [ ] Define pressure/loss warning units, numerator/denominator and sample lifetime; unknown/zero captured denominator yields unavailable percentage.
@@ -4486,3 +4487,77 @@ versions. No RPC/service regeneration, dependencies or custody formats change.
 LI suites, supported non-CUDA binaries/package partitions, vetting and non-LI
 exclusion. CUDA hardware/link, live NIC and native Windows execution are not
 claimed.
+
+### Terminal hunter causes and fault precedence
+
+The hunter now latches its first terminal setup, producer or storage error before
+cancellation. Synchronous setup errors are recorded before deferred cleanup can
+fail; raw batch encoding/uncommitted retention failures, exhausted event
+recovery, producer rotation, failed event-policy boundaries and owned-store
+cleanup retain their actual causes. `Start` observes that same cause only after
+workers, capture ownership and resource cleanup have joined. Repeated failures
+cannot replace it, and lifecycle admission/close ownership remains unchanged.
+
+Committed retention-policy losses stay nonfatal. A caller's normal cancellation
+does not become a policy-boundary fault when all underlying causes are only
+cancellation/deadline errors; a joined storage error or explicit terminal sink
+error remains fatal. The health provider reads only the latched error. It never
+renews a lease, advances a clock, consumes custody or invokes capture admission.
+When a heartbeat is sent, the existing ERROR enum takes precedence over stopping,
+buffer/drop warnings and healthy peer acknowledgements. Existing warning
+thresholds and the production heartbeat interval are unchanged.
+
+The event dispatcher optionally notifies its owner once on the first terminal
+sink failure, after admission is fenced and before potentially blocking logging.
+It continues routing already accepted events to the established failed-event
+custody path. Direct `Producer` identity exhaustion now exposes a typed cause:
+the final valid identity remains usable, and a subsequent failed assignment
+notifies the owner without wrapping or inventing an event sequence. Every
+dispatcher assignment entrypoint participates, including side-effect identity
+assignment and lossless admission. Lossless admission also honors the terminal
+fence while retaining accepted work. Callbacks run outside admission locks and
+must return promptly without invoking blocking dispatcher shutdown.
+
+Qualification includes a real raw spool and stalled capture-cleanup barrier,
+preservation of the first error over later failures, normal cancellation,
+committed drop-new policy, final-batch residual loss recovery, failed rotation,
+actual event sink failure and a resumed near-limit producer pipeline. Dispatcher
+fixtures exercise each assignment entrypoint, callback ordering/uniqueness,
+ordinary sink errors, malformed/unsupported input, final valid event draining,
+and accepted lossless failure custody. A real gRPC peer acknowledges heartbeat
+messages while fault health remains ERROR; deterministic test ticks do not alter
+the production timer. Concurrent cause polling and cancellation classification
+are exercised under the race detector.
+
+Raw and event policy-quiesce/drain failures use the same cancellation-aware
+classification, including expiry cleanup that returns a storage error alongside
+caller cancellation. Fatal paths latch before their own error logging. An
+isolated blocked-logger regression observes the original storage fault and
+cancellation while logging is still blocked; a real reliable boundary deadline
+on a live parent context remains terminal, and `Start` still waits for the
+stalled capture-cleanup owner to finish.
+
+The encompassing health/lifecycle rows stay open. Capture still lacks a complete
+post-readiness terminal result/cause contract. Cancelling the run can close the
+heartbeat stream before a final ERROR reaches the processor; this increment
+does not guarantee remote final-cause delivery or establish transport-generation
+freshness. Multi-source `ProducerSet` exhaustion notification is unchanged.
+Existing dispatcher assignment refusals remain count-only admission drops and
+can contribute to the inherited queue-loss statistic; this increment does not
+redefine those units or create exact loss ranges for unassigned attempts. No
+wire/storage formats, event analysis revision, dependencies or product settings
+change. The hunter and operations manuals describe behavior and limitations in
+English, Catalan and German.
+
+Validation for terminal hunter causes:
+`make GOFLAGS=-p=2 test build-matrix verify-no-li` passes, including integration,
+LI suites, supported non-CUDA binaries/package partitions, vetting and non-LI
+exclusion. Complete affected hunter/event race suites pass; after the final
+policy-quiesce and logging-order fixes, complete hunter/event and hunter-command
+normal and race suites pass again. Focused dispatcher terminal/exhaustion cases
+pass five race repetitions; connection precedence/acknowledgement cases pass
+three, and final actual owner/callback/logging regressions pass under race.
+`make manual-check manual` passes with 6159/6159 current messages translated in
+Catalan and German and all three editions built; rendered hunt/operations text
+is verified in each edition. CUDA hardware/link, live NIC and native Windows
+execution are not claimed.

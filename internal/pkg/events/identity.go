@@ -14,6 +14,10 @@ import (
 	"sync/atomic"
 )
 
+// ErrProducerSequenceExhausted means this producer cannot assign another unique
+// delivery identity. Its owner must stop production or rotate the session.
+var ErrProducerSequenceExhausted = errors.New("event sequence is exhausted; rotate the producer session")
+
 const producerSessionBytes = 16
 
 // OfflineSession describes the stable inputs that define one offline analysis
@@ -160,7 +164,7 @@ func ResumeLiveProducer(nodeID, sessionID string, lastSequence uint64) (*Produce
 		return nil, fmt.Errorf("resume live event producer: invalid session ID")
 	}
 	if lastSequence == ^uint64(0) {
-		return nil, errors.New("resume live event producer: event sequence is exhausted; rotate the producer session")
+		return nil, fmt.Errorf("resume live event producer: %w", ErrProducerSequenceExhausted)
 	}
 	p := &Producer{nodeID: nodeID, sessionID: sessionID}
 	p.sequence.Store(lastSequence)
@@ -212,6 +216,25 @@ func writeIdentityPart(h hash.Hash, value string) {
 
 func (p *Producer) NodeID() string    { return p.nodeID }
 func (p *Producer) SessionID() string { return p.sessionID }
+
+// AssignmentError reports exhaustion without consuming or changing identity.
+// Consult it only after a supported event failed identity assignment: the final
+// valid event is still usable when this returns ErrProducerSequenceExhausted.
+func (p *Producer) AssignmentError() error {
+	if p != nil && p.sequence.Load() == ^uint64(0) {
+		return ErrProducerSequenceExhausted
+	}
+	return nil
+}
+
+func supportsIdentityAssignment(event Event) bool {
+	switch event.(type) {
+	case SSHEvent, *SSHEvent, NoticeEvent, *NoticeEvent, DNSEvent, *DNSEvent, DHCPEvent, *DHCPEvent, NTPEvent, *NTPEvent, KnownHostEvent, *KnownHostEvent, KnownServiceEvent, *KnownServiceEvent, RADIUSEvent, *RADIUSEvent, SMTPEvent, *SMTPEvent, TLSEvent, *TLSEvent, HTTPEvent, *HTTPEvent, ConnEvent, *ConnEvent, FileMetadataEvent, *FileMetadataEvent, FileContentEvent, *FileContentEvent:
+		return !isNilEvent(event)
+	default:
+		return false
+	}
+}
 
 func (p *Producer) envelope(env Envelope) Envelope {
 	if HasValidDeliveryIdentity(env) {

@@ -41159,3 +41159,23 @@ msgstr "A Statistics en mode remot, **Hunter stage losses** mostra **Capture**, 
 #: src/part4-administration/cli-admin.md
 msgid "`show hunter`, `show topology`, and `list hunters` expose `capture_losses`, `analysis_losses`, `queue_losses`, `unsupported_kind_losses`, and `transport_losses` inside each available hunter `stats` object, including zero counters. The sibling `source_stats_reported` is `true` after a source stats report and `false` when the source has not reported; `stats` may still contain processor-owned values. An omitted flag means source availability is unknown with an older peer; a missing stats object appears as `stats: null`. Availability does not prove freshness or capture generation. These stage counts can overlap and use different units; analysis counts reported analysis opportunities or refusals. Do not sum them as packet loss or derive percentages or health from them."
 msgstr "`show hunter`, `show topology` i `list hunters` exposen `capture_losses`, `analysis_losses`, `queue_losses`, `unsupported_kind_losses` i `transport_losses` dins de cada objecte `stats` disponible d’un hunter, inclosos els comptadors amb valor zero. El camp germà `source_stats_reported` és `true` després d’una notificació d’estadístiques de la font i `false` quan la font encara no n’ha notificat; `stats` encara pot contenir valors propis del processador. Si s’omet l’indicador, la disponibilitat de la font és desconeguda amb un node antic; si no hi ha cap objecte d’estadístiques, apareix `stats: null`. La disponibilitat no demostra l’actualitat de les dades ni la generació de captura. Aquests recomptes per etapa es poden solapar i utilitzar unitats diferents; el comptador d’anàlisi compta les oportunitats d’anàlisi o els refusos notificats. No els sumeu com si fossin pèrdues de paquets ni en deriveu percentatges o l’estat del node."
+
+
+#: src/part3-distributed/hunt.md
+msgid "Terminal Failures"
+msgstr "Fallades terminals"
+
+
+#: src/part3-distributed/hunt.md src/part4-administration/operations.md
+msgid "A terminal hunter producer, storage or setup failure preserves its first cause before shutdown begins. The hunter returns that cause after capture, workers and stores finish cleanup. Later failures or healthy processor acknowledgements do not clear it. Any heartbeat still sent reports `ERROR` ahead of `STOPPING` or queue/drop warnings."
+msgstr "Una fallada terminal del productor, l’emmagatzematge o la configuració del hunter conserva la primera causa abans de començar l’aturada. El hunter retorna aquesta causa després de finalitzar la neteja de la captura, els treballadors i els magatzems. Les fallades posteriors o les confirmacions d’un processador sa no l’esborren. Qualsevol batec que encara s’enviï notifica `ERROR` amb prioritat sobre `STOPPING` o els avisos de cua o descart."
+
+
+#: src/part3-distributed/hunt.md src/part4-administration/operations.md
+msgid "Committed losses under configured retention policies and ordinary user cancellation are nonfatal. Cancellation during a policy transition is benign only when no storage failure accompanies it. Terminal event-sink faults and live event-producer sequence exhaustion stop the run. Sequences never wrap and identities are never fabricated; the final valid identity remains eligible to drain."
+msgstr "Les pèrdues confirmades segons les polítiques de retenció configurades i la cancel·lació ordinària de l’usuari no són fatals. La cancel·lació durant una transició de política només és innòcua si no va acompanyada d’una fallada d’emmagatzematge. Les fallades terminals d’una destinació d’esdeveniments i l’esgotament de la seqüència d’un productor d’esdeveniments en execució aturen l’execució. Les seqüències mai no es reinicien per desbordament i les identitats mai no es fabriquen; la darrera identitat vàlida continua sent apta per al lliurament pendent."
+
+
+#: src/part3-distributed/hunt.md src/part4-administration/operations.md
+msgid "Shutdown may close the heartbeat stream before a final `ERROR` reaches the processor. Inspect local exit errors and logs; remote status does not guarantee the terminal cause, freshness or transport generation. Not every capture failure after readiness is yet propagated through this terminal path."
+msgstr "L’aturada pot tancar el flux de batecs abans que el processador rebi un `ERROR` final. Reviseu els errors de sortida i els registres locals; l’estat remot no garanteix la causa terminal, l’actualitat de les dades ni la generació del transport. Encara no totes les fallades de captura posteriors a l’estat de preparació es propaguen per aquesta via terminal."

@@ -345,8 +345,20 @@ observations remain independent. Configured ports restrict event analysis even
 when a detector suggests DNS elsewhere, and `--udp-only` disables TCP DNS event
 reconstruction. Packet fallback is rejected for this profile. Raw packet mode
 still uses packet-local DNS selection. Pending records from an earlier profile
-must be drained using that profile before switching. Query/response correlation
-and aggregate DNS analysis byte accounting remain incomplete.
+must be drained using that profile before switching. Aggregate DNS analysis byte
+accounting remains incomplete.
+
+DNS event correlation observes validated questions before output filtering and
+requires matching capture scope, transport endpoints, transaction ID, opcode and
+all questions. TCP also requires the same native connection generation. Reused
+IDs, missing questions/timestamps and unmatched responses remain unassociated.
+The tracker bounds queries and tombstones together to 10000 entries, 16 MiB of
+logical metadata and a 30-second capture-age horizon. Unclocked taints wait for
+the next known capture observation before that horizon starts. Capacity refusal
+or unavailable capture time
+can delay new association; independent admitted queries remain usable. Capture
+and policy replacement clear this state; transport reconnect preserves it.
+These limits do not cover DNS decoding or TCP reconstruction storage.
 
 **Example:**
 

@@ -53,12 +53,14 @@ func TestDNSActualHunterCompletedSelectionTransport(t *testing.T) {
 	t.Cleanup(stop)
 	require.Eventually(t, func() bool { return h.statsCollector.ToProto(0).GetProcessorSelection().GetState() == "connected" }, 5*time.Second, time.Millisecond)
 	seq := uint32(100)
+	at := time.Unix(500, 0)
 	send := func(payload []byte, syn bool) {
-		packet, err := eventfixture.SSHSegment(true, layers.TCP{SrcPort: 42000, DstPort: 18053, Seq: seq, SYN: syn, ACK: !syn}, payload, time.Now())
+		packet, err := eventfixture.SSHSegment(true, layers.TCP{SrcPort: 42000, DstPort: 18053, Seq: seq, SYN: syn, ACK: !syn}, payload, at)
 		require.NoError(t, err)
 		packet.Interface = "dns-fixture0"
 		require.True(t, h.captureManager.GetPacketBuffer().Send(eventFixtureInActiveCapture(t, h, packet)))
 		seq += uint32(len(payload))
+		at = at.Add(time.Millisecond)
 		if syn {
 			seq++
 		}
@@ -98,6 +100,26 @@ func TestDNSActualHunterCompletedSelectionTransport(t *testing.T) {
 		case <-time.After(5 * time.Second):
 			t.Fatalf("missing DNS event %d; stats=%v", expected.id, h.statsCollector.ToProto(0))
 		}
+	}
+	response := frame(3, "selected.test")
+	response[4] |= 0x80 // QR in the DNS header after the two-byte TCP length.
+	serverSequence := uint32(500)
+	for _, chunk := range [][]byte{response[:1], response[1:]} {
+		packet, err := eventfixture.SSHSegment(false, layers.TCP{SrcPort: 18053, DstPort: 42000, Seq: serverSequence, ACK: true}, chunk, at.Add(24*time.Millisecond))
+		require.NoError(t, err)
+		packet.Interface = "dns-fixture0"
+		require.True(t, h.captureManager.GetPacketBuffer().Send(eventFixtureInActiveCapture(t, h, packet)))
+		serverSequence += uint32(len(chunk))
+	}
+	select {
+	case e := <-receiver.sink.received:
+		require.IsType(t, events.DNSEvent{}, e)
+		response := e.(events.DNSEvent)
+		require.True(t, response.IsResponse)
+		require.EqualValues(t, 3, response.TransactionID)
+		require.Equal(t, 25*time.Millisecond, response.RTT)
+	case <-time.After(5 * time.Second):
+		t.Fatal("missing correlated DNS response")
 	}
 	require.Zero(t, receiver.p.GetStats().TotalPacketsReceived, "event selection must not substitute raw delivery")
 	stop()

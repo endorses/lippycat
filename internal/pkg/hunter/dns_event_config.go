@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"slices"
 
+	dnscapture "github.com/endorses/lippycat/internal/pkg/dns"
 	"github.com/endorses/lippycat/internal/pkg/eventanalysis"
 	"github.com/endorses/lippycat/internal/pkg/eventconfig"
 )
@@ -67,6 +68,10 @@ func normalizeDNSEventConfig(config Config) (Config, error) {
 		}
 	}
 	dns.Ports = slices.Clone(owned.Ports)
+	if dns.QueryCorrelation == nil {
+		defaults := dnscapture.DefaultCorrelationConfig()
+		dns.QueryCorrelation = &defaults
+	}
 	policy.DNS = &dns
 	config.EventAnalysis = policy
 	config.DNSEvents = &owned

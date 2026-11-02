@@ -100,6 +100,7 @@ type Stats struct {
 	TLSClientHelloCount, TLSECHOfferedCount                       uint64
 	DNSNotices, DNSSuppressed, DNSNoticeDropped, DNSActionDropped uint64
 	DNS                                                           dnsparser.TunnelingStats
+	DNSQueries                                                    dnsparser.CorrelationStats
 	DHCP                                                          dhcp.Stats
 	NTP                                                           ntp.Stats
 	Inventory                                                     inventory.Stats
@@ -107,39 +108,43 @@ type Stats struct {
 }
 
 type Runtime struct {
-	mu                sync.Mutex
-	httpRetention     *httpRetentionBudget
-	httpWorkspace     uint64
-	httpRequireSYN    bool
-	cfg               Config
-	dhcp              *dhcp.Tracker
-	ntp               *ntp.Associator
-	generation        uint64
-	inventory         *inventory.Tracker
-	watermark         time.Time
-	expiryWatermark   time.Time
-	captureReceived   time.Time
-	identity          *flowid.Cache
-	connections       *conntrack.Tracker
-	tcpAssembler      *capture.TCPAssembler
-	activeTCPFlows    map[reassemblyFlowKey]*applicationStream
-	namespaceSource   reassemblySourceKey
-	namespaceValue    string
-	namespaceValid    bool
-	associationKey    associationScopeKey
-	associationValue  string
-	associationDigest [32]byte
-	associationValid  bool
-	files             *fileanalysis.Analyzer
-	dns               *dnsparser.Parser
-	dnsTunneling      *dnsparser.TunnelingDetector
-	dnsScope          string
-	nextExpiry        time.Time
-	closed            bool
-	stats             Stats
-	expiryStop        chan struct{}
-	expiryDone        chan struct{}
-	stopExpiry        sync.Once
+	mu                  sync.Mutex
+	httpRetention       *httpRetentionBudget
+	httpWorkspace       uint64
+	httpRequireSYN      bool
+	cfg                 Config
+	dhcp                *dhcp.Tracker
+	ntp                 *ntp.Associator
+	generation          uint64
+	inventory           *inventory.Tracker
+	watermark           time.Time
+	expiryWatermark     time.Time
+	captureReceived     time.Time
+	identity            *flowid.Cache
+	connections         *conntrack.Tracker
+	tcpAssembler        *capture.TCPAssembler
+	activeTCPFlows      map[reassemblyFlowKey]*applicationStream
+	namespaceSource     reassemblySourceKey
+	namespaceValue      string
+	namespaceValid      bool
+	associationKey      associationScopeKey
+	associationValue    string
+	associationDigest   [32]byte
+	associationValid    bool
+	files               *fileanalysis.Analyzer
+	dns                 *dnsparser.Parser
+	dnsQueries          *dnsparser.Correlator
+	nextDNSGeneration   uint64
+	dnsCaptureWatermark time.Time
+	dnsCaptureReceived  time.Time
+	dnsTunneling        *dnsparser.TunnelingDetector
+	dnsScope            string
+	nextExpiry          time.Time
+	closed              bool
+	stats               Stats
+	expiryStop          chan struct{}
+	expiryDone          chan struct{}
+	stopExpiry          sync.Once
 }
 
 func New(cfg Config) (*Runtime, error) {
@@ -176,6 +181,14 @@ func New(cfg Config) (*Runtime, error) {
 	} else {
 		copy := cfg.Policy.Clone()
 		cfg.Policy = &copy
+	}
+	if cfg.DNS != nil {
+		policy := cfg.Policy.EffectiveDNS()
+		if policy.QueryCorrelation == nil {
+			defaults := dnsparser.DefaultCorrelationConfig()
+			policy.QueryCorrelation = &defaults
+		}
+		cfg.Policy.DNS = &policy
 	}
 	if err := cfg.Policy.Validate(); err != nil {
 		return nil, fmt.Errorf("event analysis policy: %w", err)
@@ -275,6 +288,12 @@ func (r *Runtime) resetState() error {
 		return fmt.Errorf("initialize file analysis: %w", err)
 	}
 	r.dns = dnsparser.NewParser()
+	if policy := r.cfg.Policy.EffectiveDNS(); policy.QueryCorrelation != nil {
+		r.dnsQueries, err = dnsparser.NewCorrelator(*policy.QueryCorrelation)
+		if err != nil {
+			return fmt.Errorf("initialize DNS correlation: %w", err)
+		}
+	}
 	if r.dnsTunneling != nil {
 		r.dnsTunneling.Stop()
 		r.dnsTunneling = nil
@@ -458,6 +477,9 @@ func (r *Runtime) observeDecodedCaptured(source Source, raw *data.CapturedPacket
 		// but their timestamps must still advance offline connection expiry.
 		// Unknown non-IP EtherTypes also produce decoder errors. Keep
 		// metadata-only inputs and failures decoding IP on the validation path.
+		if raw.TimestampNs != 0 {
+			r.advanceDNSCaptureClock(ts)
+		}
 		r.advanceWatermark(ts)
 		return ts, nil
 	}
@@ -482,6 +504,9 @@ func (r *Runtime) observeDecodedCaptured(source Source, raw *data.CapturedPacket
 		return time.Time{}, err
 	}
 	r.stats.Observed++
+	if raw.TimestampNs != 0 {
+		r.advanceDNSCaptureClock(ts)
+	}
 	truncated := raw.CaptureLength < raw.OriginalLength || packet.Metadata().Truncated
 	eligible := r.cfg.Policy.Inventory.Enabled && !ts.Before(r.watermark) && ts.After(r.expiryWatermark.Add(-r.cfg.Connections.IdleTimeout)) && !truncated && packetEvidenceMatches(packet, env.Flow)
 	r.advanceWatermark(ts)
@@ -530,13 +555,20 @@ func (r *Runtime) observeDecodedCaptured(source Source, raw *data.CapturedPacket
 		}
 		metadata.Tls, metadata.Http, metadata.Email, metadata.Dns = nil, nil, nil, nil
 		r.emitMetadata(env, metadata, r.associationScope(source, env))
-		r.observeTCP(source, packet, ts, scope, source.Partial || scope == events.CaptureScopeFiltered, protocolHint)
+		r.observeTCP(source, packet, ts, scope, source.Partial || scope == events.CaptureScopeFiltered, protocolHint, raw.TimestampNs == 0)
 	} else {
 		// Keep compatibility with metadata-only captured packets.
 		metadata := raw.Metadata
+		if r.dnsQueries != nil {
+			// Correlation clears untrusted association fields on an owned view,
+			// including metadata-only captures with no completed wire proof.
+			metadata = proto.Clone(raw.Metadata).(*data.PacketMetadata)
+		}
 		var completedDNS *completedDNSMessage
 		if _, udp := packet.TransportLayer().(*layers.UDP); udp {
-			metadata = proto.Clone(raw.Metadata).(*data.PacketMetadata)
+			if metadata == raw.Metadata {
+				metadata = proto.Clone(raw.Metadata).(*data.PacketMetadata)
+			}
 			hint := protocolHint
 			if hint == "" {
 				hint = applicationProtocolHint(raw.Metadata)
@@ -545,6 +577,7 @@ func (r *Runtime) observeDecodedCaptured(source Source, raw *data.CapturedPacket
 			if !truncated {
 				completedDNS = r.rawDNSMessage(packet, hint)
 				if completedDNS != nil {
+					completedDNS.timestampKnown = raw.TimestampNs != 0
 					metadata.Dns = completedDNS.metadata
 				}
 			}
@@ -689,6 +722,9 @@ func (r *Runtime) emitMetadataWithCompletedHTTP(env events.Envelope, meta *data.
 	r.emitCompletedMetadata(env, meta, completed, nil, scope...)
 }
 func (r *Runtime) emitCompletedMetadata(env events.Envelope, meta *data.PacketMetadata, completed *types.HTTPMetadata, completedDNS *completedDNSMessage, scope ...string) {
+	if meta.Dns != nil {
+		r.observeDNSCorrelation(env, meta.Dns, completedDNS, scope)
+	}
 	if meta.Dns != nil && r.selectCompletedDNS(env, completedDNS) {
 		r.emit(MapDNS(env, meta.Dns))
 		r.observeDNSNotice(env, meta.Dns, scope)
@@ -783,12 +819,23 @@ func (r *Runtime) resetClocks() {
 	r.watermark = time.Time{}
 	r.expiryWatermark = time.Time{}
 	r.captureReceived = time.Time{}
+	r.dnsCaptureWatermark, r.dnsCaptureReceived = time.Time{}, time.Time{}
 }
 
 func (r *Runtime) expireIdle(now time.Time) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.closed || r.captureReceived.IsZero() {
+	if r.closed {
+		return
+	}
+	if r.dnsQueries != nil && !r.dnsCaptureReceived.IsZero() {
+		elapsed := now.Sub(r.dnsCaptureReceived)
+		if elapsed < 0 {
+			elapsed = 0
+		}
+		r.dnsQueries.Advance(r.dnsCaptureWatermark.Add(elapsed))
+	}
+	if r.captureReceived.IsZero() {
 		return
 	}
 	// Use elapsed local time, not the watcher's absolute clock: a remote
@@ -831,6 +878,7 @@ func (r *Runtime) Expire(now time.Time) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if !r.closed {
+		r.advanceDNSCaptureClock(now)
 		r.expire(now)
 	}
 }
@@ -852,6 +900,9 @@ func (r *Runtime) EOF() {
 	r.dhcp.Reset()
 	r.ntp.Reset()
 	r.inventory.Reset()
+	if r.dnsQueries != nil {
+		r.dnsQueries.Reset()
+	}
 	r.resetClocks()
 	r.generation++
 	r.httpRequireSYN = false
@@ -889,6 +940,9 @@ func (r *Runtime) Close() {
 	r.dhcp.Reset()
 	r.ntp.Reset()
 	r.inventory.Reset()
+	if r.dnsQueries != nil {
+		r.dnsQueries.Reset()
+	}
 	r.resetClocks()
 	r.closed = true
 }
@@ -900,6 +954,9 @@ func (r *Runtime) Stats() Stats {
 	stats.DHCP = r.dhcp.Stats()
 	stats.NTP = r.ntp.Stats()
 	stats.Inventory = r.inventory.Stats()
+	if r.dnsQueries != nil {
+		stats.DNSQueries = r.dnsQueries.Stats()
+	}
 	if r.dnsTunneling != nil {
 		stats.DNS = r.dnsTunneling.Stats()
 	}

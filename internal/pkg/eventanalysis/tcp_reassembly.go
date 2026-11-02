@@ -24,15 +24,16 @@ import (
 const maxReassembledApplicationBytes = 1 << 20
 
 type reassemblyContext struct {
-	captureInfo  gopacket.CaptureInfo
-	namespace    string
-	source       Source
-	scope        events.CaptureScope
-	partial      bool
-	protocolHint string
-	netFlow      gopacket.Flow
-	tcpFlow      gopacket.Flow
-	flowKey      reassemblyFlowKey
+	captureInfo          gopacket.CaptureInfo
+	namespace            string
+	source               Source
+	scope                events.CaptureScope
+	partial              bool
+	timestampUnavailable bool
+	protocolHint         string
+	netFlow              gopacket.Flow
+	tcpFlow              gopacket.Flow
+	flowKey              reassemblyFlowKey
 }
 
 func (c reassemblyContext) GetCaptureInfo() gopacket.CaptureInfo { return c.captureInfo }
@@ -133,7 +134,19 @@ func (f *applicationFactory) New(netFlow, tcpFlow gopacket.Flow, tcp *layers.TCP
 			return nil
 		}
 	}
-	stream := &applicationStream{retainedWorkspace: reservation, runtime: f.runtime, netFlow: netFlow, tcpFlow: tcpFlow, flowKey: flowKey, partial: tcp == nil || !tcp.SYN}
+	var dnsGeneration uint64
+	if f.runtime.dnsQueries != nil {
+		if f.runtime.nextDNSGeneration == ^uint64(0) {
+			if reservation != 0 {
+				f.runtime.httpRetention.release(reservation)
+			}
+			f.runtime.stats.ReassemblyRejected++
+			return nil
+		}
+		f.runtime.nextDNSGeneration++
+		dnsGeneration = f.runtime.nextDNSGeneration
+	}
+	stream := &applicationStream{dnsGeneration: dnsGeneration, retainedWorkspace: reservation, runtime: f.runtime, netFlow: netFlow, tcpFlow: tcpFlow, flowKey: flowKey, partial: tcp == nil || !tcp.SYN}
 	if tcp != nil && tcp.SYN {
 		stream.smtpRoleKnown = true
 		stream.smtpFirstIsServer = tcp.ACK
@@ -143,6 +156,7 @@ func (f *applicationFactory) New(netFlow, tcpFlow gopacket.Flow, tcp *layers.TCP
 }
 
 type applicationStream struct {
+	dnsGeneration uint64
 	// The native stream owns a connection slot and SSH's bidirectional state.
 	// Generic framing has a separate state for each direction; reverse is
 	// allocated only when that direction carries application bytes.
@@ -503,6 +517,7 @@ func (s *applicationStream) abortIntegrity() {
 		return
 	}
 	s.integrityFailed, s.partial, s.dnsFramingLost = true, true, true
+	s.forgetDNSQueries()
 	s.runtime.stats.ReassemblyAborts++
 	if s.smtpControl != nil {
 		s.smtpControl.Fail()
@@ -570,6 +585,7 @@ func (s *applicationStream) appendBuffer(chunk []byte) {
 }
 
 func (s *applicationStream) ReassemblyComplete(reassembly.AssemblerContext) bool {
+	defer s.forgetDNSQueries()
 	if !s.completed && s.runtime.httpRetention != nil {
 		defer func() {
 			s.clearApplicationState()
@@ -1013,7 +1029,7 @@ func captureContext(ci gopacket.CaptureInfo) (reassemblyContext, bool) {
 }
 
 func sameCaptureMark(mark reassemblyMark, ctx reassemblyContext, ci gopacket.CaptureInfo) bool {
-	return mark.ci.Timestamp.Equal(ci.Timestamp) && mark.ctx.scope == ctx.scope && mark.ctx.partial == ctx.partial && sameSource(mark.ctx.source, ctx.source) && mark.ctx.protocolHint == ctx.protocolHint
+	return mark.ci.Timestamp.Equal(ci.Timestamp) && mark.ctx.scope == ctx.scope && mark.ctx.partial == ctx.partial && mark.ctx.timestampUnavailable == ctx.timestampUnavailable && sameSource(mark.ctx.source, ctx.source) && mark.ctx.protocolHint == ctx.protocolHint
 }
 
 func sameSource(a, b Source) bool {
@@ -1043,6 +1059,7 @@ func (s *applicationStream) contextThrough(end int) reassemblyMark {
 			result.ctx.scope = events.CaptureScopeFiltered
 		}
 		result.ctx.partial = result.ctx.partial || mark.ctx.partial
+		result.ctx.timestampUnavailable = result.ctx.timestampUnavailable || mark.ctx.timestampUnavailable
 		if mark.end >= end {
 			break
 		}
@@ -1100,6 +1117,7 @@ func mergeCaptureMarks(first, last reassemblyMark) reassemblyMark {
 		last.ctx.scope = events.CaptureScopeFiltered
 	}
 	last.ctx.partial = last.ctx.partial || first.ctx.partial
+	last.ctx.timestampUnavailable = last.ctx.timestampUnavailable || first.ctx.timestampUnavailable
 	if last.ci.Timestamp.IsZero() {
 		last.ci = first.ci
 	}
@@ -1142,6 +1160,12 @@ func (s *applicationStream) emitApplication(ctx reassemblyContext, ci gopacket.C
 	s.emitCompletedApplication(ctx, ci, metadata, completed, nil)
 }
 func (s *applicationStream) emitDNS(mark reassemblyMark, message *completedDNSMessage) {
+	owner := s
+	if s.owner != nil {
+		owner = s.owner
+	}
+	message.generation = owner.dnsGeneration
+	message.timestampKnown = !mark.ctx.timestampUnavailable
 	s.emitCompletedApplication(mark.ctx, mark.ci, &data.PacketMetadata{Dns: message.metadata}, nil, message)
 }
 func (s *applicationStream) emitCompletedApplication(ctx reassemblyContext, ci gopacket.CaptureInfo, metadata *data.PacketMetadata, completed *types.HTTPMetadata, completedDNS *completedDNSMessage) {
@@ -1233,7 +1257,7 @@ func (r *Runtime) resetReassembly() {
 	r.namespaceValid = false
 }
 
-func (r *Runtime) observeTCP(source Source, packet gopacket.Packet, timestamp time.Time, scope events.CaptureScope, partial bool, protocolHint string) {
+func (r *Runtime) observeTCP(source Source, packet gopacket.Packet, timestamp time.Time, scope events.CaptureScope, partial bool, protocolHint string, timestampUnavailable bool) {
 	tcp, ok := packet.TransportLayer().(*layers.TCP)
 	if !ok || packet.NetworkLayer() == nil {
 		return
@@ -1286,7 +1310,7 @@ func (r *Runtime) observeTCP(source Source, packet gopacket.Packet, timestamp ti
 	netFlow := packet.NetworkLayer().NetworkFlow()
 	portFlow := tcp.TransportFlow()
 	flowKey := canonicalReassemblyFlowKey(namespace, netFlow, portFlow)
-	context := reassemblyContext{namespace: namespace, source: source, scope: scope, partial: partial, protocolHint: protocolHint, netFlow: netFlow, tcpFlow: portFlow, flowKey: flowKey}
+	context := reassemblyContext{namespace: namespace, source: source, scope: scope, partial: partial, timestampUnavailable: timestampUnavailable, protocolHint: protocolHint, netFlow: netFlow, tcpFlow: portFlow, flowKey: flowKey}
 	// Keep the existing immutable ancillary capture marks while providing the
 	// exact native namespace before connection lookup and overlap comparison.
 	context.captureInfo = gopacket.CaptureInfo{Timestamp: timestamp, AncillaryData: []interface{}{context}}

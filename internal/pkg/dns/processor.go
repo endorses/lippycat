@@ -3,11 +3,13 @@
 package dns
 
 import (
+	"fmt"
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/filtering"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/types"
 	"github.com/google/gopacket/layers"
+	"time"
 )
 
 // Import layers for link type constant
@@ -53,7 +55,7 @@ func DefaultProcessorConfig() ProcessorConfig {
 }
 
 // NewProcessor creates a new DNS packet processor.
-func NewProcessor(forwarder PacketForwarder, config ProcessorConfig) *Processor {
+func NewProcessor(forwarder PacketForwarder, config ProcessorConfig) (*Processor, error) {
 	p := &Processor{
 		parser:         NewParser(),
 		forwarder:      forwarder,
@@ -61,14 +63,18 @@ func NewProcessor(forwarder PacketForwarder, config ProcessorConfig) *Processor 
 	}
 
 	if config.TrackQueries {
-		p.tracker = NewQueryTracker(DefaultTrackerConfig())
+		var err error
+		p.tracker, err = NewQueryTracker(DefaultTrackerConfig())
+		if err != nil {
+			return nil, fmt.Errorf("initialize DNS processor query tracking: %w", err)
+		}
 	}
 
 	if config.DetectTunneling {
 		p.tunneling = NewTunnelingDetector(config.TunnelingConfig)
 	}
 
-	return p
+	return p, nil
 }
 
 // ProcessPacket processes a DNS packet.
@@ -77,7 +83,7 @@ func (p *Processor) ProcessPacket(pktInfo capture.PacketInfo) bool {
 	packet := pktInfo.Packet
 
 	// Check for network and transport layers
-	if packet.NetworkLayer() == nil || packet.TransportLayer() == nil {
+	if packet == nil || packet.NetworkLayer() == nil || packet.TransportLayer() == nil {
 		return false
 	}
 
@@ -116,13 +122,11 @@ func (p *Processor) ProcessPacket(pktInfo capture.PacketInfo) bool {
 
 	// Track query/response correlation
 	if p.tracker != nil {
-		if metadata.IsResponse {
-			// Create packet display for correlation
-			pktDisplay := p.createPacketDisplay(pktInfo, metadata)
-			p.tracker.CorrelateResponse(pktDisplay, metadata)
+		scope, scopeErr := legacyQueryCaptureScope(pktInfo)
+		if scopeErr != nil {
+			logger.Debug("DNS correlation scope unavailable", "error", scopeErr)
 		} else {
-			pktDisplay := p.createPacketDisplay(pktInfo, metadata)
-			p.tracker.TrackQuery(pktDisplay, metadata)
+			p.tracker.ObservePacket(scope, packet, metadata)
 		}
 	}
 
@@ -205,7 +209,19 @@ type ProcessorStats struct {
 
 // Stop stops the processor and releases resources.
 func (p *Processor) Stop() {
+	if p.tracker != nil {
+		p.tracker.Stop()
+	}
 	if p.tunneling != nil {
 		p.tunneling.Stop()
+	}
+}
+
+// Advance expires idle query evidence using the capture owner's observation or
+// capture-mapped live clock. Replay callers must not pass current wall time.
+// Transport reconnects do not reset this capture-owned tracker.
+func (p *Processor) Advance(at time.Time) {
+	if p.tracker != nil {
+		p.tracker.Advance(at)
 	}
 }

@@ -71,7 +71,10 @@ func consumeDNSPass(parentCtx context.Context, packetChan <-chan capture.PacketI
 	dnsParser = NewParser()
 
 	if viper.GetBool("dns.track_queries") {
-		dnsTracker = NewQueryTracker(DefaultTrackerConfig())
+		dnsTracker, err = NewQueryTracker(DefaultTrackerConfig())
+		if err != nil {
+			return fmt.Errorf("initialize DNS query tracking: %w", err)
+		}
 	}
 
 	if viper.GetBool("dns.detect_tunneling") {
@@ -93,13 +96,27 @@ func consumeDNSPass(parentCtx context.Context, packetChan <-chan capture.PacketI
 	dnsAggregator = NewQueryAggregator(10000)
 
 	defer printStatistics(dnsAggregator, dnsTracker, dnsTunneling)
+	var trackerTicks <-chan time.Time
+	if kind == pipeline.SourceLiveCapture && dnsTracker != nil {
+		ticker := time.NewTicker(DefaultTrackerConfig().CleanupInterval)
+		defer ticker.Stop()
+		trackerTicks = ticker.C
+	}
+	var trackerClock queryCaptureClock
 	for {
 		select {
 		case <-parentCtx.Done():
 			return parentCtx.Err()
+		case <-trackerTicks:
+			if at := trackerClock.At(time.Now()); !at.IsZero() {
+				dnsTracker.Advance(at)
+			}
 		case info, ok := <-packetChan:
 			if !ok {
 				return nil
+			}
+			if kind == pipeline.SourceLiveCapture && info.Packet != nil && info.Packet.Metadata() != nil {
+				trackerClock.Observe(info.Packet.Metadata().Timestamp, time.Now())
 			}
 			env := captureadapter.FromPacketInfo(info, kind)
 			processDNSEnvelope(env)
@@ -153,10 +170,11 @@ func processDNSEnvelope(env *pipeline.PacketEnvelope) {
 
 	// Track query/response correlation
 	if dnsTracker != nil {
-		if metadata.IsResponse {
-			dnsTracker.CorrelateResponse(pktDisplay, metadata)
+		scope, scopeErr := legacyQueryCaptureScope(pktInfo)
+		if scopeErr != nil {
+			logger.Debug("DNS correlation scope unavailable", "error", scopeErr)
 		} else {
-			dnsTracker.TrackQuery(pktDisplay, metadata)
+			dnsTracker.ObservePacket(scope, packet, metadata)
 		}
 	}
 
@@ -191,6 +209,9 @@ func processDNSEnvelope(env *pipeline.PacketEnvelope) {
 
 // cleanup releases resources.
 func cleanup() {
+	if dnsTracker != nil {
+		dnsTracker.Stop()
+	}
 	if dnsTunneling != nil {
 		dnsTunneling.Stop()
 	}

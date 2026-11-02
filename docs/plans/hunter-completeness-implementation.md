@@ -4238,3 +4238,79 @@ parser checks its representable entry count before allocating port descriptors.
 three editions built; the new DNS content is present in each rendered edition.
 No dependency or wire format changes are introduced. CUDA hardware/link, live NIC
 and native Windows execution are not claimed.
+
+### Shared bounded DNS query correlation
+
+A shared DNS correlator now owns query/response association for the dedicated
+DNS event profile and the legacy query-tracker adapters. Keys include complete
+normalized capture scope, transport, client/server addresses and ports,
+transaction ID and a nonzero native TCP generation where applicable. Association
+also requires the opcode and ordered complete question identity. Shared wire
+validation and question hashing preserve compression/case equivalence, exact
+label boundaries, type/class and arbitrary label bytes without sanitized-string
+collisions. All questions participate; first-question metadata is insufficient.
+
+Queries are observed before output filtering and never grant selection. Repeated
+or reused keys become ambiguity tombstones; successful queries leave consumed
+tombstones so late duplicate responses cannot immediately attach to reuse.
+Count and logical byte bounds include both pending entries and tombstones, with
+no eviction of admitted owners to make room. Refused admission starts a bounded
+quarantine for new ownership while independent admitted queries remain usable.
+Defaults are 10000 entries, 16 MiB logical metadata and a 30-second capture-age
+horizon. These are bounded tracking defaults, not performance acceptance gates.
+Map buckets, allocator caches, TCP pages/framing, decoder projections and other
+analysis owners are outside this query-metadata budget.
+
+Missing capture timestamps cannot supply RTT or silently hide ID reuse. Valid
+unclocked messages taint an existing key or defer new ownership until a known
+capture observation establishes its age horizon. Timer advances cannot expire
+unanchored taints. Canonical DNS maintains a trusted capture high-water clock
+separate from event-envelope wall-clock fallback; live idle expiry maps elapsed
+local time onto that clock. Every contributing TCP capture mark preserves time
+availability, including equal fallback timestamps that would otherwise coalesce.
+
+The native event stream mints unique connection generations, shares them across
+both directions, and retires their queries on integrity loss or completion.
+EOF/reset/close clear applicable tracking, and policy replacement retains its
+existing analysis/session fence. The DNS event profile installs explicit bounded
+policy defaults, and its analysis fingerprint binds the query limits. Generic
+nil-correlation policies preserve their previous fingerprint. Earlier-profile
+pending records still require their original profile to drain; they are not
+rewritten or retired to adopt new analysis semantics.
+
+The legacy QueryTracker delegates to this same core and no longer starts an
+immortal cleanup goroutine. CLI capture passes stop the tracker on cleanup;
+live passes own a joined ticker using capture time plus local elapsed time, and
+replay never uses that ticker. The standalone processor exposes owner-driven
+advance and stops tracking on shutdown. Scope adapters preserve supplied capture
+and file facts and reject conflicting stamps. Internal constructors return errors
+for invalid tracker configuration. Legacy display/packet entrypoints require
+original wire proof and a known scope; packet-local TCP without an actual native
+generation remains unassociated rather than inventing connection ownership.
+
+Qualification covers port/scope/epoch isolation, exact multi-question identity,
+ambiguous reuse, capacity/byte refusal, tombstones, monotonic and inclusive expiry,
+unknown timestamps, live idle mapping, EOF/reset/stop, native generation reuse and
+positive-gap retirement. Actual hunter capture and authenticated event transport
+preserve a capture-derived 25 ms RTT from a split TCP response. Borrowed protobuf
+inputs remain unchanged, and fallback timestamps a day ahead cannot expire an
+independent known query. Pending/drained recovery checks include changed query
+limits. The operator documentation is updated in English, Catalan and German.
+
+The broad DNS consolidation row stays open: legacy packet consumers still need
+to share the native framed-TCP orchestration rather than supply only packet-local
+proof. Raw stream selection and producer-wide DNS decoder/reassembly accounting
+also remain incomplete. This increment does not establish those requirements.
+
+Validation for shared bounded DNS query correlation:
+`make GOFLAGS=-p=2 test build-matrix verify-no-li` passes, including integration,
+LI suites, supported non-CUDA binary/package partitions, vetting and non-LI
+exclusion. Complete final DNS, event-analysis, policy, hunter and command race
+suites pass after the unclocked-observation and trusted-clock guards. Focused
+core, wire, ownership, timestamp and legacy lifecycle cases pass three race
+repetitions; CLI and hunter-only package checks also pass. Actual transport RTT
+checks pass three repetitions. `make manual-check manual` passes with 6148/6148
+current messages translated in Catalan and German and every edition built; the
+new correlation text is verified in each rendered edition. No dependencies or
+wire schemas change. CUDA hardware/link, live NIC and native Windows execution
+are not claimed.

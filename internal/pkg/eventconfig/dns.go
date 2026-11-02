@@ -20,6 +20,9 @@ type DNSPolicy struct {
 	Threshold       float64
 	Debounce        time.Duration
 	Detector        dns.TunnelingConfig
+	// Nil preserves the legacy uncorrelated canonical observation policy.
+	// Dedicated DNS event profiles install explicit bounded defaults.
+	QueryCorrelation *dns.CorrelationConfig `json:",omitempty"`
 }
 
 func DefaultDNS() DNSPolicy {
@@ -37,10 +40,19 @@ func (c Config) EffectiveDNS() DNSPolicy {
 	}
 	d.Ports = append([]uint16(nil), d.Ports...)
 	d.Detector.SuspiciousRecordTypes = append([]string(nil), d.Detector.SuspiciousRecordTypes...)
+	if d.QueryCorrelation != nil {
+		owned := *d.QueryCorrelation
+		d.QueryCorrelation = &owned
+	}
 	return d
 }
 
 func (d DNSPolicy) Validate() error {
+	if d.QueryCorrelation != nil {
+		if _, err := dns.NormalizeCorrelationConfig(*d.QueryCorrelation); err != nil {
+			return fmt.Errorf("DNS query correlation: %w", err)
+		}
+	}
 	if len(d.Ports) == 0 {
 		return fmt.Errorf("DNS ports must not be empty")
 	}
@@ -122,6 +134,11 @@ func readDNS(v *viper.Viper) *DNSPolicy {
 }
 
 func (d *DNSPolicy) canonicalize() {
+	if d.QueryCorrelation != nil {
+		if resolved, err := dns.NormalizeCorrelationConfig(*d.QueryCorrelation); err == nil {
+			d.QueryCorrelation = &resolved
+		}
+	}
 	sort.Slice(d.Ports, func(i, j int) bool { return d.Ports[i] < d.Ports[j] })
 	ports := d.Ports[:0]
 	for _, port := range d.Ports {

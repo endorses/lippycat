@@ -36,8 +36,13 @@ type DNSConfig struct {
 	Selector DNSMessageSelector
 }
 type completedDNSMessage struct {
-	metadata *data.DNSMetadata
-	domains  []string
+	metadata       *data.DNSMetadata
+	domains        []string
+	question       [32]byte
+	questionCount  uint16
+	opcode         uint8
+	generation     uint64
+	timestampKnown bool
 }
 
 func (r *Runtime) configuredDNSFlow(flow gopacket.Flow) bool {

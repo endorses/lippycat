@@ -35,7 +35,7 @@ func closeDNSEventPipeline(t *testing.T, h *Hunter) {
 }
 func TestDNSEventRecoveryBindsCompletedProfileAndCurrentPolicy(t *testing.T) {
 	for _, drained := range []bool{false, true} {
-		for _, change := range []string{"unchanged", "ports", "UDP only", "sessions", "empty policy", "BPF", "analysis policy"} {
+		for _, change := range []string{"unchanged", "ports", "UDP only", "sessions", "empty policy", "BPF", "analysis policy", "query limits"} {
 			t.Run(change+map[bool]string{false: " pending", true: " drained"}[drained], func(t *testing.T) {
 				cfg := dnsEventHunterConfig()
 				cfg.EventSpoolDir = t.TempDir()
@@ -72,6 +72,10 @@ func TestDNSEventRecoveryBindsCompletedProfileAndCurrentPolicy(t *testing.T) {
 					cfg.NoFilterPolicy = "allow"
 				case "BPF":
 					cfg.BPFFilter = "udp port 18053"
+				case "query limits":
+					p := old.config.EventAnalysis.Clone()
+					p.DNS.QueryCorrelation.MaxPending++
+					cfg.EventAnalysis = &p
 				case "analysis policy":
 					p := old.config.EventAnalysis.Clone()
 					dns := p.EffectiveDNS()

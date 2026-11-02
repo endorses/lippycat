@@ -1,6 +1,7 @@
 package eventconfig
 
 import (
+	"github.com/endorses/lippycat/internal/pkg/dns"
 	"math"
 	"testing"
 	"time"
@@ -66,4 +67,28 @@ func TestDNSNoticeFlagDefaultsDoNotMaskLegacyPolicy(t *testing.T) {
 	require.False(t, d.DetectTunneling)
 	require.Equal(t, 0.5, d.Threshold)
 	require.Equal(t, []uint16{5353}, d.Ports)
+}
+
+func TestDNSQueryCorrelationPolicyOwnershipBoundsAndFingerprint(t *testing.T) {
+	legacy := Default()
+	before := legacy.Fingerprint()
+	explicit := legacy.Clone()
+	dnsPolicy := explicit.EffectiveDNS()
+	limits := dns.CorrelationConfig{}
+	dnsPolicy.QueryCorrelation = &limits
+	explicit.DNS = &dnsPolicy
+	require.NoError(t, explicit.Validate())
+	require.NotEqual(t, before, explicit.Fingerprint(), "correlated output cannot reuse legacy uncorrelated session identity")
+	defaults := dns.DefaultCorrelationConfig()
+	equivalent := explicit.Clone()
+	equivalent.DNS.QueryCorrelation = &defaults
+	require.Equal(t, explicit.Fingerprint(), equivalent.Fingerprint(), "omitted limit fields normalize to bounded defaults")
+	owned := explicit.Clone()
+	limits.MaxPending = 1
+	require.Zero(t, owned.DNS.QueryCorrelation.MaxPending, "policy owns nested limits")
+	require.NotEqual(t, explicit.Fingerprint(), owned.Fingerprint())
+	bad := owned.Clone()
+	bad.DNS.QueryCorrelation.MaxAge = -time.Second
+	require.ErrorContains(t, bad.Validate(), "DNS query correlation")
+	require.Equal(t, before, legacy.Fingerprint(), "legacy nil policy remains unchanged")
 }

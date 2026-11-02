@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/endorses/lippycat/api/gen/data"
+	dnsparser "github.com/endorses/lippycat/internal/pkg/dns"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 )
@@ -59,7 +60,7 @@ func (r *Runtime) completeDNSMetadata(payload []byte) *data.DNSMetadata {
 	return message.metadata
 }
 func (r *Runtime) completeDNSMessage(payload []byte) *completedDNSMessage {
-	if len(payload) < minDNSMessageBytes || r.cfg.DNS != nil && !validateDNSWire(payload) {
+	if len(payload) < minDNSMessageBytes || (r.cfg.DNS != nil || r.dnsQueries != nil) && !validateDNSWire(payload) {
 		return nil
 	}
 	// The decoder must not extend a short question into spare capacity owned by
@@ -78,8 +79,16 @@ func (r *Runtime) completeDNSMessage(payload []byte) *completedDNSMessage {
 	// change event fields. The validated decode supplies the complete selecting
 	// name view independently of the existing first-question metadata view.
 	metadata := dnsToProto(r.dns.ParseRaw(payload))
+	message := &completedDNSMessage{metadata: metadata, opcode: uint8(payload[2] >> 3 & 15)}
+	if r.dnsQueries != nil {
+		var valid bool
+		message.question, message.questionCount, valid = dnsparser.QuestionIdentity(payload)
+		if !valid {
+			return nil
+		}
+	}
 	if r.cfg.DNS == nil {
-		return &completedDNSMessage{metadata: metadata}
+		return message
 	}
 	wire := decoded.Layer(layers.LayerTypeDNS).(*layers.DNS)
 	domains := make([]string, 0, len(wire.Questions)+2*len(wire.Answers))
@@ -97,7 +106,8 @@ func (r *Runtime) completeDNSMessage(payload []byte) *completedDNSMessage {
 			add(a.CNAME)
 		}
 	}
-	return &completedDNSMessage{metadata: metadata, domains: domains}
+	message.domains = domains
+	return message
 }
 
 func (s *applicationStream) isDNSStream(hint string) bool {

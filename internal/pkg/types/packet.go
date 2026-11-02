@@ -483,17 +483,23 @@ func (p PacketDisplay) RecordType() string {
 // HunterInfo represents a hunter node's status information.
 // This type is shared between processor, remote capture client, and TUI.
 type HunterInfo struct {
-	MediaAdmission               *management.MediaAdmissionStatus
-	ID                           string
-	Hostname                     string
-	RemoteAddr                   string
-	Status                       management.HunterStatus
-	ConnectedAt                  int64
-	LastHeartbeat                int64
-	PacketsCaptured              uint64
-	PacketsMatched               uint64
-	PacketsForwarded             uint64
-	PacketsDropped               uint64
+	MediaAdmission   *management.MediaAdmissionStatus
+	ID               string
+	Hostname         string
+	RemoteAddr       string
+	Status           management.HunterStatus
+	ConnectedAt      int64
+	LastHeartbeat    int64
+	PacketsCaptured  uint64
+	PacketsMatched   uint64
+	PacketsForwarded uint64
+	PacketsDropped   uint64
+	// Stage losses retain their reported units; they are not additive packet counts.
+	CaptureLosses                uint64
+	AnalysisLosses               uint64
+	QueueLosses                  uint64
+	UnsupportedKindLosses        uint64
+	TransportLosses              uint64
 	CaptureBufferRegularDrops    uint64
 	CaptureBufferSIPDrops        uint64
 	CaptureBufferSIPDemotions    uint64
@@ -505,6 +511,7 @@ type HunterInfo struct {
 	CaptureBufferOutputLen       uint64
 	CaptureBufferOutputCapacity  uint64
 	ActiveFilters                uint32
+	SourceStatsReported          *bool   // nil: legacy unknown; false: no source report; true: source stats object observed.
 	StatsUnavailable             bool    // No statistics were supplied; zero values are not measurements.
 	CPUPercent                   float64 // Process CPU percentage (100% per core, -1 if unavailable)
 	CPUCapacityCores             float64 // Effective visible CPU capacity; zero if unknown/older peer

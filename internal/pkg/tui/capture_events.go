@@ -871,17 +871,18 @@ func (m *Model) addHunterFromTopologyUpdate(processorAddr string, hunter *manage
 
 	// Convert to components.HunterInfo
 	hunterInfo := components.HunterInfo{
-		ID:               hunter.HunterId,
-		Hostname:         hunter.Hostname,
-		RemoteAddr:       hunter.RemoteAddr,
-		Status:           hunter.Status,
-		ConnectedAt:      time.Now().UnixNano() - int64(hunter.ConnectedDurationSec*1e9),
-		LastHeartbeat:    hunter.LastHeartbeatNs,
-		Interfaces:       hunter.Interfaces,
-		ProcessorAddr:    processorAddr,
-		Capabilities:     hunter.Capabilities,
-		StatsUnavailable: hunter.Stats == nil,
-		CPUPercent:       -1,
+		ID:                  hunter.HunterId,
+		Hostname:            hunter.Hostname,
+		RemoteAddr:          hunter.RemoteAddr,
+		Status:              hunter.Status,
+		ConnectedAt:         time.Now().UnixNano() - int64(hunter.ConnectedDurationSec*1e9),
+		LastHeartbeat:       hunter.LastHeartbeatNs,
+		Interfaces:          hunter.Interfaces,
+		ProcessorAddr:       processorAddr,
+		Capabilities:        hunter.Capabilities,
+		StatsUnavailable:    hunter.Stats == nil,
+		SourceStatsReported: cloneSourceStatsReported(hunter.SourceStatsReported),
+		CPUPercent:          -1,
 	}
 
 	// Stats may be nil if hunter disconnected abruptly
@@ -896,6 +897,11 @@ func (m *Model) addHunterFromTopologyUpdate(processorAddr string, hunter *manage
 		hunterInfo.PacketsCaptured = hunter.Stats.PacketsCaptured
 		hunterInfo.PacketsForwarded = hunter.Stats.PacketsForwarded
 		hunterInfo.PacketsDropped = hunter.Stats.PacketsDropped
+		hunterInfo.CaptureLosses = hunter.Stats.CaptureLosses
+		hunterInfo.AnalysisLosses = hunter.Stats.AnalysisLosses
+		hunterInfo.QueueLosses = hunter.Stats.QueueLosses
+		hunterInfo.UnsupportedKindLosses = hunter.Stats.UnsupportedKindLosses
+		hunterInfo.TransportLosses = hunter.Stats.TransportLosses
 		hunterInfo.CaptureBufferRegularDrops = hunter.Stats.CaptureBufferRegularDrops
 		hunterInfo.CaptureBufferSIPDrops = hunter.Stats.CaptureBufferSipDrops
 		hunterInfo.CaptureBufferSIPDemotions = hunter.Stats.CaptureBufferSipDemotions
@@ -1005,17 +1011,18 @@ func (m *Model) addProcessorFromTopologyUpdate(processor *management.ProcessorNo
 			}
 			m.uiState.NodesView.NodeBaseline(nodeAddr, h.HunterId, h.HunterId)
 			hunterInfo := components.HunterInfo{
-				ID:               h.HunterId,
-				Hostname:         h.Hostname,
-				RemoteAddr:       h.RemoteAddr,
-				Status:           h.Status,
-				ConnectedAt:      time.Now().UnixNano() - int64(h.ConnectedDurationSec*1e9),
-				LastHeartbeat:    h.LastHeartbeatNs,
-				Interfaces:       h.Interfaces,
-				ProcessorAddr:    nodeAddr,
-				Capabilities:     h.Capabilities,
-				StatsUnavailable: h.Stats == nil,
-				CPUPercent:       -1,
+				ID:                  h.HunterId,
+				Hostname:            h.Hostname,
+				RemoteAddr:          h.RemoteAddr,
+				Status:              h.Status,
+				ConnectedAt:         time.Now().UnixNano() - int64(h.ConnectedDurationSec*1e9),
+				LastHeartbeat:       h.LastHeartbeatNs,
+				Interfaces:          h.Interfaces,
+				ProcessorAddr:       nodeAddr,
+				Capabilities:        h.Capabilities,
+				StatsUnavailable:    h.Stats == nil,
+				SourceStatsReported: cloneSourceStatsReported(h.SourceStatsReported),
+				CPUPercent:          -1,
 			}
 			if h.Stats != nil {
 				hunterInfo.CPUPercent = float64(h.Stats.CpuPercent)
@@ -1029,6 +1036,11 @@ func (m *Model) addProcessorFromTopologyUpdate(processor *management.ProcessorNo
 				hunterInfo.PacketsMatched = h.Stats.PacketsMatched
 				hunterInfo.PacketsForwarded = h.Stats.PacketsForwarded
 				hunterInfo.PacketsDropped = h.Stats.PacketsDropped
+				hunterInfo.CaptureLosses = h.Stats.CaptureLosses
+				hunterInfo.AnalysisLosses = h.Stats.AnalysisLosses
+				hunterInfo.QueueLosses = h.Stats.QueueLosses
+				hunterInfo.UnsupportedKindLosses = h.Stats.UnsupportedKindLosses
+				hunterInfo.TransportLosses = h.Stats.TransportLosses
 				hunterInfo.CaptureBufferRegularDrops = h.Stats.CaptureBufferRegularDrops
 				hunterInfo.CaptureBufferSIPDrops = h.Stats.CaptureBufferSipDrops
 				hunterInfo.CaptureBufferSIPDemotions = h.Stats.CaptureBufferSipDemotions
@@ -1138,17 +1150,18 @@ func (m Model) processTopologyNode(node *management.ProcessorNode, address strin
 		}
 		m.uiState.NodesView.NodeBaseline(nodeAddr, h.HunterId, h.HunterId)
 		hunterInfo := components.HunterInfo{
-			ID:               h.HunterId,
-			Hostname:         h.Hostname,
-			RemoteAddr:       h.RemoteAddr,
-			Status:           h.Status,
-			ConnectedAt:      time.Now().UnixNano() - int64(h.ConnectedDurationSec*1e9),
-			LastHeartbeat:    h.LastHeartbeatNs,
-			Interfaces:       h.Interfaces,
-			ProcessorAddr:    nodeAddr,
-			Capabilities:     h.Capabilities,
-			StatsUnavailable: h.Stats == nil,
-			CPUPercent:       -1,
+			ID:                  h.HunterId,
+			Hostname:            h.Hostname,
+			RemoteAddr:          h.RemoteAddr,
+			Status:              h.Status,
+			ConnectedAt:         time.Now().UnixNano() - int64(h.ConnectedDurationSec*1e9),
+			LastHeartbeat:       h.LastHeartbeatNs,
+			Interfaces:          h.Interfaces,
+			ProcessorAddr:       nodeAddr,
+			Capabilities:        h.Capabilities,
+			StatsUnavailable:    h.Stats == nil,
+			SourceStatsReported: cloneSourceStatsReported(h.SourceStatsReported),
+			CPUPercent:          -1,
 		}
 		// Stats may be nil if hunter disconnected abruptly
 		if h.Stats != nil {
@@ -1163,6 +1176,11 @@ func (m Model) processTopologyNode(node *management.ProcessorNode, address strin
 			hunterInfo.PacketsMatched = h.Stats.PacketsMatched
 			hunterInfo.PacketsForwarded = h.Stats.PacketsForwarded
 			hunterInfo.PacketsDropped = h.Stats.PacketsDropped
+			hunterInfo.CaptureLosses = h.Stats.CaptureLosses
+			hunterInfo.AnalysisLosses = h.Stats.AnalysisLosses
+			hunterInfo.QueueLosses = h.Stats.QueueLosses
+			hunterInfo.UnsupportedKindLosses = h.Stats.UnsupportedKindLosses
+			hunterInfo.TransportLosses = h.Stats.TransportLosses
 			hunterInfo.CaptureBufferRegularDrops = h.Stats.CaptureBufferRegularDrops
 			hunterInfo.CaptureBufferSIPDrops = h.Stats.CaptureBufferSipDrops
 			hunterInfo.CaptureBufferSIPDemotions = h.Stats.CaptureBufferSipDemotions
@@ -1430,4 +1448,13 @@ func parseHTTPHeaders(payload []byte, metadata *types.HTTPMetadata) {
 			metadata.HasAuth = true
 		}
 	}
+}
+
+// Own the availability fact independently of a borrowed topology snapshot.
+func cloneSourceStatsReported(reported *bool) *bool {
+	if reported == nil {
+		return nil
+	}
+	value := *reported
+	return &value
 }

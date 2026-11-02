@@ -35,14 +35,15 @@ type StatusJSON struct {
 
 // HunterJSON represents a connected hunter in JSON-friendly format
 type HunterJSON struct {
-	HunterID          string            `json:"hunter_id"`
-	Hostname          string            `json:"hostname"`
-	RemoteAddr        string            `json:"remote_addr"`
-	Status            string            `json:"status"`
-	ConnectedDuration uint64            `json:"connected_duration_sec"`
-	Interfaces        []string          `json:"interfaces"`
-	Stats             *HunterStatsJSON  `json:"stats"`
-	Capabilities      *CapabilitiesJSON `json:"capabilities,omitempty"`
+	SourceStatsReported *bool             `json:"source_stats_reported,omitempty"`
+	HunterID            string            `json:"hunter_id"`
+	Hostname            string            `json:"hostname"`
+	RemoteAddr          string            `json:"remote_addr"`
+	Status              string            `json:"status"`
+	ConnectedDuration   uint64            `json:"connected_duration_sec"`
+	Interfaces          []string          `json:"interfaces"`
+	Stats               *HunterStatsJSON  `json:"stats"`
+	Capabilities        *CapabilitiesJSON `json:"capabilities,omitempty"`
 }
 
 // HunterStatsJSON represents hunter statistics in JSON-friendly format
@@ -57,6 +58,11 @@ type HunterStatsJSON struct {
 	PacketsMatched                uint64                               `json:"packets_matched"`
 	PacketsForwarded              uint64                               `json:"packets_forwarded"`
 	PacketsDropped                uint64                               `json:"packets_dropped"`
+	CaptureLosses                 uint64                               `json:"capture_losses"`
+	AnalysisLosses                uint64                               `json:"analysis_losses"`
+	QueueLosses                   uint64                               `json:"queue_losses"`
+	UnsupportedKindLosses         uint64                               `json:"unsupported_kind_losses"`
+	TransportLosses               uint64                               `json:"transport_losses"`
 	CaptureBufferRegularDrops     uint64                               `json:"capture_buffer_regular_drops"`
 	CaptureBufferSIPDrops         uint64                               `json:"capture_buffer_sip_drops"`
 	CaptureBufferSIPDemotions     uint64                               `json:"capture_buffer_sip_demotions"`
@@ -178,6 +184,11 @@ func hunterToJSON(h *management.ConnectedHunter) *HunterJSON {
 		Interfaces:        h.Interfaces,
 	}
 
+	if h.SourceStatsReported != nil {
+		reported := *h.SourceStatsReported
+		hunter.SourceStatsReported = &reported
+	}
+
 	if h.Stats != nil {
 		hunter.Stats = &HunterStatsJSON{
 			MediaRules:                    h.Stats.MediaRules,
@@ -190,6 +201,11 @@ func hunterToJSON(h *management.ConnectedHunter) *HunterJSON {
 			PacketsMatched:                h.Stats.PacketsMatched,
 			PacketsForwarded:              h.Stats.PacketsForwarded,
 			PacketsDropped:                h.Stats.PacketsDropped,
+			CaptureLosses:                 h.Stats.CaptureLosses,
+			AnalysisLosses:                h.Stats.AnalysisLosses,
+			QueueLosses:                   h.Stats.QueueLosses,
+			UnsupportedKindLosses:         h.Stats.UnsupportedKindLosses,
+			TransportLosses:               h.Stats.TransportLosses,
 			CaptureBufferRegularDrops:     h.Stats.CaptureBufferRegularDrops,
 			CaptureBufferSIPDrops:         h.Stats.CaptureBufferSipDrops,
 			CaptureBufferSIPDemotions:     h.Stats.CaptureBufferSipDemotions,

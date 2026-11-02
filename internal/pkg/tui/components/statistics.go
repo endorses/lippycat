@@ -100,6 +100,13 @@ type ExportStatsMsg struct {
 
 // HunterContribution represents a hunter's contribution to overall traffic.
 type HunterContribution struct {
+	StatsUnavailable             bool
+	SourceStatsReported          *bool
+	CaptureLosses                uint64
+	AnalysisLosses               uint64
+	QueueLosses                  uint64
+	UnsupportedKindLosses        uint64
+	TransportLosses              uint64
 	ID                           string
 	Hostname                     string
 	ProcessorAddr                string
@@ -528,6 +535,10 @@ func (s *StatisticsView) UpdateDistributedStats(hunters []HunterInfo, processors
 func statisticsHunterSnapshot(hunters []HunterInfo) []HunterInfo {
 	snapshot := append([]HunterInfo(nil), hunters...)
 	for i := range snapshot {
+		if reported := snapshot[i].SourceStatsReported; reported != nil {
+			value := *reported
+			snapshot[i].SourceStatsReported = &value
+		}
 		snapshot[i].MediaAdmission = nil
 		snapshot[i].Capabilities = nil
 		snapshot[i].Interfaces = nil
@@ -653,6 +664,13 @@ func (s *StatisticsView) prepareDistributedStats() {
 		}
 
 		contrib := HunterContribution{
+			StatsUnavailable:             hunter.StatsUnavailable,
+			SourceStatsReported:          hunter.SourceStatsReported,
+			CaptureLosses:                hunter.CaptureLosses,
+			AnalysisLosses:               hunter.AnalysisLosses,
+			QueueLosses:                  hunter.QueueLosses,
+			UnsupportedKindLosses:        hunter.UnsupportedKindLosses,
+			TransportLosses:              hunter.TransportLosses,
 			ID:                           hunter.ID,
 			Hostname:                     hunter.Hostname,
 			ProcessorAddr:                hunter.ProcessorAddr,
@@ -2235,6 +2253,9 @@ func (s *StatisticsView) renderDistributedSubView() string {
 		result.WriteString(memStyle.Render(fmt.Sprintf(" (%.1f%% of %s)", ds.FleetMemoryPercent, formatBytes(int64(ds.FleetMemoryLimit)))))
 	}
 	result.WriteString("\n\n")
+
+	result.WriteString(s.renderHunterStageLosses())
+	result.WriteString("\n")
 
 	// Load Distribution Section (horizontal bar chart)
 	result.WriteString(titleStyle.Render("📊 Load Distribution"))

@@ -17,6 +17,7 @@ type TopologyPublisher interface {
 
 // ConnectedHunter represents a connected hunter node
 type ConnectedHunter struct {
+	StatsReported                 bool // A stats-bearing heartbeat was observed since registration.
 	admission                     *management.MediaAdmissionStatus
 	ID                            string
 	Hostname                      string
@@ -187,12 +188,13 @@ func (m *Manager) Register(hunterID, hostname string, interfaces []string, capab
 			Event: &management.TopologyUpdate_HunterConnected{
 				HunterConnected: &management.HunterConnectedEvent{
 					Hunter: &management.ConnectedHunter{
-						HunterId:     hunterID,
-						Hostname:     hostname,
-						RemoteAddr:   "", // Will be set by the processor when receiving registration
-						Status:       management.HunterStatus_STATUS_HEALTHY,
-						Interfaces:   interfaces,
-						Capabilities: capabilities,
+						HunterId:            hunterID,
+						SourceStatsReported: proto.Bool(false),
+						Hostname:            hostname,
+						RemoteAddr:          "", // Will be set by the processor when receiving registration
+						Status:              management.HunterStatus_STATUS_HEALTHY,
+						Interfaces:          interfaces,
+						Capabilities:        capabilities,
 					},
 				},
 			},
@@ -229,6 +231,7 @@ func (m *Manager) UpdateHeartbeat(hunterID string, timestampNs int64, status man
 		}
 
 		if stats != nil {
+			hunter.StatsReported = true
 			// Update packet counts from hunter's reported stats
 			hunter.PacketsCaptured = stats.PacketsCaptured
 			hunter.PacketsMatched = stats.PacketsMatched
@@ -372,7 +375,8 @@ func (m *Manager) ValidatePacketStream(hunterID string, contract *PacketStreamCo
 		registered.ForwardingMode == management.ForwardingMode_FORWARDING_MODE_PACKETS
 }
 
-// GetAll returns all hunters (optionally filtered by ID)
+// GetAll returns detached status snapshots under one read lock. Identity-bearing
+// stream admission uses Get/AdmitPacketStream instead.
 func (m *Manager) GetAll(filterID string) []*ConnectedHunter {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -382,7 +386,19 @@ func (m *Manager) GetAll(filterID string) []*ConnectedHunter {
 		if filterID != "" && hunter.ID != filterID {
 			continue
 		}
-		hunters = append(hunters, hunter)
+		snapshot := *hunter
+		snapshot.Interfaces = append([]string(nil), hunter.Interfaces...)
+		snapshot.EventKinds = append([]int32(nil), hunter.EventKinds...)
+		if hunter.Capabilities != nil {
+			snapshot.Capabilities = proto.Clone(hunter.Capabilities).(*management.HunterCapabilities)
+		}
+		if hunter.Detector != nil {
+			snapshot.Detector = proto.Clone(hunter.Detector).(*management.DetectorTelemetry)
+		}
+		if hunter.admission != nil {
+			snapshot.admission = proto.Clone(hunter.admission).(*management.MediaAdmissionStatus)
+		}
+		hunters = append(hunters, &snapshot)
 	}
 
 	return hunters

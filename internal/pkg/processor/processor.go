@@ -31,6 +31,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/endorses/lippycat/api/gen/data"
 	eventsv1 "github.com/endorses/lippycat/api/gen/events/v1"
 	"github.com/endorses/lippycat/api/gen/management"
@@ -1171,6 +1173,7 @@ func (p *Processor) SynthesizeVirtualHunter() *management.ConnectedHunter {
 
 	return &management.ConnectedHunter{
 		HunterId:             p.config.ProcessorID + "-local",
+		SourceStatsReported:  proto.Bool(true),
 		Hostname:             hostname,
 		Status:               management.HunterStatus_STATUS_HEALTHY,
 		ConnectedDurationSec: durationSec,

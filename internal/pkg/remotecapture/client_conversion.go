@@ -293,10 +293,16 @@ func (c *Client) convertToHunterInfo(h *management.ConnectedHunter) types.Hunter
 		ConnectedAt:                  connectedAt,
 		LastHeartbeat:                h.LastHeartbeatNs,
 		StatsUnavailable:             h.Stats == nil,
+		SourceStatsReported:          cloneSourceStatsReported(h.SourceStatsReported),
 		PacketsCaptured:              stats.PacketsCaptured,
 		PacketsMatched:               stats.PacketsMatched,
 		PacketsForwarded:             stats.PacketsForwarded,
 		PacketsDropped:               stats.PacketsDropped,
+		CaptureLosses:                stats.CaptureLosses,
+		AnalysisLosses:               stats.AnalysisLosses,
+		QueueLosses:                  stats.QueueLosses,
+		UnsupportedKindLosses:        stats.UnsupportedKindLosses,
+		TransportLosses:              stats.TransportLosses,
 		CaptureBufferRegularDrops:    stats.CaptureBufferRegularDrops,
 		CaptureBufferSIPDrops:        stats.CaptureBufferSipDrops,
 		CaptureBufferSIPDemotions:    stats.CaptureBufferSipDemotions,
@@ -883,4 +889,11 @@ func (c *Client) runSMSExpiry() {
 			}
 		}
 	}
+}
+
+func cloneSourceStatsReported(value *bool) *bool {
+	if value == nil {
+		return nil
+	}
+	return proto.Bool(*value)
 }

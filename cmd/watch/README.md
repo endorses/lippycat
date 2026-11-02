@@ -246,6 +246,8 @@ loss-sensitive analysis. Recognized SIP bypasses adaptive sampling but remains
 subject to the later batch and ring limits. Offline PCAP replay uses a separate
 preserve-all path.
 
+In remote Statistics, **Hunter stage losses** shows **Capture**, **Analysis**, **Queue**, **Unsupported kind**, and **Transport** for each hunter and its processor owner. A reported snapshot includes zeros as `0`. Missing stats show `Stage counters: unavailable`; an explicit no-report state shows `Stage counters: unavailable (source not reported)`. Older peers without source availability information show `Source availability: unknown (received snapshot)` alongside any received values. Availability does not prove freshness or capture generation. Stage counts can overlap and use different units; Analysis counts reported analysis opportunities or refusals. Do not sum these counters as packet loss or derive loss percentages or node health from them. They are separate from TUI detail-feed sampling and queue losses.
+
 ### Nodes View (Remote Mode)
 
 - `s` - Subscribe to hunters

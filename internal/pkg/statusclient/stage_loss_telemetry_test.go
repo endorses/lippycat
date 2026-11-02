@@ -1,0 +1,78 @@
+package statusclient
+
+import (
+	"encoding/json"
+	"testing"
+
+	"github.com/endorses/lippycat/api/gen/management"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
+)
+
+func TestHunterJSONPreservesSeparateStageLossesAndAvailability(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		stats *management.HunterStats
+	}{
+		{"unavailable", nil}, {"reported zero", &management.HunterStats{}},
+		{"independent counts", &management.HunterStats{CaptureLosses: 1, AnalysisLosses: 2, QueueLosses: 3, UnsupportedKindLosses: 4, TransportLosses: 5}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			wire, err := HunterToJSON(&management.ConnectedHunter{HunterId: "edge", Stats: tc.stats}, false)
+			require.NoError(t, err)
+			var got struct {
+				Stats *map[string]json.RawMessage `json:"stats"`
+			}
+			require.NoError(t, json.Unmarshal(wire, &got))
+			if tc.stats == nil {
+				require.Nil(t, got.Stats)
+				return
+			}
+			require.NotNil(t, got.Stats)
+			for key, want := range map[string]uint64{"capture_losses": tc.stats.CaptureLosses, "analysis_losses": tc.stats.AnalysisLosses, "queue_losses": tc.stats.QueueLosses, "unsupported_kind_losses": tc.stats.UnsupportedKindLosses, "transport_losses": tc.stats.TransportLosses} {
+				raw, ok := (*got.Stats)[key]
+				require.True(t, ok, key)
+				var value uint64
+				require.NoError(t, json.Unmarshal(raw, &value))
+				require.Equal(t, want, value, key)
+			}
+			require.JSONEq(t, "0", string((*got.Stats)["packets_dropped"]), "stage counts must not be folded into packet loss")
+		})
+	}
+}
+
+func TestHunterJSONSourceStatsReportingTriState(t *testing.T) {
+	for _, value := range []*bool{nil, new(bool), func() *bool { v := true; return &v }()} {
+		wire, err := HunterToJSON(&management.ConnectedHunter{SourceStatsReported: value, Stats: &management.HunterStats{MediaRules: &management.MediaRuleStatus{}}}, false)
+		require.NoError(t, err)
+		var got map[string]json.RawMessage
+		require.NoError(t, json.Unmarshal(wire, &got))
+		if value == nil {
+			require.NotContains(t, got, "source_stats_reported")
+		} else {
+			var reported bool
+			require.NoError(t, json.Unmarshal(got["source_stats_reported"], &reported))
+			require.Equal(t, *value, reported)
+		}
+		require.NotEqual(t, "null", string(got["stats"]), "processor-owned fields survive unavailable source stats")
+	}
+}
+
+func TestSourceStatsReportingOptionalWirePresence(t *testing.T) {
+	for _, value := range []*bool{nil, new(bool), func() *bool { v := true; return &v }()} {
+		original := &management.ConnectedHunter{SourceStatsReported: value}
+		wire, err := proto.Marshal(original)
+		require.NoError(t, err)
+		var decoded management.ConnectedHunter
+		require.NoError(t, proto.Unmarshal(wire, &decoded))
+		if value == nil {
+			require.Nil(t, decoded.SourceStatsReported)
+		} else {
+			require.NotNil(t, decoded.SourceStatsReported)
+			require.Equal(t, *value, *decoded.SourceStatsReported)
+		}
+		field := decoded.ProtoReflect().Descriptor().Fields().ByName("source_stats_reported")
+		require.EqualValues(t, 11, field.Number())
+		require.True(t, field.HasPresence())
+	}
+}

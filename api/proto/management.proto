@@ -694,6 +694,13 @@ message ConnectedHunter {
 
     // Hunter capabilities (filter types, GPU acceleration, etc.)
     HunterCapabilities capabilities = 10;
+
+    // Whether source statistics have been received: a stats-bearing heartbeat
+    // since the current registration, or an actual local tap-source snapshot.
+    // Absent means unknown (legacy peer). This does not prove freshness or bind
+    // the report to a transport generation. Processor-owned fields may still
+    // be present in stats when false.
+    optional bool source_stats_reported = 11;
 }
 
 // ProcessorStats for processor node

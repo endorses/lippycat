@@ -2045,3 +2045,33 @@ func TestUpdateCallState_MessageResponseFirst(t *testing.T) {
 		assert.False(t, call.EndTime.IsZero(), "EndTime must be set so the TUI freezes the duration")
 	}
 }
+
+func TestConvertToHunterInfoPreservesStageLossAvailability(t *testing.T) {
+	client := &Client{}
+	absent := client.convertToHunterInfo(&management.ConnectedHunter{})
+	assert.True(t, absent.StatsUnavailable)
+	zero := client.convertToHunterInfo(&management.ConnectedHunter{Stats: &management.HunterStats{}})
+	assert.False(t, zero.StatsUnavailable)
+	got := client.convertToHunterInfo(&management.ConnectedHunter{Stats: &management.HunterStats{CaptureLosses: 1, AnalysisLosses: 2, QueueLosses: 3, UnsupportedKindLosses: 4, TransportLosses: 5}})
+	assert.False(t, got.StatsUnavailable)
+	assert.Equal(t, uint64(1), got.CaptureLosses)
+	assert.Equal(t, uint64(2), got.AnalysisLosses)
+	assert.Equal(t, uint64(3), got.QueueLosses)
+	assert.Equal(t, uint64(4), got.UnsupportedKindLosses)
+	assert.Equal(t, uint64(5), got.TransportLosses)
+	assert.Zero(t, got.PacketsDropped)
+}
+
+func TestConvertToHunterInfoPreservesSourceReportingTriState(t *testing.T) {
+	client := &Client{}
+	require.Nil(t, client.convertToHunterInfo(&management.ConnectedHunter{Stats: &management.HunterStats{}}).SourceStatsReported)
+	for _, value := range []bool{false, true} {
+		reported := value
+		got := client.convertToHunterInfo(&management.ConnectedHunter{SourceStatsReported: &reported, Stats: &management.HunterStats{}})
+		require.NotNil(t, got.SourceStatsReported)
+		require.Equal(t, value, *got.SourceStatsReported)
+		require.False(t, got.StatsUnavailable, "source-report availability does not erase processor-owned stats")
+		reported = !value
+		require.Equal(t, value, *got.SourceStatsReported, "domain snapshot must not borrow mutable wire flag")
+	}
+}

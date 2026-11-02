@@ -567,6 +567,7 @@ func (p *Processor) GetHunterStatus(ctx context.Context, req *management.StatusR
 
 		connectedHunters = append(connectedHunters, &management.ConnectedHunter{
 			HunterId:             h.ID,
+			SourceStatsReported:  proto.Bool(h.StatsReported),
 			Hostname:             h.Hostname,
 			RemoteAddr:           h.RemoteAddr,
 			Status:               h.Status,
@@ -851,6 +852,7 @@ func (p *Processor) GetTopology(ctx context.Context, req *management.TopologyReq
 
 		connectedHunters = append(connectedHunters, &management.ConnectedHunter{
 			HunterId:             h.ID,
+			SourceStatsReported:  proto.Bool(h.StatsReported),
 			Hostname:             h.Hostname,
 			RemoteAddr:           h.RemoteAddr,
 			Status:               h.Status,

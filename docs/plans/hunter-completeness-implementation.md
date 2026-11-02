@@ -935,6 +935,20 @@ These are operator-observability requirements. Existing processor flow control
 continues to use its established queue-pressure rules; publishing a new metric
 does not by itself define a new automatic throttling or recovery policy.
 
+Source-statistics availability compatibility: add an optional
+`ConnectedHunter.source_stats_reported` boolean without replacing the existing
+`stats` object. Processor-owned policy/admission diagnostics must remain
+available before a source reports statistics. Explicit false means no
+stats-bearing heartbeat has been recorded since registration; true means a
+snapshot was received, including a snapshot containing zeros. Registration and
+re-registration reset this state; a heartbeat without stats preserves it and the
+last snapshot. Absence from an older processor means unknown source-report
+availability, not false or a measured zero. Preserve this distinction through
+JSON, topology, remote conversion and TUI presentation. This additive status
+field does not change event/raw custody formats, identity, selection authority,
+heartbeat generation fencing, freshness guarantees or health policy. Older
+readers ignore the new field and retain their existing numeric display.
+
 - [ ] Increment original captured records at initial hunter ownership before queue admission; synthetic reconstruction, event production and retries are not new captures.
 - [ ] Separate selected products, intentional policy rejection, successful best-effort handoff, unique committed custody, exact final packet loss and event losses by stage/reason.
 - [ ] Preserve cumulative capture/process counters through route and buffer replacement; reconstruct durable gauges independently after restart. Saturate counters with sticky markers rather than wrap.
@@ -4413,3 +4427,62 @@ truncation, correlation, retention and recovery cases pass three repetitions.
 Catalan and German and all three editions built; rendered DNS text is verified
 in each edition. No dependencies change. CUDA hardware/link, live NIC and native
 Windows execution are not claimed.
+
+### Stage-loss consumers and source-report availability
+
+The five existing capture, analysis, queue, unsupported-kind and transport loss
+counters now survive hunter/list/topology JSON conversion and remote domain/TUI
+conversion. Distributed Statistics displays each hunter's counters separately
+with its processor owner. Counts retain their existing stage-reported units;
+analysis can represent refused or failed analysis opportunities, and stages can
+overlap. They are not summed into packet loss, percentages or node health. TUI
+detail-feed sampling and its queue losses remain separate diagnostics.
+
+An additive optional `ConnectedHunter.source_stats_reported` status field closes
+the gap between source reporting and processor-created default statistics.
+Registration/re-registration starts false; a stats-bearing heartbeat makes it
+true, including an empty zero-valued report. Nil-stat heartbeats retain the last
+report and availability. Local tap snapshots report their actual local source
+statistics. Processor-owned policy/admission fields stay accessible in the
+existing stats object before a source report. Missing stats objects remain
+unavailable; explicit false suppresses synthetic stage zeros; legacy absence
+preserves the numeric snapshot with source availability labeled unknown.
+
+Manager status enumeration copies counters and availability under the same read
+lock and detaches nested status data. Identity-bearing stream admission retains
+its existing pointer contract. JSON/domain/TUI adapters preserve optional-field
+presence and own the boolean used by deferred snapshots. Status and topology
+queries, registration notifications and local tap status carry the field;
+downstream propagation retains its additive protobuf semantics. This is report
+availability, not freshness, capture-generation fencing or a new health policy.
+Older readers ignore the field; older processors leave source availability
+unknown. Event/raw custody formats and analysis fingerprints are unchanged.
+
+Qualification includes actual processor registration, acknowledged heartbeat,
+status RPC and JSON output with distinct stage counts while packet drops remain
+zero. Availability cases cover initial registration, nil and empty reports,
+nonzero snapshots, nil-report preservation, re-registration and topology parity.
+Consumer fixtures distinguish missing objects, explicit false, true zero and
+legacy unknown, preserve full unsigned counts and prevent borrowed-pointer
+changes from altering deferred display. Concurrent manager snapshots qualify
+the source flag and stage counters together. Operator documentation and Catalan
+and German translations describe the status field and display semantics.
+
+The broad telemetry rows remain open: counter placement/lifetime, complete units,
+saturation, pressure warnings, reliable delivery diagnostics and fault-aware
+health still require their own implementation and end-to-end qualification.
+
+Validation for stage-loss consumers and source-report availability:
+complete affected processor, status-client, remote-capture and TUI race suites
+pass. Focused report-lifecycle, snapshot, wire-presence and actual RPC cases pass
+three race repetitions, including local tap status and registration notifications.
+`make manual-check manual` passes with 6155/6155 current messages translated in
+Catalan and German and all three editions built; rendered CLI and remote-monitor
+content is verified in every edition. The management message is generated with
+the repository's existing Go plugin version 1.36.12 and installed protoc 7.36.1,
+which supports the additive optional field; generation records those actual
+versions. No RPC/service regeneration, dependencies or custody formats change.
+`make GOFLAGS=-p=2 test build-matrix verify-no-li` passes, including integration,
+LI suites, supported non-CUDA binaries/package partitions, vetting and non-LI
+exclusion. CUDA hardware/link, live NIC and native Windows execution are not
+claimed.

@@ -203,6 +203,8 @@ Each hunter displays:
 - **Interfaces**: network interfaces being monitored
 - **Last heartbeat**: time since last health check
 
+In remote Statistics, **Hunter stage losses** shows **Capture**, **Analysis**, **Queue**, **Unsupported kind**, and **Transport** for each hunter and its processor owner. A reported snapshot includes zeros as `0`. Missing stats show `Stage counters: unavailable`; an explicit no-report state shows `Stage counters: unavailable (source not reported)`. Older peers without source availability information show `Source availability: unknown (received snapshot)` alongside any received values. Availability does not prove freshness or capture generation. Stage counts can overlap and use different units; Analysis counts reported analysis opportunities or refusals. Do not sum these counters as packet loss or derive loss percentages or node health from them. They are separate from TUI detail-feed sampling and queue losses.
+
 ### Change Cues {#node-change-cues}
 
 CPU and RAM use persistent text colors based on utilization: the normal theme

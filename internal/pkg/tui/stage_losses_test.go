@@ -1,0 +1,86 @@
+//go:build tui || all
+
+package tui
+
+import (
+	"testing"
+
+	"github.com/endorses/lippycat/api/gen/management"
+	"github.com/stretchr/testify/require"
+)
+
+func TestTopologyConversionsPreserveStageLossCountersAndAvailability(t *testing.T) {
+	for _, path := range []string{"join", "processor join", "snapshot"} {
+		for _, state := range []string{"reported", "zero", "unavailable"} {
+			t.Run(path+"/"+state, func(t *testing.T) {
+				m := nodeChangeModel()
+				hunter := &management.ConnectedHunter{HunterId: "edge"}
+				if state != "unavailable" {
+					hunter.Stats = &management.HunterStats{}
+				}
+				if state == "reported" {
+					hunter.Stats = &management.HunterStats{CaptureLosses: 11, AnalysisLosses: 12, QueueLosses: 13, UnsupportedKindLosses: 14, TransportLosses: 15}
+				}
+				owner := "root"
+				switch path {
+				case "join":
+					message := nodeJoin("root-id", "edge")
+					message.Update.GetHunterConnected().Hunter = hunter
+					m, _ = m.handleTopologyUpdateMsg(message)
+				case "processor join":
+					owner = "child"
+					m, _ = m.handleTopologyUpdateMsg(TopologyUpdateMsg{ProcessorAddr: "root", Update: &management.TopologyUpdate{ProcessorId: "root-id", UpdateType: management.TopologyUpdateType_TOPOLOGY_PROCESSOR_CONNECTED, Event: &management.TopologyUpdate_ProcessorConnected{ProcessorConnected: &management.ProcessorConnectedEvent{Processor: &management.ProcessorNode{Address: owner, ProcessorId: "child-id", Hunters: []*management.ConnectedHunter{hunter}}}}}})
+				case "snapshot":
+					m, _ = m.handleTopologyReceivedMsg(TopologyReceivedMsg{Address: "root", Topology: &management.ProcessorNode{Address: "root", ProcessorId: "root-id", Hunters: []*management.ConnectedHunter{hunter}}})
+				}
+				require.Len(t, m.connectionMgr.HuntersByProcessor[owner], 1)
+				got := m.connectionMgr.HuntersByProcessor[owner][0]
+				require.Equal(t, state == "unavailable", got.StatsUnavailable)
+				if state == "reported" {
+					require.Equal(t, []uint64{11, 12, 13, 14, 15}, []uint64{got.CaptureLosses, got.AnalysisLosses, got.QueueLosses, got.UnsupportedKindLosses, got.TransportLosses})
+				} else {
+					require.Equal(t, []uint64{0, 0, 0, 0, 0}, []uint64{got.CaptureLosses, got.AnalysisLosses, got.QueueLosses, got.UnsupportedKindLosses, got.TransportLosses})
+				}
+			})
+		}
+	}
+}
+
+func TestTopologyConversionsOwnSourceStatsReportedTriState(t *testing.T) {
+	for _, path := range []string{"join", "processor join", "snapshot"} {
+		for _, state := range []string{"unknown", "not reported", "reported"} {
+			t.Run(path+"/"+state, func(t *testing.T) {
+				m := nodeChangeModel()
+				hunter := &management.ConnectedHunter{HunterId: "edge", Stats: &management.HunterStats{CaptureLosses: 11}}
+				if state != "unknown" {
+					reported := state == "reported"
+					hunter.SourceStatsReported = &reported
+				}
+				owner := "root"
+				switch path {
+				case "join":
+					message := nodeJoin("root-id", "edge")
+					message.Update.GetHunterConnected().Hunter = hunter
+					m, _ = m.handleTopologyUpdateMsg(message)
+				case "processor join":
+					owner = "child"
+					m, _ = m.handleTopologyUpdateMsg(TopologyUpdateMsg{ProcessorAddr: "root", Update: &management.TopologyUpdate{ProcessorId: "root-id", UpdateType: management.TopologyUpdateType_TOPOLOGY_PROCESSOR_CONNECTED, Event: &management.TopologyUpdate_ProcessorConnected{ProcessorConnected: &management.ProcessorConnectedEvent{Processor: &management.ProcessorNode{Address: owner, ProcessorId: "child-id", Hunters: []*management.ConnectedHunter{hunter}}}}}})
+				case "snapshot":
+					m, _ = m.handleTopologyReceivedMsg(TopologyReceivedMsg{Address: "root", Topology: &management.ProcessorNode{Address: "root", ProcessorId: "root-id", Hunters: []*management.ConnectedHunter{hunter}}})
+				}
+				require.Len(t, m.connectionMgr.HuntersByProcessor[owner], 1)
+				got := m.connectionMgr.HuntersByProcessor[owner][0]
+				require.False(t, got.StatsUnavailable, "object presence is separate from source availability")
+				require.EqualValues(t, 11, got.CaptureLosses, "received snapshot is preserved independently of availability")
+				if state == "unknown" {
+					require.Nil(t, got.SourceStatsReported)
+				} else {
+					require.NotNil(t, got.SourceStatsReported)
+					require.Equal(t, state == "reported", *got.SourceStatsReported)
+					*hunter.SourceStatsReported = !*hunter.SourceStatsReported
+					require.Equal(t, state == "reported", *got.SourceStatsReported, "topology availability pointer is detached")
+				}
+			})
+		}
+	}
+}

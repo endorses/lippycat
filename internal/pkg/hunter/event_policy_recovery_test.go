@@ -4,6 +4,9 @@ package hunter
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
 	"net/netip"
 	"testing"
 	"time"
@@ -24,13 +27,16 @@ func TestRecoveredEventAnalysisPolicy(t *testing.T) {
 		reject, rotate             bool
 	}{
 		{name: "unchanged pending", inventory: true},
+		{name: "previous analysis revision pending", change: "revision", reject: true},
+		{name: "previous analysis revision drained", change: "revision", drained: true, rotate: true},
 		{name: "equivalent CIDRs pending", inventory: true, change: "equivalent"},
 		{name: "changed CIDRs pending", inventory: true, change: "cidr", reject: true},
 		{name: "changed bounds pending", change: "bounds", reject: true},
 		{name: "changed CIDRs drained", inventory: true, change: "cidr", drained: true, rotate: true},
 		{name: "changed bounds drained", change: "bounds", drained: true, rotate: true},
 		{name: "unchanged drained", drained: true},
-		{name: "legacy default pending", legacy: true},
+		{name: "legacy default pending", legacy: true, reject: true},
+		{name: "legacy default drained", legacy: true, drained: true, rotate: true},
 		{name: "legacy enabled inventory pending", legacy: true, change: "enable", reject: true},
 		{name: "legacy enabled inventory drained", legacy: true, change: "enable", drained: true, rotate: true},
 		{name: "legacy changed pending", legacy: true, change: "bounds", reject: true},
@@ -49,6 +55,14 @@ func TestRecoveredEventAnalysisPolicy(t *testing.T) {
 			h, err := New(config)
 			require.NoError(t, err)
 			policy := h.eventSessionPolicy(session)
+			if tc.change == "revision" {
+				// This default policy has no reorderable CIDRs; Clone supplies the same
+				// normalized DNS/SSH defaults serialized by the previous revision.
+				encoded, err := json.Marshal(old.Clone())
+				require.NoError(t, err)
+				digest := sha256.Sum256(append([]byte("network-observations-v5\x00"), encoded...))
+				policy.AnalysisFingerprint = fmt.Sprintf("network-observations-v5:%x", digest)
+			}
 			if tc.legacy {
 				policy.AnalysisFingerprint = ""
 			}

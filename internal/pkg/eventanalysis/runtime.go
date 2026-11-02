@@ -90,6 +90,7 @@ type Config struct {
 
 type Stats struct {
 	HTTPRetention                                          HTTPRetentionStats
+	DNSRetention                                           DNSRetentionStats
 	Observed, Emitted, Invalid, Dropped, ReassemblyEvicted uint64
 	// ReassemblyAborts counts connection generations whose semantic framing
 	// was irrecoverably lost; it is not a raw packet-loss count.
@@ -110,6 +111,8 @@ type Stats struct {
 type Runtime struct {
 	mu                  sync.Mutex
 	httpRetention       *httpRetentionBudget
+	dnsRetention        *analysisRetentionBudget
+	dnsRequireSYN       bool
 	httpWorkspace       uint64
 	httpRequireSYN      bool
 	cfg                 Config
@@ -132,7 +135,6 @@ type Runtime struct {
 	associationDigest   [32]byte
 	associationValid    bool
 	files               *fileanalysis.Analyzer
-	dns                 *dnsparser.Parser
 	dnsQueries          *dnsparser.Correlator
 	nextDNSGeneration   uint64
 	dnsCaptureWatermark time.Time
@@ -196,6 +198,9 @@ func New(cfg Config) (*Runtime, error) {
 	if cfg.DNS != nil && cfg.HTTP != nil {
 		return nil, fmt.Errorf("DNS and HTTP completed-message profiles are mutually exclusive")
 	}
+	if err := cfg.DNS.Validate(); err != nil {
+		return nil, err
+	}
 	if cfg.DNS != nil {
 		owned := *cfg.DNS
 		cfg.DNS = &owned
@@ -218,6 +223,9 @@ func New(cfg Config) (*Runtime, error) {
 		cfg.DetectorGeneration = cfg.AnalysisEpoch
 	}
 	r := &Runtime{cfg: cfg}
+	if cfg.DNS != nil && cfg.DNS.MaxRetainedBytes > 0 {
+		r.dnsRetention = &analysisRetentionBudget{stats: AnalysisRetentionStats{Limit: cfg.DNS.MaxRetainedBytes}}
+	}
 	if cfg.HTTP != nil && cfg.HTTP.MaxRetainedBytes > 0 {
 		workspace, err := HTTPFramingReservation(*cfg.HTTP)
 		if err != nil {
@@ -287,7 +295,6 @@ func (r *Runtime) resetState() error {
 	if err != nil {
 		return fmt.Errorf("initialize file analysis: %w", err)
 	}
-	r.dns = dnsparser.NewParser()
 	if policy := r.cfg.Policy.EffectiveDNS(); policy.QueryCorrelation != nil {
 		r.dnsQueries, err = dnsparser.NewCorrelator(*policy.QueryCorrelation)
 		if err != nil {
@@ -391,7 +398,24 @@ func (r *Runtime) ObservePacket(source Source, info capture.PacketInfo) error {
 			source.ObservationScope = capture.PacketObservationScope(info.Packet)
 		}
 	}
-	meta, protocolHint := protocolmeta.EnrichForReassembly(info.Packet)
+	packet := info.Packet
+	var meta *data.PacketMetadata
+	var protocolHint string
+	var radiusMetadata *data.RADIUSObservation
+	if r.cfg.DNS != nil {
+		// Never ask a caller's lazy packet to decode a layer. Data/Metadata
+		// expose capture facts without advancing that decoder. Our own view
+		// stops at transport before any canonical DNS workspace is admitted.
+		packet = gopacket.NewPacket(info.Packet.Data(), dnsTransportDecoder{info.LinkType}, gopacket.NoCopy)
+		truncated := packet.Metadata().Truncated
+		*packet.Metadata() = *info.Packet.Metadata()
+		packet.Metadata().Truncated = packet.Metadata().Truncated || truncated
+		meta = dnsCapturedFlowMetadata(packet)
+		protocolHint = "dns"
+	} else {
+		meta, protocolHint = protocolmeta.EnrichForReassembly(packet)
+		radiusMetadata = grpcadapter.RADIUSToProto(info.RADIUS)
+	}
 	if meta == nil {
 		r.stats.Invalid++
 		return fmt.Errorf("capture packet metadata enrichment failed")
@@ -412,8 +436,8 @@ func (r *Runtime) ObservePacket(source Source, info capture.PacketInfo) error {
 		Metadata:       meta,
 		CaptureLength:  uint32(info.Packet.Metadata().CaptureLength),
 		OriginalLength: uint32(info.Packet.Metadata().Length),
-		Radius:         grpcadapter.RADIUSToProto(info.RADIUS),
-	}, protocolHint, info.Packet)
+		Radius:         radiusMetadata,
+	}, protocolHint, packet)
 	if err != nil {
 		r.stats.Invalid++
 		return err
@@ -467,10 +491,23 @@ func (r *Runtime) observeDecodedCaptured(source Source, raw *data.CapturedPacket
 	if raw.TimestampNs == 0 {
 		ts = r.cfg.Now()
 	}
-	if packet == nil {
-		packet = gopacket.NewPacket(raw.Data, layers.LinkType(raw.LinkType), gopacket.NoCopy)
+	inputMetadata := raw.Metadata
+	if r.cfg.DNS != nil {
+		// Dedicated DNS consumes only captured flow facts. Discard transported
+		// application projections without cloning their arbitrarily large trees.
+		inputMetadata = dnsFlowMetadata(raw.Metadata)
+		protocolHint = "dns"
 	}
-	flowMetadata, supported := capturedFlowMetadata(packet, raw.Metadata)
+	if packet == nil {
+		decoder := gopacket.Decoder(layers.LinkType(raw.LinkType))
+		if r.cfg.DNS != nil {
+			// Eager transport-only decoding keeps ErrorLayer/Layer/Layers safe:
+			// none can later force standard-port DNS decoding before reservation.
+			decoder = dnsTransportDecoder{decoder}
+		}
+		packet = gopacket.NewPacket(raw.Data, decoder, gopacket.NoCopy)
+	}
+	flowMetadata, supported := capturedFlowMetadata(packet, inputMetadata)
 	if len(raw.Data) > 0 && !supported && (packet.ErrorLayer() == nil || capturedNonIPFrame(packet)) {
 		// Generic capture includes non-IP frames, unsupported IP protocols, and
 		// fragments without a transport header. They cannot produce flow events,
@@ -528,7 +565,7 @@ func (r *Runtime) observeDecodedCaptured(source Source, raw *data.CapturedPacket
 			}
 		}
 	}
-	connObservation := conntrack.FromPacket(packet, env, raw.Metadata.Protocol)
+	connObservation := conntrack.FromPacket(packet, env, inputMetadata.Protocol)
 	connObservation.AnalysisScope = r.associationScope(source, env)
 	// Empty scope means source normalization failed, not a default namespace.
 	// Preserve stateless metadata while refusing correlation and inventory state.
@@ -549,7 +586,10 @@ func (r *Runtime) observeDecodedCaptured(source Source, raw *data.CapturedPacket
 		// for bounded reassembly so all paths emit the same canonical event at
 		// the final-byte timestamp. The result remains useful as a parser hint
 		// for protocols detected on non-standard ports.
-		metadata := proto.Clone(raw.Metadata).(*data.PacketMetadata)
+		metadata := inputMetadata
+		if r.cfg.DNS == nil {
+			metadata = proto.Clone(raw.Metadata).(*data.PacketMetadata)
+		}
 		if protocolHint == "" {
 			protocolHint = applicationProtocolHint(raw.Metadata)
 		}
@@ -558,14 +598,14 @@ func (r *Runtime) observeDecodedCaptured(source Source, raw *data.CapturedPacket
 		r.observeTCP(source, packet, ts, scope, source.Partial || scope == events.CaptureScopeFiltered, protocolHint, raw.TimestampNs == 0)
 	} else {
 		// Keep compatibility with metadata-only captured packets.
-		metadata := raw.Metadata
-		if r.dnsQueries != nil {
+		metadata := inputMetadata
+		if r.cfg.DNS == nil && r.dnsQueries != nil {
 			// Correlation clears untrusted association fields on an owned view,
 			// including metadata-only captures with no completed wire proof.
 			metadata = proto.Clone(raw.Metadata).(*data.PacketMetadata)
 		}
 		var completedDNS *completedDNSMessage
-		if _, udp := packet.TransportLayer().(*layers.UDP); udp {
+		if udp, isUDP := packet.TransportLayer().(*layers.UDP); isUDP {
 			if metadata == raw.Metadata {
 				metadata = proto.Clone(raw.Metadata).(*data.PacketMetadata)
 			}
@@ -577,14 +617,80 @@ func (r *Runtime) observeDecodedCaptured(source Source, raw *data.CapturedPacket
 			if !truncated {
 				completedDNS = r.rawDNSMessage(packet, hint)
 				if completedDNS != nil {
+					defer r.releaseDNSMessage(completedDNS)
 					completedDNS.timestampKnown = raw.TimestampNs != 0
 					metadata.Dns = completedDNS.metadata
+				} else if r.dnsQueries != nil && (hint == "dns" || r.isDNSPort(uint16(udp.SrcPort)) || r.isDNSPort(uint16(udp.DstPort))) {
+					r.taintDNSPayload(env, udp.Payload, 0, connObservation.AnalysisScope)
 				}
 			}
 		}
 		r.emitCompletedMetadata(env, metadata, nil, completedDNS, r.associationScope(source, env))
 	}
 	return ts, nil
+}
+
+// dnsCapturedFlowMetadata extracts only network endpoints and transport facts
+// from the already bounded local view; it performs no application recognition.
+func dnsCapturedFlowMetadata(packet gopacket.Packet) *data.PacketMetadata {
+	metadata := &data.PacketMetadata{}
+	if network := packet.NetworkLayer(); network != nil {
+		metadata.SrcIp = network.NetworkFlow().Src().String()
+		metadata.DstIp = network.NetworkFlow().Dst().String()
+	}
+	switch transport := packet.TransportLayer().(type) {
+	case *layers.TCP:
+		metadata.Transport = "tcp"
+		metadata.SrcPort = uint32(transport.SrcPort)
+		metadata.DstPort = uint32(transport.DstPort)
+	case *layers.UDP:
+		metadata.Transport = "udp"
+		metadata.SrcPort = uint32(transport.SrcPort)
+		metadata.DstPort = uint32(transport.DstPort)
+	}
+	return metadata
+}
+
+// dnsFlowMetadata owns only its descriptor. Immutable flow text is borrowed for
+// this synchronous observation; application trees, maps and unknown protobuf
+// fields are never retained or copied into the dedicated DNS profile.
+func dnsFlowMetadata(m *data.PacketMetadata) *data.PacketMetadata {
+	return &data.PacketMetadata{Protocol: m.Protocol, SrcIp: m.SrcIp, DstIp: m.DstIp, SrcPort: m.SrcPort, DstPort: m.DstPort, Transport: m.Transport}
+}
+
+// dnsTransportDecoder uses the normal link/network/transport decoders, stopping
+// immediately after the first transport layer. Wrapping each NextDecoder keeps
+// even eager standard-port dispatch from reaching an application decoder.
+type dnsTransportDecoder struct{ first gopacket.Decoder }
+
+func (d dnsTransportDecoder) Decode(bytes []byte, p gopacket.PacketBuilder) error {
+	b := &dnsTransportBuilder{PacketBuilder: p}
+	return d.first.Decode(bytes, b)
+}
+
+type dnsTransportBuilder struct {
+	gopacket.PacketBuilder
+	transport bool
+}
+
+func (b *dnsTransportBuilder) SetTransportLayer(layer gopacket.TransportLayer) {
+	b.transport = true
+	b.PacketBuilder.SetTransportLayer(layer)
+}
+func (b *dnsTransportBuilder) NextDecoder(next gopacket.Decoder) error {
+	if b.transport {
+		return nil
+	}
+	return b.PacketBuilder.NextDecoder(dnsTransportStep{next: next, builder: b})
+}
+
+type dnsTransportStep struct {
+	next    gopacket.Decoder
+	builder *dnsTransportBuilder
+}
+
+func (d dnsTransportStep) Decode(bytes []byte, _ gopacket.PacketBuilder) error {
+	return d.next.Decode(bytes, d.builder)
 }
 
 // capturedNonIPFrame recognizes a decoded link header that selects a protocol
@@ -906,6 +1012,7 @@ func (r *Runtime) EOF() {
 	r.resetClocks()
 	r.generation++
 	r.httpRequireSYN = false
+	r.dnsRequireSYN = false
 }
 func (r *Runtime) Reset() error {
 	r.mu.Lock()
@@ -951,6 +1058,7 @@ func (r *Runtime) Stats() Stats {
 	defer r.mu.Unlock()
 	stats := r.stats
 	stats.HTTPRetention = r.HTTPRetentionStats()
+	stats.DNSRetention = r.DNSRetentionStats()
 	stats.DHCP = r.dhcp.Stats()
 	stats.NTP = r.ntp.Stats()
 	stats.Inventory = r.inventory.Stats()

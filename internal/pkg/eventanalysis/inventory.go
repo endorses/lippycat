@@ -98,8 +98,15 @@ func (r *Runtime) dnsInventoryEvidence(udp *layers.UDP, env events.Envelope, tru
 	if !r.cfg.Policy.Inventory.Enabled || truncated || !configured || !r.unicastEndpoints(env.Flow) {
 		return nil
 	}
-	if r.cfg.DNS != nil && !validateDNSWire(udp.Payload) {
+	if !validateDNSWire(udp.Payload) {
 		return nil
+	}
+	if r.dnsRetention != nil {
+		workspace, err := DNSDecodingReservation(udp.Payload)
+		if err != nil || !r.dnsRetention.reserve(workspace, "decode") {
+			return nil
+		}
+		defer r.dnsRetention.release(workspace)
 	}
 	var message layers.DNS
 	if err := message.DecodeFromBytes(udp.Payload, gopacket.NilDecodeFeedback); err != nil || message.TC || message.OpCode != layers.DNSOpCodeQuery || len(message.Questions) == 0 || len(message.Questions) > 64 {

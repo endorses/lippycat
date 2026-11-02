@@ -914,6 +914,27 @@ Primary modules: [hunter statistics](../../internal/pkg/hunter/stats),
 [batch statistics](../../internal/pkg/hunter/forwarding/manager.go), and
 [wire fields](../../api/proto).
 
+Telemetry delivery includes its consumers. Existing hunter heartbeats carry
+cumulative snapshots to the processor's hunter manager, which exposes them in
+status/topology responses for management clients and the remote TUI. Packet-batch
+statistics are a second compatible reporting surface, not additional increments
+to sum into heartbeat counters. Local tap status needs equivalent meanings.
+For each added or corrected field, qualify production, transport, processor
+storage, API projection and the intended diagnostic/display consumer together;
+an unused wire field alone does not complete publication.
+
+| Information | Intended use and consumer |
+| --- | --- |
+| Capture, selection, handoff, custody and stage-specific loss | Processor status and management diagnostics explain where traffic stopped; packet and event units remain distinct. |
+| Queue occupancy, capacity, owned bytes and retained age | Local diagnostics and remote status identify pressure and backlog using actual owners; unavailable values stay explicit. |
+| CPU, RSS, visible capacity/limits and sample time | Processor status and remote TUI show resource usage and existing resource warnings without treating repeated snapshots as fresh samples. |
+| Reliable attempts, replay, duplicate receipts and loss coverage | Delivery diagnostics distinguish retries from new traffic and committed custody from attempts. |
+| Health, terminal faults, availability, epoch and saturation | Processor status and remote clients distinguish readiness, stale/unknown readings and failure without a heartbeat clearing the cause. |
+
+These are operator-observability requirements. Existing processor flow control
+continues to use its established queue-pressure rules; publishing a new metric
+does not by itself define a new automatic throttling or recovery policy.
+
 - [ ] Increment original captured records at initial hunter ownership before queue admission; synthetic reconstruction, event production and retries are not new captures.
 - [ ] Separate selected products, intentional policy rejection, successful best-effort handoff, unique committed custody, exact final packet loss and event losses by stage/reason.
 - [ ] Preserve cumulative capture/process counters through route and buffer replacement; reconstruct durable gauges independently after restart. Saturate counters with sticky markers rather than wrap.
@@ -4314,3 +4335,81 @@ current messages translated in Catalan and German and every edition built; the
 new correlation text is verified in each rendered edition. No dependencies or
 wire schemas change. CUDA hardware/link, live NIC and native Windows execution
 are not claimed.
+
+### Aggregate DNS event retention and decoded projection
+
+The dedicated DNS event profile now shares the qualified HTTP framing ledger
+through protocol-neutral reservation helpers. Its positive aggregate byte limit
+covers active native connection descriptors, owned source/context text, framing
+buffer capacities, mark/range arrays, queued native pages and their contexts,
+and complete-message decoder/projection workspace across capture sources.
+Replacement buffers retain both old and new charges until ownership transfers;
+terminal paths release native and dynamic ownership independently. The HTTP
+statistics API remains compatible while DNS exposes its own ledger snapshot.
+
+An allocation-free full-wire preflight derives the DNS decode reservation before
+gopacket builds section/name vectors. The charge includes decoded sections,
+sanitized typed/protobuf fields, selecting names and canonical event projection
+workspace, and remains held through selection/publication. Inventory decoding
+uses the same reservation before its separate decode. Dedicated raw capture
+decodes only through transport before reservation, including standard DNS ports;
+it discards supplied application trees without cloning them. Already decoded
+local packet objects remain caller custody. Query correlation, connection
+inventory, selector-owned work, dispatcher/event custody, allocator rounding and
+idle caches retain independent accounting; this logical storage limit is not a
+process RSS or performance acceptance gate.
+
+Native session, source and workspace admission refusal fences new TCP ownership
+until a fresh SYN. Where failed metadata admission cannot safely identify the
+affected owner, framing continuity is conservatively fenced. A refused complete
+DNS projection still taints possible query-ID reuse without manufacturing RTT.
+Reservation refusals count analysis-loss attempts, including separate inventory
+and publication attempts, rather than invented packet, kernel or event-sequence
+loss. EOF/reset/close and integrity retirement recover the corresponding charges.
+
+`hunt dns` exposes positive `--dns-buffer-bytes` (67108864 bytes, 64 MiB) and
+`--dns-max-sessions` (100000). Strict CLI, canonical environment, selected YAML
+and default precedence applies before debug/store/capture startup. Explicit
+resource controls require event mode. The controls map to the owned runtime
+profile and its recovery fingerprint; zero remains only the legacy internal
+programmatic byte profile, not a command-line unlimited override.
+
+Canonical DNS now projects one strictly validated decode instead of reparsing
+wire offsets through tolerant recovery. Multi-question answer offsets, distinct
+NS/PTR/CNAME targets and AD/CD flags are preserved, with owned UTF-8 text. These
+semantic corrections advance the global analysis revision to
+`network-observations-v6`, changing every event-profile fingerprint. Earlier or
+unversioned pending custody is preserved and refused under current semantics;
+it must drain using its original version/profile. Drained incompatible sessions
+rotate producer identity rather than reusing historical IDs. The old empty
+fingerprint exception is removed because unknown semantics cannot authorize
+current analysis. No wire/storage schemas or dependencies change.
+
+Qualification covers cross-source aggregate pressure, reservation lifetime
+through selection, native page/context charges, each refusal category, fresh-SYN
+recovery, coalesced messages, EOF/reset/close/idle/integrity cleanup, decoder
+refusal ambiguity and actual hunter analysis-loss units. Projection fixtures
+exercise multiple questions and named record kinds; pending/drained recovery
+fixtures cover byte-bound changes, the preceding revision and unversioned
+policies without modifying retained data. Raw standard-port fixtures qualify
+transport-only decoding and refusal before application expansion, and supplied
+application trees do not change dedicated runtime allocation counts. The
+operator documentation and both translation catalogs describe the limits and
+migration behavior.
+
+Broad shared-resource and DNS consolidation rows remain open: raw DNS selection
+is still packet-local, and legacy packet consumers do not yet share native
+framed-TCP orchestration. No broad checklist item is marked complete by this
+increment.
+
+Validation for aggregate DNS event retention:
+`make GOFLAGS=-p=2 test build-matrix verify-no-li` passes, including integration,
+LI suites, supported non-CUDA binaries/package partitions, vetting and non-LI
+exclusion. Complete affected DNS, event-analysis, policy, hunter and command
+race suites pass. After the final local-entry fixes, complete event-analysis,
+hunter and command race suites pass again; focused lazy/raw preflight,
+truncation, correlation, retention and recovery cases pass three repetitions.
+`make manual-check manual` passes with 6153/6153 current messages translated in
+Catalan and German and all three editions built; rendered DNS text is verified
+in each edition. No dependencies change. CUDA hardware/link, live NIC and native
+Windows execution are not claimed.

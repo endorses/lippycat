@@ -4,6 +4,7 @@ package hunt
 
 import (
 	"fmt"
+	"os"
 	"strconv"
 	"strings"
 
@@ -17,16 +18,23 @@ import (
 var hunterDNSPortsSetting = cmdutil.StringSetting{Key: "hunter.dns.ports", Flag: "dns-port", Environment: "LIPPYCAT_HUNTER_DNS_PORTS", Default: "53"}
 var hunterDNSUDPOnlySetting = cmdutil.BoolSetting{Key: "hunter.dns.udp_only", Flag: "udp-only", Environment: "LIPPYCAT_HUNTER_DNS_UDP_ONLY"}
 
+// These defaults preserve the existing runtime session bound and provide an
+// operator-configurable logical framing budget; they are not performance gates.
+var hunterDNSBufferBytesSetting = cmdutil.CountSetting{Key: "hunter.dns.buffer_bytes", Flag: "dns-buffer-bytes", Environment: "LIPPYCAT_HUNTER_DNS_BUFFER_BYTES", Default: 64 << 20}
+var hunterDNSMaxSessionsSetting = cmdutil.CountSetting{Key: "hunter.dns.max_sessions", Flag: "dns-max-sessions", Environment: "LIPPYCAT_HUNTER_DNS_MAX_SESSIONS", Default: 100000}
+
 // Preserve the shared DNS analyzer's established configuration key.
 var hunterDNSTunnelingSetting = cmdutil.BoolSetting{Key: "dns.detect_tunneling", Flag: "detect-tunneling", Environment: "LIPPYCAT_DNS_DETECT_TUNNELING", Default: true}
 
 type hunterDNSConfig struct {
 	Ports                    []uint16
 	UDPOnly, DetectTunneling bool
+	BufferBytes, MaxSessions int
 }
 
 func validateHunterDNSMode(v *viper.Viper, flags *pflag.FlagSet) error {
-	if _, err := resolveHunterDNSConfig(v, flags); err != nil {
+	effective, err := resolveHunterDNSConfig(v, flags)
+	if err != nil {
 		return err
 	}
 	mode, err := hunterForwardModeSetting.Resolve(v, flags)
@@ -41,13 +49,19 @@ func validateHunterDNSMode(v *viper.Viper, flags *pflag.FlagSet) error {
 		if fallback {
 			return fmt.Errorf("DNS event selection does not support packet fallback")
 		}
+		return effective.eventProcessorConfig().Validate()
+	}
+	for _, setting := range []cmdutil.CountSetting{hunterDNSBufferBytesSetting, hunterDNSMaxSessionsSetting} {
+		if dnsResourceSettingExplicit(v, flags, setting) {
+			return fmt.Errorf("%s requires DNS event forwarding mode", setting.Key)
+		}
 	}
 	return nil
 }
 
 func (c hunterDNSConfig) applyForwardingConfig(config *hunter.Config) {
 	if config.ForwardMode == "events" {
-		config.DNSEvents = &hunter.DNSEventConfig{Ports: append([]uint16(nil), c.Ports...), UDPOnly: c.UDPOnly}
+		config.DNSEvents = c.eventProcessorConfig()
 	}
 }
 
@@ -66,7 +80,23 @@ func resolveHunterDNSConfig(v *viper.Viper, flags *pflag.FlagSet) (hunterDNSConf
 		return result, err
 	}
 	result.DetectTunneling, err = hunterDNSTunnelingSetting.Resolve(v, flags)
-	return result, err
+	if err != nil {
+		return result, err
+	}
+	for _, item := range []struct {
+		setting cmdutil.CountSetting
+		target  *int
+	}{{hunterDNSBufferBytesSetting, &result.BufferBytes}, {hunterDNSMaxSessionsSetting, &result.MaxSessions}} {
+		value, err := item.setting.Resolve(v, flags)
+		if err != nil {
+			return result, err
+		}
+		if value <= 0 {
+			return result, fmt.Errorf("%s must be positive", item.setting.Key)
+		}
+		*item.target = value
+	}
+	return result, nil
 }
 
 func parseHunterDNSPorts(text string) ([]uint16, error) {
@@ -110,4 +140,17 @@ func (c hunterDNSConfig) apply(config *hunter.Config, canonicalNoticesProvided b
 		policy.DetectTunneling = c.DetectTunneling
 	}
 	config.EventAnalysis.DNS = &policy
+}
+
+func (c hunterDNSConfig) eventProcessorConfig() *hunter.DNSEventConfig {
+	return &hunter.DNSEventConfig{Ports: append([]uint16(nil), c.Ports...), UDPOnly: c.UDPOnly, MaxSessions: c.MaxSessions, MaxRetainedBytes: uint64(c.BufferBytes)}
+}
+func dnsResourceSettingExplicit(v *viper.Viper, flags *pflag.FlagSet, setting cmdutil.CountSetting) bool {
+	if flags != nil && flags.Lookup(setting.Flag) != nil && flags.Changed(setting.Flag) {
+		return true
+	}
+	if _, present := os.LookupEnv(setting.Environment); present {
+		return true
+	}
+	return v.IsSet(setting.Key) || cmdutil.SelectedConfigExplicitlyNull(v, setting.Key)
 }

@@ -4,7 +4,6 @@ import (
 	"encoding/binary"
 	"strings"
 
-	"github.com/endorses/lippycat/api/gen/data"
 	dnsparser "github.com/endorses/lippycat/internal/pkg/dns"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
@@ -21,16 +20,9 @@ func (r *Runtime) isDNSPort(port uint16) bool {
 	return false
 }
 
-// rawDNSDatagram accepts complete UDP messages on configured DNS ports or an
+// rawDNSMessage accepts complete UDP messages on configured DNS ports or an
 // explicit DNS hint. A hint selects validation; it never substitutes for it.
 // TCP messages must instead pass through the ordered, length-delimited parser.
-func (r *Runtime) rawDNSDatagram(packet gopacket.Packet, hint string) *data.DNSMetadata {
-	message := r.rawDNSMessage(packet, hint)
-	if message == nil {
-		return nil
-	}
-	return message.metadata
-}
 func (r *Runtime) rawDNSMessage(packet gopacket.Packet, hint string) *completedDNSMessage {
 	if packet == nil || packet.Metadata().Truncated {
 		return nil
@@ -49,20 +41,27 @@ func (r *Runtime) rawDNSMessage(packet gopacket.Packet, hint string) *completedD
 	return r.completeDNSMessage(udp.Payload)
 }
 
-// completeDNSMetadata validates every declared section before using the shared
-// parser. ParseRaw deliberately tolerates partial data for other consumers;
-// canonical observations must not turn that recovery behavior into evidence.
-func (r *Runtime) completeDNSMetadata(payload []byte) *data.DNSMetadata {
-	message := r.completeDNSMessage(payload)
-	if message == nil {
-		return nil
-	}
-	return message.metadata
-}
 func (r *Runtime) completeDNSMessage(payload []byte) *completedDNSMessage {
-	if len(payload) < minDNSMessageBytes || (r.cfg.DNS != nil || r.dnsQueries != nil) && !validateDNSWire(payload) {
+	if len(payload) < minDNSMessageBytes || !validateDNSWire(payload) {
 		return nil
 	}
+	reservation := uint64(0)
+	if r.dnsRetention != nil {
+		var err error
+		reservation, err = DNSDecodingReservation(payload)
+		if err != nil {
+			return nil
+		}
+		if !r.dnsRetention.reserve(reservation, "decode") {
+			return nil
+		}
+	}
+	retained := false
+	defer func() {
+		if !retained {
+			r.dnsRetention.release(reservation)
+		}
+	}()
 	// The decoder must not extend a short question into spare capacity owned by
 	// the following TCP frame. Its slicing checks rely on capacity as well as
 	// length; constrain both to this exact message before decoding.
@@ -74,12 +73,11 @@ func (r *Runtime) completeDNSMessage(payload []byte) *completedDNSMessage {
 	if decoded.ErrorLayer() != nil || decoded.Layer(layers.LayerTypeDNS) == nil {
 		return nil
 	}
-	// Keep the existing canonical projection for both profiles. The shared
-	// packet parser has different NS/PTR/SOA formatting, so using it here would
-	// change event fields. The validated decode supplies the complete selecting
-	// name view independently of the existing first-question metadata view.
-	metadata := dnsToProto(r.dns.ParseRaw(payload))
-	message := &completedDNSMessage{metadata: metadata, opcode: uint8(payload[2] >> 3 & 15)}
+	// Project the validated decode once. Recovery parsing cannot establish exact
+	// answer offsets after multiple questions or shared compression targets.
+	wire := decoded.Layer(layers.LayerTypeDNS).(*layers.DNS)
+	metadata := dnsToProto(dnsparser.MetadataFromDecoded(wire))
+	message := &completedDNSMessage{reservation: reservation, metadata: metadata, opcode: uint8(payload[2] >> 3 & 15)}
 	if r.dnsQueries != nil {
 		var valid bool
 		message.question, message.questionCount, valid = dnsparser.QuestionIdentity(payload)
@@ -88,9 +86,9 @@ func (r *Runtime) completeDNSMessage(payload []byte) *completedDNSMessage {
 		}
 	}
 	if r.cfg.DNS == nil {
+		retained = true
 		return message
 	}
-	wire := decoded.Layer(layers.LayerTypeDNS).(*layers.DNS)
 	domains := make([]string, 0, len(wire.Questions)+2*len(wire.Answers))
 	add := func(name []byte) {
 		if len(name) > 0 {
@@ -107,6 +105,7 @@ func (r *Runtime) completeDNSMessage(payload []byte) *completedDNSMessage {
 		}
 	}
 	message.domains = domains
+	retained = true
 	return message
 }
 
@@ -132,14 +131,21 @@ func (s *applicationStream) parseDNS() {
 		if len(s.buffer) < end {
 			return
 		}
+		beforeRefused := s.runtime.DNSRetentionStats().DecodeRejected
 		message := s.runtime.completeDNSMessage(s.buffer[2:end])
 		mark := s.contextThrough(end)
+		if message == nil {
+			s.taintDNSPayload(mark, s.buffer[2:end])
+		}
 		s.consume(end)
 		if message == nil {
-			s.runtime.stats.Invalid++
+			if s.runtime.DNSRetentionStats().DecodeRejected == beforeRefused {
+				s.runtime.stats.Invalid++
+			}
 			s.partial = true
 			continue
 		}
 		s.emitDNS(mark, message)
+		s.runtime.releaseDNSMessage(message)
 	}
 }

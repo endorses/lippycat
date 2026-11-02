@@ -21,12 +21,17 @@ func hunterDNSConfigFixture(t *testing.T) (*viper.Viper, *pflag.FlagSet) {
 	t.Helper()
 	v := viper.New()
 	flags := pflag.NewFlagSet("dns", pflag.ContinueOnError)
-	for _, env := range []string{hunterDNSPortsSetting.Environment, hunterDNSUDPOnlySetting.Environment, hunterDNSTunnelingSetting.Environment} {
+	for _, env := range []string{hunterDNSPortsSetting.Environment, hunterDNSUDPOnlySetting.Environment, hunterDNSTunnelingSetting.Environment, hunterDNSBufferBytesSetting.Environment, hunterDNSMaxSessionsSetting.Environment} {
 		t.Setenv(env, "")
 		require.NoError(t, os.Unsetenv(env))
 	}
 	flags.String("dns-port", "53", "")
 	var udp, tunneling bool
+	var bufferBytes, sessions int
+	cmdutil.RegisterCountFlag(flags, &bufferBytes, hunterDNSBufferBytesSetting, "", "")
+	cmdutil.RegisterCountFlag(flags, &sessions, hunterDNSMaxSessionsSetting, "", "")
+	require.NoError(t, v.BindPFlag(hunterDNSBufferBytesSetting.Key, flags.Lookup(hunterDNSBufferBytesSetting.Flag)))
+	require.NoError(t, v.BindPFlag(hunterDNSMaxSessionsSetting.Key, flags.Lookup(hunterDNSMaxSessionsSetting.Flag)))
 	cmdutil.RegisterBoolFlag(flags, &udp, hunterDNSUDPOnlySetting, "", "")
 	cmdutil.RegisterBoolFlag(flags, &tunneling, hunterDNSTunnelingSetting, "", "")
 	require.NoError(t, v.BindPFlag(hunterDNSPortsSetting.Key, flags.Lookup("dns-port")))
@@ -45,23 +50,23 @@ func TestHunterDNSConfigPrecedenceAndProjection(t *testing.T) {
 	v, flags := hunterDNSConfigFixture(t)
 	got, err := resolveHunterDNSConfig(v, flags)
 	require.NoError(t, err)
-	require.Equal(t, hunterDNSConfig{Ports: []uint16{53}, DetectTunneling: true}, got)
+	require.Equal(t, hunterDNSConfig{Ports: []uint16{53}, DetectTunneling: true, BufferBytes: 64 << 20, MaxSessions: 100000}, got)
 	readHunterDNSYAML(t, v, "hunter:\n  dns:\n    ports: '5353,5355'\n    udp_only: true\ndns:\n  detect_tunneling: false\n")
 	got, err = resolveHunterDNSConfig(v, flags)
 	require.NoError(t, err)
-	require.Equal(t, hunterDNSConfig{Ports: []uint16{5353, 5355}, UDPOnly: true}, got)
+	require.Equal(t, hunterDNSConfig{Ports: []uint16{5353, 5355}, UDPOnly: true, BufferBytes: 64 << 20, MaxSessions: 100000}, got)
 	t.Setenv(hunterDNSPortsSetting.Environment, "1053")
 	t.Setenv(hunterDNSUDPOnlySetting.Environment, "false")
 	t.Setenv(hunterDNSTunnelingSetting.Environment, "true")
 	got, err = resolveHunterDNSConfig(v, flags)
 	require.NoError(t, err)
-	require.Equal(t, hunterDNSConfig{Ports: []uint16{1053}, DetectTunneling: true}, got)
+	require.Equal(t, hunterDNSConfig{Ports: []uint16{1053}, DetectTunneling: true, BufferBytes: 64 << 20, MaxSessions: 100000}, got)
 	require.NoError(t, flags.Set("dns-port", "2053,3053"))
 	require.NoError(t, flags.Set("udp-only", "true"))
 	require.NoError(t, flags.Set("detect-tunneling", "false"))
 	got, err = resolveHunterDNSConfig(v, flags)
 	require.NoError(t, err)
-	require.Equal(t, hunterDNSConfig{Ports: []uint16{2053, 3053}, UDPOnly: true}, got)
+	require.Equal(t, hunterDNSConfig{Ports: []uint16{2053, 3053}, UDPOnly: true, BufferBytes: 64 << 20, MaxSessions: 100000}, got)
 	var config hunter.Config
 	got.apply(&config, false)
 	require.Equal(t, got.Ports, config.EventAnalysis.EffectiveDNS().Ports)
@@ -142,7 +147,7 @@ func TestHunterDNSCompletedEventProfileProjection(t *testing.T) {
 	for _, mode := range []string{"packets", "events"} {
 		t.Run(mode, func(t *testing.T) {
 			config := hunter.Config{ForwardMode: mode}
-			resolved := hunterDNSConfig{Ports: []uint16{18053}, UDPOnly: true}
+			resolved := hunterDNSConfig{Ports: []uint16{18053}, UDPOnly: true, BufferBytes: 64 << 20, MaxSessions: 100000}
 			resolved.apply(&config, false)
 			resolved.applyForwardingConfig(&config)
 			if mode == "packets" {
@@ -152,7 +157,8 @@ func TestHunterDNSCompletedEventProfileProjection(t *testing.T) {
 			require.NotNil(t, config.DNSEvents)
 			require.Equal(t, []uint16{18053}, config.DNSEvents.Ports)
 			require.True(t, config.DNSEvents.UDPOnly)
-			require.Zero(t, config.DNSEvents.MaxSessions, "inherit the established runtime connection bound")
+			require.Equal(t, 100000, config.DNSEvents.MaxSessions)
+			require.Equal(t, uint64(64<<20), config.DNSEvents.MaxRetainedBytes)
 			resolved.Ports[0] = 53
 			require.Equal(t, uint16(18053), config.DNSEvents.Ports[0])
 		})
@@ -175,4 +181,89 @@ func TestHunterDNSEventFallbackRejectedBeforeDebug(t *testing.T) {
 	err := HuntCmd.PersistentPreRunE(command, nil)
 	require.ErrorContains(t, err, "DNS event selection does not support packet fallback")
 	require.NotContains(t, err.Error(), "debug")
+}
+
+func TestHunterDNSResourcePrecedence(t *testing.T) {
+	v, flags := hunterDNSConfigFixture(t)
+	readHunterDNSYAML(t, v, "hunter:\n  dns:\n    buffer_bytes: 70000000\n    max_sessions: 12\n")
+	got, err := resolveHunterDNSConfig(v, flags)
+	require.NoError(t, err)
+	require.Equal(t, 70000000, got.BufferBytes)
+	require.Equal(t, 12, got.MaxSessions)
+	t.Setenv(hunterDNSBufferBytesSetting.Environment, "71000000")
+	t.Setenv(hunterDNSMaxSessionsSetting.Environment, "13")
+	got, err = resolveHunterDNSConfig(v, flags)
+	require.NoError(t, err)
+	require.Equal(t, 71000000, got.BufferBytes)
+	require.Equal(t, 13, got.MaxSessions)
+	require.NoError(t, flags.Set("dns-buffer-bytes", "72000000"))
+	require.NoError(t, flags.Set("dns-max-sessions", "14"))
+	t.Setenv(hunterDNSBufferBytesSetting.Environment, "invalid")
+	t.Setenv(hunterDNSMaxSessionsSetting.Environment, "invalid")
+	got, err = resolveHunterDNSConfig(v, flags)
+	require.NoError(t, err)
+	require.Equal(t, 72000000, got.BufferBytes)
+	require.Equal(t, 14, got.MaxSessions)
+}
+
+func TestHunterDNSResourceRejectsMalformedNativeValues(t *testing.T) {
+	for _, setting := range []cmdutil.CountSetting{hunterDNSBufferBytesSetting, hunterDNSMaxSessionsSetting} {
+		for _, value := range []string{"0", "-1", "1.5", "true", "[1]", "null", "18446744073709551616"} {
+			t.Run(setting.Flag+value, func(t *testing.T) {
+				v, flags := hunterDNSConfigFixture(t)
+				_, leaf, _ := strings.Cut(setting.Key, "hunter.dns.")
+				readHunterDNSYAML(t, v, "hunter:\n  dns:\n    "+leaf+": "+value+"\n")
+				_, err := resolveHunterDNSConfig(v, flags)
+				require.ErrorContains(t, err, setting.Key)
+				require.NoError(t, flags.Set(setting.Flag, "75000000"))
+				_, err = resolveHunterDNSConfig(v, flags)
+				require.NoError(t, err)
+			})
+		}
+	}
+}
+
+func TestHunterDNSResourceControlsRequireEvents(t *testing.T) {
+	v, flags := hunterDNSConfigFixture(t)
+	require.NoError(t, validateHunterDNSMode(v, flags), "bound unchanged defaults do not opt into event controls")
+	for _, setting := range []cmdutil.CountSetting{hunterDNSBufferBytesSetting, hunterDNSMaxSessionsSetting} {
+		for _, source := range []string{"flag", "env", "yaml"} {
+			t.Run(setting.Flag+source, func(t *testing.T) {
+				v, flags := hunterDNSConfigFixture(t)
+				switch source {
+				case "flag":
+					require.NoError(t, flags.Set(setting.Flag, "75000000"))
+				case "env":
+					t.Setenv(setting.Environment, "75000000")
+				case "yaml":
+					_, leaf, _ := strings.Cut(setting.Key, "hunter.dns.")
+					readHunterDNSYAML(t, v, "hunter:\n  dns:\n    "+leaf+": 75000000\n")
+				}
+				require.ErrorContains(t, validateHunterDNSMode(v, flags), "requires DNS event forwarding mode")
+				v.Set(hunterForwardModeSetting.Key, "events")
+				require.NoError(t, validateHunterDNSMode(v, flags))
+			})
+		}
+	}
+}
+
+func TestHunterDNSResourceRejectedBeforeDebug(t *testing.T) {
+	for _, events := range []bool{false, true} {
+		t.Run(map[bool]string{false: "packets", true: "events"}[events], func(t *testing.T) {
+			v, flags := hunterDNSConfigFixture(t)
+			v.Set(hunterDNSBufferBytesSetting.Key, 1)
+			if events {
+				v.Set(hunterForwardModeSetting.Key, "events")
+			}
+			command := &cobra.Command{Use: "dns"}
+			command.Flags().AddFlagSet(flags)
+			previous, previousCommand := *viper.GetViper(), dnsHuntCmd
+			t.Cleanup(func() { *viper.GetViper(), dnsHuntCmd = previous, previousCommand })
+			*viper.GetViper(), dnsHuntCmd = *v, command
+			viper.Set("hunter.debug_listen", "0.0.0.0:0")
+			err := HuntCmd.PersistentPreRunE(command, nil)
+			require.Error(t, err)
+			require.NotContains(t, err.Error(), "debug")
+		})
+	}
 }

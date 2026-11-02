@@ -55,15 +55,22 @@ func (h *Hunter) analyzeEventPacket(info capture.PacketInfo) {
 	}
 	var before uint64
 	boundedHTTP := h.config.HTTPEvents != nil && h.config.HTTPEvents.MaxRetainedBytes > 0
+	boundedDNS := h.config.DNSEvents != nil && h.config.DNSEvents.MaxRetainedBytes > 0
 	if boundedHTTP {
 		before = h.eventRuntime.HTTPRetentionStats().Rejected
+	} else if boundedDNS {
+		before = h.eventRuntime.DNSRetentionStats().Rejected
 	}
 	err := h.eventRuntime.ObservePacket(eventanalysis.Source{NodeID: h.config.HunterID, CaptureSource: h.config.HunterID, InterfaceName: info.Interface, CaptureScope: events.CaptureScopeFiltered}, info)
 	var refused uint64
 	if boundedHTTP {
 		refused = h.eventRuntime.HTTPRetentionStats().Rejected - before
-		// These are refused analysis reservations, not a count of missing
-		// HTTP messages, kernel packets or fabricated event sequence ranges.
+	} else if boundedDNS {
+		refused = h.eventRuntime.DNSRetentionStats().Rejected - before
+	}
+	if boundedHTTP || boundedDNS {
+		// Refused analysis reservations are not missing kernel packets, messages or
+		// fabricated event sequence ranges. The concrete profiles are exclusive.
 		h.statsCollector.IncrementAnalysisLoss(refused)
 	}
 	if err != nil {

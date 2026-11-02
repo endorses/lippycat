@@ -45,6 +45,16 @@ func (p *Parser) Parse(packet gopacket.Packet) *types.DNSMetadata {
 		return nil
 	}
 
+	return MetadataFromDecoded(dns)
+}
+
+// MetadataFromDecoded projects a complete decoded DNS message into owned text.
+// Callers requiring complete-wire evidence must validate before decoding; this
+// helper does not turn a partial DNS layer into validated evidence.
+func MetadataFromDecoded(dns *layers.DNS) *types.DNSMetadata {
+	if dns == nil {
+		return nil
+	}
 	metadata := &types.DNSMetadata{
 		TransactionID:      dns.ID,
 		IsResponse:         dns.QR,
@@ -54,6 +64,8 @@ func (p *Parser) Parse(packet gopacket.Packet) *types.DNSMetadata {
 		Truncated:          dns.TC,
 		RecursionDesired:   dns.RD,
 		RecursionAvailable: dns.RA,
+		AuthenticatedData:  dns.Z&2 != 0,
+		CheckingDisabled:   dns.Z&1 != 0,
 		QuestionCount:      dns.QDCount,
 		AnswerCount:        dns.ANCount,
 		AuthorityCount:     dns.NSCount,
@@ -77,7 +89,7 @@ func (p *Parser) Parse(packet gopacket.Packet) *types.DNSMetadata {
 				Type:  dnsTypeToString(a.Type),
 				Class: dnsClassToString(a.Class),
 				TTL:   a.TTL,
-				Data:  formatAnswerData(a),
+				Data:  formatDecodedAnswerData(a),
 			}
 			metadata.Answers = append(metadata.Answers, answer)
 		}
@@ -307,6 +319,29 @@ func formatRData(rrType layers.DNSType, rdata []byte, fullPayload []byte) string
 		return fmt.Sprintf("<SOA %d bytes>", len(rdata))
 	}
 	return fmt.Sprintf("<data %d bytes>", len(rdata))
+}
+
+// formatDecodedAnswerData keeps the canonical raw parser's presentation while
+// using decoded targets rather than reconstructing offsets from RDATA length.
+func formatDecodedAnswerData(a layers.DNSResourceRecord) string {
+	switch a.Type {
+	case layers.DNSTypeA, layers.DNSTypeAAAA:
+		return a.IP.String()
+	case layers.DNSTypeNS:
+		return sanitizeUTF8(string(a.NS))
+	case layers.DNSTypeCNAME:
+		return sanitizeUTF8(string(a.CNAME))
+	case layers.DNSTypePTR:
+		return sanitizeUTF8(string(a.PTR))
+	case layers.DNSTypeMX:
+		return fmt.Sprintf("%d %s", a.MX.Preference, sanitizeUTF8(string(a.MX.Name)))
+	case layers.DNSTypeTXT:
+		return sanitizeUTF8(string(a.Data))
+	case layers.DNSTypeSOA:
+		return fmt.Sprintf("<SOA %d bytes>", len(a.Data))
+	default:
+		return fmt.Sprintf("<data %d bytes>", len(a.Data))
+	}
 }
 
 // formatAnswerData formats the answer data from a gopacket DNS resource record.

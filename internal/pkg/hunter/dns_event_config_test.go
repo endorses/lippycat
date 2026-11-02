@@ -3,6 +3,8 @@
 package hunter
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"testing"
 
 	"github.com/endorses/lippycat/internal/pkg/eventconfig"
@@ -82,4 +84,25 @@ func TestDNSEventConcreteCatalogAndCustomProcessorFence(t *testing.T) {
 	h.SetPacketProcessor(catalogPacketProcessor{})
 	_, err = h.finalizeFilterCapabilities()
 	require.ErrorContains(t, err, "completed-message analysis path")
+}
+
+func TestDNSEventRetentionValidationProjectionAndLegacyFingerprint(t *testing.T) {
+	legacy := &Hunter{config: Config{DNSEvents: dnsEventConfigFixture(), NoFilterPolicy: "deny"}}
+	// This is the pre-budget profile encoding: adding a zero-valued optional
+	// bound must not silently invalidate pending legacy custody.
+	encoded := `{"DNS":{"Ports":[18053],"UDPOnly":false,"MaxSessions":0},"NoFilterPolicy":"deny","CaptureBPF":""}`
+	sum := sha256.Sum256([]byte("base\x00dns-completed-selection-v1\x00" + encoded))
+	require.Equal(t, "dns-completed-selection-v1:"+hex.EncodeToString(sum[:]), legacy.dnsEventAnalysisFingerprint("base"))
+	cfg := dnsEventHunterConfig()
+	cfg.DNSEvents.MaxRetainedBytes = 1
+	_, err := New(cfg)
+	require.ErrorContains(t, err, "below minimum")
+	cfg.DNSEvents.MaxRetainedBytes = 64 << 20
+	h, err := New(cfg)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, h.Close()) })
+	require.Equal(t, uint64(64<<20), h.config.DNSEvents.parserConfig(nil).MaxRetainedBytes)
+	require.NotEqual(t, legacy.dnsEventAnalysisFingerprint("base"), h.dnsEventAnalysisFingerprint("base"))
+	cfg.DNSEvents.MaxRetainedBytes = 1
+	require.Equal(t, uint64(64<<20), h.config.DNSEvents.MaxRetainedBytes)
 }

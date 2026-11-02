@@ -15,11 +15,13 @@ import (
 )
 
 // DNSEventConfig installs completed-message selection. Zero MaxSessions inherits
-// the runtime's existing connection bound; this profile adds no aggregate quota.
+// the runtime's existing connection bound. A positive MaxRetainedBytes bounds
+// active framing/provenance ownership; zero preserves the legacy internal profile.
 type DNSEventConfig struct {
-	Ports       []uint16
-	UDPOnly     bool
-	MaxSessions int
+	Ports            []uint16
+	UDPOnly          bool
+	MaxSessions      int
+	MaxRetainedBytes uint64 `json:",omitempty"`
 }
 
 func (c *DNSEventConfig) Validate() error {
@@ -37,7 +39,7 @@ func (c *DNSEventConfig) Validate() error {
 	if c.MaxSessions < 0 {
 		return fmt.Errorf("DNS event maximum sessions must be non-negative")
 	}
-	return nil
+	return c.parserConfig(nil).Validate()
 }
 func normalizeDNSEventConfig(config Config) (Config, error) {
 	if config.DNSEvents == nil {
@@ -78,7 +80,7 @@ func normalizeDNSEventConfig(config Config) (Config, error) {
 	return config, nil
 }
 func (c *DNSEventConfig) parserConfig(selector eventanalysis.DNSMessageSelector) *eventanalysis.DNSConfig {
-	return &eventanalysis.DNSConfig{UDPOnly: c.UDPOnly, Selector: selector}
+	return &eventanalysis.DNSConfig{UDPOnly: c.UDPOnly, Selector: selector, MaxRetainedBytes: c.MaxRetainedBytes}
 }
 func (h *Hunter) dnsEventAnalysisFingerprint(base string) string {
 	if h.config.DNSEvents == nil {

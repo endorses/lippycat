@@ -327,11 +327,13 @@ DNS command settings use explicit flags, then the named environment variable,
 then YAML, then defaults. Ports must be a comma-separated list of decimal values
 from 1 through 65535; duplicate ports are rejected.
 
-| Flag                 | YAML key               | Environment variable            | Default |
-| -------------------- | ---------------------- | ------------------------------- | ------- |
-| `--dns-port`         | `hunter.dns.ports`     | `LIPPYCAT_HUNTER_DNS_PORTS`     | `53`    |
-| `--udp-only`         | `hunter.dns.udp_only`  | `LIPPYCAT_HUNTER_DNS_UDP_ONLY`  | `false` |
-| `--detect-tunneling` | `dns.detect_tunneling` | `LIPPYCAT_DNS_DETECT_TUNNELING` | `true`  |
+| Flag                 | YAML key                  | Environment variable               | Default    |
+| -------------------- | ------------------------- | ---------------------------------- | ---------- |
+| `--dns-port`         | `hunter.dns.ports`        | `LIPPYCAT_HUNTER_DNS_PORTS`        | `53`       |
+| `--dns-buffer-bytes` | `hunter.dns.buffer_bytes` | `LIPPYCAT_HUNTER_DNS_BUFFER_BYTES` | `67108864` |
+| `--dns-max-sessions` | `hunter.dns.max_sessions` | `LIPPYCAT_HUNTER_DNS_MAX_SESSIONS` | `100000`   |
+| `--udp-only`         | `hunter.dns.udp_only`     | `LIPPYCAT_HUNTER_DNS_UDP_ONLY`     | `false`    |
+| `--detect-tunneling` | `dns.detect_tunneling`    | `LIPPYCAT_DNS_DETECT_TUNNELING`    | `true`     |
 
 Explicit `--dns-notices` / `events.dns.notices` settings retain precedence over
 the legacy tunneling switch. Configured DNS ports apply to capture and canonical
@@ -345,8 +347,7 @@ observations remain independent. Configured ports restrict event analysis even
 when a detector suggests DNS elsewhere, and `--udp-only` disables TCP DNS event
 reconstruction. Packet fallback is rejected for this profile. Raw packet mode
 still uses packet-local DNS selection. Pending records from an earlier profile
-must be drained using that profile before switching. Aggregate DNS analysis byte
-accounting remains incomplete.
+must be drained using that profile before switching.
 
 DNS event correlation observes validated questions before output filtering and
 requires matching capture scope, transport endpoints, transaction ID, opcode and
@@ -355,10 +356,19 @@ IDs, missing questions/timestamps and unmatched responses remain unassociated.
 The tracker bounds queries and tombstones together to 10000 entries, 16 MiB of
 logical metadata and a 30-second capture-age horizon. Unclocked taints wait for
 the next known capture observation before that horizon starts. Capacity refusal
-or unavailable capture time
-can delay new association; independent admitted queries remain usable. Capture
+or unavailable capture time can delay new association; independent admitted queries remain usable. Capture
 and policy replacement clear this state; transport reconnect preserves it.
-These limits do not cover DNS decoding or TCP reconstruction storage.
+These correlation limits are separate from the DNS analysis retention budget.
+
+`--dns-buffer-bytes` defaults to 67108864 bytes (64 MiB); `--dns-max-sessions` defaults to 100000 active TCP sessions. Both require strictly positive integers that fit the native integer range. Explicit flags override `LIPPYCAT_HUNTER_DNS_BUFFER_BYTES` / `LIPPYCAT_HUNTER_DNS_MAX_SESSIONS`, then `hunter.dns.buffer_bytes` / `hunter.dns.max_sessions` in YAML, then defaults. Explicit retention settings require `--forward-mode events` and are validated before debug, capture or network setup.
+
+The DNS byte budget is shared across capture sources. It covers active native connections and descriptors, provenance and source context, capture marks and sequence ranges, application-buffer capacities, queued reassembly pages, and each message’s decoded, typed, protobuf and event projection workspace through selection and publication. It measures logical retained storage, not Go heap or RSS. The independently bounded query tracker, connection/inventory trackers, dispatcher queues, selector-owned allocations and idle allocator caches are outside this budget. The byte limit may refuse admission before the session limit is reached.
+
+A refused TCP workspace, session or source admission requires a fresh SYN before that flow can resume analysis. Failure to retain metadata context may conservatively fence owners whose affected scope cannot be identified. Reservation refusals count analysis-loss attempts; they are not kernel packet-loss, raw-packet-loss or event-sequence-loss counts. Raw DNS packet selection and legacy packet-local TCP limitations remain unchanged.
+
+Canonical DNS analysis now projects the validated decoded message directly. This corrects answer offsets after multiple questions, uses distinct NS, PTR and CNAME targets, and preserves AD/CD flags. Complete strict wire validation remains required; no wire format, event schema or dependency changes are involved.
+
+The analysis revision `network-observations-v6` changes policy fingerprints for every event profile, including non-DNS profiles. Pending records from an earlier version or an unversioned profile are preserved and refused by the new profile; drain them under their original version and profile. Once drained, the spool can rotate to the new profile.
 
 **Example:**
 

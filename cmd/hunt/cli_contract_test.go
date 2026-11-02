@@ -53,7 +53,7 @@ func TestHuntProtocolCLIContract(t *testing.T) {
 		cmd                  *cobra.Command
 		flags                map[string]string
 	}{
-		{"dns", "Run as DNS hunter with query filtering", "lc hunt dns --processor processor:55555", dnsHuntCmd, map[string]string{"detect-tunneling": "true", "dns-port": "53", "udp-only": "false"}},
+		{"dns", "Run as DNS hunter with query filtering", "lc hunt dns --processor processor:55555", dnsHuntCmd, map[string]string{"detect-tunneling": "true", "dns-buffer-bytes": "67108864", "dns-max-sessions": "100000", "dns-port": "53", "udp-only": "false"}},
 		{"http", "Run as HTTP hunter with content filtering", "lc hunt http --processor processor:55555", httpHuntCmd, map[string]string{"capture-body": "false", "host": "", "http-buffer-bytes": "67108864", "http-max-sessions": "1000", "http-max-header-bytes": "1048576", "http-port": "80,8080,8000,3000,8888", "keywords": "", "max-body-size": "65536", "method": "", "path": "", "status": "", "tls-keylog": "", "tls-keylog-pipe": ""}},
 		{"tls", "Run as TLS hunter with fingerprint filtering", "lc hunt tls --processor processor:55555", tlsHuntCmd, map[string]string{"tls-port": "443"}},
 		{"email", "Run as Email hunter with SMTP filtering", "lc hunt email --processor processor:55555", emailHuntCmd, map[string]string{"capture-body": "false", "command": "", "imap-port": "143,993", "keywords": "", "mailbox": "", "max-body-size": "65536", "pop3-port": "110,995", "protocol": "smtp", "recipient": "", "sender": "", "smtp-port": "25,587", "subject": ""}},
@@ -165,7 +165,7 @@ func bindingFixture(flagType, original string) string {
 func TestHuntRenderedHelpSnapshots(t *testing.T) {
 	want := map[string]string{
 		"hunt":  "b47756279dc5617ac0919f7c5c60d3beb7c60decc96046ba405ee3f617bbdd15",
-		"dns":   "ca42a1de70f6504206594daddaf888d1794d89e7e9dc9a045f85ea2b680b1e60",
+		"dns":   "945816b4ac9f9c50fec6936d564b3564051173e7937700100e123e9758f80540",
 		"http":  "b6104e6f4343de2bc067e24fc60bfdced93c4967bd6d5a45a4eaebcd9396d60d",
 		"tls":   "a128392f82dd3e8f3b5e8043e8f11cd50b1f6e3f44d9cf5cf53850cef4e220fb",
 		"email": "a1a9a72cb6ea8516b11264cc70ad9b6441967fe46ad63f3ee933677629260ad1",

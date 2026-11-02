@@ -891,14 +891,8 @@ func (h *Hunter) initializeEventForwarding() error {
 			return fmt.Errorf("event spool belongs to node %q, configured node is %q", source, h.config.HunterID)
 		}
 		recovered, ok := spool.SessionPolicy()
-		// Pre-fingerprint policies used the historical inventory-disabled default.
-		// Preserve their identity only when inventory is explicitly disabled; the
-		// new enabled default must reject pending records or rotate a drained session.
-		legacyAnalysis := eventconfig.Default()
-		legacyAnalysis.Inventory.Enabled = false
-		if ok && recovered.AnalysisFingerprint == "" && policy.AnalysisFingerprint == legacyAnalysis.Fingerprint() {
-			policy.AnalysisFingerprint = ""
-		}
+		// An absent analysis fingerprint has unknown historical semantics. It
+		// cannot authorize resuming the current analyzer under the old producer.
 		if !ok || recovered != policy {
 			// Binding the new identity below rejects pending records atomically.
 			// Once drained, changed semantics must not reuse the old event IDs.

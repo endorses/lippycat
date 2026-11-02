@@ -1,6 +1,7 @@
 package eventanalysis
 
 import (
+	"fmt"
 	"net/netip"
 
 	"github.com/endorses/lippycat/api/gen/data"
@@ -30,12 +31,32 @@ func (f DNSMessageSelectorFunc) MatchDNSMessage(input DNSMessageSelectionInput) 
 
 // DNSConfig installs a dedicated completed-message profile. Ports come from the
 // owned analysis policy; detector hints cannot widen this profile's allowlist.
-// This seam adds neither transaction tracking nor aggregate byte accounting.
+// A positive byte bound accounts active framing and decode/projection ownership;
+// independent query tracking and event custody retain their own limits.
 type DNSConfig struct {
-	UDPOnly  bool
-	Selector DNSMessageSelector
+	MaxRetainedBytes uint64
+	UDPOnly          bool
+	Selector         DNSMessageSelector
 }
+
+// Validate checks representable logical framing/decoding ownership before any
+// capture or durable store opens. Zero retains the legacy internal profile.
+func (c *DNSConfig) Validate() error {
+	if c == nil || c.MaxRetainedBytes == 0 {
+		return nil
+	}
+	minimum := DNSMinimumDecodingReservation()
+	if !c.UDPOnly {
+		minimum += fixedConnectionBytes()
+	}
+	if c.MaxRetainedBytes < minimum {
+		return fmt.Errorf("DNS retained byte limit %d is below minimum analysis reservation %d", c.MaxRetainedBytes, minimum)
+	}
+	return nil
+}
+
 type completedDNSMessage struct {
+	reservation    uint64
 	metadata       *data.DNSMetadata
 	domains        []string
 	question       [32]byte

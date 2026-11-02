@@ -14,9 +14,10 @@ import (
 
 var (
 	// DNS-specific flags for hunter mode
-	hunterDNSPorts           string
-	hunterDNSUDPOnly         bool
-	hunterDNSDetectTunneling bool
+	hunterDNSPorts                             string
+	hunterDNSUDPOnly                           bool
+	hunterDNSDetectTunneling                   bool
+	hunterDNSBufferBytes, hunterDNSMaxSessions int
 )
 
 var dnsHuntCmd = &cobra.Command{
@@ -50,6 +51,18 @@ func init() {
 	dnsHuntCmd.Flags().StringVar(&hunterDNSPorts, "dns-port", "53", "DNS port(s) to capture, comma-separated (default: 53)")
 	cmdutil.RegisterBoolFlag(dnsHuntCmd.Flags(), &hunterDNSUDPOnly, hunterDNSUDPOnlySetting, "", "Capture UDP DNS only (ignore TCP DNS)")
 	cmdutil.RegisterBoolFlag(dnsHuntCmd.Flags(), &hunterDNSDetectTunneling, hunterDNSTunnelingSetting, "", "Enable DNS tunneling detection at edge")
+
+	for _, item := range []struct {
+		setting cmdutil.CountSetting
+		target  *int
+		usage   string
+	}{
+		{hunterDNSBufferBytesSetting, &hunterDNSBufferBytes, "Aggregate logical DNS event framing and provenance bytes (event mode only)"},
+		{hunterDNSMaxSessionsSetting, &hunterDNSMaxSessions, "Maximum DNS event TCP sessions across capture sources (event mode only)"},
+	} {
+		cmdutil.RegisterCountFlag(dnsHuntCmd.Flags(), item.target, item.setting, "", item.usage)
+		_ = viper.BindPFlag(item.setting.Key, dnsHuntCmd.Flags().Lookup(item.setting.Flag))
+	}
 
 	// Bind to viper
 	_ = viper.BindPFlag("hunter.dns.ports", dnsHuntCmd.Flags().Lookup("dns-port"))

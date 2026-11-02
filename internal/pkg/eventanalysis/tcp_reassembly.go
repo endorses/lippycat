@@ -113,23 +113,26 @@ func (f *applicationFactory) New(netFlow, tcpFlow gopacket.Flow, tcp *layers.TCP
 	// entry or disturb an already admitted connection.
 	if len(f.runtime.activeTCPFlows) >= f.runtime.cfg.MaxReassemblyStreams {
 		f.runtime.stats.ReassemblyRejected++
-		if f.runtime.httpRetention != nil {
-			f.runtime.httpRequireSYN = true
+		if f.runtime.dnsRetention != nil {
+			f.runtime.dnsRetention.reject("workspace")
+		}
+		if f.runtime.framingRetention() != nil {
+			f.runtime.refuseFramingContinuity()
 		}
 		return nil
 	}
 	reservation := uint64(0)
-	if f.runtime.httpRetention != nil {
-		if !f.runtime.configuredHTTPFlow(tcpFlow) {
+	if f.runtime.framingRetention() != nil {
+		if !f.runtime.retainedFramingFlow(tcpFlow) {
 			return nil
 		}
-		if f.runtime.httpRequireSYN && (tcp == nil || !tcp.SYN || tcp.ACK) {
+		if f.runtime.requiresFramingSYN() && (tcp == nil || !tcp.SYN || tcp.ACK) {
 			f.runtime.stats.ReassemblyRejected++
 			return nil
 		}
-		reservation = f.runtime.httpWorkspace + httpFixedConnectionBytes() + uint64(len(flowKey.namespace))
-		if !f.runtime.httpRetention.reserve(reservation, "workspace") {
-			f.runtime.httpRequireSYN = true
+		reservation = f.runtime.framingWorkspace() + fixedConnectionBytes() + uint64(len(flowKey.namespace))
+		if !f.runtime.framingRetention().reserve(reservation, "workspace") {
+			f.runtime.refuseFramingContinuity()
 			f.runtime.stats.ReassemblyRejected++
 			return nil
 		}
@@ -138,7 +141,7 @@ func (f *applicationFactory) New(netFlow, tcpFlow gopacket.Flow, tcp *layers.TCP
 	if f.runtime.dnsQueries != nil {
 		if f.runtime.nextDNSGeneration == ^uint64(0) {
 			if reservation != 0 {
-				f.runtime.httpRetention.release(reservation)
+				f.runtime.framingRetention().release(reservation)
 			}
 			f.runtime.stats.ReassemblyRejected++
 			return nil
@@ -369,7 +372,7 @@ func (s *applicationStream) Accept(tcp *layers.TCP, _ gopacket.CaptureInfo, dire
 		return false
 	}
 	*start = true
-	if s.runtime.httpRetention == nil {
+	if s.runtime.framingRetention() == nil {
 		s.observeSSHRole(tcp, direction)
 	}
 	return true
@@ -406,7 +409,7 @@ func (s *applicationStream) ReassembledSG(sg reassembly.ScatterGather, _ reassem
 		s.abortIntegrity()
 		return
 	}
-	if s.runtime.httpRetention != nil {
+	if s.runtime.framingRetention() != nil {
 		retained := len(s.buffer)
 		if s.reverse != nil {
 			retained += len(s.reverse.buffer)
@@ -415,14 +418,14 @@ func (s *applicationStream) ReassembledSG(sg reassembly.ScatterGather, _ reassem
 			s.abortIntegrity()
 			return
 		}
-		if !s.runtime.httpRetention.reserve(uint64(available), "buffer") {
+		if !s.runtime.framingRetention().reserve(uint64(available), "buffer") {
 			s.abortIntegrity()
 			return
 		}
-		defer s.runtime.httpRetention.release(uint64(available))
+		defer s.runtime.framingRetention().release(uint64(available))
 	}
 	half := s.applicationHalf(direction)
-	if !half.prepareHTTPStorage(sg, available) {
+	if !half.prepareFramingStorage(sg, available) {
 		s.abortIntegrity()
 		return
 	}
@@ -559,7 +562,7 @@ func (s *applicationStream) clearApplicationState() {
 	s.httpCloseBody, s.httpCloseContext = nil, reassemblyMark{}
 	s.httpCloseHeaderBytes = 0
 	s.bufferRanges, s.tlsRanges = nil, nil
-	s.releaseHTTPDynamic()
+	s.releaseFramingDynamic()
 }
 
 // appendBuffer runs between parser invocations, after their frame aliases have
@@ -567,7 +570,7 @@ func (s *applicationStream) clearApplicationState() {
 // partial frames move the buffer's start forward.
 func (s *applicationStream) appendBuffer(chunk []byte) {
 	needed := len(s.buffer) + len(chunk)
-	if s.runtime != nil && s.runtime.httpRetention != nil && needed > cap(s.bufferStorage) {
+	if s.runtime != nil && s.runtime.framingRetention() != nil && needed > cap(s.bufferStorage) {
 		s.abortIntegrity()
 		return
 	}
@@ -586,7 +589,7 @@ func (s *applicationStream) appendBuffer(chunk []byte) {
 
 func (s *applicationStream) ReassemblyComplete(reassembly.AssemblerContext) bool {
 	defer s.forgetDNSQueries()
-	if !s.completed && s.runtime.httpRetention != nil {
+	if !s.completed && s.runtime.framingRetention() != nil {
 		defer func() {
 			s.clearApplicationState()
 			if s.reverse != nil {
@@ -596,7 +599,7 @@ func (s *applicationStream) ReassemblyComplete(reassembly.AssemblerContext) bool
 			s.httpControl = nil
 			s.httpCloseContext = reassemblyMark{}
 			s.flowKey = reassemblyFlowKey{}
-			s.runtime.httpRetention.release(s.retainedWorkspace)
+			s.runtime.framingRetention().release(s.retainedWorkspace)
 			s.retainedWorkspace = 0
 		}()
 	}
@@ -1087,7 +1090,7 @@ func (s *applicationStream) consume(count int) {
 	s.marks = kept
 	originalRanges := s.bufferRanges
 	s.bufferRanges = trimApplicationRanges(s.bufferRanges, count)
-	if s.runtime != nil && s.runtime.httpRetention != nil && len(s.bufferRanges) == 0 {
+	if s.runtime != nil && s.runtime.framingRetention() != nil && len(s.bufferRanges) == 0 {
 		s.bufferRanges = originalRanges[:0]
 	}
 }
@@ -1247,11 +1250,12 @@ func isSMTPPort(port uint16) bool {
 
 func (r *Runtime) resetReassembly() {
 	r.tcpAssembler = capture.NewTCPAssembler(&applicationFactory{runtime: r})
-	if r.httpRetention != nil {
-		r.tcpAssembler.SetPageRetention(r.httpRetention)
+	if r.framingRetention() != nil {
+		r.tcpAssembler.SetPageRetention(r.framingRetention())
 	}
 	r.activeTCPFlows = make(map[reassemblyFlowKey]*applicationStream)
 	r.httpRequireSYN = false
+	r.dnsRequireSYN = false
 	r.namespaceSource = reassemblySourceKey{}
 	r.namespaceValue = ""
 	r.namespaceValid = false
@@ -1271,12 +1275,12 @@ func (r *Runtime) observeTCP(source Source, packet gopacket.Packet, timestamp ti
 	if r.cfg.DNS != nil && (r.cfg.DNS.UDPOnly || !r.configuredDNSFlow(tcp.TransportFlow())) {
 		return
 	}
-	if r.httpRetention != nil && !r.configuredHTTPFlow(tcp.TransportFlow()) {
+	if r.framingRetention() != nil && !r.retainedFramingFlow(tcp.TransportFlow()) {
 		return
 	}
 	var namespace string
 	var err error
-	if r.httpRetention != nil {
+	if r.framingRetention() != nil {
 		for _, text := range []string{source.NodeID, source.CaptureEpoch, source.CaptureSource, source.InterfaceName, source.InputFile} {
 			if len(text) > observationscope.MaxIdentifierBytes || !utf8.ValidString(text) {
 				r.stats.Invalid++
@@ -1284,19 +1288,19 @@ func (r *Runtime) observeTCP(source Source, packet gopacket.Packet, timestamp ti
 			}
 		}
 		temporary := sourceContextReservation(source, protocolHint) + uint64(len(scope))
-		if !r.httpRetention.reserve(temporary, "metadata") {
+		if !r.framingRetention().reserve(temporary, "metadata") {
 			// No namespace may be allocated before this reservation. The exact
 			// affected flow is therefore unknown: fence existing semantic
 			// owners, and require an explicit generation start for new owners.
 			for _, stream := range r.activeTCPFlows {
 				stream.abortIntegrity()
 			}
-			r.httpRequireSYN = true
+			r.refuseFramingContinuity()
 			r.stats.ReassemblyRejected++
 			return
 		}
-		defer r.httpRetention.release(temporary)
-		source = ownedHTTPSource(source)
+		defer r.framingRetention().release(temporary)
+		source = ownedAnalysisSource(source)
 		scope = events.CaptureScope(strings.Clone(string(scope)))
 		protocolHint = strings.Clone(protocolHint)
 		namespace, err = sourceNamespace(source)

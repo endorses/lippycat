@@ -13,19 +13,20 @@ import (
 	"github.com/google/gopacket"
 )
 
-// HTTPRetentionStats describes active logical ownership, not heap RSS or packet
+// AnalysisRetentionStats describes active logical ownership, not heap RSS or packet
 // loss. Empty native caches and independent connection/inventory state are not
-// HTTP message retention. Rejected counts refused reservation attempts.
-type HTTPRetentionStats struct {
+// application message retention. Rejected counts refused reservation attempts.
+type AnalysisRetentionStats struct {
 	Used, Peak, Limit, Rejected                                        uint64
 	WorkspaceRejected, BufferRejected, MetadataRejected, PagesRejected uint64
+	DecodeRejected                                                     uint64
 }
-type httpRetentionBudget struct {
+type analysisRetentionBudget struct {
 	mu    sync.Mutex
-	stats HTTPRetentionStats
+	stats AnalysisRetentionStats
 }
 
-func (b *httpRetentionBudget) rejectLocked(kind string) {
+func (b *analysisRetentionBudget) rejectLocked(kind string) {
 	b.stats.Rejected++
 	switch kind {
 	case "workspace":
@@ -36,9 +37,11 @@ func (b *httpRetentionBudget) rejectLocked(kind string) {
 		b.stats.MetadataRejected++
 	case "pages":
 		b.stats.PagesRejected++
+	case "decode":
+		b.stats.DecodeRejected++
 	}
 }
-func (b *httpRetentionBudget) reject(kind string) bool {
+func (b *analysisRetentionBudget) reject(kind string) bool {
 	if b != nil {
 		b.mu.Lock()
 		b.rejectLocked(kind)
@@ -46,7 +49,7 @@ func (b *httpRetentionBudget) reject(kind string) bool {
 	}
 	return false
 }
-func (b *httpRetentionBudget) reserve(n uint64, kind string) bool {
+func (b *analysisRetentionBudget) reserve(n uint64, kind string) bool {
 	if b == nil {
 		return true
 	}
@@ -60,20 +63,20 @@ func (b *httpRetentionBudget) reserve(n uint64, kind string) bool {
 	b.stats.Peak = max(b.stats.Peak, b.stats.Used)
 	return true
 }
-func (b *httpRetentionBudget) release(n uint64) {
+func (b *analysisRetentionBudget) release(n uint64) {
 	if b == nil {
 		return
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if n > b.stats.Used {
-		panic("HTTP retention release exceeds reservation")
+		panic("analysis retention release exceeds reservation")
 	}
 	b.stats.Used -= n
 }
-func (b *httpRetentionBudget) snapshot() HTTPRetentionStats {
+func (b *analysisRetentionBudget) snapshot() AnalysisRetentionStats {
 	if b == nil {
-		return HTTPRetentionStats{}
+		return AnalysisRetentionStats{}
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -104,7 +107,7 @@ func sourceContextReservation(source Source, hint string) uint64 {
 	// Encoding append growth and temporary conversions coexist with final text.
 	return base + 4*(text+scopeKey+namespace) + uint64(2*observationscope.MaxEncapsulationLayers)*uint64(unsafe.Sizeof(observationscope.Layer{})) + uint64(reassembly.ConnectionRetentionBytes()) + uint64(capture.ObservedStreamRetentionBytes())
 }
-func ownedHTTPSource(s Source) Source {
+func ownedAnalysisSource(s Source) Source {
 	s.NodeID = strings.Clone(s.NodeID)
 	s.CaptureEpoch = strings.Clone(s.CaptureEpoch)
 	s.CaptureSource = strings.Clone(s.CaptureSource)
@@ -123,7 +126,7 @@ func ownedHTTPSource(s Source) Source {
 	return s
 }
 
-func (b *httpRetentionBudget) ReservePages(count int, ac reassembly.AssemblerContext) bool {
+func (b *analysisRetentionBudget) ReservePages(count int, ac reassembly.AssemblerContext) bool {
 	n := reassembly.PageRetentionBytes(count)
 	if n < 0 || count < 0 {
 		return b.reject("pages")
@@ -137,10 +140,10 @@ func (b *httpRetentionBudget) ReservePages(count int, ac reassembly.AssemblerCon
 	}
 	return b.reserve(uint64(n)+uint64(count)*extra, "pages")
 }
-func (b *httpRetentionBudget) ReleasePages(count int, ac reassembly.AssemblerContext) {
+func (b *analysisRetentionBudget) ReleasePages(count int, ac reassembly.AssemblerContext) {
 	n := reassembly.PageRetentionBytes(count)
 	if n < 0 {
-		panic("invalid released HTTP page count")
+		panic("invalid released analysis page count")
 	}
 	extra := uint64(0)
 	if c, ok := ac.(reassemblyContext); ok {
@@ -149,12 +152,12 @@ func (b *httpRetentionBudget) ReleasePages(count int, ac reassembly.AssemblerCon
 	b.release(uint64(n) + uint64(count)*extra)
 }
 
-// prepareHTTPStorage preflights every replacement before copying application
+// prepareFramingStorage preflights every replacement before copying application
 // bytes or constructing span arrays. Old and new capacities coexist during copy
 // and are both charged. Context slots retain their maximum offered ownership
 // envelope; consumed slots are zeroed, and capacity remains charged until EOF.
-func (s *applicationStream) prepareHTTPStorage(sg reassembly.ScatterGather, available int) bool {
-	b := s.runtime.httpRetention
+func (s *applicationStream) prepareFramingStorage(sg reassembly.ScatterGather, available int) bool {
+	b := s.runtime.framingRetention()
 	if b == nil {
 		return true
 	}
@@ -229,13 +232,35 @@ func (s *applicationStream) prepareHTTPStorage(sg reassembly.ScatterGather, avai
 	s.retainedContextMax = contextMax
 	return true
 }
-func httpFixedConnectionBytes() uint64 {
+func fixedConnectionBytes() uint64 {
 	return uint64(2*unsafe.Sizeof(applicationStream{})+unsafe.Sizeof(reassemblyFlowKey{})+unsafe.Sizeof((*applicationStream)(nil))) + uint64(reassembly.ConnectionRetentionBytes()) + uint64(capture.ObservedStreamRetentionBytes())
 }
-func (s *applicationStream) releaseHTTPDynamic() {
-	if s.runtime == nil || s.runtime.httpRetention == nil {
+func (s *applicationStream) releaseFramingDynamic() {
+	if s.runtime == nil || s.runtime.framingRetention() == nil {
 		return
 	}
-	s.runtime.httpRetention.release(s.retainedBuffer + s.retainedMarks + s.retainedRanges)
+	s.runtime.framingRetention().release(s.retainedBuffer + s.retainedMarks + s.retainedRanges)
 	s.retainedBuffer, s.retainedMarks, s.retainedRanges, s.retainedContextMax = 0, 0, 0, 0
 }
+
+// Compatibility aliases preserve the existing HTTP diagnostics and test surface.
+type HTTPRetentionStats = AnalysisRetentionStats
+type DNSRetentionStats = AnalysisRetentionStats
+type httpRetentionBudget = analysisRetentionBudget
+
+func (r *Runtime) DNSRetentionStats() AnalysisRetentionStats { return r.dnsRetention.snapshot() }
+
+// HTTP and DNS completed-message profiles are exclusive. Unbounded generic
+// analysis has no ledger and retains the existing nil-budget behavior.
+func (r *Runtime) framingRetention() *analysisRetentionBudget {
+	if r.httpRetention != nil {
+		return r.httpRetention
+	}
+	return r.dnsRetention
+}
+func (s *applicationStream) prepareHTTPStorage(sg reassembly.ScatterGather, available int) bool {
+	return s.prepareFramingStorage(sg, available)
+}
+func (s *applicationStream) releaseHTTPDynamic() { s.releaseFramingDynamic() }
+func httpFixedConnectionBytes() uint64           { return fixedConnectionBytes() }
+func ownedHTTPSource(s Source) Source            { return ownedAnalysisSource(s) }

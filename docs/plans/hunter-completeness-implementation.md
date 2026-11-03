@@ -924,6 +924,7 @@ Primary modules: [hunter source manager](../../internal/pkg/hunter/capture/manag
 - [ ] Add ordered `hunter.offline.files` / repeated `--read-file`; selecting files suppresses omitted live `any`, while explicitly combining live sources and files fails.
 - [ ] Reuse bounded PCAP/PCAPNG/GZIP readers, source order by default, no deduplication and one finite pass by default. Reject zero/unlimited repeats and explicitly unsupported timestamp sorting.
 - [x] Provide a shared finite argument-order runner with duplicate paths, backward timestamps, all-input header/filter preflight, one open input at a time, unbuffered cancellable handoff and joined consumer completion; retain existing reader constraints pending hunter/tap lifecycle integration.
+- [x] Give the hunter capture manager an internal finite file-source owner with preflight readiness, stable per-generation completion/result snapshots, input-only queue closure after source join and explicit refusal of implicit file rewind; keep command/config exposure pending full downstream drain integration.
 - [ ] Expose reader budgets and reconcile these proposed configurable defaults with shared-reader constraints: packet 1 MiB, decoded record 16 MiB, producer reader buffering 64 MiB, task-owned temporary storage 1 GiB, 1,024 file arguments and 4,096 aggregate active interface descriptors. Enforce checked `max_packet_bytes + 16 <= max_record_bytes <= max_reader_bytes`; these are operational limits, not performance gates.
 - [ ] Validate lengths, alignment, interfaces, endianness, timestamp resolution/offset/overflow, compressed trailers and concatenated members before accepting affected records.
 - [x] Select bounded PCAP/PCAPNG parsers after exactly one outer gzip layer for direct and registry-backed inputs; qualify concatenated stream members, checksum/size/trailer failures, trailing garbage, nested-compression rejection and indexed cleanup without a partial base.
@@ -931,6 +932,7 @@ Primary modules: [hunter source manager](../../internal/pkg/hunter/capture/manag
 - [ ] Preserve file argument/section/interface/record identity and original timestamps. Mark timestamp-less records synthetic using the current high-water time or zero before the first timed record.
 - [ ] Apply high-water expiry before each valid record; backward timestamps cannot revive state. New passes revalidate inputs, get new capture epochs and reset fragments/TCP/detector/promotions/media/SMS/mail analysis without renewing authorization.
 - [ ] Implement unpaced backpressure without capture-loss accounting and optional cancellable timestamp pacing; connection waits do not advance the replay clock.
+- [x] Provide per-call cancellable packet-buffer admission across lane serialization and capacity waits; keep accepted-tail draining separate from input closure, preserve TCP/SIP lane order and expose paused/closed admission without manufacturing overflow loss.
 - [ ] Detect changed input identity during a pass, distinguish EOF from corruption/cancellation and finalize incomplete analyses without invented future timestamps.
 - [x] Guard direct offline cursor reads with opened-file and named-path identity, size and modification-time checks before and after reads; preserve input-change errors at EOF and compare finite-runner execution against preflight metadata.
 - [ ] Release all reader reservations and task-owned temporary files on failure/cancel/EOF. Deliver prior accepted records with an explicit final source failure if later input is corrupt.
@@ -5142,3 +5144,58 @@ Catalan/German catalog. The three affected rendered pages passed 12 text checks.
 No new live-capture, CUDA or native Windows qualification is claimed. Partial
 reads or cancellation do not validate unread gzip trailers. Plan status:
 131 checked, 154 open.
+
+### Finite capture-manager ownership and cancellable queue admission
+
+`PacketBuffer.SendBlockingContext` now accepts a producer context for both lane
+serialization and capacity waits. All sending methods share one cancellable
+admission gate, preserving the existing TCP predecessor ordering across regular
+and priority lanes. Input closure stops blocked admissions before joining senders;
+it does not cancel the merger, which drains every successfully admitted packet.
+Interactive pause is an explicit unsupported-admission error for the finite API.
+Waiting, cancellation and input closure do not manufacture overflow or demotion
+counts. Legacy blocking admission retains its boolean interface and pause outcome.
+
+The hunter capture manager accepts an internal copied `OfflineFiles` list and
+owns exactly one argument-order pass. Configuration rejects mixed live/file
+sources, incompatible live options, missing capture identity and existing reader
+limit violations before allocating its queue. All-input preflight precedes
+activation. The source feeds the stable queue through cancellable admission and
+closes only its inputs after the reader and handoff consumer join. Capture epoch
+ownership remains available while accepted packets drain. `Completion` snapshots
+bind to one generation, wait without holding lifecycle locks and preserve the
+joined source result independently of a waiter's cancellation. Source completion
+does not imply downstream processing or delivery completion.
+
+Files do not install live processor-address exclusions or resolve peers for
+capture restart. Unsupported restart, post-activation initial filter replacement
+and second start are rejected before stopping or rewinding a pass. These refusals
+do not replace the required future cursor-preserving policy boundary. Explicit
+quiescence still cancels and joins the active owner. Live capture retains its
+existing restart path and checked completion semantics.
+
+The manager integration exposed an accepted-prefix race in the shared finite
+runner: after a later read failure, fault-induced child cancellation could reject
+an earlier record already handed to the consumer. Source faults now close input
+and allow that handoff to finish; parent cancellation and consumer failure still
+stop the pass. Consumers must finish on input closure and honor cancellation.
+The source failure remains published before reader cleanup and is returned after
+the consumer joins.
+
+Command source selection, hunter-wide processing/delivery barriers, tap parity,
+capture-time protocol finalization and complete replay/policy support remain
+open. No command flags or operator configuration are exposed by this internal
+ownership increment; the manual content is unaffected.
+
+Validation: `make test build-matrix verify-no-li` passed with `-p=2` and a
+read-only committed-API overlay excluding unrelated protocol drafts, including
+all-tag/LI suites, the 124.564-second integration package, supported non-CUDA
+binary/package partitions, vet and non-LI exclusion. Full capture/pcaptypes race
+suites passed against the same overlay after the shared drain fix. Full tagged
+capture-manager normal and race suites passed, with three race repetitions;
+independent actual-file manager integration tests also passed normally and with
+three race repetitions. Admission tests cover caller cancellation at the gate and
+capacity wait, input closure across all sending methods, mixed TCP/SIP ordering,
+unsent tracking cleanup and concurrent sender/closure accepted-tail equality.
+No new live-capture, CUDA or native Windows qualification is claimed. Plan status:
+133 checked, 154 open.

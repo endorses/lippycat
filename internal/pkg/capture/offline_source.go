@@ -13,7 +13,9 @@ import (
 
 // RunOfflineSourceOrderStream reads one finite pass in argument order, including
 // repeated paths and backward timestamps. Only one source is open at a time.
-// The unbuffered handoff bounds read-ahead; the consumer must honor cancellation.
+// The unbuffered handoff bounds read-ahead; the consumer must honor cancellation
+// and finish when its input closes. Source faults close input without canceling
+// work already handed off to the consumer.
 // It owns neither the caller's context nor any persistent backing registry.
 func RunOfflineSourceOrderStream(ctx context.Context, paths []string, filter string, options CaptureOptions, consumer func(context.Context, <-chan PacketInfo) error) error {
 	if err := ctx.Err(); err != nil {
@@ -154,9 +156,9 @@ func RunOfflineSourceOrderStream(ctx context.Context, paths []string, filter str
 		}
 	}
 	close(packets)
-	if producerErr != nil {
-		cancel()
-	}
+	// A source failure ends input, but does not revoke an already handed-off
+	// record. Let the consumer finish that prefix and observe channel closure.
+	// Parent cancellation and consumer failure still cancel the shared context.
 	consumerErr := <-done
 	if consumerErr != nil {
 		return errors.Join(producerErr, fmt.Errorf("offline consumer: %w", consumerErr))

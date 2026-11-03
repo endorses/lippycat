@@ -83,12 +83,14 @@ func (pb *PacketBuffer) enqueueRegular(pkt PacketInfo, blocking bool) bool {
 		select {
 		case pb.ch <- pkt:
 			sent = true
+		case <-pb.tcpEnqueueGate.stopped:
 		case <-pb.ctx.Done():
 		}
 	} else {
 		select {
 		case pb.ch <- pkt:
 			sent = true
+		case <-pb.tcpEnqueueGate.stopped:
 		case <-pb.ctx.Done():
 		default:
 		}

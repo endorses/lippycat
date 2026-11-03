@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -21,6 +22,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/failover"
 	sharedfilter "github.com/endorses/lippycat/internal/pkg/filtering"
 	"github.com/endorses/lippycat/internal/pkg/logger"
+	"github.com/endorses/lippycat/internal/pkg/observationscope"
 	"github.com/endorses/lippycat/internal/pkg/radius"
 	"github.com/google/gopacket/layers"
 )
@@ -38,6 +40,8 @@ type Manager struct {
 	activeCaptureEpoch atomic.Pointer[string]
 	// Configuration
 	hunterID         string
+	offlineValidated bool
+	offlineFiles     []string
 	interfaces       []string
 	baseFilter       string
 	bufferSize       int
@@ -73,10 +77,13 @@ type Config struct {
 	Promiscuous           *bool
 	ESPConfig             *capture.OfflineESPConfig
 	ReassembleIPFragments bool
+	IPv4Defrag            capture.IPv4DefragConfig
+	IPv6Defrag            capture.IPv6DefragConfig
 	FilterInstaller       capture.FilterInstaller
 	// CaptureInterfaces optionally supplies capture devices for embedding/tests.
 	CaptureInterfaces func() []pcaptypes.PcapInterface
 	RADIUSPorts       []uint16
+	OfflineFiles      []string // One finite argument-order pass; requires HunterID.
 	Interfaces        []string // Network interfaces to capture on
 	BaseFilter        string   // Base BPF filter
 	BufferSize        int      // Packet buffer size
@@ -90,12 +97,13 @@ type Config struct {
 // New creates a new capture manager
 func New(config Config, mainCtx context.Context) *Manager {
 	m := &Manager{
-		captureOptions:    (capture.CaptureOptions{OnOriginalRecord: config.OnOriginalRecord, SourceNodeID: config.HunterID, Snaplen: config.Snaplen, Promiscuous: config.Promiscuous, ESPConfig: config.ESPConfig, ReassembleIPFragments: config.ReassembleIPFragments, FilterInstaller: config.FilterInstaller}).Clone(),
+		captureOptions:    (capture.CaptureOptions{OnOriginalRecord: config.OnOriginalRecord, SourceNodeID: config.HunterID, Snaplen: config.Snaplen, Promiscuous: config.Promiscuous, ESPConfig: config.ESPConfig, ReassembleIPFragments: config.ReassembleIPFragments, IPv4Defrag: config.IPv4Defrag, IPv6Defrag: config.IPv6Defrag, FilterInstaller: config.FilterInstaller}).Clone(),
 		captureInterfaces: config.CaptureInterfaces,
 		onTerminalError:   config.OnTerminalError,
 		radiusPorts:       append([]uint16(nil), config.RADIUSPorts...),
 		hunterID:          config.HunterID,
 		interfaces:        append([]string(nil), config.Interfaces...),
+		offlineFiles:      append([]string(nil), config.OfflineFiles...),
 		baseFilter:        config.BaseFilter,
 		bufferSize:        config.BufferSize,
 		sipBufferSize:     config.SIPBufferSize,
@@ -174,6 +182,12 @@ func (m *Manager) PrepareBuffer() error {
 }
 
 func (m *Manager) prepareBuffer() error {
+	if !m.offlineValidated {
+		if err := m.validateOfflineConfig(); err != nil {
+			return err
+		}
+		m.offlineValidated = true
+	}
 	if m.packetBuffer != nil {
 		return nil
 	}
@@ -186,6 +200,9 @@ func (m *Manager) prepareBuffer() error {
 }
 
 func (m *Manager) start(dynamicFilters []*management.Filter) error {
+	if len(m.offlineFiles) > 0 {
+		return m.startOffline(dynamicFilters)
+	}
 	if m.captureDone != nil {
 		select {
 		case <-m.captureDone:
@@ -271,6 +288,7 @@ func (m *Manager) start(dynamicFilters []*management.Filter) error {
 		if readySucceeded.Load() && err != nil && !captureCancellationOnly(err) {
 			m.reportGenerationError(generation, err)
 		}
+		m.setGenerationResult(generation, err)
 		m.finishGeneration(generation)
 	}(generation.ctx, generation.done, options)
 
@@ -289,6 +307,9 @@ func (m *Manager) Restart(dynamicFilters []*management.Filter) error {
 }
 
 func (m *Manager) restart(dynamicFilters []*management.Filter) error {
+	if len(m.offlineFiles) > 0 {
+		return errors.New("finite offline capture does not support restart")
+	}
 	effective, err := sharedfilter.ProjectCapturePolicy(dynamicFilters, sharedfilter.CapturePolicyOptions{SourceID: m.hunterID})
 	if err != nil {
 		return fmt.Errorf("validate replacement capture filters: %w", err)
@@ -341,6 +362,9 @@ func (m *Manager) restart(dynamicFilters []*management.Filter) error {
 // discarded so they cannot enter either forwarding mode under the wrong
 // capture scope.
 func (m *Manager) ApplyInitialFilters(dynamicFilters []*management.Filter) error {
+	if len(m.offlineFiles) > 0 {
+		return errors.New("finite offline capture requires filters before activation")
+	}
 	effective, err := sharedfilter.ProjectCapturePolicy(dynamicFilters, sharedfilter.CapturePolicyOptions{SourceID: m.hunterID})
 	if err != nil {
 		return fmt.Errorf("validate initial capture filters: %w", err)
@@ -470,6 +494,9 @@ func (m *Manager) buildProcessorPortExclusionFilter() string {
 // is contacted. Unreachable DNS candidates cannot leave an unexcluded active
 // sender; their setup fails and selection advances to another endpoint.
 func (m *Manager) PrepareProcessor(ctx context.Context, endpoint failover.Endpoint, filters []*management.Filter) error {
+	if len(m.offlineFiles) > 0 {
+		return nil
+	}
 	if len(m.processors) == 0 {
 		return nil
 	}
@@ -521,7 +548,11 @@ func (m *Manager) PrepareProcessor(ctx context.Context, endpoint failover.Endpoi
 
 // buildCombinedBPFFilter builds a combined BPF filter from config and dynamic filters
 func (m *Manager) buildCombinedBPFFilter(filters []*management.Filter) string {
-	return m.buildCaptureBPFFilter(filters, m.buildProcessorPortExclusionFilter())
+	exclusion := ""
+	if len(m.offlineFiles) == 0 {
+		exclusion = m.buildProcessorPortExclusionFilter()
+	}
+	return m.buildCaptureBPFFilter(filters, exclusion)
 }
 
 // CapturePolicyEquivalent compares effective kernel restrictions using one
@@ -529,7 +560,10 @@ func (m *Manager) buildCombinedBPFFilter(filters []*management.Filter) string {
 // encapsulation primitives can change libpcap decoding offsets for later terms.
 // RADIUS widening, base constraints, targeting and configured ports stay included.
 func (m *Manager) CapturePolicyEquivalent(previous, current []*management.Filter) bool {
-	exclusion := m.buildProcessorPortExclusionFilter()
+	exclusion := ""
+	if len(m.offlineFiles) == 0 {
+		exclusion = m.buildProcessorPortExclusionFilter()
+	}
 	return m.buildCaptureBPFFilter(previous, exclusion) == m.buildCaptureBPFFilter(current, exclusion)
 }
 
@@ -623,6 +657,7 @@ type captureGeneration struct {
 	callback           func(error)
 	reported, finished bool
 	callbackDone       chan struct{}
+	finalError         error
 }
 
 // SetOriginalRecordHandler replaces the observer for future capture generations.
@@ -691,4 +726,172 @@ func captureCancellationOnly(err error) bool {
 	default:
 		return err == context.Canceled || err == context.DeadlineExceeded
 	}
+}
+
+// Completion is a snapshot of one capture owner, independent of later starts.
+// Done closes only after readers, consumers, cleanup and fault callbacks join.
+type Completion struct {
+	manager    *Manager
+	generation *captureGeneration
+}
+
+// Completion snapshots the current generation, or returns nil before launch.
+func (m *Manager) Completion() *Completion {
+	m.resultMu.Lock()
+	defer m.resultMu.Unlock()
+	if m.activeGeneration == nil {
+		return nil
+	}
+	return &Completion{manager: m, generation: m.activeGeneration}
+}
+
+// Done closes after this generation and its callbacks have joined.
+func (c *Completion) Done() <-chan struct{} { return c.generation.done }
+
+// Wait returns the joined source result. Finite files return nil for clean EOF
+// and a context error for explicit owner cancellation. Live capture mirrors the
+// checked reader result, where intentional cancellation is currently nil.
+// A canceled wait does not stop the generation; Quiesce owns that operation.
+func (c *Completion) Wait(ctx context.Context) error {
+	select {
+	case <-c.generation.done:
+	default:
+		select {
+		case <-c.generation.done:
+		case <-ctx.Done():
+			select {
+			case <-c.generation.done:
+			default:
+				return ctx.Err()
+			}
+		}
+	}
+	c.manager.resultMu.Lock()
+	defer c.manager.resultMu.Unlock()
+	return c.generation.finalError
+}
+
+func (m *Manager) setGenerationResult(g *captureGeneration, err error) {
+	m.resultMu.Lock()
+	g.finalError = err
+	m.resultMu.Unlock()
+}
+
+func (m *Manager) validateOfflineConfig() error {
+	if len(m.offlineFiles) == 0 {
+		return nil
+	}
+	if m.hunterID == "" {
+		return errors.New("finite offline capture requires hunter identity")
+	}
+	if _, err := observationscope.New(observationscope.Facts{NodeID: m.hunterID}); err != nil {
+		return errors.New("offline capture identity is not representable")
+	}
+	if _, err := m.captureOptions.IPv4Defrag.Resolve(); err != nil {
+		return fmt.Errorf("offline IPv4 configuration: %w", err)
+	}
+	if _, err := m.captureOptions.IPv6Defrag.Resolve(); err != nil {
+		return fmt.Errorf("offline IPv6 configuration: %w", err)
+	}
+	if m.captureOptions.ESPConfig != nil {
+		if err := m.captureOptions.ESPConfig.Validate(); err != nil {
+			return err
+		}
+	}
+	if len(m.interfaces) > 0 || m.captureInterfaces != nil {
+		return errors.New("offline files conflict with live capture sources")
+	}
+	if len(m.offlineFiles) > capture.MaxOfflineSources {
+		return fmt.Errorf("offline capture supports at most %d sources", capture.MaxOfflineSources)
+	}
+	if m.captureOptions.Snaplen != 0 || m.captureOptions.Promiscuous != nil || m.captureOptions.FilterInstaller != nil {
+		return errors.New("offline files do not support live capture options")
+	}
+	for _, path := range m.offlineFiles {
+		if path == "" {
+			return errors.New("offline source path is empty")
+		}
+		info, err := os.Stat(path)
+		if err != nil {
+			return fmt.Errorf("inspect offline source: %w", err)
+		}
+		if !info.Mode().IsRegular() {
+			return errors.New("offline source must be a regular file")
+		}
+	}
+	return nil
+}
+
+// startOffline launches one source owner. It never implicitly rewinds a pass.
+// Requires lifecycleMu, like the live start path.
+func (m *Manager) startOffline(filters []*management.Filter) error {
+	if m.captureDone != nil {
+		return errors.New("finite offline capture cannot be started again")
+	}
+	effective, err := sharedfilter.ProjectCapturePolicy(filters, sharedfilter.CapturePolicyOptions{SourceID: m.hunterID})
+	if err != nil {
+		return fmt.Errorf("validate capture filters: %w", err)
+	}
+	filter := m.buildCaptureBPFFilter(effective, "")
+	if err := m.prepareBuffer(); err != nil {
+		return err
+	}
+	m.captureCtx, m.captureCancel = context.WithCancel(m.mainCtx)
+	generation := &captureGeneration{ctx: m.captureCtx, done: make(chan struct{})}
+	m.resultMu.Lock()
+	generation.callback = m.onTerminalError
+	m.activeGeneration = generation
+	m.resultMu.Unlock()
+	m.captureDone = generation.done
+	m.activeCaptureEpoch.Store(nil)
+	options := m.captureOptions.Clone()
+	ready := make(chan error, 1)
+	options.OnCaptureActivation = func(epoch string) error {
+		if epoch == "" {
+			return errors.New("capture activation epoch is unavailable")
+		}
+		m.resultMu.Lock()
+		if m.activeGeneration != generation || generation.finished {
+			m.resultMu.Unlock()
+			return errors.New("capture activation generation is no longer current")
+		}
+		m.activeCaptureEpoch.Store(&epoch)
+		m.resultMu.Unlock()
+		ready <- nil
+		return nil
+	}
+	options.OnRuntimeError = func(err error) { m.reportGenerationError(generation, err) }
+	buffer := m.packetBuffer
+	paths := append([]string(nil), m.offlineFiles...)
+	go func() {
+		defer close(generation.done)
+		activated := false
+		activation := options.OnCaptureActivation
+		options.OnCaptureActivation = func(epoch string) error { err := activation(epoch); activated = err == nil; return err }
+		err := capture.RunOfflineSourceOrderStream(generation.ctx, paths, filter, options, func(ctx context.Context, packets <-chan capture.PacketInfo) error {
+			for packet := range packets {
+				if err := buffer.SendBlockingContext(ctx, packet); err != nil {
+					if !captureCancellationOnly(err) {
+						m.reportGenerationError(generation, err)
+					}
+					return err
+				}
+			}
+			return nil
+		})
+		if !activated {
+			ready <- err
+		} else if err != nil && !captureCancellationOnly(err) {
+			m.reportGenerationError(generation, err)
+		}
+		buffer.CloseInputs()
+		m.setGenerationResult(generation, err)
+		m.finishGeneration(generation)
+	}()
+	if err := <-ready; err != nil {
+		m.captureCancel()
+		<-generation.done
+		return fmt.Errorf("initialize offline capture: %w", err)
+	}
+	return nil
 }

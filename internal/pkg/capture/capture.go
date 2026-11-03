@@ -119,18 +119,18 @@ func ResetESPConfigCache() {
 }
 
 type PacketBuffer struct {
-	ch           chan PacketInfo
-	sipCh        chan PacketInfo // High-priority channel for SIP packets
-	mergedCh     chan PacketInfo // Merged output channel (prioritizes SIP)
-	ctx          context.Context
-	cancel       context.CancelFunc
-	dropped      int64
-	sipDropped   int64
-	sipDemoted   int64
-	sipOrdered   int64
-	tcpEnqueueMu sync.Mutex // serialize lane selection and insertion across senders
-	tcpOrderMu   sync.Mutex
-	tcpRegular   map[tcpSIPFlowKey]*queuedTCPFlow
+	ch             chan PacketInfo
+	sipCh          chan PacketInfo // High-priority channel for SIP packets
+	mergedCh       chan PacketInfo // Merged output channel (prioritizes SIP)
+	ctx            context.Context
+	cancel         context.CancelFunc
+	dropped        int64
+	sipDropped     int64
+	sipDemoted     int64
+	sipOrdered     int64
+	tcpEnqueueGate packetAdmissionGate // serialize lane selection and insertion across senders
+	tcpOrderMu     sync.Mutex
+	tcpRegular     map[tcpSIPFlowKey]*queuedTCPFlow
 	// sipClassified counts packets routed as recognized SIP, including UDP starts
 	// and every TCP segment protected by stateful flow classification.
 	sipClassified int64
@@ -335,8 +335,10 @@ func (pb *PacketBuffer) Send(pkt PacketInfo) bool {
 	pb.sendersMu.Unlock()
 
 	defer pb.sendersWg.Done()
-	pb.tcpEnqueueMu.Lock()
-	defer pb.tcpEnqueueMu.Unlock()
+	if err := pb.lockEnqueue(context.Background()); err != nil {
+		return false
+	}
+	defer pb.tcpEnqueueGate.unlock()
 
 	// Check context cancellation first with higher priority
 	select {
@@ -355,6 +357,9 @@ func (pb *PacketBuffer) Send(pkt PacketInfo) bool {
 				atomic.AddInt64(&pb.sipOrdered, 1)
 				return true
 			}
+			if pb.sendUnavailable(context.Background()) != nil {
+				return false
+			}
 			atomic.AddInt64(&pb.sipDropped, 1)
 			pb.reportBufferPressure(false)
 			return false
@@ -363,6 +368,8 @@ func (pb *PacketBuffer) Send(pkt PacketInfo) bool {
 		select {
 		case pb.sipCh <- pkt:
 			return true
+		case <-pb.tcpEnqueueGate.stopped:
+			return false
 		case <-pb.ctx.Done():
 			return false
 		default:
@@ -373,6 +380,9 @@ func (pb *PacketBuffer) Send(pkt PacketInfo) bool {
 				return true
 			}
 			// Both input lanes are full: this is a final SIP drop.
+			if pb.sendUnavailable(context.Background()) != nil {
+				return false
+			}
 			atomic.AddInt64(&pb.sipDropped, 1)
 			pb.reportBufferPressure(false)
 			return false
@@ -388,6 +398,9 @@ func (pb *PacketBuffer) Send(pkt PacketInfo) bool {
 		return false
 	default:
 	}
+	if pb.sendUnavailable(context.Background()) != nil {
+		return false
+	}
 	atomic.AddInt64(&pb.dropped, 1)
 	pb.reportBufferPressure(false)
 	return false
@@ -396,63 +409,9 @@ func (pb *PacketBuffer) Send(pkt PacketInfo) bool {
 // SendBlocking sends a packet to the buffer, blocking until there's space.
 // Unlike Send(), this will NOT drop packets due to buffer full conditions.
 // Use this for offline PCAP reading where all packets MUST be processed.
-// Returns false only if the buffer is closed or context is cancelled.
+// Returns false if capture is paused, inputs are closed, or the buffer context is cancelled.
 func (pb *PacketBuffer) SendBlocking(pkt PacketInfo) bool {
-	// Check pause state first (skip packet if paused)
-	pb.pauseMu.RLock()
-	pauseFn := pb.pauseFn
-	pb.pauseMu.RUnlock()
-	if pauseFn != nil && pauseFn() {
-		return false // Paused - drop packet silently
-	}
-
-	// Check if already closed
-	if atomic.LoadInt32(&pb.closed) == 1 {
-		return false
-	}
-
-	// Use mutex to ensure closed-check-and-add is atomic with respect to Close()
-	pb.sendersMu.Lock()
-	if atomic.LoadInt32(&pb.closed) == 1 {
-		pb.sendersMu.Unlock()
-		return false
-	}
-	pb.sendersWg.Add(1)
-	pb.sendersMu.Unlock()
-
-	defer pb.sendersWg.Done()
-	pb.tcpEnqueueMu.Lock()
-	defer pb.tcpEnqueueMu.Unlock()
-
-	// Check context cancellation first
-	select {
-	case <-pb.ctx.Done():
-		return false
-	default:
-	}
-
-	// Fast SIP detection - route SIP to priority channel
-	isSIP := pb.isSIPPacketInfo(pkt)
-
-	if isSIP {
-		atomic.AddInt64(&pb.sipClassified, 1)
-		if pb.hasRegularTCPPredecessor(pkt) {
-			if pb.enqueueRegular(pkt, true) {
-				atomic.AddInt64(&pb.sipOrdered, 1)
-				return true
-			}
-			return false
-		}
-		// Try SIP priority channel first (blocking)
-		select {
-		case pb.sipCh <- pkt:
-			return true
-		case <-pb.ctx.Done():
-			return false
-		}
-	}
-
-	return pb.enqueueRegular(pkt, true)
+	return pb.SendBlockingContext(context.Background(), pkt) == nil
 }
 
 // isSIPPacket performs fast SIP detection on a packet.
@@ -582,6 +541,9 @@ func (pb *PacketBuffer) Close() {
 	// Use mutex to ensure no Send() can Add() after we set closed and before Wait()
 	pb.sendersMu.Lock()
 	alreadyClosed := !atomic.CompareAndSwapInt32(&pb.closed, 0, 1)
+	if !alreadyClosed {
+		pb.tcpEnqueueGate.stop()
+	}
 	pb.sendersMu.Unlock()
 	if !alreadyClosed {
 		// First Close() call - do full cleanup
@@ -644,6 +606,7 @@ func (pb *PacketBuffer) CloseInputs() {
 		pb.sendersMu.Unlock()
 		return
 	}
+	pb.tcpEnqueueGate.stop()
 	pb.sendersMu.Unlock()
 
 	// Wait for all active Send() operations to complete

@@ -192,6 +192,7 @@ func metadataFromSIPResult(r pipeline.SIPResult) *data.PacketMetadata {
 
 // TapTCPHandler adapts reassembled TCP messages to shared SIP orchestration.
 type TapTCPHandler struct {
+	ctx              context.Context
 	capturePolicy    *tapCapturePolicy
 	packetChan       chan<- source.InjectedPacket
 	appFilter        ApplicationFilter
@@ -203,7 +204,13 @@ type TapTCPHandler struct {
 }
 
 func NewTapTCPHandler(ch chan<- source.InjectedPacket) *TapTCPHandler {
-	return &TapTCPHandler{packetChan: ch, capturePolicy: &tapCapturePolicy{policies: CapturePolicies{Signalling: SignallingMatched, Media: MediaLocal}}}
+	return NewTapTCPHandlerWithContext(context.Background(), ch)
+}
+
+// NewTapTCPHandlerWithContext binds sink handshakes to their capture owner.
+// Canceling the owner releases pending output waits; Close still joins workers.
+func NewTapTCPHandlerWithContext(ctx context.Context, ch chan<- source.InjectedPacket) *TapTCPHandler {
+	return &TapTCPHandler{ctx: ctx, packetChan: ch, capturePolicy: &tapCapturePolicy{policies: CapturePolicies{Signalling: SignallingMatched, Media: MediaLocal}}}
 }
 
 func (h *TapTCPHandler) SetApplicationFilter(f ApplicationFilter) { h.appFilter = f }
@@ -238,7 +245,11 @@ func (h *TapTCPHandler) ensureFlow() *sipflow.Orchestrator {
 		queueSize = 1
 	}
 	if err = o.RegisterSink("tap_processor", tapInjectionSink{ch: h.packetChan, capturePolicy: h.capturePolicy}, queueSize); err == nil {
-		err = o.Start(context.Background())
+		parent := h.ctx
+		if parent == nil {
+			parent = context.Background()
+		}
+		err = o.Start(parent)
 	}
 	if err != nil {
 		logger.Error("Failed to start tap SIP orchestration", "error", err)

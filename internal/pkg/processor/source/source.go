@@ -25,7 +25,8 @@ import (
 // - GRPCSource: receives packets from hunters via gRPC streaming
 // - LocalSource: captures packets locally using gopacket
 type PacketSource interface {
-	// Start begins packet capture/reception. Blocks until ctx is cancelled.
+	// Start begins packet capture/reception. It blocks until cancellation or a
+	// finite source finishes, closing Batches before returning its final result.
 	Start(ctx context.Context) error
 
 	// Batches returns a channel that receives packet batches.
@@ -117,15 +118,21 @@ type Stats struct {
 	PacketsForwarded uint64
 
 	// PacketsDropped is the compatibility aggregate. It always equals
-	// CaptureBufferRegularDrops + CaptureBufferSIPDrops + BatchChannelDrops.
+	// CaptureBufferRegularDrops + CaptureBufferSIPDrops + BatchChannelDrops + RetirementDiscards.
 	PacketsDropped uint64
 
 	// Named loss counters are packet counts, cumulative and monotonic for the
 	// lifetime of this source. They reset only when a new source is constructed.
-	CaptureBufferRegularDrops    uint64
-	CaptureBufferSIPDrops        uint64
-	CaptureBufferSIPDemotions    uint64
-	BatchChannelDrops            uint64
+	CaptureBufferRegularDrops uint64
+	CaptureBufferSIPDrops     uint64
+	CaptureBufferSIPDemotions uint64
+	// BatchChannelDrops retains the existing local drop/rejection accounting;
+	// processing/policy failures also use that legacy counter.
+	BatchChannelDrops uint64
+	// RetirementDiscards counts finite-source packets abandoned before batch
+	// publication because their owner was canceled. Backpressure alone adds none.
+	// This local-only stage is included in PacketsDropped, not BatchChannelDrops.
+	RetirementDiscards           uint64
 	CaptureBufferRegularLen      uint64
 	CaptureBufferRegularCapacity uint64
 	CaptureBufferSIPLen          uint64
@@ -204,6 +211,7 @@ type AtomicStats struct {
 	packetsCaptured               atomic.Uint64
 	packetsForwarded              atomic.Uint64
 	packetsDropped                atomic.Uint64
+	retirementDiscards            atomic.Uint64
 	bytesReceived                 atomic.Uint64
 	batchesReceived               atomic.Uint64
 	identityInheritanceSuppressed atomic.Uint64
@@ -243,6 +251,10 @@ func (s *AtomicStats) AddDropped(count uint64) {
 	s.packetsDropped.Add(count)
 }
 
+// AddRetirementDiscards records packets abandoned by a canceled finite owner,
+// separately from the legacy batch-channel/local-rejection counter.
+func (s *AtomicStats) AddRetirementDiscards(count uint64) { s.retirementDiscards.Add(count) }
+
 // AddBatch records a received batch.
 func (s *AtomicStats) AddBatch() {
 	s.batchesReceived.Add(1)
@@ -278,11 +290,14 @@ func (s *AtomicStats) Snapshot() Stats {
 		lastTime = time.Unix(0, lastNano)
 	}
 
+	legacyDrops := s.packetsDropped.Load()
+	retirementDiscards := s.retirementDiscards.Load()
 	return Stats{
 		PacketsCaptured:               s.packetsCaptured.Load(),
 		PacketsForwarded:              s.packetsForwarded.Load(),
-		PacketsDropped:                s.packetsDropped.Load(),
-		BatchChannelDrops:             s.packetsDropped.Load(),
+		PacketsDropped:                legacyDrops + retirementDiscards,
+		RetirementDiscards:            retirementDiscards,
+		BatchChannelDrops:             legacyDrops,
 		BytesReceived:                 s.bytesReceived.Load(),
 		BatchesReceived:               s.batchesReceived.Load(),
 		IdentityInheritanceSuppressed: s.identityInheritanceSuppressed.Load(),

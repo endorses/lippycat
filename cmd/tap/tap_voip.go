@@ -57,7 +57,11 @@ func (a *TapTCPAssembler) AssemblePacket(pktInfo capture.PacketInfo) bool {
 	}
 
 	// Feed the packet to the TCP assembler for stream reconstruction
-	env := captureadapter.FromPacketInfo(pktInfo, pipeline.SourceLiveCapture)
+	kind := pipeline.SourceLiveCapture
+	if pktInfo.SourcePath != "" || pktInfo.ObservationScope.InputFile() != "" {
+		kind = pipeline.SourcePCAPReplay
+	}
+	env := captureadapter.FromPacketInfo(pktInfo, kind)
 	if err := a.assembler.AssembleWithContext(env, tapPacketContext(packet, env.Source)); err != nil {
 		logger.Error("Failed to assemble tap TCP packet", "error", err)
 		return false

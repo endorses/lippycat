@@ -11,13 +11,16 @@ import (
 // learned packet's signed capture snapshot.
 func (s *LocalSource) appendEnvelopeDirect(envelope *pipeline.PacketEnvelope, policy []byte, after func(), check func(*pipeline.PacketEnvelope) bool) {
 	s.stats.AddForwarded(uint64(len(envelope.Data)))
+	var completions []func()
 	s.policyBatchMu.Lock()
-	defer s.policyBatchMu.Unlock()
+
 	s.batchMu.Lock()
 	changed := len(s.currentBatch) > 0 && !bytes.Equal(s.currentBatchSignedCapturePolicy, policy)
 	s.batchMu.Unlock()
 	if changed {
-		s.sendBatch()
+		if complete := s.publishBatch(); complete != nil {
+			completions = append(completions, complete)
+		}
 	}
 	s.batchMu.Lock()
 	s.currentBatchSignedCapturePolicy = append([]byte(nil), policy...)
@@ -33,7 +36,14 @@ func (s *LocalSource) appendEnvelopeDirect(envelope *pipeline.PacketEnvelope, po
 	}
 	count := len(s.currentBatch)
 	s.batchMu.Unlock()
-	if count >= s.config.BatchSize {
+	s.policyBatchMu.Unlock()
+	for _, complete := range completions {
+		complete()
+	}
+	// A terminal parser can wait for AfterProcess before closing injection.
+	// Flush that retained callback outside the policy lock, without relying on
+	// batch timeout or EOF (which may itself be waiting for the callback).
+	if count >= s.config.BatchSize || (len(s.config.OfflineFiles) > 0 && after != nil) {
 		s.sendBatch()
 	}
 }

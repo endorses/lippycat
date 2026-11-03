@@ -326,10 +326,13 @@ type LocalSource struct {
 	boundaryMu            sync.Mutex
 	captureLinks          []layers.LinkType // Confirmed live link types, protected by mu.
 	captureError          chan error
+	offlineErrorMu        sync.Mutex
+	offlineError          error
 
 	// Batching
-	batchMu      sync.Mutex
-	currentBatch []*pipeline.PacketEnvelope
+	publicationMu sync.Mutex // Finite batch sequence/publication order, never held during completion callbacks.
+	batchMu       sync.Mutex
+	currentBatch  []*pipeline.PacketEnvelope
 	// currentBatchAfterProcess is protected by batchMu and moves atomically
 	// with currentBatch into the emitted PacketBatch.
 	currentBatchAfterProcess []func()
@@ -384,11 +387,19 @@ type LocalSource struct {
 	// State
 	started bool
 	stopped bool
-	mu      sync.Mutex
+	// Resolved by Start before any owner goroutine; policy restarts reuse it.
+	detectionWorkers int
+	mu               sync.Mutex
 }
 
 // LocalSourceConfig contains configuration for LocalSource.
 type LocalSourceConfig struct {
+	// OfflineFiles selects one finite argument-order pass; it excludes live sources.
+	OfflineFiles []string
+	ESPConfig    *capture.OfflineESPConfig
+	IPv4Defrag   capture.IPv4DefragConfig
+	IPv6Defrag   capture.IPv6DefragConfig
+
 	// FilterInstaller installs an optional composed filter on every capture generation.
 	FilterInstaller capture.FilterInstaller
 	AdmissionStatus mediaadmission.StatusProvider
@@ -459,6 +470,12 @@ func DefaultLocalSourceConfig() LocalSourceConfig {
 // NewLocalSource creates a new LocalSource for local packet capture.
 func NewLocalSource(cfg LocalSourceConfig) *LocalSource {
 	cfg.SIPPriority = cfg.SIPPriority.Clone()
+	cfg.OfflineFiles = append([]string(nil), cfg.OfflineFiles...)
+	cfg.Interfaces = append([]string(nil), cfg.Interfaces...)
+	if cfg.ESPConfig != nil {
+		value := *cfg.ESPConfig
+		cfg.ESPConfig = &value
+	}
 	// Apply defaults
 	if cfg.BatchSize == 0 {
 		cfg.BatchSize = 100
@@ -663,7 +680,8 @@ func (s *LocalSource) newPacketBuffer() (*capture.PacketBuffer, error) {
 	return packetBuffer, nil
 }
 
-// Start begins packet capture. Blocks until ctx is cancelled.
+// Start owns live capture until cancellation, or one finite file pass through
+// EOF/error and accepted-prefix batch drain. Every owner exit closes Batches.
 func (s *LocalSource) Start(ctx context.Context) (result error) {
 	s.boundaryMu.Lock()
 	s.mu.Lock()
@@ -708,13 +726,25 @@ func (s *LocalSource) Start(ctx context.Context) (result error) {
 			result = failure
 		default:
 		}
+		if len(s.config.OfflineFiles) > 0 {
+			s.offlineErrorMu.Lock()
+			result = errors.Join(result, s.offlineError)
+			s.offlineErrorMu.Unlock()
+		}
 		s.closeSMS()
 		s.radiusProcessor.Close()
 		close(s.batches)
 		s.boundaryMu.Unlock()
 	}()
 
-	if err := capture.ValidateIPDefragConfig(); err != nil {
+	if err := s.validateOfflineConfig(); err != nil {
+		return err
+	}
+	if len(s.config.OfflineFiles) > 0 {
+		if err := s.freezeOfflineConfig(); err != nil {
+			return err
+		}
+	} else if err := capture.ValidateIPDefragConfig(); err != nil {
 		return fmt.Errorf("local capture fragment configuration: %w", err)
 	}
 	limits, err := detector.ResolveLimits(viper.GetViper())
@@ -724,6 +754,14 @@ func (s *LocalSource) Start(ctx context.Context) (result error) {
 	if err := detector.CheckDefaultLimits(limits); err != nil {
 		return fmt.Errorf("local capture detector configuration: %w", err)
 	}
+
+	workers := 1
+	if len(s.config.OfflineFiles) == 0 {
+		workers = getDetectionWorkerCount()
+	}
+	s.mu.Lock()
+	s.detectionWorkers = workers
+	s.mu.Unlock()
 
 	packetBuffer, err := s.newPacketBuffer()
 	if err != nil {
@@ -789,13 +827,25 @@ func (s *LocalSource) Start(ctx context.Context) (result error) {
 	s.wg.Add(1)
 	go func() {
 		defer close(s.batchingDone)
-		s.batchingLoop()
+		s.batchingLoopWithWorkers(s.detectionWorkers)
 	}()
 	s.boundaryMu.Unlock()
 	startupLocked = false
 
-	// Wait for context cancellation
-	<-s.ctx.Done()
+	if len(s.config.OfflineFiles) > 0 {
+		// EOF/fault stops the producer, not its accepted processing prefix.
+		// The finite owner closes inputs only after its runner has joined.
+		select {
+		case <-s.captureDone:
+		case <-s.ctx.Done():
+			s.captureCancel()
+			<-s.captureDone
+		}
+		<-s.batchingDone
+		result = s.ctx.Err()
+	} else {
+		<-s.ctx.Done()
+	}
 	logger.Info("LocalSource stopped",
 		"packets_captured", s.stats.packetsCaptured.Load(),
 		"packets_forwarded", s.stats.packetsForwarded.Load(),
@@ -808,6 +858,10 @@ func (s *LocalSource) Start(ctx context.Context) (result error) {
 func (s *LocalSource) capturePackets(ctx context.Context, filter string, done chan<- struct{}, ready chan<- captureStartResult) {
 	defer s.wg.Done()
 	defer close(done)
+	if len(s.config.OfflineFiles) > 0 {
+		s.captureOfflinePackets(ctx, filter, ready)
+		return
+	}
 
 	// Build interface list
 	var devices []pcaptypes.PcapInterface
@@ -916,11 +970,20 @@ const detectionWorkerChanBuffer = 4096
 // filtering run in the workers. Worker count is processor.detection_workers
 // (default NumCPU-2); a value of 1 keeps the original single-goroutine path.
 func (s *LocalSource) batchingLoop() {
+	// Legacy direct-call tests resolve synchronously at invocation. Production
+	// Start/replacement always supplies the previously owned startup snapshot.
+	s.batchingLoopWithWorkers(getDetectionWorkerCount())
+}
+
+func (s *LocalSource) batchingLoopWithWorkers(numWorkers int) {
 	defer s.wg.Done()
 
 	packetBuffer := s.packetBuffer.Load()
+	if len(s.config.OfflineFiles) > 0 {
+		s.batchingOfflineLoop(packetBuffer)
+		return
+	}
 
-	numWorkers := getDetectionWorkerCount()
 	if numWorkers <= 1 {
 		s.batchingWorker(packetBuffer.Receive())
 		return
@@ -1002,6 +1065,10 @@ func (s *LocalSource) batchingWorker(input <-chan capture.PacketInfo) {
 // preserve channel receive order but could finish filtering and append to the
 // shared batch out of order for consecutive messages on the same TCP flow.
 func (s *LocalSource) batchingWorkerWithInjection(input <-chan capture.PacketInfo, receiveTCPInjection bool) {
+	s.batchingWorkerLoop(input, receiveTCPInjection, false)
+}
+
+func (s *LocalSource) batchingWorkerLoop(input <-chan capture.PacketInfo, receiveTCPInjection, drainInjection bool) {
 	ticker := time.NewTicker(s.config.BatchTimeout)
 	defer ticker.Stop()
 
@@ -1014,14 +1081,26 @@ func (s *LocalSource) batchingWorkerWithInjection(input <-chan capture.PacketInf
 		tcpChan = nil
 	}
 
+	workerDone := s.ctx.Done()
+	if drainInjection {
+		workerDone = nil
+	}
 	for {
 		select {
-		case <-s.ctx.Done():
+		case <-workerDone:
 			// Send remaining batch before shutdown
 			s.sendBatch()
 			return
 
-		case injectedPkt := <-tcpChan:
+		case injectedPkt, ok := <-tcpChan:
+			if !ok {
+				tcpChan = nil
+				if drainInjection {
+					s.sendBatch()
+					return
+				}
+				continue
+			}
 			// TCP SIP packet injected from TCP reassembly handler
 			// These packets already have metadata attached, so skip VoIP/DNS processing
 			if !s.hasPacketDemand() {
@@ -1033,6 +1112,7 @@ func (s *LocalSource) batchingWorkerWithInjection(input <-chan capture.PacketInf
 
 			if handled, packet := s.policyPacket(injectedPkt.PacketInfo, &injectedPkt); handled {
 				s.appendPolicyPacket(packet, injectedPkt.AfterProcess)
+
 				continue
 			}
 
@@ -1335,10 +1415,23 @@ func (s *LocalSource) batchingWorkerWithInjection(input <-chan capture.PacketInf
 
 // sendBatch sends the current batch to the batches channel.
 func (s *LocalSource) sendBatch() {
+	if completion := s.publishBatch(); completion != nil {
+		completion()
+	}
+}
+
+// publishBatch returns cleanup instead of invoking callbacks under a caller's
+// policy lock. Finite publications serialize sequence assignment and queue send.
+func (s *LocalSource) publishBatch() func() {
+	finite := len(s.config.OfflineFiles) > 0
+	if finite {
+		s.publicationMu.Lock()
+		defer s.publicationMu.Unlock()
+	}
 	s.batchMu.Lock()
 	if len(s.currentBatch) == 0 {
 		s.batchMu.Unlock()
-		return
+		return nil
 	}
 
 	s.batchSeq++
@@ -1352,10 +1445,12 @@ func (s *LocalSource) sendBatch() {
 	regularDrops := uint64(captureSnapshot.RegularDropped) // #nosec G115 -- counters cannot be negative
 	sipDrops := uint64(captureSnapshot.SIPDropped)         // #nosec G115 -- counters cannot be negative
 	batchDrops := s.stats.packetsDropped.Load()
+	retirementDiscards := s.stats.retirementDiscards.Load()
 	batch := &PacketBatch{
 		SignedCapturePolicy: append([]byte(nil), s.currentBatchSignedCapturePolicy...),
 		RADIUSSourceTrusted: true,
 		MediaSourceTrusted:  true,
+		HistoricalReplay:    finite,
 		SourceID:            s.SourceID(),
 		Envelopes:           s.currentBatch,
 		Sequence:            s.batchSeq,
@@ -1363,7 +1458,7 @@ func (s *LocalSource) sendBatch() {
 		Stats: &data.BatchStats{
 			TotalCaptured:                s.stats.packetsCaptured.Load(),
 			FilteredMatched:              s.stats.packetsForwarded.Load(),
-			Dropped:                      regularDrops + sipDrops + batchDrops,
+			Dropped:                      regularDrops + sipDrops + batchDrops + retirementDiscards,
 			CaptureBufferRegularDrops:    regularDrops,
 			CaptureBufferSipDrops:        sipDrops,
 			CaptureBufferSipDemotions:    uint64(captureSnapshot.SIPDemoted), // #nosec G115 -- counters cannot be negative
@@ -1397,8 +1492,17 @@ func (s *LocalSource) sendBatch() {
 		}
 		batch.Envelopes = retained
 		if len(retained) == 0 {
-			batch.RunAfterProcess()
-			return
+			return batch.RunAfterProcess
+		}
+	}
+
+	if finite {
+		select {
+		case s.batches <- batch:
+			return nil
+		case <-s.ctx.Done():
+			s.stats.AddRetirementDiscards(uint64(len(batch.Envelopes)))
+			return batch.RunAfterProcess
 		}
 	}
 
@@ -1409,11 +1513,12 @@ func (s *LocalSource) sendBatch() {
 	default:
 		// Buffer full - drop batch
 		s.stats.AddDropped(uint64(len(batch.Envelopes)))
-		batch.RunAfterProcess()
 		logger.Warn("LocalSource batch buffer full, dropping batch",
 			"sequence", batch.Sequence,
 			"packets", len(batch.Envelopes))
+		return batch.RunAfterProcess
 	}
+	return nil
 }
 
 func (s *LocalSource) normalizeLocalPacket(packet *data.CapturedPacket) (*pipeline.PacketEnvelope, error) {
@@ -1426,6 +1531,9 @@ func (s *LocalSource) normalizeLocalPacket(packet *data.CapturedPacket) (*pipeli
 // normalizeObservedLocalPacket retains local facts across the protobuf-backed
 // metadata normalization step. These facts are not serialized by that adapter.
 func (s *LocalSource) normalizeObservedLocalPacket(packet *data.CapturedPacket, info capture.PacketInfo) (*pipeline.PacketEnvelope, error) {
+	if len(s.config.OfflineFiles) > 0 {
+		return s.normalizeOfflinePacket(packet, info)
+	}
 	envelope, err := s.normalizeLocalPacket(packet)
 	if err != nil {
 		return nil, err
@@ -1461,7 +1569,7 @@ func (s *LocalSource) Stats() Stats {
 	st.CaptureBufferOutputLen = uint64(captureSnapshot.OutputLength)          // #nosec G115 -- channel lengths cannot be negative
 	st.CaptureBufferOutputCapacity = uint64(captureSnapshot.OutputCapacity)   // #nosec G115 -- channel capacities cannot be negative
 	st.BatchChannelDrops = s.stats.packetsDropped.Load()
-	st.PacketsDropped = st.CaptureBufferRegularDrops + st.CaptureBufferSIPDrops + st.BatchChannelDrops
+	st.PacketsDropped = st.CaptureBufferRegularDrops + st.CaptureBufferSIPDrops + st.BatchChannelDrops + st.RetirementDiscards
 	st.TCPEstablishedIdleRetentions = tcpTelemetry.EstablishedIdleRetentions
 	st.TCPPreRearmDiscardedChunks = tcpTelemetry.PreRearmDiscardedChunks
 	st.TCPRearmRejectedChunks = tcpTelemetry.RearmRejectedChunks
@@ -1510,10 +1618,10 @@ func (s *LocalSource) captureBufferSIPDrops() uint64 {
 	return uint64(s.captureBufferSnapshot().SIPDropped) // #nosec G115 -- counters cannot be negative
 }
 
-// droppedTotal returns capture buffer overflow (regular + SIP) plus batch channel overflow.
+// droppedTotal returns capture buffer drops, legacy local rejections, and finite retirement discards.
 func (s *LocalSource) droppedTotal() uint64 {
 	snapshot := s.captureBufferSnapshot()
-	return uint64(snapshot.RegularDropped+snapshot.SIPDropped) + s.stats.packetsDropped.Load() // #nosec G115 -- counters cannot be negative
+	return uint64(snapshot.RegularDropped+snapshot.SIPDropped) + s.stats.packetsDropped.Load() + s.stats.retirementDiscards.Load() // #nosec G115 -- counters cannot be negative
 }
 
 // SourceID returns the source identifier for this local capture.
@@ -1547,6 +1655,9 @@ func (s *LocalSource) SetTransportBPFFilter(filter string) error {
 }
 
 func (s *LocalSource) setBPFFilter(filter string, policyBoundary bool) error {
+	if len(s.config.OfflineFiles) > 0 {
+		return s.setOfflineBPFFilter(filter, policyBoundary)
+	}
 	s.boundaryMu.Lock()
 	defer s.boundaryMu.Unlock()
 	s.mu.Lock()
@@ -1655,6 +1766,9 @@ func validateLocalBPFFilter(filter string, links []layers.LinkType) error {
 // with filter. It serializes live policy changes so callers can safely reset
 // stateful analysis and rotate producer identity in apply.
 func (s *LocalSource) ApplyPolicyBoundary(ctx context.Context, filter string, apply func() error) error {
+	if len(s.config.OfflineFiles) > 0 {
+		return s.applyInitialOfflinePolicy(ctx, filter, apply)
+	}
 	if apply == nil {
 		return nil
 	}
@@ -1737,7 +1851,7 @@ func (s *LocalSource) ApplyPolicyBoundary(ctx context.Context, filter string, ap
 	s.wg.Add(1)
 	go func(done chan struct{}) {
 		defer close(done)
-		s.batchingLoop()
+		s.batchingLoopWithWorkers(s.detectionWorkers)
 	}(s.batchingDone)
 	return nil
 }

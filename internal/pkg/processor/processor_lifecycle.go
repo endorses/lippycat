@@ -295,45 +295,60 @@ func (p *Processor) Start(ctx context.Context) (startErr error) {
 
 	// Start local capture loop if using LocalSource. Its startup and runtime
 	// capture failures must fault the processor, not leave a serving empty node.
-	var localFailure chan error
+	var localResult chan error
+	var localBatchesDone chan struct{}
 	if localSource, ok := p.packetSource.(*source.LocalSource); ok {
 		if err := p.waitSharedPolicy(p.ctx); err != nil {
 			return fmt.Errorf("wait for local capture policy: %w", err)
 		}
 		logger.Info("Starting local capture mode")
-		localFailure = make(chan error, 1)
+		localResult = make(chan error, 1)
+		localBatchesDone = make(chan struct{})
 
 		// Start the local source in a goroutine
 		p.wg.Add(1)
 		go func() {
 			defer p.wg.Done()
-			if err := localSource.Start(p.ctx); err != nil {
-				localFailure <- fmt.Errorf("local capture startup or runtime failed: %w", err)
-				p.cancel()
+			err := localSource.Start(p.ctx)
+			if err != nil {
+				err = fmt.Errorf("local capture startup or runtime failed: %w", err)
 			}
+			localResult <- err
 		}()
 
 		// Start a goroutine to process batches from local source
 		p.wg.Add(1)
 		go func() {
 			defer p.wg.Done()
+			defer close(localBatchesDone)
 			for batch := range localSource.Batches() {
 				p.processBatch(batch)
 			}
 		}()
 	}
 
-	// Wait for shutdown signal, then run consolidated cleanup
-	<-p.ctx.Done()
+	// A finite local source closes Batches before publishing its result. Keep
+	// processing and outputs alive until that accepted prefix has drained, even
+	// when a later source record failed. External cancellation can still stop it.
+	var localErr error
+	select {
+	case <-p.ctx.Done():
+	case localErr = <-localResult:
+		select {
+		case <-localBatchesDone:
+		case <-p.ctx.Done():
+		}
+	}
 	// Join the local owner before reading its final cause. Caller cancellation
 	// can race a reader fault whose attachment cleanup has not finished yet.
 	shutdownErr := p.Shutdown()
-	select {
-	case err := <-localFailure:
-		return errors.Join(err, shutdownErr)
-	default:
-		return shutdownErr
+	if localErr == nil {
+		select {
+		case localErr = <-localResult:
+		default:
+		}
 	}
+	return errors.Join(localErr, shutdownErr)
 }
 
 func (p *Processor) registerGRPCServices(registrar grpc.ServiceRegistrar) {

@@ -47,6 +47,8 @@ func policySIPMetadata(event sharedsip.Event) *data.PacketMetadata {
 type policyCapture struct {
 	signedCapturePolicy []byte
 	packet              *data.CapturedPacket
+	observed            capture.PacketInfo
+	envelope            *pipeline.PacketEnvelope
 	check               func(*pipeline.PacketEnvelope) bool
 }
 
@@ -87,7 +89,7 @@ func (s *LocalSource) policyPacket(info capture.PacketInfo, injected *InjectedPa
 		result.CaptureSelectionProof = append([]byte(nil), association.CaptureSelectionProof...)
 		result.InheritedMatchedFilterIds = composeFilterIDs(association.InheritedFilterIDs, nil)
 		result.MatchedFilterIds = append([]string(nil), result.InheritedMatchedFilterIds...)
-		return true, &policyCapture{packet: result, check: s.policyReleaseCheck(info, nil, &association, true)}
+		return true, &policyCapture{packet: result, observed: info, check: s.policyReleaseCheck(info, nil, &association, true)}
 	}
 	options := sharedsip.ParseOptions{Timestamp: packet.Metadata().Timestamp, SourceIP: packet.NetworkLayer().NetworkFlow().Src().String(), DestinationIP: packet.NetworkLayer().NetworkFlow().Dst().String()}
 	event, err := sharedsip.Parse(payload, options)
@@ -142,7 +144,7 @@ func (s *LocalSource) policyPacket(info capture.PacketInfo, injected *InjectedPa
 	result.DirectMatchedFilterIds = composeFilterIDs(directIDs, nil)
 	result.InheritedMatchedFilterIds = composeFilterIDs(inherited, nil)
 	result.MatchedFilterIds = composeFilterIDs(directIDs, inherited)
-	accepted := &policyCapture{packet: result}
+	accepted := &policyCapture{packet: result, observed: info}
 	if policies.Media == capturepolicy.MediaProcessor {
 		accepted.check = s.policyReleaseCheck(info, &event, proof, !direct && policies.Signalling == capturepolicy.SignallingMatched)
 	}
@@ -150,17 +152,24 @@ func (s *LocalSource) policyPacket(info capture.PacketInfo, injected *InjectedPa
 }
 
 func (s *LocalSource) appendPolicyPacket(accepted *policyCapture, after func()) {
-	var packet *data.CapturedPacket
-	if accepted != nil {
-		packet = accepted.packet
-	}
-	if packet == nil {
+	if accepted == nil || accepted.packet == nil && accepted.envelope == nil {
 		if after != nil {
 			after()
 		}
 		return
 	}
-	envelope, err := s.normalizeLocalPacket(packet)
+	envelope := accepted.envelope
+	var err error
+	if envelope == nil {
+		if accepted.observed.Packet != nil {
+			envelope, err = s.normalizeObservedLocalPacket(accepted.packet, accepted.observed)
+		} else if len(s.config.OfflineFiles) > 0 {
+			err = errors.New("offline policy packet lacks original capture provenance")
+		} else {
+			// Retain compatibility for legacy in-process policy products.
+			envelope, err = s.normalizeLocalPacket(accepted.packet)
+		}
+	}
 	if err != nil {
 		s.stats.AddDropped(1)
 		logger.Error("Normalize local policy packet", "error", err)

@@ -925,6 +925,7 @@ Primary modules: [hunter source manager](../../internal/pkg/hunter/capture/manag
 - [ ] Reuse bounded PCAP/PCAPNG/GZIP readers, source order by default, no deduplication and one finite pass by default. Reject zero/unlimited repeats and explicitly unsupported timestamp sorting.
 - [x] Provide a shared finite argument-order runner with duplicate paths, backward timestamps, all-input header/filter preflight, one open input at a time, unbuffered cancellable handoff and joined consumer completion; retain existing reader constraints pending hunter/tap lifecycle integration.
 - [x] Give the hunter capture manager an internal finite file-source owner with preflight readiness, stable per-generation completion/result snapshots, input-only queue closure after source join and explicit refusal of implicit file rewind; keep command/config exposure pending full downstream drain integration.
+- [x] Give local capture an internal finite file-source path with ordered ingress, cancellable batch backpressure, replay provenance, exact local capture timestamps and source-to-processor normal/error completion after accepted batch drain; retain command exposure and remaining protocol/time-domain qualification as open work.
 - [ ] Expose reader budgets and reconcile these proposed configurable defaults with shared-reader constraints: packet 1 MiB, decoded record 16 MiB, producer reader buffering 64 MiB, task-owned temporary storage 1 GiB, 1,024 file arguments and 4,096 aggregate active interface descriptors. Enforce checked `max_packet_bytes + 16 <= max_record_bytes <= max_reader_bytes`; these are operational limits, not performance gates.
 - [ ] Validate lengths, alignment, interfaces, endianness, timestamp resolution/offset/overflow, compressed trailers and concatenated members before accepting affected records.
 - [x] Select bounded PCAP/PCAPNG parsers after exactly one outer gzip layer for direct and registry-backed inputs; qualify concatenated stream members, checksum/size/trailer failures, trailing garbage, nested-compression rejection and indexed cleanup without a partial base.
@@ -934,6 +935,7 @@ Primary modules: [hunter source manager](../../internal/pkg/hunter/capture/manag
 - [ ] Implement unpaced backpressure without capture-loss accounting and optional cancellable timestamp pacing; connection waits do not advance the replay clock.
 - [x] Provide per-call cancellable packet-buffer admission across lane serialization and capacity waits; keep accepted-tail draining separate from input closure, preserve TCP/SIP lane order and expose paused/closed admission without manufacturing overflow loss.
 - [ ] Detect changed input identity during a pass, distinguish EOF from corruption/cancellation and finalize incomplete analyses without invented future timestamps.
+- [x] Keep a dedicated local injection consumer alive through explicit TCP EOF finalization, join parser/orchestrator producers before closing their owned injection channel, release final completion callbacks and join the tap runtime on normal completion or cancellation.
 - [x] Guard direct offline cursor reads with opened-file and named-path identity, size and modification-time checks before and after reads; preserve input-change errors at EOF and compare finite-runner execution against preflight metadata.
 - [ ] Release all reader reservations and task-owned temporary files on failure/cancel/EOF. Deliver prior accepted records with an explicit final source failure if later input is corrupt.
 - [ ] Support packet/event and applicable reliable output without relabeling replay as new capture attempts; integrate equivalent local file-source behavior in tap.
@@ -5199,3 +5201,93 @@ capacity wait, input closure across all sending methods, mixed TCP/SIP ordering,
 unsent tracking cleanup and concurrent sender/closure accepted-tail equality.
 No new live-capture, CUDA or native Windows qualification is claimed. Plan status:
 133 checked, 154 open.
+
+### Finite local-source, processor and TCP EOF ownership
+
+`LocalSourceConfig.OfflineFiles` supplies an internal copied argument list. Its
+finite path freezes typed normalization settings, preflights inputs, uses the
+shared source-order runner and cancellable packet admission, then closes packet
+inputs after the producer joins. One raw ingress worker preserves file processing
+order; live detection parallelism retains its existing configuration. Finite batch
+publication serializes sequence assignment and channel send and applies
+cancellable backpressure. Normal EOF and later corruption both drain the accepted
+prefix and final partial batch before closing `Batches` and returning the joined
+source result. Invalid configuration also closes the owned batch stream.
+
+Live detection worker count is now resolved synchronously before the packet
+buffer, metrics and capture goroutines launch. Initial and replacement batching
+owners reuse that snapshot. This closes the startup race exposed by the existing
+duplicate-Start test writing Viper after capture had finished while batching
+still read worker configuration. The test remains intact; additional blocked-open
+and real policy-replacement barriers verify that later Viper writes cannot change
+the running owner's worker count. Existing live defaults and finite single-worker
+semantics are preserved.
+
+Finite normalization uses the capture adapter for timestamps and provenance,
+avoiding a protobuf timestamp round-trip. Valid epoch-zero and wide local
+timestamps remain exact; file envelopes carry `SourcePCAPReplay`, and batches
+carry `HistoricalReplay` so recorded evidence cannot rearm current capture through
+the existing historical guards. This does not qualify every downstream wire or
+output timestamp domain. Startup filter composition precedes activation; later
+capture-policy replacement that would rewind a file remains unsupported.
+
+Configured SIP/media policy products carry their original capture information
+through normalization. Learned selections retain the selected domain envelope,
+capture evidence, proof bytes and release checks instead of projecting through a
+wire packet and normalizing again as live capture. Independent learned fallbacks
+retain the same file facts. Learned domain stamping uses only an explicitly
+configured runtime domain for the reader's interface name (the file basename);
+full path, file-argument and physical-record identity remain separate facts.
+
+`Processor.Start` receives both normal and failed local-source completion and
+keeps processing/output owners alive until the accepted local batch stream
+finishes. The tap runtime observes normal processor return as well as errors and
+joins the processor after caller cancellation. File composition omits live
+transport self-exclusions, including upstream exclusion-refresh callbacks.
+
+An optional `TCPAssemblerFinisher` owns EOF flush, parser/orchestrator joins and
+closure of its injection channel. A dedicated finite injection consumer remains
+alive until that closure, including callback release during cancellation. Finite
+tails retaining an `AfterProcess` callback flush promptly, rather than waiting for
+a batch timer or an EOF channel whose producer is itself waiting for that
+callback. Completion callbacks run after policy/publication locks are released.
+Capture and finisher errors remain joined instead of masking a later genuine
+failure with an earlier cancellation.
+
+Tap routing uses the existing draining SIP factory at EOF and an owned context
+for parser and orchestrator abort. Normal finalization joins before cancellation;
+explicit stop cancels before joining. Routing start links caller cancellation
+early enough to release a blocked parser or terminal sink, rather than waiting
+for deferred command cleanup. Legacy handler construction retains its prior
+background-context default. Native tap TCP reassembly derives replay aging from
+supplied file facts.
+
+Local retirement discards have a separate `RetirementDiscards` packet counter;
+compatibility drop totals include it, while the new cancellation path does not
+increment `BatchChannelDrops`. Existing processing/policy drop aliases and full
+wire stage publication remain open telemetry work. No command file flags are
+exposed yet. Hunter-wide delivery drains, complete protocol capture-time clocks,
+cursor-preserving semantic policy updates, reader budgets and remaining file-mode
+qualification stay open. This internal API increment changes no manual content.
+
+Validation: `make test build-matrix verify-no-li` passed against the final
+worker-snapshot and policy-product implementation with `-p=2` and a read-only
+committed-API overlay excluding unrelated protocol drafts. This includes all-tag
+and LI suites, the integration package, supported non-CUDA binary/package
+partitions, vet and non-LI exclusion. Full source normal/race suites pass after
+the startup race fix. Final full tap and processor race suites also pass against
+the committed-API overlay. Focused startup barriers and finite policy/proof tests pass
+with three race repetitions. Independent actual-source/processor integration
+tests pass normally and with three race repetitions; native tap EOF, final
+terminal callbacks, abort ownership and runtime completion tests also pass with
+three race repetitions. Tap-only focused compilation and legacy handler
+constructor regressions pass. Native terminal-tail tests use a configured
+one-hour batch timeout to prove completion comes from drain ownership, not the
+timer. Epoch-zero and wide local times retain original file/record facts through
+ordinary, configured SIP/media, learned selection and independent fallback paths.
+
+The optional full tap race suite with three repetitions exposed existing
+Viper/flag fixture state failures on later repetitions, also reproduced with all
+new tests excluded; it is not a new acceptance gate. The full single-pass tap
+race suite and repeated focused new tests pass. No new live-capture, CUDA or
+native Windows qualification is claimed. Plan status: 135 checked, 154 open.

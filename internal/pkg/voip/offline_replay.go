@@ -1,4 +1,4 @@
-//go:build cli || all
+//go:build cli || tap || all
 
 package voip
 
@@ -29,4 +29,12 @@ func (f *replaySIPStreamFactory) Shutdown() error {
 	case <-f.ctx.Done():
 		return errors.Join(f.ctx.Err(), f.sipStreamFactory.Shutdown())
 	}
+}
+
+// NewReplaySipStreamFactoryWithConfig preserves accepted parser work until
+// native EOF. The assembler owner must stop ingress and close every stream
+// before Shutdown; callers must keep message consumers alive until it returns.
+func NewReplaySipStreamFactoryWithConfig(ctx context.Context, handler SIPMessageHandler, cfg Config, callActive func(string) bool) SIPStreamFactory {
+	factory := NewSipStreamFactoryWithConfig(ctx, handler, cfg, callActive).(*sipStreamFactory)
+	return &replaySIPStreamFactory{sipStreamFactory: factory, ctx: ctx}
 }

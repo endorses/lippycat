@@ -1,0 +1,213 @@
+package source
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+
+	"github.com/endorses/lippycat/api/gen/data"
+	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/pipeline"
+	"github.com/endorses/lippycat/internal/pkg/pipeline/captureadapter"
+	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
+)
+
+var ErrOfflinePolicyReplacement = errors.New("finite offline sources do not support capture-policy replacement or replay")
+
+// Initial policy composition precedes the one owned pass. It does not open a
+// source, alter an executing cursor, or authorize transport self-exclusion.
+func (s *LocalSource) setOfflineBPFFilter(filter string, policyBoundary bool) error {
+	s.boundaryMu.Lock()
+	defer s.boundaryMu.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if filter == s.config.BPFFilter {
+		return nil
+	}
+	if s.started || s.stopped || !policyBoundary {
+		return ErrOfflinePolicyReplacement
+	}
+	if err := validateLocalBPFFilter(filter, nil); err != nil {
+		return err
+	}
+	s.config.BPFFilter = filter
+	s.learnedBaseUnrestricted = filter == ""
+	return nil
+}
+
+func (s *LocalSource) applyInitialOfflinePolicy(ctx context.Context, filter string, apply func() error) error {
+	if apply == nil {
+		return nil
+	}
+	s.boundaryMu.Lock()
+	defer s.boundaryMu.Unlock()
+	s.mu.Lock()
+	if s.started || s.stopped {
+		s.mu.Unlock()
+		return ErrOfflinePolicyReplacement
+	}
+	if err := ctx.Err(); err != nil {
+		s.mu.Unlock()
+		return err
+	}
+	if err := validateLocalBPFFilter(filter, nil); err != nil {
+		s.mu.Unlock()
+		return err
+	}
+	previous, unrestricted := s.config.BPFFilter, s.learnedBaseUnrestricted
+	s.config.BPFFilter = filter
+	s.learnedBaseUnrestricted = filter == ""
+	s.mu.Unlock()
+	if err := apply(); err != nil {
+		s.mu.Lock()
+		s.config.BPFFilter = previous
+		s.learnedBaseUnrestricted = unrestricted
+		s.mu.Unlock()
+		return err
+	}
+	return nil
+}
+
+// TCPAssemblerFinisher joins EOF delivery and all injection producers, then
+// closes its owned injection channel. LocalSource keeps the injection consumer
+// alive until that closure, including on cancellation, so completion callbacks
+// cannot strand a producer. It must not close caller-owned unrelated channels.
+type TCPAssemblerFinisher interface{ FinishCapture(context.Context) error }
+
+func (s *LocalSource) validateOfflineConfig() error {
+	if len(s.config.OfflineFiles) == 0 {
+		return nil
+	}
+	if len(s.config.Interfaces) > 0 || s.config.CaptureInterfaces != nil || s.config.FilterInstaller != nil || s.config.Snaplen != 0 {
+		return errors.New("offline files cannot be combined with live interfaces or live capture options")
+	}
+	if len(s.config.OfflineFiles) > capture.MaxOfflineSources {
+		return fmt.Errorf("offline capture supports at most %d sources", capture.MaxOfflineSources)
+	}
+	for _, path := range s.config.OfflineFiles {
+		if path == "" {
+			return errors.New("offline source path is empty")
+		}
+	}
+	s.mu.Lock()
+	assembler, injection := s.tcpAssembler, s.tcpInjectionChan
+	s.mu.Unlock()
+	if assembler != nil || injection != nil {
+		if _, ok := assembler.(TCPAssemblerFinisher); !ok {
+			return errors.New("finite offline TCP reassembly requires a capture finisher")
+		}
+	}
+	return nil
+}
+
+func (s *LocalSource) freezeOfflineConfig() error {
+	var err error
+	if s.config.IPv4Defrag == (capture.IPv4DefragConfig{}) {
+		s.config.IPv4Defrag, err = capture.IPv4DefragConfigFromViper()
+	} else {
+		s.config.IPv4Defrag, err = s.config.IPv4Defrag.Resolve()
+	}
+	if err != nil {
+		return fmt.Errorf("offline IPv4 configuration: %w", err)
+	}
+	if s.config.IPv6Defrag == (capture.IPv6DefragConfig{}) {
+		s.config.IPv6Defrag, err = capture.IPv6DefragConfigFromViper()
+	} else {
+		s.config.IPv6Defrag, err = s.config.IPv6Defrag.Resolve()
+	}
+	if err != nil {
+		return fmt.Errorf("offline IPv6 configuration: %w", err)
+	}
+	if s.config.ESPConfig == nil {
+		cfg := capture.FreezeOfflineESPConfig()
+		s.config.ESPConfig = &cfg
+	}
+	return s.config.ESPConfig.Validate()
+}
+
+func (s *LocalSource) recordOfflineError(err error) {
+	if err == nil {
+		return
+	}
+	s.offlineErrorMu.Lock()
+	s.offlineError = errors.Join(s.offlineError, err)
+	s.offlineErrorMu.Unlock()
+}
+
+func (s *LocalSource) captureOfflinePackets(ctx context.Context, filter string, ready chan<- captureStartResult) {
+	buffer := s.packetBuffer.Load()
+	defer buffer.CloseInputs()
+	activated := false
+	err := capture.RunOfflineSourceOrderStream(ctx, s.config.OfflineFiles, filter, capture.CaptureOptions{
+		SourceNodeID: s.SourceID(), ESPConfig: s.config.ESPConfig, IPv4Defrag: s.config.IPv4Defrag, IPv6Defrag: s.config.IPv6Defrag,
+		ReassembleIPFragments: s.config.ProtocolMode == "voip", OnOriginalRecord: s.stats.AddCaptured,
+		OnCaptureActivation: func(string) error { activated = true; ready <- captureStartResult{}; return nil },
+		OnRuntimeError:      s.recordOfflineError,
+	}, func(ctx context.Context, packets <-chan capture.PacketInfo) error {
+		for packet := range packets {
+			if err := buffer.SendBlockingContext(ctx, packet); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if !activated {
+		ready <- captureStartResult{err: err}
+		return
+	}
+	if err != nil {
+		s.recordOfflineError(err)
+	}
+}
+
+func (s *LocalSource) batchingOfflineLoop(buffer *capture.PacketBuffer) {
+	// One injection consumer remains alive during EOF flush; raw workers never
+	// contend with it for semantic messages or exit before its producers join.
+	s.mu.Lock()
+	assembler, injection := s.tcpAssembler, s.tcpInjectionChan
+	s.mu.Unlock()
+	var injectionWorkers sync.WaitGroup
+	if injection != nil {
+		injectionWorkers.Add(1)
+		go func() { defer injectionWorkers.Done(); s.batchingWorkerLoop(nil, true, true) }()
+	}
+	// Capture order is semantic for finite inputs, including cross-flow clocks.
+	// Keep live parallelism unchanged; finite raw ingress uses one worker.
+	s.batchingWorkerWithInjection(buffer.Receive(), false)
+
+	if finisher, ok := assembler.(TCPAssemblerFinisher); ok {
+		s.recordOfflineError(finisher.FinishCapture(s.ctx))
+	}
+	injectionWorkers.Wait()
+	s.sendBatch()
+}
+
+func (s *LocalSource) normalizeOfflinePacket(packet *data.CapturedPacket, info capture.PacketInfo) (*pipeline.PacketEnvelope, error) {
+	if packet == nil || info.Packet == nil {
+		return nil, errors.New("cannot normalize nil offline packet")
+	}
+	envelope := captureadapter.FromPacketInfo(info, pipeline.SourcePCAPReplay)
+	envelope.Source.NodeID = s.SourceID()
+	envelope.CaptureSelectionProof = append([]byte(nil), packet.CaptureSelectionProof...)
+	if err := pipeline.ValidateCaptureEvidence(envelope); err != nil {
+		return nil, fmt.Errorf("offline capture evidence: %w", err)
+	}
+	envelope.MatchedFilterIDs = append([]string(nil), packet.MatchedFilterIds...)
+	envelope.DirectMatchedFilterIDs = append([]string(nil), packet.DirectMatchedFilterIds...)
+	envelope.InheritedMatchedFilterIDs = append([]string(nil), packet.InheritedMatchedFilterIds...)
+	envelope.Source.ObservationDomain = packet.ObservationDomain
+	envelope.Source.ObservationDomainKnown = packet.ObservationDomainKnown
+	var err error
+	envelope.Metadata, err = grpcadapter.MetadataFromProto(packet.Metadata)
+	if err != nil {
+		return nil, err
+	}
+	if envelope.Metadata != nil {
+		envelope.Stages = envelope.Stages.With(pipeline.StageDetected).With(pipeline.StageAnalyzed)
+	}
+	if len(envelope.MatchedFilterIDs) > 0 {
+		envelope.Stages = envelope.Stages.With(pipeline.StageFiltered)
+	}
+	return envelope, nil
+}

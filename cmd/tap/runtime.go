@@ -11,7 +11,6 @@ import (
 
 	"github.com/endorses/lippycat/internal/pkg/capture/pcaptypes"
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
-	"github.com/endorses/lippycat/internal/pkg/constants"
 	"github.com/endorses/lippycat/internal/pkg/eventconfig"
 	"github.com/endorses/lippycat/internal/pkg/events/protoadapter"
 	"github.com/endorses/lippycat/internal/pkg/failover"
@@ -137,6 +136,9 @@ func newTapRuntime(config processor.Config, effectiveBPF string, protocol protoc
 	}
 	var localTarget *filtering.LocalTarget
 	config.PrepareUpstream = func(ctx context.Context, endpoint failover.Endpoint) error {
+		if len(sourceConfig.OfflineFiles) > 0 {
+			return nil
+		}
 		return exclusions.Prepare(ctx, endpoint, localTarget.SetTransportExclusion)
 	}
 	p, err := processor.New(config)
@@ -144,7 +146,7 @@ func newTapRuntime(config processor.Config, effectiveBPF string, protocol protoc
 		return nil, fmt.Errorf("failed to create processor: %w", err)
 	}
 
-	if exclusions.Filter() != "" {
+	if len(sourceConfig.OfflineFiles) == 0 && exclusions.Filter() != "" {
 		logger.Info("Own-traffic BPF exclusion applied")
 	}
 
@@ -152,8 +154,10 @@ func newTapRuntime(config processor.Config, effectiveBPF string, protocol protoc
 	localSource := source.NewLocalSource(sourceConfig)
 	localTarget = filtering.NewLocalTarget(filtering.LocalTargetConfig{SourceID: localSource.SourceID(), BaseBPF: effectiveBPF, ApplicationIPSelectors: hooks.ApplicationIPSelectors, CentralOnlyFilters: config.MediaRules.Enabled, ProcessorMedia: hooks.ProcessorMedia})
 	localTarget.SetBPFUpdater(localSource)
-	if err := localTarget.SetTransportExclusion(exclusions.Filter()); err != nil {
-		return nil, errors.Join(err, p.Shutdown())
+	if len(sourceConfig.OfflineFiles) == 0 {
+		if err := localTarget.SetTransportExclusion(exclusions.Filter()); err != nil {
+			return nil, errors.Join(err, p.Shutdown())
+		}
 	}
 
 	gpuConfig := GetGPUConfig()
@@ -278,22 +282,27 @@ func (r *tapRuntime) run(nodeName string, config processor.Config) error {
 	defer cancel()
 	cleanup := signals.SetupHandler(ctx, cancel)
 	defer cleanup()
+	return r.runWithContext(ctx, nodeName, config)
+}
 
-	errChan := make(chan error, constants.ErrorChannelBuffer)
-	go func() {
-		if err := r.processor.Start(ctx); err != nil {
-			errChan <- err
-		}
-	}()
+// runWithContext joins the processor on normal finite completion and on stop.
+// The processor owns capture, protocol finalization and output drain order.
+func (r *tapRuntime) runWithContext(parent context.Context, nodeName string, config processor.Config) error {
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
+	result := make(chan error, 1)
+	go func() { result <- r.processor.Start(ctx) }()
 	if r.startHook != nil {
 		r.startHook(ctx)
 	}
 	logger.Info(nodeName+" started successfully", "listen", config.ListenAddr, "mode", r.mode)
-
+	var err error
 	select {
+	case err = <-result:
 	case <-ctx.Done():
-		time.Sleep(constants.GracefulShutdownTimeout)
-	case err := <-errChan:
+		err = <-result
+	}
+	if err != nil {
 		logger.Error(nodeName+" failed", "error", err)
 		return err
 	}

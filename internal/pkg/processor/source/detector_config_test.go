@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"os/exec"
+	"sync"
 	"testing"
 	"time"
 
@@ -83,6 +84,7 @@ func TestLocalSourceDuplicateActiveStartDoesNotRevalidateOrRetireOwner(t *testin
 	waitTerminalCapture(t, entered)
 	waitTerminalCapture(t, s.captureDone)
 	viper.Set("detector.max_flows", 0)
+	viper.Set("processor.detection_workers", 99)
 	require.NoError(t, s.Start(t.Context()), "duplicate active Start does not acquire ownership or revalidate a running owner")
 	require.NoError(t, s.ctx.Err())
 	select {
@@ -91,4 +93,81 @@ func TestLocalSourceDuplicateActiveStartDoesNotRevalidateOrRetireOwner(t *testin
 	default:
 	}
 	finishOriginalRecordSource(t, cancel, done)
+}
+
+func TestLocalSourceOwnsWorkerCountBeforeCaptureOpen(t *testing.T) {
+	previous := *viper.GetViper()
+	t.Cleanup(func() { *viper.GetViper() = previous })
+	viper.Reset()
+	viper.Set("processor.detection_workers", 3)
+	path := terminalCapturePCAP(t, false)
+	entered, release := make(chan struct{}), make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(unblock)
+	s := NewLocalSource(LocalSourceConfig{CaptureInterfaces: func() []pcaptypes.PcapInterface {
+		close(entered)
+		<-release
+		return []pcaptypes.PcapInterface{&terminalOfflineFixture{localCaptureFixture{path: path}}}
+	}})
+	cancel, done := startOriginalRecordSource(t, s)
+	waitTerminalCapture(t, entered)
+	// The source cannot have opened the backend or started batching yet. This
+	// handoff proves worker resolution occurred before capture setup, not later
+	// in a scheduler-dependent batching goroutine.
+	require.Equal(t, 3, s.detectionWorkers)
+	viper.Set("processor.detection_workers", 7)
+	viper.Set("detector.max_flows", 0)
+	unblock()
+	waitTerminalCapture(t, s.captureDone)
+	require.NoError(t, s.Start(t.Context()), "duplicate ownership does not reread mutated startup configuration")
+	require.Equal(t, 3, s.detectionWorkers)
+	finishOriginalRecordSource(t, cancel, done)
+}
+
+func TestLocalSourcePolicyRestartReusesOwnedWorkerCount(t *testing.T) {
+	previous := *viper.GetViper()
+	t.Cleanup(func() { *viper.GetViper() = previous })
+	viper.Reset()
+	viper.Set("processor.detection_workers", 2)
+	path := terminalCapturePCAP(t, false)
+	s := NewLocalSource(LocalSourceConfig{CaptureInterfaces: func() []pcaptypes.PcapInterface {
+		return []pcaptypes.PcapInterface{&terminalOfflineFixture{localCaptureFixture{path: path}}}
+	}})
+	cancel, done := startOriginalRecordSource(t, s)
+	// The initial reader's EOF is the configuration mutation barrier. The
+	// source and its batch worker remain live for the real policy replacement.
+	require.Eventually(t, func() bool { s.mu.Lock(); defer s.mu.Unlock(); return s.captureDone != nil }, 5*time.Second, time.Millisecond)
+	waitTerminalCapture(t, s.captureDone)
+	consumed := make(chan struct{})
+	go func() {
+		defer close(consumed)
+		for batch := range s.Batches() {
+			batch.RunAfterProcess()
+		}
+	}()
+	ctx, stop := context.WithTimeout(t.Context(), 5*time.Second)
+	defer stop()
+	require.NoError(t, s.ApplyPolicyBoundary(ctx, "udp", func() error {
+		viper.Set("processor.detection_workers", 9)
+		viper.Set("detector.max_flows", 0)
+		return nil
+	}))
+	require.Equal(t, 2, s.detectionWorkers)
+	waitTerminalCapture(t, s.captureDone)
+	require.NoError(t, s.Start(t.Context()), "duplicate Start must not revalidate after replacement")
+	finishOriginalRecordSource(t, cancel, done)
+	waitTerminalCapture(t, consumed)
+}
+
+func TestFiniteLocalSourceOwnsSingleIngressWorker(t *testing.T) {
+	previous := *viper.GetViper()
+	t.Cleanup(func() { *viper.GetViper() = previous })
+	viper.Reset()
+	viper.Set("processor.detection_workers", 16)
+	path := finiteLocalFile(t, false, time.Unix(1, 0))
+	s := NewLocalSource(LocalSourceConfig{OfflineFiles: []string{path}})
+	_, done := finiteLocalStart(t, s)
+	finiteLocalCollect(t, s)
+	require.NoError(t, finiteLocalResult(t, done))
+	require.Equal(t, 1, s.detectionWorkers)
 }

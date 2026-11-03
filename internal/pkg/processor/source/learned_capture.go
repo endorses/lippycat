@@ -3,11 +3,12 @@ package source
 import (
 	"bytes"
 	"errors"
-	"github.com/endorses/lippycat/internal/pkg/filterpolicy"
+	"path/filepath"
 	"strings"
 
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/filterpolicy"
 	core "github.com/endorses/lippycat/internal/pkg/learnedrules"
 	"github.com/endorses/lippycat/internal/pkg/learnedrules/captureadapter"
 	"github.com/endorses/lippycat/internal/pkg/mediaadmission"
@@ -53,6 +54,14 @@ func (s *LocalSource) SetLearnedRuntime(runtime *core.Runtime, validate func(*pi
 			}
 		}
 	}
+	// File display sources use the reader's basename, while full paths and
+	// argument domains remain on each envelope's physical provenance.
+	for _, path := range s.config.OfflineFiles {
+		name := filepath.Base(path)
+		if domain, ok := runtime.Domain(name); ok {
+			domains[name] = mediaadmission.DomainID(domain)
+		}
+	}
 	s.SetObservationDomains(domains)
 	return nil
 }
@@ -66,7 +75,7 @@ func (s *LocalSource) learnedPacket(info capture.PacketInfo) (*policyCapture, er
 	}
 	packet := convertPacketInfo(info)
 	packet.Metadata = protocolmeta.Enrich(info.Packet, packet.Metadata, s.config.IncludeHTTPHeaders)
-	envelope, err := s.normalizeLocalPacket(packet)
+	envelope, err := s.normalizeObservedLocalPacket(packet, info)
 	if err != nil {
 		return nil, err
 	}
@@ -133,11 +142,9 @@ func (s *LocalSource) learnedPacket(info capture.PacketInfo) (*policyCapture, er
 	if !valid(envelope) {
 		return nil, nil
 	}
-	encoded, err := grpcadapter.ToCapturedPacket(envelope)
-	if err != nil {
-		return nil, err
-	}
-	return &policyCapture{packet: encoded, check: valid, signedCapturePolicy: capturedPolicy}, nil
+	// Keep the selected domain envelope and its immutable evidence. Routing it
+	// through CapturedPacket would narrow replay timestamps and lose local facts.
+	return &policyCapture{packet: packet, observed: info, envelope: envelope, check: valid, signedCapturePolicy: capturedPolicy}, nil
 }
 
 func (s *LocalSource) independentLearnedFallback(info capture.PacketInfo, filter ApplicationFilter) *policyCapture {
@@ -151,7 +158,7 @@ func (s *LocalSource) independentLearnedFallback(info capture.PacketInfo, filter
 	packet := convertPacketInfo(info)
 	packet.DirectMatchedFilterIds = composeFilterIDs(ids, nil)
 	packet.MatchedFilterIds = composeFilterIDs(ids, nil)
-	return &policyCapture{packet: packet, check: func(*pipeline.PacketEnvelope) bool {
+	return &policyCapture{packet: packet, observed: info, check: func(*pipeline.PacketEnvelope) bool {
 		matched, _ := filter.MatchPacketWithIDs(info.Packet)
 		return matched
 	}}

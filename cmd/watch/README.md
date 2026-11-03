@@ -248,6 +248,10 @@ preserve-all path.
 
 In remote Statistics, **Hunter stage losses** shows **Capture**, **Analysis**, **Queue**, **Unsupported kind**, and **Transport** for each hunter and its processor owner. A reported snapshot includes zeros as `0`. Missing stats show `Stage counters: unavailable`; an explicit no-report state shows `Stage counters: unavailable (source not reported)`. Older peers without source availability information show `Source availability: unknown (received snapshot)` alongside any received values. Availability does not prove freshness or capture generation. Stage counts can overlap and use different units; Analysis counts reported analysis opportunities or refusals. Do not sum these counters as packet loss or derive loss percentages or node health from them. They are separate from TUI detail-feed sampling and queue losses.
 
+Reported drops per captured record is a pressure heuristic: the received legacy drop count divided by the captured-record count, expressed per hundred captured records. It is not a unique packet-loss percentage; the populations can differ and the value can exceed 100%. Only available source snapshots with a positive captured-record denominator contribute to the displayed ratio. Zero captured records, explicitly unreported sources and unavailable snapshots do not mean measured zero loss. Older peers can supply a received ratio while source availability remains unknown. A fleet ratio identifies how many sources contributed; an overflowing aggregate is unavailable. These are cumulative snapshots for their reporting lifetimes, not per-second or sliding-window rates.
+
+Kernel/backend drop observations, capture-buffer refusals, analysis/transport outcomes and TUI detail-feed losses remain separate diagnostics. Their populations can overlap; the Statistics view does not present their sum as a total packet-loss percentage. TUI detail retention uses its own accepted detail-feed population and describes visible rows, not network capture completeness.
+
 ### Nodes View (Remote Mode)
 
 - `s` - Subscribe to hunters

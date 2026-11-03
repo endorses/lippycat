@@ -23556,22 +23556,9 @@ msgstr ""
 "Erfassungs- und Verarbeitungsverluststufen, bevor Sie eine Grundursache "
 "zuordnen."
 
-#: src/part5-advanced/performance.md:174
-msgid ""
-"`sip_priority_classified` is the inclusive number of packets recognized and "
-"routed through the SIP-priority path. It includes packets accepted by that "
-"lane, packets counted by `capture_buffer_sip_demotions` after falling back "
-"to the regular lane, and packets counted by `capture_buffer_sip_drops` after "
-"both input lanes reject them. Demotions indicate degraded priority service; "
-"only final SIP drops contribute to packet-loss totals."
-msgstr ""
-"`sip_priority_classified` zählt alle Pakete, die erkannt und über den SIP-"
-"Prioritätspfad geleitet wurden. Dazu gehören vom Prioritätskanal angenommene "
-"Pakete, unter `capture_buffer_sip_demotions` gezählte Pakete nach dem "
-"Ausweichen auf den regulären Kanal sowie unter `capture_buffer_sip_drops` "
-"gezählte Pakete, nachdem beide Eingangskanäle sie abgewiesen haben. "
-"Herabstufungen weisen auf eingeschränkte Prioritätsbehandlung hin; nur "
-"endgültige SIP-Verluste fließen in die Paketverlustsummen ein."
+#: src/part5-advanced/performance.md:188
+msgid "`sip_priority_classified` is the inclusive number of packets recognized and routed through the SIP-priority path. It includes packets accepted by that lane, packets counted by `capture_buffer_sip_demotions` after falling back to the regular lane, and packets counted by `capture_buffer_sip_drops` after both input lanes reject them. Demotions indicate degraded priority service. `capture_buffer_sip_drops` counts refusal after both input lanes reject the packet; it is not a deduplicated total across capture and downstream loss stages."
+msgstr "`sip_priority_classified` zählt alle Pakete, die erkannt und über den SIP-Prioritätspfad geleitet wurden. Dazu gehören vom Prioritätskanal angenommene Pakete, unter `capture_buffer_sip_demotions` gezählte Pakete nach dem Ausweichen auf den regulären Kanal sowie unter `capture_buffer_sip_drops` gezählte Pakete, nachdem beide Eingangskanäle sie abgewiesen haben. Herabstufungen weisen auf eingeschränkte Prioritätsbehandlung hin. `capture_buffer_sip_drops` zählt Ablehnungen, nachdem beide Eingangskanäle das Paket abgewiesen haben; dies ist keine deduplizierte Gesamtsumme über Verluste bei der Erfassung und in nachgelagerten Stufen."
 
 #: src/part5-advanced/performance.md:181
 msgid "Detector Capacity and Retention"
@@ -41391,3 +41378,19 @@ msgstr "Nach Bereitschaft von Stream und Richtlinie werden Verlustmeldungen des 
 #: src/part3-distributed/hunt.md:485
 msgid "Reliable raw packet loss reports bypass both PAUSE and the SLOW data timer after readiness, including losses recorded while data admission is already blocked. Loss reports and their signed receipts leave the last data admission and forwarded-packet count unchanged. Event loss-only records retain their ordered batch contract and currently remain blocked by PAUSE."
 msgstr "Verlustmeldungen des zuverlässigen Rohpakettransports umgehen nach Bereitschaft sowohl PAUSE als auch den SLOW-Datentimer, einschließlich Verlusten, die bei bereits blockierter Datenzulassung erfasst werden. Verlustmeldungen und ihre signierten Belege verändern weder die letzte Datenzulassung noch den Zähler weitergeleiteter Pakete. Datensätze, die ausschließlich Ereignisverluste enthalten, behalten ihren Vertrag für geordnete Batches bei und bleiben derzeit durch PAUSE blockiert."
+
+#: src/part4-administration/watch-remote.md
+msgid "Reported drops per captured record is a pressure heuristic: the received legacy drop count divided by the captured-record count, expressed per hundred captured records. It is not a unique packet-loss percentage; the populations can differ and the value can exceed 100%. Only available source snapshots with a positive captured-record denominator contribute to the displayed ratio. Zero captured records, explicitly unreported sources and unavailable snapshots do not mean measured zero loss. Older peers can supply a received ratio while source availability remains unknown. A fleet ratio identifies how many sources contributed; an overflowing aggregate is unavailable. These are cumulative snapshots for their reporting lifetimes, not per-second or sliding-window rates."
+msgstr "Gemeldete Verwerfungen pro erfasstem Datensatz sind eine Druckheuristik: der empfangene überlieferte Verwerfungszähler geteilt durch die Anzahl erfasster Datensätze, ausgedrückt pro hundert erfasste Datensätze. Dies ist kein Prozentsatz eindeutiger Paketverluste; die Grundgesamtheiten können sich unterscheiden und der Wert kann 100% überschreiten. Nur verfügbare Quellsnapshots mit einem positiven Nenner erfasster Datensätze tragen zum angezeigten Verhältnis bei. Null erfasste Datensätze, ausdrücklich noch nicht meldende Quellen und nicht verfügbare Snapshots bedeuten nicht, dass null Verluste gemessen wurden. Ältere Gegenstellen können ein empfangenes Verhältnis liefern, während die Verfügbarkeit der Quelle unbekannt bleibt. Ein flottenweites Verhältnis gibt an, wie viele Quellen beigetragen haben; ein überlaufender Gesamtwert ist nicht verfügbar. Dies sind kumulative Snapshots über ihre jeweiligen Berichtszeiträume, keine Raten pro Sekunde oder für gleitende Zeitfenster."
+
+#: src/part4-administration/watch-remote.md
+msgid "Kernel/backend drop observations, capture-buffer refusals, analysis/transport outcomes and TUI detail-feed losses remain separate diagnostics. Their populations can overlap; the Statistics view does not present their sum as a total packet-loss percentage. TUI detail retention uses its own accepted detail-feed population and describes visible rows, not network capture completeness."
+msgstr "Verwerfungsbeobachtungen von Kernel oder Backend, Ablehnungen durch Erfassungspuffer, Analyse- und Transportergebnisse sowie Verluste im TUI-Detaildatenstrom bleiben getrennte Diagnosen. Ihre Grundgesamtheiten können sich überschneiden; die Statistics-Ansicht stellt ihre Summe nicht als gesamten Paketverlustprozentsatz dar. Die TUI-Detailaufbewahrung verwendet ihre eigene Grundgesamtheit angenommener Detaildaten und beschreibt sichtbare Zeilen, nicht die Vollständigkeit der Netzwerkerfassung."
+
+#: src/part4-administration/cli-admin.md
+msgid "The legacy `packets_dropped` count includes reported outcomes from several paths; dividing it by `packets_captured` yields a reported-drop pressure heuristic, not deduplicated original-packet loss. A missing or zero captured-record denominator supplies no percentage. Named stage counters retain their separate units and must not be added to this numerator. `buffer_usage` describes occupied queue slots rather than owned bytes."
+msgstr "Der überlieferte Zähler `packets_dropped` enthält gemeldete Ergebnisse mehrerer Verarbeitungspfade; geteilt durch `packets_captured` ergibt er eine Druckheuristik gemeldeter Verwerfungen, keinen deduplizierten Verlust ursprünglicher Pakete. Ein fehlender oder null betragender Nenner erfasster Datensätze liefert keinen Prozentsatz. Die benannten Stufenzähler behalten ihre getrennten Einheiten und dürfen diesem Zähler nicht hinzugefügt werden. `buffer_usage` beschreibt belegte Warteschlangenplätze statt Bytes im Eigentum der Komponente."
+
+#: src/part5-advanced/performance.md:196
+msgid "Capture heartbeat `packets_processed` counts logical outputs handed to the packet-buffer admission path, including refused admissions; it is separate from original backend records. Reconstruction can change that population. Backend receive, kernel-drop and interface-drop counters keep their backend scope, and their observations may overlap. None supplies a universal denominator for downstream, analysis or TUI detail losses. Hunter capture-buffer loss accumulation follows each buffer lifetime and samples its final joined tail, so replacing a buffer or ending before the next maintenance tick does not discard that buffer’s remaining refusal counts."
+msgstr "Das Feld `packets_processed` im Erfassungs-Heartbeat zählt logische Ausgaben, die an den Zulassungspfad des Paketpuffers übergeben wurden, einschließlich abgelehnter Zulassungen; es ist von ursprünglichen Backend-Datensätzen getrennt. Die Rekonstruktion kann diese Grundgesamtheit verändern. Die Zähler für Backend-Empfang, Kernel-Verwerfungen und Schnittstellenverwerfungen behalten ihren Backend-Geltungsbereich, und ihre Beobachtungen können sich überschneiden. Keiner liefert einen universellen Nenner für nachgelagerte Verluste, Analyseverluste oder TUI-Detailverluste. Die Aufsummierung der Erfassungspufferverluste des Hunters folgt der Lebensdauer jedes Puffers und erfasst dessen verbleibenden Endstand nach dem vollständigen Abschluss aller Worker. Daher gehen beim Ersetzen eines Puffers oder beim Beenden vor dem nächsten Wartungstakt keine verbleibenden Ablehnungszähler dieses Puffers verloren."

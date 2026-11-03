@@ -156,34 +156,41 @@ func (ds *DropStats) SetTotalPackets(count int64) {
 
 // DropSummary contains computed drop statistics.
 type DropSummary struct {
-	KernelDrops           int64
-	KernelDropRate        float64
-	BufferDrops           int64
-	BufferRegularDrops    int64
-	BufferSIPDrops        int64
-	SIPDemotions          int64
-	BufferRegularLength   int
-	BufferRegularCapacity int
-	BufferSIPLength       int
-	BufferSIPCapacity     int
-	BufferOutputLength    int
-	BufferOutputCapacity  int
-	IPv4Defrag            capture.IPv4DefragSnapshot
-	BufferDropRate        float64
-	QueueDrops            int64
-	QueueDropRate         float64
-	HunterDrops           int64
-	HunterDropRate        float64
-	NetworkDrops          int64
-	NetworkDropRate       float64
-	SampledOutPackets     int64
-	BatchQueuePacketDrops int64
-	PendingEvictions      int64
-	DisplayDrops          int64
-	DisplayRetentionRate  float64
-	TotalDrops            int64
-	TotalDropRate         float64
-	FilterDrops           int64 // Intentional, tracked separately
+	// Availability is distinct from a zero numeric compatibility value.
+	KernelDropRateAvailable  bool
+	BufferDropRateAvailable  bool
+	QueueDropRateAvailable   bool
+	HunterDropRateAvailable  bool
+	NetworkDropRateAvailable bool
+	TotalDropRateAvailable   bool
+	KernelDrops              int64
+	KernelDropRate           float64
+	BufferDrops              int64
+	BufferRegularDrops       int64
+	BufferSIPDrops           int64
+	SIPDemotions             int64
+	BufferRegularLength      int
+	BufferRegularCapacity    int
+	BufferSIPLength          int
+	BufferSIPCapacity        int
+	BufferOutputLength       int
+	BufferOutputCapacity     int
+	IPv4Defrag               capture.IPv4DefragSnapshot
+	BufferDropRate           float64
+	QueueDrops               int64
+	QueueDropRate            float64
+	HunterDrops              int64
+	HunterDropRate           float64
+	NetworkDrops             int64
+	NetworkDropRate          float64
+	SampledOutPackets        int64
+	BatchQueuePacketDrops    int64
+	PendingEvictions         int64
+	DisplayDrops             int64
+	DisplayRetentionRate     float64
+	TotalDrops               int64
+	TotalDropRate            float64
+	FilterDrops              int64 // Intentional, tracked separately
 }
 
 // GetSummary returns a summary of all drop statistics with calculated rates.
@@ -191,7 +198,8 @@ func (ds *DropStats) GetSummary() DropSummary {
 	ds.mu.RLock()
 	defer ds.mu.RUnlock()
 
-	// Calculate total (excluding intentional filter drops)
+	// Preserve the legacy reported-count sum for callers. Stages may overlap
+	// and use different populations; this is not unique lost original packets.
 	totalDrops := ds.KernelDrops + ds.BufferDrops + ds.QueueDrops + ds.HunterDrops + ds.NetworkDrops
 
 	// Use total packets for rate calculation
@@ -238,7 +246,8 @@ func (ds *DropStats) GetSummary() DropSummary {
 
 	// Calculate rates if we have a valid base
 	if base > 0 {
-		summary.KernelDropRate = float64(ds.KernelDrops) / float64(base) * 100
+		// Cross-stage legacy ratios remain numeric compatibility fields, not
+		// measured packet-loss percentages. Their availability flags stay false.
 		summary.BufferDropRate = float64(ds.BufferDrops) / float64(base) * 100
 		summary.QueueDropRate = float64(ds.QueueDrops) / float64(base) * 100
 		summary.HunterDropRate = float64(ds.HunterDrops) / float64(base) * 100
@@ -246,6 +255,10 @@ func (ds *DropStats) GetSummary() DropSummary {
 		summary.TotalDropRate = float64(totalDrops) / float64(base) * 100
 	}
 
+	if ds.KernelReceived > 0 && ds.KernelDrops >= 0 {
+		summary.KernelDropRate = float64(ds.KernelDrops) / float64(ds.KernelReceived) * 100
+		summary.KernelDropRateAvailable = true
+	}
 	return summary
 }
 

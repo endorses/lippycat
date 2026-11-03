@@ -1458,13 +1458,11 @@ func captureFromPreparedReader(ctx context.Context, iface pcaptypes.PcapInterfac
 		}
 	}()
 
-	// Batched atomic updates: use local counter and periodically sync to atomic
-	// Both counters are atomic so the stats goroutine can safely read the total
-	var packetCount atomic.Int64        // flushed counter
-	var localCount atomic.Int64         // unflushed counter (for accurate stats reporting)
+	// One atomic owns the cumulative processed-output count. Combining a
+	// flushed counter with an in-flight batch can double-count during transfer.
+	var packetCount atomic.Int64
 	var fragmentsReceived atomic.Int64  // IP fragments received
 	var packetsReassembled atomic.Int64 // Successfully reassembled packets
-	const batchThreshold = 100          // flush to packetCount every N packets
 
 	go func() {
 		defer close(statsDone)
@@ -1479,8 +1477,8 @@ func captureFromPreparedReader(ctx context.Context, iface pcaptypes.PcapInterfac
 				// Note: stale fragment cleanup is handled by a single shared goroutine
 				// in InitWithBuffer to avoid duplicate cleanup across interfaces
 
-				// Include both flushed and unflushed counts for accurate reporting
-				count := packetCount.Load() + localCount.Load()
+				// This counts processed outputs, not original backend records.
+				count := packetCount.Load()
 				frags := fragmentsReceived.Load()
 				reassembled := packetsReassembled.Load()
 				handleMu.Lock()
@@ -1538,11 +1536,6 @@ func captureFromPreparedReader(ctx context.Context, iface pcaptypes.PcapInterfac
 		}
 	}()
 
-	defer func() {
-		if n := localCount.Swap(0); n > 0 {
-			packetCount.Add(n)
-		}
-	}()
 	for {
 		packet, readErr := nextCapturePacket(ctx, reader, iface.Name(), offlineInput)
 		if readErr != nil {
@@ -1732,12 +1725,7 @@ func captureFromPreparedReader(ctx context.Context, iface pcaptypes.PcapInterfac
 		observePacket(&pktInfo)
 		buffer.Send(pktInfo)
 
-		// Batched atomic update: increment local counter
-		lc := localCount.Add(1)
-		if lc >= batchThreshold {
-			packetCount.Add(lc)
-			localCount.Store(0)
-		}
+		packetCount.Add(1)
 	}
 }
 

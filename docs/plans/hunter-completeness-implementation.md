@@ -997,7 +997,7 @@ readers ignore the new field and retain their existing numeric display.
 - [x] Propagate checked post-readiness capture faults before cleanup, join readers and cancellation watchers, preserve the first cause in hunter and tap, and fence stale capture generations while retaining benign offline EOF and deliberate cancellation.
 - [ ] Implement fault-aware health for connecting, negotiating, ready, retry/cooldown, stopping and terminal failure. A successful heartbeat cannot erase capture/auth/authority/durability failure.
 - [x] Preserve the last setup or negotiation failure in selection status while all processor candidates cool down; retain it across timer waits and replace it when the next connection attempt starts.
-- [ ] Define pressure/loss warning units, numerator/denominator and sample lifetime; unknown/zero captured denominator yields unavailable percentage.
+- [x] Define pressure/loss warning units, numerator/denominator and sample lifetime; unknown/zero captured denominator yields unavailable percentage.
 - [ ] Preserve safe default diagnostics and consistent field meaning across hunter, processor and tap consumers.
 
 Verification:
@@ -4920,3 +4920,62 @@ and German catalog. Both new paragraphs were checked in all six affected rendere
 chapter pages. No CUDA or live-capture qualification is claimed. Plan status after
 this increment: 126 checked, 155 open; the added task count reflects separating the
 previous combined raw/event requirement, with event progress still required.
+
+### Warning interpretation and cumulative capture-loss sampling
+
+Preserve the existing hunter status warning thresholds and integer-floor semantics:
+occupied queue slots/capacity greater than 80 integer percent, or cumulative legacy
+reported drop outcomes/original capture records greater than 10 integer percent.
+The latter is a pressure heuristic with differing populations, not deduplicated
+original-packet loss. An exact 128-bit product comparison avoids overflow without
+changing the existing 10.99/80.99-percent boundary behavior. Existing heartbeat
+debug diagnostics identify that basis. A zero denominator supplies no ratio and
+cannot itself trigger that heuristic; terminal faults and the other status rules
+retain priority.
+
+TUI diagnostics keep kernel/backend, capture buffer, queue, hunter, transport and
+detail-feed populations separate. Legacy numeric summary getters remain compatible,
+but an all-stage sum is not presented as a packet-loss percentage. JSON exports
+include separate counters, an unavailable aggregate percentage flag and a definition
+of the compatibility values. Kernel ratios use their own backend receive population,
+never TUI detail ingress. Detail retention continues to use its own detail population.
+
+Remote reported-drop pressure ratios use available received source snapshots with
+positive captured-record denominators, explicitly identify the contributing source
+count, and retain the old-peer unknown-availability distinction. A reported zero
+numerator with a positive known denominator remains zero. Missing, explicitly
+unreported or zero-denominator samples remain unavailable with neutral diagnostic
+health; they do not become green zero-loss samples. Checked additions invalidate
+fleet ratios and total-count presentation on overflow rather than displaying wrapped
+aggregates. Existing visual thresholds are unchanged. These cumulative snapshots
+are not sliding-window or per-second rates and do not establish freshness, metric
+epochs or sticky producer-counter saturation.
+
+Hunter capture-buffer loss sampling now records the buffer identity with its last
+sample. On replacement, account for the old unsampled tail and all refusals from
+the new buffer, regardless of whether its count is lower or higher. After the
+periodic sampler joins, join capture ownership and sample the final tail, including
+runs ending before the first maintenance tick. Repeated sampling cannot add the
+same counts twice. Capture heartbeat `packets_processed` now reads one cumulative
+atomic instead of summing flushed and in-flight counters during transfer. It counts
+logical outputs handed to buffer admission, including refusals, rather than backend
+originals or successful delivery.
+
+Validation of these telemetry corrections compiles against the committed API
+definitions using a read-only Go overlay. No event protocol implementation, new
+wire fields, dependencies, warning thresholds or flow-control policy are introduced
+by this increment. Counter saturation, complete metric epochs, full original
+packet-loss accounting and the uncompleted broader lifecycle rows remain open.
+
+Validation: `make test build-matrix verify-no-li` passed with `-p=2` and the
+committed-API overlay, including all-tag tests, the 130.873-second integration
+package, LI tests, supported non-CUDA build/package partitions, vet and non-LI
+exclusion. Full capture and connection normal/race suites passed. Hunter
+capture-loss/original-record regressions passed with three repetitions normally
+and under the race detector. Full TUI component normal/race suites and full TUI
+and watch normal suites passed. `make manual-check manual` passed, including 47
+tool tests and 6195/6195 current messages translated in each Catalan/German catalog.
+All nine affected rendered pages were checked across the three editions, including
+the final capture-heartbeat paragraph and removal of the stale summed-loss claim.
+No CUDA, native Windows or new live-capture qualification is claimed. Plan status
+after this increment: 127 checked, 154 open.

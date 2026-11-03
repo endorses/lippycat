@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/bits"
 	"net"
 	"sync"
 	"sync/atomic"
@@ -1205,6 +1206,7 @@ func (m *Manager) sendHeartbeats() {
 				"capture_buffer_output_len", stats.CaptureBufferOutputLen,
 				"capture_buffer_output_capacity", stats.CaptureBufferOutputCapacity,
 				"batch_channel_drops", stats.BatchChannelDrops,
+				"drop_warning_basis", "cumulative reported drops / original capture records (heuristic)",
 				"status", status)
 			hb := &management.HunterHeartbeat{
 				HunterId:    m.config.HunterID,
@@ -1248,27 +1250,32 @@ func (m *Manager) calculateStatus() management.HunterStatus {
 		bufferUsage := snapshot.TotalLength()
 		bufferCapacity := snapshot.TotalCapacity()
 
-		if bufferCapacity > 0 {
-			usagePercent := (bufferUsage * 100) / bufferCapacity
-
-			// Buffer filling up (>80%)
-			if usagePercent > 80 {
-				return management.HunterStatus_STATUS_WARNING
-			}
-		}
-	}
-
-	// Check for excessive drops
-	captured := m.statsCollector.GetCaptured()
-	if captured > 0 {
-		dropped := m.statsCollector.GetDropped()
-		dropRate := (dropped * 100) / captured
-		if dropRate > 10 {
+		if bufferCapacity > 0 && floorPercentExceeds(uint64(bufferUsage), uint64(bufferCapacity), 80) {
 			return management.HunterStatus_STATUS_WARNING
 		}
 	}
 
+	// Preserve the legacy warning heuristic: cumulative reported drops divided
+	// by original capture records. These populations may differ or overlap; this
+	// is not a unique source-packet loss rate. Keep the existing floored >10 rule.
+	captured := m.statsCollector.GetCaptured()
+	if floorPercentExceeds(m.statsCollector.GetDropped(), captured, 10) {
+		return management.HunterStatus_STATUS_WARNING
+	}
+
 	return management.HunterStatus_STATUS_HEALTHY
+}
+
+// floorPercentExceeds compares floor(numerator*100/denominator) with the
+// existing integer threshold without overflowing either product. A missing
+// denominator preserves the prior unavailable-ratio behavior.
+func floorPercentExceeds(numerator, denominator uint64, threshold uint8) bool {
+	if denominator == 0 {
+		return false
+	}
+	nh, nl := bits.Mul64(numerator, 100)
+	dh, dl := bits.Mul64(denominator, uint64(threshold)+1)
+	return nh > dh || nh == dh && nl >= dl
 }
 
 // monitorConnection monitors for disconnections

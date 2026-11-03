@@ -653,7 +653,9 @@ has not been apportioned to THP. See the [Go GC guidance on Linux THP](https://g
 and [Go's GODEBUG documentation](https://go.dev/doc/godebug). Go describes
 `disablethp` as a workaround that may be removed in a future release.
 
-### Detector Capacity and Retention
+#Capture heartbeat `packets_processed` counts logical outputs handed to the packet-buffer admission path, including refused admissions; it is separate from original backend records. Reconstruction can change that population. Backend receive, kernel-drop and interface-drop counters keep their backend scope, and their observations may overlap. None supplies a universal denominator for downstream, analysis or TUI detail losses. Hunter capture-buffer loss accumulation follows each buffer lifetime and samples its final joined tail, so replacing a buffer or ending before the next maintenance tick does not discard that buffer’s remaining refusal counts.
+
+## Detector Capacity and Retention
 
 The stateful protocol detector bounds both active flow state and cached
 detection results. The defaults are 100,000 entries for each structure:
@@ -900,7 +902,7 @@ lc sniff voip \
 
 **Symptoms:**
 
-- Buffer drop rate >5%
+- Rising named capture-buffer refusals or sustained occupied-slot pressure
 - Missing calls in capture
 
 **Solutions:**

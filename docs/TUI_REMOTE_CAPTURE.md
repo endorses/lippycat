@@ -177,7 +177,7 @@ Each hunter node shows:
 - **Packets Captured**: Total packets seen by hunter
 - **Packets Matched**: Packets matching current filters
 - **Packets Forwarded**: Packets sent to processor
-- **Packets Dropped**: Packets lost due to buffer overflow
+- **Packets Dropped**: Legacy reported drop outcomes, not a deduplicated packet-loss total; inspect the named stage counters
 - **Active Filters**: Number of filters applied
 - **Interfaces**: Network interfaces being monitored
 - **Last Heartbeat**: Time since last health check

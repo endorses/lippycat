@@ -608,9 +608,15 @@ grpcurl -plaintext -d '{
 **Hunter Status:**
 
 - `STATUS_HEALTHY` - Normal operation
-- `STATUS_WARNING` - Buffer >80% or drop rate >10%
+- `STATUS_WARNING` - Integer occupied-slot percentage >80%, or the legacy reported-drop/captured-record heuristic has an integer percentage >10%
 - `STATUS_ERROR` - Connection timeout or critical error
 - `STATUS_STOPPING` - Graceful shutdown in progress
+
+The legacy warning ratio compares reported drop outcomes with original captured
+records over the collector lifetime. It is a pressure heuristic, not unique packet
+loss; a zero captured-record denominator does not supply a percentage. The existing
+integer thresholds remain unchanged. Capture-buffer and downstream stage counters
+can overlap and must not be summed into an end-to-end loss estimate.
 
 **Statistics Reported:**
 
@@ -618,7 +624,7 @@ grpcurl -plaintext -d '{
 - Packets matched (by filters)
 - Packets forwarded
 - Packets dropped
-- Buffer usage
+- Buffer usage (occupied queue slots, not owned bytes)
 - Active filters count
 
 **Processor Monitoring:**

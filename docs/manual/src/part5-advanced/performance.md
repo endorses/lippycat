@@ -189,8 +189,11 @@ processing loss stages before assigning a root cause.
 routed through the SIP-priority path. It includes packets accepted by that lane,
 packets counted by `capture_buffer_sip_demotions` after falling back to the
 regular lane, and packets counted by `capture_buffer_sip_drops` after both input
-lanes reject them. Demotions indicate degraded priority service; only final SIP
-drops contribute to packet-loss totals.
+lanes reject them. Demotions indicate degraded priority service.
+`capture_buffer_sip_drops` counts refusal after both input lanes reject the packet;
+it is not a deduplicated total across capture and downstream loss stages.
+
+Capture heartbeat `packets_processed` counts logical outputs handed to the packet-buffer admission path, including refused admissions; it is separate from original backend records. Reconstruction can change that population. Backend receive, kernel-drop and interface-drop counters keep their backend scope, and their observations may overlap. None supplies a universal denominator for downstream, analysis or TUI detail losses. Hunter capture-buffer loss accumulation follows each buffer lifetime and samples its final joined tail, so replacing a buffer or ending before the next maintenance tick does not discard that buffer’s remaining refusal counts.
 
 ## Detector Capacity and Retention {#detector-capacity-and-retention}
 

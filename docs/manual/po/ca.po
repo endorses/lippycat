@@ -24802,22 +24802,9 @@ msgstr ""
 "identificades de pèrdua de captura i processament abans d'atribuir una causa "
 "arrel."
 
-#: src/part5-advanced/performance.md:174
-msgid ""
-"`sip_priority_classified` is the inclusive number of packets recognized and "
-"routed through the SIP-priority path. It includes packets accepted by that "
-"lane, packets counted by `capture_buffer_sip_demotions` after falling back "
-"to the regular lane, and packets counted by `capture_buffer_sip_drops` after "
-"both input lanes reject them. Demotions indicate degraded priority service; "
-"only final SIP drops contribute to packet-loss totals."
-msgstr ""
-"`sip_priority_classified` és el nombre inclusiu de paquets reconeguts i "
-"encaminats per la via de prioritat SIP. Inclou els paquets acceptats per "
-"aquesta via, els comptats per `capture_buffer_sip_demotions` després de "
-"passar a la via ordinària i els comptats per `capture_buffer_sip_drops` "
-"després que totes dues vies d'entrada els rebutgin. Les degradacions "
-"indiquen un servei de prioritat deteriorat; només els descarts SIP finals "
-"contribueixen als totals de pèrdua de paquets."
+#: src/part5-advanced/performance.md:188
+msgid "`sip_priority_classified` is the inclusive number of packets recognized and routed through the SIP-priority path. It includes packets accepted by that lane, packets counted by `capture_buffer_sip_demotions` after falling back to the regular lane, and packets counted by `capture_buffer_sip_drops` after both input lanes reject them. Demotions indicate degraded priority service. `capture_buffer_sip_drops` counts refusal after both input lanes reject the packet; it is not a deduplicated total across capture and downstream loss stages."
+msgstr "`sip_priority_classified` és el nombre inclusiu de paquets reconeguts i encaminats per la via de prioritat SIP. Inclou els paquets acceptats per aquesta via, els comptats per `capture_buffer_sip_demotions` després de passar a la via ordinària i els comptats per `capture_buffer_sip_drops` després que totes dues vies d’entrada els rebutgin. Les degradacions indiquen un servei de prioritat deteriorat. `capture_buffer_sip_drops` compta els rebutjos després que totes dues vies d’entrada rebutgin el paquet; no és un total deduplicat entre les etapes de pèrdua de captura i les posteriors."
 
 #: src/part5-advanced/performance.md:181
 msgid "Detector Capacity and Retention"
@@ -41238,3 +41225,19 @@ msgstr "Quan el flux i la política estan preparats, els informes de pèrdua del
 #: src/part3-distributed/hunt.md:485
 msgid "Reliable raw packet loss reports bypass both PAUSE and the SLOW data timer after readiness, including losses recorded while data admission is already blocked. Loss reports and their signed receipts leave the last data admission and forwarded-packet count unchanged. Event loss-only records retain their ordered batch contract and currently remain blocked by PAUSE."
 msgstr "Els informes de pèrdua del transport fiable de paquets en brut eviten tant PAUSE com el temporitzador de dades de SLOW un cop el transport està preparat, incloses les pèrdues registrades quan l’admissió de dades ja està bloquejada. Els informes de pèrdua i els seus rebuts signats no modifiquen l’última admissió de dades ni el recompte de paquets reenviats. Els registres que només contenen pèrdues d’esdeveniments mantenen el contracte de lots ordenats i actualment continuen bloquejats per PAUSE."
+
+#: src/part4-administration/watch-remote.md
+msgid "Reported drops per captured record is a pressure heuristic: the received legacy drop count divided by the captured-record count, expressed per hundred captured records. It is not a unique packet-loss percentage; the populations can differ and the value can exceed 100%. Only available source snapshots with a positive captured-record denominator contribute to the displayed ratio. Zero captured records, explicitly unreported sources and unavailable snapshots do not mean measured zero loss. Older peers can supply a received ratio while source availability remains unknown. A fleet ratio identifies how many sources contributed; an overflowing aggregate is unavailable. These are cumulative snapshots for their reporting lifetimes, not per-second or sliding-window rates."
+msgstr "Els descarts notificats per registre capturat són una heurística de pressió: el recompte de descarts heretat rebut dividit pel recompte de registres capturats, expressat per cada cent registres capturats. No és un percentatge de pèrdua de paquets únics; les poblacions poden ser diferents i el valor pot superar el 100%. Només contribueixen a la ràtio mostrada les instantànies disponibles de les fonts amb un denominador positiu de registres capturats. Zero registres capturats, les fonts explícitament sense informe i les instantànies no disponibles no signifiquen una pèrdua zero mesurada. Els interlocutors antics poden proporcionar una ràtio rebuda encara que la disponibilitat de la font continuï sent desconeguda. La ràtio del conjunt de fonts indica quantes hi han contribuït; si l’agregat desborda, no està disponible. Són instantànies acumulatives dels seus períodes d’informe, no taxes per segon ni de finestra mòbil."
+
+#: src/part4-administration/watch-remote.md
+msgid "Kernel/backend drop observations, capture-buffer refusals, analysis/transport outcomes and TUI detail-feed losses remain separate diagnostics. Their populations can overlap; the Statistics view does not present their sum as a total packet-loss percentage. TUI detail retention uses its own accepted detail-feed population and describes visible rows, not network capture completeness."
+msgstr "Les observacions de descarts del nucli o del backend, els rebutjos dels buffers de captura, els resultats de l’anàlisi o del transport i les pèrdues del canal de detalls de la TUI continuen sent diagnòstics separats. Les poblacions poden superposar-se; la vista Statistics no presenta la seva suma com un percentatge total de pèrdua de paquets. La retenció de detalls de la TUI utilitza la seva pròpia població de detalls acceptats i descriu les files visibles, no la completesa de la captura de xarxa."
+
+#: src/part4-administration/cli-admin.md
+msgid "The legacy `packets_dropped` count includes reported outcomes from several paths; dividing it by `packets_captured` yields a reported-drop pressure heuristic, not deduplicated original-packet loss. A missing or zero captured-record denominator supplies no percentage. Named stage counters retain their separate units and must not be added to this numerator. `buffer_usage` describes occupied queue slots rather than owned bytes."
+msgstr "El recompte heretat `packets_dropped` inclou resultats notificats per diverses vies; dividir-lo per `packets_captured` dona una heurística de pressió dels descarts notificats, no una pèrdua deduplicada de paquets originals. Un denominador de registres capturats absent o zero no proporciona cap percentatge. Els comptadors d’etapa identificats mantenen les seves unitats separades i no s’han d’afegir a aquest numerador. `buffer_usage` descriu posicions de cua ocupades, no bytes posseïts."
+
+#: src/part5-advanced/performance.md:196
+msgid "Capture heartbeat `packets_processed` counts logical outputs handed to the packet-buffer admission path, including refused admissions; it is separate from original backend records. Reconstruction can change that population. Backend receive, kernel-drop and interface-drop counters keep their backend scope, and their observations may overlap. None supplies a universal denominator for downstream, analysis or TUI detail losses. Hunter capture-buffer loss accumulation follows each buffer lifetime and samples its final joined tail, so replacing a buffer or ending before the next maintenance tick does not discard that buffer’s remaining refusal counts."
+msgstr "El camp `packets_processed` del batec de captura compta les sortides lògiques lliurades al camí d’admissió del buffer de paquets, incloses les admissions rebutjades; és independent dels registres originals del backend. La reconstrucció pot canviar aquesta població. Els comptadors de recepció del backend, descarts del nucli i descarts de la interfície mantenen el seu àmbit del backend i les observacions poden superposar-se. Cap no proporciona un denominador universal per a les pèrdues posteriors, d’anàlisi o de detalls de la TUI. L’acumulació de pèrdues dels buffers de captura del hunter segueix el període de vida de cada buffer i en recull el recompte final després que acabin tots els treballadors; per tant, substituir un buffer o acabar abans del següent cicle de manteniment no descarta els recomptes de rebutjos que encara quedin en aquell buffer."

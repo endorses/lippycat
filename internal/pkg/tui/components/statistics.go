@@ -127,7 +127,8 @@ type HunterContribution struct {
 	CaptureBufferSIPCapacity     uint64
 	CaptureBufferOutputLen       uint64
 	CaptureBufferOutputCapacity  uint64
-	DropRate                     float64 // Percentage of packets dropped
+	DropRate                     float64 // Legacy reported drops per captured record heuristic.
+	DropRateAvailable            bool
 	Contribution                 float64 // Percentage of total fleet packets
 	CPUPercent                   float64
 	MemoryRSSBytes               uint64
@@ -158,11 +159,14 @@ type DistributedStats struct {
 	ErrorHunters      int
 
 	// Combined throughput
-	TotalPacketsCaptured  uint64
-	TotalPacketsForwarded uint64
-	TotalPacketsDropped   uint64
-	TotalSIPDemotions     uint64
-	OverallDropRate       float64 // Percentage
+	TotalPacketsCaptured     uint64
+	TotalPacketsForwarded    uint64
+	TotalPacketsDropped      uint64
+	TotalSIPDemotions        uint64
+	OverallDropRate          float64 // Reported drops per captured record heuristic, not unique packet loss.
+	OverallDropRateAvailable bool
+	DropRateSources          int
+	PacketTotalsAvailable    bool
 
 	// Resource usage
 	FleetCPUPercent    float64 // Average CPU across all hunters
@@ -572,6 +576,11 @@ func (s *StatisticsView) prepareDistributedStats() {
 	ds.TotalPacketsForwarded = 0
 	ds.TotalPacketsDropped = 0
 	ds.TotalSIPDemotions = 0
+	ds.PacketTotalsAvailable = true
+	ds.OverallDropRateAvailable = false
+	ds.DropRateSources = 0
+	var rateCaptured, rateDropped uint64
+	rateTotalsValid := true
 	ds.FleetMemoryRSS = 0
 	ds.FleetMemoryLimit = 0
 
@@ -633,9 +642,13 @@ func (s *StatisticsView) prepareDistributedStats() {
 	ds.HunterContributions = make([]HunterContribution, 0, len(hunters))
 	for _, hunter := range hunters {
 		ds.TotalHunters++
-		ds.TotalPacketsCaptured += hunter.PacketsCaptured
-		ds.TotalPacketsForwarded += hunter.PacketsForwarded
-		ds.TotalPacketsDropped += hunter.PacketsDropped
+		var ok bool
+		ds.TotalPacketsCaptured, ok = checkedDiagnosticSum(ds.TotalPacketsCaptured, hunter.PacketsCaptured)
+		ds.PacketTotalsAvailable = ds.PacketTotalsAvailable && ok
+		ds.TotalPacketsForwarded, ok = checkedDiagnosticSum(ds.TotalPacketsForwarded, hunter.PacketsForwarded)
+		ds.PacketTotalsAvailable = ds.PacketTotalsAvailable && ok
+		ds.TotalPacketsDropped, ok = checkedDiagnosticSum(ds.TotalPacketsDropped, hunter.PacketsDropped)
+		ds.PacketTotalsAvailable = ds.PacketTotalsAvailable && ok
 		ds.TotalSIPDemotions += hunter.CaptureBufferSIPDemotions
 		ds.FleetMemoryRSS += hunter.MemoryRSSBytes
 		ds.FleetMemoryLimit += hunter.MemoryLimitBytes
@@ -662,7 +675,14 @@ func (s *StatisticsView) prepareDistributedStats() {
 		}
 
 		var dropRate float64
-		if hunter.PacketsCaptured > 0 {
+		rateAvailable := !hunter.StatsUnavailable && (hunter.SourceStatsReported == nil || *hunter.SourceStatsReported) && hunter.PacketsCaptured > 0
+		if rateAvailable {
+			var ok bool
+			rateCaptured, ok = checkedDiagnosticSum(rateCaptured, hunter.PacketsCaptured)
+			rateTotalsValid = rateTotalsValid && ok
+			rateDropped, ok = checkedDiagnosticSum(rateDropped, hunter.PacketsDropped)
+			rateTotalsValid = rateTotalsValid && ok
+			ds.DropRateSources++
 			dropRate = float64(hunter.PacketsDropped) / float64(hunter.PacketsCaptured) * 100
 		}
 
@@ -693,6 +713,7 @@ func (s *StatisticsView) prepareDistributedStats() {
 			CaptureBufferOutputLen:       hunter.CaptureBufferOutputLen,
 			CaptureBufferOutputCapacity:  hunter.CaptureBufferOutputCapacity,
 			DropRate:                     dropRate,
+			DropRateAvailable:            rateAvailable,
 			CPUPercent:                   hunter.CPUPercent,
 			MemoryRSSBytes:               hunter.MemoryRSSBytes,
 			MemoryLimitBytes:             hunter.MemoryLimitBytes,
@@ -701,7 +722,7 @@ func (s *StatisticsView) prepareDistributedStats() {
 	}
 
 	// Calculate contribution percentages
-	if ds.TotalPacketsCaptured > 0 {
+	if ds.PacketTotalsAvailable && ds.TotalPacketsCaptured > 0 {
 		for i := range ds.HunterContributions {
 			ds.HunterContributions[i].Contribution = float64(ds.HunterContributions[i].PacketsCaptured) / float64(ds.TotalPacketsCaptured) * 100
 		}
@@ -719,8 +740,9 @@ func (s *StatisticsView) prepareDistributedStats() {
 	if ds.FleetMemoryLimit > 0 {
 		ds.FleetMemoryPercent = float64(ds.FleetMemoryRSS) / float64(ds.FleetMemoryLimit) * 100
 	}
-	if ds.TotalPacketsCaptured > 0 {
-		ds.OverallDropRate = float64(ds.TotalPacketsDropped) / float64(ds.TotalPacketsCaptured) * 100
+	if rateCaptured > 0 && rateTotalsValid && ds.PacketTotalsAvailable {
+		ds.OverallDropRate = float64(rateDropped) / float64(rateCaptured) * 100
+		ds.OverallDropRateAvailable = true
 	}
 
 	ds.LastUpdate = s.distributedUpdateTime
@@ -888,8 +910,15 @@ func (s *StatisticsView) ExportJSON() ([]byte, error) {
 		} `json:"traffic_rate"`
 
 		Drops struct {
-			TotalDrops    int64   `json:"total_drops"`
-			TotalDropRate float64 `json:"total_drop_rate"`
+			TotalDrops             int64   `json:"total_drops"`
+			TotalDropRate          float64 `json:"total_drop_rate"`
+			TotalDropRateAvailable bool    `json:"total_drop_rate_available"`
+			Definition             string  `json:"definition"`
+			Kernel                 int64   `json:"kernel_reported_drops"`
+			Buffer                 int64   `json:"buffer_reported_drops"`
+			Queue                  int64   `json:"queue_reported_drops"`
+			Hunter                 int64   `json:"hunter_reported_drops"`
+			Network                int64   `json:"network_reported_drops"`
 		} `json:"drops"`
 
 		Protocols []struct {
@@ -933,6 +962,9 @@ func (s *StatisticsView) ExportJSON() ([]byte, error) {
 	// Drops
 	export.Drops.TotalDrops = dropSummary.TotalDrops
 	export.Drops.TotalDropRate = dropSummary.TotalDropRate
+	export.Drops.TotalDropRateAvailable = dropSummary.TotalDropRateAvailable
+	export.Drops.Definition = "legacy cross-stage reported-count sum; overlapping populations, not unique packet loss; aggregate percentage unavailable"
+	export.Drops.Kernel, export.Drops.Buffer, export.Drops.Queue, export.Drops.Hunter, export.Drops.Network = dropSummary.KernelDrops, dropSummary.BufferDrops, dropSummary.QueueDrops, dropSummary.HunterDrops, dropSummary.NetworkDrops
 
 	// Protocols
 	for _, p := range s.stats.ProtocolCounts.GetTopN(20) {
@@ -2170,16 +2202,16 @@ func (s *StatisticsView) renderDistributedSubView() string {
 	result.WriteString("\n\n")
 
 	result.WriteString(labelStyle.Render("Packets Captured:  "))
-	result.WriteString(valueStyle.Render(formatNumber64(int64(ds.TotalPacketsCaptured))))
+	result.WriteString(valueStyle.Render(diagnosticPacketCount(ds.TotalPacketsCaptured, ds.PacketTotalsAvailable)))
 	result.WriteString("\n")
 
 	result.WriteString(labelStyle.Render("Packets Forwarded: "))
-	result.WriteString(valueStyle.Render(formatNumber64(int64(ds.TotalPacketsForwarded))))
+	result.WriteString(valueStyle.Render(diagnosticPacketCount(ds.TotalPacketsForwarded, ds.PacketTotalsAvailable)))
 	result.WriteString("\n")
 
-	result.WriteString(labelStyle.Render("Packets Dropped:   "))
-	result.WriteString(valueStyle.Render(formatNumber64(int64(ds.TotalPacketsDropped))))
-	if ds.OverallDropRate > 0 {
+	result.WriteString(labelStyle.Render("Reported drops:    "))
+	result.WriteString(valueStyle.Render(diagnosticPacketCount(ds.TotalPacketsDropped, ds.PacketTotalsAvailable)))
+	if ds.OverallDropRateAvailable {
 		dropColor := s.theme.SuccessColor
 		if ds.OverallDropRate > 1 {
 			dropColor = s.theme.WarningColor
@@ -2188,8 +2220,11 @@ func (s *StatisticsView) renderDistributedSubView() string {
 			dropColor = s.theme.ErrorColor
 		}
 		dropStyle := lipgloss.NewStyle().Foreground(dropColor)
-		result.WriteString(dropStyle.Render(fmt.Sprintf(" (%.2f%%)", ds.OverallDropRate)))
+		result.WriteString(dropStyle.Render(fmt.Sprintf(" (%.2f%% reported drops/captured record; %d/%d sources)", ds.OverallDropRate, ds.DropRateSources, ds.TotalHunters)))
+	} else {
+		result.WriteString(" (ratio unavailable)")
 	}
+	result.WriteString("\nReported drops/captured record is a pressure heuristic, not unique packet loss.")
 	result.WriteString("\n\n")
 
 	// Resource Usage
@@ -2291,11 +2326,11 @@ func (s *StatisticsView) renderFleetHealthSummary() string {
 	}
 
 	// Drop rate health
-	dropLevel := HealthFromRatio(ds.OverallDropRate/100, 0.01, 0.05, true)
+	dropLevel := diagnosticDropHealth(ds.OverallDropRate, ds.OverallDropRateAvailable)
 	items = append(items, struct {
 		Label string
 		Level HealthLevel
-	}{"Drops", dropLevel})
+	}{"Drop pressure", dropLevel})
 
 	// CPU health
 	if ds.FleetCPUPercent >= 0 {
@@ -2791,12 +2826,12 @@ func (s *StatisticsView) renderHealthSection(titleStyle lipgloss.Style) string {
 
 	// Drop rate health (inverted: high drop rate = bad)
 	dropSummary := s.GetDropSummary()
-	if s.stats != nil && s.stats.TotalPackets > 0 {
-		dropLevel := HealthFromRatio(dropSummary.TotalDropRate/100, 0.01, 0.05, true)
+	if s.stats != nil {
+		dropLevel := diagnosticDropHealth(dropSummary.TotalDropRate, dropSummary.TotalDropRateAvailable)
 		items = append(items, struct {
 			Label string
 			Level HealthLevel
-		}{"Drops", dropLevel})
+		}{"Drop pressure", dropLevel})
 	}
 
 	// Queue depth health (if available and capture is running)
@@ -2872,12 +2907,12 @@ func (s *StatisticsView) buildHealthContent(contentWidth int) string {
 
 	// Drop rate health (inverted: high drop rate = bad)
 	dropSummary := s.GetDropSummary()
-	if s.stats != nil && s.stats.TotalPackets > 0 {
-		dropLevel := HealthFromRatio(dropSummary.TotalDropRate/100, 0.01, 0.05, true)
+	if s.stats != nil {
+		dropLevel := diagnosticDropHealth(dropSummary.TotalDropRate, dropSummary.TotalDropRateAvailable)
 		items = append(items, struct {
 			Label string
 			Level HealthLevel
-		}{"Drops", dropLevel})
+		}{"Drop pressure", dropLevel})
 	}
 
 	// Queue depth health (if available and capture is running)
@@ -3082,8 +3117,8 @@ func (s *StatisticsView) buildHealthContent(contentWidth int) string {
 		hi := s.healthIndicator
 		if hi != nil {
 			// Drop rate health
-			dropLevel := HealthFromRatio(ds.OverallDropRate/100, 0.01, 0.05, true)
-			rightLines = append(rightLines, hi.RenderWithLabel("Drops", dropLevel))
+			dropLevel := diagnosticDropHealth(ds.OverallDropRate, ds.OverallDropRateAvailable)
+			rightLines = append(rightLines, hi.RenderWithLabel("Drop pressure", dropLevel))
 
 			// CPU health
 			if ds.FleetCPUPercent >= 0 {

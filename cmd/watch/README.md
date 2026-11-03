@@ -111,6 +111,8 @@ destination atomically; failure or cancellation removes the temporary output and
 preserves any existing destination. Export needs additional disk space beside
 the destination, outside the offline session budget.
 
+Bounded file readers reject out-of-range PCAP fractional timestamps, overflowing PCAPNG tick/offset conversion and PCAPNG captured lengths above a nonzero interface snaplen. Valid timestamps retain separate seconds/nanoseconds, including dates outside the signed 64-bit Unix-nanosecond range. Invalid records do not advance expiry or acquire payload locators. Base construction fails explicitly rather than publishing a partial index.
+
 #### TLS Decryption
 
 When analyzing PCAP files containing TLS-encrypted traffic (HTTPS, SMTPS, IMAPS, etc.), you can provide an SSLKEYLOGFILE to decrypt and view the plaintext content.

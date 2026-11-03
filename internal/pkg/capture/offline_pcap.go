@@ -88,8 +88,13 @@ func (r *offlinePCAPReader) readPacketDataInto(scratch []byte) ([]byte, gopacket
 	if _, err := io.ReadFull(r.reader, header[:]); err != nil {
 		return nil, ci, err
 	}
-	// Match pcapgo's timestamp conversion, including its uint32 multiplication.
-	ci.Timestamp = time.Unix(int64(r.order.Uint32(header[:4])), int64(r.order.Uint32(header[4:8])*r.factor)).UTC()
+	// Validate before scaling: multiplication in the wire's uint32 domain can
+	// wrap, and time.Unix would silently normalize malformed fractions.
+	fraction := r.order.Uint32(header[4:8])
+	if uint64(fraction) >= uint64(time.Second)/uint64(r.factor) {
+		return nil, ci, fmt.Errorf("invalid PCAP timestamp fraction")
+	}
+	ci.Timestamp = time.Unix(int64(r.order.Uint32(header[:4])), int64(fraction)*int64(r.factor)).UTC()
 	caplen, original := r.order.Uint32(header[8:12]), r.order.Uint32(header[12:16])
 	if uint64(caplen) > uint64(math.MaxInt) || uint64(original) > uint64(math.MaxInt) {
 		return nil, ci, fmt.Errorf("PCAP packet lengths exceed addressable memory")

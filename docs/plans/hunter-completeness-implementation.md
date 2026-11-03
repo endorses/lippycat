@@ -924,7 +924,8 @@ Primary modules: [hunter source manager](../../internal/pkg/hunter/capture/manag
 - [ ] Add ordered `hunter.offline.files` / repeated `--read-file`; selecting files suppresses omitted live `any`, while explicitly combining live sources and files fails.
 - [ ] Reuse bounded PCAP/PCAPNG/GZIP readers, source order by default, no deduplication and one finite pass by default. Reject zero/unlimited repeats and explicitly unsupported timestamp sorting.
 - [ ] Expose reader budgets and reconcile these proposed configurable defaults with shared-reader constraints: packet 1 MiB, decoded record 16 MiB, producer reader buffering 64 MiB, task-owned temporary storage 1 GiB, 1,024 file arguments and 4,096 aggregate active interface descriptors. Enforce checked `max_packet_bytes + 16 <= max_record_bytes <= max_reader_bytes`; these are operational limits, not performance gates.
-- [ ] Validate lengths, alignment, interfaces, endianness, timestamp resolution/offset/overflow, compressed trailers and concatenated members before accepting affected records. File snaplen must not trigger whole-file allocation.
+- [ ] Validate lengths, alignment, interfaces, endianness, timestamp resolution/offset/overflow, compressed trailers and concatenated members before accepting affected records.
+- [x] Validate classic PCAP fractional timestamp ranges, checked PCAPNG tick/offset conversion and nonzero interface snaplen before accepting records; preserve valid wide seconds/nanoseconds timestamps and prior streaming records on later input failure. File snaplen must not trigger whole-file allocation.
 - [ ] Preserve file argument/section/interface/record identity and original timestamps. Mark timestamp-less records synthetic using the current high-water time or zero before the first timed record.
 - [ ] Apply high-water expiry before each valid record; backward timestamps cannot revive state. New passes revalidate inputs, get new capture epochs and reset fragments/TCP/detector/promotions/media/SMS/mail analysis without renewing authorization.
 - [ ] Implement unpaced backpressure without capture-loss accounting and optional cancellable timestamp pacing; connection waits do not advance the replay clock.
@@ -4979,3 +4980,51 @@ All nine affected rendered pages were checked across the three editions, includi
 the final capture-heartbeat paragraph and removal of the stale summed-loss claim.
 No CUDA, native Windows or new live-capture qualification is claimed. Plan status
 after this increment: 127 checked, 154 open.
+
+### Checked offline timestamp and interface-snaplen validation
+
+Classic PCAP readers validate the fractional field before scaling: microseconds
+must be below 1,000,000 and nanoseconds below 1,000,000,000. This removes unsigned
+multiplication wrap and silent normalization of malformed fractions. Both byte
+orders and both supported precisions retain their valid boundary values.
+
+PCAPNG timestamp conversion retains exact 128-bit fractional scaling and now adds
+the signed interface offset before checked narrowing. A raw quotient above the
+signed range can still be valid after a negative offset; retain that cancellation
+rather than rejecting the unsigned input prematurely. Reject genuine seconds
+addition overflow and the upper bound where Go time's internal epoch addition
+cannot represent the result. Preserve valid negative timestamps, the minimum Unix
+seconds representation, and wide timestamps outside the narrower signed UnixNano
+range. Existing offline records, sort keys and compact rows use separate seconds
+and nanoseconds; no new nanosecond-range or calendar-year gate is introduced.
+
+Enhanced and obsolete PCAPNG packet blocks reject captured lengths above a
+nonzero interface snaplen before pcapgo accepts their payload. Zero or large
+snaplen values retain the existing bounded record-allocation rules. Invalid
+packet timestamps, snaplen and ordinal bounds cannot replace the prior packet
+locator/timestamp or advance the accepted ordinal. Cursor integration tests verify
+unchanged source sequence, previous timestamp, maintenance time and IPv4/IPv6
+expiry high-water marks after rejection.
+
+Actual ordered-stream tests deliver an earlier valid record before returning a
+later malformed-input error. Indexed preparation returns no partial base and
+releases its task storage charges. Wide/negative/cancelled-offset values survive
+preparation and replay with exact seconds/nanoseconds. English file-mode guidance
+and the Catalan/German editions document the acceptance boundary. Existing source
+order, file argument/section/interface limits, input-change detection, GZIP modes,
+finite hunter lifecycle/drain, transport/output timestamp-domain reconciliation
+and local tap integration remain separate open work;
+this does not expose hunter file flags before those owners are wired. Storage,
+normalization and analysis labels, dependencies and wire formats are unchanged.
+Validation compiles against committed API definitions through the read-only Go
+overlay, excluding unrelated protocol drafts.
+
+Validation: `make test build-matrix verify-no-li` passed with `-p=2` and the
+committed-API overlay, including the all-tag and LI suites, supported non-CUDA
+build/package partitions, vet and non-LI exclusion. Full capture normal and race
+suites passed; focused core and actual reader/preparation integration race tests
+passed with three repetitions. `make manual-check manual` passed, including 47
+tool tests and 6196/6196 current messages translated in each Catalan/German catalog.
+The new paragraph was verified in all three rendered editions with 33 text checks.
+No new live-capture, CUDA or native Windows qualification is claimed. Plan status
+after this increment: 128 checked, 154 open.

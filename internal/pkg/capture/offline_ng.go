@@ -54,7 +54,10 @@ func (r *offlineNGPacketReader) ReadPacketData() ([]byte, gopacket.CaptureInfo, 
 
 func (r *offlineNGPacketReader) PacketLocation() offlinePacketLocation { return r.location }
 
-func (r *checkedNGReader) timestamp(ticks uint64) time.Time {
+func (r *checkedNGReader) timestamp(ticks uint64) (time.Time, error) {
+	if (r.resolution&0x80 == 0 && r.resolution > 19) || r.resolution&0x7f > 63 {
+		return time.Time{}, fmt.Errorf("unsupported PCAPNG timestamp resolution")
+	}
 	denominator := uint64(1)
 	if r.resolution&0x80 != 0 {
 		denominator <<= r.resolution & 0x7f
@@ -66,7 +69,40 @@ func (r *checkedNGReader) timestamp(ticks uint64) time.Time {
 	// The intermediate product can exceed uint64 at high resolutions.
 	hi, lo := bits.Mul64(ticks%denominator, 1_000_000_000)
 	nanos, _ := bits.Div64(hi, lo, denominator)
-	return time.Unix(int64(ticks/denominator)+r.timestampOffset, int64(nanos)).UTC()
+	// Add the signed offset without first narrowing the unsigned quotient.
+	// A quotient above MaxInt64 can still yield a valid time after cancellation.
+	quotient := ticks / denominator
+	var seconds int64
+	if r.timestampOffset >= 0 {
+		if quotient > uint64(math.MaxInt64-r.timestampOffset) {
+			return time.Time{}, fmt.Errorf("PCAPNG timestamp seconds out of range")
+		}
+		seconds = int64(quotient) + r.timestampOffset
+	} else {
+		magnitude := uint64(-(r.timestampOffset + 1)) + 1
+		if quotient >= magnitude {
+			positive := quotient - magnitude
+			if positive > math.MaxInt64 {
+				return time.Time{}, fmt.Errorf("PCAPNG timestamp seconds out of range")
+			}
+			seconds = int64(positive)
+		} else {
+			difference := magnitude - quotient
+			if difference == uint64(1)<<63 {
+				seconds = math.MinInt64
+			} else {
+				seconds = -int64(difference)
+			}
+		}
+	}
+	// time.Time stores seconds from year 1. Its internal epoch addition must
+	// not overflow. Keep the seconds+nanos domain used by offline storage;
+	// timestamps outside the narrower UnixNano range remain valid here.
+	const unixToInternal = int64(62135596800)
+	if seconds > math.MaxInt64-unixToInternal {
+		return time.Time{}, fmt.Errorf("PCAPNG timestamp exceeds time.Time range")
+	}
+	return time.Unix(seconds, int64(nanos)).UTC(), nil
 }
 
 func (r *checkedNGReader) Read(p []byte) (int, error) {
@@ -166,6 +202,9 @@ func (r *checkedNGReader) Read(p []byte) (int, error) {
 			if uint64(original) > uint64(math.MaxInt) {
 				return 0, fmt.Errorf("PCAPNG packet length exceeds addressable memory")
 			}
+			if r.snaplen != 0 && caplen > r.snaplen {
+				return 0, fmt.Errorf("PCAPNG captured length exceeds interface snap length")
+			}
 			if caplen > original || uint64(caplen) > uint64(size)-32 {
 				return 0, fmt.Errorf("invalid PCAPNG captured length %d", caplen)
 			}
@@ -232,19 +271,23 @@ func (r *checkedNGReader) Read(p []byte) (int, error) {
 			}
 			options += (length + 3) &^ 3
 		}
+		if (typ == 2 || typ == 3 || typ == 6) && r.ordinal == math.MaxUint64 {
+			return 0, fmt.Errorf("PCAPNG packet ordinal overflow")
+		}
 		switch typ {
 		case 2, 6:
 			ticks := uint64(r.order.Uint32(block[12:16]))<<32 | uint64(r.order.Uint32(block[16:20]))
-			r.packetTimestamp = r.timestamp(ticks)
+			timestamp, err := r.timestamp(ticks)
+			if err != nil {
+				return 0, err
+			}
+			r.packetTimestamp = timestamp
 			r.location.PayloadOffset = r.offset + 28
 		case 3:
 			r.packetTimestamp = time.Time{}
 			r.location.PayloadOffset = r.offset + 12
 		}
 		if typ == 2 || typ == 3 || typ == 6 {
-			if r.ordinal == math.MaxUint64 {
-				return 0, fmt.Errorf("PCAPNG packet ordinal overflow")
-			}
 			r.location.PhysicalOrdinal = r.ordinal
 			r.location.Context = offline.CaptureContext{Format: offline.CaptureFormatPCAPNG, ByteOrder: offline.CaptureLittleEndian, LinkType: r.linkType, Snaplen: r.snaplen, TimestampResolutionBase: 10, TimestampResolutionExponent: r.resolution, TimestampOffset: r.timestampOffset, TimestampMissing: typ == 3}
 			if r.order == binary.BigEndian {

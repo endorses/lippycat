@@ -660,6 +660,13 @@ func (pb *PacketBuffer) CloseInputs() {
 // preserves original fragments so validation and packet sinks see captured bytes.
 // Dedicated VoIP capture opts into reassembly for SIP messages exceeding the MTU.
 type CaptureOptions struct {
+	// OnOriginalRecord observes each successfully read, nonnil backend record,
+	// before cancellation can discard it, transformations, or queue admission.
+	// It excludes startup drains, failed reads, reconstruction, and delivery
+	// retries. Calls from different sources may run concurrently; it must be
+	// thread-safe, nonblocking, and must not wait for capture shutdown.
+	OnOriginalRecord func()
+
 	// OnRuntimeError receives the first genuine failure after readiness, before
 	// fault logging or fault-induced generation cancellation. Read failures are
 	// reported before reader cleanup; cleanup failures follow the failing cleanup
@@ -1406,6 +1413,9 @@ func captureFromPreparedReader(ctx context.Context, iface pcaptypes.PcapInterfac
 	}
 	if reader == nil {
 		reader = gopacket.NewPacketSource(handle, sourceLinkType)
+	}
+	if len(options) > 0 && options[len(options)-1].OnOriginalRecord != nil {
+		reader = originalRecordReader{reader: reader, observed: options[len(options)-1].OnOriginalRecord}
 	}
 	offlineInput := false
 	if source, ok := iface.(interface{ IsOffline() bool }); ok {

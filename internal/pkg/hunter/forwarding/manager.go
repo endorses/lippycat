@@ -496,8 +496,6 @@ func (m *Manager) ForwardPackets(wg *sync.WaitGroup) {
 				generation := m.captureGeneration
 				m.batchMu.Unlock()
 				capture.StampCapturePolicy(pktInfo.Packet, generation)
-				// Increment captured counter
-				m.statsCollector.IncrementCaptured()
 
 				if m.config.LearnedCapture != nil {
 					envelope, err := m.config.LearnedCapture(pktInfo)

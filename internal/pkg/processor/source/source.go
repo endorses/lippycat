@@ -108,8 +108,9 @@ func (b *PacketBatch) RunAfterProcess() {
 // Stats contains packet source statistics.
 type Stats struct {
 	MediaAdmission *mediaadmission.Snapshot
-	// PacketsCaptured is the total number of packets received from the capture buffer
-	// (before any application-layer filtering)
+	// PacketsCaptured counts original backend records for LocalSource, before
+	// transforms and queue admission. Synthetic reconstruction adds no records.
+	// GRPCSource instead counts packets received from remote producers.
 	PacketsCaptured uint64
 
 	// PacketsForwarded is the number of packets that passed filtering and were batched
@@ -224,7 +225,8 @@ func NewAtomicStats() *AtomicStats {
 	return s
 }
 
-// AddCaptured records a packet received from the capture buffer (before filtering).
+// AddCaptured records one source observation: an original backend record for
+// LocalSource, or a received remote packet for GRPCSource (see Stats).
 func (s *AtomicStats) AddCaptured() {
 	s.packetsCaptured.Add(1)
 	s.lastPacketTime.Store(time.Now().UnixNano())

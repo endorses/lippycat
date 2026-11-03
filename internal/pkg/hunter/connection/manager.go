@@ -39,6 +39,8 @@ import (
 type Config struct {
 	// HasTerminalFault observes the run owner without mutating its state.
 	HasTerminalFault func() bool
+	// OnTerminalError must return promptly without joining connection workers.
+	OnTerminalError  func(error)
 	ProcessorAddr    string
 	Processors       []failover.Endpoint
 	Failover         failover.Config
@@ -310,7 +312,11 @@ func (m *Manager) Status() Status {
 // connectionManager is the sole owner of transport generations and selection.
 func (m *Manager) connectionManager(wg *sync.WaitGroup) {
 	defer wg.Done()
-	defer m.cleanup()
+	defer func() {
+		m.markStopping()
+		m.cleanup()
+		m.markStopped()
+	}()
 	endpoints, err := failover.NormalizeEndpoints(m.config.ProcessorAddr, m.config.Processors)
 	if err != nil {
 		m.failStartup(err)
@@ -366,13 +372,11 @@ func (m *Manager) connectionManager(wg *sync.WaitGroup) {
 		cancelAttempt()
 		m.setupCtx = nil
 		if err != nil {
+			stop := m.recordAttemptFailure(endpoint.Address, err)
 			m.cleanup()
 			selector.Failed(index, time.Now())
-			m.setSelection("retrying", endpoint.Address, err.Error())
 			logger.Warn("Processor connection attempt failed", "processor", endpoint.Address, "error", err)
-			m.reconnectAttempts++
-			if m.config.MaxReconnectAttempts > 0 && m.reconnectAttempts >= m.config.MaxReconnectAttempts {
-				m.cancel()
+			if stop {
 				return
 			}
 			continue
@@ -412,10 +416,13 @@ func (m *Manager) connectionManager(wg *sync.WaitGroup) {
 			m.filterManager.ApplyPendingInitial()
 		}
 		if pendingErr != nil {
+			stop := m.recordAttemptFailure(endpoint.Address, pendingErr)
 			logger.Error("Failed to apply processor policy", "processor", endpoint.Address, "error", pendingErr)
-			m.setSelection("retrying", endpoint.Address, pendingErr.Error())
 			m.cleanup()
 			selector.Failed(index, time.Now())
+			if stop {
+				return
+			}
 			continue
 		}
 		// Successful policy rotation may deliberately replace the producer and
@@ -428,9 +435,13 @@ func (m *Manager) connectionManager(wg *sync.WaitGroup) {
 		}
 		if m.eventSetupCommit != nil {
 			if err := m.eventSetupCommit(); err != nil {
+				stop := m.recordAttemptFailure(endpoint.Address, err)
 				logger.Error("Failed to commit event ingress readiness", "error", err)
 				m.cleanup()
 				selector.Failed(index, time.Now())
+				if stop {
+					return
+				}
 				continue
 			}
 		}
@@ -477,21 +488,19 @@ func (m *Manager) connectionManager(wg *sync.WaitGroup) {
 		m.statusMu.Unlock()
 		selector.Disconnected(index)
 	}
-	m.setSelection("stopped", "", "connection manager stopped")
 }
 
 func (m *Manager) failStartup(err error) {
-	m.setSelection("invalid", "", err.Error())
+	m.publishTerminal(err)
 	logger.Error("Processor connection configuration failed", "error", err)
-	select {
-	case m.startupError <- err:
-	default:
-	}
 }
 
 func (m *Manager) setSelection(state, endpoint, reason string) {
 	m.statusMu.Lock()
 	defer m.statusMu.Unlock()
+	if m.status.State == "terminal" {
+		return
+	}
 	m.status.State, m.status.AttemptEndpoint, m.status.Reason = state, endpoint, reason
 }
 
@@ -501,6 +510,9 @@ func (m *Manager) setSelection(state, endpoint, reason string) {
 func (m *Manager) setCooldownSelection() {
 	m.statusMu.Lock()
 	defer m.statusMu.Unlock()
+	if m.status.State == "terminal" {
+		return
+	}
 	reason := "all processors cooling down"
 	if m.status.State == "retrying" && m.status.Reason != "" {
 		reason += ": " + m.status.Reason
@@ -528,6 +540,7 @@ func (m *Manager) connectAndRegister() error {
 	if err := m.register(); err != nil {
 		return err
 	}
+	m.setSelection("negotiating", m.endpoint.Address, "negotiating ingress and policy")
 	if m.acceptedMode == management.ForwardingMode_FORWARDING_MODE_PACKETS {
 		if err := m.startStreaming(); err != nil {
 			return err
@@ -1220,7 +1233,7 @@ func (m *Manager) sendHeartbeats() {
 // calculateStatus determines hunter health status
 func (m *Manager) calculateStatus() management.HunterStatus {
 	// A terminal producer fault survives cancellation and healthy transport.
-	if m.config.HasTerminalFault != nil && m.config.HasTerminalFault() {
+	if m.Status().State == "terminal" || m.config.HasTerminalFault != nil && m.config.HasTerminalFault() {
 		return management.HunterStatus_STATUS_ERROR
 	}
 	// Check if we're shutting down
@@ -1287,6 +1300,9 @@ func (m *Manager) monitorConnection() {
 
 // cleanup closes connections
 func (m *Manager) cleanup() {
+	if m.ctx != nil && m.ctx.Err() != nil {
+		m.markStopping()
+	}
 	if policy, ok := m.filterManager.(interface{ PolicyDisconnected() }); ok {
 		policy.PolicyDisconnected()
 	}
@@ -1497,4 +1513,61 @@ func applyCaptureBufferStats(stats *management.HunterStats, buffer *capture.Pack
 	stats.CaptureBufferOutputLen = uint64(snapshot.OutputLength)          // #nosec G115 -- channel lengths cannot be negative
 	stats.CaptureBufferOutputCapacity = uint64(snapshot.OutputCapacity)   // #nosec G115 -- channel capacities cannot be negative
 	stats.PacketsDropped = stats.CaptureBufferRegularDrops + stats.CaptureBufferSipDrops + stats.BatchChannelDrops
+}
+
+// publishTerminal preserves a run-owned connection failure before waking any
+// cancellation observer. Candidate rejection alone never enters this path.
+func (m *Manager) publishTerminal(err error) {
+	if err == nil {
+		return
+	}
+	m.statusMu.Lock()
+	if m.status.State == "terminal" {
+		m.statusMu.Unlock()
+		return
+	}
+	m.status.State, m.status.Reason = "terminal", err.Error()
+	m.status.ActiveEndpoint, m.status.AttemptEndpoint = "", ""
+	m.statusMu.Unlock()
+	if m.config.OnTerminalError != nil {
+		m.config.OnTerminalError(err)
+	}
+	select {
+	case m.startupError <- err:
+	default:
+	}
+	if m.cancel != nil {
+		m.cancel()
+	}
+}
+func (m *Manager) recordAttemptFailure(endpoint string, err error) bool {
+	if m.ctx.Err() != nil {
+		return true
+	}
+	m.reconnectAttempts++
+	if m.config.MaxReconnectAttempts > 0 && m.reconnectAttempts >= m.config.MaxReconnectAttempts {
+		m.publishTerminal(fmt.Errorf("processor reconnect attempts exhausted after %d failures: %w", m.reconnectAttempts, err))
+		return true
+	}
+	m.setSelection("retrying", endpoint, err.Error())
+	return false
+}
+func (m *Manager) markStopping() {
+	m.statusMu.Lock()
+	defer m.statusMu.Unlock()
+	if m.status.State == "terminal" {
+		return
+	}
+	m.status.State, m.status.Reason = "stopping", "connection manager stopping"
+	m.status.ActiveEndpoint, m.status.AttemptEndpoint = "", ""
+}
+
+func (m *Manager) markStopped() {
+	m.statusMu.Lock()
+	defer m.statusMu.Unlock()
+	if m.status.State == "terminal" {
+		return
+	}
+	m.status.State, m.status.Reason = "stopped", "connection manager stopped"
+	m.status.ActiveEndpoint, m.status.AttemptEndpoint = "", ""
 }

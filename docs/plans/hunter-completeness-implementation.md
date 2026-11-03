@@ -949,7 +949,7 @@ field does not change event/raw custody formats, identity, selection authority,
 heartbeat generation fencing, freshness guarantees or health policy. Older
 readers ignore the new field and retain their existing numeric display.
 
-- [ ] Increment original captured records at initial hunter ownership before queue admission; synthetic reconstruction, event production and retries are not new captures.
+- [x] Increment original captured records at initial hunter ownership before queue admission; synthetic reconstruction, event production and retries are not new captures.
 - [ ] Separate selected products, intentional policy rejection, successful best-effort handoff, unique committed custody, exact final packet loss and event losses by stage/reason.
 - [ ] Preserve cumulative capture/process counters through route and buffer replacement; reconstruct durable gauges independently after restart. Saturate counters with sticky markers rather than wrap.
 - [ ] Replace the generic-drop alias to batch-channel loss with actual stage counters and account shutdown/retirement/revocation separately. Successful SIP demotion remains nonloss.
@@ -4623,3 +4623,74 @@ cancellation classification correction. `make manual-check manual` passes with
 6160/6160 current messages translated in Catalan and German, all three editions
 built, and hunt/operations rendered paragraphs checked in each language. CUDA
 hardware/link, privileged live NIC and native Windows execution are not claimed.
+
+### Original capture accounting and connection-owned terminal failures
+
+The shared activated reader reports each successful, nonnil backend record before
+cancellation can discard its delivery, before normalization/reconstruction and
+before queue admission. Failed/transient/empty reads and pre-activation socket
+drains are excluded. The callback carries no borrowed packet data, must be fast
+and concurrent-safe, and is snapshotted for each capture generation. Hunter
+installs its run-owned cumulative collector before source startup; tap uses its
+stable local-source atomic statistics. Both preserve totals across buffer and
+transport replacement. Neither persistence across a process restart nor counter
+saturation is newly claimed.
+
+Counting is removed from hunter packet/event dequeue and all local-source dequeue
+branches, including synthetic SIP injection. Fragment originals count separately;
+a reconstructed packet, derived view, selected event, replayed transport batch or
+later email handoff adds no source capture. Ordinary finite PCAP inputs passing
+through this activated reader follow the same observation rule. Separate indexed
+or sorted replay rereads are unchanged. Capture's existing processed-output and
+native libpcap received/drop diagnostics remain distinct.
+
+Existing heartbeat and packet-batch fields publish the same cumulative source
+snapshot. Processor status preserves it, and tap batch statistics feed the virtual
+hunter projection used by management JSON and TUI. Processor received-product
+counts remain independent, rather than reconstructing source originals from
+received traffic. Original source counts now include queue refusals and fragments
+that never become an output, even while no processor/consumer is ready. Existing
+legacy loss counters can overlap; percentage definitions, unique final loss,
+metric epochs/saturation, charged-byte gauges and availability remain open tasks.
+
+Connection management now reports its own terminal configuration errors to the
+hunter before cancellation, logging or cleanup. Explicitly bounded connection
+managers likewise preserve the cause that exhausted their attempt cap; ordinary
+Hunter configuration retains unlimited transport retries. Packet/event startup
+and shared-policy wait paths stop with that first cause rather than leaving
+capture alive or discarding accepted-mode errors. Reader/store ownership remains
+joined before the run returns, including stalled capture cleanup.
+
+Individual authentication, TLS, profile or policy candidate failures remain
+retryable under existing failover semantics. All attempt setup, pending-policy
+and event-ingress commit failures publish a reason before cleanup and preserve
+it through cooldown. Lazy gRPC client creation stays connecting; successful
+registration begins ingress/policy negotiation. Terminal selection survives
+stopping/cooldown and takes health ERROR precedence. These compatible existing
+selection fields do not guarantee a final remote heartbeat or terminal-cause
+freshness. The encompassing health and shutdown outcome rows remain open.
+
+Regression fixtures exercise actual IPv4/IPv6 fragment input, queue refusal before
+consumer readiness, a successful read racing cancellation, callback snapshots,
+real capture-generation replacement, synthetic SIP output, cumulative concurrent
+collector publication and local batch totals. Actual hunter packet/event paths
+count originals before any consumer can dequeue. Real loopback peers distinguish
+stalled registration, failed candidate followed by success, attempt-cap exhaustion
+and ingress-commit failure. Hunter startup tests cover ordinary packets/events,
+shared-policy waits, original-cause retention and a blocked cleanup owner.
+No wire/storage format, analysis revision, dependency or product default changes.
+
+Validation for original capture accounting and connection-owned failures:
+`make GOFLAGS=-p=2 test` passes the complete all-tag and LI suites. Final
+`make GOFLAGS=-p=2 build-matrix verify-no-li` passes supported non-CUDA binary
+builds, package partitions, vetting and non-LI exclusion. Complete shared-capture,
+hunter/capture, forwarding/statistics, processor/source, hunter and hunter-command
+race suites pass. Focused connection/terminal/order/count cases pass three race
+repetitions; the affected authoritative-media integration cases pass three race
+repetitions after replacing their obsolete capture-count processing checkpoint
+with a test-only packet-processing barrier. Normal source EOF, capture-owner
+joins, candidate failover and original packet authorization remain covered.
+`make manual-check manual` passes with 6164/6164 current messages translated in
+Catalan and German, all three editions built and rendered hunt/operations text
+verified in each language. CUDA hardware/link, privileged live NIC and native
+Windows execution are not claimed.

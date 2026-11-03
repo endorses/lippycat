@@ -455,6 +455,7 @@ func (h *Hunter) Start(ctx context.Context) (runErr error) {
 	}()
 	h.ctx, h.cancel = context.WithCancel(ctx)
 	h.captureManager.SetTerminalErrorHandler(h.failTerminal)
+	h.captureManager.SetOriginalRecordHandler(h.statsCollector.IncrementCaptured)
 	defer h.cancel()
 	defer h.closeReliablePackets()
 	defer h.closeOwnedHTTPProcessor()
@@ -649,6 +650,7 @@ func (h *Hunter) Start(ctx context.Context) (runErr error) {
 	h.connectionManager = connection.New(
 		connection.Config{
 			HasTerminalFault:   h.hasTerminalFault,
+			OnTerminalError:    h.failTerminal,
 			APIKey:             h.config.APIKey,
 			OpenPacketStream:   h.reliablePacketStreamFactory(),
 			OpenMediaRules:     h.openMediaRules,
@@ -725,7 +727,11 @@ func (h *Hunter) Start(ctx context.Context) (runErr error) {
 		go func() {
 			defer h.wg.Done()
 			mode, err := h.connectionManager.WaitAcceptedMode(h.ctx)
-			if err == nil && mode == management.ForwardingMode_FORWARDING_MODE_EVENTS {
+			if err != nil {
+				h.failPolicyBoundary(fmt.Errorf("wait for event forwarding mode: %w", err))
+				return
+			}
+			if mode == management.ForwardingMode_FORWARDING_MODE_EVENTS {
 				h.analyzeEvents()
 			}
 		}()
@@ -737,7 +743,11 @@ func (h *Hunter) Start(ctx context.Context) (runErr error) {
 		go func() {
 			defer h.wg.Done()
 			mode, err := h.connectionManager.WaitAcceptedMode(h.ctx)
-			if err == nil && mode == management.ForwardingMode_FORWARDING_MODE_EVENTS {
+			if err != nil {
+				h.failPolicyBoundary(fmt.Errorf("wait for recovered event forwarding mode: %w", err))
+				return
+			}
+			if mode == management.ForwardingMode_FORWARDING_MODE_EVENTS {
 				h.resumeEventsAfterExhaustedDrain(h.eventLastBatch)
 			}
 		}()

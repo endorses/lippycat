@@ -34,6 +34,21 @@ type capturePacketReader interface {
 	NextPacket() (gopacket.Packet, error)
 }
 
+// originalRecordReader counts source ownership before nextCapturePacket can
+// discard a successful result because cancellation arrived during the read.
+type originalRecordReader struct {
+	reader   capturePacketReader
+	observed func()
+}
+
+func (r originalRecordReader) NextPacket() (gopacket.Packet, error) {
+	packet, err := r.reader.NextPacket()
+	if err == nil && packet != nil {
+		r.observed()
+	}
+	return packet, err
+}
+
 // Classification follows every cause: one permanent cause must not disappear
 // merely because another joined cause is a timeout, cancellation, or EOF.
 func allPacketReadCauses(err error, classify func(error) bool) bool {

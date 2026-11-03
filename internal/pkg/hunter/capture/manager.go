@@ -61,6 +61,10 @@ type Manager struct {
 
 // Config contains capture manager configuration
 type Config struct {
+	// OnOriginalRecord counts backend records before transformations or queue
+	// admission. It must be thread-safe and nonblocking.
+	OnOriginalRecord func()
+
 	// OnTerminalError must not block or reenter capture lifecycle methods.
 	// It reports the first runtime failure before the generation finishes joining.
 	OnTerminalError       func(error)
@@ -86,7 +90,7 @@ type Config struct {
 // New creates a new capture manager
 func New(config Config, mainCtx context.Context) *Manager {
 	m := &Manager{
-		captureOptions:    (capture.CaptureOptions{SourceNodeID: config.HunterID, Snaplen: config.Snaplen, Promiscuous: config.Promiscuous, ESPConfig: config.ESPConfig, ReassembleIPFragments: config.ReassembleIPFragments, FilterInstaller: config.FilterInstaller}).Clone(),
+		captureOptions:    (capture.CaptureOptions{OnOriginalRecord: config.OnOriginalRecord, SourceNodeID: config.HunterID, Snaplen: config.Snaplen, Promiscuous: config.Promiscuous, ESPConfig: config.ESPConfig, ReassembleIPFragments: config.ReassembleIPFragments, FilterInstaller: config.FilterInstaller}).Clone(),
 		captureInterfaces: config.CaptureInterfaces,
 		onTerminalError:   config.OnTerminalError,
 		radiusPorts:       append([]uint16(nil), config.RADIUSPorts...),
@@ -619,6 +623,15 @@ type captureGeneration struct {
 	callback           func(error)
 	reported, finished bool
 	callbackDone       chan struct{}
+}
+
+// SetOriginalRecordHandler replaces the observer for future capture generations.
+// Active readers retain their snapshotted callback. The callback must be
+// thread-safe and nonblocking, and must not enter capture lifecycle methods.
+func (m *Manager) SetOriginalRecordHandler(callback func()) {
+	m.lifecycleMu.Lock()
+	defer m.lifecycleMu.Unlock()
+	m.captureOptions.OnOriginalRecord = callback
 }
 
 // SetTerminalErrorHandler affects future generations only. The callback must

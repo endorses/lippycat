@@ -17,7 +17,6 @@ import (
 func (h *Hunter) analyzeEventPacket(info capture.PacketInfo) {
 	h.eventMu.RLock()
 	defer h.eventMu.RUnlock()
-	h.statsCollector.IncrementCaptured()
 	scope := info.ObservationScope
 	stamped := capture.PacketObservationScope(info.Packet)
 	if !scope.Available() {

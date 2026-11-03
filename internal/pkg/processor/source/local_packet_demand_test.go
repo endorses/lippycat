@@ -11,7 +11,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Any packet inspection panics: demand-free capture must only update counters.
+// Any packet inspection panics: demand-free dequeue must not inspect packets.
+// Backend record accounting is independent of these downstream workers.
 type untouchedDemandPacket struct{ gopacket.Packet }
 
 func TestLocalPacketDemandSkipsInspectionAndResumesFiltering(t *testing.T) {
@@ -31,7 +32,7 @@ func TestLocalPacketDemandSkipsInspectionAndResumesFiltering(t *testing.T) {
 	run(capture.PacketInfo{Packet: &untouchedDemandPacket{}})
 	require.Empty(t, s.batches)
 	require.Zero(t, filter.calls)
-	require.Equal(t, uint64(1), s.Stats().PacketsCaptured)
+	require.Zero(t, s.Stats().PacketsCaptured, "dequeue and synthetic injection cannot invent backend records")
 	require.Zero(t, s.Stats().PacketsForwarded)
 	require.Zero(t, s.Stats().PacketsDropped)
 
@@ -41,7 +42,7 @@ func TestLocalPacketDemandSkipsInspectionAndResumesFiltering(t *testing.T) {
 	batch := <-s.batches
 	require.Len(t, batch.Envelopes, 1)
 	require.Equal(t, 1, filter.calls)
-	require.Equal(t, uint64(2), s.Stats().PacketsCaptured)
+	require.Zero(t, s.Stats().PacketsCaptured)
 	require.Equal(t, uint64(1), s.Stats().PacketsForwarded)
 
 	// Resuming demand must still enforce the current application filter.
@@ -55,7 +56,7 @@ func TestLocalPacketDemandSkipsInspectionAndResumesFiltering(t *testing.T) {
 	run(capture.PacketInfo{Packet: &untouchedDemandPacket{}})
 	require.Empty(t, s.batches)
 	require.Equal(t, 2, filter.calls)
-	require.Equal(t, uint64(4), s.Stats().PacketsCaptured)
+	require.Zero(t, s.Stats().PacketsCaptured)
 }
 
 func TestLocalPacketDemandReleasesSkippedInjection(t *testing.T) {
@@ -87,6 +88,6 @@ func TestLocalPacketDemandReleasesSkippedInjection(t *testing.T) {
 	})
 	require.Eventually(t, func() bool { return completions.Load() == 1 }, time.Second, time.Millisecond)
 	require.Empty(t, s.batches)
-	require.Equal(t, uint64(1), s.Stats().PacketsCaptured)
+	require.Zero(t, s.Stats().PacketsCaptured, "dequeue and synthetic injection cannot invent backend records")
 	require.Zero(t, s.Stats().PacketsForwarded)
 }

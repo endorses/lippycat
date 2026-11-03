@@ -121,6 +121,8 @@ func TestHunterForwardEmailPacketRechecksOriginalCapturePolicy(t *testing.T) {
 	defer func() { cancel(); workers.Wait(); buffer.Close(); require.NoError(t, manager.Close()) }()
 	h := &Hunter{config: Config{HunterID: "mail-owner"}, packetProducer: manager, statsCollector: collector}
 	captureNext := func() capture.PacketInfo {
+		// Model source ownership before this fixture injects a queue record.
+		collector.IncrementCaptured()
 		require.True(t, buffer.Send(mailForwardingPacket(t)))
 		select {
 		case info := <-observed:

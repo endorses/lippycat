@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -162,13 +163,65 @@ func newReliableGrantFixtureForProtocol(t *testing.T, until time.Time, owner str
 func grantBoundaryMedia(t *testing.T, port uint16) capture.PacketInfo {
 	return boundaryTransportPacket(t, []byte{0x80, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 2, 3, 4}, false, 40000, port)
 }
+
+// grantProcessingPacket exposes a test-only checkpoint after the producer has
+// stamped this packet under its processing boundary. Queue classification reads
+// metadata too, so only insertion of the producer stamp signals the checkpoint.
+// This fixture may legitimately use generation zero before strict raw provenance
+// is enabled; the appended stamp still marks the serialized processing boundary.
+type grantProcessingPacket struct {
+	gopacket.Packet
+	entered          chan struct{}
+	initialAncillary int
+	once             sync.Once
+}
+
+func (p *grantProcessingPacket) checkpoint() {
+	if len(p.Packet.Metadata().AncillaryData) > p.initialAncillary {
+		p.once.Do(func() { close(p.entered) })
+	}
+}
+func (p *grantProcessingPacket) Metadata() *gopacket.PacketMetadata {
+	p.checkpoint()
+	return p.Packet.Metadata()
+}
+func (p *grantProcessingPacket) NetworkLayer() gopacket.NetworkLayer {
+	p.checkpoint()
+	return p.Packet.NetworkLayer()
+}
+func (p *grantProcessingPacket) TransportLayer() gopacket.TransportLayer {
+	p.checkpoint()
+	return p.Packet.TransportLayer()
+}
+func (p *grantProcessingPacket) ApplicationLayer() gopacket.ApplicationLayer {
+	p.checkpoint()
+	return p.Packet.ApplicationLayer()
+}
+func (p *grantProcessingPacket) Layer(kind gopacket.LayerType) gopacket.Layer {
+	p.checkpoint()
+	return p.Packet.Layer(kind)
+}
+func (p *grantProcessingPacket) Data() []byte {
+	p.checkpoint()
+	return p.Packet.Data()
+}
+
 func sendAndDrainGrantCapture(t *testing.T, f *reliableVoIPBoundaryFixture, packet capture.PacketInfo) {
 	t.Helper()
-	expected := f.h.statsCollector.GetCaptured() + 1
+	// These fixtures inject unowned queue records, not source reads. Neither
+	// their arrival nor their processing may increase the capture counter.
+	require.Zero(t, capture.CapturePolicyGeneration(packet.Packet), "queue fixture must supply an unstamped original")
+	checkpoint := &grantProcessingPacket{Packet: packet.Packet, entered: make(chan struct{}), initialAncillary: len(packet.Packet.Metadata().AncillaryData)}
+	packet.Packet = checkpoint
 	f.send(t, packet)
-	// Captured increments under the producer boundary. Once observed, acquiring
-	// that boundary waits for this exact packet's processing callback to finish.
-	require.Eventually(t, func() bool { return f.h.statsCollector.GetCaptured() >= expected }, time.Second, time.Millisecond)
+	select {
+	case <-checkpoint.entered:
+	case <-time.After(time.Second):
+		t.Fatal("producer did not process the injected grant packet")
+	}
+	// The selector or packet processor reads the stamped packet while processingMu is held.
+	// Acquiring the same boundary joins the rest of this exact callback, including
+	// rejected selections that never reach the optional packet processor.
 	require.NoError(t, f.h.packetProducer.WithCaptureBoundary(func() error { return nil }))
 }
 func (g *reliableGrantFixture) stopHunter(t *testing.T) {

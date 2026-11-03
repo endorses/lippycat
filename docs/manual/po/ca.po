@@ -41181,3 +41181,19 @@ msgstr "Un error de lectura de captura després de confirmar la disponibilitat c
 #: src/part3-distributed/hunt.md:153 src/part4-administration/operations.md:185
 msgid "Shutdown may close the heartbeat stream before a final `ERROR` reaches the processor. Inspect local exit errors and logs; remote status does not guarantee the terminal cause, freshness or transport generation."
 msgstr "L’aturada pot tancar el flux de heartbeat abans que un `ERROR` final arribi al processador. Reviseu els errors locals de sortida i els registres; l’estat remot no garanteix la causa terminal, l’actualitat ni la generació del transport."
+
+#: src/part3-distributed/hunt.md:153 src/part4-administration/operations.md:185
+msgid "A terminal connection-manager configuration failure stops the hunter even while it waits for shared policy or event negotiation. A processor candidate rejecting authentication, TLS, policy or the requested profile remains an attempt failure and follows the configured failover behavior; it does not by itself make every candidate unusable. Selection status keeps the last attempt failure through cooldown and reports ingress/policy negotiation only after successful registration."
+msgstr "Un error terminal de configuració del gestor de connexions atura el Hunter fins i tot mentre espera una política compartida o la negociació d’esdeveniments. Si un processador candidat rebutja l’autenticació, TLS, la política o el perfil sol·licitat, continua sent un intent fallit i se segueix el comportament de commutació per error configurat; això sol no fa que tots els candidats siguin inutilitzables. L’estat de selecció conserva l’error de l’últim intent durant el període d’espera i només informa de la negociació de l’admissió i la política després d’una registració correcta."
+
+#: src/part3-distributed/hunt.md:157 src/part4-administration/operations.md:189
+msgid "Capture totals"
+msgstr "Totals de captura"
+
+#: src/part3-distributed/hunt.md:159 src/part4-administration/operations.md:191
+msgid "The source's `packets_captured` total counts each successfully read original record before reconstruction, selection or queue admission. Queue refusal, deferred fragments and the absence of a connected consumer do not erase those captures. Reconstructed SIP packets, derived views, events and transport retries do not add captures. The cumulative total lasts for one hunter or tap run and survives route or capture-buffer replacement."
+msgstr "El total `packets_captured` de la font compta cada registre original llegit correctament abans de la reconstrucció, la selecció o l’admissió a la cua. El rebuig de la cua, els fragments ajornats i l’absència d’un consumidor connectat no esborren aquestes captures. Els paquets SIP reconstruïts, les vistes derivades, els esdeveniments i els reintents de transport no afegeixen captures. El total acumulat dura una execució del Hunter o de Tap i es conserva quan se substitueix la ruta o el buffer de captura."
+
+#: src/part3-distributed/hunt.md:161 src/part4-administration/operations.md:193
+msgid "Kernel receive/drop statistics and the processor's received-packet total have separate populations. A processor can receive fewer products than original source records, particularly with fragment reconstruction or event forwarding. Legacy drop counters can overlap; summing them does not yield a unique count of lost original packets."
+msgstr "Les estadístiques de recepció i pèrdues del nucli i el total de paquets rebuts del processador tenen poblacions diferents. Un processador pot rebre menys resultats que registres originals de la font, especialment amb reconstrucció de fragments o reenviament d’esdeveniments. Els comptadors de pèrdues antics es poden solapar; sumar-los no dona un recompte únic dels paquets originals perduts."

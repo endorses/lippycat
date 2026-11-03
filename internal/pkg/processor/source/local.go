@@ -830,7 +830,7 @@ func (s *LocalSource) capturePackets(ctx context.Context, filter string, done ch
 	err := capture.InitWithBufferReadyChecked(ctx, devices, filter, s.packetBuffer.Load(), func(links []layers.LinkType, err error) {
 		started = err == nil
 		ready <- captureStartResult{links: links, err: err}
-	}, capture.CaptureOptions{SourceNodeID: s.SourceID(), Snaplen: s.config.Snaplen, ReassembleIPFragments: s.config.ProtocolMode == "voip", FilterInstaller: s.config.FilterInstaller, OnRuntimeError: reportFault})
+	}, capture.CaptureOptions{SourceNodeID: s.SourceID(), Snaplen: s.config.Snaplen, ReassembleIPFragments: s.config.ProtocolMode == "voip", FilterInstaller: s.config.FilterInstaller, OnRuntimeError: reportFault, OnOriginalRecord: s.stats.AddCaptured})
 	if !started {
 		return
 	} // Startup owner receives the checked, redacted cause.
@@ -935,7 +935,6 @@ func (s *LocalSource) batchingLoop() {
 
 	for pktInfo := range packetBuffer.Receive() {
 		if !s.hasPacketDemand() {
-			s.stats.AddCaptured()
 			continue
 		}
 		idx := 0
@@ -1013,7 +1012,6 @@ func (s *LocalSource) batchingWorkerWithInjection(input <-chan capture.PacketInf
 		case injectedPkt := <-tcpChan:
 			// TCP SIP packet injected from TCP reassembly handler
 			// These packets already have metadata attached, so skip VoIP/DNS processing
-			s.stats.AddCaptured()
 			if !s.hasPacketDemand() {
 				if injectedPkt.AfterProcess != nil {
 					injectedPkt.AfterProcess()
@@ -1101,8 +1099,6 @@ func (s *LocalSource) batchingWorkerWithInjection(input <-chan capture.PacketInf
 				return
 			}
 
-			// Count ALL packets received from buffer (before filtering)
-			s.stats.AddCaptured()
 			if !s.hasPacketDemand() {
 				continue
 			}

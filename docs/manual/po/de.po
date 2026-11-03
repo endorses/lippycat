@@ -41337,3 +41337,19 @@ msgstr "Ein Lesefehler der Paketerfassung nach der Bereitschaft bewahrt seine Qu
 #: src/part3-distributed/hunt.md:153 src/part4-administration/operations.md:185
 msgid "Shutdown may close the heartbeat stream before a final `ERROR` reaches the processor. Inspect local exit errors and logs; remote status does not guarantee the terminal cause, freshness or transport generation."
 msgstr "Beim Herunterfahren kann der Heartbeat-Stream schließen, bevor ein abschließendes `ERROR` den Prozessor erreicht. Prüfen Sie lokale Fehler beim Beenden und Protokolle; der entfernte Status garantiert weder die endgültige Ursache noch Aktualität oder Transportgeneration."
+
+#: src/part3-distributed/hunt.md:153 src/part4-administration/operations.md:185
+msgid "A terminal connection-manager configuration failure stops the hunter even while it waits for shared policy or event negotiation. A processor candidate rejecting authentication, TLS, policy or the requested profile remains an attempt failure and follows the configured failover behavior; it does not by itself make every candidate unusable. Selection status keeps the last attempt failure through cooldown and reports ingress/policy negotiation only after successful registration."
+msgstr "Ein endgültiger Konfigurationsfehler des Verbindungsmanagers beendet den Hunter auch dann, wenn er auf eine gemeinsame Richtlinie oder die Ereignisaushandlung wartet. Lehnt ein Prozessorkandidat die Authentifizierung, TLS, die Richtlinie oder das angeforderte Profil ab, bleibt dies ein fehlgeschlagener Versuch, für den das konfigurierte Failover-Verhalten gilt; allein dadurch werden nicht alle Kandidaten unbrauchbar. Der Auswahlstatus bewahrt den Fehler des letzten Versuchs während der Wiederholungswartezeit und meldet die Aushandlung von Eingangsannahme und Richtlinie erst nach erfolgreicher Registrierung."
+
+#: src/part3-distributed/hunt.md:157 src/part4-administration/operations.md:189
+msgid "Capture totals"
+msgstr "Erfassungssummen"
+
+#: src/part3-distributed/hunt.md:159 src/part4-administration/operations.md:191
+msgid "The source's `packets_captured` total counts each successfully read original record before reconstruction, selection or queue admission. Queue refusal, deferred fragments and the absence of a connected consumer do not erase those captures. Reconstructed SIP packets, derived views, events and transport retries do not add captures. The cumulative total lasts for one hunter or tap run and survives route or capture-buffer replacement."
+msgstr "Die Summe `packets_captured` einer Quelle zählt jeden erfolgreich gelesenen Originaldatensatz vor Rekonstruktion, Auswahl oder Warteschlangenaufnahme. Eine Ablehnung durch die Warteschlange, zurückgestellte Fragmente und das Fehlen eines verbundenen Verbrauchers löschen diese Erfassungen nicht. Rekonstruierte SIP-Pakete, abgeleitete Ansichten, Ereignisse und Transportwiederholungen erhöhen die Erfassungszahl nicht. Die kumulative Summe gilt für einen Hunter- oder Tap-Lauf und bleibt beim Ersetzen der Route oder des Erfassungspuffers erhalten."
+
+#: src/part3-distributed/hunt.md:161 src/part4-administration/operations.md:193
+msgid "Kernel receive/drop statistics and the processor's received-packet total have separate populations. A processor can receive fewer products than original source records, particularly with fragment reconstruction or event forwarding. Legacy drop counters can overlap; summing them does not yield a unique count of lost original packets."
+msgstr "Die Empfangs-/Verluststatistiken des Kernels und die Empfangspaketsumme des Prozessors beziehen sich auf unterschiedliche Grundgesamtheiten. Ein Prozessor kann weniger Verarbeitungsergebnisse empfangen, als ursprüngliche Quelldatensätze vorliegen, besonders bei Fragmentrekonstruktion oder Ereignisweiterleitung. Ältere Verlustzähler können sich überschneiden; ihre Summe ergibt keine eindeutige Anzahl verlorener Originalpakete."

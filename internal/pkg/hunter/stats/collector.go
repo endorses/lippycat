@@ -37,7 +37,9 @@ func New() *Collector {
 	return c
 }
 
-// IncrementCaptured increments the packets captured counter
+// IncrementCaptured records one original backend record at capture ownership,
+// before transformations and queue admission. Derived outputs and retries must
+// not call it. The cumulative counter belongs to this collector, not a reader.
 func (c *Collector) IncrementCaptured() {
 	c.packetsCaptured.Add(1)
 }

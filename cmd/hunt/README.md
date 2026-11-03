@@ -102,7 +102,15 @@ Committed losses under configured retention policies and ordinary user cancellat
 
 A capture read failure after readiness preserves its source and original backend cause, cancels peer readers, and returns after reader cleanup joins. Live reader EOF is a fault; offline EOF and intentional cancellation are benign. Capture errors expose safe source and operation text without including backend diagnostic text. Tap preserves the same checked cause, and the generic live `sniff` command reports checked capture failures to its caller.
 
+A terminal connection-manager configuration failure stops the hunter even while it waits for shared policy or event negotiation. A processor candidate rejecting authentication, TLS, policy or the requested profile remains an attempt failure and follows the configured failover behavior; it does not by itself make every candidate unusable. Selection status keeps the last attempt failure through cooldown and reports ingress/policy negotiation only after successful registration.
+
 Shutdown may close the heartbeat stream before a final `ERROR` reaches the processor. Inspect local exit errors and logs; remote status does not guarantee the terminal cause, freshness or transport generation.
+
+### Capture totals
+
+The source's `packets_captured` total counts each successfully read original record before reconstruction, selection or queue admission. Queue refusal, deferred fragments and the absence of a connected consumer do not erase those captures. Reconstructed SIP packets, derived views, events and transport retries do not add captures. The cumulative total lasts for one hunter or tap run and survives route or capture-buffer replacement.
+
+Kernel receive/drop statistics and the processor's received-packet total have separate populations. A processor can receive fewer products than original source records, particularly with fragment reconstruction or event forwarding. Legacy drop counters can overlap; summing them does not yield a unique count of lost original packets.
 
 ## Forwarding Modes
 

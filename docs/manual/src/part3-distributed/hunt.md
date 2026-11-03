@@ -482,6 +482,8 @@ Flow control is based on the processor's PCAP write queue utilization. Slow TUI 
 
 `--slow-interval-ms` sets the minimum spacing between data-batch send admissions during `SLOW` (default: 100 milliseconds). The first admission without prior send history is immediate; subsequent admissions use the last actual admission time, without an idle timer burst. `CONTINUE` and `RESUME` remove the delay; `PAUSE` blocks data admission, and returning to `SLOW` retains the deadline. Packet and event forwarding preserve this timing across reconnects within the running hunter. Pacing waits end on cancellation; event loss-only records bypass the SLOW data timer.
 
+Reliable raw packet loss reports bypass both PAUSE and the SLOW data timer after readiness, including losses recorded while data admission is already blocked. Loss reports and their signed receipts leave the last data admission and forwarded-packet count unchanged. Event loss-only records retain their ordered batch contract and currently remain blocked by PAUSE.
+
 ### Automatic Reconnection {#automatic-reconnection}
 
 When the connection to the processor is lost, the hunter reconnects automatically:

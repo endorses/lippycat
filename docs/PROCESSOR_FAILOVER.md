@@ -304,6 +304,8 @@ reopened. Finite storage cannot cover an unlimited blackout. Independent process
 central failure, relay connectivity and MDF availability have separate failure models.
 TLS session-key recovery across handover is unsupported; reliable raw mode rejects HTTP keylog configuration. Ordinary raw TLS payload forwarding remains supported.
 
+After stream and policy readiness, reliable raw loss reports continue while ordinary packet data is paused or waiting for SLOW admission. New exact loss coverage is revisited during the wait; reporting it does not consume a data pacing admission or count as forwarded packets. Only a matching signed loss receipt retires that coverage. Pending payload keeps its original identity and remains retained until its own valid receipt or configured retention loss. Cancellation still ends the wait, and ordinary receipt timeouts remain in force. Normalized-event loss carriers use their separate ordered batch contract; this raw behavior does not let them skip retained event payload.
+
 ## Optional LI handover
 
 LI administration/delivery remains on LI-enabled central processor or tap builds.

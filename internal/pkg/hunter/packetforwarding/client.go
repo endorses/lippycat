@@ -222,12 +222,20 @@ func (s *Stream) waitReceipt(ctx context.Context, sequence, loss uint64) error {
 	}
 }
 
-// SendNext holds at most one batch, publishes loss-only progress even when no
-// packets remain, and never retires data on Send or connection replacement.
+const rawProgressInterval = 100 * time.Millisecond
+
+// SendNext holds at most one batch and publishes loss-only progress even when
+// data admission is blocked. wait must respect its context: failed waits must
+// not admit data or consume pacing. Only this owner's child deadline is retried.
+// Sending and connection replacement never retire data without a signed receipt.
 func (s *Stream) SendNext(ctx context.Context, wait func(context.Context) error, receiptTimeout time.Duration) (uint64, error) {
-	ticker := time.NewTicker(100 * time.Millisecond)
+	ticker := time.NewTicker(rawProgressInterval)
 	defer ticker.Stop()
+	var pending *data.PacketBatch
 	for {
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
 		losses, err := s.spool.PendingLosses()
 		if err != nil {
 			return 0, err
@@ -251,16 +259,34 @@ func (s *Stream) SendNext(ctx context.Context, wait func(context.Context) error,
 				return 0, err
 			}
 		}
-		batches, err := s.spool.BatchesAfter(0, 1)
-		if err != nil {
-			return 0, err
+		// Loss collection prunes expired records. A retained decoded candidate
+		// may also have been evicted while admission was blocked.
+		if pending != nil && !s.spool.Contains(pending.Sequence) {
+			pending = nil
 		}
-		if len(batches) > 0 {
-			if err := wait(ctx); err != nil {
+		if pending == nil {
+			batches, err := s.spool.BatchesAfter(0, 1)
+			if err != nil {
 				return 0, err
 			}
-			batch := batches[0]
+			if len(batches) > 0 {
+				pending = batches[0]
+			}
+		}
+		if pending != nil {
+			admissionCtx, cancelAdmission := context.WithTimeout(ctx, rawProgressInterval)
+			err := wait(admissionCtx)
+			ownTimeout := err == context.DeadlineExceeded && admissionCtx.Err() == context.DeadlineExceeded && ctx.Err() == nil
+			cancelAdmission()
+			if ownTimeout {
+				continue
+			}
+			if err != nil {
+				return 0, err
+			}
+			batch := pending
 			if !s.spool.Contains(batch.Sequence) {
+				pending = nil
 				continue
 			}
 			if err := s.boundedSend(receiptTimeout, func() error { return s.Send(batch) }); err != nil {

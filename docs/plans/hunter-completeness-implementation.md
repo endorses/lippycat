@@ -761,7 +761,8 @@ Primary files: [connection setup](../../internal/pkg/hunter/connection/manager.g
 - [x] Persist enough offer/history information to reject future ACKs after restart while permitting legitimate previous-stream cumulative ACKs. Do not discard payload on an unproven ACK.
 - [x] Replace ticker-phase and one-shot SLOW delays with a persistent monotonic admission deadline based on the last actual data send admission; apply it to every affected product.
 - [x] Handle PAUSE→SLOW→RESUME/CONTINUE consistently without blocking ACK/control processing. Cancel waits promptly and avoid stale ticker bursts after idle periods.
-- [ ] Permit raw and event loss-only progress while data is paused, without advancing or consuming ordinary payload incorrectly.
+- [ ] Permit event loss-only progress while data is paused, including behind retained payload, without advancing or consuming ordinary payload incorrectly.
+- [x] Keep reliable raw loss reporting live during an already-blocked data-admission wait; retain payload identity and signed snapshot authority without consuming pacing admissions or forwarding counts.
 - [x] Validate assigned hunter identity: accept the configured identity or reject incompatible assignment without relabeling queued/retained data.
 - [ ] Keep best-effort forwarded counts at successful whole-message send and reliable counts at unique durably committed custody; retries/duplicate receipts add no new unique delivery.
 
@@ -4871,3 +4872,51 @@ passed, including 47 tool tests and 6189/6189 current messages translated in eac
 Catalan/German catalog. The affected rendered performance/configuration pages were
 checked in English, Catalan and German. No CUDA, live-interface or native Windows
 qualification is claimed. Plan status after this increment: 125 checked, 155 open.
+
+### Reliable raw loss progress during blocked data admission
+
+`packetforwarding.Stream.SendNext` now revisits pending exact loss coverage even
+when its ordinary-data admission callback is already blocked by PAUSE or SLOW.
+It bounds each admission wait with a child context using the existing 100 ms
+maintenance cadence. Only that child's direct deadline-exceeded result is retried
+while the parent remains active; cancellation, unrelated deadline errors and joined
+errors remain terminal. No detached waiter or additional sender is introduced.
+
+Keep at most one decoded pending batch across waits instead of rereading retained
+payload on each retry. Revalidate it after expiry/loss collection and before send,
+so an evicted or expired staged record cannot acquire new custody. Loss reports
+retain their original source/session/epoch/destination identity and exact snapshot;
+only a matching authenticated receipt commits retirement. An old receipt cannot
+clear later loss. Admission timeouts and loss-only custody do not debit the data
+pacer or increment forwarded packets. Existing stream/policy readiness barriers,
+receipt timeouts and cancellation remain in force. No wire/storage/API/dependency
+or operational default changes accompany this correction.
+
+The prior combined raw/event progress task is split into its two required products;
+the raw task is checked and the full event task remains open. Current event carriers
+are immutable ordered batches with cumulative offer/ACK frontiers. Sending a later
+carrier past retained payload would permit unsafe retirement of unsent data. This
+increment changes neither their ordering nor their PAUSE behavior. Complete event
+loss progress requires independently proven receipt authority, compatible processor
+and relay handling, bounded durable recovery and actual loss publication; merely
+allowing a later carrier through the sender is insufficient.
+
+New signed-receipt tests exercise loss appearing after data is already blocked,
+wrong coverage, repeated old receipts with newer outstanding coverage, resume,
+parent cancellation, expiry/eviction and strict error propagation. A real
+Manager/packetforwarding gRPC integration uses a private spool and signed receipts
+to prove both PAUSE and SLOW waits preserve pacing and forwarding counters, loss
+custody continues, and payload Send alone cannot increment successful custody.
+English operator guidance and both translated editions describe the distinct raw
+and event behavior.
+
+Validation: `make GOFLAGS=-p=2 test build-matrix verify-no-li` passed, including
+all-tag tests, LI packages, supported non-CUDA package/build partitions, vet and
+non-LI exclusion. Full packetforwarding normal tests passed, and its full race suite
+passed with three repetitions. The real forwarding integration passed normally and
+under the race detector with three repetitions. `make manual-check manual` passed,
+including 47 tool tests and 6191/6191 current messages translated in each Catalan
+and German catalog. Both new paragraphs were checked in all six affected rendered
+chapter pages. No CUDA or live-capture qualification is claimed. Plan status after
+this increment: 126 checked, 155 open; the added task count reflects separating the
+previous combined raw/event requirement, with event progress still required.

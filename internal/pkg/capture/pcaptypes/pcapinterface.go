@@ -21,7 +21,13 @@ func CreateLiveInterface(device string) PcapInterface {
 
 func CreateOfflineInterface(f *os.File) PcapInterface {
 	var result PcapInterface
-	iface := offlineInterface{f, nil}
+	iface := offlineInterface{file: f}
 	result = PcapInterface(&iface)
 	return result
+}
+
+// CreateOfflinePathInterface describes an input without opening a file or handle.
+// The finite offline reader owns the actual open/close lifetime.
+func CreateOfflinePathInterface(path string) PcapInterface {
+	return &offlineInterface{path: path}
 }

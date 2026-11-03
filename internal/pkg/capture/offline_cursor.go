@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/capture/pcaptypes"
+	"github.com/endorses/lippycat/internal/pkg/observationscope"
 	"github.com/endorses/lippycat/internal/pkg/offline"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
@@ -29,6 +30,12 @@ type offlinePacketReader interface {
 	ReadPacketData() ([]byte, gopacket.CaptureInfo, error)
 }
 type offlineCursor struct {
+	inputGuard        *offlineInputGuard
+	sourceScope       observationscope.Scope
+	preserveFragments bool // Finite source runner mirrors live capture's fragment policy.
+	onOriginalRecord  func()
+	highWater         *offlineObservationClock // Shared pass clock, independent of the original record timestamp.
+
 	scanBuffer       []byte // Borrowed only by synchronous locator preparation.
 	backings         *offline.BackingRegistry
 	backingID        uint32
@@ -43,7 +50,7 @@ type offlineCursor struct {
 	sequence         uint64
 	previous         time.Time
 	hasPrevious      bool
-	allowRegression  bool // Only the external sorter may consume unordered logical records.
+	allowRegression  bool // External sorting and finite source-order replay accept backward timestamps.
 	ip4              *IPv4Defragmenter
 	ip6              *IPv6Defragmenter
 	cleanup          time.Time
@@ -75,6 +82,14 @@ func newOfflineCursor(ctx context.Context, dev pcaptypes.PcapInterface, filter s
 		return nil, err
 	}
 	c := &offlineCursor{espConfig: espConfig, path: dev.Name(), sourceIndex: sourceIndex, ip4: ipv4Defrag, ip6: v6}
+	defer func() {
+		if err != nil {
+			if report, ok := ctx.Value(offlineRuntimeErrorKey{}).(func(error)); ok {
+				report(err)
+			}
+			err = fmt.Errorf("offline source %q: %w", c.path, errors.Join(err, c.Close()))
+		}
+	}()
 	c.spiCache = newTTLCache[uint32, layers.IPProtocol](5 * time.Minute)
 	c.fragCache = newTTLCache[uint32, ipv6FragInfo](30 * time.Second)
 	var input io.Reader
@@ -103,18 +118,22 @@ func newOfflineCursor(ctx context.Context, dev pcaptypes.PcapInterface, filter s
 		c.closer = f
 		info, e := f.Stat()
 		if e != nil {
-			return nil, errors.Join(e, c.Close())
+			return nil, e
 		}
 		if !info.Mode().IsRegular() {
-			return nil, errors.Join(fmt.Errorf("offline source %q must be a regular capture file", c.path), c.Close())
+			return nil, fmt.Errorf("offline source %q must be a regular capture file", c.path)
+		}
+		c.inputGuard, e = newOfflineInputGuard(c.path, initial, f)
+		if e != nil {
+			return nil, e
+		}
+		if before, ok := ctx.Value(offlineInputBaselineKey{}).(os.FileInfo); ok {
+			if reason := offlineInputDifference(before, c.inputGuard.original); reason != "" {
+				return nil, offlineInputChanged(c.path, "validate prepared input", reason, nil)
+			}
 		}
 		input = f
 	}
-	defer func() {
-		if err != nil {
-			err = fmt.Errorf("offline source %q: %w", c.path, errors.Join(err, c.Close()))
-		}
-	}()
 	br := bufio.NewReader(input)
 	magic, err := br.Peek(4)
 	if err != nil {
@@ -244,6 +263,11 @@ func (c *offlineCursor) next(ctx context.Context, decoder *offlinePacketDecoder)
 		if err := ctx.Err(); err != nil {
 			return PacketInfo{}, err
 		}
+		if c.inputGuard != nil {
+			if err := c.inputGuard.Validate(); err != nil {
+				return PacketInfo{}, err
+			}
+		}
 		var data []byte
 		var ci gopacket.CaptureInfo
 		var err error
@@ -253,6 +277,17 @@ func (c *offlineCursor) next(ctx context.Context, decoder *offlinePacketDecoder)
 			borrowed = len(data) <= len(c.scanBuffer)
 		} else {
 			data, ci, err = c.reader.ReadPacketData()
+		}
+		if err == nil && c.onOriginalRecord != nil {
+			c.onOriginalRecord()
+		}
+		if c.inputGuard != nil {
+			if identityErr := c.inputGuard.Validate(); identityErr != nil {
+				if packetReadEOF(err) {
+					return PacketInfo{}, identityErr
+				}
+				return PacketInfo{}, errors.Join(err, identityErr)
+			}
 		}
 		if err != nil {
 			if c.backings != nil {
@@ -283,13 +318,21 @@ func (c *offlineCursor) next(ctx context.Context, decoder *offlinePacketDecoder)
 		}
 		// Advance expiry before BPF: excluded/non-IPv4 records still establish
 		// replay time, and backward timestamps cannot revive old fragments.
-		c.ip4.AdvanceTime(ci.Timestamp)
-		c.ip6.AdvanceTime(ci.Timestamp)
+		clock := ci.Timestamp
+		if c.highWater != nil {
+			if !c.highWater.seen || clock.After(c.highWater.high) {
+				c.highWater.high = clock
+				c.highWater.seen = true
+			}
+			clock = c.highWater.high
+		}
+		c.ip4.AdvanceTime(clock)
+		c.ip6.AdvanceTime(clock)
 		// Provenance is explicit: every transform defaults to derived backing,
 		// including subslices of a previously reassembled or rewritten packet.
 		derived := false
 		var location offlinePacketLocation
-		if c.backings != nil {
+		{
 			located, ok := c.reader.(interface{ PacketLocation() offlinePacketLocation })
 			if !ok {
 				return PacketInfo{}, errors.New("offline reader does not expose a payload locator")
@@ -300,11 +343,11 @@ func (c *offlineCursor) next(ctx context.Context, decoder *offlinePacketDecoder)
 		if c.bpf != nil && !c.bpf.Matches(ci, data) {
 			continue
 		}
-		if c.cleanup.IsZero() || ci.Timestamp.Sub(c.cleanup) >= c.ip4.config.SweepInterval {
-			c.ip4.DiscardOlderThan(ci.Timestamp.Add(-c.ip4.config.StaleAge))
+		if c.cleanup.IsZero() || clock.Sub(c.cleanup) >= c.ip4.config.SweepInterval {
+			c.ip4.DiscardOlderThan(clock.Add(-c.ip4.config.StaleAge))
 			c.spiCache.Sweep()
 			c.fragCache.Sweep()
-			c.cleanup = ci.Timestamp
+			c.cleanup = clock
 		}
 		var newPacket gopacket.Packet
 		if decoder == nil {
@@ -323,98 +366,122 @@ func (c *offlineCursor) next(ctx context.Context, decoder *offlinePacketDecoder)
 			}
 		}
 		newPacket.Metadata().CaptureInfo = ci
-		// Reassemble IPv4 fragments before any further processing. A fragmented
-		// SIP message would otherwise have its SDP body stranded in a later
-		// fragment and never parsed.
-		if ipLayer := newPacket.Layer(layers.LayerTypeIPv4); ipLayer != nil {
-			ip4 := ipLayer.(*layers.IPv4)
-			if ip4.Flags&layers.IPv4MoreFragments != 0 || ip4.FragOffset > 0 {
-				c.fragmentEstimate += 2 * len(data)
-				if int(ip4.Length) < int(ip4.IHL)*4 || int(ip4.Length)-int(ip4.IHL)*4 > len(ip4.Payload) {
-					return PacketInfo{}, fmt.Errorf("offline source %q contains a truncated IPv4 fragment", c.path)
-				}
-				reassembledIP, err := c.ip4.DefragIPv4WithTimestamp(ip4, ci.Timestamp)
-				if err != nil {
-					return PacketInfo{}, fmt.Errorf("offline source %q IPv4 reassembly: %w", c.path, err)
-				}
-				if reassembledIP == nil {
-					if err := c.checkFragments(); err != nil {
-						return PacketInfo{}, err
-					}
-					continue // Still waiting for more fragments
-				}
-				reassembled := rebuildReassembledPacket(newPacket, reassembledIP, c.linkType)
-				reassembled.Metadata().Timestamp = newPacket.Metadata().Timestamp
-				newPacket = reassembled
-				derived = true
+		observationScope := c.sourceScope
+		if observationScope.Available() {
+			facts := observationScope.Facts()
+			facts.FileArgumentIndex = c.sourceIndex
+			facts.FileArgumentIndexKnown = true
+			if location.Context.Format == offline.CaptureFormatPCAPNG {
+				facts.FileSectionID = location.Context.SectionID
+				facts.FileSectionIDKnown = true
+				facts.FileInterfaceID = location.Context.InterfaceID
+				facts.FileInterfaceIDKnown = true
 			}
+			var scopeErr error
+			observationScope, scopeErr = observationscope.New(facts)
+			if scopeErr != nil {
+				return PacketInfo{}, scopeErr
+			}
+			observationScope = originalRecordScope(observationScope, newPacket)
+			StampObservationScope(newPacket, observationScope)
 		}
-
-		// Reassemble plain (non-ESP) IPv6 fragments. gopacket has no built-in
-		// IPv6 reassembly; ESP-encapsulated fragments are handled by
-		// decapsulateIPv6FragmentESP below.
-		if fragLayer := newPacket.Layer(layers.LayerTypeIPv6Fragment); fragLayer != nil && fragLayer == outerIPv6FragmentLayer(newPacket) {
-			if frag, ok := fragLayer.(*layers.IPv6Fragment); ok && (frag.NextHeader != layers.IPProtocolESP || (frag.FragmentOffset == 0 && !frag.MoreFragments)) {
-				if ip6Layer := newPacket.Layer(layers.LayerTypeIPv6); ip6Layer != nil {
-					ip6 := ip6Layer.(*layers.IPv6)
+		effectiveLinkType := c.linkType
+		if !c.preserveFragments || !isIPFragment(newPacket) {
+			// Reassemble IPv4 fragments before any further processing. A fragmented
+			// SIP message would otherwise have its SDP body stranded in a later
+			// fragment and never parsed.
+			if ipLayer := newPacket.Layer(layers.LayerTypeIPv4); ipLayer != nil {
+				ip4 := ipLayer.(*layers.IPv4)
+				if ip4.Flags&layers.IPv4MoreFragments != 0 || ip4.FragOffset > 0 {
 					c.fragmentEstimate += 2 * len(data)
-					// The decoder clips truncated payloads to the captured bytes.
-					// Reject them before the final fragment's clipped length can
-					// be mistaken for the complete reassembled datagram length.
-					capturedPayload := len(ip6.Payload)
-					if ip6.HopByHop != nil {
-						// gopacket removes this extension from IPv6.Payload, but
-						// the advertised IPv6 length still includes its bytes.
-						capturedPayload += ip6.HopByHop.ActualLength
+					if int(ip4.Length) < int(ip4.IHL)*4 || int(ip4.Length)-int(ip4.IHL)*4 > len(ip4.Payload) {
+						return PacketInfo{}, fmt.Errorf("offline source %q contains a truncated IPv4 fragment", c.path)
 					}
-					if int(ip6.Length) > capturedPayload {
-						return PacketInfo{}, fmt.Errorf("offline source %q contains a truncated IPv6 fragment", c.path)
-					}
-					reassembledIP6, err := c.ip6.DefragIPv6WithTimestamp(ip6, frag, ci.Timestamp)
+					reassembledIP, err := c.ip4.DefragIPv4WithTimestamp(ip4, ci.Timestamp)
 					if err != nil {
-						return PacketInfo{}, fmt.Errorf("offline source %q IPv6 reassembly: %w", c.path, err)
+						return PacketInfo{}, fmt.Errorf("offline source %q IPv4 reassembly: %w", c.path, err)
 					}
-					if reassembledIP6 == nil {
+					if reassembledIP == nil {
 						if err := c.checkFragments(); err != nil {
 							return PacketInfo{}, err
 						}
 						continue // Still waiting for more fragments
 					}
-					reassembled := rebuildReassembledIPv6Packet(newPacket, reassembledIP6, c.linkType)
+					reassembled := rebuildReassembledPacket(newPacket, reassembledIP, c.linkType)
 					reassembled.Metadata().Timestamp = newPacket.Metadata().Timestamp
 					newPacket = reassembled
 					derived = true
 				}
 			}
-		}
 
-		// Handle VXLAN decapsulation - extract the inner Ethernet frame so all
-		// downstream processing (SIP detection, RTP correlation, etc.) sees the
-		// real traffic rather than the VXLAN tunnel wrapper.
-		effectiveLinkType := c.linkType
-		if inner, ok := decapsulateVXLAN(newPacket); ok {
-			newPacket = inner
-			derived = true
-			effectiveLinkType = layers.LinkTypeEthernet
-		}
-
-		// Handle ESP with NULL cipher - common in IMS/VoLTE where ESP transport
-		// mode provides integrity without encryption. Must run after VXLAN
-		// decapsulation so it sees the inner packets from VXLAN tunnels.
-		if c.espConfig.Enabled {
-			if inner, ok := decapsulateESPNullWithCacheConfig(newPacket, c.spiCache, c.espConfig.Explicit, c.espConfig.ICVSize); ok {
-				newPacket = inner
-				derived = true
-				newPacket.Metadata().CaptureLength = len(newPacket.Data())
-				newPacket.Metadata().Length = len(newPacket.Data())
-			} else if inner, ok := decapsulateIPv6FragmentESPWithCachesConfig(newPacket, c.spiCache, c.fragCache, c.espConfig.Explicit, c.espConfig.ICVSize); ok {
-				newPacket = inner
-				derived = true
-				newPacket.Metadata().CaptureLength = len(newPacket.Data())
-				newPacket.Metadata().Length = len(newPacket.Data())
+			// Reassemble plain (non-ESP) IPv6 fragments. gopacket has no built-in
+			// IPv6 reassembly; ESP-encapsulated fragments are handled by
+			// decapsulateIPv6FragmentESP below.
+			if fragLayer := newPacket.Layer(layers.LayerTypeIPv6Fragment); fragLayer != nil && fragLayer == outerIPv6FragmentLayer(newPacket) {
+				if frag, ok := fragLayer.(*layers.IPv6Fragment); ok && (frag.NextHeader != layers.IPProtocolESP || (frag.FragmentOffset == 0 && !frag.MoreFragments)) {
+					if ip6Layer := newPacket.Layer(layers.LayerTypeIPv6); ip6Layer != nil {
+						ip6 := ip6Layer.(*layers.IPv6)
+						c.fragmentEstimate += 2 * len(data)
+						// The decoder clips truncated payloads to the captured bytes.
+						// Reject them before the final fragment's clipped length can
+						// be mistaken for the complete reassembled datagram length.
+						capturedPayload := len(ip6.Payload)
+						if ip6.HopByHop != nil {
+							// gopacket removes this extension from IPv6.Payload, but
+							// the advertised IPv6 length still includes its bytes.
+							capturedPayload += ip6.HopByHop.ActualLength
+						}
+						if int(ip6.Length) > capturedPayload {
+							return PacketInfo{}, fmt.Errorf("offline source %q contains a truncated IPv6 fragment", c.path)
+						}
+						reassembledIP6, err := c.ip6.DefragIPv6WithTimestamp(ip6, frag, ci.Timestamp)
+						if err != nil {
+							return PacketInfo{}, fmt.Errorf("offline source %q IPv6 reassembly: %w", c.path, err)
+						}
+						if reassembledIP6 == nil {
+							if err := c.checkFragments(); err != nil {
+								return PacketInfo{}, err
+							}
+							continue // Still waiting for more fragments
+						}
+						reassembled := rebuildReassembledIPv6Packet(newPacket, reassembledIP6, c.linkType)
+						reassembled.Metadata().Timestamp = newPacket.Metadata().Timestamp
+						newPacket = reassembled
+						derived = true
+					}
+				}
 			}
-		}
 
+			// Handle VXLAN decapsulation - extract the inner Ethernet frame so all
+			// downstream processing (SIP detection, RTP correlation, etc.) sees the
+			// real traffic rather than the VXLAN tunnel wrapper.
+			if inner, ok := decapsulateVXLAN(newPacket); ok {
+				newPacket = inner
+				derived = true
+				effectiveLinkType = layers.LinkTypeEthernet
+			}
+
+			// Handle ESP with NULL cipher - common in IMS/VoLTE where ESP transport
+			// mode provides integrity without encryption. Must run after VXLAN
+			// decapsulation so it sees the inner packets from VXLAN tunnels.
+			if c.espConfig.Enabled {
+				if inner, ok := decapsulateESPNullWithCacheConfig(newPacket, c.spiCache, c.espConfig.Explicit, c.espConfig.ICVSize); ok {
+					newPacket = inner
+					derived = true
+					newPacket.Metadata().CaptureLength = len(newPacket.Data())
+					newPacket.Metadata().Length = len(newPacket.Data())
+				} else if inner, ok := decapsulateIPv6FragmentESPWithCachesConfig(newPacket, c.spiCache, c.fragCache, c.espConfig.Explicit, c.espConfig.ICVSize); ok {
+					newPacket = inner
+					derived = true
+					newPacket.Metadata().CaptureLength = len(newPacket.Data())
+					newPacket.Metadata().Length = len(newPacket.Data())
+				}
+			}
+
+		}
+		if observationScope.Available() {
+			StampObservationScope(newPacket, observationScope)
+		}
 		if c.spiCache.Len()+c.fragCache.Len() > offlineMaxFragmentFlows {
 			return PacketInfo{}, fmt.Errorf("offline source %q ESP state limit exceeded (%d entries)", c.path, offlineMaxFragmentFlows)
 		}
@@ -424,17 +491,19 @@ func (c *offlineCursor) next(ctx context.Context, decoder *offlinePacketDecoder)
 		c.previous = newPacket.Metadata().Timestamp
 		c.hasPrevious = true
 		c.sequence++
-		result := PacketInfo{LinkType: effectiveLinkType, Packet: newPacket, Interface: filepath.Base(c.path), SourcePath: c.path, SourceIndex: c.sourceIndex, SourceSequence: c.sequence - 1, SourceInterfaceID: uint32(ci.InterfaceIndex)}
-		if c.backings != nil {
+		result := PacketInfo{ObservationScope: observationScope, LinkType: effectiveLinkType, Packet: newPacket, Interface: filepath.Base(c.path), SourcePath: c.path, SourceIndex: c.sourceIndex, SourceSequence: c.sequence - 1, SourceInterfaceID: uint32(ci.InterfaceIndex)}
+		{
 			var locator offline.Locator
-			var err error
-			if derived {
-				locator, err = c.backings.AppendDerived(ctx, int(c.sourceIndex), newPacket.Data())
-			} else {
-				locator, err = c.backings.Locator(c.backingID, location.PayloadOffset, data)
-			}
-			if err != nil {
-				return PacketInfo{}, fmt.Errorf("locate normalized source %q: %w", c.path, err)
+			if c.backings != nil {
+				// The backing store validates and resolves the normalized bytes.
+				if derived {
+					locator, err = c.backings.AppendDerived(ctx, int(c.sourceIndex), newPacket.Data())
+				} else {
+					locator, err = c.backings.Locator(c.backingID, location.PayloadOffset, data)
+				}
+				if err != nil {
+					return PacketInfo{}, fmt.Errorf("locate normalized source %q: %w", c.path, err)
+				}
 			}
 			if decoder == nil {
 				result.Provenance = new(offline.PacketProvenance)

@@ -110,6 +110,13 @@ lc sniff -r capture.pcap
 
 No elevated privileges needed for reading files.
 
+Keep input files unchanged while reading them. Direct file readers check the
+opened file and its named path for changes in identity, size or modification
+time, including at end of file. Replacement, removal or a detected edit stops
+reading with an explicit error; packets already delivered by a streaming reader
+remain delivered. These metadata checks are not a cryptographic snapshot and
+cannot detect every edit that restores the original metadata.
+
 ### Structured protocol logs {#structured-protocol-logs}
 
 Set `--log-dir` to write normalized protocol files while retaining the existing

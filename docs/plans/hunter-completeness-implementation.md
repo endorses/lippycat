@@ -923,6 +923,7 @@ Primary modules: [hunter source manager](../../internal/pkg/hunter/capture/manag
 
 - [ ] Add ordered `hunter.offline.files` / repeated `--read-file`; selecting files suppresses omitted live `any`, while explicitly combining live sources and files fails.
 - [ ] Reuse bounded PCAP/PCAPNG/GZIP readers, source order by default, no deduplication and one finite pass by default. Reject zero/unlimited repeats and explicitly unsupported timestamp sorting.
+- [x] Provide a shared finite argument-order runner with duplicate paths, backward timestamps, all-input header/filter preflight, one open input at a time, unbuffered cancellable handoff and joined consumer completion; retain existing reader constraints pending hunter/tap lifecycle integration.
 - [ ] Expose reader budgets and reconcile these proposed configurable defaults with shared-reader constraints: packet 1 MiB, decoded record 16 MiB, producer reader buffering 64 MiB, task-owned temporary storage 1 GiB, 1,024 file arguments and 4,096 aggregate active interface descriptors. Enforce checked `max_packet_bytes + 16 <= max_record_bytes <= max_reader_bytes`; these are operational limits, not performance gates.
 - [ ] Validate lengths, alignment, interfaces, endianness, timestamp resolution/offset/overflow, compressed trailers and concatenated members before accepting affected records.
 - [x] Validate classic PCAP fractional timestamp ranges, checked PCAPNG tick/offset conversion and nonzero interface snaplen before accepting records; preserve valid wide seconds/nanoseconds timestamps and prior streaming records on later input failure. File snaplen must not trigger whole-file allocation.
@@ -930,6 +931,7 @@ Primary modules: [hunter source manager](../../internal/pkg/hunter/capture/manag
 - [ ] Apply high-water expiry before each valid record; backward timestamps cannot revive state. New passes revalidate inputs, get new capture epochs and reset fragments/TCP/detector/promotions/media/SMS/mail analysis without renewing authorization.
 - [ ] Implement unpaced backpressure without capture-loss accounting and optional cancellable timestamp pacing; connection waits do not advance the replay clock.
 - [ ] Detect changed input identity during a pass, distinguish EOF from corruption/cancellation and finalize incomplete analyses without invented future timestamps.
+- [x] Guard direct offline cursor reads with opened-file and named-path identity, size and modification-time checks before and after reads; preserve input-change errors at EOF and compare finite-runner execution against preflight metadata.
 - [ ] Release all reader reservations and task-owned temporary files on failure/cancel/EOF. Deliver prior accepted records with an explicit final source failure if later input is corrupt.
 - [ ] Support packet/event and applicable reliable output without relabeling replay as new capture attempts; integrate equivalent local file-source behavior in tap.
 
@@ -5028,3 +5030,56 @@ tool tests and 6196/6196 current messages translated in each Catalan/German cata
 The new paragraph was verified in all three rendered editions with 33 text checks.
 No new live-capture, CUDA or native Windows qualification is claimed. Plan status
 after this increment: 128 checked, 154 open.
+
+### Finite shared file-source runner and direct input identity checks
+
+`RunOfflineSourceOrderStream` supplies one finite pass in file-argument order,
+retaining duplicate paths and backward capture timestamps. Path-only descriptors
+avoid eagerly opening every input. Sequential header/filter preflight closes each
+input before opening the next; activation occurs only after every input prepares
+successfully. Execution reopens each argument against its saved metadata baseline.
+The existing shared limit of 64 arguments remains in force. This prerequisite
+does not expose hunter/tap file flags or claim the proposed configurable budgets.
+
+The unbuffered packet handoff applies cancellable backpressure and joins the
+consumer before returning. Consumers must honor cancellation. Earlier accepted
+records remain delivered when a later input fails; early consumer termination
+does not silently declare an incomplete pass successful. The first genuine source
+failure is published before fault-induced cancellation and reader cleanup. A valid
+physical read is counted before BPF, transformations or subsequent cancellation.
+
+The pass freezes IPv4/IPv6 and ESP settings before activation, rejects unsupported
+live/dynamic options and backing-registry contexts, and creates no task-owned
+temporary files. Generic mode preserves fragments; explicitly enabled reassembly
+uses the existing bounded normalization path. Excluded records still advance the
+pass capture-time high-water mark, independently of original backward timestamps.
+Configured source identity gets a fresh physical epoch each invocation, with file
+argument and available section/interface facts. Packet provenance retains the raw
+physical ordinal and original/effective capture context without claiming a backing
+locator when none exists. Existing ordered/indexed reader defaults remain intact.
+
+Direct offline cursors now compare the opened regular file and named path against
+their original identity, size and modification time before and after reads. This
+detects replacement, removal, growth, truncation and observed timestamp changes,
+including a change during the EOF read. Input-change failures cannot be swallowed
+as clean EOF; non-EOF reader failures retain their independent causes. These are
+metadata checks, not a cryptographic content snapshot. Registry-backed readers
+retain their existing guards. The English, Catalan and German manuals explain the
+direct-reader behavior and its limitation.
+
+Hunter/tap source selection, finite lifecycle/drain, analysis finalization, replay
+passes and pacing, multiple PCAPNG sections/interfaces, remaining compressed-input
+validation and configurable budgets stay open. Wire protocols, dependencies and
+capture-loss policy are unchanged. Required Go checks use committed API definitions
+through a read-only overlay, excluding the unrelated pending protocol drafts.
+
+Validation: `make test build-matrix verify-no-li` passed with `-p=2` and the
+committed-API overlay, including the all-tag suite, the 127.935-second integration
+package, LI tests, supported non-CUDA build/package partitions, vet and non-LI
+exclusion. Full capture normal/race and pcaptypes race suites passed; focused
+finite-runner integration tests passed normally and with three race repetitions.
+The actual EOF-mutation regression preserves `offline.ErrSourceChanged` without
+an EOF sentinel. `make manual-check manual` passed, including 47 tool tests and
+6197/6197 current messages translated in each Catalan/German catalog. All three
+affected rendered pages passed 12 text checks. No new live-capture, CUDA or native
+Windows qualification is claimed. Plan status: 130 checked, 154 open.

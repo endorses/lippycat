@@ -9,6 +9,7 @@ import (
 
 type offlineInterface struct {
 	file   *os.File
+	path   string
 	handle *pcap.Handle
 }
 
@@ -27,6 +28,9 @@ func (iface offlineInterface) Handle() (*pcap.Handle, error) {
 }
 
 func (iface offlineInterface) Name() string {
+	if iface.path != "" {
+		return iface.path
+	}
 	if iface.file != nil {
 		return iface.file.Name()
 	}

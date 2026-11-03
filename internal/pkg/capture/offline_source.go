@@ -1,0 +1,180 @@
+package capture
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"os"
+	"time"
+
+	"github.com/endorses/lippycat/internal/pkg/capture/pcaptypes"
+)
+
+// RunOfflineSourceOrderStream reads one finite pass in argument order, including
+// repeated paths and backward timestamps. Only one source is open at a time.
+// The unbuffered handoff bounds read-ahead; the consumer must honor cancellation.
+// It owns neither the caller's context nor any persistent backing registry.
+func RunOfflineSourceOrderStream(ctx context.Context, paths []string, filter string, options CaptureOptions, consumer func(context.Context, <-chan PacketInfo) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if len(paths) == 0 {
+		return errors.New("at least one offline source is required")
+	}
+	if cfg, ok := ctx.Value(offlineBackingsKey{}).(offlineBackingsConfig); ok && cfg.registry != nil {
+		return errors.New("finite offline source runner does not support backing registry contexts")
+	}
+	if consumer == nil {
+		return errors.New("offline consumer is required")
+	}
+	if len(paths) > MaxOfflineSources {
+		return fmt.Errorf("offline capture supports at most %d sources (got %d)", MaxOfflineSources, len(paths))
+	}
+	options = options.Clone()
+	if options.FilterInstaller != nil || options.Promiscuous != nil || options.Snaplen != 0 || options.ReassembleIPFragmentsWhen != nil {
+		return errors.New("offline source runner does not support live socket or dynamic capture options")
+	}
+	if options.OnCaptureActivation != nil && options.SourceNodeID == "" {
+		return errors.New("capture activation callback requires source node identity")
+	}
+	devices := make([]pcaptypes.PcapInterface, len(paths))
+	for i, path := range paths {
+		if path == "" {
+			return errors.New("offline source path is empty")
+		}
+		devices[i] = pcaptypes.CreateOfflinePathInterface(path)
+	}
+	scopes, err := prepareObservationSources(devices, options.SourceNodeID, rand.Reader)
+	if err != nil {
+		return err
+	}
+	if options.IPv4Defrag != (IPv4DefragConfig{}) {
+		ctx = WithIPv4DefragConfig(ctx, options.IPv4Defrag)
+	}
+	if options.IPv6Defrag != (IPv6DefragConfig{}) {
+		ctx = WithIPv6DefragConfig(ctx, options.IPv6Defrag)
+	}
+	esp := options.ESPConfig
+	if esp == nil {
+		cfg := offlineESPConfigFromContext(ctx)
+		esp = &cfg
+	}
+	if err := esp.Validate(); err != nil {
+		return err
+	}
+	ctx = WithOfflineESPConfig(ctx, *esp)
+	ctx, err = withOfflineIPv6Pool(ctx)
+	if err != nil {
+		return err
+	}
+	// Header/filter readiness is all-or-none. Close each preflight cursor before
+	// opening the next; execution must match these retained metadata baselines.
+	baselines := make([]os.FileInfo, len(devices))
+	for i, dev := range devices {
+		cursor, err := newOfflineCursor(ctx, dev, filter, uint32(i))
+		if err != nil {
+			return err
+		}
+		baselines[i] = cursor.inputGuard.original
+		if err := errors.Join(cursor.inputGuard.Validate(), cursor.Close()); err != nil {
+			return err
+		}
+	}
+	if options.OnCaptureActivation != nil {
+		if err := options.OnCaptureActivation(scopes[0].CaptureEpoch()); err != nil {
+			return err
+		}
+	}
+	parent := ctx
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var terminalErr error
+	reportRuntime := func(err error) {
+		if err == nil || terminalErr != nil || allPacketReadCauses(err, func(cause error) bool {
+			return errors.Is(cause, context.Canceled) || errors.Is(cause, context.DeadlineExceeded)
+		}) {
+			return
+		}
+		terminalErr = err
+		if options.OnRuntimeError != nil {
+			options.OnRuntimeError(err)
+		}
+	}
+	packets := make(chan PacketInfo)
+	done := make(chan error, 1)
+	go func() { err := consumer(ctx, packets); cancel(); done <- err }()
+	var producerErr error
+	var highWater offlineObservationClock
+	for i, dev := range devices {
+		if err := ctx.Err(); err != nil {
+			producerErr = err
+			break
+		}
+		inputCtx := context.WithValue(ctx, offlineInputBaselineKey{}, baselines[i])
+		inputCtx = context.WithValue(inputCtx, offlineRuntimeErrorKey{}, reportRuntime)
+		cursor, err := newOfflineCursor(inputCtx, dev, filter, uint32(i))
+		if err != nil {
+			reportRuntime(err)
+			producerErr = err
+			break
+		}
+		cursor.allowRegression = true
+		cursor.preserveFragments = !options.ReassembleIPFragments
+		cursor.onOriginalRecord = options.OnOriginalRecord
+		cursor.highWater = &highWater
+		if scopes != nil {
+			cursor.sourceScope = scopes[i]
+		}
+		for {
+			var packet PacketInfo
+			packet, err = cursor.Next(ctx)
+			if err != nil {
+				break
+			}
+			observePacket(&packet)
+			select {
+			case packets <- packet:
+			case <-ctx.Done():
+				err = ctx.Err()
+			}
+			if err != nil {
+				break
+			}
+		}
+		if packetReadEOF(err) {
+			err = nil
+		}
+		reportRuntime(err)
+		closeErr := cursor.Close()
+		reportRuntime(closeErr)
+		producerErr = errors.Join(err, closeErr)
+		if producerErr != nil {
+			break
+		}
+	}
+	close(packets)
+	if producerErr != nil {
+		cancel()
+	}
+	consumerErr := <-done
+	if consumerErr != nil {
+		return errors.Join(producerErr, fmt.Errorf("offline consumer: %w", consumerErr))
+	}
+	if producerErr != nil {
+		if allPacketReadCauses(producerErr, func(cause error) bool { return errors.Is(cause, context.Canceled) }) && parent.Err() == nil {
+			return errors.Join(producerErr, ErrOfflineConsumerStopped)
+		}
+		return producerErr
+	}
+	return parent.Err()
+}
+
+type offlineInputBaselineKey struct{}
+type offlineRuntimeErrorKey struct{}
+
+// A zero time is a valid supplied timestamp, so availability is explicit.
+type offlineObservationClock struct {
+	high time.Time
+	seen bool
+}

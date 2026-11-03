@@ -28,6 +28,9 @@ import (
 // Manager handles packet capture lifecycle
 type Manager struct {
 	lifecycleMu        sync.Mutex
+	resultMu           sync.Mutex
+	activeGeneration   *captureGeneration
+	onTerminalError    func(error)
 	captureOptions     capture.CaptureOptions
 	captureInterfaces  func() []pcaptypes.PcapInterface
 	radiusPorts        []uint16
@@ -58,6 +61,9 @@ type Manager struct {
 
 // Config contains capture manager configuration
 type Config struct {
+	// OnTerminalError must not block or reenter capture lifecycle methods.
+	// It reports the first runtime failure before the generation finishes joining.
+	OnTerminalError       func(error)
 	HunterID              string
 	Snaplen               int
 	Promiscuous           *bool
@@ -82,6 +88,7 @@ func New(config Config, mainCtx context.Context) *Manager {
 	m := &Manager{
 		captureOptions:    (capture.CaptureOptions{SourceNodeID: config.HunterID, Snaplen: config.Snaplen, Promiscuous: config.Promiscuous, ESPConfig: config.ESPConfig, ReassembleIPFragments: config.ReassembleIPFragments, FilterInstaller: config.FilterInstaller}).Clone(),
 		captureInterfaces: config.CaptureInterfaces,
+		onTerminalError:   config.OnTerminalError,
 		radiusPorts:       append([]uint16(nil), config.RADIUSPorts...),
 		hunterID:          config.HunterID,
 		interfaces:        append([]string(nil), config.Interfaces...),
@@ -175,6 +182,13 @@ func (m *Manager) prepareBuffer() error {
 }
 
 func (m *Manager) start(dynamicFilters []*management.Filter) error {
+	if m.captureDone != nil {
+		select {
+		case <-m.captureDone:
+		default:
+			return errors.New("packet capture is already running")
+		}
+	}
 	names, err := capture.NormalizeLiveInterfaceNames(m.interfaces)
 	if err != nil {
 		return err
@@ -216,6 +230,12 @@ func (m *Manager) start(dynamicFilters []*management.Filter) error {
 		devices = m.captureInterfaces()
 	}
 	ready := make(chan error, 1)
+	generation := &captureGeneration{ctx: m.captureCtx, done: make(chan struct{})}
+	m.resultMu.Lock()
+	generation.callback = m.onTerminalError
+	m.activeGeneration = generation
+	m.resultMu.Unlock()
+	m.captureDone = generation.done
 	// Source setup cannot inherit an earlier activation, including on failure.
 	m.activeCaptureEpoch.Store(nil)
 	options := m.captureOptions.Clone()
@@ -224,28 +244,31 @@ func (m *Manager) start(dynamicFilters []*management.Filter) error {
 			if epoch == "" {
 				return errors.New("capture activation epoch is unavailable")
 			}
+			m.resultMu.Lock()
+			defer m.resultMu.Unlock()
+			if m.activeGeneration != generation || generation.finished {
+				return errors.New("capture activation generation is no longer current")
+			}
 			m.activeCaptureEpoch.Store(&epoch)
 			return nil
 		}
 	}
-
-	// Create done channel to signal when capture goroutines exit
-	m.captureDone = make(chan struct{})
-	logger.Debug("Created new captureDone channel")
-
-	// Start capture in background
-	go func() {
-		defer close(m.captureDone) // Signal completion when all capture goroutines exit
-
-		// Use InitWithBuffer to avoid double-buffering. We pass m.packetBuffer
-		// directly so capture goroutines write to it, eliminating the intermediate
-		// copy that was causing packet drops. The forwarding manager reads directly
-		// from this buffer.
-		//
-		// By passing nil as the processor, we indicate that we own the buffer and
-		// will read from it externally (via the forwarding manager).
-		capture.InitWithBufferReady(m.captureCtx, devices, bpfFilter, m.packetBuffer, func(_ []layers.LinkType, err error) { ready <- err }, options)
-	}()
+	options.OnRuntimeError = func(err error) { m.reportGenerationError(generation, err) }
+	buffer := m.packetBuffer
+	// Bind ownership at launch; never close a later generation's channel or read
+	// replacement context/buffer fields from this goroutine.
+	go func(ctx context.Context, done chan struct{}, options capture.CaptureOptions) {
+		defer close(done)
+		var readySucceeded atomic.Bool
+		err := capture.InitWithBufferReadyChecked(ctx, devices, bpfFilter, buffer, func(_ []layers.LinkType, err error) {
+			readySucceeded.Store(err == nil)
+			ready <- err
+		}, options)
+		if readySucceeded.Load() && err != nil && !captureCancellationOnly(err) {
+			m.reportGenerationError(generation, err)
+		}
+		m.finishGeneration(generation)
+	}(generation.ctx, generation.done, options)
 
 	if err := <-ready; err != nil {
 		m.captureCancel()
@@ -586,4 +609,73 @@ func (m *Manager) CaptureBoundary() time.Time {
 		return time.Time{}
 	}
 	return time.Unix(0, n)
+}
+
+// captureGeneration is the local owner token, independent of optional physical
+// observation identity. All result fields are protected by Manager.resultMu.
+type captureGeneration struct {
+	ctx                context.Context
+	done               chan struct{}
+	callback           func(error)
+	reported, finished bool
+	callbackDone       chan struct{}
+}
+
+// SetTerminalErrorHandler affects future generations only. The callback must
+// not block or enter Start/Restart/Stop/Quiesce: those may be joining its owner.
+func (m *Manager) SetTerminalErrorHandler(callback func(error)) {
+	m.resultMu.Lock()
+	m.onTerminalError = callback
+	m.resultMu.Unlock()
+}
+func (m *Manager) reportGenerationError(generation *captureGeneration, err error) {
+	if err == nil {
+		return
+	}
+	m.resultMu.Lock()
+	if generation != m.activeGeneration || generation.finished || generation.reported {
+		m.resultMu.Unlock()
+		return
+	}
+	generation.reported = true
+	generation.callbackDone = make(chan struct{})
+	callback, done := generation.callback, generation.callbackDone
+	m.resultMu.Unlock()
+	defer close(done)
+	if callback != nil {
+		callback(err)
+	}
+}
+func (m *Manager) finishGeneration(generation *captureGeneration) {
+	m.resultMu.Lock()
+	generation.finished = true
+	callbackDone := generation.callbackDone
+	m.resultMu.Unlock()
+	// The shared reader calls synchronously; also protect against a concurrently
+	// reporting owner without holding the result lock while its callback finishes.
+	if callbackDone != nil {
+		<-callbackDone
+	}
+}
+func captureCancellationOnly(err error) bool {
+	if err == nil {
+		return false
+	}
+	switch wrapped := err.(type) {
+	case interface{ Unwrap() []error }:
+		causes := wrapped.Unwrap()
+		if len(causes) == 0 {
+			return false
+		}
+		for _, cause := range causes {
+			if !captureCancellationOnly(cause) {
+				return false
+			}
+		}
+		return true
+	case interface{ Unwrap() error }:
+		return captureCancellationOnly(wrapped.Unwrap())
+	default:
+		return err == context.Canceled || err == context.DeadlineExceeded
+	}
 }

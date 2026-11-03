@@ -299,7 +299,7 @@ func startTUISniffer(ctx context.Context, devices []pcaptypes.PcapInterface, fil
 		}
 	}, capture.CaptureOptions{ReassembleIPFragmentsWhen: IsVoIPModeEnabled})
 	if err != nil {
-		logger.Error("Packet capture configuration rejected", "error", err)
+		logger.Error("Packet capture failed", "error", err)
 		if program != nil {
 			program.Send(CaptureCompleteMsg{Err: err})
 		}

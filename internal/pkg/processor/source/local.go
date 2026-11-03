@@ -699,6 +699,14 @@ func (s *LocalSource) Start(ctx context.Context) (result error) {
 			pb.Close()
 		}
 		s.wg.Wait()
+		// Every capture generation and early fault callback has joined. Keep
+		// the first genuine cause ahead of its induced cancellation, including
+		// an error reported during final attachment cleanup.
+		select {
+		case failure := <-s.captureError:
+			result = failure
+		default:
+		}
 		s.closeSMS()
 		s.radiusProcessor.Close()
 		close(s.batches)
@@ -776,11 +784,6 @@ func (s *LocalSource) Start(ctx context.Context) (result error) {
 
 	// Wait for context cancellation
 	<-s.ctx.Done()
-	select {
-	case result = <-s.captureError:
-	default:
-	}
-
 	logger.Info("LocalSource stopped",
 		"packets_captured", s.stats.packetsCaptured.Load(),
 		"packets_forwarded", s.stats.packetsForwarded.Load(),
@@ -809,22 +812,50 @@ func (s *LocalSource) capturePackets(ctx context.Context, filter string, done ch
 		devices = s.config.CaptureInterfaces()
 	}
 
-	// Use InitWithBuffer to capture packets into our buffer
-	// nil processor means we own the buffer and read from it externally
-	started := false
-	capture.InitWithBufferReady(ctx, devices, filter, s.packetBuffer.Load(), func(links []layers.LinkType, err error) {
-		started = err == nil
-		ready <- captureStartResult{links: links, err: err}
-	}, capture.CaptureOptions{SourceNodeID: s.SourceID(), Snaplen: s.config.Snaplen, ReassembleIPFragments: s.config.ProtocolMode == "voip", FilterInstaller: s.config.FilterInstaller})
-	if started && ctx.Err() == nil {
+	// This callback must not enter source lifecycle locks: capture can report
+	// while startup/replacement is holding them and waiting for this owner.
+	reportFault := func(err error) {
+		if err == nil {
+			return
+		}
 		select {
-		case s.captureError <- errors.New("local capture stopped unexpectedly"):
+		case s.captureError <- err:
 		default:
 		}
 		if s.cancel != nil {
 			s.cancel()
 		}
 	}
+	started := false
+	err := capture.InitWithBufferReadyChecked(ctx, devices, filter, s.packetBuffer.Load(), func(links []layers.LinkType, err error) {
+		started = err == nil
+		ready <- captureStartResult{links: links, err: err}
+	}, capture.CaptureOptions{SourceNodeID: s.SourceID(), Snaplen: s.config.Snaplen, ReassembleIPFragments: s.config.ProtocolMode == "voip", FilterInstaller: s.config.FilterInstaller, OnRuntimeError: reportFault})
+	if !started {
+		return
+	} // Startup owner receives the checked, redacted cause.
+	if err != nil {
+		reportFault(err)
+		return
+	}
+	if ctx.Err() != nil {
+		return
+	} // Intentional stop or joined old generation.
+	allOffline := len(devices) > 0
+	for _, device := range devices {
+		offline, ok := device.(interface{ IsOffline() bool })
+		if !ok || !offline.IsOffline() {
+			allOffline = false
+			break
+		}
+	}
+	if allOffline {
+		// Clean EOF ends this reader generation, not its external buffer owner.
+		// Keep queued packets available for batching and policy replacement
+		// until the caller stops the source.
+		return
+	}
+	reportFault(errors.New("local capture stopped unexpectedly"))
 }
 
 type captureStartResult struct {
@@ -847,7 +878,7 @@ func (s *LocalSource) startCaptureLocked(filter string) error {
 	if result.err != nil {
 		s.captureCancel()
 		<-s.captureDone
-		return errors.New("local capture could not install the requested policy")
+		return fmt.Errorf("local capture could not install the requested policy: %w", result.err)
 	}
 	s.captureLinks = append([]layers.LinkType(nil), result.links...)
 	s.config.BPFFilter = filter

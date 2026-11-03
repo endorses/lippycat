@@ -308,7 +308,7 @@ func (p *Processor) Start(ctx context.Context) (startErr error) {
 		go func() {
 			defer p.wg.Done()
 			if err := localSource.Start(p.ctx); err != nil {
-				localFailure <- errors.New("local capture startup or runtime failed")
+				localFailure <- fmt.Errorf("local capture startup or runtime failed: %w", err)
 				p.cancel()
 			}
 		}()
@@ -325,11 +325,14 @@ func (p *Processor) Start(ctx context.Context) (startErr error) {
 
 	// Wait for shutdown signal, then run consolidated cleanup
 	<-p.ctx.Done()
+	// Join the local owner before reading its final cause. Caller cancellation
+	// can race a reader fault whose attachment cleanup has not finished yet.
+	shutdownErr := p.Shutdown()
 	select {
 	case err := <-localFailure:
-		return errors.Join(err, p.Shutdown())
+		return errors.Join(err, shutdownErr)
 	default:
-		return p.Shutdown()
+		return shutdownErr
 	}
 }
 

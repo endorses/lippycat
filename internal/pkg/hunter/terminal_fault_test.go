@@ -72,7 +72,7 @@ func TestHunterTerminalRetentionFaultReturnsAfterCaptureCleanup(t *testing.T) {
 			release := sync.OnceFunc(func() { close(attachment.release) })
 			t.Cleanup(release)
 			h.captureManager = huntercapture.New(huntercapture.Config{BufferSize: 8, FilterInstaller: lifecycleFilterInstaller{attachment}, CaptureInterfaces: func() []pcaptypes.PcapInterface {
-				return []pcaptypes.PcapInterface{&lifecycleCaptureInterface{path: file.Name()}}
+				return []pcaptypes.PcapInterface{lifecycleOfflineCapture(file.Name(), attachment)}
 			}}, context.Background())
 			h.filterManager = filtering.New("edge", h.captureManager, h)
 			done := make(chan error, 1)
@@ -438,7 +438,7 @@ func TestHunterTerminalReliableQuiesceDeadlinePreservesCaptureJoin(t *testing.T)
 	attachment := &lifecycleAttachment{entered: make(chan struct{}), release: make(chan struct{}), cancel: func() {}}
 	release := sync.OnceFunc(func() { close(attachment.release) })
 	h.captureManager = huntercapture.New(huntercapture.Config{BufferSize: 8, FilterInstaller: lifecycleFilterInstaller{attachment}, CaptureInterfaces: func() []pcaptypes.PcapInterface {
-		return []pcaptypes.PcapInterface{&lifecycleCaptureInterface{path: file.Name()}}
+		return []pcaptypes.PcapInterface{lifecycleOfflineCapture(file.Name(), attachment)}
 	}}, context.Background())
 	h.filterManager = filtering.New("edge", h.captureManager, h)
 	runContext, cancelRun := context.WithCancel(context.Background())

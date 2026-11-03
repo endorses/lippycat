@@ -185,7 +185,7 @@ func sniffConfiguredWithVirtualInterface(cmd *cobra.Command, args []string, radi
 		}
 		if len(files) == 0 {
 			capture.StartLiveSniffer(interfaces, effectiveFilter, func(devices []pcaptypes.PcapInterface, filter string) {
-				capture.RunWithSignalHandler(devices, filter, processor(pipeline.SourceLiveCapture))
+				runErr = capture.RunWithSignalHandlerChecked(devices, filter, processor(pipeline.SourceLiveCapture))
 			})
 		} else {
 			opts := replayOptionsForSession(sniffReplayOptions(), logSession)

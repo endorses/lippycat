@@ -68,15 +68,26 @@ func TestHunterConcurrentCloseSharesOriginalFailure(t *testing.T) {
 }
 
 type lifecycleCaptureInterface struct {
-	path   string
-	handle *pcap.Handle
+	path    string
+	handle  *pcap.Handle
+	offline bool
 }
 
 func (i *lifecycleCaptureInterface) Name() string                  { return "lifecycle-source" }
+func (i *lifecycleCaptureInterface) IsOffline() bool               { return i.offline }
 func (i *lifecycleCaptureInterface) Handle() (*pcap.Handle, error) { return i.handle, nil }
 func (i *lifecycleCaptureInterface) SetHandle() (err error) {
 	i.handle, err = pcap.OpenOffline(i.path)
 	return err
+}
+
+// lifecycleOfflineCapture uses an offline backing file for the synthetic admission
+// attachment. Classification changes only after activation: no real offline
+// source is given socket admission, and EOF is benign for the cleanup fixture.
+func lifecycleOfflineCapture(path string, attachment *lifecycleAttachment) *lifecycleCaptureInterface {
+	source := &lifecycleCaptureInterface{path: path}
+	attachment.activate = func() { source.offline = true }
+	return source
 }
 
 type lifecycleFilterInstaller struct{ attachment *lifecycleAttachment }
@@ -89,9 +100,15 @@ type lifecycleAttachment struct {
 	entered, release chan struct{}
 	once             sync.Once
 	cancel           func()
+	activate         func()
 }
 
-func (*lifecycleAttachment) Activate() error { return nil }
+func (a *lifecycleAttachment) Activate() error {
+	if a.activate != nil {
+		a.activate()
+	}
+	return nil
+}
 func (a *lifecycleAttachment) Close() error {
 	a.once.Do(func() { a.cancel(); close(a.entered) })
 	<-a.release
@@ -115,7 +132,7 @@ func TestHunterStartRetainsStoreUntilCaptureOwnerActuallyExits(t *testing.T) {
 	release := sync.OnceFunc(func() { close(attachment.release) })
 	t.Cleanup(release)
 	h.captureManager = huntercapture.New(huntercapture.Config{BufferSize: 8, FilterInstaller: lifecycleFilterInstaller{attachment}, CaptureInterfaces: func() []pcaptypes.PcapInterface {
-		return []pcaptypes.PcapInterface{&lifecycleCaptureInterface{path: file.Name()}}
+		return []pcaptypes.PcapInterface{lifecycleOfflineCapture(file.Name(), attachment)}
 	}}, context.Background())
 	h.filterManager = filtering.New("edge", h.captureManager, h)
 	finished := make(chan error, 1)

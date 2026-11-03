@@ -71,6 +71,15 @@ func StartOfflineSnifferOrdered(readFiles []string, filter string, startSniffer 
 // This is the common pattern used by hunt, sniff, and sniff voip commands
 func RunWithSignalHandler(devices []pcaptypes.PcapInterface, filter string,
 	processor func(<-chan PacketInfo), options ...CaptureOptions) {
+	if err := RunWithSignalHandlerChecked(devices, filter, processor, options...); err != nil {
+		logger.Error("Packet capture failed", "error", err)
+	}
+}
+
+// RunWithSignalHandlerChecked joins the checked capture result before returning
+// its original failure to the command owner. Signals remain graceful shutdown.
+func RunWithSignalHandlerChecked(devices []pcaptypes.PcapInterface, filter string,
+	processor func(<-chan PacketInfo), options ...CaptureOptions) error {
 
 	// Create cancellable context for capture
 	ctx, cancel := context.WithCancel(context.Background())
@@ -82,15 +91,14 @@ func RunWithSignalHandler(devices []pcaptypes.PcapInterface, filter string,
 
 	// Channel to signal when capture exits (for early exit on capture failure)
 	captureDone := make(chan struct{})
+	var captureErr error
 
 	// Run capture in background (like hunter nodes do)
 	go func() {
 		defer close(captureDone)
-		if err := InitWithContextAndTelemetryChecked(ctx, devices, filter, func(ch <-chan PacketInfo, _ *TCPAssembler) {
+		captureErr = InitWithContextAndTelemetryChecked(ctx, devices, filter, func(ch <-chan PacketInfo, _ *TCPAssembler) {
 			processor(ch)
-		}, nil, nil, nil, options...); err != nil {
-			logger.Error("Packet capture configuration rejected", "error", err)
-		}
+		}, nil, nil, nil, options...)
 	}()
 
 	// Wait for signal OR capture completion (e.g., all captures failed)
@@ -105,6 +113,7 @@ func RunWithSignalHandler(devices []pcaptypes.PcapInterface, filter string,
 
 	// Give a brief moment for graceful cleanup (like hunt nodes do)
 	time.Sleep(constants.SnifferCleanupTimeout)
+	return captureErr
 }
 
 // checkCapturePermissions validates that we can open capture handles on all devices

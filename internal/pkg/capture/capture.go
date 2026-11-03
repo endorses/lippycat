@@ -660,6 +660,13 @@ func (pb *PacketBuffer) CloseInputs() {
 // preserves original fragments so validation and packet sinks see captured bytes.
 // Dedicated VoIP capture opts into reassembly for SIP messages exceeding the MTU.
 type CaptureOptions struct {
+	// OnRuntimeError receives the first genuine failure after readiness, before
+	// fault logging or fault-induced generation cancellation. Read failures are
+	// reported before reader cleanup; cleanup failures follow the failing cleanup
+	// operation. It runs without capture handle locks and must not block or wait
+	// for capture shutdown.
+	OnRuntimeError func(error)
+
 	// SourceNodeID opts into local physical capture provenance. Empty preserves
 	// unscoped capture. Each activation gets a new epoch, not a delivery session.
 	SourceNodeID string
@@ -765,17 +772,31 @@ func InitWithBufferReady(ctx context.Context, ifaces []pcaptypes.PcapInterface, 
 	if ready == nil {
 		return
 	}
-	resolved, err := resolveIPv4CaptureOptions(options)
+	if err := InitWithBufferReadyChecked(ctx, ifaces, filter, buffer, ready, options...); err != nil {
+		logger.Error("Packet capture failed", "error", err)
+	}
+}
+
+// InitWithBufferReadyChecked preserves the readiness gate and returns the first
+// runtime failure only after all readers and cancellation watchers have joined.
+// Post-activation cancellation and clean offline EOF return nil; readiness is
+// reported exactly once, and the caller retains ownership of buffer.
+func InitWithBufferReadyChecked(ctx context.Context, ifaces []pcaptypes.PcapInterface, filter string, buffer *PacketBuffer, ready func([]layers.LinkType, error), options ...CaptureOptions) error {
+	if ready == nil {
+		return errors.New("capture readiness callback is required")
+	}
+	resolved, err := resolveIPv4CaptureOptions(cloneCaptureOptions(options))
 	if err != nil {
-		ready(nil, newStartupError("", "resolve IPv4 defragmentation configuration", err, "invalid reassembly configuration"))
-		return
+		failure := newStartupError("", "resolve IPv4 defragmentation configuration", err, "invalid reassembly configuration")
+		ready(nil, failure)
+		return failure
 	}
 	if len(ifaces) == 0 {
-		ready(nil, errors.New("capture requires at least one interface"))
-		return
+		failure := errors.New("capture requires at least one interface")
+		ready(nil, failure)
+		return failure
 	}
-	// Startup errors are delivered to ready before this call returns.
-	initWithBufferAndTelemetryReady(ctx, ifaces, filter, buffer, nil, nil, nil, ready, resolved...)
+	return initWithBufferAndTelemetryReady(ctx, ifaces, filter, buffer, nil, nil, nil, ready, resolved...)
 }
 
 func resolveIPv4CaptureOptions(options []CaptureOptions) ([]CaptureOptions, error) {
@@ -821,6 +842,30 @@ func initWithBufferAndTelemetryReady(ctx context.Context, ifaces []pcaptypes.Pca
 	}
 	ctx, cancelGeneration := context.WithCancel(ctx)
 	defer cancelGeneration()
+	var activatedGeneration atomic.Bool
+	var runtimeMu sync.Mutex
+	var runtimeErr error
+	var onRuntimeError func(error)
+	if len(options) > 0 {
+		onRuntimeError = options[len(options)-1].OnRuntimeError
+	}
+	reportRuntimeError := func(err error) {
+		if err == nil {
+			return
+		}
+		runtimeMu.Lock()
+		if runtimeErr != nil {
+			runtimeMu.Unlock()
+			return
+		}
+		runtimeErr = err
+		runtimeMu.Unlock()
+		if onRuntimeError != nil {
+			onRuntimeError(err)
+		}
+		cancelGeneration()
+	}
+	runtimeResult := func() error { runtimeMu.Lock(); defer runtimeMu.Unlock(); return runtimeErr }
 	requestedSnaplen := 0
 	if len(options) > 0 {
 		requestedSnaplen = options[len(options)-1].Snaplen
@@ -846,7 +891,6 @@ func initWithBufferAndTelemetryReady(ctx context.Context, ifaces []pcaptypes.Pca
 		return reportReady(nil, err)
 	}
 	installer := captureFilterInstaller(options)
-	requireAllReaders := ready != nil || installer != nil
 	packetBuffer := buffer
 	telemetry := newTelemetryCollector(telemetryCallback)
 	telemetry.admission = captureAdmissionStatus(options)
@@ -1000,6 +1044,7 @@ func initWithBufferAndTelemetryReady(ctx context.Context, ifaces []pcaptypes.Pca
 				reportFailure(errors.New("capture source argument index exceeds uint32"))
 				return
 			}
+			workerOptions[len(workerOptions)-1].OnRuntimeError = reportRuntimeError
 			workerOptions[len(workerOptions)-1].sourceIndex = uint32(sourceIndex)
 			workerOptions[len(workerOptions)-1].domainState = domainState
 			if sourceScopes != nil {
@@ -1087,14 +1132,21 @@ func initWithBufferAndTelemetryReady(ctx context.Context, ifaces []pcaptypes.Pca
 			captureSuccessCount.Add(1)
 			var handleMu sync.Mutex
 			var attachment PreparedFilter
+			activated := false
 			defer func() {
 				handleMu.Lock()
-				defer handleMu.Unlock()
 				handle.Close()
+				var closeErr error
 				if attachment != nil {
-					if err := attachment.Close(); err != nil {
-						logger.Error("Close socket admission", "interface", pif.Name(), "error", err)
+					closeErr = attachment.Close()
+				}
+				handleMu.Unlock()
+				if closeErr != nil {
+					failure := newRuntimeError(pif.Name(), "close socket admission", closeErr)
+					if activated || activatedGeneration.Load() {
+						reportRuntimeError(failure)
 					}
+					logger.Error("Close socket admission", "interface", pif.Name(), "error", failure)
 				}
 			}()
 			attachment, err = prepareCaptureFilter(ctx, handle, pif.Name(), filter, installer)
@@ -1108,6 +1160,7 @@ func initWithBufferAndTelemetryReady(ctx context.Context, ifaces []pcaptypes.Pca
 			startup <- startupResult{link: handle.LinkType(), attachment: attachment}
 			select {
 			case <-startGate:
+				activated = true
 			case <-ctx.Done():
 				return
 			}
@@ -1135,14 +1188,12 @@ func initWithBufferAndTelemetryReady(ctx context.Context, ifaces []pcaptypes.Pca
 						packetBuffer,
 					)
 				}
-				handle.Close() // This will cause packetSource.Packets() channel to close
+				handle.Close() // Unblock the checked reader; cancellation is not a source fault.
 			}()
 
-			captureFromPreparedHandle(ctx, pif, handle, packetBuffer, domainState.ipv4, domainState.ipv6, telemetry, &handleMu, workerOptions...)
-			// Managed live capture requires every configured reader. Offline EOF
-			// is normal completion and must not truncate another input file.
-			if requireAllReaders && !offlineInput && ctx.Err() == nil {
-				cancelGeneration()
+			if err := captureFromPreparedHandle(ctx, pif, handle, packetBuffer, domainState.ipv4, domainState.ipv6, telemetry, &handleMu, workerOptions...); err != nil {
+				reportRuntimeError(err)
+				logger.Error("Capture source failed", "error", err)
 			}
 			close(captureDone)
 			<-cancelWatcherDone
@@ -1187,8 +1238,9 @@ func initWithBufferAndTelemetryReady(ctx context.Context, ifaces []pcaptypes.Pca
 			return reportReady(nil, newStartupError("", "publish capture activation", err))
 		}
 	}
-	close(startGate)
 	reportReady(links, nil)
+	activatedGeneration.Store(true)
+	close(startGate)
 
 	// If packetProcessor is provided, start it in a goroutine
 	// If nil, the caller is responsible for reading from buffer.Receive()
@@ -1228,7 +1280,7 @@ func initWithBufferAndTelemetryReady(ctx context.Context, ifaces []pcaptypes.Pca
 		// need completion to mean every reader and handle has stopped. There is
 		// no processor to wait for on this path: its WaitGroup is already done.
 		<-captureFinishedCh
-		return nil
+		return runtimeResult()
 	}
 
 	shutdownCh := make(chan struct{})
@@ -1256,29 +1308,32 @@ func initWithBufferAndTelemetryReady(ctx context.Context, ifaces []pcaptypes.Pca
 	// Wait for either completion, shutdown, or capture finish
 	select {
 	case <-done:
-		// Completed normally (before or after shutdown)
-		return nil
+		// A consumer can finish early. Stop and join every source before
+		// returning its result or releasing capture-owned state.
+		cancelGeneration()
+		<-captureFinishedCh
+		return runtimeResult()
 	case <-captureFinishedCh:
 		// All captures finished - wait for processor to drain
 		select {
 		case <-done:
-			return nil
+			return runtimeResult()
 		case <-time.After(500 * time.Millisecond):
 			// Force exit if processor doesn't finish quickly
-			return nil
+			return runtimeResult()
 		}
 	case <-shutdownCh:
 		// Shutdown started, now wait with timeout for processor to finish draining
 		select {
 		case <-done:
 			// Processor finished draining
-			return nil
+			return runtimeResult()
 		case <-time.After(2 * time.Second):
 			// Force exit after timeout
 			if packetProcessor != nil {
 				logger.Warn("Forcing shutdown after drain timeout", "timeout", "2s")
 			}
-			return nil
+			return runtimeResult()
 		}
 	}
 }
@@ -1322,17 +1377,23 @@ func captureFromInterface(ctx context.Context, iface pcaptypes.PcapInterface, fi
 		logger.Error("Error setting BPF filter", "interface", iface.Name())
 		return
 	}
-	captureFromPreparedHandle(ctx, iface, handle, buffer, defragmenter, v6defragmenter, telemetry, handleMu, options...)
+	if err := captureFromPreparedHandle(ctx, iface, handle, buffer, defragmenter, v6defragmenter, telemetry, handleMu, options...); err != nil {
+		logger.Error("Capture source failed", "error", err)
+	}
 }
 
-func captureFromPreparedHandle(ctx context.Context, iface pcaptypes.PcapInterface, handle *pcap.Handle, buffer *PacketBuffer, defragmenter *IPv4Defragmenter, v6defragmenter *IPv6Defragmenter, telemetry *telemetryCollector, handleMu *sync.Mutex, options ...CaptureOptions) {
+func captureFromPreparedHandle(ctx context.Context, iface pcaptypes.PcapInterface, handle *pcap.Handle, buffer *PacketBuffer, defragmenter *IPv4Defragmenter, v6defragmenter *IPv6Defragmenter, telemetry *telemetryCollector, handleMu *sync.Mutex, options ...CaptureOptions) error {
+	return captureFromPreparedReader(ctx, iface, handle, buffer, defragmenter, v6defragmenter, telemetry, handleMu, nil, options...)
+}
+
+func captureFromPreparedReader(ctx context.Context, iface pcaptypes.PcapInterface, handle *pcap.Handle, buffer *PacketBuffer, defragmenter *IPv4Defragmenter, v6defragmenter *IPv6Defragmenter, telemetry *telemetryCollector, handleMu *sync.Mutex, reader capturePacketReader, options ...CaptureOptions) error {
 	// LinkType does not synchronize with pcap.Close. Snapshot it before reading
 	// packets, under the same lock as the cancellation watcher, and reuse it
 	// after shutdown may have closed the handle.
 	handleMu.Lock()
 	if ctx.Err() != nil {
 		handleMu.Unlock()
-		return
+		return nil
 	}
 	sourceLinkType := handle.LinkType()
 	handleMu.Unlock()
@@ -1343,7 +1404,9 @@ func captureFromPreparedHandle(ctx context.Context, iface pcaptypes.PcapInterfac
 		sourceScope = options[len(options)-1].sourceScope
 		espConfig = options[len(options)-1].ESPConfig
 	}
-	packetSource := gopacket.NewPacketSource(handle, sourceLinkType)
+	if reader == nil {
+		reader = gopacket.NewPacketSource(handle, sourceLinkType)
+	}
 	offlineInput := false
 	if source, ok := iface.(interface{ IsOffline() bool }); ok {
 		offlineInput = source.IsOffline()
@@ -1462,231 +1525,205 @@ func captureFromPreparedHandle(ctx context.Context, iface pcaptypes.PcapInterfac
 		}
 	}()
 
-	// Use a goroutine to read packets and forward them to a channel
-	packetCh := packetSource.Packets()
-
-	for {
-		// Check context cancellation with priority BEFORE attempting to read packets
-		// This ensures we exit promptly when Restart() is called
-		select {
-		case <-ctx.Done():
-			logger.Debug("Packet loop received context cancellation (priority check)", "interface", iface.Name())
-			// Flush remaining local count before exit
-			if lc := localCount.Load(); lc > 0 {
-				packetCount.Add(lc)
-				localCount.Store(0)
-			}
-			return
-		default:
+	defer func() {
+		if n := localCount.Swap(0); n > 0 {
+			packetCount.Add(n)
 		}
+	}()
+	for {
+		packet, readErr := nextCapturePacket(ctx, reader, iface.Name(), offlineInput)
+		if readErr != nil {
+			if len(options) > 0 && options[len(options)-1].OnRuntimeError != nil {
+				options[len(options)-1].OnRuntimeError(readErr)
+			}
+			return readErr
+		}
+		if packet == nil {
+			return nil
+		}
+		// A derived view changes only this record's link type. The next
+		// packet starts with the capture backend's original representation.
+		linkType := sourceLinkType
+		observationScope := originalRecordScope(sourceScope, packet)
+		var originalLiveIndex uint32
+		if !offlineInput {
+			originalLiveIndex = cookedInterfaceIndex(packet)
+			stampLiveInterfaceIndex(packet, originalLiveIndex)
+		}
+		if observer, ok := captureFilterInstaller(options).(interface {
+			RecordObservedPacket(string, []byte)
+		}); ok && packet.Metadata().Length == len(packet.Data()) && packet.Metadata().CaptureLength == packet.Metadata().Length {
+			observer.RecordObservedPacket(iface.Name(), packet.Data())
+		}
+		if offlineInput {
+			// Ordinary visible records also advance fragment expiry; sweep
+			// cadence must not extend an expired datagram's admission window.
+			defragmenter.AdvanceTime(packet.Metadata().Timestamp)
+			v6defragmenter.AdvanceTime(packet.Metadata().Timestamp)
+			if lastOfflineSweep.IsZero() || packet.Metadata().Timestamp.Sub(lastOfflineSweep) >= defragmenter.config.SweepInterval {
+				defragmenter.DiscardOlderThan(packet.Metadata().Timestamp.Add(-defragmenter.config.StaleAge))
+				lastOfflineSweep = packet.Metadata().Timestamp
+			}
+		}
+		fragmented := isIPFragment(packet)
+		atomicFragment := outerIPv6FragmentLayer(packet)
+		atomic := atomicFragment != nil && atomicFragment.FragmentOffset == 0 && !atomicFragment.MoreFragments
+		reassemble := false
+		if fragmented && len(options) > 0 {
+			option := options[len(options)-1]
+			reassemble = option.ReassembleIPFragments
+			if option.ReassembleIPFragmentsWhen != nil {
+				reassemble = option.ReassembleIPFragmentsWhen()
+			}
+		}
+		if fragmented {
+			if packet.Layer(layers.LayerTypeIPv4) != nil {
+				telemetry.observeFragment(iface.Name(), true, reassemble)
+			} else if frag, ok := packet.Layer(layers.LayerTypeIPv6Fragment).(*layers.IPv6Fragment); ok {
+				telemetry.observeFragment(iface.Name(), false, reassemble && (atomic || frag.NextHeader != layers.IPProtocolESP))
+			}
+		}
+		if fragmented && !reassemble {
+			// Preserve even noninitial fragments: their service ports are unknown.
+			// Do not decapsulate them into apparently complete RADIUS messages.
+			fragmentsReceived.Add(1)
+		} else {
+			// Handle IPv4 fragmentation - reassemble fragmented packets
+			// This is critical for SIP messages that exceed MTU (>1500 bytes)
+			// Without reassembly, the second fragment (containing SDP with media ports)
+			// would be dropped, causing RTP-only calls
+			if ipLayer := packet.Layer(layers.LayerTypeIPv4); ipLayer != nil {
+				ip4 := ipLayer.(*layers.IPv4)
+				// Check if this is a fragment (more fragments flag or non-zero offset)
+				if ip4.Flags&layers.IPv4MoreFragments != 0 || ip4.FragOffset > 0 {
+					fragmentsReceived.Add(1)
 
-		// Now read packets (non-blocking select to ensure ctx.Done() is checked frequently)
-		select {
-		case <-ctx.Done():
-			logger.Debug("Packet loop received context cancellation (select check)", "interface", iface.Name())
-			// Flush remaining local count before exit
-			if lc := localCount.Load(); lc > 0 {
-				packetCount.Add(lc)
-				localCount.Store(0)
-			}
-			return
-		case packet, ok := <-packetCh:
-			if !ok {
-				logger.Info("Capture: packet channel closed unexpectedly",
-					"interface", iface.Name(),
-					"packets_processed", packetCount.Load()+localCount.Load())
-				// Channel closed, flush and exit
-				if lc := localCount.Load(); lc > 0 {
-					packetCount.Add(lc)
-					localCount.Store(0)
+					// Feed fragment to defragmenter
+					var reassembledIP *layers.IPv4
+					var err error
+					if offlineInput {
+						reassembledIP, err = defragmenter.DefragIPv4WithTimestamp(ip4, packet.Metadata().Timestamp)
+					} else {
+						reassembledIP, err = defragmenter.DefragIPv4(ip4)
+					}
+					if err != nil {
+						logger.Debug("IPv4 defragmentation error",
+							"error", err,
+							"src", ip4.SrcIP,
+							"dst", ip4.DstIP,
+							"id", ip4.Id)
+						continue // Skip this fragment
+					}
+					if reassembledIP == nil {
+						// Still waiting for more fragments - don't forward yet
+						continue
+					}
+
+					// Successfully reassembled - rebuild the packet
+					packetsReassembled.Add(1)
+					logger.Debug("IPv4 packet reassembled",
+						"src", reassembledIP.SrcIP,
+						"dst", reassembledIP.DstIP,
+						"payload_len", len(reassembledIP.Payload))
+
+					// Rebuild packet from reassembled IP layer
+					packet = rebuildReassembledPacket(packet, reassembledIP, linkType)
 				}
-				return
 			}
 
-			// A derived view changes only this record's link type. The next
-			// packet starts with the capture backend's original representation.
-			linkType := sourceLinkType
-			observationScope := originalRecordScope(sourceScope, packet)
-			var originalLiveIndex uint32
-			if !offlineInput {
-				originalLiveIndex = cookedInterfaceIndex(packet)
-				stampLiveInterfaceIndex(packet, originalLiveIndex)
-			}
-			if observer, ok := captureFilterInstaller(options).(interface {
-				RecordObservedPacket(string, []byte)
-			}); ok && packet.Metadata().Length == len(packet.Data()) && packet.Metadata().CaptureLength == packet.Metadata().Length {
-				observer.RecordObservedPacket(iface.Name(), packet.Data())
-			}
-			if offlineInput {
-				// Ordinary visible records also advance fragment expiry; sweep
-				// cadence must not extend an expired datagram's admission window.
-				defragmenter.AdvanceTime(packet.Metadata().Timestamp)
-				v6defragmenter.AdvanceTime(packet.Metadata().Timestamp)
-				if lastOfflineSweep.IsZero() || packet.Metadata().Timestamp.Sub(lastOfflineSweep) >= defragmenter.config.SweepInterval {
-					defragmenter.DiscardOlderThan(packet.Metadata().Timestamp.Add(-defragmenter.config.StaleAge))
-					lastOfflineSweep = packet.Metadata().Timestamp
-				}
-			}
-			fragmented := isIPFragment(packet)
-			atomicFragment := outerIPv6FragmentLayer(packet)
-			atomic := atomicFragment != nil && atomicFragment.FragmentOffset == 0 && !atomicFragment.MoreFragments
-			reassemble := false
-			if fragmented && len(options) > 0 {
-				option := options[len(options)-1]
-				reassemble = option.ReassembleIPFragments
-				if option.ReassembleIPFragmentsWhen != nil {
-					reassemble = option.ReassembleIPFragmentsWhen()
-				}
-			}
-			if fragmented {
-				if packet.Layer(layers.LayerTypeIPv4) != nil {
-					telemetry.observeFragment(iface.Name(), true, reassemble)
-				} else if frag, ok := packet.Layer(layers.LayerTypeIPv6Fragment).(*layers.IPv6Fragment); ok {
-					telemetry.observeFragment(iface.Name(), false, reassemble && (atomic || frag.NextHeader != layers.IPProtocolESP))
-				}
-			}
-			if fragmented && !reassemble {
-				// Preserve even noninitial fragments: their service ports are unknown.
-				// Do not decapsulate them into apparently complete RADIUS messages.
-				fragmentsReceived.Add(1)
-			} else {
-				// Handle IPv4 fragmentation - reassemble fragmented packets
-				// This is critical for SIP messages that exceed MTU (>1500 bytes)
-				// Without reassembly, the second fragment (containing SDP with media ports)
-				// would be dropped, causing RTP-only calls
-				if ipLayer := packet.Layer(layers.LayerTypeIPv4); ipLayer != nil {
-					ip4 := ipLayer.(*layers.IPv4)
-					// Check if this is a fragment (more fragments flag or non-zero offset)
-					if ip4.Flags&layers.IPv4MoreFragments != 0 || ip4.FragOffset > 0 {
+			// Handle plain IPv6 fragmentation. gopacket has no IPv6 defragmenter,
+			// so a fragmented IPv6 datagram (e.g. a large SIP INVITE on an
+			// IMS/VXLAN tunnel) arrives with its transport header stranded behind
+			// the Fragment extension header and would otherwise be dropped.
+			// ESP-encapsulated IPv6 fragments are left to decapsulateIPv6FragmentESP
+			// below; only non-ESP fragments are reassembled here.
+			if fragLayer := packet.Layer(layers.LayerTypeIPv6Fragment); fragLayer != nil && fragLayer == outerIPv6FragmentLayer(packet) {
+				if frag, ok := fragLayer.(*layers.IPv6Fragment); ok && (frag.NextHeader != layers.IPProtocolESP || atomic) {
+					if ip6Layer := packet.Layer(layers.LayerTypeIPv6); ip6Layer != nil {
+						ip6 := ip6Layer.(*layers.IPv6)
 						fragmentsReceived.Add(1)
 
-						// Feed fragment to defragmenter
-						var reassembledIP *layers.IPv4
+						var reassembledIP6 *layers.IPv6
 						var err error
 						if offlineInput {
-							reassembledIP, err = defragmenter.DefragIPv4WithTimestamp(ip4, packet.Metadata().Timestamp)
+							reassembledIP6, err = v6defragmenter.DefragIPv6WithTimestamp(ip6, frag, packet.Metadata().Timestamp)
 						} else {
-							reassembledIP, err = defragmenter.DefragIPv4(ip4)
+							reassembledIP6, err = v6defragmenter.DefragIPv6(ip6, frag)
 						}
 						if err != nil {
-							logger.Debug("IPv4 defragmentation error",
+							logger.Debug("IPv6 defragmentation error",
 								"error", err,
-								"src", ip4.SrcIP,
-								"dst", ip4.DstIP,
-								"id", ip4.Id)
+								"src", ip6.SrcIP,
+								"dst", ip6.DstIP,
+								"id", frag.Identification)
 							continue // Skip this fragment
 						}
-						if reassembledIP == nil {
+						if reassembledIP6 == nil {
 							// Still waiting for more fragments - don't forward yet
 							continue
 						}
 
 						// Successfully reassembled - rebuild the packet
 						packetsReassembled.Add(1)
-						logger.Debug("IPv4 packet reassembled",
-							"src", reassembledIP.SrcIP,
-							"dst", reassembledIP.DstIP,
-							"payload_len", len(reassembledIP.Payload))
+						logger.Debug("IPv6 packet reassembled",
+							"src", reassembledIP6.SrcIP,
+							"dst", reassembledIP6.DstIP,
+							"payload_len", len(reassembledIP6.Payload))
 
-						// Rebuild packet from reassembled IP layer
-						packet = rebuildReassembledPacket(packet, reassembledIP, linkType)
+						packet = rebuildReassembledIPv6Packet(packet, reassembledIP6, linkType)
 					}
 				}
+			}
 
-				// Handle plain IPv6 fragmentation. gopacket has no IPv6 defragmenter,
-				// so a fragmented IPv6 datagram (e.g. a large SIP INVITE on an
-				// IMS/VXLAN tunnel) arrives with its transport header stranded behind
-				// the Fragment extension header and would otherwise be dropped.
-				// ESP-encapsulated IPv6 fragments are left to decapsulateIPv6FragmentESP
-				// below; only non-ESP fragments are reassembled here.
-				if fragLayer := packet.Layer(layers.LayerTypeIPv6Fragment); fragLayer != nil && fragLayer == outerIPv6FragmentLayer(packet) {
-					if frag, ok := fragLayer.(*layers.IPv6Fragment); ok && (frag.NextHeader != layers.IPProtocolESP || atomic) {
-						if ip6Layer := packet.Layer(layers.LayerTypeIPv6); ip6Layer != nil {
-							ip6 := ip6Layer.(*layers.IPv6)
-							fragmentsReceived.Add(1)
+			// Handle VXLAN decapsulation - extract the inner Ethernet frame so all
+			// downstream processing (SIP detection, RTP correlation, etc.) sees the
+			// real traffic rather than the VXLAN tunnel wrapper.
+			if inner, ok := decapsulateVXLAN(packet); ok {
+				packet = inner
+				linkType = layers.LinkTypeEthernet
+			}
 
-							var reassembledIP6 *layers.IPv6
-							var err error
-							if offlineInput {
-								reassembledIP6, err = v6defragmenter.DefragIPv6WithTimestamp(ip6, frag, packet.Metadata().Timestamp)
-							} else {
-								reassembledIP6, err = v6defragmenter.DefragIPv6(ip6, frag)
-							}
-							if err != nil {
-								logger.Debug("IPv6 defragmentation error",
-									"error", err,
-									"src", ip6.SrcIP,
-									"dst", ip6.DstIP,
-									"id", frag.Identification)
-								continue // Skip this fragment
-							}
-							if reassembledIP6 == nil {
-								// Still waiting for more fragments - don't forward yet
-								continue
-							}
-
-							// Successfully reassembled - rebuild the packet
-							packetsReassembled.Add(1)
-							logger.Debug("IPv6 packet reassembled",
-								"src", reassembledIP6.SrcIP,
-								"dst", reassembledIP6.DstIP,
-								"payload_len", len(reassembledIP6.Payload))
-
-							packet = rebuildReassembledIPv6Packet(packet, reassembledIP6, linkType)
-						}
-					}
-				}
-
-				// Handle VXLAN decapsulation - extract the inner Ethernet frame so all
-				// downstream processing (SIP detection, RTP correlation, etc.) sees the
-				// real traffic rather than the VXLAN tunnel wrapper.
-				if inner, ok := decapsulateVXLAN(packet); ok {
+			// Handle ESP with NULL cipher - common in IMS/VoLTE where ESP transport
+			// mode provides integrity without encryption. Must run after VXLAN
+			// decapsulation so it sees the inner packets from VXLAN tunnels.
+			if captureESPEnabled(espConfig) {
+				if inner, ok := decapsulateESPNullWithCache(packet, scopeESP, espConfig); ok {
 					packet = inner
-					linkType = layers.LinkTypeEthernet
+				} else if inner, ok := decapsulateIPv6FragmentESPWithCaches(packet, scopeESP, scopeFragments, espConfig); ok {
+					packet = inner
 				}
+			}
+		}
 
-				// Handle ESP with NULL cipher - common in IMS/VoLTE where ESP transport
-				// mode provides integrity without encryption. Must run after VXLAN
-				// decapsulation so it sees the inner packets from VXLAN tunnels.
-				if captureESPEnabled(espConfig) {
-					if inner, ok := decapsulateESPNullWithCache(packet, scopeESP, espConfig); ok {
-						packet = inner
-					} else if inner, ok := decapsulateIPv6FragmentESPWithCaches(packet, scopeESP, scopeFragments, espConfig); ok {
-						packet = inner
-					}
-				}
+		stampLiveInterfaceIndex(packet, originalLiveIndex)
+		pktInfo := PacketInfo{
+			ObservationScope: observationScope,
+			LinkType:         linkType,
+			Packet:           packet,
+			Interface:        filepath.Base(iface.Name()), // Use basename for display (removes path for PCAP files)
+		}
+		if offlineInput {
+			pktInfo.SourcePath = iface.Name()
+			pktInfo.SourceSequence = offlineSequence
+			offlineSequence++
+			if len(options) > 0 {
+				pktInfo.SourceIndex = options[len(options)-1].sourceIndex
 			}
+			if packet.Metadata().InterfaceIndex >= 0 {
+				pktInfo.SourceInterfaceID = uint32(packet.Metadata().InterfaceIndex)
+			}
+		}
+		if observationScope.Available() {
+			StampObservationScope(packet, observationScope)
+		}
+		observePacket(&pktInfo)
+		buffer.Send(pktInfo)
 
-			stampLiveInterfaceIndex(packet, originalLiveIndex)
-			pktInfo := PacketInfo{
-				ObservationScope: observationScope,
-				LinkType:         linkType,
-				Packet:           packet,
-				Interface:        filepath.Base(iface.Name()), // Use basename for display (removes path for PCAP files)
-			}
-			if offlineInput {
-				pktInfo.SourcePath = iface.Name()
-				pktInfo.SourceSequence = offlineSequence
-				offlineSequence++
-				if len(options) > 0 {
-					pktInfo.SourceIndex = options[len(options)-1].sourceIndex
-				}
-				if packet.Metadata().InterfaceIndex >= 0 {
-					pktInfo.SourceInterfaceID = uint32(packet.Metadata().InterfaceIndex)
-				}
-			}
-			if observationScope.Available() {
-				StampObservationScope(packet, observationScope)
-			}
-			observePacket(&pktInfo)
-			buffer.Send(pktInfo)
-
-			// Batched atomic update: increment local counter
-			lc := localCount.Add(1)
-			if lc >= batchThreshold {
-				packetCount.Add(lc)
-				localCount.Store(0)
-			}
+		// Batched atomic update: increment local counter
+		lc := localCount.Add(1)
+		if lc >= batchThreshold {
+			packetCount.Add(lc)
+			localCount.Store(0)
 		}
 	}
 }

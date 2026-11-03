@@ -173,7 +173,7 @@ func startLiveSniffer(ctx context.Context, devices []pcaptypes.PcapInterface, fi
 		}
 	}, capture.CaptureOptions{ReassembleIPFragmentsWhen: tui.IsVoIPModeEnabled})
 	if err != nil {
-		logger.Error("Packet capture configuration rejected", "error", err)
+		logger.Error("Packet capture failed", "error", err)
 		if program != nil {
 			program.Send(tui.CaptureCompleteMsg{Err: err})
 		}

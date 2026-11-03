@@ -136,7 +136,13 @@ func (i *gatedLearnedInterface) Handle() (*pcap.Handle, error) {
 	return i.handle, nil
 }
 
-func diagnosticPCAP(t *testing.T, ready <-chan struct{}, frames ...[]byte) *gatedLearnedInterface {
+// This fixture is a finite generated PCAP, not a live reader. Its EOF must
+// permit queued diagnostic frames to drain without a live-source fault.
+type offlineDiagnosticInterface struct{ *gatedLearnedInterface }
+
+func (*offlineDiagnosticInterface) IsOffline() bool { return true }
+
+func diagnosticPCAP(t *testing.T, ready <-chan struct{}, frames ...[]byte) *offlineDiagnosticInterface {
 	t.Helper()
 	reader, writer, err := os.Pipe()
 	require.NoError(t, err)
@@ -171,7 +177,7 @@ func diagnosticPCAP(t *testing.T, ready <-chan struct{}, frames ...[]byte) *gate
 			t.Errorf("close transferred diagnostic reader: %v", err)
 		}
 	})
-	return &gatedLearnedInterface{open: func() (*pcap.Handle, error) { return pcap.OpenOfflineFile(reader) }}
+	return &offlineDiagnosticInterface{&gatedLearnedInterface{open: func() (*pcap.Handle, error) { return pcap.OpenOfflineFile(reader) }}}
 }
 
 func readDiagnosticPCAP(t *testing.T, path string) [][]byte {
@@ -215,7 +221,7 @@ func TestDiagnosticAdapterActualRemoteHunterAndOrdinaryOutput(t *testing.T) {
 	connection, err := grpc.NewClient(p.ListenAddr(), grpc.WithTransportCredentials(credentials.NewTLS(&tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{pair}, RootCAs: pki.pool, ServerName: "central"})))
 	require.NoError(t, err)
 	defer func() { require.NoError(t, connection.Close()) }()
-	monitorCtx, stopMonitor := context.WithCancel(ctx)
+	monitorCtx, stopMonitor := context.WithTimeout(ctx, 5*time.Second)
 	defer stopMonitor()
 	monitor, err := data.NewDataServiceClient(connection).SubscribePackets(monitorCtx, &data.SubscribeRequest{ClientId: "diagnostic-test"})
 	require.NoError(t, err)
@@ -340,7 +346,7 @@ func TestDiagnosticAdapterActualLocalTapAndOrdinaryOutput(t *testing.T) {
 	connection, err := grpc.NewClient(p.ListenAddr(), grpc.WithTransportCredentials(credentials.NewTLS(&tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{pair}, RootCAs: pki.pool, ServerName: "central"})))
 	require.NoError(t, err)
 	defer func() { require.NoError(t, connection.Close()) }()
-	monitorCtx, stopMonitor := context.WithCancel(ctx)
+	monitorCtx, stopMonitor := context.WithTimeout(ctx, 5*time.Second)
 	defer stopMonitor()
 	monitor, err := data.NewDataServiceClient(connection).SubscribePackets(monitorCtx, &data.SubscribeRequest{ClientId: "local-diagnostic-test"})
 	require.NoError(t, err)

@@ -454,6 +454,7 @@ func (h *Hunter) Start(ctx context.Context) (runErr error) {
 		}
 	}()
 	h.ctx, h.cancel = context.WithCancel(ctx)
+	h.captureManager.SetTerminalErrorHandler(h.failTerminal)
 	defer h.cancel()
 	defer h.closeReliablePackets()
 	defer h.closeOwnedHTTPProcessor()

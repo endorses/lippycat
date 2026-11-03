@@ -962,6 +962,7 @@ readers ignore the new field and retain their existing numeric display.
 - [ ] Keep reliable progress, attempts/replays, duplicate receipts, retained age/bytes, loss coverage and fault/uncertainty separate; telemetry must never mutate ownership. Handle wall-clock changes and unknown restored age explicitly.
 - [ ] Distinguish count-only event loss before identity allocation from exact range coverage afterward; retain terminal pending loss visibility even when no later ordinary event is produced.
 - [x] Preserve the hunter's first terminal setup, producer or storage cause through cancellation and owner cleanup; keep ordinary cancellation and committed retention-policy losses nonfatal, and give latched faults precedence over healthy transport and graceful stopping.
+- [x] Propagate checked post-readiness capture faults before cleanup, join readers and cancellation watchers, preserve the first cause in hunter and tap, and fence stale capture generations while retaining benign offline EOF and deliberate cancellation.
 - [ ] Implement fault-aware health for connecting, negotiating, ready, retry/cooldown, stopping and terminal failure. A successful heartbeat cannot erase capture/auth/authority/durability failure.
 - [x] Preserve the last setup or negotiation failure in selection status while all processor candidates cool down; retain it across timer waits and replace it when the next connection attempt starts.
 - [ ] Define pressure/loss warning units, numerator/denominator and sample lifetime; unknown/zero captured denominator yields unavailable percentage.
@@ -4561,3 +4562,64 @@ three, and final actual owner/callback/logging regressions pass under race.
 Catalan and German and all three editions built; rendered hunt/operations text
 is verified in each edition. CUDA hardware/link, live NIC and native Windows
 execution are not claimed.
+
+### Checked capture runtime faults and generation ownership
+
+Shared libpcap capture now reads synchronously through `NextPacket`, rather than
+using the packet-channel helper that hid backend errors and could retry permanent
+failures indefinitely. Only classified timeout/transient reads retry. Each source
+classifies EOF independently: offline EOF is normal completion, live EOF is a
+terminal read failure, and cancellation-induced closure is benign. Typed runtime
+errors preserve the backend cause through unwrapping while displaying only source
+and operation text. Readiness succeeds before readers can report runtime faults;
+startup still reports exactly one readiness result.
+
+`InitWithBufferReadyChecked` returns the first fault after readers, statistics
+workers, handle cleanup and cancellation watchers join. Its optional callback
+reports that fault before logging, generation cancellation or cleanup; callbacks
+must return promptly without reentering lifecycle methods. Legacy void wrappers
+remain available. An early packet consumer completion now cancels and joins the
+reader owners before the checked return. Established consumer drain deadlines
+remain unchanged; reader joining does not claim an unbounded consumer drain.
+
+Hunter capture snapshots context, buffer, completion channel and fault callback
+per generation. A separate owner token fences retired notifications independently
+of physical capture provenance, and overlapping starts cannot orphan an active
+owner. Fault callbacks avoid the lifecycle lock and finish before generation
+completion. The hunter feeds these faults into its existing first-cause latch,
+so cancellation and later cleanup errors cannot replace the original read cause.
+Tap preserves checked startup/runtime causes through local source cleanup and
+processor shutdown, including a genuine cleanup error alongside cancellation.
+True offline EOF is benign; a local source keeps its owning run alive for
+buffered processing and explicit stop, without claiming a new replay-drain
+completion contract. Generic live `sniff` returns checked
+capture errors; protocol-specific legacy void wrappers continue logging them.
+Watch diagnostics now describe both setup and runtime capture failures.
+
+Regression coverage includes real truncated PCAP records after successful
+readiness, clean offline EOF, unexpected live EOF, transient retry, cancellation,
+mixed sources, callback uniqueness, source/operation redaction, blocked attachment
+cleanup, original-cause preservation, owner joins, stale notifications, handler
+snapshots, overlapping-start rejection, unscoped capture, deliberate restarts,
+and actual hunter/processor startup and shutdown. Existing generated-PCAP
+fixtures explicitly model finite offline input or keep live streams open through
+intentional cancellation rather than relying on silent live EOF.
+
+Broader lifecycle, health, capture and offline-integration rows remain open.
+Shutdown still does not guarantee delivery of a final ERROR heartbeat or terminal
+cause to a processor, nor establish remote freshness or transport-generation
+identity. No wire/storage format, analysis revision, dependency or product default
+changes. Hunter/operations documentation is updated in English, Catalan and German.
+
+
+Validation for checked capture runtime faults:
+`make GOFLAGS=-p=2 test` passes, including the complete all-tag and LI suites;
+`make GOFLAGS=-p=2 build-matrix verify-no-li` passes supported non-CUDA binaries,
+package partitions, vetting and non-LI exclusion. Final affected normal suites
+and complete hunter/capture, processor/source, sniff/watch and TUI race suites
+pass; focused ownership and original-cause cases also pass repeated race runs.
+The complete capture suite is repeated under race after the final mixed-cause
+cancellation classification correction. `make manual-check manual` passes with
+6160/6160 current messages translated in Catalan and German, all three editions
+built, and hunt/operations rendered paragraphs checked in each language. CUDA
+hardware/link, privileged live NIC and native Windows execution are not claimed.

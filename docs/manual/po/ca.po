@@ -40075,25 +40075,8 @@ msgid "IPv4 Fragment Reassembly"
 msgstr "Reassemblatge de fragments IPv4"
 
 #: src/part5-advanced/performance.md:7
-msgid ""
-"The common `ipv4_defrag` settings bound each IPv4 reassembler. Defaults are "
-"`max_datagrams: 4096`, `max_fragments: 16384`, `max_payload_bytes: "
-"16777216`, `max_fragments_per_datagram: 128`, `stale_age: 30s` and "
-"`sweep_interval: 5s`. Zero selects the existing default. Environment names "
-"use `LIPPYCAT_IPV4_DEFRAG_` followed by the uppercase key, for example "
-"`LIPPYCAT_IPV4_DEFRAG_MAX_DATAGRAMS`. Capture-domain partitioning can create "
-"separate reassemblers; these are payload-retention limits, not total process "
-"memory limits."
-msgstr ""
-"Els paràmetres comuns d'`ipv4_defrag` limiten cada reassemblador IPv4. Els "
-"valors predeterminats són `max_datagrams: 4096`, `max_fragments: 16384`, "
-"`max_payload_bytes: 16777216`, `max_fragments_per_datagram: 128`, "
-"`stale_age: 30s` i `sweep_interval: 5s`. Un zero selecciona el valor "
-"predeterminat existent. Els noms de les variables d'entorn fan servir "
-"`LIPPYCAT_IPV4_DEFRAG_` seguit de la clau en majúscules, per exemple "
-"`LIPPYCAT_IPV4_DEFRAG_MAX_DATAGRAMS`. La partició en dominis de captura pot "
-"crear reassembladors separats; aquests límits afecten la retenció de dades "
-"útils, no la memòria total del procés."
+msgid "The common `ipv4_defrag` settings bound each IPv4 reassembler. Defaults are `max_datagrams: 4096`, `max_fragments: 16384`, `max_payload_bytes: 16777216`, `max_fragments_per_datagram: 128`, `stale_age: 30s` and `sweep_interval: 5s`. Omitted keys select the existing defaults. YAML and environment counts must be positive decimal integers; durations must be positive Go duration strings. Explicit zero, negative, null, fractional, boolean, collection, empty or overflowing values fail before activation. Environment values precede YAML. Typed embedding configurations retain zero-for-default behavior. Environment names use `LIPPYCAT_IPV4_DEFRAG_` followed by the uppercase key, for example `LIPPYCAT_IPV4_DEFRAG_MAX_DATAGRAMS`. Capture-domain partitioning can create separate reassemblers; these are payload-retention limits, not total process memory limits."
+msgstr "Els paràmetres comuns d'`ipv4_defrag` limiten cada reassemblador IPv4. Els valors predeterminats són `max_datagrams: 4096`, `max_fragments: 16384`, `max_payload_bytes: 16777216`, `max_fragments_per_datagram: 128`, `stale_age: 30s` i `sweep_interval: 5s`. Les claus omeses seleccionen els valors predeterminats existents. Els recomptes de YAML i de l'entorn han de ser enters decimals positius; les durades han de ser cadenes de durada positives de Go. Els valors explícits zero, negatius, nuls, fraccionaris, booleans, col·leccions, buits o que desborden es rebutgen abans de l'activació. Els valors de l'entorn tenen prioritat sobre YAML. Les configuracions d'integració tipades conserven el comportament de zero per al valor predeterminat. Els noms de les variables d'entorn fan servir `LIPPYCAT_IPV4_DEFRAG_` seguit de la clau en majúscules, per exemple `LIPPYCAT_IPV4_DEFRAG_MAX_DATAGRAMS`. La partició en dominis de captura pot crear reassembladors separats; aquests límits afecten la retenció de dades útils, no la memòria total del procés."
 
 #: src/part5-advanced/performance.md:9
 msgid ""
@@ -40231,26 +40214,8 @@ msgstr ""
 "retrocedeixen no poden restaurar estat caducat."
 
 #: src/part5-advanced/performance.md:23
-msgid ""
-"Closing a scope releases its reservations and fences late state or clock "
-"updates without closing siblings. CLI capture currently uses these defaults. "
-"Applications embedding capture can override typed limits with "
-"`IPv6DefragConfig`, `CaptureOptions.IPv6Defrag` and `WithIPv6DefragConfig`; "
-"dedicated CLI, environment and YAML controls are not available. Local pool "
-"snapshots and `IPv6 defragmenter heartbeat` distinguish attempts, completed "
-"datagrams, atomic packets, rejected fragments, expired entries and retained "
-"state. Retained datagram slots and expiry counts include conflict barriers."
-msgstr ""
-"Tancar un àmbit allibera les seves reserves i impedeix actualitzacions "
-"tardanes d'estat o de rellotge sense tancar els àmbits germans. La captura "
-"CLI fa servir actualment aquests valors predeterminats. Les aplicacions que "
-"incorporen la captura poden substituir els límits tipats amb "
-"`IPv6DefragConfig`, `CaptureOptions.IPv6Defrag` i `WithIPv6DefragConfig`; no "
-"hi ha controls específics de CLI, d'entorn ni de YAML. Les instantànies "
-"locals del conjunt i `IPv6 defragmenter heartbeat` distingeixen intents, "
-"datagrames completats, paquets atòmics, fragments rebutjats, entrades "
-"caducades i estat retingut. Les posicions de datagrama retingudes i els "
-"recomptes de caducitat inclouen les barreres de conflicte."
+msgid "Closing a scope releases its reservations and fences late state or clock updates without closing siblings. The common `ipv6_defrag` YAML section accepts `max_datagrams`, `max_fragments`, `max_payload_bytes`, `max_fragments_per_datagram` and `stale_age`. Environment names use `LIPPYCAT_IPV6_DEFRAG_` followed by the uppercase key, for example `LIPPYCAT_IPV6_DEFRAG_MAX_PAYLOAD_BYTES`. Environment values precede YAML; omitted keys retain defaults. Counts must be positive decimal integers and the idle age a positive Go duration string. Explicit zero, negative, null, malformed or overflowing values fail before activation. No dedicated flags or eviction policy are added. Applications embedding capture can override typed limits with `IPv6DefragConfig`, `CaptureOptions.IPv6Defrag` and `WithIPv6DefragConfig`; typed zero values retain their default meaning. Local pool snapshots and `IPv6 defragmenter heartbeat` distinguish attempts, completed datagrams, atomic packets, rejected fragments, expired entries and retained state. Retained datagram slots and expiry counts include conflict barriers."
+msgstr "Tancar un àmbit allibera les seves reserves i impedeix actualitzacions tardanes d'estat o de rellotge sense tancar els àmbits germans. La secció YAML comuna `ipv6_defrag` accepta `max_datagrams`, `max_fragments`, `max_payload_bytes`, `max_fragments_per_datagram` i `stale_age`. Els noms de les variables d'entorn fan servir `LIPPYCAT_IPV6_DEFRAG_` seguit de la clau en majúscules, per exemple `LIPPYCAT_IPV6_DEFRAG_MAX_PAYLOAD_BYTES`. Els valors de l'entorn tenen prioritat sobre YAML; les claus omeses conserven els valors predeterminats. Els recomptes han de ser enters decimals positius i el termini d'inactivitat, una cadena de durada positiva de Go. Els valors explícits zero, negatius, nuls, malformats o que desborden es rebutgen abans de l'activació. No s'afegeixen opcions específiques ni cap política d'expulsió. Les aplicacions que incorporen la captura poden substituir els límits tipats amb `IPv6DefragConfig`, `CaptureOptions.IPv6Defrag` i `WithIPv6DefragConfig`; els zeros tipats conserven el significat de valor predeterminat. Les instantànies locals del conjunt i `IPv6 defragmenter heartbeat` distingeixen intents, datagrames completats, paquets atòmics, fragments rebutjats, entrades caducades i estat retingut. Les posicions de datagrama retingudes i els recomptes de caducitat inclouen les barreres de conflicte."
 
 #: src/part5-advanced/performance.md:157
 msgid ""
@@ -41176,3 +41141,92 @@ msgstr "Nombre màxim d’associacions de parelles IP SIP. Expulsa l’observaci
 #: src/part5-advanced/performance.md:226
 msgid "Indexed file analysis owns a separate fixed profile with 100,000 entries for each structure. The runtime settings above do not reconfigure that profile. File startup validates the settings without creating an unused shared detector; the owned analysis detector shuts down when indexing ends."
 msgstr "L’anàlisi indexada de fitxers disposa d’un perfil fix independent amb 100.000 entrades per a cada estructura. Els paràmetres d’execució anteriors no reconfiguren aquest perfil. L’inici amb fitxers valida els paràmetres sense crear un detector compartit que no s’utilitzaria; el detector propi d’anàlisi s’atura quan s’acaba la indexació."
+
+
+#: src/appendices/config-reference.md:168
+msgid "IP Fragment Retention"
+msgstr "Retenció de fragments IP"
+
+#: src/appendices/config-reference.md:170
+msgid "Hunt, tap, process, sniff and watch validate `ipv4_defrag` and `ipv6_defrag` before activation. Canonical environment values precede YAML; omitted keys select defaults. Counts require positive decimal integers and durations require positive Go duration strings. Explicit zero, negative, null, malformed or overflowing values are rejected. No dedicated command flags are provided. Typed embedding configurations retain zero-for-default behavior."
+msgstr "Hunt, tap, process, sniff i watch validen `ipv4_defrag` i `ipv6_defrag` abans de l'activació. Els valors canònics de l'entorn tenen prioritat sobre YAML; les claus omeses seleccionen els valors predeterminats. Els recomptes han de ser enters decimals positius i les durades, cadenes de durada positives de Go. Es rebutgen els valors explícits zero, negatius, nuls, malformats o que desborden. No hi ha opcions d'ordre específiques. Les configuracions d'integració tipades conserven el comportament de zero per al valor predeterminat."
+
+#: src/appendices/config-reference.md:172
+msgid "IPv4 default"
+msgstr "Valor predeterminat IPv4"
+
+#: src/appendices/config-reference.md:172
+msgid "IPv6 default"
+msgstr "Valor predeterminat IPv6"
+
+#: src/appendices/config-reference.md:172
+msgid "Unit"
+msgstr "Unitat"
+
+#: src/appendices/config-reference.md:174
+msgid "`max_datagrams`"
+msgstr "`max_datagrams`"
+
+#: src/appendices/config-reference.md:174
+msgid "Retained datagram slots, including IPv6 conflict barriers."
+msgstr "Posicions de datagrama retingudes, incloses les barreres de conflicte IPv6."
+
+#: src/appendices/config-reference.md:175
+msgid "`max_fragments`"
+msgstr "`max_fragments`"
+
+#: src/appendices/config-reference.md:175
+msgid "Retained fragment copies."
+msgstr "Còpies de fragments retingudes."
+
+#: src/appendices/config-reference.md:176
+msgid "`max_payload_bytes`"
+msgstr "`max_payload_bytes`"
+
+#: src/appendices/config-reference.md:176
+msgid "Retained payload bytes, including IPv6 extension prefixes."
+msgstr "Bytes de dades útils retinguts, inclosos els prefixos d’extensions IPv6."
+
+#: src/appendices/config-reference.md:177
+msgid "`max_fragments_per_datagram`"
+msgstr "`max_fragments_per_datagram`"
+
+#: src/appendices/config-reference.md:177
+msgid "`128`"
+msgstr "`128`"
+
+#: src/appendices/config-reference.md:177
+msgid "`8192`"
+msgstr "`8192`"
+
+#: src/appendices/config-reference.md:177
+msgid "Retained fragment copies per datagram."
+msgstr "Còpies de fragments retingudes per datagrama."
+
+#: src/appendices/config-reference.md:178
+msgid "`stale_age`"
+msgstr "`stale_age`"
+
+#: src/appendices/config-reference.md:178
+msgid "Idle duration; expiry occurs at the deadline before lookup."
+msgstr "Durada d’inactivitat; la caducitat s’aplica al termini abans de la consulta."
+
+#: src/appendices/config-reference.md:179
+msgid "`sweep_interval`"
+msgstr "`sweep_interval`"
+
+#: src/appendices/config-reference.md:179
+msgid "Not configurable"
+msgstr "No configurable"
+
+#: src/appendices/config-reference.md:179
+msgid "IPv4 maintenance cadence; expiry does not wait for a sweep."
+msgstr "Cadència de manteniment IPv4; la caducitat no espera cap passada."
+
+#: src/appendices/config-reference.md:181
+msgid "Prefix keys with `ipv4_defrag.` or `ipv6_defrag.`. Environment names use `LIPPYCAT_IPV4_DEFRAG_` or `LIPPYCAT_IPV6_DEFRAG_` followed by the uppercase key, for example `LIPPYCAT_IPV6_DEFRAG_MAX_DATAGRAMS`. Cross-field constraints also apply: datagram and per-datagram fragment limits cannot exceed the fragment limit, protocol fragment-count bounds remain enforced, and payload capacity must fit a minimum fragment."
+msgstr "Afegiu el prefix `ipv4_defrag.` o `ipv6_defrag.` a les claus. Els noms de les variables d'entorn fan servir `LIPPYCAT_IPV4_DEFRAG_` o `LIPPYCAT_IPV6_DEFRAG_` seguits de la clau en majúscules, per exemple `LIPPYCAT_IPV6_DEFRAG_MAX_DATAGRAMS`. També s'apliquen restriccions entre camps: els límits de datagrames i de fragments per datagrama no poden superar el límit de fragments, es mantenen els límits de recompte de fragments del protocol i la capacitat de dades útils ha de poder contenir un fragment mínim."
+
+#: src/appendices/config-reference.md:183
+msgid "IPv4 limits apply per capture domain or ordered cursor. IPv6 limits apply to one shared pool per capture activation or ordered pass, with isolated correlation maps for domains and file arguments. These are retention limits, not total process memory limits. Admission rejects incoming fragments at quota without evicting admitted work. See [Performance Optimization](../part5-advanced/performance.md#ipv4-fragment-reassembly) for duplicate, conflict, expiry and diagnostic meanings."
+msgstr "Els límits IPv4 s'apliquen per domini de captura o cursor ordenat. Els límits IPv6 s'apliquen a un conjunt compartit per activació de captura o passada ordenada, amb mapes de correlació aïllats per als dominis i els arguments de fitxer. Són límits de retenció, no de memòria total del procés. L'admissió rebutja els fragments entrants quan s'arriba a la quota sense expulsar feina ja admesa. Consulteu [Optimització del rendiment](../part5-advanced/performance.md#ipv4-fragment-reassembly) per al significat dels duplicats, els conflictes, la caducitat i els diagnòstics."

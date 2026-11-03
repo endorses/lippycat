@@ -31,13 +31,13 @@ func validateLiveCaptureBufferConfig(cmd *cobra.Command, args []string) error {
 	if _, err := detector.ResolveLimits(viper.GetViper()); err != nil {
 		return err
 	}
+	if err := capture.ValidateIPDefragConfig(); err != nil {
+		return err
+	}
 	if cmd != nil {
 		bindSniffEventFlags(cmd)
 	}
 	if err := capture.ValidatePacketBufferConfig(); err != nil {
-		return err
-	}
-	if err := capture.ValidateIPv4DefragConfig(); err != nil {
 		return err
 	}
 	if err := validateReplayOptions(cmd, args); err != nil {
@@ -72,6 +72,9 @@ var (
 )
 
 func sniff(cmd *cobra.Command, args []string) error {
+	if err := capture.ValidateIPDefragConfig(); err != nil {
+		return err
+	}
 	if _, err := detector.InitDefaultChecked(); err != nil {
 		return err
 	}

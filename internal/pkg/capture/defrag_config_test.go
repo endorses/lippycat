@@ -29,12 +29,7 @@ func TestIPv4DefragConfigDefaultsAndValidation(t *testing.T) {
 }
 
 func TestIPv4DefragConfigFromViper(t *testing.T) {
-	for _, key := range []string{"max_datagrams", "max_fragments", "max_payload_bytes", "max_fragments_per_datagram", "stale_age", "sweep_interval"} {
-		full := "ipv4_defrag." + key
-		original := viper.Get(full)
-		t.Cleanup(func() { viper.Set(full, original) })
-		viper.Set(full, nil)
-	}
+	isolateDefragConfig(t)
 	viper.Set("ipv4_defrag.max_datagrams", 4)
 	viper.Set("ipv4_defrag.max_fragments", 8)
 	viper.Set("ipv4_defrag.max_payload_bytes", 1024)
@@ -56,24 +51,21 @@ func TestIPv4DefragConfigFromViper(t *testing.T) {
 
 func TestIPv4DefragConfigNullAndEmptyEnvironment(t *testing.T) {
 	key := "ipv4_defrag.max_datagrams"
-	original := viper.Get(key)
-	t.Cleanup(func() { viper.Set(key, original) })
+	isolateDefragConfig(t)
 	viper.Set(key, nil)
 	viper.SetConfigType("yaml")
 	require.NoError(t, viper.ReadConfig(strings.NewReader("ipv4_defrag:\n  max_datagrams: null\n")))
 	t.Cleanup(func() { require.NoError(t, viper.ReadConfig(strings.NewReader("{}"))) })
-	config, err := IPv4DefragConfigFromViper()
-	require.NoError(t, err)
-	require.Equal(t, 4096, config.MaxDatagrams) // Viper discards an authored YAML null.
+	_, err := IPv4DefragConfigFromViper()
+	require.ErrorContains(t, err, key) // Explicit null is no longer a default marker.
 	t.Setenv("LIPPYCAT_IPV4_DEFRAG_MAX_DATAGRAMS", "")
 	_, err = IPv4DefragConfigFromViper()
-	require.ErrorContains(t, err, "must not be empty")
+	require.ErrorContains(t, err, key)
 }
 
 func TestIPv4DefragConfigEnvironmentOverridesViper(t *testing.T) {
 	key := "ipv4_defrag.max_datagrams"
-	original := viper.Get(key)
-	t.Cleanup(func() { viper.Set(key, original) })
+	isolateDefragConfig(t)
 	viper.Set(key, 100)
 	t.Setenv("LIPPYCAT_IPV4_DEFRAG_MAX_DATAGRAMS", "2048")
 
@@ -84,4 +76,11 @@ func TestIPv4DefragConfigEnvironmentOverridesViper(t *testing.T) {
 	t.Setenv("LIPPYCAT_IPV4_DEFRAG_MAX_DATAGRAMS", "invalid")
 	_, err = IPv4DefragConfigFromViper()
 	require.ErrorContains(t, err, key)
+}
+
+func isolateDefragConfig(t *testing.T) {
+	t.Helper()
+	previous := *viper.GetViper()
+	t.Cleanup(func() { *viper.GetViper() = previous })
+	viper.Reset()
 }

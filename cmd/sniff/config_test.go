@@ -22,8 +22,9 @@ func TestValidateLiveCaptureBufferConfigRejectsInvalidSIPCapacity(t *testing.T) 
 
 func TestValidateLiveCaptureBufferConfigRejectsInvalidIPv4Defrag(t *testing.T) {
 	key := "ipv4_defrag.max_datagrams"
-	original := viper.Get(key)
-	t.Cleanup(func() { viper.Set(key, original) })
+	previous := *viper.GetViper()
+	t.Cleanup(func() { *viper.GetViper() = previous })
+	viper.Reset()
 	viper.Set(key, -1)
-	require.ErrorContains(t, validateLiveCaptureBufferConfig(nil, nil), "IPv4 defragmentation")
+	require.ErrorContains(t, validateLiveCaptureBufferConfig(nil, nil), key)
 }

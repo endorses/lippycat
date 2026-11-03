@@ -165,6 +165,23 @@ These top-level keys apply to all commands.
 
 ---
 
+## IP Fragment Retention {#ip-fragment-retention}
+
+Hunt, tap, process, sniff and watch validate `ipv4_defrag` and `ipv6_defrag` before activation. Canonical environment values precede YAML; omitted keys select defaults. Counts require positive decimal integers and durations require positive Go duration strings. Explicit zero, negative, null, malformed or overflowing values are rejected. No dedicated command flags are provided. Typed embedding configurations retain zero-for-default behavior.
+
+| Key | IPv4 default | IPv6 default | Unit |
+| --- | --- | --- | --- |
+| `max_datagrams` | `4096` | `4096` | Retained datagram slots, including IPv6 conflict barriers. |
+| `max_fragments` | `16384` | `16384` | Retained fragment copies. |
+| `max_payload_bytes` | `16777216` | `16777216` | Retained payload bytes, including IPv6 extension prefixes. |
+| `max_fragments_per_datagram` | `128` | `8192` | Retained fragment copies per datagram. |
+| `stale_age` | `30s` | `30s` | Idle duration; expiry occurs at the deadline before lookup. |
+| `sweep_interval` | `5s` | Not configurable | IPv4 maintenance cadence; expiry does not wait for a sweep. |
+
+Prefix keys with `ipv4_defrag.` or `ipv6_defrag.`. Environment names use `LIPPYCAT_IPV4_DEFRAG_` or `LIPPYCAT_IPV6_DEFRAG_` followed by the uppercase key, for example `LIPPYCAT_IPV6_DEFRAG_MAX_DATAGRAMS`. Cross-field constraints also apply: datagram and per-datagram fragment limits cannot exceed the fragment limit, protocol fragment-count bounds remain enforced, and payload capacity must fit a minimum fragment.
+
+IPv4 limits apply per capture domain or ordered cursor. IPv6 limits apply to one shared pool per capture activation or ordered pass, with isolated correlation maps for domains and file arguments. These are retention limits, not total process memory limits. Admission rejects incoming fragments at quota without evicting admitted work. See [Performance Optimization](../part5-advanced/performance.md#ipv4-fragment-reassembly) for duplicate, conflict, expiry and diagnostic meanings.
+
 ## Protocol Detector Capacity {#protocol-detector-capacity}
 
 These keys bound state retained by the protocol detector. Positive decimal

@@ -4,6 +4,7 @@ package sniff
 
 import (
 	"fmt"
+	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/detector"
 
 	"github.com/endorses/lippycat/internal/pkg/email"
@@ -177,6 +178,9 @@ var emailRuntimeHooks = sniffRuntimeHooks{
 }
 
 func emailHandler(cmd *cobra.Command, args []string) error {
+	if err := capture.ValidateIPDefragConfig(); err != nil {
+		return err
+	}
 	if _, err := detector.InitDefaultChecked(); err != nil {
 		return err
 	}

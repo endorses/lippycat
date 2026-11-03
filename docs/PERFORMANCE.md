@@ -997,15 +997,15 @@ configuration. Defaults are 4,096 active datagrams, 16,384 retained fragments,
 and a 5 second maintenance sweep. Admission at any limit rejects the incoming
 fragment without evicting admitted datagrams. A fragment larger than the payload
 budget or beyond the per-datagram limit is rejected. These limits apply to each
-reassembler; capture-domain partitioning can create separate state owners. Zero
-configuration values select defaults; negative and
-inconsistent values are rejected before live capture starts. Empty environment
-overrides and malformed integer or duration values are rejected. Viper treats
-an explicit YAML `null` as an absent key, so it selects the default; omit the
-key for clarity. These defaults
+reassembler; capture-domain partitioning can create separate state owners.
+YAML and environment settings require positive decimal integer counts and positive
+Go duration strings. Explicit zero, negative, null, fractional, boolean, collection,
+empty or overflowing values are rejected before activation. Canonical environment
+overrides take precedence over YAML; omitted keys retain the established defaults.
+Typed embedding configurations retain zero-for-default behavior. These defaults
 bound payload retention, not the Go runtime's total memory use.
 
-All four command families use the same YAML keys and environment overrides:
+Hunt, tap, process, sniff and watch validate the same YAML keys and environment overrides:
 
 ```yaml
 ipv4_defrag:
@@ -1102,7 +1102,7 @@ Exact duplicate ranges add no retention and do not refresh expiry. Every other o
 
 When reconstruction is enabled, atomic IPv6 fragments are processed independently. A matching identification value cannot make an atomic fragment complete or invalidate queued fragments or barriers; retention pressure does not suppress atomic processing. Capture with reconstruction disabled preserves original frames, including atomic fragments. The zero-offset fragment supplies the IPv6 header, extension prefix and protocol choice; capture time and link framing describe the completing frame. File readers advance shared capture-time expiry before BPF. Live maintenance does not use wall time to expire offline queues, and backward timestamps cannot restore expired state.
 
-Closing a scope releases its reservations and fences late state or clock updates without closing siblings. CLI capture currently uses these defaults. Applications embedding capture can override typed limits with `IPv6DefragConfig`, `CaptureOptions.IPv6Defrag` and `WithIPv6DefragConfig`; dedicated CLI, environment and YAML controls are not available. Local pool snapshots and `IPv6 defragmenter heartbeat` distinguish attempts, completed datagrams, atomic packets, rejected fragments, expired entries and retained state. Retained datagram slots and expiry counts include conflict barriers.
+Closing a scope releases its reservations and fences late state or clock updates without closing siblings. The common `ipv6_defrag` YAML section accepts `max_datagrams`, `max_fragments`, `max_payload_bytes`, `max_fragments_per_datagram` and `stale_age`. Environment names use `LIPPYCAT_IPV6_DEFRAG_` followed by the uppercase key, for example `LIPPYCAT_IPV6_DEFRAG_MAX_PAYLOAD_BYTES`. Environment values precede YAML; omitted keys retain defaults. Counts must be positive decimal integers and the idle age a positive Go duration string. Explicit zero, negative, null, malformed or overflowing values fail before activation. No dedicated flags or eviction policy are added. Applications embedding capture can override typed limits with `IPv6DefragConfig`, `CaptureOptions.IPv6Defrag` and `WithIPv6DefragConfig`; typed zero values retain their default meaning. Local pool snapshots and `IPv6 defragmenter heartbeat` distinguish attempts, completed datagrams, atomic packets, rejected fragments, expired entries and retained state. Retained datagram slots and expiry counts include conflict barriers.
 
 ## SIP Scheduling Promotion
 

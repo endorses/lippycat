@@ -70,10 +70,10 @@ Examples:
 		if _, err := detector.ResolveLimits(viper.GetViper()); err != nil {
 			return err
 		}
-		if _, err := cmdutil.ResolveSecurityTransport(viper.GetViper(), filterStoreFlags, "tap", true); err != nil {
+		if err := capture.ValidateIPDefragConfig(); err != nil {
 			return err
 		}
-		if err := capture.ValidateIPv4DefragConfig(); err != nil {
+		if _, err := cmdutil.ResolveSecurityTransport(viper.GetViper(), filterStoreFlags, "tap", true); err != nil {
 			return err
 		}
 		if _, err := resolveTapSIPPriorityConfig(viper.GetViper(), filterStoreFlags); err != nil {

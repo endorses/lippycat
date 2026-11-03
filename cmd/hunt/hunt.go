@@ -38,6 +38,9 @@ Example:
 		if _, err := detector.ResolveLimits(viper.GetViper()); err != nil {
 			return err
 		}
+		if err := capture.ValidateIPDefragConfig(); err != nil {
+			return err
+		}
 		if cmd == dnsHuntCmd {
 			if err := validateHunterDNSMode(viper.GetViper(), cmd.Flags()); err != nil {
 				return err
@@ -82,9 +85,6 @@ Example:
 		}
 		booleans, err := resolveHunterBooleans(viper.GetViper(), eventPolicyFlags)
 		if err != nil {
-			return err
-		}
-		if err := capture.ValidateIPv4DefragConfig(); err != nil {
 			return err
 		}
 		if err := debugserver.StartPprofFromConfig(common.DebugListen, booleans.value(debugAccessSetting)); err != nil {

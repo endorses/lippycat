@@ -24,7 +24,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/spf13/viper"
 	"log/slog"
 	"net"
 	"os"
@@ -32,6 +31,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/spf13/viper"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/endorses/lippycat/api/gen/data"
@@ -39,6 +39,7 @@ import (
 	"github.com/endorses/lippycat/api/gen/management"
 	"github.com/endorses/lippycat/internal/pkg/admissiontelemetry"
 	"github.com/endorses/lippycat/internal/pkg/auth"
+	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/detector"
 	"github.com/endorses/lippycat/internal/pkg/detectortelemetry"
 	"github.com/endorses/lippycat/internal/pkg/dns"
@@ -353,6 +354,9 @@ type Processor struct {
 
 // New creates a new processor instance
 func New(config Config) (_ *Processor, constructorErr error) {
+	if err := capture.ValidateIPDefragConfig(); err != nil {
+		return nil, err
+	}
 	detectorLimits, limitsErr := detector.ResolveLimits(viper.GetViper())
 	if limitsErr != nil {
 		return nil, fmt.Errorf("detector configuration: %w", limitsErr)

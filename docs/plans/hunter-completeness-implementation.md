@@ -674,6 +674,17 @@ and nil detector availability through source, processor, JSON and TUI. A detecto
 snapshot must never create the detector. No new warning/flow-control policy or
 performance gate follows from publishing this field.
 
+Fragment configuration compatibility decision: preserve existing IPv4 and IPv6
+limits, scope ownership, native duplicate/conflict rules and reject-without-eviction
+admission. Common YAML/environment ingress accepts positive decimal counts and
+positive Go duration strings; omitted keys retain defaults, while explicit zero,
+null, negative, malformed and overflowing values fail. Typed zero-filled embedding
+configurations retain their existing default semantics. Canonical environment
+values precede YAML. Freeze resolved limits for each capture activation or ordered
+input pass, and do not consult an overridden family's global section. Publish no
+new flags, eviction modes, reason-counter wire shapes or performance gates in this
+configuration increment. The broader structured rejection-reason row remains open.
+
 - [ ] Add shared retained-input byte admission and the regular-lane share while preserving separate packet capacities, SIP-first service, fallback counters and TCP predecessor ordering.
 - [ ] Bound merger/output/collector payload explicitly and release reservations exactly once through success, fallback, overflow, transfer, cancellation and forced shutdown. Count shared allocations once.
 - [x] Make SIP promotion capacity, idle time, port hints and packet-local partial-prefix hints configurable. Use complete-prefix default, deterministic least-active eviction with insertion tie-break and scoped bidirectional keys.
@@ -681,6 +692,7 @@ performance gate follows from publishing this field.
 - [x] Harden IPv4: compare duplicate/overlapping bytes, invalidate conflicts, preserve the zero-offset header, validate non-final alignment and terminal bounds, expire before use and default to rejecting incoming work at quota.
 - [x] Add IPv6 aggregate datagram/fragment/payload and per-datagram limits with early conflict invalidation and correct atomic-fragment handling. Share budgets across scoped owners rather than multiply them.
 - [ ] Expose fragment scopes, units/defaults, expiry/rejection/eviction reasons and optional explicit eviction policy through validated configuration.
+- [x] Resolve strict IPv4/IPv6 YAML and canonical environment limits before command side effects or checked capture/ordered-reader activation; freeze per-activation/pass values, honor explicit typed overrides and document existing scope, units and reject-without-eviction behavior.
 - [x] Reject explicit unlimited detector settings in bounded operation and retain separate flow/cache/SIP-pair pressure, expiry and eviction diagnostics.
 - [x] Refuse new general TCP connections at quota without flushing admitted streams; preserve existing bidirectional SIP quota behavior across shards without retaining refused native connections.
 - [ ] Consolidate TCP payload/metadata accounting, including application buffers, contributors and queued-page retention across the relevant shared owners.
@@ -700,7 +712,7 @@ Verification:
 
 - [ ] Exercise every configured limit at its boundary, over capacity and after release across multiple interfaces/workers; assert correct scope and no budget multiplication.
 - [x] Preserve existing SIP priority/demotion/predecessor tests and add deterministic promotion eviction, deadline expiry and scope-collision cases.
-- [ ] Test duplicate versus conflicting IPv4/IPv6 fragments, alignment, atomic fragments, out-of-order completion and pressure without evicting existing work by default.
+- [x] Test duplicate versus conflicting IPv4/IPv6 fragments, alignment, atomic fragments, out-of-order completion and pressure without evicting existing work by default.
 - [x] Test new-connection rejection without collateral flush, shared bidirectional/sharded SIP quota, orphan controls, tuple replacement, ownership release and retry after capacity returns.
 - [ ] Test TCP identical/conflicting overlap and metadata exhaustion independently of payload exhaustion.
 - [x] Test native retained overlap geometry, identical retransmission, SYN payload and sequence wrap, both-direction cleanup, failed-generation aging/replacement, semantic fences, reader closure, queue overflow and incomplete HTTP framing.
@@ -4796,3 +4808,66 @@ editions and 6167/6167 current messages translated in each Catalan/German catalo
 the affected rendered performance/configuration pages were checked. No CUDA,
 live-interface or native Windows qualification is claimed. Plan status after this
 increment: 123 checked, 156 open.
+
+### Portable fragment configuration and activation ownership
+
+The common `ipv4_defrag` and `ipv6_defrag` resolvers use canonical prefixed
+environment values before YAML and preserve omitted defaults. Counts require
+positive decimal platform integers; idle and IPv4 sweep durations require positive
+Go duration strings. Explicit zero, negative, null, boolean, fractional, collection,
+empty and overflowing values fail without echoing authored values. Section shapes
+and selected-file nulls masked by defaults are checked too. The IPv4 ingress no
+longer treats authored null/zero as an implicit default. Native typed zero values
+retain their established default meaning.
+
+Checked capture resolves both families before backend activation and owns detached
+options. Reusing a caller's options slice cannot turn earlier resolved globals into
+apparent typed overrides or mutate that caller's state. Nonzero typed capture
+configurations bypass their overridden family's unused globals; explicit context
+setters, including zero-filled typed defaults, own ordered-reader precedence.
+Each ordered pass freezes the IPv4 settings for its separate cursors and creates
+one shared IPv6 pool with isolated correlation scopes. Existing datagram, fragment,
+payload and per-datagram defaults and rejection behavior are unchanged. No eviction
+mode, flags, wire fields, dependencies or storage schemas are introduced.
+
+Hunt/tap/process/sniff/watch preflight checks both families before debug/output
+activation. Watch-file validates without creating a detector, and direct sniff
+handlers validate before protocol/output work. Direct hunter/processor constructors
+refuse before persistent state activation. LocalSource validates after acquiring
+its startup cleanup ownership but before buffer/backend activation; initial refusal
+closes Batches and joins the processor consumer, including invalid settings applied
+after processor construction. The legacy callback-based offline file-preparation
+wrapper still opens files before invoking its supplied callback; checked reader
+APIs validate before their own input opens, and actual command entry points validate
+before invoking that wrapper. This does not claim a new callback configuration
+contract.
+
+Documentation records the IPv4 per-domain/per-cursor scope and IPv6 shared-pool
+scope, precise retention units, canonical environment names, idle expiry and fixed
+reject-without-eviction behavior. Structured per-reason rejection telemetry and
+broader aggregate metadata/payload accounting remain open.
+
+Verification for fragment duplicate/conflict/alignment/atomic/order/pressure behavior
+is now checked against the native tests, rather than inferred from configuration
+parsing. IPv4 coverage includes `TestIPv4ExactDuplicateDoesNotRefreshOrConsumeCapacity`,
+`TestIPv4ConflictsInvalidateBeforeCapacityAdmission`,
+`TestIPv4IdenticalOverlapAndSameOffsetExtension`, the small-nonfinal-fragment and
+out-of-order cases, and `TestIPv4PressureRejectsOnlyIncomingWorkAndRecovers`.
+IPv6 coverage includes `TestIPv6OverlapBarrierAndDuplicateRetention`, malformed and
+out-of-order cases, `TestIPv6AtomicIndependentOfPressureAndConflict`,
+`TestIPv6AtomicCaptureWithReassemblyDisabledAndPending` and
+`TestIPv6CapacityDoesNotEvictAdmittedScopes`. Shared-pool and concurrent-scope tests
+prove IPv6 limits are not multiplied by correlation scopes. All these native cases
+passed in the full capture normal and race suites.
+
+Validation: `make GOFLAGS=-p=2 test build-matrix verify-no-li` passed on the final
+implementation, including all-tag tests, the 129.385-second integration package,
+LI packages, supported non-CUDA build partitions, vet and non-LI exclusion. Full
+capture and all five command package suites passed normally and under the race
+detector. Full hunter, processor and local-source race suites also passed; direct
+constructor/source regressions verify refusal before persistent state, buffers or
+backend discovery and successful failed-owner cleanup. `make manual-check manual`
+passed, including 47 tool tests and 6189/6189 current messages translated in each
+Catalan/German catalog. The affected rendered performance/configuration pages were
+checked in English, Catalan and German. No CUDA, live-interface or native Windows
+qualification is claimed. Plan status after this increment: 125 checked, 155 open.

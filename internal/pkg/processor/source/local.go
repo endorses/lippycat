@@ -714,6 +714,9 @@ func (s *LocalSource) Start(ctx context.Context) (result error) {
 		s.boundaryMu.Unlock()
 	}()
 
+	if err := capture.ValidateIPDefragConfig(); err != nil {
+		return fmt.Errorf("local capture fragment configuration: %w", err)
+	}
 	limits, err := detector.ResolveLimits(viper.GetViper())
 	if err != nil {
 		return fmt.Errorf("local capture detector configuration: %w", err)

@@ -204,6 +204,9 @@ type Hunter struct {
 
 // New creates a new hunter instance
 func New(config Config) (*Hunter, error) {
+	if err := capture.ValidateIPDefragConfig(); err != nil {
+		return nil, err
+	}
 	detectorLimits, limitsErr := detector.ResolveLimits(viper.GetViper())
 	if limitsErr != nil {
 		return nil, fmt.Errorf("detector configuration: %w", limitsErr)

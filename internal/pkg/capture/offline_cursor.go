@@ -62,7 +62,7 @@ func newOfflineCursor(ctx context.Context, dev pcaptypes.PcapInterface, filter s
 	if err := espConfig.Validate(); err != nil {
 		return nil, newStartupError("", "configure offline ESP normalization", err, "invalid ESP configuration")
 	}
-	ipv4Config, err := IPv4DefragConfigFromViper()
+	ipv4Config, err := offlineIPv4Config(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("IPv4 defragmentation configuration: %w", err)
 	}

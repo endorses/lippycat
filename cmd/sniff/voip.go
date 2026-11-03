@@ -4,6 +4,7 @@ package sniff
 
 import (
 	"fmt"
+	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/detector"
 	"strings"
 	"time"
@@ -101,6 +102,9 @@ var voipRuntimeHooks = sniffRuntimeHooks{
 }
 
 func voipHandler(cmd *cobra.Command, args []string) error {
+	if err := capture.ValidateIPDefragConfig(); err != nil {
+		return err
+	}
 	if _, err := detector.InitDefaultChecked(); err != nil {
 		return err
 	}

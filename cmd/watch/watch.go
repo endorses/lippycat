@@ -38,6 +38,9 @@ Examples:
 		if _, err := detector.ResolveLimits(viper.GetViper()); err != nil {
 			return err
 		}
+		if err := capture.ValidateIPDefragConfig(); err != nil {
+			return err
+		}
 		if err := configureTLSViper(cmd); err != nil {
 			return err
 		}
@@ -49,7 +52,7 @@ Examples:
 		if err := capture.ValidatePacketBufferConfig(); err != nil {
 			return err
 		}
-		if err := capture.ValidateIPv4DefragConfig(); err != nil {
+		if err := capture.ValidateIPDefragConfig(); err != nil {
 			return err
 		}
 		_, err := detector.InitDefaultChecked()

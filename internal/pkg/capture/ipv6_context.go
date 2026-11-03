@@ -7,6 +7,7 @@ import (
 	"github.com/google/gopacket/layers"
 )
 
+type ipv4ConfigKey struct{}
 type ipv6ConfigKey struct{}
 type offlineIPv6PoolKey struct{}
 
@@ -16,20 +17,49 @@ func WithIPv6DefragConfig(ctx context.Context, config IPv6DefragConfig) context.
 	return context.WithValue(ctx, ipv6ConfigKey{}, config)
 }
 
+// WithIPv4DefragConfig supplies typed limits for each isolated IPv4 reader.
+// The explicit context value, including its zero default marker, owns precedence.
+func WithIPv4DefragConfig(ctx context.Context, config IPv4DefragConfig) context.Context {
+	return context.WithValue(ctx, ipv4ConfigKey{}, config)
+}
+func offlineIPv4Config(ctx context.Context) (IPv4DefragConfig, error) {
+	if config, ok := ctx.Value(ipv4ConfigKey{}).(IPv4DefragConfig); ok {
+		return config.Resolve()
+	}
+	return IPv4DefragConfigFromViper()
+}
+func offlineIPv6Config(ctx context.Context) (IPv6DefragConfig, error) {
+	if config, ok := ctx.Value(ipv6ConfigKey{}).(IPv6DefragConfig); ok {
+		return config.Resolve()
+	}
+	return IPv6DefragConfigFromViper()
+}
 func withOfflineIPv6Pool(ctx context.Context) (context.Context, error) {
-	config, _ := ctx.Value(ipv6ConfigKey{}).(IPv6DefragConfig)
+	// Freeze both families once per pass. IPv4 remains independently budgeted
+	// per cursor; only IPv6 siblings share the pool's retained reservations.
+	v4, err := offlineIPv4Config(ctx)
+	if err != nil {
+		return nil, err
+	}
+	config, err := offlineIPv6Config(ctx)
+	if err != nil {
+		return nil, err
+	}
 	pool, err := NewIPv6DefragmenterWithConfig(config)
 	if err != nil {
 		return nil, err
 	}
+	ctx = WithIPv4DefragConfig(ctx, v4)
 	return context.WithValue(ctx, offlineIPv6PoolKey{}, pool), nil
 }
-
 func offlineIPv6Owner(ctx context.Context) (*IPv6Defragmenter, error) {
 	if pool, ok := ctx.Value(offlineIPv6PoolKey{}).(*IPv6Defragmenter); ok {
 		return pool.NewScope(), nil
 	}
-	config, _ := ctx.Value(ipv6ConfigKey{}).(IPv6DefragConfig)
+	config, err := offlineIPv6Config(ctx)
+	if err != nil {
+		return nil, err
+	}
 	return NewIPv6DefragmenterWithConfig(config)
 }
 

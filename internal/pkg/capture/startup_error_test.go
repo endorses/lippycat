@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"strconv"
 	"testing"
 
 	"github.com/endorses/lippycat/internal/pkg/capture/pcaptypes"
@@ -41,7 +40,7 @@ func TestStartupErrorRetainsCauseWithoutPublishingBackendText(t *testing.T) {
 	}
 }
 
-func TestReadinessConfigurationFailureRetainsPrivateParseCause(t *testing.T) {
+func TestReadinessConfigurationFailureRetainsValidationCause(t *testing.T) {
 	t.Setenv("LIPPYCAT_IPV4_DEFRAG_MAX_DATAGRAMS", "SECRET")
 	buffer := NewPacketBuffer(t.Context(), 1)
 	defer buffer.Close()
@@ -49,7 +48,10 @@ func TestReadinessConfigurationFailureRetainsPrivateParseCause(t *testing.T) {
 	InitWithBufferReady(t.Context(), []pcaptypes.PcapInterface{nil}, "", buffer, func(_ []layers.LinkType, err error) { reported = err })
 	require.ErrorContains(t, reported, "invalid reassembly configuration")
 	require.NotContains(t, reported.Error(), "SECRET")
-	var parseErr *strconv.NumError
-	require.ErrorAs(t, reported, &parseErr, "diagnostic redaction must preserve the underlying parse error")
-	require.Equal(t, "SECRET", parseErr.Num)
+	var startup *StartupError
+	require.ErrorAs(t, reported, &startup)
+	require.ErrorContains(t, errors.Unwrap(startup), "ipv4_defrag.max_datagrams")
+	for cause := reported; cause != nil; cause = errors.Unwrap(cause) {
+		require.NotContains(t, cause.Error(), "SECRET", "strict validation must not retain supplied content in the diagnostic chain")
+	}
 }

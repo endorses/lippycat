@@ -792,7 +792,7 @@ func InitWithBufferReadyChecked(ctx context.Context, ifaces []pcaptypes.PcapInte
 	if ready == nil {
 		return errors.New("capture readiness callback is required")
 	}
-	resolved, err := resolveIPv4CaptureOptions(cloneCaptureOptions(options))
+	resolved, err := resolveIPv4CaptureOptions(options)
 	if err != nil {
 		failure := newStartupError("", "resolve IPv4 defragmentation configuration", err, "invalid reassembly configuration")
 		ready(nil, failure)
@@ -807,22 +807,25 @@ func InitWithBufferReadyChecked(ctx context.Context, ifaces []pcaptypes.PcapInte
 }
 
 func resolveIPv4CaptureOptions(options []CaptureOptions) ([]CaptureOptions, error) {
-	config, err := IPv4DefragConfigFromViper()
-	if err != nil {
-		return nil, fmt.Errorf("IPv4 defragmentation configuration: %w", err)
-	}
+	options = cloneCaptureOptions(options)
 	if len(options) == 0 {
 		options = []CaptureOptions{{}}
 	}
 	last := &options[len(options)-1]
+	var err error
 	if last.IPv4Defrag != (IPv4DefragConfig{}) {
-		config, err = last.IPv4Defrag.Resolve()
-		if err != nil {
-			return nil, fmt.Errorf("IPv4 defragmentation configuration: %w", err)
-		}
+		last.IPv4Defrag, err = last.IPv4Defrag.Resolve()
+	} else {
+		last.IPv4Defrag, err = IPv4DefragConfigFromViper()
 	}
-	last.IPv4Defrag = config
-	last.IPv6Defrag, err = last.IPv6Defrag.Resolve()
+	if err != nil {
+		return nil, fmt.Errorf("IPv4 defragmentation configuration: %w", err)
+	}
+	if last.IPv6Defrag != (IPv6DefragConfig{}) {
+		last.IPv6Defrag, err = last.IPv6Defrag.Resolve()
+	} else {
+		last.IPv6Defrag, err = IPv6DefragConfigFromViper()
+	}
 	if err != nil {
 		return nil, fmt.Errorf("IPv6 defragmentation configuration: %w", err)
 	}

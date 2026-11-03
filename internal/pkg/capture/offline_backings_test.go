@@ -150,13 +150,30 @@ func testOfflineBackingNormalizedReread(t *testing.T, scan bool) {
 	}
 }
 
-func TestOfflineBackingRejectsGzipNG(t *testing.T) {
+func TestOfflineBackingGzipNGPreservesPayloadAndProvenance(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "capture")
-	require.NoError(t, os.WriteFile(path, provenanceCapture(t, layers.LinkTypeEthernet, [][]byte{make([]byte, 60)}, true, true), 0600))
+	frame := make([]byte, 60)
+	require.NoError(t, os.WriteFile(path, provenanceCapture(t, layers.LinkTypeEthernet, [][]byte{frame}, true, true), 0600))
 	r := sortTestStorage(t, 1<<20).NewBackingRegistry()
 	defer func() { require.NoError(t, r.Close()) }()
-	_, err := newOfflineCursor(WithOfflineBackings(context.Background(), r, offline.BackingSource), offlineTestDevices(t, path)[0], "", 0)
-	require.ErrorContains(t, err, "unrecognized PCAP magic")
+	ctx := WithOfflineBackings(context.Background(), r, offline.BackingSource)
+	cursor, err := newOfflineCursor(ctx, offlineTestDevices(t, path)[0], "", 0)
+	require.NoError(t, err)
+	packet, err := cursor.Next(ctx)
+	require.NoError(t, err)
+	require.Equal(t, frame, packet.Packet.Data())
+	require.Equal(t, layers.LinkTypeEthernet, packet.LinkType)
+	require.NotNil(t, packet.Provenance)
+	require.Equal(t, offline.CaptureFormatPCAPNG, packet.Provenance.Context.Format)
+	require.Equal(t, path, packet.Provenance.SourcePath)
+	require.Equal(t, time.Unix(100, 123456000).UTC(), packet.Packet.Metadata().Timestamp)
+	_, err = cursor.Next(ctx)
+	require.ErrorIs(t, err, io.EOF)
+	require.NoError(t, cursor.Close())
+	lease, err := r.Read(ctx, packet.Provenance.Locator)
+	require.NoError(t, err)
+	require.Equal(t, frame, lease.Bytes)
+	require.NoError(t, lease.Close())
 }
 
 func TestOfflineBackingRejectsNestedGzip(t *testing.T) {

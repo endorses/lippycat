@@ -277,11 +277,19 @@ pathname never supplies bytes to an existing session. Rename/unlink can retain
 access through the owned handle where supported by the operating system.
 
 Choose `--offline-backing-policy snapshot` to create validated private input copies
-before indexing. Their full size counts against the disk budget. Gzip classic PCAP
-also needs a decompressed backing; transformed packets retain their effective
-bytes separately. There is no automatic snapshot fallback after a source error.
+before indexing. Their full size counts against the disk budget. Gzip-compressed
+classic PCAP and PCAPNG also need a decompressed backing; transformed packets
+retain their effective bytes separately. There is no automatic snapshot fallback after a source error.
 The policy is frozen per open. Base browsing does not weaken source-integrity
 checks; keep inputs unchanged through background analysis and any pinned exports.
+
+Gzip members form one decompressed capture stream, so a capture may span multiple
+members. Clean completion requires valid checksums and trailers for every member;
+truncated members and trailing garbage fail explicitly. Direct streaming readers
+can deliver valid earlier records before reporting a later compression error.
+Indexed preparation validates the complete compressed input before publishing a
+base. Nested compression is unsupported, and compressed PCAPNG retains the same
+section, interface and record limits as uncompressed PCAPNG.
 
 Press `w` to export the last completed matching query (or all packets with no
 packet filter). Export streams a fixed snapshot to nanosecond PCAP, preserving

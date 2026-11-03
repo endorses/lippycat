@@ -139,10 +139,22 @@ func newOfflineCursor(ctx context.Context, dev pcaptypes.PcapInterface, filter s
 	if err != nil {
 		return nil, fmt.Errorf("read capture header: %w", err)
 	}
-	if string(magic) == "\x0a\x0d\x0d\x0a" {
-		if compressed {
-			return nil, fmt.Errorf("unrecognized PCAP magic %x", magic)
+	// The registry has already inflated exactly one outer gzip layer. Direct
+	// readers unwrap once before choosing the bounded capture parser. A second
+	// gzip layer remains an unsupported capture magic rather than being decoded.
+	if !compressed && magic[0] == 0x1f && magic[1] == 0x8b {
+		z, e := gzip.NewReader(br)
+		if e != nil {
+			return nil, fmt.Errorf("read compressed capture header: %w", e)
 		}
+		c.decompressor = z
+		br = bufio.NewReader(z)
+		magic, err = br.Peek(4)
+		if err != nil {
+			return nil, fmt.Errorf("read decompressed capture header: %w", err)
+		}
+	}
+	if string(magic) == "\x0a\x0d\x0d\x0a" {
 		framing := &checkedNGReader{reader: br, ctx: ctx}
 		r, e := pcapgo.NewNgReader(framing, pcapgo.NgReaderOptions{ErrorOnMismatchingLinkType: true})
 		if e != nil {
@@ -150,18 +162,6 @@ func newOfflineCursor(ctx context.Context, dev pcaptypes.PcapInterface, filter s
 		}
 		c.reader, c.linkType = &offlineNGPacketReader{reader: r, framing: framing}, r.LinkType()
 	} else {
-		// Validate framing before constructing the bounded record reader.
-		// Keep its existing support for gzip-compressed classic PCAP inputs.
-		// Registry inputs already reference the decompressed spool. Unwrapping
-		// another gzip layer would make parser offsets refer to different bytes.
-		if !compressed && magic[0] == 0x1f && magic[1] == 0x8b {
-			z, e := gzip.NewReader(br)
-			if e != nil {
-				return nil, fmt.Errorf("read compressed PCAP header: %w", e)
-			}
-			c.decompressor = z
-			br = bufio.NewReader(z)
-		}
 		if e := validateOfflinePCAPHeader(br); e != nil {
 			return nil, e
 		}
@@ -171,6 +171,7 @@ func newOfflineCursor(ctx context.Context, dev pcaptypes.PcapInterface, filter s
 		}
 		c.reader, c.linkType = r, r.LinkType()
 	}
+
 	if filter != "" {
 		bpfLinkType, e := offlineBPFLinkType(c.linkType)
 		if e != nil {

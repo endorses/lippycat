@@ -926,6 +926,7 @@ Primary modules: [hunter source manager](../../internal/pkg/hunter/capture/manag
 - [x] Provide a shared finite argument-order runner with duplicate paths, backward timestamps, all-input header/filter preflight, one open input at a time, unbuffered cancellable handoff and joined consumer completion; retain existing reader constraints pending hunter/tap lifecycle integration.
 - [ ] Expose reader budgets and reconcile these proposed configurable defaults with shared-reader constraints: packet 1 MiB, decoded record 16 MiB, producer reader buffering 64 MiB, task-owned temporary storage 1 GiB, 1,024 file arguments and 4,096 aggregate active interface descriptors. Enforce checked `max_packet_bytes + 16 <= max_record_bytes <= max_reader_bytes`; these are operational limits, not performance gates.
 - [ ] Validate lengths, alignment, interfaces, endianness, timestamp resolution/offset/overflow, compressed trailers and concatenated members before accepting affected records.
+- [x] Select bounded PCAP/PCAPNG parsers after exactly one outer gzip layer for direct and registry-backed inputs; qualify concatenated stream members, checksum/size/trailer failures, trailing garbage, nested-compression rejection and indexed cleanup without a partial base.
 - [x] Validate classic PCAP fractional timestamp ranges, checked PCAPNG tick/offset conversion and nonzero interface snaplen before accepting records; preserve valid wide seconds/nanoseconds timestamps and prior streaming records on later input failure. File snaplen must not trigger whole-file allocation.
 - [ ] Preserve file argument/section/interface/record identity and original timestamps. Mark timestamp-less records synthetic using the current high-water time or zero before the first timed record.
 - [ ] Apply high-water expiry before each valid record; backward timestamps cannot revive state. New passes revalidate inputs, get new capture epochs and reset fragments/TCP/detector/promotions/media/SMS/mail analysis without renewing authorization.
@@ -940,6 +941,25 @@ Verification:
 - [ ] Exercise ordered repeated paths, multiple PCAPNG sections/interfaces, both timestamp precisions/byte orders, synthetic timestamps and backward time.
 - [ ] Cover truncated/corrupt/oversized records, GZIP concatenation/checksum/trailing garbage, changing input, unsupported sorting, every reader limit and failed cleanup.
 - [ ] Pause/reconnect mid-pass, cancel during backpressure/pacing and replay multiple passes; assert identity, expiry, state reset, finalization and reservation recovery.
+
+Finite completion must keep transport alive through source join, packet-input
+closure, protocol finalization, final batch publication and the applicable
+delivery/custody barrier. Use a distinct processing-completion signal; the hunter
+wait group also owns connection/statistics workers and cannot provide that
+barrier. Tap must propagate normal source completion through `LocalSource`,
+`Processor.Start` and its command runtime, keeping TCP/injection consumers alive
+until their final contributions drain. Cancellation cleanup alone does not prove
+EOF completion. Preserve `SourcePCAPReplay` and original capture-time authority;
+do not round-trip file timestamps through `UnixNano` or substitute wall time for
+epoch zero.
+
+Processor address changes must not reopen file readers or install live recursion
+exclusions. Current capture-policy restart paths rewind files, including initial
+filter application and historical event-policy replay; replace them with
+cursor-preserving policy boundaries before exposing that behavior. Revocation and
+expiry must still stop old authority. A hot matcher replacement is sufficient
+only where the existing equivalent-capture selection path already qualifies it;
+it cannot silently change the cursor's compiled BPF or event semantics.
 
 ## Phase 12 — Complete telemetry and health publication
 
@@ -5083,3 +5103,42 @@ an EOF sentinel. `make manual-check manual` passed, including 47 tool tests and
 6197/6197 current messages translated in each Catalan/German catalog. All three
 affected rendered pages passed 12 text checks. No new live-capture, CUDA or native
 Windows qualification is claimed. Plan status: 130 checked, 154 open.
+
+### Bounded gzip PCAPNG and compressed-stream completion
+
+Direct readers now unwrap one outer gzip layer before selecting the bounded PCAP
+or PCAPNG parser. Registry-backed readers already inflated that layer and now
+accept PCAPNG without a second inflater. Nested compression remains an explicit
+unsupported-format error. The same framing, timestamp, snaplen, record and
+section/interface checks apply to compressed and uncompressed captures; no new
+whole-file direct-reader allocation or temporary spool is introduced.
+
+Gzip members are one decompressed capture stream, including a capture header or
+payload split between members and an empty final member. The existing gzip
+reader's completion checks reject bad CRC, uncompressed-size mismatch, truncated
+trailers and trailing garbage. Corruption in a later member cannot turn into
+clean EOF. Direct streams can deliver the accepted prefix before returning the
+later compression failure; an actual finite source-order runner test covers this
+path for PCAPNG. Indexed preparation validates compressed input before publishing
+a base and releases charged storage after refusal, including inflation that
+exceeds the configured disk budget. Independently compressed complete PCAPNG
+captures do not bypass the current multiple-section refusal.
+
+The backing test now verifies exact gzip-PCAPNG bytes, capture timestamp,
+provenance and payload lookup rather than asserting that this format must be
+unsupported. English, Catalan and German guidance documents the expanded format
+support, member semantics and completion errors. No hunter/tap file flags,
+wire-protocol changes, dependencies, unlimited replay or new resource defaults
+are introduced. The broader file lifecycle and qualification tasks remain open;
+their required drain and cursor-preserving policy seams are recorded above.
+
+Validation: `make test build-matrix verify-no-li` passed with `-p=2` and a
+read-only committed-API overlay excluding unrelated protocol drafts. This includes
+all-tag and LI suites, supported non-CUDA binary/package partitions, vet and
+non-LI exclusion. Full capture normal/race suites passed; focused gzip completion,
+provenance and preparation tests passed. `make manual-check manual` passed,
+including 47 tool tests and 6198/6198 current messages translated in each
+Catalan/German catalog. The three affected rendered pages passed 12 text checks.
+No new live-capture, CUDA or native Windows qualification is claimed. Partial
+reads or cancellation do not validate unread gzip trailers. Plan status:
+131 checked, 154 open.

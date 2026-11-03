@@ -203,6 +203,7 @@ cached results. Configure the bounds independently:
 detector:
   max_flows: 100000
   max_cache_entries: 100000
+  max_sip_ip_pairs: 100000
 ```
 
 When a new key arrives at a full structure, the detector evicts an oldest 10%
@@ -216,9 +217,15 @@ eviction pause, but preserves protocol history for fewer flows. Under a working
 set larger than the cap, reclassification increases and a quiet long-lived flow
 can lose state. A higher cap improves retention and reduces eviction frequency
 at the cost of memory and larger 10% batches. `detector.max_cache_entries` has
-the same memory-versus-reclassification tradeoff. Zero or negative values
-disable the corresponding cap and should be used only with another reliable
-memory bound.
+the same memory-versus-reclassification tradeoff. All three detector limits
+must be positive decimal integers; zero, negative, null, fractional, malformed
+and overflowing values stop bounded command startup before capture or output.
+
+The documented environment variables `LIPPYCAT_DETECTOR_MAX_FLOWS`, `LIPPYCAT_DETECTOR_MAX_CACHE_ENTRIES` and `LIPPYCAT_DETECTOR_MAX_SIP_IP_PAIRS` take precedence over YAML. Missing settings retain the established defaults. Limits are immutable for a detector lifetime; changing an initialized shared detector's limits is rejected rather than silently using earlier values.
+
+Indexed file analysis owns a separate fixed profile with 100,000 entries for each structure. The runtime settings above do not reconfigure that profile. File startup validates the settings without creating an unused shared detector; the owned analysis detector shuts down when indexing ends.
+
+Detector diagnostics appear separately in the remote TUI statistics for each hunter and local tap. Entries and capacities are gauges; removals and pressure episodes are cumulative counts; last eviction size and duration are single-episode snapshots. A SIP pressure episode is one full insertion requiring capacity reclamation, distinct from the number of pairs removed or expired. Older sources may omit SIP pressure episodes; this is unavailable, while an explicit zero is measured zero. An uninitialized detector is unavailable, and diagnostic polling never initializes it. These values do not contribute to packet loss or node-health calculations.
 
 Tune against representative high-cardinality traffic and change one cap at a
 time. A good setting makes resident memory plateau without recurring pressure
@@ -242,7 +249,8 @@ instead enforce cardinality scaling and allocation behavior.
 ### Capacity Telemetry {#capacity-telemetry}
 
 Detector telemetry appears below `HunterStats.detector` in each heartbeat; tap
-uses the same fields for its local source:
+uses the same fields for its local source. SIP-pair entries/capacity, TTL removals,
+capacity removals and optional pressure episodes remain separate diagnostics:
 
 | Fields                                                              | Semantics                        |
 | ------------------------------------------------------------------- | -------------------------------- |

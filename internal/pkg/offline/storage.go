@@ -398,6 +398,8 @@ func (b *Builder) Finish(ctx context.Context) (dataset Dataset, finishErr error)
 		return nil, err
 	}
 	defer b.d.storage.releaseMemory(completionMemory)
+	// Analysis version 3 records fixed, isolated detector capacities, including
+	// SIP pairs. This changes analysis provenance, not the disk schema.
 	manifest := struct {
 		Version           uint16
 		Generation        DatasetGeneration
@@ -410,7 +412,7 @@ func (b *Builder) Finish(ctx context.Context) (dataset Dataset, finishErr error)
 		Complete          bool
 		CompactRegistries *compactRegistries `json:",omitempty"`
 		Compact           *compactCompletion `json:",omitempty"`
-	}{b.d.schemaVersion(), b.d.generation, b.d.revision, b.sources, b.d.count, statisticsForManifest(b.d.stats), lengths, "2", true, registries, completion}
+	}{b.d.schemaVersion(), b.d.generation, b.d.revision, b.sources, b.d.count, statisticsForManifest(b.d.stats), lengths, "3", true, registries, completion}
 	// Preflight source/statistics strings and maps before JSON allocates escaped
 	// text. This independently bounds the manifest serializer, not just records.
 	var manifestMemory uint64

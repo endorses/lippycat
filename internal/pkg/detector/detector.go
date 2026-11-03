@@ -12,10 +12,12 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
+	"github.com/spf13/viper"
 )
 
 // Detector is the central protocol detection service
 type Detector struct {
+	limits       Limits
 	signatures   []signatures.Signature
 	portMap      map[uint16]signatures.Signature // Port → signature fast lookup
 	cache        *DetectionCache
@@ -30,17 +32,38 @@ const signatureCleanupInterval = time.Second
 
 // New creates a new protocol detector
 func New() *Detector {
+	limits, err := ResolveLimits(viper.GetViper())
+	if err != nil {
+		panic(err)
+	}
+	d, err := NewWithConfig(limits)
+	if err != nil {
+		panic(err)
+	}
+	return d
+}
+
+// NewWithConfig validates all limits before allocating or starting maintenance.
+// The caller owns Shutdown; subsequent configuration changes do not affect it.
+func NewWithConfig(limits Limits) (*Detector, error) {
+	if err := limits.Validate(); err != nil {
+		return nil, err
+	}
 	d := &Detector{
+		limits:      limits,
 		signatures:  make([]signatures.Signature, 0),
 		portMap:     make(map[uint16]signatures.Signature),
-		cache:       NewDetectionCache(5 * time.Minute),
-		flows:       NewFlowTracker(10 * time.Minute),
+		cache:       NewDetectionCacheWithMaxEntries(5*time.Minute, limits.MaxCacheEntries),
+		flows:       NewFlowTrackerWithMaxEntries(10*time.Minute, limits.MaxFlows),
 		cleanupStop: make(chan struct{}),
 	}
 	d.cleanupWG.Add(1)
 	go d.cleanupSignatures()
-	return d
+	return d, nil
 }
+
+// Limits returns the detector's immutable effective entry capacities.
+func (d *Detector) Limits() Limits { return d.limits }
 
 // cleanupSignatures runs bounded signature maintenance outside packet handling.
 func (d *Detector) cleanupSignatures() {
@@ -66,22 +89,17 @@ func (d *Detector) cleanupSignatures() {
 	}
 }
 
-// NewWithLimits creates an independently owned detector with explicit hard
-// cache and flow limits, avoiding process-wide configuration reads. Non-positive
-// limits use bounded defaults of 100,000 entries each.
+// NewWithLimits is the compatibility bounded factory with default SIP capacity.
+// Invalid explicit limits panic; checked callers should use NewWithConfig.
 func NewWithLimits(maxCacheEntries, maxFlows int) *Detector {
-	if maxCacheEntries <= 0 {
-		maxCacheEntries = 100000
+	limits := DefaultLimits()
+	limits.MaxCacheEntries = maxCacheEntries
+	limits.MaxFlows = maxFlows
+	d, err := NewWithConfig(limits)
+	if err != nil {
+		panic(err)
 	}
-	if maxFlows <= 0 {
-		maxFlows = 100000
-	}
-	return &Detector{
-		signatures: make([]signatures.Signature, 0),
-		portMap:    make(map[uint16]signatures.Signature),
-		cache:      NewDetectionCacheWithMaxEntries(5*time.Minute, maxCacheEntries),
-		flows:      NewFlowTrackerWithMaxEntries(10*time.Minute, maxFlows),
-	}
+	return d
 }
 
 // NewDetector is an alias for New() for compatibility

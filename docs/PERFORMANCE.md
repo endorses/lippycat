@@ -678,8 +678,15 @@ hosts. The cost is shorter retention under high flow cardinality: more flows
 are reclassified and long-lived but quiet flows may lose protocol history.
 Raising the cap retains more history and reduces pressure frequency, but uses
 more memory and makes each 10% eviction event larger. Tune
-`detector.max_cache_entries` with the same principle. Values of zero or less
-disable that cap and are not recommended without an external memory bound.
+`detector.max_cache_entries` with the same principle. All three detector limits
+must be positive decimal integers; zero, negative, null, fractional, malformed
+and overflowing values stop bounded command startup before capture or output.
+
+The documented environment variables `LIPPYCAT_DETECTOR_MAX_FLOWS`, `LIPPYCAT_DETECTOR_MAX_CACHE_ENTRIES` and `LIPPYCAT_DETECTOR_MAX_SIP_IP_PAIRS` take precedence over YAML. Missing settings retain the established defaults. Limits are immutable for a detector lifetime; changing an initialized shared detector's limits is rejected rather than silently using earlier values.
+
+Indexed file analysis owns a separate fixed profile with 100,000 entries for each structure. The runtime settings above do not reconfigure that profile. File startup validates the settings without creating an unused shared detector; the owned analysis detector shuts down when indexing ends.
+
+Detector diagnostics appear separately in the remote TUI statistics for each hunter and local tap. Entries and capacities are gauges; removals and pressure episodes are cumulative counts; last eviction size and duration are single-episode snapshots. A SIP pressure episode is one full insertion requiring capacity reclamation, distinct from the number of pairs removed or expired. Older sources may omit SIP pressure episodes; this is unavailable, while an explicit zero is measured zero. An uninitialized detector is unavailable, and diagnostic polling never initializes it. These values do not contribute to packet loss or node-health calculations.
 
 Change one cap at a time under a representative flow mix. Confirm that resident
 memory plateaus, packet loss does not increase, and pressure episodes do not
@@ -954,7 +961,7 @@ lc sniff voip \
 ### SIP endpoint association retention
 
 `detector.max_sip_ip_pairs` limits pairs retained for SIP TCP teardown detection
-(default 100,000; nonpositive values use the default). The limit is read when
+(default 100,000; positive values are required). The limit is snapshotted when
 creating the SIP signature. At capacity, a new pair evicts the pair with the
 oldest SIP observation; teardown lookups do not refresh retention. Capacity
 pressure can therefore reduce teardown correlation for older pairs.
@@ -966,7 +973,8 @@ lookups always enforce the TTL. Cleanup stops at the first live pair and never
 scans the whole map.
 
 When a detector has been initialized, capture heartbeat logs expose `sip_ip_pair_entries`, `sip_ip_pair_max_entries`,
-`sip_ip_pair_ttl_evictions`, and `sip_ip_pair_cap_evictions`. The same fields
+`sip_ip_pair_ttl_evictions`, `sip_ip_pair_cap_evictions`, and
+`sip_ip_pair_pressure_episodes`. The same fields
 appear in gRPC `HunterStats.detector`, including tap's virtual hunter, and in
 `stats.detector` in `lc show hunter` and `lc list hunters` JSON output.
 

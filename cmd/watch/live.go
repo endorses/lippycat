@@ -5,6 +5,7 @@ package watch
 import (
 	"context"
 	"fmt"
+	"github.com/endorses/lippycat/internal/pkg/detector"
 	"os"
 	"strings"
 
@@ -37,7 +38,11 @@ Examples:
 		if err := capture.ValidatePacketBufferConfig(); err != nil {
 			return err
 		}
-		return capture.ValidateIPv4DefragConfig()
+		if err := capture.ValidateIPv4DefragConfig(); err != nil {
+			return err
+		}
+		_, err := detector.InitDefaultChecked()
+		return err
 	},
 	Run: runLive,
 }

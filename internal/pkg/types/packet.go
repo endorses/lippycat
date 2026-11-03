@@ -483,6 +483,7 @@ func (p PacketDisplay) RecordType() string {
 // HunterInfo represents a hunter node's status information.
 // This type is shared between processor, remote capture client, and TUI.
 type HunterInfo struct {
+	Detector         *management.DetectorTelemetry // nil: unavailable or older peer, not reported zero.
 	MediaAdmission   *management.MediaAdmissionStatus
 	ID               string
 	Hostname         string

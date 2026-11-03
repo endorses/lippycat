@@ -4,6 +4,7 @@ package sniff
 
 import (
 	"fmt"
+	"github.com/endorses/lippycat/internal/pkg/detector"
 	"strings"
 	"time"
 
@@ -100,6 +101,9 @@ var voipRuntimeHooks = sniffRuntimeHooks{
 }
 
 func voipHandler(cmd *cobra.Command, args []string) error {
+	if _, err := detector.InitDefaultChecked(); err != nil {
+		return err
+	}
 	expirationDate := time.Date(1, 1, 1, 1, 1, 1, 1, time.UTC)
 	su := sipusers.SipUser{ExpirationDate: expirationDate}
 

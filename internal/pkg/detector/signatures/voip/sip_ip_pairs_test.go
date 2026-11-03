@@ -62,15 +62,21 @@ func TestSIPIPPairLazyExpiryAndRefresh(t *testing.T) {
 
 func TestSIPIPPairConfiguredCap(t *testing.T) {
 	old := viper.Get("detector.max_sip_ip_pairs")
+	if old == nil {
+		old = DefaultMaxSIPIPPairs
+	}
 	t.Cleanup(func() { viper.Set("detector.max_sip_ip_pairs", old) })
 	for _, cap := range []int{3, 0, -1} {
 		viper.Set("detector.max_sip_ip_pairs", cap)
-		s := NewSIPSignature()
-		expected := cap
 		if cap <= 0 {
-			expected = DefaultMaxSIPIPPairs
+			require.Panics(t, func() { NewSIPSignature() })
+			signature, err := NewSIPSignatureWithLimit(cap)
+			require.Error(t, err)
+			require.Nil(t, signature)
+			continue
 		}
-		require.Equal(t, expected, s.SIPIPPairStats()["max_entries"])
+		s := NewSIPSignature()
+		require.Equal(t, cap, s.SIPIPPairStats()["max_entries"])
 	}
 }
 
@@ -95,4 +101,24 @@ func TestSIPIPPairConcurrentAccess(t *testing.T) {
 	}
 	wg.Wait()
 	require.Equal(t, len(s.knownSIPIPPairs), s.sipIPPairOrder.Len())
+}
+
+func TestSIPIPPairPressureSeparatesLiveCapacityAndExpiry(t *testing.T) {
+	s, err := NewSIPSignatureWithLimit(1)
+	require.NoError(t, err)
+	s.recordSIPIPPair("a", "proxy")
+	s.recordSIPIPPair("a", "proxy")
+	require.Zero(t, s.SIPIPPairTelemetry().PressureEpisodes, "refresh is not new admission")
+	s.recordSIPIPPair("b", "proxy")
+	first := s.SIPIPPairTelemetry()
+	require.Equal(t, uint64(1), first.CapEvictions)
+	require.Equal(t, uint64(1), first.PressureEpisodes)
+	s.knownSIPIPPairs[normalizeSIPIPPair("b", "proxy")].Value.(*sipIPEntry).timestamp = time.Now().Add(-time.Hour)
+	s.recordSIPIPPair("c", "proxy")
+	second := s.SIPIPPairTelemetry()
+	require.Equal(t, uint64(1), second.TTLEvictions)
+	require.Equal(t, uint64(1), second.CapEvictions)
+	require.Equal(t, uint64(1), second.PressureEpisodes, "expired-only reclamation is not live capacity pressure")
+	require.Equal(t, second, s.SIPIPPairTelemetry(), "snapshots don't reset counters")
+	require.Equal(t, uint64(1), s.SIPIPPairStats()["pressure_episodes"])
 }

@@ -12,6 +12,7 @@ type Telemetry struct {
 	SIPIPPairMaxEntries         uint64
 	SIPIPPairTTLEvictions       uint64
 	SIPIPPairCapEvictions       uint64
+	SIPIPPairPressureEpisodes   uint64
 	FlowEntries                 uint64
 	CacheEntries                uint64
 	FlowEvictions               uint64
@@ -52,6 +53,7 @@ func (d *Detector) Telemetry() Telemetry {
 			stats.SIPIPPairMaxEntries = pairs.MaxEntries
 			stats.SIPIPPairTTLEvictions = pairs.TTLEvictions
 			stats.SIPIPPairCapEvictions = pairs.CapEvictions
+			stats.SIPIPPairPressureEpisodes = pairs.PressureEpisodes
 			break
 		}
 	}

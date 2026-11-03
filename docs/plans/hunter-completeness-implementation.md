@@ -655,6 +655,25 @@ Primary modules: [packet buffering](../../internal/pkg/capture/capture.go),
 [TCP engine](../../internal/pkg/reassembly), and
 [protocol buffers](../../internal/pkg/email/tcp_buffer.go).
 
+Detector compatibility decision: the existing three 100,000-entry defaults
+remain unchanged. Bounded command and checked-constructor startup reject explicit
+zero, negative, null, malformed, fractional and overflowing values before
+activation. Canonical prefixed environment values precede YAML. Limits are frozen
+at construction, and a shared detector with different existing limits is rejected.
+Explicit low-level unbounded primitives remain outside bounded factories; legacy
+implicit no-error wrappers fail visibly on invalid configuration. Owned offline
+classification uses all three established fixed defaults rather than global SIP
+configuration; record changed analysis labels without changing disk schema or the
+canonical event analysis revision. Existing wall-clock expiry remains a separate
+offline-clock task.
+
+Add optional `DetectorTelemetry.sip_ip_pair_pressure_episodes` at field 17. Older
+readers ignore it; older sources omit it, which means unavailable rather than
+measured zero. Preserve explicit zero, detached snapshots, existing field units
+and nil detector availability through source, processor, JSON and TUI. A detector
+snapshot must never create the detector. No new warning/flow-control policy or
+performance gate follows from publishing this field.
+
 - [ ] Add shared retained-input byte admission and the regular-lane share while preserving separate packet capacities, SIP-first service, fallback counters and TCP predecessor ordering.
 - [ ] Bound merger/output/collector payload explicitly and release reservations exactly once through success, fallback, overflow, transfer, cancellation and forced shutdown. Count shared allocations once.
 - [x] Make SIP promotion capacity, idle time, port hints and packet-local partial-prefix hints configurable. Use complete-prefix default, deterministic least-active eviction with insertion tie-break and scoped bidirectional keys.
@@ -662,7 +681,7 @@ Primary modules: [packet buffering](../../internal/pkg/capture/capture.go),
 - [x] Harden IPv4: compare duplicate/overlapping bytes, invalidate conflicts, preserve the zero-offset header, validate non-final alignment and terminal bounds, expire before use and default to rejecting incoming work at quota.
 - [x] Add IPv6 aggregate datagram/fragment/payload and per-datagram limits with early conflict invalidation and correct atomic-fragment handling. Share budgets across scoped owners rather than multiply them.
 - [ ] Expose fragment scopes, units/defaults, expiry/rejection/eviction reasons and optional explicit eviction policy through validated configuration.
-- [ ] Reject explicit unlimited detector settings in bounded operation and retain separate flow/cache/SIP-pair pressure, expiry and eviction diagnostics.
+- [x] Reject explicit unlimited detector settings in bounded operation and retain separate flow/cache/SIP-pair pressure, expiry and eviction diagnostics.
 - [x] Refuse new general TCP connections at quota without flushing admitted streams; preserve existing bidirectional SIP quota behavior across shards without retaining refused native connections.
 - [ ] Consolidate TCP payload/metadata accounting, including application buffers, contributors and queued-page retention across the relevant shared owners.
 - [ ] Detect conflicting TCP overlaps before interpreting retained bytes; identical retransmissions remain nonduplicating. Stop affected semantic interpretation after an unrecoverable gap/conflict.
@@ -4694,3 +4713,86 @@ joins, candidate failover and original packet authorization remain covered.
 Catalan and German, all three editions built and rendered hunt/operations text
 verified in each language. CUDA hardware/link, privileged live NIC and native
 Windows execution are not claimed.
+
+
+### Bounded detector startup and complete diagnostic consumers
+
+All three existing detector limits now resolve as strict positive decimal entry
+counts from canonical environment, selected YAML and established defaults. Null
+objects/leaves, booleans, fractions, malformed decimal text, overflow and explicit
+nonpositive values fail before bounded capture/debug/output activation. Hunt,
+tap, process, sniff and watch use the same resolution; local sniff/watch initialize
+the checked shared detector before use, while remote monitoring and indexed-file
+preflight validate without creating unused shared state. Hunter/processor direct
+constructors and `LocalSource.Start` reject invalid settings or shared-limit
+mismatch before activating capture. An initial local-source validation failure
+closes its batch channel and joins the processor consumer through normal owner
+cleanup; duplicate active starts remain benign. Hunter saves its resolved snapshot and
+passes it into application-filter construction rather than rereading later Viper
+mutations. No new detector flags, defaults or process-memory acceptance target are
+introduced.
+
+Typed owned/default factories accept immutable `Limits`, validate before workers
+or state allocation, and reject reuse of a differently configured shared detector.
+The same supplied limits reach flow/cache construction and the explicit SIP
+signature constructor. Legacy no-error bounded wrappers fail visibly on invalid
+settings; explicitly unbounded low-level primitives remain outside these paths.
+All owned detector factories start and join the existing signature-maintenance
+worker. Its idle SIP cleanup removes entries that lazy lookups already considered
+expired; the existing wall-clock rule is unchanged.
+
+Owned indexed-file display classification now uses the established fixed defaults
+for SIP as well as flows/cache, eliminating its unintended global SIP-cap read.
+It shuts down its owned detector at the end of indexing. Record this display
+profile correction as manifest `AnalysisVersion` 3 and compact `AnalyzerVersion`
+2; data schemas and canonical event analysis revision remain unchanged. Datasets
+are temporary with session-owned caches rather than a persistent cross-process
+analysis reuse path. Replay-clock invariance remains open and is not inferred
+from this constructor-isolation fix.
+
+SIP-pair pressure episodes count full insertions requiring live capacity
+reclamation, independently of cap-removal counts and TTL removals. Shared capture
+heartbeats expose the native count. One read-only projection maps native
+snapshots to management status for hunter and local tap; an uninitialized detector
+is nil/unavailable, and polling does not initialize it. The optional new field
+preserves older-source absence separately from a measured zero. Existing flow,
+cache and SIP gauges, lifetime counts and latest-eviction snapshots retain their
+units; none contributes to packet-loss or node-health arithmetic.
+
+Processor heartbeat storage and API snapshots preserve presence and own the
+received message. JSON and remote conversion preserve omitted/zero/nonzero SIP
+pressure values. TUI handler messages, direct topology/tap adapters, deferred
+statistics, contributions, node snapshots and connection-store accessors detach
+optional detector messages, including their optional scalar. Per-hunter TUI
+statistics show flows, cache and SIP-pair entries, capacity/TTL removals, pressure
+episodes and latest batch size/duration separately. Missing source reports or
+missing detector messages stay unavailable; a present legacy snapshot retains its
+other values even when the new SIP pressure metric is absent. Latest-eviction
+samples remain unavailable until a positive batch is recorded; a measured duration
+of zero remains valid.
+
+Qualification covers malformed/default/environment precedence, selected nulls
+masked by defaults, immutable factories, cap enforcement, expiry-only versus live
+pressure, owned idle cleanup/shutdown, direct constructor refusal before persistent
+storage, and a saved hunter configuration surviving later global mutation. Fresh
+subprocesses isolate shared-detector lifecycle tests. Actual protobuf round trips
+preserve optional nil/zero/nonzero through heartbeat storage, detached API
+snapshots and hunter/list JSON, while UI regressions verify ownership and display.
+English performance/configuration guidance and Catalan/German editions document
+positive limits, environment names, fixed indexed analysis and diagnostic units.
+The broader shared-byte ownership, metric epoch/saturation, warning-rate and
+replay-clock rows remain open. The management addition is optional; durable and
+cryptographic payload formats and dependencies are unchanged. Generated management
+code uses the repository's existing generator 1.36.12 and compiler 7.36.1.
+
+Validation: `make GOFLAGS=-p=2 test build-matrix verify-no-li` passed, including
+the all-tag suite, LI packages, supported build partitions, vet and non-LI
+exclusion. Broad capture/hunter/processor/remote/TUI/type/command race suites
+passed; detector race coverage passed with three repetitions. After the final
+startup-cleanup and latest-sample display corrections, the complete source,
+processor and TUI components suites passed again both normally and under the race
+detector. `make manual-check manual` passed, including 47 tool tests, all three
+editions and 6167/6167 current messages translated in each Catalan/German catalog;
+the affected rendered performance/configuration pages were checked. No CUDA,
+live-interface or native Windows qualification is claimed. Plan status after this
+increment: 123 checked, 156 open.

@@ -5,6 +5,7 @@ package process
 import (
 	"context"
 	"fmt"
+	"github.com/endorses/lippycat/internal/pkg/detector"
 	"os"
 	"strings"
 	"time"
@@ -57,6 +58,9 @@ Examples:
     --li-delivery-tls-cert delivery.crt --li-delivery-tls-key delivery.key \
     --li-delivery-tls-ca mdf-ca.crt`,
 	PreRunE: func(cmd *cobra.Command, args []string) error {
+		if _, err := detector.ResolveLimits(viper.GetViper()); err != nil {
+			return err
+		}
 		if _, err := cmdutil.ResolveSecurityTransport(viper.GetViper(), filterStoreFlags, "processor", true); err != nil {
 			return err
 		}

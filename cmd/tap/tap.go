@@ -14,6 +14,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
 	"github.com/endorses/lippycat/internal/pkg/constants"
 	"github.com/endorses/lippycat/internal/pkg/debugserver"
+	"github.com/endorses/lippycat/internal/pkg/detector"
 	"github.com/endorses/lippycat/internal/pkg/failover"
 	"github.com/endorses/lippycat/internal/pkg/gpuaccel"
 	"github.com/endorses/lippycat/internal/pkg/hunter"
@@ -66,6 +67,9 @@ Examples:
     --li-x1-tls-cert x1-server.crt --li-x1-tls-key x1-server.key \
     --li-delivery-tls-cert delivery.crt --li-delivery-tls-key delivery.key`,
 	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
+		if _, err := detector.ResolveLimits(viper.GetViper()); err != nil {
+			return err
+		}
 		if _, err := cmdutil.ResolveSecurityTransport(viper.GetViper(), filterStoreFlags, "tap", true); err != nil {
 			return err
 		}

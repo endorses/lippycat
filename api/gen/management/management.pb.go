@@ -7209,8 +7209,11 @@ type DetectorTelemetry struct {
 	SipIpPairTtlEvictions       uint64                 `protobuf:"varint,15,opt,name=sip_ip_pair_ttl_evictions,json=sipIpPairTtlEvictions,proto3" json:"sip_ip_pair_ttl_evictions,omitempty"`
 	// Nonzero means the cap has evicted SIP peers, degrading teardown classification.
 	SipIpPairCapEvictions uint64 `protobuf:"varint,16,opt,name=sip_ip_pair_cap_evictions,json=sipIpPairCapEvictions,proto3" json:"sip_ip_pair_cap_evictions,omitempty"`
-	unknownFields         protoimpl.UnknownFields
-	sizeCache             protoimpl.SizeCache
+	// Full insertions requiring capacity reclamation; not an entry-removal count.
+	// Absent on older sources; explicit zero is a measured zero.
+	SipIpPairPressureEpisodes *uint64 `protobuf:"varint,17,opt,name=sip_ip_pair_pressure_episodes,json=sipIpPairPressureEpisodes,proto3,oneof" json:"sip_ip_pair_pressure_episodes,omitempty"`
+	unknownFields             protoimpl.UnknownFields
+	sizeCache                 protoimpl.SizeCache
 }
 
 func (x *DetectorTelemetry) Reset() {
@@ -7351,6 +7354,13 @@ func (x *DetectorTelemetry) GetSipIpPairTtlEvictions() uint64 {
 func (x *DetectorTelemetry) GetSipIpPairCapEvictions() uint64 {
 	if x != nil {
 		return x.SipIpPairCapEvictions
+	}
+	return 0
+}
+
+func (x *DetectorTelemetry) GetSipIpPairPressureEpisodes() uint64 {
+	if x != nil && x.SipIpPairPressureEpisodes != nil {
+		return *x.SipIpPairPressureEpisodes
 	}
 	return 0
 }
@@ -9971,7 +9981,7 @@ const file_management_proto_rawDesc = "" +
 	"\n" +
 	"old_status\x18\x02 \x01(\x0e2!.lippycat.management.HunterStatusR\toldStatus\x12@\n" +
 	"\n" +
-	"new_status\x18\x03 \x01(\x0e2!.lippycat.management.HunterStatusR\tnewStatus\"\xec\x06\n" +
+	"new_status\x18\x03 \x01(\x0e2!.lippycat.management.HunterStatusR\tnewStatus\"\xd5\a\n" +
 	"\x11DetectorTelemetry\x12!\n" +
 	"\fflow_entries\x18\x01 \x01(\x04R\vflowEntries\x12#\n" +
 	"\rcache_entries\x18\x02 \x01(\x04R\fcacheEntries\x12%\n" +
@@ -9989,7 +9999,9 @@ const file_management_proto_rawDesc = "" +
 	"\x13sip_ip_pair_entries\x18\r \x01(\x04R\x10sipIpPairEntries\x124\n" +
 	"\x17sip_ip_pair_max_entries\x18\x0e \x01(\x04R\x13sipIpPairMaxEntries\x128\n" +
 	"\x19sip_ip_pair_ttl_evictions\x18\x0f \x01(\x04R\x15sipIpPairTtlEvictions\x128\n" +
-	"\x19sip_ip_pair_cap_evictions\x18\x10 \x01(\x04R\x15sipIpPairCapEvictions\"\x84\x04\n" +
+	"\x19sip_ip_pair_cap_evictions\x18\x10 \x01(\x04R\x15sipIpPairCapEvictions\x12E\n" +
+	"\x1dsip_ip_pair_pressure_episodes\x18\x11 \x01(\x04H\x00R\x19sipIpPairPressureEpisodes\x88\x01\x01B \n" +
+	"\x1e_sip_ip_pair_pressure_episodes\"\x84\x04\n" +
 	"\x13PcapWriterTelemetry\x12%\n" +
 	"\x0eactive_writers\x18\x01 \x01(\x04R\ractiveWriters\x12\x1e\n" +
 	"\n" +
@@ -10559,6 +10571,7 @@ func file_management_proto_init() {
 		(*TopologyUpdate_ProcessorDisconnected)(nil),
 		(*TopologyUpdate_HunterStatusChanged)(nil),
 	}
+	file_management_proto_msgTypes[61].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

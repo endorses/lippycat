@@ -8,6 +8,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/endorses/lippycat/internal/pkg/detector"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/offline"
 	"github.com/endorses/lippycat/internal/pkg/tls"
@@ -38,7 +39,14 @@ Examples:
   lc watch file capture.pcap -f "port 5060"      # With BPF filter
   lc watch file capture.pcap --tls-keylog keys.log  # With TLS decryption`,
 	Args: cobra.MinimumNArgs(1),
-	Run:  runFile,
+	PreRunE: func(_ *cobra.Command, _ []string) error {
+		limits, err := detector.ResolveLimits(viper.GetViper())
+		if err != nil {
+			return err
+		}
+		return detector.CheckDefaultLimits(limits)
+	},
+	Run: runFile,
 }
 
 var (

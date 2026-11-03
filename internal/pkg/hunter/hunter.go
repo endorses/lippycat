@@ -17,6 +17,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/capture/admissionintegration"
 	"github.com/endorses/lippycat/internal/pkg/capture/pcaptypes"
+	"github.com/endorses/lippycat/internal/pkg/detector"
 	"github.com/endorses/lippycat/internal/pkg/eventanalysis"
 	"github.com/endorses/lippycat/internal/pkg/eventconfig"
 	"github.com/endorses/lippycat/internal/pkg/events"
@@ -159,6 +160,7 @@ type Hunter struct {
 	radiusProcessor       *radius.CaptureProcessor // capture-lifetime owner; transports borrow it
 	radiusCloseOnce       sync.Once
 	config                Config
+	detectorLimits        detector.Limits
 
 	// Managers
 	captureManager    *huntercapture.Manager
@@ -202,6 +204,13 @@ type Hunter struct {
 
 // New creates a new hunter instance
 func New(config Config) (*Hunter, error) {
+	detectorLimits, limitsErr := detector.ResolveLimits(viper.GetViper())
+	if limitsErr != nil {
+		return nil, fmt.Errorf("detector configuration: %w", limitsErr)
+	}
+	if err := detector.CheckDefaultLimits(detectorLimits); err != nil {
+		return nil, fmt.Errorf("detector configuration: %w", err)
+	}
 	if config.ESPConfig != nil {
 		if err := config.ESPConfig.Validate(); err != nil {
 			return nil, fmt.Errorf("hunter ESP configuration: %w", err)
@@ -346,6 +355,7 @@ func New(config Config) (*Hunter, error) {
 		radiusProcessor:      radiusProcessor,
 		packetPacer:          pacing.New(pacing.RealClock{}, config.SlowInterval),
 		config:               config,
+		detectorLimits:       detectorLimits,
 		statsCollector:       stats.New(),
 		captureManager:       captureManager,
 		batchQueue:           make(chan *pipeline.PacketBatch, batchQueueSize),
@@ -525,7 +535,7 @@ func (h *Hunter) Start(ctx context.Context) (runErr error) {
 		}
 	}
 
-	appFilter, err := NewApplicationFilter(gpuConfig)
+	appFilter, err := NewApplicationFilterWithLimits(gpuConfig, h.detectorLimits)
 	if err != nil {
 		if h.config.MediaAdmission != nil || h.config.FilterPolicy.Owner == "li" {
 			return h.startError(fmt.Errorf("initialize required admission selection filter: %w", err))

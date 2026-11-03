@@ -1336,6 +1336,9 @@ message DetectorTelemetry {
     uint64 sip_ip_pair_ttl_evictions = 15;
     // Nonzero means the cap has evicted SIP peers, degrading teardown classification.
     uint64 sip_ip_pair_cap_evictions = 16;
+    // Full insertions requiring capacity reclamation; not an entry-removal count.
+    // Absent on older sources; explicit zero is a measured zero.
+    optional uint64 sip_ip_pair_pressure_episodes = 17;
 }
 
 message PcapWriterTelemetry {

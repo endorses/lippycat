@@ -36,7 +36,8 @@ func (s *maintenanceSignature) SIPIPPairStats() map[string]interface{} {
 }
 
 func TestSignatureMaintenanceLifecycle(t *testing.T) {
-	d := New()
+	d, err := NewWithConfig(DefaultLimits())
+	require.NoError(t, err)
 	sig := &maintenanceSignature{
 		Signature: voip.NewSIPSignature(),
 		started:   make(chan struct{}),

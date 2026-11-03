@@ -167,15 +167,18 @@ These top-level keys apply to all commands.
 
 ## Protocol Detector Capacity {#protocol-detector-capacity}
 
-These keys bound state retained by the protocol detector. At a positive cap,
-inserting a new key when full evicts an oldest 10% batch (with a minimum of one)
-before admitting the key. A value of zero or less disables cap-based eviction.
+These keys bound state retained by the protocol detector. Positive decimal
+integers are required; zero, negative, null, fractional, malformed and overflowing
+values are rejected before activation. Full flow/cache structures evict an oldest
+10% batch (at least one entry); a full SIP-pair structure evicts the oldest pair.
 
 | Key                          | Type    | Default  | Description                                                                                                                                        |
 | ---------------------------- | ------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `detector.max_flows`         | integer | `100000` | Maximum active flow contexts. Lower values reduce memory and eviction-pause size but retain less stateful protocol history under high cardinality. |
 | `detector.max_cache_entries` | integer | `100000` | Maximum cached detection results. Lower values reduce memory but cause more reclassification when the working set exceeds the cap.                 |
-| `detector.max_sip_ip_pairs`  | integer | `100000` | Maximum SIP IP-pair associations; nonpositive values use the default. Evicts the oldest SIP observation when full.                                 |
+| `detector.max_sip_ip_pairs`  | integer | `100000` | Maximum SIP IP-pair associations. Evicts the oldest SIP observation when full.                                 |
+
+The documented environment variables `LIPPYCAT_DETECTOR_MAX_FLOWS`, `LIPPYCAT_DETECTOR_MAX_CACHE_ENTRIES` and `LIPPYCAT_DETECTOR_MAX_SIP_IP_PAIRS` take precedence over YAML. Missing settings retain the established defaults. Limits are immutable for a detector lifetime; changing an initialized shared detector's limits is rejected rather than silently using earlier values.
 
 See [Performance Optimization](../part5-advanced/performance.md#detector-capacity-and-retention)
 for production tuning and telemetry interpretation.

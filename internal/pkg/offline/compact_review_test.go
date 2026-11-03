@@ -29,12 +29,16 @@ func TestCompactReviewManifestAndNoPacketCopy(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join(d.dir, "manifest"))
 	require.NoError(t, err)
 	var manifest struct {
-		Version  uint16
-		Complete bool
-		Compact  compactCompletion
+		Version         uint16
+		AnalysisVersion string
+		Complete        bool
+		Compact         compactCompletion
 	}
 	require.NoError(t, json.Unmarshal(data, &manifest))
 	require.EqualValues(t, 2, manifest.Version)
+	require.Equal(t, "3", manifest.AnalysisVersion)
+	require.Equal(t, "2", manifest.Compact.AnalyzerVersion)
+	require.Equal(t, "1", manifest.Compact.NormalizationVersion)
 	require.True(t, manifest.Complete)
 	require.True(t, manifest.Compact.BaseComplete)
 	require.True(t, manifest.Compact.AnalysisComplete)

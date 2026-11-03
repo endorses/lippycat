@@ -10,6 +10,7 @@ import (
 
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/capture/pcaptypes"
+	"github.com/endorses/lippycat/internal/pkg/detector"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/radiusconfig"
@@ -27,6 +28,9 @@ var SniffCmd = &cobra.Command{
 }
 
 func validateLiveCaptureBufferConfig(cmd *cobra.Command, args []string) error {
+	if _, err := detector.ResolveLimits(viper.GetViper()); err != nil {
+		return err
+	}
 	if cmd != nil {
 		bindSniffEventFlags(cmd)
 	}
@@ -68,6 +72,9 @@ var (
 )
 
 func sniff(cmd *cobra.Command, args []string) error {
+	if _, err := detector.InitDefaultChecked(); err != nil {
+		return err
+	}
 	return sniffConfigured(cmd, args, nil, filter)
 }
 

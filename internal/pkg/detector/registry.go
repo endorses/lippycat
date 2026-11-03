@@ -1,7 +1,10 @@
 package detector
 
 import (
+	"fmt"
 	"sync"
+
+	"github.com/spf13/viper"
 
 	"github.com/endorses/lippycat/internal/pkg/detector/signatures/application"
 	"github.com/endorses/lippycat/internal/pkg/detector/signatures/link"
@@ -13,32 +16,88 @@ import (
 var (
 	// defaultDetector is the global detector instance
 	defaultDetector *Detector
-	once            sync.Once
 	defaultMu       sync.RWMutex
 )
 
-// InitDefault initializes the default detector with all signatures
-func InitDefault() *Detector {
-	once.Do(func() {
-		defaultMu.Lock()
-		defer defaultMu.Unlock()
-		defaultDetector = registerDefaultSignatures(New())
-	})
-
-	return GetDefaultIfInitialized()
+// CheckDefaultLimits validates a startup snapshot without creating detection
+// state. The initializing factory repeats this check under its publication lock.
+func CheckDefaultLimits(limits Limits) error {
+	if err := limits.Validate(); err != nil {
+		return err
+	}
+	if d := GetDefaultIfInitialized(); d != nil && d.Limits() != limits {
+		return fmt.Errorf("detector limits differ from the initialized shared detector")
+	}
+	return nil
 }
 
-// NewWithDefaultSignatures creates an independently owned detector with the
-// same signatures as the shared default and hard cache/flow caps of 100,000
-// entries each. It does not read global configuration. Call Shutdown when done.
+// InitDefault initializes the default detector with all signatures
+func InitDefault() *Detector {
+	d, err := InitDefaultChecked()
+	if err != nil {
+		panic(err)
+	}
+	return d
+}
+
+// InitDefaultChecked refuses to reuse a shared detector with different limits.
+// Configuration must be resolved before any capture or detection owner starts.
+func InitDefaultChecked() (*Detector, error) {
+	limits, err := ResolveLimits(viper.GetViper())
+	if err != nil {
+		return nil, err
+	}
+	return InitDefaultWithConfig(limits)
+}
+
+// InitDefaultWithConfig publishes an explicitly configured shared detector or
+// refuses a mismatch. It never rereads process-wide configuration.
+func InitDefaultWithConfig(limits Limits) (*Detector, error) {
+	if err := limits.Validate(); err != nil {
+		return nil, err
+	}
+	defaultMu.Lock()
+	defer defaultMu.Unlock()
+	if defaultDetector != nil {
+		if defaultDetector.limits != limits {
+			return nil, fmt.Errorf("detector limits differ from the initialized shared detector")
+		}
+		return defaultDetector, nil
+	}
+	d, err := NewWithDefaultSignaturesConfig(limits)
+	if err != nil {
+		return nil, err
+	}
+	defaultDetector = d
+	return d, nil
+}
+
+// NewWithDefaultSignatures creates an independently owned detector using only
+// established defaults, without consulting process-wide configuration.
 func NewWithDefaultSignatures() *Detector {
-	return registerDefaultSignatures(NewWithLimits(100000, 100000))
+	d, err := NewWithDefaultSignaturesConfig(DefaultLimits())
+	if err != nil {
+		panic(err)
+	}
+	return d
+}
+
+func NewWithDefaultSignaturesConfig(limits Limits) (*Detector, error) {
+	d, err := NewWithConfig(limits)
+	if err != nil {
+		return nil, err
+	}
+	return registerDefaultSignatures(d), nil
 }
 
 func registerDefaultSignatures(d *Detector) *Detector {
 
 	// Register VoIP signatures
-	d.RegisterSignature(voip.NewSIPSignature()) // Priority 150
+	sip, err := voip.NewSIPSignatureWithLimit(d.limits.MaxSIPIPPairs)
+	if err != nil {
+		panic(err)
+	}
+	d.RegisterSignature(sip)                    // Priority 150
 	d.RegisterSignature(voip.NewRTPSignature()) // Priority 140
 
 	// Register VPN/Tunneling signatures

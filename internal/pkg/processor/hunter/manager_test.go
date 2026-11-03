@@ -6,6 +6,7 @@ import (
 
 	"github.com/endorses/lippycat/api/gen/management"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 )
 
 func TestManagerRegisterZeroMaxHuntersIsUnlimited(t *testing.T) {
@@ -65,4 +66,35 @@ func TestManagerHeartbeatPreservesNamedLossCounters(t *testing.T) {
 	require.Equal(t, uint64(42), hunter.Detector.FlowEntries)
 	stats.Detector.FlowEntries = 99
 	require.Equal(t, uint64(42), hunter.Detector.FlowEntries, "heartbeat telemetry must be snapshotted")
+}
+
+func TestManagerSIPPairPressurePresenceSurvivesHeartbeatAndDetachedSnapshots(t *testing.T) {
+	manager := NewManager("processor", 1, nil)
+	_, _, err := manager.Register("edge", "host", nil, nil)
+	require.NoError(t, err)
+	snapshot := func() *ConnectedHunter { values := manager.GetAll("edge"); require.Len(t, values, 1); return values[0] }
+	for _, pressure := range []*uint64{nil, proto.Uint64(0), proto.Uint64(5)} {
+		original := &management.HunterHeartbeat{HunterId: "edge", Stats: &management.HunterStats{Detector: &management.DetectorTelemetry{SipIpPairPressureEpisodes: pressure}}}
+		encoded, err := proto.Marshal(original)
+		require.NoError(t, err)
+		var received management.HunterHeartbeat
+		require.NoError(t, proto.Unmarshal(encoded, &received))
+		require.Equal(t, pressure, received.Stats.Detector.SipIpPairPressureEpisodes, "wire must distinguish absent from explicit zero")
+		manager.UpdateHeartbeat("edge", 1, management.HunterStatus_STATUS_HEALTHY, received.Stats)
+		saved := snapshot()
+		require.Equal(t, pressure, saved.Detector.SipIpPairPressureEpisodes)
+		if pressure != nil {
+			*received.Stats.Detector.SipIpPairPressureEpisodes = 99
+			require.Equal(t, *pressure, *snapshot().Detector.SipIpPairPressureEpisodes, "stored telemetry must detach the heartbeat optional value")
+			*saved.Detector.SipIpPairPressureEpisodes = 77
+			require.Equal(t, *pressure, *snapshot().Detector.SipIpPairPressureEpisodes, "GetAll optional values must be detached from storage")
+		}
+	}
+	manager.UpdateHeartbeat("edge", 2, management.HunterStatus_STATUS_HEALTHY, nil)
+	require.Equal(t, proto.Uint64(5), snapshot().Detector.SipIpPairPressureEpisodes, "missing stats preserve previous snapshot")
+	manager.UpdateHeartbeat("edge", 3, management.HunterStatus_STATUS_HEALTHY, &management.HunterStats{Detector: &management.DetectorTelemetry{}})
+	require.Nil(t, snapshot().Detector.SipIpPairPressureEpisodes, "new absent field clears previous capability value")
+	manager.UpdateHeartbeat("edge", 4, management.HunterStatus_STATUS_HEALTHY, &management.HunterStats{Detector: &management.DetectorTelemetry{SipIpPairPressureEpisodes: proto.Uint64(5)}})
+	manager.UpdateHeartbeat("edge", 5, management.HunterStatus_STATUS_HEALTHY, &management.HunterStats{})
+	require.Nil(t, snapshot().Detector, "new stats without detector clear previous telemetry")
 }

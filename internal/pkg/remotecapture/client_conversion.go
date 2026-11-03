@@ -287,6 +287,7 @@ func (c *Client) convertToHunterInfo(h *management.ConnectedHunter) types.Hunter
 	return types.HunterInfo{
 		ID:                           h.HunterId,
 		MediaAdmission:               cloneMediaAdmissionStatus(stats.RtpEbpf),
+		Detector:                     types.CloneDetectorTelemetry(stats.Detector),
 		Hostname:                     h.Hostname,
 		RemoteAddr:                   h.RemoteAddr,
 		Status:                       h.Status,

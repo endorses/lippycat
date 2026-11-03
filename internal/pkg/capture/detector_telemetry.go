@@ -20,5 +20,6 @@ func sipIPPairHeartbeatFields(stats detector.Telemetry) []any {
 		"sip_ip_pair_max_entries", stats.SIPIPPairMaxEntries,
 		"sip_ip_pair_ttl_evictions", stats.SIPIPPairTTLEvictions,
 		"sip_ip_pair_cap_evictions", stats.SIPIPPairCapEvictions,
+		"sip_ip_pair_pressure_episodes", stats.SIPIPPairPressureEpisodes,
 	}
 }

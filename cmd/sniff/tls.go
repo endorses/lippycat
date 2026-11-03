@@ -4,6 +4,7 @@ package sniff
 
 import (
 	"fmt"
+	"github.com/endorses/lippycat/internal/pkg/detector"
 
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/protocolcatalog"
@@ -71,6 +72,9 @@ var tlsRuntimeHooks = sniffRuntimeHooks{
 }
 
 func tlsHandler(cmd *cobra.Command, args []string) error {
+	if _, err := detector.InitDefaultChecked(); err != nil {
+		return err
+	}
 	// Set TLS configuration values
 	if cmd.Flags().Changed("sni") {
 		viper.Set("tls.sni_pattern", tlsSNIPattern)

@@ -4,6 +4,7 @@ package sniff
 
 import (
 	"fmt"
+	"github.com/endorses/lippycat/internal/pkg/detector"
 
 	"github.com/endorses/lippycat/internal/pkg/email"
 	"github.com/endorses/lippycat/internal/pkg/logger"
@@ -176,6 +177,9 @@ var emailRuntimeHooks = sniffRuntimeHooks{
 }
 
 func emailHandler(cmd *cobra.Command, args []string) error {
+	if _, err := detector.InitDefaultChecked(); err != nil {
+		return err
+	}
 	// Set email configuration values
 	if cmd.Flags().Changed("address") {
 		viper.Set("email.address_pattern", emailAddressPattern)

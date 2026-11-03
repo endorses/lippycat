@@ -30,6 +30,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/callregistry"
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/capture/pcaptypes"
+	"github.com/endorses/lippycat/internal/pkg/detector"
 	core "github.com/endorses/lippycat/internal/pkg/learnedrules"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/mediaadmission"
@@ -712,6 +713,14 @@ func (s *LocalSource) Start(ctx context.Context) (result error) {
 		close(s.batches)
 		s.boundaryMu.Unlock()
 	}()
+
+	limits, err := detector.ResolveLimits(viper.GetViper())
+	if err != nil {
+		return fmt.Errorf("local capture detector configuration: %w", err)
+	}
+	if err := detector.CheckDefaultLimits(limits); err != nil {
+		return fmt.Errorf("local capture detector configuration: %w", err)
+	}
 
 	packetBuffer, err := s.newPacketBuffer()
 	if err != nil {

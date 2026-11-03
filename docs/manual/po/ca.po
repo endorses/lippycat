@@ -7180,18 +7180,6 @@ msgstr "boolean"
 msgid "Protocol Detector Capacity"
 msgstr "Capacitat del detector de protocols"
 
-#: src/appendices/config-reference.md:126
-msgid ""
-"These keys bound state retained by the protocol detector. At a positive cap, "
-"inserting a new key when full evicts an oldest 10% batch (with a minimum of "
-"one) before admitting the key. A value of zero or less disables cap-based "
-"eviction."
-msgstr ""
-"Aquestes claus limiten l'estat conservat pel detector de protocols. Amb un "
-"límit positiu, inserir una clau nova quan és ple expulsa un lot amb el 10% "
-"d'entrades més antigues (amb un mínim d'una) abans d'admetre la clau. Un "
-"valor zero o inferior desactiva l'expulsió per límit."
-
 #: src/appendices/config-reference.md:132
 msgid ""
 "Maximum active flow contexts. Lower values reduce memory and eviction-pause "
@@ -7223,14 +7211,6 @@ msgstr ""
 #: src/appendices/config-reference.md:133
 msgid "`detector.max_cache_entries`"
 msgstr "`detector.max_cache_entries`"
-
-#: src/appendices/config-reference.md:134
-msgid ""
-"Maximum SIP IP-pair associations; nonpositive values use the default. Evicts "
-"the oldest SIP observation when full."
-msgstr ""
-"Màxim d'associacions de parelles IP SIP; els valors no positius utilitzen el "
-"valor per defecte. Expulsa l'observació SIP més antiga quan és ple."
 
 #: src/appendices/config-reference.md:134
 msgid "`detector.max_sip_ip_pairs`"
@@ -24867,27 +24847,6 @@ msgstr ""
 "de cau expulsades són les que caduquen abans. La pressió de capacitat és, "
 "per tant, un senyal de retenció, no una prova que s'hagin descartat paquets."
 
-#: src/part5-advanced/performance.md:200
-msgid ""
-"Lowering `detector.max_flows` reduces memory and the size of an individual "
-"eviction pause, but preserves protocol history for fewer flows. Under a "
-"working set larger than the cap, reclassification increases and a quiet long-"
-"lived flow can lose state. A higher cap improves retention and reduces "
-"eviction frequency at the cost of memory and larger 10% batches. "
-"`detector.max_cache_entries` has the same memory-versus-reclassification "
-"tradeoff. Zero or negative values disable the corresponding cap and should "
-"be used only with another reliable memory bound."
-msgstr ""
-"Reduir `detector.max_flows` disminueix la memòria i la durada d'una pausa "
-"individual d'expulsió, però conserva l'historial de protocols de menys "
-"fluxos. Amb un conjunt de treball superior al límit, augmenta la "
-"reclassificació i un flux de llarga durada poc actiu pot perdre l'estat. Un "
-"límit més alt millora la retenció i redueix la freqüència d'expulsió a costa "
-"de memòria i lots del 10% més grans. `detector.max_cache_entries` té el "
-"mateix compromís entre memòria i reclassificació. Els valors zero o negatius "
-"desactiven el límit corresponent i només s'han d'utilitzar amb un altre "
-"límit de memòria fiable."
-
 #: src/part5-advanced/performance.md:209
 msgid ""
 "Tune against representative high-cardinality traffic and change one cap at a "
@@ -24940,14 +24899,6 @@ msgstr ""
 #: src/part5-advanced/performance.md:228
 msgid "Capacity Telemetry"
 msgstr "Telemetria de capacitat"
-
-#: src/part5-advanced/performance.md:230
-msgid ""
-"Detector telemetry appears below `HunterStats.detector` in each heartbeat; "
-"tap uses the same fields for its local source:"
-msgstr ""
-"La telemetria del detector apareix sota `HunterStats.detector` en cada "
-"senyal de vida; Tap utilitza els mateixos camps per a la font local:"
 
 #: src/part5-advanced/performance.md:233 src/part5-advanced/radius.md:335
 #: src/part5-advanced/structured-protocol-logs.md:116
@@ -41197,3 +41148,31 @@ msgstr "El total `packets_captured` de la font compta cada registre original lle
 #: src/part3-distributed/hunt.md:161 src/part4-administration/operations.md:193
 msgid "Kernel receive/drop statistics and the processor's received-packet total have separate populations. A processor can receive fewer products than original source records, particularly with fragment reconstruction or event forwarding. Legacy drop counters can overlap; summing them does not yield a unique count of lost original packets."
 msgstr "Les estadístiques de recepció i pèrdues del nucli i el total de paquets rebuts del processador tenen poblacions diferents. Un processador pot rebre menys resultats que registres originals de la font, especialment amb reconstrucció de fragments o reenviament d’esdeveniments. Els comptadors de pèrdues antics es poden solapar; sumar-los no dona un recompte únic dels paquets originals perduts."
+
+#: src/part5-advanced/performance.md:215
+msgid "Lowering `detector.max_flows` reduces memory and the size of an individual eviction pause, but preserves protocol history for fewer flows. Under a working set larger than the cap, reclassification increases and a quiet long-lived flow can lose state. A higher cap improves retention and reduces eviction frequency at the cost of memory and larger 10% batches. `detector.max_cache_entries` has the same memory-versus-reclassification tradeoff. All three detector limits must be positive decimal integers; zero, negative, null, fractional, malformed and overflowing values stop bounded command startup before capture or output."
+msgstr "Reduir `detector.max_flows` disminueix la memòria i la mida d’una pausa individual d’expulsió, però conserva l’historial de protocol de menys fluxos. Amb un conjunt de treball més gran que el límit, augmenta la reclassificació i un flux poc actiu de llarga durada pot perdre l’estat. Un límit més alt millora la retenció i redueix la freqüència d’expulsió a costa de més memòria i lots del 10% més grans. `detector.max_cache_entries` té el mateix compromís entre memòria i reclassificació. Els tres límits del detector han de ser enters decimals positius; els valors zero, negatius, nuls, fraccionaris, malformats o que desborden aturen l’inici de les ordres amb límits abans de la captura o la sortida."
+
+#: src/part5-advanced/performance.md:224 src/appendices/config-reference.md:181
+msgid "The documented environment variables `LIPPYCAT_DETECTOR_MAX_FLOWS`, `LIPPYCAT_DETECTOR_MAX_CACHE_ENTRIES` and `LIPPYCAT_DETECTOR_MAX_SIP_IP_PAIRS` take precedence over YAML. Missing settings retain the established defaults. Limits are immutable for a detector lifetime; changing an initialized shared detector's limits is rejected rather than silently using earlier values."
+msgstr "Les variables d’entorn documentades `LIPPYCAT_DETECTOR_MAX_FLOWS`, `LIPPYCAT_DETECTOR_MAX_CACHE_ENTRIES` i `LIPPYCAT_DETECTOR_MAX_SIP_IP_PAIRS` tenen prioritat sobre YAML. Els paràmetres absents conserven els valors per defecte establerts. Els límits són immutables durant la vida d’un detector; es rebutja canviar els límits d’un detector compartit ja inicialitzat en lloc d’utilitzar silenciosament els valors anteriors."
+
+#: src/part5-advanced/performance.md:226
+msgid "Detector diagnostics appear separately in the remote TUI statistics for each hunter and local tap. Entries and capacities are gauges; removals and pressure episodes are cumulative counts; last eviction size and duration are single-episode snapshots. A SIP pressure episode is one full insertion requiring capacity reclamation, distinct from the number of pairs removed or expired. Older sources may omit SIP pressure episodes; this is unavailable, while an explicit zero is measured zero. An uninitialized detector is unavailable, and diagnostic polling never initializes it. These values do not contribute to packet loss or node-health calculations."
+msgstr "Els diagnòstics del detector apareixen per separat a les estadístiques de la TUI remota per a cada Hunter i Tap local. Les entrades i les capacitats són valors instantanis; les eliminacions i els episodis de pressió són recomptes acumulats; la mida i la durada de l’última expulsió són instantànies d’un sol episodi. Un episodi de pressió SIP és una inserció en una estructura plena que requereix alliberar capacitat, diferent del nombre de parelles eliminades o caducades. Les fonts antigues poden ometre els episodis de pressió SIP; en aquest cas el valor no està disponible, mentre que un zero explícit és un zero mesurat. Un detector no inicialitzat no està disponible i les consultes de diagnòstic no l’inicialitzen mai. Aquests valors no contribueixen als càlculs de pèrdua de paquets ni d’estat dels nodes."
+
+#: src/part5-advanced/performance.md:249
+msgid "Detector telemetry appears below `HunterStats.detector` in each heartbeat; tap uses the same fields for its local source. SIP-pair entries/capacity, TTL removals, capacity removals and optional pressure episodes remain separate diagnostics:"
+msgstr "La telemetria del detector apareix sota `HunterStats.detector` a cada heartbeat; Tap utilitza els mateixos camps per a la seva font local. Les entrades i la capacitat de parelles SIP, les eliminacions per TTL, les eliminacions per capacitat i els episodis de pressió opcionals continuen sent diagnòstics separats:"
+
+#: src/appendices/config-reference.md:170
+msgid "These keys bound state retained by the protocol detector. Positive decimal integers are required; zero, negative, null, fractional, malformed and overflowing values are rejected before activation. Full flow/cache structures evict an oldest 10% batch (at least one entry); a full SIP-pair structure evicts the oldest pair."
+msgstr "Aquestes claus limiten l’estat retingut pel detector de protocols. Calen enters decimals positius; els valors zero, negatius, nuls, fraccionaris, malformats o que desborden es rebutgen abans de l’activació. Les estructures de fluxos o de memòria cau plenes expulsen un lot amb el 10% de les entrades més antigues (com a mínim una entrada); una estructura de parelles SIP plena expulsa la parella més antiga."
+
+#: src/appendices/config-reference.md:179
+msgid "Maximum SIP IP-pair associations. Evicts the oldest SIP observation when full."
+msgstr "Nombre màxim d’associacions de parelles IP SIP. Expulsa l’observació SIP més antiga quan és plena."
+
+#: src/part5-advanced/performance.md:226
+msgid "Indexed file analysis owns a separate fixed profile with 100,000 entries for each structure. The runtime settings above do not reconfigure that profile. File startup validates the settings without creating an unused shared detector; the owned analysis detector shuts down when indexing ends."
+msgstr "L’anàlisi indexada de fitxers disposa d’un perfil fix independent amb 100.000 entrades per a cada estructura. Els paràmetres d’execució anteriors no reconfiguren aquest perfil. L’inici amb fitxers valida els paràmetres sense crear un detector compartit que no s’utilitzaria; el detector propi d’anàlisi s’atura quan s’acaba la indexació."

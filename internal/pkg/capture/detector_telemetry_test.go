@@ -15,9 +15,10 @@ func TestSIPIPPairHeartbeatFields(t *testing.T) {
 		"sip_ip_pair_max_entries", uint64(12),
 		"sip_ip_pair_ttl_evictions", uint64(3),
 		"sip_ip_pair_cap_evictions", uint64(7),
+		"sip_ip_pair_pressure_episodes", uint64(2),
 	}, sipIPPairHeartbeatFields(detector.Telemetry{
 		SIPIPPairEntries: 10, SIPIPPairMaxEntries: 12,
-		SIPIPPairTTLEvictions: 3, SIPIPPairCapEvictions: 7,
+		SIPIPPairTTLEvictions: 3, SIPIPPairCapEvictions: 7, SIPIPPairPressureEpisodes: 2,
 	}))
 }
 

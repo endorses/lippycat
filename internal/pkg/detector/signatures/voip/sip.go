@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/endorses/lippycat/internal/pkg/cmdutil"
 	"github.com/endorses/lippycat/internal/pkg/detector/signatures"
 	"github.com/endorses/lippycat/internal/pkg/simd"
 	sharedsip "github.com/endorses/lippycat/internal/pkg/sip"
@@ -30,19 +31,37 @@ type sipIPEntry struct {
 
 // SIPSignature detects SIP (Session Initiation Protocol) traffic
 type SIPSignature struct {
-	methods               []string
-	methodsBytes          [][]byte // Byte versions for SIMD matching
-	sipIPPairMu           sync.Mutex
-	knownSIPIPPairs       map[string]*list.Element
-	sipIPPairOrder        *list.List // Oldest last observation first.
-	maxSIPIPPairs         int
-	sipIPPairTTLEvictions uint64
-	sipIPPairCapEvictions uint64
-	sipIPPairTTL          time.Duration
+	methods                   []string
+	methodsBytes              [][]byte // Byte versions for SIMD matching
+	sipIPPairMu               sync.Mutex
+	knownSIPIPPairs           map[string]*list.Element
+	sipIPPairOrder            *list.List // Oldest last observation first.
+	maxSIPIPPairs             int
+	sipIPPairTTLEvictions     uint64
+	sipIPPairCapEvictions     uint64
+	sipIPPairPressureEpisodes uint64
+	sipIPPairTTL              time.Duration
 }
 
 // NewSIPSignature creates a new SIP signature detector
 func NewSIPSignature() *SIPSignature {
+	maxPairs, err := (cmdutil.CountSetting{Key: "detector.max_sip_ip_pairs", Environment: "LIPPYCAT_DETECTOR_MAX_SIP_IP_PAIRS", Default: DefaultMaxSIPIPPairs}).Resolve(viper.GetViper(), nil)
+	if err != nil {
+		panic(err)
+	}
+	signature, err := NewSIPSignatureWithLimit(maxPairs)
+	if err != nil {
+		panic(err)
+	}
+	return signature
+}
+
+// NewSIPSignatureWithLimit owns an explicit finite endpoint-pair capacity.
+func NewSIPSignatureWithLimit(maxPairs int) (*SIPSignature, error) {
+	if maxPairs <= 0 {
+		return nil, fmt.Errorf("detector.max_sip_ip_pairs must be positive")
+	}
+
 	methods := append([]string(nil), sharedsip.RequestMethods[:]...)
 	methods = append(methods, "SIP/2.0")
 
@@ -52,10 +71,6 @@ func NewSIPSignature() *SIPSignature {
 		methodsBytes[i] = []byte(m)
 	}
 
-	maxPairs := viper.GetInt("detector.max_sip_ip_pairs")
-	if maxPairs <= 0 {
-		maxPairs = DefaultMaxSIPIPPairs
-	}
 	return &SIPSignature{
 		methods:         methods,
 		methodsBytes:    methodsBytes,
@@ -63,7 +78,7 @@ func NewSIPSignature() *SIPSignature {
 		knownSIPIPPairs: make(map[string]*list.Element),
 		sipIPPairOrder:  list.New(),
 		maxSIPIPPairs:   maxPairs,
-	}
+	}, nil
 }
 
 func (s *SIPSignature) Name() string {
@@ -220,6 +235,7 @@ func (s *SIPSignature) recordSIPIPPair(srcIP, dstIP string) {
 			s.sipIPPairTTLEvictions++
 		} else {
 			s.sipIPPairCapEvictions++
+			s.sipIPPairPressureEpisodes++
 		}
 		s.removeSIPIPPairLocked(oldest)
 	}
@@ -275,10 +291,11 @@ func (s *SIPSignature) sweepSIPIPPairs(now time.Time, limit int) int {
 // Entries and MaxEntries are gauges; eviction counters are cumulative for the
 // signature lifetime and are not reset by reads.
 type SIPIPPairTelemetry struct {
-	Entries      uint64
-	MaxEntries   uint64
-	TTLEvictions uint64
-	CapEvictions uint64
+	PressureEpisodes uint64
+	Entries          uint64
+	MaxEntries       uint64
+	TTLEvictions     uint64
+	CapEvictions     uint64
 }
 
 // SIPIPPairTelemetry returns a consistent snapshot without scanning entries.
@@ -286,10 +303,11 @@ func (s *SIPSignature) SIPIPPairTelemetry() SIPIPPairTelemetry {
 	s.sipIPPairMu.Lock()
 	defer s.sipIPPairMu.Unlock()
 	return SIPIPPairTelemetry{
-		Entries:      uint64(len(s.knownSIPIPPairs)),
-		MaxEntries:   uint64(s.maxSIPIPPairs),
-		TTLEvictions: s.sipIPPairTTLEvictions,
-		CapEvictions: s.sipIPPairCapEvictions,
+		Entries:          uint64(len(s.knownSIPIPPairs)),
+		MaxEntries:       uint64(s.maxSIPIPPairs),
+		TTLEvictions:     s.sipIPPairTTLEvictions,
+		CapEvictions:     s.sipIPPairCapEvictions,
+		PressureEpisodes: s.sipIPPairPressureEpisodes,
 	}
 }
 
@@ -298,10 +316,11 @@ func (s *SIPSignature) SIPIPPairTelemetry() SIPIPPairTelemetry {
 func (s *SIPSignature) SIPIPPairStats() map[string]interface{} {
 	stats := s.SIPIPPairTelemetry()
 	return map[string]interface{}{
-		"entries":       int(stats.Entries),
-		"max_entries":   int(stats.MaxEntries),
-		"ttl_evictions": stats.TTLEvictions,
-		"cap_evictions": stats.CapEvictions,
+		"entries":           int(stats.Entries),
+		"max_entries":       int(stats.MaxEntries),
+		"ttl_evictions":     stats.TTLEvictions,
+		"cap_evictions":     stats.CapEvictions,
+		"pressure_episodes": stats.PressureEpisodes,
 	}
 }
 

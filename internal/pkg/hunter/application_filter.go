@@ -27,6 +27,7 @@ import (
 	"github.com/google/gopacket/layers"
 	"github.com/kentik/patricia"
 	"github.com/kentik/patricia/generics_tree"
+	"github.com/spf13/viper"
 )
 
 // NoFilterPolicy controls behavior when no filters are configured
@@ -109,6 +110,20 @@ type ApplicationFilter struct {
 // NewApplicationFilter creates a new application-layer filter with optional GPU acceleration
 // This filter is protocol-agnostic and uses the detector to identify protocols
 func NewApplicationFilter(config *gpuaccel.GPUConfig) (*ApplicationFilter, error) {
+	limits, err := detector.ResolveLimits(viper.GetViper())
+	if err != nil {
+		return nil, err
+	}
+	return NewApplicationFilterWithLimits(config, limits)
+}
+
+// NewApplicationFilterWithLimits uses the caller's immutable bounded snapshot.
+func NewApplicationFilterWithLimits(config *gpuaccel.GPUConfig, limits detector.Limits) (*ApplicationFilter, error) {
+	protocolDetector, detectorErr := detector.InitDefaultWithConfig(limits)
+	if detectorErr != nil {
+		return nil, detectorErr
+	}
+
 	// Convert gpuaccel.PatternAlgorithm to ahocorasick.Algorithm
 	acAlgorithm := ahocorasick.AlgorithmAuto
 	if config != nil {
@@ -124,7 +139,7 @@ func NewApplicationFilter(config *gpuaccel.GPUConfig) (*ApplicationFilter, error
 
 	af := &ApplicationFilter{
 		config:                  config,
-		detector:                detector.InitDefault(), // Use centralized detector for accurate protocol detection
+		detector:                protocolDetector, // Use the validated shared detector.
 		sipUsers:                make([]parsedFilter, 0),
 		sipURIs:                 make([]parsedFilter, 0),
 		phoneNumbers:            make([]parsedFilter, 0),

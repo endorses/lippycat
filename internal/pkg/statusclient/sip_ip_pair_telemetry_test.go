@@ -41,3 +41,40 @@ func TestSIPIPPairTelemetrySurvivesWireAndHunterJSON(t *testing.T) {
 		}, got.Stats.Detector)
 	}
 }
+
+func TestSIPIPPairPressurePresenceSurvivesWireAndHunterListJSON(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		pressure *uint64
+	}{{"legacy absent", nil}, {"explicit zero", proto.Uint64(0)}, {"pressure", proto.Uint64(5)}} {
+		t.Run(tc.name, func(t *testing.T) {
+			original := &management.ConnectedHunter{HunterId: "edge", Stats: &management.HunterStats{Detector: &management.DetectorTelemetry{SipIpPairPressureEpisodes: tc.pressure}}}
+			encoded, err := proto.Marshal(original)
+			require.NoError(t, err)
+			var received management.ConnectedHunter
+			require.NoError(t, proto.Unmarshal(encoded, &received))
+			require.Equal(t, tc.pressure, received.Stats.Detector.SipIpPairPressureEpisodes)
+			for _, pretty := range []bool{false, true} {
+				single, err := HunterToJSON(&received, pretty)
+				require.NoError(t, err)
+				listed, err := HuntersToJSON([]*management.ConnectedHunter{&received}, pretty)
+				require.NoError(t, err)
+				var hunter map[string]any
+				var hunters []map[string]any
+				require.NoError(t, json.Unmarshal(single, &hunter))
+				require.NoError(t, json.Unmarshal(listed, &hunters))
+				require.Len(t, hunters, 1)
+				for _, view := range []map[string]any{hunter, hunters[0]} {
+					telemetry := view["stats"].(map[string]any)["detector"].(map[string]any)
+					value, present := telemetry["sip_ip_pair_pressure_episodes"]
+					if tc.pressure == nil {
+						require.False(t, present, "legacy absence must not become a measured zero")
+					} else {
+						require.True(t, present)
+						require.Equal(t, float64(*tc.pressure), value, "explicit counters must remain numeric, including zero")
+					}
+				}
+			}
+		})
+	}
+}

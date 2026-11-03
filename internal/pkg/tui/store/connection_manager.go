@@ -9,6 +9,7 @@ import (
 
 	"github.com/endorses/lippycat/api/gen/management"
 	"github.com/endorses/lippycat/internal/pkg/tui/components"
+	"github.com/endorses/lippycat/internal/pkg/types"
 )
 
 // ProcessorState represents the connection state of a processor
@@ -116,7 +117,7 @@ func (cm *ConnectionManager) ListProcessors() map[string]*ProcessorConnection {
 func (cm *ConnectionManager) UpdateHunters(processorAddr string, hunters []components.HunterInfo) {
 	cm.mu.Lock()
 	defer cm.mu.Unlock()
-	cm.HuntersByProcessor[processorAddr] = hunters
+	cm.HuntersByProcessor[processorAddr] = types.CloneHunterDetectorSnapshots(hunters)
 }
 
 // GetHunters retrieves hunters for a processor
@@ -130,7 +131,7 @@ func (cm *ConnectionManager) GetHunters(processorAddr string) []components.Hunte
 	}
 
 	result := make([]components.HunterInfo, len(hunters))
-	copy(result, hunters)
+	copy(result, types.CloneHunterDetectorSnapshots(hunters))
 	return result
 }
 
@@ -142,7 +143,7 @@ func (cm *ConnectionManager) GetAllHunters() map[string][]components.HunterInfo 
 	result := make(map[string][]components.HunterInfo, len(cm.HuntersByProcessor))
 	for k, v := range cm.HuntersByProcessor {
 		hunters := make([]components.HunterInfo, len(v))
-		copy(hunters, v)
+		copy(hunters, types.CloneHunterDetectorSnapshots(v))
 		result[k] = hunters
 	}
 	return result

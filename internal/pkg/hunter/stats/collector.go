@@ -8,6 +8,7 @@ import (
 	"github.com/endorses/lippycat/api/gen/management"
 	"github.com/endorses/lippycat/internal/pkg/admissiontelemetry"
 	"github.com/endorses/lippycat/internal/pkg/detector"
+	"github.com/endorses/lippycat/internal/pkg/detectortelemetry"
 	"github.com/endorses/lippycat/internal/pkg/mediaadmission"
 	"github.com/endorses/lippycat/internal/pkg/sysmetrics"
 )
@@ -126,10 +127,6 @@ func (c *Collector) GetAll() (captured, matched, forwarded, dropped, bufferBytes
 func (c *Collector) ToProto(activeFilters uint32) *management.HunterStats {
 	metrics := c.GetSystemMetrics()
 	batchDrops := c.packetsDropped.Load()
-	var detectorStats detector.Telemetry
-	if d := detector.GetDefaultIfInitialized(); d != nil {
-		detectorStats = d.Telemetry()
-	}
 	admission := disabledMediaAdmissionStatus()
 	if provider := c.admissionProvider.Load(); provider != nil {
 		admission = provider.(func() *management.MediaAdmissionStatus)()
@@ -168,24 +165,7 @@ func (c *Collector) ToProto(activeFilters uint32) *management.HunterStats {
 		RtpOwnershipUnresolved:        c.rtpOwnershipUnresolved.Load(),
 		RtpOwnershipAmbiguous:         c.rtpOwnershipAmbiguous.Load(),
 		IdentityInheritanceSuppressed: c.identityInheritanceSuppressed.Load(),
-		Detector: &management.DetectorTelemetry{
-			FlowEntries:                 detectorStats.FlowEntries,
-			CacheEntries:                detectorStats.CacheEntries,
-			FlowEvictions:               detectorStats.FlowEvictions,
-			CacheEvictions:              detectorStats.CacheEvictions,
-			FlowExpiredRemovals:         detectorStats.FlowExpiredRemovals,
-			CacheExpiredRemovals:        detectorStats.CacheExpiredRemovals,
-			FlowPressureEpisodes:        detectorStats.FlowPressureEpisodes,
-			CachePressureEpisodes:       detectorStats.CachePressureEpisodes,
-			FlowLastEvictionDurationNs:  detectorStats.FlowLastEvictionDurationNs,
-			CacheLastEvictionDurationNs: detectorStats.CacheLastEvictionDurationNs,
-			FlowLastEvictionBatchSize:   detectorStats.FlowLastEvictionBatchSize,
-			CacheLastEvictionBatchSize:  detectorStats.CacheLastEvictionBatchSize,
-			SipIpPairEntries:            detectorStats.SIPIPPairEntries,
-			SipIpPairMaxEntries:         detectorStats.SIPIPPairMaxEntries,
-			SipIpPairTtlEvictions:       detectorStats.SIPIPPairTTLEvictions,
-			SipIpPairCapEvictions:       detectorStats.SIPIPPairCapEvictions,
-		},
+		Detector:                      detectortelemetry.Snapshot(detector.GetDefaultIfInitialized()),
 	}
 }
 

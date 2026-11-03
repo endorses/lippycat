@@ -7,11 +7,10 @@ import (
 	"os/exec"
 	"testing"
 
-	"github.com/endorses/lippycat/api/gen/management"
 	"github.com/endorses/lippycat/internal/pkg/detector"
 	"github.com/endorses/lippycat/internal/pkg/detector/signatures/voip"
+	"github.com/endorses/lippycat/internal/pkg/detectortelemetry"
 	"github.com/stretchr/testify/require"
-	"google.golang.org/protobuf/proto"
 )
 
 type sipTelemetrySignature struct {
@@ -19,7 +18,7 @@ type sipTelemetrySignature struct {
 }
 
 func (*sipTelemetrySignature) SIPIPPairTelemetry() voip.SIPIPPairTelemetry {
-	return voip.SIPIPPairTelemetry{Entries: 7, MaxEntries: 100, TTLEvictions: 2, CapEvictions: 3}
+	return voip.SIPIPPairTelemetry{Entries: 7, MaxEntries: 100, TTLEvictions: 2, CapEvictions: 3, PressureEpisodes: 5}
 }
 
 // Select the test provider ahead of the built-in SIP signature.
@@ -39,13 +38,15 @@ func TestToProtoDetectorLifecycle(t *testing.T) {
 	c := New()
 	for range 3 {
 		got := c.ToProto(0).Detector
-		require.NotNil(t, got)
-		require.True(t, proto.Equal(&management.DetectorTelemetry{}, got), "absent detector must report zero telemetry: %v", got)
+		require.Nil(t, got, "an uninitialized detector is unavailable, not a measured zero")
 		require.Nil(t, detector.GetDefaultIfInitialized(), "status reporting must not enable detection")
 	}
 
 	d := detector.InitDefault()
 	t.Cleanup(d.Shutdown)
+	zero := detectortelemetry.Snapshot(d)
+	require.NotNil(t, zero.SipIpPairPressureEpisodes, "current source reports measured zero")
+	require.Zero(t, zero.GetSipIpPairPressureEpisodes())
 	d.RegisterSignature(&sipTelemetrySignature{SIPSignature: voip.NewSIPSignature()})
 	got := c.ToProto(0).Detector
 	require.NotNil(t, got)
@@ -53,5 +54,7 @@ func TestToProtoDetectorLifecycle(t *testing.T) {
 	require.Equal(t, uint64(100), got.SipIpPairMaxEntries)
 	require.Equal(t, uint64(2), got.SipIpPairTtlEvictions)
 	require.Equal(t, uint64(3), got.SipIpPairCapEvictions)
+	require.NotNil(t, got.SipIpPairPressureEpisodes)
+	require.Equal(t, uint64(5), got.GetSipIpPairPressureEpisodes())
 	require.Same(t, d, detector.GetDefaultIfInitialized())
 }

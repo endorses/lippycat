@@ -24,6 +24,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/spf13/viper"
 	"log/slog"
 	"net"
 	"os"
@@ -39,6 +40,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/admissiontelemetry"
 	"github.com/endorses/lippycat/internal/pkg/auth"
 	"github.com/endorses/lippycat/internal/pkg/detector"
+	"github.com/endorses/lippycat/internal/pkg/detectortelemetry"
 	"github.com/endorses/lippycat/internal/pkg/dns"
 	"github.com/endorses/lippycat/internal/pkg/eventanalysis"
 	"github.com/endorses/lippycat/internal/pkg/eventcoalesce"
@@ -351,6 +353,14 @@ type Processor struct {
 
 // New creates a new processor instance
 func New(config Config) (_ *Processor, constructorErr error) {
+	detectorLimits, limitsErr := detector.ResolveLimits(viper.GetViper())
+	if limitsErr != nil {
+		return nil, fmt.Errorf("detector configuration: %w", limitsErr)
+	}
+	if err := detector.CheckDefaultLimits(detectorLimits); err != nil {
+		return nil, fmt.Errorf("detector configuration: %w", err)
+	}
+
 	if _, err := validateProcessorSecurityConfig(config); err != nil {
 		return nil, err
 	}
@@ -596,7 +606,11 @@ func New(config Config) (_ *Processor, constructorErr error) {
 
 	// Initialize protocol detector and enricher if enabled
 	if config.EnableDetection {
-		p.detector = detector.InitDefault()
+		var detectorErr error
+		p.detector, detectorErr = detector.InitDefaultWithConfig(detectorLimits)
+		if detectorErr != nil {
+			return nil, fmt.Errorf("initialize protocol detector: %w", detectorErr)
+		}
 		p.enricher = enrichment.NewEnricher(p.detector)
 		logger.Info("Protocol detection enabled on processor")
 	}
@@ -1165,10 +1179,6 @@ func (p *Processor) SynthesizeVirtualHunter() *management.ConnectedHunter {
 	if p.filterTarget != nil {
 		activeFilters = uint32(len(p.filterTarget.GetActiveFilters())) // #nosec G115
 	}
-	var detectorStats detector.Telemetry
-	if d := detector.GetDefaultIfInitialized(); d != nil {
-		detectorStats = d.Telemetry()
-	}
 	pcapStats := p.sessionOutputManager.Telemetry()
 
 	return &management.ConnectedHunter{
@@ -1217,24 +1227,7 @@ func (p *Processor) SynthesizeVirtualHunter() *management.ConnectedHunter {
 			TcpOrphanControls:             stats.TCPOrphanControls,
 			TcpAcceptRejectedControls:     stats.TCPAcceptRejectedControls,
 			TcpReplacementDroppedBytes:    stats.TCPReplacementDroppedBytes,
-			Detector: &management.DetectorTelemetry{
-				FlowEntries:                 detectorStats.FlowEntries,
-				CacheEntries:                detectorStats.CacheEntries,
-				FlowEvictions:               detectorStats.FlowEvictions,
-				CacheEvictions:              detectorStats.CacheEvictions,
-				FlowExpiredRemovals:         detectorStats.FlowExpiredRemovals,
-				CacheExpiredRemovals:        detectorStats.CacheExpiredRemovals,
-				FlowPressureEpisodes:        detectorStats.FlowPressureEpisodes,
-				CachePressureEpisodes:       detectorStats.CachePressureEpisodes,
-				FlowLastEvictionDurationNs:  detectorStats.FlowLastEvictionDurationNs,
-				CacheLastEvictionDurationNs: detectorStats.CacheLastEvictionDurationNs,
-				FlowLastEvictionBatchSize:   detectorStats.FlowLastEvictionBatchSize,
-				CacheLastEvictionBatchSize:  detectorStats.CacheLastEvictionBatchSize,
-				SipIpPairEntries:            detectorStats.SIPIPPairEntries,
-				SipIpPairMaxEntries:         detectorStats.SIPIPPairMaxEntries,
-				SipIpPairTtlEvictions:       detectorStats.SIPIPPairTTLEvictions,
-				SipIpPairCapEvictions:       detectorStats.SIPIPPairCapEvictions,
-			},
+			Detector:                      detectortelemetry.Snapshot(detector.GetDefaultIfInitialized()),
 			PcapWriter: &management.PcapWriterTelemetry{
 				ActiveWriters:              pcapStats.ActiveWriters,
 				Tombstones:                 pcapStats.Tombstones,

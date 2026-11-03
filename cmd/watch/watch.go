@@ -5,6 +5,7 @@ package watch
 import (
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
+	"github.com/endorses/lippycat/internal/pkg/detector"
 	"github.com/endorses/lippycat/internal/pkg/eventconfig"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -34,6 +35,9 @@ Examples:
   lc watch remote -n nodes.yaml --tls-ca ca.crt
   lc watch remote -P localhost:55555 --insecure  # Local testing only`,
 	PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
+		if _, err := detector.ResolveLimits(viper.GetViper()); err != nil {
+			return err
+		}
 		if err := configureTLSViper(cmd); err != nil {
 			return err
 		}
@@ -45,7 +49,11 @@ Examples:
 		if err := capture.ValidatePacketBufferConfig(); err != nil {
 			return err
 		}
-		return capture.ValidateIPv4DefragConfig()
+		if err := capture.ValidateIPv4DefragConfig(); err != nil {
+			return err
+		}
+		_, err := detector.InitDefaultChecked()
+		return err
 	},
 	Run: func(cmd *cobra.Command, args []string) {
 		// Default to live mode if no subcommand is specified

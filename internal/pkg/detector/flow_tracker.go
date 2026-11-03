@@ -73,7 +73,11 @@ func flowCandidateOlder(a, b flowEvictionCandidate) bool {
 
 // NewFlowTracker creates a new flow tracker
 func NewFlowTracker(ttl time.Duration) *FlowTracker {
-	return NewFlowTrackerWithMaxEntries(ttl, viper.GetInt("detector.max_flows"))
+	limits, err := ResolveLimits(viper.GetViper())
+	if err != nil {
+		panic(err)
+	}
+	return NewFlowTrackerWithMaxEntries(ttl, limits.MaxFlows)
 }
 
 // NewFlowTrackerWithMaxEntries creates a new flow tracker with a hard entry cap.

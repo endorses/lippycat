@@ -4,6 +4,7 @@ package sniff
 
 import (
 	"fmt"
+	"github.com/endorses/lippycat/internal/pkg/detector"
 
 	"github.com/endorses/lippycat/internal/pkg/http"
 	"github.com/endorses/lippycat/internal/pkg/logger"
@@ -131,6 +132,9 @@ var httpRuntimeHooks = sniffRuntimeHooks{
 }
 
 func httpHandler(cmd *cobra.Command, args []string) error {
+	if _, err := detector.InitDefaultChecked(); err != nil {
+		return err
+	}
 	// Set HTTP configuration values
 	if cmd.Flags().Changed("host") {
 		viper.Set("http.host_pattern", httpHostPattern)

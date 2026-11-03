@@ -4,6 +4,7 @@ package sniff
 
 import (
 	"fmt"
+	"github.com/endorses/lippycat/internal/pkg/detector"
 
 	"github.com/endorses/lippycat/internal/pkg/dns"
 	"github.com/endorses/lippycat/internal/pkg/logger"
@@ -63,6 +64,9 @@ var dnsRuntimeHooks = sniffRuntimeHooks{
 }
 
 func dnsHandler(cmd *cobra.Command, args []string) error {
+	if _, err := detector.InitDefaultChecked(); err != nil {
+		return err
+	}
 	// Set DNS configuration values
 	if cmd.Flags().Changed("domain") {
 		viper.Set("dns.domain_pattern", dnsDomainPattern)

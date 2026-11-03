@@ -114,6 +114,7 @@ func TestDetectorTelemetryReportsSIPIPPairCapacityPressure(t *testing.T) {
 	require.Equal(t, uint64(1), stats.SIPIPPairEntries)
 	require.Equal(t, uint64(1), stats.SIPIPPairMaxEntries)
 	require.Equal(t, uint64(1), stats.SIPIPPairCapEvictions)
+	require.Equal(t, uint64(1), stats.SIPIPPairPressureEpisodes)
 	require.Zero(t, stats.SIPIPPairTTLEvictions)
 	require.Equal(t, stats, d.Telemetry(), "runtime reads must not reset counters")
 }

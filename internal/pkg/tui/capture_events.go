@@ -363,7 +363,7 @@ func (m Model) handleHunterStatusMsg(msg HunterStatusMsg) (Model, tea.Cmd) {
 	}
 
 	// Merge by canonical owner and hunter ID, not a global first-ID match.
-	for _, hunter := range msg.Hunters {
+	for _, hunter := range types.CloneHunterDetectorSnapshots(msg.Hunters) {
 		owner, ok := m.hunterStatusOwner(processorAddr, hunter)
 		if !ok {
 			logger.Warn("Ambiguous hunter status owner", "hunter_id", hunter.ID, "processor", processorAddr)
@@ -887,6 +887,7 @@ func (m *Model) addHunterFromTopologyUpdate(processorAddr string, hunter *manage
 
 	// Stats may be nil if hunter disconnected abruptly
 	if hunter.Stats != nil {
+		hunterInfo.Detector = types.CloneDetectorTelemetry(hunter.Stats.Detector)
 		hunterInfo.CPUPercent = float64(hunter.Stats.CpuPercent)
 		hunterInfo.CPUCapacityCores = hunter.Stats.CpuCapacityCores
 		hunterInfo.MetricsSampleTimeNS = hunter.Stats.MetricsSampleTimeNs
@@ -1025,6 +1026,7 @@ func (m *Model) addProcessorFromTopologyUpdate(processor *management.ProcessorNo
 				CPUPercent:          -1,
 			}
 			if h.Stats != nil {
+				hunterInfo.Detector = types.CloneDetectorTelemetry(h.Stats.Detector)
 				hunterInfo.CPUPercent = float64(h.Stats.CpuPercent)
 				hunterInfo.CPUCapacityCores = h.Stats.CpuCapacityCores
 				hunterInfo.MetricsSampleTimeNS = h.Stats.MetricsSampleTimeNs
@@ -1165,6 +1167,7 @@ func (m Model) processTopologyNode(node *management.ProcessorNode, address strin
 		}
 		// Stats may be nil if hunter disconnected abruptly
 		if h.Stats != nil {
+			hunterInfo.Detector = types.CloneDetectorTelemetry(h.Stats.Detector)
 			hunterInfo.CPUPercent = float64(h.Stats.CpuPercent)
 			hunterInfo.CPUCapacityCores = h.Stats.CpuCapacityCores
 			hunterInfo.MetricsSampleTimeNS = h.Stats.MetricsSampleTimeNs

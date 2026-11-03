@@ -81,7 +81,11 @@ type DetectionCache struct {
 
 // NewDetectionCache creates a new detection cache
 func NewDetectionCache(ttl time.Duration) *DetectionCache {
-	return NewDetectionCacheWithMaxEntries(ttl, viper.GetInt("detector.max_cache_entries"))
+	limits, err := ResolveLimits(viper.GetViper())
+	if err != nil {
+		panic(err)
+	}
+	return NewDetectionCacheWithMaxEntries(ttl, limits.MaxCacheEntries)
 }
 
 // NewDetectionCacheWithMaxEntries creates a new detection cache with a hard

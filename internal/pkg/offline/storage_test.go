@@ -36,6 +36,15 @@ func TestStoragePrivateDirectoryManifestAndCleanup(t *testing.T) {
 	require.Equal(t, os.FileMode(0700), info.Mode().Perm())
 	_, err = os.Stat(filepath.Join(d.dir, "manifest"))
 	require.NoError(t, err)
+	payload, err := os.ReadFile(filepath.Join(d.dir, "manifest"))
+	require.NoError(t, err)
+	var manifest struct {
+		Version         uint16
+		AnalysisVersion string
+	}
+	require.NoError(t, json.Unmarshal(payload, &manifest))
+	require.Equal(t, RecordSchemaVersion, manifest.Version, "analysis labels do not change the record schema")
+	require.Equal(t, "3", manifest.AnalysisVersion)
 	entries, err := os.ReadDir(d.dir)
 	require.NoError(t, err)
 	var actual uint64

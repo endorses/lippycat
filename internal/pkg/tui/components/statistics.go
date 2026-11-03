@@ -12,10 +12,12 @@ import (
 	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/endorses/lippycat/api/gen/management"
 	"github.com/endorses/lippycat/internal/pkg/offline"
 	"github.com/endorses/lippycat/internal/pkg/tui/components/dashboard"
 	"github.com/endorses/lippycat/internal/pkg/tui/responsive"
 	"github.com/endorses/lippycat/internal/pkg/tui/themes"
+	"github.com/endorses/lippycat/internal/pkg/types"
 )
 
 // ClickRegion represents a clickable horizontal region on a specific line.
@@ -100,6 +102,7 @@ type ExportStatsMsg struct {
 
 // HunterContribution represents a hunter's contribution to overall traffic.
 type HunterContribution struct {
+	Detector                     *management.DetectorTelemetry
 	StatsUnavailable             bool
 	SourceStatsReported          *bool
 	CaptureLosses                uint64
@@ -533,7 +536,7 @@ func (s *StatisticsView) UpdateDistributedStats(hunters []HunterInfo, processors
 }
 
 func statisticsHunterSnapshot(hunters []HunterInfo) []HunterInfo {
-	snapshot := append([]HunterInfo(nil), hunters...)
+	snapshot := types.CloneHunterDetectorSnapshots(hunters)
 	for i := range snapshot {
 		if reported := snapshot[i].SourceStatsReported; reported != nil {
 			value := *reported
@@ -664,6 +667,7 @@ func (s *StatisticsView) prepareDistributedStats() {
 		}
 
 		contrib := HunterContribution{
+			Detector:                     types.CloneDetectorTelemetry(hunter.Detector),
 			StatsUnavailable:             hunter.StatsUnavailable,
 			SourceStatsReported:          hunter.SourceStatsReported,
 			CaptureLosses:                hunter.CaptureLosses,
@@ -2255,6 +2259,8 @@ func (s *StatisticsView) renderDistributedSubView() string {
 	result.WriteString("\n\n")
 
 	result.WriteString(s.renderHunterStageLosses())
+	result.WriteString("\n")
+	result.WriteString(s.renderHunterDetectorDiagnostics())
 	result.WriteString("\n")
 
 	// Load Distribution Section (horizontal bar chart)

@@ -23,8 +23,13 @@ type VoIPPacketProcessor struct {
 
 // NewVoIPPacketProcessor creates a packet processor for VoIP buffering in hunter mode
 func NewVoIPPacketProcessor(tracker *CallTracker, forwarder PacketForwarder, bufferMgr *BufferManager) *VoIPPacketProcessor {
+	return NewVoIPPacketProcessorWithContext(context.Background(), tracker, forwarder, bufferMgr)
+}
+
+// NewVoIPPacketProcessorWithContext binds both transport sinks to a capture owner.
+func NewVoIPPacketProcessorWithContext(ctx context.Context, tracker *CallTracker, forwarder PacketForwarder, bufferMgr *BufferManager) *VoIPPacketProcessor {
 	return &VoIPPacketProcessor{
-		udpHandler: NewUDPPacketHandler(tracker, forwarder, bufferMgr),
+		udpHandler: NewUDPPacketHandlerWithContext(ctx, tracker, forwarder, bufferMgr),
 		config:     tracker.config,
 	}
 }
@@ -174,12 +179,12 @@ func (p *VoIPPacketProcessor) SetMediaAdmission(bridge *mediaadaptor.Bridge, dom
 		store.current = p.udpHandler.bufferMgr.SelectionProofCurrent
 	}
 	p.udpHandler.orchestrator.Close()
-	p.udpHandler.orchestrator = newHunterPolicySIPOrchestrator(p.udpHandler.forwarder, p.udpHandler.selectionPolicy, p.udpHandler.capturePolicy, store)
+	p.udpHandler.orchestrator = newHunterPolicySIPOrchestratorWithContext(p.udpHandler.ctx, p.udpHandler.forwarder, p.udpHandler.selectionPolicy, p.udpHandler.capturePolicy, store)
 	p.udpHandler.admission = bridge
 	p.udpHandler.orchestrator.SetMetadataObserver(bridge)
 	if p.tcpHandler != nil {
 		p.tcpHandler.orchestrator.Close()
-		p.tcpHandler.orchestrator = newHunterPolicySIPOrchestrator(p.tcpHandler.forwarder, p.tcpHandler.selectionPolicy, p.tcpHandler.capturePolicy, store)
+		p.tcpHandler.orchestrator = newHunterPolicySIPOrchestratorWithContext(p.tcpHandler.ctx, p.tcpHandler.forwarder, p.tcpHandler.selectionPolicy, p.tcpHandler.capturePolicy, store)
 		p.tcpHandler.admission = bridge
 		p.tcpHandler.captureInterface = domainInterface
 		p.tcpHandler.orchestrator.SetMetadataObserver(bridge)

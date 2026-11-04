@@ -1,0 +1,276 @@
+//go:build all
+
+package hunter
+
+import (
+	"context"
+	"crypto/tls"
+	"encoding/binary"
+	"errors"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/endorses/lippycat/api/gen/data"
+	"github.com/endorses/lippycat/api/gen/management"
+	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/failover"
+	"github.com/endorses/lippycat/internal/pkg/hunter/packetforwarding"
+	"github.com/endorses/lippycat/internal/pkg/packetreceipt"
+	"github.com/endorses/lippycat/internal/pkg/packetspool"
+	"github.com/endorses/lippycat/internal/pkg/processor"
+	"github.com/google/gopacket/layers"
+	"github.com/google/gopacket/pcapgo"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials"
+)
+
+type finiteReceiptGate struct {
+	grpc.ServerStream
+	block   bool
+	entered chan struct{}
+	once    *sync.Once
+}
+
+func (s finiteReceiptGate) SendMsg(message any) error {
+	if control, ok := message.(*data.ReliablePacketControl); ok && control.Receipt != nil && control.Receipt.Sequence > 0 && s.block {
+		s.once.Do(func() { close(s.entered) })
+		<-s.Context().Done()
+		return s.Context().Err()
+	}
+	return s.ServerStream.SendMsg(message)
+}
+
+type finiteHunterFixture struct {
+	hunter         *Hunter
+	config         Config
+	store          packetreceipt.StoreConfig
+	receiptBlocked chan struct{}
+	closeReceiver  func()
+}
+
+func newFiniteHunterFixture(t *testing.T, corrupt, blockReceipt bool, filter *management.Filter) *finiteHunterFixture {
+	t.Helper()
+	pair, certificate, key, roots := rawIntegrationCertificate(t)
+	path := filepath.Join(t.TempDir(), "finite.pcap")
+	file, err := os.Create(path)
+	require.NoError(t, err)
+	writer := pcapgo.NewWriterNanos(file)
+	require.NoError(t, writer.WriteFileHeader(65535, layers.LinkTypeEthernet))
+	for i := byte(1); i <= 3; i++ {
+		info := offlineRawPacket(t, i)
+		require.NoError(t, writer.WritePacket(info.Packet.Metadata().CaptureInfo, info.Packet.Data()))
+	}
+	if corrupt {
+		for _, value := range []uint32{1700000001, 0, 64, 64} {
+			require.NoError(t, binary.Write(file, binary.LittleEndian, value))
+		}
+		_, err = file.Write([]byte{1, 2})
+		require.NoError(t, err)
+	}
+	require.NoError(t, file.Close())
+	f := &finiteHunterFixture{receiptBlocked: make(chan struct{})}
+	f.store = packetreceipt.StoreConfig{Directory: filepath.Join(t.TempDir(), "receiver"), DestinationID: "receiver", Protection: "private", MaxBytes: 1 << 20, MaxRecordBytes: 16384, MaxSessions: 4, MaxRecords: 16, MaxLossRanges: 4}
+	require.NoError(t, packetreceipt.Initialize(f.store))
+	receiver, err := processor.New(processor.Config{ProcessorID: "receiver", ListenAddr: "127.0.0.1:0", FilterFile: filepath.Join(t.TempDir(), "filters", "filters.yaml"), TLSEnabled: true, TLSClientAuth: true, TLSCAFile: certificate, TLSCertFile: certificate, TLSKeyFile: key, PacketCustody: processor.PacketCustodyConfig{Enabled: true, Store: f.store, AuthorityID: "receiver", SigningCertificate: certificate, SigningKey: key}})
+	require.NoError(t, err)
+	if filter != nil {
+		result, err := receiver.UpdateFilter(t.Context(), filter)
+		require.NoError(t, err)
+		require.True(t, result.Success)
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	var gateOnce sync.Once
+	server := grpc.NewServer(grpc.Creds(credentials.NewTLS(&tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{pair}, ClientCAs: roots, ClientAuth: tls.RequireAndVerifyClientCert})), grpc.StreamInterceptor(func(srv any, stream grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
+		return handler(srv, finiteReceiptGate{ServerStream: stream, block: blockReceipt, entered: f.receiptBlocked, once: &gateOnce})
+	}))
+	management.RegisterManagementServiceServer(server, receiver)
+	data.RegisterReliablePacketServiceServer(server, receiver)
+	serverDone := make(chan error, 1)
+	go func() { serverDone <- server.Serve(listener) }()
+	f.closeReceiver = sync.OnceFunc(func() {
+		server.Stop()
+		err := <-serverDone
+		if !errors.Is(err, grpc.ErrServerStopped) {
+			require.NoError(t, err)
+		}
+		require.NoError(t, receiver.Shutdown())
+	})
+	t.Cleanup(f.closeReceiver)
+	delivery := packetforwarding.Config{DeliveryProfile: "reliable", AckScope: "receiver", DestinationID: "receiver", TrustedCert: certificate, Spool: packetforwarding.SpoolConfig{Directory: filepath.Join(t.TempDir(), "origin"), Protection: "private", MaxBytes: 1 << 20, MaxRecords: 16}}
+	spool, err := delivery.SpoolConfig("edge")
+	require.NoError(t, err)
+	require.NoError(t, packetspool.Initialize(spool))
+	f.config = Config{OfflineFiles: []string{path}, HunterID: "edge", Processors: []failover.Endpoint{{Address: listener.Addr().String()}}, Failover: failover.Config{AttemptTimeout: time.Second, RetryInitial: 10 * time.Millisecond, RetryMax: 20 * time.Millisecond}, BufferSize: 8, BatchSize: 100, BatchTimeout: time.Hour, TLSEnabled: true, TLSCAFile: certificate, TLSCertFile: certificate, TLSKeyFile: key, NoFilterPolicy: "allow", Packets: delivery}
+	f.hunter, err = New(f.config)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, f.hunter.Close()) })
+	return f
+}
+func runFiniteHunter(t *testing.T, h *Hunter) (context.Context, context.CancelFunc, <-chan error) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- h.Start(ctx); close(done) }()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			t.Error("finite hunter cleanup did not join")
+		}
+	})
+	return ctx, cancel, done
+}
+func finiteHunterResult(t *testing.T, done <-chan error) error {
+	t.Helper()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(10 * time.Second):
+		t.Fatal("finite Hunter.Start did not join")
+		return context.DeadlineExceeded
+	}
+}
+func finiteHunterCustody(t *testing.T, f *finiteHunterFixture) []packetreceipt.Pending {
+	t.Helper()
+	f.closeReceiver()
+	store, err := packetreceipt.Open(f.store)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, store.Close()) }()
+	pending, err := store.Pending(16)
+	require.NoError(t, err)
+	return pending
+}
+func TestFiniteHunterStartDrainsFinalPartialBatchAndReceipt(t *testing.T) {
+	for _, corrupt := range []bool{false, true} {
+		t.Run(map[bool]string{false: "clean EOF", true: "accepted prefix before corruption"}[corrupt], func(t *testing.T) {
+			f := newFiniteHunterFixture(t, corrupt, false, nil)
+			ctx, _, done := runFiniteHunter(t, f.hunter)
+			err := finiteHunterResult(t, done)
+			if corrupt {
+				require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+				require.NotErrorIs(t, err, context.Canceled)
+			} else {
+				require.NoError(t, err)
+			}
+			require.NoError(t, ctx.Err(), "finite completion needs no caller cancellation")
+			status := f.hunter.packetSpool.Status()
+			require.EqualValues(t, 1, status.LastSequence, "final partial batch seals despite hour-long timeout")
+			require.EqualValues(t, 1, status.AckedSequence)
+			require.Zero(t, status.PendingRecords)
+			require.Zero(t, status.PendingLosses)
+			require.EqualValues(t, 3, f.hunter.statsCollector.GetCaptured())
+			pending := finiteHunterCustody(t, f)
+			require.Len(t, pending, 1)
+			require.Len(t, pending[0].Batch.Packets, 3)
+			for i, packet := range pending[0].Batch.Packets {
+				require.Equal(t, offlineRawPacket(t, byte(i+1)).Packet.Data(), packet.Data)
+			}
+		})
+	}
+}
+func TestFiniteHunterCancellationWhileReceiptBlockedKeepsDurableTail(t *testing.T) {
+	f := newFiniteHunterFixture(t, false, true, nil)
+	_, cancel, done := runFiniteHunter(t, f.hunter)
+	select {
+	case <-f.receiptBlocked:
+	case <-time.After(10 * time.Second):
+		t.Fatal("receiver did not reach blocked committed receipt")
+	}
+	select {
+	case err := <-done:
+		t.Fatalf("hunter finished without custody receipt: %v", err)
+	default:
+	}
+	cancel()
+	require.ErrorIs(t, finiteHunterResult(t, done), context.Canceled)
+	require.EqualValues(t, 1, f.hunter.packetSpool.Status().PendingRecords)
+	require.NoError(t, f.hunter.Close())
+	cfg, err := f.config.Packets.SpoolConfig("edge")
+	require.NoError(t, err)
+	reopened, err := packetspool.Open(cfg)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, reopened.Status().PendingRecords)
+	require.Zero(t, reopened.Status().AckedSequence)
+	require.NoError(t, reopened.Close())
+	pending := finiteHunterCustody(t, f)
+	require.Len(t, pending, 1, "receiver committed before receipt was withheld")
+}
+func TestFiniteHunterInitialProcessorBPFAppliesBeforeFirstRecord(t *testing.T) {
+	f := newFiniteHunterFixture(t, false, false, &management.Filter{Id: "initial-bpf", Type: management.FilterType_FILTER_BPF, Pattern: "udp[8] = 2", Enabled: true})
+	_, _, done := runFiniteHunter(t, f.hunter)
+	require.NoError(t, finiteHunterResult(t, done))
+	require.EqualValues(t, 3, f.hunter.statsCollector.GetCaptured(), "original reads precede BPF admission")
+	pending := finiteHunterCustody(t, f)
+	require.Len(t, pending, 1)
+	require.Len(t, pending[0].Batch.Packets, 1)
+	require.Equal(t, offlineRawPacket(t, 2).Packet.Data(), pending[0].Batch.Packets[0].Data)
+}
+
+// finiteEOFOutput consumes raw originals and emits only its last retained record
+// at EOF. A false ProcessPacket result means handled without raw forwarding.
+type finiteEOFOutput struct {
+	hunter  *Hunter
+	last    capture.PacketInfo
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (p *finiteEOFOutput) ProcessPacket(info capture.PacketInfo) bool {
+	p.last = info
+	return false
+}
+func (p *finiteEOFOutput) FinishCapture(ctx context.Context) error {
+	close(p.entered)
+	select {
+	case <-p.release:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	return p.hunter.ForwardPacketInfoWithCaptureSelectionProof(p.last, nil, nil, nil, nil, nil)
+}
+
+func TestFiniteHunterWaitsForEOFFinisherLastOutputAndReceipt(t *testing.T) {
+	f := newFiniteHunterFixture(t, false, false, nil)
+	finalizer := &finiteEOFOutput{hunter: f.hunter, entered: make(chan struct{}), release: make(chan struct{})}
+	f.hunter.SetPacketProcessor(finalizer)
+	ctx, _, done := runFiniteHunter(t, f.hunter)
+	release := sync.OnceFunc(func() { close(finalizer.release) })
+	defer release()
+	select {
+	case <-finalizer.entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("finite EOF finalizer was not reached")
+	}
+	completion := f.hunter.captureManager.Completion()
+	require.NotNil(t, completion)
+	require.NoError(t, completion.Wait(t.Context()), "source readers have joined while protocol output is still pending")
+	require.NoError(t, ctx.Err())
+	require.Zero(t, f.hunter.packetSpool.Status().LastSequence, "consumed raw inputs must not bypass the EOF finalizer")
+	select {
+	case <-f.hunter.packetProducer.ProductionDone():
+		t.Fatal("producer completed before last protocol output")
+	default:
+	}
+	select {
+	case err := <-done:
+		t.Fatalf("Hunter.Start returned before EOF protocol output: %v", err)
+	default:
+	}
+	release()
+	require.NoError(t, finiteHunterResult(t, done))
+	require.NoError(t, ctx.Err(), "normal EOF drains without caller cancellation")
+	require.EqualValues(t, 1, f.hunter.packetSpool.Status().AckedSequence)
+	pending := finiteHunterCustody(t, f)
+	require.Len(t, pending, 1)
+	require.Len(t, pending[0].Batch.Packets, 1)
+	require.Equal(t, offlineRawPacket(t, 3).Packet.Data(), pending[0].Batch.Packets[0].Data, "only the finalizer's last retained original reached custody")
+	require.EqualValues(t, 3, f.hunter.statsCollector.GetCaptured())
+}

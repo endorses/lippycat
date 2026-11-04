@@ -1,0 +1,73 @@
+//go:build hunter || all
+
+package hunter
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/capture/admissionintegration"
+	"github.com/endorses/lippycat/internal/pkg/capture/pcaptypes"
+	"github.com/endorses/lippycat/internal/pkg/hunter/packetforwarding"
+	"github.com/stretchr/testify/require"
+)
+
+func offlineHunterConfigFixture(t *testing.T) Config {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "input.pcap")
+	require.NoError(t, os.WriteFile(path, nil, 0600))
+	return Config{OfflineFiles: []string{path}, Packets: packetforwarding.Config{
+		DeliveryProfile: "RELIABLE", DestinationID: "processor", TrustedCert: "not-opened.pem",
+		Spool: packetforwarding.SpoolConfig{Directory: "not-opened", Protection: "private"},
+	}}
+}
+
+func TestHunterFiniteConfigClonesPathsAndNormalizesProfile(t *testing.T) {
+	config := offlineHunterConfigFixture(t)
+	original := config.OfflineFiles[0]
+	config.OfflineFiles = append(config.OfflineFiles, original)
+	normalized, err := normalizeOfflineHunterConfig(config)
+	require.NoError(t, err)
+	config.OfflineFiles[0] = "caller-mutated"
+	require.Equal(t, []string{original, original}, normalized.OfflineFiles, "argument order and duplicate inputs survive normalization")
+	require.Equal(t, "reliable", normalized.Packets.DeliveryProfile)
+	require.Equal(t, "receiver", normalized.Packets.AckScope)
+}
+
+func TestHunterFiniteConfigRefusalPrecedesStoresAndLiveBackends(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		edit func(*Config)
+	}{
+		{"interfaces", func(c *Config) { c.Interfaces = []string{"any"} }},
+		{"provider", func(c *Config) {
+			c.CaptureInterfaces = func() []pcaptypes.PcapInterface { t.Fatal("live provider opened"); return nil }
+		}},
+		{"media admission", func(c *Config) { c.MediaAdmission = &admissionintegration.Session{} }},
+		{"snaplen", func(c *Config) { c.Snaplen = 65535 }},
+		{"promiscuous", func(c *Config) { value := false; c.Promiscuous = &value }},
+		{"empty path", func(c *Config) { c.OfflineFiles = []string{""} }},
+		{"missing", func(c *Config) { c.OfflineFiles[0] += ".missing" }},
+		{"directory", func(c *Config) { c.OfflineFiles = []string{t.TempDir()} }},
+		{"too many", func(c *Config) { c.OfflineFiles = make([]string, capture.MaxOfflineSources+1) }},
+		{"best effort", func(c *Config) { c.Packets = packetforwarding.Config{} }},
+		{"events", func(c *Config) { c.ForwardMode = "events" }},
+		{"fallback", func(c *Config) { c.EventFallbackToPackets = true }},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			config := offlineHunterConfigFixture(t)
+			root := filepath.Join(t.TempDir(), "must-not-exist")
+			config.Packets.Spool.Directory = filepath.Join(root, "raw")
+			config.EventSpoolDir = filepath.Join(root, "events")
+			test.edit(&config)
+			h, err := New(config)
+			require.Nil(t, h)
+			require.Error(t, err)
+			require.NotContains(t, err.Error(), "hunter ID is required")
+			_, statErr := os.Stat(root)
+			require.ErrorIs(t, statErr, os.ErrNotExist)
+		})
+	}
+}

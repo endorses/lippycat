@@ -12,7 +12,6 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/hunter"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/mediaadmission"
-	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/smsconfig"
 	"github.com/endorses/lippycat/internal/pkg/voip"
 	"github.com/spf13/cobra"
@@ -284,32 +283,13 @@ func runVoIPHunt(cmd *cobra.Command, args []string) error {
 func runVoIPHunterWithBuffering(ctx context.Context, h *hunter.Hunter, bufferMgr *voip.BufferManager, streamConfig voip.Config, policyOptions ...voip.CapturePolicies) error {
 	tracker := voip.NewCallTracker()
 	defer tracker.Shutdown()
-	// Create TCP SIP handler for hunter mode
-	// This handler is called when complete SIP messages are reassembled from TCP streams
-	tcpHandler := voip.NewHunterForwardHandler(tracker, h, bufferMgr)
-
-	// Create TCP stream factory with hunter handler
-	// The factory creates SIPStream instances that parse TCP streams for SIP messages
-	streamFactory := voip.NewSipStreamFactoryWithConfig(ctx, tcpHandler, streamConfig, tracker.IsCallActive)
-
-	// Create connection-aware reassembly assembler for TCP reassembly
-	// This is the same pattern used in sniff/tap modes (see voip/core.go)
-	assembler := pipeline.NewReassemblyEngine(streamFactory, pipeline.DefaultReassemblyConfig())
+	owner := newHunterVoIPCaptureOwner(ctx, tracker, h, bufferMgr, streamConfig)
 	defer func() {
-		if err := assembler.Close(); err != nil {
-			logger.Error("Failed to close TCP reassembly engine", "error", err)
+		if err := owner.Close(); err != nil {
+			logger.Error("Close hunter VoIP capture", "error", err)
 		}
 	}()
-
-	// Create VoIP packet processor for UDP buffering
-	// This handles UDP SIP/RTP packets with buffering and filtering
-	processor := voip.NewVoIPPacketProcessor(tracker, h, bufferMgr)
-	defer processor.Close()
-
-	// Wire TCP handler to processor so ApplicationFilter propagates to both
-	// This enables proper multi-filter support (phone_number, sip_user, etc.)
-	// for both UDP and TCP SIP traffic
-	processor.SetTCPHandler(tcpHandler)
+	processor := owner.VoIPPacketProcessor
 	policies := voip.CapturePolicies{}
 	if len(policyOptions) > 0 {
 		policies = policyOptions[0]
@@ -320,13 +300,8 @@ func runVoIPHunterWithBuffering(ctx context.Context, h *hunter.Hunter, bufferMgr
 	if err := processor.SetSMSConfig(streamConfig.SMS); err != nil {
 		return err
 	}
-	go processor.RunSMS(ctx)
 
-	// Wire the TCP assembler to the processor
-	// TCP packets will be fed to the assembler for stream reconstruction
-	processor.SetAssembler(assembler)
-
-	h.SetPacketProcessor(processor)
+	h.SetPacketProcessor(owner)
 
 	logger.Info("VoIP hunter initialized with full TCP reassembly",
 		"tcp_handler", "HunterForwardHandler",
@@ -335,14 +310,7 @@ func runVoIPHunterWithBuffering(ctx context.Context, h *hunter.Hunter, bufferMgr
 		"buffer_manager", "enabled",
 		"features", "TCP SIP reassembly, UDP SIP buffering, UDP RTP buffering")
 
-	// Start background goroutine to periodically flush old TCP streams
-	// This prevents memory leaks from incomplete streams and ensures
-	// timely processing of SIP messages in slow connections
-	go func() {
-		if err := assembler.Run(ctx); err != nil {
-			logger.Error("TCP reassembly engine stopped", "error", err)
-		}
-	}()
+	owner.start()
 
 	// Start the hunter's normal operation
 	// The hunter will capture packets and forward them via its existing pipeline:
@@ -352,9 +320,6 @@ func runVoIPHunterWithBuffering(ctx context.Context, h *hunter.Hunter, bufferMgr
 	if err := h.Start(ctx); err != nil {
 		return fmt.Errorf("failed to start hunter: %w", err)
 	}
-
-	// Block until context is done
-	<-ctx.Done()
 
 	return nil
 }

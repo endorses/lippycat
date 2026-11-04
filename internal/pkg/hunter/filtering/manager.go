@@ -544,11 +544,14 @@ func capturePolicyEquivalent(restarter CaptureRestarter, previous, current []*ma
 	return sameBPFPatterns(previous, current) && hasRADIUS(previous) == hasRADIUS(current)
 }
 
-// applyCandidate commits manager state only after downstream installation succeeds.
-// Capture and matcher publication still require a wider producer transaction.
+// applyCandidate publishes ordinary manager state inside the chosen installation
+// callback, before the producer coordinator can release its policy boundary.
 func (m *Manager) applyCandidate(desired, current []*management.Filter, initial bool, startReplay func() error) error {
 	m.mu.RLock()
 	previous := cloneFilters(m.filters)
+	previousDesired := cloneFilters(m.desiredFilters)
+	previousPending := cloneFilters(m.pendingInitial)
+	previousHasPending, previousInitialApplied := m.hasPendingInitial, m.initialApplied
 	updater := m.appFilterUpdater
 	coordinator := m.policyCoordinator
 	unchanged := filtersEqual(previous, current)
@@ -564,15 +567,38 @@ func (m *Manager) applyCandidate(desired, current []*management.Filter, initial 
 	}
 	needsRestart := containsAnyBPF(previous) || containsAnyBPF(current)
 	applicationPublished := false
-	hotReload := func() error {
+	installApplication := func() error {
 		if err := updateApplication(updater, current); err != nil {
 			return fmt.Errorf("install application policy: %w", err)
 		}
 		applicationPublished = updater != nil
 		return nil
 	}
-	apply := func() error {
-		if err := hotReload(); err != nil {
+	var installOnce sync.Once
+	var installErr error
+	committed := false
+	publish := func(install func() error) func() error {
+		return func() error {
+			installOnce.Do(func() {
+				installErr = install()
+				if installErr != nil {
+					return
+				}
+				m.mu.Lock()
+				m.filters = cloneFilters(current)
+				m.desiredFilters = cloneFilters(desired)
+				m.pendingInitial = nil
+				m.hasPendingInitial = false
+				m.initialApplied = true
+				m.mu.Unlock()
+				committed = true
+			})
+			return installErr
+		}
+	}
+	hotReload := publish(installApplication)
+	apply := publish(func() error {
+		if err := installApplication(); err != nil {
 			return err
 		}
 		if initial {
@@ -583,7 +609,7 @@ func (m *Manager) applyCandidate(desired, current []*management.Filter, initial 
 			return m.captureRestarter.Restart(cloneFilters(current))
 		}
 		return nil
-	}
+	})
 	var err error
 	if initial {
 		err = apply()
@@ -598,18 +624,26 @@ func (m *Manager) applyCandidate(desired, current []*management.Filter, initial 
 	} else {
 		err = apply()
 	}
+	if err == nil {
+		err = installErr
+	}
+	if err == nil && !committed {
+		err = errors.New("policy coordinator did not install candidate")
+	}
 	if err != nil {
+		if committed {
+			m.mu.Lock()
+			m.filters = previous
+			m.desiredFilters = previousDesired
+			m.pendingInitial = previousPending
+			m.hasPendingInitial = previousHasPending
+			m.initialApplied = previousInitialApplied
+			m.mu.Unlock()
+		}
 		if applicationPublished {
 			return errors.Join(err, updateApplication(updater, previous))
 		}
 		return err
 	}
-	m.mu.Lock()
-	m.filters = cloneFilters(current)
-	m.desiredFilters = cloneFilters(desired)
-	m.pendingInitial = nil
-	m.hasPendingInitial = false
-	m.initialApplied = true
-	m.mu.Unlock()
 	return nil
 }

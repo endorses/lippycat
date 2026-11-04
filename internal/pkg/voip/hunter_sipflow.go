@@ -205,6 +205,10 @@ func newHunterSIPOrchestrator(forwarder PacketForwarder, policy callregistry.Sel
 }
 
 func newHunterPolicySIPOrchestrator(forwarder PacketForwarder, policy callregistry.SelectionPolicy, capturePolicy *hunterCapturePolicy, stores ...*hunterSelectionStore) *sipflow.Orchestrator {
+	return newHunterPolicySIPOrchestratorWithContext(context.Background(), forwarder, policy, capturePolicy, stores...)
+}
+
+func newHunterPolicySIPOrchestratorWithContext(ctx context.Context, forwarder PacketForwarder, policy callregistry.SelectionPolicy, capturePolicy *hunterCapturePolicy, stores ...*hunterSelectionStore) *sipflow.Orchestrator {
 	store := newHunterSelectionStore()
 	if len(stores) > 0 {
 		store = stores[0]
@@ -220,7 +224,7 @@ func newHunterPolicySIPOrchestrator(forwarder PacketForwarder, policy callregist
 	if err := orchestrator.RegisterSink(hunterSIPSinkName, hunterForwardSink{forwarder: forwarder, capturePolicy: capturePolicy}, 256); err != nil {
 		panic(err)
 	}
-	if err := orchestrator.Start(context.Background()); err != nil {
+	if err := orchestrator.Start(ctx); err != nil {
 		panic(err)
 	}
 	return orchestrator

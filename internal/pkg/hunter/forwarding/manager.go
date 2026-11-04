@@ -198,6 +198,9 @@ type Manager struct {
 	batchClosed   bool // batchMu; terminal admission fence
 	batchSequence uint64
 
+	// productionDone covers protocol EOF finalization and the final batch seal.
+	productionDone chan struct{}
+
 	// Batch sending (async)
 	batchQueue chan *pipeline.PacketBatch
 	senderWg   sync.WaitGroup // tracks batch sender goroutine
@@ -250,6 +253,7 @@ func New(config Config, statsCollector StatsCollector, packetBufferProv PacketBu
 	m := &Manager{
 		config:            config,
 		currentBatch:      make([]*pipeline.PacketEnvelope, 0, config.BatchSize),
+		productionDone:    make(chan struct{}),
 		statsCollector:    statsCollector,
 		packetBufferProv:  packetBufferProv,
 		connCtx:           connCtx,
@@ -455,6 +459,9 @@ func (m *Manager) HandleFlowControl(ctrl *data.StreamControl) {
 // ForwardPackets reads from packet buffer and forwards batches to processor
 func (m *Manager) ForwardPackets(wg *sync.WaitGroup) {
 	defer wg.Done()
+	if m.productionDone != nil {
+		defer close(m.productionDone)
+	}
 	if m.config.ExternalProducer {
 		<-m.connCtx.Done()
 		return
@@ -1168,3 +1175,7 @@ func (m *Manager) decodeDiskBatch(wire *data.PacketBatch) (*pipeline.PacketBatch
 	}
 	return batch, nil
 }
+
+// ProductionDone closes after the capture consumer, protocol finalizers and final
+// batch sink have returned. Transport and unrelated run workers may remain live.
+func (m *Manager) ProductionDone() <-chan struct{} { return m.productionDone }

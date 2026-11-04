@@ -3,6 +3,7 @@
 package voip
 
 import (
+	"context"
 	"fmt"
 	"time"
 
@@ -116,6 +117,7 @@ func forwardPacketWithFilterProvenance(forwarder PacketForwarder, packet gopacke
 // HunterForwardHandler handles SIP messages for hunter mode (lc hunt voip)
 // It checks filters, extracts metadata, and forwards matched calls to processor
 type HunterForwardHandler struct {
+	ctx              context.Context
 	capturePolicy    *hunterCapturePolicy
 	admission        *mediaadaptor.Bridge
 	captureInterface string
@@ -129,11 +131,16 @@ type HunterForwardHandler struct {
 
 // NewHunterForwardHandler creates a handler for hunter packet forwarding
 func NewHunterForwardHandler(tracker *CallTracker, forwarder PacketForwarder, bufferMgr *BufferManager) *HunterForwardHandler {
+	return NewHunterForwardHandlerWithContext(context.Background(), tracker, forwarder, bufferMgr)
+}
+
+// NewHunterForwardHandlerWithContext binds asynchronous sink work to its capture owner.
+func NewHunterForwardHandlerWithContext(ctx context.Context, tracker *CallTracker, forwarder PacketForwarder, bufferMgr *BufferManager) *HunterForwardHandler {
 	if tracker != nil && bufferMgr != nil {
 		bufferMgr.BindRegistry(tracker.AdmissionRegistry(), tracker.config.MaxEndpointsPerCall)
 		tracker.sdpReporter.Disable()
 	}
-	h := &HunterForwardHandler{
+	h := &HunterForwardHandler{ctx: ctx,
 		capturePolicy:   defaultHunterCapturePolicy(),
 		tracker:         tracker,
 		forwarder:       forwarder,
@@ -144,7 +151,7 @@ func NewHunterForwardHandler(tracker *CallTracker, forwarder PacketForwarder, bu
 	if bufferMgr != nil {
 		store.current = bufferMgr.SelectionProofCurrent
 	}
-	h.orchestrator = newHunterPolicySIPOrchestrator(forwarder, h.selectionPolicy, h.capturePolicy, store)
+	h.orchestrator = newHunterPolicySIPOrchestratorWithContext(ctx, forwarder, h.selectionPolicy, h.capturePolicy, store)
 	return h
 }
 

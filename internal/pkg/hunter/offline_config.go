@@ -1,0 +1,53 @@
+//go:build hunter || all
+
+package hunter
+
+import (
+	"errors"
+	"fmt"
+	"os"
+
+	"github.com/endorses/lippycat/internal/pkg/capture"
+)
+
+// Validate finite source selection before constructing stores or live backends.
+// Header/link-specific BPF preflight belongs to the owned capture activation.
+func normalizeOfflineHunterConfig(config Config) (Config, error) {
+	config.OfflineFiles = append([]string(nil), config.OfflineFiles...)
+	if len(config.OfflineFiles) == 0 {
+		return config, nil
+	}
+	if len(config.Interfaces) != 0 || config.CaptureInterfaces != nil {
+		return Config{}, errors.New("offline files conflict with live capture sources")
+	}
+	if config.Snaplen != 0 || config.Promiscuous != nil || config.MediaAdmission != nil {
+		return Config{}, errors.New("offline files do not support live capture options")
+	}
+	if len(config.OfflineFiles) > capture.MaxOfflineSources {
+		return Config{}, fmt.Errorf("offline capture supports at most %d sources", capture.MaxOfflineSources)
+	}
+	if config.ForwardMode != "" && config.ForwardMode != "packets" || config.EventFallbackToPackets {
+		return Config{}, errors.New("finite hunter input currently requires packet mode without event fallback")
+	}
+	packets, err := config.Packets.Normalize()
+	if err != nil {
+		return Config{}, fmt.Errorf("finite packet delivery configuration: %w", err)
+	}
+	if packets.DeliveryProfile != "reliable" {
+		return Config{}, errors.New("finite hunter input currently requires reliable packet delivery")
+	}
+	config.Packets = packets
+	for _, path := range config.OfflineFiles {
+		if path == "" {
+			return Config{}, errors.New("offline source path is empty")
+		}
+		info, err := os.Stat(path)
+		if err != nil {
+			return Config{}, fmt.Errorf("inspect offline source: %w", err)
+		}
+		if !info.Mode().IsRegular() {
+			return Config{}, errors.New("offline source must be a regular file")
+		}
+	}
+	return config, nil
+}

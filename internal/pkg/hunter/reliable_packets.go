@@ -88,7 +88,7 @@ func (h *Hunter) openReliablePacketStream(lifetime, setup context.Context, conn 
 	// The connection manager owns the setup deadline and zero-batch readiness
 	// probe. The stream itself belongs to the long-lived generation context.
 	source := pipeline.SourceLiveCapture
-	if h.captureManager.IsOffline() {
+	if h.captureManager != nil && h.captureManager.IsOffline() {
 		source = pipeline.SourcePCAPReplay
 	}
 	return packetforwarding.OpenWithSource(lifetime, conn, h.packetSpool, h.packetReceiptVerifier, source)
@@ -209,6 +209,23 @@ func (h *Hunter) ApplyCaptureSnapshotWithHistoricalReplay(encoded []byte, apply 
 // ApplyCaptureSnapshot keeps signed authority changes on the same boundary as
 // packet matching and retained raw batches; control reconnection stays separate.
 func (h *Hunter) ApplyCaptureSnapshot(encoded []byte, apply func() error) error {
+	if h.captureManager != nil && h.captureManager.IsOffline() {
+		h.finitePolicyMu.Lock()
+		defer h.finitePolicyMu.Unlock()
+		if err := h.refuseFinitePolicyReplacement(); err != nil {
+			return err
+		}
+		var err error
+		if h.packetProducer != nil {
+			err = h.packetProducer.ApplyCapturePolicy(encoded, apply)
+		} else {
+			err = apply()
+		}
+		if err != nil {
+			h.failPolicyBoundary(err)
+		}
+		return err
+	}
 	if h.config.ForwardMode == "events" {
 		return h.ApplyPolicyChangeWithHistoricalReplay(apply, nil)
 	}
@@ -286,4 +303,79 @@ func (h *Hunter) rawPacketStatus() *management.RawPacketStatus {
 	status.Replayed = h.packetReplay.Load()
 	status.Dropped = spool.DroppedRecords
 	return status
+}
+
+// waitReliablePacketProduction joins the finite producer, then freezes the last
+// committed sequence. Source completion alone does not imply a sealed batch.
+func (h *Hunter) waitReliablePacketProduction(ctx context.Context) (uint64, error) {
+	if h.packetProducer == nil || h.packetSpool == nil {
+		return 0, errors.New("reliable packet producer is not configured")
+	}
+	select {
+	case <-h.packetProducer.ProductionDone():
+	case <-ctx.Done():
+		if err := h.terminalError(); err != nil {
+			return 0, err
+		}
+		return 0, ctx.Err()
+	}
+	if err := h.terminalError(); err != nil {
+		return 0, err
+	}
+	status := h.packetSpool.Status()
+	if err := reliablePacketCompletionError(status); err != nil {
+		return 0, err
+	}
+	return status.LastSequence, nil
+}
+
+// waitReliablePacketDelivery keeps transport alive until verified custody and
+// confirmed exact loss coverage have retired the sealed finite production tail.
+// It never treats transmission, queue removal or local policy loss as receipt.
+func (h *Hunter) waitReliablePacketDelivery(ctx context.Context, target uint64) error {
+	if h.packetSpool == nil {
+		return errors.New("reliable packet spool is not configured")
+	}
+	identity := h.packetSpool.Identity()
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		if err := h.terminalError(); err != nil {
+			return err
+		}
+		status := h.packetSpool.Status()
+		if status.Identity != identity {
+			return packetspool.ErrIdentity
+		}
+		if err := reliablePacketCompletionError(status); err != nil {
+			return err
+		}
+		if status.LastSequence != target {
+			return errors.New("reliable packet production changed after final seal")
+		}
+		if status.AckedSequence >= target && status.PendingRecords == 0 && status.PendingLosses == 0 {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			if err := h.terminalError(); err != nil {
+				return err
+			}
+			return ctx.Err()
+		case <-ticker.C:
+		}
+	}
+}
+
+func reliablePacketCompletionError(status packetspool.Status) error {
+	if status.DurabilityUncertain {
+		return packetspool.ErrUncertain
+	}
+	if status.Closed {
+		return packetspool.ErrClosed
+	}
+	if status.CleanupError != "" {
+		return packetspool.ErrCleanup
+	}
+	return nil
 }

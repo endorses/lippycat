@@ -3,6 +3,7 @@
 package voip
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"net"
@@ -29,6 +30,7 @@ import (
 
 // UDPPacketHandler processes UDP SIP/RTP packets for hunter mode with buffering
 type UDPPacketHandler struct {
+	ctx                    context.Context
 	capturePolicy          *hunterCapturePolicy
 	admission              *mediaadaptor.Bridge
 	tracker                *CallTracker
@@ -95,11 +97,16 @@ func (h *UDPPacketHandler) warnAmbiguousRTP(packet gopacket.Packet) {
 
 // NewUDPPacketHandler creates a UDP packet handler for hunter mode
 func NewUDPPacketHandler(tracker *CallTracker, forwarder PacketForwarder, bufferMgr *BufferManager) *UDPPacketHandler {
+	return NewUDPPacketHandlerWithContext(context.Background(), tracker, forwarder, bufferMgr)
+}
+
+// NewUDPPacketHandlerWithContext binds asynchronous sink work to its capture owner.
+func NewUDPPacketHandlerWithContext(ctx context.Context, tracker *CallTracker, forwarder PacketForwarder, bufferMgr *BufferManager) *UDPPacketHandler {
 	if tracker != nil && bufferMgr != nil {
 		bufferMgr.BindRegistry(tracker.AdmissionRegistry(), tracker.config.MaxEndpointsPerCall)
 		tracker.sdpReporter.Disable()
 	}
-	h := &UDPPacketHandler{
+	h := &UDPPacketHandler{ctx: ctx,
 		capturePolicy:   defaultHunterCapturePolicy(),
 		tracker:         tracker,
 		forwarder:       forwarder,
@@ -111,7 +118,7 @@ func NewUDPPacketHandler(tracker *CallTracker, forwarder PacketForwarder, buffer
 	if bufferMgr != nil {
 		store.current = bufferMgr.SelectionProofCurrent
 	}
-	h.orchestrator = newHunterPolicySIPOrchestrator(forwarder, h.selectionPolicy, h.capturePolicy, store)
+	h.orchestrator = newHunterPolicySIPOrchestratorWithContext(ctx, forwarder, h.selectionPolicy, h.capturePolicy, store)
 	return h
 }
 

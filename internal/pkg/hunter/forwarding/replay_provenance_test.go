@@ -105,6 +105,7 @@ func TestForwardingReplayLegacyDiskRoundTripDoesNotInventFacts(t *testing.T) {
 		t.Cleanup(func() { cancel(); m.Wait(); require.NoError(t, m.Close()) })
 		info := sipPacketInfo(t)
 		info.SourcePath = "original.pcap"
+		info.Packet.Metadata().Timestamp = time.Unix(0, 0).UTC()
 		info.Provenance = &offline.PacketProvenance{SourcePath: info.SourcePath}
 		original := convertPacket(info, nil)
 		wire, err := grpcadapter.ToPacketBatch(&pipeline.PacketBatch{Sequence: 7, Packets: []*pipeline.PacketEnvelope{original}})

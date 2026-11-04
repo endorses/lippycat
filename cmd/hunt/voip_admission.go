@@ -22,6 +22,7 @@ import (
 )
 
 type admissionHunterDomain struct {
+	owner     *hunterVoIPCaptureOwner
 	processor *voip.VoIPPacketProcessor
 	tcp       *voip.HunterForwardHandler
 	tracker   *voip.CallTracker
@@ -59,11 +60,15 @@ func (r *admissionHunterRouter) RTPAttributionStats() voip.RTPAttributionStats {
 func (r *admissionHunterRouter) Close() error {
 	var errs []error
 	for _, scope := range r.domains {
-		if scope.assembler != nil {
-			errs = append(errs, scope.assembler.Close())
-		}
-		if scope.processor != nil {
-			scope.processor.Close()
+		if scope.owner != nil {
+			errs = append(errs, scope.owner.Close())
+		} else {
+			if scope.assembler != nil {
+				errs = append(errs, scope.assembler.Close())
+			}
+			if scope.processor != nil {
+				scope.processor.Close()
+			}
 		}
 		if scope.bridge != nil {
 			errs = append(errs, scope.bridge.Close())
@@ -162,13 +167,12 @@ func newScopedHunterRouter(ctx context.Context, h voip.PacketForwarder, domains 
 			}
 			scope.bridge = bridge
 		}
-		tcp := voip.NewHunterForwardHandler(scope.tracker, h, scope.buffer)
-		scope.tcp = tcp
-		factory := voip.NewSipStreamFactoryWithConfig(ctx, tcp, child.config, scope.tracker.IsCallActive)
-		scope.assembler = pipeline.NewReassemblyEngine(factory, pipeline.DefaultReassemblyConfig())
-		scope.processor = voip.NewVoIPPacketProcessor(scope.tracker, h, scope.buffer)
-		scope.processor.SetTCPHandler(tcp)
-		scope.processor.SetAssembler(scope.assembler)
+		owner := newHunterVoIPCaptureOwner(ctx, scope.tracker, h, scope.buffer, child.config)
+		scope.owner = owner
+		scope.tcp = owner.tcp
+		scope.assembler = owner.assembler
+		scope.processor = owner.VoIPPacketProcessor
+
 		if scope.bridge != nil {
 			scope.processor.SetMediaAdmission(scope.bridge, child.representative)
 		}
@@ -203,17 +207,24 @@ func runScopedVoIPHunter(ctx context.Context, h *hunter.Hunter, domains mediaadm
 	}
 	h.SetPacketProcessor(router)
 	for _, scope := range router.domains {
-		go scope.processor.RunSMS(ctx)
-		go func(scope *admissionHunterDomain) {
-			if err := scope.assembler.Run(ctx); err != nil {
-				logger.Error("Hunter SIP reassembly stopped", "error", err)
-			}
-		}(scope)
+		scope.owner.start()
 	}
+
 	if err := h.Start(ctx); err != nil {
 		return fmt.Errorf("start admission-enabled hunter: %w", err)
 	}
 	return nil
+}
+
+// FinishCapture drains every independent observation-domain owner before seal.
+func (r *admissionHunterRouter) FinishCapture(ctx context.Context) error {
+	var errs []error
+	for _, scope := range r.domains {
+		if scope.owner != nil {
+			errs = append(errs, scope.owner.FinishCapture(ctx))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 var _ forwarding.ApplicationFilterReceiver = (*admissionHunterRouter)(nil)

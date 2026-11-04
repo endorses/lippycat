@@ -94,7 +94,8 @@ type Config struct {
 	HunterID             string
 	APIKey               string // Optional processor credential; never include in diagnostics.
 	Interfaces           []string
-	Snaplen              int // Zero selects the live backend default; explicit values are bytes.
+	OfflineFiles         []string // Internal finite argument-order source; mutually exclusive with live capture.
+	Snaplen              int      // Zero selects the live backend default; explicit values are bytes.
 	Promiscuous          *bool
 	ESPConfig            *capture.OfflineESPConfig
 	BPFFilter            string
@@ -191,6 +192,8 @@ type Hunter struct {
 	cancel          context.CancelFunc
 	healthMu        sync.RWMutex
 	terminalFault   error
+	sourceFault     error      // finite input failure; accepted output still drains
+	finitePolicyMu  sync.Mutex // serializes initial policy publication and file activation
 	wg              sync.WaitGroup
 	eventRuntime    *eventanalysis.Runtime
 	eventDispatcher *events.Dispatcher
@@ -205,6 +208,11 @@ type Hunter struct {
 
 // New creates a new hunter instance
 func New(config Config) (*Hunter, error) {
+	var sourceErr error
+	config, sourceErr = normalizeOfflineHunterConfig(config)
+	if sourceErr != nil {
+		return nil, sourceErr
+	}
 	if err := capture.ValidateIPDefragConfig(); err != nil {
 		return nil, err
 	}
@@ -331,6 +339,7 @@ func New(config Config) (*Hunter, error) {
 	}
 	captureManager := huntercapture.New(huntercapture.Config{
 		HunterID:              config.HunterID,
+		OfflineFiles:          config.OfflineFiles,
 		Snaplen:               config.Snaplen,
 		Promiscuous:           config.Promiscuous,
 		ESPConfig:             config.ESPConfig,
@@ -464,11 +473,19 @@ func (h *Hunter) Start(ctx context.Context) (runErr error) {
 	// raised by owners while cancellation and cleanup are being joined.
 	defer func() {
 		if err := h.terminalError(); err != nil {
-			runErr = err
+			if h.captureManager.IsOffline() {
+				runErr = errors.Join(runErr, err)
+			} else {
+				runErr = err
+			}
 		}
 	}()
 	h.ctx, h.cancel = context.WithCancel(ctx)
-	h.captureManager.SetTerminalErrorHandler(h.failTerminal)
+	if h.captureManager.IsOffline() {
+		h.captureManager.SetTerminalErrorHandler(h.recordFiniteSourceFault)
+	} else {
+		h.captureManager.SetTerminalErrorHandler(h.failTerminal)
+	}
 	h.captureManager.SetOriginalRecordHandler(h.statsCollector.IncrementCaptured)
 	defer h.cancel()
 	defer h.closeReliablePackets()
@@ -490,6 +507,9 @@ func (h *Hunter) Start(ctx context.Context) (runErr error) {
 	}()
 
 	logger.Info("Hunter starting", "hunter_id", h.config.HunterID)
+	if err := h.validateFiniteProcessor(); err != nil {
+		return h.startError(err)
+	}
 	if h.config.ForwardMode == "events" {
 		if err := h.initializeEventForwarding(); err != nil {
 			return h.startError(err)
@@ -649,7 +669,7 @@ func (h *Hunter) Start(ctx context.Context) (runErr error) {
 		}
 	}()
 
-	captureStarted := h.filterManager.SharedStartupReady()
+	captureStarted := !h.captureManager.IsOffline() && h.filterManager.SharedStartupReady()
 	h.startReliablePacketProducer()
 	if captureStarted {
 		if err := h.captureManager.Start(h.filterManager.GetFilters()); err != nil {
@@ -661,6 +681,7 @@ func (h *Hunter) Start(ctx context.Context) (runErr error) {
 	h.connectionManager = connection.New(
 		connection.Config{
 			HasTerminalFault:   h.hasTerminalFault,
+			HasSourceFault:     h.hasFiniteSourceFault,
 			OnTerminalError:    h.failTerminal,
 			APIKey:             h.config.APIKey,
 			OpenPacketStream:   h.reliablePacketStreamFactory(),
@@ -720,13 +741,25 @@ func (h *Hunter) Start(ctx context.Context) (runErr error) {
 	})
 	h.connectionManager.Start(h.ctx, &h.wg)
 	if !captureStarted {
-		select {
-		case <-h.ctx.Done():
-			h.wg.Wait()
-			return h.ctx.Err()
-		case <-h.filterManager.SharedReady():
+		if h.captureManager.IsOffline() {
+			// Readiness is published only after the registered processor's
+			// initial policy and packet ingress admission have committed.
+			mode, err := h.connectionManager.WaitAcceptedMode(h.ctx)
+			if err != nil {
+				return h.startError(fmt.Errorf("wait for finite capture policy: %w", err))
+			}
+			if mode != management.ForwardingMode_FORWARDING_MODE_PACKETS {
+				return h.startError(errors.New("finite capture requires accepted reliable packet mode"))
+			}
+		} else {
+			select {
+			case <-h.ctx.Done():
+				h.wg.Wait()
+				return h.ctx.Err()
+			case <-h.filterManager.SharedReady():
+			}
 		}
-		if err := h.captureManager.Start(h.filterManager.GetFilters()); err != nil {
+		if err := h.startCaptureAfterPolicy(); err != nil {
 			failure := fmt.Errorf("start capture after shared policy: %w", err)
 			h.failPolicyBoundary(failure)
 			h.wg.Wait()
@@ -765,6 +798,9 @@ func (h *Hunter) Start(ctx context.Context) (runErr error) {
 	}
 
 	logger.Info("Hunter started successfully", "hunter_id", h.config.HunterID)
+	if h.captureManager.IsOffline() {
+		return h.completeFiniteCapture(h.ctx)
+	}
 
 	// Wait for shutdown
 	<-h.ctx.Done()
@@ -1089,6 +1125,9 @@ func (h *Hunter) analyzeEvents() {
 // has proved the effective capture restriction unchanged. Event publication
 // retains its strict producer-session/replay boundary and capture restart.
 func (h *Hunter) ApplyApplicationPolicyChange(hotReload, restartCapture, startReplay func() error) error {
+	if h.captureManager != nil && h.captureManager.IsOffline() {
+		return h.ApplyPolicyChangeWithHistoricalReplay(restartCapture, startReplay)
+	}
 	continuity, qualified := h.packetProcessor.(forwarding.SelectionPolicyContinuity)
 	if h.config.ForwardMode == "events" || h.config.LearnedRuntime != nil || h.mediaRules != nil || h.config.RADIUSOnly || h.config.RADIUSMatcher != nil || !qualified || !continuity.PreservesSelectionLifetimes() {
 		return h.ApplyPolicyChangeWithHistoricalReplay(restartCapture, startReplay)
@@ -1116,6 +1155,23 @@ func (h *Hunter) ApplyPolicyChange(apply func() error) error {
 func (h *Hunter) ApplyPolicyChangeWithHistoricalReplay(apply func() error, startReplay func() error) error {
 	if apply == nil {
 		return nil
+	}
+	if h.captureManager != nil && h.captureManager.IsOffline() {
+		h.finitePolicyMu.Lock()
+		defer h.finitePolicyMu.Unlock()
+		if err := h.refuseFinitePolicyReplacement(); err != nil {
+			return err
+		}
+		var err error
+		if h.packetProducer != nil {
+			err = h.packetProducer.ApplyCapturePolicy(h.filterManager.EffectiveCapturePolicy(), apply)
+		} else {
+			err = apply()
+		}
+		if err != nil {
+			h.failPolicyBoundary(err)
+		}
+		return err
 	}
 	if h.config.ForwardMode != "events" {
 		if h.packetProducer != nil {

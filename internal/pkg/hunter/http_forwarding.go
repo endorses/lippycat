@@ -3,6 +3,8 @@
 package hunter
 
 import (
+	"context"
+	"fmt"
 	"sort"
 
 	"github.com/endorses/lippycat/api/gen/data"
@@ -66,5 +68,12 @@ func (h *Hunter) RecordHTTPLoss(reason string, packets uint64) {
 func (h *Hunter) finishCaptureProtocols(sourceEnded bool) {
 	if h.ownedHTTPProcessor != nil && (sourceEnded || h.ctx != nil && h.ctx.Err() != nil) {
 		h.ownedHTTPProcessor.FinishCapture()
+	}
+	if sourceEnded || h.ctx != nil && h.ctx.Err() != nil {
+		if finisher, ok := h.packetProcessor.(interface{ FinishCapture(context.Context) error }); ok {
+			if err := finisher.FinishCapture(h.ctx); err != nil {
+				h.failPolicyBoundary(fmt.Errorf("finish capture protocols: %w", err))
+			}
+		}
 	}
 }

@@ -1,4 +1,4 @@
-//go:build cli || tap || all
+//go:build cli || hunter || tap || all
 
 package voip
 

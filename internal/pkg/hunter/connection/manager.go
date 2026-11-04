@@ -40,6 +40,8 @@ import (
 type Config struct {
 	// HasTerminalFault observes the run owner without mutating its state.
 	HasTerminalFault func() bool
+	// HasSourceFault reports finite input failure while accepted output drains.
+	HasSourceFault func() bool
 	// OnTerminalError must return promptly without joining connection workers.
 	OnTerminalError  func(error)
 	ProcessorAddr    string
@@ -1235,7 +1237,7 @@ func (m *Manager) sendHeartbeats() {
 // calculateStatus determines hunter health status
 func (m *Manager) calculateStatus() management.HunterStatus {
 	// A terminal producer fault survives cancellation and healthy transport.
-	if m.Status().State == "terminal" || m.config.HasTerminalFault != nil && m.config.HasTerminalFault() {
+	if m.Status().State == "terminal" || m.config.HasTerminalFault != nil && m.config.HasTerminalFault() || m.config.HasSourceFault != nil && m.config.HasSourceFault() {
 		return management.HunterStatus_STATUS_ERROR
 	}
 	// Check if we're shutting down

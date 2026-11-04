@@ -91,7 +91,11 @@ func ToPacketBatch(b *pipeline.PacketBatch) (*data.PacketBatch, error) {
 	if b == nil {
 		return nil, fmt.Errorf("convert packet batch: nil batch")
 	}
-	out := &data.PacketBatch{HunterId: b.Source.NodeID, ProducerSessionId: b.Source.ProducerSessionID, CaptureEpoch: b.Source.CaptureEpoch, Sequence: b.Sequence, TimestampNs: unixNano(b.CreatedAt), Packets: make([]*data.CapturedPacket, 0, len(b.Packets)), SignedCapturePolicy: append([]byte(nil), b.SignedCapturePolicy...)}
+	createdNs, err := checkedWireTimestamp(b.CreatedAt, true)
+	if err != nil {
+		return nil, fmt.Errorf("encode batch creation timestamp: %w", err)
+	}
+	out := &data.PacketBatch{HunterId: b.Source.NodeID, ProducerSessionId: b.Source.ProducerSessionID, CaptureEpoch: b.Source.CaptureEpoch, Sequence: b.Sequence, TimestampNs: createdNs, Packets: make([]*data.CapturedPacket, 0, len(b.Packets)), SignedCapturePolicy: append([]byte(nil), b.SignedCapturePolicy...)}
 	if b.HasStats {
 		out.Stats = &data.BatchStats{TotalCaptured: b.Stats.TotalCaptured, FilteredMatched: b.Stats.FilteredMatched, Dropped: b.Stats.Dropped, BufferUsage: b.Stats.BufferUsage, CaptureBufferRegularDrops: b.Stats.CaptureBufferRegularDrops, CaptureBufferSipDrops: b.Stats.CaptureBufferSIPDrops, CaptureBufferSipDemotions: b.Stats.CaptureBufferSIPDemotions, BatchChannelDrops: b.Stats.BatchChannelDrops, CaptureBufferRegularLen: b.Stats.CaptureBufferRegularLen, CaptureBufferRegularCapacity: b.Stats.CaptureBufferRegularCapacity, CaptureBufferSipLen: b.Stats.CaptureBufferSIPLen, CaptureBufferSipCapacity: b.Stats.CaptureBufferSIPCapacity, CaptureBufferOutputLen: b.Stats.CaptureBufferOutputLen, CaptureBufferOutputCapacity: b.Stats.CaptureBufferOutputCapacity}
 	}
@@ -112,7 +116,11 @@ func ToCapturedPacket(e *pipeline.PacketEnvelope) (*data.CapturedPacket, error) 
 	if err := pipeline.ValidateCaptureEvidence(e); err != nil {
 		return nil, fmt.Errorf("encode capture evidence: %w", err)
 	}
-	p := &data.CapturedPacket{Data: append([]byte(nil), e.Data...), TimestampNs: unixNano(e.CaptureTime), CaptureLength: uint32(e.CaptureLength), OriginalLength: uint32(e.OriginalLength), InterfaceIndex: e.Source.InterfaceIndex, LinkType: uint32(e.LinkType), InterfaceName: e.Source.InterfaceName, MatchedFilterIds: append([]string(nil), e.MatchedFilterIDs...), DirectMatchedFilterIds: append([]string(nil), e.DirectMatchedFilterIDs...), InheritedMatchedFilterIds: append([]string(nil), e.InheritedMatchedFilterIDs...), TlsKeys: toTLSKeys(e.TLSKeys)} // #nosec G115 -- pcap lengths and link type are wire fields
+	captureNs, err := checkedWireTimestamp(e.CaptureTime, e.Source.Kind != pipeline.SourcePCAPReplay)
+	if err != nil {
+		return nil, fmt.Errorf("encode capture timestamp: %w", err)
+	}
+	p := &data.CapturedPacket{Data: append([]byte(nil), e.Data...), TimestampNs: captureNs, CaptureLength: uint32(e.CaptureLength), OriginalLength: uint32(e.OriginalLength), InterfaceIndex: e.Source.InterfaceIndex, LinkType: uint32(e.LinkType), InterfaceName: e.Source.InterfaceName, MatchedFilterIds: append([]string(nil), e.MatchedFilterIDs...), DirectMatchedFilterIds: append([]string(nil), e.DirectMatchedFilterIDs...), InheritedMatchedFilterIds: append([]string(nil), e.InheritedMatchedFilterIDs...), TlsKeys: toTLSKeys(e.TLSKeys)} // #nosec G115 -- pcap lengths and link type are wire fields
 	p.CaptureSelectionProof = append([]byte(nil), e.CaptureSelectionProof...)
 	if e.LearnedCaptureEvidence != nil {
 		p.LearnedCaptureEvidence = proto.Clone(e.LearnedCaptureEvidence).(*learnedevidence.LearnedCaptureEvidence)
@@ -148,6 +156,19 @@ func cloneMap(in map[string]string) map[string]string {
 		out[k] = v
 	}
 	return out
+}
+
+// The packet wire format uses signed nanoseconds. The domain envelope and
+// offline readers support a wider seconds+nanos range; never wrap those dates.
+func checkedWireTimestamp(t time.Time, missingZero bool) (int64, error) {
+	if missingZero && t.IsZero() {
+		return 0, nil
+	}
+	ns := t.UnixNano()
+	if !time.Unix(0, ns).Equal(t) {
+		return 0, fmt.Errorf("timestamp is outside the signed nanosecond wire range")
+	}
+	return ns, nil
 }
 
 func unixNano(t time.Time) int64 {

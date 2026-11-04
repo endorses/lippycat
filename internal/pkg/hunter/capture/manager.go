@@ -307,9 +307,6 @@ func (m *Manager) Restart(dynamicFilters []*management.Filter) error {
 }
 
 func (m *Manager) restart(dynamicFilters []*management.Filter) error {
-	if len(m.offlineFiles) > 0 {
-		return errors.New("finite offline capture does not support restart")
-	}
 	effective, err := sharedfilter.ProjectCapturePolicy(dynamicFilters, sharedfilter.CapturePolicyOptions{SourceID: m.hunterID})
 	if err != nil {
 		return fmt.Errorf("validate replacement capture filters: %w", err)
@@ -317,6 +314,9 @@ func (m *Manager) restart(dynamicFilters []*management.Filter) error {
 	dynamicFilters = effective
 	m.lifecycleMu.Lock()
 	defer m.lifecycleMu.Unlock()
+	if len(m.offlineFiles) > 0 && m.captureDone != nil {
+		return errors.New("finite offline capture does not support restart")
+	}
 	if m.captureDone == nil {
 		return nil
 	}
@@ -357,14 +357,13 @@ func (m *Manager) restart(dynamicFilters []*management.Filter) error {
 	return m.start(dynamicFilters)
 }
 
-// ApplyInitialFilters installs the processor's first BPF policy after capture
-// has already started. Packets captured before that policy was known are
-// discarded so they cannot enter either forwarding mode under the wrong
-// capture scope.
+// ApplyInitialFilters validates preactivation policy without starting capture.
+// For live sources it also installs the first BPF policy after capture has
+// already started. Finite sources require the caller to pass the initial
+// validated policy to Start and refuse every post-activation replacement.
+// Live packets captured before the policy was known are discarded so they
+// cannot enter either forwarding mode under the wrong capture scope.
 func (m *Manager) ApplyInitialFilters(dynamicFilters []*management.Filter) error {
-	if len(m.offlineFiles) > 0 {
-		return errors.New("finite offline capture requires filters before activation")
-	}
 	effective, err := sharedfilter.ProjectCapturePolicy(dynamicFilters, sharedfilter.CapturePolicyOptions{SourceID: m.hunterID})
 	if err != nil {
 		return fmt.Errorf("validate initial capture filters: %w", err)
@@ -372,6 +371,9 @@ func (m *Manager) ApplyInitialFilters(dynamicFilters []*management.Filter) error
 	dynamicFilters = effective
 	m.lifecycleMu.Lock()
 	defer m.lifecycleMu.Unlock()
+	if len(m.offlineFiles) > 0 && m.captureDone != nil {
+		return errors.New("finite offline capture requires filters before activation")
+	}
 	if m.captureDone == nil {
 		return nil
 	}

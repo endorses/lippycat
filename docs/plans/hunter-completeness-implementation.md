@@ -926,6 +926,7 @@ Primary modules: [hunter source manager](../../internal/pkg/hunter/capture/manag
 - [x] Provide a shared finite argument-order runner with duplicate paths, backward timestamps, all-input header/filter preflight, one open input at a time, unbuffered cancellable handoff and joined consumer completion; retain existing reader constraints pending hunter/tap lifecycle integration.
 - [x] Give the hunter capture manager an internal finite file-source owner with preflight readiness, stable per-generation completion/result snapshots, input-only queue closure after source join and explicit refusal of implicit file rewind; keep command/config exposure pending full downstream drain integration.
 - [x] Give local capture an internal finite file-source path with ordered ingress, cancellable batch backpressure, replay provenance, exact local capture timestamps and source-to-processor normal/error completion after accepted batch drain; retain command exposure and remaining protocol/time-domain qualification as open work.
+- [x] Integrate internal reliable-packet hunter file ownership with initial policy readiness, source and protocol joins, final producer sealing, verified custody and confirmed-loss completion; preserve accepted-prefix delivery on reader failure and refuse active policy replacement before mutation, with command and remaining output-profile qualification still open.
 - [ ] Expose reader budgets and reconcile these proposed configurable defaults with shared-reader constraints: packet 1 MiB, decoded record 16 MiB, producer reader buffering 64 MiB, task-owned temporary storage 1 GiB, 1,024 file arguments and 4,096 aggregate active interface descriptors. Enforce checked `max_packet_bytes + 16 <= max_record_bytes <= max_reader_bytes`; these are operational limits, not performance gates.
 - [ ] Validate lengths, alignment, interfaces, endianness, timestamp resolution/offset/overflow, compressed trailers and concatenated members before accepting affected records.
 - [x] Select bounded PCAP/PCAPNG parsers after exactly one outer gzip layer for direct and registry-backed inputs; qualify concatenated stream members, checksum/size/trailer failures, trailing garbage, nested-compression rejection and indexed cleanup without a partial base.
@@ -5344,3 +5345,76 @@ Final `make test build-matrix verify-no-li` passes with the same committed-API
 overlay and `-p=2`: all-tag and LI tests, integration tests, supported non-CUDA
 partitions, vet and implementation exclusion. No new live-capture, CUDA or
 native Windows qualification is claimed. Plan status: 136 checked, 154 open.
+
+### Finite reliable hunter source, protocol and custody completion
+
+An internal copied `hunter.Config.OfflineFiles` selection now reaches the hunter
+capture manager. Validation precedes store construction and live backend setup,
+rejecting explicit live inputs/options, invalid paths and unsupported delivery
+profiles. This internal composition currently requires reliable packet mode
+without event fallback. Command file flags, shared command source selection,
+event output and best-effort finite completion remain open.
+
+Finite activation waits for registered processor policy and ingress readiness.
+Initial ordinary and signed capture-policy composition validate without starting
+readers or discarding records. Only then does the capture owner begin its single
+pass. Later replacement is refused before quiescence, semantic mutation or
+historical replay; the refusal stops old authority and leaves durable output
+recoverable. Cursor-preserving policy replacement remains unimplemented.
+
+File activation and policy publication share an ownership mutex. Ordinary
+effective/desired/pending filter state and initial readiness publish inside the
+selected installation callback, before its producer boundary opens. Failed
+installation or coordination restores prior manager and matcher state. Finite
+installation failures cancel authority before releasing the mutex; activation
+checks cancellation under the same mutex before selecting its effective BPF.
+This closes the readiness-to-activation window for control subscription updates.
+
+Reader completion joins capture and closes its inputs. A separate forwarding
+`ProductionDone` signal follows protocol finalization and the final partial
+batch's sink return. The hunter then freezes the spool's final sequence and
+keeps transport alive until verified custody and exact confirmed loss coverage
+retire the tail. Pending records or losses, changed identity/sequence, uncertain
+durability and storage cleanup faults cannot count as completion. Cancellation
+still joins owned workers and retains unreceipted durable work.
+
+A file read failure is latched separately from terminal storage or authorization
+failure. It reports error health while accepted processing and receipt delivery
+continue, and returns after the accepted prefix drains. Terminal faults preserve
+their immediate stop behavior. EOF and source-error return leave the caller's
+parent context active.
+
+The hunter's optional custom-processor EOF finisher runs before the final seal.
+Command-owned VoIP processors and scoped routers implement it with a draining
+native SIP factory, parser/orchestrator joins and owned maintenance workers.
+Normal EOF joins before cancellation; abort propagates cancellation before
+joining. Existing constructors retain their defaults, while explicit context
+constructors bind asynchronous forwarding to the owner. Command cleanup no
+longer waits for another signal after `Hunter.Start` returns normally.
+
+Packet and batch serialization now check the signed nanosecond wire range.
+Representable capture times, including Unix epoch zero, round-trip exactly;
+unsupported dates return an explicit error instead of wrapping. The historical
+live missing-time sentinel remains supported. This does not add wide timestamp
+wire support or qualify every optional protocol metadata timestamp.
+
+Actual finite PCAP tests use authenticated processor registration, reliable
+ingress and verified custody receipts. They cover clean EOF, a corrupt suffix
+after accepted originals, initial processor BPF before the first record, and
+cancellation during a blocked post-commit receipt with origin-spool recovery.
+A blocking custom EOF finisher proves capture completion alone cannot complete
+the hunter; releasing its final packet leads through the final seal to an actual
+receipt before return. Native VoIP tests separately join final TCP messages and
+blocked forwarding sinks, including scoped owners and cancellation.
+
+Validation: final `make test build-matrix verify-no-li` passes with `-p=2` and a
+read-only committed-API overlay. This includes all-tag and LI tests, the project
+integration package, supported non-CUDA partitions, vet and LI exclusion. Final
+full command/hunter/capture/connection/filtering/forwarding/adapter/VoIP race
+suites pass. Focused finite owner, actual receipt, policy activation/publication,
+native EOF and timestamp-boundary tests pass with three race repetitions; the
+hunter-only native command partition also passes. Timestamp coverage separates
+true epoch zero from the live missing-time sentinel and verifies rejection of
+unsupported replay dates. No new live-capture, CUDA or native Windows
+qualification is claimed.
+Plan status: 137 checked, 154 open.

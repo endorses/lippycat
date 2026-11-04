@@ -17,6 +17,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
+	"github.com/endorses/lippycat/internal/pkg/pipeline/captureadapter"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
 	"github.com/endorses/lippycat/internal/pkg/protocolmeta"
 	"github.com/endorses/lippycat/internal/pkg/radius"
@@ -664,7 +665,7 @@ func (m *Manager) SendBatch() {
 	m.batchSequence++
 	batch := &pipeline.PacketBatch{
 		SignedCapturePolicy: append([]byte(nil), m.capturePolicy...),
-		Source:              pipeline.SourceProvenance{Kind: pipeline.SourceLiveCapture, NodeID: m.config.HunterID},
+		Source:              pipeline.SourceProvenance{Kind: batchSourceKind(m.currentBatch), NodeID: m.config.HunterID},
 		Sequence:            m.batchSequence,
 		CreatedAt:           time.Now(),
 		Packets:             m.currentBatch,
@@ -871,14 +872,9 @@ func (m *Manager) batchSender() {
 				// between observing an empty disk and reopening the memory tier.
 				m.diskBacklog = false
 			} else {
-				batch, err = grpcadapter.FromPacketBatch(wireBatch)
+				batch, err = m.decodeDiskBatch(wireBatch)
 				if err != nil {
 					logger.Error("Failed to normalize disk-buffered batch", "error", err)
-				} else {
-					batch.Source.Kind = pipeline.SourceLiveCapture
-					for _, envelope := range batch.Packets {
-						envelope.Source.Kind = pipeline.SourceLiveCapture
-					}
 				}
 			}
 			m.overflowMu.Unlock()
@@ -1052,54 +1048,24 @@ func (m *Manager) AddObservedPacket(envelope *pipeline.PacketEnvelope) (bool, er
 // convertPacket converts capture.PacketInfo to the normalized pipeline format.
 // matchedFilterIDs contains IDs of filters that matched this packet (for LI correlation)
 func convertPacket(pktInfo capture.PacketInfo, matchedFilterIDs []string) *pipeline.PacketEnvelope {
-	pkt := pktInfo.Packet
-	scope := pktInfo.ObservationScope
-	if !scope.Available() {
-		scope = capture.PacketObservationScope(pkt)
+	kind := pipeline.SourceLiveCapture
+	if pktInfo.SourcePath != "" || pktInfo.Provenance != nil || pktInfo.ObservationScope.InputFile() != "" || capture.PacketObservationScope(pktInfo.Packet).InputFile() != "" {
+		kind = pipeline.SourcePCAPReplay
 	}
-
-	captureLen := 0
-	originalLen := 0
-	var packetData []byte
-	timestamp := time.Now()
-	hasCaptureTimestamp := false
-
-	if pkt != nil {
-		if pkt.Data() != nil {
-			packetData = pkt.Data()
-			captureLen = len(packetData)
-		}
-		if meta := pkt.Metadata(); meta != nil {
-			captureLen = meta.CaptureLength
-			originalLen = meta.Length
-			if !meta.Timestamp.IsZero() {
-				timestamp = meta.Timestamp
-				hasCaptureTimestamp = true
-			}
-		}
-	}
-	if !hasCaptureTimestamp {
+	envelope := captureadapter.FromPacketInfo(pktInfo, kind)
+	// Live callers historically omit capture time; retain their forwarding-time
+	// fallback. Offline timestamps, including zero and wide dates, are exact facts.
+	if kind == pipeline.SourceLiveCapture && envelope.CaptureTime.IsZero() {
+		envelope.CaptureTime = time.Now()
 		logger.Debug("Packet has no capture timestamp; using forwarding time",
-			"interface", pktInfo.Interface,
-			"timestamp_source", "forwarding_fallback")
+			"interface", pktInfo.Interface, "timestamp_source", "forwarding_fallback")
 	}
-
-	// Capture metadata supplies the lengths and the full-width link code.
-	stages := pipeline.StageProvenance(0)
 	if len(matchedFilterIDs) > 0 {
-		stages = stages.With(pipeline.StageFiltered)
+		envelope.Stages = envelope.Stages.With(pipeline.StageFiltered)
 	}
-	return &pipeline.PacketEnvelope{
-		Data:                   packetData,
-		CaptureTime:            timestamp,
-		CaptureLength:          captureLen,
-		OriginalLength:         originalLen,
-		LinkType:               pktInfo.LinkType,
-		Source:                 pipeline.SourceProvenance{Kind: pipeline.SourceLiveCapture, NodeID: "", InterfaceName: pktInfo.Interface, InterfaceIndex: capture.CaptureInterfaceIndex(pkt), ObservationScope: scope, CapturePolicyGeneration: capture.CapturePolicyGeneration(pkt)},
-		Stages:                 stages,
-		MatchedFilterIDs:       matchedFilterIDs, // For LI correlation
-		DirectMatchedFilterIDs: append([]string(nil), matchedFilterIDs...),
-	}
+	envelope.MatchedFilterIDs = matchedFilterIDs
+	envelope.DirectMatchedFilterIDs = append([]string(nil), matchedFilterIDs...)
+	return envelope
 }
 
 // GetFlowControlState returns the current flow control state
@@ -1176,4 +1142,29 @@ func (m *Manager) validCaptureEvidence(envelope *pipeline.PacketEnvelope) bool {
 		return true
 	}
 	return m.config.ValidateCaptureSelection != nil && m.config.ValidateCaptureSelection(envelope)
+}
+
+// A batch can span sources. Its broad replay classification must never rewrite
+// the individual original facts carried by each envelope.
+func batchSourceKind(packets []*pipeline.PacketEnvelope) pipeline.SourceKind {
+	for _, packet := range packets {
+		if packet.Source.Kind == pipeline.SourcePCAPReplay {
+			return pipeline.SourcePCAPReplay
+		}
+	}
+	return packets[0].Source.Kind
+}
+
+// The legacy overflow encoding does not preserve file locators or wide times.
+// A current live owner cannot establish the origin of recovered history.
+func (m *Manager) decodeDiskBatch(wire *data.PacketBatch) (*pipeline.PacketBatch, error) {
+	batch, err := grpcadapter.FromPacketBatch(wire)
+	if err != nil {
+		return nil, err
+	}
+	batch.Source.Kind = pipeline.SourcePCAPReplay
+	for _, envelope := range batch.Packets {
+		envelope.Source.Kind = pipeline.SourcePCAPReplay
+	}
+	return batch, nil
 }

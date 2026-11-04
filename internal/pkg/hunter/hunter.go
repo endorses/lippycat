@@ -44,6 +44,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/packetreceipt"
 	"github.com/endorses/lippycat/internal/pkg/packetspool"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
+	"github.com/endorses/lippycat/internal/pkg/pipeline/captureadapter"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
 	"github.com/endorses/lippycat/internal/pkg/radius"
 	"github.com/endorses/lippycat/internal/pkg/sysmetrics"
@@ -1268,6 +1269,12 @@ func (h *Hunter) convertPacket(pktInfo capture.PacketInfo) *pipeline.PacketEnvel
 		scope = capture.PacketObservationScope(pkt)
 	}
 
+	if pktInfo.SourcePath != "" || pktInfo.Provenance != nil || scope.InputFile() != "" {
+		envelope := captureadapter.FromPacketInfo(pktInfo, pipeline.SourcePCAPReplay)
+		envelope.Source.NodeID = h.config.HunterID
+		return envelope
+	}
+
 	captureLen := 0
 	originalLen := 0
 	var packetData []byte
@@ -1334,7 +1341,15 @@ func (h *Hunter) ForwardPacketWithSelectionCheck(packet gopacket.Packet, metadat
 // ForwardPacketWithCaptureSelectionProof freezes signed media evidence until
 // the producer validates the original capture against the installed policy.
 func (h *Hunter) ForwardPacketWithCaptureSelectionProof(packet gopacket.Packet, metadata *data.PacketMetadata, interfaceName string, linkType layers.LinkType, directFilterIDs, inheritedFilterIDs []string, proof []byte, selectionCurrent func() bool) error {
-	if packet == nil {
+	return h.ForwardPacketInfoWithCaptureSelectionProof(capture.PacketInfo{
+		Packet: packet, Interface: interfaceName, LinkType: linkType,
+	}, metadata, directFilterIDs, inheritedFilterIDs, proof, selectionCurrent)
+}
+
+// ForwardPacketInfoWithCaptureSelectionProof retains original file-record facts
+// when asynchronous protocol processing forwards a selected capture product.
+func (h *Hunter) ForwardPacketInfoWithCaptureSelectionProof(info capture.PacketInfo, metadata *data.PacketMetadata, directFilterIDs, inheritedFilterIDs []string, proof []byte, selectionCurrent func() bool) error {
+	if info.Packet == nil {
 		return fmt.Errorf("cannot forward nil packet")
 	}
 
@@ -1350,30 +1365,6 @@ func (h *Hunter) ForwardPacketWithCaptureSelectionProof(packet gopacket.Packet, 
 		return fmt.Errorf("forwarding manager not initialized")
 	}
 
-	captureLen := 0
-	originalLen := 0
-	var packetData []byte
-	timestamp := time.Now()
-	hasCaptureTimestamp := false
-
-	if packet.Data() != nil {
-		packetData = packet.Data()
-		captureLen = len(packetData)
-	}
-	if meta := packet.Metadata(); meta != nil {
-		captureLen = meta.CaptureLength
-		originalLen = meta.Length
-		if !meta.Timestamp.IsZero() {
-			timestamp = meta.Timestamp
-			hasCaptureTimestamp = true
-		}
-	}
-	if !hasCaptureTimestamp {
-		logger.Debug("Packet has no capture timestamp; using forwarding time",
-			"interface", interfaceName,
-			"timestamp_source", "forwarding_fallback")
-	}
-
 	encodedMetadata, err := grpcadapter.MetadataFromProto(metadata)
 	if err != nil {
 		return fmt.Errorf("normalize packet metadata: %w", err)
@@ -1383,30 +1374,18 @@ func (h *Hunter) ForwardPacketWithCaptureSelectionProof(packet gopacket.Packet, 
 		stages = stages.With(pipeline.StageFiltered)
 	}
 
-	// Use the provided link type from the capture source (preserves Linux cooked, raw IP, etc.)
-	envelope := &pipeline.PacketEnvelope{
-		CurrentCaptureSelection: selectionCurrent,
-		CaptureSelectionProof:   append([]byte(nil), proof...),
-		Data:                    packetData,
-		CaptureTime:             timestamp,
-		CaptureLength:           captureLen,
-		OriginalLength:          originalLen,
-		LinkType:                linkType,
-		Source: pipeline.SourceProvenance{
-			Kind:                    pipeline.SourceLiveCapture,
-			NodeID:                  h.config.HunterID,
-			InterfaceName:           interfaceName,
-			ObservationScope:        capture.PacketObservationScope(packet),
-			InterfaceIndex:          capture.CaptureInterfaceIndex(packet),
-			CapturePolicyGeneration: capture.CapturePolicyGeneration(packet),
-		},
-		Stages:                    stages,
-		Metadata:                  encodedMetadata,
-		DirectMatchedFilterIDs:    append([]string(nil), directFilterIDs...),
-		InheritedMatchedFilterIDs: append([]string(nil), inheritedFilterIDs...),
-		MatchedFilterIDs:          stableFilterIDUnion(directFilterIDs, inheritedFilterIDs),
+	envelope := h.convertPacket(info)
+	envelope.CurrentCaptureSelection = selectionCurrent
+	envelope.CaptureSelectionProof = append([]byte(nil), proof...)
+	envelope.Stages = envelope.Stages | stages
+	envelope.Metadata = encodedMetadata
+	envelope.DirectMatchedFilterIDs = append([]string(nil), directFilterIDs...)
+	envelope.InheritedMatchedFilterIDs = append([]string(nil), inheritedFilterIDs...)
+	envelope.MatchedFilterIDs = stableFilterIDUnion(directFilterIDs, inheritedFilterIDs)
+	envelope.Source.ObservationDomain, envelope.Source.ObservationDomainKnown = envelope.Source.ObservationScope.ObservationDomain()
+	if !envelope.Source.ObservationDomainKnown {
+		envelope.Source.ObservationDomain, envelope.Source.ObservationDomainKnown = h.captureObservationDomain(info.Interface)
 	}
-	envelope.Source.ObservationDomain, envelope.Source.ObservationDomainKnown = h.captureObservationDomain(interfaceName)
 
 	// Add to current batch and send if full
 	full, err := forwardingManager.AddObservedPacket(envelope)

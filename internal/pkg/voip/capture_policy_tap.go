@@ -7,7 +7,6 @@ import (
 
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
-	"github.com/endorses/lippycat/internal/pkg/pipeline/captureadapter"
 	sharedsip "github.com/endorses/lippycat/internal/pkg/sip"
 	"github.com/endorses/lippycat/internal/pkg/sipflow"
 )
@@ -96,5 +95,5 @@ func (h *TapTCPHandler) handlePolicySIP(info capture.PacketInfo, event *sharedsi
 }
 
 func envelopeForTapPacket(info capture.PacketInfo) *pipeline.PacketEnvelope {
-	return captureadapter.FromPacketInfo(info, pipeline.SourceLiveCapture)
+	return envelopeForObservedVoIPPacket(info)
 }

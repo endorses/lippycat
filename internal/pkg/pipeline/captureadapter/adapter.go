@@ -37,15 +37,30 @@ func ResetFromPacketInfo(e *pipeline.PacketEnvelope, info capture.PacketInfo, ki
 		}
 	}
 	e.ResetDecodedPacket(info.Packet, linkType)
+	scope := info.ObservationScope
+	if !scope.Available() {
+		scope = capture.PacketObservationScope(info.Packet)
+	}
 	interfaceIndex := capture.CaptureInterfaceIndex(info.Packet)
 	if sourceKind == pipeline.SourcePCAPReplay {
+		// Packet-only callbacks retain scoped file facts, but cannot recover a
+		// physical ordinal or locator. A supplied path/provenance establishes
+		// explicit record indices; zero is a valid supplied value.
+		if info.SourcePath == "" && info.Provenance == nil {
+			if index, known := scope.FileArgumentIndex(); known {
+				info.SourceIndex = index
+			}
+			if index, known := scope.FileInterfaceID(); known {
+				info.SourceInterfaceID = index
+			}
+		}
+		if info.SourcePath == "" {
+			info.SourcePath = scope.InputFile()
+		}
 		interfaceIndex = info.SourceInterfaceID
 	}
 	e.RADIUS = info.RADIUS.Clone()
-	e.Source = pipeline.SourceProvenance{ObservationScope: info.ObservationScope, Kind: sourceKind, InterfaceName: info.Interface, InputFile: info.SourcePath, InterfaceIndex: interfaceIndex, ArgumentIndex: info.SourceIndex, LogicalSequence: info.SourceSequence, PacketProvenance: info.Provenance}
-	if !e.Source.ObservationScope.Available() {
-		e.Source.ObservationScope = capture.PacketObservationScope(info.Packet)
-	}
+	e.Source = pipeline.SourceProvenance{ObservationScope: scope, Kind: sourceKind, InterfaceName: info.Interface, InputFile: info.SourcePath, InterfaceIndex: interfaceIndex, ArgumentIndex: info.SourceIndex, LogicalSequence: info.SourceSequence, PacketProvenance: info.Provenance}
 	e.Source.CapturePolicyGeneration = capture.CapturePolicyGeneration(info.Packet)
 }
 

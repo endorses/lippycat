@@ -152,7 +152,8 @@ func (s hunterForwardSink) deliverSIP(ctx context.Context, input sipflow.SinkInp
 	if env == nil {
 		return pipeline.Result{Outcome: pipeline.OutcomePermanentFailure, Err: errMissingSIPPacket}
 	}
-	packet := captureadapter.ToPacketInfo(env).Packet
+	info := captureadapter.ToPacketInfo(env)
+	packet := info.Packet
 	if packet == nil {
 		return pipeline.Result{Outcome: pipeline.OutcomePermanentFailure, Err: errMissingSIPPacket}
 	}
@@ -193,7 +194,7 @@ func (s hunterForwardSink) deliverSIP(ctx context.Context, input sipflow.SinkInp
 			return valid && receipt.proof.SameSelection(current)
 		}
 	}
-	if err := forwardPacketWithSelectionCheck(s.forwarder, packet, metadata, env.Source.InterfaceName, env.LinkType, env.DirectMatchedFilterIDs, env.InheritedMatchedFilterIDs, selectionCurrent); err != nil {
+	if err := forwardPacketInfoWithCaptureSelectionProof(s.forwarder, info, metadata, env.DirectMatchedFilterIDs, env.InheritedMatchedFilterIDs, env.CaptureSelectionProof, selectionCurrent); err != nil {
 		return pipeline.Result{Outcome: pipeline.OutcomeRetryableFailure, Err: err}
 	}
 	return pipeline.Result{Outcome: pipeline.OutcomeAccepted}
@@ -226,7 +227,7 @@ func newHunterPolicySIPOrchestrator(forwarder PacketForwarder, policy callregist
 }
 
 func envelopeForHunterPacket(info capture.PacketInfo) *pipeline.PacketEnvelope {
-	env := captureadapter.FromPacketInfo(info, pipeline.SourceLiveCapture)
+	env := envelopeForObservedVoIPPacket(info)
 	if env.LinkType == 0 {
 		env.LinkType = layers.LinkTypeEthernet
 	}

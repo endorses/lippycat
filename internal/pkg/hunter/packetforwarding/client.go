@@ -16,12 +16,14 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/packetreceipt"
 	"github.com/endorses/lippycat/internal/pkg/packetspool"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
+	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/proto"
 )
 
 type Stream struct {
-	backlogThrough uint64
+	backlogThrough   uint64
+	historicalSource bool
 	data.ReliablePacketService_StreamReliablePacketsClient
 	spool            *packetspool.Spool
 	identity         *data.RawPacketIdentity
@@ -43,6 +45,16 @@ type Stream struct {
 }
 
 func Open(ctx context.Context, conn grpc.ClientConnInterface, spool *packetspool.Spool, verifier *packetreceipt.Verifier) (*Stream, error) {
+	return OpenWithSource(ctx, conn, spool, verifier, pipeline.SourceLiveCapture)
+}
+
+// OpenWithSource fixes the capture source for the connection lifetime. New file
+// batches are historical even when produced after this connection opened;
+// sequence freshness alone never supplies live capture authority.
+func OpenWithSource(ctx context.Context, conn grpc.ClientConnInterface, spool *packetspool.Spool, verifier *packetreceipt.Verifier, source pipeline.SourceKind) (*Stream, error) {
+	if source != pipeline.SourceLiveCapture && source != pipeline.SourcePCAPReplay {
+		return nil, errors.New("reliable raw transport requires an explicit live or file capture source")
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	stream, err := data.NewReliablePacketServiceClient(conn).StreamReliablePackets(ctx, grpc.MaxCallRecvMsgSize(1<<20))
 	if err != nil {
@@ -56,7 +68,7 @@ func Open(ctx context.Context, conn grpc.ClientConnInterface, spool *packetspool
 		closeErr := stream.CloseSend()
 		return nil, errors.Join(err, closeErr)
 	}
-	return &Stream{backlogThrough: spool.Status().LastSequence, ReliablePacketService_StreamReliablePacketsClient: stream, spool: spool, identity: identity, verifier: verifier, changed: make(chan struct{}, 1), cancel: cancel}, nil
+	return &Stream{backlogThrough: spool.Status().LastSequence, historicalSource: source == pipeline.SourcePCAPReplay, ReliablePacketService_StreamReliablePacketsClient: stream, spool: spool, identity: identity, verifier: verifier, changed: make(chan struct{}, 1), cancel: cancel}, nil
 }
 
 // A stalled HTTP/2 sender must release its generation just like a missing
@@ -84,7 +96,7 @@ func (s *Stream) Send(batch *data.PacketBatch) error {
 	}
 	s.expected = proto.Clone(batch).(*data.PacketBatch)
 	s.mu.Unlock()
-	return s.ReliablePacketService_StreamReliablePacketsClient.Send(&data.ReliablePacketMessage{ProtocolVersion: 1, Identity: s.identity, Batch: batch, CurrentCapture: batch.Sequence > s.backlogThrough})
+	return s.ReliablePacketService_StreamReliablePacketsClient.Send(&data.ReliablePacketMessage{ProtocolVersion: 1, Identity: s.identity, Batch: batch, CurrentCapture: !s.historicalSource && batch.Sequence > s.backlogThrough})
 }
 
 func (s *Stream) Recv() (*data.StreamControl, error) {

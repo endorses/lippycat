@@ -735,6 +735,10 @@ type Completion struct {
 	generation *captureGeneration
 }
 
+// IsOffline reports the immutable source selection copied during construction.
+// Connection owners use it to keep file replay separate from live authority.
+func (m *Manager) IsOffline() bool { return len(m.offlineFiles) != 0 }
+
 // Completion snapshots the current generation, or returns nil before launch.
 func (m *Manager) Completion() *Completion {
 	m.resultMu.Lock()

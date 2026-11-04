@@ -304,6 +304,8 @@ func (h *TapTCPHandler) handleSIPMessage(msg []byte, event *sharedsip.Event, id,
 	pkt.SourceSequence = provenance.LogicalSequence
 	pkt.ObservationScope = provenance.ObservationScope
 	capture.StampObservationScope(pkt.Packet, pkt.ObservationScope)
+	capture.StampCapturePolicy(pkt.Packet, provenance.CapturePolicyGeneration)
+	pkt.Provenance = derivedVoIPPacketProvenance(provenance.PacketProvenance, pkt)
 	if h.capturePolicy.policies != (CapturePolicies{Signalling: SignallingMatched, Media: MediaLocal}) {
 		return h.handlePolicySIP(pkt, event, msg, id, sharedsip.OptionsForEndpoints(at, src, dst))
 	}
@@ -312,7 +314,7 @@ func (h *TapTCPHandler) handleSIPMessage(msg []byte, event *sharedsip.Event, id,
 		return false
 	}
 	r := o.Analyze(sipflow.Message{
-		Payload: msg, Event: event, ExpectedCallID: id, Envelope: captureadapter.FromPacketInfo(pkt, pipeline.SourceLiveCapture),
+		Payload: msg, Event: event, ExpectedCallID: id, Envelope: envelopeForObservedVoIPPacket(pkt),
 		ParseOptions: sharedsip.OptionsForEndpoints(at, src, dst), FilterConfigured: true,
 		Match: func(event sharedsip.Event) bool {
 			if h.appFilter != nil {

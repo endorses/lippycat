@@ -455,7 +455,7 @@ func (h *UDPPacketHandler) handleRTPPacket(pkt capture.PacketInfo, layer *layers
 			return false
 		}
 		association = association.Clone()
-		h.forwardRTPPacketWithProof(association.CallID, packet, layer, interfaceName, pkt.LinkType, nil, association.InheritedFilterIDs, association.CaptureSelectionProof, func() bool {
+		h.forwardRTPPacketWithProof(association.CallID, pkt, layer, nil, association.InheritedFilterIDs, association.CaptureSelectionProof, func() bool {
 			current, valid := h.capturePolicy.remote.ResolveMedia(packet, interfaceName)
 			return valid && association.SameSelection(current)
 		})
@@ -489,7 +489,7 @@ func (h *UDPPacketHandler) handleRTPPacket(pkt capture.PacketInfo, layer *layers
 		// Ambiguous or unresolved media cannot inherit identity selection, but a
 		// direct packet-level IP/CIDR match remains authoritative on its own.
 		if directMatched {
-			h.forwardRTPPacket("", packet, layer, interfaceName, pkt.LinkType, directFilterIDs, nil)
+			h.forwardRTPPacket("", pkt, layer, directFilterIDs, nil)
 			return true
 		}
 		return false
@@ -511,7 +511,7 @@ func (h *UDPPacketHandler) handleRTPPacket(pkt capture.PacketInfo, layer *layers
 		// Direct evidence selects this packet independently. Do not also place it
 		// in the call buffer, where a later identity decision could forward it a
 		// second time under different provenance.
-		h.forwardRTPPacket(bufCallID, packet, layer, interfaceName, pkt.LinkType, directFilterIDs, inheritedFilterIDs)
+		h.forwardRTPPacket(bufCallID, pkt, layer, directFilterIDs, inheritedFilterIDs)
 		return true
 	}
 
@@ -523,7 +523,7 @@ func (h *UDPPacketHandler) handleRTPPacket(pkt capture.PacketInfo, layer *layers
 
 	if shouldForward {
 		// Call already matched, forward immediately with RTP metadata
-		h.forwardRTPPacket(bufCallID, packet, layer, interfaceName, pkt.LinkType, directFilterIDs, inheritedFilterIDs, h.bufferMgr.MediaSelectionCheck(resolution, sourceEndpoint, destinationEndpoint))
+		h.forwardRTPPacket(bufCallID, pkt, layer, directFilterIDs, inheritedFilterIDs, h.bufferMgr.MediaSelectionCheck(resolution, sourceEndpoint, destinationEndpoint))
 		return true
 	}
 
@@ -632,15 +632,15 @@ func (h *UDPPacketHandler) RTPAttributionStats() RTPAttributionStats {
 }
 
 // forwardRTPPacket forwards a single RTP packet immediately (call already matched)
-func (h *UDPPacketHandler) forwardRTPPacket(callID string, packet gopacket.Packet, layer *layers.UDP, interfaceName string, linkType layers.LinkType, directFilterIDs, inheritedFilterIDs []string, selectionChecks ...func() bool) {
+func (h *UDPPacketHandler) forwardRTPPacket(callID string, info capture.PacketInfo, layer *layers.UDP, directFilterIDs, inheritedFilterIDs []string, selectionChecks ...func() bool) {
 	var current func() bool
 	if len(selectionChecks) > 0 {
 		current = selectionChecks[0]
 	}
-	h.forwardRTPPacketWithProof(callID, packet, layer, interfaceName, linkType, directFilterIDs, inheritedFilterIDs, nil, current)
+	h.forwardRTPPacketWithProof(callID, info, layer, directFilterIDs, inheritedFilterIDs, nil, current)
 }
 
-func (h *UDPPacketHandler) forwardRTPPacketWithProof(callID string, packet gopacket.Packet, layer *layers.UDP, interfaceName string, linkType layers.LinkType, directFilterIDs, inheritedFilterIDs []string, proof []byte, selectionCurrent func() bool) {
+func (h *UDPPacketHandler) forwardRTPPacketWithProof(callID string, info capture.PacketInfo, layer *layers.UDP, directFilterIDs, inheritedFilterIDs []string, proof []byte, selectionCurrent func() bool) {
 	// Try to extract RTP header for metadata
 	var pbMetadata *data.PacketMetadata
 	if callID != "" {
@@ -673,7 +673,7 @@ func (h *UDPPacketHandler) forwardRTPPacketWithProof(callID string, packet gopac
 	}
 
 	// Forward with RTP metadata if available
-	if err := forwardPacketWithCaptureSelectionProof(h.forwarder, packet, pbMetadata, interfaceName, linkType, directFilterIDs, inheritedFilterIDs, proof, selectionCurrent); err != nil {
+	if err := forwardPacketInfoWithCaptureSelectionProof(h.forwarder, info, pbMetadata, directFilterIDs, inheritedFilterIDs, proof, selectionCurrent); err != nil {
 		logger.Error("Failed to forward RTP packet",
 			"call_id", SanitizeCallIDForLogging(callID),
 			"error", err)

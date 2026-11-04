@@ -87,7 +87,11 @@ func (h *Hunter) configureReliablePackets() error {
 func (h *Hunter) openReliablePacketStream(lifetime, setup context.Context, conn grpc.ClientConnInterface) (data.DataService_StreamPacketsClient, error) {
 	// The connection manager owns the setup deadline and zero-batch readiness
 	// probe. The stream itself belongs to the long-lived generation context.
-	return packetforwarding.Open(lifetime, conn, h.packetSpool, h.packetReceiptVerifier)
+	source := pipeline.SourceLiveCapture
+	if h.captureManager.IsOffline() {
+		source = pipeline.SourcePCAPReplay
+	}
+	return packetforwarding.OpenWithSource(lifetime, conn, h.packetSpool, h.packetReceiptVerifier, source)
 }
 
 func (h *Hunter) reliablePacketStreamFactory() func(context.Context, context.Context, grpc.ClientConnInterface) (data.DataService_StreamPacketsClient, error) {

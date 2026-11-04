@@ -59,6 +59,19 @@ type PacketForwarderWithCaptureSelectionProof interface {
 	ForwardPacketWithCaptureSelectionProof(gopacket.Packet, *data.PacketMetadata, string, layers.LinkType, []string, []string, []byte, func() bool) error
 }
 
+// PacketForwarderWithPacketInfoCaptureSelectionProof retains local file origin
+// facts alongside selection evidence until the forwarding producer accepts it.
+type PacketForwarderWithPacketInfoCaptureSelectionProof interface {
+	ForwardPacketInfoWithCaptureSelectionProof(capture.PacketInfo, *data.PacketMetadata, []string, []string, []byte, func() bool) error
+}
+
+func forwardPacketInfoWithCaptureSelectionProof(forwarder PacketForwarder, info capture.PacketInfo, metadata *data.PacketMetadata, direct, inherited []string, proof []byte, current func() bool) error {
+	if typed, ok := forwarder.(PacketForwarderWithPacketInfoCaptureSelectionProof); ok {
+		return typed.ForwardPacketInfoWithCaptureSelectionProof(info, metadata, direct, inherited, append([]byte(nil), proof...), current)
+	}
+	return forwardPacketWithCaptureSelectionProof(forwarder, info.Packet, metadata, info.Interface, info.LinkType, direct, inherited, proof, current)
+}
+
 func forwardPacketWithCaptureSelectionProof(forwarder PacketForwarder, packet gopacket.Packet, metadata *data.PacketMetadata, iface string, link layers.LinkType, direct, inherited []string, proof []byte, current func() bool) error {
 	if len(proof) == 0 {
 		return forwardPacketWithSelectionCheck(forwarder, packet, metadata, iface, link, direct, inherited, current)
@@ -229,6 +242,7 @@ func (h *HunterForwardHandler) handleObservedSIPMessage(sipMessage []byte, event
 	pkt.ObservationScope = source.ObservationScope
 	capture.StampObservationScope(pkt.Packet, pkt.ObservationScope)
 	capture.StampCapturePolicy(pkt.Packet, source.CapturePolicyGeneration)
+	pkt.Provenance = derivedVoIPPacketProvenance(source.PacketProvenance, pkt)
 	if handled, forwarded := h.capturePolicy.policySIP(pkt, event, sipMessage, callID, sharedsip.OptionsForEndpoints(capturedAt, srcEndpoint, dstEndpoint), h.appFilter, h.orchestrator, h.tracker, h.bufferMgr, h.admission); handled {
 		discardTCPBufferedPackets(netFlow, transportFlow)
 		return forwarded

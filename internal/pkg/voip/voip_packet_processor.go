@@ -7,7 +7,6 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
-	"github.com/endorses/lippycat/internal/pkg/pipeline/captureadapter"
 	"github.com/endorses/lippycat/internal/pkg/smsflow"
 	mediaadaptor "github.com/endorses/lippycat/internal/pkg/voip/admission"
 	"github.com/google/gopacket"
@@ -131,7 +130,7 @@ func (p *VoIPPacketProcessor) ProcessPacket(pktInfo capture.PacketInfo) bool {
 			// Handlers match and forward synthesized per-message packets using
 			// reassembly timestamps; no raw tuple-keyed buffer is needed.
 			// Feed the packet to the TCP assembler for stream reconstruction
-			env := captureadapter.FromPacketInfo(pktInfo, pipeline.SourceLiveCapture)
+			env := envelopeForObservedVoIPPacket(pktInfo)
 			info := pktInfo.Packet.Metadata().CaptureInfo
 			info.AncillaryData = append(append([]any(nil), info.AncillaryData...), env.Source)
 			if err := p.assembler.AssembleWithContext(env, hunterAssemblyContext{info}); err != nil {

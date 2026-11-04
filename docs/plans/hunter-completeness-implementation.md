@@ -939,6 +939,7 @@ Primary modules: [hunter source manager](../../internal/pkg/hunter/capture/manag
 - [x] Guard direct offline cursor reads with opened-file and named-path identity, size and modification-time checks before and after reads; preserve input-change errors at EOF and compare finite-runner execution against preflight metadata.
 - [ ] Release all reader reservations and task-owned temporary files on failure/cancel/EOF. Deliver prior accepted records with an explicit final source failure if later input is corrupt.
 - [ ] Support packet/event and applicable reliable output without relabeling replay as new capture attempts; integrate equivalent local file-source behavior in tap.
+- [x] Preserve supplied file provenance through hunter/forwarding normalization, immediate VoIP selection and derived SIP products; classify reliable file-source connections as historical even for newly produced sequences and verify processor learning remains disabled.
 
 Verification:
 
@@ -5291,3 +5292,55 @@ Viper/flag fixture state failures on later repetitions, also reproduced with all
 new tests excluded; it is not a new acceptance gate. The full single-pass tap
 race suite and repeated focused new tests pass. No new live-capture, CUDA or
 native Windows qualification is claimed. Plan status: 135 checked, 154 open.
+
+### Hunter replay provenance and reliable capture authority
+
+Hunter and forwarding normalization recognize supplied file paths, immutable
+packet provenance and stamped file scopes. They retain original file facts and
+exact local capture times, including epoch zero and dates beyond the wire's
+nanosecond range. Live callers retain their existing missing-time fallback.
+Full `PacketInfo` forwarding carries original provenance beside immutable
+selection proof bytes, direct/inherited IDs and producer revalidation. Existing
+packet-only callers recover available stamped scope facts without inventing a
+physical ordinal or locator.
+
+VoIP ingress uses the same file distinction for TCP assembly, SIP policy and
+immediate selected media. Synthesized SIP packets retain the completing record's
+capture context, physical ordinal and original capture metadata, mark their
+provenance derived, clear the original segment locator and describe their own
+effective capture metadata. The optional full-info forwarding boundary preserves
+these facts through hunter selection while retaining legacy callback support.
+
+Reliable connection setup freezes live versus file origin independently of
+sequence freshness. Newly produced file batches remain historical on the first
+connection and replacements. Existing connection backlog remains historical for
+both source kinds. This uses the existing transport authority field and does not
+change batch bytes or receipt identity. An authenticated sender/processor test
+produces a fresh SIP batch after connection readiness, verifies its custody
+receipt and processing, and proves it cannot create live media rules. The live
+control creates those rules from equivalent traffic.
+
+Legacy overflow recovery conservatively marks decoded batches and packets as
+replay, even when the current owner is live. The existing disk encoding cannot
+recover file locators or wide capture times; the decoder leaves those facts
+unavailable. A batch containing replay keeps that broad classification without
+rewriting its individual packet origins.
+
+This prerequisite does not expose file commands or complete hunter EOF/delivery
+ownership. Buffered RTP's packet-only retention, general legacy wire provenance,
+wide output timestamps, event-mode finalization and protocol clock qualification
+remain open. No manual content changes are required by these internal boundaries.
+
+Validation: final full capture-adapter, hunter, forwarding, reliable-sender, VoIP
+and processor race suites pass against a read-only committed-API overlay. New
+replay, native SIP, immediate media and scope-fallback tests also pass with three
+race repetitions. Hunter-only and tap-only focused VoIP partitions pass. The
+authenticated reliable sender/processor scenario passes normally and with three
+race repetitions; legacy disk tests exercise a real overflow write/read and the
+production decoder. These checks qualify the stated internal boundaries, not
+command file support or complete wire provenance.
+
+Final `make test build-matrix verify-no-li` passes with the same committed-API
+overlay and `-p=2`: all-tag and LI tests, integration tests, supported non-CUDA
+partitions, vet and implementation exclusion. No new live-capture, CUDA or
+native Windows qualification is claimed. Plan status: 136 checked, 154 open.

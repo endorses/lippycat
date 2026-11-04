@@ -20,6 +20,7 @@ type Collector struct {
 	admissionProvider                          atomic.Value // stores func() *management.MediaAdmissionStatus
 	packetsCaptured, packetsMatched            atomic.Uint64
 	packetsForwarded, packetsDropped           atomic.Uint64
+	retirementDiscards                         atomic.Uint64
 	bufferBytes                                atomic.Uint64
 	captureLosses, analysisLosses, queueLosses atomic.Uint64
 	unsupportedKindLosses, transportLosses     atomic.Uint64
@@ -94,9 +95,26 @@ func (c *Collector) GetForwarded() uint64 {
 	return c.packetsForwarded.Load()
 }
 
-// GetDropped returns packets dropped count
+// GetDropped returns the compatibility post-capture aggregate. Capture-buffer
+// losses are added by the capture owner's heartbeat/batch projection.
 func (c *Collector) GetDropped() uint64 {
-	return c.packetsDropped.Load()
+	batch, retirement := c.GetDropCounts()
+	return batch + retirement
+}
+
+// IncrementRetirementDiscards counts selected packet products abandoned by a
+// retiring local producer, independently of legacy delivery/drop accounting.
+func (c *Collector) IncrementRetirementDiscards(count uint64) {
+	c.retirementDiscards.Add(count)
+}
+
+func (c *Collector) GetRetirementDiscards() uint64 { return c.retirementDiscards.Load() }
+
+// GetDropCounts samples each stage once. Legacy batch-channel accounting still
+// includes preexisting unclassified post-capture rejections, but excludes the
+// separately counted retirement stage. This does not impose a global barrier.
+func (c *Collector) GetDropCounts() (batchChannelDrops, retirementDiscards uint64) {
+	return c.packetsDropped.Load(), c.retirementDiscards.Load()
 }
 
 // GetBufferBytes returns current buffer bytes
@@ -119,14 +137,14 @@ func (c *Collector) GetAll() (captured, matched, forwarded, dropped, bufferBytes
 	return c.packetsCaptured.Load(),
 		c.packetsMatched.Load(),
 		c.packetsForwarded.Load(),
-		c.packetsDropped.Load(),
+		c.GetDropped(),
 		c.bufferBytes.Load()
 }
 
 // ToProto converts statistics to protobuf HunterStats message
 func (c *Collector) ToProto(activeFilters uint32) *management.HunterStats {
 	metrics := c.GetSystemMetrics()
-	batchDrops := c.packetsDropped.Load()
+	batchDrops, retirementDiscards := c.GetDropCounts()
 	admission := disabledMediaAdmissionStatus()
 	if provider := c.admissionProvider.Load(); provider != nil {
 		admission = provider.(func() *management.MediaAdmissionStatus)()
@@ -146,7 +164,8 @@ func (c *Collector) ToProto(activeFilters uint32) *management.HunterStats {
 		PacketsCaptured:               c.packetsCaptured.Load(),
 		PacketsMatched:                c.packetsMatched.Load(),
 		PacketsForwarded:              c.packetsForwarded.Load(),
-		PacketsDropped:                batchDrops,
+		PacketsDropped:                batchDrops + retirementDiscards,
+		RetirementDiscards:            &retirementDiscards,
 		BatchChannelDrops:             batchDrops,
 		BufferBytes:                   c.bufferBytes.Load(),
 		ActiveFilters:                 activeFilters,

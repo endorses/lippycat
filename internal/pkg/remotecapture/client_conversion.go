@@ -308,6 +308,8 @@ func (c *Client) convertToHunterInfo(h *management.ConnectedHunter) types.Hunter
 		CaptureBufferSIPDrops:        stats.CaptureBufferSipDrops,
 		CaptureBufferSIPDemotions:    stats.CaptureBufferSipDemotions,
 		BatchChannelDrops:            stats.BatchChannelDrops,
+		RetirementDiscards:           stats.GetRetirementDiscards(),
+		RetirementDiscardsKnown:      stats.RetirementDiscards != nil,
 		CaptureBufferRegularLen:      stats.CaptureBufferRegularLen,
 		CaptureBufferRegularCapacity: stats.CaptureBufferRegularCapacity,
 		CaptureBufferSIPLen:          stats.CaptureBufferSipLen,

@@ -7,11 +7,12 @@ import (
 
 	"github.com/endorses/lippycat/api/gen/management"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 )
 
 func TestTopologyConversionsPreserveStageLossCountersAndAvailability(t *testing.T) {
 	for _, path := range []string{"join", "processor join", "snapshot"} {
-		for _, state := range []string{"reported", "zero", "unavailable"} {
+		for _, state := range []string{"reported", "zero", "legacy", "unavailable"} {
 			t.Run(path+"/"+state, func(t *testing.T) {
 				m := nodeChangeModel()
 				hunter := &management.ConnectedHunter{HunterId: "edge"}
@@ -19,7 +20,10 @@ func TestTopologyConversionsPreserveStageLossCountersAndAvailability(t *testing.
 					hunter.Stats = &management.HunterStats{}
 				}
 				if state == "reported" {
-					hunter.Stats = &management.HunterStats{CaptureLosses: 11, AnalysisLosses: 12, QueueLosses: 13, UnsupportedKindLosses: 14, TransportLosses: 15}
+					hunter.Stats = &management.HunterStats{CaptureLosses: 11, AnalysisLosses: 12, QueueLosses: 13, UnsupportedKindLosses: 14, TransportLosses: 15, RetirementDiscards: proto.Uint64(7)}
+				}
+				if state == "zero" {
+					hunter.Stats.RetirementDiscards = proto.Uint64(0)
 				}
 				owner := "root"
 				switch path {
@@ -36,6 +40,12 @@ func TestTopologyConversionsPreserveStageLossCountersAndAvailability(t *testing.
 				require.Len(t, m.connectionMgr.HuntersByProcessor[owner], 1)
 				got := m.connectionMgr.HuntersByProcessor[owner][0]
 				require.Equal(t, state == "unavailable", got.StatsUnavailable)
+				require.Equal(t, state == "reported" || state == "zero", got.RetirementDiscardsKnown)
+				if state == "reported" {
+					require.EqualValues(t, 7, got.RetirementDiscards)
+				} else {
+					require.Zero(t, got.RetirementDiscards)
+				}
 				if state == "reported" {
 					require.Equal(t, []uint64{11, 12, 13, 14, 15}, []uint64{got.CaptureLosses, got.AnalysisLosses, got.QueueLosses, got.UnsupportedKindLosses, got.TransportLosses})
 				} else {

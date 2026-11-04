@@ -347,6 +347,10 @@ message HunterStats {
     bool memory_rss_available = 44;
     // Finite can include zero; memory_limit_bytes alone cannot express this.
     MemoryLimitState memory_limit_state = 45;
+    // Selected packet products abandoned when their local producer retires.
+    // Included in packets_dropped, separate from batch_channel_drops. Absent
+    // means unavailable from this source; present zero is a measured zero.
+    optional uint64 retirement_discards = 46;
 }
 
 // ProcessorHeartbeat response from processor

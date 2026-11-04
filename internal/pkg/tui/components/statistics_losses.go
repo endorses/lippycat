@@ -37,6 +37,11 @@ func (s *StatisticsView) renderHunterStageLosses() string {
 		if hunter.SourceStatsReported == nil {
 			result.WriteString("    Source availability: unknown (received snapshot)\n")
 		}
+		retirement := "unavailable"
+		if hunter.RetirementDiscardsKnown {
+			retirement = strconv.FormatUint(hunter.RetirementDiscards, 10)
+		}
+		result.WriteString("    Retirement discards (packet envelopes): " + retirement + "\n")
 		for _, field := range []struct {
 			name  string
 			value uint64
@@ -51,4 +56,33 @@ func (s *StatisticsView) renderHunterStageLosses() string {
 		}
 	}
 	return result.String()
+}
+
+// retirementDiscardSummary never treats an older peer's missing field as a
+// measured zero, or sums alternative batch and heartbeat snapshots.
+func (s *StatisticsView) retirementDiscardSummary() string {
+	if s.distributedStats == nil {
+		return "N/A"
+	}
+	var sum uint64
+	var reported int
+	for _, hunter := range s.distributedStats.HunterContributions {
+		if hunter.StatsUnavailable || !hunter.RetirementDiscardsKnown || (hunter.SourceStatsReported != nil && !*hunter.SourceStatsReported) {
+			continue
+		}
+		var ok bool
+		sum, ok = checkedDiagnosticSum(sum, hunter.RetirementDiscards)
+		if !ok {
+			return "N/A (sum exceeds uint64)"
+		}
+		reported++
+	}
+	if reported == 0 {
+		return "N/A"
+	}
+	count := strconv.FormatUint(sum, 10)
+	if total := len(s.distributedStats.HunterContributions); reported != total {
+		return fmt.Sprintf("%s (partial; %d/%d sources reported)", count, reported, total)
+	}
+	return count
 }

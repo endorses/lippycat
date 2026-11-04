@@ -566,6 +566,11 @@ message BatchStats {
     uint64 capture_buffer_sip_capacity = 12;
     uint64 capture_buffer_output_len = 13;
     uint64 capture_buffer_output_capacity = 14;
+
+    // Selected packet products abandoned when their local producer retires.
+    // Included in dropped, separate from batch_channel_drops. Absent means
+    // the sender does not report this stage; present zero is a measured zero.
+    optional uint64 retirement_discards = 15;
 }
 
 // StreamControl messages from processor to hunter

@@ -43,7 +43,7 @@ func TestStatisticsStageLossesDistinguishUnavailableAndReportedZero(t *testing.T
 	view.UpdateDistributedStats([]HunterInfo{{ID: "zero", ProcessorAddr: "owner", SourceStatsReported: &reported}}, nil)
 	view.GetDistributedStats()
 	rendered = ansi.Strip(view.renderHunterStageLosses())
-	require.NotContains(t, rendered, "unavailable")
+	require.NotContains(t, rendered, "Stage counters: unavailable")
 	for _, name := range []string{"Capture", "Analysis", "Queue", "Unsupported kind", "Transport"} {
 		require.Contains(t, rendered, name+": 0")
 	}
@@ -80,7 +80,7 @@ func TestStatisticsStageLossSourceAvailabilityTriStateAndOwnedSnapshot(t *testin
 	view.GetDistributedStats()
 	rendered = ansi.Strip(view.renderHunterStageLosses())
 	require.NotContains(t, rendered, "unknown")
-	require.NotContains(t, rendered, "unavailable")
+	require.NotContains(t, rendered, "Stage counters: unavailable")
 	require.Contains(t, rendered, "Capture: 999")
 	source.StatsUnavailable = true
 	view.UpdateDistributedStats([]HunterInfo{source}, nil)
@@ -88,4 +88,40 @@ func TestStatisticsStageLossSourceAvailabilityTriStateAndOwnedSnapshot(t *testin
 	rendered = ansi.Strip(view.renderHunterStageLosses())
 	require.Contains(t, rendered, "Stage counters: unavailable")
 	require.NotContains(t, rendered, "999", "a source flag cannot supply a missing stats object")
+}
+
+func TestRetirementDisplayPreservesAvailabilityAndPacketTotals(t *testing.T) {
+	reported, unreported := true, false
+	current := HunterInfo{ID: "current", SourceStatsReported: &reported, PacketsCaptured: 20, PacketsDropped: 7, RetirementDiscards: 7, RetirementDiscardsKnown: true}
+	view := NewStatisticsView()
+	for _, tc := range []struct {
+		name    string
+		hunters []HunterInfo
+		summary string
+	}{
+		{"no sources", nil, "N/A"},
+		{"legacy", []HunterInfo{{ID: "legacy"}}, "N/A"},
+		{"reported zero", []HunterInfo{{ID: "zero", RetirementDiscardsKnown: true}}, "0"},
+		{"current", []HunterInfo{current}, "7"},
+		{"mixed", []HunterInfo{current, {ID: "legacy"}}, "7 (partial; 1/2 sources reported)"},
+		{"no stats", []HunterInfo{{ID: "unreported", RetirementDiscards: 99, RetirementDiscardsKnown: true, SourceStatsReported: &unreported}}, "N/A"},
+		{"missing stats", []HunterInfo{{ID: "absent", RetirementDiscards: 99, RetirementDiscardsKnown: true, StatsUnavailable: true}}, "N/A"},
+		{"wide", []HunterInfo{{ID: "wide", RetirementDiscards: math.MaxUint64, RetirementDiscardsKnown: true}}, "18446744073709551615"},
+		{"overflow", []HunterInfo{{ID: "wide", RetirementDiscards: math.MaxUint64, RetirementDiscardsKnown: true}, current}, "N/A (sum exceeds uint64)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			view.UpdateDistributedStats(tc.hunters, nil)
+			view.GetDistributedStats()
+			require.Equal(t, tc.summary, view.retirementDiscardSummary())
+		})
+	}
+	view.UpdateDistributedStats([]HunterInfo{current}, nil)
+	stats := view.GetDistributedStats()
+	require.EqualValues(t, 7, stats.TotalPacketsDropped, "retirement is already included in the compatible aggregate")
+	require.InDelta(t, 35, stats.OverallDropRate, 1e-12)
+	require.Contains(t, ansi.Strip(view.renderDistributedSubView()), "Retirement discards: 7")
+	require.Contains(t, ansi.Strip(view.renderHunterStageLosses()), "Retirement discards (packet envelopes): 7")
+	view.UpdateDistributedStats([]HunterInfo{{ID: "legacy", SourceStatsReported: &reported}}, nil)
+	view.GetDistributedStats()
+	require.Contains(t, ansi.Strip(view.renderHunterStageLosses()), "Retirement discards (packet envelopes): unavailable")
 }

@@ -66,6 +66,7 @@ type HunterStatsJSON struct {
 	CaptureBufferRegularDrops     uint64                               `json:"capture_buffer_regular_drops"`
 	CaptureBufferSIPDrops         uint64                               `json:"capture_buffer_sip_drops"`
 	CaptureBufferSIPDemotions     uint64                               `json:"capture_buffer_sip_demotions"`
+	RetirementDiscards            *uint64                              `json:"retirement_discards,omitempty"`
 	BatchChannelDrops             uint64                               `json:"batch_channel_drops"`
 	CaptureBufferRegularLen       uint64                               `json:"capture_buffer_regular_len"`
 	CaptureBufferRegularCapacity  uint64                               `json:"capture_buffer_regular_capacity"`
@@ -210,6 +211,7 @@ func hunterToJSON(h *management.ConnectedHunter) *HunterJSON {
 			CaptureBufferSIPDrops:         h.Stats.CaptureBufferSipDrops,
 			CaptureBufferSIPDemotions:     h.Stats.CaptureBufferSipDemotions,
 			BatchChannelDrops:             h.Stats.BatchChannelDrops,
+			RetirementDiscards:            h.Stats.RetirementDiscards,
 			CaptureBufferRegularLen:       h.Stats.CaptureBufferRegularLen,
 			CaptureBufferRegularCapacity:  h.Stats.CaptureBufferRegularCapacity,
 			CaptureBufferSIPLen:           h.Stats.CaptureBufferSipLen,

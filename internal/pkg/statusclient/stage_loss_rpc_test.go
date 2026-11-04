@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/protobuf/proto"
 )
 
 func TestProcessorHeartbeatStageLossesReachStatusJSON(t *testing.T) {
@@ -95,9 +96,46 @@ func TestProcessorHeartbeatStageLossesReachStatusJSON(t *testing.T) {
 		require.NoError(t, json.Unmarshal(envelope.Stats[key], &actual))
 		require.Equal(t, want, actual, key)
 	}
+	checkRetirement := func(want *uint64) {
+		t.Helper()
+		reply, err := client.GetHunterStatus(ctx, &management.StatusRequest{HunterId: registration.AssignedId})
+		require.NoError(t, err)
+		topology, err := client.GetTopology(ctx, &management.TopologyRequest{})
+		require.NoError(t, err)
+		require.Len(t, reply.Hunters, 1)
+		require.Len(t, topology.Processor.Hunters, 1)
+		for _, h := range []*management.ConnectedHunter{reply.Hunters[0], topology.Processor.Hunters[0]} {
+			require.Equal(t, want, h.Stats.RetirementDiscards)
+			wire, err := statusclient.HunterToJSON(h, false)
+			require.NoError(t, err)
+			var output struct {
+				Stats map[string]json.RawMessage `json:"stats"`
+			}
+			require.NoError(t, json.Unmarshal(wire, &output))
+			if want == nil {
+				require.NotContains(t, output.Stats, "retirement_discards")
+			} else {
+				var value uint64
+				require.NoError(t, json.Unmarshal(output.Stats["retirement_discards"], &value))
+				require.Equal(t, *want, value)
+			}
+		}
+	}
+	checkRetirement(nil)
+	for _, count := range []*uint64{proto.Uint64(0), proto.Uint64(7)} {
+		for i := 0; i < 2; i++ {
+			sendReport(&management.HunterStats{RetirementDiscards: count, PacketsDropped: *count + 3, BatchChannelDrops: 3})
+			checkRetirement(count)
+		}
+		sendReport(nil)
+		checkRetirement(count)
+	}
+	sendReport(&management.HunterStats{})
+	checkRetirement(nil)
 	registration, err = client.RegisterHunter(ctx, &management.HunterRegistration{HunterId: registration.AssignedId, Hostname: "replacement"})
 	require.NoError(t, err)
 	require.True(t, registration.Accepted)
 	checkAvailability(false)
+	checkRetirement(nil)
 	require.NoError(t, heartbeat.CloseSend())
 }

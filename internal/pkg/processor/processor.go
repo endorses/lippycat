@@ -1202,6 +1202,7 @@ func (p *Processor) SynthesizeVirtualHunter() *management.ConnectedHunter {
 			CaptureBufferSipDrops:         stats.CaptureBufferSIPDrops,
 			CaptureBufferSipDemotions:     stats.CaptureBufferSIPDemotions,
 			BatchChannelDrops:             stats.BatchChannelDrops,
+			RetirementDiscards:            proto.Uint64(stats.RetirementDiscards),
 			CaptureBufferRegularLen:       stats.CaptureBufferRegularLen,
 			CaptureBufferRegularCapacity:  stats.CaptureBufferRegularCapacity,
 			CaptureBufferSipLen:           stats.CaptureBufferSIPLen,

@@ -175,6 +175,8 @@ type BatchStats struct {
 	CaptureBufferSIPDrops                   uint64
 	CaptureBufferSIPDemotions               uint64
 	BatchChannelDrops                       uint64
+	RetirementDiscards                      uint64
+	RetirementDiscardsKnown                 bool
 	BufferUsage                             uint32
 	CaptureBufferRegularLen                 uint64
 	CaptureBufferRegularCapacity            uint64

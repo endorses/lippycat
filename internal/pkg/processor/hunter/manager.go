@@ -45,6 +45,7 @@ type ConnectedHunter struct {
 	CaptureBufferRegularDrops     uint64
 	CaptureBufferSIPDrops         uint64
 	CaptureBufferSIPDemotions     uint64
+	RetirementDiscards            *uint64 // nil: legacy peer did not report this stage
 	BatchChannelDrops             uint64
 	CaptureBufferRegularLen       uint64
 	CaptureBufferRegularCapacity  uint64
@@ -245,6 +246,10 @@ func (m *Manager) UpdateHeartbeat(hunterID string, timestampNs int64, status man
 			hunter.CaptureBufferRegularDrops = stats.CaptureBufferRegularDrops
 			hunter.CaptureBufferSIPDrops = stats.CaptureBufferSipDrops
 			hunter.CaptureBufferSIPDemotions = stats.CaptureBufferSipDemotions
+			hunter.RetirementDiscards = nil
+			if stats.RetirementDiscards != nil {
+				hunter.RetirementDiscards = proto.Uint64(*stats.RetirementDiscards)
+			}
 			hunter.BatchChannelDrops = stats.BatchChannelDrops
 			hunter.CaptureBufferRegularLen = stats.CaptureBufferRegularLen
 			hunter.CaptureBufferRegularCapacity = stats.CaptureBufferRegularCapacity
@@ -387,6 +392,9 @@ func (m *Manager) GetAll(filterID string) []*ConnectedHunter {
 			continue
 		}
 		snapshot := *hunter
+		if hunter.RetirementDiscards != nil {
+			snapshot.RetirementDiscards = proto.Uint64(*hunter.RetirementDiscards)
+		}
 		snapshot.Interfaces = append([]string(nil), hunter.Interfaces...)
 		snapshot.EventKinds = append([]int32(nil), hunter.EventKinds...)
 		if hunter.Capabilities != nil {

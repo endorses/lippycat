@@ -120,6 +120,8 @@ type HunterContribution struct {
 	CaptureBufferRegularDrops    uint64
 	CaptureBufferSIPDrops        uint64
 	CaptureBufferSIPDemotions    uint64
+	RetirementDiscards           uint64
+	RetirementDiscardsKnown      bool // false: unavailable from legacy or absent source statistics
 	BatchChannelDrops            uint64
 	CaptureBufferRegularLen      uint64
 	CaptureBufferRegularCapacity uint64
@@ -706,6 +708,8 @@ func (s *StatisticsView) prepareDistributedStats() {
 			CaptureBufferSIPDrops:        hunter.CaptureBufferSIPDrops,
 			CaptureBufferSIPDemotions:    hunter.CaptureBufferSIPDemotions,
 			BatchChannelDrops:            hunter.BatchChannelDrops,
+			RetirementDiscards:           hunter.RetirementDiscards,
+			RetirementDiscardsKnown:      hunter.RetirementDiscardsKnown,
 			CaptureBufferRegularLen:      hunter.CaptureBufferRegularLen,
 			CaptureBufferRegularCapacity: hunter.CaptureBufferRegularCapacity,
 			CaptureBufferSIPLen:          hunter.CaptureBufferSIPLen,
@@ -2267,6 +2271,9 @@ func (s *StatisticsView) renderDistributedSubView() string {
 	result.WriteString("\n")
 	result.WriteString(labelStyle.Render("  Batch delivery: "))
 	result.WriteString(valueStyle.Render(formatNumber64(int64(batchDrops))))
+	result.WriteString("\n")
+	result.WriteString(labelStyle.Render("  Retirement discards: "))
+	result.WriteString(valueStyle.Render(s.retirementDiscardSummary()))
 	result.WriteString("\n")
 	result.WriteString(labelStyle.Render("  SIP priority pressure: "))
 	result.WriteString(valueStyle.Render(fmt.Sprintf("%s demotions (not loss)", formatNumber64(int64(ds.TotalSIPDemotions)))))

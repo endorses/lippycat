@@ -76,3 +76,23 @@ func TestSourceStatsReportingOptionalWirePresence(t *testing.T) {
 		require.True(t, field.HasPresence())
 	}
 }
+
+func TestRetirementJSONKeepsUnknownDistinctFromReportedZero(t *testing.T) {
+	for _, count := range []*uint64{nil, proto.Uint64(0), proto.Uint64(7)} {
+		wire, err := HunterToJSON(&management.ConnectedHunter{Stats: &management.HunterStats{RetirementDiscards: count, PacketsDropped: 10, BatchChannelDrops: 3}}, false)
+		require.NoError(t, err)
+		var got struct {
+			Stats map[string]json.RawMessage `json:"stats"`
+		}
+		require.NoError(t, json.Unmarshal(wire, &got))
+		if count == nil {
+			require.NotContains(t, got.Stats, "retirement_discards")
+		} else {
+			var value uint64
+			require.NoError(t, json.Unmarshal(got.Stats["retirement_discards"], &value))
+			require.Equal(t, *count, value)
+		}
+		require.JSONEq(t, "10", string(got.Stats["packets_dropped"]))
+		require.JSONEq(t, "3", string(got.Stats["batch_channel_drops"]))
+	}
+}

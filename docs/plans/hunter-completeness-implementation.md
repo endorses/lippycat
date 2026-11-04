@@ -5484,3 +5484,56 @@ and repeated-pass runtime reset remain open.
 Final `make test build-matrix verify-no-li` passes with `-p=2` and the
 read-only committed-event-API overlay, including all-tag/LI tests, integration
 tests, supported non-CUDA partitions, vet and LI exclusion.
+
+### Retirement discard telemetry through status consumers
+
+Hunter forwarding now counts selected pending envelopes abandoned on producer
+retirement separately from legacy batch-delivery/drop accounting. Its shared
+collector retains the count across forwarding-route replacement. Repeated close
+releases selection ownership once and cannot recount the same pending products.
+Tap's existing finite-source cancellation count now reaches its batch and local
+hunter-status projections. Compatible dropped totals include retirement once;
+neither retirement nor a repeated cumulative snapshot adds another capture.
+
+The additive wire fields are optional uint64 `data.BatchStats.retirement_discards`
+(field 15) and `management.HunterStats.retirement_discards` (field 46). New source
+snapshots report explicit zero. Older source absence remains unavailable through
+pipeline conversion, processor heartbeat storage, status/topology responses,
+management JSON and remote/TUI conversion. Processor storage and returned status
+snapshots detach optional scalar ownership. No-stats heartbeats preserve the last
+snapshot; a new legacy snapshot clears field availability, and registration
+resets the observation lifetime.
+
+Older readers ignore the additive field while retaining compatible aggregate
+counts. A [prior-schema custody test](../../internal/pkg/packetreceipt/retirement_compatibility_test.go)
+removes only the new field/synthetic oneof from its descriptor and verifies that
+legacy protobuf unknown-field retention preserves canonical packet-batch bytes,
+raw custody digest and restored optional presence for absent, zero and nonzero
+counts. Existing retained batches are not decorated with later telemetry.
+No event wire, receipt identity or storage format revision is introduced.
+
+The TUI displays per-source retirement envelope counts and a fleet summary.
+Missing values remain unavailable; mixed populations show a partial observed
+sum, and uint64 sum overflow is explicit. These stage values never enter packet
+aggregate/rate arithmetic again. Real management heartbeat RPCs and subsequent
+status/topology JSON checks distinguish absent, measured zero and nonzero,
+including repeat snapshots and re-registration. A real retired forwarder and its
+replacement qualify the next live-lifetime heartbeat/batch snapshot.
+
+Focused producer and consumer suites, custody compatibility and full affected
+race suites pass. Operator manual examples, units and availability meanings are
+updated in English, Catalan and German; `make manual-check manual` passes with
+47 checks and 6220 translated messages in each catalog, with rendered examples
+reviewed. Review found no remaining issue in this increment. Broader generic-drop
+classification, final shutdown/revocation accounting, saturation and guaranteed
+final remote snapshot delivery remain open. A terminal remote snapshot may
+precede the owner's final close; this field is not a complete shutdown ledger.
+
+Final required `make test build-matrix verify-no-li` passes against the read-only
+committed-event-API overlay with `-p=2`, including the integration package. The
+initial unrelated fixed-port collision on `127.0.0.1:50064` was rechecked after
+stopping; the port was free and the sequential rerun passed without changing the
+fixture or acceptance checks. Full affected producer and consumer race suites
+also passed. No live-capture, CUDA or native Windows qualification is claimed.
+The two broad parent requirements remain open; plan status stays at 138 checked
+and 153 open.

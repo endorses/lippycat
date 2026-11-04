@@ -93,6 +93,8 @@ type StatsCollector interface {
 	IncrementMatched()
 	IncrementForwarded(count uint64)
 	IncrementDropped(count uint64)
+	IncrementRetirementDiscards(count uint64)
+	GetDropCounts() (batchChannelDrops, retirementDiscards uint64)
 	GetCaptured() uint64
 	GetMatched() uint64
 	GetDropped() uint64
@@ -654,7 +656,7 @@ func (m *Manager) SendBatch() {
 
 	// Snapshot every cumulative local loss stage for the data-plane batch stats.
 	// The compatible aggregate must match the management heartbeat semantics.
-	batchDrops := m.statsCollector.GetDropped()
+	batchDrops, retirementDiscards := m.statsCollector.GetDropCounts()
 	var captureSnapshot capture.PacketBufferSnapshot
 	if m.packetBufferProv != nil {
 		if packetBuffer := m.packetBufferProv.GetPacketBuffer(); packetBuffer != nil {
@@ -680,11 +682,13 @@ func (m *Manager) SendBatch() {
 		Stats: pipeline.BatchStats{
 			TotalCaptured:                m.statsCollector.GetCaptured(),
 			FilteredMatched:              m.statsCollector.GetMatched(),
-			Dropped:                      regularDrops + sipDrops + batchDrops,
+			Dropped:                      regularDrops + sipDrops + batchDrops + retirementDiscards,
 			CaptureBufferRegularDrops:    regularDrops,
 			CaptureBufferSIPDrops:        sipDrops,
 			CaptureBufferSIPDemotions:    uint64(captureSnapshot.SIPDemoted), // #nosec G115 -- counters cannot be negative
 			BatchChannelDrops:            batchDrops,
+			RetirementDiscards:           retirementDiscards,
+			RetirementDiscardsKnown:      true,
 			BufferUsage:                  bufferUsage,
 			CaptureBufferRegularLen:      uint64(captureSnapshot.RegularLength),   // #nosec G115 -- channel lengths cannot be negative
 			CaptureBufferRegularCapacity: uint64(captureSnapshot.RegularCapacity), // #nosec G115 -- channel capacities cannot be negative
@@ -1092,7 +1096,7 @@ func (m *Manager) Close() error {
 	pending := m.currentBatch
 	m.currentBatch = nil
 	m.batchMu.Unlock()
-	m.statsCollector.IncrementDropped(uint64(len(pending)))
+	m.statsCollector.IncrementRetirementDiscards(uint64(len(pending)))
 	releaseLocalSelections(pending)
 	if m.config.CaptureRADIUSProcessor == nil {
 		m.radiusProcessor.Close()

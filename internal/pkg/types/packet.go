@@ -504,6 +504,8 @@ type HunterInfo struct {
 	CaptureBufferRegularDrops    uint64
 	CaptureBufferSIPDrops        uint64
 	CaptureBufferSIPDemotions    uint64
+	RetirementDiscards           uint64
+	RetirementDiscardsKnown      bool // false: unavailable from legacy or absent source statistics
 	BatchChannelDrops            uint64
 	CaptureBufferRegularLen      uint64
 	CaptureBufferRegularCapacity uint64

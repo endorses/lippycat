@@ -1463,6 +1463,7 @@ func (s *LocalSource) publishBatch() func() {
 			CaptureBufferSipDrops:        sipDrops,
 			CaptureBufferSipDemotions:    uint64(captureSnapshot.SIPDemoted), // #nosec G115 -- counters cannot be negative
 			BatchChannelDrops:            batchDrops,
+			RetirementDiscards:           &retirementDiscards,
 			CaptureBufferRegularLen:      uint64(captureSnapshot.RegularLength),   // #nosec G115 -- channel lengths cannot be negative
 			CaptureBufferRegularCapacity: uint64(captureSnapshot.RegularCapacity), // #nosec G115 -- channel capacities cannot be negative
 			CaptureBufferSipLen:          uint64(captureSnapshot.SIPLength),       // #nosec G115 -- channel lengths cannot be negative

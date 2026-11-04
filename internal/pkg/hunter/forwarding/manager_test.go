@@ -21,7 +21,7 @@ import (
 	"google.golang.org/grpc/metadata"
 )
 
-type flowStats struct{ forwarded, dropped atomic.Uint64 }
+type flowStats struct{ forwarded, dropped, retirement atomic.Uint64 }
 
 func (*flowStats) IncrementCaptured()            {}
 func (*flowStats) IncrementMatched()             {}
@@ -29,7 +29,7 @@ func (s *flowStats) IncrementForwarded(n uint64) { s.forwarded.Add(n) }
 func (s *flowStats) IncrementDropped(n uint64)   { s.dropped.Add(n) }
 func (*flowStats) GetCaptured() uint64           { return 0 }
 func (*flowStats) GetMatched() uint64            { return 0 }
-func (s *flowStats) GetDropped() uint64          { return s.dropped.Load() }
+func (s *flowStats) GetDropped() uint64          { return s.dropped.Load() + s.retirement.Load() }
 
 type recordingStream struct {
 	ctx       context.Context
@@ -482,3 +482,6 @@ func TestHandleFlowControl_ErrorMessage(t *testing.T) {
 	})
 	assert.True(t, m.IsPaused())
 }
+
+func (s *flowStats) IncrementRetirementDiscards(n uint64) { s.retirement.Add(n) }
+func (s *flowStats) GetDropCounts() (uint64, uint64)      { return s.dropped.Load(), s.retirement.Load() }

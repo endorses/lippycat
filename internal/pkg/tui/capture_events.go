@@ -907,6 +907,8 @@ func (m *Model) addHunterFromTopologyUpdate(processorAddr string, hunter *manage
 		hunterInfo.CaptureBufferSIPDrops = hunter.Stats.CaptureBufferSipDrops
 		hunterInfo.CaptureBufferSIPDemotions = hunter.Stats.CaptureBufferSipDemotions
 		hunterInfo.BatchChannelDrops = hunter.Stats.BatchChannelDrops
+		hunterInfo.RetirementDiscards = hunter.Stats.GetRetirementDiscards()
+		hunterInfo.RetirementDiscardsKnown = hunter.Stats.RetirementDiscards != nil
 		hunterInfo.CaptureBufferRegularLen = hunter.Stats.CaptureBufferRegularLen
 		hunterInfo.CaptureBufferRegularCapacity = hunter.Stats.CaptureBufferRegularCapacity
 		hunterInfo.CaptureBufferSIPLen = hunter.Stats.CaptureBufferSipLen
@@ -1047,6 +1049,8 @@ func (m *Model) addProcessorFromTopologyUpdate(processor *management.ProcessorNo
 				hunterInfo.CaptureBufferSIPDrops = h.Stats.CaptureBufferSipDrops
 				hunterInfo.CaptureBufferSIPDemotions = h.Stats.CaptureBufferSipDemotions
 				hunterInfo.BatchChannelDrops = h.Stats.BatchChannelDrops
+				hunterInfo.RetirementDiscards = h.Stats.GetRetirementDiscards()
+				hunterInfo.RetirementDiscardsKnown = h.Stats.RetirementDiscards != nil
 				hunterInfo.CaptureBufferRegularLen = h.Stats.CaptureBufferRegularLen
 				hunterInfo.CaptureBufferRegularCapacity = h.Stats.CaptureBufferRegularCapacity
 				hunterInfo.CaptureBufferSIPLen = h.Stats.CaptureBufferSipLen
@@ -1188,6 +1192,8 @@ func (m Model) processTopologyNode(node *management.ProcessorNode, address strin
 			hunterInfo.CaptureBufferSIPDrops = h.Stats.CaptureBufferSipDrops
 			hunterInfo.CaptureBufferSIPDemotions = h.Stats.CaptureBufferSipDemotions
 			hunterInfo.BatchChannelDrops = h.Stats.BatchChannelDrops
+			hunterInfo.RetirementDiscards = h.Stats.GetRetirementDiscards()
+			hunterInfo.RetirementDiscardsKnown = h.Stats.RetirementDiscards != nil
 			hunterInfo.CaptureBufferRegularLen = h.Stats.CaptureBufferRegularLen
 			hunterInfo.CaptureBufferRegularCapacity = h.Stats.CaptureBufferRegularCapacity
 			hunterInfo.CaptureBufferSIPLen = h.Stats.CaptureBufferSipLen

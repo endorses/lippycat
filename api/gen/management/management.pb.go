@@ -1515,8 +1515,12 @@ type HunterStats struct {
 	MemoryRssAvailable bool `protobuf:"varint,44,opt,name=memory_rss_available,json=memoryRssAvailable,proto3" json:"memory_rss_available,omitempty"`
 	// Finite can include zero; memory_limit_bytes alone cannot express this.
 	MemoryLimitState MemoryLimitState `protobuf:"varint,45,opt,name=memory_limit_state,json=memoryLimitState,proto3,enum=lippycat.management.MemoryLimitState" json:"memory_limit_state,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// Selected packet products abandoned when their local producer retires.
+	// Included in packets_dropped, separate from batch_channel_drops. Absent
+	// means unavailable from this source; present zero is a measured zero.
+	RetirementDiscards *uint64 `protobuf:"varint,46,opt,name=retirement_discards,json=retirementDiscards,proto3,oneof" json:"retirement_discards,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *HunterStats) Reset() {
@@ -1862,6 +1866,13 @@ func (x *HunterStats) GetMemoryLimitState() MemoryLimitState {
 		return x.MemoryLimitState
 	}
 	return MemoryLimitState_MEMORY_LIMIT_UNAVAILABLE
+}
+
+func (x *HunterStats) GetRetirementDiscards() uint64 {
+	if x != nil && x.RetirementDiscards != nil {
+		return *x.RetirementDiscards
+	}
+	return 0
 }
 
 // ProcessorHeartbeat response from processor
@@ -9357,7 +9368,7 @@ const file_management_proto_rawDesc = "" +
 	"\thunter_id\x18\x01 \x01(\tR\bhunterId\x12!\n" +
 	"\ftimestamp_ns\x18\x02 \x01(\x03R\vtimestampNs\x129\n" +
 	"\x06status\x18\x03 \x01(\x0e2!.lippycat.management.HunterStatusR\x06status\x126\n" +
-	"\x05stats\x18\x04 \x01(\v2 .lippycat.management.HunterStatsR\x05stats\"\x9e\x14\n" +
+	"\x05stats\x18\x04 \x01(\v2 .lippycat.management.HunterStatsR\x05stats\"\xec\x14\n" +
 	"\vHunterStats\x12)\n" +
 	"\x10packets_captured\x18\x01 \x01(\x04R\x0fpacketsCaptured\x12'\n" +
 	"\x0fpackets_matched\x18\x02 \x01(\x04R\x0epacketsMatched\x12+\n" +
@@ -9408,7 +9419,9 @@ const file_management_proto_rawDesc = "" +
 	"mediaRules\x12K\n" +
 	"\rlearned_rules\x18+ \x01(\v2&.lippycat.management.LearnedRuleStatusR\flearnedRules\x120\n" +
 	"\x14memory_rss_available\x18, \x01(\bR\x12memoryRssAvailable\x12S\n" +
-	"\x12memory_limit_state\x18- \x01(\x0e2%.lippycat.management.MemoryLimitStateR\x10memoryLimitState\"\xd5\x02\n" +
+	"\x12memory_limit_state\x18- \x01(\x0e2%.lippycat.management.MemoryLimitStateR\x10memoryLimitState\x124\n" +
+	"\x13retirement_discards\x18. \x01(\x04H\x00R\x12retirementDiscards\x88\x01\x01B\x16\n" +
+	"\x14_retirement_discards\"\xd5\x02\n" +
 	"\x12ProcessorHeartbeat\x12!\n" +
 	"\ftimestamp_ns\x18\x01 \x01(\x03R\vtimestampNs\x12<\n" +
 	"\x06status\x18\x02 \x01(\x0e2$.lippycat.management.ProcessorStatusR\x06status\x12+\n" +
@@ -10563,6 +10576,7 @@ func file_management_proto_init() {
 	if File_management_proto != nil {
 		return
 	}
+	file_management_proto_msgTypes[8].OneofWrappers = []any{}
 	file_management_proto_msgTypes[26].OneofWrappers = []any{}
 	file_management_proto_msgTypes[55].OneofWrappers = []any{
 		(*TopologyUpdate_HunterConnected)(nil),

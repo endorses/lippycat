@@ -16,7 +16,7 @@ import (
 	"google.golang.org/grpc/metadata"
 )
 
-type ownershipStats struct{ forwarded, dropped atomic.Uint64 }
+type ownershipStats struct{ forwarded, dropped, retirement atomic.Uint64 }
 
 func (*ownershipStats) IncrementCaptured()            {}
 func (*ownershipStats) IncrementMatched()             {}
@@ -24,7 +24,7 @@ func (s *ownershipStats) IncrementForwarded(n uint64) { s.forwarded.Add(n) }
 func (s *ownershipStats) IncrementDropped(n uint64)   { s.dropped.Add(n) }
 func (*ownershipStats) GetCaptured() uint64           { return 0 }
 func (*ownershipStats) GetMatched() uint64            { return 0 }
-func (s *ownershipStats) GetDropped() uint64          { return s.dropped.Load() }
+func (s *ownershipStats) GetDropped() uint64          { return s.dropped.Load() + s.retirement.Load() }
 
 type blockingStream struct {
 	ctx          context.Context
@@ -115,4 +115,9 @@ func TestOldSenderCannotCloseSuccessorStream(t *testing.T) {
 	cancelNew()
 	newManager.Wait()
 	require.Equal(t, int32(1), newStream.closed.Load())
+}
+
+func (s *ownershipStats) IncrementRetirementDiscards(n uint64) { s.retirement.Add(n) }
+func (s *ownershipStats) GetDropCounts() (uint64, uint64) {
+	return s.dropped.Load(), s.retirement.Load()
 }

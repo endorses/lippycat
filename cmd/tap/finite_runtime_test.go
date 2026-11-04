@@ -25,7 +25,11 @@ import (
 func TestTapRuntimeJoinsFiniteProcessorResult(t *testing.T) {
 	previousSettings := *viper.GetViper()
 	viper.Reset()
-	for key, value := range previousSettings.AllSettings() {
+	settings := previousSettings.AllSettings()
+	if tapSettings, ok := settings["tap"].(map[string]any); ok {
+		delete(tapSettings, "offline") // An omitted StringArray default is not an explicit selection.
+	}
+	for key, value := range settings {
 		viper.SetDefault(key, value)
 	}
 	viper.Set("tap.no_filter_policy", "allow")

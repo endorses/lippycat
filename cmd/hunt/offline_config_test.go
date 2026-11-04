@@ -1,0 +1,170 @@
+//go:build hunter || all
+
+package hunt
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/endorses/lippycat/internal/pkg/capture/pcaptypes"
+	"github.com/endorses/lippycat/internal/pkg/cmdutil"
+	"github.com/spf13/pflag"
+	"github.com/spf13/viper"
+	"github.com/stretchr/testify/require"
+)
+
+func hunterFilesFixture(t *testing.T) (*viper.Viper, *pflag.FlagSet, string) {
+	t.Helper()
+	v, flags := hunterCommonFixture(t)
+	flags.StringArray("read-file", nil, "")
+	flags.Int("snaplen", pcaptypes.DefaultPcapSnapshotLen, "")
+	flags.Int("pcap-buffer-size", pcaptypes.DefaultPcapBufferSize, "")
+	flags.Bool("promisc", false, "")
+	for _, setting := range []cmdutil.CountSetting{snaplenSetting, pcapBufferSetting} {
+		require.NoError(t, v.BindPFlag(setting.Key, flags.Lookup(setting.Flag)))
+	}
+	require.NoError(t, v.BindPFlag(promiscSetting.Key, flags.Lookup("promisc")))
+	require.NoError(t, bindHunterCommonSettings(v, flags))
+	for _, key := range []string{hunterOfflineFilesSetting.Environment, hunterOfflineAdmissionEnabled.Environment, snaplenSetting.Environment, pcapBufferSetting.Environment, promiscSetting.Environment} {
+		t.Setenv(key, "")
+		require.NoError(t, os.Unsetenv(key))
+	}
+	path := filepath.Join(t.TempDir(), "input, literal.pcap")
+	require.NoError(t, os.WriteFile(path, nil, 0600))
+	return v, flags, path
+}
+
+func TestHunterFilesSelectionPreservesOrderedLiteralArgumentsAndOmitsLiveDefaults(t *testing.T) {
+	v, flags, path := hunterFilesFixture(t)
+	require.NoError(t, flags.Set("packet-delivery-profile", "reliable"))
+	require.NoError(t, flags.Parse([]string{"--read-file", path, "--read-file", path}))
+	common, err := resolveHunterCommonConfig(v, flags)
+	require.NoError(t, err)
+	require.Equal(t, []string{path, path}, common.OfflineFiles)
+	require.Empty(t, common.Interfaces)
+	config := buildHunterConfig(genericHunterConfigSpec("udp"))
+	common.apply(&config)
+	require.Equal(t, []string{path, path}, config.OfflineFiles)
+	config.OfflineFiles[0] = "changed"
+	require.Equal(t, path, common.OfflineFiles[0])
+}
+
+func TestHunterFilesUnsupportedDefaultDeliveryAndLiveOptionsBeforeDebug(t *testing.T) {
+	for _, option := range []string{"default delivery", "interface", "snaplen", "promisc", "pcap-buffer-size", "rtp enabled", "event mode"} {
+		t.Run(option, func(t *testing.T) {
+			v, flags, path := hunterFilesFixture(t)
+			previous, previousFlags := *viper.GetViper(), eventPolicyFlags
+			t.Cleanup(func() { *viper.GetViper(), eventPolicyFlags = previous, previousFlags })
+			*viper.GetViper(), eventPolicyFlags = *v, flags
+			require.NoError(t, flags.Set("read-file", path))
+			if option != "default delivery" {
+				require.NoError(t, flags.Set("packet-delivery-profile", "reliable"))
+			}
+			switch option {
+			case "interface":
+				require.NoError(t, flags.Set(option, "any"))
+			case "snaplen":
+				require.NoError(t, flags.Set(option, fmt.Sprint(pcaptypes.DefaultPcapSnapshotLen)))
+			case "promisc":
+				require.NoError(t, flags.Set(option, "false"))
+			case "pcap-buffer-size":
+				require.NoError(t, flags.Set(option, fmt.Sprint(pcaptypes.DefaultPcapBufferSize)))
+			case "rtp enabled":
+				viper.Set(hunterOfflineAdmissionEnabled.Key, true)
+			case "event mode":
+				require.NoError(t, flags.Set("forward-mode", "events"))
+			}
+			require.NoError(t, flags.Set("debug-listen", "invalid debug address"))
+			err := HuntCmd.PersistentPreRunE(HuntCmd, nil)
+			require.ErrorContains(t, err, "hunter.offline.files")
+			require.NotContains(t, err.Error(), "debug")
+		})
+	}
+}
+
+func TestHunterFilesRejectExplicitDefaultProgrammaticAndNativeConfiguration(t *testing.T) {
+	for _, option := range []string{"set default snaplen", "yaml false promisc", "environment any"} {
+		v, flags, path := hunterFilesFixture(t)
+		require.NoError(t, flags.Set("read-file", path))
+		require.NoError(t, flags.Set("packet-delivery-profile", "reliable"))
+		switch option {
+		case "set default snaplen":
+			v.Set(snaplenSetting.Key, snaplenSetting.Default)
+		case "yaml false promisc":
+			loadEventSpoolAgeYAML(t, v, "promiscuous: false\n")
+		case "environment any":
+			t.Setenv(hunterInterfacesSetting.Environment, "any")
+		}
+		_, err := resolveHunterCommonConfig(v, flags)
+		require.ErrorContains(t, err, "explicit live setting", option)
+	}
+}
+
+func TestHunterFilesAllowsInactiveRTPConfiguration(t *testing.T) {
+	v, flags, path := hunterFilesFixture(t)
+	require.NoError(t, flags.Set("read-file", path))
+	require.NoError(t, flags.Set("packet-delivery-profile", "reliable"))
+	v.Set("hunter.voip.rtp_ebpf.mode", "shadow")
+	v.Set("hunter.voip.rtp_ebpf.failure_policy", "closed")
+	v.Set("hunter.voip.rtp_ebpf.shadow_sample_every", 7)
+	common, err := resolveHunterCommonConfig(v, flags)
+	require.NoError(t, err)
+	require.Equal(t, []string{path}, common.OfflineFiles)
+}
+
+func TestHunterFilesCheckedBuildersSuppressOnlyOmittedLiveDefaults(t *testing.T) {
+	v, flags, path := hunterFilesFixture(t)
+	previous, previousFlags := *viper.GetViper(), eventPolicyFlags
+	t.Cleanup(func() { *viper.GetViper(), eventPolicyFlags = previous, previousFlags })
+	*viper.GetViper(), eventPolicyFlags = *v, flags
+	t.Setenv("LIPPYCAT_PRODUCTION", "")
+	require.NoError(t, flags.Set("read-file", path))
+	require.NoError(t, flags.Set("packet-delivery-profile", "reliable"))
+	for key, value := range map[string]string{
+		"hunter.processor_addr": "processor.example:55555", "hunter.packets.destination_id": "processor",
+		"hunter.packets.trusted_cert": "receipt.pem", "hunter.packets.spool.dir": "unused-spool", "hunter.packets.spool.protection": "private",
+	} {
+		viper.Set(key, value)
+	}
+	common, err := resolveHunterCommonConfig(viper.GetViper(), flags)
+	require.NoError(t, err)
+	for _, protocol := range []string{"generic", "dns", "http", "tls", "email", "voip", "radius"} {
+		config, err := buildHunterConfigChecked(protocolHunterConfigSpec(protocol, "udp"), common)
+		require.NoError(t, err, protocol)
+		require.Equal(t, []string{path}, config.OfflineFiles)
+		require.Nil(t, config.Interfaces)
+		require.Nil(t, config.Promiscuous)
+		require.Zero(t, config.Snaplen)
+		require.Equal(t, "reliable", config.Packets.DeliveryProfile)
+		require.Equal(t, "udp", config.BPFFilter)
+	}
+}
+
+func TestHunterFilesEmptyAndFallbackFailBeforeDebug(t *testing.T) {
+	for _, source := range []string{"empty list", "null", "empty CLI", "fallback"} {
+		t.Run(source, func(t *testing.T) {
+			v, flags, path := hunterFilesFixture(t)
+			previous, previousFlags := *viper.GetViper(), eventPolicyFlags
+			t.Cleanup(func() { *viper.GetViper(), eventPolicyFlags = previous, previousFlags })
+			*viper.GetViper(), eventPolicyFlags = *v, flags
+			require.NoError(t, flags.Set("packet-delivery-profile", "reliable"))
+			require.NoError(t, flags.Set("debug-listen", "invalid debug address"))
+			switch source {
+			case "empty list":
+				viper.Set(hunterOfflineFilesSetting.Key, []string{})
+			case "null":
+				loadEventSpoolAgeYAML(t, viper.GetViper(), "hunter:\n  offline:\n    files: null\n")
+			case "empty CLI":
+				require.NoError(t, flags.Set("read-file", ""))
+			case "fallback":
+				require.NoError(t, flags.Set("read-file", path))
+				viper.Set(eventFallbackSetting.Key, true)
+			}
+			err := HuntCmd.PersistentPreRunE(HuntCmd, nil)
+			require.ErrorContains(t, err, "hunter.offline.files")
+			require.NotContains(t, err.Error(), "debug")
+		})
+	}
+}

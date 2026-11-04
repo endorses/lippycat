@@ -66,7 +66,7 @@ Example:
 		if _, err := cmdutil.ResolveSecurityTransport(viper.GetViper(), eventPolicyFlags, "hunter", false); err != nil {
 			return err
 		}
-		common, err := resolveHunterCommonConfig(viper.GetViper(), eventPolicyFlags)
+		common, err := resolveHunterCommonConfig(viper.GetViper(), hunterCommandFlags(cmd))
 		if err != nil {
 			return err
 		}
@@ -103,6 +103,7 @@ var (
 	hunterID           string // renamed from hunter-id, now --id
 	hunterIDDeprecated string // deprecated, use hunterID
 	interfaces         []string
+	offlineFiles       []string
 	bpfFilter          string
 	snaplen            int
 	pcapBufferSize     int
@@ -164,6 +165,7 @@ func init() {
 	HuntCmd.PersistentFlags().StringVar(&hunterIDDeprecated, "hunter-id", "", "")
 	HuntCmd.PersistentFlags().Lookup("hunter-id").Deprecated = "use --id instead"
 	HuntCmd.PersistentFlags().Lookup("hunter-id").Hidden = true
+	HuntCmd.PersistentFlags().StringArrayVar(&offlineFiles, "read-file", nil, "Read a finite file pass in argument order (repeat for multiple inputs; requires reliable packets)")
 	HuntCmd.PersistentFlags().StringSliceVarP(&interfaces, "interface", "i", []string{"any"}, "Network interfaces to capture (comma-separated)")
 	HuntCmd.PersistentFlags().StringVarP(&bpfFilter, "filter", "f", "", "BPF filter expression")
 	cmdutil.RegisterBoolFlag(HuntCmd.PersistentFlags(), &promiscuous, promiscSetting, "p", "Enable promiscuous mode")

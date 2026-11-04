@@ -91,6 +91,25 @@ Programmatic capture options retain `0` as omission, preserving the backend or f
 
 New PCAP files preserve nanosecond capture timestamps. Existing files are not rewritten.
 
+## Ordered File Input {#ordered-file-input}
+
+Repeat `--read-file PATH` to select ordered file input, or set `tap.offline.files` to a YAML list. Each flag argument is a literal path: commas are part of the filename, not separators. A selected list replaces lower-priority lists and preserves duplicates.
+
+`LIPPYCAT_TAP_OFFLINE_FILES` accepts one CSV record; quote paths containing commas. Explicit flags override this environment variable, then YAML. For example, the YAML list `files: ["one.pcap", "segment,2.pcapng.gz", "one.pcap"]` reads the first file twice.
+
+Up to 64 file arguments are read once in the supplied order, including repeated paths; timestamps do not reorder records. Supported PCAP, PCAPNG and gzip inputs use bounded readers and cancellable backpressure. The pass is unpaced, is not implicitly rewound, and needs no live-capture privileges.
+
+File input suppresses omitted live interface, snaplen and promiscuous-mode defaults. Explicit live settings conflict with files, including `--interface any`, an explicit snaplen or promiscuous value, and `--pcap-buffer-size`, even at their defaults. Live eBPF admission cannot be combined with file input.
+
+Tap file input supports local processing and output. EOF joins protocol finalizers and local processing before exit; a later corrupt record preserves the accepted prefix and returns an error. File input with `--processor` or configured upstream processors is currently rejected because legacy upstream delivery cannot preserve replay provenance.
+
+```bash
+lc tap --read-file one.pcap --read-file "segment,2.pcapng.gz" \
+  --no-filter-policy allow --write-file combined.pcap --insecure
+```
+
+`--insecure` in this local example disables TLS on the tap management listener; it is not required for reading files.
+
 ## Basic Usage {#basic-usage}
 
 ### Structured protocol logs {#structured-protocol-logs}

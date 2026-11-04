@@ -41426,3 +41426,79 @@ msgstr "Begrenzte Dateileser lehnen fehlerhafte Sekundenbruchteile in klassische
 #: src/part2-local-capture/sniff.md:113
 msgid "Keep input files unchanged while reading them. Direct file readers check the opened file and its named path for changes in identity, size or modification time, including at end of file. Replacement, removal or a detected edit stops reading with an explicit error; packets already delivered by a streaming reader remain delivered. These metadata checks are not a cryptographic snapshot and cannot detect every edit that restores the original metadata."
 msgstr "Lassen Sie Eingabedateien während des Lesens unverändert. Direkte Dateileser prüfen die geöffnete Datei und ihren benannten Pfad auf Änderungen an Identität, Größe oder Änderungszeit, auch am Dateiende. Ersetzen, Entfernen oder eine erkannte Bearbeitung beendet das Lesen mit einem ausdrücklichen Fehler; bereits von einem Streaming-Leser ausgelieferte Pakete bleiben ausgeliefert. Diese Metadatenprüfungen sind kein kryptografischer Snapshot und können nicht jede Bearbeitung erkennen, bei der die ursprünglichen Metadaten wiederhergestellt werden."
+
+# Ordered file input.
+msgid "Ordered File Input"
+msgstr "Geordnete Dateieingabe"
+
+# Ordered file input.
+msgid "Repeat `--read-file PATH` to select ordered file input, or set `hunter.offline.files` to a YAML list. Each flag argument is a literal path: commas are part of the filename, not separators. A selected list replaces lower-priority lists and preserves duplicates."
+msgstr "Wiederholen Sie `--read-file PATH`, um eine geordnete Dateieingabe auszuwählen, oder setzen Sie `hunter.offline.files` auf eine YAML-Liste. Jedes Optionsargument ist ein wörtlicher Pfad: Kommas gehören zum Dateinamen und sind keine Trennzeichen. Die ausgewählte Liste ersetzt Listen mit niedrigerer Priorität und behält Duplikate bei."
+
+# Ordered file input.
+msgid "`LIPPYCAT_HUNTER_OFFLINE_FILES` accepts one CSV record; quote paths containing commas. Explicit flags override this environment variable, then YAML. For example, the YAML list `files: [\"one.pcap\", \"segment,2.pcapng.gz\", \"one.pcap\"]` reads the first file twice."
+msgstr "`LIPPYCAT_HUNTER_OFFLINE_FILES` akzeptiert einen einzelnen CSV-Datensatz; setzen Sie Pfade mit Kommas in Anführungszeichen. Explizite Optionen haben Vorrang vor dieser Umgebungsvariable, danach folgt YAML. Beispielsweise liest die YAML-Liste `files: [\"one.pcap\", \"segment,2.pcapng.gz\", \"one.pcap\"]` die erste Datei zweimal."
+
+# Ordered file input.
+msgid "Up to 64 file arguments are read once in the supplied order, including repeated paths; timestamps do not reorder records. Supported PCAP, PCAPNG and gzip inputs use bounded readers and cancellable backpressure. The pass is unpaced, is not implicitly rewound, and needs no live-capture privileges."
+msgstr "Bis zu 64 Dateiargumente werden einmal in der angegebenen Reihenfolge gelesen, einschließlich wiederholter Pfade; Zeitstempel ordnen die Datensätze nicht um. Unterstützte PCAP-, PCAPNG- und gzip-Eingaben verwenden begrenzte Leser und abbrechbaren Rückstau. Der Durchlauf erfolgt ohne zeitliche Taktung, wird nicht implizit neu gestartet und benötigt keine Berechtigungen für die Live-Paketerfassung."
+
+# Ordered file input.
+msgid "File input suppresses omitted live interface, snaplen and promiscuous-mode defaults. Explicit live settings conflict with files, including `--interface any`, an explicit snaplen or promiscuous value, and `--pcap-buffer-size`, even at their defaults. Live eBPF admission cannot be combined with file input."
+msgstr "Die Dateieingabe unterdrückt nicht angegebene Standardwerte für Live-Schnittstelle, Snaplen und Promiscuous-Modus. Explizite Live-Einstellungen sind mit Dateien unvereinbar, darunter `--interface any`, ein expliziter Snaplen- oder Promiscuous-Wert und `--pcap-buffer-size`, auch bei ihren Standardwerten. Die Live-eBPF-Zulassung kann nicht mit Dateieingabe kombiniert werden."
+
+# Ordered file input.
+msgid "Hunter file input requires an explicitly configured reliable packet profile, verified mTLS and an initialized sender packet spool and receiver receipt store. Best-effort and event forwarding are rejected; no delivery profile is changed automatically. At EOF, the hunter joins protocol finalizers, seals its last partial batch and waits for custody and loss coverage at the configured receipt scope. Cancellation preserves unreceipted durable output; a later corrupt record returns an error after the accepted prefix drains. Active file policy replacement is rejected rather than rewinding the pass."
+msgstr "Die Dateieingabe des Hunters erfordert ein explizit konfiguriertes zuverlässiges Paketprofil, verifiziertes mTLS sowie einen initialisierten Paketspool des Senders und Quittungsspeicher des Empfängers. Best-Effort- und Ereignisweiterleitung werden abgelehnt; kein Übermittlungsprofil wird automatisch geändert. Bei EOF wartet der Hunter auf den Abschluss der Protokollverarbeitung, versiegelt seinen letzten unvollständigen Stapel und wartet auf die Übernahme und Verlustabdeckung im konfigurierten Quittungsbereich. Ein Abbruch bewahrt dauerhafte Ausgaben ohne Quittung; ein späterer beschädigter Datensatz führt nach dem vollständigen Weiterverarbeiten des angenommenen Präfixes zu einem Fehler. Das Ersetzen der Richtlinie eines aktiven Dateidurchlaufs wird abgelehnt, statt den Durchlauf neu zu starten."
+
+# Ordered file input.
+msgid "With the reliable packet stores and mTLS paths already configured:"
+msgstr "Wenn die zuverlässigen Paketspeicher und mTLS-Pfade bereits konfiguriert sind:"
+
+# Ordered file input.
+msgid "See [reliable packet setup](processor-failover.md#failover-and-reliable-delivery) for store initialization, receipt scope and certificate requirements."
+msgstr "Informationen zur Speicherinitialisierung, zum Quittungsbereich und zu Zertifikatanforderungen finden Sie unter [Einrichtung zuverlässiger Pakete](processor-failover.md#failover-and-reliable-delivery)."
+
+# Ordered file input.
+msgid "Repeat `--read-file PATH` to select ordered file input, or set `tap.offline.files` to a YAML list. Each flag argument is a literal path: commas are part of the filename, not separators. A selected list replaces lower-priority lists and preserves duplicates."
+msgstr "Wiederholen Sie `--read-file PATH`, um eine geordnete Dateieingabe auszuwählen, oder setzen Sie `tap.offline.files` auf eine YAML-Liste. Jedes Optionsargument ist ein wörtlicher Pfad: Kommas gehören zum Dateinamen und sind keine Trennzeichen. Die ausgewählte Liste ersetzt Listen mit niedrigerer Priorität und behält Duplikate bei."
+
+# Ordered file input.
+msgid "`LIPPYCAT_TAP_OFFLINE_FILES` accepts one CSV record; quote paths containing commas. Explicit flags override this environment variable, then YAML. For example, the YAML list `files: [\"one.pcap\", \"segment,2.pcapng.gz\", \"one.pcap\"]` reads the first file twice."
+msgstr "`LIPPYCAT_TAP_OFFLINE_FILES` akzeptiert einen einzelnen CSV-Datensatz; setzen Sie Pfade mit Kommas in Anführungszeichen. Explizite Optionen haben Vorrang vor dieser Umgebungsvariable, danach folgt YAML. Beispielsweise liest die YAML-Liste `files: [\"one.pcap\", \"segment,2.pcapng.gz\", \"one.pcap\"]` die erste Datei zweimal."
+
+# Ordered file input.
+msgid "Tap file input supports local processing and output. EOF joins protocol finalizers and local processing before exit; a later corrupt record preserves the accepted prefix and returns an error. File input with `--processor` or configured upstream processors is currently rejected because legacy upstream delivery cannot preserve replay provenance."
+msgstr "Die Dateieingabe des Taps unterstützt lokale Verarbeitung und Ausgabe. Bei EOF werden die Protokollverarbeitung und die lokale Verarbeitung vor dem Beenden abgeschlossen; ein späterer beschädigter Datensatz bewahrt das angenommene Präfix und führt zu einem Fehler. Dateieingaben mit `--processor` oder konfigurierten übergeordneten Prozessoren werden derzeit abgelehnt, da die ältere Übermittlung an übergeordnete Prozessoren die Wiedergabeherkunft nicht bewahren kann."
+
+# Ordered file input.
+msgid "\"segment,2.pcapng.gz\""
+msgstr "\"segment,2.pcapng.gz\""
+
+# Ordered file input.
+msgid "`--insecure` in this local example disables TLS on the tap management listener; it is not required for reading files."
+msgstr "`--insecure` deaktiviert in diesem lokalen Beispiel TLS am Verwaltungslistener des Taps; zum Lesen von Dateien ist es nicht erforderlich."
+
+# Ordered file input.
+msgid "string array"
+msgstr "Zeichenfolgenarray"
+
+# Ordered file input.
+msgid "Hunt/tap ordered file input; repeat once per literal path"
+msgstr "Geordnete Dateieingabe für hunt/tap; einmal je wörtlichem Pfad wiederholen"
+
+# Ordered file input.
+msgid "`hunter.offline.files`"
+msgstr "`hunter.offline.files`"
+
+# Ordered file input.
+msgid "Ordered literal file paths; preserves duplicates. Flag `--read-file`, environment `LIPPYCAT_HUNTER_OFFLINE_FILES` (CSV)."
+msgstr "Geordnete wörtliche Dateipfade; Duplikate bleiben erhalten. Option `--read-file`, Umgebungsvariable `LIPPYCAT_HUNTER_OFFLINE_FILES` (CSV)."
+
+# Ordered file input.
+msgid "`tap.offline.files`"
+msgstr "`tap.offline.files`"
+
+# Ordered file input.
+msgid "Ordered literal file paths; preserves duplicates. Flag `--read-file`, environment `LIPPYCAT_TAP_OFFLINE_FILES` (CSV)."
+msgstr "Geordnete wörtliche Dateipfade; Duplikate bleiben erhalten. Option `--read-file`, Umgebungsvariable `LIPPYCAT_TAP_OFFLINE_FILES` (CSV)."

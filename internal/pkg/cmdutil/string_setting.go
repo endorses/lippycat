@@ -61,7 +61,13 @@ type StringListSetting struct {
 func (s StringListSetting) Resolve(v *viper.Viper, flags *pflag.FlagSet) ([]string, error) {
 	var values []string
 	if flag := explicitSettingFlag(flags, s.Flag); flag != nil {
-		value, err := flags.GetStringSlice(s.Flag)
+		var value []string
+		var err error
+		if flag.Value.Type() == "stringArray" {
+			value, err = flags.GetStringArray(s.Flag)
+		} else {
+			value, err = flags.GetStringSlice(s.Flag)
+		}
 		if err != nil {
 			return nil, s.invalid()
 		}

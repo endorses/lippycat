@@ -39,6 +39,28 @@ Programmatic capture options retain `0` as omission, preserving the backend or f
 
 New PCAP files preserve nanosecond capture timestamps. Existing files are not rewritten.
 
+## Ordered File Input
+
+Repeat `--read-file PATH` to select ordered file input, or set `hunter.offline.files` to a YAML list. Each flag argument is a literal path: commas are part of the filename, not separators. A selected list replaces lower-priority lists and preserves duplicates.
+
+`LIPPYCAT_HUNTER_OFFLINE_FILES` accepts one CSV record; quote paths containing commas. Explicit flags override this environment variable, then YAML. For example, the YAML list `files: ["one.pcap", "segment,2.pcapng.gz", "one.pcap"]` reads the first file twice.
+
+Up to 64 file arguments are read once in the supplied order, including repeated paths; timestamps do not reorder records. Supported PCAP, PCAPNG and gzip inputs use bounded readers and cancellable backpressure. The pass is unpaced, is not implicitly rewound, and needs no live-capture privileges.
+
+File input suppresses omitted live interface, snaplen and promiscuous-mode defaults. Explicit live settings conflict with files, including `--interface any`, an explicit snaplen or promiscuous value, and `--pcap-buffer-size`, even at their defaults. Live eBPF admission cannot be combined with file input.
+
+Hunter file input requires an explicitly configured reliable packet profile, verified mTLS and an initialized sender packet spool and receiver receipt store. Best-effort and event forwarding are rejected; no delivery profile is changed automatically. At EOF, the hunter joins protocol finalizers, seals its last partial batch and waits for custody and loss coverage at the configured receipt scope. Cancellation preserves unreceipted durable output; a later corrupt record returns an error after the accepted prefix drains. Active file policy replacement is rejected rather than rewinding the pass.
+
+With the reliable packet stores and mTLS paths already configured:
+
+```bash
+lc hunt --processor receiver:55555 --packet-delivery-profile reliable \
+  --read-file one.pcap --read-file "segment,2.pcapng.gz" \
+  --no-filter-policy allow
+```
+
+See [reliable packet setup](../../docs/manual/src/part3-distributed/processor-failover.md#failover-and-reliable-delivery) for store initialization, receipt scope and certificate requirements.
+
 ## Processor Failover
 
 Supply `--processors relay-a:55555,relay-b:55555` instead of `--processor`
@@ -263,6 +285,7 @@ Configure either a scalar processor or an ordered candidate list.
 
 - `-I, --id` - Unique hunter identifier (default: hostname)
 - `-i, --interface` - Network interfaces to capture (comma-separated, default: any)
+- `--read-file` - Ordered file input; repeat once per literal path (conflicts with explicit live capture settings)
 - `-f, --filter` - BPF filter expression
 - `--snaplen` - Captured bytes per packet (default: 262144; range: 1..1048576)
 - `--no-filter-policy` - Selection with no applicable filters: `deny` (default) or explicit `allow`

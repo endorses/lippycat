@@ -139,6 +139,7 @@ Example:
 func init() {
 	TapCmd.AddCommand(voipTapCmd)
 	cmdutil.RegisterMediaAdmissionFlags(voipTapCmd, viper.GetViper(), "tap.voip.rtp_ebpf")
+	_ = viper.BindEnv("tap.voip.rtp_ebpf.enabled", "LIPPYCAT_TAP_VOIP_RTP_EBPF_ENABLED")
 	if err := smsconfig.RegisterFlags(voipTapCmd, viper.GetViper(), "tap.voip.sms"); err != nil {
 		panic(err)
 	}
@@ -206,6 +207,9 @@ func init() {
 }
 
 func runVoIPTap(cmd *cobra.Command, args []string) error {
+	if err := validateTapOfflineCommand(cmd); err != nil {
+		return err
+	}
 	smsConfig, err := smsconfig.ReadConfig(viper.GetViper(), "tap.voip.sms")
 	if err != nil {
 		return err

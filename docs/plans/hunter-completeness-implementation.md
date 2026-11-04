@@ -921,7 +921,7 @@ Primary modules: [hunter source manager](../../internal/pkg/hunter/capture/manag
 [hunter configuration](../../cmd/hunt/config.go), and
 [protocol runtime](../../internal/pkg/eventanalysis).
 
-- [ ] Add ordered `hunter.offline.files` / repeated `--read-file`; selecting files suppresses omitted live `any`, while explicitly combining live sources and files fails.
+- [x] Add ordered `hunter.offline.files` / repeated `--read-file`; selecting files suppresses omitted live `any`, while explicitly combining live sources and files fails.
 - [ ] Reuse bounded PCAP/PCAPNG/GZIP readers, source order by default, no deduplication and one finite pass by default. Reject zero/unlimited repeats and explicitly unsupported timestamp sorting.
 - [x] Provide a shared finite argument-order runner with duplicate paths, backward timestamps, all-input header/filter preflight, one open input at a time, unbuffered cancellable handoff and joined consumer completion; retain existing reader constraints pending hunter/tap lifecycle integration.
 - [x] Give the hunter capture manager an internal finite file-source owner with preflight readiness, stable per-generation completion/result snapshots, input-only queue closure after source join and explicit refusal of implicit file rewind; keep command/config exposure pending full downstream drain integration.
@@ -5418,3 +5418,41 @@ true epoch zero from the live missing-time sentinel and verifies rejection of
 unsupported replay dates. No new live-capture, CUDA or native Windows
 qualification is claimed.
 Plan status: 137 checked, 154 open.
+
+
+### Ordered file selection through hunt and tap commands
+
+Repeated `--read-file` now selects a finite pass for hunt and tap, including
+protocol subcommands. Paths retain argument order, duplicates and literal commas.
+Native YAML lists use `hunter.offline.files` or `tap.offline.files`; their exact
+environment variables accept one CSV record, including quoted comma paths.
+CLI selection overrides environment, then native configuration. Explicit empty
+lists, nulls, empty paths, nonregular files and more than the existing 64-source
+bound fail before runtime construction.
+
+File selection suppresses omitted live defaults. Explicit interfaces, snaplen,
+promiscuous mode and kernel capture-buffer settings conflict even when equal to
+their defaults. Enabled RTP eBPF admission is rejected before session/debug setup;
+child-command flags participate in the same precedence as parent settings.
+Regression tests cover both directions of CLI overrides over environment and YAML.
+
+Hunter file input currently requires explicit reliable packet delivery and its
+existing secure custody/store configuration. Tap file input supports local
+outputs; upstream forwarding is rejected before processor construction. Tap's
+source configuration hook is validated again before construction. Event and
+best-effort hunter completion, upstream replay authority and the remaining file
+clock/resource/reader work stay open.
+
+All seven protocol configuration builders, including RADIUS, pass. Actual tap
+commands using repeated flags, YAML and quoted CSV environment input each finish
+at EOF and write four exact packets from a duplicated two-record file, retaining
+original lengths and timestamps in argument order. Actual command conflicts fail
+before processor startup, including same-default live options and enabled eBPF.
+
+Final `make test build-matrix verify-no-li` passes with `-p=2` and the read-only
+committed-API overlay: all-tag/LI tests, integration tests, supported non-CUDA
+partitions, vet and LI exclusion. Full hunt, tap and shared command-helper race
+suites pass. `make manual-check manual` passes, including 47 manual checks and
+all three editions; Catalan and German each cover all 6217 current messages.
+Rendered examples and anchors were reviewed. No new live-capture, CUDA or native
+Windows qualification is claimed. Plan status: 138 checked, 153 open.

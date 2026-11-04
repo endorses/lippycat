@@ -86,6 +86,7 @@ Used by `sniff`, `hunt`, and `tap` for packet capture configuration.
 | Flag                          | Short | Type   | Default    | Description                                                |
 | ----------------------------- | ----- | ------ | ---------- | ---------------------------------------------------------- |
 | `--interface`                 | `-i`  | string | `any`      | Network interface to capture on                            |
+| `--read-file` | | string array | `[]` | Hunt/tap ordered file input; repeat once per literal path |
 | `--filter`                    | `-f`  | string |            | BPF filter expression (see [Appendix C](bpf-reference.md)) |
 | `--promisc` / `--promiscuous` | `-p`  | bool   | `false`    | Enable promiscuous mode                                    |
 | `--pcap-buffer-size`          |       | int    | `16777216` | PCAP kernel buffer size in bytes (16 MB)                   |

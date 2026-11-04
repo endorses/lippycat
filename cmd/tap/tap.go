@@ -67,6 +67,9 @@ Examples:
     --li-x1-tls-cert x1-server.crt --li-x1-tls-key x1-server.key \
     --li-delivery-tls-cert delivery.crt --li-delivery-tls-key delivery.key`,
 	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
+		if err := validateTapOfflineCommand(cmd); err != nil {
+			return err
+		}
 		if _, err := detector.ResolveLimits(viper.GetViper()); err != nil {
 			return err
 		}
@@ -219,6 +222,9 @@ func init() {
 	TapCmd.PersistentFlags().StringSliceVarP(&interfaces, "interface", "i", []string{"any"}, "Network interfaces to capture (comma-separated)")
 	TapCmd.PersistentFlags().StringVarP(&bpfFilter, "filter", "f", "", "BPF filter expression")
 	TapCmd.PersistentFlags().BoolVarP(&promiscuous, "promisc", "p", false, "Enable promiscuous mode")
+	TapCmd.PersistentFlags().StringArray("read-file", nil, "Read a capture file once in argument order (repeat for multiple files)")
+	_ = viper.BindPFlag("tap.offline.files", TapCmd.PersistentFlags().Lookup("read-file"))
+	_ = viper.BindEnv("tap.offline.files", "LIPPYCAT_TAP_OFFLINE_FILES")
 	cmdutil.RegisterCountFlag(TapCmd.PersistentFlags(), &snaplen, tapSnaplenSetting, "", "Captured bytes per packet (1..1048576; unsupported requests fail)")
 	TapCmd.PersistentFlags().IntVar(&pcapBufferSize, "pcap-buffer-size", 16*1024*1024, "Kernel pcap buffer size in bytes (default 16MB, increase for high-traffic interfaces)")
 	TapCmd.PersistentFlags().IntVarP(&bufferSize, "buffer-size", "b", 10000, "Packet buffer size")

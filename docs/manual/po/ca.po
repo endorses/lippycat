@@ -41271,3 +41271,79 @@ msgstr "Els lectors de fitxers amb límits rebutgen les fraccions de marca de te
 #: src/part2-local-capture/sniff.md:113
 msgid "Keep input files unchanged while reading them. Direct file readers check the opened file and its named path for changes in identity, size or modification time, including at end of file. Replacement, removal or a detected edit stops reading with an explicit error; packets already delivered by a streaming reader remain delivered. These metadata checks are not a cryptographic snapshot and cannot detect every edit that restores the original metadata."
 msgstr "Manteniu els fitxers d’entrada sense canvis mentre es llegeixen. Els lectors directes de fitxers comproven si el fitxer obert i el camí que l’identifica han canviat d’identitat, mida o hora de modificació, també en arribar al final del fitxer. La substitució, l’eliminació o una edició detectada atura la lectura amb un error explícit; els paquets que un lector en flux ja hagi lliurat continuen lliurats. Aquestes comprovacions de metadades no són una instantània criptogràfica i no poden detectar totes les edicions que restaurin les metadades originals."
+
+# Ordered file input.
+msgid "Ordered File Input"
+msgstr "Entrada ordenada de fitxers"
+
+# Ordered file input.
+msgid "Repeat `--read-file PATH` to select ordered file input, or set `hunter.offline.files` to a YAML list. Each flag argument is a literal path: commas are part of the filename, not separators. A selected list replaces lower-priority lists and preserves duplicates."
+msgstr "Repetiu `--read-file PATH` per seleccionar una entrada ordenada de fitxers, o definiu `hunter.offline.files` com una llista YAML. Cada argument de l’opció és un camí literal: les comes formen part del nom del fitxer, no són separadors. La llista seleccionada substitueix les de prioritat inferior i conserva els duplicats."
+
+# Ordered file input.
+msgid "`LIPPYCAT_HUNTER_OFFLINE_FILES` accepts one CSV record; quote paths containing commas. Explicit flags override this environment variable, then YAML. For example, the YAML list `files: [\"one.pcap\", \"segment,2.pcapng.gz\", \"one.pcap\"]` reads the first file twice."
+msgstr "`LIPPYCAT_HUNTER_OFFLINE_FILES` accepta un únic registre CSV; poseu entre cometes els camins que continguin comes. Les opcions explícites prevalen sobre aquesta variable d’entorn i, després, sobre el YAML. Per exemple, la llista YAML `files: [\"one.pcap\", \"segment,2.pcapng.gz\", \"one.pcap\"]` llegeix el primer fitxer dues vegades."
+
+# Ordered file input.
+msgid "Up to 64 file arguments are read once in the supplied order, including repeated paths; timestamps do not reorder records. Supported PCAP, PCAPNG and gzip inputs use bounded readers and cancellable backpressure. The pass is unpaced, is not implicitly rewound, and needs no live-capture privileges."
+msgstr "Es llegeixen una sola vegada fins a 64 arguments de fitxer en l’ordre indicat, inclosos els camins repetits; les marques de temps no reordenen els registres. Les entrades PCAP, PCAPNG i gzip admeses utilitzen lectors acotats i contrapressió cancel·lable. La passada no es temporitza, no es reinicia implícitament i no necessita privilegis de captura en viu."
+
+# Ordered file input.
+msgid "File input suppresses omitted live interface, snaplen and promiscuous-mode defaults. Explicit live settings conflict with files, including `--interface any`, an explicit snaplen or promiscuous value, and `--pcap-buffer-size`, even at their defaults. Live eBPF admission cannot be combined with file input."
+msgstr "L’entrada de fitxers suprimeix els valors per defecte omesos de la interfície en viu, l’snaplen i el mode promiscu. Els paràmetres explícits de captura en viu són incompatibles amb els fitxers, inclosos `--interface any`, un valor explícit d’snaplen o de mode promiscu, i `--pcap-buffer-size`, fins i tot amb els valors per defecte. L’admissió eBPF en viu no es pot combinar amb l’entrada de fitxers."
+
+# Ordered file input.
+msgid "Hunter file input requires an explicitly configured reliable packet profile, verified mTLS and an initialized sender packet spool and receiver receipt store. Best-effort and event forwarding are rejected; no delivery profile is changed automatically. At EOF, the hunter joins protocol finalizers, seals its last partial batch and waits for custody and loss coverage at the configured receipt scope. Cancellation preserves unreceipted durable output; a later corrupt record returns an error after the accepted prefix drains. Active file policy replacement is rejected rather than rewinding the pass."
+msgstr "L’entrada de fitxers del hunter requereix un perfil de paquets fiable configurat explícitament, mTLS verificat i un magatzem de paquets de l’emissor i un magatzem de rebuts del receptor inicialitzats. Es rebutgen el reenviament sense garanties i el d’esdeveniments; no es canvia automàticament cap perfil de lliurament. En arribar a EOF, el hunter espera la finalització dels protocols, segella l’últim lot parcial i espera la custòdia i la cobertura de pèrdues en l’àmbit de rebut configurat. La cancel·lació conserva la sortida durable sense rebut; un registre corrupte posterior retorna un error després de drenar el prefix acceptat. Es rebutja la substitució de la política d’una passada activa de fitxers en lloc de reiniciar-la."
+
+# Ordered file input.
+msgid "With the reliable packet stores and mTLS paths already configured:"
+msgstr "Amb els magatzems de paquets fiables i els camins mTLS ja configurats:"
+
+# Ordered file input.
+msgid "See [reliable packet setup](processor-failover.md#failover-and-reliable-delivery) for store initialization, receipt scope and certificate requirements."
+msgstr "Consulteu la [configuració de paquets fiables](processor-failover.md#failover-and-reliable-delivery) per a la inicialització dels magatzems, l’àmbit de rebut i els requisits dels certificats."
+
+# Ordered file input.
+msgid "Repeat `--read-file PATH` to select ordered file input, or set `tap.offline.files` to a YAML list. Each flag argument is a literal path: commas are part of the filename, not separators. A selected list replaces lower-priority lists and preserves duplicates."
+msgstr "Repetiu `--read-file PATH` per seleccionar una entrada ordenada de fitxers, o definiu `tap.offline.files` com una llista YAML. Cada argument de l’opció és un camí literal: les comes formen part del nom del fitxer, no són separadors. La llista seleccionada substitueix les de prioritat inferior i conserva els duplicats."
+
+# Ordered file input.
+msgid "`LIPPYCAT_TAP_OFFLINE_FILES` accepts one CSV record; quote paths containing commas. Explicit flags override this environment variable, then YAML. For example, the YAML list `files: [\"one.pcap\", \"segment,2.pcapng.gz\", \"one.pcap\"]` reads the first file twice."
+msgstr "`LIPPYCAT_TAP_OFFLINE_FILES` accepta un únic registre CSV; poseu entre cometes els camins que continguin comes. Les opcions explícites prevalen sobre aquesta variable d’entorn i, després, sobre el YAML. Per exemple, la llista YAML `files: [\"one.pcap\", \"segment,2.pcapng.gz\", \"one.pcap\"]` llegeix el primer fitxer dues vegades."
+
+# Ordered file input.
+msgid "Tap file input supports local processing and output. EOF joins protocol finalizers and local processing before exit; a later corrupt record preserves the accepted prefix and returns an error. File input with `--processor` or configured upstream processors is currently rejected because legacy upstream delivery cannot preserve replay provenance."
+msgstr "L’entrada de fitxers del tap admet el processament i la sortida locals. En arribar a EOF, espera la finalització dels protocols i el processament local abans de sortir; un registre corrupte posterior conserva el prefix acceptat i retorna un error. Actualment es rebutja l’entrada de fitxers amb `--processor` o amb processadors ascendents configurats perquè el lliurament ascendent antic no pot conservar la procedència de la reproducció."
+
+# Ordered file input.
+msgid "\"segment,2.pcapng.gz\""
+msgstr "\"segment,2.pcapng.gz\""
+
+# Ordered file input.
+msgid "`--insecure` in this local example disables TLS on the tap management listener; it is not required for reading files."
+msgstr "`--insecure` en aquest exemple local desactiva TLS al punt d’escolta de gestió del tap; no és necessari per llegir fitxers."
+
+# Ordered file input.
+msgid "string array"
+msgstr "matriu de cadenes"
+
+# Ordered file input.
+msgid "Hunt/tap ordered file input; repeat once per literal path"
+msgstr "Entrada ordenada de fitxers de hunt/tap; repetiu l’opció una vegada per camí literal"
+
+# Ordered file input.
+msgid "`hunter.offline.files`"
+msgstr "`hunter.offline.files`"
+
+# Ordered file input.
+msgid "Ordered literal file paths; preserves duplicates. Flag `--read-file`, environment `LIPPYCAT_HUNTER_OFFLINE_FILES` (CSV)."
+msgstr "Camins literals de fitxer ordenats; conserva els duplicats. Opció `--read-file`, variable d’entorn `LIPPYCAT_HUNTER_OFFLINE_FILES` (CSV)."
+
+# Ordered file input.
+msgid "`tap.offline.files`"
+msgstr "`tap.offline.files`"
+
+# Ordered file input.
+msgid "Ordered literal file paths; preserves duplicates. Flag `--read-file`, environment `LIPPYCAT_TAP_OFFLINE_FILES` (CSV)."
+msgstr "Camins literals de fitxer ordenats; conserva els duplicats. Opció `--read-file`, variable d’entorn `LIPPYCAT_TAP_OFFLINE_FILES` (CSV)."

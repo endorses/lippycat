@@ -37,7 +37,7 @@ func TestHuntPersistentFlagContract(t *testing.T) {
 		"event-delivery-profile": "reliable", "event-fallback-to-packets": "false",
 		"event-spool-dir": "/var/tmp/lippycat-event-spool", "event-spool-exhaustion-policy": "drop_oldest",
 		"event-spool-max-age": "24h0m0s", "event-spool-max-bytes": "1073741824", "forward-mode": "packets",
-		"hunter-id": "", "id": "", "insecure": "false", "interface": "[any]",
+		"hunter-id": "", "id": "", "insecure": "false", "interface": "[any]", "read-file": "[]",
 		"no-filter-policy": "deny", "pcap-buffer-size": "16777216", "processor": "", "promisc": "false", "sip-buffer-size": "0", "slow-interval-ms": "100", "snaplen": "262144",
 		"processors": "[]", "processor-attempt-timeout": "10s", "processor-reconnect-attempts": "1",
 		"packet-delivery-profile": "best-effort", "packet-ack-scope": "",
@@ -80,6 +80,7 @@ func TestHuntProtocolCLIContract(t *testing.T) {
 
 func TestHuntViperBindingContract(t *testing.T) {
 	bindings := map[string]*pflag.Flag{
+		"hunter.offline.files":     HuntCmd.PersistentFlags().Lookup("read-file"),
 		"hunter.capture.snaplen":   HuntCmd.PersistentFlags().Lookup("snaplen"),
 		"hunter.api_key":           HuntCmd.PersistentFlags().Lookup("api-key"),
 		"hunter.voip.sms.keywords": voipHuntCmd.Flags().Lookup("sms-keywords"), "hunter.voip.sms.keywords_file": voipHuntCmd.Flags().Lookup("sms-keywords-file"),
@@ -118,16 +119,20 @@ func TestHuntViperBindingContract(t *testing.T) {
 				fixture = "5070,5071"
 			}
 			var originalPorts []string
-			if key == sipCleartextPortsSetting.Key {
+			if key == sipCleartextPortsSetting.Key || flag.Value.Type() == "stringArray" {
 				ports := flag.Value.(pflag.SliceValue)
 				originalPorts = ports.GetSlice()
-				require.NoError(t, ports.Replace([]string{"5070", "5071"}))
+				if key == sipCleartextPortsSetting.Key {
+					require.NoError(t, ports.Replace([]string{"5070", "5071"}))
+				} else {
+					require.NoError(t, ports.Replace([]string{fixture}))
+				}
 			} else {
 				require.NoError(t, flag.Value.Set(fixture))
 			}
 			flag.Changed = true
 			t.Cleanup(func() {
-				if key == sipCleartextPortsSetting.Key {
+				if key == sipCleartextPortsSetting.Key || flag.Value.Type() == "stringArray" {
 					require.NoError(t, flag.Value.(pflag.SliceValue).Replace(originalPorts))
 				} else {
 					require.NoError(t, flag.Value.Set(original))
@@ -164,12 +169,12 @@ func bindingFixture(flagType, original string) string {
 
 func TestHuntRenderedHelpSnapshots(t *testing.T) {
 	want := map[string]string{
-		"hunt":  "b47756279dc5617ac0919f7c5c60d3beb7c60decc96046ba405ee3f617bbdd15",
-		"dns":   "945816b4ac9f9c50fec6936d564b3564051173e7937700100e123e9758f80540",
-		"http":  "b6104e6f4343de2bc067e24fc60bfdced93c4967bd6d5a45a4eaebcd9396d60d",
-		"tls":   "a128392f82dd3e8f3b5e8043e8f11cd50b1f6e3f44d9cf5cf53850cef4e220fb",
-		"email": "a1a9a72cb6ea8516b11264cc70ad9b6441967fe46ad63f3ee933677629260ad1",
-		"voip":  "8e1fde2c462f4135f6b7db5834908967e07e88b3d8074f2f73917452ff489562",
+		"hunt":  "f6fd0ede19f77af85559ba34e778519d02ccff605ad65da130bd72cda038ee63",
+		"dns":   "e2fa1da9e61732eb2854aa84638b7d31fb9213b55736d04f3e219007494dbf61",
+		"http":  "543154e76dd50ee2ad284380763dc2aa57f374a5ced5f185ed433ee15ae455ee",
+		"tls":   "cc379a7b3e011b062f419b85778444588e855a5b89220b72b257c87f7b36cd6d",
+		"email": "28ef2abdec2eda22ce95e0180f8a9deebfb7b35eab3e9d5d23c1800b8621e089",
+		"voip":  "6d89cce515884cc59f9bc53a917e5e61fda6b01658833caa820d3c13d27340fc",
 	}
 	commands := map[string]*cobra.Command{"hunt": HuntCmd, "dns": dnsHuntCmd, "http": httpHuntCmd, "tls": tlsHuntCmd, "email": emailHuntCmd, "voip": voipHuntCmd}
 	for name, cmd := range commands {
@@ -179,6 +184,7 @@ func TestHuntRenderedHelpSnapshots(t *testing.T) {
 			cmd.SetOut(&output)
 			t.Cleanup(func() { cmd.SetOut(originalOut) })
 			require.NoError(t, cmd.Help())
+			require.Contains(t, output.String(), "--read-file stringArray")
 			digest := fmt.Sprintf("%x", sha256.Sum256(output.Bytes()))
 			assert.Equal(t, want[name], digest, "rendered help changed; review it before updating this snapshot")
 		})

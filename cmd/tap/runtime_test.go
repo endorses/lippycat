@@ -136,31 +136,31 @@ func TestTapProtocolCLIContracts(t *testing.T) {
 	contracts := map[string]tapProtocolContract{
 		"dns": {
 			cmd: dnsTapCmd, short: "Standalone DNS capture with full processor capabilities",
-			helpHash: "fa5b6f7bde2116b9b681ab28ee036f082b885892f7f71c705ca59aecc6ead9c3",
+			helpHash: "83be81b9b5671e2260872988cea23177d419d9d09a1018d8c3629f67c4847208",
 			flags:    tapFlagDefaults("detect-tunneling", "true", "dns-port", "53", "domain", "", "domains-file", "", "tunneling-command", "", "tunneling-debounce", "5m", "tunneling-threshold", "0.7", "udp-only", "false"),
 			bindings: tapBindings("detect-tunneling", "dns.detect_tunneling", "dns-port", "tap.dns.ports", "domain", "tap.dns.domain_pattern", "domains-file", "tap.dns.domains_file", "tunneling-command", "processor.tunneling_command", "tunneling-debounce", "processor.tunneling_debounce", "tunneling-threshold", "processor.tunneling_threshold", "udp-only", "tap.dns.udp_only"),
 		},
 		"http": {
 			cmd: httpTapCmd, short: "Standalone HTTP capture with full processor capabilities",
-			helpHash: "acd35fe1ab92edb352e5d95af21af3e40f5bc52b9fc29eaa85e127db64d61a8c",
+			helpHash: "e393f900ce47225dac7f7d856d08db801e547e19981505094619a79f02d68174",
 			flags:    tapFlagDefaults("capture-body", "false", "content-type", "", "content-types-file", "", "host", "", "hosts-file", "", "http-port", "80,8080,8000,3000,8888", "keywords-file", "", "max-body-size", "65536", "method", "", "path", "", "paths-file", "", "status", "", "tls-keylog", "", "tls-keylog-pipe", "", "user-agent", "", "user-agents-file", ""),
 			bindings: tapBindings("capture-body", "tap.http.capture_body", "content-type", "tap.http.content_type_pattern", "content-types-file", "tap.http.content_types_file", "host", "tap.http.host_pattern", "hosts-file", "tap.http.hosts_file", "http-port", "tap.http.ports", "keywords-file", "tap.http.keywords_file", "max-body-size", "tap.http.max_body_size", "method", "tap.http.methods", "path", "tap.http.path_pattern", "paths-file", "tap.http.paths_file", "status", "tap.http.status_codes", "tls-keylog", "tap.http.tls_keylog", "tls-keylog-pipe", "tap.http.tls_keylog_pipe", "user-agent", "tap.http.user_agent_pattern", "user-agents-file", "tap.http.user_agents_file"),
 		},
 		"tls": {
 			cmd: tlsTapCmd, short: "Standalone TLS capture with full processor capabilities",
-			helpHash: "4062610a24e02d5af8bf1d810f5a62ce2d17ebac3d76eebe43929e58ba390cd8",
+			helpHash: "9a508142e8992350499f59159bdeb568b19c21c1a25735b2911ac92186bc868f",
 			flags:    tapFlagDefaults("sni", "", "sni-file", "", "tls-port", "443"),
 			bindings: tapBindings("sni", "tap.tls.sni_pattern", "sni-file", "tap.tls.sni_file", "tls-port", "tap.tls.ports"),
 		},
 		"email": {
 			cmd: emailTapCmd, short: "Standalone email capture with full processor capabilities",
-			helpHash: "c49d296cac653d987eb001b75f443c69947d963843af41bbb205d26fbf1f3872",
+			helpHash: "226b882900a7f04297345cfb4c56a94cf24b3561c3b755da54dba5da0796d8ab",
 			flags:    tapFlagDefaults("address", "", "addresses-file", "", "capture-body", "false", "command", "", "imap-port", "143,993", "keywords-file", "", "mailbox", "", "max-body-size", "65536", "pop3-port", "110,995", "protocol", "all", "recipient", "", "recipients-file", "", "sender", "", "senders-file", "", "smtp-port", "25,587,465", "subject", "", "subjects-file", ""),
 			bindings: tapBindings("address", "tap.email.address_pattern", "addresses-file", "tap.email.addresses_file", "capture-body", "tap.email.capture_body", "command", "tap.email.command_pattern", "imap-port", "tap.email.imap_ports", "keywords-file", "tap.email.keywords_file", "mailbox", "tap.email.mailbox_pattern", "max-body-size", "tap.email.max_body_size", "pop3-port", "tap.email.pop3_ports", "protocol", "tap.email.protocol", "recipient", "tap.email.recipient_pattern", "recipients-file", "tap.email.recipients_file", "sender", "tap.email.sender_pattern", "senders-file", "tap.email.senders_file", "smtp-port", "tap.email.smtp_ports", "subject", "tap.email.subject_pattern", "subjects-file", "tap.email.subjects_file"),
 		},
 		"voip": {
 			cmd: voipTapCmd, short: "Standalone VoIP capture with full processor capabilities",
-			helpHash: "1fe0e538416123bdf72ce24849ab0ff3dedfb8a319b44addc9da4f00aedfd654",
+			helpHash: "0344265b7a328dcea743a7be7ac3c1d40df15e74049f230973c830bdec1d402c",
 			flags:    tapFlagDefaults("sms-keywords", "[]", "sms-keywords-file", "", "signalling-policy", "matched", "media-policy", "local", "rtp-ebpf", "false", "rtp-ebpf-mode", "enforce", "rtp-ebpf-failure-policy", "open", "rtp-ebpf-shadow-sample-every", "1", "pattern-algorithm", "auto", "pattern-buffer-mb", "64", "pcap-closed-call-ttl", "1h0m0s", "pcap-grace-period", "5s", "per-call-pcap", "false", "per-call-pcap-dir", "./pcaps", "per-call-pcap-max-idle", "10m0s", "per-call-pcap-max-writers", "0", "per-call-pcap-pattern", "{timestamp}_{callid}.pcap", "rtp-port-range", "", "sip-port", "", "sip-retry-window", "2m0s", "sip-user", "", "sipuser", "", "tcp-max-streams", "0", "tcp-performance-mode", "balanced", "tcp-reassembly-shards", "1", "tcp-sip-idle-timeout", "0s", "udp-only", "false"),
 			bindings: tapBindings("sms-keywords", "tap.voip.sms.keywords", "sms-keywords-file", "tap.voip.sms.keywords_file", "signalling-policy", "tap.voip.signalling_policy", "media-policy", "tap.voip.media_policy", "rtp-ebpf", "tap.voip.rtp_ebpf.enabled", "rtp-ebpf-mode", "tap.voip.rtp_ebpf.mode", "rtp-ebpf-failure-policy", "tap.voip.rtp_ebpf.failure_policy", "rtp-ebpf-shadow-sample-every", "tap.voip.rtp_ebpf.shadow_sample_every", "pattern-algorithm", "tap.voip.pattern_algorithm", "pattern-buffer-mb", "tap.voip.pattern_buffer_mb", "pcap-closed-call-ttl", "tap.per_call_pcap.closed_call_ttl", "pcap-grace-period", "tap.per_call_pcap.grace_period", "per-call-pcap", "tap.per_call_pcap.enabled", "per-call-pcap-dir", "tap.per_call_pcap.output_dir", "per-call-pcap-max-idle", "tap.per_call_pcap.max_idle", "per-call-pcap-max-writers", "tap.per_call_pcap.max_writers", "per-call-pcap-pattern", "tap.per_call_pcap.file_pattern", "rtp-port-range", "tap.voip.rtp_port_ranges", "sip-port", "tap.voip.sip_ports", "sip-retry-window", "tap.voip.sip_retry_window", "sip-user", "tap.voip.sip_user", "tcp-max-streams", "voip.max_streams", "tcp-performance-mode", "tap.voip.tcp_performance_mode", "tcp-reassembly-shards", "tap.voip.tcp_reassembly_shards", "tcp-sip-idle-timeout", "voip.tcp_sip_idle_timeout", "udp-only", "tap.voip.udp_only"),
 		},
@@ -170,11 +170,11 @@ func TestTapProtocolCLIContracts(t *testing.T) {
 	// complete-help snapshots so non-LI help remains an independent contract.
 	if TapCmd.PersistentFlags().Lookup("li-enabled") != nil {
 		liHashes := map[string]string{
-			"dns":   "365654dbe8b14c9b75071b4657af0df07ed6ef5e5b68baeefb7c714bc5b74672",
-			"http":  "ed35aa24775cfa2371f61d997592e7792581f09c389c76ed3de9621c70e8620b",
-			"tls":   "07f9c7698f4302154e309e9e233769b517f705a4dc87387347ddf0a33c63318c",
-			"email": "4f43fefca130513234773a158b9104802ceef7e11591781c5c62b9abec795dfc",
-			"voip":  "8a05cdafa763459c1faba28200c658cf04afbcc882e15e9d9de0329df978c4d0",
+			"dns":   "5bea4fe288b0f350b28f24accf99d3179c8ed2cc7771ab05ae633a8612a6784b",
+			"http":  "0c170c39886a5d980e9cd584134c950704da53cf996c127a9beb643a00c5e029",
+			"tls":   "3ca23e6549cf3125ab781598bb1c0d95fb1587796eee741a323f5bac045d1f7f",
+			"email": "0f8fc59cac687b9ffda8c820e46c9b022501c0a773acd825d8d28134f9436a31",
+			"voip":  "9935905608813d4366461c90875cd14ccfc9c9adcfc52f233ca307795cfc1294",
 		}
 		for name, hash := range liHashes {
 			contract := contracts[name]

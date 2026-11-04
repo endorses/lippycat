@@ -1,0 +1,64 @@
+//go:build tap || all
+
+package tap
+
+import (
+	"fmt"
+
+	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/cmdutil"
+	"github.com/endorses/lippycat/internal/pkg/processor"
+	"github.com/endorses/lippycat/internal/pkg/processor/source"
+	"github.com/spf13/cobra"
+	"github.com/spf13/viper"
+)
+
+var tapOfflineSettings = cmdutil.OfflineSourceSettings{
+	Files:    cmdutil.StringListSetting{Key: "tap.offline.files", Flag: "read-file", Environment: "LIPPYCAT_TAP_OFFLINE_FILES"},
+	MaxFiles: capture.MaxOfflineSources,
+	Live: []cmdutil.SourceSetting{
+		{Key: "tap.interfaces", Flag: "interface", Environment: "LIPPYCAT_TAP_INTERFACES"},
+		{Key: "tap.capture.snaplen", Flag: "snaplen", Environment: "LIPPYCAT_TAP_CAPTURE_SNAPLEN"},
+		{Key: "tap.promiscuous", Flag: "promisc", Environment: "LIPPYCAT_TAP_PROMISCUOUS"},
+		{Key: "promiscuous", Environment: "LIPPYCAT_PROMISCUOUS"},
+		{Key: "tap.pcap_buffer_size", Flag: "pcap-buffer-size", Environment: "LIPPYCAT_TAP_PCAP_BUFFER_SIZE"},
+		{Key: "pcap_buffer_size", Environment: "LIPPYCAT_PCAP_BUFFER_SIZE"},
+	},
+}
+
+// Validate before debugging, protocol setup, or a kernel admission session can
+// create resources. The runtime repeats this check for direct builder callers.
+func validateTapOfflineCommand(cmd *cobra.Command) error {
+	files, err := tapOfflineSettings.Resolve(viper.GetViper(), filterStoreFlags)
+	if err != nil || len(files) == 0 {
+		return err
+	}
+	config := processor.Config{}
+	if err := applyTapUpstreamConfig(cmd, &config); err != nil {
+		return err
+	}
+	if len(config.UpstreamProcessors) != 0 || config.UpstreamAddr != "" {
+		return fmt.Errorf("tap.offline.files cannot forward to an upstream processor: replay provenance is not supported by that transport")
+	}
+	admission, err := (cmdutil.BoolSetting{Key: "tap.voip.rtp_ebpf.enabled", Flag: "rtp-ebpf", Environment: "LIPPYCAT_TAP_VOIP_RTP_EBPF_ENABLED"}).Resolve(viper.GetViper(), cmd.Flags())
+	if err != nil {
+		return err
+	}
+	if admission {
+		return fmt.Errorf("tap.offline.files cannot use live RTP eBPF admission")
+	}
+	return nil
+}
+
+func validateTapOfflineRuntime(config processor.Config, sourceConfig source.LocalSourceConfig) error {
+	if len(sourceConfig.OfflineFiles) == 0 {
+		return nil
+	}
+	if len(config.UpstreamProcessors) != 0 || config.UpstreamAddr != "" {
+		return fmt.Errorf("tap.offline.files cannot forward to an upstream processor: replay provenance is not supported by that transport")
+	}
+	if len(sourceConfig.Interfaces) != 0 || sourceConfig.Snaplen != 0 || sourceConfig.CaptureInterfaces != nil || sourceConfig.FilterInstaller != nil || sourceConfig.AdmissionStatus != nil {
+		return fmt.Errorf("tap.offline.files cannot be combined with live capture settings or RTP eBPF admission")
+	}
+	return nil
+}

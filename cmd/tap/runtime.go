@@ -90,6 +90,9 @@ func newTapRuntime(config processor.Config, effectiveBPF string, protocol protoc
 	if hooks.ConfigureSourceConfig != nil {
 		hooks.ConfigureSourceConfig(&sourceConfig)
 	}
+	if err := validateTapOfflineRuntime(config, sourceConfig); err != nil {
+		return nil, err
+	}
 	if sourceConfig.SIPBufferSize < 0 {
 		return nil, fmt.Errorf("tap.sip_buffer_size must be non-negative, got %d", sourceConfig.SIPBufferSize)
 	}
@@ -257,6 +260,10 @@ var tapSnaplenSetting = cmdutil.CountSetting{Key: "tap.capture.snaplen", Flag: "
 
 func tapSourceConfigChecked(config processor.Config, effectiveBPF string, protocol protocolcatalog.Spec) (source.LocalSourceConfig, error) {
 	sourceConfig := tapSourceConfig(config, effectiveBPF, protocol)
+	files, err := tapOfflineSettings.Resolve(viper.GetViper(), filterStoreFlags)
+	if err != nil {
+		return source.LocalSourceConfig{}, err
+	}
 	sipCapacity, err := cmdutil.GetIntConfigStrict("tap.sip_buffer_size", sipBufferSize)
 	if err != nil {
 		return source.LocalSourceConfig{}, err
@@ -269,6 +276,11 @@ func tapSourceConfigChecked(config processor.Config, effectiveBPF string, protoc
 		return source.LocalSourceConfig{}, fmt.Errorf("%s: %w", tapSnaplenSetting.Key, err)
 	}
 	sourceConfig.Snaplen = requested
+	if len(files) > 0 {
+		sourceConfig.OfflineFiles = files
+		sourceConfig.Interfaces = nil
+		sourceConfig.Snaplen = 0
+	}
 	sourceConfig.SIPBufferSize = sipCapacity
 	sourceConfig.SIPPriority, err = resolveTapSIPPriorityConfig(viper.GetViper(), filterStoreFlags)
 	if err != nil {

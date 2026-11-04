@@ -103,6 +103,10 @@ func init() {
 }
 
 func runVoIPHunt(cmd *cobra.Command, args []string) error {
+	common, err := resolveHunterCommonConfig(viper.GetViper(), hunterCommandFlags(cmd))
+	if err != nil {
+		return err
+	}
 	policies, err := huntCapturePolicies()
 	if err != nil {
 		return err
@@ -128,10 +132,6 @@ func runVoIPHunt(cmd *cobra.Command, args []string) error {
 	}
 
 	// Build optimized BPF filter using VoIPFilterBuilder
-	common, err := resolveHunterCommonConfig(viper.GetViper(), eventPolicyFlags)
-	if err != nil {
-		return err
-	}
 	baseBPFFilter := common.BPFFilter
 	effectiveBPFFilter := baseBPFFilter
 

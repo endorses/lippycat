@@ -475,6 +475,7 @@ Hunter nodes capture packets at the network edge and forward them to a processor
 | `hunter.failover.retry_initial`         | duration | `"1s"`                            | Positive initial endpoint retry delay before jitter.                                                       |
 | `hunter.failover.retry_max`             | duration | `"60s"`                           | Positive maximum retry delay; must not be less than the initial delay.                                     |
 | `hunter.interfaces`                     | list     | `["any"]`                         | Network interfaces to capture from.                                                                        |
+| `hunter.offline.files` | list | `[]` | Ordered literal file paths; preserves duplicates. Flag `--read-file`, environment `LIPPYCAT_HUNTER_OFFLINE_FILES` (CSV). |
 | `hunter.capture.snaplen`                | integer  | `262144`                          | Captured bytes per packet; range `1..1048576`, unsupported backend requests fail.                          |
 | `hunter.bpf_filter`                     | string   | `""`                              | BPF filter expression for kernel-level packet filtering. See [BPF Filter Reference](bpf-reference.md).     |
 | `hunter.buffer_size`                    | integer  | `10000`                           | Internal packet buffer size (number of packets).                                                           |
@@ -828,6 +829,7 @@ Tap combines local capture with processor capabilities. See [Standalone Mode wit
 | `tap.id`                       | string   | `""`      | Tap node identifier.                                                                                      |
 | `tap.tap_id`                   | string   | `""`      | Alias for `tap.id`.                                                                                       |
 | `tap.interfaces`               | list     | `["any"]` | Network interfaces to capture from.                                                                       |
+| `tap.offline.files` | list | `[]` | Ordered literal file paths; preserves duplicates. Flag `--read-file`, environment `LIPPYCAT_TAP_OFFLINE_FILES` (CSV). |
 | `tap.bpf_filter`               | string   | `""`      | BPF filter expression.                                                                                    |
 | `tap.buffer_size`              | integer  | `10000`   | Internal packet buffer size.                                                                              |
 | `tap.sip_buffer_size`          | integer  | `0`       | SIP priority-lane capacity; `0` automatically matches `tap.buffer_size`.                                  |

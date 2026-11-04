@@ -18,6 +18,7 @@ import (
 // the other fields; applying a candidate never replaces that composed filter.
 type hunterCommonConfig struct {
 	ID                         string
+	OfflineFiles               []string
 	Interfaces                 []string
 	BPFFilter                  string
 	TLSCertFile                string
@@ -80,6 +81,17 @@ func bindHunterCommonSettings(v *viper.Viper, flags *pflag.FlagSet) error {
 	if err := v.BindEnv(hunterInterfacesSetting.Key, hunterInterfacesSetting.Environment); err != nil {
 		return fmt.Errorf("bind hunter.interfaces environment: %w", err)
 	}
+	if flags != nil && flags.Lookup(hunterOfflineFilesSetting.Flag) != nil {
+		if err := v.BindPFlag(hunterOfflineFilesSetting.Key, flags.Lookup(hunterOfflineFilesSetting.Flag)); err != nil {
+			return fmt.Errorf("bind offline file flag: %w", err)
+		}
+	}
+	if err := v.BindEnv(hunterOfflineFilesSetting.Key, hunterOfflineFilesSetting.Environment); err != nil {
+		return fmt.Errorf("bind offline file environment: %w", err)
+	}
+	if err := v.BindEnv(hunterOfflineAdmissionEnabled.Key, hunterOfflineAdmissionEnabled.Environment); err != nil {
+		return fmt.Errorf("bind RTP admission environment: %w", err)
+	}
 	return nil
 }
 
@@ -100,16 +112,28 @@ func resolveHunterCommonConfig(v *viper.Viper, flags *pflag.FlagSet) (hunterComm
 		}
 		*field.destination = value
 	}
-	names, err := hunterInterfacesSetting.Resolve(v, flags)
+	files, err := hunterOfflineSourceSettings().Resolve(v, flags)
 	if err != nil {
 		return hunterCommonConfig{}, err
 	}
-	c.Interfaces, err = capture.NormalizeLiveInterfaceNames(names)
-	if err != nil {
-		return hunterCommonConfig{}, err
+	c.OfflineFiles = files
+	if len(files) > 0 {
+		if err := validateHunterOfflineAdmission(v, flags); err != nil {
+			return hunterCommonConfig{}, err
+		}
 	}
-	if len(c.Interfaces) == 0 {
-		return hunterCommonConfig{}, fmt.Errorf("hunter.interfaces must contain at least one interface")
+	if len(files) == 0 {
+		names, err := hunterInterfacesSetting.Resolve(v, flags)
+		if err != nil {
+			return hunterCommonConfig{}, err
+		}
+		c.Interfaces, err = capture.NormalizeLiveInterfaceNames(names)
+		if err != nil {
+			return hunterCommonConfig{}, err
+		}
+		if len(c.Interfaces) == 0 {
+			return hunterCommonConfig{}, fmt.Errorf("hunter.interfaces must contain at least one interface")
+		}
 	}
 	// Empty profiles retain the established defaults. Whitespace is meaningful;
 	// only the existing case and profile hyphen normalization is applied.
@@ -153,6 +177,9 @@ func resolveHunterCommonConfig(v *viper.Viper, flags *pflag.FlagSet) (hunterComm
 	if c.ForwardMode == "events" && c.EventDeliveryProfile == "reliable" && c.EventSpoolDir == "" {
 		return hunterCommonConfig{}, fmt.Errorf("hunter.events.spool.dir must be non-empty for reliable event delivery")
 	}
+	if len(c.OfflineFiles) > 0 && (c.ForwardMode != "packets" || c.PacketDeliveryProfile != "reliable") {
+		return hunterCommonConfig{}, fmt.Errorf("hunter.offline.files currently requires reliable packet delivery in packet mode; file input does not change the delivery profile")
+	}
 	var priorityErr error
 	c.SIPPriority, priorityErr = resolveHunterSIPPriorityConfig(v, flags)
 	if priorityErr != nil {
@@ -165,6 +192,7 @@ func (c hunterCommonConfig) apply(config *hunter.Config) {
 	config.SIPPriority = c.SIPPriority.Clone()
 	config.HunterID = c.ID
 	config.Interfaces = append([]string(nil), c.Interfaces...)
+	config.OfflineFiles = append([]string(nil), c.OfflineFiles...)
 	config.TLSCertFile, config.TLSKeyFile, config.TLSCAFile = c.TLSCertFile, c.TLSKeyFile, c.TLSCAFile
 	config.ForwardMode, config.EventDeliveryProfile = c.ForwardMode, c.EventDeliveryProfile
 	config.EventSpoolDir, config.EventSpoolExhaustionPolicy = c.EventSpoolDir, c.EventSpoolExhaustionPolicy

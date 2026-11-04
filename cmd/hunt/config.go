@@ -164,6 +164,14 @@ func buildHunterConfigChecked(spec hunterConfigSpec, candidates ...hunterCommonC
 	if err != nil {
 		return hunter.Config{}, err
 	}
+	if len(config.OfflineFiles) > 0 {
+		if config.EventFallbackToPackets {
+			return hunter.Config{}, fmt.Errorf("hunter.offline.files requires packet mode without event fallback")
+		}
+		// Source selection rejected every explicit live-only setting. These
+		// values can therefore only be omitted live defaults.
+		config.Interfaces, config.Promiscuous, config.Snaplen = nil, nil, 0
+	}
 	endpoints, selection, err := failover.Resolve(viper.GetViper(), eventPolicyFlags, "hunter", "hunter.processor_addr", "processor")
 	if err != nil {
 		return hunter.Config{}, err

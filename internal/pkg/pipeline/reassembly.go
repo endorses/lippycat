@@ -174,14 +174,21 @@ func (e *ReassemblyEngine) flushOlder() {
 	if e.closed {
 		return
 	}
-	base := e.cfg.Clock.Now()
 	e.agingMu.Lock()
-	if e.captureTimeAging && !e.latestCaptureTime.IsZero() {
-		base = e.latestCaptureTime
+	defer e.agingMu.Unlock()
+	if e.captureTimeAging {
+		e.flushReplayOlder()
+		return
 	}
-	e.agingMu.Unlock()
-	cutoff := base.Add(-e.cfg.IdleTimeout)
+	cutoff := e.cfg.Clock.Now().Add(-e.cfg.IdleTimeout)
 	e.flushOlderThan(cutoff)
+}
+
+// The native API compares strictly before its cutoff. Advance by one nanosecond
+// to retire replay state at its inclusive idle deadline without changing any
+// packet or callback timestamp.
+func (e *ReassemblyEngine) flushReplayOlder() {
+	e.flushOlderThan(e.latestCaptureTime.Add(-e.cfg.IdleTimeout).Add(time.Nanosecond))
 }
 
 // FlushOlderThan synchronously releases queued bytes and closes streams older
@@ -264,6 +271,17 @@ func (e *ReassemblyEngine) AssembleWithContext(env *PacketEnvelope, ac reassembl
 	if e.closed {
 		return ErrReassemblyClosed
 	}
+	if env.Source.Kind == SourcePCAPReplay {
+		// Keep expiry and admission in record order. Periodic maintenance must
+		// not race between the high-water update and this record's assembly.
+		e.agingMu.Lock()
+		defer e.agingMu.Unlock()
+		if !e.captureTimeAging || env.CaptureTime.After(e.latestCaptureTime) {
+			e.latestCaptureTime = env.CaptureTime
+		}
+		e.captureTimeAging = true // Availability is independent of time.Time's zero value.
+		e.flushReplayOlder()
+	}
 	netFlow := packet.NetworkLayer().NetworkFlow()
 	shard := e.shards[FlowShard(netFlow, tcp.TransportFlow(), len(e.shards))]
 	if ac == nil {
@@ -271,14 +289,6 @@ func (e *ReassemblyEngine) AssembleWithContext(env *PacketEnvelope, ac reassembl
 	} else {
 		shard.AssembleWithContext(netFlow, tcp, ac)
 	}
-	e.agingMu.Lock()
-	if env.CaptureTime.After(e.latestCaptureTime) {
-		e.latestCaptureTime = env.CaptureTime
-	}
-	if env.Source.Kind == SourcePCAPReplay {
-		e.captureTimeAging = true
-	}
-	e.agingMu.Unlock()
 	env.Stages = env.Stages.With(StageReassembled)
 	return nil
 }
@@ -295,11 +305,6 @@ func (e *ReassemblyEngine) AssembleTCP(netFlow gopacket.Flow, tcp *layers.TCP, t
 		return ErrReassemblyClosed
 	}
 	e.shards[FlowShard(netFlow, tcp.TransportFlow(), len(e.shards))].Assemble(netFlow, tcp, ts)
-	e.agingMu.Lock()
-	if ts.After(e.latestCaptureTime) {
-		e.latestCaptureTime = ts
-	}
-	e.agingMu.Unlock()
 	return nil
 }
 

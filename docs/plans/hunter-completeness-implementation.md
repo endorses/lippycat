@@ -5456,3 +5456,31 @@ suites pass. `make manual-check manual` passes, including 47 manual checks and
 all three editions; Catalan and German each cover all 6217 current messages.
 Rendered examples and anchors were reviewed. No new live-capture, CUDA or native
 Windows qualification is claimed. Plan status: 138 checked, 153 open.
+
+### Replay TCP expiry before record admission
+
+The shared pipeline reassembly engine now advances its replay capture-time
+high-water mark and expires idle TCP generations before admitting the current
+TCP record. Expiry is inclusive at the configured idle deadline. The native
+strict-before cutoff is adjusted internally without modifying original packet
+or callback timestamps. An explicit availability state admits valid zero and
+pre-year-one timestamps; backward records cannot lower the replay clock.
+
+Replay admission and periodic maintenance serialize clock/expiry changes before
+native shard access. Maintenance uses the established capture high-water mark;
+wall waits and cancellation do not age accepted replay state. Live maintenance
+retains its existing wall-clock behavior, and explicit close finalizes retained
+stream contributions once.
+
+[Replay generation tests](../../internal/pkg/pipeline/reassembly_replay_test.go)
+cover exact deadlines, late same-tuple continuation, queued gap-tail ownership,
+backward timestamps, zero/pre-year-one clocks and maintenance cancellation/EOF.
+The full pipeline suite passes normally and with three race repetitions. Review
+found no remaining issue. The broader coherent replay-clock and before-every-
+record requirements remain open: BPF-excluded/non-TCP clock progress, detector,
+media, SMS and mail owners still need ordered clock integration. Optional pacing
+and repeated-pass runtime reset remain open.
+
+Final `make test build-matrix verify-no-li` passes with `-p=2` and the
+read-only committed-event-API overlay, including all-tag/LI tests, integration
+tests, supported non-CUDA partitions, vet and LI exclusion.

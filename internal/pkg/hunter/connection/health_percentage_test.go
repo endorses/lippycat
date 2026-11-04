@@ -46,6 +46,7 @@ func TestHealthReportedDropHeuristicCannotWrapHealthy(t *testing.T) {
 		{0, math.MaxUint64, management.HunterStatus_STATUS_HEALTHY},
 	} {
 		manager := &Manager{ctx: context.Background(), statsCollector: &mockStatsCollector{captured: test.captured, dropped: test.dropped}}
+		manager.setSelection("connected", "", "")
 		require.Equal(t, test.want, manager.calculateStatus())
 	}
 }

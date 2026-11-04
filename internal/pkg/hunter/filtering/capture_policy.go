@@ -73,8 +73,32 @@ func (m *Manager) EffectiveCapturePolicy() []byte {
 	return append([]byte(nil), lease.encoded...)
 }
 
+// CaptureAuthorityStatus is a detached diagnostic snapshot. Allowed reports
+// current eligibility, not a new grant or a renewal. Reason contains only a
+// fixed local diagnostic code, never signed policy bytes or source identities.
+type CaptureAuthorityStatus struct {
+	Required bool
+	Allowed  bool
+	Reason   string
+}
+
+// CaptureAuthorityStatus observes the installed lease without advancing its
+// wall-clock watermark, latching a clock fault, renewing its monotonic deadline,
+// or changing selection ownership. Admission and verified policy installation
+// retain ownership of those writes.
+func (m *Manager) CaptureAuthorityStatus(now time.Time) CaptureAuthorityStatus {
+	if m.sharedPolicy == nil || m.sharedPolicy.config.Owner != "li" {
+		return CaptureAuthorityStatus{Allowed: true, Reason: "not_required"}
+	}
+	lease := &m.sharedPolicy.lease
+	lease.mu.Lock()
+	defer lease.mu.Unlock()
+	return evaluateCaptureAuthority(lease, m.hunterID, now)
+}
+
 // CaptureAllowed applies only to explicitly selected LI-owned policy. Normal
-// local/shared packet capture has no interception lease requirement.
+// local/shared packet capture has no interception lease requirement. Admission
+// advances the wall watermark and makes observed clock rollback sticky.
 func (m *Manager) CaptureAllowed(now time.Time) bool {
 	if m.sharedPolicy == nil || m.sharedPolicy.config.Owner != "li" {
 		return true
@@ -91,6 +115,24 @@ func (m *Manager) CaptureAllowed(now time.Time) bool {
 		return false
 	}
 	lease.lastWall = wall
+	return evaluateCaptureAuthority(lease, m.hunterID, now).Allowed
+}
+
+// The caller holds lease.mu. This shared evaluation is deliberately read-only.
+func evaluateCaptureAuthority(lease *capturePolicyLease, hunterID string, now time.Time) CaptureAuthorityStatus {
+	blocked := func(reason string) CaptureAuthorityStatus {
+		return CaptureAuthorityStatus{Required: true, Reason: reason}
+	}
+	if lease.snapshot == nil {
+		return blocked("awaiting_policy")
+	}
+	if lease.fault {
+		return blocked("authority_fault")
+	}
+	wall := now.UnixNano()
+	if wall < lease.lastWall {
+		return blocked("clock_regression")
+	}
 	policy := lease.snapshot
 	hasApplicableFilter := false
 	for _, filter := range policy.Filters {
@@ -102,7 +144,7 @@ func (m *Manager) CaptureAllowed(now time.Time) bool {
 			break
 		}
 		for _, source := range filter.TargetHunters {
-			if source == m.hunterID {
+			if source == hunterID {
 				hasApplicableFilter = true
 				break
 			}
@@ -114,7 +156,7 @@ func (m *Manager) CaptureAllowed(now time.Time) bool {
 				continue
 			}
 			for _, scope := range grant.Scopes {
-				if scope != nil && scope.HunterId == m.hunterID {
+				if scope != nil && scope.HunterId == hunterID {
 					hasApplicableFilter = true
 					break
 				}
@@ -122,12 +164,18 @@ func (m *Manager) CaptureAllowed(now time.Time) bool {
 		}
 	}
 	if !hasApplicableFilter {
-		return false
+		return blocked("no_applicable_authority")
 	}
-	if wall < policy.ValidFromNs || wall >= policy.ValidUntilNs || !now.Before(lease.deadline) {
-		return false
+	if wall < policy.ValidFromNs || wall >= policy.ValidUntilNs {
+		return blocked("outside_validity")
 	}
-	return lease.connected || policy.AllowOfflineCapture
+	if !now.Before(lease.deadline) {
+		return blocked("lease_expired")
+	}
+	if !lease.connected && !policy.AllowOfflineCapture {
+		return blocked("disconnected")
+	}
+	return CaptureAuthorityStatus{Required: true, Allowed: true, Reason: "allowed"}
 }
 
 func (m *Manager) PolicyDisconnected() {

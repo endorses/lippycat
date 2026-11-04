@@ -86,7 +86,7 @@ func (h *TUIEventHandler) OnHunterStatus(hunters []types.HunterInfo, processorID
 		// Convert to components.HunterInfo (which is now an alias)
 		// and send as HunterStatusMsg
 		h.program.Send(HunterStatusMsg{
-			Hunters:           types.CloneHunterDetectorSnapshots(hunters),
+			Hunters:           types.CloneHunterTelemetrySnapshots(hunters),
 			ProcessorID:       processorID,
 			ProcessorStatus:   processorStatus,
 			ProcessorAddr:     processorAddr,

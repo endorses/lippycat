@@ -113,7 +113,8 @@ func TestHunterRegistration(t *testing.T) {
 		if h.ID == "hunter-1" {
 			found = true
 			assert.Equal(t, []string{"eth0", "wlan0"}, h.Interfaces)
-			assert.Equal(t, management.HunterStatus_STATUS_HEALTHY, h.Status)
+			assert.Equal(t, management.HunterStatus_STATUS_WARNING, h.Status, "registration awaits a source health report")
+			assert.False(t, h.StatsReported)
 			break
 		}
 	}

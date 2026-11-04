@@ -5537,3 +5537,67 @@ fixture or acceptance checks. Full affected producer and consumer race suites
 also passed. No live-capture, CUDA or native Windows qualification is claimed.
 The two broad parent requirements remain open; plan status stays at 138 checked
 and 153 open.
+
+### Lifecycle health, pure authority observation and remote diagnostics
+
+Hunter health now gives latched terminal/source faults precedence over stopping,
+and stopping precedence over recoverable readiness/authority/pressure warnings.
+Idle, connecting, negotiating, retry/cooldown, waiting and unknown states do not
+manufacture healthy readiness. Connected hunters must also observe actual source
+activation before reporting healthy; production uses the capture owner's atomic
+capture epoch without acquiring its lifecycle lock. A source reopen clears prior
+activation before provider/open work, while duplicate-active startup refusal
+retains the current epoch. Finite EOF is not converted into a source fault.
+
+`CaptureAuthorityStatus` shares the installed-lease eligibility predicate with
+capture admission but only reads it. It reports fixed diagnostic codes and never
+renews deadlines, advances the wall watermark, latches rollback faults, changes
+selection ownership or returns policy content. Expired/not-yet-valid authority,
+missing applicable grants, disconnect without offline rights and clock faults
+produce recoverable warning health. An installed signed renewal may recover a
+nonterminal block; it cannot clear an independent terminal/source failure.
+Existing capture-admission watermark and sticky-clock-fault writes stay intact.
+
+Processor registration and connection topology events begin at WARNING pending
+an actual source health report. Health-bearing heartbeats remain independent of
+optional statistics. Status changes immediately refresh aggregate health even
+when filter counts stay unchanged. Re-registration resets the observation
+lifetime; stale topology events preserve the actual previous status.
+
+The existing `ProcessorSelectionStatus` field previously stopped at production:
+processor storage and status/topology projections discarded it. It now travels
+through detached heartbeat storage, management status/topology, JSON, remote
+conversion and TUI snapshots, including an owned candidate list and unknown
+additive fields. No-stats heartbeats preserve the previous details; explicit new
+legacy stats clear unavailable selection details. No new wire field or enum
+value is introduced; the WARNING comment now reflects its broader existing use.
+
+Remote Statistics shows reported health separately from connection state,
+reason and active/attempt endpoints. It preserves stopping/error reports,
+sanitizes and bounds received text, and distinguishes unavailable selection
+from an explicitly reported unknown state. `Awaiting source statistics` is
+separate from health: a heartbeat without counters can still report health.
+Transport details do not prove source activation or current authorization.
+
+Focused tests cover blocked actual capture start/reopen with nonblocking health
+polling, exact authority/grant/wall/monotonic boundaries, repeated read-only
+observations, actual signed expiry/renewal, terminal/source precedence,
+registration/report/stale lifetimes and immutable telemetry snapshots. Actual
+heartbeat RPCs reach status and topology JSON with pending, healthy, error,
+warning and stopping states; topology and remote conversions retain owned
+selection details. Operator documentation and English/Catalan/German manuals
+explain the new meanings. `make manual-check manual` passes with 47 checks and
+6223 translated messages per catalog; rendered changed pages were reviewed.
+
+The broad health/publication requirements remain open for fencing stale
+heartbeat generations, finite-drain status and remote authority/cause diagnostics.
+This increment does not claim that a stale heartbeat can prove a replacement
+source's health or that all remaining telemetry fields are published.
+
+Final `make test build-matrix verify-no-li` passes with `-p=2` and the read-only
+committed-event-API overlay: all-tag and LI tests, integration tests, supported
+non-CUDA roles, vet and LI implementation exclusion. Full affected producer,
+capture, processor, status-client, remote, shared-type and TUI race suites pass;
+focused hunter terminal/source wiring also passes under the race detector.
+No live-capture, CUDA or native Windows qualification is claimed. The broad
+parent requirements remain open; plan status is 138 checked and 153 open.

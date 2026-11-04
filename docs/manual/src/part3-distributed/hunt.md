@@ -168,6 +168,10 @@ Packets outside the selected width are rejected. Ordinary forwarding counts thes
 
 A terminal hunter capture, producer, storage or setup failure preserves its first cause before shutdown begins. The hunter returns that cause after capture, workers and stores finish cleanup. Later failures or healthy processor acknowledgements do not clear it. Any heartbeat still sent reports `ERROR` ahead of `STOPPING` or queue/drop warnings.
 
+A newly registered hunter starts at `WARNING` pending a source health report. Not-connected, idle, connecting, negotiating, retrying, waiting and unknown producer states remain `WARNING` until ready. A terminal or source fault has highest priority as `ERROR`; otherwise cancellation or a stopping/stopped producer reports `STOPPING`. Only a connected producer with permitted capture authority proceeds to the existing pressure/drop checks and `HEALTHY` status.
+
+`WARNING` can also mean blocked capture authority while transport remains connected. An expired required authority produces a recoverable warning without canceling the run, latching a terminal failure or renewing authorization. A freshly accepted policy can restore readiness. A warning therefore does not by itself establish queue overload.
+
 Committed losses under configured retention policies and ordinary user cancellation are nonfatal. Cancellation during a policy transition is benign only when no storage failure accompanies it. Terminal event-sink faults and live event-producer sequence exhaustion stop the run. Sequences never wrap and identities are never fabricated; the final valid identity remains eligible to drain.
 
 A capture read failure after readiness preserves its source and original backend cause, cancels peer readers, and returns after reader cleanup joins. Live reader EOF is a fault; offline EOF and intentional cancellation are benign. Capture errors expose safe source and operation text without including backend diagnostic text. Tap preserves the same checked cause, and the generic live `sniff` command reports checked capture failures to its caller.

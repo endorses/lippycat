@@ -680,8 +680,14 @@ func (h *Hunter) Start(ctx context.Context) (runErr error) {
 	// Create and start connection manager (handles initial connect and reconnections)
 	h.connectionManager = connection.New(
 		connection.Config{
-			HasTerminalFault:   h.hasTerminalFault,
-			HasSourceFault:     h.hasFiniteSourceFault,
+			HasTerminalFault: h.hasTerminalFault,
+			HasSourceFault:   h.hasFiniteSourceFault,
+			CaptureActivated: func() bool {
+				return h.captureManager.ActiveCaptureEpoch() != ""
+			},
+			CaptureAuthorityAllowed: func(now time.Time) bool {
+				return h.filterManager.CaptureAuthorityStatus(now).Allowed
+			},
 			OnTerminalError:    h.failTerminal,
 			APIKey:             h.config.APIKey,
 			OpenPacketStream:   h.reliablePacketStreamFactory(),

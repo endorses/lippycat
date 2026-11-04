@@ -2326,7 +2326,7 @@ func TestListAvailableHunters(t *testing.T) {
 			expectHunters: 10,
 		},
 		{
-			name: "hunters with different status",
+			name: "registered hunter awaits health report",
 			setupHunters: func(p *Processor) {
 				ctx := context.Background()
 
@@ -2350,8 +2350,8 @@ func TestListAvailableHunters(t *testing.T) {
 				require.Len(t, resp.Hunters, 1)
 
 				hunter := resp.Hunters[0]
-				// Status should be set (STATUS_HEALTHY by default)
-				assert.Equal(t, management.HunterStatus_STATUS_HEALTHY, hunter.Status)
+				// Registration alone does not establish source readiness.
+				assert.Equal(t, management.HunterStatus_STATUS_WARNING, hunter.Status)
 			},
 			expectHunters: 1,
 		},

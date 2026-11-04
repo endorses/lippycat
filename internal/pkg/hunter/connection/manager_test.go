@@ -449,6 +449,7 @@ func TestCalculateStatus_Healthy(t *testing.T) {
 		},
 	}
 
+	manager.setSelection("connected", "", "")
 	status := manager.calculateStatus()
 	assert.Equal(t, management.HunterStatus_STATUS_HEALTHY, status)
 }
@@ -466,6 +467,7 @@ func TestCalculateStatus_HighDropRate(t *testing.T) {
 		},
 	}
 
+	manager.setSelection("connected", "", "")
 	status := manager.calculateStatus()
 	assert.Equal(t, management.HunterStatus_STATUS_WARNING, status)
 }
@@ -485,6 +487,7 @@ func TestCalculateStatus_Stopping(t *testing.T) {
 		},
 	}
 
+	manager.setSelection("connected", "", "")
 	status := manager.calculateStatus()
 	assert.Equal(t, management.HunterStatus_STATUS_STOPPING, status)
 }
@@ -502,6 +505,7 @@ func TestCalculateStatus_NoStats(t *testing.T) {
 		},
 	}
 
+	manager.setSelection("connected", "", "")
 	status := manager.calculateStatus()
 	assert.Equal(t, management.HunterStatus_STATUS_HEALTHY, status)
 }
@@ -533,6 +537,7 @@ func TestCalculateStatusUsesAggregatePacketBufferCapacity(t *testing.T) {
 	// 8% of
 	// the configured aggregate capacity. Mixing those units produced a false
 	// warning when the SIP override was larger than the regular lane.
+	manager.setSelection("connected", "", "")
 	require.Equal(t, management.HunterStatus_STATUS_HEALTHY, manager.calculateStatus())
 }
 

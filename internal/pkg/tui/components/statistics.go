@@ -102,6 +102,7 @@ type ExportStatsMsg struct {
 
 // HunterContribution represents a hunter's contribution to overall traffic.
 type HunterContribution struct {
+	ProcessorSelection           *management.ProcessorSelectionStatus
 	Detector                     *management.DetectorTelemetry
 	StatsUnavailable             bool
 	SourceStatsReported          *bool
@@ -542,7 +543,7 @@ func (s *StatisticsView) UpdateDistributedStats(hunters []HunterInfo, processors
 }
 
 func statisticsHunterSnapshot(hunters []HunterInfo) []HunterInfo {
-	snapshot := types.CloneHunterDetectorSnapshots(hunters)
+	snapshot := types.CloneHunterTelemetrySnapshots(hunters)
 	for i := range snapshot {
 		if reported := snapshot[i].SourceStatsReported; reported != nil {
 			value := *reported
@@ -672,6 +673,8 @@ func (s *StatisticsView) prepareDistributedStats() {
 		case 2: // HUNTER_ERROR
 			statusStr = "error"
 			ds.ErrorHunters++
+		case 3: // HUNTER_STOPPING
+			statusStr = "stopping"
 		default:
 			statusStr = "unknown"
 		}
@@ -701,6 +704,7 @@ func (s *StatisticsView) prepareDistributedStats() {
 			Hostname:                     hunter.Hostname,
 			ProcessorAddr:                hunter.ProcessorAddr,
 			Status:                       statusStr,
+			ProcessorSelection:           types.CloneProcessorSelection(hunter.ProcessorSelection),
 			PacketsCaptured:              hunter.PacketsCaptured,
 			PacketsForwarded:             hunter.PacketsForwarded,
 			PacketsDropped:               hunter.PacketsDropped,
@@ -2300,6 +2304,8 @@ func (s *StatisticsView) renderDistributedSubView() string {
 	}
 	result.WriteString("\n\n")
 
+	result.WriteString(s.renderHunterHealth())
+	result.WriteString("\n")
 	result.WriteString(s.renderHunterStageLosses())
 	result.WriteString("\n")
 	result.WriteString(s.renderHunterDetectorDiagnostics())

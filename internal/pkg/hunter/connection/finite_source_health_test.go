@@ -16,6 +16,7 @@ func TestFiniteSourceFaultHealthDoesNotCancelDeliveryConnection(t *testing.T) {
 	defer cancel()
 	var sourceFault atomic.Bool
 	m := &Manager{ctx: ctx, config: Config{HasSourceFault: sourceFault.Load}, statsCollector: &mockStatsCollector{captured: 100}}
+	m.setSelection("connected", "", "")
 	require.Equal(t, management.HunterStatus_STATUS_HEALTHY, m.calculateStatus())
 	sourceFault.Store(true)
 	require.Equal(t, management.HunterStatus_STATUS_ERROR, m.calculateStatus())

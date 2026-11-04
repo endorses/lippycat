@@ -25,6 +25,7 @@ func TestTerminalFaultHealthPrecedesCancellationAndPressure(t *testing.T) {
 			defer cancel()
 			var fault atomic.Bool
 			m := &Manager{ctx: ctx, config: Config{HasTerminalFault: fault.Load}, statsCollector: &mockStatsCollector{captured: 100, dropped: drops}}
+			m.setSelection("connected", "", "")
 			fault.Store(true)
 			require.Equal(t, management.HunterStatus_STATUS_ERROR, m.calculateStatus())
 			fault.Store(false)
@@ -78,6 +79,7 @@ func TestHealthyHeartbeatAcknowledgementsCannotEraseTerminalFault(t *testing.T) 
 	ticks := make(chan time.Time)
 	var fault atomic.Bool
 	m := &Manager{ctx: ctx, connCtx: ctx, config: Config{HunterID: "edge", HasTerminalFault: fault.Load}, statsCollector: &mockStatsCollector{captured: 100}, filterManager: &mockFilterManager{}, mgmtClient: management.NewManagementServiceClient(conn), heartbeatTicks: ticks}
+	m.setSelection("connected", "", "")
 	m.connWg.Add(1)
 	go m.sendHeartbeats()
 	t.Cleanup(func() { cancel(); m.connWg.Wait() })

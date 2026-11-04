@@ -76,7 +76,7 @@ type HunterStatus int32
 const (
 	// Hunter is capturing and forwarding normally
 	HunterStatus_STATUS_HEALTHY HunterStatus = 0
-	// Hunter is capturing but buffer is filling up
+	// Hunter is not ready, capture authority is blocked, or resource/drop pressure is elevated
 	HunterStatus_STATUS_WARNING HunterStatus = 1
 	// Hunter has errors or stopped capturing
 	HunterStatus_STATUS_ERROR HunterStatus = 2

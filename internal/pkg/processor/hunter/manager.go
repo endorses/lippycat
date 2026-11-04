@@ -17,6 +17,7 @@ type TopologyPublisher interface {
 
 // ConnectedHunter represents a connected hunter node
 type ConnectedHunter struct {
+	ProcessorSelection            *management.ProcessorSelectionStatus
 	StatsReported                 bool // A stats-bearing heartbeat was observed since registration.
 	admission                     *management.MediaAdmissionStatus
 	ID                            string
@@ -160,8 +161,8 @@ func (m *Manager) Register(hunterID, hostname string, interfaces []string, capab
 		Interfaces:              interfaces,
 		Capabilities:            capabilities,
 		ConnectedAt:             now,
-		LastHeartbeat:           now, // Initialize to connection time so stale detection works
-		Status:                  management.HunterStatus_STATUS_HEALTHY,
+		LastHeartbeat:           now,                                    // Initialize to connection time so stale detection works
+		Status:                  management.HunterStatus_STATUS_WARNING, // Registration does not prove source readiness.
 		ForwardingMode:          contract.Mode,
 		EventAPIMajor:           contract.EventAPIMajor,
 		EventKinds:              append([]int32(nil), contract.EventKinds...),
@@ -175,7 +176,7 @@ func (m *Manager) Register(hunterID, hostname string, interfaces []string, capab
 
 	m.mu.Unlock() // Release lock before callback
 
-	// Trigger stats update for registrations (including reconnects, which reset ERROR→HEALTHY)
+	// Registrations, including reconnects, await a fresh source heartbeat.
 	if shouldTriggerCallback {
 		m.onStatsChanged()
 	}
@@ -193,7 +194,7 @@ func (m *Manager) Register(hunterID, hostname string, interfaces []string, capab
 						SourceStatsReported: proto.Bool(false),
 						Hostname:            hostname,
 						RemoteAddr:          "", // Will be set by the processor when receiving registration
-						Status:              management.HunterStatus_STATUS_HEALTHY,
+						Status:              management.HunterStatus_STATUS_WARNING,
 						Interfaces:          interfaces,
 						Capabilities:        capabilities,
 					},
@@ -275,6 +276,10 @@ func (m *Manager) UpdateHeartbeat(hunterID string, timestampNs int64, status man
 			} else {
 				hunter.admission = proto.Clone(stats.RtpEbpf).(*management.MediaAdmissionStatus)
 			}
+			hunter.ProcessorSelection = nil
+			if stats.ProcessorSelection != nil {
+				hunter.ProcessorSelection = proto.Clone(stats.ProcessorSelection).(*management.ProcessorSelectionStatus)
+			}
 			if stats.Detector == nil {
 				hunter.Detector = nil
 			} else {
@@ -302,10 +307,10 @@ func (m *Manager) UpdateHeartbeat(hunterID string, timestampNs int64, status man
 
 	m.mu.Unlock() // Release lock BEFORE calling callback to avoid deadlock
 
-	// Update aggregated stats immediately if filter count changed
+	// Update aggregated health and filter stats immediately when either changes.
 	// IMPORTANT: Callback is called AFTER releasing the lock because it may
 	// call back into GetHealthStats() which needs to acquire the read lock.
-	if statsChanged && m.onStatsChanged != nil {
+	if (statsChanged || statusChanged) && m.onStatsChanged != nil {
 		m.onStatsChanged()
 	}
 
@@ -400,6 +405,9 @@ func (m *Manager) GetAll(filterID string) []*ConnectedHunter {
 		if hunter.Capabilities != nil {
 			snapshot.Capabilities = proto.Clone(hunter.Capabilities).(*management.HunterCapabilities)
 		}
+		if hunter.ProcessorSelection != nil {
+			snapshot.ProcessorSelection = proto.Clone(hunter.ProcessorSelection).(*management.ProcessorSelectionStatus)
+		}
 		if hunter.Detector != nil {
 			snapshot.Detector = proto.Clone(hunter.Detector).(*management.DetectorTelemetry)
 		}
@@ -440,7 +448,11 @@ func (m *Manager) MarkStale(staleThreshold time.Duration) int {
 
 	now := time.Now().UnixNano()
 	staleCount := 0
-	staleHunters := make([]string, 0) // Track hunters that became stale for topology updates
+	type staleHunter struct {
+		id        string
+		oldStatus management.HunterStatus
+	}
+	staleHunters := make([]staleHunter, 0)
 
 	for hunterID, hunter := range m.hunters {
 		if hunter.LastHeartbeat > 0 {
@@ -451,9 +463,10 @@ func (m *Manager) MarkStale(staleThreshold time.Duration) int {
 					logger.Warn("Hunter heartbeat timeout",
 						"hunter_id", hunterID,
 						"last_heartbeat_sec", timeSinceHeartbeat/int64(time.Second))
+					oldStatus := hunter.Status
 					hunter.Status = management.HunterStatus_STATUS_ERROR
 					staleCount++
-					staleHunters = append(staleHunters, hunterID)
+					staleHunters = append(staleHunters, staleHunter{id: hunterID, oldStatus: oldStatus})
 				}
 			}
 		}
@@ -470,22 +483,22 @@ func (m *Manager) MarkStale(staleThreshold time.Duration) int {
 
 	// Publish topology updates for hunters that became stale
 	if m.topologyPublisher != nil {
-		for _, hunterID := range staleHunters {
+		for _, hunter := range staleHunters {
 			m.topologyPublisher.PublishTopologyUpdate(&management.TopologyUpdate{
 				UpdateType:  management.TopologyUpdateType_TOPOLOGY_HUNTER_STATUS_CHANGED,
 				ProcessorId: m.processorID,
 				TimestampNs: now,
 				Event: &management.TopologyUpdate_HunterStatusChanged{
 					HunterStatusChanged: &management.HunterStatusChangedEvent{
-						HunterId:  hunterID,
+						HunterId:  hunter.id,
 						NewStatus: management.HunterStatus_STATUS_ERROR,
-						OldStatus: management.HunterStatus_STATUS_HEALTHY, // Assumption: was healthy before timeout
+						OldStatus: hunter.oldStatus,
 					},
 				},
 			})
 			logger.Debug("Published HUNTER_STATUS_CHANGED topology event",
 				"processor_id", m.processorID,
-				"hunter_id", hunterID,
+				"hunter_id", hunter.id,
 				"new_status", "ERROR",
 				"reason", "heartbeat timeout")
 		}

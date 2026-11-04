@@ -42,6 +42,12 @@ type Config struct {
 	HasTerminalFault func() bool
 	// HasSourceFault reports finite input failure while accepted output drains.
 	HasSourceFault func() bool
+	// CaptureAuthorityAllowed is a pure current-eligibility observation, not
+	// capture admission. A false result is a recoverable health warning.
+	CaptureAuthorityAllowed func(time.Time) bool
+	// CaptureActivated observes source activation without waiting on source
+	// lifecycle locks. Nil preserves the contract of connection-only embedders.
+	CaptureActivated func() bool
 	// OnTerminalError must return promptly without joining connection workers.
 	OnTerminalError  func(error)
 	ProcessorAddr    string
@@ -1236,13 +1242,25 @@ func (m *Manager) sendHeartbeats() {
 
 // calculateStatus determines hunter health status
 func (m *Manager) calculateStatus() management.HunterStatus {
-	// A terminal producer fault survives cancellation and healthy transport.
-	if m.Status().State == "terminal" || m.config.HasTerminalFault != nil && m.config.HasTerminalFault() || m.config.HasSourceFault != nil && m.config.HasSourceFault() {
+	// Independent terminal/source faults outrank graceful stopping and every
+	// recoverable route/authorization state.
+	state := m.Status().State
+	if state == "terminal" || m.config.HasTerminalFault != nil && m.config.HasTerminalFault() || m.config.HasSourceFault != nil && m.config.HasSourceFault() {
 		return management.HunterStatus_STATUS_ERROR
 	}
-	// Check if we're shutting down
-	if m.ctx.Err() != nil {
+	if state == "stopping" || state == "stopped" || m.ctx != nil && m.ctx.Err() != nil {
 		return management.HunterStatus_STATUS_STOPPING
+	}
+	// Registration/transport setup alone is not readiness. Unknown and absent
+	// owner state stay degraded instead of manufacturing a healthy source.
+	if m.ctx == nil || state != "connected" {
+		return management.HunterStatus_STATUS_WARNING
+	}
+	if m.config.CaptureActivated != nil && !m.config.CaptureActivated() {
+		return management.HunterStatus_STATUS_WARNING
+	}
+	if m.config.CaptureAuthorityAllowed != nil && !m.config.CaptureAuthorityAllowed(time.Now()) {
+		return management.HunterStatus_STATUS_WARNING
 	}
 
 	// Check buffer usage
@@ -1260,9 +1278,11 @@ func (m *Manager) calculateStatus() management.HunterStatus {
 	// Preserve the legacy warning heuristic: cumulative reported drops divided
 	// by original capture records. These populations may differ or overlap; this
 	// is not a unique source-packet loss rate. Keep the existing floored >10 rule.
-	captured := m.statsCollector.GetCaptured()
-	if floorPercentExceeds(m.statsCollector.GetDropped(), captured, 10) {
-		return management.HunterStatus_STATUS_WARNING
+	if m.statsCollector != nil {
+		captured := m.statsCollector.GetCaptured()
+		if floorPercentExceeds(m.statsCollector.GetDropped(), captured, 10) {
+			return management.HunterStatus_STATUS_WARNING
+		}
 	}
 
 	return management.HunterStatus_STATUS_HEALTHY

@@ -293,7 +293,7 @@ func (n *NodesView) SetSize(width, height int) {
 
 // SetHunters updates the hunter list and groups by processor
 func (n *NodesView) SetHunters(hunters []HunterInfo) {
-	hunters = types.CloneHunterDetectorSnapshots(hunters)
+	hunters = types.CloneHunterTelemetrySnapshots(hunters)
 	n.hunters = hunters
 
 	// Group hunters by processor address
@@ -327,7 +327,7 @@ func (n *NodesView) SetHunters(hunters []HunterInfo) {
 
 // SetHuntersAndProcessors updates both the hunter list and ensures all processors are shown
 func (n *NodesView) SetHuntersAndProcessors(hunters []HunterInfo, processorAddrs []string) {
-	hunters = types.CloneHunterDetectorSnapshots(hunters)
+	hunters = types.CloneHunterTelemetrySnapshots(hunters)
 	n.hunters = hunters
 
 	// Group hunters by processor address
@@ -399,7 +399,7 @@ func (n *NodesView) SetProcessors(processors []ProcessorInfo) {
 	// Own slices so sorting or subsequent producer mutations cannot change our snapshot.
 	processors = append([]ProcessorInfo(nil), processors...)
 	for i := range processors {
-		processors[i].Hunters = types.CloneHunterDetectorSnapshots(processors[i].Hunters)
+		processors[i].Hunters = types.CloneHunterTelemetrySnapshots(processors[i].Hunters)
 		for j := range processors[i].Hunters {
 			processors[i].Hunters[j].ProcessorAddr = processors[i].Address
 		}

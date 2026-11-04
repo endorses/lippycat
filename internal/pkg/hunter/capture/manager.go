@@ -210,6 +210,10 @@ func (m *Manager) start(dynamicFilters []*management.Filter) error {
 			return errors.New("packet capture is already running")
 		}
 	}
+	// An actual source setup/reopen cannot inherit an older activation while
+	// its provider or handles are still opening. Keep this after the active-run
+	// rejection so a refused duplicate Start cannot erase the live epoch.
+	m.activeCaptureEpoch.Store(nil)
 	names, err := capture.NormalizeLiveInterfaceNames(m.interfaces)
 	if err != nil {
 		return err
@@ -257,8 +261,6 @@ func (m *Manager) start(dynamicFilters []*management.Filter) error {
 	m.activeGeneration = generation
 	m.resultMu.Unlock()
 	m.captureDone = generation.done
-	// Source setup cannot inherit an earlier activation, including on failure.
-	m.activeCaptureEpoch.Store(nil)
 	options := m.captureOptions.Clone()
 	if m.hunterID != "" {
 		options.OnCaptureActivation = func(epoch string) error {

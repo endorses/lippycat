@@ -310,6 +310,7 @@ func (c *Client) convertToHunterInfo(h *management.ConnectedHunter) types.Hunter
 		BatchChannelDrops:            stats.BatchChannelDrops,
 		RetirementDiscards:           stats.GetRetirementDiscards(),
 		RetirementDiscardsKnown:      stats.RetirementDiscards != nil,
+		ProcessorSelection:           types.CloneProcessorSelection(stats.ProcessorSelection),
 		CaptureBufferRegularLen:      stats.CaptureBufferRegularLen,
 		CaptureBufferRegularCapacity: stats.CaptureBufferRegularCapacity,
 		CaptureBufferSIPLen:          stats.CaptureBufferSipLen,

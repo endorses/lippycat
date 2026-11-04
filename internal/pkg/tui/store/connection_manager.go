@@ -117,7 +117,7 @@ func (cm *ConnectionManager) ListProcessors() map[string]*ProcessorConnection {
 func (cm *ConnectionManager) UpdateHunters(processorAddr string, hunters []components.HunterInfo) {
 	cm.mu.Lock()
 	defer cm.mu.Unlock()
-	cm.HuntersByProcessor[processorAddr] = types.CloneHunterDetectorSnapshots(hunters)
+	cm.HuntersByProcessor[processorAddr] = types.CloneHunterTelemetrySnapshots(hunters)
 }
 
 // GetHunters retrieves hunters for a processor
@@ -131,7 +131,7 @@ func (cm *ConnectionManager) GetHunters(processorAddr string) []components.Hunte
 	}
 
 	result := make([]components.HunterInfo, len(hunters))
-	copy(result, types.CloneHunterDetectorSnapshots(hunters))
+	copy(result, types.CloneHunterTelemetrySnapshots(hunters))
 	return result
 }
 
@@ -143,7 +143,7 @@ func (cm *ConnectionManager) GetAllHunters() map[string][]components.HunterInfo 
 	result := make(map[string][]components.HunterInfo, len(cm.HuntersByProcessor))
 	for k, v := range cm.HuntersByProcessor {
 		hunters := make([]components.HunterInfo, len(v))
-		copy(hunters, types.CloneHunterDetectorSnapshots(v))
+		copy(hunters, types.CloneHunterTelemetrySnapshots(v))
 		result[k] = hunters
 	}
 	return result

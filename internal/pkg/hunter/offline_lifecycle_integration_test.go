@@ -232,6 +232,22 @@ func assertFiniteRemoteStatus(t *testing.T, f *finiteHunterFixture, corrupt bool
 	require.NotNil(t, source.GetStats().GetRawPackets())
 	require.EqualValues(t, 1, source.Stats.RawPackets.AckedSequence)
 	require.Zero(t, source.Stats.RawPackets.QueuedRecords)
+	checkDelivery := func(delivery *management.RawPacketDeliveryCounters) {
+		t.Helper()
+		require.NotNil(t, delivery)
+		require.Len(t, delivery.Epoch, 32, "counter epoch is a process-local 128-bit token")
+		require.EqualValues(t, 1, delivery.BatchSendAttempts)
+		require.EqualValues(t, 3, delivery.PacketProductSendAttempts)
+		require.EqualValues(t, 1, delivery.AcknowledgedBatches)
+		require.EqualValues(t, 3, delivery.AcknowledgedPacketProducts)
+		require.Zero(t, delivery.RepeatBatchSendAttempts)
+		require.Zero(t, delivery.RepeatPacketProductSendAttempts)
+		require.Zero(t, delivery.UnclassifiedBatchSendAttempts)
+		require.Zero(t, delivery.UnclassifiedPacketProductSendAttempts)
+		require.Zero(t, delivery.LossSendAttempts)
+		require.False(t, delivery.Saturated)
+	}
+	checkDelivery(source.Stats.RawPackets.Delivery)
 	encoded, err := statusclient.HunterToJSON(source, false)
 	require.NoError(t, err)
 	var diagnostic statusclient.HunterJSON
@@ -240,12 +256,14 @@ func assertFiniteRemoteStatus(t *testing.T, f *finiteHunterFixture, corrupt bool
 	require.NotNil(t, diagnostic.SourceStatsReported)
 	require.True(t, *diagnostic.SourceStatsReported)
 	require.EqualValues(t, 3, diagnostic.Stats.PacketsCaptured)
+	checkDelivery(diagnostic.Stats.RawPackets.Delivery)
 	topology, err := f.receiver.GetTopology(t.Context(), &management.TopologyRequest{})
 	require.NoError(t, err)
 	require.Len(t, topology.GetProcessor().GetHunters(), 1)
 	require.Equal(t, want, topology.Processor.Hunters[0].Status)
 	require.True(t, topology.Processor.Hunters[0].GetSourceStatsReported())
 	require.EqualValues(t, 3, topology.Processor.Hunters[0].GetStats().GetPacketsCaptured())
+	checkDelivery(topology.Processor.Hunters[0].GetStats().GetRawPackets().GetDelivery())
 }
 
 func TestFiniteHunterWaitsForFinalStatusAcknowledgement(t *testing.T) {

@@ -136,6 +136,12 @@ type Result struct {
 	Losses                     LossCoverage
 }
 
+// AckOutcome reports a newly committed custody transition independently of
+// cleanup errors. Repeated receipts and uncertain writes never advance it.
+type AckOutcome struct {
+	Advanced bool
+}
+
 // OldestAgeState distinguishes elapsed-age observations from absent or
 // unrecoverable process-local timing information. Persisted wall timestamps
 // remain retention-policy inputs, not recovered monotonic observations.

@@ -3,6 +3,8 @@
 package components
 
 import (
+	"math"
+	"strings"
 	"testing"
 
 	"github.com/charmbracelet/x/ansi"
@@ -10,6 +12,36 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 )
+
+func TestRawDeliveryCountersRemainDistinctAndOwnTheirEpoch(t *testing.T) {
+	view := NewStatisticsView()
+	counters := &management.RawPacketDeliveryCounters{Epoch: "epoch-one", BatchSendAttempts: 2, PacketProductSendAttempts: 3, RepeatBatchSendAttempts: 4, RepeatPacketProductSendAttempts: 5, AcknowledgedBatches: 6, AcknowledgedPacketProducts: 7, ExactDuplicateBatchReceipts: 8, ExactDuplicateLossReceipts: 9, LossSendAttempts: 10, AcknowledgedLossReceipts: 11, Saturated: true, UnclassifiedBatchSendAttempts: 12, UnclassifiedPacketProductSendAttempts: math.MaxUint64}
+	view.UpdateDistributedStats([]HunterInfo{{ID: "edge", RawPackets: &management.RawPacketStatus{ProducerSessionId: "producer", DestinationId: "receiver", AckScope: "central", SpoolStateReported: proto.Bool(true), Delivery: counters}}}, nil)
+	counters.Epoch = "reused"
+	counters.AcknowledgedPacketProducts = 999
+	view.GetDistributedStats()
+	rendered := ansi.Strip(view.renderHunterRawCustody())
+	for _, want := range []string{"Producer session: producer", "Destination: receiver", "Receipt scope: central", "Delivery counter epoch: epoch-one", "restored history is not reconstructed", "Batch send attempts: 2; packet-product send attempts: 3", "Repeat batch attempts: 4; repeat packet-product attempts: 5", "Acknowledged batches: 6; acknowledged packet products: 7", "Exact duplicate receipts: batches 8; losses 9", "Loss-only send attempts: 10; acknowledged loss receipts: 11", "Unclassified batch attempts: 12; unclassified packet-product attempts: 18446744073709551615", "saturated counts are lower bounds"} {
+		require.Contains(t, rendered, want)
+	}
+	require.NotContains(t, rendered, "999")
+	require.NotContains(t, rendered, "reused")
+}
+
+func TestRawDeliveryCountersPreserveUnavailableAndMeasuredZero(t *testing.T) {
+	require.Contains(t, renderRawDeliveryCounters(nil), "unavailable")
+	invalid := renderRawDeliveryCounters(&management.RawPacketDeliveryCounters{BatchSendAttempts: 999})
+	require.Contains(t, invalid, "unavailable (missing epoch)")
+	require.NotContains(t, invalid, "999")
+	zero := renderRawDeliveryCounters(&management.RawPacketDeliveryCounters{Epoch: "epoch"})
+	require.Contains(t, zero, "Batch send attempts: 0; packet-product send attempts: 0")
+	require.Contains(t, zero, "Acknowledged batches: 0; acknowledged packet products: 0")
+	require.NotContains(t, zero, "overflow")
+	bounded := renderRawDeliveryCounters(&management.RawPacketDeliveryCounters{Epoch: "one\n\x1b[31m" + strings.Repeat("epoch", 2000)})
+	require.NotContains(t, bounded, "\x1b")
+	require.NotContains(t, bounded, "one\n")
+	require.Less(t, len(bounded), 2000, "received epoch uses the existing diagnostic presentation bound")
+}
 
 func TestStatisticsRawCustodyOwnsSnapshotAndShowsLastKnownUncertainty(t *testing.T) {
 	view := NewStatisticsView()

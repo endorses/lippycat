@@ -11,7 +11,7 @@ import (
 
 func TestRawCustodyConversionOwnsAvailabilityAndFaultSnapshot(t *testing.T) {
 	client := &Client{addr: "processor"}
-	for _, raw := range []*management.RawPacketStatus{nil, {}, {SpoolStateReported: proto.Bool(false), OldestAgeState: "unavailable"}, {SpoolStateReported: proto.Bool(true), OldestAgeState: "known", QueuedRecords: 1, DurabilityUncertain: true}} {
+	for _, raw := range []*management.RawPacketStatus{nil, {}, {SpoolStateReported: proto.Bool(false), OldestAgeState: "unavailable"}, {SpoolStateReported: proto.Bool(true), OldestAgeState: "known", QueuedRecords: 1, DurabilityUncertain: true, Delivery: &management.RawPacketDeliveryCounters{Epoch: "epoch", AcknowledgedPacketProducts: 7}}} {
 		wire := &management.ConnectedHunter{Stats: &management.HunterStats{RawPackets: raw}}
 		got := client.convertToHunterInfo(wire)
 		require.True(t, proto.Equal(raw, got.RawPackets))
@@ -26,6 +26,10 @@ func TestRawCustodyConversionOwnsAvailabilityAndFaultSnapshot(t *testing.T) {
 		want := proto.Clone(raw)
 		raw.OldestAgeState = "mutated wire"
 		got.RawPackets.Closed = !got.RawPackets.Closed
+		if raw.Delivery != nil {
+			raw.Delivery.Epoch = "mutated wire epoch"
+			got.RawPackets.Delivery.AcknowledgedPacketProducts++
+		}
 		if got.RawPackets.SpoolStateReported != nil {
 			*got.RawPackets.SpoolStateReported = !*got.RawPackets.SpoolStateReported
 		}

@@ -1588,6 +1588,28 @@ message RawPacketStatus {
  // Cleanup fault presence only; never exposes storage error text.
  bool cleanup_fault = 19;
  bool closed = 20;
+ // Absent means delivery counters are unavailable. Present counters are scoped
+ // to their nonempty process-local epoch, independent of durable identity.
+ RawPacketDeliveryCounters delivery = 21;
+}
+
+// Process-local reliable transport observations. Saturation is sticky. An epoch
+// change starts a new counter lifetime, not a new producer or custody session.
+message RawPacketDeliveryCounters {
+ string epoch = 1;
+ uint64 batch_send_attempts = 2;
+ uint64 packet_product_send_attempts = 3;
+ uint64 repeat_batch_send_attempts = 4;
+ uint64 repeat_packet_product_send_attempts = 5;
+ uint64 acknowledged_batches = 6;
+ uint64 acknowledged_packet_products = 7;
+ uint64 exact_duplicate_batch_receipts = 8;
+ uint64 exact_duplicate_loss_receipts = 9;
+ uint64 loss_send_attempts = 10;
+ uint64 acknowledged_loss_receipts = 11;
+ bool saturated = 12;
+ uint64 unclassified_batch_send_attempts = 13;
+ uint64 unclassified_packet_product_send_attempts = 14;
 }
 
 message LIIRIPolicyStats {

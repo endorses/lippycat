@@ -54,6 +54,10 @@ func TestRawPacketCustodyHeartbeatReachesStatusTopologyAndJSON(t *testing.T) {
 					*source.Stats.RawPackets.SpoolStateReported = !*source.Stats.RawPackets.SpoolStateReported
 				}
 				source.Stats.RawPackets.OldestAgeState = "mutated"
+				if source.Stats.RawPackets.Delivery != nil {
+					source.Stats.RawPackets.Delivery.Epoch = "mutated"
+					source.Stats.RawPackets.Delivery.AcknowledgedBatches = 999
+				}
 			}
 		}
 	}
@@ -65,6 +69,13 @@ func TestRawPacketCustodyHeartbeatReachesStatusTopologyAndJSON(t *testing.T) {
 	for _, state := range []*management.RawPacketStatus{
 		{SpoolStateReported: proto.Bool(false), OldestAgeState: "unavailable"},
 		{SpoolStateReported: proto.Bool(true), OldestAgeState: "empty"},
+		{SpoolStateReported: proto.Bool(true), OldestAgeState: "empty", Delivery: &management.RawPacketDeliveryCounters{Epoch: "current-process"}},
+		{SpoolStateReported: proto.Bool(true), OldestAgeState: "empty", Delivery: &management.RawPacketDeliveryCounters{
+			Epoch: "current-process", BatchSendAttempts: 7, PacketProductSendAttempts: 21,
+			RepeatBatchSendAttempts: 2, RepeatPacketProductSendAttempts: 6, AcknowledgedBatches: 4, AcknowledgedPacketProducts: 12,
+			ExactDuplicateBatchReceipts: 2, ExactDuplicateLossReceipts: 3, LossSendAttempts: 5, AcknowledgedLossReceipts: 4,
+			Saturated: true, UnclassifiedBatchSendAttempts: 1, UnclassifiedPacketProductSendAttempts: 3,
+		}},
 		{SpoolStateReported: proto.Bool(true), OldestAgeState: "known", QueuedRecords: 3, QueuedBytes: 100, OldestAgeNs: 4, LastSequence: 8, PendingLossRanges: 2},
 		{SpoolStateReported: proto.Bool(true), OldestAgeState: "restored_unknown", QueuedRecords: 1, LastSequence: 9, DurabilityUncertain: true, CleanupFault: true, Closed: true},
 	} {

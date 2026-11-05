@@ -10,6 +10,7 @@ import (
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/api/gen/management"
 	"github.com/endorses/lippycat/internal/pkg/hunter/filtering"
+	"github.com/endorses/lippycat/internal/pkg/hunter/packetforwarding"
 	"github.com/endorses/lippycat/internal/pkg/packetspool"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
@@ -23,6 +24,7 @@ func TestRawPacketStatusReportsNoSpoolOwnerExplicitly(t *testing.T) {
 	require.Equal(t, string(packetspool.OldestAgeUnavailable), got.OldestAgeState)
 	require.Zero(t, got.OldestAgeNs)
 	require.False(t, got.Closed)
+	require.Nil(t, got.Delivery)
 }
 
 func TestRawPacketStatusPreservesRetainedStateWithoutExpiring(t *testing.T) {
@@ -34,6 +36,7 @@ func TestRawPacketStatusPreservesRetainedStateWithoutExpiring(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, spool.Close()) })
 	h := &Hunter{packetSpool: spool, filterManager: filtering.New("edge", nil, nil)}
 	empty := h.rawPacketStatus()
+	require.Nil(t, empty.Delivery, "legacy embedding without counter owner stays unavailable")
 	require.Equal(t, proto.Bool(true), empty.SpoolStateReported)
 	require.Equal(t, string(packetspool.OldestAgeEmpty), empty.OldestAgeState)
 	require.Zero(t, empty.OldestAgeNs)
@@ -87,4 +90,25 @@ func TestRawPacketStatusRestoredAgeUnknownSurvivesWire(t *testing.T) {
 	require.True(t, proto.Equal(got, &decoded))
 	*decoded.SpoolStateReported = false
 	require.True(t, *got.SpoolStateReported, "wire snapshot must own optional presence storage")
+}
+
+func TestRawPacketDeliveryCounterOwnerSnapshotIsDetached(t *testing.T) {
+	spool := finiteCompletionSpool(t, packetspool.DropNew)
+	counters, err := packetforwarding.NewDeliveryCounters(spool)
+	require.NoError(t, err)
+	h := &Hunter{packetSpool: spool, packetDelivery: counters, filterManager: filtering.New("edge", nil, nil)}
+	first := h.rawPacketStatus()
+	require.NotNil(t, first.Delivery)
+	require.Len(t, first.Delivery.Epoch, 32)
+	second := h.rawPacketStatus()
+	require.True(t, proto.Equal(first, second))
+	first.Delivery.Epoch = "mutated"
+	first.Delivery.BatchSendAttempts = 999
+	third := h.rawPacketStatus()
+	require.True(t, proto.Equal(second, third), "diagnostic snapshot must not borrow the counter owner's state")
+	replacement, err := packetforwarding.NewDeliveryCounters(spool)
+	require.NoError(t, err)
+	_, replacementSnapshot := replacement.SnapshotWithSpool()
+	require.NotEqual(t, third.Delivery.Epoch, replacementSnapshot.Epoch, "a new object starts a separate process-local counter lifetime")
+	require.Equal(t, third.ProducerSessionId, spool.Identity().SessionID, "counter epoch must not replace durable identity")
 }

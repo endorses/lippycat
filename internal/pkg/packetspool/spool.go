@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"time"
 
@@ -354,23 +355,30 @@ func retireConfirmedPrefix(next *state) {
 // The caller must establish contiguous durable coverage for EVERY retained
 // record through sequence. A receipt for one later batch alone is insufficient.
 func (s *Spool) Ack(source, session, destination, scope string, sequence uint64) error {
+	_, err := s.AckWithOutcome(source, session, destination, scope, sequence)
+	return err
+}
+
+// AckWithOutcome distinguishes committed custody progress from failed writes
+// and duplicate receipts, including when post-commit cleanup fails.
+func (s *Spool) AckWithOutcome(source, session, destination, scope string, sequence uint64) (AckOutcome, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.available(); err != nil {
-		return err
+		return AckOutcome{}, err
 	}
 	if !s.receiptMatches(source, session, destination, scope) {
-		return ErrIdentity
+		return AckOutcome{}, ErrIdentity
 	}
 	if sequence > s.state.LastSequence {
-		return ErrReceipt
+		return AckOutcome{}, ErrReceipt
 	}
 	if sequence <= s.state.AckedSequence {
-		return s.cleanup()
+		return AckOutcome{}, s.cleanup()
 	}
 	for _, loss := range s.state.Losses {
 		if loss.First <= sequence && !loss.Confirmed {
-			return ErrReceipt
+			return AckOutcome{}, ErrReceipt
 		}
 	}
 	next := cloneState(s.state)
@@ -392,10 +400,10 @@ func (s *Spool) Ack(source, session, destination, scope string, sequence uint64)
 	old := s.state
 	committed, err := s.commit(next)
 	if !committed {
-		return err
+		return AckOutcome{}, err
 	}
 	s.retired(old, next)
-	return errors.Join(err, s.cleanup())
+	return AckOutcome{Advanced: true}, errors.Join(err, s.cleanup())
 }
 
 // PendingLosses returns an independently retransmittable snapshot. The version
@@ -423,7 +431,8 @@ func (s *Spool) AckLosses(source, session, destination, scope string, version ui
 	if version != s.state.LossVersion {
 		return ErrReceipt
 	}
-	return s.ackLossCoverage(coverage(s.state))
+	_, err := s.ackLossCoverage(coverage(s.state))
+	return err
 }
 
 // AckLossCoverage confirms exactly the authenticated snapshot, even when newer
@@ -431,24 +440,31 @@ func (s *Spool) AckLosses(source, session, destination, scope string, version ui
 // loss merely because the old snapshot's version was once current. Splitting
 // consumes the same bounded metadata capacity as new loss; failure is atomic.
 func (s *Spool) AckLossCoverage(source, session, destination, scope string, snapshot LossCoverage) error {
+	_, err := s.AckLossCoverageWithOutcome(source, session, destination, scope, snapshot)
+	return err
+}
+
+// AckLossCoverageWithOutcome reports newly committed exact loss confirmation,
+// independently of receipt retries or an unsuccessful checkpoint write.
+func (s *Spool) AckLossCoverageWithOutcome(source, session, destination, scope string, snapshot LossCoverage) (AckOutcome, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.available(); err != nil {
-		return err
+		return AckOutcome{}, err
 	}
 	if !s.receiptMatches(source, session, destination, scope) {
-		return ErrIdentity
+		return AckOutcome{}, ErrIdentity
 	}
 	return s.ackLossCoverage(snapshot)
 }
 
-func (s *Spool) ackLossCoverage(snapshot LossCoverage) error {
+func (s *Spool) ackLossCoverage(snapshot LossCoverage) (AckOutcome, error) {
 	if snapshot.Version > s.state.LossVersion || len(snapshot.Ranges) > s.config.MaxLossRanges {
-		return ErrReceipt
+		return AckOutcome{}, ErrReceipt
 	}
 	for i, acknowledged := range snapshot.Ranges {
 		if acknowledged.First == 0 || acknowledged.Last < acknowledged.First || acknowledged.Last > s.state.LastSequence || acknowledged.Reason == "" || i > 0 && snapshot.Ranges[i-1].Last >= acknowledged.First {
-			return ErrReceipt
+			return AckOutcome{}, ErrReceipt
 		}
 		first := max(acknowledged.First, s.state.AckedSequence+1)
 		if acknowledged.Last <= s.state.AckedSequence {
@@ -459,7 +475,7 @@ func (s *Spool) ackLossCoverage(snapshot LossCoverage) error {
 				continue
 			}
 			if existing.First > first || existing.Reason != acknowledged.Reason {
-				return ErrReceipt
+				return AckOutcome{}, ErrReceipt
 			}
 			if existing.Last >= acknowledged.Last {
 				first = 0
@@ -468,7 +484,7 @@ func (s *Spool) ackLossCoverage(snapshot LossCoverage) error {
 			first = existing.Last + 1
 		}
 		if first != 0 {
-			return ErrReceipt
+			return AckOutcome{}, ErrReceipt
 		}
 	}
 	next := cloneState(s.state)
@@ -498,13 +514,13 @@ func (s *Spool) ackLossCoverage(snapshot LossCoverage) error {
 				before := existing
 				before.First, before.Last = cursor, first-1
 				if err := appendRange(before); err != nil {
-					return err
+					return AckOutcome{}, err
 				}
 			}
 			confirmed := existing
 			confirmed.First, confirmed.Last, confirmed.Confirmed = first, last, true
 			if err := appendRange(confirmed); err != nil {
-				return err
+				return AckOutcome{}, err
 			}
 			if last == existing.Last {
 				cursor = 0
@@ -516,13 +532,16 @@ func (s *Spool) ackLossCoverage(snapshot LossCoverage) error {
 			tail := existing
 			tail.First = cursor
 			if err := appendRange(tail); err != nil {
-				return err
+				return AckOutcome{}, err
 			}
 		}
 	}
 	retireConfirmedPrefix(&next)
-	_, err := s.commit(next)
-	return err
+	if next.AckedSequence == s.state.AckedSequence && slices.Equal(next.Losses, s.state.Losses) {
+		return AckOutcome{}, nil
+	}
+	committed, err := s.commit(next)
+	return AckOutcome{Advanced: committed}, err
 }
 
 func (s *Spool) Contains(sequence uint64) bool {

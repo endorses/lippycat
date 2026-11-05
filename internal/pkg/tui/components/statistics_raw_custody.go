@@ -35,6 +35,15 @@ func (s *StatisticsView) renderHunterRawCustody() string {
 			result.WriteString("    Retained custody: no spool owner reported\n")
 			continue
 		}
+		for _, field := range []struct{ name, value string }{
+			{"Producer session", raw.ProducerSessionId}, {"Destination", raw.DestinationId}, {"Receipt scope", raw.AckScope},
+		} {
+			value := sanitizeEventText(field.value)
+			if value == "" {
+				value = "unknown"
+			}
+			result.WriteString("    " + field.name + ": " + value + "\n")
+		}
 		if raw.SpoolStateReported == nil {
 			result.WriteString("    Spool state: unknown (legacy snapshot)\n")
 		} else {
@@ -56,6 +65,29 @@ func (s *StatisticsView) renderHunterRawCustody() string {
 		result.WriteString("    Acknowledged sequence: " + strconv.FormatUint(raw.AckedSequence, 10) + "\n")
 		result.WriteString(fmt.Sprintf("    Retained records: %d; retained bytes: %d\n", raw.QueuedRecords, raw.QueuedBytes))
 		result.WriteString("    Oldest retained age: " + rawCustodyAge(raw) + "\n")
+		result.WriteString(renderRawDeliveryCounters(raw.Delivery))
+	}
+	return result.String()
+}
+
+func renderRawDeliveryCounters(delivery *management.RawPacketDeliveryCounters) string {
+	if delivery == nil {
+		return "    Delivery counters: unavailable\n"
+	}
+	if delivery.Epoch == "" {
+		return "    Delivery counters: unavailable (missing epoch)\n"
+	}
+	var result strings.Builder
+	result.WriteString("    Delivery counter epoch: " + sanitizeEventText(delivery.Epoch) + "\n")
+	result.WriteString("    Cumulative in this process epoch; restored history is not reconstructed.\n")
+	result.WriteString(fmt.Sprintf("    Batch send attempts: %d; packet-product send attempts: %d\n", delivery.BatchSendAttempts, delivery.PacketProductSendAttempts))
+	result.WriteString(fmt.Sprintf("    Repeat batch attempts: %d; repeat packet-product attempts: %d\n", delivery.RepeatBatchSendAttempts, delivery.RepeatPacketProductSendAttempts))
+	result.WriteString(fmt.Sprintf("    Unclassified batch attempts: %d; unclassified packet-product attempts: %d\n", delivery.UnclassifiedBatchSendAttempts, delivery.UnclassifiedPacketProductSendAttempts))
+	result.WriteString(fmt.Sprintf("    Acknowledged batches: %d; acknowledged packet products: %d\n", delivery.AcknowledgedBatches, delivery.AcknowledgedPacketProducts))
+	result.WriteString(fmt.Sprintf("    Exact duplicate receipts: batches %d; losses %d\n", delivery.ExactDuplicateBatchReceipts, delivery.ExactDuplicateLossReceipts))
+	result.WriteString(fmt.Sprintf("    Loss-only send attempts: %d; acknowledged loss receipts: %d\n", delivery.LossSendAttempts, delivery.AcknowledgedLossReceipts))
+	if delivery.Saturated {
+		result.WriteString("    Counter overflow observed; saturated counts are lower bounds.\n")
 	}
 	return result.String()
 }

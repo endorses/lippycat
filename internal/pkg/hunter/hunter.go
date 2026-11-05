@@ -156,6 +156,7 @@ type Hunter struct {
 	mediaRules            *hunterMediaRules
 	packetReplay          atomic.Uint64
 	packetSpool           *packetspool.Spool
+	packetDelivery        *packetforwarding.DeliveryCounters
 	packetReceiptVerifier *packetreceipt.Verifier
 	packetProducer        *forwarding.Manager
 	packetPacer           *pacing.Limiter

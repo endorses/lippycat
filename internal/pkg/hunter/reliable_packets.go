@@ -81,7 +81,15 @@ func (h *Hunter) configureReliablePackets() error {
 	if err != nil {
 		return err
 	}
-	h.packetSpool, h.packetReceiptVerifier = spool, verifier
+	delivery, err := packetforwarding.NewDeliveryCounters(spool)
+	if err != nil {
+		if closeErr := spool.Close(); closeErr != nil {
+			logger.Error("Close packet spool after delivery counter setup failure", "error", closeErr)
+			return errors.Join(err, closeErr)
+		}
+		return err
+	}
+	h.packetSpool, h.packetReceiptVerifier, h.packetDelivery = spool, verifier, delivery
 	return nil
 }
 
@@ -92,7 +100,7 @@ func (h *Hunter) openReliablePacketStream(lifetime, setup context.Context, conn 
 	if h.captureManager != nil && h.captureManager.IsOffline() {
 		source = pipeline.SourcePCAPReplay
 	}
-	return packetforwarding.OpenWithSource(lifetime, conn, h.packetSpool, h.packetReceiptVerifier, source)
+	return packetforwarding.OpenWithSourceAndCounters(lifetime, conn, h.packetSpool, h.packetReceiptVerifier, source, h.packetDelivery)
 }
 
 func (h *Hunter) reliablePacketStreamFactory() func(context.Context, context.Context, grpc.ClientConnInterface) (data.DataService_StreamPacketsClient, error) {
@@ -296,7 +304,12 @@ func (h *Hunter) rawPacketStatus() *management.RawPacketStatus {
 	if h.packetSpool == nil {
 		return status
 	}
-	spool := h.packetSpool.Status()
+	var spool packetspool.Status
+	if h.packetDelivery != nil {
+		spool, status.Delivery = h.packetDelivery.SnapshotWithSpool()
+	} else {
+		spool = h.packetSpool.Status()
+	}
 	status.SpoolStateReported = proto.Bool(true)
 	status.OldestAgeState = string(spool.OldestAgeState)
 	status.LastSequence = spool.LastSequence

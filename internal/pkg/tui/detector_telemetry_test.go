@@ -18,7 +18,7 @@ func TestTopologyConversionsDetachOptionalTelemetryDiagnostics(t *testing.T) {
 				if available {
 					hunter.Stats.Detector = &management.DetectorTelemetry{FlowEntries: 7, SipIpPairPressureEpisodes: proto.Uint64(11)}
 					hunter.Stats.ProcessorSelection = &management.ProcessorSelectionStatus{State: "retrying", Reason: "cooldown", Candidates: []string{"one"}}
-					hunter.Stats.RawPackets = &management.RawPacketStatus{SpoolStateReported: proto.Bool(true), DurabilityUncertain: true, OldestAgeState: "restored_unknown"}
+					hunter.Stats.RawPackets = &management.RawPacketStatus{SpoolStateReported: proto.Bool(true), DurabilityUncertain: true, OldestAgeState: "restored_unknown", Delivery: &management.RawPacketDeliveryCounters{Epoch: "epoch", AcknowledgedPacketProducts: 13}}
 				}
 				owner := "root"
 				switch path {
@@ -44,6 +44,8 @@ func TestTopologyConversionsDetachOptionalTelemetryDiagnostics(t *testing.T) {
 					hunter.Stats.RawPackets.DurabilityUncertain = false
 					require.True(t, *raw.SpoolStateReported)
 					require.True(t, raw.DurabilityUncertain)
+					hunter.Stats.RawPackets.Delivery.AcknowledgedPacketProducts = 999
+					require.EqualValues(t, 13, raw.Delivery.AcknowledgedPacketProducts)
 					require.NotSame(t, hunter.Stats.Detector, got)
 					hunter.Stats.ProcessorSelection.State = "reused"
 					hunter.Stats.ProcessorSelection.Candidates[0] = "reused"

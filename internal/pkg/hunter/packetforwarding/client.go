@@ -26,6 +26,7 @@ type Stream struct {
 	historicalSource bool
 	data.ReliablePacketService_StreamReliablePacketsClient
 	spool            *packetspool.Spool
+	counters         *DeliveryCounters
 	identity         *data.RawPacketIdentity
 	verifier         *packetreceipt.Verifier
 	mu               sync.Mutex
@@ -52,6 +53,14 @@ func Open(ctx context.Context, conn grpc.ClientConnInterface, spool *packetspool
 // batches are historical even when produced after this connection opened;
 // sequence freshness alone never supplies live capture authority.
 func OpenWithSource(ctx context.Context, conn grpc.ClientConnInterface, spool *packetspool.Spool, verifier *packetreceipt.Verifier, source pipeline.SourceKind) (*Stream, error) {
+	return OpenWithSourceAndCounters(ctx, conn, spool, verifier, source, nil)
+}
+
+// OpenWithSourceAndCounters retains one process-local observer across reconnects.
+func OpenWithSourceAndCounters(ctx context.Context, conn grpc.ClientConnInterface, spool *packetspool.Spool, verifier *packetreceipt.Verifier, source pipeline.SourceKind, counters *DeliveryCounters) (*Stream, error) {
+	if counters != nil && counters.spool != spool {
+		return nil, errors.New("delivery counter spool owner mismatch")
+	}
 	if source != pipeline.SourceLiveCapture && source != pipeline.SourcePCAPReplay {
 		return nil, errors.New("reliable raw transport requires an explicit live or file capture source")
 	}
@@ -68,7 +77,7 @@ func OpenWithSource(ctx context.Context, conn grpc.ClientConnInterface, spool *p
 		closeErr := stream.CloseSend()
 		return nil, errors.Join(err, closeErr)
 	}
-	return &Stream{backlogThrough: spool.Status().LastSequence, historicalSource: source == pipeline.SourcePCAPReplay, ReliablePacketService_StreamReliablePacketsClient: stream, spool: spool, identity: identity, verifier: verifier, changed: make(chan struct{}, 1), cancel: cancel}, nil
+	return &Stream{backlogThrough: spool.Status().LastSequence, historicalSource: source == pipeline.SourcePCAPReplay, ReliablePacketService_StreamReliablePacketsClient: stream, spool: spool, counters: counters, identity: identity, verifier: verifier, changed: make(chan struct{}, 1), cancel: cancel}, nil
 }
 
 // A stalled HTTP/2 sender must release its generation just like a missing
@@ -96,6 +105,7 @@ func (s *Stream) Send(batch *data.PacketBatch) error {
 	}
 	s.expected = proto.Clone(batch).(*data.PacketBatch)
 	s.mu.Unlock()
+	s.counters.batchAttempt(batch.Sequence, len(batch.Packets))
 	return s.ReliablePacketService_StreamReliablePacketsClient.Send(&data.ReliablePacketMessage{ProtocolVersion: 1, Identity: s.identity, Batch: batch, CurrentCapture: !s.historicalSource && batch.Sequence > s.backlogThrough})
 }
 
@@ -162,6 +172,7 @@ func (s *Stream) Recv() (*data.StreamControl, error) {
 	// above still apply to controls attached to a repeated receipt.
 	if s.lastBatchReceipt != nil && proto.Equal(receipt, s.lastBatchReceipt) ||
 		s.lastLossReceipt != nil && proto.Equal(receipt, s.lastLossReceipt) {
+		s.counters.duplicate(receipt.Sequence > 0)
 		s.flow = result.FlowControl
 		return result, nil
 	}
@@ -175,7 +186,9 @@ func (s *Stream) Recv() (*data.StreamControl, error) {
 		if err := s.verifier.Verify(receipt, s.identity, s.expected); err != nil {
 			return nil, err
 		}
-		if err := s.spool.Ack(s.identity.SourceId, s.identity.ProducerSessionId, s.identity.DestinationId, s.identity.AckScope, receipt.Sequence); err != nil {
+		if err := s.counters.acknowledge(true, len(s.expected.Packets), func() (packetspool.AckOutcome, error) {
+			return s.spool.AckWithOutcome(s.identity.SourceId, s.identity.ProducerSessionId, s.identity.DestinationId, s.identity.AckScope, receipt.Sequence)
+		}); err != nil {
 			return nil, fmt.Errorf("commit verified raw receipt: %w", err)
 		}
 		s.acked = receipt.Sequence
@@ -191,7 +204,9 @@ func (s *Stream) Recv() (*data.StreamControl, error) {
 		if s.losses == nil || receipt.LossGeneration != s.losses.LossGeneration || !sameLosses(receipt.Losses, s.losses.Losses) {
 			return nil, errors.New("unexpected durable raw loss receipt")
 		}
-		if err := s.spool.AckLossCoverage(s.identity.SourceId, s.identity.ProducerSessionId, s.identity.DestinationId, s.identity.AckScope, s.lossSnapshot); err != nil {
+		if err := s.counters.acknowledge(false, 0, func() (packetspool.AckOutcome, error) {
+			return s.spool.AckLossCoverageWithOutcome(s.identity.SourceId, s.identity.ProducerSessionId, s.identity.DestinationId, s.identity.AckScope, s.lossSnapshot)
+		}); err != nil {
 			return nil, err
 		}
 		s.lossAcked = receipt.LossGeneration
@@ -261,7 +276,10 @@ func (s *Stream) SendNext(ctx context.Context, wait func(context.Context) error,
 			s.losses = message
 			s.lossSnapshot = losses
 			s.mu.Unlock()
-			if err := s.boundedSend(receiptTimeout, func() error { return s.ReliablePacketService_StreamReliablePacketsClient.Send(message) }); err != nil {
+			if err := s.boundedSend(receiptTimeout, func() error {
+				s.counters.lossAttempt()
+				return s.ReliablePacketService_StreamReliablePacketsClient.Send(message)
+			}); err != nil {
 				return 0, err
 			}
 			ackCtx, cancel := context.WithTimeout(ctx, receiptTimeout)

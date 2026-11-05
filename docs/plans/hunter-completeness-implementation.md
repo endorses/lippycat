@@ -1080,11 +1080,52 @@ records. Sequence frontiers are producer-local sequence positions, not unique
 packet counts or rates. Uncertain, closed and cleanup-fault observations qualify
 gauges as last known and cannot assert new custody. Cleanup error text remains
 local; only fault presence is transmitted. The existing `replayed` compatibility
-field still counts packet products from successful acknowledged send returns,
-including first delivery, and must not be interpreted as retransmission attempts.
-It is omitted from the new remote custody view; independent attempts/replay and
-unique-commit accounting remain open. There is no event/raw payload format or
-retained-data migration in this increment.
+field still counts packet products from successful delivery-call returns,
+including first delivery. It is neither a retransmission-attempt counter nor a
+durable ACK-transition count: cancellation or post-commit cleanup failure may
+prevent a successful call return after custody advances. It remains omitted from
+the remote custody view. There is no event/raw payload format or retained-data
+migration in this increment.
+
+Raw delivery-counter compatibility: RawPacketStatus adds the optional `delivery`
+message (field 21). Its fields are `epoch` (1), `batch_send_attempts` (2),
+`packet_product_send_attempts` (3), `repeat_batch_send_attempts` (4),
+`repeat_packet_product_send_attempts` (5), `acknowledged_batches` (6),
+`acknowledged_packet_products` (7), `exact_duplicate_batch_receipts` (8),
+`exact_duplicate_loss_receipts` (9), `loss_send_attempts` (10),
+`acknowledged_loss_receipts` (11), `saturated` (12),
+`unclassified_batch_send_attempts` (13) and
+`unclassified_packet_product_send_attempts` (14). Absence means unavailable from
+older producers or embedders; an empty epoch is not a qualified measurement. A
+present nonempty epoch qualifies measured zeros. Older readers ignore this
+message and retain their legacy fields; no stored-data, packet/event payload,
+receipt signature or authorization migration is involved.
+
+One random process-local measurement epoch belongs to one opened spool observer.
+The observer survives connection replacement, but reconstruction creates a fresh
+epoch even when durable producer/session identity is restored. Its counters are
+not reconstructed from the ledger and cannot be summed across epochs as durable
+lifetime totals. Actual batch transport calls count attempts and packet products,
+including calls returning errors, after validation/admission; readiness and
+loss-only traffic do not increment packet counters. Equal-to-highest previously
+observed sequence counts a repeat, higher sequence is a first observation, and
+lower sequence has unclassified repetition status in the bounded tracker. The
+first attempt observed after restart is not proof of original first delivery.
+Classification never changes send admission or custody.
+
+Acknowledged batch/product counters advance only with a verified matching receipt
+and newly committed local durable ACK transition. They are observed within the
+counter lock around that existing transition, including when cleanup subsequently
+returns an error or the sender waiter is canceled. No-op, uncertain and
+uncommitted transitions do not increment them. Exact duplicate counters cover
+only the existing most-recent authenticated per-stream receipt caches, separately
+for batch and loss receipts; unmatched/older receipts remain rejected under the
+existing transport contract. Loss send attempts and newly acknowledged loss
+coverage remain separate from packet products. Counter addition saturates at
+uint64 maximum and a sticky overflow marker qualifies the result as lower bounds.
+Snapshots copy counters and spool state under a consistent lock order without
+advancing custody, expiring work or writing storage. Broader event-profile,
+legacy-counter, shutdown and tap qualifications remain separate open tasks.
 
 - [x] Increment original captured records at initial hunter ownership before queue admission; synthetic reconstruction, event production and retries are not new captures.
 - [ ] Separate selected products, intentional policy rejection, successful best-effort handoff, unique committed custody, exact final packet loss and event losses by stage/reason.
@@ -5850,3 +5891,75 @@ vet) and `make verify-no-li`. Go checks use a committed-event-API overlay; no
 event wire change is included. CUDA link builds, privileged live capture and
 native Windows were not run and are not claimed. Temporary verification artifacts
 are removed after the terminal checks; the broader implementation plan stays open.
+
+### Actual reliable send attempts and committed ACK observations
+
+A spool-owned process-local delivery observer now survives raw stream replacement
+and publishes a distinct epoch-qualified counter message. Actual embedded batch
+Send calls count batch attempts and packet-product attempts, including returned
+send errors; readiness, failed validation and blocked admission do not. The
+fixed-size sequence tracker distinguishes first observations, known repeats and
+unclassified lower-sequence attempts without rejecting data or guessing history
+across restart. An explicit observed-attempt flag also handles a first actual
+sequence-zero product call without inferring a nonexistent prior send. Loss-only
+wire calls have their own counter and never inflate packet attempts.
+
+Packet spool now exposes durable ACK outcomes while preserving its existing
+error-return APIs. Newly committed batch ACK progress remains observable when
+cleanup or a committed checkpoint reports an error; duplicates, no-ops and
+uncommitted/uncertain outcomes do not claim new progress. Exact loss confirmation
+reports its own committed change, preserving newer adjacent loss and avoiding
+checkpoint rewrites for an unchanged authenticated snapshot. Durable storage and
+signature inputs are unchanged. The transport records newly acknowledged batch
+and expected packet-product counts inside verified receipt processing, never
+from SendNext return or frontier subtraction. Accepted exact cached batch/loss
+duplicates count separately without re-ACK, wake or unique-delivery increments.
+
+Delivery counter snapshots and the spool view serialize against the existing ACK
+transition with counters-before-spool lock order. Copies are detached, reads do
+not expire or retire data, no observer lock covers network Send, and cancellation of a
+sender waiter cannot erase a committed receipt observation. Counter arithmetic
+saturates and preserves a sticky overflow marker. One observer belongs to exactly
+one opened spool; a replacement observer creates a new epoch even with restored
+durable identity. Legacy replayed and other legacy counters remain unchanged and
+are not substituted for these new measurements.
+
+Hunter setup owns and reuses the observer and cleans up an unassigned spool if
+observer creation fails. Final finite source status, heartbeat/status/topology
+and existing CLI JSON carry the optional message. Real mTLS finite tests verify
+three original packets in one batch yield one batch attempt, three product
+attempts and one newly acknowledged batch/three products in final status. Nil
+legacy/embedding counters and modern measured zeros remain distinct. Remote
+conversion, shared snapshots and all TUI topology paths detach the nested
+message; Statistics presents producer/session, destination and receipt scope,
+measurement epoch, send/repeat/unclassified attempts, acknowledged products,
+accepted duplicate receipts and separate loss counters, without fleet sums.
+
+Full spool normal/race suites pass for committed cleanup/checkpoint errors,
+idempotence, exact loss coverage, validation and uncommitted/uncertain outcomes.
+Full packet-forwarding normal and three consecutive race runs pass for actual
+failed Send, restored/replacement streams, repetition classification, admission
+and readiness exclusion, loss-only calls, valid receipts after waiter
+cancellation, exact authenticated duplicate handling, invalid controls, actual
+post-commit cleanup failure, saturation, observer binding/epochs, detached
+snapshots and expired-but-unswept read-only observation. Focused hunter,
+processor and CLI status tests pass normally and under race detection. Full
+remote/TUI normal and race suites pass, including nested snapshot ownership,
+missing epochs, measured zeros, scope labels, all counter units, uint64 extremes,
+saturation warnings and bounded received epoch text. Review found and resolved
+the first sequence-zero classification edge; no remaining concrete finding was
+reported for this increment.
+
+The canonical operator definitions and remote view documentation are translated
+in every configured language. `make manual-check manual` passes 47 regression
+checks and 6243 translated messages per catalog; changed English, Catalan and
+German pages were rendered and reviewed. Broad event-profile delivery metrics,
+legacy counter saturation/aliases, complete shutdown/disk accounting, tap parity
+and end-to-end qualification remain open; no broad parent checkbox is closed.
+
+Required verification also passes for this increment: `make test` (all-tag and LI
+suites), `make build-matrix` (supported non-CUDA role/LI builds, package compilation
+and vet) and `make verify-no-li`. Go checks use a committed-event-API overlay;
+there is no event wire change. CUDA link builds, privileged live capture and
+native Windows were not run and are not claimed. Owned temporary verification
+artifacts are cleaned after terminal checks; the full plan remains active.

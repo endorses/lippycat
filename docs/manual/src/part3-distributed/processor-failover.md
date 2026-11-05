@@ -125,9 +125,23 @@ After stream and policy readiness, reliable raw loss reports continue while ordi
 
 In `raw_packets`, optional `spool_state_reported` distinguishes a spool snapshot (`true`), a modern producer with no spool owner (`false`), and unknown legacy availability (absent). `durability_uncertain`, `cleanup_fault` or `closed` mark last-known gauges, not healthy storage or safe custody. Reading status does not expire records, commit changes or transfer ownership.
 
-`last_sequence` and `acked_sequence` are sequence frontiers. `queued_records` counts retained batch records, `queued_bytes` reports retained bytes, and `pending_loss_ranges` counts ranges. These are not unique packet counts or rates. The compatibility `replayed` field counts successfully acknowledged packets, including first delivery; it is not a retry counter.
+`last_sequence` and `acked_sequence` are sequence frontiers. `queued_records` counts retained batch records, `queued_bytes` reports retained bytes, and `pending_loss_ranges` counts ranges. These are not unique packet counts or rates. The compatibility `replayed` field counts packet products returned by successful delivery calls, including first delivery; it is not a retry or durable-ACK-transition counter.
 
 Interpret `oldest_age_ns` only when `oldest_age_state` is `known`; a known age can be zero. `empty` means no retained records, `restored_unknown` means restored records lack a process-local elapsed-time anchor, and `unavailable` means age cannot be established. An absent or empty state from an older peer is unknown. Newly committed records use local elapsed time, so wall-clock jumps do not distort this age; persisted creation times and expiry rules are unchanged. Older clients see zero for unknown age and must be upgraded to display availability.
+
+### Delivery Attempts and Receipts {#delivery-attempts-and-receipts}
+
+`raw_packets.delivery` is a process-local counter snapshot. A missing message or empty `epoch` is unavailable, not zero; a valid epoch makes zero counters meaningful. The random epoch belongs to the spool’s metrics object, survives reconnects and changes on hunter construction or restart, even when the restored producer/session identity is unchanged. History is not durably reconstructed: a restored batch’s first observed attempt is first in this epoch, not proof of first-ever delivery.
+
+`batch_send_attempts` counts actual batch RPC send attempts, including failed sends; `packet_product_send_attempts` adds the number of packet products in those batches. Readiness messages, admission waits and rejection before the send boundary add no attempts. These units differ from original captured records and are not rates.
+
+`repeat_batch_send_attempts` and `repeat_packet_product_send_attempts` count attempts matching the highest previously attempted batch sequence in this epoch. Lower sequences go to `unclassified_batch_send_attempts` and `unclassified_packet_product_send_attempts`: the bounded tracker does not guess their history or reject them. Oldest-first production normally reports zero unclassified attempts.
+
+`acknowledged_batches` and `acknowledged_packet_products` advance only after a verified receipt produces a newly committed durable local ACK transition, including when the waiter was canceled or cleanup fails after commit. They count newly acknowledged batches and packet products, not receipts or attempts. No-op, duplicate, uncertain or uncommitted transitions add none. Counter and spool snapshots are serialized with ACK progress; reading status never acknowledges data.
+
+`exact_duplicate_batch_receipts` and `exact_duplicate_loss_receipts` count only accepted byte-identical repeats of the most recent authenticated receipt cached on that stream. Older or unmatched receipts remain rejected, not counted as duplicates. `loss_send_attempts` counts loss-only RPC attempts; `acknowledged_loss_receipts` counts newly committed loss-coverage acknowledgements. Loss-only units remain separate from batch and packet-product counts.
+
+All delivery counters saturate at their unsigned 64-bit maximum; `saturated` stays true after overflow, marking counts as lower bounds rather than allowing wraparound. A new metric epoch resets them. Compare snapshots only within the same epoch and producer/destination/receipt scope; do not sum repeated snapshots or infer unique packet loss.
 
 ## Apply Optional LI Authority {#apply-optional-li-authority}
 

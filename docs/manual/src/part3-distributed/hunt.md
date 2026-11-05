@@ -178,6 +178,10 @@ A capture read failure after readiness preserves its source and original backend
 
 A terminal connection-manager configuration failure stops the hunter even while it waits for shared policy or event negotiation. A processor candidate rejecting authentication, TLS, policy or the requested profile remains an attempt failure and follows the configured failover behavior; it does not by itself make every candidate unusable. Selection status keeps the last attempt failure through cooldown and reports ingress/policy negotiation only after successful registration.
 
+New hunters offer heartbeat generation version `1`. A compatible processor selects version `1` and issues an opaque 32-byte token for that registration. Every heartbeat echoes the token; the stream keeps one hunter ID and token, with only one active heartbeat stream per registration. A heartbeat with a wrong or obsolete token, including a delayed first heartbeat from an old registration, is rejected before health or statistics change. Malformed or unsupported negotiation fails closed. The private, ephemeral token correlates stream ownership; it does not replace authentication or capture authorization.
+
+Version `0` with an empty token remains an explicit legacy compatibility mode; a new hunter logs `WARN` when it is selected. A new processor pins an established legacy stream to its original registration and refuses it after replacement, but a delayed first legacy heartbeat remains unfenced. Legacy compatibility therefore does not provide the negotiated generation guarantee. Heartbeat fencing changes no packet custody or event delivery contract.
+
 Shutdown may close the heartbeat stream before a final `ERROR` reaches the processor. Inspect local exit errors and logs; remote status does not guarantee the terminal cause, freshness or transport generation.
 
 ### Capture totals {#capture-totals}

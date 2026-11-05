@@ -22,6 +22,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/events/protoadapter"
 	"github.com/endorses/lippycat/internal/pkg/failover"
 	sharedfilter "github.com/endorses/lippycat/internal/pkg/filtering"
+	"github.com/endorses/lippycat/internal/pkg/heartbeat"
 	"github.com/endorses/lippycat/internal/pkg/hunter/eventforwarding"
 	"github.com/endorses/lippycat/internal/pkg/hunter/forwarding"
 	learnedwire "github.com/endorses/lippycat/internal/pkg/learnedrules/wire"
@@ -146,12 +147,13 @@ type Manager struct {
 	modeReady          chan management.ForwardingMode
 	startupError       chan error
 
-	statusMu     sync.RWMutex
-	status       Status
-	endpoint     failover.Endpoint
-	setupCtx     context.Context
-	registration *management.RegistrationResponse
-	firstControl *data.StreamControl
+	statusMu            sync.RWMutex
+	status              Status
+	endpoint            failover.Endpoint
+	setupCtx            context.Context
+	registration        *management.RegistrationResponse
+	heartbeatGeneration []byte
+	firstControl        *data.StreamControl
 
 	candidateKinds   []eventsv1.EventKind
 	eventSetupCommit func() error
@@ -362,6 +364,8 @@ func (m *Manager) connectionManager(wg *sync.WaitGroup) {
 			}
 			continue
 		}
+		m.registration = nil
+		m.heartbeatGeneration = nil
 		m.endpoint = endpoint
 		m.setSelection("connecting", endpoint.Address, "attempting processor")
 		m.reconnectMu.Lock()
@@ -489,7 +493,8 @@ func (m *Manager) connectionManager(wg *sync.WaitGroup) {
 		}
 		m.connWg.Add(2)
 		go m.subscribeToFilters()
-		go m.sendHeartbeats()
+		heartbeatOwner := m.snapshotHeartbeatOwner()
+		go m.sendHeartbeatsFor(heartbeatOwner)
 		m.monitorConnection()
 		m.cleanup()
 		m.statusMu.Lock()
@@ -723,6 +728,8 @@ func (m *Manager) registrationContext() context.Context {
 
 // register registers hunter with processor
 func (m *Manager) register() error {
+	m.registration = nil
+	m.heartbeatGeneration = nil
 	logger.Info("Registering with processor", "hunter_id", m.config.HunterID)
 
 	// Get local IP address - prefer the capture interface IP
@@ -763,11 +770,12 @@ func (m *Manager) register() error {
 		features = append(features, protoadapter.InventoryProductionFeature)
 	}
 	req := &management.HunterRegistration{
-		RawLinkTypeBits: packetwire.FullLinkTypeBits,
-		HunterId:        m.config.HunterID,
-		Hostname:        hostname,
-		Interfaces:      m.config.Interfaces,
-		Version:         version.GetVersion(),
+		HeartbeatGenerationVersion: heartbeat.Version,
+		RawLinkTypeBits:            packetwire.FullLinkTypeBits,
+		HunterId:                   m.config.HunterID,
+		Hostname:                   hostname,
+		Interfaces:                 m.config.Interfaces,
+		Version:                    version.GetVersion(),
 		Capabilities: &management.HunterCapabilities{
 			FilterTypes:         filterTypes,
 			RadiusFilterVersion: radiusVersion,
@@ -792,6 +800,12 @@ func (m *Manager) register() error {
 
 	if !resp.Accepted {
 		return fmt.Errorf("registration rejected: %s", resp.Error)
+	}
+	if err := heartbeat.ValidateSelection(resp.GetHeartbeatGenerationVersion(), resp.GetHeartbeatGeneration()); err != nil {
+		return fmt.Errorf("registration heartbeat generation selection: %w", err)
+	}
+	if resp.GetHeartbeatGenerationVersion() == 0 {
+		logger.Warn("Processor selected legacy heartbeat compatibility; registration generation fencing unavailable")
 	}
 	if _, err := packetwire.ValidateLinkTypeSelection(packetwire.FullLinkTypeBits, resp.RawLinkTypeBits); err != nil {
 		return fmt.Errorf("registration raw link-type selection: %w", err)
@@ -842,6 +856,7 @@ func (m *Manager) register() error {
 		"initial_filters", len(resp.Filters), "forwarding_mode", accepted, "forwarding_notice", resp.GetForwardingNotice())
 
 	m.registration = resp
+	m.heartbeatGeneration = append([]byte(nil), resp.GetHeartbeatGeneration()...)
 	// Direct register calls in compatibility tests have no setup transaction.
 	// Production publishes only after bounded ingress readiness and policy setup.
 	if m.setupCtx == nil {
@@ -1104,17 +1119,40 @@ func (m *Manager) subscribeToFilters() {
 	m.filterManager.Subscribe(m.connCtx, m.connCtx, m.mgmtClient)
 }
 
-// sendHeartbeats sends periodic heartbeat to processor
+// heartbeatOwner is immutable registration identity for one worker.
+type heartbeatOwner struct {
+	ctx        context.Context
+	client     management.ManagementServiceClient
+	generation uint64
+	hunterID   string
+	token      []byte
+}
+
+// snapshotHeartbeatOwner runs under the connection owner's serialized setup,
+// before launching the worker. No heartbeat can adopt a successor registration.
+func (m *Manager) snapshotHeartbeatOwner() heartbeatOwner {
+	return heartbeatOwner{
+		ctx: m.connCtx, client: m.mgmtClient, generation: m.generation.Load(),
+		hunterID: m.config.HunterID, token: append([]byte(nil), m.heartbeatGeneration...),
+	}
+}
+
+// sendHeartbeats preserves the direct-worker test seam. Production snapshots
+// ownership before goroutine launch with sendHeartbeatsFor.
 func (m *Manager) sendHeartbeats() {
+	m.sendHeartbeatsFor(m.snapshotHeartbeatOwner())
+}
+
+func (m *Manager) sendHeartbeatsFor(owner heartbeatOwner) {
 	defer m.connWg.Done()
-	ctx := m.connCtx
-	generation := m.generation.Load()
+	ctx := owner.ctx
+	generation := owner.generation
 	logger.Debug("sendHeartbeats goroutine starting")
 	defer logger.Debug("sendHeartbeats goroutine exiting")
 
 	logger.Info("Starting heartbeat stream to processor")
 
-	stream, err := m.mgmtClient.Heartbeat(ctx)
+	stream, err := owner.client.Heartbeat(ctx)
 	if err != nil {
 		logger.Error("Failed to create heartbeat stream", "error", err)
 		m.markGenerationDisconnected(generation)
@@ -1217,10 +1255,11 @@ func (m *Manager) sendHeartbeats() {
 				"drop_warning_basis", "cumulative reported drops / original capture records (heuristic)",
 				"status", status)
 			hb := &management.HunterHeartbeat{
-				HunterId:    m.config.HunterID,
-				TimestampNs: time.Now().UnixNano(),
-				Status:      status,
-				Stats:       stats,
+				HunterId:            owner.hunterID,
+				HeartbeatGeneration: owner.token,
+				TimestampNs:         time.Now().UnixNano(),
+				Status:              status,
+				Stats:               stats,
 			}
 
 			if err := stream.Send(hb); err != nil {
@@ -1380,6 +1419,8 @@ func (m *Manager) cleanup() {
 	// Never let a successor reuse the waitgroup or transport fields while a
 	// predecessor still owns them. Cancellation and transport closure unblock RPCs.
 	m.connWg.Wait()
+	m.registration = nil
+	m.heartbeatGeneration = nil
 	m.clientsMu.Lock()
 	m.forwardingManager = nil
 	m.dataClient = nil

@@ -93,7 +93,13 @@ When hunters connect, the processor:
 3. Sends heartbeat responses with flow control signals
 4. Distributes active filters to the hunter
 
-Hunter health is monitored via heartbeats (5-second interval). Stale hunters are cleaned up after 5 minutes of no heartbeat.
+Hunter health is monitored via heartbeats (5-second interval). Stale hunters are cleaned up after 5 minutes without processor-observed heartbeat or packet activity.
+
+New hunters offer heartbeat generation version `1`. A compatible processor selects version `1` and issues an opaque 32-byte token for that registration. Every heartbeat echoes the token; the stream keeps one hunter ID and token, with only one active heartbeat stream per registration. A heartbeat with a wrong or obsolete token, including a delayed first heartbeat from an old registration, is rejected before health or statistics change. Malformed or unsupported negotiation fails closed. The private, ephemeral token correlates stream ownership; it does not replace authentication or capture authorization.
+
+Version `0` with an empty token remains an explicit legacy compatibility mode; a new hunter logs `WARN` when it is selected. A new processor pins an established legacy stream to its original registration and refuses it after replacement, but a delayed first legacy heartbeat remains unfenced. Legacy compatibility therefore does not provide the negotiated generation guarantee. Heartbeat fencing changes no packet custody or event delivery contract.
+
+The displayed last-heartbeat time is initialized at registration, then refreshed by processor receipt of an accepted heartbeat or packet activity. Sender timestamps are diagnostic, not freshness authority. Stale detection and cleanup use the processor’s local monotonic receive clock; existing intervals and timeouts are unchanged. Packet activity can refresh this time without a new source health or statistics report, so a recent value does not prove fresh source statistics or capture authority.
 
 ## Output Channels {#output-channels}
 

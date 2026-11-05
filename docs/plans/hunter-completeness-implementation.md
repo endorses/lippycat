@@ -1010,6 +1010,33 @@ field does not change event/raw custody formats, identity, selection authority,
 heartbeat generation fencing, freshness guarantees or health policy. Older
 readers ignore the new field and retain their existing numeric display.
 
+Heartbeat registration compatibility: `HunterRegistration.heartbeat_generation_version`
+(field 8) offers version 1. `RegistrationResponse` selects version (field 12) and
+an opaque 32-byte generation (field 13); `HunterHeartbeat.heartbeat_generation`
+(field 5) echoes the selected identity on every report. This is ephemeral status
+ownership, independent of RPC authentication, source selection and custody.
+Tokens are never projected into status/topology/JSON or persisted in spools.
+
+| Hunter / processor | Selection and guarantee |
+| --- | --- |
+| New / new | Version 1 plus an exact 32-byte generation; established and delayed first reports from old registrations fail without mutation. |
+| New / legacy | Version 0 with no token; the hunter explicitly warns about legacy status ownership. No delayed-first generation guarantee. |
+| Legacy / new | Version 0 with no token. Admitted streams are pinned to their original registration, but delayed first reports cannot prove generation. |
+| Legacy / legacy | Existing behavior; no new fencing guarantee. |
+
+Unsupported versions and malformed response tuples fail closed. A current
+version-1 registration rejects absent, malformed or different tokens; this is not
+an implicit fallback. Each registration admits one heartbeat stream, and a stream
+cannot switch hunter ID or token. Registration replacement rotates its identity;
+late cleanup cannot release a replacement's stream. The receive/update/publication
+boundary checks request cancellation and current ownership together. Accepted
+notification publication and topology flushes preserve registration order.
+Processor stale/cleanup age uses its local monotonic receipt clock for accepted
+heartbeats and existing packet-activity refreshes; sender timestamps no longer
+control that age. Last-heartbeat status timestamps are processor receipt wall
+time, initialized at registration before the first activity. Receipt freshness
+does not imply fresh counters, source activation or valid capture authority.
+
 - [x] Increment original captured records at initial hunter ownership before queue admission; synthetic reconstruction, event production and retries are not new captures.
 - [ ] Separate selected products, intentional policy rejection, successful best-effort handoff, unique committed custody, exact final packet loss and event losses by stage/reason.
 - [ ] Preserve cumulative capture/process counters through route and buffer replacement; reconstruct durable gauges independently after restart. Saturate counters with sticky markers rather than wrap.
@@ -5601,3 +5628,61 @@ capture, processor, status-client, remote, shared-type and TUI race suites pass;
 focused hunter terminal/source wiring also passes under the race detector.
 No live-capture, CUDA or native Windows qualification is claimed. The broad
 parent requirements remain open; plan status is 138 checked and 153 open.
+
+
+### Registration-bound heartbeat ownership and receiver freshness
+
+Negotiated heartbeat generations now reach registration, the frozen hunter
+heartbeat worker and the processor's atomic status update. The client validates
+selection before publishing readiness, detaches response bytes and freezes its
+client/context/hunter ID/token/local generation before launching the worker.
+Cleanup clears accepted identity after joining the owner; a failed attempt cannot
+reuse a prior token. Legacy selection is explicit and warned, with the weaker
+compatibility contract recorded above.
+
+Processor stream admission pins the exact registered record and token. Every
+report validates identity, current registration and active stream ownership under
+the same lock as health/counter/selection/freshness mutation. Unknown sources,
+changed IDs, stale/missing/wrong tokens and concurrent streams receive errors
+without a success response or state mutation. Release retires only its own slot.
+Production context-aware registration/admission/update methods recheck cancellation
+inside ownership locks, including after waiting behind notification publication.
+
+A separate publication lock orders accepted registration, health and stale/removal
+mutations through their callbacks without holding the storage mutex during reads.
+Topology batching previously launched independent goroutines per flush, allowing
+old health to overtake replacement registration. Flushes are now synchronous and
+serialized; production callbacks use nonblocking subscriber sends and do not
+reenter the batcher. Shutdown joins publication without detached flush workers.
+
+Receiver-owned monotonic activity times drive existing stale and removal
+thresholds. Both heartbeats and existing packet receipt refreshes use receipt
+time; future/backward source timestamps cannot extend or regress freshness.
+No capture timestamp, authentication rule, custody identity/storage or event wire
+contract changes. The private registration identity is scrubbed from status
+snapshots; public health/statistics retain their existing shapes.
+
+Real mTLS RPC tests use one connection and certificate for old established and
+old delayed-first streams across re-registration. They verify rejection and exact
+nonmutation of replacement health, source availability, statistics, selection and
+freshness; valid replacement reporting, single-stream ownership, ID/token switch
+refusal, unsupported negotiation and legacy admitted-stream fencing are covered.
+Deterministic manager tests cover token boundaries, removal/re-addition,
+cancellation behind publication, exact receive-clock stale deadlines and ordered
+status/registration callbacks. Proxy tests force old and replacement batches
+through subscriber and upstream cache boundaries, retaining final WARNING.
+The full consumer normal suites pass. Documentation and all three manual editions
+pass `make manual-check manual`, including 47 checks and 6226 translated messages
+per catalog; rendered changed pages were reviewed. Broader generation/lifecycle
+and telemetry tasks remain open, especially legacy delayed-first ownership and
+final finite-source status publication.
+
+Required verification for this increment passes: `make test` (all-tag and LI
+suites), `make build-matrix` (supported non-CUDA role/LI builds, package compile
+checks and vet) and `make verify-no-li`. These checks use the committed event API
+through a Go overlay; no event wire change is part of this increment. Normal and
+race tests pass for the heartbeat helper, hunter connection, processor hunter
+manager, topology proxy, processor and status client; manager ownership races
+also pass three consecutive runs. Full normal remote-capture and TUI consumer
+suites pass. CUDA link builds, privileged live capture and native Windows were
+not run and are not claimed. No broad parent task is closed by this increment.

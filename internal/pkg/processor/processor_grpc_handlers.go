@@ -49,6 +49,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/constants"
 	"github.com/endorses/lippycat/internal/pkg/events/protoadapter"
 	sharedfilter "github.com/endorses/lippycat/internal/pkg/filtering"
+	"github.com/endorses/lippycat/internal/pkg/heartbeat"
 	learnedwire "github.com/endorses/lippycat/internal/pkg/learnedrules/wire"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
@@ -167,6 +168,12 @@ func (p *Processor) StreamPackets(stream data.DataService_StreamPacketsServer) e
 //
 // For production deployments, set LIPPYCAT_PRODUCTION=true to enforce mutual TLS.
 func (p *Processor) RegisterHunter(ctx context.Context, req *management.HunterRegistration) (*management.RegistrationResponse, error) {
+	if req == nil {
+		return nil, status.Error(codes.InvalidArgument, "hunter registration is required")
+	}
+	if req.HeartbeatGenerationVersion != 0 && req.HeartbeatGenerationVersion != heartbeat.Version {
+		return nil, status.Error(codes.InvalidArgument, "unsupported heartbeat generation version")
+	}
 	hunterID := req.HunterId
 	bits, err := packetwire.NegotiateLinkTypeBits(req.RawLinkTypeBits, packetwire.FullLinkTypeBits)
 	if err != nil {
@@ -184,14 +191,18 @@ func (p *Processor) RegisterHunter(ctx context.Context, req *management.HunterRe
 		"capabilities", req.Capabilities)
 
 	// Register hunter with manager
-	_, isReconnect, err := p.hunterManager.Register(hunterID, req.Hostname, req.Interfaces, req.Capabilities, hunter.ForwardingContract{
-		Mode:                    mode,
-		EventAPIMajor:           apiMajor,
-		EventKinds:              kinds,
-		SemanticProfileRevision: profileRevision,
-		RawLinkTypeBits:         bits, RawLinkTypeOffer: req.RawLinkTypeBits,
+	registered, isReconnect, err := p.hunterManager.RegisterContext(ctx, hunterID, req.Hostname, req.Interfaces, req.Capabilities, hunter.ForwardingContract{
+		HeartbeatGenerationVersion: req.HeartbeatGenerationVersion,
+		Mode:                       mode,
+		EventAPIMajor:              apiMajor,
+		EventKinds:                 kinds,
+		SemanticProfileRevision:    profileRevision,
+		RawLinkTypeBits:            bits, RawLinkTypeOffer: req.RawLinkTypeBits,
 	})
 	if err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return nil, status.FromContextError(err).Err()
+		}
 		if err == hunter.ErrMaxHuntersReached {
 			logger.Warn("Max hunters limit reached", "limit", p.config.MaxHunters)
 			return nil, status.Errorf(codes.ResourceExhausted,
@@ -206,10 +217,12 @@ func (p *Processor) RegisterHunter(ctx context.Context, req *management.HunterRe
 	filters := p.filterManager.GetForHunter(hunterID)
 
 	return &management.RegistrationResponse{
-		RawLinkTypeBits: packetwire.WireLinkTypeSelection(req.RawLinkTypeBits, bits),
-		Accepted:        true,
-		AssignedId:      hunterID,
-		Filters:         filters,
+		HeartbeatGenerationVersion: registered.HeartbeatGenerationVersion(),
+		HeartbeatGeneration:        registered.HeartbeatGeneration(),
+		RawLinkTypeBits:            packetwire.WireLinkTypeSelection(req.RawLinkTypeBits, bits),
+		Accepted:                   true,
+		AssignedId:                 hunterID,
+		Filters:                    filters,
 		Config: &management.ProcessorConfig{
 			BatchSize:            64,
 			BatchTimeoutMs:       constants.ProcessorBatchTimeoutMs,
@@ -418,6 +431,8 @@ func sufficientEventAnalysisFeatures(features []string) bool {
 // Heartbeat handles bidirectional heartbeat stream (Management Service)
 func (p *Processor) Heartbeat(stream management.ManagementService_HeartbeatServer) error {
 	logger.Debug("New heartbeat stream")
+	var contract *hunter.HeartbeatStreamContract
+	defer func() { p.hunterManager.ReleaseHeartbeatStream(contract) }()
 
 	for {
 		hb, err := stream.Recv()
@@ -426,12 +441,27 @@ func (p *Processor) Heartbeat(stream management.ManagementService_HeartbeatServe
 			return err
 		}
 
+		if err := stream.Context().Err(); err != nil {
+			return status.FromContextError(err).Err()
+		}
+		if hb == nil {
+			return status.Error(codes.InvalidArgument, "heartbeat is required")
+		}
 		hunterID := hb.HunterId
+		if contract == nil {
+			contract, err = p.hunterManager.AdmitHeartbeatStreamContext(stream.Context(), hunterID, hb.HeartbeatGeneration)
+			if err != nil {
+				return heartbeatRegistrationStatus(err)
+			}
+		}
+		// Generation validation and mutation share the manager's ownership lock.
+		// A replacement between admission and this report invalidates the contract.
+		statsChanged, err := p.hunterManager.UpdateHeartbeatForRegistrationContext(stream.Context(), contract, hunterID, hb.HeartbeatGeneration, hb.TimestampNs, hb.Status, hb.Stats)
+		if err != nil {
+			return heartbeatRegistrationStatus(err)
+		}
 
-		// Update hunter status and stats
-		statsChanged := p.hunterManager.UpdateHeartbeat(hunterID, hb.TimestampNs, hb.Status, hb.Stats)
-
-		// Log heartbeat with stats (DEBUG level for normal operation, WARN if missing)
+		// Statistics are optional; health reports remain valid without them.
 		if hb.Stats != nil {
 			logger.Debug("Heartbeat received with stats",
 				"hunter_id", hunterID,
@@ -440,7 +470,7 @@ func (p *Processor) Heartbeat(stream management.ManagementService_HeartbeatServe
 				"packets_forwarded", hb.Stats.PacketsForwarded,
 				"stats_changed", statsChanged)
 		} else {
-			logger.Warn("Heartbeat received WITHOUT stats (proto3 issue?)",
+			logger.Debug("Heartbeat received without statistics",
 				"hunter_id", hunterID,
 				"timestamp_ns", hb.TimestampNs,
 				"status", hb.Status)
@@ -463,6 +493,20 @@ func (p *Processor) Heartbeat(stream management.ManagementService_HeartbeatServe
 			return err
 		}
 	}
+}
+
+// Heartbeat binding errors never include the private registration token.
+func heartbeatRegistrationStatus(err error) error {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return status.FromContextError(err).Err()
+	}
+	if errors.Is(err, hunter.ErrHeartbeatStreamActive) {
+		return status.Error(codes.AlreadyExists, "registration already has an active heartbeat stream")
+	}
+	if errors.Is(err, hunter.ErrHeartbeatRegistration) {
+		return status.Error(codes.FailedPrecondition, "heartbeat requires the current registration identity")
+	}
+	return status.Error(codes.Internal, "heartbeat registration validation failed")
 }
 
 // GetFilters retrieves filters for a hunter (Management Service)

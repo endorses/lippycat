@@ -1,7 +1,6 @@
 package proxy
 
 import (
-	"context"
 	"log/slog"
 	"sync"
 	"time"
@@ -29,22 +28,19 @@ type TopologyUpdateBatcher struct {
 	batch     []*pb.TopologyUpdate
 	timer     *time.Timer
 	flushFunc func([]*pb.TopologyUpdate)
-	ctx       context.Context
-	cancel    context.CancelFunc
-	wg        sync.WaitGroup
 	started   bool
 }
 
-// NewTopologyUpdateBatcher creates a new topology update batcher
+// NewTopologyUpdateBatcher creates a new topology update batcher. flushFunc is
+// called synchronously under batching serialization, in insertion order across
+// batches. It must return promptly and must not call back into this batcher.
+// Production broadcasts use nonblocking subscriber sends.
 func NewTopologyUpdateBatcher(flushFunc func([]*pb.TopologyUpdate)) *TopologyUpdateBatcher {
-	ctx, cancel := context.WithCancel(context.Background())
 	return &TopologyUpdateBatcher{
 		maxBatchSize: DefaultMaxBatchSize,
 		batchDelay:   DefaultBatchDelay,
 		batch:        make([]*pb.TopologyUpdate, 0, DefaultMaxBatchSize),
 		flushFunc:    flushFunc,
-		ctx:          ctx,
-		cancel:       cancel,
 	}
 }
 
@@ -85,10 +81,6 @@ func (b *TopologyUpdateBatcher) Stop() {
 	b.started = false
 	b.mu.Unlock()
 
-	// Cancel context and wait for goroutines
-	b.cancel()
-	b.wg.Wait()
-
 	slog.Info("Topology update batcher stopped")
 }
 
@@ -110,7 +102,7 @@ func (b *TopologyUpdateBatcher) Add(update *pb.TopologyUpdate) {
 		b.timer = time.AfterFunc(b.batchDelay, func() {
 			b.mu.Lock()
 			defer b.mu.Unlock()
-			if len(b.batch) > 0 {
+			if b.started && len(b.batch) > 0 {
 				b.flushLocked()
 			}
 		})
@@ -133,7 +125,7 @@ func (b *TopologyUpdateBatcher) flushLocked() {
 		return
 	}
 
-	// Copy batch to avoid holding lock during flush
+	// Detach the callback slice before reusing the bounded pending batch.
 	updates := make([]*pb.TopologyUpdate, len(b.batch))
 	copy(updates, b.batch)
 
@@ -146,16 +138,11 @@ func (b *TopologyUpdateBatcher) flushLocked() {
 		b.timer = nil
 	}
 
-	// Flush in background to avoid blocking
-	b.wg.Add(1)
-	go func() {
-		defer b.wg.Done()
-
-		slog.Debug("Flushing topology update batch",
-			"batch_size", len(updates))
-
-		b.flushFunc(updates)
-	}()
+	// Keep the batching lock through publication. Independent flush goroutines
+	// could deliver an older health report after a replacement registration.
+	// A separate callback mutex would still allow later flushes to overtake.
+	slog.Debug("Flushing topology update batch", "batch_size", len(updates))
+	b.flushFunc(updates)
 }
 
 // Flush immediately flushes any pending updates

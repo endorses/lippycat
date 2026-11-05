@@ -651,8 +651,10 @@ type HunterRegistration struct {
 	// Numeric raw link-code preservation, independent of decoder support.
 	// Omitted/0 means legacy 8 bits; only explicit 8 or 32 is supported.
 	RawLinkTypeBits uint32 `protobuf:"varint,7,opt,name=raw_link_type_bits,json=rawLinkTypeBits,proto3" json:"raw_link_type_bits,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// Offered registration-scoped heartbeat fencing version; 0 is legacy.
+	HeartbeatGenerationVersion uint32 `protobuf:"varint,8,opt,name=heartbeat_generation_version,json=heartbeatGenerationVersion,proto3" json:"heartbeat_generation_version,omitempty"`
+	unknownFields              protoimpl.UnknownFields
+	sizeCache                  protoimpl.SizeCache
 }
 
 func (x *HunterRegistration) Reset() {
@@ -730,6 +732,13 @@ func (x *HunterRegistration) GetEventForwarding() *EventForwardingCapabilities {
 func (x *HunterRegistration) GetRawLinkTypeBits() uint32 {
 	if x != nil {
 		return x.RawLinkTypeBits
+	}
+	return 0
+}
+
+func (x *HunterRegistration) GetHeartbeatGenerationVersion() uint32 {
+	if x != nil {
+		return x.HeartbeatGenerationVersion
 	}
 	return 0
 }
@@ -1165,8 +1174,12 @@ type RegistrationResponse struct {
 	// Omitted/0 means legacy 8 bits; only explicit 8 or 32 is supported.
 	// Selected width; omit when the registration offer was omitted.
 	RawLinkTypeBits uint32 `protobuf:"varint,11,opt,name=raw_link_type_bits,json=rawLinkTypeBits,proto3" json:"raw_link_type_bits,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// Selected heartbeat fencing version: 0 with no generation is legacy;
+	// version 1 requires a fresh 32-byte generation for this registration.
+	HeartbeatGenerationVersion uint32 `protobuf:"varint,12,opt,name=heartbeat_generation_version,json=heartbeatGenerationVersion,proto3" json:"heartbeat_generation_version,omitempty"`
+	HeartbeatGeneration        []byte `protobuf:"bytes,13,opt,name=heartbeat_generation,json=heartbeatGeneration,proto3" json:"heartbeat_generation,omitempty"`
+	unknownFields              protoimpl.UnknownFields
+	sizeCache                  protoimpl.SizeCache
 }
 
 func (x *RegistrationResponse) Reset() {
@@ -1276,6 +1289,20 @@ func (x *RegistrationResponse) GetRawLinkTypeBits() uint32 {
 	return 0
 }
 
+func (x *RegistrationResponse) GetHeartbeatGenerationVersion() uint32 {
+	if x != nil {
+		return x.HeartbeatGenerationVersion
+	}
+	return 0
+}
+
+func (x *RegistrationResponse) GetHeartbeatGeneration() []byte {
+	if x != nil {
+		return x.HeartbeatGeneration
+	}
+	return nil
+}
+
 // ProcessorConfig sent to hunter
 type ProcessorConfig struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -1369,9 +1396,12 @@ type HunterHeartbeat struct {
 	Status HunterStatus `protobuf:"varint,3,opt,name=status,proto3,enum=lippycat.management.HunterStatus" json:"status,omitempty"`
 	// Cumulative statistics for the current capture session. Receivers must
 	// treat each heartbeat as a snapshot and must not sum reports.
-	Stats         *HunterStats `protobuf:"bytes,4,opt,name=stats,proto3" json:"stats,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Stats *HunterStats `protobuf:"bytes,4,opt,name=stats,proto3" json:"stats,omitempty"`
+	// Echoes the exact generation selected by registration on every report.
+	// Empty only for legacy registrations; independent of capture session IDs.
+	HeartbeatGeneration []byte `protobuf:"bytes,5,opt,name=heartbeat_generation,json=heartbeatGeneration,proto3" json:"heartbeat_generation,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *HunterHeartbeat) Reset() {
@@ -1428,6 +1458,13 @@ func (x *HunterHeartbeat) GetStatus() HunterStatus {
 func (x *HunterHeartbeat) GetStats() *HunterStats {
 	if x != nil {
 		return x.Stats
+	}
+	return nil
+}
+
+func (x *HunterHeartbeat) GetHeartbeatGeneration() []byte {
+	if x != nil {
+		return x.HeartbeatGeneration
 	}
 	return nil
 }
@@ -9296,7 +9333,7 @@ var File_management_proto protoreflect.FileDescriptor
 
 const file_management_proto_rawDesc = "" +
 	"\n" +
-	"\x10management.proto\x12\x13lippycat.management\"\xde\x02\n" +
+	"\x10management.proto\x12\x13lippycat.management\"\xa0\x03\n" +
 	"\x12HunterRegistration\x12\x1b\n" +
 	"\thunter_id\x18\x01 \x01(\tR\bhunterId\x12\x1a\n" +
 	"\bhostname\x18\x02 \x01(\tR\bhostname\x12\x1e\n" +
@@ -9306,7 +9343,8 @@ const file_management_proto_rawDesc = "" +
 	"\aversion\x18\x04 \x01(\tR\aversion\x12K\n" +
 	"\fcapabilities\x18\x05 \x01(\v2'.lippycat.management.HunterCapabilitiesR\fcapabilities\x12[\n" +
 	"\x10event_forwarding\x18\x06 \x01(\v20.lippycat.management.EventForwardingCapabilitiesR\x0feventForwarding\x12+\n" +
-	"\x12raw_link_type_bits\x18\a \x01(\rR\x0frawLinkTypeBits\"\xf0\x03\n" +
+	"\x12raw_link_type_bits\x18\a \x01(\rR\x0frawLinkTypeBits\x12@\n" +
+	"\x1cheartbeat_generation_version\x18\b \x01(\rR\x1aheartbeatGenerationVersion\"\xf0\x03\n" +
 	"\x1bEventForwardingCapabilities\x12J\n" +
 	"\x0erequested_mode\x18\x01 \x01(\x0e2#.lippycat.management.ForwardingModeR\rrequestedMode\x12(\n" +
 	"\x10event_api_majors\x18\x02 \x03(\rR\x0eeventApiMajors\x12\x1f\n" +
@@ -9342,7 +9380,7 @@ const file_management_proto_rawDesc = "" +
 	"\x0fmax_buffer_size\x18\x02 \x01(\x04R\rmaxBufferSize\x12)\n" +
 	"\x10gpu_acceleration\x18\x03 \x01(\bR\x0fgpuAcceleration\x12\x15\n" +
 	"\x06af_xdp\x18\x04 \x01(\bR\x05afXdp\x122\n" +
-	"\x15radius_filter_version\x18\x05 \x01(\rR\x13radiusFilterVersion\"\xcf\x04\n" +
+	"\x15radius_filter_version\x18\x05 \x01(\rR\x13radiusFilterVersion\"\xc4\x05\n" +
 	"\x14RegistrationResponse\x12\x1a\n" +
 	"\baccepted\x18\x01 \x01(\bR\baccepted\x12\x14\n" +
 	"\x05error\x18\x02 \x01(\tR\x05error\x12\x1f\n" +
@@ -9356,19 +9394,22 @@ const file_management_proto_rawDesc = "" +
 	"\"accepted_semantic_profile_revision\x18\t \x01(\rR\x1facceptedSemanticProfileRevision\x12+\n" +
 	"\x11forwarding_notice\x18\n" +
 	" \x01(\tR\x10forwardingNotice\x12+\n" +
-	"\x12raw_link_type_bits\x18\v \x01(\rR\x0frawLinkTypeBits\"\xe9\x01\n" +
+	"\x12raw_link_type_bits\x18\v \x01(\rR\x0frawLinkTypeBits\x12@\n" +
+	"\x1cheartbeat_generation_version\x18\f \x01(\rR\x1aheartbeatGenerationVersion\x121\n" +
+	"\x14heartbeat_generation\x18\r \x01(\fR\x13heartbeatGeneration\"\xe9\x01\n" +
 	"\x0fProcessorConfig\x12\x1d\n" +
 	"\n" +
 	"batch_size\x18\x01 \x01(\rR\tbatchSize\x12(\n" +
 	"\x10batch_timeout_ms\x18\x02 \x01(\rR\x0ebatchTimeoutMs\x124\n" +
 	"\x16reconnect_interval_sec\x18\x03 \x01(\rR\x14reconnectIntervalSec\x124\n" +
 	"\x16max_reconnect_attempts\x18\x04 \x01(\rR\x14maxReconnectAttempts\x12!\n" +
-	"\fprocessor_id\x18\x05 \x01(\tR\vprocessorId\"\xc4\x01\n" +
+	"\fprocessor_id\x18\x05 \x01(\tR\vprocessorId\"\xf7\x01\n" +
 	"\x0fHunterHeartbeat\x12\x1b\n" +
 	"\thunter_id\x18\x01 \x01(\tR\bhunterId\x12!\n" +
 	"\ftimestamp_ns\x18\x02 \x01(\x03R\vtimestampNs\x129\n" +
 	"\x06status\x18\x03 \x01(\x0e2!.lippycat.management.HunterStatusR\x06status\x126\n" +
-	"\x05stats\x18\x04 \x01(\v2 .lippycat.management.HunterStatsR\x05stats\"\xec\x14\n" +
+	"\x05stats\x18\x04 \x01(\v2 .lippycat.management.HunterStatsR\x05stats\x121\n" +
+	"\x14heartbeat_generation\x18\x05 \x01(\fR\x13heartbeatGeneration\"\xec\x14\n" +
 	"\vHunterStats\x12)\n" +
 	"\x10packets_captured\x18\x01 \x01(\x04R\x0fpacketsCaptured\x12'\n" +
 	"\x0fpackets_matched\x18\x02 \x01(\x04R\x0epacketsMatched\x12+\n" +

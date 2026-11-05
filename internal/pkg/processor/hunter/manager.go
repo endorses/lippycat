@@ -1,10 +1,16 @@
 package hunter
 
 import (
+	"context"
+	"crypto/rand"
+	"crypto/subtle"
+	"errors"
+	"fmt"
 	"sync"
 	"time"
 
 	"github.com/endorses/lippycat/api/gen/management"
+	"github.com/endorses/lippycat/internal/pkg/heartbeat"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"google.golang.org/protobuf/proto"
@@ -17,6 +23,10 @@ type TopologyPublisher interface {
 
 // ConnectedHunter represents a connected hunter node
 type ConnectedHunter struct {
+	heartbeatVersion              uint32
+	heartbeatGeneration           []byte
+	heartbeatStream               *HeartbeatStreamContract
+	receivedAt                    time.Time
 	ProcessorSelection            *management.ProcessorSelectionStatus
 	StatsReported                 bool // A stats-bearing heartbeat was observed since registration.
 	admission                     *management.MediaAdmissionStatus
@@ -76,12 +86,13 @@ type ConnectedHunter struct {
 // ForwardingContract is the processor-authoritative transport contract
 // accepted during registration. It is replaced atomically on re-registration.
 type ForwardingContract struct {
-	RawLinkTypeBits         uint32
-	RawLinkTypeOffer        uint32
-	Mode                    management.ForwardingMode
-	EventAPIMajor           uint32
-	EventKinds              []int32
-	SemanticProfileRevision uint32
+	HeartbeatGenerationVersion uint32
+	RawLinkTypeBits            uint32
+	RawLinkTypeOffer           uint32
+	Mode                       management.ForwardingMode
+	EventAPIMajor              uint32
+	EventKinds                 []int32
+	SemanticProfileRevision    uint32
 }
 
 // PacketStreamContract identifies the exact packet-mode registration under
@@ -94,10 +105,81 @@ type PacketStreamContract struct {
 func (c *PacketStreamContract) RawLinkTypeBits() uint32  { return c.hunter.RawLinkTypeBits }
 func (c *PacketStreamContract) RawLinkTypeOffer() uint32 { return c.hunter.RawLinkTypeOffer }
 
+// Heartbeat registration identities are process-local and never projected into
+// public status snapshots. Legacy registrations have an empty identity.
+func (h *ConnectedHunter) HeartbeatGenerationVersion() uint32 { return h.heartbeatVersion }
+func (h *ConnectedHunter) HeartbeatGeneration() []byte {
+	return append([]byte(nil), h.heartbeatGeneration...)
+}
+
+var (
+	ErrHeartbeatRegistration = errors.New("heartbeat requires the current registration identity")
+	ErrHeartbeatStreamActive = errors.New("registration already has an active heartbeat stream")
+)
+
+// HeartbeatStreamContract pins one stream to its exact registration. Legacy
+// peers are pointer-pinned after admission but cannot prove a delayed first report.
+type HeartbeatStreamContract struct{ hunter *ConnectedHunter }
+
+func matchesHeartbeatGeneration(h *ConnectedHunter, generation []byte) bool {
+	return heartbeat.ValidateSelection(h.heartbeatVersion, generation) == nil &&
+		(h.heartbeatVersion == 0 || subtle.ConstantTimeCompare(h.heartbeatGeneration, generation) == 1)
+}
+
+func (m *Manager) AdmitHeartbeatStream(hunterID string, generation []byte) (*HeartbeatStreamContract, error) {
+	return m.AdmitHeartbeatStreamContext(context.Background(), hunterID, generation)
+}
+
+// AdmitHeartbeatStreamContext refuses cancelled requests after any publication wait.
+func (m *Manager) AdmitHeartbeatStreamContext(ctx context.Context, hunterID string, generation []byte) (*HeartbeatStreamContract, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	m.publicationMu.Lock()
+	defer m.publicationMu.Unlock()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	h := m.hunters[hunterID]
+	if h == nil || !matchesHeartbeatGeneration(h, generation) {
+		return nil, ErrHeartbeatRegistration
+	}
+	if h.heartbeatStream != nil {
+		return nil, ErrHeartbeatStreamActive
+	}
+	c := &HeartbeatStreamContract{hunter: h}
+	h.heartbeatStream = c
+	return c, nil
+}
+
+func (m *Manager) validHeartbeatLocked(c *HeartbeatStreamContract, hunterID string, generation []byte) bool {
+	h := m.hunters[hunterID]
+	return h != nil && h == c.hunter && h.heartbeatStream == c && matchesHeartbeatGeneration(h, generation)
+}
+
+// ReleaseHeartbeatStream releases only this stream's registration ownership.
+func (m *Manager) ReleaseHeartbeatStream(c *HeartbeatStreamContract) {
+	if c == nil || c.hunter == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if h := m.hunters[c.hunter.ID]; h == c.hunter && h.heartbeatStream == c {
+		h.heartbeatStream = nil
+	}
+}
+
 // Manager manages connected hunter nodes
 type Manager struct {
-	mu      sync.RWMutex
-	hunters map[string]*ConnectedHunter
+	// publicationMu precedes mu. State-changing health operations retain it
+	// through callbacks so topology observes registration order. Callbacks may
+	// read manager snapshots but must not reenter a mutating manager operation.
+	publicationMu sync.Mutex
+	now           func() time.Time // Receiver-owned clock; time.Now preserves monotonic elapsed time.
+	mu            sync.RWMutex
+	hunters       map[string]*ConnectedHunter
 
 	processorID string // ID of the processor this manager belongs to
 	maxHunters  int
@@ -113,6 +195,7 @@ type Manager struct {
 func NewManager(processorID string, maxHunters int, onStatsChanged func()) *Manager {
 	return &Manager{
 		processorID:    processorID,
+		now:            time.Now,
 		hunters:        make(map[string]*ConnectedHunter),
 		maxHunters:     maxHunters,
 		onStatsChanged: onStatsChanged,
@@ -121,12 +204,43 @@ func NewManager(processorID string, maxHunters int, onStatsChanged func()) *Mana
 
 // SetTopologyPublisher sets the topology publisher for forwarding updates upstream
 func (m *Manager) SetTopologyPublisher(publisher TopologyPublisher) {
+	m.publicationMu.Lock()
+	defer m.publicationMu.Unlock()
 	m.topologyPublisher = publisher
 }
 
 // Register registers or re-registers a hunter
 func (m *Manager) Register(hunterID, hostname string, interfaces []string, capabilities *management.HunterCapabilities, contracts ...ForwardingContract) (*ConnectedHunter, bool, error) {
+	return m.RegisterContext(context.Background(), hunterID, hostname, interfaces, capabilities, contracts...)
+}
+
+// RegisterContext linearizes cancellation with registration publication. A request
+// cancelled while waiting for an earlier publisher cannot replace its source.
+func (m *Manager) RegisterContext(ctx context.Context, hunterID, hostname string, interfaces []string, capabilities *management.HunterCapabilities, contracts ...ForwardingContract) (*ConnectedHunter, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, false, err
+	}
+	contract := ForwardingContract{Mode: management.ForwardingMode_FORWARDING_MODE_PACKETS}
+	if len(contracts) != 0 {
+		contract = contracts[0]
+	}
+	if contract.HeartbeatGenerationVersion != 0 && contract.HeartbeatGenerationVersion != heartbeat.Version {
+		return nil, false, errors.New("unsupported heartbeat generation version")
+	}
+	var generation []byte
+	if contract.HeartbeatGenerationVersion != 0 {
+		generation = make([]byte, heartbeat.GenerationSize)
+		if _, err := rand.Read(generation); err != nil {
+			return nil, false, fmt.Errorf("generate heartbeat registration identity: %w", err)
+		}
+	}
+	m.publicationMu.Lock()
+	defer m.publicationMu.Unlock()
 	m.mu.Lock()
+	if err := ctx.Err(); err != nil {
+		m.mu.Unlock()
+		return nil, false, err
+	}
 
 	isReconnect := false
 	if _, exists := m.hunters[hunterID]; exists {
@@ -143,17 +257,17 @@ func (m *Manager) Register(hunterID, hostname string, interfaces []string, capab
 	}
 
 	// Register/re-register hunter
-	now := time.Now().UnixNano()
-	contract := ForwardingContract{Mode: management.ForwardingMode_FORWARDING_MODE_PACKETS}
-	if len(contracts) != 0 {
-		contract = contracts[0]
-	}
+	received := m.now()
+	now := received.UnixNano()
 	bits, err := packetwire.NormalizeLinkTypeBits(contract.RawLinkTypeBits)
 	if err != nil {
 		m.mu.Unlock()
 		return nil, false, err
 	}
 	hunter := &ConnectedHunter{
+		heartbeatVersion:        contract.HeartbeatGenerationVersion,
+		heartbeatGeneration:     generation,
+		receivedAt:              received,
 		RawLinkTypeBits:         bits,
 		RawLinkTypeOffer:        contract.RawLinkTypeOffer,
 		ID:                      hunterID,
@@ -210,16 +324,53 @@ func (m *Manager) Register(hunterID, hostname string, interfaces []string, capab
 	return hunter, isReconnect, nil
 }
 
-// UpdateHeartbeat updates a hunter's heartbeat and status
-// Returns true if stats changed (e.g., filter count changed)
+// UpdateHeartbeat is the unfenced direct-call test seam. Network handlers use
+// UpdateHeartbeatForRegistration. Sender timestamps never supply receive freshness.
+// Returns true if stats changed (e.g., filter count changed).
 func (m *Manager) UpdateHeartbeat(hunterID string, timestampNs int64, status management.HunterStatus, stats *management.HunterStats) bool {
+	changed, _ := m.updateHeartbeat(context.Background(), nil, hunterID, nil, timestampNs, status, stats)
+	return changed
+}
+
+// UpdateHeartbeatForRegistration validates ownership and applies the report under
+// one mutex. A rejected old stream cannot refresh or modify its replacement.
+func (m *Manager) UpdateHeartbeatForRegistration(contract *HeartbeatStreamContract, hunterID string, generation []byte, timestampNs int64, status management.HunterStatus, stats *management.HunterStats) (bool, error) {
+	return m.UpdateHeartbeatForRegistrationContext(context.Background(), contract, hunterID, generation, timestampNs, status, stats)
+}
+
+// UpdateHeartbeatForRegistrationContext rechecks cancellation inside both owner
+// gates so an abandoned stream cannot apply a delayed report after publication.
+func (m *Manager) UpdateHeartbeatForRegistrationContext(ctx context.Context, contract *HeartbeatStreamContract, hunterID string, generation []byte, timestampNs int64, status management.HunterStatus, stats *management.HunterStats) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	if contract == nil {
+		return false, ErrHeartbeatRegistration
+	}
+	return m.updateHeartbeat(ctx, contract, hunterID, generation, timestampNs, status, stats)
+}
+
+func (m *Manager) updateHeartbeat(ctx context.Context, contract *HeartbeatStreamContract, hunterID string, generation []byte, _ int64, status management.HunterStatus, stats *management.HunterStats) (bool, error) {
+	m.publicationMu.Lock()
+	defer m.publicationMu.Unlock()
 	m.mu.Lock()
+	if err := ctx.Err(); err != nil {
+		m.mu.Unlock()
+		return false, err
+	}
+	if contract != nil && !m.validHeartbeatLocked(contract, hunterID, generation) {
+		m.mu.Unlock()
+		return false, ErrHeartbeatRegistration
+	}
+	received := m.now()
+	timestampNs := received.UnixNano()
 
 	statsChanged := false
 	statusChanged := false
 	var oldStatus management.HunterStatus
 	if hunter, exists := m.hunters[hunterID]; exists {
 		hunter.LastHeartbeat = timestampNs
+		hunter.receivedAt = received
 
 		// Track status changes for topology updates
 		if hunter.Status != status {
@@ -335,17 +486,18 @@ func (m *Manager) UpdateHeartbeat(hunterID string, timestampNs int64, status man
 			"new_status", status)
 	}
 
-	return statsChanged
+	return statsChanged, nil
 }
 
 // UpdatePacketStats updates packet statistics for a hunter
-func (m *Manager) UpdatePacketStats(hunterID string, packetsReceived uint64, timestampNs int64) {
+func (m *Manager) UpdatePacketStats(hunterID string, packetsReceived uint64, _ int64) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
 	if hunter, exists := m.hunters[hunterID]; exists {
 		hunter.PacketsReceived += packetsReceived
-		hunter.LastHeartbeat = timestampNs
+		hunter.receivedAt = m.now()
+		hunter.LastHeartbeat = hunter.receivedAt.UnixNano()
 	}
 }
 
@@ -397,6 +549,9 @@ func (m *Manager) GetAll(filterID string) []*ConnectedHunter {
 			continue
 		}
 		snapshot := *hunter
+		snapshot.heartbeatGeneration = nil
+		snapshot.heartbeatVersion = 0
+		snapshot.heartbeatStream = nil
 		if hunter.RetirementDiscards != nil {
 			snapshot.RetirementDiscards = proto.Uint64(*hunter.RetirementDiscards)
 		}
@@ -444,9 +599,12 @@ func (m *Manager) GetCapabilities(hunterID string) *management.HunterCapabilitie
 // MarkStale marks hunters as stale based on heartbeat timeout
 // Returns the number of hunters marked as stale
 func (m *Manager) MarkStale(staleThreshold time.Duration) int {
+	m.publicationMu.Lock()
+	defer m.publicationMu.Unlock()
 	m.mu.Lock()
 
-	now := time.Now().UnixNano()
+	received := m.now()
+	now := received.UnixNano()
 	staleCount := 0
 	type staleHunter struct {
 		id        string
@@ -455,14 +613,14 @@ func (m *Manager) MarkStale(staleThreshold time.Duration) int {
 	staleHunters := make([]staleHunter, 0)
 
 	for hunterID, hunter := range m.hunters {
-		if hunter.LastHeartbeat > 0 {
-			timeSinceHeartbeat := now - hunter.LastHeartbeat
+		if !hunter.receivedAt.IsZero() {
+			timeSinceHeartbeat := received.Sub(hunter.receivedAt)
 
-			if timeSinceHeartbeat > int64(staleThreshold) {
+			if timeSinceHeartbeat > staleThreshold {
 				if hunter.Status != management.HunterStatus_STATUS_ERROR {
 					logger.Warn("Hunter heartbeat timeout",
 						"hunter_id", hunterID,
-						"last_heartbeat_sec", timeSinceHeartbeat/int64(time.Second))
+						"last_heartbeat_sec", timeSinceHeartbeat/time.Second)
 					oldStatus := hunter.Status
 					hunter.Status = management.HunterStatus_STATUS_ERROR
 					staleCount++
@@ -510,16 +668,16 @@ func (m *Manager) MarkStale(staleThreshold time.Duration) int {
 // RemoveStale removes hunters that have been in ERROR state for longer than gracePeriod
 // Returns the list of removed hunter IDs
 func (m *Manager) RemoveStale(gracePeriod time.Duration) []string {
+	m.publicationMu.Lock()
+	defer m.publicationMu.Unlock()
 	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	now := time.Now()
+	now := m.now()
 	var toRemove []string
 
 	for hunterID, hunter := range m.hunters {
 		if hunter.Status == management.HunterStatus_STATUS_ERROR {
 			// Check how long it's been in ERROR state
-			lastHeartbeat := time.Unix(0, hunter.LastHeartbeat)
+			lastHeartbeat := hunter.receivedAt
 			timeSinceError := now.Sub(lastHeartbeat)
 
 			if timeSinceError > gracePeriod {
@@ -528,19 +686,25 @@ func (m *Manager) RemoveStale(gracePeriod time.Duration) []string {
 		}
 	}
 
-	// Remove stale hunters
+	// Remove stale hunters before publishing callbacks outside the store lock.
+	for _, hunterID := range toRemove {
+		delete(m.hunters, hunterID)
+	}
+	m.mu.Unlock()
+	if len(toRemove) > 0 && m.onStatsChanged != nil {
+		m.onStatsChanged()
+	}
 	for _, hunterID := range toRemove {
 		logger.Info("Removing stale hunter from map",
 			"hunter_id", hunterID,
 			"reason", "in ERROR state beyond grace period")
-		delete(m.hunters, hunterID)
 
 		// Publish topology update for hunter disconnection
 		if m.topologyPublisher != nil {
 			m.topologyPublisher.PublishTopologyUpdate(&management.TopologyUpdate{
 				UpdateType:  management.TopologyUpdateType_TOPOLOGY_HUNTER_DISCONNECTED,
 				ProcessorId: m.processorID,
-				TimestampNs: time.Now().UnixNano(),
+				TimestampNs: now.UnixNano(),
 				Event: &management.TopologyUpdate_HunterDisconnected{
 					HunterDisconnected: &management.HunterDisconnectedEvent{
 						HunterId: hunterID,

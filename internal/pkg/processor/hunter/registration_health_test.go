@@ -89,7 +89,8 @@ func TestStaleTopologyUsesActualPriorHealth(t *testing.T) {
 			}
 			require.Zero(t, manager.MarkStale(time.Hour), "fresh registration and reports retain the existing timeout")
 			manager.mu.Lock()
-			manager.hunters["edge"].LastHeartbeat = time.Now().Add(-2 * time.Hour).UnixNano()
+			manager.hunters["edge"].receivedAt = time.Now().Add(-2 * time.Hour)
+			manager.hunters["edge"].LastHeartbeat = manager.hunters["edge"].receivedAt.UnixNano()
 			manager.mu.Unlock()
 			before := len(publisher.updates)
 			want := 1

@@ -81,6 +81,9 @@ message HunterRegistration {
     // Numeric raw link-code preservation, independent of decoder support.
     // Omitted/0 means legacy 8 bits; only explicit 8 or 32 is supported.
     uint32 raw_link_type_bits = 7;
+
+    // Offered registration-scoped heartbeat fencing version; 0 is legacy.
+    uint32 heartbeat_generation_version = 8;
 }
 
 enum ForwardingMode {
@@ -191,6 +194,11 @@ message RegistrationResponse {
     // Omitted/0 means legacy 8 bits; only explicit 8 or 32 is supported.
     // Selected width; omit when the registration offer was omitted.
     uint32 raw_link_type_bits = 11;
+
+    // Selected heartbeat fencing version: 0 with no generation is legacy;
+    // version 1 requires a fresh 32-byte generation for this registration.
+    uint32 heartbeat_generation_version = 12;
+    bytes heartbeat_generation = 13;
 }
 
 // ProcessorConfig sent to hunter
@@ -225,6 +233,10 @@ message HunterHeartbeat {
     // Cumulative statistics for the current capture session. Receivers must
     // treat each heartbeat as a snapshot and must not sum reports.
     HunterStats stats = 4;
+
+    // Echoes the exact generation selected by registration on every report.
+    // Empty only for legacy registrations; independent of capture session IDs.
+    bytes heartbeat_generation = 5;
 }
 
 // HunterStatus enum

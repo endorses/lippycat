@@ -1010,6 +1010,22 @@ field does not change event/raw custody formats, identity, selection authority,
 heartbeat generation fencing, freshness guarantees or health policy. Older
 readers ignore the new field and retain their existing numeric display.
 
+Batch queue refusal compatibility: optional
+`BatchStats.batch_queue_refused_packet_products` (field 16) and
+`HunterStats.batch_queue_refused_packet_products` (field 47) add cumulative
+packet-product envelope counts for final batch queue admission refusals. Hunter
+memory overflow followed by failed/unavailable disk retention counts once;
+successful spill does not. Tap local publication counts only its actual full
+queue. Processing, policy, send, reliable-retention and retirement failures do
+not enter this new counter. Existing `batch_channel_drops` retains its mixed
+legacy aggregate and already includes these queue refusals; neither it nor
+`packets_dropped` receives an extra addition. Older readers ignore the optional
+field; absent older-source measurements remain unavailable, while explicit zero
+means measured zero. New counters saturate at uint64 maximum (a lower bound),
+reset with the source statistics owner and are alternative cumulative snapshots
+across batch and heartbeat reports. This does not introduce a unique-original
+loss estimate, an event-loss unit or a new flow-control input.
+
 Heartbeat registration compatibility: `HunterRegistration.heartbeat_generation_version`
 (field 8) offers version 1. `RegistrationResponse` selects version (field 12) and
 an opaque 32-byte generation (field 13); `HunterHeartbeat.heartbeat_generation`
@@ -5963,3 +5979,58 @@ and vet) and `make verify-no-li`. Go checks use a committed-event-API overlay;
 there is no event wire change. CUDA link builds, privileged live capture and
 native Windows were not run and are not claimed. Owned temporary verification
 artifacts are cleaned after terminal checks; the full plan remains active.
+
+
+### Actual bounded batch queue refusal accounting
+
+An additive optional packet-product counter now distinguishes final bounded
+best-effort batch queue admission refusal from the mixed legacy
+`batch_channel_drops` aggregate. Hunter counts unavailable/failed overflow
+retention, including overflow encoding/write failure, once; successful spill is
+not refusal. Tap live publication and processor-source queue owners count their
+actual full-queue branch. Pre-queue preparation, selection/policy rejection,
+stream delivery failure, reliable retention and retirement remain outside the
+new counter. The new stage is already included in the legacy aggregate and is
+never added again to reported drops. Its arithmetic saturates, its lifetime is
+the source statistics owner, and older absent measurements remain unavailable
+rather than measured zeros.
+
+The native pipeline adapter and batch snapshots preserve presence and units.
+Hunter heartbeat, processor storage and detached snapshots, status/topology,
+CLI JSON, remote conversion and every TUI topology ingestion path carry the
+optional measurement. Remote Statistics shows the per-source product count and
+availability; the old fleet line is labeled legacy processing/delivery. This
+counter does not alter rates, selection authority, reliable custody, or flow
+control. Batch and heartbeat reports are alternative cumulative snapshots, not
+increments. Publication can precede a later refusal, which appears in a later
+snapshot.
+
+Normal and race checks cover actual memory-full refusal, full/failed disk
+retention, successful spill, overflow encoding failure, nonqueue failure and
+retirement exclusion, saturating arithmetic, optional legacy/known-zero values,
+detached snapshots, and actual local tap queue refusals projected into virtual
+hunter status without doubling totals. RPC tests use heartbeat acknowledgment
+as the observation barrier for status/topology/JSON, repeated snapshots,
+no-stats preservation, legacy replacement and registration reset. Both additive
+telemetry fields survive a modeled older protobuf reader with identical retained
+bytes and canonical custody digest. Consumer tests cover all topology paths and
+uint64 display bounds. Review findings about ambiguous preparation wording,
+legacy labels and subset-inconsistent test fixtures were resolved.
+
+Operator definitions are translated in every configured language.
+`make manual-check manual` passes 47 regression checks and 6246 current messages
+per catalog; the changed CLI/remote pages were built and visually reviewed in
+English, Catalan and German. Broader cause-specific counters, legacy saturation,
+complete shutdown/disk accounting, event units and end-to-end qualification stay
+open. This increment does not close a broad parent checklist item.
+
+Required verification passes on the final increment: `make test` (all-tag and
+LI suites), `make build-matrix` (supported non-CUDA role/LI builds, test-package
+compilation and vet), and `make verify-no-li`. Required make invocations pass
+`GOFLAGS=-overlay=/tmp/lippycat-queue-verify/overlay.json` as an explicit make
+argument so the committed event API overlay is retained. Go consumer/race checks
+use the same committed API; no event wire change is included. The projection
+fixture is self-contained across processor, tap and all partitions. CUDA link
+builds, privileged live capture and native Windows were not run and are not
+claimed. Owned temporary verification artifacts are cleaned after the checks;
+the full plan stays active.

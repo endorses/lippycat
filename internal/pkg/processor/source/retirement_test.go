@@ -17,6 +17,8 @@ func TestLocalSourceBatchPublishesSeparateRetirementStage(t *testing.T) {
 	s.stats.AddRetirementDiscards(2)
 	s.appendEnvelopeDirect(&pipeline.PacketEnvelope{Data: []byte("packet")}, nil, nil, nil)
 	batch := <-s.Batches()
+	require.NotNil(t, batch.Stats.BatchQueueRefusedPacketProducts)
+	require.Zero(t, batch.Stats.GetBatchQueueRefusedPacketProducts(), "generic rejection and retirement are not queue refusal")
 	require.NotNil(t, batch.Stats.RetirementDiscards)
 	require.EqualValues(t, 2, batch.Stats.GetRetirementDiscards())
 	require.EqualValues(t, 3, batch.Stats.BatchChannelDrops)

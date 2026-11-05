@@ -174,16 +174,21 @@ type BatchStats struct {
 	CaptureBufferRegularDrops               uint64
 	CaptureBufferSIPDrops                   uint64
 	CaptureBufferSIPDemotions               uint64
-	BatchChannelDrops                       uint64
-	RetirementDiscards                      uint64
-	RetirementDiscardsKnown                 bool
-	BufferUsage                             uint32
-	CaptureBufferRegularLen                 uint64
-	CaptureBufferRegularCapacity            uint64
-	CaptureBufferSIPLen                     uint64
-	CaptureBufferSIPCapacity                uint64
-	CaptureBufferOutputLen                  uint64
-	CaptureBufferOutputCapacity             uint64
+	// BatchChannelDrops preserves the legacy aggregate of post-capture failures.
+	BatchChannelDrops uint64
+	// BatchQueueRefusedPacketProducts is a subset of the legacy aggregate, not
+	// an additional loss stage. Known distinguishes measured zero from absence.
+	BatchQueueRefusedPacketProducts      uint64
+	BatchQueueRefusedPacketProductsKnown bool
+	RetirementDiscards                   uint64
+	RetirementDiscardsKnown              bool
+	BufferUsage                          uint32
+	CaptureBufferRegularLen              uint64
+	CaptureBufferRegularCapacity         uint64
+	CaptureBufferSIPLen                  uint64
+	CaptureBufferSIPCapacity             uint64
+	CaptureBufferOutputLen               uint64
+	CaptureBufferOutputCapacity          uint64
 }
 
 // NewDecodedPacketEnvelope creates an envelope that retains an already-decoded

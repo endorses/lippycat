@@ -104,6 +104,13 @@ type rtpAttributionStatsSink interface {
 	SetRTPAttribution(unresolved, ambiguous, inheritanceSuppressed uint64)
 }
 
+// batchQueueRefusalStats is optional for compatibility with collectors that do
+// not measure this stage. Unknown must not be published as a measured zero.
+type batchQueueRefusalStats interface {
+	IncrementBatchQueueRefusedPacketProducts(uint64)
+	GetBatchQueueRefusedPacketProducts() uint64
+}
+
 // PacketBufferProvider provides access to the packet buffer
 type PacketBufferProvider interface {
 	GetPacketBuffer() *capture.PacketBuffer
@@ -657,6 +664,11 @@ func (m *Manager) SendBatch() {
 	// Snapshot every cumulative local loss stage for the data-plane batch stats.
 	// The compatible aggregate must match the management heartbeat semantics.
 	batchDrops, retirementDiscards := m.statsCollector.GetDropCounts()
+	var queueRefused uint64
+	queueStats, queueRefusedKnown := m.statsCollector.(batchQueueRefusalStats)
+	if queueRefusedKnown {
+		queueRefused = queueStats.GetBatchQueueRefusedPacketProducts()
+	}
 	var captureSnapshot capture.PacketBufferSnapshot
 	if m.packetBufferProv != nil {
 		if packetBuffer := m.packetBufferProv.GetPacketBuffer(); packetBuffer != nil {
@@ -680,22 +692,24 @@ func (m *Manager) SendBatch() {
 		Packets:             m.currentBatch,
 		HasStats:            true,
 		Stats: pipeline.BatchStats{
-			TotalCaptured:                m.statsCollector.GetCaptured(),
-			FilteredMatched:              m.statsCollector.GetMatched(),
-			Dropped:                      regularDrops + sipDrops + batchDrops + retirementDiscards,
-			CaptureBufferRegularDrops:    regularDrops,
-			CaptureBufferSIPDrops:        sipDrops,
-			CaptureBufferSIPDemotions:    uint64(captureSnapshot.SIPDemoted), // #nosec G115 -- counters cannot be negative
-			BatchChannelDrops:            batchDrops,
-			RetirementDiscards:           retirementDiscards,
-			RetirementDiscardsKnown:      true,
-			BufferUsage:                  bufferUsage,
-			CaptureBufferRegularLen:      uint64(captureSnapshot.RegularLength),   // #nosec G115 -- channel lengths cannot be negative
-			CaptureBufferRegularCapacity: uint64(captureSnapshot.RegularCapacity), // #nosec G115 -- channel capacities cannot be negative
-			CaptureBufferSIPLen:          uint64(captureSnapshot.SIPLength),       // #nosec G115 -- channel lengths cannot be negative
-			CaptureBufferSIPCapacity:     uint64(captureSnapshot.SIPCapacity),     // #nosec G115 -- channel capacities cannot be negative
-			CaptureBufferOutputLen:       uint64(captureSnapshot.OutputLength),    // #nosec G115 -- channel lengths cannot be negative
-			CaptureBufferOutputCapacity:  uint64(captureSnapshot.OutputCapacity),  // #nosec G115 -- channel capacities cannot be negative
+			TotalCaptured:                        m.statsCollector.GetCaptured(),
+			FilteredMatched:                      m.statsCollector.GetMatched(),
+			Dropped:                              regularDrops + sipDrops + batchDrops + retirementDiscards,
+			CaptureBufferRegularDrops:            regularDrops,
+			CaptureBufferSIPDrops:                sipDrops,
+			CaptureBufferSIPDemotions:            uint64(captureSnapshot.SIPDemoted), // #nosec G115 -- counters cannot be negative
+			BatchChannelDrops:                    batchDrops,
+			BatchQueueRefusedPacketProducts:      queueRefused,
+			BatchQueueRefusedPacketProductsKnown: queueRefusedKnown,
+			RetirementDiscards:                   retirementDiscards,
+			RetirementDiscardsKnown:              true,
+			BufferUsage:                          bufferUsage,
+			CaptureBufferRegularLen:              uint64(captureSnapshot.RegularLength),   // #nosec G115 -- channel lengths cannot be negative
+			CaptureBufferRegularCapacity:         uint64(captureSnapshot.RegularCapacity), // #nosec G115 -- channel capacities cannot be negative
+			CaptureBufferSIPLen:                  uint64(captureSnapshot.SIPLength),       // #nosec G115 -- channel lengths cannot be negative
+			CaptureBufferSIPCapacity:             uint64(captureSnapshot.SIPCapacity),     // #nosec G115 -- channel capacities cannot be negative
+			CaptureBufferOutputLen:               uint64(captureSnapshot.OutputLength),    // #nosec G115 -- channel lengths cannot be negative
+			CaptureBufferOutputCapacity:          uint64(captureSnapshot.OutputCapacity),  // #nosec G115 -- channel capacities cannot be negative
 		},
 	}
 
@@ -801,24 +815,33 @@ func (m *Manager) writeBatchToDisk(batch *pipeline.PacketBatch) {
 	if m.diskBuffer == nil {
 		logger.Warn("Batch queue full, dropping batch (disk buffer disabled)",
 			"sequence", batch.Sequence, "packets", len(batch.Packets))
-		m.statsCollector.IncrementDropped(uint64(len(batch.Packets)))
+		m.recordBatchQueueRefusal(uint64(len(batch.Packets)))
 		return
 	}
 	wireBatch, err := grpcadapter.ToPacketBatch(batch)
 	if err != nil {
 		logger.Error("Failed to encode batch for disk overflow", "sequence", batch.Sequence, "error", err)
-		m.statsCollector.IncrementDropped(uint64(len(batch.Packets)))
+		m.recordBatchQueueRefusal(uint64(len(batch.Packets)))
 		return
 	}
 	if err := m.diskBuffer.Write(wireBatch); err != nil {
 		logger.Warn("Batch queue and disk buffer full, dropping batch",
 			"sequence", batch.Sequence, "packets", len(batch.Packets), "error", err)
-		m.statsCollector.IncrementDropped(uint64(len(batch.Packets)))
+		m.recordBatchQueueRefusal(uint64(len(batch.Packets)))
 		return
 	}
 	m.diskBacklog = true
 	logger.Debug("Batch queued to disk overflow buffer",
 		"sequence", batch.Sequence, "packets", len(batch.Packets))
+}
+
+// recordBatchQueueRefusal records the precise stage without adding it twice to
+// the inclusive legacy aggregate.
+func (m *Manager) recordBatchQueueRefusal(count uint64) {
+	m.statsCollector.IncrementDropped(count)
+	if measured, ok := m.statsCollector.(batchQueueRefusalStats); ok {
+		measured.IncrementBatchQueueRefusedPacketProducts(count)
+	}
 }
 
 // batchSender goroutine sends batches from queue asynchronously

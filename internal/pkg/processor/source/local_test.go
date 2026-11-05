@@ -130,6 +130,18 @@ func TestDroppedBatchRunsDeferredCompletion(t *testing.T) {
 
 	s.sendBatch()
 	require.Equal(t, int32(1), completions.Load())
+	stats := s.Stats()
+	require.True(t, stats.BatchQueueRefusedPacketProductsKnown)
+	require.EqualValues(t, 1, stats.BatchQueueRefusedPacketProducts)
+	require.EqualValues(t, 1, stats.PacketsDropped)
+	require.EqualValues(t, 1, stats.BatchChannelDrops)
+	// A subsequent accepted batch carries the already settled refusal.
+	<-s.batches
+	s.appendEnvelopeDirect(&pipeline.PacketEnvelope{Data: []byte("next")}, nil, nil, nil)
+	s.sendBatch()
+	batch := <-s.batches
+	require.NotNil(t, batch.Stats.BatchQueueRefusedPacketProducts)
+	require.EqualValues(t, 1, batch.Stats.GetBatchQueueRefusedPacketProducts())
 }
 
 func TestFilteredInjectedPacketRunsDeferredCompletion(t *testing.T) {

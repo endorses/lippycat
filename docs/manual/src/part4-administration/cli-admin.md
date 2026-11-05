@@ -149,6 +149,7 @@ lc show hunter --id edge-01 -P processor:55555 --tls-ca ca.crt
     "capture_buffer_sip_drops": 0,
     "capture_buffer_sip_demotions": 0,
     "batch_channel_drops": 0,
+    "batch_queue_refused_packet_products": 0,
     "retirement_discards": 0,
     "capture_buffer_regular_len": 0,
     "capture_buffer_regular_capacity": 1000,
@@ -179,6 +180,10 @@ lc show hunter --id edge-01 -P processor:55555 --tls-ca ca.crt
 `show hunter`, `show topology`, and `list hunters` expose `capture_losses`, `analysis_losses`, `queue_losses`, `unsupported_kind_losses`, and `transport_losses` inside each available hunter `stats` object, including zero counters. The sibling `source_stats_reported` is `true` after a source stats report and `false` when the source has not reported; `stats` may still contain processor-owned values. An omitted flag means source availability is unknown with an older peer; a missing stats object appears as `stats: null`. Availability does not prove freshness or capture generation. These stage counts can overlap and use different units; analysis counts reported analysis opportunities or refusals. Do not sum them as packet loss or derive percentages or health from them.
 
 The legacy `packets_dropped` count includes reported outcomes from several paths; dividing it by `packets_captured` yields a reported-drop pressure heuristic, not deduplicated original-packet loss. A missing or zero captured-record denominator supplies no percentage. Named stage counters retain their separate units and must not be added to this numerator. `buffer_usage` describes occupied queue slots rather than owned bytes.
+
+`batch_channel_drops` is a legacy mixed processing/delivery aggregate. The optional `batch_queue_refused_packet_products` isolates packet-product envelopes refused at final bounded best-effort batch queue admission, including failed overflow encoding or writes. It excludes successful disk spill, policy rejection, pre-queue preparation failure, stream-send failure and retirement. The counter is cumulative for the source statistics lifetime and is a subset of `batch_channel_drops`, already included in `packets_dropped`; never add it again or treat envelopes as unique original packets.
+
+An absent `batch_queue_refused_packet_products` from an older peer is unavailable; a present `0` is a measured zero. The counter saturates at `18446744073709551615` (`MaxUint64`), which is a lower bound once reached. Heartbeat and packet-batch values are alternative snapshots of the same counter, not additive observations.
 
 `retirement_discards` counts selected packet-product envelopes abandoned by a retiring local owner before downstream handoff, including pending producer batches and dequeued sender batches awaiting admission. Hunter and tap report this counter separately from `batch_channel_drops`; it is already included in `packets_dropped`. An absent field from an older peer is unavailable, while an explicit `0` reports no such retirements in that snapshot. These are envelope counts, not unique lost original records.
 

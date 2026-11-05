@@ -1495,7 +1495,8 @@ type HunterStats struct {
 	CaptureBufferRegularDrops uint64 `protobuf:"varint,10,opt,name=capture_buffer_regular_drops,json=captureBufferRegularDrops,proto3" json:"capture_buffer_regular_drops,omitempty"`
 	// Recognized SIP packets shed by the protected capture-buffer lane.
 	CaptureBufferSipDrops uint64 `protobuf:"varint,11,opt,name=capture_buffer_sip_drops,json=captureBufferSipDrops,proto3" json:"capture_buffer_sip_drops,omitempty"`
-	// Packets shed after capture while admitting batches for delivery.
+	// Legacy post-capture aggregate, including preparation, policy, delivery,
+	// retention and queue failures. It is not an isolated batch-queue count.
 	BatchChannelDrops uint64 `protobuf:"varint,12,opt,name=batch_channel_drops,json=batchChannelDrops,proto3" json:"batch_channel_drops,omitempty"`
 	// Detector cache telemetry. Gauges are current values; counters are
 	// cumulative for the detector lifetime. Last-batch values are snapshots.
@@ -1556,8 +1557,15 @@ type HunterStats struct {
 	// Included in packets_dropped, separate from batch_channel_drops. Absent
 	// means unavailable from this source; present zero is a measured zero.
 	RetirementDiscards *uint64 `protobuf:"varint,46,opt,name=retirement_discards,json=retirementDiscards,proto3,oneof" json:"retirement_discards,omitempty"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	// Packet products refused at bounded best-effort batch queue admission
+	// after enabled overflow storage was unavailable or failed to encode/write.
+	// Subset of batch_channel_drops, already included in packets_dropped;
+	// never add it again. Cumulative for the source statistics lifetime.
+	// Absent means unavailable; present zero is a measured zero. Excludes
+	// policy, pre-queue preparation, stream-send, reliable-retention and retirement failures.
+	BatchQueueRefusedPacketProducts *uint64 `protobuf:"varint,47,opt,name=batch_queue_refused_packet_products,json=batchQueueRefusedPacketProducts,proto3,oneof" json:"batch_queue_refused_packet_products,omitempty"`
+	unknownFields                   protoimpl.UnknownFields
+	sizeCache                       protoimpl.SizeCache
 }
 
 func (x *HunterStats) Reset() {
@@ -1908,6 +1916,13 @@ func (x *HunterStats) GetMemoryLimitState() MemoryLimitState {
 func (x *HunterStats) GetRetirementDiscards() uint64 {
 	if x != nil && x.RetirementDiscards != nil {
 		return *x.RetirementDiscards
+	}
+	return 0
+}
+
+func (x *HunterStats) GetBatchQueueRefusedPacketProducts() uint64 {
+	if x != nil && x.BatchQueueRefusedPacketProducts != nil {
+		return *x.BatchQueueRefusedPacketProducts
 	}
 	return 0
 }
@@ -9630,7 +9645,7 @@ const file_management_proto_rawDesc = "" +
 	"\ftimestamp_ns\x18\x02 \x01(\x03R\vtimestampNs\x129\n" +
 	"\x06status\x18\x03 \x01(\x0e2!.lippycat.management.HunterStatusR\x06status\x126\n" +
 	"\x05stats\x18\x04 \x01(\v2 .lippycat.management.HunterStatsR\x05stats\x121\n" +
-	"\x14heartbeat_generation\x18\x05 \x01(\fR\x13heartbeatGeneration\"\xec\x14\n" +
+	"\x14heartbeat_generation\x18\x05 \x01(\fR\x13heartbeatGeneration\"\xe7\x15\n" +
 	"\vHunterStats\x12)\n" +
 	"\x10packets_captured\x18\x01 \x01(\x04R\x0fpacketsCaptured\x12'\n" +
 	"\x0fpackets_matched\x18\x02 \x01(\x04R\x0epacketsMatched\x12+\n" +
@@ -9682,8 +9697,10 @@ const file_management_proto_rawDesc = "" +
 	"\rlearned_rules\x18+ \x01(\v2&.lippycat.management.LearnedRuleStatusR\flearnedRules\x120\n" +
 	"\x14memory_rss_available\x18, \x01(\bR\x12memoryRssAvailable\x12S\n" +
 	"\x12memory_limit_state\x18- \x01(\x0e2%.lippycat.management.MemoryLimitStateR\x10memoryLimitState\x124\n" +
-	"\x13retirement_discards\x18. \x01(\x04H\x00R\x12retirementDiscards\x88\x01\x01B\x16\n" +
-	"\x14_retirement_discards\"\xd5\x02\n" +
+	"\x13retirement_discards\x18. \x01(\x04H\x00R\x12retirementDiscards\x88\x01\x01\x12Q\n" +
+	"#batch_queue_refused_packet_products\x18/ \x01(\x04H\x01R\x1fbatchQueueRefusedPacketProducts\x88\x01\x01B\x16\n" +
+	"\x14_retirement_discardsB&\n" +
+	"$_batch_queue_refused_packet_products\"\xd5\x02\n" +
 	"\x12ProcessorHeartbeat\x12!\n" +
 	"\ftimestamp_ns\x18\x01 \x01(\x03R\vtimestampNs\x12<\n" +
 	"\x06status\x18\x02 \x01(\x0e2$.lippycat.management.ProcessorStatusR\x06status\x12+\n" +

@@ -909,6 +909,8 @@ func (m *Model) addHunterFromTopologyUpdate(processorAddr string, hunter *manage
 		hunterInfo.CaptureBufferSIPDrops = hunter.Stats.CaptureBufferSipDrops
 		hunterInfo.CaptureBufferSIPDemotions = hunter.Stats.CaptureBufferSipDemotions
 		hunterInfo.BatchChannelDrops = hunter.Stats.BatchChannelDrops
+		hunterInfo.BatchQueueRefusedPacketProducts = hunter.Stats.GetBatchQueueRefusedPacketProducts()
+		hunterInfo.BatchQueueRefusedPacketProductsKnown = hunter.Stats.BatchQueueRefusedPacketProducts != nil
 		hunterInfo.RetirementDiscards = hunter.Stats.GetRetirementDiscards()
 		hunterInfo.RetirementDiscardsKnown = hunter.Stats.RetirementDiscards != nil
 		hunterInfo.CaptureBufferRegularLen = hunter.Stats.CaptureBufferRegularLen
@@ -1053,6 +1055,8 @@ func (m *Model) addProcessorFromTopologyUpdate(processor *management.ProcessorNo
 				hunterInfo.CaptureBufferSIPDrops = h.Stats.CaptureBufferSipDrops
 				hunterInfo.CaptureBufferSIPDemotions = h.Stats.CaptureBufferSipDemotions
 				hunterInfo.BatchChannelDrops = h.Stats.BatchChannelDrops
+				hunterInfo.BatchQueueRefusedPacketProducts = h.Stats.GetBatchQueueRefusedPacketProducts()
+				hunterInfo.BatchQueueRefusedPacketProductsKnown = h.Stats.BatchQueueRefusedPacketProducts != nil
 				hunterInfo.RetirementDiscards = h.Stats.GetRetirementDiscards()
 				hunterInfo.RetirementDiscardsKnown = h.Stats.RetirementDiscards != nil
 				hunterInfo.CaptureBufferRegularLen = h.Stats.CaptureBufferRegularLen
@@ -1198,6 +1202,8 @@ func (m Model) processTopologyNode(node *management.ProcessorNode, address strin
 			hunterInfo.CaptureBufferSIPDrops = h.Stats.CaptureBufferSipDrops
 			hunterInfo.CaptureBufferSIPDemotions = h.Stats.CaptureBufferSipDemotions
 			hunterInfo.BatchChannelDrops = h.Stats.BatchChannelDrops
+			hunterInfo.BatchQueueRefusedPacketProducts = h.Stats.GetBatchQueueRefusedPacketProducts()
+			hunterInfo.BatchQueueRefusedPacketProductsKnown = h.Stats.BatchQueueRefusedPacketProducts != nil
 			hunterInfo.RetirementDiscards = h.Stats.GetRetirementDiscards()
 			hunterInfo.RetirementDiscardsKnown = h.Stats.RetirementDiscards != nil
 			hunterInfo.CaptureBufferRegularLen = h.Stats.CaptureBufferRegularLen

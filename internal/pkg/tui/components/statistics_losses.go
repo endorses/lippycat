@@ -37,6 +37,11 @@ func (s *StatisticsView) renderHunterStageLosses() string {
 		if hunter.SourceStatsReported == nil {
 			result.WriteString("    Source availability: unknown (received snapshot)\n")
 		}
+		queueRefusals := "unavailable"
+		if hunter.BatchQueueRefusedPacketProductsKnown {
+			queueRefusals = strconv.FormatUint(hunter.BatchQueueRefusedPacketProducts, 10)
+		}
+		result.WriteString("    Batch queue refusals (packet products): " + queueRefusals + "\n")
 		retirement := "unavailable"
 		if hunter.RetirementDiscardsKnown {
 			retirement = strconv.FormatUint(hunter.RetirementDiscards, 10)

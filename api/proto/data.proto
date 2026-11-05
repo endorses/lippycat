@@ -549,9 +549,12 @@ message BatchStats {
     // Current buffer usage percentage (0-100)
     uint32 buffer_usage = 4;
 
-    // Named cumulative local loss stages. dropped remains their compatible sum.
+    // Compatible dropped sum: regular + SIP + legacy batch_channel_drops +
+    // retirement_discards. The optional queue-refusal subset is not added.
     uint64 capture_buffer_regular_drops = 5;
     uint64 capture_buffer_sip_drops = 6;
+    // Legacy post-capture aggregate, including preparation, policy, delivery,
+    // retention and queue failures. It is not an isolated batch-queue count.
     uint64 batch_channel_drops = 7;
 
     // Recognized SIP packets admitted to the regular lane after the priority
@@ -571,6 +574,14 @@ message BatchStats {
     // Included in dropped, separate from batch_channel_drops. Absent means
     // the sender does not report this stage; present zero is a measured zero.
     optional uint64 retirement_discards = 15;
+
+    // Packet products refused at bounded best-effort batch queue admission
+    // after enabled overflow storage was unavailable or failed to encode/write.
+    // Subset of batch_channel_drops, already included in dropped; never add it
+    // again. Cumulative for the source statistics lifetime. Absent means this
+    // stage is unavailable; present zero is a measured zero. Excludes policy,
+    // pre-queue preparation, stream-send, reliable-retention and retirement failures.
+    optional uint64 batch_queue_refused_packet_products = 16;
 }
 
 // StreamControl messages from processor to hunter

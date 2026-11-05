@@ -143,6 +143,8 @@ func TestLocalSourceRemoteMediaRevalidatesOpaqueSelectionAtBatchRelease(t *testi
 				require.Equal(t, uint64(1), s.Stats().PacketsDropped)
 			}
 			require.True(t, completed)
+			require.True(t, s.Stats().BatchQueueRefusedPacketProductsKnown)
+			require.Zero(t, s.Stats().BatchQueueRefusedPacketProducts)
 		})
 	}
 }

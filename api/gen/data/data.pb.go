@@ -2762,10 +2762,13 @@ type BatchStats struct {
 	Dropped uint64 `protobuf:"varint,3,opt,name=dropped,proto3" json:"dropped,omitempty"`
 	// Current buffer usage percentage (0-100)
 	BufferUsage uint32 `protobuf:"varint,4,opt,name=buffer_usage,json=bufferUsage,proto3" json:"buffer_usage,omitempty"`
-	// Named cumulative local loss stages. dropped remains their compatible sum.
+	// Compatible dropped sum: regular + SIP + legacy batch_channel_drops +
+	// retirement_discards. The optional queue-refusal subset is not added.
 	CaptureBufferRegularDrops uint64 `protobuf:"varint,5,opt,name=capture_buffer_regular_drops,json=captureBufferRegularDrops,proto3" json:"capture_buffer_regular_drops,omitempty"`
 	CaptureBufferSipDrops     uint64 `protobuf:"varint,6,opt,name=capture_buffer_sip_drops,json=captureBufferSipDrops,proto3" json:"capture_buffer_sip_drops,omitempty"`
-	BatchChannelDrops         uint64 `protobuf:"varint,7,opt,name=batch_channel_drops,json=batchChannelDrops,proto3" json:"batch_channel_drops,omitempty"`
+	// Legacy post-capture aggregate, including preparation, policy, delivery,
+	// retention and queue failures. It is not an isolated batch-queue count.
+	BatchChannelDrops uint64 `protobuf:"varint,7,opt,name=batch_channel_drops,json=batchChannelDrops,proto3" json:"batch_channel_drops,omitempty"`
 	// Recognized SIP packets admitted to the regular lane after the priority
 	// lane was full. Demotions indicate priority pressure, not packet loss.
 	CaptureBufferSipDemotions uint64 `protobuf:"varint,8,opt,name=capture_buffer_sip_demotions,json=captureBufferSipDemotions,proto3" json:"capture_buffer_sip_demotions,omitempty"`
@@ -2781,8 +2784,15 @@ type BatchStats struct {
 	// Included in dropped, separate from batch_channel_drops. Absent means
 	// the sender does not report this stage; present zero is a measured zero.
 	RetirementDiscards *uint64 `protobuf:"varint,15,opt,name=retirement_discards,json=retirementDiscards,proto3,oneof" json:"retirement_discards,omitempty"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	// Packet products refused at bounded best-effort batch queue admission
+	// after enabled overflow storage was unavailable or failed to encode/write.
+	// Subset of batch_channel_drops, already included in dropped; never add it
+	// again. Cumulative for the source statistics lifetime. Absent means this
+	// stage is unavailable; present zero is a measured zero. Excludes policy,
+	// pre-queue preparation, stream-send, reliable-retention and retirement failures.
+	BatchQueueRefusedPacketProducts *uint64 `protobuf:"varint,16,opt,name=batch_queue_refused_packet_products,json=batchQueueRefusedPacketProducts,proto3,oneof" json:"batch_queue_refused_packet_products,omitempty"`
+	unknownFields                   protoimpl.UnknownFields
+	sizeCache                       protoimpl.SizeCache
 }
 
 func (x *BatchStats) Reset() {
@@ -2916,6 +2926,13 @@ func (x *BatchStats) GetCaptureBufferOutputCapacity() uint64 {
 func (x *BatchStats) GetRetirementDiscards() uint64 {
 	if x != nil && x.RetirementDiscards != nil {
 		return *x.RetirementDiscards
+	}
+	return 0
+}
+
+func (x *BatchStats) GetBatchQueueRefusedPacketProducts() uint64 {
+	if x != nil && x.BatchQueueRefusedPacketProducts != nil {
+		return *x.BatchQueueRefusedPacketProducts
 	}
 	return 0
 }
@@ -4365,7 +4382,7 @@ const file_data_proto_rawDesc = "" +
 	"\fbody_preview\x18\x05 \x01(\tR\vbodyPreview\x12\x1b\n" +
 	"\tbody_size\x18\x06 \x01(\x05R\bbodySize\x12%\n" +
 	"\x0ebody_truncated\x18\a \x01(\bR\rbodyTruncated\x12!\n" +
-	"\fcontent_type\x18\b \x01(\tR\vcontentType\"\xcc\x06\n" +
+	"\fcontent_type\x18\b \x01(\tR\vcontentType\"\xc7\a\n" +
 	"\n" +
 	"BatchStats\x12%\n" +
 	"\x0etotal_captured\x18\x01 \x01(\x04R\rtotalCaptured\x12)\n" +
@@ -4383,8 +4400,10 @@ const file_data_proto_rawDesc = "" +
 	"\x1bcapture_buffer_sip_capacity\x18\f \x01(\x04R\x18captureBufferSipCapacity\x129\n" +
 	"\x19capture_buffer_output_len\x18\r \x01(\x04R\x16captureBufferOutputLen\x12C\n" +
 	"\x1ecapture_buffer_output_capacity\x18\x0e \x01(\x04R\x1bcaptureBufferOutputCapacity\x124\n" +
-	"\x13retirement_discards\x18\x0f \x01(\x04H\x00R\x12retirementDiscards\x88\x01\x01B\x16\n" +
-	"\x14_retirement_discards\"\xf0\x01\n" +
+	"\x13retirement_discards\x18\x0f \x01(\x04H\x00R\x12retirementDiscards\x88\x01\x01\x12Q\n" +
+	"#batch_queue_refused_packet_products\x18\x10 \x01(\x04H\x01R\x1fbatchQueueRefusedPacketProducts\x88\x01\x01B\x16\n" +
+	"\x14_retirement_discardsB&\n" +
+	"$_batch_queue_refused_packet_products\"\xf0\x01\n" +
 	"\rStreamControl\x12!\n" +
 	"\fack_sequence\x18\x01 \x01(\x04R\vackSequence\x12=\n" +
 	"\fflow_control\x18\x02 \x01(\x0e2\x1a.lippycat.data.FlowControlR\vflowControl\x12\x14\n" +

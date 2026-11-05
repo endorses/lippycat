@@ -290,7 +290,8 @@ message HunterStats {
     // Recognized SIP packets shed by the protected capture-buffer lane.
     uint64 capture_buffer_sip_drops = 11;
 
-    // Packets shed after capture while admitting batches for delivery.
+    // Legacy post-capture aggregate, including preparation, policy, delivery,
+    // retention and queue failures. It is not an isolated batch-queue count.
     uint64 batch_channel_drops = 12;
 
     // Detector cache telemetry. Gauges are current values; counters are
@@ -363,6 +364,13 @@ message HunterStats {
     // Included in packets_dropped, separate from batch_channel_drops. Absent
     // means unavailable from this source; present zero is a measured zero.
     optional uint64 retirement_discards = 46;
+    // Packet products refused at bounded best-effort batch queue admission
+    // after enabled overflow storage was unavailable or failed to encode/write.
+    // Subset of batch_channel_drops, already included in packets_dropped;
+    // never add it again. Cumulative for the source statistics lifetime.
+    // Absent means unavailable; present zero is a measured zero. Excludes
+    // policy, pre-queue preparation, stream-send, reliable-retention and retirement failures.
+    optional uint64 batch_queue_refused_packet_products = 47;
 }
 
 // ProcessorHeartbeat response from processor

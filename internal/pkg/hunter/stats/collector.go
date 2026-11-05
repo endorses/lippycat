@@ -21,6 +21,7 @@ type Collector struct {
 	packetsCaptured, packetsMatched            atomic.Uint64
 	packetsForwarded, packetsDropped           atomic.Uint64
 	retirementDiscards                         atomic.Uint64
+	batchQueueRefusedPacketProducts            atomic.Uint64
 	bufferBytes                                atomic.Uint64
 	captureLosses, analysisLosses, queueLosses atomic.Uint64
 	unsupportedKindLosses, transportLosses     atomic.Uint64
@@ -59,6 +60,27 @@ func (c *Collector) IncrementForwarded(count uint64) {
 // IncrementDropped increments dropped packets by count
 func (c *Collector) IncrementDropped(count uint64) {
 	c.packetsDropped.Add(count)
+}
+
+// IncrementBatchQueueRefusedPacketProducts counts packet products refused by
+// final memory/disk queue admission. It is a subset of the legacy dropped
+// aggregate; callers must record that aggregate separately. Saturation prevents
+// a long-lived source from wrapping its cumulative queue count.
+func (c *Collector) IncrementBatchQueueRefusedPacketProducts(count uint64) {
+	for {
+		old := c.batchQueueRefusedPacketProducts.Load()
+		next := old + count
+		if next < old {
+			next = ^uint64(0)
+		}
+		if c.batchQueueRefusedPacketProducts.CompareAndSwap(old, next) {
+			return
+		}
+	}
+}
+
+func (c *Collector) GetBatchQueueRefusedPacketProducts() uint64 {
+	return c.batchQueueRefusedPacketProducts.Load()
 }
 
 func (c *Collector) IncrementCaptureLoss(count uint64)         { c.captureLosses.Add(count) }
@@ -145,6 +167,7 @@ func (c *Collector) GetAll() (captured, matched, forwarded, dropped, bufferBytes
 func (c *Collector) ToProto(activeFilters uint32) *management.HunterStats {
 	metrics := c.GetSystemMetrics()
 	batchDrops, retirementDiscards := c.GetDropCounts()
+	queueRefused := c.GetBatchQueueRefusedPacketProducts()
 	admission := disabledMediaAdmissionStatus()
 	if provider := c.admissionProvider.Load(); provider != nil {
 		admission = provider.(func() *management.MediaAdmissionStatus)()
@@ -158,33 +181,34 @@ func (c *Collector) ToProto(activeFilters uint32) *management.HunterStats {
 		raw = provider.(func() *management.RawPacketStatus)()
 	}
 	return &management.HunterStats{
-		RawPackets:                    raw,
-		ProcessorSelection:            selection,
-		RtpEbpf:                       admission,
-		PacketsCaptured:               c.packetsCaptured.Load(),
-		PacketsMatched:                c.packetsMatched.Load(),
-		PacketsForwarded:              c.packetsForwarded.Load(),
-		PacketsDropped:                batchDrops + retirementDiscards,
-		RetirementDiscards:            &retirementDiscards,
-		BatchChannelDrops:             batchDrops,
-		BufferBytes:                   c.bufferBytes.Load(),
-		ActiveFilters:                 activeFilters,
-		CpuPercent:                    float32(metrics.CPUPercent),
-		CpuCapacityCores:              metrics.CPUCapacityCores,
-		MetricsSampleTimeNs:           metrics.SampleTimeNS,
-		MemoryRssBytes:                metrics.MemoryRSSBytes,
-		MemoryLimitBytes:              metrics.MemoryLimitBytes,
-		MemoryRssAvailable:            metrics.MemoryRSSAvailable,
-		MemoryLimitState:              management.MemoryLimitState(metrics.MemoryLimitState),
-		CaptureLosses:                 c.captureLosses.Load(),
-		AnalysisLosses:                c.analysisLosses.Load(),
-		QueueLosses:                   c.queueLosses.Load(),
-		UnsupportedKindLosses:         c.unsupportedKindLosses.Load(),
-		TransportLosses:               c.transportLosses.Load(),
-		RtpOwnershipUnresolved:        c.rtpOwnershipUnresolved.Load(),
-		RtpOwnershipAmbiguous:         c.rtpOwnershipAmbiguous.Load(),
-		IdentityInheritanceSuppressed: c.identityInheritanceSuppressed.Load(),
-		Detector:                      detectortelemetry.Snapshot(detector.GetDefaultIfInitialized()),
+		RawPackets:                      raw,
+		ProcessorSelection:              selection,
+		RtpEbpf:                         admission,
+		PacketsCaptured:                 c.packetsCaptured.Load(),
+		PacketsMatched:                  c.packetsMatched.Load(),
+		PacketsForwarded:                c.packetsForwarded.Load(),
+		PacketsDropped:                  batchDrops + retirementDiscards,
+		RetirementDiscards:              &retirementDiscards,
+		BatchChannelDrops:               batchDrops,
+		BatchQueueRefusedPacketProducts: &queueRefused,
+		BufferBytes:                     c.bufferBytes.Load(),
+		ActiveFilters:                   activeFilters,
+		CpuPercent:                      float32(metrics.CPUPercent),
+		CpuCapacityCores:                metrics.CPUCapacityCores,
+		MetricsSampleTimeNs:             metrics.SampleTimeNS,
+		MemoryRssBytes:                  metrics.MemoryRSSBytes,
+		MemoryLimitBytes:                metrics.MemoryLimitBytes,
+		MemoryRssAvailable:              metrics.MemoryRSSAvailable,
+		MemoryLimitState:                management.MemoryLimitState(metrics.MemoryLimitState),
+		CaptureLosses:                   c.captureLosses.Load(),
+		AnalysisLosses:                  c.analysisLosses.Load(),
+		QueueLosses:                     c.queueLosses.Load(),
+		UnsupportedKindLosses:           c.unsupportedKindLosses.Load(),
+		TransportLosses:                 c.transportLosses.Load(),
+		RtpOwnershipUnresolved:          c.rtpOwnershipUnresolved.Load(),
+		RtpOwnershipAmbiguous:           c.rtpOwnershipAmbiguous.Load(),
+		IdentityInheritanceSuppressed:   c.identityInheritanceSuppressed.Load(),
+		Detector:                        detectortelemetry.Snapshot(detector.GetDefaultIfInitialized()),
 	}
 }
 

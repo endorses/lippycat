@@ -101,6 +101,8 @@ func TestOfflineBatchCompletionRunsOutsideSourceLocks(t *testing.T) {
 			require.True(t, completed.Load())
 			stats := s.Stats()
 			require.EqualValues(t, 1, stats.PacketsDropped)
+			require.True(t, stats.BatchQueueRefusedPacketProductsKnown)
+			require.Zero(t, stats.BatchQueueRefusedPacketProducts)
 			if cause == "canceled publication" {
 				require.EqualValues(t, 1, stats.RetirementDiscards)
 				require.Zero(t, stats.BatchChannelDrops, "retirement is not queue overflow")

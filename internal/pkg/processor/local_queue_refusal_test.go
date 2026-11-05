@@ -1,0 +1,82 @@
+//go:build processor || tap || all
+
+package processor
+
+import (
+	"context"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/endorses/lippycat/internal/pkg/capture/pcaptypes"
+	"github.com/endorses/lippycat/internal/pkg/processor/source"
+	"github.com/google/gopacket/pcap"
+	"github.com/stretchr/testify/require"
+)
+
+type localQueueCaptureInterface struct {
+	path   string
+	mu     sync.Mutex
+	handle *pcap.Handle
+}
+
+func (*localQueueCaptureInterface) Name() string    { return "queue-capture" }
+func (*localQueueCaptureInterface) IsOffline() bool { return true }
+func (i *localQueueCaptureInterface) SetHandle() error {
+	handle, err := pcap.OpenOffline(i.path)
+	i.mu.Lock()
+	i.handle = handle
+	i.mu.Unlock()
+	return err
+}
+func (i *localQueueCaptureInterface) Handle() (*pcap.Handle, error) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	return i.handle, nil
+}
+
+func TestVirtualHunterProjectsActualLocalQueueRefusals(t *testing.T) {
+	path := processorFinitePCAP(t, false) // Three original packet records.
+	local := source.NewLocalSource(source.LocalSourceConfig{
+		ProcessorID: "tap-queue", BatchSize: 1, BatchBuffer: 1, BufferSize: 8,
+		CaptureInterfaces: func() []pcaptypes.PcapInterface {
+			// Keep the live LocalSource publication policy, with a deterministic
+			// finite reader that permits all records to drain at EOF.
+			return []pcaptypes.PcapInterface{&localQueueCaptureInterface{path: path}}
+		},
+	})
+	p := &Processor{packetSource: local, config: Config{ProcessorID: "tap-queue"}, sessionOutputManager: newSessionOutputManager(nil, nil)}
+	before := p.SynthesizeVirtualHunter()
+	require.NotNil(t, before)
+	require.NotNil(t, before.Stats.BatchQueueRefusedPacketProducts)
+	require.Zero(t, before.Stats.GetBatchQueueRefusedPacketProducts())
+
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- local.Start(ctx) }()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case err := <-done:
+			require.NoError(t, err)
+		case <-time.After(5 * time.Second):
+			t.Error("local capture did not join after cancellation")
+		}
+	})
+	// No processor consumer is running: the first product occupies the only
+	// slot, and both following products encounter the real full-queue branch.
+	require.Eventually(t, func() bool { return local.Stats().BatchQueueRefusedPacketProducts == 2 }, 5*time.Second, time.Millisecond)
+	after := p.SynthesizeVirtualHunter()
+	require.NotNil(t, after.Stats.BatchQueueRefusedPacketProducts)
+	require.EqualValues(t, 2, after.Stats.GetBatchQueueRefusedPacketProducts())
+	require.EqualValues(t, 2, after.Stats.BatchChannelDrops)
+	require.EqualValues(t, 2, after.Stats.PacketsDropped, "the subset is not added to the compatibility aggregate twice")
+	require.Zero(t, before.Stats.GetBatchQueueRefusedPacketProducts(), "published status is detached from subsequent updates")
+}
+
+func TestVirtualHunterDoesNotInventLocalQueueAvailabilityWithoutLocalSource(t *testing.T) {
+	for _, packetSource := range []source.PacketSource{nil, source.NewGRPCSource(source.GRPCSourceConfig{})} {
+		p := &Processor{packetSource: packetSource}
+		require.Nil(t, p.SynthesizeVirtualHunter())
+	}
+}

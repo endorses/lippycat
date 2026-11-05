@@ -125,3 +125,19 @@ func TestRetirementDisplayPreservesAvailabilityAndPacketTotals(t *testing.T) {
 	view.GetDistributedStats()
 	require.Contains(t, ansi.Strip(view.renderHunterStageLosses()), "Retirement discards (packet envelopes): unavailable")
 }
+
+func TestBatchQueueRefusalDisplayPreservesAvailabilityAndPacketTotals(t *testing.T) {
+	view := NewStatisticsView()
+	for _, tc := range []struct {
+		known   bool
+		count   uint64
+		display string
+	}{
+		{false, 99, "unavailable"}, {true, 0, "0"}, {true, math.MaxUint64, "18446744073709551615"},
+	} {
+		view.UpdateDistributedStats([]HunterInfo{{ID: "edge", PacketsCaptured: 20, PacketsDropped: 7, BatchQueueRefusedPacketProducts: tc.count, BatchQueueRefusedPacketProductsKnown: tc.known}}, nil)
+		stats := view.GetDistributedStats()
+		require.EqualValues(t, 7, stats.TotalPacketsDropped, "the queue count is already included in the legacy aggregate")
+		require.Contains(t, ansi.Strip(view.renderHunterStageLosses()), "Batch queue refusals (packet products): "+tc.display)
+	}
+}

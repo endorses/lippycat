@@ -139,7 +139,7 @@ func (s *GRPCSource) Push(batch *data.PacketBatch) bool {
 		return true
 	default:
 		// Buffer full - log and drop
-		s.stats.AddDropped(uint64(len(batch.Packets)))
+		s.stats.AddBatchQueueRefusedPacketProducts(uint64(len(batch.Packets)))
 		logger.Warn("GRPCSource batch buffer full, dropping batch",
 			"hunter_id", batch.HunterId,
 			"packets", len(batch.Packets),
@@ -167,7 +167,7 @@ func (s *GRPCSource) PushInternal(batch *PacketBatch) bool {
 	case s.batches <- batch:
 		return true
 	default:
-		s.stats.AddDropped(uint64(len(batch.Envelopes)))
+		s.stats.AddBatchQueueRefusedPacketProducts(uint64(len(batch.Envelopes)))
 		logger.Warn("GRPCSource batch buffer full, dropping batch",
 			"source_id", batch.SourceID,
 			"packets", len(batch.Envelopes),

@@ -1446,6 +1446,7 @@ func (s *LocalSource) publishBatch() func() {
 	sipDrops := uint64(captureSnapshot.SIPDropped)         // #nosec G115 -- counters cannot be negative
 	batchDrops := s.stats.packetsDropped.Load()
 	retirementDiscards := s.stats.retirementDiscards.Load()
+	batchQueueRefusedPacketProducts := s.stats.batchQueueRefusedPacketProducts.Load()
 	batch := &PacketBatch{
 		SignedCapturePolicy: append([]byte(nil), s.currentBatchSignedCapturePolicy...),
 		RADIUSSourceTrusted: true,
@@ -1456,20 +1457,21 @@ func (s *LocalSource) publishBatch() func() {
 		Sequence:            s.batchSeq,
 		TimestampNs:         batchTime.UnixNano(),
 		Stats: &data.BatchStats{
-			TotalCaptured:                s.stats.packetsCaptured.Load(),
-			FilteredMatched:              s.stats.packetsForwarded.Load(),
-			Dropped:                      regularDrops + sipDrops + batchDrops + retirementDiscards,
-			CaptureBufferRegularDrops:    regularDrops,
-			CaptureBufferSipDrops:        sipDrops,
-			CaptureBufferSipDemotions:    uint64(captureSnapshot.SIPDemoted), // #nosec G115 -- counters cannot be negative
-			BatchChannelDrops:            batchDrops,
-			RetirementDiscards:           &retirementDiscards,
-			CaptureBufferRegularLen:      uint64(captureSnapshot.RegularLength),   // #nosec G115 -- channel lengths cannot be negative
-			CaptureBufferRegularCapacity: uint64(captureSnapshot.RegularCapacity), // #nosec G115 -- channel capacities cannot be negative
-			CaptureBufferSipLen:          uint64(captureSnapshot.SIPLength),       // #nosec G115 -- channel lengths cannot be negative
-			CaptureBufferSipCapacity:     uint64(captureSnapshot.SIPCapacity),     // #nosec G115 -- channel capacities cannot be negative
-			CaptureBufferOutputLen:       uint64(captureSnapshot.OutputLength),    // #nosec G115 -- channel lengths cannot be negative
-			CaptureBufferOutputCapacity:  uint64(captureSnapshot.OutputCapacity),  // #nosec G115 -- channel capacities cannot be negative
+			TotalCaptured:                   s.stats.packetsCaptured.Load(),
+			FilteredMatched:                 s.stats.packetsForwarded.Load(),
+			Dropped:                         regularDrops + sipDrops + batchDrops + retirementDiscards,
+			CaptureBufferRegularDrops:       regularDrops,
+			CaptureBufferSipDrops:           sipDrops,
+			CaptureBufferSipDemotions:       uint64(captureSnapshot.SIPDemoted), // #nosec G115 -- counters cannot be negative
+			BatchChannelDrops:               batchDrops,
+			BatchQueueRefusedPacketProducts: &batchQueueRefusedPacketProducts,
+			RetirementDiscards:              &retirementDiscards,
+			CaptureBufferRegularLen:         uint64(captureSnapshot.RegularLength),   // #nosec G115 -- channel lengths cannot be negative
+			CaptureBufferRegularCapacity:    uint64(captureSnapshot.RegularCapacity), // #nosec G115 -- channel capacities cannot be negative
+			CaptureBufferSipLen:             uint64(captureSnapshot.SIPLength),       // #nosec G115 -- channel lengths cannot be negative
+			CaptureBufferSipCapacity:        uint64(captureSnapshot.SIPCapacity),     // #nosec G115 -- channel capacities cannot be negative
+			CaptureBufferOutputLen:          uint64(captureSnapshot.OutputLength),    // #nosec G115 -- channel lengths cannot be negative
+			CaptureBufferOutputCapacity:     uint64(captureSnapshot.OutputCapacity),  // #nosec G115 -- channel capacities cannot be negative
 		},
 		AfterProcess: s.currentBatchAfterProcess,
 	}
@@ -1513,7 +1515,7 @@ func (s *LocalSource) publishBatch() func() {
 		// Successfully sent
 	default:
 		// Buffer full - drop batch
-		s.stats.AddDropped(uint64(len(batch.Envelopes)))
+		s.stats.AddBatchQueueRefusedPacketProducts(uint64(len(batch.Envelopes)))
 		logger.Warn("LocalSource batch buffer full, dropping batch",
 			"sequence", batch.Sequence,
 			"packets", len(batch.Envelopes))

@@ -1037,6 +1037,25 @@ control that age. Last-heartbeat status timestamps are processor receipt wall
 time, initialized at registration before the first activity. Receipt freshness
 does not imply fresh counters, source activation or valid capture authority.
 
+Finite-source final publication uses the existing heartbeat and response wire
+messages. After the file reader joins, readiness is WARNING while accepted
+protocol output and reliable custody drain; queued originals retain their capture
+epoch and existing authority proofs. After those owners settle, clean completion
+reports STOPPING and source/terminal failures retain ERROR precedence. Completion
+requests a report through the sole registration-owned heartbeat sender and waits
+for that report's own response, not an earlier periodic acknowledgment. Responses
+must echo the sent timestamp on the same stream; this existing response contract
+also applies to legacy generation-zero peers, without strengthening their
+registration ownership guarantee. No packet/event/spool format changes.
+
+The existing effective hunter `SendTimeout` additionally bounds the final status
+operation, starting after producer/custody settlement and covering admission,
+send and acknowledgment. Its existing five-second default is unchanged; this is
+not a total capture, custody-drain or shutdown budget. Caller cancellation remains
+independent. A failed final status operation returns an error, joined with the
+original source error where present, instead of declaring successful finite
+completion. Source identity and completed custody are not reset by reporting.
+
 - [x] Increment original captured records at initial hunter ownership before queue admission; synthetic reconstruction, event production and retries are not new captures.
 - [ ] Separate selected products, intentional policy rejection, successful best-effort handoff, unique committed custody, exact final packet loss and event losses by stage/reason.
 - [ ] Preserve cumulative capture/process counters through route and buffer replacement; reconstruct durable gauges independently after restart. Saturate counters with sticky markers rather than wrap.
@@ -5686,3 +5705,58 @@ manager, topology proxy, processor and status client; manager ownership races
 also pass three consecutive runs. Full normal remote-capture and TUI consumer
 suites pass. CUDA link builds, privileged live capture and native Windows were
 not run and are not claimed. No broad parent task is closed by this increment.
+
+### Acknowledged finite-source status and reliable packet diagnostics
+
+Finite source completion now observes input readiness independently of physical
+capture identity. Source EOF degrades readiness while already accepted protocol
+output and custody drain; queued originals keep the same epoch and authority
+proofs. After source, protocol finalizers and verified custody/loss coverage
+settle, clean completion reports STOPPING and source/terminal faults retain ERROR
+precedence. The run requests an immediate post-custody heartbeat before transport
+teardown and requires that report's own acknowledgment, even if no periodic tick
+has occurred. Publication failure returns an error joined with the source cause.
+The existing effective SendTimeout bounds this final operation once, independently
+of preceding source/producer/custody waits and caller cancellation.
+
+The connection owner has one sender and at most one in-flight report. Each report
+uses a stream-local strictly increasing timestamp echo identity; malformed,
+unsolicited or mismatched acknowledgments retire the stream. A periodic response
+cannot fulfill a later explicit request. Requests wait for an active lane within
+their original caller context; an admitted request is not replayed onto another
+registration. Its cancellation retires only the frozen child stream and joins
+the sender, receiver and cancellation callback before returning. Stale cleanup
+cannot clear a successor lane or disconnect its generation. Structured send and
+unexpected-failure diagnostics remain available without exposing private tokens.
+
+Existing HunterStats.raw_packets was produced but discarded by the processor.
+The processor now clones the optional snapshot on receipt, retains it across
+health-only reports and projects it through status, topology and existing CLI
+JSON. A stats-bearing report without the field clears it to unavailable;
+present-zero stays a measured snapshot, and re-registration resets it. Both
+input and public output snapshots are detached from the manager's owner.
+
+Focused real mTLS finite-source tests pass for clean EOF and accepted prefixes
+before corruption. They inspect processor status, topology and CLI JSON for
+final health, reported statistics, original captured-record counts, acknowledged
+sequence and empty retained queue. A withheld final response prevents successful
+Start completion after custody settles; cancellation and configured timeout keep
+both the original source cause and already settled custody. The EOF finalizer
+barrier verifies degraded readiness without revoking queued capture identity.
+Connection tests cover pre-tick publication, earlier periodic ACKs, exact report
+sampling, blocked Send cancellation, receiver/callback joins, owner replacement,
+pre-admission cancellation and malformed ACKs. Full connection normal/race suites
+pass; full hunter, processor, processor-hunter-manager and status-client race
+suites pass. Focused raw-status manager/RPC race checks also pass three runs.
+Manual checks and all language builds pass with 47 regression checks and 6228
+translated messages per catalog; changed rendered pages were reviewed in English,
+Catalan and German. Broad telemetry ownership, lifecycle and integration tasks
+remain open; this increment does not establish total shutdown budgets or complete
+all finite-source/event/replay profiles.
+
+Required verification also passes for this increment: `make test` (all-tag and
+LI suites), `make build-matrix` (supported non-CUDA role/LI builds, package
+compilation and vet) and `make verify-no-li`. All Go checks use a committed-event-
+API overlay; no event wire change is included. CUDA link builds, privileged live
+capture and native Windows were not run and are not claimed. The overall plan
+remains open with its existing broad task boundaries.

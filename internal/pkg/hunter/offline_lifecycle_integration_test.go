@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -23,6 +24,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/packetreceipt"
 	"github.com/endorses/lippycat/internal/pkg/packetspool"
 	"github.com/endorses/lippycat/internal/pkg/processor"
+	"github.com/endorses/lippycat/internal/pkg/statusclient"
 	"github.com/google/gopacket/layers"
 	"github.com/google/gopacket/pcapgo"
 	"github.com/stretchr/testify/require"
@@ -32,12 +34,34 @@ import (
 
 type finiteReceiptGate struct {
 	grpc.ServerStream
+	block     bool
+	entered   chan struct{}
+	once      *sync.Once
+	heartbeat *finiteHeartbeatControl
+}
+
+type finiteHeartbeatControl struct {
 	block   bool
+	settled func() bool
 	entered chan struct{}
-	once    *sync.Once
+	release chan struct{}
+	once    sync.Once
+}
+
+type finiteStatusOptions struct {
+	block       bool
+	sendTimeout time.Duration
 }
 
 func (s finiteReceiptGate) SendMsg(message any) error {
+	if _, ok := message.(*management.ProcessorHeartbeat); ok && s.heartbeat.block && s.heartbeat.settled() {
+		s.heartbeat.once.Do(func() { close(s.heartbeat.entered) })
+		select {
+		case <-s.heartbeat.release:
+		case <-s.Context().Done():
+			return s.Context().Err()
+		}
+	}
 	if control, ok := message.(*data.ReliablePacketControl); ok && control.Receipt != nil && control.Receipt.Sequence > 0 && s.block {
 		s.once.Do(func() { close(s.entered) })
 		<-s.Context().Done()
@@ -52,9 +76,11 @@ type finiteHunterFixture struct {
 	store          packetreceipt.StoreConfig
 	receiptBlocked chan struct{}
 	closeReceiver  func()
+	receiver       *processor.Processor
+	heartbeat      *finiteHeartbeatControl
 }
 
-func newFiniteHunterFixture(t *testing.T, corrupt, blockReceipt bool, filter *management.Filter) *finiteHunterFixture {
+func newFiniteHunterFixture(t *testing.T, corrupt, blockReceipt bool, filter *management.Filter, options ...finiteStatusOptions) *finiteHunterFixture {
 	t.Helper()
 	pair, certificate, key, roots := rawIntegrationCertificate(t)
 	path := filepath.Join(t.TempDir(), "finite.pcap")
@@ -75,10 +101,16 @@ func newFiniteHunterFixture(t *testing.T, corrupt, blockReceipt bool, filter *ma
 	}
 	require.NoError(t, file.Close())
 	f := &finiteHunterFixture{receiptBlocked: make(chan struct{})}
+	var statusOptions finiteStatusOptions
+	if len(options) != 0 {
+		statusOptions = options[0]
+	}
+	f.heartbeat = &finiteHeartbeatControl{block: statusOptions.block, entered: make(chan struct{}), release: make(chan struct{})}
 	f.store = packetreceipt.StoreConfig{Directory: filepath.Join(t.TempDir(), "receiver"), DestinationID: "receiver", Protection: "private", MaxBytes: 1 << 20, MaxRecordBytes: 16384, MaxSessions: 4, MaxRecords: 16, MaxLossRanges: 4}
 	require.NoError(t, packetreceipt.Initialize(f.store))
 	receiver, err := processor.New(processor.Config{ProcessorID: "receiver", ListenAddr: "127.0.0.1:0", FilterFile: filepath.Join(t.TempDir(), "filters", "filters.yaml"), TLSEnabled: true, TLSClientAuth: true, TLSCAFile: certificate, TLSCertFile: certificate, TLSKeyFile: key, PacketCustody: processor.PacketCustodyConfig{Enabled: true, Store: f.store, AuthorityID: "receiver", SigningCertificate: certificate, SigningKey: key}})
 	require.NoError(t, err)
+	f.receiver = receiver
 	if filter != nil {
 		result, err := receiver.UpdateFilter(t.Context(), filter)
 		require.NoError(t, err)
@@ -88,7 +120,7 @@ func newFiniteHunterFixture(t *testing.T, corrupt, blockReceipt bool, filter *ma
 	require.NoError(t, err)
 	var gateOnce sync.Once
 	server := grpc.NewServer(grpc.Creds(credentials.NewTLS(&tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{pair}, ClientCAs: roots, ClientAuth: tls.RequireAndVerifyClientCert})), grpc.StreamInterceptor(func(srv any, stream grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
-		return handler(srv, finiteReceiptGate{ServerStream: stream, block: blockReceipt, entered: f.receiptBlocked, once: &gateOnce})
+		return handler(srv, finiteReceiptGate{ServerStream: stream, block: blockReceipt, entered: f.receiptBlocked, once: &gateOnce, heartbeat: f.heartbeat})
 	}))
 	management.RegisterManagementServiceServer(server, receiver)
 	data.RegisterReliablePacketServiceServer(server, receiver)
@@ -108,8 +140,10 @@ func newFiniteHunterFixture(t *testing.T, corrupt, blockReceipt bool, filter *ma
 	require.NoError(t, err)
 	require.NoError(t, packetspool.Initialize(spool))
 	f.config = Config{OfflineFiles: []string{path}, HunterID: "edge", Processors: []failover.Endpoint{{Address: listener.Addr().String()}}, Failover: failover.Config{AttemptTimeout: time.Second, RetryInitial: 10 * time.Millisecond, RetryMax: 20 * time.Millisecond}, BufferSize: 8, BatchSize: 100, BatchTimeout: time.Hour, TLSEnabled: true, TLSCAFile: certificate, TLSCertFile: certificate, TLSKeyFile: key, NoFilterPolicy: "allow", Packets: delivery}
+	f.config.SendTimeout = statusOptions.sendTimeout
 	f.hunter, err = New(f.config)
 	require.NoError(t, err)
+	f.heartbeat.settled = f.hunter.finiteCaptureCompleted.Load
 	t.Cleanup(func() { require.NoError(t, f.hunter.Close()) })
 	return f
 }
@@ -167,12 +201,109 @@ func TestFiniteHunterStartDrainsFinalPartialBatchAndReceipt(t *testing.T) {
 			require.Zero(t, status.PendingRecords)
 			require.Zero(t, status.PendingLosses)
 			require.EqualValues(t, 3, f.hunter.statsCollector.GetCaptured())
+			assertFiniteRemoteStatus(t, f, corrupt)
 			pending := finiteHunterCustody(t, f)
 			require.Len(t, pending, 1)
 			require.Len(t, pending[0].Batch.Packets, 3)
 			for i, packet := range pending[0].Batch.Packets {
 				require.Equal(t, offlineRawPacket(t, byte(i+1)).Packet.Data(), packet.Data)
 			}
+		})
+	}
+}
+
+// Inspect the actual processor consumer surfaces before shutting its owner down.
+func assertFiniteRemoteStatus(t *testing.T, f *finiteHunterFixture, corrupt bool) {
+	t.Helper()
+	want := management.HunterStatus_STATUS_STOPPING
+	wantJSON := "stopping"
+	if corrupt {
+		want = management.HunterStatus_STATUS_ERROR
+		wantJSON = "error"
+	}
+	status, err := f.receiver.GetHunterStatus(t.Context(), &management.StatusRequest{HunterId: "edge"})
+	require.NoError(t, err)
+	require.Len(t, status.Hunters, 1)
+	source := status.Hunters[0]
+	require.Equal(t, want, source.Status)
+	require.NotNil(t, source.SourceStatsReported)
+	require.True(t, source.GetSourceStatsReported())
+	require.EqualValues(t, 3, source.GetStats().GetPacketsCaptured())
+	require.NotNil(t, source.GetStats().GetRawPackets())
+	require.EqualValues(t, 1, source.Stats.RawPackets.AckedSequence)
+	require.Zero(t, source.Stats.RawPackets.QueuedRecords)
+	encoded, err := statusclient.HunterToJSON(source, false)
+	require.NoError(t, err)
+	var diagnostic statusclient.HunterJSON
+	require.NoError(t, json.Unmarshal(encoded, &diagnostic))
+	require.Equal(t, wantJSON, diagnostic.Status)
+	require.NotNil(t, diagnostic.SourceStatsReported)
+	require.True(t, *diagnostic.SourceStatsReported)
+	require.EqualValues(t, 3, diagnostic.Stats.PacketsCaptured)
+	topology, err := f.receiver.GetTopology(t.Context(), &management.TopologyRequest{})
+	require.NoError(t, err)
+	require.Len(t, topology.GetProcessor().GetHunters(), 1)
+	require.Equal(t, want, topology.Processor.Hunters[0].Status)
+	require.True(t, topology.Processor.Hunters[0].GetSourceStatsReported())
+	require.EqualValues(t, 3, topology.Processor.Hunters[0].GetStats().GetPacketsCaptured())
+}
+
+func TestFiniteHunterWaitsForFinalStatusAcknowledgement(t *testing.T) {
+	for _, corrupt := range []bool{false, true} {
+		t.Run(map[bool]string{false: "clean", true: "source failure"}[corrupt], func(t *testing.T) {
+			f := newFiniteHunterFixture(t, corrupt, false, nil, finiteStatusOptions{block: true})
+			_, _, done := runFiniteHunter(t, f.hunter)
+			release := sync.OnceFunc(func() { close(f.heartbeat.release) })
+			defer release()
+			select {
+			case <-f.heartbeat.entered:
+			case <-time.After(10 * time.Second):
+				t.Fatal("final heartbeat was not applied")
+			}
+			require.True(t, f.hunter.finiteCaptureCompleted.Load())
+			require.EqualValues(t, 1, f.hunter.packetSpool.Status().AckedSequence)
+			assertFiniteRemoteStatus(t, f, corrupt)
+			select {
+			case err := <-done:
+				t.Fatalf("finite source returned before final status acknowledgment: %v", err)
+			default:
+			}
+			release()
+			err := finiteHunterResult(t, done)
+			if corrupt {
+				require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+			} else {
+				require.NoError(t, err)
+			}
+		})
+	}
+}
+
+func TestFiniteHunterFinalStatusFailurePreservesSourceCauseAndCustody(t *testing.T) {
+	for _, cancelCaller := range []bool{false, true} {
+		t.Run(map[bool]string{false: "configured send deadline", true: "caller cancellation"}[cancelCaller], func(t *testing.T) {
+			f := newFiniteHunterFixture(t, true, false, nil, finiteStatusOptions{block: true, sendTimeout: time.Second})
+			ctx, cancel, done := runFiniteHunter(t, f.hunter)
+			select {
+			case <-f.heartbeat.entered:
+			case <-time.After(10 * time.Second):
+				t.Fatal("final heartbeat was not applied")
+			}
+			if cancelCaller {
+				cancel()
+			}
+			err := finiteHunterResult(t, done)
+			require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+			require.ErrorContains(t, err, "publish final finite capture status")
+			if cancelCaller {
+				require.ErrorIs(t, err, context.Canceled)
+			} else {
+				require.ErrorIs(t, err, context.DeadlineExceeded)
+				require.NoError(t, ctx.Err(), "management budget does not cancel the caller")
+			}
+			require.EqualValues(t, 1, f.hunter.packetSpool.Status().AckedSequence)
+			require.Zero(t, f.hunter.packetSpool.Status().PendingRecords)
+			assertFiniteRemoteStatus(t, f, true)
 		})
 	}
 }
@@ -252,6 +383,19 @@ func TestFiniteHunterWaitsForEOFFinisherLastOutputAndReceipt(t *testing.T) {
 	completion := f.hunter.captureManager.Completion()
 	require.NotNil(t, completion)
 	require.NoError(t, completion.Wait(t.Context()), "source readers have joined while protocol output is still pending")
+	require.NotEmpty(t, f.hunter.captureManager.ActiveCaptureEpoch(), "queued originals retain capture identity through EOF drain")
+	require.False(t, f.hunter.captureReadyForStatus(), "exhausted input is no longer an active ready source")
+	require.False(t, f.hunter.finiteCaptureCompleted.Load(), "pending final protocol output is not settled custody")
+	publication, stopPublication := context.WithTimeout(t.Context(), time.Second)
+	defer stopPublication()
+	require.NoError(t, f.hunter.connectionManager.PublishHeartbeat(publication))
+	remote, err := f.receiver.GetHunterStatus(t.Context(), &management.StatusRequest{HunterId: "edge"})
+	require.NoError(t, err)
+	require.Len(t, remote.Hunters, 1)
+	require.Equal(t, management.HunterStatus_STATUS_WARNING, remote.Hunters[0].Status, "an exhausted source remains degraded while its finalizer owns accepted output")
+	require.True(t, remote.Hunters[0].GetSourceStatsReported())
+	require.EqualValues(t, 3, remote.Hunters[0].GetStats().GetPacketsCaptured())
+	require.Zero(t, remote.Hunters[0].GetStats().GetRawPackets().GetAckedSequence())
 	require.NoError(t, ctx.Err())
 	require.Zero(t, f.hunter.packetSpool.Status().LastSequence, "consumed raw inputs must not bypass the EOF finalizer")
 	select {

@@ -52,7 +52,7 @@ func (p *healthAcknowledgingPeer) Heartbeat(stream management.ManagementService_
 		if err != nil {
 			return err
 		}
-		if err := stream.Send(&management.ProcessorHeartbeat{Status: management.ProcessorStatus_PROCESSOR_HEALTHY}); err != nil {
+		if err := stream.Send(&management.ProcessorHeartbeat{TimestampNs: report.TimestampNs, Status: management.ProcessorStatus_PROCESSOR_HEALTHY}); err != nil {
 			return err
 		}
 		select {

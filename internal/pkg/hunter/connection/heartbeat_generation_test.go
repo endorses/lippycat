@@ -74,7 +74,7 @@ func (p *generationHeartbeatPeer) Heartbeat(stream management.ManagementService_
 		case <-stream.Context().Done():
 			return stream.Context().Err()
 		}
-		if err := stream.Send(&management.ProcessorHeartbeat{}); err != nil {
+		if err := stream.Send(&management.ProcessorHeartbeat{TimestampNs: hb.TimestampNs}); err != nil {
 			return err
 		}
 	}

@@ -42,6 +42,24 @@ func (h *Hunter) hasFiniteSourceFault() bool {
 	return h.sourceFault != nil
 }
 
+// Readiness observes input lifetime separately from capture identity. Originals
+// queued before EOF retain their epoch and authority while downstream work drains.
+func (h *Hunter) captureReadyForStatus() bool {
+	if h.captureManager.ActiveCaptureEpoch() == "" {
+		return false
+	}
+	if h.captureManager.IsOffline() {
+		if completion := h.captureManager.Completion(); completion != nil {
+			select {
+			case <-completion.Done():
+				return false
+			default:
+			}
+		}
+	}
+	return true
+}
+
 func (h *Hunter) completeFiniteCapture(ctx context.Context) error {
 	completion := h.captureManager.Completion()
 	if completion == nil {
@@ -59,6 +77,15 @@ func (h *Hunter) completeFiniteCapture(ctx context.Context) error {
 	}
 	if err := h.waitReliablePacketDelivery(ctx, target); err != nil {
 		return errors.Join(sourceErr, fmt.Errorf("finish finite packet delivery: %w", err))
+	}
+	h.finiteCaptureCompleted.Store(true)
+	// Use the existing configured transport operation budget once for the final
+	// management round trip, including admission and acknowledgement. Reconnects
+	// must not extend it. Source failure remains visible if publication also fails.
+	publication, cancel := context.WithTimeout(ctx, h.config.SendTimeout)
+	defer cancel()
+	if err := h.connectionManager.PublishHeartbeat(publication); err != nil {
+		return errors.Join(sourceErr, fmt.Errorf("publish final finite capture status: %w", err))
 	}
 	return sourceErr
 }

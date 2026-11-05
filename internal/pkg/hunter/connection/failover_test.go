@@ -99,10 +99,11 @@ func (s *candidateProcessor) StreamPackets(stream data.DataService_StreamPackets
 }
 func (s *candidateProcessor) Heartbeat(stream management.ManagementService_HeartbeatServer) error {
 	for {
-		if _, err := stream.Recv(); err != nil {
+		report, err := stream.Recv()
+		if err != nil {
 			return err
 		}
-		if err := stream.Send(&management.ProcessorHeartbeat{}); err != nil {
+		if err := stream.Send(&management.ProcessorHeartbeat{TimestampNs: report.TimestampNs}); err != nil {
 			return err
 		}
 	}

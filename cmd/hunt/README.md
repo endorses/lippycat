@@ -51,6 +51,10 @@ File input suppresses omitted live interface, snaplen and promiscuous-mode defau
 
 Hunter file input requires an explicitly configured reliable packet profile, verified mTLS and an initialized sender packet spool and receiver receipt store. Best-effort and event forwarding are rejected; no delivery profile is changed automatically. At EOF, the hunter joins protocol finalizers, seals its last partial batch and waits for custody and loss coverage at the configured receipt scope. Cancellation preserves unreceipted durable output; a later corrupt record returns an error after the accepted prefix drains. Active file policy replacement is rejected rather than rewinding the pass.
 
+After source EOF, a finite hunter reports `WARNING` while accepted packet output drains, unless a source or terminal fault requires `ERROR`. Queued originals retain their capture epoch; EOF neither replaces their authority nor renews it. After readers, protocol finalizers and reliable custody/loss coverage settle, clean EOF reports `STOPPING`; a source corruption error keeps `ERROR` precedence.
+
+Finite completion publishes a final heartbeat through the active generation’s sole sender and waits for that request’s own acknowledgement before success and transport teardown. An earlier periodic acknowledgement cannot satisfy it. The existing send timeout (5 seconds by default) bounds the entire final-status queue/send/acknowledgement operation, not the preceding capture or custody drain. Caller cancellation interrupts the wait. Failed final publication returns an error, joined with any source error, rather than clean success. The post-custody `raw_packets` snapshot exposes the acknowledged sequence and retained queue in processor status/topology and CLI JSON; an absent legacy snapshot is unavailable, not a measured zero.
+
 With the reliable packet stores and mTLS paths already configured:
 
 ```bash

@@ -49,6 +49,8 @@ type Config struct {
 	// CaptureActivated observes source activation without waiting on source
 	// lifecycle locks. Nil preserves the contract of connection-only embedders.
 	CaptureActivated func() bool
+	// CaptureCompleted observes final source completion without changing ownership.
+	CaptureCompleted func() bool
 	// OnTerminalError must return promptly without joining connection workers.
 	OnTerminalError  func(error)
 	ProcessorAddr    string
@@ -153,6 +155,9 @@ type Manager struct {
 	setupCtx            context.Context
 	registration        *management.RegistrationResponse
 	heartbeatGeneration []byte
+	heartbeatMu         sync.Mutex
+	heartbeatLane       *heartbeatLane
+	heartbeatChanged    chan struct{}
 	firstControl        *data.StreamControl
 
 	candidateKinds   []eventsv1.EventKind
@@ -1143,142 +1148,6 @@ func (m *Manager) sendHeartbeats() {
 	m.sendHeartbeatsFor(m.snapshotHeartbeatOwner())
 }
 
-func (m *Manager) sendHeartbeatsFor(owner heartbeatOwner) {
-	defer m.connWg.Done()
-	ctx := owner.ctx
-	generation := owner.generation
-	logger.Debug("sendHeartbeats goroutine starting")
-	defer logger.Debug("sendHeartbeats goroutine exiting")
-
-	logger.Info("Starting heartbeat stream to processor")
-
-	stream, err := owner.client.Heartbeat(ctx)
-	if err != nil {
-		logger.Error("Failed to create heartbeat stream", "error", err)
-		m.markGenerationDisconnected(generation)
-		return
-	}
-
-	ticks := m.heartbeatTicks
-	if ticks == nil {
-		ticker := time.NewTicker(5 * time.Second)
-		defer ticker.Stop()
-		ticks = ticker.C
-	}
-
-	logger.Info("Heartbeat stream established")
-
-	// Separate goroutine for receiving responses to prevent blocking
-	respCh := make(chan *management.ProcessorHeartbeat, constants.ErrorChannelBuffer)
-	respErrCh := make(chan error, constants.ErrorChannelBuffer)
-
-	go func() {
-		defer func() {
-			if r := recover(); r != nil {
-				logger.Error("Recovered from panic in heartbeat receiver", "panic", r)
-			}
-		}()
-		for {
-			// Check context before Recv
-			select {
-			case <-m.ctx.Done():
-				return
-			case <-ctx.Done():
-				return
-			default:
-			}
-
-			resp, err := stream.Recv()
-			if err != nil {
-				// Only send error if not shutting down
-				if m.ctx.Err() == nil && ctx.Err() == nil {
-					respErrCh <- err
-				}
-				return
-			}
-			select {
-			case respCh <- resp:
-			case <-m.ctx.Done():
-				return
-			case <-ctx.Done():
-				return
-			}
-		}
-	}()
-
-	for {
-		select {
-		case <-ctx.Done():
-			logger.Info("Heartbeat stream closed")
-			return
-
-		case err := <-respErrCh:
-			if m.ctx.Err() != nil {
-				return
-			}
-			logger.Error("Heartbeat stream error", "error", err)
-			m.markGenerationDisconnected(generation)
-			return
-
-		case <-ticks:
-			// Determine hunter status based on current state
-			status := m.calculateStatus()
-
-			// Send heartbeat
-			// Get filter count (safe: filter count won't exceed uint32 max)
-			activeFilters := uint32(m.filterManager.GetFilterCount()) // #nosec G115
-
-			// Collect stats for heartbeat
-			packetsCaptured := m.statsCollector.GetCaptured()
-			packetsForwarded := m.statsCollector.GetForwarded()
-
-			stats := m.statsCollector.ToProto(activeFilters)
-			if m.captureManager != nil {
-				applyCaptureBufferStats(stats, m.captureManager.GetPacketBuffer())
-			}
-			logger.Debug("Sending heartbeat",
-				"hunter_id", m.config.HunterID,
-				"active_filters", activeFilters,
-				"packets_captured", packetsCaptured,
-				"packets_forwarded", packetsForwarded,
-				"packets_dropped", stats.PacketsDropped,
-				"capture_buffer_regular_drops", stats.CaptureBufferRegularDrops,
-				"capture_buffer_sip_drops", stats.CaptureBufferSipDrops,
-				"capture_buffer_sip_demotions", stats.CaptureBufferSipDemotions,
-				"capture_buffer_regular_len", stats.CaptureBufferRegularLen,
-				"capture_buffer_regular_capacity", stats.CaptureBufferRegularCapacity,
-				"capture_buffer_sip_len", stats.CaptureBufferSipLen,
-				"capture_buffer_sip_capacity", stats.CaptureBufferSipCapacity,
-				"capture_buffer_output_len", stats.CaptureBufferOutputLen,
-				"capture_buffer_output_capacity", stats.CaptureBufferOutputCapacity,
-				"batch_channel_drops", stats.BatchChannelDrops,
-				"drop_warning_basis", "cumulative reported drops / original capture records (heuristic)",
-				"status", status)
-			hb := &management.HunterHeartbeat{
-				HunterId:            owner.hunterID,
-				HeartbeatGeneration: owner.token,
-				TimestampNs:         time.Now().UnixNano(),
-				Status:              status,
-				Stats:               stats,
-			}
-
-			if err := stream.Send(hb); err != nil {
-				if m.ctx.Err() != nil {
-					return
-				}
-				logger.Error("Failed to send heartbeat", "error", err)
-				m.markGenerationDisconnected(generation)
-				return
-			}
-
-		case resp := <-respCh:
-			logger.Debug("Heartbeat acknowledged",
-				"processor_status", resp.Status,
-				"hunters_connected", resp.HuntersConnected)
-		}
-	}
-}
-
 // calculateStatus determines hunter health status
 func (m *Manager) calculateStatus() management.HunterStatus {
 	// Independent terminal/source faults outrank graceful stopping and every
@@ -1287,7 +1156,7 @@ func (m *Manager) calculateStatus() management.HunterStatus {
 	if state == "terminal" || m.config.HasTerminalFault != nil && m.config.HasTerminalFault() || m.config.HasSourceFault != nil && m.config.HasSourceFault() {
 		return management.HunterStatus_STATUS_ERROR
 	}
-	if state == "stopping" || state == "stopped" || m.ctx != nil && m.ctx.Err() != nil {
+	if state == "stopping" || state == "stopped" || m.ctx != nil && m.ctx.Err() != nil || m.config.CaptureCompleted != nil && m.config.CaptureCompleted() {
 		return management.HunterStatus_STATUS_STOPPING
 	}
 	// Registration/transport setup alone is not readiness. Unknown and absent

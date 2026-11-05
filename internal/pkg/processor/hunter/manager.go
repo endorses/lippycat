@@ -23,6 +23,7 @@ type TopologyPublisher interface {
 
 // ConnectedHunter represents a connected hunter node
 type ConnectedHunter struct {
+	RawPackets                    *management.RawPacketStatus // nil: unavailable in latest stats-bearing report.
 	heartbeatVersion              uint32
 	heartbeatGeneration           []byte
 	heartbeatStream               *HeartbeatStreamContract
@@ -427,6 +428,10 @@ func (m *Manager) updateHeartbeat(ctx context.Context, contract *HeartbeatStream
 			} else {
 				hunter.admission = proto.Clone(stats.RtpEbpf).(*management.MediaAdmissionStatus)
 			}
+			hunter.RawPackets = nil
+			if stats.RawPackets != nil {
+				hunter.RawPackets = proto.Clone(stats.RawPackets).(*management.RawPacketStatus)
+			}
 			hunter.ProcessorSelection = nil
 			if stats.ProcessorSelection != nil {
 				hunter.ProcessorSelection = proto.Clone(stats.ProcessorSelection).(*management.ProcessorSelectionStatus)
@@ -559,6 +564,9 @@ func (m *Manager) GetAll(filterID string) []*ConnectedHunter {
 		snapshot.EventKinds = append([]int32(nil), hunter.EventKinds...)
 		if hunter.Capabilities != nil {
 			snapshot.Capabilities = proto.Clone(hunter.Capabilities).(*management.HunterCapabilities)
+		}
+		if hunter.RawPackets != nil {
+			snapshot.RawPackets = proto.Clone(hunter.RawPackets).(*management.RawPacketStatus)
 		}
 		if hunter.ProcessorSelection != nil {
 			snapshot.ProcessorSelection = proto.Clone(hunter.ProcessorSelection).(*management.ProcessorSelectionStatus)

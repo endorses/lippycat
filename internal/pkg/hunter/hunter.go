@@ -108,7 +108,7 @@ type Config struct {
 	BatchQueueSize       int           // Number of batches to buffer for async sending (0 = default: 1000)
 	// Flow control settings
 	MaxBufferedBatches int           // Max batches to buffer before blocking (0 = unlimited)
-	SendTimeout        time.Duration // Timeout for sending batches (0 = no timeout)
+	SendTimeout        time.Duration // Packet transport/final-status timeout; zero uses the normalized default.
 	// VoIP filtering
 	VoIPSignallingPolicy string // matched (default), all or none
 	VoIPMediaPolicy      string // local (default) or processor
@@ -188,22 +188,23 @@ type Hunter struct {
 	batchQueueSize int
 
 	// Control
-	ctx             context.Context
-	cancel          context.CancelFunc
-	healthMu        sync.RWMutex
-	terminalFault   error
-	sourceFault     error      // finite input failure; accepted output still drains
-	finitePolicyMu  sync.Mutex // serializes initial policy publication and file activation
-	wg              sync.WaitGroup
-	eventRuntime    *eventanalysis.Runtime
-	eventDispatcher *events.Dispatcher
-	eventForwarder  *eventforwarding.Client
-	eventSpool      *eventspool.Spool
-	eventMu         sync.RWMutex
-	eventLossMu     sync.Mutex
-	eventLossSource *events.Dispatcher
-	eventLossCount  uint64
-	eventLastBatch  uint64
+	ctx                    context.Context
+	cancel                 context.CancelFunc
+	healthMu               sync.RWMutex
+	terminalFault          error
+	sourceFault            error       // finite input failure; accepted output still drains
+	finiteCaptureCompleted atomic.Bool // source, protocol output and custody have settled
+	finitePolicyMu         sync.Mutex  // serializes initial policy publication and file activation
+	wg                     sync.WaitGroup
+	eventRuntime           *eventanalysis.Runtime
+	eventDispatcher        *events.Dispatcher
+	eventForwarder         *eventforwarding.Client
+	eventSpool             *eventspool.Spool
+	eventMu                sync.RWMutex
+	eventLossMu            sync.Mutex
+	eventLossSource        *events.Dispatcher
+	eventLossCount         uint64
+	eventLastBatch         uint64
 }
 
 // New creates a new hunter instance
@@ -682,9 +683,8 @@ func (h *Hunter) Start(ctx context.Context) (runErr error) {
 		connection.Config{
 			HasTerminalFault: h.hasTerminalFault,
 			HasSourceFault:   h.hasFiniteSourceFault,
-			CaptureActivated: func() bool {
-				return h.captureManager.ActiveCaptureEpoch() != ""
-			},
+			CaptureActivated: h.captureReadyForStatus,
+			CaptureCompleted: h.finiteCaptureCompleted.Load,
 			CaptureAuthorityAllowed: func(now time.Time) bool {
 				return h.filterManager.CaptureAuthorityStatus(now).Allowed
 			},

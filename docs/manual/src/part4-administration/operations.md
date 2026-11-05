@@ -204,7 +204,9 @@ The source's `packets_captured` total counts each successfully read original rec
 
 Kernel receive/drop statistics and the processor's received-packet total have separate populations. A processor can receive fewer products than original source records, particularly with fragment reconstruction or event forwarding. Legacy drop counters can overlap; summing them does not yield a unique count of lost original packets.
 
-Retirement discards cover accepted pending packet envelopes abandoned before batch acceptance when their owner closes or is canceled. Heartbeat and packet-batch values are alternative cumulative snapshots for the same source lifetime: never sum snapshots or add `retirement_discards` to the existing `packets_dropped` aggregate. Backpressure alone does not increment this counter. It does not account for every shutdown or revocation discard, and a remote snapshot may precede the final close.
+Retirement discards cover selected packet-product envelopes abandoned before downstream handoff when their local owner closes or is canceled. Heartbeat and packet-batch values are alternative cumulative snapshots for the same source lifetime: never sum snapshots or add `retirement_discards` to the existing `packets_dropped` aggregate. Backpressure alone does not increment this counter. It does not account for every shutdown or revocation discard, and a remote snapshot may precede the final close.
+
+On best-effort route cancellation, the packet envelopes in an already dequeued batch waiting for send admission contribute once to `retirement_discards`. Batches in the shared memory queue remain available to a successor route. A failed RPC send already counted as a delivery drop is not counted again as retirement. This does not reset selection authority or discard reliable custody records.
 
 ### Normalized event transport {#normalized-event-transport}
 

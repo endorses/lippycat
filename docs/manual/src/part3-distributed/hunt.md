@@ -104,6 +104,8 @@ After source EOF, a finite hunter reports `WARNING` while accepted packet output
 
 Finite completion publishes a final heartbeat through the active generation’s sole sender and waits for that request’s own acknowledgement before success and transport teardown. An earlier periodic acknowledgement cannot satisfy it. The existing send timeout (5 seconds by default) bounds the entire final-status queue/send/acknowledgement operation, not the preceding capture or custody drain. Caller cancellation interrupts the wait. Failed final publication returns an error, joined with any source error, rather than clean success. The post-custody `raw_packets` snapshot exposes the acknowledged sequence and retained queue in processor status/topology and CLI JSON; an absent legacy snapshot is unavailable, not a measured zero.
 
+Processor status/topology and CLI JSON expose retained reliable-packet state through `raw_packets`; the remote Statistics view shows **Reliable packet custody** per hunter. Treat unavailable legacy values, restored-unknown age and last-known faulted gauges separately from a healthy empty spool. See [retained custody diagnostics](processor-failover.md#inspect-retained-custody) for field units and availability.
+
 With the reliable packet stores and mTLS paths already configured:
 
 ```bash

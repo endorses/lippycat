@@ -285,6 +285,7 @@ func (c *Client) convertToHunterInfo(h *management.ConnectedHunter) types.Hunter
 	}
 
 	return types.HunterInfo{
+		RawPackets:                   types.CloneRawPacketStatus(stats.RawPackets),
 		ID:                           h.HunterId,
 		MediaAdmission:               cloneMediaAdmissionStatus(stats.RtpEbpf),
 		Detector:                     types.CloneDetectorTelemetry(stats.Detector),

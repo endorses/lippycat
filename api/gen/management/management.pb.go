@@ -9120,8 +9120,20 @@ type RawPacketStatus struct {
 	Dropped           uint64                 `protobuf:"varint,11,opt,name=dropped,proto3" json:"dropped,omitempty"`
 	Late              uint64                 `protobuf:"varint,12,opt,name=late,proto3" json:"late,omitempty"`
 	PolicyRevision    uint64                 `protobuf:"varint,13,opt,name=policy_revision,json=policyRevision,proto3" json:"policy_revision,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// Empty is legacy/unknown. Modern states: unavailable, empty, known,
+	// restored_unknown. oldest_age_ns is meaningful only for known.
+	OldestAgeState string `protobuf:"bytes,14,opt,name=oldest_age_state,json=oldestAgeState,proto3" json:"oldest_age_state,omitempty"`
+	// Absent is legacy/unknown; false reports no spool owner; true is a snapshot.
+	SpoolStateReported *bool  `protobuf:"varint,15,opt,name=spool_state_reported,json=spoolStateReported,proto3,oneof" json:"spool_state_reported,omitempty"`
+	LastSequence       uint64 `protobuf:"varint,16,opt,name=last_sequence,json=lastSequence,proto3" json:"last_sequence,omitempty"`
+	// Number of pending loss ranges, not records or packets.
+	PendingLossRanges   uint64 `protobuf:"varint,17,opt,name=pending_loss_ranges,json=pendingLossRanges,proto3" json:"pending_loss_ranges,omitempty"`
+	DurabilityUncertain bool   `protobuf:"varint,18,opt,name=durability_uncertain,json=durabilityUncertain,proto3" json:"durability_uncertain,omitempty"`
+	// Cleanup fault presence only; never exposes storage error text.
+	CleanupFault  bool `protobuf:"varint,19,opt,name=cleanup_fault,json=cleanupFault,proto3" json:"cleanup_fault,omitempty"`
+	Closed        bool `protobuf:"varint,20,opt,name=closed,proto3" json:"closed,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *RawPacketStatus) Reset() {
@@ -9243,6 +9255,55 @@ func (x *RawPacketStatus) GetPolicyRevision() uint64 {
 		return x.PolicyRevision
 	}
 	return 0
+}
+
+func (x *RawPacketStatus) GetOldestAgeState() string {
+	if x != nil {
+		return x.OldestAgeState
+	}
+	return ""
+}
+
+func (x *RawPacketStatus) GetSpoolStateReported() bool {
+	if x != nil && x.SpoolStateReported != nil {
+		return *x.SpoolStateReported
+	}
+	return false
+}
+
+func (x *RawPacketStatus) GetLastSequence() uint64 {
+	if x != nil {
+		return x.LastSequence
+	}
+	return 0
+}
+
+func (x *RawPacketStatus) GetPendingLossRanges() uint64 {
+	if x != nil {
+		return x.PendingLossRanges
+	}
+	return 0
+}
+
+func (x *RawPacketStatus) GetDurabilityUncertain() bool {
+	if x != nil {
+		return x.DurabilityUncertain
+	}
+	return false
+}
+
+func (x *RawPacketStatus) GetCleanupFault() bool {
+	if x != nil {
+		return x.CleanupFault
+	}
+	return false
+}
+
+func (x *RawPacketStatus) GetClosed() bool {
+	if x != nil {
+		return x.Closed
+	}
+	return false
 }
 
 type LIIRIPolicyStats struct {
@@ -10235,7 +10296,7 @@ const file_management_proto_rawDesc = "" +
 	"\x0equeued_batches\x18\x05 \x01(\x04R\rqueuedBatches\x12'\n" +
 	"\x0fdropped_batches\x18\x06 \x01(\x04R\x0edroppedBatches\x12'\n" +
 	"\x0fdropped_packets\x18\a \x01(\x04R\x0edroppedPackets\x12!\n" +
-	"\fpolicy_ready\x18\b \x01(\bR\vpolicyReady\"\xc7\x03\n" +
+	"\fpolicy_ready\x18\b \x01(\bR\vpolicyReady\"\x86\x06\n" +
 	"\x0fRawPacketStatus\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x1b\n" +
 	"\tack_scope\x18\x02 \x01(\tR\backScope\x12%\n" +
@@ -10252,7 +10313,15 @@ const file_management_proto_rawDesc = "" +
 	"duplicates\x12\x18\n" +
 	"\adropped\x18\v \x01(\x04R\adropped\x12\x12\n" +
 	"\x04late\x18\f \x01(\x04R\x04late\x12'\n" +
-	"\x0fpolicy_revision\x18\r \x01(\x04R\x0epolicyRevision\"\xd8\x01\n" +
+	"\x0fpolicy_revision\x18\r \x01(\x04R\x0epolicyRevision\x12(\n" +
+	"\x10oldest_age_state\x18\x0e \x01(\tR\x0eoldestAgeState\x125\n" +
+	"\x14spool_state_reported\x18\x0f \x01(\bH\x00R\x12spoolStateReported\x88\x01\x01\x12#\n" +
+	"\rlast_sequence\x18\x10 \x01(\x04R\flastSequence\x12.\n" +
+	"\x13pending_loss_ranges\x18\x11 \x01(\x04R\x11pendingLossRanges\x121\n" +
+	"\x14durability_uncertain\x18\x12 \x01(\bR\x13durabilityUncertain\x12#\n" +
+	"\rcleanup_fault\x18\x13 \x01(\bR\fcleanupFault\x12\x16\n" +
+	"\x06closed\x18\x14 \x01(\bR\x06closedB\x17\n" +
+	"\x15_spool_state_reported\"\xd8\x01\n" +
 	"\x10LIIRIPolicyStats\x12\x18\n" +
 	"\aobjects\x18\x01 \x01(\x04R\aobjects\x12\x1a\n" +
 	"\bpolicies\x18\x02 \x01(\x04R\bpolicies\x12\x14\n" +
@@ -10627,6 +10696,7 @@ func file_management_proto_init() {
 		(*TopologyUpdate_HunterStatusChanged)(nil),
 	}
 	file_management_proto_msgTypes[61].OneofWrappers = []any{}
+	file_management_proto_msgTypes[76].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

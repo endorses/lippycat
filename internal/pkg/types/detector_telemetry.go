@@ -14,11 +14,12 @@ func CloneDetectorTelemetry(value *management.DetectorTelemetry) *management.Det
 	return proto.Clone(value).(*management.DetectorTelemetry)
 }
 
-// CloneHunterTelemetrySnapshots owns the list and its detector/selection messages.
+// CloneHunterTelemetrySnapshots owns the list and its diagnostic messages.
 // Other fields retain their existing ownership contracts.
 func CloneHunterTelemetrySnapshots(hunters []HunterInfo) []HunterInfo {
 	result := append([]HunterInfo(nil), hunters...)
 	for i := range result {
+		result[i].RawPackets = CloneRawPacketStatus(result[i].RawPackets)
 		result[i].Detector = CloneDetectorTelemetry(result[i].Detector)
 		result[i].ProcessorSelection = CloneProcessorSelection(result[i].ProcessorSelection)
 	}

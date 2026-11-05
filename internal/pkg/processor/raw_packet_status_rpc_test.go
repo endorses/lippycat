@@ -50,14 +50,28 @@ func TestRawPacketCustodyHeartbeatReachesStatusTopologyAndJSON(t *testing.T) {
 				require.NoError(t, json.Unmarshal(output.Stats["raw_packets"], &raw))
 				require.True(t, proto.Equal(want, &raw))
 				source.Stats.RawPackets.AckedSequence = 999
+				if source.Stats.RawPackets.SpoolStateReported != nil {
+					*source.Stats.RawPackets.SpoolStateReported = !*source.Stats.RawPackets.SpoolStateReported
+				}
+				source.Stats.RawPackets.OldestAgeState = "mutated"
 			}
 		}
 	}
 	check(nil)
+	// A legacy present status has neither modern source nor age availability.
 	zero := &management.RawPacketStatus{}
 	send(&management.HunterStats{RawPackets: zero})
 	check(zero)
-	settled := &management.RawPacketStatus{Profile: "reliable", AckScope: "central", DestinationId: "central", ProducerSessionId: "source-session", AckedSequence: 1, QueuedRecords: 0, QueuedBytes: 0}
+	for _, state := range []*management.RawPacketStatus{
+		{SpoolStateReported: proto.Bool(false), OldestAgeState: "unavailable"},
+		{SpoolStateReported: proto.Bool(true), OldestAgeState: "empty"},
+		{SpoolStateReported: proto.Bool(true), OldestAgeState: "known", QueuedRecords: 3, QueuedBytes: 100, OldestAgeNs: 4, LastSequence: 8, PendingLossRanges: 2},
+		{SpoolStateReported: proto.Bool(true), OldestAgeState: "restored_unknown", QueuedRecords: 1, LastSequence: 9, DurabilityUncertain: true, CleanupFault: true, Closed: true},
+	} {
+		send(&management.HunterStats{RawPackets: state})
+		check(state)
+	}
+	settled := &management.RawPacketStatus{Profile: "reliable", AckScope: "central", DestinationId: "central", ProducerSessionId: "source-session", AckedSequence: 1, QueuedRecords: 0, QueuedBytes: 0, SpoolStateReported: proto.Bool(true), OldestAgeState: "empty", LastSequence: 1}
 	send(&management.HunterStats{RawPackets: settled})
 	settledSnapshot := proto.Clone(settled).(*management.RawPacketStatus)
 	settled.AckedSequence = 77

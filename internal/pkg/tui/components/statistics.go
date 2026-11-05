@@ -102,6 +102,7 @@ type ExportStatsMsg struct {
 
 // HunterContribution represents a hunter's contribution to overall traffic.
 type HunterContribution struct {
+	RawPackets                   *management.RawPacketStatus
 	ProcessorSelection           *management.ProcessorSelectionStatus
 	Detector                     *management.DetectorTelemetry
 	StatsUnavailable             bool
@@ -692,6 +693,7 @@ func (s *StatisticsView) prepareDistributedStats() {
 		}
 
 		contrib := HunterContribution{
+			RawPackets:                   types.CloneRawPacketStatus(hunter.RawPackets),
 			Detector:                     types.CloneDetectorTelemetry(hunter.Detector),
 			StatsUnavailable:             hunter.StatsUnavailable,
 			SourceStatsReported:          hunter.SourceStatsReported,
@@ -2305,6 +2307,8 @@ func (s *StatisticsView) renderDistributedSubView() string {
 	result.WriteString("\n\n")
 
 	result.WriteString(s.renderHunterHealth())
+	result.WriteString("\n")
+	result.WriteString(s.renderHunterRawCustody())
 	result.WriteString("\n")
 	result.WriteString(s.renderHunterStageLosses())
 	result.WriteString("\n")

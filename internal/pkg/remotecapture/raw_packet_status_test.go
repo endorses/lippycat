@@ -1,0 +1,35 @@
+package remotecapture
+
+import (
+	"testing"
+
+	"github.com/endorses/lippycat/api/gen/management"
+	"github.com/endorses/lippycat/internal/pkg/types"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
+)
+
+func TestRawCustodyConversionOwnsAvailabilityAndFaultSnapshot(t *testing.T) {
+	client := &Client{addr: "processor"}
+	for _, raw := range []*management.RawPacketStatus{nil, {}, {SpoolStateReported: proto.Bool(false), OldestAgeState: "unavailable"}, {SpoolStateReported: proto.Bool(true), OldestAgeState: "known", QueuedRecords: 1, DurabilityUncertain: true}} {
+		wire := &management.ConnectedHunter{Stats: &management.HunterStats{RawPackets: raw}}
+		got := client.convertToHunterInfo(wire)
+		require.True(t, proto.Equal(raw, got.RawPackets))
+		list := types.CloneHunterTelemetrySnapshots([]types.HunterInfo{got})
+		if raw == nil {
+			require.Nil(t, got.RawPackets)
+			require.Nil(t, list[0].RawPackets)
+			continue
+		}
+		require.NotSame(t, raw, got.RawPackets)
+		require.NotSame(t, got.RawPackets, list[0].RawPackets)
+		want := proto.Clone(raw)
+		raw.OldestAgeState = "mutated wire"
+		got.RawPackets.Closed = !got.RawPackets.Closed
+		if got.RawPackets.SpoolStateReported != nil {
+			*got.RawPackets.SpoolStateReported = !*got.RawPackets.SpoolStateReported
+		}
+		require.True(t, proto.Equal(want, list[0].RawPackets), "each consumer owns presence and future additive fields")
+	}
+	require.Nil(t, client.convertToHunterInfo(&management.ConnectedHunter{}).RawPackets)
+}

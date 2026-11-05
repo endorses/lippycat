@@ -121,6 +121,14 @@ Offline capture continues only while policy permits and retention has capacity. 
 
 After stream and policy readiness, reliable raw loss reports continue while ordinary packet data is paused or waiting for SLOW admission. New exact loss coverage is revisited during the wait; reporting it does not consume a data pacing admission or count as forwarded packets. Only a matching signed loss receipt retires that coverage. Pending payload keeps its original identity and remains retained until its own valid receipt or configured retention loss. Cancellation still ends the wait, and ordinary receipt timeouts remain in force. Normalized-event loss carriers use their separate ordered batch contract; this raw behavior does not let them skip retained event payload.
 
+### Inspect Retained Custody {#inspect-retained-custody}
+
+In `raw_packets`, optional `spool_state_reported` distinguishes a spool snapshot (`true`), a modern producer with no spool owner (`false`), and unknown legacy availability (absent). `durability_uncertain`, `cleanup_fault` or `closed` mark last-known gauges, not healthy storage or safe custody. Reading status does not expire records, commit changes or transfer ownership.
+
+`last_sequence` and `acked_sequence` are sequence frontiers. `queued_records` counts retained batch records, `queued_bytes` reports retained bytes, and `pending_loss_ranges` counts ranges. These are not unique packet counts or rates. The compatibility `replayed` field counts successfully acknowledged packets, including first delivery; it is not a retry counter.
+
+Interpret `oldest_age_ns` only when `oldest_age_state` is `known`; a known age can be zero. `empty` means no retained records, `restored_unknown` means restored records lack a process-local elapsed-time anchor, and `unavailable` means age cannot be established. An absent or empty state from an older peer is unknown. Newly committed records use local elapsed time, so wall-clock jumps do not distort this age; persisted creation times and expiry rules are unchanged. Older clients see zero for unknown age and must be upgraded to display availability.
+
 ## Apply Optional LI Authority {#apply-optional-li-authority}
 
 LI-enabled central processors manage ADMF/MDF integration. Generic hunters can carry signed `owner: li` policy without an LI build, preserving original `li-` IDs. This profile requires verified mTLS, encrypted policy and raw stores, reliable raw packet delivery and a current signed finite capture policy. VoIP capture supports `signalling_policy: matched` or `none`; `all` is rejected because unselected signalling exceeds the capture grant. Processor media rules alone do not grant capture authority. Ordinary capture does not need an ADMF, MDF or interception lease.

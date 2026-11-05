@@ -20,6 +20,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/securestore"
 	"github.com/spf13/viper"
 	"google.golang.org/grpc"
+	"google.golang.org/protobuf/proto"
 )
 
 func (h *Hunter) configureReliablePackets() error {
@@ -288,17 +289,29 @@ func (h *Hunter) reliableSenderConfig(stream data.DataService_StreamPacketsClien
 }
 
 func (h *Hunter) rawPacketStatus() *management.RawPacketStatus {
-	status := &management.RawPacketStatus{Profile: h.config.Packets.DeliveryProfile, PolicyRevision: h.filterManager.PolicyRevision()}
+	status := &management.RawPacketStatus{
+		Profile: h.config.Packets.DeliveryProfile, PolicyRevision: h.filterManager.PolicyRevision(),
+		SpoolStateReported: proto.Bool(false), OldestAgeState: string(packetspool.OldestAgeUnavailable),
+	}
 	if h.packetSpool == nil {
 		return status
 	}
 	spool := h.packetSpool.Status()
+	status.SpoolStateReported = proto.Bool(true)
+	status.OldestAgeState = string(spool.OldestAgeState)
+	status.LastSequence = spool.LastSequence
+	status.PendingLossRanges = uint64(spool.PendingLosses)
+	status.DurabilityUncertain = spool.DurabilityUncertain
+	status.CleanupFault = spool.CleanupError != ""
+	status.Closed = spool.Closed
 	status.AckScope = spool.Identity.AckScope
 	status.DestinationId = spool.Identity.DestinationID
 	status.ProducerSessionId = spool.Identity.SessionID
 	status.QueuedRecords = uint64(spool.PendingRecords)
 	status.QueuedBytes = spool.LogicalBytes
-	status.OldestAgeNs = int64(spool.OldestAge)
+	if spool.OldestAgeState == packetspool.OldestAgeKnown {
+		status.OldestAgeNs = int64(spool.OldestAge)
+	}
 	status.AckedSequence = spool.AckedSequence
 	status.Replayed = h.packetReplay.Load()
 	status.Dropped = spool.DroppedRecords

@@ -180,7 +180,7 @@ lc show hunter --id edge-01 -P processor:55555 --tls-ca ca.crt
 
 The legacy `packets_dropped` count includes reported outcomes from several paths; dividing it by `packets_captured` yields a reported-drop pressure heuristic, not deduplicated original-packet loss. A missing or zero captured-record denominator supplies no percentage. Named stage counters retain their separate units and must not be added to this numerator. `buffer_usage` describes occupied queue slots rather than owned bytes.
 
-`retirement_discards` counts packet envelopes accepted into a pending batch but abandoned at terminal close or cancellation before batch acceptance. Hunter and tap report this counter separately from `batch_channel_drops`; it is already included in `packets_dropped`. An absent field from an older peer is unavailable, while an explicit `0` reports no such retirements in that snapshot. These are envelope counts, not unique lost original records.
+`retirement_discards` counts selected packet-product envelopes abandoned by a retiring local owner before downstream handoff, including pending producer batches and dequeued sender batches awaiting admission. Hunter and tap report this counter separately from `batch_channel_drops`; it is already included in `packets_dropped`. An absent field from an older peer is unavailable, while an explicit `0` reports no such retirements in that snapshot. These are envelope counts, not unique lost original records.
 
 ### `show topology` {#show-topology}
 

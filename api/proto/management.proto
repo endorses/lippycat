@@ -1576,6 +1576,18 @@ message RawPacketStatus {
  uint64 dropped = 11;
  uint64 late = 12;
  uint64 policy_revision = 13;
+ // Empty is legacy/unknown. Modern states: unavailable, empty, known,
+ // restored_unknown. oldest_age_ns is meaningful only for known.
+ string oldest_age_state = 14;
+ // Absent is legacy/unknown; false reports no spool owner; true is a snapshot.
+ optional bool spool_state_reported = 15;
+ uint64 last_sequence = 16;
+ // Number of pending loss ranges, not records or packets.
+ uint64 pending_loss_ranges = 17;
+ bool durability_uncertain = 18;
+ // Cleanup fault presence only; never exposes storage error text.
+ bool cleanup_fault = 19;
+ bool closed = 20;
 }
 
 message LIIRIPolicyStats {

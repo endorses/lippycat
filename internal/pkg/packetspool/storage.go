@@ -11,9 +11,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	data "github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/securestore"
@@ -38,6 +40,10 @@ type Spool struct {
 	orphans           map[string]struct{}
 	uncertain, closed bool
 	cleanupErr        error
+	// Only current-process committed records have elapsed-age origins. These
+	// observations never participate in expiry or persisted custody authority.
+	ageOrigins map[uint64]time.Time
+	ageClock   func() time.Time
 }
 
 // Initialize is an explicit provisioning operation. It never overwrites an
@@ -380,6 +386,14 @@ func (s *Spool) commit(next state) (bool, error) {
 		return false, err
 	}
 	s.state = next
+	// Drop timing metadata only once the corresponding ownership transition is
+	// committed. An uncertain checkpoint keeps the last known state and origins.
+	for sequence := range s.ageOrigins {
+		i := sort.Search(len(next.Records), func(i int) bool { return next.Records[i].Sequence >= sequence })
+		if i == len(next.Records) || next.Records[i].Sequence != sequence {
+			delete(s.ageOrigins, sequence)
+		}
+	}
 	return true, err
 }
 func (s *Spool) cleanup() error {

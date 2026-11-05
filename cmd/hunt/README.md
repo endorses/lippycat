@@ -55,6 +55,8 @@ After source EOF, a finite hunter reports `WARNING` while accepted packet output
 
 Finite completion publishes a final heartbeat through the active generation’s sole sender and waits for that request’s own acknowledgement before success and transport teardown. An earlier periodic acknowledgement cannot satisfy it. The existing send timeout (5 seconds by default) bounds the entire final-status queue/send/acknowledgement operation, not the preceding capture or custody drain. Caller cancellation interrupts the wait. Failed final publication returns an error, joined with any source error, rather than clean success. The post-custody `raw_packets` snapshot exposes the acknowledged sequence and retained queue in processor status/topology and CLI JSON; an absent legacy snapshot is unavailable, not a measured zero.
 
+Processor status/topology and CLI JSON expose retained reliable-packet state through `raw_packets`; the remote Statistics view shows **Reliable packet custody** per hunter. Treat unavailable legacy values, restored-unknown age and last-known faulted gauges separately from a healthy empty spool. See [retained custody diagnostics](../../docs/manual/src/part3-distributed/processor-failover.md#inspect-retained-custody) for field units and availability.
+
 With the reliable packet stores and mTLS paths already configured:
 
 ```bash
@@ -145,6 +147,8 @@ Shutdown may close the heartbeat stream before a final `ERROR` reaches the proce
 The source's `packets_captured` total counts each successfully read original record before reconstruction, selection or queue admission. Queue refusal, deferred fragments and the absence of a connected consumer do not erase those captures. Reconstructed SIP packets, derived views, events and transport retries do not add captures. The cumulative total lasts for one hunter or tap run and survives route or capture-buffer replacement.
 
 Kernel receive/drop statistics and the processor's received-packet total have separate populations. A processor can receive fewer products than original source records, particularly with fragment reconstruction or event forwarding. Legacy drop counters can overlap; summing them does not yield a unique count of lost original packets.
+
+On best-effort route cancellation, the packet envelopes in an already dequeued batch waiting for send admission contribute once to `retirement_discards`. Batches in the shared memory queue remain available to a successor route. A failed RPC send already counted as a delivery drop is not counted again as retirement. This does not reset selection authority or discard reliable custody records.
 
 ## Forwarding Modes
 

@@ -18,6 +18,7 @@ func TestTopologyConversionsDetachOptionalTelemetryDiagnostics(t *testing.T) {
 				if available {
 					hunter.Stats.Detector = &management.DetectorTelemetry{FlowEntries: 7, SipIpPairPressureEpisodes: proto.Uint64(11)}
 					hunter.Stats.ProcessorSelection = &management.ProcessorSelectionStatus{State: "retrying", Reason: "cooldown", Candidates: []string{"one"}}
+					hunter.Stats.RawPackets = &management.RawPacketStatus{SpoolStateReported: proto.Bool(true), DurabilityUncertain: true, OldestAgeState: "restored_unknown"}
 				}
 				owner := "root"
 				switch path {
@@ -32,10 +33,17 @@ func TestTopologyConversionsDetachOptionalTelemetryDiagnostics(t *testing.T) {
 					m, _ = m.handleTopologyReceivedMsg(TopologyReceivedMsg{Address: "root", Topology: &management.ProcessorNode{Address: "root", ProcessorId: "root-id", Hunters: []*management.ConnectedHunter{hunter}}})
 				}
 				selection := m.connectionMgr.HuntersByProcessor[owner][0].ProcessorSelection
+				raw := m.connectionMgr.HuntersByProcessor[owner][0].RawPackets
+				require.True(t, proto.Equal(hunter.Stats.RawPackets, raw))
 				require.True(t, proto.Equal(hunter.Stats.ProcessorSelection, selection))
 				got := m.connectionMgr.HuntersByProcessor[owner][0].Detector
 				require.True(t, proto.Equal(hunter.Stats.Detector, got))
 				if available {
+					require.NotSame(t, hunter.Stats.RawPackets, raw)
+					*hunter.Stats.RawPackets.SpoolStateReported = false
+					hunter.Stats.RawPackets.DurabilityUncertain = false
+					require.True(t, *raw.SpoolStateReported)
+					require.True(t, raw.DurabilityUncertain)
 					require.NotSame(t, hunter.Stats.Detector, got)
 					hunter.Stats.ProcessorSelection.State = "reused"
 					hunter.Stats.ProcessorSelection.Candidates[0] = "reused"
@@ -44,6 +52,7 @@ func TestTopologyConversionsDetachOptionalTelemetryDiagnostics(t *testing.T) {
 					hunter.Stats.Detector.FlowEntries = 99
 					require.EqualValues(t, 7, got.FlowEntries)
 				} else {
+					require.Nil(t, raw)
 					require.Nil(t, got)
 				}
 			})

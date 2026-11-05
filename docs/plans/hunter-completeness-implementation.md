@@ -1056,6 +1056,36 @@ independent. A failed final status operation returns an error, joined with the
 original source error where present, instead of declaring successful finite
 completion. Source identity and completed custody are not reset by reporting.
 
+Retained raw-custody observation compatibility: RawPacketStatus adds
+`oldest_age_state` (field 14), optional `spool_state_reported` (15),
+`last_sequence` (16), `pending_loss_ranges` (17), `durability_uncertain` (18),
+`cleanup_fault` (19) and `closed` (20). Absent spool-state presence means legacy
+unknown; explicit false means no spool owner was sampled, and true qualifies the
+new gauges and fault booleans. Existing status consumers that drop this message
+still yield unavailable data. Readers preserve optional presence and additive
+fields through detached processor, topology, remote and JSON snapshots.
+
+Age state is `known`, `empty`, `restored_unknown` or `unavailable`; absent or
+unrecognized values are unknown. A known age may legitimately be zero. Empty
+means no retained packet records, not zero pending loss ranges. Current-process
+committed records retain process-local time.Time origins; recovery never invents
+elapsed time from persisted wall timestamps. The existing `oldest_age_ns` is zero
+unless age is known, so older readers require an upgrade to distinguish these
+states. Persisted creation times, expiry rules, storage versions and capture or
+authorization clocks are unchanged. Reading status does not expire work, write a
+checkpoint, allocate authority or retire records.
+
+Pending loss ranges count retained coverage ranges, not lost packets or source
+records. Sequence frontiers are producer-local sequence positions, not unique
+packet counts or rates. Uncertain, closed and cleanup-fault observations qualify
+gauges as last known and cannot assert new custody. Cleanup error text remains
+local; only fault presence is transmitted. The existing `replayed` compatibility
+field still counts packet products from successful acknowledged send returns,
+including first delivery, and must not be interpreted as retransmission attempts.
+It is omitted from the new remote custody view; independent attempts/replay and
+unique-commit accounting remain open. There is no event/raw payload format or
+retained-data migration in this increment.
+
 - [x] Increment original captured records at initial hunter ownership before queue admission; synthetic reconstruction, event production and retries are not new captures.
 - [ ] Separate selected products, intentional policy rejection, successful best-effort handoff, unique committed custody, exact final packet loss and event losses by stage/reason.
 - [ ] Preserve cumulative capture/process counters through route and buffer replacement; reconstruct durable gauges independently after restart. Saturate counters with sticky markers rather than wrap.
@@ -5760,3 +5790,63 @@ compilation and vet) and `make verify-no-li`. All Go checks use a committed-even
 API overlay; no event wire change is included. CUDA link builds, privileged live
 capture and native Windows were not run and are not claimed. The overall plan
 remains open with its existing broad task boundaries.
+
+### Retained custody age, state availability and sender-owned retirement
+
+Packet-spool status now carries explicit empty/known/restored-unknown/unavailable
+age state. Newly committed records retain process-local elapsed origins, removed
+only with committed retirement; recovered records never acquire reconstructed
+origins. Uncertain checkpoint outcomes keep the last-known state and timing map.
+Status reads remain observational, including when the retention clock is beyond
+expiry. Existing persisted timestamps, expiry operations, encryption and storage
+versions are unchanged, and timing metadata remains bounded by retained records.
+
+Hunter raw status publishes optional spool availability, producer-local sequence
+frontiers, retained loss-range count, uncertainty, cleanup-fault presence and
+closed state through the existing detached processor/status/topology/JSON path.
+Numeric age is emitted only for a known observation. Older absence, modern no
+owner, an empty queue and a fresh measured zero remain distinct. Cleanup error
+text is not transmitted. The remote client, all three topology ingestion paths,
+shared hunter snapshots and Statistics own detached raw-status messages. The
+new per-hunter Reliable packet custody section presents availability, last-known
+fault qualification, frontiers, queue units, pending ranges and age state without
+fleet sums or interpreting the legacy replayed field as retry counts.
+
+Best-effort sender dequeue now transfers one batch into explicit pending owner
+accounting. Cancellation before admission counts its selected packet envelopes
+once as retirement discards. Successful sends and already counted rejection or
+whole-message failure settle pending ownership without a second discard. While
+pending, the sender cannot dequeue from either memory or disk, including across
+PAUSE/resume; both new-source channels share pause gating and disk reads recheck
+it. The persistent shared memory queue remains available to a successor. This
+does not account for every route-owned disk-close, revocation or shutdown loss,
+change reliable custody ownership or fix the existing generic batch-drop alias.
+
+Spool normal/race tests pass for known zero, elapsed progression, backward/invalid
+clocks, independent wall expiry jumps, observational checkpoint/state stability,
+restored head retirement, uncertain commits and bounded timing metadata. Source,
+real heartbeat-to-status/topology RPC and CLI JSON tests pass normally and under
+race detection for new optional fields, legacy absence, no owner, pending range
+units, closed/restored snapshots and detached copies. Full remote/TUI consumer
+normal/race suites pass, including all topology ingestion paths and rendered
+availability, units, known-zero, legacy, restored, invalid and uncertain states.
+Forwarding normal/race suites pass with deterministic memory/disk dequeue,
+SLOW/PAUSE cancellation, successor memory work, failed-send nonduplication,
+pre-admission cancellation, repeated close and controlled disk-tick cancel/resume
+coverage. Review found and resolved pending-batch replacement by another queue
+read; no concrete remaining finding was reported within this increment.
+
+Operator definitions and all configured translations are updated, including
+retirement before downstream handoff and the explicit shared-memory preservation
+scope. `make manual-check manual` passes 47 regression checks and 6235 translated
+messages per catalog; all five affected manual pages were reviewed in English,
+Catalan and German. Broader counter saturation, actual attempts/replays and unique
+commits, complete queue/disk/shutdown accounting, tap parity and lifecycle tasks
+remain open; no broad parent checkbox is closed by this evidence.
+
+Required checks also pass: `make test` (all-tag and LI suites),
+`make build-matrix` (supported non-CUDA role/LI builds, package compilation and
+vet) and `make verify-no-li`. Go checks use a committed-event-API overlay; no
+event wire change is included. CUDA link builds, privileged live capture and
+native Windows were not run and are not claimed. Temporary verification artifacts
+are removed after the terminal checks; the broader implementation plan stays open.

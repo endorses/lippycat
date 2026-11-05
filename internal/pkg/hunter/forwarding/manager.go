@@ -837,17 +837,33 @@ func (m *Manager) batchSender() {
 		defer diskCheckTicker.Stop()
 		diskCheckChan = diskCheckTicker.C
 	}
+	m.sendQueuedBatches(diskCheckChan)
+}
 
+// sendQueuedBatches owns at most one dequeued batch. A supplied disk clock lets
+// the same loop be exercised at exact dequeue/control boundaries in tests.
+func (m *Manager) sendQueuedBatches(diskCheckChan <-chan time.Time) {
 	var pending *pipeline.PacketBatch
+	defer func() {
+		// Dequeue transfers one batch out of the persistent memory/disk queue
+		// into this sender's ownership. Cancellation before send admission
+		// abandons those selected products, not the successor's queued work.
+		if pending != nil {
+			m.statsCollector.IncrementRetirementDiscards(uint64(len(pending.Packets)))
+		}
+	}()
 	for {
-		if pending != nil && !m.paused.Load() {
+		if pending != nil {
 			if err := m.waitDataAdmission(m.connCtx); err != nil {
 				return
 			}
-			if !m.sendBatch(pending) {
+			keepSending := m.sendBatch(pending)
+			// sendBatch settles every outcome itself: successful handoff or a
+			// counted whole-batch rejection/failure. Never retire it a second time.
+			pending = nil
+			if !keepSending {
 				return
 			}
-			pending = nil
 			continue
 		}
 
@@ -855,8 +871,10 @@ func (m *Manager) batchSender() {
 		// capture-side batching and bounded overflow behavior active while it
 		// prevents the sole stream owner from taking another batch.
 		var sendQueue <-chan *pipeline.PacketBatch
+		var diskQueue <-chan time.Time
 		if !m.paused.Load() {
 			sendQueue = m.batchQueue
+			diskQueue = diskCheckChan
 		}
 		select {
 		case <-m.connCtx.Done():
@@ -868,9 +886,10 @@ func (m *Manager) batchSender() {
 		case batch := <-sendQueue:
 			pending = batch
 
-		case <-diskCheckChan:
+		case <-diskQueue:
 			// Memory batches all predate the disk backlog, so drain them first.
-			if len(m.batchQueue) != 0 {
+			// A tick selected concurrently with PAUSE must not dequeue disk work.
+			if m.paused.Load() || len(m.batchQueue) != 0 {
 				continue
 			}
 			m.overflowMu.Lock()

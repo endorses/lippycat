@@ -135,6 +135,19 @@ type Result struct {
 	Stored, Dropped, Committed bool
 	Losses                     LossCoverage
 }
+
+// OldestAgeState distinguishes elapsed-age observations from absent or
+// unrecoverable process-local timing information. Persisted wall timestamps
+// remain retention-policy inputs, not recovered monotonic observations.
+type OldestAgeState string
+
+const (
+	OldestAgeUnavailable     OldestAgeState = "unavailable"
+	OldestAgeEmpty           OldestAgeState = "empty"
+	OldestAgeKnown           OldestAgeState = "known"
+	OldestAgeRestoredUnknown OldestAgeState = "restored_unknown"
+)
+
 type Status struct {
 	Identity                      Identity
 	PendingRecords, PendingLosses int
@@ -142,6 +155,7 @@ type Status struct {
 	LastSequence, AckedSequence   uint64
 	DroppedRecords                uint64
 	OldestAge                     time.Duration
+	OldestAgeState                OldestAgeState
 	DurabilityUncertain, Closed   bool
 	CleanupError                  string
 }

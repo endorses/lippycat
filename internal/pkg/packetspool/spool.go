@@ -181,6 +181,7 @@ func (s *Spool) Enqueue(batch *data.PacketBatch) (Result, error) {
 	}
 	next := cloneState(s.state)
 	now := s.config.Clock()
+	ageOrigin := s.elapsedNow()
 	if now.UnixNano() <= 0 {
 		return Result{}, errors.New("packet spool clock is before its supported epoch")
 	}
@@ -267,6 +268,12 @@ func (s *Spool) Enqueue(batch *data.PacketBatch) (Result, error) {
 			err = errors.Join(err, s.cleanup())
 		}
 		return result, err
+	}
+	if !result.Dropped {
+		if s.ageOrigins == nil {
+			s.ageOrigins = make(map[uint64]time.Time)
+		}
+		s.ageOrigins[result.Sequence] = ageOrigin
 	}
 	delete(s.orphans, name)
 	s.retired(old, next)
@@ -528,6 +535,14 @@ func (s *Spool) Contains(sequence uint64) bool {
 	return i < len(s.state.Records) && s.state.Records[i].Sequence == sequence && (s.config.MaxAge == 0 || s.config.Clock().Before(time.Unix(0, s.state.Records[i].Created).Add(s.config.MaxAge)))
 }
 func (s *Spool) Identity() Identity { s.mu.Lock(); defer s.mu.Unlock(); return s.state.Identity }
+
+func (s *Spool) elapsedNow() time.Time {
+	if s.ageClock != nil {
+		return s.ageClock()
+	}
+	return s.config.Clock()
+}
+
 func (s *Spool) Status() Status {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -539,8 +554,17 @@ func (s *Spool) Status() Status {
 	if s.cleanupErr != nil {
 		status.CleanupError = s.cleanupErr.Error()
 	}
+	status.OldestAgeState = OldestAgeEmpty
 	if len(s.state.Records) > 0 {
-		status.OldestAge = max(time.Duration(0), s.config.Clock().Sub(time.Unix(0, s.state.Records[0].Created)))
+		status.OldestAgeState = OldestAgeRestoredUnknown
+		if origin, ok := s.ageOrigins[s.state.Records[0].Sequence]; ok {
+			status.OldestAgeState = OldestAgeUnavailable
+			now := s.elapsedNow()
+			if !origin.IsZero() && !now.IsZero() && !now.Before(origin) {
+				status.OldestAgeState = OldestAgeKnown
+				status.OldestAge = now.Sub(origin)
+			}
+		}
 	}
 	return status
 }

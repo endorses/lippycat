@@ -1,9 +1,11 @@
 package source
 
 import (
+	"runtime"
 	"testing"
 
 	"github.com/endorses/lippycat/internal/pkg/bpfutil"
+	"github.com/endorses/lippycat/internal/pkg/capture/pcaptypes"
 	"github.com/google/gopacket/layers"
 	"github.com/stretchr/testify/require"
 )
@@ -17,6 +19,38 @@ func TestLocalBPFValidationSharesProvisionalAndConfirmedSemantics(t *testing.T) 
 	err := validateLocalBPFFilter("invalid-sensitive-bpf-selector", nil)
 	require.Error(t, err)
 	require.NotContains(t, err.Error(), "sensitive-bpf-selector")
+}
+
+func TestNamedLiveDeviceDefersExtensionsThatRequireActualHandle(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux live BPF extensions")
+	}
+	source := NewLocalSource(LocalSourceConfig{Interfaces: []string{"lippycat-no-such-interface"}, BPFFilter: "udp"})
+	source.captureLinks = []layers.LinkType{layers.LinkTypeEthernet}
+	for _, expression := range []string{"ifindex 17", "inbound", "outbound", "ifindex 17 and ("} {
+		require.NoError(t, source.ValidateBPFFilter(expression), "a dead handle cannot establish validity of a live-only extension")
+		require.ErrorIs(t, validateLocalBPFFilter(expression, source.captureLinks), bpfutil.ErrLiveCaptureRequired, "offline execution cannot supply the missing live context")
+	}
+	require.Equal(t, "udp", source.config.BPFFilter)
+	require.Nil(t, source.captureDone)
+}
+
+func TestConfiguredLiveDeviceRejectsUnavailableContextBeforeMutation(t *testing.T) {
+	source := NewLocalSource(LocalSourceConfig{Interfaces: []string{"lippycat-no-such-interface"}, BPFFilter: "udp"})
+	source.learnedBaseUnrestricted = true
+	require.ErrorIs(t, source.ValidateBPFFilter("ip broadcast"), bpfutil.ErrContextRequired)
+	require.ErrorIs(t, source.SetBPFFilter("ip broadcast"), bpfutil.ErrContextRequired)
+	require.Equal(t, "udp", source.config.BPFFilter)
+	require.True(t, source.learnedBaseUnrestricted, "rejected capture policy cannot change learned-base state")
+	called := false
+	require.ErrorIs(t, source.ApplyPolicyBoundary(t.Context(), "ip broadcast", func() error { called = true; return nil }), bpfutil.ErrContextRequired)
+	require.False(t, called)
+	require.Equal(t, "udp", source.config.BPFFilter)
+
+	opened := false
+	source.config.CaptureInterfaces = func() []pcaptypes.PcapInterface { opened = true; return nil }
+	require.NoError(t, source.ValidateBPFFilter("ip broadcast"), "an injected provider's context cannot be inferred from configuration names")
+	require.False(t, opened)
 }
 
 func TestLocalLiveContextDefersWhileOfflineCompilerRemainsStrict(t *testing.T) {

@@ -192,12 +192,32 @@ func (m *Manager) validateCaptureFiltersLocked(filters []*management.Filter) ([]
 		if err := capture.ValidateOfflineSourceFilters(m.mainCtx, m.offlineFiles, expression, m.captureOptions); err != nil {
 			return nil, "", err
 		}
-	} else if err := bpfutil.ValidateExpression(expression, links); err != nil && !errors.Is(err, bpfutil.ErrContextRequired) {
-		return nil, "", fmt.Errorf("validate capture expression: %w", err)
+	} else {
+		names, err := capture.NormalizeLiveInterfaceNames(m.interfaces)
+		if err != nil {
+			return nil, "", err
+		}
+		if m.captureInterfaces == nil && len(names) > 0 {
+			// The ordinary live provider uses these exact configured devices. Compile
+			// with their real lookupnet context without opening receiving sockets.
+			for _, name := range names {
+				if err := bpfutil.ValidateExpressionForDevice(expression, links, name); err != nil &&
+					(!errors.Is(err, bpfutil.ErrLiveCaptureRequired) || errors.Is(err, bpfutil.ErrContextRequired)) {
+					return nil, "", fmt.Errorf("validate capture expression: %w", err)
+				}
+			}
+		} else if err := bpfutil.ValidateExpression(expression, links); err != nil &&
+			!errors.Is(err, bpfutil.ErrContextRequired) && !errors.Is(err, bpfutil.ErrLiveCaptureRequired) {
+			return nil, "", fmt.Errorf("validate capture expression: %w", err)
+		}
 	}
-	// A live source may supply context such as its IPv4 netmask that a dead
-	// compiler cannot know. Its actual backend installation remains authoritative;
-	// offline sources above have no live context and never defer this check.
+	// Injected providers cannot be enumerated observationally: their handles may
+	// represent files or a different device context. Their contextual failures
+	// remain deferred to backend setup, as do configurations without device names.
+	// Offline sources above remain strict. Concrete DLT/kernel installation still
+	// belongs to activation even after ordinary-device context preflight succeeds.
+	// Live-only extensions remain indeterminate even for named devices: dead
+	// compilation can stop before parsing their remaining expression.
 	return effective, expression, nil
 }
 

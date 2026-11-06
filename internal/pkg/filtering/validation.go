@@ -136,7 +136,7 @@ func ValidatePattern(filterType management.FilterType, pattern string) error {
 	case management.FilterType_FILTER_PHONE_NUMBER:
 		return ValidatePhonePattern(pattern)
 	case management.FilterType_FILTER_BPF:
-		if err := bpfutil.ValidateExpression(pattern, nil); err != nil && !errors.Is(err, bpfutil.ErrContextRequired) {
+		if err := bpfutil.ValidateExpression(pattern, nil); err != nil && !errors.Is(err, bpfutil.ErrContextRequired) && !errors.Is(err, bpfutil.ErrLiveCaptureRequired) {
 			return &ValidationError{Field: "pattern", Message: "invalid capture filter expression"}
 		}
 		return nil

@@ -1683,7 +1683,6 @@ func (s *LocalSource) setBPFFilter(filter string, policyBoundary bool) error {
 		if s.learnedRuntime != nil && filter != "" {
 			return errors.New("learned capture cannot install a restrictive policy BPF filter")
 		}
-		s.learnedBaseUnrestricted = filter == ""
 	}
 
 	// Re-applying an identical filter needlessly tears down and recreates every
@@ -1701,8 +1700,11 @@ func (s *LocalSource) setBPFFilter(filter string, policyBoundary bool) error {
 			return nil
 		}
 	}
-	if err := validateLiveBPFFilter(filter, s.captureLinks); err != nil {
+	if err := validateConfiguredLiveBPFFilter(filter, s.captureLinks, s.config.Interfaces, s.config.CaptureInterfaces != nil); err != nil {
 		return err
+	}
+	if policyBoundary {
+		s.learnedBaseUnrestricted = filter == ""
 	}
 
 	if !s.started {
@@ -1746,18 +1748,21 @@ func (s *LocalSource) setBPFFilter(filter string, policyBoundary bool) error {
 	return s.startCaptureLocked(filter)
 }
 
-// ValidateBPFFilter compiles against each confirmed link type without touching
-// live handles. Before first capture, accept syntax valid for any standard link
-// type; installing on the actual handles remains the authoritative validation.
+// ValidateBPFFilter preflights confirmed link types and configured live-device
+// resolver/netmask context without touching receiving handles. Before framing is
+// known, syntax valid for any catalog link is provisional. Live-only extensions
+// and injected-provider context remain subject to actual source installation.
 func (s *LocalSource) ValidateBPFFilter(filter string) error {
 	s.mu.Lock()
 	links := append([]layers.LinkType(nil), s.captureLinks...)
 	offline := len(s.config.OfflineFiles) > 0
+	interfaces := append([]string(nil), s.config.Interfaces...)
+	injected := s.config.CaptureInterfaces != nil
 	s.mu.Unlock()
 	if offline {
 		return validateLocalBPFFilter(filter, links)
 	}
-	return validateLiveBPFFilter(filter, links)
+	return validateConfiguredLiveBPFFilter(filter, links, interfaces, injected)
 }
 
 func validateLocalBPFFilter(filter string, links []layers.LinkType) error {
@@ -1766,10 +1771,37 @@ func validateLocalBPFFilter(filter string, links []layers.LinkType) error {
 
 func validateLiveBPFFilter(filter string, links []layers.LinkType) error {
 	err := validateLocalBPFFilter(filter, links)
-	if errors.Is(err, bpfutil.ErrContextRequired) {
+	if errors.Is(err, bpfutil.ErrContextRequired) || errors.Is(err, bpfutil.ErrLiveCaptureRequired) {
 		return nil
 	} // actual live handles supply resolver/netmask context
 	return err
+}
+
+// The default live provider uses these exact configured devices, so their local
+// resolver/netmask context is authoritative for preflight. An injected provider
+// may supply offline or virtual sources; inspecting it here could activate or
+// consume them, and a display name cannot establish its libpcap device context.
+func validateConfiguredLiveBPFFilter(filter string, links []layers.LinkType, interfaces []string, injected bool) error {
+	if injected {
+		return validateLiveBPFFilter(filter, links)
+	}
+	checked := false
+	for _, names := range interfaces {
+		for _, name := range strings.Split(names, ",") {
+			name = strings.TrimSpace(name)
+			if name == "" {
+				continue
+			}
+			checked = true
+			if err := bpfutil.ValidateExpressionForDevice(filter, links, name); err != nil && (!errors.Is(err, bpfutil.ErrLiveCaptureRequired) || errors.Is(err, bpfutil.ErrContextRequired)) {
+				return err
+			}
+		}
+	}
+	if !checked {
+		return validateLiveBPFFilter(filter, links)
+	}
+	return nil
 }
 
 // ApplyPolicyBoundary stops packet admission, drains every packet already
@@ -1792,7 +1824,7 @@ func (s *LocalSource) ApplyPolicyBoundary(ctx context.Context, filter string, ap
 		s.mu.Unlock()
 		return errors.New("local capture source is closed")
 	}
-	if err := validateLiveBPFFilter(filter, s.captureLinks); err != nil {
+	if err := validateConfiguredLiveBPFFilter(filter, s.captureLinks, s.config.Interfaces, s.config.CaptureInterfaces != nil); err != nil {
 		s.mu.Unlock()
 		return err
 	}

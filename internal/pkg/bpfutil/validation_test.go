@@ -2,9 +2,11 @@ package bpfutil
 
 import (
 	"errors"
+	"runtime"
 	"testing"
 
 	"github.com/google/gopacket/layers"
+	"github.com/google/gopacket/pcap"
 	"github.com/stretchr/testify/require"
 )
 
@@ -19,6 +21,56 @@ func TestValidateExpressionAcceptsClearingAndCommonSyntax(t *testing.T) {
 		require.NotContains(t, err.Error(), "sensitive-selector")
 		require.NotContains(t, err.Error(), expression)
 	}
+}
+
+func TestLiveOnlyExpressionRemainsIndeterminateOnDeadDeviceCompiler(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux live BPF extensions")
+	}
+	for _, expression := range []string{"ifindex 17", "inbound", "outbound", "ifindex 17 and ("} {
+		err := ValidateExpression(expression, []layers.LinkType{layers.LinkTypeEthernet})
+		require.ErrorIs(t, err, ErrLiveCaptureRequired)
+		require.NotErrorIs(t, err, ErrContextRequired)
+		require.ErrorIs(t, ValidateExpressionForDevice(expression, []layers.LinkType{layers.LinkTypeEthernet}, "lippycat-no-such-interface"), ErrLiveCaptureRequired)
+	}
+	err := validateExpression("independent test expression", []layers.LinkType{layers.LinkTypeEthernet, layers.LinkTypeLinuxSLL2}, func(link layers.LinkType, _ int, _ string) ([]pcap.BPFInstruction, error) {
+		if link == layers.LinkTypeEthernet {
+			return nil, errors.New("unknown host 'private.example'")
+		}
+		return nil, errors.New("not a live capture, 'inbound' not supported")
+	})
+	require.ErrorIs(t, err, ErrContextRequired)
+	require.ErrorIs(t, err, ErrLiveCaptureRequired, "a live-only failure must not hide a separate unresolved source context")
+}
+
+func TestDeviceExpressionValidationUsesRealNetmaskAndRejectsMaskedSyntax(t *testing.T) {
+	links := []layers.LinkType{layers.LinkTypeEthernet}
+	require.ErrorIs(t, ValidateExpressionForDevice("ip broadcast", links, "lippycat-no-such-interface"), ErrContextRequired)
+	require.NoError(t, ValidateExpressionForDevice("udp", links, "lippycat-no-such-interface"), "lookup failure must not reject expressions independent of a netmask")
+	devices, err := pcap.FindAllDevs()
+	require.NoError(t, err)
+	for _, device := range devices {
+		hasIPv4 := false
+		for _, address := range device.Addresses {
+			hasIPv4 = hasIPv4 || address.IP.To4() != nil
+		}
+		if !hasIPv4 {
+			continue
+		}
+		err := ValidateExpressionForDevice("ip broadcast", links, device.Name)
+		if errors.Is(err, ErrContextRequired) {
+			continue // Some capture devices expose IPv4 but no retrievable netmask.
+		}
+		require.NoError(t, err)
+		require.NoError(t, ValidateExpressionForDevice("ip broadcast", nil, device.Name))
+		err = ValidateExpressionForDevice("ip broadcast and (", links, device.Name)
+		require.Error(t, err)
+		require.NotErrorIs(t, err, ErrContextRequired, "actual netmask must expose the malformed tail")
+		require.NotContains(t, err.Error(), device.Name)
+		t.Logf("validated actual netmask context without capture on %s", device.Name)
+		return
+	}
+	t.Skip("no IPv4 capture device has a retrievable netmask")
 }
 
 func TestValidateExpressionProvisionalCatalogIncludesNonEthernetSyntax(t *testing.T) {

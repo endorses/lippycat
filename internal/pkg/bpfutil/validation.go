@@ -16,6 +16,12 @@ import (
 // capture installation remains responsible for validating the original text.
 var ErrContextRequired = errors.New("capture filter validation requires source context")
 
+// ErrLiveCaptureRequired identifies expressions using live-only libpcap
+// extensions. A dead compiler cannot validate them even with a device netmask.
+// Like ErrContextRequired, this can hide later syntax errors. Offline callers
+// must reject it; live callers defer to actual backend installation.
+var ErrLiveCaptureRequired = errors.New("capture filter validation requires a live capture handle")
+
 // ValidateExpression preflights classic BPF without changing a capture handle.
 // Empty expressions clear a filter. Every confirmed link must compile; before
 // links are known, compilation on any entry in the provisional catalog suffices.
@@ -23,6 +29,22 @@ var ErrContextRequired = errors.New("capture filter validation requires source c
 // named gopacket link families, not every future or platform-specific libpcap DLT.
 // Compiler diagnostics are deliberately scrubbed because they may contain input.
 func ValidateExpression(expression string, links []layers.LinkType) error {
+	return validateExpression(expression, links, pcap.CompileBPFFilter)
+}
+
+// ValidateExpressionForDevice uses the local resolver and the real device's
+// IPv4 netmask lookup, matching live-handle compilation without opening a
+// receiving socket. Missing device context remains ErrContextRequired. Callers
+// with a known live device must reject that indeterminate result: the backend
+// would use the same unavailable context. Unknown link types still require the
+// provisional catalog; source installation remains authoritative.
+func ValidateExpressionForDevice(expression string, links []layers.LinkType, device string) error {
+	return validateExpression(expression, links, func(link layers.LinkType, snaplen int, expression string) ([]pcap.BPFInstruction, error) {
+		return pcap.CompileBPFFilterForDevice(device, link, snaplen, expression)
+	})
+}
+
+func validateExpression(expression string, links []layers.LinkType, compile func(layers.LinkType, int, string) ([]pcap.BPFInstruction, error)) error {
 	if expression == "" {
 		return nil
 	}
@@ -31,32 +53,50 @@ func ValidateExpression(expression string, links []layers.LinkType) error {
 		return errors.New("capture filter syntax is invalid")
 	}
 	contextRequired := false
+	liveRequired := false
+	contextError := func() error {
+		var err error
+		if contextRequired {
+			err = ErrContextRequired
+		}
+		if liveRequired {
+			err = errors.Join(err, ErrLiveCaptureRequired)
+		}
+		return err
+	}
 	if len(links) > 0 {
 		for _, link := range links {
-			if _, err := pcap.CompileBPFFilter(link, pcaptypes.MaxPcapSnapshotLen, expression); err != nil {
+			if _, err := compile(link, pcaptypes.MaxPcapSnapshotLen, expression); err != nil {
 				if compilerNeedsContext(err) {
 					contextRequired = true
+					continue
+				}
+				if compilerNeedsLiveCapture(err) {
+					liveRequired = true
 					continue
 				}
 				return errors.New("capture filter is invalid for a configured interface")
 			}
 		}
-		if contextRequired {
-			return ErrContextRequired
-		}
-		return nil
+		return contextError()
 	}
 	for _, link := range provisionalLinkTypes() {
-		if _, err := pcap.CompileBPFFilter(link, pcaptypes.MaxPcapSnapshotLen, expression); err == nil {
+		if _, err := compile(link, pcaptypes.MaxPcapSnapshotLen, expression); err == nil {
 			return nil
 		} else if compilerNeedsContext(err) {
 			contextRequired = true
+		} else if compilerNeedsLiveCapture(err) {
+			liveRequired = true
 		}
 	}
-	if contextRequired {
-		return ErrContextRequired
+	if err := contextError(); err != nil {
+		return err
 	}
 	return errors.New("capture filter syntax is invalid")
+}
+
+func compilerNeedsLiveCapture(err error) bool {
+	return err != nil && strings.HasPrefix(err.Error(), "not a live capture, ")
 }
 
 // Recognize only explicit libpcap context diagnostics, never a caller-provided

@@ -6433,3 +6433,60 @@ race suites and the complete `all,li` processor race suite. Go qualification use
 the committed event API overlay, supplied as an explicit `GOFLAGS` make argument;
 neither existing event API draft is included. Privileged live capture, CUDA
 runtime/link qualification and native Windows execution were not performed.
+
+### Named-device compiler context before policy publication
+
+Ordinary hunter and tap live preflight now compile with each configured device's
+IPv4 netmask lookup and the local resolver, using dead compiler handles rather
+than opening receiving handles. A reported missing netmask or unresolved name is
+rejected before application/producer mutation; the existing hunter candidate and
+shared-policy ordering also keeps such a rejection before pending publication
+or durable signed-policy acceptance. A malformed suffix after `ip broadcast`
+can now be reached when the device supplies the required mask. Lookup failure
+still uses the unknown-mask sentinel: mask-independent expressions remain valid,
+and no substitute mask is invented. Injected providers are not enumerated during
+validation, and configurations without device names retain provisional context
+deferral; source activation still requires actual sources.
+
+The shared vendored live/dead compilation path also corrects successful netmask
+lookup from network byte order to the host byte order expected by compilation.
+The contracts are explicit in the primary
+[`pcap_lookupnet` documentation](https://www.tcpdump.org/manpages/pcap_lookupnet.3pcap.html)
+and [`pcap_compile` documentation](https://www.tcpdump.org/manpages/pcap_compile.3pcap.html).
+This fixes directed IPv4 broadcast matching on affected hosts while preserving
+the unknown-mask fallback. Deterministic `/0`, `/8`, `/16`, `/24`, `/25` and `/32`
+conversion cases cover the boundary. A host test compiles with a real device's
+retrievable mask and executes synthetic frames, selecting its directed broadcast
+and rejecting unicast without activating live capture. Portable parity,
+missing-device fallback and invalid-link tests also cover the new compiler API.
+
+The BPF publication and atomic rollback requirements remain open. Libpcap
+explicitly distinguishes live-only extensions from dead/savefile compilation
+in its [`pcap_compile` documentation](https://www.tcpdump.org/manpages/pcap_compile.3pcap.html).
+Reported live-only requirements remain indeterminate until actual live
+installation, including on named devices. Such an early diagnostic can mask
+later syntax errors. Named-device callers still reject reported resolver/netmask
+failures, including when combined with a live-only requirement. Unknown actual
+link types still use a provisional catalog, custom providers retain context
+deferral, later PCAPNG interfaces remain outside initial-header inspection, and
+preflight does not establish kernel installation success or comprehensive
+application/capture rollback. Old readers still join before replacement kernel
+filters are installed.
+
+Hunter and tap operator guidance now distinguishes these cases in both READMEs
+and all manual editions. `make manual-check manual` passes after the final
+wording, with 6263/6263 current messages translated per catalog and rendered
+hunt/tap paragraph review in English, Catalan and German. No plan row is marked
+complete by this bounded increment.
+
+Final qualification passes: `make test`, `make build-matrix`,
+`make verify-no-li`, the affected BPF/filtering/capture/hunter/source race suites,
+the complete `all,li` processor race suite, and the vendored device-compiler and
+netmask conversion regressions under the race detector. The host compiler test
+executes synthetic frames using a real device mask without opening live capture.
+The new asynchronous queue assertion waits for the existing buffer merger before
+checking retained observations. Go checks use the committed event API overlay,
+with explicit `GOFLAGS` make arguments; existing event API drafts are excluded.
+Privileged live capture, CUDA runtime/link qualification and native Windows
+execution were not performed. Task-owned verification artifacts are cleaned
+after terminal checks, and implementation of the remaining plan stays active.

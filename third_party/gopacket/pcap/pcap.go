@@ -8,6 +8,7 @@
 package pcap
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -427,10 +428,20 @@ func (p *Handle) compileBPFFilter(expr string) (pcapBpfProgram, error) {
 			// We can't lookup the network, but that could be because the interface
 			// doesn't have an IPv4.
 			maskp = uint32(pcapNetmaskUnknown)
+		} else {
+			// pcap_lookupnet supplies network byte order, while pcap_compile
+			// expects a host-order IPv4 mask on both Unix and Windows.
+			maskp = networkToHostNetmask(maskp)
 		}
 	}
 
 	return p.pcapCompile(expr, maskp)
+}
+
+func networkToHostNetmask(mask uint32) uint32 {
+	var octets [4]byte
+	binary.NativeEndian.PutUint32(octets[:], mask)
+	return binary.BigEndian.Uint32(octets[:])
 }
 
 // CompileBPFFilter compiles and returns a BPF filter with given a link type and capture length.
@@ -440,6 +451,22 @@ func CompileBPFFilter(linkType layers.LinkType, captureLength int, expr string) 
 		return nil, err
 	}
 	defer h.Close()
+	return h.CompileBPFFilter(expr)
+}
+
+// CompileBPFFilterForDevice compiles a filter on a dead handle using the named
+// device's IPv4 netmask lookup, just as compilation on a live handle does. It
+// does not open or activate a capture socket. The caller supplies the intended
+// link type and capture length; this function does not discover device framing.
+// If lookup fails, or device is empty, compilation uses the unknown-netmask
+// sentinel, matching the existing live-handle fallback behavior.
+func CompileBPFFilterForDevice(device string, linkType layers.LinkType, captureLength int, expr string) ([]BPFInstruction, error) {
+	h, err := pcapOpenDead(linkType, captureLength)
+	if err != nil {
+		return nil, err
+	}
+	defer h.Close()
+	h.device = device
 	return h.CompileBPFFilter(expr)
 }
 

@@ -179,7 +179,7 @@ func TestFiniteTapMetadataRenewalPreservesCursorAndAnalysisOwners(t *testing.T) 
 	require.Equal(t, before.EventSequence+1, after.EventSequence)
 	generationChange := proto.Clone(radiusRenewal).(*management.Filter)
 	generationChange.Radius.TaskGeneration++
-	require.Error(t, p.PublishLocalFilterMetadata(filtering.LocalFilterPolicy{BPFExpression: "(host 192.0.2.1) or " + local.RADIUSCaptureBPF(), Filters: []*management.Filter{renewed, generationChange}, ApplicationFilters: []*management.Filter{renewed, generationChange}}), "task generation is authority, not metadata")
+	require.Error(t, p.PublishLocalFilterMetadata(filtering.LocalFilterPolicy{BPFExpression: "", Filters: []*management.Filter{renewed, generationChange}, ApplicationFilters: []*management.Filter{renewed, generationChange}}), "task generation is authority, not metadata")
 	require.True(t, app.RADIUSEvidenceCurrent(currentReferences[0]))
 	// The metadata receiver independently rejects a direct attempt to bypass
 	// actual replacement through its narrower publication entry point.
@@ -190,8 +190,8 @@ func TestFiniteTapMetadataRenewalPreservesCursorAndAnalysisOwners(t *testing.T) 
 	for _, candidate := range []filtering.LocalFilterPolicy{
 		{Filters: []*management.Filter{changed}, ApplicationFilters: []*management.Filter{changed}, BPFExpression: "host 192.0.2.2"},
 		{},
-		{BPFExpression: "(host 192.0.2.1) or " + local.RADIUSCaptureBPF(), Filters: []*management.Filter{renewed, radiusRenewal}, ApplicationFilters: []*management.Filter{retargeted, radiusRenewal}},
-		{BPFExpression: "(host 192.0.2.1) or " + local.RADIUSCaptureBPF(), Filters: []*management.Filter{retargeted, radiusRenewal}, ApplicationFilters: []*management.Filter{retargeted, radiusRenewal}},
+		{BPFExpression: "", Filters: []*management.Filter{renewed, radiusRenewal}, ApplicationFilters: []*management.Filter{retargeted, radiusRenewal}},
+		{BPFExpression: "", Filters: []*management.Filter{retargeted, radiusRenewal}, ApplicationFilters: []*management.Filter{retargeted, radiusRenewal}},
 	} {
 		require.Error(t, p.PublishLocalFilterMetadata(candidate))
 	}

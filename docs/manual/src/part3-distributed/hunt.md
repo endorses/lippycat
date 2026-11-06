@@ -508,6 +508,8 @@ sudo lc hunt radius --no-filter-policy allow --processor processor:55555 -i mirr
   --radius-username 'alice@example.test' --tls-ca ca.crt
 ```
 
+For hunt and tap, explicit local BPF restrictions and remote BPF policy also constrain RADIUS capture; the RADIUS service-port predicate does not bypass either restriction. Include both request and response directions and every service port needed for transaction correlation in those restrictions. A BPF match controls capture admission and never establishes subscriber identity or grants application selection.
+
 The RADIUS subcommand shares its port, identity, scope, and bounded-correlation
 flags with `sniff radius` and `tap radius`. See
 [RADIUS capture and POI](../part5-advanced/radius.md) for the complete flag table

@@ -24,7 +24,6 @@ import (
 	"github.com/endorses/lippycat/api/gen/management"
 	sharedfilter "github.com/endorses/lippycat/internal/pkg/filtering"
 	"github.com/endorses/lippycat/internal/pkg/logger"
-	"github.com/endorses/lippycat/internal/pkg/radius"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -665,7 +664,7 @@ func (t *LocalTarget) buildPolicy(baseBPF string, filters map[string]*management
 		return LocalFilterPolicy{}, ErrFilterInvalid
 	}
 	all := append(cloneFilterSlice(effective), central...)
-	var bpfFilters, appFilters []*management.Filter
+	var bpfFilters, ipHints, appFilters []*management.Filter
 	for _, f := range effective {
 		if err := t.validateFilterCapability(f); err != nil {
 			return LocalFilterPolicy{}, err
@@ -678,7 +677,7 @@ func (t *LocalTarget) buildPolicy(baseBPF string, filters map[string]*management
 			// capture. Userspace must retain direct matching IDs and proofs.
 			appFilters = append(appFilters, f)
 			if !t.applicationIPSelectors {
-				bpfFilters = append(bpfFilters, f)
+				ipHints = append(ipHints, f)
 			}
 		default:
 			// Projection and the installed app's capability predicate have
@@ -688,23 +687,17 @@ func (t *LocalTarget) buildPolicy(baseBPF string, filters map[string]*management
 	}
 	sortFilters(all)
 	sortFilters(bpfFilters)
+	sortFilters(ipHints)
 	sortFilters(appFilters)
 	bpfExpr := t.buildBPFExpression(baseBPF, bpfFilters)
-	for _, f := range appFilters {
-		if sharedfilter.IsRADIUSFilter(f.Type) {
-			if bpfExpr != "" {
-				visibility := radius.CaptureBPF()
-				t.mu.RLock()
-				source, ok := t.bpfUpdater.(interface{ RADIUSCaptureBPF() string })
-				t.mu.RUnlock()
-				if ok {
-					visibility = source.RADIUSCaptureBPF()
-				}
-				bpfExpr = "(" + bpfExpr + ") or " + visibility
-			}
-			break
-		}
+	if len(ipHints) > 0 && len(ipHints) == len(appFilters) {
+		// IP-only selection can narrow capture, but never forms an OR branch
+		// around explicit BPF. A mixed application policy needs observations
+		// for its other selecting families outside the hinted addresses too.
+		bpfExpr = t.buildBPFExpression(bpfExpr, ipHints)
 	}
+	// Application selectors cannot widen explicit local or remote capture
+	// restrictions. Auxiliary correlation only sees admitted observations.
 	t.mu.RLock()
 	exclusion := t.transportExclusion
 	t.mu.RUnlock()

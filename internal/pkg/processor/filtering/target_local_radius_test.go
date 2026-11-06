@@ -31,7 +31,8 @@ func (*radiusAppUpdater) SupportsRADIUS() bool { return true }
 
 func TestLocalTargetRADIUSCapabilitiesAndPacketVisibility(t *testing.T) {
 	root := radiusfixture.Write(t)
-	target := NewLocalTarget(LocalTargetConfig{BaseBPF: "host 203.0.113.99"})
+	base := radius.CaptureBPF(19120)
+	target := NewLocalTarget(LocalTargetConfig{BaseBPF: base})
 	source := &radiusBPFUpdater{ports: []uint16{19120}}
 	matcher := &radiusAppUpdater{}
 	ft := management.FilterType_FILTER_RADIUS_USERNAME
@@ -89,7 +90,7 @@ func TestLocalTargetRADIUSCapabilitiesAndPacketVisibility(t *testing.T) {
 	}
 	_, err = target.RemoveFilter(filter.Id)
 	require.NoError(t, err)
-	require.Equal(t, "host 203.0.113.99", source.LastFilter())
+	require.Equal(t, base, source.LastFilter())
 	require.Empty(t, matcher.GetFilters())
 }
 
@@ -141,6 +142,6 @@ func TestLocalTargetRADIUSRevisionReconcilesPolicy(t *testing.T) {
 	require.Len(t, changes, 1)
 	require.Len(t, coordinator.metadata, 1)
 	require.Equal(t, uint64(2), coordinator.metadata[0].ApplicationFilters[0].Revision)
-	require.Contains(t, coordinator.metadata[0].BPFExpression, "19120")
+	require.Equal(t, "tcp port 80", coordinator.metadata[0].BPFExpression)
 	require.Equal(t, changes[0].Next.BPFExpression, coordinator.metadata[0].BPFExpression)
 }

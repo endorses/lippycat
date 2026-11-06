@@ -2858,8 +2858,9 @@ predicates cannot authorize earlier contributions. Signed capture snapshots stil
 use their existing authority fence, including equivalent-token installations.
 
 The capture manager compares the effective filter using one processor-exclusion
-snapshot, including local base constraints, source targeting, configured RADIUS
-ports and implicit RADIUS widening. BPF branches keep their exact order and
+snapshot, including local base constraints and source targeting. The later
+capture-composition correction removes implicit RADIUS widening so application
+selectors cannot bypass explicit capture restrictions. BPF branches keep their exact order and
 duplicates: libpcap encapsulation primitives can change subsequent decode offsets.
 A real libpcap regression proves that VLAN-first and TCP-first OR expressions
 select different results for the same generated untagged TCP frame. Their
@@ -2889,7 +2890,7 @@ selection by a new rule, unchanged BPF identity, strict unqualified-owner fallba
 and changed capture restriction. The test opens neither a physical capture
 interface nor a network sender. Filtering regressions cover replay callback
 routing, legacy compatibility, update failures and rollback; capture regressions
-include RADIUS widening and ordered encapsulation expressions. Broader producer,
+include RADIUS composition and ordered encapsulation expressions. Broader producer,
 cryptographic, transport and parser ownership requirements remain open.
 
 Verification passes `make GOFLAGS=-p=2 test build-matrix verify-no-li`, including
@@ -6840,5 +6841,57 @@ repeated normal and race runs; retained-event/tap and diagnostic-output fixtures
 pass 20 repeated race runs. Existing active-session replay/custody assertions
 remain unchanged. Required Go gates use the committed event API overlay through
 an explicit `GOFLAGS` make argument; existing event API drafts remain excluded.
+Privileged live capture, CUDA runtime/link qualification and native Windows
+execution are not claimed. Task-owned temporary verification files are cleaned.
+
+
+### Capture restriction composition and rejected initial source configuration
+
+Hunter application-level RADIUS selectors no longer add an OR branch around
+local BPF, the effective remote BPF family or processor transport exclusions.
+Multiple enabled remote BPF expressions retain their ordered OR family; that
+family remains conjunctive with local capture restrictions. Unrestricted capture
+already admits RADIUS. Restricted deployments must explicitly include both
+request/response directions and every required service port; enabling a selector
+cannot override those restrictions. This supersedes the earlier implicit RADIUS
+widening behavior described in the SMTP continuity increment.
+
+Tap uses the same separation. Explicit remote BPF branches are ORed with each
+other and intersected with local capture restrictions. IP capture hints are a
+separate optional narrowing for an all-IP application policy, never an alternate
+OR branch around explicit BPF. A mixed IP/SIP/RADIUS/other application policy
+retains observations for every selecting family rather than narrowing capture to
+the IP selectors alone. Userspace IP matching still supplies direct IDs and
+lifetime evidence. Compiled-packet regressions using the real application matcher
+verify independent local and remote rejection, both remote OR branches, SIP
+selection outside the IP hints, RADIUS non-bypass, and no BPF identity authority.
+Hunter tests also verify bidirectional explicit RADIUS allowance and processor
+transport exclusion.
+
+Initial live and finite tap source boundaries now retain their previous BPF
+configuration while the application callback runs. Rejection leaves that source
+configuration unchanged; a subsequent Start therefore cannot activate a rejected
+filter. Successful publication and explicit published failures retain the new
+configuration without pretending to roll back application authority. Finite
+learned-rule unrestricted-base state follows the same outcome. Native-provider
+coverage starts capture after rejecting a UDP candidate and verifies that the
+previous TCP restriction still selects the original frame.
+
+The complete prepublication validation and atomic-publication rows remain open:
+unknown/injected live-source expressions can still require actual source/compiler
+context, and running event/native participant preparation is not a complete
+transaction. Existing reported fail-closed native installation behavior is
+preserved. This increment does not replace those requirements with a narrower
+completion claim. Progress remains 141/291 checked and 150 unchecked.
+
+Final qualification passes `make test`, `make build-matrix` and
+`make verify-no-li`, including all/LI suites, supported non-CUDA binary/package
+partitions, vet checks and LI exclusion. Complete affected hunter, capture,
+processor filtering and source race suites pass, as do the complete `all,li`
+processor, hunter and hunter-filtering race suites. Real tap capture/application
+composition cases also pass 20 repeated race runs. Manual checks and all-language
+builds pass; changed rendered hunt, tap, RADIUS and BPF guidance is reviewed in
+English, Catalan and German. Required Go gates use a committed-event-API overlay
+through an explicit `GOFLAGS` make argument, excluding existing API drafts.
 Privileged live capture, CUDA runtime/link qualification and native Windows
 execution are not claimed. Task-owned temporary verification files are cleaned.

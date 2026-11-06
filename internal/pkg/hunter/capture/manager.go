@@ -23,7 +23,6 @@ import (
 	sharedfilter "github.com/endorses/lippycat/internal/pkg/filtering"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/observationscope"
-	"github.com/endorses/lippycat/internal/pkg/radius"
 	"github.com/google/gopacket/layers"
 )
 
@@ -36,7 +35,6 @@ type Manager struct {
 	onTerminalError    func(error)
 	captureOptions     capture.CaptureOptions
 	captureInterfaces  func() []pcaptypes.PcapInterface
-	radiusPorts        []uint16
 	radiusBoundary     atomic.Int64
 	activeCaptureEpoch atomic.Pointer[string]
 	// Configuration
@@ -101,7 +99,6 @@ func New(config Config, mainCtx context.Context) *Manager {
 		captureOptions:    (capture.CaptureOptions{OnOriginalRecord: config.OnOriginalRecord, SourceNodeID: config.HunterID, Snaplen: config.Snaplen, Promiscuous: config.Promiscuous, ESPConfig: config.ESPConfig, ReassembleIPFragments: config.ReassembleIPFragments, IPv4Defrag: config.IPv4Defrag, IPv6Defrag: config.IPv6Defrag, FilterInstaller: config.FilterInstaller}).Clone(),
 		captureInterfaces: config.CaptureInterfaces,
 		onTerminalError:   config.OnTerminalError,
-		radiusPorts:       append([]uint16(nil), config.RADIUSPorts...),
 		hunterID:          config.HunterID,
 		interfaces:        append([]string(nil), config.Interfaces...),
 		offlineFiles:      append([]string(nil), config.OfflineFiles...),
@@ -764,7 +761,7 @@ func (m *Manager) buildCombinedBPFFilter(filters []*management.Filter) string {
 // CapturePolicyEquivalent compares effective kernel restrictions using one
 // processor-exclusion snapshot. Branch order and duplicate terms are preserved:
 // encapsulation primitives can change libpcap decoding offsets for later terms.
-// RADIUS widening, base constraints, targeting and configured ports stay included.
+// Base constraints, targeting and processor exclusions stay included.
 func (m *Manager) CapturePolicyEquivalent(previous, current []*management.Filter) bool {
 	exclusion := ""
 	if len(m.offlineFiles) == 0 {
@@ -775,17 +772,12 @@ func (m *Manager) CapturePolicyEquivalent(previous, current []*management.Filter
 
 func (m *Manager) buildCaptureBPFFilter(filters []*management.Filter, processorExclusion string) string {
 	var dynamicFilters []string
-	hasRADIUS := false
 
 	// Collect dynamic BPF filters (only enabled ones)
 	for _, filter := range filters {
 		if filter == nil || !filter.Enabled || !sharedfilter.IsDistributedFilter(filter) ||
 			(len(filter.TargetHunters) > 0 && (m.hunterID == "" || !slices.Contains(filter.TargetHunters, m.hunterID))) {
 			continue
-		}
-
-		if sharedfilter.IsRADIUSFilter(filter.Type) {
-			hasRADIUS = true
 		}
 
 		// Only BPF type filters are applied directly
@@ -838,11 +830,6 @@ func (m *Manager) buildCaptureBPFFilter(filters []*management.Filter, processorE
 		}
 	}
 
-	if hasRADIUS && finalFilter != "" {
-		// Preserve both directions and all competing requests, including configured
-		// service ports. Exact RADIUS selection happens only after correlation.
-		finalFilter = fmt.Sprintf("(%s) or %s", finalFilter, radius.CaptureBPF(m.radiusPorts...))
-	}
 	return finalFilter
 }
 

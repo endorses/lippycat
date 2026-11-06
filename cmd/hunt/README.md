@@ -1130,6 +1130,8 @@ predicates use exact, conjunctive matching. Ordinary capture needs no LI build
 or task. The shared `radius.*` YAML keys and `LIPPYCAT_RADIUS_*` environment
 variables configure the same profiles and bounded transaction state.
 
+For hunt and tap, explicit local BPF restrictions and remote BPF policy also constrain RADIUS capture; the RADIUS service-port predicate does not bypass either restriction. Include both request and response directions and every service port needed for transaction correlation in those restrictions. A BPF match controls capture admission and never establishes subscriber identity or grants application selection.
+
 See the [RADIUS operator guide](../../docs/RADIUS.md) for flag defaults, supported
 messages, MAC and line mapping rules, mirrored BRAS/BNG deployment, counters and
 local tap and direct mutual-TLS hunt/process POI setup. Synthetic distributed

@@ -27,7 +27,7 @@ func TestLocalEffectivePolicyUsesExactCaptureSource(t *testing.T) {
 	require.Len(t, target.GetActiveFilters(), 3)
 	require.Contains(t, bpf.LastFilter(), "udp")
 	require.Contains(t, bpf.LastFilter(), "port 53")
-	require.Contains(t, bpf.LastFilter(), "net 192.0.2.0/24")
+	require.NotContains(t, bpf.LastFilter(), "net 192.0.2.0/24", "mixed selection must observe SIP outside the IP selector")
 	require.NotContains(t, bpf.LastFilter(), "tcp")
 	require.NotContains(t, bpf.LastFilter(), "invalid")
 	require.Len(t, app.GetFilters(), 2)
@@ -38,6 +38,7 @@ func TestLocalEffectivePolicyUsesExactCaptureSource(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, app.GetFilters(), 1, "processor identity must not alias its distinct local capture source")
 	require.Equal(t, "local-ip", app.GetFilters()[0].Id)
+	require.Contains(t, bpf.LastFilter(), "net 192.0.2.0/24", "IP-only selection can narrow capture")
 	require.Equal(t, 2, target.FilterCount())
 	disabled := proto.Clone(desired[0]).(*management.Filter)
 	disabled.Enabled = false

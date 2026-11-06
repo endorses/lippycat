@@ -32,6 +32,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/capture/pcaptypes"
 	"github.com/endorses/lippycat/internal/pkg/detector"
+	sharedfilter "github.com/endorses/lippycat/internal/pkg/filtering"
 	core "github.com/endorses/lippycat/internal/pkg/learnedrules"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/mediaadmission"
@@ -1829,9 +1830,14 @@ func (s *LocalSource) ApplyPolicyBoundary(ctx context.Context, filter string, ap
 		return err
 	}
 	if !s.started {
-		s.config.BPFFilter = filter
 		s.mu.Unlock()
-		return apply()
+		err := apply()
+		if err == nil || sharedfilter.IsPolicyPublished(err) {
+			s.mu.Lock()
+			s.config.BPFFilter = filter
+			s.mu.Unlock()
+		}
+		return err
 	}
 	captureCancel := s.captureCancel
 	captureDone := s.captureDone

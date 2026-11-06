@@ -298,8 +298,8 @@ func TestLocalTarget_GenuineBPFChangeIsApplied(t *testing.T) {
 	require.NoError(t, err)
 
 	_, err = target.ApplyFilter(&management.Filter{
-		Id: "host-1", Type: management.FilterType_FILTER_IP_ADDRESS,
-		Pattern: "192.0.2.10", Enabled: true,
+		Id: "host-1", Type: management.FilterType_FILTER_BPF,
+		Pattern: "host 192.0.2.10", Enabled: true,
 	})
 	require.NoError(t, err)
 	assert.Equal(t, 2, bpfUpdater.FilterCount())
@@ -557,7 +557,7 @@ func TestLocalTarget_BPFGeneration(t *testing.T) {
 		lastFilter := bpfUpdater.LastFilter()
 		assert.Contains(t, lastFilter, "port 5060")
 		assert.Contains(t, lastFilter, "host 192.168.1.100")
-		assert.Contains(t, lastFilter, " or ")
+		assert.Contains(t, lastFilter, " and ")
 	})
 
 	t.Run("invalid IP address rejected", func(t *testing.T) {
@@ -699,13 +699,12 @@ func TestLocalTarget_FilterRouting(t *testing.T) {
 			Enabled: true,
 		})
 
-		// BPF updater should have combined BPF + IP
+		// Mixed application selectors must not narrow away SIP observations
+		// outside the IP selector, nor widen the explicit port restriction.
 		lastBPF := bpfUpdater.LastFilter()
-		assert.Contains(t, lastBPF, "port 5060")
-		assert.Contains(t, lastBPF, "host 192.168.1.1")
+		assert.Equal(t, "port 5060", lastBPF)
 
-		// IP remains direct userspace selection authority as well as a
-		// capture restriction; SIP and IP IDs are both available for attribution.
+		// SIP and IP remain independent userspace selection authorities.
 		filters := appFilter.GetFilters()
 		require.Len(t, filters, 2)
 		assert.Equal(t, management.FilterType_FILTER_IP_ADDRESS, filters[0].Type)

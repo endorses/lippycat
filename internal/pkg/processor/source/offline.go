@@ -8,6 +8,7 @@ import (
 
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/capture"
+	sharedfilter "github.com/endorses/lippycat/internal/pkg/filtering"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/captureadapter"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
@@ -55,18 +56,15 @@ func (s *LocalSource) applyInitialOfflinePolicy(ctx context.Context, filter stri
 		s.mu.Unlock()
 		return err
 	}
-	previous, unrestricted := s.config.BPFFilter, s.learnedBaseUnrestricted
-	s.config.BPFFilter = filter
-	s.learnedBaseUnrestricted = filter == ""
 	s.mu.Unlock()
-	if err := apply(); err != nil {
+	err := apply()
+	if err == nil || sharedfilter.IsPolicyPublished(err) {
 		s.mu.Lock()
-		s.config.BPFFilter = previous
-		s.learnedBaseUnrestricted = unrestricted
+		s.config.BPFFilter = filter
+		s.learnedBaseUnrestricted = filter == ""
 		s.mu.Unlock()
-		return err
 	}
-	return nil
+	return err
 }
 
 // TCPAssemblerFinisher joins EOF delivery and all injection producers, then

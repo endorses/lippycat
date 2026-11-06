@@ -34,6 +34,8 @@ sudo lc tap --no-filter-policy allow -i eth0 --processor central-processor:55555
 
 Tap also defaults to `--no-filter-policy deny`. For intentional broad capture without applicable managed filters, use `--no-filter-policy allow` or YAML `tap.no_filter_policy: allow`. Active selectors and explicit protocol/BPF restrictions still apply. Disabled filters and rules targeted to another exact source ID cannot grant selection; conflicting duplicate IDs and unsupported active selectors are rejected.
 
+Tap combines applicable remote BPF rules with OR and intersects that result with local capture restrictions. An IP-only application policy may add an IP capture hint as a further restriction. Mixed policies containing SIP, RADIUS or other application selectors omit that IP hint so traffic selected by those rules remains visible. Capture hints never bypass explicit BPF restrictions or grant application selection authority.
+
 Tap preflights live BPF policy changes with each configured device’s IPv4 netmask and local name resolution before changing stored policy or draining the old producer. This opens no receiving handles and rejects reported netmask or name-resolution failures. Live-only BPF extensions remain deferred to actual installation; this indeterminate result can also hide a malformed suffix. Custom capture providers and configurations without device names retain context-dependent deferral; startup still requires capture sources. Unknown actual link types use a provisional catalog, and successful preflight does not guarantee later source installation or atomic rollback.
 
 Tap prepares the complete replacement application policy before draining the old producer, then publishes that same prepared candidate once at the application boundary. Preparation failure preserves the active matchers and selection lifetimes. If publication succeeds but source continuation or cleanup fails, tap retains the published application and target policy and blocks packet admission until owner reconciliation. Retrying the same policy preserves those selection lifetimes. Managed filter storage can already have committed before application preparation fails; complete capture, producer and durable-store rollback remains unavailable.
@@ -1125,6 +1127,8 @@ and additional `--radius-port` ports. Shared `--radius-username`, `--radius-mac`
 predicates use exact, conjunctive matching. Ordinary capture needs no LI build
 or task. The shared `radius.*` YAML keys and `LIPPYCAT_RADIUS_*` environment
 variables configure the same profiles and bounded transaction state.
+
+For hunt and tap, explicit local BPF restrictions and remote BPF policy also constrain RADIUS capture; the RADIUS service-port predicate does not bypass either restriction. Include both request and response directions and every service port needed for transaction correlation in those restrictions. A BPF match controls capture admission and never establishes subscriber identity or grants application selection.
 
 See the [RADIUS operator guide](../../docs/RADIUS.md) for flag defaults, supported
 messages, MAC and line mapping rules, mirrored BRAS/BNG deployment, counters and

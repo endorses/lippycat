@@ -48,6 +48,8 @@ Every IPv4 fragment and IPv6 Fragment header, including atomic fragments, is
 excluded from RADIUS analysis and attribution. Generic packet outputs may retain
 fragments if their capture BPF admits them; port-only BPF cannot promise that.
 
+For hunt and tap, explicit local BPF restrictions and remote BPF policy also constrain RADIUS capture; the RADIUS service-port predicate does not bypass either restriction. Include both request and response directions and every service port needed for transaction correlation in those restrictions. A BPF match controls capture admission and never establishes subscriber identity or grants application selection.
+
 Operator scope and profile revision describe an administrator-established
 uniqueness boundary. Interface names, IP endpoints, NAS attributes and BPF filters
 do not prove operator isolation. A proxy feed must be isolated to that boundary;

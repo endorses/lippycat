@@ -390,6 +390,8 @@ lippycat provides protocol-aware flags that generate optimized BPF filters. Thes
 | `--http-port 80,8080`          | `tcp port 80 or tcp port 8080`                                            | `sniff http`, `tap http`                                             |
 | `--tls-port 443,8443`          | `tcp port 443 or tcp port 8443`                                           | `sniff tls`, `tap tls`                                               |
 
+For hunt and tap, explicit local BPF restrictions and remote BPF policy also constrain RADIUS capture; the RADIUS service-port predicate does not bypass either restriction. Include both request and response directions and every service port needed for transaction correlation in those restrictions. A BPF match controls capture admission and never establishes subscriber identity or grants application selection.
+
 ### Combining Convenience Flags with Manual Filters {#combining-convenience-flags-with-manual-filters}
 
 Convenience flags and `-f` filters are combined with `and` logic. This lets you use a convenience flag for port selection and a manual filter for host or subnet scoping:

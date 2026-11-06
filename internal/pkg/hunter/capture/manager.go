@@ -32,6 +32,7 @@ type Manager struct {
 	lifecycleMu        sync.Mutex
 	resultMu           sync.Mutex
 	activeGeneration   *captureGeneration
+	confirmedLinks     []layers.LinkType // guarded by resultMu; successful readiness only
 	onTerminalError    func(error)
 	captureOptions     capture.CaptureOptions
 	captureInterfaces  func() []pcaptypes.PcapInterface
@@ -166,6 +167,40 @@ func (m *Manager) OwnsCaptureEpoch(epoch string) bool {
 	return epoch != "" && epoch == m.ActiveCaptureEpoch()
 }
 
+// ValidateCaptureFilters checks the complete effective capture expression without
+// changing source ownership, activation identity or packet queues.
+func (m *Manager) ValidateCaptureFilters(filters []*management.Filter) error {
+	m.lifecycleMu.Lock()
+	defer m.lifecycleMu.Unlock()
+	_, _, err := m.validateCaptureFiltersLocked(filters)
+	return err
+}
+
+func (m *Manager) validateCaptureFiltersLocked(filters []*management.Filter) ([]*management.Filter, string, error) {
+	effective, err := sharedfilter.ProjectCapturePolicy(filters, sharedfilter.CapturePolicyOptions{SourceID: m.hunterID})
+	if err != nil {
+		return nil, "", fmt.Errorf("validate capture filters: %w", err)
+	}
+	expression := m.buildCombinedBPFFilter(effective)
+	m.resultMu.Lock()
+	links := append([]layers.LinkType(nil), m.confirmedLinks...)
+	m.resultMu.Unlock()
+	if len(m.offlineFiles) > 0 {
+		if err := m.validateOfflineConfig(); err != nil {
+			return nil, "", err
+		}
+		if err := capture.ValidateOfflineSourceFilters(m.mainCtx, m.offlineFiles, expression, m.captureOptions); err != nil {
+			return nil, "", err
+		}
+	} else if err := bpfutil.ValidateExpression(expression, links); err != nil && !errors.Is(err, bpfutil.ErrContextRequired) {
+		return nil, "", fmt.Errorf("validate capture expression: %w", err)
+	}
+	// A live source may supply context such as its IPv4 netmask that a dead
+	// compiler cannot know. Its actual backend installation remains authoritative;
+	// offline sources above have no live context and never defer this check.
+	return effective, expression, nil
+}
+
 // Start begins packet capture with the given BPF filter
 func (m *Manager) Start(dynamicFilters []*management.Filter) error {
 	m.lifecycleMu.Lock()
@@ -200,6 +235,10 @@ func (m *Manager) prepareBuffer() error {
 }
 
 func (m *Manager) start(dynamicFilters []*management.Filter) error {
+	effective, bpfFilter, err := m.validateCaptureFiltersLocked(dynamicFilters)
+	if err != nil {
+		return err
+	}
 	if len(m.offlineFiles) > 0 {
 		return m.startOffline(dynamicFilters)
 	}
@@ -222,12 +261,6 @@ func (m *Manager) start(dynamicFilters []*management.Filter) error {
 		return errors.New("capture requires at least one interface")
 	}
 	m.interfaces = names
-	effective, err := sharedfilter.ProjectCapturePolicy(dynamicFilters, sharedfilter.CapturePolicyOptions{SourceID: m.hunterID})
-	if err != nil {
-		return fmt.Errorf("validate capture filters: %w", err)
-	}
-	bpfFilter := m.buildCombinedBPFFilter(effective)
-
 	logger.Info("Starting packet capture",
 		"interfaces", m.interfaces,
 		"active_filters", len(effective))
@@ -283,7 +316,14 @@ func (m *Manager) start(dynamicFilters []*management.Filter) error {
 	go func(ctx context.Context, done chan struct{}, options capture.CaptureOptions) {
 		defer close(done)
 		var readySucceeded atomic.Bool
-		err := capture.InitWithBufferReadyChecked(ctx, devices, bpfFilter, buffer, func(_ []layers.LinkType, err error) {
+		err := capture.InitWithBufferReadyChecked(ctx, devices, bpfFilter, buffer, func(links []layers.LinkType, err error) {
+			if err == nil {
+				m.resultMu.Lock()
+				if m.activeGeneration == generation && !generation.finished {
+					m.confirmedLinks = append([]layers.LinkType(nil), links...)
+				}
+				m.resultMu.Unlock()
+			}
 			readySucceeded.Store(err == nil)
 			ready <- err
 		}, options)
@@ -309,13 +349,13 @@ func (m *Manager) Restart(dynamicFilters []*management.Filter) error {
 }
 
 func (m *Manager) restart(dynamicFilters []*management.Filter) error {
-	effective, err := sharedfilter.ProjectCapturePolicy(dynamicFilters, sharedfilter.CapturePolicyOptions{SourceID: m.hunterID})
-	if err != nil {
-		return fmt.Errorf("validate replacement capture filters: %w", err)
-	}
-	dynamicFilters = effective
 	m.lifecycleMu.Lock()
 	defer m.lifecycleMu.Unlock()
+	effective, _, err := m.validateCaptureFiltersLocked(dynamicFilters)
+	if err != nil {
+		return err
+	}
+	dynamicFilters = effective
 	if len(m.offlineFiles) > 0 && m.captureDone != nil {
 		return errors.New("finite offline capture does not support restart")
 	}
@@ -366,13 +406,13 @@ func (m *Manager) restart(dynamicFilters []*management.Filter) error {
 // Live packets captured before the policy was known are discarded so they
 // cannot enter either forwarding mode under the wrong capture scope.
 func (m *Manager) ApplyInitialFilters(dynamicFilters []*management.Filter) error {
-	effective, err := sharedfilter.ProjectCapturePolicy(dynamicFilters, sharedfilter.CapturePolicyOptions{SourceID: m.hunterID})
-	if err != nil {
-		return fmt.Errorf("validate initial capture filters: %w", err)
-	}
-	dynamicFilters = effective
 	m.lifecycleMu.Lock()
 	defer m.lifecycleMu.Unlock()
+	effective, _, err := m.validateCaptureFiltersLocked(dynamicFilters)
+	if err != nil {
+		return err
+	}
+	dynamicFilters = effective
 	if len(m.offlineFiles) > 0 && m.captureDone != nil {
 		return errors.New("finite offline capture requires filters before activation")
 	}

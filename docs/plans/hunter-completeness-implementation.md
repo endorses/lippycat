@@ -6388,3 +6388,48 @@ event API draft is included. CUDA runtime/link qualification, privileged live
 capture and native Windows execution were not performed. Task-owned temporary
 verification artifacts are cleaned after terminal checks; the full plan remains
 active.
+
+### Capture-expression preflight before policy publication
+
+Managed BPF definitions now receive shared compiler validation, and hunter
+policy candidates additionally validate the complete expression built from
+local restrictions, applicable remote rules, RADIUS branches and transport
+exclusions. Ordinary initial, registration, snapshot and incremental candidates
+run this check before application, coordinator or manager publication. Applicable
+shared, cached and signed capture policies run it before installation; new signed
+revisions are checked before durable acceptance or lease renewal. A failed initial
+candidate leaves authority absent, and a rejected replacement preserves policy,
+pending state and the durable watermark so the same corrected revision can retry.
+Verified LI withdrawal remains effective without compiling unusable replacement
+rules: it persists the revocation and quiesces prior capture.
+
+`capture_preflight_test.go` covers ordinary empty/initial/replacement/deletion,
+shared durable bytes and pending state, cached initialization, signed selection
+grants and LI lease preservation. Its source-exclusion regression confirms that
+a failing capture validator cannot prevent verified revocation. The real capture
+manager integration checks composed expressions and file link framing before
+application publication; offline preflight reads headers without consuming packet
+records. Existing processor targeting fixtures now use valid `net` BPF and assert
+successful setup instead of ignoring rejected updates.
+
+The BPF publication and comprehensive atomic rollback requirements remain open.
+Live netmask/name-resolution context failures are deferred to actual backend
+installation for compatibility. These candidates are indeterminate: a context
+error can mask malformed trailing syntax and is not compiler proof of validity.
+Offline validation remains strict, but initial-header inspection cannot preflight
+later PCAPNG interfaces. Actual source installation remains authoritative, and
+these checks do not establish atomic application/capture rollback.
+
+Focused verification passes: the complete hunter/filtering and
+processor/filtering suites, and the new policy-manager regression group under
+the race detector. `make manual-check manual` passes with 6262/6262 current
+messages translated in both catalogs; the changed paragraphs were reviewed in
+the rendered English, Catalan and German editions. Task-owned temporary test
+artifacts are cleaned after terminal checks.
+
+Final qualification passes: `make test`, `make build-matrix`,
+`make verify-no-li`, the complete affected BPF/filtering/capture/hunter/source
+race suites and the complete `all,li` processor race suite. Go qualification uses
+the committed event API overlay, supplied as an explicit `GOFLAGS` make argument;
+neither existing event API draft is included. Privileged live capture, CUDA
+runtime/link qualification and native Windows execution were not performed.

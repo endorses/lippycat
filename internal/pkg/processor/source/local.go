@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/api/gen/data"
+	"github.com/endorses/lippycat/internal/pkg/bpfutil"
 	"github.com/endorses/lippycat/internal/pkg/callregistry"
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/capture/pcaptypes"
@@ -44,7 +45,6 @@ import (
 	voipprocessor "github.com/endorses/lippycat/internal/pkg/voip/processor"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
-	"github.com/google/gopacket/pcap"
 	"github.com/spf13/viper"
 )
 
@@ -1701,7 +1701,7 @@ func (s *LocalSource) setBPFFilter(filter string, policyBoundary bool) error {
 			return nil
 		}
 	}
-	if err := validateLocalBPFFilter(filter, s.captureLinks); err != nil {
+	if err := validateLiveBPFFilter(filter, s.captureLinks); err != nil {
 		return err
 	}
 
@@ -1752,26 +1752,24 @@ func (s *LocalSource) setBPFFilter(filter string, policyBoundary bool) error {
 func (s *LocalSource) ValidateBPFFilter(filter string) error {
 	s.mu.Lock()
 	links := append([]layers.LinkType(nil), s.captureLinks...)
+	offline := len(s.config.OfflineFiles) > 0
 	s.mu.Unlock()
-	return validateLocalBPFFilter(filter, links)
+	if offline {
+		return validateLocalBPFFilter(filter, links)
+	}
+	return validateLiveBPFFilter(filter, links)
 }
 
 func validateLocalBPFFilter(filter string, links []layers.LinkType) error {
-	if len(links) == 0 {
-		for _, link := range []layers.LinkType{layers.LinkTypeEthernet, layers.LinkTypeLinuxSLL, layers.LinkTypeLinuxSLL2, layers.LinkTypeIEEE802_11, layers.LinkTypeIEEE80211Radio, layers.LinkTypeRaw, layers.LinkTypeNull, layers.LinkTypePPP} {
-			if _, err := pcap.CompileBPFFilter(link, pcaptypes.MaxPcapSnapshotLen, filter); err == nil {
-				return nil
-			}
-		}
-	} else {
-		for _, link := range links {
-			if _, err := pcap.CompileBPFFilter(link, pcaptypes.MaxPcapSnapshotLen, filter); err != nil {
-				return errors.New("capture filter is invalid for a configured interface")
-			}
-		}
+	return bpfutil.ValidateExpression(filter, links)
+}
+
+func validateLiveBPFFilter(filter string, links []layers.LinkType) error {
+	err := validateLocalBPFFilter(filter, links)
+	if errors.Is(err, bpfutil.ErrContextRequired) {
 		return nil
-	}
-	return errors.New("capture filter syntax is invalid")
+	} // actual live handles supply resolver/netmask context
+	return err
 }
 
 // ApplyPolicyBoundary stops packet admission, drains every packet already
@@ -1794,7 +1792,7 @@ func (s *LocalSource) ApplyPolicyBoundary(ctx context.Context, filter string, ap
 		s.mu.Unlock()
 		return errors.New("local capture source is closed")
 	}
-	if err := validateLocalBPFFilter(filter, s.captureLinks); err != nil {
+	if err := validateLiveBPFFilter(filter, s.captureLinks); err != nil {
 		s.mu.Unlock()
 		return err
 	}

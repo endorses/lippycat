@@ -986,6 +986,10 @@ promiscuous: false
 
 Hunters report capture startup success only after every configured source has opened and installed its BPF filter. If any source or filter fails, startup stops locally and closes the entire generation before returning an error; no packets from that partial generation enter forwarding buffers. Source and operation remain visible in diagnostics, while sensitive backend and filter text stays redacted.
 
+Hunter policy updates preflight the composed BPF expression, including local restrictions and transport exclusions, before changing application selectors or accepting an applicable signed revision durably. Confirmed source link types are checked when available. Candidates rejected by preflight preserve the installed policy and can be corrected and retried. Verified LI authority withdrawal still revokes capture even when the withdrawn rules cannot be compiled.
+
+Preflight has limits: live expressions requiring unavailable netmask or name-resolution context remain indeterminate and are deferred to actual source installation. Such a diagnostic can hide another syntax error; it does not prove validity. File preflight checks initial headers without consuming packets; later PCAPNG interfaces are checked when encountered. These checks do not provide complete atomic rollback across application and capture installation.
+
 Hunters retain a live source's interface index when the capture backend provides it. Missing indices remain unknown; no index is inferred from interface names or inner tunnel packets.
 
 A processor registration response may omit its assigned hunter ID for legacy compatibility. A nonempty assigned ID must match the configured hunter ID; a mismatch stops setup before policy publication or connection readiness.

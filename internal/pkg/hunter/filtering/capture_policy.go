@@ -228,7 +228,14 @@ func (m *Manager) checkAndAccountCaptureSnapshot(signed *management.SignedPolicy
 		return err
 	}
 	err := m.checkCaptureSnapshot(signed.Snapshot, true)
-	if err == nil || m.sharedPolicy.config.Owner != "li" {
+	if err == nil {
+		// State.Accept persists before invoking its installation callback. Check
+		// installable policy before durable acceptance, but never make withdrawal
+		// of LI authority depend on compiling rules this source cannot use.
+		_, err = m.sharedFilters(signed.Snapshot)
+		return err
+	}
+	if m.sharedPolicy.config.Owner != "li" {
 		return err
 	}
 	accountErr := m.sharedPolicy.state.Accept(signed, func(_ *management.PolicySnapshot) error {

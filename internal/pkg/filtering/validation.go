@@ -1,12 +1,14 @@
 package filtering
 
 import (
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/endorses/lippycat/api/gen/management"
+	"github.com/endorses/lippycat/internal/pkg/bpfutil"
 )
 
 // Pattern validation regexes (compiled once)
@@ -134,7 +136,9 @@ func ValidatePattern(filterType management.FilterType, pattern string) error {
 	case management.FilterType_FILTER_PHONE_NUMBER:
 		return ValidatePhonePattern(pattern)
 	case management.FilterType_FILTER_BPF:
-		// BPF filters are validated by the kernel, skip here
+		if err := bpfutil.ValidateExpression(pattern, nil); err != nil && !errors.Is(err, bpfutil.ErrContextRequired) {
+			return &ValidationError{Field: "pattern", Message: "invalid capture filter expression"}
+		}
 		return nil
 	case management.FilterType_FILTER_CALL_ID, management.FilterType_FILTER_CODEC:
 		// These are simple string matches, no special validation

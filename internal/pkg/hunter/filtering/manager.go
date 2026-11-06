@@ -170,6 +170,16 @@ func (m *Manager) candidateWithCapabilities(raw []*management.Filter, supported 
 			return nil, nil, err
 		}
 	}
+	// Compile the actual configured/composed capture expression before even
+	// staging a candidate or entering a producer/application boundary. The
+	// capture owner supplies its confirmed link types without changing capture.
+	if validator, ok := m.captureRestarter.(interface {
+		ValidateCaptureFilters([]*management.Filter) error
+	}); ok {
+		if err := validator.ValidateCaptureFilters(cloneFilters(effective)); err != nil {
+			return nil, nil, fmt.Errorf("prepare capture policy: %w", err)
+		}
+	}
 	return desired, effective, nil
 }
 

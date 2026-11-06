@@ -393,21 +393,23 @@ func TestManager_GetForHunter(t *testing.T) {
 	// Add global filter (no target hunters)
 	globalFilter := &management.Filter{
 		Id:      "global-filter",
-		Pattern: "192.0.2.0/24",
+		Pattern: "net 192.0.2.0/24",
 		Type:    management.FilterType_FILTER_BPF,
 		Enabled: true,
 	}
-	manager.Update(globalFilter)
+	_, err := manager.Update(globalFilter)
+	require.NoError(t, err)
 
 	// Add targeted filter
 	targetedFilter := &management.Filter{
 		Id:            "targeted-filter",
-		Pattern:       "198.51.100.0/24",
+		Pattern:       "net 198.51.100.0/24",
 		Type:          management.FilterType_FILTER_BPF,
 		Enabled:       true,
 		TargetHunters: []string{"hunter-1"},
 	}
-	manager.Update(targetedFilter)
+	_, err = manager.Update(targetedFilter)
+	require.NoError(t, err)
 
 	// Hunter-1 should get both filters
 	hunter1Filters := manager.GetForHunter("hunter-1")

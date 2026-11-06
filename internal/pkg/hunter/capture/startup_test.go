@@ -120,10 +120,15 @@ func TestOrdinaryStartReturnsSourceAndFilterFailures(t *testing.T) {
 			require.Error(t, err)
 			require.NotContains(t, err.Error(), "SECRET")
 			require.False(t, manager.CaptureActive())
-			select {
-			case <-manager.captureDone:
-			default:
-				t.Fatal("failed startup returned with capture still running")
+			if test.filter != "" {
+				require.Nil(t, manager.captureDone, "invalid syntax must fail before launching a generation")
+				require.Nil(t, manager.packetBuffer)
+			} else {
+				select {
+				case <-manager.captureDone:
+				default:
+					t.Fatal("failed startup returned with capture still running")
+				}
 			}
 		})
 	}

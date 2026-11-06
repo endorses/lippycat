@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/capture"
@@ -23,23 +24,28 @@ import (
 // Each domain owns its registry and TCP stream identity. Raw Call-ID remains
 // visible to central output, whose historical grouping is not local authority.
 type tapVoIPRouting struct {
-	stopParent    func() bool
-	workerCtx     context.Context
-	cancelWorkers context.CancelFunc
-	lifecycleMu   sync.Mutex
-	runWG         sync.WaitGroup
-	finishing     bool
-	finishOnce    sync.Once
-	finishErr     error
-	closeOnce     sync.Once
-	config        mediaadmission.Config
-	adapter       *voipprocessor.SourceAdapter
-	children      map[mediaadmission.DomainID]*voipprocessor.SourceAdapter
-	engines       map[mediaadmission.DomainID]*pipeline.ReassemblyEngine
-	handlers      []*voip.TapTCPHandler
-	bridges       []*voipadmission.Bridge
-	injection     chan source.InjectedPacket
-	shards        int
+	stopParent     func() bool
+	workerCtx      context.Context
+	cancelWorkers  context.CancelFunc
+	lifecycleMu    sync.RWMutex
+	transitionMu   sync.Mutex
+	paused         bool
+	abortRequested atomic.Bool
+	started        bool
+	newGeneration  map[mediaadmission.DomainID]func(context.Context) (*voip.TapTCPHandler, *pipeline.ReassemblyEngine, error)
+	runWG          sync.WaitGroup
+	finishing      bool
+	finishOnce     sync.Once
+	finishErr      error
+	closeOnce      sync.Once
+	config         mediaadmission.Config
+	adapter        *voipprocessor.SourceAdapter
+	children       map[mediaadmission.DomainID]*voipprocessor.SourceAdapter
+	engines        map[mediaadmission.DomainID]*pipeline.ReassemblyEngine
+	handlers       []*voip.TapTCPHandler
+	bridges        []*voipadmission.Bridge
+	injection      chan source.InjectedPacket
+	shards         int
 }
 
 type tapVoIPSourcePolicy struct {
@@ -85,7 +91,7 @@ func newTapVoIPRouting(procConfig voipprocessor.Config, streamConfig voip.Config
 		return nil, fmt.Errorf("VoIP call/endpoint/positive TCP stream limit must accommodate %d observation domains", len(domains))
 	}
 	workerCtx, cancelWorkers := context.WithCancel(context.Background())
-	r := &tapVoIPRouting{workerCtx: workerCtx, cancelWorkers: cancelWorkers, config: cfg, children: make(map[mediaadmission.DomainID]*voipprocessor.SourceAdapter), engines: make(map[mediaadmission.DomainID]*pipeline.ReassemblyEngine), injection: make(chan source.InjectedPacket, 1000), shards: shards}
+	r := &tapVoIPRouting{workerCtx: workerCtx, cancelWorkers: cancelWorkers, config: cfg, children: make(map[mediaadmission.DomainID]*voipprocessor.SourceAdapter), engines: make(map[mediaadmission.DomainID]*pipeline.ReassemblyEngine), injection: make(chan source.InjectedPacket, 1000), shards: shards, newGeneration: make(map[mediaadmission.DomainID]func(context.Context) (*voip.TapTCPHandler, *pipeline.ReassemblyEngine, error))}
 	defer func() {
 		if err != nil {
 			r.Close()
@@ -100,29 +106,45 @@ func newTapVoIPRouting(procConfig voipprocessor.Config, streamConfig voip.Config
 		proc := voipprocessor.New(childConfig)
 		adapter := voipprocessor.NewSourceAdapter(proc)
 		r.children[domain] = adapter
-		handler := voip.NewTapTCPHandlerWithContext(workerCtx, r.injection)
-		r.handlers = append(r.handlers, handler)
-		handler.SetApplicationFilter(procConfig.ApplicationFilter)
-		handler.SetCallRegistry(proc)
-		if err = handler.SetCapturePolicies(policies.Policies, policies.Resolver); err != nil {
-			return nil, err
-		}
+		var bridge *voipadmission.Bridge
 		if session != nil && policies.Policies.Media != voip.MediaProcessor {
-			bridge, bridgeErr := voipadmission.New(voipadmission.Config{RetirementGrace: grace, Domain: domain, Limits: cfg, Registry: proc.CallRegistry(), Controller: session.Controller, Metadata: session.Metadata, Diagnostics: session, OnError: func(err error) { logger.Error("Tap media admission update failed", "error", err) }})
-			if bridgeErr != nil {
-				return nil, bridgeErr
+			bridge, err = voipadmission.New(voipadmission.Config{RetirementGrace: grace, Domain: domain, Limits: cfg, Registry: proc.CallRegistry(), Controller: session.Controller, Metadata: session.Metadata, Diagnostics: session, OnError: func(err error) { logger.Error("Tap media admission update failed", "error", err) }})
+			if err != nil {
+				return nil, err
 			}
 			r.bridges = append(r.bridges, bridge)
 			if err = proc.SetMetadataObserver(bridge); err != nil {
 				return nil, err
 			}
-			handler.SetMetadataObserver(bridge)
 			adapter.SetMediaObserver(bridge)
 		}
-		factory := voip.NewReplaySipStreamFactoryWithConfig(workerCtx, handler, childStreams, func(callID string) bool { _, active := proc.Call(callID); return active })
-		reassemblyConfig := pipeline.DefaultReassemblyConfig()
-		reassemblyConfig.ShardCount = shards
-		r.engines[domain] = pipeline.NewReassemblyEngine(factory, reassemblyConfig)
+		var handler *voip.TapTCPHandler
+		r.newGeneration[domain] = func(ctx context.Context) (*voip.TapTCPHandler, *pipeline.ReassemblyEngine, error) {
+			if handler != nil {
+				handler.RestartCapture(ctx)
+			} else {
+				handler = voip.NewTapTCPHandlerWithContext(ctx, r.injection)
+				handler.SetApplicationFilter(procConfig.ApplicationFilter)
+				handler.SetCallRegistry(proc)
+				// Policies were normalized above, before any workers were created.
+				if policyErr := handler.SetCapturePolicies(policies.Policies, policies.Resolver); policyErr != nil {
+					return nil, nil, policyErr
+				}
+				if bridge != nil {
+					handler.SetMetadataObserver(bridge)
+				}
+			}
+			factory := voip.NewReplaySipStreamFactoryWithConfig(ctx, handler, childStreams, func(callID string) bool { _, active := proc.Call(callID); return active })
+			reassemblyConfig := pipeline.DefaultReassemblyConfig()
+			reassemblyConfig.ShardCount = shards
+			return handler, pipeline.NewReassemblyEngine(factory, reassemblyConfig), nil
+		}
+		handler, engine, createErr := r.newGeneration[domain](workerCtx)
+		if createErr != nil {
+			return nil, createErr
+		}
+		r.handlers = append(r.handlers, handler)
+		r.engines[domain] = engine
 	}
 	if session == nil && len(domains) == 1 {
 		r.adapter = r.children[0]
@@ -154,21 +176,29 @@ func partitionTapLimit(limit, domains, index int) int {
 	}
 	return n
 }
+func (r *tapVoIPRouting) currentCancel() context.CancelFunc {
+	r.lifecycleMu.RLock()
+	defer r.lifecycleMu.RUnlock()
+	return r.cancelWorkers
+}
+
+func (r *tapVoIPRouting) cancelCurrentWorkers() { r.currentCancel()() }
+
 func (r *tapVoIPRouting) AssemblePacket(info capture.PacketInfo) bool {
+	r.lifecycleMu.RLock()
+	defer r.lifecycleMu.RUnlock()
+	if r.paused || r.finishing {
+		return false
+	}
 	engine := r.engines[r.config.DomainForInterface(info.Interface)]
 	if engine == nil {
 		return false
 	}
 	return NewTapTCPAssembler(engine).AssemblePacket(info)
 }
-func (r *tapVoIPRouting) Start(ctx context.Context) {
-	r.lifecycleMu.Lock()
-	defer r.lifecycleMu.Unlock()
-	if r.finishing {
-		return
-	}
+func (r *tapVoIPRouting) startGeneration(ctx context.Context) {
 	if r.stopParent == nil {
-		r.stopParent = context.AfterFunc(ctx, r.cancelWorkers)
+		r.stopParent = context.AfterFunc(ctx, r.currentCancel())
 	}
 	for _, engine := range r.engines {
 		r.runWG.Add(1)
@@ -180,18 +210,101 @@ func (r *tapVoIPRouting) Start(ctx context.Context) {
 		}(engine)
 	}
 }
+func (r *tapVoIPRouting) Start(ctx context.Context) {
+	r.transitionMu.Lock()
+	defer r.transitionMu.Unlock()
+	if r.finishing || r.started {
+		return
+	}
+	r.started = true
+	r.startGeneration(ctx)
+}
+
+// QuiescePolicy closes old framing and joins every callback before application
+// authority changes. The source continues consuming accepted injections during
+// this operation; incomplete framing cannot carry into the replacement.
+// The injection channel remains owned by routing across generation replacement.
+func (r *tapVoIPRouting) QuiescePolicy(ctx context.Context) error {
+	r.transitionMu.Lock()
+	defer r.transitionMu.Unlock()
+	r.lifecycleMu.Lock()
+	r.paused = true
+	r.lifecycleMu.Unlock()
+	stop := context.AfterFunc(ctx, r.currentCancel())
+	defer stop()
+	var err error
+	for _, engine := range r.engines {
+		err = errors.Join(err, engine.Close())
+	}
+	r.runWG.Wait()
+	for _, handler := range r.handlers {
+		handler.Close()
+	}
+	r.cancelCurrentWorkers()
+	if r.stopParent != nil {
+		r.stopParent()
+		r.stopParent = nil
+	}
+	if tapCancellationOnly(err) {
+		err = nil
+	}
+	return errors.Join(err, ctx.Err())
+}
+
+// ResumePolicy starts empty framing/parser state after old output has drained.
+// Surviving registry identities and selection proofs retain their lifetimes.
+func (r *tapVoIPRouting) ResumePolicy(ctx context.Context) error {
+	r.transitionMu.Lock()
+	defer r.transitionMu.Unlock()
+	if r.finishing || r.abortRequested.Load() || ctx.Err() != nil {
+		return errors.Join(errors.New("tap TCP capture is stopping"), ctx.Err())
+	}
+	r.lifecycleMu.Lock()
+	r.workerCtx, r.cancelWorkers = context.WithCancel(context.Background())
+	r.handlers = nil
+	for domain, create := range r.newGeneration {
+		handler, engine, err := create(r.workerCtx)
+		if err != nil {
+			r.lifecycleMu.Unlock()
+			return err
+		}
+		r.handlers = append(r.handlers, handler)
+		r.engines[domain] = engine
+	}
+	r.paused = false
+	r.lifecycleMu.Unlock()
+	if r.started {
+		r.startGeneration(ctx)
+	}
+	return nil
+}
+
+// AbortCapture is the source-owned cancellation boundary. Return only after
+// native parser and sink callbacks have joined, even if runtime remains alive.
+func (r *tapVoIPRouting) AbortCapture() {
+	r.abortRequested.Store(true)
+	r.cancelCurrentWorkers()
+	if err := r.FinishCapture(context.Background()); err != nil && !tapCancellationOnly(err) {
+		logger.Error("Abort tap TCP capture", "error", err)
+	}
+}
 
 // FinishCapture stops native ingress, flushes EOF, joins parser and sink workers,
 // then closes the routing-owned injection channel. The source must keep its
 // injection consumer alive and resolve AfterProcess callbacks throughout this
 // operation. Cancellation is reported after joining, not by abandoning producers.
 func (r *tapVoIPRouting) FinishCapture(ctx context.Context) error {
-	stop := context.AfterFunc(ctx, r.cancelWorkers)
+	stop := context.AfterFunc(ctx, r.currentCancel())
 	defer stop()
 	r.finishOnce.Do(func() {
+		r.transitionMu.Lock()
+		defer r.transitionMu.Unlock()
 		r.lifecycleMu.Lock()
 		r.finishing = true
 		r.lifecycleMu.Unlock()
+		if r.abortRequested.Load() {
+			r.cancelCurrentWorkers()
+		}
 		for _, engine := range r.engines {
 			r.finishErr = errors.Join(r.finishErr, engine.Close())
 		}
@@ -200,7 +313,7 @@ func (r *tapVoIPRouting) FinishCapture(ctx context.Context) error {
 			handler.Close()
 		}
 		close(r.injection)
-		r.cancelWorkers()
+		r.cancelCurrentWorkers()
 		r.lifecycleMu.Lock()
 		if r.stopParent != nil {
 			r.stopParent()
@@ -213,7 +326,8 @@ func (r *tapVoIPRouting) FinishCapture(ctx context.Context) error {
 // Close also releases registry/admission state after the processor has drained.
 func (r *tapVoIPRouting) Close() {
 	r.closeOnce.Do(func() {
-		r.cancelWorkers()
+		r.abortRequested.Store(true)
+		r.cancelCurrentWorkers()
 		if err := r.FinishCapture(context.Background()); err != nil && !tapCancellationOnly(err) {
 			logger.Error("Finish tap TCP capture", "error", err)
 		}

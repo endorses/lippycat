@@ -197,8 +197,9 @@ type Manager struct {
 
 	// sealMu preserves detach-to-custody ordering across concurrent flushes.
 	// Selection releases run outside batchMu, but within this sealing boundary.
-	sealMu   sync.Mutex
-	closeErr error // sealMu; retained cleanup outcome for repeated Close
+	sealMu       sync.Mutex
+	closeErr     error // sealMu; retained cleanup outcome for repeated Close
+	closeSettled bool  // sealMu; distinct from the processing/admission fence
 
 	// Batching
 	batchMu       sync.Mutex
@@ -504,9 +505,17 @@ func (m *Manager) ForwardPackets(wg *sync.WaitGroup) {
 				return
 			}
 
+			retired := false
 			func() {
 				m.processingMu.Lock()
 				defer m.processingMu.Unlock()
+				if m.processingClosed() {
+					// This dequeued original never reached protocol state. Leave
+					// subsequent shared capture-buffer work to the successor.
+					m.statsCollector.IncrementDropped(1)
+					retired = true
+					return
+				}
 				if m.config.CaptureAllowed != nil && !m.config.CaptureAllowed(time.Now()) {
 					return
 				}
@@ -619,6 +628,9 @@ func (m *Manager) ForwardPackets(wg *sync.WaitGroup) {
 					m.SendBatch()
 				}
 			}()
+			if retired {
+				return
+			}
 
 		case <-ticker.C:
 			// Send batch on timeout
@@ -753,6 +765,9 @@ func (m *Manager) SendBatch() {
 func (m *Manager) ApplyCapturePolicy(encoded []byte, apply func() error) error {
 	m.processingMu.Lock()
 	defer m.processingMu.Unlock()
+	if m.processingClosed() {
+		return ErrCaptureProvenance
+	}
 	m.SendBatch()
 	// Invalidate delayed old callbacks before changing either matchers or token.
 	m.batchMu.Lock()
@@ -773,6 +788,9 @@ func (m *Manager) ApplyCapturePolicy(encoded []byte, apply func() error) error {
 func (m *Manager) ApplySelectionPolicy(apply func() error) error {
 	m.processingMu.Lock()
 	defer m.processingMu.Unlock()
+	if m.processingClosed() {
+		return ErrCaptureProvenance
+	}
 	m.SendBatch()
 	if apply == nil {
 		return nil
@@ -783,7 +801,18 @@ func (m *Manager) ApplySelectionPolicy(apply func() error) error {
 func (m *Manager) WithCaptureBoundary(apply func() error) error {
 	m.processingMu.Lock()
 	defer m.processingMu.Unlock()
+	if m.processingClosed() {
+		return ErrCaptureProvenance
+	}
 	return apply()
+}
+
+// processingClosed is called while holding processingMu. Close installs the
+// fence under the same boundary before joining batch sealing and disk custody.
+func (m *Manager) processingClosed() bool {
+	m.batchMu.Lock()
+	defer m.batchMu.Unlock()
+	return m.batchClosed
 }
 
 func (m *Manager) durableSender() {
@@ -1067,6 +1096,9 @@ func (m *Manager) AddPacketToBatch(envelope *pipeline.PacketEnvelope) bool {
 }
 
 var captureGenerations atomic.Uint64
+
+// ErrCaptureProvenance also rejects work addressed to a retired producer: its
+// capture generation cannot authorize new mutations or packet admission.
 var ErrCaptureProvenance = errors.New("packet capture authority is expired or belongs to an earlier policy generation")
 
 // AddObservedPacket does not acquire processingMu: immediate UDP processing is
@@ -1144,17 +1176,24 @@ func (m *Manager) IsPaused() bool {
 // Close retires producer and disk custody. Callers must cancel and join sender
 // and capture owners first; shared memory-queue custody belongs to the successor.
 func (m *Manager) Close() error {
-	// Join detach-to-admission before fencing the producer. A detached batch
-	// must reach its queue or sink before disk custody is settled.
-	m.sealMu.Lock()
+	// Join authorized protocol mutations and fence further work first. Never
+	// retain processingMu while waiting for sealMu: a detached batch's release
+	// hook may need the processing boundary before it can finish sealing.
+	m.processingMu.Lock()
 	m.batchMu.Lock()
-	if m.batchClosed {
-		m.batchMu.Unlock()
+	m.batchClosed = true
+	m.batchMu.Unlock()
+	m.processingMu.Unlock()
+
+	// Join detach-to-admission before settling custody. A batch already detached
+	// by SendBatch must reach its queue or sink before disk cleanup.
+	m.sealMu.Lock()
+	if m.closeSettled {
 		err := m.closeErr
 		m.sealMu.Unlock()
 		return err
 	}
-	m.batchClosed = true
+	m.batchMu.Lock()
 	pending := m.currentBatch
 	m.currentBatch = nil
 	m.batchMu.Unlock()
@@ -1169,6 +1208,7 @@ func (m *Manager) Close() error {
 			logger.Warn("Retired disk buffer records with unknown packet-product count", "records", settled.UnknownRecords)
 		}
 	}
+	m.closeSettled = true
 	err := m.closeErr
 	m.sealMu.Unlock()
 	// Selection callbacks may reenter admission; release outside both fences.
@@ -1206,9 +1246,11 @@ func (m *Manager) WithObservedCaptureBoundary(generation uint64, apply func() bo
 	m.processingMu.Lock()
 	defer m.processingMu.Unlock()
 	m.batchMu.Lock()
-	valid := !m.config.RequireCaptureProvenance || generation != 0 && generation == m.captureGeneration && m.config.CaptureAllowed != nil && m.config.CaptureAllowed(time.Now())
+	valid := !m.batchClosed && (!m.config.RequireCaptureProvenance || generation != 0 && generation == m.captureGeneration && m.config.CaptureAllowed != nil && m.config.CaptureAllowed(time.Now()))
 	m.batchMu.Unlock()
 	if !valid {
+		// Compatibility counter: one refused callback, not an inferred number
+		// of packet products retained by an asynchronous protocol owner.
 		m.statsCollector.IncrementDropped(1)
 		return false
 	}

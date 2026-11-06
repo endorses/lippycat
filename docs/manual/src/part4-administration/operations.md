@@ -198,6 +198,8 @@ Version `0` with an empty token remains an explicit legacy compatibility mode; a
 
 Shutdown may close the heartbeat stream before a final `ERROR` reaches the processor. Inspect local exit errors and logs; remote status does not guarantee the terminal cause, freshness or transport generation.
 
+An ordinary hunter route replacement preserves capture-owned call state. Closing the old forwarding owner waits for authorized observed state changes already in progress. After closure, that owner rejects delayed callbacks and policy changes even if shared capture authority later resumes.
+
 ### Capture totals {#capture-totals}
 
 The source's `packets_captured` total counts each successfully read original record before reconstruction, selection or queue admission. Queue refusal, deferred fragments and the absence of a connected consumer do not erase those captures. Reconstructed SIP packets, derived views, events and transport retries do not add captures. The cumulative total lasts for one hunter or tap run and survives route or capture-buffer replacement.

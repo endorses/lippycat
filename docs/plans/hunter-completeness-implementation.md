@@ -6109,3 +6109,88 @@ as an explicit make argument; all Go checks use the committed event API, and
 neither event draft is included. CUDA link builds, privileged live capture and
 native Windows were not run and are not claimed. Owned temporary verification
 artifacts are removed after terminal checks; the full plan remains active.
+
+
+### Retired hunter mutations and tap asynchronous policy ownership
+
+Closed hunter forwarding managers now reject observed callbacks and every
+processing/policy mutation wrapper before invoking user or protocol mutations,
+independently of ordinary permissive capture or later renewed shared authority.
+Close first joins authorized processing and fences admission under the processing
+and batch locks, releases those locks, and only then joins sealing and settles
+custody. A separate settlement flag preserves idempotence. This order permits a
+sealing release hook to enter the processing boundary without deadlock; local
+selection releases and owned RADIUS cleanup remain outside the fences. A retired
+raw consumer exits before learned selection or protocol state processing and
+leaves later shared capture-buffer work for a successor.
+
+Real hunter/SIP integration uses actual source generation stamps and exercises
+sticky selection, registry lifetimes and SDP endpoints in both ordinary and
+provenance-required modes. Delayed callbacks through a retired producer cannot
+create a new call or change an existing call after authority resumes. A live
+successor still accepts its applicable observations and continues existing call
+and SDP correlation. Processing refusals retain the existing callback-unit legacy
+accounting; no packet-product count is inferred from an asynchronous callback.
+No queue-refusal or retirement counter is substituted for that refusal.
+
+Tap's native routing implements an optional source-side `TCPPolicyOwner`
+contract. Live policy replacement first drains raw capture workers, then joins
+old framing, parser callbacks and SIP sink workers while the source concurrently
+consumes and flushes their accepted injections under the old policy. Only after
+those owners and the downstream processor barrier finish may the application
+policy publish. New native framing cannot complete a message from bytes retained
+by the previous reconstruction generation. The stable source adapter, registry,
+call lifetimes and proof-aware handler selection store remain owned by the
+capture lifetime. Surviving proofs are revalidated rather than cleared; changed
+or removed predicates cannot resurrect inherited selection, and an independent
+direct match remains available.
+
+Source cancellation also cancels the policy-boundary context even when its
+management caller remains live. Stop aborts native parser/sink ownership before
+waiting for a policy boundary; final Start cleanup joins that ownership and raw
+workers before closing Batches. Stopping cannot apply a queued policy or reopen
+native routing afterward. Pre-start Stop retains the previous behavior and does
+not permanently abort an assembler before a source lifetime exists. Deferred
+context cancellation captures the exact parser generation's cancel function,
+so an old scheduled callback cannot cancel a replacement. Finite accepted-prefix
+EOF processing and terminal AfterProcess handshakes remain qualified.
+
+This adds Go lifecycle boundaries without changing packet/event APIs, durable
+formats, default limits or delivery guarantees. Existing LocalTarget revision
+updates may still invoke a raw capture boundary: this increment preserves call
+and selecting-predicate lifetimes, but does not introduce a metadata-only policy
+publication path or promise that incomplete framing survives a capture restart.
+Direct retained references to a reused tap handler have no new generation-token
+API; actual native parser and sink callbacks are joined before reuse. Broad
+asynchronous provenance, atomic policy rollback and shutdown coordination remain
+open.
+
+Normal and race checks cover authorized-callback/Close barriers, retired policy
+immutability, release-hook lock reentry, repeated close and direct capture
+consumer retirement. Actual tap routing covers a blocked old parser, a full
+accepted injection backlog, partial framing replacement, stable call lifetime,
+equivalent selection renewal, withdrawn/replaced proof rejection and continued
+replacement output. Source integration checks processor-barrier ordering,
+concurrent Stop with an independent caller context, legitimate buffered output
+before terminal EOF, pre-start Stop compatibility and source abort while the
+outer runtime stays live. Generation cancellation tests hold the replacement
+boundary while the old parent's cancellation runs. The buffered-stop fixture was
+corrected to drain an accepted prefix rather than assume a closed channel is
+empty; no production output was discarded to satisfy that assertion.
+
+Operator guidance and all configured translations are updated.
+`make manual-check manual` passes 47 regression checks and 6249 current messages
+per catalog. The changed tap and operations paragraphs were rendered and
+reviewed in English, Catalan and German. No broad parent checklist item is closed
+by this increment.
+
+Required verification passes on the final implementation: `make test` (all-tag
+and LI suites), `make build-matrix` (supported non-CUDA role/LI binaries,
+test-package compilation and vet), and `make verify-no-li`. Full affected hunter,
+forwarding, connection, tap, source and VoIP race suites pass together. Required
+make invocations use an explicit
+`GOFLAGS=-overlay=/tmp/lippycat-boundary-verify/overlay.json` make argument; all
+Go checks use the committed event API and neither existing event draft is
+included. CUDA link builds, privileged live capture and native Windows were not
+run and are not claimed. Owned verification artifacts are cleaned after terminal
+checks; the full implementation plan remains active.

@@ -233,8 +233,10 @@ func (h *TapTCPHandler) ensureFlow() *sipflow.Orchestrator {
 		registry = nil
 		observer = nil
 	}
-	h.selections = &tapSelections{m: make(map[string]struct{}), proofs: make(map[string]capturepolicy.FilterSelectionProof)}
-	h.selections.matcher, _ = h.appFilter.(capturepolicy.SelectionProofMatcher)
+	if h.selections == nil {
+		h.selections = &tapSelections{m: make(map[string]struct{}), proofs: make(map[string]capturepolicy.FilterSelectionProof)}
+		h.selections.matcher, _ = h.appFilter.(capturepolicy.SelectionProofMatcher)
+	}
 	o, err := sipflow.New(sipflow.Config{MetadataObserver: observer, SelectionPolicy: callregistry.StickySelectionPolicy{}, SelectionStore: h.selections, Registry: registry, Completion: tapTerminalResponses{}})
 	if err != nil {
 		logger.Error("Failed to create tap SIP orchestration", "error", err)
@@ -257,6 +259,16 @@ func (h *TapTCPHandler) ensureFlow() *sipflow.Orchestrator {
 	}
 	h.flow = o
 	return o
+}
+
+// RestartCapture reopens only parser/sink ownership after the preceding owner
+// has been canceled and joined. Call selection proofs survive and are checked
+// against current application authority when a subsequent message arrives.
+func (h *TapTCPHandler) RestartCapture(ctx context.Context) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.ctx = ctx
+	h.flow = nil
 }
 
 func (h *TapTCPHandler) Close() {
@@ -289,6 +301,9 @@ func (h *TapTCPHandler) HandleParsedSIPMessageFromSource(msg []byte, event share
 
 func (h *TapTCPHandler) handleSIPMessage(msg []byte, event *sharedsip.Event, id, src, dst string, nf, tf gopacket.Flow, at time.Time, provenance pipeline.SourceProvenance) bool {
 	defer discardTCPBufferedPackets(nf, tf)
+	if h.ctx != nil && h.ctx.Err() != nil {
+		return false
+	}
 	if id == "" {
 		return false
 	}

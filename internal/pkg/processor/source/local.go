@@ -713,7 +713,11 @@ func (s *LocalSource) Start(ctx context.Context) (result error) {
 		if s.captureCancel != nil {
 			s.captureCancel()
 		}
+		owner, hasOwner := s.tcpAssembler.(TCPPolicyOwner)
 		s.mu.Unlock()
+		if hasOwner {
+			owner.AbortCapture()
+		}
 		if pb := s.packetBuffer.Load(); pb != nil {
 			pb.Close()
 		}
@@ -1068,6 +1072,94 @@ func (s *LocalSource) batchingWorkerWithInjection(input <-chan capture.PacketInf
 	s.batchingWorkerLoop(input, receiveTCPInjection, false)
 }
 
+// processTCPInjection is also used by policy replacement after old producers
+// join, so queued injections cross the old processor barrier exactly once.
+func (s *LocalSource) processTCPInjection(injectedPkt InjectedPacket) {
+	// TCP SIP packet injected from TCP reassembly handler
+	// These packets already have metadata attached, so skip VoIP/DNS processing
+	if !s.hasPacketDemand() {
+		if injectedPkt.AfterProcess != nil {
+			injectedPkt.AfterProcess()
+		}
+		return
+	}
+
+	if handled, packet := s.policyPacket(injectedPkt.PacketInfo, &injectedPkt); handled {
+		s.appendPolicyPacket(packet, injectedPkt.AfterProcess)
+
+		return
+	}
+
+	// Convert to protobuf format
+	pbPkt := convertPacketInfo(injectedPkt.PacketInfo)
+
+	// Attach the pre-computed metadata from TCP handler
+	pbPkt.Metadata = injectedPkt.Metadata
+
+	// Apply filter to TCP SIP packets (same rules as UDP VoIP)
+	s.mu.Lock()
+	tcpFilter := s.appFilter
+	selectionPolicy := s.selectionPolicy
+	s.mu.Unlock()
+
+	if tcpFilter != nil {
+		matched, directIDs := tcpFilter.MatchPacketWithIDs(injectedPkt.PacketInfo.Packet)
+		callID := ""
+		if pbPkt.Metadata != nil && pbPkt.Metadata.Sip != nil {
+			callID = pbPkt.Metadata.Sip.CallId
+		}
+		cacheKey := s.filterCacheKey(callID, injectedPkt.PacketInfo.Interface, injectedPkt.CallLifetime)
+		inheritedIDs := s.cachedFilterIDsForCall(cacheKey)
+		selected := selectionPolicy.Select(callregistry.SelectionInput{
+			FilterConfigured:   true,
+			DirectMatch:        matched,
+			PreviouslySelected: len(inheritedIDs) > 0,
+		})
+		if !selected {
+			if injectedPkt.AfterProcess != nil {
+				injectedPkt.AfterProcess()
+			}
+			return
+		}
+		filterIDs := composeFilterIDs(directIDs, inheritedIDs)
+		if matched && len(directIDs) > 0 {
+			// Cache SIP CallID → filterIDs for RTP correlation
+			if pbPkt.Metadata != nil && pbPkt.Metadata.Sip != nil && pbPkt.Metadata.Rtp == nil {
+				callID := pbPkt.Metadata.Sip.CallId
+				if callID != "" {
+					cacheKey := s.filterCacheKey(callID, injectedPkt.PacketInfo.Interface, injectedPkt.CallLifetime)
+					if cacheKey != "" {
+						cachedCallIDs := s.cachedFilterIDsForCall(cacheKey)
+						s.storeCallSelection(cacheKey, composeFilterIDs(cachedCallIDs, directIDs), injectedPkt.PacketInfo.Packet)
+					}
+				}
+			}
+		}
+		if !matched && len(filterIDs) == 0 {
+			if injectedPkt.AfterProcess != nil {
+				injectedPkt.AfterProcess()
+			}
+			return
+		}
+		pbPkt.MatchedFilterIds = filterIDs
+		pbPkt.DirectMatchedFilterIds = composeFilterIDs(directIDs, nil)
+		pbPkt.InheritedMatchedFilterIds = composeFilterIDs(inheritedIDs, nil)
+	}
+
+	// Add to batch
+	envelope, err := s.normalizeObservedLocalPacket(pbPkt, injectedPkt.PacketInfo)
+	if err != nil {
+		s.stats.AddDropped(1)
+		logger.Error("Failed to normalize injected local packet", "error", err)
+		if injectedPkt.AfterProcess != nil {
+			injectedPkt.AfterProcess()
+		}
+		return
+	}
+	s.appendEnvelope(envelope, nil, injectedPkt.AfterProcess, s.smsSelectionCheck(injectedPkt.PacketInfo, injectedPkt.CallLifetime))
+
+}
+
 func (s *LocalSource) batchingWorkerLoop(input <-chan capture.PacketInfo, receiveTCPInjection, drainInjection bool) {
 	ticker := time.NewTicker(s.config.BatchTimeout)
 	defer ticker.Stop()
@@ -1101,88 +1193,7 @@ func (s *LocalSource) batchingWorkerLoop(input <-chan capture.PacketInfo, receiv
 				}
 				continue
 			}
-			// TCP SIP packet injected from TCP reassembly handler
-			// These packets already have metadata attached, so skip VoIP/DNS processing
-			if !s.hasPacketDemand() {
-				if injectedPkt.AfterProcess != nil {
-					injectedPkt.AfterProcess()
-				}
-				continue
-			}
-
-			if handled, packet := s.policyPacket(injectedPkt.PacketInfo, &injectedPkt); handled {
-				s.appendPolicyPacket(packet, injectedPkt.AfterProcess)
-
-				continue
-			}
-
-			// Convert to protobuf format
-			pbPkt := convertPacketInfo(injectedPkt.PacketInfo)
-
-			// Attach the pre-computed metadata from TCP handler
-			pbPkt.Metadata = injectedPkt.Metadata
-
-			// Apply filter to TCP SIP packets (same rules as UDP VoIP)
-			s.mu.Lock()
-			tcpFilter := s.appFilter
-			selectionPolicy := s.selectionPolicy
-			s.mu.Unlock()
-
-			if tcpFilter != nil {
-				matched, directIDs := tcpFilter.MatchPacketWithIDs(injectedPkt.PacketInfo.Packet)
-				callID := ""
-				if pbPkt.Metadata != nil && pbPkt.Metadata.Sip != nil {
-					callID = pbPkt.Metadata.Sip.CallId
-				}
-				cacheKey := s.filterCacheKey(callID, injectedPkt.PacketInfo.Interface, injectedPkt.CallLifetime)
-				inheritedIDs := s.cachedFilterIDsForCall(cacheKey)
-				selected := selectionPolicy.Select(callregistry.SelectionInput{
-					FilterConfigured:   true,
-					DirectMatch:        matched,
-					PreviouslySelected: len(inheritedIDs) > 0,
-				})
-				if !selected {
-					if injectedPkt.AfterProcess != nil {
-						injectedPkt.AfterProcess()
-					}
-					continue
-				}
-				filterIDs := composeFilterIDs(directIDs, inheritedIDs)
-				if matched && len(directIDs) > 0 {
-					// Cache SIP CallID → filterIDs for RTP correlation
-					if pbPkt.Metadata != nil && pbPkt.Metadata.Sip != nil && pbPkt.Metadata.Rtp == nil {
-						callID := pbPkt.Metadata.Sip.CallId
-						if callID != "" {
-							cacheKey := s.filterCacheKey(callID, injectedPkt.PacketInfo.Interface, injectedPkt.CallLifetime)
-							if cacheKey != "" {
-								cachedCallIDs := s.cachedFilterIDsForCall(cacheKey)
-								s.storeCallSelection(cacheKey, composeFilterIDs(cachedCallIDs, directIDs), injectedPkt.PacketInfo.Packet)
-							}
-						}
-					}
-				}
-				if !matched && len(filterIDs) == 0 {
-					if injectedPkt.AfterProcess != nil {
-						injectedPkt.AfterProcess()
-					}
-					continue
-				}
-				pbPkt.MatchedFilterIds = filterIDs
-				pbPkt.DirectMatchedFilterIds = composeFilterIDs(directIDs, nil)
-				pbPkt.InheritedMatchedFilterIds = composeFilterIDs(inheritedIDs, nil)
-			}
-
-			// Add to batch
-			envelope, err := s.normalizeObservedLocalPacket(pbPkt, injectedPkt.PacketInfo)
-			if err != nil {
-				s.stats.AddDropped(1)
-				logger.Error("Failed to normalize injected local packet", "error", err)
-				if injectedPkt.AfterProcess != nil {
-					injectedPkt.AfterProcess()
-				}
-				continue
-			}
-			s.appendEnvelope(envelope, nil, injectedPkt.AfterProcess, s.smsSelectionCheck(injectedPkt.PacketInfo, injectedPkt.CallLifetime))
+			s.processTCPInjection(injectedPkt)
 
 		case pktInfo, ok := <-input:
 			if !ok {
@@ -1796,7 +1807,16 @@ func (s *LocalSource) ApplyPolicyBoundary(ctx context.Context, filter string, ap
 	captureDone := s.captureDone
 	batchingDone := s.batchingDone
 	packetBuffer := s.packetBuffer.Load()
+	sourceCtx := s.ctx
 	s.mu.Unlock()
+
+	// Source Stop is authoritative even when the caller's management context
+	// remains live. Joining this boundary also fences final Batches closure.
+	boundaryCtx, cancelBoundary := context.WithCancel(ctx)
+	stopSource := context.AfterFunc(sourceCtx, cancelBoundary)
+	defer stopSource()
+	defer cancelBoundary()
+	ctx = boundaryCtx
 
 	if captureCancel != nil {
 		captureCancel()
@@ -1819,6 +1839,49 @@ func (s *LocalSource) ApplyPolicyBoundary(ctx context.Context, filter string, ap
 		return fmt.Errorf("drain local capture workers: %w", err)
 	}
 
+	s.mu.Lock()
+	owner, hasOwner := s.tcpAssembler.(TCPPolicyOwner)
+	s.mu.Unlock()
+	if hasOwner {
+		quiesced := make(chan error, 1)
+		go func() { quiesced <- owner.QuiescePolicy(ctx) }()
+		// Raw workers have joined, but native parser work may still be queued.
+		// Keep its output consumer alive and flush partial batches so terminal
+		// callbacks can cross the processor before their producer is joined.
+		for {
+			select {
+			case err := <-quiesced:
+				if err != nil {
+					return fmt.Errorf("quiesce local TCP policy owner: %w", err)
+				}
+				goto producersJoined
+			case injected, ok := <-s.tcpInjectionChan:
+				if ok {
+					s.processTCPInjection(injected)
+					s.sendBatch()
+				}
+			}
+		}
+	producersJoined:
+		// All old senders have joined. Drain their remaining accepted output
+		// with the old application policy before the processor barrier.
+		for {
+			select {
+			case injected, ok := <-s.tcpInjectionChan:
+				if !ok {
+					goto injectionsDrained
+				}
+				s.processTCPInjection(injected)
+			default:
+				goto injectionsDrained
+			}
+		}
+	}
+injectionsDrained:
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	s.sendBatch()
 	s.closeSMS()
 
 	processed := make(chan struct{})
@@ -1832,8 +1895,19 @@ func (s *LocalSource) ApplyPolicyBoundary(ctx context.Context, filter string, ap
 		return fmt.Errorf("drain local processor pipeline: %w", err)
 	}
 
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if s.ctx == nil || s.ctx.Err() != nil {
+		return errors.New("local capture is stopping")
+	}
 	if err := apply(); err != nil {
 		return err
+	}
+	if hasOwner {
+		if err := owner.ResumePolicy(s.ctx); err != nil {
+			return fmt.Errorf("resume local TCP policy owner: %w", err)
+		}
 	}
 
 	s.mu.Lock()
@@ -1871,6 +1945,15 @@ func waitDone(ctx context.Context, done <-chan struct{}) error {
 	}
 }
 
+// TCPPolicyOwner owns asynchronous parser work independently of raw workers.
+// Quiesce joins old callbacks; Resume retains valid correlation while replacing
+// framing. Abort must release sink waits and join before returning.
+type TCPPolicyOwner interface {
+	QuiescePolicy(context.Context) error
+	ResumePolicy(context.Context) error
+	AbortCapture()
+}
+
 // Stop gracefully stops the source.
 func (s *LocalSource) Stop() {
 	s.mu.Lock()
@@ -1878,7 +1961,16 @@ func (s *LocalSource) Stop() {
 		s.cancel()
 	}
 	dnsProcessor := s.dnsProcessor
+	owner, hasOwner := s.tcpAssembler.(TCPPolicyOwner)
+	hasLifetime := s.cancel != nil
 	s.mu.Unlock()
+	if hasOwner && hasLifetime {
+		owner.AbortCapture()
+	}
+	// Cancel asynchronous owners before waiting for a boundary that might be
+	// joining them. Once this lock passes, no old policy callback can resume.
+	s.boundaryMu.Lock()
+	s.boundaryMu.Unlock()
 	if dnsProcessor != nil {
 		dnsProcessor.Stop()
 	}

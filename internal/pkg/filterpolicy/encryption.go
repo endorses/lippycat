@@ -107,6 +107,7 @@ func (s *State) writeSnapshot(encoded []byte, snapshot *management.SignedPolicyS
 		if errors.Is(err, securestore.ErrUsageFault) {
 			s.fault = err
 			s.ready = false
+			s.publishAdmissionLocked()
 		}
 		return securestore.NotCommitted, err
 	}

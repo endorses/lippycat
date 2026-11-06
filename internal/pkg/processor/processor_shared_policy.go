@@ -150,10 +150,7 @@ func (p *Processor) sharedPolicyAdmissionReady() bool {
 	if p.sharedPolicy == nil {
 		return true
 	}
-	if p.sharedPolicy.config.Startup == "local" && !p.sharedPolicy.state.HasSnapshot() {
-		return true
-	}
-	return p.sharedPolicy.state.Ready()
+	return p.sharedPolicy.state.AdmissionReady(p.sharedPolicy.config.Startup == "local")
 }
 
 func (runtime *processorPolicy) install(snapshot *management.SignedPolicySnapshot) error {

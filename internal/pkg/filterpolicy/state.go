@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/endorses/lippycat/api/gen/management"
 	"github.com/endorses/lippycat/internal/pkg/securestore"
@@ -19,6 +20,7 @@ var ErrNotReady = errors.New("shared policy has not been reconciled")
 // recovery must reconcile it before any older policy can become ready.
 type State struct {
 	mu          sync.Mutex
+	admission   atomic.Uint32
 	verifier    *Verifier
 	dir         *securestore.Dir
 	lock        *securestore.Lock
@@ -61,6 +63,7 @@ func Open(c Config) (*State, error) {
 		return nil, errors.Join(err, dir.Close())
 	}
 	state := &State{verifier: verifier, dir: dir, lock: lock, name: name, subscribers: make(map[chan *management.SignedPolicySnapshot]struct{})}
+	defer state.publishAdmissionLocked()
 	encoded, err := state.readSnapshot(c)
 	if c.StorageProtection == "private" && errors.Is(err, os.ErrNotExist) {
 		return state, nil
@@ -105,6 +108,35 @@ func (s *State) Ready() bool {
 	defer s.mu.Unlock()
 	return s.ready && s.fault == nil && !s.closed
 }
+
+// AdmissionReady never acquires State ordering. Acceptance callbacks may wait
+// for packet drain barriers whose consumers need this gate. Local startup may
+// allow only a genuinely uninitialized, unfaulted owner; an in-flight Accept
+// never qualifies, even before its first snapshot is durably committed.
+func (s *State) AdmissionReady(allowUninitialized bool) bool {
+	status := s.admission.Load()
+	return status == admissionReady || (allowUninitialized && status == admissionUninitialized)
+}
+
+const (
+	admissionBlocked uint32 = iota
+	admissionUninitialized
+	admissionReady
+)
+
+// The caller owns mu (or the unpublished State during Open).
+func (s *State) publishAdmissionLocked() {
+	status := admissionBlocked
+	if !s.closed && s.fault == nil {
+		if s.ready {
+			status = admissionReady
+		} else if s.latest == nil {
+			status = admissionUninitialized
+		}
+	}
+	s.admission.Store(status)
+}
+
 func (s *State) Snapshot() (*management.SignedPolicySnapshot, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -147,7 +179,7 @@ func (s *State) Check(snapshot *management.SignedPolicySnapshot) error {
 }
 
 // Accept persists the complete authenticated replacement before publication.
-// apply runs under State ordering and must not call back into State. Failure
+// apply runs under State ordering; only AdmissionReady may be reentered. Failure
 // leaves readiness false; retrying the same durable revision can reconcile it.
 func (s *State) Accept(snapshot *management.SignedPolicySnapshot, apply func(*management.PolicySnapshot) error) error {
 	if snapshot == nil || proto.Size(snapshot) > MaxSnapshotBytes {
@@ -156,6 +188,8 @@ func (s *State) Accept(snapshot *management.SignedPolicySnapshot, apply func(*ma
 	snapshot = cloneSnapshot(snapshot)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.admission.Store(admissionBlocked)
+	defer s.publishAdmissionLocked()
 	if err := s.check(snapshot); err != nil {
 		return err
 	}
@@ -235,6 +269,7 @@ func (s *State) Close() error {
 		return nil
 	}
 	s.closed = true
+	s.publishAdmissionLocked()
 	for channel := range s.subscribers {
 		close(channel)
 		delete(s.subscribers, channel)

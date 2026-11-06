@@ -504,6 +504,9 @@ func (m *Manager) ForwardPackets(wg *sync.WaitGroup) {
 				m.SendBatch()
 				return
 			}
+			if pktInfo.RunDrainBarrier() {
+				continue
+			}
 
 			retired := false
 			func() {

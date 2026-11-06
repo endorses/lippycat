@@ -29,7 +29,8 @@ type PacketInfo struct {
 	// ObservationScope retains supplied local capture identity. It grants no
 	// selection authority and does not change correlation domains on its own.
 	ObservationScope  observationscope.Scope
-	queuedTCP         *queuedTCPFlow // internal regular-lane ordering marker
+	queuedTCP         *queuedTCPFlow      // internal regular-lane ordering marker
+	drainBarrier      *packetDrainBarrier // internal consumer-acknowledged control marker
 	RADIUS            *radius.Observation
 	Provenance        *offline.PacketProvenance // Immutable normalized-byte locator; nil on legacy/live paths.
 	LinkType          layers.LinkType
@@ -122,6 +123,7 @@ type PacketBuffer struct {
 	ch             chan PacketInfo
 	sipCh          chan PacketInfo // High-priority channel for SIP packets
 	mergedCh       chan PacketInfo // Merged output channel (prioritizes SIP)
+	drainRequests  chan *packetDrainBarrier
 	ctx            context.Context
 	cancel         context.CancelFunc
 	dropped        int64
@@ -197,16 +199,17 @@ func newPacketBufferWithRuntime(ctx context.Context, config PacketBufferConfig, 
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	pb := &PacketBuffer{
-		ch:         make(chan PacketInfo, resolved.RegularCapacity),
-		sipCh:      make(chan PacketInfo, resolved.SIPCapacity),
-		mergedCh:   make(chan PacketInfo, resolved.OutputCapacity),
-		ctx:        ctx,
-		cancel:     cancel,
-		bufferSize: resolved.RegularCapacity,
-		resolved:   resolved,
-		closed:     0,
-		sipFlows:   sipFlows,
-		now:        now,
+		ch:            make(chan PacketInfo, resolved.RegularCapacity),
+		sipCh:         make(chan PacketInfo, resolved.SIPCapacity),
+		mergedCh:      make(chan PacketInfo, resolved.OutputCapacity),
+		drainRequests: make(chan *packetDrainBarrier),
+		ctx:           ctx,
+		cancel:        cancel,
+		bufferSize:    resolved.RegularCapacity,
+		resolved:      resolved,
+		closed:        0,
+		sipFlows:      sipFlows,
+		now:           now,
 	}
 	pb.overflowGate = newOverflowSummaryGate(summaryInterval, now, emit)
 
@@ -229,6 +232,16 @@ func (pb *PacketBuffer) mergeChannels() {
 	defer close(pb.mergedCh)
 
 	for {
+		// Control requests use the same merger as both input lanes. Admission is
+		// held by Drain until this merger has placed its marker after old input.
+		select {
+		case barrier := <-pb.drainRequests:
+			if !pb.emitDrainBarrier(barrier) {
+				return
+			}
+			continue
+		default:
+		}
 		// Preferential probe: check the SIP lane before the shared select.
 		select {
 		case pkt, ok := <-pb.sipCh:
@@ -243,6 +256,10 @@ func (pb *PacketBuffer) mergeChannels() {
 		default:
 			// No SIP packet was immediately available; check both lanes.
 			select {
+			case barrier := <-pb.drainRequests:
+				if !pb.emitDrainBarrier(barrier) {
+					return
+				}
 			case pkt, ok := <-pb.sipCh:
 				if !ok {
 					pb.drainMainChannel()

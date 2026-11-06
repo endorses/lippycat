@@ -1123,6 +1123,9 @@ func (h *Hunter) analyzeEvents() {
 			if !ok {
 				return
 			}
+			if info.RunDrainBarrier() {
+				continue
+			}
 			h.analyzeEventPacket(info)
 		}
 	}
@@ -1204,20 +1207,10 @@ func (h *Hunter) ApplyPolicyChangeWithHistoricalReplay(apply func() error, start
 		return failure
 	}
 	if buffer := h.captureManager.GetPacketBuffer(); buffer != nil {
-		emptySamples := 0
-		for emptySamples < 5 {
-			if len(buffer.Receive()) == 0 {
-				emptySamples++
-			} else {
-				emptySamples = 0
-			}
-			select {
-			case <-boundaryCtx.Done():
-				failure := fmt.Errorf("drain captured packets before policy change: %w", boundaryCtx.Err())
-				h.failPolicyBoundary(failure)
-				return failure
-			case <-time.After(time.Millisecond):
-			}
+		if err := buffer.Drain(boundaryCtx); err != nil {
+			failure := fmt.Errorf("drain captured packets before policy change: %w", err)
+			h.failPolicyBoundary(failure)
+			return failure
 		}
 	}
 	h.eventMu.Lock()

@@ -6625,3 +6625,80 @@ explicit `GOFLAGS` make argument; the existing event API drafts remain excluded.
 Privileged live capture, CUDA runtime/link qualification and native Windows
 execution were not performed. The manual validation and rendered reviews above
 remain current; temporary verification artifacts owned by this task are cleaned.
+
+
+### Consumer-acknowledged capture drain and shared readiness
+
+The hunter event boundary now uses `PacketBuffer.Drain(ctx)` after quiescing its
+capture producers instead of sampling an apparently empty output queue. The
+request shares the admission ordering gate and existing merger: it places a
+control marker after previously accepted regular/SIP input, any packet already
+in flight through the merger, and the preceding merged FIFO output. Completion
+requires acknowledgement by the actual consumer after its preceding synchronous
+work returns. Admission is released after marker insertion, so subsequent input
+stays behind that marker without holding admission throughout the consumer wait.
+Event and raw forwarding consumers recognize control markers before packet
+analysis, selection, transport or packet/loss accounting. Copied or late marker
+acknowledgements are idempotent. No extra control queue, detached worker or
+queue-occupancy completion heuristic is introduced.
+
+Cancellation releases admission and ends the caller's wait without interrupting
+the accepted packet already being processed. Input closure and buffer shutdown
+also release a waiting drain; `CloseInputs` does not wait for an acknowledgement
+that could depend on observing closed input. Closed inputs report closure rather
+than successful consumption. Tests cover both lanes, merger/output ordering,
+consumer acknowledgement, continued admission after marker placement,
+cancellation before merger progress, late acknowledgement and input closure.
+Hunter event tests hold real synchronous consumer work open to demonstrate that
+an empty-looking queue cannot complete the boundary; markers bypass the analysis
+lock and do not become rejected packet products. Raw forwarding has equivalent
+consumer acknowledgement coverage.
+
+Shared-policy packet admission now reads an atomically published status instead
+of reentering the signed state's ordering mutex. `State.Accept` retains its
+serialized validation, persistence, snapshot and callback ordering, but blocks
+admission for its entire held operation, including first acceptance with explicit
+local startup. Every exit republishes status from the authoritative state:
+rejected/noncommitted candidates restore prior readiness when the owner remains
+healthy; durable but unreconciled, uncertain, encrypted usage-fault, closed and
+cached-unreconciled states remain blocked. Successful reconciliation publishes
+readiness. Successful opening explicitly distinguishes an uninitialized local
+owner; the zero or unpublished state is blocked even for local fallback.
+Existing blocking `Ready` and `Snapshot` behavior remains unchanged.
+
+This breaks the actual tap lock cycle where a held acceptance callback waits for
+a local processor drain marker while that marker's consumer waits for
+`State.Ready` to acquire the same mutex. `processBatch` can now take its
+fail-closed exit and execute its existing `AfterProcess` completion without
+waiting for acceptance to unlock. The regression uses that actual processor
+callback inside a held replacement acceptance for both local and wait startup;
+it does not equate a gated batch with successful packet analysis. A temporary
+overlay restoring the former readiness reads reproduces the lock cycle in both
+modes at the unchanged callback cancellation bound and joins the consumer after
+failure. Private/encrypted lifecycle tests cover first acceptance, rejected
+precommit candidates, committed installation failure, same-revision recovery,
+cached reopening and close; focused race checks pass.
+
+These boundaries prove synchronous consumer work only. Detached TCP/parser work,
+event dispatch, producer/session retirement and durable policy publication still
+need a coordinated transaction. The separate capture-preparation investigation
+also confirms that final native activation remains fallible and that authority
+for precommit queued bytes requires verified source closure and drainage. A
+reader gate alone does not establish that property. Full capture-install
+recovery, uninterrupted selection lifetime restoration and coordinated durable
+rollback remain open. No complete plan row is newly proven: progress remains
+141/291 checked and 150 unchecked. No manual changes are needed for this internal
+ordering increment.
+
+Final qualification passes: `make test`, `make build-matrix` and
+`make verify-no-li`, including all/LI suites, nine non-CUDA binaries, partition
+tests/vets and LI exclusion. Complete affected capture, shared-policy, hunter,
+processor, source and command race suites pass, as does the complete `all,li`
+processor race suite. Packet-buffer drain passes 100 repeated race runs; focused
+consumer and existing boundary regressions also pass. The old readiness negative
+control reproduces the original shared drain lock cycle. Required Go gates use
+the committed event API overlay through an explicit `GOFLAGS` make argument;
+existing event API drafts remain excluded. Privileged live capture, CUDA
+runtime/link qualification and native Windows execution were not performed.
+Task-owned temporary verification files are cleaned; the remaining plan stays
+active.

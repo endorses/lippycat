@@ -254,10 +254,10 @@ func TestIsSurveiled_WildcardPatterns(t *testing.T) {
 
 		// Edge cases
 		{
-			name:      "Empty pattern matches everything",
+			name:      "Invalid empty pattern cannot select",
 			patterns:  []string{""},
 			sipHeader: "<sip:anyuser@domain.com>",
-			expected:  true,
+			expected:  false,
 		},
 		{
 			name:      "Escaped asterisk as literal",

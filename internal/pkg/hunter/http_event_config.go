@@ -55,6 +55,9 @@ func (c *HTTPEventConfig) Validate() error {
 	if c == nil {
 		return nil
 	}
+	if err := c.Content.Validate(); err != nil {
+		return err
+	}
 	if c.MaxSessions <= 0 {
 		return fmt.Errorf("HTTP event maximum sessions must be positive")
 	}

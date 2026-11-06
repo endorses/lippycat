@@ -102,6 +102,10 @@ func dnsHandler(cmd *cobra.Command, args []string) error {
 		logger.Info("Loaded domain patterns from file", "count", len(patterns), "file", dnsDomainsFile)
 	}
 
+	if err := dns.ValidateConfiguredContentFilter(); err != nil {
+		return err
+	}
+
 	logger.Info("Starting DNS sniffing",
 		"interfaces", interfaces,
 		"filter", filter,

@@ -117,7 +117,9 @@ func voipHandler(cmd *cobra.Command, args []string) error {
 		for _, user := range strings.Split(sipuser, ",") {
 			user = strings.TrimSpace(user)
 			if user != "" {
-				sipusers.AddSipUser(user, &su)
+				if err := sipusers.AddSipUserChecked(user, &su); err != nil {
+					return fmt.Errorf("invalid SIP user selector: %w", err)
+				}
 			}
 		}
 	}

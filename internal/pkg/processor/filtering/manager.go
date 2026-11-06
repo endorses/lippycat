@@ -343,7 +343,11 @@ func (m *Manager) UpdateValidated(input *management.Filter, validate func(*manag
 		return nil, 0, fmt.Errorf("%w: shared policy namespace requires signed replacement", ErrFilterInvalid)
 	}
 	if filter.Type == management.FilterType_FILTER_PHONE_NUMBER {
-		filter.Pattern = filtering.NormalizePhonePattern(filter.Pattern)
+		canonical, err := filtering.CanonicalizePhonePattern(filter.Pattern)
+		if err != nil {
+			return nil, 0, ErrFilterInvalid
+		}
+		filter.Pattern = canonical
 	}
 	if err := filtering.ValidateManagedFilter(filter); err != nil {
 		return nil, 0, ErrFilterInvalid

@@ -155,6 +155,10 @@ func tlsHandler(cmd *cobra.Command, args []string) error {
 		logger.Info("Loaded JA4 fingerprints from file", "count", len(fingerprints), "file", tlsJA4File)
 	}
 
+	if err := tls.ValidateConfiguredContentFilter(); err != nil {
+		return err
+	}
+
 	logger.Info("Starting TLS sniffing",
 		"interfaces", interfaces,
 		"filter", filter,

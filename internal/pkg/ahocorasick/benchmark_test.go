@@ -20,11 +20,11 @@ func (l *linearScanMatch) Build(patterns []Pattern) error {
 }
 
 func (l *linearScanMatch) Match(input []byte) []MatchResult {
-	inputLower := strings.ToLower(string(input))
+	inputLower := filtering.FoldASCII(string(input))
 	var results []MatchResult
 
 	for i, p := range l.patterns {
-		patternLower := strings.ToLower(p.Text)
+		patternLower := filtering.FoldASCII(p.Text)
 		var matched bool
 
 		switch p.Type {

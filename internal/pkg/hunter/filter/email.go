@@ -73,6 +73,9 @@ func (m *EmailMatcher) MatchString(value string) (matched bool, filterIDs []stri
 
 // MatchAddress checks if the email address matches any address filter pattern.
 func (m *EmailMatcher) MatchAddress(address string) (matched bool, filterIDs []string) {
+	if address == "" {
+		return false, nil
+	}
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
@@ -87,6 +90,9 @@ func (m *EmailMatcher) MatchAddress(address string) (matched bool, filterIDs []s
 
 // MatchSubject checks if the email subject matches any subject filter pattern.
 func (m *EmailMatcher) MatchSubject(subject string) (matched bool, filterIDs []string) {
+	if subject == "" {
+		return false, nil
+	}
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 

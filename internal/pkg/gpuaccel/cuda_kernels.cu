@@ -185,6 +185,16 @@ __global__ void acMatchKernel(
     int inputEnd = inputOffsets[inputIdx + 1];
     int resultStart = inputIdx * maxMatchesPerInput;
 
+    // Empty prepared patterns are explicit wildcards. The dense exporter
+    // stores them only in the root output list, not every failure state.
+    // Emit them once even when this input contains no bytes.
+    for (int outputIdx = outputOffsets[0]; outputIdx < outputOffsets[1]; outputIdx++) {
+        int patternID = outputs[outputIdx];
+        if (patternLengths[patternID] == 0 && resultCount < maxMatchesPerInput) {
+            results[resultStart + resultCount++] = patternID;
+        }
+    }
+
     for (int pos = inputStart; pos < inputEnd; pos++) {
         unsigned char symbol = static_cast<unsigned char>(inputs[pos]);
         if (symbol >= 'A' && symbol <= 'Z') {
@@ -205,6 +215,9 @@ __global__ void acMatchKernel(
         int outputEnd = outputOffsets[state + 1];
         for (int outputIdx = outputStart; outputIdx < outputEnd; outputIdx++) {
             int patternID = outputs[outputIdx];
+            if (patternLengths[patternID] == 0) {
+                continue;  // Already emitted once before input traversal.
+            }
             int matchEnd = pos - inputStart + 1;
             int matchStart = matchEnd - patternLengths[patternID];
             int inputLength = inputEnd - inputStart;

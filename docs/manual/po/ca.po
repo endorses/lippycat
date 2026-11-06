@@ -41576,3 +41576,51 @@ msgstr "El tap publica la seva política local de filtres completa, inclosa una 
 # Published capture policy initialization and equivalent renewal.
 msgid "Equivalent policy renewals that change only revision metadata refresh the current matcher references, including RADIUS revisions, without restarting capture, TCP framing or event production. Selection proofs and call lifetimes survive these renewals. Changes to predicates, authority, group, scope or task generation still require a policy boundary; an actual policy replacement remains rejected during an active finite file pass."
 msgstr "Les renovacions equivalents de política que només canvien metadades de revisió actualitzen les referències actuals dels comparadors, incloses les revisions RADIUS, sense reiniciar la captura, l’emmarcament TCP ni la producció d’esdeveniments. Les proves de selecció i la vida de les trucades es conserven durant aquestes renovacions. Els canvis de predicats, autoritat, grup, àmbit o generació de tasca encara requereixen un límit de política; una substitució real de política continua rebutjada durant una passada finita de fitxers activa."
+
+#: src/appendices/filter-reference.md:12
+msgid "SIP user/extension (contains or edge wildcard)"
+msgstr "Usuari/extensió SIP (subcadena o comodí a l’extrem)"
+
+#: src/appendices/filter-reference.md:13
+msgid "SIP URI (contains or edge wildcard)"
+msgstr "URI SIP (subcadena o comodí a l’extrem)"
+
+#: src/appendices/filter-reference.md:44
+msgid "Every criterion inside `radius_compound` must match (AND); separate ordinary selectors remain alternatives (OR)."
+msgstr "Cada criteri de `radius_compound` ha de coincidir (AND); els selectors ordinaris separats continuen sent alternatives (OR)."
+
+#: src/appendices/filter-reference.md:81
+msgid "SIP user and URI selectors use contains matching by default, with optional edge wildcards:"
+msgstr "Els selectors d’usuari i URI SIP busquen subcadenes per defecte i admeten comodins opcionals als extrems:"
+
+#: src/appendices/filter-reference.md:89
+msgid "`\\*alicent`"
+msgstr "`\\*alicent`"
+
+#: src/appendices/filter-reference.md:89
+msgid "Literal `*alicent` anywhere"
+msgstr "Literal `*alicent` en qualsevol posició"
+
+#: src/appendices/filter-reference.md:91
+msgid "For SIP selectors, `\\*` escapes a literal asterisk. Unknown or unfinished escapes, interior unescaped wildcards such as `ali*cent`, empty patterns and control characters are rejected before publication. A lone `*` explicitly selects every available identity. A technology-prefix selector such as `\\*31#*` belongs to this SIP language, with the first star escaped as a literal."
+msgstr "Als selectors SIP, `\\*` escapa un asterisc literal. Es rebutgen abans de la publicació les seqüències d’escapament desconegudes o incompletes, els comodins interiors sense escapar com `ali*cent`, els patrons buits i els caràcters de control. Un `*` sol selecciona explícitament qualsevol identitat disponible. Un selector de prefix tecnològic com `\\*31#*` pertany a aquest llenguatge SIP, amb el primer asterisc escapat com a literal."
+
+#: src/appendices/filter-reference.md:93
+msgid "DNS domains, TLS SNI, email addresses and subjects, and HTTP host/path selectors use whole-field glob matching. Only `*` is a wildcard; it can match zero or more bytes at any position. An unadorned pattern is an exact match, so `example.com` does not match `www.example.com`, while `*.example.com` does. Repeated `*` characters have the same effect as one wildcard. Backslash and `?` are literal bytes in this glob language; they do not introduce an escape or a single-character wildcard."
+msgstr "Els dominis DNS, el SNI TLS, les adreces i els assumptes de correu i els selectors d’amfitrió/ruta HTTP utilitzen coincidències glob sobre el camp complet. Només `*` és un comodí; pot coincidir amb zero o més bytes en qualsevol posició. Un patró sense comodins exigeix una coincidència exacta: `example.com` no coincideix amb `www.example.com`, però `*.example.com` sí. Els caràcters `*` repetits tenen el mateix efecte que un sol comodí. La barra inversa i `?` són bytes literals en aquest llenguatge glob; no introdueixen cap escapament ni cap comodí d’un sol caràcter."
+
+#: src/appendices/filter-reference.md:95
+msgid "SIP identity, DNS/SNI, email glob and HTTP host comparisons fold only ASCII `A`–`Z` to `a`–`z`. Non-ASCII bytes remain exact: `Ä` and `ä` are different. DNS and SNI comparisons remove one terminal root dot from both the pattern and observed name. HTTP hosts also ignore a valid numeric port and one terminal dot, and equivalent IPv6 address spellings compare equally. An unavailable field cannot satisfy a positive selector."
+msgstr "Les comparacions d’identitat SIP, DNS/SNI, glob de correu i amfitrió HTTP només converteixen les lletres ASCII `A`–`Z` en `a`–`z`. Els bytes no ASCII es conserven exactament: `Ä` i `ä` són diferents. Les comparacions DNS i SNI eliminen un punt arrel final tant del patró com del nom observat. Els amfitrions HTTP també ignoren un port numèric vàlid i un punt final, i les representacions equivalents d’adreces IPv6 es comparen com a iguals. Un camp no disponible no pot satisfer un selector positiu."
+
+#: src/appendices/filter-reference.md:97
+msgid "HTTP URL selectors match the complete escaped origin path and optional query without percent decoding. Remote `http_url` selectors preserve case; native local path filters retain their established case-insensitive matching. `?` is the literal query delimiter. Conflicting absolute-target and Host authorities make the positive host and path views unavailable. Invalid host authorities and origin-path patterns are rejected before managed storage or publication."
+msgstr "Els selectors d’URL HTTP comparen la ruta d’origen completa amb escapaments i la consulta opcional sense descodificar percentatges. Els selectors remots `http_url` distingeixen majúscules i minúscules; els filtres de ruta locals natius conserven el comportament establert que les ignora. `?` és el delimitador literal de consulta. Si les autoritats de la destinació absoluta i de Host entren en conflicte, les vistes positives d’amfitrió i ruta no estan disponibles. Les autoritats d’amfitrió i els patrons de ruta d’origen no vàlids es rebutgen abans de desar-los a l’emmagatzematge gestionat o de publicar-los."
+
+#: src/appendices/filter-reference.md:99
+msgid "JA3 and JA3S are exact hexadecimal fingerprints with ASCII case folding. JA4 matching is exact and case-sensitive; it does not inherit the domain glob or JA3 rules."
+msgstr "JA3 i JA3S són empremtes hexadecimals exactes que ignoren les diferències de majúscules i minúscules ASCII. La coincidència JA4 és exacta i distingeix majúscules i minúscules; no hereta les regles glob de domini ni les de JA3."
+
+#: src/appendices/filter-reference.md:101
+msgid "Phone selectors are validated in their original form before canonicalization. They accept `tel:`, `sip:` and `sips:` forms, a leading `+`, one international prefix (`00` or `011`), spaces, hyphens, dots and balanced parentheses. Matching extracts the number and removes presentation punctuation and one international prefix: `tel:+49 (123) 456-789`, `0049123456789` and `sip:+49123456789@example.com` select the same digits. Plain digit patterns retain suffix matching. Edge wildcards are preserved: `*456789` is a suffix selector, `0049*` becomes the prefix selector `49*`, `*456789*` explicitly selects a contained digit sequence, and a lone `*` is an explicit wildcard. Empty or malformed numbers, interior wildcards, repeated international prefixes and unsupported characters such as `#` are rejected rather than being turned into a different valid selector."
+msgstr "Els selectors de telèfon es validen en la forma original abans de la canonicalització. Admeten les formes `tel:`, `sip:` i `sips:`, un `+` inicial, un prefix internacional (`00` o `011`), espais, guionets, punts i parèntesis equilibrats. La comparació extreu el número i elimina la puntuació de presentació i un prefix internacional: `tel:+49 (123) 456-789`, `0049123456789` i `sip:+49123456789@example.com` seleccionen els mateixos dígits. Els patrons formats només per dígits conserven la coincidència de sufix. Els comodins dels extrems es conserven: `*456789` és un selector de sufix, `0049*` es converteix en el selector de prefix `49*`, `*456789*` selecciona explícitament una seqüència de dígits continguda i un `*` sol és un comodí explícit. Es rebutgen els números buits o malformats, els comodins interiors, els prefixos internacionals repetits i els caràcters no admesos com `#`, en lloc de transformar-los en un altre selector vàlid."

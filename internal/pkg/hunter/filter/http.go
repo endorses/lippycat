@@ -5,7 +5,9 @@ package filter
 import (
 	"github.com/endorses/lippycat/api/gen/management"
 	"github.com/endorses/lippycat/internal/pkg/filtering"
+	httpproto "github.com/endorses/lippycat/internal/pkg/http"
 	"github.com/endorses/lippycat/internal/pkg/logger"
+	"github.com/endorses/lippycat/internal/pkg/types"
 )
 
 // HTTPMatcher matches HTTP Host headers and URL paths.
@@ -77,7 +79,7 @@ func (m *HTTPMatcher) MatchHost(host string) (matched bool, filterIDs []string) 
 	defer m.mu.RUnlock()
 
 	for _, p := range m.hostPatterns {
-		if filtering.MatchGlob(p.Original, host) {
+		if httpproto.MatchSelectionHost(p.Original, &types.HTTPMetadata{Host: host}) {
 			filterIDs = append(filterIDs, p.ID)
 			matched = true
 		}
@@ -91,7 +93,7 @@ func (m *HTTPMatcher) MatchURL(url string) (matched bool, filterIDs []string) {
 	defer m.mu.RUnlock()
 
 	for _, p := range m.urlPatterns {
-		if filtering.MatchGlob(p.Original, url) {
+		if httpproto.MatchSelectionURL(p.Original, &types.HTTPMetadata{Path: url}, false) {
 			filterIDs = append(filterIDs, p.ID)
 			matched = true
 		}
@@ -102,31 +104,23 @@ func (m *HTTPMatcher) MatchURL(url string) (matched bool, filterIDs []string) {
 // MatchRequest checks host and URL against all HTTP filters.
 // Returns true if any filter matches.
 func (m *HTTPMatcher) MatchRequest(host, url string) (matched bool, filterIDs []string) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	metadata := &types.HTTPMetadata{Host: host, Path: url}
 	seen := make(map[string]bool)
-
-	// Check host
-	if ok, ids := m.MatchHost(host); ok {
-		for _, id := range ids {
-			if !seen[id] {
-				seen[id] = true
-				filterIDs = append(filterIDs, id)
-			}
+	for _, p := range m.hostPatterns {
+		if httpproto.MatchSelectionHost(p.Original, metadata) && !seen[p.ID] {
+			seen[p.ID] = true
+			filterIDs = append(filterIDs, p.ID)
 		}
-		matched = true
 	}
-
-	// Check URL
-	if ok, ids := m.MatchURL(url); ok {
-		for _, id := range ids {
-			if !seen[id] {
-				seen[id] = true
-				filterIDs = append(filterIDs, id)
-			}
+	for _, p := range m.urlPatterns {
+		if httpproto.MatchSelectionURL(p.Original, metadata, false) && !seen[p.ID] {
+			seen[p.ID] = true
+			filterIDs = append(filterIDs, p.ID)
 		}
-		matched = true
 	}
-
-	return matched, filterIDs
+	return len(filterIDs) != 0, filterIDs
 }
 
 // HasFilters returns true if there are any active filters.

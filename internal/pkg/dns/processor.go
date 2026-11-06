@@ -56,6 +56,9 @@ func DefaultProcessorConfig() ProcessorConfig {
 
 // NewProcessor creates a new DNS packet processor.
 func NewProcessor(forwarder PacketForwarder, config ProcessorConfig) (*Processor, error) {
+	if err := validateDomainPatterns(config.DomainPatterns); err != nil {
+		return nil, err
+	}
 	p := &Processor{
 		parser:         NewParser(),
 		forwarder:      forwarder,
@@ -152,9 +155,9 @@ func (p *Processor) ProcessPacket(pktInfo capture.PacketInfo) bool {
 }
 
 // matchesDomainPattern checks if a domain matches any configured pattern.
-// Uses filtering.MatchAnyGlob for case-insensitive glob pattern matching.
+// Uses filtering.MatchAnyDomainGlob for case-insensitive glob pattern matching.
 func (p *Processor) matchesDomainPattern(domain string) bool {
-	return filtering.MatchAnyGlob(p.domainPatterns, domain)
+	return filtering.MatchAnyDomainGlob(p.domainPatterns, domain)
 }
 
 // createPacketDisplay creates a PacketDisplay from packet info and metadata.

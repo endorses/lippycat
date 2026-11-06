@@ -12,6 +12,7 @@ import (
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/api/gen/management"
 	"github.com/endorses/lippycat/internal/pkg/failover"
+	sharedfiltering "github.com/endorses/lippycat/internal/pkg/filtering"
 	"github.com/endorses/lippycat/internal/pkg/hunter/filtering"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
@@ -190,13 +191,13 @@ func TestInitialPolicyPreflightRejectsApplicationCandidateBeforeCaptureMutation(
 	manager := filtering.New("preflight-edge", capture, nil)
 	require.NoError(t, manager.SetHTTPSelectionEnabled(true))
 	manager.SetApplicationFilterUpdater(af)
-	// The valid BPF requires initial kernel installation. The host pattern passes
-	// policy projection but fails the concrete application's HTTP preparation.
+	// The valid BPF requires initial kernel installation. Invalid HTTP syntax
+	// now fails shared policy projection before application or capture changes.
 	candidate := []*management.Filter{
 		{Id: "capture", Type: management.FilterType_FILTER_BPF, Pattern: "udp", Enabled: true},
 		{Id: "host", Type: management.FilterType_FILTER_HTTP_HOST, Pattern: "https://invalid.test/path", Enabled: true},
 	}
-	require.ErrorIs(t, manager.SetInitialFilters(candidate), errHTTPSelectionPattern)
+	require.ErrorIs(t, manager.SetInitialFilters(candidate), sharedfiltering.ErrEffectivePolicy)
 	require.Zero(t, capture.initial, "application preparation must precede kernel mutation")
 	require.Zero(t, capture.restarted)
 	require.Empty(t, manager.GetFilters())

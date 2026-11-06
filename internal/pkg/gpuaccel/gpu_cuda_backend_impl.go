@@ -752,9 +752,6 @@ func (cb *CUDABackendImpl) matchInputsBatch(automaton *cudaACAutomaton, inputs [
 		offsets[i+1] = int32(totalSize)
 	}
 
-	if totalSize == 0 {
-		return results, nil
-	}
 	if totalSize > cb.usernameBufferCapacity {
 		if err := cb.resizeUsernameBuffer(totalSize); err != nil {
 			return nil, err
@@ -769,9 +766,12 @@ func (cb *CUDABackendImpl) matchInputsBatch(automaton *cudaACAutomaton, inputs [
 		offset += len(input)
 	}
 
-	// Copy inputs to GPU
-	if cerr := C.copyHostToDevice(cb.usernameBuffer, unsafe.Pointer(&flatBuffer[0]), C.size_t(totalSize)); cerr != 0 {
-		return nil, fmt.Errorf("failed to copy inputs to GPU: %d", cerr)
+	// A batch can contain only empty inputs. Its offsets still reach the
+	// kernel so explicit empty patterns match, without indexing flatBuffer[0].
+	if totalSize > 0 {
+		if cerr := C.copyHostToDevice(cb.usernameBuffer, unsafe.Pointer(&flatBuffer[0]), C.size_t(totalSize)); cerr != 0 {
+			return nil, fmt.Errorf("failed to copy inputs to GPU: %d", cerr)
+		}
 	}
 
 	// Copy offsets to GPU

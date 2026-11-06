@@ -68,10 +68,10 @@ func TestMatchSIPPhoneSuffixNormalizationAndShortNumberRules(t *testing.T) {
 	}
 	ids, err := MatchSIP(event, filters, "edge-a")
 	require.NoError(t, err)
-	// Pure-digit patterns normalize the observed number and use the established
-	// minimum suffix length. Explicit wildcard matching uses the SIP user text,
-	// just as the hunter AC path does; it does not remove its '+' punctuation.
-	require.ElementsMatch(t, []string{"full", "national", "short-wildcard"}, ids)
+	// Phone patterns and observed numbers share numeric normalization. Plain
+	// digits retain the minimum suffix length; explicit edge wildcards retain
+	// their prefix/suffix/contains meaning on those normalized digits.
+	require.ElementsMatch(t, []string{"full", "national", "short-wildcard", "formatted-wildcard"}, ids)
 }
 func TestMatchSIPScopesAndIndependentMatchingFilters(t *testing.T) {
 	event := parsedSIP(t, "P-Asserted-Identity: <sip:alice@example.com>\r\n")
@@ -185,4 +185,11 @@ func TestSIPMatcherRejectsInvalidPolicyAndBoundsInputs(t *testing.T) {
 	ids, err := MatchSIP(event, filters, "edge-a")
 	require.NoError(t, err)
 	require.Len(t, ids, 3)
+}
+
+func TestSIPCompilerRejectsInvalidRawPhoneBeforeCanonicalization(t *testing.T) {
+	for _, pattern := range []string{"12x34", "00", "011", "*00*", "12*34", "\\*1234", "sip:alice123@domain.com"} {
+		_, err := CompileSIPFilters([]*management.Filter{sipFilter("phone", management.FilterType_FILTER_PHONE_NUMBER, pattern)})
+		require.Error(t, err, pattern)
+	}
 }

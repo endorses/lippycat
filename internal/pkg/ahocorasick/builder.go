@@ -1,7 +1,7 @@
 package ahocorasick
 
 import (
-	"strings"
+	"github.com/endorses/lippycat/internal/pkg/filtering"
 )
 
 // Builder constructs Aho-Corasick automata from patterns.
@@ -42,18 +42,20 @@ func (b *Builder) Build(patterns []Pattern) (*AhoCorasick, error) {
 }
 
 // buildTrie inserts all patterns into the trie.
-// Each pattern's text is converted to lowercase for case-insensitive matching.
+// Each pattern's text is folded with ASCII case-insensitive matching.
 func (b *Builder) buildTrie(ac *AhoCorasick) {
 	for patternIdx, pattern := range ac.patterns {
-		// Skip empty patterns - they would match at every position
+		// A prepared empty pattern represents an explicit wildcard. Keep it
+		// outside state outputs so it produces one bounded result per input.
 		if pattern.Text == "" {
+			ac.emptyPatterns = append(ac.emptyPatterns, patternIdx)
 			continue
 		}
 
 		currentState := 0
 
-		// Convert pattern to lowercase for case-insensitive matching
-		textLower := strings.ToLower(pattern.Text)
+		// Fold ASCII case without changing non-ASCII bytes
+		textLower := filtering.FoldASCII(pattern.Text)
 
 		// Follow/create path for this pattern
 		for _, char := range []byte(textLower) {

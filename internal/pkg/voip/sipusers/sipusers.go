@@ -1,6 +1,7 @@
 package sipusers
 
 import (
+	"fmt"
 	"strings"
 	"sync"
 
@@ -8,6 +9,7 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/filtering"
+	"github.com/endorses/lippycat/internal/pkg/logger"
 )
 
 // SipUser represents a surveilled SIP user with optional expiration
@@ -20,6 +22,7 @@ type parsedPattern struct {
 	original    string                // Original pattern from user
 	pattern     string                // Parsed pattern (wildcards stripped)
 	patternType filtering.PatternType // Type of matching (prefix, suffix, contains)
+	phone       bool                  // Canonical numeric pattern, separate from raw SIP identities.
 }
 
 var (
@@ -30,7 +33,22 @@ var (
 	muSu           sync.Mutex
 )
 
+// AddSipUser preserves the legacy API; active command frontdoors use the checked
+// variant so a rejected selector prevents capture startup.
 func AddSipUser(username string, newSipUser *SipUser) {
+	if err := AddSipUserChecked(username, newSipUser); err != nil {
+		logger.Error("Rejected SIP user pattern", "error", err)
+	}
+}
+
+func AddSipUserChecked(username string, newSipUser *SipUser) error {
+	if newSipUser == nil {
+		return fmt.Errorf("SIP user metadata is required")
+	}
+	normalizedUsername, err := normalizeConfiguredSipPattern(username)
+	if err != nil {
+		return err
+	}
 	muSu.Lock()
 	defer muSu.Unlock()
 	_, exists := sipUserMap[username]
@@ -38,60 +56,59 @@ func AddSipUser(username string, newSipUser *SipUser) {
 		su := &SipUser{ExpirationDate: newSipUser.ExpirationDate}
 		sipUserMap[username] = su
 
-		// Normalize phone number patterns (e.g., +49123456789 → 49123456789)
-		// This allows users to input phone numbers in various formats
-		normalizedUsername := normalizeIfPhoneNumber(username)
-
 		// Parse the pattern for wildcard support
 		pattern, patternType := filtering.ParsePattern(normalizedUsername)
+		_, phoneErr := filtering.CanonicalizePhonePattern(username)
 		parsedPatterns[username] = parsedPattern{
 			original:    username,
 			pattern:     pattern,
 			patternType: patternType,
+			phone:       phoneErr == nil && username != "*",
 		}
 	}
+	return nil
 }
 
 // normalizeIfPhoneNumber normalizes the input if it looks like a phone number.
 // Returns the original input if it appears to be a SIP username (contains letters).
 func normalizeIfPhoneNumber(input string) string {
-	// tel: URIs are always phone numbers
-	if strings.HasPrefix(input, "tel:") {
-		return filtering.NormalizePhonePattern(input)
+	normalized, err := normalizeConfiguredSipPattern(input)
+	if err != nil {
+		return input
 	}
+	return normalized
+}
 
-	// Strip wildcards for detection
-	working := strings.TrimPrefix(input, "*")
-	working = strings.TrimSuffix(working, "*")
-
-	// Strip common phone number prefixes for detection
-	working = strings.TrimPrefix(working, "+")
-	working = strings.TrimPrefix(working, "sip:")
-	working = strings.TrimPrefix(working, "sips:")
-
-	// If it has @ it's a SIP URI - extract user part for detection
-	if atIdx := strings.IndexByte(working, '@'); atIdx != -1 {
-		working = working[:atIdx]
+func normalizeConfiguredSipPattern(input string) (string, error) {
+	if err := filtering.ValidateSIPPattern(input); err != nil {
+		return "", err
 	}
-
-	// Check if remaining content is all digits (phone number)
-	isPhoneNumber := true
-	hasDigits := false
-	for _, r := range working {
-		if r >= '0' && r <= '9' {
-			hasDigits = true
-		} else if r != ' ' && r != '-' && r != '.' && r != '(' && r != ')' {
-			// Contains non-digit, non-separator character - likely a username
-			isPhoneNumber = false
+	working := strings.TrimSuffix(strings.TrimPrefix(input, "*"), "*")
+	lower := filtering.FoldASCII(working)
+	phone := strings.HasPrefix(lower, "tel:")
+	for _, prefix := range []string{"tel:", "sips:", "sip:"} {
+		if strings.HasPrefix(lower, prefix) {
+			working = working[len(prefix):]
 			break
 		}
 	}
-
-	if isPhoneNumber && hasDigits {
-		return filtering.NormalizePhonePattern(input)
+	if end := strings.IndexAny(working, "@;?"); end >= 0 {
+		working = working[:end]
 	}
-
-	return input
+	hasDigits, numeric := false, true
+	for i := 0; i < len(working); i++ {
+		switch ch := working[i]; {
+		case ch >= '0' && ch <= '9':
+			hasDigits = true
+		case ch == '+' || ch == ' ' || ch == '-' || ch == '.' || ch == '(' || ch == ')':
+		default:
+			numeric = false
+		}
+	}
+	if phone || hasDigits && numeric {
+		return filtering.CanonicalizePhonePattern(input)
+	}
+	return input, nil
 }
 
 func AddMultipleSipUsers(sipUsers map[string]*SipUser) {
@@ -153,7 +170,14 @@ func IsSurveiled(sipHeader string) bool {
 	// Match against all parsed patterns
 	for _, parsed := range parsedPatterns {
 		// Match using the appropriate pattern type (prefix, suffix, contains)
-		if filtering.Match(extractedUser, parsed.pattern, parsed.patternType) {
+		value := extractedUser
+		if parsed.phone {
+			value = filtering.NormalizeObservedPhone(value)
+			if value == "" {
+				continue
+			}
+		}
+		if filtering.Match(value, parsed.pattern, parsed.patternType) {
 			return true
 		}
 	}

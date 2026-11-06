@@ -342,8 +342,8 @@ Primary files: [application filter](../../internal/pkg/hunter/application_filter
 - [ ] Carry reconstructable selection evidence through memory/disk queues and applicable restart/replay. Revalidate at final transport admission, trim revoked IDs and require a surviving original match. Never convert ordinary local evidence into signed durable authority.
 - [ ] Prevent newly enabled predicates from selecting previously retained bytes or earlier parts of a reconstructed message. Preserve capture-policy boundaries through asynchronous callbacks.
 - [x] Return all matching IDs for overlapping CIDRs, duplicate exact addresses, normalized phones/fingerprints and mixed families. Keep direct and inherited attribution distinct and deduplicated.
-- [ ] Consolidate ASCII normalization and validation: SIP contains/prefix/suffix and escaped literal stars; whole-field domain/HTTP/email glob semantics; terminal-dot/host authority handling; phone schemes, international prefixes and punctuation; JA3/JA3S versus JA4 case rules.
-- [ ] Reject invalid patterns/escapes instead of reinterpretation, and preserve explicitly defined compound RADIUS AND semantics within ordinary selector OR composition.
+- [x] Consolidate ASCII normalization and validation: SIP contains/prefix/suffix and escaped literal stars; whole-field domain/HTTP/email glob semantics; terminal-dot/host authority handling; phone schemes, international prefixes and punctuation; JA3/JA3S versus JA4 case rules.
+- [x] Reject invalid patterns/escapes instead of reinterpretation, and preserve explicitly defined compound RADIUS AND semantics within ordinary selector OR composition.
 - [ ] Integrate applicable policy/lifetime checks with local tap publication, SIP/media/SMS buffers and processor-granted media; preserve independent direct selection under ambiguous inherited ownership.
 
 Verification:
@@ -6279,3 +6279,112 @@ existing event API draft is included. Required make checks pass the overlay
 through an explicit `GOFLAGS` make argument. CUDA link builds, privileged live
 capture and native Windows execution were not run. Task-owned temporary
 verification artifacts are removed after terminal checks.
+
+### Shared selector normalization and checked native patterns
+
+Whole-field glob matching now uses one ASCII byte comparison contract and
+correctly retries a repeated final segment after multiple stars. `GlobMatcher`'s
+exact index uses the same folding, so it cannot introduce Unicode aliases that
+the scalar matcher rejects. Reference-model tests cover 3751 short pattern/value
+pairs plus explicit repeated-tail and non-ASCII cases. Only `*` is special in
+this dialect; backslash and `?` remain literal bytes. DNS/SNI consumers share
+one helper that removes exactly one terminal root dot from pattern and observed
+name, rejects unavailable names, and preserves whole-field semantics.
+
+SIP identities retain contains/edge matching and the `\*` literal-star escape.
+Unknown/unfinished escapes, interior unescaped stars, blank patterns, control
+bytes and invalid UTF-8 are rejected. Parsing no longer substitutes a reserved
+NUL byte. Native sniff/tap SIP setup propagates checked validation failures.
+Sparse, dense, multimode and buffered matching fold ASCII only, preserving
+non-ASCII byte identities. Explicit prepared empty patterns from a valid `*`
+selector match once across algorithms, including the all-empty-input case;
+they cannot become per-byte duplicates. Named SIMD runtime tests cover those
+cases. The CUDA export/kernel/wrapper preserves the same representation and
+bounded result capacity without indexing an empty host buffer; CUDA runtime
+execution remains unverified.
+
+Phone configuration is validated before punctuation or URI metadata is removed.
+The checked canonicalizer handles numeric `tel:`/`sip:`/`sips:` forms, URI
+parameter/query suffixes, a leading plus, one international prefix and supported
+presentation punctuation. Parameter digits never join the selected number.
+Malformed text and prefixes that leave an empty or repeatedly prefixed number
+are rejected; valid canonical results are idempotent across the store, shared
+compiler and application matcher. The compatibility normalizer preserves invalid
+input rather than turning it into an empty selecting pattern.
+
+Phone wildcards match normalized nonempty observed numbers through a separate
+CPU matcher and named GPU automaton. Raw SIP-user predicates remain isolated:
+`49*` as a phone selector matches a `+49...` number, while the same raw SIP-user
+prefix does not. Plain numeric phone selectors retain the established optimized
+suffix matcher and its existing minimum length. Explicit `*digits*` retains
+contains semantics rather than accidentally becoming a plain suffix predicate;
+phone `*` cannot select an alphabetic-only identity, unrelated packet or media.
+Actual CPU/SIMD tests compare single/ID/proof/batch results across formatted
+observations and preserve both exact/wildcard matcher state and proofs on invalid
+replacement. GPU batch fallback also evaluates optimized exact-phone selectors
+when another GPU automaton is active.
+
+SIP URI extraction strips lower/upper/mixed-case `sip:` and `sips:` prefixes
+before matching without modifying the remaining identity bytes. HTTP matcher
+helpers reuse the completed-message canonical authority/origin-path views,
+including conflicting-authority rejection, numeric ports and equivalent IPv6
+forms. Managed URL case sensitivity and native local URL folding remain distinct.
+Email wildcard matching cannot select an unavailable address/subject. JA3/JA3S
+retain hexadecimal folding; JA4 remains exact and case-sensitive. Compound RADIUS
+criteria remain independent conjunctions within ordinary selector OR composition.
+
+Native HTTP/email/DNS/TLS command and capture/replay frontdoors validate resolved
+selectors before opening capture or output. HTTP singular flags and plural file
+lists now resolve together, rather than dropping the singular selector. Pattern
+files reject invalid control/encoding entries without returning a partial set;
+fingerprint files likewise reject an invalid alternative instead of silently
+removing it. HTTP/email status-code and other unrelated configuration behavior
+is unchanged. Legacy no-error content-filter constructors remain available;
+active frontdoors perform checked validation before calling them.
+
+Compatibility: formerly tolerated malformed SIP/phone configuration now fails
+validation rather than acquiring a different selecting meaning. Non-ASCII case
+variants no longer alias through Unicode folding; exact non-ASCII bytes remain
+usable where the protocol field permits them. Numeric wildcard selection now
+honors the existing documented international-format equivalence. No wire schema,
+durable format, dependency, resource default or delivery guarantee changes.
+
+HTTP authority and URL-pattern parsers now live in the shared filtering layer;
+the existing HTTP APIs delegate to them. Central managed validation therefore
+rejects invalid syntax before revision advancement, owner validation, persistence
+or subscriber publication. A real store/subscription regression proves rejected
+candidates leave durable bytes and effective policy unchanged, and a subsequent
+valid candidate still publishes its exact original pattern bytes. Valid signed
+policy bytes are not rewritten. Previously tolerated invalid stored HTTP rules
+now fail closed during loading/verification. Hostname patterns carrying a valid
+numeric port follow the same canonical host behavior as observed authorities,
+rather than being accepted by preflight but rejected by matching. Existing
+canonicalization, URL-case and allocation regressions remain applicable.
+
+The manual appendix separates SIP and whole-field glob dialects and documents
+normalization and rejection behavior in every configured language. This closes
+the normalization and invalid-pattern requirements above. Comprehensive atomic
+candidate rollback and tap's existing local protocol-content-filter application
+gap in phase 10 remain open. Capture-expression compilation still belongs to
+the separate open BPF publication requirement; this increment does not claim
+that malformed BPF is compiled before every hunter activation/replacement.
+Buffered linear result-offset conventions are unchanged; match-set parity does
+not claim to redesign those offsets.
+
+Final verification passes: `make test`, `make build-matrix`,
+`make verify-no-li`, the complete affected shared matcher/backend/protocol,
+hunter, processor-filtering, VoIP and command race suites, and the complete
+`all,li` processor race suite. Central durable publication is covered by
+`TestManagedHTTPValidationPrecedesPersistenceAndPublication`; normalized phone
+and raw SIP isolation by
+`TestPhoneObservedFormattingParityKeepsRawSIPUserSeparate`; explicit wildcard
+algorithm parity by `TestPhoneWildcardMatchesAcrossCPUAlgorithms`. Native
+invalid-configuration replay tests verify rejection before output creation.
+`make manual-check manual` passes with 6260 current translated messages per
+catalog and rendered paragraph/code review in English, Catalan and German.
+All authoritative Go checks use the committed event API overlay, passed to
+required make commands as an explicit `GOFLAGS` make argument. Neither existing
+event API draft is included. CUDA runtime/link qualification, privileged live
+capture and native Windows execution were not performed. Task-owned temporary
+verification artifacts are cleaned after terminal checks; the full plan remains
+active.

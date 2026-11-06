@@ -9,8 +9,8 @@ RADIUS filters, but structured RADIUS changes remain CLI/YAML-only.
 
 | Category      | Type               | Description                                      | Example Pattern                    |
 | ------------- | ------------------ | ------------------------------------------------ | ---------------------------------- |
-| **VoIP**      | `sip_user`         | SIP user/extension (glob)                        | `alicent@example.com`              |
-|               | `sip_uri`          | SIP URI (glob)                                   | `sip:*@example.com`                |
+| **VoIP**      | `sip_user`         | SIP user/extension (contains or edge wildcard)   | `alicent`                          |
+|               | `sip_uri`          | SIP URI (contains or edge wildcard)              | `*@example.com`                    |
 |               | `phone_number`     | Phone number (prefix/suffix)                     | `*456789`                          |
 |               | `call_id`          | SIP Call-ID                                      | `abc123@host`                      |
 |               | `codec`            | RTP codec                                        | `PCMU`                             |
@@ -40,6 +40,8 @@ requires the exact uppercase-hyphen convention with
 `calling-station-id-uppercase-hyphen-v1`. Inline filters use `--revision` and
 the `--radius-*` scope flags documented under
 [`lc set filter`](../part4-administration/cli-admin.md#set-filter-flags).
+
+Every criterion inside `radius_compound` must match (AND); separate ordinary selectors remain alternatives (OR).
 
 Compound filters use `lc set filter --file`. Every criterion revision must equal
 the enclosing filter revision; increment them together when changing criteria,
@@ -76,16 +78,27 @@ for distribution compatibility and scope isolation.
 
 ## Wildcard Patterns {#wildcard-patterns}
 
-String-based filters (SIP users, domains, SNI, hosts, email addresses) support wildcards for flexible matching:
+SIP user and URI selectors use contains matching by default, with optional edge wildcards:
 
-| Pattern     | Type     | Matches                  |
-| ----------- | -------- | ------------------------ |
-| `alicent`   | Contains | Substring match anywhere |
-| `*456789`   | Suffix   | Any prefix + `456789`    |
-| `alicent*`  | Prefix   | `alicent` + any suffix   |
-| `*alicent*` | Contains | Explicit contains        |
+| Pattern     | Type     | Matches                     |
+| ----------- | -------- | --------------------------- |
+| `alicent`   | Contains | Substring match anywhere    |
+| `*456789`   | Suffix   | Any prefix + `456789`       |
+| `alicent*`  | Prefix   | `alicent` + any suffix      |
+| `*alicent*` | Contains | Explicit contains           |
+| `\*alicent` | Contains | Literal `*alicent` anywhere |
 
-This is especially useful for phone numbers that appear in different formats (E.164, 00-prefix, tech prefixes like `*31#`).
+For SIP selectors, `\*` escapes a literal asterisk. Unknown or unfinished escapes, interior unescaped wildcards such as `ali*cent`, empty patterns and control characters are rejected before publication. A lone `*` explicitly selects every available identity. A technology-prefix selector such as `\*31#*` belongs to this SIP language, with the first star escaped as a literal.
+
+DNS domains, TLS SNI, email addresses and subjects, and HTTP host/path selectors use whole-field glob matching. Only `*` is a wildcard; it can match zero or more bytes at any position. An unadorned pattern is an exact match, so `example.com` does not match `www.example.com`, while `*.example.com` does. Repeated `*` characters have the same effect as one wildcard. Backslash and `?` are literal bytes in this glob language; they do not introduce an escape or a single-character wildcard.
+
+SIP identity, DNS/SNI, email glob and HTTP host comparisons fold only ASCII `A`–`Z` to `a`–`z`. Non-ASCII bytes remain exact: `Ä` and `ä` are different. DNS and SNI comparisons remove one terminal root dot from both the pattern and observed name. HTTP hosts also ignore a valid numeric port and one terminal dot, and equivalent IPv6 address spellings compare equally. An unavailable field cannot satisfy a positive selector.
+
+HTTP URL selectors match the complete escaped origin path and optional query without percent decoding. Remote `http_url` selectors preserve case; native local path filters retain their established case-insensitive matching. `?` is the literal query delimiter. Conflicting absolute-target and Host authorities make the positive host and path views unavailable. Invalid host authorities and origin-path patterns are rejected before managed storage or publication.
+
+JA3 and JA3S are exact hexadecimal fingerprints with ASCII case folding. JA4 matching is exact and case-sensitive; it does not inherit the domain glob or JA3 rules.
+
+Phone selectors are validated in their original form before canonicalization. They accept `tel:`, `sip:` and `sips:` forms, a leading `+`, one international prefix (`00` or `011`), spaces, hyphens, dots and balanced parentheses. Matching extracts the number and removes presentation punctuation and one international prefix: `tel:+49 (123) 456-789`, `0049123456789` and `sip:+49123456789@example.com` select the same digits. Plain digit patterns retain suffix matching. Edge wildcards are preserved: `*456789` is a suffix selector, `0049*` becomes the prefix selector `49*`, `*456789*` explicitly selects a contained digit sequence, and a lone `*` is an explicit wildcard. Empty or malformed numbers, interior wildcards, repeated international prefixes and unsupported characters such as `#` are rejected rather than being turned into a different valid selector.
 
 ## IMSI/IMEI Extraction {#imsiimei-extraction}
 

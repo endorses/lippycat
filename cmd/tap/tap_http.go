@@ -213,6 +213,10 @@ func runHTTPTap(cmd *cobra.Command, args []string) error {
 		logger.Info("Loaded keywords from file", "count", len(keywords), "file", httpTapKeywordsFile)
 	}
 
+	if err := http.ValidateConfiguredContentFilter(); err != nil {
+		return err
+	}
+
 	// Configure TLS decryption if specified
 	tlsKeylogPath := httpTapTLSKeylog
 	if tlsKeylogPath == "" {

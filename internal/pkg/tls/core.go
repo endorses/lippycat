@@ -46,6 +46,10 @@ func StartTLSSniffer(devices []pcaptypes.PcapInterface, filter string) {
 }
 
 func startTLSSniffer(devices []pcaptypes.PcapInterface, filter string, isOffline bool) {
+	if err := ValidateConfiguredContentFilter(); err != nil {
+		logger.Error("Invalid TLS content filter", "error", err)
+		return
+	}
 	err := withTLSPacketSink(func() error {
 		var consumeErr error
 		processor := func(ch <-chan capture.PacketInfo) {
@@ -70,6 +74,9 @@ func startTLSSniffer(devices []pcaptypes.PcapInterface, filter string, isOffline
 // consumeTLSPass creates analysis state for one capture pass and drains it
 // before returning. The output sink belongs to the surrounding replay session.
 func consumeTLSPass(parentCtx context.Context, packetChan <-chan capture.PacketInfo, kind pipeline.SourceKind) (err error) {
+	if err := ValidateConfiguredContentFilter(); err != nil {
+		return err
+	}
 	tlsTracker = nil
 	defer cleanup()
 	// Initialize parser
@@ -178,43 +185,9 @@ func processTLSEnvelope(env *pipeline.PacketEnvelope) {
 	}
 }
 
-// buildContentFilter creates a content filter from viper config.
+// buildContentFilter creates a filter after the configured policy preflight.
 func buildContentFilter() *ContentFilter {
-	config := ContentFilterConfig{}
-
-	// SNI pattern
-	if pattern := viper.GetString("tls.sni_pattern"); pattern != "" {
-		config.SNIPatterns = []string{pattern}
-	}
-	if patterns := viper.GetStringSlice("tls.sni_patterns"); len(patterns) > 0 {
-		config.SNIPatterns = append(config.SNIPatterns, patterns...)
-	}
-
-	// JA3 hashes
-	if hash := viper.GetString("tls.ja3"); hash != "" {
-		config.JA3Hashes = []string{hash}
-	}
-	if hashes := viper.GetStringSlice("tls.ja3_hashes"); len(hashes) > 0 {
-		config.JA3Hashes = append(config.JA3Hashes, hashes...)
-	}
-
-	// JA3S hashes
-	if hash := viper.GetString("tls.ja3s"); hash != "" {
-		config.JA3SHashes = []string{hash}
-	}
-	if hashes := viper.GetStringSlice("tls.ja3s_hashes"); len(hashes) > 0 {
-		config.JA3SHashes = append(config.JA3SHashes, hashes...)
-	}
-
-	// JA4 fingerprints
-	if fp := viper.GetString("tls.ja4"); fp != "" {
-		config.JA4Fingerprints = []string{fp}
-	}
-	if fps := viper.GetStringSlice("tls.ja4_fingerprints"); len(fps) > 0 {
-		config.JA4Fingerprints = append(config.JA4Fingerprints, fps...)
-	}
-
-	return NewContentFilter(config)
+	return NewContentFilter(contentFilterConfigFromViper(viper.GetViper()))
 }
 
 // cleanup releases resources.
@@ -343,6 +316,9 @@ func StartOfflineTLSSniffer(readFiles []string, filter string) {
 // StartOfflineTLSSnifferWithReplay retains output for the full replay session
 // and creates fresh protocol state for each pass.
 func StartOfflineTLSSnifferWithReplay(ctx context.Context, readFiles []string, filter string, opts capture.OfflineReplayOptions) error {
+	if err := ValidateConfiguredContentFilter(); err != nil {
+		return err
+	}
 	return withTLSPacketSink(func() error {
 		var replayErr error
 		openErr := capture.StartOfflineSnifferOrdered(readFiles, filter, func(devices []pcaptypes.PcapInterface, filter string) {

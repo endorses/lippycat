@@ -172,6 +172,9 @@ func resolveHunterHTTPConfig(v *viper.Viper, flags *pflag.FlagSet) (hunterHTTPCo
 		}
 	}
 	result.Content.CaptureBody = result.CaptureBody
+	if err := result.Content.Validate(); err != nil {
+		return result, err
+	}
 	return result, nil
 }
 

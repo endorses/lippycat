@@ -228,6 +228,10 @@ func runEmailTap(cmd *cobra.Command, args []string) error {
 		logger.Info("Loaded keywords from file", "count", len(keywords), "file", emailTapKeywordsFile)
 	}
 
+	if err := email.ValidateConfiguredContentFilter(); err != nil {
+		return err
+	}
+
 	// Determine protocol and ports
 	protocol := viper.GetString("email.protocol")
 	if protocol == "" {

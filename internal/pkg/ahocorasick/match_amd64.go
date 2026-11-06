@@ -20,14 +20,14 @@ func init() {
 // matchDense performs pattern matching using the dense automaton.
 // On amd64, this uses SIMD-accelerated lowercase conversion for inputs >= 32 bytes.
 func matchDense(d *DenseAhoCorasick, input []byte) []MatchResult {
-	if len(d.states) == 0 || len(input) == 0 {
+	if len(d.states) == 0 {
 		return nil
 	}
 
 	// Convert input to lowercase using SIMD when available
 	inputLower := toLowerSIMD(input)
 
-	var results []MatchResult
+	results := emptyPatternMatches(d.patterns, d.emptyPatterns, len(input))
 	currentState := int32(0)
 
 	for i, b := range inputLower {

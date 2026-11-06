@@ -82,12 +82,16 @@ func CompileSIPFilters(filters []*management.Filter) (*SIPMatcher, error) {
 		}
 		pattern := filter.Pattern
 		if filter.Type == management.FilterType_FILTER_PHONE_NUMBER {
-			pattern = NormalizePhonePattern(pattern)
+			var err error
+			pattern, err = CanonicalizePhonePattern(pattern)
+			if err != nil {
+				return nil, fmt.Errorf("%w: %w", ErrSIPFilter, err)
+			}
 		}
 		compiled.pattern, compiled.patternType = ParsePattern(pattern)
 		// Pre-fold patterns; Match's edge/contains semantics remain unchanged.
-		compiled.pattern = strings.Clone(strings.ToLower(compiled.pattern))
-		compiled.phoneSuffix = filter.Type == management.FilterType_FILTER_PHONE_NUMBER && compiled.patternType == PatternTypeContains && phonematcher.IsDigitsOnly(compiled.pattern)
+		compiled.pattern = strings.Clone(FoldASCII(compiled.pattern))
+		compiled.phoneSuffix = filter.Type == management.FilterType_FILTER_PHONE_NUMBER && compiled.patternType == PatternTypeContains && !strings.Contains(pattern, "*") && phonematcher.IsDigitsOnly(compiled.pattern)
 		switch filter.Type {
 		case management.FilterType_FILTER_IP_ADDRESS:
 			matcher.hasIP = true
@@ -148,16 +152,16 @@ func (matcher *SIPMatcher) Match(event sip.Event, sourceID string) ([]string, er
 	var users, uris, digits [6]string
 	for i, value := range identities {
 		uri := sip.URI(value)
-		users[i] = strings.ToLower(sip.User(uri))
-		digits[i] = phonematcher.NormalizeToDigits(users[i])
+		users[i] = FoldASCII(sip.User(uri))
+		digits[i] = NormalizeObservedPhone(users[i])
 		// Match the hunter's URI extraction: remove sip:/sips: without altering
 		// header parameters retained by the shared URI parser.
-		if strings.HasPrefix(uri, "sips:") {
+		if len(uri) >= 5 && FoldASCII(uri[:5]) == "sips:" {
 			uri = uri[5:]
-		} else if strings.HasPrefix(uri, "sip:") {
+		} else if len(uri) >= 4 && FoldASCII(uri[:4]) == "sip:" {
 			uri = uri[4:]
 		}
-		uris[i] = strings.ToLower(uri)
+		uris[i] = FoldASCII(uri)
 	}
 	var source, destination netip.Addr
 	if matcher.hasIP {
@@ -194,6 +198,8 @@ func (matcher *SIPMatcher) Match(event sip.Event, sourceID string) ([]string, er
 				}
 				if filter.phoneSuffix {
 					matched = len(digits[i]) >= phonematcher.DefaultMinLength && len(filter.pattern) >= phonematcher.DefaultMinLength && strings.HasSuffix(digits[i], filter.pattern)
+				} else if filter.kind == management.FilterType_FILTER_PHONE_NUMBER {
+					matched = digits[i] != "" && matchFoldedSIP(digits[i], filter.pattern, filter.patternType)
 				} else {
 					matched = matchFoldedSIP(user, filter.pattern, filter.patternType)
 				}

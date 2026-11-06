@@ -34,6 +34,9 @@ type DenseAhoCorasick struct {
 
 	// patternLengths stores the length of each pattern for offset calculation.
 	patternLengths []int
+
+	// emptyPatterns are handled once per input, outside state traversal.
+	emptyPatterns []int
 }
 
 // NewDenseAhoCorasick creates a new empty dense Aho-Corasick automaton.
@@ -53,6 +56,7 @@ func newDenseState() DenseState {
 
 // Build constructs the dense automaton from patterns.
 func (d *DenseAhoCorasick) Build(patterns []Pattern) error {
+	d.emptyPatterns = nil
 	d.patterns = make([]Pattern, len(patterns))
 	copy(d.patterns, patterns)
 	d.patternLengths = make([]int, len(patterns))
@@ -76,6 +80,7 @@ func (d *DenseAhoCorasick) Build(patterns []Pattern) error {
 func (d *DenseAhoCorasick) buildTrie() {
 	for patternIdx, pattern := range d.patterns {
 		if pattern.Text == "" {
+			d.emptyPatterns = append(d.emptyPatterns, patternIdx)
 			continue
 		}
 
@@ -217,12 +222,23 @@ func (d *DenseAhoCorasick) ExportStates() (transitions []int32, failure []int32,
 	for stateIdx, state := range d.states {
 		outputOffsets[stateIdx] = int32(totalOutputs)
 		totalOutputs += len(state.output)
+		if stateIdx == 0 {
+			totalOutputs += len(d.emptyPatterns)
+		}
 	}
 	outputOffsets[numStates] = int32(totalOutputs)
 
 	outputs = make([]int32, totalOutputs)
 	idx := 0
-	for _, state := range d.states {
+	for stateIdx, state := range d.states {
+		// GPU consumers read zero-length root outputs once before scanning bytes.
+		// Do not propagate them through failure states or multiply output storage.
+		if stateIdx == 0 {
+			for _, patternIdx := range d.emptyPatterns {
+				outputs[idx] = int32(patternIdx)
+				idx++
+			}
+		}
 		for _, patternIdx := range state.output {
 			outputs[idx] = int32(patternIdx)
 			idx++

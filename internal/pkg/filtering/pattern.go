@@ -1,7 +1,10 @@
 // Package filtering provides pattern matching utilities for SIP user and phone number filters.
 package filtering
 
-import "strings"
+import (
+	"strings"
+	"unicode/utf8"
+)
 
 // PatternType represents the type of pattern matching to perform.
 type PatternType int
@@ -33,40 +36,66 @@ func ParsePattern(input string) (pattern string, patternType PatternType) {
 		return "", PatternTypeContains
 	}
 
-	// First, handle escape sequences by replacing \* with a placeholder,
-	// then process wildcards, then restore the placeholder as literal *
-	const placeholder = "\x00" // NUL byte as placeholder (won't appear in user input)
-
-	// Replace escaped asterisks with placeholder
-	working := strings.ReplaceAll(input, `\*`, placeholder)
-
-	// Detect pattern type based on unescaped asterisks
-	hasLeadingWildcard := strings.HasPrefix(working, "*")
-	hasTrailingWildcard := strings.HasSuffix(working, "*")
-
+	// Decode literal stars without reserving an input byte as a placeholder.
+	// Managed and native configuration validate the dialect before parsing;
+	// this compatibility helper preserves other literal bytes unchanged.
+	var decoded strings.Builder
+	leading, trailing := false, false
+	for i := 0; i < len(input); i++ {
+		if input[i] == '\\' && i+1 < len(input) && input[i+1] == '*' {
+			decoded.WriteByte('*')
+			i++
+			continue
+		}
+		if input[i] == '*' {
+			leading = leading || i == 0
+			trailing = i == len(input)-1
+		}
+		decoded.WriteByte(input[i])
+	}
+	working := decoded.String()
 	switch {
-	case hasLeadingWildcard && hasTrailingWildcard:
-		// *pattern* -> contains (strip both)
+	case leading && trailing:
 		patternType = PatternTypeContains
-		working = strings.TrimPrefix(working, "*")
-		working = strings.TrimSuffix(working, "*")
-	case hasLeadingWildcard:
-		// *pattern -> suffix match
+	case leading:
 		patternType = PatternTypeSuffix
-		working = strings.TrimPrefix(working, "*")
-	case hasTrailingWildcard:
-		// pattern* -> prefix match
+	case trailing:
 		patternType = PatternTypePrefix
-		working = strings.TrimSuffix(working, "*")
 	default:
-		// no wildcards -> contains (backward compatible)
 		patternType = PatternTypeContains
 	}
+	if leading {
+		working = working[1:]
+	}
+	if trailing && len(working) > 0 {
+		working = working[:len(working)-1]
+	}
+	return working, patternType
+}
 
-	// Restore escaped asterisks as literal *
-	pattern = strings.ReplaceAll(working, placeholder, "*")
-
-	return pattern, patternType
+// ValidateSIPPattern checks the SIP identity contains/edge dialect. Only an
+// escaped asterisk is a literal escape; interior wildcards are not glob syntax.
+func ValidateSIPPattern(input string) error {
+	invalid := func() error { return &ValidationError{Field: "pattern", Message: "invalid SIP identity pattern"} }
+	if strings.TrimSpace(input) == "" || !utf8.ValidString(input) {
+		return invalid()
+	}
+	for i := 0; i < len(input); i++ {
+		if input[i] < 0x20 || input[i] == 0x7f {
+			return invalid()
+		}
+		if input[i] == '\\' {
+			if i+1 >= len(input) || input[i+1] != '*' {
+				return invalid()
+			}
+			i++
+			continue
+		}
+		if input[i] == '*' && (i != 0 && i != len(input)-1 || len(input) == 2 && input == "**") {
+			return invalid()
+		}
+	}
+	return nil
 }
 
 // NormalizePhonePattern normalizes a phone number pattern by:
@@ -83,101 +112,14 @@ func ParsePattern(input string) (pattern string, patternType PatternType) {
 //   - *456789       → *456789 (suffix match)
 //   - 0049*         → 49* (prefix match with normalized digits)
 //
-// The function returns the original pattern unchanged if it doesn't look
-// like a phone number (e.g., contains letters).
+// Invalid input is returned unchanged for compatibility. Authorization callers
+// must use CanonicalizePhonePattern and handle its validation error.
 func NormalizePhonePattern(pattern string) string {
-	if pattern == "" {
-		return ""
+	canonical, err := CanonicalizePhonePattern(pattern)
+	if err != nil {
+		return pattern // Compatibility callers must not reinterpret invalid text.
 	}
-
-	// Parse wildcards first
-	hasLeadingWildcard := strings.HasPrefix(pattern, "*")
-	hasTrailingWildcard := strings.HasSuffix(pattern, "*")
-
-	// Strip wildcards for processing
-	working := pattern
-	if hasLeadingWildcard {
-		working = strings.TrimPrefix(working, "*")
-	}
-	if hasTrailingWildcard {
-		working = strings.TrimSuffix(working, "*")
-	}
-
-	// Extract digits from the pattern (handles tel:, sip:, +, spaces, etc.)
-	digits := extractDigits(working)
-
-	// If no digits extracted or pattern has non-digit/non-wildcard chars that matter,
-	// return original (might be a username like "alice")
-	if digits == "" && working != "" {
-		return pattern
-	}
-
-	// Strip common international dialing prefixes
-	// Order matters: check longer prefixes first
-	switch {
-	case strings.HasPrefix(digits, "011"):
-		// North American international prefix (011 + country code)
-		digits = strings.TrimPrefix(digits, "011")
-	case strings.HasPrefix(digits, "00"):
-		// European/ITU international prefix (00 + country code)
-		digits = strings.TrimPrefix(digits, "00")
-	}
-
-	// Reconstruct with wildcards
-	if hasLeadingWildcard {
-		digits = "*" + digits
-	}
-	if hasTrailingWildcard {
-		digits = digits + "*"
-	}
-
-	return digits
-}
-
-// extractDigits extracts only digit characters from a string.
-// Handles common phone number formats:
-//   - tel:+49123456789 → 49123456789
-//   - sip:+49123456789@domain.com → 49123456789
-//   - +49 123 456 789 → 49123456789
-func extractDigits(input string) string {
-	if input == "" {
-		return ""
-	}
-
-	// Strip common URI prefixes
-	s := input
-	if idx := strings.Index(s, "tel:"); idx != -1 {
-		s = s[idx+4:]
-	} else if idx := strings.Index(s, "sip:"); idx != -1 {
-		s = s[idx+4:]
-	} else if idx := strings.Index(s, "sips:"); idx != -1 {
-		s = s[idx+5:]
-	}
-
-	// Strip domain part (everything after @)
-	if atIdx := strings.IndexByte(s, '@'); atIdx != -1 {
-		s = s[:atIdx]
-	}
-
-	// Strip URI parameters (everything after ; or ?)
-	if semiIdx := strings.IndexByte(s, ';'); semiIdx != -1 {
-		s = s[:semiIdx]
-	}
-	if qIdx := strings.IndexByte(s, '?'); qIdx != -1 {
-		s = s[:qIdx]
-	}
-
-	// Extract only digits
-	var result strings.Builder
-	result.Grow(len(s))
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if c >= '0' && c <= '9' {
-			result.WriteByte(c)
-		}
-	}
-
-	return result.String()
+	return canonical
 }
 
 // Match checks if the given value matches the pattern according to the pattern type.
@@ -187,8 +129,8 @@ func Match(value, pattern string, patternType PatternType) bool {
 		return true // Empty pattern matches everything
 	}
 
-	valueLower := strings.ToLower(value)
-	patternLower := strings.ToLower(pattern)
+	valueLower := FoldASCII(value)
+	patternLower := FoldASCII(pattern)
 
 	switch patternType {
 	case PatternTypePrefix:

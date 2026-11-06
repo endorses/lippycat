@@ -90,6 +90,10 @@ func StartHTTPSniffer(devices []pcaptypes.PcapInterface, filter string) {
 }
 
 func startHTTPSniffer(devices []pcaptypes.PcapInterface, filter string, isOffline bool) {
+	if err := ValidateConfiguredContentFilter(); err != nil {
+		logger.Error("Invalid HTTP content filter", "error", err)
+		return
+	}
 	err := withHTTPPacketSink(func() error {
 		var consumeErr error
 		processor := func(ch <-chan capture.PacketInfo) {
@@ -114,6 +118,9 @@ func startHTTPSniffer(devices []pcaptypes.PcapInterface, filter string, isOfflin
 // consumeHTTPPass creates analysis state for one capture pass and drains it
 // before returning. The output sink belongs to the surrounding replay session.
 func consumeHTTPPass(parentCtx context.Context, packetChan <-chan capture.PacketInfo, kind pipeline.SourceKind) (err error) {
+	if err := ValidateConfiguredContentFilter(); err != nil {
+		return err
+	}
 	httpTracker = nil
 	httpContentFilter = nil
 	defer cleanup()
@@ -247,20 +254,6 @@ func processHTTPEnvelope(env *pipeline.PacketEnvelope, asm *pipeline.ReassemblyE
 	}
 }
 
-// buildContentFilterConfig builds content filter config from viper.
-func buildContentFilterConfig() ContentFilterConfig {
-	return ContentFilterConfig{
-		HostPatterns:        viper.GetStringSlice("http.host_patterns"),
-		URLPatterns:         viper.GetStringSlice("http.url_patterns"),
-		Methods:             viper.GetStringSlice("http.methods"),
-		StatusCodes:         viper.GetStringSlice("http.status_codes"),
-		UserAgentPatterns:   viper.GetStringSlice("http.user_agent_patterns"),
-		ContentTypePatterns: viper.GetStringSlice("http.content_type_patterns"),
-		Keywords:            viper.GetStringSlice("http.keywords"),
-		CaptureBody:         viper.GetBool("http.capture_body"),
-	}
-}
-
 // hasFilters returns true if any filters are configured.
 func (c ContentFilterConfig) hasFilters() bool {
 	return len(c.HostPatterns) > 0 ||
@@ -345,6 +338,9 @@ func StartOfflineHTTPSniffer(readFiles []string, filter string) {
 // StartOfflineHTTPSnifferWithReplay retains output for the full replay session
 // and creates fresh protocol state for each pass.
 func StartOfflineHTTPSnifferWithReplay(ctx context.Context, readFiles []string, filter string, opts capture.OfflineReplayOptions) error {
+	if err := ValidateConfiguredContentFilter(); err != nil {
+		return err
+	}
 	return withHTTPPacketSink(func() error {
 		var replayErr error
 		openErr := capture.StartOfflineSnifferOrdered(readFiles, filter, func(devices []pcaptypes.PcapInterface, filter string) {

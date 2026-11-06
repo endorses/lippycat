@@ -250,12 +250,9 @@ func TestAhoCorasick_EmptyPattern(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	// Empty pattern should match at every position, but our implementation
-	// only outputs when we traverse states, so empty patterns match once.
+	// An explicit prepared wildcard matches once, without per-byte expansion.
 	results := ac.Match([]byte("hello"))
-	// Empty string pattern creates no states beyond root
-	// This behavior is acceptable - empty patterns are edge cases
-	assert.Empty(t, results)
+	assert.Equal(t, []MatchResult{{PatternID: 1, PatternIndex: 0, Offset: 0}}, results)
 }
 
 func TestAhoCorasick_EmptyInput(t *testing.T) {

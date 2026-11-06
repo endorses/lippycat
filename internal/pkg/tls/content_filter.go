@@ -3,6 +3,7 @@
 package tls
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/endorses/lippycat/internal/pkg/filtering"
@@ -77,7 +78,7 @@ func (cf *ContentFilter) Match(metadata *types.TLSMetadata) bool {
 
 	// Check SNI patterns (for ClientHello)
 	if len(cf.sniPatterns) > 0 && metadata.SNI != "" {
-		if filtering.MatchAnyGlob(cf.sniPatterns, metadata.SNI) {
+		if filtering.MatchAnyDomainGlob(cf.sniPatterns, metadata.SNI) {
 			return true
 		}
 	}
@@ -111,7 +112,7 @@ func (cf *ContentFilter) MatchSNI(sni string) bool {
 	if len(cf.sniPatterns) == 0 {
 		return true
 	}
-	return filtering.MatchAnyGlob(cf.sniPatterns, sni)
+	return filtering.MatchAnyDomainGlob(cf.sniPatterns, sni)
 }
 
 // MatchJA3 checks if the JA3 fingerprint matches.
@@ -154,9 +155,10 @@ func LoadJA3HashesFromFile(filename string) ([]string, error) {
 	var hashes []string
 	for _, h := range patterns {
 		h = strings.ToLower(strings.TrimSpace(h))
-		if IsValidJA3Hash(h) {
-			hashes = append(hashes, h)
+		if !IsValidJA3Hash(h) {
+			return nil, fmt.Errorf("invalid JA3/JA3S fingerprint in pattern file")
 		}
+		hashes = append(hashes, h)
 	}
 	return hashes, nil
 }
@@ -177,9 +179,10 @@ func LoadJA4FingerprintsFromFile(filename string) ([]string, error) {
 	var fingerprints []string
 	for _, fp := range patterns {
 		fp = strings.TrimSpace(fp)
-		if IsValidJA4Fingerprint(fp) {
-			fingerprints = append(fingerprints, fp)
+		if !IsValidJA4Fingerprint(fp) {
+			return nil, fmt.Errorf("invalid JA4 fingerprint in pattern file")
 		}
+		fingerprints = append(fingerprints, fp)
 	}
 	return fingerprints, nil
 }

@@ -51,6 +51,9 @@ func TestApplicationMatcherSnapshotCannotAttributeOldPatternsToNewIDs(t *testing
 				if family.kind == management.FilterType_FILTER_SIP_URI {
 					matcher = af.sipURIMatcher
 				}
+				if family.kind == management.FilterType_FILTER_PHONE_NUMBER {
+					matcher = af.phoneACMatcher
+				}
 				require.Equal(t, ahocorasick.AlgorithmAhoCorasick, matcher.GetSelectedAlgorithm(), "precondition: an existing automaton must be replaced")
 				next := &management.Filter{Id: "new-ID", Enabled: true, Type: family.kind, Pattern: family.newPattern}
 				require.NoError(t, af.UpdateFiltersChecked([]*management.Filter{fixed, next}))

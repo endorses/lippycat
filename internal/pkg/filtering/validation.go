@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/endorses/lippycat/api/gen/management"
 )
@@ -105,15 +106,29 @@ func ValidatePattern(filterType management.FilterType, pattern string) error {
 		return ValidateJA3SPattern(pattern)
 	case management.FilterType_FILTER_TLS_JA4:
 		return ValidateJA4Pattern(pattern)
-	case management.FilterType_FILTER_DNS_DOMAIN,
-		management.FilterType_FILTER_TLS_SNI,
-		management.FilterType_FILTER_HTTP_HOST,
-		management.FilterType_FILTER_HTTP_URL,
-		management.FilterType_FILTER_EMAIL_ADDRESS,
-		management.FilterType_FILTER_EMAIL_SUBJECT,
-		management.FilterType_FILTER_SIP_USER,
-		management.FilterType_FILTER_SIP_URI:
+	case management.FilterType_FILTER_DNS_DOMAIN, management.FilterType_FILTER_TLS_SNI:
+		return ValidateDomainPattern(pattern)
+	case management.FilterType_FILTER_HTTP_HOST:
+		if err := ValidateGlobPattern(pattern); err != nil {
+			return err
+		}
+		if _, valid := CanonicalSelectionHost(pattern, true); !valid {
+			return &ValidationError{Field: "pattern", Message: "invalid HTTP host authority pattern"}
+		}
+		return nil
+	case management.FilterType_FILTER_HTTP_URL:
+		if err := ValidateGlobPattern(pattern); err != nil {
+			return err
+		}
+		if !ValidSelectionURLPattern(pattern) {
+			return &ValidationError{Field: "pattern", Message: "invalid HTTP origin-path pattern"}
+		}
+		return nil
+	case management.FilterType_FILTER_EMAIL_ADDRESS,
+		management.FilterType_FILTER_EMAIL_SUBJECT:
 		return ValidateGlobPattern(pattern)
+	case management.FilterType_FILTER_SIP_USER, management.FilterType_FILTER_SIP_URI:
+		return ValidateSIPPattern(pattern)
 	case management.FilterType_FILTER_IP_ADDRESS:
 		return ValidateIPPattern(pattern)
 	case management.FilterType_FILTER_PHONE_NUMBER:
@@ -173,20 +188,32 @@ func ValidateJA4Pattern(pattern string) error {
 // Ensures the pattern has valid wildcard syntax.
 func ValidateGlobPattern(pattern string) error {
 	// Empty pattern is invalid
-	if strings.TrimSpace(pattern) == "" {
+	if strings.TrimSpace(pattern) == "" || !utf8.ValidString(pattern) {
 		return &ValidationError{
 			Field:   "pattern",
-			Message: "glob pattern cannot be empty or whitespace",
+			Message: "glob pattern must be nonempty valid UTF-8",
 		}
 	}
 
-	// Check for invalid wildcard sequences
-	if strings.Contains(pattern, "**") {
-		// Double wildcards are allowed (treated as single) but warn-worthy
-		// We allow this for now as it's not harmful
+	for i := 0; i < len(pattern); i++ {
+		if pattern[i] < 0x20 || pattern[i] == 0x7f {
+			return &ValidationError{Field: "pattern", Message: "glob pattern contains a control byte"}
+		}
 	}
+	// Only '*' is special; backslash and '?' are literal bytes, not escapes.
 
-	// Pattern is valid - glob matching is lenient
+	return nil
+}
+
+// ValidateDomainPattern accepts whole-field globs with one optional terminal
+// root dot. The root alone is not an available selecting hostname.
+func ValidateDomainPattern(pattern string) error {
+	if err := ValidateGlobPattern(pattern); err != nil {
+		return err
+	}
+	if strings.TrimSuffix(pattern, ".") == "" {
+		return &ValidationError{Field: "pattern", Message: "domain pattern has no selecting hostname"}
+	}
 	return nil
 }
 
@@ -232,26 +259,6 @@ func ValidateIPPattern(pattern string) error {
 // ValidatePhonePattern validates a phone number pattern.
 // Phone patterns support wildcards and must contain at least some digits.
 func ValidatePhonePattern(pattern string) error {
-	pattern = strings.TrimSpace(pattern)
-	if pattern == "" {
-		return &ValidationError{Field: "pattern", Message: "phone pattern cannot be empty"}
-	}
-
-	// Check that it contains at least some digits or is a pure wildcard
-	hasDigit := false
-	for _, r := range pattern {
-		if r >= '0' && r <= '9' {
-			hasDigit = true
-			break
-		}
-	}
-
-	if !hasDigit && !strings.Contains(pattern, "*") {
-		return &ValidationError{
-			Field:   "pattern",
-			Message: "phone pattern must contain digits or wildcards",
-		}
-	}
-
-	return nil
+	_, err := CanonicalizePhonePattern(pattern)
+	return err
 }

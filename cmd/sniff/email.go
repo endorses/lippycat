@@ -283,6 +283,10 @@ func emailHandler(cmd *cobra.Command, args []string) error {
 		logger.Info("Loaded keywords from file", "count", len(keywords), "file", emailKeywordsFile)
 	}
 
+	if err := email.ValidateConfiguredContentFilter(); err != nil {
+		return err
+	}
+
 	protocol := viper.GetString("email.protocol")
 	if protocol == "" {
 		protocol = "all"

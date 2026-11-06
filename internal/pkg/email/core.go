@@ -141,6 +141,10 @@ func StartEmailSniffer(devices []pcaptypes.PcapInterface, filter string) {
 }
 
 func startEmailSniffer(devices []pcaptypes.PcapInterface, filter string, isOffline bool) {
+	if err := ValidateConfiguredContentFilter(); err != nil {
+		logger.Error("Invalid Email content filter", "error", err)
+		return
+	}
 	err := withEmailPacketSink(func() error {
 		var consumeErr error
 		processor := func(ch <-chan capture.PacketInfo) {
@@ -165,6 +169,9 @@ func startEmailSniffer(devices []pcaptypes.PcapInterface, filter string, isOffli
 // consumeEmailPass creates analysis state for one capture pass and drains it
 // before returning. The output sink belongs to the surrounding replay session.
 func consumeEmailPass(parentCtx context.Context, packetChan <-chan capture.PacketInfo, kind pipeline.SourceKind) (err error) {
+	if err := ValidateConfiguredContentFilter(); err != nil {
+		return err
+	}
 	emailParser, imapParser, pop3Parser = nil, nil, nil
 	emailTracker, imapTracker, pop3Tracker = nil, nil, nil
 	smtpFactory, imapFactory, pop3Factory = nil, nil, nil
@@ -462,6 +469,9 @@ func StartOfflineEmailSniffer(readFiles []string, filter string) {
 // StartOfflineEmailSnifferWithReplay retains output for the full replay session
 // and creates fresh protocol state for each pass.
 func StartOfflineEmailSnifferWithReplay(ctx context.Context, readFiles []string, filter string, opts capture.OfflineReplayOptions) error {
+	if err := ValidateConfiguredContentFilter(); err != nil {
+		return err
+	}
 	return withEmailPacketSink(func() error {
 		var replayErr error
 		openErr := capture.StartOfflineSnifferOrdered(readFiles, filter, func(devices []pcaptypes.PcapInterface, filter string) {
@@ -504,58 +514,6 @@ func printStatistics() {
 		fmt.Printf("  Messages deleted: %d\n", stats.TotalMessagesDeleted)
 		fmt.Printf("  Bytes transferred: %d\n", stats.TotalBytesTransferred)
 	}
-}
-
-// buildContentFilterConfig builds a ContentFilterConfig from viper configuration.
-func buildContentFilterConfig() ContentFilterConfig {
-	config := ContentFilterConfig{}
-
-	// Load single patterns from viper
-	if pattern := viper.GetString("email.address_pattern"); pattern != "" {
-		config.AddressPatterns = []string{pattern}
-	}
-	if pattern := viper.GetString("email.sender_pattern"); pattern != "" {
-		config.SenderPatterns = []string{pattern}
-	}
-	if pattern := viper.GetString("email.recipient_pattern"); pattern != "" {
-		config.RecipientPatterns = []string{pattern}
-	}
-	if pattern := viper.GetString("email.subject_pattern"); pattern != "" {
-		config.SubjectPatterns = []string{pattern}
-	}
-	if pattern := viper.GetString("email.mailbox_pattern"); pattern != "" {
-		config.MailboxPatterns = []string{pattern}
-	}
-	if pattern := viper.GetString("email.command_pattern"); pattern != "" {
-		config.CommandPatterns = []string{pattern}
-	}
-
-	// Append patterns loaded from files
-	if patterns := viper.GetStringSlice("email.address_patterns"); len(patterns) > 0 {
-		config.AddressPatterns = append(config.AddressPatterns, patterns...)
-	}
-	if patterns := viper.GetStringSlice("email.sender_patterns"); len(patterns) > 0 {
-		config.SenderPatterns = append(config.SenderPatterns, patterns...)
-	}
-	if patterns := viper.GetStringSlice("email.recipient_patterns"); len(patterns) > 0 {
-		config.RecipientPatterns = append(config.RecipientPatterns, patterns...)
-	}
-	if patterns := viper.GetStringSlice("email.subject_patterns"); len(patterns) > 0 {
-		config.SubjectPatterns = append(config.SubjectPatterns, patterns...)
-	}
-	if patterns := viper.GetStringSlice("email.mailbox_patterns"); len(patterns) > 0 {
-		config.MailboxPatterns = append(config.MailboxPatterns, patterns...)
-	}
-	if patterns := viper.GetStringSlice("email.command_patterns"); len(patterns) > 0 {
-		config.CommandPatterns = append(config.CommandPatterns, patterns...)
-	}
-
-	// Load keywords for Aho-Corasick matching
-	if keywords := viper.GetStringSlice("email.keywords"); len(keywords) > 0 {
-		config.Keywords = keywords
-	}
-
-	return config
 }
 
 // hasPatterns returns true if any patterns are configured.

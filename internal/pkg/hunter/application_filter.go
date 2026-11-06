@@ -59,22 +59,24 @@ type ApplicationFilter struct {
 	sourceID          string
 	policyPublished   bool
 
-	radiusFilters  []radiusApplicationFilter
-	gpuAccel       *gpuaccel.GPUAccelerator
-	detector       *detector.Detector // Protocol detector for accurate protocol detection
-	config         *gpuaccel.GPUConfig
-	sipUsers       []parsedFilter    // Parsed SIP user patterns (user part only, suffix matching)
-	sipURIs        []parsedFilter    // Parsed SIP URI patterns (user@domain, exact/contains matching)
-	phoneNumbers   []parsedFilter    // Parsed phone number patterns
-	ipAddresses    []string          // IP addresses as strings (for display/logging)
-	imsiFilters    map[string]string // IMSI (15 digits) -> filter ID
-	imeiFilters    map[string]string // IMEI (15 digits) -> filter ID
-	patterns       []gpuaccel.GPUPattern
-	acPatterns     []ahocorasick.Pattern        // AC patterns for GPU backend (SIP users only)
-	acMatcher      *ahocorasick.BufferedMatcher // Aho-Corasick matcher for SIP user matching (alphanumeric)
-	phoneMatcher   *phonematcher.Matcher        // Bloom+hash matcher for phone numbers (LI-optimized)
-	sipURIPatterns []ahocorasick.Pattern        // AC patterns for SIPURI matching (user@domain)
-	sipURIMatcher  *ahocorasick.BufferedMatcher // Separate Aho-Corasick matcher for SIPURI matching
+	radiusFilters   []radiusApplicationFilter
+	gpuAccel        *gpuaccel.GPUAccelerator
+	detector        *detector.Detector // Protocol detector for accurate protocol detection
+	config          *gpuaccel.GPUConfig
+	sipUsers        []parsedFilter    // Parsed SIP user patterns (user part only, suffix matching)
+	sipURIs         []parsedFilter    // Parsed SIP URI patterns (user@domain, exact/contains matching)
+	phoneNumbers    []parsedFilter    // Parsed phone number patterns
+	ipAddresses     []string          // IP addresses as strings (for display/logging)
+	imsiFilters     map[string]string // IMSI (15 digits) -> filter ID
+	imeiFilters     map[string]string // IMEI (15 digits) -> filter ID
+	patterns        []gpuaccel.GPUPattern
+	acPatterns      []ahocorasick.Pattern        // AC patterns for GPU backend (SIP users only)
+	acMatcher       *ahocorasick.BufferedMatcher // Aho-Corasick matcher for SIP user matching (alphanumeric)
+	phoneACPatterns []ahocorasick.Pattern
+	phoneACMatcher  *ahocorasick.BufferedMatcher
+	phoneMatcher    *phonematcher.Matcher        // Bloom+hash matcher for phone numbers (LI-optimized)
+	sipURIPatterns  []ahocorasick.Pattern        // AC patterns for SIPURI matching (user@domain)
+	sipURIMatcher   *ahocorasick.BufferedMatcher // Separate Aho-Corasick matcher for SIPURI matching
 
 	// Protocol-specific matchers
 	dnsMatcher   *filter.DNSMatcher   // DNS domain pattern matcher
@@ -83,9 +85,10 @@ type ApplicationFilter struct {
 	tlsParser    *tls.Parser          // TLS handshake parser for metadata extraction
 
 	// Filter ID mappings for LI correlation
-	acPatternToFilterID     map[int]string      // AC pattern ID -> filter ID (for SIPUser/PhoneNumber AC patterns)
-	phoneNumberToFilterID   map[string][]string // Normalized phone number -> filter IDs (for PhoneNumberMatcher)
-	sipURIPatternToFilterID map[int]string      // SIPURI AC pattern ID -> filter ID
+	phoneACPatternToFilterID map[int]string
+	acPatternToFilterID      map[int]string      // Raw SIP user AC pattern ID -> filter ID
+	phoneNumberToFilterID    map[string][]string // Normalized phone number -> filter IDs (for PhoneNumberMatcher)
+	sipURIPatternToFilterID  map[int]string      // SIPURI AC pattern ID -> filter ID
 
 	// IP filter data structures for O(1) exact matching and O(prefix) CIDR matching
 	exactIPv4      map[netip.Addr][]string       // Hash map for O(1) exact IPv4 lookup (value = filter IDs)
@@ -96,7 +99,8 @@ type ApplicationFilter struct {
 
 	mu                             sync.RWMutex
 	enabled                        bool
-	gpuACBuilt                     bool // Whether GPU has default (SIPUser+PhoneNumber) AC automaton built
+	gpuPhoneACBuilt                bool
+	gpuACBuilt                     bool // Whether GPU has the raw SIP user automaton built
 	gpuSIPURIACBuilt               bool // Whether GPU has SIPURI AC automaton built
 	selectionFingerprints          map[string][32]byte
 	selectionDefinitions           map[string][32]byte
@@ -138,35 +142,37 @@ func NewApplicationFilterWithLimits(config *gpuaccel.GPUConfig, limits detector.
 	}
 
 	af := &ApplicationFilter{
-		config:                  config,
-		detector:                protocolDetector, // Use the validated shared detector.
-		sipUsers:                make([]parsedFilter, 0),
-		sipURIs:                 make([]parsedFilter, 0),
-		phoneNumbers:            make([]parsedFilter, 0),
-		ipAddresses:             make([]string, 0),
-		imsiFilters:             make(map[string]string),
-		imeiFilters:             make(map[string]string),
-		patterns:                make([]gpuaccel.GPUPattern, 0),
-		acPatterns:              make([]ahocorasick.Pattern, 0),
-		acMatcher:               ahocorasick.NewBufferedMatcherWithAlgorithm(acAlgorithm), // Aho-Corasick for SIP users
-		phoneMatcher:            phonematcher.New(),                                       // Bloom+hash for phone numbers (LI-optimized)
-		sipURIPatterns:          make([]ahocorasick.Pattern, 0),
-		sipURIMatcher:           ahocorasick.NewBufferedMatcherWithAlgorithm(acAlgorithm), // Separate AC for SIPURI
-		dnsMatcher:              filter.NewDNSMatcher(),                                   // DNS domain matcher
-		emailMatcher:            filter.NewEmailMatcher(),                                 // Email address/subject matcher
-		tlsMatcher:              filter.NewTLSMatcher(),                                   // TLS SNI/JA3/JA3S/JA4 matcher
-		tlsParser:               tls.NewParser(),                                          // TLS handshake parser
-		acPatternToFilterID:     make(map[int]string),
-		phoneNumberToFilterID:   make(map[string][]string),
-		sipURIPatternToFilterID: make(map[int]string),
-		exactIPv4:               make(map[netip.Addr][]string),
-		exactIPv6:               make(map[netip.Addr][]string),
-		cidrTreeV4:              generics_tree.NewTreeV4[string](),
-		cidrTreeV6:              generics_tree.NewTreeV6[string](),
-		hasCIDRFilters:          false,
-		enabled:                 config != nil && config.Enabled,
-		gpuACBuilt:              false,
-		noFilterPolicy:          NoFilterPolicyDeny,
+		config:                   config,
+		detector:                 protocolDetector, // Use the validated shared detector.
+		sipUsers:                 make([]parsedFilter, 0),
+		sipURIs:                  make([]parsedFilter, 0),
+		phoneNumbers:             make([]parsedFilter, 0),
+		ipAddresses:              make([]string, 0),
+		imsiFilters:              make(map[string]string),
+		imeiFilters:              make(map[string]string),
+		patterns:                 make([]gpuaccel.GPUPattern, 0),
+		acPatterns:               make([]ahocorasick.Pattern, 0),
+		acMatcher:                ahocorasick.NewBufferedMatcherWithAlgorithm(acAlgorithm), // Aho-Corasick for SIP users
+		phoneACMatcher:           ahocorasick.NewBufferedMatcherWithAlgorithm(acAlgorithm),
+		phoneMatcher:             phonematcher.New(), // Bloom+hash for phone numbers (LI-optimized)
+		sipURIPatterns:           make([]ahocorasick.Pattern, 0),
+		sipURIMatcher:            ahocorasick.NewBufferedMatcherWithAlgorithm(acAlgorithm), // Separate AC for SIPURI
+		dnsMatcher:               filter.NewDNSMatcher(),                                   // DNS domain matcher
+		emailMatcher:             filter.NewEmailMatcher(),                                 // Email address/subject matcher
+		tlsMatcher:               filter.NewTLSMatcher(),                                   // TLS SNI/JA3/JA3S/JA4 matcher
+		tlsParser:                tls.NewParser(),                                          // TLS handshake parser
+		phoneACPatternToFilterID: make(map[int]string),
+		acPatternToFilterID:      make(map[int]string),
+		phoneNumberToFilterID:    make(map[string][]string),
+		sipURIPatternToFilterID:  make(map[int]string),
+		exactIPv4:                make(map[netip.Addr][]string),
+		exactIPv6:                make(map[netip.Addr][]string),
+		cidrTreeV4:               generics_tree.NewTreeV4[string](),
+		cidrTreeV6:               generics_tree.NewTreeV6[string](),
+		hasCIDRFilters:           false,
+		enabled:                  config != nil && config.Enabled,
+		gpuACBuilt:               false,
+		noFilterPolicy:           NoFilterPolicyDeny,
 	}
 
 	// Initialize GPU accelerator if enabled
@@ -279,20 +285,29 @@ func (af *ApplicationFilter) IsPolicyInitialized() bool {
 func (af *ApplicationFilter) ValidateFiltersChecked(filters []*management.Filter) error {
 	af.admissionMu.Lock()
 	defer af.admissionMu.Unlock()
-	_, _, _, err := af.prepareFiltersLocked(filters)
+	_, _, _, _, err := af.prepareFiltersLocked(filters)
 	return err
 }
 
-func (af *ApplicationFilter) prepareFiltersLocked(filters []*management.Filter) ([]*management.Filter, *ahocorasick.BufferedMatcher, *ahocorasick.BufferedMatcher, error) {
+func (af *ApplicationFilter) prepareFiltersLocked(filters []*management.Filter) ([]*management.Filter, *ahocorasick.BufferedMatcher, *ahocorasick.BufferedMatcher, *ahocorasick.BufferedMatcher, error) {
 	effective, err := filtering.ProjectCapturePolicy(filters, filtering.CapturePolicyOptions{SourceID: af.sourceID, IncludeLocalOnly: true, Supports: af.SupportsFilterType})
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
+	}
+	for _, filter := range effective {
+		if filter.Type == management.FilterType_FILTER_PHONE_NUMBER {
+			canonical, err := filtering.CanonicalizePhonePattern(filter.Pattern)
+			if err != nil {
+				return nil, nil, nil, nil, err
+			}
+			filter.Pattern = canonical
+		}
 	}
 	if err := validateHTTPSelectionFilters(effective); err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
-	acMatcher, sipURIMatcher, err := prepareApplicationSIPMatchers(effective, af.acMatcher.GetAlgorithm(), af.sipURIMatcher.GetAlgorithm())
-	return effective, acMatcher, sipURIMatcher, err
+	acMatcher, phoneACMatcher, sipURIMatcher, err := prepareApplicationSIPMatchers(effective, af.acMatcher.GetAlgorithm(), af.sipURIMatcher.GetAlgorithm())
+	return effective, acMatcher, phoneACMatcher, sipURIMatcher, err
 }
 
 // UpdateFiltersStateChecked atomically restores both policy and its initialization
@@ -305,7 +320,7 @@ func (af *ApplicationFilter) UpdateFiltersStateChecked(filters []*management.Fil
 	defer af.admissionMu.Unlock()
 	// Build CPU matchers before publishing positional IDs or proof lifetimes.
 	// A previous automaton must never match under the replacement ID map.
-	filters, acMatcher, sipURIMatcher, err := af.prepareFiltersLocked(filters)
+	filters, acMatcher, phoneACMatcher, sipURIMatcher, err := af.prepareFiltersLocked(filters)
 	if err != nil {
 		return err
 	}
@@ -325,6 +340,8 @@ func (af *ApplicationFilter) UpdateFiltersStateChecked(filters []*management.Fil
 	af.ipAddresses = af.ipAddresses[:0]
 	af.patterns = af.patterns[:0]
 	af.acPatterns = af.acPatterns[:0]
+	af.phoneACPatterns = af.phoneACPatterns[:0]
+	af.gpuPhoneACBuilt = false
 	af.sipURIPatterns = af.sipURIPatterns[:0]
 	af.gpuACBuilt = false
 	af.gpuSIPURIACBuilt = false
@@ -338,6 +355,7 @@ func (af *ApplicationFilter) UpdateFiltersStateChecked(filters []*management.Fil
 
 	// Reset filter ID mappings
 	af.acPatternToFilterID = make(map[int]string)
+	af.phoneACPatternToFilterID = make(map[int]string)
 	af.phoneNumberToFilterID = make(map[string][]string)
 	af.sipURIPatternToFilterID = make(map[int]string)
 	af.imsiFilters = make(map[string]string)
@@ -513,11 +531,10 @@ func (af *ApplicationFilter) UpdateFiltersStateChecked(filters []*management.Fil
 		"tls_filters", af.tlsMatcher.HasFilters(),
 		"gpu_enabled", af.enabled)
 
-	// Build Aho-Corasick patterns for CPU matching
-	// - SIP users: always use AC (alphanumeric usernames)
-	// - Phone numbers with wildcards (*): use AC (suffix/prefix/contains matching)
-	// - Phone numbers without wildcards (exact): use PhoneNumberMatcher (LI-optimized)
-	af.acPatterns = make([]ahocorasick.Pattern, 0, len(af.sipUsers)+len(af.phoneNumbers))
+	// Keep raw SIP users and normalized wildcard phones in independent AC
+	// automatons. Plain digit phone selectors retain the optimized suffix map.
+	af.acPatterns = make([]ahocorasick.Pattern, 0, len(af.sipUsers))
+	af.phoneACPatterns = make([]ahocorasick.Pattern, 0, len(af.phoneNumbers))
 	exactPhonePatterns := make([]string, 0, len(af.phoneNumbers))
 
 	// Add SIP user patterns to AC
@@ -532,22 +549,19 @@ func (af *ApplicationFilter) UpdateFiltersStateChecked(filters []*management.Fil
 		af.acPatternToFilterID[patternID] = f.id
 	}
 
-	// Separate phone numbers:
-	// - Wildcard patterns (prefix/suffix) → AC
-	// - Non-digit patterns (contains letters, +, etc.) → AC (substring matching)
-	// - Pure digit patterns → PhoneNumberMatcher (LI-optimized suffix matching)
-	baseID := len(af.sipUsers)
+	// Explicit wildcards use the numeric phone automaton; plain digits use
+	// the existing Bloom/hash suffix matcher.
 	for i, f := range af.phoneNumbers {
-		if f.patternType != filtering.PatternTypeContains || !phonematcher.IsDigitsOnly(f.pattern) {
+		if strings.Contains(f.original, "*") || f.patternType != filtering.PatternTypeContains || !phonematcher.IsDigitsOnly(f.pattern) {
 			// Wildcard pattern OR non-digit pattern - use AC for substring/wildcard matching
-			patternID := baseID + i
-			af.acPatterns = append(af.acPatterns, ahocorasick.Pattern{
+			patternID := i
+			af.phoneACPatterns = append(af.phoneACPatterns, ahocorasick.Pattern{
 				ID:   patternID,
 				Text: f.pattern,
 				Type: f.patternType,
 			})
 			// Map AC pattern ID to filter ID for LI correlation
-			af.acPatternToFilterID[patternID] = f.id
+			af.phoneACPatternToFilterID[patternID] = f.id
 		} else {
 			// Pure digit pattern (LI use case) - use PhoneNumberMatcher
 			exactPhonePatterns = append(exactPhonePatterns, f.pattern)
@@ -558,6 +572,7 @@ func (af *ApplicationFilter) UpdateFiltersStateChecked(filters []*management.Fil
 
 	// Publish the already-built matcher with its positional ID map.
 	af.acMatcher = acMatcher
+	af.phoneACMatcher = phoneACMatcher
 
 	// Update PhoneNumberMatcher with exact phone number patterns
 	// Uses bloom filter + hash set for O(1) suffix matching (LI-optimized)
@@ -579,8 +594,8 @@ func (af *ApplicationFilter) UpdateFiltersStateChecked(filters []*management.Fil
 	// Publish the already-built SIPURI matcher with its positional ID map.
 	af.sipURIMatcher = sipURIMatcher
 
-	// Build AC automaton in GPU backend if enabled (SIP users only)
-	// Phone numbers use CPU PhoneNumberMatcher (bloom+hash) which is already O(1) and ~90ns
+	// GPU matching uses distinct named automatons for raw users, numeric
+	// wildcard phones and SIP URIs. Plain phones retain CPU Bloom/hash matching.
 	if af.enabled && af.gpuAccel != nil {
 		backend := af.gpuAccel.Backend()
 		if backend != nil {
@@ -597,6 +612,13 @@ func (af *ApplicationFilter) UpdateFiltersStateChecked(filters []*management.Fil
 				}
 			}
 
+			if len(af.phoneACPatterns) > 0 {
+				if err := backend.BuildNamedAutomaton("phone", af.phoneACPatterns); err != nil {
+					logger.Warn("Failed to build GPU phone automaton, using CPU fallback", "error", err)
+				} else {
+					af.gpuPhoneACBuilt = true
+				}
+			}
 			// Build separate automaton for SIPURI patterns
 			if len(af.sipURIPatterns) > 0 {
 				if err := backend.BuildNamedAutomaton("sipuri", af.sipURIPatterns); err != nil {
@@ -614,39 +636,38 @@ func (af *ApplicationFilter) UpdateFiltersStateChecked(filters []*management.Fil
 	return nil
 }
 
-// prepareApplicationSIPMatchers preserves the compiler's family ordering and
-// positional IDs while keeping any build failure outside published AF state.
-func prepareApplicationSIPMatchers(filters []*management.Filter, algorithm, uriAlgorithm ahocorasick.Algorithm) (*ahocorasick.BufferedMatcher, *ahocorasick.BufferedMatcher, error) {
+// prepareApplicationSIPMatchers builds independent family matchers with their
+// own positional IDs before any policy or attribution state is published.
+func prepareApplicationSIPMatchers(filters []*management.Filter, algorithm, uriAlgorithm ahocorasick.Algorithm) (*ahocorasick.BufferedMatcher, *ahocorasick.BufferedMatcher, *ahocorasick.BufferedMatcher, error) {
 	var users, phones, uris []ahocorasick.Pattern
+	phoneIndex := 0
 	for _, filter := range filters {
 		pattern, kind := filtering.ParsePattern(filter.Pattern)
 		switch filter.Type {
 		case management.FilterType_FILTER_SIP_USER:
 			users = append(users, ahocorasick.Pattern{ID: len(users), Text: pattern, Type: kind})
 		case management.FilterType_FILTER_PHONE_NUMBER:
-			// Keep the position of exact phones as well: wildcard phone IDs
-			// are offset by all SIP users and their original phone position.
-			phones = append(phones, ahocorasick.Pattern{ID: len(phones), Text: pattern, Type: kind})
+			if strings.Contains(filter.Pattern, "*") {
+				phones = append(phones, ahocorasick.Pattern{ID: phoneIndex, Text: pattern, Type: kind})
+			}
+			phoneIndex++
 		case management.FilterType_FILTER_SIP_URI:
 			uris = append(uris, ahocorasick.Pattern{ID: len(uris), Text: pattern, Type: kind})
 		}
 	}
-	patterns := append([]ahocorasick.Pattern(nil), users...)
-	for _, phone := range phones {
-		if phone.Type != filtering.PatternTypeContains || !phonematcher.IsDigitsOnly(phone.Text) {
-			phone.ID += len(users)
-			patterns = append(patterns, phone)
-		}
-	}
 	matcher := ahocorasick.NewBufferedMatcherWithAlgorithm(algorithm)
-	if err := matcher.UpdatePatternsSync(patterns); err != nil {
-		return nil, nil, fmt.Errorf("prepare SIP identity matcher: %w", err)
+	if err := matcher.UpdatePatternsSync(users); err != nil {
+		return nil, nil, nil, fmt.Errorf("prepare SIP identity matcher: %w", err)
+	}
+	phoneMatcher := ahocorasick.NewBufferedMatcherWithAlgorithm(algorithm)
+	if err := phoneMatcher.UpdatePatternsSync(phones); err != nil {
+		return nil, nil, nil, fmt.Errorf("prepare phone wildcard matcher: %w", err)
 	}
 	uriMatcher := ahocorasick.NewBufferedMatcherWithAlgorithm(uriAlgorithm)
 	if err := uriMatcher.UpdatePatternsSync(uris); err != nil {
-		return nil, nil, fmt.Errorf("prepare SIP URI matcher: %w", err)
+		return nil, nil, nil, fmt.Errorf("prepare SIP URI matcher: %w", err)
 	}
-	return matcher, uriMatcher, nil
+	return matcher, phoneMatcher, uriMatcher, nil
 }
 
 type packetMatchScope uint8
@@ -749,7 +770,7 @@ func (af *ApplicationFilter) matchPacketLocked(packet gopacket.Packet, scope pac
 					// Use GPU if enabled and at least one GPU automaton is built
 					if collectIDs {
 						matchedFilterIDs = append(matchedFilterIDs, af.matchSIPHeadersWithCPUAndReturnIDs(sipHeaders)...)
-					} else if af.enabled && af.gpuAccel != nil && (af.gpuACBuilt || af.gpuSIPURIACBuilt) {
+					} else if af.enabled && af.gpuAccel != nil && (af.gpuACBuilt || af.gpuPhoneACBuilt || af.gpuSIPURIACBuilt) {
 						return af.matchSIPHeadersWithGPU(sipHeaders), nil
 					} else {
 						return af.matchSIPHeadersWithCPU(sipHeaders), nil
@@ -800,7 +821,7 @@ func (af *ApplicationFilter) matchSIPHeadersWithCPUAndReturnIDs(sipHeaders sipHe
 		}
 	}
 
-	// SIPUser + wildcard PhoneNumber matching: use Aho-Corasick with ID tracking
+	// Raw SIP user matching retains its own text and attribution lane.
 	if len(af.acPatterns) > 0 && len(usernames) > 0 {
 		for _, username := range usernames {
 			results := af.acMatcher.Match([]byte(username))
@@ -815,10 +836,24 @@ func (af *ApplicationFilter) matchSIPHeadersWithCPUAndReturnIDs(sipHeaders sipHe
 		}
 	}
 
+	if len(af.phoneACPatterns) > 0 {
+		for _, username := range usernames {
+			digits := filtering.NormalizeObservedPhone(username)
+			if digits == "" {
+				continue
+			}
+			for _, result := range af.phoneACMatcher.Match([]byte(digits)) {
+				if id := af.phoneACPatternToFilterID[result.PatternID]; id != "" && !seen[id] {
+					seen[id] = true
+					matchedFilterIDs = append(matchedFilterIDs, id)
+				}
+			}
+		}
+	}
 	// Exact PhoneNumber matching: use PhoneNumberMatcher
 	if af.phoneMatcher.Size() > 0 && len(usernames) > 0 {
 		for _, username := range usernames {
-			for _, matchedPhone := range af.phoneMatcher.MatchAll(username) {
+			for _, matchedPhone := range af.phoneMatcher.MatchAll(filtering.NormalizeObservedPhone(username)) {
 				for _, filterID := range af.phoneNumberToFilterID[matchedPhone] {
 					if filterID != "" && !seen[filterID] {
 						seen[filterID] = true
@@ -897,7 +932,7 @@ func (af *ApplicationFilter) MatchBatch(packets []gopacket.Packet) []bool {
 	}
 
 	// Use GPU batch processing if enabled and at least one GPU automaton is built
-	if af.enabled && af.gpuAccel != nil && len(voipPayloads) > 1 && (af.gpuACBuilt || af.gpuSIPURIACBuilt) {
+	if af.enabled && af.gpuAccel != nil && len(voipPayloads) > 1 && (af.gpuACBuilt || af.gpuPhoneACBuilt || af.gpuSIPURIACBuilt) {
 		backend := af.gpuAccel.Backend()
 		if backend != nil {
 			voipHeaders := make([]sipHeaders, len(voipPayloads))
@@ -906,7 +941,7 @@ func (af *ApplicationFilter) MatchBatch(packets []gopacket.Packet) []bool {
 			}
 			matchedPayloads := make(map[int]bool)
 
-			// SIPUser/PhoneNumber batch matching via GPU
+			// Raw SIP user batch matching via GPU
 			if af.gpuACBuilt && (len(af.sipUsers) > 0 || len(af.phoneNumbers) > 0) {
 				allUsernames := make([][]byte, 0, len(voipPayloads)*3)
 				usernameToPacket := make([]int, 0, len(voipPayloads)*3)
@@ -926,6 +961,32 @@ func (af *ApplicationFilter) MatchBatch(packets []gopacket.Packet) []bool {
 						for usernameIdx, patternIDs := range gpuResults {
 							if len(patternIDs) > 0 && usernameIdx < len(usernameToPacket) {
 								matchedPayloads[usernameToPacket[usernameIdx]] = true
+							}
+						}
+					}
+				}
+			}
+
+			if af.gpuPhoneACBuilt {
+				numbers := make([][]byte, 0, len(voipHeaders)*3)
+				numberToPacket := make([]int, 0, len(voipHeaders)*3)
+				for payloadIdx, headers := range voipHeaders {
+					if matchedPayloads[payloadIdx] {
+						continue
+					}
+					for _, value := range headers.identityValues() {
+						if number := filtering.NormalizeObservedPhone(voip.ExtractUserFromHeaderBytes(value)); number != "" {
+							numbers = append(numbers, []byte(number))
+							numberToPacket = append(numberToPacket, payloadIdx)
+						}
+					}
+				}
+				if len(numbers) > 0 {
+					gpuResults, err := backend.MatchWithAutomaton("phone", numbers)
+					if err == nil {
+						for i, ids := range gpuResults {
+							if len(ids) > 0 && i < len(numberToPacket) {
+								matchedPayloads[numberToPacket[i]] = true
 							}
 						}
 					}
@@ -965,6 +1026,9 @@ func (af *ApplicationFilter) MatchBatch(packets []gopacket.Packet) []bool {
 			// Map results back to packet indices
 			for payloadIdx, packetIdx := range voipIndices {
 				results[packetIdx] = matchedPayloads[payloadIdx]
+				if !results[packetIdx] {
+					results[packetIdx] = af.matchSIPHeadersWithCPU(voipHeaders[payloadIdx])
+				}
 			}
 			return results
 		}
@@ -1005,7 +1069,7 @@ func (af *ApplicationFilter) matchSIPHeadersWithGPU(sipHeaders sipHeaders) bool 
 		}
 	}
 
-	// SIPUser + wildcard PhoneNumber matching via GPU (if we have AC patterns and GPU automaton is built)
+	// Raw SIP user matching via its GPU automaton.
 	if len(af.acPatterns) > 0 && len(usernameStrs) > 0 {
 		if af.gpuACBuilt {
 			usernames := make([][]byte, len(usernameStrs))
@@ -1033,11 +1097,15 @@ func (af *ApplicationFilter) matchSIPHeadersWithGPU(sipHeaders sipHeaders) bool 
 		}
 	}
 
+	if len(af.phoneACPatterns) > 0 && af.matchPhoneWildcards(usernamesToPhoneDigits(usernameStrs), true) {
+		return true
+	}
+
 	// Exact PhoneNumber matching: use CPU PhoneNumberMatcher (bloom+hash, O(1) ~90ns)
 	// Only for exact phone number patterns (no wildcards) - LI use case
 	if af.phoneMatcher.Size() > 0 && len(usernameStrs) > 0 {
 		for _, username := range usernameStrs {
-			if _, ok := af.phoneMatcher.Match(username); ok {
+			if _, ok := af.phoneMatcher.Match(filtering.NormalizeObservedPhone(username)); ok {
 				return true
 			}
 		}
@@ -1112,12 +1180,15 @@ func (af *ApplicationFilter) matchSIPHeadersWithCPU(sipHeaders sipHeaders) bool 
 		}
 	}
 
-	// SIPUser + wildcard PhoneNumber matching: use Aho-Corasick
-	// AC handles: all SIP users + phone numbers with wildcards (prefix/suffix patterns)
+	// Raw SIP user matching through its separate Aho-Corasick automaton.
 	if len(af.acPatterns) > 0 && len(usernames) > 0 {
 		if af.acMatcher.MatchUsernames(usernames) {
 			return true
 		}
+	}
+
+	if len(af.phoneACPatterns) > 0 && af.matchPhoneWildcards(usernamesToPhoneDigits(usernames), false) {
+		return true
 	}
 
 	// Exact PhoneNumber matching: use PhoneNumberMatcher for LI-optimized suffix matching
@@ -1125,7 +1196,7 @@ func (af *ApplicationFilter) matchSIPHeadersWithCPU(sipHeaders sipHeaders) bool 
 	// Only for exact phone number patterns (no wildcards) - LI use case
 	if af.phoneMatcher.Size() > 0 && len(usernames) > 0 {
 		for _, username := range usernames {
-			if _, ok := af.phoneMatcher.Match(username); ok {
+			if _, ok := af.phoneMatcher.Match(filtering.NormalizeObservedPhone(username)); ok {
 				return true
 			}
 		}
@@ -1148,6 +1219,40 @@ func (af *ApplicationFilter) matchSIPHeadersWithCPU(sipHeaders sipHeaders) bool 
 	}
 
 	return false
+}
+
+func usernamesToPhoneDigits(usernames []string) []string {
+	digits := make([]string, 0, len(usernames))
+	for _, username := range usernames {
+		if number := filtering.NormalizeObservedPhone(username); number != "" {
+			digits = append(digits, number)
+		}
+	}
+	return digits
+}
+
+func (af *ApplicationFilter) matchPhoneWildcards(numbers []string, useGPU bool) bool {
+	if len(numbers) == 0 || len(af.phoneACPatterns) == 0 {
+		return false
+	}
+	if useGPU && af.gpuPhoneACBuilt && af.gpuAccel != nil {
+		if backend := af.gpuAccel.Backend(); backend != nil {
+			input := make([][]byte, len(numbers))
+			for i, number := range numbers {
+				input[i] = []byte(number)
+			}
+			results, err := backend.MatchWithAutomaton("phone", input)
+			if err == nil {
+				for _, ids := range results {
+					if len(ids) > 0 {
+						return true
+					}
+				}
+				return false
+			}
+		}
+	}
+	return af.phoneACMatcher.MatchUsernames(numbers)
 }
 
 // sipHeaders holds parsed SIP header values

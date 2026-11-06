@@ -107,6 +107,9 @@ func resolveHunterEmailConfig(v *viper.Viper, flags *pflag.FlagSet) (hunterEmail
 			*item.target = append(*item.target, part)
 		}
 	}
+	if err := result.Content.Validate(); err != nil {
+		return result, err
+	}
 	return result, nil
 }
 

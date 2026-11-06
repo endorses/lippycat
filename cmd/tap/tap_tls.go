@@ -104,6 +104,10 @@ func runTLSTap(cmd *cobra.Command, args []string) error {
 		logger.Info("Loaded SNI patterns from file", "count", len(filePatterns), "file", sniFile)
 	}
 
+	if err := tls.ValidateConfiguredContentFilter(); err != nil {
+		return err
+	}
+
 	logger.Info("TLS BPF filter configured",
 		"ports", tlsTapPorts,
 		"sni_pattern", sniPattern,

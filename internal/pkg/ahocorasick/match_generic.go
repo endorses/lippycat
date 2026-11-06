@@ -5,14 +5,14 @@ package ahocorasick
 // matchDense performs pattern matching using the dense automaton.
 // This is the generic (non-SIMD) implementation for non-amd64 platforms.
 func matchDense(d *DenseAhoCorasick, input []byte) []MatchResult {
-	if len(d.states) == 0 || len(input) == 0 {
+	if len(d.states) == 0 {
 		return nil
 	}
 
 	// Convert input to lowercase
 	inputLower := toLowerGeneric(input)
 
-	var results []MatchResult
+	results := emptyPatternMatches(d.patterns, d.emptyPatterns, len(input))
 	currentState := int32(0)
 
 	for i, b := range inputLower {

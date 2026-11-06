@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"strings"
 
+	"github.com/endorses/lippycat/internal/pkg/filtering"
 	sharedsip "github.com/endorses/lippycat/internal/pkg/sip"
 )
 
@@ -48,10 +49,10 @@ func extractURIFromSIPHeader(header string) string {
 	}
 
 	// Strip the sip: or sips: prefix to get user@domain
-	if strings.HasPrefix(fullURI, "sips:") {
+	if len(fullURI) >= 5 && filtering.FoldASCII(fullURI[:5]) == "sips:" {
 		return fullURI[5:]
 	}
-	if strings.HasPrefix(fullURI, "sip:") {
+	if len(fullURI) >= 4 && filtering.FoldASCII(fullURI[:4]) == "sip:" {
 		return fullURI[4:]
 	}
 	return fullURI

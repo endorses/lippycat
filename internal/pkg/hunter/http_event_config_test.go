@@ -48,6 +48,9 @@ func TestHTTPEventConfigRejectsUnsupportedCombinationsBeforeCapture(t *testing.T
 		{"zero sessions", func(c *Config) { c.HTTPEvents.MaxSessions = 0 }},
 		{"zero port", func(c *Config) { c.HTTPEvents.Ports = []uint16{0} }},
 		{"header over envelope", func(c *Config) { c.HTTPEvents.MaxHeaderBytes = 2 << 20 }},
+		{"invalid host selector", func(c *Config) { c.HTTPEvents.Content.HostPatterns = []string{"https://private.test"} }},
+		{"invalid URL selector", func(c *Config) { c.HTTPEvents.Content.URLPatterns = []string{"/private%zz"} }},
+		{"invalid keyword selector", func(c *Config) { c.HTTPEvents.Content.Keywords = []string{"private\x00value"} }},
 		{"invalid status", func(c *Config) { c.HTTPEvents.Content.StatusCodes = []string{"oops"} }},
 		{"mixed invalid status", func(c *Config) { c.HTTPEvents.Content.StatusCodes = []string{"2xx", "700"} }},
 	} {

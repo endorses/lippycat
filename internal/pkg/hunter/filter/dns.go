@@ -55,7 +55,15 @@ func (m *DNSMatcher) Match(data []byte) (matched bool, filterIDs []string) {
 
 // MatchString checks if the domain matches any filter pattern.
 func (m *DNSMatcher) MatchString(domain string) (matched bool, filterIDs []string) {
-	return m.MatchStringWithPatterns(domain)
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, pattern := range m.patterns {
+		if filtering.MatchDomainGlob(pattern.Original, domain) {
+			matched = true
+			filterIDs = append(filterIDs, pattern.ID)
+		}
+	}
+	return matched, filterIDs
 }
 
 // MatchDomain is an alias for MatchString for clarity.

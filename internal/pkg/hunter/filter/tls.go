@@ -99,7 +99,7 @@ func (m *TLSMatcher) MatchSNI(hostname string) (matched bool, filterIDs []string
 	defer m.mu.RUnlock()
 
 	for _, p := range m.sniPatterns {
-		if filtering.MatchGlob(p.Original, hostname) {
+		if filtering.MatchDomainGlob(p.Original, hostname) {
 			filterIDs = append(filterIDs, p.ID)
 			matched = true
 		}
@@ -161,7 +161,7 @@ func (m *TLSMatcher) MatchTLSHandshake(sni, ja3, ja3s, ja4 string) (matched bool
 	}
 	if sni != "" {
 		for _, pattern := range m.sniPatterns {
-			if filtering.MatchGlob(pattern.Original, sni) {
+			if filtering.MatchDomainGlob(pattern.Original, sni) {
 				appendIDs([]string{pattern.ID})
 			}
 		}

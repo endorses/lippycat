@@ -3,26 +3,33 @@ package filtering
 
 import (
 	"bufio"
+	"errors"
+	"fmt"
 	"os"
 	"strings"
 )
 
 // LoadPatternsFromFile loads patterns from a file, one per line.
 // Empty lines and lines starting with # are ignored.
-func LoadPatternsFromFile(filename string) ([]string, error) {
+func LoadPatternsFromFile(filename string) (patterns []string, err error) {
 	file, err := os.Open(filename)
 	if err != nil {
 		return nil, err
 	}
-	defer file.Close()
-
-	var patterns []string
+	defer func() {
+		if closeErr := file.Close(); closeErr != nil {
+			err = errors.Join(err, fmt.Errorf("close pattern file: %w", closeErr))
+		}
+	}()
 	scanner := bufio.NewScanner(file)
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
 		// Skip empty lines and comments
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
+		}
+		if err := ValidateGlobPattern(line); err != nil {
+			return nil, fmt.Errorf("invalid pattern file entry: %w", err)
 		}
 		patterns = append(patterns, line)
 	}
@@ -34,7 +41,8 @@ func LoadPatternsFromFile(filename string) ([]string, error) {
 	return patterns, nil
 }
 
-// MatchGlob performs case-insensitive glob-style matching with * wildcard.
+// MatchGlob performs whole-field glob matching with only the * wildcard.
+// ASCII letters match case-insensitively; all other bytes match exactly.
 //
 // Supported patterns:
 //   - "example.com"     -> exact match
@@ -43,79 +51,79 @@ func LoadPatternsFromFile(filename string) ([]string, error) {
 //   - "*malware*"       -> contains match (matches if malware is anywhere)
 //   - "foo*bar"         -> prefix + suffix match (matches foo + anything + bar)
 //
-// Matching is case-insensitive, which is appropriate for:
+// ASCII case-insensitive matching is appropriate for:
 //   - DNS domain names
 //   - Email addresses
 //   - HTTP hosts
 func MatchGlob(pattern, value string) bool {
-	// Handle empty pattern
-	if pattern == "" {
-		return value == ""
-	}
-
-	// Case-insensitive matching
-	pattern = strings.ToLower(pattern)
-	value = strings.ToLower(value)
-
-	// Count wildcards
-	wildcardCount := strings.Count(pattern, "*")
-
-	// No wildcard = exact match
-	if wildcardCount == 0 {
-		return pattern == value
-	}
-
-	// Single * at start = suffix match
-	if wildcardCount == 1 && pattern[0] == '*' {
-		suffix := pattern[1:]
-		return len(value) >= len(suffix) && value[len(value)-len(suffix):] == suffix
-	}
-
-	// Single * at end = prefix match
-	if wildcardCount == 1 && pattern[len(pattern)-1] == '*' {
-		prefix := pattern[:len(pattern)-1]
-		return len(value) >= len(prefix) && value[:len(prefix)] == prefix
-	}
-
-	// * at both ends = contains match
-	if wildcardCount == 2 && pattern[0] == '*' && pattern[len(pattern)-1] == '*' {
-		substr := pattern[1 : len(pattern)-1]
-		return strings.Contains(value, substr)
-	}
-
-	// Single * in middle = prefix + suffix match
-	if wildcardCount == 1 {
-		idx := strings.Index(pattern, "*")
-		prefix := pattern[:idx]
-		suffix := pattern[idx+1:]
-		return len(value) >= len(prefix)+len(suffix) &&
-			value[:len(prefix)] == prefix &&
-			value[len(value)-len(suffix):] == suffix
-	}
-
-	// Multiple wildcards: fall back to simpler check
-	// Split on * and check all parts exist in order
-	parts := strings.Split(pattern, "*")
-	pos := 0
-	for i, part := range parts {
-		if part == "" {
+	p, v, star, retry := 0, 0, -1, 0
+	for v < len(value) {
+		if p < len(pattern) && pattern[p] != '*' && foldASCIIByte(pattern[p]) == foldASCIIByte(value[v]) {
+			p++
+			v++
 			continue
 		}
-		idx := strings.Index(value[pos:], part)
-		if idx == -1 {
-			return false
+		if p < len(pattern) && pattern[p] == '*' {
+			star = p
+			p++
+			retry = v
+			continue
 		}
-		// First part must be at start if pattern doesn't start with *
-		if i == 0 && pattern[0] != '*' && idx != 0 {
-			return false
+		if star >= 0 {
+			// Retry the suffix after the latest wildcard with one more value
+			// byte consumed. Its first occurrence need not be the final match.
+			retry++
+			v = retry
+			p = star + 1
+			continue
 		}
-		pos += idx + len(part)
-	}
-	// Last part must be at end if pattern doesn't end with *
-	if pattern[len(pattern)-1] != '*' && pos != len(value) {
 		return false
 	}
-	return true
+	for p < len(pattern) && pattern[p] == '*' {
+		p++
+	}
+	return p == len(pattern)
+}
+
+// FoldASCII folds A-Z to a-z without changing any other bytes. It returns the
+// original string when no folding is needed; non-ASCII text is never normalized.
+func FoldASCII(value string) string {
+	for i := 0; i < len(value); i++ {
+		if value[i] >= 'A' && value[i] <= 'Z' {
+			folded := []byte(value)
+			for j := i; j < len(folded); j++ {
+				folded[j] = foldASCIIByte(folded[j])
+			}
+			return string(folded)
+		}
+	}
+	return value
+}
+
+func foldASCIIByte(value byte) byte {
+	if value >= 'A' && value <= 'Z' {
+		return value + ('a' - 'A')
+	}
+	return value
+}
+
+// MatchDomainGlob matches a whole DNS/SNI name, ignoring one terminal root dot
+// on the pattern and value. Missing names and dot-only patterns never match.
+// All other bytes retain MatchGlob semantics; this does not validate DNS syntax.
+func MatchDomainGlob(pattern, value string) bool {
+	pattern = strings.TrimSuffix(pattern, ".")
+	value = strings.TrimSuffix(value, ".")
+	return pattern != "" && value != "" && MatchGlob(pattern, value)
+}
+
+// MatchAnyDomainGlob reports whether any pattern selects the DNS/SNI name.
+func MatchAnyDomainGlob(patterns []string, value string) bool {
+	for _, pattern := range patterns {
+		if MatchDomainGlob(pattern, value) {
+			return true
+		}
+	}
+	return false
 }
 
 // MatchAnyGlob checks if value matches any of the given glob patterns.
@@ -169,7 +177,7 @@ func NewGlobMatcher(patterns []string) *GlobMatcher {
 		parsed, pType := parseGlobPattern(p)
 		if pType == patternTypeExact {
 			// Store exact patterns separately for O(1) lookup
-			m.exactPatterns[strings.ToLower(parsed)] = i
+			m.exactPatterns[FoldASCII(parsed)] = i
 		} else {
 			m.acPatterns = append(m.acPatterns, acPattern{
 				text:        parsed,
@@ -192,7 +200,7 @@ func (m *GlobMatcher) Match(value string) bool {
 
 	// Check exact matches first (O(1) lookup)
 	if len(m.exactPatterns) > 0 {
-		if _, found := m.exactPatterns[strings.ToLower(value)]; found {
+		if _, found := m.exactPatterns[FoldASCII(value)]; found {
 			return true
 		}
 	}

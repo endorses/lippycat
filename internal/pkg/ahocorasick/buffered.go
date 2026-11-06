@@ -1,7 +1,7 @@
 package ahocorasick
 
 import (
-	"bytes"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -286,14 +286,12 @@ func (bm *BufferedMatcher) linearScanMatch(input []byte) []MatchResult {
 		return nil
 	}
 
-	// Convert input to lowercase for case-insensitive matching
-	inputLower := bytes.ToLower(input)
-	inputStr := string(inputLower)
+	// Fold only ASCII so matching preserves original non-ASCII bytes.
+	inputStr := filtering.FoldASCII(string(input))
 
 	var results []MatchResult
 	for i, pattern := range patterns {
-		patternLower := bytes.ToLower([]byte(pattern.Text))
-		patternStr := string(patternLower)
+		patternStr := filtering.FoldASCII(pattern.Text)
 
 		matched := false
 		switch pattern.Type {
@@ -304,7 +302,7 @@ func (bm *BufferedMatcher) linearScanMatch(input []byte) []MatchResult {
 			matched = len(inputStr) >= len(patternStr) &&
 				inputStr[len(inputStr)-len(patternStr):] == patternStr
 		case filtering.PatternTypeContains:
-			matched = bytes.Contains(inputLower, patternLower)
+			matched = strings.Contains(inputStr, patternStr)
 		}
 
 		if matched {

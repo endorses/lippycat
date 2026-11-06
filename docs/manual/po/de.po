@@ -41734,3 +41734,51 @@ msgstr "Tap veröffentlicht seine vollständige lokale Filterrichtlinie einschli
 # Published capture policy initialization and equivalent renewal.
 msgid "Equivalent policy renewals that change only revision metadata refresh the current matcher references, including RADIUS revisions, without restarting capture, TCP framing or event production. Selection proofs and call lifetimes survive these renewals. Changes to predicates, authority, group, scope or task generation still require a policy boundary; an actual policy replacement remains rejected during an active finite file pass."
 msgstr "Gleichwertige Richtlinienerneuerungen, die nur Revisionsmetadaten ändern, aktualisieren die aktuellen Matcher-Referenzen einschließlich RADIUS-Revisionen, ohne Paketerfassung, TCP-Rahmenbildung oder Ereignisproduktion neu zu starten. Auswahlbelege und Anruflebensdauern bleiben bei diesen Erneuerungen erhalten. Änderungen an Prädikaten, Berechtigung, Gruppe, Geltungsbereich oder Aufgabengeneration erfordern weiterhin eine Richtliniengrenze; ein tatsächlicher Richtlinienaustausch bleibt während eines aktiven endlichen Dateidurchlaufs abgelehnt."
+
+#: src/appendices/filter-reference.md:12
+msgid "SIP user/extension (contains or edge wildcard)"
+msgstr "SIP-Benutzer/Durchwahl (Teilzeichenfolge oder Randplatzhalter)"
+
+#: src/appendices/filter-reference.md:13
+msgid "SIP URI (contains or edge wildcard)"
+msgstr "SIP-URI (Teilzeichenfolge oder Randplatzhalter)"
+
+#: src/appendices/filter-reference.md:44
+msgid "Every criterion inside `radius_compound` must match (AND); separate ordinary selectors remain alternatives (OR)."
+msgstr "Jedes Kriterium innerhalb von `radius_compound` muss übereinstimmen (AND); separate gewöhnliche Selektoren bleiben Alternativen (OR)."
+
+#: src/appendices/filter-reference.md:81
+msgid "SIP user and URI selectors use contains matching by default, with optional edge wildcards:"
+msgstr "SIP-Benutzer- und URI-Selektoren suchen standardmäßig nach Teilzeichenfolgen und erlauben optionale Platzhalter an den Rändern:"
+
+#: src/appendices/filter-reference.md:89
+msgid "`\\*alicent`"
+msgstr "`\\*alicent`"
+
+#: src/appendices/filter-reference.md:89
+msgid "Literal `*alicent` anywhere"
+msgstr "Literales `*alicent` an beliebiger Position"
+
+#: src/appendices/filter-reference.md:91
+msgid "For SIP selectors, `\\*` escapes a literal asterisk. Unknown or unfinished escapes, interior unescaped wildcards such as `ali*cent`, empty patterns and control characters are rejected before publication. A lone `*` explicitly selects every available identity. A technology-prefix selector such as `\\*31#*` belongs to this SIP language, with the first star escaped as a literal."
+msgstr "Bei SIP-Selektoren maskiert `\\*` einen literalen Stern. Unbekannte oder unvollständige Escape-Sequenzen, innere unmaskierte Platzhalter wie `ali*cent`, leere Muster und Steuerzeichen werden vor der Veröffentlichung abgelehnt. Ein einzelnes `*` wählt ausdrücklich jede verfügbare Identität aus. Ein Selektor für ein technisches Präfix wie `\\*31#*` gehört zu dieser SIP-Syntax; sein erster Stern ist als Literal maskiert."
+
+#: src/appendices/filter-reference.md:93
+msgid "DNS domains, TLS SNI, email addresses and subjects, and HTTP host/path selectors use whole-field glob matching. Only `*` is a wildcard; it can match zero or more bytes at any position. An unadorned pattern is an exact match, so `example.com` does not match `www.example.com`, while `*.example.com` does. Repeated `*` characters have the same effect as one wildcard. Backslash and `?` are literal bytes in this glob language; they do not introduce an escape or a single-character wildcard."
+msgstr "DNS-Domänen, TLS-SNI, E-Mail-Adressen und Betreffzeilen sowie HTTP-Host-/Pfadselektoren verwenden Glob-Muster für das gesamte Feld. Nur `*` ist ein Platzhalter; er kann an jeder Position null oder mehr Bytes abdecken. Ein Muster ohne Platzhalter verlangt eine exakte Übereinstimmung: `example.com` passt nicht auf `www.example.com`, `*.example.com` dagegen schon. Wiederholte `*` wirken wie ein einzelner Platzhalter. Backslash und `?` sind in dieser Glob-Syntax literale Bytes; sie leiten weder eine Escape-Sequenz noch einen Platzhalter für ein einzelnes Zeichen ein."
+
+#: src/appendices/filter-reference.md:95
+msgid "SIP identity, DNS/SNI, email glob and HTTP host comparisons fold only ASCII `A`–`Z` to `a`–`z`. Non-ASCII bytes remain exact: `Ä` and `ä` are different. DNS and SNI comparisons remove one terminal root dot from both the pattern and observed name. HTTP hosts also ignore a valid numeric port and one terminal dot, and equivalent IPv6 address spellings compare equally. An unavailable field cannot satisfy a positive selector."
+msgstr "Vergleiche für SIP-Identitäten, DNS/SNI, E-Mail-Glob-Muster und HTTP-Hosts wandeln nur ASCII `A`–`Z` in `a`–`z` um. Nicht-ASCII-Bytes bleiben exakt erhalten: `Ä` und `ä` unterscheiden sich. DNS- und SNI-Vergleiche entfernen jeweils einen abschließenden Wurzelpunkt aus Muster und beobachtetem Namen. HTTP-Hosts ignorieren außerdem einen gültigen numerischen Port und einen abschließenden Punkt; äquivalente Schreibweisen von IPv6-Adressen gelten als gleich. Ein nicht verfügbares Feld kann keinen positiven Selektor erfüllen."
+
+#: src/appendices/filter-reference.md:97
+msgid "HTTP URL selectors match the complete escaped origin path and optional query without percent decoding. Remote `http_url` selectors preserve case; native local path filters retain their established case-insensitive matching. `?` is the literal query delimiter. Conflicting absolute-target and Host authorities make the positive host and path views unavailable. Invalid host authorities and origin-path patterns are rejected before managed storage or publication."
+msgstr "HTTP-URL-Selektoren vergleichen den vollständigen maskierten Ursprungspfad und die optionale Query ohne Prozentdekodierung. Remote-Selektoren vom Typ `http_url` unterscheiden Groß- und Kleinschreibung; native lokale Pfadfilter behalten ihren bisherigen Vergleich ohne diese Unterscheidung bei. `?` ist das literale Query-Trennzeichen. Widersprechen sich die Autoritäten des absoluten Request-Targets und des Host-Headers, sind die positiven Host- und Pfadansichten nicht verfügbar. Ungültige Host-Autoritäten und Ursprungspfadmuster werden vor der verwalteten Speicherung oder Veröffentlichung abgelehnt."
+
+#: src/appendices/filter-reference.md:99
+msgid "JA3 and JA3S are exact hexadecimal fingerprints with ASCII case folding. JA4 matching is exact and case-sensitive; it does not inherit the domain glob or JA3 rules."
+msgstr "JA3 und JA3S sind exakte hexadezimale Fingerprints mit ASCII-Fallfaltung. JA4 wird exakt und unter Beachtung der Groß- und Kleinschreibung verglichen; dafür gelten weder die Domänen-Glob-Regeln noch die JA3-Regeln."
+
+#: src/appendices/filter-reference.md:101
+msgid "Phone selectors are validated in their original form before canonicalization. They accept `tel:`, `sip:` and `sips:` forms, a leading `+`, one international prefix (`00` or `011`), spaces, hyphens, dots and balanced parentheses. Matching extracts the number and removes presentation punctuation and one international prefix: `tel:+49 (123) 456-789`, `0049123456789` and `sip:+49123456789@example.com` select the same digits. Plain digit patterns retain suffix matching. Edge wildcards are preserved: `*456789` is a suffix selector, `0049*` becomes the prefix selector `49*`, `*456789*` explicitly selects a contained digit sequence, and a lone `*` is an explicit wildcard. Empty or malformed numbers, interior wildcards, repeated international prefixes and unsupported characters such as `#` are rejected rather than being turned into a different valid selector."
+msgstr "Telefonselektoren werden vor der Kanonisierung in ihrer ursprünglichen Form validiert. Erlaubt sind `tel:`, `sip:` und `sips:`, ein führendes `+`, ein internationales Präfix (`00` oder `011`), Leerzeichen, Bindestriche, Punkte und ausgeglichene Klammern. Der Abgleich extrahiert die Nummer und entfernt Darstellungszeichen und ein internationales Präfix: `tel:+49 (123) 456-789`, `0049123456789` und `sip:+49123456789@example.com` wählen dieselben Ziffern aus. Reine Ziffernmuster behalten den Suffixabgleich bei. Platzhalter an den Rändern bleiben erhalten: `*456789` ist ein Suffixselektor, `0049*` wird zum Präfixselektor `49*`, `*456789*` wählt ausdrücklich eine enthaltene Ziffernfolge aus und ein einzelnes `*` ist ein expliziter Platzhalter. Leere oder fehlerhafte Nummern, innere Platzhalter, wiederholte internationale Präfixe und unzulässige Zeichen wie `#` werden abgelehnt, statt sie in einen anderen gültigen Selektor umzuwandeln."

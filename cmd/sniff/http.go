@@ -249,6 +249,10 @@ func httpHandler(cmd *cobra.Command, args []string) error {
 		viper.Set("http.tls_decryption_enabled", true)
 	}
 
+	if err := http.ValidateConfiguredContentFilter(); err != nil {
+		return err
+	}
+
 	logger.Info("Starting HTTP sniffing",
 		"interfaces", interfaces,
 		"filter", filter,

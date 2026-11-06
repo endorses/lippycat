@@ -124,6 +124,10 @@ func runDNSTap(cmd *cobra.Command, args []string) error {
 		logger.Info("Loaded domain patterns from file", "count", len(filePatterns), "file", domainsFile)
 	}
 
+	if err := dns.ValidateConfiguredContentFilter(); err != nil {
+		return err
+	}
+
 	// Set tunneling detection config for processor-level DNS analysis
 	detectTunneling := cmdutil.GetBoolConfig("dns.detect_tunneling", dnsTapDetectTunneling)
 	viper.Set("dns.detect_tunneling", detectTunneling)

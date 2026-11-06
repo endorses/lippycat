@@ -1,10 +1,6 @@
 package ahocorasick
 
-import (
-	"bytes"
-
-	"github.com/endorses/lippycat/internal/pkg/filtering"
-)
+import "github.com/endorses/lippycat/internal/pkg/filtering"
 
 // Pattern type aliases for convenience.
 const (
@@ -42,6 +38,9 @@ type AhoCorasick struct {
 
 	// patternLengths stores the length of each pattern for offset calculation.
 	patternLengths []int
+
+	// emptyPatterns are handled once per input, outside state traversal.
+	emptyPatterns []int
 }
 
 // newState creates a new state with initialized fields.
@@ -54,20 +53,21 @@ func newState() state {
 }
 
 // Match finds all patterns that match in the input.
-// Matching is performed case-insensitively.
+// Matching folds ASCII case only; all other bytes remain exact.
 func (ac *AhoCorasick) Match(input []byte) []MatchResult {
 	if len(ac.states) == 0 {
 		return nil
 	}
 
-	// Convert input to lowercase for case-insensitive matching.
-	// We use bytes.ToLower which handles ASCII efficiently.
-	inputLower := bytes.ToLower(input)
-
-	var results []MatchResult
+	results := emptyPatternMatches(ac.patterns, ac.emptyPatterns, len(input))
 	currentState := 0
 
-	for i, b := range inputLower {
+	for i, b := range input {
+		// Match byte-oriented protocol identifiers without Unicode expansion or
+		// contraction, keeping offsets in the original input byte coordinates.
+		if b >= 'A' && b <= 'Z' {
+			b += 'a' - 'A'
+		}
 		// Follow failure links until we find a transition or reach root
 		for currentState != 0 && ac.states[currentState].transitions[b] == 0 {
 			// Check if transition exists (0 could be valid root transition)
@@ -101,7 +101,7 @@ func (ac *AhoCorasick) Match(input []byte) []MatchResult {
 				}
 			case PatternTypeSuffix:
 				// Suffix must end at the end of input
-				if matchEnd != len(inputLower) {
+				if matchEnd != len(input) {
 					continue
 				}
 			case PatternTypeContains:
@@ -147,6 +147,7 @@ func (ac *AhoCorasick) Build(patterns []Pattern) error {
 	ac.states = built.states
 	ac.patterns = built.patterns
 	ac.patternLengths = built.patternLengths
+	ac.emptyPatterns = built.emptyPatterns
 
 	return nil
 }

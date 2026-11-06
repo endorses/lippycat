@@ -309,9 +309,9 @@ func TestNormalizePhonePattern(t *testing.T) {
 		{"username suffix", "*alice", "*alice"},
 
 		// Edge cases
-		{"only plus", "+", "+"}, // No digits, returned as-is (might be a pattern)
-		{"only 00", "00", ""},   // Digits only, prefix stripped
-		{"only 011", "011", ""}, // Digits only, prefix stripped
+		{"only plus", "+", "+"},    // No digits, returned as-is (might be a pattern)
+		{"only 00", "00", "00"},    // Invalid input is not reinterpreted as empty.
+		{"only 011", "011", "011"}, // Invalid input is not reinterpreted as empty.
 		{"short number after 00", "001", "1"},
 		{"mixed format", "(+49) 123-456 789", "49123456789"},
 	}

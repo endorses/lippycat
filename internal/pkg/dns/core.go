@@ -40,6 +40,10 @@ func StartDNSSniffer(devices []pcaptypes.PcapInterface, filter string) {
 }
 
 func startDNSSniffer(devices []pcaptypes.PcapInterface, filter string, isOffline bool) {
+	if err := ValidateConfiguredContentFilter(); err != nil {
+		logger.Error("Invalid DNS content filter", "error", err)
+		return
+	}
 	err := withDNSPacketSink(func() error {
 		var consumeErr error
 		processor := func(ch <-chan capture.PacketInfo) {
@@ -64,6 +68,9 @@ func startDNSSniffer(devices []pcaptypes.PcapInterface, filter string, isOffline
 // consumeDNSPass creates analysis state for one capture pass and drains it
 // before returning. The output sink belongs to the surrounding replay session.
 func consumeDNSPass(parentCtx context.Context, packetChan <-chan capture.PacketInfo, kind pipeline.SourceKind) (err error) {
+	if err := ValidateConfiguredContentFilter(); err != nil {
+		return err
+	}
 	dnsTracker = nil
 	dnsTunneling = nil
 	defer cleanup()
@@ -81,16 +88,7 @@ func consumeDNSPass(parentCtx context.Context, packetChan <-chan capture.PacketI
 		dnsTunneling = NewTunnelingDetector(DefaultTunnelingConfig())
 	}
 
-	// Initialize domain patterns from viper
-	dnsDomainPatterns = nil
-	if pattern := viper.GetString("dns.domain_pattern"); pattern != "" {
-		dnsDomainPatterns = []string{pattern}
-		logger.Info("DNS domain filter enabled", "pattern", pattern)
-	}
-	if patterns := viper.GetStringSlice("dns.domain_patterns"); len(patterns) > 0 {
-		dnsDomainPatterns = append(dnsDomainPatterns, patterns...)
-		logger.Info("DNS domain patterns loaded", "count", len(patterns))
-	}
+	dnsDomainPatterns = configuredDomainPatterns(viper.GetViper())
 
 	// Create aggregator for statistics
 	dnsAggregator = NewQueryAggregator(10000)
@@ -161,7 +159,7 @@ func processDNSEnvelope(env *pipeline.PacketEnvelope) {
 	}
 
 	// Apply domain filter if configured
-	if len(dnsDomainPatterns) > 0 && !filtering.MatchAnyGlob(dnsDomainPatterns, metadata.QueryName) {
+	if len(dnsDomainPatterns) > 0 && !filtering.MatchAnyDomainGlob(dnsDomainPatterns, metadata.QueryName) {
 		return
 	}
 
@@ -322,6 +320,9 @@ func StartOfflineDNSSniffer(readFiles []string, filter string) {
 // StartOfflineDNSSnifferWithReplay retains output for the full replay session
 // and creates fresh protocol state for each pass.
 func StartOfflineDNSSnifferWithReplay(ctx context.Context, readFiles []string, filter string, opts capture.OfflineReplayOptions) error {
+	if err := ValidateConfiguredContentFilter(); err != nil {
+		return err
+	}
 	return withDNSPacketSink(func() error {
 		var replayErr error
 		openErr := capture.StartOfflineSnifferOrdered(readFiles, filter, func(devices []pcaptypes.PcapInterface, filter string) {

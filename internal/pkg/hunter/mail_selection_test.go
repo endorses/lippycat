@@ -77,6 +77,7 @@ func TestMailSelectionUsesGlobalEmptyPolicyAndMissingFieldSemantics(t *testing.T
 			h, af, info, batches := mailSelectionFixture(t)
 			if mode != "deny" {
 				af.SetNoFilterPolicy(NoFilterPolicyAllow)
+				initializeEmptyPolicyFixture(t, af)
 			}
 			switch mode {
 			case "other-protocol-only":
@@ -195,6 +196,7 @@ func TestMailSelectionAdmissionCannotReviveUnfilteredOrRemovedRules(t *testing.T
 			switch mode {
 			case "unfiltered":
 				af.SetNoFilterPolicy(NoFilterPolicyAllow)
+				initializeEmptyPolicyFixture(t, af)
 			case "email":
 				filters = []*management.Filter{{Id: "selected", Type: management.FilterType_FILTER_EMAIL_SUBJECT, Pattern: "selected", Enabled: true}}
 			case "ip":
@@ -208,6 +210,7 @@ func TestMailSelectionAdmissionCannotReviveUnfilteredOrRemovedRules(t *testing.T
 			if mode == "unfiltered" {
 				af.SetNoFilterPolicy(NoFilterPolicyDeny)
 				af.SetNoFilterPolicy(NoFilterPolicyAllow)
+				initializeEmptyPolicyFixture(t, af)
 			} else {
 				require.NoError(t, af.UpdateFiltersChecked(nil))
 				require.NoError(t, af.UpdateFiltersChecked(filters))

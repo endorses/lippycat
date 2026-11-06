@@ -210,6 +210,7 @@ func TestMailNativeControlOriginalsUseIndependentPacketSelection(t *testing.T) {
 				require.NoError(t, af.UpdateFiltersChecked([]*management.Filter{{Id: "packet-ip", Type: management.FilterType_FILTER_IP_ADDRESS, Pattern: "192.0.2.10", Enabled: true}}))
 			} else {
 				af.SetNoFilterPolicy(NoFilterPolicyAllow)
+				initializeEmptyPolicyFixture(t, af)
 			}
 			h := &Hunter{config: Config{HunterID: "native-independent-owner"}, packetProducer: manager, applicationFilter: af, statsCollector: collector}
 			var local *email.ContentFilter
@@ -349,6 +350,7 @@ func TestMailNativeLateEOFControlOriginalsThroughActualProducer(t *testing.T) {
 					require.NoError(t, af.UpdateFiltersChecked([]*management.Filter{{Id: "packet-ip", Type: management.FilterType_FILTER_IP_ADDRESS, Pattern: "192.0.2.10", Enabled: true}}))
 				} else {
 					af.SetNoFilterPolicy(NoFilterPolicyAllow)
+					initializeEmptyPolicyFixture(t, af)
 				}
 				h := &Hunter{config: Config{HunterID: "late-EOF-owner"}, packetProducer: manager, applicationFilter: af, statsCollector: collector}
 				processor, err := email.NewEmailPacketProcessorChecked(ctx, h, nil, email.SMTPStreamFactoryConfig{})

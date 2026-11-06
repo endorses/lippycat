@@ -151,6 +151,7 @@ func TestMailPacketSelectionRechecksEveryOwnerAtSealing(t *testing.T) {
 func TestMailPacketSelectionUnfilteredLifetimesAndEmptyOwners(t *testing.T) {
 	h, af, _, _ := mailSelectionFixture(t)
 	af.SetNoFilterPolicy(NoFilterPolicyAllow)
+	initializeEmptyPolicyFixture(t, af)
 	first := mailGroupProof(t, af, unfilteredSelection)
 	selection := mailPacketSelection{owners: []capturepolicy.FilterSelectionProof{first, first}}
 	selected, direct, inherited := af.currentMailPacketSelection(selection)
@@ -162,6 +163,7 @@ func TestMailPacketSelectionUnfilteredLifetimesAndEmptyOwners(t *testing.T) {
 	require.False(t, selected)
 	af.SetNoFilterPolicy(NoFilterPolicyDeny)
 	af.SetNoFilterPolicy(NoFilterPolicyAllow)
+	initializeEmptyPolicyFixture(t, af)
 	selection.owners[1] = mailGroupProof(t, af, unfilteredSelection)
 	selected, _, _ = h.applicationFilter.currentMailPacketSelection(selection)
 	require.False(t, selected, "a newer owner's empty-policy token cannot revive an older owner")

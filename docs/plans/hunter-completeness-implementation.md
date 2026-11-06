@@ -335,7 +335,7 @@ Primary files: [application filter](../../internal/pkg/hunter/application_filter
 - [x] Project enabled, exactly targeted rules into one effective policy before building every matcher, capture restriction and active-filter count. Reject malformed/unsupported active rules and contradictory duplicate IDs.
 - [x] Default hunter/tap application selection to deny and require explicit allow for unrestricted selection. Exclude capture-only BPF from application selection identities.
 - [x] Derive advertised filter capabilities from the installed capture/application path; preserve an explicitly empty catalog and reject active unsupported families before publication.
-- [ ] Distinguish an absent authoritative policy from initialized empty policy. Make empty allow/deny explicit; selectors for a different protocol must not become an empty policy.
+- [x] Distinguish an absent authoritative policy from initialized empty policy. Make empty allow/deny explicit; selectors for a different protocol must not become an empty policy.
 - [ ] Preserve local/remote BPF composition without attributing BPF as an application identity. Validate capture expressions before publication.
 - [ ] Build and validate a complete candidate off-path, coordinate capture installation and retained work, then publish atomically. Unify initial/snapshot/incremental rollback and rejected/pending/applied outcomes.
 - [x] Bind each selecting predicate to semantic definition and uninterrupted lifetime. Preserve equivalent renewals/description edits; invalidate changed, removed/re-added and allow-deny-allow evidence permanently for old bytes.
@@ -6194,3 +6194,88 @@ Go checks use the committed event API and neither existing event draft is
 included. CUDA link builds, privileged live capture and native Windows were not
 run and are not claimed. Owned verification artifacts are cleaned after terminal
 checks; the full implementation plan remains active.
+
+### Explicit policy initialization and equivalent local publication
+
+Configured empty-policy `allow` no longer authorizes fresh observations before
+a complete authoritative policy is installed. The application matcher records
+initialization independently from the selecting-rule set; raw scalar/batch
+matching, admission, selection proofs, DNS/HTTP events and HTTP/mail original
+snapshots share that distinction. Capture-only BPF remains a restriction rather
+than a selecting identity. An HTTP-only or other protocol's selecting policy
+cannot turn an unrelated packet/message into unrestricted selection. Snapshots
+captured while policy was absent remain unauthorized after an empty policy is
+later accepted.
+
+Ordinary hunter registration or an initial subscription snapshot explicitly
+initializes empty state. Incremental updates before the first complete snapshot
+are rejected. Initial application validation runs before capture mutation, and
+the matcher publishes only after initial capture installation succeeds. Failed
+first installation preserves absence, including late updater attachment; cached
+verified shared policy can replay a successfully installed empty state. Existing
+independent signed-authority and LI admission gates remain applicable.
+
+Tap publishes its complete local store, including empty state, before capture
+for ordinary or explicitly local startup. Shared wait stages desired filters
+without publishing matchers or initialization; the first verified namespace
+replacement merges current independent local filters under the ordinary mutation
+lock. Persisted local selectors survive operator edits/removals racing the first
+shared snapshot. Cached verified startup initializes before finite capture.
+For a locally signing LI owner, verified snapshot installation publishes its
+current local task/operator store rather than importing cached task selectors.
+Real protected-owner and ADMF tests cover empty wait/cached finite startup,
+allow/deny behavior and active-task/operator preservation. Missing or invalid
+first snapshots remain uninitialized; empty fallback cannot supply a missing
+signed LI capture proof or reconcile the live task owner.
+
+Equivalent local revision/description updates use a checked matcher publication
+under processor policy ownership, preserving the finite cursor, analysis owners,
+producer session and selecting-proof lifetime. The receiver requires the exact
+pending target-owned proposal and independently reprojects eligibility before
+publishing. Failed publication retains the previous committed candidate. Actual
+predicate, scope, group, task-generation, distribution or effective BPF changes
+retain the full policy boundary; started finite-source semantic replacement
+remains rejected. Compound RADIUS criterion revisions refresh current references
+without changing selecting-predicate lifetime; old revision-bound references
+remain stale.
+
+Compatibility: fresh disconnected production requires an already established
+policy, even with configured `allow`; accepted retained reliable records remain
+replayable independently of fresh-observation initialization. The reliable
+offline-production fixture now explicitly establishes its previously confirmed
+empty policy. No wire schema, durable format, dependency, resource default or
+delivery guarantee changes. The internal local application-updater contract now
+requires checked publication errors rather than an unchecked fallback.
+
+The separately authorized DNS notice test correction waits for the producing
+runtime's action-admission barrier before flushing commands and reading their
+output. Receiving the asynchronously published notice alone did not establish
+that barrier. All DNS notice tests pass 30 ordinary and 10 race-enabled repeats;
+production notice ordering is unchanged.
+
+The separately authorized RADIUS parity assertion now compares the original
+nanosecond timestamp with ordinary PCAP output. Its previous microsecond
+truncation contradicted the existing nanosecond writer; packet bytes, link type
+and timestamp preservation remain checked for both tap and hunter delivery.
+
+Operator guidance and Catalan/German catalogs describe initialization and
+equivalent renewal. Manual validation passes 47 checks, 6253 current messages
+per catalog, all editions and rendered review of the affected paragraphs.
+Normalization, comprehensive atomic rollback and the remaining broader policy
+integration/retention verification tasks remain open. This increment closes the
+explicit absence-versus-empty requirement above; the full plan remains active.
+
+Verification passes: `make test`, `make build-matrix` and `make verify-no-li`,
+the full affected hunter/filtering/processor/tap/VoIP race suites, and the full
+processor suite with `all,li` and the race detector. Dedicated tests include
+`TestOrdinaryHunterEmptyRegistrationInitializesAllowPolicy`,
+`TestInitialPolicyPreflightRejectsApplicationCandidateBeforeCaptureMutation`,
+`TestLocalStartupPublishesAuthoritativeEmptyBeforeFiniteCapture`,
+`TestFiniteTapMetadataRenewalPreservesCursorAndAnalysisOwners`,
+`TestLILocalFiniteStartupPublishesEmptyWaitAndCachedPolicy` and
+`TestLILocalVerifiedPublicationPreservesCurrentTaskAndOrdinarySelectors`.
+All authoritative Go checks use the committed event API overlay; neither
+existing event API draft is included. Required make checks pass the overlay
+through an explicit `GOFLAGS` make argument. CUDA link builds, privileged live
+capture and native Windows execution were not run. Task-owned temporary
+verification artifacts are removed after terminal checks.

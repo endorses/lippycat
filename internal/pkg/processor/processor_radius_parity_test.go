@@ -287,6 +287,6 @@ func radiusParityOrdinary(t *testing.T, p *Processor, dir string, packets []*dat
 		require.NoError(t, err)
 		require.Equal(t, packet.Data, raw)
 		require.Equal(t, layers.LinkType(packet.LinkType), reader.LinkType())
-		require.Equal(t, time.Unix(0, packet.TimestampNs).UTC().Truncate(time.Microsecond), ci.Timestamp)
+		require.Equal(t, time.Unix(0, packet.TimestampNs).UTC(), ci.Timestamp)
 	}
 }

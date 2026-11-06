@@ -22,6 +22,7 @@ func TestMailOriginalSelectionCapturedLifetimesCannotRevive(t *testing.T) {
 					require.NoError(t, af.UpdateFiltersChecked([]*management.Filter{rule}))
 				} else {
 					af.SetNoFilterPolicy(NoFilterPolicyAllow)
+					initializeEmptyPolicyFixture(t, af)
 				}
 				captured := captureMailSelection(t, h, info)
 				replace := func() {
@@ -31,6 +32,7 @@ func TestMailOriginalSelectionCapturedLifetimesCannotRevive(t *testing.T) {
 					} else {
 						af.SetNoFilterPolicy(NoFilterPolicyDeny)
 						af.SetNoFilterPolicy(NoFilterPolicyAllow)
+						initializeEmptyPolicyFixture(t, af)
 					}
 				}
 				if boundary == "before selection" {
@@ -65,6 +67,7 @@ func TestMailOriginalSelectionProducesFlowOnlyMetadataAndPacketLocalIDs(t *testi
 				require.NoError(t, af.UpdateFiltersChecked([]*management.Filter{{Id: "ip", Type: management.FilterType_FILTER_IP_ADDRESS, Pattern: "10.0.0.1", Enabled: true}}))
 			} else {
 				af.SetNoFilterPolicy(NoFilterPolicyAllow)
+				initializeEmptyPolicyFixture(t, af)
 			}
 			selected, err := h.SelectMailOriginal(captureMailSelection(t, h, info))
 			require.NoError(t, err)

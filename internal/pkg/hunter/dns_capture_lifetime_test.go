@@ -68,6 +68,7 @@ func newDNSCaptureLifetimeFixture(t *testing.T) *dnsCaptureLifetimeFixture {
 	af, err := NewApplicationFilter(nil)
 	require.NoError(t, err)
 	af.SetNoFilterPolicy(NoFilterPolicyAllow)
+	initializeEmptyPolicyFixture(t, af)
 	h.applicationFilter = af
 	h.dnsProcessor = NewDNSProcessor(true)
 	require.NoError(t, h.captureManager.PrepareBuffer())

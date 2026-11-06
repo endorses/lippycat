@@ -126,7 +126,7 @@ func (h *Hunter) SnapshotHTTPSelection(info capture.PacketInfo, limit int) (http
 	}
 	source, destination := httpPacketAddresses(info)
 	s := &httpSelectionSnapshot{owner: af, bytes: total, candidates: make([]httpSelectionCandidate, 0, candidateCount), direct: make([]httpSelectionIdentity, 0, directCount)}
-	if len(af.selectionFingerprints) == 0 && af.noFilterPolicy == NoFilterPolicyAllow {
+	if af.allowsUnfilteredLocked() {
 		s.unfiltered, s.unfilteredLifetime = true, af.unfilteredSelectionFingerprint
 	}
 	for _, rule := range af.httpSelectionRules {
@@ -293,7 +293,7 @@ func (h *Hunter) SelectHTTPOriginalOwners(snapshot httpcapture.HTTPSelectionSnap
 				}
 			}
 		}
-		if packet.unfiltered && shared.unfiltered && packet.unfilteredLifetime == shared.unfilteredLifetime && len(af.selectionFingerprints) == 0 && af.noFilterPolicy == NoFilterPolicyAllow && af.unfilteredSelectionFingerprint == shared.unfilteredLifetime {
+		if packet.unfiltered && shared.unfiltered && packet.unfilteredLifetime == shared.unfilteredLifetime && af.allowsUnfilteredLocked() && af.unfilteredSelectionFingerprint == shared.unfilteredLifetime {
 			return visit(unfilteredSelection, shared.unfilteredLifetime)
 		}
 		return true
@@ -322,7 +322,7 @@ func (h *Hunter) SelectHTTPOriginalOwners(snapshot httpcapture.HTTPSelectionSnap
 		}
 		allOwners = allOwners && count != 0
 	}
-	unfiltered := packet.unfiltered && len(af.selectionFingerprints) == 0 && af.noFilterPolicy == NoFilterPolicyAllow && af.unfilteredSelectionFingerprint == packet.unfilteredLifetime
+	unfiltered := packet.unfiltered && af.allowsUnfilteredLocked() && af.unfilteredSelectionFingerprint == packet.unfilteredLifetime
 	if directCount == 0 && !unfiltered && !allOwners {
 		return httpcapture.HTTPSelectedContribution{}, nil
 	}

@@ -63,6 +63,7 @@ func TestMailSelectionActualCaptureToSealedBatch(t *testing.T) {
 			require.NoError(t, err)
 			if tt.allow {
 				af.SetNoFilterPolicy(NoFilterPolicyAllow)
+				initializeEmptyPolicyFixture(t, af)
 			}
 			require.NoError(t, af.UpdateFiltersChecked(tt.filters))
 			h := &Hunter{config: Config{HunterID: "mail-selection-owner"}, packetProducer: manager, applicationFilter: af, statsCollector: collector}

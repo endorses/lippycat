@@ -32,6 +32,7 @@ func TestSelectionProofTracksSemanticDefinition(t *testing.T) {
 	require.False(t, valid, "same ID cannot retain prior pattern authority")
 	af.UpdateFilters(nil)
 	af.SetNoFilterPolicy(NoFilterPolicyAllow)
+	initializeEmptyPolicyFixture(t, af)
 	_, _, global := af.MatchPacketWithSelectionProof(packet)
 	require.NotEmpty(t, global)
 	valid, _ = af.CurrentSelection(global)
@@ -75,16 +76,19 @@ func TestUnfilteredSelectionHasContinuousLifetime(t *testing.T) {
 			af, err := NewApplicationFilter(nil)
 			require.NoError(t, err)
 			af.SetNoFilterPolicy(NoFilterPolicyAllow)
+			initializeEmptyPolicyFixture(t, af)
 			packet := mediaScopePacket(t, false, rtpPayloadContainingSIPIdentity())
 			_, _, historical := af.MatchPacketWithSelectionProof(packet)
 			require.NotEmpty(t, historical)
 			af.UpdateFilters(nil)
 			af.SetNoFilterPolicy(NoFilterPolicyAllow)
+			initializeEmptyPolicyFixture(t, af)
 			valid, _ := af.CurrentSelection(historical)
 			require.True(t, valid, "equivalent empty policy preserves its lifetime")
 			if interruption == "deny" {
 				af.SetNoFilterPolicy(NoFilterPolicyDeny)
 				af.SetNoFilterPolicy(NoFilterPolicyAllow)
+				initializeEmptyPolicyFixture(t, af)
 			} else {
 				af.UpdateFilters([]*management.Filter{{Id: "new", Type: management.FilterType_FILTER_SIP_USER, Pattern: "alice", Enabled: true}})
 				af.UpdateFilters(nil)
@@ -105,7 +109,9 @@ func TestSelectionProofCannotCrossMatcherLifetimes(t *testing.T) {
 	second, err := NewApplicationFilter(nil)
 	require.NoError(t, err)
 	first.SetNoFilterPolicy(NoFilterPolicyAllow)
+	initializeEmptyPolicyFixture(t, first)
 	second.SetNoFilterPolicy(NoFilterPolicyAllow)
+	initializeEmptyPolicyFixture(t, second)
 	packet := mediaScopePacket(t, false, rtpPayloadContainingSIPIdentity())
 	filters := []*management.Filter{{Id: "selected", Type: management.FilterType_FILTER_IP_ADDRESS, Pattern: "192.0.2.10", Enabled: true}}
 	_, _, unfiltered := first.MatchPacketWithSelectionProof(packet)
@@ -132,4 +138,31 @@ func TestSelectionProofRetainsOnlyUninterruptedOriginalMatches(t *testing.T) {
 	valid, ids := af.CurrentSelection(proof)
 	require.True(t, valid)
 	require.Equal(t, []string{"second"}, ids, "the still-valid original predicate survives without resurrecting the removed ID")
+}
+
+func TestCompoundRADIUSRevisionMetadataPreservesSelectingLifetime(t *testing.T) {
+	af, err := NewApplicationFilter(nil)
+	require.NoError(t, err)
+	rule := &management.Filter{Id: "compound", Type: management.FilterType_FILTER_RADIUS_COMPOUND, Enabled: true, Revision: 1,
+		Radius: &management.RadiusFilterCriteria{GroupId: "group", TaskId: "task", TaskGeneration: 1,
+			Scope:    &management.RadiusScopeBinding{OperatorScope: "operator", ProfileRevision: "v1", OriginNodeId: "hunter", SourceId: "eth0"},
+			Criteria: []*management.RadiusCriterion{{FilterId: "username", FilterRevision: 1, Kind: "username", Value: "alice@example.test", TargetKind: "nai"}, {FilterId: "line", FilterRevision: 1, Kind: "attribute", Value: "570361", TargetKind: "line"}}}}
+	require.NoError(t, af.UpdateFiltersChecked([]*management.Filter{rule}))
+	proof := capturepolicy.FilterSelectionProof{rule.Id: af.selectionFingerprints[rule.Id]}
+	rule.Revision = 2
+	for _, criterion := range rule.Radius.Criteria {
+		criterion.FilterRevision = 2
+	}
+	rule.Description = "renewed metadata"
+	require.NoError(t, af.UpdateFiltersChecked([]*management.Filter{rule}))
+	valid, ids := af.CurrentSelection(proof)
+	require.True(t, valid)
+	require.Equal(t, []string{rule.Id}, ids)
+	for _, mutate := range []func(){func() { rule.Radius.TaskGeneration++ }, func() { rule.Radius.GroupId = "replacement" }, func() { rule.Radius.Scope.SourceId = "eth1" }, func() { rule.Radius.Criteria[0].Value = "bob@example.test" }} {
+		before := capturepolicy.FilterSelectionProof{rule.Id: af.selectionFingerprints[rule.Id]}
+		mutate()
+		require.NoError(t, af.UpdateFiltersChecked([]*management.Filter{rule}))
+		valid, _ := af.CurrentSelection(before)
+		require.False(t, valid, "selecting ownership and predicate changes must retire prior authority")
+	}
 }

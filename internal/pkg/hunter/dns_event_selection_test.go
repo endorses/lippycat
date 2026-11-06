@@ -51,6 +51,7 @@ func TestDNSEventSelectionCurrentApplicablePolicyAndUnavailableFields(t *testing
 	in.Domains = []string{"selected.test"}
 	require.False(t, s.MatchDNSMessage(in))
 	af.SetNoFilterPolicy(NoFilterPolicyAllow)
+	initializeEmptyPolicyFixture(t, af)
 	require.True(t, s.MatchDNSMessage(in))
 	require.NoError(t, af.UpdateFiltersChecked([]*management.Filter{httpSelectionFilter("domain", management.FilterType_FILTER_DNS_DOMAIN, "selected.test")}))
 	require.True(t, s.MatchDNSMessage(in))
@@ -81,6 +82,7 @@ func TestDNSEventSelectionCurrentApplicablePolicyAndUnavailableFields(t *testing
 func TestDNSEventSelectionRequiresCurrentCaptureLease(t *testing.T) {
 	h, af, s := dnsEventSelectorFixture(t)
 	af.SetNoFilterPolicy(NoFilterPolicyAllow)
+	initializeEmptyPolicyFixture(t, af)
 	cfg, _ := policyfixture.Config(t)
 	cfg.Owner = "li"
 	cfg = policyfixture.Encrypted(t, cfg)

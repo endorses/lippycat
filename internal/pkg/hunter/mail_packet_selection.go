@@ -31,7 +31,7 @@ func (af *ApplicationFilter) currentMailPacketSelection(selection mailPacketSele
 	defer af.mu.RUnlock()
 	current := func(id string, fingerprint [32]byte) bool {
 		if id == unfilteredSelection {
-			return fingerprint != ([32]byte{}) && len(af.selectionFingerprints) == 0 && af.noFilterPolicy == NoFilterPolicyAllow && fingerprint == af.unfilteredSelectionFingerprint
+			return fingerprint != ([32]byte{}) && af.allowsUnfilteredLocked() && fingerprint == af.unfilteredSelectionFingerprint
 		}
 		value, exists := af.selectionFingerprints[id]
 		return exists && value == fingerprint

@@ -41,6 +41,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/auth"
 	"github.com/endorses/lippycat/internal/pkg/constants"
 	"github.com/endorses/lippycat/internal/pkg/logger"
+	"github.com/endorses/lippycat/internal/pkg/processor/filtering"
 	"github.com/endorses/lippycat/internal/pkg/processor/flow"
 	"github.com/endorses/lippycat/internal/pkg/processor/pcap"
 	"github.com/endorses/lippycat/internal/pkg/processor/source"
@@ -75,6 +76,11 @@ func (p *Processor) Start(ctx context.Context) (startErr error) {
 	if err := p.filterManager.Initialize(); err != nil {
 		return fmt.Errorf("initialize managed filter storage: %w", err)
 	}
+	if target, ok := p.filterTarget.(*filtering.LocalTarget); ok && !target.IsPolicyInitialized() {
+		if err := target.StageInitialFilters(p.filterManager.GetAll()); err != nil {
+			return errors.New("stored filter policy is incompatible with local capture")
+		}
+	}
 	if err := p.startSharedPolicy(p.ctx); err != nil {
 		return fmt.Errorf("start shared filter policy: %w", err)
 	}
@@ -83,7 +89,7 @@ func (p *Processor) Start(ctx context.Context) (startErr error) {
 	// In distributed mode, filters are pushed when hunters connect.
 	// In tap mode, we need to apply them immediately to the LocalTarget/ApplicationFilter.
 	loadedFilters := p.filterManager.GetAll()
-	if len(loadedFilters) > 0 && !p.defaultHunterFilterTarget() {
+	if !p.defaultHunterFilterTarget() && p.localStartupPolicyAvailable() {
 		if validator, ok := p.filterTarget.(interface {
 			ValidateFilter(*management.Filter) error
 		}); ok {

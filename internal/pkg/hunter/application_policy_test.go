@@ -17,6 +17,7 @@ func TestApplicationPolicyDefaultsDenyAndBPFHasNoApplicationIdentity(t *testing.
 	packet := mediaScopePacket(t, false, []byte("opaque"))
 	require.False(t, af.MatchPacket(packet))
 	af.SetNoFilterPolicy(NoFilterPolicyAllow)
+	initializeEmptyPolicyFixture(t, af)
 	require.NoError(t, af.UpdateFiltersChecked([]*management.Filter{{Id: "capture", Type: management.FilterType_FILTER_BPF, Pattern: "udp", Enabled: true}}))
 	matched, ids, proof := af.MatchPacketWithSelectionProof(packet)
 	require.True(t, matched)

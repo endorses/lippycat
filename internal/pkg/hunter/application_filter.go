@@ -263,25 +263,55 @@ func (af *ApplicationFilter) UpdateFilters(filters []*management.Filter) {
 // UpdateFiltersChecked validates one detached effective policy before any
 // matcher, proof lifetime or admission observer can see a candidate mutation.
 func (af *ApplicationFilter) UpdateFiltersChecked(filters []*management.Filter) error {
+	return af.UpdateFiltersStateChecked(filters, true)
+}
+
+// IsPolicyInitialized reports whether an authoritative policy has been published.
+func (af *ApplicationFilter) IsPolicyInitialized() bool {
+	af.mu.RLock()
+	defer af.mu.RUnlock()
+	return af.policyPublished
+}
+
+// ValidateFiltersChecked prepares a detached candidate without publishing policy,
+// admission state, or proof lifetimes. Coordinators use it before first capture
+// installation while the application policy must remain absent.
+func (af *ApplicationFilter) ValidateFiltersChecked(filters []*management.Filter) error {
 	af.admissionMu.Lock()
 	defer af.admissionMu.Unlock()
+	_, _, _, err := af.prepareFiltersLocked(filters)
+	return err
+}
+
+func (af *ApplicationFilter) prepareFiltersLocked(filters []*management.Filter) ([]*management.Filter, *ahocorasick.BufferedMatcher, *ahocorasick.BufferedMatcher, error) {
 	effective, err := filtering.ProjectCapturePolicy(filters, filtering.CapturePolicyOptions{SourceID: af.sourceID, IncludeLocalOnly: true, Supports: af.SupportsFilterType})
 	if err != nil {
-		return err
+		return nil, nil, nil, err
 	}
-	filters = effective
-	if err := validateHTTPSelectionFilters(filters); err != nil {
-		return err
+	if err := validateHTTPSelectionFilters(effective); err != nil {
+		return nil, nil, nil, err
 	}
+	acMatcher, sipURIMatcher, err := prepareApplicationSIPMatchers(effective, af.acMatcher.GetAlgorithm(), af.sipURIMatcher.GetAlgorithm())
+	return effective, acMatcher, sipURIMatcher, err
+}
+
+// UpdateFiltersStateChecked atomically restores both policy and its initialization
+// state. An absent policy cannot carry selectors or grant unfiltered authority.
+func (af *ApplicationFilter) UpdateFiltersStateChecked(filters []*management.Filter, initialized bool) error {
+	if !initialized && len(filters) != 0 {
+		return fmt.Errorf("absent application policy cannot contain filters")
+	}
+	af.admissionMu.Lock()
+	defer af.admissionMu.Unlock()
 	// Build CPU matchers before publishing positional IDs or proof lifetimes.
 	// A previous automaton must never match under the replacement ID map.
-	acMatcher, sipURIMatcher, err := prepareApplicationSIPMatchers(filters, af.acMatcher.GetAlgorithm(), af.sipURIMatcher.GetAlgorithm())
+	filters, acMatcher, sipURIMatcher, err := af.prepareFiltersLocked(filters)
 	if err != nil {
 		return err
 	}
 	af.mu.Lock()
 	defer af.publishAdmissionAndUnlock()
-	af.policyPublished = true
+	af.policyPublished = initialized
 
 	af.updateSelectionFingerprintsLocked(filters)
 	af.updateMailSelectionRulesLocked(filters)
@@ -649,9 +679,9 @@ func (af *ApplicationFilter) matchPacketLocked(packet gopacket.Packet, scope pac
 	hasIMEIFilters := len(af.imeiFilters) > 0
 	hasIPFilters := len(af.ipAddresses) > 0
 
-	// If no filters, use the no-filter policy
-	if len(af.radiusFilters) == 0 && !hasIPFilters && !hasVoIPFilters && !hasDNSFilters && !hasEmailFilters && !hasTLSFilters && !hasIMSIFilters && !hasIMEIFilters {
-		return af.noFilterPolicy == NoFilterPolicyAllow, nil
+	// Only a published empty selecting policy can use the configured fallback.
+	if !af.hasSelectingPolicyLocked() {
+		return af.allowsUnfilteredLocked(), nil
 	}
 
 	var matchedFilterIDs []string
@@ -832,20 +862,16 @@ func (af *ApplicationFilter) MatchBatch(packets []gopacket.Packet) []bool {
 
 	results := make([]bool, len(packets))
 
-	// If no filters, use the no-filter policy
-	hasDNSFilters := af.dnsMatcher != nil && af.dnsMatcher.HasFilters()
-	hasEmailFilters := af.emailMatcher != nil && af.emailMatcher.HasFilters()
-	hasTLSFilters := af.tlsMatcher != nil && af.tlsMatcher.HasFilters()
-	hasVoIPFilters := len(af.sipUsers) > 0 || len(af.sipURIs) > 0 || len(af.phoneNumbers) > 0
-	hasOtherFilters := len(af.radiusFilters) > 0 || len(af.ipAddresses) > 0 || hasDNSFilters || hasEmailFilters || hasTLSFilters ||
-		len(af.imsiFilters) > 0 || len(af.imeiFilters) > 0
-	if !hasVoIPFilters && !hasOtherFilters {
-		matchAll := af.noFilterPolicy == NoFilterPolicyAllow
+	if !af.hasSelectingPolicyLocked() {
 		for i := range results {
-			results[i] = matchAll
+			results[i] = af.allowsUnfilteredLocked()
 		}
 		return results
 	}
+	hasVoIPFilters := len(af.sipUsers) > 0 || len(af.sipURIs) > 0 || len(af.phoneNumbers) > 0
+	hasOtherFilters := len(af.radiusFilters) > 0 || len(af.ipAddresses) > 0 || (af.dnsMatcher != nil && af.dnsMatcher.HasFilters()) || (af.emailMatcher != nil && af.emailMatcher.HasFilters()) || (af.tlsMatcher != nil && af.tlsMatcher.HasFilters()) || len(af.imsiFilters) > 0 || len(af.imeiFilters) > 0 || !hasVoIPFilters
+	// Completed-message selectors cannot be approximated by the SIP batch path.
+	hasOtherFilters = hasOtherFilters || len(af.httpSelectionRules) > 0 || len(af.mailSelectionRules) > 0
 	// The optimized batch path below is specific to SIP identity filters. Mixed
 	// filter families require the complete per-packet semantics.
 	if hasOtherFilters {
@@ -1880,7 +1906,5 @@ func (af *ApplicationFilter) admissionSnapshotLocked() ([]netip.Prefix, bool) {
 			prefixes = append(prefixes, netip.PrefixFrom(addr, addr.BitLen()))
 		}
 	}
-	hasOther := len(af.radiusFilters) > 0 || len(af.sipUsers) > 0 || len(af.sipURIs) > 0 || len(af.phoneNumbers) > 0 || len(af.imsiFilters) > 0 || len(af.imeiFilters) > 0
-	hasOther = hasOther || (af.dnsMatcher != nil && af.dnsMatcher.HasFilters()) || (af.emailMatcher != nil && af.emailMatcher.HasFilters()) || (af.tlsMatcher != nil && af.tlsMatcher.HasFilters())
-	return prefixes, !hasOther && len(af.ipAddresses) == 0 && af.noFilterPolicy == NoFilterPolicyAllow
+	return prefixes, af.allowsUnfilteredLocked()
 }

@@ -32,8 +32,8 @@ func (s httpEventSelector) MatchHTTPMessage(input eventanalysis.HTTPMessageSelec
 	if !af.httpSelectionEnabled {
 		return false
 	}
-	if len(af.selectionFingerprints) == 0 {
-		return af.noFilterPolicy == NoFilterPolicyAllow
+	if !af.hasSelectingPolicyLocked() {
+		return af.allowsUnfilteredLocked()
 	}
 	source, destination := input.Source.Unmap(), input.Destination.Unmap()
 	for _, rule := range af.httpSelectionRules {

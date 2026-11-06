@@ -11,15 +11,23 @@ import (
 )
 
 type recordingLocalFilterCoordinator struct {
-	mu      sync.Mutex
-	changes []LocalFilterChange
-	err     error
+	mu       sync.Mutex
+	changes  []LocalFilterChange
+	metadata []LocalFilterPolicy
+	err      error
 }
 
 func (c *recordingLocalFilterCoordinator) ReconcileLocalFilterChange(change LocalFilterChange) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.changes = append(c.changes, change)
+	return c.err
+}
+
+func (c *recordingLocalFilterCoordinator) PublishLocalFilterMetadata(policy LocalFilterPolicy) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.metadata = append(c.metadata, policy)
 	return c.err
 }
 
@@ -73,6 +81,11 @@ func (m *mockAppFilterUpdater) UpdateFilters(filters []*management.Filter) {
 	defer m.mu.Unlock()
 	m.filters = filters
 	m.calls++
+}
+
+func (m *mockAppFilterUpdater) UpdateFiltersChecked(filters []*management.Filter) error {
+	m.UpdateFilters(filters)
+	return nil
 }
 
 func (m *mockAppFilterUpdater) GetFilters() []*management.Filter {

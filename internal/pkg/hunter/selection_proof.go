@@ -27,6 +27,13 @@ func (af *ApplicationFilter) updateSelectionFingerprintsLocked(filters []*manage
 		semantic := proto.Clone(filter).(*management.Filter)
 		semantic.Description = ""
 		semantic.Revision = 0
+		if semantic.Radius != nil {
+			for _, criterion := range semantic.Radius.Criteria {
+				if criterion != nil {
+					criterion.FilterRevision = 0
+				}
+			}
+		}
 		// Eligibility has already been projected for this producer. Changes to
 		// another producer's targeting or distribution do not change our live
 		// selecting predicate; withdrawal from this producer removes it entirely.
@@ -56,7 +63,7 @@ func newSelectionLifetime() [32]byte {
 }
 
 func (af *ApplicationFilter) updateUnfilteredSelectionLocked() {
-	if af.noFilterPolicy != NoFilterPolicyAllow || len(af.selectionFingerprints) != 0 {
+	if !af.allowsUnfilteredLocked() {
 		af.unfilteredSelectionFingerprint = [32]byte{}
 	} else if af.unfilteredSelectionFingerprint == ([32]byte{}) {
 		af.unfilteredSelectionFingerprint = newSelectionLifetime()
@@ -76,7 +83,7 @@ func (af *ApplicationFilter) MatchPacketWithSelectionProof(packet gopacket.Packe
 			proof[id] = fingerprint
 		}
 	}
-	if len(ids) == 0 && len(af.selectionFingerprints) == 0 && af.noFilterPolicy == NoFilterPolicyAllow {
+	if len(ids) == 0 && af.allowsUnfilteredLocked() {
 		proof[unfilteredSelection] = af.unfilteredSelectionFingerprint
 	}
 	return matched, ids, proof
@@ -88,7 +95,7 @@ func (af *ApplicationFilter) CurrentSelection(proof capturepolicy.FilterSelectio
 	var ids []string
 	for id, fingerprint := range proof {
 		if id == unfilteredSelection {
-			if len(af.selectionFingerprints) == 0 && af.noFilterPolicy == NoFilterPolicyAllow && fingerprint == af.unfilteredSelectionFingerprint {
+			if af.allowsUnfilteredLocked() && fingerprint == af.unfilteredSelectionFingerprint {
 				return true, nil
 			}
 		} else if current, ok := af.selectionFingerprints[id]; ok && current == fingerprint {
@@ -97,4 +104,13 @@ func (af *ApplicationFilter) CurrentSelection(proof capturepolicy.FilterSelectio
 	}
 	sort.Strings(ids)
 	return len(ids) != 0, ids
+}
+
+// These helpers require af.mu and define selecting-policy emptiness for every
+// consumer, including completed-message-only filter families.
+func (af *ApplicationFilter) hasSelectingPolicyLocked() bool {
+	return af.policyPublished && len(af.selectionFingerprints) != 0
+}
+func (af *ApplicationFilter) allowsUnfilteredLocked() bool {
+	return af.policyPublished && len(af.selectionFingerprints) == 0 && af.noFilterPolicy == NoFilterPolicyAllow
 }

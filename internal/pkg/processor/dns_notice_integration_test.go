@@ -361,6 +361,13 @@ func TestDNSNoticeHierarchyHasOneCanonicalActionOwner(t *testing.T) {
 				require.Empty(t, middle.sink.notices)
 			}
 			require.Equal(t, owner.processor.noticeAuthority(), got.DetectorNodeID)
+			// Notice delivery is asynchronous and can precede the producer's
+			// local action callback. Stats joins the runtime mutex held through
+			// that callback; command Flush can then cover the admitted action.
+			stats := owner.processor.GetNoticeStats()
+			require.EqualValues(t, 1, stats.Emitted)
+			require.Zero(t, stats.ActionDropped)
+			require.EqualValues(t, 1, stats.Commands.Identities)
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 			require.NoError(t, owner.processor.noticeCommands.Flush(ctx))

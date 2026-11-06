@@ -200,6 +200,8 @@ Shutdown may close the heartbeat stream before a final `ERROR` reaches the proce
 
 An ordinary hunter route replacement preserves capture-owned call state. Closing the old forwarding owner waits for authorized observed state changes already in progress. After closure, that owner rejects delayed callbacks and policy changes even if shared capture authority later resumes.
 
+Equivalent policy renewals that change only revision metadata refresh the current matcher references, including RADIUS revisions, without restarting capture, TCP framing or event production. Selection proofs and call lifetimes survive these renewals. Changes to predicates, authority, group, scope or task generation still require a policy boundary; an actual policy replacement remains rejected during an active finite file pass.
+
 ### Capture totals {#capture-totals}
 
 The source's `packets_captured` total counts each successfully read original record before reconstruction, selection or queue admission. Queue refusal, deferred fragments and the absence of a connected consumer do not erase those captures. Reconstructed SIP packets, derived views, events and transport retries do not add captures. The cumulative total lasts for one hunter or tap run and survives route or capture-buffer replacement.
@@ -324,7 +326,7 @@ echo -e "\n=== Health Check Complete ==="
 
 ### Monitoring Hunter Connections {#monitoring-hunter-connections}
 
-If a connected hunter forwards no traffic, first inspect its enabled filters and exact target IDs. The default empty-filter policy is `deny` for every protocol. Provision applicable processor filters, or explicitly select `--no-filter-policy allow` for intentional broad capture within the configured BPF/protocol restrictions. An unsupported active selector is an error; a BPF restriction alone does not grant application-level selection. For capture startup failures, inspect the source, operation, and requested/effective snaplen before retrying the connection.
+If a connected hunter forwards no traffic, first verify that a complete policy has initialized selection, then inspect its enabled filters and exact target IDs. The default empty-filter policy is `deny` for every protocol. Provision applicable processor filters, or explicitly select `--no-filter-policy allow` for intentional broad capture within the configured BPF/protocol restrictions. An unsupported active selector is an error; a BPF restriction alone does not grant application-level selection. For capture startup failures, inspect the source, operation, and requested/effective snaplen before retrying the connection.
 
 Watch the hunter count in real time:
 

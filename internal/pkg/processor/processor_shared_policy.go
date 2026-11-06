@@ -18,6 +18,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/failover"
 	"github.com/endorses/lippycat/internal/pkg/filterpolicy"
 	"github.com/endorses/lippycat/internal/pkg/logger"
+	"github.com/endorses/lippycat/internal/pkg/processor/filtering"
 	"github.com/endorses/lippycat/internal/pkg/securestore"
 	"github.com/endorses/lippycat/internal/pkg/tlsutil"
 	"google.golang.org/grpc"
@@ -113,6 +114,12 @@ func (p *Processor) startSharedPolicy(ctx context.Context) error {
 	return nil
 }
 
+// localStartupPolicyAvailable distinguishes an authoritative empty local store
+// from a shared-policy wait that has not received its first verified snapshot.
+func (p *Processor) localStartupPolicyAvailable() bool {
+	return p.sharedPolicy == nil || p.sharedPolicy.config.Startup == "local" || p.sharedPolicy.state.HasSnapshot()
+}
+
 func (p *Processor) registerSharedPolicy(registrar grpc.ServiceRegistrar) {
 	if p.sharedPolicy != nil {
 		management.RegisterFilterPolicyServiceServer(registrar, p.sharedPolicy)
@@ -169,6 +176,14 @@ func (runtime *processorPolicy) install(snapshot *management.SignedPolicySnapsho
 	}
 	err := runtime.state.Accept(snapshot, func(snapshot *management.PolicySnapshot) error {
 		if runtime.config.Owner == "li" && runtime.signer != nil {
+			// The local LI manager owns its task IDs. A verified capture snapshot
+			// confirms initialization, but must never reinstall cached or received
+			// task selectors over that owner's current desired state. Publish the
+			// complete current store, including independent ordinary local rules.
+			if local, ok := p.filterTarget.(*filtering.LocalTarget); ok {
+				_, err := local.ApplyFilterBatch(p.filterManager.GetAll())
+				return err
+			}
 			return nil
 		}
 		if err := p.filterManager.ReplaceSharedSnapshot(namespace, snapshot.Filters); err != nil {

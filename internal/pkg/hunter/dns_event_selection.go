@@ -30,8 +30,8 @@ func (s dnsEventSelector) MatchDNSMessage(input eventanalysis.DNSMessageSelectio
 	af := h.applicationFilter
 	af.mu.RLock()
 	defer af.mu.RUnlock()
-	if len(af.selectionFingerprints) == 0 {
-		return af.noFilterPolicy == NoFilterPolicyAllow
+	if !af.hasSelectingPolicyLocked() {
+		return af.allowsUnfilteredLocked()
 	}
 	if input.Source.IsValid() {
 		if _, matched := af.matchSingleIP(input.Source.Unmap()); matched {

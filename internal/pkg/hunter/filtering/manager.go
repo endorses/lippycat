@@ -186,6 +186,28 @@ func updateApplication(updater ApplicationFilterUpdater, filters []*management.F
 	return nil
 }
 
+func validateApplication(updater ApplicationFilterUpdater, filters []*management.Filter) error {
+	if validator, ok := updater.(interface {
+		ValidateFiltersChecked([]*management.Filter) error
+	}); ok {
+		return validator.ValidateFiltersChecked(cloneFilters(filters))
+	}
+	return nil
+}
+
+// restoreApplication preserves absence during failed first installation.
+func restoreApplication(updater ApplicationFilterUpdater, filters []*management.Filter, initialized bool) error {
+	if stateful, ok := updater.(interface {
+		UpdateFiltersStateChecked([]*management.Filter, bool) error
+	}); ok {
+		return stateful.UpdateFiltersStateChecked(cloneFilters(filters), initialized)
+	}
+	if !initialized {
+		return nil
+	} // Legacy updaters cannot express absent policy.
+	return updateApplication(updater, filters)
+}
+
 // SetFilterValidator installs a startup-only source-policy constraint.
 func (m *Manager) SetFilterValidator(validate func([]*management.Filter) error) {
 	m.filterValidator = validate
@@ -210,6 +232,8 @@ func New(hunterID string, captureRestarter CaptureRestarter, disconnectMarker Di
 // SetApplicationFilterUpdater sets the application filter updater for hot-reload support
 // This is optional - if not set, all filter updates will trigger capture restart
 func (m *Manager) SetApplicationFilterUpdater(updater ApplicationFilterUpdater) {
+	m.applyMu.Lock()
+	defer m.applyMu.Unlock()
 	m.mu.Lock()
 	m.appFilterUpdater = updater
 	filters := cloneFilters(m.filters)
@@ -443,6 +467,14 @@ func (m *Manager) handleUpdate(update *management.FilterUpdate) {
 	if update != nil && update.Snapshot {
 		next = update.Filters
 	} else {
+		m.mu.RLock()
+		initialized := m.initialApplied
+		m.mu.RUnlock()
+		if !initialized {
+			logger.Error("Rejected incremental update before initial policy snapshot")
+			m.disconnectMarker.MarkDisconnected()
+			return
+		}
 		if update == nil || update.Filter == nil || update.Filter.Id == "" {
 			logger.Error("Rejected invalid filter update")
 			m.disconnectMarker.MarkDisconnected()
@@ -556,7 +588,8 @@ func (m *Manager) applyCandidate(desired, current []*management.Filter, initial 
 	coordinator := m.policyCoordinator
 	unchanged := filtersEqual(previous, current)
 	m.mu.RUnlock()
-	if unchanged && !initial {
+	initial = initial || !previousInitialApplied
+	if unchanged && !initial && previousInitialApplied {
 		m.mu.Lock()
 		m.desiredFilters = desired
 		m.pendingInitial = nil
@@ -598,14 +631,21 @@ func (m *Manager) applyCandidate(desired, current []*management.Filter, initial 
 	}
 	hotReload := publish(installApplication)
 	apply := publish(func() error {
+		if initial {
+			if err := validateApplication(updater, current); err != nil {
+				return fmt.Errorf("prepare initial application policy: %w", err)
+			}
+			if containsAnyBPF(current) {
+				if err := m.captureRestarter.ApplyInitialFilters(cloneFilters(current)); err != nil {
+					return err
+				}
+			}
+			return installApplication()
+		}
 		if err := installApplication(); err != nil {
 			return err
 		}
-		if initial {
-			if containsAnyBPF(current) {
-				return m.captureRestarter.ApplyInitialFilters(cloneFilters(current))
-			}
-		} else if needsRestart || updater == nil || coordinator != nil {
+		if needsRestart || updater == nil || coordinator != nil {
 			return m.captureRestarter.Restart(cloneFilters(current))
 		}
 		return nil
@@ -641,7 +681,7 @@ func (m *Manager) applyCandidate(desired, current []*management.Filter, initial 
 			m.mu.Unlock()
 		}
 		if applicationPublished {
-			return errors.Join(err, updateApplication(updater, previous))
+			return errors.Join(err, restoreApplication(updater, previous, previousInitialApplied))
 		}
 		return err
 	}

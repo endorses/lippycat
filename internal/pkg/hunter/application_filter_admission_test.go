@@ -14,6 +14,7 @@ func TestAdmissionObserverUsesAuthoritativeNoFilterPolicy(t *testing.T) {
 	require.NoError(t, err)
 	defer filter.Close()
 	filter.SetNoFilterPolicy(NoFilterPolicyAllow)
+	initializeEmptyPolicyFixture(t, filter)
 	var prefixes []netip.Prefix
 	var noFilters bool
 	calls := 0
@@ -36,5 +37,6 @@ func TestAdmissionObserverUsesAuthoritativeNoFilterPolicy(t *testing.T) {
 	filter.UpdateFilters(nil)
 	require.False(t, noFilters)
 	filter.SetNoFilterPolicy(NoFilterPolicyAllow)
+	initializeEmptyPolicyFixture(t, filter)
 	require.True(t, noFilters)
 }

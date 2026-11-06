@@ -183,6 +183,7 @@ func TestHTTPSelectionProducerGuardCannotReviveCapturedAuthority(t *testing.T) {
 			rule := httpSelectionFilter("host", management.FilterType_FILTER_HTTP_HOST, "example.test")
 			if mode == "empty-policy" {
 				af.SetNoFilterPolicy(NoFilterPolicyAllow)
+				initializeEmptyPolicyFixture(t, af)
 			} else {
 				require.NoError(t, af.UpdateFiltersChecked([]*management.Filter{rule}))
 			}
@@ -196,6 +197,7 @@ func TestHTTPSelectionProducerGuardCannotReviveCapturedAuthority(t *testing.T) {
 			case "empty-policy":
 				af.SetNoFilterPolicy(NoFilterPolicyDeny)
 				af.SetNoFilterPolicy(NoFilterPolicyAllow)
+				initializeEmptyPolicyFixture(t, af)
 			case "removed-rule":
 				require.NoError(t, af.UpdateFiltersChecked(nil))
 				require.NoError(t, af.UpdateFiltersChecked([]*management.Filter{rule}))
@@ -239,6 +241,7 @@ func TestHTTPSelectionEffectiveTargetDisabledAndBPFOnlyEvidence(t *testing.T) {
 	require.NoError(t, af.SetSourceID("hunter-a"))
 	require.NoError(t, af.SetHTTPSelectionEnabled(true))
 	af.SetNoFilterPolicy(NoFilterPolicyAllow)
+	initializeEmptyPolicyFixture(t, af)
 	applicable := httpSelectionFilter("applicable", management.FilterType_FILTER_HTTP_HOST, "example.test")
 	applicable.TargetHunters = []string{"hunter-a"}
 	other := httpSelectionFilter("other", management.FilterType_FILTER_HTTP_URL, "/bad%zz")

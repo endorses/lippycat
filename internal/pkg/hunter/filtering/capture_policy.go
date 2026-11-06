@@ -266,10 +266,18 @@ func (m *Manager) installCaptureSnapshotWithHistoricalReplay(signed *management.
 		defer m.applyMu.Unlock()
 		m.mu.RLock()
 		previous := cloneFilters(m.filters)
+		initialized := m.initialApplied
 		updater := m.appFilterUpdater
 		m.mu.RUnlock()
-		if err := updateApplication(updater, filters); err != nil {
-			return err
+		if !initialized {
+			if err := validateApplication(updater, filters); err != nil {
+				return err
+			}
+		}
+		if initialized {
+			if err := updateApplication(updater, filters); err != nil {
+				return err
+			}
 		}
 		changed := !filtersEqual(previous, filters)
 		if active, ok := m.captureRestarter.(interface{ CaptureActive() bool }); ok {
@@ -277,7 +285,12 @@ func (m *Manager) installCaptureSnapshotWithHistoricalReplay(signed *management.
 		}
 		if changed {
 			if err := m.captureRestarter.Restart(filters); err != nil {
-				return errors.Join(err, updateApplication(updater, previous))
+				return errors.Join(err, restoreApplication(updater, previous, initialized))
+			}
+		}
+		if !initialized {
+			if err := updateApplication(updater, filters); err != nil {
+				return err
 			}
 		}
 		m.mu.Lock()

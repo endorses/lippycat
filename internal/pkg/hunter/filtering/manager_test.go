@@ -68,6 +68,10 @@ func TestModifyIsIdempotentUpsertForApplicationFilters(t *testing.T) {
 
 	// A hunter newly included in the target scope receives MODIFY despite not
 	// having seen the original ADD. It must install the filter immediately.
+	require.NoError(t, manager.SetInitialFilters(nil))
+	updater.calls = 0
+	updater.filters = nil
+
 	manager.handleUpdate(modify)
 	require.Len(t, manager.GetFilters(), 1)
 	require.Equal(t, filter, manager.GetFilters()[0])
@@ -103,6 +107,10 @@ func TestModifyBPFToRADIUSRestartsCapture(t *testing.T) {
 	updater := &recordingApplicationUpdater{}
 	manager := New("hunter", restarter, noopDisconnectMarker{})
 	manager.SetApplicationFilterUpdater(updater)
+	require.NoError(t, manager.SetInitialFilters(nil))
+	updater.calls = 0
+	updater.filters = nil
+
 	manager.handleUpdate(&management.FilterUpdate{
 		UpdateType: management.FilterUpdateType_UPDATE_ADD,
 		Filter:     &management.Filter{Id: "shared", Type: management.FilterType_FILTER_BPF, Pattern: "tcp", Enabled: true},
@@ -149,6 +157,10 @@ func TestModifyUpsertCoversCPU_GPUCapableAndLIFilterTypes(t *testing.T) {
 			filter := &management.Filter{Enabled: true, Id: "li-or-admin-filter", Type: tt.filterType, Pattern: tt.pattern}
 			update := &management.FilterUpdate{UpdateType: management.FilterUpdateType_UPDATE_MODIFY, Filter: filter}
 
+			require.NoError(t, manager.SetInitialFilters(nil))
+			updater.calls = 0
+			updater.filters = nil
+
 			manager.handleUpdate(update)
 			manager.handleUpdate(update)
 
@@ -172,6 +184,8 @@ func TestModifyUpsertRebuildsBPFStateOncePerEffectiveChange(t *testing.T) {
 		UpdateType: management.FilterUpdateType_UPDATE_MODIFY,
 		Filter:     filter,
 	}
+
+	require.NoError(t, manager.SetInitialFilters(nil))
 
 	manager.handleUpdate(modify)
 	require.Len(t, manager.GetFilters(), 1)

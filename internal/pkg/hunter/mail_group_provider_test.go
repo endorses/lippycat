@@ -28,6 +28,7 @@ func TestMailGroupedProviderProducerAttribution(t *testing.T) {
 			if mode == "empty policy" {
 				rules = nil
 				af.SetNoFilterPolicy(NoFilterPolicyAllow)
+				initializeEmptyPolicyFixture(t, af)
 			}
 			require.NoError(t, af.UpdateFiltersChecked(rules))
 			s := captureMailSelection(t, h, info)
@@ -81,6 +82,7 @@ func TestMailGroupedProviderWithdrawalsAtEveryPublicationBoundary(t *testing.T) 
 				if mode == "empty policy" {
 					rules = nil
 					af.SetNoFilterPolicy(NoFilterPolicyAllow)
+					initializeEmptyPolicyFixture(t, af)
 				}
 				require.NoError(t, af.UpdateFiltersChecked(rules))
 				s := captureMailSelection(t, h, info)
@@ -90,6 +92,7 @@ func TestMailGroupedProviderWithdrawalsAtEveryPublicationBoundary(t *testing.T) 
 					if mode == "empty policy" {
 						af.SetNoFilterPolicy(NoFilterPolicyDeny)
 						af.SetNoFilterPolicy(NoFilterPolicyAllow)
+						initializeEmptyPolicyFixture(t, af)
 					} else if mode == "local guard" {
 						current = false
 					} else {

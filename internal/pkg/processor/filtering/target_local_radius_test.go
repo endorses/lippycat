@@ -138,8 +138,9 @@ func TestLocalTargetRADIUSRevisionReconcilesPolicy(t *testing.T) {
 	_, err = target.ApplyFilter(filter)
 	require.NoError(t, err)
 	changes := coordinator.Changes()
-	require.Len(t, changes, 2)
-	require.Equal(t, uint64(2), changes[1].Next.ApplicationFilters[0].Revision)
-	require.Contains(t, changes[1].Next.BPFExpression, "19120")
-	require.Equal(t, changes[0].Next.BPFExpression, changes[1].Next.BPFExpression)
+	require.Len(t, changes, 1)
+	require.Len(t, coordinator.metadata, 1)
+	require.Equal(t, uint64(2), coordinator.metadata[0].ApplicationFilters[0].Revision)
+	require.Contains(t, coordinator.metadata[0].BPFExpression, "19120")
+	require.Equal(t, changes[0].Next.BPFExpression, coordinator.metadata[0].BPFExpression)
 }

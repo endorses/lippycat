@@ -83,6 +83,8 @@ func TestHTTPEventSelectionRequiresConcreteCapabilityAndApplicablePolicy(t *test
 	input := eventanalysis.HTTPMessageSelectionInput{Metadata: &types.HTTPMetadata{Type: "request", Method: "GET", Path: "/"}}
 	require.False(t, selector.MatchHTTPMessage(input), "no-filter deny remains closed")
 	af.SetNoFilterPolicy(NoFilterPolicyAllow)
+	require.False(t, selector.MatchHTTPMessage(input), "configured allow cannot initialize absent HTTP selection authority")
+	initializeEmptyPolicyFixture(t, af)
 	require.True(t, selector.MatchHTTPMessage(input))
 	require.False(t, selector.MatchHTTPMessage(eventanalysis.HTTPMessageSelectionInput{}), "unknown metadata never becomes a wildcard match")
 	require.NoError(t, af.SetHTTPSelectionEnabled(false))
@@ -98,6 +100,7 @@ func TestHTTPEventSelectionRequiresConcreteCapabilityAndApplicablePolicy(t *test
 func TestHTTPEventSelectionCaptureLeaseCannotBeBypassed(t *testing.T) {
 	h, af, selector := httpEventSelectionFixture(t)
 	af.SetNoFilterPolicy(NoFilterPolicyAllow)
+	initializeEmptyPolicyFixture(t, af)
 	config, _ := policyfixture.Config(t)
 	config.Owner = "li"
 	config = policyfixture.Encrypted(t, config)

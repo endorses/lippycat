@@ -36,7 +36,7 @@ type BPFUpdater interface {
 // AppFilterUpdater is an interface for updating application-layer filters.
 // hunter.ApplicationFilter implements this interface.
 type AppFilterUpdater interface {
-	UpdateFilters(filters []*management.Filter)
+	UpdateFiltersChecked(filters []*management.Filter) error
 }
 
 // LocalFilterPolicy is a detached snapshot of the effective local filtering
@@ -62,14 +62,65 @@ type LocalFilterCoordinator interface {
 	ReconcileLocalFilterChange(change LocalFilterChange) error
 }
 
+// LocalFilterMetadataPublisher publishes equivalent matcher metadata without
+// replacing capture, protocol owners or the producer session.
+type LocalFilterMetadataPublisher interface {
+	PublishLocalFilterMetadata(policy LocalFilterPolicy) error
+}
+
 // ApplyApplicationPolicy applies a prepared userspace policy while capture is quiesced.
-func (t *LocalTarget) ApplyApplicationPolicy(policy LocalFilterPolicy) {
+func (t *LocalTarget) ApplyApplicationPolicy(policy LocalFilterPolicy) error {
 	t.mu.RLock()
 	appFilter := t.appFilterFunc
 	t.mu.RUnlock()
-	if appFilter != nil {
-		appFilter.UpdateFilters(cloneFilterSlice(policy.ApplicationFilters))
+	return updateApplicationPolicy(appFilter, policy.ApplicationFilters)
+}
+
+// ApplyEquivalentApplicationPolicy validates metadata publication at the
+// receiving owner as well as the proposing target. It cannot initialize policy
+// or replace capture predicates, removals, scope or task authority.
+func (t *LocalTarget) ApplyEquivalentApplicationPolicy(policy LocalFilterPolicy) error {
+	t.mu.RLock()
+	initialized := t.policyInitialized
+	current := clonePolicy(t.effectivePolicy)
+	app := t.appFilterFunc
+	var proposed *LocalFilterPolicy
+	if t.pendingMetadata != nil {
+		snapshot := clonePolicy(*t.pendingMetadata)
+		proposed = &snapshot
 	}
+	t.mu.RUnlock()
+	if proposed == nil || proposed.BaseBPF != policy.BaseBPF || proposed.BPFExpression != policy.BPFExpression || !filterSlicesEqual(proposed.Filters, policy.Filters) || !filterSlicesEqual(proposed.ApplicationFilters, policy.ApplicationFilters) {
+		return errors.New("local metadata publication is not owned by a pending target mutation")
+	}
+	if !initialized {
+		return errors.New("local metadata publication requires initialized policy")
+	}
+	// Reproject at the receiver: a caller cannot disguise a retargeted matcher
+	// as metadata by providing an unchanged declared effective filter list.
+	canonical, err := sharedfilter.DeduplicateFilterDefinitions(policy.Filters)
+	if err != nil {
+		return ErrFilterInvalid
+	}
+	filters := make(map[string]*management.Filter, len(canonical))
+	for _, filter := range canonical {
+		filters[filter.Id] = filter
+	}
+	projected, err := t.buildPolicy(policy.BaseBPF, filters)
+	if err != nil {
+		return err
+	}
+	if !effectivePoliciesEqual(current, projected) || !effectivePoliciesEqual(projected, policy) || !filterSlicesEqual(projected.ApplicationFilters, policy.ApplicationFilters) {
+		return errors.New("local metadata publication changes effective policy")
+	}
+	return updateApplicationPolicy(app, projected.ApplicationFilters)
+}
+
+func updateApplicationPolicy(app AppFilterUpdater, filters []*management.Filter) error {
+	if app == nil {
+		return nil
+	}
+	return app.UpdateFiltersChecked(cloneFilterSlice(filters))
 }
 
 // LocalTarget implements FilterTarget for local standalone capture mode.
@@ -78,6 +129,8 @@ func (t *LocalTarget) ApplyApplicationPolicy(policy LocalFilterPolicy) {
 type LocalTarget struct {
 	sourceID           string
 	effectivePolicy    LocalFilterPolicy
+	policyInitialized  bool
+	pendingMetadata    *LocalFilterPolicy
 	centralOnlyFilters bool
 	processorMedia     bool
 	mu                 sync.RWMutex
@@ -265,10 +318,6 @@ func (t *LocalTarget) ApplyFilter(filter *management.Filter) (uint32, error) {
 func (t *LocalTarget) ApplyFilterBatch(filters []*management.Filter) (uint32, error) {
 	t.mutationMu.Lock()
 	defer t.mutationMu.Unlock()
-	if len(filters) == 0 {
-		return 0, nil
-	}
-
 	canonical, err := sharedfilter.DeduplicateFilterDefinitions(filters)
 	if err != nil {
 		return 0, ErrFilterInvalid
@@ -339,6 +388,44 @@ func (t *LocalTarget) RemoveFilter(filterID string) (uint32, error) {
 	t.commitCandidate(next)
 
 	return 1, nil
+}
+
+// StageInitialFilters loads desired store state before serving mutations or
+// waiting for shared authority. It does not publish matchers, capture policy or
+// initialization. Subsequent namespace replacement merges operator-local edits
+// under the same mutation lock as ordinary updates and removals.
+func (t *LocalTarget) StageInitialFilters(filters []*management.Filter) error {
+	t.mutationMu.Lock()
+	defer t.mutationMu.Unlock()
+	t.mu.RLock()
+	initialized, base := t.policyInitialized, t.baseBPF
+	t.mu.RUnlock()
+	if initialized {
+		return errors.New("cannot stage desired filters after policy publication")
+	}
+	canonical, err := sharedfilter.DeduplicateFilterDefinitions(filters)
+	if err != nil {
+		return ErrFilterInvalid
+	}
+	candidate := make(map[string]*management.Filter, len(canonical))
+	for _, filter := range canonical {
+		candidate[filter.Id] = filter
+	}
+	if _, err := t.buildPolicy(base, candidate); err != nil {
+		return err
+	}
+	t.mu.Lock()
+	t.filters = cloneFilterMap(candidate)
+	t.mu.Unlock()
+	return nil
+}
+
+// IsPolicyInitialized reports whether a complete local policy has been
+// successfully published, including authoritative empty state.
+func (t *LocalTarget) IsPolicyInitialized() bool {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	return t.policyInitialized
 }
 
 // GetActiveFilters returns all currently active filters.
@@ -446,7 +533,9 @@ func (t *LocalTarget) applyPolicy(policy LocalFilterPolicy, bpfUpdater BPFUpdate
 	if appFilter != nil {
 		logger.Info("LocalTarget updating application filter",
 			"filter_count", len(appFilters))
-		appFilter.UpdateFilters(appFilters)
+		if err := updateApplicationPolicy(appFilter, appFilters); err != nil {
+			return err
+		}
 	} else {
 		logger.Warn("LocalTarget has no application filter configured",
 			"app_filter_count", len(appFilters))
@@ -473,24 +562,35 @@ func (t *LocalTarget) candidateState(mutate func(map[string]*management.Filter))
 }
 
 func (t *LocalTarget) reconcileCandidate(previous, next localTargetState) error {
-	if effectivePoliciesEqual(previous.policy, next.policy) {
-		return nil
-	}
 	t.mu.RLock()
-	coordinator := t.coordinator
-	bpfUpdater := t.bpfUpdater
-	appFilter := t.appFilterFunc
+	coordinator, bpfUpdater, appFilter := t.coordinator, t.bpfUpdater, t.appFilterFunc
+	initialized := t.policyInitialized
 	t.mu.RUnlock()
+	if initialized && effectivePoliciesEqual(previous.policy, next.policy) {
+		if filterSlicesEqual(previous.policy.ApplicationFilters, next.policy.ApplicationFilters) {
+			return nil
+		}
+		if publisher, ok := coordinator.(LocalFilterMetadataPublisher); ok {
+			t.mu.Lock()
+			proposed := clonePolicy(next.policy)
+			t.pendingMetadata = &proposed
+			t.mu.Unlock()
+			defer func() { t.mu.Lock(); t.pendingMetadata = nil; t.mu.Unlock() }()
+			return publisher.PublishLocalFilterMetadata(clonePolicy(next.policy))
+		}
+		if coordinator == nil {
+			return updateApplicationPolicy(appFilter, next.policy.ApplicationFilters)
+		}
+		// Legacy coordinators must still publish current matcher revisions. Their
+		// full boundary is the only available checked publication mechanism.
+	}
 	if validator, ok := bpfUpdater.(interface{ ValidateBPFFilter(string) error }); ok {
 		if err := validator.ValidateBPFFilter(next.policy.BPFExpression); err != nil {
 			return ErrFilterInvalid
 		}
 	}
 	if coordinator != nil {
-		return coordinator.ReconcileLocalFilterChange(LocalFilterChange{
-			Previous: clonePolicy(previous.policy),
-			Next:     clonePolicy(next.policy),
-		})
+		return coordinator.ReconcileLocalFilterChange(LocalFilterChange{Previous: clonePolicy(previous.policy), Next: clonePolicy(next.policy)})
 	}
 	return t.applyPolicy(next.policy, bpfUpdater, appFilter)
 }
@@ -500,6 +600,7 @@ func (t *LocalTarget) commitCandidate(next localTargetState) {
 	t.filters = cloneFilterMap(next.filters)
 	t.baseBPF = next.baseBPF
 	t.effectivePolicy = clonePolicy(next.policy)
+	t.policyInitialized = true
 	if t.coordinator != nil {
 		t.lastAppliedBPF = next.policy.BPFExpression
 		t.hasAppliedBPF = true
@@ -615,12 +716,40 @@ func sortFilters(filters []*management.Filter) {
 }
 
 func effectivePoliciesEqual(a, b LocalFilterPolicy) bool {
-	if a.BPFExpression != b.BPFExpression || len(a.ApplicationFilters) != len(b.ApplicationFilters) {
+	if a.BPFExpression != b.BPFExpression || len(a.Filters) != len(b.Filters) {
 		return false
 	}
-	for i := range a.ApplicationFilters {
-		af, bf := a.ApplicationFilters[i], b.ApplicationFilters[i]
-		if af.Id != bf.Id || af.Type != bf.Type || af.Pattern != bf.Pattern || af.Enabled != bf.Enabled || af.Revision != bf.Revision || !proto.Equal(af.Radius, bf.Radius) {
+	for i := range a.Filters {
+		af, bf := semanticFilter(a.Filters[i]), semanticFilter(b.Filters[i])
+		if !proto.Equal(af, bf) {
+			return false
+		}
+	}
+	return true
+}
+
+func semanticFilter(filter *management.Filter) *management.Filter {
+	f := cloneFilter(filter)
+	if f == nil {
+		return nil
+	}
+	f.Description, f.Revision, f.TargetHunters = "", 0, nil
+	if f.Radius != nil {
+		for _, criterion := range f.Radius.Criteria {
+			if criterion != nil {
+				criterion.FilterRevision = 0
+			}
+		}
+	}
+	return f
+}
+
+func filterSlicesEqual(a, b []*management.Filter) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if !proto.Equal(a[i], b[i]) {
 			return false
 		}
 	}

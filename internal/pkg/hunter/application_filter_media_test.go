@@ -51,6 +51,7 @@ func TestMatchPacketLevelWithIDsNoFilterPolicyIsGlobal(t *testing.T) {
 	af, err := NewApplicationFilter(nil)
 	require.NoError(t, err)
 	af.SetNoFilterPolicy(NoFilterPolicyAllow)
+	initializeEmptyPolicyFixture(t, af)
 	packet := mediaScopePacket(t, false, rtpPayloadContainingSIPIdentity())
 	matched, ids := af.MatchPacketLevelWithIDs(packet)
 	require.True(t, matched)
@@ -62,6 +63,7 @@ func TestMatchPacketLevelWithIDsNoFilterPolicyIsGlobal(t *testing.T) {
 
 	require.NoError(t, af.UpdateFiltersChecked([]*management.Filter{{Id: "identity", Type: management.FilterType_FILTER_SIP_USER, Pattern: "synthetic-user", Enabled: true}}))
 	af.SetNoFilterPolicy(NoFilterPolicyAllow)
+	initializeEmptyPolicyFixture(t, af)
 	matched, ids = af.MatchPacketLevelWithIDs(packet)
 	require.False(t, matched, "configured out-of-scope filters must disable the no-filter allowance")
 	require.Empty(t, ids)

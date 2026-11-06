@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/api/gen/management"
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/failover"
@@ -115,6 +116,9 @@ func TestReliableRawOfflineProductionRestartAndReceiverReceipt(t *testing.T) {
 	config.Processors = append([]failover.Endpoint{{Address: legacyListener.Addr().String()}}, config.Processors...)
 	h, err := New(config)
 	require.NoError(t, err)
+	// Model an already confirmed authoritative empty policy. Configured allow
+	// alone cannot authorize disconnected capture before the first policy snapshot.
+	require.NoError(t, h.filterManager.SetInitialFilters(nil))
 	// The synthetic empty source satisfies real startup; feed the production
 	// capture queue with generated packets for disconnected durable production.
 	require.NoError(t, h.captureManager.PrepareBuffer())
@@ -187,4 +191,71 @@ func TestReliableRawOfflineProductionRestartAndReceiverReceipt(t *testing.T) {
 		require.Equal(t, want, got)
 		require.Equal(t, time.Unix(1700000000, int64(i+1)*1000000).UnixNano(), info.Timestamp.UnixNano())
 	}
+}
+
+// The observer delegates selection to the installed production matcher and
+// reports the completed decision so the negative assertion needs no sleep.
+type initializationObservedFilter struct {
+	*ApplicationFilter
+	selected chan bool
+}
+
+func (f *initializationObservedFilter) MatchPacketWithIDs(packet gopacket.Packet) (bool, []string) {
+	matched, ids := f.ApplicationFilter.MatchPacketWithIDs(packet)
+	f.selected <- matched
+	return matched, ids
+}
+
+func TestReliableRawAbsentPolicyCannotRetainConfiguredAllow(t *testing.T) {
+	pair, certificate, key, roots := rawIntegrationCertificate(t)
+	peer := &initializationBarrierPeer{registration: make(chan struct{}, 1), accept: make(chan struct{}), packets: make(chan *data.PacketBatch, 1)}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	server := grpc.NewServer(grpc.Creds(credentials.NewTLS(&tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{pair}, ClientCAs: roots, ClientAuth: tls.RequireAndVerifyClientCert})))
+	management.RegisterManagementServiceServer(server, peer)
+	served := make(chan error, 1)
+	go func() { served <- server.Serve(listener) }()
+	t.Cleanup(func() { server.Stop(); require.NoError(t, <-served) })
+	delivery := packetforwarding.Config{DeliveryProfile: "reliable", AckScope: "receiver", DestinationID: "receiver", TrustedCert: certificate, Spool: packetforwarding.SpoolConfig{Directory: filepath.Join(t.TempDir(), "origin"), Protection: "private", MaxBytes: 1 << 20, MaxRecords: 16}}
+	spoolConfig, err := delivery.SpoolConfig("uninitialized-edge")
+	require.NoError(t, err)
+	require.NoError(t, packetspool.Initialize(spoolConfig))
+	h, err := New(Config{CaptureInterfaces: emptyPathCaptureInterfaces(t), HunterID: "uninitialized-edge", ProcessorAddr: listener.Addr().String(), BufferSize: 16, BatchSize: 1, BatchTimeout: time.Millisecond, TLSEnabled: true, TLSCAFile: certificate, TLSCertFile: certificate, TLSKeyFile: key, NoFilterPolicy: "allow", Packets: delivery, Failover: failover.Config{AttemptTimeout: 5 * time.Second, RetryInitial: time.Millisecond, RetryMax: time.Millisecond}})
+	require.NoError(t, err)
+	require.NoError(t, h.captureManager.PrepareBuffer())
+	ctx, cancel := context.WithCancel(context.Background())
+	finished := make(chan error, 1)
+	go func() { finished <- h.Start(ctx) }()
+	t.Cleanup(func() { cancel(); require.NoError(t, <-finished); require.NoError(t, h.Close()) })
+	select {
+	case <-peer.registration:
+	case <-time.After(5 * time.Second):
+		t.Fatal("registration barrier not reached")
+	}
+	require.False(t, h.applicationFilter.IsPolicyInitialized())
+	observed := &initializationObservedFilter{ApplicationFilter: h.applicationFilter, selected: make(chan bool, 2)}
+	// No packet has entered this producer yet; channel admission below publishes
+	// the installed observer before the producer can access the matcher.
+	h.packetProducer.SetApplicationFilter(observed)
+	require.True(t, h.captureManager.GetPacketBuffer().Send(offlineRawPacket(t, 1)))
+	select {
+	case selected := <-observed.selected:
+		require.False(t, selected)
+	case <-time.After(5 * time.Second):
+		t.Fatal("packet did not reach application selection")
+	}
+	require.Zero(t, h.packetSpool.Status().PendingRecords)
+	require.Zero(t, h.packetSpool.Status().LastSequence)
+	// Publish an explicit complete snapshot through the same manager used by the
+	// registration/cache path, while transport remains unavailable for delivery.
+	require.NoError(t, h.filterManager.SetInitialFilters(nil))
+	require.True(t, h.captureManager.GetPacketBuffer().Send(offlineRawPacket(t, 2)))
+	select {
+	case selected := <-observed.selected:
+		require.True(t, selected)
+	case <-time.After(5 * time.Second):
+		t.Fatal("initialized packet did not reach application selection")
+	}
+	require.Eventually(t, func() bool { return h.packetSpool.Status().PendingRecords == 1 }, 5*time.Second, time.Millisecond)
+	require.EqualValues(t, 1, h.packetSpool.Status().LastSequence)
 }

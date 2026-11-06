@@ -1082,13 +1082,24 @@ func (p *Processor) ReconcileLocalFilterChange(change filtering.LocalFilterChang
 			}
 		}
 
-		localTarget.ApplyApplicationPolicy(change.Next)
-		return nil
+		return localTarget.ApplyApplicationPolicy(change.Next)
 	})
 	if err != nil && p.cancel != nil {
 		p.cancel() // fail closed: never continue a semantically mixed tap session
 	}
 	return err
+}
+
+// PublishLocalFilterMetadata updates current matcher references after semantic
+// equality has been established, preserving capture and protocol owner lifetime.
+func (p *Processor) PublishLocalFilterMetadata(policy filtering.LocalFilterPolicy) error {
+	p.localPolicyMu.Lock()
+	defer p.localPolicyMu.Unlock()
+	target, ok := p.filterTarget.(*filtering.LocalTarget)
+	if !ok {
+		return fmt.Errorf("local metadata publication requires a local filter target")
+	}
+	return target.ApplyEquivalentApplicationPolicy(policy)
 }
 
 // IsLocalMode returns true if the processor is using a local packet source

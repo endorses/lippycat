@@ -50,6 +50,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/events/broadcast"
 	"github.com/endorses/lippycat/internal/pkg/events/protoadapter"
 	"github.com/endorses/lippycat/internal/pkg/failover"
+	sharedfilter "github.com/endorses/lippycat/internal/pkg/filtering"
 	"github.com/endorses/lippycat/internal/pkg/filterpolicy"
 	"github.com/endorses/lippycat/internal/pkg/hunter/eventspool"
 	core "github.com/endorses/lippycat/internal/pkg/learnedrules"
@@ -1045,6 +1046,17 @@ func (p *Processor) SetFilterTarget(target filtering.FilterTarget) {
 // ReconcileLocalFilterChange establishes a capture and producer-session
 // boundary before a tap applies a durably committed desired policy change.
 func (p *Processor) ReconcileLocalFilterChange(change filtering.LocalFilterChange) error {
+	return p.reconcileLocalFilterChange(change, nil)
+}
+
+func (p *Processor) ReconcilePreparedLocalFilterChange(change filtering.LocalFilterChange, prepared sharedfilter.PreparedApplicationPolicy) error {
+	if prepared == nil {
+		return errors.New("local prepared policy is missing")
+	}
+	return p.reconcileLocalFilterChange(change, prepared)
+}
+
+func (p *Processor) reconcileLocalFilterChange(change filtering.LocalFilterChange, prepared sharedfilter.PreparedApplicationPolicy) error {
 	p.localPolicyMu.Lock()
 	defer p.localPolicyMu.Unlock()
 	localSource, ok := p.packetSource.(*source.LocalSource)
@@ -1061,6 +1073,12 @@ func (p *Processor) ReconcileLocalFilterChange(change filtering.LocalFilterChang
 	}
 	boundaryCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
+	if baseline, ok := prepared.(sharedfilter.PreparedApplicationPolicyBaseline); ok {
+		if err := baseline.ValidateBaseline(); err != nil {
+			return err
+		}
+	}
+	applicationPublished := false
 	err := localSource.ApplyPolicyBoundary(boundaryCtx, change.Next.BPFExpression, func() error {
 		if err := p.resetEventAnalysis(); err != nil {
 			return fmt.Errorf("reset event analysis: %w", err)
@@ -1082,8 +1100,18 @@ func (p *Processor) ReconcileLocalFilterChange(change filtering.LocalFilterChang
 			}
 		}
 
-		return localTarget.ApplyApplicationPolicy(change.Next)
+		var err error
+		if prepared != nil {
+			err = localTarget.ApplyPreparedApplicationPolicy(change.Next, prepared)
+		} else {
+			err = localTarget.ApplyApplicationPolicy(change.Next)
+		}
+		applicationPublished = err == nil || sharedfilter.IsPolicyPublished(err)
+		return err
 	})
+	if err != nil && applicationPublished && !sharedfilter.IsPolicyPublished(err) {
+		err = &sharedfilter.PolicyPublicationError{Err: err}
+	}
 	if err != nil && p.cancel != nil {
 		p.cancel() // fail closed: never continue a semantically mixed tap session
 	}
@@ -1100,6 +1128,18 @@ func (p *Processor) PublishLocalFilterMetadata(policy filtering.LocalFilterPolic
 		return fmt.Errorf("local metadata publication requires a local filter target")
 	}
 	return target.ApplyEquivalentApplicationPolicy(policy)
+}
+
+// PublishPreparedLocalFilterMetadata consumes the same target-owned matcher
+// candidate without replacing capture or protocol owners.
+func (p *Processor) PublishPreparedLocalFilterMetadata(policy filtering.LocalFilterPolicy, prepared sharedfilter.PreparedApplicationPolicy) error {
+	p.localPolicyMu.Lock()
+	defer p.localPolicyMu.Unlock()
+	target, ok := p.filterTarget.(*filtering.LocalTarget)
+	if !ok {
+		return errors.New("local metadata publication requires a local filter target")
+	}
+	return target.ApplyPreparedEquivalentApplicationPolicy(policy, prepared)
 }
 
 // IsLocalMode returns true if the processor is using a local packet source

@@ -204,12 +204,14 @@ func (m *Manager) installSharedPolicyWithHistoricalReplay(snapshot *management.S
 		return m.applyPreparedCandidate(filters, filters, initial, startReplay, prepared)
 	})
 	if err != nil {
+		ready := policy.state.Ready()
 		policy.lease.mu.Lock()
-		policy.lease.fault = true
+		policy.lease.installationFault = !ready
 		policy.lease.mu.Unlock()
 		// Retain the previous matchers for diagnostics but stop packet admission when
 		// durable desired policy could not cross its effective installation boundary.
-		if !policy.state.Ready() {
+		if !ready {
+			m.publicationPending.Store(true)
 			if quiescer, ok := m.captureRestarter.(interface{ Quiesce(context.Context) error }); ok {
 				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 				quiesceErr := quiescer.Quiesce(ctx)

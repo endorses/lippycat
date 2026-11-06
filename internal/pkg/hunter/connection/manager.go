@@ -170,12 +170,13 @@ type Manager struct {
 	reconnectMu       sync.Mutex
 
 	// Control
-	ctx        context.Context
-	cancel     context.CancelFunc
-	connCtx    context.Context
-	connCancel context.CancelFunc
-	connWg     sync.WaitGroup
-	generation atomic.Uint64
+	ctx                context.Context
+	cancel             context.CancelFunc
+	connCtx            context.Context
+	connCancel         context.CancelFunc
+	connWg             sync.WaitGroup
+	generation         atomic.Uint64
+	forwardingPolicyMu sync.Mutex // pins a forwarding generation across policy/source boundaries
 
 	// Test seams for the bounded sender shutdown path. Production uses the
 	// defaults below.
@@ -274,6 +275,33 @@ func (m *Manager) GetForwardingManager() *forwarding.Manager {
 	m.clientsMu.RLock()
 	defer m.clientsMu.RUnlock()
 	return m.forwardingManager
+}
+
+// WithForwardingManager pins the current packet producer until operation returns.
+// Construction, retirement and successor publication use the same gate;
+// callbacks never run under clientsMu. With no route, operation receives nil so
+// an unstarted fallback stays serialized with factory configuration snapshots.
+// The generation context cancels drains if this route ends.
+func (m *Manager) WithForwardingManager(operation func(context.Context, *forwarding.Manager) error) (bool, error) {
+	m.forwardingPolicyMu.Lock()
+	defer m.forwardingPolicyMu.Unlock()
+	m.clientsMu.RLock()
+	forwarder := m.forwardingManager
+	m.clientsMu.RUnlock()
+	if forwarder == nil {
+		ctx := m.ctx
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		return false, operation(ctx, nil)
+	}
+	m.reconnectMu.Lock()
+	ctx := m.connCtx
+	m.reconnectMu.Unlock()
+	if ctx == nil || ctx.Err() != nil {
+		return true, errors.New("packet forwarding generation is no longer available")
+	}
+	return true, operation(ctx, forwarder)
 }
 
 // MarkDisconnected marks the connection as disconnected and triggers reconnection
@@ -401,6 +429,7 @@ func (m *Manager) connectionManager(wg *sync.WaitGroup) {
 		}
 
 		if m.acceptedMode == management.ForwardingMode_FORWARDING_MODE_PACKETS {
+			m.forwardingPolicyMu.Lock()
 			forwarder := m.forwardingFactory.CreateForwardingManager(m.connCtx, m.stream)
 			forwarder.SetDisconnectCallback(func() { m.markGenerationDisconnected(generation) })
 			m.clientsMu.Lock()
@@ -410,6 +439,11 @@ func (m *Manager) connectionManager(wg *sync.WaitGroup) {
 				forwarder.HandleFlowControl(m.firstControl)
 			}
 			m.firstControl = nil
+			// The old-policy consumer must run while pending policy drains source
+			// admission. The network sender remains gated until publication succeeds.
+			m.connWg.Add(1)
+			go forwarder.ForwardPackets(&m.connWg)
+			m.forwardingPolicyMu.Unlock()
 			m.connWg.Add(1)
 			go m.handleStreamControl()
 		}
@@ -466,8 +500,6 @@ func (m *Manager) connectionManager(wg *sync.WaitGroup) {
 		if m.acceptedMode == management.ForwardingMode_FORWARDING_MODE_PACKETS {
 			forwarder := m.GetForwardingManager()
 			forwarder.ReleaseAdmission()
-			m.connWg.Add(1)
-			go forwarder.ForwardPackets(&m.connWg)
 		}
 		selector.Connected(index)
 		m.reconnectAttempts = 0
@@ -1288,6 +1320,7 @@ func (m *Manager) cleanup() {
 	// Never let a successor reuse the waitgroup or transport fields while a
 	// predecessor still owns them. Cancellation and transport closure unblock RPCs.
 	m.connWg.Wait()
+	m.forwardingPolicyMu.Lock()
 	if m.forwardingManager != nil {
 		if err := m.forwardingManager.Close(); err != nil {
 			logger.Error("Close retired forwarding manager", "error", err, "processor", m.config.ProcessorAddr)
@@ -1301,6 +1334,7 @@ func (m *Manager) cleanup() {
 	m.mgmtClient = nil
 	m.eventClient = nil
 	m.clientsMu.Unlock()
+	m.forwardingPolicyMu.Unlock()
 	m.eventSetupCommit = nil
 	m.mediaRulesRun = nil
 	m.candidateKinds = nil

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/endorses/lippycat/api/gen/management"
+	sharedfilter "github.com/endorses/lippycat/internal/pkg/filtering"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 )
@@ -202,7 +203,7 @@ func (u *applicationCheckedUpdater) UpdateFiltersChecked(filters []*management.F
 	u.UpdateFilters(filters)
 	return nil
 }
-func TestApplicationPolicyFailureKeepsManagerStateAndRollsBackPublication(t *testing.T) {
+func TestApplicationPolicyFailureKeepsPublishedAuthorityDistinctFromRejection(t *testing.T) {
 	for _, mode := range []string{"before publication", "updater failure", "after publication"} {
 		t.Run(mode, func(t *testing.T) {
 			r := &recordingRestarter{}
@@ -224,14 +225,21 @@ func TestApplicationPolicyFailureKeepsManagerStateAndRollsBackPublication(t *tes
 			case "after publication":
 				c.after = failure
 			}
-			require.ErrorIs(t, publishApplicationPolicy(t, m, []*management.Filter{next}, nil), failure)
-			require.Equal(t, previous, m.GetFilters())
-			require.True(t, m.hasPendingInitial)
+			err := publishApplicationPolicy(t, m, []*management.Filter{next}, nil)
+			require.ErrorIs(t, err, failure)
 			require.Zero(t, r.calls)
-			require.True(t, proto.Equal(old, u.filters[len(u.filters)-1][0]))
 			if mode == "after publication" {
-				require.Equal(t, 3, u.calls)
+				require.True(t, sharedfilter.IsPolicyPublished(err))
+				require.Equal(t, []*management.Filter{next}, m.GetFilters())
+				require.False(t, m.hasPendingInitial)
+				require.True(t, m.publicationPending.Load())
+				require.True(t, proto.Equal(next, u.filters[len(u.filters)-1][0]))
+				require.Equal(t, 2, u.calls, "postpublication failure must not install old definitions again")
 			} else {
+				require.False(t, sharedfilter.IsPolicyPublished(err))
+				require.Equal(t, previous, m.GetFilters())
+				require.True(t, m.hasPendingInitial)
+				require.True(t, proto.Equal(old, u.filters[len(u.filters)-1][0]))
 				require.Equal(t, 1, u.calls)
 			}
 			c.before = nil

@@ -5,8 +5,10 @@ package filtering
 import (
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/endorses/lippycat/api/gen/management"
+	sharedfilter "github.com/endorses/lippycat/internal/pkg/filtering"
 	"github.com/stretchr/testify/require"
 )
 
@@ -105,7 +107,7 @@ func TestOrdinaryManagerStatePublishedBeforeCoordinatorReturns(t *testing.T) {
 	}
 }
 
-func TestOrdinaryFailedInstallationRestoresEntireManagerState(t *testing.T) {
+func TestOrdinaryInstallationFailureDistinguishesPublishedPolicy(t *testing.T) {
 	for _, failure := range []string{"before callback", "capture install", "after hot callback", "after restart callback", "missing callback"} {
 		t.Run(failure, func(t *testing.T) {
 			r := &ordinaryPublicationRestarter{}
@@ -140,12 +142,32 @@ func TestOrdinaryFailedInstallationRestoresEntireManagerState(t *testing.T) {
 			} else {
 				require.ErrorIs(t, err, cause)
 			}
-			require.Equal(t, before, ordinaryState(m), "effective, desired, pending and readiness must all retain the previous transaction")
-			require.Equal(t, old, m.GetFilters())
-			require.Equal(t, old, u.filters[len(u.filters)-1], "published matcher state must roll back too")
+			published := failure == "capture install" || failure == "after hot callback" || failure == "after restart callback"
+			require.Equal(t, published, sharedfilter.IsPolicyPublished(err))
+			if published {
+				require.Equal(t, next, m.GetFilters(), "published authority cannot be rolled back by recreating old definitions")
+				require.Equal(t, next, ordinaryState(m).desired)
+				require.False(t, ordinaryState(m).hasPending)
+				require.False(t, m.CaptureAllowed(time.Now()), "published but incomplete installation must fence admission")
+				require.Equal(t, "policy_installation_pending", m.CaptureAuthorityStatus(time.Now()).Reason)
+				require.Equal(t, next, u.filters[len(u.filters)-1])
+				// Reconnection must stage recovery even when the same definitions
+				// are already published. Recovery must not recompile/recommit them.
+				require.NoError(t, m.SetInitialFilters(next))
+				require.True(t, ordinaryState(m).hasPending)
+			} else {
+				require.Equal(t, before, ordinaryState(m))
+				require.Equal(t, old, m.GetFilters())
+				require.Equal(t, old, u.filters[len(u.filters)-1])
+			}
+			updaterCalls := u.calls
 			c.before, c.after, c.skip, r.failure = nil, nil, false, nil
 			require.NoError(t, m.ApplyPendingInitialE(), "the retained candidate can be retried after failure")
 			require.Equal(t, next, m.GetFilters())
+			require.True(t, m.CaptureAllowed(time.Now()))
+			if published {
+				require.Equal(t, updaterCalls, u.calls, "recovering capture does not republish matcher lifetimes")
+			}
 		})
 	}
 }

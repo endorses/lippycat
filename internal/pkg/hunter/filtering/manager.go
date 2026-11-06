@@ -9,6 +9,7 @@ import (
 	"io"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/endorses/lippycat/api/gen/management"
@@ -66,6 +67,9 @@ type Manager struct {
 	pendingInitial    []*management.Filter
 	hasPendingInitial bool
 	filterValidator   func([]*management.Filter) error
+	// Installation requiring recovery cannot authorize packets, including an
+	// ordinary publication or durably accepted but not yet installed signed policy.
+	publicationPending atomic.Bool
 }
 
 // SetHTTPSelectionEnabled gates HTTP policy projection for a concrete completed
@@ -205,19 +209,6 @@ func validateApplication(updater ApplicationFilterUpdater, filters []*management
 	return nil
 }
 
-// restoreApplication preserves absence during failed first installation.
-func restoreApplication(updater ApplicationFilterUpdater, filters []*management.Filter, initialized bool) error {
-	if stateful, ok := updater.(interface {
-		UpdateFiltersStateChecked([]*management.Filter, bool) error
-	}); ok {
-		return stateful.UpdateFiltersStateChecked(cloneFilters(filters), initialized)
-	}
-	if !initialized {
-		return nil
-	} // Legacy updaters cannot express absent policy.
-	return updateApplication(updater, filters)
-}
-
 // SetFilterValidator installs a startup-only source-policy constraint.
 func (m *Manager) SetFilterValidator(validate func([]*management.Filter) error) {
 	m.filterValidator = validate
@@ -300,7 +291,7 @@ func (m *Manager) setInitialFilters(filters []*management.Filter) (err error) {
 	m.mu.Lock()
 	initial := !m.initialApplied
 	if !initial && m.policyCoordinator != nil {
-		unchanged := filtersEqual(m.filters, effective)
+		unchanged := filtersEqual(m.filters, effective) && !m.publicationPending.Load()
 		m.mu.Unlock()
 		// A pending registration owns definitions, never accelerator resources
 		// or a baseline that can become stale while the transport reconnects.
@@ -345,11 +336,16 @@ func (m *Manager) ApplyPendingInitialWithHistoricalReplay(startReplay func() err
 	m.applyMu.Lock()
 	defer m.applyMu.Unlock()
 	m.mu.Lock()
-	if !m.hasPendingInitial {
+	if !m.hasPendingInitial && !m.publicationPending.Load() {
 		m.mu.Unlock()
 		return nil
 	}
 	next := m.pendingInitial
+	if !m.hasPendingInitial {
+		// Published desired state is retained independently of registration
+		// staging. Reconcile failed installation without reminting matchers.
+		next = cloneFilters(m.desiredFilters)
+	}
 	m.mu.Unlock()
 	if err := m.replaceSnapshotWithHistoricalReplay(next, startReplay); err != nil {
 		return err
@@ -617,76 +613,114 @@ func (m *Manager) applyCandidate(desired, current []*management.Filter, initial 
 func (m *Manager) applyPreparedCandidate(desired, current []*management.Filter, initial bool, startReplay func() error, prepared sharedfilter.PreparedApplicationPolicy) error {
 	m.mu.RLock()
 	previous := cloneFilters(m.filters)
-	previousDesired := cloneFilters(m.desiredFilters)
-	previousPending := cloneFilters(m.pendingInitial)
-	previousHasPending, previousInitialApplied := m.hasPendingInitial, m.initialApplied
+	previousInitialApplied := m.initialApplied
 	updater := m.appFilterUpdater
 	coordinator := m.policyCoordinator
 	unchanged := filtersEqual(previous, current)
 	m.mu.RUnlock()
 	initial = initial || !previousInitialApplied
-	if unchanged && !initial && previousInitialApplied {
+	retryCapture := unchanged && !initial && m.publicationPending.Load()
+	if unchanged && !initial && !retryCapture {
 		m.mu.Lock()
-		m.desiredFilters = desired
+		m.desiredFilters = cloneFilters(desired)
 		m.pendingInitial = nil
 		m.hasPendingInitial = false
 		m.initialApplied = true
 		m.mu.Unlock()
 		return nil
 	}
-	needsRestart := containsAnyBPF(previous) || containsAnyBPF(current)
-	applicationPublished := false
-	installApplication := func() error {
-		if err := prepared.Commit(); err != nil {
-			return fmt.Errorf("install application policy: %w", err)
+	needsRestart := retryCapture || containsAnyBPF(previous) || containsAnyBPF(current)
+	published := false
+	publishPolicyState := func() error {
+		if !retryCapture {
+			if err := prepared.Commit(); err != nil {
+				return fmt.Errorf("install application policy: %w", err)
+			}
 		}
-		applicationPublished = updater != nil
+		// Publication is never undone by recompiling the previous definitions:
+		// that would recreate selecting lifetimes for already revoked bytes.
+		m.publicationPending.Store(true)
+		m.mu.Lock()
+		m.filters = cloneFilters(current)
+		m.desiredFilters = cloneFilters(desired)
+		m.pendingInitial = nil
+		m.hasPendingInitial = false
+		m.initialApplied = true
+		m.mu.Unlock()
+		published = true
 		return nil
+	}
+	var publishOnce sync.Once
+	var publishErr error
+	publishPolicy := func() error {
+		publishOnce.Do(func() { publishErr = publishPolicyState() })
+		return publishErr
 	}
 	var installOnce sync.Once
 	var installErr error
-	committed := false
-	publish := func(install func() error) func() error {
+	install := func(action func() error) func() error {
 		return func() error {
 			installOnce.Do(func() {
-				installErr = install()
-				if installErr != nil {
-					return
+				installErr = action()
+				if publishErr != nil && !errors.Is(installErr, publishErr) {
+					installErr = errors.Join(installErr, publishErr)
 				}
-				m.mu.Lock()
-				m.filters = cloneFilters(current)
-				m.desiredFilters = cloneFilters(desired)
-				m.pendingInitial = nil
-				m.hasPendingInitial = false
-				m.initialApplied = true
-				m.mu.Unlock()
-				committed = true
+				if published {
+					// Retire old/candidate resources while the producer boundary is
+					// still held, so cleanup failure cannot escape as fake rollback.
+					installErr = errors.Join(installErr, prepared.Close())
+				}
+				if installErr == nil && !published {
+					installErr = errors.New("capture policy owner did not publish candidate")
+				}
+				if installErr == nil {
+					m.publicationPending.Store(false)
+				} else if published {
+					installErr = &sharedfilter.PolicyPublicationError{Err: installErr}
+				}
 			})
 			return installErr
 		}
 	}
-	hotReload := publish(installApplication)
-	apply := publish(func() error {
+	hotReload := install(publishPolicy)
+	apply := install(func() error {
 		if initial {
 			if containsAnyBPF(current) {
 				if err := m.captureRestarter.ApplyInitialFilters(cloneFilters(current)); err != nil {
 					return err
 				}
 			}
-			return installApplication()
-		}
-		if err := installApplication(); err != nil {
-			return err
+			return publishPolicy()
 		}
 		if needsRestart || updater == nil || coordinator != nil {
-			return m.captureRestarter.Restart(cloneFilters(current))
+			if publisher, ok := m.captureRestarter.(interface {
+				PublishCapturePolicy([]*management.Filter, func() error) error
+			}); ok {
+				// The source owner joins old handles before publication and opens
+				// replacement receivers afterward. The coordinator separately owns
+				// exact queue/producer drainage around this callback.
+				return publisher.PublishCapturePolicy(cloneFilters(current), publishPolicy)
+			}
+			// Compatibility restarters cannot expose the source publication point.
+			// Retain honest postpublication failure instead of fake rollback.
+			if updater != nil {
+				if err := publishPolicy(); err != nil {
+					return err
+				}
+			}
+			if err := m.captureRestarter.Restart(cloneFilters(current)); err != nil {
+				return err
+			}
+			if published {
+				return nil
+			}
 		}
-		return nil
+		return publishPolicy()
 	})
 	var err error
 	if initial {
 		err = apply()
-	} else if application, ok := coordinator.(applicationPolicyCoordinator); ok && updater != nil && capturePolicyEquivalent(m.captureRestarter, previous, current) {
+	} else if application, ok := coordinator.(applicationPolicyCoordinator); ok && updater != nil && !retryCapture && capturePolicyEquivalent(m.captureRestarter, previous, current) {
 		err = application.ApplyApplicationPolicyChange(hotReload, apply, startReplay)
 	} else if scoped, ok := coordinator.(interface {
 		ApplyPolicyChangeWithHistoricalReplay(func() error, func() error) error
@@ -700,23 +734,14 @@ func (m *Manager) applyPreparedCandidate(desired, current []*management.Filter, 
 	if err == nil {
 		err = installErr
 	}
-	if err == nil && !committed {
+	if err == nil && !published {
 		err = errors.New("policy coordinator did not install candidate")
 	}
-	if err != nil {
-		if committed {
-			m.mu.Lock()
-			m.filters = previous
-			m.desiredFilters = previousDesired
-			m.pendingInitial = previousPending
-			m.hasPendingInitial = previousHasPending
-			m.initialApplied = previousInitialApplied
-			m.mu.Unlock()
+	if err != nil && published {
+		m.publicationPending.Store(true)
+		if !sharedfilter.IsPolicyPublished(err) {
+			err = &sharedfilter.PolicyPublicationError{Err: err}
 		}
-		if applicationPublished {
-			return errors.Join(err, restoreApplication(updater, previous, previousInitialApplied))
-		}
-		return err
 	}
-	return nil
+	return err
 }

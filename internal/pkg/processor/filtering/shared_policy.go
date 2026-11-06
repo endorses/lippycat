@@ -1,7 +1,6 @@
 package filtering
 
 import (
-	"errors"
 	"fmt"
 	"strings"
 
@@ -173,9 +172,8 @@ func (t *LocalTarget) ReplaceSharedSnapshot(namespace string, filters []*managem
 	if err != nil {
 		return err
 	}
-	if err := t.reconcileCandidate(previous, next); err != nil {
-		return errors.New("failed to reconcile shared local filter policy")
+	if err := t.installCandidate(previous, next); err != nil {
+		return &localPolicyApplicationError{"failed to reconcile shared local filter policy", err}
 	}
-	t.commitCandidate(next)
 	return nil
 }

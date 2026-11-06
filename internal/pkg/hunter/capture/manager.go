@@ -434,6 +434,56 @@ func (m *Manager) Restart(dynamicFilters []*management.Filter) error {
 	return m.restart(dynamicFilters)
 }
 
+// PublishCapturePolicy joins the old source generation before publishing policy,
+// and opens replacement receiving handles only after publication succeeds. The
+// callback must not reenter capture lifecycle methods. Queue/consumer draining
+// belongs to the caller's policy coordinator, not this source-ordering boundary.
+//
+// Before first Start, publication only stages policy in the callback; startup
+// remains responsible for installing that staged policy. After publication, a
+// source setup failure leaves the published policy inactive and is returned to
+// the caller. This method never restores application policy or reopens old policy.
+func (m *Manager) PublishCapturePolicy(filters []*management.Filter, publish func() error) error {
+	m.lifecycleMu.Lock()
+	defer m.lifecycleMu.Unlock()
+	if publish == nil {
+		return errors.New("capture policy publication callback is required")
+	}
+	effective, _, err := m.validateCaptureFiltersLocked(filters)
+	if err != nil {
+		return err
+	}
+	if len(m.offlineFiles) > 0 && m.captureDone != nil {
+		return errors.New("finite offline capture does not support policy replacement")
+	}
+	if err := m.mainCtx.Err(); err != nil {
+		return err
+	}
+	started := m.captureDone != nil
+	if started {
+		ctx, cancel := context.WithTimeout(m.mainCtx, 5*time.Second)
+		err := m.quiesce(ctx)
+		cancel()
+		if err != nil {
+			return fmt.Errorf("join capture before policy publication: %w", err)
+		}
+		// Old physical authority ends at the joined generation even if the
+		// callback fails. No replacement receiver exists during publication.
+		m.activeCaptureEpoch.Store(nil)
+		m.radiusBoundary.Store(time.Now().UnixNano())
+	}
+	if err := publish(); err != nil {
+		return fmt.Errorf("publish capture policy: %w", err)
+	}
+	if !started {
+		return nil
+	}
+	if err := m.start(effective); err != nil {
+		return fmt.Errorf("start published capture policy: %w", err)
+	}
+	return nil
+}
+
 func (m *Manager) restart(dynamicFilters []*management.Filter) error {
 	m.lifecycleMu.Lock()
 	defer m.lifecycleMu.Unlock()

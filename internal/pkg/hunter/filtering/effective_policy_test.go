@@ -127,7 +127,7 @@ func (r *observingRestarter) Restart(filters []*management.Filter) error {
 	return r.recordingRestarter.Restart(filters)
 }
 
-func TestManagerCommitsStateAfterCaptureAndRetainsPendingCandidateOnFailure(t *testing.T) {
+func TestManagerRetainsPublishedPolicyWhenLegacyCaptureInstallationFails(t *testing.T) {
 	restart := &observingRestarter{}
 	updater := &recordingApplicationUpdater{}
 	m := New("hunter", restart, noopDisconnectMarker{})
@@ -138,14 +138,17 @@ func TestManagerCommitsStateAfterCaptureAndRetainsPendingCandidateOnFailure(t *t
 	next := effectiveRule("next")
 	require.NoError(t, m.SetInitialFilters([]*management.Filter{next}))
 	restart.observe = func() {
-		require.Equal(t, []*management.Filter{old}, m.GetFilters())
+		require.Equal(t, []*management.Filter{next}, m.GetFilters(), "legacy restart follows application publication")
 		require.Equal(t, 1, m.GetFilterCount())
 	}
 	restart.failure = errors.New("capture failed")
-	require.Error(t, m.ApplyPendingInitialE())
-	require.Equal(t, []*management.Filter{old}, m.GetFilters())
-	require.True(t, m.hasPendingInitial)
-	require.Equal(t, []*management.Filter{old}, updater.filters[len(updater.filters)-1])
+	err := m.ApplyPendingInitialE()
+	require.Error(t, err)
+	require.True(t, sharedfilter.IsPolicyPublished(err))
+	require.Equal(t, []*management.Filter{next}, m.GetFilters())
+	require.False(t, m.hasPendingInitial)
+	require.True(t, m.publicationPending.Load())
+	require.Equal(t, []*management.Filter{next}, updater.filters[len(updater.filters)-1])
 	restart.failure = nil
 	require.NoError(t, m.ApplyPendingInitialE())
 	require.False(t, m.hasPendingInitial)

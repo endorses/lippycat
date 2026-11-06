@@ -6702,3 +6702,87 @@ existing event API drafts remain excluded. Privileged live capture, CUDA
 runtime/link qualification and native Windows execution were not performed.
 Task-owned temporary verification files are cleaned; the remaining plan stays
 active.
+
+### Prepared tap application candidates and explicit publication outcomes
+
+Tap's `LocalTarget` now constructs the complete detached replacement application
+policy before calling its producer/drain coordinator. The optional prepared
+coordinator and equivalent-metadata publisher carry that exact target-owned
+candidate to the existing application publication callback. Baseline validation,
+full policy ownership and one-shot consumption are checked; construction errors
+from a real preparer never fall back to unchecked rebuilding. Candidates close
+on preparation, validation, coordinator rejection, metadata, commit and cleanup
+paths. Legacy checked updaters remain a compatibility path only when no native
+preparer exists. Preparation does not retain compiled GPU resources across an
+indefinite pending wait.
+
+`PolicyPublicationError` identifies application/manager publication followed by a
+later installation, continuation or cleanup failure. Tap retains its published
+application and target definitions on that outcome, keeps the last confirmed BPF
+cache unchanged, and raises an atomic pending flag. Processor packet admission
+reads this flag without acquiring target locks, so it cannot recreate the shared
+acceptance/drain lock cycle. An identical-policy retry bypasses deduplication and
+repairs source installation; a real application-filter proof regression verifies
+that this retry preserves the already-published selection lifetime. Durable
+mutation wrappers retain the publication outcome through sanitized error
+unwrapping. This outcome is not a durable storage receipt and does not imply
+rollback for arbitrary legacy callback errors.
+
+Focused normal and race coverage includes full replacement construction failure
+before coordinator/source mutation, initial absence preservation, exact token
+consumption and cleanup, equivalent metadata ownership, stale baselines, native
+preparer/legacy coordinator mismatch, published cleanup/continuation failures,
+last-confirmed-BPF retention, pending admission and same-policy proof continuity.
+The real tap/processor fixture exercises the actual application filter, local
+source and coordinator. A separate managed-mutation regression explicitly proves
+the remaining store-first outcome: desired filter storage can be committed even
+when application preparation rejects the candidate. The complete local filtering
+race suite and the focused processor publication/mutation race tests pass.
+
+When an initialized live hunter policy change requires capture replacement, the
+hunter joins old sources before publication and opens replacement receivers
+afterward. Matcher-only hot reload keeps capture unchanged. A post-publication fault
+retains new application/manager authority and blocks admission; its running owner
+fails closed. Reconciliation of an identical policy preserves the published
+application lifetimes. Signed desired revision acceptance still precedes source
+installation, so even a failure before application publication can leave durable
+desired policy committed but not ready. A valid same-revision installation retry
+does not renew its authorization deadline or bypass revocation, expiry or storage
+faults. An LI-owned hunter restart still requires a fresh authority revision. These narrower transitions do not establish complete initial ordinary
+startup, cross-store, producer/session or tap capture-install rollback.
+
+Default best-effort hunters now register the policy coordinator as well as the
+reliable and event modes. When no persistent producer exists, the coordinator
+pins the actual connection-owned forwarder through the complete boundary. The
+forwarding factory configuration snapshot, construction, nil-route fallback and
+retirement share that ownership guard, so an old callback cannot act on a
+successor connection. Connection setup starts the packet consumer before pending
+policy application so it can acknowledge the old-policy buffer drain. Network
+sender admission is released only after pending policy succeeds; rejection or
+generation cancellation joins the early consumer without sending retained work.
+
+`TestNewBestEffortHunterStagesReconnectPolicyForCoordinator` covers real default
+construction and changed reconnect policy staging without a persistent spool.
+`TestBestEffortHunterPolicyUsesCurrentConnectionProducer` exercises a real
+started hunter and gRPC route, proving that a published failure cancels the
+hunter and fences its actual connection producer. Connection tests cover drain
+acknowledgement with sender admission still blocked, failed/canceled setup,
+factory/nil-route serialization and primary-to-backup replacement while an old
+boundary callback is pinned. The final narrow connection and hunter race tests
+pass. This extends the initialized live replacement boundary to the ordinary
+best-effort production path; it does not complete initial startup or the broader
+producer, cross-store and tap capture rollback transaction.
+
+The comprehensive atomic-publication requirement remains open. No whole plan row
+is newly qualified: progress remains 141/291 checked and 150 unchecked. Final
+qualification, repeated after default best-effort integration, passes
+`make test`, `make build-matrix` and `make verify-no-li`: all/LI suites, nine
+non-CUDA binary partitions with tests/vets, and LI exclusion. Complete affected
+capture, filtering, shared-policy, hunter/connection, processor, source and command
+race suites pass. The complete `all,li` processor, hunter and hunter-filtering
+race suites also pass. Manual checks, all-language builds and rendered hunt/tap
+paragraph review pass after the final authority-restart clarification. Required
+Go gates use the committed event API overlay through an explicit `GOFLAGS` make
+argument; existing event API drafts remain excluded. Privileged live capture,
+CUDA runtime/link qualification and native Windows execution are not claimed.
+Task-owned temporary verification files are cleaned.

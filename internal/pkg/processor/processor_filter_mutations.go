@@ -16,6 +16,13 @@ import (
 // local installation failed. Only authenticated startup reconciliation clears it.
 var ErrFilterReconciliation = errors.New("filter policy committed but local reconciliation failed; processing blocked until restart")
 
+// Keep selector-bearing installation details out of mutation error strings while
+// retaining the in-process publication outcome for reconciliation owners.
+type filterReconciliationCause struct{ cause error }
+
+func (e *filterReconciliationCause) Error() string { return ErrFilterReconciliation.Error() }
+func (e *filterReconciliationCause) Unwrap() error { return e.cause }
+
 func (p *Processor) defaultHunterFilterTarget() bool {
 	target, ok := p.filterTarget.(*filtering.HunterTarget)
 	return ok && target.Manager() == p.filterManager
@@ -32,6 +39,9 @@ func (p *Processor) filterMutationReady() error {
 }
 
 func (p *Processor) filterProcessingBlocked() bool {
+	if target, ok := p.filterTarget.(interface{ PolicyPublicationPending() bool }); ok && target.PolicyPublicationPending() {
+		return true
+	}
 	return p.filterPolicyBlocked.Load() || !p.sharedPolicyAdmissionReady() || (p.filterManager != nil && p.filterManager.Fault() != nil)
 }
 
@@ -70,7 +80,7 @@ func (p *Processor) updateManagedFilter(filter *management.Filter) (uint32, erro
 		if targetErr != nil {
 			p.filterReconcileFault = ErrFilterReconciliation
 			p.blockFilterProcessing()
-			return count, &securestore.CommitError{Outcome: securestore.Committed, Op: "apply committed filter policy", Err: errors.Join(err, ErrFilterReconciliation)}
+			return count, &securestore.CommitError{Outcome: securestore.Committed, Op: "apply committed filter policy", Err: errors.Join(err, &filterReconciliationCause{cause: targetErr}, ErrFilterReconciliation)}
 		}
 	}
 	if mediaErr := p.reconcileMediaSelection(); mediaErr != nil {
@@ -100,7 +110,7 @@ func (p *Processor) deleteManagedFilter(id string) (uint32, error) {
 		if targetErr != nil {
 			p.filterReconcileFault = ErrFilterReconciliation
 			p.blockFilterProcessing()
-			return count, &securestore.CommitError{Outcome: securestore.Committed, Op: "apply committed filter deletion", Err: errors.Join(err, ErrFilterReconciliation)}
+			return count, &securestore.CommitError{Outcome: securestore.Committed, Op: "apply committed filter deletion", Err: errors.Join(err, &filterReconciliationCause{cause: targetErr}, ErrFilterReconciliation)}
 		}
 	}
 	if mediaErr := p.reconcileMediaSelection(); mediaErr != nil {

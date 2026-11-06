@@ -20,15 +20,16 @@ type captureSnapshotCoordinator interface {
 }
 
 type capturePolicyLease struct {
-	mu            sync.Mutex
-	encoded       []byte
-	snapshot      *management.PolicySnapshot
-	authorizedIDs map[string]struct{}
-	bootRevision  uint64
-	lastWall      int64
-	deadline      time.Time
-	connected     bool
-	fault         bool
+	mu                sync.Mutex
+	encoded           []byte
+	snapshot          *management.PolicySnapshot
+	authorizedIDs     map[string]struct{}
+	bootRevision      uint64
+	lastWall          int64
+	deadline          time.Time
+	connected         bool
+	fault             bool
+	installationFault bool // source/producer reconciliation, not a clock/authority fault
 }
 
 func (m *Manager) CapturePolicyStorageKeyring() *securestore.Keyring {
@@ -55,7 +56,7 @@ func (m *Manager) EffectiveCapturePolicyRevision() uint64 {
 	lease := &m.sharedPolicy.lease
 	lease.mu.Lock()
 	defer lease.mu.Unlock()
-	if lease.snapshot == nil || lease.fault {
+	if lease.snapshot == nil || lease.fault || lease.installationFault {
 		return 0
 	}
 	return lease.snapshot.Revision
@@ -68,7 +69,7 @@ func (m *Manager) EffectiveCapturePolicy() []byte {
 	lease := &m.sharedPolicy.lease
 	lease.mu.Lock()
 	defer lease.mu.Unlock()
-	if lease.fault {
+	if lease.fault || lease.installationFault {
 		return nil
 	}
 	return append([]byte(nil), lease.encoded...)
@@ -88,6 +89,9 @@ type CaptureAuthorityStatus struct {
 // or changing selection ownership. Admission and verified policy installation
 // retain ownership of those writes.
 func (m *Manager) CaptureAuthorityStatus(now time.Time) CaptureAuthorityStatus {
+	if m.publicationPending.Load() {
+		return CaptureAuthorityStatus{Required: m.sharedPolicy != nil && m.sharedPolicy.config.Owner == "li", Reason: "policy_installation_pending"}
+	}
 	if m.sharedPolicy == nil || m.sharedPolicy.config.Owner != "li" {
 		return CaptureAuthorityStatus{Allowed: true, Reason: "not_required"}
 	}
@@ -98,16 +102,20 @@ func (m *Manager) CaptureAuthorityStatus(now time.Time) CaptureAuthorityStatus {
 }
 
 // CaptureAllowed applies only to explicitly selected LI-owned policy. Normal
-// local/shared packet capture has no interception lease requirement. Admission
+// local/shared capture has no interception lease requirement, but incomplete
+// publication blocks every mode. Admission
 // advances the wall watermark and makes observed clock rollback sticky.
 func (m *Manager) CaptureAllowed(now time.Time) bool {
+	if m.publicationPending.Load() {
+		return false
+	}
 	if m.sharedPolicy == nil || m.sharedPolicy.config.Owner != "li" {
 		return true
 	}
 	lease := &m.sharedPolicy.lease
 	lease.mu.Lock()
 	defer lease.mu.Unlock()
-	if lease.snapshot == nil || lease.fault {
+	if lease.snapshot == nil || lease.fault || lease.installationFault {
 		return false
 	}
 	wall := now.UnixNano()
@@ -129,6 +137,9 @@ func evaluateCaptureAuthority(lease *capturePolicyLease, hunterID string, now ti
 	}
 	if lease.fault {
 		return blocked("authority_fault")
+	}
+	if lease.installationFault {
+		return blocked("policy_installation_pending")
 	}
 	wall := now.UnixNano()
 	if wall < lease.lastWall {
@@ -206,6 +217,9 @@ func (m *Manager) checkCaptureSnapshot(snapshot *management.PolicySnapshot, remo
 		return errors.New("LI-owned capture cannot start from cached/local policy")
 	}
 	now := time.Now().UnixNano()
+	if lease.snapshot != nil && snapshot.Revision <= lease.snapshot.Revision && now < lease.lastWall {
+		lease.fault = true
+	}
 	if now < snapshot.ValidFromNs || now >= snapshot.ValidUntilNs {
 		return errors.New("LI-owned capture policy is outside its signed validity interval")
 	}
@@ -218,6 +232,9 @@ func (m *Manager) checkCaptureSnapshot(snapshot *management.PolicySnapshot, remo
 	}
 	if lease.fault && lease.snapshot != nil && snapshot.Revision <= lease.snapshot.Revision {
 		return errors.New("clock rollback requires a fresh signed capture revision")
+	}
+	if lease.snapshot != nil && snapshot.Revision == lease.snapshot.Revision && !lease.deadline.IsZero() && !time.Now().Before(lease.deadline) {
+		return errors.New("expired capture lease requires a fresh signed capture revision")
 	}
 	return nil
 }
@@ -278,52 +295,101 @@ func (m *Manager) installPreparedCaptureSnapshot(signed *management.SignedPolicy
 	if err != nil {
 		return err
 	}
+	var installOnce sync.Once
+	var installErr error
+	published := false
 	apply := func() error {
-		m.applyMu.Lock()
-		defer m.applyMu.Unlock()
-		m.mu.RLock()
-		previous := cloneFilters(m.filters)
-		initialized := m.initialApplied
-		updater := m.appFilterUpdater
-		m.mu.RUnlock()
-		if initialized {
-			if err := prepared.Commit(); err != nil {
-				return err
+		installOnce.Do(func() {
+			m.applyMu.Lock()
+			defer m.applyMu.Unlock()
+			m.mu.RLock()
+			previous := cloneFilters(m.filters)
+			initialized := m.initialApplied
+			m.mu.RUnlock()
+			unchanged := filtersEqual(previous, filters)
+			retryCapture := unchanged && initialized && m.publicationPending.Load()
+			changed := !unchanged || retryCapture
+			if active, ok := m.captureRestarter.(interface{ CaptureActive() bool }); ok {
+				changed = changed || !active.CaptureActive()
 			}
-		}
-		changed := !filtersEqual(previous, filters)
-		if active, ok := m.captureRestarter.(interface{ CaptureActive() bool }); ok {
-			changed = changed || !active.CaptureActive()
-		}
-		if changed {
-			if err := m.captureRestarter.Restart(filters); err != nil {
-				return errors.Join(err, restoreApplication(updater, previous, initialized))
+			publishPolicyState := func() error {
+				if !retryCapture {
+					if err := prepared.Commit(); err != nil {
+						return err
+					}
+				}
+				m.publicationPending.Store(true)
+				m.mu.Lock()
+				m.filters = cloneFilters(filters)
+				m.desiredFilters = cloneFilters(desired)
+				m.pendingInitial = nil
+				m.hasPendingInitial = false
+				m.initialApplied = true
+				m.mu.Unlock()
+				published = true
+				lease := &m.sharedPolicy.lease
+				lease.mu.Lock()
+				now := time.Now()
+				deadline := now.Add(time.Duration(signed.Snapshot.ValidUntilNs - now.UnixNano()))
+				if lease.snapshot != nil && signed.Snapshot.Revision == lease.snapshot.Revision && !lease.deadline.IsZero() && lease.deadline.Before(deadline) {
+					// Installation retry is not credential renewal. A wall-clock
+					// adjustment must not extend an already accepted monotonic lease.
+					deadline = lease.deadline
+				}
+				lease.encoded = append([]byte(nil), encoded...)
+				lease.snapshot = proto.Clone(signed.Snapshot).(*management.PolicySnapshot)
+				lease.authorizedIDs = make(map[string]struct{}, len(filters))
+				for _, filter := range filters {
+					lease.authorizedIDs[filter.Id] = struct{}{}
+				}
+				lease.lastWall = now.UnixNano()
+				lease.deadline = deadline
+				lease.fault = false
+				lease.installationFault = false
+				lease.mu.Unlock()
+				return nil
 			}
-		}
-		if !initialized {
-			if err := prepared.Commit(); err != nil {
-				return err
+			var publishOnce sync.Once
+			var publishErr error
+			publishPolicy := func() error {
+				publishOnce.Do(func() { publishErr = publishPolicyState() })
+				return publishErr
 			}
-		}
-		m.mu.Lock()
-		m.filters = cloneFilters(filters)
-		m.desiredFilters = cloneFilters(desired)
-		m.initialApplied = true
-		m.mu.Unlock()
-		lease := &m.sharedPolicy.lease
-		lease.mu.Lock()
-		now := time.Now()
-		lease.encoded = append([]byte(nil), encoded...)
-		lease.snapshot = proto.Clone(signed.Snapshot).(*management.PolicySnapshot)
-		lease.authorizedIDs = make(map[string]struct{}, len(filters))
-		for _, filter := range filters {
-			lease.authorizedIDs[filter.Id] = struct{}{}
-		}
-		lease.lastWall = now.UnixNano()
-		lease.deadline = now.Add(time.Duration(signed.Snapshot.ValidUntilNs - now.UnixNano()))
-		lease.fault = false
-		lease.mu.Unlock()
-		return nil
+			if !changed {
+				installErr = publishPolicy()
+			} else if publisher, ok := m.captureRestarter.(interface {
+				PublishCapturePolicy([]*management.Filter, func() error) error
+			}); ok {
+				installErr = publisher.PublishCapturePolicy(cloneFilters(filters), publishPolicy)
+			} else {
+				// Legacy sources do not expose a publication boundary. Once the
+				// matcher is published, a later restart error is never rollback.
+				if initialized {
+					installErr = publishPolicy()
+				}
+				if installErr == nil {
+					installErr = m.captureRestarter.Restart(cloneFilters(filters))
+				}
+				if installErr == nil && !initialized {
+					installErr = publishPolicy()
+				}
+			}
+			if publishErr != nil && !errors.Is(installErr, publishErr) {
+				installErr = errors.Join(installErr, publishErr)
+			}
+			if published {
+				installErr = errors.Join(installErr, prepared.Close())
+			}
+			if installErr == nil && !published {
+				installErr = errors.New("capture policy owner did not publish candidate")
+			}
+			if installErr == nil && published {
+				m.publicationPending.Store(false)
+			} else if installErr != nil && published {
+				installErr = &sharedfilter.PolicyPublicationError{Err: installErr}
+			}
+		})
+		return installErr
 	}
 	m.mu.RLock()
 	coordinator := m.policyCoordinator
@@ -337,10 +403,19 @@ func (m *Manager) installPreparedCaptureSnapshot(signed *management.SignedPolicy
 	} else {
 		err = apply()
 	}
-	if err != nil {
-		return err
+	if err == nil {
+		err = installErr
 	}
-	return nil
+	if err == nil && !published {
+		err = errors.New("capture policy coordinator did not install candidate")
+	}
+	if err != nil && published {
+		m.publicationPending.Store(true)
+		if !sharedfilter.IsPolicyPublished(err) {
+			err = &sharedfilter.PolicyPublicationError{Err: err}
+		}
+	}
+	return err
 }
 
 func (m *Manager) capturePolicyConnected() {
@@ -368,13 +443,16 @@ func (m *Manager) QuiesceExpiredPolicy(ctx context.Context) error {
 // CaptureSelectionAllowed validates every claimed ID against the currently
 // installed verified source policy. It never enters durable policy State locks.
 func (m *Manager) CaptureSelectionAllowed(ids []string) bool {
+	if m.publicationPending.Load() {
+		return false
+	}
 	if m.sharedPolicy == nil || m.sharedPolicy.config.Owner != "li" {
 		return true
 	}
 	lease := &m.sharedPolicy.lease
 	lease.mu.Lock()
 	defer lease.mu.Unlock()
-	if lease.snapshot == nil || lease.fault || len(ids) == 0 {
+	if lease.snapshot == nil || lease.fault || lease.installationFault || len(ids) == 0 {
 		return false
 	}
 	for _, id := range ids {

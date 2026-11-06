@@ -24,7 +24,7 @@ func (m *Manager) CaptureMediaRuleAllowed(rule *management.MediaRule, packet gop
 	defer lease.mu.Unlock()
 
 	now := time.Now()
-	if lease.snapshot == nil || lease.fault {
+	if lease.snapshot == nil || lease.fault || lease.installationFault {
 		return false
 	}
 	wall := now.UnixNano()

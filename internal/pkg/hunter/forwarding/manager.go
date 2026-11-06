@@ -12,6 +12,7 @@ import (
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/constants"
+	sharedfilter "github.com/endorses/lippycat/internal/pkg/filtering"
 	"github.com/endorses/lippycat/internal/pkg/hunter/buffer"
 	"github.com/endorses/lippycat/internal/pkg/hunter/pacing"
 	"github.com/endorses/lippycat/internal/pkg/logger"
@@ -777,6 +778,12 @@ func (m *Manager) ApplyCapturePolicy(encoded []byte, apply func() error) error {
 	m.captureGeneration = captureGenerations.Add(1)
 	m.batchMu.Unlock()
 	if err := apply(); err != nil {
+		if sharedfilter.IsPolicyPublished(err) {
+			m.batchMu.Lock()
+			m.capturePolicy = append([]byte(nil), encoded...)
+			m.batchClosed = true
+			m.batchMu.Unlock()
+		}
 		return err
 	}
 	m.batchMu.Lock()
@@ -798,7 +805,13 @@ func (m *Manager) ApplySelectionPolicy(apply func() error) error {
 	if apply == nil {
 		return nil
 	}
-	return apply()
+	err := apply()
+	if sharedfilter.IsPolicyPublished(err) {
+		m.batchMu.Lock()
+		m.batchClosed = true
+		m.batchMu.Unlock()
+	}
+	return err
 }
 
 func (m *Manager) WithCaptureBoundary(apply func() error) error {

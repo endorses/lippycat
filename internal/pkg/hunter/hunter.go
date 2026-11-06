@@ -443,9 +443,7 @@ func New(config Config) (*Hunter, error) {
 		return nil, errors.Join(err, h.filterManager.CloseSharedPolicy())
 	}
 	h.statsCollector.SetRawPacketProvider(h.rawPacketStatus)
-	if config.ForwardMode == "events" || h.packetSpool != nil {
-		h.filterManager.SetPolicyChangeCoordinator(h)
-	}
+	h.filterManager.SetPolicyChangeCoordinator(h)
 
 	// Note: Application filter will be wired up in Start() after initialization
 	// This allows filter manager to hot-reload app-level filters without restart
@@ -1135,6 +1133,7 @@ func (h *Hunter) analyzeEvents() {
 // has proved the effective capture restriction unchanged. Event publication
 // retains its strict producer-session/replay boundary and capture restart.
 func (h *Hunter) ApplyApplicationPolicyChange(hotReload, restartCapture, startReplay func() error) error {
+	hotReload = h.fencePublishedPolicyFailure(hotReload)
 	if h.captureManager != nil && h.captureManager.IsOffline() {
 		return h.ApplyPolicyChangeWithHistoricalReplay(restartCapture, startReplay)
 	}
@@ -1142,13 +1141,9 @@ func (h *Hunter) ApplyApplicationPolicyChange(hotReload, restartCapture, startRe
 	if h.config.ForwardMode == "events" || h.config.LearnedRuntime != nil || h.mediaRules != nil || h.config.RADIUSOnly || h.config.RADIUSMatcher != nil || !qualified || !continuity.PreservesSelectionLifetimes() {
 		return h.ApplyPolicyChangeWithHistoricalReplay(restartCapture, startReplay)
 	}
-	if h.packetProducer != nil {
-		return h.packetProducer.ApplySelectionPolicy(hotReload)
-	}
-	if hotReload == nil {
-		return nil
-	}
-	return hotReload()
+	return h.withPolicyProducer(func(_ context.Context, producer *forwarding.Manager) error {
+		return producer.ApplySelectionPolicy(hotReload)
+	}, hotReload)
 }
 
 // ApplyPolicyChange creates a strict analysis-authority boundary around an
@@ -1166,6 +1161,7 @@ func (h *Hunter) ApplyPolicyChangeWithHistoricalReplay(apply func() error, start
 	if apply == nil {
 		return nil
 	}
+	apply = h.fencePublishedPolicyFailure(apply)
 	if h.captureManager != nil && h.captureManager.IsOffline() {
 		h.finitePolicyMu.Lock()
 		defer h.finitePolicyMu.Unlock()
@@ -1173,21 +1169,21 @@ func (h *Hunter) ApplyPolicyChangeWithHistoricalReplay(apply func() error, start
 			return err
 		}
 		var err error
-		if h.packetProducer != nil {
-			err = h.packetProducer.ApplyCapturePolicy(h.filterManager.EffectiveCapturePolicy(), apply)
-		} else {
-			err = apply()
-		}
+		err = h.withPolicyProducer(func(_ context.Context, producer *forwarding.Manager) error {
+			return producer.ApplyCapturePolicy(h.filterManager.EffectiveCapturePolicy(), apply)
+		}, apply)
 		if err != nil {
 			h.failPolicyBoundary(err)
 		}
 		return err
 	}
 	if h.config.ForwardMode != "events" {
-		if h.packetProducer != nil {
-			return h.packetProducer.ApplyCapturePolicy(h.filterManager.EffectiveCapturePolicy(), apply)
-		}
-		return apply()
+		return h.withPolicyProducer(func(ctx context.Context, producer *forwarding.Manager) error {
+			if err := h.drainRawPolicySource(ctx); err != nil {
+				return err
+			}
+			return producer.ApplyCapturePolicy(h.filterManager.EffectiveCapturePolicy(), apply)
+		}, apply)
 	}
 	h.eventMu.RLock()
 	runtimeReady := h.eventRuntime != nil
@@ -1270,6 +1266,76 @@ func (h *Hunter) ApplyPolicyChangeWithHistoricalReplay(apply func() error, start
 		h.connectionManager.MarkDisconnected()
 	}
 	return nil
+}
+
+// fencePublishedPolicyFailure runs inside the producer boundary, so a published
+// but unusable policy cancels production before the producer gate is released.
+func (h *Hunter) fencePublishedPolicyFailure(apply func() error) func() error {
+	if apply == nil {
+		return nil
+	}
+	return func() error {
+		err := apply()
+		if sharedfilter.IsPolicyPublished(err) {
+			h.failPolicyBoundary(err)
+		}
+		return err
+	}
+}
+
+// drainRawPolicySource must run before acquiring the producer processing lock:
+// the consumer needs that lock to finish the predecessors of the drain marker.
+func (h *Hunter) drainRawPolicySource(parent context.Context) error {
+	if h.captureManager == nil {
+		return nil
+	}
+	timeout := h.config.Failover.AttemptTimeout
+	if timeout == 0 {
+		timeout = 30 * time.Second // existing analysis-policy boundary bound
+	}
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(parent, timeout)
+	defer cancel()
+	if err := h.captureManager.Quiesce(ctx); err != nil {
+		h.failPolicyBoundary(err)
+		return err
+	}
+	if buffer := h.captureManager.GetPacketBuffer(); buffer != nil {
+		if err := buffer.Drain(ctx); err != nil {
+			h.failPolicyBoundary(err)
+			return err
+		}
+	}
+	return nil
+}
+
+// withPolicyProducer snapshots one route owner for the entire operation. A
+// retired callback cannot select or mutate the producer of a successor route.
+func (h *Hunter) withPolicyProducer(operation func(context.Context, *forwarding.Manager) error, unstarted func() error) error {
+	if h.packetProducer != nil {
+		return operation(h.ctx, h.packetProducer)
+	}
+	if h.connectionManager != nil {
+		_, err := h.connectionManager.WithForwardingManager(func(ctx context.Context, producer *forwarding.Manager) error {
+			if producer != nil {
+				return operation(ctx, producer)
+			}
+			if h.captureManager != nil && h.captureManager.CaptureActive() {
+				return errors.New("policy boundary requires an active packet forwarding generation")
+			}
+			if unstarted != nil {
+				return unstarted()
+			}
+			return nil
+		})
+		return err
+	}
+	if unstarted == nil {
+		return nil
+	}
+	return unstarted()
 }
 
 // CreateForwardingManager implements ForwardingManagerFactory interface

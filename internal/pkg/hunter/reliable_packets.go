@@ -218,6 +218,10 @@ func (h *Hunter) ApplyCaptureSnapshotWithHistoricalReplay(encoded []byte, apply 
 // ApplyCaptureSnapshot keeps signed authority changes on the same boundary as
 // packet matching and retained raw batches; control reconnection stays separate.
 func (h *Hunter) ApplyCaptureSnapshot(encoded []byte, apply func() error) error {
+	if apply == nil {
+		return nil
+	}
+	apply = h.fencePublishedPolicyFailure(apply)
 	if h.captureManager != nil && h.captureManager.IsOffline() {
 		h.finitePolicyMu.Lock()
 		defer h.finitePolicyMu.Unlock()
@@ -225,11 +229,9 @@ func (h *Hunter) ApplyCaptureSnapshot(encoded []byte, apply func() error) error 
 			return err
 		}
 		var err error
-		if h.packetProducer != nil {
-			err = h.packetProducer.ApplyCapturePolicy(encoded, apply)
-		} else {
-			err = apply()
-		}
+		err = h.withPolicyProducer(func(_ context.Context, producer *forwarding.Manager) error {
+			return producer.ApplyCapturePolicy(encoded, apply)
+		}, apply)
 		if err != nil {
 			h.failPolicyBoundary(err)
 		}
@@ -238,29 +240,12 @@ func (h *Hunter) ApplyCaptureSnapshot(encoded []byte, apply func() error) error 
 	if h.config.ForwardMode == "events" {
 		return h.ApplyPolicyChangeWithHistoricalReplay(apply, nil)
 	}
-	if h.packetProducer == nil {
-		return apply()
-	}
-	ctx, cancel := context.WithTimeout(h.ctx, h.config.Failover.AttemptTimeout)
-	defer cancel()
-	if err := h.captureManager.Quiesce(ctx); err != nil {
-		h.failPolicyBoundary(err)
-		return err
-	}
-	buffer := h.captureManager.GetPacketBuffer()
-	if buffer != nil {
-		ticker := time.NewTicker(time.Millisecond)
-		defer ticker.Stop()
-		for buffer.Snapshot().TotalLength() > 0 {
-			select {
-			case <-ctx.Done():
-				h.failPolicyBoundary(ctx.Err())
-				return ctx.Err()
-			case <-ticker.C:
-			}
+	return h.withPolicyProducer(func(ctx context.Context, producer *forwarding.Manager) error {
+		if err := h.drainRawPolicySource(ctx); err != nil {
+			return err
 		}
-	}
-	return h.packetProducer.ApplyCapturePolicy(encoded, apply)
+		return producer.ApplyCapturePolicy(encoded, apply)
+	}, apply)
 }
 
 func (h *Hunter) configurePacketProcessor(manager *forwarding.Manager) {

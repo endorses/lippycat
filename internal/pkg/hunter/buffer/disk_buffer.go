@@ -4,8 +4,10 @@ package buffer
 
 import (
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"sync"
@@ -26,16 +28,50 @@ type DiskOverflowBuffer struct {
 
 	// State
 	mu            sync.Mutex
-	currentFile   *os.File
 	currentSize   atomic.Uint64 // Current total bytes on disk
 	writeSequence uint64        // Monotonic write counter
 	readSequence  uint64        // Monotonic read counter (for cleanup)
+
+	closed     bool
+	closeErr   error
+	writeFault error
+	admitted   map[uint64]admittedRecord
+	accounted  map[uint64]bool                    // Files already settled, including failed writes.
+	openWriter func(string) (bufferWriter, error) // Instance-local file owner boundary.
 
 	// Metrics
 	totalWrites   atomic.Uint64 // Total batches written to disk
 	totalReads    atomic.Uint64 // Total batches read from disk
 	totalDropped  atomic.Uint64 // Total batches dropped (disk full)
 	peakDiskBytes atomic.Uint64 // Peak disk usage
+}
+
+// Settlement counts custody discarded by an operation, never a transferred batch.
+// UnknownRecords have no admitted packet count and must not be converted to packets.
+type Settlement struct {
+	PacketProducts uint64
+	UnknownRecords uint64
+}
+
+// bufferWriter is the write-side file contract. Reads and cleanup retain their
+// filesystem ownership; tests can exercise partial writes at this exact boundary.
+type bufferWriter interface {
+	Write([]byte) (int, error)
+	Sync() error
+	Close() error
+}
+
+func openBufferWriter(filename string) (bufferWriter, error) {
+	return os.OpenFile(filename, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0600)
+}
+
+type admittedRecord struct{ packets, bytes uint64 }
+
+func saturatedAdd(a, b uint64) uint64 {
+	if math.MaxUint64-a < b {
+		return math.MaxUint64
+	}
+	return a + b
 }
 
 // Config contains disk buffer configuration
@@ -62,197 +98,255 @@ func New(config Config) (*DiskOverflowBuffer, error) {
 
 	// Clean up any existing buffer files from previous runs
 	pattern := filepath.Join(config.Dir, "batch-*.pb")
-	matches, _ := filepath.Glob(pattern)
+	matches, err := filepath.Glob(pattern)
+	if err != nil {
+		return nil, fmt.Errorf("find stale buffer files: %w", err)
+	}
 	for _, match := range matches {
-		_ = os.Remove(match)
+		if err := os.Remove(match); err != nil {
+			return nil, fmt.Errorf("remove stale buffer file %s: %w", match, err)
+		}
 	}
 
 	return &DiskOverflowBuffer{
 		dir:              config.Dir,
 		maxDiskBytes:     config.MaxDiskBytes,
 		compressionLevel: config.CompressionLevel,
+		admitted:         make(map[uint64]admittedRecord),
+		accounted:        make(map[uint64]bool),
+		openWriter:       openBufferWriter,
 	}, nil
 }
 
-// Write writes a batch to disk (called when memory queue is full)
+// Write admits one complete batch. Failed writes never enter the custody ledger.
 func (b *DiskOverflowBuffer) Write(batch *data.PacketBatch) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-
-	// Serialize batch to protobuf
+	if b.closed {
+		return fmt.Errorf("disk buffer closed")
+	}
+	if b.writeFault != nil {
+		return fmt.Errorf("disk buffer write fault: %w", b.writeFault)
+	}
+	if batch == nil {
+		return fmt.Errorf("nil disk buffer batch")
+	}
 	pbData, err := proto.Marshal(batch)
 	if err != nil {
-		return fmt.Errorf("failed to serialize batch: %w", err)
+		return fmt.Errorf("serialize batch: %w", err)
 	}
-
-	// Check disk space limit
-	currentSize := b.currentSize.Load()
-	neededSpace := uint64(4 + len(pbData)) // 4-byte length prefix + data
-	if currentSize+neededSpace > b.maxDiskBytes {
+	if len(pbData) > 10*1024*1024 || uint64(len(pbData)) > math.MaxUint32 {
+		return fmt.Errorf("batch too large")
+	}
+	needed := uint64(4) + uint64(len(pbData))
+	current := b.currentSize.Load()
+	if current > b.maxDiskBytes || needed > b.maxDiskBytes-current {
 		b.totalDropped.Add(1)
-		logger.Warn("Disk buffer full, dropping batch",
-			"sequence", batch.Sequence,
-			"current_bytes", currentSize,
-			"max_bytes", b.maxDiskBytes)
 		return fmt.Errorf("disk buffer full")
 	}
-
-	// Create new file if needed
-	if b.currentFile == nil {
-		filename := filepath.Join(b.dir, fmt.Sprintf("batch-%010d.pb", b.writeSequence))
-		f, err := os.OpenFile(filename, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
-		if err != nil {
-			return fmt.Errorf("failed to create buffer file: %w", err)
-		}
-		b.currentFile = f
-	}
-
-	// Write length prefix (4 bytes, big-endian)
-	var lengthBuf [4]byte
-	binary.BigEndian.PutUint32(lengthBuf[:], uint32(len(pbData)))
-	if _, err := b.currentFile.Write(lengthBuf[:]); err != nil {
-		return fmt.Errorf("failed to write length prefix: %w", err)
-	}
-
-	// Write protobuf data
-	if _, err := b.currentFile.Write(pbData); err != nil {
-		return fmt.Errorf("failed to write batch data: %w", err)
-	}
-
-	// Sync and close file (one batch per file for simplicity)
-	if err := b.currentFile.Sync(); err != nil {
-		logger.Warn("Failed to sync buffer file", "error", err)
-	}
-	b.currentFile.Close()
-	b.currentFile = nil
-
-	// Update metrics
-	b.writeSequence++
-	newSize := b.currentSize.Add(neededSpace)
-	b.totalWrites.Add(1)
-
-	// Update peak metric
-	for {
-		currentPeak := b.peakDiskBytes.Load()
-		if newSize <= currentPeak || b.peakDiskBytes.CompareAndSwap(currentPeak, newSize) {
-			break
-		}
-	}
-
-	logger.Debug("Wrote batch to disk buffer",
-		"sequence", batch.Sequence,
-		"bytes", neededSpace,
-		"total_bytes", newSize)
-
-	return nil
-}
-
-// Read reads the next available batch from disk (FIFO order)
-// Returns nil, nil if no batches available
-func (b *DiskOverflowBuffer) Read() (*data.PacketBatch, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-
-	// Find oldest buffer file
-	filename := filepath.Join(b.dir, fmt.Sprintf("batch-%010d.pb", b.readSequence))
-	f, err := os.Open(filename)
+	sequence := b.writeSequence
+	// O_EXCL prevents appending to a previous partial or unknown file.
+	filename := b.filename(sequence)
+	f, err := b.openWriter(filename)
 	if err != nil {
-		if os.IsNotExist(err) {
-			// No more batches
-			return nil, nil
+		return fmt.Errorf("create buffer file: %w", err)
+	}
+	var prefix [4]byte
+	binary.BigEndian.PutUint32(prefix[:], uint32(len(pbData)))
+	written, writeErr := f.Write(prefix[:])
+	if writeErr == nil && written != len(prefix) {
+		writeErr = io.ErrShortWrite
+	}
+	if writeErr == nil {
+		written, writeErr = f.Write(pbData)
+		if writeErr == nil && written != len(pbData) {
+			writeErr = io.ErrShortWrite
 		}
-		return nil, fmt.Errorf("failed to open buffer file: %w", err)
 	}
-	defer f.Close()
-
-	// Read length prefix
-	var lengthBuf [4]byte
-	if _, err := io.ReadFull(f, lengthBuf[:]); err != nil {
-		if err == io.EOF {
-			// Empty file - remove it and try next
-			_ = os.Remove(filename)
-			b.readSequence++
-			return b.Read() // Recursive call to try next file
+	if writeErr == nil {
+		if err := f.Sync(); err != nil {
+			logger.Warn("Failed to sync buffer file", "error", err)
 		}
-		return nil, fmt.Errorf("failed to read length prefix: %w", err)
 	}
-
-	length := binary.BigEndian.Uint32(lengthBuf[:])
-	if length > 10*1024*1024 { // Sanity check: max 10MB per batch
-		logger.Error("Invalid batch length in buffer file", "length", length, "file", filename)
-		_ = os.Remove(filename)
-		b.readSequence++
-		return nil, fmt.Errorf("invalid batch length: %d", length)
+	closeErr := f.Close()
+	if err := errors.Join(writeErr, closeErr); err != nil {
+		removeErr := os.Remove(filename)
+		if removeErr != nil {
+			b.accounted[sequence] = true
+			b.writeFault = removeErr
+			b.writeSequence++
+			// The failed, unadmitted file still occupies disk space. Reject later
+			// admissions and keep a conservative charge until owner finalization.
+			retained := needed
+			if info, statErr := os.Stat(filename); statErr == nil {
+				retained = uint64(info.Size())
+			}
+			b.currentSize.Store(saturatedAdd(current, retained))
+		}
+		return fmt.Errorf("write buffer file: %w", errors.Join(err, removeErr))
 	}
-
-	// Read protobuf data
-	pbData := make([]byte, length)
-	if _, err := io.ReadFull(f, pbData); err != nil {
-		return nil, fmt.Errorf("failed to read batch data: %w", err)
+	b.writeSequence++
+	b.admitted[sequence] = admittedRecord{uint64(len(batch.Packets)), needed}
+	newSize := b.currentSize.Add(needed)
+	b.totalWrites.Add(1)
+	if newSize > b.peakDiskBytes.Load() {
+		b.peakDiskBytes.Store(newSize)
 	}
-
-	// Deserialize batch
-	var batch data.PacketBatch
-	if err := proto.Unmarshal(pbData, &batch); err != nil {
-		logger.Error("Failed to deserialize batch", "error", err, "file", filename)
-		_ = os.Remove(filename)
-		b.readSequence++
-		return nil, fmt.Errorf("failed to deserialize batch: %w", err)
-	}
-
-	// Remove file and update metrics
-	_ = os.Remove(filename)
-	b.readSequence++
-	b.currentSize.Add(^uint64(4 + length - 1)) // Subtract (length + 4)
-	b.totalReads.Add(1)
-
-	logger.Debug("Read batch from disk buffer",
-		"sequence", batch.Sequence,
-		"packets", len(batch.Packets),
-		"file", filename)
-
-	return &batch, nil
-}
-
-// Close closes the disk buffer and removes all files
-func (b *DiskOverflowBuffer) Close() error {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-
-	// Close current file
-	if b.currentFile != nil {
-		b.currentFile.Close()
-		b.currentFile = nil
-	}
-
-	// Remove all buffer files
-	pattern := filepath.Join(b.dir, "batch-*.pb")
-	matches, _ := filepath.Glob(pattern)
-	for _, match := range matches {
-		_ = os.Remove(match)
-	}
-
-	logger.Info("Disk buffer closed",
-		"total_writes", b.totalWrites.Load(),
-		"total_reads", b.totalReads.Load(),
-		"total_dropped", b.totalDropped.Load(),
-		"peak_bytes", b.peakDiskBytes.Load())
-
 	return nil
 }
 
-// GetMetrics returns current buffer metrics
+func (b *DiskOverflowBuffer) filename(sequence uint64) string {
+	return filepath.Join(b.dir, fmt.Sprintf("batch-%010d.pb", sequence))
+}
+
+// Read retains compatibility; callers accounting custody should use ReadWithOutcome.
+func (b *DiskOverflowBuffer) Read() (*data.PacketBatch, error) {
+	batch, _, err := b.ReadWithOutcome()
+	return batch, err
+}
+
+// ReadWithOutcome transfers one batch or settles one unreadable record. It never
+// recursively locks, and failed removals cannot cause a record to be counted twice.
+func (b *DiskOverflowBuffer) ReadWithOutcome() (*data.PacketBatch, Settlement, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed {
+		return nil, Settlement{}, nil
+	}
+	var sequence uint64
+	var record admittedRecord
+	var known bool
+	var filename string
+	var f *os.File
+	var err error
+	for {
+		sequence = b.readSequence
+		record, known = b.admitted[sequence]
+		filename = b.filename(sequence)
+		if b.accounted[sequence] && sequence < b.writeSequence {
+			b.readSequence++
+			continue
+		}
+		f, err = os.Open(filename)
+		if os.IsNotExist(err) && !known {
+			if sequence < b.writeSequence {
+				b.readSequence++
+				continue
+			}
+			return nil, Settlement{}, nil
+		}
+		break
+	}
+	var batch data.PacketBatch
+	if err == nil {
+		var prefix [4]byte
+		_, err = io.ReadFull(f, prefix[:])
+		if err == nil {
+			length := binary.BigEndian.Uint32(prefix[:])
+			if length > 10*1024*1024 {
+				err = fmt.Errorf("invalid batch length: %d", length)
+			} else {
+				payload := make([]byte, length)
+				_, err = io.ReadFull(f, payload)
+				if err == nil {
+					err = proto.Unmarshal(payload, &batch)
+				}
+				if err == nil {
+					var trailing [1]byte
+					n, endErr := f.Read(trailing[:])
+					if n != 0 || endErr != io.EOF {
+						err = fmt.Errorf("unexpected trailing buffer data (bytes=%d, error=%v)", n, endErr)
+					}
+				}
+			}
+		}
+		err = errors.Join(err, f.Close())
+	}
+	if err == nil && !known {
+		err = fmt.Errorf("buffer record was not admitted by this owner")
+	}
+	if err == nil && known && uint64(len(batch.Packets)) != record.packets {
+		err = fmt.Errorf("admitted packet count changed: expected %d, got %d", record.packets, len(batch.Packets))
+	}
+	removeErr := os.Remove(filename)
+	if os.IsNotExist(removeErr) {
+		removeErr = nil
+	}
+	err = errors.Join(err, removeErr)
+	delete(b.admitted, sequence)
+	if removeErr != nil {
+		b.accounted[sequence] = true
+		b.writeFault = errors.Join(b.writeFault, removeErr)
+	}
+	b.readSequence++
+	if b.readSequence > b.writeSequence {
+		b.writeSequence = b.readSequence
+	}
+	if known && removeErr == nil {
+		current := b.currentSize.Load()
+		if record.bytes >= current {
+			b.currentSize.Store(0)
+		} else {
+			b.currentSize.Store(current - record.bytes)
+		}
+	}
+	if err != nil {
+		settlement := Settlement{UnknownRecords: 1}
+		if known {
+			settlement = Settlement{PacketProducts: record.packets}
+		}
+		return nil, settlement, fmt.Errorf("read buffer file %s: %w", filename, err)
+	}
+	b.totalReads.Add(1)
+	return &batch, Settlement{}, nil
+}
+
+// Close retains compatibility; use CloseWithOutcome to account abandoned custody.
+func (b *DiskOverflowBuffer) Close() error { _, err := b.CloseWithOutcome(); return err }
+
+// CloseWithOutcome finalizes ownership even when filesystem cleanup fails.
+// Subsequent calls report no new settlement and retain the cleanup error.
+func (b *DiskOverflowBuffer) CloseWithOutcome() (Settlement, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed {
+		return Settlement{}, b.closeErr
+	}
+	b.closed = true
+	var settlement Settlement
+	knownFiles := make(map[string]bool, len(b.admitted)+len(b.accounted))
+	for sequence, record := range b.admitted {
+		settlement.PacketProducts = saturatedAdd(settlement.PacketProducts, record.packets)
+		knownFiles[b.filename(sequence)] = true
+	}
+	for sequence := range b.accounted {
+		knownFiles[b.filename(sequence)] = true
+	}
+	matches, err := filepath.Glob(filepath.Join(b.dir, "batch-*.pb"))
+	b.closeErr = err
+	for _, filename := range matches {
+		if !knownFiles[filename] {
+			settlement.UnknownRecords = saturatedAdd(settlement.UnknownRecords, 1)
+		}
+		if err := os.Remove(filename); err != nil {
+			b.closeErr = errors.Join(b.closeErr, fmt.Errorf("remove buffer file %s: %w", filename, err))
+		}
+	}
+	clear(b.admitted)
+	clear(b.accounted)
+	b.currentSize.Store(0)
+	return settlement, b.closeErr
+}
+
+// GetMetrics returns admitted custody gauges and lifetime batch counters.
 func (b *DiskOverflowBuffer) GetMetrics() DiskBufferMetrics {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return DiskBufferMetrics{
-		CurrentBytes:   b.currentSize.Load(),
-		MaxBytes:       b.maxDiskBytes,
-		TotalWrites:    b.totalWrites.Load(),
-		TotalReads:     b.totalReads.Load(),
-		TotalDropped:   b.totalDropped.Load(),
-		PeakBytes:      b.peakDiskBytes.Load(),
-		PendingBatches: b.writeSequence - b.readSequence,
+		CurrentBytes: b.currentSize.Load(), MaxBytes: b.maxDiskBytes,
+		TotalWrites: b.totalWrites.Load(), TotalReads: b.totalReads.Load(),
+		TotalDropped: b.totalDropped.Load(), PeakBytes: b.peakDiskBytes.Load(),
+		PendingBatches: uint64(len(b.admitted)),
 	}
 }
 

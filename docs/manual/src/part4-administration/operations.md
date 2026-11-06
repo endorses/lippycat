@@ -206,7 +206,9 @@ Kernel receive/drop statistics and the processor's received-packet total have se
 
 Retirement discards cover selected packet-product envelopes abandoned before downstream handoff when their local owner closes or is canceled. Heartbeat and packet-batch values are alternative cumulative snapshots for the same source lifetime: never sum snapshots or add `retirement_discards` to the existing `packets_dropped` aggregate. Backpressure alone does not increment this counter. It does not account for every shutdown or revocation discard, and a remote snapshot may precede the final close.
 
-On best-effort route cancellation, the packet envelopes in an already dequeued batch waiting for send admission contribute once to `retirement_discards`. Batches in the shared memory queue remain available to a successor route. A failed RPC send already counted as a delivery drop is not counted again as retirement. This does not reset selection authority or discard reliable custody records.
+Best-effort route cleanup joins the sender and producer before settling admitted packet-product envelopes still queued in its transient disk buffer. Those envelopes, and an already dequeued batch canceled before send admission, contribute once to `retirement_discards`. Batches in the shared memory queue remain available to a successor route. A failed RPC send already counted as a delivery drop is not counted again as retirement. This does not reset selection authority or discard reliable custody records.
+
+Disk read, corruption or normalization failures with known packet-product counts contribute to the legacy mixed post-capture drop aggregate, separately from retirement and actual queue admission refusals. When corrupt records have no trustworthy packet count, logs identify the affected records without guessing packet counts. Failed cleanup retains the live owner’s disk-byte charge and blocks further disk admission for that owner; errors remain visible without inventing packet counts. This accounting does not change the transient disk format or provide a new delivery guarantee.
 
 ### Normalized event transport {#normalized-event-transport}
 

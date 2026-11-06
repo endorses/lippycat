@@ -775,3 +775,55 @@ func BenchmarkMarkDisconnected(b *testing.B) {
 		manager.MarkDisconnected()
 	}
 }
+
+func TestCleanupClosesForwardingAfterSenderAndConnectionOwnersJoin(t *testing.T) {
+	rootCtx := context.Background()
+	connCtx, cancel := context.WithCancel(rootCtx)
+	stream := &transportBlockedStream{started: make(chan struct{}), release: make(chan struct{})}
+	queue := make(chan *pipeline.PacketBatch, 1)
+	fwd := forwarding.New(forwarding.Config{BatchSize: 10, SendTimeout: time.Hour}, &teardownStats{}, nil, connCtx, queue)
+	released := make(chan struct{})
+	_, err := fwd.AddObservedPacket(&pipeline.PacketEnvelope{ReleaseCaptureSelection: func() { close(released) }})
+	require.NoError(t, err)
+	fwd.SetStream(stream)
+	queue <- &pipeline.PacketBatch{Packets: []*pipeline.PacketEnvelope{{}}}
+	select {
+	case <-stream.started:
+	case <-time.After(time.Second):
+		t.Fatal("sender not running")
+	}
+	manager := &Manager{ctx: rootCtx, connCtx: connCtx, connCancel: cancel, forwardingManager: fwd, forwardingExitGrace: 10 * time.Millisecond}
+	forceEntered, allowTransportClose := make(chan struct{}), make(chan struct{})
+	manager.closeDataTransport = func() error { close(forceEntered); <-allowTransportClose; close(stream.release); return nil }
+	manager.connWg.Add(1)
+	cleanupDone := make(chan struct{})
+	go func() { manager.cleanup(); close(cleanupDone) }()
+	<-forceEntered
+	select {
+	case <-released:
+		t.Fatal("Close ran before sender joined")
+	default:
+	}
+	close(allowTransportClose)
+	// CloseSend occurs as the sole sender exits. Connection owners still hold
+	// their join barrier, so producer custody must remain owned until it opens.
+	require.Eventually(t, func() bool { return stream.closed.Load() == 1 }, time.Second, time.Millisecond)
+	select {
+	case <-released:
+		t.Fatal("Close ran before connection owners joined")
+	default:
+	}
+	manager.connWg.Done()
+	select {
+	case <-cleanupDone:
+	case <-time.After(time.Second):
+		t.Fatal("cleanup did not finish")
+	}
+	select {
+	case <-released:
+	default:
+		t.Fatal("cleanup forgot forwarding Close")
+	}
+	require.Nil(t, manager.forwardingManager)
+	require.NoError(t, fwd.Close(), "repeat cleanup must not release selection twice")
+}

@@ -197,7 +197,8 @@ type Manager struct {
 
 	// sealMu preserves detach-to-custody ordering across concurrent flushes.
 	// Selection releases run outside batchMu, but within this sealing boundary.
-	sealMu sync.Mutex
+	sealMu   sync.Mutex
+	closeErr error // sealMu; retained cleanup outcome for repeated Close
 
 	// Batching
 	batchMu       sync.Mutex
@@ -634,6 +635,10 @@ func (m *Manager) SendBatch() {
 	m.sealMu.Lock()
 	defer m.sealMu.Unlock()
 	m.batchMu.Lock()
+	if m.batchClosed {
+		m.batchMu.Unlock()
+		return
+	}
 	// Preserve every original reference before in-place compaction. Releases
 	// run outside batchMu and before any batch sink, including rejected packets.
 	releases := append([]*pipeline.PacketEnvelope(nil), m.currentBatch...)
@@ -916,7 +921,11 @@ func (m *Manager) sendQueuedBatches(diskCheckChan <-chan time.Time) {
 				continue
 			}
 			m.overflowMu.Lock()
-			wireBatch, err := m.diskBuffer.Read()
+			wireBatch, settled, err := m.diskBuffer.ReadWithOutcome()
+			m.statsCollector.IncrementDropped(settled.PacketProducts)
+			if settled.UnknownRecords != 0 {
+				logger.Warn("Discarded disk buffer records with unknown packet-product count", "records", settled.UnknownRecords)
+			}
 			var batch *pipeline.PacketBatch
 			if err != nil {
 				logger.Error("Failed to read from disk buffer", "error", err)
@@ -928,6 +937,7 @@ func (m *Manager) sendQueuedBatches(diskCheckChan <-chan time.Time) {
 				batch, err = m.decodeDiskBatch(wireBatch)
 				if err != nil {
 					logger.Error("Failed to normalize disk-buffered batch", "error", err)
+					m.statsCollector.IncrementDropped(uint64(len(wireBatch.Packets)))
 				}
 			}
 			m.overflowMu.Unlock()
@@ -1131,22 +1141,42 @@ func (m *Manager) IsPaused() bool {
 	return m.paused.Load()
 }
 
-// Close cleans up resources (disk buffer, etc.)
+// Close retires producer and disk custody. Callers must cancel and join sender
+// and capture owners first; shared memory-queue custody belongs to the successor.
 func (m *Manager) Close() error {
+	// Join detach-to-admission before fencing the producer. A detached batch
+	// must reach its queue or sink before disk custody is settled.
+	m.sealMu.Lock()
 	m.batchMu.Lock()
+	if m.batchClosed {
+		m.batchMu.Unlock()
+		err := m.closeErr
+		m.sealMu.Unlock()
+		return err
+	}
 	m.batchClosed = true
 	pending := m.currentBatch
 	m.currentBatch = nil
 	m.batchMu.Unlock()
 	m.statsCollector.IncrementRetirementDiscards(uint64(len(pending)))
+	if m.diskBuffer != nil {
+		m.overflowMu.Lock()
+		settled, err := m.diskBuffer.CloseWithOutcome()
+		m.closeErr = err
+		m.overflowMu.Unlock()
+		m.statsCollector.IncrementRetirementDiscards(settled.PacketProducts)
+		if settled.UnknownRecords != 0 {
+			logger.Warn("Retired disk buffer records with unknown packet-product count", "records", settled.UnknownRecords)
+		}
+	}
+	err := m.closeErr
+	m.sealMu.Unlock()
+	// Selection callbacks may reenter admission; release outside both fences.
 	releaseLocalSelections(pending)
 	if m.config.CaptureRADIUSProcessor == nil {
 		m.radiusProcessor.Close()
 	}
-	if m.diskBuffer != nil {
-		return m.diskBuffer.Close()
-	}
-	return nil
+	return err
 }
 
 func releaseLocalSelections(packets []*pipeline.PacketEnvelope) {

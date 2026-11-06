@@ -185,7 +185,7 @@ The legacy `packets_dropped` count includes reported outcomes from several paths
 
 An absent `batch_queue_refused_packet_products` from an older peer is unavailable; a present `0` is a measured zero. The counter saturates at `18446744073709551615` (`MaxUint64`), which is a lower bound once reached. Heartbeat and packet-batch values are alternative snapshots of the same counter, not additive observations.
 
-`retirement_discards` counts selected packet-product envelopes abandoned by a retiring local owner before downstream handoff, including pending producer batches and dequeued sender batches awaiting admission. Hunter and tap report this counter separately from `batch_channel_drops`; it is already included in `packets_dropped`. An absent field from an older peer is unavailable, while an explicit `0` reports no such retirements in that snapshot. These are envelope counts, not unique lost original records.
+`retirement_discards` counts selected packet-product envelopes abandoned by a retiring local owner before downstream handoff, including pending producer batches, dequeued sender batches awaiting admission and admitted envelopes remaining in a best-effort route’s transient disk buffer after its producer and sender join. Shared memory queue batches remain available to a successor route. Hunter and tap report this counter separately from `batch_channel_drops`; it is already included in `packets_dropped`. An absent field from an older peer is unavailable, while an explicit `0` reports no such retirements in that snapshot. These are envelope counts, not unique lost original records.
 
 ### `show topology` {#show-topology}
 

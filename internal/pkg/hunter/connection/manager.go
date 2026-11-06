@@ -1288,6 +1288,11 @@ func (m *Manager) cleanup() {
 	// Never let a successor reuse the waitgroup or transport fields while a
 	// predecessor still owns them. Cancellation and transport closure unblock RPCs.
 	m.connWg.Wait()
+	if m.forwardingManager != nil {
+		if err := m.forwardingManager.Close(); err != nil {
+			logger.Error("Close retired forwarding manager", "error", err, "processor", m.config.ProcessorAddr)
+		}
+	}
 	m.registration = nil
 	m.heartbeatGeneration = nil
 	m.clientsMu.Lock()

@@ -5875,9 +5875,10 @@ once as retirement discards. Successful sends and already counted rejection or
 whole-message failure settle pending ownership without a second discard. While
 pending, the sender cannot dequeue from either memory or disk, including across
 PAUSE/resume; both new-source channels share pause gating and disk reads recheck
-it. The persistent shared memory queue remains available to a successor. This
-does not account for every route-owned disk-close, revocation or shutdown loss,
-change reliable custody ownership or fix the existing generic batch-drop alias.
+it. The persistent shared memory queue remains available to a successor. That
+increment left route-owned disk-close, revocation and wider shutdown accounting
+open; the later disk-settlement evidence below extends the route-close scope.
+It did not change reliable custody ownership or the generic batch-drop alias.
 
 Spool normal/race tests pass for known zero, elapsed progression, backward/invalid
 clocks, independent wall expiry jumps, observational checkpoint/state stability,
@@ -6034,3 +6035,77 @@ fixture is self-contained across processor, tap and all partitions. CUDA link
 builds, privileged live capture and native Windows were not run and are not
 claimed. Owned temporary verification artifacts are cleaned after the checks;
 the full plan stays active.
+
+
+### Transient disk ownership settlement on route retirement
+
+Production connection cleanup now closes the retired forwarding manager after
+both its sole sender and connection-scoped producer owners join, before dropping
+the old manager or permitting successor setup. Forwarder close serializes with
+the complete batch seal/admission boundary, fences later producer admission and
+settles detached current-batch and unread admitted disk products exactly once.
+It releases local selection callbacks outside both admission/batching locks.
+Shared memory queue work remains available to the successor; shared capture
+RADIUS ownership is preserved. Already dequeued sender cancellation and unread
+disk backlog are distinct owners and never retire the same products twice.
+
+The transient disk buffer keeps an in-memory ledger only for accepted records
+and unresolved cleanup artifacts. Each accepted entry records its original
+packet-product count and retained bytes. A successful read transfers its product
+ownership to the sender and returns no discard settlement. Missing, corrupt,
+truncated, oversized, trailing-data or count-changed records settle the known
+admission count once as a legacy post-capture failure; normalization failure
+settles the transferred batch count at the forwarding boundary. Unknown records
+cannot be forwarded or converted into guessed packet counts. They produce
+record-unit diagnostics, independently of packet-product counters. None of
+these read failures is queue refusal or route retirement.
+
+Disk close reports only newly abandoned admitted packet products as retirement.
+Repeated close reports no new products and preserves cleanup errors. Write
+failure never admits the incoming batch, and failed partial writes are not
+recounted later as retirement or unknown records. Exclusive file creation and
+sequence reuse after successful failed-write cleanup prevent append to partial
+artifacts. Short writes and close errors are handled; the existing read-size
+bound is enforced before admission. Empty-file handling no longer recursively
+locks the buffer. Byte subtraction uses admission charges, avoiding corruption
+underflow. A failed live removal retains its charge and blocks further disk
+admission rather than freeing capacity occupied by an unresolved artifact.
+Normal successful reads remove ledger entries, and ordinary failed admissions
+do not accumulate historical tombstones.
+
+This changes no disk wire format, durable spool, receipt identity, packet/event
+API or default resource limit. The disk buffer remains transient best-effort
+storage, including its existing sync-warning behavior and explicit startup
+cleanup of previous-run files. Startup and retirement cleanup failures are
+surfaced. The in-memory ledger supplies no recovered packet count after process
+restart. Counters remain cumulative snapshots through the existing processor
+and remote paths; no new post-close remote publication guarantee is claimed.
+
+Normal and race checks cover actual queue-to-disk overflow with variable batch
+sizes, queued disk retirement, pending-disk cancellation plus remaining backlog,
+shared-memory successor work, repeated close, producer seal/admission barriers,
+reentrant callback release and production cleanup blocked on sender and producer
+joins. Buffer tests cover known/unknown corruption, missing and changed records,
+FIFO progress after failure, cleanup-fault byte charges, exclusive-create retry,
+late writes, saturation and closure errors. Instance-local writer fault tests
+create real files and exercise partial and short writes, failed close and failed
+unlink; no failed admission is fabricated as accepted custody or counted twice.
+Review findings about historical tombstones and capacity after failed deletion
+were resolved, and the partial-write cleanup path received direct coverage.
+
+Operator definitions and all configured translations are updated.
+`make manual-check manual` passes 47 regression checks and 6247 current messages
+per catalog; all nine affected English, Catalan and German chapter editions were
+rendered and reviewed. Broader revocation/final shutdown accounting, aggregate
+counter saturation, tap lifecycle parity and final remote status requirements
+remain open; no broad parent checklist item is closed by this increment.
+
+Required verification passes on the final implementation: `make test` (all-tag
+and LI suites), `make build-matrix` (supported non-CUDA role/LI binaries,
+test-package compilation and vet), and `make verify-no-li`. Affected buffer,
+forwarding and connection packages pass full race suites together. Required
+make invocations supply `GOFLAGS=-overlay=/tmp/lippycat-disk-verify/overlay.json`
+as an explicit make argument; all Go checks use the committed event API, and
+neither event draft is included. CUDA link builds, privileged live capture and
+native Windows were not run and are not claimed. Owned temporary verification
+artifacts are removed after terminal checks; the full plan remains active.

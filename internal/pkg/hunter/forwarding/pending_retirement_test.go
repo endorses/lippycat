@@ -203,6 +203,14 @@ func TestBestEffortPausedPendingDoesNotConsumeLaterDiskTicks(t *testing.T) {
 				require.EqualValues(t, 1, manager.GetDiskBufferMetrics().PendingBatches)
 				require.EqualValues(t, 1, manager.GetDiskBufferMetrics().TotalReads)
 			}
+			require.NoError(t, manager.Close())
+			require.NoError(t, manager.Close())
+			if resume {
+				require.Zero(t, collector.GetRetirementDiscards())
+			} else {
+				require.EqualValues(t, 5, collector.GetRetirementDiscards(), "pending and queued disk products settle once at their respective owners")
+			}
+			require.Zero(t, manager.GetDiskBufferMetrics().PendingBatches)
 		})
 	}
 }

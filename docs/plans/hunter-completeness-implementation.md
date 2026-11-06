@@ -6786,3 +6786,59 @@ Go gates use the committed event API overlay through an explicit `GOFLAGS` make
 argument; existing event API drafts remain excluded. Privileged live capture,
 CUDA runtime/link qualification and native Windows execution are not claimed.
 Task-owned temporary verification files are cleaned.
+
+### Initial policy publication before consumer ownership
+
+Initial ordinary and signed hunter policies now distinguish a queue with an
+existing raw consumer from a queue whose output has never been exposed. An
+existing producer acknowledges the exact old-policy drain before its publication
+lock is acquired. Without a consumer, the capture owner reserves exclusive output
+ownership before stopping sources, joins the old readers, and discards through
+its own identified merger marker. Both input lanes, queued output and in-flight
+merger output precede that marker. Unrelated control markers are acknowledged
+without completing the discard. Cancellation joins the temporary drain helper;
+there is no empty-queue sampling or competing consumer.
+
+The startup reservation rejects an already-exposed output before source mutation.
+It remains held through application publication and is released before replacement
+native receivers open. Full capture validation and finite-source rejection still
+precede mutation. Publication failures retain the existing explicit outcome:
+rejected application construction does not initialize an absent policy, while
+failure after publication retains the new authority and blocks admission. Signed
+durable desired acceptance remains separate from application publication.
+
+The hunter pins either its persistent raw producer or the current connection's
+actual producer, including packet fallback from configured event mode. Before an
+event analyzer exists, initial publication preserves the runtime, dispatcher,
+forwarder and durable producer session instead of waiting on an absent consumer
+or rotating retained historical custody. This also covers a changed first remote
+policy when cached authority has already initialized the application. Once event
+analysis starts, subsequent changes use the existing drain, flush, custody and
+session-rotation boundary.
+
+Focused coverage includes saturated lanes/output, incidental markers, exclusive
+first-consumer ownership, cancellation while marker admission is blocked, native
+source join/publication/reopen ordering, validation and active-file refusal,
+ordinary/signed callback selection, postpublication failure, and initialized
+startup authority before event consumption. Event fixtures retain reliable
+session identity, sequence high-water marks and original pending batches across
+successful publication, rejected commit and corrected retry; malformed candidates
+preserve the active capture epoch. Tap coverage verifies application readiness
+before its first source opens and no source opening on preparation rejection.
+
+The comprehensive atomic-publication and cross-store requirements remain open.
+No complete plan row is newly established by this narrower startup increment;
+progress remains 141/291 checked and 150 unchecked. No manual behavior or command
+interface changes are introduced by these internal ordering fixes.
+
+Final qualification passes: `make test`, `make build-matrix` and
+`make verify-no-li`, including all/LI suites, nine non-CUDA binary partitions,
+package vet checks and LI exclusion. Complete affected hunter, capture, source
+and filtering race suites pass; the complete `all,li` processor, hunter and
+hunter-filtering race suites also pass. Exact discard/source tests pass 100
+repeated normal and race runs; retained-event/tap and diagnostic-output fixtures
+pass 20 repeated race runs. Existing active-session replay/custody assertions
+remain unchanged. Required Go gates use the committed event API overlay through
+an explicit `GOFLAGS` make argument; existing event API drafts remain excluded.
+Privileged live capture, CUDA runtime/link qualification and native Windows
+execution are not claimed. Task-owned temporary verification files are cleaned.

@@ -298,103 +298,125 @@ func (m *Manager) installPreparedCaptureSnapshot(signed *management.SignedPolicy
 	var installOnce sync.Once
 	var installErr error
 	published := false
-	apply := func() error {
-		installOnce.Do(func() {
-			m.applyMu.Lock()
-			defer m.applyMu.Unlock()
-			m.mu.RLock()
-			previous := cloneFilters(m.filters)
-			initialized := m.initialApplied
-			m.mu.RUnlock()
-			unchanged := filtersEqual(previous, filters)
-			retryCapture := unchanged && initialized && m.publicationPending.Load()
-			changed := !unchanged || retryCapture
-			if active, ok := m.captureRestarter.(interface{ CaptureActive() bool }); ok {
-				changed = changed || !active.CaptureActive()
-			}
-			publishPolicyState := func() error {
-				if !retryCapture {
-					if err := prepared.Commit(); err != nil {
-						return err
+	installation := func(noConsumer bool) func() error {
+		return func() error {
+			installOnce.Do(func() {
+				m.applyMu.Lock()
+				defer m.applyMu.Unlock()
+				m.mu.RLock()
+				previous := cloneFilters(m.filters)
+				initialized := m.initialApplied
+				m.mu.RUnlock()
+				unchanged := filtersEqual(previous, filters)
+				retryCapture := unchanged && initialized && m.publicationPending.Load()
+				changed := !unchanged || retryCapture
+				if active, ok := m.captureRestarter.(interface{ CaptureActive() bool }); ok {
+					changed = changed || !active.CaptureActive()
+				}
+				publishPolicyState := func() error {
+					if !retryCapture {
+						if err := prepared.Commit(); err != nil {
+							return err
+						}
+					}
+					m.publicationPending.Store(true)
+					m.mu.Lock()
+					m.filters = cloneFilters(filters)
+					m.desiredFilters = cloneFilters(desired)
+					m.pendingInitial = nil
+					m.hasPendingInitial = false
+					m.initialApplied = true
+					m.mu.Unlock()
+					published = true
+					lease := &m.sharedPolicy.lease
+					lease.mu.Lock()
+					now := time.Now()
+					deadline := now.Add(time.Duration(signed.Snapshot.ValidUntilNs - now.UnixNano()))
+					if lease.snapshot != nil && signed.Snapshot.Revision == lease.snapshot.Revision && !lease.deadline.IsZero() && lease.deadline.Before(deadline) {
+						// Installation retry is not credential renewal. A wall-clock
+						// adjustment must not extend an already accepted monotonic lease.
+						deadline = lease.deadline
+					}
+					lease.encoded = append([]byte(nil), encoded...)
+					lease.snapshot = proto.Clone(signed.Snapshot).(*management.PolicySnapshot)
+					lease.authorizedIDs = make(map[string]struct{}, len(filters))
+					for _, filter := range filters {
+						lease.authorizedIDs[filter.Id] = struct{}{}
+					}
+					lease.lastWall = now.UnixNano()
+					lease.deadline = deadline
+					lease.fault = false
+					lease.installationFault = false
+					lease.mu.Unlock()
+					return nil
+				}
+				var publishOnce sync.Once
+				var publishErr error
+				publishPolicy := func() error {
+					publishOnce.Do(func() { publishErr = publishPolicyState() })
+					return publishErr
+				}
+				if publisher, ok := m.captureRestarter.(interface {
+					PublishInitialCapturePolicy([]*management.Filter, func() error) error
+				}); ok && noConsumer {
+					installErr = publisher.PublishInitialCapturePolicy(cloneFilters(filters), publishPolicy)
+				} else if !changed && initialized {
+					installErr = publishPolicy()
+				} else if publisher, ok := m.captureRestarter.(interface {
+					PublishCapturePolicy([]*management.Filter, func() error) error
+				}); ok {
+					installErr = publisher.PublishCapturePolicy(cloneFilters(filters), publishPolicy)
+				} else {
+					// Legacy sources do not expose a publication boundary. Once the
+					// matcher is published, a later restart error is never rollback.
+					if initialized {
+						installErr = publishPolicy()
+					}
+					if installErr == nil {
+						installErr = m.captureRestarter.Restart(cloneFilters(filters))
+					}
+					if installErr == nil && !initialized {
+						installErr = publishPolicy()
 					}
 				}
-				m.publicationPending.Store(true)
-				m.mu.Lock()
-				m.filters = cloneFilters(filters)
-				m.desiredFilters = cloneFilters(desired)
-				m.pendingInitial = nil
-				m.hasPendingInitial = false
-				m.initialApplied = true
-				m.mu.Unlock()
-				published = true
-				lease := &m.sharedPolicy.lease
-				lease.mu.Lock()
-				now := time.Now()
-				deadline := now.Add(time.Duration(signed.Snapshot.ValidUntilNs - now.UnixNano()))
-				if lease.snapshot != nil && signed.Snapshot.Revision == lease.snapshot.Revision && !lease.deadline.IsZero() && lease.deadline.Before(deadline) {
-					// Installation retry is not credential renewal. A wall-clock
-					// adjustment must not extend an already accepted monotonic lease.
-					deadline = lease.deadline
+				if publishErr != nil && !errors.Is(installErr, publishErr) {
+					installErr = errors.Join(installErr, publishErr)
 				}
-				lease.encoded = append([]byte(nil), encoded...)
-				lease.snapshot = proto.Clone(signed.Snapshot).(*management.PolicySnapshot)
-				lease.authorizedIDs = make(map[string]struct{}, len(filters))
-				for _, filter := range filters {
-					lease.authorizedIDs[filter.Id] = struct{}{}
+				if published {
+					installErr = errors.Join(installErr, prepared.Close())
 				}
-				lease.lastWall = now.UnixNano()
-				lease.deadline = deadline
-				lease.fault = false
-				lease.installationFault = false
-				lease.mu.Unlock()
-				return nil
-			}
-			var publishOnce sync.Once
-			var publishErr error
-			publishPolicy := func() error {
-				publishOnce.Do(func() { publishErr = publishPolicyState() })
-				return publishErr
-			}
-			if !changed {
-				installErr = publishPolicy()
-			} else if publisher, ok := m.captureRestarter.(interface {
-				PublishCapturePolicy([]*management.Filter, func() error) error
-			}); ok {
-				installErr = publisher.PublishCapturePolicy(cloneFilters(filters), publishPolicy)
-			} else {
-				// Legacy sources do not expose a publication boundary. Once the
-				// matcher is published, a later restart error is never rollback.
-				if initialized {
-					installErr = publishPolicy()
+				if installErr == nil && !published {
+					installErr = errors.New("capture policy owner did not publish candidate")
 				}
-				if installErr == nil {
-					installErr = m.captureRestarter.Restart(cloneFilters(filters))
+				if installErr == nil && published {
+					m.publicationPending.Store(false)
+				} else if installErr != nil && published {
+					installErr = &sharedfilter.PolicyPublicationError{Err: installErr}
 				}
-				if installErr == nil && !initialized {
-					installErr = publishPolicy()
-				}
-			}
-			if publishErr != nil && !errors.Is(installErr, publishErr) {
-				installErr = errors.Join(installErr, publishErr)
-			}
-			if published {
-				installErr = errors.Join(installErr, prepared.Close())
-			}
-			if installErr == nil && !published {
-				installErr = errors.New("capture policy owner did not publish candidate")
-			}
-			if installErr == nil && published {
-				m.publicationPending.Store(false)
-			} else if installErr != nil && published {
-				installErr = &sharedfilter.PolicyPublicationError{Err: installErr}
-			}
-		})
-		return installErr
+			})
+			return installErr
+		}
 	}
+	initialApply, apply := installation(true), installation(false)
 	m.mu.RLock()
 	coordinator := m.policyCoordinator
+	initial := !m.initialApplied
 	m.mu.RUnlock()
-	if scoped, ok := coordinator.(interface {
+	startupBoundary := initial
+	if startup, ok := coordinator.(interface{ RequiresInitialPolicyBoundary() bool }); ok {
+		startupBoundary = startupBoundary || startup.RequiresInitialPolicyBoundary()
+	}
+	if owner, ok := coordinator.(interface {
+		ApplyInitialCaptureSnapshot([]byte, func() error, func() error) error
+	}); ok && startupBoundary {
+		err = owner.ApplyInitialCaptureSnapshot(encoded, initialApply, apply)
+	} else if initial {
+		if owner, ok := coordinator.(captureSnapshotCoordinator); ok {
+			err = owner.ApplyCaptureSnapshot(encoded, initialApply)
+		} else {
+			err = initialApply()
+		}
+	} else if scoped, ok := coordinator.(interface {
 		ApplyCaptureSnapshotWithHistoricalReplay([]byte, func() error, func() error) error
 	}); ok && startReplay != nil {
 		err = scoped.ApplyCaptureSnapshotWithHistoricalReplay(encoded, apply, startReplay)

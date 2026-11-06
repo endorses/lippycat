@@ -39,6 +39,12 @@ type PolicyChangeCoordinator interface {
 	ApplyPolicyChange(func() error) error
 }
 
+// initialPolicyCoordinator distinguishes exclusive startup queue ownership from
+// an existing consumer that must drain before its producer boundary is held.
+type initialPolicyCoordinator interface {
+	ApplyInitialPolicyChange(noConsumer func() error, consumerDrained func() error) error
+}
+
 // applicationPolicyCoordinator distinguishes a matcher-only publication from
 // a capture change. The coordinator chooses one installation callback according
 // to its producer mode and preserves any generation-bound replay handoff.
@@ -683,15 +689,20 @@ func (m *Manager) applyPreparedCandidate(desired, current []*management.Filter, 
 		}
 	}
 	hotReload := install(publishPolicy)
-	apply := install(func() error {
-		if initial {
-			if containsAnyBPF(current) {
-				if err := m.captureRestarter.ApplyInitialFilters(cloneFilters(current)); err != nil {
-					return err
-				}
-			}
-			return publishPolicy()
+	initialApply := install(func() error {
+		if publisher, ok := m.captureRestarter.(interface {
+			PublishInitialCapturePolicy([]*management.Filter, func() error) error
+		}); ok {
+			return publisher.PublishInitialCapturePolicy(cloneFilters(current), publishPolicy)
 		}
+		if containsAnyBPF(current) {
+			if err := m.captureRestarter.ApplyInitialFilters(cloneFilters(current)); err != nil {
+				return err
+			}
+		}
+		return publishPolicy()
+	})
+	apply := install(func() error {
 		if needsRestart || updater == nil || coordinator != nil {
 			if publisher, ok := m.captureRestarter.(interface {
 				PublishCapturePolicy([]*management.Filter, func() error) error
@@ -718,8 +729,16 @@ func (m *Manager) applyPreparedCandidate(desired, current []*management.Filter, 
 		return publishPolicy()
 	})
 	var err error
-	if initial {
-		err = apply()
+	startupBoundary := initial
+	if startup, ok := coordinator.(interface{ RequiresInitialPolicyBoundary() bool }); ok {
+		startupBoundary = startupBoundary || startup.RequiresInitialPolicyBoundary()
+	}
+	if startupBoundary {
+		if owner, ok := coordinator.(initialPolicyCoordinator); ok {
+			err = owner.ApplyInitialPolicyChange(initialApply, apply)
+		} else {
+			err = initialApply()
+		}
 	} else if application, ok := coordinator.(applicationPolicyCoordinator); ok && updater != nil && !retryCapture && capturePolicyEquivalent(m.captureRestarter, previous, current) {
 		err = application.ApplyApplicationPolicyChange(hotReload, apply, startReplay)
 	} else if scoped, ok := coordinator.(interface {

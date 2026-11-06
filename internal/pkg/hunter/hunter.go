@@ -159,6 +159,7 @@ type Hunter struct {
 	packetDelivery        *packetforwarding.DeliveryCounters
 	packetReceiptVerifier *packetreceipt.Verifier
 	packetProducer        *forwarding.Manager
+	eventAnalysisStarted  atomic.Bool // initial event policy has no analysis consumer before accepted event mode
 	packetPacer           *pacing.Limiter
 	radiusProcessor       *radius.CaptureProcessor // capture-lifetime owner; transports borrow it
 	radiusCloseOnce       sync.Once
@@ -781,6 +782,7 @@ func (h *Hunter) Start(ctx context.Context) (runErr error) {
 				return
 			}
 			if mode == management.ForwardingMode_FORWARDING_MODE_EVENTS {
+				h.eventAnalysisStarted.Store(true)
 				h.analyzeEvents()
 			}
 		}()
@@ -879,6 +881,7 @@ func (h *Hunter) resumeEventsAfterExhaustedDrain(lastBatch uint64) {
 	h.eventMu.Unlock()
 	mode, err := h.connectionManager.WaitAcceptedMode(h.ctx)
 	if err == nil && mode == management.ForwardingMode_FORWARDING_MODE_EVENTS {
+		h.eventAnalysisStarted.Store(true)
 		h.analyzeEvents()
 	}
 }
@@ -1113,6 +1116,7 @@ func (h *Hunter) newEventForwarder(spool *eventspool.Spool, sessionID string) (*
 }
 
 func (h *Hunter) analyzeEvents() {
+	h.eventAnalysisStarted.Store(true)
 	for {
 		select {
 		case <-h.ctx.Done():
@@ -1127,6 +1131,14 @@ func (h *Hunter) analyzeEvents() {
 			h.analyzeEventPacket(info)
 		}
 	}
+}
+
+// RequiresInitialPolicyBoundary keeps cached event authority on startup's
+// source-owned publication boundary until its actual event analysis consumer
+// exists. Configured packet fallback has no event consumer and continues using
+// this hook, which selects its actual raw producer and signed policy token.
+func (h *Hunter) RequiresInitialPolicyBoundary() bool {
+	return h.config.ForwardMode == "events" && !h.eventAnalysisStarted.Load()
 }
 
 // ApplyApplicationPolicyChange preserves capture only when the filter manager
@@ -1152,6 +1164,65 @@ func (h *Hunter) ApplyApplicationPolicyChange(hotReload, restartCapture, startRe
 // two filtering policies.
 func (h *Hunter) ApplyPolicyChange(apply func() error) error {
 	return h.ApplyPolicyChangeWithHistoricalReplay(apply, nil)
+}
+
+// ApplyInitialPolicyChange separates first application authority from a later
+// event-session replacement. The source owner handles no-consumer cleanup;
+// existing raw consumers finish old-policy work before publication instead.
+func (h *Hunter) ApplyInitialPolicyChange(noConsumer, consumerDrained func() error) error {
+	var encoded []byte
+	if h.filterManager != nil {
+		encoded = h.filterManager.EffectiveCapturePolicy()
+	}
+	return h.ApplyInitialCaptureSnapshot(encoded, noConsumer, consumerDrained)
+}
+
+// ApplyInitialCaptureSnapshot uses the actual raw producer when one exists,
+// including packet fallback from configured event mode. Before the event
+// analyzer starts, noConsumer publishes without closing its runtime or rotating
+// historical spool custody. Neither callback may start an unfiltered receiver.
+func (h *Hunter) ApplyInitialCaptureSnapshot(encoded []byte, noConsumer, consumerDrained func() error) error {
+	if noConsumer == nil || consumerDrained == nil {
+		return errors.New("initial policy publication requires both source callbacks")
+	}
+	if h.captureManager != nil && h.captureManager.IsOffline() {
+		h.finitePolicyMu.Lock()
+		defer h.finitePolicyMu.Unlock()
+		if err := h.refuseFinitePolicyReplacement(); err != nil {
+			return err
+		}
+	}
+	encoded = append([]byte(nil), encoded...)
+	noConsumer = h.fencePublishedPolicyFailure(noConsumer)
+	consumerDrained = h.fencePublishedPolicyFailure(consumerDrained)
+	apply := func(ctx context.Context, producer *forwarding.Manager) error {
+		if ctx != nil {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+		}
+		if producer == nil {
+			// First event modeReady follows this initial commit; Start launches
+			// analyzeEvents only after that readiness, so no analyzer races this
+			// source-owned cleanup and no event runtime/session rotation is needed.
+			// The source callback reserves sole queue ownership and discards its
+			// exact prepolicy contents. Normal replacement's nil-route refusal
+			// remains stricter because it cannot make that initial-only promise.
+			return noConsumer()
+		}
+		if err := h.drainRawPolicySource(ctx); err != nil {
+			return err
+		}
+		return producer.ApplyCapturePolicy(encoded, consumerDrained)
+	}
+	if h.packetProducer != nil {
+		return apply(h.ctx, h.packetProducer)
+	}
+	if h.connectionManager != nil {
+		_, err := h.connectionManager.WithForwardingManager(apply)
+		return err
+	}
+	return apply(h.ctx, nil)
 }
 
 // ApplyPolicyChangeWithHistoricalReplay releases only the fenced old producer's

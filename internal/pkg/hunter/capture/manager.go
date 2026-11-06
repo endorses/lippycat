@@ -535,54 +535,80 @@ func (m *Manager) restart(dynamicFilters []*management.Filter) error {
 	return m.start(dynamicFilters)
 }
 
-// ApplyInitialFilters validates preactivation policy without starting capture.
-// For live sources it also installs the first BPF policy after capture has
-// already started. Finite sources require the caller to pass the initial
-// validated policy to Start and refuse every post-activation replacement.
-// Live packets captured before the policy was known are discarded so they
-// cannot enter either forwarding mode under the wrong capture scope.
-func (m *Manager) ApplyInitialFilters(dynamicFilters []*management.Filter) error {
+// PublishInitialCapturePolicy discards prepolicy work only while it owns an
+// output that has never been exposed to a consumer. It reserves that ownership
+// before stopping sources, joins them, discards through an exact merger marker,
+// and publishes before opening replacement receiving handles. Active consumers
+// must instead drain through their coordinator and use PublishCapturePolicy.
+// The callback must not reenter capture lifecycle methods or call Receive.
+func (m *Manager) PublishInitialCapturePolicy(filters []*management.Filter, publish func() error) (err error) {
 	m.lifecycleMu.Lock()
 	defer m.lifecycleMu.Unlock()
-	effective, _, err := m.validateCaptureFiltersLocked(dynamicFilters)
+	if publish == nil {
+		return errors.New("initial capture policy publication callback is required")
+	}
+	effective, _, err := m.validateCaptureFiltersLocked(filters)
 	if err != nil {
 		return err
 	}
-	dynamicFilters = effective
 	if len(m.offlineFiles) > 0 && m.captureDone != nil {
 		return errors.New("finite offline capture requires filters before activation")
 	}
-	if m.captureDone == nil {
-		return nil
+	if err := m.mainCtx.Err(); err != nil {
+		return err
 	}
+	var reservation *capture.InitialPacketDiscard
+	if m.packetBuffer != nil {
+		reservation, err = m.packetBuffer.ReserveInitialDiscard()
+		if err != nil {
+			return fmt.Errorf("reserve initial capture output: %w", err)
+		}
+		defer func() { err = errors.Join(err, reservation.Close()) }()
+	}
+	started := m.captureDone != nil
 	ctx, cancel := context.WithTimeout(m.mainCtx, 5*time.Second)
 	defer cancel()
-	if err := m.quiesce(ctx); err != nil {
-		return fmt.Errorf("quiesce capture for initial filters: %w", err)
+	if started {
+		if err := m.quiesce(ctx); err != nil {
+			return fmt.Errorf("join capture before initial policy publication: %w", err)
+		}
+		m.activeCaptureEpoch.Store(nil)
+		m.radiusBoundary.Store(time.Now().UnixNano())
 	}
-	if m.packetBuffer != nil {
-		emptySamples := 0
-		for emptySamples < 5 {
-			select {
-			case _, ok := <-m.packetBuffer.Receive():
-				if !ok {
-					return errors.New("discard pre-policy packets: packet buffer closed")
-				}
-				emptySamples = 0
-			default:
-				emptySamples++
-			}
-			select {
-			case <-ctx.Done():
-				return fmt.Errorf("discard pre-policy packets: %w", ctx.Err())
-			case <-time.After(time.Millisecond):
-			}
+	if reservation != nil {
+		discarded, err := reservation.Discard(ctx)
+		if err != nil {
+			return fmt.Errorf("discard prepolicy capture packets: %w", err)
+		}
+		logger.Debug("Discarded prepolicy capture packets", "packets", discarded)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := publish(); err != nil {
+		return fmt.Errorf("publish initial capture policy: %w", err)
+	}
+	// Release output ownership before any fallible native startup. A consumer
+	// beginning now can only observe the already published application policy.
+	if reservation != nil {
+		if err := reservation.Close(); err != nil {
+			return err
 		}
 	}
-	if err := m.start(dynamicFilters); err != nil {
-		return fmt.Errorf("start capture with initial filters: %w", err)
+	if !started {
+		return nil
+	}
+	if err := m.start(effective); err != nil {
+		return fmt.Errorf("start initial published capture policy: %w", err)
 	}
 	return nil
+}
+
+// ApplyInitialFilters is the compatibility installation API. It uses exact
+// startup-owned discard, but callers that publish application policy separately
+// do not obtain PublishInitialCapturePolicy's combined publication ordering.
+func (m *Manager) ApplyInitialFilters(filters []*management.Filter) error {
+	return m.PublishInitialCapturePolicy(filters, func() error { return nil })
 }
 
 // Stop stops packet capture

@@ -148,6 +148,9 @@ func TestChangedReconnectPolicyDrainsOnlyFencedHistoricalProducer(t *testing.T) 
 	defer readyCancel()
 	_, err = h.connectionManager.WaitAcceptedMode(readyCtx)
 	require.NoError(t, err)
+	// This fixture feeds an existing producer directly instead of Start's
+	// analyzeEvents loop; its historical observed session has resolved startup.
+	h.eventAnalysisStarted.Store(true)
 	event := events.NewDNSEvent(events.Envelope{Timestamp: time.Unix(1, 0), NodeID: h.config.HunterID, UID: "old-policy-flow", CaptureScope: events.CaptureScopeFiltered, Flow: events.FlowTuple{Protocol: 17, SourceAddress: netip.MustParseAddr("192.0.2.1"), DestinationAddress: netip.MustParseAddr("192.0.2.53"), SourcePort: 53000, DestinationPort: 53}})
 	require.True(t, oldDispatcher.Enqueue(event))
 	var oldBatch *eventsv1.ProtocolEventBatch

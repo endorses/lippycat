@@ -33,6 +33,10 @@ func (p PacketInfo) RunDrainBarrier() bool {
 // this joins synchronous consumption, not detached parser or event workers.
 // Policy boundaries first quiesce their capture producers, then call Drain.
 func (pb *PacketBuffer) Drain(ctx context.Context) error {
+	return pb.drain(ctx, &packetDrainBarrier{ctx: ctx, emitted: make(chan struct{}), consumed: make(chan struct{})})
+}
+
+func (pb *PacketBuffer) drain(ctx context.Context, barrier *packetDrainBarrier) error {
 	if pb.drainRequests == nil {
 		return errors.New("packet buffer has no drain control path")
 	}
@@ -55,7 +59,6 @@ func (pb *PacketBuffer) Drain(ctx context.Context) error {
 			return err
 		}
 		defer pb.tcpEnqueueGate.unlock()
-		barrier := &packetDrainBarrier{ctx: ctx, emitted: make(chan struct{}), consumed: make(chan struct{})}
 		// Retain only this request on the calling stack; the merger does not
 		// create a separate control queue or goroutine.
 		select {

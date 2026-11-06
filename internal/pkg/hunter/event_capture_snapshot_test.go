@@ -139,6 +139,9 @@ func TestSubscribedSignedCaptureSnapshotDrainsEventCustodyBeforePublication(t *t
 	packet.Metadata().Length = len(raw.Bytes())
 	info.Packet = packet
 	require.NoError(t, oldRuntime.ObservePacket(eventanalysis.Source{NodeID: h.config.HunterID}, info))
+	// Direct runtime admission models an already observed event session, beyond
+	// the startup handoff normally performed by Start's analyzeEvents consumer.
+	h.eventAnalysisStarted.Store(true)
 	require.False(t, h.eventSpool.HasPending())
 	selected, _, oldProof := af.MatchPacketWithSelectionProof(info.Packet)
 	require.True(t, selected)

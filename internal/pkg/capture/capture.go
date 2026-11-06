@@ -120,19 +120,21 @@ func ResetESPConfigCache() {
 }
 
 type PacketBuffer struct {
-	ch             chan PacketInfo
-	sipCh          chan PacketInfo // High-priority channel for SIP packets
-	mergedCh       chan PacketInfo // Merged output channel (prioritizes SIP)
-	drainRequests  chan *packetDrainBarrier
-	ctx            context.Context
-	cancel         context.CancelFunc
-	dropped        int64
-	sipDropped     int64
-	sipDemoted     int64
-	sipOrdered     int64
-	tcpEnqueueGate packetAdmissionGate // serialize lane selection and insertion across senders
-	tcpOrderMu     sync.Mutex
-	tcpRegular     map[tcpSIPFlowKey]*queuedTCPFlow
+	ch              chan PacketInfo
+	sipCh           chan PacketInfo // High-priority channel for SIP packets
+	mergedCh        chan PacketInfo // Merged output channel (prioritizes SIP)
+	drainRequests   chan *packetDrainBarrier
+	consumerMu      sync.Mutex // initial discard reservation versus first Receive exposure
+	consumerClaimed bool       // guarded by consumerMu; channel ownership is permanent
+	ctx             context.Context
+	cancel          context.CancelFunc
+	dropped         int64
+	sipDropped      int64
+	sipDemoted      int64
+	sipOrdered      int64
+	tcpEnqueueGate  packetAdmissionGate // serialize lane selection and insertion across senders
+	tcpOrderMu      sync.Mutex
+	tcpRegular      map[tcpSIPFlowKey]*queuedTCPFlow
 	// sipClassified counts packets routed as recognized SIP, including UDP starts
 	// and every TCP segment protected by stateful flow classification.
 	sipClassified int64
@@ -473,6 +475,9 @@ func isSIPBytes(payload []byte) bool {
 }
 
 func (pb *PacketBuffer) Receive() <-chan PacketInfo {
+	pb.consumerMu.Lock()
+	pb.consumerClaimed = true
+	pb.consumerMu.Unlock()
 	return pb.mergedCh
 }
 

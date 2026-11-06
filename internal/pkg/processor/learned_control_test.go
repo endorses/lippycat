@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -232,8 +233,29 @@ func TestDiagnosticAdapterActualRemoteHunterAndOrdinaryOutput(t *testing.T) {
 	var releaseOnce sync.Once
 	releaseCapture := func() { releaseOnce.Do(func() { close(ready) }) }
 	first, second := diagnosticFrame(t, false, false, 40000, 45000, 1), diagnosticFrame(t, true, true, 40000, 45001, 2)
-	input := diagnosticPCAP(t, ready, first, second, diagnosticFrame(t, false, false, 45000, 40000, 3), diagnosticFrame(t, false, true, 40000, 45000, 4))
+	// The initial source must be joinable before the first registration publishes
+	// policy. Its empty input ends immediately; replacement sources own fresh
+	// pipes whose records remain gated until publication and learned-rule sync.
+	prepolicyReady := make(chan struct{})
+	close(prepolicyReady)
+	prepolicyInput := diagnosticPCAP(t, prepolicyReady)
+	inputFrames := [][]byte{first, second, diagnosticFrame(t, false, false, 45000, 40000, 3), diagnosticFrame(t, false, true, 40000, 45000, 4)}
+	var providerCalls atomic.Uint32
+	policySourceOpened := make(chan struct{})
+	var policyOpenOnce sync.Once
 	h, err := edge.New(edge.Config{HunterID: "edge", ProcessorAddr: p.ListenAddr(), LearnedRuntime: sourceRuntime, TLSEnabled: true, TLSCertFile: edgeCertificate, TLSKeyFile: edgeKey, TLSCAFile: pki.caFile, TLSServerNameOverride: "central", NoFilterPolicy: "deny", BatchSize: 1, BatchTimeout: 10 * time.Millisecond, BufferSize: 16, CaptureInterfaces: func() []pcaptypes.PcapInterface {
+		if providerCalls.Add(1) == 1 {
+			return []pcaptypes.PcapInterface{prepolicyInput}
+		}
+		input := diagnosticPCAP(t, ready, inputFrames...)
+		open := input.open
+		input.open = func() (*pcap.Handle, error) {
+			handle, err := open()
+			if err == nil {
+				policyOpenOnce.Do(func() { close(policySourceOpened) })
+			}
+			return handle, err
+		}
 		return []pcaptypes.PcapInterface{input}
 	}})
 	require.NoError(t, err)
@@ -242,6 +264,11 @@ func TestDiagnosticAdapterActualRemoteHunterAndOrdinaryOutput(t *testing.T) {
 	go func() { hdone <- h.Start(hctx) }()
 	t.Cleanup(func() { releaseCapture(); hcancel(); require.NoError(t, <-hdone); require.NoError(t, h.Close()) })
 	require.Eventually(t, func() bool {
+		select {
+		case <-policySourceOpened:
+		default:
+			return false
+		}
 		application := p.LearnedRuleApplication("edge")
 		return application != nil && application.Synchronized && application.ActiveBindings == 2
 	}, 5*time.Second, time.Millisecond)

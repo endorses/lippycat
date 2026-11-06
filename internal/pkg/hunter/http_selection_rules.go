@@ -68,6 +68,7 @@ func (af *ApplicationFilter) SetHTTPSelectionEnabled(enabled bool) error {
 		}
 	}
 	af.httpSelectionEnabled = enabled
+	af.policyGeneration++
 	return nil
 }
 func (af *ApplicationFilter) supportsFilterTypeLocked(kind management.FilterType) bool {

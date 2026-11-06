@@ -6490,3 +6490,138 @@ with explicit `GOFLAGS` make arguments; existing event API drafts are excluded.
 Privileged live capture, CUDA runtime/link qualification and native Windows
 execution were not performed. Task-owned verification artifacts are cleaned
 after terminal checks, and implementation of the remaining plan stays active.
+
+
+### Detached application policy and active-source compilation
+
+Application policy replacement now has explicit detached preparation, one-shot
+commit and idempotent close ownership. CPU matchers and an independently owned
+accelerator generation are built without changing active matcher tables,
+selection lifetimes, admission maps or named GPU automatons. A baseline check
+rejects stale candidates before the manager boundary; commit also checks that
+baseline. Successful publication preserves continuous predicate lifetimes and
+updates current metadata references, including nested RADIUS revisions. Aborted
+or stale candidates cannot authorize retained observations. Close releases
+candidate or retired resources without undoing successful publication, and
+cleanup errors remain visible.
+
+Hunter ordinary and signed policy installation prepare the application candidate
+before entering producer coordination or accepting an applicable signed revision
+durably. The exact prepared candidate is consumed at the existing application
+publication point rather than rebuilding its matchers there. Registration/shared
+snapshot staging validates and closes its candidate; the actual pending apply
+prepares afresh, avoiding GPU-resource retention or a stale baseline across an
+unbounded reconnect wait. Unchanged policies, already-ready signed duplicates,
+coordinator refusal and preparation failures close unused candidates. Legacy
+updaters keep their checked validation/update compatibility path; an explicit
+error from a prepared updater cannot fall back around that rejection. Verified
+LI withdrawal continues to persist and revoke authority without requiring an
+installable replacement matcher.
+
+Independent admission selectors now participate through a checked all-domain
+proposal. Preparation does not change desired sets, status, backend maps,
+timers or owners. Admission commit precedes application matcher publication. If
+backend publication fails, compensation restores the previous desired selector
+sets in every domain and attempts reconciliation; failures or uncertainty in
+kernel restoration remain reported. Thus a failed admission commit preserves the
+previous application policy and proofs, and subsequent reconciliation requests
+the previous selectors rather than silently retrying a rejected new policy.
+Hunter and tap admission owners use this participant instead of relying on a
+legacy observer that logs errors after application publication. Endpoint/call
+ownership remains independent of selector proposal baselines.
+
+A running live hunter generation also exposes a revocable compiler capability
+owned by capture. Composed BPF is compiled against each existing source handle's
+actual framing, snaplen and device context without opening new receiving handles,
+reading records, replacing filters or changing capture identity. Results are
+detached per-source programs; partial results are not returned. A missing,
+expired or replaced active capability rejects validation rather than falling
+back. Compilation is serialized with handle reads and close; cancellation is
+checked before and after native work, without introducing an interruptibility or
+latency guarantee. Before activation or after complete generation shutdown,
+configured-device/provisional validation and its live-only/custom-provider
+uncertainty remain. Offline header preflight remains unchanged.
+
+Regression coverage includes detached preparation/abort/stale commit,
+independent accelerator ownership, unchanged selecting proofs on admission
+failure, all-domain compensation and previous-request reconciliation after
+partial backend failure, signed durable ordering and revocation bypass,
+pending/duplicate cleanup, and committed cleanup errors preserving publication.
+`TestRealAdmissionParticipantRejectsWithoutRevokingApplicationProof` combines the
+real application filter and admission controller with injected backend write and
+restoration failures. Active compiler tests use real file-backed libpcap handles
+through an injected provider: they cover actual framing versus provisional
+acceptance, expired leases, unchanged queues/epoch/installed filter, detached
+instructions, caller failure and generation cleanup. They do not qualify
+privileged live capture or every live-only extension.
+
+The complete atomic publication and BPF installation requirements remain open.
+Manager application commit still precedes capture restart on the existing
+replacement path. A later capture failure can therefore change selecting
+lifetimes during restoration; this increment does not fix that lifetime gap or
+provide full source/producer recovery. Tap desired-store persistence and signed
+State acceptance retain their existing commitment order. Full capture
+installation, producer/session transitions, durable publication and rollback need
+a coordinated transaction with explicit committed/uncertain outcomes; admission
+compensation alone is not that transaction. No whole plan row is newly proven:
+progress remains 141/291 checked, with 150 unchecked.
+
+Operator guidance distinguishes running-source compilation from startup
+fallback and documents checked admission failure/compensation limits in the
+hunter/tap READMEs, eBPF guide and translated manual. `make manual-check manual`
+passes after the final wording, with 6266/6266 current messages translated in each
+catalog; changed hunt, tap and VoIP paragraphs were reviewed in all three
+rendered editions. Broad Go qualification is recorded separately after required
+checks finish. Task-owned documentation verification artifacts are cleaned.
+
+
+The compiler capability distinguishes explicit offline sources from live handles.
+Offline files and injected PCAP pipes compile independently on dead handles using
+their confirmed actual native DLT and snaplen, without borrowing a device mask
+or acquiring a cursor mutex that may be blocked waiting for another record.
+Lease checks and per-source closure markers still reject stale compilation.
+`TestOfflineCompilerAllowsControlBeforeFirstPipeRecord` withholds the first
+record until control compilation completes; the existing remote diagnostic and
+learned-rule synchronization regression retains its first-record barrier and
+deadline. This removes the introduced registration deadlock without weakening
+that control/data dependency or asserting a new compilation-time guarantee.
+Live sources continue to compile through their synchronized existing handles.
+
+EOF retirement also distinguishes a native handle entering cleanup from all
+native and attachment resources having joined. The compiler exposes
+`AllSourcesRetiring`, `AllSourcesJoined` and `WaitForSourcesJoined(ctx)` backed by
+per-source completion events. If every source is retiring, validation waits for
+those actual cleanup events using the existing capture-join cancellation bound,
+then permits ordinary preflight after all physical resources join. It does not
+use a polling delay or treat explicit lease revocation as physical retirement.
+Packet timestamps, empty reads and packet-clock expiry do not establish retirement.
+A revoked compiler with any active source still rejects; a partially retired
+source set cannot trigger inactive-source fallback. Generation result callbacks
+and bookkeeping may finish later, and restart still joins complete generation
+completion before opening replacement handles. Retirement regressions hold
+attachment cleanup open and separately hold final generation completion, proving
+both boundaries. This does not make live native compilation or read-lock waits
+interruptible and does not complete capture installation rollback.
+
+Admission participant installation and checked policy-update routing also share
+the admission ordering lock, so a concurrent setter cannot install a participant
+between route selection and an unchecked publication. The targeted
+`TestAdmissionPreparerInstallationCannotRacePastCheckedPublication` exercises
+250 concurrent orderings under the race detector alongside the admission-failure
+proof-preservation regression. These are correctness regressions, not a new
+performance acceptance target. No complete plan row is newly closed; the count
+remains 141/291 checked and 150 unchecked.
+
+Final qualification passes: `make test`, `make build-matrix` and
+`make verify-no-li`, including normal/LI tests, nine non-CUDA binaries, partition
+tests/vets and LI exclusion. The complete affected race suites, complete
+`all,li` processor race suite and vendored compiler race regressions also pass.
+The unchanged EOF cleanup-window regression passes 100 repeated normal/race
+runs. The PCAP-pipe fixture now owns its capture context explicitly so automatic
+test-context cancellation cannot race its held writer during cleanup; its final
+normal/race repetitions also pass 100 runs. No production changes follow final
+race qualification. Go gates use the committed event API overlay through an
+explicit `GOFLAGS` make argument; the existing event API drafts remain excluded.
+Privileged live capture, CUDA runtime/link qualification and native Windows
+execution were not performed. The manual validation and rendered reviews above
+remain current; temporary verification artifacts owned by this task are cleaned.

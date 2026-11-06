@@ -56,8 +56,11 @@ type ApplicationFilter struct {
 	// outside mu (and may safely query the authoritative application filter).
 	admissionMu       sync.Mutex
 	admissionObserver func([]netip.Prefix, bool) error
+	admissionPreparer func([]netip.Prefix, bool) (filtering.PreparedApplicationPolicy, error)
 	sourceID          string
 	policyPublished   bool
+	policyGeneration  uint64
+	policyClosed      bool
 
 	radiusFilters   []radiusApplicationFilter
 	gpuAccel        *gpuaccel.GPUAccelerator
@@ -200,6 +203,32 @@ func (af *ApplicationFilter) SetNoFilterPolicy(policy NoFilterPolicy) {
 	af.admissionMu.Lock()
 	defer af.admissionMu.Unlock()
 	af.mu.Lock()
+	if af.admissionPreparer != nil {
+		prefixes, _ := af.admissionSnapshotLocked()
+		noFilters := af.policyPublished && len(af.selectionFingerprints) == 0 && policy == NoFilterPolicyAllow
+		prepare := af.admissionPreparer
+		af.mu.Unlock()
+		participant, err := prepare(prefixes, noFilters)
+		if err == nil && participant == nil {
+			err = errors.New("application admission preparer returned no policy")
+		}
+		if err == nil {
+			err = participant.Commit()
+		}
+		if err != nil {
+			if participant != nil {
+				err = errors.Join(err, participant.Close())
+			}
+			logger.Error("Reject no-filter policy update", "error", err)
+			return
+		}
+		defer func() {
+			if err := participant.Close(); err != nil {
+				logger.Error("Close no-filter admission policy", "error", err)
+			}
+		}()
+		af.mu.Lock()
+	}
 	defer af.publishAdmissionAndUnlock()
 
 	af.noFilterPolicy = policy
@@ -247,6 +276,7 @@ func (af *ApplicationFilter) SetSourceID(sourceID string) error {
 		return errors.New("application filter source identity is already bound")
 	}
 	af.sourceID = sourceID
+	af.policyGeneration++
 	return nil
 }
 
@@ -313,11 +343,28 @@ func (af *ApplicationFilter) prepareFiltersLocked(filters []*management.Filter) 
 // UpdateFiltersStateChecked atomically restores both policy and its initialization
 // state. An absent policy cannot carry selectors or grant unfiltered authority.
 func (af *ApplicationFilter) UpdateFiltersStateChecked(filters []*management.Filter, initialized bool) error {
+	return af.updateFiltersStateDetached(filters, initialized)
+}
+
+// updateFiltersStateDetached also supplies the compatibility updater, whose
+// legacy admission observer records desired state for retry on callback failure.
+func (af *ApplicationFilter) updateFiltersStateDetached(filters []*management.Filter, initialized bool) error {
 	if !initialized && len(filters) != 0 {
 		return fmt.Errorf("absent application policy cannot contain filters")
 	}
 	af.admissionMu.Lock()
+	if af.admissionPreparer != nil {
+		af.admissionMu.Unlock()
+		prepared, err := af.PrepareFiltersStateChecked(filters, initialized)
+		if err != nil {
+			return err
+		}
+		return errors.Join(prepared.Commit(), prepared.Close())
+	}
 	defer af.admissionMu.Unlock()
+	if af.policyClosed {
+		return errors.New("application filter is closed")
+	}
 	// Build CPU matchers before publishing positional IDs or proof lifetimes.
 	// A previous automaton must never match under the replacement ID map.
 	filters, acMatcher, phoneACMatcher, sipURIMatcher, err := af.prepareFiltersLocked(filters)
@@ -1967,9 +2014,18 @@ func normalizeIdentifier(pattern string, expectedLen int) string {
 
 // Close cleans up GPU resources
 func (af *ApplicationFilter) Close() {
-	if af.gpuAccel != nil {
-		// GPU cleanup would happen here
-		logger.Info("Application filter closed")
+	af.admissionMu.Lock()
+	af.mu.Lock()
+	accelerator := af.gpuAccel
+	af.gpuAccel = nil
+	af.policyClosed = true
+	af.policyGeneration++
+	af.mu.Unlock()
+	af.admissionMu.Unlock()
+	if accelerator != nil {
+		if err := accelerator.Close(); err != nil {
+			logger.Error("Close application filter accelerator", "error", err)
+		}
 	}
 }
 
@@ -1981,7 +2037,12 @@ func (af *ApplicationFilter) SetAdmissionObserver(observer func([]netip.Prefix, 
 	af.admissionMu.Lock()
 	defer af.admissionMu.Unlock()
 	af.mu.Lock()
+	if observer != nil && af.admissionPreparer != nil {
+		af.mu.Unlock()
+		return errors.New("transactional application admission preparer is already installed")
+	}
 	af.admissionObserver = observer
+	af.policyGeneration++
 	prefixes, noFilters := af.admissionSnapshotLocked()
 	af.mu.Unlock()
 	if observer != nil {
@@ -1990,6 +2051,7 @@ func (af *ApplicationFilter) SetAdmissionObserver(observer func([]netip.Prefix, 
 	return nil
 }
 func (af *ApplicationFilter) publishAdmissionAndUnlock() {
+	af.policyGeneration++
 	observer := af.admissionObserver
 	prefixes, noFilters := af.admissionSnapshotLocked()
 	af.mu.Unlock()

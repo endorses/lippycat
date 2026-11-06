@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/filtering"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/mediaadmission"
 )
@@ -58,6 +59,44 @@ func (s *Session) UpdateSelectors(ctx context.Context, selectors []netip.Prefix,
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// PrepareSelectors validates an all-domain application-policy participant without
+// modifying the controller. Commit returns backend and restoration failures so
+// the application owner can retain its old matcher and keep capture fenced.
+func (s *Session) PrepareSelectors(ctx context.Context, selectors []netip.Prefix, noFilters bool) (filtering.PreparedApplicationPolicy, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if !s.Config.Enabled {
+		return &disabledSelectorPolicy{ctx: ctx}, nil
+	}
+	if s.Controller == nil {
+		return nil, errors.New("enabled admission session has no controller")
+	}
+	return s.Controller.PrepareSelectorPolicy(ctx, selectors, noFilters)
+}
+
+type disabledSelectorPolicy struct {
+	mu               sync.Mutex
+	ctx              context.Context
+	closed, consumed bool
+}
+
+func (p *disabledSelectorPolicy) Commit() error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed || p.consumed {
+		return errors.New("prepared admission policy has already been consumed")
+	}
+	p.consumed = true
+	return p.ctx.Err()
+}
+func (p *disabledSelectorPolicy) Close() error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.closed = true
+	return nil
 }
 func (s *Session) start(ctx context.Context) {
 	ctx, s.cancel = context.WithCancel(ctx)

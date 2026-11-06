@@ -28,6 +28,8 @@ endpoint does not assign a Call-ID or authorize delivery. Independent IP/CIDR
 selectors and the configured no-filter policy continue to work; an empty IP
 selector map alone does not mean there are no filters.
 
+Independent IP/CIDR selector changes are validated as one proposal across observation domains before publication. If admission publication fails, the application matcher keeps its previous policy and the controller restores the previous desired selector sets in every domain, then reconciles that request. The update returns an error. Kernel-map restoration can fail or remain uncertain; degraded and control status retain that distinction. This compensation does not guarantee complete capture or producer rollback.
+
 **Hunter upgrade behavior:** `--no-filter-policy` defaults to `deny`, so an empty
 applicable filter set forwards no calls. VoIP hunters now apply distributed
 application filters even when eBPF is disabled; upgrading from the earlier

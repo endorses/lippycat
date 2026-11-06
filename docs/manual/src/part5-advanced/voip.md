@@ -346,6 +346,8 @@ Bounded validated SDP metadata may be retained before selection; RTP history is
 not retained. Independent IP/CIDR filters and the configured no-filter policy
 continue to apply.
 
+Independent IP/CIDR selector changes are validated as one proposal across observation domains before publication. If admission publication fails, the application matcher keeps its previous policy and the controller restores the previous desired selector sets in every domain, then reconciles that request. The update returns an error. Kernel-map restoration can fail or remain uncertain; degraded and control status retain that distinction. This compensation does not guarantee complete capture or producer rollback.
+
 Shared SDP learning retains valid independent media sections before and after an
 invalid section, with exact numeric IP/port endpoints only. It performs no DNS,
 ICE-candidate, or address-range inference. RTP and UDP/TLS/RTP profiles are

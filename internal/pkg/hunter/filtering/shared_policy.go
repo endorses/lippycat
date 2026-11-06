@@ -113,13 +113,28 @@ func (m *Manager) InitializePolicy(ctx context.Context, connection grpc.ClientCo
 	if _, err := m.sharedFilters(snapshot.Snapshot); err != nil {
 		return err
 	}
+	m.mu.RLock()
+	deferInitial := m.initialApplied && m.policyCoordinator != nil
+	m.mu.RUnlock()
+	if deferInitial {
+		filters, err := m.sharedFilters(snapshot.Snapshot)
+		if err != nil {
+			return err
+		}
+		prepared, err := m.prepareApplicationCandidate(filters)
+		if err != nil {
+			return err
+		}
+		// Staging owns definitions only. Prepare again at actual application so
+		// reconnect waits retain no GPU resources or stale matcher baseline.
+		if err := prepared.Close(); err != nil {
+			return err
+		}
+	}
 	policy.mu.Lock()
 	defer policy.mu.Unlock()
 	policy.connection = connection
 	m.capturePolicyConnected()
-	m.mu.RLock()
-	deferInitial := m.initialApplied && m.policyCoordinator != nil
-	m.mu.RUnlock()
 	if deferInitial {
 		policy.pending = snapshot
 		return nil
@@ -147,22 +162,23 @@ func (m *Manager) installSharedPolicy(snapshot *management.SignedPolicySnapshot,
 	return m.installSharedPolicyWithHistoricalReplay(snapshot, initial, nil)
 }
 
-func (m *Manager) installSharedPolicyWithHistoricalReplay(snapshot *management.SignedPolicySnapshot, initial bool, startReplay func() error) error {
+func (m *Manager) installSharedPolicyWithHistoricalReplay(snapshot *management.SignedPolicySnapshot, initial bool, startReplay func() error) (err error) {
 	if err := m.checkAndAccountCaptureSnapshot(snapshot); err != nil {
 		return err
 	}
-	_, err := m.sharedFilters(snapshot.Snapshot)
+	filters, err := m.sharedFilters(snapshot.Snapshot)
 	if err != nil {
 		return err
 	}
+	prepared, err := m.prepareApplicationCandidate(filters)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, prepared.Close()) }()
 	policy := m.sharedPolicy
 	err = policy.state.Accept(snapshot, func(verified *management.PolicySnapshot) error {
-		filters, err := m.sharedFilters(verified)
-		if err != nil {
-			return err
-		}
 		if policy.config.Owner == "li" {
-			return m.installCaptureSnapshotWithHistoricalReplay(snapshot, filters, startReplay)
+			return m.installPreparedCaptureSnapshot(snapshot, filters, filters, startReplay, prepared)
 		}
 		if m.sharedSelectionSnapshotRequired(verified) {
 			if m.filterValidator != nil {
@@ -181,14 +197,11 @@ func (m *Manager) installSharedPolicyWithHistoricalReplay(snapshot *management.S
 			// The same producer boundary installs matching filters and signed
 			// grant evidence. Later ordinary replacements, including version 1
 			// withdrawals, must also replace the previously installed evidence.
-			return m.installCaptureSnapshotWithHistoricalReplay(snapshot, filters, startReplay)
-		}
-		if initial {
-			return m.setInitialFilters(filters)
+			return m.installPreparedCaptureSnapshot(snapshot, filters, filters, startReplay, prepared)
 		}
 		m.applyMu.Lock()
 		defer m.applyMu.Unlock()
-		return m.replaceSnapshotWithHistoricalReplay(filters, startReplay)
+		return m.applyPreparedCandidate(filters, filters, initial, startReplay, prepared)
 	})
 	if err != nil {
 		policy.lease.mu.Lock()

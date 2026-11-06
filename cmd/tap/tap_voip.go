@@ -16,6 +16,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/capture/admissionintegration"
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
+	sharedfilter "github.com/endorses/lippycat/internal/pkg/filtering"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/mediaadmission"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
@@ -565,8 +566,8 @@ func runVoIPTap(cmd *cobra.Command, args []string) error {
 	localSource := runtime.localSource
 	appFilter := runtime.appFilter
 	if admissionSession != nil && policies.Media != voip.MediaProcessor {
-		if err := appFilter.SetAdmissionObserver(func(prefixes []netip.Prefix, noFilters bool) error {
-			return admissionSession.UpdateSelectors(context.Background(), prefixes, noFilters)
+		if err := appFilter.SetAdmissionPolicyPreparer(func(prefixes []netip.Prefix, noFilters bool) (sharedfilter.PreparedApplicationPolicy, error) {
+			return admissionSession.PrepareSelectors(context.Background(), prefixes, noFilters)
 		}); err != nil {
 			return fmt.Errorf("initialize tap RTP selectors: %w", err)
 		}

@@ -582,8 +582,8 @@ func (h *Hunter) Start(ctx context.Context) (runErr error) {
 			"no_filter_policy", h.config.NoFilterPolicy)
 
 		if h.config.MediaAdmission != nil && h.mediaRules == nil {
-			if err := appFilter.SetAdmissionObserver(func(prefixes []netip.Prefix, noFilters bool) error {
-				return h.config.MediaAdmission.UpdateSelectors(h.ctx, prefixes, noFilters)
+			if err := appFilter.SetAdmissionPolicyPreparer(func(prefixes []netip.Prefix, noFilters bool) (sharedfilter.PreparedApplicationPolicy, error) {
+				return h.config.MediaAdmission.PrepareSelectors(h.ctx, prefixes, noFilters)
 			}); err != nil {
 				failure := h.startError(fmt.Errorf("initialize admission packet selectors: %w", err))
 				appFilter.Close()

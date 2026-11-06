@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/api/gen/management"
+	sharedfilter "github.com/endorses/lippycat/internal/pkg/filtering"
 	"github.com/endorses/lippycat/internal/pkg/securestore"
 	"google.golang.org/protobuf/proto"
 )
@@ -259,11 +260,20 @@ func (m *Manager) installCaptureSnapshot(signed *management.SignedPolicySnapshot
 	return m.installCaptureSnapshotWithHistoricalReplay(signed, filters, nil)
 }
 
-func (m *Manager) installCaptureSnapshotWithHistoricalReplay(signed *management.SignedPolicySnapshot, filters []*management.Filter, startReplay func() error) error {
+func (m *Manager) installCaptureSnapshotWithHistoricalReplay(signed *management.SignedPolicySnapshot, filters []*management.Filter, startReplay func() error) (err error) {
 	desired, filters, err := m.candidate(filters)
 	if err != nil {
 		return err
 	}
+	prepared, err := m.prepareApplicationCandidate(filters)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, prepared.Close()) }()
+	return m.installPreparedCaptureSnapshot(signed, desired, filters, startReplay, prepared)
+}
+
+func (m *Manager) installPreparedCaptureSnapshot(signed *management.SignedPolicySnapshot, desired, filters []*management.Filter, startReplay func() error, prepared sharedfilter.PreparedApplicationPolicy) error {
 	encoded, err := proto.MarshalOptions{Deterministic: true}.Marshal(signed)
 	if err != nil {
 		return err
@@ -276,13 +286,8 @@ func (m *Manager) installCaptureSnapshotWithHistoricalReplay(signed *management.
 		initialized := m.initialApplied
 		updater := m.appFilterUpdater
 		m.mu.RUnlock()
-		if !initialized {
-			if err := validateApplication(updater, filters); err != nil {
-				return err
-			}
-		}
 		if initialized {
-			if err := updateApplication(updater, filters); err != nil {
+			if err := prepared.Commit(); err != nil {
 				return err
 			}
 		}
@@ -296,7 +301,7 @@ func (m *Manager) installCaptureSnapshotWithHistoricalReplay(signed *management.
 			}
 		}
 		if !initialized {
-			if err := updateApplication(updater, filters); err != nil {
+			if err := prepared.Commit(); err != nil {
 				return err
 			}
 		}

@@ -644,8 +644,13 @@ type CaptureOptions struct {
 	// source is ready and before any source can enqueue packets. A failure prevents
 	// activation. Requires SourceNodeID; callbacks must not wait for packet input.
 	OnCaptureActivation func(string) error
-	sourceScope         observationscope.Scope
-	sourceIndex         uint32
+	// OnCaptureCompilerReady publishes a generation-bound compiler after every
+	// source has prepared successfully, before activation and reader admission.
+	// It exposes no handles and must not wait for packets or capture shutdown.
+	// Returning an error aborts this startup and revokes the lease.
+	OnCaptureCompilerReady func(*CaptureCompilerLease) error
+	sourceScope            observationscope.Scope
+	sourceIndex            uint32
 	// Snaplen requests a byte limit before activation. Zero keeps the source's
 	// existing default; immutable sources retain their header.
 	Snaplen int
@@ -890,9 +895,10 @@ func initWithBufferAndTelemetryReady(ctx context.Context, ifaces []pcaptypes.Pca
 	telemetry.ipv4 = sharedDefragmenter
 	offlineInput := false
 	type startupResult struct {
-		link       layers.LinkType
-		err        error
-		attachment PreparedFilter
+		link           layers.LinkType
+		err            error
+		attachment     PreparedFilter
+		compilerSource captureCompilerSource
 	}
 	startup := make(chan startupResult, len(ifaces))
 	startGate := make(chan struct{})
@@ -1106,7 +1112,18 @@ func initWithBufferAndTelemetryReady(ctx context.Context, ifaces []pcaptypes.Pca
 			var handleMu sync.Mutex
 			var attachment PreparedFilter
 			activated := false
+			compilerClosed := &atomic.Bool{}
+			compilerJoined := &atomic.Bool{}
+			compilerJoinedDone := make(chan struct{})
+			// Registered before resource cleanup so this becomes visible only
+			// after native close, attachment cleanup and their callbacks finish.
+			defer func() { compilerJoined.Store(true); close(compilerJoinedDone) }()
+			offlineSource := false
+			if source, ok := pif.(interface{ IsOffline() bool }); ok {
+				offlineSource = source.IsOffline()
+			}
 			defer func() {
+				compilerClosed.Store(true)
 				handleMu.Lock()
 				handle.Close()
 				var closeErr error
@@ -1130,7 +1147,7 @@ func initWithBufferAndTelemetryReady(ctx context.Context, ifaces []pcaptypes.Pca
 				return
 			}
 			telemetry.recordStartupDiscards(attachment)
-			startup <- startupResult{link: handle.LinkType(), attachment: attachment}
+			startup <- startupResult{link: handle.LinkType(), attachment: attachment, compilerSource: captureCompilerSource{index: uint32(sourceIndex), name: pif.Name(), link: handle.LinkType(), snaplen: handle.SnapLen(), handle: handle, offline: offlineSource, closed: compilerClosed, joined: compilerJoined, joinedDone: compilerJoinedDone}}
 			select {
 			case <-startGate:
 				activated = true
@@ -1161,6 +1178,7 @@ func initWithBufferAndTelemetryReady(ctx context.Context, ifaces []pcaptypes.Pca
 						packetBuffer,
 					)
 				}
+				compilerClosed.Store(true)
 				handle.Close() // Unblock the checked reader; cancellation is not a source fault.
 			}()
 
@@ -1174,6 +1192,7 @@ func initWithBufferAndTelemetryReady(ctx context.Context, ifaces []pcaptypes.Pca
 	}
 	links := make([]layers.LinkType, 0, len(ifaces))
 	attachments := make([]PreparedFilter, 0, len(ifaces))
+	compilerSources := make([]captureCompilerSource, 0, len(ifaces))
 	var startupErr error
 	for range ifaces {
 		result := <-startup
@@ -1181,12 +1200,22 @@ func initWithBufferAndTelemetryReady(ctx context.Context, ifaces []pcaptypes.Pca
 			startupErr = result.err
 		}
 		links = append(links, result.link)
+		if result.err == nil {
+			compilerSources = append(compilerSources, result.compilerSource)
+		}
 		if result.attachment != nil {
 			attachments = append(attachments, result.attachment)
 		}
 	}
 	if startupErr == nil {
 		startupErr = ctx.Err()
+	}
+	if startupErr == nil && len(options) > 0 && options[len(options)-1].OnCaptureCompilerReady != nil {
+		lease := newCaptureCompilerLease(ctx, rand.Text(), compilerSources)
+		defer lease.revoke()
+		if err := options[len(options)-1].OnCaptureCompilerReady(lease); err != nil {
+			startupErr = newStartupError("", "publish capture compiler", err)
+		}
 	}
 	if startupErr == nil {
 		for _, attachment := range attachments {

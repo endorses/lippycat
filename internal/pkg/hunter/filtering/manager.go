@@ -251,7 +251,11 @@ func (m *Manager) SetApplicationFilterUpdater(updater ApplicationFilterUpdater) 
 	m.mu.Unlock()
 	// Cached policy may precede Start's matcher; publish the verified snapshot.
 	if applied && updater != nil {
-		if err := updateApplication(updater, filters); err != nil {
+		prepared, err := prepareApplication(updater, filters)
+		if err == nil {
+			err = errors.Join(prepared.Commit(), prepared.Close())
+		}
+		if err != nil {
 			logger.Error("Failed to initialize application policy", "error", err)
 			m.disconnectMarker.MarkDisconnected()
 		}
@@ -281,17 +285,30 @@ func (m *Manager) SetInitialFilters(filters []*management.Filter) error {
 	return m.setInitialFilters(filters)
 }
 
-func (m *Manager) setInitialFilters(filters []*management.Filter) error {
+func (m *Manager) setInitialFilters(filters []*management.Filter) (err error) {
 	m.applyMu.Lock()
 	defer m.applyMu.Unlock()
 	desired, effective, err := m.candidate(filters)
 	if err != nil {
 		return err
 	}
+	prepared, err := m.prepareApplicationCandidate(effective)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, prepared.Close()) }()
 	m.mu.Lock()
 	initial := !m.initialApplied
 	if !initial && m.policyCoordinator != nil {
-		if filtersEqual(m.filters, effective) {
+		unchanged := filtersEqual(m.filters, effective)
+		m.mu.Unlock()
+		// A pending registration owns definitions, never accelerator resources
+		// or a baseline that can become stale while the transport reconnects.
+		if err := prepared.Close(); err != nil {
+			return err
+		}
+		m.mu.Lock()
+		if unchanged {
 			m.pendingInitial = nil
 			m.hasPendingInitial = false
 			m.desiredFilters = desired
@@ -304,7 +321,7 @@ func (m *Manager) setInitialFilters(filters []*management.Filter) error {
 		return nil
 	}
 	m.mu.Unlock()
-	return m.applyCandidate(desired, effective, initial, nil)
+	return m.applyPreparedCandidate(desired, effective, initial, nil, prepared)
 }
 
 func (m *Manager) ApplyPendingInitial() {
@@ -588,7 +605,16 @@ func capturePolicyEquivalent(restarter CaptureRestarter, previous, current []*ma
 
 // applyCandidate publishes ordinary manager state inside the chosen installation
 // callback, before the producer coordinator can release its policy boundary.
-func (m *Manager) applyCandidate(desired, current []*management.Filter, initial bool, startReplay func() error) error {
+func (m *Manager) applyCandidate(desired, current []*management.Filter, initial bool, startReplay func() error) (err error) {
+	prepared, err := m.prepareApplicationCandidate(current)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, prepared.Close()) }()
+	return m.applyPreparedCandidate(desired, current, initial, startReplay, prepared)
+}
+
+func (m *Manager) applyPreparedCandidate(desired, current []*management.Filter, initial bool, startReplay func() error, prepared sharedfilter.PreparedApplicationPolicy) error {
 	m.mu.RLock()
 	previous := cloneFilters(m.filters)
 	previousDesired := cloneFilters(m.desiredFilters)
@@ -611,7 +637,7 @@ func (m *Manager) applyCandidate(desired, current []*management.Filter, initial 
 	needsRestart := containsAnyBPF(previous) || containsAnyBPF(current)
 	applicationPublished := false
 	installApplication := func() error {
-		if err := updateApplication(updater, current); err != nil {
+		if err := prepared.Commit(); err != nil {
 			return fmt.Errorf("install application policy: %w", err)
 		}
 		applicationPublished = updater != nil
@@ -642,9 +668,6 @@ func (m *Manager) applyCandidate(desired, current []*management.Filter, initial 
 	hotReload := publish(installApplication)
 	apply := publish(func() error {
 		if initial {
-			if err := validateApplication(updater, current); err != nil {
-				return fmt.Errorf("prepare initial application policy: %w", err)
-			}
 			if containsAnyBPF(current) {
 				if err := m.captureRestarter.ApplyInitialFilters(cloneFilters(current)); err != nil {
 					return err

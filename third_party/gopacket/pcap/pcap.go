@@ -472,6 +472,11 @@ func CompileBPFFilterForDevice(device string, linkType layers.LinkType, captureL
 
 // CompileBPFFilter compiles and returns a BPF filter for the pcap handle.
 func (p *Handle) CompileBPFFilter(expr string) ([]BPFInstruction, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.isOpen() || atomic.LoadUint64(&p.stop) != 0 {
+		return nil, io.EOF
+	}
 	bpf, err := p.compileBPFFilter(expr)
 	defer bpf.free()
 	if err != nil {

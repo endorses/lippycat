@@ -41,16 +41,17 @@ type statusSnapshot struct {
 }
 
 type Controller struct {
-	snapshot      atomic.Pointer[statusSnapshot]
-	mu            sync.Mutex
-	config        Config
-	backend       Backend
-	session       uint64
-	nextOwner     uint64
-	pendingOwners int // globally bounded by PendingDialogCapacity, across all domains
-	owners        map[OwnerID]*ownerState
-	scopes        map[DomainID]*scopeState
-	closed        bool
+	snapshot        atomic.Pointer[statusSnapshot]
+	mu              sync.Mutex
+	config          Config
+	backend         Backend
+	session         uint64
+	nextOwner       uint64
+	pendingOwners   int // globally bounded by PendingDialogCapacity, across all domains
+	owners          map[OwnerID]*ownerState
+	scopes          map[DomainID]*scopeState
+	closed          bool
+	selectorVersion uint64 // invalidates detached selector candidates; mu protects it
 }
 
 func NewController(ctx context.Context, config Config, backend Backend) (*Controller, error) {
@@ -596,33 +597,19 @@ func (c *Controller) ReplaceSelectors(ctx context.Context, domain DomainID, pref
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	defer c.publishStatusLocked()
+	return c.replaceSelectorsLocked(ctx, domain, prefixes, noFilters)
+}
+
+func (c *Controller) replaceSelectorsLocked(ctx context.Context, domain DomainID, prefixes []netip.Prefix, noFilters bool) error {
 	s, err := c.scope(domain)
 	if err != nil {
 		return err
 	}
-	if len(prefixes) > c.config.EndpointCapacity {
+	c.selectorVersion++
+	next, err := normalizeSelectorPolicy(prefixes, c.config.EndpointCapacity)
+	if err != nil {
 		s.selectorsRejected = true
-		return c.fail(s, ErrCapacity)
-	}
-	next := make([]netip.Prefix, 0, len(prefixes))
-	seen := make(map[netip.Prefix]bool)
-	for _, prefix := range prefixes {
-		if !prefix.IsValid() || prefix.Addr().Zone() != "" {
-			s.selectorsRejected = true
-			return c.fail(s, errors.New("invalid independent admission prefix"))
-		}
-		if prefix.Addr().Is4In6() {
-			if prefix.Bits() < 96 {
-				s.selectorsRejected = true
-				return c.fail(s, errors.New("mapped IPv4 prefix exceeds address family"))
-			}
-			prefix = netip.PrefixFrom(prefix.Addr().Unmap(), prefix.Bits()-96)
-		}
-		prefix = prefix.Masked()
-		if !seen[prefix] {
-			next = append(next, prefix)
-			seen[prefix] = true
-		}
+		return c.fail(s, err)
 	}
 	s.selectorsRejected = false
 	s.selectors = next

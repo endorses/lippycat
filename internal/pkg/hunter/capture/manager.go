@@ -184,7 +184,57 @@ func (m *Manager) validateCaptureFiltersLocked(filters []*management.Filter) ([]
 	expression := m.buildCombinedBPFFilter(effective)
 	m.resultMu.Lock()
 	links := append([]layers.LinkType(nil), m.confirmedLinks...)
+	generation := m.activeGeneration
+	var compiler *capture.CaptureCompilerLease
+	running := generation != nil && !generation.finished
+	if running {
+		compiler = generation.compiler
+	}
 	m.resultMu.Unlock()
+	if len(m.offlineFiles) == 0 && running {
+		if compiler == nil {
+			return nil, "", capture.ErrCaptureCompilerExpired
+		}
+		_, compileErr := compiler.Compile(m.mainCtx, expression)
+		m.resultMu.Lock()
+		sameGeneration := m.activeGeneration == generation
+		current := sameGeneration && !generation.finished && generation.compiler == compiler
+		m.resultMu.Unlock()
+		if !sameGeneration {
+			return nil, "", capture.ErrCaptureCompilerExpired
+		}
+		if compileErr == nil && current {
+			return effective, expression, nil
+		}
+		// Source cleanup can finish before generation-level callbacks and result
+		// bookkeeping join. Recheck after compilation: a physically retired source
+		// permits ordinary preflight, but an expired lease on any remaining source
+		// must not be mistaken for an unstarted capture. Restart still joins the
+		// generation's captureDone before opening replacement handles.
+		if !compiler.AllSourcesJoined() && compiler.AllSourcesRetiring() {
+			// Reuse the existing capture-join bound while waiting on actual cleanup
+			// events. An explicitly revoked capability on an active source never
+			// enters this wait; neither does one retired source among active peers.
+			ctx, cancel := context.WithTimeout(m.mainCtx, 5*time.Second)
+			joinErr := compiler.WaitForSourcesJoined(ctx)
+			cancel()
+			if joinErr != nil {
+				return nil, "", fmt.Errorf("join retiring capture sources: %w", joinErr)
+			}
+			m.resultMu.Lock()
+			sameGeneration = m.activeGeneration == generation
+			m.resultMu.Unlock()
+			if !sameGeneration {
+				return nil, "", capture.ErrCaptureCompilerExpired
+			}
+		}
+		if !compiler.AllSourcesJoined() {
+			if compileErr != nil {
+				return nil, "", fmt.Errorf("validate active capture expression: %w", compileErr)
+			}
+			return nil, "", capture.ErrCaptureCompilerExpired
+		}
+	}
 	if len(m.offlineFiles) > 0 {
 		if err := m.validateOfflineConfig(); err != nil {
 			return nil, "", err
@@ -211,7 +261,8 @@ func (m *Manager) validateCaptureFiltersLocked(filters []*management.Filter) ([]
 			return nil, "", fmt.Errorf("validate capture expression: %w", err)
 		}
 	}
-	// Injected providers cannot be enumerated observationally: their handles may
+	// Before activation or after a fully joined generation, injected providers
+	// cannot be enumerated observationally: their handles may
 	// represent files or a different device context. Their contextual failures
 	// remain deferred to backend setup, as do configurations without device names.
 	// Offline sources above remain strict. Concrete DLT/kernel installation still
@@ -255,19 +306,19 @@ func (m *Manager) prepareBuffer() error {
 }
 
 func (m *Manager) start(dynamicFilters []*management.Filter) error {
+	if len(m.offlineFiles) == 0 && m.captureDone != nil {
+		select {
+		case <-m.captureDone:
+		default:
+			return errors.New("packet capture is already running")
+		}
+	}
 	effective, bpfFilter, err := m.validateCaptureFiltersLocked(dynamicFilters)
 	if err != nil {
 		return err
 	}
 	if len(m.offlineFiles) > 0 {
 		return m.startOffline(dynamicFilters)
-	}
-	if m.captureDone != nil {
-		select {
-		case <-m.captureDone:
-		default:
-			return errors.New("packet capture is already running")
-		}
 	}
 	// An actual source setup/reopen cannot inherit an older activation while
 	// its provider or handles are still opening. Keep this after the active-run
@@ -315,6 +366,21 @@ func (m *Manager) start(dynamicFilters []*management.Filter) error {
 	m.resultMu.Unlock()
 	m.captureDone = generation.done
 	options := m.captureOptions.Clone()
+	callerCompilerReady := options.OnCaptureCompilerReady
+	options.OnCaptureCompilerReady = func(compiler *capture.CaptureCompilerLease) error {
+		if callerCompilerReady != nil {
+			if err := callerCompilerReady(compiler); err != nil {
+				return err
+			}
+		}
+		m.resultMu.Lock()
+		defer m.resultMu.Unlock()
+		if compiler == nil || m.activeGeneration != generation || generation.finished || generation.ctx.Err() != nil {
+			return capture.ErrCaptureCompilerExpired
+		}
+		generation.compiler = compiler
+		return nil
+	}
 	if m.hunterID != "" {
 		options.OnCaptureActivation = func(epoch string) error {
 			if epoch == "" {
@@ -722,6 +788,7 @@ type captureGeneration struct {
 	reported, finished bool
 	callbackDone       chan struct{}
 	finalError         error
+	compiler           *capture.CaptureCompilerLease
 }
 
 // SetOriginalRecordHandler replaces the observer for future capture generations.
@@ -761,6 +828,7 @@ func (m *Manager) reportGenerationError(generation *captureGeneration, err error
 func (m *Manager) finishGeneration(generation *captureGeneration) {
 	m.resultMu.Lock()
 	generation.finished = true
+	generation.compiler = nil
 	callbackDone := generation.callbackDone
 	m.resultMu.Unlock()
 	// The shared reader calls synchronously; also protect against a concurrently

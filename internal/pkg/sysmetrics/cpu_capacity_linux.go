@@ -88,7 +88,7 @@ func readCPUCapacity(readFile func(string) ([]byte, error), affinity func() (int
 
 func cpuCgroupMembership(contents string) (string, int, error) {
 	var unified, legacy string
-	for _, line := range strings.Split(strings.TrimSpace(contents), "\n") {
+	for _, line := range strings.Split(contents, "\n") {
 		if line == "" {
 			continue
 		}
@@ -96,7 +96,8 @@ func cpuCgroupMembership(contents string) (string, int, error) {
 		if len(parts) != 3 {
 			return "", 0, fmt.Errorf("malformed cgroup membership")
 		}
-		if _, err := strconv.ParseUint(parts[0], 10, 64); err != nil || parts[2] == "" {
+		hierarchy, err := strconv.ParseUint(parts[0], 10, 64)
+		if err != nil || strconv.FormatUint(hierarchy, 10) != parts[0] || !cleanAbsolutePath(parts[2]) || hierarchy == 0 && parts[1] != "" || hierarchy != 0 && parts[1] == "" {
 			return "", 0, fmt.Errorf("malformed cgroup membership fields")
 		}
 		if parts[0] == "0" && parts[1] == "" {
@@ -213,7 +214,7 @@ func readCPUQuota(readFile func(string) ([]byte, error), dir string, mount cpuCg
 				}
 				// The actual hierarchy root has no cpu.max. Elsewhere, absent
 				// cpu.max is normal only when the CPU controller is unavailable.
-				if dir == mount.point && mount.root == "/" || !containsController(string(controllers), "cpu", " ") {
+				if dir == mount.point && mount.root == "/" || !containsController(strings.Join(strings.Fields(string(controllers)), " "), "cpu", " ") {
 					return 0, nil
 				}
 			}

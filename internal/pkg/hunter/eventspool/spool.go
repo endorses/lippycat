@@ -119,6 +119,7 @@ type manifest struct {
 	SourceNodeID, ProducerSessionID                            string
 	LastEventSequence, LastBatchSequence, RetiredBatchSequence uint64
 	OfferedBatchSequence                                       uint64         `json:"offered_batch_sequence,omitempty"`
+	LossOfferedBatchSequence                                   uint64         `json:"loss_offered_batch_sequence,omitempty"`
 	SessionPolicy                                              *SessionPolicy `json:"session_policy,omitempty"`
 }
 type transaction struct {
@@ -130,6 +131,7 @@ type transaction struct {
 	SourceNodeID, ProducerSessionID                            string
 	LastEventSequence, LastBatchSequence, RetiredBatchSequence uint64
 	OfferedBatchSequence                                       uint64         `json:"offered_batch_sequence,omitempty"`
+	LossOfferedBatchSequence                                   uint64         `json:"loss_offered_batch_sequence,omitempty"`
 	SessionPolicy                                              *SessionPolicy `json:"session_policy,omitempty"`
 	ResetSession                                               bool           `json:"reset_session,omitempty"`
 }
@@ -200,7 +202,7 @@ type Spool struct {
 	identitySet, homogeneous                                                  bool
 	singleSource, singleProducer                                              string
 	lastEventSequence, lastBatchSequence, retiredBatchSequence                uint64
-	offeredBatchSequence                                                      uint64
+	offeredBatchSequence, lossOfferedBatchSequence                            uint64
 	checkpointRecordBase                                                      int
 	commitCount                                                               uint64
 	sessionPolicy                                                             *SessionPolicy
@@ -394,6 +396,9 @@ func (s *Spool) loadManifest(m manifest) error {
 	if m.LastEventSequence < observedEvent {
 		return errors.New("read event spool manifest: high-water marks underreport active state")
 	}
+	if m.LossOfferedBatchSequence > m.LastBatchSequence {
+		return errors.New("read event spool manifest: independent loss offer exceeds high-water mark")
+	}
 	if m.OfferedBatchSequence > m.LastBatchSequence {
 		return errors.New("read event spool manifest: offered batch sequence exceeds high-water mark")
 	}
@@ -413,6 +418,7 @@ func (s *Spool) loadManifest(m manifest) error {
 	s.lastEventSequence, s.lastBatchSequence = m.LastEventSequence, m.LastBatchSequence
 	s.retiredBatchSequence = m.RetiredBatchSequence
 	s.offeredBatchSequence = m.OfferedBatchSequence
+	s.lossOfferedBatchSequence = m.LossOfferedBatchSequence
 	if m.SessionPolicy != nil {
 		copyPolicy := *m.SessionPolicy
 		s.sessionPolicy = &copyPolicy
@@ -1088,6 +1094,7 @@ func (s *Spool) Recover() error {
 	s.lastEventSequence, s.lastBatchSequence = 0, 0
 	s.retiredBatchSequence = 0
 	s.offeredBatchSequence = 0
+	s.lossOfferedBatchSequence = 0
 	s.sessionPolicy = nil
 	s.cleanupErr = nil
 	s.orphanFailures = nil

@@ -234,6 +234,18 @@ its bandwidth and privacy impact. Keep sensitive-field and file-metadata gates
 disabled unless required, and protect event spools, WALs, logs, and TUI transport
 as capture evidence.
 
+### Event loss reports during PAUSE {#event-loss-reports-during-pause}
+
+Event producers and processor relays negotiate `loss_report_version: 1` during registration. This enables `ReportEventLosses` to carry an immutable original loss-only batch while `PAUSE` blocks ordinary event sending, even with earlier payload retained. Its receipt acknowledges only that report: it advances no ordinary batch/event frontier or cumulative ACK and removes no sender spool record. The original carrier remains pending and is sent unchanged in ordinary order after `RESUME`; only an ordinary cumulative ACK retires it. Reports do not release data admission or reset its `SLOW` timer. Peers selecting version `0` retain ordered loss delivery and provide no independent loss progress through `PAUSE`.
+
+Each report is bound to the current hunter or relay registration generation and the original source, producer session, batch sequence and SHA-256 digest. A relay must be authorized for the reported origin. Reconnect reoffers retained carriers under the new registration generation; exact duplicate carriers are counted once at the receiver. Memory-only receipts are volatile, while reliable receipts survive receiver restart in the loss-receipt sidecar. Neither receipt guarantees downstream analysis or end-to-end delivery.
+
+Reliable report receipts live under `--event-ingress-wal-dir` in the versioned `loss-receipts` sidecar. The ordinary ingress WAL and receipt sidecar share `--event-ingress-wal-max-bytes`; memory-only receipt tracking also uses this configured byte bound. Receipt storage retains deduplication evidence instead of evicting entries when full, and refuses new reports at the limit. Temporary replacement workspace is outside this bound, so monitor filesystem space separately. A durability-uncertain commit blocks further report mutation and ordinary ingress until the same storage is reopened for recovery.
+
+Recording the first reliable loss-only carrier upgrades the receiver’s ingress checkpoint to storage version `2`, whether the carrier arrives in ordinary order or through an independent report. Older binaries reject that checkpoint; deleting the sidecar or changing the version is not a downgrade procedure. Upgrade receiving processors before hunters and processor relays. Preserve the upgraded ingress directory and use a binary that understands its format when recovering or rolling back software.
+
+`ProcessorStats.event_loss_reports` exposes `version`, `durable`, `unique_reports`, per-kind loss counts, `retained_reports`, `retained_bytes`, `max_bytes`, `uncertain` and `saturated`. Queue losses combine dispatch and buffer reports; transport losses include reconnect reports. These are receiver observations of distinct immutable carriers, separate from hunter heartbeat snapshots and successful payload delivery. Different carriers can contain overlapping loss coverage, so do not sum these counters as unique missing events or add them to source heartbeat totals. Memory-only observations reset on restart; reliable observations follow the retained receipt store. Loss-count sums saturate at the unsigned 64-bit maximum and set `saturated` when the sum cannot be represented.
+
 ### Event spool storage and recovery {#event-spool-storage-and-recovery}
 
 Reliable event forwarding stores unacknowledged batches in an exclusive spool

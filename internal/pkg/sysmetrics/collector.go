@@ -161,13 +161,16 @@ func (c *collector) collectLoop(ctx context.Context, done chan struct{}) {
 
 // collect gathers current metrics from the platform.
 func (c *collector) collect() {
+	sampleTime := time.Now()
 	var m Metrics
 	if c.sample != nil {
 		m = c.sample()
 	} else {
 		m = c.collectPlatform()
 	}
-	m.SampleTimeNS = time.Now().UnixNano()
+	if m.SampleTimeNS == 0 {
+		m.SampleTimeNS = sampleTime.UnixNano()
+	}
 
 	c.mu.Lock()
 	c.metrics = m

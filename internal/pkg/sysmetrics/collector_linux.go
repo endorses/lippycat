@@ -3,6 +3,7 @@
 package sysmetrics
 
 import (
+	"errors"
 	"os"
 	"time"
 
@@ -35,12 +36,20 @@ func (c *collector) collectPlatform() Metrics {
 // collectLinux keeps independent CPU, capacity and memory observations testable
 // without delaying tests or depending on host cgroup topology.
 func (c *collector) collectLinux(readFile func(string) ([]byte, error), affinity func() (int, error), now time.Time) Metrics {
-	m := Metrics{CPUPercent: -1}
+	m := Metrics{CPUPercent: -1, SampleTimeNS: now.UnixNano()}
 	cpu, cpuErr := c.platformData.sampleCPU(readFile, now)
 	m.CPUPercent = cpu
 	logMetricReadError("Process CPU unavailable", cpuErr, &c.platformData.cpuError)
 
-	capacity, err := readCPUCapacity(readFile, affinity)
+	topology := newCgroupSampleReader(readFile)
+	capacity, err := readCPUCapacity(topology.read, affinity)
+	memory, rssErr, limitErr := readMemorySample(topology.read)
+	if topologyErr := topology.verify(); topologyErr != nil {
+		// Process CPU/RSS are independent of membership. Capacity and limits
+		// cannot claim a coherent hierarchy if the observed topology moved.
+		err, limitErr = errors.Join(err, topologyErr), errors.Join(limitErr, topologyErr)
+		memory.MemoryLimitBytes, memory.MemoryLimitState = 0, MemoryLimitUnavailable
+	}
 	if err != nil {
 		if message := err.Error(); message != c.platformData.capacityError {
 			logger.Debug("CPU capacity unavailable", "error", err)
@@ -51,7 +60,6 @@ func (c *collector) collectLinux(readFile func(string) ([]byte, error), affinity
 		c.platformData.capacityError = ""
 	}
 
-	memory, rssErr, limitErr := readMemorySample(readFile)
 	m.MemoryRSSBytes, m.MemoryRSSAvailable = memory.MemoryRSSBytes, memory.MemoryRSSAvailable
 	m.MemoryLimitBytes, m.MemoryLimitState = memory.MemoryLimitBytes, memory.MemoryLimitState
 	logMetricReadError("Process RSS unavailable", rssErr, &c.platformData.rssError)

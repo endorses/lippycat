@@ -240,3 +240,69 @@ ACK and flow-control messages have priority between sends. NACK rewinds the
 cache to the requested sequence. Append wakes expose later batches after cache
 exhaustion. Reconnect, pause/resume, sequence holes, cumulative ACK scope, and
 the receiver-visible protobuf contract remain unchanged.
+
+## Independent loss reports during PAUSE
+
+Event-mode hunter and processor-relay registrations independently offer
+`loss_report_version: 1`. A supporting receiver selects version 1 and a fresh,
+opaque registration generation. Version 0 means ordered loss delivery only;
+it does not imply progress through PAUSE. Unknown offers select the legacy
+capability. Malformed or unsupported selections are rejected by the sender.
+This negotiation is separate from heartbeat-generation negotiation and raw
+packet loss receipts.
+
+`ManagementService.ReportEventLosses` submits the original deterministic bytes
+of an immutable loss-only `ProtocolEventBatch`, its SHA-256 digest, source,
+producer session and batch sequence, ingress profile, immediate sender identity
+and current registration generation. Existing management authentication applies;
+a verified client-certificate identity must match the immediate sender when
+present. The sender must own the negotiated registration: direct hunters cannot
+name another source, and processor relays need explicit origin delegation.
+Registration ownership remains pinned through receipt admission so replacement
+cannot authorize an old callback.
+
+The sender persists a separate loss-offer high-water mark before issuing the
+RPC. Its additive `loss_offered_batch_sequence` manifest/journal field remains
+in sender spool format 1. Legacy readers can forget this diagnostic history and
+reoffer carriers safely; it grants no ordinary acknowledgement authority. This
+is not the receiver's incompatible checkpoint version 2 migration and is not the
+ordinary offered/sent frontier. An independent receipt
+advances neither ordinary event/batch acknowledgement nor dispatch, removes no
+spool record, and cannot acknowledge preceding data. A retained loss carrier can
+be reported even behind earlier unsent payload. Every new transport serve
+reoffers retained loss carriers; receiver identity/digest deduplication makes
+exact retries idempotent. RESUME sends the original carrier unchanged in
+ordinary order. Only the ordinary cumulative ACK retires it. Independent reports
+neither release data admission nor reset SLOW pacing history.
+
+Memory-only admission stores volatile receipt observations with an explicit
+non-durable receipt. Reliable admission syncs a versioned, exclusively owned
+snapshot under the ingress WAL directory's `loss-receipts` subdirectory before
+issuing a durable receipt. The ordinary WAL and receipt snapshot share
+`WALMaxBytes`; memory-only tracking also uses this configured bound. Atomic
+replacement workspace is separate physical usage. Entries retain immutable
+carrier identity and bytes rather than being automatically evicted; capacity
+exhaustion explicitly refuses new reports. A durability-uncertain commit blocks
+further report mutation and ordinary ingress until recovery reopens the same
+storage, because the shared retained-byte footprint is uncertain.
+
+The first retained reliable loss-only carrier, including ordinary ordered
+admission, first syncs an empty version 2 sidecar if absent, then publishes
+ingress checkpoint storage version 2 before writing the new receipt proof.
+An empty sidecar with a version 1 checkpoint is a recoverable interrupted
+bootstrap. A committed version 2 checkpoint requires its sidecar; missing
+receipt state fails recovery. Older binaries reject this checkpoint, preventing
+a downgrade from silently forgetting independent loss observations. Preserve the
+ingress directory and reopen it with a version that understands its storage format.
+Ordinary replay of an already observed exact carrier does not count it again.
+
+`ProcessorStats.event_loss_reports` exposes a finite set of versioned receipt
+observations and retention gauges separately from source heartbeat counters.
+Distinct carrier reports are deduplicated by source/session/batch identity and
+digest. Per-kind counts aggregate those retained reports, with saturated uint64
+sums and an explicit `saturated` marker when unrepresentable; overlapping coverage
+in different carriers is not globally deduplicated
+into a unique missing-event count. Queue counts combine dispatch/buffer kinds,
+and transport counts include reconnect. Reliable observations survive receiver
+restart; memory-only observations reset. These receipts establish receiver loss
+observation, never successful downstream payload delivery or analysis.

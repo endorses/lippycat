@@ -74,6 +74,8 @@ mode remains interoperable with packet-only upstream versions.
 
 ### Operating the reliable upstream event spool {#operating-the-reliable-upstream-event-spool}
 
+Event producers and processor relays negotiate `loss_report_version: 1` during registration. This enables `ReportEventLosses` to carry an immutable original loss-only batch while `PAUSE` blocks ordinary event sending, even with earlier payload retained. Its receipt acknowledges only that report: it advances no ordinary batch/event frontier or cumulative ACK and removes no sender spool record. The original carrier remains pending and is sent unchanged in ordinary order after `RESUME`; only an ordinary cumulative ACK retires it. Reports do not release data admission or reset its `SLOW` timer. Peers selecting version `0` retain ordered loss delivery and provide no independent loss progress through `PAUSE`.
+
 Give each tap its own spool directory and monitor both its configured limit and
 filesystem free space. Encoded record payloads are limited to 4 MiB even when
 total spool storage is unlimited; if an event or its exact loss report cannot

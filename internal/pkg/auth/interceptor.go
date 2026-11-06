@@ -32,6 +32,7 @@ var methodRoles = map[string]Role{
 	"/lippycat.management.MediaControlService/SubscribeMediaRules":   RoleHunter,
 	"/lippycat.management.MediaControlService/ReportMediaRuleStatus": RoleHunter,
 
+	"/lippycat.management.ManagementService/ReportEventLosses": RoleHunter,
 	// Management service methods (lippycat.management package)
 	"/lippycat.management.ManagementService/RegisterHunter":          RoleHunter,
 	"/lippycat.management.ManagementService/RegisterProcessor":       RoleHunter,

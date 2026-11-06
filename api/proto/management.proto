@@ -12,6 +12,10 @@ service ManagementService {
     // RegisterProcessor is called when a processor connects to forward to upstream
     rpc RegisterProcessor(ProcessorRegistration) returns (ProcessorRegistrationResponse);
 
+    // Reports an immutable loss-only event carrier independently of ordered
+    // event admission. Its receipt never acknowledges ordinary event custody.
+    rpc ReportEventLosses(EventLossReportRequest) returns (EventLossReportReceipt);
+
     // Heartbeat maintains connection and reports hunter status
     rpc Heartbeat(stream HunterHeartbeat) returns (stream ProcessorHeartbeat);
 
@@ -102,6 +106,9 @@ message EventForwardingCapabilities {
     uint64 max_spool_bytes = 7;
     uint64 max_spool_age_seconds = 8;
     bool allow_packet_fallback = 9;
+    // Exact offered contract: 0 is legacy, 1 permits independently receipted
+    // loss-only event carriers. This field is not a maximum version.
+    uint32 loss_report_version = 10;
 }
 
 // ProcessorRegistration sent when a processor connects to forward upstream
@@ -148,6 +155,9 @@ message ProcessorRegistrationResponse {
     // Omitted/0 means legacy 8 bits; only explicit 8 or 32 is supported.
     // Selected width; omit when the registration offer was omitted.
     uint32 raw_link_type_bits = 10;
+    uint32 loss_report_version = 11;
+    // Fresh registration-scoped 32-byte fence, present only with version 1.
+    bytes loss_report_generation = 12;
 }
 
 // HunterCapabilities describes what a hunter can do
@@ -199,6 +209,36 @@ message RegistrationResponse {
     // version 1 requires a fresh 32-byte generation for this registration.
     uint32 heartbeat_generation_version = 12;
     bytes heartbeat_generation = 13;
+    uint32 loss_report_version = 14;
+    // Fresh registration-scoped 32-byte fence, present only with version 1.
+    bytes loss_report_generation = 15;
+}
+
+message EventLossReportRequest {
+    uint32 version = 1;
+    // Direct source or authenticated relay owning this registration.
+    string sender_node_id = 2;
+    bytes registration_generation = 3;
+    string source_node_id = 4;
+    string producer_session_id = 5;
+    uint64 batch_sequence = 6;
+    // Original deterministic ProtocolEventBatch bytes, containing losses only.
+    bytes encoded_batch = 7;
+    bytes batch_sha256 = 8;
+    // Numeric lippycat.events.v1.IngressProfile, independent of ordered custody.
+    uint32 ingress_profile = 9;
+}
+
+message EventLossReportReceipt {
+    uint32 version = 1;
+    string source_node_id = 2;
+    string producer_session_id = 3;
+    uint64 batch_sequence = 4;
+    bytes batch_sha256 = 5;
+    bytes registration_generation = 6;
+    uint32 ingress_profile = 7;
+    // False explicitly means volatile admission under memory-only ingress.
+    bool durable = 8;
 }
 
 // ProcessorConfig sent to hunter
@@ -786,6 +826,31 @@ message ProcessorStats {
     LIIRIPolicyStats li_iri_policy = 25;
     // Local DNS notice decisions and optional action outcomes; not relayed counts.
     DNSNoticeStats dns_notices = 26;
+    // Received unique loss carriers, independent of source heartbeat snapshots
+    // and ordinary event payload delivery/cumulative acknowledgements.
+    EventLossReportStatus event_loss_reports = 27;
+}
+
+// Counts are reported loss observations across unique immutable carriers. Their
+// coverage can overlap after loss replacement; they are not globally unique lost
+// events and must not be added to source heartbeat loss snapshots.
+message EventLossReportStatus {
+    uint32 version = 1;
+    bool durable = 2;
+    uint64 unique_reports = 3;
+    uint64 capture_losses = 4;
+    uint64 analysis_losses = 5;
+    // DISPATCH and BUFFER loss kinds combined; not source heartbeat counters.
+    uint64 queue_losses = 6;
+    uint64 unsupported_kind_losses = 7;
+    uint64 transport_losses = 8;
+    uint64 policy_omission_losses = 9;
+    uint64 subscriber_losses = 10;
+    uint64 retained_reports = 11;
+    uint64 retained_bytes = 12;
+    uint64 max_bytes = 13;
+    bool uncertain = 14;
+    bool saturated = 15;
 }
 
 // Bounded local detector and sink observations. No domains or source addresses.

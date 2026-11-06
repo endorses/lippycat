@@ -529,14 +529,16 @@ The processor sends flow control signals to hunters via heartbeat responses:
 | ---------- | --------------------------- | ---------------------------- |
 | `CONTINUE` | Normal operation            | Send at full rate            |
 | `SLOW`     | Processor queue 30-70% full | Space data send admissions   |
-| `PAUSE`    | Processor queue >90% full   | Stop sending, buffer locally |
+| `PAUSE`    | Processor queue >90% full   | Pause data sending, buffer locally |
 | `RESUME`   | Queue below threshold       | Resume normal operation      |
 
 Flow control is based on the processor's PCAP write queue utilization. Slow TUI clients do not trigger flow control — they receive selective packet drops instead.
 
 `--slow-interval-ms` sets the minimum spacing between data-batch send admissions during `SLOW` (default: 100 milliseconds). The first admission without prior send history is immediate; subsequent admissions use the last actual admission time, without an idle timer burst. `CONTINUE` and `RESUME` remove the delay; `PAUSE` blocks data admission, and returning to `SLOW` retains the deadline. Packet and event forwarding preserve this timing across reconnects within the running hunter. Pacing waits end on cancellation; event loss-only records bypass the SLOW data timer.
 
-Reliable raw packet loss reports bypass both PAUSE and the SLOW data timer after readiness, including losses recorded while data admission is already blocked. Loss reports and their signed receipts leave the last data admission and forwarded-packet count unchanged. Event loss-only records retain their ordered batch contract and currently remain blocked by PAUSE.
+Reliable raw packet loss reports bypass both PAUSE and the SLOW data timer after readiness, including losses recorded while data admission is already blocked. Loss reports and their signed receipts leave the last data admission and forwarded-packet count unchanged.
+
+Event producers and processor relays negotiate `loss_report_version: 1` during registration. This enables `ReportEventLosses` to carry an immutable original loss-only batch while `PAUSE` blocks ordinary event sending, even with earlier payload retained. Its receipt acknowledges only that report: it advances no ordinary batch/event frontier or cumulative ACK and removes no sender spool record. The original carrier remains pending and is sent unchanged in ordinary order after `RESUME`; only an ordinary cumulative ACK retires it. Reports do not release data admission or reset its `SLOW` timer. Peers selecting version `0` retain ordered loss delivery and provide no independent loss progress through `PAUSE`.
 
 ### Automatic Reconnection {#automatic-reconnection}
 

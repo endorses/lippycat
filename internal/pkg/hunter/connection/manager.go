@@ -19,6 +19,7 @@ import (
 	"github.com/endorses/lippycat/api/gen/management"
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/constants"
+	"github.com/endorses/lippycat/internal/pkg/eventloss"
 	"github.com/endorses/lippycat/internal/pkg/events/protoadapter"
 	"github.com/endorses/lippycat/internal/pkg/failover"
 	sharedfilter "github.com/endorses/lippycat/internal/pkg/filtering"
@@ -821,7 +822,8 @@ func (m *Manager) register() error {
 			AfXdp:               false,                              // TODO: detect AF_XDP
 		},
 		EventForwarding: &management.EventForwardingCapabilities{
-			RequestedMode: requestedMode, EventApiMajors: []uint32{1},
+			LossReportVersion: eventloss.Version,
+			RequestedMode:     requestedMode, EventApiMajors: []uint32{1},
 			EventKinds: protoadapter.SupportedKindIDs(m.config.InventoryEnabled), SemanticProfileRevision: 1,
 			StatefulAnalysisFeatures: features,
 			SensitiveEnrichment:      viper.GetBool("logs.include_http_headers"),
@@ -847,6 +849,9 @@ func (m *Manager) register() error {
 	if _, err := packetwire.ValidateLinkTypeSelection(packetwire.FullLinkTypeBits, resp.RawLinkTypeBits); err != nil {
 		return fmt.Errorf("registration raw link-type selection: %w", err)
 	}
+	if err := eventloss.ValidateSelection(resp.GetLossReportVersion(), resp.GetLossReportGeneration()); err != nil {
+		return fmt.Errorf("registration loss reporting selection: %w", err)
+	}
 	// A missing assignment is the legacy request-identity contract. A different
 	// assignment cannot rename capture or retained work already owned locally.
 	if resp.AssignedId != "" && resp.AssignedId != m.config.HunterID {
@@ -855,6 +860,9 @@ func (m *Manager) register() error {
 	accepted := resp.GetAcceptedForwardingMode()
 	if accepted == management.ForwardingMode_FORWARDING_MODE_UNSPECIFIED {
 		accepted = management.ForwardingMode_FORWARDING_MODE_PACKETS
+	}
+	if resp.GetLossReportVersion() != 0 && accepted != management.ForwardingMode_FORWARDING_MODE_EVENTS {
+		return errors.New("registration selected independent loss reporting without event forwarding")
 	}
 	if requestedMode == management.ForwardingMode_FORWARDING_MODE_EVENTS && accepted != requestedMode && !m.config.EventFallbackToPackets {
 		return fmt.Errorf("registration rejected requested event forwarding profile: processor selected %s", accepted)
@@ -867,6 +875,9 @@ func (m *Manager) register() error {
 	if accepted == management.ForwardingMode_FORWARDING_MODE_EVENTS {
 		if err := validateAcceptedEventProfile(resp, protoadapter.RequiredDNSNoticeKinds(m.config.RequiredEventKinds, m.config.DNSNoticesEnabled)...); err != nil {
 			return fmt.Errorf("registration accepted an insufficient event forwarding profile: %w", err)
+		}
+		if resp.GetLossReportVersion() == 0 {
+			logger.Warn("Processor selected legacy event loss reporting; PAUSE holds retained loss-only carriers")
 		}
 	}
 	if accepted == management.ForwardingMode_FORWARDING_MODE_EVENTS && m.getEventForwarder() == nil {
@@ -1016,13 +1027,17 @@ func (m *Manager) startEventStreaming() error {
 	committed := make(chan error, 1)
 	exited := make(chan error, 1)
 	forwarder := m.getEventForwarder()
+	var reporter eventforwarding.LossReporter
+	if m.registration.GetLossReportVersion() == eventloss.Version {
+		reporter = eventloss.Reporter(m.mgmtClient, m.config.HunterID, m.registration.GetLossReportGeneration(), uint32(forwarder.IngressProfile()))
+	}
 	kinds := append([]eventsv1.EventKind(nil), m.candidateKinds...)
 	connectionCtx := m.connCtx
 	generation := m.generation.Load()
 	m.connWg.Add(1)
 	go func() {
 		defer m.connWg.Done()
-		err := forwarder.ServeNegotiated(ctx, stream, cancel, kinds, func() error {
+		err := forwarder.ServeNegotiatedWithLossReporter(ctx, stream, cancel, kinds, func() error {
 			close(ready)
 			select {
 			case <-ctx.Done():
@@ -1032,7 +1047,7 @@ func (m *Manager) startEventStreaming() error {
 			err := forwarder.SetAcceptedKinds(kinds)
 			committed <- err
 			return err
-		})
+		}, reporter)
 		exited <- err
 		if connectionCtx.Err() == nil {
 			m.markGenerationDisconnected(generation)

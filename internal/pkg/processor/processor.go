@@ -925,6 +925,7 @@ func New(config Config) (_ *Processor, constructorErr error) {
 	p.callCorrelator = NewCallCorrelator()
 	p.initLIRuntime()
 	p.sdpDiagnostics = newProcessorSDPDiagnostics()
+	p.statsCollector.SetEventLossReportProvider(p.eventLossReportStatus)
 	p.statsCollector.SetDNSNoticeProvider(p.dnsNoticeStatusProto)
 	p.statsCollector.SetRouteProvider(func() *management.RouteStatus {
 		route := &management.RouteStatus{PolicyReady: !p.filterProcessingBlocked()}
@@ -1078,6 +1079,15 @@ func (p *Processor) reconcileLocalFilterChange(change filtering.LocalFilterChang
 			return err
 		}
 	}
+	var rotation *events.PreparedProducerRotation
+	if p.config.UpstreamForwardMode == "events" {
+		var err error
+		rotation, err = p.eventProducers.PrepareRotation(p.config.ProcessorID)
+		if err != nil {
+			return fmt.Errorf("prepare event producer rotation: %w", err)
+		}
+		defer rotation.Abort()
+	}
 	applicationPublished := false
 	err := localSource.ApplyPolicyBoundary(boundaryCtx, change.Next.BPFExpression, func() error {
 		if err := p.resetEventAnalysis(); err != nil {
@@ -1088,15 +1098,9 @@ func (p *Processor) reconcileLocalFilterChange(change filtering.LocalFilterChang
 				return fmt.Errorf("flush old event session: %w", err)
 			}
 		}
-		if p.config.UpstreamForwardMode == "events" {
-			oldSession, _, err := p.eventProducers.Rotate(p.config.ProcessorID)
-			if err != nil {
-				return fmt.Errorf("rotate event producer: %w", err)
-			}
-			if oldSession != "" && p.upstreamEventRouter != nil {
-				if err := p.upstreamEventRouter.DrainAndRetire(boundaryCtx, p.config.ProcessorID, oldSession); err != nil {
-					return err
-				}
+		if rotation != nil && p.upstreamEventRouter != nil {
+			if err := p.upstreamEventRouter.DrainAndRetire(boundaryCtx, p.config.ProcessorID, rotation.PreviousSessionID()); err != nil {
+				return err
 			}
 		}
 
@@ -1107,7 +1111,15 @@ func (p *Processor) reconcileLocalFilterChange(change filtering.LocalFilterChang
 			err = localTarget.ApplyApplicationPolicy(change.Next)
 		}
 		applicationPublished = err == nil || sharedfilter.IsPolicyPublished(err)
-		return err
+		if err != nil {
+			return err
+		}
+		if rotation != nil {
+			if err := rotation.Commit(); err != nil {
+				return fmt.Errorf("publish event producer rotation: %w", err)
+			}
+		}
+		return nil
 	})
 	if err != nil && applicationPublished && !sharedfilter.IsPolicyPublished(err) {
 		err = &sharedfilter.PolicyPublicationError{Err: err}

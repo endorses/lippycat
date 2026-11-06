@@ -23,6 +23,9 @@ type TopologyPublisher interface {
 
 // ConnectedHunter represents a connected hunter node
 type ConnectedHunter struct {
+	lossReportVersion               uint32
+	lossReportGeneration            []byte
+	lossReportPeerFingerprint       []byte
 	RawPackets                      *management.RawPacketStatus // nil: unavailable in latest stats-bearing report.
 	heartbeatVersion                uint32
 	heartbeatGeneration             []byte
@@ -88,6 +91,9 @@ type ConnectedHunter struct {
 // ForwardingContract is the processor-authoritative transport contract
 // accepted during registration. It is replaced atomically on re-registration.
 type ForwardingContract struct {
+	LossReportVersion          uint32
+	LossReportGeneration       []byte
+	LossReportPeerFingerprint  []byte
 	HeartbeatGenerationVersion uint32
 	RawLinkTypeBits            uint32
 	RawLinkTypeOffer           uint32
@@ -267,7 +273,8 @@ func (m *Manager) RegisterContext(ctx context.Context, hunterID, hostname string
 		return nil, false, err
 	}
 	hunter := &ConnectedHunter{
-		heartbeatVersion:        contract.HeartbeatGenerationVersion,
+		heartbeatVersion:  contract.HeartbeatGenerationVersion,
+		lossReportVersion: contract.LossReportVersion, lossReportGeneration: append([]byte(nil), contract.LossReportGeneration...), lossReportPeerFingerprint: append([]byte(nil), contract.LossReportPeerFingerprint...),
 		heartbeatGeneration:     generation,
 		receivedAt:              received,
 		RawLinkTypeBits:         bits,
@@ -797,4 +804,22 @@ func (m *Manager) AdmissionStatus(hunterID string) *management.MediaAdmissionSta
 		return nil
 	}
 	return proto.Clone(hunter.admission).(*management.MediaAdmissionStatus)
+}
+
+// WithLossReportRegistration holds exact registration authority through receipt
+// persistence. Re-registration cannot replace the contract during the callback.
+func (m *Manager) WithLossReportRegistration(ctx context.Context, id string, generation []byte, fn func(ForwardingContract) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	h := m.hunters[id]
+	if h == nil || h.lossReportVersion != 1 || len(generation) != 32 || subtle.ConstantTimeCompare(h.lossReportGeneration, generation) != 1 {
+		return errors.New("loss report requires current negotiated registration")
+	}
+	return fn(ForwardingContract{LossReportPeerFingerprint: append([]byte(nil), h.lossReportPeerFingerprint...), Mode: h.ForwardingMode, EventAPIMajor: h.EventAPIMajor, SemanticProfileRevision: h.SemanticProfileRevision, EventKinds: append([]int32(nil), h.EventKinds...)})
 }

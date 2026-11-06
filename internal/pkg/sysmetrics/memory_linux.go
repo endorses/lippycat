@@ -142,16 +142,16 @@ func readCgroupMemoryLimit(readFile func(string) ([]byte, error)) (uint64, Memor
 	if err != nil {
 		return 0, MemoryLimitUnavailable, fmt.Errorf("read memory cgroup membership: %w", err)
 	}
-	mountinfo, err := readFile("/proc/self/mountinfo")
-	if err != nil {
-		return 0, MemoryLimitUnavailable, fmt.Errorf("read memory cgroup mounts: %w", err)
-	}
 	group, version, err := memoryCgroupMembership(string(membership))
 	if err != nil {
 		return 0, MemoryLimitUnavailable, err
 	}
 	if version == 0 {
 		return 0, MemoryLimitUnlimited, nil
+	}
+	mountinfo, err := readFile("/proc/self/mountinfo")
+	if err != nil {
+		return 0, MemoryLimitUnavailable, fmt.Errorf("read memory cgroup mounts: %w", err)
 	}
 	mount, err := findMemoryCgroupMount(string(mountinfo), group, version)
 	if err != nil {

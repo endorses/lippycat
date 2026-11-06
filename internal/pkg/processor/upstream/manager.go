@@ -12,6 +12,7 @@ import (
 	eventsv1 "github.com/endorses/lippycat/api/gen/events/v1"
 	"github.com/endorses/lippycat/api/gen/management"
 	"github.com/endorses/lippycat/internal/pkg/constants"
+	"github.com/endorses/lippycat/internal/pkg/eventloss"
 	"github.com/endorses/lippycat/internal/pkg/events/protoadapter"
 	"github.com/endorses/lippycat/internal/pkg/failover"
 	"github.com/endorses/lippycat/internal/pkg/grpcpool"
@@ -60,12 +61,14 @@ type upstreamStream interface {
 // connection owns all outbound operations for exactly one stream generation.
 // In particular, only sender calls Send and CloseSend.
 type connection struct {
-	stream           upstreamStream
-	rawLinkTypeBits  uint32
-	registrationBits uint32
-	queue            chan *data.PacketBatch
-	ctx              context.Context
-	cancel           context.CancelFunc
+	lossReportGeneration []byte
+	lossReportClient     management.ManagementServiceClient
+	stream               upstreamStream
+	rawLinkTypeBits      uint32
+	registrationBits     uint32
+	queue                chan *data.PacketBatch
+	ctx                  context.Context
+	cancel               context.CancelFunc
 
 	accepting      atomic.Bool
 	inFlight       atomic.Int64
@@ -320,6 +323,7 @@ func (m *Manager) connectEndpoint(endpoint failover.Endpoint) error {
 	var acceptedKinds []eventsv1.EventKind
 	var upstreamID string
 	var rawRelayVersion uint32
+	var lossReportGeneration []byte
 	registeredBits := packetwire.LegacyLinkTypeBits
 
 	// Register this processor with upstream
@@ -338,7 +342,7 @@ func (m *Manager) connectEndpoint(endpoint failover.Endpoint) error {
 			ProcessorId:     m.config.ProcessorID,
 			ListenAddress:   m.config.ListenAddress,
 			Version:         "dev", // TODO: Use actual version
-			EventForwarding: &management.EventForwardingCapabilities{RequestedMode: requestedMode, EventApiMajors: []uint32{1}, EventKinds: protoadapter.SupportedKindIDs(true), SemanticProfileRevision: 1, StatefulAnalysisFeatures: m.eventAnalysisFeatures(), AllowPacketFallback: allowFallback},
+			EventForwarding: &management.EventForwardingCapabilities{LossReportVersion: eventloss.Version, RequestedMode: requestedMode, EventApiMajors: []uint32{1}, EventKinds: protoadapter.SupportedKindIDs(true), SemanticProfileRevision: 1, StatefulAnalysisFeatures: m.eventAnalysisFeatures(), AllowPacketFallback: allowFallback},
 		})
 		if err != nil {
 			return fmt.Errorf("failed to register with upstream processor: %w", err)
@@ -350,9 +354,14 @@ func (m *Manager) connectEndpoint(endpoint failover.Endpoint) error {
 		if !regResp.Accepted {
 			return fmt.Errorf("upstream processor rejected registration: %s", regResp.Error)
 		}
+
 		acceptedMode := regResp.GetAcceptedForwardingMode()
 		if acceptedMode == management.ForwardingMode_FORWARDING_MODE_UNSPECIFIED {
 			acceptedMode = management.ForwardingMode_FORWARDING_MODE_PACKETS
+		}
+		lossReportGeneration, err = selectedLossReportGeneration(regResp, acceptedMode)
+		if err != nil {
+			return err
 		}
 		if acceptedMode != management.ForwardingMode_FORWARDING_MODE_EVENTS && acceptedMode != management.ForwardingMode_FORWARDING_MODE_PACKETS {
 			return fmt.Errorf("upstream selected unsupported forwarding mode %s", acceptedMode)
@@ -394,7 +403,7 @@ func (m *Manager) connectEndpoint(endpoint failover.Endpoint) error {
 	// attempt deadline. Stop its cancellation hook before committing the generation.
 	generationCtx, generationCancel := context.WithCancel(m.ctx)
 	stopAttempt := context.AfterFunc(attemptCtx, generationCancel)
-	generation := &connection{registrationBits: registeredBits, queue: make(chan *data.PacketBatch, m.config.OutboundQueueSize), ctx: generationCtx, cancel: generationCancel}
+	generation := &connection{lossReportGeneration: lossReportGeneration, lossReportClient: mgmtClient, registrationBits: registeredBits, queue: make(chan *data.PacketBatch, m.config.OutboundQueueSize), ctx: generationCtx, cancel: generationCancel}
 	if effectiveMode != "events" {
 		var stream upstreamStream
 		var err error
@@ -919,4 +928,14 @@ func (m *Manager) LearnedEvidenceVersions() []uint32 {
 		return stream.LearnedEvidenceVersions()
 	}
 	return nil
+}
+
+func selectedLossReportGeneration(response *management.ProcessorRegistrationResponse, mode management.ForwardingMode) ([]byte, error) {
+	if err := eventloss.ValidateSelection(response.GetLossReportVersion(), response.GetLossReportGeneration()); err != nil {
+		return nil, fmt.Errorf("upstream loss report selection: %w", err)
+	}
+	if mode != management.ForwardingMode_FORWARDING_MODE_EVENTS && response.GetLossReportVersion() != 0 {
+		return nil, errors.New("upstream selected loss reports outside event forwarding mode")
+	}
+	return append([]byte(nil), response.GetLossReportGeneration()...), nil
 }

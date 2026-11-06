@@ -190,14 +190,19 @@ func (p *Processor) RegisterHunter(ctx context.Context, req *management.HunterRe
 		"interfaces", req.Interfaces,
 		"capabilities", req.Capabilities)
 
+	lossVersion, lossGeneration, lossErr := p.negotiateLossReports(ctx, hunterID, req.EventForwarding, mode)
+	if lossErr != nil {
+		return nil, lossErr
+	}
 	// Register hunter with manager
 	registered, isReconnect, err := p.hunterManager.RegisterContext(ctx, hunterID, req.Hostname, req.Interfaces, req.Capabilities, hunter.ForwardingContract{
 		HeartbeatGenerationVersion: req.HeartbeatGenerationVersion,
-		Mode:                       mode,
-		EventAPIMajor:              apiMajor,
-		EventKinds:                 kinds,
-		SemanticProfileRevision:    profileRevision,
-		RawLinkTypeBits:            bits, RawLinkTypeOffer: req.RawLinkTypeBits,
+		LossReportVersion:          lossVersion, LossReportGeneration: lossGeneration, LossReportPeerFingerprint: lossPeerFingerprint(ctx),
+		Mode:                    mode,
+		EventAPIMajor:           apiMajor,
+		EventKinds:              kinds,
+		SemanticProfileRevision: profileRevision,
+		RawLinkTypeBits:         bits, RawLinkTypeOffer: req.RawLinkTypeBits,
 	})
 	if err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
@@ -217,6 +222,7 @@ func (p *Processor) RegisterHunter(ctx context.Context, req *management.HunterRe
 	filters := p.filterManager.GetForHunter(hunterID)
 
 	return &management.RegistrationResponse{
+		LossReportVersion: lossVersion, LossReportGeneration: lossGeneration,
 		HeartbeatGenerationVersion: registered.HeartbeatGenerationVersion(),
 		HeartbeatGeneration:        registered.HeartbeatGeneration(),
 		RawLinkTypeBits:            packetwire.WireLinkTypeSelection(req.RawLinkTypeBits, bits),
@@ -809,7 +815,12 @@ func (p *Processor) RegisterProcessor(ctx context.Context, req *management.Proce
 		}
 	}
 
+	lossVersion, lossGeneration, lossErr := p.negotiateLossReports(ctx, req.ProcessorId, req.EventForwarding, mode)
+	if lossErr != nil {
+		return nil, lossErr
+	}
 	err = p.downstreamManager.Register(req.ProcessorId, req.ListenAddress, req.Version, downstream.ForwardingContract{
+		LossReportVersion: lossVersion, LossReportGeneration: lossGeneration, LossReportPeerFingerprint: lossPeerFingerprint(ctx),
 		Mode: mode, EventAPIMajor: apiMajor, EventKinds: kinds, SemanticProfileRevision: profileRevision, RawLinkTypeBits: bits,
 	})
 	if err != nil {
@@ -879,8 +890,9 @@ func (p *Processor) RegisterProcessor(ctx context.Context, req *management.Proce
 	p.proxyManager.PublishTopologyUpdate(topologyUpdate)
 
 	return &management.ProcessorRegistrationResponse{
-		Accepted:               true,
-		UpstreamProcessorId:    p.config.ProcessorID,
+		Accepted:            true,
+		UpstreamProcessorId: p.config.ProcessorID,
+		LossReportVersion:   lossVersion, LossReportGeneration: lossGeneration,
 		RawRelayVersion:        1,
 		RawLinkTypeBits:        packetwire.WireLinkTypeSelection(req.RawLinkTypeBits, bits),
 		AcceptedForwardingMode: mode, AcceptedEventApiMajor: apiMajor, AcceptedEventKinds: kinds, AcceptedSemanticProfileRevision: profileRevision, ForwardingNotice: notice,

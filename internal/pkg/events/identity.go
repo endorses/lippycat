@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"hash"
 	"io"
+	"math"
 	"sync"
 	"sync/atomic"
 )
@@ -86,6 +87,9 @@ func (s *ProducerSet) Rotate(nodeID string) (previousSessionID, newSessionID str
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.generation[nodeID] == math.MaxUint64 {
+		return "", "", errors.New("live event producer generation is exhausted")
+	}
 	if previous := s.producers[nodeID]; previous != nil {
 		previousSessionID = previous.SessionID()
 	}

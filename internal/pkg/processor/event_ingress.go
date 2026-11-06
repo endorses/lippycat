@@ -4,6 +4,7 @@ package processor
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/binary"
 	"encoding/json"
@@ -19,6 +20,7 @@ import (
 	"time"
 
 	eventsv1 "github.com/endorses/lippycat/api/gen/events/v1"
+	"github.com/endorses/lippycat/internal/pkg/eventloss"
 	"github.com/endorses/lippycat/internal/pkg/events"
 	"github.com/endorses/lippycat/internal/pkg/events/protoadapter"
 	"google.golang.org/grpc/codes"
@@ -59,6 +61,7 @@ type eventIngress struct {
 	profile       eventsv1.IngressProfile
 	maxBatchBytes int
 	wal           *eventWAL
+	lossReceipts  *lossReceiptStore
 	mu            sync.Mutex
 	sessions      map[ingressSessionKey]ingressSession
 	delivered     map[ingressSessionKey]ingressSession
@@ -105,6 +108,17 @@ func newEventIngress(p EventIngressPolicy) (*eventIngress, error) {
 		wal.maxRecordBytes = p.MaxBatchBytes
 		i.wal = wal
 	}
+	receipts, err := newLossReceiptStore(i.wal, p.WALMaxBytes)
+	if err != nil {
+		if i.wal != nil {
+			err = errors.Join(err, i.wal.close())
+		}
+		return nil, err
+	}
+	i.lossReceipts = receipts
+	if i.wal != nil {
+		i.wal.lossReceipts = receipts
+	}
 	return i, nil
 }
 
@@ -140,14 +154,56 @@ func (s *EventService) StreamEvents(stream eventsv1.EventService_StreamEventsSer
 	if s.ingress.authorize != nil && !s.ingress.authorize(open) {
 		return status.Error(codes.PermissionDenied, "event producer or relay is not registered")
 	}
-	if err := stream.Send(&eventsv1.EventIngressControl{Kind: eventsv1.EventIngressControlKind_EVENT_INGRESS_CONTROL_KIND_ACCEPTED, AcceptedProfile: s.ingress.profile}); err != nil {
+	lastFlow := s.ingress.currentFlowControl()
+	if err := stream.Send(&eventsv1.EventIngressControl{Kind: eventsv1.EventIngressControlKind_EVENT_INGRESS_CONTROL_KIND_ACCEPTED, AcceptedProfile: s.ingress.profile, FlowControl: lastFlow}); err != nil {
 		return err
 	}
 	key := ingressKey(open.SourceNodeId, open.ProducerSessionId)
+	// Receiving never owns Send. The owner can publish RESUME while a paused
+	// producer correctly sends no payload and no ordinary request is pending.
+	type receivedMessage struct {
+		message *eventsv1.EventIngressMessage
+		err     error
+	}
+	received := make(chan receivedMessage, 1)
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		for {
+			message, err := stream.Recv()
+			select {
+			case received <- receivedMessage{message, err}:
+			case <-done:
+				return
+			case <-stream.Context().Done():
+				return
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+	ticker := time.NewTicker(eventIngressRetryInterval)
+	defer ticker.Stop()
 	for {
-		msg, err := stream.Recv()
-		if err != nil {
-			return err
+		var msg *eventsv1.EventIngressMessage
+		select {
+		case result := <-received:
+			if result.err != nil {
+				return result.err
+			}
+			msg = result.message
+		case <-stream.Context().Done():
+			return stream.Context().Err()
+		case <-ticker.C:
+			flow := s.ingress.currentFlowControl()
+			if flow != lastFlow {
+				if err := stream.Send(&eventsv1.EventIngressControl{Kind: eventsv1.EventIngressControlKind_EVENT_INGRESS_CONTROL_KIND_FLOW, FlowControl: flow}); err != nil {
+					return err
+				}
+				lastFlow = flow
+			}
+			continue
 		}
 		batch := msg.GetBatch()
 		if batch == nil {
@@ -163,6 +219,7 @@ func (s *EventService) StreamEvents(stream eventsv1.EventService_StreamEventsSer
 		if err := stream.Send(ctrl); err != nil {
 			return err
 		}
+		lastFlow = ctrl.FlowControl
 	}
 }
 
@@ -193,6 +250,17 @@ func (i *eventIngress) admit(_ context.Context, key ingressSessionKey, open *eve
 	}
 	i.mu.Lock()
 	defer i.mu.Unlock()
+	if i.lossReceipts != nil && i.lossReceipts.fault != nil {
+		return nil, status.Error(codes.FailedPrecondition, "loss receipt state uncertain; restart required before ordinary admission")
+	}
+	if i.lossReceipts != nil {
+		if record, ok := i.lossReceipts.records[lossReceiptIdentity(batch)]; ok {
+			payload, digest, encodeErr := eventloss.Encode(batch)
+			if encodeErr != nil || !bytes.Equal(record.Payload, payload) || !bytes.Equal(record.Digest, digest[:]) {
+				return nil, status.Error(codes.InvalidArgument, "ordinary replay differs from accepted immutable loss carrier")
+			}
+		}
+	}
 	state, knownSession := i.sessions[key]
 	// Memory-only ingress deliberately loses its admitted high-water marks when
 	// the processor restarts. The producer has already deleted cumulatively
@@ -263,6 +331,17 @@ func (i *eventIngress) admit(_ context.Context, key ingressSessionKey, open *eve
 	}
 	if trailingFirst > 0 && admittedHighWater >= trailingFirst && !lossRangeCovered(batch.GetStats().GetLosses(), open.SourceNodeId, open.ProducerSessionId, trailingFirst, admittedHighWater) {
 		return nil, status.Error(codes.InvalidArgument, "event loss coverage leaves a gap before its high-water mark")
+	}
+	// Loss-only carriers share one immutable receipt identity across the
+	// ordinary stream and the independent PAUSE progress RPC.
+	if len(batch.Events) == 0 && len(batch.GetStats().GetLosses()) > 0 {
+		payload, digest, err := eventloss.Encode(batch)
+		if err != nil {
+			return nil, status.Error(codes.InvalidArgument, "invalid loss-only carrier")
+		}
+		if err = i.lossReceipts.admit(batch, payload, digest[:], i.wal); err != nil {
+			return nil, status.Error(codes.ResourceExhausted, err.Error())
+		}
 	}
 	if i.wal != nil {
 		if err := i.wal.append(batch); err != nil {
@@ -450,6 +529,14 @@ func (i *eventIngress) recover() error {
 		i.delivered[key] = state
 	}
 	return i.wal.replay(func(batch *eventsv1.ProtocolEventBatch) error {
+		if i.lossReceipts != nil {
+			if record, ok := i.lossReceipts.records[lossReceiptIdentity(batch)]; ok {
+				payload, digest, err := eventloss.Encode(batch)
+				if err != nil || !bytes.Equal(record.Payload, payload) || !bytes.Equal(record.Digest, digest[:]) {
+					return errors.New("recovered ordinary carrier conflicts with immutable loss receipt")
+				}
+			}
+		}
 		key := ingressKey(batch.SourceNodeId, batch.ProducerSessionId)
 		if state := i.sessions[key]; batch.BatchSequence <= state.batch {
 			return nil
@@ -481,9 +568,12 @@ func (i *eventIngress) recover() error {
 }
 
 type eventWAL struct {
-	mu       sync.Mutex
-	file     *os.File
-	maxBytes int64
+	storageVersion uint32
+	receiptBytes   int64
+	lossReceipts   *lossReceiptStore
+	mu             sync.Mutex
+	file           *os.File
+	maxBytes       int64
 	// maxRecordBytes mirrors the configured ingress batch limit so every
 	// batch accepted before a crash is also valid during recovery.
 	maxRecordBytes int
@@ -507,13 +597,13 @@ func openEventWAL(dir string, max int64) (*eventWAL, error) {
 		_ = f.Close()
 		return nil, err
 	}
-	return &eventWAL{file: f, maxBytes: max, maxRecordBytes: defaultIngressMaxBatchBytes, size: info.Size(), dir: dir}, nil
+	return &eventWAL{file: f, storageVersion: 1, maxBytes: max, maxRecordBytes: defaultIngressMaxBatchBytes, size: info.Size(), dir: dir}, nil
 }
 
 func (w *eventWAL) checkpoint(sessions map[ingressSessionKey]ingressSession) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	durable := durableIngressCheckpoint{Version: 1, Sessions: make([]durableIngressSession, 0, len(sessions))}
+	durable := durableIngressCheckpoint{Version: w.storageVersion, Sessions: make([]durableIngressSession, 0, len(sessions))}
 	for key, state := range sessions {
 		durable.Sessions = append(durable.Sessions, durableIngressSession{SourceNodeID: key.sourceNodeID, ProducerSessionID: key.producerSessionID, Batch: state.batch, Event: state.event})
 	}
@@ -564,9 +654,10 @@ func (w *eventWAL) loadCheckpoint() (map[ingressSessionKey]ingressSession, error
 	if durable.Version == 0 {
 		return loadLegacyIngressCheckpoint(payload)
 	}
-	if durable.Version != 1 {
+	if durable.Version != 1 && durable.Version != 2 {
 		return nil, fmt.Errorf("decode event ingress checkpoint: unsupported version %d", durable.Version)
 	}
+	w.storageVersion = durable.Version
 	result := make(map[ingressSessionKey]ingressSession, len(durable.Sessions))
 	for _, state := range durable.Sessions {
 		key := ingressKey(state.SourceNodeID, state.ProducerSessionID)
@@ -625,7 +716,7 @@ func (w *eventWAL) append(batch *eventsv1.ProtocolEventBatch) error {
 	recordSize := int64(8 + len(payload))
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.size+recordSize > w.maxBytes {
+	if w.size+recordSize > w.maxBytes-w.receiptBytes {
 		return fmt.Errorf("WAL byte limit exceeded")
 	}
 	var header [8]byte
@@ -726,7 +817,7 @@ func (w *eventWAL) close() error {
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return w.file.Close()
+	return errors.Join(w.file.Close(), w.lossReceipts.close())
 }
 
 func (w *eventWAL) reset() error {
@@ -745,5 +836,22 @@ func (w *eventWAL) reset() error {
 		return err
 	}
 	w.size = 0
+	return nil
+}
+
+// requireSparseStorageVersion preserves the last durable dispatch checkpoint;
+// recording a sparse report never checkpoints newer pending application work.
+func (w *eventWAL) requireSparseStorageVersion() error {
+	if w.storageVersion == 2 {
+		return nil
+	}
+	checkpoint, err := w.loadCheckpoint()
+	if err != nil {
+		return err
+	}
+	w.storageVersion = 2
+	if err = w.checkpoint(checkpoint); err != nil {
+		return fmt.Errorf("upgrade sparse ingress storage: %w", err)
+	}
 	return nil
 }

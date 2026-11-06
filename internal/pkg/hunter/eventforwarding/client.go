@@ -23,6 +23,10 @@ type Stream interface {
 	Recv() (*eventsv1.EventIngressControl, error)
 }
 
+// LossReporter independently admits an immutable loss-only carrier. Its result
+// must never be interpreted as an acknowledgement of ordinary event custody.
+type LossReporter func(context.Context, *eventsv1.ProtocolEventBatch) error
+
 type Config struct {
 	SourceNodeID            string
 	ProducerSessionID       string
@@ -61,6 +65,8 @@ type Client struct {
 const batchFetchLimit = 128
 
 func (c *Client) ProducerSessionID() string { return c.config.ProducerSessionID }
+
+func (c *Client) IngressProfile() eventsv1.IngressProfile { return c.config.Profile }
 
 // HasPending reports whether the durable spool contains unacknowledged event
 // batches or loss coverage awaiting a bounded loss-only batch. A forwarding-
@@ -250,7 +256,7 @@ func logCommittedCleanup(err error) {
 // create stream; Serve calls it on every return path so a concurrent Recv is
 // released before the caller reconnects with a replacement stream.
 func (c *Client) Serve(ctx context.Context, stream Stream, cancelStream context.CancelFunc) error {
-	return c.serve(ctx, stream, cancelStream, nil, nil)
+	return c.serve(ctx, stream, cancelStream, nil, nil, nil)
 }
 
 // ServeNegotiated opens a candidate with a tentative kind profile. The accepted
@@ -258,6 +264,13 @@ func (c *Client) Serve(ctx context.Context, stream Stream, cancelStream context.
 // must commit SetAcceptedKinds only after the owner has completed setup; a failed
 // setup can return without changing the producer's accepted profile.
 func (c *Client) ServeNegotiated(ctx context.Context, stream Stream, cancelStream context.CancelFunc, kinds []eventsv1.EventKind, accepted func() error) error {
+	return c.ServeNegotiatedWithLossReporter(ctx, stream, cancelStream, kinds, accepted, nil)
+}
+
+// ServeNegotiatedWithLossReporter enables independently negotiated loss progress
+// without changing the ordered stream or its cumulative acknowledgement history.
+// A nil reporter retains the legacy PAUSE behavior explicitly.
+func (c *Client) ServeNegotiatedWithLossReporter(ctx context.Context, stream Stream, cancelStream context.CancelFunc, kinds []eventsv1.EventKind, accepted func() error, reporter LossReporter) error {
 	if cancelStream == nil {
 		return errors.New("serve event forwarding: stream cancel is required")
 	}
@@ -269,10 +282,10 @@ func (c *Client) ServeNegotiated(ctx context.Context, stream Stream, cancelStrea
 		cancelStream()
 		return err
 	}
-	return c.serve(ctx, stream, cancelStream, kinds, accepted)
+	return c.serve(ctx, stream, cancelStream, kinds, accepted, reporter)
 }
 
-func (c *Client) serve(ctx context.Context, stream Stream, cancelStream context.CancelFunc, candidateKinds []eventsv1.EventKind, acceptedCallback func() error) error {
+func (c *Client) serve(ctx context.Context, stream Stream, cancelStream context.CancelFunc, candidateKinds []eventsv1.EventKind, acceptedCallback func() error, reporter LossReporter) error {
 	if cancelStream == nil {
 		return errors.New("serve event forwarding: stream cancel is required")
 	}
@@ -326,6 +339,26 @@ func (c *Client) serve(ctx context.Context, stream Stream, cancelStream context.
 	paused := accepted.GetFlowControl() == int32(data.FlowControl_FLOW_PAUSE)
 	var cached []*eventsv1.ProtocolEventBatch
 	needFetch := true
+	lossCtx, cancelLoss := context.WithCancel(ctx)
+	var lossResult <-chan error
+	var lossJoined <-chan struct{}
+	defer func() {
+		cancelLoss()
+		if lossJoined != nil {
+			<-lossJoined
+		}
+	}()
+	var lossCached []*eventsv1.ProtocolEventBatch
+	var lossScanAfter uint64
+	needLossFetch := true
+	finishLoss := func(err error) error {
+		<-lossJoined
+		lossResult, lossJoined = nil, nil
+		if err != nil {
+			return fmt.Errorf("serve event forwarding: independent loss report: %w", err)
+		}
+		return nil
+	}
 serveLoop:
 	for {
 		if err := ctx.Err(); err != nil {
@@ -334,6 +367,11 @@ serveLoop:
 		// Give ACK/NACK and flow-control messages priority between batches. This
 		// bounds overshoot to one batch when the processor asks us to pause.
 		select {
+		case err := <-lossResult:
+			if err := finishLoss(err); err != nil {
+				return err
+			}
+			continue
 		case result := <-controls:
 			var handleErr error
 			var rewind bool
@@ -350,6 +388,34 @@ serveLoop:
 		}
 		var pacingTimer pacing.Timer
 		var pacingReady <-chan time.Time
+		if paused && reporter != nil && lossResult == nil {
+			if len(lossCached) == 0 && needLossFetch {
+				var err error
+				lossCached, lossScanAfter, err = c.spool.LossBatchesAfter(c.config.SourceNodeID, c.config.ProducerSessionID, lossScanAfter, batchFetchLimit)
+				if err != nil {
+					return fmt.Errorf("serve event forwarding: retrieve independent loss carriers: %w", err)
+				}
+				needLossFetch = len(lossCached) == batchFetchLimit
+			}
+			if len(lossCached) > 0 {
+				next := lossCached[0]
+				lossCached[0] = nil
+				lossCached = lossCached[1:]
+				result := make(chan error, 1)
+				joined := make(chan struct{})
+				lossResult, lossJoined = result, joined
+				go func() {
+					defer close(joined)
+					retained, err := c.spool.MarkLossOffered(next)
+					if err == nil && retained {
+						err = reporter(lossCtx, next)
+					}
+					result <- err
+				}()
+			} else if needLossFetch {
+				continue serveLoop
+			}
+		}
 		if !paused {
 			if len(cached) == 0 && needFetch {
 				var err error
@@ -407,6 +473,14 @@ serveLoop:
 		case <-pacingReady:
 		case <-c.wake:
 			needFetch = true
+			needLossFetch = true
+		case err := <-lossResult:
+			if err := finishLoss(err); err != nil {
+				if pacingTimer != nil {
+					pacingTimer.Stop()
+				}
+				return err
+			}
 		case result := <-controls:
 			var handleErr error
 			var rewind bool

@@ -21,6 +21,7 @@ const _ = grpc.SupportPackageIsVersion9
 const (
 	ManagementService_RegisterHunter_FullMethodName          = "/lippycat.management.ManagementService/RegisterHunter"
 	ManagementService_RegisterProcessor_FullMethodName       = "/lippycat.management.ManagementService/RegisterProcessor"
+	ManagementService_ReportEventLosses_FullMethodName       = "/lippycat.management.ManagementService/ReportEventLosses"
 	ManagementService_Heartbeat_FullMethodName               = "/lippycat.management.ManagementService/Heartbeat"
 	ManagementService_GetFilters_FullMethodName              = "/lippycat.management.ManagementService/GetFilters"
 	ManagementService_SubscribeFilters_FullMethodName        = "/lippycat.management.ManagementService/SubscribeFilters"
@@ -46,6 +47,9 @@ type ManagementServiceClient interface {
 	RegisterHunter(ctx context.Context, in *HunterRegistration, opts ...grpc.CallOption) (*RegistrationResponse, error)
 	// RegisterProcessor is called when a processor connects to forward to upstream
 	RegisterProcessor(ctx context.Context, in *ProcessorRegistration, opts ...grpc.CallOption) (*ProcessorRegistrationResponse, error)
+	// Reports an immutable loss-only event carrier independently of ordered
+	// event admission. Its receipt never acknowledges ordinary event custody.
+	ReportEventLosses(ctx context.Context, in *EventLossReportRequest, opts ...grpc.CallOption) (*EventLossReportReceipt, error)
 	// Heartbeat maintains connection and reports hunter status
 	Heartbeat(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[HunterHeartbeat, ProcessorHeartbeat], error)
 	// GetFilters retrieves current filter configuration for a hunter
@@ -104,6 +108,16 @@ func (c *managementServiceClient) RegisterProcessor(ctx context.Context, in *Pro
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ProcessorRegistrationResponse)
 	err := c.cc.Invoke(ctx, ManagementService_RegisterProcessor_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *managementServiceClient) ReportEventLosses(ctx context.Context, in *EventLossReportRequest, opts ...grpc.CallOption) (*EventLossReportReceipt, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(EventLossReportReceipt)
+	err := c.cc.Invoke(ctx, ManagementService_ReportEventLosses_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -271,6 +285,9 @@ type ManagementServiceServer interface {
 	RegisterHunter(context.Context, *HunterRegistration) (*RegistrationResponse, error)
 	// RegisterProcessor is called when a processor connects to forward to upstream
 	RegisterProcessor(context.Context, *ProcessorRegistration) (*ProcessorRegistrationResponse, error)
+	// Reports an immutable loss-only event carrier independently of ordered
+	// event admission. Its receipt never acknowledges ordinary event custody.
+	ReportEventLosses(context.Context, *EventLossReportRequest) (*EventLossReportReceipt, error)
 	// Heartbeat maintains connection and reports hunter status
 	Heartbeat(grpc.BidiStreamingServer[HunterHeartbeat, ProcessorHeartbeat]) error
 	// GetFilters retrieves current filter configuration for a hunter
@@ -320,6 +337,9 @@ func (UnimplementedManagementServiceServer) RegisterHunter(context.Context, *Hun
 }
 func (UnimplementedManagementServiceServer) RegisterProcessor(context.Context, *ProcessorRegistration) (*ProcessorRegistrationResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method RegisterProcessor not implemented")
+}
+func (UnimplementedManagementServiceServer) ReportEventLosses(context.Context, *EventLossReportRequest) (*EventLossReportReceipt, error) {
+	return nil, status.Error(codes.Unimplemented, "method ReportEventLosses not implemented")
 }
 func (UnimplementedManagementServiceServer) Heartbeat(grpc.BidiStreamingServer[HunterHeartbeat, ProcessorHeartbeat]) error {
 	return status.Error(codes.Unimplemented, "method Heartbeat not implemented")
@@ -413,6 +433,24 @@ func _ManagementService_RegisterProcessor_Handler(srv interface{}, ctx context.C
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(ManagementServiceServer).RegisterProcessor(ctx, req.(*ProcessorRegistration))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _ManagementService_ReportEventLosses_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(EventLossReportRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ManagementServiceServer).ReportEventLosses(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ManagementService_ReportEventLosses_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ManagementServiceServer).ReportEventLosses(ctx, req.(*EventLossReportRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -640,6 +678,10 @@ var ManagementService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "RegisterProcessor",
 			Handler:    _ManagementService_RegisterProcessor_Handler,
+		},
+		{
+			MethodName: "ReportEventLosses",
+			Handler:    _ManagementService_ReportEventLosses_Handler,
 		},
 		{
 			MethodName: "GetFilters",

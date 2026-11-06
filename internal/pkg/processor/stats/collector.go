@@ -26,14 +26,15 @@ type cachedStats struct {
 
 // Collector collects and caches processor statistics
 type Collector struct {
-	noticeProvider    atomic.Value  // func() *management.DNSNoticeStats
-	learnedProvider   atomic.Value  // func() *management.LearnedRuleStatus
-	mediaProvider     atomic.Value  // func() *management.MediaRuleStatus
-	duplicateProvider atomic.Value  // func() *management.PacketDuplicateStatus
-	rawProvider       atomic.Value  // func() *management.RawPacketStatus
-	routeProvider     atomic.Value  // func() *management.RouteStatus
-	cache             atomic.Value  // stores *cachedStats
-	updates           atomic.Uint64 // incremented on every stats change
+	lossReportProvider atomic.Value  // func() *management.EventLossReportStatus
+	noticeProvider     atomic.Value  // func() *management.DNSNoticeStats
+	learnedProvider    atomic.Value  // func() *management.LearnedRuleStatus
+	mediaProvider      atomic.Value  // func() *management.MediaRuleStatus
+	duplicateProvider  atomic.Value  // func() *management.PacketDuplicateStatus
+	rawProvider        atomic.Value  // func() *management.RawPacketStatus
+	routeProvider      atomic.Value  // func() *management.RouteStatus
+	cache              atomic.Value  // stores *cachedStats
+	updates            atomic.Uint64 // incremented on every stats change
 
 	packetsReceived  *atomic.Uint64
 	packetsForwarded *atomic.Uint64
@@ -106,6 +107,10 @@ func (c *Collector) SetUpstreamProcessor(upstreamAddr string) {
 // GetProto returns statistics as protobuf message
 func (c *Collector) GetProto() *management.ProcessorStats {
 	stats := c.Get()
+	var lossReports *management.EventLossReportStatus
+	if provider := c.lossReportProvider.Load(); provider != nil {
+		lossReports = provider.(func() *management.EventLossReportStatus)()
+	}
 	var notices *management.DNSNoticeStats
 	if provider := c.noticeProvider.Load(); provider != nil {
 		notices = provider.(func() *management.DNSNoticeStats)()
@@ -132,6 +137,7 @@ func (c *Collector) GetProto() *management.ProcessorStats {
 	}
 
 	return &management.ProcessorStats{
+		EventLossReports:      lossReports,
 		DnsNotices:            notices,
 		MediaRules:            media,
 		LearnedRules:          learned,
@@ -171,4 +177,8 @@ func (c *Collector) SetLearnedRuleProvider(provider func() *management.LearnedRu
 
 func (c *Collector) SetDNSNoticeProvider(provider func() *management.DNSNoticeStats) {
 	c.noticeProvider.Store(provider)
+}
+
+func (c *Collector) SetEventLossReportProvider(provider func() *management.EventLossReportStatus) {
+	c.lossReportProvider.Store(provider)
 }

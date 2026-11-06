@@ -197,7 +197,7 @@ Primary files: [root variants](../../cmd/root_hunter.go),
 - [x] Resolve hunter event-spool byte capacity as an unsigned 64-bit count through explicit CLI, canonical environment, normalized selected file and the 1 GiB default; preserve explicit zero unlimited and reject malformed selected values before debug, store or capture startup.
 - [x] Resolve common hunter capture/ESP, disk overflow, event fallback, debug access and DNS-notice/inventory/SSH switches as strict booleans with explicit-false precedence and typed runtime projection; preserve their established defaults and make inherited disk overflow functional in each protocol hunter.
 - [x] Resolve common hunter identity, interface lists, base BPF, TLS paths, debug address and packet/event mode/profile strings into an owned candidate before debug or protocol setup. Use that same candidate for each command's base-BPF composition and checked runtime configuration.
-- [ ] Merge complementary root/hunter alias leaves for `voip`, `events`, `packets` and `filter_policy`; accept identical duplicates and reject conflicting values or object/scalar shapes at one priority. Keep shared `http` and hunter selection `hunter.http` distinct.
+- [x] Merge complementary root/hunter alias leaves for `voip`, `events`, `packets` and `filter_policy`; accept identical duplicates and reject conflicting values or object/scalar shapes at one priority. Keep shared `http` and hunter selection `hunter.http` distinct.
 - [x] Normalize those aliases within the selected file before runtime settings are consumed, preserving typed duplicates, explicit false/zero/null leaves, snapshot identity and higher-priority overrides. Document the file-only boundary separately from environment alias handling.
 - [ ] Validate all resolved types, ranges, cross-field relationships, duration/byte multiplication and allocation overflow before capture, stores or retry loops. Reject negative batch capacity as an error instead of allowing a channel-allocation panic.
 - [ ] Validate interface/backend selection and TLS roots/client certificate-key pairs early. Normalize the production boolean case-insensitively and reject insecure production combinations before activation.
@@ -761,7 +761,7 @@ Primary files: [connection setup](../../internal/pkg/hunter/connection/manager.g
 - [x] Persist enough offer/history information to reject future ACKs after restart while permitting legitimate previous-stream cumulative ACKs. Do not discard payload on an unproven ACK.
 - [x] Replace ticker-phase and one-shot SLOW delays with a persistent monotonic admission deadline based on the last actual data send admission; apply it to every affected product.
 - [x] Handle PAUSE→SLOW→RESUME/CONTINUE consistently without blocking ACK/control processing. Cancel waits promptly and avoid stale ticker bursts after idle periods.
-- [ ] Permit event loss-only progress while data is paused, including behind retained payload, without advancing or consuming ordinary payload incorrectly.
+- [x] Permit event loss-only progress while data is paused, including behind retained payload, without advancing or consuming ordinary payload incorrectly.
 - [x] Keep reliable raw loss reporting live during an already-blocked data-admission wait; retain payload identity and signed snapshot authority without consuming pacing admissions or forwarding counts.
 - [x] Validate assigned hunter identity: accept the configured identity or reject incompatible assignment without relabeling queued/retained data.
 - [ ] Keep best-effort forwarded counts at successful whole-message send and reliable counts at unique durably committed custody; retries/duplicate receipts add no new unique delivery.
@@ -771,7 +771,7 @@ Verification:
 - [ ] Use preloaded memory/disk/spool backlog with initial PAUSE, delayed policy, rejected ingress and failed stream attachment; prove no premature send or dequeue loss.
 - [ ] Test valid field-presence variants and malformed combined controls atomically, including a valid receipt attached to invalid flow/error/ACK fields.
 - [ ] Exercise out-of-history ACK, prior-stream ACK, duplicate receipt, wrong identity and restart with pending losses without unauthorized retirement.
-- [ ] Check SLOW spacing after idle/control changes with an injected clock and verify loss-only progress during PAUSE.
+- [x] Check SLOW spacing after idle/control changes with an injected clock and verify loss-only progress during PAUSE.
 
 ## Phase 8 — Bind retained work to destinations and persist access state
 
@@ -1150,7 +1150,7 @@ legacy-counter, shutdown and tap qualifications remain separate open tasks.
 - [ ] Publish actual slot occupancy/capacity and unique owned bytes from reservation owners. Distinguish absent queues and unavailable/zero-capacity samples in local diagnostics and compatible legacy fields.
 - [x] Synchronize overflow-buffer sequence/stat snapshots with concurrent reads and writes so pending counts remain coherent without a data race.
 - [ ] Publish metric epoch, units, scope, availability and saturation where existing wire fields are insufficient. Use the controlled snapshot barrier to compare heartbeat/batch definitions.
-- [ ] Preserve coherent CPU/RSS/capacity/timestamp sampling and unavailable first CPU sample. Resolve current memory cgroup membership/ancestor limits and changes; distinguish failed RSS/limit reads from measured zero.
+- [x] Preserve coherent CPU/RSS/capacity/timestamp sampling and unavailable first CPU sample. Resolve current memory cgroup membership/ancestor limits and changes; distinguish failed RSS/limit reads from measured zero.
 - [x] Validate Linux process CPU counters and kernel clock rate; invalidate failed/regressed samples, preserve measured zero and reset baselines across collector generations. Keep one active worker and join it on stop.
 - [x] Refresh Linux memory membership and applicable visible v1/v2 ancestor limits each sample; propagate explicit RSS availability and finite/unlimited/unavailable limit state through hunter, tap, processor and TUI status without cached stale values.
 - [ ] Keep reliable progress, attempts/replays, duplicate receipts, retained age/bytes, loss coverage and fault/uncertainty separate; telemetry must never mutate ownership. Handle wall-clock changes and unknown restored age explicitly.
@@ -1166,7 +1166,7 @@ Verification:
 
 - [ ] Observe counters at controlled queue/send/receipt barriers, including queue full before dequeue, failed whole-message send, duplicate replay/ACK, event-only output and shutdown discard.
 - [ ] Replace routes/buffers, restart with retained work, saturate counters and compare heartbeat/batch snapshots without resets or double counting.
-- [ ] Test unavailable/initial samples, fractional CPU quota, nested/changing memory limits and wall-clock changes.
+- [x] Test unavailable/initial samples, fractional CPU quota, nested/changing memory limits and wall-clock changes.
 - [ ] Keep a healthy heartbeat while injecting a fatal producer/storage/authority fault and verify health and terminal cause remain truthful.
 
 ## Phase 13 — Qualify integrations and publish operator documentation
@@ -6895,3 +6895,130 @@ English, Catalan and German. Required Go gates use a committed-event-API overlay
 through an explicit `GOFLAGS` make argument, excluding existing API drafts.
 Privileged live capture, CUDA runtime/link qualification and native Windows
 execution are not claimed. Task-owned temporary verification files are cleaned.
+
+
+### Namespace aliases, sample coherence and staged event identity
+
+The namespace-alias requirement is verified across every hierarchical codec
+registered by the selected-file loader: YAML/YML, JSON and TOML. Existing recursive
+merge code already combines complementary leaves for all four root/hunter alias
+families. New actual-codec regressions verify identical typed booleans, zero and
+lists of records; unequal values/types/lists and object/scalar conflicts fail
+before replacing the selected configuration. Canonical documented environment
+and changed CLI values override their own leaf without deleting complementary
+file leaves. Root HTTP, hunter HTTP and a shared processor object remain
+independent. Flat dotenv/env files cannot materialize section objects; their
+alias-shape errors stop command activation without publishing the rejected file.
+No undocumented process-environment aliases are introduced. This completes the
+namespace composition row, not the broader setting-by-setting configuration
+qualification rows.
+
+Linux resource sampling now shares one sample-scoped cgroup membership/mount
+observation between CPU capacity and memory limits, then verifies that topology
+before publishing. An observed migration or mount change marks capacity and
+memory-limit availability unknown while retaining independent process CPU/RSS
+observations. Each later sample rereads current membership and visible ancestor
+limits. The timestamp belongs to the observation and is preserved when the whole
+Metrics snapshot is published. CPU membership validation matches the strict
+memory parser and controller-list parsing handles kernel whitespace. A hierarchy
+with no memory controller remains unlimited independently of an unrelated
+mountinfo read failure.
+
+Existing and new executable tests cover first/unavailable CPU samples, counter
+and clock regressions, fractional quota and affinity, changing visible v1/v2
+ancestors/membership/mounts, unavailable versus zero RSS, finite-zero versus
+unlimited/unknown limits, and atomic publication of complete snapshots with their
+observation time. Linux procfs does not provide an atomic multi-file kernel
+snapshot: the topology endpoint check rejects observed migration rather than
+claiming physical simultaneous sampling or entitlement from hidden ancestors.
+The complete sampling implementation and sampling verification rows are now
+checked. The broader wire telemetry, ownership counters and integration gates
+remain separate. These three verified closures move progress to 144/291 checked
+and 147 unchecked.
+
+Tap now prepares an event producer rotation without publishing it before source
+retirement. Old runtime flush and accepted custody use the original session;
+application commit must succeed before the new producer identity is published.
+Rejected application commit leaves the previous identity in place. Prepared
+rotations reject stale/consumed proposals and generation exhaustion; direct
+rotation also refuses overflow instead of reusing an earlier deterministic
+session. Aborting staging never undoes a committed rotation. This is a narrower
+ordering correction: event-runtime reset, actual capture activation and durable
+store transitions are not thereby a complete rollback transaction.
+
+
+### Independent event loss reporting during PAUSE
+
+A versioned management RPC now reports an original immutable loss-only event
+carrier independently of ordered event custody. Registration negotiates version
+1 and issues a fresh generation token. Reports must match that registration and,
+when registration has a verified TLS peer, the same certificate fingerprint.
+Configured node IDs remain independent of certificate hostnames, preserving the
+existing registration contract. Relay reports require delegated source authority.
+Version-zero peers remain compatible with an explicit notice that independent
+PAUSE loss reporting is unavailable.
+
+The event sender can find a loss-only carrier behind an unsent payload prefix
+while paused. It persists a separate loss-offer history before reporting, without
+advancing ordinary offered history, pacing admissions or cumulative ACK authority.
+Independent receipts never dequeue the carrier or preceding payload. Replacement
+streams reoffer retained carriers; the receiver deduplicates them. RESUME sends
+the original batches in order. A separate cancellable worker keeps receipt waits
+from blocking stream controls or resumption and joins before spool shutdown. The
+sender's additive spool-format-one metadata permits safe reoffer by older readers
+without granting ordinary ACK authority.
+
+Reliable processor ingress retains independent receipts in an exclusively owned
+sidecar under the existing shared ingress byte budget. Adoption bootstraps the
+sidecar before writing checkpoint version two; missing proof after adoption fails
+recovery, and older checkpoint readers cannot silently discard this authority.
+An uncertain receipt commit fences both receipt and ordinary WAL mutation.
+Ordinary replay, including recovered WAL records, must agree with the retained
+carrier identity and digest. Memory-only ingress exposes volatile receipts.
+Processor status reports bounded receipt counts, retained bytes, uncertainty and
+saturation. Loss counts describe reported observations across distinct carriers;
+coverage can overlap, so they are not unique lost-event totals and must not be
+added to heartbeat totals. Broader delivery-counter and wire-telemetry work
+remains open.
+
+Executable sender and paired processor tests cover memory-only and reliable
+profiles, an earlier unsent payload, receipts lost after commit, re-registration,
+reconnect deduplication, byte-identical ordered resumption, cancellation and
+hostile ordinary ACKs. Receiver tests cover stale generations, relay authority,
+certificate binding without a node-ID/SAN constraint, ownership, shared capacity,
+uncertainty, restart and checkpoint compatibility. Existing injected-clock tests
+cover persistent SLOW deadlines, long idle periods, control changes and connection
+replacement for best-effort raw, reliable raw and event senders; these complement
+the raw and event PAUSE loss paths.
+
+Management bindings were regenerated with stable
+[protoc 36.2](https://github.com/protocolbuffers/protobuf/releases/tag/v36.2),
+[protoc-gen-go 1.36.12](https://github.com/protocolbuffers/protobuf-go/releases/tag/v1.36.12)
+and [protoc-gen-go-grpc 1.6.2](https://github.com/grpc/grpc-go/releases/tag/cmd%2Fprotoc-gen-go-grpc%2Fv1.6.2),
+preserving the management descriptor source path. Runtime dependency versions and
+existing event API drafts are unchanged by this increment.
+
+The running-tap rejection regression also exercises real source and processor
+barriers: a rejected application commit retains the previous event identity and
+filter authority, stops the fenced tap and opens no replacement source. This
+supports the staged identity ordering correction without closing the broader
+atomic-publication requirement.
+
+
+The independent event-loss implementation and complete SLOW/PAUSE verification
+rows are now checked. Together with namespace composition and the two sampling
+rows, this increment moves progress from 141 to 146 of 291 checked, with 145
+unchecked. Broader readiness/control-envelope, delivery counters, telemetry,
+destination authority and atomic publication requirements remain open.
+
+
+Final combined qualification passes `make test`, `make build-matrix` and
+`make verify-no-li`: full tests, all nine supported non-CUDA binary builds,
+package partitions, vet and LI exclusion. Affected configuration, resource,
+event, authentication, hunter and processor support race suites pass, as do the
+complete `all,li` processor, hunter and hunter-filtering race suites. Manual
+checks, all-language builds and rendered review of changed English, Catalan and
+German chapters pass. Go qualification uses an explicit make `GOFLAGS` argument
+with the committed-event-API overlay, leaving existing event API drafts outside
+this increment. Privileged live capture, CUDA and native Windows qualification
+are not claimed. Task-owned verification files and generation tools are cleaned.

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	eventsv1 "github.com/endorses/lippycat/api/gen/events/v1"
+	"github.com/endorses/lippycat/internal/pkg/eventloss"
 	"github.com/endorses/lippycat/internal/pkg/events"
 	"github.com/endorses/lippycat/internal/pkg/hunter/eventforwarding"
 	"github.com/endorses/lippycat/internal/pkg/hunter/eventspool"
@@ -456,7 +457,11 @@ func (r *EventRouter) serve(ctx context.Context, client *eventforwarding.Client)
 		stream, err := service.StreamEvents(attemptCtx)
 		if err == nil {
 			if err = client.SetAcceptedKinds(r.manager.eventKinds()); err == nil {
-				err = client.Serve(attemptCtx, stream, cancelAttempt)
+				var reporter eventforwarding.LossReporter
+				if len(generation.lossReportGeneration) == eventloss.GenerationBytes {
+					reporter = eventloss.Reporter(generation.lossReportClient, r.manager.config.ProcessorID, generation.lossReportGeneration, uint32(r.config.Profile))
+				}
+				err = client.ServeNegotiatedWithLossReporter(attemptCtx, stream, cancelAttempt, r.manager.eventKinds(), func() error { return nil }, reporter)
 			} else {
 				cancelAttempt()
 			}

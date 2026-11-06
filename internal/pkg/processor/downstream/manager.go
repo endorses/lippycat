@@ -2,6 +2,8 @@ package downstream
 
 import (
 	"context"
+	"crypto/subtle"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -18,11 +20,14 @@ import (
 
 // ProcessorInfo holds information about a downstream processor
 type ProcessorInfo struct {
-	ProcessorID   string
-	ListenAddress string
-	Version       string
-	RegisteredAt  time.Time
-	LastSeen      time.Time
+	lossReportVersion         uint32
+	lossReportGeneration      []byte
+	lossReportPeerFingerprint []byte
+	ProcessorID               string
+	ListenAddress             string
+	Version                   string
+	RegisteredAt              time.Time
+	LastSeen                  time.Time
 	// mu protects all fields below from concurrent access
 	mu sync.Mutex
 
@@ -51,12 +56,15 @@ type ProcessorInfo struct {
 // ForwardingContract records the event profile accepted for a downstream
 // processor registration. Event ingress must remain within this contract.
 type ForwardingContract struct {
-	RawLinkTypeBits         uint32
-	PacketGeneration        uint64
-	Mode                    management.ForwardingMode
-	EventAPIMajor           uint32
-	EventKinds              []int32
-	SemanticProfileRevision uint32
+	LossReportVersion         uint32
+	LossReportGeneration      []byte
+	LossReportPeerFingerprint []byte
+	RawLinkTypeBits           uint32
+	PacketGeneration          uint64
+	Mode                      management.ForwardingMode
+	EventAPIMajor             uint32
+	EventKinds                []int32
+	SemanticProfileRevision   uint32
 }
 
 // GetClient returns the gRPC management client in a thread-safe manner.
@@ -198,6 +206,9 @@ func (m *Manager) Register(processorID, listenAddress, version string, contracts
 		existing.Version = version
 		existing.mu.Lock()
 		existing.PacketGeneration++
+		existing.lossReportVersion = contract.LossReportVersion
+		existing.lossReportGeneration = append([]byte(nil), contract.LossReportGeneration...)
+		existing.lossReportPeerFingerprint = append([]byte(nil), contract.LossReportPeerFingerprint...)
 		existing.RawLinkTypeBits = contract.RawLinkTypeBits
 		existing.ForwardingMode = contract.Mode
 		existing.EventAPIMajor = contract.EventAPIMajor
@@ -266,6 +277,7 @@ func (m *Manager) Register(processorID, listenAddress, version string, contracts
 	client := management.NewManagementServiceClient(conn)
 
 	proc := &ProcessorInfo{
+		lossReportVersion: contract.LossReportVersion, lossReportGeneration: append([]byte(nil), contract.LossReportGeneration...), lossReportPeerFingerprint: append([]byte(nil), contract.LossReportPeerFingerprint...),
 		RawLinkTypeBits:         contract.RawLinkTypeBits,
 		PacketGeneration:        1,
 		ProcessorID:             processorID,
@@ -1112,4 +1124,27 @@ func (m *Manager) Close() {
 
 	// Close the connection pool
 	grpcpool.Close(m.connPool)
+}
+
+// WithLossReportRegistration prevents replacement or removal of the immediate
+// relay's registration while a sparse receipt is being committed.
+func (m *Manager) WithLossReportRegistration(ctx context.Context, id string, generation []byte, fn func(ForwardingContract) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	p := m.downstreams[id]
+	if p == nil {
+		return errors.New("loss relay is unregistered")
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if p.lossReportVersion != 1 || len(generation) != 32 || subtle.ConstantTimeCompare(p.lossReportGeneration, generation) != 1 {
+		return errors.New("loss report requires current negotiated relay registration")
+	}
+	return fn(ForwardingContract{LossReportPeerFingerprint: append([]byte(nil), p.lossReportPeerFingerprint...), Mode: p.ForwardingMode, EventAPIMajor: p.EventAPIMajor, SemanticProfileRevision: p.SemanticProfileRevision, EventKinds: append([]int32(nil), p.EventKinds...)})
 }

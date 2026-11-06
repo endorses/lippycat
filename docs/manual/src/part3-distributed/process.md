@@ -73,6 +73,10 @@ while sink pressure and transport loss remain separately observable. Protect
 the WAL and metadata outputs as sensitive evidence and use TLS/mTLS and
 least-privilege authorization.
 
+Event producers and processor relays negotiate `loss_report_version: 1` during registration. This enables `ReportEventLosses` to carry an immutable original loss-only batch while `PAUSE` blocks ordinary event sending, even with earlier payload retained. Its receipt acknowledges only that report: it advances no ordinary batch/event frontier or cumulative ACK and removes no sender spool record. The original carrier remains pending and is sent unchanged in ordinary order after `RESUME`; only an ordinary cumulative ACK retires it. Reports do not release data admission or reset its `SLOW` timer. Peers selecting version `0` retain ordered loss delivery and provide no independent loss progress through `PAUSE`.
+
+See [Event loss reports during PAUSE](../part4-administration/operations.md#event-loss-reports-during-pause) for receiver storage, counters and upgrade limits.
+
 ### Key Flags {#key-flags}
 
 | Flag                     | Default  | Description                                   |

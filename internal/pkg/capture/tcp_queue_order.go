@@ -72,6 +72,9 @@ func (pb *PacketBuffer) releaseRegularTCP(pkt PacketInfo) {
 }
 
 func (pb *PacketBuffer) enqueueRegular(pkt PacketInfo, blocking bool) bool {
+	if !pkt.inputPayload.enterRegular() {
+		return false
+	}
 	pkt = pb.trackRegularTCP(pkt)
 	sent := false
 	defer func() {
@@ -102,6 +105,8 @@ func (pb *PacketBuffer) enqueueRegular(pkt PacketInfo, blocking bool) bool {
 // FIFO output lane. No additional packet queue or background worker is needed.
 func (pb *PacketBuffer) emitPacket(pkt PacketInfo) bool {
 	ordering := pkt
+	defer ordering.releaseInputPayload()
+	pkt.inputPayload = nil
 	pkt.queuedTCP = nil
 	select {
 	case pb.mergedCh <- pkt:

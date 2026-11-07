@@ -120,6 +120,10 @@ func (p *hunterCapturePolicy) policySIP(info capture.PacketInfo, event *sharedsi
 		return true, false
 	}
 	setHunterFilterProvenance(env, directIDs, inherited)
+	freezeHunterLocalSelection(env, buffer, event.CallID, proof)
+	if receipt, ok := analysis.Attachment.(remoteSignallingReceipt); ok {
+		freezeRemoteSignalling(env, receipt)
+	}
 	analysis.SIP = result
 	if result.Method == "MESSAGE" || result.CSeqMethod == "MESSAGE" {
 		freezeSMSSelection(env, filter, buffer, info.Packet, event.CallID, direct, proof, p.policies.Signalling == SignallingAll)

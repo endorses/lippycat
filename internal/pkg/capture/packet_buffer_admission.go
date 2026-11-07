@@ -96,6 +96,17 @@ func (pb *PacketBuffer) SendBlockingContext(ctx context.Context, pkt PacketInfo)
 	}
 	sip := pb.isSIPPacketInfo(pkt)
 	ordered := sip && pb.hasRegularTCPPredecessor(pkt)
+	var reserveErr error
+	pkt, reserveErr = pb.reserveInputPayload(ctx, pkt, !sip || ordered, true)
+	if reserveErr != nil {
+		return reserveErr
+	}
+	admitted := false
+	defer func() {
+		if !admitted {
+			pkt.releaseInputPayload()
+		}
+	}()
 	if sip && !ordered {
 		select {
 		case <-ctx.Done():
@@ -105,6 +116,7 @@ func (pb *PacketBuffer) SendBlockingContext(ctx context.Context, pkt PacketInfo)
 		case <-pb.tcpEnqueueGate.stopped:
 			return ErrPacketBufferClosed
 		case pb.sipCh <- pkt:
+			admitted = true
 			pb.incrementCounter(&pb.sipClassified)
 			return nil
 		}
@@ -125,6 +137,7 @@ func (pb *PacketBuffer) SendBlockingContext(ctx context.Context, pkt PacketInfo)
 		return ErrPacketBufferClosed
 	case pb.ch <- pkt:
 		sent = true
+		admitted = true
 		if sip {
 			pb.incrementCounter(&pb.sipClassified)
 			pb.incrementCounter(&pb.sipOrdered)

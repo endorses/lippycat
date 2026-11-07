@@ -21,6 +21,7 @@ import (
 	sharedsip "github.com/endorses/lippycat/internal/pkg/sip"
 	"github.com/endorses/lippycat/internal/pkg/sipflow"
 	mediaadaptor "github.com/endorses/lippycat/internal/pkg/voip/admission"
+	"github.com/endorses/lippycat/internal/pkg/voip/capturepolicy"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 )
@@ -307,6 +308,7 @@ func (h *UDPPacketHandler) handleSIPPacket(pkt capture.PacketInfo, layer *layers
 		return false
 	}
 	result, callID := analysis.SIP, analysis.SIP.CallID
+	freezeHunterLocalSelection(envelope, h.bufferMgr, callID, selectionProof)
 	// Standalone MESSAGE transactions have no SDP or RTP to wait for. Their
 	// independent SMS output gate, rather than the INVITE buffer, owns retention.
 	if result.Method == "MESSAGE" || result.CSeqMethod == "MESSAGE" {
@@ -481,7 +483,10 @@ func (h *UDPPacketHandler) handleRTPPacket(pkt capture.PacketInfo, layer *layers
 	resolution := h.tracker.ResolveMediaPacket(packet)
 	var directMatched bool
 	var directFilterIDs []string
-	if filter, ok := h.appFilter.(packetLevelFilterWithIDs); ok {
+	var directProof capturepolicy.FilterSelectionProof
+	if matcher, ok := h.appFilter.(packetLevelSelectionProofMatcher); ok {
+		directMatched, directFilterIDs, directProof = matcher.MatchPacketLevelWithSelectionProof(packet)
+	} else if filter, ok := h.appFilter.(packetLevelFilterWithIDs); ok {
 		directMatched, directFilterIDs = filter.MatchPacketLevelWithIDs(packet)
 	}
 	if resolution.Status != callregistry.MediaResolved {
@@ -496,7 +501,7 @@ func (h *UDPPacketHandler) handleRTPPacket(pkt capture.PacketInfo, layer *layers
 		// Ambiguous or unresolved media cannot inherit identity selection, but a
 		// direct packet-level IP/CIDR match remains authoritative on its own.
 		if directMatched {
-			h.forwardRTPPacket("", pkt, layer, directFilterIDs, nil)
+			h.forwardRTPPacketWithLocalSelection("", pkt, layer, directFilterIDs, nil, nil, &pipeline.LocalSelectionProof{Direct: pipeline.SelectionTokenSet(directProof)})
 			return true
 		}
 		return false
@@ -518,7 +523,9 @@ func (h *UDPPacketHandler) handleRTPPacket(pkt capture.PacketInfo, layer *layers
 		// Direct evidence selects this packet independently. Do not also place it
 		// in the call buffer, where a later identity decision could forward it a
 		// second time under different provenance.
-		h.forwardRTPPacket(bufCallID, pkt, layer, directFilterIDs, inheritedFilterIDs)
+		local := &pipeline.PacketEnvelope{}
+		freezeHunterLocalSelection(local, h.bufferMgr, bufCallID, directProof)
+		h.forwardRTPPacketWithLocalSelection(bufCallID, pkt, layer, directFilterIDs, inheritedFilterIDs, nil, local.LocalSelection)
 		return true
 	}
 
@@ -530,7 +537,9 @@ func (h *UDPPacketHandler) handleRTPPacket(pkt capture.PacketInfo, layer *layers
 
 	if shouldForward {
 		// Call already matched, forward immediately with RTP metadata
-		h.forwardRTPPacket(bufCallID, pkt, layer, directFilterIDs, inheritedFilterIDs, h.bufferMgr.MediaSelectionCheck(resolution, sourceEndpoint, destinationEndpoint))
+		local := &pipeline.PacketEnvelope{}
+		freezeHunterLocalSelection(local, h.bufferMgr, bufCallID, directProof)
+		h.forwardRTPPacketWithLocalSelection(bufCallID, pkt, layer, directFilterIDs, inheritedFilterIDs, h.bufferMgr.MediaSelectionCheck(resolution, sourceEndpoint, destinationEndpoint), local.LocalSelection)
 		return true
 	}
 
@@ -610,7 +619,9 @@ func (h *UDPPacketHandler) forwardBufferedPackets(callID string, packets []gopac
 		if !current() {
 			continue
 		}
-		if err := forwardPacketWithSelectionCheck(h.forwarder, pkt, packetMetadata, interfaceName, linkType, nil, h.bufferMgr.MatchedFilterIDsForResolution(resolution, source, destination), current); err != nil {
+		local := &pipeline.PacketEnvelope{}
+		freezeHunterLocalSelection(local, h.bufferMgr, callID, nil)
+		if err := forwardPacketInfoWithLocalSelection(h.forwarder, capture.PacketInfo{Packet: pkt, Interface: interfaceName, LinkType: linkType}, packetMetadata, nil, h.bufferMgr.MatchedFilterIDsForResolution(resolution, source, destination), nil, current, local.LocalSelection); err != nil {
 			logger.Error("Failed to forward buffered UDP packet",
 				"call_id", SanitizeCallIDForLogging(callID),
 				"error", err)
@@ -647,7 +658,15 @@ func (h *UDPPacketHandler) forwardRTPPacket(callID string, info capture.PacketIn
 	h.forwardRTPPacketWithProof(callID, info, layer, directFilterIDs, inheritedFilterIDs, nil, current)
 }
 
+func (h *UDPPacketHandler) forwardRTPPacketWithLocalSelection(callID string, info capture.PacketInfo, layer *layers.UDP, directFilterIDs, inheritedFilterIDs []string, current func() bool, local *pipeline.LocalSelectionProof) {
+	h.forwardRTPPacketWithProofAndLocal(callID, info, layer, directFilterIDs, inheritedFilterIDs, nil, current, local)
+}
+
 func (h *UDPPacketHandler) forwardRTPPacketWithProof(callID string, info capture.PacketInfo, layer *layers.UDP, directFilterIDs, inheritedFilterIDs []string, proof []byte, selectionCurrent func() bool) {
+	h.forwardRTPPacketWithProofAndLocal(callID, info, layer, directFilterIDs, inheritedFilterIDs, proof, selectionCurrent, nil)
+}
+
+func (h *UDPPacketHandler) forwardRTPPacketWithProofAndLocal(callID string, info capture.PacketInfo, layer *layers.UDP, directFilterIDs, inheritedFilterIDs []string, proof []byte, selectionCurrent func() bool, local *pipeline.LocalSelectionProof) {
 	// Try to extract RTP header for metadata
 	var pbMetadata *data.PacketMetadata
 	if callID != "" {
@@ -680,7 +699,7 @@ func (h *UDPPacketHandler) forwardRTPPacketWithProof(callID string, info capture
 	}
 
 	// Forward with RTP metadata if available
-	if err := forwardPacketInfoWithCaptureSelectionProof(h.forwarder, info, pbMetadata, directFilterIDs, inheritedFilterIDs, proof, selectionCurrent); err != nil {
+	if err := forwardPacketInfoWithLocalSelection(h.forwarder, info, pbMetadata, directFilterIDs, inheritedFilterIDs, proof, selectionCurrent, local); err != nil {
 		logger.Error("Failed to forward RTP packet",
 			"call_id", SanitizeCallIDForLogging(callID),
 			"error", err)

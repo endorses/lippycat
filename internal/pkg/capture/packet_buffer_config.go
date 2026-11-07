@@ -13,19 +13,23 @@ const defaultOverflowSummaryInterval = time.Minute
 // PacketBufferConfig describes the three bounded lanes owned by a PacketBuffer.
 // A zero SIPCapacity or OutputCapacity selects the regular lane capacity.
 type PacketBufferConfig struct {
-	SIPPriority     SIPPriorityConfig
-	RegularCapacity int
-	SIPCapacity     int
-	OutputCapacity  int
+	// InputPayloadBytes bounds retained input data; zero preserves legacy unbounded admission.
+	InputPayloadBytes uint64
+	SIPPriority       SIPPriorityConfig
+	RegularCapacity   int
+	SIPCapacity       int
+	OutputCapacity    int
 }
 
 // ResolvedPacketBufferConfig contains immutable capacities for one buffer
 // lifetime. Zero capacities are valid for compatibility with unbuffered tests
 // and callers; production configuration resolves a positive regular capacity.
 type ResolvedPacketBufferConfig struct {
-	RegularCapacity int
-	SIPCapacity     int
-	OutputCapacity  int
+	InputPayloadBytes   uint64
+	RegularPayloadBytes uint64
+	RegularCapacity     int
+	SIPCapacity         int
+	OutputCapacity      int
 }
 
 // ResolvePacketBufferConfig validates and resolves automatic lane capacities.
@@ -41,9 +45,11 @@ func ResolvePacketBufferConfig(config PacketBufferConfig) (ResolvedPacketBufferC
 	}
 
 	resolved := ResolvedPacketBufferConfig{
-		RegularCapacity: config.RegularCapacity,
-		SIPCapacity:     config.SIPCapacity,
-		OutputCapacity:  config.OutputCapacity,
+		InputPayloadBytes:   config.InputPayloadBytes,
+		RegularPayloadBytes: config.InputPayloadBytes/4*3 + (config.InputPayloadBytes%4*3)/4,
+		RegularCapacity:     config.RegularCapacity,
+		SIPCapacity:         config.SIPCapacity,
+		OutputCapacity:      config.OutputCapacity,
 	}
 	if resolved.SIPCapacity == 0 {
 		resolved.SIPCapacity = resolved.RegularCapacity
@@ -57,18 +63,21 @@ func ResolvePacketBufferConfig(config PacketBufferConfig) (ResolvedPacketBufferC
 // PacketBufferSnapshot is one approximate instantaneous view of queue state
 // together with cumulative, monotonic accounting for one buffer lifetime.
 type PacketBufferSnapshot struct {
-	CountersSaturated bool
-	RegularLength     int
-	RegularCapacity   int
-	SIPLength         int
-	SIPCapacity       int
-	OutputLength      int
-	OutputCapacity    int
-	SIPClassified     int64
-	SIPDemoted        int64
-	SIPOrdered        int64
-	RegularDropped    int64
-	SIPDropped        int64
+	// Input-only bytes include pending admission and merger in-flight data, never output/collectors.
+	InputPayloadBytes, RegularInputPayloadBytes         uint64
+	InputPayloadByteLimit, RegularInputPayloadByteLimit uint64
+	CountersSaturated                                   bool
+	RegularLength                                       int
+	RegularCapacity                                     int
+	SIPLength                                           int
+	SIPCapacity                                         int
+	OutputLength                                        int
+	OutputCapacity                                      int
+	SIPClassified                                       int64
+	SIPDemoted                                          int64
+	SIPOrdered                                          int64
+	RegularDropped                                      int64
+	SIPDropped                                          int64
 }
 
 // TotalLength returns the compatibility aggregate occupancy.
@@ -179,5 +188,10 @@ func logOverflowSummary(summary overflowSummary) {
 		"sip_len", s.SIPLength,
 		"sip_cap", s.SIPCapacity,
 		"output_len", s.OutputLength,
-		"output_cap", s.OutputCapacity)
+		"output_cap", s.OutputCapacity,
+		"input_payload_bytes", s.InputPayloadBytes,
+		"regular_input_payload_bytes", s.RegularInputPayloadBytes,
+		"input_payload_limit_bytes", s.InputPayloadByteLimit,
+		"regular_input_payload_limit_bytes", s.RegularInputPayloadByteLimit,
+		"payload_scope", "retained input only; excludes output and collectors")
 }

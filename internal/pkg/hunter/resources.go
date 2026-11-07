@@ -17,6 +17,9 @@ import (
 // resolution separately rejects an explicit zero for positive-only settings.
 func NormalizeResourceConfig(config Config) (Config, error) {
 	var err error
+	if config.CapturePayloadBytes == 0 {
+		config.CapturePayloadBytes = capture.DefaultInputPayloadBytes
+	}
 	if config.ReadTimeoutMS != nil {
 		if _, err := pcaptypes.ResolveReadTimeout(*config.ReadTimeoutMS); err != nil {
 			return Config{}, err

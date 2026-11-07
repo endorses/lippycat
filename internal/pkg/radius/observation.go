@@ -145,11 +145,15 @@ type CriterionReference struct {
 // references are claims requiring current-generation admission, never proof by
 // themselves. Do not flatten groups or combine partial matches across owners.
 type AttributionReference struct {
-	CriterionGroupID string
-	Criteria         []CriterionReference
-	TaskID           string
-	TaskGeneration   uint64
-	Scope            CaptureScope
+	// Local selecting lifetime is capture-owner evidence, never a transported
+	// attribution or authorization claim.
+	LocalFilterID       string   `json:"-" yaml:"-"`
+	LocalFilterLifetime [32]byte `json:"-" yaml:"-"`
+	CriterionGroupID    string
+	Criteria            []CriterionReference
+	TaskID              string
+	TaskGeneration      uint64
+	Scope               CaptureScope
 }
 
 // Observation owns all mutable storage. Treat it as immutable after publication

@@ -429,6 +429,9 @@ type LocalSourceConfig struct {
 	// BufferSize is the packet buffer size (default: 10000)
 	BufferSize int
 
+	// CapturePayloadBytes bounds retained capture INPUT payload, shared across sources.
+	CapturePayloadBytes uint64
+
 	// SIPBufferSize is the SIP priority buffer size. Zero matches BufferSize.
 	SIPBufferSize int
 
@@ -461,6 +464,7 @@ func DefaultLocalSourceConfig() LocalSourceConfig {
 		BatchSize:           100,
 		BatchTimeout:        100 * time.Millisecond,
 		BufferSize:          10000,
+		CapturePayloadBytes: capture.DefaultInputPayloadBytes,
 		SIPBufferSize:       0,
 		BatchBuffer:         1000,
 		CallFilterCacheSize: defaultCallFilterCacheSize,
@@ -477,6 +481,9 @@ func NewLocalSource(cfg LocalSourceConfig) *LocalSource {
 		cfg.ESPConfig = &value
 	}
 	// Apply defaults
+	if cfg.CapturePayloadBytes == 0 {
+		cfg.CapturePayloadBytes = capture.DefaultInputPayloadBytes
+	}
 	if cfg.BatchSize == 0 {
 		cfg.BatchSize = 100
 	}
@@ -669,9 +676,10 @@ func (s *LocalSource) captureHeartbeatFields() []any {
 
 func (s *LocalSource) newPacketBuffer() (*capture.PacketBuffer, error) {
 	packetBuffer, err := capture.NewPacketBufferWithConfig(s.ctx, capture.PacketBufferConfig{
-		RegularCapacity: s.config.BufferSize,
-		SIPCapacity:     s.config.SIPBufferSize,
-		SIPPriority:     s.config.SIPPriority,
+		RegularCapacity:   s.config.BufferSize,
+		InputPayloadBytes: s.config.CapturePayloadBytes,
+		SIPCapacity:       s.config.SIPBufferSize,
+		SIPPriority:       s.config.SIPPriority,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("sip_buffer_size: %w", err)

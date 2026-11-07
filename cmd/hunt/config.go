@@ -150,6 +150,10 @@ func buildHunterConfigChecked(spec hunterConfigSpec, candidates ...hunterCommonC
 		return hunter.Config{}, err
 	}
 	config := buildHunterConfig(spec)
+	config.CapturePayloadBytes, err = resolveHunterCapturePayload(viper.GetViper())
+	if err != nil {
+		return hunter.Config{}, err
+	}
 	timeoutMS, err := resolveHunterReadTimeout(viper.GetViper())
 	if err != nil {
 		return hunter.Config{}, err

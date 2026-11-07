@@ -25,6 +25,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/packetreceipt"
 	"github.com/endorses/lippycat/internal/pkg/packetspool"
 	"github.com/endorses/lippycat/internal/pkg/processor"
+	"github.com/endorses/lippycat/internal/pkg/voip/capturepolicy"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 	"github.com/google/gopacket/pcapgo"
@@ -214,6 +215,12 @@ func (f *initializationObservedFilter) MatchPacketWithIDs(packet gopacket.Packet
 	matched, ids := f.ApplicationFilter.MatchPacketWithIDs(packet)
 	f.selected <- matched
 	return matched, ids
+}
+
+func (f *initializationObservedFilter) MatchPacketWithSelectionProof(packet gopacket.Packet) (bool, []string, capturepolicy.FilterSelectionProof) {
+	matched, ids, proof := f.ApplicationFilter.MatchPacketWithSelectionProof(packet)
+	f.selected <- matched
+	return matched, ids, proof
 }
 
 func TestReliableRawAbsentPolicyCannotRetainConfiguredAllow(t *testing.T) {

@@ -1,0 +1,74 @@
+package pipeline
+
+import "strings"
+
+// RemoteSignallingSelection freezes the original dialog selection without
+// retaining parser headers, a packet callback, or a new server authorization.
+type RemoteSignallingSelection struct {
+	CallID, FromTag, ToTag, Method, CSeqMethod                                       string
+	CSeqNumber                                                                       uint64
+	Session, Generation, SelectionRevision, CapturePolicyRevision, ControlGeneration uint64
+	ProcessorID                                                                      string
+	ProofDigest                                                                      [32]byte
+	InheritedFilterIDs                                                               []string
+}
+
+// SelectionTokenSet records alternatives from one original selection. Tokens
+// identify uninterrupted, process-local predicate lifetimes, not server grants.
+type SelectionTokenSet map[string][32]byte
+
+// LocalSelectionProof retains selection after reservation callbacks have been
+// released. Direct alternatives select independently; every Owners entry must
+// have a surviving alternative for inherited selection. It is never transported.
+type LocalSelectionProof struct {
+	// SourcePolicy is a captured lifetime for an explicit immutable local
+	// source policy, distinct from ordinary application predicates.
+	SourcePolicy     [32]byte
+	RemoteSignalling *RemoteSignallingSelection
+	Direct           SelectionTokenSet
+	Owners           []SelectionTokenSet
+	// RADIUS entries correspond positionally to original grouped attribution
+	// references. Their lifetimes select independently without generic IDs.
+	RADIUSDirect    []SelectionTokenSet
+	RADIUSInherited []SelectionTokenSet
+}
+
+func (p *LocalSelectionProof) Clone() *LocalSelectionProof {
+	if p == nil {
+		return nil
+	}
+	cloneSet := func(s SelectionTokenSet) SelectionTokenSet {
+		if s == nil {
+			return nil
+		}
+		out := make(SelectionTokenSet, len(s))
+		for k, v := range s {
+			out[k] = v
+		}
+		return out
+	}
+	out := &LocalSelectionProof{SourcePolicy: p.SourcePolicy, Direct: cloneSet(p.Direct)}
+	if p.RemoteSignalling != nil {
+		r := *p.RemoteSignalling
+		r.CallID, r.FromTag, r.ToTag = strings.Clone(r.CallID), strings.Clone(r.FromTag), strings.Clone(r.ToTag)
+		r.Method, r.CSeqMethod, r.ProcessorID = strings.Clone(r.Method), strings.Clone(r.CSeqMethod), strings.Clone(r.ProcessorID)
+		r.InheritedFilterIDs = make([]string, len(p.RemoteSignalling.InheritedFilterIDs))
+		for i, id := range p.RemoteSignalling.InheritedFilterIDs {
+			r.InheritedFilterIDs[i] = strings.Clone(id)
+		}
+		out.RemoteSignalling = &r
+	}
+	if p.Owners != nil {
+		out.Owners = make([]SelectionTokenSet, len(p.Owners))
+		for i, s := range p.Owners {
+			out.Owners[i] = cloneSet(s)
+		}
+	}
+	for _, s := range p.RADIUSDirect {
+		out.RADIUSDirect = append(out.RADIUSDirect, cloneSet(s))
+	}
+	for _, s := range p.RADIUSInherited {
+		out.RADIUSInherited = append(out.RADIUSInherited, cloneSet(s))
+	}
+	return out
+}

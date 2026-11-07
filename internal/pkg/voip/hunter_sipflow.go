@@ -194,7 +194,17 @@ func (s hunterForwardSink) deliverSIP(ctx context.Context, input sipflow.SinkInp
 			return valid && receipt.proof.SameSelection(current)
 		}
 	}
-	if err := forwardPacketInfoWithCaptureSelectionProof(s.forwarder, info, metadata, env.DirectMatchedFilterIDs, env.InheritedMatchedFilterIDs, env.CaptureSelectionProof, selectionCurrent); err != nil {
+	if s.capturePolicy != nil && s.capturePolicy.policies.Signalling == SignallingAll {
+		if provider, ok := s.forwarder.(localSignallingSelectionProvider); ok {
+			if source := provider.LocalSignallingSelectionProof(); source != nil {
+				if env.LocalSelection == nil {
+					env.LocalSelection = &pipeline.LocalSelectionProof{}
+				}
+				env.LocalSelection.SourcePolicy = source.SourcePolicy
+			}
+		}
+	}
+	if err := forwardPacketInfoWithLocalSelection(s.forwarder, info, metadata, env.DirectMatchedFilterIDs, env.InheritedMatchedFilterIDs, env.CaptureSelectionProof, selectionCurrent, env.LocalSelection); err != nil {
 		return pipeline.Result{Outcome: pipeline.OutcomeRetryableFailure, Err: err}
 	}
 	return pipeline.Result{Outcome: pipeline.OutcomeAccepted}
@@ -243,6 +253,7 @@ func envelopeForHunterPacket(info capture.PacketInfo) *pipeline.PacketEnvelope {
 // packet; proof-aware matchers validate the original selected definitions.
 func freezeSMSSelection(env *pipeline.PacketEnvelope, filter ApplicationFilter, buffer *BufferManager, packet gopacket.Packet, callID string, direct bool, proof capturepolicy.FilterSelectionProof, all bool) {
 	proof = capturepolicy.MergeProofs(nil, proof)
+	freezeHunterLocalSelection(env, buffer, callID, proof)
 	var inherited func() bool
 	if !direct && buffer != nil {
 		inherited = buffer.SIPSelectionCheck(callID)

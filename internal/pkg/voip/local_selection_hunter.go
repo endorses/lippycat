@@ -1,0 +1,79 @@
+//go:build hunter || all
+
+package voip
+
+import (
+	"crypto/sha256"
+
+	"github.com/endorses/lippycat/api/gen/data"
+	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/pipeline"
+	"github.com/endorses/lippycat/internal/pkg/voip/capturepolicy"
+	"github.com/google/gopacket"
+)
+
+// PacketForwarderWithLocalSelection retains value-only original predicate
+// evidence through best-effort queues after callbacks have released resources.
+type PacketForwarderWithLocalSelection interface {
+	ForwardPacketInfoWithLocalSelection(capture.PacketInfo, *data.PacketMetadata, []string, []string, []byte, func() bool, *pipeline.LocalSelectionProof) error
+}
+
+type localSignallingSelectionProvider interface {
+	LocalSignallingSelectionProof() *pipeline.LocalSelectionProof
+}
+
+type packetLevelSelectionProofMatcher interface {
+	MatchPacketLevelWithSelectionProof(gopacket.Packet) (bool, []string, capturepolicy.FilterSelectionProof)
+}
+
+func forwardPacketInfoWithLocalSelection(forwarder PacketForwarder, info capture.PacketInfo, metadata *data.PacketMetadata, direct, inherited []string, signedProof []byte, current func() bool, local *pipeline.LocalSelectionProof) error {
+	if typed, ok := forwarder.(PacketForwarderWithLocalSelection); ok {
+		return typed.ForwardPacketInfoWithLocalSelection(info, metadata, append([]string(nil), direct...), append([]string(nil), inherited...), append([]byte(nil), signedProof...), current, local.Clone())
+	}
+	return forwardPacketInfoWithCaptureSelectionProof(forwarder, info, metadata, direct, inherited, signedProof, current)
+}
+
+// frozenSelectionProof copies evidence already recorded by the original call
+// selector. It never converts current filter IDs into fresh lifetime tokens.
+func (bm *BufferManager) frozenSelectionProof(callID string) capturepolicy.FilterSelectionProof {
+	bm.mu.RLock()
+	defer bm.mu.RUnlock()
+	return capturepolicy.MergeProofs(nil, bm.selectionProofs[callID])
+}
+
+func freezeHunterLocalSelection(env *pipeline.PacketEnvelope, buffer *BufferManager, callID string, direct capturepolicy.FilterSelectionProof) {
+	local := &pipeline.LocalSelectionProof{Direct: pipeline.SelectionTokenSet(direct)}
+	if env.LocalSelection != nil {
+		local.SourcePolicy = env.LocalSelection.SourcePolicy
+		local.RemoteSignalling = env.LocalSelection.RemoteSignalling
+	}
+	if buffer != nil {
+		inherited := buffer.frozenSelectionProof(callID)
+		if len(inherited) > 0 {
+			local.Owners = []pipeline.SelectionTokenSet{pipeline.SelectionTokenSet(inherited)}
+		}
+	}
+	if len(local.Direct) == 0 && len(local.Owners) == 0 && local.SourcePolicy == ([32]byte{}) && local.RemoteSignalling == nil {
+		env.LocalSelection = nil
+		return
+	}
+	env.LocalSelection = local.Clone()
+}
+
+// freezeRemoteSignalling retains only the original resolver receipt scalars.
+// Parser buffers and current replacement associations cannot supply authority.
+func freezeRemoteSignalling(env *pipeline.PacketEnvelope, receipt remoteSignallingReceipt) {
+	if env.LocalSelection == nil {
+		env.LocalSelection = &pipeline.LocalSelectionProof{}
+	}
+	event, association := receipt.event, receipt.proof
+	env.LocalSelection.RemoteSignalling = &pipeline.RemoteSignallingSelection{
+		CallID: event.CallID, FromTag: event.FromTag, ToTag: event.ToTag,
+		Method: event.Method, CSeqMethod: event.CSeqMethod, CSeqNumber: event.CSeqNumber,
+		Session: association.Lifetime.Session, Generation: association.Lifetime.Generation,
+		SelectionRevision: association.SelectionRevision, CapturePolicyRevision: association.CapturePolicyRevision,
+		ProcessorID: association.ProcessorID, ControlGeneration: association.ControlGeneration,
+		ProofDigest: sha256.Sum256(association.CaptureSelectionProof), InheritedFilterIDs: association.InheritedFilterIDs,
+	}
+	env.LocalSelection = env.LocalSelection.Clone()
+}

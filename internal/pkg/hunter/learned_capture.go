@@ -96,9 +96,11 @@ func (h *Hunter) learnedCaptureEnvelope(info capture.PacketInfo) (*pipeline.Pack
 		return nil, nil
 	}
 	envelope.Source.NodeID = h.config.HunterID
+	envelope.LocalSelection = &pipeline.LocalSelectionProof{}
 	if h.applicationFilter != nil {
-		if selected, ids := h.applicationFilter.MatchPacketWithIDs(info.Packet); selected {
+		if selected, ids, proof := h.applicationFilter.MatchPacketWithSelectionProof(info.Packet); selected {
 			envelope.DirectMatchedFilterIDs = append([]string(nil), ids...)
+			envelope.LocalSelection.Direct = pipeline.SelectionTokenSet(proof)
 		}
 	}
 	metadata := protocolmeta.Enrich(info.Packet, nil, false)
@@ -174,7 +176,7 @@ func (h *Hunter) independentLearnedFallback(info capture.PacketInfo, envelope *p
 	if h.applicationFilter == nil {
 		return nil
 	}
-	matched, ids := h.applicationFilter.MatchPacketWithIDs(info.Packet)
+	matched, ids, proof := h.applicationFilter.MatchPacketWithSelectionProof(info.Packet)
 	if !matched {
 		return nil
 	}
@@ -184,6 +186,7 @@ func (h *Hunter) independentLearnedFallback(info capture.PacketInfo, envelope *p
 	envelope.DirectMatchedFilterIDs = append([]string(nil), ids...)
 	envelope.MatchedFilterIDs = append([]string(nil), ids...)
 	envelope.CallLifecycleRejected = true
-	envelope.CurrentCaptureSelection = func() bool { matched, _ := h.applicationFilter.MatchPacketWithIDs(info.Packet); return matched }
+	envelope.LocalSelection = (&pipeline.LocalSelectionProof{Direct: pipeline.SelectionTokenSet(proof)}).Clone()
+	envelope.CurrentCaptureSelection = func() bool { matched, _ := h.applicationFilter.CurrentSelection(proof); return matched }
 	return envelope
 }

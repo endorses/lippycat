@@ -685,7 +685,7 @@ input pass, and do not consult an overridden family's global section. Publish no
 new flags, eviction modes, reason-counter wire shapes or performance gates in this
 configuration increment. The broader structured rejection-reason row remains open.
 
-- [ ] Add shared retained-input byte admission and the regular-lane share while preserving separate packet capacities, SIP-first service, fallback counters and TCP predecessor ordering.
+- [x] Add shared retained-input byte admission and the regular-lane share while preserving separate packet capacities, SIP-first service, fallback counters and TCP predecessor ordering.
 - [ ] Bound merger/output/collector payload explicitly and release reservations exactly once through success, fallback, overflow, transfer, cancellation and forced shutdown. Count shared allocations once.
 - [x] Make SIP promotion capacity, idle time, port hints and packet-local partial-prefix hints configurable. Use complete-prefix default, deterministic least-active eviction with insertion tie-break and scoped bidirectional keys.
 - [x] Handle initial SYN versus SYN-ACK, FIN/RST and expiry-before-refresh correctly. Keep hinting independent of application reassembly and refresh only on qualifying traffic.
@@ -7589,3 +7589,105 @@ Catalan each translate all 6,297 current messages; the updated hunter guidance w
 visually reviewed in all three editions. No dependencies, protobuf schemas,
 signing prefixes or persisted artifact formats changed. CUDA execution remains
 unexecuted. The plan now contains 160 checked and 131 open items.
+
+### Ordinary admission and retained-input compatibility decisions
+
+The next ordinary-queue increment preserves the best-effort overflow file format.
+That buffer already deletes earlier `batch-*.pb` files at startup and authorizes
+reads using its current owner's in-memory admission table; it is not a restart
+replay store. An immutable, versioned local admission sidecar can therefore keep
+original predicate/lifetime tokens beside the admitted record, bound to the exact
+stored protobuf bytes and packet count. It must not become a wire proof or server
+capture authority. Missing, mismatched or revoked ordinary evidence fails closed;
+newly enabled predicates cannot rescue old bytes. Signed capture evidence retains
+its separate verifier. Reliable committed records keep their immutable content,
+digest and receipt contract; ordinary pre-custody admission and later committed
+replay must be treated separately, never repaired by mutating offered records.
+The broader restart/reliable authority row stays open until separately qualified.
+The sidecar retains local selection metadata in RAM. The configured disk byte
+limit still measures file bytes; it does not bound that metadata's RAM footprint.
+Aggregate metadata accounting remains unfinished in the resource-budget rows.
+
+The retained-input increment adds a configurable 67,108,864-byte default to
+hunter/tap capture owners using `hunter.capture_payload_bytes` and
+`tap.capture_payload_bytes`. Explicit command environment/file values must be
+positive decimal counts; zero-filled typed owner configuration selects the
+default. There is no new flag. Shared low-level capture callers that supply no
+byte limit retain legacy behavior. One pool covers both input lanes and the
+merger's current in-flight record across every interface in that capture owner;
+regular-lane input can retain at most floor(3/4 of the total), while the priority
+lane shares the whole pool. Existing packet-slot limits, SIP-first service,
+fallback counters and TCP predecessor ordering remain applicable.
+
+Charge actual packet-data lengths for admitted input, not claimed capture lengths. Failed
+admission, fallback, cancellation, merger handoff and forced shutdown must settle
+each reservation exactly once. Successful output handoff ends this input scope;
+backend read buffers and unadmitted callers holding records are outside this pool;
+output queues, collectors and delayed protocol owners remain separate unfinished
+work. The default is a configurable resource choice, not a performance acceptance
+gate or a claim that total process memory is bounded by 64 MiB.
+
+### Original ordinary selection through best-effort queues
+
+Generic packet selection, retained HTTP/mail output, RADIUS attribution and VoIP
+SIP/RTP now hand off immutable local predicate tokens independently of reservation
+callbacks. At observed admission, before custody admission and after best-effort flow/pacing
+waits, the producer intersects only those original lifetimes with the current matcher. It
+trims revoked direct/inherited claims, keeps surviving original alternatives and
+rejects ID-only legacy claims when an application-policy owner is installed.
+Equivalent continuous renewal survives; removal/re-addition or a new matching
+predicate cannot rescue old queued bytes. Final send admission shares the policy
+publication fence and releases it before encoding and transport I/O. The authority
+owner checks the surviving claims after ordinary-token intersection; an expired
+alternative cannot veto a still-valid original alternative. Schema and artifact
+validation remain mandatory, including when another local branch could select.
+
+SIP-all carries a separate immutable source-policy token. Processor-selected SIP
+retains detached original dialog/selection scalars and a proof digest, checked
+against the current resolver without retaining a parser or packet callback in the
+disk sidecar. Signed and learned evidence retain their independent validators;
+invalid artifact evidence cannot be bypassed by an ordinary match. RADIUS grouped
+references retain separate local lifetimes and are trimmed without manufacturing
+generic application IDs. Local tokens and dialog references never enter wire
+schemas or become signed server authority.
+
+The overflow file remains a length-prefixed protobuf. Current-owner sidecars bind
+local evidence to the exact bytes and packet count; altered or unknown records
+cannot acquire ordinary authority. These changes qualify memory and current-process
+best-effort disk queues, with genuine producer-to-stream tests for partial
+withdrawal, renewal, remove/re-addition, newly enabled predicates, HTTP/mail owner
+conjunction, grouped RADIUS, SIP, multipart SMS, RTP and SIP-all. Immutable reliable
+committed replay and broader tap/restart integration remain open, so their parent
+rows are not checked off.
+
+### Shared retained-input payload admission
+
+Hunter and tap resolve the documented positive byte setting before startup and
+freeze it in the capture owner. One pool spans all interfaces, reserved input
+waiting for lane insertion, both input lanes and the merger's pending output.
+Regular occupancy is a subset of total occupancy, capped at the documented
+three-quarter share. Charges use packet-data length rather than capture metadata;
+fallback transfers the same reservation and successful output handoff releases it.
+Blocking finite sources resume when capacity is released, oversized records fail
+without waiting forever, and cancellation/forced close settle abandoned leases.
+
+Tests exercise real multi-source capture-owner sharing, quota boundaries,
+priority fallback, regular TCP predecessor ordering, forged capture lengths,
+blocked merger handoff, finite-source cancellation/resume and concurrent close.
+The shared retained-input row is complete. The output/collector row, aggregate
+metadata accounting and total producer-memory work remain open; backend readers
+and callers awaiting byte admission remain outside this input pool.
+
+These increments pass the required
+`make GOFLAGS=-overlay=<draft-excluding-overlay> test build-matrix verify-no-li`
+gates, including the supported package partitions and LI reference exclusion.
+Affected `all,li` race suites pass for capture, hunter and its forwarding/buffer/
+source owners, pipeline adapters, RADIUS, VoIP and hunter/tap commands. Focused
+VoIP original-selection paths pass twenty repetitions, the EOF output finalizer
+ten, and the final authority-order regressions three. No CUDA execution is claimed.
+
+`make manual-check manual` passes 47 helper checks and builds every edition;
+German and Catalan each translate all 6,306 current messages. Updated hunter/tap
+input-budget and overflow guidance was visually reviewed in all three editions.
+No dependencies, wire schemas, signing inputs or persisted overflow-file formats
+changed. The plan now contains 161 checked and 130 open items.

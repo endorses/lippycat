@@ -23,6 +23,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/hunter/packetforwarding"
 	"github.com/endorses/lippycat/internal/pkg/packetreceipt"
 	"github.com/endorses/lippycat/internal/pkg/packetspool"
+	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/processor"
 	"github.com/endorses/lippycat/internal/pkg/statusclient"
 	"github.com/google/gopacket/layers"
@@ -366,14 +367,19 @@ func TestFiniteHunterInitialProcessorBPFAppliesBeforeFirstRecord(t *testing.T) {
 // finiteEOFOutput consumes raw originals and emits only its last retained record
 // at EOF. A false ProcessPacket result means handled without raw forwarding.
 type finiteEOFOutput struct {
-	hunter  *Hunter
-	last    capture.PacketInfo
-	entered chan struct{}
-	release chan struct{}
+	hunter    *Hunter
+	last      capture.PacketInfo
+	selection *pipeline.LocalSelectionProof
+	filterIDs []string
+	entered   chan struct{}
+	release   chan struct{}
 }
 
 func (p *finiteEOFOutput) ProcessPacket(info capture.PacketInfo) bool {
 	p.last = info
+	_, ids, proof := p.hunter.applicationFilter.MatchPacketWithSelectionProof(info.Packet)
+	p.filterIDs = ids
+	p.selection = (&pipeline.LocalSelectionProof{Direct: pipeline.SelectionTokenSet(proof)}).Clone()
 	return false
 }
 func (p *finiteEOFOutput) FinishCapture(ctx context.Context) error {
@@ -383,7 +389,7 @@ func (p *finiteEOFOutput) FinishCapture(ctx context.Context) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	}
-	return p.hunter.ForwardPacketInfoWithCaptureSelectionProof(p.last, nil, nil, nil, nil, nil)
+	return p.hunter.ForwardPacketInfoWithLocalSelection(p.last, nil, p.filterIDs, nil, nil, nil, p.selection)
 }
 
 func TestFiniteHunterWaitsForEOFFinisherLastOutputAndReceipt(t *testing.T) {

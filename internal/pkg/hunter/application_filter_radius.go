@@ -28,6 +28,7 @@ func (af *ApplicationFilter) MatchRADIUSObservation(observation *radius.Observat
 		if f.group != nil {
 			ref, matched, err := f.group.Match(observation)
 			if err == nil && matched {
+				ref.LocalFilterID, ref.LocalFilterLifetime = f.id, af.selectionFingerprints[f.id]
 				ids = append(ids, f.id)
 				references = append(references, ref)
 			}
@@ -37,6 +38,7 @@ func (af *ApplicationFilter) MatchRADIUSObservation(observation *radius.Observat
 				ids = append(ids, f.id)
 				ref, ok, refErr := f.predicate.Reference(observation)
 				if refErr == nil && ok {
+					ref.LocalFilterID, ref.LocalFilterLifetime = f.id, af.selectionFingerprints[f.id]
 					references = append(references, ref)
 				}
 			}
@@ -68,6 +70,11 @@ func (af *ApplicationFilter) SupportsRADIUS() bool { return true }
 func (af *ApplicationFilter) RADIUSEvidenceCurrent(ref radius.AttributionReference) bool {
 	af.mu.RLock()
 	defer af.mu.RUnlock()
+	if ref.LocalFilterLifetime != ([32]byte{}) {
+		if current, ok := af.selectionFingerprints[ref.LocalFilterID]; !ok || current != ref.LocalFilterLifetime {
+			return false
+		}
+	}
 	for _, f := range af.radiusFilters {
 		if f.group != nil && f.group.CurrentReference(ref) || f.predicate != nil && f.predicate.CurrentReference(ref) {
 			return true

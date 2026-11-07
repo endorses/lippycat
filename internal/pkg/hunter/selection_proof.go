@@ -8,12 +8,82 @@ import (
 	"sort"
 
 	"github.com/endorses/lippycat/api/gen/management"
+	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/voip/capturepolicy"
 	"github.com/google/gopacket"
 	"google.golang.org/protobuf/proto"
 )
 
 const unfilteredSelection = "\x00unfiltered"
+
+// CurrentLocalSelection evaluates only lifetimes retained by the original
+// contribution. It never rematches bytes against newly published predicates.
+func (af *ApplicationFilter) CurrentLocalSelection(proof *pipeline.LocalSelectionProof) (bool, []string, []string) {
+	if proof == nil {
+		return false, nil, nil
+	}
+	af.mu.RLock()
+	defer af.mu.RUnlock()
+	if !af.policyPublished {
+		return false, nil, nil
+	}
+	current := func(id string, token [32]byte) bool {
+		if token == ([32]byte{}) {
+			return false
+		}
+		if id == unfilteredSelection {
+			return af.allowsUnfilteredLocked() && token == af.unfilteredSelectionFingerprint
+		}
+		value, exists := af.selectionFingerprints[id]
+		return exists && value == token
+	}
+	var direct, inherited []string
+	selected := false
+	for id, token := range proof.Direct {
+		if current(id, token) {
+			selected = true
+			if id != unfilteredSelection {
+				direct = append(direct, id)
+			}
+		}
+	}
+	sort.Strings(direct)
+	if len(proof.Owners) == 0 {
+		return selected, direct, nil
+	}
+	for _, owner := range proof.Owners {
+		matched := false
+		for id, token := range owner {
+			if current(id, token) {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return selected, direct, nil
+		}
+	}
+	for id, token := range proof.Owners[0] {
+		if id == unfilteredSelection || !current(id, token) {
+			continue
+		}
+		if own, ok := proof.Direct[id]; ok && own == token {
+			continue
+		}
+		coversAll := true
+		for _, owner := range proof.Owners[1:] {
+			if own, ok := owner[id]; !ok || own != token {
+				coversAll = false
+				break
+			}
+		}
+		if coversAll {
+			inherited = append(inherited, id)
+		}
+	}
+	sort.Strings(inherited)
+	return true, direct, inherited
+}
 
 func (af *ApplicationFilter) updateSelectionFingerprintsLocked(filters []*management.Filter) {
 	previousDefinitions := af.selectionDefinitions
@@ -71,9 +141,18 @@ func (af *ApplicationFilter) updateUnfilteredSelectionLocked() {
 }
 
 func (af *ApplicationFilter) MatchPacketWithSelectionProof(packet gopacket.Packet) (bool, []string, capturepolicy.FilterSelectionProof) {
+	return af.matchPacketWithSelectionProof(packet, packetMatchFull)
+}
+
+// MatchPacketLevelWithSelectionProof captures only media-safe packet predicates.
+func (af *ApplicationFilter) MatchPacketLevelWithSelectionProof(packet gopacket.Packet) (bool, []string, capturepolicy.FilterSelectionProof) {
+	return af.matchPacketWithSelectionProof(packet, packetMatchMedia)
+}
+
+func (af *ApplicationFilter) matchPacketWithSelectionProof(packet gopacket.Packet, scope packetMatchScope) (bool, []string, capturepolicy.FilterSelectionProof) {
 	af.mu.RLock()
 	defer af.mu.RUnlock()
-	matched, ids := af.matchPacketLocked(packet, packetMatchFull, true)
+	matched, ids := af.matchPacketLocked(packet, scope, true)
 	if !matched {
 		return false, ids, nil
 	}

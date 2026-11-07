@@ -481,6 +481,7 @@ Hunter nodes capture packets at the network edge and forward them to a processor
 | `hunter.capture.snaplen`                | integer  | `262144`                          | Captured bytes per packet; range `1..1048576`, unsupported backend requests fail.                          |
 | `hunter.bpf_filter`                     | string   | `""`                              | BPF filter expression for kernel-level packet filtering. See [BPF Filter Reference](bpf-reference.md).     |
 | `hunter.buffer_size`                    | integer  | `10000`                           | Internal packet buffer size (number of packets).                                                           |
+| `hunter.capture_payload_bytes` | uint64 | `67108864` | Positive retained capture input payload bytes, shared across all sources. Regular share is `floor(3 × total / 4)`; SIP uses the whole pool. Does not bound output, collectors or process RSS. |
 | `hunter.sip_buffer_size`                | integer  | `0`                               | SIP priority-lane capacity; `0` automatically matches `hunter.buffer_size`.                                |
 | `hunter.batch_size`                     | integer  | `64`                              | Number of packets per gRPC batch to the processor.                                                         |
 | `hunter.batch_timeout_ms`               | integer  | `100`                             | Maximum time in ms to wait before sending an incomplete batch.                                             |
@@ -834,6 +835,7 @@ Tap combines local capture with processor capabilities. See [Standalone Mode wit
 | `tap.offline.files` | list | `[]` | Ordered literal file paths; preserves duplicates. Flag `--read-file`, environment `LIPPYCAT_TAP_OFFLINE_FILES` (CSV). |
 | `tap.bpf_filter`               | string   | `""`      | BPF filter expression.                                                                                    |
 | `tap.buffer_size`              | integer  | `10000`   | Internal packet buffer size.                                                                              |
+| `tap.capture_payload_bytes` | uint64 | `67108864` | Positive retained capture input payload bytes, shared across all sources. Regular share is `floor(3 × total / 4)`; SIP uses the whole pool. Does not bound output, collectors or process RSS. |
 | `tap.sip_buffer_size`          | integer  | `0`       | SIP priority-lane capacity; `0` automatically matches `tap.buffer_size`.                                  |
 | `tap.batch_size`               | integer  | `100`     | Packet batch size for internal processing.                                                                |
 | `tap.batch_timeout_ms`         | integer  | `100`     | Batch timeout in milliseconds.                                                                            |

@@ -29,6 +29,7 @@ type PacketInfo struct {
 	// ObservationScope retains supplied local capture identity. It grants no
 	// selection authority and does not change correlation domains on its own.
 	ObservationScope  observationscope.Scope
+	inputPayload      *inputPayloadLease  // input-only ownership, stripped at merged handoff
 	queuedTCP         *queuedTCPFlow      // internal regular-lane ordering marker
 	drainBarrier      *packetDrainBarrier // internal consumer-acknowledged control marker
 	RADIUS            *radius.Observation
@@ -120,6 +121,7 @@ func ResetESPConfigCache() {
 }
 
 type PacketBuffer struct {
+	inputPayload      *inputPayloadPool
 	ch                chan PacketInfo
 	sipCh             chan PacketInfo // High-priority channel for SIP packets
 	mergedCh          chan PacketInfo // Merged output channel (prioritizes SIP)
@@ -202,6 +204,7 @@ func newPacketBufferWithRuntime(ctx context.Context, config PacketBufferConfig, 
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	pb := &PacketBuffer{
+		inputPayload:  newInputPayloadPool(resolved.InputPayloadBytes),
 		ch:            make(chan PacketInfo, resolved.RegularCapacity),
 		sipCh:         make(chan PacketInfo, resolved.SIPCapacity),
 		mergedCh:      make(chan PacketInfo, resolved.OutputCapacity),
@@ -223,7 +226,10 @@ func newPacketBufferWithRuntime(ctx context.Context, config PacketBufferConfig, 
 		"regular_capacity", resolved.RegularCapacity,
 		"sip_capacity", resolved.SIPCapacity,
 		"output_capacity", resolved.OutputCapacity,
-		"aggregate_capacity", resolved.RegularCapacity+resolved.SIPCapacity+resolved.OutputCapacity)
+		"aggregate_capacity", resolved.RegularCapacity+resolved.SIPCapacity+resolved.OutputCapacity,
+		"input_payload_limit_bytes", resolved.InputPayloadBytes,
+		"regular_input_payload_limit_bytes", resolved.RegularPayloadBytes,
+		"payload_scope", "input admission, lanes and merger in-flight; excludes output and collectors")
 
 	return pb, nil
 }
@@ -233,6 +239,7 @@ func newPacketBufferWithRuntime(ctx context.Context, config PacketBufferConfig, 
 func (pb *PacketBuffer) mergeChannels() {
 	defer pb.mergerWg.Done()
 	defer close(pb.mergedCh)
+	defer pb.releaseAbandonedInputPayloads()
 
 	for {
 		// Control requests use the same merger as both input lanes. Admission is
@@ -330,7 +337,7 @@ func (pb *PacketBuffer) SetPauseFn(fn func() bool) {
 	pb.pauseFn = fn
 }
 
-func (pb *PacketBuffer) Send(pkt PacketInfo) bool {
+func (pb *PacketBuffer) Send(pkt PacketInfo) (accepted bool) {
 	// Fast path: check pause state first (skip packet if paused)
 	pb.pauseMu.RLock()
 	pauseFn := pb.pauseFn
@@ -369,6 +376,25 @@ func (pb *PacketBuffer) Send(pkt PacketInfo) bool {
 
 	// Fast SIP detection - route SIP to priority channel
 	isSIP := pb.isSIPPacketInfo(pkt)
+	var reserveErr error
+	pkt, reserveErr = pb.reserveInputPayload(context.Background(), pkt, false, false)
+	if reserveErr != nil {
+		if pb.sendUnavailable(context.Background()) == nil {
+			if isSIP {
+				pb.incrementCounter(&pb.sipClassified)
+				pb.incrementCounter(&pb.sipDropped)
+			} else {
+				pb.incrementCounter(&pb.dropped)
+			}
+			pb.reportBufferPressure(false)
+		}
+		return false
+	}
+	defer func() {
+		if !accepted {
+			pkt.releaseInputPayload()
+		}
+	}()
 
 	if isSIP {
 		pb.incrementCounter(&pb.sipClassified)
@@ -533,7 +559,7 @@ func (pb *PacketBuffer) GetDropped() int64 {
 // Snapshot samples all lane gauges and cumulative counters once. Channel
 // lengths are approximate under concurrent send/receive operations.
 func (pb *PacketBuffer) Snapshot() PacketBufferSnapshot {
-	return PacketBufferSnapshot{
+	snapshot := PacketBufferSnapshot{
 		RegularLength:     len(pb.ch),
 		RegularCapacity:   cap(pb.ch),
 		SIPLength:         len(pb.sipCh),
@@ -547,6 +573,8 @@ func (pb *PacketBuffer) Snapshot() PacketBufferSnapshot {
 		SIPDropped:        atomic.LoadInt64(&pb.sipDropped),
 		CountersSaturated: atomic.LoadUint32(&pb.countersSaturated) != 0,
 	}
+	pb.applyInputPayloadSnapshot(&snapshot)
+	return snapshot
 }
 
 func (pb *PacketBuffer) reportBufferPressure(final bool) {
@@ -599,6 +627,7 @@ func (pb *PacketBuffer) Close() {
 
 	// Always wait for merger goroutine to finish (it will close mergedCh)
 	pb.mergerWg.Wait()
+	pb.releaseAbandonedInputPayloads()
 	pb.tcpOrderMu.Lock()
 	clear(pb.tcpRegular)
 	pb.tcpOrderMu.Unlock()
@@ -1564,6 +1593,8 @@ func captureFromPreparedReader(ctx context.Context, iface pcaptypes.PcapInterfac
 						}
 						fields = append(fields, admissionHeartbeatFields(snapshot.MediaAdmission)...)
 						fields = append(fields, defaultSIPIPPairHeartbeatFields()...)
+						inputPayload := buffer.Snapshot()
+						fields = append(fields, "input_payload_bytes", inputPayload.InputPayloadBytes, "regular_input_payload_bytes", inputPayload.RegularInputPayloadBytes, "input_payload_limit_bytes", inputPayload.InputPayloadByteLimit, "regular_input_payload_limit_bytes", inputPayload.RegularInputPayloadByteLimit, "payload_scope", "retained input only; excludes output and collectors")
 						fields = append(fields, buffer.heartbeatFields()...)
 						logger.Info("Capture heartbeat", fields...)
 					}

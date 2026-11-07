@@ -98,6 +98,7 @@ func (s *retainedSize) byteValues(values [][]byte) {
 func (s *retainedSize) references(refs []AttributionReference) {
 	s.items(len(refs), unsafe.Sizeof(AttributionReference{}))
 	for _, ref := range refs {
+		s.bytes(len(ref.LocalFilterID))
 		s.bytes(len(ref.CriterionGroupID))
 		s.bytes(len(ref.TaskID))
 		s.scope(ref.Scope)
@@ -177,6 +178,7 @@ func retainedReferences(refs []AttributionReference) []AttributionReference {
 	result := retainedSlice(refs)
 	for i := range result {
 		r := &result[i]
+		r.LocalFilterID = strings.Clone(r.LocalFilterID)
 		r.CriterionGroupID = strings.Clone(r.CriterionGroupID)
 		r.TaskID = strings.Clone(r.TaskID)
 		r.Scope = retainedScope(r.Scope)

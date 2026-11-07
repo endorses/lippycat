@@ -31,7 +31,15 @@ func (f *radiusSourceFilter) MatchRADIUSObservation(o *radius.Observation) (bool
 	if err != nil || !ok {
 		return false, nil, nil
 	}
+	ref.LocalFilterID, ref.LocalFilterLifetime = "user", [32]byte{1}
 	return true, []string{"user"}, []radius.AttributionReference{ref}
+}
+
+func (*radiusSourceFilter) CurrentLocalSelection(proof *pipeline.LocalSelectionProof) (bool, []string, []string) {
+	if proof != nil && proof.Direct["user"] == ([32]byte{1}) {
+		return true, []string{"user"}, nil
+	}
+	return false, nil, nil
 }
 func (f *radiusSourceFilter) RADIUSEvidenceCurrent(r radius.AttributionReference) bool {
 	return f.predicate.CurrentReference(r)

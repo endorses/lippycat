@@ -279,6 +279,7 @@ func (h *HunterForwardHandler) handleObservedSIPMessage(sipMessage []byte, event
 	if directMatch && h.bufferMgr != nil {
 		h.bufferMgr.StoreMatchedSelection(callID, directFilterIDs, selectionProof)
 	}
+	freezeHunterLocalSelection(envelope, h.bufferMgr, callID, selectionProof)
 	result, method := analysis.SIP, analysis.SIP.Method
 	if method == "MESSAGE" || result.CSeqMethod == "MESSAGE" {
 		freezeSMSSelection(envelope, h.appFilter, h.bufferMgr, pkt.Packet, callID, directMatch, selectionProof, false)

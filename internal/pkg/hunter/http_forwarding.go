@@ -36,6 +36,17 @@ func (h *Hunter) forwardSelectedHTTPPacket(info capture.PacketInfo, metadata *da
 		}
 	}
 	return h.forwardRetainedPacket(info, metadata, func(env *pipeline.PacketEnvelope) bool {
+		env.LocalSelection = &pipeline.LocalSelectionProof{Direct: pipeline.SelectionTokenSet(selection.direct), Owners: make([]pipeline.SelectionTokenSet, len(selection.owners))}
+		for i, owner := range selection.owners {
+			env.LocalSelection.Owners[i] = pipeline.SelectionTokenSet(owner)
+		}
+		env.LocalSelection = env.LocalSelection.Clone()
+		if selection.unfiltered != ([32]byte{}) {
+			if env.LocalSelection.Direct == nil {
+				env.LocalSelection.Direct = make(pipeline.SelectionTokenSet)
+			}
+			env.LocalSelection.Direct[unfilteredSelection] = selection.unfiltered
+		}
 		if h.applicationFilter == nil || guard != nil && !guard() {
 			return false
 		}

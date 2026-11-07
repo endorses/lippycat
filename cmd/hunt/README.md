@@ -351,7 +351,13 @@ All hunter commands resolve `LIPPYCAT_VOIP_PATTERN_ALGORITHM`, then YAML `voip.p
 
 Every hunter command rejects explicit `LIPPYCAT_VOIP_PATTERN_BUFFER_MB` and `voip.pattern_buffer_mb` settings; `hunt voip` also rejects explicit `--pattern-buffer-mb`. This includes the old default `64`, because pattern-memory budget enforcement is not implemented. Omit this setting; the legacy omitted default does not enforce a memory bound. Sniff and tap pattern controls retain their current behavior.
 
-**Disk Buffer (Nuclear-Proof Resilience):**
+### Retained capture input bytes
+
+Hunter and tap each default to one `67108864`-byte retained capture input pool, shared across every configured source in that buffer generation. Set YAML `hunter.capture_payload_bytes` or `tap.capture_payload_bytes`, or the corresponding exact environment variable `LIPPYCAT_HUNTER_CAPTURE_PAYLOAD_BYTES` or `LIPPYCAT_TAP_CAPTURE_PAYLOAD_BYTES`. Environment overrides YAML; values must be positive unsigned decimal byte counts within the unsigned 64-bit range. Explicit zero, negative, malformed and wrongly typed values are rejected before debug listeners, capture or stores. There is no dedicated CLI flag. Zero in typed hunter/tap embedding configuration selects the default; a standalone shared packet buffer retains its legacy unbounded-byte behavior when its byte limit is omitted.
+
+Regular input may occupy at most `floor(3 × total / 4)` bytes, while SIP-priority input may use the whole shared pool. A SIP packet routed or demoted to the regular lane uses the regular share. Each reserved input keeps one byte reservation while waiting for a lane, through its input lane and the merger’s pending handoff; entering the merged output releases that input reservation. Oversized input cannot be admitted. Existing packet-slot capacities still apply. Buffer snapshots report actual input usage and limits in bytes separately from packet-slot occupancy. Before byte admission, a blocked caller still owns its current record outside the pool. This budget does not bound backend read buffers, unadmitted caller records, merged output, downstream collectors, reassembly state, kernel buffers or total process memory.
+
+**Disk Overflow Buffer:**
 
 - `--disk-buffer` - Enable disk overflow buffer for extended disconnections
 - `--disk-buffer-dir` - Directory for buffer files (default: /var/tmp/lippycat-buffer)
@@ -783,6 +789,10 @@ Reliable raw delivery accepts an exact repeat of the most recently committed sig
 
 In best-effort packet mode, the legacy disk overflow buffer is available to every hunter protocol. Reliable raw delivery rejects this buffer and uses its own retained store; the event spool remains separate.
 
+Best-effort memory and disk queues retain the original local selecting lifetimes until final send admission. Revoked IDs are removed; a packet with no surviving original alternative is discarded. Equivalent renewals preserve selection, but removing and re-adding a rule cannot restore old evidence. Signed capture grants and the configured SIP-all source policy retain their separate authority checks. Reliable committed records keep their immutable receipt and replay contract.
+
+The best-effort overflow buffer belongs to its current process owner. Startup discards earlier batch files; this buffer does not provide restart recovery. Replay requires the original local admission sidecar, bound to the exact stored bytes and packet count. Missing or changed ordinary selection evidence fails closed. Use the separate reliable packet or event stores for their documented restart guarantees.
+
 For the disk directory, an explicit `--disk-buffer-dir` overrides `LIPPYCAT_HUNTER_DISK_BUFFER_DIR`, then selected YAML `hunter.disk_buffer.dir`, then `/var/tmp/lippycat-buffer`. The selected value must be a nonempty string without a NUL byte. Spaces in paths are preserved; values are not trimmed. A selected wrong type, empty string or NUL byte is rejected before debug listeners, stores or capture start. A valid higher-priority value can override an invalid lower-priority value.
 
 When enabled, hunters buffer packets to disk when the memory queue is full (during extended disconnections):
@@ -799,9 +809,9 @@ lc hunt --processor processor:55555 \
 - Memory queue holds ~64K packets (1000 batches × 64 packets)
 - When memory queue is full, batches overflow to disk
 - Disk buffer can hold millions of packets (1GB ≈ 15M packets)
-- Automatic refill: When connection restored, disk batches feed back to memory queue
+- The sender drains older memory batches before the disk backlog
 - FIFO ordering: Oldest packets sent first
-- Graceful degradation: If disk is full, oldest batches are dropped
+- A full disk buffer refuses new batches without deleting admitted ones
 
 **Use Cases:**
 

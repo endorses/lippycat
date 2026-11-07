@@ -5,6 +5,8 @@ package forwarding
 import (
 	"context"
 	"errors"
+	"slices"
+	"sort"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -25,6 +27,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/radius"
 	"github.com/endorses/lippycat/internal/pkg/types"
 	"github.com/endorses/lippycat/internal/pkg/voip"
+	"github.com/endorses/lippycat/internal/pkg/voip/capturepolicy"
 	"github.com/google/gopacket"
 )
 
@@ -120,6 +123,12 @@ type PacketBufferProvider interface {
 
 // Config contains forwarding configuration
 type Config struct {
+	// SignallingSelectionToken identifies explicit startup SIP-all authority.
+	// It is local-only and must never be recreated from transported metadata.
+	SignallingSelectionToken [32]byte
+	// ValidateRemoteSignalling consults the one current capture-policy owner;
+	// the per-packet argument contains frozen original dialog selection only.
+	ValidateRemoteSignalling func(*pipeline.PacketEnvelope, *pipeline.RemoteSignallingSelection) bool
 	// LearnedCapture proposes independently authorized selections before ordinary
 	// packet filters; nil results continue the ordinary path.
 	LearnedCapture func(capture.PacketInfo) (*pipeline.PacketEnvelope, error)
@@ -553,6 +562,7 @@ func (m *Manager) ForwardPackets(wg *sync.WaitGroup) {
 
 				// Track matched filter IDs for LI correlation
 				var matchedFilterIDs []string
+				var localSelection *pipeline.LocalSelectionProof
 
 				if boundary, ok := m.packetBufferProv.(interface{ CaptureBoundary() time.Time }); ok {
 					at := boundary.CaptureBoundary()
@@ -593,7 +603,15 @@ func (m *Manager) ForwardPackets(wg *sync.WaitGroup) {
 				} else if m.applicationFilter != nil {
 					// Fall back to application-layer filter if no custom processor
 					// Use MatchPacketWithIDs to get filter IDs for LI correlation
-					matched, filterIDs := m.applicationFilter.MatchPacketWithIDs(pktInfo.Packet)
+					var matched bool
+					var filterIDs []string
+					if matcher, ok := m.applicationFilter.(capturepolicy.SelectionProofMatcher); ok {
+						var proof capturepolicy.FilterSelectionProof
+						matched, filterIDs, proof = matcher.MatchPacketWithSelectionProof(pktInfo.Packet)
+						localSelection = (&pipeline.LocalSelectionProof{Direct: pipeline.SelectionTokenSet(proof)}).Clone()
+					} else {
+						matched, filterIDs = m.applicationFilter.MatchPacketWithIDs(pktInfo.Packet)
+					}
 					if !matched && !radiusSelected {
 						// Packet didn't match application filter - skip it
 						return
@@ -604,10 +622,12 @@ func (m *Manager) ForwardPackets(wg *sync.WaitGroup) {
 				}
 
 				envelope := convertPacket(pktInfo, matchedFilterIDs)
+				envelope.LocalSelection = localSelection
 				if m.config.ObservationDomain != nil {
 					envelope.Source.ObservationDomain, envelope.Source.ObservationDomainKnown = m.config.ObservationDomain(pktInfo.Interface)
 				}
 				envelope.RADIUS = radiusObservation
+				captureRADIUSSelection(envelope)
 				metadata := protocolmeta.Enrich(pktInfo.Packet, nil, m.config.IncludeHTTPHeaders)
 
 				// Add DNS metadata if DNS processor is set
@@ -671,7 +691,7 @@ func (m *Manager) SendBatch() {
 			m.statsCollector.IncrementDropped(1)
 			continue
 		}
-		if !m.validCaptureEvidence(envelope) {
+		if !m.admitLocalSelection(envelope) {
 			m.statsCollector.IncrementDropped(1)
 			continue
 		}
@@ -899,7 +919,11 @@ func (m *Manager) writeBatchToDisk(batch *pipeline.PacketBatch) {
 		m.recordBatchQueueRefusal(uint64(len(batch.Packets)))
 		return
 	}
-	if err := m.diskBuffer.Write(wireBatch); err != nil {
+	selection := make([]*pipeline.LocalSelectionProof, len(batch.Packets))
+	for i, envelope := range batch.Packets {
+		selection[i] = envelope.LocalSelection
+	}
+	if err := m.diskBuffer.WriteWithSelection(wireBatch, selection); err != nil {
 		logger.Warn("Batch queue and disk buffer full, dropping batch",
 			"sequence", batch.Sequence, "packets", len(batch.Packets), "error", err)
 		m.recordBatchQueueRefusal(uint64(len(batch.Packets)))
@@ -991,7 +1015,7 @@ func (m *Manager) sendQueuedBatches(diskCheckChan <-chan time.Time) {
 				continue
 			}
 			m.overflowMu.Lock()
-			wireBatch, settled, err := m.diskBuffer.ReadWithOutcome()
+			wireBatch, selection, settled, err := m.diskBuffer.ReadWithSelection()
 			m.statsCollector.IncrementDropped(settled.PacketProducts)
 			if settled.UnknownRecords != 0 {
 				logger.Warn("Discarded disk buffer records with unknown packet-product count", "records", settled.UnknownRecords)
@@ -1005,6 +1029,11 @@ func (m *Manager) sendQueuedBatches(diskCheckChan <-chan time.Time) {
 				m.diskBacklog = false
 			} else {
 				batch, err = m.decodeDiskBatch(wireBatch)
+				if err == nil && len(selection) == len(batch.Packets) {
+					for i, envelope := range batch.Packets {
+						envelope.LocalSelection = selection[i]
+					}
+				}
 				if err != nil {
 					logger.Error("Failed to normalize disk-buffered batch", "error", err)
 					m.statsCollector.IncrementDropped(uint64(len(wireBatch.Packets)))
@@ -1029,6 +1058,26 @@ func (m *Manager) sendBatch(batch *pipeline.PacketBatch) bool {
 		logger.Warn("Stream not available, dropping batch",
 			"sequence", batch.Sequence)
 		m.statsCollector.IncrementDropped(uint64(len(batch.Packets)))
+		return true
+	}
+	// Data-flow and pacing waits precede this admission. Serialize the final
+	// ordinary lifetime intersection with policy publication, then release the
+	// fence before encoding or blocking transport I/O. A publication ordered
+	// afterward cannot retroactively revoke an already admitted send.
+	m.processingMu.Lock()
+	hadPackets := len(batch.Packets) != 0
+	kept := batch.Packets[:0]
+	for _, envelope := range batch.Packets {
+		if !m.admitLocalSelection(envelope) {
+			m.statsCollector.IncrementDropped(1)
+			continue
+		}
+		kept = append(kept, envelope)
+	}
+	clear(batch.Packets[len(kept):])
+	batch.Packets = kept
+	m.processingMu.Unlock()
+	if hadPackets && len(batch.Packets) == 0 {
 		return true
 	}
 
@@ -1064,6 +1113,123 @@ func (m *Manager) sendBatch(batch *pipeline.PacketBatch) bool {
 	logger.Debug("Sent packet batch", "sequence", batch.Sequence, "packets", len(batch.Packets))
 	m.statsCollector.IncrementForwarded(uint64(len(batch.Packets)))
 	return true
+}
+
+type localSelectionMatcher interface {
+	CurrentLocalSelection(*pipeline.LocalSelectionProof) (bool, []string, []string)
+}
+
+func (m *Manager) admitLocalSelection(envelope *pipeline.PacketEnvelope) bool {
+	if pipeline.ValidateCaptureEvidence(envelope) != nil {
+		return false
+	}
+	// A manager without an application matcher retains its existing explicit
+	// pass-through contract. Production hunters install the initialized-policy
+	// owner even for empty/absent policy; this never bypasses that owner's deny.
+	if m.applicationFilter == nil {
+		return m.validCaptureEvidence(envelope)
+	}
+	// Signed capture artifacts have their independent authority validator;
+	// ordinary local evidence is neither a replacement nor a server grant.
+	if envelope.LocalSelection == nil {
+		return (len(envelope.CaptureSelectionProof) != 0 || envelope.LearnedCaptureEvidence != nil) && m.validCaptureEvidence(envelope)
+	}
+	selected := len(envelope.CaptureSelectionProof) != 0 || envelope.LearnedCaptureEvidence != nil || envelope.LocalSelection.SourcePolicy != ([32]byte{}) && envelope.LocalSelection.SourcePolicy == m.config.SignallingSelectionToken
+	var direct, inherited []string
+	if matcher, ok := m.applicationFilter.(localSelectionMatcher); ok {
+		ordinary, directIDs, inheritedIDs := matcher.CurrentLocalSelection(envelope.LocalSelection)
+		selected = selected || ordinary
+		direct, inherited = directIDs, inheritedIDs
+	}
+	if len(envelope.CaptureSelectionProof) != 0 || envelope.LearnedCaptureEvidence != nil {
+		// This branch's immutable artifact must pass the independent validator
+		// below, including inherited attribution. Preserve that attribution;
+		// ordinary direct claims still require their original local lifetimes.
+		inherited = append(append([]string(nil), inherited...), envelope.InheritedMatchedFilterIDs...)
+		sort.Strings(inherited)
+		inherited = slices.Compact(inherited)
+	}
+	if remote := envelope.LocalSelection.RemoteSignalling; remote != nil && m.config.ValidateRemoteSignalling != nil && m.config.ValidateRemoteSignalling(envelope, remote) {
+		selected = true
+		inherited = append(inherited, remote.InheritedFilterIDs...)
+		sort.Strings(inherited)
+		inherited = slices.Compact(inherited)
+	}
+	selected = m.trimRADIUSSelection(envelope) || selected
+	if !selected {
+		return false
+	}
+	envelope.DirectMatchedFilterIDs, envelope.InheritedMatchedFilterIDs = direct, inherited
+	ids := make(map[string]bool, len(direct)+len(inherited))
+	for _, id := range direct {
+		ids[id] = true
+	}
+	for _, id := range inherited {
+		ids[id] = true
+	}
+	envelope.MatchedFilterIDs = envelope.MatchedFilterIDs[:0]
+	for id := range ids {
+		envelope.MatchedFilterIDs = append(envelope.MatchedFilterIDs, id)
+	}
+	sort.Strings(envelope.MatchedFilterIDs)
+	// The authority owner checks only surviving ordinary claims. Invalid
+	// artifacts still fail the entire packet, independently of local alternatives.
+	return m.validCaptureEvidence(envelope)
+}
+
+func captureRADIUSSelection(envelope *pipeline.PacketEnvelope) {
+	if envelope.RADIUS == nil {
+		return
+	}
+	if envelope.LocalSelection == nil {
+		envelope.LocalSelection = &pipeline.LocalSelectionProof{}
+	}
+	proofs := func(refs []radius.AttributionReference) []pipeline.SelectionTokenSet {
+		out := make([]pipeline.SelectionTokenSet, len(refs))
+		for i, ref := range refs {
+			if ref.LocalFilterID != "" && ref.LocalFilterLifetime != ([32]byte{}) {
+				out[i] = pipeline.SelectionTokenSet{ref.LocalFilterID: ref.LocalFilterLifetime}
+			}
+		}
+		return out
+	}
+	envelope.LocalSelection.RADIUSDirect = proofs(envelope.RADIUS.Direct)
+	envelope.LocalSelection.RADIUSInherited = proofs(envelope.RADIUS.Inherited)
+}
+
+func (m *Manager) trimRADIUSSelection(envelope *pipeline.PacketEnvelope) bool {
+	if envelope.RADIUS == nil || envelope.LocalSelection == nil {
+		return false
+	}
+	matcher, _ := m.applicationFilter.(localSelectionMatcher)
+	trim := func(refs []radius.AttributionReference, proofs []pipeline.SelectionTokenSet) ([]radius.AttributionReference, []pipeline.SelectionTokenSet) {
+		var kept []radius.AttributionReference
+		var keptProofs []pipeline.SelectionTokenSet
+		for i, ref := range refs {
+			var proof pipeline.SelectionTokenSet
+			if i < len(proofs) {
+				proof = proofs[i]
+			}
+			valid := false
+			if ref.TaskID != "" {
+				valid = m.config.RADIUSMatcher != nil && m.config.RADIUSMatcher.RADIUSEvidenceCurrent(ref)
+			} else if matcher != nil && len(proof) != 0 {
+				valid, _, _ = matcher.CurrentLocalSelection(&pipeline.LocalSelectionProof{Direct: proof})
+			}
+			if valid {
+				kept = append(kept, ref)
+				keptProofs = append(keptProofs, proof)
+			}
+		}
+		return kept, keptProofs
+	}
+	observation := *envelope.RADIUS
+	proof := *envelope.LocalSelection
+	observation.Direct, proof.RADIUSDirect = trim(observation.Direct, proof.RADIUSDirect)
+	observation.Inherited, proof.RADIUSInherited = trim(observation.Inherited, proof.RADIUSInherited)
+	envelope.RADIUS = &observation
+	envelope.LocalSelection = &proof
+	return len(observation.Direct) != 0 || len(observation.Inherited) != 0
 }
 
 func (m *Manager) signalDisconnect() {
@@ -1172,7 +1338,13 @@ func (m *Manager) AddObservedPacket(envelope *pipeline.PacketEnvelope) (bool, er
 		m.statsCollector.IncrementDropped(1)
 		return false, ErrCaptureProvenance
 	}
-	if !m.validCaptureEvidence(envelope) {
+	valid := false
+	if envelope.LocalSelection != nil {
+		valid = m.admitLocalSelection(envelope)
+	} else {
+		valid = m.validCaptureEvidence(envelope)
+	}
+	if !valid {
 		m.statsCollector.IncrementDropped(1)
 		return false, ErrCaptureProvenance
 	}

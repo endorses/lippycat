@@ -268,6 +268,11 @@ var tapSnaplenSetting = cmdutil.CountSetting{Key: "tap.capture.snaplen", Flag: "
 
 func tapSourceConfigChecked(config processor.Config, effectiveBPF string, protocol protocolcatalog.Spec) (source.LocalSourceConfig, error) {
 	sourceConfig := tapSourceConfig(config, effectiveBPF, protocol)
+	payloadBytes, err := resolveTapCapturePayload(viper.GetViper())
+	if err != nil {
+		return source.LocalSourceConfig{}, err
+	}
+	sourceConfig.CapturePayloadBytes = payloadBytes
 	files, err := tapOfflineSettings.Resolve(viper.GetViper(), filterStoreFlags)
 	if err != nil {
 		return source.LocalSourceConfig{}, err

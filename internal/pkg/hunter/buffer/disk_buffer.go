@@ -3,6 +3,7 @@
 package buffer
 
 import (
+	"crypto/sha256"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/logger"
+	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/signedwire"
 	"google.golang.org/protobuf/proto"
 )
@@ -66,7 +68,12 @@ func openBufferWriter(filename string) (bufferWriter, error) {
 	return os.OpenFile(filename, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0600)
 }
 
-type admittedRecord struct{ packets, bytes uint64 }
+type admittedRecord struct {
+	packets, bytes   uint64
+	selectionVersion uint8
+	payloadHash      [32]byte
+	selection        []*pipeline.LocalSelectionProof
+}
 
 func saturatedAdd(a, b uint64) uint64 {
 	if math.MaxUint64-a < b {
@@ -121,6 +128,12 @@ func New(config Config) (*DiskOverflowBuffer, error) {
 
 // Write admits one complete batch. Failed writes never enter the custody ledger.
 func (b *DiskOverflowBuffer) Write(batch *data.PacketBatch) error {
+	return b.WriteWithSelection(batch, nil)
+}
+
+// WriteWithSelection binds local-only evidence to the exact stored protobuf.
+// This sidecar exists only for this buffer owner; startup discards old files.
+func (b *DiskOverflowBuffer) WriteWithSelection(batch *data.PacketBatch, selection []*pipeline.LocalSelectionProof) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.closed {
@@ -131,6 +144,9 @@ func (b *DiskOverflowBuffer) Write(batch *data.PacketBatch) error {
 	}
 	if batch == nil {
 		return fmt.Errorf("nil disk buffer batch")
+	}
+	if selection != nil && len(selection) != len(batch.Packets) {
+		return fmt.Errorf("local selection count differs from packet count")
 	}
 	pbData, err := proto.Marshal(batch)
 	if err != nil {
@@ -187,7 +203,11 @@ func (b *DiskOverflowBuffer) Write(batch *data.PacketBatch) error {
 		return fmt.Errorf("write buffer file: %w", errors.Join(err, removeErr))
 	}
 	b.writeSequence++
-	b.admitted[sequence] = admittedRecord{uint64(len(batch.Packets)), needed}
+	owned := make([]*pipeline.LocalSelectionProof, len(selection))
+	for i, proof := range selection {
+		owned[i] = proof.Clone()
+	}
+	b.admitted[sequence] = admittedRecord{packets: uint64(len(batch.Packets)), bytes: needed, selectionVersion: 1, payloadHash: sha256.Sum256(pbData), selection: owned}
 	newSize := b.currentSize.Add(needed)
 	b.totalWrites.Add(1)
 	if newSize > b.peakDiskBytes.Load() {
@@ -209,6 +229,18 @@ func (b *DiskOverflowBuffer) Read() (*data.PacketBatch, error) {
 // ReadWithOutcome transfers one batch or settles one unreadable record. It never
 // recursively locks, and failed removals cannot cause a record to be counted twice.
 func (b *DiskOverflowBuffer) ReadWithOutcome() (*data.PacketBatch, Settlement, error) {
+	return b.readWithOutcome(nil)
+}
+
+// ReadWithSelection transfers hash-bound owner-local evidence separately from
+// transport claims. Nil entries carry no ordinary selection authority.
+func (b *DiskOverflowBuffer) ReadWithSelection() (*data.PacketBatch, []*pipeline.LocalSelectionProof, Settlement, error) {
+	var selection []*pipeline.LocalSelectionProof
+	batch, settled, err := b.readWithOutcome(&selection)
+	return batch, selection, settled, err
+}
+
+func (b *DiskOverflowBuffer) readWithOutcome(selection *[]*pipeline.LocalSelectionProof) (*data.PacketBatch, Settlement, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.closed {
@@ -249,6 +281,9 @@ func (b *DiskOverflowBuffer) ReadWithOutcome() (*data.PacketBatch, Settlement, e
 			} else {
 				payload := make([]byte, length)
 				_, err = io.ReadFull(f, payload)
+				if err == nil && known && record.selectionVersion != 0 && (record.selectionVersion != 1 || sha256.Sum256(payload) != record.payloadHash) {
+					err = fmt.Errorf("local admission evidence does not match stored batch")
+				}
 				if err == nil {
 					err = signedwire.Validate(payload, batch.ProtoReflect().Descriptor())
 				}
@@ -302,6 +337,9 @@ func (b *DiskOverflowBuffer) ReadWithOutcome() (*data.PacketBatch, Settlement, e
 		return nil, settlement, fmt.Errorf("read buffer file %s: %w", filename, err)
 	}
 	b.totalReads.Add(1)
+	if selection != nil && record.selectionVersion == 1 && len(record.selection) == len(batch.Packets) {
+		*selection = record.selection
+	}
 	return &batch, Settlement{}, nil
 }
 

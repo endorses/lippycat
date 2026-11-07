@@ -38,19 +38,20 @@ type Manager struct {
 	radiusBoundary     atomic.Int64
 	activeCaptureEpoch atomic.Pointer[string]
 	// Configuration
-	hunterID         string
-	offlineValidated bool
-	offlineFiles     []string
-	interfaces       []string
-	baseFilter       string
-	bufferSize       int
-	sipPriority      capture.SIPPriorityConfig
-	sipBufferSize    int
-	processorAddr    string // Legacy processor address (for automatic port exclusion)
-	processors       []failover.Endpoint
-	processorPeersMu sync.RWMutex
-	processorPeers   map[string][]netip.Addr
-	resolveProcessor func(context.Context, string) ([]netip.Addr, error)
+	hunterID            string
+	offlineValidated    bool
+	offlineFiles        []string
+	interfaces          []string
+	baseFilter          string
+	capturePayloadBytes uint64
+	bufferSize          int
+	sipPriority         capture.SIPPriorityConfig
+	sipBufferSize       int
+	processorAddr       string // Legacy processor address (for automatic port exclusion)
+	processors          []failover.Endpoint
+	processorPeersMu    sync.RWMutex
+	processorPeers      map[string][]netip.Addr
+	resolveProcessor    func(context.Context, string) ([]netip.Addr, error)
 
 	// Packet buffer (shared with forwarding)
 	packetBuffer *capture.PacketBuffer
@@ -81,37 +82,42 @@ type Config struct {
 	IPv6Defrag            capture.IPv6DefragConfig
 	FilterInstaller       capture.FilterInstaller
 	// CaptureInterfaces optionally supplies capture devices for embedding/tests.
-	CaptureInterfaces func() []pcaptypes.PcapInterface
-	RADIUSPorts       []uint16
-	OfflineFiles      []string // One finite argument-order pass; requires HunterID.
-	Interfaces        []string // Network interfaces to capture on
-	BaseFilter        string   // Base BPF filter
-	BufferSize        int      // Packet buffer size
-	SIPPriority       capture.SIPPriorityConfig
-	SIPBufferSize     int    // SIP priority buffer size (0 = match BufferSize)
-	ProcessorAddr     string // Processor address (for automatic port exclusion)
-	Processors        []failover.Endpoint
-	ResolveProcessor  func(context.Context, string) ([]netip.Addr, error)
+	CaptureInterfaces   func() []pcaptypes.PcapInterface
+	RADIUSPorts         []uint16
+	OfflineFiles        []string // One finite argument-order pass; requires HunterID.
+	Interfaces          []string // Network interfaces to capture on
+	BaseFilter          string   // Base BPF filter
+	CapturePayloadBytes uint64
+	BufferSize          int // Packet buffer size
+	SIPPriority         capture.SIPPriorityConfig
+	SIPBufferSize       int    // SIP priority buffer size (0 = match BufferSize)
+	ProcessorAddr       string // Processor address (for automatic port exclusion)
+	Processors          []failover.Endpoint
+	ResolveProcessor    func(context.Context, string) ([]netip.Addr, error)
 }
 
 // New creates a new capture manager
 func New(config Config, mainCtx context.Context) *Manager {
+	if config.CapturePayloadBytes == 0 {
+		config.CapturePayloadBytes = capture.DefaultInputPayloadBytes
+	}
 	m := &Manager{
-		captureOptions:    (capture.CaptureOptions{OnOriginalRecord: config.OnOriginalRecord, SourceNodeID: config.HunterID, Snaplen: config.Snaplen, Promiscuous: config.Promiscuous, ReadTimeoutMS: config.ReadTimeoutMS, ESPConfig: config.ESPConfig, ReassembleIPFragments: config.ReassembleIPFragments, IPv4Defrag: config.IPv4Defrag, IPv6Defrag: config.IPv6Defrag, FilterInstaller: config.FilterInstaller}).Clone(),
-		captureInterfaces: config.CaptureInterfaces,
-		onTerminalError:   config.OnTerminalError,
-		hunterID:          config.HunterID,
-		interfaces:        append([]string(nil), config.Interfaces...),
-		offlineFiles:      append([]string(nil), config.OfflineFiles...),
-		baseFilter:        config.BaseFilter,
-		bufferSize:        config.BufferSize,
-		sipBufferSize:     config.SIPBufferSize,
-		sipPriority:       config.SIPPriority.Clone(),
-		processorAddr:     config.ProcessorAddr,
-		processors:        append([]failover.Endpoint(nil), config.Processors...),
-		mainCtx:           mainCtx,
-		processorPeers:    make(map[string][]netip.Addr),
-		resolveProcessor:  config.ResolveProcessor,
+		captureOptions:      (capture.CaptureOptions{OnOriginalRecord: config.OnOriginalRecord, SourceNodeID: config.HunterID, Snaplen: config.Snaplen, Promiscuous: config.Promiscuous, ReadTimeoutMS: config.ReadTimeoutMS, ESPConfig: config.ESPConfig, ReassembleIPFragments: config.ReassembleIPFragments, IPv4Defrag: config.IPv4Defrag, IPv6Defrag: config.IPv6Defrag, FilterInstaller: config.FilterInstaller}).Clone(),
+		captureInterfaces:   config.CaptureInterfaces,
+		onTerminalError:     config.OnTerminalError,
+		hunterID:            config.HunterID,
+		interfaces:          append([]string(nil), config.Interfaces...),
+		offlineFiles:        append([]string(nil), config.OfflineFiles...),
+		baseFilter:          config.BaseFilter,
+		bufferSize:          config.BufferSize,
+		capturePayloadBytes: config.CapturePayloadBytes,
+		sipBufferSize:       config.SIPBufferSize,
+		sipPriority:         config.SIPPriority.Clone(),
+		processorAddr:       config.ProcessorAddr,
+		processors:          append([]failover.Endpoint(nil), config.Processors...),
+		mainCtx:             mainCtx,
+		processorPeers:      make(map[string][]netip.Addr),
+		resolveProcessor:    config.ResolveProcessor,
 	}
 	if m.resolveProcessor == nil {
 		m.resolveProcessor = func(ctx context.Context, host string) ([]netip.Addr, error) {
@@ -295,7 +301,7 @@ func (m *Manager) prepareBuffer() error {
 	if m.packetBuffer != nil {
 		return nil
 	}
-	buffer, err := capture.NewPacketBufferWithConfig(m.mainCtx, capture.PacketBufferConfig{RegularCapacity: m.bufferSize, SIPCapacity: m.sipBufferSize, SIPPriority: m.sipPriority})
+	buffer, err := capture.NewPacketBufferWithConfig(m.mainCtx, capture.PacketBufferConfig{RegularCapacity: m.bufferSize, SIPCapacity: m.sipBufferSize, SIPPriority: m.sipPriority, InputPayloadBytes: m.capturePayloadBytes})
 	if err != nil {
 		return fmt.Errorf("create packet buffer: %w", err)
 	}

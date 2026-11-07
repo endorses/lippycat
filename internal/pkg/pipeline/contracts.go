@@ -112,6 +112,9 @@ type PacketEnvelope struct {
 	// CurrentCaptureSelection rechecks ephemeral selection at producer acceptance.
 	// It is local-only and is never decoded from a transport metadata claim.
 	CurrentCaptureSelection func() bool
+	// LocalSelection owns original ordinary selecting lifetimes independently
+	// of callback reservations. Sealing releases callbacks, never these values.
+	LocalSelection *LocalSelectionProof `json:"-" yaml:"-"`
 	// ReleaseCaptureSelection releases reservations retained by the local
 	// selection callback. Admission transfers this responsibility to the
 	// producer, including rejection. It runs once after the final selection

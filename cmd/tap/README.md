@@ -261,6 +261,12 @@ sudo lc tap tls --no-filter-policy allow -i eth0 \
 
 ## Command Flags
 
+## Retained capture input bytes
+
+Hunter and tap each default to one `67108864`-byte retained capture input pool, shared across every configured source in that buffer generation. Set YAML `hunter.capture_payload_bytes` or `tap.capture_payload_bytes`, or the corresponding exact environment variable `LIPPYCAT_HUNTER_CAPTURE_PAYLOAD_BYTES` or `LIPPYCAT_TAP_CAPTURE_PAYLOAD_BYTES`. Environment overrides YAML; values must be positive unsigned decimal byte counts within the unsigned 64-bit range. Explicit zero, negative, malformed and wrongly typed values are rejected before debug listeners, capture or stores. There is no dedicated CLI flag. Zero in typed hunter/tap embedding configuration selects the default; a standalone shared packet buffer retains its legacy unbounded-byte behavior when its byte limit is omitted.
+
+Regular input may occupy at most `floor(3 × total / 4)` bytes, while SIP-priority input may use the whole shared pool. A SIP packet routed or demoted to the regular lane uses the regular share. Each reserved input keeps one byte reservation while waiting for a lane, through its input lane and the merger’s pending handoff; entering the merged output releases that input reservation. Oversized input cannot be admitted. Existing packet-slot capacities still apply. Buffer snapshots report actual input usage and limits in bytes separately from packet-slot occupancy. Before byte admission, a blocked caller still owns its current record outside the pool. This budget does not bound backend read buffers, unadmitted caller records, merged output, downstream collectors, reassembly state, kernel buffers or total process memory.
+
 ### Capture Configuration
 
 - `-i, --interface` - Network interfaces to capture (comma-separated, default: `any`)

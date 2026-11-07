@@ -100,6 +100,7 @@ type Config struct {
 	ReadTimeoutMS        *int // Optional requested libpcap read timeout in milliseconds; zero selects 200.
 	ESPConfig            *capture.OfflineESPConfig
 	BPFFilter            string
+	CapturePayloadBytes  uint64 // Retained capture INPUT payload bytes, shared across sources.
 	BufferSize           int
 	SIPPriority          capture.SIPPriorityConfig
 	SIPBufferSize        int
@@ -150,23 +151,24 @@ type Config struct {
 
 // Hunter represents a hunter node
 type Hunter struct {
-	lifecycleMu           sync.Mutex
-	lifecycleStarted      bool
-	lifecycleRunning      bool
-	lifecycleCloseDone    chan struct{}
-	lifecycleCloseErr     error
-	mediaRules            *hunterMediaRules
-	packetReplay          atomic.Uint64
-	packetSpool           *packetspool.Spool
-	packetDelivery        *packetforwarding.DeliveryCounters
-	packetReceiptVerifier *packetreceipt.Verifier
-	packetProducer        *forwarding.Manager
-	eventAnalysisStarted  atomic.Bool // initial event policy has no analysis consumer before accepted event mode
-	packetPacer           *pacing.Limiter
-	radiusProcessor       *radius.CaptureProcessor // capture-lifetime owner; transports borrow it
-	radiusCloseOnce       sync.Once
-	config                Config
-	detectorLimits        detector.Limits
+	signallingSelectionToken [32]byte
+	lifecycleMu              sync.Mutex
+	lifecycleStarted         bool
+	lifecycleRunning         bool
+	lifecycleCloseDone       chan struct{}
+	lifecycleCloseErr        error
+	mediaRules               *hunterMediaRules
+	packetReplay             atomic.Uint64
+	packetSpool              *packetspool.Spool
+	packetDelivery           *packetforwarding.DeliveryCounters
+	packetReceiptVerifier    *packetreceipt.Verifier
+	packetProducer           *forwarding.Manager
+	eventAnalysisStarted     atomic.Bool // initial event policy has no analysis consumer before accepted event mode
+	packetPacer              *pacing.Limiter
+	radiusProcessor          *radius.CaptureProcessor // capture-lifetime owner; transports borrow it
+	radiusCloseOnce          sync.Once
+	config                   Config
+	detectorLimits           detector.Limits
 
 	// Managers
 	captureManager    *huntercapture.Manager
@@ -361,6 +363,7 @@ func New(config Config) (*Hunter, error) {
 		Interfaces:            config.Interfaces,
 		BaseFilter:            config.BPFFilter,
 		BufferSize:            config.BufferSize,
+		CapturePayloadBytes:   config.CapturePayloadBytes,
 		SIPBufferSize:         config.SIPBufferSize,
 		SIPPriority:           config.SIPPriority,
 		ProcessorAddr:         config.ProcessorAddr,
@@ -386,6 +389,9 @@ func New(config Config) (*Hunter, error) {
 		batchQueueSize:       batchQueueSize,
 	}
 
+	if config.VoIPSignallingPolicy == "all" {
+		h.signallingSelectionToken = newSelectionLifetime()
+	}
 	if config.MediaAdmission != nil {
 		h.statsCollector.SetMediaAdmissionProvider(config.MediaAdmission)
 	}
@@ -522,6 +528,7 @@ func (h *Hunter) Start(ctx context.Context) (runErr error) {
 	}()
 
 	logger.Info("Hunter starting", "hunter_id", h.config.HunterID)
+	logger.Info("Capture input payload configuration", "limit_bytes", h.config.CapturePayloadBytes, "scope", "retained-capture-input", "units", "bytes")
 	timeoutDiagnostic := h.CaptureReadTimeoutDiagnostics()
 	logger.Info("Capture read timeout configuration", "requested_ms", timeoutDiagnostic.RequestedMS, "effective_configured_ms", timeoutDiagnostic.EffectiveConfiguredMS, "units", timeoutDiagnostic.Units, "scope", timeoutDiagnostic.Scope, "status", timeoutDiagnostic.Status)
 	if err := h.validateFiniteProcessor(); err != nil {
@@ -1558,6 +1565,10 @@ func (h *Hunter) ForwardPacketWithCaptureSelectionProof(packet gopacket.Packet, 
 // ForwardPacketInfoWithCaptureSelectionProof retains original file-record facts
 // when asynchronous protocol processing forwards a selected capture product.
 func (h *Hunter) ForwardPacketInfoWithCaptureSelectionProof(info capture.PacketInfo, metadata *data.PacketMetadata, directFilterIDs, inheritedFilterIDs []string, proof []byte, selectionCurrent func() bool) error {
+	return h.forwardPacketInfoWithLocalSelection(info, metadata, directFilterIDs, inheritedFilterIDs, proof, selectionCurrent, nil)
+}
+
+func (h *Hunter) forwardPacketInfoWithLocalSelection(info capture.PacketInfo, metadata *data.PacketMetadata, directFilterIDs, inheritedFilterIDs []string, proof []byte, selectionCurrent func() bool, local *pipeline.LocalSelectionProof) error {
 	if info.Packet == nil {
 		return fmt.Errorf("cannot forward nil packet")
 	}
@@ -1585,6 +1596,7 @@ func (h *Hunter) ForwardPacketInfoWithCaptureSelectionProof(info capture.PacketI
 
 	envelope := h.convertPacket(info)
 	envelope.CurrentCaptureSelection = selectionCurrent
+	envelope.LocalSelection = local.Clone()
 	envelope.CaptureSelectionProof = append([]byte(nil), proof...)
 	envelope.Stages = envelope.Stages | stages
 	envelope.Metadata = encodedMetadata

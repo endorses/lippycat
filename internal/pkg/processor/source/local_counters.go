@@ -1,0 +1,73 @@
+package source
+
+import (
+	"sync/atomic"
+
+	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/counterutil"
+)
+
+// localCounterSnapshot is shared by source status and batch publication. The
+// counter barrier excludes native updates while the cumulative observation is
+// built. Queue lengths remain approximate instantaneous gauges.
+func (s *LocalSource) localCounterSnapshot() Stats {
+	s.captureTelemetryMu.Lock()
+	defer s.captureTelemetryMu.Unlock()
+	s.stats.counterMu.Lock()
+	defer s.stats.counterMu.Unlock()
+	observed := s.observeCaptureLocked(s.packetBuffer.Load())
+	st := s.stats.snapshotLocked()
+	st.CaptureBufferRegularDrops = s.stats.captureRegular.Load()
+	st.CaptureBufferSIPDrops = s.stats.captureSIP.Load()
+	st.CaptureBufferSIPDemotions = s.stats.captureDemoted.Load()
+	st.PacketsDropped = s.stats.sum(st.CaptureBufferRegularDrops, st.CaptureBufferSIPDrops, st.BatchChannelDrops, st.RetirementDiscards)
+	st.CountersSaturated = s.stats.countersSaturated.Load()
+	st.CaptureBufferRegularLen = uint64(observed.RegularLength)
+	st.CaptureBufferRegularCapacity = uint64(observed.RegularCapacity)
+	st.CaptureBufferSIPLen = uint64(observed.SIPLength)
+	st.CaptureBufferSIPCapacity = uint64(observed.SIPCapacity)
+	st.CaptureBufferOutputLen = uint64(observed.OutputLength)
+	st.CaptureBufferOutputCapacity = uint64(observed.OutputCapacity)
+	return st
+}
+
+// At most one old buffer is retained; no historical generation map grows with
+// policy changes. Capture owners join producers before replacing a buffer.
+// Both captureTelemetryMu and stats.counterMu must be held exclusively.
+func (s *LocalSource) observeCaptureLocked(buffer *capture.PacketBuffer) capture.PacketBufferSnapshot {
+	if s.captureObserved != nil && s.captureObserved != buffer {
+		s.accumulateCaptureLocked(capture.ObserveBuffer(s.captureObserved))
+		s.captureLast = capture.BufferObservation{}
+	}
+	s.captureObserved = buffer
+	current := capture.ObserveBuffer(buffer)
+	if buffer != nil {
+		s.accumulateCaptureLocked(current)
+	}
+	return current.Queue
+}
+
+func (s *LocalSource) accumulateCaptureLocked(current capture.BufferObservation) {
+	if current.Saturated {
+		s.stats.countersSaturated.Store(true)
+	}
+	for _, pair := range []struct {
+		current, previous uint64
+		total             *atomic.Uint64
+	}{
+		{current.RegularDropped, s.captureLast.RegularDropped, &s.stats.captureRegular},
+		{current.SIPDropped, s.captureLast.SIPDropped, &s.stats.captureSIP},
+		{current.SIPDemoted, s.captureLast.SIPDemoted, &s.stats.captureDemoted},
+	} {
+		if pair.current >= pair.previous {
+			counterutil.Add(pair.total, pair.current-pair.previous, &s.stats.countersSaturated)
+		} else {
+			s.stats.countersSaturated.Store(true)
+		}
+	}
+	s.captureLast = current
+}
+
+// MarkCountersSaturated carries overflow in a processor's scoped native-source
+// projection back to its owner, so later status and batch snapshots stay sticky.
+func (s *LocalSource) MarkCountersSaturated() { s.stats.countersSaturated.Store(true) }

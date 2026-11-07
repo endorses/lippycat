@@ -316,19 +316,18 @@ type LocalSource struct {
 	// captureTelemetryMu makes retiring one buffer and publishing its replacement
 	// atomic to Stats()/batch snapshots. PacketBuffer counters are per-buffer;
 	// retired totals preserve the longer-lived PacketSource counter contract.
-	captureTelemetryMu    sync.RWMutex
-	retiredRegularDropped int64
-	retiredSIPDropped     int64
-	retiredSIPDemoted     int64
-	captureCtx            context.Context
-	captureCancel         context.CancelFunc
-	captureDone           chan struct{}
-	batchingDone          chan struct{}
-	boundaryMu            sync.Mutex
-	captureLinks          []layers.LinkType // Confirmed live link types, protected by mu.
-	captureError          chan error
-	offlineErrorMu        sync.Mutex
-	offlineError          error
+	captureTelemetryMu sync.RWMutex
+	captureObserved    *capture.PacketBuffer
+	captureLast        capture.BufferObservation
+	captureCtx         context.Context
+	captureCancel      context.CancelFunc
+	captureDone        chan struct{}
+	batchingDone       chan struct{}
+	boundaryMu         sync.Mutex
+	captureLinks       []layers.LinkType // Confirmed live link types, protected by mu.
+	captureError       chan error
+	offlineErrorMu     sync.Mutex
+	offlineError       error
 
 	// Batching
 	publicationMu sync.Mutex // Finite batch sequence/publication order, never held during completion callbacks.
@@ -511,7 +510,7 @@ func NewLocalSource(cfg LocalSourceConfig) *LocalSource {
 		config:                  cfg,
 		currentBatch:            make([]*pipeline.PacketEnvelope, 0, cfg.BatchSize),
 		batches:                 make(chan *PacketBatch, cfg.BatchBuffer),
-		stats:                   NewAtomicStats(),
+		stats:                   newLocalAtomicStats(),
 		callFilterCache:         newCallFilterCache(cfg.CallFilterCacheSize),
 		selectionPolicy:         callregistry.StickySelectionPolicy{},
 		captureError:            make(chan error, 1),
@@ -776,7 +775,7 @@ func (s *LocalSource) Start(ctx context.Context) (result error) {
 		s.mu.Unlock()
 		return fmt.Errorf("start local capture: %w", err)
 	}
-	s.packetBuffer.Store(packetBuffer)
+	s.replacePacketBuffer(nil, packetBuffer)
 
 	logger.Info("LocalSource starting",
 		"interfaces", s.config.Interfaces,
@@ -1453,12 +1452,10 @@ func (s *LocalSource) publishBatch() func() {
 		envelope.Source.BatchSequence = s.batchSeq
 		envelope.Source.BatchTimestamp = batchTime
 	}
-	captureSnapshot := s.captureBufferSnapshot()
-	regularDrops := uint64(captureSnapshot.RegularDropped) // #nosec G115 -- counters cannot be negative
-	sipDrops := uint64(captureSnapshot.SIPDropped)         // #nosec G115 -- counters cannot be negative
-	batchDrops := s.stats.packetsDropped.Load()
-	retirementDiscards := s.stats.retirementDiscards.Load()
-	batchQueueRefusedPacketProducts := s.stats.batchQueueRefusedPacketProducts.Load()
+	counts := s.localCounterSnapshot()
+	retirementDiscards := counts.RetirementDiscards
+	batchQueueRefusedPacketProducts := counts.BatchQueueRefusedPacketProducts
+	saturated := counts.CountersSaturated
 	batch := &PacketBatch{
 		SignedCapturePolicy: append([]byte(nil), s.currentBatchSignedCapturePolicy...),
 		RADIUSSourceTrusted: true,
@@ -1469,21 +1466,22 @@ func (s *LocalSource) publishBatch() func() {
 		Sequence:            s.batchSeq,
 		TimestampNs:         batchTime.UnixNano(),
 		Stats: &data.BatchStats{
-			TotalCaptured:                   s.stats.packetsCaptured.Load(),
-			FilteredMatched:                 s.stats.packetsForwarded.Load(),
-			Dropped:                         regularDrops + sipDrops + batchDrops + retirementDiscards,
-			CaptureBufferRegularDrops:       regularDrops,
-			CaptureBufferSipDrops:           sipDrops,
-			CaptureBufferSipDemotions:       uint64(captureSnapshot.SIPDemoted), // #nosec G115 -- counters cannot be negative
-			BatchChannelDrops:               batchDrops,
+			CounterEpoch: counts.CounterEpoch, CountersSaturated: &saturated,
+			TotalCaptured:                   counts.PacketsCaptured,
+			FilteredMatched:                 counts.PacketsForwarded,
+			Dropped:                         counts.PacketsDropped,
+			CaptureBufferRegularDrops:       counts.CaptureBufferRegularDrops,
+			CaptureBufferSipDrops:           counts.CaptureBufferSIPDrops,
+			CaptureBufferSipDemotions:       counts.CaptureBufferSIPDemotions,
+			BatchChannelDrops:               counts.BatchChannelDrops,
 			BatchQueueRefusedPacketProducts: &batchQueueRefusedPacketProducts,
 			RetirementDiscards:              &retirementDiscards,
-			CaptureBufferRegularLen:         uint64(captureSnapshot.RegularLength),   // #nosec G115 -- channel lengths cannot be negative
-			CaptureBufferRegularCapacity:    uint64(captureSnapshot.RegularCapacity), // #nosec G115 -- channel capacities cannot be negative
-			CaptureBufferSipLen:             uint64(captureSnapshot.SIPLength),       // #nosec G115 -- channel lengths cannot be negative
-			CaptureBufferSipCapacity:        uint64(captureSnapshot.SIPCapacity),     // #nosec G115 -- channel capacities cannot be negative
-			CaptureBufferOutputLen:          uint64(captureSnapshot.OutputLength),    // #nosec G115 -- channel lengths cannot be negative
-			CaptureBufferOutputCapacity:     uint64(captureSnapshot.OutputCapacity),  // #nosec G115 -- channel capacities cannot be negative
+			CaptureBufferRegularLen:         counts.CaptureBufferRegularLen,
+			CaptureBufferRegularCapacity:    counts.CaptureBufferRegularCapacity,
+			CaptureBufferSipLen:             counts.CaptureBufferSIPLen,
+			CaptureBufferSipCapacity:        counts.CaptureBufferSIPCapacity,
+			CaptureBufferOutputLen:          counts.CaptureBufferOutputLen,
+			CaptureBufferOutputCapacity:     counts.CaptureBufferOutputCapacity,
 		},
 		AfterProcess: s.currentBatchAfterProcess,
 	}
@@ -1571,20 +1569,8 @@ func (s *LocalSource) Batches() <-chan *PacketBatch {
 
 // Stats returns current capture statistics.
 func (s *LocalSource) Stats() Stats {
-	st := s.stats.Snapshot()
+	st := s.localCounterSnapshot()
 	tcpTelemetry := s.tcpStreamTelemetry()
-	captureSnapshot := s.captureBufferSnapshot()
-	st.CaptureBufferRegularDrops = uint64(captureSnapshot.RegularDropped)     // #nosec G115 -- counters cannot be negative
-	st.CaptureBufferSIPDrops = uint64(captureSnapshot.SIPDropped)             // #nosec G115 -- counters cannot be negative
-	st.CaptureBufferSIPDemotions = uint64(captureSnapshot.SIPDemoted)         // #nosec G115 -- counters cannot be negative
-	st.CaptureBufferRegularLen = uint64(captureSnapshot.RegularLength)        // #nosec G115 -- channel lengths cannot be negative
-	st.CaptureBufferRegularCapacity = uint64(captureSnapshot.RegularCapacity) // #nosec G115 -- channel capacities cannot be negative
-	st.CaptureBufferSIPLen = uint64(captureSnapshot.SIPLength)                // #nosec G115 -- channel lengths cannot be negative
-	st.CaptureBufferSIPCapacity = uint64(captureSnapshot.SIPCapacity)         // #nosec G115 -- channel capacities cannot be negative
-	st.CaptureBufferOutputLen = uint64(captureSnapshot.OutputLength)          // #nosec G115 -- channel lengths cannot be negative
-	st.CaptureBufferOutputCapacity = uint64(captureSnapshot.OutputCapacity)   // #nosec G115 -- channel capacities cannot be negative
-	st.BatchChannelDrops = s.stats.packetsDropped.Load()
-	st.PacketsDropped = st.CaptureBufferRegularDrops + st.CaptureBufferSIPDrops + st.BatchChannelDrops + st.RetirementDiscards
 	st.TCPEstablishedIdleRetentions = tcpTelemetry.EstablishedIdleRetentions
 	st.TCPPreRearmDiscardedChunks = tcpTelemetry.PreRearmDiscardedChunks
 	st.TCPRearmRejectedChunks = tcpTelemetry.RearmRejectedChunks
@@ -1596,48 +1582,19 @@ func (s *LocalSource) Stats() Stats {
 	return st
 }
 
-func (s *LocalSource) captureBufferSnapshot() capture.PacketBufferSnapshot {
-	s.captureTelemetryMu.RLock()
-	defer s.captureTelemetryMu.RUnlock()
-
-	var snapshot capture.PacketBufferSnapshot
-	if pb := s.packetBuffer.Load(); pb != nil {
-		snapshot = pb.Snapshot()
-	}
-	snapshot.RegularDropped += s.retiredRegularDropped
-	snapshot.SIPDropped += s.retiredSIPDropped
-	snapshot.SIPDemoted += s.retiredSIPDemoted
-	return snapshot
-}
-
-// replacePacketBuffer retires the old buffer's cumulative counters and makes
-// the replacement visible as one telemetry transition. Queue gauges and
-// capacities always describe the current buffer generation.
+// replacePacketBuffer is called only after the old producers are joined. A
+// final observation transfers its tail into the same source collector lifetime.
 func (s *LocalSource) replacePacketBuffer(old, replacement *capture.PacketBuffer) {
 	s.captureTelemetryMu.Lock()
 	defer s.captureTelemetryMu.Unlock()
-	if old != nil {
-		snapshot := old.Snapshot()
-		s.retiredRegularDropped += snapshot.RegularDropped
-		s.retiredSIPDropped += snapshot.SIPDropped
-		s.retiredSIPDemoted += snapshot.SIPDemoted
-	}
+	s.stats.counterMu.Lock()
+	defer s.stats.counterMu.Unlock()
+	s.observeCaptureLocked(old)
 	s.packetBuffer.Store(replacement)
+	s.observeCaptureLocked(replacement)
 }
 
-func (s *LocalSource) captureBufferRegularDrops() uint64 {
-	return uint64(s.captureBufferSnapshot().RegularDropped) // #nosec G115 -- counters cannot be negative
-}
-
-func (s *LocalSource) captureBufferSIPDrops() uint64 {
-	return uint64(s.captureBufferSnapshot().SIPDropped) // #nosec G115 -- counters cannot be negative
-}
-
-// droppedTotal returns capture buffer drops, legacy local rejections, and finite retirement discards.
-func (s *LocalSource) droppedTotal() uint64 {
-	snapshot := s.captureBufferSnapshot()
-	return uint64(snapshot.RegularDropped+snapshot.SIPDropped) + s.stats.packetsDropped.Load() + s.stats.retirementDiscards.Load() // #nosec G115 -- counters cannot be negative
-}
+func (s *LocalSource) droppedTotal() uint64 { return s.localCounterSnapshot().PacketsDropped }
 
 // SourceID returns the source identifier for this local capture.
 // Returns "{ProcessorID}-local" if ProcessorID is configured, otherwise "local".

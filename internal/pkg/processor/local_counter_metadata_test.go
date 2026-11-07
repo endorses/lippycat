@@ -3,16 +3,36 @@
 package processor
 
 import (
+	"math"
+	"path/filepath"
 	"testing"
 
+	"github.com/endorses/lippycat/internal/pkg/eventanalysis"
 	"github.com/endorses/lippycat/internal/pkg/processor/source"
 	"github.com/stretchr/testify/require"
 )
 
-func TestVirtualHunterDoesNotInventUnsupportedCounterMetadata(t *testing.T) {
-	p := &Processor{packetSource: source.NewLocalSource(source.DefaultLocalSourceConfig()), config: Config{ProcessorID: "tap"}, sessionOutputManager: newSessionOutputManager(nil, nil)}
+func TestVirtualHunterUsesNativeCounterLifetimeAndOptionalSaturation(t *testing.T) {
+	local := source.NewLocalSource(source.LocalSourceConfig{OfflineFiles: []string{filepath.Join(t.TempDir(), "unopened.pcap")}})
+	// Exercise the normal early-failure cleanup without ever opening a device.
+	t.Cleanup(func() { require.Error(t, local.Start(t.Context())) })
+	p := &Processor{packetSource: local, config: Config{ProcessorID: "tap"}, sessionOutputManager: newSessionOutputManager(nil, nil)}
 	hunter := p.SynthesizeVirtualHunter()
-	require.NotNil(t, hunter.Stats)
-	require.Empty(t, hunter.Stats.CounterEpoch)
-	require.Nil(t, hunter.Stats.CountersSaturated, "an available local snapshot does not imply saturation was measured")
+	require.NotEmpty(t, hunter.Stats.CounterEpoch)
+	require.Equal(t, local.Stats().CounterEpoch, hunter.Stats.CounterEpoch)
+	require.NotNil(t, hunter.Stats.CountersSaturated)
+	require.False(t, hunter.Stats.GetCountersSaturated())
+	*hunter.Stats.CountersSaturated = true
+	require.False(t, p.SynthesizeVirtualHunter().Stats.GetCountersSaturated(), "projection cannot mutate source metadata")
+	p.finalEventStats = eventanalysis.Stats{Invalid: math.MaxUint64, Dropped: 1}
+	saturated := p.SynthesizeVirtualHunter().Stats
+	require.Equal(t, uint64(math.MaxUint64), saturated.AnalysisLosses)
+	require.True(t, saturated.GetCountersSaturated())
+	require.True(t, local.Stats().CountersSaturated)
+	p.finalEventStats = eventanalysis.Stats{}
+	require.True(t, p.SynthesizeVirtualHunter().Stats.GetCountersSaturated(), "source marker remains sticky across later smaller scoped observations")
+	p.packetSource = source.NewGRPCSource(source.GRPCSourceConfig{})
+	require.Nil(t, p.SynthesizeVirtualHunter(), "foreign receipt ownership must not acquire a fabricated virtual native epoch")
+	require.Empty(t, p.packetSource.Stats().CounterEpoch)
+	require.False(t, p.packetSource.Stats().CountersSaturatedKnown)
 }

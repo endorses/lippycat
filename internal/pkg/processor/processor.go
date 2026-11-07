@@ -40,6 +40,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/admissiontelemetry"
 	"github.com/endorses/lippycat/internal/pkg/auth"
 	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/counterutil"
 	"github.com/endorses/lippycat/internal/pkg/detector"
 	"github.com/endorses/lippycat/internal/pkg/detectortelemetry"
 	"github.com/endorses/lippycat/internal/pkg/dns"
@@ -1214,6 +1215,21 @@ func (p *Processor) SynthesizeVirtualHunter() *management.ConnectedHunter {
 	if p.upstreamEventRouter != nil {
 		upstreamLosses = p.upstreamEventRouter.Losses()
 	}
+	sum := func(values ...uint64) uint64 {
+		total, overflow := counterutil.Sum(values...)
+		if overflow {
+			localSource.MarkCountersSaturated()
+			stats.CountersSaturated = true
+		}
+		return total
+	}
+	captureLosses := sum(stats.PacketsDropped, upstreamLosses.Capture)
+	analysisLosses := sum(eventRuntimeStats.Invalid, eventRuntimeStats.Dropped, eventRuntimeStats.ReassemblyEvicted, eventRuntimeStats.ReassemblyRejected, eventRuntimeStats.ReassemblyAborts, upstreamLosses.Analysis)
+	queueLosses := sum(eventDispatcherStats.Dropped, eventDispatcherStats.SinkDropped, upstreamLosses.Queue)
+	var countersSaturated *bool
+	if stats.CountersSaturatedKnown {
+		countersSaturated = proto.Bool(stats.CountersSaturated)
+	}
 	hostname, err := os.Hostname()
 	if err != nil {
 		hostname = "localhost"
@@ -1260,6 +1276,7 @@ func (p *Processor) SynthesizeVirtualHunter() *management.ConnectedHunter {
 		ConnectedDurationSec: durationSec,
 		LastHeartbeatNs:      time.Now().UnixNano(),
 		Stats: &management.HunterStats{RtpEbpf: admissiontelemetry.ToProtoPointer(stats.MediaAdmission),
+			CounterEpoch: stats.CounterEpoch, CountersSaturated: countersSaturated,
 			PacketsCaptured: stats.PacketsCaptured,
 			// Local capture has no forwarding hop, so matched == forwarded.
 			PacketsMatched:                  stats.PacketsForwarded,
@@ -1288,9 +1305,9 @@ func (p *Processor) SynthesizeVirtualHunter() *management.ConnectedHunter {
 			RtpOwnershipUnresolved:          stats.RTPOwnershipUnresolved,
 			RtpOwnershipAmbiguous:           stats.RTPOwnershipAmbiguous,
 			IdentityInheritanceSuppressed:   stats.IdentityInheritanceSuppressed,
-			CaptureLosses:                   stats.PacketsDropped + upstreamLosses.Capture,
-			AnalysisLosses:                  eventRuntimeStats.Invalid + eventRuntimeStats.Dropped + eventRuntimeStats.ReassemblyEvicted + eventRuntimeStats.ReassemblyRejected + eventRuntimeStats.ReassemblyAborts + upstreamLosses.Analysis,
-			QueueLosses:                     eventDispatcherStats.Dropped + eventDispatcherStats.SinkDropped + upstreamLosses.Queue,
+			CaptureLosses:                   captureLosses,
+			AnalysisLosses:                  analysisLosses,
+			QueueLosses:                     queueLosses,
 			UnsupportedKindLosses:           upstreamLosses.UnsupportedKind,
 			TransportLosses:                 upstreamLosses.Transport,
 			TcpEstablishedIdleRetentions:    stats.TCPEstablishedIdleRetentions,

@@ -6,13 +6,15 @@ package source
 
 import (
 	"context"
+	"crypto/rand"
 	"fmt"
-	"math"
+	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/callregistry"
+	"github.com/endorses/lippycat/internal/pkg/counterutil"
 	"github.com/endorses/lippycat/internal/pkg/mediaadmission"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
@@ -109,7 +111,10 @@ func (b *PacketBatch) RunAfterProcess() {
 
 // Stats contains packet source statistics.
 type Stats struct {
-	MediaAdmission *mediaadmission.Snapshot
+	CounterEpoch           string
+	CountersSaturated      bool
+	CountersSaturatedKnown bool
+	MediaAdmission         *mediaadmission.Snapshot
 	// PacketsCaptured counts original backend records for LocalSource, before
 	// transforms and queue admission. Synthetic reconstruction adds no records.
 	// GRPCSource instead counts packets received from remote producers.
@@ -118,8 +123,8 @@ type Stats struct {
 	// PacketsForwarded is the number of packets that passed filtering and were batched
 	PacketsForwarded uint64
 
-	// PacketsDropped is the compatibility aggregate. It always equals
-	// CaptureBufferRegularDrops + CaptureBufferSIPDrops + BatchChannelDrops + RetirementDiscards.
+	// PacketsDropped is the saturating compatibility sum of capture-buffer
+	// regular/SIP drops, BatchChannelDrops and RetirementDiscards.
 	PacketsDropped uint64
 
 	// Named loss counters are packet counts, cumulative and monotonic for the
@@ -213,18 +218,22 @@ type TCPStreamTelemetry struct {
 // AtomicStats provides thread-safe access to Stats fields.
 // Use this for concurrent updates from packet processing goroutines.
 type AtomicStats struct {
-	packetsCaptured                 atomic.Uint64
-	packetsForwarded                atomic.Uint64
-	packetsDropped                  atomic.Uint64
-	batchQueueRefusedPacketProducts atomic.Uint64
-	retirementDiscards              atomic.Uint64
-	bytesReceived                   atomic.Uint64
-	batchesReceived                 atomic.Uint64
-	identityInheritanceSuppressed   atomic.Uint64
-	rtpOwnershipUnresolved          atomic.Uint64
-	rtpOwnershipAmbiguous           atomic.Uint64
-	lastPacketTime                  atomic.Int64 // Unix nano
-	startTime                       int64        // Set once at start
+	counterMu                                  sync.RWMutex
+	counterEpoch                               string
+	countersSaturated                          atomic.Bool
+	captureRegular, captureSIP, captureDemoted atomic.Uint64
+	packetsCaptured                            atomic.Uint64
+	packetsForwarded                           atomic.Uint64
+	packetsDropped                             atomic.Uint64
+	batchQueueRefusedPacketProducts            atomic.Uint64
+	retirementDiscards                         atomic.Uint64
+	bytesReceived                              atomic.Uint64
+	batchesReceived                            atomic.Uint64
+	identityInheritanceSuppressed              atomic.Uint64
+	rtpOwnershipUnresolved                     atomic.Uint64
+	rtpOwnershipAmbiguous                      atomic.Uint64
+	lastPacketTime                             atomic.Int64 // Unix nano
+	startTime                                  int64        // Set once at start
 
 	// System metrics (CPU/RAM)
 	systemMetrics atomic.Value // stores one immutable sysmetrics.Metrics snapshot
@@ -239,47 +248,64 @@ func NewAtomicStats() *AtomicStats {
 	return s
 }
 
+// Only native collectors own source-counter metadata. GRPC receipt counters
+// do not acquire a fabricated origin lifetime.
+func newLocalAtomicStats() *AtomicStats {
+	s := NewAtomicStats()
+	s.counterEpoch = rand.Text()
+	return s
+}
+
+func (s *AtomicStats) add(value *atomic.Uint64, count uint64) {
+	s.counterMu.RLock()
+	defer s.counterMu.RUnlock()
+	counterutil.Add(value, count, &s.countersSaturated)
+}
+
+func (s *AtomicStats) sum(values ...uint64) uint64 {
+	total, overflow := counterutil.Sum(values...)
+	if overflow {
+		s.countersSaturated.Store(true)
+	}
+	return total
+}
+
 // AddCaptured records one source observation: an original backend record for
 // LocalSource, or a received remote packet for GRPCSource (see Stats).
 func (s *AtomicStats) AddCaptured() {
-	s.packetsCaptured.Add(1)
+	s.add(&s.packetsCaptured, 1)
 	s.lastPacketTime.Store(time.Now().UnixNano())
 }
 
 // AddForwarded records a packet that passed filtering and was batched.
 func (s *AtomicStats) AddForwarded(bytes uint64) {
-	s.packetsForwarded.Add(1)
-	s.bytesReceived.Add(bytes)
+	s.counterMu.RLock()
+	defer s.counterMu.RUnlock()
+	counterutil.Add(&s.packetsForwarded, 1, &s.countersSaturated)
+	counterutil.Add(&s.bytesReceived, bytes, &s.countersSaturated)
 }
 
 // AddDropped records a dropped packet.
 func (s *AtomicStats) AddDropped(count uint64) {
-	s.packetsDropped.Add(count)
+	s.add(&s.packetsDropped, count)
 }
 
 // AddBatchQueueRefusedPacketProducts records a definitive full batch queue refusal.
-// The stage counter saturates; the legacy aggregate retains its existing semantics.
+// Both the stage counter and legacy aggregate saturate without changing units.
 func (s *AtomicStats) AddBatchQueueRefusedPacketProducts(count uint64) {
-	s.AddDropped(count)
-	for {
-		current := s.batchQueueRefusedPacketProducts.Load()
-		next := current + count
-		if count > math.MaxUint64-current {
-			next = math.MaxUint64
-		}
-		if s.batchQueueRefusedPacketProducts.CompareAndSwap(current, next) {
-			return
-		}
-	}
+	s.counterMu.RLock()
+	defer s.counterMu.RUnlock()
+	counterutil.Add(&s.packetsDropped, count, &s.countersSaturated)
+	counterutil.Add(&s.batchQueueRefusedPacketProducts, count, &s.countersSaturated)
 }
 
 // AddRetirementDiscards records packets abandoned by a canceled finite owner,
 // separately from the legacy batch-channel/local-rejection counter.
-func (s *AtomicStats) AddRetirementDiscards(count uint64) { s.retirementDiscards.Add(count) }
+func (s *AtomicStats) AddRetirementDiscards(count uint64) { s.add(&s.retirementDiscards, count) }
 
 // AddBatch records a received batch.
 func (s *AtomicStats) AddBatch() {
-	s.batchesReceived.Add(1)
+	s.add(&s.batchesReceived, 1)
 }
 
 // AddIdentityInheritanceSuppressed records a fail-closed media attribution.
@@ -305,6 +331,12 @@ func (s *AtomicStats) SetSystemMetrics(m sysmetrics.Metrics) {
 
 // Snapshot returns a copy of the current stats.
 func (s *AtomicStats) Snapshot() Stats {
+	s.counterMu.Lock()
+	defer s.counterMu.Unlock()
+	return s.snapshotLocked()
+}
+
+func (s *AtomicStats) snapshotLocked() Stats {
 	metrics := s.systemMetrics.Load().(sysmetrics.Metrics)
 	lastNano := s.lastPacketTime.Load()
 	var lastTime time.Time
@@ -314,10 +346,12 @@ func (s *AtomicStats) Snapshot() Stats {
 
 	legacyDrops := s.packetsDropped.Load()
 	retirementDiscards := s.retirementDiscards.Load()
+	dropped := s.sum(legacyDrops, retirementDiscards)
 	return Stats{
+		CounterEpoch: s.counterEpoch, CountersSaturated: s.countersSaturated.Load(), CountersSaturatedKnown: s.counterEpoch != "",
 		PacketsCaptured:                      s.packetsCaptured.Load(),
 		PacketsForwarded:                     s.packetsForwarded.Load(),
-		PacketsDropped:                       legacyDrops + retirementDiscards,
+		PacketsDropped:                       dropped,
 		RetirementDiscards:                   retirementDiscards,
 		BatchChannelDrops:                    legacyDrops,
 		BatchQueueRefusedPacketProducts:      s.batchQueueRefusedPacketProducts.Load(),

@@ -804,7 +804,7 @@ Primary modules: [policy signatures](../../internal/pkg/filterpolicy),
 [generated transport code](../../api/gen), and
 [processor ingress](../../internal/pkg/processor).
 
-- [ ] Define versioned canonical byte/signature vectors for policy, media grants and raw receipts, including the exact signed input/domain separation, ordering and unknown-field behavior.
+- [x] Define versioned canonical byte/signature vectors for policy, media grants and raw receipts, including the exact signed input/domain separation, ordering and unknown-field behavior.
 - [ ] Validate bounded raw signed bytes before lossy typed decoding: duplicate singular/map/oneof fields, nonminimal encodings, nested lengths, recursion, field counts and unknown content.
 - [ ] Enforce the policy envelope before allocation: 4 MiB, 10,000 filters, depth 32 and 100,000 traversed fields, with checked identifier/collection bounds. Retain stronger valid key/certificate checks.
 - [ ] Implement matching producer/verifier changes on hunter and processor, regenerate affected schemas with the project's tooling and explicitly negotiate/reject incompatible revisions.
@@ -7250,3 +7250,38 @@ overlay through an explicit make `GOFLAGS` argument, leaving existing event API
 drafts unmodified. Privileged live capture, CUDA link/runtime and native Windows
 checks are not claimed. Task-owned generation tools, overlays and verification
 files are cleaned after all sessions terminate; the shared Go cache is retained.
+
+### Signed input compatibility vectors
+
+Fixed independently assembled fixtures now cover policy versions 1 and 2, media
+proof v2 and raw receipt v1. Production encoders and Ed25519 signing/verifying
+paths match the exact expected input and signature bytes. Ordering and unknown
+field checks preserve current per-artifact behavior, including authenticated
+nested raw-loss unknowns. See [the signed wire contract](../signed-wire-vectors.md).
+No signed prefix, wire schema or durable representation changes in this increment.
+Raw pre-decode validation, negotiated producer/verifier compatibility and other
+phase 9 rows remain open. Qualification is recorded after combined checks below.
+
+### Native source counter continuity
+
+Native tap sources now create their own counter epoch before capture. A shared
+status/batch snapshot barrier preserves owned capture, selected-product, byte,
+batch, rejection and retirement observations. Additions and compatibility sums
+saturate with a sticky marker. A bounded buffer observer carries the quiesced
+old buffer's final tail across replacement without recounting it; queue gauges
+continue to describe the current buffer. Actual finite-input tests retain one
+original count per backend record and preserve historical batch metadata after
+later saturation. The virtual hunter projection carries the native epoch and
+optional marker, while foreign GRPC sources retain unknown metadata.
+
+See [native source counter scope](../native-source-counters.md). The broader
+counter rows remain open: independently recreated analysis, dispatch, routing,
+media, TCP and detector owners do not yet establish one source lifetime, loss
+taxonomy or common observation barrier. Saturating their final projected sum
+does not qualify every contributing counter's internal arithmetic.
+
+The signed-vector/native-counter increment passes the required
+`make GOFLAGS=-overlay=<draft-excluding-overlay> test build-matrix verify-no-li`
+gates. The affected `all,li` race suites pass for native source, processor,
+filter policy, raw receipts and legacy media wire compatibility. CUDA device
+qualification remains unexecuted; no additional full-plan closure is claimed.

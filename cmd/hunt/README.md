@@ -892,13 +892,17 @@ lc hunt --processor processor:55555 \
 
 ### GPU Acceleration
 
+GPU flags require a CUDA build. Generic and VoIP hunters in every build also accept `hunter.voip_filter.enabled`, `hunter.voip_filter.gpu_backend` and `hunter.voip_filter.gpu_batch_size` in the configuration file; `cpu-simd` works without CUDA. Other protocol subcommands reject explicit `hunter.voip_filter` settings.
+
+Backend names must be `auto`, `cuda`, `opencl` or `cpu-simd`. Invalid names and malformed settings fail before debug listeners, stores or capture start. Valid but unavailable backends retain CPU fallback. Interface names and TLS roots and certificate-key pairs are checked early; device availability remains a capture activation check.
+
 Enable GPU acceleration for VoIP pattern matching at the edge:
 
 ```bash
 # Auto-detect best backend
 lc hunt --enable-voip-filter --gpu-backend auto
 
-# Force CUDA (NVIDIA GPUs)
+# Request CUDA (NVIDIA GPUs)
 lc hunt --enable-voip-filter --gpu-backend cuda --gpu-batch-size 200
 
 # CPU SIMD only (no GPU)

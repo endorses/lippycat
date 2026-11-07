@@ -52,3 +52,11 @@ func validateProcessorSecurityConfig(config Config) (credentials.TransportCreden
 	}
 	return credentials, nil
 }
+
+// ValidateSecurityConfig checks the processor's actual transport credentials
+// without opening stores, listeners or capture sources. Command preflight uses
+// the same rules as New and Start.
+func ValidateSecurityConfig(config Config) error {
+	_, err := validateProcessorSecurityConfig(config)
+	return err
+}

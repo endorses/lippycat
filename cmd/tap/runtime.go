@@ -46,6 +46,13 @@ type tapRuntime struct {
 // newTapRuntime constructs the shared processor/source/filter graph used by tap
 // protocol commands.
 func newTapRuntime(config processor.Config, effectiveBPF string, protocol protocolcatalog.Spec, hooks tapRuntimeHooks) (*tapRuntime, error) {
+	gpuConfig, err := resolveTapGPUConfig(protocol)
+	if err != nil {
+		return nil, err
+	}
+	if hooks.ConfigureGPU != nil {
+		gpuConfig = hooks.ConfigureGPU(gpuConfig)
+	}
 	eventconfig.Bind(filterStoreFlags)
 	if config.EventAnalysis == nil {
 		config.EventAnalysis = eventconfig.FromViper(viper.GetViper())
@@ -163,10 +170,6 @@ func newTapRuntime(config processor.Config, effectiveBPF string, protocol protoc
 		}
 	}
 
-	gpuConfig := GetGPUConfig()
-	if hooks.ConfigureGPU != nil {
-		gpuConfig = hooks.ConfigureGPU(gpuConfig)
-	}
 	appFilter, err := createApplicationFilter(gpuConfig)
 	if err != nil {
 		return nil, errors.Join(err, p.Shutdown())
@@ -280,6 +283,12 @@ func tapSourceConfigChecked(config processor.Config, effectiveBPF string, protoc
 		sourceConfig.OfflineFiles = files
 		sourceConfig.Interfaces = nil
 		sourceConfig.Snaplen = 0
+	}
+	if len(files) == 0 {
+		sourceConfig.Interfaces, err = resolveTapInterfaces()
+		if err != nil {
+			return source.LocalSourceConfig{}, err
+		}
 	}
 	sourceConfig.SIPBufferSize = sipCapacity
 	sourceConfig.SIPPriority, err = resolveTapSIPPriorityConfig(viper.GetViper(), filterStoreFlags)

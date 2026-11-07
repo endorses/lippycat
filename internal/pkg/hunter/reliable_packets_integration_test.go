@@ -132,6 +132,8 @@ func TestReliableRawOfflineProductionRestartAndReceiverReceipt(t *testing.T) {
 		require.True(t, h.captureManager.GetPacketBuffer().Send(packet))
 	}
 	require.Eventually(t, func() bool { return h.packetSpool.Status().PendingRecords == 3 }, 5*time.Second, 5*time.Millisecond, "disconnected capture must keep producing durable raw records")
+	require.Zero(t, h.statsCollector.GetForwarded(), "retention without signed custody does not forward packets")
+	require.Zero(t, h.packetReplay.Load())
 	identity := h.packetSpool.Identity()
 	cancel()
 	require.NoError(t, <-done)
@@ -179,6 +181,10 @@ func TestReliableRawOfflineProductionRestartAndReceiverReceipt(t *testing.T) {
 	cancel()
 	require.NoError(t, <-done)
 	hunterStopped = true
+	require.EqualValues(t, 3, h.statsCollector.GetForwarded(), "recovered records count once at verified durable custody")
+	require.EqualValues(t, 3, h.packetReplay.Load())
+	_, deliveryCounters := h.packetDelivery.SnapshotWithSpool()
+	require.Equal(t, deliveryCounters.AcknowledgedPacketProducts, h.statsCollector.GetForwarded())
 	require.NoError(t, p.Shutdown())
 	file, err := os.Open(output)
 	require.NoError(t, err)

@@ -200,7 +200,7 @@ Primary files: [root variants](../../cmd/root_hunter.go),
 - [x] Merge complementary root/hunter alias leaves for `voip`, `events`, `packets` and `filter_policy`; accept identical duplicates and reject conflicting values or object/scalar shapes at one priority. Keep shared `http` and hunter selection `hunter.http` distinct.
 - [x] Normalize those aliases within the selected file before runtime settings are consumed, preserving typed duplicates, explicit false/zero/null leaves, snapshot identity and higher-priority overrides. Document the file-only boundary separately from environment alias handling.
 - [ ] Validate all resolved types, ranges, cross-field relationships, duration/byte multiplication and allocation overflow before capture, stores or retry loops. Reject negative batch capacity as an error instead of allowing a channel-allocation panic.
-- [ ] Validate interface/backend selection and TLS roots/client certificate-key pairs early. Normalize the production boolean case-insensitively and reject insecure production combinations before activation.
+- [x] Validate interface/backend selection and TLS roots/client certificate-key pairs early. Normalize the production boolean case-insensitively and reject insecure production combinations before activation.
 - [x] Resolve the role's `insecure`, hunter/watch `tls.skip_verify` and tap/processor `tls.client_auth` switches with strict boolean input and explicit-false precedence. Preserve compatible root `insecure` file fallback without letting generic getters mask the role's canonical setting.
 - [x] Reject malformed production mode at hunt/tap/process/watch CLI preflight and hunter/processor library construction; enforce the existing production TLS/mTLS rules before their debug listeners, capture, stores or output initialization. Keep the broader direct-client egress audit separate.
 - [x] Apply the same production plaintext/verification policy to typed gRPC management, remote-capture and processor routing clients before dial, registration mutation, pool/callback access or recovered-event store initialization; recheck reconnect paths without imposing a new client-certificate requirement.
@@ -291,7 +291,7 @@ Verification:
 
 - [ ] Exercise every setting through CLI, environment and YAML with effective-value assertions, including omitted versus explicit false/zero.
 - [x] Cover malformed/missing explicit files, selected-file failure without fallback and root/effective-home discovery.
-- [ ] Cover complementary/conflicting aliases and a shared processor object.
+- [x] Cover complementary/conflicting aliases and a shared processor object.
 - [ ] Cover malformed lower-priority values replaced by a valid override, unrelated invalid leaves, overflow, negative capacities and unsupported explicit capabilities with no capture/store side effects.
 - [x] Reject insecure reliable delivery, invalid trust roots, incomplete client certificate/key pairs and production verification bypass before capture or store side effects.
 - [x] Use an in-process authenticated peer to observe API-key metadata on every RPC family and reconnect, and assert credentials never appear in errors or default logs.
@@ -764,13 +764,13 @@ Primary files: [connection setup](../../internal/pkg/hunter/connection/manager.g
 - [x] Permit event loss-only progress while data is paused, including behind retained payload, without advancing or consuming ordinary payload incorrectly.
 - [x] Keep reliable raw loss reporting live during an already-blocked data-admission wait; retain payload identity and signed snapshot authority without consuming pacing admissions or forwarding counts.
 - [x] Validate assigned hunter identity: accept the configured identity or reject incompatible assignment without relabeling queued/retained data.
-- [ ] Keep best-effort forwarded counts at successful whole-message send and reliable counts at unique durably committed custody; retries/duplicate receipts add no new unique delivery.
+- [x] Keep best-effort forwarded counts at successful whole-message send and reliable counts at unique durably committed custody; retries/duplicate receipts add no new unique delivery.
 
 Verification:
 
 - [ ] Use preloaded memory/disk/spool backlog with initial PAUSE, delayed policy, rejected ingress and failed stream attachment; prove no premature send or dequeue loss.
-- [ ] Test valid field-presence variants and malformed combined controls atomically, including a valid receipt attached to invalid flow/error/ACK fields.
-- [ ] Exercise out-of-history ACK, prior-stream ACK, duplicate receipt, wrong identity and restart with pending losses without unauthorized retirement.
+- [x] Test valid field-presence variants and malformed combined controls atomically, including a valid receipt attached to invalid flow/error/ACK fields.
+- [x] Exercise out-of-history ACK, prior-stream ACK, duplicate receipt, wrong identity and restart with pending losses without unauthorized retirement.
 - [x] Check SLOW spacing after idle/control changes with an injected clock and verify loss-only progress during PAUSE.
 
 ## Phase 8 — Bind retained work to destinations and persist access state
@@ -1157,7 +1157,7 @@ legacy-counter, shutdown and tap qualifications remain separate open tasks.
 - [ ] Distinguish count-only event loss before identity allocation from exact range coverage afterward; retain terminal pending loss visibility even when no later ordinary event is produced.
 - [x] Preserve the hunter's first terminal setup, producer or storage cause through cancellation and owner cleanup; keep ordinary cancellation and committed retention-policy losses nonfatal, and give latched faults precedence over healthy transport and graceful stopping.
 - [x] Propagate checked post-readiness capture faults before cleanup, join readers and cancellation watchers, preserve the first cause in hunter and tap, and fence stale capture generations while retaining benign offline EOF and deliberate cancellation.
-- [ ] Implement fault-aware health for connecting, negotiating, ready, retry/cooldown, stopping and terminal failure. A successful heartbeat cannot erase capture/auth/authority/durability failure.
+- [x] Implement fault-aware health for connecting, negotiating, ready, retry/cooldown, stopping and terminal failure. A successful heartbeat cannot erase capture/auth/authority/durability failure.
 - [x] Preserve the last setup or negotiation failure in selection status while all processor candidates cool down; retain it across timer waits and replace it when the next connection attempt starts.
 - [x] Define pressure/loss warning units, numerator/denominator and sample lifetime; unknown/zero captured denominator yields unavailable percentage.
 - [ ] Preserve safe default diagnostics and consistent field meaning across hunter, processor and tap consumers.
@@ -1167,7 +1167,7 @@ Verification:
 - [ ] Observe counters at controlled queue/send/receipt barriers, including queue full before dequeue, failed whole-message send, duplicate replay/ACK, event-only output and shutdown discard.
 - [ ] Replace routes/buffers, restart with retained work, saturate counters and compare heartbeat/batch snapshots without resets or double counting.
 - [x] Test unavailable/initial samples, fractional CPU quota, nested/changing memory limits and wall-clock changes.
-- [ ] Keep a healthy heartbeat while injecting a fatal producer/storage/authority fault and verify health and terminal cause remain truthful.
+- [x] Keep a healthy heartbeat while injecting a fatal producer/storage/authority fault and verify health and terminal cause remain truthful.
 
 ## Phase 13 — Qualify integrations and publish operator documentation
 
@@ -7022,3 +7022,116 @@ German chapters pass. Go qualification uses an explicit make `GOFLAGS` argument
 with the committed-event-API overlay, leaving existing event API drafts outside
 this increment. Privileged live capture, CUDA and native Windows qualification
 are not claimed. Task-owned verification files and generation tools are cleaned.
+
+
+### Custody accounting, control atomicity and live heartbeat health
+
+Reliable raw packet forwarding now increments the legacy forwarded and replayed
+packet-product counters at `AckOutcome.Advanced`, alongside the lifetime-owned
+delivery observer. A canceled custody waiter or cleanup error after committed
+receipt no longer hides that delivery. The forwarding manager does not count a
+successful `SendNext` return again. Exact duplicates, wire attempts, loss-only
+receipts and failed/uncertain commits do not create unique packet delivery.
+Best-effort memory and disk paths still count only successful whole-message
+`Send` completion. Barrier tests cover blocked, successful and failed sends;
+real signed receipt tests cover canceled waiters, committed cleanup errors,
+duplicates and loss receipts. The real mTLS hunter restart fixture proves zero
+forwarded while disconnected and exactly three committed products after recovery.
+Event delivery remains in event units, and local tap receive counts are not
+reinterpreted as hunter packet handoff.
+
+Event control validation now rejects unknown fields in nested NACK ranges before
+publishing flow, rewinding retransmission or touching custody. The regression
+first failed against the prior implementation, which accepted that malformed
+range. Initial acceptance matrices reject malformed ACK/NACK/flow/error/profile
+and unknown fields before the candidate callback or any backlog offer. Raw
+readiness matrices cover control-only, receipt-only and combined envelopes, and
+prove invalid combined envelopes leave readiness, flow, width and receipt state
+unchanged. Existing real signed batch receipts attached to invalid flow, error
+or ACK envelopes leave custody intact. A restored raw spool test preserves
+pending losses and identity, rejects an earlier smaller signed loss snapshot,
+accepts exact current coverage without deleting payload, and refuses unoffered
+or wrong-destination batch receipts. Existing event checkpoint/journal restart
+and prior-stream ACK tests exercise persisted offer authority, future ACK
+rejection and legacy histories. Wrong-source and wrong-session event clients
+cannot consume the fixed spool even with an otherwise valid historical ACK.
+These close the full field-presence and receipt
+history verification rows; broader startup backlog combinations remain open.
+
+Health observes retired forwarding ownership as well as the last selection
+state. A reconnecting or canceled current route cannot remain healthy while its
+workers join; stale disconnect callbacks cannot degrade its successor. Exact
+real heartbeat acknowledgements exercise connecting, negotiating, retry,
+cooldown, ready, capture-pending, expired authority/renewal, source fault,
+stopping and terminal states. Separate real hunter integrations inject a closed
+reliable event spool and producer sequence exhaustion through the production
+dispatcher while an independently owned heartbeat transport keeps succeeding.
+A third real authority-publication integration joins the old file-backed native
+source, commits the replacement application authority and then fails replacement
+source installation. The production published-failure fence retains that new
+authority, blocks capture and latches the original permission failure while the
+independent heartbeat keeps acknowledging. Heartbeats report ERROR repeatedly
+and retain the original cause across later cleanup errors. Existing
+signed-authority, source-fault and authentication retry
+qualification complements these cases. This closes lifecycle health and its
+fatal-fault verification, without claiming that remote cause diagnostics or the
+broader telemetry schema is complete.
+
+The existing actual-codec alias matrices have also been inspected and rerun:
+YAML/YML, JSON and TOML exercise complementary/identical/conflicting leaves across
+all four alias families, a separate processor object, shared versus hunter HTTP,
+and canonical environment/flag precedence. Rejected files cannot partially
+replace selected configuration. This closes the corresponding verification row.
+No wire signature inputs, receipt identities, storage versions or runtime
+dependency versions change in this increment. Existing event API drafts remain
+excluded from qualification and commits.
+
+
+### Early source, accelerator and transport selection
+
+Hunter native construction now validates interface identity syntax, GPU backend
+names and negative native GPU batch counts before persistent state or provider
+callbacks. Omitted native interface/backend/batch values retain their previous
+meaning. Command paths use a shared strict boolean/string/count resolver for
+GPU selection, rejecting malformed explicit values before debug listeners,
+stores or capture. Generic and VoIP hunter/tap commands consume supported explicit
+CPU-SIMD file configuration in non-CUDA builds instead of silently ignoring it.
+Other protocol commands reject explicit ineffective GPU-selection requests.
+CUDA-specific CLI flags remain build-specific. Known unavailable backends keep
+the existing CPU fallback contract; invalid enum names no longer take that
+fallback. This is a configuration behavior change for previously ignored or
+invalid requests, with no stored-artifact or peer protocol migration.
+
+Tap applies the same interface validation before debug startup and in its checked
+source builder. Its preflight now delegates actual TLS credential validation to
+the processor's existing security validator before opening the debug listener;
+New/Start retain the same checks. Existing strict case-insensitive production
+mode and TLS/mTLS rules are unchanged. Tests cover malformed names/settings,
+unknown backends, false/typed overrides, unsupported protocol requests and no
+provider/store/debug effects. Real credential fixtures cover missing/invalid
+roots, half pairs and mismatched certificate/key pairs. An actual tap
+application matcher built from explicit CPU-SIMD configuration selects Alice
+and rejects Bob; backend tests verify enabled CPU-SIMD initialization. Device
+existence/access and actual accelerator availability remain activation checks;
+preflight does not open an unauthorized receiving handle to probe them.
+
+The early interface/backend/security row is now checked. Including the six
+verified accounting, control/history, alias and health closures, progress is
+153/291 checked with 138 unchecked. Broader arbitrary-setting typing, effective
+configuration diagnostics, stage counters, wire telemetry and complete atomic
+publication remain open. Hunter/tap references and English, Catalan and German
+manual guidance describe supported configuration and fallback behavior.
+
+
+Final qualification passes `make test`, `make build-matrix` and
+`make verify-no-li`, including supported non-CUDA binary builds, package
+partitions, vet and LI exclusion. Complete affected sender/connection/statistics,
+configuration, accelerator and TLS race suites pass. Complete `all,li` processor,
+hunter and hunter-filtering race suites also pass. Repeated focused control,
+identity, recovered-loss and healthy-heartbeat fault cases pass. Manual checks,
+all-language builds and rendered hunt/tap guidance review pass in English,
+Catalan and German. All Go checks use the committed-event-API overlay with an
+explicit make `GOFLAGS` argument where applicable. Existing event API drafts
+remain unmodified by this increment. Privileged live capture, CUDA link/runtime
+and native Windows checks are not claimed. Task-owned verification files are
+cleaned after terminal test sessions; no shared Go cache is removed.

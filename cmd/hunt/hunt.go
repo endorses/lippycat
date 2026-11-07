@@ -70,7 +70,11 @@ Example:
 		if err != nil {
 			return err
 		}
-		config, err := buildHunterConfigChecked(genericHunterConfigSpec(common.BPFFilter), common)
+		configSpec := genericHunterConfigSpec(common.BPFFilter)
+		if cmd.Name() != "hunt" {
+			configSpec = protocolHunterConfigSpec(cmd.Name(), common.BPFFilter)
+		}
+		config, err := buildHunterConfigChecked(configSpec, common)
 		if err != nil {
 			return err
 		}

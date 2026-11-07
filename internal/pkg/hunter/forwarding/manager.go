@@ -133,6 +133,8 @@ type Config struct {
 	// ExternalProducer prevents connection generations consuming capture twice.
 	ExternalProducer bool
 	// DurableSendNext sends bounded retained work and waits for verified custody.
+	// The durable receipt owner accounts delivery at commitment, independently
+	// of this waiter returning successfully.
 	DurableSendNext func(context.Context, data.DataService_StreamPacketsClient, func(context.Context) error) (uint64, error)
 	// FinishCapture joins capture-owned protocol workers before the final seal.
 	// A false argument denotes transport cancellation; the owner decides whether
@@ -848,7 +850,7 @@ func (m *Manager) durableSender() {
 		return nil
 	}
 	for m.connCtx.Err() == nil {
-		count, err := m.config.DurableSendNext(m.connCtx, stream, wait)
+		_, err := m.config.DurableSendNext(m.connCtx, stream, wait)
 		if err != nil {
 			if m.connCtx.Err() == nil {
 				logger.Error("Reliable raw sender stopped; retained records remain pending", "error", err)
@@ -856,7 +858,6 @@ func (m *Manager) durableSender() {
 			}
 			return
 		}
-		m.statsCollector.IncrementForwarded(count)
 	}
 }
 

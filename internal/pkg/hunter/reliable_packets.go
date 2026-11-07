@@ -81,7 +81,10 @@ func (h *Hunter) configureReliablePackets() error {
 	if err != nil {
 		return err
 	}
-	delivery, err := packetforwarding.NewDeliveryCounters(spool)
+	delivery, err := packetforwarding.NewDeliveryCountersWithForwarded(spool, func(count uint64) {
+		h.statsCollector.IncrementForwarded(count)
+		h.packetReplay.Add(count)
+	})
 	if err != nil {
 		if closeErr := spool.Close(); closeErr != nil {
 			logger.Error("Close packet spool after delivery counter setup failure", "error", closeErr)
@@ -272,11 +275,7 @@ func (h *Hunter) reliableSenderConfig(stream data.DataService_StreamPacketsClien
 		timeout = 5 * time.Second
 	}
 	config.DurableSendNext = func(ctx context.Context, _ data.DataService_StreamPacketsClient, wait func(context.Context) error) (uint64, error) {
-		count, err := transport.SendNext(ctx, wait, timeout)
-		if err == nil {
-			h.packetReplay.Add(count)
-		}
-		return count, err
+		return transport.SendNext(ctx, wait, timeout)
 	}
 	return config, nil
 }

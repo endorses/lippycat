@@ -18079,9 +18079,35 @@ msgstr "Captura massiva, arxivament"
 msgid "High throughput"
 msgstr "Alt cabal"
 
-#: src/part3-distributed/hunt.md:460
-msgid "These flags are available in CUDA builds."
-msgstr "Aquestes opcions estan disponibles en compilacions CUDA."
+#: src/part3-distributed/hunt.md:650
+msgid ""
+"These flags are available in CUDA builds. In all builds, generic and VoIP "
+"hunters also accept `hunter.voip_filter.enabled`, "
+"`hunter.voip_filter.gpu_backend` and `hunter.voip_filter.gpu_batch_size` in "
+"the configuration file; `cpu-simd` works without CUDA. Other protocol "
+"subcommands reject explicit `hunter.voip_filter` settings."
+msgstr ""
+"Aquests indicadors estan disponibles a les compilacions CUDA. En totes les "
+"compilacions, els Hunters genèrics i VoIP també accepten "
+"`hunter.voip_filter.enabled`, `hunter.voip_filter.gpu_backend` i "
+"`hunter.voip_filter.gpu_batch_size` al fitxer de configuració; `cpu-simd` "
+"funciona sense CUDA. Les altres subordres de protocol rebutgen els "
+"paràmetres explícits de `hunter.voip_filter`."
+
+#: src/part3-distributed/hunt.md:652
+msgid ""
+"Backend names must be `auto`, `cuda`, `opencl` or `cpu-simd`; invalid names "
+"and malformed settings fail before startup resources are opened. A valid "
+"backend that is unavailable at runtime retains CPU fallback. Interface names "
+"and TLS roots and certificate-key pairs are also checked before startup; "
+"device availability is checked when capture activates."
+msgstr ""
+"Els noms dels motors han de ser `auto`, `cuda`, `opencl` o `cpu-simd`; els "
+"noms invàlids i els paràmetres mal formats es rebutgen abans d’obrir els "
+"recursos d’inici. Un motor vàlid que no està disponible en temps d’execució "
+"manté l’alternativa de CPU. Els noms d’interfície, les arrels de confiança "
+"TLS i els parells de certificat i clau també es comproven abans de l’inici; "
+"la disponibilitat del dispositiu es comprova quan s’activa la captura."
 
 #: src/part3-distributed/hunt.md:462
 msgid "Enable GPU-accelerated VoIP pattern matching at the edge:"
@@ -18092,9 +18118,9 @@ msgstr ""
 msgid "To auto-detect the best backend:"
 msgstr "Detectar automàticament el millor motor:"
 
-#: src/part3-distributed/hunt.md:473
-msgid "To force CUDA on NVIDIA GPUs:"
-msgstr "Forçar CUDA en GPU NVIDIA:"
+#: src/part3-distributed/hunt.md:665
+msgid "To request CUDA on NVIDIA GPUs:"
+msgstr "Per sol·licitar CUDA a les GPU NVIDIA:"
 
 #: src/part3-distributed/hunt.md:482
 msgid "To use CPU SIMD without requiring a GPU:"
@@ -41698,3 +41724,28 @@ msgstr "Informes de pèrdues d’esdeveniments durant PAUSE"
 
 msgid "Pause data sending, buffer locally"
 msgstr "Pausa l’enviament de dades i desa-les localment"
+
+
+#: src/part3-distributed/tap.md:90
+msgid ""
+"GPU flags are available in CUDA builds. In all builds, generic and VoIP tap "
+"commands also accept `tap.voip_filter.enabled`, "
+"`tap.voip_filter.gpu_backend` and `tap.voip_filter.gpu_batch_size` in the "
+"configuration file; `cpu-simd` works without CUDA. Other protocol "
+"subcommands reject explicit `tap.voip_filter` settings. Backend names must "
+"be `auto`, `cuda`, `opencl` or `cpu-simd`; invalid names and malformed "
+"settings fail before debug listeners, stores or capture start. Valid but "
+"unavailable backends retain CPU fallback. Live interface names are checked "
+"early; device availability remains a capture activation check."
+msgstr ""
+"Els indicadors de GPU estan disponibles a les compilacions CUDA. En totes "
+"les compilacions, les ordres Tap genèriques i VoIP també accepten "
+"`tap.voip_filter.enabled`, `tap.voip_filter.gpu_backend` i "
+"`tap.voip_filter.gpu_batch_size` al fitxer de configuració; `cpu-simd` "
+"funciona sense CUDA. Les altres subordres de protocol rebutgen els "
+"paràmetres explícits de `tap.voip_filter`. Els noms dels motors han de ser "
+"`auto`, `cuda`, `opencl` o `cpu-simd`; els noms invàlids i els paràmetres "
+"mal formats es rebutgen abans d’iniciar els receptors de depuració, els "
+"magatzems o la captura. Els motors vàlids però no disponibles mantenen "
+"l’alternativa de CPU. Els noms d’interfície en viu es comproven aviat; la "
+"disponibilitat del dispositiu es continua comprovant en activar la captura."

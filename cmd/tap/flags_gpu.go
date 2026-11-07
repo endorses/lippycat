@@ -14,6 +14,8 @@ var (
 	gpuBatchSize     int
 )
 
+const consumesGPUConfig = true
+
 // RegisterGPUFlags adds GPU-related flags to the command.
 func RegisterGPUFlags(cmd *cobra.Command) {
 	cmd.PersistentFlags().BoolVar(&enableVoIPFilter, "enable-voip-filter", false, "Enable GPU-accelerated VoIP filtering")

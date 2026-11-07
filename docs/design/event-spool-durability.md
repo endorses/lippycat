@@ -255,8 +255,9 @@ packet loss receipts.
 of an immutable loss-only `ProtocolEventBatch`, its SHA-256 digest, source,
 producer session and batch sequence, ingress profile, immediate sender identity
 and current registration generation. Existing management authentication applies;
-a verified client-certificate identity must match the immediate sender when
-present. The sender must own the negotiated registration: direct hunters cannot
+when registration uses a verified client certificate, the report must use the
+same certificate leaf fingerprint. Configured node IDs need not match certificate
+hostnames. The sender must own the negotiated registration: direct hunters cannot
 name another source, and processor relays need explicit origin delegation.
 Registration ownership remains pinned through receipt admission so replacement
 cannot authorize an old callback.

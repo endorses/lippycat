@@ -521,7 +521,7 @@ func (c *Client) handleControl(ctx context.Context, result controlResult, paused
 		return paused, highestSent, false, errors.New("serve event forwarding: ACK exceeds durable offered history")
 	}
 	for _, r := range ctrl.GetNackBatchRanges() {
-		if r == nil || r.GetFirst() == 0 || r.GetLast() < r.GetFirst() || r.GetLast() > frontier {
+		if r == nil || len(r.ProtoReflect().GetUnknown()) != 0 || r.GetFirst() == 0 || r.GetLast() < r.GetFirst() || r.GetLast() > frontier {
 			return paused, highestSent, false, errors.New("serve event forwarding: invalid NACK batch ranges")
 		}
 	}

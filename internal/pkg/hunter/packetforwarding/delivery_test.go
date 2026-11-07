@@ -124,13 +124,15 @@ func TestDeliveryReceiptCountsCommitDespiteCanceledWaiterAndOnlyExactDuplicates(
 	require.NoError(t, err)
 	batches, err := spool.BatchesAfter(0, 1)
 	require.NoError(t, err)
-	counters, err := NewDeliveryCounters(spool)
+	var forwarded uint64
+	counters, err := NewDeliveryCountersWithForwarded(spool, func(count uint64) { forwarded += count })
 	require.NoError(t, err)
 	wire := &rawControlStream{}
 	s := deliveryStream(t, spool, counters, wire)
 	signer, verifier := rawAuthority(t)
 	s.verifier = verifier
 	require.NoError(t, s.Send(batches[0]))
+	require.Zero(t, forwarded, "a successful wire send does not establish custody")
 	canceled, cancel := context.WithCancel(context.Background())
 	cancel()
 	require.ErrorIs(t, s.waitReceipt(canceled, batches[0].Sequence, 0), context.Canceled)
@@ -163,6 +165,7 @@ func TestDeliveryReceiptCountsCommitDespiteCanceledWaiterAndOnlyExactDuplicates(
 	require.Error(t, err)
 	_, after := counters.SnapshotWithSpool()
 	require.True(t, proto.Equal(values, after))
+	require.EqualValues(t, 2, forwarded, "canceled waiter and duplicate/invalid receipts cannot lose or repeat delivery")
 }
 
 func TestDeliveryLossReceiptsNeverCountPacketProducts(t *testing.T) {
@@ -171,7 +174,8 @@ func TestDeliveryLossReceiptsNeverCountPacketProducts(t *testing.T) {
 		_, err := spool.Enqueue(&data.PacketBatch{HunterId: "hunter", Packets: []*data.CapturedPacket{{Data: []byte{i}}}})
 		require.NoError(t, err)
 	}
-	counters, err := NewDeliveryCounters(spool)
+	var forwarded uint64
+	counters, err := NewDeliveryCountersWithForwarded(spool, func(count uint64) { forwarded += count })
 	require.NoError(t, err)
 	wire := &rawControlStream{}
 	s := deliveryStream(t, spool, counters, wire)
@@ -198,6 +202,7 @@ func TestDeliveryLossReceiptsNeverCountPacketProducts(t *testing.T) {
 	require.EqualValues(t, 1, values.ExactDuplicateLossReceipts)
 	require.Zero(t, values.AcknowledgedBatches)
 	require.Zero(t, values.AcknowledgedPacketProducts)
+	require.Zero(t, forwarded, "loss-only receipts never deliver packet products")
 }
 
 func TestDeliveryOutcomeSaturationAndCoherentSnapshot(t *testing.T) {
@@ -278,7 +283,8 @@ func TestDeliveryRecvCountsCommittedAckWhenCleanupFails(t *testing.T) {
 	require.NoError(t, err)
 	batches, err := spool.BatchesAfter(0, 1)
 	require.NoError(t, err)
-	counters, err := NewDeliveryCounters(spool)
+	var forwarded uint64
+	counters, err := NewDeliveryCountersWithForwarded(spool, func(count uint64) { forwarded += count })
 	require.NoError(t, err)
 	wire := &rawControlStream{}
 	s := deliveryStream(t, spool, counters, wire)
@@ -310,6 +316,7 @@ func TestDeliveryRecvCountsCommittedAckWhenCleanupFails(t *testing.T) {
 	require.ErrorIs(t, err, packetspool.ErrCleanup)
 	_, after := counters.SnapshotWithSpool()
 	require.True(t, proto.Equal(values, after))
+	require.EqualValues(t, 1, forwarded, "committed custody survives cleanup errors without double counting")
 }
 
 func TestDeliverySnapshotDoesNotExpireOrWriteSpool(t *testing.T) {

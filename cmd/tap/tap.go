@@ -82,6 +82,25 @@ Examples:
 		if _, err := resolveTapSIPPriorityConfig(viper.GetViper(), filterStoreFlags); err != nil {
 			return err
 		}
+		protocol := protocolcatalog.MustLookup("generic")
+		if cmd.Name() != "tap" {
+			protocol = protocolcatalog.MustLookup(cmd.Name())
+		}
+		if _, err := resolveTapGPUConfig(protocol); err != nil {
+			return err
+		}
+		files, err := tapOfflineSettings.Resolve(viper.GetViper(), filterStoreFlags)
+		if err != nil {
+			return err
+		}
+		if len(files) == 0 {
+			if _, err := resolveTapInterfaces(); err != nil {
+				return err
+			}
+		}
+		if err := validateTapSecurity(cmd); err != nil {
+			return err
+		}
 		if err := debugserver.StartPprofFromConfig(
 			cmdutil.GetStringConfig("tap.debug_listen", debugListen),
 			cmdutil.GetBoolConfig("tap.debug_allow_non_loopback", debugAllowNonLoopback),

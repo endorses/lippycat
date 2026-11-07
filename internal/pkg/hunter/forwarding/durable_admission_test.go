@@ -120,7 +120,10 @@ func TestDurableManagerCanceledAdmissionPreservesPacingAndCountsOnlyCustody(t *t
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, conn.Close()) })
 			ctx, cancel := context.WithCancel(t.Context())
-			stream, err := packetforwarding.Open(ctx, conn, spool, verifier)
+			stats := &flowStats{}
+			counters, err := packetforwarding.NewDeliveryCountersWithForwarded(spool, stats.IncrementForwarded)
+			require.NoError(t, err)
+			stream, err := packetforwarding.OpenWithSourceAndCounters(ctx, conn, spool, verifier, pipeline.SourceLiveCapture, counters)
 			require.NoError(t, err)
 			require.NoError(t, stream.Send(&data.PacketBatch{}))
 			_, err = stream.Recv()
@@ -142,7 +145,6 @@ func TestDurableManagerCanceledAdmissionPreservesPacingAndCountsOnlyCustody(t *t
 			}
 			initialRemaining := limiter.Remaining()
 			waits := make(chan error, 8)
-			stats := &flowStats{}
 			manager := New(Config{BatchSize: 1, DeferAdmission: true, Clock: clock, AdmissionLimiter: limiter, DurableSendNext: func(ctx context.Context, _ data.DataService_StreamPacketsClient, wait func(context.Context) error) (uint64, error) {
 				return stream.SendNext(ctx, func(child context.Context) error {
 					err := wait(child)

@@ -4,6 +4,8 @@ package tap
 
 import "github.com/spf13/cobra"
 
+const consumesGPUConfig = false
+
 // RegisterGPUFlags is a no-op in non-CUDA builds.
 func RegisterGPUFlags(cmd *cobra.Command) {}
 

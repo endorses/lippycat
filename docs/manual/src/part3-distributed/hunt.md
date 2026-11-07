@@ -647,7 +647,9 @@ sudo lc hunt --processor processor:55555 -i eth0 \
 
 ### GPU Acceleration {#gpu-acceleration}
 
-These flags are available in CUDA builds.
+These flags are available in CUDA builds. In all builds, generic and VoIP hunters also accept `hunter.voip_filter.enabled`, `hunter.voip_filter.gpu_backend` and `hunter.voip_filter.gpu_batch_size` in the configuration file; `cpu-simd` works without CUDA. Other protocol subcommands reject explicit `hunter.voip_filter` settings.
+
+Backend names must be `auto`, `cuda`, `opencl` or `cpu-simd`; invalid names and malformed settings fail before startup resources are opened. A valid backend that is unavailable at runtime retains CPU fallback. Interface names and TLS roots and certificate-key pairs are also checked before startup; device availability is checked when capture activates.
 
 Enable GPU-accelerated VoIP pattern matching at the edge:
 
@@ -660,7 +662,7 @@ sudo lc hunt --processor processor:55555 -i eth0 \
   --enable-voip-filter --gpu-backend auto --tls-ca ca.crt
 ```
 
-To force CUDA on NVIDIA GPUs:
+To request CUDA on NVIDIA GPUs:
 
 <!-- i18n:skip -->
 

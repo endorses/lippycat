@@ -131,7 +131,20 @@ func buildHunterConfigChecked(spec hunterConfigSpec, candidates ...hunterCommonC
 	if err != nil {
 		return hunter.Config{}, err
 	}
+	gpu, err := resolveGPUConfig(viper.GetViper(), eventPolicyFlags)
+	if err != nil {
+		return hunter.Config{}, err
+	}
 	config := buildHunterConfig(spec)
+	if !spec.useGPUFlag && explicitGPUConfig(viper.GetViper(), eventPolicyFlags) {
+		return hunter.Config{}, fmt.Errorf("hunter.voip_filter settings are unsupported by the selected protocol")
+	}
+	if spec.useGPUFlag && (consumesGPUConfig || explicitGPUConfig(viper.GetViper(), eventPolicyFlags)) {
+		config.GPUBackend, config.GPUBatchSize = gpu.GPUBackend, gpu.GPUBatchSize
+		if !spec.enableVoIPFilter {
+			config.EnableVoIPFilter = gpu.EnableVoIPFilter
+		}
+	}
 	common.apply(&config)
 	booleans.apply(&config)
 	config.DiskBufferDir = diskDirectory

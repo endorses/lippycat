@@ -1211,6 +1211,16 @@ func (m *Manager) calculateStatus() management.HunterStatus {
 	if m.ctx == nil || state != "connected" {
 		return management.HunterStatus_STATUS_WARNING
 	}
+	// Source and transport ownership retire independently. The last connected
+	// selection can remain visible while its workers join, including a heartbeat
+	// which is still receiving acknowledgements. That does not make the retired
+	// forwarding generation ready again.
+	m.reconnectMu.Lock()
+	routeRetired := m.reconnecting || m.connCtx != nil && m.connCtx.Err() != nil
+	m.reconnectMu.Unlock()
+	if routeRetired {
+		return management.HunterStatus_STATUS_WARNING
+	}
 	if m.config.CaptureActivated != nil && !m.config.CaptureActivated() {
 		return management.HunterStatus_STATUS_WARNING
 	}

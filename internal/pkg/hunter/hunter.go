@@ -216,6 +216,10 @@ func New(config Config) (*Hunter, error) {
 	if sourceErr != nil {
 		return nil, sourceErr
 	}
+	config, sourceErr = normalizeCaptureSelection(config)
+	if sourceErr != nil {
+		return nil, sourceErr
+	}
 	if err := capture.ValidateIPDefragConfig(); err != nil {
 		return nil, err
 	}

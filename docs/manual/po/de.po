@@ -17149,9 +17149,35 @@ msgstr "Massenerfassung, Archivierung"
 msgid "High throughput"
 msgstr "Hoher Durchsatz"
 
-#: src/part3-distributed/hunt.md:451
-msgid "These flags are available in CUDA builds."
-msgstr "Diese Flags sind in CUDA-Builds verfügbar."
+#: src/part3-distributed/hunt.md:650
+msgid ""
+"These flags are available in CUDA builds. In all builds, generic and VoIP "
+"hunters also accept `hunter.voip_filter.enabled`, "
+"`hunter.voip_filter.gpu_backend` and `hunter.voip_filter.gpu_batch_size` in "
+"the configuration file; `cpu-simd` works without CUDA. Other protocol "
+"subcommands reject explicit `hunter.voip_filter` settings."
+msgstr ""
+"Diese Flags sind in CUDA-Builds verfügbar. In allen Builds unterstützen "
+"generische und VoIP-Hunter außerdem `hunter.voip_filter.enabled`, "
+"`hunter.voip_filter.gpu_backend` und `hunter.voip_filter.gpu_batch_size` in "
+"der Konfigurationsdatei; `cpu-simd` funktioniert ohne CUDA. Andere Protokoll-"
+"Unterbefehle lehnen explizite `hunter.voip_filter`-Einstellungen ab."
+
+#: src/part3-distributed/hunt.md:652
+msgid ""
+"Backend names must be `auto`, `cuda`, `opencl` or `cpu-simd`; invalid names "
+"and malformed settings fail before startup resources are opened. A valid "
+"backend that is unavailable at runtime retains CPU fallback. Interface names "
+"and TLS roots and certificate-key pairs are also checked before startup; "
+"device availability is checked when capture activates."
+msgstr ""
+"Backend-Namen müssen `auto`, `cuda`, `opencl` oder `cpu-simd` sein; "
+"ungültige Namen und fehlerhafte Einstellungen werden abgelehnt, bevor "
+"Startressourcen geöffnet werden. Für ein gültiges, zur Laufzeit nicht "
+"verfügbares Backend bleibt der CPU-Fallback erhalten. Schnittstellennamen "
+"sowie TLS-Vertrauensanker und Zertifikat-Schlüssel-Paare werden ebenfalls "
+"vor dem Start geprüft; die Geräteverfügbarkeit wird bei der Aktivierung der "
+"Paketerfassung geprüft."
 
 #: src/part3-distributed/hunt.md:453
 msgid "Enable GPU-accelerated VoIP pattern matching at the edge:"
@@ -17161,9 +17187,9 @@ msgstr "GPU-beschleunigten VoIP-Musterabgleich am Netzwerkrand aktivieren:"
 msgid "To auto-detect the best backend:"
 msgstr "Bestes Backend automatisch erkennen:"
 
-#: src/part3-distributed/hunt.md:464
-msgid "To force CUDA on NVIDIA GPUs:"
-msgstr "CUDA auf NVIDIA-GPUs erzwingen:"
+#: src/part3-distributed/hunt.md:665
+msgid "To request CUDA on NVIDIA GPUs:"
+msgstr "CUDA auf NVIDIA-GPUs anfordern:"
 
 #: src/part3-distributed/hunt.md:473
 msgid "To use CPU SIMD without requiring a GPU:"
@@ -41856,3 +41882,28 @@ msgstr "Ereignisverlustmeldungen während PAUSE"
 
 msgid "Pause data sending, buffer locally"
 msgstr "Datenversand pausieren, lokal puffern"
+
+
+#: src/part3-distributed/tap.md:90
+msgid ""
+"GPU flags are available in CUDA builds. In all builds, generic and VoIP tap "
+"commands also accept `tap.voip_filter.enabled`, "
+"`tap.voip_filter.gpu_backend` and `tap.voip_filter.gpu_batch_size` in the "
+"configuration file; `cpu-simd` works without CUDA. Other protocol "
+"subcommands reject explicit `tap.voip_filter` settings. Backend names must "
+"be `auto`, `cuda`, `opencl` or `cpu-simd`; invalid names and malformed "
+"settings fail before debug listeners, stores or capture start. Valid but "
+"unavailable backends retain CPU fallback. Live interface names are checked "
+"early; device availability remains a capture activation check."
+msgstr ""
+"GPU-Flags sind in CUDA-Builds verfügbar. In allen Builds unterstützen "
+"generische und VoIP-Tap-Befehle außerdem `tap.voip_filter.enabled`, "
+"`tap.voip_filter.gpu_backend` und `tap.voip_filter.gpu_batch_size` in der "
+"Konfigurationsdatei; `cpu-simd` funktioniert ohne CUDA. Andere Protokoll-"
+"Unterbefehle lehnen explizite `tap.voip_filter`-Einstellungen ab. Backend-"
+"Namen müssen `auto`, `cuda`, `opencl` oder `cpu-simd` sein; ungültige Namen "
+"und fehlerhafte Einstellungen werden vor dem Start von Debug-Listenern, "
+"Speichern oder Paketerfassung abgelehnt. Für gültige, aber nicht verfügbare "
+"Backends bleibt der CPU-Fallback erhalten. Namen von Live-Schnittstellen "
+"werden früh geprüft; die Geräteverfügbarkeit wird weiterhin bei der "
+"Aktivierung der Paketerfassung geprüft."

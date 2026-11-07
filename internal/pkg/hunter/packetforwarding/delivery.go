@@ -24,10 +24,18 @@ type DeliveryCounters struct {
 	values          management.RawPacketDeliveryCounters
 	highestSequence uint64
 	hasAttempt      bool
+	forwarded       func(uint64)
 }
 
 // NewDeliveryCounters creates an observer for exactly one immutable spool owner.
 func NewDeliveryCounters(spool *packetspool.Spool) (*DeliveryCounters, error) {
+	return NewDeliveryCountersWithForwarded(spool, nil)
+}
+
+// NewDeliveryCountersWithForwarded reports packet products at the committed ACK
+// boundary, including when subsequent cleanup fails or the sender is canceled.
+// forwarded must not block or call back into the counters or spool.
+func NewDeliveryCountersWithForwarded(spool *packetspool.Spool, forwarded func(uint64)) (*DeliveryCounters, error) {
 	if spool == nil {
 		return nil, errors.New("delivery counters require a spool")
 	}
@@ -35,7 +43,7 @@ func NewDeliveryCounters(spool *packetspool.Spool) (*DeliveryCounters, error) {
 	if _, err := rand.Read(epoch[:]); err != nil {
 		return nil, fmt.Errorf("create delivery counter epoch: %w", err)
 	}
-	return &DeliveryCounters{spool: spool, values: management.RawPacketDeliveryCounters{Epoch: hex.EncodeToString(epoch[:])}}, nil
+	return &DeliveryCounters{spool: spool, forwarded: forwarded, values: management.RawPacketDeliveryCounters{Epoch: hex.EncodeToString(epoch[:])}}, nil
 }
 
 // SnapshotWithSpool copies a coherent, read-only custody and delivery observation.
@@ -112,6 +120,9 @@ func (c *DeliveryCounters) acknowledge(batch bool, packets int, ack func() (pack
 		if batch {
 			c.add(&c.values.AcknowledgedBatches, 1)
 			c.add(&c.values.AcknowledgedPacketProducts, uint64(packets))
+			if c.forwarded != nil {
+				c.forwarded(uint64(packets))
+			}
 		} else {
 			c.add(&c.values.AcknowledgedLossReceipts, 1)
 		}

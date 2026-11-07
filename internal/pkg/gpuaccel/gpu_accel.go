@@ -161,6 +161,10 @@ func NewGPUAccelerator(config *GPUConfig) (*GPUAccelerator, error) {
 		config = DefaultGPUConfig()
 	}
 
+	if err := ValidateBackend(config.Backend); err != nil {
+		return nil, err
+	}
+
 	ga := &GPUAccelerator{
 		config: config,
 	}

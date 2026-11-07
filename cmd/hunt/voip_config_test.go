@@ -1,0 +1,238 @@
+//go:build hunter || all
+
+package hunt
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/endorses/lippycat/internal/pkg/cmdutil"
+	"github.com/endorses/lippycat/internal/pkg/voip"
+	"github.com/google/gopacket"
+	"github.com/google/gopacket/layers"
+	"github.com/google/gopacket/pcap"
+	"github.com/spf13/pflag"
+	"github.com/spf13/viper"
+	"github.com/stretchr/testify/require"
+)
+
+func voipConfigFixture(t *testing.T) (*viper.Viper, *pflag.FlagSet) {
+	t.Helper()
+	v := viper.New()
+	flags := pflag.NewFlagSet("voip-config", pflag.ContinueOnError)
+	flags.Bool("udp-only", false, "")
+	for _, setting := range hunterVoIPTextSettings {
+		flags.String(setting.Flag, setting.Default, "")
+	}
+	require.NoError(t, bindHunterVoIPConfig(v, flags))
+	return v, flags
+}
+
+func TestHunterVoIPTypedConfigPrecedenceAndCanonicalEnvironment(t *testing.T) {
+	v, flags := voipConfigFixture(t)
+	v.SetConfigType("yaml")
+	require.NoError(t, v.ReadConfig(strings.NewReader("hunter:\n  voip:\n    udp_only: true\n    sip_ports: '5060, 5080'\n    rtp_port_ranges: '10000-12000'\n    signalling_policy: all\n    media_policy: processor\n")))
+	config, err := resolveHunterVoIPConfig(v, flags)
+	require.NoError(t, err)
+	require.True(t, config.UDPOnly)
+	require.Equal(t, []int{5060, 5080}, config.Ports)
+	require.Equal(t, voip.CapturePolicies{Signalling: voip.SignallingAll, Media: voip.MediaProcessor}, config.Policies)
+	t.Setenv(hunterVoIPUDPOnlySetting.Environment, "FaLsE")
+	for _, setting := range hunterVoIPTextSettings {
+		value := map[string]string{"sip-port": "5090", "rtp-port-range": "13000-14000", "signalling-policy": "none", "media-policy": "local"}[setting.Flag]
+		t.Setenv(setting.Environment, value)
+		require.Equal(t, value, v.GetString(setting.Key), "fresh Viper has an explicit canonical binding")
+	}
+	config, err = resolveHunterVoIPConfig(v, flags)
+	require.NoError(t, err)
+	require.False(t, config.UDPOnly)
+	require.Equal(t, []int{5090}, config.Ports)
+	require.Equal(t, voip.SignallingNone, config.Policies.Signalling)
+	require.NoError(t, flags.Set("udp-only", "true"))
+	require.NoError(t, flags.Set("sip-port", ""))
+	require.NoError(t, flags.Set("rtp-port-range", ""))
+	require.NoError(t, flags.Set("signalling-policy", ""))
+	require.NoError(t, flags.Set("media-policy", ""))
+	config, err = resolveHunterVoIPConfig(v, flags)
+	require.NoError(t, err)
+	require.True(t, config.UDPOnly)
+	require.Empty(t, config.Ports)
+	require.Empty(t, config.Ranges)
+	require.Equal(t, voip.CapturePolicies{Signalling: voip.SignallingMatched, Media: voip.MediaLocal}, config.Policies)
+	require.NoError(t, flags.Set("udp-only", "false"))
+	config, err = resolveHunterVoIPConfig(v, flags)
+	require.NoError(t, err)
+	require.False(t, config.UDPOnly)
+	require.Error(t, flags.Set("udp-only", "1"))
+}
+
+func TestHunterVoIPRejectsInvalidNativeAndEnvironmentBeforeResources(t *testing.T) {
+	previous, previousFlags, previousCommonFlags := *viper.GetViper(), hunterVoIPFlags, eventPolicyFlags
+	t.Cleanup(func() {
+		*viper.GetViper() = previous
+		hunterVoIPFlags = previousFlags
+		eventPolicyFlags = previousCommonFlags
+	})
+	for _, leaf := range []string{"udp_only", "sip_ports", "rtp_port_ranges", "signalling_policy", "media_policy"} {
+		for _, raw := range []string{"null", "17", "[]", "{}"} {
+			t.Run(leaf+"/"+raw, func(t *testing.T) {
+				v, flags := voipConfigFixture(t)
+				v.SetConfigType("yaml")
+				require.NoError(t, v.ReadConfig(strings.NewReader("hunter:\n  voip:\n    "+leaf+": "+raw+"\n")))
+				_, err := resolveHunterVoIPConfig(v, flags)
+				require.ErrorContains(t, err, "hunter.voip."+leaf)
+				*viper.GetViper() = *v
+				hunterVoIPFlags = flags
+				eventPolicyFlags = pflag.NewFlagSet("common", pflag.ContinueOnError)
+				root := filepath.Join(t.TempDir(), "uncreated")
+				path := filepath.Join(t.TempDir(), "policy.yaml")
+				require.NoError(t, os.WriteFile(path, []byte("hunter:\n  voip:\n    "+leaf+": "+raw+"\n"), 0600))
+				require.NoError(t, cmdutil.LoadConfigFile(viper.GetViper(), path))
+				viper.Set("hunter.events.spool.dir", filepath.Join(root, "events"))
+				viper.Set("hunter.debug_listen", "0.0.0.0:0")
+				err = HuntCmd.PersistentPreRunE(voipHuntCmd, nil)
+				require.ErrorContains(t, err, "hunter.voip."+leaf)
+				require.NotContains(t, err.Error(), "debug")
+				err = runVoIPHunt(voipHuntCmd, nil)
+				require.ErrorContains(t, err, "hunter.voip."+leaf)
+				_, err = os.Stat(root)
+				require.ErrorIs(t, err, os.ErrNotExist)
+			})
+		}
+	}
+	for _, tc := range []struct{ env, key, value string }{
+		{hunterVoIPUDPOnlySetting.Environment, hunterVoIPUDPOnlySetting.Key, "1"},
+		{hunterVoIPUDPOnlySetting.Environment, hunterVoIPUDPOnlySetting.Key, ""},
+		{hunterVoIPTextSettings[0].Environment, hunterVoIPTextSettings[0].Key, "PRIVATE-invalid"},
+		{hunterVoIPTextSettings[1].Environment, hunterVoIPTextSettings[1].Key, "9000-1"},
+		{hunterVoIPTextSettings[2].Environment, hunterVoIPTextSettings[2].Key, "PRIVATE-invalid"},
+		{hunterVoIPTextSettings[3].Environment, hunterVoIPTextSettings[3].Key, "PRIVATE-invalid"},
+	} {
+		t.Run(tc.key+"/env", func(t *testing.T) {
+			v, flags := voipConfigFixture(t)
+			t.Setenv(tc.env, tc.value)
+			_, err := resolveHunterVoIPConfig(v, flags)
+			require.ErrorContains(t, err, tc.key)
+			require.NotContains(t, err.Error(), "PRIVATE")
+		})
+	}
+}
+
+func configuredVoIPPacket(t *testing.T, tcp bool, port uint16) gopacket.Packet {
+	t.Helper()
+	ip := &layers.IPv4{Version: 4, IHL: 5, TTL: 64, Protocol: layers.IPProtocolUDP, SrcIP: []byte{192, 0, 2, 1}, DstIP: []byte{192, 0, 2, 2}}
+	var transport gopacket.SerializableLayer
+	if tcp {
+		ip.Protocol = layers.IPProtocolTCP
+		layer := &layers.TCP{SrcPort: 40000, DstPort: layers.TCPPort(port), SYN: true}
+		require.NoError(t, layer.SetNetworkLayerForChecksum(ip))
+		transport = layer
+	} else {
+		layer := &layers.UDP{SrcPort: 40000, DstPort: layers.UDPPort(port)}
+		require.NoError(t, layer.SetNetworkLayerForChecksum(ip))
+		transport = layer
+	}
+	buffer := gopacket.NewSerializeBuffer()
+	require.NoError(t, gopacket.SerializeLayers(buffer, gopacket.SerializeOptions{FixLengths: true, ComputeChecksums: true}, ip, transport, gopacket.Payload([]byte("fixture"))))
+	packet := gopacket.NewPacket(buffer.Bytes(), layers.LayerTypeIPv4, gopacket.Default)
+	packet.Metadata().CaptureLength = len(packet.Data())
+	packet.Metadata().Length = len(packet.Data())
+	return packet
+}
+
+func TestHunterVoIPCandidateFeedsBPFAdmissionAndCheckedRuntime(t *testing.T) {
+	previous, previousFlags := *viper.GetViper(), hunterVoIPFlags
+	t.Cleanup(func() { *viper.GetViper() = previous; hunterVoIPFlags = previousFlags })
+	v, flags := voipConfigFixture(t)
+	v.SetConfigType("yaml")
+	require.NoError(t, v.ReadConfig(strings.NewReader("hunter:\n  voip:\n    sip_ports: '5070'\n    rtp_port_ranges: '12000-13000'\n    signalling_policy: all\n    media_policy: processor\n")))
+	candidate, err := resolveHunterVoIPConfig(v, flags)
+	require.NoError(t, err)
+	base := "host 192.0.2.1"
+	filter := candidate.captureFilter(base)
+	bpf, err := pcap.NewBPF(layers.LinkTypeIPv4, 65535, filter)
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		tcp  bool
+		port uint16
+		want bool
+	}{{false, 5070, true}, {true, 5070, true}, {false, 12001, true}, {false, 14000, false}} {
+		packet := configuredVoIPPacket(t, tc.tcp, tc.port)
+		require.Equal(t, tc.want, bpf.Matches(packet.Metadata().CaptureInfo, packet.Data()))
+	}
+	admission, err := candidate.admissionFilter(base)
+	require.NoError(t, err)
+	require.Equal(t, base, admission.Expression)
+	require.Equal(t, []uint16{5070}, admission.SIPPorts)
+	require.Equal(t, []voip.AdmissionPortRange{{Start: 12000, End: 13000}}, admission.RTPPortRanges)
+	require.False(t, admission.UDPOnly)
+	*viper.GetViper() = *v
+	hunterVoIPFlags = flags
+	// The actual install consumes the resolved candidate instead of rereading a
+	// changed source and drifting away from its already-built capture policy.
+	viper.Set("hunter.voip.signalling_policy", "none")
+	viper.Set("hunter.voip.media_policy", "local")
+	spec := protocolHunterConfigSpec("voip", filter)
+	spec.voIPConfig = &candidate
+	config, err := buildHunterConfigChecked(spec)
+	require.NoError(t, err)
+	require.Equal(t, filter, config.BPFFilter)
+	require.Equal(t, "all", config.VoIPSignallingPolicy)
+	require.Equal(t, "processor", config.VoIPMediaPolicy)
+	candidate.Ports[0] = 6000
+	candidate.Ranges[0].Start = 12500
+	require.Equal(t, []uint16{5070}, admission.SIPPorts)
+	require.Equal(t, []voip.AdmissionPortRange{{Start: 12000, End: 13000}}, admission.RTPPortRanges)
+	require.Equal(t, filter, config.BPFFilter)
+	candidate.Ranges = nil
+	processorFilter := candidate.captureFilter(base)
+	require.Contains(t, processorFilter, "1-65535")
+	require.Empty(t, candidate.Ranges)
+	implicitAdmission, err := candidate.admissionFilter(base)
+	require.NoError(t, err)
+	require.Empty(t, implicitAdmission.RTPPortRanges, "admission must not acquire implicit media port constraints")
+}
+
+func TestHunterVoIPExplicitSourcesOverrideMalformedLowerLeaves(t *testing.T) {
+	for _, tc := range []struct{ leaf, raw, env, flag, environment, cli string }{
+		{"udp_only", "[]", hunterVoIPUDPOnlySetting.Environment, "udp-only", "true", "false"},
+		{"sip_ports", "17", hunterVoIPTextSettings[0].Environment, "sip-port", "5060", ""},
+		{"rtp_port_ranges", "{}", hunterVoIPTextSettings[1].Environment, "rtp-port-range", "10000-11000", ""},
+		{"signalling_policy", "null", hunterVoIPTextSettings[2].Environment, "signalling-policy", "all", ""},
+		{"media_policy", "[]", hunterVoIPTextSettings[3].Environment, "media-policy", "processor", ""},
+	} {
+		t.Run(tc.leaf, func(t *testing.T) {
+			v, flags := voipConfigFixture(t)
+			path := filepath.Join(t.TempDir(), "policy.yaml")
+			require.NoError(t, os.WriteFile(path, []byte("hunter:\n  voip:\n    "+tc.leaf+": "+tc.raw+"\n"), 0600))
+			require.NoError(t, cmdutil.LoadConfigFile(v, path))
+			_, err := resolveHunterVoIPConfig(v, flags)
+			require.Error(t, err)
+			t.Setenv(tc.env, tc.environment)
+			fromEnv, err := resolveHunterVoIPConfig(v, flags)
+			require.NoError(t, err)
+			require.NoError(t, flags.Set(tc.flag, tc.cli))
+			fromCLI, err := resolveHunterVoIPConfig(v, flags)
+			require.NoError(t, err)
+			switch tc.leaf {
+			case "udp_only":
+				require.True(t, fromEnv.UDPOnly)
+				require.False(t, fromCLI.UDPOnly)
+			case "sip_ports":
+				require.Equal(t, []int{5060}, fromEnv.Ports)
+				require.Empty(t, fromCLI.Ports)
+			case "rtp_port_ranges":
+				require.Equal(t, []voip.PortRange{{Start: 10000, End: 11000}}, fromEnv.Ranges)
+				require.Empty(t, fromCLI.Ranges)
+			case "signalling_policy":
+				require.Equal(t, voip.SignallingAll, fromEnv.Policies.Signalling)
+				require.Equal(t, voip.SignallingMatched, fromCLI.Policies.Signalling)
+			case "media_policy":
+				require.Equal(t, voip.MediaProcessor, fromEnv.Policies.Media)
+				require.Equal(t, voip.MediaLocal, fromCLI.Policies.Media)
+			}
+		})
+	}
+}

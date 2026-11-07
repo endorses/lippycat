@@ -99,7 +99,13 @@ type dropObserver interface {
 	UnlockDropBoundary()
 }
 
-type Stats struct{ Enqueued, Dispatched, Dropped, SinkDropped, SinkErrors uint64 }
+type Stats struct {
+	Enqueued, Dispatched, Dropped, SinkDropped, SinkErrors uint64
+	// Refusal/drop observations retain allocation stage. They include retryable
+	// lossless refusal and sink fanout, so are not unique or final loss totals.
+	UnassignedRefusals, AssignedRefusals uint64
+	RefusalCountersSaturated             bool
+}
 
 type dispatchItem struct {
 	event      Event
@@ -132,6 +138,8 @@ type Dispatcher struct {
 	cancel                                                 context.CancelFunc
 	dispatchWG, sinkWG                                     sync.WaitGroup
 	enqueued, dispatched, dropped, sinkDropped, sinkErrors atomic.Uint64
+	unassignedDropped, assignedDropped                     atomic.Uint64
+	lossCountersSaturated                                  atomic.Bool
 	terminal                                               atomic.Bool
 }
 
@@ -211,6 +219,7 @@ func (d *Dispatcher) AssignIdentity(ev Event) Event {
 		assigned := d.cfg.Producer.Assign(ev)
 		if isNilEvent(assigned) || !hasDeliveryIdentity(assigned.Envelope()) {
 			terminalErr = d.assignmentFailure(ev)
+			d.recordLossIdentity(ev)
 		}
 		return assigned
 	}
@@ -227,7 +236,7 @@ func (d *Dispatcher) Enqueue(ev Event) bool {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 	if !d.started || d.stopped {
-		d.dropped.Add(1)
+		d.refuseEvent(ev)
 		return false
 	}
 	d.admissionMu.Lock()
@@ -237,7 +246,7 @@ func (d *Dispatcher) Enqueue(ev Event) bool {
 		ev = d.cfg.Producer.Assign(ev)
 		if isNilEvent(ev) || !hasDeliveryIdentity(ev.Envelope()) {
 			terminalErr = d.assignmentFailure(input)
-			d.dropped.Add(1)
+			d.refuseEvent(input)
 			return false
 		}
 	}
@@ -246,6 +255,7 @@ func (d *Dispatcher) Enqueue(ev Event) bool {
 	defer unlockDropObservers(observers)
 	if d.terminal.Load() {
 		d.dropped.Add(1)
+		d.recordLossIdentity(ev)
 		notifyDropObserversLocked(observers, ev, item.admittedAt)
 		return false
 	}
@@ -255,6 +265,7 @@ func (d *Dispatcher) Enqueue(ev Event) bool {
 		return true
 	default:
 		d.dropped.Add(1)
+		d.recordLossIdentity(ev)
 		notifyDropObserversLocked(observers, ev, item.admittedAt)
 		return false
 	}
@@ -277,8 +288,12 @@ func (d *Dispatcher) EnqueueBatch(input []Event) bool {
 	d.admissionMu.Lock()
 	defer d.admissionMu.Unlock()
 	events := make([]Event, 0, len(input))
+	allocated := make([]Event, 0, len(input))
 	for _, event := range input {
 		if isNilEvent(event) {
+			for _, assigned := range allocated {
+				d.refuseEvent(assigned)
+			}
 			return false
 		}
 		if d.cfg.Producer != nil {
@@ -286,15 +301,28 @@ func (d *Dispatcher) EnqueueBatch(input []Event) bool {
 			event = d.cfg.Producer.Assign(event)
 			if isNilEvent(event) || !hasDeliveryIdentity(event.Envelope()) {
 				terminalErr = d.assignmentFailure(original)
+				for _, assigned := range allocated {
+					d.refuseEvent(assigned)
+				}
+				d.recordRefusal(original, false)
 				return false
+			}
+			if !hasDeliveryIdentity(original.Envelope()) {
+				allocated = append(allocated, event)
 			}
 		}
 		events = append(events, event)
 	}
 	if d.terminal.Load() {
+		for _, event := range allocated {
+			d.refuseEvent(event)
+		}
 		return false
 	}
 	if cap(d.queue)-len(d.queue) < len(events) {
+		for _, event := range allocated {
+			d.refuseEvent(event)
+		}
 		return false
 	}
 	now := time.Now()
@@ -303,6 +331,48 @@ func (d *Dispatcher) EnqueueBatch(input []Event) bool {
 	}
 	d.enqueued.Add(uint64(len(events)))
 	return true
+}
+
+// refuseEvent runs while the caller holds the registration read lock. Only an
+// already allocated identity reaches exact loss observers; an unassigned event
+// remains a count-only observation. Terminal callbacks remain deferred until
+// admission and registration locks have been released.
+func (d *Dispatcher) refuseEvent(event Event) {
+	d.recordRefusal(event, true)
+}
+
+func (d *Dispatcher) recordRefusal(event Event, notifyExact bool) {
+	if isNilEvent(event) {
+		return
+	}
+	d.dropped.Add(1)
+	d.recordLossIdentity(event)
+	if !notifyExact || !hasDeliveryIdentity(event.Envelope()) {
+		return
+	}
+	observers := d.lockDropObservers(event)
+	defer unlockDropObservers(observers)
+	notifyDropObserversLocked(observers, event, time.Now())
+}
+
+func (d *Dispatcher) recordLossIdentity(event Event) {
+	if isNilEvent(event) {
+		return
+	}
+	counter := &d.unassignedDropped
+	if hasDeliveryIdentity(event.Envelope()) {
+		counter = &d.assignedDropped
+	}
+	for {
+		previous := counter.Load()
+		if previous == ^uint64(0) {
+			d.lossCountersSaturated.Store(true)
+			return
+		}
+		if counter.CompareAndSwap(previous, previous+1) {
+			return
+		}
+	}
 }
 
 // notifyDropObservers lets best-effort transports report an explicit gap for
@@ -384,6 +454,7 @@ func (d *Dispatcher) runDispatcher() {
 					d.dispatched.Add(1)
 				default:
 					d.sinkDropped.Add(1)
+					d.recordLossIdentity(ev)
 					if observesDrops {
 						observer.HandleDroppedEventLocked(ev, item.admittedAt)
 					}
@@ -536,7 +607,7 @@ func (d *Dispatcher) QueueMetrics() []QueueMetric {
 	return metrics
 }
 func (d *Dispatcher) Stats() Stats {
-	return Stats{d.enqueued.Load(), d.dispatched.Load(), d.dropped.Load(), d.sinkDropped.Load(), d.sinkErrors.Load()}
+	return Stats{Enqueued: d.enqueued.Load(), Dispatched: d.dispatched.Load(), Dropped: d.dropped.Load(), SinkDropped: d.sinkDropped.Load(), SinkErrors: d.sinkErrors.Load(), UnassignedRefusals: d.unassignedDropped.Load(), AssignedRefusals: d.assignedDropped.Load(), RefusalCountersSaturated: d.lossCountersSaturated.Load()}
 }
 
 func waitGroup(ctx context.Context, wg *sync.WaitGroup) error {

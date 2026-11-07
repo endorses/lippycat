@@ -36,22 +36,26 @@ type Config struct {
 	Profile                 eventsv1.IngressProfile
 	SlowInterval            time.Duration
 	Clock                   pacing.Clock
-	OnLoss                  func(eventsv1.LossKind, uint64)
-	RelayNodeID             string
+	// OnLoss runs synchronously in observation order. It may read this client's
+	// LossMetadataSnapshot; it must not reenter mutating sink operations.
+	OnLoss      func(eventsv1.LossKind, uint64)
+	RelayNodeID string
 }
 
 // Client persists before sending and deletes only after a cumulative ACK.
 // Re-running Serve with a replacement stream retransmits every unacknowledged
 // batch with its original identity for processor-side deduplication.
 type Client struct {
-	config        Config
-	kindsMu       sync.RWMutex
-	acceptedKinds []eventsv1.EventKind
-	negotiated    bool
-	spool         *eventspool.Spool
-	wake          chan struct{}
-	pacer         *pacing.Limiter
-	flowControl   atomic.Int32
+	config         Config
+	kindsMu        sync.RWMutex
+	acceptedKinds  []eventsv1.EventKind
+	negotiated     bool
+	spool          *eventspool.Spool
+	wake           chan struct{}
+	pacer          *pacing.Limiter
+	flowControl    atomic.Int32
+	diagnosticMu   sync.RWMutex
+	diagnosticSink *Sink
 
 	batchFetches atomic.Uint64
 	// controlReceived is a deterministic test seam invoked after a received
@@ -188,6 +192,10 @@ func (c *Client) supportsKindLocked(kind eventsv1.EventKind) bool {
 }
 
 func (c *Client) Enqueue(batch *eventsv1.ProtocolEventBatch) (eventspool.EnqueueResult, error) {
+	return c.enqueueWithReporter(batch, c.reportLoss)
+}
+
+func (c *Client) enqueueWithReporter(batch *eventsv1.ProtocolEventBatch, report func(eventsv1.LossKind, uint64)) (eventspool.EnqueueResult, error) {
 	if batch == nil {
 		return eventspool.EnqueueResult{}, errors.New("enqueue forwarded event batch: nil batch")
 	}
@@ -195,13 +203,17 @@ func (c *Client) Enqueue(batch *eventsv1.ProtocolEventBatch) (eventspool.Enqueue
 		return eventspool.EnqueueResult{}, errors.New("enqueue forwarded event batch: producer identity does not match fixed session")
 	}
 	result, err := c.spool.Enqueue(batch)
-	c.afterEnqueue(result, err)
+	c.afterEnqueueWithReporter(result, err, report)
 	return result, err
 }
 
 func (c *Client) flushPendingLosses(batchSequence uint64, semanticProfileRevision uint32) (eventspool.EnqueueResult, error) {
+	return c.flushPendingLossesWithReporter(batchSequence, semanticProfileRevision, c.reportLoss)
+}
+
+func (c *Client) flushPendingLossesWithReporter(batchSequence uint64, semanticProfileRevision uint32, report func(eventsv1.LossKind, uint64)) (eventspool.EnqueueResult, error) {
 	result, err := c.spool.FlushPendingLosses(c.config.SourceNodeID, c.config.ProducerSessionID, batchSequence, semanticProfileRevision)
-	c.afterEnqueue(result, err)
+	c.afterEnqueueWithReporter(result, err, report)
 	return result, err
 }
 
@@ -224,11 +236,11 @@ func (c *Client) pendingLossesRequireFlush(batchSequence uint64, semanticProfile
 	return c.spool.PendingLossesRequireFlush(c.config.SourceNodeID, c.config.ProducerSessionID, batchSequence, semanticProfileRevision)
 }
 
-func (c *Client) afterEnqueue(result eventspool.EnqueueResult, err error) {
-	if (result.Stored || result.Rejection != eventspool.RejectionNone || err == nil || errors.Is(err, eventspool.ErrRecordTooLarge)) && c.config.OnLoss != nil {
+func (c *Client) afterEnqueueWithReporter(result eventspool.EnqueueResult, err error, report func(eventsv1.LossKind, uint64)) {
+	if (result.Stored || result.Rejection != eventspool.RejectionNone || err == nil || errors.Is(err, eventspool.ErrRecordTooLarge)) && report != nil {
 		for _, loss := range result.Losses {
 			if loss != nil {
-				c.config.OnLoss(loss.GetKind(), loss.GetCount())
+				report(loss.GetKind(), loss.GetCount())
 			}
 		}
 	}

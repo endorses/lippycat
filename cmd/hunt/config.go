@@ -16,7 +16,6 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/hunter/connection"
 	"github.com/endorses/lippycat/internal/pkg/observationscope"
 	"github.com/endorses/lippycat/internal/pkg/protocolcatalog"
-	"github.com/endorses/lippycat/internal/pkg/voip"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
 )
@@ -26,6 +25,7 @@ import (
 var eventPolicyFlags *pflag.FlagSet
 
 type hunterConfigSpec struct {
+	voIPConfig        *hunterVoIPConfig
 	protocol          protocolcatalog.Spec
 	bpfFilter         string
 	voIPMode          bool
@@ -111,6 +111,17 @@ func buildHunterConfigChecked(spec hunterConfigSpec, candidates ...hunterCommonC
 			return hunter.Config{}, err
 		}
 	}
+	var voipConfig hunterVoIPConfig
+	if spec.voIPMode {
+		if spec.voIPConfig != nil {
+			voipConfig = *spec.voIPConfig
+		} else {
+			voipConfig, err = resolveHunterVoIPConfig(viper.GetViper(), hunterVoIPFlags)
+			if err != nil {
+				return hunter.Config{}, err
+			}
+		}
+	}
 	security, err := cmdutil.ResolveSecurityTransport(viper.GetViper(), eventPolicyFlags, "hunter", false)
 	if err != nil {
 		return hunter.Config{}, err
@@ -167,11 +178,7 @@ func buildHunterConfigChecked(spec hunterConfigSpec, candidates ...hunterCommonC
 		if err := viper.UnmarshalKey("hunter.voip.interface_domains", &config.VoIPInterfaceDomains); err != nil {
 			return hunter.Config{}, fmt.Errorf("decode hunter VoIP interface domains: %w", err)
 		}
-		policies, err := (voip.CapturePolicies{Signalling: voip.SignallingPolicy(config.VoIPSignallingPolicy), Media: voip.MediaPolicy(config.VoIPMediaPolicy)}).Normalize()
-		if err != nil {
-			return hunter.Config{}, err
-		}
-		config.VoIPSignallingPolicy, config.VoIPMediaPolicy = string(policies.Signalling), string(policies.Media)
+		config.VoIPSignallingPolicy, config.VoIPMediaPolicy = string(voipConfig.Policies.Signalling), string(voipConfig.Policies.Media)
 	}
 	config, err = resolveHunterResources(config)
 	if err != nil {

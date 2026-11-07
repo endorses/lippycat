@@ -7285,3 +7285,64 @@ The signed-vector/native-counter increment passes the required
 gates. The affected `all,li` race suites pass for native source, processor,
 filter policy, raw receipts and legacy media wire compatibility. CUDA device
 qualification remains unexecuted; no additional full-plan closure is claimed.
+
+### Typed VoIP capture controls
+
+The five `hunter.voip` capture controls (`udp_only`, `sip_ports`,
+`rtp_port_ranges`, `signalling_policy`, `media_policy`) now use strict shared
+boolean/string resolution and explicit canonical `LIPPYCAT_HUNTER_VOIP_*`
+environment bindings. Explicit flags outrank environment, selected YAML and
+unchanged defaults. False and empty strings retain presence; empty policy text
+keeps the existing default policy. Wrong native types and invalid selected values
+fail before capture, debug listeners, stores or network startup. Valid higher
+priority values can replace invalid lower-priority leaves.
+
+One resolved candidate feeds ordinary BPF, admission constraints and checked
+runtime policy fields. Existing port parsing, capture restrictions, processor
+media behavior and defaults are preserved. This adds documented environment
+bindings and rejects previously coerced malformed values; it changes no wire or
+retained-data representation. Full configuration typing/environment rows remain
+open for other settings.
+
+Tests cover every control's precedence and false/empty override behavior,
+malformed native values and environment, preflight and runtime resource-free
+rejection, actual BPF packet decisions, admission configuration and detached
+slice ownership. The hunt manual and German/Catalan catalogs describe the same
+five bindings. `make manual-check manual` passes 47 checks and builds all three
+editions; each translation covers 6,289 current messages. Rendered hunt chapters
+were reviewed in all three editions.
+
+### Local event loss boundaries and terminal observation
+
+The forwarding sink now retains count-only loss and the count-only portion of
+mixed records, using unioned exact range coverage. Explicit loss-only flush and
+restart preserve both portions without inventing sequence identities. Dispatcher
+refusal observations distinguish assignment stages. Exact drop notification
+covers locally minted identities that become inaccessible after partial batch
+allocation or cancellation; retryable preidentified input retains caller custody
+and produces no false final-loss proof.
+
+Pure sink/client/spool metadata snapshots separate volatile local pending loss,
+committed unbatched loss and retained carrier observations. They qualify failed
+recovery, closure, uncertainty, metadata capacity, saturation and terminal
+sequence exhaustion without flushing, expiring, offering or retiring work.
+Terminal metadata remains locally observable without a later ordinary event.
+Duplicate sink attachment cannot replace that responsibility. Ordered loss
+callbacks execute after metadata/capability locks release, and an actual loss
+callback can safely read its own snapshot.
+
+See [event loss observation](../event-loss-observation.md) for units and bounds.
+The pending-loss row remains open: heartbeat, processor, CLI and TUI publication
+of these local observations still needs implementation. Independent cumulative
+stage counters and best-effort loss-only reports are not substitutes for that
+path. No event schema, signed input or durable record format changes here.
+
+The typed-VoIP/local-loss increment passes the required
+`make GOFLAGS=-overlay=<draft-excluding-overlay> test build-matrix verify-no-li`
+gates. Final `all,li` race checks pass for the complete hunter command suite,
+events, event spool/forwarding and hunter packages. Post-callback processor
+consumer and upstream race checks pass for event ingress, WAL/recovery,
+protocol/log output and tap identity/provenance. The loss callback regression
+also passes repeated race runs after its valid DNS fixture reaches actual spool
+exhaustion. CUDA execution remains untested, and the broader checklist rows stay
+open as described above.

@@ -708,6 +708,10 @@ sudo lc hunt voip --processor processor:55555 -i eth0 \
 
 The older VoIP `--udp-only` flag is still accepted for compatibility but hidden and deprecated because it can miss TCP SIP traffic.
 
+VoIP capture controls resolve explicit flags, then exact environment variables, then YAML under `hunter.voip`, then defaults. Environment suffixes after `LIPPYCAT_HUNTER_VOIP_` are `UDP_ONLY`, `SIP_PORTS`, `RTP_PORT_RANGES`, `SIGNALLING_POLICY` and `MEDIA_POLICY`; the corresponding YAML keys use lowercase suffixes. Defaults remain `false`, empty port strings, `matched` signalling and `local` media.
+
+Explicit false and empty port strings replace lower-priority settings. Empty policy strings retain the default policy. Boolean text must be a full `true` or `false` word; YAML booleans may also use native boolean values. Port and policy settings must be strings. Null, numeric, list and object values are rejected before capture, storage or network startup. A valid higher-priority value can override a malformed lower-priority value.
+
 ### Pattern Matching Algorithm {#pattern-matching-algorithm}
 
 For large filter sets, the Aho-Corasick algorithm provides ~265x faster matching than linear scan:

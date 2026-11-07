@@ -72,8 +72,6 @@ func init() {
 	cmdutil.RegisterMediaAdmissionFlags(voipHuntCmd, viper.GetViper(), "hunter.voip.rtp_ebpf")
 	voipHuntCmd.Flags().String("signalling-policy", "matched", "SIP forwarding policy: matched, all or none")
 	voipHuntCmd.Flags().String("media-policy", "local", "Media selection authority: local or processor")
-	_ = viper.BindPFlag("hunter.voip.signalling_policy", voipHuntCmd.Flags().Lookup("signalling-policy"))
-	_ = viper.BindPFlag("hunter.voip.media_policy", voipHuntCmd.Flags().Lookup("media-policy"))
 
 	// BPF Filter Optimization Flags (VoIP-specific)
 	voipHuntCmd.Flags().BoolVarP(&hunterUDPOnly, "udp-only", "U", false, "")
@@ -90,10 +88,10 @@ func init() {
 	voipHuntCmd.Flags().DurationVar(&hunterTCPSIPIdleTimeout, "tcp-sip-idle-timeout", 0, "Idle timeout for SIP TCP connections (default: 120s, 0 = use default)")
 	voipHuntCmd.Flags().IntVar(&hunterTCPMaxStreams, "tcp-max-streams", 0, "Maximum active buffered TCP SIP connections, both directions per slot (0 = unlimited)")
 
-	// Bind BPF filter optimization flags to viper under hunter.voip.* namespace
-	_ = viper.BindPFlag("hunter.voip.udp_only", voipHuntCmd.Flags().Lookup("udp-only"))
-	_ = viper.BindPFlag("hunter.voip.sip_ports", voipHuntCmd.Flags().Lookup("sip-port"))
-	_ = viper.BindPFlag("hunter.voip.rtp_port_ranges", voipHuntCmd.Flags().Lookup("rtp-port-range"))
+	hunterVoIPFlags = voipHuntCmd.Flags()
+	if err := bindHunterVoIPConfig(viper.GetViper(), hunterVoIPFlags); err != nil {
+		panic(err)
+	}
 
 	// Bind pattern algorithm flags to viper
 	_ = viper.BindPFlag("voip.pattern_algorithm", voipHuntCmd.Flags().Lookup("pattern-algorithm"))
@@ -107,10 +105,11 @@ func runVoIPHunt(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	policies, err := huntCapturePolicies()
+	candidate, err := resolveHunterVoIPConfig(viper.GetViper(), hunterVoIPFlags)
 	if err != nil {
 		return err
 	}
+	policies := candidate.Policies
 	admissionConfig, err := cmdutil.ReadMediaAdmissionConfig(viper.GetViper(), "hunter.voip.rtp_ebpf")
 	if err != nil {
 		return err
@@ -135,64 +134,22 @@ func runVoIPHunt(cmd *cobra.Command, args []string) error {
 	baseBPFFilter := common.BPFFilter
 	effectiveBPFFilter := baseBPFFilter
 
-	// Parse BPF filter optimization flags (from flags or viper config)
-	voipUDPOnly := viper.GetBool("hunter.voip.udp_only")
-	voipSIPPorts := viper.GetString("hunter.voip.sip_ports")
-	voipRTPPortRanges := viper.GetString("hunter.voip.rtp_port_ranges")
-
-	// Warn if no SIP port filter is specified - all TCP will be captured
+	// All BPF and admission inputs come from this checked candidate.
+	voipUDPOnly, voipSIPPorts, voipRTPPortRanges := candidate.UDPOnly, candidate.SIPPorts, candidate.RTPPortRanges
 	if voipSIPPorts == "" && !voipUDPOnly {
 		logger.Warn("No --sip-port specified: capturing all TCP traffic for SIP detection")
 		logger.Warn("For better performance, use: --sip-port 5060 (or your SIP port)")
 	}
-
-	// Only build VoIP filter if any optimization flags are set
-	if !admissionConfig.Enabled && (voipUDPOnly || voipSIPPorts != "" || voipRTPPortRanges != "") {
-		// Parse SIP ports
-		parsedSIPPorts, err := voip.ParsePorts(voipSIPPorts)
-		if err != nil {
-			return fmt.Errorf("invalid --sip-port value: %w", err)
+	if !admissionConfig.Enabled {
+		effectiveBPFFilter = candidate.captureFilter(baseBPFFilter)
+		if voipUDPOnly || voipSIPPorts != "" || voipRTPPortRanges != "" {
+			logger.Info("VoIP BPF filter optimization enabled", "udp_only", voipUDPOnly, "sip_ports", voipSIPPorts, "rtp_port_ranges", voipRTPPortRanges, "effective_filter", effectiveBPFFilter)
 		}
-
-		// Parse RTP port ranges
-		parsedRTPRanges, err := voip.ParsePortRanges(voipRTPPortRanges)
-		if err != nil {
-			return fmt.Errorf("invalid --rtp-port-range value: %w", err)
-		}
-
-		if policies.Media == voip.MediaProcessor && len(parsedRTPRanges) == 0 {
-			// Processor-selected endpoints may use any UDP port. An operator-specified
-			// RTP range remains a hard capture constraint.
-			parsedRTPRanges = []voip.PortRange{{Start: 1, End: 65535}}
-		}
-		// Build optimized filter
-		builder := voip.NewVoIPFilterBuilder()
-		filterConfig := voip.VoIPFilterConfig{
-			SIPPorts:      parsedSIPPorts,
-			RTPPortRanges: parsedRTPRanges,
-			UDPOnly:       voipUDPOnly,
-			BaseFilter:    baseBPFFilter,
-		}
-		effectiveBPFFilter = builder.Build(filterConfig)
-
-		logger.Info("VoIP BPF filter optimization enabled",
-			"udp_only", voipUDPOnly,
-			"sip_ports", voipSIPPorts,
-			"rtp_port_ranges", voipRTPPortRanges,
-			"effective_filter", effectiveBPFFilter)
 	}
 
 	var admissionOptions admissionintegration.SessionOptions
 	if admissionConfig.Enabled {
-		ports, err := voip.ParsePorts(voipSIPPorts)
-		if err != nil {
-			return err
-		}
-		ranges, err := voip.ParsePortRanges(voipRTPPortRanges)
-		if err != nil {
-			return err
-		}
-		policy, err := voip.BuildAdmissionFilter(voip.VoIPFilterConfig{SIPPorts: ports, RTPPortRanges: ranges, UDPOnly: voipUDPOnly, BaseFilter: baseBPFFilter})
+		policy, err := candidate.admissionFilter(baseBPFFilter)
 		if err != nil {
 			return err
 		}
@@ -203,7 +160,9 @@ func runVoIPHunt(cmd *cobra.Command, args []string) error {
 		}
 	}
 	// Get configuration (reuse flags from parent command)
-	config, err := buildHunterConfigChecked(protocolHunterConfigSpec("voip", effectiveBPFFilter), common)
+	spec := protocolHunterConfigSpec("voip", effectiveBPFFilter)
+	spec.voIPConfig = &candidate
+	config, err := buildHunterConfigChecked(spec, common)
 	if err != nil {
 		return err
 	}
@@ -341,7 +300,8 @@ func huntSIPStreamConfig(cmd *cobra.Command) (voip.Config, error) {
 }
 
 func huntCapturePolicies() (voip.CapturePolicies, error) {
-	return (voip.CapturePolicies{Signalling: voip.SignallingPolicy(viper.GetString("hunter.voip.signalling_policy")), Media: voip.MediaPolicy(viper.GetString("hunter.voip.media_policy"))}).Normalize()
+	candidate, err := resolveHunterVoIPConfig(viper.GetViper(), hunterVoIPFlags)
+	return candidate.Policies, err
 }
 
 // A dynamic resolver can be installed before the first control connection.

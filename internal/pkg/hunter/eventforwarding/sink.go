@@ -19,17 +19,49 @@ import (
 // sink deliberately accepts normalized events only; raw packet bytes have no
 // representation on this path.
 type Sink struct {
+	// Mutators retain one operation owner through synchronous notification.
+	// Read-only snapshots use mu alone and can run from a loss callback.
+	operationMu             sync.Mutex
 	mu                      sync.Mutex
 	client                  *Client
 	nextBatchSequence       uint64
 	semanticProfileRevision uint32
 	pendingLosses           []*eventsv1.EventLoss
 	failed                  error
+	countOnlyOverflow       bool
+	lossNotifications       []lossNotification
+}
+
+type lossNotification struct {
+	kind  eventsv1.LossKind
+	count uint64
+}
+
+func (s *Sink) lockOperation() {
+	s.operationMu.Lock()
+	s.mu.Lock()
+}
+
+func (s *Sink) unlockOperation() {
+	notifications := s.lossNotifications
+	s.lossNotifications = nil
+	s.mu.Unlock()
+	defer s.operationMu.Unlock()
+	for _, notification := range notifications {
+		s.client.reportLoss(notification.kind, notification.count)
+	}
+}
+
+func (s *Sink) queueLossNotification(kind eventsv1.LossKind, count uint64) {
+	if count > 0 && s.client.config.OnLoss != nil {
+		s.lossNotifications = append(s.lossNotifications, lossNotification{kind: kind, count: count})
+	}
 }
 
 type fatalForwardingError struct{ err error }
 
 var errBatchSequenceExhausted = errors.New("event forwarding batch sequence is exhausted; rotate the producer session")
+var errPendingLossCountOverflow = errors.New("pending count-only event loss exceeds uint64")
 
 func (e *fatalForwardingError) Error() string {
 	return fmt.Sprintf("event forwarding stopped: %v", e.err)
@@ -37,6 +69,9 @@ func (e *fatalForwardingError) Error() string {
 func (e *fatalForwardingError) Unwrap() error         { return e.err }
 func (*fatalForwardingError) TerminalSinkError() bool { return true }
 
+// NewSink attaches the sole producer sink for this client lifetime. Recovery or
+// producer replacement constructs a new client; reattachment would hide local
+// pending losses and duplicate the batch-sequence owner.
 func NewSink(client *Client, firstBatchSequence uint64, semanticProfileRevision uint32) (*Sink, error) {
 	if client == nil {
 		return nil, fmt.Errorf("new event forwarding sink: client is required")
@@ -44,13 +79,21 @@ func NewSink(client *Client, firstBatchSequence uint64, semanticProfileRevision 
 	if firstBatchSequence == 0 {
 		firstBatchSequence = 1
 	}
-	return &Sink{client: client, nextBatchSequence: firstBatchSequence, semanticProfileRevision: semanticProfileRevision}, nil
+	sink := &Sink{client: client, nextBatchSequence: firstBatchSequence, semanticProfileRevision: semanticProfileRevision}
+	client.diagnosticMu.Lock()
+	if client.diagnosticSink != nil {
+		client.diagnosticMu.Unlock()
+		return nil, errors.New("event forwarding client already owns a producer sink")
+	}
+	client.diagnosticSink = sink
+	client.diagnosticMu.Unlock()
+	return sink, nil
 }
 
 // SetAcceptedKinds shares the sink admission lock with capability changes.
 func (s *Sink) SetAcceptedKinds(kinds []eventsv1.EventKind) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.lockOperation()
+	defer s.unlockOperation()
 	return s.client.SetAcceptedKinds(kinds)
 }
 
@@ -58,8 +101,8 @@ func (s *Sink) HandleEvent(_ context.Context, event events.Event) error {
 	if event == nil {
 		return fmt.Errorf("forward event: nil event")
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.lockOperation()
+	defer s.unlockOperation()
 	s.client.kindsMu.RLock()
 	defer s.client.kindsMu.RUnlock()
 	if s.failed != nil {
@@ -106,7 +149,7 @@ func (s *Sink) HandleEvent(_ context.Context, event events.Event) error {
 		// this assigned event cannot be represented by the transport contract.
 		// Retain its exact sequence as an omission instead of returning an
 		// ordinary sink error that the dispatcher would log and then forget.
-		s.client.reportLoss(eventsv1.LossKind_LOSS_KIND_UNSUPPORTED_EVENT, 1)
+		s.queueLossNotification(eventsv1.LossKind_LOSS_KIND_UNSUPPORTED_EVENT, 1)
 		loss := &eventsv1.EventLoss{
 			Kind: eventsv1.LossKind_LOSS_KIND_UNSUPPORTED_EVENT, Count: 1,
 			SourceNodeId: env.NodeID, ProducerSessionId: env.ProducerSessionID,
@@ -130,7 +173,7 @@ func (s *Sink) HandleEvent(_ context.Context, event events.Event) error {
 		return nil
 	}
 	for {
-		result, enqueueErr := s.client.Enqueue(batch)
+		result, enqueueErr := s.client.enqueueWithReporter(batch, s.queueLossNotification)
 		if result.Rejection == eventspool.RejectionPendingLossFlush {
 			terminalCoverageRetained := false
 			if s.nextBatchSequence == ^uint64(0) {
@@ -153,7 +196,7 @@ func (s *Sink) HandleEvent(_ context.Context, event events.Event) error {
 					return s.failLocked(errors.New("retain final event loss: spool made no progress"))
 				}
 			}
-			flushResult, flushErr := s.client.flushPendingLosses(s.nextBatchSequence, s.semanticProfileRevision)
+			flushResult, flushErr := s.client.flushPendingLossesWithReporter(s.nextBatchSequence, s.semanticProfileRevision, s.queueLossNotification)
 			if flushResult.Stored {
 				flushErr = s.applyCarrierResult(flushResult, flushErr)
 				if flushErr != nil {
@@ -207,7 +250,7 @@ func (s *Sink) flushRequiredPendingLossesLocked() error {
 		if err != nil || !required {
 			return err
 		}
-		result, flushErr := s.client.flushPendingLosses(s.nextBatchSequence, s.semanticProfileRevision)
+		result, flushErr := s.client.flushPendingLossesWithReporter(s.nextBatchSequence, s.semanticProfileRevision, s.queueLossNotification)
 		if result.Stored {
 			if flushErr = s.applyCarrierResult(result, flushErr); flushErr != nil {
 				return flushErr
@@ -239,7 +282,7 @@ func (s *Sink) retainFailedEventLocked(event events.Event) {
 	if env.NodeID != s.client.config.SourceNodeID || env.ProducerSessionID != s.client.config.ProducerSessionID || env.EventSequence == 0 {
 		return
 	}
-	s.client.reportLoss(eventsv1.LossKind_LOSS_KIND_TRANSPORT, 1)
+	s.queueLossNotification(eventsv1.LossKind_LOSS_KIND_TRANSPORT, 1)
 	s.appendPendingLossLocked(&eventsv1.EventLoss{
 		Kind: eventsv1.LossKind_LOSS_KIND_TRANSPORT, Count: 1,
 		SourceNodeId: env.NodeID, ProducerSessionId: env.ProducerSessionID,
@@ -251,6 +294,9 @@ func (s *Sink) retainFailedEventLocked(event events.Event) {
 // currently being handled. A dropped event cannot be that current event.
 func splitPendingLosses(losses []*eventsv1.EventLoss, sequence uint64) (ready, future []*eventsv1.EventLoss) {
 	for _, loss := range cloneLosses(losses) {
+		if count := countOnlyLoss(loss); count > 0 {
+			ready = append(ready, &eventsv1.EventLoss{Kind: loss.Kind, Count: count, SourceNodeId: loss.SourceNodeId, ProducerSessionId: loss.ProducerSessionId})
+		}
 		for _, r := range loss.GetEventSequenceRanges() {
 			appendRange := func(target *[]*eventsv1.EventLoss, first, last uint64) {
 				*target = append(*target, &eventsv1.EventLoss{
@@ -281,6 +327,9 @@ func (s *Sink) appendPendingLossesLocked(losses []*eventsv1.EventLoss) {
 	// sequence order. Sort before merging so earlier, disjoint ranges are never
 	// mistaken for overlap, and preserve both ends of overlapping coverage.
 	for _, loss := range losses {
+		if count := countOnlyLoss(loss); count > 0 && !s.countOnlyOverflow {
+			s.pendingLosses = append(s.pendingLosses, &eventsv1.EventLoss{Kind: loss.Kind, Count: count, SourceNodeId: loss.SourceNodeId, ProducerSessionId: loss.ProducerSessionId})
+		}
 		for _, r := range loss.GetEventSequenceRanges() {
 			s.pendingLosses = append(s.pendingLosses, &eventsv1.EventLoss{
 				Kind: loss.Kind, SourceNodeId: loss.SourceNodeId, ProducerSessionId: loss.ProducerSessionId,
@@ -300,18 +349,33 @@ func (s *Sink) appendPendingLossesLocked(losses []*eventsv1.EventLoss) {
 		if a.Kind != b.Kind {
 			return a.Kind < b.Kind
 		}
-		return a.EventSequenceRanges[0].First < b.EventSequenceRanges[0].First
+		return firstLossSequence(a) < firstLossSequence(b)
 	})
 	merged := s.pendingLosses[:0]
 	for _, next := range s.pendingLosses {
 		if len(merged) > 0 {
 			previous := merged[len(merged)-1]
-			a, b := previous.EventSequenceRanges[0], next.EventSequenceRanges[0]
-			if previous.Kind == next.Kind && previous.SourceNodeId == next.SourceNodeId && previous.ProducerSessionId == next.ProducerSessionId &&
-				(b.First <= a.Last || (a.Last != ^uint64(0) && b.First == a.Last+1)) {
-				a.Last = max(a.Last, b.Last)
-				previous.Count = a.Last - a.First + 1
-				continue
+			if previous.Kind == next.Kind && previous.SourceNodeId == next.SourceNodeId && previous.ProducerSessionId == next.ProducerSessionId {
+				if len(previous.EventSequenceRanges) == 0 && len(next.EventSequenceRanges) == 0 {
+					// Preserve unrepresentable totals as separate observations. The
+					// checked durable adoption path refuses overflow; diagnostics
+					// qualify their saturated summary instead of wrapping it.
+					if next.Count <= ^uint64(0)-previous.Count {
+						previous.Count += next.Count
+						continue
+					}
+					s.countOnlyOverflow = true
+					if s.failed == nil {
+						s.failed = errPendingLossCountOverflow
+					}
+				} else if len(previous.EventSequenceRanges) > 0 && len(next.EventSequenceRanges) > 0 {
+					a, b := previous.EventSequenceRanges[0], next.EventSequenceRanges[0]
+					if b.First <= a.Last || a.Last != ^uint64(0) && b.First == a.Last+1 {
+						a.Last = max(a.Last, b.Last)
+						previous.Count = a.Last - a.First + 1
+						continue
+					}
+				}
 			}
 		}
 		merged = append(merged, next)
@@ -320,22 +384,58 @@ func (s *Sink) appendPendingLossesLocked(losses []*eventsv1.EventLoss) {
 	s.pendingLosses = merged
 }
 
-func (s *Sink) LockDropBoundary()   { s.mu.Lock() }
-func (s *Sink) UnlockDropBoundary() { s.mu.Unlock() }
+func firstLossSequence(loss *eventsv1.EventLoss) uint64 {
+	if len(loss.GetEventSequenceRanges()) == 0 {
+		return 0
+	}
+	return loss.EventSequenceRanges[0].First
+}
+
+// Count-only observations have no event sequence to place in stream order.
+// A mixed loss contains both these observations and exact allocated identities.
+func countOnlyLoss(loss *eventsv1.EventLoss) uint64 {
+	ranges := append([]*eventsv1.SequenceRange(nil), loss.GetEventSequenceRanges()...)
+	sort.Slice(ranges, func(i, j int) bool { return ranges[i].GetFirst() < ranges[j].GetFirst() })
+	var covered uint64
+	var first, last uint64
+	for _, r := range ranges {
+		if r == nil || r.First == 0 || r.Last < r.First {
+			continue
+		}
+		if first == 0 {
+			first, last = r.First, r.Last
+		} else if r.First <= last || last != ^uint64(0) && r.First == last+1 {
+			last = max(last, r.Last)
+		} else {
+			covered += last - first + 1
+			first, last = r.First, r.Last
+		}
+	}
+	if first != 0 {
+		covered += last - first + 1
+	}
+	if loss.GetCount() > covered {
+		return loss.Count - covered
+	}
+	return 0
+}
+
+func (s *Sink) LockDropBoundary()   { s.lockOperation() }
+func (s *Sink) UnlockDropBoundary() { s.unlockOperation() }
 func (s *Sink) HandleDroppedEventLocked(event events.Event, _ time.Time) {
 	s.retainFailedEventLocked(event)
 }
 func (s *Sink) HandleFailedEvent(event events.Event) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.lockOperation()
+	defer s.unlockOperation()
 	s.retainFailedEventLocked(event)
 }
 
 // HandleDroppedLosses adopts compact queue-loss coverage from a routing sink.
 // The router already accounts for these losses when it observes the drop.
 func (s *Sink) HandleDroppedLosses(loss *eventsv1.EventLoss) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.lockOperation()
+	defer s.unlockOperation()
 	s.appendPendingLossLocked(loss)
 }
 
@@ -371,8 +471,8 @@ func (s *Sink) applyCarrierResult(result eventspool.EnqueueResult, err error) er
 }
 
 func (s *Sink) Flush(context.Context) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.lockOperation()
+	defer s.unlockOperation()
 	if s.failed != nil {
 		return &fatalForwardingError{err: s.failed}
 	}
@@ -395,7 +495,7 @@ func (s *Sink) Flush(context.Context) error {
 		if s.failed != nil {
 			return &fatalForwardingError{err: s.failed}
 		}
-		result, err := s.client.flushPendingLosses(s.nextBatchSequence, s.semanticProfileRevision)
+		result, err := s.client.flushPendingLossesWithReporter(s.nextBatchSequence, s.semanticProfileRevision, s.queueLossNotification)
 		if result.Stored {
 			if err = s.applyCarrierResult(result, err); err != nil {
 				return err

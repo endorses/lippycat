@@ -12,6 +12,7 @@ import (
 // Cancellation or Stop interrupts admission, but does not discard accepted work.
 func (d *Dispatcher) EnqueueLossless(ctx context.Context, ev Event) bool {
 	var terminalErr error
+	allocatedHere := false
 	defer func() { d.notifyTerminal(terminalErr) }()
 	if isNilEvent(ev) {
 		return false
@@ -19,7 +20,7 @@ func (d *Dispatcher) EnqueueLossless(ctx context.Context, ev Event) bool {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 	if !d.started || d.stopped {
-		d.dropped.Add(1)
+		d.recordRefusal(ev, allocatedHere)
 		return false
 	}
 	// Only lossless admissions hold admissionMu while waiting for capacity.
@@ -29,26 +30,26 @@ func (d *Dispatcher) EnqueueLossless(ctx context.Context, ev Event) bool {
 	case d.losslessAdmission <- struct{}{}:
 		defer func() { <-d.losslessAdmission }()
 	case <-ctx.Done():
-		d.dropped.Add(1)
+		d.recordRefusal(ev, allocatedHere)
 		return false
 	case <-d.ctx.Done():
-		d.dropped.Add(1)
+		d.recordRefusal(ev, allocatedHere)
 		return false
 	case <-d.stopping:
-		d.dropped.Add(1)
+		d.recordRefusal(ev, allocatedHere)
 		return false
 	}
 	d.admissionMu.Lock()
 	defer d.admissionMu.Unlock()
 	select {
 	case <-ctx.Done():
-		d.dropped.Add(1)
+		d.recordRefusal(ev, allocatedHere)
 		return false
 	case <-d.ctx.Done():
-		d.dropped.Add(1)
+		d.recordRefusal(ev, allocatedHere)
 		return false
 	case <-d.stopping:
-		d.dropped.Add(1)
+		d.recordRefusal(ev, allocatedHere)
 		return false
 	default:
 	}
@@ -57,12 +58,13 @@ func (d *Dispatcher) EnqueueLossless(ctx context.Context, ev Event) bool {
 		ev = d.cfg.Producer.Assign(ev)
 		if isNilEvent(ev) || !hasDeliveryIdentity(ev.Envelope()) {
 			terminalErr = d.assignmentFailure(input)
-			d.dropped.Add(1)
+			d.recordRefusal(input, false)
 			return false
 		}
+		allocatedHere = !hasDeliveryIdentity(input.Envelope())
 	}
 	if d.terminal.Load() {
-		d.dropped.Add(1)
+		d.recordRefusal(ev, allocatedHere)
 		return false
 	}
 	select {
@@ -73,6 +75,6 @@ func (d *Dispatcher) EnqueueLossless(ctx context.Context, ev Event) bool {
 	case <-d.ctx.Done():
 	case <-d.stopping:
 	}
-	d.dropped.Add(1)
+	d.recordRefusal(ev, allocatedHere)
 	return false
 }

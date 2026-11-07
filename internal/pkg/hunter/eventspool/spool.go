@@ -193,6 +193,7 @@ type Spool struct {
 	bytes, physicalBytes, generation, txSequence, transactionsSinceCheckpoint uint64
 	pendingLosses                                                             []*eventsv1.EventLoss
 	uncertain, checkpointRequired, closed                                     bool
+	diagnosticUnavailable                                                     bool
 	checkpointErr                                                             error
 	cleanupErr                                                                error
 	orphanFailures                                                            map[string]error
@@ -1083,6 +1084,7 @@ func (s *Spool) Recover() error {
 	if s.closed {
 		return ErrClosed
 	}
+	s.diagnosticUnavailable = true
 	s.records = nil
 	s.index = map[string]string{}
 	s.activeNames = map[string]bool{}
@@ -1107,6 +1109,7 @@ func (s *Spool) Recover() error {
 		return fmt.Errorf("recover event spool: %w", err)
 	}
 	s.checkpointRecordBase = len(s.records)
+	s.diagnosticUnavailable = false
 	return nil
 }
 func (s *Spool) Close() error {

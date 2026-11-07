@@ -1,11 +1,17 @@
 package capture
 
+import "github.com/endorses/lippycat/internal/pkg/capture/pcaptypes"
+
 // Clone detaches the optional typed scalar settings from the caller. Backend
 // interfaces and callbacks retain their existing ownership contracts.
 func (options CaptureOptions) Clone() CaptureOptions {
 	if options.Promiscuous != nil {
 		value := *options.Promiscuous
 		options.Promiscuous = &value
+	}
+	if options.ReadTimeoutMS != nil {
+		value := *options.ReadTimeoutMS
+		options.ReadTimeoutMS = &value
 	}
 	if options.ESPConfig != nil {
 		value := *options.ESPConfig
@@ -24,6 +30,11 @@ func cloneCaptureOptions(options []CaptureOptions) []CaptureOptions {
 
 func validateTypedCaptureOptions(options []CaptureOptions) error {
 	for _, option := range options {
+		if option.ReadTimeoutMS != nil {
+			if _, err := pcaptypes.ResolveReadTimeout(*option.ReadTimeoutMS); err != nil {
+				return newStartupError("", "configure read timeout", err, "invalid capture read timeout")
+			}
+		}
 		if _, err := option.IPv6Defrag.Resolve(); err != nil {
 			return newStartupError("", "configure IPv6 reassembly", err, "invalid IPv6 reassembly configuration")
 		}

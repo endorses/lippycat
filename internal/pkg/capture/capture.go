@@ -681,7 +681,10 @@ type CaptureOptions struct {
 	// Optional typed settings are copied when capture takes ownership. Nil keeps
 	// the legacy shared configuration behavior for existing capture callers.
 	Promiscuous *bool
-	ESPConfig   *OfflineESPConfig
+	// ReadTimeoutMS is a checked live libpcap millisecond request; nil preserves
+	// legacy global resolution and immutable file sources do not apply it.
+	ReadTimeoutMS *int
+	ESPConfig     *OfflineESPConfig
 	// FilterInstaller opts into coordinated socket-filter preparation. Nil uses classic libpcap filtering.
 	FilterInstaller       FilterInstaller
 	domainState           *captureDomainState
@@ -1095,6 +1098,23 @@ func initWithBufferAndTelemetryReady(ctx context.Context, ifaces []pcaptypes.Pca
 					}
 					if err := configurable.ConfigurePromiscuous(*requested); err != nil {
 						failSource("configure promiscuous mode", err, "source rejected requested promiscuous mode")
+						return
+					}
+				}
+			}
+			if requested := workerOptions[len(workerOptions)-1].ReadTimeoutMS; requested != nil {
+				offline := false
+				if source, ok := pif.(interface{ IsOffline() bool }); ok {
+					offline = source.IsOffline()
+				}
+				if !offline {
+					configurable, ok := pif.(interface{ ConfigureReadTimeout(int) error })
+					if !ok {
+						failSource("configure read timeout", errors.New("source cannot configure read timeout"), "source does not support requested read timeout")
+						return
+					}
+					if err := configurable.ConfigureReadTimeout(*requested); err != nil {
+						failSource("configure read timeout", err, "source rejected requested read timeout")
 						return
 					}
 				}

@@ -160,7 +160,7 @@ These top-level keys apply to all commands.
 | ------------------ | ------- | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `pcap_buffer_size` | integer | `16777216` (16 MB) | Kernel buffer size for packet capture in bytes. Larger values reduce packet drops under high load.                                                   |
 | `sip_buffer_size`  | integer | `0`                | Generic live-capture SIP priority capacity. `0` automatically matches `packet_buffer_size`; positive values override it.                             |
-| `pcap_timeout_ms`  | integer | `200`              | Timeout in milliseconds for pcap reads. Lower values decrease latency; higher values improve batching efficiency.                                    |
+| `pcap_timeout_ms`  | integer | `200`              | Configured libpcap read timeout in milliseconds. Hunter: strict unsigned decimal `0`–`2147483647`; `0` selects `200`. Canonical `LIPPYCAT_PCAP_TIMEOUT_MS` overrides legacy `PCAP_TIMEOUT_MS`, then YAML. Inapplicable to offline files; not an OS wakeup guarantee. Other capture callers retain their existing nonpositive default behavior.                                    |
 | `promiscuous`      | boolean | `false`            | Enable promiscuous mode on capture interfaces. When true, the interface captures all traffic on the segment, not just traffic addressed to the host. |
 
 ---

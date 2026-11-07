@@ -331,6 +331,8 @@ Configure either a scalar processor or an ordered candidate list.
 - `--batch-queue-size` - Batch queue capacity (default: 1000 batches; 0 = automatic 1000)
 - `--slow-interval-ms` - Minimum data send spacing during SLOW, in milliseconds (default: 100)
 
+All hunter commands resolve `pcap_timeout_ms` from `LIPPYCAT_PCAP_TIMEOUT_MS`, then legacy `PCAP_TIMEOUT_MS`, then YAML, then the `200` millisecond default. There is no dedicated CLI flag. Values must be unsigned decimal integers from `0` to `2147483647`; explicit zero selects `200` milliseconds. Empty, negative, malformed, wrongly typed and overflowing values fail before debug listeners, stores or capture startup. A valid higher-priority value can override an invalid lower-priority value. The resolved request is copied into live capture rather than reread from global configuration. Startup diagnostics report requested and effective configured milliseconds and configured source scope; configured offline-file input marks it inapplicable and reports no effective read timeout. A live backend that cannot accept the typed request rejects startup before opening its handle. This setting does not guarantee operating-system wakeup timing.
+
 **VoIP Filtering:**
 
 - `--enable-voip-filter` - Enable GPU-accelerated VoIP filtering at edge

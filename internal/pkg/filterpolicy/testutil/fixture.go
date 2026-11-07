@@ -19,12 +19,18 @@ import (
 
 func Config(t testing.TB) (filterpolicy.Config, crypto.Signer) {
 	t.Helper()
-	public, key, err := ed25519.GenerateKey(rand.Reader)
+	_, key, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
+	return ConfigWithSigner(t, key)
+}
+
+// ConfigWithSigner provisions private trust material for cross-profile tests.
+func ConfigWithSigner(t testing.TB, key crypto.Signer) (filterpolicy.Config, crypto.Signer) {
+	t.Helper()
 	template := &x509.Certificate{SerialNumber: big.NewInt(1), DNSNames: []string{"authority.test"}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), KeyUsage: x509.KeyUsageDigitalSignature}
-	der, err := x509.CreateCertificate(rand.Reader, template, template, public, key)
+	der, err := x509.CreateCertificate(rand.Reader, template, template, key.Public(), key)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -242,3 +242,32 @@ func TestAdapterDependentProofProtectsOccurrenceWithoutGuessingContent(t *testin
 	field := update.ProtoReflect().Descriptor().Fields().ByName("bindings")
 	require.Error(t, validateMessage(t, encodedBytes(protowire.Number(field.Number()), binding), update))
 }
+
+func TestEachProtectedArtifactExactByteCeiling(t *testing.T) {
+	// Structural framing reaches each complete artifact ceiling. Semantic and
+	// cryptographic validity belong to the later authority verifier.
+	signedSnapshot := new(management.SignedPolicySnapshot).ProtoReflect().Descriptor()
+	authority := bytes.Repeat([]byte("x"), MaxPolicyBytes-10)
+	policy := encodedBytes(1, encodedBytes(7, authority))
+	require.Len(t, policy, MaxPolicyBytes)
+	require.NoError(t, Validate(policy, signedSnapshot))
+	require.Error(t, Validate(encodedBytes(1, encodedBytes(7, append(authority, 'x'))), signedSnapshot))
+
+	rule := new(management.MediaRule).ProtoReflect().Descriptor()
+	// Every filter ID fits the existing per-ID limit and the collection has fewer
+	// than 1024 entries; the complete rule's byte ceiling is the deciding bound.
+	call := bytes.Repeat(encodedBytes(7, bytes.Repeat([]byte("x"), 1024)), 1021)
+	call = append(call, encodedBytes(7, []byte("xxx"))...)
+	media := encodedBytes(4, call)
+	require.Len(t, media, 1<<20)
+	require.NoError(t, Validate(media, rule))
+	largerCall := append(call[:len(call)-5:len(call)-5], encodedBytes(7, []byte("xxxx"))...)
+	require.Error(t, Validate(encodedBytes(4, largerCall), rule))
+
+	receipt := new(data.RawPacketReceipt).ProtoReflect().Descriptor()
+	unknown := bytes.Repeat([]byte{0xff}, (10<<20)-11)
+	rawReceipt := encodedBytes(6, encodedBytes(100, unknown))
+	require.Len(t, rawReceipt, 10<<20)
+	require.NoError(t, Validate(rawReceipt, receipt), "existing nested unknown loss-range bytes remain opaque")
+	require.Error(t, Validate(encodedBytes(6, encodedBytes(100, append(unknown, 0xff))), receipt))
+}

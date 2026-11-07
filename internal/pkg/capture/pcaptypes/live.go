@@ -19,6 +19,28 @@ type liveInterface struct {
 	socketAdmission bool
 	snaplen         int
 	promiscuous     *bool
+	readTimeoutMS   *int
+}
+
+// ConfigureReadTimeout owns a checked millisecond request for the next activation.
+func (iface *liveInterface) ConfigureReadTimeout(milliseconds int) error {
+	if _, err := ResolveReadTimeout(milliseconds); err != nil {
+		return err
+	}
+	iface.readTimeoutMS = &milliseconds
+	return nil
+}
+
+func (iface *liveInterface) readTimeout() (time.Duration, error) {
+	if iface.readTimeoutMS != nil {
+		return ResolveReadTimeout(*iface.readTimeoutMS)
+	}
+	// Existing shared callers retain their nonpositive default sentinel.
+	milliseconds := viper.GetInt("pcap_timeout_ms")
+	if milliseconds <= 0 {
+		milliseconds = DefaultPcapReadTimeoutMS
+	}
+	return ResolveReadTimeout(milliseconds)
 }
 
 // ConfigurePromiscuous selects an explicit mode for the next activation.
@@ -52,6 +74,10 @@ func (iface *liveInterface) ConfigureSnaplen(value int) error {
 }
 
 func (iface *liveInterface) SetHandle() error {
+	timeout, err := iface.readTimeout()
+	if err != nil {
+		return err
+	}
 	// Close existing handle if it exists to prevent leaks
 	if iface.handle != nil {
 		iface.handle.Close()
@@ -66,16 +92,6 @@ func (iface *liveInterface) SetHandle() error {
 	if err := ValidateSnaplen(snapshotLen); err != nil {
 		return err
 	}
-
-	// Use configurable timeout to allow graceful shutdown and prevent orphaned goroutines
-	// BlockForever causes capture goroutines to hang when context is cancelled
-	// Default 200ms is responsive enough for shutdown while being infrequent enough to avoid choppiness
-	// Configure via pcap_timeout_ms in config file or LIPPYCAT_PCAP_TIMEOUT_MS env var
-	timeoutMs := viper.GetInt("pcap_timeout_ms")
-	if timeoutMs <= 0 {
-		timeoutMs = 200 // Default 200ms
-	}
-	timeout := time.Duration(timeoutMs) * time.Millisecond
 
 	// Configurable kernel buffer size for high-traffic interfaces
 	// Default 16MB prevents kernel drops on busy interfaces like bridges

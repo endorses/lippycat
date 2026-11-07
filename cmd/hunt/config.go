@@ -150,6 +150,11 @@ func buildHunterConfigChecked(spec hunterConfigSpec, candidates ...hunterCommonC
 		return hunter.Config{}, err
 	}
 	config := buildHunterConfig(spec)
+	timeoutMS, err := resolveHunterReadTimeout(viper.GetViper())
+	if err != nil {
+		return hunter.Config{}, err
+	}
+	config.ReadTimeoutMS = &timeoutMS
 	patternFlags := hunterVoIPFlags
 	if !spec.voIPMode {
 		patternFlags = nil // Pattern CLI controls belong only to hunt voip.

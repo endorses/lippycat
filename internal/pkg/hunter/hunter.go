@@ -97,6 +97,7 @@ type Config struct {
 	OfflineFiles         []string // Internal finite argument-order source; mutually exclusive with live capture.
 	Snaplen              int      // Zero selects the live backend default; explicit values are bytes.
 	Promiscuous          *bool
+	ReadTimeoutMS        *int // Optional requested libpcap read timeout in milliseconds; zero selects 200.
 	ESPConfig            *capture.OfflineESPConfig
 	BPFFilter            string
 	BufferSize           int
@@ -340,8 +341,8 @@ func New(config Config) (*Hunter, error) {
 	ctx := context.Background()
 
 	// Create capture manager (will be recreated with proper context in Start())
-	typedCapture := (capture.CaptureOptions{Promiscuous: config.Promiscuous, ESPConfig: config.ESPConfig}).Clone()
-	config.Promiscuous, config.ESPConfig = typedCapture.Promiscuous, typedCapture.ESPConfig
+	typedCapture := (capture.CaptureOptions{Promiscuous: config.Promiscuous, ReadTimeoutMS: config.ReadTimeoutMS, ESPConfig: config.ESPConfig}).Clone()
+	config.Promiscuous, config.ReadTimeoutMS, config.ESPConfig = typedCapture.Promiscuous, typedCapture.ReadTimeoutMS, typedCapture.ESPConfig
 	var admissionInstaller capture.FilterInstaller
 	if config.MediaAdmission != nil {
 		admissionInstaller = config.MediaAdmission.Installer()
@@ -351,6 +352,7 @@ func New(config Config) (*Hunter, error) {
 		OfflineFiles:          config.OfflineFiles,
 		Snaplen:               config.Snaplen,
 		Promiscuous:           config.Promiscuous,
+		ReadTimeoutMS:         config.ReadTimeoutMS,
 		ESPConfig:             config.ESPConfig,
 		ReassembleIPFragments: config.VoIPMode,
 		CaptureInterfaces:     config.CaptureInterfaces,
@@ -520,6 +522,8 @@ func (h *Hunter) Start(ctx context.Context) (runErr error) {
 	}()
 
 	logger.Info("Hunter starting", "hunter_id", h.config.HunterID)
+	timeoutDiagnostic := h.CaptureReadTimeoutDiagnostics()
+	logger.Info("Capture read timeout configuration", "requested_ms", timeoutDiagnostic.RequestedMS, "effective_configured_ms", timeoutDiagnostic.EffectiveConfiguredMS, "units", timeoutDiagnostic.Units, "scope", timeoutDiagnostic.Scope, "status", timeoutDiagnostic.Status)
 	if err := h.validateFiniteProcessor(); err != nil {
 		return h.startError(err)
 	}

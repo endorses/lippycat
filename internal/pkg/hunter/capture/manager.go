@@ -74,6 +74,7 @@ type Config struct {
 	HunterID              string
 	Snaplen               int
 	Promiscuous           *bool
+	ReadTimeoutMS         *int
 	ESPConfig             *capture.OfflineESPConfig
 	ReassembleIPFragments bool
 	IPv4Defrag            capture.IPv4DefragConfig
@@ -96,7 +97,7 @@ type Config struct {
 // New creates a new capture manager
 func New(config Config, mainCtx context.Context) *Manager {
 	m := &Manager{
-		captureOptions:    (capture.CaptureOptions{OnOriginalRecord: config.OnOriginalRecord, SourceNodeID: config.HunterID, Snaplen: config.Snaplen, Promiscuous: config.Promiscuous, ESPConfig: config.ESPConfig, ReassembleIPFragments: config.ReassembleIPFragments, IPv4Defrag: config.IPv4Defrag, IPv6Defrag: config.IPv6Defrag, FilterInstaller: config.FilterInstaller}).Clone(),
+		captureOptions:    (capture.CaptureOptions{OnOriginalRecord: config.OnOriginalRecord, SourceNodeID: config.HunterID, Snaplen: config.Snaplen, Promiscuous: config.Promiscuous, ReadTimeoutMS: config.ReadTimeoutMS, ESPConfig: config.ESPConfig, ReassembleIPFragments: config.ReassembleIPFragments, IPv4Defrag: config.IPv4Defrag, IPv6Defrag: config.IPv6Defrag, FilterInstaller: config.FilterInstaller}).Clone(),
 		captureInterfaces: config.CaptureInterfaces,
 		onTerminalError:   config.OnTerminalError,
 		hunterID:          config.HunterID,

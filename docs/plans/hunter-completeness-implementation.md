@@ -805,7 +805,7 @@ Primary modules: [policy signatures](../../internal/pkg/filterpolicy),
 [processor ingress](../../internal/pkg/processor).
 
 - [x] Define versioned canonical byte/signature vectors for policy, media grants and raw receipts, including the exact signed input/domain separation, ordering and unknown-field behavior.
-- [ ] Validate bounded raw signed bytes before lossy typed decoding: duplicate singular/map/oneof fields, nonminimal encodings, nested lengths, recursion, field counts and unknown content.
+- [x] Validate bounded raw signed bytes before lossy typed decoding: duplicate singular/map/oneof fields, nonminimal encodings, nested lengths, recursion, field counts and unknown content.
 - [x] Enforce the policy envelope before allocation: 4 MiB, 10,000 filters, depth 32 and 100,000 traversed fields, with checked identifier/collection bounds. Retain stronger valid key/certificate checks.
 - [ ] Implement matching producer/verifier changes on hunter and processor, regenerate affected schemas with the project's tooling and explicitly negotiate/reject incompatible revisions.
 - [ ] Version receipt/media signature-input changes; never silently substitute a prefix or reinterpret a queued signed artifact under a different format.
@@ -815,7 +815,7 @@ Primary modules: [policy signatures](../../internal/pkg/filterpolicy),
 
 Verification:
 
-- [ ] Check golden bytes/signatures across both peers, supported algorithm/key profiles, malformed ambiguous encodings and exact size/depth/field boundaries.
+- [x] Check golden bytes/signatures across both peers, supported algorithm/key profiles, malformed ambiguous encodings and exact size/depth/field boundaries.
 - [ ] Exercise old/new peer combinations with explicit acceptance or rejection, restart with earlier retained artifacts, key rotation and corruption/commit uncertainty.
 - [ ] Confirm no malformed wire control retires custody or weakens ordinary-versus-signed authority separation.
 
@@ -7472,11 +7472,11 @@ producer checks before cloning. Existing identifier, grant/scope and signature
 bounds are also checked before typed allocation. Golden signing inputs and
 historical media/receipt compatibility vectors remain unchanged.
 
-The broader raw pre-decode row stays open: configurable aggregate byte/rule limits
-on outer media updates still run in their existing typed receiver. No fixed
-policy-specific cap or default rule count is substituted for those configured
-limits. Revision negotiation, supported algorithm/profile combinations, key
-rotation and retained-data upgrade/replay qualification also remain open.
+The initial raw pre-decode increment left configurable aggregate byte/rule limits
+on outer media updates in their typed receiver. The configured subscription
+limits added below close that gap without a fixed policy-specific cap or default
+rule-count substitution. Revision negotiation, key rotation and retained-data
+upgrade/replay qualification remain open.
 
 ### Functional hunter pattern controls and early cancellation
 
@@ -7520,3 +7520,72 @@ visually reviewed in every edition. CUDA device execution remains unexecuted.
 The completed policy-envelope row brings the plan to 158 checked and 133 open
 items; the broader typed-settings, aggregate media ingress and compatibility rows
 remain open.
+
+
+### Configured control-update limits and signing profiles
+
+Media-rule grant, legacy retry and generic learned-rule subscriptions now pass
+an immutable codec limit snapshot from the same resolved settings as their
+receiver. Complete raw message bytes are checked before materialization, and raw
+addition and removal occurrences are counted separately before typed protobuf
+allocation. Configured limits above the default remain valid; there is no global
+replacement rule count or policy-specific traversal cap on unrelated traffic.
+Existing stateful receivers still enforce cumulative snapshot bytes and staged
+rule counts before appending or publishing each bounded chunk.
+
+Real verified-mTLS tests exercise all three receiving paths, exact byte/count
+boundaries, oversized additions/removals, snapshot staging, cumulative rejection
+and missing-begin rejection. Failed setup publishes no receiver and leaves the
+rule store unchanged. Count/byte failures cannot trigger a legacy retry; an
+actual unsupported-version response retains the established ordinary v2-to-v1
+retry. LI-owned capture keeps its existing no-downgrade behavior. No signing
+input, schema, version negotiation or storage format changes.
+
+Golden policy v1/v2, media v2 and receipt v1 inputs are now authenticated under
+Ed25519, ECDSA P-256/P-384/P-521 and RSA 2048/3072 with independent x509 signature
+checks and separately loaded producer/receiver verifiers. Tests reject wrong
+keys, wrong prefixes, tampered values, weak RSA and mismatched private keys.
+ECDSA signatures are randomized; exact golden Ed25519 bytes remain unchanged.
+These tests qualify current signing profiles, not old-binary or cross-language
+interoperability. Valid protobuf framing now reaches the exact complete 4 MiB
+signed-policy, 1 MiB media and 10 MiB receipt ceilings and rejects the next byte;
+existing tests retain exact field/filter/depth and known-encoding checks.
+
+These verified paths close the raw signed pre-decode and golden/profile/boundary
+rows. Unsigned candidate metadata allocation, revision negotiation, retained-data
+upgrade/key rotation and their broader qualification rows remain separate work.
+
+### Owned libpcap read-timeout configuration
+
+Every hunter command resolves top-level `pcap_timeout_ms` from canonical
+`LIPPYCAT_PCAP_TIMEOUT_MS`, then legacy `PCAP_TIMEOUT_MS`, then native YAML and
+the established 200 ms default. There is no new flag. Explicit zero selects the
+same default; negative, empty, malformed, wrongly typed and overflowing values
+fail before debug, capture, stores or control startup. Valid higher-priority
+leaves replace malformed lower-priority ones. The upper bound is libpcap's actual
+signed C integer millisecond range, not an agent-selected performance target.
+
+An owned optional request passes through hunter configuration, capture manager
+and capture options into the live backend. Subsequent caller/global mutation
+cannot alter it. Immutable file sources do not apply the setting; a live source
+without the optional typed configuration capability fails before opening.
+Shared callers that omit the typed request keep their existing nonpositive
+fallback; a positive value beyond the backend range is rejected before opening.
+Startup diagnostics expose only requested/effective configured milliseconds,
+units and configured live/offline applicability. They do not measure OS wakeup
+behavior or establish a shutdown latency guarantee. Broader diagnostics and
+configuration-family rows remain open.
+
+The configured-ingress/read-timeout increment passes the required
+`make GOFLAGS=-overlay=<draft-excluding-overlay> test build-matrix verify-no-li`
+gates, including supported package vetting and non-LI symbol isolation. Affected
+`all,li` race suites pass across signed-wire, policy/profile verification,
+hunter/capture, shared capture/backends, both rule receivers and hunter commands.
+The actual mTLS subscription matrix passes ten repeated race runs (210 cases);
+read-timeout configuration, owned projection and backend tests pass twenty.
+
+`make manual-check manual` passes 47 checks and builds every edition. German and
+Catalan each translate all 6,297 current messages; the updated hunter guidance was
+visually reviewed in all three editions. No dependencies, protobuf schemas,
+signing prefixes or persisted artifact formats changed. CUDA execution remains
+unexecuted. The plan now contains 160 checked and 131 open items.

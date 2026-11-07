@@ -66,9 +66,12 @@ Policy publication, snapshot and signed-envelope inputs have a 4 MiB limit,
 must fit the byte and traversal limits, including its signature. Producers and
 direct verifier callers enforce the same bounds. Media rules keep their 1 MiB
 limit; receipt bounds retain the existing transport and collection ceilings.
-Individual protected roots have bounded traversal; configurable aggregate limits on outer
-media updates are still checked by their existing typed receiver after decoding.
-Moving those whole-update limits ahead of allocation remains follow-up work.
+Individual protected roots have bounded traversal. The media/learned subscription
+owner also supplies its resolved per-message byte and rule limits to the decoder.
+It checks the complete raw update size and counts additions and removals
+separately before typed allocation. No default rule count replaces a configured
+limit. Cumulative snapshot bytes and staged rule counts stay with the stateful
+receiver, which checks them before appending or publishing a chunk.
 Known opaque policy/proof bytes are checked at their authority consumers and in
 protected transport paths. The codec retains the stock `proto` content subtype
 and ordinary peers remain compatible.
@@ -80,3 +83,12 @@ fails closed; it is never silently truncated or re-signed. Publish a smaller
 policy through the authenticated authority before upgrading a node that retains
 an oversized policy. No cross-language canonical protobuf guarantee, new revision
 negotiation, key rotation or automatic retained-data migration is established.
+
+The signing-profile suite in
+`internal/pkg/filterpolicy/signature_profiles_test.go` checks the same independently
+assembled inputs with Ed25519, ECDSA P-256/P-384/P-521 and RSA 2048/3072. ECDSA
+continues using SHA-256 for every supported curve, as does RSA PKCS#1 v1.5.
+Independent `x509.CheckSignature` checks and separately loaded product verifiers
+reject wrong keys, changed inputs and incorrect domain prefixes. Weak RSA and
+mismatched private keys are rejected. These are current-implementation profile
+checks; they do not establish historical-binary or cross-language interoperability.

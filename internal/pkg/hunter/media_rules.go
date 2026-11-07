@@ -19,6 +19,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/mediarules"
 	"github.com/endorses/lippycat/internal/pkg/mediarules/admissionadapter"
 	"github.com/endorses/lippycat/internal/pkg/mediarules/wire"
+	"github.com/endorses/lippycat/internal/pkg/signedwire"
 	sharedsip "github.com/endorses/lippycat/internal/pkg/sip"
 	"github.com/endorses/lippycat/internal/pkg/voip"
 	voiprules "github.com/endorses/lippycat/internal/pkg/voip/learnedrules"
@@ -274,7 +275,7 @@ func (r *hunterMediaRules) openLegacy(lifetime, setup context.Context, conn grpc
 		}
 	}()
 	client := management.NewMediaControlServiceClient(conn)
-	stream, err := client.SubscribeMediaRules(ctx, &management.MediaRuleRequest{ProtocolVersion: wire.GrantVersion, HunterId: r.hunterID, ProcessorId: r.settings.ProcessorID}, grpc.MaxCallRecvMsgSize(r.settings.MaxMessageBytes))
+	stream, err := client.SubscribeMediaRules(ctx, &management.MediaRuleRequest{ProtocolVersion: wire.GrantVersion, HunterId: r.hunterID, ProcessorId: r.settings.ProcessorID}, r.updateReceiveOptions()...)
 	if err != nil {
 		return nil, err
 	}
@@ -282,7 +283,7 @@ func (r *hunterMediaRules) openLegacy(lifetime, setup context.Context, conn grpc
 	// Ordinary capture can use legacy media control. Explicit LI-owned capture
 	// requires the grant-capable contract and never retries with private filters.
 	if err != nil && r.capturePolicyCurrent == nil && legacyMediaVersionUnsupported(err) {
-		stream, err = client.SubscribeMediaRules(ctx, &management.MediaRuleRequest{ProtocolVersion: wire.Version, HunterId: r.hunterID, ProcessorId: r.settings.ProcessorID}, grpc.MaxCallRecvMsgSize(r.settings.MaxMessageBytes))
+		stream, err = client.SubscribeMediaRules(ctx, &management.MediaRuleRequest{ProtocolVersion: wire.Version, HunterId: r.hunterID, ProcessorId: r.settings.ProcessorID}, r.updateReceiveOptions()...)
 		if err == nil {
 			first, err = stream.Recv()
 		}
@@ -469,7 +470,7 @@ func (r *hunterMediaRules) openGeneric(lifetime, setup context.Context, conn grp
 		}
 		caps = append(caps, capability)
 	}
-	stream, err := client.SubscribeLearnedRules(ctx, &learnedpb.LearnedRuleRequest{ProtocolVersion: learnedwire.Version, HunterId: r.hunterID, ProcessorId: r.settings.ProcessorID, Capabilities: caps}, grpc.MaxCallRecvMsgSize(r.settings.MaxMessageBytes))
+	stream, err := client.SubscribeLearnedRules(ctx, &learnedpb.LearnedRuleRequest{ProtocolVersion: learnedwire.Version, HunterId: r.hunterID, ProcessorId: r.settings.ProcessorID, Capabilities: caps}, r.updateReceiveOptions()...)
 	if err != nil {
 		return nil, err
 	}
@@ -583,5 +584,15 @@ func populateLearnedApplication(application *learnedpb.LearnedRuleApplication, s
 	for _, counts := range application.AdapterApplications {
 		application.ActiveBindings += counts.ActiveBindings
 		application.ActiveSelectors += counts.ActiveSelectors
+	}
+}
+
+// The decoding owner and the staged receiver use the same resolved limits.
+// Per-RPC codec state is immutable; cumulative snapshot budgets remain in the
+// receiver, which checks them before appending any staged rule/binding.
+func (r *hunterMediaRules) updateReceiveOptions() []grpc.CallOption {
+	return []grpc.CallOption{
+		grpc.MaxCallRecvMsgSize(r.settings.MaxMessageBytes),
+		grpc.ForceCodecV2(signedwire.CodecWithLimits(signedwire.UpdateLimits{MaxMessageBytes: r.settings.MaxMessageBytes, MaxRules: r.settings.MaxRules})),
 	}
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/processor/proxy"
+	"github.com/endorses/lippycat/internal/pkg/signedwire"
 	"github.com/endorses/lippycat/internal/pkg/tlsutil"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
@@ -220,7 +221,7 @@ func (m *Manager) Register(processorID, listenAddress, version string, contracts
 		// This ensures the existing goroutine can use the new client immediately
 
 		// Create fresh connection directly (not through pool) to ensure it's valid
-		conn, err := grpc.DialContext(m.ctx, listenAddress, opts...)
+		conn, err := grpc.DialContext(m.ctx, listenAddress, append(opts, signedwire.ClientOption())...)
 		if err != nil {
 			logger.Error("Failed to create client for downstream processor on re-registration",
 				"processor_id", processorID,

@@ -45,6 +45,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/processor/flow"
 	"github.com/endorses/lippycat/internal/pkg/processor/pcap"
 	"github.com/endorses/lippycat/internal/pkg/processor/source"
+	"github.com/endorses/lippycat/internal/pkg/signedwire"
 	"github.com/endorses/lippycat/internal/pkg/vinterface"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/keepalive"
@@ -220,7 +221,7 @@ func (p *Processor) Start(ctx context.Context) (startErr error) {
 
 	}
 
-	p.grpcServer = grpc.NewServer(serverOpts...)
+	p.grpcServer = grpc.NewServer(append(serverOpts, signedwire.ServerOption())...)
 
 	// Register packet, management, and normalized event services. Event
 	// subscriptions are additive and do not alter packet subscription paths.

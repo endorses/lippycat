@@ -10,7 +10,6 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/filterpolicy"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/google/gopacket"
-	"google.golang.org/protobuf/proto"
 )
 
 // CaptureMediaRuleAllowed validates signed media authority separately from
@@ -45,8 +44,8 @@ func (m *Manager) CaptureSelectionProofAllowed(envelope *pipeline.PacketEnvelope
 	if envelope == nil || !envelope.Source.ObservationDomainKnown || len(envelope.CaptureSelectionProof) == 0 || len(envelope.CaptureSelectionProof) > filterpolicy.MaxMediaRuleBytes {
 		return false
 	}
-	rule := &management.MediaRule{}
-	if proto.Unmarshal(envelope.CaptureSelectionProof, rule) != nil || !m.CaptureMediaRuleAllowed(rule, envelope.Packet(), envelope.Source.ObservationDomain, envelope.CaptureTime) {
+	rule, decodeErr := filterpolicy.DecodeMediaRule(envelope.CaptureSelectionProof)
+	if decodeErr != nil || !m.CaptureMediaRuleAllowed(rule, envelope.Packet(), envelope.Source.ObservationDomain, envelope.CaptureTime) {
 		return false
 	}
 	expected := make(map[string]bool)

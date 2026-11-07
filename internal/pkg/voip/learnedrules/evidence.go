@@ -3,9 +3,9 @@ package learnedrules
 import (
 	"github.com/endorses/lippycat/api/gen/learnedevidence"
 	"github.com/endorses/lippycat/api/gen/management"
+	"github.com/endorses/lippycat/internal/pkg/filterpolicy"
 	core "github.com/endorses/lippycat/internal/pkg/learnedrules"
 	"github.com/endorses/lippycat/internal/pkg/learnedrules/wire"
-	"google.golang.org/protobuf/proto"
 )
 
 // BindingFromLegacyCandidate reconstructs immutable capture context from the
@@ -16,8 +16,8 @@ func BindingFromLegacyCandidate(candidate *learnedevidence.LearnedCandidate) (co
 	if candidate == nil || candidate.AdapterId != AdapterID || candidate.ContextVersion != ContextVersion || len(candidate.GetLegacyMediaRule()) == 0 {
 		return core.Binding{}, nil, core.ErrInvalid
 	}
-	encoded := &management.MediaRule{}
-	if err := proto.Unmarshal(candidate.GetLegacyMediaRule(), encoded); err != nil {
+	encoded, decodeErr := filterpolicy.DecodeMediaRule(candidate.GetLegacyMediaRule())
+	if decodeErr != nil {
 		return core.Binding{}, nil, core.ErrInvalid
 	}
 	rule, err := DecodeLegacyRule(encoded)

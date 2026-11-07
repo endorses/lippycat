@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"github.com/endorses/lippycat/api/gen/data"
+	"github.com/endorses/lippycat/internal/pkg/signedwire"
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
@@ -207,7 +208,11 @@ func validateBatchWire(encoded []byte, maxBytes int) error {
 		return errors.New("raw payload record limit exceeded")
 	}
 	budget := min(maxBytes, 65536)
-	return scanProto(encoded, (&data.PacketBatch{}).ProtoReflect().Descriptor(), &budget, 0)
+	descriptor := (&data.PacketBatch{}).ProtoReflect().Descriptor()
+	if err := scanProto(encoded, descriptor, &budget, 0); err != nil {
+		return err
+	}
+	return signedwire.Validate(encoded, descriptor)
 }
 func scanProto(encoded []byte, descriptor protoreflect.MessageDescriptor, budget *int, depth int) error {
 	if depth > 24 {

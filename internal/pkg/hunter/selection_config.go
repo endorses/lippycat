@@ -24,5 +24,13 @@ func normalizeCaptureSelection(config Config) (Config, error) {
 	if config.GPUBatchSize < 0 {
 		return Config{}, errors.New("hunter.voip_filter.gpu_batch_size must be non-negative (0 retains the omitted native default)")
 	}
+	if config.PatternAlgorithm == "" {
+		config.PatternAlgorithm = gpuaccel.PatternAlgorithmAuto
+	}
+	switch config.PatternAlgorithm {
+	case gpuaccel.PatternAlgorithmAuto, gpuaccel.PatternAlgorithmLinear, gpuaccel.PatternAlgorithmAhoCorasick:
+	default:
+		return Config{}, errors.New("voip.pattern_algorithm must be auto, linear or aho-corasick")
+	}
 	return config, nil
 }

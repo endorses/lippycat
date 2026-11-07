@@ -809,7 +809,7 @@ Inherits all `lc hunt` flags, plus:
 | `--sip-port`             | `-S`  | string   |         | Optional SIP port restriction, comma-separated                                   |
 | `--rtp-port-range`       | `-R`  | string   |         | RTP port range                                                                   |
 | `--pattern-algorithm`    |       | string   | `auto`  | Pattern matching: `auto`, `linear`, `aho-corasick`                               |
-| `--pattern-buffer-mb`    |       | int      | `64`    | Pattern buffer size (MB)                                                         |
+| `--pattern-buffer-mb`    |       | int      | `64`    | Unsupported in hunter; every explicit value is rejected, including `64`                                                         |
 | `--tcp-sip-idle-timeout` |       | duration |         | Idle timeout for SIP TCP connections                                             |
 | `--tcp-max-streams`      |       | int      | `0`     | Active buffered TCP SIP connection cap (both directions per slot; 0 = unlimited) |
 

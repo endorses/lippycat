@@ -87,6 +87,9 @@ func ValidateMediaRuleProof(r *management.MediaRule) error {
 	if r == nil || !validSelectionID(r.Id) || r.Session == nil || !validSelectionID(r.Session.ProcessorId) || r.Session.Generation == 0 || r.Revision == 0 || r.Call == nil || r.Call.RegistrySession == 0 || r.Call.RegistryGeneration == 0 || !validSelectionID(r.Call.CallId) || len(r.Call.FromTag) > MaxSelectionIDBytes || len(r.Call.ToTag) > MaxSelectionIDBytes || r.Call.SelectionRevision == 0 || r.Call.CapturePolicyRevision == 0 || len(r.Call.SelectionGrants) == 0 || len(r.Call.SelectionGrants) > MaxSelectionRefs || len(r.Call.FilterIds) > MaxSelectionRefs || len(r.Scopes) == 0 || len(r.Scopes) > MaxSelectionRefs || len(r.Endpoints) == 0 || len(r.Endpoints) > MaxSelectionRefs || r.NotBeforeNs <= 0 || r.ExpiresAtNs <= r.NotBeforeNs || len(r.CaptureSignature) > 16384 || proto.Size(r) > MaxMediaRuleBytes || len(r.ProtoReflect().GetUnknown()) != 0 || len(r.Session.ProtoReflect().GetUnknown()) != 0 || len(r.Call.ProtoReflect().GetUnknown()) != 0 {
 		return ErrInvalid
 	}
+	if validateTypedEnvelope(r, MaxMediaRuleBytes) != nil {
+		return ErrInvalid
+	}
 	previous := ""
 	for _, ref := range r.Call.SelectionGrants {
 		if ref == nil || !validSelectionID(ref.Id) || ref.Id <= previous || ref.Revision == 0 || len(ref.ProtoReflect().GetUnknown()) != 0 {

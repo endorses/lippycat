@@ -110,12 +110,13 @@ type Config struct {
 	MaxBufferedBatches int           // Max batches to buffer before blocking (0 = unlimited)
 	SendTimeout        time.Duration // Packet transport/final-status timeout; zero uses the normalized default.
 	// VoIP filtering
-	VoIPSignallingPolicy string // matched (default), all or none
-	VoIPMediaPolicy      string // local (default) or processor
-	VoIPMode             bool   // True for 'lc hunt voip' (with call buffering), false for generic hunt
-	EnableVoIPFilter     bool   // Enable VoIP filtering with GPU acceleration
-	GPUBackend           string // GPU backend: "auto", "cuda", "opencl", "cpu-simd"
-	GPUBatchSize         int    // Batch size for GPU processing
+	VoIPSignallingPolicy string                    // matched (default), all or none
+	VoIPMediaPolicy      string                    // local (default) or processor
+	VoIPMode             bool                      // True for 'lc hunt voip' (with call buffering), false for generic hunt
+	EnableVoIPFilter     bool                      // Enable VoIP filtering with GPU acceleration
+	GPUBackend           string                    // GPU backend: "auto", "cuda", "opencl", "cpu-simd"
+	GPUBatchSize         int                       // Batch size for GPU processing
+	PatternAlgorithm     gpuaccel.PatternAlgorithm // CPU SIP matcher algorithm; independent of accelerator enablement.
 	// Filter capabilities advertised to processor
 	SupportedFilterTypes []string // Filter types this hunter supports (overrides VoIPMode defaults)
 	// HTTPPacketProcessorFactory installs the concrete raw HTTP selector before
@@ -539,17 +540,19 @@ func (h *Hunter) Start(ctx context.Context) (runErr error) {
 	var gpuConfig *gpuaccel.GPUConfig
 	if h.config.EnableVoIPFilter {
 		gpuConfig = &gpuaccel.GPUConfig{
-			Enabled:      true,
-			DeviceID:     0,
-			Backend:      h.config.GPUBackend,
-			MaxBatchSize: h.config.GPUBatchSize,
-			PinnedMemory: true,
-			StreamCount:  4,
+			Enabled:          true,
+			DeviceID:         0,
+			Backend:          h.config.GPUBackend,
+			MaxBatchSize:     h.config.GPUBatchSize,
+			PinnedMemory:     true,
+			StreamCount:      4,
+			PatternAlgorithm: h.config.PatternAlgorithm,
 		}
 	} else {
 		// CPU-only mode (no GPU acceleration)
 		gpuConfig = &gpuaccel.GPUConfig{
-			Enabled: false,
+			Enabled:          false,
+			PatternAlgorithm: h.config.PatternAlgorithm,
 		}
 	}
 
@@ -673,7 +676,13 @@ func (h *Hunter) Start(ctx context.Context) (runErr error) {
 	}
 
 	if err := h.ctx.Err(); err != nil {
-		return h.startError(err)
+		if h.captureManager.IsOffline() {
+			return h.startError(err)
+		}
+		// Match normal live-run shutdown for caller cancellation. Deferred
+		// cleanup still joins capture owners, and the terminal-error defer
+		// returns any real first fault raised before or during that cleanup.
+		return nil
 	}
 	// Create and start connection manager (handles initial connect and reconnections)
 	h.connectionManager = connection.New(

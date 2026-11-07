@@ -17,14 +17,14 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/api/gen/management"
-	"github.com/endorses/lippycat/internal/pkg/constants"
 	filtercodec "github.com/endorses/lippycat/internal/pkg/filtering"
 	"github.com/endorses/lippycat/internal/pkg/securestore"
+	"github.com/endorses/lippycat/internal/pkg/signedwire"
 	"google.golang.org/protobuf/proto"
 )
 
-const MaxSnapshotBytes = constants.MaxGRPCMessageSize
-const maxSnapshotFilters = 65536
+const MaxSnapshotBytes = signedwire.MaxPolicyBytes
+const maxSnapshotFilters = signedwire.MaxPolicyFilters
 
 var ErrInvalid = errors.New("invalid or unauthenticated shared policy")
 var ErrRollback = errors.New("shared policy rollback or conflicting revision")
@@ -128,6 +128,9 @@ func (v *Verifier) Verify(signed *management.SignedPolicySnapshot) error {
 	if signed == nil || len(signed.Signature) == 0 || len(signed.Signature) > 16384 || len(signed.ProtoReflect().GetUnknown()) != 0 || proto.Size(signed) > MaxSnapshotBytes {
 		return ErrInvalid
 	}
+	if err := validateTypedEnvelope(signed, MaxSnapshotBytes); err != nil {
+		return err
+	}
 	if err := validateSnapshot(signed.Snapshot, v.config); err != nil {
 		return err
 	}
@@ -200,12 +203,15 @@ func PublicKeysEqual(a, b crypto.PublicKey) bool {
 	return sha256.Sum256(aa) == sha256.Sum256(bb)
 }
 func (v *Verifier) Sign(signer crypto.Signer, revision uint64, filters []*management.Filter) (*management.SignedPolicySnapshot, error) {
+	if len(filters) > maxSnapshotFilters {
+		return nil, ErrInvalid
+	}
 	snapshot := &management.PolicySnapshot{ProtocolVersion: 1, Domain: v.config.Domain, AuthorityId: v.config.AuthorityID, Revision: revision, OwnerKind: v.config.Owner}
 	for _, filter := range filters {
 		if filter == nil {
 			return nil, ErrInvalid
 		}
-		snapshot.Filters = append(snapshot.Filters, proto.Clone(filter).(*management.Filter))
+		snapshot.Filters = append(snapshot.Filters, filter)
 	}
 	return v.SignSnapshot(signer, snapshot)
 }
@@ -213,7 +219,7 @@ func (v *Verifier) Sign(signer crypto.Signer, revision uint64, filters []*manage
 // SignSnapshot signs explicitly supplied owner metadata without changing filter
 // identifiers. Generic shared snapshots cannot carry LI authorization fields.
 func (v *Verifier) SignSnapshot(signer crypto.Signer, inputSnapshot *management.PolicySnapshot) (*management.SignedPolicySnapshot, error) {
-	if inputSnapshot == nil {
+	if signer == nil || inputSnapshot == nil || len(inputSnapshot.Filters) > maxSnapshotFilters || len(inputSnapshot.SelectionGrants) > maxSnapshotFilters || validateTypedEnvelope(inputSnapshot, MaxSnapshotBytes) != nil {
 		return nil, ErrInvalid
 	}
 	snapshot := proto.Clone(inputSnapshot).(*management.PolicySnapshot)
@@ -251,4 +257,20 @@ func (v *Verifier) SignSnapshot(signer crypto.Signer, inputSnapshot *management.
 		return nil, err
 	}
 	return signed, nil
+}
+
+// validateTypedEnvelope also bounds direct Go callers before cloning or signing.
+// Wire ingress separately validates the original bytes before lossy decoding.
+func validateTypedEnvelope(message proto.Message, maxBytes int) error {
+	if proto.Size(message) > maxBytes {
+		return ErrInvalid
+	}
+	encoded, err := (proto.MarshalOptions{Deterministic: true}).Marshal(message)
+	if err != nil || len(encoded) > maxBytes {
+		return ErrInvalid
+	}
+	if signedwire.Validate(encoded, message.ProtoReflect().Descriptor()) != nil {
+		return ErrInvalid
+	}
+	return nil
 }

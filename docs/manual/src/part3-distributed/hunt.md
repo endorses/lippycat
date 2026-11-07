@@ -720,14 +720,16 @@ Explicit false and empty port strings replace lower-priority settings. Empty pol
 
 ### Pattern Matching Algorithm {#pattern-matching-algorithm}
 
-For large filter sets, the Aho-Corasick algorithm provides ~265x faster matching than linear scan:
+All hunter commands resolve `LIPPYCAT_VOIP_PATTERN_ALGORITHM`, then YAML `voip.pattern_algorithm`, then `auto`. For `hunt voip`, `--pattern-algorithm` overrides those sources. Only the native strings `auto`, `linear` and `aho-corasick` are accepted. Invalid values are rejected before debug, capture, storage or network startup; valid higher-priority values can override malformed lower-priority values. The selected algorithm configures the CPU SIP user, phone and SIP URI matchers with or without acceleration and survives policy replacement.
+
+Every hunter command rejects explicit `LIPPYCAT_VOIP_PATTERN_BUFFER_MB` and `voip.pattern_buffer_mb` settings; `hunt voip` also rejects explicit `--pattern-buffer-mb`. This includes the old default `64`, because pattern-memory budget enforcement is not implemented. Omit this setting; the legacy omitted default does not enforce a memory bound. Sniff and tap pattern controls retain their current behavior.
 
 To auto-select Aho-Corasick for 100 or more patterns and linear matching otherwise:
 
 <!-- i18n:skip -->
 
 ```bash
-sudo lc hunt --processor processor:55555 -i eth0 \
+sudo lc hunt voip --processor processor:55555 -i eth0 \
   --pattern-algorithm auto --tls-ca ca.crt
 ```
 
@@ -736,7 +738,7 @@ To force Aho-Corasick for smaller filter sets:
 <!-- i18n:skip -->
 
 ```bash
-sudo lc hunt --processor processor:55555 -i eth0 \
+sudo lc hunt voip --processor processor:55555 -i eth0 \
   --pattern-algorithm aho-corasick --tls-ca ca.crt
 ```
 

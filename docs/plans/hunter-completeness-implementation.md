@@ -806,7 +806,7 @@ Primary modules: [policy signatures](../../internal/pkg/filterpolicy),
 
 - [x] Define versioned canonical byte/signature vectors for policy, media grants and raw receipts, including the exact signed input/domain separation, ordering and unknown-field behavior.
 - [ ] Validate bounded raw signed bytes before lossy typed decoding: duplicate singular/map/oneof fields, nonminimal encodings, nested lengths, recursion, field counts and unknown content.
-- [ ] Enforce the policy envelope before allocation: 4 MiB, 10,000 filters, depth 32 and 100,000 traversed fields, with checked identifier/collection bounds. Retain stronger valid key/certificate checks.
+- [x] Enforce the policy envelope before allocation: 4 MiB, 10,000 filters, depth 32 and 100,000 traversed fields, with checked identifier/collection bounds. Retain stronger valid key/certificate checks.
 - [ ] Implement matching producer/verifier changes on hunter and processor, regenerate affected schemas with the project's tooling and explicitly negotiate/reject incompatible revisions.
 - [ ] Version receipt/media signature-input changes; never silently substitute a prefix or reinterpret a queued signed artifact under a different format.
 - [ ] Preserve pinned signer, authority/domain/owner/revision, destination, content digest, sequence and durable commit checks for all supported versions.
@@ -7417,3 +7417,106 @@ concurrent first-fault freeze tests also pass twenty repeated race runs.
 and Catalan each cover 6,293 current messages. Rendered hunt and configuration
 reference chapters were reviewed in every edition. CUDA device execution remains
 unexecuted; other checklist rows remain open.
+
+### Signed ingress compatibility decision
+
+This increment keeps the existing policy v1/v2, media proof v2 and raw receipt v1
+signing inputs, prefixes, protobuf field numbers and storage formats. It adds a
+receive-side check of original bytes before protobuf can merge duplicate fields
+or normalize scalar encodings. Ordinary stock-protobuf peers continue using the
+`proto` content subtype. There is no fallback that weakens TLS or authentication.
+
+Known fields in protected artifacts must use unambiguous encodings. Inputs with
+duplicate singular fields, oneof aliases, duplicate semantic map keys or
+nonminimal known encodings are rejected, even where an older decoder merged them.
+Policy producers and consumers share a 4 MiB complete envelope, 10,000-filter,
+depth-32 and 100,000-field budget; older oversized policies are rejected rather
+than truncated, rewritten or automatically migrated. Operators must publish a
+smaller policy through the existing authenticated authority before upgrading a
+node that retains an oversized policy. Invalid retained state fails closed.
+The existing stronger key, certificate, identity and collection checks remain.
+
+Raw receipt v1 keeps its existing authenticated nested loss-range unknown bytes,
+including the existing protobuf decoder behavior for unknown tag/value encodings;
+the policy budget does not become a smaller receipt limit. Media proofs keep their existing 1 MiB limit. Existing golden
+vectors and historical artifacts remain the reference for unchanged signed
+inputs. This is stricter ingress validation, not completion of protocol revision
+negotiation, key rotation or retained-data migration; those rows remain open.
+
+
+### Bounded signed artifacts at receiving boundaries
+
+The shared `signedwire` parser checks known signed roots and the singular wrapper
+paths that lead to them before protobuf decoding. Known scalar/tag/length
+aliases, duplicate singular messages, colliding oneofs and duplicate semantic map
+keys are rejected. Packed elements count toward traversal; signed int32/enum
+sign extension and fixed-width map default keys retain valid protobuf behavior.
+Unknown policy/media fields remain rejected; receipt-v1 nested unknown values and
+groups retain their existing authenticated decoder behavior with bounded depth.
+Ordinary unrelated fields retain stock decoding. Adapter-defined learned proof
+contents remain opaque, while duplicate/nonminimal outer proof occurrences are
+rejected; the VoIP consumer validates the retained proof bytes before decoding.
+
+Every production gRPC client constructor and the processor server explicitly use
+the validating stock-compatible `proto` codec, including pooled and downstream
+connections. Policy state recovery, opaque policy/media authority consumers, raw
+sender WAL recovery/orphans, receiver custody replay and the disk overflow reader
+validate original bytes before decoding. Failed durable recovery preserves the
+original record; cryptographic authority, destination/digest/sequence and commit
+checks remain in their existing owners. Validating a structure alone grants no
+authority and retires no custody.
+
+The complete policy envelope now shares the 4 MiB / 10,000-filter / depth-32 /
+100,000-field limits across pre-decode consumers, direct verifier calls and
+producer checks before cloning. Existing identifier, grant/scope and signature
+bounds are also checked before typed allocation. Golden signing inputs and
+historical media/receipt compatibility vectors remain unchanged.
+
+The broader raw pre-decode row stays open: configurable aggregate byte/rule limits
+on outer media updates still run in their existing typed receiver. No fixed
+policy-specific cap or default rule count is substituted for those configured
+limits. Revision negotiation, supported algorithm/profile combinations, key
+rotation and retained-data upgrade/replay qualification also remain open.
+
+### Functional hunter pattern controls and early cancellation
+
+`voip.pattern_algorithm` and `LIPPYCAT_VOIP_PATTERN_ALGORITHM` now configure the
+actual SIP user, phone and SIP URI CPU matchers for every hunter command. The
+VoIP-only CLI flag has highest priority. Strict native enum parsing accepts
+`auto`, `linear` and `aho-corasick` before startup effects; valid higher-priority
+settings replace invalid lower-priority leaves. The algorithm survives policy
+replacement and is projected in CPU-only and accelerated startup paths.
+
+Every explicitly supplied hunter pattern-buffer budget is rejected as unsupported,
+including the old `64` placeholder, rather than reported as an enforced memory
+bound. Omission retains the legacy default without claiming budget enforcement.
+The README, command help and English/German/Catalan manual reflect this behavior;
+sniff/tap controls and broader memory-accounting work remain unchanged and open.
+
+A race run also exposed a related early-start shutdown result regression: caller
+cancellation before connection-manager creation returned an error for a live
+source, although later live shutdown returns success. Early live cancellation now
+joins capture owners and returns success; the deferred first-fault latch still
+returns actual terminal errors. Finite-source cancellation retains its existing
+error behavior. Deterministic barrier tests hold the store lock until source
+cleanup exits, check that no connection manager starts, and preserve a fault
+raised during cleanup. Focused race tests repeat this path twenty times.
+
+This increment passes the required
+`make GOFLAGS=-overlay=<draft-excluding-overlay> test build-matrix verify-no-li`
+gates, including all supported non-CUDA builds and package vetting. Affected
+`all,li` race suites cover the parser, policy, hunter/connection/filtering,
+processor/upstream/downstream, raw stores, remote/status clients and hunter
+commands; repaired startup and matcher paths also pass twenty repeated race runs.
+Raw unary/stream tests prove ambiguous controls never reach policy mutation or
+retire an actual sender spool, while stock peers and canonical controls still
+work. Recovery injection preserves original durable bytes on rejection. Boundary
+tests include exact 4 MiB framing, inclusive filter/field/depth limits, packed
+work, semantic map keys and retained receipt-v1 unknown encodings.
+
+`make manual-check manual` passes 47 checks and builds all three editions. German
+and Catalan each cover all 6,296 current messages; the changed hunter chapter was
+visually reviewed in every edition. CUDA device execution remains unexecuted.
+The completed policy-envelope row brings the plan to 158 checked and 133 open
+items; the broader typed-settings, aggregate media ingress and compatibility rows
+remain open.

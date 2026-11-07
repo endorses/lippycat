@@ -42159,3 +42159,18 @@ msgstr ""
 "Zustellung verhindern. Lokale Beendigungsfehler und Protokolle sind zu "
 "prüfen; ein gespeicherter entfernter Snapshot garantiert weder aktuelle "
 "Daten noch die Zustellung ausstehender Ereignisse."
+
+msgid "All hunter commands resolve `LIPPYCAT_VOIP_PATTERN_ALGORITHM`, then YAML `voip.pattern_algorithm`, then `auto`. For `hunt voip`, `--pattern-algorithm` overrides those sources. Only the native strings `auto`, `linear` and `aho-corasick` are accepted. Invalid values are rejected before debug, capture, storage or network startup; valid higher-priority values can override malformed lower-priority values. The selected algorithm configures the CPU SIP user, phone and SIP URI matchers with or without acceleration and survives policy replacement."
+msgstr "Alle Hunter-Befehle lösen zuerst `LIPPYCAT_VOIP_PATTERN_ALGORITHM`, dann YAML `voip.pattern_algorithm` und schließlich `auto` auf. Bei `hunt voip` hat `--pattern-algorithm` Vorrang vor diesen Quellen. Akzeptiert werden nur native Zeichenketten `auto`, `linear` und `aho-corasick`. Ungültige Werte werden vor dem Start von Debugging, Erfassung, Speicherung oder Netzwerk abgelehnt; gültige Werte höherer Priorität können fehlerhafte Werte niedrigerer Priorität überschreiben. Der gewählte Algorithmus konfiguriert die CPU-Matcher für SIP-Benutzer, Telefonnummern und SIP-URIs mit oder ohne Beschleunigung und bleibt bei Richtlinienwechseln erhalten."
+
+msgid "Every hunter command rejects explicit `LIPPYCAT_VOIP_PATTERN_BUFFER_MB` and `voip.pattern_buffer_mb` settings; `hunt voip` also rejects explicit `--pattern-buffer-mb`. This includes the old default `64`, because pattern-memory budget enforcement is not implemented. Omit this setting; the legacy omitted default does not enforce a memory bound. Sniff and tap pattern controls retain their current behavior."
+msgstr "Jeder Hunter-Befehl lehnt explizite Einstellungen von `LIPPYCAT_VOIP_PATTERN_BUFFER_MB` und `voip.pattern_buffer_mb` ab; `hunt voip` lehnt auch explizites `--pattern-buffer-mb` ab. Dies umfasst den alten Standardwert `64`, da die Durchsetzung eines Muster-Speicherbudgets nicht implementiert ist. Lassen Sie diese Einstellung weg; der alte implizite Standardwert erzwingt keine Speichergrenze. Die Mustersteuerung von Sniff und Tap behält ihr bisheriges Verhalten."
+
+msgid "Hunter: strict string `\"auto\"`, `\"linear\"` or `\"aho-corasick\"`; `LIPPYCAT_VOIP_PATTERN_ALGORITHM` overrides YAML. Sniff and tap behavior is unchanged."
+msgstr "Hunter: strikte Zeichenkette `\"auto\"`, `\"linear\"` oder `\"aho-corasick\"`; `LIPPYCAT_VOIP_PATTERN_ALGORITHM` hat Vorrang vor YAML. Das Verhalten von Sniff und Tap bleibt unverändert."
+
+msgid "Hunter: every explicit value is unsupported, including `64`; omit the setting. The omitted legacy default does not enforce a memory bound. Sniff and tap behavior is unchanged."
+msgstr "Hunter: Jeder explizite Wert einschließlich `64` wird nicht unterstützt; lassen Sie die Einstellung weg. Der alte implizite Standardwert erzwingt keine Speichergrenze. Das Verhalten von Sniff und Tap bleibt unverändert."
+
+msgid "Unsupported in hunter; every explicit value is rejected, including `64`"
+msgstr "Im Hunter nicht unterstützt; jeder explizite Wert einschließlich `64` wird abgelehnt"

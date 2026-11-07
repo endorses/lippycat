@@ -80,8 +80,8 @@ func (p *Processor) validateLICaptureSelectionProof(snapshot *management.PolicyS
 	if len(packet.CaptureSelectionProof) > filterpolicy.MaxSnapshotBytes || !packet.ObservationDomainKnown || p.sharedPolicy == nil {
 		return nil, li.ErrCaptureAuthority
 	}
-	rule := &management.MediaRule{}
-	if err := proto.Unmarshal(packet.CaptureSelectionProof, rule); err != nil {
+	rule, decodeErr := filterpolicy.DecodeMediaRule(packet.CaptureSelectionProof)
+	if decodeErr != nil {
 		return nil, li.ErrCaptureAuthority
 	}
 	if err := p.sharedPolicy.state.Verifier().VerifyMediaRule(rule); err != nil {

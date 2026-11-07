@@ -30,6 +30,7 @@ import (
 	learnedwire "github.com/endorses/lippycat/internal/pkg/learnedrules/wire"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
+	"github.com/endorses/lippycat/internal/pkg/signedwire"
 	"github.com/endorses/lippycat/internal/pkg/tlsutil"
 	"github.com/endorses/lippycat/internal/pkg/version"
 	"github.com/spf13/viper"
@@ -750,7 +751,7 @@ func (m *Manager) connectToProcessor() error {
 	logger.Info("Connecting to processor", "addr", m.endpointAddress())
 
 	// Connect data channel
-	dataConn, err := grpc.NewClient(m.endpointAddress(), opts...)
+	dataConn, err := grpc.NewClient(m.endpointAddress(), append(opts, signedwire.ClientOption())...)
 	if err != nil {
 		return fmt.Errorf("failed to dial processor data: %w", err)
 	}
@@ -761,7 +762,7 @@ func (m *Manager) connectToProcessor() error {
 	m.clientsMu.Unlock()
 
 	// Connect management channel (same address for now, different service)
-	mgmtConn, err := grpc.NewClient(m.endpointAddress(), opts...)
+	mgmtConn, err := grpc.NewClient(m.endpointAddress(), append(opts, signedwire.ClientOption())...)
 	if err != nil {
 		if closeErr := dataConn.Close(); closeErr != nil {
 			logger.Error("Failed to close data connection during error cleanup", "error", closeErr, "processor", m.config.ProcessorAddr)

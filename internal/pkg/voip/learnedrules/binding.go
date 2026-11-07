@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/endorses/lippycat/internal/pkg/filterpolicy"
 	core "github.com/endorses/lippycat/internal/pkg/learnedrules"
 	"github.com/endorses/lippycat/internal/pkg/mediaadmission"
 	"google.golang.org/protobuf/proto"
@@ -94,8 +95,8 @@ func FromBinding(binding core.Binding) (Rule, error) {
 		rule.Endpoints = append(rule.Endpoints, Endpoint{Key: mediaadmission.EndpointKey{Domain: mediaadmission.DomainID(selector.Domain), Addr: selector.Address, Port: selector.Port}, Kind: kind})
 	}
 	if len(binding.Proof) > 0 {
-		encoded := EncodeLegacyRule(Rule{})
-		if err := proto.Unmarshal(binding.Proof, encoded); err != nil {
+		encoded, decodeErr := filterpolicy.DecodeMediaRule(binding.Proof)
+		if decodeErr != nil {
 			return Rule{}, core.ErrInvalid
 		}
 		original, err := DecodeLegacyRule(encoded)

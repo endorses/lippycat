@@ -19,6 +19,7 @@ import (
 
 	data "github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/securestore"
+	"github.com/endorses/lippycat/internal/pkg/signedwire"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -182,6 +183,9 @@ func Open(config Config) (_ *Spool, result error) {
 			return fmt.Errorf("read orphan packet spool record: %w", err)
 		}
 		batch := new(data.PacketBatch)
+		if err := signedwire.Validate(payload, batch.ProtoReflect().Descriptor()); err != nil {
+			return fmt.Errorf("validate orphan packet spool envelope: %w", err)
+		}
 		if err := proto.Unmarshal(payload, batch); err != nil {
 			return fmt.Errorf("decode orphan packet spool record: %w", err)
 		}
@@ -359,6 +363,9 @@ func (s *Spool) readBatch(r record) (*data.PacketBatch, error) {
 		return nil, err
 	}
 	batch := new(data.PacketBatch)
+	if err := signedwire.Validate(payload, batch.ProtoReflect().Descriptor()); err != nil {
+		return nil, fmt.Errorf("validate packet spool envelope: %w", err)
+	}
 	if err := proto.Unmarshal(payload, batch); err != nil {
 		return nil, fmt.Errorf("decode packet spool record: %w", err)
 	}

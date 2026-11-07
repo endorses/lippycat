@@ -116,53 +116,77 @@ func (a *lifecycleAttachment) Close() error {
 }
 
 func TestHunterStartRetainsStoreUntilCaptureOwnerActuallyExits(t *testing.T) {
-	config := packetspool.Config{Directory: filepath.Join(t.TempDir(), "spool"), SourceID: "edge", DestinationID: "central", AckScope: packetspool.Central, Protection: packetspool.Private}
-	require.NoError(t, packetspool.Initialize(config))
-	spool, err := packetspool.Open(config)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, spool.Close()) })
-	h, err := New(Config{HunterID: "edge", ProcessorAddr: "127.0.0.1:1", BufferSize: 8, NoFilterPolicy: "allow"})
-	require.NoError(t, err)
-	h.packetSpool = spool
-	file, err := os.Create(filepath.Join(t.TempDir(), "empty.pcap"))
-	require.NoError(t, err)
-	require.NoError(t, pcapgo.NewWriter(file).WriteFileHeader(65535, layers.LinkTypeEthernet))
-	require.NoError(t, file.Close())
-	attachment := &lifecycleAttachment{entered: make(chan struct{}), release: make(chan struct{}), cancel: func() { h.cancel() }}
-	release := sync.OnceFunc(func() { close(attachment.release) })
-	t.Cleanup(release)
-	h.captureManager = huntercapture.New(huntercapture.Config{BufferSize: 8, FilterInstaller: lifecycleFilterInstaller{attachment}, CaptureInterfaces: func() []pcaptypes.PcapInterface {
-		return []pcaptypes.PcapInterface{lifecycleOfflineCapture(file.Name(), attachment)}
-	}}, context.Background())
-	h.filterManager = filtering.New("edge", h.captureManager, h)
-	finished := make(chan error, 1)
-	go func() { finished <- h.Start(context.Background()) }()
-	select {
-	case <-attachment.entered:
-	case <-time.After(5 * time.Second):
-		t.Fatal("capture owner did not reach cleanup barrier")
+	for _, terminal := range []bool{false, true} {
+		name := "caller cancellation"
+		if terminal {
+			name = "first terminal fault"
+		}
+		t.Run(name, func(t *testing.T) {
+			config := packetspool.Config{Directory: filepath.Join(t.TempDir(), "spool"), SourceID: "edge", DestinationID: "central", AckScope: packetspool.Central, Protection: packetspool.Private}
+			require.NoError(t, packetspool.Initialize(config))
+			spool, err := packetspool.Open(config)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, spool.Close()) })
+			h, err := New(Config{HunterID: "edge", ProcessorAddr: "127.0.0.1:1", BufferSize: 8, NoFilterPolicy: "allow"})
+			require.NoError(t, err)
+			h.packetSpool = spool
+			file, err := os.Create(filepath.Join(t.TempDir(), "empty.pcap"))
+			require.NoError(t, err)
+			require.NoError(t, pcapgo.NewWriter(file).WriteFileHeader(65535, layers.LinkTypeEthernet))
+			require.NoError(t, file.Close())
+			ctx, cancel := context.WithCancel(context.Background())
+			t.Cleanup(cancel)
+			firstFault := errors.New("first capture startup fault")
+			attachment := &lifecycleAttachment{entered: make(chan struct{}), release: make(chan struct{}), cancel: cancel}
+			release := sync.OnceFunc(func() { close(attachment.release) })
+			t.Cleanup(release)
+			h.captureManager = huntercapture.New(huntercapture.Config{BufferSize: 8, FilterInstaller: lifecycleFilterInstaller{attachment}, CaptureInterfaces: func() []pcaptypes.PcapInterface {
+				// This runs before the source publishes readiness, making the early
+				// cancellation branch deterministic rather than racing EOF against Start.
+				if terminal {
+					h.failTerminal(firstFault)
+				} else {
+					cancel()
+				}
+				return []pcaptypes.PcapInterface{lifecycleOfflineCapture(file.Name(), attachment)}
+			}}, context.Background())
+			h.filterManager = filtering.New("edge", h.captureManager, h)
+			finished := make(chan error, 1)
+			go func() { finished <- h.Start(ctx) }()
+			select {
+			case <-attachment.entered:
+			case <-time.After(5 * time.Second):
+				t.Fatal("capture owner did not reach cleanup barrier")
+			}
+			require.ErrorIs(t, h.Close(), ErrHunterRunning)
+			second, err := packetspool.Open(config)
+			if second != nil {
+				require.NoError(t, second.Close())
+			}
+			require.ErrorIs(t, err, securestore.ErrLocked, "stalled capture must retain exclusive durable ownership")
+			select {
+			case err := <-finished:
+				t.Fatalf("Start returned before capture cleanup completed: %v", err)
+			default:
+			}
+			release()
+			select {
+			case err := <-finished:
+				if terminal {
+					require.Same(t, firstFault, err)
+				} else {
+					require.NoError(t, err)
+					require.NoError(t, h.terminalError())
+				}
+				require.Nil(t, h.connectionManager, "canceled startup cannot create a control connection after source readiness")
+			case <-time.After(5 * time.Second):
+				t.Fatal("hunter did not join released capture owner")
+			}
+			require.NoError(t, h.Close())
+			reopened, err := packetspool.Open(config)
+			require.NoError(t, err)
+			require.NoError(t, reopened.Close())
+			require.ErrorIs(t, h.Start(context.Background()), ErrHunterClosed)
+		})
 	}
-	require.ErrorIs(t, h.Close(), ErrHunterRunning)
-	second, err := packetspool.Open(config)
-	if second != nil {
-		require.NoError(t, second.Close())
-	}
-	require.ErrorIs(t, err, securestore.ErrLocked, "stalled capture must retain exclusive durable ownership")
-	select {
-	case err := <-finished:
-		t.Fatalf("Start returned before capture cleanup completed: %v", err)
-	default:
-	}
-	release()
-	select {
-	case err := <-finished:
-		require.NoError(t, err)
-	case <-time.After(5 * time.Second):
-		t.Fatal("hunter did not join released capture owner")
-	}
-	require.NoError(t, h.Close())
-	reopened, err := packetspool.Open(config)
-	require.NoError(t, err)
-	require.NoError(t, reopened.Close())
-	require.ErrorIs(t, h.Start(context.Background()), ErrHunterClosed)
 }

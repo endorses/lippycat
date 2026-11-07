@@ -41998,3 +41998,18 @@ msgstr ""
 "impedir-ne el lliurament. Cal consultar els errors de sortida i els "
 "registres locals; una instantània remota emmagatzemada no garanteix "
 "l’actualitat de les dades ni el lliurament dels esdeveniments pendents."
+
+msgid "All hunter commands resolve `LIPPYCAT_VOIP_PATTERN_ALGORITHM`, then YAML `voip.pattern_algorithm`, then `auto`. For `hunt voip`, `--pattern-algorithm` overrides those sources. Only the native strings `auto`, `linear` and `aho-corasick` are accepted. Invalid values are rejected before debug, capture, storage or network startup; valid higher-priority values can override malformed lower-priority values. The selected algorithm configures the CPU SIP user, phone and SIP URI matchers with or without acceleration and survives policy replacement."
+msgstr "Totes les ordres hunter resolen primer `LIPPYCAT_VOIP_PATTERN_ALGORITHM`, després YAML `voip.pattern_algorithm` i finalment `auto`. A `hunt voip`, `--pattern-algorithm` té prioritat sobre aquestes fonts. Només s'accepten les cadenes natives `auto`, `linear` i `aho-corasick`. Els valors no vàlids es rebutgen abans d'iniciar la depuració, captura, emmagatzematge o xarxa; els valors vàlids de prioritat superior poden substituir valors malformats de prioritat inferior. L'algoritme seleccionat configura els comparadors de CPU d'usuaris SIP, telèfons i URI SIP amb acceleració o sense i es conserva quan se substitueix la política."
+
+msgid "Every hunter command rejects explicit `LIPPYCAT_VOIP_PATTERN_BUFFER_MB` and `voip.pattern_buffer_mb` settings; `hunt voip` also rejects explicit `--pattern-buffer-mb`. This includes the old default `64`, because pattern-memory budget enforcement is not implemented. Omit this setting; the legacy omitted default does not enforce a memory bound. Sniff and tap pattern controls retain their current behavior."
+msgstr "Totes les ordres hunter rebutgen els paràmetres explícits `LIPPYCAT_VOIP_PATTERN_BUFFER_MB` i `voip.pattern_buffer_mb`; `hunt voip` també rebutja `--pattern-buffer-mb` explícit. Això inclou l'antic valor predeterminat `64`, perquè no està implementat el control del pressupost de memòria dels patrons. Ometeu aquest paràmetre; l'antic valor predeterminat implícit no imposa cap límit de memòria. Els controls de patrons de sniff i tap mantenen el comportament actual."
+
+msgid "Hunter: strict string `\"auto\"`, `\"linear\"` or `\"aho-corasick\"`; `LIPPYCAT_VOIP_PATTERN_ALGORITHM` overrides YAML. Sniff and tap behavior is unchanged."
+msgstr "Hunter: cadena estricta `\"auto\"`, `\"linear\"` o `\"aho-corasick\"`; `LIPPYCAT_VOIP_PATTERN_ALGORITHM` té prioritat sobre YAML. El comportament de sniff i tap no canvia."
+
+msgid "Hunter: every explicit value is unsupported, including `64`; omit the setting. The omitted legacy default does not enforce a memory bound. Sniff and tap behavior is unchanged."
+msgstr "Hunter: no s'admet cap valor explícit, inclòs `64`; ometeu el paràmetre. L'antic valor predeterminat implícit no imposa cap límit de memòria. El comportament de sniff i tap no canvia."
+
+msgid "Unsupported in hunter; every explicit value is rejected, including `64`"
+msgstr "No admès al hunter; es rebutja qualsevol valor explícit, inclòs `64`"

@@ -376,8 +376,8 @@ For TCP performance profile details, see [Performance Optimization](../part5-adv
 | `voip.sip_ports`           | string  | `""`     | Comma-separated SIP ports. Empty uses default detection.                                                                                                                  |
 | `voip.rtp_port_ranges`     | string  | `""`     | RTP port ranges (e.g., `"10000-20000"`). Empty uses default detection.                                                                                                    |
 | `voip.udp_only`            | boolean | `false`  | Legacy UDP-only VoIP capture. The corresponding CLI flag is hidden and deprecated; prefer `sip_ports` and `rtp_port_ranges` to narrow BPF filters without losing TCP SIP. |
-| `voip.pattern_algorithm`   | string  | `"auto"` | Pattern matching algorithm: `"auto"`, `"linear"`, or `"aho-corasick"`.                                                                                                    |
-| `voip.pattern_buffer_mb`   | integer | `64`     | Memory budget for pattern matching buffers in MB.                                                                                                                         |
+| `voip.pattern_algorithm`   | string  | `"auto"` | Hunter: strict string `"auto"`, `"linear"` or `"aho-corasick"`; `LIPPYCAT_VOIP_PATTERN_ALGORITHM` overrides YAML. Sniff and tap behavior is unchanged.                                                                                                    |
+| `voip.pattern_buffer_mb`   | integer | `64`     | Hunter: every explicit value is unsupported, including `64`; omit the setting. The omitted legacy default does not enforce a memory bound. Sniff and tap behavior is unchanged.                                                                                                                         |
 | `voip.max_filename_length` | integer | `100`    | Maximum length for generated PCAP filenames.                                                                                                                              |
 
 ### Call Management {#call-management}

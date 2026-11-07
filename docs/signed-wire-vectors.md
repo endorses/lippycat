@@ -39,9 +39,12 @@ and scopes. Media proof validation rejects unknown fields in the rule, session,
 call, selection references, scopes and endpoints. Raw receipts reject unknown
 fields in the receipt and identity. Current receipt v1 retains and authenticates
 unknown fields within nested loss ranges: inserting, removing or changing those
-bytes invalidates an existing signature, while signing the retained nested bytes
-is supported. These are distinct existing behaviors, not a claim of uniformly
-rejecting unknown fields throughout every signed message.
+retained value bytes invalidates an existing signature, while signing the retained
+nested content is supported. Stock protobuf decoding canonicalizes unknown tag
+varints; unknown value encodings and groups retain the existing decoder behavior.
+The signature authenticates the decoded message’s deterministic serialization,
+not every original received tag byte. Unknown-field handling remains specific
+to each artifact and nested message kind.
 
 `TestCanonicalSignatureVectors` checks policy versions 1 and 2 and media proof v2,
 including production signing and verification, domain separation, ordering and
@@ -51,7 +54,29 @@ loss ordering, rejected unknowns and authenticated nested unknowns. Existing
 `mediarules/wire/legacy_vectors_test.go` additionally preserves legacy media update
 v1/v2 and historical packet field 16 proof vectors.
 
-These checks detect changes to the decoded-message signing contract. They do not
-establish raw-wire duplicate-field rejection, pre-decode field/depth bounds,
-cross-language canonical protobuf guarantees, or rolling-upgrade negotiation.
-Those require separate validation at receiving boundaries.
+The vectors detect changes to the decoded-message signing contract. The
+`internal/pkg/signedwire` receiving boundary additionally checks original bytes
+before typed decoding: duplicate singular fields and oneofs, duplicate map keys,
+nonminimal known encodings, scalar narrowing, malformed lengths and bounded
+traversal are rejected. Unknown nested receipt loss-range bytes retain the v1
+behavior above; the validator does not rewrite authenticated evidence.
+
+Policy publication, snapshot and signed-envelope inputs have a 4 MiB limit,
+10,000 filters, depth 32 and 100,000 traversed fields. The complete signed wrapper
+must fit the byte and traversal limits, including its signature. Producers and
+direct verifier callers enforce the same bounds. Media rules keep their 1 MiB
+limit; receipt bounds retain the existing transport and collection ceilings.
+Individual protected roots have bounded traversal; configurable aggregate limits on outer
+media updates are still checked by their existing typed receiver after decoding.
+Moving those whole-update limits ahead of allocation remains follow-up work.
+Known opaque policy/proof bytes are checked at their authority consumers and in
+protected transport paths. The codec retains the stock `proto` content subtype
+and ordinary peers remain compatible.
+
+These checks narrow accepted ambiguous/oversized inputs without changing a
+signing prefix, protobuf schema or queued artifact format. Older peers can still
+produce accepted unambiguous inputs. Invalid or oversized retained policy state
+fails closed; it is never silently truncated or re-signed. Publish a smaller
+policy through the authenticated authority before upgrading a node that retains
+an oversized policy. No cross-language canonical protobuf guarantee, new revision
+negotiation, key rotation or automatic retained-data migration is established.

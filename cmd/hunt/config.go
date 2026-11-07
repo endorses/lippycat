@@ -150,6 +150,14 @@ func buildHunterConfigChecked(spec hunterConfigSpec, candidates ...hunterCommonC
 		return hunter.Config{}, err
 	}
 	config := buildHunterConfig(spec)
+	patternFlags := hunterVoIPFlags
+	if !spec.voIPMode {
+		patternFlags = nil // Pattern CLI controls belong only to hunt voip.
+	}
+	config.PatternAlgorithm, err = resolveHunterPatternConfig(viper.GetViper(), patternFlags)
+	if err != nil {
+		return hunter.Config{}, err
+	}
 	if !spec.useGPUFlag && explicitGPUConfig(viper.GetViper(), eventPolicyFlags) {
 		return hunter.Config{}, fmt.Errorf("hunter.voip_filter settings are unsupported by the selected protocol")
 	}

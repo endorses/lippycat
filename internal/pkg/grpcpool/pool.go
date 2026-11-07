@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/logger"
+	"github.com/endorses/lippycat/internal/pkg/signedwire"
 	"google.golang.org/grpc"
 )
 
@@ -146,7 +147,7 @@ func Get(pool *ConnectionPool, ctx context.Context, address string, dialOptions 
 	logger.Debug("Creating new connection",
 		"address", address)
 
-	conn, err := grpc.DialContext(ctx, address, dialOptions...)
+	conn, err := grpc.DialContext(ctx, address, append(dialOptions, signedwire.ClientOption())...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to dial %s: %w", address, err)
 	}

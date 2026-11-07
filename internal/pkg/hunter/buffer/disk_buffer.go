@@ -15,6 +15,7 @@ import (
 
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/logger"
+	"github.com/endorses/lippycat/internal/pkg/signedwire"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -248,6 +249,9 @@ func (b *DiskOverflowBuffer) ReadWithOutcome() (*data.PacketBatch, Settlement, e
 			} else {
 				payload := make([]byte, length)
 				_, err = io.ReadFull(f, payload)
+				if err == nil {
+					err = signedwire.Validate(payload, batch.ProtoReflect().Descriptor())
+				}
 				if err == nil {
 					err = proto.Unmarshal(payload, &batch)
 				}

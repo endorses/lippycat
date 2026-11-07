@@ -7,11 +7,11 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/endorses/lippycat/api/gen/management"
+	"github.com/endorses/lippycat/internal/pkg/signedwire"
+	"github.com/endorses/lippycat/internal/pkg/tlsutil"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
-
-	"github.com/endorses/lippycat/api/gen/management"
-	"github.com/endorses/lippycat/internal/pkg/tlsutil"
 )
 
 // ClientConfig holds configuration for the status client
@@ -76,7 +76,7 @@ func NewStatusClient(config ClientConfig) (*StatusClient, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	conn, err := grpc.DialContext(ctx, config.Address, opts...)
+	conn, err := grpc.DialContext(ctx, config.Address, append(opts, signedwire.ClientOption())...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to connect to processor %s: %w", config.Address, err)
 	}

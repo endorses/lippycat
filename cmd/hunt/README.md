@@ -343,7 +343,11 @@ Configure either a scalar processor or an ordered candidate list.
   - `auto`: Selects Aho-Corasick for 100+ patterns, linear scan otherwise
   - `linear`: O(n×m) linear scan - simple, low memory, good for <100 patterns
   - `aho-corasick`: O(n+m+z) Aho-Corasick automaton - ~265x faster at 10K patterns
-- `--pattern-buffer-mb` - Memory budget for pattern buffer in MB (default: 64)
+- `--pattern-buffer-mb` - Unsupported in the hunter: explicit requests are rejected, including `64`. Omitting the legacy flag does not enforce a pattern-memory budget.
+
+All hunter commands resolve `LIPPYCAT_VOIP_PATTERN_ALGORITHM`, then YAML `voip.pattern_algorithm`, then `auto`. For `hunt voip`, `--pattern-algorithm` overrides those sources. Only the native strings `auto`, `linear` and `aho-corasick` are accepted. Invalid values are rejected before debug, capture, storage or network startup; valid higher-priority values can override malformed lower-priority values. The selected algorithm configures the CPU SIP user, phone and SIP URI matchers with or without acceleration and survives policy replacement.
+
+Every hunter command rejects explicit `LIPPYCAT_VOIP_PATTERN_BUFFER_MB` and `voip.pattern_buffer_mb` settings; `hunt voip` also rejects explicit `--pattern-buffer-mb`. This includes the old default `64`, because pattern-memory budget enforcement is not implemented. Omit this setting; the legacy omitted default does not enforce a memory bound. Sniff and tap pattern controls retain their current behavior.
 
 **Disk Buffer (Nuclear-Proof Resilience):**
 
@@ -983,7 +987,6 @@ hunter:
 
   # Pattern matching algorithm (for VoIP user/phone filtering)
   pattern_algorithm: "auto" # auto, linear, or aho-corasick
-  pattern_buffer_mb: 64 # Memory budget for pattern buffer
 
   # VoIP BPF filter optimization (for lc hunt voip)
   voip:

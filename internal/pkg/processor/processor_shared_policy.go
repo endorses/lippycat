@@ -20,6 +20,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/processor/filtering"
 	"github.com/endorses/lippycat/internal/pkg/securestore"
+	"github.com/endorses/lippycat/internal/pkg/signedwire"
 	"github.com/endorses/lippycat/internal/pkg/tlsutil"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -373,7 +374,7 @@ func (runtime *processorPolicy) replicateOnce(ctx context.Context, endpoint fail
 	}
 	attemptCtx, cancel := context.WithTimeout(ctx, failover.DefaultConfig().AttemptTimeout)
 	defer cancel()
-	conn, err := grpc.NewClient(endpoint.Address, grpc.WithTransportCredentials(creds), grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(constants.MaxGRPCMessageSize)))
+	conn, err := grpc.NewClient(endpoint.Address, signedwire.ClientOption(), grpc.WithTransportCredentials(creds), grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(constants.MaxGRPCMessageSize)))
 	if err != nil {
 		return err
 	}

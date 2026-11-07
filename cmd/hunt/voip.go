@@ -82,7 +82,7 @@ func init() {
 
 	// Pattern Matching Algorithm Flags (VoIP-specific)
 	voipHuntCmd.Flags().StringVar(&hunterPatternAlgorithm, "pattern-algorithm", "auto", "Pattern matching algorithm: 'auto', 'linear', 'aho-corasick' (default: auto)")
-	voipHuntCmd.Flags().IntVar(&hunterPatternBufferMB, "pattern-buffer-mb", 64, "Memory budget for pattern buffer in MB (default: 64)")
+	voipHuntCmd.Flags().IntVar(&hunterPatternBufferMB, "pattern-buffer-mb", 64, "Unsupported pattern-memory budget (explicit requests are rejected)")
 
 	// TCP SIP configuration
 	voipHuntCmd.Flags().DurationVar(&hunterTCPSIPIdleTimeout, "tcp-sip-idle-timeout", 0, "Idle timeout for SIP TCP connections (default: 120s, 0 = use default)")
@@ -94,8 +94,9 @@ func init() {
 	}
 
 	// Bind pattern algorithm flags to viper
-	_ = viper.BindPFlag("voip.pattern_algorithm", voipHuntCmd.Flags().Lookup("pattern-algorithm"))
-	_ = viper.BindPFlag("voip.pattern_buffer_mb", voipHuntCmd.Flags().Lookup("pattern-buffer-mb"))
+	if err := bindHunterPatternConfig(viper.GetViper(), voipHuntCmd.Flags()); err != nil {
+		panic(err)
+	}
 	if err := bindHunterSIPIdleTimeout(viper.GetViper(), voipHuntCmd.Flags()); err != nil {
 		panic(err)
 	}
@@ -112,6 +113,9 @@ func runVoIPHunt(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	policies := candidate.Policies
+	if _, err := resolveHunterPatternConfig(viper.GetViper(), hunterVoIPFlags); err != nil {
+		return err
+	}
 	admissionConfig, err := cmdutil.ReadMediaAdmissionConfig(viper.GetViper(), "hunter.voip.rtp_ebpf")
 	if err != nil {
 		return err
@@ -203,8 +207,7 @@ func runVoIPHunt(cmd *cobra.Command, args []string) error {
 		"hunter_id", config.HunterID,
 		"processor", config.ProcessorAddr,
 		"interfaces", config.Interfaces,
-		"pattern_algorithm", viper.GetString("voip.pattern_algorithm"),
-		"pattern_buffer_mb", viper.GetInt("voip.pattern_buffer_mb"))
+		"pattern_algorithm", config.PatternAlgorithm)
 
 	if admissionConfig.Enabled {
 		session, err := admissionintegration.NewSession(context.Background(), admissionConfig, admissionOptions)

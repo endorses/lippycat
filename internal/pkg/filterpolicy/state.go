@@ -75,8 +75,8 @@ func Open(c Config) (*State, error) {
 	if c.StorageProtection == "encrypted" && len(encoded) == 0 {
 		return state, nil
 	}
-	snapshot := &management.SignedPolicySnapshot{}
-	if err := proto.Unmarshal(encoded, snapshot); err != nil {
+	snapshot, decodeErr := DecodeSignedSnapshot(encoded)
+	if decodeErr != nil {
 		return nil, errors.Join(ErrInvalid, state.Close())
 	}
 	if err := verifier.Verify(snapshot); err != nil {

@@ -85,8 +85,8 @@ func (p *Processor) validateLearnedMediaArtifact(encodedPolicy []byte, packet *d
 	if p.sharedPolicy == nil || packet == nil || !packet.ObservationDomainKnown || len(encodedPolicy) == 0 || len(encodedPolicy) > filterpolicy.MaxSnapshotBytes {
 		return core.ErrAuthority
 	}
-	signed := &management.SignedPolicySnapshot{}
-	if proto.Unmarshal(encodedPolicy, signed) != nil || p.sharedPolicy.state.Verifier().Verify(signed) != nil || p.sharedPolicy.state.Verifier().VerifyMediaRule(rule) != nil {
+	signed, decodeErr := filterpolicy.DecodeSignedSnapshot(encodedPolicy)
+	if decodeErr != nil || p.sharedPolicy.state.Verifier().Verify(signed) != nil || p.sharedPolicy.state.Verifier().VerifyMediaRule(rule) != nil {
 		return core.ErrAuthority
 	}
 	decoded := gopacket.NewPacket(packet.Data, layers.LinkType(packet.LinkType), gopacket.DecodeOptions{Lazy: true, NoCopy: true})

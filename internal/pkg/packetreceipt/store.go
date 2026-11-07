@@ -385,6 +385,9 @@ func (s *Store) Pending(limit int) ([]Pending, error) {
 		for _, record := range session.Records {
 			if !record.Processed {
 				batch := &data.PacketBatch{}
+				if err := validateBatchWire(record.Payload, s.config.MaxRecordBytes); err != nil {
+					return nil, err
+				}
 				if err := (proto.UnmarshalOptions{RecursionLimit: 32}).Unmarshal(record.Payload, batch); err != nil {
 					return nil, err
 				}

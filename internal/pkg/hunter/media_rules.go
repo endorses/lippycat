@@ -421,8 +421,8 @@ func (r *hunterMediaRules) ValidateMediaProof(packet gopacket.Packet, iface stri
 	if r.captureMediaRuleAllowed == nil || len(proof) == 0 || len(proof) > filterpolicy.MaxMediaRuleBytes {
 		return false
 	}
-	rule := &management.MediaRule{}
-	return proto.Unmarshal(proof, rule) == nil && r.captureMediaRuleAllowed(rule, packet, uint32(r.domains.DomainForInterface(iface)), at)
+	rule, decodeErr := filterpolicy.DecodeMediaRule(proof)
+	return decodeErr == nil && r.captureMediaRuleAllowed(rule, packet, uint32(r.domains.DomainForInterface(iface)), at)
 }
 
 func voipLearnedCapabilities() []*learnedpb.LearnedCapability {

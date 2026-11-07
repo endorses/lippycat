@@ -4,6 +4,7 @@ package hunter
 
 import (
 	"errors"
+	"github.com/endorses/lippycat/internal/pkg/filterpolicy"
 
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/api/gen/management"
@@ -16,7 +17,6 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
 	"github.com/endorses/lippycat/internal/pkg/protocolmeta"
 	voiprules "github.com/endorses/lippycat/internal/pkg/voip/learnedrules"
-	"google.golang.org/protobuf/proto"
 )
 
 func (h *Hunter) configureLearnedCapture() error {
@@ -137,8 +137,8 @@ func (h *Hunter) learnedCaptureAllowed(envelope *pipeline.PacketEnvelope) bool {
 		if _, _, err := voiprules.BindingFromLegacyCandidate(candidate); err != nil {
 			return false
 		}
-		rule := &management.MediaRule{}
-		if proto.Unmarshal(proof, rule) != nil || rule.Call == nil || h.filterManager == nil {
+		rule, decodeErr := filterpolicy.DecodeMediaRule(proof)
+		if decodeErr != nil || rule.Call == nil || h.filterManager == nil {
 			return false
 		}
 		inherited := append([]string(nil), envelope.InheritedMatchedFilterIDs...)

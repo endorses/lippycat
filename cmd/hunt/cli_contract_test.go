@@ -176,7 +176,7 @@ func TestHuntRenderedHelpSnapshots(t *testing.T) {
 		"http":  "543154e76dd50ee2ad284380763dc2aa57f374a5ced5f185ed433ee15ae455ee",
 		"tls":   "cc379a7b3e011b062f419b85778444588e855a5b89220b72b257c87f7b36cd6d",
 		"email": "28ef2abdec2eda22ce95e0180f8a9deebfb7b35eab3e9d5d23c1800b8621e089",
-		"voip":  "6d89cce515884cc59f9bc53a917e5e61fda6b01658833caa820d3c13d27340fc",
+		"voip":  "25813ec5a212f38a521adfe0cafde1e9ae7afb1f4256244034ce79b55c760a93",
 	}
 	commands := map[string]*cobra.Command{"hunt": HuntCmd, "dns": dnsHuntCmd, "http": httpHuntCmd, "tls": tlsHuntCmd, "email": emailHuntCmd, "voip": voipHuntCmd}
 	for name, cmd := range commands {

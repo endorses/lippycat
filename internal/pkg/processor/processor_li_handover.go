@@ -15,7 +15,6 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/li"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/types"
-	"google.golang.org/protobuf/proto"
 )
 
 func (p *Processor) rejectLIOwnedFilterMutation(id string) error {
@@ -159,8 +158,8 @@ func (p *Processor) verifiedLICaptureSnapshot(encoded []byte) (*management.Polic
 	if len(encoded) == 0 || len(encoded) > filterpolicy.MaxSnapshotBytes || p.sharedPolicy == nil || !p.config.LIHandover.Enabled || !p.isLIEnabled() {
 		return nil, li.ErrCaptureAuthority
 	}
-	signed := &management.SignedPolicySnapshot{}
-	if err := proto.Unmarshal(encoded, signed); err != nil {
+	signed, decodeErr := filterpolicy.DecodeSignedSnapshot(encoded)
+	if decodeErr != nil {
 		return nil, li.ErrCaptureAuthority
 	}
 	if err := p.sharedPolicy.state.Verifier().Verify(signed); err != nil || signed.GetSnapshot().GetOwnerKind() != "li" {
@@ -191,8 +190,8 @@ func (p *Processor) validateLICapturePolicy(batch *data.PacketBatch) error {
 			// authority or needing LI consumer configuration.
 			return nil
 		}
-		owner := &management.SignedPolicySnapshot{}
-		if err := proto.Unmarshal(batch.SignedCapturePolicy, owner); err != nil {
+		owner, decodeErr := filterpolicy.DecodeSignedSnapshot(batch.SignedCapturePolicy)
+		if decodeErr != nil {
 			return li.ErrCaptureAuthority
 		}
 		if owner.GetSnapshot().GetOwnerKind() != "li" {
@@ -236,8 +235,8 @@ func (p *Processor) liPacketCaptureAuthority(packet *types.PacketDisplay, direct
 		return nil, li.ErrCaptureAuthority
 	}
 	if !p.config.LIHandover.Enabled {
-		owner := &management.SignedPolicySnapshot{}
-		if err := proto.Unmarshal(encoded, owner); err != nil {
+		owner, decodeErr := filterpolicy.DecodeSignedSnapshot(encoded)
+		if decodeErr != nil {
 			return nil, li.ErrCaptureAuthority
 		}
 		if owner.GetSnapshot().GetOwnerKind() != "li" {

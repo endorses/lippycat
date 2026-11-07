@@ -419,6 +419,94 @@ message HunterStats {
     // buffer stages. True is sticky: affected totals are lower bounds. Gauges
     // and independent subsystem telemetry are outside this marker's scope.
     optional bool counters_saturated = 49;
+    // Read-only pending event-loss observations. Absent means unavailable/legacy;
+    // measured empty status is distinct. Never authorizes send or retirement.
+    EventLossStatus event_loss_status = 50;
+}
+
+// Versioned diagnostic metadata, independent of cumulative stage-loss totals.
+// Populations below must never be added as globally unique lost-event counts.
+message EventLossStatus {
+    uint32 version = 1; // Currently 1; unknown versions are unavailable.
+    string source_node_id = 2;
+    string collector_epoch = 3; // Source collector lifetime, opaque.
+    EventDispatchRefusalStatus dispatcher = 4; // Absent: no dispatcher owner.
+    EventLossProducerStatus producer = 5; // Absent: no event producer owner.
+}
+
+// Refusal/drop observations include retryable refusals and sink fanout. They
+// are not final losses or unique event counts. Never infer sequence ranges.
+message EventDispatchRefusalStatus {
+    string counter_epoch = 1; // Dispatcher lifetime, independent of collector.
+    uint64 unassigned_refusals = 2;
+    uint64 assigned_refusals = 3;
+    bool counters_saturated = 4; // True: affected counts are lower bounds.
+}
+
+// Fixed diagnostic kind catalog; no raw ranges, payloads, or error strings.
+enum EventLossObservationKind {
+    EVENT_LOSS_OBSERVATION_KIND_UNSPECIFIED = 0;
+    EVENT_LOSS_OBSERVATION_KIND_CAPTURE = 1;
+    EVENT_LOSS_OBSERVATION_KIND_ANALYSIS = 2;
+    EVENT_LOSS_OBSERVATION_KIND_DISPATCH = 3;
+    EVENT_LOSS_OBSERVATION_KIND_BUFFER = 4;
+    EVENT_LOSS_OBSERVATION_KIND_TRANSPORT = 5;
+    EVENT_LOSS_OBSERVATION_KIND_SUBSCRIBER = 6;
+    EVENT_LOSS_OBSERVATION_KIND_UNSUPPORTED_EVENT = 7;
+    EVENT_LOSS_OBSERVATION_KIND_POLICY_OMISSION = 8;
+    EVENT_LOSS_OBSERVATION_KIND_RECONNECT = 9;
+}
+
+message EventLossKindStatus {
+    EventLossObservationKind kind = 1;
+    uint64 count_only = 2; // Observations without allocated identity.
+    uint64 exact_events = 3; // Supplied exact range cardinality.
+    uint64 range_units = 4;
+    bool saturated = 5; // Counts are lower bounds when true.
+}
+
+message EventLossProducerStatus {
+    string source_node_id = 1;
+    string producer_session_id = 2;
+    bool sink_attached = 3;
+    // Volatile even with a durable spool; at most one entry per fixed kind.
+    repeated EventLossKindStatus local_pending = 4;
+    uint64 local_loss_groups = 5;
+    bool terminal = 6;
+    bool batch_sequence_exhausted = 7;
+    bool count_only_overflow = 8;
+    bool saturated = 9;
+    EventLossSpoolStatus spool = 10;
+}
+
+message EventLossSpoolStatus {
+    // False after failed recovery: partial metadata cannot prove empty custody.
+    bool available = 1;
+    bool identity_set = 2;
+    bool homogeneous = 3;
+    string source_node_id = 4;
+    string producer_session_id = 5;
+    bool durable = 6; // Backed by persistent storage; never applies to local_pending.
+    // Closed describes last held metadata, not custody after ownership release.
+    bool closed = 7;
+    bool durability_uncertain = 8;
+    bool checkpoint_required = 9;
+    bool cleanup_failed = 10;
+    // Unbatched metadata committed to the spool (durable only when durable=true).
+    repeated EventLossKindStatus pending = 11;
+    // Immutable carrier observations may overlap across distinct carriers.
+    repeated EventLossKindStatus retained = 12;
+    uint64 pending_metadata_units = 13;
+    uint64 pending_metadata_bytes = 14;
+    uint64 pending_metadata_unit_limit = 15;
+    uint64 pending_metadata_byte_limit = 16;
+    bool pending_metadata_capacity_full = 17;
+    uint64 last_event_sequence = 18;
+    uint64 last_batch_sequence = 19;
+    uint64 retired_batch_sequence = 20;
+    uint64 offered_batch_sequence = 21;
+    uint64 loss_offered_batch_sequence = 22;
+    bool saturated = 23;
 }
 
 // ProcessorHeartbeat response from processor

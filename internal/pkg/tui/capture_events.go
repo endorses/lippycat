@@ -890,6 +890,7 @@ func (m *Model) addHunterFromTopologyUpdate(processorAddr string, hunter *manage
 		hunterInfo.Detector = types.CloneDetectorTelemetry(hunter.Stats.Detector)
 		hunterInfo.ProcessorSelection = types.CloneProcessorSelection(hunter.Stats.ProcessorSelection)
 		hunterInfo.RawPackets = types.CloneRawPacketStatus(hunter.Stats.RawPackets)
+		hunterInfo.EventLossStatus = types.CloneEventLossStatus(hunter.Stats.EventLossStatus)
 		hunterInfo.CPUPercent = float64(hunter.Stats.CpuPercent)
 		hunterInfo.CPUCapacityCores = hunter.Stats.CpuCapacityCores
 		hunterInfo.MetricsSampleTimeNS = hunter.Stats.MetricsSampleTimeNs
@@ -1037,6 +1038,7 @@ func (m *Model) addProcessorFromTopologyUpdate(processor *management.ProcessorNo
 				hunterInfo.Detector = types.CloneDetectorTelemetry(h.Stats.Detector)
 				hunterInfo.ProcessorSelection = types.CloneProcessorSelection(h.Stats.ProcessorSelection)
 				hunterInfo.RawPackets = types.CloneRawPacketStatus(h.Stats.RawPackets)
+				hunterInfo.EventLossStatus = types.CloneEventLossStatus(h.Stats.EventLossStatus)
 				hunterInfo.CPUPercent = float64(h.Stats.CpuPercent)
 				hunterInfo.CPUCapacityCores = h.Stats.CpuCapacityCores
 				hunterInfo.MetricsSampleTimeNS = h.Stats.MetricsSampleTimeNs
@@ -1186,6 +1188,7 @@ func (m Model) processTopologyNode(node *management.ProcessorNode, address strin
 			hunterInfo.Detector = types.CloneDetectorTelemetry(h.Stats.Detector)
 			hunterInfo.ProcessorSelection = types.CloneProcessorSelection(h.Stats.ProcessorSelection)
 			hunterInfo.RawPackets = types.CloneRawPacketStatus(h.Stats.RawPackets)
+			hunterInfo.EventLossStatus = types.CloneEventLossStatus(h.Stats.EventLossStatus)
 			hunterInfo.CPUPercent = float64(h.Stats.CpuPercent)
 			hunterInfo.CPUCapacityCores = h.Stats.CpuCapacityCores
 			hunterInfo.MetricsSampleTimeNS = h.Stats.MetricsSampleTimeNs

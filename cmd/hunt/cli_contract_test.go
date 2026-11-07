@@ -48,6 +48,8 @@ func TestHuntPersistentFlagContract(t *testing.T) {
 }
 
 func TestHuntProtocolCLIContract(t *testing.T) {
+	// The checked duration wrapper uses the equivalent zero sentinel spelling
+	// so pflag omits a duplicate default annotation from rendered help.
 	tests := []struct {
 		name, short, example string
 		cmd                  *cobra.Command
@@ -57,7 +59,7 @@ func TestHuntProtocolCLIContract(t *testing.T) {
 		{"http", "Run as HTTP hunter with content filtering", "lc hunt http --processor processor:55555", httpHuntCmd, map[string]string{"capture-body": "false", "host": "", "http-buffer-bytes": "67108864", "http-max-sessions": "1000", "http-max-header-bytes": "1048576", "http-port": "80,8080,8000,3000,8888", "keywords": "", "max-body-size": "65536", "method": "", "path": "", "status": "", "tls-keylog": "", "tls-keylog-pipe": ""}},
 		{"tls", "Run as TLS hunter with fingerprint filtering", "lc hunt tls --processor processor:55555", tlsHuntCmd, map[string]string{"tls-port": "443"}},
 		{"email", "Run as Email hunter with SMTP filtering", "lc hunt email --processor processor:55555", emailHuntCmd, map[string]string{"capture-body": "false", "command": "", "imap-port": "143,993", "keywords": "", "mailbox": "", "max-body-size": "65536", "pop3-port": "110,995", "protocol": "smtp", "recipient": "", "sender": "", "smtp-port": "25,587", "subject": ""}},
-		{"voip", "Run as VoIP hunter with call buffering", "lc hunt voip --processor processor:55555", voipHuntCmd, map[string]string{"signalling-policy": "matched", "media-policy": "local", "pattern-algorithm": "auto", "pattern-buffer-mb": "64", "rtp-ebpf": "false", "rtp-ebpf-failure-policy": "open", "rtp-ebpf-mode": "enforce", "rtp-ebpf-shadow-sample-every": "1", "rtp-port-range": "", "sip-port": "", "sms-keywords": "[]", "sms-keywords-file": "", "tcp-max-streams": "0", "tcp-sip-idle-timeout": "0s", "udp-only": "false"}},
+		{"voip", "Run as VoIP hunter with call buffering", "lc hunt voip --processor processor:55555", voipHuntCmd, map[string]string{"signalling-policy": "matched", "media-policy": "local", "pattern-algorithm": "auto", "pattern-buffer-mb": "64", "rtp-ebpf": "false", "rtp-ebpf-failure-policy": "open", "rtp-ebpf-mode": "enforce", "rtp-ebpf-shadow-sample-every": "1", "rtp-port-range": "", "sip-port": "", "sms-keywords": "[]", "sms-keywords-file": "", "tcp-max-streams": "0", "tcp-sip-idle-timeout": "0", "udp-only": "false"}},
 	}
 
 	rootFlags := flagDefaults(HuntCmd.PersistentFlags())

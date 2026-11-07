@@ -1154,7 +1154,7 @@ legacy-counter, shutdown and tap qualifications remain separate open tasks.
 - [x] Validate Linux process CPU counters and kernel clock rate; invalidate failed/regressed samples, preserve measured zero and reset baselines across collector generations. Keep one active worker and join it on stop.
 - [x] Refresh Linux memory membership and applicable visible v1/v2 ancestor limits each sample; propagate explicit RSS availability and finite/unlimited/unavailable limit state through hunter, tap, processor and TUI status without cached stale values.
 - [ ] Keep reliable progress, attempts/replays, duplicate receipts, retained age/bytes, loss coverage and fault/uncertainty separate; telemetry must never mutate ownership. Handle wall-clock changes and unknown restored age explicitly.
-- [ ] Distinguish count-only event loss before identity allocation from exact range coverage afterward; retain terminal pending loss visibility even when no later ordinary event is produced.
+- [x] Distinguish count-only event loss before identity allocation from exact range coverage afterward; retain terminal pending loss visibility even when no later ordinary event is produced.
 - [x] Preserve the hunter's first terminal setup, producer or storage cause through cancellation and owner cleanup; keep ordinary cancellation and committed retention-policy losses nonfatal, and give latched faults precedence over healthy transport and graceful stopping.
 - [x] Propagate checked post-readiness capture faults before cleanup, join readers and cancellation watchers, preserve the first cause in hunter and tap, and fence stale capture generations while retaining benign offline EOF and deliberate cancellation.
 - [x] Implement fault-aware health for connecting, negotiating, ready, retry/cooldown, stopping and terminal failure. A successful heartbeat cannot erase capture/auth/authority/durability failure.
@@ -7346,3 +7346,74 @@ protocol/log output and tap identity/provenance. The loss callback regression
 also passes repeated race runs after its valid DNS fixture reaches actual spool
 exhaustion. CUDA execution remains untested, and the broader checklist rows stay
 open as described above.
+
+### Pending event-loss status and terminal publication
+
+`HunterStats.event_loss_status` now carries versioned observations through the
+hunter heartbeat, processor manager, status/topology RPCs, remote conversion,
+CLI JSON and TUI statistics. The collector and dispatcher publish independent
+measurement epochs. Nil, unsupported versions, known absent owners and observed
+empty populations remain distinct. Health-only reports preserve the prior
+observation; stats-bearing legacy reports and re-registration clear availability.
+Every consumer owns its nested protobuf snapshots.
+
+The finite kind catalog reports count-only observations, exact cardinality and
+range units separately for volatile local pending loss, spool-pending metadata
+and retained carrier observations. Retained populations can overlap. Source
+snapshots never flush, expire, offer, retire or perform storage I/O. Sender-spool
+durability is independent of the processor ingress profile; local pending loss
+remains volatile. Closed, unavailable, uncertain, checkpoint, capacity, terminal,
+sequence-exhaustion and saturation qualifiers survive the full status path.
+
+In event mode, the first terminal source fault atomically freezes its current
+registered control lane before canceling producers. Source/control contexts are
+separate. Policy receivers and payload owners join before capture and event
+finalization; settled pending-loss metadata is published once through that same
+registration before control joins and spool ownership is released. No successor
+or reconnect is created for diagnostics. Concurrent faults cannot cancel source
+work before the winning freeze. Failed/canceled final publication preserves the
+first terminal cause. An unavailable lane, failed transport or caller cancellation
+still cannot guarantee remote delivery; local errors remain authoritative.
+
+| Implementation | Verification |
+| --- | --- |
+| [Source status/provider](../../internal/pkg/hunter/event_loss_status.go) and [schema](../../api/proto/management.proto) | Bounded kinds, source/dispatcher epochs, actual spool durability, nil/qualifier mapping and read-only storage/metric/frontier snapshots |
+| [Final source lifecycle](../../internal/pkg/hunter/event_final_status.go) and [connection ownership](../../internal/pkg/hunter/connection/final_status.go) | [Actual source-to-mTLS-processor terminal loss](../../internal/pkg/hunter/event_final_status_integration_test.go), [concurrent fault freeze](../../internal/pkg/hunter/fault_freeze_order_test.go), pinned-generation/failure/parent-cancellation tests and [held policy receiver join](../../internal/pkg/hunter/filtering/subscription_join_test.go) |
+| [Processor/status transport](../../internal/pkg/processor/event_loss_status_rpc_test.go) | Real heartbeat to status, topology and JSON; terminal/exhausted/uncertain/full flags, deep detachment, health-only retention and registration/legacy reset |
+| [TUI observations](../../internal/pkg/tui/components/statistics_event_loss.go) | All three topology paths, unavailable/unsupported/no-owner cases, finite kind rendering, saturation and overlapping-population labels |
+
+This is an additive telemetry field and fixed diagnostic enum. Existing peers
+that omit/drop it remain unavailable; no custody negotiation, event schema,
+receipt/media signing input or retained record format changes. Management code
+was generated with the verified stable libprotoc 36.2 and protoc-gen-go 1.36.12;
+no gRPC method regeneration was needed.
+
+### Functional SIP TCP idle-timeout configuration
+
+`hunt voip --tcp-sip-idle-timeout` now reaches the actual SIP stream factory.
+Explicit CLI outranks `LIPPYCAT_VOIP_TCP_SIP_IDLE_TIMEOUT`, the existing shared
+YAML key `voip.tcp_sip_idle_timeout`, and the unchanged zero-to-120s default.
+Strict duration text and native integer-zero handling reject malformed types,
+negative spellings, overflow and nonzero values truncated below one nanosecond
+before startup resources. Valid higher-priority values override invalid lower
+leaves. The equivalent flag default spelling `0` preserves existing help output.
+
+Tests cover CLI/environment/YAML precedence, explicit zero, invalid native
+shapes/null ancestors, resource-free preflight/runtime rejection and the real
+factory reclaiming an unclassified stream after partial data in both directions.
+Initial no-byte timers, state-specific timeouts and established-SIP retention
+retain their existing behavior. The broader typed-settings and shutdown rows
+remain open; this does not establish a complete shutdown coordinator or a new
+performance gate.
+
+The pending-loss/SIP-duration increment passes the required
+`make GOFLAGS=-overlay=<draft-excluding-overlay> test build-matrix verify-no-li`
+gates and the complete affected `all,li` race suites across hunter, connection,
+filtering, events, processor, remote conversion, shared types, hunter commands,
+status JSON and TUI packages. Independent review covered producer/status
+ownership and final control lifetime. The actual source/storage-failure path and
+concurrent first-fault freeze tests also pass twenty repeated race runs.
+`make manual-check manual` passes 47 checks and builds all three editions; German
+and Catalan each cover 6,293 current messages. Rendered hunt and configuration
+reference chapters were reviewed in every edition. CUDA device execution remains
+unexecuted; other checklist rows remain open.

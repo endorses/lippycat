@@ -193,6 +193,7 @@ type Hunter struct {
 	ctx                    context.Context
 	cancel                 context.CancelFunc
 	healthMu               sync.RWMutex
+	finalControl           atomic.Pointer[finalControlOwner] // First-fault freeze; never reads mutable owner pointers.
 	terminalFault          error
 	sourceFault            error       // finite input failure; accepted output still drains
 	finiteCaptureCompleted atomic.Bool // source, protocol output and custody have settled
@@ -448,6 +449,7 @@ func New(config Config) (*Hunter, error) {
 		return nil, errors.Join(err, h.filterManager.CloseSharedPolicy())
 	}
 	h.statsCollector.SetRawPacketProvider(h.rawPacketStatus)
+	h.statsCollector.SetEventLossProvider(h.eventLossStatus)
 	h.filterManager.SetPolicyChangeCoordinator(h)
 
 	// Note: Application filter will be wired up in Start() after initialization
@@ -486,6 +488,11 @@ func (h *Hunter) Start(ctx context.Context) (runErr error) {
 		}
 	}()
 	h.ctx, h.cancel = context.WithCancel(ctx)
+	// Producer cancellation must not destroy the current registration's final
+	// diagnostic lane. Caller cancellation still stops both lifetimes immediately.
+	controlCtx, controlCancel := context.WithCancel(ctx)
+	var controlWG sync.WaitGroup
+	defer func() { controlCancel(); controlWG.Wait() }()
 	if h.captureManager.IsOffline() {
 		h.captureManager.SetTerminalErrorHandler(h.recordFiniteSourceFault)
 	} else {
@@ -519,25 +526,7 @@ func (h *Hunter) Start(ctx context.Context) (runErr error) {
 		if err := h.initializeEventForwarding(); err != nil {
 			return h.startError(err)
 		}
-		defer func() {
-			h.eventMu.Lock()
-			defer h.eventMu.Unlock()
-			if h.eventRuntime != nil {
-				h.eventRuntime.Close()
-			}
-			if h.eventDispatcher != nil {
-				if err := h.eventDispatcher.Close(context.Background()); err != nil {
-					h.failTerminal(fmt.Errorf("close hunter event dispatcher: %w", err))
-					logger.Error("Failed to close hunter event dispatcher", "error", err)
-				}
-			}
-			if h.eventSpool != nil {
-				if err := h.eventSpool.Close(); err != nil {
-					h.failTerminal(fmt.Errorf("close hunter event spool: %w", err))
-					logger.Error("Failed to close hunter event spool", "error", err)
-				}
-			}
-		}()
+		defer h.closeEventsWithFinalStatus(ctx, controlCancel, &controlWG)
 	}
 
 	// Start system metrics collection (CPU/RAM monitoring)
@@ -644,6 +633,7 @@ func (h *Hunter) Start(ctx context.Context) (runErr error) {
 	var lastCaptureLosses captureLossSample
 	defer func() {
 		h.cancel()
+		h.quiesceControlSources(ctx, controlCancel, &controlWG)
 		h.wg.Wait()
 		// A timed Stop must never permit stores to close while a capture
 		// owner remains alive. Join only after connection callbacks finish,
@@ -682,6 +672,9 @@ func (h *Hunter) Start(ctx context.Context) (runErr error) {
 		}
 	}
 
+	if err := h.ctx.Err(); err != nil {
+		return h.startError(err)
+	}
 	// Create and start connection manager (handles initial connect and reconnections)
 	h.connectionManager = connection.New(
 		connection.Config{
@@ -749,7 +742,11 @@ func (h *Hunter) Start(ctx context.Context) (runErr error) {
 		}
 		return &management.ProcessorSelectionStatus{Candidates: addresses, ActiveEndpoint: status.ActiveEndpoint, AttemptEndpoint: status.AttemptEndpoint, State: status.State, Reason: status.Reason, LastConnectedNs: lastConnected, FailoverCount: status.Failovers}
 	})
-	h.connectionManager.Start(h.ctx, &h.wg)
+	h.finalControl.Store(&finalControlOwner{control: h.connectionManager})
+	if h.hasTerminalFault() {
+		h.connectionManager.FreezeForFinalStatus()
+	}
+	h.connectionManager.StartWithSourceContext(controlCtx, h.ctx, &controlWG)
 	if !captureStarted {
 		if h.captureManager.IsOffline() {
 			// Readiness is published only after the registered processor's
@@ -983,6 +980,8 @@ func (h *Hunter) sampleEventQueueLosses(dispatcher *events.Dispatcher) {
 }
 
 func (h *Hunter) initializeEventForwarding() error {
+	h.eventMu.Lock()
+	defer h.eventMu.Unlock()
 	spool, err := eventspool.Open(eventspool.Config{Directory: h.config.EventSpoolDir, MaxBytes: h.config.EventSpoolMaxBytes, MaxAge: h.config.EventSpoolMaxAge, Policy: eventspool.ExhaustionPolicy(h.config.EventSpoolExhaustionPolicy)})
 	if err != nil {
 		return fmt.Errorf("initialize hunter event spool: %w", err)

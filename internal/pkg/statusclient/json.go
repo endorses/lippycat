@@ -3,6 +3,7 @@ package statusclient
 import (
 	"github.com/endorses/lippycat/api/gen/management"
 	"github.com/endorses/lippycat/internal/pkg/output"
+	"github.com/endorses/lippycat/internal/pkg/types"
 )
 
 // StatusJSON represents processor status in JSON-friendly format
@@ -53,6 +54,7 @@ type HunterStatsJSON struct {
 	LearnedRules                    *management.LearnedRuleStatus        `json:"learned_rules,omitempty"`
 	MediaRules                      *management.MediaRuleStatus          `json:"media_rules,omitempty"`
 	RawPackets                      *management.RawPacketStatus          `json:"raw_packets,omitempty"`
+	EventLossStatus                 *management.EventLossStatus          `json:"event_loss_status,omitempty"`
 	ProcessorSelection              *management.ProcessorSelectionStatus `json:"processor_selection,omitempty"`
 	RTPEBPF                         *management.MediaAdmissionStatus     `json:"rtp_ebpf,omitempty"`
 	Detector                        *management.DetectorTelemetry        `json:"detector,omitempty"`
@@ -198,6 +200,7 @@ func hunterToJSON(h *management.ConnectedHunter) *HunterJSON {
 			MediaRules:                      h.Stats.MediaRules,
 			LearnedRules:                    h.Stats.LearnedRules,
 			RawPackets:                      h.Stats.RawPackets,
+			EventLossStatus:                 types.CloneEventLossStatus(h.Stats.EventLossStatus),
 			ProcessorSelection:              h.Stats.ProcessorSelection,
 			RTPEBPF:                         h.Stats.RtpEbpf,
 			Detector:                        h.Stats.Detector,

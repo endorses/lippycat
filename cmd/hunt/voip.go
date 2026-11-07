@@ -96,7 +96,9 @@ func init() {
 	// Bind pattern algorithm flags to viper
 	_ = viper.BindPFlag("voip.pattern_algorithm", voipHuntCmd.Flags().Lookup("pattern-algorithm"))
 	_ = viper.BindPFlag("voip.pattern_buffer_mb", voipHuntCmd.Flags().Lookup("pattern-buffer-mb"))
-	_ = viper.BindPFlag("voip.tcp_sip_idle_timeout", voipHuntCmd.Flags().Lookup("tcp-sip-idle-timeout"))
+	if err := bindHunterSIPIdleTimeout(viper.GetViper(), voipHuntCmd.Flags()); err != nil {
+		panic(err)
+	}
 	_ = viper.BindPFlag("voip.max_streams", voipHuntCmd.Flags().Lookup("tcp-max-streams"))
 }
 
@@ -285,6 +287,11 @@ func runVoIPHunterWithBuffering(ctx context.Context, h *hunter.Hunter, bufferMgr
 
 func huntSIPStreamConfig(cmd *cobra.Command) (voip.Config, error) {
 	config := *voip.GetConfig()
+	idle, err := resolveHunterSIPIdleTimeout(viper.GetViper(), cmd.Flags())
+	if err != nil {
+		return config, err
+	}
+	config.TCPSIPIdleTimeout = idle
 	limit, err := cmdutil.GetIntConfigStrict("voip.max_streams", hunterTCPMaxStreams)
 	if cmd.Flags().Changed("tcp-max-streams") {
 		limit, err = hunterTCPMaxStreams, nil

@@ -22,10 +22,11 @@ type heartbeatRequest struct {
 }
 
 type heartbeatLane struct {
-	requests chan *heartbeatRequest
-	done     chan struct{}
-	cancel   context.CancelFunc
-	err      error // Written before done closes; immutable afterward.
+	generation uint64
+	requests   chan *heartbeatRequest
+	done       chan struct{}
+	cancel     context.CancelFunc
+	err        error // Written before done closes; immutable afterward.
 }
 
 // PublishHeartbeat submits a current snapshot to the sole heartbeat sender and
@@ -59,6 +60,10 @@ func (m *Manager) PublishHeartbeat(ctx context.Context) error {
 	}
 	lane := m.heartbeatLane
 	m.heartbeatMu.Unlock()
+	return publishHeartbeatOnLane(ctx, lane)
+}
+
+func publishHeartbeatOnLane(ctx context.Context, lane *heartbeatLane) error {
 	req := &heartbeatRequest{ctx: ctx, result: make(chan error, 1)}
 	select {
 	case <-ctx.Done():
@@ -97,6 +102,7 @@ func (m *Manager) installHeartbeatLane(lane *heartbeatLane) {
 	m.heartbeatMu.Lock()
 	defer m.heartbeatMu.Unlock()
 	m.heartbeatLane = lane
+	m.activeHeartbeat.Store(lane)
 	if m.heartbeatChanged != nil {
 		close(m.heartbeatChanged)
 	}
@@ -107,6 +113,7 @@ func (m *Manager) retireHeartbeatLane(lane *heartbeatLane, err error) {
 	m.heartbeatMu.Lock()
 	defer m.heartbeatMu.Unlock()
 	lane.err = err
+	m.activeHeartbeat.CompareAndSwap(lane, nil)
 	if m.heartbeatLane == lane {
 		m.heartbeatLane = nil
 	}
@@ -120,7 +127,7 @@ type heartbeatReply struct {
 
 func (m *Manager) sendHeartbeatsFor(owner heartbeatOwner) {
 	ctx, cancel := context.WithCancel(owner.ctx)
-	lane := &heartbeatLane{requests: make(chan *heartbeatRequest), done: make(chan struct{}), cancel: cancel}
+	lane := &heartbeatLane{generation: owner.generation, requests: make(chan *heartbeatRequest), done: make(chan struct{}), cancel: cancel}
 	m.installHeartbeatLane(lane)
 	var receiverDone chan struct{}
 	var stopRequest func()

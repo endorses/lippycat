@@ -19,6 +19,13 @@ func (h *Hunter) failTerminal(err error) {
 	h.healthMu.Lock()
 	if h.terminalFault == nil {
 		h.terminalFault = err
+		// Freeze is atomic-only: fault callbacks can hold source admission locks.
+		// Keep it inside the first-cause barrier so a second caller cannot cancel
+		// the producer before the first caller pins its diagnostic generation.
+		// Never observe spool metadata or send from this callback.
+		if control := h.finalControl.Load(); control != nil {
+			control.control.FreezeForFinalStatus()
+		}
 	}
 	h.healthMu.Unlock()
 	if h.cancel != nil {

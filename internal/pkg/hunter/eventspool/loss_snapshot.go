@@ -23,6 +23,7 @@ type LossKindSnapshot struct {
 type LossSnapshot struct {
 	Status                                             Status
 	SourceNodeID, ProducerSessionID                    string
+	Durable                                            bool // Actual persistent sender-spool owner, independent of receiver profile.
 	Available                                          bool
 	IdentitySet, Homogeneous                           bool
 	LastEventSequence, LastBatchSequence               uint64
@@ -43,6 +44,7 @@ func (s *Spool) LossMetadataSnapshot() LossSnapshot {
 	defer s.mu.Unlock()
 	out := LossSnapshot{
 		Status:      Status{LogicalBytes: s.bytes, PhysicalBytes: s.physicalBytes, PendingRecords: len(s.records), PendingLosses: len(s.pendingLosses), DurabilityUncertain: s.uncertain, CheckpointRequired: s.checkpointRequired, Closed: s.closed},
+		Durable:     s.config.Directory != "",
 		Available:   !s.diagnosticUnavailable,
 		IdentitySet: s.identitySet, Homogeneous: s.homogeneous,
 		LastEventSequence: s.lastEventSequence, LastBatchSequence: s.lastBatchSequence,

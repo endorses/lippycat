@@ -27,6 +27,7 @@ type Collector struct {
 	captureBuffer                              *capture.PacketBuffer
 	captureLast                                capture.BufferObservation
 	captureRegular, captureSIP, captureDemoted atomic.Uint64
+	eventLossProvider                          atomic.Value // func() *management.EventLossStatus
 	rawProvider                                atomic.Value // func() *management.RawPacketStatus
 	selectionProvider                          atomic.Value // func() *management.ProcessorSelectionStatus
 	admissionProvider                          atomic.Value // stores func() *management.MediaAdmissionStatus
@@ -190,10 +191,18 @@ func (c *Collector) ToProto(activeFilters uint32) *management.HunterStats {
 	if provider := c.rawProvider.Load(); provider != nil {
 		raw = provider.(func() *management.RawPacketStatus)()
 	}
+	var eventLoss *management.EventLossStatus
+	if provider := c.eventLossProvider.Load(); provider != nil {
+		if snapshot := provider.(func() *management.EventLossStatus)(); snapshot != nil {
+			eventLoss = proto.Clone(snapshot).(*management.EventLossStatus)
+			eventLoss.CollectorEpoch = c.counterEpoch
+		}
+	}
 	counts := c.CounterSnapshot()
 	batchDrops, retirementDiscards := counts.PostCaptureDropped, counts.Retirement
 	queueRefused := counts.QueueRefusals
 	return &management.HunterStats{
+		EventLossStatus:                 eventLoss,
 		RawPackets:                      raw,
 		ProcessorSelection:              selection,
 		RtpEbpf:                         admission,
@@ -256,4 +265,13 @@ func disabledMediaAdmissionStatus() *management.MediaAdmissionStatus {
 			ScopeStatus: mediaadmission.ScopeStatus{State: mediaadmission.StateDisabled},
 		}},
 	})
+}
+
+// SetEventLossProvider installs a read-only owner snapshot. A nil result remains
+// unavailable; ToProto copies results so heartbeat consumers cannot mutate owners.
+func (c *Collector) SetEventLossProvider(provider func() *management.EventLossStatus) {
+	if provider == nil {
+		provider = func() *management.EventLossStatus { return nil }
+	}
+	c.eventLossProvider.Store(provider)
 }

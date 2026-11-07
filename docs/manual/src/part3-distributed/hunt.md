@@ -204,7 +204,7 @@ New hunters offer heartbeat generation version `1`. A compatible processor selec
 
 Version `0` with an empty token remains an explicit legacy compatibility mode; a new hunter logs `WARN` when it is selected. A new processor pins an established legacy stream to its original registration and refuses it after replacement, but a delayed first legacy heartbeat remains unfenced. Legacy compatibility therefore does not provide the negotiated generation guarantee. Heartbeat fencing changes no packet custody or event delivery contract.
 
-Shutdown may close the heartbeat stream before a final `ERROR` reaches the processor. Inspect local exit errors and logs; remote status does not guarantee the terminal cause, freshness or transport generation.
+In event-forwarding mode, on a terminal source failure, a ready registered heartbeat lane is retained while capture, policy receivers and event-dispatch work stop. The hunter attempts one final `ERROR` report with pending-loss metadata under the configured send timeout, then cancels and joins control transport before releasing spool ownership. It makes no new registration for this report. Disconnection, transport failure or caller cancellation can prevent delivery. Inspect local exit errors and logs; a stored remote snapshot does not guarantee current freshness or delivery of pending events.
 
 ### Capture totals {#capture-totals}
 
@@ -237,6 +237,10 @@ The default reliable profile retains unacknowledged batches in a recoverable
 edge spool. `memory-only` lowers disk use but acknowledged queue admissions may
 be lost if the processor crashes. Configure byte/age limits and choose
 `drop_oldest` or `drop_new`; loss remains visible in hunter status.
+
+Hunter status includes `stats.event_loss_status` when supported. `lc show hunter` returns the nested JSON, and remote TUI statistics show pending event-loss observations. Dispatcher refusals before and after identity allocation are separate from loss metadata. Volatile local pending loss, spool-pending loss and retained carrier observations remain separate populations; each kind reports count-only observations, exact event cardinality and range units. They can overlap and must not be summed as unique lost events.
+
+Collector and dispatcher epochs identify independent measurement lifetimes. Missing telemetry or an unsupported version is unavailable; a supported report with no producer or dispatcher identifies an absent owner. A health-only heartbeat preserves the last observation, while a new registration or a stats-bearing legacy report clears it. Spool durability describes the sender’s actual storage, independently of the processor’s `memory-only` ingress profile. Terminal, sequence-exhaustion, overflow, closed, uncertainty, checkpoint and capacity flags qualify the counts. Saturated counts are lower bounds; closed snapshots describe last held metadata. Status reads never flush, expire or advance custody and do not establish freshness after disconnection.
 
 ### Operating the reliable event spool {#operating-the-reliable-event-spool}
 
@@ -707,6 +711,8 @@ sudo lc hunt voip --processor processor:55555 -i eth0 \
 ```
 
 The older VoIP `--udp-only` flag is still accepted for compatibility but hidden and deprecated because it can miss TCP SIP traffic.
+
+For `hunt voip`, `--tcp-sip-idle-timeout` overrides `LIPPYCAT_VOIP_TCP_SIP_IDLE_TIMEOUT`, then YAML `voip.tcp_sip_idle_timeout`. Omitted or zero values use the existing `120s` default. Positive text requires an explicit Go duration unit, such as `30s`; native YAML integer zero is also accepted. Nulls, booleans, floats, nonzero unitless numbers, negative spellings, overflow and nonzero values that truncate below one nanosecond are rejected before debug, capture or network startup. A valid higher-priority value can override an invalid lower-priority value. The resolved timeout reaches the SIP TCP stream factory; initial no-byte timers, state-specific timeouts and established-SIP retention keep their existing behavior.
 
 VoIP capture controls resolve explicit flags, then exact environment variables, then YAML under `hunter.voip`, then defaults. Environment suffixes after `LIPPYCAT_HUNTER_VOIP_` are `UDP_ONLY`, `SIP_PORTS`, `RTP_PORT_RANGES`, `SIGNALLING_POLICY` and `MEDIA_POLICY`; the corresponding YAML keys use lowercase suffixes. Defaults remain `false`, empty port strings, `matched` signalling and `local` media.
 

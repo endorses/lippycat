@@ -105,6 +105,7 @@ type HunterContribution struct {
 	CounterEpoch                         string
 	CountersSaturated                    *bool
 	RawPackets                           *management.RawPacketStatus
+	EventLossStatus                      *management.EventLossStatus
 	ProcessorSelection                   *management.ProcessorSelectionStatus
 	Detector                             *management.DetectorTelemetry
 	StatsUnavailable                     bool
@@ -700,6 +701,7 @@ func (s *StatisticsView) prepareDistributedStats() {
 			CounterEpoch:                         hunter.CounterEpoch,
 			CountersSaturated:                    types.CloneOptionalBool(hunter.CountersSaturated),
 			RawPackets:                           types.CloneRawPacketStatus(hunter.RawPackets),
+			EventLossStatus:                      types.CloneEventLossStatus(hunter.EventLossStatus),
 			Detector:                             types.CloneDetectorTelemetry(hunter.Detector),
 			StatsUnavailable:                     hunter.StatsUnavailable,
 			SourceStatsReported:                  hunter.SourceStatsReported,
@@ -2317,6 +2319,8 @@ func (s *StatisticsView) renderDistributedSubView() string {
 	result.WriteString(s.renderHunterHealth())
 	result.WriteString("\n")
 	result.WriteString(s.renderHunterRawCustody())
+	result.WriteString("\n")
+	result.WriteString(s.renderHunterEventLossStatus())
 	result.WriteString("\n")
 	result.WriteString(s.renderHunterStageLosses())
 	result.WriteString("\n")

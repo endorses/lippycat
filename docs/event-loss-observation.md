@@ -53,11 +53,31 @@ Mutating sink reentry remains unsupported: one operation retains mutation
 ownership until its notifications finish. No background notification worker or
 cross-operation notification queue is introduced.
 
-These are local diagnostic APIs. Hunter heartbeat, processor storage/status,
-CLI and TUI publication of this pending-loss metadata is not implemented by this
-increment. Existing cumulative stage counters and independently negotiated
-loss-only reports retain their own meanings. Do not treat them as substitutes
-for the missing pending-loss status path or add their populations together.
+Hunter heartbeats publish these observations as version 1
+`HunterStats.event_loss_status`. Processor status and topology retain detached
+copies; `lc show hunter` includes the nested JSON and remote TUI statistics show
+the separate populations. Absent telemetry and unsupported versions are
+unavailable. A supported message with no producer or dispatcher reports no such
+owner. Collector and dispatcher counter epochs are independent of the durable
+producer/session identity. A health-only heartbeat retains the prior observation;
+a new registration or stats-bearing legacy report clears its availability.
+
+In event-forwarding mode, a terminal source fault freezes the current
+registered heartbeat lane before
+source cancellation. Policy receivers, capture and event-dispatch work stop
+before one final bounded report uses that same registration. The control owner
+then cancels and joins before spool ownership is released. No replacement
+registration is attempted for telemetry. An absent lane, transport failure or
+caller cancellation can prevent publication; the send failure never replaces
+the first terminal source cause. This is a best-effort observation, not a
+receipt for the pending events.
+
+The supported outbound spool is persistent even when receiver ingress uses the
+`memory-only` profile. The wire's durability qualifier belongs to the sender's
+actual spool, not the receiver profile. Local pending metadata remains volatile.
+Existing cumulative stage counters and independently negotiated loss-only
+reports retain their own meanings. Do not add their populations together or
+treat a status snapshot as a delivery receipt or proof of freshness.
 
 Focused tests cover count-only and mixed loss preservation, explicit loss-only
 flush/restart, partial identity allocation, retryable identified batch and

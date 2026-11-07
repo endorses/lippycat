@@ -179,6 +179,17 @@ type Manager struct {
 	connCancel         context.CancelFunc
 	connWg             sync.WaitGroup
 	generation         atomic.Uint64
+	finalStatus        atomic.Pointer[finalStatusOwner]
+	sourceCtx          context.Context
+	sourceMu           sync.Mutex
+	sourceQuiescing    bool
+	sourceSetupActive  bool
+	activeHeartbeat    atomic.Pointer[heartbeatLane]
+	sourceGeneration   context.Context
+	sourceCancel       context.CancelFunc
+	sourceUnlink       func() bool
+	sourceWg           sync.WaitGroup
+	sourceJoined       chan struct{}
 	forwardingPolicyMu sync.Mutex // pins a forwarding generation across policy/source boundaries
 
 	// Test seams for the bounded sender shutdown path. Production uses the
@@ -240,7 +251,14 @@ func (m *Manager) WaitAcceptedMode(ctx context.Context) (management.ForwardingMo
 
 // Start begins connection management
 func (m *Manager) Start(ctx context.Context, wg *sync.WaitGroup) {
-	m.ctx, m.cancel = context.WithCancel(ctx)
+	m.StartWithSourceContext(ctx, ctx, wg)
+}
+
+// StartWithSourceContext separates source workers from the control lifetime so
+// a final status can be acknowledged after source ownership has been joined.
+func (m *Manager) StartWithSourceContext(controlCtx, sourceCtx context.Context, wg *sync.WaitGroup) {
+	m.ctx, m.cancel = context.WithCancel(controlCtx)
+	m.sourceCtx = sourceCtx
 	wg.Add(1)
 	go m.connectionManager(wg)
 }
@@ -301,6 +319,9 @@ func (m *Manager) WithForwardingManager(operation func(context.Context, *forward
 	m.reconnectMu.Lock()
 	ctx := m.connCtx
 	m.reconnectMu.Unlock()
+	if sourceCtx := m.sourceContext(); sourceCtx != nil {
+		ctx = sourceCtx
+	}
 	if ctx == nil || ctx.Err() != nil {
 		return true, errors.New("packet forwarding generation is no longer available")
 	}
@@ -309,7 +330,7 @@ func (m *Manager) WithForwardingManager(operation func(context.Context, *forward
 
 // MarkDisconnected marks the connection as disconnected and triggers reconnection
 func (m *Manager) MarkDisconnected() {
-	m.markGenerationDisconnected(m.generation.Load())
+	m.markSourceGenerationDisconnected(m.generation.Load())
 }
 
 // markGenerationDisconnected cancels only the connection generation which
@@ -388,6 +409,10 @@ func (m *Manager) connectionManager(wg *sync.WaitGroup) {
 	selector := failover.NewSelector(endpoints, cfg)
 	var previous string
 	for m.ctx.Err() == nil {
+		if m.finalStatus.Load() != nil {
+			<-m.ctx.Done()
+			return
+		}
 		endpoint, index, wait := selector.Next(time.Now())
 		if wait > 0 {
 			m.setCooldownSelection()
@@ -409,7 +434,11 @@ func (m *Manager) connectionManager(wg *sync.WaitGroup) {
 		m.reconnecting = false
 		generation := m.generation.Add(1)
 		m.reconnectMu.Unlock()
-		attemptCtx, cancelAttempt := context.WithTimeout(m.connCtx, cfg.AttemptTimeout)
+		if !m.beginSourceSetup() {
+			<-m.ctx.Done()
+			return
+		}
+		attemptCtx, cancelAttempt := context.WithTimeout(m.sourceContext(), cfg.AttemptTimeout)
 		m.setupCtx = attemptCtx
 		var err error
 		if m.config.OnEndpoint != nil {
@@ -431,10 +460,14 @@ func (m *Manager) connectionManager(wg *sync.WaitGroup) {
 			continue
 		}
 
+		if m.finalStatus.Load() != nil {
+			m.cleanup()
+			continue
+		}
 		if m.acceptedMode == management.ForwardingMode_FORWARDING_MODE_PACKETS {
 			m.forwardingPolicyMu.Lock()
-			forwarder := m.forwardingFactory.CreateForwardingManager(m.connCtx, m.stream)
-			forwarder.SetDisconnectCallback(func() { m.markGenerationDisconnected(generation) })
+			forwarder := m.forwardingFactory.CreateForwardingManager(m.sourceContext(), m.stream)
+			forwarder.SetDisconnectCallback(func() { m.markSourceGenerationDisconnected(generation) })
 			m.clientsMu.Lock()
 			m.forwardingManager = forwarder
 			m.clientsMu.Unlock()
@@ -444,11 +477,13 @@ func (m *Manager) connectionManager(wg *sync.WaitGroup) {
 			m.firstControl = nil
 			// The old-policy consumer must run while pending policy drains source
 			// admission. The network sender remains gated until publication succeeds.
-			m.connWg.Add(1)
-			go forwarder.ForwardPackets(&m.connWg)
+			m.launchSourceWorker(func() {
+				var worker sync.WaitGroup
+				worker.Add(1)
+				forwarder.ForwardPackets(&worker)
+			})
 			m.forwardingPolicyMu.Unlock()
-			m.connWg.Add(1)
-			go m.handleStreamControl()
+			m.launchSourceWorker(m.handleStreamControl)
 		}
 		var startHistoricalReplay func() error
 		if m.acceptedMode == management.ForwardingMode_FORWARDING_MODE_EVENTS && m.eventSetupCommit != nil {
@@ -522,19 +557,20 @@ func (m *Manager) connectionManager(wg *sync.WaitGroup) {
 
 		m.publishAcceptedMode()
 		if run := m.mediaRulesRun; run != nil {
-			m.connWg.Add(1)
-			go func(ctx context.Context, generation uint64) {
-				defer m.connWg.Done()
+			sourceCtx := m.sourceContext()
+			m.launchSourceWorker(func() {
+				ctx := sourceCtx
 				if err := run(); err != nil && ctx.Err() == nil {
 					logger.Error("Temporary media rule subscription failed", "error", err)
-					m.markGenerationDisconnected(generation)
+					m.markSourceGenerationDisconnected(generation)
 				}
-			}(m.connCtx, generation)
+			})
 		}
-		m.connWg.Add(2)
-		go m.subscribeToFilters()
+		m.launchSourceWorker(m.subscribeToFilters)
+		m.connWg.Add(1)
 		heartbeatOwner := m.snapshotHeartbeatOwner()
 		go m.sendHeartbeatsFor(heartbeatOwner)
+		m.finishSourceSetup()
 		m.monitorConnection()
 		m.cleanup()
 		m.statusMu.Lock()
@@ -591,8 +627,14 @@ func (m *Manager) connectAndRegister() error {
 	if err := m.connectToProcessor(); err != nil {
 		return fmt.Errorf("connect processor: %w", err)
 	}
+	if m.finalStatus.Load() != nil {
+		return context.Canceled
+	}
 	if err := m.register(); err != nil {
 		return err
+	}
+	if m.finalStatus.Load() != nil {
+		return context.Canceled
 	}
 	m.setSelection("negotiating", m.endpoint.Address, "negotiating ingress and policy")
 	if m.acceptedMode == management.ForwardingMode_FORWARDING_MODE_PACKETS {
@@ -615,7 +657,7 @@ func (m *Manager) connectAndRegister() error {
 		return fmt.Errorf("apply initial processor filters: %w", err)
 	}
 	if m.config.OpenMediaRules != nil {
-		run, err := m.config.OpenMediaRules(m.connCtx, m.registrationContext(), m.managementConn)
+		run, err := m.config.OpenMediaRules(m.sourceContext(), m.registrationContext(), m.managementConn)
 		if err != nil {
 			return fmt.Errorf("initialize temporary media rules: %w", err)
 		}
@@ -950,8 +992,9 @@ func (m *Manager) boundedSetup(operation func() error) error {
 		return operation()
 	}
 	done := make(chan error, 1)
-	m.connWg.Add(1)
-	go func() { defer m.connWg.Done(); done <- operation() }()
+	if !m.launchSourceWorker(func() { done <- operation() }) {
+		return context.Canceled
+	}
 	select {
 	case err := <-done:
 		return err
@@ -976,9 +1019,9 @@ func (m *Manager) startStreaming() error {
 		var stream data.DataService_StreamPacketsClient
 		var err error
 		if m.config.OpenPacketStream != nil {
-			stream, err = m.config.OpenPacketStream(m.connCtx, m.registrationContext(), m.dataConn)
+			stream, err = m.config.OpenPacketStream(m.sourceContext(), m.registrationContext(), m.dataConn)
 		} else {
-			stream, err = m.dataClient.StreamPackets(m.connCtx)
+			stream, err = m.dataClient.StreamPackets(m.sourceContext())
 		}
 		if err != nil {
 			return fmt.Errorf("create packet stream: %w", err)
@@ -1018,7 +1061,7 @@ func (m *Manager) startStreaming() error {
 }
 
 func (m *Manager) startEventStreaming() error {
-	ctx, cancel := context.WithCancel(m.connCtx)
+	ctx, cancel := context.WithCancel(m.sourceContext())
 	stream, err := m.eventClient.StreamEvents(ctx)
 	if err != nil {
 		cancel()
@@ -1034,11 +1077,9 @@ func (m *Manager) startEventStreaming() error {
 		reporter = eventloss.Reporter(m.mgmtClient, m.config.HunterID, m.registration.GetLossReportGeneration(), uint32(forwarder.IngressProfile()))
 	}
 	kinds := append([]eventsv1.EventKind(nil), m.candidateKinds...)
-	connectionCtx := m.connCtx
+	connectionCtx := m.sourceContext()
 	generation := m.generation.Load()
-	m.connWg.Add(1)
-	go func() {
-		defer m.connWg.Done()
+	if !m.launchSourceWorker(func() {
 		err := forwarder.ServeNegotiatedWithLossReporter(ctx, stream, cancel, kinds, func() error {
 			close(ready)
 			select {
@@ -1052,9 +1093,12 @@ func (m *Manager) startEventStreaming() error {
 		}, reporter)
 		exited <- err
 		if connectionCtx.Err() == nil {
-			m.markGenerationDisconnected(generation)
+			m.markSourceGenerationDisconnected(generation)
 		}
-	}()
+	}) {
+		cancel()
+		return context.Canceled
+	}
 	select {
 	case <-ready:
 		var commitOnce sync.Once
@@ -1097,8 +1141,7 @@ func (m *Manager) startEventStreaming() error {
 
 // handleStreamControl receives flow control messages from processor
 func (m *Manager) handleStreamControl() {
-	defer m.connWg.Done()
-	ctx := m.connCtx
+	ctx := m.sourceContext()
 	generation := m.generation.Load()
 	logger.Debug("handleStreamControl goroutine starting")
 	defer logger.Debug("handleStreamControl goroutine exiting")
@@ -1132,7 +1175,7 @@ func (m *Manager) handleStreamControl() {
 		ctrl, err := stream.Recv()
 		if err == io.EOF {
 			logger.Info("Stream closed by processor")
-			m.markGenerationDisconnected(generation)
+			m.markSourceGenerationDisconnected(generation)
 			return
 		}
 		if err != nil {
@@ -1143,13 +1186,13 @@ func (m *Manager) handleStreamControl() {
 				return
 			}
 			logger.Error("Stream control error", "error", err)
-			m.markGenerationDisconnected(generation)
+			m.markSourceGenerationDisconnected(generation)
 			return
 		}
 
 		if err := validatePacketControl(ctrl); err != nil {
 			logger.Error("Invalid packet stream control", "error", err)
-			m.markGenerationDisconnected(generation)
+			m.markSourceGenerationDisconnected(generation)
 			return
 		}
 		logger.Debug("Received flow control",
@@ -1167,10 +1210,9 @@ func (m *Manager) handleStreamControl() {
 
 // subscribeToFilters subscribes to filter updates from processor
 func (m *Manager) subscribeToFilters() {
-	defer m.connWg.Done()
 	logger.Debug("subscribeToFilters goroutine starting")
 	defer logger.Debug("subscribeToFilters goroutine exiting")
-	m.filterManager.Subscribe(m.connCtx, m.connCtx, m.mgmtClient)
+	m.filterManager.Subscribe(m.sourceContext(), m.sourceContext(), m.mgmtClient)
 }
 
 // heartbeatOwner is immutable registration identity for one worker.
@@ -1296,6 +1338,16 @@ func (m *Manager) monitorConnection() {
 
 // cleanup closes connections
 func (m *Manager) cleanup() {
+	m.finishSourceSetup()
+	m.sourceMu.Lock()
+	if m.sourceCancel != nil {
+		m.sourceCancel()
+	}
+	if m.sourceUnlink != nil {
+		m.sourceUnlink()
+		m.sourceUnlink = nil
+	}
+	m.sourceMu.Unlock()
 	if m.ctx != nil && m.ctx.Err() != nil {
 		m.markStopping()
 	}
@@ -1347,6 +1399,13 @@ func (m *Manager) cleanup() {
 	// Never let a successor reuse the waitgroup or transport fields while a
 	// predecessor still owns them. Cancellation and transport closure unblock RPCs.
 	m.connWg.Wait()
+	m.sourceWg.Wait()
+	m.sourceMu.Lock()
+	joined := m.sourceJoined
+	m.sourceMu.Unlock()
+	if joined != nil {
+		<-joined
+	}
 	m.forwardingPolicyMu.Lock()
 	if m.forwardingManager != nil {
 		if err := m.forwardingManager.Close(); err != nil {

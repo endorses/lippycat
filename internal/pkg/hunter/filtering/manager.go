@@ -400,7 +400,11 @@ func (m *Manager) Subscribe(ctx, connCtx context.Context, mgmtClient management.
 		SupportsSnapshot: true,
 	}
 
-	stream, err := mgmtClient.SubscribeFilters(ctx, req)
+	streamCtx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(connCtx, cancel)
+	defer stop()
+	defer cancel()
+	stream, err := mgmtClient.SubscribeFilters(streamCtx, req)
 	if err != nil {
 		logger.Error("Failed to subscribe to filters", "error", err)
 		m.disconnectMarker.MarkDisconnected()
@@ -412,8 +416,11 @@ func (m *Manager) Subscribe(ctx, connCtx context.Context, mgmtClient management.
 	// Use a channel with timeout to prevent goroutine leak
 	updateCh := make(chan *management.FilterUpdate, constants.ErrorChannelBuffer)
 	errCh := make(chan error, constants.ErrorChannelBuffer)
+	receiverDone := make(chan struct{})
+	defer func() { cancel(); <-receiverDone }()
 
 	go func() {
+		defer close(receiverDone)
 		defer func() {
 			if r := recover(); r != nil {
 				logger.Error("Recovered from panic in filter subscription receiver", "panic", r)
@@ -453,6 +460,8 @@ func (m *Manager) Subscribe(ctx, connCtx context.Context, mgmtClient management.
 
 	for {
 		select {
+		case <-ctx.Done():
+			return
 		case <-connCtx.Done():
 			logger.Debug("Filter subscription: connCtx cancelled", "hunter_id", m.hunterID, "error", connCtx.Err())
 			logger.Info("Filter subscription closed (context)")
@@ -469,6 +478,9 @@ func (m *Manager) Subscribe(ctx, connCtx context.Context, mgmtClient management.
 			return
 
 		case update := <-updateCh:
+			if streamCtx.Err() != nil {
+				return
+			}
 			logger.Debug("Filter subscription: received update", "hunter_id", m.hunterID, "update_type", update.UpdateType)
 			m.handleUpdate(update)
 

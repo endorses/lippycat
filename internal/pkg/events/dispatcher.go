@@ -2,6 +2,7 @@ package events
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -100,6 +101,8 @@ type dropObserver interface {
 }
 
 type Stats struct {
+	// CounterEpoch changes with dispatcher replacement; never delta across epochs.
+	CounterEpoch                                           string
 	Enqueued, Dispatched, Dropped, SinkDropped, SinkErrors uint64
 	// Refusal/drop observations retain allocation stage. They include retryable
 	// lossless refusal and sink fanout, so are not unique or final loss totals.
@@ -125,6 +128,7 @@ type registration struct {
 }
 
 type Dispatcher struct {
+	counterEpoch                                           string
 	cfg                                                    Config
 	queue                                                  chan dispatchItem
 	mu                                                     sync.RWMutex
@@ -162,7 +166,7 @@ func NewDispatcher(cfg Config) (*Dispatcher, error) {
 	if cfg.Logger == nil {
 		cfg.Logger = logger.Get()
 	}
-	return &Dispatcher{cfg: cfg, queue: make(chan dispatchItem, cfg.QueueSize), stopping: make(chan struct{}), losslessAdmission: make(chan struct{}, 1)}, nil
+	return &Dispatcher{counterEpoch: rand.Text(), cfg: cfg, queue: make(chan dispatchItem, cfg.QueueSize), stopping: make(chan struct{}), losslessAdmission: make(chan struct{}, 1)}, nil
 }
 
 // Register subscribes sink to kinds. An empty kind list subscribes to all events.
@@ -607,7 +611,7 @@ func (d *Dispatcher) QueueMetrics() []QueueMetric {
 	return metrics
 }
 func (d *Dispatcher) Stats() Stats {
-	return Stats{Enqueued: d.enqueued.Load(), Dispatched: d.dispatched.Load(), Dropped: d.dropped.Load(), SinkDropped: d.sinkDropped.Load(), SinkErrors: d.sinkErrors.Load(), UnassignedRefusals: d.unassignedDropped.Load(), AssignedRefusals: d.assignedDropped.Load(), RefusalCountersSaturated: d.lossCountersSaturated.Load()}
+	return Stats{CounterEpoch: d.counterEpoch, Enqueued: d.enqueued.Load(), Dispatched: d.dispatched.Load(), Dropped: d.dropped.Load(), SinkDropped: d.sinkDropped.Load(), SinkErrors: d.sinkErrors.Load(), UnassignedRefusals: d.unassignedDropped.Load(), AssignedRefusals: d.assignedDropped.Load(), RefusalCountersSaturated: d.lossCountersSaturated.Load()}
 }
 
 func waitGroup(ctx context.Context, wg *sync.WaitGroup) error {

@@ -16,6 +16,7 @@ func TestTopologyConversionsDetachOptionalTelemetryDiagnostics(t *testing.T) {
 				m := nodeChangeModel()
 				hunter := &management.ConnectedHunter{HunterId: "edge", Stats: &management.HunterStats{}}
 				if available {
+					hunter.Stats.EventLossStatus = &management.EventLossStatus{Version: 1, CollectorEpoch: "collector", Producer: &management.EventLossProducerStatus{LocalPending: []*management.EventLossKindStatus{{Kind: management.EventLossObservationKind_EVENT_LOSS_OBSERVATION_KIND_CAPTURE, CountOnly: 7}}}}
 					hunter.Stats.Detector = &management.DetectorTelemetry{FlowEntries: 7, SipIpPairPressureEpisodes: proto.Uint64(11)}
 					hunter.Stats.ProcessorSelection = &management.ProcessorSelectionStatus{State: "retrying", Reason: "cooldown", Candidates: []string{"one"}}
 					hunter.Stats.RawPackets = &management.RawPacketStatus{SpoolStateReported: proto.Bool(true), DurabilityUncertain: true, OldestAgeState: "restored_unknown", Delivery: &management.RawPacketDeliveryCounters{Epoch: "epoch", AcknowledgedPacketProducts: 13}}
@@ -33,12 +34,17 @@ func TestTopologyConversionsDetachOptionalTelemetryDiagnostics(t *testing.T) {
 					m, _ = m.handleTopologyReceivedMsg(TopologyReceivedMsg{Address: "root", Topology: &management.ProcessorNode{Address: "root", ProcessorId: "root-id", Hunters: []*management.ConnectedHunter{hunter}}})
 				}
 				selection := m.connectionMgr.HuntersByProcessor[owner][0].ProcessorSelection
+				loss := m.connectionMgr.HuntersByProcessor[owner][0].EventLossStatus
+				require.True(t, proto.Equal(hunter.Stats.EventLossStatus, loss))
 				raw := m.connectionMgr.HuntersByProcessor[owner][0].RawPackets
 				require.True(t, proto.Equal(hunter.Stats.RawPackets, raw))
 				require.True(t, proto.Equal(hunter.Stats.ProcessorSelection, selection))
 				got := m.connectionMgr.HuntersByProcessor[owner][0].Detector
 				require.True(t, proto.Equal(hunter.Stats.Detector, got))
 				if available {
+					require.NotSame(t, hunter.Stats.EventLossStatus, loss)
+					hunter.Stats.EventLossStatus.Producer.LocalPending[0].CountOnly = 999
+					require.EqualValues(t, 7, loss.Producer.LocalPending[0].CountOnly)
 					require.NotSame(t, hunter.Stats.RawPackets, raw)
 					*hunter.Stats.RawPackets.SpoolStateReported = false
 					hunter.Stats.RawPackets.DurabilityUncertain = false
@@ -54,6 +60,7 @@ func TestTopologyConversionsDetachOptionalTelemetryDiagnostics(t *testing.T) {
 					hunter.Stats.Detector.FlowEntries = 99
 					require.EqualValues(t, 7, got.FlowEntries)
 				} else {
+					require.Nil(t, loss)
 					require.Nil(t, raw)
 					require.Nil(t, got)
 				}

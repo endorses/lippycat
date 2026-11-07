@@ -27,6 +27,7 @@ type ConnectedHunter struct {
 	lossReportGeneration            []byte
 	lossReportPeerFingerprint       []byte
 	RawPackets                      *management.RawPacketStatus // nil: unavailable in latest stats-bearing report.
+	EventLossStatus                 *management.EventLossStatus // nil: unavailable in latest stats-bearing report.
 	heartbeatVersion                uint32
 	heartbeatGeneration             []byte
 	heartbeatStream                 *HeartbeatStreamContract
@@ -447,6 +448,10 @@ func (m *Manager) updateHeartbeat(ctx context.Context, contract *HeartbeatStream
 			} else {
 				hunter.admission = proto.Clone(stats.RtpEbpf).(*management.MediaAdmissionStatus)
 			}
+			hunter.EventLossStatus = nil
+			if stats.EventLossStatus != nil {
+				hunter.EventLossStatus = proto.Clone(stats.EventLossStatus).(*management.EventLossStatus)
+			}
 			hunter.RawPackets = nil
 			if stats.RawPackets != nil {
 				hunter.RawPackets = proto.Clone(stats.RawPackets).(*management.RawPacketStatus)
@@ -589,6 +594,9 @@ func (m *Manager) GetAll(filterID string) []*ConnectedHunter {
 		snapshot.EventKinds = append([]int32(nil), hunter.EventKinds...)
 		if hunter.Capabilities != nil {
 			snapshot.Capabilities = proto.Clone(hunter.Capabilities).(*management.HunterCapabilities)
+		}
+		if hunter.EventLossStatus != nil {
+			snapshot.EventLossStatus = proto.Clone(hunter.EventLossStatus).(*management.EventLossStatus)
 		}
 		if hunter.RawPackets != nil {
 			snapshot.RawPackets = proto.Clone(hunter.RawPackets).(*management.RawPacketStatus)

@@ -425,6 +425,8 @@ or total process memory. `tap voip` and `hunt voip` reject negative values.
 | `voip.stream_queue_buffer`       | integer  | `500`                | Buffer size for the TCP stream processing queue.                                                                                                                                                                                               |
 | `voip.enable_state_tcp_timeouts` | boolean  | `false`              | Enable state-aware TCP timeouts (different timeouts per connection state).                                                                                                                                                                     |
 
+For `hunt voip`, `--tcp-sip-idle-timeout` overrides `LIPPYCAT_VOIP_TCP_SIP_IDLE_TIMEOUT`, then YAML `voip.tcp_sip_idle_timeout`. Omitted or zero values use the existing `120s` default. Positive text requires an explicit Go duration unit, such as `30s`; native YAML integer zero is also accepted. Nulls, booleans, floats, nonzero unitless numbers, negative spellings, overflow and nonzero values that truncate below one nanosecond are rejected before debug, capture or network startup. A valid higher-priority value can override an invalid lower-priority value. The resolved timeout reaches the SIP TCP stream factory; initial no-byte timers, state-specific timeouts and established-SIP retention keep their existing behavior.
+
 ### Flow Control {#flow-control}
 
 | Key                              | Type    | Default | Description                                                         |

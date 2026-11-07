@@ -53,6 +53,11 @@ func newTapRuntime(config processor.Config, effectiveBPF string, protocol protoc
 	if hooks.ConfigureGPU != nil {
 		gpuConfig = hooks.ConfigureGPU(gpuConfig)
 	}
+	if protocol.Name == "email" {
+		if err := applyTapEmailBody(&config); err != nil {
+			return nil, err
+		}
+	}
 	eventconfig.Bind(filterStoreFlags)
 	if config.EventAnalysis == nil {
 		config.EventAnalysis = eventconfig.FromViper(viper.GetViper())

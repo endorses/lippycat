@@ -59,6 +59,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/processor/source"
 	"github.com/endorses/lippycat/internal/pkg/processor/upstream"
 	"github.com/endorses/lippycat/internal/pkg/tlsutil"
+	"github.com/endorses/lippycat/internal/pkg/types"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/peer"
@@ -631,6 +632,8 @@ func (p *Processor) GetHunterStatus(ctx context.Context, req *management.StatusR
 				PacketsMatched:                  h.PacketsMatched,
 				PacketsForwarded:                h.PacketsForwarded,
 				PacketsDropped:                  h.PacketsDropped,
+				CounterEpoch:                    h.CounterEpoch,
+				CountersSaturated:               types.CloneOptionalBool(h.CountersSaturated),
 				CaptureBufferRegularDrops:       h.CaptureBufferRegularDrops,
 				CaptureBufferSipDrops:           h.CaptureBufferSIPDrops,
 				CaptureBufferSipDemotions:       h.CaptureBufferSIPDemotions,
@@ -926,6 +929,8 @@ func (p *Processor) GetTopology(ctx context.Context, req *management.TopologyReq
 				PacketsMatched:                  h.PacketsMatched,
 				PacketsForwarded:                h.PacketsForwarded,
 				PacketsDropped:                  h.PacketsDropped,
+				CounterEpoch:                    h.CounterEpoch,
+				CountersSaturated:               types.CloneOptionalBool(h.CountersSaturated),
 				CaptureBufferRegularDrops:       h.CaptureBufferRegularDrops,
 				CaptureBufferSipDrops:           h.CaptureBufferSIPDrops,
 				CaptureBufferSipDemotions:       h.CaptureBufferSIPDemotions,

@@ -411,6 +411,14 @@ message HunterStats {
     // Absent means unavailable; present zero is a measured zero. Excludes
     // policy, pre-queue preparation, stream-send, reliable-retention and retirement failures.
     optional uint64 batch_queue_refused_packet_products = 47;
+    // Source collector lifetime, unchanged by route or buffer replacement.
+    // Empty means unknown/legacy. Independent detector/media/raw scopes retain
+    // their own lifetimes. No rate or delta may cross an epoch change.
+    string counter_epoch = 48;
+    // Present for source-owned packet/event cumulative counters and capture
+    // buffer stages. True is sticky: affected totals are lower bounds. Gauges
+    // and independent subsystem telemetry are outside this marker's scope.
+    optional bool counters_saturated = 49;
 }
 
 // ProcessorHeartbeat response from processor

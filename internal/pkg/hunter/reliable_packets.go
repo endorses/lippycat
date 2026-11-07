@@ -10,6 +10,7 @@ import (
 
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/api/gen/management"
+	"github.com/endorses/lippycat/internal/pkg/counterutil"
 	"github.com/endorses/lippycat/internal/pkg/hunter/forwarding"
 	"github.com/endorses/lippycat/internal/pkg/hunter/packetforwarding"
 	"github.com/endorses/lippycat/internal/pkg/logger"
@@ -83,7 +84,7 @@ func (h *Hunter) configureReliablePackets() error {
 	}
 	delivery, err := packetforwarding.NewDeliveryCountersWithForwarded(spool, func(count uint64) {
 		h.statsCollector.IncrementForwarded(count)
-		h.packetReplay.Add(count)
+		counterutil.AddWithMarker(&h.packetReplay, count, h.statsCollector.MarkCountersSaturated)
 	})
 	if err != nil {
 		if closeErr := spool.Close(); closeErr != nil {

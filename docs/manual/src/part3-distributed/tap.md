@@ -330,6 +330,12 @@ Email capture with sender filtering:
 sudo lc tap email --no-filter-policy allow -i eth0 --sender "*@suspicious.com" --insecure
 ```
 
+Body preview capture in `tap email` requires `--protocol smtp`; enabling it with `imap`, `pop3` or `all` is rejected before startup. `tap.email.capture_body` requires a boolean, and `tap.email.max_body_size` accepts integers from `0` through `2147483647`; `0` retains the local `65536`-byte default. Explicit flags override configuration-file values. Invalid selected values fail before startup resources are opened.
+
+The tap SMTP preview limit reaches local SMTP and file analysis independently of `files.max_size`. Explicit `--capture-body=false` disables previews even when `--log-include-email-body-preview` is enabled; omitting the email body setting preserves that separate log option. This SMTP support does not implement IMAP or POP3 body capture or a complete email packet-selection pipeline.
+
+Routine email startup diagnostics summarize content filters without logging sender, recipient, subject, mailbox, command or keyword selector text. Deliberately requested protocol stdout/JSON and structured `smtp.log` metadata retain their documented fields.
+
 ### RADIUS (`tap radius`) {#radius-tap-radius}
 
 RADIUS mode combines local authentication/accounting capture with processor

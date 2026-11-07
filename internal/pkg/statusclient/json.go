@@ -48,6 +48,8 @@ type HunterJSON struct {
 
 // HunterStatsJSON represents hunter statistics in JSON-friendly format
 type HunterStatsJSON struct {
+	CounterEpoch                    string                               `json:"counter_epoch,omitempty"`
+	CountersSaturated               *bool                                `json:"counters_saturated,omitempty"`
 	LearnedRules                    *management.LearnedRuleStatus        `json:"learned_rules,omitempty"`
 	MediaRules                      *management.MediaRuleStatus          `json:"media_rules,omitempty"`
 	RawPackets                      *management.RawPacketStatus          `json:"raw_packets,omitempty"`
@@ -203,6 +205,8 @@ func hunterToJSON(h *management.ConnectedHunter) *HunterJSON {
 			PacketsMatched:                  h.Stats.PacketsMatched,
 			PacketsForwarded:                h.Stats.PacketsForwarded,
 			PacketsDropped:                  h.Stats.PacketsDropped,
+			CounterEpoch:                    h.Stats.CounterEpoch,
+			CountersSaturated:               h.Stats.CountersSaturated,
 			CaptureLosses:                   h.Stats.CaptureLosses,
 			AnalysisLosses:                  h.Stats.AnalysisLosses,
 			QueueLosses:                     h.Stats.QueueLosses,

@@ -1,0 +1,93 @@
+//go:build hunter || all
+
+package stats
+
+import (
+	"sync/atomic"
+
+	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/counterutil"
+)
+
+func (c *Collector) add(value *atomic.Uint64, delta uint64) {
+	c.counterMu.RLock()
+	defer c.counterMu.RUnlock()
+	counterutil.Add(value, delta, &c.counterSaturated)
+}
+
+func (c *Collector) sum(values ...uint64) uint64 {
+	total, overflow := counterutil.Sum(values...)
+	if overflow {
+		c.counterSaturated.Store(true)
+	}
+	return total
+}
+
+func (c *Collector) CounterMetadata() (string, bool) {
+	c.counterMu.Lock()
+	defer c.counterMu.Unlock()
+	return c.counterEpoch, c.counterSaturated.Load()
+}
+
+func (c *Collector) MarkCountersSaturated() { c.counterSaturated.Store(true) }
+
+func (c *Collector) CounterSnapshot() counterutil.Snapshot {
+	c.counterMu.Lock()
+	defer c.counterMu.Unlock()
+	s := counterutil.Snapshot{Epoch: c.counterEpoch,
+		Captured: c.packetsCaptured.Load(), Matched: c.packetsMatched.Load(), Forwarded: c.packetsForwarded.Load(),
+		PostCaptureDropped: c.packetsDropped.Load(), Retirement: c.retirementDiscards.Load(), QueueRefusals: c.batchQueueRefusedPacketProducts.Load(),
+		RegularDropped: c.captureRegular.Load(), SIPDropped: c.captureSIP.Load(), SIPDemoted: c.captureDemoted.Load(),
+		CaptureLoss: c.captureLosses.Load(), AnalysisLoss: c.analysisLosses.Load(), QueueLoss: c.queueLosses.Load(), UnsupportedKindLoss: c.unsupportedKindLosses.Load(), TransportLoss: c.transportLosses.Load(),
+	}
+	s.Dropped = c.sum(s.PostCaptureDropped, s.Retirement, s.RegularDropped, s.SIPDropped)
+	s.Saturated = c.counterSaturated.Load()
+	return s
+}
+
+// ObserveCaptureBuffer accumulates counter deltas, never custody. A replaced
+// buffer is sampled once more for its final tail; source owners must quiesce it
+// before replacement. At most one old buffer is retained, not a generation map.
+// Heartbeat and batch publishers share this observer and cannot double count.
+func (c *Collector) ObserveCaptureBuffer(read func() *capture.PacketBuffer) capture.BufferObservation {
+	c.captureMu.Lock()
+	defer c.captureMu.Unlock()
+	c.counterMu.RLock()
+	defer c.counterMu.RUnlock()
+	var buffer *capture.PacketBuffer
+	if read != nil {
+		buffer = read()
+	}
+	if c.captureBuffer != nil && c.captureBuffer != buffer {
+		c.observeBufferLocked(capture.ObserveBuffer(c.captureBuffer))
+		c.captureLast = capture.BufferObservation{}
+	}
+	c.captureBuffer = buffer
+	current := capture.ObserveBuffer(buffer)
+	if buffer != nil {
+		c.observeBufferLocked(current)
+	}
+	return capture.BufferObservation{Queue: current.Queue, RegularDropped: c.captureRegular.Load(), SIPDropped: c.captureSIP.Load(), SIPDemoted: c.captureDemoted.Load(), Saturated: c.counterSaturated.Load()}
+}
+
+func (c *Collector) observeBufferLocked(current capture.BufferObservation) {
+	if current.Saturated {
+		c.counterSaturated.Store(true)
+	}
+	for _, pair := range []struct {
+		current, previous uint64
+		total             *atomic.Uint64
+	}{
+		{current.RegularDropped, c.captureLast.RegularDropped, &c.captureRegular},
+		{current.SIPDropped, c.captureLast.SIPDropped, &c.captureSIP},
+		{current.SIPDemoted, c.captureLast.SIPDemoted, &c.captureDemoted},
+	} {
+		if pair.current >= pair.previous {
+			counterutil.Add(pair.total, pair.current-pair.previous, &c.counterSaturated)
+		} else {
+			// A regressed source cannot make a cumulative total go backwards.
+			c.counterSaturated.Store(true)
+		}
+	}
+	c.captureLast = current
+}

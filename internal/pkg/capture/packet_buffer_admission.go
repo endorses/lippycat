@@ -105,7 +105,7 @@ func (pb *PacketBuffer) SendBlockingContext(ctx context.Context, pkt PacketInfo)
 		case <-pb.tcpEnqueueGate.stopped:
 			return ErrPacketBufferClosed
 		case pb.sipCh <- pkt:
-			atomic.AddInt64(&pb.sipClassified, 1)
+			pb.incrementCounter(&pb.sipClassified)
 			return nil
 		}
 	}
@@ -126,8 +126,8 @@ func (pb *PacketBuffer) SendBlockingContext(ctx context.Context, pkt PacketInfo)
 	case pb.ch <- pkt:
 		sent = true
 		if sip {
-			atomic.AddInt64(&pb.sipClassified, 1)
-			atomic.AddInt64(&pb.sipOrdered, 1)
+			pb.incrementCounter(&pb.sipClassified)
+			pb.incrementCounter(&pb.sipOrdered)
 		}
 		return nil
 	}

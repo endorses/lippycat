@@ -170,10 +170,12 @@ type PacketBatch struct {
 }
 
 type BatchStats struct {
-	TotalCaptured, FilteredMatched, Dropped uint64
-	CaptureBufferRegularDrops               uint64
-	CaptureBufferSIPDrops                   uint64
-	CaptureBufferSIPDemotions               uint64
+	CounterEpoch                              string
+	CountersSaturated, CountersSaturatedKnown bool
+	TotalCaptured, FilteredMatched, Dropped   uint64
+	CaptureBufferRegularDrops                 uint64
+	CaptureBufferSIPDrops                     uint64
+	CaptureBufferSIPDemotions                 uint64
 	// BatchChannelDrops preserves the legacy aggregate of post-capture failures.
 	BatchChannelDrops uint64
 	// BatchQueueRefusedPacketProducts is a subset of the legacy aggregate, not

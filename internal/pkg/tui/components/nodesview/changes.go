@@ -42,6 +42,7 @@ type observedNode struct {
 	health                        int32
 	connection                    ProcessorConnectionState
 	captured, sent                uint64
+	counterEpoch                  string
 	filters                       uint32
 	changes                       NodeChanges
 	resources                     resourceObservation
@@ -187,7 +188,10 @@ func (t *ChangeTracker) metrics(n *observedNode, h types.HunterInfo, unavailable
 			n.changes.FiltersChanged, n.changes.FilterDelta = true, int64(h.ActiveFilters)-int64(n.filters)
 			n.filtersUntil = now.Add(metricHighlightDuration)
 		}
-		if h.PacketsCaptured < n.captured || h.PacketsForwarded < n.sent {
+		if h.CounterEpoch != n.counterEpoch || h.CountersSaturated != nil && *h.CountersSaturated || h.PacketsCaptured < n.captured || h.PacketsForwarded < n.sent {
+			// Different or unavailable lifetimes and lower-bound counters do
+			// not establish comparable growth. Filter/resource observations
+			// retain their independent units and lifetimes.
 			n.changes.CapturedChanged, n.changes.ForwardedChanged = false, false
 			n.changes.Activity = false
 		} else {
@@ -211,6 +215,7 @@ func (t *ChangeTracker) metrics(n *observedNode, h types.HunterInfo, unavailable
 	n.changes.CPU, n.changes.Memory = n.resources.cpu.level, n.resources.memory.level
 	n.metricsKnown = true
 	n.filters, n.captured, n.sent = h.ActiveFilters, h.PacketsCaptured, h.PacketsForwarded
+	n.counterEpoch = h.CounterEpoch
 }
 
 func (t *ChangeTracker) transition(key NodeKey, n *observedNode, label, text string, now time.Time) {

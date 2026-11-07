@@ -36,7 +36,12 @@ func (c ContentFilterConfig) Validate() error {
 
 // ValidateConfiguredContentFilter checks the resolved local selectors without
 // creating filters, opening capture, or changing configuration.
-func ValidateConfiguredContentFilter() error { return buildContentFilterConfig().Validate() }
+func ValidateConfiguredContentFilter() error {
+	if _, err := ConfiguredBodyCapture(); err != nil {
+		return err
+	}
+	return buildContentFilterConfig().Validate()
+}
 
 // buildContentFilterConfig builds a ContentFilterConfig from viper configuration.
 func buildContentFilterConfig() ContentFilterConfig {

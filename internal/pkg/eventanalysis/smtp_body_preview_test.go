@@ -92,3 +92,18 @@ func TestSMTPEventBodyPreviewResetsAfterTruncatedTransaction(t *testing.T) {
 	}
 	require.Equal(t, 2, completed)
 }
+
+func TestSMTPEventDedicatedPreviewLimitPreservesFileLimit(t *testing.T) {
+	r, send, _ := smtpSessionRuntime(t)
+	r.cfg.IncludeEmailBodyPreview = true
+	r.cfg.Files.MaxFileSize = 100
+	r.cfg.EmailBodyPreviewMaxBytes = 3
+	send(false, Source{}, "MAIL FROM:<private@example.test>\r\nDATA\r\n")
+	send(true, Source{}, "250 sender\r\n354 continue\r\n")
+	send(false, Source{}, "Subject: limited\r\n\r\nabcdef\r\n")
+	for _, stream := range r.activeTCPFlows {
+		require.Equal(t, "abc", stream.smtpBody.String())
+		require.True(t, stream.smtpBodyTruncated)
+	}
+	require.EqualValues(t, 100, r.cfg.Files.MaxFileSize)
+}

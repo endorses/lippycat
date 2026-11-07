@@ -12,6 +12,7 @@ import (
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/constants"
+	"github.com/endorses/lippycat/internal/pkg/counterutil"
 	sharedfilter "github.com/endorses/lippycat/internal/pkg/filtering"
 	"github.com/endorses/lippycat/internal/pkg/hunter/buffer"
 	"github.com/endorses/lippycat/internal/pkg/hunter/pacing"
@@ -692,14 +693,34 @@ func (m *Manager) SendBatch() {
 	if queueRefusedKnown {
 		queueRefused = queueStats.GetBatchQueueRefusedPacketProducts()
 	}
-	var captureSnapshot capture.PacketBufferSnapshot
+	var captureObservation capture.BufferObservation
 	if m.packetBufferProv != nil {
-		if packetBuffer := m.packetBufferProv.GetPacketBuffer(); packetBuffer != nil {
-			captureSnapshot = packetBuffer.Snapshot()
+		captureObservation = capture.ObserveBufferFor(m.statsCollector, m.packetBufferProv.GetPacketBuffer)
+	}
+	captureSnapshot := captureObservation.Queue
+	regularDrops, sipDrops := captureObservation.RegularDropped, captureObservation.SIPDropped
+	dropped, overflow := counterutil.Sum(regularDrops, sipDrops, batchDrops, retirementDiscards)
+	if overflow {
+		if marker, ok := m.statsCollector.(interface{ MarkCountersSaturated() }); ok {
+			marker.MarkCountersSaturated()
 		}
 	}
-	regularDrops := uint64(captureSnapshot.RegularDropped) // #nosec G115 -- counters cannot be negative
-	sipDrops := uint64(captureSnapshot.SIPDropped)         // #nosec G115 -- counters cannot be negative
+	var epoch string
+	var saturated, counterKnown bool
+	if metadata, ok := m.statsCollector.(interface{ CounterMetadata() (string, bool) }); ok {
+		epoch, saturated = metadata.CounterMetadata()
+		counterKnown = true
+	}
+	saturated = saturated || overflow || captureObservation.Saturated
+	captured, matched := m.statsCollector.GetCaptured(), m.statsCollector.GetMatched()
+	if source, ok := m.statsCollector.(interface{ CounterSnapshot() counterutil.Snapshot }); ok {
+		snapshot := source.CounterSnapshot()
+		captured, matched, dropped = snapshot.Captured, snapshot.Matched, snapshot.Dropped
+		batchDrops, retirementDiscards, queueRefused = snapshot.PostCaptureDropped, snapshot.Retirement, snapshot.QueueRefusals
+		regularDrops, sipDrops, captureObservation.SIPDemoted = snapshot.RegularDropped, snapshot.SIPDropped, snapshot.SIPDemoted
+		epoch, saturated, counterKnown = snapshot.Epoch, snapshot.Saturated, true
+	}
+
 	var bufferUsage uint32
 	if capacity := captureSnapshot.TotalCapacity(); capacity > 0 {
 		bufferUsage = uint32(captureSnapshot.TotalLength() * 100 / capacity) // #nosec G115 -- bounded percentage
@@ -715,12 +736,15 @@ func (m *Manager) SendBatch() {
 		Packets:             m.currentBatch,
 		HasStats:            true,
 		Stats: pipeline.BatchStats{
-			TotalCaptured:                        m.statsCollector.GetCaptured(),
-			FilteredMatched:                      m.statsCollector.GetMatched(),
-			Dropped:                              regularDrops + sipDrops + batchDrops + retirementDiscards,
+			TotalCaptured:                        captured,
+			FilteredMatched:                      matched,
+			Dropped:                              dropped,
+			CounterEpoch:                         epoch,
+			CountersSaturated:                    saturated,
+			CountersSaturatedKnown:               counterKnown,
 			CaptureBufferRegularDrops:            regularDrops,
 			CaptureBufferSIPDrops:                sipDrops,
-			CaptureBufferSIPDemotions:            uint64(captureSnapshot.SIPDemoted), // #nosec G115 -- counters cannot be negative
+			CaptureBufferSIPDemotions:            captureObservation.SIPDemoted,
 			BatchChannelDrops:                    batchDrops,
 			BatchQueueRefusedPacketProducts:      queueRefused,
 			BatchQueueRefusedPacketProductsKnown: queueRefusedKnown,

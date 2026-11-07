@@ -3,6 +3,10 @@
 package stats
 
 import (
+	"crypto/rand"
+	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/counterutil"
+	"sync"
 	"sync/atomic"
 
 	"github.com/endorses/lippycat/api/gen/management"
@@ -11,10 +15,18 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/detectortelemetry"
 	"github.com/endorses/lippycat/internal/pkg/mediaadmission"
 	"github.com/endorses/lippycat/internal/pkg/sysmetrics"
+	"google.golang.org/protobuf/proto"
 )
 
-// Collector tracks hunter statistics with lock-free atomic operations
+// Collector owns cumulative hunter counters with an explicit snapshot barrier.
 type Collector struct {
+	counterEpoch                               string
+	counterSaturated                           atomic.Bool
+	counterMu                                  sync.RWMutex
+	captureMu                                  sync.Mutex
+	captureBuffer                              *capture.PacketBuffer
+	captureLast                                capture.BufferObservation
+	captureRegular, captureSIP, captureDemoted atomic.Uint64
 	rawProvider                                atomic.Value // func() *management.RawPacketStatus
 	selectionProvider                          atomic.Value // func() *management.ProcessorSelectionStatus
 	admissionProvider                          atomic.Value // stores func() *management.MediaAdmissionStatus
@@ -35,7 +47,7 @@ type Collector struct {
 
 // New creates a new statistics collector
 func New() *Collector {
-	c := &Collector{}
+	c := &Collector{counterEpoch: rand.Text()}
 	c.systemMetrics.Store(sysmetrics.Metrics{CPUPercent: -1})
 	return c
 }
@@ -44,22 +56,22 @@ func New() *Collector {
 // before transformations and queue admission. Derived outputs and retries must
 // not call it. The cumulative counter belongs to this collector, not a reader.
 func (c *Collector) IncrementCaptured() {
-	c.packetsCaptured.Add(1)
+	c.add(&c.packetsCaptured, 1)
 }
 
 // IncrementMatched increments the packets matched counter
 func (c *Collector) IncrementMatched() {
-	c.packetsMatched.Add(1)
+	c.add(&c.packetsMatched, 1)
 }
 
 // IncrementForwarded increments packets by count
 func (c *Collector) IncrementForwarded(count uint64) {
-	c.packetsForwarded.Add(count)
+	c.add(&c.packetsForwarded, count)
 }
 
 // IncrementDropped increments dropped packets by count
 func (c *Collector) IncrementDropped(count uint64) {
-	c.packetsDropped.Add(count)
+	c.add(&c.packetsDropped, count)
 }
 
 // IncrementBatchQueueRefusedPacketProducts counts packet products refused by
@@ -67,27 +79,20 @@ func (c *Collector) IncrementDropped(count uint64) {
 // aggregate; callers must record that aggregate separately. Saturation prevents
 // a long-lived source from wrapping its cumulative queue count.
 func (c *Collector) IncrementBatchQueueRefusedPacketProducts(count uint64) {
-	for {
-		old := c.batchQueueRefusedPacketProducts.Load()
-		next := old + count
-		if next < old {
-			next = ^uint64(0)
-		}
-		if c.batchQueueRefusedPacketProducts.CompareAndSwap(old, next) {
-			return
-		}
-	}
+	c.add(&c.batchQueueRefusedPacketProducts, count)
 }
 
 func (c *Collector) GetBatchQueueRefusedPacketProducts() uint64 {
 	return c.batchQueueRefusedPacketProducts.Load()
 }
 
-func (c *Collector) IncrementCaptureLoss(count uint64)         { c.captureLosses.Add(count) }
-func (c *Collector) IncrementAnalysisLoss(count uint64)        { c.analysisLosses.Add(count) }
-func (c *Collector) IncrementQueueLoss(count uint64)           { c.queueLosses.Add(count) }
-func (c *Collector) IncrementUnsupportedKindLoss(count uint64) { c.unsupportedKindLosses.Add(count) }
-func (c *Collector) IncrementTransportLoss(count uint64)       { c.transportLosses.Add(count) }
+func (c *Collector) IncrementCaptureLoss(count uint64)  { c.add(&c.captureLosses, count) }
+func (c *Collector) IncrementAnalysisLoss(count uint64) { c.add(&c.analysisLosses, count) }
+func (c *Collector) IncrementQueueLoss(count uint64)    { c.add(&c.queueLosses, count) }
+func (c *Collector) IncrementUnsupportedKindLoss(count uint64) {
+	c.add(&c.unsupportedKindLosses, count)
+}
+func (c *Collector) IncrementTransportLoss(count uint64) { c.add(&c.transportLosses, count) }
 
 // SetBufferBytes sets the current buffer bytes
 func (c *Collector) SetBufferBytes(bytes uint64) {
@@ -121,13 +126,17 @@ func (c *Collector) GetForwarded() uint64 {
 // losses are added by the capture owner's heartbeat/batch projection.
 func (c *Collector) GetDropped() uint64 {
 	batch, retirement := c.GetDropCounts()
-	return batch + retirement
+	total, overflow := counterutil.Sum(batch, retirement)
+	if overflow {
+		c.counterSaturated.Store(true)
+	}
+	return total
 }
 
 // IncrementRetirementDiscards counts selected packet products abandoned by a
 // retiring local producer, independently of legacy delivery/drop accounting.
 func (c *Collector) IncrementRetirementDiscards(count uint64) {
-	c.retirementDiscards.Add(count)
+	c.add(&c.retirementDiscards, count)
 }
 
 func (c *Collector) GetRetirementDiscards() uint64 { return c.retirementDiscards.Load() }
@@ -156,6 +165,8 @@ func (c *Collector) GetSystemMetrics() sysmetrics.Metrics {
 
 // GetAll returns all statistics as individual values
 func (c *Collector) GetAll() (captured, matched, forwarded, dropped, bufferBytes uint64) {
+	c.counterMu.Lock()
+	defer c.counterMu.Unlock()
 	return c.packetsCaptured.Load(),
 		c.packetsMatched.Load(),
 		c.packetsForwarded.Load(),
@@ -166,8 +177,7 @@ func (c *Collector) GetAll() (captured, matched, forwarded, dropped, bufferBytes
 // ToProto converts statistics to protobuf HunterStats message
 func (c *Collector) ToProto(activeFilters uint32) *management.HunterStats {
 	metrics := c.GetSystemMetrics()
-	batchDrops, retirementDiscards := c.GetDropCounts()
-	queueRefused := c.GetBatchQueueRefusedPacketProducts()
+
 	admission := disabledMediaAdmissionStatus()
 	if provider := c.admissionProvider.Load(); provider != nil {
 		admission = provider.(func() *management.MediaAdmissionStatus)()
@@ -180,14 +190,20 @@ func (c *Collector) ToProto(activeFilters uint32) *management.HunterStats {
 	if provider := c.rawProvider.Load(); provider != nil {
 		raw = provider.(func() *management.RawPacketStatus)()
 	}
+	counts := c.CounterSnapshot()
+	batchDrops, retirementDiscards := counts.PostCaptureDropped, counts.Retirement
+	queueRefused := counts.QueueRefusals
 	return &management.HunterStats{
 		RawPackets:                      raw,
 		ProcessorSelection:              selection,
 		RtpEbpf:                         admission,
-		PacketsCaptured:                 c.packetsCaptured.Load(),
-		PacketsMatched:                  c.packetsMatched.Load(),
-		PacketsForwarded:                c.packetsForwarded.Load(),
-		PacketsDropped:                  batchDrops + retirementDiscards,
+		PacketsCaptured:                 counts.Captured,
+		PacketsMatched:                  counts.Matched,
+		PacketsForwarded:                counts.Forwarded,
+		PacketsDropped:                  counts.Dropped,
+		CaptureBufferRegularDrops:       counts.RegularDropped,
+		CaptureBufferSipDrops:           counts.SIPDropped,
+		CaptureBufferSipDemotions:       counts.SIPDemoted,
 		RetirementDiscards:              &retirementDiscards,
 		BatchChannelDrops:               batchDrops,
 		BatchQueueRefusedPacketProducts: &queueRefused,
@@ -200,15 +216,17 @@ func (c *Collector) ToProto(activeFilters uint32) *management.HunterStats {
 		MemoryLimitBytes:                metrics.MemoryLimitBytes,
 		MemoryRssAvailable:              metrics.MemoryRSSAvailable,
 		MemoryLimitState:                management.MemoryLimitState(metrics.MemoryLimitState),
-		CaptureLosses:                   c.captureLosses.Load(),
-		AnalysisLosses:                  c.analysisLosses.Load(),
-		QueueLosses:                     c.queueLosses.Load(),
-		UnsupportedKindLosses:           c.unsupportedKindLosses.Load(),
-		TransportLosses:                 c.transportLosses.Load(),
+		CaptureLosses:                   counts.CaptureLoss,
+		AnalysisLosses:                  counts.AnalysisLoss,
+		QueueLosses:                     counts.QueueLoss,
+		UnsupportedKindLosses:           counts.UnsupportedKindLoss,
+		TransportLosses:                 counts.TransportLoss,
 		RtpOwnershipUnresolved:          c.rtpOwnershipUnresolved.Load(),
 		RtpOwnershipAmbiguous:           c.rtpOwnershipAmbiguous.Load(),
 		IdentityInheritanceSuppressed:   c.identityInheritanceSuppressed.Load(),
 		Detector:                        detectortelemetry.Snapshot(detector.GetDefaultIfInitialized()),
+		CounterEpoch:                    counts.Epoch,
+		CountersSaturated:               proto.Bool(counts.Saturated),
 	}
 }
 

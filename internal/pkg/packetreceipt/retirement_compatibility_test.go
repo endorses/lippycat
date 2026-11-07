@@ -23,11 +23,11 @@ func TestRetirementTelemetryLegacyCustodyRoundTripPreservesCanonicalDigest(t *te
 		}
 		var fields []*descriptorpb.FieldDescriptorProto
 		for _, field := range message.Field {
-			if field.GetName() != "retirement_discards" && field.GetName() != "batch_queue_refused_packet_products" {
+			if field.GetName() != "retirement_discards" && field.GetName() != "batch_queue_refused_packet_products" && field.GetName() != "counter_epoch" && field.GetName() != "counters_saturated" {
 				fields = append(fields, field)
 			}
 		}
-		require.Len(t, message.OneofDecl, 2)
+		require.Len(t, message.OneofDecl, 3)
 		require.Equal(t, "_retirement_discards", message.OneofDecl[0].GetName())
 		require.Equal(t, "_batch_queue_refused_packet_products", message.OneofDecl[1].GetName())
 		message.Field, message.OneofDecl = fields, nil

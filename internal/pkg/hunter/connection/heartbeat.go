@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/api/gen/management"
+	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 )
 
@@ -243,9 +244,13 @@ func (m *Manager) sendHeartbeatsFor(owner heartbeatOwner) {
 // heartbeatReport samples only when the sole sender admits a new report.
 func (m *Manager) heartbeatReport(owner heartbeatOwner, stamp int64) *management.HunterHeartbeat {
 	activeFilters := uint32(m.filterManager.GetFilterCount()) // #nosec G115 - bounded filter collection.
+	var observation capture.BufferObservation
+	if m.captureManager != nil {
+		observation = capture.ObserveBufferFor(m.statsCollector, m.captureManager.GetPacketBuffer)
+	}
 	stats := m.statsCollector.ToProto(activeFilters)
 	if m.captureManager != nil {
-		applyCaptureBufferStats(stats, m.captureManager.GetPacketBuffer())
+		applyCaptureBufferObservation(stats, observation)
 	}
 	report := &management.HunterHeartbeat{HunterId: owner.hunterID, HeartbeatGeneration: owner.token, TimestampNs: stamp, Status: m.calculateStatus(), Stats: stats}
 	logger.Debug("Sending heartbeat",

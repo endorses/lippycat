@@ -737,7 +737,7 @@ Primary files: [CLI runtime](../../cmd/hunt/runtime.go),
 - [ ] Define safe deadline handling for uncooperative owners: fence mutation and retain exclusive store ownership until workers cannot access it. Do not turn a timed-out join into permission for concurrent store close.
 - [ ] Keep packet-derived DNS/RADIUS/SIP/mail and decoder state owned by capture lifetime; reconnect replaces stream ownership without resetting correlation or metrics. Actual capture epoch changes reset the appropriate analysis state.
 - [x] Preserve existing packet-mode DNS tunneling evidence across transport replacement and reset it on real capture-source boundaries; keep queued old DNS metadata parse-only after a gap.
-- [ ] Preserve sticky failover, endpoint cooldown, stale-disconnect rejection and cancellation-before-generation-replacement behavior.
+- [x] Preserve sticky failover, endpoint cooldown, stale-disconnect rejection and cancellation-before-generation-replacement behavior.
 
 Verification:
 
@@ -891,7 +891,7 @@ Primary modules: [hunter protocol setup](../../cmd/hunt),
 - [x] Enforce the SMTP preview byte bound after UTF-8 sanitization, preserve original bytes and body accounting, and remove legacy packet diagnostic address values.
 - [x] Preserve empty SMTP body lines within the encoded preview bound, reset each transaction and qualify actual body-keyword selection against the retained preview.
 - [x] Detach local email filter pattern arrays at construction so caller configuration edits cannot change installed selection without explicit replacement.
-- [ ] Honor body-capture opt-in and content limits; remove default sender/recipient/subject diagnostic disclosure or require an explicit sensitive-output setting.
+- [x] Honor body-capture opt-in and content limits; remove default sender/recipient/subject diagnostic disclosure or require an explicit sensitive-output setting.
 - [ ] Integrate bounded scoped mail sessions and stale cleanup from phase 5 into both command and event paths.
 
 Continue shared-original work using the detailed
@@ -7135,3 +7135,118 @@ explicit make `GOFLAGS` argument where applicable. Existing event API drafts
 remain unmodified by this increment. Privileged live capture, CUDA link/runtime
 and native Windows checks are not claimed. Task-owned verification files are
 cleaned after terminal test sessions; no shared Go cache is removed.
+
+
+### Failover generation ownership and bounded mail previews
+
+Failover retains a positive cooldown even for the valid minimum one-nanosecond
+configuration; equal jitter previously rounded this case to zero. Failure
+history saturates rather than wrapping to the initial backoff. Injected-time
+boundary tests cover earliest all-down recovery, independent endpoint cooldowns,
+sticky healthy backup selection and maximum-duration/history boundaries. Real
+packet and event manager tests hold canceled media/control owners behind a join
+barrier and prove that no successor registration or generation starts before
+release. Concurrent stale callbacks cannot cancel the replacement. Existing
+setup-timeout isolation, ordered fallback, reconnect budgets and cancellable
+all-down waits complement these cases. This closes the complete sticky-failover
+and cancellation-before-replacement row; it does not replace the broader shared
+shutdown coordinator and total-deadline requirements.
+
+Native POP3 previews now apply the byte limit to sanitized UTF-8, retain blank
+line structure and reset between completed transactions. Invalid input can no
+longer expand beyond the configured encoded-preview bound during final emission.
+Strict sniff/tap body settings reject malformed booleans, negative/overflowing
+counts and invalid selected types before capture, debug or output effects.
+Local explicit zero preserves the existing 64 KiB default, not unlimited body
+retention; the existing hunter-specific zero policy is unchanged. Native SMTP
+and POP3 body opt-in remain functional. Unsupported explicit native IMAP/all and
+tap non-SMTP body requests fail clearly instead of silently accepting an
+ineffective mode. Body-off all-protocol operation remains available. The broader
+IMAP/POP3 hunter/tap analyzer integration remains open elsewhere in this plan.
+
+Tap SMTP body opt-in now reaches its actual processor/event runtime with a
+dedicated preview bound, independently of file-analysis size limits. Explicit
+false overrides a separate log-preview opt-in, while omission preserves it.
+Actual finite-source tests exercise body off, full opt-in and a three-byte bound
+through completed SMTP events and attachment analysis. Native POP3 reassembly,
+UTF-8 expansion, transaction reset, malformed no-output startup and dedicated
+SMTP runtime-limit tests cover the corresponding boundaries. Routine sniff/tap
+mail startup diagnostics report counts and enabled state rather than selector
+addresses, sender, recipient, subject, mailbox or command text. Intentional
+selected protocol/event output is unchanged. These changes close the body-opt-in,
+content-bound and mail-diagnostic row, not the broader all-protocol diagnostic
+consistency or bounded-session rows.
+
+### Source counter lifetimes and saturation visibility
+
+Hunter collector-owned cumulative counters now clamp at their representable
+maximum and carry a sticky saturation marker; the compatibility dropped sum also
+saturates without corrupting its component stages. Capture-buffer signed
+counters cannot wrap negative. A shared run-owned observation retains final
+old-buffer drops/demotions before replacement and accumulates the new buffer's
+counts once. It retains only the current owner and samples the provider inside
+its serialization boundary, so concurrent heartbeat and data publishers cannot
+recount an observed generation. Queue occupancy/capacity remain current
+approximate gauges. Collector counter snapshots use a barrier that preserves
+causal captured/matched counts while producers run. Reliable legacy replay counts
+also clamp instead of wrapping after unique committed custody.
+
+Additive `counter_epoch` and optional `counters_saturated` fields travel in both
+management HunterStats and packet BatchStats, with pipeline adapters preserving
+presence and immutable values. Epochs are opaque, process-local collector
+lifetimes: route/buffer replacement preserves them; a restarted collector gets a
+new one independently of recovered durable custody. Explicit false reports no
+detected overflow, true qualifies scoped counts as lower bounds, and absence is
+unknown. Independent detector/media/raw-delivery lifetimes and resource/slot
+gauges are outside this marker's scope. Native tap owners currently omit
+unsupported metadata rather than fabricating a lifetime or measured false.
+This increment does not close the complete all-owner counter/telemetry rows.
+
+Processor heartbeat storage preserves metadata in detached status/topology
+snapshots; no-stats heartbeats retain the previous observation, explicit legacy
+stats restore unknown availability, and registration resets the source lifetime.
+CLI JSON, remote domain types and all TUI topology paths preserve those values.
+Remote Statistics displays a lower-bound warning and withholds the drop-rate
+heuristic on saturation. Node activity comparisons reset across epoch changes
+and do not infer growth from saturated counts. Actual RPC-to-CLI tests, copied
+optional-value tests and repeated UI lifetime transitions verify consumption.
+
+A shared real batch/heartbeat fixture compares the same controlled counter
+snapshot across route and buffer replacement, including final old-buffer losses,
+aggregate saturation and an absent current buffer. Concurrent saturation and
+snapshot tests cover every collector increment surface. The real mTLS raw
+restart fixture verifies fresh collector lifetime independently of recovered
+records and receipt accounting. Dynamic prior-schema readers preserve the exact
+new telemetry bytes and original signed raw receipt digest on replay, including
+nil, explicit false and true saturation. Retained batch metadata is historical;
+it is never rewritten into a current source observation.
+
+Before this wire change, compatibility was verified as additive unknown-field
+retention rather than a receipt/signature-input revision. Older consumers may
+omit the extra telemetry and therefore provide unknown continuity/saturation;
+new consumers preserve that distinction. No storage format, receipt identity,
+signature domain or runtime dependency version changes. Data and management
+bindings were generated using stable
+[protoc 36.2](https://github.com/protocolbuffers/protobuf/releases/tag/v36.2) and
+[protoc-gen-go 1.36.12](https://github.com/protocolbuffers/protobuf-go/releases/tag/v1.36.12),
+checked against their official latest releases before regeneration. Existing
+event API drafts remain outside this increment.
+
+The two complete verified closures move progress to 155/291 checked and 136
+unchecked. Broad shared shutdown, authenticated destination binding, signed-wire
+envelopes, full native-tap counter ownership, remaining stage-unit contracts and
+all-scope telemetry qualification remain open.
+
+
+Final combined qualification passes `make test`, `make build-matrix` and
+`make verify-no-li`, including full all/LI tests, supported non-CUDA binaries,
+package partitions, vet and LI exclusion. Complete `all,li` processor, hunter and
+hunter-filtering race suites pass. Affected producer, capture, failover,
+consumer, source, raw-digest, email, command and TUI race suites pass; focused
+saturation, generation, body-preview and metadata cases also pass repeated runs.
+Manual checks, all-language builds and rendered changed mail/operations guidance
+pass in English, Catalan and German. Required Go gates use the committed-event-API
+overlay through an explicit make `GOFLAGS` argument, leaving existing event API
+drafts unmodified. Privileged live capture, CUDA link/runtime and native Windows
+checks are not claimed. Task-owned generation tools, overlays and verification
+files are cleaned after all sessions terminate; the shared Go cache is retained.

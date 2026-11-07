@@ -116,6 +116,7 @@ func TestReliableRawOfflineProductionRestartAndReceiverReceipt(t *testing.T) {
 	config.Processors = append([]failover.Endpoint{{Address: legacyListener.Addr().String()}}, config.Processors...)
 	h, err := New(config)
 	require.NoError(t, err)
+	originalCounterEpoch := h.statsCollector.ToProto(0).CounterEpoch
 	// Model an already confirmed authoritative empty policy. Configured allow
 	// alone cannot authorize disconnected capture before the first policy snapshot.
 	require.NoError(t, h.filterManager.SetInitialFilters(nil))
@@ -141,6 +142,9 @@ func TestReliableRawOfflineProductionRestartAndReceiverReceipt(t *testing.T) {
 	// Reopening preserves the original producer session and unacknowledged work.
 	h, err = New(config)
 	require.NoError(t, err)
+	require.NotEqual(t, originalCounterEpoch, h.statsCollector.ToProto(0).CounterEpoch, "restart creates a fresh collector lifetime, independent of recovered custody")
+	require.NotNil(t, h.statsCollector.ToProto(0).CountersSaturated)
+	require.False(t, h.statsCollector.ToProto(0).GetCountersSaturated())
 	require.Equal(t, identity, h.packetSpool.Identity())
 	store := packetreceipt.StoreConfig{Directory: filepath.Join(t.TempDir(), "receiver"), DestinationID: "receiver", Protection: "private", MaxBytes: 1 << 20, MaxRecordBytes: 4096, MaxSessions: 4, MaxRecords: 16, MaxLossRanges: 4}
 	require.NoError(t, packetreceipt.Initialize(store))

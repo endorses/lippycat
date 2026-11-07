@@ -37,6 +37,18 @@ func (s *StatisticsView) renderHunterStageLosses() string {
 		if hunter.SourceStatsReported == nil {
 			result.WriteString("    Source availability: unknown (received snapshot)\n")
 		}
+		if hunter.CounterEpoch == "" {
+			result.WriteString("    Counter lifetime: unknown\n")
+		} else {
+			result.WriteString("    Counter lifetime: " + sanitizeEventText(hunter.CounterEpoch) + "\n")
+		}
+		if hunter.CountersSaturated == nil {
+			result.WriteString("    Counter saturation: unknown\n")
+		} else if *hunter.CountersSaturated {
+			result.WriteString("    WARNING: Cumulative source counters saturated; values are lower bounds.\n")
+		} else {
+			result.WriteString("    Counter saturation: none reported\n")
+		}
 		queueRefusals := "unavailable"
 		if hunter.BatchQueueRefusedPacketProductsKnown {
 			queueRefusals = strconv.FormatUint(hunter.BatchQueueRefusedPacketProducts, 10)

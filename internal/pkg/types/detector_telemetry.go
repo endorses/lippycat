@@ -19,9 +19,19 @@ func CloneDetectorTelemetry(value *management.DetectorTelemetry) *management.Det
 func CloneHunterTelemetrySnapshots(hunters []HunterInfo) []HunterInfo {
 	result := append([]HunterInfo(nil), hunters...)
 	for i := range result {
+		result[i].CountersSaturated = CloneOptionalBool(result[i].CountersSaturated)
 		result[i].RawPackets = CloneRawPacketStatus(result[i].RawPackets)
 		result[i].Detector = CloneDetectorTelemetry(result[i].Detector)
 		result[i].ProcessorSelection = CloneProcessorSelection(result[i].ProcessorSelection)
 	}
 	return result
+}
+
+// CloneOptionalBool retains unknown versus explicitly measured false while
+// detaching a diagnostic snapshot from its producer.
+func CloneOptionalBool(value *bool) *bool {
+	if value == nil {
+		return nil
+	}
+	return proto.Bool(*value)
 }

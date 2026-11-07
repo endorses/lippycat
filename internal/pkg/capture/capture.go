@@ -120,21 +120,22 @@ func ResetESPConfigCache() {
 }
 
 type PacketBuffer struct {
-	ch              chan PacketInfo
-	sipCh           chan PacketInfo // High-priority channel for SIP packets
-	mergedCh        chan PacketInfo // Merged output channel (prioritizes SIP)
-	drainRequests   chan *packetDrainBarrier
-	consumerMu      sync.Mutex // initial discard reservation versus first Receive exposure
-	consumerClaimed bool       // guarded by consumerMu; channel ownership is permanent
-	ctx             context.Context
-	cancel          context.CancelFunc
-	dropped         int64
-	sipDropped      int64
-	sipDemoted      int64
-	sipOrdered      int64
-	tcpEnqueueGate  packetAdmissionGate // serialize lane selection and insertion across senders
-	tcpOrderMu      sync.Mutex
-	tcpRegular      map[tcpSIPFlowKey]*queuedTCPFlow
+	ch                chan PacketInfo
+	sipCh             chan PacketInfo // High-priority channel for SIP packets
+	mergedCh          chan PacketInfo // Merged output channel (prioritizes SIP)
+	drainRequests     chan *packetDrainBarrier
+	consumerMu        sync.Mutex // initial discard reservation versus first Receive exposure
+	consumerClaimed   bool       // guarded by consumerMu; channel ownership is permanent
+	ctx               context.Context
+	cancel            context.CancelFunc
+	dropped           int64
+	countersSaturated uint32
+	sipDropped        int64
+	sipDemoted        int64
+	sipOrdered        int64
+	tcpEnqueueGate    packetAdmissionGate // serialize lane selection and insertion across senders
+	tcpOrderMu        sync.Mutex
+	tcpRegular        map[tcpSIPFlowKey]*queuedTCPFlow
 	// sipClassified counts packets routed as recognized SIP, including UDP starts
 	// and every TCP segment protected by stateful flow classification.
 	sipClassified int64
@@ -370,16 +371,16 @@ func (pb *PacketBuffer) Send(pkt PacketInfo) bool {
 	isSIP := pb.isSIPPacketInfo(pkt)
 
 	if isSIP {
-		atomic.AddInt64(&pb.sipClassified, 1)
+		pb.incrementCounter(&pb.sipClassified)
 		if pb.hasRegularTCPPredecessor(pkt) {
 			if pb.enqueueRegular(pkt, false) {
-				atomic.AddInt64(&pb.sipOrdered, 1)
+				pb.incrementCounter(&pb.sipOrdered)
 				return true
 			}
 			if pb.sendUnavailable(context.Background()) != nil {
 				return false
 			}
-			atomic.AddInt64(&pb.sipDropped, 1)
+			pb.incrementCounter(&pb.sipDropped)
 			pb.reportBufferPressure(false)
 			return false
 		}
@@ -394,7 +395,7 @@ func (pb *PacketBuffer) Send(pkt PacketInfo) bool {
 		default:
 			// The priority lane is full; try the regular lane as fallback.
 			if pb.enqueueRegular(pkt, false) {
-				atomic.AddInt64(&pb.sipDemoted, 1)
+				pb.incrementCounter(&pb.sipDemoted)
 				pb.reportBufferPressure(false)
 				return true
 			}
@@ -402,7 +403,7 @@ func (pb *PacketBuffer) Send(pkt PacketInfo) bool {
 			if pb.sendUnavailable(context.Background()) != nil {
 				return false
 			}
-			atomic.AddInt64(&pb.sipDropped, 1)
+			pb.incrementCounter(&pb.sipDropped)
 			pb.reportBufferPressure(false)
 			return false
 		}
@@ -420,7 +421,7 @@ func (pb *PacketBuffer) Send(pkt PacketInfo) bool {
 	if pb.sendUnavailable(context.Background()) != nil {
 		return false
 	}
-	atomic.AddInt64(&pb.dropped, 1)
+	pb.incrementCounter(&pb.dropped)
 	pb.reportBufferPressure(false)
 	return false
 }
@@ -533,17 +534,18 @@ func (pb *PacketBuffer) GetDropped() int64 {
 // lengths are approximate under concurrent send/receive operations.
 func (pb *PacketBuffer) Snapshot() PacketBufferSnapshot {
 	return PacketBufferSnapshot{
-		RegularLength:   len(pb.ch),
-		RegularCapacity: cap(pb.ch),
-		SIPLength:       len(pb.sipCh),
-		SIPCapacity:     cap(pb.sipCh),
-		OutputLength:    len(pb.mergedCh),
-		OutputCapacity:  cap(pb.mergedCh),
-		SIPClassified:   atomic.LoadInt64(&pb.sipClassified),
-		SIPDemoted:      atomic.LoadInt64(&pb.sipDemoted),
-		SIPOrdered:      atomic.LoadInt64(&pb.sipOrdered),
-		RegularDropped:  atomic.LoadInt64(&pb.dropped),
-		SIPDropped:      atomic.LoadInt64(&pb.sipDropped),
+		RegularLength:     len(pb.ch),
+		RegularCapacity:   cap(pb.ch),
+		SIPLength:         len(pb.sipCh),
+		SIPCapacity:       cap(pb.sipCh),
+		OutputLength:      len(pb.mergedCh),
+		OutputCapacity:    cap(pb.mergedCh),
+		SIPClassified:     atomic.LoadInt64(&pb.sipClassified),
+		SIPDemoted:        atomic.LoadInt64(&pb.sipDemoted),
+		SIPOrdered:        atomic.LoadInt64(&pb.sipOrdered),
+		RegularDropped:    atomic.LoadInt64(&pb.dropped),
+		SIPDropped:        atomic.LoadInt64(&pb.sipDropped),
+		CountersSaturated: atomic.LoadUint32(&pb.countersSaturated) != 0,
 	}
 }
 

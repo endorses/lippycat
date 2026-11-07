@@ -19,6 +19,7 @@ import (
 	"github.com/endorses/lippycat/api/gen/management"
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/constants"
+	"github.com/endorses/lippycat/internal/pkg/counterutil"
 	"github.com/endorses/lippycat/internal/pkg/eventloss"
 	"github.com/endorses/lippycat/internal/pkg/events/protoadapter"
 	"github.com/endorses/lippycat/internal/pkg/failover"
@@ -36,6 +37,7 @@ import (
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/keepalive"
+	"google.golang.org/protobuf/proto"
 )
 
 // Config contains connection manager configuration
@@ -1505,17 +1507,25 @@ func applyCaptureBufferStats(stats *management.HunterStats, buffer *capture.Pack
 	if stats == nil || buffer == nil {
 		return
 	}
-	snapshot := buffer.Snapshot()
-	stats.CaptureBufferRegularDrops = uint64(snapshot.RegularDropped)     // #nosec G115 -- counters cannot be negative
-	stats.CaptureBufferSipDrops = uint64(snapshot.SIPDropped)             // #nosec G115 -- counters cannot be negative
-	stats.CaptureBufferSipDemotions = uint64(snapshot.SIPDemoted)         // #nosec G115 -- counters cannot be negative
+	applyCaptureBufferObservation(stats, capture.ObserveBuffer(buffer))
+}
+
+func applyCaptureBufferObservation(stats *management.HunterStats, observation capture.BufferObservation) {
+	snapshot := observation.Queue
+	stats.CaptureBufferRegularDrops = observation.RegularDropped
+	stats.CaptureBufferSipDrops = observation.SIPDropped
+	stats.CaptureBufferSipDemotions = observation.SIPDemoted
 	stats.CaptureBufferRegularLen = uint64(snapshot.RegularLength)        // #nosec G115 -- channel lengths cannot be negative
 	stats.CaptureBufferRegularCapacity = uint64(snapshot.RegularCapacity) // #nosec G115 -- channel capacities cannot be negative
 	stats.CaptureBufferSipLen = uint64(snapshot.SIPLength)                // #nosec G115 -- channel lengths cannot be negative
 	stats.CaptureBufferSipCapacity = uint64(snapshot.SIPCapacity)         // #nosec G115 -- channel capacities cannot be negative
 	stats.CaptureBufferOutputLen = uint64(snapshot.OutputLength)          // #nosec G115 -- channel lengths cannot be negative
 	stats.CaptureBufferOutputCapacity = uint64(snapshot.OutputCapacity)   // #nosec G115 -- channel capacities cannot be negative
-	stats.PacketsDropped = stats.CaptureBufferRegularDrops + stats.CaptureBufferSipDrops + stats.BatchChannelDrops + stats.GetRetirementDiscards()
+	var overflow bool
+	stats.PacketsDropped, overflow = counterutil.Sum(stats.CaptureBufferRegularDrops, stats.CaptureBufferSipDrops, stats.BatchChannelDrops, stats.GetRetirementDiscards())
+	if overflow || observation.Saturated {
+		stats.CountersSaturated = proto.Bool(true)
+	}
 }
 
 // publishTerminal preserves a run-owned connection failure before waking any

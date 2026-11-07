@@ -224,6 +224,7 @@ type Config struct {
 // StructuredLogConfig configures normalized protocol file logs.
 type StructuredLogConfig struct {
 	Enabled, IncludeHTTPHeaders, IncludeEmailBodyPreview bool
+	EmailBodyPreviewMaxBytes                             int // Optional SMTP preview bound; zero retains file-analysis policy.
 	Directory, Format, EmitStage, PostRotateCommand      string
 	Streams                                              []string
 	RotateInterval                                       time.Duration
@@ -355,6 +356,9 @@ type Processor struct {
 
 // New creates a new processor instance
 func New(config Config) (_ *Processor, constructorErr error) {
+	if config.LogConfig != nil && config.LogConfig.EmailBodyPreviewMaxBytes < 0 {
+		return nil, fmt.Errorf("email body preview limit must be non-negative")
+	}
 	if err := capture.ValidateIPDefragConfig(); err != nil {
 		return nil, err
 	}

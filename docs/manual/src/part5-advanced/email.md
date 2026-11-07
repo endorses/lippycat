@@ -85,6 +85,12 @@ To filter by recipient specifically:
 sudo lc sniff email -i eth0 --recipient bob@example.com
 ```
 
+Body preview capture is opt-in and requires `--protocol smtp` or `--protocol pop3`; enabling it with `imap` or `all` is rejected before capture. `email.capture_body` requires a boolean, and `email.max_body_size` accepts integers from `0` through `2147483647`; `0` retains the local `65536`-byte default. Explicit flags override configuration-file values. Negative, fractional and malformed selected values fail startup.
+
+Native SMTP and POP3 previews are bounded by their UTF-8 encoded byte length after sanitization, preserve empty lines, and reset preview content, truncation and size accounting for each message. A preview never ends inside a UTF-8 character. Keyword matching can use only captured preview content within that limit; keywords never enable body capture implicitly.
+
+Routine email startup diagnostics summarize content filters without logging sender, recipient, subject, mailbox, command or keyword selector text. Deliberately requested protocol stdout/JSON and structured `smtp.log` metadata retain their documented fields.
+
 ## Email Metadata Fields {#email-metadata-fields}
 
 | Field            | Description                    | JSON Path                    |

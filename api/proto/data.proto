@@ -582,6 +582,12 @@ message BatchStats {
     // stage is unavailable; present zero is a measured zero. Excludes policy,
     // pre-queue preparation, stream-send, reliable-retention and retirement failures.
     optional uint64 batch_queue_refused_packet_products = 16;
+    // Same source collector lifetime and cumulative units as HunterStats.
+    // Empty means unknown/legacy; route changes do not create a new epoch.
+    string counter_epoch = 17;
+    // Sticky lower-bound marker for cumulative source counts, not queue gauges.
+    // Absent means unavailable from an older sender.
+    optional bool counters_saturated = 18;
 }
 
 // StreamControl messages from processor to hunter

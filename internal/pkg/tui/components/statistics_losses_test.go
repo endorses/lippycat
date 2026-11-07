@@ -79,7 +79,8 @@ func TestStatisticsStageLossSourceAvailabilityTriStateAndOwnedSnapshot(t *testin
 	view.UpdateDistributedStats([]HunterInfo{source}, nil)
 	view.GetDistributedStats()
 	rendered = ansi.Strip(view.renderHunterStageLosses())
-	require.NotContains(t, rendered, "unknown")
+	require.NotContains(t, rendered, "Source availability: unknown")
+	require.Contains(t, rendered, "Counter saturation: unknown", "a reported snapshot need not support the additive counter metadata")
 	require.NotContains(t, rendered, "Stage counters: unavailable")
 	require.Contains(t, rendered, "Capture: 999")
 	source.StatsUnavailable = true

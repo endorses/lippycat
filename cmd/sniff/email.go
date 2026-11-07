@@ -5,6 +5,7 @@ package sniff
 import (
 	"fmt"
 	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/cmdutil"
 	"github.com/endorses/lippycat/internal/pkg/detector"
 
 	"github.com/endorses/lippycat/internal/pkg/email"
@@ -228,6 +229,10 @@ func emailHandler(cmd *cobra.Command, args []string) error {
 		viper.Set("email.max_body_size", emailMaxBodySize)
 	}
 
+	if _, err := email.ConfiguredBodyCapture(); err != nil {
+		return err
+	}
+
 	// Load address patterns from file if specified
 	if emailAddressesFile != "" {
 		patterns, err := email.LoadEmailPatternsFromFile(emailAddressesFile)
@@ -297,18 +302,16 @@ func emailHandler(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	logger.Info("Starting Email sniffing",
-		"interfaces", interfaces,
-		"protocol", protocol,
-		"filter", effectiveFilter,
-		"address_pattern", emailAddressPattern,
-		"sender_pattern", emailSenderPattern,
-		"recipient_pattern", emailRecipientPattern,
-		"subject_pattern", emailSubjectPattern,
-		"track_sessions", emailTrackSessions)
+	logEmailSniffConfiguration(protocol, effectiveFilter)
 
 	// Start email sniffer using appropriate mode
 	return runProtocol(cmd, args, protocolcatalog.MustLookup("email"), emailRuntimeHooks)
+}
+
+func logEmailSniffConfiguration(protocol, effectiveFilter string) {
+	logger.Info("Starting Email sniffing",
+		"interfaces", interfaces, "protocol", protocol, "filter", effectiveFilter,
+		"content_filters", email.ConfiguredFilterDiagnosticCounts(), "track_sessions", emailTrackSessions)
 }
 
 func init() {
@@ -360,6 +363,7 @@ func init() {
 	_ = viper.BindPFlag("email.imap_ports", emailCmd.Flags().Lookup("imap-port"))
 	_ = viper.BindPFlag("email.pop3_ports", emailCmd.Flags().Lookup("pop3-port"))
 	_ = viper.BindPFlag("email.track_sessions", emailCmd.Flags().Lookup("track-sessions"))
+	cmdutil.WrapBoolFlag(emailCmd.Flags().Lookup("capture-body"), cmdutil.BoolSetting{Key: "email.capture_body", Flag: "capture-body"})
 	_ = viper.BindPFlag("email.capture_body", emailCmd.Flags().Lookup("capture-body"))
 	_ = viper.BindPFlag("email.max_body_size", emailCmd.Flags().Lookup("max-body-size"))
 }

@@ -57,17 +57,18 @@ func ResolvePacketBufferConfig(config PacketBufferConfig) (ResolvedPacketBufferC
 // PacketBufferSnapshot is one approximate instantaneous view of queue state
 // together with cumulative, monotonic accounting for one buffer lifetime.
 type PacketBufferSnapshot struct {
-	RegularLength   int
-	RegularCapacity int
-	SIPLength       int
-	SIPCapacity     int
-	OutputLength    int
-	OutputCapacity  int
-	SIPClassified   int64
-	SIPDemoted      int64
-	SIPOrdered      int64
-	RegularDropped  int64
-	SIPDropped      int64
+	CountersSaturated bool
+	RegularLength     int
+	RegularCapacity   int
+	SIPLength         int
+	SIPCapacity       int
+	OutputLength      int
+	OutputCapacity    int
+	SIPClassified     int64
+	SIPDemoted        int64
+	SIPOrdered        int64
+	RegularDropped    int64
+	SIPDropped        int64
 }
 
 // TotalLength returns the compatibility aggregate occupancy.

@@ -281,11 +281,17 @@ lc sniff email -i eth0 --recipient "admin@*"
 lc sniff email -i eth0 --subject "*invoice*"
 
 # Use keyword file for body matching
-lc sniff email -i eth0 --keywords-file keywords.txt --capture-body
+lc sniff email -i eth0 --protocol smtp --keywords-file keywords.txt --capture-body
 
 # Read from PCAP file
 lc sniff email -r capture.pcap
 ```
+
+Body preview capture is opt-in and requires `--protocol smtp` or `--protocol pop3`; enabling it with `imap` or `all` is rejected before capture. `email.capture_body` requires a boolean, and `email.max_body_size` accepts integers from `0` through `2147483647`; `0` retains the local `65536`-byte default. Explicit flags override configuration-file values. Negative, fractional and malformed selected values fail startup.
+
+Native SMTP and POP3 previews are bounded by their UTF-8 encoded byte length after sanitization, preserve empty lines, and reset preview content, truncation and size accounting for each message. A preview never ends inside a UTF-8 character. Keyword matching can use only captured preview content within that limit; keywords never enable body capture implicitly.
+
+Routine email startup diagnostics summarize content filters without logging sender, recipient, subject, mailbox, command or keyword selector text. Deliberately requested protocol stdout/JSON and structured `smtp.log` metadata retain their documented fields.
 
 **Email-Specific Flags:**
 
@@ -297,7 +303,7 @@ lc sniff email -r capture.pcap
 - `--mailbox` - Filter by IMAP mailbox name (glob-style)
 - `--command` - Filter by IMAP/POP3 command (glob-style, e.g., `FETCH`, `RETR`)
 - `--keywords-file` - Load keywords from file for subject/body matching (Aho-Corasick)
-- `--capture-body` - Enable email body content capture (for keyword matching)
+- `--capture-body` - Enable bounded SMTP or POP3 body previews (requires explicit `--protocol`)
 - `--max-body-size` - Maximum body size to capture in bytes (default: 64KB)
 - `--smtp-port` - SMTP port(s) to capture, comma-separated (default: `25,587,465`)
 - `--imap-port` - IMAP port(s) to capture, comma-separated (default: `143,993`)

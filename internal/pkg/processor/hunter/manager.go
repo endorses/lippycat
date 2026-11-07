@@ -52,6 +52,8 @@ type ConnectedHunter struct {
 	PacketsMatched                  uint64 // Packets matching filters (from heartbeat stats)
 	PacketsForwarded                uint64 // Packets forwarded by hunter (from heartbeat stats)
 	PacketsDropped                  uint64 // Packets dropped by hunter (from heartbeat stats)
+	CounterEpoch                    string // Empty: collector lifetime unknown to legacy sources.
+	CountersSaturated               *bool  // Nil: unknown; true: scoped cumulative counters are lower bounds.
 	CaptureLosses                   uint64 // Capture-buffer losses reported by hunter
 	AnalysisLosses                  uint64 // Stateful analysis losses reported by hunter
 	QueueLosses                     uint64 // Event queue/spool losses reported by hunter
@@ -399,6 +401,11 @@ func (m *Manager) updateHeartbeat(ctx context.Context, contract *HeartbeatStream
 			hunter.PacketsMatched = stats.PacketsMatched
 			hunter.PacketsForwarded = stats.PacketsForwarded
 			hunter.PacketsDropped = stats.PacketsDropped
+			hunter.CounterEpoch = stats.CounterEpoch
+			hunter.CountersSaturated = nil
+			if stats.CountersSaturated != nil {
+				hunter.CountersSaturated = proto.Bool(*stats.CountersSaturated)
+			}
 			hunter.CaptureLosses = stats.CaptureLosses
 			hunter.AnalysisLosses = stats.AnalysisLosses
 			hunter.QueueLosses = stats.QueueLosses
@@ -569,6 +576,9 @@ func (m *Manager) GetAll(filterID string) []*ConnectedHunter {
 		snapshot.heartbeatGeneration = nil
 		snapshot.heartbeatVersion = 0
 		snapshot.heartbeatStream = nil
+		if hunter.CountersSaturated != nil {
+			snapshot.CountersSaturated = proto.Bool(*hunter.CountersSaturated)
+		}
 		if hunter.BatchQueueRefusedPacketProducts != nil {
 			snapshot.BatchQueueRefusedPacketProducts = proto.Uint64(*hunter.BatchQueueRefusedPacketProducts)
 		}

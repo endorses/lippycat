@@ -56,14 +56,16 @@ func (p *Processor) initializeEventAnalysisLocked() error {
 	}
 	fileCfg := fileanalysis.Config{}
 	includeHeaders, includeEmailBody := false, false
+	emailBodyLimit := 0
 	if cfg := p.config.LogConfig; cfg != nil {
 		fileCfg = fileanalysis.Config{MaxFileSize: cfg.FileMaxSize, MaxTotalSize: cfg.FileTotalSize, Extract: cfg.ExtractFiles, Directory: cfg.ExtractionDirectory}
 		includeHeaders, includeEmailBody = cfg.IncludeHTTPHeaders, cfg.IncludeEmailBodyPreview
+		emailBodyLimit = cfg.EmailBodyPreviewMaxBytes
 	}
 	runtime, err := eventanalysis.New(eventanalysis.Config{
 		Dispatcher: p.eventDispatcher, Files: fileCfg,
 		Policy:             p.config.EventAnalysis,
-		IncludeHTTPHeaders: includeHeaders, IncludeEmailBodyPreview: includeEmailBody,
+		IncludeHTTPHeaders: includeHeaders, IncludeEmailBodyPreview: includeEmailBody, EmailBodyPreviewMaxBytes: emailBodyLimit,
 		LiveExpiry:     true,
 		DetectorNodeID: p.noticeAuthority(), DetectorGeneration: p.noticeGeneration,
 		DisableDNSNotices:  !p.canonicalDNSOwner(),

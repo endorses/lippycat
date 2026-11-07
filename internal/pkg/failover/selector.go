@@ -1,6 +1,7 @@
 package failover
 
 import (
+	"math"
 	"math/rand/v2"
 	"time"
 )
@@ -39,7 +40,9 @@ func (s *Selector) Next(now time.Time) (Endpoint, int, time.Duration) {
 }
 
 func (s *Selector) Failed(index int, now time.Time) {
-	s.failures[index]++
+	if s.failures[index] < math.MaxInt {
+		s.failures[index]++
+	}
 	backoff := s.config.RetryInitial
 	for i := 1; i < s.failures[index] && backoff < s.config.RetryMax; i++ {
 		if backoff > s.config.RetryMax/2 {
@@ -50,7 +53,7 @@ func (s *Selector) Failed(index int, now time.Time) {
 	}
 	backoff = min(backoff, s.config.RetryMax)
 	// Equal jitter avoids synchronized fleets while retaining a positive cooldown.
-	backoff = backoff/2 + time.Duration(rand.Int64N(max(int64(backoff-backoff/2), 1)))
+	backoff = max(backoff/2+time.Duration(rand.Int64N(max(int64(backoff-backoff/2), 1))), time.Nanosecond)
 	s.ready[index] = now.Add(backoff)
 	if s.retries > 0 {
 		s.retries--

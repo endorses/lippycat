@@ -32,11 +32,13 @@ type POP3Stream struct {
 	parser       *POP3Parser
 
 	// Multi-line response state
-	inMultiline bool            // In multi-line response (LIST, UIDL, RETR, TOP, CAPA)
-	lastCommand string          // Last command from client
-	bodyBuffer  strings.Builder // Buffer for message body (RETR/TOP)
-	bodySize    int             // Total body size
-	inHeaders   bool            // Still in headers section (RETR/TOP)
+	inMultiline   bool            // In multi-line response (LIST, UIDL, RETR, TOP, CAPA)
+	lastCommand   string          // Last command from client
+	bodyBuffer    strings.Builder // Buffer for message body (RETR/TOP)
+	bodySize      int             // Total body size
+	bodyLineSeen  bool
+	bodyTruncated bool
+	inHeaders     bool // Still in headers section (RETR/TOP)
 }
 
 type safePOP3Reader = safeMailReader
@@ -89,8 +91,8 @@ func (s *POP3Stream) run() {
 					m := &types.EmailMetadata{Protocol: "POP3", IsServer: true, POP3Status: "+OK", POP3Command: command.name, BodySize: s.bodySize}
 					content := s.bodyBuffer.String()
 					s.extractHeadersFromBody(content, m)
-					m.BodyPreview = sanitizeUTF8(content)
-					m.BodyTruncated = s.factory != nil && s.factory.captureBody && s.bodySize > s.factory.maxBodySize
+					m.BodyPreview = content
+					m.BodyTruncated = s.bodyTruncated
 					if !s.emit("", m, true) {
 						return
 					}
@@ -102,6 +104,7 @@ func (s *POP3Stream) run() {
 				}
 				s.bodyBuffer = strings.Builder{}
 				s.bodySize = 0
+				s.bodyLineSeen, s.bodyTruncated = false, false
 				hasCommand = false
 				continue
 			}
@@ -113,14 +116,13 @@ func (s *POP3Stream) run() {
 			}
 			s.bodySize += len(line) + 1
 			if command.content {
-				if s.factory != nil && s.factory.captureBody {
-					remaining := s.factory.maxBodySize - s.bodyBuffer.Len()
-					if remaining > 0 {
-						if s.bodyBuffer.Len() > 0 {
-							s.bodyBuffer.WriteByte('\n')
-							remaining--
-						}
-						s.bodyBuffer.WriteString(line[:min(len(line), remaining)])
+				hadLine := s.bodyLineSeen
+				s.bodyLineSeen = true
+				if s.factory != nil && s.factory.captureBody && !s.bodyTruncated {
+					if hadLine && !appendSMTPBodyPreview(&s.bodyBuffer, "\n", s.factory.maxBodySize) {
+						s.bodyTruncated = true
+					} else {
+						s.bodyTruncated = !appendSMTPBodyPreview(&s.bodyBuffer, line, s.factory.maxBodySize)
 					}
 				}
 				if s.inHeaders {
@@ -184,6 +186,7 @@ func (s *POP3Stream) run() {
 			transactionStart = s.safeReader.consumed - int64(len(raw))
 			s.bodyBuffer = strings.Builder{}
 			s.bodySize = 0
+			s.bodyLineSeen, s.bodyTruncated = false, false
 		} else if hasCommand {
 			s.session.finish()
 			hasCommand = false

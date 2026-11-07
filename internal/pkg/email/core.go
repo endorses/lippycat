@@ -243,13 +243,15 @@ func consumeEmailPass(parentCtx context.Context, packetChan <-chan capture.Packe
 	// Create TCP assembler with multi-protocol factory
 	ctx, cancel := context.WithCancel(parentCtx)
 	defer cancel()
-	captureBody := viper.GetBool("email.capture_body")
-	maxBodySize := viper.GetInt("email.max_body_size")
+	bodyConfig, err := ConfiguredBodyCapture()
+	if err != nil {
+		return err
+	}
 
 	multiFactory := NewMultiProtocolFactory(ctx, emailHandler, MultiProtocolFactoryConfig{
 		Protocol:    activeProtocol,
-		CaptureBody: captureBody,
-		MaxBodySize: maxBodySize,
+		CaptureBody: bodyConfig.Capture,
+		MaxBodySize: bodyConfig.MaxBytes,
 		SMTPPorts:   activeSmtpPorts,
 		IMAPPorts:   activeImapPorts,
 		POP3Ports:   activePop3Ports,

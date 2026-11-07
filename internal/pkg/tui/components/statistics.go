@@ -102,6 +102,8 @@ type ExportStatsMsg struct {
 
 // HunterContribution represents a hunter's contribution to overall traffic.
 type HunterContribution struct {
+	CounterEpoch                         string
+	CountersSaturated                    *bool
 	RawPackets                           *management.RawPacketStatus
 	ProcessorSelection                   *management.ProcessorSelectionStatus
 	Detector                             *management.DetectorTelemetry
@@ -683,7 +685,7 @@ func (s *StatisticsView) prepareDistributedStats() {
 		}
 
 		var dropRate float64
-		rateAvailable := !hunter.StatsUnavailable && (hunter.SourceStatsReported == nil || *hunter.SourceStatsReported) && hunter.PacketsCaptured > 0
+		rateAvailable := !hunter.StatsUnavailable && (hunter.SourceStatsReported == nil || *hunter.SourceStatsReported) && hunter.PacketsCaptured > 0 && (hunter.CountersSaturated == nil || !*hunter.CountersSaturated)
 		if rateAvailable {
 			var ok bool
 			rateCaptured, ok = checkedDiagnosticSum(rateCaptured, hunter.PacketsCaptured)
@@ -695,6 +697,8 @@ func (s *StatisticsView) prepareDistributedStats() {
 		}
 
 		contrib := HunterContribution{
+			CounterEpoch:                         hunter.CounterEpoch,
+			CountersSaturated:                    types.CloneOptionalBool(hunter.CountersSaturated),
 			RawPackets:                           types.CloneRawPacketStatus(hunter.RawPackets),
 			Detector:                             types.CloneDetectorTelemetry(hunter.Detector),
 			StatsUnavailable:                     hunter.StatsUnavailable,

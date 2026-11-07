@@ -497,6 +497,8 @@ type HunterInfo struct {
 	PacketsMatched     uint64
 	PacketsForwarded   uint64
 	PacketsDropped     uint64
+	CounterEpoch       string // Empty: source counter lifetime unknown.
+	CountersSaturated  *bool  // Nil: unknown; true: scoped cumulative counters are lower bounds.
 	// Stage losses retain their reported units; they are not additive packet counts.
 	CaptureLosses                        uint64
 	AnalysisLosses                       uint64

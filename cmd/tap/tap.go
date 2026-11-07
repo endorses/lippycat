@@ -98,6 +98,11 @@ Examples:
 				return err
 			}
 		}
+		if cmd == emailTapCmd {
+			if _, err := resolveTapEmailBody(); err != nil {
+				return err
+			}
+		}
 		if err := validateTapSecurity(cmd); err != nil {
 			return err
 		}

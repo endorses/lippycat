@@ -88,6 +88,7 @@ Example:
 
 func init() {
 	TapCmd.AddCommand(emailTapCmd)
+	emailBodyFlags = emailTapCmd.Flags()
 
 	// Protocol selection
 	emailTapCmd.Flags().StringVar(&emailTapProtocol, "protocol", "all", "Email protocol to capture: smtp, imap, pop3, all")
@@ -132,6 +133,7 @@ func init() {
 	_ = viper.BindPFlag("tap.email.recipients_file", emailTapCmd.Flags().Lookup("recipients-file"))
 	_ = viper.BindPFlag("tap.email.subjects_file", emailTapCmd.Flags().Lookup("subjects-file"))
 	_ = viper.BindPFlag("tap.email.keywords_file", emailTapCmd.Flags().Lookup("keywords-file"))
+	cmdutil.WrapBoolFlag(emailTapCmd.Flags().Lookup("capture-body"), cmdutil.BoolSetting{Key: "tap.email.capture_body", Flag: "capture-body"})
 	_ = viper.BindPFlag("tap.email.capture_body", emailTapCmd.Flags().Lookup("capture-body"))
 	_ = viper.BindPFlag("tap.email.max_body_size", emailTapCmd.Flags().Lookup("max-body-size"))
 }
@@ -479,21 +481,20 @@ func runEmailTap(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
+	logEmailTapConfiguration(runtime, config, effectiveTapID, protocol, ports, effectiveAutoRotate)
+
+	return runtime.run("Email Tap node", config)
+}
+
+func logEmailTapConfiguration(runtime *tapRuntime, config processor.Config, id, protocol string, ports []uint16, rotate bool) {
 	logger.Info("Email Tap configuration",
-		"tap_id", effectiveTapID,
+		"tap_id", id,
 		"mode", runtime.mode,
 		"interfaces", runtime.sourceConfig.Interfaces,
 		"protocol", protocol,
 		"bpf_filter", runtime.sourceConfig.BPFFilter,
 		"ports", ports,
-		"address_filter", emailTapAddress,
-		"sender_filter", emailTapSender,
-		"recipient_filter", emailTapRecipient,
-		"subject_filter", emailTapSubject,
-		"mailbox_filter", emailTapMailbox,
-		"command_filter", emailTapCommand,
-		"auto_rotate_pcap", effectiveAutoRotate,
+		"content_filters", email.ConfiguredFilterDiagnosticCounts(),
+		"auto_rotate_pcap", rotate,
 		"listen", config.ListenAddr)
-
-	return runtime.run("Email Tap node", config)
 }

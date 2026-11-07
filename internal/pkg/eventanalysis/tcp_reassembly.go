@@ -1137,6 +1137,9 @@ func (s *applicationStream) captureSMTPBody(line string) {
 		return
 	}
 	limit := s.runtime.cfg.Files.MaxFileSize
+	if s.runtime.cfg.EmailBodyPreviewMaxBytes > 0 {
+		limit = int64(s.runtime.cfg.EmailBodyPreviewMaxBytes)
+	}
 	if limit <= 0 || limit > maxReassembledApplicationBytes {
 		limit = maxReassembledApplicationBytes
 	}

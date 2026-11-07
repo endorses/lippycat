@@ -300,6 +300,8 @@ func (c *Client) convertToHunterInfo(h *management.ConnectedHunter) types.Hunter
 		PacketsMatched:                       stats.PacketsMatched,
 		PacketsForwarded:                     stats.PacketsForwarded,
 		PacketsDropped:                       stats.PacketsDropped,
+		CounterEpoch:                         stats.CounterEpoch,
+		CountersSaturated:                    types.CloneOptionalBool(stats.CountersSaturated),
 		CaptureLosses:                        stats.CaptureLosses,
 		AnalysisLosses:                       stats.AnalysisLosses,
 		QueueLosses:                          stats.QueueLosses,

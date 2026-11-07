@@ -31,3 +31,18 @@ func TestEmailNativeConfiguredPatternFailsBeforeCaptureAndOutput(t *testing.T) {
 	err = consumeEmailPass(ctx, nil, pipeline.SourcePCAPReplay)
 	require.ErrorContains(t, err, "email sender selector")
 }
+
+func TestEmailInvalidBodyPolicyFailsBeforeCaptureAndOutput(t *testing.T) {
+	previous := *viper.GetViper()
+	t.Cleanup(func() { *viper.GetViper() = previous })
+	for _, value := range []any{1, "PRIVATE-invalid"} {
+		viper.Reset()
+		output := filepath.Join(t.TempDir(), "must-not-create.pcap")
+		viper.Set("email.capture_body", value)
+		viper.Set("email.write_file", output)
+		err := StartOfflineEmailSnifferWithReplay(t.Context(), []string{filepath.Join(t.TempDir(), "must-not-open.pcap")}, "", capture.OfflineReplayOptions{})
+		require.ErrorContains(t, err, "email.capture_body")
+		require.NotContains(t, err.Error(), "PRIVATE")
+		require.NoFileExists(t, output)
+	}
+}

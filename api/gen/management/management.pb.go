@@ -1820,8 +1820,16 @@ type HunterStats struct {
 	// Absent means unavailable; present zero is a measured zero. Excludes
 	// policy, pre-queue preparation, stream-send, reliable-retention and retirement failures.
 	BatchQueueRefusedPacketProducts *uint64 `protobuf:"varint,47,opt,name=batch_queue_refused_packet_products,json=batchQueueRefusedPacketProducts,proto3,oneof" json:"batch_queue_refused_packet_products,omitempty"`
-	unknownFields                   protoimpl.UnknownFields
-	sizeCache                       protoimpl.SizeCache
+	// Source collector lifetime, unchanged by route or buffer replacement.
+	// Empty means unknown/legacy. Independent detector/media/raw scopes retain
+	// their own lifetimes. No rate or delta may cross an epoch change.
+	CounterEpoch string `protobuf:"bytes,48,opt,name=counter_epoch,json=counterEpoch,proto3" json:"counter_epoch,omitempty"`
+	// Present for source-owned packet/event cumulative counters and capture
+	// buffer stages. True is sticky: affected totals are lower bounds. Gauges
+	// and independent subsystem telemetry are outside this marker's scope.
+	CountersSaturated *bool `protobuf:"varint,49,opt,name=counters_saturated,json=countersSaturated,proto3,oneof" json:"counters_saturated,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *HunterStats) Reset() {
@@ -2181,6 +2189,20 @@ func (x *HunterStats) GetBatchQueueRefusedPacketProducts() uint64 {
 		return *x.BatchQueueRefusedPacketProducts
 	}
 	return 0
+}
+
+func (x *HunterStats) GetCounterEpoch() string {
+	if x != nil {
+		return x.CounterEpoch
+	}
+	return ""
+}
+
+func (x *HunterStats) GetCountersSaturated() bool {
+	if x != nil && x.CountersSaturated != nil {
+		return *x.CountersSaturated
+	}
+	return false
 }
 
 // ProcessorHeartbeat response from processor
@@ -10096,7 +10118,7 @@ const file_management_proto_rawDesc = "" +
 	"\ftimestamp_ns\x18\x02 \x01(\x03R\vtimestampNs\x129\n" +
 	"\x06status\x18\x03 \x01(\x0e2!.lippycat.management.HunterStatusR\x06status\x126\n" +
 	"\x05stats\x18\x04 \x01(\v2 .lippycat.management.HunterStatsR\x05stats\x121\n" +
-	"\x14heartbeat_generation\x18\x05 \x01(\fR\x13heartbeatGeneration\"\xe7\x15\n" +
+	"\x14heartbeat_generation\x18\x05 \x01(\fR\x13heartbeatGeneration\"\xd7\x16\n" +
 	"\vHunterStats\x12)\n" +
 	"\x10packets_captured\x18\x01 \x01(\x04R\x0fpacketsCaptured\x12'\n" +
 	"\x0fpackets_matched\x18\x02 \x01(\x04R\x0epacketsMatched\x12+\n" +
@@ -10149,9 +10171,12 @@ const file_management_proto_rawDesc = "" +
 	"\x14memory_rss_available\x18, \x01(\bR\x12memoryRssAvailable\x12S\n" +
 	"\x12memory_limit_state\x18- \x01(\x0e2%.lippycat.management.MemoryLimitStateR\x10memoryLimitState\x124\n" +
 	"\x13retirement_discards\x18. \x01(\x04H\x00R\x12retirementDiscards\x88\x01\x01\x12Q\n" +
-	"#batch_queue_refused_packet_products\x18/ \x01(\x04H\x01R\x1fbatchQueueRefusedPacketProducts\x88\x01\x01B\x16\n" +
+	"#batch_queue_refused_packet_products\x18/ \x01(\x04H\x01R\x1fbatchQueueRefusedPacketProducts\x88\x01\x01\x12#\n" +
+	"\rcounter_epoch\x180 \x01(\tR\fcounterEpoch\x122\n" +
+	"\x12counters_saturated\x181 \x01(\bH\x02R\x11countersSaturated\x88\x01\x01B\x16\n" +
 	"\x14_retirement_discardsB&\n" +
-	"$_batch_queue_refused_packet_products\"\xd5\x02\n" +
+	"$_batch_queue_refused_packet_productsB\x15\n" +
+	"\x13_counters_saturated\"\xd5\x02\n" +
 	"\x12ProcessorHeartbeat\x12!\n" +
 	"\ftimestamp_ns\x18\x01 \x01(\x03R\vtimestampNs\x12<\n" +
 	"\x06status\x18\x02 \x01(\x0e2$.lippycat.management.ProcessorStatusR\x06status\x12+\n" +

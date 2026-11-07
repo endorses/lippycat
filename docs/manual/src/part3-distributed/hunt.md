@@ -477,6 +477,8 @@ Attached RADIUS observations are sized before selection callbacks and copied wit
 
 `--max-body-size` bounds the SMTP preview in bytes after UTF-8 sanitization. Invalid byte runs become replacement characters only when the complete character fits; previews never end inside a UTF-8 character. `body_truncated` records omitted preview content, while body size still counts observed content and original packet bytes remain intact. Body preview capture remains opt-in. Routine packet diagnostics include command names and numeric response codes without email addresses, subjects or body text.
 
+Routine email startup diagnostics summarize content filters without logging sender, recipient, subject, mailbox, command or keyword selector text. Deliberately requested protocol stdout/JSON and structured `smtp.log` metadata retain their documented fields.
+
 SMTP body previews preserve leading, consecutive and trailing empty body lines as normalized newline separators within the same byte limit. Preview content, truncation and body-size accounting reset for each transaction. Keyword filters search the subject or the retained preview; disabled body capture and content beyond the preview limit cannot supply a body keyword match.
 
 With `LOG_LEVEL=DEBUG`, native SMTP writes a local `SMTP buffer stats` record on each 30-second cleanup tick and once after shutdown cleanup. The `phase` field is `periodic` or `shutdown`; `buffer_stats` includes pending and shared ownership counts, retained-byte gauges and cumulative fixed first-abort categories. Shutdown snapshots may retain bytes while an external lease or callback still owns state. Records contain no paths, subjects, addresses or arbitrary reason labels.
@@ -492,7 +494,7 @@ sudo lc hunt email --no-filter-policy allow --processor processor:55555 -i eth0 
   --protocol smtp --sender "*@suspicious.com" --tls-ca ca.crt
 ```
 
-**Email-specific flags**: `--protocol` (`smtp`), `--smtp-port`, `--sender`, `--recipient`, `--subject`, `--keywords`, `--capture-body`, `--max-body-size`. Body previews require explicit capture enablement; keywords never enable capture implicitly. Settings resolve CLI, exact `LIPPYCAT_HUNTER_EMAIL_*` environment variables, YAML `hunter.email`, then defaults.
+**Email-specific flags**: `--protocol` (`smtp`), `--smtp-port`, `--sender`, `--recipient`, `--subject`, `--keywords`, `--capture-body`, `--max-body-size`. Body previews require explicit capture enablement; keywords never enable capture implicitly. The hunter preview byte limit must be from `1` through `2147483647` (default `65536`); zero is rejected. Settings resolve CLI, exact `LIPPYCAT_HUNTER_EMAIL_*` environment variables, YAML `hunter.email`, then defaults.
 
 ### RADIUS Hunter (`hunt radius`) {#radius-hunter-hunt-radius}
 

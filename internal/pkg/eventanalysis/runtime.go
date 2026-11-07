@@ -60,19 +60,20 @@ type Config struct {
 	DetectorGeneration string
 	// OnLocalNotice is invoked only for newly produced findings, never ingress.
 	// It must admit work without blocking packet processing.
-	OnLocalNotice           func(events.NoticeEvent) error
-	DisableDNSNotices       bool
-	DNSNoticeAuthority      func() bool
-	Dispatcher              *events.Dispatcher
-	Flow                    flowid.Config
-	Connections             conntrack.Config
-	Files                   fileanalysis.Config
-	IncludeHTTPHeaders      bool
-	HTTP                    *HTTPConfig
-	DNS                     *DNSConfig
-	IncludeEmailBodyPreview bool
-	Now                     func() time.Time
-	ExpiryInterval          time.Duration
+	OnLocalNotice            func(events.NoticeEvent) error
+	DisableDNSNotices        bool
+	DNSNoticeAuthority       func() bool
+	Dispatcher               *events.Dispatcher
+	Flow                     flowid.Config
+	Connections              conntrack.Config
+	Files                    fileanalysis.Config
+	IncludeHTTPHeaders       bool
+	HTTP                     *HTTPConfig
+	DNS                      *DNSConfig
+	IncludeEmailBodyPreview  bool
+	EmailBodyPreviewMaxBytes int // Zero keeps the existing file-analysis preview bound.
+	Now                      func() time.Time
+	ExpiryInterval           time.Duration
 	// MaxReassemblyStreams bounds actual bidirectional TCP connections in this
 	// runtime. Non-positive values inherit the resolved Connections.MaxFlows.
 	// At capacity, new connections are refused without flushing admitted ones.
@@ -150,6 +151,9 @@ type Runtime struct {
 }
 
 func New(cfg Config) (*Runtime, error) {
+	if cfg.EmailBodyPreviewMaxBytes < 0 {
+		return nil, fmt.Errorf("email body preview limit must be non-negative")
+	}
 	if cfg.Dispatcher == nil {
 		return nil, fmt.Errorf("event analysis dispatcher is required")
 	}

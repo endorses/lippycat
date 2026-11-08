@@ -1,6 +1,7 @@
 package capture
 
 import (
+	"github.com/endorses/lippycat/internal/pkg/packetview"
 	"math"
 	"unsafe"
 )
@@ -21,6 +22,15 @@ func AncillaryCaptureStampBytes(items []any) (uint64, bool) {
 				return 0, false
 			}
 			size += uint64(text)
+		case originalRecordStamp:
+			retained, ok := RetainedOriginalRecordSize(stamp.record)
+			size = uint64(unsafe.Sizeof(stamp))
+			if !ok || retained > math.MaxUint64-size {
+				return 0, false
+			}
+			size += retained
+		case packetview.StatusStamp:
+			size = uint64(unsafe.Sizeof(stamp))
 		case capturePolicyStamp:
 			size = uint64(unsafe.Sizeof(stamp))
 		case liveInterfaceIndex:

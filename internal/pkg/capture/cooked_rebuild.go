@@ -2,6 +2,7 @@ package capture
 
 import (
 	"bytes"
+	"github.com/endorses/lippycat/internal/pkg/packetview"
 
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/google/gopacket"
@@ -71,7 +72,7 @@ func rebuildCookedPacket(original gopacket.Packet, ip gopacket.SerializableLayer
 		return original
 	}
 	copy(header, prefix)
-	packet := gopacket.NewPacket(buffer.Bytes(), linkType, gopacket.Default)
+	packet := packetview.DecodeOuter(buffer.Bytes(), linkType).Packet
 	if metadata := original.Metadata(); metadata != nil {
 		packet.Metadata().Timestamp = metadata.Timestamp
 		packet.Metadata().InterfaceIndex = metadata.InterfaceIndex

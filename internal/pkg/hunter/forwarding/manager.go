@@ -1085,7 +1085,10 @@ func (m *Manager) sendBatch(batch *pipeline.PacketBatch) bool {
 	if err == nil {
 		err = packetwire.ValidateBatchLinkTypes(wireBatch, packetwire.PeerLinkTypeBits(stream))
 	}
-	if errors.Is(err, packetwire.ErrWideLinkTypeUnsupported) {
+	if err == nil {
+		err = packetwire.ValidateBatchPacketViews(wireBatch, packetwire.PeerPacketViewProfile(stream))
+	}
+	if errors.Is(err, packetwire.ErrWideLinkTypeUnsupported) || errors.Is(err, packetwire.ErrPacketViewUnsupported) {
 		logger.Warn("Discarding packet batch unsupported by raw peer", "error", err, "sequence", batch.Sequence)
 		m.statsCollector.IncrementDropped(uint64(len(batch.Packets)))
 		// Best-effort rejection is local to this batch. The stream remains

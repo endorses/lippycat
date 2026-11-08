@@ -2,7 +2,23 @@
 // finalized capture datasets, independent of presentation and packet analysis.
 package offline
 
-import "github.com/endorses/lippycat/internal/pkg/types"
+import (
+	"github.com/endorses/lippycat/internal/pkg/packetview"
+	"github.com/endorses/lippycat/internal/pkg/types"
+)
+
+// PacketViewRecipe snapshots bounded replay metadata without retaining raw bytes.
+func PacketViewRecipe(p types.PacketDisplay) *packetview.Recipe {
+	if p.Original != nil {
+		r := p.Original.Recipe()
+		return &r
+	}
+	if p.ViewRecipe != nil {
+		r := p.ViewRecipe.Clone()
+		return &r
+	}
+	return nil
+}
 
 // Summary is an immutable filter projection of a finalized logical packet. It
 // owns its metadata and contains no raw bytes, bodies, headers, or full answers.
@@ -17,7 +33,7 @@ type Summary struct {
 // Call only after deferred analyzer metadata updates have been finalized.
 func NewSummary(id PacketID, p types.PacketDisplay) Summary {
 	s := Summary{ID: id, packet: types.PacketDisplay{
-		Timestamp: p.Timestamp, SrcIP: p.SrcIP, DstIP: p.DstIP,
+		ViewRecipe: PacketViewRecipe(p), Timestamp: p.Timestamp, SrcIP: p.SrcIP, DstIP: p.DstIP,
 		SrcPort: p.SrcPort, DstPort: p.DstPort, Protocol: p.Protocol,
 		Transport: p.Transport, Length: p.Length, Info: p.Info,
 		NodeID: p.NodeID, Interface: p.Interface, LinkType: p.LinkType,
@@ -62,6 +78,7 @@ func (s Summary) RecordType() string                  { return s.packet.RecordTy
 // Metadata and raw bytes belong to Detail; this value cannot mutate the summary.
 func (s Summary) DisplayFields() types.PacketDisplay {
 	p := s.packet
+	p.ViewRecipe = PacketViewRecipe(p)
 	p.VoIPData, p.DNSData, p.TLSData, p.HTTPData, p.EmailData = nil, nil, nil, nil, nil
 	return p
 }

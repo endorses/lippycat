@@ -33,6 +33,7 @@ type ProcessorInfo struct {
 	mu sync.Mutex
 
 	RawLinkTypeBits         uint32
+	PacketViewProfile       uint32
 	PacketGeneration        uint64
 	ForwardingMode          management.ForwardingMode
 	EventAPIMajor           uint32
@@ -61,6 +62,7 @@ type ForwardingContract struct {
 	LossReportGeneration      []byte
 	LossReportPeerFingerprint []byte
 	RawLinkTypeBits           uint32
+	PacketViewProfile         uint32
 	PacketGeneration          uint64
 	Mode                      management.ForwardingMode
 	EventAPIMajor             uint32
@@ -82,6 +84,7 @@ func (p *ProcessorInfo) GetForwardingContract() ForwardingContract {
 	defer p.mu.Unlock()
 	return ForwardingContract{
 		RawLinkTypeBits:         p.RawLinkTypeBits,
+		PacketViewProfile:       p.PacketViewProfile,
 		PacketGeneration:        p.PacketGeneration,
 		Mode:                    p.ForwardingMode,
 		EventAPIMajor:           p.EventAPIMajor,
@@ -196,6 +199,11 @@ func (m *Manager) Register(processorID, listenAddress, version string, contracts
 		return err
 	}
 	contract.RawLinkTypeBits = bits
+	profile, err := packetwire.NormalizePacketViewProfile(contract.PacketViewProfile)
+	if err != nil {
+		return err
+	}
+	contract.PacketViewProfile = profile
 
 	// Check if already registered
 	if existing, exists := m.downstreams[processorID]; exists {
@@ -211,6 +219,7 @@ func (m *Manager) Register(processorID, listenAddress, version string, contracts
 		existing.lossReportGeneration = append([]byte(nil), contract.LossReportGeneration...)
 		existing.lossReportPeerFingerprint = append([]byte(nil), contract.LossReportPeerFingerprint...)
 		existing.RawLinkTypeBits = contract.RawLinkTypeBits
+		existing.PacketViewProfile = contract.PacketViewProfile
 		existing.ForwardingMode = contract.Mode
 		existing.EventAPIMajor = contract.EventAPIMajor
 		existing.EventKinds = append(existing.EventKinds[:0], contract.EventKinds...)
@@ -280,6 +289,7 @@ func (m *Manager) Register(processorID, listenAddress, version string, contracts
 	proc := &ProcessorInfo{
 		lossReportVersion: contract.LossReportVersion, lossReportGeneration: append([]byte(nil), contract.LossReportGeneration...), lossReportPeerFingerprint: append([]byte(nil), contract.LossReportPeerFingerprint...),
 		RawLinkTypeBits:         contract.RawLinkTypeBits,
+		PacketViewProfile:       contract.PacketViewProfile,
 		PacketGeneration:        1,
 		ProcessorID:             processorID,
 		ListenAddress:           listenAddress,

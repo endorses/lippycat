@@ -15,13 +15,15 @@ import (
 
 	"github.com/endorses/lippycat/internal/pkg/capture/pcaptypes"
 	"github.com/endorses/lippycat/internal/pkg/offline"
+	"github.com/endorses/lippycat/internal/pkg/packetview"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 )
 
-const offlineSortKeyBytes = 64
+const offlineSortKeyBytes = 256
+const offlineSortViewChecksumOffset = 248
 const offlineSortRunKeys = 4096
-const offlineSortKeyVersion = 2
+const offlineSortKeyVersion = 3
 
 // OfflineSortProgress describes preprocessing before stateful packet analysis.
 // BytesScanned counts normalized packet bytes, not compressed source bytes.
@@ -80,7 +82,8 @@ func (k offlineSortKey) less(other offlineSortKey) bool {
 // then externally sorts logical packets before delivering any to the analyzer.
 // The strict streaming reader remains available through RunOfflineOrderedStream.
 // Ordering uses timestamp, source argument, then original logical sequence.
-// Memory is bounded by 4096 fixed-size keys, fixed I/O buffers and one packet;
+// Memory is bounded by 4096 fixed-size keys, fixed I/O buffers and one
+// bounded original/analysis packet pair;
 // all temporary disk bytes share Storage's active/replacement dataset budget.
 // A non-nil cleanup result owns a failed scratch cleanup and must be retried.
 func RunOfflineSortedStream(ctx context.Context, devices []pcaptypes.PcapInterface, filter string,
@@ -124,6 +127,7 @@ func RunOfflineSortedStream(ctx context.Context, devices []pcaptypes.PcapInterfa
 	}
 	report(true)
 	keys := make([]offlineSortKey, 0, offlineSortRunKeys)
+	var rawBytes uint64
 	writer := bufio.NewWriterSize(input, 64<<10)
 	flushRun := func() error {
 		sort.Slice(keys, func(i, j int) bool { return keys[i].less(keys[j]) })
@@ -166,7 +170,7 @@ func RunOfflineSortedStream(ctx context.Context, devices []pcaptypes.PcapInterfa
 				binary.LittleEndian.PutUint32(key[8:], uint32(ci.Timestamp.Nanosecond()))
 				binary.LittleEndian.PutUint32(key[12:], packet.SourceIndex)
 				binary.LittleEndian.PutUint64(key[16:], packet.SourceSequence)
-				binary.LittleEndian.PutUint64(key[24:], state.BytesScanned)
+				binary.LittleEndian.PutUint64(key[24:], rawBytes)
 				binary.LittleEndian.PutUint32(key[32:], uint32(len(data)))
 				binary.LittleEndian.PutUint32(key[36:], uint32(ci.CaptureLength))
 				binary.LittleEndian.PutUint32(key[40:], uint32(ci.Length))
@@ -176,9 +180,29 @@ func RunOfflineSortedStream(ctx context.Context, devices []pcaptypes.PcapInterfa
 				}
 				binary.LittleEndian.PutUint32(key[52:], crc32.ChecksumIEEE(data))
 				binary.LittleEndian.PutUint32(key[56:], crc32.ChecksumIEEE(key[:56]))
+
+				record := packet.OriginalRecord()
+				extra := uint64(0)
+				if record != nil {
+					extra = uint64(len(record.Data()))
+				}
+				if rawBytes > math.MaxInt64-uint64(len(data))-extra {
+					return errors.New("offline ordering raw stream exceeds addressable file size")
+				}
+				if err := key.setOriginal(record, rawBytes+uint64(len(data))); err != nil {
+					return err
+				}
 				if _, e := raw.Write(data); e != nil {
 					return e
 				}
+				rawBytes += uint64(len(data))
+				if record != nil {
+					if _, e := raw.Write(record.Data()); e != nil {
+						return e
+					}
+					rawBytes += uint64(len(record.Data()))
+				}
+				binary.LittleEndian.PutUint32(key[offlineSortViewChecksumOffset:], crc32.ChecksumIEEE(key[:offlineSortViewChecksumOffset]))
 				keys = append(keys, key)
 				state.LogicalPackets++
 				state.BytesScanned += uint64(len(data))
@@ -226,7 +250,7 @@ func RunOfflineSortedStream(ctx context.Context, devices []pcaptypes.PcapInterfa
 	}
 	state.Phase = "Replaying"
 	report(true)
-	return nil, replayOfflineSorted(ctx, devices, raw, input, state.LogicalPackets, state.BytesScanned, processor)
+	return nil, replayOfflineSorted(ctx, devices, raw, input, state.LogicalPackets, rawBytes, processor)
 }
 
 func mergeOfflineSortRuns(ctx context.Context, input *offline.ScratchFile, output io.Writer, start, mid, end uint64, progress func()) error {
@@ -291,6 +315,10 @@ func replayOfflineSorted(parent context.Context, devices []pcaptypes.PcapInterfa
 			if _, err := io.ReadFull(reader, key[:]); err != nil {
 				return fmt.Errorf("read offline ordering index: %w", err)
 			}
+
+			if crc32.ChecksumIEEE(key[:offlineSortViewChecksumOffset]) != binary.LittleEndian.Uint32(key[offlineSortViewChecksumOffset:]) {
+				return errors.New("offline ordering view metadata checksum mismatch")
+			}
 			if crc32.ChecksumIEEE(key[:56]) != binary.LittleEndian.Uint32(key[56:]) {
 				return errors.New("offline ordering index checksum mismatch")
 			}
@@ -310,12 +338,15 @@ func replayOfflineSorted(parent context.Context, devices []pcaptypes.PcapInterfa
 			if crc32.ChecksumIEEE(data) != binary.LittleEndian.Uint32(key[52:]) {
 				return errors.New("offline ordering packet checksum mismatch")
 			}
-			packet := gopacket.NewPacket(data, link, gopacket.DecodeOptions{NoCopy: true, DecodeStreamsAsDatagrams: true})
+			packet := packetview.Decode(data, link).Packet
 			packet.Metadata().CaptureInfo = gopacket.CaptureInfo{
 				Timestamp:     time.Unix(int64(binary.LittleEndian.Uint64(key[:8])), int64(binary.LittleEndian.Uint32(key[8:]))).UTC(),
 				CaptureLength: int(binary.LittleEndian.Uint32(key[36:])), Length: int(binary.LittleEndian.Uint32(key[40:])), InterfaceIndex: int(binary.LittleEndian.Uint32(key[44:])),
 			}
 			info := PacketInfo{Packet: packet, LinkType: link, Interface: filepath.Base(devices[source].Name()), SourcePath: devices[source].Name(), SourceIndex: source, SourceSequence: binary.LittleEndian.Uint64(key[16:]), SourceInterfaceID: binary.LittleEndian.Uint32(key[44:])}
+			if err := key.restoreOriginal(&info, raw, rawBytes); err != nil {
+				return err
+			}
 			observePacket(&info)
 			select {
 			case <-ctx.Done():

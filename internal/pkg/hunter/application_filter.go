@@ -20,6 +20,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/gpuaccel"
 	"github.com/endorses/lippycat/internal/pkg/hunter/filter"
 	"github.com/endorses/lippycat/internal/pkg/logger"
+	"github.com/endorses/lippycat/internal/pkg/packetview"
 	"github.com/endorses/lippycat/internal/pkg/phonematcher"
 	"github.com/endorses/lippycat/internal/pkg/tls"
 	"github.com/endorses/lippycat/internal/pkg/voip"
@@ -760,7 +761,7 @@ func (af *ApplicationFilter) matchPacketLocked(packet gopacket.Packet, scope pac
 			return true, nil
 		}
 	}
-	if scope == packetMatchMedia {
+	if scope == packetMatchMedia || packetview.StatusOf(packet) != packetview.Terminal {
 		return len(matchedFilterIDs) > 0, matchedFilterIDs
 	}
 

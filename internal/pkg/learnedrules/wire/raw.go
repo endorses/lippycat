@@ -49,6 +49,7 @@ type PacketStream struct {
 	data.DataService_StreamPacketsClient
 	versions []uint32
 	bits     uint32
+	profile  uint32
 	widthErr error
 }
 
@@ -58,15 +59,24 @@ func NewPacketStream(stream data.DataService_StreamPacketsClient, versions []uin
 		bits = selected[0]
 	}
 	bits, err := packetwire.NormalizeLinkTypeBits(bits)
-	return &PacketStream{DataService_StreamPacketsClient: stream, versions: AcceptEvidenceVersions(versions), bits: bits, widthErr: err}
+	var profile uint32
+	if len(selected) > 1 {
+		profile = selected[1]
+	}
+	profile, profileErr := packetwire.NormalizePacketViewProfile(profile)
+	if err == nil {
+		err = profileErr
+	}
+	return &PacketStream{DataService_StreamPacketsClient: stream, versions: AcceptEvidenceVersions(versions), bits: bits, profile: profile, widthErr: err}
 }
-func (s *PacketStream) RawLinkTypeBits() uint32 { return s.bits }
+func (s *PacketStream) RawLinkTypeBits() uint32   { return s.bits }
+func (s *PacketStream) PacketViewProfile() uint32 { return s.profile }
 func (s *PacketStream) Recv() (*data.StreamControl, error) {
 	if s.widthErr != nil {
 		return nil, s.widthErr
 	}
 	control, err := s.DataService_StreamPacketsClient.Recv()
-	if err == nil && (control == nil || control.RawLinkTypeBits != 0) {
+	if err == nil && (control == nil || control.RawLinkTypeBits != 0 || control.PacketViewProfile != 0) {
 		return nil, errors.New("raw link-type negotiation changed after readiness")
 	}
 	return control, err
@@ -79,6 +89,9 @@ func (s *PacketStream) Send(batch *data.PacketBatch) error {
 		return s.widthErr
 	}
 	if err := packetwire.ValidateBatchLinkTypes(batch, s.bits); err != nil {
+		return err
+	}
+	if err := packetwire.ValidateBatchPacketViews(batch, s.profile); err != nil {
 		return err
 	}
 	if err := ValidateBatchEvidence(batch, s.versions); err != nil {

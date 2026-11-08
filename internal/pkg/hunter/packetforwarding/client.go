@@ -25,24 +25,25 @@ type Stream struct {
 	backlogThrough   uint64
 	historicalSource bool
 	data.ReliablePacketService_StreamReliablePacketsClient
-	spool            *packetspool.Spool
-	counters         *DeliveryCounters
-	identity         *data.RawPacketIdentity
-	verifier         *packetreceipt.Verifier
-	mu               sync.Mutex
-	expected         *data.PacketBatch
-	losses           *data.ReliablePacketMessage
-	lossSnapshot     packetspool.LossCoverage
-	acked            uint64
-	lossAcked        uint64
-	lastBatchReceipt *data.RawPacketReceipt
-	lastLossReceipt  *data.RawPacketReceipt
-	changed          chan struct{}
-	ready            bool
-	flow             data.FlowControl
-	evidenceVersions []uint32
-	rawLinkTypeBits  uint32
-	cancel           context.CancelFunc
+	spool             *packetspool.Spool
+	counters          *DeliveryCounters
+	identity          *data.RawPacketIdentity
+	verifier          *packetreceipt.Verifier
+	mu                sync.Mutex
+	expected          *data.PacketBatch
+	losses            *data.ReliablePacketMessage
+	lossSnapshot      packetspool.LossCoverage
+	acked             uint64
+	lossAcked         uint64
+	lastBatchReceipt  *data.RawPacketReceipt
+	lastLossReceipt   *data.RawPacketReceipt
+	changed           chan struct{}
+	ready             bool
+	flow              data.FlowControl
+	evidenceVersions  []uint32
+	rawLinkTypeBits   uint32
+	packetViewProfile uint32
+	cancel            context.CancelFunc
 }
 
 func Open(ctx context.Context, conn grpc.ClientConnInterface, spool *packetspool.Spool, verifier *packetreceipt.Verifier) (*Stream, error) {
@@ -92,8 +93,11 @@ func (s *Stream) Send(batch *data.PacketBatch) error {
 	if err := packetwire.ValidateBatchLinkTypes(batch, s.RawLinkTypeBits()); err != nil {
 		return err
 	}
+	if err := packetwire.ValidateBatchPacketViews(batch, s.PacketViewProfile()); err != nil {
+		return err
+	}
 	if batch.Sequence == 0 && len(batch.Packets) == 0 {
-		return s.ReliablePacketService_StreamReliablePacketsClient.Send(&data.ReliablePacketMessage{ProtocolVersion: 1, Identity: s.identity, LearnedEvidenceVersions: []uint32{learnedwire.EvidenceVersion}, RawLinkTypeBits: packetwire.FullLinkTypeBits})
+		return s.ReliablePacketService_StreamReliablePacketsClient.Send(&data.ReliablePacketMessage{ProtocolVersion: 1, Identity: s.identity, LearnedEvidenceVersions: []uint32{learnedwire.EvidenceVersion}, RawLinkTypeBits: packetwire.FullLinkTypeBits, PacketViewProfile: packetwire.OriginalPacketViewProfile})
 	}
 	if batch.HunterId != s.identity.SourceId || batch.ProducerSessionId != s.identity.ProducerSessionId || batch.CaptureEpoch != s.identity.CaptureEpoch {
 		return errors.New("durable raw batch producer identity mismatch")
@@ -130,11 +134,11 @@ func (s *Stream) Recv() (*data.StreamControl, error) {
 		if ctrl.AckSequence != 0 && (receipt == nil || ctrl.AckSequence != receipt.Sequence) {
 			return nil, errors.New("unsigned or inconsistent durable raw ACK")
 		}
-		if len(ctrl.LearnedEvidenceVersions) != 0 || ctrl.RawLinkTypeBits != 0 {
+		if len(ctrl.LearnedEvidenceVersions) != 0 || ctrl.RawLinkTypeBits != 0 || ctrl.PacketViewProfile != 0 {
 			return nil, errors.New("durable raw evidence negotiation must use envelope")
 		}
 	}
-	if s.ready && (len(control.LearnedEvidenceVersions) != 0 || control.RawLinkTypeBits != 0) {
+	if s.ready && (len(control.LearnedEvidenceVersions) != 0 || control.RawLinkTypeBits != 0 || control.PacketViewProfile != 0) {
 		return nil, errors.New("durable raw evidence negotiation changed after readiness")
 	}
 	result := &data.StreamControl{FlowControl: s.flow}
@@ -146,6 +150,10 @@ func (s *Stream) Recv() (*data.StreamControl, error) {
 		if err != nil {
 			return nil, err
 		}
+		profile, err := packetwire.ValidatePacketViewSelection(packetwire.OriginalPacketViewProfile, control.PacketViewProfile)
+		if err != nil {
+			return nil, err
+		}
 		if receipt != nil {
 			if err := s.verifier.Verify(receipt, s.identity, nil); err != nil {
 				return nil, err
@@ -154,6 +162,8 @@ func (s *Stream) Recv() (*data.StreamControl, error) {
 				return nil, errors.New("invalid durable raw stream readiness")
 			}
 		}
+		s.packetViewProfile = profile
+		result.PacketViewProfile = profile
 		s.rawLinkTypeBits = bits
 		result.RawLinkTypeBits = control.RawLinkTypeBits
 		s.ready = true
@@ -354,4 +364,11 @@ func (s *Stream) RawLinkTypeBits() uint32 {
 		return packetwire.LegacyLinkTypeBits
 	}
 	return s.rawLinkTypeBits
+}
+
+// PacketViewProfile is fixed by the accepted readiness reply for this stream.
+func (s *Stream) PacketViewProfile() uint32 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.packetViewProfile
 }

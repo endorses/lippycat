@@ -3,7 +3,6 @@ package capture
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -182,10 +181,11 @@ func TestOfflineLocatorKeyRoundTrip(t *testing.T) {
 			if err = k.validate(1); err != nil {
 				return err
 			}
-			again := k.packet(p.Packet.Data(), s.devices)
-			if fmt.Sprint(p.Provenance) != fmt.Sprint(again.Provenance) {
-				return errors.New("provenance roundtrip mismatch")
+			again, err := k.packetWithOriginal(p.Packet.Data(), p.OriginalRecord().Data(), s.devices, nil)
+			if err != nil {
+				return err
 			}
+			require.Equal(t, p.Provenance, again.Provenance, "provenance roundtrip")
 		}
 		return nil
 	}))

@@ -217,8 +217,12 @@ func (p *Processor) StreamReliablePackets(stream data.ReliablePacketService_Stre
 	if _, err := packetwire.NormalizeLinkTypeBits(open.RawLinkTypeBits); err != nil {
 		return status.Error(codes.InvalidArgument, err.Error())
 	}
+	if _, err := packetwire.NormalizePacketViewProfile(open.PacketViewProfile); err != nil {
+		return status.Error(codes.InvalidArgument, err.Error())
+	}
 	id := open.Identity
 	registeredBits := packetwire.LegacyLinkTypeBits
+	var registeredProfile uint32
 	var contract *hunter.PacketStreamContract
 	var relayGeneration uint64
 	var relayRegistration *downstream.ProcessorInfo
@@ -232,6 +236,7 @@ func (p *Processor) StreamReliablePackets(stream data.ReliablePacketService_Stre
 			return status.Error(codes.FailedPrecondition, "reliable raw stream requires packet-mode registration")
 		}
 		registeredBits = contract.RawLinkTypeBits()
+		registeredProfile = contract.PacketViewProfile()
 	} else if !p.reliableRelayAuthorized(stream.Context(), open.RelayId, id.SourceId) {
 		return status.Error(codes.PermissionDenied, "reliable raw relay origin delegation rejected")
 	} else {
@@ -243,8 +248,13 @@ func (p *Processor) StreamReliablePackets(stream data.ReliablePacketService_Stre
 		relayContract := registered.GetForwardingContract()
 		relayGeneration = relayContract.PacketGeneration
 		registeredBits = relayContract.RawLinkTypeBits
+		registeredProfile = relayContract.PacketViewProfile
 	}
 	bits, err := packetwire.NegotiateLinkTypeBits(open.RawLinkTypeBits, registeredBits, packetwire.FullLinkTypeBits)
+	if err != nil {
+		return status.Error(codes.InvalidArgument, err.Error())
+	}
+	profile, err := packetwire.NegotiatePacketViewProfile(open.PacketViewProfile, registeredProfile, packetwire.OriginalPacketViewProfile)
 	if err != nil {
 		return status.Error(codes.InvalidArgument, err.Error())
 	}
@@ -258,7 +268,7 @@ func (p *Processor) StreamReliablePackets(stream data.ReliablePacketService_Stre
 	// Central scope traverses relays without claiming local custody. Only the
 	// configured destination can sign the receipt that retires origin data.
 	if id.AckScope == "central" && (p.packetCustody == nil || p.config.PacketCustody.Store.DestinationID != id.DestinationId) {
-		return p.proxyReliablePackets(stream, open, validateGeneration, bits)
+		return p.proxyReliablePackets(stream, open, validateGeneration, bits, profile)
 	}
 	if p.packetCustody == nil || p.config.PacketCustody.Store.DestinationID != id.DestinationId {
 		return status.Error(codes.FailedPrecondition, "requested durable raw destination unavailable")
@@ -271,7 +281,7 @@ func (p *Processor) StreamReliablePackets(stream data.ReliablePacketService_Stre
 	if err := p.packetCustody.signer.Sign(ready); err != nil {
 		return status.Error(codes.Internal, "raw receipt signing unavailable")
 	}
-	if err := stream.Send(&data.ReliablePacketControl{ProtocolVersion: 1, Identity: id, Receipt: ready, RawLinkTypeBits: packetwire.WireLinkTypeSelection(open.RawLinkTypeBits, bits), LearnedEvidenceVersions: learnedEvidenceVersions, Control: &data.StreamControl{FlowControl: p.flowController.Determine()}}); err != nil {
+	if err := stream.Send(&data.ReliablePacketControl{ProtocolVersion: 1, Identity: id, Receipt: ready, RawLinkTypeBits: packetwire.WireLinkTypeSelection(open.RawLinkTypeBits, bits), PacketViewProfile: profile, LearnedEvidenceVersions: learnedEvidenceVersions, Control: &data.StreamControl{FlowControl: p.flowController.Determine()}}); err != nil {
 		return err
 	}
 	for {
@@ -282,7 +292,7 @@ func (p *Processor) StreamReliablePackets(stream data.ReliablePacketService_Stre
 		if err != nil {
 			return err
 		}
-		if message.ProtocolVersion != 1 || !proto.Equal(message.Identity, id) || message.RelayId != open.RelayId || message.RawLinkTypeBits != 0 {
+		if message.ProtocolVersion != 1 || !proto.Equal(message.Identity, id) || message.RelayId != open.RelayId || message.RawLinkTypeBits != 0 || message.PacketViewProfile != 0 {
 			return status.Error(codes.InvalidArgument, "reliable raw stream contract changed")
 		}
 		if !validateGeneration() {
@@ -296,6 +306,9 @@ func (p *Processor) StreamReliablePackets(stream data.ReliablePacketService_Stre
 		}
 		if message.Batch != nil {
 			if err := packetwire.ValidateBatchLinkTypes(message.Batch, bits); err != nil {
+				return status.Error(codes.FailedPrecondition, err.Error())
+			}
+			if err := packetwire.ValidateBatchPacketViews(message.Batch, profile); err != nil {
 				return status.Error(codes.FailedPrecondition, err.Error())
 			}
 			if err := learnedwire.ValidateBatchEvidence(message.Batch, p.acceptLearnedEvidenceVersions(learnedEvidenceVersions)); err != nil {
@@ -354,6 +367,10 @@ func (p *Processor) proxyReliablePackets(stream data.ReliablePacketService_Strea
 	if len(limits) > 0 {
 		limit = limits[0]
 	}
+	var profileLimit uint32
+	if len(limits) > 1 {
+		profileLimit = limits[1]
+	}
 	if p.upstreamManager == nil {
 		return status.Error(codes.FailedPrecondition, "central receipt route unavailable")
 	}
@@ -369,6 +386,7 @@ func (p *Processor) proxyReliablePackets(stream data.ReliablePacketService_Strea
 	message := proto.Clone(open).(*data.ReliablePacketMessage)
 	message.RelayId = p.config.ProcessorID
 	message.RawLinkTypeBits = packetwire.WireLinkTypeSelection(open.RawLinkTypeBits, limit)
+	message.PacketViewProfile = profileLimit
 	if err := upstream.Send(message); err != nil {
 		return err
 	}
@@ -376,7 +394,7 @@ func (p *Processor) proxyReliablePackets(stream data.ReliablePacketService_Strea
 	if err != nil {
 		return err
 	}
-	if ready == nil || ready.ProtocolVersion != packetreceipt.ProtocolVersion || !proto.Equal(ready.Identity, open.Identity) || len(ready.ProtoReflect().GetUnknown()) != 0 || ready.Control != nil && (ready.Control.RawLinkTypeBits != 0 || len(ready.Control.ProtoReflect().GetUnknown()) != 0) {
+	if ready == nil || ready.ProtocolVersion != packetreceipt.ProtocolVersion || !proto.Equal(ready.Identity, open.Identity) || len(ready.ProtoReflect().GetUnknown()) != 0 || ready.Control != nil && (ready.Control.RawLinkTypeBits != 0 || ready.Control.PacketViewProfile != 0 || len(ready.Control.ProtoReflect().GetUnknown()) != 0) {
 		return status.Error(codes.FailedPrecondition, "invalid upstream reliable readiness")
 	}
 	bits, err := packetwire.ValidateLinkTypeSelection(message.RawLinkTypeBits, ready.RawLinkTypeBits)
@@ -387,8 +405,17 @@ func (p *Processor) proxyReliablePackets(stream data.ReliablePacketService_Strea
 	if err != nil {
 		return status.Error(codes.FailedPrecondition, err.Error())
 	}
+	profile, err := packetwire.ValidatePacketViewSelection(message.PacketViewProfile, ready.PacketViewProfile)
+	if err != nil {
+		return status.Error(codes.FailedPrecondition, err.Error())
+	}
+	profile, err = packetwire.NegotiatePacketViewProfile(profile, profileLimit, packetwire.PeerPacketViewProfile(upstream))
+	if err != nil {
+		return status.Error(codes.FailedPrecondition, err.Error())
+	}
 	ready = proto.Clone(ready).(*data.ReliablePacketControl)
 	ready.RawLinkTypeBits = packetwire.WireLinkTypeSelection(open.RawLinkTypeBits, bits)
+	ready.PacketViewProfile = profile
 	learnedEvidenceVersions := learnedwire.AcceptEvidenceVersions(ready.LearnedEvidenceVersions)
 	if len(learnedwire.AcceptEvidenceVersions(open.LearnedEvidenceVersions)) == 0 {
 		learnedEvidenceVersions = nil
@@ -405,7 +432,7 @@ func (p *Processor) proxyReliablePackets(stream data.ReliablePacketService_Strea
 		if err != nil {
 			return err
 		}
-		if message.ProtocolVersion != 1 || !proto.Equal(message.Identity, open.Identity) || message.RelayId != open.RelayId || message.RawLinkTypeBits != 0 {
+		if message.ProtocolVersion != 1 || !proto.Equal(message.Identity, open.Identity) || message.RelayId != open.RelayId || message.RawLinkTypeBits != 0 || message.PacketViewProfile != 0 {
 			return status.Error(codes.InvalidArgument, "raw relay stream contract changed")
 		}
 		if !validateGeneration() {
@@ -416,6 +443,9 @@ func (p *Processor) proxyReliablePackets(stream data.ReliablePacketService_Strea
 		}
 		if message.Batch != nil {
 			if err := packetwire.ValidateBatchLinkTypes(message.Batch, bits); err != nil {
+				return status.Error(codes.FailedPrecondition, err.Error())
+			}
+			if err := packetwire.ValidateBatchPacketViews(message.Batch, profile); err != nil {
 				return status.Error(codes.FailedPrecondition, err.Error())
 			}
 			if err := learnedwire.ValidateBatchEvidence(message.Batch, learnedEvidenceVersions); err != nil {
@@ -430,6 +460,9 @@ func (p *Processor) proxyReliablePackets(stream data.ReliablePacketService_Strea
 		receipt, err := upstream.Recv()
 		if err != nil {
 			return err
+		}
+		if receipt == nil || receipt.PacketViewProfile != 0 || receipt.Control != nil && receipt.Control.PacketViewProfile != 0 {
+			return status.Error(codes.FailedPrecondition, "upstream packet view negotiation changed after readiness")
 		}
 		if !proto.Equal(receipt.Identity, open.Identity) {
 			return fmt.Errorf("central raw receipt route identity mismatch")

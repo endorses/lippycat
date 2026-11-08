@@ -73,7 +73,10 @@ func (s *LocalSource) learnedPacket(info capture.PacketInfo) (*policyCapture, er
 	if runtime == nil {
 		return nil, nil
 	}
-	packet := convertPacketInfo(info)
+	packet, err := convertPacketInfoChecked(info)
+	if err != nil {
+		return nil, err
+	}
 	packet.Metadata = protocolmeta.Enrich(info.Packet, packet.Metadata, s.config.IncludeHTTPHeaders)
 	envelope, err := s.normalizeObservedLocalPacket(packet, info)
 	if err != nil {
@@ -81,7 +84,7 @@ func (s *LocalSource) learnedPacket(info capture.PacketInfo) (*policyCapture, er
 	}
 	selected, err := captureadapter.Select(runtime, envelope)
 	if err != nil {
-		return s.independentLearnedFallback(info, filter), nil
+		return s.independentLearnedFallback(info, filter)
 	}
 	if !selected {
 		return nil, nil
@@ -147,19 +150,22 @@ func (s *LocalSource) learnedPacket(info capture.PacketInfo) (*policyCapture, er
 	return &policyCapture{packet: packet, observed: info, envelope: envelope, check: valid, signedCapturePolicy: capturedPolicy}, nil
 }
 
-func (s *LocalSource) independentLearnedFallback(info capture.PacketInfo, filter ApplicationFilter) *policyCapture {
+func (s *LocalSource) independentLearnedFallback(info capture.PacketInfo, filter ApplicationFilter) (*policyCapture, error) {
 	if filter == nil {
-		return &policyCapture{check: func(*pipeline.PacketEnvelope) bool { return false }}
+		return &policyCapture{check: func(*pipeline.PacketEnvelope) bool { return false }}, nil
 	}
 	matched, ids := filter.MatchPacketWithIDs(info.Packet)
 	if !matched {
-		return &policyCapture{check: func(*pipeline.PacketEnvelope) bool { return false }}
+		return &policyCapture{check: func(*pipeline.PacketEnvelope) bool { return false }}, nil
 	}
-	packet := convertPacketInfo(info)
+	packet, err := convertPacketInfoChecked(info)
+	if err != nil {
+		return nil, err
+	}
 	packet.DirectMatchedFilterIds = composeFilterIDs(ids, nil)
 	packet.MatchedFilterIds = composeFilterIDs(ids, nil)
 	return &policyCapture{packet: packet, observed: info, check: func(*pipeline.PacketEnvelope) bool {
 		matched, _ := filter.MatchPacketWithIDs(info.Packet)
 		return matched
-	}}
+	}}, nil
 }

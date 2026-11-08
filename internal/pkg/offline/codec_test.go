@@ -19,6 +19,10 @@ import (
 )
 
 func filledValue(v reflect.Value) {
+	if v.Type() == recipeType {
+		v.Set(reflect.ValueOf(validCodecRecipe()))
+		return
+	}
 	if v.Type() == timestampType {
 		v.Set(reflect.ValueOf(time.Date(2400, 2, 29, 3, 4, 5, 123456789, time.UTC)))
 		return
@@ -215,12 +219,12 @@ func schemaShape(t reflect.Type, b *strings.Builder) {
 	}
 	b.WriteByte(']')
 }
-func TestCodecSchemaV8Shape(t *testing.T) {
-	require.EqualValues(t, 8, RecordSchemaVersion)
+func TestCodecSchemaV9Shape(t *testing.T) {
+	require.EqualValues(t, 9, RecordSchemaVersion)
 	var b strings.Builder
 	schemaShape(reflect.TypeOf(summaryWire{}), &b)
 	schemaShape(reflect.TypeOf(detailWire{}), &b)
-	require.Equal(t, "ffb8f52f2ed754656aff6eb2176164e527a331d951fab9f5503f1ee879726927", fmt.Sprintf("%x", sha256.Sum256([]byte(b.String()))), "Persisted field layout changed: explicitly version the schema before accepting the new shape")
+	require.Equal(t, "9bef3c3fc75d9825d2492f19f682e69d15fec8a1a72d45332e478e9bf6039771", fmt.Sprintf("%x", sha256.Sum256([]byte(b.String()))), "Persisted field layout changed: explicitly version the schema before accepting the new shape")
 }
 
 func TestCodecOmitsTransientCaptureIdentity(t *testing.T) {

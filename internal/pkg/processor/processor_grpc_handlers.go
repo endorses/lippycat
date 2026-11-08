@@ -115,6 +115,9 @@ func (p *Processor) StreamPackets(stream data.DataService_StreamPacketsServer) e
 			return status.Error(codes.FailedPrecondition, err.Error())
 		}
 
+		if err := packetwire.ValidateBatchPacketViews(batch, forwardingContract.PacketViewProfile()); err != nil {
+			return status.Error(codes.FailedPrecondition, err.Error())
+		}
 		if err := learnedwire.ValidateBatchEvidence(batch, p.acceptLearnedEvidenceVersions(learnedEvidenceVersions)); err != nil {
 			return status.Errorf(codes.FailedPrecondition, "packet evidence contract: %v", err)
 		}
@@ -143,6 +146,7 @@ func (p *Processor) StreamPackets(stream data.DataService_StreamPacketsServer) e
 
 		if first {
 			ack.RawLinkTypeBits = packetwire.WireLinkTypeSelection(forwardingContract.RawLinkTypeOffer(), forwardingContract.RawLinkTypeBits())
+			ack.PacketViewProfile = forwardingContract.PacketViewProfile()
 			first = false
 		}
 
@@ -180,6 +184,10 @@ func (p *Processor) RegisterHunter(ctx context.Context, req *management.HunterRe
 	if err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
+	profile, err := packetwire.NegotiatePacketViewProfile(req.PacketViewProfile, packetwire.OriginalPacketViewProfile)
+	if err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
 	mode, apiMajor, kinds, profileRevision, notice, err := p.negotiateEventForwarding(req.EventForwarding)
 	if err != nil {
 		return nil, status.Error(codes.FailedPrecondition, err.Error())
@@ -203,7 +211,7 @@ func (p *Processor) RegisterHunter(ctx context.Context, req *management.HunterRe
 		EventAPIMajor:           apiMajor,
 		EventKinds:              kinds,
 		SemanticProfileRevision: profileRevision,
-		RawLinkTypeBits:         bits, RawLinkTypeOffer: req.RawLinkTypeBits,
+		RawLinkTypeBits:         bits, RawLinkTypeOffer: req.RawLinkTypeBits, PacketViewProfile: profile,
 	})
 	if err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
@@ -227,6 +235,7 @@ func (p *Processor) RegisterHunter(ctx context.Context, req *management.HunterRe
 		HeartbeatGenerationVersion: registered.HeartbeatGenerationVersion(),
 		HeartbeatGeneration:        registered.HeartbeatGeneration(),
 		RawLinkTypeBits:            packetwire.WireLinkTypeSelection(req.RawLinkTypeBits, bits),
+		PacketViewProfile:          profile,
 		Accepted:                   true,
 		AssignedId:                 hunterID,
 		Filters:                    filters,
@@ -772,6 +781,10 @@ func (p *Processor) RegisterProcessor(ctx context.Context, req *management.Proce
 	if err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
+	profile, err := packetwire.NegotiatePacketViewProfile(req.PacketViewProfile, packetwire.OriginalPacketViewProfile)
+	if err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
 	mode, apiMajor, kinds, profileRevision, notice, negotiationErr := p.negotiateEventForwarding(req.EventForwarding)
 	if negotiationErr != nil {
 		return nil, status.Error(codes.FailedPrecondition, negotiationErr.Error())
@@ -825,7 +838,7 @@ func (p *Processor) RegisterProcessor(ctx context.Context, req *management.Proce
 	}
 	err = p.downstreamManager.Register(req.ProcessorId, req.ListenAddress, req.Version, downstream.ForwardingContract{
 		LossReportVersion: lossVersion, LossReportGeneration: lossGeneration, LossReportPeerFingerprint: lossPeerFingerprint(ctx),
-		Mode: mode, EventAPIMajor: apiMajor, EventKinds: kinds, SemanticProfileRevision: profileRevision, RawLinkTypeBits: bits,
+		Mode: mode, EventAPIMajor: apiMajor, EventKinds: kinds, SemanticProfileRevision: profileRevision, RawLinkTypeBits: bits, PacketViewProfile: profile,
 	})
 	if err != nil {
 		return &management.ProcessorRegistrationResponse{
@@ -899,6 +912,7 @@ func (p *Processor) RegisterProcessor(ctx context.Context, req *management.Proce
 		LossReportVersion:   lossVersion, LossReportGeneration: lossGeneration,
 		RawRelayVersion:        1,
 		RawLinkTypeBits:        packetwire.WireLinkTypeSelection(req.RawLinkTypeBits, bits),
+		PacketViewProfile:      profile,
 		AcceptedForwardingMode: mode, AcceptedEventApiMajor: apiMajor, AcceptedEventKinds: kinds, AcceptedSemanticProfileRevision: profileRevision, ForwardingNotice: notice,
 	}, nil
 }
@@ -1478,6 +1492,10 @@ func (p *Processor) SubscribePackets(req *data.SubscribeRequest, stream data.Dat
 	if err != nil {
 		return status.Error(codes.InvalidArgument, err.Error())
 	}
+	profile, err := packetwire.NegotiatePacketViewProfile(req.PacketViewProfile, packetwire.OriginalPacketViewProfile)
+	if err != nil {
+		return status.Error(codes.InvalidArgument, err.Error())
+	}
 	clientID := req.ClientId
 	if clientID == "" {
 		nextID := p.subscriberManager.NextID()
@@ -1583,6 +1601,10 @@ func (p *Processor) SubscribePackets(req *data.SubscribeRequest, stream data.Dat
 			}
 
 			if err := packetwire.ValidateBatchLinkTypes(batch, bits); err != nil {
+				return status.Error(codes.FailedPrecondition, err.Error())
+			}
+
+			if err := packetwire.ValidateBatchPacketViews(batch, profile); err != nil {
 				return status.Error(codes.FailedPrecondition, err.Error())
 			}
 

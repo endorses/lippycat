@@ -10,6 +10,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/observationscope"
 	"github.com/endorses/lippycat/internal/pkg/offline"
+	"github.com/endorses/lippycat/internal/pkg/packetview"
 	"github.com/google/gopacket"
 )
 
@@ -62,7 +63,19 @@ func mailOriginalMetadataSize(info capture.PacketInfo) (uint64, bool) {
 			return 0, false
 		}
 	}
+	if info.Original != nil && capture.OriginalRecordForPacket(info.Packet) != info.Original {
+		originalBytes, ok := capture.RetainedOriginalRecordSize(info.Original)
+		if !ok || !add(originalBytes) {
+			return 0, false
+		}
+	}
 	if p := info.Provenance; p != nil {
+		if p.ViewRecipe != nil {
+			stepSize := uint64(unsafe.Sizeof(packetview.Step{}))
+			if uint64(len(p.ViewRecipe.Steps)) > math.MaxUint64/stepSize || !add(uint64(unsafe.Sizeof(packetview.Recipe{}))) || !add(uint64(len(p.ViewRecipe.Steps))*stepSize) {
+				return 0, false
+			}
+		}
 		if !add(uint64(unsafe.Sizeof(offline.PacketProvenance{}))) || !add(uint64(len(p.SourcePath))) ||
 			!ancillary(p.OriginalCapture.AncillaryData) || !ancillary(p.EffectiveCapture.AncillaryData) {
 			return 0, false
@@ -112,7 +125,10 @@ func cloneMailOriginal(info capture.PacketInfo, bytes, metadataBytes uint64) cap
 			decoder = layers[0].LayerType()
 		}
 	}
-	packet := gopacket.NewPacket(owned, decoder, gopacket.DecodeOptions{NoCopy: true})
+	packet := packetview.Decode(owned, info.LinkType).Packet
+	if info.LinkType == 0 {
+		packet = gopacket.NewPacket(owned, decoder, gopacket.DecodeOptions{NoCopy: true})
+	}
 	if metadata := info.Packet.Metadata(); metadata != nil {
 		*packet.Metadata() = *metadata
 		packet.Metadata().AncillaryData = cloneMailAncillary(metadata.AncillaryData)
@@ -120,6 +136,10 @@ func cloneMailOriginal(info capture.PacketInfo, bytes, metadataBytes uint64) cap
 	if info.Provenance != nil {
 		provenance := *info.Provenance
 		provenance.SourcePath = strings.Clone(provenance.SourcePath)
+		if provenance.ViewRecipe != nil {
+			recipe := provenance.ViewRecipe.Clone()
+			provenance.ViewRecipe = &recipe
+		}
 		provenance.OriginalCapture.AncillaryData = cloneMailAncillary(provenance.OriginalCapture.AncillaryData)
 		provenance.EffectiveCapture.AncillaryData = cloneMailAncillary(provenance.EffectiveCapture.AncillaryData)
 		info.Provenance = &provenance

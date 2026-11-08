@@ -18,14 +18,18 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/capture/pcaptypes"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/offline"
+	"github.com/endorses/lippycat/internal/pkg/packetview"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 )
 
-const locatorKeyBytes = 192
+const locatorKeyBytes = 384
+const locatorChecksumOffset = locatorKeyBytes - 4
+const locatorOriginalOffset = 160
+const locatorRecipeOffset = 212
 const locatorHeaderBytes = 16
 
-var locatorHeader = [locatorHeaderBytes]byte{'L', 'C', 'L', 'O', 'R', 'D', 'E', 'R', 2, 0, 192, 0}
+var locatorHeader = [locatorHeaderBytes]byte{'L', 'C', 'L', 'O', 'R', 'D', 'E', 'R', 3, 0, 128, 1}
 
 const locatorRunKeys = 2048
 const locatorReadBuffer = 16 << 10
@@ -106,11 +110,18 @@ func putLocatorKey(k *locatorKey, p PacketInfo) error {
 	if c.TimestampMissing {
 		k[148] = 1
 	}
-	put32(188, crc32.ChecksumIEEE(k[:188]))
+	put32(locatorOriginalOffset, v.OriginalLocator.BackingID)
+	put64(locatorOriginalOffset+4, uint64(v.OriginalLocator.Offset))
+	put32(locatorOriginalOffset+12, v.OriginalLocator.Length)
+	copy(k[locatorOriginalOffset+16:locatorRecipeOffset], v.OriginalLocator.Digest[:])
+	if err := putOfflineSortRecipe(k[locatorRecipeOffset:locatorRecipeOffset+offlineSortRecipeBytes], v.ViewRecipe); err != nil {
+		return err
+	}
+	put32(locatorChecksumOffset, crc32.ChecksumIEEE(k[:locatorChecksumOffset]))
 	return nil
 }
 func (k *locatorKey) validate(sources int) error {
-	if crc32.ChecksumIEEE(k[:188]) != binary.LittleEndian.Uint32(k[188:]) {
+	if crc32.ChecksumIEEE(k[:locatorChecksumOffset]) != binary.LittleEndian.Uint32(k[locatorChecksumOffset:]) {
 		return errors.New("offline locator ordering checksum mismatch")
 	}
 	if uint64(binary.LittleEndian.Uint32(k[12:])) >= uint64(sources) || binary.LittleEndian.Uint32(k[8:]) >= 1e9 || binary.LittleEndian.Uint32(k[104:]) >= 1e9 || k.locator().Offset < 0 || k.locator().Length > offlineMaxPacketBytes || binary.LittleEndian.Uint32(k[72:]) != k.locator().Length {
@@ -127,7 +138,19 @@ func (k *locatorKey) validate(sources int) error {
 			return errors.New("invalid offline locator reserved bytes")
 		}
 	}
-	for _, b := range k[160:188] {
+	recipe, err := readOfflineSortRecipe(k[locatorRecipeOffset : locatorRecipeOffset+offlineSortRecipeBytes])
+	if err != nil {
+		return err
+	}
+	original := k.originalLocator()
+	if recipe == nil {
+		if original != (offline.Locator{}) {
+			return errors.New("offline original locator without packet view recipe")
+		}
+	} else if original.BackingID == 0 || original.Offset < 0 || original.Length > offlineMaxPacketBytes || original.Length != binary.LittleEndian.Uint32(k[108:]) || binary.LittleEndian.Uint32(k[112:]) < original.Length {
+		return errors.New("invalid offline original locator")
+	}
+	for _, b := range k[locatorRecipeOffset+offlineSortRecipeBytes : locatorChecksumOffset] {
 		if b != 0 {
 			return errors.New("invalid offline locator reserved bytes")
 		}
@@ -141,22 +164,43 @@ func (k locatorKey) locator() (l offline.Locator) {
 	copy(l.Digest[:], k[40:72])
 	return
 }
-func (k locatorKey) packet(data []byte, devices []pcaptypes.PcapInterface) PacketInfo {
+func (k locatorKey) originalLocator() (l offline.Locator) {
+	l.BackingID = binary.LittleEndian.Uint32(k[locatorOriginalOffset:])
+	l.Offset = int64(binary.LittleEndian.Uint64(k[locatorOriginalOffset+4:]))
+	l.Length = binary.LittleEndian.Uint32(k[locatorOriginalOffset+12:])
+	copy(l.Digest[:], k[locatorOriginalOffset+16:locatorRecipeOffset])
+	return
+}
+func (k locatorKey) packetWithOriginal(data, physical []byte, devices []pcaptypes.PcapInterface, decoder *offlinePacketDecoder) (PacketInfo, error) {
+	info, err := k.packetWithDecoder(data, devices, decoder)
+	if err != nil {
+		return PacketInfo{}, err
+	}
+	if err := restoreOfflineOriginal(&info, physical, info.Provenance.OriginalLinkType, info.Provenance.OriginalCapture, info.Provenance.ViewRecipe); err != nil {
+		return PacketInfo{}, err
+	}
+	// Reuse header storage only after bounded replay established a terminal
+	// view. Never let the general decoder look through an opaque envelope.
+	if decoder != nil && packetview.StatusOf(info.Packet) == packetview.Terminal {
+		provenance, ci := *info.Provenance, info.Packet.Metadata().CaptureInfo
+		info.Packet = decoder.decode(info.Packet.Data(), info.LinkType)
+		info.Packet.Metadata().CaptureInfo = ci
+		decoder.provenance = provenance
+		info.Provenance = &decoder.provenance
+	}
+	return info, nil
+}
+func (k locatorKey) packet(data []byte, devices []pcaptypes.PcapInterface) (PacketInfo, error) {
 	return k.packetWithDecoder(data, devices, nil)
 }
 
-func (k locatorKey) packetWithDecoder(data []byte, devices []pcaptypes.PcapInterface, decoder *offlinePacketDecoder) PacketInfo {
+func (k locatorKey) packetWithDecoder(data []byte, devices []pcaptypes.PcapInterface, decoder *offlinePacketDecoder) (PacketInfo, error) {
 	u32 := func(off int) uint32 { return binary.LittleEndian.Uint32(k[off:]) }
 	u64 := func(off int) uint64 { return binary.LittleEndian.Uint64(k[off:]) }
 	ci := gopacket.CaptureInfo{Timestamp: time.Unix(int64(u64(0)), int64(u32(8))).UTC(), CaptureLength: int(u32(72)), Length: int(u32(76)), InterfaceIndex: int(u32(80))}
 	source := u32(12)
 	link := layers.LinkType(u32(152))
-	var packet gopacket.Packet
-	if decoder == nil {
-		packet = gopacket.NewPacket(data, link, gopacket.DecodeOptions{NoCopy: true, DecodeStreamsAsDatagrams: true})
-	} else {
-		packet = decoder.decode(data, link)
-	}
+	packet := packetview.Decode(data, link).Packet
 	packet.Metadata().CaptureInfo = ci
 	p := PacketInfo{Packet: packet, LinkType: link, SourceIndex: source, SourceSequence: u64(16), SourceInterfaceID: u32(116), SourcePath: devices[source].Name(), Interface: filepath.Base(devices[source].Name())}
 	if decoder == nil {
@@ -165,7 +209,14 @@ func (k locatorKey) packetWithDecoder(data []byte, devices []pcaptypes.PcapInter
 		p.Provenance = &decoder.provenance
 	}
 	*p.Provenance = offline.PacketProvenance{Locator: k.locator(), Derived: k[85] != 0, SourceIndex: source, SourcePath: p.SourcePath, LogicalSequence: p.SourceSequence, PhysicalOrdinal: u64(88), EffectiveCapture: ci, EffectiveLinkType: link, OriginalLinkType: layers.LinkType(u32(156)), OriginalCapture: gopacket.CaptureInfo{Timestamp: time.Unix(int64(u64(96)), int64(u32(104))).UTC(), CaptureLength: int(u32(108)), Length: int(u32(112)), InterfaceIndex: int(u32(116))}, Context: offline.CaptureContext{Format: offline.CaptureFormat(k[120]), ByteOrder: offline.CaptureByteOrder(k[121]), TimestampResolutionBase: k[122], TimestampResolutionExponent: k[123], SectionID: u32(124), InterfaceID: u32(128), LinkType: u32(132), Snaplen: u32(136), TimestampOffset: int64(u64(140)), TimestampMissing: k[148] != 0}}
-	return p
+	p.Provenance.OriginalLocator = k.originalLocator()
+	// Replay validates recipes before reconstructing packets.
+	recipe, err := readOfflineSortRecipe(k[locatorRecipeOffset : locatorRecipeOffset+offlineSortRecipeBytes])
+	if err != nil {
+		return PacketInfo{}, err
+	}
+	p.Provenance.ViewRecipe = recipe
+	return p, nil
 }
 
 type locatorRange struct{ start, end uint64 }
@@ -504,8 +555,8 @@ func (h *locatorHeap) Pop() any          { a := *h; v := a[len(a)-1]; *h = a[:le
 
 // Replay transfers independently owned packet byte slices to the existing
 // analysis envelope. Batch read leases end only after all packets are sent;
-// the copies remain valid when downstream analysis retains packet data. Two
-// packet copies are charged for the producer/consumer handoff overlap; further
+// the copies remain valid when downstream analysis retains packet data. Original/analysis
+// copies and observer handoff overlap are charged separately; further
 // retention after receipt belongs to the analyzer's existing state budgets.
 // Replay is serialized with Close; consumers must not synchronously Close the
 // stream from inside their callback.
@@ -552,12 +603,12 @@ func (s *OfflineLocatorStream) replay(parent context.Context, processor func(con
 	// Replay and the analyzer/store share one memory owner. Scale optional
 	// read-ahead down for small budgets so producer buffers cannot consume the
 	// scratch needed to admit the next completed row. Default 64 MiB sessions
-	// retain the existing 16 KiB readers, 64 keys and 1 MiB prefetch.
+	// retain 16 KiB readers, up to 32 paired keys and 1 MiB prefetch.
 	memoryLimit := s.storage.MemoryLimit()
 	readBuffer := int(min(uint64(locatorReadBuffer), max(uint64(256), memoryLimit/(32*uint64(max(1, len(ranges)))))))
-	batchKeys := int(min(uint64(64), max(uint64(1), memoryLimit/(64*(locatorKeyBytes+64)))))
+	batchKeys := int(min(uint64(32), max(uint64(1), memoryLimit/(64*(locatorKeyBytes+128)))))
 	prefetchBytes := min(uint64(locatorPrefetchBytes), max(uint64(1), memoryLimit/32))
-	reservation, err := s.storage.ReserveTransient(parent, uint64(len(ranges))*(uint64(readBuffer)+locatorKeyBytes+128)+uint64(batchKeys)*(locatorKeyBytes+64))
+	reservation, err := s.storage.ReserveTransient(parent, uint64(len(ranges))*(uint64(readBuffer)+locatorKeyBytes+128)+uint64(batchKeys)*(locatorKeyBytes+128))
 	if err != nil {
 		return err
 	}
@@ -583,6 +634,15 @@ func (s *OfflineLocatorStream) replay(parent context.Context, processor func(con
 		}
 		if identity.SourceIndex != int(binary.LittleEndian.Uint32(k[12:])) {
 			return errors.New("offline locator source context mismatch")
+		}
+		if original := k.originalLocator(); original.BackingID != 0 {
+			physicalIdentity, err := s.backings.Identity(original.BackingID)
+			if err != nil {
+				return err
+			}
+			if physicalIdentity.SourceIndex != identity.SourceIndex {
+				return errors.New("offline original locator source context mismatch")
+			}
 		}
 		remaining[i]--
 		if s.ordering == "heap" {
@@ -622,7 +682,7 @@ func (s *OfflineLocatorStream) replay(parent context.Context, processor func(con
 		// packet handoff owns independent byte slices and provenance. Reuse the
 		// admitted capacities instead of allocating them again for every batch.
 		keys := make([]locatorKey, 0, batchKeys)
-		locs := make([]offline.Locator, 0, batchKeys)
+		locs := make([]offline.Locator, 0, 2*batchKeys)
 		for len(heads) > 0 {
 			if err := ctx.Err(); err != nil {
 				return err
@@ -632,7 +692,7 @@ func (s *OfflineLocatorStream) replay(parent context.Context, processor func(con
 			var bytes uint64
 			for len(heads) > 0 && len(keys) < batchKeys {
 				next := heads[0].key
-				length := uint64(next.locator().Length)
+				length := uint64(next.locator().Length) + uint64(next.originalLocator().Length)
 				if len(keys) > 0 && bytes+length > prefetchBytes {
 					break
 				}
@@ -650,6 +710,9 @@ func (s *OfflineLocatorStream) replay(parent context.Context, processor func(con
 				hasPrevious = true
 				keys = append(keys, head.key)
 				locs = append(locs, head.key.locator())
+				if physical := head.key.originalLocator(); physical.BackingID != 0 {
+					locs = append(locs, physical)
+				}
 				bytes += length
 				if err := readHead(head.source); err != nil {
 					return err
@@ -659,7 +722,7 @@ func (s *OfflineLocatorStream) replay(parent context.Context, processor func(con
 			for _, loc := range locs {
 				maxPacket = max(maxPacket, uint64(loc.Length))
 			}
-			copyReservation, err := s.storage.ReserveTransient(ctx, 2*maxPacket)
+			copyReservation, err := s.storage.ReserveTransient(ctx, 5*maxPacket)
 			if err != nil {
 				return err
 			}
@@ -675,7 +738,16 @@ func (s *OfflineLocatorStream) replay(parent context.Context, processor func(con
 			}
 			err = func() (sendErr error) {
 				defer func() { sendErr = errors.Join(sendErr, lease.Close(), copyReservation.Close()) }()
-				for i, k := range keys {
+
+				dataIndex := 0
+				for _, k := range keys {
+					analysis := data[dataIndex]
+					dataIndex++
+					var physical []byte
+					if k.originalLocator().BackingID != 0 {
+						physical = data[dataIndex]
+						dataIndex++
+					}
 					if visit != nil {
 						if err := ctx.Err(); err != nil {
 							return err
@@ -685,9 +757,15 @@ func (s *OfflineLocatorStream) replay(parent context.Context, processor func(con
 						packetObserver.RLock()
 						observer := packetObserver.fn
 						packetObserver.RUnlock()
-						info := k.packetWithDecoder(data[i], s.devices, &decoder)
+						info, err := k.packetWithOriginal(analysis, physical, s.devices, &decoder)
+						if err != nil {
+							return err
+						}
 						if observer != nil {
-							observed := k.packet(append([]byte(nil), data[i]...), s.devices)
+							observed, err := k.packetWithOriginal(append([]byte(nil), analysis...), physical, s.devices, nil)
+							if err != nil {
+								return err
+							}
 							observer(&observed)
 							info.RADIUS = observed.RADIUS
 						}
@@ -696,8 +774,11 @@ func (s *OfflineLocatorStream) replay(parent context.Context, processor func(con
 						}
 						continue
 					}
-					owned := append([]byte(nil), data[i]...)
-					info := k.packet(owned, s.devices)
+					owned := append([]byte(nil), analysis...)
+					info, err := k.packetWithOriginal(owned, physical, s.devices, nil)
+					if err != nil {
+						return err
+					}
 					observePacket(&info)
 					select {
 					case <-ctx.Done():

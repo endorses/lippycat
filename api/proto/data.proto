@@ -68,6 +68,9 @@ message ReliablePacketMessage {
     // Omitted/0 means legacy 8 bits; only explicit 8 or 32 is supported.
     // Offer on the payload-free open only; later messages must omit it.
     uint32 raw_link_type_bits = 10;
+    // Original physical bytes plus a bounded typed transformation recipe.
+    // 0 is legacy; 1 is original+recipe. Frozen at stream readiness.
+    uint32 packet_view_profile = 11;
 }
 
 message RawPacketReceipt {
@@ -95,6 +98,9 @@ message ReliablePacketControl {
     // Omitted/0 means legacy 8 bits; only explicit 8 or 32 is supported.
     // Selection at readiness only. Omit for an omitted legacy offer.
     uint32 raw_link_type_bits = 6;
+    // Original physical bytes plus a bounded typed transformation recipe.
+    // 0 is legacy; 1 is original+recipe. Frozen at stream readiness.
+    uint32 packet_view_profile = 7;
 }
 
 message RelayPacketMessage {
@@ -106,6 +112,9 @@ message RelayPacketMessage {
     // Omitted/0 means legacy 8 bits; only explicit 8 or 32 is supported.
     // Offer on the payload-free open only; later messages must omit it.
     uint32 raw_link_type_bits = 5;
+    // Original physical bytes plus a bounded typed transformation recipe.
+    // 0 is legacy; 1 is original+recipe. Frozen at stream readiness.
+    uint32 packet_view_profile = 6;
 }
 
 // PacketBatch contains multiple packets captured by a hunter
@@ -196,6 +205,9 @@ message CapturedPacket {
     bytes capture_selection_proof = 16;
     // Explicit format negotiation is required before using this field.
     lippycat.learnedevidence.LearnedCaptureEvidence learned_capture_evidence = 17;
+    // Presence selects original-byte profile 1, including a zero-step recipe.
+    // Data/link/capture fields remain the physical original observation.
+    PacketViewRecipe packet_view_recipe = 18;
 }
 
 // PacketMetadata contains hunter-side analysis results
@@ -605,6 +617,9 @@ message StreamControl {
     // Omitted/0 means legacy 8 bits; only explicit 8 or 32 is supported.
     // Selection at readiness only. Omit for an omitted legacy offer.
     uint32 raw_link_type_bits = 5;
+    // Original physical bytes plus a bounded typed transformation recipe.
+    // 0 is legacy; 1 is original+recipe. Frozen at stream readiness.
+    uint32 packet_view_profile = 6;
 }
 
 // FlowControl signals
@@ -642,6 +657,9 @@ message SubscribeRequest {
     // Numeric raw link-code preservation, independent of decoder support.
     // Omitted/0 means legacy 8 bits; only explicit 8 or 32 is supported.
     uint32 raw_link_type_bits = 5;
+    // Original physical bytes plus a bounded typed transformation recipe.
+    // 0 is legacy; 1 is original+recipe. Frozen at stream readiness.
+    uint32 packet_view_profile = 6;
 }
 
 // CorrelatedCallUpdate contains information about a call correlated across B2BUA boundaries
@@ -791,4 +809,21 @@ enum MonitorEventAnalysis {
     MONITOR_EVENT_ANALYSIS_UNSPECIFIED = 0;
     MONITOR_EVENT_ANALYSIS_CLIENT_REQUIRED = 1;
     MONITOR_EVENT_ANALYSIS_SERVER_PROVIDED = 2;
+}
+
+// A replayable observation recipe conveys no capture or selection authority.
+message PacketViewRecipe {
+    uint32 version = 1;
+    repeated PacketViewStep steps = 2;
+}
+
+message PacketViewStep {
+    enum Kind {
+        KIND_UNSPECIFIED = 0;
+        VXLAN_EXTRACT = 1;
+        ESP_NULL_REWRITE = 2;
+    }
+    Kind kind = 1;
+    uint32 protocol = 2;
+    uint32 inner_length = 3;
 }

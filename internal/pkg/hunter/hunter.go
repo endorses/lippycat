@@ -265,6 +265,13 @@ func New(config Config) (*Hunter, error) {
 	if err := ValidateSecurityConfig(config); err != nil {
 		return nil, err
 	}
+	// Preserve transport/capture validation priority while still rejecting raw
+	// spool resource errors before any policy, spool or capture owner is opened.
+	packets, packetErr := config.Packets.Normalize()
+	if packetErr != nil {
+		return nil, packetErr
+	}
+	config.Packets = packets
 	policy, policyErr := eventconfig.Resolve(config.EventAnalysis)
 	if policyErr != nil {
 		return nil, fmt.Errorf("event analysis configuration: %w", policyErr)
@@ -1521,6 +1528,7 @@ func (h *Hunter) convertPacket(pktInfo capture.PacketInfo) *pipeline.PacketEnvel
 
 	// Packet field conversions (safe: lengths are from pcap, LinkType is enum < 300)
 	return &pipeline.PacketEnvelope{
+		Original:       pktInfo.OriginalRecord(),
 		Data:           packetData,
 		CaptureTime:    timestamp,
 		CaptureLength:  captureLen,

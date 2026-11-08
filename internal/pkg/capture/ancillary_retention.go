@@ -4,6 +4,8 @@ import (
 	"math"
 	"strings"
 	"unsafe"
+
+	"github.com/endorses/lippycat/internal/pkg/packetview"
 )
 
 // RetainedAncillarySize validates the closed set of ancillary values that can
@@ -32,6 +34,14 @@ func RetainedAncillarySize(items []any) (uint64, bool) {
 				return 0, false
 			}
 			n = uint64(unsafe.Sizeof(value)) + uint64(text)
+		case packetview.StatusStamp:
+			n = uint64(unsafe.Sizeof(value))
+		case originalRecordStamp:
+			retained, valid := RetainedOriginalRecordSize(value.record)
+			if !valid || retained > math.MaxUint64-uint64(unsafe.Sizeof(value)) {
+				return 0, false
+			}
+			n = uint64(unsafe.Sizeof(value)) + retained
 		case espEncapsulationStamp:
 			text := value.prefix.RetainedTextBytes()
 			if text < 0 {
@@ -67,6 +77,12 @@ func CloneRetainedAncillary(items []any) ([]any, bool) {
 	for i, item := range items {
 		if text, ok := item.(string); ok {
 			result[i] = strings.Clone(text)
+		} else if stamp, ok := item.(originalRecordStamp); ok {
+			record, err := CloneOriginalRecord(stamp.record)
+			if err != nil {
+				return nil, false
+			}
+			result[i] = originalRecordStamp{record: record}
 		} else {
 			result[i] = item
 		}

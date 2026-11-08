@@ -27,6 +27,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/ntp"
 	"github.com/endorses/lippycat/internal/pkg/observationscope"
+	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
 	"github.com/endorses/lippycat/internal/pkg/protocolmeta"
 	"github.com/endorses/lippycat/internal/pkg/radius"
@@ -501,6 +502,13 @@ func (r *Runtime) observeDecodedCaptured(source Source, raw *data.CapturedPacket
 		// application projections without cloning their arbitrarily large trees.
 		inputMetadata = dnsFlowMetadata(raw.Metadata)
 		protocolHint = "dns"
+	}
+	if packet == nil && raw.PacketViewRecipe != nil {
+		var err error
+		packet, err = packetwire.AnalysisPacket(raw)
+		if err != nil {
+			return time.Time{}, err
+		}
 	}
 	if packet == nil {
 		decoder := gopacket.Decoder(layers.LinkType(raw.LinkType))

@@ -21,7 +21,7 @@ func TestOfflineSortKeyWideLinkTypesAndVersion(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, link, got)
 		require.Equal(t, uint32(link), binary.LittleEndian.Uint32(key[48:52]))
-		for _, version := range []uint32{0, 1, 3} {
+		for _, version := range []uint32{0, 1, 2, 4} {
 			binary.LittleEndian.PutUint32(key[60:64], version)
 			_, err = key.linkType()
 			require.ErrorContains(t, err, "version", "old unversioned temporary keys must not be reinterpreted")
@@ -53,7 +53,8 @@ func TestOfflineLocatorKeyPreservesWideOriginalAndEffectiveLinkTypes(t *testing.
 		key, err := encodeLocatorKey(info)
 		require.NoError(t, err)
 		require.NoError(t, key.validate(1))
-		got := key.packet(info.Packet.Data(), devices)
+		got, err := key.packet(info.Packet.Data(), devices)
+		require.NoError(t, err)
 		require.Equal(t, pair[0], got.LinkType)
 		require.Equal(t, pair[0], got.Provenance.EffectiveLinkType)
 		require.Equal(t, pair[1], got.Provenance.OriginalLinkType)
@@ -77,7 +78,7 @@ func TestOfflineLocatorKeyPreservesWideOriginalAndEffectiveLinkTypes(t *testing.
 		key, err := encodeLocatorKey(wideLocatorFixture(276, 276))
 		require.NoError(t, err)
 		binary.LittleEndian.PutUint32(key[offset:], 65536)
-		binary.LittleEndian.PutUint32(key[188:], crc32.ChecksumIEEE(key[:188]))
+		binary.LittleEndian.PutUint32(key[locatorChecksumOffset:], crc32.ChecksumIEEE(key[:locatorChecksumOffset]))
 		require.ErrorContains(t, key.validate(1), "decoding context")
 	}
 }
@@ -88,14 +89,16 @@ func TestOfflineLocatorRejectsOldSingleByteLinkTypeFormat(t *testing.T) {
 	stream, err := PrepareOfflineLocatorStream(context.Background(), offlineTestDevices(t, path), "", storage, nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, stream.Close()) })
-	oldHeader := locatorHeader
-	binary.LittleEndian.PutUint16(oldHeader[8:10], 1)
-	require.NoError(t, stream.index.Reset())
-	_, err = stream.index.Write(oldHeader[:])
-	require.NoError(t, err)
-	err = stream.Replay(context.Background(), func(context.Context, <-chan PacketInfo) error {
-		t.Fatal("old format must be rejected before creating a consumer")
-		return nil
-	})
-	require.ErrorContains(t, err, "incompatible offline locator ordering format")
+	for _, version := range []uint16{1, 2, 4} {
+		oldHeader := locatorHeader
+		binary.LittleEndian.PutUint16(oldHeader[8:10], version)
+		require.NoError(t, stream.index.Reset())
+		_, err = stream.index.Write(oldHeader[:])
+		require.NoError(t, err)
+		err = stream.Replay(context.Background(), func(context.Context, <-chan PacketInfo) error {
+			t.Fatal("old format must be rejected before creating a consumer")
+			return nil
+		})
+		require.ErrorContains(t, err, "incompatible offline locator ordering format")
+	}
 }

@@ -425,7 +425,7 @@ func indexOfflineDatasetPrepared(ctx context.Context, storage *offline.Storage, 
 			applyOfflineSIPEvent(&packet, *sipFactory.LastEvent)
 		}
 		if packet.Protocol == "DNS" {
-			packet.DNSData = parseOfflineDNSPacket(info.Packet, packet.LinkType)
+			packet.DNSData = parseOfflineDNSPacket(info.Packet, info.LinkType)
 		}
 		if packet.Protocol == "HTTP" {
 			packet.HTTPData = parseHTTPFromPacket(info.Packet)
@@ -446,15 +446,16 @@ func indexOfflineDatasetPrepared(ctx context.Context, storage *offline.Storage, 
 		}
 		meta := info.Packet.Metadata()
 		detail := offline.Detail{Source: offline.SourcePosition{ArgumentIndex: info.SourceIndex, Path: info.SourcePath, InterfaceID: info.SourceInterfaceID, Sequence: info.SourceSequence}, CapturedLength: uint32(meta.CaptureLength), OriginalLength: uint32(meta.Length), Packet: packet}
+		provenance := offlineOriginalDetail(&detail, info)
 		var appendErr error
 		if compactStorage {
 			if info.Provenance == nil {
 				return errors.New("compact offline packet has no effective-byte provenance")
 			}
 			if asyncWriter != nil {
-				appendErr = asyncWriter.Append(detail, *info.Provenance)
+				appendErr = asyncWriter.Append(detail, provenance)
 			} else {
-				appendErr = builder.AppendCompact(readCtx, detail, *info.Provenance)
+				appendErr = builder.AppendCompact(readCtx, detail, provenance)
 			}
 		} else {
 			appendErr = builder.Append(readCtx, detail)

@@ -194,6 +194,10 @@ Raw packet forwarding and remote packet subscriptions negotiate support for eith
 
 Packets outside the selected width are rejected. Ordinary forwarding counts these rejections as packet loss; reliable raw batches remain retained and pending under the configured retention rules. Numeric preservation does not guarantee a decoder or virtual-interface support for that link type.
 
+Nonfragment packet capture uses an explicitly negotiated original-packet view profile (`packet_view_profile: 1`). Packet bytes, link type, capture lengths and timestamp describe the physical observation. A bounded, versioned recipe records validated VXLAN extraction or ESP-NULL transport rewriting; receivers replay that recipe for analysis without borrowing local configuration or earlier confirmation traffic. The recipe grants no capture, selection or LI authority. Invalid supplied recipes are rejected without falling back to another interpretation.
+
+The representation stays fixed for each registration and stream, including relays and monitoring subscriptions. A peer that selects legacy profile `0` cannot receive original-plus-recipe products: best-effort forwarding rejects and counts the whole batch, reliable delivery retains custody, and an incompatible monitoring subscription fails explicitly. Existing retained packets without a recipe keep their historical interpretation. Reconstructed fragment products remain on the legacy representation until their original contributor chain can be preserved; a completing fragment is not presented as the original of a reconstructed packet.
+
 ### Terminal Failures {#terminal-failures}
 
 A terminal hunter capture, producer, storage or setup failure preserves its first cause before shutdown begins. The hunter returns that cause after capture, workers and stores finish cleanup. Later failures or healthy processor acknowledgements do not clear it. Any heartbeat still sent reports `ERROR` ahead of `STOPPING` or queue/drop warnings.

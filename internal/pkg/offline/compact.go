@@ -13,6 +13,7 @@ import (
 	"reflect"
 	"time"
 
+	"github.com/endorses/lippycat/internal/pkg/packetview"
 	"github.com/endorses/lippycat/internal/pkg/types"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
@@ -31,7 +32,8 @@ const compactHeaderBytes = 32
 // Minor 5 appends owned SMS metadata to the VoIP override schema.
 // Minor 7 binds each stream to its exact immutable analysis revision.
 // Minor 8 widens packet link-layer codes to preserve the full physical LinkType.
-const compactSchemaMinor = 8
+// Minor 9 appends deterministic original packet-view recipes.
+const compactSchemaMinor = 9
 const compactBlockHeaderBytes = 72
 const compactRows = 128
 const compactRowSlotBytes = 1024
@@ -83,6 +85,7 @@ type compactRow struct {
 	Projection                     compactProjection
 	ObservationDomain              uint32
 	ObservationDomainKnown         bool
+	ViewRecipe                     *packetview.Recipe
 }
 
 type compactMetadata struct {
@@ -111,7 +114,7 @@ func (m compactMetadata) apply(p *types.PacketDisplay) {
 	p.RADIUSData = m.RADIUS
 }
 func (r compactRow) summary(id PacketID) Summary {
-	p := types.PacketDisplay{Timestamp: r.Timestamp, SrcIP: r.SrcIP, DstIP: r.DstIP, SrcPort: r.SrcPort, DstPort: r.DstPort, Protocol: r.Protocol, Info: r.Info, NodeID: r.Node, Interface: r.Device, Transport: r.Transport, Length: r.Length, LinkType: r.LinkType, ObservationDomain: r.ObservationDomain, ObservationDomainKnown: r.ObservationDomainKnown}
+	p := types.PacketDisplay{ViewRecipe: r.ViewRecipe, Timestamp: r.Timestamp, SrcIP: r.SrcIP, DstIP: r.DstIP, SrcPort: r.SrcPort, DstPort: r.DstPort, Protocol: r.Protocol, Info: r.Info, NodeID: r.Node, Interface: r.Device, Transport: r.Transport, Length: r.Length, LinkType: r.LinkType, ObservationDomain: r.ObservationDomain, ObservationDomainKnown: r.ObservationDomainKnown}
 	r.Projection.apply(&p)
 	return Summary{ID: id, packet: p}
 }
@@ -312,7 +315,7 @@ func (b *Builder) storeCompact(ctx context.Context, id PacketID, detail Detail, 
 		}
 		b.detailEnd += size
 	}
-	r := compactRow{Argument: detail.Source.ArgumentIndex, Interface: detail.Source.InterfaceID, Sequence: detail.Source.Sequence, Locator: loc, Context: provenance.Context, PhysicalOrdinal: provenance.PhysicalOrdinal, OriginalCaptured: uint32(provenance.OriginalCapture.CaptureLength), OriginalWire: uint32(provenance.OriginalCapture.Length), OriginalLink: uint32(provenance.OriginalLinkType), Derived: provenance.Derived, Captured: detail.CapturedLength, Original: detail.OriginalLength, Timestamp: detail.Packet.Timestamp, SrcIP: detail.Packet.SrcIP, DstIP: detail.Packet.DstIP, SrcPort: detail.Packet.SrcPort, DstPort: detail.Packet.DstPort, Protocol: detail.Packet.Protocol, Info: detail.Packet.Info, Node: detail.Packet.NodeID, Device: detail.Packet.Interface, Transport: detail.Packet.Transport, Length: detail.Packet.Length, LinkType: detail.Packet.LinkType, Projection: projectionOf(summary.packet), ObservationDomain: detail.Packet.ObservationDomain, ObservationDomainKnown: detail.Packet.ObservationDomainKnown}
+	r := compactRow{Argument: detail.Source.ArgumentIndex, Interface: detail.Source.InterfaceID, Sequence: detail.Source.Sequence, Locator: loc, Context: provenance.Context, PhysicalOrdinal: provenance.PhysicalOrdinal, OriginalCaptured: uint32(provenance.OriginalCapture.CaptureLength), OriginalWire: uint32(provenance.OriginalCapture.Length), OriginalLink: uint32(provenance.OriginalLinkType), Derived: provenance.Derived, Captured: detail.CapturedLength, Original: detail.OriginalLength, Timestamp: detail.Packet.Timestamp, SrcIP: detail.Packet.SrcIP, DstIP: detail.Packet.DstIP, SrcPort: detail.Packet.SrcPort, DstPort: detail.Packet.DstPort, Protocol: detail.Packet.Protocol, Info: detail.Packet.Info, Node: detail.Packet.NodeID, Device: detail.Packet.Interface, Transport: detail.Packet.Transport, Length: detail.Packet.Length, LinkType: detail.Packet.LinkType, Projection: projectionOf(summary.packet), ObservationDomain: detail.Packet.ObservationDomain, ObservationDomainKnown: detail.Packet.ObservationDomainKnown, ViewRecipe: PacketViewRecipe(detail.Packet)}
 	if err = b.internCompactRow(ctx, &r); err != nil {
 		return err
 	}

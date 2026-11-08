@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"time"
 
+	"github.com/endorses/lippycat/internal/pkg/packetview"
 	"github.com/endorses/lippycat/internal/pkg/types"
 	"github.com/google/gopacket/layers"
 )
@@ -33,6 +34,8 @@ type detailWire struct {
 
 var timestampType = reflect.TypeOf(time.Time{})
 var physicalLinkType = reflect.TypeOf(layers.LinkType(0))
+var recipeType = reflect.TypeOf(packetview.Recipe{})
+var recipeStepsType = reflect.TypeOf([]packetview.Step(nil))
 
 // recordFields borrows record fields in declaration-order wire order, avoiding a second
 // boxed copy of PacketDisplay. The framing code does not retain these values.
@@ -89,6 +92,11 @@ func addBudget(n *uint64, amount, max uint64) error {
 	return nil
 }
 func measureMemory(v reflect.Value, n *uint64, max uint64) error {
+	if v.Type() == recipeType && v.CanInterface() {
+		if err := v.Interface().(packetview.Recipe).Validate(); err != nil {
+			return err
+		}
+	}
 	if v.Type() == timestampType {
 		return nil
 	}
@@ -168,6 +176,11 @@ func (e *encoder) number(n uint64) error {
 	return e.put(b[:])
 }
 func (e *encoder) value(v reflect.Value) error {
+	if v.Type() == recipeType {
+		if err := v.Interface().(packetview.Recipe).Validate(); err != nil {
+			return err
+		}
+	}
 	if v.Type() == physicalLinkType && v.Uint() > math.MaxUint16 {
 		return fmt.Errorf("invalid offline physical link type")
 	}
@@ -344,6 +357,21 @@ func (d *decoder) number() (uint64, error) {
 	return binary.LittleEndian.Uint64(p), nil
 }
 func (d *decoder) value(v reflect.Value) error {
+	if v.Type() == recipeType {
+		var recipe packetview.Recipe
+		if err := d.valueUnchecked(reflect.ValueOf(&recipe).Elem()); err != nil {
+			return err
+		}
+		if err := recipe.Validate(); err != nil {
+			return err
+		}
+		v.Set(reflect.ValueOf(recipe))
+		return nil
+	}
+	return d.valueUnchecked(v)
+}
+
+func (d *decoder) valueUnchecked(v reflect.Value) error {
 	if v.Type() == timestampType {
 		s, err := d.number()
 		if err != nil {
@@ -441,6 +469,9 @@ func (d *decoder) value(v reflect.Value) error {
 		}
 		if n == math.MaxUint64 {
 			return nil
+		}
+		if v.Type() == recipeStepsType && n > packetview.MaxSteps {
+			return fmt.Errorf("offline packet view recipe exceeds step limit")
 		}
 		// Every non-byte element occupies at least one payload byte. Check this
 		// independently of the memory cap before allocating a backing array/map.

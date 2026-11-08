@@ -7,6 +7,7 @@ import (
 
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/logger"
+	"github.com/endorses/lippycat/internal/pkg/packetview"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 )
@@ -240,7 +241,7 @@ func BufferTCPPacketWithConfig(netFlow, transportFlow gopacket.Flow, pkt capture
 // reconstructPacket rebuilds a capture.PacketInfo from a bufferedFrame.
 // Layers are decoded lazily so unused flows pay zero allocation cost.
 func reconstructPacket(frame bufferedFrame) capture.PacketInfo {
-	pkt := gopacket.NewPacket(frame.data, frame.linkType, gopacket.Lazy)
+	pkt := packetview.Decode(frame.data, frame.linkType).Packet
 	pkt.Metadata().CaptureInfo = gopacket.CaptureInfo{
 		Timestamp:     frame.timestamp,
 		CaptureLength: frame.captureLength,

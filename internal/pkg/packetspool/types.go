@@ -66,6 +66,21 @@ func (c Config) Validate() (Config, error) {
 	if c.CaptureEpoch != "" && !validID(c.CaptureEpoch) {
 		return Config{}, ErrIdentity
 	}
+	var err error
+	c, err = c.ValidateResources()
+	if err != nil {
+		return Config{}, err
+	}
+	if c.Clock == nil {
+		c.Clock = time.Now
+	}
+	return c, nil
+}
+
+// ValidateResources resolves only resource defaults and existing bounds. It is
+// pure: no identities, credentials, filesystem state or clock are consulted.
+// Callers can therefore reject malformed limits before acquiring store owners.
+func (c Config) ValidateResources() (Config, error) {
 	if c.MaxRecordBytes == 0 {
 		c.MaxRecordBytes = 4 << 20
 	}
@@ -92,9 +107,6 @@ func (c Config) Validate() (Config, error) {
 	}
 	if c.Policy != DropOldest && c.Policy != DropNew {
 		return Config{}, fmt.Errorf("packet spool exhaustion policy must be drop_oldest or drop_new")
-	}
-	if c.Clock == nil {
-		c.Clock = time.Now
 	}
 	return c, nil
 }

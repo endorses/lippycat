@@ -47,9 +47,10 @@ func (c *Client) StreamPacketsWithFilter(hunterIDs []string) error {
 	// Subscribe to packet stream using the new SubscribePackets RPC
 	// ClientId is omitted - processor will auto-generate a unique ID
 	req := &data.SubscribeRequest{
-		RawLinkTypeBits: packetwire.FullLinkTypeBits,
-		HunterIds:       hunterIDs,        // Filter by specific hunters
-		HasHunterFilter: hunterIDs != nil, // Set flag to distinguish nil from []
+		RawLinkTypeBits:   packetwire.FullLinkTypeBits,
+		PacketViewProfile: packetwire.OriginalPacketViewProfile,
+		HunterIds:         hunterIDs,        // Filter by specific hunters
+		HasHunterFilter:   hunterIDs != nil, // Set flag to distinguish nil from []
 	}
 
 	stream, err := c.dataClient.SubscribePackets(streamCtx, req)
@@ -95,6 +96,13 @@ func (c *Client) StreamPacketsWithFilter(hunterIDs []string) error {
 					if c.handler != nil {
 						// Notify handler of disconnection
 						c.handler.OnDisconnect(c.addr, fmt.Errorf("stream error: %w", err))
+					}
+					return
+				}
+
+				if err := packetwire.ValidateBatchPacketViews(batch, packetwire.OriginalPacketViewProfile); err != nil {
+					if c.handler != nil {
+						c.handler.OnDisconnect(c.addr, err)
 					}
 					return
 				}

@@ -26,25 +26,28 @@ func (m *Manager) OpenReliablePacketStream(ctx context.Context) (data.ReliablePa
 		cancel()
 		return nil, err
 	}
-	return &reliableGenerationStream{ReliablePacketService_StreamReliablePacketsClient: stream, registrationBits: generation.registrationBits, cleanup: func() { stop(); cancel() }}, nil
+	return &reliableGenerationStream{ReliablePacketService_StreamReliablePacketsClient: stream, registrationBits: generation.registrationBits, registrationProfile: generation.registrationProfile, cleanup: func() { stop(); cancel() }}, nil
 }
 
 type reliableGenerationStream struct {
 	data.ReliablePacketService_StreamReliablePacketsClient
-	mu               sync.Mutex
-	offered          uint32
-	selected         uint32
-	registrationBits uint32
-	opened           bool
-	ready            bool
-	once             sync.Once
-	cleanup          func()
+	mu                  sync.Mutex
+	offered             uint32
+	selected            uint32
+	registrationBits    uint32
+	registrationProfile uint32
+	offeredProfile      uint32
+	selectedProfile     uint32
+	opened              bool
+	ready               bool
+	once                sync.Once
+	cleanup             func()
 }
 
 func (s *reliableGenerationStream) Send(message *data.ReliablePacketMessage) error {
 	s.mu.Lock()
 	if message != nil {
-		if s.opened && message.RawLinkTypeBits != 0 {
+		if s.opened && (message.RawLinkTypeBits != 0 || message.PacketViewProfile != 0) {
 			s.mu.Unlock()
 			return errors.New("reliable relay raw link-type offer changed")
 		}
@@ -53,6 +56,11 @@ func (s *reliableGenerationStream) Send(message *data.ReliablePacketMessage) err
 				s.mu.Unlock()
 				return err
 			}
+			if _, err := packetwire.NormalizePacketViewProfile(message.PacketViewProfile); err != nil {
+				s.mu.Unlock()
+				return err
+			}
+			s.offeredProfile = message.PacketViewProfile
 			s.offered = message.RawLinkTypeBits
 			s.opened = true
 		}
@@ -60,6 +68,11 @@ func (s *reliableGenerationStream) Send(message *data.ReliablePacketMessage) err
 			s.mu.Unlock()
 			return err
 		}
+		if err := packetwire.ValidateBatchPacketViews(message.Batch, s.selectedProfile); err != nil {
+			s.mu.Unlock()
+			return err
+		}
+
 	}
 	s.mu.Unlock()
 	return s.ReliablePacketService_StreamReliablePacketsClient.Send(message)
@@ -86,11 +99,11 @@ func (s *reliableGenerationStream) Recv() (*data.ReliablePacketControl, error) {
 	if err == nil {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		if message == nil || message.Control != nil && message.Control.RawLinkTypeBits != 0 {
+		if message == nil || message.Control != nil && (message.Control.RawLinkTypeBits != 0 || message.Control.PacketViewProfile != 0) {
 			return nil, errors.New("invalid reliable relay width control")
 		}
 		if s.ready {
-			if message.RawLinkTypeBits != 0 {
+			if message.RawLinkTypeBits != 0 || message.PacketViewProfile != 0 {
 				return nil, errors.New("reliable relay width changed after readiness")
 			}
 		} else {
@@ -101,9 +114,23 @@ func (s *reliableGenerationStream) Recv() (*data.ReliablePacketControl, error) {
 			if _, widthErr = packetwire.ValidateLinkTypeSelection(s.registrationBits, bits); widthErr != nil {
 				return nil, widthErr
 			}
+			profile, profileErr := packetwire.ValidatePacketViewSelection(s.offeredProfile, message.PacketViewProfile)
+			if profileErr != nil {
+				return nil, profileErr
+			}
+			if _, profileErr = packetwire.ValidatePacketViewSelection(s.registrationProfile, profile); profileErr != nil {
+				return nil, profileErr
+			}
+			s.selectedProfile = profile
 			s.selected = bits
 			s.ready = true
 		}
 	}
 	return message, err
+}
+
+func (s *reliableGenerationStream) PacketViewProfile() uint32 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.selectedProfile
 }

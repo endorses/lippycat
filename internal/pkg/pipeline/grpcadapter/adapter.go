@@ -2,12 +2,16 @@
 package grpcadapter
 
 import (
+	"bytes"
 	"fmt"
 	"time"
 
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/api/gen/learnedevidence"
+	"github.com/endorses/lippycat/internal/pkg/packetview"
+	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
+	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 	"google.golang.org/protobuf/proto"
 )
@@ -22,6 +26,26 @@ func FromCapturedPacket(p *data.CapturedPacket, source pipeline.SourceProvenance
 	source.InterfaceName, source.InterfaceIndex = p.InterfaceName, p.InterfaceIndex
 	source.ObservationDomain, source.ObservationDomainKnown = p.ObservationDomain, p.ObservationDomainKnown
 	e := &pipeline.PacketEnvelope{Data: append([]byte(nil), p.Data...), LinkType: layers.LinkType(p.LinkType), CaptureTime: time.Unix(0, p.TimestampNs), CaptureLength: int(p.CaptureLength), OriginalLength: int(p.OriginalLength), Source: source, MatchedFilterIDs: append([]string(nil), p.MatchedFilterIds...), DirectMatchedFilterIDs: append([]string(nil), p.DirectMatchedFilterIds...), InheritedMatchedFilterIDs: append([]string(nil), p.InheritedMatchedFilterIds...), TLSKeys: fromTLSKeys(p.TlsKeys)}
+	if p.PacketViewRecipe != nil {
+		recipe, err := packetwire.RecipeFromProto(p.PacketViewRecipe)
+		if err != nil {
+			return nil, err
+		}
+		original, err := packetview.NewOriginalRecord(p.Data, layers.LinkType(p.LinkType), gopacket.CaptureInfo{Timestamp: time.Unix(0, p.TimestampNs), CaptureLength: int(p.CaptureLength), Length: int(p.OriginalLength), InterfaceIndex: int(p.InterfaceIndex)}, recipe)
+		if err != nil {
+			return nil, err
+		}
+		view, err := packetview.Apply(original.Data(), original.LinkType(), recipe)
+		if err != nil {
+			return nil, err
+		}
+		view.Packet.Metadata().CaptureInfo = gopacket.CaptureInfo{Timestamp: e.CaptureTime, CaptureLength: len(view.Packet.Data()), Length: len(view.Packet.Data()), InterfaceIndex: int(p.InterfaceIndex)}
+		packetview.StampStatus(view.Packet, view.Status)
+		decoded := pipeline.NewDecodedPacketEnvelope(view.Packet, view.LinkType)
+		decoded.Source, decoded.MatchedFilterIDs, decoded.DirectMatchedFilterIDs, decoded.InheritedMatchedFilterIDs, decoded.TLSKeys = e.Source, e.MatchedFilterIDs, e.DirectMatchedFilterIDs, e.InheritedMatchedFilterIDs, e.TLSKeys
+		decoded.Original = original
+		e = decoded
+	}
 	e.CaptureSelectionProof = append([]byte(nil), p.CaptureSelectionProof...)
 	if p.LearnedCaptureEvidence != nil {
 		e.LearnedCaptureEvidence = proto.Clone(p.LearnedCaptureEvidence).(*learnedevidence.LearnedCaptureEvidence)
@@ -34,7 +58,7 @@ func FromCapturedPacket(p *data.CapturedPacket, source pipeline.SourceProvenance
 		e.DirectMatchedFilterIDs = nil
 		e.InheritedMatchedFilterIDs = nil
 	}
-	if p.Metadata != nil {
+	if p.Metadata != nil && (p.PacketViewRecipe == nil || packetview.StatusOf(e.Packet()) == packetview.Terminal) {
 		metadata, err := MetadataFromProto(p.Metadata)
 		if err != nil {
 			return nil, err
@@ -79,7 +103,7 @@ func FromPacketBatch(b *data.PacketBatch) (*pipeline.PacketBatch, error) {
 		// hunter. Attribute those edge operations here, where the transport
 		// topology is known, rather than in FromCapturedPacket (which is also
 		// used to normalize locally and centrally enriched packets).
-		if p.Metadata != nil {
+		if e.Metadata != nil {
 			e.Stages = e.Stages.With(pipeline.StageDetected).With(pipeline.StageAnalyzed)
 		}
 		out.Packets = append(out.Packets, e)
@@ -130,6 +154,31 @@ func ToCapturedPacket(e *pipeline.PacketEnvelope) (*data.CapturedPacket, error) 
 		return nil, fmt.Errorf("encode capture timestamp: %w", err)
 	}
 	p := &data.CapturedPacket{Data: append([]byte(nil), e.Data...), TimestampNs: captureNs, CaptureLength: uint32(e.CaptureLength), OriginalLength: uint32(e.OriginalLength), InterfaceIndex: e.Source.InterfaceIndex, LinkType: uint32(e.LinkType), InterfaceName: e.Source.InterfaceName, MatchedFilterIds: append([]string(nil), e.MatchedFilterIDs...), DirectMatchedFilterIds: append([]string(nil), e.DirectMatchedFilterIDs...), InheritedMatchedFilterIds: append([]string(nil), e.InheritedMatchedFilterIDs...), TlsKeys: toTLSKeys(e.TLSKeys)} // #nosec G115 -- pcap lengths and link type are wire fields
+	allowSemanticMetadata := true
+	if e.Original != nil {
+		view, err := packetview.Apply(e.Original.Data(), e.Original.LinkType(), e.Original.Recipe())
+		if err != nil {
+			return nil, err
+		}
+		if view.LinkType != e.LinkType || !bytes.Equal(view.Packet.Data(), e.Data) {
+			return nil, fmt.Errorf("analysis view differs from original packet recipe")
+		}
+		allowSemanticMetadata = view.Status == packetview.Terminal
+		if !allowSemanticMetadata {
+			p.TlsKeys = nil
+		}
+		ci := e.Original.CaptureInfo()
+		originalNs, err := checkedWireTimestamp(ci.Timestamp, e.Source.Kind != pipeline.SourcePCAPReplay)
+		if err != nil {
+			return nil, err
+		}
+		recipe, err := packetwire.RecipeToProto(e.Original.Recipe())
+		if err != nil {
+			return nil, err
+		}
+		p.Data, p.LinkType, p.TimestampNs = append([]byte(nil), e.Original.Data()...), uint32(e.Original.LinkType()), originalNs
+		p.CaptureLength, p.OriginalLength, p.PacketViewRecipe = uint32(ci.CaptureLength), uint32(ci.Length), recipe
+	}
 	p.CaptureSelectionProof = append([]byte(nil), e.CaptureSelectionProof...)
 	if e.LearnedCaptureEvidence != nil {
 		p.LearnedCaptureEvidence = proto.Clone(e.LearnedCaptureEvidence).(*learnedevidence.LearnedCaptureEvidence)
@@ -144,7 +193,7 @@ func ToCapturedPacket(e *pipeline.PacketEnvelope) (*data.CapturedPacket, error) 
 			return nil, fmt.Errorf("encode RADIUS provenance: %w", err)
 		}
 	}
-	if e.Metadata != nil {
+	if e.Metadata != nil && allowSemanticMetadata {
 		if e.Metadata.Encoding != pipeline.MetadataProtobuf {
 			return nil, fmt.Errorf("convert metadata: unsupported encoding %d", e.Metadata.Encoding)
 		}

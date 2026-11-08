@@ -12,6 +12,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/eventanalysis"
 	"github.com/endorses/lippycat/internal/pkg/offline"
+	"github.com/endorses/lippycat/internal/pkg/packetview"
 	"github.com/google/gopacket"
 )
 
@@ -137,7 +138,7 @@ func (w *offlineAnalysisWorker) Submit(source eventanalysis.Source, info capture
 	}
 	raw := info.Packet.Data()
 	n := uint64(len(source.ProcessorNodeIDs)) * uint64(reflect.TypeOf("").Size())
-	if uint64(len(raw)) > w.slabBytes || n > w.storage.MemoryLimit()/1024 {
+	if packetview.StatusOf(info.Packet) != packetview.Terminal || uint64(len(raw)) > w.slabBytes || n > w.storage.MemoryLimit()/1024 {
 		if err := w.Drain(); err != nil {
 			return err
 		}
@@ -169,7 +170,7 @@ func (w *offlineAnalysisWorker) Submit(source eventanalysis.Source, info capture
 	// Capture ancillary objects are not read by Runtime.ObservePacket. Avoid
 	// retaining arbitrary caller-owned objects beyond this synchronous call.
 	metadata.AncillaryData = nil
-	info.Packet, info.Provenance = nil, nil
+	info.Packet, info.Provenance, info.Original = nil, nil, nil
 	if source.ProcessorNodeIDs != nil {
 		nodes := make([]string, len(source.ProcessorNodeIDs))
 		copy(nodes, source.ProcessorNodeIDs)

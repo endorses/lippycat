@@ -115,6 +115,8 @@ func (e *compactRowEncoder) row(r *compactRow) {
 	e.endColumn()
 	e.boolean(r.ObservationDomainKnown)
 	e.endColumn()
+	e.generic(r.ViewRecipe)
+	e.endColumn()
 }
 func (e *compactRowEncoder) projection(p *compactProjection) {
 	if p.Presence & ^uint8(31) != 0 {
@@ -156,6 +158,11 @@ func (e *compactRowEncoder) projection(p *compactProjection) {
 var compactRowMemory = uint64(reflect.TypeOf(compactRow{}).Size())
 
 func validateCompactRowLinkTypes(r *compactRow) error {
+	if r.ViewRecipe != nil {
+		if err := r.ViewRecipe.Validate(); err != nil {
+			return err
+		}
+	}
 	if r.LinkType > math.MaxUint16 || r.OriginalLink > math.MaxUint16 || r.Context.LinkType > math.MaxUint16 {
 		return errors.New("invalid compact physical link type")
 	}
@@ -184,6 +191,9 @@ func encodeCompactRowWithEnds(r *compactRow, max uint64, prefix int, buffer []by
 		return nil, err
 	}
 	memory := compactRowMemory
+	if err := measureMemory(reflect.ValueOf(r.ViewRecipe), &memory, max); err != nil {
+		return nil, err
+	}
 	p := &r.Projection
 	// Memory admission includes every owned string even when presence suppresses
 	// its wire representation, matching measureMemory's complete owned graph.

@@ -193,6 +193,7 @@ Primary files: [root variants](../../cmd/root_hunter.go),
 - [x] Resolve packet/SIP capacities, batch size/queue/timeout, SLOW interval, disk size and kernel buffer through strict integer surfaces with documented environment bindings; reject invalid ranges and checked allocation/duration/byte overflow before hunter allocation. Keep broader configuration typing and aliases open below.
 - [x] Resolve hunter empty-selection policy and hunter/tap live snaplen through their CLI/environment/configuration surfaces, with documented defaults and strict rejection of invalid explicit values before capture allocation.
 - [x] Resolve hunter event-spool age strictly as changed duration flag, canonical environment, normalized selected file and 24-hour default; preserve explicit zero unlimited retention and reject malformed/negative/overflowing or wrongly typed selected values before debug, store or capture startup.
+- [x] Resolve all six raw-packet spool resource settings from canonical environment, normalized selected-file and existing defaults; reject malformed explicit values and inapplicable best-effort controls before persistent ownership while retaining capture/security validation priority.
 - [x] Reject negative event-spool age in direct hunter construction and spool opening before persistent ownership or filesystem effects; preserve existing zero, deadline and recovery semantics.
 - [x] Resolve hunter event-spool byte capacity as an unsigned 64-bit count through explicit CLI, canonical environment, normalized selected file and the 1 GiB default; preserve explicit zero unlimited and reject malformed selected values before debug, store or capture startup.
 - [x] Resolve common hunter capture/ESP, disk overflow, event fallback, debug access and DNS-notice/inventory/SSH switches as strict booleans with explicit-false precedence and typed runtime projection; preserve their established defaults and make inherited disk overflow functional in each protocol hunter.
@@ -433,8 +434,8 @@ Primary files: [hunter capture manager](../../internal/pkg/hunter/capture/manage
 - [x] Refuse unnegotiated wide-link raw egress at actual peer boundaries, count local best-effort discards without stopping subsequent sends, and preserve reliable pending custody across refusal/recovery.
 - [x] Add a typed wide-link receive capability before enabling wide raw delivery to processors, relays and packet subscribers. Until negotiated, reject values above 255 visibly and preserve reliable custody.
 - [x] Add cooked-v2 decoding, capture-host interface identity and correct fragment/ESP framing, then verify all consumers before advertising support.
-- [ ] Replace fixed-order packet replacement with bounded traversal of supported encapsulations. Preserve original bytes/link type and describe each derived view and observation scope.
-- [ ] Define unsupported nesting/depth and malformed tunnel outcomes explicitly; opaque/unsupported content must not gain a positive semantic match.
+- [x] Replace fixed-order VXLAN/ESP-NULL packet replacement with bounded traversal. Preserve nonfragment original bytes/link type separately from verified analysis views and scoped transformation recipes; full fragment-contributor original preservation remains open in the cross-cutting contract.
+- [x] Define unsupported nesting/depth and malformed tunnel outcomes explicitly; opaque/unsupported content cannot gain a positive semantic match, while validated outer IP facts remain eligible for independent IP selection.
 - [ ] Integrate the same source readiness, identity and provenance behavior in tap and applicable shared consumers.
 
 Verification:
@@ -442,7 +443,7 @@ Verification:
 - [x] Start multiple interfaces with one failing open or filter install; assert rollback and one local startup error with no partially active advertised hunter.
 - [x] Exercise snaplen range, unsupported configuration and activated-value mismatch through injected sources; round-trip records larger than 65,535 bytes with distinct captured/original lengths and submicrosecond timestamps through shared and processor writers.
 - [x] Exercise snaplen boundaries, captured/original length and timestamp preservation, Ethernet/cooked/cooked-v2/raw formats and interface identity.
-- [ ] Test supported nested VXLAN/ESP-NULL arrangements, depth exhaustion and malformed frames; verify raw output remains original while matching uses the declared derived view.
+- [x] Test supported nested VXLAN/ESP-NULL arrangements, depth exhaustion and malformed frames; verify nonfragment raw output remains original while matching uses the declared derived view.
 
 ## Phase 5 — Enforce resource envelopes and safe reconstruction
 
@@ -7777,3 +7778,126 @@ edition. German and Catalan each translate all 6,309 current messages. The chang
 hunter guidance and configuration reference were visually reviewed in English,
 German and Catalan. No dependency, wire/schema, signing input or persisted-format
 changes are included. The broad parent rows remain open: 161 checked, 130 open.
+
+### Raw-packet spool configuration compatibility decision
+
+Resolve `hunter.packets.spool.{max_bytes,max_record_bytes,max_read_bytes,max_age,max_records,max_loss_ranges}`
+from the corresponding exact `LIPPYCAT_HUNTER_PACKETS_SPOOL_*` environment leaf,
+normalized file aliases and existing defaults, without new flags. Byte counts
+retain uint64 where the existing field does; metadata counts use checked platform
+integers. Reject bool/fraction/null/negative-to-unsigned coercion. Age follows the
+strict event-spool nonnegative duration contract, including rejection of negative
+zero and nonzero subnanosecond values that would become zero.
+
+Preserve existing sentinels: max_bytes and max_age default/zero are unlimited;
+max_record_bytes zero selects 4 MiB (supported range 1 byte through 32 MiB);
+max_read_bytes zero selects max(16 MiB, effective record size), with its existing
+record-size lower bound and 128 MiB ceiling. Metadata record/loss-range counts
+zero select 4096 and retain the existing effective 1..65536 range. Pure resource
+validation runs before debug, shared-policy/store ownership or retry side effects.
+Explicit spool resource controls in best-effort mode fail as inapplicable rather
+than being ignored, including explicit zero. Existing omitted best-effort settings
+remain valid. Durable storage formats, signing, expiry and receipt rules do not
+change.
+
+### Original/analysis packet-view compatibility decision
+
+Introduce independently negotiated raw `packet_view_profile`: omitted/zero is
+legacy representation and `1` supports a physical original plus a versioned typed
+transformation recipe. Offers/selections belong to hunter and processor
+registration, reliable and relay opens, stream readiness and packet subscriptions;
+freeze the selection with the actual route/registration generation. A legacy
+zero offer receives no new selection field. Reject unknown values, wider-than-offer
+selections and post-readiness changes. A route unable to preserve profile 1 must
+visibly refuse products requiring it; reliable custody remains pending. Never
+replace stored bytes or regenerate their recipe under current configuration.
+
+A present `CapturedPacket.packet_view_recipe` (field 18) selects profile 1 for
+that packet, including version 1 with zero steps for a deliberately opaque view.
+Existing packet data, link, captured/original lengths, timestamp and interface
+then describe the physical nonfragment observation. Nil recipe retains historical
+legacy interpretation. Recipe version 1 contains at most the existing 16-layer
+encapsulation bound, using typed VXLAN extraction and ESP-NULL rewrite steps
+with only required protocol and inner-length decisions. No arbitrary derived
+byte blob, second source identity, authorization or clock is added. Replay
+validates actual outer framing and lengths at every step, independent of ambient
+ESP configuration or confirmation traffic omitted by sender selection. Malformed
+supplied recipes fail the complete packet; they cannot fall back to a partially
+decoded semantic view.
+
+Local capture/envelopes retain explicit original and analysis representations.
+Matching, enrichment, protocol analysis and existing LI/learned-media tuple checks
+use only the verified analysis view; raw custody, relay and forensic output retain
+the physical original and immutable recipe. Derivation is an observational claim,
+not task/capture authority, and cannot bypass existing signature/current-policy
+checks. Bounded decoding precedes nested decoder traversal; unsupported or
+exhausted views remain opaque to semantic matching.
+
+New negotiation fields are data ReliablePacketMessage 11, ReliablePacketControl 7,
+RelayPacketMessage 6, StreamControl 6 and SubscribeRequest 6; management
+HunterRegistration 9, RegistrationResponse 16, ProcessorRegistration 7 and
+ProcessorRegistrationResponse 13. The new content participates naturally in the
+existing deterministic batch digest, without changing receipt versions, signing
+prefixes or committed legacy records. Fragment-reconstructed products retain
+explicit legacy behavior until their full contributor originals/mappings exist;
+a completing frame is never relabeled as the original of a datagram. The broader
+fragment-original requirement remains open.
+
+### Temporary offline packet-view storage compatibility decision
+
+Original packet bytes and bounded transformation recipes are stored separately
+from analysis metadata. Completed compact rows append the recipe in minor 9;
+the declaration-order oracle becomes version 9. These temporary datasets reject
+other versions and have no persistent migration contract. OriginalRecord itself
+is an in-memory owner excluded from the oracle codec. Summaries retain only a
+detached recipe, while raw locators and export metadata identify physical bytes.
+Detail materialization replays the recipe without live configuration or caches.
+Offline ordering scratch formats are versioned with the same explicit distinction.
+
+Offline ordering scratch advances to version 3: raw keys grow from 64 to 256
+bytes, locator keys from 192 to 384 bytes. Old/future versions are rejected.
+OriginalLocator references physical backing; the existing Locator continues to
+reference analysis bytes until the dataset/export boundary explicitly selects
+physical bytes. Replay validates both locators and the recipe before publishing
+an analysis view. Paired reads remain within the existing locator-count limit;
+read scratch and retained input payload account for both representations.
+
+### Verified original packet-view and raw-spool implementation increment
+
+Nonfragment capture now owns physical observations separately from bounded
+analysis views. The same typed recipe crosses live hunter, tap/native source,
+processor, reliable custody, relay, subscriber, PCAP and offline paths. Central
+analysis, LI tuple revalidation, learned-media validation and local SMS analysis
+use verified analysis packets. Unsupported or exhausted views retain forensic
+bytes and validated outer IP facts while blocking semantic matching and sender
+metadata rescue. Ordinary transport decode stops before application decoding,
+retaining dedicated protocol reservation ownership.
+
+Offline external/heap/direct ordering, progressive base/completed revisions,
+stateless detail and raw export preserve physical bytes and metadata. Recipe
+codecs enforce version/kind/step-count bounds before allocation; malformed
+CRC-valid records cannot partially publish a result. Queue retention recognizes
+immutable originals and semantic fences. ESP rewriting followed by extraction
+compacts its retained derived extent so payload accounting covers the actual
+allocation.
+
+Raw-packet spool settings now reject malformed types, overflow, invalid effective
+limits and explicit best-effort controls before persistent ownership, preserving
+capture/security validation priority. No signing, expiry, cryptographic or receipt
+bound is weakened. This increment does not complete fragment-contributor original
+preservation or producer-wide accounting across all queues; those parent rows
+remain open. Current checklist: 165 checked and 127 open.
+
+Qualification: `make test build-matrix verify-no-li` passes using a HEAD overlay
+for the two unrelated event-schema working drafts. Every supported non-CUDA
+partition builds and vets; non-LI exclusion is verified against an LI reference.
+The affected race checks cover full capture, packet-view engine, offline/TUI,
+email and VoIP suites, plus repeated source/codec, negotiation, reliable replay,
+central/native integration, opaque selection and startup preflight regressions.
+The existing vendored netmask fix passes race tests for portable byte-order
+vectors and actual-interface directed broadcast acceptance/unicast rejection.
+
+`make manual-check manual` passes, including Catalan and German catalogs; changed
+hunt/configuration guidance was reviewed in all rendered editions. CUDA execution
+is not claimed. Both unrelated event-schema drafts remain untouched and excluded
+from the implementation commit.

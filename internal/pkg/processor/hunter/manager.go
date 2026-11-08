@@ -41,6 +41,7 @@ type ConnectedHunter struct {
 	Interfaces                      []string
 	Capabilities                    *management.HunterCapabilities // Filter capabilities advertised by hunter
 	RawLinkTypeBits                 uint32
+	PacketViewProfile               uint32
 	RawLinkTypeOffer                uint32
 	ForwardingMode                  management.ForwardingMode
 	EventAPIMajor                   uint32
@@ -99,6 +100,7 @@ type ForwardingContract struct {
 	LossReportPeerFingerprint  []byte
 	HeartbeatGenerationVersion uint32
 	RawLinkTypeBits            uint32
+	PacketViewProfile          uint32
 	RawLinkTypeOffer           uint32
 	Mode                       management.ForwardingMode
 	EventAPIMajor              uint32
@@ -113,8 +115,9 @@ type PacketStreamContract struct {
 	hunter *ConnectedHunter
 }
 
-func (c *PacketStreamContract) RawLinkTypeBits() uint32  { return c.hunter.RawLinkTypeBits }
-func (c *PacketStreamContract) RawLinkTypeOffer() uint32 { return c.hunter.RawLinkTypeOffer }
+func (c *PacketStreamContract) RawLinkTypeBits() uint32   { return c.hunter.RawLinkTypeBits }
+func (c *PacketStreamContract) RawLinkTypeOffer() uint32  { return c.hunter.RawLinkTypeOffer }
+func (c *PacketStreamContract) PacketViewProfile() uint32 { return c.hunter.PacketViewProfile }
 
 // Heartbeat registration identities are process-local and never projected into
 // public status snapshots. Legacy registrations have an empty identity.
@@ -275,12 +278,18 @@ func (m *Manager) RegisterContext(ctx context.Context, hunterID, hostname string
 		m.mu.Unlock()
 		return nil, false, err
 	}
+	profile, err := packetwire.NormalizePacketViewProfile(contract.PacketViewProfile)
+	if err != nil {
+		m.mu.Unlock()
+		return nil, false, err
+	}
 	hunter := &ConnectedHunter{
 		heartbeatVersion:  contract.HeartbeatGenerationVersion,
 		lossReportVersion: contract.LossReportVersion, lossReportGeneration: append([]byte(nil), contract.LossReportGeneration...), lossReportPeerFingerprint: append([]byte(nil), contract.LossReportPeerFingerprint...),
 		heartbeatGeneration:     generation,
 		receivedAt:              received,
 		RawLinkTypeBits:         bits,
+		PacketViewProfile:       profile,
 		RawLinkTypeOffer:        contract.RawLinkTypeOffer,
 		ID:                      hunterID,
 		Hostname:                hostname,

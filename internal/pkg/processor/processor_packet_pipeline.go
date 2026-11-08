@@ -36,6 +36,7 @@ import (
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/packetdedup"
+	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
 	"github.com/endorses/lippycat/internal/pkg/processor/source"
@@ -48,6 +49,14 @@ import (
 // sipPayloadFromCapturedPacket returns exactly one complete SIP message from
 // a decoded transport payload. In particular, it never searches IP or TCP
 // headers for SIP text and never includes a following pipelined message.
+func sipPayloadFromPacketView(pkt *data.CapturedPacket) []byte {
+	analysis, err := packetwire.AnalysisCapturedPacket(pkt)
+	if err != nil {
+		return nil
+	}
+	return sipPayloadFromCapturedPacket(analysis.Data, layers.LinkType(analysis.LinkType))
+}
+
 func sipPayloadFromCapturedPacket(raw []byte, linkType layers.LinkType) []byte {
 	packet := gopacket.NewPacket(raw, linkType, gopacket.DecodeOptions{Lazy: true, NoCopy: true})
 	if packet.ErrorLayer() != nil {
@@ -116,7 +125,7 @@ func sipMetadataForLI(pkt *data.CapturedPacket) *types.VoIPMetadata {
 		FromTag:    meta.FromTag,
 		ToTag:      meta.ToTag,
 		User:       meta.FromUser,
-		RawSIP:     sipPayloadFromCapturedPacket(pkt.Data, layers.LinkType(pkt.LinkType)),
+		RawSIP:     sipPayloadFromPacketView(pkt),
 	}
 	if len(voip.RawSIP) > 0 {
 		parsed, err := sip.Parse(voip.RawSIP, sip.ParseOptions{})
@@ -294,6 +303,7 @@ func (p *Processor) processBatch(batch *source.PacketBatch) {
 
 			// Convert to PacketDisplay for LI processing
 			display := types.PacketDisplay{
+				Original:               batch.Envelopes[index].Original,
 				Interface:              pkt.InterfaceName,
 				ObservationDomain:      pkt.ObservationDomain,
 				ObservationDomainKnown: pkt.ObservationDomainKnown,
@@ -454,6 +464,7 @@ func (p *Processor) processBatch(batch *source.PacketBatch) {
 		displayPackets := make([]types.PacketDisplay, 0, len(packets))
 		for index, pkt := range packets {
 			display := types.PacketDisplay{
+				Original:               batch.Envelopes[index].Original,
 				Interface:              pkt.InterfaceName,
 				ObservationDomain:      pkt.ObservationDomain,
 				ObservationDomainKnown: pkt.ObservationDomainKnown,

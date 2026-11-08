@@ -9,22 +9,25 @@ import (
 	"sort"
 	"time"
 
+	"github.com/endorses/lippycat/internal/pkg/packetview"
 	"github.com/endorses/lippycat/internal/pkg/sms"
 	"github.com/endorses/lippycat/internal/pkg/types"
 )
 
-// Schema-v2 field order remains the prefix of schema-v2.8, independent of Go
+// Schema-v2 field order remains the prefix of schema-v2.9, independent of Go
 // declaration order. Packet observation-domain fields are appended to rows.
 // Field additions require an explicit schema-version decision. Integer
 // widths follow the declared fixed-width types; Go int is always signed 64-bit.
 // Strings and containers have uint32 lengths; containers, pointers and bools
 // use one-byte presence/value markers. Timestamps use int64 seconds + uint32 ns.
 var compactFieldNames = map[reflect.Type][]string{
+	reflect.TypeOf(packetview.Recipe{}):       {"Version", "Steps"},
+	reflect.TypeOf(packetview.Step{}):         {"Kind", "Protocol", "InnerLength"},
 	reflect.TypeOf(sms.Message{}):             {"Text", "Status", "Encoding", "Direction", "RPType", "TPType", "Reference", "DCS", "PID", "From", "To", "Timestamp", "Concat", "Assembly", "Header"},
 	reflect.TypeOf(sms.Concatenation{}):       {"Reference", "ReferenceBits", "Total", "Part"},
 	reflect.TypeOf(sms.AssemblyInfo{}):        {"ID", "Status", "Text", "Received", "Missing"},
 	reflect.TypeOf(types.RADIUSMetadata{}):    {"Code", "CodeName", "Identifier", "MessageLength", "Association", "ObservationID", "RequestID", "Attributes"},
-	reflect.TypeOf(compactRow{}):              {"Argument", "Interface", "Sequence", "Locator", "Context", "PhysicalOrdinal", "OriginalCaptured", "OriginalWire", "OriginalLink", "Derived", "Captured", "Original", "Timestamp", "SrcIP", "DstIP", "SrcPort", "DstPort", "Protocol", "Info", "Node", "Device", "Transport", "Length", "LinkType", "Projection", "NodeRef", "DeviceRef", "ContextRef", "ObservationDomain", "ObservationDomainKnown"},
+	reflect.TypeOf(compactRow{}):              {"Argument", "Interface", "Sequence", "Locator", "Context", "PhysicalOrdinal", "OriginalCaptured", "OriginalWire", "OriginalLink", "Derived", "Captured", "Original", "Timestamp", "SrcIP", "DstIP", "SrcPort", "DstPort", "Protocol", "Info", "Node", "Device", "Transport", "Length", "LinkType", "Projection", "NodeRef", "DeviceRef", "ContextRef", "ObservationDomain", "ObservationDomainKnown", "ViewRecipe"},
 	reflect.TypeOf(compactProjection{}):       {"Presence", "User", "From", "To", "CallID", "Method", "Codec", "FromTag", "ToTag", "IMSI", "IMEI", "Status", "IsRTP", "SequenceNum", "SSRC", "QueryName", "QueryType", "QueryResponseTimeMs", "AnswerPresent", "TTL", "SNI", "JA3", "Host", "Path", "HTTPMethod", "StatusCode", "ContentLength"},
 	reflect.TypeOf(compactMetadata{}):         {"VoIP", "DNS", "Email", "TLS", "HTTP", "RADIUS"},
 	reflect.TypeOf(compactOverrides{}):        {"Mask", "Metadata"},
@@ -171,6 +174,11 @@ func decodeCompactValue(data []byte, target any, max uint64) error {
 }
 
 func (e *compactEncoder) value(v reflect.Value) error {
+	if v.Type() == recipeType {
+		if err := v.Interface().(packetview.Recipe).Validate(); err != nil {
+			return err
+		}
+	}
 	if v.Type() == physicalLinkType && v.Uint() > math.MaxUint16 {
 		return fmt.Errorf("invalid compact physical link type")
 	}
@@ -291,6 +299,21 @@ func (e *compactEncoder) value(v reflect.Value) error {
 }
 
 func (d *compactDecoder) value(v reflect.Value) error {
+	if v.Type() == recipeType {
+		var recipe packetview.Recipe
+		if err := d.valueUnchecked(reflect.ValueOf(&recipe).Elem()); err != nil {
+			return err
+		}
+		if err := recipe.Validate(); err != nil {
+			return err
+		}
+		v.Set(reflect.ValueOf(recipe))
+		return nil
+	}
+	return d.valueUnchecked(v)
+}
+
+func (d *compactDecoder) valueUnchecked(v reflect.Value) error {
 	if v.Type() == compactProjectionType {
 		presence, err := d.integer(1)
 		if err != nil {
@@ -429,6 +452,9 @@ func (d *compactDecoder) value(v reflect.Value) error {
 		n, err := d.integer(4)
 		if err != nil {
 			return err
+		}
+		if v.Type() == recipeStepsType && n > packetview.MaxSteps {
+			return fmt.Errorf("compact packet view recipe exceeds step limit")
 		}
 		// Every non-byte element occupies at least one payload byte. Check this
 		// independently of the memory cap before allocating a backing array/map.
@@ -588,7 +614,7 @@ func compactDetailMemory(detail *Detail, max uint64) (uint64, error) {
 	if err := addBudget(&n, uint64(len(p.RawData)), max); err != nil {
 		return n, err
 	}
-	for _, metadata := range [...]any{p.VoIPData, p.DNSData, p.EmailData, p.TLSData, p.HTTPData, p.RADIUSData} {
+	for _, metadata := range [...]any{p.VoIPData, p.DNSData, p.EmailData, p.TLSData, p.HTTPData, p.RADIUSData, p.ViewRecipe, p.Original} {
 		if err := measureMemory(reflect.ValueOf(metadata), &n, max); err != nil {
 			return n, err
 		}

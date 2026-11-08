@@ -201,6 +201,8 @@ func (w *AsyncCompactWriter) Close() error {
 func cloneCompactDetail(d Detail, raw []byte) Detail {
 	p := &d.Packet
 	p.RawData = raw
+	p.ViewRecipe = PacketViewRecipe(*p)
+	p.Original = nil
 	if p.VoIPData != nil {
 		m := *p.VoIPData
 		m.Headers = maps.Clone(m.Headers)

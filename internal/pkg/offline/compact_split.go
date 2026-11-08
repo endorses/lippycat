@@ -3,6 +3,7 @@ package offline
 import (
 	"encoding/binary"
 	"fmt"
+	"github.com/endorses/lippycat/internal/pkg/packetview"
 	"io"
 	"reflect"
 	"sync"
@@ -12,11 +13,12 @@ import (
 // of the admitted input instead of allocating decoded strings and reencoding
 // every column. Metadata blocks retain the general codec path.
 type compactWireSpan struct {
-	kind      reflect.Kind
-	width     int
-	fields    []compactWireSpan
-	groups    [][]compactWireSpan
-	timestamp bool
+	kind       reflect.Kind
+	width      int
+	fields     []compactWireSpan
+	groups     [][]compactWireSpan
+	timestamp  bool
+	allocation uint64
 }
 
 var compactRowSpans = sync.OnceValues(func() ([]compactWireSpan, error) {
@@ -64,6 +66,13 @@ func compileCompactWireSpan(t reflect.Type) (compactWireSpan, error) {
 			}
 			s.fields = append(s.fields, child)
 		}
+	case reflect.Pointer, reflect.Slice:
+		child, err := compileCompactWireSpan(t.Elem())
+		if err != nil {
+			return s, err
+		}
+		s.fields = []compactWireSpan{child}
+		s.allocation = uint64(t.Elem().Size())
 	case reflect.String, reflect.Bool:
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
 		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
@@ -112,6 +121,37 @@ func (s *compactWireSpan) skip(d *compactDecoder) error {
 		return nil
 	}
 	switch s.kind {
+	case reflect.Pointer, reflect.Slice:
+		marker, err := d.take(1)
+		if err != nil {
+			return err
+		}
+		if marker[0] == 0 {
+			return nil
+		}
+		if marker[0] != 1 {
+			return fmt.Errorf("invalid compact container marker")
+		}
+		count := uint64(1)
+		if s.kind == reflect.Slice {
+			p, err := d.take(4)
+			if err != nil {
+				return err
+			}
+			count = uint64(binary.LittleEndian.Uint32(p))
+			// The only row slice is a bounded packet-view recipe.
+			if count > packetview.MaxSteps {
+				return fmt.Errorf("compact packet view recipe exceeds step limit")
+			}
+		}
+		if err := addProduct(&d.memory, count, s.allocation, d.max); err != nil {
+			return err
+		}
+		for range count {
+			if err := s.fields[0].skip(d); err != nil {
+				return err
+			}
+		}
 	case reflect.Struct:
 		for i := range s.fields {
 			if err := s.fields[i].skip(d); err != nil {

@@ -8,6 +8,7 @@ import (
 
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/logger"
+	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
 	"github.com/endorses/lippycat/internal/pkg/radius"
 	"github.com/endorses/lippycat/internal/pkg/types"
@@ -39,9 +40,16 @@ func (p *Processor) normalizeRADIUS(sourceID string, packets []*data.CapturedPac
 					continue
 				}
 			}
-			decoded := gopacket.NewPacket(packet.Data, layers.LinkType(packet.LinkType), gopacket.Default)
-			decoded.Metadata().CaptureInfo = gopacket.CaptureInfo{Timestamp: time.Unix(0, packet.TimestampNs), CaptureLength: int(packet.CaptureLength), Length: int(packet.OriginalLength)}
-			observation = p.radiusCapture.Process(decoded, layers.LinkType(packet.LinkType), fmt.Sprintf("%d:%s:%d:%d:%s", len(sourceID), sourceID, packet.InterfaceIndex, len(packet.InterfaceName), packet.InterfaceName), nil)
+			analysis, analysisErr := packetwire.AnalysisCapturedPacket(packet)
+			if analysisErr != nil {
+				continue
+			}
+			decoded, analysisErr := packetwire.AnalysisPacket(packet)
+			if analysisErr != nil {
+				continue
+			}
+			decoded.Metadata().CaptureInfo = gopacket.CaptureInfo{Timestamp: time.Unix(0, packet.TimestampNs), CaptureLength: int(analysis.CaptureLength), Length: int(analysis.OriginalLength)}
+			observation = p.radiusCapture.Process(decoded, layers.LinkType(analysis.LinkType), fmt.Sprintf("%d:%s:%d:%d:%s", len(sourceID), sourceID, packet.InterfaceIndex, len(packet.InterfaceName), packet.InterfaceName), nil)
 		}
 		if observation != nil || claimed {
 			packet.MatchedFilterIds, packet.DirectMatchedFilterIds, packet.InheritedMatchedFilterIds = nil, nil, nil

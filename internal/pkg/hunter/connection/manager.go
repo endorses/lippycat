@@ -855,6 +855,7 @@ func (m *Manager) register() error {
 	req := &management.HunterRegistration{
 		HeartbeatGenerationVersion: heartbeat.Version,
 		RawLinkTypeBits:            packetwire.FullLinkTypeBits,
+		PacketViewProfile:          packetwire.OriginalPacketViewProfile,
 		HunterId:                   m.config.HunterID,
 		Hostname:                   hostname,
 		Interfaces:                 m.config.Interfaces,
@@ -893,6 +894,9 @@ func (m *Manager) register() error {
 	}
 	if _, err := packetwire.ValidateLinkTypeSelection(packetwire.FullLinkTypeBits, resp.RawLinkTypeBits); err != nil {
 		return fmt.Errorf("registration raw link-type selection: %w", err)
+	}
+	if _, err := packetwire.ValidatePacketViewSelection(packetwire.OriginalPacketViewProfile, resp.PacketViewProfile); err != nil {
+		return fmt.Errorf("registration packet view selection: %w", err)
 	}
 	if err := eventloss.ValidateSelection(resp.GetLossReportVersion(), resp.GetLossReportGeneration()); err != nil {
 		return fmt.Errorf("registration loss reporting selection: %w", err)
@@ -1051,9 +1055,16 @@ func (m *Manager) startStreaming() error {
 		if m.config.OpenPacketStream == nil && bits != registeredBits {
 			return errors.New("packet readiness changed registration raw link-type selection")
 		}
+		profile, err := packetwire.ValidatePacketViewSelection(m.registration.GetPacketViewProfile(), control.PacketViewProfile)
+		if err != nil {
+			return fmt.Errorf("packet readiness view selection: %w", err)
+		}
+		if m.config.OpenPacketStream == nil && profile != m.registration.GetPacketViewProfile() {
+			return errors.New("packet readiness changed registration packet view selection")
+		}
 		if m.config.OpenPacketStream == nil {
 			m.streamMu.Lock()
-			m.stream = learnedwire.NewPacketStream(stream, control.GetLearnedEvidenceVersions(), bits)
+			m.stream = learnedwire.NewPacketStream(stream, control.GetLearnedEvidenceVersions(), bits, profile)
 			m.streamMu.Unlock()
 		}
 		m.firstControl = control

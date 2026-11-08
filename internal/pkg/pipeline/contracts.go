@@ -8,6 +8,7 @@ import (
 	"github.com/endorses/lippycat/api/gen/learnedevidence"
 	"github.com/endorses/lippycat/internal/pkg/observationscope"
 	"github.com/endorses/lippycat/internal/pkg/offline"
+	"github.com/endorses/lippycat/internal/pkg/packetview"
 	"github.com/endorses/lippycat/internal/pkg/radius"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
@@ -101,6 +102,9 @@ type TLSSessionKeys struct {
 
 // PacketEnvelope is the normalized unit passed between ingress and stages.
 type PacketEnvelope struct {
+	// Original owns physical bytes; Data and Packet remain the verified analysis view.
+	Original *packetview.OriginalRecord `json:"-" yaml:"-"`
+
 	// CallLifecycleRejected is a local central-validation verdict. Raw forensic
 	// outputs can retain the packet, but it cannot mutate selected call owners.
 	CallLifecycleRejected bool

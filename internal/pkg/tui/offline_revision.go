@@ -342,7 +342,8 @@ func indexOfflineProgressiveDataset(ctx context.Context, storage *offline.Storag
 			return errors.New("base offline packet has no effective-byte provenance")
 		}
 		detail := offline.Detail{Source: offline.SourcePosition{ArgumentIndex: info.SourceIndex, Path: info.SourcePath, InterfaceID: info.SourceInterfaceID, Sequence: info.SourceSequence}, CapturedLength: uint32(meta.CaptureLength), OriginalLength: uint32(meta.Length), Packet: packet}
-		if err := session.builder.AppendCompact(readCtx, detail, *info.Provenance); err != nil {
+		provenance := offlineOriginalDetail(&detail, info)
+		if err := session.builder.AppendCompact(readCtx, detail, provenance); err != nil {
 			return err
 		}
 		progress.LogicalPackets++

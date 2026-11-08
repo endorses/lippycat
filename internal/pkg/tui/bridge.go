@@ -21,6 +21,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/eventconfig"
 	"github.com/endorses/lippycat/internal/pkg/events"
 	"github.com/endorses/lippycat/internal/pkg/logger"
+	"github.com/endorses/lippycat/internal/pkg/packetview"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/captureadapter"
 	sharedsip "github.com/endorses/lippycat/internal/pkg/sip"
@@ -1488,6 +1489,20 @@ func convertEnvelopeWithRawOwnership(env *pipeline.PacketEnvelope, tracker *Call
 		LinkType:  env.LinkType,
 	}
 
+	if original := env.Original; original != nil {
+		recipe := original.Recipe()
+		display.ViewRecipe = &recipe
+		display.RawData = original.Data()
+		if copyRaw {
+			display.RawData = append([]byte(nil), display.RawData...)
+		}
+		display.Timestamp = original.CaptureInfo().Timestamp
+		display.Length = original.CaptureInfo().Length
+		display.LinkType = original.LinkType()
+	}
+	if packetview.StatusOf(pkt) != packetview.Terminal {
+		return display
+	}
 	// Use centralized detector for application layer protocols
 	detectionResult := protocols.Detect(pkt)
 

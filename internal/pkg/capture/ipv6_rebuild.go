@@ -2,6 +2,7 @@ package capture
 
 import (
 	"github.com/endorses/lippycat/internal/pkg/logger"
+	"github.com/endorses/lippycat/internal/pkg/packetview"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 )
@@ -53,7 +54,7 @@ func rebuildReassembledIPv6Packet(original gopacket.Packet, reassembledIP *layer
 		return original // incomplete, but better than dropping outright
 	}
 
-	newPacket := gopacket.NewPacket(buf.Bytes(), linkType, gopacket.Default)
+	newPacket := packetview.DecodeOuter(buf.Bytes(), linkType).Packet
 
 	// Preserve original capture metadata (timestamp, lengths).
 	if original.Metadata() != nil {

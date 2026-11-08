@@ -17,6 +17,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/observationscope"
 	"github.com/endorses/lippycat/internal/pkg/offline"
+	"github.com/endorses/lippycat/internal/pkg/packetview"
 	"github.com/endorses/lippycat/internal/pkg/radius"
 	sharedsip "github.com/endorses/lippycat/internal/pkg/sip"
 	"github.com/google/gopacket"
@@ -26,6 +27,7 @@ import (
 )
 
 type PacketInfo struct {
+	Original *OriginalRecord // Physical nonfragment capture; Packet/LinkType remain analysis view.
 	// ObservationScope retains supplied local capture identity. It grants no
 	// selection authority and does not change correlation domains on its own.
 	ObservationScope  observationscope.Scope
@@ -1482,7 +1484,7 @@ func captureFromPreparedReader(ctx context.Context, iface pcaptypes.PcapInterfac
 		espConfig = options[len(options)-1].ESPConfig
 	}
 	if reader == nil {
-		reader = gopacket.NewPacketSource(handle, sourceLinkType)
+		reader = boundedSourceReader{source: handle, link: sourceLinkType}
 	}
 	if len(options) > 0 && options[len(options)-1].OnOriginalRecord != nil {
 		reader = originalRecordReader{reader: reader, observed: options[len(options)-1].OnOriginalRecord}
@@ -1751,30 +1753,20 @@ func captureFromPreparedReader(ctx context.Context, iface pcaptypes.PcapInterfac
 				}
 			}
 
-			StampObservationScope(packet, observationScope)
-
-			// Handle VXLAN decapsulation - extract the inner Ethernet frame so all
-			// downstream processing (SIP detection, RTP correlation, etc.) sees the
-			// real traffic rather than the VXLAN tunnel wrapper.
-			if inner, ok := decapsulateVXLAN(packet); ok {
-				packet = inner
-				linkType = layers.LinkTypeEthernet
+		}
+		StampObservationScope(packet, observationScope)
+		var original *OriginalRecord
+		if !fragmented || reassemble {
+			normalized, effectiveLink, record, normalizeErr := normalizePacketView(packet, linkType, fragmented, scopeESP, scopeFragments, espConfig)
+			if normalizeErr != nil {
+				return normalizeErr
 			}
-
-			// Handle ESP with NULL cipher - common in IMS/VoLTE where ESP transport
-			// mode provides integrity without encryption. Must run after VXLAN
-			// decapsulation so it sees the inner packets from VXLAN tunnels.
-			if captureESPEnabled(espConfig) {
-				if inner, ok := decapsulateESPNullWithCache(packet, scopeESP, espConfig); ok {
-					packet = inner
-				} else if inner, ok := decapsulateIPv6FragmentESPWithCaches(packet, scopeESP, scopeFragments, espConfig); ok {
-					packet = inner
-				}
-			}
+			packet, linkType, original = normalized, effectiveLink, record
 		}
 
 		stampLiveInterfaceIndex(packet, originalLiveIndex)
 		pktInfo := PacketInfo{
+			Original:         original,
 			ObservationScope: observationScope,
 			LinkType:         linkType,
 			Packet:           packet,
@@ -1935,7 +1927,7 @@ func rebuildReassembledPacket(original gopacket.Packet, reassembledIP *layers.IP
 	}
 
 	// Create new packet from serialized bytes
-	newPacket := gopacket.NewPacket(buf.Bytes(), linkType, gopacket.Default)
+	newPacket := packetview.DecodeOuter(buf.Bytes(), linkType).Packet
 
 	// Preserve original packet metadata (timestamp, capture length, etc.)
 	if original.Metadata() != nil {
@@ -1976,7 +1968,7 @@ func decapsulateVXLAN(packet gopacket.Packet) (gopacket.Packet, bool) {
 	if !scoped {
 		return packet, false
 	}
-	innerPacket := gopacket.NewPacket(innerData, layers.LinkTypeEthernet, gopacket.Default)
+	innerPacket := packetview.DecodeOuter(innerData, layers.LinkTypeEthernet).Packet
 	copyESPObservationContext(innerPacket, packet)
 	stampESPEncapsulation(innerPacket, prefix)
 
@@ -2368,7 +2360,7 @@ func decapsulateESPNullWithCacheConfig(packet gopacket.Packet, espNullSPICache *
 			return packet, false
 		}
 	}
-	innerPacket := gopacket.NewPacket(newRaw, linkType, gopacket.Default)
+	innerPacket := packetview.DecodeOuter(newRaw, linkType).Packet
 	copyESPObservationContext(innerPacket, packet)
 	prefix, representable := espAssociationEncapsulation(association)
 	if !representable {
@@ -2656,7 +2648,7 @@ func decapsulateIPv6FragmentESPWithCachesConfig(packet gopacket.Packet, espNullS
 			return packet, false
 		}
 	}
-	innerPacket := gopacket.NewPacket(newRaw, linkType, gopacket.Default)
+	innerPacket := packetview.DecodeOuter(newRaw, linkType).Packet
 	copyESPObservationContext(innerPacket, packet)
 	prefix, representable := espAssociationEncapsulation(association)
 	if !representable {

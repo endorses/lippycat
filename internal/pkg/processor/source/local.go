@@ -36,7 +36,9 @@ import (
 	core "github.com/endorses/lippycat/internal/pkg/learnedrules"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/mediaadmission"
+	"github.com/endorses/lippycat/internal/pkg/packetview"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
+	"github.com/endorses/lippycat/internal/pkg/pipeline/captureadapter"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
 	"github.com/endorses/lippycat/internal/pkg/protocolmeta"
 	"github.com/endorses/lippycat/internal/pkg/radius"
@@ -1099,7 +1101,15 @@ func (s *LocalSource) processTCPInjection(injectedPkt InjectedPacket) {
 	}
 
 	// Convert to protobuf format
-	pbPkt := convertPacketInfo(injectedPkt.PacketInfo)
+	pbPkt, convertErr := convertPacketInfoChecked(injectedPkt.PacketInfo)
+	if convertErr != nil {
+		logger.Error("Convert injected packet original representation", "error", convertErr)
+		s.stats.AddDropped(1)
+		if injectedPkt.AfterProcess != nil {
+			injectedPkt.AfterProcess()
+		}
+		return
+	}
 
 	// Attach the pre-computed metadata from TCP handler
 	pbPkt.Metadata = injectedPkt.Metadata
@@ -1259,7 +1269,12 @@ func (s *LocalSource) batchingWorkerLoop(input <-chan capture.PacketInfo, receiv
 			}
 
 			// Convert to protobuf format first
-			pbPkt := convertPacketInfo(pktInfo)
+			pbPkt, convertErr := convertPacketInfoChecked(pktInfo)
+			if convertErr != nil {
+				logger.Error("Convert captured packet original representation", "error", convertErr)
+				s.stats.AddDropped(1)
+				continue
+			}
 			pbPkt.Metadata = protocolmeta.Enrich(pktInfo.Packet, pbPkt.Metadata, s.config.IncludeHTTPHeaders)
 
 			// Apply VoIP processing BEFORE filtering
@@ -1992,41 +2007,41 @@ func (s *LocalSource) Interfaces() []string {
 
 // convertPacketInfo converts capture.PacketInfo to protobuf CapturedPacket.
 // This is similar to forwarding.convertPacket but works with capture.PacketInfo.
-func convertPacketInfo(pktInfo capture.PacketInfo) *data.CapturedPacket {
-	pkt := pktInfo.Packet
-
-	captureLen := 0
-	originalLen := 0
-	var packetData []byte
-	var timestampNs int64
-
-	if pkt != nil {
-		if pkt.Data() != nil {
-			packetData = pkt.Data()
-			captureLen = len(packetData)
+func convertPacketInfoChecked(info capture.PacketInfo) (*data.CapturedPacket, error) {
+	kind := pipeline.SourceLiveCapture
+	if info.SourcePath != "" || info.Provenance != nil {
+		kind = pipeline.SourcePCAPReplay
+	}
+	if original := info.OriginalRecord(); original != nil {
+		view, err := packetview.Apply(original.Data(), original.LinkType(), original.Recipe())
+		if err != nil {
+			return nil, err
 		}
-		if meta := pkt.Metadata(); meta != nil {
-			captureLen = meta.CaptureLength
-			originalLen = meta.Length
-			// Use actual packet capture timestamp, not current time
-			timestampNs = meta.Timestamp.UnixNano()
+		if info.Packet == nil || view.LinkType != info.LinkType || !bytes.Equal(view.Packet.Data(), info.Packet.Data()) {
+			return nil, errors.New("analysis view differs from original packet recipe")
+		}
+		if kind != pipeline.SourcePCAPReplay {
+			return grpcadapter.ToCapturedPacket(captureadapter.FromPacketInfo(info, kind))
 		}
 	}
-
-	// Fallback to current time if no metadata timestamp available
-	if timestampNs == 0 {
-		timestampNs = time.Now().UnixNano()
+	// This is an internal analysis-metadata carrier, not a wire publication.
+	// Offline normalization restores exact local time and original provenance
+	// from PacketInfo; timestamps outside signed wire nanoseconds stay valid
+	// locally. Final external encoding remains checked by grpcadapter.
+	var payload []byte
+	var captured, length int
+	var timestamp int64
+	if info.Packet != nil {
+		payload = info.Packet.Data()
+		captured = len(payload)
+		if metadata := info.Packet.Metadata(); metadata != nil {
+			captured, length, timestamp = metadata.CaptureLength, metadata.Length, metadata.Timestamp.UnixNano()
+		}
 	}
-
-	return &data.CapturedPacket{
-		Data:           packetData,
-		TimestampNs:    timestampNs,
-		CaptureLength:  uint32(captureLen),  // #nosec G115
-		OriginalLength: uint32(originalLen), // #nosec G115
-		InterfaceIndex: capture.CaptureInterfaceIndex(pkt),
-		LinkType:       uint32(pktInfo.LinkType), // #nosec G115
-		InterfaceName:  pktInfo.Interface,
+	if timestamp == 0 {
+		timestamp = time.Now().UnixNano()
 	}
+	return &data.CapturedPacket{Data: payload, TimestampNs: timestamp, CaptureLength: uint32(captured), OriginalLength: uint32(length), InterfaceIndex: capture.CaptureInterfaceIndex(info.Packet), LinkType: uint32(info.LinkType), InterfaceName: info.Interface}, nil
 }
 
 // Ensure LocalSource implements PacketSource.

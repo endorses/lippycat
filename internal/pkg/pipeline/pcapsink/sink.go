@@ -47,20 +47,24 @@ func (s *Sink) HandlePacket(ctx context.Context, env *pipeline.PacketEnvelope) p
 	if s.closed {
 		return pipeline.Result{Outcome: pipeline.OutcomeShutdown, DropReason: pipeline.DropShutdown, Err: fmt.Errorf("write PCAP packet: sink is closed")}
 	}
+	payload, linkType := env.Data, env.LinkType
 	captureInfo := gopacket.CaptureInfo{
 		Timestamp: env.CaptureTime, CaptureLength: env.CaptureLength,
 		Length: env.OriginalLength, InterfaceIndex: int(env.Source.InterfaceIndex),
 	}
-	if err := pcaputil.ValidateCaptureInfo(captureInfo, env.Data, constants.DefaultPCAPSnapLen); err != nil {
+	if env.Original != nil {
+		payload, linkType, captureInfo = env.Original.Data(), env.Original.LinkType(), env.Original.CaptureInfo()
+	}
+	if err := pcaputil.ValidateCaptureInfo(captureInfo, payload, constants.DefaultPCAPSnapLen); err != nil {
 		return pipeline.Result{Outcome: pipeline.OutcomePermanentFailure, Err: err}
 	}
 	if !s.headerWritten {
-		if err := s.writer.WriteFileHeader(constants.DefaultPCAPSnapLen, env.LinkType); err != nil {
+		if err := s.writer.WriteFileHeader(constants.DefaultPCAPSnapLen, linkType); err != nil {
 			return pipeline.Result{Outcome: pipeline.OutcomePermanentFailure, Err: fmt.Errorf("write PCAP header: %w", err)}
 		}
 		s.headerWritten = true
 	}
-	if err := s.writer.WritePacket(captureInfo, env.Data); err != nil {
+	if err := s.writer.WritePacket(captureInfo, payload); err != nil {
 		return pipeline.Result{Outcome: pipeline.OutcomePermanentFailure, Err: fmt.Errorf("write PCAP packet: %w", err)}
 	}
 	return pipeline.Result{Outcome: pipeline.OutcomeAccepted}

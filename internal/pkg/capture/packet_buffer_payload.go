@@ -103,7 +103,11 @@ func (l *inputPayloadLease) release() {
 func (pb *PacketBuffer) reserveInputPayload(ctx context.Context, pkt PacketInfo, regular, blocking bool) (PacketInfo, error) {
 	var n uint64
 	if pkt.Packet != nil {
-		n = uint64(len(pkt.Packet.Data()))
+		var valid bool
+		n, valid = pkt.OriginalRecord().RetainedPayloadBytes(pkt.Packet.Data())
+		if !valid {
+			return pkt, ErrPacketPayloadTooLarge
+		}
 	}
 	lease, err := pb.inputPayload.acquire(ctx, pb, n, regular, blocking)
 	if err != nil {

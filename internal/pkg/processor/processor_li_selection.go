@@ -13,6 +13,8 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/li"
 	"github.com/endorses/lippycat/internal/pkg/mediaadmission"
 	"github.com/endorses/lippycat/internal/pkg/packetdedup"
+	"github.com/endorses/lippycat/internal/pkg/packetview"
+	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/sip"
 	"github.com/endorses/lippycat/internal/pkg/types"
 	"github.com/google/gopacket"
@@ -88,7 +90,10 @@ func (p *Processor) validateLICaptureSelectionProof(snapshot *management.PolicyS
 		return nil, li.ErrCaptureAuthority
 	}
 	capturedAt := time.Unix(0, packet.TimestampNs)
-	decoded := gopacket.NewPacket(packet.Data, layers.LinkType(packet.LinkType), gopacket.DecodeOptions{Lazy: true, NoCopy: true})
+	decoded, err := packetwire.AnalysisPacket(packet)
+	if err != nil {
+		return nil, li.ErrCaptureAuthority
+	}
 	if err := capturegrant.ValidateRule(snapshot, rule, hunterID, packet.ObservationDomain, decoded, capturedAt); err != nil {
 		return nil, li.ErrCaptureAuthority
 	}
@@ -122,6 +127,23 @@ func (p *Processor) liSelectionCaptureAuthority(packet *types.PacketDisplay, dir
 		return nil, err
 	}
 	raw := &data.CapturedPacket{Data: packet.RawData, LinkType: uint32(packet.LinkType), TimestampNs: packet.Timestamp.UnixNano(), ObservationDomain: packet.ObservationDomain, ObservationDomainKnown: packet.ObservationDomainKnown, DirectMatchedFilterIds: direct, InheritedMatchedFilterIds: inherited, CaptureSelectionProof: proof}
+	if packet.Original != nil || packet.ViewRecipe != nil {
+		viewRecipe := packet.ViewRecipe
+		if packet.Original != nil {
+			value := packet.Original.Recipe()
+			viewRecipe = &value
+		}
+		recipe, err := packetwire.RecipeToProto(*viewRecipe)
+		if err != nil {
+			return nil, err
+		}
+		raw.PacketViewRecipe = recipe
+		raw.CaptureLength, raw.OriginalLength = uint32(len(packet.RawData)), uint32(len(packet.RawData))
+		if packet.Original != nil {
+			ci := packet.Original.CaptureInfo()
+			raw.CaptureLength, raw.OriginalLength = uint32(ci.CaptureLength), uint32(ci.Length)
+		}
+	}
 	ids, err := p.validateLICaptureSelectionProof(snapshot, raw, packet.NodeID)
 	if err != nil {
 		return nil, err
@@ -152,6 +174,20 @@ func (p *Processor) localSIPSelection(packet *types.PacketDisplay) ([]string, *l
 	payload := packet.VoIPData.RawSIP
 	if len(payload) == 0 {
 		decoded := gopacket.NewPacket(packet.RawData, packet.LinkType, gopacket.DecodeOptions{Lazy: true, NoCopy: true})
+		if packet.Original != nil || packet.ViewRecipe != nil {
+			original, link, recipe := packet.RawData, packet.LinkType, packetview.Recipe{}
+			if packet.ViewRecipe != nil {
+				recipe = *packet.ViewRecipe
+			}
+			if packet.Original != nil {
+				original, link, recipe = packet.Original.Data(), packet.Original.LinkType(), packet.Original.Recipe()
+			}
+			view, err := packetview.Apply(original, link, recipe)
+			if err != nil {
+				return nil, nil, false
+			}
+			decoded = view.Packet
+		}
 		switch transport := decoded.TransportLayer().(type) {
 		case *layers.UDP:
 			payload = transport.Payload

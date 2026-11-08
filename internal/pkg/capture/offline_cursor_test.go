@@ -13,6 +13,7 @@ import (
 
 	"github.com/endorses/lippycat/internal/pkg/capture/pcaptypes"
 	"github.com/endorses/lippycat/internal/pkg/observationscope"
+	"github.com/endorses/lippycat/internal/pkg/packetview"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 	"github.com/google/gopacket/pcapgo"
@@ -280,7 +281,8 @@ func TestOfflineCursorESPSourceIsolation(t *testing.T) {
 	}
 	b, err := sourceB.Next(context.Background())
 	require.NoError(t, err)
-	require.NotNil(t, b.Packet.Layer(layers.LayerTypeIPSecESP), "another source cannot reuse source A's SPI confirmation")
+	require.Equal(t, packetview.Opaque, packetview.StatusOf(b.Packet), "another source cannot reuse source A's SPI confirmation")
+	require.Nil(t, b.Packet.TransportLayer())
 	require.Equal(t, continuation, b.Packet.Data())
 	require.Zero(t, sourceB.spiCache.Len())
 	next, err := sourceA.Next(context.Background())

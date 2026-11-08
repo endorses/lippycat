@@ -162,11 +162,11 @@ type RecordHeader struct {
 	ID           PacketID
 }
 
-// RecordSchemaVersion identifies the declaration-order oracle format. Version 8
-// accepts full-width physical link-layer codes. Readers
+// RecordSchemaVersion identifies the declaration-order oracle format. Version 9
+// adds bounded original packet-view recipes. Readers
 // reject other versions; major 2 identifies the separate compact format.
 // Persistent reuse or migration of completed datasets is not supported.
-const RecordSchemaVersion uint16 = 8
+const RecordSchemaVersion uint16 = 9
 
 // ResourceLimits are explicit validated budgets, shared across the current and
 // replacement session. Zero is invalid; defaults are selected after baselines.

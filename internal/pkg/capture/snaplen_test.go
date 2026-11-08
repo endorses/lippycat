@@ -112,7 +112,10 @@ func TestCaptureSnaplenPreservesTruncationMetadata(t *testing.T) {
 	select {
 	case packet := <-buffer.Receive():
 		require.Equal(t, raw, packet.Packet.Data())
-		require.Equal(t, want, packet.Packet.Metadata().CaptureInfo)
+		actual := packet.Packet.Metadata().CaptureInfo
+		actual.AncillaryData = nil // Local immutable ownership is separate from physical capture facts.
+		require.Equal(t, want, actual)
+		require.Equal(t, want, packet.OriginalRecord().CaptureInfo())
 	case <-time.After(time.Second):
 		t.Fatal("truncated packet was not captured")
 	}

@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/api/gen/management"
+	"github.com/endorses/lippycat/internal/pkg/packetview"
 	"github.com/endorses/lippycat/internal/pkg/sms"
 	"github.com/google/gopacket/layers"
 )
@@ -11,6 +12,9 @@ import (
 // PacketDisplay represents a packet for display purposes.
 // This type is shared between capture, remote capture, and TUI components.
 type PacketDisplay struct {
+	Original   *packetview.OriginalRecord `json:"-" yaml:"-" offline:"-"`
+	ViewRecipe *packetview.Recipe         `json:"-" yaml:"-"`
+
 	ObservationDomain      uint32 `json:",omitempty"`
 	ObservationDomainKnown bool   `json:",omitempty"`
 	CaptureID              uint64 `json:"-" offline:"-"` // TUI arrival identity; scoped to the active capture/dataset.

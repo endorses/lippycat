@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/endorses/lippycat/internal/pkg/packetview"
 	"github.com/stretchr/testify/require"
 )
 
@@ -16,6 +17,10 @@ func TestCompactRowEncoderMatchesSchema(t *testing.T) {
 	var fill func(reflect.Value)
 	fill = func(v reflect.Value) {
 		fieldID++
+		if v.Type() == reflect.TypeOf((*packetview.Recipe)(nil)) {
+			v.Set(reflect.ValueOf(&packetview.Recipe{Version: 1, Steps: []packetview.Step{{Kind: packetview.VXLAN}}}))
+			return
+		}
 		if v.Type() == timestampType {
 			v.Set(reflect.ValueOf(time.Unix(-123456, 987654321).UTC()))
 			return

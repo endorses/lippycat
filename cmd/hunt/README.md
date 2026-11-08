@@ -126,6 +126,10 @@ shared policy, encryption, operational limits and optional LI authority.
 
 Raw packet forwarding and remote packet subscriptions negotiate support for either 8-bit or 32-bit link-layer codes. Missing capability information means 8-bit support (`0..255`); mutually negotiated 32-bit support preserves wider codes, including SLL2 (`276`). The selected width stays fixed for that connection. A legacy upstream raw fallback without stream negotiation remains limited to 8 bits.
 
+Hunter raw-packet spool limits use the exact environment prefix `LIPPYCAT_HUNTER_PACKETS_SPOOL_` with suffixes `MAX_BYTES`, `MAX_RECORD_BYTES`, `MAX_READ_BYTES`, `MAX_AGE`, `MAX_RECORDS` and `MAX_LOSS_RANGES`. These values override the corresponding YAML `hunter.packets.spool` leaves; there are no dedicated flags. Counts require unsigned decimal text or native YAML integers. Empty, null, wrongly typed, negative and overflowing values fail before listeners, stores or capture. A valid higher-priority value can override an invalid lower-priority value. Explicit resource settings, including zero, require reliable packet delivery.
+
+For the raw-packet spool, `max_bytes: 0` and `max_age: 0` mean unlimited retention by that limit. `max_age` otherwise requires a non-negative Go duration with explicit units; a nonzero value that rounds below one nanosecond is rejected. `max_record_bytes: 0` selects 4 MiB (maximum 32 MiB). `max_read_bytes: 0` selects the larger of 16 MiB and the record limit; an explicit read bound must cover one maximum record and cannot exceed 128 MiB. `max_records: 0` and `max_loss_ranges: 0` each select 4096, with a maximum of 65536. These are existing store limits, not delivery or performance guarantees.
+
 Packets outside the selected width are rejected. Ordinary forwarding counts these rejections as packet loss; reliable raw batches remain retained and pending under the configured retention rules. Numeric preservation does not guarantee a decoder or virtual-interface support for that link type.
 
 ### Terminal failures
@@ -321,6 +325,10 @@ All hunter commands resolve ESP ICV size from an explicit `--esp-icv-size`, then
 Hunter startup diagnostics report the configured ESP mode (`disabled`, `explicit-null` or `content-heuristic`), the configured ICV byte count and automatic or fixed ICV policy. They describe the owned configuration, not observed decoding success, encryption or integrity authentication. Embedded hunters without an owned ESP candidate report unavailable settings instead of reading global configuration again.
 
 ESP normalization reuses heuristic confirmation only within the same observation source, ordered VLAN/VXLAN/ESP path, directed IP endpoints and SPI. IPv6 continuation context also requires the matching fragment ID; a continuation without that context stays opaque. Matching SPI or fragment IDs from another source, tunnel or endpoint do not transfer interpretation state. These checks isolate local decoding state and do not authenticate encrypted traffic.
+
+Nonfragment packet capture uses an explicitly negotiated original-packet view profile (`packet_view_profile: 1`). Packet bytes, link type, capture lengths and timestamp describe the physical observation. A bounded, versioned recipe records validated VXLAN extraction or ESP-NULL transport rewriting; receivers replay that recipe for analysis without borrowing local configuration or earlier confirmation traffic. The recipe grants no capture, selection or LI authority. Invalid supplied recipes are rejected without falling back to another interpretation.
+
+The representation stays fixed for each registration and stream, including relays and monitoring subscriptions. A peer that selects legacy profile `0` cannot receive original-plus-recipe products: best-effort forwarding rejects and counts the whole batch, reliable delivery retains custody, and an incompatible monitoring subscription fails explicitly. Existing retained packets without a recipe keep their historical interpretation. Reconstructed fragment products remain on the legacy representation until their original contributor chain can be preserved; a completing fragment is not presented as the original of a reconstructed packet.
 
 **Performance Tuning:**
 

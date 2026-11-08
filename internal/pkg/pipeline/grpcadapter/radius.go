@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/api/gen/data"
+	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/radius"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
@@ -88,6 +89,11 @@ func RADIUSFromProto(p *data.CapturedPacket) (*radius.Observation, error) {
 	if p == nil || p.Radius == nil {
 		return nil, nil
 	}
+	analysis, err := packetwire.AnalysisCapturedPacket(p)
+	if err != nil {
+		return nil, err
+	}
+	p = analysis
 	r := p.Radius
 	if r.Version != 1 || r.ServicePort == 0 || r.ServicePort > 65535 || p.LinkType > 65535 {
 		return nil, fmt.Errorf("unsupported RADIUS transport profile")

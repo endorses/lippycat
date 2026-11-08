@@ -7,7 +7,7 @@ import (
 
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/detector"
-	"github.com/google/gopacket"
+	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/google/gopacket/layers"
 )
 
@@ -41,7 +41,10 @@ func (e *Enricher) Enrich(packets []*data.CapturedPacket) {
 
 	for _, pkt := range packets {
 		// Decode packet from raw bytes (safe: link type is small enum from proto, values < 300)
-		goPacket := gopacket.NewPacket(pkt.Data, layers.LinkType(pkt.LinkType), gopacket.Default) // #nosec G115
+		goPacket, err := packetwire.AnalysisPacket(pkt)
+		if err != nil {
+			continue
+		}
 
 		// Run centralized detection
 		result := e.detector.Detect(goPacket)

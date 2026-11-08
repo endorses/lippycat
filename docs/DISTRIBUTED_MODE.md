@@ -63,6 +63,10 @@ admission and acknowledgement boundary at each hop.
 
 ---
 
+Nonfragment packet capture uses an explicitly negotiated original-packet view profile (`packet_view_profile: 1`). Packet bytes, link type, capture lengths and timestamp describe the physical observation. A bounded, versioned recipe records validated VXLAN extraction or ESP-NULL transport rewriting; receivers replay that recipe for analysis without borrowing local configuration or earlier confirmation traffic. The recipe grants no capture, selection or LI authority. Invalid supplied recipes are rejected without falling back to another interpretation.
+
+The representation stays fixed for each registration and stream, including relays and monitoring subscriptions. A peer that selects legacy profile `0` cannot receive original-plus-recipe products: best-effort forwarding rejects and counts the whole batch, reliable delivery retains custody, and an incompatible monitoring subscription fails explicitly. Existing retained packets without a recipe keep their historical interpretation. Reconstructed fragment products remain on the legacy representation until their original contributor chain can be preserved; a completing fragment is not presented as the original of a reconstructed packet.
+
 ### Processor failover
 
 Hunters accept an ordered list with `--processors relay-a:55555,relay-b:55555`

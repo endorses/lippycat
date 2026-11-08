@@ -120,7 +120,9 @@ func TestMixedLearnedAdaptersUseActualVoIPTapCaptureAndOutput(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	monitor := &mixedTapMonitor{ctx: ctx, ready: make(chan struct{}), packets: make(chan *data.CapturedPacket, 16)}
 	monitorDone := make(chan error, 1)
-	go func() { monitorDone <- p.SubscribePackets(&data.SubscribeRequest{ClientId: "mixed-local"}, monitor) }()
+	go func() {
+		monitorDone <- p.SubscribePackets(&data.SubscribeRequest{ClientId: "mixed-local", PacketViewProfile: 1}, monitor)
+	}()
 	<-monitor.ready
 	ruleDone := make(chan error, 1)
 	go func() { ruleDone <- rules.Run(ctx) }()

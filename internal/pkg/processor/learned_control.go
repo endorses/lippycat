@@ -261,7 +261,9 @@ func (p *Processor) validateLearnedBatch(batch *source.PacketBatch) {
 					if batch.HistoricalReplay || !p.learnedSourceMapped(packet, batch.SourceID) {
 						continue
 					}
-					observed := &pipeline.PacketEnvelope{Data: packet.Data, LinkType: packet.LinkType, CaptureTime: packet.CaptureTime, Source: packet.Source, LearnedCaptureEvidence: proto.Clone(packet.LearnedCaptureEvidence).(*learnedevidence.LearnedCaptureEvidence)}
+					observed := pipeline.NewDecodedPacketEnvelope(packet.Packet(), packet.LinkType)
+					observed.Source, observed.Original = packet.Source, packet.Original
+					observed.LearnedCaptureEvidence = proto.Clone(packet.LearnedCaptureEvidence).(*learnedevidence.LearnedCaptureEvidence)
 					observed.LearnedCaptureEvidence.Candidates = []*learnedevidence.LearnedCandidate{candidate}
 					if captureadapter.ValidateCurrent(p.learnedRuleStore(), observed, batch.SourceID) {
 						selected = true

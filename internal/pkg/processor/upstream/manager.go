@@ -65,6 +65,8 @@ type connection struct {
 	lossReportClient     management.ManagementServiceClient
 	stream               upstreamStream
 	rawLinkTypeBits      uint32
+	packetViewProfile    uint32
+	registrationProfile  uint32
 	registrationBits     uint32
 	queue                chan *data.PacketBatch
 	ctx                  context.Context
@@ -325,6 +327,7 @@ func (m *Manager) connectEndpoint(endpoint failover.Endpoint) error {
 	var rawRelayVersion uint32
 	var lossReportGeneration []byte
 	registeredBits := packetwire.LegacyLinkTypeBits
+	var registeredProfile uint32
 
 	// Register this processor with upstream
 	if m.config.ProcessorID != "" && m.config.ListenAddress != "" {
@@ -338,11 +341,12 @@ func (m *Manager) connectEndpoint(endpoint failover.Endpoint) error {
 		}
 		allowFallback := m.config.EventFallbackToPackets && !m.modeNegotiated.Load()
 		regResp, err := mgmtClient.RegisterProcessor(attemptCtx, &management.ProcessorRegistration{
-			RawLinkTypeBits: packetwire.FullLinkTypeBits,
-			ProcessorId:     m.config.ProcessorID,
-			ListenAddress:   m.config.ListenAddress,
-			Version:         "dev", // TODO: Use actual version
-			EventForwarding: &management.EventForwardingCapabilities{LossReportVersion: eventloss.Version, RequestedMode: requestedMode, EventApiMajors: []uint32{1}, EventKinds: protoadapter.SupportedKindIDs(true), SemanticProfileRevision: 1, StatefulAnalysisFeatures: m.eventAnalysisFeatures(), AllowPacketFallback: allowFallback},
+			RawLinkTypeBits:   packetwire.FullLinkTypeBits,
+			PacketViewProfile: packetwire.OriginalPacketViewProfile,
+			ProcessorId:       m.config.ProcessorID,
+			ListenAddress:     m.config.ListenAddress,
+			Version:           "dev", // TODO: Use actual version
+			EventForwarding:   &management.EventForwardingCapabilities{LossReportVersion: eventloss.Version, RequestedMode: requestedMode, EventApiMajors: []uint32{1}, EventKinds: protoadapter.SupportedKindIDs(true), SemanticProfileRevision: 1, StatefulAnalysisFeatures: m.eventAnalysisFeatures(), AllowPacketFallback: allowFallback},
 		})
 		if err != nil {
 			return fmt.Errorf("failed to register with upstream processor: %w", err)
@@ -350,6 +354,10 @@ func (m *Manager) connectEndpoint(endpoint failover.Endpoint) error {
 		registeredBits, err = packetwire.ValidateLinkTypeSelection(packetwire.FullLinkTypeBits, regResp.GetRawLinkTypeBits())
 		if err != nil {
 			return fmt.Errorf("upstream registration raw link-type selection: %w", err)
+		}
+		registeredProfile, err = packetwire.ValidatePacketViewSelection(packetwire.OriginalPacketViewProfile, regResp.GetPacketViewProfile())
+		if err != nil {
+			return fmt.Errorf("upstream registration packet view selection: %w", err)
 		}
 		if !regResp.Accepted {
 			return fmt.Errorf("upstream processor rejected registration: %s", regResp.Error)
@@ -403,7 +411,7 @@ func (m *Manager) connectEndpoint(endpoint failover.Endpoint) error {
 	// attempt deadline. Stop its cancellation hook before committing the generation.
 	generationCtx, generationCancel := context.WithCancel(m.ctx)
 	stopAttempt := context.AfterFunc(attemptCtx, generationCancel)
-	generation := &connection{lossReportGeneration: lossReportGeneration, lossReportClient: mgmtClient, registrationBits: registeredBits, queue: make(chan *data.PacketBatch, m.config.OutboundQueueSize), ctx: generationCtx, cancel: generationCancel}
+	generation := &connection{lossReportGeneration: lossReportGeneration, lossReportClient: mgmtClient, registrationBits: registeredBits, registrationProfile: registeredProfile, queue: make(chan *data.PacketBatch, m.config.OutboundQueueSize), ctx: generationCtx, cancel: generationCancel}
 	if effectiveMode != "events" {
 		var stream upstreamStream
 		var err error
@@ -416,7 +424,7 @@ func (m *Manager) connectEndpoint(endpoint failover.Endpoint) error {
 				stream = learnedwire.NewPacketStream(legacy, nil)
 			}
 		case 1:
-			stream, err = openRelayStream(generationCtx, conn, m.config.ProcessorID, registeredBits)
+			stream, err = openRelayStream(generationCtx, conn, m.config.ProcessorID, registeredBits, registeredProfile)
 		default:
 			err = fmt.Errorf("unsupported upstream raw relay version %d", rawRelayVersion)
 		}
@@ -427,6 +435,7 @@ func (m *Manager) connectEndpoint(endpoint failover.Endpoint) error {
 		}
 		generation.stream = stream
 		generation.rawLinkTypeBits = packetwire.PeerLinkTypeBits(stream)
+		generation.packetViewProfile = packetwire.PeerPacketViewProfile(stream)
 	}
 
 	if !stopAttempt() || attemptCtx.Err() != nil || generationCtx.Err() != nil {
@@ -672,6 +681,12 @@ func (m *Manager) TryForward(batch *data.PacketBatch) bool {
 		return false
 	}
 
+	if err := packetwire.ValidateBatchPacketViews(batch, generation.packetViewProfile); err != nil {
+		m.recordDropped(batch, "packet view unsupported by peer contract")
+		logger.Warn("Upstream packet forwarding rejected", "error", err)
+		return false
+	}
+
 	// Serialize the accepting check with generation teardown. This prevents a
 	// producer that already loaded the old generation pointer from enqueueing
 	// after its sender has discarded the generation's queue.
@@ -765,6 +780,11 @@ func (m *Manager) sendBatches(generation *connection) {
 				logger.Warn("Upstream packet send rejected", "error", err)
 				m.disconnectGeneration(generation)
 				return
+			}
+			if err := packetwire.ValidateBatchPacketViews(batch, generation.packetViewProfile); err != nil {
+				m.recordDropped(batch, "packet view unsupported by peer contract")
+				logger.Warn("Upstream packet send rejected", "error", err)
+				continue
 			}
 			generation.inFlight.Add(1)
 			if err := generation.stream.Send(batch); err != nil {

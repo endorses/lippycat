@@ -81,7 +81,12 @@ func (s *LocalSource) policyPacket(info capture.PacketInfo, injected *InjectedPa
 			return true, nil
 		}
 		association = association.Clone()
-		result := convertPacketInfo(info)
+		result, err := convertPacketInfoChecked(info)
+		if err != nil {
+			logger.Error("Convert VoIP original representation", "error", err)
+			s.stats.AddDropped(1)
+			return true, nil
+		}
 		result.Metadata = &data.PacketMetadata{Sip: &data.SIPMetadata{CallId: association.CallID}}
 		if len(payload) >= 12 && !(payload[1] >= 192 && payload[1] <= 223) {
 			result.Metadata.Rtp = &data.RTPMetadata{Ssrc: binary.BigEndian.Uint32(payload[8:12]), PayloadType: uint32(payload[1] & 0x7f), Sequence: uint32(binary.BigEndian.Uint16(payload[2:4])), Timestamp: binary.BigEndian.Uint32(payload[4:8])}
@@ -139,7 +144,12 @@ func (s *LocalSource) policyPacket(info capture.PacketInfo, injected *InjectedPa
 	if policies.Signalling == capturepolicy.SignallingNone || policies.Signalling == capturepolicy.SignallingMatched && !selected {
 		return true, nil
 	}
-	result := convertPacketInfo(info)
+	result, err := convertPacketInfoChecked(info)
+	if err != nil {
+		logger.Error("Convert VoIP original representation", "error", err)
+		s.stats.AddDropped(1)
+		return true, nil
+	}
 	result.Metadata = policySIPMetadata(event)
 	result.DirectMatchedFilterIds = composeFilterIDs(directIDs, nil)
 	result.InheritedMatchedFilterIds = composeFilterIDs(inherited, nil)

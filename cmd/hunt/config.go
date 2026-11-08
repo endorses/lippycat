@@ -220,14 +220,30 @@ func buildHunterConfigChecked(spec hunterConfigSpec, candidates ...hunterCommonC
 	if err != nil {
 		return hunter.Config{}, err
 	}
+	spoolResources, err := resolveHunterPacketSpoolResources(viper.GetViper(), common.PacketDeliveryProfile)
+	if err != nil {
+		return hunter.Config{}, err
+	}
 	// The common leaves have already been selected and checked. Exclude their
 	// lower-priority file representations from decoding the remaining packet
 	// settings so a valid explicit override is authoritative even over a map.
 	packetValues := make(map[string]any)
 	for key, value := range viper.GetStringMap("hunter.packets") {
-		if key != "delivery_profile" && key != "ack_scope" {
-			packetValues[key] = value
+		if key == "delivery_profile" || key == "ack_scope" {
+			continue
 		}
+		if key == "spool" {
+			if object, ok := value.(map[string]any); ok {
+				remaining := make(map[string]any, len(object))
+				for field, raw := range object {
+					if !isHunterPacketSpoolResource(field) {
+						remaining[field] = raw
+					}
+				}
+				value = remaining
+			}
+		}
+		packetValues[key] = value
 	}
 	packetConfig := viper.New()
 	if err := packetConfig.MergeConfigMap(packetValues); err != nil {
@@ -236,6 +252,12 @@ func buildHunterConfigChecked(spec hunterConfigSpec, candidates ...hunterCommonC
 	if err := packetConfig.Unmarshal(&config.Packets); err != nil {
 		return hunter.Config{}, fmt.Errorf("decode hunter packet delivery: %w", err)
 	}
+	config.Packets.Spool.MaxBytes = spoolResources.MaxBytes
+	config.Packets.Spool.MaxRecordBytes = spoolResources.MaxRecordBytes
+	config.Packets.Spool.MaxReadBytes = spoolResources.MaxReadBytes
+	config.Packets.Spool.MaxAge = spoolResources.MaxAge
+	config.Packets.Spool.MaxRecords = spoolResources.MaxRecords
+	config.Packets.Spool.MaxLossRanges = spoolResources.MaxLossRanges
 	config.Packets.DeliveryProfile = common.PacketDeliveryProfile
 	config.Packets.AckScope = common.PacketAckScope
 	config.Packets, err = config.Packets.Normalize()

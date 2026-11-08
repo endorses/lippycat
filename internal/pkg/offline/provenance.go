@@ -1,6 +1,7 @@
 package offline
 
 import (
+	"github.com/endorses/lippycat/internal/pkg/packetview"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 )
@@ -10,8 +11,12 @@ import (
 // frame; effective metadata describes the exact bytes referenced by Locator.
 // Values are immutable after publication.
 type PacketProvenance struct {
-	Context           CaptureContext
-	Locator           Locator
+	Context CaptureContext
+	Locator Locator
+	// OriginalLocator references the physical record when ViewRecipe is non-nil.
+	// A nil recipe preserves the legacy completing-fragment metadata contract.
+	OriginalLocator   Locator
+	ViewRecipe        *packetview.Recipe
 	Derived           bool
 	SourceIndex       uint32
 	SourcePath        string

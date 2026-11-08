@@ -14,6 +14,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/capture/pcaptypes"
 	"github.com/endorses/lippycat/internal/pkg/observationscope"
 	"github.com/endorses/lippycat/internal/pkg/offline"
+	"github.com/endorses/lippycat/internal/pkg/packetview"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 	"github.com/google/gopacket/pcap"
@@ -350,22 +351,15 @@ func (c *offlineCursor) next(ctx context.Context, decoder *offlinePacketDecoder)
 			c.fragCache.Sweep()
 			c.cleanup = clock
 		}
-		var newPacket gopacket.Packet
-		if decoder == nil {
-			newPacket = gopacket.NewPacket(data, c.linkType, gopacket.DecodeOptions{NoCopy: true, DecodeStreamsAsDatagrams: true})
-		} else {
-			// Locator preparation may omit terminal SIP application parsing.
-			// Fragments and tunnels retain independent complete decode below.
-			newPacket = decoder.decodeScan(data, c.linkType)
-			if borrowed && newPacket != decoder {
-				// Normalization may retain fragments or tunnel input. Preserve
-				// independent bytes for every fallback decoder.
-				owned := make([]byte, len(data))
-				copy(owned, data)
-				data = owned
-				newPacket = gopacket.NewPacket(data, c.linkType, gopacket.DecodeOptions{NoCopy: true, DecodeStreamsAsDatagrams: true})
-			}
+		// Borrowed scan buffers may be retained by fragment normalization.
+		// Detach before any decoder/owner can keep a referent across reads.
+		if borrowed {
+			owned := make([]byte, len(data))
+			copy(owned, data)
+			data = owned
 		}
+		newPacket := packetview.DecodeOuter(data, c.linkType).Packet
+
 		newPacket.Metadata().CaptureInfo = ci
 		observationScope := c.sourceScope
 		if observationScope.Available() {
@@ -387,7 +381,9 @@ func (c *offlineCursor) next(ctx context.Context, decoder *offlinePacketDecoder)
 			StampObservationScope(newPacket, observationScope)
 		}
 		effectiveLinkType := c.linkType
-		if !c.preserveFragments || !isIPFragment(newPacket) {
+		legacyFragment := isIPFragment(newPacket)
+		var original *OriginalRecord
+		if !c.preserveFragments || !legacyFragment {
 			// Reassemble IPv4 fragments before any further processing. A fragmented
 			// SIP message would otherwise have its SDP body stranded in a later
 			// fragment and never parsed.
@@ -454,34 +450,16 @@ func (c *offlineCursor) next(ctx context.Context, decoder *offlinePacketDecoder)
 			}
 
 			StampObservationScope(newPacket, observationScope)
-
-			// Handle VXLAN decapsulation - extract the inner Ethernet frame so all
-			// downstream processing (SIP detection, RTP correlation, etc.) sees the
-			// real traffic rather than the VXLAN tunnel wrapper.
-			if inner, ok := decapsulateVXLAN(newPacket); ok {
-				newPacket = inner
+			normalized, effectiveLink, record, normalizeErr := normalizePacketView(newPacket, c.linkType, legacyFragment, c.spiCache, c.fragCache, &c.espConfig)
+			if normalizeErr != nil {
+				return PacketInfo{}, normalizeErr
+			}
+			newPacket, effectiveLinkType, original = normalized, effectiveLink, record
+			if original != nil && len(original.Recipe().Steps) > 0 {
 				derived = true
-				effectiveLinkType = layers.LinkTypeEthernet
 			}
-
-			// Handle ESP with NULL cipher - common in IMS/VoLTE where ESP transport
-			// mode provides integrity without encryption. Must run after VXLAN
-			// decapsulation so it sees the inner packets from VXLAN tunnels.
-			if c.espConfig.Enabled {
-				if inner, ok := decapsulateESPNullWithCacheConfig(newPacket, c.spiCache, c.espConfig.Explicit, c.espConfig.ICVSize); ok {
-					newPacket = inner
-					derived = true
-					newPacket.Metadata().CaptureLength = len(newPacket.Data())
-					newPacket.Metadata().Length = len(newPacket.Data())
-				} else if inner, ok := decapsulateIPv6FragmentESPWithCachesConfig(newPacket, c.spiCache, c.fragCache, c.espConfig.Explicit, c.espConfig.ICVSize); ok {
-					newPacket = inner
-					derived = true
-					newPacket.Metadata().CaptureLength = len(newPacket.Data())
-					newPacket.Metadata().Length = len(newPacket.Data())
-				}
-			}
-
 		}
+
 		if observationScope.Available() {
 			StampObservationScope(newPacket, observationScope)
 		}
@@ -494,7 +472,7 @@ func (c *offlineCursor) next(ctx context.Context, decoder *offlinePacketDecoder)
 		c.previous = newPacket.Metadata().Timestamp
 		c.hasPrevious = true
 		c.sequence++
-		result := PacketInfo{ObservationScope: observationScope, LinkType: effectiveLinkType, Packet: newPacket, Interface: filepath.Base(c.path), SourcePath: c.path, SourceIndex: c.sourceIndex, SourceSequence: c.sequence - 1, SourceInterfaceID: uint32(ci.InterfaceIndex)}
+		result := PacketInfo{Original: original, ObservationScope: observationScope, LinkType: effectiveLinkType, Packet: newPacket, Interface: filepath.Base(c.path), SourcePath: c.path, SourceIndex: c.sourceIndex, SourceSequence: c.sequence - 1, SourceInterfaceID: uint32(ci.InterfaceIndex)}
 		{
 			var locator offline.Locator
 			if c.backings != nil {
@@ -514,6 +492,18 @@ func (c *offlineCursor) next(ctx context.Context, decoder *offlinePacketDecoder)
 				result.Provenance = &decoder.provenance
 			}
 			*result.Provenance = offline.PacketProvenance{Context: location.Context, Locator: locator, Derived: derived, SourceIndex: c.sourceIndex, SourcePath: c.path, PhysicalOrdinal: location.PhysicalOrdinal, LogicalSequence: c.sequence - 1, OriginalCapture: ci, OriginalLinkType: c.linkType, EffectiveCapture: newPacket.Metadata().CaptureInfo, EffectiveLinkType: effectiveLinkType}
+
+			if original != nil {
+				recipe := original.Recipe()
+				result.Provenance.ViewRecipe = &recipe
+				if c.backings != nil {
+					physical, err := c.backings.Locator(c.backingID, location.PayloadOffset, original.Data())
+					if err != nil {
+						return PacketInfo{}, fmt.Errorf("locate original source %q: %w", c.path, err)
+					}
+					result.Provenance.OriginalLocator = physical
+				}
+			}
 		}
 		return result, nil
 	}

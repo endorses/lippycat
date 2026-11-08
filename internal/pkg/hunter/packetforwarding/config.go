@@ -41,7 +41,7 @@ func (c Config) Normalize() (Config, error) {
 		return Config{}, errors.New("packet delivery profile must be best_effort or reliable")
 	}
 	if c.DeliveryProfile == "best_effort" {
-		if c.AckScope != "" || c.DestinationID != "" || c.TrustedCert != "" || c.Spool.Directory != "" || c.Spool.Protection != "" {
+		if c.AckScope != "" || c.DestinationID != "" || c.TrustedCert != "" || c.Spool.Directory != "" || c.Spool.Protection != "" || c.Spool.hasResourceLimits() {
 			return Config{}, errors.New("raw receipt and spool settings require reliable packet delivery")
 		}
 		return c, nil
@@ -58,10 +58,38 @@ func (c Config) Normalize() (Config, error) {
 	if c.Spool.Directory == "" || c.Spool.Protection == "" {
 		return Config{}, errors.New("reliable packets require explicit spool directory and protection")
 	}
+	var err error
+	c.Spool, err = c.Spool.NormalizeResources()
+	if err != nil {
+		return Config{}, err
+	}
+	return c, nil
+}
+
+func (c SpoolConfig) hasResourceLimits() bool {
+	return c.MaxBytes != 0 || c.MaxRecordBytes != 0 || c.MaxReadBytes != 0 || c.MaxAge != 0 || c.MaxRecords != 0 || c.MaxLossRanges != 0
+}
+
+// NormalizeResources validates configured bounds without loading storage keys or
+// receipt certificates. Full spool ownership validation remains in SpoolConfig.
+func (c SpoolConfig) NormalizeResources() (SpoolConfig, error) {
+	limits, err := (packetspool.Config{MaxBytes: c.MaxBytes, MaxRecordBytes: c.MaxRecordBytes, MaxReadBytes: c.MaxReadBytes, MaxAge: c.MaxAge, MaxRecords: c.MaxRecords, MaxLossRanges: c.MaxLossRanges, Policy: packetspool.ExhaustionPolicy(c.ExhaustionPolicy)}).ValidateResources()
+	if err != nil {
+		return SpoolConfig{}, fmt.Errorf("hunter.packets.spool: %w", err)
+	}
+	c.MaxBytes, c.MaxRecordBytes, c.MaxReadBytes = limits.MaxBytes, limits.MaxRecordBytes, limits.MaxReadBytes
+	c.MaxAge, c.MaxRecords, c.MaxLossRanges = limits.MaxAge, limits.MaxRecords, limits.MaxLossRanges
+	c.ExhaustionPolicy = string(limits.Policy)
 	return c, nil
 }
 
 func (c Config) SpoolConfig(source string) (packetspool.Config, error) {
+	// Direct callers get the same allocation-free preflight before key I/O.
+	spool, resourceErr := c.Spool.NormalizeResources()
+	if resourceErr != nil {
+		return packetspool.Config{}, resourceErr
+	}
+	c.Spool = spool
 	var keys *securestore.Keyring
 	if c.Spool.Protection == packetspool.Encrypted {
 		var err error

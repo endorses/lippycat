@@ -12,9 +12,8 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/filterpolicy"
 	core "github.com/endorses/lippycat/internal/pkg/learnedrules"
 	"github.com/endorses/lippycat/internal/pkg/learnedrules/wire"
+	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	voiprules "github.com/endorses/lippycat/internal/pkg/voip/learnedrules"
-	"github.com/google/gopacket"
-	"github.com/google/gopacket/layers"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -89,6 +88,9 @@ func (p *Processor) validateLearnedMediaArtifact(encodedPolicy []byte, packet *d
 	if decodeErr != nil || p.sharedPolicy.state.Verifier().Verify(signed) != nil || p.sharedPolicy.state.Verifier().VerifyMediaRule(rule) != nil {
 		return core.ErrAuthority
 	}
-	decoded := gopacket.NewPacket(packet.Data, layers.LinkType(packet.LinkType), gopacket.DecodeOptions{Lazy: true, NoCopy: true})
+	decoded, err := packetwire.AnalysisPacket(packet)
+	if err != nil {
+		return err
+	}
 	return capturegrant.ValidateRule(signed.Snapshot, rule, sourceID, packet.ObservationDomain, decoded, time.Unix(0, packet.TimestampNs))
 }

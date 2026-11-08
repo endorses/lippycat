@@ -68,8 +68,12 @@ func (p *Processor) StreamRelayPackets(stream data.RelayDataService_StreamRelayP
 	if err != nil {
 		return status.Error(codes.InvalidArgument, err.Error())
 	}
+	profile, err := packetwire.NegotiatePacketViewProfile(open.PacketViewProfile, contract.PacketViewProfile, packetwire.OriginalPacketViewProfile)
+	if err != nil {
+		return status.Error(codes.InvalidArgument, err.Error())
+	}
 	learnedEvidenceVersions := p.acceptLearnedEvidenceVersions(open.LearnedEvidenceVersions)
-	if err := stream.Send(&data.StreamControl{RawLinkTypeBits: packetwire.WireLinkTypeSelection(open.RawLinkTypeBits, bits), LearnedEvidenceVersions: learnedEvidenceVersions, FlowControl: p.flowController.Determine()}); err != nil {
+	if err := stream.Send(&data.StreamControl{RawLinkTypeBits: packetwire.WireLinkTypeSelection(open.RawLinkTypeBits, bits), PacketViewProfile: profile, LearnedEvidenceVersions: learnedEvidenceVersions, FlowControl: p.flowController.Determine()}); err != nil {
 		return err
 	}
 	for {
@@ -80,7 +84,7 @@ func (p *Processor) StreamRelayPackets(stream data.RelayDataService_StreamRelayP
 		if err != nil {
 			return err
 		}
-		if message.GetProtocolVersion() != 1 || message.GetRelayId() != relayID || message.GetBatch() == nil || message.RawLinkTypeBits != 0 {
+		if message.GetProtocolVersion() != 1 || message.GetRelayId() != relayID || message.GetBatch() == nil || message.RawLinkTypeBits != 0 || message.PacketViewProfile != 0 {
 			return status.Error(codes.InvalidArgument, "relay stream identity or envelope changed")
 		}
 		current := p.downstreamManager.Get(relayID)
@@ -102,6 +106,9 @@ func (p *Processor) StreamRelayPackets(stream data.RelayDataService_StreamRelayP
 			return status.Error(codes.Unavailable, "filter policy is faulted")
 		}
 		if err := packetwire.ValidateBatchLinkTypes(batch, bits); err != nil {
+			return status.Error(codes.FailedPrecondition, err.Error())
+		}
+		if err := packetwire.ValidateBatchPacketViews(batch, profile); err != nil {
 			return status.Error(codes.FailedPrecondition, err.Error())
 		}
 		if err := learnedwire.ValidateBatchEvidence(batch, p.acceptLearnedEvidenceVersions(learnedEvidenceVersions)); err != nil {

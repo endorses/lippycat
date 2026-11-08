@@ -10,13 +10,13 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/callregistry"
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/logger"
+	"github.com/endorses/lippycat/internal/pkg/packetview"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
 	sharedsip "github.com/endorses/lippycat/internal/pkg/sip"
 	"github.com/endorses/lippycat/internal/pkg/sms"
 	"github.com/endorses/lippycat/internal/pkg/smsflow"
 	"github.com/endorses/lippycat/internal/pkg/voip/capturepolicy"
-	"github.com/google/gopacket"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -118,7 +118,7 @@ func (s *LocalSource) appendEnvelope(envelope *pipeline.PacketEnvelope, policy [
 	// second message in the same raw packet. TCP adapters synthesize one frame.
 	// A successful parse is required to prove the first body's binary extent.
 	if controller.Enabled() && result.Headers != nil {
-		packet := gopacket.NewPacket(envelope.Data, envelope.LinkType, gopacket.Default)
+		packet := envelope.Packet()
 		if transport := packet.TransportLayer(); transport != nil && smsflow.HasTrailingPayload(transport.LayerPayload(), len(result.Body)) {
 			if after != nil {
 				after()
@@ -199,6 +199,9 @@ func writeLocalSMSMetadata(envelope *pipeline.PacketEnvelope, metadata *data.Pac
 }
 
 func localSMSResult(envelope *pipeline.PacketEnvelope) (pipeline.SIPResult, *data.PacketMetadata, bool, error) {
+	if packetview.StatusOf(envelope.Packet()) != packetview.Terminal {
+		return pipeline.SIPResult{}, nil, false, nil
+	}
 	metadata := &data.PacketMetadata{}
 	if envelope.Metadata != nil {
 		if envelope.Metadata.Encoding != pipeline.MetadataProtobuf {
@@ -209,7 +212,7 @@ func localSMSResult(envelope *pipeline.PacketEnvelope) (pipeline.SIPResult, *dat
 		}
 	}
 	var result pipeline.SIPResult
-	packet := gopacket.NewPacket(envelope.Data, envelope.LinkType, gopacket.Default)
+	packet := envelope.Packet()
 	if transport := packet.TransportLayer(); transport != nil {
 		event, err := sharedsip.Parse(transport.LayerPayload(), sharedsip.ParseOptions{Timestamp: envelope.CaptureTime})
 		if err == nil {

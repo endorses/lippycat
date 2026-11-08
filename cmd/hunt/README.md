@@ -316,6 +316,12 @@ Configure either a scalar processor or an ordered candidate list.
 - `--esp-heuristic` - Decapsulate ESP by sniffing payload content for SIP (off by default)
 - `--esp-icv-size` - ESP ICV size in bytes (0, 8, 12, 16; -1 = auto-detect). Requires `--esp-null`
 
+All hunter commands resolve ESP ICV size from an explicit `--esp-icv-size`, then `LIPPYCAT_ESP_ICV_SIZE`, then YAML `esp_icv_size`, then `-1` (automatic). Supported byte counts are `-1`, `0`, `8`, `12` and `16`; zero explicitly selects no ICV bytes. CLI, environment and quoted YAML values use signed decimal integers without whitespace, prefixes or fractional notation; native YAML values must be integers. Empty, null, wrongly typed, overflowing and unsupported values fail before debug listeners, capture or stores, even when ESP normalization is disabled. A valid higher-priority value may override an invalid lower-priority value. The unprefixed `ESP_ICV_SIZE` environment variable is not an alias. Other capture commands retain their existing ESP parsing.
+
+Hunter startup diagnostics report the configured ESP mode (`disabled`, `explicit-null` or `content-heuristic`), the configured ICV byte count and automatic or fixed ICV policy. They describe the owned configuration, not observed decoding success, encryption or integrity authentication. Embedded hunters without an owned ESP candidate report unavailable settings instead of reading global configuration again.
+
+ESP normalization reuses heuristic confirmation only within the same observation source, ordered VLAN/VXLAN/ESP path, directed IP endpoints and SPI. IPv6 continuation context also requires the matching fragment ID; a continuation without that context stays opaque. Matching SPI or fragment IDs from another source, tunnel or endpoint do not transfer interpretation state. These checks isolate local decoding state and do not authenticate encrypted traffic.
+
 **Performance Tuning:**
 
 - `-b, --buffer-size` - Packet buffer size (default: 10000)

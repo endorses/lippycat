@@ -33,8 +33,9 @@ func TestAdmissionDomainsIsolateFragmentsAndESPCaches(t *testing.T) {
 	packet, err = states[0].ipv4.DefragIPv4(second)
 	require.NoError(t, err)
 	require.NotNil(t, packet, "interfaces within one domain share reassembly")
-	states[0].esp.Store(42, layers.IPProtocolUDP)
-	_, ok := states[1].esp.Load(42)
+	key := espAssociationKey{spi: 42}
+	states[0].esp.Store(key, layers.IPProtocolUDP)
+	_, ok := states[1].esp.Load(key)
 	require.False(t, ok)
 	snapshot := sumIPv4Defrag([]*IPv4Defragmenter{states[0].ipv4, states[1].ipv4})
 	require.EqualValues(t, 3, snapshot.ObservedFragments)

@@ -7691,3 +7691,89 @@ German and Catalan each translate all 6,306 current messages. Updated hunter/tap
 input-budget and overflow guidance was visually reviewed in all three editions.
 No dependencies, wire schemas, signing inputs or persisted overflow-file formats
 changed. The plan now contains 161 checked and 130 open items.
+
+### ESP ICV configuration compatibility decision
+
+Hunter configuration will resolve the existing `esp_icv_size` setting strictly:
+explicit command flag where available, canonical `LIPPYCAT_ESP_ICV_SIZE`, native
+YAML, then the existing `-1` automatic default. Only `-1`, `0`, `8`, `12` and `16` are supported; YAML accepts native integers
+or strict signed-decimal strings, matching textual CLI/environment parsing. Malformed, wrongly typed and unsupported explicit
+values must fail before debug/capture/store/control startup rather than silently
+becoming auto-detection, including when ESP normalization is disabled. Higher
+priority valid leaves may replace malformed lower-priority values. This changes
+hunter validation of explicit invalid configuration; it adds no flag, wire field,
+persisted-data format or dependency and leaves shared legacy callers unchanged.
+
+
+### ESP interpretation cache identity decision
+
+ESP heuristic confirmation and IPv6 ESP continuation context will use exact local
+observation identity, ordered retained encapsulation and directed validated outer
+IP endpoints/version. Association identity additionally includes the actual SPI;
+fragment identity includes the actual fragment ID. A noninitial fragment has no
+ESP header, so it must not invent an SPI from its continuation bytes or consult a
+cache under that invented value. Existing first-fragment context is the only
+basis for the existing continuation transform.
+
+A stripped VXLAN prefix may be retained as bounded immutable local metadata,
+without changing public observation scope or protocol correlation policy. Unknown
+or unrepresentable context cannot borrow a shorter cache key. Existing cache TTL
+and nonrefresh behavior remain; aggregate live cache ceilings and the broader
+clock migration remain unfinished. No cache is serialized, and no wire/storage
+format or signed authority changes. Fixed-order traversal and complete
+original/derived retention remain open work.
+
+### Scoped ESP interpretation and strict ICV configuration
+
+The shared live and ordered-file capture paths now stamp exact physical source
+scope before ESP/VXLAN normalization. ESP association keys retain that full local
+scope, a bounded ordered encapsulation prefix, the directed enclosing IP
+endpoints/version and SPI. Fragment-context keys retain the same namespace and
+actual fragment ID. Stripped VXLAN/ESP prefix facts survive derived views in
+immutable local metadata, with closed-set retention validation/accounting. VLAN
+headers retained in the current frame are not counted twice in the prefix.
+Public observation scope and protocol correlation-sharing policy are unchanged.
+
+Noninitial IPv6 fragments no longer treat continuation bytes as an ESP header,
+borrow a fabricated SPI, or discard the first eight continuation bytes. They use
+only exact first-fragment context and do not refresh its TTL. A new initial
+fragment invalidates earlier context for its exact fragment identity before its
+own validation, including short or rejected input. It cannot borrow the previous
+first fragment's SPI or ports, and refused/unrepresentable output publishes no
+new confirmation. Synthetic UDP and rebuilt IPv6 lengths are checked against
+the actual protocol fields before allocation or narrowing. This preserves the
+existing continuation view; it does not claim complete original-fragment
+retention or resolve inherently ambiguous reordered fragment-ID reuse.
+
+Hunter ICV size now follows the recorded strict precedence and signed-decimal
+domain, with exact canonical environment binding and explicit zero preserved.
+The owned runtime candidate carries the selected ICV value and boolean mode;
+projection no longer re-reads the shared global normalizer. Local startup
+ESP diagnostics report only configured mode, ICV policy/value, units and scope.
+Unowned legacy configuration remains unavailable rather than being guessed from
+globals. These diagnostics establish neither decoding success nor cryptographic
+integrity and introduce no telemetry wire field.
+
+Regression coverage exercises source/node/epoch/domain/file/interface identity,
+ordered VLANs, VNI and directed tunnel/inner endpoints, same-association
+continuation and expiry without cache-hit renewal, fragment-ID/SPI collisions,
+rejected initial replacement, exact continuation bytes, retained-prefix ownership
+and protocol-length boundaries. Hunter configuration tests cover all seven
+builders, canonical environment precedence, native/quoted values, invalid types
+and overflow, explicit-zero overrides, no mutation on bad flag spelling and
+rejection before debug/store/capture effects. Broader configuration diagnostics,
+protocol scope propagation, aggregate cache limits and transformation/raw-original
+rows remain open; no parent row is checked off by these partial increments.
+
+The ESP increment passes
+`make GOFLAGS=-overlay=<draft-excluding-overlay> test build-matrix verify-no-li`.
+The affected `all,li` race suite passes across hunt configuration, hunter owners,
+capture, pipeline adapters, email, VoIP and processor local sources. The focused
+ESP diagnostic ownership tests pass ten race repetitions; the complete shared
+capture race suite also passes independently. No CUDA execution is claimed.
+
+`make manual-check manual` passes 47 helper checks and builds every configured
+edition. German and Catalan each translate all 6,309 current messages. The changed
+hunter guidance and configuration reference were visually reviewed in English,
+German and Catalan. No dependency, wire/schema, signing input or persisted-format
+changes are included. The broad parent rows remain open: 161 checked, 130 open.

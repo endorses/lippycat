@@ -187,11 +187,11 @@ func TestCookedESPNullPreservesFramingAndEffectiveLengths(t *testing.T) {
 					}
 					original := cookedRebuildPacket(t, prefix, network, link)
 					require.Nil(t, original.ErrorLayer())
-					spis := newTTLCache[uint32, layers.IPProtocol](time.Minute)
+					spis := newTTLCache[espAssociationKey, layers.IPProtocol](time.Minute)
 					var derived gopacket.Packet
 					var ok bool
 					if fragmented {
-						derived, ok = decapsulateIPv6FragmentESPWithCachesConfig(original, spis, newTTLCache[uint32, ipv6FragInfo](time.Minute), true, 12)
+						derived, ok = decapsulateIPv6FragmentESPWithCachesConfig(original, spis, newTTLCache[espFragmentKey, ipv6FragInfo](time.Minute), true, 12)
 					} else {
 						derived, ok = decapsulateESPNullWithCacheConfig(original, spis, true, 12)
 					}
@@ -234,11 +234,11 @@ func TestCookedESPNullRejectsMalformedOuterHeader(t *testing.T) {
 		}
 		network[0] = 0x40 // gopacket can still install an IPv6 object for a wrong version.
 		original := cookedRebuildPacket(t, prefix, network, layers.LinkTypeLinuxSLL2)
-		spis := newTTLCache[uint32, layers.IPProtocol](time.Minute)
+		spis := newTTLCache[espAssociationKey, layers.IPProtocol](time.Minute)
 		var derived gopacket.Packet
 		var ok bool
 		if fragmented {
-			derived, ok = decapsulateIPv6FragmentESPWithCachesConfig(original, spis, newTTLCache[uint32, ipv6FragInfo](time.Minute), true, 12)
+			derived, ok = decapsulateIPv6FragmentESPWithCachesConfig(original, spis, newTTLCache[espFragmentKey, ipv6FragInfo](time.Minute), true, 12)
 		} else {
 			derived, ok = decapsulateESPNullWithCacheConfig(original, spis, true, 12)
 		}

@@ -32,6 +32,12 @@ func RetainedAncillarySize(items []any) (uint64, bool) {
 				return 0, false
 			}
 			n = uint64(unsafe.Sizeof(value)) + uint64(text)
+		case espEncapsulationStamp:
+			text := value.prefix.RetainedTextBytes()
+			if text < 0 {
+				return 0, false
+			}
+			n = uint64(unsafe.Sizeof(value)) + uint64(text)
 		case capturePolicyStamp:
 			n = uint64(unsafe.Sizeof(value))
 		case liveInterfaceIndex:

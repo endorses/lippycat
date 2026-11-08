@@ -565,6 +565,10 @@ DNS notices retain a legacy fallback when the canonical CLI/environment/YAML set
 
 The root `events` and `hunter.events` mappings remain YAML file aliases; they do not create additional environment names. Use the exact environment variable listed for each setting.
 
+All hunter commands resolve ESP ICV size from an explicit `--esp-icv-size`, then `LIPPYCAT_ESP_ICV_SIZE`, then YAML `esp_icv_size`, then `-1` (automatic). Supported byte counts are `-1`, `0`, `8`, `12` and `16`; zero explicitly selects no ICV bytes. CLI, environment and quoted YAML values use signed decimal integers without whitespace, prefixes or fractional notation; native YAML values must be integers. Empty, null, wrongly typed, overflowing and unsupported values fail before debug listeners, capture or stores, even when ESP normalization is disabled. A valid higher-priority value may override an invalid lower-priority value. The unprefixed `ESP_ICV_SIZE` environment variable is not an alias. Other capture commands retain their existing ESP parsing.
+
+Hunter startup diagnostics report the configured ESP mode (`disabled`, `explicit-null` or `content-heuristic`), the configured ICV byte count and automatic or fixed ICV policy. They describe the owned configuration, not observed decoding success, encryption or integrity authentication. Embedded hunters without an owned ESP candidate report unavailable settings instead of reading global configuration again.
+
 #### Hunter Resource Settings {#hunter-resource-settings}
 
 Hunter resource settings below resolve explicit CLI flags, their documented environment variables, YAML, then defaults. CLI values, environment values, and quoted YAML strings require decimal digits without whitespace, signs, fractions, exponent notation, or units. Native YAML values must be integers; booleans, floats, lists, and mappings are rejected. The signed `pcap_buffer_size` exception permits a leading sign. Overflow is rejected before allocation, duration conversion, capture, or persistent-store initialization.

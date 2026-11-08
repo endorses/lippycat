@@ -33,6 +33,7 @@ func hunterBooleanSettings() []cmdutil.BoolSetting {
 type hunterBooleans struct {
 	values             map[string]bool
 	dnsNoticesProvided bool
+	espICVSize         int
 }
 
 func (values hunterBooleans) value(setting cmdutil.BoolSetting) bool {
@@ -57,7 +58,11 @@ func resolveHunterBooleans(v *viper.Viper, flags *pflag.FlagSet) (hunterBooleans
 	if err := bindHunterBooleanSettings(v, flags); err != nil {
 		return hunterBooleans{}, err
 	}
-	values := hunterBooleans{values: make(map[string]bool, len(hunterBooleanSettings()))}
+	icvSize, err := resolveHunterESPICV(v, flags)
+	if err != nil {
+		return hunterBooleans{}, err
+	}
+	values := hunterBooleans{values: make(map[string]bool, len(hunterBooleanSettings())), espICVSize: icvSize}
 	_, environmentProvided := os.LookupEnv(dnsNoticesSetting.Environment)
 	values.dnsNoticesProvided = environmentProvided || v.InConfig(dnsNoticesSetting.Key) || flags != nil && flags.Lookup(dnsNoticesSetting.Flag) != nil && flags.Changed(dnsNoticesSetting.Flag)
 	if section, ok := v.Get("events.dns").(map[string]any); ok {
@@ -79,7 +84,7 @@ func resolveHunterBooleans(v *viper.Viper, flags *pflag.FlagSet) (hunterBooleans
 func (values hunterBooleans) apply(config *hunter.Config) {
 	promisc := values.value(promiscSetting)
 	config.Promiscuous = &promisc
-	esp := capture.FreezeOfflineESPConfig()
+	esp := capture.OfflineESPConfig{ICVSize: values.espICVSize}
 	esp.Explicit = values.value(espNullSetting)
 	esp.Enabled = esp.Explicit || values.value(espHeuristicSetting)
 	config.ESPConfig = &esp

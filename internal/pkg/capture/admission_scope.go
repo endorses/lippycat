@@ -13,8 +13,8 @@ type FilterScopeProvider interface{ CaptureScope(string) uint32 }
 type captureDomainState struct {
 	ipv4      *IPv4Defragmenter
 	ipv6      *IPv6Defragmenter
-	esp       *ttlCache[uint32, layers.IPProtocol]
-	fragments *ttlCache[uint32, ipv6FragInfo]
+	esp       *ttlCache[espAssociationKey, layers.IPProtocol]
+	fragments *ttlCache[espFragmentKey, ipv6FragInfo]
 }
 
 func captureScope(installer FilterInstaller, name string) uint32 {
@@ -28,8 +28,8 @@ func newCaptureDomainStates(ifaces []pcaptypes.PcapInterface, installer FilterIn
 	if installer == nil {
 		return states, nil
 	}
-	states[0].esp = newTTLCache[uint32, layers.IPProtocol](5 * time.Minute)
-	states[0].fragments = newTTLCache[uint32, ipv6FragInfo](30 * time.Second)
+	states[0].esp = newTTLCache[espAssociationKey, layers.IPProtocol](5 * time.Minute)
+	states[0].fragments = newTTLCache[espFragmentKey, ipv6FragInfo](30 * time.Second)
 	for _, iface := range ifaces {
 		if iface == nil {
 			continue
@@ -42,7 +42,7 @@ func newCaptureDomainStates(ifaces []pcaptypes.PcapInterface, installer FilterIn
 		if err != nil {
 			return nil, err
 		}
-		states[domain] = &captureDomainState{ipv4: v4, ipv6: base6.NewScope(), esp: newTTLCache[uint32, layers.IPProtocol](5 * time.Minute), fragments: newTTLCache[uint32, ipv6FragInfo](30 * time.Second)}
+		states[domain] = &captureDomainState{ipv4: v4, ipv6: base6.NewScope(), esp: newTTLCache[espAssociationKey, layers.IPProtocol](5 * time.Minute), fragments: newTTLCache[espFragmentKey, ipv6FragInfo](30 * time.Second)}
 	}
 	return states, nil
 }

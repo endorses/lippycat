@@ -43,26 +43,28 @@ type PacketInfo struct {
 	SourceInterfaceID uint32 // PCAPNG interface domain; zero for classic PCAP.
 }
 
-// espNullSPICache maps ESP SPIs confirmed as NULL-encrypted to their inner IP protocol.
+// espNullSPICache maps exactly scoped ESP associations confirmed as NULL-encrypted
+// to their inner IP protocol.
 // Once a SPI is confirmed via content heuristic (SIP/RTP detected), subsequent packets
 // from the same SPI are decapsulated without requiring a SIP/RTP payload at the start.
 // This handles TCP continuation segments that carry SDP or later SIP message fragments.
-// Entries expire after 5 minutes to prevent unbounded growth.
-var espNullSPICache = newTTLCache[uint32, layers.IPProtocol](5 * time.Minute)
+// Entries expire after 5 minutes; TTL alone is not a finite entry ceiling.
+var espNullSPICache = newTTLCache[espAssociationKey, layers.IPProtocol](5 * time.Minute)
 
 // ipv6FragInfo holds transport-layer information extracted from the first IPv6 fragment.
 // It is used to synthesise a complete transport header for non-first fragments, which
 // carry only the raw continuation bytes of the original datagram.
 type ipv6FragInfo struct {
+	spi        uint32 // Supplied by the validated initial fragment, never continuation bytes.
 	innerProto layers.IPProtocol
 	srcPort    uint16
 	dstPort    uint16
 }
 
-// ipv6FragIDCache maps IPv6 Fragment Identification values to the transport info
+// ipv6FragIDCache maps exactly scoped ESP fragment identities to the transport info
 // that was extracted from the corresponding first fragment.
-// Entries expire after 30 seconds (IPv6 fragments should reassemble quickly).
-var ipv6FragIDCache = newTTLCache[uint32, ipv6FragInfo](30 * time.Second)
+// Entries expire after 30 seconds; TTL alone is not a finite entry ceiling.
+var ipv6FragIDCache = newTTLCache[espFragmentKey, ipv6FragInfo](30 * time.Second)
 
 // espNullConfig caches the --esp-null and --esp-icv-size configuration.
 // Initialized once on first use via sync.Once to avoid per-packet Viper reads.
@@ -1618,6 +1620,7 @@ func captureFromPreparedReader(ctx context.Context, iface pcaptypes.PcapInterfac
 		// packet starts with the capture backend's original representation.
 		linkType := sourceLinkType
 		observationScope := originalRecordScope(sourceScope, packet)
+		StampObservationScope(packet, observationScope)
 		var originalLiveIndex uint32
 		if !offlineInput {
 			originalLiveIndex = cookedInterfaceIndex(packet)
@@ -1747,6 +1750,8 @@ func captureFromPreparedReader(ctx context.Context, iface pcaptypes.PcapInterfac
 					}
 				}
 			}
+
+			StampObservationScope(packet, observationScope)
 
 			// Handle VXLAN decapsulation - extract the inner Ethernet frame so all
 			// downstream processing (SIP detection, RTP correlation, etc.) sees the
@@ -1967,7 +1972,13 @@ func decapsulateVXLAN(packet gopacket.Packet) (gopacket.Packet, bool) {
 	}
 
 	// Inner VXLAN payload is always an Ethernet frame (RFC 7348)
+	prefix, scoped := espPacketEncapsulation(packet, vxlan)
+	if !scoped {
+		return packet, false
+	}
 	innerPacket := gopacket.NewPacket(innerData, layers.LinkTypeEthernet, gopacket.Default)
+	copyESPObservationContext(innerPacket, packet)
+	stampESPEncapsulation(innerPacket, prefix)
 
 	// Preserve outer packet metadata (timestamp is critical for ordering)
 	if meta := packet.Metadata(); meta != nil {
@@ -2132,7 +2143,7 @@ func decapsulateESPNull(packet gopacket.Packet) (gopacket.Packet, bool) {
 }
 
 // decapsulateESPNullWithCache permits isolated offline source state.
-func decapsulateESPNullWithCache(packet gopacket.Packet, espNullSPICache *ttlCache[uint32, layers.IPProtocol], configs ...*OfflineESPConfig) (gopacket.Packet, bool) {
+func decapsulateESPNullWithCache(packet gopacket.Packet, espNullSPICache *ttlCache[espAssociationKey, layers.IPProtocol], configs ...*OfflineESPConfig) (gopacket.Packet, bool) {
 	if len(configs) > 0 && configs[0] != nil {
 		config := *configs[0]
 		if !config.Enabled {
@@ -2144,7 +2155,7 @@ func decapsulateESPNullWithCache(packet gopacket.Packet, espNullSPICache *ttlCac
 	return decapsulateESPNullWithCacheConfig(packet, espNullSPICache, espNull, icvSize)
 }
 
-func decapsulateESPNullWithCacheConfig(packet gopacket.Packet, espNullSPICache *ttlCache[uint32, layers.IPProtocol], espNull bool, icvSize int) (gopacket.Packet, bool) {
+func decapsulateESPNullWithCacheConfig(packet gopacket.Packet, espNullSPICache *ttlCache[espAssociationKey, layers.IPProtocol], espNull bool, icvSize int) (gopacket.Packet, bool) {
 	espLayer := packet.Layer(layers.LayerTypeIPSecESP)
 	if espLayer == nil {
 		return packet, false
@@ -2173,6 +2184,10 @@ func decapsulateESPNullWithCacheConfig(packet gopacket.Packet, espNullSPICache *
 	// so that subsequent packets — including TCP continuation segments that do not start with
 	// SIP text — can also be decapsulated.
 	spi := binary.BigEndian.Uint32(espContent[0:4])
+	association, scoped := espPacketAssociation(packet, esp, spi)
+	if !scoped {
+		return packet, false
+	}
 
 	// Determine the inner protocol and the number of bytes to splice into the rebuilt packet.
 	var innerProto layers.IPProtocol
@@ -2226,7 +2241,7 @@ func decapsulateESPNullWithCacheConfig(packet gopacket.Packet, espNullSPICache *
 	// also try the alternative protocol before giving up.
 	fromSPICache := false
 	if innerProto == 0 {
-		if cached, ok := espNullSPICache.Load(spi); ok {
+		if cached, ok := espNullSPICache.Load(association); ok {
 			fromSPICache = true
 			proto := cached
 			// tryProto attempts to identify innerProto/innerLen for the given protocol.
@@ -2281,15 +2296,6 @@ func decapsulateESPNullWithCacheConfig(packet gopacket.Packet, espNullSPICache *
 
 	if innerProto == 0 {
 		return packet, false
-	}
-
-	// Record this SPI as NULL-encrypted on first confirmed detection, so later
-	// continuation segments bypass content checks. Only content- or trailer-
-	// validated detections refresh the entry: the cache path itself validates
-	// almost nothing, so refreshing from it would let a single false positive
-	// pin an encrypted SA into "inner TCP" mode for as long as it carries traffic.
-	if !fromSPICache {
-		espNullSPICache.Store(spi, innerProto)
 	}
 
 	rawData := packet.Data()
@@ -2363,6 +2369,12 @@ func decapsulateESPNullWithCacheConfig(packet gopacket.Packet, espNullSPICache *
 		}
 	}
 	innerPacket := gopacket.NewPacket(newRaw, linkType, gopacket.Default)
+	copyESPObservationContext(innerPacket, packet)
+	prefix, representable := espAssociationEncapsulation(association)
+	if !representable {
+		return packet, false
+	}
+	stampESPEncapsulation(innerPacket, prefix, espRetainedVLANs(packet))
 
 	// Verify the expected transport layer is present in the rebuilt packet.
 	switch innerProto {
@@ -2387,6 +2399,15 @@ func decapsulateESPNullWithCacheConfig(packet gopacket.Packet, espNullSPICache *
 		innerMeta.Length = len(newRaw)
 	}
 
+	// Record this SPI as NULL-encrypted on first confirmed detection, so later
+	// continuation segments bypass content checks. Only content- or trailer-
+	// validated detections refresh the entry: the cache path itself validates
+	// almost nothing, so refreshing from it would let a single false positive
+	// pin an encrypted SA into "inner TCP" mode for as long as it carries traffic.
+	if !fromSPICache {
+		espNullSPICache.Store(association, innerProto)
+	}
+
 	logger.Debug("ESP-NULL decapsulation",
 		"proto", innerProto,
 		"inner_len", innerLen)
@@ -2403,15 +2424,15 @@ func decapsulateESPNullWithCacheConfig(packet gopacket.Packet, espNullSPICache *
 // body. We rebuild the packet as a plain IPv6/UDP or IPv6/TCP packet so downstream
 // protocol detectors see the SIP content.
 //
-// For non-first fragments the inner transport header is absent; we only detect them
-// when the SPI has already been cached from the first fragment, and we expose the raw
-// fragment bytes as a UDP payload so TCP reassembly or call-tracker see the continuation.
+// Non-first fragments supply neither an ESP header nor a transport header.
+// Only the exact first-fragment context permits the existing continuation view;
+// continuation bytes never supply a fabricated SPI.
 func decapsulateIPv6FragmentESP(packet gopacket.Packet) (gopacket.Packet, bool) {
 	return decapsulateIPv6FragmentESPWithCaches(packet, espNullSPICache, ipv6FragIDCache)
 }
 
 // decapsulateIPv6FragmentESPWithCaches permits isolated offline source state.
-func decapsulateIPv6FragmentESPWithCaches(packet gopacket.Packet, espNullSPICache *ttlCache[uint32, layers.IPProtocol], ipv6FragIDCache *ttlCache[uint32, ipv6FragInfo], configs ...*OfflineESPConfig) (gopacket.Packet, bool) {
+func decapsulateIPv6FragmentESPWithCaches(packet gopacket.Packet, espNullSPICache *ttlCache[espAssociationKey, layers.IPProtocol], ipv6FragIDCache *ttlCache[espFragmentKey, ipv6FragInfo], configs ...*OfflineESPConfig) (gopacket.Packet, bool) {
 	if len(configs) > 0 && configs[0] != nil {
 		config := *configs[0]
 		if !config.Enabled {
@@ -2423,7 +2444,7 @@ func decapsulateIPv6FragmentESPWithCaches(packet gopacket.Packet, espNullSPICach
 	return decapsulateIPv6FragmentESPWithCachesConfig(packet, espNullSPICache, ipv6FragIDCache, espNull, icvSize)
 }
 
-func decapsulateIPv6FragmentESPWithCachesConfig(packet gopacket.Packet, espNullSPICache *ttlCache[uint32, layers.IPProtocol], ipv6FragIDCache *ttlCache[uint32, ipv6FragInfo], espNull bool, icvSize int) (gopacket.Packet, bool) {
+func decapsulateIPv6FragmentESPWithCachesConfig(packet gopacket.Packet, espNullSPICache *ttlCache[espAssociationKey, layers.IPProtocol], ipv6FragIDCache *ttlCache[espFragmentKey, ipv6FragInfo], espNull bool, icvSize int) (gopacket.Packet, bool) {
 	fragLayer := packet.Layer(layers.LayerTypeIPv6Fragment)
 	if fragLayer == nil {
 		return packet, false
@@ -2437,18 +2458,38 @@ func decapsulateIPv6FragmentESPWithCachesConfig(packet gopacket.Packet, espNullS
 		return packet, false
 	}
 
-	// The fragment payload is the raw ESP data (SPI + Seq + inner content...).
 	fragPayload := frag.LayerPayload()
-	if len(fragPayload) < 10 {
+	namespace, scoped := espPacketNamespace(packet, frag)
+	if !scoped {
 		return packet, false
 	}
-
-	spi := binary.BigEndian.Uint32(fragPayload[0:4])
-	// Inner content starts after the 8-byte ESP base header (SPI + Seq).
-	espInner := fragPayload[8:]
+	fragmentKey := espFragmentKey{namespace: namespace, identifier: frag.Identification}
+	if frag.FragmentOffset == 0 {
+		// A new initial fragment replaces this identifier's old incarnation.
+		// Invalidate before validation so malformed replacements cannot leave
+		// stale headers available to later fragments, which carry no SPI.
+		ipv6FragIDCache.mu.Lock()
+		delete(ipv6FragIDCache.entries, fragmentKey)
+		ipv6FragIDCache.mu.Unlock()
+	}
+	if len(fragPayload) == 0 {
+		return packet, false
+	}
+	var spi uint32
+	espInner := fragPayload
+	if frag.FragmentOffset == 0 {
+		// Only the initial fragment supplies an ESP SPI and sequence header.
+		if len(fragPayload) < 10 {
+			return packet, false
+		}
+		spi = binary.BigEndian.Uint32(fragPayload[:4])
+		espInner = fragPayload[8:]
+	}
+	association := espAssociationKey{namespace: namespace, spi: spi}
 
 	var innerProto layers.IPProtocol
 	var innerLen int
+	var fragmentInfo *ipv6FragInfo
 	// syntheticTransport is non-nil when we build a fake transport header for a non-first
 	// fragment so that the gopacket decoder can parse the resulting packet correctly.
 	var syntheticTransport []byte
@@ -2472,11 +2513,12 @@ func decapsulateIPv6FragmentESPWithCachesConfig(packet gopacket.Packet, espNullS
 						innerProto = layers.IPProtocolUDP
 						innerLen = actualLen
 						// Store transport port info for non-first fragment reconstruction.
-						ipv6FragIDCache.Store(frag.Identification, ipv6FragInfo{
+						fragmentInfo = &ipv6FragInfo{
+							spi:        spi,
 							innerProto: innerProto,
 							srcPort:    binary.BigEndian.Uint16(espInner[0:2]),
 							dstPort:    binary.BigEndian.Uint16(espInner[2:4]),
-						})
+						}
 					}
 				}
 			}
@@ -2490,11 +2532,12 @@ func decapsulateIPv6FragmentESPWithCachesConfig(packet gopacket.Packet, espNullS
 						if mightBeSIPorRTP(tcpPayload) {
 							innerProto = layers.IPProtocolTCP
 							innerLen = len(espInner)
-							ipv6FragIDCache.Store(frag.Identification, ipv6FragInfo{
+							fragmentInfo = &ipv6FragInfo{
+								spi:        spi,
 								innerProto: innerProto,
 								srcPort:    binary.BigEndian.Uint16(espInner[0:2]),
 								dstPort:    binary.BigEndian.Uint16(espInner[2:4]),
-							})
+							}
 						}
 					}
 				}
@@ -2508,29 +2551,31 @@ func decapsulateIPv6FragmentESPWithCachesConfig(packet gopacket.Packet, espNullS
 				innerLen = length
 				// Store transport port info for non-first fragment reconstruction.
 				if len(espInner) >= 4 {
-					ipv6FragIDCache.Store(frag.Identification, ipv6FragInfo{
+					fragmentInfo = &ipv6FragInfo{
+						spi:        spi,
 						innerProto: innerProto,
 						srcPort:    binary.BigEndian.Uint16(espInner[0:2]),
 						dstPort:    binary.BigEndian.Uint16(espInner[2:4]),
-					})
+					}
 				}
 			}
 		}
 
-		if innerProto != 0 {
-			espNullSPICache.Store(spi, innerProto)
-		}
 	}
 
-	// For non-first fragments, use the fragment ID cache first (preferred: provides
-	// accurate port numbers so the synthetic packet is fully parseable), then fall
-	// back to the SPI cache (provides proto only; port numbers will be garbage).
-	if innerProto == 0 {
-		if info, ok := ipv6FragIDCache.Load(frag.Identification); ok {
+	// A continuation can only use the exact initial fragment's namespace and ID.
+	// It carries no SPI: interpreting its first payload bytes as one would let
+	// unrelated data borrow association confirmation and would discard bytes.
+	if innerProto == 0 && frag.FragmentOffset != 0 {
+		if info, ok := ipv6FragIDCache.Load(fragmentKey); ok {
+			association.spi = info.spi
 			innerProto = info.innerProto
 			// Build a synthetic transport header so gopacket can parse the packet
 			// and downstream flow caches can match it by port.
 			if innerProto == layers.IPProtocolUDP {
+				if len(espInner) > IPv6MaximumPayloadSize-8 {
+					return packet, false
+				}
 				syntheticTransport = make([]byte, 8+len(espInner))
 				binary.BigEndian.PutUint16(syntheticTransport[0:2], info.srcPort)
 				binary.BigEndian.PutUint16(syntheticTransport[2:4], info.dstPort)
@@ -2541,12 +2586,13 @@ func decapsulateIPv6FragmentESPWithCachesConfig(packet gopacket.Packet, espNullS
 			} else {
 				innerLen = len(espInner)
 			}
-		} else if cached, ok := espNullSPICache.Load(spi); ok {
-			innerProto = cached
-			innerLen = len(espInner)
 		}
 	}
 	if innerProto == 0 {
+		return packet, false
+	}
+
+	if innerLen > IPv6MaximumPayloadSize {
 		return packet, false
 	}
 
@@ -2611,6 +2657,12 @@ func decapsulateIPv6FragmentESPWithCachesConfig(packet gopacket.Packet, espNullS
 		}
 	}
 	innerPacket := gopacket.NewPacket(newRaw, linkType, gopacket.Default)
+	copyESPObservationContext(innerPacket, packet)
+	prefix, representable := espAssociationEncapsulation(association)
+	if !representable {
+		return packet, false
+	}
+	stampESPEncapsulation(innerPacket, prefix, espRetainedVLANs(packet))
 
 	// Verify the expected transport layer is present.
 	switch innerProto {
@@ -2632,6 +2684,11 @@ func decapsulateIPv6FragmentESPWithCachesConfig(packet gopacket.Packet, espNullS
 		innerMeta.InterfaceIndex = meta.InterfaceIndex
 		innerMeta.CaptureLength = len(newRaw)
 		innerMeta.Length = len(newRaw)
+	}
+
+	if fragmentInfo != nil {
+		ipv6FragIDCache.Store(fragmentKey, *fragmentInfo)
+		espNullSPICache.Store(association, innerProto)
 	}
 
 	logger.Debug("IPv6-fragment ESP-NULL decapsulation",

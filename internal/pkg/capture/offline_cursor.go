@@ -55,8 +55,8 @@ type offlineCursor struct {
 	ip6              *IPv6Defragmenter
 	cleanup          time.Time
 	closed           bool
-	spiCache         *ttlCache[uint32, layers.IPProtocol]
-	fragCache        *ttlCache[uint32, ipv6FragInfo]
+	spiCache         *ttlCache[espAssociationKey, layers.IPProtocol]
+	fragCache        *ttlCache[espFragmentKey, ipv6FragInfo]
 	fragmentEstimate int
 	espConfig        OfflineESPConfig
 }
@@ -90,8 +90,8 @@ func newOfflineCursor(ctx context.Context, dev pcaptypes.PcapInterface, filter s
 			err = fmt.Errorf("offline source %q: %w", c.path, errors.Join(err, c.Close()))
 		}
 	}()
-	c.spiCache = newTTLCache[uint32, layers.IPProtocol](5 * time.Minute)
-	c.fragCache = newTTLCache[uint32, ipv6FragInfo](30 * time.Second)
+	c.spiCache = newTTLCache[espAssociationKey, layers.IPProtocol](5 * time.Minute)
+	c.fragCache = newTTLCache[espFragmentKey, ipv6FragInfo](30 * time.Second)
 	var input io.Reader
 	compressed := false
 	if cfg, ok := ctx.Value(offlineBackingsKey{}).(offlineBackingsConfig); ok && cfg.registry != nil {
@@ -452,6 +452,8 @@ func (c *offlineCursor) next(ctx context.Context, decoder *offlinePacketDecoder)
 					}
 				}
 			}
+
+			StampObservationScope(newPacket, observationScope)
 
 			// Handle VXLAN decapsulation - extract the inner Ethernet frame so all
 			// downstream processing (SIP detection, RTP correlation, etc.) sees the

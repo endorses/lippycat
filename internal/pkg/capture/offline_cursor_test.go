@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/capture/pcaptypes"
+	"github.com/endorses/lippycat/internal/pkg/observationscope"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 	"github.com/google/gopacket/pcapgo"
@@ -259,6 +260,7 @@ func TestOfflineCursorESPSourceIsolation(t *testing.T) {
 		return c
 	}
 	sourceA := makeCursor(first, continuation)
+	sourceA.sourceScope = espCacheTestScope(t, func(f *observationscope.Facts) { f.InputFile = sourceA.path })
 	sourceB := makeCursor(continuation)
 	initialGlobalEntries := espNullSPICache.Len()
 	a, err := sourceA.Next(context.Background())
@@ -270,8 +272,12 @@ func TestOfflineCursorESPSourceIsolation(t *testing.T) {
 	require.Equal(t, len(a.Packet.Data()), a.Packet.Metadata().CaptureLength)
 	require.Equal(t, len(a.Packet.Data()), a.Packet.Metadata().Length)
 	require.Less(t, len(a.Packet.Data()), len(first))
-	_, ok := sourceA.spiCache.Load(spi)
+	ok := sourceA.spiCache.Len() == 1
 	require.True(t, ok)
+	for key := range sourceA.spiCache.entries {
+		require.Equal(t, a.ObservationScope, key.namespace.source, "offline source identity must be stamped before ESP cache lookup")
+		require.True(t, key.namespace.source.Available())
+	}
 	b, err := sourceB.Next(context.Background())
 	require.NoError(t, err)
 	require.NotNil(t, b.Packet.Layer(layers.LayerTypeIPSecESP), "another source cannot reuse source A's SPI confirmation")

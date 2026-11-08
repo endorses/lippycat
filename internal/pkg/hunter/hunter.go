@@ -531,6 +531,8 @@ func (h *Hunter) Start(ctx context.Context) (runErr error) {
 	logger.Info("Capture input payload configuration", "limit_bytes", h.config.CapturePayloadBytes, "scope", "retained-capture-input", "units", "bytes")
 	timeoutDiagnostic := h.CaptureReadTimeoutDiagnostics()
 	logger.Info("Capture read timeout configuration", "requested_ms", timeoutDiagnostic.RequestedMS, "effective_configured_ms", timeoutDiagnostic.EffectiveConfiguredMS, "units", timeoutDiagnostic.Units, "scope", timeoutDiagnostic.Scope, "status", timeoutDiagnostic.Status)
+	espDiagnostic := h.CaptureESPDiagnostics()
+	logger.Info("Capture ESP normalization configuration", "enabled", espDiagnostic.Enabled, "mode", espDiagnostic.Mode, "configured_icv_bytes", espDiagnostic.ConfiguredICVBytes, "icv_policy", espDiagnostic.ICVPolicy, "units", espDiagnostic.Units, "scope", espDiagnostic.Scope, "status", espDiagnostic.Status)
 	if err := h.validateFiniteProcessor(); err != nil {
 		return h.startError(err)
 	}

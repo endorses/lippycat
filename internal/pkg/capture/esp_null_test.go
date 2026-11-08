@@ -137,20 +137,20 @@ func TestDecapsulateESPNull_CachePathDoesNotRefreshTTL(t *testing.T) {
 	}()
 
 	const spi = uint32(0x51915191)
-	espNullSPICache.Store(spi, layers.IPProtocolTCP)
-	espNullSPICache.mu.RLock()
-	stored := espNullSPICache.entries[spi].timestamp
-	espNullSPICache.mu.RUnlock()
-
 	tcpData := buildMinimalTCPHeader(5060, 5060, []byte("continuation bytes, not SIP"))
 	raw := buildESPNullIPv6Packet(spi, tcpData, 6, 3, 12)
 	pkt := gopacket.NewPacket(raw, layers.LinkTypeEthernet, gopacket.Default)
 
+	key := mustESPAssociationKey(t, pkt, spi)
+	espNullSPICache.Store(key, layers.IPProtocolTCP)
+	espNullSPICache.mu.RLock()
+	stored := espNullSPICache.entries[key].timestamp
+	espNullSPICache.mu.RUnlock()
 	_, ok := decapsulateESPNull(pkt)
 	require.True(t, ok, "cached SPI should still decapsulate continuation segments")
 
 	espNullSPICache.mu.RLock()
-	after := espNullSPICache.entries[spi].timestamp
+	after := espNullSPICache.entries[key].timestamp
 	espNullSPICache.mu.RUnlock()
 	assert.Equal(t, stored, after, "cache-path hit must not refresh the entry")
 }
@@ -384,8 +384,6 @@ func TestDecapsulateESPNull_CachedSPIStripsTrailer(t *testing.T) {
 	}()
 
 	const spi = uint32(0xcafef00d)
-	// Pre-seed the cache as if a prior packet on this SPI confirmed TCP.
-	espNullSPICache.Store(spi, layers.IPProtocolTCP)
 
 	// Continuation payload: not SIP text, so content heuristics fail and the cache path runs.
 	body := []byte("continuation body bytes that are not SIP")
@@ -394,6 +392,8 @@ func TestDecapsulateESPNull_CachedSPIStripsTrailer(t *testing.T) {
 	raw := buildESPNullIPv6Packet(spi, tcpData, 6, padLen, icvSize)
 
 	pkt := gopacket.NewPacket(raw, layers.LinkTypeEthernet, gopacket.Default)
+	// Pre-seed the exact association as if a prior packet confirmed TCP.
+	espNullSPICache.Store(mustESPAssociationKey(t, pkt, spi), layers.IPProtocolTCP)
 	out, ok := decapsulateESPNull(pkt)
 	require.True(t, ok)
 

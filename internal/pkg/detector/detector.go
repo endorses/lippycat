@@ -2,12 +2,14 @@ package detector
 
 import (
 	"context"
+	"errors"
 	"hash/fnv"
 	"sort"
 	"strconv"
 	"sync"
 	"time"
 
+	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
 	"github.com/endorses/lippycat/internal/pkg/detector/signatures"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/google/gopacket"
@@ -17,6 +19,13 @@ import (
 
 // Detector is the central protocol detection service
 type Detector struct {
+	clock              *observationclock.Clock
+	sweepMu            sync.Mutex
+	sweepStarted       bool
+	nextCacheSweep     time.Time
+	nextFlowSweep      time.Time
+	nextSignatureSweep time.Time
+
 	limits       Limits
 	signatures   []signatures.Signature
 	portMap      map[uint16]signatures.Signature // Port → signature fast lookup
@@ -46,20 +55,73 @@ func New() *Detector {
 // NewWithConfig validates all limits before allocating or starting maintenance.
 // The caller owns Shutdown; subsequent configuration changes do not affect it.
 func NewWithConfig(limits Limits) (*Detector, error) {
+	return NewWithConfigAndClock(limits, observationclock.NewLive(nil))
+}
+
+// NewWithConfigAndClock constructs one owner whose retention users share clock.
+func NewWithConfigAndClock(limits Limits, clock *observationclock.Clock) (*Detector, error) {
+	if clock == nil {
+		return nil, errors.New("nil detector observation clock")
+	}
 	if err := limits.Validate(); err != nil {
 		return nil, err
 	}
 	d := &Detector{
+		clock:       clock,
 		limits:      limits,
 		signatures:  make([]signatures.Signature, 0),
 		portMap:     make(map[uint16]signatures.Signature),
-		cache:       NewDetectionCacheWithMaxEntries(5*time.Minute, limits.MaxCacheEntries),
-		flows:       NewFlowTrackerWithMaxEntries(10*time.Minute, limits.MaxFlows),
+		cache:       NewDetectionCacheWithClock(5*time.Minute, limits.MaxCacheEntries, clock),
+		flows:       NewFlowTrackerWithClock(10*time.Minute, limits.MaxFlows, clock),
 		cleanupStop: make(chan struct{}),
 	}
-	d.cleanupWG.Add(1)
-	go d.cleanupSignatures()
+	if !clock.Replay() {
+		d.cleanupWG.Add(1)
+		go d.cleanupSignatures()
+	}
 	return d, nil
+}
+
+// ObservationClock is shared with detector-owned state helpers; it never controls
+// authorization or transport timing.
+func (d *Detector) ObservationClock() *observationclock.Clock { return d.clock }
+
+// AdvanceObservation advances replay time even for unclassified records. Bounded
+// reclamation supplements inclusive key checks; live owners sample supplied now.
+func (d *Detector) AdvanceObservation(observed time.Time) {
+	now := d.clock.Advance(observed)
+	if !d.clock.Replay() {
+		return
+	}
+	d.sweepMu.Lock()
+	defer d.sweepMu.Unlock()
+	if !d.sweepStarted || !now.Before(d.nextCacheSweep) {
+		d.cache.mu.Lock()
+		d.cache.cleanupExpiredBatchLocked(now, cacheCleanupBatchSize)
+		d.cache.mu.Unlock()
+		d.nextCacheSweep = now.Add(cacheCleanupInterval)
+	}
+	if !d.sweepStarted || !now.Before(d.nextFlowSweep) {
+		d.flows.cleanupExpired(now, flowCleanupBatchSize)
+		d.nextFlowSweep = now.Add(flowCleanupInterval)
+	}
+	if !d.sweepStarted || !now.Before(d.nextSignatureSweep) {
+		for _, sig := range d.GetSignatures() {
+			if sweeper, ok := sig.(interface{ SweepSIPIPPairs() int }); ok {
+				sweeper.SweepSIPIPPairs()
+			}
+		}
+		d.nextSignatureSweep = now.Add(signatureCleanupInterval)
+	}
+	d.sweepStarted = true
+}
+
+func (d *Detector) observePacket(packet gopacket.Packet) {
+	var observed time.Time
+	if packet != nil && packet.Metadata() != nil {
+		observed = packet.Metadata().Timestamp
+	}
+	d.AdvanceObservation(observed)
 }
 
 // Limits returns the detector's immutable effective entry capacities.
@@ -112,6 +174,9 @@ func (d *Detector) RegisterSignature(sig signatures.Signature) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
+	if timed, ok := sig.(interface{ SetObservationClock(*observationclock.Clock) }); ok {
+		timed.SetObservationClock(d.clock)
+	}
 	d.signatures = append(d.signatures, sig)
 
 	// Sort signatures by priority (descending)
@@ -199,6 +264,7 @@ func (d *Detector) GetSignatures() []signatures.Signature {
 
 // Detect performs protocol detection on a packet
 func (d *Detector) Detect(packet gopacket.Packet) *signatures.DetectionResult {
+	d.observePacket(packet)
 	if result := detectRADIUS(packet); result != nil {
 		return result
 	}
@@ -260,7 +326,7 @@ func (d *Detector) cacheAndUpdateFlow(ctx *signatures.DetectionContext, result *
 
 	// Update flow context
 	if ctx.Flow != nil {
-		ctx.Flow.RecordDetection(result.Protocol, time.Now())
+		ctx.Flow.RecordDetection(result.Protocol, d.clock.Now())
 	}
 }
 
@@ -297,6 +363,7 @@ func isWellKnownPort(port uint16) bool {
 
 // DetectWithoutCache performs detection without using or updating cache
 func (d *Detector) DetectWithoutCache(packet gopacket.Packet) *signatures.DetectionResult {
+	d.observePacket(packet)
 	if result := detectRADIUS(packet); result != nil {
 		return result
 	}
@@ -322,6 +389,7 @@ func (d *Detector) DetectWithoutCache(packet gopacket.Packet) *signatures.Detect
 
 // buildContext creates a detection context from a packet
 func (d *Detector) BuildContext(packet gopacket.Packet) *signatures.DetectionContext {
+	d.observePacket(packet)
 	return d.buildContext(packet)
 }
 

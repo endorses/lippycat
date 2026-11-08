@@ -45,6 +45,7 @@ Example:
 
 func init() {
 	HuntCmd.AddCommand(dnsHuntCmd)
+	hunterDNSConfigFlags = dnsHuntCmd.Flags()
 
 	// DNS-specific flags (BPF-level filtering only)
 	// Note: Application-level domain filtering is managed by the processor and pushed to hunters

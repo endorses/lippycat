@@ -169,14 +169,16 @@ func bindingFixture(flagType, original string) string {
 	}
 }
 
+// Strict list wrappers retain the native [] default; pflag renders its
+// explicit (default []) annotation for inventory-local-cidrs.
 func TestHuntRenderedHelpSnapshots(t *testing.T) {
 	want := map[string]string{
-		"hunt":  "f6fd0ede19f77af85559ba34e778519d02ccff605ad65da130bd72cda038ee63",
-		"dns":   "e2fa1da9e61732eb2854aa84638b7d31fb9213b55736d04f3e219007494dbf61",
-		"http":  "543154e76dd50ee2ad284380763dc2aa57f374a5ced5f185ed433ee15ae455ee",
-		"tls":   "cc379a7b3e011b062f419b85778444588e855a5b89220b72b257c87f7b36cd6d",
-		"email": "28ef2abdec2eda22ce95e0180f8a9deebfb7b35eab3e9d5d23c1800b8621e089",
-		"voip":  "25813ec5a212f38a521adfe0cafde1e9ae7afb1f4256244034ce79b55c760a93",
+		"hunt":  "95d5fee1c0bf7cb01a86b814b0b26870d5f577d5598494f89c4576207b89bd96",
+		"dns":   "fa59a0bd0aab571c8937a8365faf6cb3b9ce06c9ae9ae8eef88e3293b54218de",
+		"http":  "059169d690c45a3353583a9cf8444de7d1e3c88b90f8851516dcd0060324eb7b",
+		"tls":   "d2a8f4e69e8d8c0afcef4c249955c36e76ee8cd5e89e02f4c756158287b6ede2",
+		"email": "83056e574b6bc7713c9c5fb6a7d918840cf0539c92c41f61abbec8317d78bdc0",
+		"voip":  "104e4a071910e73241aa13b0f380ee695ef805787e4131cfd7097df950a09345",
 	}
 	commands := map[string]*cobra.Command{"hunt": HuntCmd, "dns": dnsHuntCmd, "http": httpHuntCmd, "tls": tlsHuntCmd, "email": emailHuntCmd, "voip": voipHuntCmd}
 	for name, cmd := range commands {

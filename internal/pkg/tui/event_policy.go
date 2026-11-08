@@ -38,3 +38,11 @@ func resolveLocalEventOptions(options LocalEventAnalysisOptions) (LocalEventAnal
 	}
 	return options, nil
 }
+
+// Offline analysis owns capture-time retention independently from live defaults.
+func resolveOfflineEventOptions(options LocalEventAnalysisOptions) (LocalEventAnalysisOptions, error) {
+	if options.AnalysisProfile == "" {
+		options.AnalysisProfile = "watch-eventanalysis-v2"
+	}
+	return resolveLocalEventOptions(options)
+}

@@ -100,3 +100,48 @@ func TestNormalizeFragmentProductRemainsLegacy(t *testing.T) {
 	require.Nil(t, record)
 	require.Nil(t, OriginalRecordForPacket(analysis), "completing or synthetic fragment bytes are not a physical original")
 }
+
+func TestLegacyFragmentViewsOwnOnlyTheirChargedExtent(t *testing.T) {
+	_, plain := interfaceIdentityVXLAN(t)
+	fragment := bytes.Clone(plain)
+	fragment[14+6] = 0x20 // MF: traversal reaches an inner IPv4 contributor.
+	for _, tc := range []struct {
+		name   string
+		inner  []byte
+		legacy bool
+	}{
+		{"reassembled-outer-tunnel", plain, true},
+		{"tunneled-inner-fragment", fragment, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := espCacheVXLAN(t, tc.inner, 7, "198.51.100.1")
+			packet := normalizedViewPacket(t, raw)
+			analysis, link, original, err := normalizePacketView(packet, layers.LinkTypeEthernet, tc.legacy, newTTLCache[espAssociationKey, layers.IPProtocol](time.Minute), newTTLCache[espFragmentKey, ipv6FragInfo](time.Minute), &OfflineESPConfig{})
+			require.NoError(t, err)
+			require.Nil(t, original)
+			require.Nil(t, OriginalRecordForPacket(analysis))
+			require.Equal(t, layers.LinkTypeEthernet, link)
+			require.Equal(t, tc.inner, analysis.Data())
+			require.Equal(t, len(analysis.Data()), cap(analysis.Data()), "queue charge covers the entire independently owned derived allocation")
+			require.Equal(t, packet.Metadata().Timestamp, analysis.Metadata().Timestamp)
+			require.Equal(t, packet.Metadata().InterfaceIndex, analysis.Metadata().InterfaceIndex)
+			require.Equal(t, PacketObservationScope(packet), PacketObservationScope(analysis))
+			clear(raw)
+			require.Equal(t, tc.inner, analysis.Data(), "no decoded layer or Data may retain mutable source backing")
+			require.Equal(t, "192.0.2.1", analysis.NetworkLayer().(*layers.IPv4).SrcIP.String())
+		})
+	}
+}
+
+func TestLegacyCompactionPreservesCaptureAndStatusStamps(t *testing.T) {
+	_, plain := interfaceIdentityVXLAN(t)
+	packet := normalizedViewPacket(t, plain)
+	packetview.StampStatus(packet, packetview.Opaque)
+	before := packet.Metadata().CaptureInfo
+	analysis, _, original, err := normalizePacketView(packet, layers.LinkTypeEthernet, true, nil, nil, &OfflineESPConfig{})
+	require.NoError(t, err)
+	require.Nil(t, original)
+	require.Equal(t, before, analysis.Metadata().CaptureInfo)
+	require.Equal(t, packetview.Opaque, packetview.StatusOf(analysis))
+	require.NotSame(t, &packet.Data()[0], &analysis.Data()[0])
+}

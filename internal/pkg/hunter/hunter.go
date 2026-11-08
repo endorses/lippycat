@@ -43,6 +43,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/observationscope"
 	"github.com/endorses/lippycat/internal/pkg/packetreceipt"
 	"github.com/endorses/lippycat/internal/pkg/packetspool"
+	"github.com/endorses/lippycat/internal/pkg/payloadbudget"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/captureadapter"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
@@ -74,40 +75,41 @@ func stableFilterIDUnion(direct, inherited []string) []string {
 // Config contains hunter configuration
 type Config struct {
 	// LearnedAdapters are immutable typed extensions registered before capture starts.
-	LearnedAdapters      []core.Adapter
-	LearnedRuntime       *core.Runtime
-	CaptureInterfaces    func() []pcaptypes.PcapInterface
-	Packets              packetforwarding.Config
-	FilterPolicy         filterpolicy.Config
-	EventAnalysis        *eventconfig.Config
-	MediaAdmission       *admissionintegration.Session
-	MediaRules           mediarules.Settings
-	VoIPInterfaceDomains map[string]mediaadmission.DomainID
-	RADIUSPorts          []uint16
-	RADIUSScope          radius.CaptureScope
-	RADIUSOnly           bool
-	RADIUSCorrelation    radius.CorrelatorConfig
-	RADIUSMatcher        radius.ObservationMatcher
-	ProcessorAddr        string
-	Processors           []failover.Endpoint
-	Failover             failover.Config
-	HunterID             string
-	APIKey               string // Optional processor credential; never include in diagnostics.
-	Interfaces           []string
-	OfflineFiles         []string // Internal finite argument-order source; mutually exclusive with live capture.
-	Snaplen              int      // Zero selects the live backend default; explicit values are bytes.
-	Promiscuous          *bool
-	ReadTimeoutMS        *int // Optional requested libpcap read timeout in milliseconds; zero selects 200.
-	ESPConfig            *capture.OfflineESPConfig
-	BPFFilter            string
-	CapturePayloadBytes  uint64 // Retained capture INPUT payload bytes, shared across sources.
-	BufferSize           int
-	SIPPriority          capture.SIPPriorityConfig
-	SIPBufferSize        int
-	BatchSize            int
-	BatchTimeout         time.Duration
-	SlowInterval         time.Duration // Minimum data admission spacing while SLOW.
-	BatchQueueSize       int           // Number of batches to buffer for async sending (0 = default: 1000)
+	LearnedAdapters        []core.Adapter
+	LearnedRuntime         *core.Runtime
+	CaptureInterfaces      func() []pcaptypes.PcapInterface
+	Packets                packetforwarding.Config
+	FilterPolicy           filterpolicy.Config
+	EventAnalysis          *eventconfig.Config
+	MediaAdmission         *admissionintegration.Session
+	MediaRules             mediarules.Settings
+	VoIPInterfaceDomains   map[string]mediaadmission.DomainID
+	RADIUSPorts            []uint16
+	RADIUSScope            radius.CaptureScope
+	RADIUSOnly             bool
+	RADIUSCorrelation      radius.CorrelatorConfig
+	RADIUSMatcher          radius.ObservationMatcher
+	ProcessorAddr          string
+	Processors             []failover.Endpoint
+	Failover               failover.Config
+	HunterID               string
+	APIKey                 string // Optional processor credential; never include in diagnostics.
+	Interfaces             []string
+	OfflineFiles           []string // Internal finite argument-order source; mutually exclusive with live capture.
+	Snaplen                int      // Zero selects the live backend default; explicit values are bytes.
+	Promiscuous            *bool
+	ReadTimeoutMS          *int // Optional requested libpcap read timeout in milliseconds; zero selects 200.
+	ESPConfig              *capture.OfflineESPConfig
+	BPFFilter              string
+	ForwardingPayloadBytes uint64 // Queue-owned input/output/forwarding packet payload allowance.
+	CapturePayloadBytes    uint64 // Retained capture INPUT payload bytes, shared across sources.
+	BufferSize             int
+	SIPPriority            capture.SIPPriorityConfig
+	SIPBufferSize          int
+	BatchSize              int
+	BatchTimeout           time.Duration
+	SlowInterval           time.Duration // Minimum data admission spacing while SLOW.
+	BatchQueueSize         int           // Number of batches to buffer for async sending (0 = default: 1000)
 	// Flow control settings
 	MaxBufferedBatches int           // Max batches to buffer before blocking (0 = unlimited)
 	SendTimeout        time.Duration // Packet transport/final-status timeout; zero uses the normalized default.
@@ -171,10 +173,11 @@ type Hunter struct {
 	detectorLimits           detector.Limits
 
 	// Managers
-	captureManager    *huntercapture.Manager
-	filterManager     *filtering.Manager
-	connectionManager *connection.Manager
-	statsCollector    *stats.Collector
+	captureManager        *huntercapture.Manager
+	forwardingPayloadPool *payloadbudget.Pool
+	filterManager         *filtering.Manager
+	connectionManager     *connection.Manager
+	statsCollector        *stats.Collector
 
 	// Application-level filtering (GPU-accelerated, protocol-agnostic)
 	applicationFilter *ApplicationFilter
@@ -356,6 +359,7 @@ func New(config Config) (*Hunter, error) {
 	if config.MediaAdmission != nil {
 		admissionInstaller = config.MediaAdmission.Installer()
 	}
+	forwardingPayloadPool := payloadbudget.New(config.ForwardingPayloadBytes)
 	captureManager := huntercapture.New(huntercapture.Config{
 		HunterID:              config.HunterID,
 		OfflineFiles:          config.OfflineFiles,
@@ -371,6 +375,7 @@ func New(config Config) (*Hunter, error) {
 		BaseFilter:            config.BPFFilter,
 		BufferSize:            config.BufferSize,
 		CapturePayloadBytes:   config.CapturePayloadBytes,
+		ForwardingPayloadPool: forwardingPayloadPool,
 		SIPBufferSize:         config.SIPBufferSize,
 		SIPPriority:           config.SIPPriority,
 		ProcessorAddr:         config.ProcessorAddr,
@@ -385,15 +390,16 @@ func New(config Config) (*Hunter, error) {
 	}
 
 	h := &Hunter{
-		requestedFilterTypes: requestedFilterTypes,
-		radiusProcessor:      radiusProcessor,
-		packetPacer:          pacing.New(pacing.RealClock{}, config.SlowInterval),
-		config:               config,
-		detectorLimits:       detectorLimits,
-		statsCollector:       stats.New(),
-		captureManager:       captureManager,
-		batchQueue:           make(chan *pipeline.PacketBatch, batchQueueSize),
-		batchQueueSize:       batchQueueSize,
+		forwardingPayloadPool: forwardingPayloadPool,
+		requestedFilterTypes:  requestedFilterTypes,
+		radiusProcessor:       radiusProcessor,
+		packetPacer:           pacing.New(pacing.RealClock{}, config.SlowInterval),
+		config:                config,
+		detectorLimits:        detectorLimits,
+		statsCollector:        stats.New(),
+		captureManager:        captureManager,
+		batchQueue:            make(chan *pipeline.PacketBatch, batchQueueSize),
+		batchQueueSize:        batchQueueSize,
 	}
 
 	if config.VoIPSignallingPolicy == "all" {
@@ -516,6 +522,7 @@ func (h *Hunter) Start(ctx context.Context) (runErr error) {
 	}
 	h.captureManager.SetOriginalRecordHandler(h.statsCollector.IncrementCaptured)
 	defer h.cancel()
+	defer h.closeForwardingPayloads()
 	defer h.closeReliablePackets()
 	defer h.closeOwnedHTTPProcessor()
 	defer h.closeRADIUSCapture()
@@ -1161,6 +1168,7 @@ func (h *Hunter) analyzeEvents() {
 				continue
 			}
 			h.analyzeEventPacket(info)
+			info.ReleaseForwardingPayload()
 		}
 	}
 }

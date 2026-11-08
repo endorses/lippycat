@@ -2,6 +2,7 @@
 package pipeline
 
 import (
+	"fmt"
 	"sync"
 	"time"
 
@@ -9,6 +10,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/observationscope"
 	"github.com/endorses/lippycat/internal/pkg/offline"
 	"github.com/endorses/lippycat/internal/pkg/packetview"
+	"github.com/endorses/lippycat/internal/pkg/payloadbudget"
 	"github.com/endorses/lippycat/internal/pkg/radius"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
@@ -140,9 +142,12 @@ type PacketEnvelope struct {
 	// RADIUSValidationError rejects metadata claims without suppressing raw packet sinks.
 	RADIUSValidationError error
 
-	decodeOnce           sync.Once
-	selectionReleaseOnce sync.Once
-	packet               gopacket.Packet
+	forwardingPayload        *payloadbudget.Lease
+	forwardingPayloadMu      sync.Mutex
+	forwardingPayloadClaimed bool
+	decodeOnce               sync.Once
+	selectionReleaseOnce     sync.Once
+	packet                   gopacket.Packet
 }
 
 // ReleaseLocalSelection ends process-local selection ownership. The owning
@@ -284,4 +289,59 @@ type Result struct {
 	Outcome    Outcome
 	DropReason DropReason
 	Err        error
+}
+
+// ReserveForwardingPayload admits this envelope once to its queue owner. Parser
+// owners are independent; reservation never waits while producer locks are held.
+func (p *PacketEnvelope) ReserveForwardingPayload(pool *payloadbudget.Pool) error {
+	if pool == nil {
+		return nil
+	}
+	p.forwardingPayloadMu.Lock()
+	defer p.forwardingPayloadMu.Unlock()
+	if p.forwardingPayloadClaimed {
+		return fmt.Errorf("packet envelope already admitted to forwarding payload owner")
+	}
+	lease, err := pool.TryAcquireWithExtra(p.Original, p.Data, p.forwardingExtraPayload())
+	if err != nil {
+		return err
+	}
+	p.forwardingPayload, p.forwardingPayloadClaimed = lease, true
+	return nil
+}
+
+// ReleaseForwardingPayload ends queue ownership without affecting parser owners.
+func (p *PacketEnvelope) ReleaseForwardingPayload() {
+	if p == nil {
+		return
+	}
+	p.forwardingPayloadMu.Lock()
+	lease := p.forwardingPayload
+	p.forwardingPayloadMu.Unlock()
+	lease.Release()
+}
+
+// ReserveForwardingPayloadCredit transfers a replay preallocation reservation.
+func (p *PacketEnvelope) ReserveForwardingPayloadCredit(credit *payloadbudget.Credit) error {
+	if credit == nil {
+		return nil
+	}
+	p.forwardingPayloadMu.Lock()
+	defer p.forwardingPayloadMu.Unlock()
+	if p.forwardingPayloadClaimed {
+		return fmt.Errorf("packet envelope already admitted to forwarding payload owner")
+	}
+	lease, err := credit.AcquireWithExtra(p.Original, p.Data, p.forwardingExtraPayload())
+	if err != nil {
+		return err
+	}
+	p.forwardingPayload, p.forwardingPayloadClaimed = lease, true
+	return nil
+}
+
+func (p *PacketEnvelope) forwardingExtraPayload() []byte {
+	if p.RADIUS != nil {
+		return p.RADIUS.Packet
+	}
+	return nil
 }

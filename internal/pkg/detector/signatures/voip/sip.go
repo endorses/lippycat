@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
+	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
 	"github.com/endorses/lippycat/internal/pkg/detector/signatures"
 	"github.com/endorses/lippycat/internal/pkg/simd"
 	sharedsip "github.com/endorses/lippycat/internal/pkg/sip"
@@ -31,6 +32,7 @@ type sipIPEntry struct {
 
 // SIPSignature detects SIP (Session Initiation Protocol) traffic
 type SIPSignature struct {
+	clock                     *observationclock.Clock
 	methods                   []string
 	methodsBytes              [][]byte // Byte versions for SIMD matching
 	sipIPPairMu               sync.Mutex
@@ -72,6 +74,7 @@ func NewSIPSignatureWithLimit(maxPairs int) (*SIPSignature, error) {
 	}
 
 	return &SIPSignature{
+		clock:           observationclock.NewLive(nil),
 		methods:         methods,
 		methodsBytes:    methodsBytes,
 		sipIPPairTTL:    30 * time.Minute,
@@ -79,6 +82,22 @@ func NewSIPSignatureWithLimit(maxPairs int) (*SIPSignature, error) {
 		sipIPPairOrder:  list.New(),
 		maxSIPIPPairs:   maxPairs,
 	}, nil
+}
+
+// SetObservationClock binds this signature to its detector before publication.
+// Retained pairs from a prior timeline must never survive owner replacement.
+func (s *SIPSignature) SetObservationClock(clock *observationclock.Clock) {
+	if clock == nil {
+		panic("nil detector observation clock")
+	}
+	s.sipIPPairMu.Lock()
+	defer s.sipIPPairMu.Unlock()
+	if s.clock == clock {
+		return
+	}
+	s.clock = clock
+	s.knownSIPIPPairs = make(map[string]*list.Element)
+	s.sipIPPairOrder.Init()
 }
 
 func (s *SIPSignature) Name() string {
@@ -223,7 +242,11 @@ func (s *SIPSignature) recordSIPIPPair(srcIP, dstIP string) {
 	key := normalizeSIPIPPair(srcIP, dstIP)
 	s.sipIPPairMu.Lock()
 	defer s.sipIPPairMu.Unlock()
-	now := time.Now()
+	now := s.clock.Now()
+	if element := s.knownSIPIPPairs[key]; element != nil && !now.Before(element.Value.(*sipIPEntry).timestamp.Add(s.sipIPPairTTL)) {
+		s.removeSIPIPPairLocked(element)
+		s.sipIPPairTTLEvictions++
+	}
 	if element, ok := s.knownSIPIPPairs[key]; ok {
 		element.Value.(*sipIPEntry).timestamp = now
 		s.sipIPPairOrder.MoveToBack(element)
@@ -231,7 +254,7 @@ func (s *SIPSignature) recordSIPIPPair(srcIP, dstIP string) {
 	}
 	if len(s.knownSIPIPPairs) >= s.maxSIPIPPairs {
 		oldest := s.sipIPPairOrder.Front()
-		if now.Sub(oldest.Value.(*sipIPEntry).timestamp) > s.sipIPPairTTL {
+		if !now.Before(oldest.Value.(*sipIPEntry).timestamp.Add(s.sipIPPairTTL)) {
 			s.sipIPPairTTLEvictions++
 		} else {
 			s.sipIPPairCapEvictions++
@@ -251,7 +274,7 @@ func (s *SIPSignature) isKnownSIPIPPair(srcIP, dstIP string) bool {
 	if !ok {
 		return false
 	}
-	if time.Since(element.Value.(*sipIPEntry).timestamp) > s.sipIPPairTTL {
+	if !s.clock.Now().Before(element.Value.(*sipIPEntry).timestamp.Add(s.sipIPPairTTL)) {
 		s.removeSIPIPPairLocked(element)
 		s.sipIPPairTTLEvictions++
 		return false
@@ -268,7 +291,10 @@ func (s *SIPSignature) removeSIPIPPairLocked(element *list.Element) {
 // removes at most 1,024 expired pairs. Observation ordering lets it stop at the
 // first live pair; no map scan or rotation through live entries is needed.
 func (s *SIPSignature) SweepSIPIPPairs() int {
-	return s.sweepSIPIPPairs(time.Now(), sipIPPairSweepBatchSize)
+	s.sipIPPairMu.Lock()
+	clock := s.clock
+	s.sipIPPairMu.Unlock()
+	return s.sweepSIPIPPairs(clock.Now(), sipIPPairSweepBatchSize)
 }
 
 func (s *SIPSignature) sweepSIPIPPairs(now time.Time, limit int) int {
@@ -277,7 +303,7 @@ func (s *SIPSignature) sweepSIPIPPairs(now time.Time, limit int) int {
 	removed := 0
 	for removed < limit {
 		oldest := s.sipIPPairOrder.Front()
-		if oldest == nil || now.Sub(oldest.Value.(*sipIPEntry).timestamp) <= s.sipIPPairTTL {
+		if oldest == nil || now.Before(oldest.Value.(*sipIPEntry).timestamp.Add(s.sipIPPairTTL)) {
 			break
 		}
 		s.removeSIPIPPairLocked(oldest)

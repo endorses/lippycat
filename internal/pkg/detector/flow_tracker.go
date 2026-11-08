@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
 	"github.com/endorses/lippycat/internal/pkg/detector/signatures"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/spf13/viper"
@@ -20,6 +21,7 @@ const (
 
 // FlowTracker manages flow contexts for stateful protocol detection
 type FlowTracker struct {
+	clock                  *observationclock.Clock
 	flows                  map[string]*signatures.FlowContext
 	ttl                    time.Duration
 	maxEntries             int
@@ -83,7 +85,16 @@ func NewFlowTracker(ttl time.Duration) *FlowTracker {
 // NewFlowTrackerWithMaxEntries creates a new flow tracker with a hard entry cap.
 // A maxEntries value of zero or less disables cap-based eviction.
 func NewFlowTrackerWithMaxEntries(ttl time.Duration, maxEntries int) *FlowTracker {
+	return NewFlowTrackerWithClock(ttl, maxEntries, observationclock.NewLive(nil))
+}
+
+// NewFlowTrackerWithClock shares its owner retention timeline.
+func NewFlowTrackerWithClock(ttl time.Duration, maxEntries int, clock *observationclock.Clock) *FlowTracker {
+	if clock == nil {
+		panic("nil detector observation clock")
+	}
 	tracker := &FlowTracker{
+		clock:           clock,
 		flows:           make(map[string]*signatures.FlowContext),
 		ttl:             ttl,
 		maxEntries:      maxEntries,
@@ -94,7 +105,11 @@ func NewFlowTrackerWithMaxEntries(ttl time.Duration, maxEntries int) *FlowTracke
 	}
 
 	// Start cleanup goroutine
-	go tracker.cleanup()
+	if !clock.Replay() {
+		go tracker.cleanup()
+	} else {
+		close(tracker.cleanupDone)
+	}
 
 	return tracker
 }
@@ -104,8 +119,13 @@ func (f *FlowTracker) GetOrCreate(flowID string) *signatures.FlowContext {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
-	now := time.Now()
+	now := f.clock.Now()
 	flow, ok := f.flows[flowID]
+	if ok && !now.Before(flow.LastSeenTime().Add(f.ttl)) {
+		f.deleteLocked(flowID)
+		f.expiredRemovals.Add(1)
+		ok = false
+	}
 	if !ok {
 		f.evictOldestBatchLocked()
 		flow = &signatures.FlowContext{
@@ -171,7 +191,7 @@ func (f *FlowTracker) evictOldestBatchLocked() {
 		f.deleteLocked(f.evictionScratch[i].flowID)
 	}
 	f.totalEvictions.Add(uint64(batchSize))
-	if now := time.Now(); f.capWarningEligibleLocked(now) {
+	if now := f.clock.Now(); f.capWarningEligibleLocked(now) {
 		logger.Warn("Detector flow cap reached, evicting oldest flow batch",
 			"max_entries", f.maxEntries,
 			"evicted", batchSize)
@@ -192,10 +212,16 @@ func (f *FlowTracker) capWarningEligibleLocked(now time.Time) bool {
 
 // Get retrieves a flow context
 func (f *FlowTracker) Get(flowID string) *signatures.FlowContext {
-	f.mu.RLock()
-	defer f.mu.RUnlock()
+	f.mu.Lock()
+	defer f.mu.Unlock()
 
-	return f.flows[flowID]
+	flow := f.flows[flowID]
+	if flow != nil && !f.clock.Now().Before(flow.LastSeenTime().Add(f.ttl)) {
+		f.deleteLocked(flowID)
+		f.expiredRemovals.Add(1)
+		return nil
+	}
+	return flow
 }
 
 // Delete removes a flow from tracking
@@ -243,7 +269,7 @@ func (f *FlowTracker) cleanup() {
 	for {
 		select {
 		case <-ticker.C:
-			f.cleanupExpired(time.Now(), flowCleanupBatchSize)
+			f.cleanupExpired(f.clock.Now(), flowCleanupBatchSize)
 		case <-f.done:
 			return
 		}
@@ -277,7 +303,7 @@ func (f *FlowTracker) cleanupExpired(now time.Time, limit int) int {
 			delete(f.cleanupElements, flowID)
 			continue
 		}
-		if now.Sub(flow.LastSeenTime()) > f.ttl {
+		if !now.Before(flow.LastSeenTime().Add(f.ttl)) {
 			f.deleteLocked(flowID)
 			removed++
 			continue

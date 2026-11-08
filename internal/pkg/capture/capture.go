@@ -18,6 +18,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/observationscope"
 	"github.com/endorses/lippycat/internal/pkg/offline"
 	"github.com/endorses/lippycat/internal/pkg/packetview"
+	"github.com/endorses/lippycat/internal/pkg/payloadbudget"
 	"github.com/endorses/lippycat/internal/pkg/radius"
 	sharedsip "github.com/endorses/lippycat/internal/pkg/sip"
 	"github.com/google/gopacket"
@@ -27,6 +28,8 @@ import (
 )
 
 type PacketInfo struct {
+	forwardingPayload *payloadbudget.Lease
+
 	Original *OriginalRecord // Physical nonfragment capture; Packet/LinkType remain analysis view.
 	// ObservationScope retains supplied local capture identity. It grants no
 	// selection authority and does not change correlation domains on its own.
@@ -125,6 +128,8 @@ func ResetESPConfigCache() {
 }
 
 type PacketBuffer struct {
+	forwardingPayload *payloadbudget.Pool
+
 	inputPayload      *inputPayloadPool
 	ch                chan PacketInfo
 	sipCh             chan PacketInfo // High-priority channel for SIP packets
@@ -208,18 +213,19 @@ func newPacketBufferWithRuntime(ctx context.Context, config PacketBufferConfig, 
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	pb := &PacketBuffer{
-		inputPayload:  newInputPayloadPool(resolved.InputPayloadBytes),
-		ch:            make(chan PacketInfo, resolved.RegularCapacity),
-		sipCh:         make(chan PacketInfo, resolved.SIPCapacity),
-		mergedCh:      make(chan PacketInfo, resolved.OutputCapacity),
-		drainRequests: make(chan *packetDrainBarrier),
-		ctx:           ctx,
-		cancel:        cancel,
-		bufferSize:    resolved.RegularCapacity,
-		resolved:      resolved,
-		closed:        0,
-		sipFlows:      sipFlows,
-		now:           now,
+		inputPayload:      newInputPayloadPool(resolved.InputPayloadBytes),
+		forwardingPayload: config.ForwardingPayloadPool,
+		ch:                make(chan PacketInfo, resolved.RegularCapacity),
+		sipCh:             make(chan PacketInfo, resolved.SIPCapacity),
+		mergedCh:          make(chan PacketInfo, resolved.OutputCapacity),
+		drainRequests:     make(chan *packetDrainBarrier),
+		ctx:               ctx,
+		cancel:            cancel,
+		bufferSize:        resolved.RegularCapacity,
+		resolved:          resolved,
+		closed:            0,
+		sipFlows:          sipFlows,
+		now:               now,
 	}
 	pb.overflowGate = newOverflowSummaryGate(summaryInterval, now, emit)
 
@@ -381,8 +387,12 @@ func (pb *PacketBuffer) Send(pkt PacketInfo) (accepted bool) {
 	// Fast SIP detection - route SIP to priority channel
 	isSIP := pb.isSIPPacketInfo(pkt)
 	var reserveErr error
-	pkt, reserveErr = pb.reserveInputPayload(context.Background(), pkt, false, false)
+	pkt, reserveErr = pb.reserveForwardingPayload(context.Background(), pkt, false)
+	if reserveErr == nil {
+		pkt, reserveErr = pb.reserveInputPayload(context.Background(), pkt, false, false)
+	}
 	if reserveErr != nil {
+		pkt.ReleaseForwardingPayload()
 		if pb.sendUnavailable(context.Background()) == nil {
 			if isSIP {
 				pb.incrementCounter(&pb.sipClassified)
@@ -397,6 +407,7 @@ func (pb *PacketBuffer) Send(pkt PacketInfo) (accepted bool) {
 	defer func() {
 		if !accepted {
 			pkt.releaseInputPayload()
+			pkt.ReleaseForwardingPayload()
 		}
 	}()
 

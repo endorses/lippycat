@@ -15,6 +15,8 @@ import (
 	"github.com/spf13/viper"
 )
 
+var hunterDNSConfigFlags *pflag.FlagSet
+
 var hunterDNSPortsSetting = cmdutil.StringSetting{Key: "hunter.dns.ports", Flag: "dns-port", Environment: "LIPPYCAT_HUNTER_DNS_PORTS", Default: "53"}
 var hunterDNSUDPOnlySetting = cmdutil.BoolSetting{Key: "hunter.dns.udp_only", Flag: "udp-only", Environment: "LIPPYCAT_HUNTER_DNS_UDP_ONLY"}
 
@@ -35,6 +37,9 @@ type hunterDNSConfig struct {
 func validateHunterDNSMode(v *viper.Viper, flags *pflag.FlagSet) error {
 	effective, err := resolveHunterDNSConfig(v, flags)
 	if err != nil {
+		return err
+	}
+	if err := validateHunterDNSAnalysisPorts(v, flags, effective.Ports); err != nil {
 		return err
 	}
 	mode, err := hunterForwardModeSetting.Resolve(v, flags)
@@ -153,4 +158,38 @@ func dnsResourceSettingExplicit(v *viper.Viper, flags *pflag.FlagSet, setting cm
 		return true
 	}
 	return v.IsSet(setting.Key) || cmdutil.SelectedConfigExplicitlyNull(v, setting.Key)
+}
+
+// The dedicated parser/capture ports remain authoritative. An inherited shared
+// analysis-port request must agree rather than being silently overwritten.
+func validateHunterDNSAnalysisPorts(v *viper.Viper, flags *pflag.FlagSet, dedicated []uint16) error {
+	var ports []uint16
+	field := hunterAnalysisField{key: "events.dns.ports", flag: "dns-analysis-ports", target: &ports}
+	_, provided, err := hunterAnalysisRaw(v, flags, field)
+	if err != nil {
+		return field.invalid()
+	}
+	if !provided {
+		return nil
+	}
+	if err := field.resolve(v, flags); err != nil {
+		return err
+	}
+	expected := make(map[uint16]bool, len(dedicated))
+	for _, port := range dedicated {
+		expected[port] = true
+	}
+	selected := make(map[uint16]bool, len(ports))
+	for _, port := range ports {
+		selected[port] = true
+	}
+	if len(expected) != len(selected) {
+		return fmt.Errorf("events.dns.ports conflicts with hunter.dns.ports")
+	}
+	for port := range selected {
+		if !expected[port] {
+			return fmt.Errorf("events.dns.ports conflicts with hunter.dns.ports")
+		}
+	}
+	return nil
 }

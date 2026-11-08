@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/logger"
+	"github.com/endorses/lippycat/internal/pkg/payloadbudget"
 )
 
 const defaultOverflowSummaryInterval = time.Minute
@@ -13,6 +14,8 @@ const defaultOverflowSummaryInterval = time.Minute
 // PacketBufferConfig describes the three bounded lanes owned by a PacketBuffer.
 // A zero SIPCapacity or OutputCapacity selects the regular lane capacity.
 type PacketBufferConfig struct {
+	ForwardingPayloadPool *payloadbudget.Pool
+
 	// InputPayloadBytes bounds retained input data; zero preserves legacy unbounded admission.
 	InputPayloadBytes uint64
 	SIPPriority       SIPPriorityConfig
@@ -63,6 +66,8 @@ func ResolvePacketBufferConfig(config PacketBufferConfig) (ResolvedPacketBufferC
 // PacketBufferSnapshot is one approximate instantaneous view of queue state
 // together with cumulative, monotonic accounting for one buffer lifetime.
 type PacketBufferSnapshot struct {
+	ForwardingPayloadBytes, ForwardingPayloadByteLimit uint64
+
 	// Input-only bytes include pending admission and merger in-flight data, never output/collectors.
 	InputPayloadBytes, RegularInputPayloadBytes         uint64
 	InputPayloadByteLimit, RegularInputPayloadByteLimit uint64

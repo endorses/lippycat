@@ -6,6 +6,7 @@ import (
 
 	"github.com/spf13/viper"
 
+	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
 	"github.com/endorses/lippycat/internal/pkg/detector/signatures/application"
 	"github.com/endorses/lippycat/internal/pkg/detector/signatures/link"
 	"github.com/endorses/lippycat/internal/pkg/detector/signatures/network"
@@ -84,6 +85,24 @@ func NewWithDefaultSignatures() *Detector {
 
 func NewWithDefaultSignaturesConfig(limits Limits) (*Detector, error) {
 	d, err := NewWithConfig(limits)
+	if err != nil {
+		return nil, err
+	}
+	return registerDefaultSignatures(d), nil
+}
+
+// NewReplayWithDefaultSignatures owns independent replay retention state. It
+// never samples wall time or initializes/reconfigures the shared live detector.
+func NewReplayWithDefaultSignatures() *Detector {
+	d, err := NewReplayWithDefaultSignaturesConfig(DefaultLimits())
+	if err != nil {
+		panic(err)
+	}
+	return d
+}
+
+func NewReplayWithDefaultSignaturesConfig(limits Limits) (*Detector, error) {
+	d, err := NewWithConfigAndClock(limits, observationclock.NewReplay())
 	if err != nil {
 		return nil, err
 	}

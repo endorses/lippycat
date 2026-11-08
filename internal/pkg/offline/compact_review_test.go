@@ -37,7 +37,7 @@ func TestCompactReviewManifestAndNoPacketCopy(t *testing.T) {
 	require.NoError(t, json.Unmarshal(data, &manifest))
 	require.EqualValues(t, 2, manifest.Version)
 	require.Equal(t, "3", manifest.AnalysisVersion)
-	require.Equal(t, "2", manifest.Compact.AnalyzerVersion)
+	require.Equal(t, "3", manifest.Compact.AnalyzerVersion)
 	require.Equal(t, "1", manifest.Compact.NormalizationVersion)
 	require.True(t, manifest.Complete)
 	require.True(t, manifest.Compact.BaseComplete)

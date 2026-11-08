@@ -148,6 +148,9 @@ func (b *DiskOverflowBuffer) WriteWithSelection(batch *data.PacketBatch, selecti
 	if selection != nil && len(selection) != len(batch.Packets) {
 		return fmt.Errorf("local selection count differs from packet count")
 	}
+	if size := proto.Size(batch); size > 10*1024*1024 || uint64(size) > math.MaxUint32 {
+		return fmt.Errorf("batch too large")
+	}
 	pbData, err := proto.Marshal(batch)
 	if err != nil {
 		return fmt.Errorf("serialize batch: %w", err)
@@ -229,18 +232,28 @@ func (b *DiskOverflowBuffer) Read() (*data.PacketBatch, error) {
 // ReadWithOutcome transfers one batch or settles one unreadable record. It never
 // recursively locks, and failed removals cannot cause a record to be counted twice.
 func (b *DiskOverflowBuffer) ReadWithOutcome() (*data.PacketBatch, Settlement, error) {
-	return b.readWithOutcome(nil)
+	return b.readWithOutcome(nil, nil)
 }
 
 // ReadWithSelection transfers hash-bound owner-local evidence separately from
 // transport claims. Nil entries carry no ordinary selection authority.
 func (b *DiskOverflowBuffer) ReadWithSelection() (*data.PacketBatch, []*pipeline.LocalSelectionProof, Settlement, error) {
 	var selection []*pipeline.LocalSelectionProof
-	batch, settled, err := b.readWithOutcome(&selection)
+	batch, settled, err := b.readWithOutcome(&selection, nil)
 	return batch, selection, settled, err
 }
 
-func (b *DiskOverflowBuffer) readWithOutcome(selection *[]*pipeline.LocalSelectionProof) (*data.PacketBatch, Settlement, error) {
+// ErrReadAdmissionDeferred leaves disk custody untouched. Callers may retry
+// after their queue payload allowance has space; no read allocation occurred.
+var ErrReadAdmissionDeferred = errors.New("disk read admission deferred")
+
+func (b *DiskOverflowBuffer) ReadWithSelectionAdmission(admit func(uint64) error) (*data.PacketBatch, []*pipeline.LocalSelectionProof, Settlement, error) {
+	var selection []*pipeline.LocalSelectionProof
+	batch, settled, err := b.readWithOutcome(&selection, admit)
+	return batch, selection, settled, err
+}
+
+func (b *DiskOverflowBuffer) readWithOutcome(selection *[]*pipeline.LocalSelectionProof, admit func(uint64) error) (*data.PacketBatch, Settlement, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.closed {
@@ -279,22 +292,36 @@ func (b *DiskOverflowBuffer) readWithOutcome(selection *[]*pipeline.LocalSelecti
 			if length > 10*1024*1024 {
 				err = fmt.Errorf("invalid batch length: %d", length)
 			} else {
-				payload := make([]byte, length)
-				_, err = io.ReadFull(f, payload)
-				if err == nil && known && record.selectionVersion != 0 && (record.selectionVersion != 1 || sha256.Sum256(payload) != record.payloadHash) {
-					err = fmt.Errorf("local admission evidence does not match stored batch")
+				if admit != nil {
+					if admissionErr := admit(uint64(length)); admissionErr != nil {
+						if errors.Is(admissionErr, ErrReadAdmissionDeferred) {
+							closeErr := f.Close()
+							if closeErr != nil {
+								logger.Error("Close deferred disk replay input", "file", filename, "error", closeErr)
+							}
+							return nil, Settlement{}, errors.Join(admissionErr, closeErr)
+						}
+						err = admissionErr
+					}
 				}
 				if err == nil {
-					err = signedwire.Validate(payload, batch.ProtoReflect().Descriptor())
-				}
-				if err == nil {
-					err = proto.Unmarshal(payload, &batch)
-				}
-				if err == nil {
-					var trailing [1]byte
-					n, endErr := f.Read(trailing[:])
-					if n != 0 || endErr != io.EOF {
-						err = fmt.Errorf("unexpected trailing buffer data (bytes=%d, error=%v)", n, endErr)
+					payload := make([]byte, length)
+					_, err = io.ReadFull(f, payload)
+					if err == nil && known && record.selectionVersion != 0 && (record.selectionVersion != 1 || sha256.Sum256(payload) != record.payloadHash) {
+						err = fmt.Errorf("local admission evidence does not match stored batch")
+					}
+					if err == nil {
+						err = signedwire.Validate(payload, batch.ProtoReflect().Descriptor())
+					}
+					if err == nil {
+						err = proto.Unmarshal(payload, &batch)
+					}
+					if err == nil {
+						var trailing [1]byte
+						n, endErr := f.Read(trailing[:])
+						if n != 0 || endErr != io.EOF {
+							err = fmt.Errorf("unexpected trailing buffer data (bytes=%d, error=%v)", n, endErr)
+						}
 					}
 				}
 			}

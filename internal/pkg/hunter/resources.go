@@ -9,6 +9,7 @@ import (
 
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/capture/pcaptypes"
+	"github.com/endorses/lippycat/internal/pkg/payloadbudget"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 )
 
@@ -17,6 +18,9 @@ import (
 // resolution separately rejects an explicit zero for positive-only settings.
 func NormalizeResourceConfig(config Config) (Config, error) {
 	var err error
+	if config.ForwardingPayloadBytes == 0 {
+		config.ForwardingPayloadBytes = payloadbudget.DefaultBytes
+	}
 	if config.CapturePayloadBytes == 0 {
 		config.CapturePayloadBytes = capture.DefaultInputPayloadBytes
 	}

@@ -97,14 +97,19 @@ func (pb *PacketBuffer) SendBlockingContext(ctx context.Context, pkt PacketInfo)
 	sip := pb.isSIPPacketInfo(pkt)
 	ordered := sip && pb.hasRegularTCPPredecessor(pkt)
 	var reserveErr error
-	pkt, reserveErr = pb.reserveInputPayload(ctx, pkt, !sip || ordered, true)
+	pkt, reserveErr = pb.reserveForwardingPayload(ctx, pkt, true)
+	if reserveErr == nil {
+		pkt, reserveErr = pb.reserveInputPayload(ctx, pkt, !sip || ordered, true)
+	}
 	if reserveErr != nil {
+		pkt.ReleaseForwardingPayload()
 		return reserveErr
 	}
 	admitted := false
 	defer func() {
 		if !admitted {
 			pkt.releaseInputPayload()
+			pkt.ReleaseForwardingPayload()
 		}
 	}()
 	if sip && !ordered {

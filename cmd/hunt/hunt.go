@@ -152,10 +152,14 @@ func init() {
 	cmdutil.InstallSecurityFlagErrors(HuntCmd)
 	installHunterSpoolSizeFlagErrors(HuntCmd)
 	installHunterSIPPriorityFlagErrors(HuntCmd)
+	installHunterEventAnalysisFlagErrors(HuntCmd)
 	_ = viper.BindEnv("hunter.tls.skip_verify", "LIPPYCAT_HUNTER_TLS_SKIP_VERIFY")
 	_ = viper.BindEnv("hunter.insecure", "LIPPYCAT_HUNTER_INSECURE")
 	eventPolicyFlags = HuntCmd.PersistentFlags()
 	eventconfig.Register(eventPolicyFlags)
+	if err := bindHunterEventAnalysisSettings(viper.GetViper(), eventPolicyFlags); err != nil {
+		panic(err)
+	}
 	for _, setting := range []cmdutil.BoolSetting{dnsNoticesSetting, inventorySetting, sshSetting} {
 		cmdutil.WrapBoolFlag(eventPolicyFlags.Lookup(setting.Flag), setting)
 	}

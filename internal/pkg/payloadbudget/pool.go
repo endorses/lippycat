@@ -1,0 +1,195 @@
+// Package payloadbudget owns queue-scoped reservations for immutable packet
+// backing arrays. It does not account parser state, metadata or encoding scratch.
+package payloadbudget
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"unsafe"
+
+	"github.com/endorses/lippycat/internal/pkg/packetview"
+)
+
+const DefaultBytes uint64 = 64 << 20
+
+var ErrFull = errors.New("forwarding payload allowance is full")
+var ErrTooLarge = errors.New("packet exceeds forwarding payload allowance")
+var ErrClosed = errors.New("forwarding payload admission is closed")
+
+type allocationKey struct {
+	address uintptr
+	length  uint64
+}
+
+type Pool struct {
+	mu          sync.Mutex
+	limit, used uint64
+	allocations map[allocationKey]*allocation
+	tree        *allocation
+	nextSerial  uint64
+	changed     chan struct{}
+	closed      bool
+}
+
+type Lease struct {
+	pool  *Pool
+	nodes [3]*allocation
+	count uint8
+	once  sync.Once
+}
+
+type Snapshot struct{ Bytes, Limit, Allocations uint64 }
+
+// New returns nil for legacy unbounded callers. Production owners supply an
+// explicit positive limit and share the owner across their queue generations.
+func New(limit uint64) *Pool {
+	if limit == 0 {
+		return nil
+	}
+	return &Pool{limit: limit, allocations: make(map[allocationKey]*allocation), changed: make(chan struct{})}
+}
+
+func payloadArrays(original *packetview.OriginalRecord, analysis []byte, extra []byte) ([3][]byte, uint8) {
+	var arrays [3][]byte
+	var count uint8
+	if original != nil && len(original.Data()) != 0 {
+		arrays[0] = original.Data()
+		count = 1
+	}
+	for _, data := range [][]byte{analysis, extra} {
+		if len(data) == 0 {
+			continue
+		}
+		contained := false
+		next := uintptr(unsafe.Pointer(unsafe.SliceData(data)))
+		for i := uint8(0); i < count; i++ {
+			base := uintptr(unsafe.Pointer(unsafe.SliceData(arrays[i])))
+			if next >= base && next-base <= uintptr(len(arrays[i])) && uintptr(len(data)) <= uintptr(len(arrays[i]))-(next-base) {
+				contained = true
+				break
+			}
+		}
+		if !contained {
+			arrays[count] = data
+			count++
+		}
+	}
+	return arrays, count
+}
+
+func (p *Pool) tryAcquire(original *packetview.OriginalRecord, analysis []byte, extra []byte) (*Lease, <-chan struct{}, error) {
+	if p == nil {
+		return nil, nil, nil
+	}
+	arrays, count := payloadArrays(original, analysis, extra)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed {
+		return nil, p.changed, ErrClosed
+	}
+	groups, needed, err := p.planArrays(arrays, count)
+	if err != nil {
+		return nil, p.changed, err
+	}
+	if needed > p.limit-p.used {
+		return nil, p.changed, ErrFull
+	}
+	p.used += needed
+	return p.commitGroups(groups), p.changed, nil
+}
+
+func (p *Pool) TryAcquire(original *packetview.OriginalRecord, analysis []byte) (*Lease, error) {
+	lease, _, err := p.tryAcquire(original, analysis, nil)
+	return lease, err
+}
+func (p *Pool) Acquire(ctx context.Context, original *packetview.OriginalRecord, analysis []byte) (*Lease, error) {
+	return p.AcquireUntil(ctx, original, analysis, nil, nil)
+}
+
+// AcquireUntil also observes source/input retirement without closing a shared pool.
+func (p *Pool) AcquireUntil(ctx context.Context, original *packetview.OriginalRecord, analysis []byte, ownerDone, admissionDone <-chan struct{}) (*Lease, error) {
+	return p.AcquireUntilWithExtra(ctx, original, analysis, nil, ownerDone, admissionDone)
+}
+func (p *Pool) AcquireUntilWithExtra(ctx context.Context, original *packetview.OriginalRecord, analysis, extra []byte, ownerDone, admissionDone <-chan struct{}) (*Lease, error) {
+	for {
+		select {
+		case <-ownerDone:
+			return nil, ErrClosed
+		case <-admissionDone:
+			return nil, ErrClosed
+		default:
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		lease, changed, err := p.tryAcquire(original, analysis, extra)
+		if !errors.Is(err, ErrFull) {
+			return lease, err
+		}
+		select {
+		case <-changed:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-ownerDone:
+			return nil, ErrClosed
+		case <-admissionDone:
+			return nil, ErrClosed
+		}
+	}
+}
+func (l *Lease) Release() {
+	if l == nil {
+		return
+	}
+	l.once.Do(func() {
+		p := l.pool
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		for i := uint8(0); i < l.count; i++ {
+			entry := l.nodes[i].root()
+			entry.refs--
+			if entry.refs == 0 {
+				p.used -= entry.key.length
+				p.tree = removeInterval(p.tree, entry.key.address)
+				delete(p.allocations, entry.key)
+				entry.data = nil
+				entry.left, entry.right = nil, nil
+			}
+		}
+
+		close(p.changed)
+		p.changed = make(chan struct{})
+	})
+}
+func (p *Pool) Snapshot() Snapshot {
+	if p == nil {
+		return Snapshot{}
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return Snapshot{p.used, p.limit, uint64(len(p.allocations))}
+}
+func (p *Pool) CloseAdmission() {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.closed {
+		p.closed = true
+		close(p.changed)
+		p.changed = make(chan struct{})
+	}
+}
+
+func keyFor(data []byte) allocationKey {
+	return allocationKey{uintptr(unsafe.Pointer(unsafe.SliceData(data))), uint64(len(data))}
+}
+
+// TryAcquireWithExtra also accounts a protocol observation's separately cloned
+// full-packet array; parsed metadata and attribute storage remain independent.
+func (p *Pool) TryAcquireWithExtra(original *packetview.OriginalRecord, analysis, extra []byte) (*Lease, error) {
+	lease, _, err := p.tryAcquire(original, analysis, extra)
+	return lease, err
+}

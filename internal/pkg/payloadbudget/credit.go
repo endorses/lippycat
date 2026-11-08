@@ -1,0 +1,73 @@
+package payloadbudget
+
+import (
+	"github.com/endorses/lippycat/internal/pkg/packetview"
+)
+
+// Credit reserves a conservative disk replay upper bound before allocating its
+// bounded decode scratch. Conversion transfers that charge to exact array refs.
+// It is single-owner; its methods serialize through the owning pool.
+type Credit struct {
+	pool      *Pool
+	remaining uint64
+	closed    bool
+}
+
+func (p *Pool) TryCredit(bytes uint64) (*Credit, error) {
+	if p == nil {
+		return nil, nil
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed {
+		return nil, ErrClosed
+	}
+	if bytes > p.limit {
+		return nil, ErrTooLarge
+	}
+	if bytes > p.limit-p.used {
+		return nil, ErrFull
+	}
+	p.used += bytes
+	return &Credit{pool: p, remaining: bytes}, nil
+}
+func (c *Credit) Acquire(original *packetview.OriginalRecord, analysis []byte) (*Lease, error) {
+	return c.AcquireWithExtra(original, analysis, nil)
+}
+func (c *Credit) AcquireWithExtra(original *packetview.OriginalRecord, analysis, extra []byte) (*Lease, error) {
+	if c == nil {
+		return nil, nil
+	}
+	arrays, count := payloadArrays(original, analysis, extra)
+	p := c.pool
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if c.closed || p.closed {
+		return nil, ErrClosed
+	}
+	groups, needed, err := p.planArrays(arrays, count)
+	if err != nil {
+		return nil, err
+	}
+	if needed > c.remaining {
+		return nil, ErrTooLarge
+	}
+	c.remaining -= needed
+	return p.commitGroups(groups), nil
+}
+func (c *Credit) Close() {
+	if c == nil {
+		return
+	}
+	p := c.pool
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if c.closed {
+		return
+	}
+	c.closed = true
+	p.used -= c.remaining
+	c.remaining = 0
+	close(p.changed)
+	p.changed = make(chan struct{})
+}

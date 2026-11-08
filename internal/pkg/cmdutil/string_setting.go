@@ -192,3 +192,10 @@ func parseSingleCSVRecord(text string) ([]string, error) {
 	}
 	return record, nil
 }
+
+// SelectedNativeSetting returns a selected file's native value and presence,
+// rejecting nulls and malformed ancestors before bound defaults can hide them.
+// It does not resolve CLI/environment/default precedence or reread the file.
+func SelectedNativeSetting(v *viper.Viper, key string) (any, bool, error) {
+	return selectedNativeSetting(v, key)
+}

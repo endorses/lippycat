@@ -119,6 +119,8 @@ func (pb *PacketBuffer) reserveInputPayload(ctx context.Context, pkt PacketInfo,
 func (pkt PacketInfo) releaseInputPayload() { pkt.inputPayload.release() }
 
 func (pb *PacketBuffer) applyInputPayloadSnapshot(s *PacketBufferSnapshot) {
+	forwarding := pb.forwardingPayload.Snapshot()
+	s.ForwardingPayloadBytes, s.ForwardingPayloadByteLimit = forwarding.Bytes, forwarding.Limit
 	p := pb.inputPayload
 	if p == nil {
 		return
@@ -135,7 +137,7 @@ func (pb *PacketBuffer) applyInputPayloadSnapshot(s *PacketBufferSnapshot) {
 // finish. Serialize new senders while joining and draining abandoned input
 // values. A later sender can only observe the canceled/closed admission gate.
 func (pb *PacketBuffer) releaseAbandonedInputPayloads() {
-	if pb.inputPayload == nil {
+	if pb.inputPayload == nil && pb.forwardingPayload == nil {
 		return
 	}
 	pb.sendersMu.Lock()
@@ -149,6 +151,7 @@ func (pb *PacketBuffer) releaseAbandonedInputPayloads() {
 					goto next
 				}
 				pkt.releaseInputPayload()
+				pkt.ReleaseForwardingPayload()
 				pb.releaseRegularTCP(pkt)
 			default:
 				goto next

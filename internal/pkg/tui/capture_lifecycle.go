@@ -346,7 +346,7 @@ func localFileAnalysisProfile(filter string, policy ...*eventconfig.Config) stri
 	} else {
 		p = eventconfig.FromViper(viper.GetViper())
 	}
-	return fmt.Sprintf("watch-eventanalysis-v1|filter=%s|policy=%s", filter, p.Fingerprint())
+	return fmt.Sprintf("watch-eventanalysis-v2|filter=%s|policy=%s", filter, p.Fingerprint())
 }
 
 func pcapInterfaceNames(devices []pcaptypes.PcapInterface) []string {

@@ -79,6 +79,7 @@ func (r *InitialPacketDiscard) Discard(ctx context.Context) (discarded uint64, e
 				}
 				continue
 			}
+			packet.ReleaseForwardingPayload()
 			discarded++
 		}
 	}

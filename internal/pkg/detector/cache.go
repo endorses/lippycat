@@ -6,6 +6,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
 	"github.com/endorses/lippycat/internal/pkg/detector/signatures"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/spf13/viper"
@@ -54,6 +55,7 @@ const (
 
 // DetectionCache provides caching for detection results
 type DetectionCache struct {
+	clock          *observationclock.Clock
 	entries        map[string]*cacheEntry
 	ttl            time.Duration
 	maxEntries     int
@@ -91,7 +93,16 @@ func NewDetectionCache(ttl time.Duration) *DetectionCache {
 // NewDetectionCacheWithMaxEntries creates a new detection cache with a hard
 // entry cap. A maxEntries value of zero or less disables cap-based eviction.
 func NewDetectionCacheWithMaxEntries(ttl time.Duration, maxEntries int) *DetectionCache {
+	return NewDetectionCacheWithClock(ttl, maxEntries, observationclock.NewLive(nil))
+}
+
+// NewDetectionCacheWithClock shares its owner retention timeline.
+func NewDetectionCacheWithClock(ttl time.Duration, maxEntries int, clock *observationclock.Clock) *DetectionCache {
+	if clock == nil {
+		panic("nil detector observation clock")
+	}
 	cache := &DetectionCache{
+		clock:           clock,
 		entries:         make(map[string]*cacheEntry),
 		cleanupKeyIndex: make(map[string]int),
 		ttl:             ttl,
@@ -100,8 +111,10 @@ func NewDetectionCacheWithMaxEntries(ttl time.Duration, maxEntries int) *Detecti
 	}
 
 	// Start cleanup goroutine
-	cache.cleanupWG.Add(1)
-	go cache.cleanup()
+	if !clock.Replay() {
+		cache.cleanupWG.Add(1)
+		go cache.cleanup()
+	}
 
 	return cache
 }
@@ -117,7 +130,7 @@ func (c *DetectionCache) Get(flowID string) *signatures.DetectionResult {
 	}
 
 	// Check if expired
-	if time.Now().After(entry.expiresAt) {
+	if !c.clock.Now().Before(entry.expiresAt) {
 		c.removeLocked(flowID)
 		c.expiredRemovals.Add(1)
 		return nil
@@ -131,7 +144,11 @@ func (c *DetectionCache) Set(flowID string, result *signatures.DetectionResult) 
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	now := time.Now()
+	now := c.clock.Now()
+	if entry, exists := c.entries[flowID]; exists && !now.Before(entry.expiresAt) {
+		c.removeLocked(flowID)
+		c.expiredRemovals.Add(1)
+	}
 	if _, exists := c.entries[flowID]; !exists {
 		c.evictOldestLocked(now)
 		c.addCleanupKeyLocked(flowID)
@@ -246,7 +263,7 @@ func (c *DetectionCache) cleanup() {
 		select {
 		case <-ticker.C:
 			c.mu.Lock()
-			c.cleanupExpiredBatchLocked(time.Now(), cacheCleanupBatchSize)
+			c.cleanupExpiredBatchLocked(c.clock.Now(), cacheCleanupBatchSize)
 			c.mu.Unlock()
 		case <-c.done:
 			return
@@ -275,7 +292,7 @@ func (c *DetectionCache) cleanupExpiredBatchLocked(now time.Time, limit int) int
 		}
 		flowID := c.cleanupKeys[c.cleanupCursor]
 		entry, exists := c.entries[flowID]
-		if !exists || now.After(entry.expiresAt) {
+		if !exists || !now.Before(entry.expiresAt) {
 			c.removeLocked(flowID)
 			if exists {
 				removed++

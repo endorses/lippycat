@@ -61,10 +61,18 @@ type offlineSIPFlows struct {
 	mu       sync.Mutex
 	tcp, udp map[string]time.Time
 	now      time.Time
+	clockSet bool
 }
 
 func newOfflineSIPFlows() *offlineSIPFlows {
 	return &offlineSIPFlows{tcp: make(map[string]time.Time), udp: make(map[string]time.Time)}
+}
+func (f *offlineSIPFlows) advance(now time.Time) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.clockSet || now.After(f.now) {
+		f.now, f.clockSet = now, true
+	}
 }
 func (f *offlineSIPFlows) mark(m map[string]time.Time, k string) {
 	if len(m) >= tcpSIPFlowCacheMaxSize {
@@ -83,7 +91,7 @@ func (f *offlineSIPFlows) markTCP(k string) { f.mu.Lock(); defer f.mu.Unlock(); 
 func (f *offlineSIPFlows) markUDP(k string) { f.mu.Lock(); defer f.mu.Unlock(); f.mark(f.udp, k) }
 func (f *offlineSIPFlows) has(m map[string]time.Time, k string) bool {
 	ts, ok := m[k]
-	if ok && f.now.Sub(ts) > tcpSIPFlowCacheMaxAge {
+	if ok && !f.now.Before(ts.Add(tcpSIPFlowCacheMaxAge)) {
 		delete(m, k)
 		return false
 	}
@@ -162,7 +170,7 @@ func indexOfflineDatasetPrepared(ctx context.Context, storage *offline.Storage, 
 	if err = ctx.Err(); err != nil {
 		return nil, err
 	}
-	analysis, policyErr := resolveLocalEventOptions(cfg.Analysis)
+	analysis, policyErr := resolveOfflineEventOptions(cfg.Analysis)
 	if policyErr != nil {
 		return nil, fmt.Errorf("offline event policy: %w", policyErr)
 	}
@@ -263,15 +271,12 @@ func indexOfflineDatasetPrepared(ctx context.Context, storage *offline.Storage, 
 		agg.aggregator = voip.NewCallAggregatorWithCapacity(cfg.MaxCalls)
 	}
 	flows := newOfflineSIPFlows()
-	protocols := detector.NewWithDefaultSignatures()
+	protocols := detector.NewReplayWithDefaultSignatures()
 	defer protocols.Shutdown()
 	tlsParser := tlspkg.NewParser()
 
 	if analysis.NodeID == "" {
 		analysis.NodeID = "watch-local"
-	}
-	if analysis.AnalysisProfile == "" {
-		analysis.AnalysisProfile = "watch-eventanalysis-v1"
 	}
 	mark("identity")
 	if analysis.InputIdentity == "" {
@@ -373,9 +378,8 @@ func indexOfflineDatasetPrepared(ctx context.Context, storage *offline.Storage, 
 		}
 		env := &replayEnvelope
 		captureadapter.ResetFromPacketInfo(env, info, pipeline.SourcePCAPReplay)
-		flows.mu.Lock()
-		flows.now = env.CaptureTime
-		flows.mu.Unlock()
+		protocols.AdvanceObservation(env.CaptureTime)
+		flows.advance(protocols.ObservationClock().Now())
 		if sipFactory != nil {
 			sipFactory.LastEvent = nil
 			sipFactory.CurrentID = offline.PacketID(indexedPackets)

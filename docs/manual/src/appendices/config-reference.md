@@ -57,6 +57,8 @@ lc show config
 
 This outputs JSON. To convert mentally to YAML paths, replace nesting with indentation (e.g., JSON `{"voip": {"sip_ports": "5060"}}` becomes `voip.sip_ports` or in YAML file format, `voip:` / `  sip_ports: "5060"`).
 
+In `hunt`, inventory, DHCP, NTP, SSH and DNS analysis limits resolve from an explicit CLI flag, the documented `LIPPYCAT_EVENTS_*` environment variable, YAML, then the existing default. Counts and byte limits require positive decimal integers; durations require explicit units, with zero allowed only for DNS debounce. DNS thresholds must be finite numbers in `[0,1]`. YAML lists require string elements; flags and environment lists use CSV. An empty inventory CIDR list includes all eligible subjects, while malformed CIDRs, ports or selected values stop startup before debug listeners, capture or stores. In `hunt dns`, an explicitly supplied shared analysis-port list must agree with the dedicated capture/parser port list.
+
 ### Environment Variables {#environment-variables}
 
 Configuration keys can be set via environment variables using the pattern `LIPPYCAT_<SECTION>_<KEY>`. Nested keys use underscores:
@@ -482,6 +484,7 @@ Hunter nodes capture packets at the network edge and forward them to a processor
 | `hunter.bpf_filter`                     | string   | `""`                              | BPF filter expression for kernel-level packet filtering. See [BPF Filter Reference](bpf-reference.md).     |
 | `hunter.buffer_size`                    | integer  | `10000`                           | Internal packet buffer size (number of packets).                                                           |
 | `hunter.capture_payload_bytes` | uint64 | `67108864` | Positive retained capture input payload bytes, shared across all sources. Regular share is `floor(3 × total / 4)`; SIP uses the whole pool. Does not bound output, collectors or process RSS. |
+| `hunter.forwarding_payload_bytes` | uint64 | `67108864` | Positive hunter-wide queued forwarding payload bytes across capture and connection generations; independent protocol buffers, serialization scratch and durable storage are excluded. |
 | `hunter.sip_buffer_size`                | integer  | `0`                               | SIP priority-lane capacity; `0` automatically matches `hunter.buffer_size`.                                |
 | `hunter.batch_size`                     | integer  | `64`                              | Number of packets per gRPC batch to the processor.                                                         |
 | `hunter.batch_timeout_ms`               | integer  | `100`                             | Maximum time in ms to wait before sending an incomplete batch.                                             |

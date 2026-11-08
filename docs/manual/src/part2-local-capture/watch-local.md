@@ -235,6 +235,8 @@ Up to 64 regular-file
 sources are supported; PCAP and single-section, single-interface PCAPNG files may
 be mixed. Split multi-section/interface PCAPNG captures before opening them.
 
+Offline protocol detection, flow retention and SIP pair/continuation classification use one capture-time clock per analysis pass. The clock advances to the greatest observed timestamp, including unclassified packets; backward timestamps cannot restore expired state, and expiry applies at the deadline before refresh. Pausing the UI or waiting for wall time does not age replay state. Live capture retains a separate live clock.
+
 File inputs preserve the full 16-bit link-layer code in PCAP and PCAPNG records. Linux cooked v2 (SLL2, code `276`) supports IPv4/IPv6 decoding, packet details, source BPF filtering, and IP fragment/ESP-NULL processing where enabled. Its capture-host interface index stays distinct from the PCAPNG file interface ID. Unsupported cooked hardware or protocol selectors and unregistered link codes remain opaque; packet bytes and capture metadata are retained.
 
 Bounded file readers reject malformed classic PCAP fractional timestamps: microsecond fields must be below 1,000,000 and nanosecond fields below 1,000,000,000. PCAPNG tick conversion and signed interface offsets are checked before accepting the packet; arithmetic overflow or a timestamp outside the representable Go time domain fails explicitly. Timestamps retain separate seconds and nanoseconds, so a valid date outside the signed 64-bit Unix-nanosecond range is not rejected for that reason. Enhanced and obsolete PCAPNG packet blocks must also respect a nonzero interface snaplen; zero snaplen leaves the existing bounded record limits in force. Invalid records cannot advance replay expiry or acquire a payload locator. Indexed preparation fails without publishing a partial base; streaming readers can deliver earlier accepted records before returning the later input error.
@@ -293,8 +295,11 @@ section, interface and record limits as uncompressed PCAPNG.
 
 Press `w` to export the last completed matching query (or all packets with no
 packet filter). Export streams a fixed snapshot to nanosecond PCAP, preserving
-normalized raw bytes, effective link type, timestamps, and captured/original
-lengths. Mixed effective link types are rejected; export those inputs separately.
+physical nonfragment bytes, link type, timestamps, and captured/original lengths.
+VXLAN/ESP analysis uses a separate stored recipe; export keeps the physical
+observation. Reconstructed fragment products retain their legacy derived bytes
+until complete original-contributor preservation is available. Mixed output link
+types are rejected; export those inputs separately.
 Missing timestamps or timestamps outside unsigned 32-bit Unix seconds also fail
 explicitly. Empty queries report no packets to save. Escape cancels the export.
 The destination is replaced atomically only on success; cancellation or errors

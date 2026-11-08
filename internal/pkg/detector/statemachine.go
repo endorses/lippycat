@@ -4,6 +4,8 @@ import (
 	"container/list"
 	"sync"
 	"time"
+
+	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
 )
 
 const (
@@ -13,6 +15,7 @@ const (
 
 // StateMachine provides a framework for tracking stateful protocol interactions
 type StateMachine struct {
+	clock           *observationclock.Clock
 	states          map[string]*ProtocolState
 	ttl             time.Duration
 	cleanupOrder    *list.List
@@ -33,7 +36,16 @@ type ProtocolState struct {
 
 // NewStateMachine creates a new state machine
 func NewStateMachine(ttl time.Duration) *StateMachine {
+	return NewStateMachineWithClock(ttl, observationclock.NewLive(nil))
+}
+
+// NewStateMachineWithClock shares the detector owner retention timeline.
+func NewStateMachineWithClock(ttl time.Duration, clock *observationclock.Clock) *StateMachine {
+	if clock == nil {
+		panic("nil detector observation clock")
+	}
 	sm := &StateMachine{
+		clock:           clock,
 		states:          make(map[string]*ProtocolState),
 		ttl:             ttl,
 		cleanupOrder:    list.New(),
@@ -43,7 +55,11 @@ func NewStateMachine(ttl time.Duration) *StateMachine {
 	}
 
 	// Start cleanup goroutine
-	go sm.cleanup()
+	if !clock.Replay() {
+		go sm.cleanup()
+	} else {
+		close(sm.cleanupDone)
+	}
 
 	return sm
 }
@@ -53,7 +69,10 @@ func (sm *StateMachine) Set(key string, data interface{}) {
 	sm.mu.Lock()
 	defer sm.mu.Unlock()
 
-	now := time.Now()
+	now := sm.clock.Now()
+	if state := sm.states[key]; state != nil && !now.Before(state.LastUpdate.Add(sm.ttl)) {
+		sm.deleteLocked(key)
+	}
 	if existing, ok := sm.states[key]; ok {
 		existing.Data = data
 		existing.LastUpdate = now
@@ -70,10 +89,14 @@ func (sm *StateMachine) Set(key string, data interface{}) {
 
 // Get retrieves protocol state
 func (sm *StateMachine) Get(key string) (interface{}, bool) {
-	sm.mu.RLock()
-	defer sm.mu.RUnlock()
+	sm.mu.Lock()
+	defer sm.mu.Unlock()
 
 	if state, ok := sm.states[key]; ok {
+		if !sm.clock.Now().Before(state.LastUpdate.Add(sm.ttl)) {
+			sm.deleteLocked(key)
+			return nil, false
+		}
 		return state.Data, true
 	}
 	return nil, false
@@ -122,7 +145,7 @@ func (sm *StateMachine) cleanup() {
 	for {
 		select {
 		case <-ticker.C:
-			sm.cleanupExpired(time.Now(), stateCleanupBatchSize)
+			sm.cleanupExpired(sm.clock.Now(), stateCleanupBatchSize)
 		case <-sm.done:
 			return
 		}
@@ -152,7 +175,7 @@ func (sm *StateMachine) cleanupExpired(now time.Time, limit int) int {
 			delete(sm.cleanupElements, key)
 			continue
 		}
-		if now.Sub(state.LastUpdate) > sm.ttl {
+		if !now.Before(state.LastUpdate.Add(sm.ttl)) {
 			sm.deleteLocked(key)
 			removed++
 			continue

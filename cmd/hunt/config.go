@@ -154,6 +154,10 @@ func buildHunterConfigChecked(spec hunterConfigSpec, candidates ...hunterCommonC
 	if err != nil {
 		return hunter.Config{}, err
 	}
+	config.ForwardingPayloadBytes, err = resolveHunterForwardingPayload(viper.GetViper())
+	if err != nil {
+		return hunter.Config{}, err
+	}
 	timeoutMS, err := resolveHunterReadTimeout(viper.GetViper())
 	if err != nil {
 		return hunter.Config{}, err
@@ -178,6 +182,19 @@ func buildHunterConfigChecked(spec hunterConfigSpec, candidates ...hunterCommonC
 	}
 	common.apply(&config)
 	booleans.apply(&config)
+	config.EventAnalysis, err = resolveHunterEventAnalysis(viper.GetViper(), eventPolicyFlags, config.EventAnalysis)
+	if err != nil {
+		return hunter.Config{}, err
+	}
+	if spec.protocol.Name == "dns" {
+		dedicated, err := resolveHunterDNSConfig(viper.GetViper(), hunterDNSConfigFlags)
+		if err != nil {
+			return hunter.Config{}, err
+		}
+		if err := validateHunterDNSAnalysisPorts(viper.GetViper(), eventPolicyFlags, dedicated.Ports); err != nil {
+			return hunter.Config{}, err
+		}
+	}
 	config.DiskBufferDir = diskDirectory
 	config.EventSpoolMaxAge = maxAge
 	config.EventSpoolMaxBytes = maxBytes

@@ -194,6 +194,8 @@ Primary files: [root variants](../../cmd/root_hunter.go),
 - [x] Resolve hunter empty-selection policy and hunter/tap live snaplen through their CLI/environment/configuration surfaces, with documented defaults and strict rejection of invalid explicit values before capture allocation.
 - [x] Resolve hunter event-spool age strictly as changed duration flag, canonical environment, normalized selected file and 24-hour default; preserve explicit zero unlimited retention and reject malformed/negative/overflowing or wrongly typed selected values before debug, store or capture startup.
 - [x] Resolve all six raw-packet spool resource settings from canonical environment, normalized selected-file and existing defaults; reject malformed explicit values and inapplicable best-effort controls before persistent ownership while retaining capture/security validation priority.
+- [x] Resolve all 21 existing shared hunter inventory, DHCP/NTP, SSH and DNS analysis controls through strict CLI/canonical environment/selected YAML/default selection; preserve empty CIDR semantics, reject conflicting dedicated DNS ports and validate an owned policy before debug setup.
+- [x] Resolve the independent hunter forwarding queue payload budget as positive canonical environment/YAML bytes before startup effects, preserving typed omission and the existing capture-input scope.
 - [x] Reject negative event-spool age in direct hunter construction and spool opening before persistent ownership or filesystem effects; preserve existing zero, deadline and recovery semantics.
 - [x] Resolve hunter event-spool byte capacity as an unsigned 64-bit count through explicit CLI, canonical environment, normalized selected file and the 1 GiB default; preserve explicit zero unlimited and reject malformed selected values before debug, store or capture startup.
 - [x] Resolve common hunter capture/ESP, disk overflow, event fallback, debug access and DNS-notice/inventory/SSH switches as strict booleans with explicit-false precedence and typed runtime projection; preserve their established defaults and make inherited disk overflow functional in each protocol hunter.
@@ -314,6 +316,7 @@ Primary modules: [capture](../../internal/pkg/capture),
 - [x] Use exact complete local observation namespaces for general event TCP reassembly and hunter SMTP, preserving original endpoints, known-zero facts and ordered encapsulation before native lookup or overlap preflight.
 - [ ] Preserve original and derived packet representations explicitly, including original lengths/time/link type and transformation provenance. Define the decoded view used for matching.
 - [ ] Inject a coherent monotonic live clock and a per-pass capture-time high-water clock for replay. Keep credential validity, authorization, reconnect/pacing and shutdown on their own appropriate clocks.
+- [x] Share an injectable high-water observation clock across detector results, flows, SIP pairs and state helpers; give offline classification and SIP continuation labeling independent per-pass capture-time ownership, inclusive expiry before refresh and no wall-clock cleanup workers.
 - [ ] Introduce shared producer-wide reservations for retained payload and separately bounded metadata; specify transfer/release ownership between input lanes, merger output, collector, decoder and transport/spool.
 - [ ] Define counter units, owner/reset lifetimes and observation boundaries now: original capture, selected product, intentional rejection, best-effort send, unique custody commit, event loss and final local packet loss.
 - [ ] Provide immutable snapshot/test barriers and a metric epoch without mutating custody, consuming a spool or advancing authority.
@@ -688,6 +691,7 @@ configuration increment. The broader structured rejection-reason row remains ope
 
 - [x] Add shared retained-input byte admission and the regular-lane share while preserving separate packet capacities, SIP-first service, fallback counters and TCP predecessor ordering.
 - [ ] Bound merger/output/collector payload explicitly and release reservations exactly once through success, fallback, overflow, transfer, cancellation and forced shutdown. Count shared allocations once.
+- [x] Bound hunter queue-owned packet arrays through input overlap, merger/output, synchronous collector, incomplete/reconnect-persistent batches, ordinary sender and overflow handoff; count overlapping storage once and release through refusal, policy trimming, transfer, cancellation and final retirement. Keep native tap parity and independently retained parser/metadata scopes open in the parent requirement.
 - [x] Make SIP promotion capacity, idle time, port hints and packet-local partial-prefix hints configurable. Use complete-prefix default, deterministic least-active eviction with insertion tie-break and scoped bidirectional keys.
 - [x] Handle initial SYN versus SYN-ACK, FIN/RST and expiry-before-refresh correctly. Keep hinting independent of application reassembly and refresh only on qualifying traffic.
 - [x] Harden IPv4: compare duplicate/overlapping bytes, invalidate conflicts, preserve the zero-offset header, validate non-final alignment and terminal bounds, expire before use and default to rejecting incoming work at quota.
@@ -7901,3 +7905,182 @@ vectors and actual-interface directed broadcast acceptance/unicast rejection.
 hunt/configuration guidance was reviewed in all rendered editions. CUDA execution
 is not claimed. Both unrelated event-schema drafts remain untouched and excluded
 from the implementation commit.
+
+### Detector observation-clock compatibility decision
+
+Detector retention uses one owned, injectable high-water observation clock across
+detection results, flows and SIP endpoint pairs. Live owners sample their supplied
+current-time function, preserving Go monotonic time where present. Replay owners
+start without wall time and advance only with supplied capture timestamps,
+including records that yield no protocol classification. Backward observations
+cannot lower the clock or revive expired state. Expiry is inclusive at the
+deadline and checked before lookup or activity refresh. Bounded maintenance uses
+the same clock; replay creates no wall-clock cleanup workers. Detector-owned
+state-machine helpers accept that clock as well. Existing limits, TTL durations,
+pressure policies and observational snapshots remain unchanged. Eviction duration
+measurements continue to use wall monotonic elapsed time.
+
+Offline indexing owns a fresh replay detector per pass and advances it before
+packet classification. It never reconfigures the shared live detector. The
+default offline analysis-profile label advances to identify changed retention
+semantics; explicit caller-supplied labels remain caller-owned. Authorization,
+transport deadlines and reconnect scheduling retain their existing clocks.
+
+### Strict hunter shared event-analysis control compatibility decision
+
+The next increment types the existing hunter inventory, DHCP/NTP association,
+SSH admission and shared DNS notice controls before debug listeners or runtime
+owners start. Existing shared readers in other command roles remain unchanged.
+Changed CLI flags take precedence over exact full-key `LIPPYCAT_EVENTS_*`
+environment variables, normalized selected YAML, then established defaults.
+The root `events` and `hunter.events` file mappings remain aliases only.
+
+| YAML key | Existing CLI flag | Default |
+| --- | --- | --- |
+| `events.inventory.local_cidrs` | `--inventory-local-cidrs` | empty list: all eligible subjects |
+| `events.inventory.max_entries` | `--inventory-max-entries` | `16384` |
+| `events.inventory.max_entries_per_scope` | `--inventory-scope-max-entries` | `4096` |
+| `events.inventory.max_bytes` | `--inventory-max-bytes` | `8388608` bytes |
+| `events.inventory.max_bytes_per_scope` | `--inventory-scope-max-bytes` | `2097152` bytes |
+| `events.inventory.retention` | `--inventory-retention` | `24h` |
+| `events.dhcp.max_entries` | `--dhcp-association-max-entries` | `4096` |
+| `events.dhcp.max_bytes` | `--dhcp-association-max-bytes` | `4194304` bytes |
+| `events.dhcp.timeout` | `--dhcp-association-timeout` | `2m` |
+| `events.ntp.max_entries` | `--ntp-association-max-entries` | `4096` |
+| `events.ntp.max_bytes` | `--ntp-association-max-bytes` | `4194304` bytes |
+| `events.ntp.timeout` | `--ntp-association-timeout` | `30s` |
+| `events.ssh.max_flows` | `--ssh-analysis-max-flows` | `1024` |
+| `events.ssh.max_bytes` | `--ssh-analysis-max-bytes` | `33554432` bytes |
+| `events.dns.ports` | `--dns-analysis-ports` | `["53", "5353"]` |
+| `events.dns.threshold` | `--dns-notice-threshold` | `0.7` |
+| `events.dns.debounce` | `--dns-notice-debounce` | `5m` |
+| `events.dns.max_domains` | `--dns-notice-max-domains` | `5000` |
+| `events.dns.max_subdomains` | `--dns-notice-max-subdomains` | `100` |
+| `events.dns.max_source_ips` | `--dns-notice-max-source-ips` | `64` |
+| `events.dns.retention` | `--dns-notice-retention` | `1h` |
+
+Counts and byte limits require positive native integers or ASCII decimal digit
+text, bounded by their existing `int` or `int64` fields. No zero/unlimited
+sentinel is introduced. Preserve the existing DNS source-evidence ceiling of
+4096 and inventory per-scope limits no greater than their global limits.
+Durations require positive Go duration strings; DNS debounce alone retains
+explicit zero, including native YAML integer zero. Reject negative spellings,
+null, fractional/bare numeric durations and nonzero text rounded to zero.
+Threshold accepts finite native numeric values or floating-point text in
+`[0,1]`, including the existing zero threshold; malformed text and booleans
+cannot become zero or one. Native lists require strings; CLI and exact
+environment list values use CSV. Explicit empty CIDR lists retain all eligible
+subjects, while malformed CIDR values must never become an unrestricted list.
+DNS analysis ports require a nonempty list of decimal ports in `1..65535`.
+
+Retain existing DNS threshold/debounce and port file/configuration fallbacks
+only when the canonical setting is absent, checking the selected fallback's
+native type. Valid higher-priority values override malformed lower-priority
+values. No additional alias or environment spelling is introduced. Dedicated
+`hunt dns` retains its established capture/parser port selection: an explicit
+shared analysis-port list must agree with the dedicated DNS port set or fail
+with a key-only conflict error, rather than being silently ignored or broadening
+capture. Existing strict boolean projection remains authoritative. All resolved
+controls are copied into one owned event policy and validated before optional
+debug setup, independently of whether the selected mode currently emits events.
+No wire, durable format, observation schema, correlation algorithm or resource
+accounting behavior changes in this increment.
+
+The offline continuation-label cache follows the same high-water timeline and
+inclusive deadline. A failed expired lookup removes the prior label before the
+converter can refresh a continuation. Directly observed SIP remains fresh
+classification evidence; a stale continuation cannot recreate an expired label.
+
+### Hunter forwarding queue payload compatibility decision
+
+Add functional `hunter.forwarding_payload_bytes` and the exact
+`LIPPYCAT_HUNTER_FORWARDING_PAYLOAD_BYTES` environment variable, without a new
+flag. Environment precedes selected YAML and the established 64 MiB capture-byte
+envelope reused as a resource default for this independent scope. Explicit
+counts require positive unsigned decimal integers through uint64; malformed,
+null, zero and overflowing requests fail before startup effects. Typed zero
+selects the default. The existing `capture_payload_bytes` setting remains an
+input-only limit with its established regular/SIP share.
+
+One hunter-lifetime forwarding queue pool spans capture admission and queued
+input, merger/output, synchronous collector, current batch, reconnect-persistent
+memory batches and the dequeued sender. Shared original/analysis backing arrays
+are counted once while any queue owner retains them; independently allocated
+representations consume their own bytes. Queue reservations transfer or release
+on every admission, selection, overflow, transport and shutdown outcome. Reconnect
+does not reset the pool. Independently bounded protocol/parser retention and
+serialization, encryption and durable read/write scratch remain separate scopes;
+this does not complete the broader producer-wide all-owner reservation contract.
+Preserve durable commit-before-retirement, spool/read limits, policy revalidation,
+SIP scheduling and exact packet-loss meanings. This is a resource limit, not an
+RSS or performance qualification.
+
+Compact completion manifests identify this analyzer behavior as version 3
+(previously version 2 identified isolated SIP capacity). This is a behavioral
+identity change only: temporary disk schema, normalization and decoder versions
+are unchanged. Production frozen offline profiles use watch-eventanalysis-v2,
+while shared live defaults retain watch-eventanalysis-v1.
+
+### Verified event controls, detector clocks and hunter queue ownership increment
+
+The checked hunter path now resolves every existing shared event-analysis
+nonboolean control without weak coercion and validates its owned policy before
+debug startup. Explicit higher-priority values override malformed lower leaves;
+empty CIDR lists retain their established all-subject behavior. Strict integer
+flags forward canonical decimal text to pflag, so leading zeroes cannot introduce
+octal interpretation. The truthful empty-list help annotation is included in the
+reviewed command-help snapshots. Other command roles' shared readers retain their
+existing behavior; the broader cross-role typing rows remain open.
+
+Offline detector and continuation retention now follows one high-water observation
+clock per analysis pass. Exact deadlines expire before lookup/refresh, backward
+observations cannot revive state, and replay starts no wall-clock maintenance
+workers. Independent live owners use injected current time. Default offline
+analysis profiles advance to `watch-eventanalysis-v2`; the compact analyzer
+behavior tag advances to `3`, without changing disk/schema versions or the
+canonical network-event revision. Explicit profile labels remain caller-owned.
+
+The new hunter-lifetime queue payload pool deduplicates overlapping active byte
+spans through disjoint canonical roots. Old leases redirect safely across bridge
+merges and retain expanded bounds until the final reference is released; no
+historical registry remains. Source admission, collection and batches hold
+independent references to shared storage. Full-packet RADIUS copies are included;
+parsed protocol metadata and private parser/call-buffer owners remain separate.
+Reconnect preserves queued ownership. All producer/sender joins precede final
+queue cleanup, and raw abandoned capture records are kept distinct from selected
+packet-product retirement units.
+
+Best-effort disk replay reserves conservative credit of three times its encoded
+record payload length before bounded decoding, then transfers to exact retained
+arrays. Temporary pressure changes neither record nor sidecar; an impossible
+credit explicitly settles a known counted resource refusal, including a
+metadata-heavy record whose exact raw arrays alone would fit. The existing 10 MiB
+serialized bound is checked before marshal/read allocation. File-close errors on
+deferred reads remain visible. Durable receipt/custody and raw spool limits are
+unchanged. Legacy fragment-derived analysis copies its exact retained extent
+before quota admission, without presenting a completing fragment as an original.
+
+Native tap/local-source forwarding byte ownership still needs equivalent wiring
+before the broad merger/output/collector parent row can close. Full fragment
+contributor preservation and producer-wide parser/metadata ownership also remain
+open; this increment does not replace those requirements with a queue-only or
+RSS acceptance claim.
+
+
+Final qualification for this increment: `make test build-matrix verify-no-li`
+passes with a HEAD overlay for the two unrelated event-schema working drafts.
+Every supported non-CUDA partition builds and vets; non-LI exclusion is verified
+against the LI reference. The final affected race suites pass for capture,
+hunter, forwarding, disk overflow and payload-budget ownership. Strict command
+resolution, detector/signature clocks, pipeline adapters and actual offline
+indexing regressions also pass their targeted race checks. The abandoned drain
+marker regression passes 100 race-enabled repeats: cleanup releases retained
+payload without falsely acknowledging processing, and the waiting drain returns
+cancellation.
+
+`make manual-check manual` passes with all 6319 current messages translated in
+each Catalan and German catalog. Changed clock, export, configuration and queue
+budget guidance was reviewed in the rendered English, Catalan and German
+editions. CUDA execution is not claimed. No dependency or wire revision changes
+are introduced. Both unrelated event-schema drafts remain untouched and excluded
+from this implementation commit. Current checklist: 169 checked and 127 open.

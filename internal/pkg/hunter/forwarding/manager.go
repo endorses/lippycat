@@ -20,6 +20,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/hunter/pacing"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
+	"github.com/endorses/lippycat/internal/pkg/payloadbudget"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/captureadapter"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
@@ -123,6 +124,7 @@ type PacketBufferProvider interface {
 
 // Config contains forwarding configuration
 type Config struct {
+	ForwardingPayloadPool *payloadbudget.Pool
 	// SignallingSelectionToken identifies explicit startup SIP-all authority.
 	// It is local-only and must never be recreated from transported metadata.
 	SignallingSelectionToken [32]byte
@@ -523,6 +525,7 @@ func (m *Manager) ForwardPackets(wg *sync.WaitGroup) {
 
 			retired := false
 			func() {
+				defer pktInfo.ReleaseForwardingPayload()
 				m.processingMu.Lock()
 				defer m.processingMu.Unlock()
 				if m.processingClosed() {
@@ -685,14 +688,17 @@ func (m *Manager) SendBatch() {
 	for _, envelope := range m.currentBatch {
 		if envelope.CurrentCaptureSelection != nil && !envelope.CurrentCaptureSelection() {
 			m.statsCollector.IncrementDropped(1)
+			envelope.ReleaseForwardingPayload()
 			continue
 		}
 		if m.config.RequireCaptureProvenance && (envelope.Source.CapturePolicyGeneration != m.captureGeneration || m.config.CaptureAllowed == nil || !m.config.CaptureAllowed(time.Now())) {
 			m.statsCollector.IncrementDropped(1)
+			envelope.ReleaseForwardingPayload()
 			continue
 		}
 		if !m.admitLocalSelection(envelope) {
 			m.statsCollector.IncrementDropped(1)
+			envelope.ReleaseForwardingPayload()
 			continue
 		}
 		kept = append(kept, envelope)
@@ -785,6 +791,7 @@ func (m *Manager) SendBatch() {
 	m.batchMu.Unlock()
 	releaseLocalSelections(releases)
 	if m.config.BatchSink != nil {
+		defer releasePayloads(batch.Packets)
 		if err := m.config.BatchSink(batch); err != nil {
 			logger.Error("Failed to retain raw packet batch", "sequence", batch.Sequence, "error", err)
 		}
@@ -907,6 +914,7 @@ func (m *Manager) durableSender() {
 
 // writeBatchToDisk is called with overflowMu held.
 func (m *Manager) writeBatchToDisk(batch *pipeline.PacketBatch) {
+	defer releasePayloads(batch.Packets)
 	if m.diskBuffer == nil {
 		logger.Warn("Batch queue full, dropping batch (disk buffer disabled)",
 			"sequence", batch.Sequence, "packets", len(batch.Packets))
@@ -972,6 +980,7 @@ func (m *Manager) sendQueuedBatches(diskCheckChan <-chan time.Time) {
 		// abandons those selected products, not the successor's queued work.
 		if pending != nil {
 			m.statsCollector.IncrementRetirementDiscards(uint64(len(pending.Packets)))
+			releasePayloads(pending.Packets)
 		}
 	}()
 	for {
@@ -1015,30 +1024,19 @@ func (m *Manager) sendQueuedBatches(diskCheckChan <-chan time.Time) {
 				continue
 			}
 			m.overflowMu.Lock()
-			wireBatch, selection, settled, err := m.diskBuffer.ReadWithSelection()
+			batch, settled, err := m.readBudgetedDiskBatch()
 			m.statsCollector.IncrementDropped(settled.PacketProducts)
 			if settled.UnknownRecords != 0 {
 				logger.Warn("Discarded disk buffer records with unknown packet-product count", "records", settled.UnknownRecords)
 			}
-			var batch *pipeline.PacketBatch
-			if err != nil {
-				logger.Error("Failed to read from disk buffer", "error", err)
-			} else if wireBatch == nil {
-				// Admission is serialized by overflowMu, so no producer can append
-				// between observing an empty disk and reopening the memory tier.
+			if errors.Is(err, buffer.ErrReadAdmissionDeferred) {
+				// Record and sidecar remain untouched; retry only after a later sender tick.
+			} else if err != nil {
+				logger.Error("Failed to read or admit disk-buffered batch", "error", err)
+			} else if batch == nil {
 				m.diskBacklog = false
-			} else {
-				batch, err = m.decodeDiskBatch(wireBatch)
-				if err == nil && len(selection) == len(batch.Packets) {
-					for i, envelope := range batch.Packets {
-						envelope.LocalSelection = selection[i]
-					}
-				}
-				if err != nil {
-					logger.Error("Failed to normalize disk-buffered batch", "error", err)
-					m.statsCollector.IncrementDropped(uint64(len(wireBatch.Packets)))
-				}
 			}
+
 			m.overflowMu.Unlock()
 			if batch != nil {
 				pending = batch
@@ -1049,6 +1047,7 @@ func (m *Manager) sendQueuedBatches(diskCheckChan <-chan time.Time) {
 
 // sendBatch is called only by batchSender, the sole Send/CloseSend owner.
 func (m *Manager) sendBatch(batch *pipeline.PacketBatch) bool {
+	defer releasePayloads(append([]*pipeline.PacketEnvelope(nil), batch.Packets...))
 	// Get stream
 	m.streamMu.Lock()
 	stream := m.stream
@@ -1070,6 +1069,7 @@ func (m *Manager) sendBatch(batch *pipeline.PacketBatch) bool {
 	for _, envelope := range batch.Packets {
 		if !m.admitLocalSelection(envelope) {
 			m.statsCollector.IncrementDropped(1)
+			envelope.ReleaseForwardingPayload()
 			continue
 		}
 		kept = append(kept, envelope)
@@ -1297,6 +1297,12 @@ func (m *Manager) AddPacketToBatch(envelope *pipeline.PacketEnvelope) bool {
 		}
 		return false
 	}
+	if err := envelope.ReserveForwardingPayload(m.config.ForwardingPayloadPool); err != nil {
+		m.batchMu.Unlock()
+		m.statsCollector.IncrementDropped(1)
+		envelope.ReleaseLocalSelection()
+		return false
+	}
 	m.currentBatch = append(m.currentBatch, envelope)
 	batchLen := len(m.currentBatch)
 	m.batchMu.Unlock()
@@ -1350,6 +1356,10 @@ func (m *Manager) AddObservedPacket(envelope *pipeline.PacketEnvelope) (bool, er
 	if !valid {
 		m.statsCollector.IncrementDropped(1)
 		return false, ErrCaptureProvenance
+	}
+	if err := envelope.ReserveForwardingPayload(m.config.ForwardingPayloadPool); err != nil {
+		m.statsCollector.IncrementDropped(1)
+		return false, err
 	}
 	m.currentBatch = append(m.currentBatch, envelope)
 	accepted = true
@@ -1429,6 +1439,7 @@ func (m *Manager) Close() error {
 	m.sealMu.Unlock()
 	// Selection callbacks may reenter admission; release outside both fences.
 	releaseLocalSelections(pending)
+	releasePayloads(pending)
 	if m.config.CaptureRADIUSProcessor == nil {
 		m.radiusProcessor.Close()
 	}
@@ -1513,3 +1524,49 @@ func (m *Manager) decodeDiskBatch(wire *data.PacketBatch) (*pipeline.PacketBatch
 // ProductionDone closes after the capture consumer, protocol finalizers and final
 // batch sink have returned. Transport and unrelated run workers may remain live.
 func (m *Manager) ProductionDone() <-chan struct{} { return m.productionDone }
+
+func releasePayloads(packets []*pipeline.PacketEnvelope) {
+	for _, packet := range packets {
+		packet.ReleaseForwardingPayload()
+	}
+}
+
+// readBudgetedDiskBatch never waits under overflowMu. The 10MiB disk prefix cap
+// separately bounds serialized scratch; 3x prefix reserves a conservative bound
+// for original, independent derived and RADIUS full-packet arrays before their allocation.
+func (m *Manager) readBudgetedDiskBatch() (*pipeline.PacketBatch, buffer.Settlement, error) {
+	var credit *payloadbudget.Credit
+	defer func() { credit.Close() }()
+	wire, selection, settled, err := m.diskBuffer.ReadWithSelectionAdmission(func(length uint64) error {
+		var err error
+		credit, err = m.config.ForwardingPayloadPool.TryCredit(3 * length)
+		if errors.Is(err, payloadbudget.ErrFull) {
+			return errors.Join(buffer.ErrReadAdmissionDeferred, err)
+		}
+		return err
+	})
+	if err != nil || wire == nil {
+		return nil, settled, err
+	}
+	batch, err := m.decodeDiskBatch(wire)
+	if err == nil && len(selection) == len(batch.Packets) {
+		for i, packet := range batch.Packets {
+			packet.LocalSelection = selection[i]
+		}
+	}
+	if err == nil {
+		for _, packet := range batch.Packets {
+			if err = packet.ReserveForwardingPayloadCredit(credit); err != nil {
+				break
+			}
+		}
+	}
+	if err != nil {
+		if batch != nil {
+			releasePayloads(batch.Packets)
+		}
+		settled.PacketProducts += uint64(len(wire.Packets))
+		return nil, settled, err
+	}
+	return batch, settled, nil
+}

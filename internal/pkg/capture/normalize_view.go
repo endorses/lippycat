@@ -25,6 +25,15 @@ func normalizePacketView(original gopacket.Packet, link layers.LinkType, legacy 
 				packet = inner
 			}
 		}
+		// A legacy view can already be a subslice after traversal reached an
+		// inner fragment. It has no physical OriginalRecord owner with which a
+		// queue can account for that hidden prefix. Detach the final extent;
+		// this remains a legacy analysis product, never a physical original.
+		data := make([]byte, len(packet.Data()))
+		copy(data, packet.Data())
+		owned := packetview.DecodeOuter(data, link).Packet
+		*owned.Metadata() = *packet.Metadata()
+		packet = owned
 		return packet, link, nil, nil
 	}
 	current := packetview.DecodeOuter(original.Data(), link)

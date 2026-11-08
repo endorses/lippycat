@@ -144,7 +144,11 @@ func (s *LocalSource) captureOfflinePackets(ctx context.Context, filter string, 
 		OnRuntimeError:      s.recordOfflineError,
 	}, func(ctx context.Context, packets <-chan capture.PacketInfo) error {
 		for packet := range packets {
+			if err := s.finitePayload.acquire(ctx, packet); err != nil {
+				return err
+			}
 			if err := buffer.SendBlockingContext(ctx, packet); err != nil {
+				s.finitePayload.release()
 				return err
 			}
 		}
@@ -182,30 +186,28 @@ func (s *LocalSource) batchingOfflineLoop(buffer *capture.PacketBuffer) {
 }
 
 func (s *LocalSource) normalizeOfflinePacket(packet *data.CapturedPacket, info capture.PacketInfo) (*pipeline.PacketEnvelope, error) {
+	return s.normalizeObservedPacket(packet, info, pipeline.SourcePCAPReplay)
+}
+
+// normalizeObservedPacket keeps local immutable packet storage native. The
+// protobuf value carries metadata and selection only; it never owns queue data.
+func (s *LocalSource) normalizeObservedPacket(packet *data.CapturedPacket, info capture.PacketInfo, kind pipeline.SourceKind) (*pipeline.PacketEnvelope, error) {
 	if packet == nil || info.Packet == nil {
 		return nil, errors.New("cannot normalize nil offline packet")
 	}
-	envelope := captureadapter.FromPacketInfo(info, pipeline.SourcePCAPReplay)
+	envelope := captureadapter.FromPacketInfo(info, kind)
 	envelope.Source.NodeID = s.SourceID()
-	envelope.CaptureSelectionProof = append([]byte(nil), packet.CaptureSelectionProof...)
-	if err := pipeline.ValidateCaptureEvidence(envelope); err != nil {
-		return nil, fmt.Errorf("offline capture evidence: %w", err)
-	}
-	envelope.MatchedFilterIDs = append([]string(nil), packet.MatchedFilterIds...)
-	envelope.DirectMatchedFilterIDs = append([]string(nil), packet.DirectMatchedFilterIds...)
-	envelope.InheritedMatchedFilterIDs = append([]string(nil), packet.InheritedMatchedFilterIds...)
-	envelope.Source.ObservationDomain = packet.ObservationDomain
-	envelope.Source.ObservationDomainKnown = packet.ObservationDomainKnown
-	var err error
-	envelope.Metadata, err = grpcadapter.MetadataFromProto(packet.Metadata)
-	if err != nil {
+	if err := grpcadapter.ApplyCapturedPacketAnnotations(envelope, packet); err != nil {
 		return nil, err
 	}
-	if envelope.Metadata != nil {
-		envelope.Stages = envelope.Stages.With(pipeline.StageDetected).With(pipeline.StageAnalyzed)
+	if info.RADIUS != nil && envelope.RADIUSValidationError == nil {
+		envelope.RADIUS = info.RADIUS.Clone()
+		envelope.RADIUS.Packet = info.RADIUS.Packet
 	}
-	if len(envelope.MatchedFilterIDs) > 0 {
-		envelope.Stages = envelope.Stages.With(pipeline.StageFiltered)
+	envelope.Source.ObservationDomain = packet.ObservationDomain
+	envelope.Source.ObservationDomainKnown = packet.ObservationDomainKnown
+	if kind == pipeline.SourcePCAPReplay && envelope.Metadata != nil {
+		envelope.Stages = envelope.Stages.With(pipeline.StageDetected).With(pipeline.StageAnalyzed)
 	}
 	return envelope, nil
 }

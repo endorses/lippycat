@@ -53,6 +53,8 @@ Repeat `--read-file PATH` to select ordered file input, or set `hunter.offline.f
 
 Up to 64 file arguments are read once in the supplied order, including repeated paths; timestamps do not reorder records. Supported PCAP, PCAPNG and gzip inputs use bounded readers and cancellable backpressure. The pass is unpaced, is not implicitly rewound, and needs no live-capture privileges.
 
+For source-order file analysis, timestamp-less PCAPNG records use the latest capture timestamp seen so far in the pass, or zero before the first timed record. Backward timestamps do not lower that analysis clock. Original capture metadata retains the missing timestamp and its explicit provenance marker; this synthesis does not invent an original observation time.
+
 File input suppresses omitted live interface, snaplen and promiscuous-mode defaults. Explicit live settings conflict with files, including `--interface any`, an explicit snaplen or promiscuous value, and `--pcap-buffer-size`, even at their defaults. Live eBPF admission cannot be combined with file input.
 
 Hunter file input requires an explicitly configured reliable packet profile, verified mTLS and an initialized sender packet spool and receiver receipt store. Best-effort and event forwarding are rejected; no delivery profile is changed automatically. At EOF, the hunter joins protocol finalizers, seals its last partial batch and waits for custody and loss coverage at the configured receipt scope. Cancellation preserves unreceipted durable output; a later corrupt record returns an error after the accepted prefix drains. Active file policy replacement is rejected rather than rewinding the pass.

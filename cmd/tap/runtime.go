@@ -273,6 +273,10 @@ func tapSourceConfigChecked(config processor.Config, effectiveBPF string, protoc
 		return source.LocalSourceConfig{}, err
 	}
 	sourceConfig.CapturePayloadBytes = payloadBytes
+	sourceConfig.ForwardingPayloadBytes, err = resolveTapForwardingPayload(viper.GetViper())
+	if err != nil {
+		return source.LocalSourceConfig{}, err
+	}
 	files, err := tapOfflineSettings.Resolve(viper.GetViper(), filterStoreFlags)
 	if err != nil {
 		return source.LocalSourceConfig{}, err

@@ -70,6 +70,9 @@ Examples:
 		if _, err := resolveTapCapturePayload(viper.GetViper()); err != nil {
 			return err
 		}
+		if _, err := resolveTapForwardingPayload(viper.GetViper()); err != nil {
+			return err
+		}
 		if err := validateTapOfflineCommand(cmd); err != nil {
 			return err
 		}

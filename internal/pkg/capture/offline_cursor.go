@@ -318,21 +318,6 @@ func (c *offlineCursor) next(ctx context.Context, decoder *offlinePacketDecoder)
 		if err := ctx.Err(); err != nil {
 			return PacketInfo{}, err
 		}
-		// Advance expiry before BPF: excluded/non-IPv4 records still establish
-		// replay time, and backward timestamps cannot revive old fragments.
-		clock := ci.Timestamp
-		if c.highWater != nil {
-			if !c.highWater.seen || clock.After(c.highWater.high) {
-				c.highWater.high = clock
-				c.highWater.seen = true
-			}
-			clock = c.highWater.high
-		}
-		c.ip4.AdvanceTime(clock)
-		c.ip6.AdvanceTime(clock)
-		// Provenance is explicit: every transform defaults to derived backing,
-		// including subslices of a previously reassembled or rewritten packet.
-		derived := false
 		var location offlinePacketLocation
 		{
 			located, ok := c.reader.(interface{ PacketLocation() offlinePacketLocation })
@@ -341,6 +326,30 @@ func (c *offlineCursor) next(ctx context.Context, decoder *offlinePacketDecoder)
 			}
 			location = located.PacketLocation()
 		}
+		// Only the finite source-order runner synthesizes missing timestamps.
+		// Preserve ci for physical provenance and original packet-view ownership;
+		// the effective analysis timestamp is independent of that original fact.
+		effectiveTimestamp := ci.Timestamp
+		if c.highWater != nil && location.Context.TimestampMissing && c.highWater.seen {
+			effectiveTimestamp = c.highWater.high
+		}
+		// Advance expiry before BPF: excluded/non-IPv4 records still establish
+		// replay time, and backward timestamps cannot revive old fragments.
+		clock := effectiveTimestamp
+		if c.highWater != nil {
+			if !location.Context.TimestampMissing && (!c.highWater.seen || clock.After(c.highWater.high)) {
+				c.highWater.high = clock
+				c.highWater.seen = true
+			}
+			if c.highWater.seen {
+				clock = c.highWater.high
+			}
+		}
+		c.ip4.AdvanceTime(clock)
+		c.ip6.AdvanceTime(clock)
+		// Provenance is explicit: every transform defaults to derived backing,
+		// including subslices of a previously reassembled or rewritten packet.
+		derived := false
 		// Match original on-disk frames before reassembly/decapsulation, as libpcap does.
 		if c.bpf != nil && !c.bpf.Matches(ci, data) {
 			continue
@@ -394,7 +403,7 @@ func (c *offlineCursor) next(ctx context.Context, decoder *offlinePacketDecoder)
 					if int(ip4.Length) < int(ip4.IHL)*4 || int(ip4.Length)-int(ip4.IHL)*4 > len(ip4.Payload) {
 						return PacketInfo{}, fmt.Errorf("offline source %q contains a truncated IPv4 fragment", c.path)
 					}
-					reassembledIP, err := c.ip4.DefragIPv4WithTimestamp(ip4, ci.Timestamp)
+					reassembledIP, err := c.ip4.DefragIPv4WithTimestamp(ip4, effectiveTimestamp)
 					if err != nil {
 						return PacketInfo{}, fmt.Errorf("offline source %q IPv4 reassembly: %w", c.path, err)
 					}
@@ -431,7 +440,7 @@ func (c *offlineCursor) next(ctx context.Context, decoder *offlinePacketDecoder)
 						if int(ip6.Length) > capturedPayload {
 							return PacketInfo{}, fmt.Errorf("offline source %q contains a truncated IPv6 fragment", c.path)
 						}
-						reassembledIP6, err := c.ip6.DefragIPv6WithTimestamp(ip6, frag, ci.Timestamp)
+						reassembledIP6, err := c.ip6.DefragIPv6WithTimestamp(ip6, frag, effectiveTimestamp)
 						if err != nil {
 							return PacketInfo{}, fmt.Errorf("offline source %q IPv6 reassembly: %w", c.path, err)
 						}
@@ -460,6 +469,7 @@ func (c *offlineCursor) next(ctx context.Context, decoder *offlinePacketDecoder)
 			}
 		}
 
+		newPacket.Metadata().Timestamp = effectiveTimestamp
 		if observationScope.Available() {
 			StampObservationScope(newPacket, observationScope)
 		}

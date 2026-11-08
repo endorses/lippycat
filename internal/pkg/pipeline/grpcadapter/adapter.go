@@ -46,6 +46,25 @@ func FromCapturedPacket(p *data.CapturedPacket, source pipeline.SourceProvenance
 		decoded.Original = original
 		e = decoded
 	}
+	if err := ApplyCapturedPacketAnnotations(e, p); err != nil {
+		return nil, err
+	}
+	return e, nil
+}
+
+// ApplyCapturedPacketAnnotations imports owned transport annotations without
+// copying or replacing native capture bytes, timestamps, or provenance.
+func ApplyCapturedPacketAnnotations(e *pipeline.PacketEnvelope, p *data.CapturedPacket) error {
+	if e == nil || p == nil {
+		return fmt.Errorf("convert captured packet annotations: nil packet")
+	}
+	if err := pipeline.ValidateCaptureEvidence(&pipeline.PacketEnvelope{CaptureSelectionProof: p.CaptureSelectionProof, LearnedCaptureEvidence: p.LearnedCaptureEvidence}); err != nil {
+		return fmt.Errorf("decode capture evidence: %w", err)
+	}
+	e.MatchedFilterIDs = append([]string(nil), p.MatchedFilterIds...)
+	e.DirectMatchedFilterIDs = append([]string(nil), p.DirectMatchedFilterIds...)
+	e.InheritedMatchedFilterIDs = append([]string(nil), p.InheritedMatchedFilterIds...)
+	e.TLSKeys = fromTLSKeys(p.TlsKeys)
 	e.CaptureSelectionProof = append([]byte(nil), p.CaptureSelectionProof...)
 	if p.LearnedCaptureEvidence != nil {
 		e.LearnedCaptureEvidence = proto.Clone(p.LearnedCaptureEvidence).(*learnedevidence.LearnedCaptureEvidence)
@@ -61,14 +80,14 @@ func FromCapturedPacket(p *data.CapturedPacket, source pipeline.SourceProvenance
 	if p.Metadata != nil && (p.PacketViewRecipe == nil || packetview.StatusOf(e.Packet()) == packetview.Terminal) {
 		metadata, err := MetadataFromProto(p.Metadata)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		e.Metadata = metadata
 	}
 	if len(e.MatchedFilterIDs) > 0 {
 		e.Stages = e.Stages.With(pipeline.StageFiltered)
 	}
-	return e, nil
+	return nil
 }
 
 // MetadataFromProto encodes analyzer metadata for storage on a transport-neutral

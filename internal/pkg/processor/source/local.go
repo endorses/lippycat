@@ -37,6 +37,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/mediaadmission"
 	"github.com/endorses/lippycat/internal/pkg/packetview"
+	"github.com/endorses/lippycat/internal/pkg/payloadbudget"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/captureadapter"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
@@ -311,7 +312,10 @@ type LocalSource struct {
 	observationDomains              atomic.Pointer[map[string]mediaadmission.DomainID]
 	radiusProcessor                 *radius.CaptureProcessor
 	// Configuration
-	config LocalSourceConfig
+	config                LocalSourceConfig
+	forwardingPayloadPool *payloadbudget.Pool
+	finitePayload         *finiteRawPayloadGate
+	finitePayloadFailed   atomic.Bool
 
 	// Capture state (packetBuffer is atomic: Stats() reads it concurrently with Start())
 	packetBuffer atomic.Pointer[capture.PacketBuffer]
@@ -433,6 +437,8 @@ type LocalSourceConfig struct {
 
 	// CapturePayloadBytes bounds retained capture INPUT payload, shared across sources.
 	CapturePayloadBytes uint64
+	// ForwardingPayloadBytes bounds queue-owned raw packet backing arrays. Typed zero selects the default.
+	ForwardingPayloadBytes uint64
 
 	// SIPBufferSize is the SIP priority buffer size. Zero matches BufferSize.
 	SIPBufferSize int
@@ -483,6 +489,9 @@ func NewLocalSource(cfg LocalSourceConfig) *LocalSource {
 		cfg.ESPConfig = &value
 	}
 	// Apply defaults
+	if cfg.ForwardingPayloadBytes == 0 {
+		cfg.ForwardingPayloadBytes = payloadbudget.DefaultBytes
+	}
 	if cfg.CapturePayloadBytes == 0 {
 		cfg.CapturePayloadBytes = capture.DefaultInputPayloadBytes
 	}
@@ -513,8 +522,9 @@ func NewLocalSource(cfg LocalSourceConfig) *LocalSource {
 	if err != nil {
 		logger.Error("Failed to initialize RADIUS capture", "error", err)
 	}
-	return &LocalSource{
+	s := &LocalSource{
 		radiusProcessor:         radiusProcessor,
+		forwardingPayloadPool:   payloadbudget.New(cfg.ForwardingPayloadBytes),
 		learnedBaseUnrestricted: cfg.BPFFilter == "",
 		config:                  cfg,
 		currentBatch:            make([]*pipeline.PacketEnvelope, 0, cfg.BatchSize),
@@ -524,6 +534,8 @@ func NewLocalSource(cfg LocalSourceConfig) *LocalSource {
 		selectionPolicy:         callregistry.StickySelectionPolicy{},
 		captureError:            make(chan error, 1),
 	}
+	s.finitePayload = newFiniteRawPayloadGate(s.forwardingPayloadPool, s.sendBatch)
+	return s
 }
 
 // SetPacketDemand sets a dynamic output-demand callback before Start. A nil
@@ -678,10 +690,11 @@ func (s *LocalSource) captureHeartbeatFields() []any {
 
 func (s *LocalSource) newPacketBuffer() (*capture.PacketBuffer, error) {
 	packetBuffer, err := capture.NewPacketBufferWithConfig(s.ctx, capture.PacketBufferConfig{
-		RegularCapacity:   s.config.BufferSize,
-		InputPayloadBytes: s.config.CapturePayloadBytes,
-		SIPCapacity:       s.config.SIPBufferSize,
-		SIPPriority:       s.config.SIPPriority,
+		RegularCapacity:       s.config.BufferSize,
+		InputPayloadBytes:     s.config.CapturePayloadBytes,
+		ForwardingPayloadPool: s.forwardingPayloadPool,
+		SIPCapacity:           s.config.SIPBufferSize,
+		SIPPriority:           s.config.SIPPriority,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("sip_buffer_size: %w", err)
@@ -716,6 +729,7 @@ func (s *LocalSource) Start(ctx context.Context) (result error) {
 			s.boundaryMu.Unlock()
 		}
 		s.boundaryMu.Lock()
+		retiring := s.ctx.Err() != nil && !s.finitePayloadFailed.Load()
 		s.mu.Lock()
 		s.stopped = true
 		s.started = false
@@ -732,6 +746,7 @@ func (s *LocalSource) Start(ctx context.Context) (result error) {
 			pb.Close()
 		}
 		s.wg.Wait()
+		s.closeForwardingPayloads(retiring)
 		// Every capture generation and early fault callback has joined. Keep
 		// the first genuine cause ahead of its induced cancellation, including
 		// an error reported during final attachment cleanup.
@@ -1020,10 +1035,16 @@ func (s *LocalSource) batchingLoopWithWorkers(numWorkers int) {
 			close(ch)
 		}
 		wg.Wait()
+		for _, ch := range workerChans {
+			for pkt := range ch {
+				pkt.ReleaseForwardingPayload()
+			}
+		}
 	}
 
 	for pktInfo := range packetBuffer.Receive() {
 		if !s.hasPacketDemand() {
+			pktInfo.ReleaseForwardingPayload()
 			continue
 		}
 		idx := 0
@@ -1037,6 +1058,7 @@ func (s *LocalSource) batchingLoopWithWorkers(numWorkers int) {
 		select {
 		case workerChans[idx] <- pktInfo:
 		case <-s.ctx.Done():
+			pktInfo.ReleaseForwardingPayload()
 			closeWorkers()
 			return
 		}
@@ -1085,6 +1107,7 @@ func (s *LocalSource) batchingWorkerWithInjection(input <-chan capture.PacketInf
 // processTCPInjection is also used by policy replacement after old producers
 // join, so queued injections cross the old processor barrier exactly once.
 func (s *LocalSource) processTCPInjection(injectedPkt InjectedPacket) {
+	defer injectedPkt.PacketInfo.ReleaseForwardingPayload()
 	// TCP SIP packet injected from TCP reassembly handler
 	// These packets already have metadata attached, so skip VoIP/DNS processing
 	if !s.hasPacketDemand() {
@@ -1220,224 +1243,7 @@ func (s *LocalSource) batchingWorkerLoop(input <-chan capture.PacketInfo, receiv
 				return
 			}
 
-			if !s.hasPacketDemand() {
-				continue
-			}
-
-			if learned, err := s.learnedPacket(pktInfo); err != nil {
-				s.stats.AddDropped(1)
-				logger.Debug("Local learned packet selection rejected", "error", err)
-				continue
-			} else if learned != nil {
-				s.appendPolicyPacket(learned, nil)
-				continue
-			}
-
-			// Route TCP packets to assembler if set (for TCP SIP reassembly)
-			// TCP packets will come back via tcpInjectionChan when SIP messages are complete
-			if tcpAssembler != nil && pktInfo.Packet != nil && pktInfo.Packet.TransportLayer() != nil {
-				if _, isTCP := pktInfo.Packet.TransportLayer().(*layers.TCP); isTCP {
-					handled := tcpAssembler.AssemblePacket(pktInfo)
-					if handled {
-						// TCP packet handled by assembler, don't process further
-						continue
-					}
-				}
-			}
-
-			if handled, packet := s.policyPacket(pktInfo, nil); handled {
-				s.appendPolicyPacket(packet, nil)
-				continue
-			}
-
-			s.mu.Lock()
-			filter := s.appFilter
-			voipProc := s.voipProcessor
-			dnsProc := s.dnsProcessor
-			selectionPolicy := s.selectionPolicy
-			s.mu.Unlock()
-			filterConfigured := filter != nil
-			radiusMatcher, _ := filter.(radius.ObservationMatcher)
-			radiusMatcher = radius.CombineMatchers(radiusMatcher, s.config.RADIUSMatcher)
-			radiusObservation := s.radiusProcessor.Process(pktInfo.Packet, pktInfo.LinkType, pktInfo.Interface, radiusMatcher)
-			if s.config.ProtocolMode == "radius" && radiusObservation == nil {
-				continue
-			}
-			radiusSelected := radiusObservation != nil && (len(radiusObservation.Direct) > 0 || len(radiusObservation.Inherited) > 0)
-			if s.config.RADIUSMatcher != nil && !radiusSelected {
-				continue
-			}
-
-			// Convert to protobuf format first
-			pbPkt, convertErr := convertPacketInfoChecked(pktInfo)
-			if convertErr != nil {
-				logger.Error("Convert captured packet original representation", "error", convertErr)
-				s.stats.AddDropped(1)
-				continue
-			}
-			pbPkt.Metadata = protocolmeta.Enrich(pktInfo.Packet, pbPkt.Metadata, s.config.IncludeHTTPHeaders)
-
-			// Apply VoIP processing BEFORE filtering
-			// This ensures RTP packets associated with calls are detected
-			// before the application filter can drop them
-			// The VoIP processor already evaluates the application filter while
-			// detecting SIP, so reuse its verdict rather than matching again.
-			var isVoIPPacket bool
-			var voipCallID string
-			var voipLifetime callregistry.Lifetime
-			var mediaResolution callregistry.MediaResolution
-			var reuseVerdict, reuseMatched bool
-			var reuseIDs []string
-			if voipProc != nil {
-				if result := voipProc.ProcessPacketInfo(pktInfo); result != nil {
-					voipCallID = result.GetCallID()
-					voipLifetime = result.GetCallLifetime()
-					mediaResolution = result.GetMediaResolution()
-					reuseVerdict, reuseMatched, reuseIDs = result.FilterVerdict()
-					if result.IsVoIPPacket() {
-						pbPkt.Metadata = result.GetMetadata()
-						isVoIPPacket = true
-					}
-				}
-			}
-			if isVoIPPacket && pbPkt.Metadata != nil && pbPkt.Metadata.Rtp != nil && mediaResolution.Status != callregistry.MediaResolved {
-				s.stats.AddRTPResolution(mediaResolution.Status)
-				if mediaResolution.Status == callregistry.MediaAmbiguous {
-					s.warnAmbiguousOwnership(pktInfo.Packet)
-				}
-			}
-			// Apply DNS processing if enabled and not a VoIP packet
-			// DNS packets are not VoIP, so skip if already identified as VoIP
-			if dnsProc != nil && !isVoIPPacket {
-				if dnsMetadata := dnsProc.ProcessPacket(pktInfo.Packet); dnsMetadata != nil {
-					// Create metadata if nil, then set DNS field
-					if pbPkt.Metadata == nil {
-						pbPkt.Metadata = &data.PacketMetadata{}
-					}
-					pbPkt.Metadata.Dns = grpcadapter.DNSMetadataToProto(dnsMetadata)
-				}
-			}
-
-			// Apply application filter if set
-			// Both VoIP and non-VoIP packets are subject to filter drop decisions.
-			// Special case: RTP packets that don't directly match can pass if their
-			// CallID is in the callFilterCache (associated with a matched SIP call).
-			var matchedFilterIDs []string
-			var directMatchedFilterIDs []string
-			var inheritedMatchedFilterIDs []string
-			if filterConfigured && !isVoIPPacket {
-				// Non-VoIP: filter decides pass/drop
-				matched, filterIDs := reuseMatched, reuseIDs
-				if !reuseVerdict {
-					matched, filterIDs = filter.MatchPacketWithIDs(pktInfo.Packet)
-				}
-				if !matched && !radiusSelected {
-					continue
-				}
-				matchedFilterIDs = filterIDs
-				directMatchedFilterIDs = composeFilterIDs(filterIDs, nil)
-			} else if filterConfigured && isVoIPPacket {
-				// Classified media is restricted to packet-level filters. SIP can
-				// reuse the processor verdict; conservative start-line recognition
-				// handles VoIP results lacking protocol metadata.
-				var matched bool
-				var directFilterIDs []string
-				switch {
-				case pbPkt.Metadata != nil && pbPkt.Metadata.Rtp != nil:
-					matched, directFilterIDs = filter.MatchPacketLevelWithIDs(pktInfo.Packet)
-				case pbPkt.Metadata != nil && pbPkt.Metadata.Sip != nil && reuseVerdict:
-					matched, directFilterIDs = reuseMatched, reuseIDs
-				case pbPkt.Metadata != nil && pbPkt.Metadata.Sip != nil:
-					matched, directFilterIDs = filter.MatchPacketWithIDs(pktInfo.Packet)
-				case hasCredibleSIPStartLine(pktInfo.Packet):
-					matched, directFilterIDs = filter.MatchPacketWithIDs(pktInfo.Packet)
-				default:
-					matched, directFilterIDs = filter.MatchPacketLevelWithIDs(pktInfo.Packet)
-				}
-
-				isMedia := pbPkt.Metadata != nil && pbPkt.Metadata.Rtp != nil
-				if isMedia {
-					// RTP may inherit identity selection only after exact-endpoint
-					// resolution proves one authoritative owner. In particular, do
-					// not reconstruct ownership from metadata or candidate lists.
-					if mediaResolution.Status == callregistry.MediaResolved {
-						voipCallID = mediaResolution.CallID
-					} else {
-						voipCallID = ""
-						s.stats.AddIdentityInheritanceSuppressed()
-					}
-				} else if pbPkt.Metadata != nil && pbPkt.Metadata.Sip != nil && voipCallID == "" {
-					voipCallID = pbPkt.Metadata.Sip.CallId
-				}
-				inheritedFilterIDs := s.cachedFilterIDsForCall(s.filterCacheKey(voipCallID, pktInfo.Interface, voipLifetime))
-				selected := selectionPolicy.Select(callregistry.SelectionInput{
-					FilterConfigured:   filterConfigured,
-					DirectMatch:        matched,
-					PreviouslySelected: len(inheritedFilterIDs) > 0,
-				})
-				if !selected {
-					continue
-				}
-				matchedFilterIDs = composeFilterIDs(directFilterIDs, inheritedFilterIDs)
-				directMatchedFilterIDs = composeFilterIDs(directFilterIDs, nil)
-				inheritedMatchedFilterIDs = composeFilterIDs(inheritedFilterIDs, nil)
-				if matched {
-
-					// For SIP packets that match, cache CallID → filterIDs
-					// so RTP packets (same CallID) can inherit the filter IDs
-					if len(directFilterIDs) > 0 && pbPkt.Metadata != nil && pbPkt.Metadata.Sip != nil && pbPkt.Metadata.Rtp == nil {
-						callID := pbPkt.Metadata.Sip.CallId
-						if callID != "" {
-							cacheKey := s.filterCacheKey(callID, pktInfo.Interface, voipLifetime)
-							if cacheKey != "" {
-								cachedCallIDs := s.cachedFilterIDsForCall(cacheKey)
-								s.storeCallSelection(cacheKey, composeFilterIDs(cachedCallIDs, directFilterIDs), pktInfo.Packet)
-							}
-						}
-					}
-				} else {
-					// No direct filter match. Allow packets belonging to an
-					// already-matched call through by inheriting the filter IDs
-					// cached when the call's INVITE matched. This covers:
-					//   - trailing RTP for the call (media never matches a SIP filter)
-					//   - in-dialog SIP (BYE, ACK, re-INVITE, ...) that does not
-					//     re-carry the matched identity. In IMS the matched identity
-					//     (e.g. P-Asserted-Identity) often appears only in the INVITE,
-					//     so a BYE would otherwise be dropped here and the call would
-					//     never be reported as ended downstream — it stays "Active"
-					//     forever in the TUI.
-					// Mirrors the hunter's IsCallMatched() termination forwarding.
-					// If still no filter IDs, drop the packet
-					if len(matchedFilterIDs) == 0 {
-						continue
-					}
-				}
-			}
-
-			// Set matched filter IDs for LI correlation
-			if len(matchedFilterIDs) > 0 {
-				pbPkt.MatchedFilterIds = matchedFilterIDs
-				pbPkt.DirectMatchedFilterIds = directMatchedFilterIDs
-				pbPkt.InheritedMatchedFilterIds = inheritedMatchedFilterIDs
-			}
-
-			// Add to batch
-			envelope, err := s.normalizeObservedLocalPacket(pbPkt, pktInfo)
-			if err != nil {
-				s.stats.AddDropped(1)
-				logger.Error("Failed to normalize local packet", "error", err)
-				continue
-			}
-			envelope.RADIUS = radiusObservation
-			if voipProc != nil && mediaResolution.Status == callregistry.MediaResolved && pbPkt.Metadata != nil && pbPkt.Metadata.Rtp != nil {
-				voipProc.RecordAttributedMedia(mediaResolution.CallID, pktInfo.Interface, mediaResolution.Lifetime)
-				captureInfo := pktInfo.Packet.Metadata().CaptureInfo
-				if captureInfo.Length == len(pktInfo.Packet.Data()) && captureInfo.CaptureLength == captureInfo.Length {
-					voipProc.RecordAttributedPacket(mediaResolution.CallID, pktInfo.Interface, mediaResolution.Lifetime, pktInfo.Packet.Data())
-				}
-			}
-			// A packet is forwarded only after it can be admitted to a batch.
-			s.appendEnvelope(envelope, nil, nil, s.smsSelectionCheck(pktInfo, voipLifetime))
+			s.processCapturedPacket(pktInfo, tcpAssembler)
 
 		case <-ticker.C:
 			s.expireSMS(time.Now())
@@ -1445,6 +1251,240 @@ func (s *LocalSource) batchingWorkerLoop(input <-chan capture.PacketInfo, receiv
 			s.sendBatch()
 		}
 	}
+}
+
+// processCapturedPacket owns one capture queue reference through synchronous processing.
+func (s *LocalSource) processCapturedPacket(pktInfo capture.PacketInfo, tcpAssembler TCPAssembler) {
+	defer pktInfo.ReleaseForwardingPayload()
+	if len(s.config.OfflineFiles) > 0 {
+		defer s.finitePayload.release()
+	}
+
+	if !s.hasPacketDemand() {
+		return
+	}
+
+	if learned, err := s.learnedPacket(pktInfo); err != nil {
+		s.stats.AddDropped(1)
+		logger.Debug("Local learned packet selection rejected", "error", err)
+		return
+	} else if learned != nil {
+		s.appendPolicyPacket(learned, nil)
+		return
+	}
+
+	// Route TCP packets to assembler if set (for TCP SIP reassembly)
+	// TCP packets will come back via tcpInjectionChan when SIP messages are complete
+	if tcpAssembler != nil && pktInfo.Packet != nil && pktInfo.Packet.TransportLayer() != nil {
+		if _, isTCP := pktInfo.Packet.TransportLayer().(*layers.TCP); isTCP {
+			handled := tcpAssembler.AssemblePacket(pktInfo)
+			if handled {
+				// TCP packet handled by assembler, don't process further
+				return
+			}
+		}
+	}
+
+	if handled, packet := s.policyPacket(pktInfo, nil); handled {
+		s.appendPolicyPacket(packet, nil)
+		return
+	}
+
+	s.mu.Lock()
+	filter := s.appFilter
+	voipProc := s.voipProcessor
+	dnsProc := s.dnsProcessor
+	selectionPolicy := s.selectionPolicy
+	s.mu.Unlock()
+	filterConfigured := filter != nil
+	radiusMatcher, _ := filter.(radius.ObservationMatcher)
+	radiusMatcher = radius.CombineMatchers(radiusMatcher, s.config.RADIUSMatcher)
+	radiusObservation := s.radiusProcessor.Process(pktInfo.Packet, pktInfo.LinkType, pktInfo.Interface, radiusMatcher)
+	if s.config.ProtocolMode == "radius" && radiusObservation == nil {
+		return
+	}
+	radiusSelected := radiusObservation != nil && (len(radiusObservation.Direct) > 0 || len(radiusObservation.Inherited) > 0)
+	if s.config.RADIUSMatcher != nil && !radiusSelected {
+		return
+	}
+
+	// Convert to protobuf format first
+	pbPkt, convertErr := convertPacketInfoChecked(pktInfo)
+	if convertErr != nil {
+		logger.Error("Convert captured packet original representation", "error", convertErr)
+		s.stats.AddDropped(1)
+		return
+	}
+	pbPkt.Metadata = protocolmeta.Enrich(pktInfo.Packet, pbPkt.Metadata, s.config.IncludeHTTPHeaders)
+
+	// Apply VoIP processing BEFORE filtering
+	// This ensures RTP packets associated with calls are detected
+	// before the application filter can drop them
+	// The VoIP processor already evaluates the application filter while
+	// detecting SIP, so reuse its verdict rather than matching again.
+	var isVoIPPacket bool
+	var voipCallID string
+	var voipLifetime callregistry.Lifetime
+	var mediaResolution callregistry.MediaResolution
+	var reuseVerdict, reuseMatched bool
+	var reuseIDs []string
+	if voipProc != nil {
+		if result := voipProc.ProcessPacketInfo(pktInfo); result != nil {
+			voipCallID = result.GetCallID()
+			voipLifetime = result.GetCallLifetime()
+			mediaResolution = result.GetMediaResolution()
+			reuseVerdict, reuseMatched, reuseIDs = result.FilterVerdict()
+			if result.IsVoIPPacket() {
+				pbPkt.Metadata = result.GetMetadata()
+				isVoIPPacket = true
+			}
+		}
+	}
+	if isVoIPPacket && pbPkt.Metadata != nil && pbPkt.Metadata.Rtp != nil && mediaResolution.Status != callregistry.MediaResolved {
+		s.stats.AddRTPResolution(mediaResolution.Status)
+		if mediaResolution.Status == callregistry.MediaAmbiguous {
+			s.warnAmbiguousOwnership(pktInfo.Packet)
+		}
+	}
+	// Apply DNS processing if enabled and not a VoIP packet
+	// DNS packets are not VoIP, so skip if already identified as VoIP
+	if dnsProc != nil && !isVoIPPacket {
+		if dnsMetadata := dnsProc.ProcessPacket(pktInfo.Packet); dnsMetadata != nil {
+			// Create metadata if nil, then set DNS field
+			if pbPkt.Metadata == nil {
+				pbPkt.Metadata = &data.PacketMetadata{}
+			}
+			pbPkt.Metadata.Dns = grpcadapter.DNSMetadataToProto(dnsMetadata)
+		}
+	}
+
+	// Apply application filter if set
+	// Both VoIP and non-VoIP packets are subject to filter drop decisions.
+	// Special case: RTP packets that don't directly match can pass if their
+	// CallID is in the callFilterCache (associated with a matched SIP call).
+	var matchedFilterIDs []string
+	var directMatchedFilterIDs []string
+	var inheritedMatchedFilterIDs []string
+	if filterConfigured && !isVoIPPacket {
+		// Non-VoIP: filter decides pass/drop
+		matched, filterIDs := reuseMatched, reuseIDs
+		if !reuseVerdict {
+			matched, filterIDs = filter.MatchPacketWithIDs(pktInfo.Packet)
+		}
+		if !matched && !radiusSelected {
+			return
+		}
+		matchedFilterIDs = filterIDs
+		directMatchedFilterIDs = composeFilterIDs(filterIDs, nil)
+	} else if filterConfigured && isVoIPPacket {
+		// Classified media is restricted to packet-level filters. SIP can
+		// reuse the processor verdict; conservative start-line recognition
+		// handles VoIP results lacking protocol metadata.
+		var matched bool
+		var directFilterIDs []string
+		switch {
+		case pbPkt.Metadata != nil && pbPkt.Metadata.Rtp != nil:
+			matched, directFilterIDs = filter.MatchPacketLevelWithIDs(pktInfo.Packet)
+		case pbPkt.Metadata != nil && pbPkt.Metadata.Sip != nil && reuseVerdict:
+			matched, directFilterIDs = reuseMatched, reuseIDs
+		case pbPkt.Metadata != nil && pbPkt.Metadata.Sip != nil:
+			matched, directFilterIDs = filter.MatchPacketWithIDs(pktInfo.Packet)
+		case hasCredibleSIPStartLine(pktInfo.Packet):
+			matched, directFilterIDs = filter.MatchPacketWithIDs(pktInfo.Packet)
+		default:
+			matched, directFilterIDs = filter.MatchPacketLevelWithIDs(pktInfo.Packet)
+		}
+
+		isMedia := pbPkt.Metadata != nil && pbPkt.Metadata.Rtp != nil
+		if isMedia {
+			// RTP may inherit identity selection only after exact-endpoint
+			// resolution proves one authoritative owner. In particular, do
+			// not reconstruct ownership from metadata or candidate lists.
+			if mediaResolution.Status == callregistry.MediaResolved {
+				voipCallID = mediaResolution.CallID
+			} else {
+				voipCallID = ""
+				s.stats.AddIdentityInheritanceSuppressed()
+			}
+		} else if pbPkt.Metadata != nil && pbPkt.Metadata.Sip != nil && voipCallID == "" {
+			voipCallID = pbPkt.Metadata.Sip.CallId
+		}
+		inheritedFilterIDs := s.cachedFilterIDsForCall(s.filterCacheKey(voipCallID, pktInfo.Interface, voipLifetime))
+		selected := selectionPolicy.Select(callregistry.SelectionInput{
+			FilterConfigured:   filterConfigured,
+			DirectMatch:        matched,
+			PreviouslySelected: len(inheritedFilterIDs) > 0,
+		})
+		if !selected {
+			return
+		}
+		matchedFilterIDs = composeFilterIDs(directFilterIDs, inheritedFilterIDs)
+		directMatchedFilterIDs = composeFilterIDs(directFilterIDs, nil)
+		inheritedMatchedFilterIDs = composeFilterIDs(inheritedFilterIDs, nil)
+		if matched {
+
+			// For SIP packets that match, cache CallID → filterIDs
+			// so RTP packets (same CallID) can inherit the filter IDs
+			if len(directFilterIDs) > 0 && pbPkt.Metadata != nil && pbPkt.Metadata.Sip != nil && pbPkt.Metadata.Rtp == nil {
+				callID := pbPkt.Metadata.Sip.CallId
+				if callID != "" {
+					cacheKey := s.filterCacheKey(callID, pktInfo.Interface, voipLifetime)
+					if cacheKey != "" {
+						cachedCallIDs := s.cachedFilterIDsForCall(cacheKey)
+						s.storeCallSelection(cacheKey, composeFilterIDs(cachedCallIDs, directFilterIDs), pktInfo.Packet)
+					}
+				}
+			}
+		} else {
+			// No direct filter match. Allow packets belonging to an
+			// already-matched call through by inheriting the filter IDs
+			// cached when the call's INVITE matched. This covers:
+			//   - trailing RTP for the call (media never matches a SIP filter)
+			//   - in-dialog SIP (BYE, ACK, re-INVITE, ...) that does not
+			//     re-carry the matched identity. In IMS the matched identity
+			//     (e.g. P-Asserted-Identity) often appears only in the INVITE,
+			//     so a BYE would otherwise be dropped here and the call would
+			//     never be reported as ended downstream — it stays "Active"
+			//     forever in the TUI.
+			// Mirrors the hunter's IsCallMatched() termination forwarding.
+			// If still no filter IDs, drop the packet
+			if len(matchedFilterIDs) == 0 {
+				return
+			}
+		}
+	}
+
+	// Set matched filter IDs for LI correlation
+	if len(matchedFilterIDs) > 0 {
+		pbPkt.MatchedFilterIds = matchedFilterIDs
+		pbPkt.DirectMatchedFilterIds = directMatchedFilterIDs
+		pbPkt.InheritedMatchedFilterIds = inheritedMatchedFilterIDs
+	}
+
+	// Add to batch
+	envelope, err := s.normalizeObservedLocalPacket(pbPkt, pktInfo)
+	if err != nil {
+		s.stats.AddDropped(1)
+		logger.Error("Failed to normalize local packet", "error", err)
+		return
+	}
+	envelope.RADIUS = radiusObservation
+	if radiusObservation != nil && bytes.Equal(radiusObservation.Packet, envelope.Data) {
+		// The capture processor returns a private observation. Its immutable full
+		// packet view can share the already owned native array; transaction/parser
+		// retention remains independently cloned and bounded.
+		envelope.RADIUS.Packet = envelope.Data
+	}
+	if voipProc != nil && mediaResolution.Status == callregistry.MediaResolved && pbPkt.Metadata != nil && pbPkt.Metadata.Rtp != nil {
+		voipProc.RecordAttributedMedia(mediaResolution.CallID, pktInfo.Interface, mediaResolution.Lifetime)
+		captureInfo := pktInfo.Packet.Metadata().CaptureInfo
+		if captureInfo.Length == len(pktInfo.Packet.Data()) && captureInfo.CaptureLength == captureInfo.Length {
+			voipProc.RecordAttributedPacket(mediaResolution.CallID, pktInfo.Interface, mediaResolution.Lifetime, pktInfo.Packet.Data())
+		}
+	}
+	// A packet is forwarded only after it can be admitted to a batch.
+	s.appendEnvelope(envelope, nil, nil, s.smsSelectionCheck(pktInfo, voipLifetime))
+
 }
 
 // sendBatch sends the current batch to the batches channel.
@@ -1486,6 +1526,7 @@ func (s *LocalSource) publishBatch() func() {
 		HistoricalReplay:    finite,
 		SourceID:            s.SourceID(),
 		Envelopes:           s.currentBatch,
+		forwardingPayloads:  append([]*pipeline.PacketEnvelope(nil), s.currentBatch...),
 		Sequence:            s.batchSeq,
 		TimestampNs:         batchTime.UnixNano(),
 		Stats: &data.BatchStats{
@@ -1522,13 +1563,14 @@ func (s *LocalSource) publishBatch() func() {
 		for _, envelope := range batch.Envelopes {
 			if check := policyChecks[envelope]; check != nil && !check(envelope) {
 				s.stats.AddDropped(1)
+				envelope.ReleaseForwardingPayload()
 				continue
 			}
 			retained = append(retained, envelope)
 		}
 		batch.Envelopes = retained
 		if len(retained) == 0 {
-			return batch.RunAfterProcess
+			return func() { batch.ReleaseForwardingPayloads(); batch.RunAfterProcess() }
 		}
 	}
 
@@ -1538,7 +1580,7 @@ func (s *LocalSource) publishBatch() func() {
 			return nil
 		case <-s.ctx.Done():
 			s.stats.AddRetirementDiscards(uint64(len(batch.Envelopes)))
-			return batch.RunAfterProcess
+			return func() { batch.ReleaseForwardingPayloads(); batch.RunAfterProcess() }
 		}
 	}
 
@@ -1552,7 +1594,7 @@ func (s *LocalSource) publishBatch() func() {
 		logger.Warn("LocalSource batch buffer full, dropping batch",
 			"sequence", batch.Sequence,
 			"packets", len(batch.Envelopes))
-		return batch.RunAfterProcess
+		return func() { batch.ReleaseForwardingPayloads(); batch.RunAfterProcess() }
 	}
 	return nil
 }
@@ -1567,22 +1609,11 @@ func (s *LocalSource) normalizeLocalPacket(packet *data.CapturedPacket) (*pipeli
 // normalizeObservedLocalPacket retains local facts across the protobuf-backed
 // metadata normalization step. These facts are not serialized by that adapter.
 func (s *LocalSource) normalizeObservedLocalPacket(packet *data.CapturedPacket, info capture.PacketInfo) (*pipeline.PacketEnvelope, error) {
+	kind := pipeline.SourceLiveCapture
 	if len(s.config.OfflineFiles) > 0 {
-		return s.normalizeOfflinePacket(packet, info)
+		kind = pipeline.SourcePCAPReplay
 	}
-	envelope, err := s.normalizeLocalPacket(packet)
-	if err != nil {
-		return nil, err
-	}
-	envelope.Source.ObservationScope = info.ObservationScope
-	if !envelope.Source.ObservationScope.Available() {
-		envelope.Source.ObservationScope = capture.PacketObservationScope(info.Packet)
-	}
-	envelope.Source.InputFile = info.SourcePath
-	envelope.Source.ArgumentIndex = info.SourceIndex
-	envelope.Source.LogicalSequence = info.SourceSequence
-	envelope.Source.PacketProvenance = info.Provenance
-	return envelope, nil
+	return s.normalizeObservedPacket(packet, info, kind)
 }
 
 // Batches returns the channel that receives packet batches.

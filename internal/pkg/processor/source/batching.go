@@ -2,7 +2,11 @@ package source
 
 import (
 	"bytes"
+	"context"
+	"errors"
+	"fmt"
 
+	"github.com/endorses/lippycat/internal/pkg/payloadbudget"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 )
 
@@ -10,6 +14,40 @@ import (
 // Empty policy is a distinct ordinary group; it cannot inherit a neighboring
 // learned packet's signed capture snapshot.
 func (s *LocalSource) appendEnvelopeDirect(envelope *pipeline.PacketEnvelope, policy []byte, after func(), check func(*pipeline.PacketEnvelope) bool) {
+	if envelope == nil {
+		if after != nil {
+			after()
+		}
+		return
+	}
+	err := envelope.ReserveForwardingPayload(s.forwardingPayloadPool)
+	if errors.Is(err, payloadbudget.ErrFull) && len(s.config.OfflineFiles) > 0 {
+		err = s.waitFiniteForwardingPayload(envelope)
+	}
+	if err != nil {
+		if len(s.config.OfflineFiles) > 0 {
+			if !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+				s.finitePayloadFailed.Store(true)
+				s.recordOfflineError(fmt.Errorf("finite forwarding payload admission: %w", err))
+				// Accepted predecessors remain deliverable even when they have not
+				// reached the batch-size/timeout threshold. Publish before inducing
+				// cancellation, outside batch and policy locks; external cancellation
+				// still interrupts a blocked finite publication.
+				s.sendBatch()
+				if s.cancel != nil {
+					s.cancel()
+				}
+			} else {
+				s.stats.AddRetirementDiscards(1)
+			}
+		} else {
+			s.stats.AddDropped(1)
+		}
+		if after != nil {
+			after()
+		}
+		return
+	}
 	s.stats.AddForwarded(uint64(len(envelope.Data)))
 	var completions []func()
 	s.policyBatchMu.Lock()
@@ -37,6 +75,7 @@ func (s *LocalSource) appendEnvelopeDirect(envelope *pipeline.PacketEnvelope, po
 	count := len(s.currentBatch)
 	s.batchMu.Unlock()
 	s.policyBatchMu.Unlock()
+	s.finitePayload.notify()
 	for _, complete := range completions {
 		complete()
 	}

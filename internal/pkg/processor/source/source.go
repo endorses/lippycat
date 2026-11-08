@@ -94,12 +94,15 @@ type PacketBatch struct {
 	// AfterProcess contains local-only lifecycle transitions that must run only
 	// after every packet in the batch has traversed the processor pipeline. It
 	// is intentionally absent from the wire representation.
-	AfterProcess []func()
+	AfterProcess             []func()
+	forwardingPayloads       []*pipeline.PacketEnvelope
+	forwardingPayloadRelease sync.Once
 }
 
 // RunAfterProcess runs and clears local lifecycle callbacks. Clearing first
 // makes retries or duplicate cleanup paths harmless.
 func (b *PacketBatch) RunAfterProcess() {
+	b.ReleaseForwardingPayloads()
 	callbacks := b.AfterProcess
 	b.AfterProcess = nil
 	for _, callback := range callbacks {
@@ -107,6 +110,24 @@ func (b *PacketBatch) RunAfterProcess() {
 			callback()
 		}
 	}
+}
+
+// ReleaseForwardingPayloads ends local queue ownership independently of lifecycle
+// acknowledgements. Abandoned drain markers must never run AfterProcess.
+func (b *PacketBatch) ReleaseForwardingPayloads() {
+	if b == nil {
+		return
+	}
+	b.forwardingPayloadRelease.Do(func() {
+		owned := b.forwardingPayloads
+		if owned == nil {
+			owned = b.Envelopes
+		}
+		for _, packet := range owned {
+			packet.ReleaseForwardingPayload()
+		}
+		b.forwardingPayloads = nil
+	})
 }
 
 // Stats contains packet source statistics.

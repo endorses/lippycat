@@ -152,6 +152,7 @@ func sipMetadataForLI(pkt *data.CapturedPacket) *types.VoIPMetadata {
 func (p *Processor) processBatch(batch *source.PacketBatch) {
 	// Complete local lifecycle transitions after the processing attempt on every
 	// exit path, including normalization/encoding failures.
+	defer batch.ReleaseForwardingPayloads()
 	defer batch.RunAfterProcess()
 	if p.filterProcessingBlocked() {
 		return

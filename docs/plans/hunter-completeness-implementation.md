@@ -196,6 +196,7 @@ Primary files: [root variants](../../cmd/root_hunter.go),
 - [x] Resolve all six raw-packet spool resource settings from canonical environment, normalized selected-file and existing defaults; reject malformed explicit values and inapplicable best-effort controls before persistent ownership while retaining capture/security validation priority.
 - [x] Resolve all 21 existing shared hunter inventory, DHCP/NTP, SSH and DNS analysis controls through strict CLI/canonical environment/selected YAML/default selection; preserve empty CIDR semantics, reject conflicting dedicated DNS ports and validate an owned policy before debug setup.
 - [x] Resolve the independent hunter forwarding queue payload budget as positive canonical environment/YAML bytes before startup effects, preserving typed omission and the existing capture-input scope.
+- [x] Resolve `tap.forwarding_payload_bytes` and its exact environment spelling as a positive uint64 before runtime effects, with environment precedence, typed-zero default and no dedicated flag.
 - [x] Reject negative event-spool age in direct hunter construction and spool opening before persistent ownership or filesystem effects; preserve existing zero, deadline and recovery semantics.
 - [x] Resolve hunter event-spool byte capacity as an unsigned 64-bit count through explicit CLI, canonical environment, normalized selected file and the 1 GiB default; preserve explicit zero unlimited and reject malformed selected values before debug, store or capture startup.
 - [x] Resolve common hunter capture/ESP, disk overflow, event fallback, debug access and DNS-notice/inventory/SSH switches as strict booleans with explicit-false precedence and typed runtime projection; preserve their established defaults and make inherited disk overflow functional in each protocol hunter.
@@ -692,6 +693,7 @@ configuration increment. The broader structured rejection-reason row remains ope
 - [x] Add shared retained-input byte admission and the regular-lane share while preserving separate packet capacities, SIP-first service, fallback counters and TCP predecessor ordering.
 - [ ] Bound merger/output/collector payload explicitly and release reservations exactly once through success, fallback, overflow, transfer, cancellation and forced shutdown. Count shared allocations once.
 - [x] Bound hunter queue-owned packet arrays through input overlap, merger/output, synchronous collector, incomplete/reconnect-persistent batches, ordinary sender and overflow handoff; count overlapping storage once and release through refusal, policy trimming, transfer, cancellation and final retirement. Keep native tap parity and independently retained parser/metadata scopes open in the parent requirement.
+- [x] Extend shared queue payload ownership to native tap capture, detection workers, current/published batches and synchronous processor handoff; preserve native metadata/evidence behavior and separate release from processing acknowledgements, with finite backpressure and explicit impossible-coexistence errors.
 - [x] Make SIP promotion capacity, idle time, port hints and packet-local partial-prefix hints configurable. Use complete-prefix default, deterministic least-active eviction with insertion tie-break and scoped bidirectional keys.
 - [x] Handle initial SYN versus SYN-ACK, FIN/RST and expiry-before-refresh correctly. Keep hinting independent of application reassembly and refresh only on qualifying traffic.
 - [x] Harden IPv4: compare duplicate/overlapping bytes, invalidate conflicts, preserve the zero-offset header, validate non-final alignment and terminal bounds, expire before use and default to rejecting incoming work at quota.
@@ -937,6 +939,7 @@ Primary modules: [hunter source manager](../../internal/pkg/hunter/capture/manag
 - [x] Select bounded PCAP/PCAPNG parsers after exactly one outer gzip layer for direct and registry-backed inputs; qualify concatenated stream members, checksum/size/trailer failures, trailing garbage, nested-compression rejection and indexed cleanup without a partial base.
 - [x] Validate classic PCAP fractional timestamp ranges, checked PCAPNG tick/offset conversion and nonzero interface snaplen before accepting records; preserve valid wide seconds/nanoseconds timestamps and prior streaming records on later input failure. File snaplen must not trigger whole-file allocation.
 - [ ] Preserve file argument/section/interface/record identity and original timestamps. Mark timestamp-less records synthetic using the current high-water time or zero before the first timed record.
+- [x] Synthesize effective timestamps for explicitly timestamp-less source-order PCAPNG records from the shared pass high-water, while retaining physical missing timestamps and explicit provenance; cover both byte orders, backward timed records, argument boundaries and fresh-pass reset.
 - [ ] Apply high-water expiry before each valid record; backward timestamps cannot revive state. New passes revalidate inputs, get new capture epochs and reset fragments/TCP/detector/promotions/media/SMS/mail analysis without renewing authorization.
 - [ ] Implement unpaced backpressure without capture-loss accounting and optional cancellable timestamp pacing; connection waits do not advance the replay clock.
 - [x] Provide per-call cancellable packet-buffer admission across lane serialization and capacity waits; keep accepted-tail draining separate from input closure, preserve TCP/SIP lane order and expose paused/closed admission without manufacturing overflow loss.
@@ -8084,3 +8087,112 @@ budget guidance was reviewed in the rendered English, Catalan and German
 editions. CUDA execution is not claimed. No dependency or wire revision changes
 are introduced. Both unrelated event-schema drafts remain untouched and excluded
 from this implementation commit. Current checklist: 169 checked and 127 open.
+
+
+### Native tap queue payload compatibility decision
+
+Extend the existing hunter queue-ownership model to the native local source.
+Introduce functional `tap.forwarding_payload_bytes` and exact
+`LIPPYCAT_TAP_FORWARDING_PAYLOAD_BYTES`, with environment preceding selected YAML,
+positive decimal uint64 values and no new flag. Explicit zero/null/malformed
+values fail before runtime effects; typed zero retains the 64 MiB resource
+default. The independent input-only `tap.capture_payload_bytes` limit remains.
+One local-source-lifetime pool must cover admitted capture input, merger/output,
+detection worker queues, synchronous collection, current batch, published local
+batches and processing handoff, deduplicating shared original/analysis arrays.
+Release through rejected selection, queue refusal, cancellation, processor
+completion and final joined cleanup. Preserve lifecycle completion semantics:
+abandoning work cannot acknowledge a processing barrier. Parser retention,
+processor-owned downstream outputs, metadata and encoding scratch remain
+independently owned; this resource limit is not a process RSS acceptance gate.
+No wire, storage or schema format change is required.
+
+
+### Timestamp-less source-order replay compatibility decision
+
+Finite source-order offline capture synthesizes an effective analysis timestamp
+for PCAPNG records explicitly marked `TimestampMissing`, using the pass
+capture-time high-water or Go zero time before any timed record. `OriginalCapture`
+and original packet-view capture metadata retain the physical missing timestamp;
+`Context.TimestampMissing` remains the explicit synthetic-time provenance marker.
+Timed zero and backward timestamps remain original facts and are never inferred
+missing. Shared pass time spans file arguments and resets on a fresh pass.
+Timestamp-ordered/indexed reader behavior is unchanged. No wire or storage schema
+change is required.
+
+
+Finite tap queue admission must not wait on a raw backlog that only the waiting
+semantic worker can consume. Use one end-to-end raw-record permit, retained from
+raw admission through synchronous consumption. Flush partial selected batches
+before byte waits. Re-evaluate the union of a dependent output and the currently
+pinned raw record whenever that owner changes. If those simultaneously retained
+arrays cannot fit the configured allowance, terminate the finite source with an
+explicit resource error and publish its previously selected partial batch before induced cancellation, preserving that prefix, rather
+than hanging or silently counting temporary pressure as capture loss. Live
+admission retains bounded refusal behavior. This scheduling change introduces
+no additional allowance, arbitrary headroom partition or minimum setting.
+Native local normalization retains immutable packet storage and metadata without
+round-tripping packet arrays through transport protobufs; queue-only RADIUS packet
+storage may alias that immutable view while parser-owned observations remain
+independent.
+
+
+### Verified native queue ownership and synthetic-time increment
+
+The native local source now owns one forwarding payload pool across its capture
+buffer generations, detection worker channels, synchronous raw consumers,
+incomplete batches, published batches and dequeued processor handoff. Processing
+completion releases a captured ownership list even when policy trimming removes
+visible envelopes. Cancellation retires queued ownership separately from lifecycle
+callbacks; already dequeued consumers retain their leases. Successful EOF leaves
+published ownership attached to batches until their consumer finishes. Closed
+channel and repeated cleanup paths terminate without falsely acknowledging an
+abandoned processing barrier.
+
+Finite input keeps one admitted raw record through synchronous consumption.
+Pending raw admission is not published as a pinned owner before its real byte
+reservation. Derived admission measures the actual canonical extents retained by
+the live raw lease, including redirected expanded roots, and rechecks after owner
+changes. Pool-release and completed-append notifications prevent missed partial
+flushes without relying on a batch timer. An impossible simultaneous raw/derived
+extent returns a terminal resource error; previously selected partial batches are
+published before induced cancellation. Transient capacity waits add no capture
+loss. Native normalization preserves immutable array sharing, exact source facts,
+owned learned evidence and TLS annotations, nonterminal metadata suppression and
+RADIUS validation/authority separation.
+
+The source-order PCAPNG cursor now gives explicitly timestamp-less records an
+effective per-pass high-water timestamp, or zero before the first timed record.
+Physical original capture metadata stays missing, with its explicit provenance
+marker. Tests distinguish actual timed zero from missing time, cover both byte
+orders, backward timed records, cross-argument carry and fresh-pass reset. Sorted
+and indexed reader behavior remains unchanged.
+
+The broad merger/output/collector and producer-wide accounting requirements stay
+open: independently retained decoder/parser state and temporary protobuf carrier
+arrays still need their aggregate ownership completed. The new native queue leaf
+credits retained queue backing arrays only, without claiming all-owner or process
+RSS bounds. Fragment contributor preservation and the wider replay requirements
+also remain open.
+
+
+Qualification: `make test build-matrix verify-no-li` passes with a HEAD overlay
+for the two unrelated event-schema working drafts. Supported non-CUDA binaries
+build, all supported package partitions compile and vet, and the non-LI exclusion
+check passes against its LI reference. Full affected race checks pass for capture,
+processor, native source, pipeline/adapters, payload accounting and tap commands.
+Final source/pipeline/pool checks include the partial-prefix correction; its
+resource-error regression passes 30 race-enabled repeats. Canonical-root union,
+holder changes and delayed collector publication also pass 30 repeated race
+checks. Strict tap configuration and the actual native source/processor/PCAP test
+pass ten race-enabled repetitions. The latter uses one packet of byte capacity,
+four input records, a large batch and a one-hour timer, and verifies exact output
+bytes/timestamps, zero drops and zero final queue reservations. Missing-time replay
+regressions pass 20 repeated race checks in both byte orders.
+
+`make manual-check manual` passes: all 6323 current messages are translated in
+Catalan and German. Rendered English, Catalan and German queue configuration,
+resource-error and synthetic-time guidance is reviewed. No dependency, wire or
+storage revision changes are introduced; CUDA execution is not claimed. The two
+unrelated event-schema drafts are unchanged and excluded from this commit.
+Current checklist: 172 checked and 127 open.

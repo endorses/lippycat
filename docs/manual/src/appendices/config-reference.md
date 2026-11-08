@@ -843,6 +843,7 @@ Tap combines local capture with processor capabilities. See [Standalone Mode wit
 | `tap.bpf_filter`               | string   | `""`      | BPF filter expression.                                                                                    |
 | `tap.buffer_size`              | integer  | `10000`   | Internal packet buffer size.                                                                              |
 | `tap.capture_payload_bytes` | uint64 | `67108864` | Positive retained capture input payload bytes, shared across all sources. Regular share is `floor(3 × total / 4)`; SIP uses the whole pool. Does not bound output, collectors or process RSS. |
+| `tap.forwarding_payload_bytes` | uint64 | `67108864` | Positive local-source queued payload bytes through capture, detection, batch publication and synchronous processor handoff; independent parser buffers and downstream output queues are excluded. |
 | `tap.sip_buffer_size`          | integer  | `0`       | SIP priority-lane capacity; `0` automatically matches `tap.buffer_size`.                                  |
 | `tap.batch_size`               | integer  | `100`     | Packet batch size for internal processing.                                                                |
 | `tap.batch_timeout_ms`         | integer  | `100`     | Batch timeout in milliseconds.                                                                            |

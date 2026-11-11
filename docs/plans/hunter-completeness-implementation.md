@@ -8449,3 +8449,59 @@ schema drafts, which remain untouched and excluded from this increment. No wire,
 storage-format or dependency changes are introduced. CUDA execution was not
 available. The plan now has 178 checked rows and 125 open rows; broad accounting
 and clock work described above remains open.
+
+
+### Native SMTP parser reservation compatibility decision
+
+Native hunter SMTP parser directions will reserve derived parser storage from
+their existing `MailBufferStore` before allocating it. The current aggregate,
+session and content allowances retain their values; line scratch, persistent
+envelope/header/recipient state, folded-header replacement, body-preview backing
+and completion handoff coexistence will consume those existing allowances.
+Consequently a native session may refuse earlier than before rather than retain
+uncharged parser allocations. Refusal follows the existing generation failure
+path and must not publish partially admitted metadata. Release occurs after the
+last synchronous callback and on reset, EOF, cancellation or integrity fencing.
+Generic SMTP helper construction keeps its existing behavior; tap/general event
+SMTP uses a separate parser and remains an explicit accounting gap. This slice
+introduces no new configuration, wire format, storage format or performance gate.
+
+
+### Native SMTP parser accounting increment
+
+Native hunter SMTP directions now acquire parser reservations from their existing
+mail-store owner before constructing a parser. Persistent envelope/header strings
+and recipient arrays are detached from raw line backing. Reader line building,
+parse workspace, folded-header replacement, explicit body-preview capacities and
+completion conversion are preflighted, retaining old/new replacement storage and
+synchronous callback storage together. Fixed regular-expression programs are
+shared immutable parser configuration rather than compiled separately per stream.
+Standalone helpers keep their established nil-quota behavior; native construction
+requires an admitted reservation. Existing generation failure and joined worker
+cleanup handle refused allocation without authorizing a partial message.
+
+The general event SMTP parser, other mail protocols, cross-protocol producer
+accounting and the remaining broad contributor/parser rows remain open. This
+increment does not claim that the mail-store byte ledger bounds process RSS.
+
+
+Focused qualification: concurrent incomplete recipient, folded-header, parsed
+header and body states share one real mail-store aggregate allowance. Exact
+aggregate exhaustion refuses one parser without evicting its sibling; EOF and
+cancellation release retained state. Native processor input verifies preview
+refusal without message publication, and native conflicting-overlap input keeps
+an admitted callback's reservations until it returns before releasing the fenced
+parser. These focused tests passed three race repetitions. Pure helper tests
+verify replacement headroom, startup refusal, checked growth, metadata detachment
+and UTF-8 preview parity. The full email package passed under the race detector
+with `all,li` tags after final production changes. Manual checks and every language
+build pass, with all 6,328 current messages translated in each Catalan and German
+catalog; the affected rendered paragraphs were reviewed. No broad checklist row
+is newly checked on the basis of this native-only SMTP increment.
+
+Final repository qualification: `make test build-matrix verify-no-li` passes,
+including the full integration and LI test suites, supported non-CUDA binaries,
+compile-test partitions and vet. Validation used HEAD overlays for the unrelated
+local event-schema drafts, which remain untouched. CUDA execution was unavailable.
+No dependencies, wire formats or storage formats changed. Checklist totals remain
+178 checked and 125 open; the broad remaining requirements retain their scope.

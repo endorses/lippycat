@@ -27,12 +27,19 @@ type Parser struct {
 	subjectReg   *regexp.Regexp
 }
 
+// Regex programs are immutable configuration shared safely across parser workers.
+var (
+	smtpEmailRegex     = regexp.MustCompile(`<([^>]+)>`)
+	smtpMessageIDRegex = regexp.MustCompile(`(?i)^Message-ID:\s*<?([^>\s]+)>?`)
+	smtpSubjectRegex   = regexp.MustCompile(`(?i)^Subject:\s*(.+)`)
+)
+
 // NewParser creates a new SMTP parser.
 func NewParser() *Parser {
 	return &Parser{
-		emailRegex:   regexp.MustCompile(`<([^>]+)>`),
-		messageIDReg: regexp.MustCompile(`(?i)^Message-ID:\s*<?([^>\s]+)>?`),
-		subjectReg:   regexp.MustCompile(`(?i)^Subject:\s*(.+)`),
+		emailRegex:   smtpEmailRegex,
+		messageIDReg: smtpMessageIDRegex,
+		subjectReg:   smtpSubjectRegex,
 	}
 }
 

@@ -16,15 +16,16 @@ import (
 
 // smtpStreamFactory manages TCP stream creation for SMTP.
 type smtpStreamFactory struct {
-	ctx              context.Context
-	cancel           context.CancelFunc
-	activeGoroutines int64
-	maxGoroutines    int
-	handler          SMTPMessageHandler
-	cleanupTicker    *time.Ticker
-	allWorkers       sync.WaitGroup
-	workers          *emailWorkerLifecycle
-	maxPendingBytes  int
+	ctx                     context.Context
+	cancel                  context.CancelFunc
+	activeGoroutines        int64
+	maxGoroutines           int
+	handler                 SMTPMessageHandler
+	cleanupTicker           *time.Ticker
+	allWorkers              sync.WaitGroup
+	workers                 *emailWorkerLifecycle
+	maxPendingBytes         int
+	parserRetentionRequired bool
 
 	// Track server ports to determine direction
 	serverPorts map[uint16]bool

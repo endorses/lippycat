@@ -393,9 +393,17 @@ func (f *hunterMailFactory) New(_ gopacket.Flow, _ gopacket.Flow, _ *layers.TCP,
 				break
 			}
 		}
-		facade := &smtpStreamFactory{handler: &hunterMailCompletionHandler{generation: generation}, captureBody: f.config.CaptureBody, maxBodySize: f.config.MaxBodySize, maxPendingBytes: f.config.MaxPendingBytes}
-		parser := createSMTPStream(reader, ctx, facade, net, ports.Reverse(), server, createSessionID(network, transport))
-		parser.session = generation.smtp
+		var parser *SMTPStream
+		if admitted {
+			quota := p.store.ReserveMetadata(session, 0)
+			if retained := newSMTPParserRetention(quota); retained != nil {
+				facade := &smtpStreamFactory{handler: &hunterMailCompletionHandler{generation: generation}, captureBody: f.config.CaptureBody, maxBodySize: f.config.MaxBodySize, maxPendingBytes: f.config.MaxPendingBytes, parserRetentionRequired: true}
+				// Native callbacks use the already-owned exact session generation;
+				// they never consume the legacy formatted tuple identifier.
+				parser = createSMTPStream(reader, ctx, facade, net, ports.Reverse(), server, "")
+				parser.retention, parser.session = retained, generation.smtp
+			}
+		}
 		return func() {
 			if !admitted {
 				return
@@ -419,6 +427,10 @@ func (f *hunterMailFactory) New(_ gopacket.Flow, _ gopacket.Flow, _ *layers.TCP,
 					cancel()
 				}
 			}()
+			if parser == nil {
+				p.store.Abort(session, "metadata_limit")
+				return
+			}
 			result = parser.run()
 			if result != smtpRunEOF && result != smtpRunOpaque {
 				return

@@ -88,6 +88,7 @@ type SMTPStream struct {
 	bodyTruncated  bool                 // Body exceeded max size
 	inBodyMode     bool                 // True when past headers in DATA
 	headerMetadata *types.EmailMetadata // Parsed header metadata (before body)
+	retention      *smtpParserRetention // Required for native hunter parser allocations.
 }
 
 // SMTP uses the shared bounded, cancellation-aware mail reader.
@@ -106,6 +107,9 @@ func (s *SMTPStream) pendingLimit() int {
 
 func (s *SMTPStream) resetTransaction() {
 	s.envelope = types.EmailMetadata{}
+	if s.retention != nil {
+		s.retention.drop(&s.retention.envelope)
+	}
 	s.pendingBytes = 0
 	s.pending = false
 	s.resetData()
@@ -119,6 +123,10 @@ func (s *SMTPStream) resetData() {
 	s.dataEnd = 0
 	s.foldedHeader = ""
 	s.headerMetadata = nil
+	if s.retention != nil {
+		s.retention.drop(&s.retention.folded)
+		s.retention.drop(&s.retention.header)
+	}
 	s.resetBodyCapture()
 }
 
@@ -161,7 +169,17 @@ func (s *SMTPStream) stoppedResult() smtpRunResult {
 }
 
 func (s *SMTPStream) run() (result smtpRunResult) {
+	if s.factory != nil && s.factory.parserRetentionRequired && s.retention == nil {
+		if handler, ok := s.factory.handler.(smtpStreamFailureHandler); ok {
+			handler.HandleSMTPFailure()
+		}
+		if err := s.reader.Close(); err != nil {
+			logger.Error("Close refused SMTP parser reader", "error", err)
+		}
+		return smtpRunFailed
+	}
 	s.safeReader = newSafeSMTPReader(s.reader, s.ctx)
+	s.safeReader.smtpRetention = s.retention
 	defer func() {
 		if result == smtpRunFailed {
 			if s.safeReader.ownership != nil {
@@ -178,6 +196,14 @@ func (s *SMTPStream) run() (result smtpRunResult) {
 		}
 		s.safeReader.close()
 		s.resetTransaction()
+		if s.retention != nil {
+			// Detach the reader's 4096-byte bufio backing and native facade
+			// before releasing startup ownership. The outer worker may still
+			// be publishing its final original graph after run returns.
+			s.safeReader, s.reader, s.factory, s.parser, s.session = nil, nil, nil, nil, nil
+			s.sessionID = ""
+		}
+		s.retention.close()
 	}()
 	if s.session != nil {
 		if reader, ok := s.reader.(*capture.TCPStreamReader); ok {
@@ -185,6 +211,7 @@ func (s *SMTPStream) run() (result smtpRunResult) {
 		}
 	}
 	for {
+		s.retention.nextLine()
 		if s.ctx.Err() != nil {
 			return smtpRunCanceled
 		}
@@ -229,7 +256,9 @@ func (s *SMTPStream) run() (result smtpRunResult) {
 				return s.stoppedResult()
 			}
 			if line == "." {
-				s.flushFoldedHeader()
+				if !s.flushFoldedHeader() {
+					return s.stoppedResult()
+				}
 				if s.session != nil && !s.session.waitData(s.ctx, s.dataEnd) {
 					s.session.finishData(s.dataEnd)
 					s.safeReader.discardThrough(s.safeReader.consumed)
@@ -251,17 +280,22 @@ func (s *SMTPStream) run() (result smtpRunResult) {
 					return s.stoppedResult()
 				}
 			} else if line == "" {
-				s.flushFoldedHeader()
+				if !s.flushFoldedHeader() {
+					return s.stoppedResult()
+				}
 				s.inBodyMode = true
 			} else {
 				if strings.HasPrefix(line, "..") {
 					line = line[1:]
 				}
 				if strings.HasPrefix(line, " ") || strings.HasPrefix(line, "\t") {
-					s.foldedHeader += " " + strings.TrimSpace(line)
+					if !s.setFolded(line, true) {
+						return s.stoppedResult()
+					}
 				} else {
-					s.flushFoldedHeader()
-					s.foldedHeader = line
+					if !s.flushFoldedHeader() || !s.setFolded(line, false) {
+						return s.stoppedResult()
+					}
 				}
 			}
 			continue
@@ -270,6 +304,9 @@ func (s *SMTPStream) run() (result smtpRunResult) {
 		if !s.isFromServer && s.session != nil && s.session.continuation(s.safeReader.consumed) {
 			s.safeReader.releaseRange(begin, s.safeReader.consumed)
 			continue
+		}
+		if !s.parserWork(len(line)) {
+			return s.stoppedResult()
 		}
 		metadata := &types.EmailMetadata{}
 		if !s.parser.ParseLine(line, metadata, s.isFromServer) {
@@ -283,10 +320,14 @@ func (s *SMTPStream) run() (result smtpRunResult) {
 			case "MAIL":
 				s.resetTransaction()
 				s.safeReader.discardThrough(begin)
-				s.envelope.MailFrom = metadata.MailFrom
+				if !s.setEnvelope(metadata.MailFrom, nil, nil) {
+					return s.stoppedResult()
+				}
 				retained = true
 			case "RCPT":
-				s.envelope.RcptTo = append(s.envelope.RcptTo, metadata.RcptTo...)
+				if !s.setEnvelope(s.envelope.MailFrom, s.envelope.RcptTo, metadata.RcptTo) {
+					return s.stoppedResult()
+				}
 				retained = true
 			case "DATA":
 				// Each direction has its own parser. Enter client DATA here;
@@ -294,13 +335,19 @@ func (s *SMTPStream) run() (result smtpRunResult) {
 				// place its independent server reader into client content mode.
 				s.inData = true
 				s.dataEnd = s.safeReader.consumed
-				s.headerMetadata = &types.EmailMetadata{Protocol: "SMTP", Command: "DATA_HEADERS", MailFrom: s.envelope.MailFrom, RcptTo: append([]string(nil), s.envelope.RcptTo...)}
+				if !s.startHeaders() {
+					return s.stoppedResult()
+				}
 				retained = true
 			case "RSET", "QUIT":
 				s.resetTransaction()
 			}
 			metadata.MailFrom = s.envelope.MailFrom
-			metadata.RcptTo = append([]string(nil), s.envelope.RcptTo...)
+			if !s.recipientWorkspace(len(s.envelope.RcptTo)) {
+				return s.stoppedResult()
+			}
+			metadata.RcptTo = make([]string, len(s.envelope.RcptTo))
+			copy(metadata.RcptTo, s.envelope.RcptTo)
 		}
 		if retained && !s.retainLine(s.safeReader.consumed-begin) {
 			return s.stoppedResult()
@@ -337,6 +384,9 @@ func (s *SMTPStream) run() (result smtpRunResult) {
 // bounded chunks. Each chunk releases only its own range: earlier authorizing
 // server replies may still be needed by a delayed message completion.
 func (s *SMTPStream) drainTerminalInput(eofResult smtpRunResult) smtpRunResult {
+	if s.retention != nil && !s.retention.addWork(4096) {
+		return s.stoppedResult()
+	}
 	var buffer [4096]byte
 	for {
 		begin := s.safeReader.consumed
@@ -363,11 +413,29 @@ func (s *SMTPStream) drainTerminalInput(eofResult smtpRunResult) smtpRunResult {
 	}
 }
 
-func (s *SMTPStream) flushFoldedHeader() {
+func (s *SMTPStream) flushFoldedHeader() bool {
 	if s.foldedHeader != "" {
-		s.parser.ParseDataHeader(s.foldedHeader, s.headerMetadata)
+		if s.retention == nil {
+			s.parser.ParseDataHeader(s.foldedHeader, s.headerMetadata)
+		} else {
+			if !s.parserWork(len(s.foldedHeader)) {
+				return false
+			}
+			if s.headerMetadata == nil && !s.startHeaders() {
+				return false
+			}
+			next := *s.headerMetadata
+			s.parser.ParseDataHeader(s.foldedHeader, &next)
+			owned, ok := s.replaceMetadata(&next, &s.retention.header)
+			if !ok {
+				return false
+			}
+			s.headerMetadata = owned
+			s.retention.drop(&s.retention.folded)
+		}
 		s.foldedHeader = ""
 	}
+	return true
 }
 
 // captureBodyLine adds a line to the body buffer if body capture is enabled.
@@ -384,6 +452,24 @@ func (s *SMTPStream) captureBodyLine(line string) bool {
 	maxBodySize := s.factory.maxBodySize
 	if maxBodySize <= 0 {
 		maxBodySize = 64 * 1024
+	}
+	if s.retention != nil {
+		if hadBodyLine {
+			complete, ok := s.retention.appendPreview("\n", maxBodySize)
+			if !ok {
+				return false
+			}
+			if !complete {
+				s.bodyTruncated = true
+				return true
+			}
+		}
+		complete, ok := s.retention.appendPreview(line, maxBodySize)
+		if !ok {
+			return false
+		}
+		s.bodyTruncated = !complete
+		return true
 	}
 	// Sanitize while appending, so replacement runes cannot expand an already
 	// truncated byte buffer beyond the configured preview bound. Never split a
@@ -427,6 +513,10 @@ func appendSMTPBodyPreview(dst *strings.Builder, text string, limit int) bool {
 // resetBodyCapture resets the body capture state for the next message.
 func (s *SMTPStream) resetBodyCapture() {
 	s.bodyBuffer.Reset()
+	if s.retention != nil {
+		s.retention.body = nil
+		s.retention.drop(&s.retention.preview)
+	}
 	s.bodySize = 0
 	s.bodyTruncated = false
 	s.inBodyMode = false
@@ -434,7 +524,18 @@ func (s *SMTPStream) resetBodyCapture() {
 
 // processDataHeaders parses header lines but does not emit.
 // Headers are stored in headerMetadata for later use by processDataContent.
-func (s *SMTPStream) processDataHeaders(lines []string) {
+func (s *SMTPStream) processDataHeaders(lines []string) bool {
+	if s.retention != nil {
+		if !s.startHeaders() {
+			return false
+		}
+		for _, line := range lines {
+			if !s.setFolded(line, false) || !s.flushFoldedHeader() {
+				return false
+			}
+		}
+		return true
+	}
 	s.headerMetadata = &types.EmailMetadata{
 		Protocol: "SMTP",
 		IsServer: false,
@@ -444,10 +545,19 @@ func (s *SMTPStream) processDataHeaders(lines []string) {
 	for _, line := range lines {
 		s.parser.ParseDataHeader(line, s.headerMetadata)
 	}
+	return true
 }
 
 // processDataContent emits the complete message with headers and body.
 func (s *SMTPStream) processDataContent(headerLines []string) bool {
+	if s.retention != nil && s.retention.failed {
+		return false
+	}
+	if s.retention != nil && s.headerMetadata == nil {
+		if !s.processDataHeaders(headerLines) {
+			return false
+		}
+	}
 	metadata := s.headerMetadata
 	if metadata == nil {
 		metadata = &types.EmailMetadata{Protocol: "SMTP", MailFrom: s.envelope.MailFrom, RcptTo: append([]string(nil), s.envelope.RcptTo...)}
@@ -457,7 +567,11 @@ func (s *SMTPStream) processDataContent(headerLines []string) bool {
 	}
 	metadata.Command = "DATA_COMPLETE"
 	if s.factory != nil && s.factory.captureBody {
-		metadata.BodyPreview = s.bodyBuffer.String()
+		preview, ok := s.ownedPreview()
+		if !ok {
+			return false
+		}
+		metadata.BodyPreview = preview
 	}
 	metadata.BodySize, metadata.BodyTruncated = s.bodySize, s.bodyTruncated
 	return s.notify("", metadata, true)

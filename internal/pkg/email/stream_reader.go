@@ -25,6 +25,7 @@ type safeMailReader struct {
 	consumed      int64
 	done          chan struct{}
 	closeOnce     sync.Once
+	smtpRetention *smtpParserRetention // Native SMTP-only line allocation owner.
 	interruptOnce sync.Once
 }
 
@@ -69,6 +70,9 @@ func (r *safeMailReader) ReadLine() (string, error) {
 	return r.readLineLimit(DefaultMaxEmailPendingBytes)
 }
 func (r *safeMailReader) readLineLimit(limit int) (string, error) {
+	if r.smtpRetention != nil {
+		return r.smtpRetention.readLine(r, limit)
+	}
 	if err := r.ctx.Err(); err != nil {
 		return "", err
 	}

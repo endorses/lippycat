@@ -226,12 +226,18 @@ func NewCache(cfg Config) (*Cache, error) {
 
 // Lookup returns the identity for flow, creating one on a cache miss.
 func (c *Cache) Lookup(flow events.FlowTuple, now time.Time) (Identity, error) {
+	if now.IsZero() {
+		now = time.Now()
+	}
+	return c.LookupObserved(flow, now)
+}
+
+// LookupObserved uses an explicitly supplied observation time, including Go-zero.
+// Callers own its monotonic retention high-water; no wall-clock fallback applies.
+func (c *Cache) LookupObserved(flow events.FlowTuple, now time.Time) (Identity, error) {
 	key, err := Normalize(flow)
 	if err != nil {
 		return Identity{}, err
-	}
-	if now.IsZero() {
-		now = time.Now()
 	}
 	c.lookups.Add(1)
 	c.mu.Lock()
@@ -263,6 +269,17 @@ func (c *Cache) Lookup(flow events.FlowTuple, now time.Time) (Identity, error) {
 // Enrich attaches stable flow identity to an event envelope.
 func (c *Cache) Enrich(env events.Envelope) (events.Envelope, error) {
 	identity, err := c.Lookup(env.Flow, env.Timestamp)
+	if err != nil {
+		return env, err
+	}
+	env.UID, env.CommunityID = identity.UID, identity.CommunityID
+	return env, nil
+}
+
+// EnrichObserved retains the physical envelope timestamp while using the caller's
+// explicit retention high-water for identity expiry and refresh.
+func (c *Cache) EnrichObserved(env events.Envelope, retentionTime time.Time) (events.Envelope, error) {
+	identity, err := c.LookupObserved(env.Flow, retentionTime)
 	if err != nil {
 		return env, err
 	}

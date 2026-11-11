@@ -113,46 +113,52 @@ type Stats struct {
 }
 
 type Runtime struct {
-	mu                   sync.Mutex
-	httpRetention        *httpRetentionBudget
-	dnsRetention         *analysisRetentionBudget
-	reassemblyRetention  *analysisRetentionBudget
-	reassemblyRequireSYN bool
-	dnsRequireSYN        bool
-	httpWorkspace        uint64
-	httpRequireSYN       bool
-	cfg                  Config
-	dhcp                 *dhcp.Tracker
-	ntp                  *ntp.Associator
-	generation           uint64
-	inventory            *inventory.Tracker
-	watermark            time.Time
-	expiryWatermark      time.Time
-	captureReceived      time.Time
-	identity             *flowid.Cache
-	connections          *conntrack.Tracker
-	tcpAssembler         *capture.TCPAssembler
-	activeTCPFlows       map[reassemblyFlowKey]*applicationStream
-	namespaceSource      reassemblySourceKey
-	namespaceValue       string
-	namespaceValid       bool
-	associationKey       associationScopeKey
-	associationValue     string
-	associationDigest    [32]byte
-	associationValid     bool
-	files                *fileanalysis.Analyzer
-	dnsQueries           *dnsparser.Correlator
-	nextDNSGeneration    uint64
-	dnsCaptureWatermark  time.Time
-	dnsCaptureReceived   time.Time
-	dnsTunneling         *dnsparser.TunnelingDetector
-	dnsScope             string
-	nextExpiry           time.Time
-	closed               bool
-	stats                Stats
-	expiryStop           chan struct{}
-	expiryDone           chan struct{}
-	stopExpiry           sync.Once
+	mu                      sync.Mutex
+	httpRetention           *httpRetentionBudget
+	dnsRetention            *analysisRetentionBudget
+	reassemblyRetention     *analysisRetentionBudget
+	reassemblyRequireSYN    bool
+	dnsRequireSYN           bool
+	httpWorkspace           uint64
+	httpRequireSYN          bool
+	cfg                     Config
+	dhcp                    *dhcp.Tracker
+	ntp                     *ntp.Associator
+	generation              uint64
+	inventory               *inventory.Tracker
+	watermarkKnown          bool
+	expiryWatermarkKnown    bool
+	nextExpiryKnown         bool
+	dnsCaptureKnown         bool
+	watermark               time.Time
+	expiryWatermark         time.Time
+	captureReceivedKnown    bool
+	dnsCaptureReceivedKnown bool
+	captureReceived         time.Time
+	identity                *flowid.Cache
+	connections             *conntrack.Tracker
+	tcpAssembler            *capture.TCPAssembler
+	activeTCPFlows          map[reassemblyFlowKey]*applicationStream
+	namespaceSource         reassemblySourceKey
+	namespaceValue          string
+	namespaceValid          bool
+	associationKey          associationScopeKey
+	associationValue        string
+	associationDigest       [32]byte
+	associationValid        bool
+	files                   *fileanalysis.Analyzer
+	dnsQueries              *dnsparser.Correlator
+	nextDNSGeneration       uint64
+	dnsCaptureWatermark     time.Time
+	dnsCaptureReceived      time.Time
+	dnsTunneling            *dnsparser.TunnelingDetector
+	dnsScope                string
+	nextExpiry              time.Time
+	closed                  bool
+	stats                   Stats
+	expiryStop              chan struct{}
+	expiryDone              chan struct{}
+	stopExpiry              sync.Once
 }
 
 func New(cfg Config) (*Runtime, error) {
@@ -355,6 +361,7 @@ func (r *Runtime) observeCapturedBatch(source Source, packets []*data.CapturedPa
 	var firstErr error
 	invalid := 0
 	var newest time.Time
+	newestKnown := false
 	for index, raw := range packets {
 		ts, err := r.observeCaptured(source, raw)
 		if err != nil {
@@ -368,11 +375,14 @@ func (r *Runtime) observeCapturedBatch(source Source, packets []*data.CapturedPa
 		if collect {
 			accepted[index] = true
 		}
-		if ts.After(newest) {
+		if !newestKnown || ts.After(newest) {
 			newest = ts
+			newestKnown = true
 		}
 	}
-	r.expireAfterBatch(newest)
+	if newestKnown {
+		r.expireAfterBatch(newest)
+	}
 	if invalid > 0 {
 		return accepted, fmt.Errorf("analyze captured packets: %d of %d invalid: %w", invalid, len(packets), firstErr)
 	}
@@ -426,7 +436,7 @@ func (r *Runtime) ObservePacket(source Source, info capture.PacketInfo) error {
 		protocolHint = "dns"
 	} else {
 		meta, protocolHint = protocolmeta.EnrichForReassembly(packet)
-		radiusMetadata = grpcadapter.RADIUSToProto(info.RADIUS)
+		// RADIUS retains native time on the sidecar below.
 	}
 	if meta == nil {
 		r.stats.Invalid++
@@ -437,19 +447,26 @@ func (r *Runtime) ObservePacket(source Source, info capture.PacketInfo) error {
 	if packetMetadata := info.Packet.Metadata(); packetMetadata != nil {
 		timestamp = packetMetadata.Timestamp
 	}
-	timestampNS := int64(0)
-	if !timestamp.IsZero() {
-		timestampNS = timestamp.UnixNano()
+	// Native capture time is never narrowed through the packet wire. Missing
+	// physical time can still have a valid synthesized effective replay time.
+	native := nativeObservationForInfo(info, timestamp)
+	if source.InputFile != "" || source.ObservationScope.InputFile() != "" {
+		native.supplied = true
+		native.physicalKnown = info.Provenance == nil || !info.Provenance.Context.TimestampMissing
+	}
+	if info.ObservationTimeKnown {
+		r.advanceDNSCaptureClock(info.ObservationTime)
+		r.expire(info.ObservationTime)
 	}
 	observedAt, err := r.observeDecodedCaptured(source, &data.CapturedPacket{
 		Data:           info.Packet.Data(),
-		TimestampNs:    timestampNS,
+		TimestampNs:    0,
 		LinkType:       uint32(info.LinkType),
 		Metadata:       meta,
 		CaptureLength:  uint32(info.Packet.Metadata().CaptureLength),
 		OriginalLength: uint32(info.Packet.Metadata().Length),
 		Radius:         radiusMetadata,
-	}, protocolHint, packet)
+	}, protocolHint, packet, &native)
 	if err != nil {
 		r.stats.Invalid++
 		return err
@@ -495,12 +512,23 @@ func (r *Runtime) observeCapturedWithHint(source Source, raw *data.CapturedPacke
 
 // observeDecodedCaptured reuses local capture layers; transported captures are
 // decoded here when no packet is available.
-func (r *Runtime) observeDecodedCaptured(source Source, raw *data.CapturedPacket, protocolHint string, packet gopacket.Packet) (time.Time, error) {
+func (r *Runtime) observeDecodedCaptured(source Source, raw *data.CapturedPacket, protocolHint string, packet gopacket.Packet, nativeInput ...*nativeObservation) (time.Time, error) {
 	if raw == nil || raw.Metadata == nil {
 		return time.Time{}, fmt.Errorf("captured packet metadata is required")
 	}
 	ts := time.Unix(0, raw.TimestampNs)
-	if raw.TimestampNs == 0 {
+	supplied, physicalKnown := raw.TimestampNs != 0, raw.TimestampNs != 0
+	var native *nativeObservation
+	if len(nativeInput) > 0 {
+		native = nativeInput[0]
+	}
+	if native != nil {
+		supplied, physicalKnown = native.supplied, native.physicalKnown
+		if supplied {
+			ts = native.at
+		}
+	}
+	if !supplied {
 		ts = r.cfg.Now()
 	}
 	inputMetadata := raw.Metadata
@@ -533,7 +561,7 @@ func (r *Runtime) observeDecodedCaptured(source Source, raw *data.CapturedPacket
 		// but their timestamps must still advance offline connection expiry.
 		// Unknown non-IP EtherTypes also produce decoder errors. Keep
 		// metadata-only inputs and failures decoding IP on the validation path.
-		if raw.TimestampNs != 0 {
+		if supplied {
 			r.advanceDNSCaptureClock(ts)
 		}
 		r.advanceWatermark(ts)
@@ -560,15 +588,18 @@ func (r *Runtime) observeDecodedCaptured(source Source, raw *data.CapturedPacket
 		return time.Time{}, err
 	}
 	r.stats.Observed++
-	if raw.TimestampNs != 0 {
+	if supplied {
 		r.advanceDNSCaptureClock(ts)
 	}
 	truncated := raw.CaptureLength < raw.OriginalLength || packet.Metadata().Truncated
-	eligible := r.cfg.Policy.Inventory.Enabled && !ts.Before(r.watermark) && ts.After(r.expiryWatermark.Add(-r.cfg.Connections.IdleTimeout)) && !truncated && packetEvidenceMatches(packet, env.Flow)
+	eligible := r.cfg.Policy.Inventory.Enabled && (!r.watermarkKnown || !ts.Before(r.watermark)) && (!r.expiryWatermarkKnown || ts.After(r.expiryWatermark.Add(-r.cfg.Connections.IdleTimeout))) && !truncated && packetEvidenceMatches(packet, env.Flow)
 	r.advanceWatermark(ts)
 	udpEvidence := r.observeNetworkDatagram(source, env, packet, truncated)
 	if r.cfg.DNS == nil {
 		observation, radiusErr := grpcadapter.RADIUSFromProto(raw)
+		if native != nil {
+			observation, radiusErr = native.radius, nil
+		}
 		if radiusErr != nil {
 			logger.Debug("Skipping inconsistent RADIUS event provenance", "error", radiusErr)
 		} else {
@@ -585,6 +616,7 @@ func (r *Runtime) observeDecodedCaptured(source Source, raw *data.CapturedPacket
 		}
 	}
 	connObservation := conntrack.FromPacket(packet, env, inputMetadata.Protocol)
+	connObservation.TimestampKnown = true
 	connObservation.AnalysisScope = r.associationScope(source, env)
 	// Empty scope means source normalization failed, not a default namespace.
 	// Preserve stateless metadata while refusing correlation and inventory state.
@@ -614,7 +646,7 @@ func (r *Runtime) observeDecodedCaptured(source Source, raw *data.CapturedPacket
 		}
 		metadata.Tls, metadata.Http, metadata.Email, metadata.Dns = nil, nil, nil, nil
 		r.emitMetadata(env, metadata, r.associationScope(source, env))
-		r.observeTCP(source, packet, ts, scope, source.Partial || scope == events.CaptureScopeFiltered, protocolHint, raw.TimestampNs == 0)
+		r.observeTCP(source, packet, ts, scope, source.Partial || scope == events.CaptureScopeFiltered, protocolHint, !physicalKnown)
 	} else {
 		// Keep compatibility with metadata-only captured packets.
 		metadata := inputMetadata
@@ -637,7 +669,7 @@ func (r *Runtime) observeDecodedCaptured(source Source, raw *data.CapturedPacket
 				completedDNS = r.rawDNSMessage(packet, hint)
 				if completedDNS != nil {
 					defer r.releaseDNSMessage(completedDNS)
-					completedDNS.timestampKnown = raw.TimestampNs != 0
+					completedDNS.timestampKnown = physicalKnown
 					metadata.Dns = completedDNS.metadata
 				} else if r.dnsQueries != nil && (hint == "dns" || r.isDNSPort(uint16(udp.SrcPort)) || r.isDNSPort(uint16(udp.DstPort))) {
 					r.taintDNSPayload(env, udp.Payload, 0, connObservation.AnalysisScope)
@@ -808,9 +840,10 @@ func applicationProtocolHint(meta *data.PacketMetadata) string {
 }
 
 func (r *Runtime) expireAfterBatch(newest time.Time) {
-	if !newest.IsZero() && (r.nextExpiry.IsZero() || !newest.Before(r.nextExpiry)) {
+	if !r.nextExpiryKnown || !newest.Before(r.nextExpiry) {
 		r.expire(newest)
 		r.nextExpiry = newest.Add(r.cfg.ExpiryInterval)
+		r.nextExpiryKnown = true
 	}
 }
 
@@ -824,7 +857,11 @@ func (r *Runtime) envelope(source Source, meta *data.PacketMetadata, ts time.Tim
 		nodeID = source.CaptureSource
 	}
 	env := events.Envelope{Timestamp: ts, NodeID: nodeID, Flow: flow, CaptureScope: scope, Partial: partial, Provenance: events.SourceProvenance{ObservationScope: source.ObservationScope, CaptureSource: source.CaptureSource, InterfaceName: source.InterfaceName, InterfaceIndex: source.InterfaceIndex, InputFile: source.InputFile, ProcessorNodeIDs: append([]string(nil), source.ProcessorNodeIDs...)}}
-	return r.identity.Enrich(env)
+	retentionTime := ts
+	if r.watermarkKnown && r.watermark.After(retentionTime) {
+		retentionTime = r.watermark
+	}
+	return r.identity.EnrichObserved(env, retentionTime)
 }
 
 func (r *Runtime) emit(ev events.Event) {
@@ -938,18 +975,23 @@ func (r *Runtime) emitHTTPFile(env events.Envelope, meta *data.HTTPMetadata) {
 // Capture progress governs evidence ordering; timer progress only governs
 // expiry. Transport delay must not make an ordered packet look out of order.
 func (r *Runtime) advanceWatermark(at time.Time) {
-	if at.After(r.watermark) {
+	if !r.watermarkKnown || at.After(r.watermark) {
 		r.watermark = at
+		r.watermarkKnown = true
 		if r.cfg.LiveExpiry {
 			r.captureReceived = r.cfg.Now()
+			r.captureReceivedKnown = true
 		}
 	}
-	if at.After(r.expiryWatermark) {
+	if !r.expiryWatermarkKnown || at.After(r.expiryWatermark) {
 		r.expiryWatermark = at
+		r.expiryWatermarkKnown = true
 	}
 }
 
 func (r *Runtime) resetClocks() {
+	r.watermarkKnown, r.expiryWatermarkKnown, r.nextExpiryKnown, r.dnsCaptureKnown = false, false, false, false
+	r.captureReceivedKnown, r.dnsCaptureReceivedKnown = false, false
 	r.watermark = time.Time{}
 	r.expiryWatermark = time.Time{}
 	r.captureReceived = time.Time{}
@@ -962,14 +1004,14 @@ func (r *Runtime) expireIdle(now time.Time) {
 	if r.closed {
 		return
 	}
-	if r.dnsQueries != nil && !r.dnsCaptureReceived.IsZero() {
+	if r.dnsQueries != nil && r.dnsCaptureReceivedKnown {
 		elapsed := now.Sub(r.dnsCaptureReceived)
 		if elapsed < 0 {
 			elapsed = 0
 		}
 		r.dnsQueries.Advance(r.dnsCaptureWatermark.Add(elapsed))
 	}
-	if r.captureReceived.IsZero() {
+	if !r.captureReceivedKnown {
 		return
 	}
 	// Use elapsed local time, not the watcher's absolute clock: a remote
@@ -987,8 +1029,9 @@ func (r *Runtime) expire(now time.Time) {
 }
 
 func (r *Runtime) expireState(now time.Time, idle bool) {
-	if now.After(r.expiryWatermark) {
+	if !r.expiryWatermarkKnown || now.After(r.expiryWatermark) {
 		r.expiryWatermark = now
+		r.expiryWatermarkKnown = true
 	}
 	r.inventory.Advance(r.expiryWatermark)
 	if r.dnsTunneling != nil {

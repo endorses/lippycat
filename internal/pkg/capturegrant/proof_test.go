@@ -19,6 +19,18 @@ func TestCaptureGrantIntersection(t *testing.T) {
 	rule := &management.MediaRule{Session: &management.MediaRuleSession{ProcessorId: "processor", Generation: 1}, NotBeforeNs: start, ExpiresAtNs: end, Call: &management.MediaRuleCall{CallId: "call", RegistrySession: 1, RegistryGeneration: 2, SelectionRevision: 1, CapturePolicyRevision: 3, SelectionGrants: []*management.CaptureSelectionRef{{Id: "opaque", Revision: 4}}}, Scopes: []*management.MediaRuleScope{{HunterId: "capture-a", Domain: 0}}, Endpoints: []*management.MediaRuleEndpoint{{Address: "192.0.2.1", Port: 4000, Domain: 0, Kind: management.MediaRuleEndpointKind_MEDIA_RULE_ENDPOINT_RTP}}}
 	packet := grantPacket(t, []byte{0x80, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 42})
 	require.NoError(t, ValidateRule(policy, rule, "capture-a", 0, packet, at), "known domain zero is a valid scoped realm")
+	for _, year := range []int{1600, 2600} {
+		wide := time.Date(year, 1, 1, 0, 0, 0, 0, time.UTC)
+		aliased := time.Unix(0, wide.UnixNano())
+		require.False(t, wide.Equal(aliased))
+		p, r := proto.Clone(policy).(*management.PolicySnapshot), proto.Clone(rule).(*management.MediaRule)
+		start, end := aliased.Add(-time.Second).UnixNano(), aliased.Add(time.Second).UnixNano()
+		p.ValidFromNs, p.ValidUntilNs = start, end
+		p.SelectionGrants[0].NotBeforeNs, p.SelectionGrants[0].ExpiresAtNs = start, end
+		r.NotBeforeNs, r.ExpiresAtNs = start, end
+		require.NoError(t, ValidateRule(p, r, "capture-a", 0, packet, aliased), "the aliased interval is otherwise authorized")
+		require.ErrorIs(t, ValidateRule(p, r, "capture-a", 0, packet, wide), ErrAuthority, "native wide dates cannot borrow the aliased interval's authority")
+	}
 	for _, test := range []struct {
 		name   string
 		change func(*management.PolicySnapshot, *management.MediaRule)

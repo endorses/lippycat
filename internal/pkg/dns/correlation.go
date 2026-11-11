@@ -33,6 +33,7 @@ type CorrelationInput struct {
 	QuestionIdentity    [32]byte
 	QuestionCount       uint16
 	Response            bool
+	TimestampKnown      bool // An explicit physical Go-zero is distinct from unavailable time.
 	ObservedAt          time.Time
 }
 type CorrelationResult struct {
@@ -100,15 +101,16 @@ func (h *correlationExpiry) Pop() any {
 // so an untracked request cannot masquerade as a later newly admitted ID owner.
 // This is bounded-age correlation, not proof against arbitrarily late traffic.
 type Correlator struct {
-	mu                    sync.Mutex
-	config                CorrelationConfig
-	entries               map[correlationKey]*correlationEntry
-	expiry                correlationExpiry
-	watermark, quarantine time.Time
-	stats                 CorrelationStats
-	externalBytes         uint64 // tracker-owned native framing shares MaxBytes
-	unclockedEntries      bool
-	untrackedUnclocked    bool
+	mu                              sync.Mutex
+	config                          CorrelationConfig
+	entries                         map[correlationKey]*correlationEntry
+	expiry                          correlationExpiry
+	watermark, quarantine           time.Time
+	watermarkKnown, quarantineKnown bool
+	stats                           CorrelationStats
+	externalBytes                   uint64 // tracker-owned native framing shares MaxBytes
+	unclockedEntries                bool
+	untrackedUnclocked              bool
 }
 
 func NormalizeCorrelationConfig(config CorrelationConfig) (CorrelationConfig, error) {
@@ -141,8 +143,9 @@ func correlationEntryBytes(scope string) uint64 {
 	return uint64(unsafe.Sizeof(correlationKey{})) + uint64(unsafe.Sizeof(correlationEntry{})) + 2*uint64(unsafe.Sizeof((*correlationEntry)(nil))) + uint64(len(scope))
 }
 func (c *Correlator) advance(now time.Time) {
-	if now.After(c.watermark) {
+	if !c.watermarkKnown || now.After(c.watermark) {
 		c.watermark = now
+		c.watermarkKnown = true
 	}
 	for len(c.expiry) > 0 && !c.expiry[0].deadline.After(c.watermark) {
 		e := heap.Pop(&c.expiry).(*correlationEntry)
@@ -160,11 +163,12 @@ func (c *Correlator) Observe(input CorrelationInput) CorrelationResult {
 		c.stats.Invalid++
 		return result
 	}
-	if input.ObservedAt.IsZero() {
+	if input.ObservedAt.IsZero() && !input.TimestampKnown {
 		return c.observeUnclocked(input)
 	}
-	if input.ObservedAt.After(c.watermark) {
+	if !c.watermarkKnown || input.ObservedAt.After(c.watermark) {
 		c.watermark = input.ObservedAt
+		c.watermarkKnown = true
 	}
 	c.anchorUnclocked()
 	c.advance(input.ObservedAt)
@@ -206,7 +210,7 @@ func (c *Correlator) Observe(input CorrelationInput) CorrelationResult {
 		return result
 	}
 	bytes := correlationEntryBytes(input.Scope)
-	if c.watermark.Before(c.quarantine) {
+	if c.quarantineKnown && c.watermark.Before(c.quarantine) {
 		c.stats.Quarantined++
 		c.extendQuarantine(input.ObservedAt)
 		return result
@@ -225,8 +229,9 @@ func (c *Correlator) Observe(input CorrelationInput) CorrelationResult {
 }
 func (c *Correlator) extendQuarantine(observed time.Time) {
 	deadline := observed.Add(c.config.MaxAge)
-	if deadline.After(c.quarantine) {
+	if !c.quarantineKnown || deadline.After(c.quarantine) {
 		c.quarantine = deadline
+		c.quarantineKnown = true
 	}
 }
 
@@ -240,6 +245,7 @@ func (c *Correlator) Reset() {
 	c.expiry = c.expiry[:0]
 	c.stats.Bytes = 0
 	c.watermark, c.quarantine = time.Time{}, time.Time{}
+	c.watermarkKnown, c.quarantineKnown = false, false
 	c.unclockedEntries, c.untrackedUnclocked = false, false
 }
 
@@ -307,6 +313,7 @@ func correlationInputKey(input CorrelationInput) correlationKey {
 // It can only invalidate ownership. No local timer establishes a new age horizon.
 func (c *Correlator) ObserveUnclocked(input CorrelationInput) CorrelationResult {
 	input.ObservedAt = time.Time{}
+	input.TimestampKnown = false
 	return c.Observe(input)
 }
 func (c *Correlator) observeUnclocked(input CorrelationInput) CorrelationResult {

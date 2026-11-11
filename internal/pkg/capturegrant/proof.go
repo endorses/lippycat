@@ -22,6 +22,11 @@ func ValidateRule(snapshot *management.PolicySnapshot, rule *management.MediaRul
 		return ErrAuthority
 	}
 	at := capturedAt.UnixNano()
+	// Signed grants bind int64 nanoseconds. Native capture can retain wider
+	// dates, but those must not alias an authorized interval after overflow.
+	if !time.Unix(0, at).Equal(capturedAt) {
+		return ErrAuthority
+	}
 	if at < snapshot.ValidFromNs || at >= snapshot.ValidUntilNs || at < rule.NotBeforeNs || at >= rule.ExpiresAtNs {
 		return ErrAuthority
 	}

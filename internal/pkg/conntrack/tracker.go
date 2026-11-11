@@ -25,6 +25,8 @@ type Config struct {
 
 // Observation is the accounting information available for one IP packet.
 type Observation struct {
+	// TimestampKnown distinguishes explicitly supplied Go-zero from legacy missing time.
+	TimestampKnown        bool
 	Envelope              events.Envelope
 	IPBytes, PayloadBytes uint64
 	Service               string
@@ -131,7 +133,7 @@ func (t *Tracker) observe(o Observation, inventory bool) ([]events.ConnEvent, *e
 		return nil, nil, err
 	}
 	now := o.Envelope.Timestamp
-	if now.IsZero() {
+	if now.IsZero() && !o.TimestampKnown {
 		now = time.Now()
 	}
 	t.observations.Add(1)

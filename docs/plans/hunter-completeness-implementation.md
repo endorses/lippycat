@@ -9350,3 +9350,107 @@ changes. Independent review confirms the corrected observation point. The test
 passes 50 race repetitions and the complete hunter race suite passes, resolving
 the intermittent verification limitation recorded above. Checklist totals remain
 181 checked and 122 open.
+
+
+### Native analysis timestamp preservation compatibility decision
+
+Keep exact native time.Time capture values separate from protobuf signed
+nanoseconds. Add native envelope observation APIs that validate capture evidence,
+original/view recipes, annotations and RADIUS consistently with existing native
+carriers, without timestamp wire projection. Preserve authoritative effective
+replay time (including synthesized Go-zero) separately from physical timestamp
+availability and from source observation high-water. Explicit epoch, timed
+Go-zero, backward and wide timestamps must not acquire wall time or wrap. Legacy
+wire TimestampNs zero remains unavailable and retains its existing clock fallback.
+
+Use explicit availability in flow identity, connection accounting, runtime clock
+initialization and TCP completion marks rather than treating zero as absence.
+Native processor event analysis must preserve enrichment/RADIUS ordering,
+duplicate admission and per-observation acceptance before strict packet wire
+projection; requested unsupported packet outputs keep their explicit errors.
+Keep source clock ownership correct when considering local replay and remote
+live ingress rather than globally changing expiry for unrelated sources.
+
+Structured timestamp numbers retain their existing formats/precision for the
+signed-nanosecond range; wider native values use seconds plus fractional
+nanoseconds instead of overflowing UnixNano. Existing event/packet transport
+validation remains authoritative, with unsupported wire timestamps rejected
+explicitly. No new timestamp wire field, policy identity, setting/default or
+output schema is introduced. Broader replay/identity/finalization checkboxes
+require independent evidence and are not completed by this compatibility decision.
+
+
+Native value bridging is a prerequisite, not completion of mixed-source replay
+clock isolation. A tap can accept remote packet streams while local replay is
+running. The shared runtime currently expires inventory, DHCP/NTP, DNS state,
+TCP, connections and flow identity globally. Preserve its current expiry setting
+while introducing exact native values; do not disable remote live expiry or
+silently multiply full runtime budgets. Required follow-through is fixed live
+and replay clock domains with actual shared aggregate admission/resource owners
+across those state classes. Independent full allowances or fixed capacity
+partitioning are not substitutes for the existing shared limits. Native replay
+lifecycle/clock checkboxes stay open until mixed-source expiry is qualified.
+
+
+### Native capture timestamp value and availability increment
+
+Native event observation now accepts checked local envelopes directly and keeps
+exact effective time separate from physical timestamp availability. Epoch,
+explicit timed Go-zero, initial untimed synthetic zero and wide dates no longer
+pass through an int64 timestamp carrier before analysis. Original event time is
+not replaced by retention high-water. Legacy wire zero retains its existing
+fallback; legacy live zero without explicit capture provenance stays unavailable.
+Flow identity and connection tracking have explicit observed-time entry points,
+while their legacy zero behavior remains compatible. Runtime watermarks and live
+receive clocks use availability flags, including first observations before year1.
+TCP marks distinguish known zero from unavailable capture time; DNS correlation
+has explicit physical-time knownness and unclocked input cannot override it.
+
+The native carrier validates capture evidence, physical lengths, original/view
+equivalence, semantic encoding and RADIUS without narrowing capture time. Opaque
+views keep semantic suppression. Dedicated DNS branches to its owned transport
+view before touching a caller packet decoder and does not unmarshal supplied
+semantic payload before DNS workspace admission. Processor native batches retain
+enrichment, RADIUS normalization and annotation order, then admit analysis once
+through original-index duplicate claims. Event-only native input avoids wire
+projection; an unsupported requested packet output retains its explicit error
+while valid local event analysis can continue.
+
+Signed and learned capture evidence still requires timestamps representable by
+its existing format. Native carriers reject wider evidence-bound times, and
+capture-grant validation centrally rejects a wide date that aliases an otherwise
+authorized nanosecond interval. Unsigned native analysis remains able to retain
+wide dates. Structured-log numeric time formatting preserves the original
+conversion within the signed-nanosecond range and avoids wraparound outside it;
+TSV/JSON formats and ordinary precision do not change.
+
+Focused native/API tests cover epoch, timed/synthetic zero, year0/year2500,
+separate physical/high-water time, exact EOF, zero-time connection/identity
+expiry, DNS physical-known versus unclocked correlation, and injected live clocks
+starting at Go-zero. Carrier tests exercise lengths, evidence-time bounds,
+metadata encoding, opaque suppression and original/view mismatch. Actual finite
+LocalSource tests read independently constructed PCAPNG files into processor
+batches for year2500 and initial untimed SPB, preserving native time with one
+observation and no source drop. Their manual expiry setting is test-only and
+supplies no evidence of mixed-clock isolation. Processor tests also qualify
+wire-output refusal, original-index duplicate admission and annotation cleanup.
+Core and processor/adapter focused race suites pass three repeats; independent
+review found no remaining blocker within this value/knownness scope.
+
+Global mixed live/replay expiry remains unchanged and requires the shared-owner
+clock-domain follow-through recorded above. No broad replay/clock checklist is
+checked by these prerequisites; totals remain 181 checked and 122 open.
+
+
+Repository tests (including integration/LI), supported non-CUDA build matrix,
+compile-test partitions, vet and non-LI exclusion against the LI reference pass.
+Full capturegrant/conntrack/DNS/eventanalysis/flowid/logstream/native-adapter/
+processor/hunter race suites pass; final processor races also qualify the explicit
+annotation-only import without copying protobuf message state. The manual and
+Catalan/German catalogs document exact native values, checked output bounds and
+the remaining mixed-clock limitation. `make manual-check manual` passes with all
+6,343 current messages translated in each catalog; the new rendered paragraph
+was reviewed in every edition. Unrelated event-schema drafts remain unchanged
+and were protected with HEAD overlays. No dependency, default, output schema or
+wire format changed. CUDA execution was unavailable. Task-generated manual
+output/cache and temporary validation files are removed after this batch.

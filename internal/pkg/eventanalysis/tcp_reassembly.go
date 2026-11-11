@@ -234,9 +234,10 @@ type applicationStream struct {
 }
 
 type reassemblyMark struct {
-	end int
-	ctx reassemblyContext
-	ci  gopacket.CaptureInfo
+	captureKnown bool // CaptureInfo is present, independently of physical timestamp availability.
+	end          int
+	ctx          reassemblyContext
+	ci           gopacket.CaptureInfo
 }
 
 // applicationSequenceRange describes actual bytes in the current application
@@ -1094,7 +1095,7 @@ func (s *applicationStream) appendMarks(sg reassembly.ScatterGather) {
 			return
 		}
 		if len(s.marks) == 0 || !sameCaptureMark(s.marks[len(s.marks)-1], ctx, ci) {
-			s.marks = append(s.marks, reassemblyMark{end: base + end, ctx: ctx, ci: ci})
+			s.marks = append(s.marks, reassemblyMark{captureKnown: true, end: base + end, ctx: ctx, ci: ci})
 		} else {
 			s.marks[len(s.marks)-1].end = base + end
 		}
@@ -1183,7 +1184,7 @@ func mergeCaptureMarks(first, last reassemblyMark) reassemblyMark {
 	}
 	last.ctx.partial = last.ctx.partial || first.ctx.partial
 	last.ctx.timestampUnavailable = last.ctx.timestampUnavailable || first.ctx.timestampUnavailable
-	if last.ci.Timestamp.IsZero() {
+	if !last.captureKnown && last.ci.Timestamp.IsZero() {
 		last.ci = first.ci
 	}
 	if last.ctx.source.NodeID == "" {
@@ -1244,7 +1245,7 @@ func (s *applicationStream) emitCompletedApplication(ctx reassemblyContext, ci g
 		s.framedProtocol = strings.ToLower(service)
 	}
 	analysisScope := s.runtime.associationScope(ctx.source, env)
-	eligible := s.runtime.cfg.Policy.Inventory.Enabled && !ci.Timestamp.Before(s.runtime.watermark) && ci.Timestamp.After(s.runtime.expiryWatermark.Add(-s.runtime.cfg.Connections.IdleTimeout))
+	eligible := s.runtime.cfg.Policy.Inventory.Enabled && (!s.runtime.watermarkKnown || !ci.Timestamp.Before(s.runtime.watermark)) && (!s.runtime.expiryWatermarkKnown || ci.Timestamp.After(s.runtime.expiryWatermark.Add(-s.runtime.cfg.Connections.IdleTimeout)))
 	if analysisScope != "" {
 		if err := s.runtime.connections.SetAnalyzedService(env, analysisScope, service, eligible); err != nil {
 			s.runtime.stats.Invalid++

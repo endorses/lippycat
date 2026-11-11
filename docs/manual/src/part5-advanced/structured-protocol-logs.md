@@ -102,6 +102,14 @@ keys such as `id.orig_h`; booleans, numbers, and arrays have native JSON types.
 Unset values are `null`, while present empty values are `""` or `[]`. JSON files
 still use the Zeek-compatible names such as `dns.log`.
 
+Native local analysis preserves capture timestamps before wire conversion,
+including Unix epoch, explicitly timed Go-zero and dates outside the signed
+nanosecond range. Untimed file records retain their synthesized source time.
+Numeric logs avoid timestamp wraparound; TSV precision and ordinary JSON numeric
+encoding are unchanged. Packet and event transports retain their checked limits
+and reject unsupported timestamps. Timestamp preservation does not yet isolate
+expiry clocks when a tap mixes local replay and remote live input.
+
 ## Streams and fields {#streams-and-fields}
 
 All field order and types below are fixed by `internal/pkg/logschema`. `uid` is a

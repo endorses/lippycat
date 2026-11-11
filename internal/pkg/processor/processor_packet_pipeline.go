@@ -173,12 +173,28 @@ func (p *Processor) processBatch(batch *source.PacketBatch) {
 	if !packetOutput && !p.wantsEventAnalysis() {
 		return
 	}
-	protoBatch, err := batch.ToProtoBatchE()
+	nativeEvents := p.wantsEventAnalysis() && nativeEventBatch(batch)
+	var protoBatch *data.PacketBatch
+	var packets []*data.CapturedPacket
+	var err error
+	wireAvailable := true
+	if nativeEvents && !packetOutput {
+		packets, err = nativeEventCarriers(batch, true)
+	} else {
+		protoBatch, err = batch.ToProtoBatchE()
+		if err == nil {
+			packets = protoBatch.Packets
+		} else if nativeEvents {
+			// Wire timestamp bounds constrain packet sinks, not native event values.
+			logger.Error("Failed to project normalized packet batch", "error", err, "source_id", sourceID, "sequence", batch.Sequence)
+			wireAvailable = false
+			packets, err = nativeEventCarriers(batch, true)
+		}
+	}
 	if err != nil {
-		logger.Error("Failed to project normalized packet batch", "error", err, "source_id", sourceID, "sequence", batch.Sequence)
+		logger.Error("Failed to prepare normalized packet batch", "error", err, "source_id", sourceID, "sequence", batch.Sequence)
 		return
 	}
-	packets := protoBatch.Packets
 
 	logger.Debug("Received packet batch",
 		"source_id", sourceID,
@@ -186,12 +202,12 @@ func (p *Processor) processBatch(batch *source.PacketBatch) {
 		"packets", len(packets))
 
 	// Queue packets for async PCAP write if configured
-	if p.pcapWriter != nil {
+	if wireAvailable && p.pcapWriter != nil {
 		p.queueUnifiedPCAPPackets(batch, packets)
 	}
 
 	// Process TLS session keys from packets (for decryption support)
-	if p.tlsKeylogWriter != nil {
+	if wireAvailable && p.tlsKeylogWriter != nil {
 		for _, packet := range packets {
 			if packet.TlsKeys != nil {
 				p.tlsKeylogWriter.ProcessPacketKeys(packet)
@@ -207,11 +223,18 @@ func (p *Processor) processBatch(batch *source.PacketBatch) {
 		}
 	}
 
-	p.normalizeRADIUS(sourceID, packets)
-
-	// Normalize protocol metadata after enrichment and before forwarding/broadcasting.
-	p.emitConsumerProtocolEvents(batch, packets)
-	if !packetOutput {
+	if nativeEvents {
+		p.normalizeNativeRADIUS(batch, packets)
+		if err := retainNativeEventAnnotations(batch, packets); err != nil {
+			logger.Error("Failed to retain native analyzer annotations", "source_id", sourceID, "error", err)
+			return
+		}
+		p.emitConsumerNativeProtocolEvents(batch)
+	} else {
+		p.normalizeRADIUS(sourceID, packets)
+		p.emitConsumerProtocolEvents(batch, packets)
+	}
+	if !packetOutput || !wireAvailable {
 		// Event forwarding and structured logs consume the analysis above. With
 		// no packet output, avoid packet-only aggregation and serialization.
 		return

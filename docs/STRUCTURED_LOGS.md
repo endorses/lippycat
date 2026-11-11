@@ -7,6 +7,14 @@ The structured protocol logging guide is part of the lippycat manual:
 The versioned field and type contract remains in
 [`structured-protocol-log-schema.md`](structured-protocol-log-schema.md).
 
+Native local analysis keeps capture time separate from wire timestamp encoding,
+including explicit epoch/Go-zero and wide dates. Untimed replay retains its
+synthesized source time. Numeric timestamps avoid signed-nanosecond wraparound
+without changing ordinary TSV precision or JSON numeric encoding. Checked packet
+and event transport limits remain in force. Mixed local replay and remote live
+input still require separate expiry-clock ownership; preserving capture values
+alone does not provide that isolation.
+
 ## DHCP, NTP, and local inventories
 
 The default seven streams remain `conn,dns,ssl,http,smtp,files,radius`. Select

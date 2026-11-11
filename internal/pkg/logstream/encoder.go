@@ -102,6 +102,18 @@ func (e *jsonEncoder) Encode(r Record) error {
 }
 
 func zeekClock(t time.Time) string { return t.UTC().Format("2006-01-02-15-04-05") }
+
+// timestampSeconds preserves the existing conversion for timestamps that fit
+// signed nanoseconds. Native capture can also supply wider dates; converting
+// those through UnixNano would wrap before the log's numeric encoding.
+func timestampSeconds(t time.Time) float64 {
+	nanos := t.UnixNano()
+	if time.Unix(0, nanos).Equal(t) {
+		return float64(nanos) / 1e9
+	}
+	return float64(t.Unix()) + float64(t.Nanosecond())/1e9
+}
+
 func formatTSV(v any) string {
 	if _, ok := v.(unsetValue); ok || v == nil {
 		return "-"
@@ -113,7 +125,7 @@ func formatTSV(v any) string {
 		}
 		return escapeZeek(value)
 	case time.Time:
-		return strconv.FormatFloat(float64(value.UnixNano())/1e9, 'f', 6, 64)
+		return strconv.FormatFloat(timestampSeconds(value), 'f', 6, 64)
 	case time.Duration:
 		return strconv.FormatFloat(value.Seconds(), 'f', 6, 64)
 	case bool:
@@ -154,7 +166,7 @@ func escapeZeek(s string) string {
 func jsonValue(v any) any {
 	switch value := v.(type) {
 	case time.Time:
-		return float64(value.UnixNano()) / 1e9
+		return timestampSeconds(value)
 	case time.Duration:
 		return value.Seconds()
 	case netip.Addr:

@@ -30,7 +30,7 @@ func (r *Runtime) observeDNSCorrelation(env events.Envelope, metadata *data.DNSM
 		Destination: netip.AddrPortFrom(env.Flow.DestinationAddress, env.Flow.DestinationPort),
 		Generation:  completed.generation, ID: uint16(metadata.TransactionId), Opcode: completed.opcode,
 		QuestionIdentity: completed.question, QuestionCount: completed.questionCount,
-		Response: metadata.IsResponse, ObservedAt: observedAt,
+		Response: metadata.IsResponse, ObservedAt: observedAt, TimestampKnown: completed.timestampKnown,
 	})
 	metadata.CorrelatedQuery = result.Correlated
 	if result.Correlated {
@@ -41,13 +41,15 @@ func (r *Runtime) observeDNSCorrelation(env events.Envelope, metadata *data.DNSM
 // Capture clocks are independent of event-envelope fallback timestamps. Live
 // idle expiry maps elapsed local time onto the last supplied capture watermark.
 func (r *Runtime) advanceDNSCaptureClock(at time.Time) {
-	if r.dnsQueries == nil || at.IsZero() {
+	if r.dnsQueries == nil {
 		return
 	}
-	if at.After(r.dnsCaptureWatermark) {
+	if !r.dnsCaptureKnown || at.After(r.dnsCaptureWatermark) {
 		r.dnsCaptureWatermark = at
+		r.dnsCaptureKnown = true
 		if r.cfg.LiveExpiry {
 			r.dnsCaptureReceived = r.cfg.Now()
+			r.dnsCaptureReceivedKnown = true
 		}
 	}
 	r.dnsQueries.Advance(at)

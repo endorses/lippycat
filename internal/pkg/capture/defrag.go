@@ -18,6 +18,7 @@ import (
 	"container/list"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -97,7 +98,7 @@ type IPv4DefragSnapshot struct {
 
 // IPv4Defragmenter reassembles fragmented IPv4 packets.
 // It maintains state for multiple concurrent flows identified by
-// (source IP, destination IP, protocol, fragment ID).
+// (namespace, source IP, destination IP, protocol, fragment ID).
 type IPv4Defragmenter struct {
 	mu         sync.Mutex
 	ipFlows    map[ipv4FlowKey]*fragmentList
@@ -136,9 +137,10 @@ func (d *IPv4Defragmenter) Snapshot() IPv4DefragSnapshot {
 
 // ipv4FlowKey uniquely identifies a fragmented packet flow
 type ipv4FlowKey struct {
-	flow     gopacket.Flow // src/dst IP pair
-	id       uint16        // IP identification field
-	protocol layers.IPProtocol
+	namespace string        // Caller-owned observation domain; empty preserves legacy behavior.
+	flow      gopacket.Flow // src/dst IP pair
+	id        uint16        // IP identification field
+	protocol  layers.IPProtocol
 }
 
 // fragmentList holds fragments for a single IP packet being reassembled
@@ -202,6 +204,13 @@ func (d *IPv4Defragmenter) DefragIPv4(in *layers.IPv4) (*layers.IPv4, error) {
 // timestamps should be used for fragment timeout decisions. Expiry uses the
 // greatest timestamp seen by this reassembler, including AdvanceTime calls.
 func (d *IPv4Defragmenter) DefragIPv4WithTimestamp(in *layers.IPv4, t time.Time) (*layers.IPv4, error) {
+	return d.DefragIPv4ScopedWithTimestamp(in, t, "")
+}
+
+// DefragIPv4ScopedWithTimestamp separates identical network tuples from distinct
+// observation domains while sharing one clock, configuration and capacity pool.
+// A namespace is immutable identity, not an independent resource allowance.
+func (d *IPv4Defragmenter) DefragIPv4ScopedWithTimestamp(in *layers.IPv4, t time.Time, namespace string) (*layers.IPv4, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.advanceTimeLocked(t)
@@ -214,7 +223,7 @@ func (d *IPv4Defragmenter) DefragIPv4WithTimestamp(in *layers.IPv4, t time.Time)
 	var key ipv4FlowKey
 	keyed := in != nil && in.SrcIP.To4() != nil && in.DstIP.To4() != nil
 	if keyed {
-		key = ipv4FlowKey{flow: gopacket.NewFlow(layers.EndpointIPv4, in.SrcIP.To4(), in.DstIP.To4()), id: in.Id, protocol: in.Protocol}
+		key = ipv4FlowKey{namespace: namespace, flow: gopacket.NewFlow(layers.EndpointIPv4, in.SrcIP.To4(), in.DstIP.To4()), id: in.Id, protocol: in.Protocol}
 	}
 	if err := d.securityChecks(in); err != nil {
 		if fragmented {
@@ -266,6 +275,7 @@ func (d *IPv4Defragmenter) DefragIPv4WithTimestamp(in *layers.IPv4, t time.Time)
 		return nil, errors.New("defrag: capacity exhausted")
 	}
 	if !exists {
+		key.namespace = strings.Clone(namespace)
 		d.nextSerial++
 		fl = &fragmentList{key: key, LastSeen: d.highWater, serial: d.nextSerial}
 		d.ipFlows[key] = fl
@@ -326,6 +336,21 @@ func (d *IPv4Defragmenter) DiscardOlderThan(t time.Time) int {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return d.discardThroughLocked(t)
+}
+
+// DiscardNamespace retires retained fragments from one observation domain.
+// Other domains, shared clock progress and cumulative expiry statistics remain
+// unchanged. It returns the number of retired datagrams.
+func (d *IPv4Defragmenter) DiscardNamespace(namespace string) int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	count := 0
+	for key, fragments := range d.ipFlows {
+		if key.namespace == namespace && d.removeLocked(fragments) {
+			count++
+		}
+	}
+	return count
 }
 
 // dontDefrag returns true if the packet doesn't need defragmentation

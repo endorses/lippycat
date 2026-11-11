@@ -1612,6 +1612,12 @@ func (h *Hunter) ForwardPacketInfoWithCaptureSelectionProof(info capture.PacketI
 }
 
 func (h *Hunter) forwardPacketInfoWithLocalSelection(info capture.PacketInfo, metadata *data.PacketMetadata, directFilterIDs, inheritedFilterIDs []string, proof []byte, selectionCurrent func() bool, local *pipeline.LocalSelectionProof) error {
+	return h.ForwardPacketInfoWithSelectionChecks(info, metadata, directFilterIDs, inheritedFilterIDs, proof, nil, selectionCurrent, local)
+}
+
+// ForwardPacketInfoWithSelectionChecks admits the original local association
+// once, retaining continuing authority and immutable rule tokens for publication.
+func (h *Hunter) ForwardPacketInfoWithSelectionChecks(info capture.PacketInfo, metadata *data.PacketMetadata, directFilterIDs, inheritedFilterIDs []string, proof []byte, association, selectionCurrent func() bool, local *pipeline.LocalSelectionProof) error {
 	if info.Packet == nil {
 		return fmt.Errorf("cannot forward nil packet")
 	}
@@ -1638,8 +1644,8 @@ func (h *Hunter) forwardPacketInfoWithLocalSelection(info capture.PacketInfo, me
 	}
 
 	envelope := h.convertPacket(info)
-	envelope.CurrentCaptureSelection = selectionCurrent
 	envelope.LocalSelection = local.Clone()
+	envelope.SetCaptureSelectionChecks(association, selectionCurrent)
 	envelope.CaptureSelectionProof = append([]byte(nil), proof...)
 	envelope.Stages = envelope.Stages | stages
 	envelope.Metadata = encodedMetadata

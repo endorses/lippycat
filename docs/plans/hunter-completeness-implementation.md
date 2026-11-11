@@ -938,7 +938,7 @@ Primary modules: [hunter source manager](../../internal/pkg/hunter/capture/manag
 - [x] Give local capture an internal finite file-source path with ordered ingress, cancellable batch backpressure, replay provenance, exact local capture timestamps and source-to-processor normal/error completion after accepted batch drain; retain command exposure and remaining protocol/time-domain qualification as open work.
 - [x] Integrate internal reliable-packet hunter file ownership with initial policy readiness, source and protocol joins, final producer sealing, verified custody and confirmed-loss completion; preserve accepted-prefix delivery on reader failure and refuse active policy replacement before mutation, with command and remaining output-profile qualification still open.
 - [ ] Expose reader budgets and reconcile these proposed configurable defaults with shared-reader constraints: packet 1 MiB, decoded record 16 MiB, producer reader buffering 64 MiB, task-owned temporary storage 1 GiB, 1,024 file arguments and 4,096 aggregate active interface descriptors. Enforce checked `max_packet_bytes + 16 <= max_record_bytes <= max_reader_bytes`; these are operational limits, not performance gates.
-- [ ] Validate lengths, alignment, interfaces, endianness, timestamp resolution/offset/overflow, compressed trailers and concatenated members before accepting affected records.
+- [x] Validate lengths, alignment, interfaces, endianness, timestamp resolution/offset/overflow, compressed trailers and concatenated members before accepting affected records.
 - [x] Select bounded PCAP/PCAPNG parsers after exactly one outer gzip layer for direct and registry-backed inputs; qualify concatenated stream members, checksum/size/trailer failures, trailing garbage, nested-compression rejection and indexed cleanup without a partial base.
 - [x] Validate classic PCAP fractional timestamp ranges, checked PCAPNG tick/offset conversion and nonzero interface snaplen before accepting records; preserve valid wide seconds/nanoseconds timestamps and prior streaming records on later input failure. File snaplen must not trigger whole-file allocation.
 - [ ] Preserve file argument/section/interface/record identity and original timestamps. Mark timestamp-less records synthetic using the current high-water time or zero before the first timed record.
@@ -956,7 +956,7 @@ Primary modules: [hunter source manager](../../internal/pkg/hunter/capture/manag
 
 Verification:
 
-- [ ] Exercise ordered repeated paths, multiple PCAPNG sections/interfaces, both timestamp precisions/byte orders, synthetic timestamps and backward time.
+- [x] Exercise ordered repeated paths, multiple PCAPNG sections/interfaces, both timestamp precisions/byte orders, synthetic timestamps and backward time.
 - [ ] Cover truncated/corrupt/oversized records, GZIP concatenation/checksum/trailing garbage, changing input, unsupported sorting, every reader limit and failed cleanup.
 - [ ] Pause/reconnect mid-pass, cancel during backpressure/pacing and replay multiple passes; assert identity, expiry, state reset, finalization and reservation recovery.
 
@@ -9807,3 +9807,86 @@ generated artifacts cleaned. The original configuration verification row and
 one narrow local-queue task are checked: totals are 194 checked and 121 open.
 No qualification or completion is claimed for the separate hunter association
 changes, which are excluded from this increment.
+
+
+### Native replay domains and terminal input errors
+
+The shared PCAPNG reader now accepts multiple sections and interfaces, including
+mixed section byte orders and per-interface link types, resolutions and offsets.
+Each original record retains its section/interface identity, physical offset,
+ordinal and original timestamp through direct, finite and indexed/gzip readers.
+BPF runs against the original link type. IPv4 namespaces and IPv6 scopes prevent
+identical fragment tuples from joining across interfaces or sections while
+sharing the existing family resource limits. Section changes retire prior state.
+
+One input operation shares a bounded pool of 4,096 active interface descriptors
+across concurrent cursors. Failed construction releases only its own admissions;
+section transitions, EOF and close release descriptors without double release.
+This does not complete configurable packet/record/reader-memory budgets or the
+broader resource accounting row. First-record PCAPNG priming retains the record
+for delivery exactly once; it does not publish it during preflight.
+
+Checked framing rejects invalid finite section boundaries, premature EOF,
+misaligned blocks, missing packet padding, unknown interfaces and invalid
+interface-statistics timestamps/options before accepting an affected record.
+Statistics use their own interface clock without replacing packet facts. Tests
+preserve earlier valid records on streaming failure and verify indexed storage
+recovery without a partial base. Existing fractional timestamp and gzip error
+coverage remains in force.
+
+Actual reliable hunter tests replace or truncate an input after its first
+accepted original record, then verify accepted-prefix custody, original times,
+typed source-change failure and joined completion. Actual finite tap event tests
+cover complete/incomplete SMTP at EOF, corruption, changed input and cancellation;
+incomplete messages do not become completed files or messages, and terminal
+connection observations use captured high-water time. These tests do not close
+the broader output-profile row: finite hunter event-only transport remains
+unsupported, and full wire/restart file identity and all reader budgets remain
+open.
+
+The Phase 11 framing validation and native input/time matrix rows are checked
+against direct, finite, indexed and gzip tests, including both byte orders,
+multiple sections/interfaces, original link types, duplicate arguments, backward
+and synthetic timestamps, and fresh-pass reset.
+
+
+### Hunter inherited association admission
+
+- [x] Separate hunter preadmission call association from continuing immutable rule authorization and qualify unsealed batch cache expiry.
+
+The hunter and VoIP adapter now carry separate association and continuing
+authorization callbacks. Both producer entry points validate the association at
+admission. Only nonempty immutable original owner token sets permit analysis
+association retirement afterward; absent or empty owners retain the conservative
+continuing check. Generic batch admission follows the same rule as observed
+packet admission. Existing policy, remote grant and signed-evidence checks remain
+active at their publication boundaries, and legacy adapters retain both checks.
+
+Regressions cover association expiry before admission, cache expiry after
+admission, missing owner evidence, continuing callback withdrawal, policy expiry
+and signed-proof invalidation. A real Hunter-to-VoIP inherited TCP BYE survives
+25 hours of replay analysis-cache retirement after admission, while removal and
+recreation of its original SIP rule still rejects it. This closes the narrow
+hunter distinction left unfinished in the previous local consumer increment;
+broader queue/restart and source-policy publication rows remain open.
+
+
+Mixed-link reader metadata is normalized before entering bounded native
+retention: the library's internal link-type ancillary carrier is redundant with
+the checked physical context and does not escape into the closed ancillary
+accounting contract. Actual tap native multipart SMS and call-clock regressions
+retain their expected originals and pass three race repetitions.
+
+Qualification of this increment: `make test build-matrix verify-no-li` passes
+with only the unrelated event-schema drafts isolated by HEAD overlays. Supported
+non-CUDA role and LI builds, compile-test partitions, vet, integration and LI
+suites pass; CUDA execution remains unavailable. Full affected hunter,
+forwarding, VoIP and pipeline races pass with both `all` and `all,li` tags.
+Capture, offline, processor/source and processor races pass with `all,li`, as do
+final hunter/tap command and capture races after normalizing mixed-link metadata.
+Focused association, native tap, multidomain, section/statistics, fragment and
+terminal input regressions pass three race repetitions. `make manual-check
+manual` passes with all 6,353 current messages translated in Catalan and German;
+affected paragraphs were reviewed in all rendered editions and generated
+artifacts cleaned. Totals are 197 checked and 119 open. No dependency or wire
+schema change is included.

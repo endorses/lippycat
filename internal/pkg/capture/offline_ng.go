@@ -15,36 +15,63 @@ import (
 )
 
 // checkedNGReader validates framing before pcapgo can allocate from a claimed
-// packet length. Phase 1 deliberately rejects multiple reassembly domains;
-// libpcap otherwise silently conflates same-link-type PCAPNG interfaces.
+// packet length. Section-local interfaces retain their exact physical domain.
+const maxOfflineNGInterfaces = 4096
+
+type offlineNGInterface struct {
+	snaplen         uint32
+	resolution      byte
+	timestampOffset int64
+	linkType        uint32
+}
 type checkedNGReader struct {
-	reader               io.Reader
-	ctx                  context.Context
-	order                binary.ByteOrder
-	pending              []byte
-	sections, interfaces int
-	snaplen              uint32
-	resolution           byte
-	timestampOffset      int64
-	packetTimestamp      time.Time
-	offset               int64
-	ordinal              uint64
-	location             offlinePacketLocation
-	linkType             uint32
+	reader             io.Reader
+	ctx                context.Context
+	order              binary.ByteOrder
+	pending            []byte
+	sections           uint64
+	sectionEnd         int64
+	sectionEndKnown    bool
+	interfaces         int
+	interfaceInfo      []offlineNGInterface
+	interfaceBudget    *offlineInterfaceBudget
+	reservedInterfaces int
+	snaplen            uint32
+	resolution         byte
+	timestampOffset    int64
+	packetTimestamp    time.Time
+	offset             int64
+	ordinal            uint64
+	location           offlinePacketLocation
+	linkType           uint32
 }
 
 // pcapgo v1.1.19 treats explicit second resolution as microseconds and rounds
 // binary resolutions before scaling, changing packet order across sources.
 // Use the framing reader's exact conversion of the original packet ticks.
 type offlineNGPacketReader struct {
-	reader   *pcapgo.NgReader
-	framing  *checkedNGReader
-	location offlinePacketLocation
+	reader          *pcapgo.NgReader
+	framing         *checkedNGReader
+	location        offlinePacketLocation
+	prefetched      []byte
+	prefetchedInfo  gopacket.CaptureInfo
+	prefetchedReady bool
 }
 
 func (r *offlineNGPacketReader) ReadPacketData() ([]byte, gopacket.CaptureInfo, error) {
+	if r.prefetchedReady {
+		r.prefetchedReady = false
+		data, ci := r.prefetched, r.prefetchedInfo
+		r.prefetched, r.prefetchedInfo = nil, gopacket.CaptureInfo{}
+		return data, ci, nil
+	}
 	data, ci, err := r.reader.ReadPacketData()
 	if err == nil {
+		// Mixed-link pcapgo exposes its internal layers.LinkType carrier in
+		// ancillary data. The checked physical Context already owns that fact.
+		// Keep this library-only carrier out of downstream retained metadata,
+		// whose closed type contract deliberately rejects arbitrary values.
+		ci.AncillaryData = nil
 		ci.Timestamp = r.framing.packetTimestamp
 		r.location = r.framing.location
 		r.location.CaptureInfo = ci
@@ -115,10 +142,21 @@ func (r *checkedNGReader) Read(p []byte) (int, error) {
 	if len(r.pending) == 0 {
 		var header [12]byte
 		if _, err := io.ReadFull(r.reader, header[:8]); err != nil {
+			if err == io.EOF && r.sectionEndKnown && r.offset < r.sectionEnd {
+				return 0, fmt.Errorf("truncated PCAPNG finite section: %w", io.ErrUnexpectedEOF)
+			}
 			return 0, err
 		}
 		section := string(header[:4]) == "\x0a\x0d\x0d\x0a"
 		n := 8
+		if r.sectionEndKnown {
+			if section && r.offset != r.sectionEnd {
+				return 0, fmt.Errorf("PCAPNG section begins before declared section end")
+			}
+			if !section && r.offset >= r.sectionEnd {
+				return 0, fmt.Errorf("PCAPNG block follows declared section end")
+			}
+		}
 		if section {
 			if _, err := io.ReadFull(r.reader, header[8:]); err != nil {
 				if err == io.EOF {
@@ -136,9 +174,12 @@ func (r *checkedNGReader) Read(p []byte) (int, error) {
 				return 0, fmt.Errorf("invalid PCAPNG byte order")
 			}
 			r.sections++
-			if r.sections > 1 {
-				return 0, fmt.Errorf("PCAPNG with multiple sections is unsupported; split sections into separate capture files")
+			if r.sections > uint64(math.MaxUint32)+1 {
+				return 0, fmt.Errorf("PCAPNG section identity overflow")
 			}
+			r.releaseInterfaces()
+			r.interfaces = 0
+			r.interfaceInfo = nil
 		}
 		if r.order == nil {
 			return 0, fmt.Errorf("PCAPNG is missing section header")
@@ -164,6 +205,9 @@ func (r *checkedNGReader) Read(p []byte) (int, error) {
 		if r.offset > math.MaxInt64-int64(size) {
 			return 0, fmt.Errorf("PCAPNG block location overflow")
 		}
+		if !section && r.sectionEndKnown && r.offset+int64(size) > r.sectionEnd {
+			return 0, fmt.Errorf("PCAPNG block crosses declared section end")
+		}
 		block := make([]byte, int(size))
 		copy(block, header[:n])
 		if _, err := io.ReadFull(r.reader, block[n:]); err != nil {
@@ -178,11 +222,28 @@ func (r *checkedNGReader) Read(p []byte) (int, error) {
 		options := len(block) - 4
 		switch typ {
 		case 0x0a0d0d0a:
+			// Section Length excludes this SHB and is either unknown (-1) or
+			// a nonnegative number of bytes aligned to the block boundary.
+			length := int64(r.order.Uint64(block[16:24]))
+			if length < -1 || length >= 0 && length%4 != 0 {
+				return 0, fmt.Errorf("invalid PCAPNG section length")
+			}
+			r.sectionEnd, r.sectionEndKnown = 0, length >= 0
+			if r.sectionEndKnown {
+				end := r.offset + int64(size)
+				if length > math.MaxInt64-end {
+					return 0, fmt.Errorf("PCAPNG section end overflow")
+				}
+				r.sectionEnd = end + length
+			}
 			options = 24
 		case 1:
+			if err := r.reserveInterface(); err != nil {
+				return 0, err
+			}
 			r.interfaces++
-			if r.interfaces > 1 {
-				return 0, fmt.Errorf("PCAPNG with multiple interfaces is unsupported; split interfaces into separate capture files")
+			if r.interfaces > maxOfflineNGInterfaces {
+				return 0, fmt.Errorf("PCAPNG active interface limit exceeded (%d)", maxOfflineNGInterfaces)
 			}
 			r.snaplen = r.order.Uint32(block[12:16])
 			r.linkType = uint32(r.order.Uint16(block[8:10]))
@@ -194,9 +255,10 @@ func (r *checkedNGReader) Read(p []byte) (int, error) {
 			if typ == 2 {
 				interfaceID = uint32(r.order.Uint16(block[8:10]))
 			}
-			if r.interfaces != 1 || interfaceID != 0 {
+			if uint64(interfaceID) >= uint64(len(r.interfaceInfo)) {
 				return 0, fmt.Errorf("PCAPNG packet references unknown interface %d", interfaceID)
 			}
+			r.selectInterface(interfaceID)
 			caplen := r.order.Uint32(block[20:24])
 			original := r.order.Uint32(block[24:28])
 			if uint64(original) > uint64(math.MaxInt) {
@@ -213,9 +275,10 @@ func (r *checkedNGReader) Read(p []byte) (int, error) {
 				return 0, fmt.Errorf("PCAPNG packet padding exceeds block length")
 			}
 		case 3:
-			if r.interfaces != 1 {
+			if len(r.interfaceInfo) == 0 {
 				return 0, fmt.Errorf("PCAPNG simple packet references missing interface")
 			}
+			r.selectInterface(0)
 			caplen := r.order.Uint32(block[8:12])
 			if uint64(caplen) > uint64(math.MaxInt) {
 				return 0, fmt.Errorf("PCAPNG packet length exceeds addressable memory")
@@ -230,6 +293,13 @@ func (r *checkedNGReader) Read(p []byte) (int, error) {
 				return 0, fmt.Errorf("invalid PCAPNG simple packet padding or block length")
 			}
 		case 5:
+			interfaceID := r.order.Uint32(block[8:12])
+			if uint64(interfaceID) >= uint64(len(r.interfaceInfo)) {
+				return 0, fmt.Errorf("PCAPNG statistics reference unknown interface %d", interfaceID)
+			}
+			if err := r.statisticsTimestamp(interfaceID, block[12:20]); err != nil {
+				return 0, err
+			}
 			options = 20
 		}
 		for options < len(block)-4 {
@@ -266,10 +336,20 @@ func (r *checkedNGReader) Read(p []byte) (int, error) {
 					r.timestampOffset = int64(r.order.Uint64(block[options:]))
 				}
 			}
-			if typ == 5 && code >= 2 && code <= 8 && length != 8 {
-				return 0, fmt.Errorf("invalid PCAPNG statistics option length")
+			if typ == 5 && code >= 2 && code <= 8 {
+				if length != 8 {
+					return 0, fmt.Errorf("invalid PCAPNG statistics option length")
+				}
+				if code == 2 || code == 3 {
+					if err := r.statisticsTimestamp(r.order.Uint32(block[8:12]), block[options:options+8]); err != nil {
+						return 0, err
+					}
+				}
 			}
 			options += (length + 3) &^ 3
+		}
+		if typ == 1 {
+			r.interfaceInfo = append(r.interfaceInfo, offlineNGInterface{snaplen: r.snaplen, resolution: r.resolution, timestampOffset: r.timestampOffset, linkType: r.linkType})
 		}
 		if (typ == 2 || typ == 3 || typ == 6) && r.ordinal == math.MaxUint64 {
 			return 0, fmt.Errorf("PCAPNG packet ordinal overflow")
@@ -289,7 +369,7 @@ func (r *checkedNGReader) Read(p []byte) (int, error) {
 		}
 		if typ == 2 || typ == 3 || typ == 6 {
 			r.location.PhysicalOrdinal = r.ordinal
-			r.location.Context = offline.CaptureContext{Format: offline.CaptureFormatPCAPNG, ByteOrder: offline.CaptureLittleEndian, LinkType: r.linkType, Snaplen: r.snaplen, TimestampResolutionBase: 10, TimestampResolutionExponent: r.resolution, TimestampOffset: r.timestampOffset, TimestampMissing: typ == 3}
+			r.location.Context = offline.CaptureContext{SectionID: uint32(r.sections - 1), InterfaceID: r.packetInterfaceID(typ, block), Format: offline.CaptureFormatPCAPNG, ByteOrder: offline.CaptureLittleEndian, LinkType: r.linkType, Snaplen: r.snaplen, TimestampResolutionBase: 10, TimestampResolutionExponent: r.resolution, TimestampOffset: r.timestampOffset, TimestampMissing: typ == 3}
 			if r.order == binary.BigEndian {
 				r.location.Context.ByteOrder = offline.CaptureBigEndian
 			}
@@ -307,4 +387,31 @@ func (r *checkedNGReader) Read(p []byte) (int, error) {
 	n := copy(p, r.pending)
 	r.pending = r.pending[n:]
 	return n, nil
+}
+
+func (r *checkedNGReader) selectInterface(id uint32) {
+	info := r.interfaceInfo[id]
+	r.snaplen, r.resolution, r.timestampOffset, r.linkType = info.snaplen, info.resolution, info.timestampOffset, info.linkType
+}
+func (r *checkedNGReader) packetInterfaceID(typ uint32, block []byte) uint32 {
+	switch typ {
+	case 2:
+		return uint32(r.order.Uint16(block[8:10]))
+	case 6:
+		return r.order.Uint32(block[8:12])
+	default:
+		return 0
+	}
+}
+
+// Statistics use the selected interface's timestamp encoding without changing
+// the last packet's timestamp, physical locator or selected interface state.
+func (r *checkedNGReader) statisticsTimestamp(interfaceID uint32, encoded []byte) error {
+	info := r.interfaceInfo[interfaceID]
+	clock := checkedNGReader{resolution: info.resolution, timestampOffset: info.timestampOffset}
+	ticks := uint64(r.order.Uint32(encoded[:4]))<<32 | uint64(r.order.Uint32(encoded[4:]))
+	if _, err := clock.timestamp(ticks); err != nil {
+		return fmt.Errorf("invalid PCAPNG statistics timestamp: %w", err)
+	}
+	return nil
 }

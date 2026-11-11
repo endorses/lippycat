@@ -265,3 +265,27 @@ func TestHunterRemoteSignallingReplacementCannotRescueOriginalReceipt(t *testing
 	require.Empty(t, forwarder.localRecords)
 	require.Equal(t, uint64(1), env.LocalSelection.RemoteSignalling.Generation)
 }
+
+func TestHunterInheritedSMSChecksKeepFrozenRuleAfterAssociationExpiry(t *testing.T) {
+	buffers := NewBufferManager(time.Minute, 10)
+	t.Cleanup(buffers.Close)
+	filter := newLocalProofFilter()
+	buffers.SetSelectionProofMatcher(filter)
+	registry := callregistry.New(callregistry.Config{MaxCalls: 4, MaxEndpointsPerCall: 4, MaxEndpointAssociations: 8})
+	t.Cleanup(registry.Close)
+	buffers.BindRegistry(registry)
+	registry.Upsert(callregistry.Call{CallID: "call"})
+	buffers.StoreMatchedSelection("call", []string{"selected"}, capturepolicy.FilterSelectionProof{"selected": [32]byte{1}})
+	buffers.MarkCallMatched("call", &CallMetadata{CallID: "call"}, "eth0", layers.LinkTypeEthernet)
+	env := &pipeline.PacketEnvelope{}
+	freezeSMSSelection(env, filter, buffers, nil, "call", false, nil, false)
+	require.NotNil(t, env.CurrentCaptureAssociation)
+	require.True(t, env.CurrentCaptureAssociation())
+	require.True(t, env.CurrentCaptureSelection())
+	registry.Remove("call", callregistry.EndCompleted)
+	require.False(t, env.CurrentCaptureAssociation(), "multipart records held before admission must still fail association expiry")
+	require.True(t, env.CurrentCaptureSelection(), "admitted records retain the original rule independently of analysis expiry")
+	filter.revision.Store(2)
+	buffers.StoreMatchedSelection("call", []string{"selected"}, capturepolicy.FilterSelectionProof{"selected": [32]byte{2}})
+	require.False(t, env.CurrentCaptureSelection(), "replacement rule or call proof cannot authorize the old record")
+}

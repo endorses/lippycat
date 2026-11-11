@@ -113,6 +113,8 @@ Repeat `--read-file PATH` to select ordered file input, or set `tap.offline.file
 
 Up to 64 file arguments are read once in the supplied order, including repeated paths; timestamps do not reorder records. Supported PCAP, PCAPNG and gzip inputs use bounded readers and cancellable backpressure. By default, the pass is unpaced; it is not implicitly rewound and needs no live-capture privileges.
 
+PCAPNG inputs may mix section byte orders and interface link types, timestamp resolutions and offsets. Section-local interface IDs and original packet times remain distinct. Within one input operation or pass, concurrently open readers share a limit of 4,096 active interface descriptors; each section also stays within that limit. IPv4/IPv6 fragment owners stay isolated by section and interface while sharing the existing reassembly limits. Gzip inputs have the same bounds.
+
 Add `--replay-pace` for cancellable timestamp pacing; it defaults to `false` and requires file input. The first selected record with an original timestamp establishes the pacing baseline. Later waits follow nonnegative effective high-water gaps across files, including filtered intervals; backward and timestamp-less records keep the existing effective timeline. Downstream waits add wall delay without catch-up bursts. Pacing changes scheduling only, preserving capture timestamps, analysis clocks and authorization expiry.
 
 Pacing configuration uses `tap.offline.pace` or `LIPPYCAT_TAP_OFFLINE_PACE`. Explicit flags override the environment variable, then YAML and the default. Values must be strict booleans; explicit `false` overrides an enabled lower-priority setting.

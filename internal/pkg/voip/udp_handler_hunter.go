@@ -656,7 +656,7 @@ func (h *UDPPacketHandler) forwardBufferedPackets(callID string, packets []gopac
 		}
 		local := &pipeline.PacketEnvelope{}
 		freezeHunterLocalSelection(local, h.bufferMgr, callID, nil)
-		if err := forwardPacketInfoWithLocalSelection(h.forwarder, capture.PacketInfo{Packet: pkt, Interface: interfaceName, LinkType: linkType}, packetMetadata, nil, h.bufferMgr.MatchedFilterIDsForResolution(resolution, source, destination), nil, current, local.LocalSelection); err != nil {
+		if err := forwardPacketInfoWithSelectionChecks(h.forwarder, capture.PacketInfo{Packet: pkt, Interface: interfaceName, LinkType: linkType}, packetMetadata, nil, h.bufferMgr.MatchedFilterIDsForResolution(resolution, source, destination), nil, current, nil, local.LocalSelection); err != nil {
 			logger.Error("Failed to forward buffered UDP packet",
 				"call_id", SanitizeCallIDForLogging(callID),
 				"error", err)
@@ -694,7 +694,7 @@ func (h *UDPPacketHandler) forwardRTPPacket(callID string, info capture.PacketIn
 }
 
 func (h *UDPPacketHandler) forwardRTPPacketWithLocalSelection(callID string, info capture.PacketInfo, layer *layers.UDP, directFilterIDs, inheritedFilterIDs []string, current func() bool, local *pipeline.LocalSelectionProof) {
-	h.forwardRTPPacketWithProofAndLocal(callID, info, layer, directFilterIDs, inheritedFilterIDs, nil, current, local)
+	h.forwardRTPPacketWithChecks(callID, info, layer, directFilterIDs, inheritedFilterIDs, nil, current, nil, local)
 }
 
 func (h *UDPPacketHandler) forwardRTPPacketWithProof(callID string, info capture.PacketInfo, layer *layers.UDP, directFilterIDs, inheritedFilterIDs []string, proof []byte, selectionCurrent func() bool) {
@@ -702,6 +702,10 @@ func (h *UDPPacketHandler) forwardRTPPacketWithProof(callID string, info capture
 }
 
 func (h *UDPPacketHandler) forwardRTPPacketWithProofAndLocal(callID string, info capture.PacketInfo, layer *layers.UDP, directFilterIDs, inheritedFilterIDs []string, proof []byte, selectionCurrent func() bool, local *pipeline.LocalSelectionProof) {
+	h.forwardRTPPacketWithChecks(callID, info, layer, directFilterIDs, inheritedFilterIDs, proof, nil, selectionCurrent, local)
+}
+
+func (h *UDPPacketHandler) forwardRTPPacketWithChecks(callID string, info capture.PacketInfo, layer *layers.UDP, directFilterIDs, inheritedFilterIDs []string, proof []byte, association, selectionCurrent func() bool, local *pipeline.LocalSelectionProof) {
 	// Try to extract RTP header for metadata
 	var pbMetadata *data.PacketMetadata
 	if callID != "" {
@@ -734,7 +738,7 @@ func (h *UDPPacketHandler) forwardRTPPacketWithProofAndLocal(callID string, info
 	}
 
 	// Forward with RTP metadata if available
-	if err := forwardPacketInfoWithLocalSelection(h.forwarder, info, pbMetadata, directFilterIDs, inheritedFilterIDs, proof, selectionCurrent, local); err != nil {
+	if err := forwardPacketInfoWithSelectionChecks(h.forwarder, info, pbMetadata, directFilterIDs, inheritedFilterIDs, proof, association, selectionCurrent, local); err != nil {
 		logger.Error("Failed to forward RTP packet",
 			"call_id", SanitizeCallIDForLogging(callID),
 			"error", err)

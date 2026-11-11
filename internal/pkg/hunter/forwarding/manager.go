@@ -1378,6 +1378,13 @@ func (m *Manager) AddPacketToBatch(envelope *pipeline.PacketEnvelope) bool {
 		}
 		return false
 	}
+	if envelope.CurrentCaptureAssociation != nil && !envelope.CurrentCaptureAssociation() {
+		m.batchMu.Unlock()
+		m.statsCollector.IncrementDropped(1)
+		envelope.ReleaseLocalSelection()
+		return false
+	}
+	envelope.SetCaptureSelectionChecks(envelope.CurrentCaptureAssociation, envelope.CurrentCaptureSelection)
 	if err := envelope.ReserveForwardingPayload(m.config.ForwardingPayloadPool); err != nil {
 		m.batchMu.Unlock()
 		m.statsCollector.IncrementDropped(1)
@@ -1430,10 +1437,15 @@ func (m *Manager) AddObservedPacket(envelope *pipeline.PacketEnvelope) (bool, er
 		m.statsCollector.IncrementDropped(1)
 		return false, ErrCaptureProvenance
 	}
+	if envelope.CurrentCaptureAssociation != nil && !envelope.CurrentCaptureAssociation() {
+		m.statsCollector.IncrementDropped(1)
+		return false, ErrCaptureProvenance
+	}
 	if envelope.CurrentCaptureSelection != nil && !envelope.CurrentCaptureSelection() {
 		m.statsCollector.IncrementDropped(1)
 		return false, ErrCaptureProvenance
 	}
+	envelope.SetCaptureSelectionChecks(envelope.CurrentCaptureAssociation, envelope.CurrentCaptureSelection)
 	valid := false
 	if envelope.LocalSelection != nil {
 		valid = m.admitLocalSelection(envelope)

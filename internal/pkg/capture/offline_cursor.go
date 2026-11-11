@@ -37,29 +37,37 @@ type offlineCursor struct {
 	onOriginalRecord  func()
 	highWater         *offlineObservationClock // Shared pass clock, independent of the original record timestamp.
 
-	scanBuffer       []byte // Borrowed only by synchronous locator preparation.
-	backings         *offline.BackingRegistry
-	backingID        uint32
-	backingInput     *offline.BackingInput
-	reader           offlinePacketReader
-	closer           io.Closer
-	decompressor     io.Closer
-	linkType         layers.LinkType
-	bpf              *pcap.BPF
-	path             string
-	sourceIndex      uint32
-	sequence         uint64
-	previous         time.Time
-	hasPrevious      bool
-	allowRegression  bool // External sorting and finite source-order replay accept backward timestamps.
-	ip4              *IPv4Defragmenter
-	ip6              *IPv6Defragmenter
-	cleanup          time.Time
-	closed           bool
-	spiCache         *ttlCache[espAssociationKey, layers.IPProtocol]
-	fragCache        *ttlCache[espFragmentKey, ipv6FragInfo]
-	fragmentEstimate int
-	espConfig        OfflineESPConfig
+	scanBuffer         []byte // Borrowed only by synchronous locator preparation.
+	backings           *offline.BackingRegistry
+	backingID          uint32
+	backingInput       *offline.BackingInput
+	ngFraming          *checkedNGReader
+	readerEOF          bool
+	reader             offlinePacketReader
+	closer             io.Closer
+	decompressor       io.Closer
+	linkType           layers.LinkType
+	bpf                *pcap.BPF
+	filter             string
+	bpfByLink          map[layers.LinkType]*pcap.BPF
+	sectionKnown       bool
+	sectionID          uint32
+	fragmentNamespaces map[uint32]string
+	ip6Domains         map[uint32]*IPv6Defragmenter
+	path               string
+	sourceIndex        uint32
+	sequence           uint64
+	previous           time.Time
+	hasPrevious        bool
+	allowRegression    bool // External sorting and finite source-order replay accept backward timestamps.
+	ip4                *IPv4Defragmenter
+	ip6                *IPv6Defragmenter
+	cleanup            time.Time
+	closed             bool
+	spiCache           *ttlCache[espAssociationKey, layers.IPProtocol]
+	fragCache          *ttlCache[espFragmentKey, ipv6FragInfo]
+	fragmentEstimate   int
+	espConfig          OfflineESPConfig
 }
 
 func newOfflineCursor(ctx context.Context, dev pcaptypes.PcapInterface, filter string, sourceIndex uint32) (_ *offlineCursor, err error) {
@@ -156,12 +164,26 @@ func newOfflineCursor(ctx context.Context, dev pcaptypes.PcapInterface, filter s
 		}
 	}
 	if string(magic) == "\x0a\x0d\x0d\x0a" {
-		framing := &checkedNGReader{reader: br, ctx: ctx}
-		r, e := pcapgo.NewNgReader(framing, pcapgo.NgReaderOptions{ErrorOnMismatchingLinkType: true})
+		framing := &checkedNGReader{reader: br, ctx: ctx, interfaceBudget: offlineInterfaceBudgetFromContext(ctx)}
+		c.ngFraming = framing
+		r, e := pcapgo.NewNgReader(framing, pcapgo.NgReaderOptions{WantMixedLinkType: true})
 		if e != nil {
 			return nil, fmt.Errorf("read PCAPNG header: %w", e)
 		}
-		c.reader, c.linkType = &offlineNGPacketReader{reader: r, framing: framing}, r.LinkType()
+		ng := &offlineNGPacketReader{reader: r, framing: framing}
+		data, ci, readErr := ng.ReadPacketData()
+		if readErr != nil && readErr != io.EOF {
+			return nil, fmt.Errorf("read initial PCAPNG record: %w", readErr)
+		}
+		if readErr == nil {
+			ng.prefetched, ng.prefetchedInfo, ng.prefetchedReady = data, ci, true
+			c.linkType = layers.LinkType(ng.location.Context.LinkType)
+		} else if len(framing.interfaceInfo) > 0 {
+			c.linkType = layers.LinkType(framing.interfaceInfo[0].linkType)
+		} else {
+			return nil, errors.New("PCAPNG is missing interface description")
+		}
+		c.reader = ng
 	} else {
 		if e := validateOfflinePCAPHeader(br); e != nil {
 			return nil, e
@@ -173,16 +195,24 @@ func newOfflineCursor(ctx context.Context, dev pcaptypes.PcapInterface, filter s
 		c.reader, c.linkType = r, r.LinkType()
 	}
 
+	c.filter = filter
 	if filter != "" {
-		bpfLinkType, e := offlineBPFLinkType(c.linkType)
-		if e != nil {
-			return nil, e
+		c.bpfByLink = make(map[layers.LinkType]*pcap.BPF)
+		if err := c.selectBPF(c.linkType); err != nil {
+			return nil, err
 		}
-		c.bpf, err = pcap.NewBPF(bpfLinkType, offlineMaxPacketBytes, filter)
-		if err != nil {
-			return nil, fmt.Errorf("compile BPF %q: %w", filter, err)
+		if ng, ok := c.reader.(*offlineNGPacketReader); ok {
+			for _, info := range ng.framing.interfaceInfo {
+				if err := c.selectBPF(layers.LinkType(info.linkType)); err != nil {
+					return nil, err
+				}
+			}
+			if err := c.selectBPF(c.linkType); err != nil {
+				return nil, err
+			}
 		}
 	}
+
 	return c, nil
 }
 
@@ -225,7 +255,15 @@ func (c *offlineCursor) Close() error {
 		return nil
 	}
 	c.closed = true
+	if c.ngFraming != nil {
+		c.ngFraming.releaseInterfaces()
+		c.ngFraming = nil
+	}
 	c.ip4 = nil
+	for _, domain := range c.ip6Domains {
+		domain.Close()
+	}
+	c.ip6Domains, c.fragmentNamespaces, c.bpfByLink = nil, nil, nil
 	if c.ip6 != nil {
 		c.ip6.Close()
 	}
@@ -270,6 +308,9 @@ func (c *offlineCursor) next(ctx context.Context, decoder *offlinePacketDecoder)
 				return PacketInfo{}, err
 			}
 		}
+		if c.readerEOF {
+			return PacketInfo{}, io.EOF
+		}
 		var data []byte
 		var ci gopacket.CaptureInfo
 		var err error
@@ -305,9 +346,17 @@ func (c *offlineCursor) next(ctx context.Context, decoder *offlinePacketDecoder)
 				}
 				// No later record can complete this file's fragments. Release its
 				// shared-pool reservations before priming another input argument.
+				for _, domain := range c.ip6Domains {
+					domain.Close()
+				}
 				if c.ip6 != nil {
 					c.ip6.Close()
 				}
+				if c.ngFraming != nil {
+					c.ngFraming.releaseInterfaces()
+					c.ngFraming = nil
+				}
+				c.reader, c.readerEOF = nil, true
 				return PacketInfo{}, io.EOF
 			}
 			if err == io.EOF {
@@ -325,6 +374,9 @@ func (c *offlineCursor) next(ctx context.Context, decoder *offlinePacketDecoder)
 				return PacketInfo{}, errors.New("offline reader does not expose a payload locator")
 			}
 			location = located.PacketLocation()
+		}
+		if err := c.selectRecordDomain(location.Context); err != nil {
+			return PacketInfo{}, err
 		}
 		// Only the finite source-order runner synthesizes missing timestamps.
 		// Preserve ci for physical provenance and original packet-view ownership;
@@ -374,8 +426,11 @@ func (c *offlineCursor) next(ctx context.Context, decoder *offlinePacketDecoder)
 
 		newPacket.Metadata().CaptureInfo = ci
 		observationScope := c.sourceScope
-		if observationScope.Available() {
+		{
 			facts := observationScope.Facts()
+			if !observationScope.Available() {
+				facts.InputFile = c.path
+			}
 			facts.FileArgumentIndex = c.sourceIndex
 			facts.FileArgumentIndexKnown = true
 			if location.Context.Format == offline.CaptureFormatPCAPNG {
@@ -406,7 +461,7 @@ func (c *offlineCursor) next(ctx context.Context, decoder *offlinePacketDecoder)
 					if int(ip4.Length) < int(ip4.IHL)*4 || int(ip4.Length)-int(ip4.IHL)*4 > len(ip4.Payload) {
 						return PacketInfo{}, fmt.Errorf("offline source %q contains a truncated IPv4 fragment", c.path)
 					}
-					reassembledIP, err := c.ip4.DefragIPv4WithTimestamp(ip4, effectiveTimestamp)
+					reassembledIP, err := c.ip4.DefragIPv4ScopedWithTimestamp(ip4, effectiveTimestamp, c.fragmentNamespaces[location.Context.InterfaceID])
 					if err != nil {
 						return PacketInfo{}, fmt.Errorf("offline source %q IPv4 reassembly: %w", c.path, err)
 					}
@@ -443,7 +498,7 @@ func (c *offlineCursor) next(ctx context.Context, decoder *offlinePacketDecoder)
 						if int(ip6.Length) > capturedPayload {
 							return PacketInfo{}, fmt.Errorf("offline source %q contains a truncated IPv6 fragment", c.path)
 						}
-						reassembledIP6, err := c.ip6.DefragIPv6WithTimestamp(ip6, frag, effectiveTimestamp)
+						reassembledIP6, err := c.ip6Domains[location.Context.InterfaceID].DefragIPv6WithTimestamp(ip6, frag, effectiveTimestamp)
 						if err != nil {
 							return PacketInfo{}, fmt.Errorf("offline source %q IPv6 reassembly: %w", c.path, err)
 						}
@@ -523,7 +578,7 @@ func (c *offlineCursor) next(ctx context.Context, decoder *offlinePacketDecoder)
 }
 
 func (c *offlineCursor) checkFragments() error {
-	v6 := c.ip6.Snapshot()
+	v6 := c.ip6.AggregateSnapshot()
 	flows := len(c.ip4.ipFlows) + v6.RetainedDatagrams
 	if flows <= offlineMaxFragmentFlows && c.fragmentEstimate <= offlineMaxFragmentBytes {
 		return nil
@@ -540,5 +595,53 @@ func (c *offlineCursor) checkFragments() error {
 	if flows > offlineMaxFragmentFlows || bytes > offlineMaxFragmentBytes {
 		return fmt.Errorf("offline source %q fragment budget exceeded (%d flows, %d bytes); supported limits are %d flows and %d bytes", c.path, flows, bytes, offlineMaxFragmentFlows, offlineMaxFragmentBytes)
 	}
+	return nil
+}
+
+// selectRecordDomain keeps packet decoding and native fragment state within the
+// physical section/interface. All IPv4 keys and IPv6 scopes share their original
+// aggregate owner limits; an interface never creates another resource allowance.
+func (c *offlineCursor) selectRecordDomain(info offline.CaptureContext) error {
+	if !c.sectionKnown || c.sectionID != info.SectionID {
+		for _, namespace := range c.fragmentNamespaces {
+			c.ip4.DiscardNamespace(namespace)
+		}
+		for _, domain := range c.ip6Domains {
+			domain.Close()
+		}
+		if c.sectionKnown {
+			c.spiCache = newTTLCache[espAssociationKey, layers.IPProtocol](5 * time.Minute)
+			c.fragCache = newTTLCache[espFragmentKey, ipv6FragInfo](30 * time.Second)
+			c.fragmentEstimate = 0
+			c.bpfByLink = make(map[layers.LinkType]*pcap.BPF)
+		}
+		c.fragmentNamespaces = make(map[uint32]string)
+		c.ip6Domains = make(map[uint32]*IPv6Defragmenter)
+		c.sectionID, c.sectionKnown = info.SectionID, true
+	}
+	if _, ok := c.fragmentNamespaces[info.InterfaceID]; !ok {
+		c.fragmentNamespaces[info.InterfaceID] = fmt.Sprintf("%d/%d", info.SectionID, info.InterfaceID)
+		c.ip6Domains[info.InterfaceID] = c.ip6.NewScope()
+	}
+	c.linkType = layers.LinkType(info.LinkType)
+	return c.selectBPF(c.linkType)
+}
+func (c *offlineCursor) selectBPF(link layers.LinkType) error {
+	if c.filter == "" {
+		return nil
+	}
+	if filter, ok := c.bpfByLink[link]; ok {
+		c.bpf = filter
+		return nil
+	}
+	native, err := offlineBPFLinkType(link)
+	if err != nil {
+		return err
+	}
+	filter, err := pcap.NewBPF(native, offlineMaxPacketBytes, c.filter)
+	if err != nil {
+		return fmt.Errorf("compile BPF %q for link type %d: %w", c.filter, link, err)
+	}
+	c.bpfByLink[link], c.bpf = filter, filter
 	return nil
 }

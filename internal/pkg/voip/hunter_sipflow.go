@@ -180,6 +180,9 @@ func (s hunterForwardSink) HandleSIP(ctx context.Context, input sipflow.SinkInpu
 				return false
 			}
 		}
+		if env.CurrentCaptureAssociation != nil && !env.CurrentCaptureAssociation() {
+			return false
+		}
 		if env.CurrentCaptureSelection != nil && !env.CurrentCaptureSelection() {
 			return false
 		}
@@ -284,7 +287,7 @@ func (s hunterForwardSink) deliverSIP(ctx context.Context, input sipflow.SinkInp
 			}
 		}
 	}
-	if err := forwardPacketInfoWithLocalSelection(s.forwarder, info, metadata, env.DirectMatchedFilterIDs, env.InheritedMatchedFilterIDs, env.CaptureSelectionProof, selectionCurrent, env.LocalSelection); err != nil {
+	if err := forwardPacketInfoWithSelectionChecks(s.forwarder, info, metadata, env.DirectMatchedFilterIDs, env.InheritedMatchedFilterIDs, env.CaptureSelectionProof, env.CurrentCaptureAssociation, selectionCurrent, env.LocalSelection); err != nil {
 		return pipeline.Result{Outcome: pipeline.OutcomeRetryableFailure, Err: err}
 	}
 	return pipeline.Result{Outcome: pipeline.OutcomeAccepted}
@@ -338,6 +341,19 @@ func freezeSMSSelection(env *pipeline.PacketEnvelope, filter ApplicationFilter, 
 	if !direct && buffer != nil {
 		inherited = buffer.SIPSelectionCheck(callID)
 	}
+	// Association remains live while multipart content is held, and is checked
+	// again at first producer admission. Subsequent publication checks only the
+	// original rule lifetimes, never the expired analysis cache.
+	var inheritedProof capturepolicy.FilterSelectionProof
+	if !direct && !all && inherited != nil && env.LocalSelection != nil && len(env.LocalSelection.Owners) > 0 {
+		if _, ok := filter.(capturepolicy.SelectionProofMatcher); ok {
+			inheritedProof = buffer.frozenSelectionProof(callID)
+			if len(inheritedProof) > 0 {
+				env.CurrentCaptureAssociation = inherited
+			}
+		}
+	}
+
 	env.CurrentCaptureSelection = func() bool {
 		if all {
 			return true
@@ -355,6 +371,10 @@ func freezeSMSSelection(env *pipeline.PacketEnvelope, filter ApplicationFilter, 
 				return valid
 			}
 			return filter == nil || filter.MatchPacket(packet)
+		}
+		if len(inheritedProof) > 0 {
+			valid, _ := filter.(capturepolicy.SelectionProofMatcher).CurrentSelection(inheritedProof)
+			return valid
 		}
 		return inherited != nil && inherited()
 	}

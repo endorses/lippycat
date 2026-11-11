@@ -39,9 +39,8 @@ func TestOfflineCursorPCAPNGDomains(t *testing.T) {
 	for _, tc := range []struct {
 		name                 string
 		interfaces, sections bool
-		want                 string
 	}{
-		{name: "single interface"}, {name: "multiple interfaces", interfaces: true, want: "multiple interfaces"}, {name: "multiple sections", sections: true, want: "multiple sections"},
+		{name: "single interface"}, {name: "multiple interfaces", interfaces: true}, {name: "multiple sections", sections: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var out bytes.Buffer
@@ -59,19 +58,21 @@ func TestOfflineCursorPCAPNGDomains(t *testing.T) {
 				out.Write(append([]byte(nil), out.Bytes()...))
 			}
 			c, err := cursorFromBytes(t, out.Bytes())
-			if err == nil {
-				for {
-					_, err = c.Next(context.Background())
-					if err != nil {
-						break
-					}
+			require.NoError(t, err)
+			count := 0
+			for {
+				_, err = c.Next(context.Background())
+				if err != nil {
+					break
 				}
+				count++
 			}
-			if tc.want == "" {
-				require.ErrorIs(t, err, io.EOF)
-			} else {
-				require.ErrorContains(t, err, tc.want)
+			require.ErrorIs(t, err, io.EOF)
+			expected := 1
+			if tc.sections {
+				expected = 2
 			}
+			require.Equal(t, expected, count)
 		})
 	}
 }

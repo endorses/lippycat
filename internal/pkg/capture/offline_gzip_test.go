@@ -189,15 +189,20 @@ func TestOfflineGzipInflationKeepsExistingDiskBudget(t *testing.T) {
 	require.Zero(t, storage.Resources().DiskBytes)
 	require.Zero(t, storage.Resources().InFlightBytes)
 }
-func TestOfflineGzipMembersAreOneCaptureNotIndependentPCAPNGSections(t *testing.T) {
+func TestOfflineGzipMembersPreservePCAPNGSectionsInOneLogicalCapture(t *testing.T) {
 	raw := provenanceCapture(t, layers.LinkTypeEthernet, [][]byte{make([]byte, 60)}, true, false)
 	path := gzipCapturePath(t, gzipCaptureMembers(t, raw, raw))
 	c, err := newOfflineCursor(t.Context(), offlineTestDevices(t, path)[0], "", 0)
 	require.NoError(t, err)
-	_, err = c.Next(t.Context())
+	first, err := c.Next(t.Context())
 	require.NoError(t, err)
+	second, err := c.Next(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, uint32(0), first.Provenance.Context.SectionID)
+	require.Equal(t, uint32(1), second.Provenance.Context.SectionID)
+	require.EqualValues(t, 1, second.Provenance.PhysicalOrdinal)
 	_, err = c.Next(t.Context())
-	require.ErrorContains(t, err, "multiple sections")
+	require.ErrorIs(t, err, io.EOF)
 	require.NoError(t, c.Close())
 }
 

@@ -231,15 +231,15 @@ original source sequence to break ties. Sorting uses bounded memory and shares
 the configured disk budget with datasets and queries. Malformed input, disk
 exhaustion and invalid BPF fail base construction without publishing partial
 packets. Later analysis failures preserve that complete base.
-Up to 64 regular-file
-sources are supported; PCAP and single-section, single-interface PCAPNG files may
-be mixed. Split multi-section/interface PCAPNG captures before opening them.
+Up to 64 regular-file sources are supported; PCAP and PCAPNG files may be mixed. PCAPNG may contain multiple sections with different byte orders and multiple interfaces with different link types, timestamp resolutions and offsets. Section-local interface IDs, original timestamps and per-record framing are preserved, including through gzip and indexed sorting. Within one input operation or pass, concurrently open readers share a limit of 4,096 active interface descriptors; each section also stays within that limit. IPv4/IPv6 fragment state is isolated by section and interface; those domains share the existing reassembly limits.
 
 Offline protocol detection, flow retention and SIP pair/continuation classification use one capture-time clock per analysis pass. The clock advances to the greatest observed timestamp, including unclassified packets; backward timestamps cannot restore expired state, and expiry applies at the deadline before refresh. Pausing the UI or waiting for wall time does not age replay state. Live capture retains a separate live clock.
 
 File inputs preserve the full 16-bit link-layer code in PCAP and PCAPNG records. Linux cooked v2 (SLL2, code `276`) supports IPv4/IPv6 decoding, packet details, source BPF filtering, and IP fragment/ESP-NULL processing where enabled. Its capture-host interface index stays distinct from the PCAPNG file interface ID. Unsupported cooked hardware or protocol selectors and unregistered link codes remain opaque; packet bytes and capture metadata are retained.
 
 Bounded file readers reject malformed classic PCAP fractional timestamps: microsecond fields must be below 1,000,000 and nanosecond fields below 1,000,000,000. PCAPNG tick conversion and signed interface offsets are checked before accepting the packet; arithmetic overflow or a timestamp outside the representable Go time domain fails explicitly. Timestamps retain separate seconds and nanoseconds, so a valid date outside the signed 64-bit Unix-nanosecond range is not rejected for that reason. Enhanced and obsolete PCAPNG packet blocks must also respect a nonzero interface snaplen; zero snaplen leaves the existing bounded record limits in force. Invalid records cannot advance replay expiry or acquire a payload locator. Indexed preparation fails without publishing a partial base; streaming readers can deliver earlier accepted records before returning the later input error.
+
+Declared finite PCAPNG section lengths must match block boundaries and end exactly as declared. Interface statistics blocks must reference a defined interface and pass checked timestamp conversion, including start/end options. Statistics do not replace packet timestamps.
 
 **File mode flags:**
 

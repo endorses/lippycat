@@ -18,6 +18,26 @@ type PacketForwarderWithLocalSelection interface {
 	ForwardPacketInfoWithLocalSelection(capture.PacketInfo, *data.PacketMetadata, []string, []string, []byte, func() bool, *pipeline.LocalSelectionProof) error
 }
 
+// PacketForwarderWithSelectionChecks separates preacceptance analysis association
+// from continuing capture/remote authorization. Legacy adapters conservatively
+// retain the conjunction at every existing selection check.
+type PacketForwarderWithSelectionChecks interface {
+	ForwardPacketInfoWithSelectionChecks(capture.PacketInfo, *data.PacketMetadata, []string, []string, []byte, func() bool, func() bool, *pipeline.LocalSelectionProof) error
+}
+
+func forwardPacketInfoWithSelectionChecks(forwarder PacketForwarder, info capture.PacketInfo, metadata *data.PacketMetadata, direct, inherited []string, signedProof []byte, association, authority func() bool, local *pipeline.LocalSelectionProof) error {
+	checks := &pipeline.PacketEnvelope{LocalSelection: local.Clone()}
+	checks.SetCaptureSelectionChecks(association, authority)
+	if typed, ok := forwarder.(PacketForwarderWithSelectionChecks); ok {
+		return typed.ForwardPacketInfoWithSelectionChecks(info, metadata, append([]string(nil), direct...), append([]string(nil), inherited...), append([]byte(nil), signedProof...), checks.CurrentCaptureAssociation, checks.CurrentCaptureSelection, checks.LocalSelection)
+	}
+	current := authority
+	if association != nil {
+		current = func() bool { return association() && (authority == nil || authority()) }
+	}
+	return forwardPacketInfoWithLocalSelection(forwarder, info, metadata, direct, inherited, signedProof, current, local)
+}
+
 type localSignallingSelectionProvider interface {
 	LocalSignallingSelectionProof() *pipeline.LocalSelectionProof
 }

@@ -11,6 +11,7 @@ import (
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/api/gen/management"
 	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
 	"github.com/endorses/lippycat/internal/pkg/hunter/forwarding"
 	"github.com/endorses/lippycat/internal/pkg/hunter/stats"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
@@ -173,5 +174,80 @@ func TestVoIPSIPAllReachesRealQueueIndependentlyOfOrdinaryReplacement(t *testing
 		require.Empty(t, batch.Packets[0].InheritedMatchedFilterIds)
 	case <-time.After(time.Second):
 		t.Fatal("configured source SIP-all authority was lost with ordinary selectors")
+	}
+}
+
+// Exercise the new adapter through the actual hunter producer, while keeping the
+// older adapter above available to qualify conservative compatibility behavior.
+type selectionChecksQueuedForwarder struct {
+	voipQueuedForwarder
+	accepted chan error
+}
+
+func (f selectionChecksQueuedForwarder) ForwardPacketInfoWithSelectionChecks(p capture.PacketInfo, m *data.PacketMetadata, d, i []string, s []byte, a, c func() bool, l *pipeline.LocalSelectionProof) error {
+	err := f.owner.ForwardPacketInfoWithSelectionChecks(p, m, d, i, s, a, c, l)
+	f.accepted <- err
+	return err
+}
+func TestHunterAdmittedInheritedSIPSurvivesAnalysisExpiryOnlyWithOriginalRule(t *testing.T) {
+	for _, replace := range []bool{false, true} {
+		t.Run(fmt.Sprint("replace=", replace), func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			collector := stats.New()
+			var accepted []*pipeline.PacketBatch
+			manager := forwarding.New(forwarding.Config{BatchSize: 10, BatchSink: func(batch *pipeline.PacketBatch) error { accepted = append(accepted, batch); return nil }}, collector, nil, ctx, nil)
+			t.Cleanup(func() { cancel(); manager.Wait(); require.NoError(t, manager.Close()) })
+			af, err := NewApplicationFilter(nil)
+			require.NoError(t, err)
+			t.Cleanup(af.Close)
+			original := &management.Filter{Id: "original", Enabled: true, Type: management.FilterType_FILTER_SIP_USER, Pattern: "alice"}
+			require.NoError(t, af.UpdateFiltersChecked([]*management.Filter{original}))
+			manager.SetApplicationFilter(af)
+			owner := &Hunter{packetProducer: manager, applicationFilter: af, statsCollector: collector, ctx: ctx, config: Config{VoIPMode: true}}
+			clock := observationclock.NewReplay()
+			at := time.Unix(1000, 0)
+			clock.Advance(at)
+			buffers := voip.NewBufferManagerWithObservationClock(time.Minute, 10, clock)
+			t.Cleanup(buffers.Close)
+			tracker := voip.NewCallTracker()
+			t.Cleanup(tracker.Shutdown)
+			forwarder := selectionChecksQueuedForwarder{voipQueuedForwarder{owner}, make(chan error, 2)}
+			handler := voip.NewHunterForwardHandler(tracker, forwarder, buffers)
+			t.Cleanup(handler.Close)
+			handler.SetApplicationFilter(af)
+			nf := gopacket.NewFlow(layers.EndpointIPv4, []byte{192, 0, 2, 1}, []byte{198, 51, 100, 2})
+			tf := gopacket.NewFlow(layers.EndpointTCPPort, []byte{0x13, 0xc4}, []byte{0x13, 0xc4})
+			for _, request := range []struct{ method, user string }{{"INVITE", "alice"}, {"BYE", "carol"}} {
+				require.True(t, handler.HandleSIPMessageAt(queuedVoIPSIP(request.method, request.user), "queued-lifetime", "192.0.2.1:5060", "198.51.100.2:5060", nf, tf, at))
+				select {
+				case err := <-forwarder.accepted:
+					require.NoError(t, err)
+				case <-time.After(time.Second):
+					t.Fatal("SIP did not reach producer admission")
+				}
+				if request.method == "INVITE" {
+					manager.SendBatch()
+				}
+			}
+			buffers.AdvanceObservation(at.Add(25 * time.Hour))
+			require.False(t, buffers.IsCallMatched("queued-lifetime"))
+			if replace {
+				require.NoError(t, af.UpdateFiltersChecked(nil))
+				require.NoError(t, af.UpdateFiltersChecked([]*management.Filter{original}))
+			}
+			manager.SendBatch()
+			if replace {
+				require.Len(t, accepted, 1)
+				require.EqualValues(t, 1, collector.GetDropped())
+				return
+			}
+			require.Len(t, accepted, 2)
+			var metadata data.PacketMetadata
+			require.NoError(t, proto.Unmarshal(accepted[1].Packets[0].Metadata.Payload, &metadata))
+			require.Equal(t, "BYE", metadata.GetSip().GetMethod())
+			require.Empty(t, accepted[1].Packets[0].DirectMatchedFilterIDs)
+			require.Equal(t, []string{"original"}, accepted[1].Packets[0].InheritedMatchedFilterIDs)
+		})
 	}
 }

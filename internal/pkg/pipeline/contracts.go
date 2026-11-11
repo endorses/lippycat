@@ -124,7 +124,11 @@ type PacketEnvelope struct {
 	// LearnedCaptureEvidence owns typed candidate references and original proofs.
 	// It is mutually exclusive with CaptureSelectionProof.
 	LearnedCaptureEvidence *learnedevidence.LearnedCaptureEvidence
-	// CurrentCaptureSelection rechecks ephemeral selection at producer acceptance.
+	// CurrentCaptureAssociation validates an original local analysis association
+	// before producer acceptance. Accepted observations retain value-only rule
+	// evidence; later analysis expiry must not revoke already admitted records.
+	CurrentCaptureAssociation func() bool
+	// CurrentCaptureSelection rechecks continuing selection authority.
 	// It is local-only and is never decoded from a transport metadata claim.
 	CurrentCaptureSelection func() bool
 	// LocalSelection owns original ordinary selecting lifetimes independently
@@ -159,6 +163,23 @@ type PacketEnvelope struct {
 	packet                   gopacket.Packet
 }
 
+// SetCaptureSelectionChecks separates analysis expiry only when original owner
+// tokens survive independently. Callers without that evidence retain both checks
+// as continuing authority, including legacy and remote-only selection paths.
+func (p *PacketEnvelope) SetCaptureSelectionChecks(association, authority func() bool) {
+	owners := p.LocalSelection != nil && len(p.LocalSelection.Owners) > 0
+	if owners {
+		for _, owner := range p.LocalSelection.Owners {
+			owners = owners && len(owner) > 0
+		}
+	}
+	p.CurrentCaptureAssociation = association
+	p.CurrentCaptureSelection = authority
+	if association != nil && !owners {
+		p.CurrentCaptureSelection = func() bool { return association() && (authority == nil || authority()) }
+	}
+}
+
 // ReleaseLocalSelection ends process-local selection ownership. The owning
 // stage must serialize this operation with callback evaluation and must not
 // reuse the envelope for another admission. Release callbacks may reserve or
@@ -171,6 +192,7 @@ func (p *PacketEnvelope) ReleaseLocalSelection() {
 	}
 	p.selectionReleaseOnce.Do(func() {
 		release := p.ReleaseCaptureSelection
+		p.CurrentCaptureAssociation = nil
 		p.CurrentCaptureSelection = nil
 		p.ReleaseCaptureSelection = nil
 		if release != nil {

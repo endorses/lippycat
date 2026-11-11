@@ -35,6 +35,7 @@ func offlineIPv6Config(ctx context.Context) (IPv6DefragConfig, error) {
 	return IPv6DefragConfigFromViper()
 }
 func withOfflineIPv6Pool(ctx context.Context) (context.Context, error) {
+	ctx = withOfflineInterfaceBudget(ctx)
 	// Freeze both families once per pass. IPv4 remains independently budgeted
 	// per cursor; only IPv6 siblings share the pool's retained reservations.
 	v4, err := offlineIPv4Config(ctx)

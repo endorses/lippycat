@@ -9220,3 +9220,118 @@ Independent final review found no concrete blocker in the declared MIME and
 synchronous file ownership scope. Boundary whitespace, reservation cleanup,
 empty-content compatibility and malformed-message publication behavior are
 covered by the targeted regressions above.
+
+
+### Generic TLS retained ownership compatibility decision
+
+Extend the existing generic reassembly allowance to copied TLS handshake bytes,
+raw record headers, range/header-boundary vectors and retained capture context.
+Preflight explicit replacement capacity before mutation while old storage remains
+charged; retain base ownership while consumed prefixes are sliced and release
+fully drained or terminal owners exactly once. Dedicated HTTP/DNS profiles keep
+their existing behavior.
+
+Preflight complete TLS parser/fingerprint and synchronous protobuf/event
+projection workspace from the actual handshake wire shape before deriving fields.
+Include source-derived vector/text bounds, validator state and fingerprint
+sorting/formatting overlap; preserve the existing complete-hello validity,
+JA3/JA3S/JA4, ECH and unknown-handshake semantics. Keep claims through synchronous
+publication, with asynchronous event/envelope/inventory custody separate. Refusal
+fences the affected generation before unaccounted derivation or output. This adds
+no setting/default, fingerprint identity or wire/storage format and does not
+establish a process memory bound or complete other protocol owners.
+
+### Finite native email completion compatibility decision
+
+Native hunter email must finish accepted parser work before the hunter seals
+finite producer custody, including accepted prefixes of failed input. Split
+graceful protocol finishing from terminal cleanup: stop admission, finish native
+stream input and join parser callbacks while existing forwarding/selection/store
+authority remains alive. Final close then retires the retained store/generations.
+Preserve explicit cancellation/deadline behavior and idempotent cleanup without
+silently converting failed or incomplete interpretation into complete metadata.
+Reuse the hunter's existing protocol-finisher contract and shutdown budgets;
+introduce no new settings, clock advancement or replay/authorization renewal.
+
+
+The existing finite-processor admission guard already rejects native email
+without this finisher; preserve that guard while qualifying support. A cancelled
+finish must cancel parser authority before returning its context error, while an
+owned background finish retains storage until context-free admitted callbacks
+actually join. Final close joins that work before reclamation. A deadline does
+not authorize releasing live callback ownership or claiming successful drain.
+
+
+### Generic TLS retained storage and projection increment
+
+Generic TLS reconstruction now preflights directional handshake/header backing,
+sequence ranges, header payload frontiers and merged capture context before
+copying or consuming a record. Explicit replacement capacities coexist with
+predecessor claims. Prefix slicing preserves the entire original allocation's
+charge until replacement or drain. Record headers remain evidence until their
+last contributed handshake byte is consumed; drained/terminal cleanup detaches
+actual context references as well as resetting flags.
+
+An allocation-free native handshake-shape helper bounds parsed vectors/text,
+complete-hello validation and JA3/JA3S/JA4 formatting/sorting workspace before
+calling the unchanged native parser. Widened protobuf vectors, ALPN descriptors
+and synchronous TLS event projections are preclaimed. Parser/projection and
+source-context ownership span emission, including consumption of the final
+message. Existing hello validity, ECH counts, fingerprint outputs and independent
+reverse-direction malformed framing behavior remain unchanged. Dedicated
+profiles retain their nil generic-ledger behavior. Asynchronous output and other
+protocol owners remain outside this declared slice; no broad resource row is
+newly complete.
+
+Focused tests prove buffer/context replacement refusal rollback, retained base
+ownership after prefix consumption, native overlap cleanup, workspace fencing,
+projection refusal before consumption/output, final emission cleanup, wire
+immutability and existing fingerprint compatibility. Existing hello/ECH and
+JA3/JA4 tests remain green; focused affected race checks pass three repeats.
+
+### Native SMTP finite protocol finishing increment
+
+Native email now implements the existing hunter finisher contract. Admission is
+fenced immediately, native input closes and admitted EOF parser callbacks drain
+before cancellation and background-worker join. A cancelled finisher synchronously
+revokes parser authority before returning its error. Its owned background finish
+keeps callback-held claims until join, and final Close preserves abort behavior
+and joins before store/generation reclamation. Idempotent concurrent callers share
+completion. Context-free admitted callbacks may delay final reclamation; timeout
+is not permission to free live ownership.
+
+Actual finite hunter tests advertise email selection capability, use subject-only
+remote selection with default deny and exercise complete/incomplete DATA at clean
+EOF and before later corruption. Complete mail reaches reliable custody with exact
+original bytes, timestamps and filter IDs; incomplete DATA gains no completed
+message authority. Corruption preserves its source error while accepted complete
+prefixes drain, and an invalid future record cannot advance completion time.
+Native callback cancellation tests retain live metadata until release/join and
+verify post-finish input causes no store/output mutation. Focused native
+email/hunter race checks pass three repeats. The existing unsupported-finisher
+guard remains intact for other custom processors.
+
+The broad offline finalization row remains open. A separate native event-time gap
+was found during audit: local event input converts timestamps through int64 Unix
+nanoseconds and zero-valued event/connection timestamps can fall back to wall time.
+Explicit epoch/synthetic-zero and wide timestamp availability require a separate
+clock-preservation increment; no such change is claimed by these SMTP tests.
+
+Combined repository `make test build-matrix verify-no-li` and the main full
+email/hunter/eventanalysis/TLS race run pass. One additional independent full
+hunter race run intermittently failed the existing signed capture snapshot test
+at its old-dispatcher rejection assertion: pending spool/runtime-close evidence
+can precede dispatcher admission shutdown. This separate synchronization issue
+was left unchanged and remains a verification limitation. Independent review
+found no production blockers in either declared increment. Checklist totals
+remain 181 checked and 122 open.
+
+
+English operator text and Catalan/German catalogs document generic TLS ownership
+and finite native SMTP behavior. `make manual-check manual` passes with all 6,342
+current messages translated in each catalog; both new rendered paragraphs were
+reviewed in all editions. The final native admission test compares store/output
+state rather than the processor's always-false return value and passes three
+race repetitions. Unrelated event-schema drafts were excluded through HEAD
+overlays and remain unchanged. CUDA execution was unavailable. Task-owned
+manual output, cache and temporary validation files are removed after this batch.

@@ -349,6 +349,13 @@ counters separately from malformed MIME and packet loss. Queued events, extracte
 artifacts and extraction deduplication have separate ownership; this allowance
 does not cap process memory.
 
+Generic TLS reconstruction uses the same allowance for copied handshake bytes,
+record headers, sequence ranges, capture context and parser/fingerprint workspace
+through synchronous event emission. Admission refusal stops the affected
+generation; a new TCP SYN is required to start a successor. Fully consumed and
+terminal storage is released. Queued events have separate ownership, and existing
+TLS field availability and fingerprint formats are unchanged.
+
 Active files are named `conn.log`, `dns.log`, and so on. At the configured
 interval, an active file is closed and renamed, for example to
 `conn-2026-08-22-14-30-00.log`, then a new active file is opened on the next

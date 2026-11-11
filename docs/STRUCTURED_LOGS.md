@@ -204,8 +204,12 @@ projections. SMTP attachment processing also reserves MIME parser workspace,
 bounded attachment backing and synchronous file-analysis projections. It validates
 the MIME message before publishing files, then analyzes one attachment at a time.
 Transaction reset releases transaction storage; connection retirement also
-releases the parser. Queued output custody remains separate. Refused framing reservations stop incomplete framing; a new TCP
-SYN is required to start a successor after admission refusal. EOF, reset, expiry
+releases the parser. TLS reconstruction charges copied handshake and record-header
+backing, their sequence ranges and header boundaries, retained capture context,
+and parser/fingerprint workspace through synchronous TLS projection and emission.
+Queued output custody remains separate. Refused framing reservations stop
+incomplete framing; a new TCP SYN is required to start a successor after admission
+refusal. EOF, reset, expiry
 and close release the corresponding ownership. The existing 1 MiB bidirectional
 application envelope also applies. Runtime statistics expose used/peak/limit bytes
 and reservation refusal categories separately from packet-loss counters.

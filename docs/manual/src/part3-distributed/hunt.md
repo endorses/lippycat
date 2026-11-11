@@ -483,6 +483,11 @@ Captures plaintext SMTP transactions with local sender, recipient and subject fi
 
 Remote email-address selectors match the completed SMTP envelope sender and every recipient; subject selectors match the unfolded Subject header. Remote email and per-packet IP matches combine with OR, and local content filters must also match. The default empty-policy behavior is deny; `--no-filter-policy allow` permits an explicitly empty remote policy. Rules added or re-added after a contribution was captured cannot select its historical bytes. Selection is checked again at producer admission and batch sealing.
 
+Finite reliable file capture drains native SMTP parsing before sealing delivery.
+EOF does not complete an unfinished DATA transaction or authorize it through
+message filters. Input corruption drains the accepted prefix and remains an
+error; original bytes and capture timestamps are preserved.
+
 Reliable SMTP packet forwarding preserves pending transactions across ordinary selector updates when capture restrictions stay unchanged. Retained originals still need an uninterrupted matching rule; removing and re-adding a rule cannot authorize its earlier bytes. BPF branch order and duplicate branches remain significant to capture-policy comparison. Changes to capture restrictions or signed capture authority retain the capture-generation boundary. Event forwarding and mixed learned/RADIUS capture retain their existing policy boundaries.
 
 Original packets, selection evidence and ownership metadata count against the configured mail session and aggregate buffer limits. One captured original may belong to several SMTP transactions. The hunter waits for complete byte classification and, when selecting through message fields, requires at least one matching remote rule for every transaction sharing the original. Any local positive content filter must also match every transaction. Originals are never sliced or duplicated. Shared originals carry flow metadata only; inherited filter IDs identify rules matching the whole original, using the intersection across transactions rather than their union. Captured final replies remain bound to their native transaction without widening selection authority for earlier bytes.

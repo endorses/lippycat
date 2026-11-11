@@ -13,7 +13,6 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/events"
 	httpparser "github.com/endorses/lippycat/internal/pkg/http"
 	"github.com/endorses/lippycat/internal/pkg/observationscope"
-	"github.com/endorses/lippycat/internal/pkg/protocolmeta"
 	"github.com/endorses/lippycat/internal/pkg/reassembly"
 	tlsparser "github.com/endorses/lippycat/internal/pkg/tls"
 	"github.com/endorses/lippycat/internal/pkg/types"
@@ -161,6 +160,7 @@ func (f *applicationFactory) New(netFlow, tcpFlow gopacket.Flow, tcp *layers.TCP
 type applicationStream struct {
 	smtpRetentionState
 	smtpApplicationRetention
+	tlsRetentionState
 	dnsGeneration uint64
 	// The native stream owns a connection slot and SSH's bidirectional state.
 	// Generic framing has a separate state for each direction; reverse is
@@ -559,6 +559,7 @@ func (s *applicationStream) abortIntegrity() {
 
 func (s *applicationStream) clearApplicationState() {
 	s.releaseSMTPStorage()
+	s.releaseTLSStorage()
 	s.releaseSMTPApplication(true)
 	s.buffer, s.bufferStorage, s.marks = nil, nil, nil
 	s.protocolHint = ""
@@ -842,6 +843,10 @@ func (s *applicationStream) parseTLS() {
 			s.abortIntegrity()
 			return
 		}
+		if !s.prepareTLSStorage(length, mark) {
+			s.abortIntegrity()
+			return
+		}
 		if len(frame) > 5 {
 			// Record headers remain framing evidence for copied handshake
 			// payload until its last contributed byte has been consumed.
@@ -866,16 +871,13 @@ func (s *applicationStream) parseTLS() {
 			if len(s.tlsHandshake) < messageEnd {
 				break
 			}
-			metadata := tlsparser.NewParser().ParseHandshake(s.tlsRecordVersion, s.tlsHandshake[:messageEnd])
-			s.consumeTLSHandshake(messageEnd)
-			if metadata != nil {
-				s.emit(s.tlsContext.ctx, s.tlsContext.ci, protocolmeta.TLSToProto(metadata), nil, nil)
-			} else {
-				s.runtime.stats.Invalid++
+			if !s.emitTLSHandshake(messageEnd) {
+				s.abortIntegrity()
+				return
 			}
 		}
 		if len(s.tlsHandshake) == 0 {
-			s.tlsContextSet = false
+			s.releaseTLSStorage()
 		}
 	}
 }
@@ -1172,15 +1174,7 @@ func (s *applicationStream) consume(count int) {
 }
 
 func (s *applicationStream) mergeTLSContext(mark reassemblyMark) {
-	if !s.tlsContextSet {
-		s.tlsContext, s.tlsContextSet = mark, true
-		return
-	}
-	s.tlsContext.ci = mark.ci
-	if mark.ctx.scope == events.CaptureScopeFiltered {
-		s.tlsContext.ctx.scope = events.CaptureScopeFiltered
-	}
-	s.tlsContext.ctx.partial = s.tlsContext.ctx.partial || mark.ctx.partial
+	s.tlsContext, s.tlsContextSet = s.nextTLSContext(mark), true
 }
 
 func mergeCaptureMarks(first, last reassemblyMark) reassemblyMark {

@@ -5,8 +5,10 @@ package email
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/capture"
@@ -40,6 +42,10 @@ type EmailPacketProcessor struct {
 	highWater         time.Time
 	workers           sync.WaitGroup
 	closeOnce         sync.Once
+	finishOnce        sync.Once
+	finishRequested   atomic.Bool
+	finishDone        chan struct{}
+	finishErr         error
 }
 
 func NewEmailPacketProcessor(ctx context.Context, forwarder EmailPacketForwarder, filter *ContentFilter, config SMTPStreamFactoryConfig) *EmailPacketProcessor {
@@ -79,7 +85,7 @@ func newEmailPacketProcessor(parent context.Context, forwarder EmailPacketForwar
 	if len(config.ServerPorts) == 0 {
 		config.ServerPorts = DefaultSMTPPorts
 	}
-	p := &EmailPacketProcessor{ctx: ctx, cancel: cancel, store: store, clock: clock, wake: make(chan struct{}, 1), generations: make(map[MailSessionKey]*hunterMailGeneration)}
+	p := &EmailPacketProcessor{ctx: ctx, cancel: cancel, store: store, clock: clock, wake: make(chan struct{}, 1), finishDone: make(chan struct{}), generations: make(map[MailSessionKey]*hunterMailGeneration)}
 	p.handler = newEmailHunterHandlerWithStore(forwarder, filter, store)
 	p.factory = &hunterMailFactory{processor: p, config: config}
 	p.factory.workers = newEmailWorkerLifecycle(ctx, config.MaxGoroutines, &p.factory.active)
@@ -162,7 +168,7 @@ func (c *hunterMailContext) GetCaptureInfo() gopacket.CaptureInfo { return c.cap
 func (p *EmailPacketProcessor) ProcessPacket(info capture.PacketInfo) bool {
 	p.ingress.Lock()
 	defer p.ingress.Unlock()
-	if p.closed {
+	if p.closed || p.finishRequested.Load() {
 		return false
 	}
 	defer p.retirePending()
@@ -268,16 +274,43 @@ func (p *EmailPacketProcessor) UpdateContentFilter(filter *ContentFilter) {
 }
 func (p *EmailPacketProcessor) GetHandler() *EmailHunterHandler     { return p.handler }
 func (p *EmailPacketProcessor) GetBufferStats() EmailTCPBufferStats { return p.store.Stats() }
+
+// FinishCapture closes native input and joins EOF parser output before the
+// forwarding producer is sealed. A caller deadline cancels parsing and returns
+// promptly; the owned finish continues holding all claims until callbacks join.
+// Final Close must still be called to release the finished capture's store.
+func (p *EmailPacketProcessor) FinishCapture(ctx context.Context) error {
+	stop := context.AfterFunc(ctx, p.cancel)
+	defer stop()
+	p.finishRequested.Store(true)
+	p.finishOnce.Do(func() {
+		go func() {
+			defer close(p.finishDone)
+			p.ingress.Lock()
+			p.closed = true
+			p.ingress.Unlock()
+			p.finishErr = p.assembler.Close()
+			p.cancel()
+			p.workers.Wait()
+		}()
+	})
+	select {
+	case <-p.finishDone:
+		return errors.Join(p.finishErr, ctx.Err())
+	case <-ctx.Done():
+		p.cancel()
+		return ctx.Err()
+	}
+}
+
 func (p *EmailPacketProcessor) Close() {
 	p.closeOnce.Do(func() {
-		p.ingress.Lock()
-		p.closed = true
-		p.ingress.Unlock()
+		// Close remains the aborting compatibility operation. Finite normal EOF
+		// calls FinishCapture first while accepted parser output is still valid.
 		p.cancel()
-		if err := p.assembler.Close(); err != nil {
+		if err := p.FinishCapture(context.Background()); err != nil {
 			logger.Error("Close email reassembly", "error", err)
 		}
-		p.workers.Wait()
 		p.generationsMu.Lock()
 		remaining := p.generations
 		p.generations = make(map[MailSessionKey]*hunterMailGeneration)
@@ -483,6 +516,11 @@ func (f *hunterMailFactory) New(_ gopacket.Flow, _ gopacket.Flow, _ *layers.TCP,
 }
 
 func (f *hunterMailFactory) Shutdown() error {
+	if f.processor.finishRequested.Load() && f.processor.ctx.Err() == nil {
+		// ReassemblyEngine has delivered real EOF to every stream. Preserve
+		// admitted parser/forwarding callbacks before revoking their contexts.
+		f.workers.drain()
+	}
 	f.workers.shutdown(func() { f.processor.cancel() })
 	return nil
 }

@@ -17,6 +17,8 @@ func (s *LocalSource) localCounterSnapshot() Stats {
 	defer s.stats.counterMu.Unlock()
 	observed := s.observeCaptureLocked(s.packetBuffer.Load())
 	st := s.stats.snapshotLocked()
+	st.CaptureQueueRetiredPacketProducts = s.stats.captureQueueRetired.Load()
+	st.CaptureQueueRetiredPacketProductsKnown = true
 	st.CaptureBufferRegularDrops = s.stats.captureRegular.Load()
 	st.CaptureBufferSIPDrops = s.stats.captureSIP.Load()
 	st.CaptureBufferSIPDemotions = s.stats.captureDemoted.Load()
@@ -58,6 +60,7 @@ func (s *LocalSource) accumulateCaptureLocked(current capture.BufferObservation)
 		{current.RegularDropped, s.captureLast.RegularDropped, &s.stats.captureRegular},
 		{current.SIPDropped, s.captureLast.SIPDropped, &s.stats.captureSIP},
 		{current.SIPDemoted, s.captureLast.SIPDemoted, &s.stats.captureDemoted},
+		{current.RetiredPacketProducts, s.captureLast.RetiredPacketProducts, &s.stats.captureQueueRetired},
 	} {
 		if pair.current >= pair.previous {
 			counterutil.Add(pair.total, pair.current-pair.previous, &s.stats.countersSaturated)
@@ -71,3 +74,12 @@ func (s *LocalSource) accumulateCaptureLocked(current capture.BufferObservation)
 // MarkCountersSaturated carries overflow in a processor's scoped native-source
 // projection back to its owner, so later status and batch snapshots stay sticky.
 func (s *LocalSource) MarkCountersSaturated() { s.stats.countersSaturated.Store(true) }
+
+// retireCaptureQueuePacket ends ownership before protocol processing. Control
+// markers are discarded without acknowledging predecessors that did not run.
+func (s *LocalSource) retireCaptureQueuePacket(pkt capture.PacketInfo) {
+	pkt.ReleaseForwardingPayload()
+	if !pkt.IsDrainBarrier() {
+		s.stats.add(&s.stats.captureQueueRetired, 1)
+	}
+}

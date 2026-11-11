@@ -12,7 +12,7 @@ func (h *Hunter) validateFiniteProcessor() error {
 	if !h.captureManager.IsOffline() {
 		return nil
 	}
-	if h.packetSpool == nil {
+	if h.config.ForwardMode != "events" && h.packetSpool == nil {
 		return errors.New("finite capture requires a reliable packet lifetime producer")
 	}
 	if h.packetProcessor != nil && h.packetProcessor != h.ownedHTTPProcessor {
@@ -71,12 +71,18 @@ func (h *Hunter) completeFiniteCapture(ctx context.Context) error {
 	}
 	// Completion joins readers and closes only their inputs. Protocol workers
 	// and the final partial batch still belong to the lifetime producer.
-	target, err := h.waitReliablePacketProduction(ctx)
-	if err != nil {
-		return errors.Join(sourceErr, fmt.Errorf("finish finite packet production: %w", err))
-	}
-	if err := h.waitReliablePacketDelivery(ctx, target); err != nil {
-		return errors.Join(sourceErr, fmt.Errorf("finish finite packet delivery: %w", err))
+	if h.config.ForwardMode == "events" {
+		if err := h.completeFiniteEventOutput(ctx); err != nil {
+			return errors.Join(sourceErr, err)
+		}
+	} else {
+		target, err := h.waitReliablePacketProduction(ctx)
+		if err != nil {
+			return errors.Join(sourceErr, fmt.Errorf("finish finite packet production: %w", err))
+		}
+		if err := h.waitReliablePacketDelivery(ctx, target); err != nil {
+			return errors.Join(sourceErr, fmt.Errorf("finish finite packet delivery: %w", err))
+		}
 	}
 	h.finiteCaptureCompleted.Store(true)
 	// Use the existing configured transport operation budget once for the final

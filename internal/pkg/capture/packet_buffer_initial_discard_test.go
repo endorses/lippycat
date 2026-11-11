@@ -24,6 +24,13 @@ func TestInitialDiscardCoversBothLanesOutputAndIncidentalMarkers(t *testing.T) {
 	discarded, err := reservation.Discard(ctx)
 	require.NoError(t, err)
 	require.EqualValues(t, 6, discarded, "an unrelated control marker cannot finish the discard")
+	require.EqualValues(t, 6, pb.Snapshot().RetiredPacketProducts)
+	require.Zero(t, pb.GetDropped())
+	require.Zero(t, pb.GetSIPDropped())
+	again, err := reservation.Discard(ctx)
+	require.NoError(t, err)
+	require.Zero(t, again)
+	require.EqualValues(t, 6, pb.Snapshot().RetiredPacketProducts, "empty repeat and control markers never recount products")
 	select {
 	case <-incidental.consumed:
 	default:

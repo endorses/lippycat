@@ -38,6 +38,7 @@ func TestRouteAndBufferReplacementShareHeartbeatBatchLifetimeAndSaturation(t *te
 	provider := &counterCaptureProvider{}
 	provider.active.Store(first)
 	collector := stats.New()
+	collector.IncrementCaptureQueueRetiredPacketProducts(2)
 	collector.IncrementCaptured()
 	collector.IncrementMatched()
 	collector.IncrementForwarded(1)
@@ -73,6 +74,9 @@ func TestRouteAndBufferReplacementShareHeartbeatBatchLifetimeAndSaturation(t *te
 		require.Equal(t, heartbeat.PacketsMatched, restored.Stats.FilteredMatched)
 		require.Equal(t, heartbeat.CaptureBufferRegularDrops, restored.Stats.CaptureBufferRegularDrops)
 		require.Equal(t, heartbeat.GetRetirementDiscards(), restored.Stats.RetirementDiscards)
+		require.True(t, restored.Stats.CaptureQueueRetiredPacketProductsKnown)
+		require.Equal(t, heartbeat.GetCaptureQueueRetiredPacketProducts(), restored.Stats.CaptureQueueRetiredPacketProducts)
+		require.GreaterOrEqual(t, heartbeat.GetCaptureQueueRetiredPacketProducts(), uint64(2))
 	}
 	publish()
 	for first.Snapshot().RegularDropped < 2 {

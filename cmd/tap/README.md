@@ -54,7 +54,13 @@ Repeat `--read-file PATH` to select ordered file input, or set `tap.offline.file
 
 `LIPPYCAT_TAP_OFFLINE_FILES` accepts one CSV record; quote paths containing commas. Explicit flags override this environment variable, then YAML. For example, the YAML list `files: ["one.pcap", "segment,2.pcapng.gz", "one.pcap"]` reads the first file twice.
 
-Up to 64 file arguments are read once in the supplied order, including repeated paths; timestamps do not reorder records. Supported PCAP, PCAPNG and gzip inputs use bounded readers and cancellable backpressure. The pass is unpaced, is not implicitly rewound, and needs no live-capture privileges.
+Up to 64 file arguments are read once in the supplied order, including repeated paths; timestamps do not reorder records. Supported PCAP, PCAPNG and gzip inputs use bounded readers and cancellable backpressure. By default, the pass is unpaced; it is not implicitly rewound and needs no live-capture privileges.
+
+Add `--replay-pace` for cancellable timestamp pacing; it defaults to `false` and requires file input. The first selected record with an original timestamp establishes the pacing baseline. Later waits follow nonnegative effective high-water gaps across files, including filtered intervals; backward and timestamp-less records keep the existing effective timeline. Downstream waits add wall delay without catch-up bursts. Pacing changes scheduling only, preserving capture timestamps, analysis clocks and authorization expiry.
+
+Pacing configuration uses `tap.offline.pace` or `LIPPYCAT_TAP_OFFLINE_PACE`. Explicit flags override the environment variable, then YAML and the default. Values must be strict booleans; explicit `false` overrides an enabled lower-priority setting.
+
+Only `tap.offline.files` and `tap.offline.pace` are supported in the `tap.offline` configuration subtree and `LIPPYCAT_TAP_OFFLINE_*` environment namespace. Other options, including repetition counts and timestamp ordering, fail before runtime setup even when their value is zero, false, null or empty. Repeating `--read-file` adds another file argument; it does not enable an unlimited replay loop.
 
 For source-order file analysis, timestamp-less PCAPNG records use the effective high-water time seen so far in the pass, or zero before any earlier observation. That initial synthetic zero also participates in the high-water timeline. Backward timestamps do not lower that analysis clock. Original capture metadata retains the missing timestamp and its explicit provenance marker; this synthesis does not invent an original observation time.
 

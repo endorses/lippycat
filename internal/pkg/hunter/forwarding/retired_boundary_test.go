@@ -162,4 +162,6 @@ func TestRetiredCaptureConsumerDoesNotInvokePacketDerivedState(t *testing.T) {
 	wg.Wait()
 	require.Zero(t, derived.Load())
 	require.EqualValues(t, 1, m.statsCollector.GetDropped(), "the dequeued original is settled without processing")
+	require.EqualValues(t, 1, m.statsCollector.(*stats.Collector).GetCaptureQueueRetiredPacketProducts())
+	require.Zero(t, m.statsCollector.(*stats.Collector).GetRetirementDiscards())
 }

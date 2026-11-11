@@ -141,6 +141,7 @@ type PacketBuffer struct {
 	consumerClaimed   bool       // guarded by consumerMu; channel ownership is permanent
 	ctx               context.Context
 	cancel            context.CancelFunc
+	retired           int64 // abandoned owned PacketInfo products, before selection
 	dropped           int64
 	countersSaturated uint32
 	sipDropped        int64
@@ -577,18 +578,19 @@ func (pb *PacketBuffer) GetDropped() int64 {
 // lengths are approximate under concurrent send/receive operations.
 func (pb *PacketBuffer) Snapshot() PacketBufferSnapshot {
 	snapshot := PacketBufferSnapshot{
-		RegularLength:     len(pb.ch),
-		RegularCapacity:   cap(pb.ch),
-		SIPLength:         len(pb.sipCh),
-		SIPCapacity:       cap(pb.sipCh),
-		OutputLength:      len(pb.mergedCh),
-		OutputCapacity:    cap(pb.mergedCh),
-		SIPClassified:     atomic.LoadInt64(&pb.sipClassified),
-		SIPDemoted:        atomic.LoadInt64(&pb.sipDemoted),
-		SIPOrdered:        atomic.LoadInt64(&pb.sipOrdered),
-		RegularDropped:    atomic.LoadInt64(&pb.dropped),
-		SIPDropped:        atomic.LoadInt64(&pb.sipDropped),
-		CountersSaturated: atomic.LoadUint32(&pb.countersSaturated) != 0,
+		RegularLength:         len(pb.ch),
+		RegularCapacity:       cap(pb.ch),
+		SIPLength:             len(pb.sipCh),
+		SIPCapacity:           cap(pb.sipCh),
+		OutputLength:          len(pb.mergedCh),
+		OutputCapacity:        cap(pb.mergedCh),
+		SIPClassified:         atomic.LoadInt64(&pb.sipClassified),
+		SIPDemoted:            atomic.LoadInt64(&pb.sipDemoted),
+		SIPOrdered:            atomic.LoadInt64(&pb.sipOrdered),
+		RetiredPacketProducts: atomic.LoadInt64(&pb.retired),
+		RegularDropped:        atomic.LoadInt64(&pb.dropped),
+		SIPDropped:            atomic.LoadInt64(&pb.sipDropped),
+		CountersSaturated:     atomic.LoadUint32(&pb.countersSaturated) != 0,
 	}
 	pb.applyInputPayloadSnapshot(&snapshot)
 	return snapshot

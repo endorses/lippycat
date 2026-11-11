@@ -27,6 +27,7 @@ type Collector struct {
 	captureBuffer                              *capture.PacketBuffer
 	captureLast                                capture.BufferObservation
 	captureRegular, captureSIP, captureDemoted atomic.Uint64
+	captureQueueRetired                        atomic.Uint64
 	eventLossProvider                          atomic.Value // func() *management.EventLossStatus
 	rawProvider                                atomic.Value // func() *management.RawPacketStatus
 	selectionProvider                          atomic.Value // func() *management.ProcessorSelectionStatus
@@ -201,41 +202,43 @@ func (c *Collector) ToProto(activeFilters uint32) *management.HunterStats {
 	counts := c.CounterSnapshot()
 	batchDrops, retirementDiscards := counts.PostCaptureDropped, counts.Retirement
 	queueRefused := counts.QueueRefusals
+	captureRetired := counts.CaptureQueueRetired
 	return &management.HunterStats{
-		EventLossStatus:                 eventLoss,
-		RawPackets:                      raw,
-		ProcessorSelection:              selection,
-		RtpEbpf:                         admission,
-		PacketsCaptured:                 counts.Captured,
-		PacketsMatched:                  counts.Matched,
-		PacketsForwarded:                counts.Forwarded,
-		PacketsDropped:                  counts.Dropped,
-		CaptureBufferRegularDrops:       counts.RegularDropped,
-		CaptureBufferSipDrops:           counts.SIPDropped,
-		CaptureBufferSipDemotions:       counts.SIPDemoted,
-		RetirementDiscards:              &retirementDiscards,
-		BatchChannelDrops:               batchDrops,
-		BatchQueueRefusedPacketProducts: &queueRefused,
-		BufferBytes:                     c.bufferBytes.Load(),
-		ActiveFilters:                   activeFilters,
-		CpuPercent:                      float32(metrics.CPUPercent),
-		CpuCapacityCores:                metrics.CPUCapacityCores,
-		MetricsSampleTimeNs:             metrics.SampleTimeNS,
-		MemoryRssBytes:                  metrics.MemoryRSSBytes,
-		MemoryLimitBytes:                metrics.MemoryLimitBytes,
-		MemoryRssAvailable:              metrics.MemoryRSSAvailable,
-		MemoryLimitState:                management.MemoryLimitState(metrics.MemoryLimitState),
-		CaptureLosses:                   counts.CaptureLoss,
-		AnalysisLosses:                  counts.AnalysisLoss,
-		QueueLosses:                     counts.QueueLoss,
-		UnsupportedKindLosses:           counts.UnsupportedKindLoss,
-		TransportLosses:                 counts.TransportLoss,
-		RtpOwnershipUnresolved:          c.rtpOwnershipUnresolved.Load(),
-		RtpOwnershipAmbiguous:           c.rtpOwnershipAmbiguous.Load(),
-		IdentityInheritanceSuppressed:   c.identityInheritanceSuppressed.Load(),
-		Detector:                        detectortelemetry.Snapshot(detector.GetDefaultIfInitialized()),
-		CounterEpoch:                    counts.Epoch,
-		CountersSaturated:               proto.Bool(counts.Saturated),
+		EventLossStatus:                   eventLoss,
+		RawPackets:                        raw,
+		ProcessorSelection:                selection,
+		RtpEbpf:                           admission,
+		PacketsCaptured:                   counts.Captured,
+		PacketsMatched:                    counts.Matched,
+		PacketsForwarded:                  counts.Forwarded,
+		PacketsDropped:                    counts.Dropped,
+		CaptureBufferRegularDrops:         counts.RegularDropped,
+		CaptureBufferSipDrops:             counts.SIPDropped,
+		CaptureBufferSipDemotions:         counts.SIPDemoted,
+		RetirementDiscards:                &retirementDiscards,
+		BatchChannelDrops:                 batchDrops,
+		BatchQueueRefusedPacketProducts:   &queueRefused,
+		CaptureQueueRetiredPacketProducts: &captureRetired,
+		BufferBytes:                       c.bufferBytes.Load(),
+		ActiveFilters:                     activeFilters,
+		CpuPercent:                        float32(metrics.CPUPercent),
+		CpuCapacityCores:                  metrics.CPUCapacityCores,
+		MetricsSampleTimeNs:               metrics.SampleTimeNS,
+		MemoryRssBytes:                    metrics.MemoryRSSBytes,
+		MemoryLimitBytes:                  metrics.MemoryLimitBytes,
+		MemoryRssAvailable:                metrics.MemoryRSSAvailable,
+		MemoryLimitState:                  management.MemoryLimitState(metrics.MemoryLimitState),
+		CaptureLosses:                     counts.CaptureLoss,
+		AnalysisLosses:                    counts.AnalysisLoss,
+		QueueLosses:                       counts.QueueLoss,
+		UnsupportedKindLosses:             counts.UnsupportedKindLoss,
+		TransportLosses:                   counts.TransportLoss,
+		RtpOwnershipUnresolved:            c.rtpOwnershipUnresolved.Load(),
+		RtpOwnershipAmbiguous:             c.rtpOwnershipAmbiguous.Load(),
+		IdentityInheritanceSuppressed:     c.identityInheritanceSuppressed.Load(),
+		Detector:                          detectortelemetry.Snapshot(detector.GetDefaultIfInitialized()),
+		CounterEpoch:                      counts.Epoch,
+		CountersSaturated:                 proto.Bool(counts.Saturated),
 	}
 }
 
@@ -274,4 +277,14 @@ func (c *Collector) SetEventLossProvider(provider func() *management.EventLossSt
 		provider = func() *management.EventLossStatus { return nil }
 	}
 	c.eventLossProvider.Store(provider)
+}
+
+// IncrementCaptureQueueRetiredPacketProducts records dequeued capture products
+// abandoned before selection. These are not selected forwarding envelopes and
+// are intentionally excluded from legacy dropped and retirement aggregates.
+func (c *Collector) IncrementCaptureQueueRetiredPacketProducts(n uint64) {
+	c.add(&c.captureQueueRetired, n)
+}
+func (c *Collector) GetCaptureQueueRetiredPacketProducts() uint64 {
+	return c.captureQueueRetired.Load()
 }

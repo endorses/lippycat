@@ -113,7 +113,7 @@ func (pb *PacketBuffer) emitPacket(pkt PacketInfo) bool {
 		pb.releaseRegularTCP(ordering)
 		return true
 	case <-pb.ctx.Done():
-		pkt.ReleaseForwardingPayload()
+		pb.retirePacket(pkt)
 		return false
 	}
 }

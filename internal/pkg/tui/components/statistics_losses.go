@@ -54,6 +54,11 @@ func (s *StatisticsView) renderHunterStageLosses() string {
 			queueRefusals = strconv.FormatUint(hunter.BatchQueueRefusedPacketProducts, 10)
 		}
 		result.WriteString("    Batch queue refusals (packet products): " + queueRefusals + "\n")
+		captureRetired := "unavailable"
+		if hunter.CaptureQueueRetiredPacketProductsKnown {
+			captureRetired = strconv.FormatUint(hunter.CaptureQueueRetiredPacketProducts, 10)
+		}
+		result.WriteString("    Capture queue retirement (packet products): " + captureRetired + "\n")
 		retirement := "unavailable"
 		if hunter.RetirementDiscardsKnown {
 			retirement = strconv.FormatUint(hunter.RetirementDiscards, 10)

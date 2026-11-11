@@ -947,7 +947,7 @@ Primary modules: [hunter source manager](../../internal/pkg/hunter/capture/manag
 - [ ] Apply high-water expiry before each valid record; backward timestamps cannot revive state. New passes revalidate inputs, get new capture epochs and reset fragments/TCP/detector/promotions/media/SMS/mail analysis without renewing authorization.
 - [x] Implement unpaced backpressure without capture-loss accounting and optional cancellable timestamp pacing; connection waits do not advance the replay clock.
 - [x] Provide per-call cancellable packet-buffer admission across lane serialization and capacity waits; keep accepted-tail draining separate from input closure, preserve TCP/SIP lane order and expose paused/closed admission without manufacturing overflow loss.
-- [ ] Detect changed input identity during a pass, distinguish EOF from corruption/cancellation and finalize incomplete analyses without invented future timestamps.
+- [x] Detect changed input identity during a pass, distinguish EOF from corruption/cancellation and finalize incomplete analyses without invented future timestamps.
 - [x] Keep a dedicated local injection consumer alive through explicit TCP EOF finalization, join parser/orchestrator producers before closing their owned injection channel, release final completion callbacks and join the tap runtime on normal completion or cancellation.
 - [x] Guard direct offline cursor reads with opened-file and named-path identity, size and modification-time checks before and after reads; preserve input-change errors at EOF and compare finite-runner execution against preflight metadata.
 - [ ] Release all reader reservations and task-owned temporary files on failure/cancel/EOF. Deliver prior accepted records with an explicit final source failure if later input is corrupt.
@@ -9890,3 +9890,120 @@ manual` passes with all 6,353 current messages translated in Catalan and German;
 affected paragraphs were reviewed in all rendered editions and generated
 artifacts cleaned. Totals are 197 checked and 119 open. No dependency or wire
 schema change is included.
+
+
+### Finite event completion and replay option validation
+
+Explicit hunter file-event mode now uses the selected reliable or memory-only
+profile without enabling packet custody or falling back to packets. Packet mode
+retains its existing reliable-packet requirement. Configuration builders and real
+Cobra preflight cover every protocol command, preserving ordered duplicate file
+arguments and the selected delivery profile before stores or capture exist.
+
+The finite source waits for its sole event consumer to finish accepted input,
+join configured native protocol finalizers, run replay TCP EOF before advancing
+the final excluded-record clock, close the runtime, and join dispatcher/sink
+admission. Cancellation uses an uncanceled cleanup context for that join;
+returning from a canceled dispatcher wait is not permission to close the spool
+while its workers still own it. Initial finite mode readiness is consumed once;
+the event consumer uses the already-validated result instead of waiting for a
+second one-shot registration notification. Replay starts no live expiry worker.
+
+A read-only atomic spool completion snapshot binds the source/session and final
+event/batch tail to retirement and storage state. Offers are not receipts.
+Completion requires receiver retirement through the sealed target, no pending
+records/losses, and no uncertainty/checkpoint/cleanup fault. Identity or production
+changes after sealing fail explicitly. Existing reliable receiver ACKs represent
+durable custody; memory-only ACKs represent volatile receiver acceptance. Final
+management publication still waits for its own acknowledgement. No event storage
+format, signature input or producer identity format changes.
+
+Actual hunter/processor tests cover both profiles, empty input, corruption,
+changed input, held ACK cancellation, final status acknowledgement, recovered
+pending events in the original session, backward/original physical time and
+HTTP EOF before an excluded future tail. Complete and incomplete SMTP DATA runs
+through the real event receiver at EOF and on later corruption. Incomplete DATA
+cannot become completed mail/files; terminal observations retain captured time.
+Together with existing real reliable-packet hunter and local tap tests, this
+qualifies the original changed-input/termination/finalization row. Full repeated
+passes, every protocol selection boundary and complete wire file provenance keep
+their own open tasks.
+
+- [x] Reject unsupported hunter/tap replay option requests in owned configuration and environment namespaces before runtime entry.
+
+Only the existing files and pacing options are accepted. Explicit unsupported
+repetition/ordering options fail even with false, zero, null or empty values;
+unknown command flags also fail. Known source/pacing precedence and other role
+namespaces remain intact. This enforces the current supported contract while
+finite repeat-count support remains unfinished; the broader offline reuse and
+repeated-pass tasks stay open.
+
+### Capture queue retirement observations
+
+- [x] Count abandoned queue-owned capture products at their owners and publish optional cumulative hunter/tap observations through processor diagnostics.
+
+The new `capture_queue_retired_packet_products` counter measures owned
+`PacketInfo` products abandoned before selection, rather than unique physical
+originals or selected forwarding envelopes. It covers input lanes, merger
+in-flight work, discarded output and retired consumer work. Markers, successful
+SIP demotion and cancellation before ownership transfer do not increment it.
+Source-owned snapshots accumulate across capture buffer replacement, preserve
+detached values and saturate with the existing counter marker.
+
+The optional field uses data statistics tag 19 and management statistics tag 51.
+Batch/heartbeat adapters, processor registry/status/topology, CLI JSON and remote
+TUI preserve absent legacy values versus measured zero. Local tap reports the
+same stage; a GRPC source without its own capture queue does not fabricate a
+native measurement. Existing selected-envelope retirement and legacy aggregate
+values remain compatible: the new field is not summed into legacy drops, and
+previously counted dequeued drops remain counted once. Remaining generic-drop
+aliases still need their separate classification work.
+
+
+Native replay tests distinguish an explicit Go-zero observation from an initially
+untimed record, retain the known effective high-water clock and count each input
+once. The existing event encoder rejects Go-zero timestamps: these observations
+produce exact unsupported-event omissions and acknowledged loss-only coverage,
+not substituted future payload timestamps. This limitation remains visible in
+operator documentation and does not qualify complete wire time/provenance
+support. Representable Unix-epoch-zero and backward event times preserve their
+original payload timestamps.
+
+Independent review extended capture retirement coverage to startup prepolicy
+queue discard and local detection-worker/dispatcher tails on cancellation.
+Deterministic regressions cover those owners, including marker exclusion,
+payload release, unchanged legacy aggregates and idempotent cleanup/replacement.
+Legacy descriptor tests now remove the corresponding synthetic oneofs together
+with omitted fields, validate retained indexes and verify that nil/zero/nonzero/
+saturated tag-19 values survive old-peer replay as exact unknown bytes. Original
+batch digests and signed custody receipts remain valid; signing inputs are
+unchanged.
+
+
+Qualification: the new real finite event/completion suite and native zero-time
+omission tests pass three race repetitions, as do actual SMTP event EOF/error
+runs and command profile/Cobra preflight tests. Full affected capture/source,
+telemetry adapter/processor/remote/TUI and event transport race suites pass.
+Packet receipt compatibility tests also pass three race repetitions, preserving
+original signed custody across a pre-tag-19 descriptor round trip. Independent
+review findings on canceled dispatcher join and abandoned prepolicy/local worker
+queues were fixed and covered by ownership barriers.
+
+`make manual-check manual` passes with all 6,361 current messages translated in
+Catalan and German. The event lifecycle, telemetry and zero-time limitation text
+was reviewed in rendered editions; generated output and review browser resources
+were cleaned. The existing gettext/mdBook build-version warning remains visible;
+all editions and contract checks succeed without changing tool versions.
+
+Final required qualification: `make test build-matrix verify-no-li` passes with
+only unrelated event-schema drafts isolated by HEAD overlays. Supported non-CUDA
+role/LI builds, compile-test partitions, vet, end-to-end integration and LI suites
+pass. CUDA execution remains unavailable. Full hunter/event spool/event forwarding
+and hunt/tap command races pass with `all,li`; the complete telemetry owner and
+consumer race suites also pass. An ordinary restart test initially encountered a
+loopback port collision while full ordinary and race suites overlapped; running
+the final required checks sequentially passed without changing that test or its
+behavior. The original termination row and two independently verified scoped
+tasks are checked: totals are 200 checked and 118 open. Finite repeat counts,
+full reader budgets, complete wire time/provenance and broad stage-loss/shutdown
+classification retain their open requirements.

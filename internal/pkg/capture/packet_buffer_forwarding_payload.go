@@ -38,7 +38,7 @@ func (pb *PacketBuffer) DiscardClosedOutput() (uint64, error) {
 		return 0, nil
 	}
 	for pkt := range pb.mergedCh {
-		pkt.ReleaseForwardingPayload()
+		pb.retirePacket(pkt)
 		// Abandoning predecessors is not synchronous consumer completion.
 		// Buffer cancellation releases the waiter; never acknowledge its marker.
 		if pkt.drainBarrier == nil {

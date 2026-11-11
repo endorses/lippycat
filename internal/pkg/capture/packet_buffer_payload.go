@@ -137,9 +137,6 @@ func (pb *PacketBuffer) applyInputPayloadSnapshot(s *PacketBufferSnapshot) {
 // finish. Serialize new senders while joining and draining abandoned input
 // values. A later sender can only observe the canceled/closed admission gate.
 func (pb *PacketBuffer) releaseAbandonedInputPayloads() {
-	if pb.inputPayload == nil && pb.forwardingPayload == nil {
-		return
-	}
 	pb.sendersMu.Lock()
 	defer pb.sendersMu.Unlock()
 	pb.sendersWg.Wait()
@@ -150,8 +147,7 @@ func (pb *PacketBuffer) releaseAbandonedInputPayloads() {
 				if !ok {
 					goto next
 				}
-				pkt.releaseInputPayload()
-				pkt.ReleaseForwardingPayload()
+				pb.retirePacket(pkt)
 				pb.releaseRegularTCP(pkt)
 			default:
 				goto next

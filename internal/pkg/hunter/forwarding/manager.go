@@ -581,6 +581,9 @@ func (m *Manager) ForwardPackets(wg *sync.WaitGroup) {
 					// This dequeued original never reached protocol state. Leave
 					// subsequent shared capture-buffer work to the successor.
 					m.statsCollector.IncrementDropped(1)
+					if measured, ok := m.statsCollector.(interface{ IncrementCaptureQueueRetiredPacketProducts(uint64) }); ok {
+						measured.IncrementCaptureQueueRetiredPacketProducts(1)
+					}
 					retired = true
 					return
 				}
@@ -785,6 +788,11 @@ func (m *Manager) SendBatch() {
 	if queueRefusedKnown {
 		queueRefused = queueStats.GetBatchQueueRefusedPacketProducts()
 	}
+	var captureRetired uint64
+	retirementStats, captureRetiredKnown := m.statsCollector.(interface{ GetCaptureQueueRetiredPacketProducts() uint64 })
+	if captureRetiredKnown {
+		captureRetired = retirementStats.GetCaptureQueueRetiredPacketProducts()
+	}
 	var captureObservation capture.BufferObservation
 	if m.packetBufferProv != nil {
 		captureObservation = capture.ObserveBufferFor(m.statsCollector, m.packetBufferProv.GetPacketBuffer)
@@ -810,6 +818,8 @@ func (m *Manager) SendBatch() {
 		captured, matched, dropped = snapshot.Captured, snapshot.Matched, snapshot.Dropped
 		batchDrops, retirementDiscards, queueRefused = snapshot.PostCaptureDropped, snapshot.Retirement, snapshot.QueueRefusals
 		regularDrops, sipDrops, captureObservation.SIPDemoted = snapshot.RegularDropped, snapshot.SIPDropped, snapshot.SIPDemoted
+		captureRetired = snapshot.CaptureQueueRetired
+		captureRetiredKnown = true
 		epoch, saturated, counterKnown = snapshot.Epoch, snapshot.Saturated, true
 	}
 
@@ -828,27 +838,29 @@ func (m *Manager) SendBatch() {
 		Packets:             m.currentBatch,
 		HasStats:            true,
 		Stats: pipeline.BatchStats{
-			TotalCaptured:                        captured,
-			FilteredMatched:                      matched,
-			Dropped:                              dropped,
-			CounterEpoch:                         epoch,
-			CountersSaturated:                    saturated,
-			CountersSaturatedKnown:               counterKnown,
-			CaptureBufferRegularDrops:            regularDrops,
-			CaptureBufferSIPDrops:                sipDrops,
-			CaptureBufferSIPDemotions:            captureObservation.SIPDemoted,
-			BatchChannelDrops:                    batchDrops,
-			BatchQueueRefusedPacketProducts:      queueRefused,
-			BatchQueueRefusedPacketProductsKnown: queueRefusedKnown,
-			RetirementDiscards:                   retirementDiscards,
-			RetirementDiscardsKnown:              true,
-			BufferUsage:                          bufferUsage,
-			CaptureBufferRegularLen:              uint64(captureSnapshot.RegularLength),   // #nosec G115 -- channel lengths cannot be negative
-			CaptureBufferRegularCapacity:         uint64(captureSnapshot.RegularCapacity), // #nosec G115 -- channel capacities cannot be negative
-			CaptureBufferSIPLen:                  uint64(captureSnapshot.SIPLength),       // #nosec G115 -- channel lengths cannot be negative
-			CaptureBufferSIPCapacity:             uint64(captureSnapshot.SIPCapacity),     // #nosec G115 -- channel capacities cannot be negative
-			CaptureBufferOutputLen:               uint64(captureSnapshot.OutputLength),    // #nosec G115 -- channel lengths cannot be negative
-			CaptureBufferOutputCapacity:          uint64(captureSnapshot.OutputCapacity),  // #nosec G115 -- channel capacities cannot be negative
+			TotalCaptured:                          captured,
+			FilteredMatched:                        matched,
+			Dropped:                                dropped,
+			CounterEpoch:                           epoch,
+			CountersSaturated:                      saturated,
+			CountersSaturatedKnown:                 counterKnown,
+			CaptureBufferRegularDrops:              regularDrops,
+			CaptureBufferSIPDrops:                  sipDrops,
+			CaptureBufferSIPDemotions:              captureObservation.SIPDemoted,
+			BatchChannelDrops:                      batchDrops,
+			CaptureQueueRetiredPacketProducts:      captureRetired,
+			CaptureQueueRetiredPacketProductsKnown: captureRetiredKnown,
+			BatchQueueRefusedPacketProducts:        queueRefused,
+			BatchQueueRefusedPacketProductsKnown:   queueRefusedKnown,
+			RetirementDiscards:                     retirementDiscards,
+			RetirementDiscardsKnown:                true,
+			BufferUsage:                            bufferUsage,
+			CaptureBufferRegularLen:                uint64(captureSnapshot.RegularLength),   // #nosec G115 -- channel lengths cannot be negative
+			CaptureBufferRegularCapacity:           uint64(captureSnapshot.RegularCapacity), // #nosec G115 -- channel capacities cannot be negative
+			CaptureBufferSIPLen:                    uint64(captureSnapshot.SIPLength),       // #nosec G115 -- channel lengths cannot be negative
+			CaptureBufferSIPCapacity:               uint64(captureSnapshot.SIPCapacity),     // #nosec G115 -- channel capacities cannot be negative
+			CaptureBufferOutputLen:                 uint64(captureSnapshot.OutputLength),    // #nosec G115 -- channel lengths cannot be negative
+			CaptureBufferOutputCapacity:            uint64(captureSnapshot.OutputCapacity),  // #nosec G115 -- channel capacities cannot be negative
 		},
 	}
 

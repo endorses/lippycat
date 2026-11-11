@@ -35,7 +35,8 @@ func (c *Collector) CounterSnapshot() counterutil.Snapshot {
 	c.counterMu.Lock()
 	defer c.counterMu.Unlock()
 	s := counterutil.Snapshot{Epoch: c.counterEpoch,
-		Captured: c.packetsCaptured.Load(), Matched: c.packetsMatched.Load(), Forwarded: c.packetsForwarded.Load(),
+		CaptureQueueRetired: c.captureQueueRetired.Load(),
+		Captured:            c.packetsCaptured.Load(), Matched: c.packetsMatched.Load(), Forwarded: c.packetsForwarded.Load(),
 		PostCaptureDropped: c.packetsDropped.Load(), Retirement: c.retirementDiscards.Load(), QueueRefusals: c.batchQueueRefusedPacketProducts.Load(),
 		RegularDropped: c.captureRegular.Load(), SIPDropped: c.captureSIP.Load(), SIPDemoted: c.captureDemoted.Load(),
 		CaptureLoss: c.captureLosses.Load(), AnalysisLoss: c.analysisLosses.Load(), QueueLoss: c.queueLosses.Load(), UnsupportedKindLoss: c.unsupportedKindLosses.Load(), TransportLoss: c.transportLosses.Load(),
@@ -67,7 +68,7 @@ func (c *Collector) ObserveCaptureBuffer(read func() *capture.PacketBuffer) capt
 	if buffer != nil {
 		c.observeBufferLocked(current)
 	}
-	return capture.BufferObservation{Queue: current.Queue, RegularDropped: c.captureRegular.Load(), SIPDropped: c.captureSIP.Load(), SIPDemoted: c.captureDemoted.Load(), Saturated: c.counterSaturated.Load()}
+	return capture.BufferObservation{Queue: current.Queue, RetiredPacketProducts: c.captureQueueRetired.Load(), RegularDropped: c.captureRegular.Load(), SIPDropped: c.captureSIP.Load(), SIPDemoted: c.captureDemoted.Load(), Saturated: c.counterSaturated.Load()}
 }
 
 func (c *Collector) observeBufferLocked(current capture.BufferObservation) {
@@ -81,6 +82,7 @@ func (c *Collector) observeBufferLocked(current capture.BufferObservation) {
 		{current.RegularDropped, c.captureLast.RegularDropped, &c.captureRegular},
 		{current.SIPDropped, c.captureLast.SIPDropped, &c.captureSIP},
 		{current.SIPDemoted, c.captureLast.SIPDemoted, &c.captureDemoted},
+		{current.RetiredPacketProducts, c.captureLast.RetiredPacketProducts, &c.captureQueueRetired},
 	} {
 		if pair.current >= pair.previous {
 			counterutil.Add(pair.total, pair.current-pair.previous, &c.counterSaturated)

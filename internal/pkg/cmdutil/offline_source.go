@@ -3,6 +3,8 @@ package cmdutil
 import (
 	"fmt"
 	"os"
+	"sort"
+	"strings"
 
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
@@ -22,9 +24,14 @@ type OfflineSourceSettings struct {
 	Files    StringListSetting
 	Live     []SourceSetting
 	MaxFiles int
+	// Options lists independently resolved settings allowed in this owned subtree.
+	Options []SourceSetting
 }
 
 func (s OfflineSourceSettings) Resolve(v *viper.Viper, flags *pflag.FlagSet) ([]string, error) {
+	if err := s.validateSupportedOptions(v); err != nil {
+		return nil, err
+	}
 	files, err := s.Files.Resolve(v, flags)
 	if err != nil {
 		return nil, err
@@ -67,4 +74,43 @@ func sourceSettingExplicit(v *viper.Viper, flags *pflag.FlagSet, setting SourceS
 	}
 	_, present, err := selectedNativeSetting(v, setting.Key)
 	return present || err != nil || v.IsSet(setting.Key)
+}
+
+// Finite owners deliberately do not inherit the timestamp-ordered replay API's
+// repeat-until-cancelled contract. Reject unsupported requests rather than
+// silently treating requested ordering/repetition as a single source-order pass.
+func (s OfflineSourceSettings) validateSupportedOptions(v *viper.Viper) error {
+	prefix, ok := strings.CutSuffix(s.Files.Key, ".files")
+	if !ok {
+		return fmt.Errorf("offline files setting must end in .files")
+	}
+	keys := map[string]bool{s.Files.Key: true}
+	environments := map[string]bool{s.Files.Environment: true}
+	for _, option := range s.Options {
+		keys[option.Key] = true
+		environments[option.Environment] = true
+	}
+	selectedKeys := v.AllKeys()
+	sort.Strings(selectedKeys)
+	for _, key := range selectedKeys {
+		if strings.HasPrefix(key, prefix+".") && !keys[key] {
+			return fmt.Errorf("unsupported offline setting %s: capture supports one finite source-order pass", key)
+		}
+	}
+	if environmentPrefix, ok := strings.CutSuffix(s.Files.Environment, "_FILES"); ok && environmentPrefix != "" {
+		// Only this role's offline namespace is owned here. Other roles and unrelated
+		// settings remain isolated; values never appear in errors or diagnostics.
+		names := make([]string, 0)
+		for _, entry := range os.Environ() {
+			name, _, _ := strings.Cut(entry, "=")
+			if strings.HasPrefix(name, environmentPrefix+"_") && !environments[name] {
+				names = append(names, name)
+			}
+		}
+		sort.Strings(names)
+		if len(names) > 0 {
+			return fmt.Errorf("unsupported offline environment setting %s: capture supports one finite source-order pass", names[0])
+		}
+	}
+	return nil
 }

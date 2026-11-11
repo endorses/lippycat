@@ -217,6 +217,9 @@ type Hunter struct {
 	eventLossSource        *events.Dispatcher
 	eventLossCount         uint64
 	eventLastBatch         uint64
+	eventProductionDone    chan struct{}
+	eventProductionOnce    sync.Once
+	eventProductionErr     error
 }
 
 // New creates a new hunter instance
@@ -554,6 +557,9 @@ func (h *Hunter) Start(ctx context.Context) (runErr error) {
 		return h.startError(err)
 	}
 	if h.config.ForwardMode == "events" {
+		if h.captureManager.IsOffline() {
+			h.eventProductionDone = make(chan struct{})
+		}
 		if err := h.initializeEventForwarding(); err != nil {
 			return h.startError(err)
 		}
@@ -800,8 +806,12 @@ func (h *Hunter) Start(ctx context.Context) (runErr error) {
 			if err != nil {
 				return h.startError(fmt.Errorf("wait for finite capture policy: %w", err))
 			}
-			if mode != management.ForwardingMode_FORWARDING_MODE_PACKETS {
-				return h.startError(errors.New("finite capture requires accepted reliable packet mode"))
+			expected := management.ForwardingMode_FORWARDING_MODE_PACKETS
+			if h.config.ForwardMode == "events" {
+				expected = management.ForwardingMode_FORWARDING_MODE_EVENTS
+			}
+			if mode != expected {
+				return h.startError(errors.New("finite capture forwarding mode differs from configured mode"))
 			}
 		} else {
 			select {
@@ -822,7 +832,7 @@ func (h *Hunter) Start(ctx context.Context) (runErr error) {
 		h.wg.Add(1)
 		go func() {
 			defer h.wg.Done()
-			mode, err := h.connectionManager.WaitAcceptedMode(h.ctx)
+			mode, err := h.initialEventAnalysisMode()
 			if err != nil {
 				h.failPolicyBoundary(fmt.Errorf("wait for event forwarding mode: %w", err))
 				return
@@ -839,7 +849,7 @@ func (h *Hunter) Start(ctx context.Context) (runErr error) {
 		h.wg.Add(1)
 		go func() {
 			defer h.wg.Done()
-			mode, err := h.connectionManager.WaitAcceptedMode(h.ctx)
+			mode, err := h.initialEventAnalysisMode()
 			if err != nil {
 				h.failPolicyBoundary(fmt.Errorf("wait for recovered event forwarding mode: %w", err))
 				return
@@ -1128,7 +1138,7 @@ func (h *Hunter) newEventPipeline(spool *eventspool.Spool, producer *events.Prod
 	if err = dispatcher.Register(sink); err != nil {
 		return nil, nil, nil, err
 	}
-	runtimeConfig := eventanalysis.Config{Policy: h.config.EventAnalysis, DetectorNodeID: h.config.HunterID, AnalysisEpoch: producer.SessionID(), Dispatcher: dispatcher, LiveExpiry: true, IncludeHTTPHeaders: viper.GetBool("logs.include_http_headers")}
+	runtimeConfig := eventanalysis.Config{Policy: h.config.EventAnalysis, DetectorNodeID: h.config.HunterID, AnalysisEpoch: producer.SessionID(), Dispatcher: dispatcher, LiveExpiry: !h.IsOfflineCapture(), IncludeHTTPHeaders: viper.GetBool("logs.include_http_headers")}
 	if h.config.HTTPEvents != nil {
 		runtimeConfig.HTTP = h.config.HTTPEvents.parserConfig(h.httpEventSelector)
 		runtimeConfig.MaxReassemblyStreams = h.config.HTTPEvents.MaxSessions
@@ -1164,6 +1174,9 @@ func (h *Hunter) newEventForwarder(spool *eventspool.Spool, sessionID string) (*
 }
 
 func (h *Hunter) analyzeEvents() {
+	if h.IsOfflineCapture() {
+		defer h.finishFiniteEventProduction()
+	}
 	h.eventAnalysisStarted.Store(true)
 	for {
 		select {
@@ -1171,7 +1184,9 @@ func (h *Hunter) analyzeEvents() {
 			return
 		case info, ok := <-h.captureManager.GetPacketBuffer().Receive():
 			if !ok {
-				h.finishEventObservation()
+				if !h.IsOfflineCapture() {
+					h.finishEventObservation()
+				}
 				return
 			}
 			if info.RunDrainBarrier() {

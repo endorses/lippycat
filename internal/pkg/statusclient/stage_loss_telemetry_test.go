@@ -116,3 +116,23 @@ func TestBatchQueueRefusalJSONKeepsUnknownDistinctFromReportedZero(t *testing.T)
 		require.JSONEq(t, "10", string(got.Stats["batch_channel_drops"]))
 	}
 }
+
+func TestCaptureQueueRetirementJSONKeepsUnknownDistinctFromReportedZero(t *testing.T) {
+	for _, count := range []*uint64{nil, proto.Uint64(0), proto.Uint64(7)} {
+		wire, err := HunterToJSON(&management.ConnectedHunter{Stats: &management.HunterStats{CaptureQueueRetiredPacketProducts: count, PacketsDropped: 10, BatchChannelDrops: 10}}, false)
+		require.NoError(t, err)
+		var got struct {
+			Stats map[string]json.RawMessage `json:"stats"`
+		}
+		require.NoError(t, json.Unmarshal(wire, &got))
+		if count == nil {
+			require.NotContains(t, got.Stats, "capture_queue_retired_packet_products")
+		} else {
+			var value uint64
+			require.NoError(t, json.Unmarshal(got.Stats["capture_queue_retired_packet_products"], &value))
+			require.Equal(t, *count, value)
+		}
+		require.JSONEq(t, "10", string(got.Stats["packets_dropped"]))
+		require.JSONEq(t, "10", string(got.Stats["batch_channel_drops"]))
+	}
+}

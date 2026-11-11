@@ -52,7 +52,7 @@ func TestHunterFilesSelectionPreservesOrderedLiteralArgumentsAndOmitsLiveDefault
 }
 
 func TestHunterFilesUnsupportedDefaultDeliveryAndLiveOptionsBeforeDebug(t *testing.T) {
-	for _, option := range []string{"default delivery", "interface", "snaplen", "promisc", "pcap-buffer-size", "rtp enabled", "event mode"} {
+	for _, option := range []string{"default delivery", "interface", "snaplen", "promisc", "pcap-buffer-size", "rtp enabled"} {
 		t.Run(option, func(t *testing.T) {
 			v, flags, path := hunterFilesFixture(t)
 			previous, previousFlags := *viper.GetViper(), eventPolicyFlags
@@ -73,8 +73,6 @@ func TestHunterFilesUnsupportedDefaultDeliveryAndLiveOptionsBeforeDebug(t *testi
 				require.NoError(t, flags.Set(option, fmt.Sprint(pcaptypes.DefaultPcapBufferSize)))
 			case "rtp enabled":
 				viper.Set(hunterOfflineAdmissionEnabled.Key, true)
-			case "event mode":
-				require.NoError(t, flags.Set("forward-mode", "events"))
 			}
 			require.NoError(t, flags.Set("debug-listen", "invalid debug address"))
 			err := HuntCmd.PersistentPreRunE(HuntCmd, nil)

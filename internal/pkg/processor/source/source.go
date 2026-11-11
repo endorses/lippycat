@@ -184,6 +184,10 @@ type Stats struct {
 	// batch publication queue. It is a subset of the legacy aggregate above.
 	BatchQueueRefusedPacketProducts      uint64
 	BatchQueueRefusedPacketProductsKnown bool
+	// CaptureQueueRetiredPacketProducts counts abandoned queue-owned PacketInfo
+	// products before selection. It is independent of legacy drop aggregates.
+	CaptureQueueRetiredPacketProducts      uint64
+	CaptureQueueRetiredPacketProductsKnown bool
 	// RetirementDiscards counts finite-source packets abandoned before batch
 	// publication because their owner was canceled. Backpressure alone adds none.
 	// This local-only stage is included in PacketsDropped, not BatchChannelDrops.
@@ -267,6 +271,7 @@ type AtomicStats struct {
 	counterEpoch                               string
 	countersSaturated                          atomic.Bool
 	captureRegular, captureSIP, captureDemoted atomic.Uint64
+	captureQueueRetired                        atomic.Uint64
 	packetsCaptured                            atomic.Uint64
 	packetsForwarded                           atomic.Uint64
 	packetsDropped                             atomic.Uint64
@@ -394,27 +399,29 @@ func (s *AtomicStats) snapshotLocked() Stats {
 	dropped := s.sum(legacyDrops, retirementDiscards)
 	return Stats{
 		CounterEpoch: s.counterEpoch, CountersSaturated: s.countersSaturated.Load(), CountersSaturatedKnown: s.counterEpoch != "",
-		PacketsCaptured:                      s.packetsCaptured.Load(),
-		PacketsForwarded:                     s.packetsForwarded.Load(),
-		PacketsDropped:                       dropped,
-		RetirementDiscards:                   retirementDiscards,
-		BatchChannelDrops:                    legacyDrops,
-		BatchQueueRefusedPacketProducts:      s.batchQueueRefusedPacketProducts.Load(),
-		BatchQueueRefusedPacketProductsKnown: true,
-		BytesReceived:                        s.bytesReceived.Load(),
-		BatchesReceived:                      s.batchesReceived.Load(),
-		IdentityInheritanceSuppressed:        s.identityInheritanceSuppressed.Load(),
-		RTPOwnershipUnresolved:               s.rtpOwnershipUnresolved.Load(),
-		RTPOwnershipAmbiguous:                s.rtpOwnershipAmbiguous.Load(),
-		LastPacketTime:                       lastTime,
-		StartTime:                            time.Unix(0, s.startTime),
-		CPUPercent:                           metrics.CPUPercent,
-		CPUCapacityCores:                     metrics.CPUCapacityCores,
-		MetricsSampleTimeNS:                  metrics.SampleTimeNS,
-		MemoryRSSBytes:                       metrics.MemoryRSSBytes,
-		MemoryLimitBytes:                     metrics.MemoryLimitBytes,
-		MemoryRSSAvailable:                   metrics.MemoryRSSAvailable,
-		MemoryLimitState:                     metrics.MemoryLimitState,
+		PacketsCaptured:                        s.packetsCaptured.Load(),
+		PacketsForwarded:                       s.packetsForwarded.Load(),
+		PacketsDropped:                         dropped,
+		RetirementDiscards:                     retirementDiscards,
+		BatchChannelDrops:                      legacyDrops,
+		BatchQueueRefusedPacketProducts:        s.batchQueueRefusedPacketProducts.Load(),
+		CaptureQueueRetiredPacketProducts:      s.captureQueueRetired.Load(),
+		BatchQueueRefusedPacketProductsKnown:   true,
+		CaptureQueueRetiredPacketProductsKnown: s.counterEpoch != "",
+		BytesReceived:                          s.bytesReceived.Load(),
+		BatchesReceived:                        s.batchesReceived.Load(),
+		IdentityInheritanceSuppressed:          s.identityInheritanceSuppressed.Load(),
+		RTPOwnershipUnresolved:                 s.rtpOwnershipUnresolved.Load(),
+		RTPOwnershipAmbiguous:                  s.rtpOwnershipAmbiguous.Load(),
+		LastPacketTime:                         lastTime,
+		StartTime:                              time.Unix(0, s.startTime),
+		CPUPercent:                             metrics.CPUPercent,
+		CPUCapacityCores:                       metrics.CPUCapacityCores,
+		MetricsSampleTimeNS:                    metrics.SampleTimeNS,
+		MemoryRSSBytes:                         metrics.MemoryRSSBytes,
+		MemoryLimitBytes:                       metrics.MemoryLimitBytes,
+		MemoryRSSAvailable:                     metrics.MemoryRSSAvailable,
+		MemoryLimitState:                       metrics.MemoryLimitState,
 	}
 }
 
@@ -469,7 +476,7 @@ func (b *PacketBatch) ToProtoBatchE() (*data.PacketBatch, error) {
 	}
 	if b.Stats != nil {
 		normalized.HasStats = true
-		normalized.Stats = pipeline.BatchStats{CounterEpoch: b.Stats.CounterEpoch, CountersSaturated: b.Stats.GetCountersSaturated(), CountersSaturatedKnown: b.Stats.CountersSaturated != nil, TotalCaptured: b.Stats.TotalCaptured, FilteredMatched: b.Stats.FilteredMatched, Dropped: b.Stats.Dropped, BufferUsage: b.Stats.BufferUsage, CaptureBufferRegularDrops: b.Stats.CaptureBufferRegularDrops, CaptureBufferSIPDrops: b.Stats.CaptureBufferSipDrops, CaptureBufferSIPDemotions: b.Stats.CaptureBufferSipDemotions, BatchChannelDrops: b.Stats.BatchChannelDrops, BatchQueueRefusedPacketProducts: b.Stats.GetBatchQueueRefusedPacketProducts(), BatchQueueRefusedPacketProductsKnown: b.Stats.BatchQueueRefusedPacketProducts != nil, RetirementDiscards: b.Stats.GetRetirementDiscards(), RetirementDiscardsKnown: b.Stats.RetirementDiscards != nil, CaptureBufferRegularLen: b.Stats.CaptureBufferRegularLen, CaptureBufferRegularCapacity: b.Stats.CaptureBufferRegularCapacity, CaptureBufferSIPLen: b.Stats.CaptureBufferSipLen, CaptureBufferSIPCapacity: b.Stats.CaptureBufferSipCapacity, CaptureBufferOutputLen: b.Stats.CaptureBufferOutputLen, CaptureBufferOutputCapacity: b.Stats.CaptureBufferOutputCapacity}
+		normalized.Stats = pipeline.BatchStats{CounterEpoch: b.Stats.CounterEpoch, CountersSaturated: b.Stats.GetCountersSaturated(), CountersSaturatedKnown: b.Stats.CountersSaturated != nil, TotalCaptured: b.Stats.TotalCaptured, FilteredMatched: b.Stats.FilteredMatched, Dropped: b.Stats.Dropped, BufferUsage: b.Stats.BufferUsage, CaptureBufferRegularDrops: b.Stats.CaptureBufferRegularDrops, CaptureBufferSIPDrops: b.Stats.CaptureBufferSipDrops, CaptureBufferSIPDemotions: b.Stats.CaptureBufferSipDemotions, CaptureQueueRetiredPacketProducts: b.Stats.GetCaptureQueueRetiredPacketProducts(), CaptureQueueRetiredPacketProductsKnown: b.Stats.CaptureQueueRetiredPacketProducts != nil, BatchChannelDrops: b.Stats.BatchChannelDrops, BatchQueueRefusedPacketProducts: b.Stats.GetBatchQueueRefusedPacketProducts(), BatchQueueRefusedPacketProductsKnown: b.Stats.BatchQueueRefusedPacketProducts != nil, RetirementDiscards: b.Stats.GetRetirementDiscards(), RetirementDiscardsKnown: b.Stats.RetirementDiscards != nil, CaptureBufferRegularLen: b.Stats.CaptureBufferRegularLen, CaptureBufferRegularCapacity: b.Stats.CaptureBufferRegularCapacity, CaptureBufferSIPLen: b.Stats.CaptureBufferSipLen, CaptureBufferSIPCapacity: b.Stats.CaptureBufferSipCapacity, CaptureBufferOutputLen: b.Stats.CaptureBufferOutputLen, CaptureBufferOutputCapacity: b.Stats.CaptureBufferOutputCapacity}
 	}
 	pb, err := grpcadapter.ToPacketBatch(normalized)
 	if err != nil {

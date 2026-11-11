@@ -988,7 +988,7 @@ func (s *LocalSource) batchingLoopWithWorkers(numWorkers int) {
 		wg.Wait()
 		for _, ch := range workerChans {
 			for pkt := range ch {
-				pkt.ReleaseForwardingPayload()
+				s.retireCaptureQueuePacket(pkt)
 			}
 		}
 	}
@@ -1009,7 +1009,7 @@ func (s *LocalSource) batchingLoopWithWorkers(numWorkers int) {
 		select {
 		case workerChans[idx] <- pktInfo:
 		case <-s.ctx.Done():
-			pktInfo.ReleaseForwardingPayload()
+			s.retireCaptureQueuePacket(pktInfo)
 			closeWorkers()
 			return
 		}
@@ -1225,6 +1225,11 @@ func (s *LocalSource) batchingWorkerLoop(input <-chan capture.PacketInfo, receiv
 				return
 			}
 
+			if !drainInjection && s.ctx.Err() != nil {
+				s.retireCaptureQueuePacket(pktInfo)
+				s.sendBatch()
+				return
+			}
 			s.processCapturedPacket(pktInfo, tcpAssembler)
 
 		case <-ticker.C:
@@ -1542,6 +1547,7 @@ func (s *LocalSource) publishBatch() func() {
 	}
 	counts := s.localCounterSnapshot()
 	retirementDiscards := counts.RetirementDiscards
+	captureQueueRetired := counts.CaptureQueueRetiredPacketProducts
 	batchQueueRefusedPacketProducts := counts.BatchQueueRefusedPacketProducts
 	saturated := counts.CountersSaturated
 	batch := &PacketBatch{
@@ -1556,21 +1562,22 @@ func (s *LocalSource) publishBatch() func() {
 		TimestampNs:         batchTime.UnixNano(),
 		Stats: &data.BatchStats{
 			CounterEpoch: counts.CounterEpoch, CountersSaturated: &saturated,
-			TotalCaptured:                   counts.PacketsCaptured,
-			FilteredMatched:                 counts.PacketsForwarded,
-			Dropped:                         counts.PacketsDropped,
-			CaptureBufferRegularDrops:       counts.CaptureBufferRegularDrops,
-			CaptureBufferSipDrops:           counts.CaptureBufferSIPDrops,
-			CaptureBufferSipDemotions:       counts.CaptureBufferSIPDemotions,
-			BatchChannelDrops:               counts.BatchChannelDrops,
-			BatchQueueRefusedPacketProducts: &batchQueueRefusedPacketProducts,
-			RetirementDiscards:              &retirementDiscards,
-			CaptureBufferRegularLen:         counts.CaptureBufferRegularLen,
-			CaptureBufferRegularCapacity:    counts.CaptureBufferRegularCapacity,
-			CaptureBufferSipLen:             counts.CaptureBufferSIPLen,
-			CaptureBufferSipCapacity:        counts.CaptureBufferSIPCapacity,
-			CaptureBufferOutputLen:          counts.CaptureBufferOutputLen,
-			CaptureBufferOutputCapacity:     counts.CaptureBufferOutputCapacity,
+			TotalCaptured:                     counts.PacketsCaptured,
+			FilteredMatched:                   counts.PacketsForwarded,
+			Dropped:                           counts.PacketsDropped,
+			CaptureBufferRegularDrops:         counts.CaptureBufferRegularDrops,
+			CaptureBufferSipDrops:             counts.CaptureBufferSIPDrops,
+			CaptureBufferSipDemotions:         counts.CaptureBufferSIPDemotions,
+			BatchChannelDrops:                 counts.BatchChannelDrops,
+			BatchQueueRefusedPacketProducts:   &batchQueueRefusedPacketProducts,
+			CaptureQueueRetiredPacketProducts: &captureQueueRetired,
+			RetirementDiscards:                &retirementDiscards,
+			CaptureBufferRegularLen:           counts.CaptureBufferRegularLen,
+			CaptureBufferRegularCapacity:      counts.CaptureBufferRegularCapacity,
+			CaptureBufferSipLen:               counts.CaptureBufferSIPLen,
+			CaptureBufferSipCapacity:          counts.CaptureBufferSIPCapacity,
+			CaptureBufferOutputLen:            counts.CaptureBufferOutputLen,
+			CaptureBufferOutputCapacity:       counts.CaptureBufferOutputCapacity,
 		},
 		AfterProcess: s.currentBatchAfterProcess,
 	}

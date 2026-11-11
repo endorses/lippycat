@@ -1633,6 +1633,7 @@ func applyCaptureBufferStats(stats *management.HunterStats, buffer *capture.Pack
 
 func applyCaptureBufferObservation(stats *management.HunterStats, observation capture.BufferObservation) {
 	snapshot := observation.Queue
+	stats.CaptureQueueRetiredPacketProducts = proto.Uint64(observation.RetiredPacketProducts)
 	stats.CaptureBufferRegularDrops = observation.RegularDropped
 	stats.CaptureBufferSipDrops = observation.SIPDropped
 	stats.CaptureBufferSipDemotions = observation.SIPDemoted

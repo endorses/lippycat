@@ -29,17 +29,29 @@ func normalizeOfflineHunterConfig(config Config) (Config, error) {
 	if len(config.OfflineFiles) > capture.MaxOfflineSources {
 		return Config{}, fmt.Errorf("offline capture supports at most %d sources", capture.MaxOfflineSources)
 	}
-	if config.ForwardMode != "" && config.ForwardMode != "packets" || config.EventFallbackToPackets {
-		return Config{}, errors.New("finite hunter input currently requires packet mode without event fallback")
+	if config.EventFallbackToPackets {
+		return Config{}, errors.New("finite hunter input does not support event fallback")
 	}
-	packets, err := config.Packets.Normalize()
-	if err != nil {
-		return Config{}, fmt.Errorf("finite packet delivery configuration: %w", err)
+	switch config.ForwardMode {
+	case "events":
+		if config.EventDeliveryProfile == "" {
+			config.EventDeliveryProfile = "reliable"
+		}
+		if config.EventDeliveryProfile != "reliable" && config.EventDeliveryProfile != "memory_only" {
+			return Config{}, errors.New("finite event delivery profile must be reliable or memory_only")
+		}
+	case "", "packets":
+		packets, err := config.Packets.Normalize()
+		if err != nil {
+			return Config{}, fmt.Errorf("finite packet delivery configuration: %w", err)
+		}
+		if packets.DeliveryProfile != "reliable" {
+			return Config{}, errors.New("finite hunter packet input requires reliable packet delivery")
+		}
+		config.Packets = packets
+	default:
+		return Config{}, errors.New("finite hunter input requires packet or event mode")
 	}
-	if packets.DeliveryProfile != "reliable" {
-		return Config{}, errors.New("finite hunter input currently requires reliable packet delivery")
-	}
-	config.Packets = packets
 	for _, path := range config.OfflineFiles {
 		if path == "" {
 			return Config{}, errors.New("offline source path is empty")

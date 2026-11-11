@@ -434,6 +434,12 @@ message HunterStats {
     // Read-only pending event-loss observations. Absent means unavailable/legacy;
     // measured empty status is distinct. Never authorizes send or retirement.
     EventLossStatus event_loss_status = 50;
+    // Queue-owned PacketInfo products abandoned before selection: input lanes,
+    // merger in-flight, output, and consumer-dequeued work retired before
+    // protocol processing. Excludes markers and refused admission.
+    // Cumulative source lifetime; independent of selected retirement_discards
+    // and legacy dropped totals. Absent means unavailable, zero is measured.
+    optional uint64 capture_queue_retired_packet_products = 51;
 }
 
 // Versioned diagnostic metadata, independent of cumulative stage-loss totals.

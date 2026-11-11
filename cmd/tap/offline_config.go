@@ -18,6 +18,7 @@ var tapOfflinePaceSetting = cmdutil.BoolSetting{Key: "tap.offline.pace", Flag: "
 var tapOfflineSettings = cmdutil.OfflineSourceSettings{
 	Files:    cmdutil.StringListSetting{Key: "tap.offline.files", Flag: "read-file", Environment: "LIPPYCAT_TAP_OFFLINE_FILES"},
 	MaxFiles: capture.MaxOfflineSources,
+	Options:  []cmdutil.SourceSetting{{Key: tapOfflinePaceSetting.Key, Flag: tapOfflinePaceSetting.Flag, Environment: tapOfflinePaceSetting.Environment}},
 	Live: []cmdutil.SourceSetting{
 		{Key: "tap.interfaces", Flag: "interface", Environment: "LIPPYCAT_TAP_INTERFACES"},
 		{Key: "tap.capture.snaplen", Flag: "snaplen", Environment: "LIPPYCAT_TAP_CAPTURE_SNAPLEN"},

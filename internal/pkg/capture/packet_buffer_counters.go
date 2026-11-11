@@ -10,6 +10,7 @@ import (
 type BufferObservation struct {
 	Queue                                  PacketBufferSnapshot
 	RegularDropped, SIPDropped, SIPDemoted uint64
+	RetiredPacketProducts                  uint64
 	Saturated                              bool
 }
 
@@ -18,7 +19,7 @@ func ObserveBuffer(buffer *PacketBuffer) BufferObservation {
 		return BufferObservation{}
 	}
 	s := buffer.Snapshot()
-	return BufferObservation{Queue: s, RegularDropped: uint64(s.RegularDropped), SIPDropped: uint64(s.SIPDropped), SIPDemoted: uint64(s.SIPDemoted), Saturated: s.CountersSaturated}
+	return BufferObservation{Queue: s, RetiredPacketProducts: uint64(s.RetiredPacketProducts), RegularDropped: uint64(s.RegularDropped), SIPDropped: uint64(s.SIPDropped), SIPDemoted: uint64(s.SIPDemoted), Saturated: s.CountersSaturated}
 }
 
 // ObserveBufferFor uses a run-owned cumulative observer when one is supplied.
@@ -46,5 +47,15 @@ func (pb *PacketBuffer) incrementCounter(value *int64) {
 		if atomic.CompareAndSwapInt64(value, old, old+1) {
 			return
 		}
+	}
+}
+
+// retirePacket releases one abandoned queue-owned product. Markers have no
+// packet ownership and must never be treated as a source loss.
+func (pb *PacketBuffer) retirePacket(pkt PacketInfo) {
+	pkt.releaseInputPayload()
+	pkt.ReleaseForwardingPayload()
+	if pkt.drainBarrier == nil {
+		pb.incrementCounter(&pb.retired)
 	}
 }

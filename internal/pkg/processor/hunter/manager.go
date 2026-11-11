@@ -23,64 +23,65 @@ type TopologyPublisher interface {
 
 // ConnectedHunter represents a connected hunter node
 type ConnectedHunter struct {
-	lossReportVersion               uint32
-	lossReportGeneration            []byte
-	lossReportPeerFingerprint       []byte
-	RawPackets                      *management.RawPacketStatus // nil: unavailable in latest stats-bearing report.
-	EventLossStatus                 *management.EventLossStatus // nil: unavailable in latest stats-bearing report.
-	heartbeatVersion                uint32
-	heartbeatGeneration             []byte
-	heartbeatStream                 *HeartbeatStreamContract
-	receivedAt                      time.Time
-	ProcessorSelection              *management.ProcessorSelectionStatus
-	StatsReported                   bool // A stats-bearing heartbeat was observed since registration.
-	admission                       *management.MediaAdmissionStatus
-	ID                              string
-	Hostname                        string
-	RemoteAddr                      string
-	Interfaces                      []string
-	Capabilities                    *management.HunterCapabilities // Filter capabilities advertised by hunter
-	RawLinkTypeBits                 uint32
-	PacketViewProfile               uint32
-	RawLinkTypeOffer                uint32
-	ForwardingMode                  management.ForwardingMode
-	EventAPIMajor                   uint32
-	EventKinds                      []int32
-	SemanticProfileRevision         uint32
-	ConnectedAt                     int64
-	LastHeartbeat                   int64
-	PacketsReceived                 uint64 // Packets received by processor from this hunter
-	PacketsCaptured                 uint64 // Packets captured by hunter (from heartbeat stats)
-	PacketsMatched                  uint64 // Packets matching filters (from heartbeat stats)
-	PacketsForwarded                uint64 // Packets forwarded by hunter (from heartbeat stats)
-	PacketsDropped                  uint64 // Packets dropped by hunter (from heartbeat stats)
-	CounterEpoch                    string // Empty: collector lifetime unknown to legacy sources.
-	CountersSaturated               *bool  // Nil: unknown; true: scoped cumulative counters are lower bounds.
-	CaptureLosses                   uint64 // Capture-buffer losses reported by hunter
-	AnalysisLosses                  uint64 // Stateful analysis losses reported by hunter
-	QueueLosses                     uint64 // Event queue/spool losses reported by hunter
-	UnsupportedKindLosses           uint64 // Unsupported event-kind losses reported by hunter
-	TransportLosses                 uint64 // Event transport losses reported by hunter
-	CaptureBufferRegularDrops       uint64
-	CaptureBufferSIPDrops           uint64
-	CaptureBufferSIPDemotions       uint64
-	BatchQueueRefusedPacketProducts *uint64 // nil: legacy peer did not report this measurement
-	RetirementDiscards              *uint64 // nil: legacy peer did not report this stage
-	BatchChannelDrops               uint64
-	CaptureBufferRegularLen         uint64
-	CaptureBufferRegularCapacity    uint64
-	CaptureBufferSIPLen             uint64
-	CaptureBufferSIPCapacity        uint64
-	CaptureBufferOutputLen          uint64
-	CaptureBufferOutputCapacity     uint64
-	BufferBytes                     uint64 // Hunter buffer occupancy (from heartbeat stats)
-	ActiveFilters                   uint32 // Active filter count from hunter stats
-	RTPOwnershipUnresolved          uint64
-	RTPOwnershipAmbiguous           uint64
-	IdentityInheritanceSuppressed   uint64
-	Status                          management.HunterStatus
-	FilterUpdateFailures            uint32 // Consecutive filter update send failures
-	LastFilterUpdateFailure         int64  // Timestamp of last filter update failure
+	lossReportVersion                 uint32
+	lossReportGeneration              []byte
+	lossReportPeerFingerprint         []byte
+	RawPackets                        *management.RawPacketStatus // nil: unavailable in latest stats-bearing report.
+	EventLossStatus                   *management.EventLossStatus // nil: unavailable in latest stats-bearing report.
+	heartbeatVersion                  uint32
+	heartbeatGeneration               []byte
+	heartbeatStream                   *HeartbeatStreamContract
+	receivedAt                        time.Time
+	ProcessorSelection                *management.ProcessorSelectionStatus
+	StatsReported                     bool // A stats-bearing heartbeat was observed since registration.
+	admission                         *management.MediaAdmissionStatus
+	ID                                string
+	Hostname                          string
+	RemoteAddr                        string
+	Interfaces                        []string
+	Capabilities                      *management.HunterCapabilities // Filter capabilities advertised by hunter
+	RawLinkTypeBits                   uint32
+	PacketViewProfile                 uint32
+	RawLinkTypeOffer                  uint32
+	ForwardingMode                    management.ForwardingMode
+	EventAPIMajor                     uint32
+	EventKinds                        []int32
+	SemanticProfileRevision           uint32
+	ConnectedAt                       int64
+	LastHeartbeat                     int64
+	PacketsReceived                   uint64 // Packets received by processor from this hunter
+	PacketsCaptured                   uint64 // Packets captured by hunter (from heartbeat stats)
+	PacketsMatched                    uint64 // Packets matching filters (from heartbeat stats)
+	PacketsForwarded                  uint64 // Packets forwarded by hunter (from heartbeat stats)
+	PacketsDropped                    uint64 // Packets dropped by hunter (from heartbeat stats)
+	CounterEpoch                      string // Empty: collector lifetime unknown to legacy sources.
+	CountersSaturated                 *bool  // Nil: unknown; true: scoped cumulative counters are lower bounds.
+	CaptureLosses                     uint64 // Capture-buffer losses reported by hunter
+	AnalysisLosses                    uint64 // Stateful analysis losses reported by hunter
+	QueueLosses                       uint64 // Event queue/spool losses reported by hunter
+	UnsupportedKindLosses             uint64 // Unsupported event-kind losses reported by hunter
+	TransportLosses                   uint64 // Event transport losses reported by hunter
+	CaptureBufferRegularDrops         uint64
+	CaptureBufferSIPDrops             uint64
+	CaptureBufferSIPDemotions         uint64
+	BatchQueueRefusedPacketProducts   *uint64 // nil: legacy peer did not report this measurement
+	CaptureQueueRetiredPacketProducts *uint64 // nil: legacy peer did not report this measurement
+	RetirementDiscards                *uint64 // nil: legacy peer did not report this stage
+	BatchChannelDrops                 uint64
+	CaptureBufferRegularLen           uint64
+	CaptureBufferRegularCapacity      uint64
+	CaptureBufferSIPLen               uint64
+	CaptureBufferSIPCapacity          uint64
+	CaptureBufferOutputLen            uint64
+	CaptureBufferOutputCapacity       uint64
+	BufferBytes                       uint64 // Hunter buffer occupancy (from heartbeat stats)
+	ActiveFilters                     uint32 // Active filter count from hunter stats
+	RTPOwnershipUnresolved            uint64
+	RTPOwnershipAmbiguous             uint64
+	IdentityInheritanceSuppressed     uint64
+	Status                            management.HunterStatus
+	FilterUpdateFailures              uint32 // Consecutive filter update send failures
+	LastFilterUpdateFailure           int64  // Timestamp of last filter update failure
 	// System metrics (from heartbeat stats)
 	CpuPercent          float32 // Process CPU percentage (100% per core, -1 if unavailable)
 	CPUCapacityCores    float64 // Effective visible CPU capacity; zero if unknown
@@ -425,8 +426,12 @@ func (m *Manager) updateHeartbeat(ctx context.Context, contract *HeartbeatStream
 			hunter.CaptureBufferSIPDrops = stats.CaptureBufferSipDrops
 			hunter.CaptureBufferSIPDemotions = stats.CaptureBufferSipDemotions
 			hunter.BatchQueueRefusedPacketProducts = nil
+			hunter.CaptureQueueRetiredPacketProducts = nil
 			if stats.BatchQueueRefusedPacketProducts != nil {
 				hunter.BatchQueueRefusedPacketProducts = proto.Uint64(*stats.BatchQueueRefusedPacketProducts)
+			}
+			if stats.CaptureQueueRetiredPacketProducts != nil {
+				hunter.CaptureQueueRetiredPacketProducts = proto.Uint64(*stats.CaptureQueueRetiredPacketProducts)
 			}
 			hunter.RetirementDiscards = nil
 			if stats.RetirementDiscards != nil {
@@ -595,6 +600,9 @@ func (m *Manager) GetAll(filterID string) []*ConnectedHunter {
 		}
 		if hunter.BatchQueueRefusedPacketProducts != nil {
 			snapshot.BatchQueueRefusedPacketProducts = proto.Uint64(*hunter.BatchQueueRefusedPacketProducts)
+		}
+		if hunter.CaptureQueueRetiredPacketProducts != nil {
+			snapshot.CaptureQueueRetiredPacketProducts = proto.Uint64(*hunter.CaptureQueueRetiredPacketProducts)
 		}
 		if hunter.RetirementDiscards != nil {
 			snapshot.RetirementDiscards = proto.Uint64(*hunter.RetirementDiscards)

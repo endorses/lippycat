@@ -223,7 +223,7 @@ func buildHunterConfigChecked(spec hunterConfigSpec, candidates ...hunterCommonC
 	}
 	if len(config.OfflineFiles) > 0 {
 		if config.EventFallbackToPackets {
-			return hunter.Config{}, fmt.Errorf("hunter.offline.files requires packet mode without event fallback")
+			return hunter.Config{}, fmt.Errorf("hunter.offline.files does not support event fallback to packets")
 		}
 		// Source selection rejected every explicit live-only setting. These
 		// values can therefore only be omitted live defaults.

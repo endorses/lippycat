@@ -151,6 +151,7 @@ lc show hunter --id edge-01 -P processor:55555 --tls-ca ca.crt
     "batch_channel_drops": 0,
     "batch_queue_refused_packet_products": 0,
     "retirement_discards": 0,
+    "capture_queue_retired_packet_products": 0,
     "capture_buffer_regular_len": 0,
     "capture_buffer_regular_capacity": 1000,
     "capture_buffer_sip_len": 0,
@@ -184,6 +185,8 @@ The legacy `packets_dropped` count includes reported outcomes from several paths
 `batch_channel_drops` is a legacy mixed processing/delivery aggregate. The optional `batch_queue_refused_packet_products` isolates packet-product envelopes refused at final bounded best-effort batch queue admission, including failed overflow encoding or writes. It excludes successful disk spill, policy rejection, pre-queue preparation failure, stream-send failure and retirement. The counter is cumulative for the source statistics lifetime and is a subset of `batch_channel_drops`, already included in `packets_dropped`; never add it again or treat envelopes as unique original packets.
 
 An absent `batch_queue_refused_packet_products` from an older peer is unavailable; a present `0` is a measured zero. The counter saturates at `18446744073709551615` (`MaxUint64`), which is a lower bound once reached. Heartbeat and packet-batch values are alternative snapshots of the same counter, not additive observations.
+
+The optional `capture_queue_retired_packet_products` reports capture-queue products retired before selection, separately from selected forwarding `retirement_discards`. A present `0` is measured; an absent legacy field is unavailable. It is not part of legacy drop aggregates. See [capture totals](operations.md#capture-totals) for ownership boundaries and counter lifetime.
 
 `retirement_discards` counts selected packet-product envelopes abandoned by a retiring local owner before downstream handoff, including pending producer batches, dequeued sender batches awaiting admission and admitted envelopes remaining in a best-effort route’s transient disk buffer after its producer and sender join. Shared memory queue batches remain available to a successor route. Hunter and tap report this counter separately from `batch_channel_drops`; it is already included in `packets_dropped`. An absent field from an older peer is unavailable, while an explicit `0` reports no such retirements in that snapshot. These are envelope counts, not unique lost original records.
 

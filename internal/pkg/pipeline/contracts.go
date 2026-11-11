@@ -225,15 +225,19 @@ type BatchStats struct {
 	// an additional loss stage. Known distinguishes measured zero from absence.
 	BatchQueueRefusedPacketProducts      uint64
 	BatchQueueRefusedPacketProductsKnown bool
-	RetirementDiscards                   uint64
-	RetirementDiscardsKnown              bool
-	BufferUsage                          uint32
-	CaptureBufferRegularLen              uint64
-	CaptureBufferRegularCapacity         uint64
-	CaptureBufferSIPLen                  uint64
-	CaptureBufferSIPCapacity             uint64
-	CaptureBufferOutputLen               uint64
-	CaptureBufferOutputCapacity          uint64
+	// CaptureQueueRetiredPacketProducts counts abandoned queue-owned PacketInfo
+	// products before selection. It is independent of legacy drop aggregates.
+	CaptureQueueRetiredPacketProducts      uint64
+	CaptureQueueRetiredPacketProductsKnown bool
+	RetirementDiscards                     uint64
+	RetirementDiscardsKnown                bool
+	BufferUsage                            uint32
+	CaptureBufferRegularLen                uint64
+	CaptureBufferRegularCapacity           uint64
+	CaptureBufferSIPLen                    uint64
+	CaptureBufferSIPCapacity               uint64
+	CaptureBufferOutputLen                 uint64
+	CaptureBufferOutputCapacity            uint64
 }
 
 // NewDecodedPacketEnvelope creates an envelope that retains an already-decoded

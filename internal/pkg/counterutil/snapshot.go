@@ -7,6 +7,7 @@ package counterutil
 // and slot gauges, detector counters and independent raw-custody epochs are not
 // part of this lifetime.
 type Snapshot struct {
+	CaptureQueueRetired                                                      uint64
 	Epoch                                                                    string
 	Saturated                                                                bool
 	Captured, Matched, Forwarded                                             uint64

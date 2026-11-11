@@ -40,8 +40,9 @@ drain:
 			if err != nil {
 				logger.Error("Release final capture queue payloads", "error", err)
 			}
+			h.statsCollector.ObserveCaptureBuffer(h.captureManager.GetPacketBuffer)
 			if count != 0 {
-				logger.Debug("Released abandoned capture queue records", "records", count, "scope", "unprocessed-source-records")
+				logger.Debug("Released abandoned capture queue records", "records", count, "scope", "queued-packet-products")
 			}
 		}
 	}

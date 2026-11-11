@@ -66,6 +66,8 @@ func ResolvePacketBufferConfig(config PacketBufferConfig) (ResolvedPacketBufferC
 // PacketBufferSnapshot is one approximate instantaneous view of queue state
 // together with cumulative, monotonic accounting for one buffer lifetime.
 type PacketBufferSnapshot struct {
+	// RetiredPacketProducts excludes markers, refusals before admission and downstream selected products.
+	RetiredPacketProducts                              int64
 	ForwardingPayloadBytes, ForwardingPayloadByteLimit uint64
 
 	// Input-only bytes include pending admission and merger in-flight data, never output/collectors.

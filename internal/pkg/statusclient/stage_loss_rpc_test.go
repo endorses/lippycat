@@ -168,11 +168,48 @@ func TestProcessorHeartbeatStageLossesReachStatusJSON(t *testing.T) {
 	}
 	sendReport(&management.HunterStats{})
 	checkQueueRefusals(nil)
+	checkCaptureRetirement := func(want *uint64) {
+		t.Helper()
+		reply, err := client.GetHunterStatus(ctx, &management.StatusRequest{HunterId: registration.AssignedId})
+		require.NoError(t, err)
+		topology, err := client.GetTopology(ctx, &management.TopologyRequest{})
+		require.NoError(t, err)
+		require.Len(t, reply.Hunters, 1)
+		require.Len(t, topology.Processor.Hunters, 1)
+		for _, h := range []*management.ConnectedHunter{reply.Hunters[0], topology.Processor.Hunters[0]} {
+			require.Equal(t, want, h.Stats.CaptureQueueRetiredPacketProducts)
+			wire, err := statusclient.HunterToJSON(h, false)
+			require.NoError(t, err)
+			var output struct {
+				Stats map[string]json.RawMessage `json:"stats"`
+			}
+			require.NoError(t, json.Unmarshal(wire, &output))
+			if want == nil {
+				require.NotContains(t, output.Stats, "capture_queue_retired_packet_products")
+			} else {
+				var value uint64
+				require.NoError(t, json.Unmarshal(output.Stats["capture_queue_retired_packet_products"], &value))
+				require.Equal(t, *want, value)
+			}
+		}
+	}
+	checkCaptureRetirement(nil)
+	for _, count := range []*uint64{proto.Uint64(0), proto.Uint64(7)} {
+		for i := 0; i < 2; i++ {
+			sendReport(&management.HunterStats{CaptureQueueRetiredPacketProducts: count, PacketsDropped: 3, BatchChannelDrops: 3})
+			checkCaptureRetirement(count)
+		}
+		sendReport(nil)
+		checkCaptureRetirement(count)
+	}
+	sendReport(&management.HunterStats{})
+	checkCaptureRetirement(nil)
 	registration, err = client.RegisterHunter(ctx, &management.HunterRegistration{HunterId: registration.AssignedId, Hostname: "replacement"})
 	require.NoError(t, err)
 	require.True(t, registration.Accepted)
 	checkAvailability(false)
 	checkRetirement(nil)
 	checkQueueRefusals(nil)
+	checkCaptureRetirement(nil)
 	require.NoError(t, heartbeat.CloseSend())
 }

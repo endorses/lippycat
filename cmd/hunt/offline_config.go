@@ -19,6 +19,7 @@ var hunterOfflineFilesSetting = cmdutil.StringListSetting{Key: "hunter.offline.f
 func hunterOfflineSourceSettings() cmdutil.OfflineSourceSettings {
 	return cmdutil.OfflineSourceSettings{
 		Files: hunterOfflineFilesSetting, MaxFiles: capture.MaxOfflineSources,
+		Options: []cmdutil.SourceSetting{{Key: hunterOfflinePaceSetting.Key, Flag: hunterOfflinePaceSetting.Flag, Environment: hunterOfflinePaceSetting.Environment}},
 		Live: []cmdutil.SourceSetting{
 			{Key: hunterInterfacesSetting.Key, Flag: hunterInterfacesSetting.Flag, Environment: hunterInterfacesSetting.Environment},
 			{Key: snaplenSetting.Key, Flag: snaplenSetting.Flag, Environment: snaplenSetting.Environment},

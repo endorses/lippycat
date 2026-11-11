@@ -146,3 +146,6 @@ func (pb *PacketBuffer) emitDrainBarrier(barrier *packetDrainBarrier) bool {
 		}
 	}
 }
+
+// IsDrainBarrier reports a control marker without acknowledging its consumer barrier.
+func (p PacketInfo) IsDrainBarrier() bool { return p.drainBarrier != nil }

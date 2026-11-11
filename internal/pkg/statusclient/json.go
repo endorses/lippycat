@@ -49,53 +49,54 @@ type HunterJSON struct {
 
 // HunterStatsJSON represents hunter statistics in JSON-friendly format
 type HunterStatsJSON struct {
-	CounterEpoch                    string                               `json:"counter_epoch,omitempty"`
-	CountersSaturated               *bool                                `json:"counters_saturated,omitempty"`
-	LearnedRules                    *management.LearnedRuleStatus        `json:"learned_rules,omitempty"`
-	MediaRules                      *management.MediaRuleStatus          `json:"media_rules,omitempty"`
-	RawPackets                      *management.RawPacketStatus          `json:"raw_packets,omitempty"`
-	EventLossStatus                 *management.EventLossStatus          `json:"event_loss_status,omitempty"`
-	ProcessorSelection              *management.ProcessorSelectionStatus `json:"processor_selection,omitempty"`
-	RTPEBPF                         *management.MediaAdmissionStatus     `json:"rtp_ebpf,omitempty"`
-	Detector                        *management.DetectorTelemetry        `json:"detector,omitempty"`
-	PacketsCaptured                 uint64                               `json:"packets_captured"`
-	PacketsMatched                  uint64                               `json:"packets_matched"`
-	PacketsForwarded                uint64                               `json:"packets_forwarded"`
-	PacketsDropped                  uint64                               `json:"packets_dropped"`
-	CaptureLosses                   uint64                               `json:"capture_losses"`
-	AnalysisLosses                  uint64                               `json:"analysis_losses"`
-	QueueLosses                     uint64                               `json:"queue_losses"`
-	UnsupportedKindLosses           uint64                               `json:"unsupported_kind_losses"`
-	TransportLosses                 uint64                               `json:"transport_losses"`
-	CaptureBufferRegularDrops       uint64                               `json:"capture_buffer_regular_drops"`
-	CaptureBufferSIPDrops           uint64                               `json:"capture_buffer_sip_drops"`
-	CaptureBufferSIPDemotions       uint64                               `json:"capture_buffer_sip_demotions"`
-	BatchQueueRefusedPacketProducts *uint64                              `json:"batch_queue_refused_packet_products,omitempty"`
-	RetirementDiscards              *uint64                              `json:"retirement_discards,omitempty"`
-	BatchChannelDrops               uint64                               `json:"batch_channel_drops"`
-	CaptureBufferRegularLen         uint64                               `json:"capture_buffer_regular_len"`
-	CaptureBufferRegularCapacity    uint64                               `json:"capture_buffer_regular_capacity"`
-	CaptureBufferSIPLen             uint64                               `json:"capture_buffer_sip_len"`
-	CaptureBufferSIPCapacity        uint64                               `json:"capture_buffer_sip_capacity"`
-	CaptureBufferOutputLen          uint64                               `json:"capture_buffer_output_len"`
-	CaptureBufferOutputCapacity     uint64                               `json:"capture_buffer_output_capacity"`
-	BufferBytes                     uint64                               `json:"buffer_bytes"`
-	ActiveFilters                   uint32                               `json:"active_filters"`
-	CPUPercent                      float64                              `json:"cpu_percent"`
-	CPUCapacityCores                float64                              `json:"cpu_capacity_cores,omitempty"`
-	MetricsSampleTimeNS             int64                                `json:"metrics_sample_time_ns,omitempty"`
-	MemoryRSSBytes                  uint64                               `json:"memory_rss_bytes"`
-	MemoryLimitBytes                uint64                               `json:"memory_limit_bytes,omitempty"`
-	RTPOwnershipUnresolved          uint64                               `json:"rtp_ownership_unresolved"`
-	RTPOwnershipAmbiguous           uint64                               `json:"rtp_ownership_ambiguous"`
-	IdentityInheritanceSuppressed   uint64                               `json:"identity_inheritance_suppressed"`
-	TCPEstablishedIdleRetentions    uint64                               `json:"tcp_established_idle_retentions"`
-	TCPPreRearmDiscardedChunks      uint64                               `json:"tcp_pre_rearm_discarded_chunks"`
-	TCPRearmRejectedChunks          uint64                               `json:"tcp_rearm_rejected_chunks"`
-	TCPRearmKeepaliveChunks         uint64                               `json:"tcp_rearm_keepalive_chunks"`
-	TCPOrphanControls               uint64                               `json:"tcp_orphan_controls"`
-	TCPAcceptRejectedControls       uint64                               `json:"tcp_accept_rejected_controls"`
-	TCPReplacementDroppedBytes      uint64                               `json:"tcp_replacement_dropped_bytes"`
+	CounterEpoch                      string                               `json:"counter_epoch,omitempty"`
+	CountersSaturated                 *bool                                `json:"counters_saturated,omitempty"`
+	LearnedRules                      *management.LearnedRuleStatus        `json:"learned_rules,omitempty"`
+	MediaRules                        *management.MediaRuleStatus          `json:"media_rules,omitempty"`
+	RawPackets                        *management.RawPacketStatus          `json:"raw_packets,omitempty"`
+	EventLossStatus                   *management.EventLossStatus          `json:"event_loss_status,omitempty"`
+	ProcessorSelection                *management.ProcessorSelectionStatus `json:"processor_selection,omitempty"`
+	RTPEBPF                           *management.MediaAdmissionStatus     `json:"rtp_ebpf,omitempty"`
+	Detector                          *management.DetectorTelemetry        `json:"detector,omitempty"`
+	PacketsCaptured                   uint64                               `json:"packets_captured"`
+	PacketsMatched                    uint64                               `json:"packets_matched"`
+	PacketsForwarded                  uint64                               `json:"packets_forwarded"`
+	PacketsDropped                    uint64                               `json:"packets_dropped"`
+	CaptureLosses                     uint64                               `json:"capture_losses"`
+	AnalysisLosses                    uint64                               `json:"analysis_losses"`
+	QueueLosses                       uint64                               `json:"queue_losses"`
+	UnsupportedKindLosses             uint64                               `json:"unsupported_kind_losses"`
+	TransportLosses                   uint64                               `json:"transport_losses"`
+	CaptureBufferRegularDrops         uint64                               `json:"capture_buffer_regular_drops"`
+	CaptureBufferSIPDrops             uint64                               `json:"capture_buffer_sip_drops"`
+	CaptureBufferSIPDemotions         uint64                               `json:"capture_buffer_sip_demotions"`
+	BatchQueueRefusedPacketProducts   *uint64                              `json:"batch_queue_refused_packet_products,omitempty"`
+	CaptureQueueRetiredPacketProducts *uint64                              `json:"capture_queue_retired_packet_products,omitempty"`
+	RetirementDiscards                *uint64                              `json:"retirement_discards,omitempty"`
+	BatchChannelDrops                 uint64                               `json:"batch_channel_drops"`
+	CaptureBufferRegularLen           uint64                               `json:"capture_buffer_regular_len"`
+	CaptureBufferRegularCapacity      uint64                               `json:"capture_buffer_regular_capacity"`
+	CaptureBufferSIPLen               uint64                               `json:"capture_buffer_sip_len"`
+	CaptureBufferSIPCapacity          uint64                               `json:"capture_buffer_sip_capacity"`
+	CaptureBufferOutputLen            uint64                               `json:"capture_buffer_output_len"`
+	CaptureBufferOutputCapacity       uint64                               `json:"capture_buffer_output_capacity"`
+	BufferBytes                       uint64                               `json:"buffer_bytes"`
+	ActiveFilters                     uint32                               `json:"active_filters"`
+	CPUPercent                        float64                              `json:"cpu_percent"`
+	CPUCapacityCores                  float64                              `json:"cpu_capacity_cores,omitempty"`
+	MetricsSampleTimeNS               int64                                `json:"metrics_sample_time_ns,omitempty"`
+	MemoryRSSBytes                    uint64                               `json:"memory_rss_bytes"`
+	MemoryLimitBytes                  uint64                               `json:"memory_limit_bytes,omitempty"`
+	RTPOwnershipUnresolved            uint64                               `json:"rtp_ownership_unresolved"`
+	RTPOwnershipAmbiguous             uint64                               `json:"rtp_ownership_ambiguous"`
+	IdentityInheritanceSuppressed     uint64                               `json:"identity_inheritance_suppressed"`
+	TCPEstablishedIdleRetentions      uint64                               `json:"tcp_established_idle_retentions"`
+	TCPPreRearmDiscardedChunks        uint64                               `json:"tcp_pre_rearm_discarded_chunks"`
+	TCPRearmRejectedChunks            uint64                               `json:"tcp_rearm_rejected_chunks"`
+	TCPRearmKeepaliveChunks           uint64                               `json:"tcp_rearm_keepalive_chunks"`
+	TCPOrphanControls                 uint64                               `json:"tcp_orphan_controls"`
+	TCPAcceptRejectedControls         uint64                               `json:"tcp_accept_rejected_controls"`
+	TCPReplacementDroppedBytes        uint64                               `json:"tcp_replacement_dropped_bytes"`
 }
 
 // CapabilitiesJSON represents hunter capabilities in JSON-friendly format
@@ -197,53 +198,54 @@ func hunterToJSON(h *management.ConnectedHunter) *HunterJSON {
 
 	if h.Stats != nil {
 		hunter.Stats = &HunterStatsJSON{
-			MediaRules:                      h.Stats.MediaRules,
-			LearnedRules:                    h.Stats.LearnedRules,
-			RawPackets:                      h.Stats.RawPackets,
-			EventLossStatus:                 types.CloneEventLossStatus(h.Stats.EventLossStatus),
-			ProcessorSelection:              h.Stats.ProcessorSelection,
-			RTPEBPF:                         h.Stats.RtpEbpf,
-			Detector:                        h.Stats.Detector,
-			PacketsCaptured:                 h.Stats.PacketsCaptured,
-			PacketsMatched:                  h.Stats.PacketsMatched,
-			PacketsForwarded:                h.Stats.PacketsForwarded,
-			PacketsDropped:                  h.Stats.PacketsDropped,
-			CounterEpoch:                    h.Stats.CounterEpoch,
-			CountersSaturated:               h.Stats.CountersSaturated,
-			CaptureLosses:                   h.Stats.CaptureLosses,
-			AnalysisLosses:                  h.Stats.AnalysisLosses,
-			QueueLosses:                     h.Stats.QueueLosses,
-			UnsupportedKindLosses:           h.Stats.UnsupportedKindLosses,
-			TransportLosses:                 h.Stats.TransportLosses,
-			CaptureBufferRegularDrops:       h.Stats.CaptureBufferRegularDrops,
-			CaptureBufferSIPDrops:           h.Stats.CaptureBufferSipDrops,
-			CaptureBufferSIPDemotions:       h.Stats.CaptureBufferSipDemotions,
-			BatchChannelDrops:               h.Stats.BatchChannelDrops,
-			BatchQueueRefusedPacketProducts: h.Stats.BatchQueueRefusedPacketProducts,
-			RetirementDiscards:              h.Stats.RetirementDiscards,
-			CaptureBufferRegularLen:         h.Stats.CaptureBufferRegularLen,
-			CaptureBufferRegularCapacity:    h.Stats.CaptureBufferRegularCapacity,
-			CaptureBufferSIPLen:             h.Stats.CaptureBufferSipLen,
-			CaptureBufferSIPCapacity:        h.Stats.CaptureBufferSipCapacity,
-			CaptureBufferOutputLen:          h.Stats.CaptureBufferOutputLen,
-			CaptureBufferOutputCapacity:     h.Stats.CaptureBufferOutputCapacity,
-			BufferBytes:                     h.Stats.BufferBytes,
-			ActiveFilters:                   h.Stats.ActiveFilters,
-			CPUPercent:                      float64(h.Stats.CpuPercent),
-			CPUCapacityCores:                h.Stats.CpuCapacityCores,
-			MetricsSampleTimeNS:             h.Stats.MetricsSampleTimeNs,
-			MemoryRSSBytes:                  h.Stats.MemoryRssBytes,
-			MemoryLimitBytes:                h.Stats.MemoryLimitBytes,
-			RTPOwnershipUnresolved:          h.Stats.RtpOwnershipUnresolved,
-			RTPOwnershipAmbiguous:           h.Stats.RtpOwnershipAmbiguous,
-			IdentityInheritanceSuppressed:   h.Stats.IdentityInheritanceSuppressed,
-			TCPEstablishedIdleRetentions:    h.Stats.TcpEstablishedIdleRetentions,
-			TCPPreRearmDiscardedChunks:      h.Stats.TcpPreRearmDiscardedChunks,
-			TCPRearmRejectedChunks:          h.Stats.TcpRearmRejectedChunks,
-			TCPRearmKeepaliveChunks:         h.Stats.TcpRearmKeepaliveChunks,
-			TCPOrphanControls:               h.Stats.TcpOrphanControls,
-			TCPAcceptRejectedControls:       h.Stats.TcpAcceptRejectedControls,
-			TCPReplacementDroppedBytes:      h.Stats.TcpReplacementDroppedBytes,
+			MediaRules:                        h.Stats.MediaRules,
+			LearnedRules:                      h.Stats.LearnedRules,
+			RawPackets:                        h.Stats.RawPackets,
+			EventLossStatus:                   types.CloneEventLossStatus(h.Stats.EventLossStatus),
+			ProcessorSelection:                h.Stats.ProcessorSelection,
+			RTPEBPF:                           h.Stats.RtpEbpf,
+			Detector:                          h.Stats.Detector,
+			PacketsCaptured:                   h.Stats.PacketsCaptured,
+			PacketsMatched:                    h.Stats.PacketsMatched,
+			PacketsForwarded:                  h.Stats.PacketsForwarded,
+			PacketsDropped:                    h.Stats.PacketsDropped,
+			CounterEpoch:                      h.Stats.CounterEpoch,
+			CountersSaturated:                 h.Stats.CountersSaturated,
+			CaptureLosses:                     h.Stats.CaptureLosses,
+			AnalysisLosses:                    h.Stats.AnalysisLosses,
+			QueueLosses:                       h.Stats.QueueLosses,
+			UnsupportedKindLosses:             h.Stats.UnsupportedKindLosses,
+			TransportLosses:                   h.Stats.TransportLosses,
+			CaptureBufferRegularDrops:         h.Stats.CaptureBufferRegularDrops,
+			CaptureBufferSIPDrops:             h.Stats.CaptureBufferSipDrops,
+			CaptureBufferSIPDemotions:         h.Stats.CaptureBufferSipDemotions,
+			BatchChannelDrops:                 h.Stats.BatchChannelDrops,
+			BatchQueueRefusedPacketProducts:   h.Stats.BatchQueueRefusedPacketProducts,
+			CaptureQueueRetiredPacketProducts: h.Stats.CaptureQueueRetiredPacketProducts,
+			RetirementDiscards:                h.Stats.RetirementDiscards,
+			CaptureBufferRegularLen:           h.Stats.CaptureBufferRegularLen,
+			CaptureBufferRegularCapacity:      h.Stats.CaptureBufferRegularCapacity,
+			CaptureBufferSIPLen:               h.Stats.CaptureBufferSipLen,
+			CaptureBufferSIPCapacity:          h.Stats.CaptureBufferSipCapacity,
+			CaptureBufferOutputLen:            h.Stats.CaptureBufferOutputLen,
+			CaptureBufferOutputCapacity:       h.Stats.CaptureBufferOutputCapacity,
+			BufferBytes:                       h.Stats.BufferBytes,
+			ActiveFilters:                     h.Stats.ActiveFilters,
+			CPUPercent:                        float64(h.Stats.CpuPercent),
+			CPUCapacityCores:                  h.Stats.CpuCapacityCores,
+			MetricsSampleTimeNS:               h.Stats.MetricsSampleTimeNs,
+			MemoryRSSBytes:                    h.Stats.MemoryRssBytes,
+			MemoryLimitBytes:                  h.Stats.MemoryLimitBytes,
+			RTPOwnershipUnresolved:            h.Stats.RtpOwnershipUnresolved,
+			RTPOwnershipAmbiguous:             h.Stats.RtpOwnershipAmbiguous,
+			IdentityInheritanceSuppressed:     h.Stats.IdentityInheritanceSuppressed,
+			TCPEstablishedIdleRetentions:      h.Stats.TcpEstablishedIdleRetentions,
+			TCPPreRearmDiscardedChunks:        h.Stats.TcpPreRearmDiscardedChunks,
+			TCPRearmRejectedChunks:            h.Stats.TcpRearmRejectedChunks,
+			TCPRearmKeepaliveChunks:           h.Stats.TcpRearmKeepaliveChunks,
+			TCPOrphanControls:                 h.Stats.TcpOrphanControls,
+			TCPAcceptRejectedControls:         h.Stats.TcpAcceptRejectedControls,
+			TCPReplacementDroppedBytes:        h.Stats.TcpReplacementDroppedBytes,
 		}
 	}
 

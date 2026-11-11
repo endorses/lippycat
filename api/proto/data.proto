@@ -600,6 +600,12 @@ message BatchStats {
     // Sticky lower-bound marker for cumulative source counts, not queue gauges.
     // Absent means unavailable from an older sender.
     optional bool counters_saturated = 18;
+    // Queue-owned PacketInfo products abandoned before selection: input lanes,
+    // merger in-flight, output, and consumer-dequeued work retired before
+    // protocol processing. Excludes markers and refused admission.
+    // Cumulative source lifetime; independent of selected retirement_discards
+    // and legacy dropped totals. Absent means unavailable, zero is measured.
+    optional uint64 capture_queue_retired_packet_products = 19;
 }
 
 // StreamControl messages from processor to hunter

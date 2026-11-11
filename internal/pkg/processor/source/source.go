@@ -96,9 +96,30 @@ type PacketBatch struct {
 	// AfterProcess contains local-only lifecycle transitions that must run only
 	// after every packet in the batch has traversed the processor pipeline. It
 	// is intentionally absent from the wire representation.
-	AfterProcess             []func()
+	AfterProcess []func()
+	// beforeProcess belongs only to the local source. It revalidates captured
+	// authority after queueing and is never accepted from or projected onto wire.
+	beforeProcess            func(*PacketBatch)
+	beforeProcessOnce        sync.Once
 	forwardingPayloads       []*pipeline.PacketEnvelope
 	forwardingPayloadRelease sync.Once
+}
+
+// RunBeforeProcess applies local release checks once, before any consumer side
+// effects. The consumer owns this batch exclusively through RunAfterProcess;
+// callbacks may reenter the source, but must not process this same batch.
+// Repeated calls cannot restore rejected envelopes or relabel their evidence.
+func (b *PacketBatch) RunBeforeProcess() {
+	if b == nil {
+		return
+	}
+	b.beforeProcessOnce.Do(func() {
+		check := b.beforeProcess
+		b.beforeProcess = nil
+		if check != nil {
+			check(b)
+		}
+	})
 }
 
 // RunAfterProcess runs and clears local lifecycle callbacks. Clearing first
@@ -121,6 +142,7 @@ func (b *PacketBatch) ReleaseForwardingPayloads() {
 		return
 	}
 	b.forwardingPayloadRelease.Do(func() {
+		b.beforeProcess = nil
 		owned := b.forwardingPayloads
 		if owned == nil {
 			owned = b.Envelopes

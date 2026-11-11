@@ -298,7 +298,7 @@ Verification:
 - [ ] Exercise every setting through CLI, environment and YAML with effective-value assertions, including omitted versus explicit false/zero.
 - [x] Cover malformed/missing explicit files, selected-file failure without fallback and root/effective-home discovery.
 - [x] Cover complementary/conflicting aliases and a shared processor object.
-- [ ] Cover malformed lower-priority values replaced by a valid override, unrelated invalid leaves, overflow, negative capacities and unsupported explicit capabilities with no capture/store side effects.
+- [x] Cover malformed lower-priority values replaced by a valid override, unrelated invalid leaves, overflow, negative capacities and unsupported explicit capabilities with no capture/store side effects.
 - [x] Reject insecure reliable delivery, invalid trust roots, incomplete client certificate/key pairs and production verification bypass before capture or store side effects.
 - [x] Use an in-process authenticated peer to observe API-key metadata on every RPC family and reconnect, and assert credentials never appear in errors or default logs.
 
@@ -9745,3 +9745,65 @@ editions and generated artifacts cleaned. Three narrow increment tasks are
 verified: totals are 192 checked and 122 open. Queued inherited selection still
 needs qualification through final downstream publication; callback/cache tests
 alone do not establish that broader selection-evidence requirement.
+
+
+### Queued local selection and configuration preflight follow-through
+
+Local tap batches already revalidate retained SMS and processor-authorized
+association checks before source publication. Keep those same original checks
+with queued local batches and repeat them at central consumer admission, before
+learned admission, analysis, PCAP, LI or subscriber/upstream output. Rule
+replacement/removal must reject obsolete original selection; surviving original
+alternatives must be trimmed accurately. Cache retirement alone must not revoke
+immutable evidence for an already-selected packet or authorize a later packet.
+
+- [x] Retain local source release checks across batch queueing and apply them before processor side effects, preserving exact payload and lifecycle cleanup.
+
+The local-only batch hook runs once under exclusive consumer ownership. It is
+not imported from or exported to the wire. Source publication keeps its original
+check as well; rejected envelopes release forwarding ownership immediately,
+while lifecycle completion remains separate and idempotent after the processing
+attempt. Retiring an abandoned batch clears the hook without running authority
+checks or acknowledging parser completion. Revalidation compacts the live packet
+slice while original forwarding ownership remains independently releasable.
+
+Actual finite SMS capture feeds a real local source, pauses after its batch is
+published, changes the application policy, then runs the central processor.
+Same-ID replacements that still match the captured bytes are rejected because
+their predicate lifetime changed. Unchanged original predicates survive, and a
+partial replacement retains only the unchanged original filter ID at subscriber
+output. All-dropped batches complete lifecycle cleanup once and reach neither
+packet-receipt accounting nor later pipeline stages. Source tests separately
+cover remote withdrawal/reuse/revision, inherited frozen-proof survival after
+cache expiry, refusal of later inheritance, wire omission and abandoned cleanup.
+This verifies existing local checks; it does not claim new checks for every
+protocol path or final transport admission after later downstream queueing.
+
+The configuration verification row in Phase 1 is qualified by actual Cobra
+preflight and direct protocol command entry tests. Valid environment values
+replace malformed YAML leaves, and valid CLI values replace malformed environment
+and YAML values across all nine shared count settings. Invalid independent owned
+leaves still reject; unrelated processor objects remain isolated. Negative
+capacities, platform/allocation/aggregate/product/duration/byte overflow and
+unsupported explicit budgets/protocol capabilities fail before runtime entry,
+detector initialization, persistent-store construction or debug listener setup.
+Valid resolved values are checked at the first post-preflight runtime boundary.
+No production validation change or dependency update was needed.
+
+The hunter unsealed inherited-batch cache-expiry distinction remains unfinished;
+it is not covered by this local consumer admission increment. Broad queue/restart
+selection and source-policy publication rows remain open.
+
+Qualification of this committed increment: `make test build-matrix verify-no-li`
+passes with unrelated event-schema drafts and unfinished hunter association
+changes protected by HEAD overlays. Supported non-CUDA binaries, role compile-test
+partitions, vet, integration and LI suites pass; CUDA execution remains unavailable.
+Full affected processor/source/filtering/upstream, hunt/tap and pipeline races
+pass with `all,li` tags. Real local publication, source ownership and Cobra
+preflight regressions also pass three race repetitions. `make manual-check
+manual` passes with all 6,351 current messages translated in Catalan and German;
+the added local-admission paragraph was reviewed in all rendered editions and
+generated artifacts cleaned. The original configuration verification row and
+one narrow local-queue task are checked: totals are 194 checked and 121 open.
+No qualification or completion is claimed for the separate hunter association
+changes, which are excluded from this increment.

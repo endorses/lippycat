@@ -154,6 +154,13 @@ func (p *Processor) processBatch(batch *source.PacketBatch) {
 	// exit path, including normalization/encoding failures.
 	defer batch.ReleaseForwardingPayloads()
 	defer batch.RunAfterProcess()
+	// Local authority can change while the batch waits in the source queue.
+	// Recheck before learned admission, analysis, PCAP, LI or downstream output.
+	hadPackets := len(batch.Envelopes) > 0
+	batch.RunBeforeProcess()
+	if hadPackets && len(batch.Envelopes) == 0 {
+		return
+	}
 	if p.filterProcessingBlocked() {
 		return
 	}

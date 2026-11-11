@@ -1584,19 +1584,26 @@ func (s *LocalSource) publishBatch() func() {
 	s.batchMu.Unlock()
 	s.stats.AddBatch()
 	if len(policyChecks) > 0 {
-		retained := batch.Envelopes[:0]
-		for _, envelope := range batch.Envelopes {
-			if check := policyChecks[envelope]; check != nil && !check(envelope) {
-				s.stats.AddDropped(1)
-				envelope.ReleaseForwardingPayload()
-				continue
+		check := func(batch *PacketBatch) {
+			retained := batch.Envelopes[:0]
+			for _, envelope := range batch.Envelopes {
+				if current := policyChecks[envelope]; current != nil && !current(envelope) {
+					s.stats.AddDropped(1)
+					envelope.ReleaseForwardingPayload()
+					continue
+				}
+				retained = append(retained, envelope)
 			}
-			retained = append(retained, envelope)
+			clear(batch.Envelopes[len(retained):])
+			batch.Envelopes = retained
 		}
-		batch.Envelopes = retained
-		if len(retained) == 0 {
+		check(batch)
+		if len(batch.Envelopes) == 0 {
 			return func() { batch.ReleaseForwardingPayloads(); batch.RunAfterProcess() }
 		}
+		// Queue ownership retains the original checks. Analysis cache retirement
+		// cannot replace the captured evidence checked at consumer admission.
+		batch.beforeProcess = check
 	}
 
 	if finite {

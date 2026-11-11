@@ -1,9 +1,11 @@
 package eventanalysis
 
 import (
+	"math"
 	"strconv"
 	"unicode"
 	"unicode/utf8"
+	"unsafe"
 
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/events"
@@ -155,12 +157,24 @@ func (s *applicationStream) reassembleSSH(sg reassembly.ScatterGather, skip int)
 	if s.sshRejected {
 		return true
 	}
+	// A positively framed non-SSH protocol already owns this connection's
+	// prospective bytes. Do not reserve or Fetch an SSH recognition workspace
+	// that cannot be used; the ordinary framing path owns the callback instead.
+	if s.ssh == nil && (s.framedProtocol != "" || s.reverse != nil && s.reverse.framedProtocol != "") {
+		return false
+	}
 	direction, _, _, _ := sg.Info()
 	index := sshHalfIndex(direction)
 	if skip > 0 {
 		s.sshProbe[index].disabled, s.sshProbe[index].gap = true, true
 	}
 	available, _ := sg.Lengths()
+	temporary, admitted := s.prepareSSHRetention(sg, available)
+	if !admitted {
+		s.abortIntegrity()
+		return true
+	}
+	defer s.runtime.reassemblyRetention.release(temporary)
 	chunk := sg.Fetch(available)
 	if s.ssh == nil {
 		genericHalf := s
@@ -229,6 +243,56 @@ func (s *applicationStream) reassembleSSH(sg reassembly.ScatterGather, skip int)
 		})
 	}
 	return s.ssh != nil || s.sshRejected
+}
+
+// SSH probes run before ordinary application-buffer framing. Preflight their
+// Fetch copy and bounded HTTP start-line probe, and retain the latest contexts
+// kept by two identification probes and two parser halves. SSH packet/parser
+// storage continues to use the independent configured SSH allowance.
+func (s *applicationStream) prepareSSHRetention(sg reassembly.ScatterGather, available int) (uint64, bool) {
+	b := s.runtime.reassemblyRetention
+	if b == nil {
+		return 0, true
+	}
+	if available < 0 {
+		return 0, b.reject("buffer")
+	}
+	temporary := uint64(available)
+	if s.ssh == nil {
+		const prefixBytes = 8193
+		workspace, ok := httpparser.HeaderWorkspaceReservation(prefixBytes)
+		if !ok || uint64(workspace) > math.MaxUint64-temporary-prefixBytes-uint64(unsafe.Sizeof(httpparser.Parser{})) {
+			return 0, b.reject("workspace")
+		}
+		temporary += prefixBytes + uint64(workspace) + uint64(unsafe.Sizeof(httpparser.Parser{}))
+	}
+	if !b.reserve(temporary, "buffer") {
+		return 0, false
+	}
+	maximum := s.retainedSSHContextMax
+	reassembly.ForEachCaptureInfo(sg, func(_ int, ci gopacket.CaptureInfo) {
+		if context, ok := captureContext(ci); ok {
+			maximum = max(maximum, contextRetentionBytes(context))
+		}
+	})
+	if maximum > math.MaxUint64/4 {
+		b.release(temporary)
+		return 0, b.reject("metadata")
+	}
+	growth := 4 * (maximum - s.retainedSSHContextMax)
+	if !b.reserve(growth, "metadata") {
+		b.release(temporary)
+		return 0, false
+	}
+	s.retainedSSHContext += growth
+	s.retainedSSHContextMax = maximum
+	return temporary, true
+}
+
+func (s *applicationStream) releaseSSHContexts() {
+	s.sshProbe = [2]sshIdentificationProbe{}
+	s.runtime.reassemblyRetention.release(s.retainedSSHContext)
+	s.retainedSSHContext, s.retainedSSHContextMax = 0, 0
 }
 
 func (s *applicationStream) feedSSH(index int, payload []byte, mark reassemblyMark, sequence reassembly.Sequence, positioned bool) {
@@ -352,6 +416,7 @@ func (s *applicationStream) emitSSH(index int, status events.SSHStatus, reason e
 }
 
 func (s *applicationStream) closeSSH() {
+	defer s.releaseSSHContexts()
 	if s.ssh == nil {
 		return
 	}

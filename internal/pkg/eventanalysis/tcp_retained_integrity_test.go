@@ -72,6 +72,7 @@ func TestTCPApplicationFramingSeparatesDirections(t *testing.T) {
 	require.Empty(t, stream.reverse.buffer)
 	require.Equal(t, "192.0.2.80", stream.reverse.netFlow.Src().String())
 	observe(false, 101+uint32(len(prefix)), "A", "example.test\r\n\r\n")
+	reverse := stream.reverse
 	r.EOF()
 	require.NoError(t, dispatcher.Flush(context.Background()))
 	require.Zero(t, r.Stats().ReassemblyAborts)
@@ -96,9 +97,11 @@ func TestTCPApplicationFramingSeparatesDirections(t *testing.T) {
 	require.Equal(t, "/client", http[1].URI)
 	require.Equal(t, "example.test", http[1].Host)
 	require.Nil(t, stream.bufferStorage)
-	require.Nil(t, stream.reverse.bufferStorage)
+	require.Nil(t, reverse.bufferStorage)
 	require.Nil(t, stream.bufferRanges)
-	require.Nil(t, stream.reverse.bufferRanges)
+	require.Nil(t, reverse.bufferRanges)
+	require.Nil(t, stream.reverse)
+	require.Zero(t, r.ReassemblyRetentionStats().Used)
 }
 
 func TestTCPApplicationConflictUsesDirectionAndClearsBothHalves(t *testing.T) {

@@ -163,70 +163,72 @@ type applicationStream struct {
 	// The native stream owns a connection slot and SSH's bidirectional state.
 	// Generic framing has a separate state for each direction; reverse is
 	// allocated only when that direction carries application bytes.
-	retainedWorkspace    uint64
-	retainedBuffer       uint64
-	retainedMarks        uint64
-	retainedRanges       uint64
-	retainedContextMax   uint64
-	owner                *applicationStream
-	reverse              *applicationStream
-	bufferRanges         []applicationSequenceRange
-	tlsRanges            []applicationSequenceRange
-	tlsHeaders           []byte
-	tlsHeaderRanges      []applicationSequenceRange
-	tlsHeaderPayloadEnds []int
-	runtime              *Runtime
-	netFlow, tcpFlow     gopacket.Flow
-	flowKey              reassemblyFlowKey
-	completed            bool
-	applicationObserved  bool
-	integrityFailed      bool
-	buffer               []byte
-	bufferStorage        []byte
-	marks                []reassemblyMark
-	email                *emailparser.Parser
-	emailMetadata        types.EmailMetadata
-	smtpEvidence         []byte
-	smtpRanges           []applicationSequenceRange
-	smtpInData           bool
-	smtpInBody           bool
-	smtpBody             strings.Builder
-	smtpBodySize         int
-	smtpBodyTruncated    bool
-	smtpContext          reassemblyMark
-	smtpContextSet       bool
-	smtpControl          *emailparser.SMTPControl
-	smtpRoleKnown        bool
-	smtpFirstIsServer    bool
-	smtpOffset           int64
-	smtpDataEnd          int64
-	smtpFoldedHeader     string
-	partial              bool
-	protocolHint         string
-	framedProtocol       string
-	dnsFramingLost       bool
-	tlsFramingLost       bool
-	httpFramingLost      bool
-	httpCommitted        bool
-	httpFirstIsServer    bool
-	httpControl          *httpparser.Control
-	httpOffset           int64
-	httpCloseHeaderEnd   int64
-	httpOpaque           bool
-	tlsHandshake         []byte
-	tlsRecordVersion     uint16
-	tlsContext           reassemblyMark
-	tlsContextSet        bool
-	httpCloseBody        *types.HTTPMetadata
-	httpCloseHeaderBytes int
-	httpCloseContext     reassemblyMark
-	ssh                  *sshConnection
-	sshProbe             [2]sshIdentificationProbe
-	sshRejected          bool
-	sshRoleKnown         bool
-	sshRoleConflict      bool
-	sshClientHalf        int
-	sshRoleEvidence      events.SSHRoleEvidence
+	retainedWorkspace     uint64
+	retainedBuffer        uint64
+	retainedMarks         uint64
+	retainedRanges        uint64
+	retainedContextMax    uint64
+	retainedSSHContext    uint64
+	retainedSSHContextMax uint64
+	owner                 *applicationStream
+	reverse               *applicationStream
+	bufferRanges          []applicationSequenceRange
+	tlsRanges             []applicationSequenceRange
+	tlsHeaders            []byte
+	tlsHeaderRanges       []applicationSequenceRange
+	tlsHeaderPayloadEnds  []int
+	runtime               *Runtime
+	netFlow, tcpFlow      gopacket.Flow
+	flowKey               reassemblyFlowKey
+	completed             bool
+	applicationObserved   bool
+	integrityFailed       bool
+	buffer                []byte
+	bufferStorage         []byte
+	marks                 []reassemblyMark
+	email                 *emailparser.Parser
+	emailMetadata         types.EmailMetadata
+	smtpEvidence          []byte
+	smtpRanges            []applicationSequenceRange
+	smtpInData            bool
+	smtpInBody            bool
+	smtpBody              strings.Builder
+	smtpBodySize          int
+	smtpBodyTruncated     bool
+	smtpContext           reassemblyMark
+	smtpContextSet        bool
+	smtpControl           *emailparser.SMTPControl
+	smtpRoleKnown         bool
+	smtpFirstIsServer     bool
+	smtpOffset            int64
+	smtpDataEnd           int64
+	smtpFoldedHeader      string
+	partial               bool
+	protocolHint          string
+	framedProtocol        string
+	dnsFramingLost        bool
+	tlsFramingLost        bool
+	httpFramingLost       bool
+	httpCommitted         bool
+	httpFirstIsServer     bool
+	httpControl           *httpparser.Control
+	httpOffset            int64
+	httpCloseHeaderEnd    int64
+	httpOpaque            bool
+	tlsHandshake          []byte
+	tlsRecordVersion      uint16
+	tlsContext            reassemblyMark
+	tlsContextSet         bool
+	httpCloseBody         *types.HTTPMetadata
+	httpCloseHeaderBytes  int
+	httpCloseContext      reassemblyMark
+	ssh                   *sshConnection
+	sshProbe              [2]sshIdentificationProbe
+	sshRejected           bool
+	sshRoleKnown          bool
+	sshRoleConflict       bool
+	sshClientHalf         int
+	sshRoleEvidence       events.SSHRoleEvidence
 }
 
 type reassemblyMark struct {
@@ -372,7 +374,7 @@ func (s *applicationStream) Accept(tcp *layers.TCP, _ gopacket.CaptureInfo, dire
 		return false
 	}
 	*start = true
-	if s.runtime.framingRetention() == nil {
+	if s.runtime.reassemblyRetention != nil || s.runtime.framingRetention() == nil {
 		s.observeSSHRole(tcp, direction)
 	}
 	return true
@@ -496,9 +498,13 @@ func (s *applicationStream) ReassembledSG(sg reassembly.ScatterGather, _ reassem
 	if isSMTP && s.smtpControl != nil && s.smtpControl.Opaque() {
 		s.resetSMTPTransaction()
 		s.buffer, s.bufferStorage, s.bufferRanges, s.marks = nil, nil, nil, nil
+		s.protocolHint = ""
+		s.releaseFramingDynamic()
 		if s.reverse != nil {
 			s.reverse.resetSMTPTransaction()
 			s.reverse.buffer, s.reverse.bufferStorage, s.reverse.bufferRanges, s.reverse.marks = nil, nil, nil, nil
+			s.reverse.protocolHint = ""
+			s.reverse.releaseFramingDynamic()
 		}
 	}
 }
@@ -541,11 +547,13 @@ func (s *applicationStream) abortIntegrity() {
 		s.ssh = nil
 	}
 	s.sshProbe = [2]sshIdentificationProbe{}
+	s.releaseSSHContexts()
 	s.sshRejected = true
 }
 
 func (s *applicationStream) clearApplicationState() {
 	s.buffer, s.bufferStorage, s.marks = nil, nil, nil
+	s.protocolHint = ""
 	s.email, s.emailMetadata = nil, types.EmailMetadata{}
 	s.smtpEvidence, s.smtpRanges = nil, nil
 	s.smtpInData, s.smtpInBody = false, false
@@ -1259,6 +1267,7 @@ func (r *Runtime) resetReassembly() {
 	r.activeTCPFlows = make(map[reassemblyFlowKey]*applicationStream)
 	r.httpRequireSYN = false
 	r.dnsRequireSYN = false
+	r.reassemblyRequireSYN = false
 	r.namespaceSource = reassemblySourceKey{}
 	r.namespaceValue = ""
 	r.namespaceValid = false

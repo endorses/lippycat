@@ -8712,3 +8712,80 @@ CLI/full show race suites pass after the final provenance change. Validation use
 HEAD overlays for unrelated local event-schema drafts, which remain untouched.
 CUDA execution was unavailable. No dependencies, capture defaults, wire formats
 or storage formats changed. Checklist totals remain 178 checked and 125 open.
+
+
+### Generic TCP framing retention compatibility decision
+
+Add a shared generic TCP framing ledger when no dedicated HTTP or DNS profile
+is selected. Its new operational default is 64 MiB per event-analysis runtime,
+configurable through `events.reassembly.max_retained_bytes`; this is a functional
+resource bound, not a performance acceptance gate. Dedicated profiles retain
+their current limits and filtering, including internal zero-limit compatibility.
+The existing 1 MiB bidirectional application envelope remains unchanged.
+
+The ledger owns common connection descriptors, queued native pages (including
+bytes received before protocol classification), framing buffer capacities,
+sequence ranges, marks and owned source contexts across capture sources/scopes.
+Refusal preserves admitted owners, fences incomplete continuity, and requires a
+fresh SYN before a refused successor may start. Generic SSH role evidence and
+protocol routing must remain intact. Source identifiers now pass the same bounded
+UTF-8/context checks as dedicated framing; invalid or unreservable context cannot
+silently continue a generation. Statistics expose charged bytes and reservation
+refusal categories, not unique packet-loss counts or process RSS.
+
+The effective shared policy participates in the existing analysis fingerprint.
+All newly constructed analysis sessions intentionally receive a changed identity,
+including dedicated profiles whose framing behavior is unchanged. Existing
+pending event sessions must fail their existing identity mismatch check rather
+than silently resume with altered policy; no spool format or wire migration is
+introduced. Nil policy inherits the finite default; explicit zero is invalid.
+
+This increment covers common framing only. SMTP control/parser evidence, range
+ownership and MIME/file projections, generic HTTP/TLS derived state, and SSH
+parser/probe projections still need their own ownership proofs. The broad
+producer accounting checklist stays open. In particular, the framing default
+must not be described as a complete SMTP aggregate memory bound.
+
+
+### Generic TCP framing retention increment
+
+Generic event-analysis runtimes now preflight shared connection descriptors,
+queued native pages, temporary fetch copies, framing buffer capacities,
+marks/ranges and their source contexts against the effective reassembly policy.
+Admission is protocol-neutral and shares one ledger across sources/scopes;
+HTTP/DNS completed-message profiles, including internal zero-limit profiles,
+remain separate. Generic SSH still observes SYN role evidence. Its early probe
+reserves fetch/start-line scratch before allocation and retains a conservative
+four-context envelope for the two probes and parser halves. Already classified
+connections skip that unused probe workspace. SSH packet/parser state continues
+to use the independent SSH quota.
+
+Refused connection workspace leaves admitted owners intact and requires a new
+SYN for successors. Refused pages cannot later rejoin missing bytes. Terminal
+paths detach framing references before releasing their charges; SMTP opaque
+transitions also release abandoned common framing. Statistics expose a distinct
+`ReassemblyRetention` snapshot, preserving existing HTTP/DNS statistics and
+separating reservation attempts from packet-loss counts. Strict configuration
+and canonical environment selection preserve full-width unsigned values, reject
+malformed/zero values, and do not mutate Viper. Effective policy copies own their
+storage and participate in analysis identity.
+
+New real-packet tests cover preclassification queued pages, aggregate ownership
+across sources, connection/page refusal, fresh-SYN rearming, EOF/reset/close/
+expiry/conflict/gap release, and dedicated-profile isolation. The full
+protocol-analysis race suite passes three repeats; the event-configuration race
+suite also passes three repeats. Independent review found no remaining issue in
+this framing slice. SMTP evidence/control/parser/MIME projections, generic
+HTTP/TLS derived owners, association caches, and other producer allocations
+remain outside its claim. Checklist totals remain 178 checked and 125 open.
+
+
+Final qualification passes `make test build-matrix verify-no-li`: integration
+and LI tests, every supported non-CUDA binary, compile-test partitions, vet and
+non-LI implementation exclusion against the LI reference. The final SSH probe
+adjustment additionally passes the entire protocol-analysis race suite three
+times. Validation uses HEAD overlays for the unrelated local event-schema drafts;
+their contents remain untouched. CUDA execution was unavailable. No dependency,
+wire or storage format changes are included. The new generic framing default and
+analysis-fingerprint compatibility consequences are documented above and in the
+structured-log operations guide.

@@ -26,17 +26,21 @@ type Inventory struct {
 	Retention                      time.Duration
 }
 type Config struct {
-	DNS       *DNSPolicy
-	SSH       *SSHPolicy
-	DHCP      dhcp.Config
-	NTP       ntp.Config
-	Inventory Inventory
+	Reassembly *ReassemblyPolicy
+	DNS        *DNSPolicy
+	SSH        *SSHPolicy
+	DHCP       dhcp.Config
+	NTP        ntp.Config
+	Inventory  Inventory
 }
 
 func Default() Config {
-	return Config{DHCP: dhcp.DefaultConfig(), NTP: ntp.DefaultConfig(), Inventory: Inventory{Enabled: true, MaxEntries: 16384, MaxEntriesPerScope: 4096, MaxBytes: 8 << 20, MaxBytesPerScope: 2 << 20, Retention: 24 * time.Hour}}
+	reassembly := DefaultReassembly()
+	return Config{Reassembly: &reassembly, DHCP: dhcp.DefaultConfig(), NTP: ntp.DefaultConfig(), Inventory: Inventory{Enabled: true, MaxEntries: 16384, MaxEntriesPerScope: 4096, MaxBytes: 8 << 20, MaxBytesPerScope: 2 << 20, Retention: 24 * time.Hour}}
 }
 func (c Config) Clone() Config {
+	reassembly := c.EffectiveReassembly()
+	c.Reassembly = &reassembly
 	d := c.EffectiveDNS()
 	c.DNS = &d
 	ssh := c.EffectiveSSH()
@@ -45,6 +49,9 @@ func (c Config) Clone() Config {
 	return c
 }
 func (c Config) Validate() error {
+	if err := c.EffectiveReassembly().Validate(); err != nil {
+		return err
+	}
 	if err := c.EffectiveDNS().Validate(); err != nil {
 		return err
 	}
@@ -112,6 +119,13 @@ func (c Config) Fingerprint() string {
 // zero/negative values survive to Validate instead of silently becoming defaults.
 func FromViper(v *viper.Viper) *Config {
 	c := Default()
+	reassembly, err := ResolveReassembly(v)
+	if err != nil {
+		// Preserve refusal through this compatibility reader's existing Validate
+		// boundary. Never silently substitute defaults after malformed input.
+		reassembly = ReassemblyPolicy{}
+	}
+	c.Reassembly = &reassembly
 	c.DNS = readDNS(v)
 	setInt := func(key string, dst *int) {
 		if v.IsSet(key) {

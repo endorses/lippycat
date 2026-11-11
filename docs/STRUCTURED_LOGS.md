@@ -178,3 +178,29 @@ packet fallback requires enabled local SSH analysis. Optional unsupported
 observations report compatibility loss. See the
 [SSH schema contract](structured-protocol-log-schema.md#ssh-observation-stream-v1-additive-extension)
 for direction, exact fingerprint inputs, escaped banners and unset-field rules.
+
+
+## Generic TCP framing resources
+
+Protocol-neutral event analysis shares a 64 MiB framing allowance across TCP
+connections and capture scopes in each runtime. Set
+`events.reassembly.max_retained_bytes` in YAML or
+`LIPPYCAT_EVENTS_REASSEMBLY_MAX_RETAINED_BYTES` in the environment to a positive
+decimal byte count. Environment configuration takes precedence. Zero, negative,
+fractional and malformed values fail policy validation. Dedicated completed-message
+HTTP and DNS profiles retain their separate configured limits.
+
+This allowance charges connection descriptors, queued reassembly pages before
+protocol classification, framing buffer capacities, sequence ranges, marks and
+owned source contexts. Refused reservations stop incomplete framing; a new TCP
+SYN is required to start a successor after admission refusal. EOF, reset, expiry
+and close release the corresponding ownership. The existing 1 MiB bidirectional
+application envelope also applies. Runtime statistics expose used/peak/limit bytes
+and reservation refusal categories separately from packet-loss counters.
+
+Protocol-specific parser state, SMTP evidence and attachment parsing, independent
+connection/inventory tracking, and output queues have separate ownership; this
+allowance is not an overall memory or RSS limit. The effective policy changes
+analysis fingerprints, including for dedicated profiles. Pending reliable event
+sessions created with an earlier fingerprint fail the existing recovery identity
+check; drain them before upgrading. Storage and wire formats are unchanged.

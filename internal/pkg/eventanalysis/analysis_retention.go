@@ -84,6 +84,12 @@ func (b *analysisRetentionBudget) snapshot() AnalysisRetentionStats {
 }
 func (r *Runtime) HTTPRetentionStats() HTTPRetentionStats { return r.httpRetention.snapshot() }
 
+// ReassemblyRetentionStats reports the generic TCP framing owner independently
+// of dedicated HTTP/DNS profiles and protocol-specific parser allowances.
+func (r *Runtime) ReassemblyRetentionStats() AnalysisRetentionStats {
+	return r.reassemblyRetention.snapshot()
+}
+
 func contextRetentionBytes(c reassemblyContext) uint64 {
 	s := c.source
 	n := uint64(2*unsafe.Sizeof(c)+unsafe.Sizeof(any(nil))) + uint64(len(c.namespace)+len(c.protocolHint)+len(s.NodeID)+len(s.CaptureEpoch)+len(s.CaptureSource)+len(s.InterfaceName)+len(s.InputFile)+len(s.CaptureScope)+len(c.scope)+s.ObservationScope.RetainedTextBytes())
@@ -250,13 +256,17 @@ type httpRetentionBudget = analysisRetentionBudget
 
 func (r *Runtime) DNSRetentionStats() AnalysisRetentionStats { return r.dnsRetention.snapshot() }
 
-// HTTP and DNS completed-message profiles are exclusive. Unbounded generic
-// analysis has no ledger and retains the existing nil-budget behavior.
+// Dedicated HTTP and DNS completed-message profiles retain their existing
+// ledgers, including nil for their explicit zero-limit compatibility mode.
+// Generic analysis has its own protocol-neutral framing allowance.
 func (r *Runtime) framingRetention() *analysisRetentionBudget {
 	if r.httpRetention != nil {
 		return r.httpRetention
 	}
-	return r.dnsRetention
+	if r.dnsRetention != nil {
+		return r.dnsRetention
+	}
+	return r.reassemblyRetention
 }
 func (s *applicationStream) prepareHTTPStorage(sg reassembly.ScatterGather, available int) bool {
 	return s.prepareFramingStorage(sg, available)

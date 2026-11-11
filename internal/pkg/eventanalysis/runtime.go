@@ -91,6 +91,7 @@ type Config struct {
 }
 
 type Stats struct {
+	ReassemblyRetention                                    AnalysisRetentionStats
 	HTTPRetention                                          HTTPRetentionStats
 	DNSRetention                                           DNSRetentionStats
 	Observed, Emitted, Invalid, Dropped, ReassemblyEvicted uint64
@@ -111,44 +112,46 @@ type Stats struct {
 }
 
 type Runtime struct {
-	mu                  sync.Mutex
-	httpRetention       *httpRetentionBudget
-	dnsRetention        *analysisRetentionBudget
-	dnsRequireSYN       bool
-	httpWorkspace       uint64
-	httpRequireSYN      bool
-	cfg                 Config
-	dhcp                *dhcp.Tracker
-	ntp                 *ntp.Associator
-	generation          uint64
-	inventory           *inventory.Tracker
-	watermark           time.Time
-	expiryWatermark     time.Time
-	captureReceived     time.Time
-	identity            *flowid.Cache
-	connections         *conntrack.Tracker
-	tcpAssembler        *capture.TCPAssembler
-	activeTCPFlows      map[reassemblyFlowKey]*applicationStream
-	namespaceSource     reassemblySourceKey
-	namespaceValue      string
-	namespaceValid      bool
-	associationKey      associationScopeKey
-	associationValue    string
-	associationDigest   [32]byte
-	associationValid    bool
-	files               *fileanalysis.Analyzer
-	dnsQueries          *dnsparser.Correlator
-	nextDNSGeneration   uint64
-	dnsCaptureWatermark time.Time
-	dnsCaptureReceived  time.Time
-	dnsTunneling        *dnsparser.TunnelingDetector
-	dnsScope            string
-	nextExpiry          time.Time
-	closed              bool
-	stats               Stats
-	expiryStop          chan struct{}
-	expiryDone          chan struct{}
-	stopExpiry          sync.Once
+	mu                   sync.Mutex
+	httpRetention        *httpRetentionBudget
+	dnsRetention         *analysisRetentionBudget
+	reassemblyRetention  *analysisRetentionBudget
+	reassemblyRequireSYN bool
+	dnsRequireSYN        bool
+	httpWorkspace        uint64
+	httpRequireSYN       bool
+	cfg                  Config
+	dhcp                 *dhcp.Tracker
+	ntp                  *ntp.Associator
+	generation           uint64
+	inventory            *inventory.Tracker
+	watermark            time.Time
+	expiryWatermark      time.Time
+	captureReceived      time.Time
+	identity             *flowid.Cache
+	connections          *conntrack.Tracker
+	tcpAssembler         *capture.TCPAssembler
+	activeTCPFlows       map[reassemblyFlowKey]*applicationStream
+	namespaceSource      reassemblySourceKey
+	namespaceValue       string
+	namespaceValid       bool
+	associationKey       associationScopeKey
+	associationValue     string
+	associationDigest    [32]byte
+	associationValid     bool
+	files                *fileanalysis.Analyzer
+	dnsQueries           *dnsparser.Correlator
+	nextDNSGeneration    uint64
+	dnsCaptureWatermark  time.Time
+	dnsCaptureReceived   time.Time
+	dnsTunneling         *dnsparser.TunnelingDetector
+	dnsScope             string
+	nextExpiry           time.Time
+	closed               bool
+	stats                Stats
+	expiryStop           chan struct{}
+	expiryDone           chan struct{}
+	stopExpiry           sync.Once
 }
 
 func New(cfg Config) (*Runtime, error) {
@@ -228,6 +231,9 @@ func New(cfg Config) (*Runtime, error) {
 		cfg.DetectorGeneration = cfg.AnalysisEpoch
 	}
 	r := &Runtime{cfg: cfg}
+	if cfg.HTTP == nil && cfg.DNS == nil {
+		r.reassemblyRetention = &analysisRetentionBudget{stats: AnalysisRetentionStats{Limit: cfg.Policy.EffectiveReassembly().MaxRetainedBytes}}
+	}
 	if cfg.DNS != nil && cfg.DNS.MaxRetainedBytes > 0 {
 		r.dnsRetention = &analysisRetentionBudget{stats: AnalysisRetentionStats{Limit: cfg.DNS.MaxRetainedBytes}}
 	}
@@ -1025,6 +1031,7 @@ func (r *Runtime) EOF() {
 	r.generation++
 	r.httpRequireSYN = false
 	r.dnsRequireSYN = false
+	r.reassemblyRequireSYN = false
 }
 func (r *Runtime) Reset() error {
 	r.mu.Lock()
@@ -1069,6 +1076,7 @@ func (r *Runtime) Stats() Stats {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	stats := r.stats
+	stats.ReassemblyRetention = r.ReassemblyRetentionStats()
 	stats.HTTPRetention = r.HTTPRetentionStats()
 	stats.DNSRetention = r.DNSRetentionStats()
 	stats.DHCP = r.dhcp.Stats()

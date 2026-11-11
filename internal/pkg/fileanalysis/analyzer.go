@@ -89,12 +89,10 @@ func (a *Analyzer) Analyze(obs Observation) (events.FileMetadataEvent, *events.F
 		overflow = uint64(int64(len(content)) - a.cfg.MaxFileSize)
 		content = content[:a.cfg.MaxFileSize]
 	}
-	hMD5, hSHA1, hSHA256 := md5.New(), sha1.New(), sha256.New() // #nosec G401 -- compatibility identifiers, not security decisions.
-	w := io.MultiWriter(hMD5, hSHA1, hSHA256)
-	if _, err := io.Copy(w, bytes.NewReader(content)); err != nil {
-		return events.FileMetadataEvent{}, nil, fmt.Errorf("hash file: %w", err)
-	}
-	sha256Text := hex.EncodeToString(hSHA256.Sum(nil))
+	// Content is already materialized; one-shot sums avoid transient hash
+	// interfaces and MultiWriter backing without changing compatibility hashes.
+	md5Sum, sha1Sum, sha256Sum := md5.Sum(content), sha1.Sum(content), sha256.Sum256(content) // #nosec G401 -- compatibility identifiers.
+	sha256Text := hex.EncodeToString(sha256Sum[:])
 	fuid := a.fileID()
 	mimeType := sniffMIME(content, obs.ContentType)
 	ev := events.NewFileMetadataEvent(obs.Envelope)
@@ -102,7 +100,7 @@ func (a *Analyzer) Analyze(obs Observation) (events.FileMetadataEvent, *events.F
 	ev.Analyzers = []string{"MD5", "SHA1", "SHA256"}
 	ev.IsOrigin, ev.SeenBytes, ev.TotalBytes, ev.OverflowBytes = obs.IsOrigin, uint64(len(content)), total, overflow
 	ev.MissingBytes = total - min(total, uint64(len(content)))
-	ev.MD5, ev.SHA1, ev.SHA256 = hex.EncodeToString(hMD5.Sum(nil)), hex.EncodeToString(hSHA1.Sum(nil)), sha256Text
+	ev.MD5, ev.SHA1, ev.SHA256 = hex.EncodeToString(md5Sum[:]), hex.EncodeToString(sha1Sum[:]), sha256Text
 	ev.TimedOut = obs.Truncated
 	ev.HashComplete = !obs.Truncated && ev.MissingBytes == 0 && ev.OverflowBytes == 0 && decodeErr == nil
 	var contentEvent *events.FileContentEvent
@@ -114,7 +112,11 @@ func (a *Analyzer) Analyze(obs Observation) (events.FileMetadataEvent, *events.F
 		ev.ExtractedPath = path
 		if extracted {
 			ce := events.NewFileContentEvent(obs.Envelope)
-			ce.FileID, ce.MIMEType, ce.Filename, ce.Content = fuid, mimeType, ev.Filename, append([]byte(nil), content...)
+			ce.FileID, ce.MIMEType, ce.Filename = fuid, mimeType, ev.Filename
+			if len(content) != 0 {
+				ce.Content = make([]byte, len(content))
+				copy(ce.Content, content)
+			}
 			contentEvent = &ce
 		}
 	}

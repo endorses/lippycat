@@ -200,14 +200,21 @@ charged across logical deletion until reuse, replacement or connection retiremen
 a successful STARTTLS switch keeps an opaque tombstone. Native reconstructed SMTP
 also charges application-parser descriptors, actual-line scratch, deep-owned
 fields, folded headers, recipient arrays, preview backing and synchronous SMTP
-projections. Transaction reset releases transaction storage; connection retirement
-also releases the parser. Queued output custody remains separate. Refused reservations stop incomplete framing; a new TCP
+projections. SMTP attachment processing also reserves MIME parser workspace,
+bounded attachment backing and synchronous file-analysis projections. It validates
+the MIME message before publishing files, then analyzes one attachment at a time.
+Transaction reset releases transaction storage; connection retirement also
+releases the parser. Queued output custody remains separate. Refused framing reservations stop incomplete framing; a new TCP
 SYN is required to start a successor after admission refusal. EOF, reset, expiry
 and close release the corresponding ownership. The existing 1 MiB bidirectional
 application envelope also applies. Runtime statistics expose used/peak/limit bytes
 and reservation refusal categories separately from packet-loss counters.
 
-Other protocol parser state, attachment/file decoding, transported metadata, independent
+Attachment resource refusals suppress the affected file output and appear in
+the reservation refusal categories, separately from malformed MIME and packet
+loss. Extracted artifacts and extraction deduplication retain separate ownership.
+
+Other protocol parser state, HTTP file decoding, transported metadata, independent
 connection/inventory tracking, and output queues have separate ownership; this
 allowance is not an overall memory or RSS limit. The effective policy changes
 analysis fingerprints, including for dedicated profiles. Pending reliable event

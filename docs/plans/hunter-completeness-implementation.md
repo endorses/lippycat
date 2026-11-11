@@ -862,7 +862,7 @@ Primary modules: [hunter protocol setup](../../cmd/hunt),
 
 - [x] Require complete unambiguous ClientHello/ServerHello extension framing before fingerprints; reject duplicate/invalid extensions and compute valid no-extension fingerprints.
 - [x] Keep legacy and negotiated versions separate, correct JA3S, handle HelloRetryRequest explicitly and validate GREASE/list/order behavior for JA3/JA3S/JA4.
-- [ ] Preserve ECH offer counts and ClientHello availability; opaque inner names remain unavailable across packet and event selection.
+- [x] Preserve ECH offer counts and ClientHello availability; opaque inner names remain unavailable across packet and event selection.
 
 ### SMTP, IMAP and POP3
 
@@ -9128,3 +9128,95 @@ LI tests, supported non-CUDA binaries, compile-test partitions, vet and non-LI
 exclusion against the LI reference. HEAD overlays protect unrelated local event
 schema drafts, whose diff remains unchanged; CUDA execution was unavailable.
 Checklist totals are now 180 checked and 123 open.
+
+### SMTP attachment workspace compatibility decision
+
+Extend the existing generic reassembly allowance to synchronous SMTP attachment
+processing. Reserve MIME input/parser workspace before parsing, process one
+attachment at a time, and preflight bounded attachment backing and file-analysis
+projection scratch before allocation. Retain these claims through synchronous
+analysis and event handoff; queued events and extracted artifacts have their own
+custody. Existing preview and file-size limits remain authoritative. Preserve
+MIME parsing behavior without introducing an independent header limit, new
+setting/default or policy, wire or storage format. Keep the compatibility helper
+available for callers outside the retained runtime path. Resource refusal must
+be distinguishable from malformed MIME and release every admitted temporary
+owner. This increment does not establish a process RSS bound or complete the
+cross-protocol producer accounting requirements.
+
+
+### ECH availability and selection qualification
+
+Existing production parsing and transport already preserve complete ClientHello
+availability and ECH extension-offer counts without interpreting opaque inner
+names. New regression fixtures place a recognizable SNI vector inside opaque
+ECH bytes. Positive outer-name matching, negative hidden exact/wildcard matching
+and absent-outer wildcard rejection exercise the native parser/content filter,
+actual hunter packet filtering and event-runtime admission. Local and transported
+runtime paths emit exactly one TLS event/count after a duplicate packet and
+ignore forged transported inner-name/availability hints. Existing malformed,
+truncated, no-extension, split-record and legacy-metadata tests qualify the
+remaining availability/count boundaries.
+
+Focused affected race tests pass three repeats. Independent review confirms the
+new assertions are nonvacuous and support the ECH availability/selection checkbox.
+No production, policy, wire or storage changes are needed. ECH offers include
+GREASE and do not establish acceptance, decryption or knowledge of an inner name;
+an observed outer cover name remains selectable. Broader TCP contributor-aware
+packet selection is a separate requirement. Checklist totals are now 181 checked
+and 122 open; final combined repository qualification is recorded below.
+
+
+### SMTP MIME attachment and synchronous file ownership increment
+
+Generic event SMTP now borrows its immutable preview string instead of copying
+it to bytes, preflights MIME media-type and part/header workspace, and validates
+using the existing attachment decode limit before invoking file callbacks. A
+second pass holds one explicitly bounded attachment backing at a time. Parser
+workspace covers old/new part overlap, folded headers, repeated values,
+RFC2231 parameter maps, quoted-printable buffers and bounded error formatting.
+The allocation-free scanner recognizes boundary whitespace without stripping
+whitespace that belongs to a quoted boundary. No new header restriction is
+introduced. The collecting compatibility helper remains available outside the
+retained runtime path.
+
+File analysis holds digest/hex, MIME sniffing, event descriptors, extraction-path
+scratch and any exact optional content copy through synchronous event handoff.
+Equivalent one-shot compatibility hashes replace unnecessary writer interfaces;
+HTTP and SMTP hash outputs remain unchanged. Long-lived extraction deduplication,
+artifacts and asynchronous event custody retain separate ownership. Resource
+refusals increment ledger categories without masquerading as malformed MIME or
+packet loss; an already valid SMTP event remains valid. Existing late malformed
+MIME discards all file findings before extraction. Legacy ignored decoder-tail
+errors beyond the existing retained prefix remain unchanged, so the validation
+pass does not claim full-body MIME validity.
+
+This adds no setting/default, dependency, policy identity or wire/storage format.
+It does not complete other protocol parser owners or broad producer accounting;
+those checklist rows remain open.
+
+
+Focused attachment tests cover parser/body/projection refusal, callback-error
+cleanup, overflow-safe limits, folded RFC2231 headers, quoted boundary whitespace,
+legacy decoded-tail behavior, late malformed structure without extraction,
+empty-content compatibility and per-part hashes/truncation. Runtime regressions
+keep valid SMTP output while distinguishing quota refusal from malformed input.
+Focused MIME/SMTP and ECH race checks pass three repeats; full affected
+fileanalysis, eventanalysis, TLS, hunter and event-protoadapter race suites pass.
+
+Combined repository qualification passes `make test build-matrix verify-no-li`,
+including integration/LI tests, supported non-CUDA binaries, compile-test
+partitions, vet and non-LI exclusion against the LI reference. The manual and
+Catalan/German catalogs describe the ownership/counter boundary;
+`make manual-check manual` passes with all 6,340 current messages translated in
+each catalog. Affected rendered paragraphs were reviewed in all editions, with
+unrelated catalog formatting preserved. HEAD overlays protect unrelated local
+event-schema drafts, whose diff remains unchanged. Task-generated manual output
+and cache were removed. CUDA execution was unavailable. No additional broad
+checkbox is completed by this MIME increment; totals remain 181 checked and
+122 open.
+
+Independent final review found no concrete blocker in the declared MIME and
+synchronous file ownership scope. Boundary whitespace, reservation cleanup,
+empty-content compatibility and malformed-message publication behavior are
+covered by the targeted regressions above.

@@ -42185,3 +42185,7 @@ msgstr "`tap.offline.pace`"
 #: src/appendices/config-reference.md:850
 msgid "Cancellable timestamp pacing for file input. Flag `--replay-pace`, environment `LIPPYCAT_TAP_OFFLINE_PACE`; enabled pacing requires files."
 msgstr "Ritme temporal cancel·lable per a entrades de fitxer. Indicador `--replay-pace`, variable d’entorn `LIPPYCAT_TAP_OFFLINE_PACE`; activar el ritme requereix fitxers."
+
+#: src/part5-advanced/structured-protocol-logs.md:344
+msgid "Generic event analysis charges SMTP MIME workspace, attachment buffers and synchronous file analysis to `events.reassembly.max_retained_bytes`. It validates the message before publishing files and processes one attachment at a time. Resource refusal suppresses file output and increments reservation refusal counters separately from malformed MIME and packet loss. Queued events, extracted artifacts and extraction deduplication have separate ownership; this allowance does not cap process memory."
+msgstr "L’anàlisi genèrica d’esdeveniments carrega l’espai de treball MIME d’SMTP, els buffers d’adjunts i l’anàlisi síncrona de fitxers a `events.reassembly.max_retained_bytes`. Valida el missatge abans de publicar fitxers i processa un adjunt cada vegada. El rebuig per recursos suprimeix la sortida de fitxers i incrementa els comptadors de reserves rebutjades separadament del MIME malformat i de la pèrdua de paquets. Els esdeveniments en cua, els artefactes extrets i la deduplicació de l’extracció tenen una gestió de memòria separada; aquest límit no acota la memòria del procés."

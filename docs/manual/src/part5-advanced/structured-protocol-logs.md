@@ -341,6 +341,14 @@ retroactively recover bodies that a hunter omitted. SMTP MIME parsing is also
 privacy-gated by `--log-include-email-body-preview`. HTTP headers and email body
 previews remain disabled unless their respective opt-in flags are set.
 
+Generic event analysis charges SMTP MIME workspace, attachment buffers and
+synchronous file analysis to `events.reassembly.max_retained_bytes`. It validates
+the message before publishing files and processes one attachment at a time.
+Resource refusal suppresses file output and increments reservation refusal
+counters separately from malformed MIME and packet loss. Queued events, extracted
+artifacts and extraction deduplication have separate ownership; this allowance
+does not cap process memory.
+
 Active files are named `conn.log`, `dns.log`, and so on. At the configured
 interval, an active file is closed and renamed, for example to
 `conn-2026-08-22-14-30-00.log`, then a new active file is opened on the next

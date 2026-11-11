@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"mime"
 	"net/netip"
@@ -884,25 +885,31 @@ func (r *Runtime) emitCompletedMetadata(env events.Envelope, meta *data.PacketMe
 }
 
 func (r *Runtime) emitSMTPFiles(env events.Envelope, meta *data.EmailMetadata) {
-	if !r.cfg.IncludeEmailBodyPreview || len(meta.BodyPreview) == 0 || !strings.HasPrefix(strings.ToLower(meta.ContentType), "multipart/") {
+	const multipartPrefix = "multipart/"
+	if !r.cfg.IncludeEmailBodyPreview || len(meta.BodyPreview) == 0 || len(meta.ContentType) < len(multipartPrefix) || !strings.EqualFold(meta.ContentType[:len(multipartPrefix)], multipartPrefix) {
 		return
 	}
-	items, err := fileanalysis.SMTPAttachments([]byte(meta.BodyPreview), meta.ContentType, r.cfg.Files.MaxFileSize)
-	if err != nil {
-		r.stats.Invalid++
-		return
-	}
-	for _, item := range items {
+	err := fileanalysis.VisitSMTPAttachments(meta.BodyPreview, meta.ContentType, r.cfg.Files.MaxFileSize, r.reassemblyRetention, func(item fileanalysis.Observation) error {
 		item.Envelope, item.TotalBytes, item.Truncated = env, uint64(len(item.Content)), item.Truncated || meta.BodyTruncated
-		ev, content, e := r.files.Analyze(item)
-		if e != nil {
+		err := r.files.VisitSMTPAnalysis(item, r.reassemblyRetention, func(ev events.FileMetadataEvent, content *events.FileContentEvent) error {
+			r.emit(ev)
+			if content != nil {
+				r.emit(*content)
+			}
+			return nil
+		})
+		if errors.Is(err, fileanalysis.ErrSMTPAttachmentRetention) {
+			return err
+		}
+		if err != nil {
 			r.stats.Invalid++
-			continue
 		}
-		r.emit(ev)
-		if content != nil {
-			r.emit(*content)
-		}
+		return nil
+	})
+	// Resource refusal is reported by the shared ledger, not malformed traffic
+	// or packet-loss counters. A valid SMTP event already emitted remains valid.
+	if err != nil && !errors.Is(err, fileanalysis.ErrSMTPAttachmentRetention) {
+		r.stats.Invalid++
 	}
 }
 

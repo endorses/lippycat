@@ -42346,3 +42346,7 @@ msgstr "`tap.offline.pace`"
 #: src/appendices/config-reference.md:850
 msgid "Cancellable timestamp pacing for file input. Flag `--replay-pace`, environment `LIPPYCAT_TAP_OFFLINE_PACE`; enabled pacing requires files."
 msgstr "Abbrechbare Zeitstempeltaktung für Dateieingabe. Flag `--replay-pace`, Umgebungsvariable `LIPPYCAT_TAP_OFFLINE_PACE`; aktivierte Taktung erfordert Dateien."
+
+#: src/part5-advanced/structured-protocol-logs.md:344
+msgid "Generic event analysis charges SMTP MIME workspace, attachment buffers and synchronous file analysis to `events.reassembly.max_retained_bytes`. It validates the message before publishing files and processes one attachment at a time. Resource refusal suppresses file output and increments reservation refusal counters separately from malformed MIME and packet loss. Queued events, extracted artifacts and extraction deduplication have separate ownership; this allowance does not cap process memory."
+msgstr "Die allgemeine Ereignisanalyse rechnet den SMTP-MIME-Arbeitsspeicher, Anhangspuffer und die synchrone Dateianalyse auf `events.reassembly.max_retained_bytes` an. Sie validiert die Nachricht vor der Veröffentlichung von Dateien und verarbeitet jeweils einen Anhang. Eine Ressourcenverweigerung unterdrückt die Dateiausgabe und erhöht die Zähler für verweigerte Reservierungen getrennt von fehlerhaftem MIME und Paketverlust. Ereignisse in Warteschlangen, extrahierte Artefakte und die Deduplizierung bei der Extraktion haben eine separate Speicherverwaltung; dieses Limit begrenzt nicht den Prozessspeicher."

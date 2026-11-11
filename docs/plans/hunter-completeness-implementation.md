@@ -8577,3 +8577,68 @@ exclusion against the LI reference. Validation used HEAD overlays for the two
 unrelated local event-schema drafts; they remain untouched. CUDA execution was
 unavailable. No dependencies, settings, wire formats or storage formats changed.
 Checklist totals remain 178 checked and 125 open.
+
+
+### Checked forwarding construction compatibility decision
+
+Introduce `forwarding.NewChecked` before batch allocation, RADIUS ownership,
+disk overflow initialization or sender workers. Omitted typed batch size/timeout
+resolve to the existing hunter defaults (64 packets and 100 ms); omitted slow
+interval/send timeout retain their current defaults. Negative values and unsafe
+allocation extents return errors. Borrowed buffer/queue zero values stay unchanged.
+The source-compatible `New` delegates to the checked path and returns an inert,
+terminal error-reporting owner on invalid input, with no persistent or worker
+side effects. It must neither panic nor admit packets or policy mutations.
+Checked production factories propagate errors before publishing a forwarding
+generation or marking a connection ready. Invalid reliable sender configuration
+must not be replaced with a partial fallback manager. Reliable packet producers
+must report construction failure before launch. No resource defaults, wire or
+storage formats, flags or performance acceptance gates are otherwise changed.
+
+
+Checked-construction review also found that ordinary packet forwarding omitted
+the hunter's resolved send timeout when building its configuration. Pass that
+existing value to the owner, matching reliable sending and the documented
+setting; zero still resolves to the existing default. No new timeout value or
+acceptance requirement is introduced.
+
+
+### Forwarding resource construction increment
+
+Forwarding now normalizes omitted typed batch defaults and validates negative
+counts/durations, allocation extents and aggregate queued-packet arithmetic
+before allocating a batch, creating RADIUS state, opening disk overflow or
+starting senders. `NewChecked` returns the error directly; source-compatible
+`New` returns an inert terminal owner exposing `InitError`. Its admission and
+policy APIs refuse work, its production-done signal is already closed, and
+close/worker operations are safe without initialized dependencies. Existing
+post-validation disk/RADIUS fallback behavior is unchanged.
+
+Connection setup prefers the checked factory while retaining valid legacy
+factories. Errors, nil owners and legacy initialization errors are rejected before
+installing an owner, applying pending policy, launching capture consumption,
+releasing admission or publishing readiness. Custom returned owners accompanying
+an error are canceled and joined as unpublished owners. Hunter checked routes
+latch the original terminal cause; missing reliable adapters no longer construct
+a partial fallback. Reliable producers return synchronous construction errors
+before assignment or launch, and startup preserves that cause through cleanup.
+Ordinary forwarding now receives the existing resolved send timeout.
+
+Focused constructor and connection race tests pass repeatedly, covering omitted
+and positive values, negative values, overflow, absent persistent side effects,
+inert compatibility APIs, failed/nil/custom-owner factories and valid backlog
+parity. Hunter tests cover route/producer/startup failures before capture, original
+queue custody, terminal-cause preservation and missing reliable adapters, with
+negative send/slow intervals and positive timeout projection. Complete hunter
+package-tree race checks pass with `all,li` tags after final production changes.
+No broad configuration checklist row is newly checked: the remaining resolution,
+diagnostics and other constructor surfaces retain their original scope.
+
+
+Final repository qualification: `make test build-matrix verify-no-li` passes,
+including full tests and LI tests, supported non-CUDA binary builds, compile-test
+partitions, vet and non-LI exclusion against the LI reference. HEAD overlays
+isolate the two unrelated local event-schema drafts, which remain untouched.
+CUDA execution was unavailable. No manual content, dependencies, wire formats,
+storage formats, flags or operational defaults changed. Checklist totals remain
+178 checked and 125 open.

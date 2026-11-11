@@ -122,6 +122,13 @@ type ForwardingManagerFactory interface {
 	CreateForwardingManager(connCtx context.Context, stream data.DataService_StreamPacketsClient) *forwarding.Manager
 }
 
+// CheckedForwardingManagerFactory reports construction failure before a route
+// can publish its producer or apply pending capture policy. Legacy factories
+// remain supported, with their returned owner's initialization error checked.
+type CheckedForwardingManagerFactory interface {
+	CreateForwardingManagerChecked(connCtx context.Context, stream data.DataService_StreamPacketsClient) (*forwarding.Manager, error)
+}
+
 // Manager handles processor connection lifecycle
 type Manager struct {
 	config Config
@@ -467,7 +474,27 @@ func (m *Manager) connectionManager(wg *sync.WaitGroup) {
 		}
 		if m.acceptedMode == management.ForwardingMode_FORWARDING_MODE_PACKETS {
 			m.forwardingPolicyMu.Lock()
-			forwarder := m.forwardingFactory.CreateForwardingManager(m.sourceContext(), m.stream)
+			forwarder, err := m.createForwardingManager(m.sourceContext(), m.stream)
+			if err != nil {
+				m.forwardingPolicyMu.Unlock()
+				stop := m.recordAttemptFailure(endpoint.Address, err)
+				m.cleanup()
+				// A custom factory may return an owner together with an error.
+				// Its source and transport are canceled before joining and closing
+				// that unpublished owner; it never receives admission or policy.
+				if forwarder != nil {
+					forwarder.Wait()
+					if closeErr := forwarder.Close(); closeErr != nil {
+						logger.Error("Close refused forwarding manager", "error", closeErr, "processor", endpoint.Address)
+					}
+				}
+				selector.Failed(index, time.Now())
+				logger.Warn("Forwarding manager construction failed", "processor", endpoint.Address, "error", err)
+				if stop {
+					return
+				}
+				continue
+			}
 			forwarder.SetDisconnectCallback(func() { m.markSourceGenerationDisconnected(generation) })
 			m.clientsMu.Lock()
 			m.forwardingManager = forwarder
@@ -579,6 +606,29 @@ func (m *Manager) connectionManager(wg *sync.WaitGroup) {
 		m.statusMu.Unlock()
 		selector.Disconnected(index)
 	}
+}
+
+func (m *Manager) createForwardingManager(ctx context.Context, stream data.DataService_StreamPacketsClient) (*forwarding.Manager, error) {
+	if m.forwardingFactory == nil {
+		return nil, errors.New("packet forwarding manager factory is required")
+	}
+	var owner *forwarding.Manager
+	var err error
+	if checked, ok := m.forwardingFactory.(CheckedForwardingManagerFactory); ok {
+		owner, err = checked.CreateForwardingManagerChecked(ctx, stream)
+	} else {
+		owner = m.forwardingFactory.CreateForwardingManager(ctx, stream)
+	}
+	if err != nil {
+		return owner, fmt.Errorf("construct packet forwarding manager: %w", err)
+	}
+	if owner == nil {
+		return nil, errors.New("packet forwarding manager factory returned no owner")
+	}
+	if err := owner.InitError(); err != nil {
+		return owner, fmt.Errorf("initialize packet forwarding manager: %w", err)
+	}
+	return owner, nil
 }
 
 func (m *Manager) failStartup(err error) {

@@ -59,7 +59,7 @@ func TestReliableNativeSharedMailPolicyPublication(t *testing.T) {
 			require.NoError(t, err)
 			require.False(t, radiusIngress)
 			require.Equal(t, []string{"bpf", "ip_address", "email_address", "email_subject"}, h.config.SupportedFilterTypes)
-			h.startReliablePacketProducer()
+			require.NoError(t, h.startReliablePacketProducer())
 			t.Cleanup(func() {
 				cancel()
 				h.wg.Wait()

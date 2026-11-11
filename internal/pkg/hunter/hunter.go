@@ -700,7 +700,9 @@ func (h *Hunter) Start(ctx context.Context) (runErr error) {
 	}()
 
 	captureStarted := !h.captureManager.IsOffline() && h.filterManager.SharedStartupReady()
-	h.startReliablePacketProducer()
+	if err := h.startReliablePacketProducer(); err != nil {
+		return h.startError(fmt.Errorf("start reliable raw producer: %w", err))
+	}
 	if captureStarted {
 		if err := h.captureManager.Start(h.filterManager.GetFilters()); err != nil {
 			return h.startError(fmt.Errorf("failed to start capture: %w", err))
@@ -1457,6 +1459,16 @@ func (h *Hunter) withPolicyProducer(operation func(context.Context, *forwarding.
 
 // CreateForwardingManager implements ForwardingManagerFactory interface
 func (h *Hunter) CreateForwardingManager(connCtx context.Context, stream data.DataService_StreamPacketsClient) *forwarding.Manager {
+	manager, err := h.CreateForwardingManagerChecked(connCtx, stream)
+	if err != nil {
+		logger.Error("Cannot construct packet forwarding manager", "error", err)
+	}
+	return manager
+}
+
+// CreateForwardingManagerChecked rejects invalid generations before the
+// connection owner publishes them or starts capture consumption.
+func (h *Hunter) CreateForwardingManagerChecked(connCtx context.Context, stream data.DataService_StreamPacketsClient) (*forwarding.Manager, error) {
 	// Log queue depth on reconnection (shows buffered batches)
 	queueDepth := len(h.batchQueue)
 	if queueDepth > 0 {
@@ -1471,23 +1483,28 @@ func (h *Hunter) CreateForwardingManager(connCtx context.Context, stream data.Da
 		var err error
 		config, err = h.reliableSenderConfig(stream)
 		if err != nil {
-			h.failTerminal(fmt.Errorf("construct reliable raw sender: %w", err))
-			logger.Error("Cannot construct reliable raw sender", "error", err)
-			config.ExternalProducer = true
+			err = fmt.Errorf("construct reliable raw sender: %w", err)
+			h.failTerminal(err)
+			return nil, err
 		}
 	}
 	config.DeferAdmission = true
-	fwdMgr := forwarding.New(
+	fwdMgr, err := forwarding.NewChecked(
 		config,
 		h.statsCollector,
 		h.captureManager,
 		connCtx,
 		h.batchQueue, // Pass persistent queue (survives reconnections)
 	)
+	if err != nil {
+		err = fmt.Errorf("construct packet forwarding manager: %w", err)
+		h.failTerminal(err)
+		return nil, err
+	}
 	fwdMgr.SetStream(stream)
 	h.configurePacketProcessor(fwdMgr)
 	// The connection owner installs its generation-specific disconnect callback.
-	return fwdMgr
+	return fwdMgr, nil
 }
 
 // handleFlowControl processes flow control signals from processor

@@ -198,6 +198,7 @@ type Clock = pacing.Clock
 
 // Manager handles packet batching and forwarding to processor
 type Manager struct {
+	initErr           error  // immutable constructor rejection; non-nil means terminal inert manager
 	captureGeneration uint64 // protected by batchMu; changes under processingMu
 	radiusProcessor   *radius.CaptureProcessor
 	config            Config
@@ -267,11 +268,23 @@ type Manager struct {
 // New creates a new forwarding manager with a persistent batch queue
 // The queue is provided externally to survive reconnections
 func New(config Config, statsCollector StatsCollector, packetBufferProv PacketBufferProvider, connCtx context.Context, batchQueue chan *pipeline.PacketBatch) *Manager {
-	if config.SlowSendInterval <= 0 {
-		config.SlowSendInterval = 100 * time.Millisecond
+	m, err := NewChecked(config, statsCollector, packetBufferProv, connCtx, batchQueue)
+	if err == nil {
+		return m
 	}
-	if config.SendTimeout <= 0 {
-		config.SendTimeout = constants.DefaultSendTimeout
+	logger.Error("Failed to initialize packet forwarding", "error", err)
+	done := make(chan struct{})
+	close(done)
+	return &Manager{initErr: err, batchClosed: true, productionDone: done}
+}
+
+// NewChecked rejects invalid resource configuration before any constructor
+// effects. Persistent queue custody remains with the caller across reconnects.
+func NewChecked(config Config, statsCollector StatsCollector, packetBufferProv PacketBufferProvider, connCtx context.Context, batchQueue chan *pipeline.PacketBatch) (*Manager, error) {
+	var err error
+	config, err = NormalizeResourceConfig(config)
+	if err != nil {
+		return nil, err
 	}
 	if config.Clock == nil {
 		config.Clock = pacing.RealClock{}
@@ -335,11 +348,14 @@ func New(config Config, statsCollector StatsCollector, packetBufferProv PacketBu
 		}
 	}
 
-	return m
+	return m, nil
 }
 
 // SetStream sets the active data stream for forwarding
 func (m *Manager) SetStream(stream data.DataService_StreamPacketsClient) {
+	if m.initErr != nil {
+		return
+	}
 	m.streamMu.Lock()
 	m.stream = stream
 	m.streamMu.Unlock()
@@ -352,6 +368,9 @@ func (m *Manager) SetStream(stream data.DataService_StreamPacketsClient) {
 // are coherent. It is safe to call repeatedly; cancellation keeps failed setup
 // from consuming the persistent queue or retained spool.
 func (m *Manager) ReleaseAdmission() {
+	if m.initErr != nil {
+		return
+	}
 	m.admissionOnce.Do(func() { close(m.admissionReady) })
 }
 
@@ -403,11 +422,17 @@ func (m *Manager) waitDataAdmission(ctx context.Context) error {
 
 // SetPacketProcessor sets an optional packet processor for custom filtering
 func (m *Manager) SetPacketProcessor(processor PacketProcessor) {
+	if m.initErr != nil {
+		return
+	}
 	m.packetProcessor = processor
 }
 
 // SetDisconnectCallback sets a callback to be invoked when connection appears dead
 func (m *Manager) SetDisconnectCallback(callback func()) {
+	if m.initErr != nil {
+		return
+	}
 	m.disconnectMu.Lock()
 	m.disconnectCallback = callback
 	notify := m.disconnectPending && !m.disconnectNotified && callback != nil
@@ -422,16 +447,25 @@ func (m *Manager) SetDisconnectCallback(callback func()) {
 
 // SetApplicationFilter sets an optional application-layer filter
 func (m *Manager) SetApplicationFilter(filter ApplicationFilter) {
+	if m.initErr != nil {
+		return
+	}
 	m.applicationFilter = filter
 }
 
 // SetDNSMetadataProvider sets the DNS metadata provider for DNS analysis.
 func (m *Manager) SetDNSMetadataProvider(provider DNSMetadataProvider) {
+	if m.initErr != nil {
+		return
+	}
 	m.dnsMetadataProvider = provider
 }
 
 // HandleFlowControl updates flow control state based on processor signals
 func (m *Manager) HandleFlowControl(ctrl *data.StreamControl) {
+	if m.initErr != nil {
+		return
+	}
 	oldState := data.FlowControl(m.flowControlState.Load())
 	newState := ctrl.FlowControl
 
@@ -484,6 +518,12 @@ func (m *Manager) HandleFlowControl(ctrl *data.StreamControl) {
 
 // ForwardPackets reads from packet buffer and forwards batches to processor
 func (m *Manager) ForwardPackets(wg *sync.WaitGroup) {
+	if m.initErr != nil {
+		if wg != nil {
+			wg.Done()
+		}
+		return
+	}
 	defer wg.Done()
 	if m.productionDone != nil {
 		defer close(m.productionDone)
@@ -679,6 +719,9 @@ func (m *Manager) ForwardPackets(wg *sync.WaitGroup) {
 
 // SendBatch queues the current batch for async sending
 func (m *Manager) SendBatch() {
+	if m.initErr != nil {
+		return
+	}
 	// A later timer/parser flush must not overtake an earlier batch while its
 	// final selection reservations are released outside batchMu. Serialize the
 	// complete seal through sink or memory/disk admission, not just detachment.
@@ -828,6 +871,9 @@ func (m *Manager) SendBatch() {
 // ApplyCapturePolicy seals the old batch before installing matchers and the new
 // authenticated token. No capture packet straddles that producer boundary.
 func (m *Manager) ApplyCapturePolicy(encoded []byte, apply func() error) error {
+	if m.initErr != nil {
+		return m.initErr
+	}
 	m.processingMu.Lock()
 	defer m.processingMu.Unlock()
 	if m.processingClosed() {
@@ -857,6 +903,9 @@ func (m *Manager) ApplyCapturePolicy(encoded []byte, apply func() error) error {
 // the unchanged capture authority. Delayed owners retain their capture stamp;
 // their predicate-lifetime callbacks still revalidate before admission/sealing.
 func (m *Manager) ApplySelectionPolicy(apply func() error) error {
+	if m.initErr != nil {
+		return m.initErr
+	}
 	m.processingMu.Lock()
 	defer m.processingMu.Unlock()
 	if m.processingClosed() {
@@ -876,6 +925,9 @@ func (m *Manager) ApplySelectionPolicy(apply func() error) error {
 }
 
 func (m *Manager) WithCaptureBoundary(apply func() error) error {
+	if m.initErr != nil {
+		return m.initErr
+	}
 	m.processingMu.Lock()
 	defer m.processingMu.Unlock()
 	if m.processingClosed() {
@@ -1296,6 +1348,12 @@ func (m *Manager) recordSendFailure() {
 // AddPacketToBatch adds a packet directly to the current batch
 // Used by ForwardPacketWithMetadata for pre-constructed packets
 func (m *Manager) AddPacketToBatch(envelope *pipeline.PacketEnvelope) bool {
+	if m.initErr != nil {
+		if envelope != nil {
+			envelope.ReleaseLocalSelection()
+		}
+		return false
+	}
 	m.batchMu.Lock()
 	if m.batchClosed || envelope == nil {
 		m.batchMu.Unlock()
@@ -1329,6 +1387,12 @@ var ErrCaptureProvenance = errors.New("packet capture authority is expired or be
 // already inside that boundary, while asynchronous TCP/buffer callbacks are not.
 // batchMu linearizes both paths with policy replacement without lock recursion.
 func (m *Manager) AddObservedPacket(envelope *pipeline.PacketEnvelope) (bool, error) {
+	if m.initErr != nil {
+		if envelope != nil {
+			envelope.ReleaseLocalSelection()
+		}
+		return false, m.initErr
+	}
 	m.batchMu.Lock()
 	accepted := false
 	defer func() {
@@ -1410,6 +1474,9 @@ func (m *Manager) IsPaused() bool {
 // Close retires producer and disk custody. Callers must cancel and join sender
 // and capture owners first; shared memory-queue custody belongs to the successor.
 func (m *Manager) Close() error {
+	if m.initErr != nil {
+		return m.initErr
+	}
 	// Join authorized protocol mutations and fence further work first. Never
 	// retain processingMu while waiting for sealMu: a detached batch's release
 	// hook may need the processing boundary before it can finish sealing.
@@ -1478,6 +1545,9 @@ func captureScope(config Config) radius.CaptureScope {
 // WithObservedCaptureBoundary validates the original observation before any
 // asynchronous protocol state changes, under the policy replacement boundary.
 func (m *Manager) WithObservedCaptureBoundary(generation uint64, apply func() bool) bool {
+	if m.initErr != nil {
+		return false
+	}
 	m.processingMu.Lock()
 	defer m.processingMu.Unlock()
 	m.batchMu.Lock()

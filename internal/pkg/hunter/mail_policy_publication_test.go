@@ -90,7 +90,7 @@ func TestReliableMailSelectionSurvivesOrdinaryPolicyPublication(t *testing.T) {
 			require.NoError(t, catalogErr)
 			require.False(t, radiusIngress)
 			require.Equal(t, []string{"bpf", "ip_address", "email_address", "email_subject"}, h.config.SupportedFilterTypes)
-			h.startReliablePacketProducer()
+			require.NoError(t, h.startReliablePacketProducer())
 			defer func() {
 				cancel()
 				h.wg.Wait()

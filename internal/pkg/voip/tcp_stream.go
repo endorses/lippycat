@@ -820,12 +820,15 @@ func (s *bufferedSIPStream) processLoop() {
 		}
 		root.workerMu.Unlock()
 		workerRetention.Release()
+		// The drain registry holds a reference to the fixed stream allocation.
+		// Joiners may retry admission immediately, so publish worker completion
+		// only after terminal registry ownership and signal custody are released.
+		root.unregisterDrainStream()
+		close(workerDone)
 		if s.factory != nil {
 			s.factory.streamWorkers.Done()
 			s.factory.allWorkers.Done()
 		}
-		close(workerDone)
-		root.unregisterDrainStream()
 	}()
 
 	reader := &streamChunkReader{stream: s, state: TCPStateOpening}

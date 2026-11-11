@@ -15,6 +15,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/callregistry"
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/clockdomain"
+	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/captureadapter"
@@ -149,8 +150,12 @@ type ApplicationFilter interface {
 
 // Config contains configuration for the VoIPProcessor.
 type Config struct {
-	SIPRetention        *sipretention.Owner `json:"-" yaml:"-" mapstructure:"-"`
-	OnSIPRetentionError func(error)         `json:"-" yaml:"-" mapstructure:"-"`
+	// ObservationClock is a startup-bound retention owner. Nil keeps live
+	// behavior; replay callers advance it only after prior callbacks drain.
+	// It never replaces physical packet or decoded protocol timestamps.
+	ObservationClock    *observationclock.Clock `json:"-" yaml:"-" mapstructure:"-"`
+	SIPRetention        *sipretention.Owner     `json:"-" yaml:"-" mapstructure:"-"`
+	OnSIPRetentionError func(error)             `json:"-" yaml:"-" mapstructure:"-"`
 
 	// DeferSDPAssociations leaves endpoint publication to the configured metadata
 	// observer's validated offer/answer path. The default preserves local behavior.
@@ -253,6 +258,9 @@ func (s *callState) releaseSIPRetention() {
 }
 
 func New(cfg Config) *Processor {
+	if cfg.ObservationClock == nil {
+		cfg.ObservationClock = observationclock.NewLive(nil)
+	}
 	if cfg.SIPRetention == nil {
 		cfg.SIPRetention = sipretention.New(0, 0)
 	}
@@ -294,8 +302,10 @@ func New(cfg Config) *Processor {
 	p.sdpReporter = sharedsip.NewSDPDiagnosticReporter(&p.sdpParseCounters, sharedsip.SDPLocalProcessorPath)
 
 	// Start janitor goroutine for cleanup
-	p.janitorWG.Add(1)
-	go p.janitorLoop()
+	if !cfg.ObservationClock.Replay() {
+		p.janitorWG.Add(1)
+		go p.janitorLoop()
+	}
 
 	return p
 }
@@ -322,6 +332,7 @@ func (p *Processor) SetCompletionHandler(handler func(callregistry.Call, callreg
 
 // Process analyzes a packet and returns VoIP metadata if applicable.
 func (p *Processor) Process(packet gopacket.Packet) *ProcessResult {
+	p.cleanupExpiredCalls()
 	// Try UDP first (most common for VoIP)
 	if udpLayer := packet.Layer(layers.LayerTypeUDP); udpLayer != nil {
 		udp := udpLayer.(*layers.UDP)
@@ -363,6 +374,7 @@ func (p *Processor) ProcessReassembledSIPResult(result pipeline.SIPResult) (*dat
 	return metadata, err
 }
 func (p *Processor) ProcessReassembledSIPResultWithLifetime(result pipeline.SIPResult) (*data.PacketMetadata, callregistry.Lifetime, error) {
+	p.cleanupExpiredCalls()
 	var proof capturepolicy.FilterSelectionProof
 	if matcher, ok := p.appFilter.(capturepolicy.SelectionProofMatcher); ok && result.Packet != nil {
 		direct, _, captured := matcher.MatchPacketWithSelectionProof(result.Packet.Packet())
@@ -503,18 +515,29 @@ func (p *Processor) janitorLoop() {
 }
 
 // cleanupExpiredCalls removes calls that have exceeded the timeout.
-func (p *Processor) cleanupExpiredCalls() {
+func (p *Processor) cleanupExpiredCalls() { p.cleanupExpiredCallsAt(p.config.ObservationClock.Now()) }
+
+// AdvanceObservation applies ordered source progress before later packet lookup.
+// The capture owner drains earlier parser/sink work before invoking it.
+func (p *Processor) AdvanceObservation(at time.Time) {
+	p.cleanupExpiredCallsAt(p.config.ObservationClock.Advance(at))
+}
+func (p *Processor) cleanupExpiredCallsAt(now time.Time) {
 	p.eventMu.Lock()
 	p.mu.Lock()
 
-	now := time.Now()
+	if p.janitorClosed {
+		p.mu.Unlock()
+		p.eventMu.Unlock()
+		return
+	}
 	type pendingNotification struct {
 		call    callregistry.Call
 		handler func(callregistry.Call, callregistry.EndReason)
 	}
 	var notifications []pendingNotification
 	for callID, state := range p.calls {
-		if now.Sub(state.lastUpdated) > p.config.CallTimeout {
+		if !now.Before(state.lastUpdated.Add(p.config.CallTimeout)) {
 			if p.completionHandler != nil {
 				if _, pending := p.pendingCompletion[callID]; pending {
 					continue
@@ -551,7 +574,8 @@ func (p *Processor) getOrCreateCall(callID string) *callState {
 	return state
 }
 
-func (p *Processor) getOrCreateCallChecked(callID string) (*callState, error) {
+func (p *Processor) getOrCreateCallChecked(callID string, physical ...time.Time) (*callState, error) {
+	p.cleanupExpiredCalls()
 	p.eventMu.Lock()
 	p.mu.Lock()
 
@@ -569,14 +593,18 @@ func (p *Processor) getOrCreateCallChecked(callID string) (*callState, error) {
 			return nil, keyErr
 		}
 		callID = strings.Clone(callID)
-		now := time.Now()
+		now := p.config.ObservationClock.Now()
+		captured := now
+		if len(physical) > 0 {
+			captured = physical[0]
+		}
 		state = &callState{
 			keyRetention: keyClaim,
 			info: CallInfo{
 				CallID:      callID,
 				State:       "NEW",
-				Created:     now,
-				LastUpdated: now,
+				Created:     captured,
+				LastUpdated: captured,
 			},
 			lastUpdated: now,
 		}
@@ -673,6 +701,7 @@ func (p *Processor) CallIDsForEndpoint(endpoint string) []string {
 
 // ResolveMediaEndpoints returns the registry's atomic exact-endpoint result.
 func (p *Processor) ResolveMediaEndpoints(sourceEndpoint, destinationEndpoint string) callregistry.MediaResolution {
+	p.cleanupExpiredCalls()
 	return p.registry.ResolveMediaEndpoints(sourceEndpoint, destinationEndpoint)
 }
 
@@ -764,15 +793,19 @@ func (p *Processor) removeCall(callID string, reason callregistry.EndReason) {
 }
 
 // touchCalls refreshes activity for valid RTP belonging to tracked calls.
-func (p *Processor) touchCalls(callIDs []string) {
+func (p *Processor) touchCalls(callIDs []string, physical ...time.Time) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	now := time.Now()
+	now := p.config.ObservationClock.Now()
+	captured := now
+	if len(physical) > 0 {
+		captured = physical[0]
+	}
 	for _, callID := range callIDs {
 		if state, ok := p.calls[callID]; ok {
 			state.lastUpdated = now
-			state.info.LastUpdated = now
-			p.registry.Touch(callID, now)
+			state.info.LastUpdated = captured
+			p.registry.Touch(callID, captured)
 		}
 	}
 }
@@ -801,14 +834,19 @@ func (p *Processor) updateCallStateRetained(callID, state string, metadata *Call
 }
 
 // updateCallStateOwned consumes an already reserved handle without allocating.
-func (p *Processor) updateCallStateOwned(callID, state string, metadata *CallMetadata, retained *sipretention.Lease) {
+func (p *Processor) updateCallStateOwned(callID, state string, metadata *CallMetadata, retained *sipretention.Lease, physical ...time.Time) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	var old *sipretention.Lease
 	if callState, exists := p.calls[callID]; exists {
 		callState.info.State = state
-		callState.info.LastUpdated = time.Now()
-		callState.lastUpdated = time.Now()
+		now := p.config.ObservationClock.Now()
+		captured := now
+		if len(physical) > 0 {
+			captured = physical[0]
+		}
+		callState.info.LastUpdated = captured
+		callState.lastUpdated = now
 		if metadata != nil {
 			old = callState.retention
 			callState.metadata, callState.retention = metadata, retained
@@ -828,6 +866,7 @@ var _ callregistry.Registry = (*Processor)(nil)
 // ProcessPacketInfo preserves capture provenance for local-only admission and
 // observation domains. Process remains available for callers without provenance.
 func (p *Processor) ProcessPacketInfo(info capture.PacketInfo) *ProcessResult {
+	p.cleanupExpiredCalls()
 	packet := info.Packet
 	if packet == nil {
 		return nil
@@ -839,7 +878,7 @@ func (p *Processor) ProcessPacketInfo(info capture.PacketInfo) *ProcessResult {
 	envelope := captureadapter.FromPacketInfo(info, kind)
 	if layer := packet.Layer(layers.LayerTypeUDP); layer != nil {
 		udp := layer.(*layers.UDP)
-		if result := p.detectRTP(packet, udp); result != nil {
+		if result := p.detectRTP(packet, udp, kind == pipeline.SourcePCAPReplay); result != nil {
 			return result
 		}
 		return p.detectSIPWithEnvelope(packet, udp, udp.Payload, true, envelope)

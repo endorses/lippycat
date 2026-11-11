@@ -91,8 +91,8 @@ func (p *hunterCapturePolicy) policySIP(info capture.PacketInfo, event *sharedsi
 		result = analysis.SIP
 		selected = analysis.Stage.Outcome == pipeline.OutcomeAccepted
 		if selected {
-			if call := tracker.GetOrCreateCall(event.CallID, info.LinkType); call != nil {
-				call.SetCallInfoState(event.Method)
+			if call := tracker.GetOrCreateCallAt(event.CallID, info.LinkType, event.Timestamp); call != nil {
+				call.SetCallInfoStateAt(event.Method, event.Timestamp)
 			}
 			if len(result.SDP) > 0 {
 				tracker.ExtractPortFromSDP(string(result.SDP), event.CallID)

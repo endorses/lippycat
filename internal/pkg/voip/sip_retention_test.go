@@ -159,8 +159,20 @@ func TestSIPFactorySharesProducerLimitAndReleasesForRetry(t *testing.T) {
 	require.EqualValues(t, 1, factory.GetActiveGoroutines(), "resource refusal cannot retire the first stream")
 	first.ReassemblyComplete(nil)
 	factory.streamWorkers.Wait()
-	require.Zero(t, owner.Snapshot().PayloadBytes)
-	require.Zero(t, owner.Snapshot().MetadataBytes)
+	// Waiting is the admission-retry boundary, not merely a parser-exit hint:
+	// the drain registry's fixed-allocation reference must already be gone.
+	joined := owner.Snapshot()
+	require.Zero(t, joined.PayloadBytes)
+	require.Zero(t, joined.MetadataBytes)
+	root := first.(*bufferedSIPStream)
+	for _, half := range []*bufferedSIPStream{root, root.reverse} {
+		select {
+		case <-half.workerDone:
+		default:
+			t.Fatal("stream join returned before worker completion signal")
+		}
+	}
+	require.Zero(t, factory.GetActiveGoroutines())
 	retry := factory.New(network.Reverse(), ports.Reverse(), &layers.TCP{}, nil)
 	require.NotNil(t, retry)
 	retry.ReassemblyComplete(nil)

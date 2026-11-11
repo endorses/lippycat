@@ -90,3 +90,11 @@ func (s *LocalSource) FinalObservation() (time.Time, bool) {
 	defer s.mu.Unlock()
 	return s.finalObservation, s.finalObservationKnown
 }
+
+// ProtocolObservationClock is the ordered SIP/SMS retention clock. Replay
+// consumers share this clock at construction and advance it only after drains.
+func (s *LocalSource) ProtocolObservationClock() *observationclock.Clock {
+	s.smsMu.Lock()
+	defer s.smsMu.Unlock()
+	return s.smsObservationClock
+}

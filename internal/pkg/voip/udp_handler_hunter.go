@@ -147,9 +147,9 @@ func (h *UDPPacketHandler) SIPStats() map[string]sipflow.SinkStats { return h.or
 func (h *UDPPacketHandler) cacheAnalysis(callID string, result sipflow.ProcessResult) {
 	h.analysisMu.Lock()
 	evicted := make([]string, 0, 2)
-	now := time.Now()
+	now := h.tracker.ObservationClock().Now()
 	for id, entries := range h.bufferedSIP {
-		if len(entries) == 0 || now.Sub(entries[0].at) > h.bufferMgr.maxAge {
+		if len(entries) == 0 || !now.Before(entries[0].at.Add(h.bufferMgr.maxAge)) {
 			for _, entry := range entries {
 				entry.result.Discard()
 			}
@@ -196,6 +196,12 @@ func (h *UDPPacketHandler) takeAnalyses(callID string) []sipflow.ProcessResult {
 	defer h.analysisMu.Unlock()
 	entries := h.bufferedSIP[callID]
 	delete(h.bufferedSIP, callID)
+	if len(entries) > 0 && !h.tracker.ObservationClock().Now().Before(entries[0].at.Add(h.bufferMgr.maxAge)) {
+		for _, entry := range entries {
+			entry.result.Discard()
+		}
+		return nil
+	}
 	results := make([]sipflow.ProcessResult, len(entries))
 	for i := range entries {
 		results[i] = entries[i].result
@@ -348,10 +354,10 @@ func (h *UDPPacketHandler) handleSIPPacket(pkt capture.PacketInfo, layer *layers
 
 	// Create call locally for TUI display (before filter check)
 	// This ensures the TUI shows all calls, not just matched ones
-	call := h.tracker.GetOrCreateCall(callID, linkType)
+	call := h.tracker.GetOrCreateCallAt(callID, linkType, result.Timestamp)
 	if call != nil {
 		// Update call state based on SIP method
-		call.SetCallInfoState(result.Method)
+		call.SetCallInfoStateAt(result.Method, result.Timestamp)
 	}
 
 	// Extract SIP metadata
@@ -757,4 +763,32 @@ func validRemoteMediaPayload(payload []byte) bool {
 		return true
 	}
 	return len(payload) >= 12
+}
+
+// expireAnalysesCurrent releases pending parse decisions on the same retention
+// timeline as their raw buffers. It never samples physical packet timestamps.
+func (h *UDPPacketHandler) expireAnalysesCurrent() {
+	now := h.tracker.ObservationClock().Now()
+	// Detach one key at a time, keeping buffer callbacks outside analysisMu and
+	// avoiding a temporary unbounded vector of retained identifiers.
+	for {
+		h.analysisMu.Lock()
+		expired := ""
+		found := false
+		for id, entries := range h.bufferedSIP {
+			if len(entries) == 0 || !now.Before(entries[0].at.Add(h.bufferMgr.maxAge)) {
+				for _, entry := range entries {
+					entry.result.Discard()
+				}
+				delete(h.bufferedSIP, id)
+				expired, found = id, true
+				break
+			}
+		}
+		h.analysisMu.Unlock()
+		if !found {
+			return
+		}
+		h.bufferMgr.DiscardBuffer(expired)
+	}
 }

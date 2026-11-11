@@ -310,8 +310,8 @@ func (h *HunterForwardHandler) handleObservedSIPMessage(sipMessage []byte, event
 	h.orchestrator.Dispatch(analysis)
 	// Every selected TCP dialog needs an immutable registry lifetime, including
 	// delayed-offer messages without SDP and captures with kernel admission off.
-	if call := h.tracker.GetOrCreateCall(callID, pkt.LinkType); call != nil {
-		call.SetCallInfoState(method)
+	if call := h.tracker.GetOrCreateCallAt(callID, pkt.LinkType, pkt.Packet.Metadata().Timestamp); call != nil {
+		call.SetCallInfoStateAt(method, pkt.Packet.Metadata().Timestamp)
 		if h.admission != nil {
 			if err := h.admission.Selected(result); err != nil {
 				logger.Debug("Hunter TCP admission publication incomplete", "error", err)

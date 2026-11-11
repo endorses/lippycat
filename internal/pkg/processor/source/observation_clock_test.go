@@ -52,3 +52,33 @@ func TestLocalObservationEOFExcludedInputAppliesBeforeProtocolFinalizer(t *testi
 	require.NoError(t, finiteLocalResult(t, done))
 	require.True(t, finisher.finished)
 }
+
+type voipObservationEOFFinisher struct {
+	source *LocalSource
+	at     time.Time
+	t      *testing.T
+}
+
+func (*voipObservationEOFFinisher) AssemblePacket(capture.PacketInfo) bool { return false }
+func (*voipObservationEOFFinisher) DrainCapture(context.Context) error     { return nil }
+func (f *voipObservationEOFFinisher) FinishCapture(context.Context) error {
+	require.True(f.t, f.at.Equal(f.source.ObservationClock().Now()), "VoIP final raw progress must wait for earlier native callbacks")
+	_, ok := f.source.callFilterCache.Load("accepted")
+	require.True(f.t, ok, "earlier native callbacks may still need accepted call-selection evidence")
+	return nil
+}
+func TestLocalVoIPFinalCallEvidenceWaitsForNativeDrain(t *testing.T) {
+	at := time.Unix(100, 0)
+	tail := at.Add(time.Hour)
+	path := finiteLocalFile(t, false, at, tail)
+	s := NewLocalSource(LocalSourceConfig{OfflineFiles: []string{path}, ProtocolMode: "voip", BPFFilter: "tcp", BatchSize: 1})
+	s.ObservationClock().Advance(at)
+	s.callFilterCache.Store("accepted", cachedFilterIDs{storedAt: at, filterIDs: []string{"original"}})
+	s.SetTCPAssembler(&voipObservationEOFFinisher{source: s, at: at, t: t})
+	_, done := finiteLocalStart(t, s)
+	require.Empty(t, finiteLocalCollect(t, s))
+	require.NoError(t, finiteLocalResult(t, done))
+	require.True(t, tail.Equal(s.ObservationClock().Now()))
+	_, ok := s.callFilterCache.Load("accepted")
+	require.False(t, ok, "final excluded tail applies only after native finalizer joins")
+}

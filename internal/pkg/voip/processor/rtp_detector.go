@@ -12,7 +12,8 @@ import (
 )
 
 // detectRTP checks if a UDP packet is RTP for a tracked call.
-func (p *Processor) detectRTP(packet gopacket.Packet, udp *layers.UDP) *ProcessResult {
+func (p *Processor) detectRTP(packet gopacket.Packet, udp *layers.UDP, nativeReplay ...bool) *ProcessResult {
+	p.cleanupExpiredCalls()
 	// Check if the destination or source port is tracked
 	// Use numeric port values to avoid service name suffixes (e.g., "20000(dnp)")
 	dstPort := strconv.Itoa(int(udp.DstPort))
@@ -45,7 +46,11 @@ func (p *Processor) detectRTP(packet gopacket.Packet, udp *layers.UDP) *ProcessR
 	callID := resolution.CallID
 	var callIDs []string
 	if resolution.Status == callregistry.MediaResolved {
-		p.touchCalls([]string{callID})
+		if !packet.Metadata().Timestamp.IsZero() || len(nativeReplay) > 0 && nativeReplay[0] {
+			p.touchCalls([]string{callID}, packet.Metadata().Timestamp)
+		} else {
+			p.touchCalls([]string{callID})
+		}
 		callIDs = []string{callID}
 	}
 

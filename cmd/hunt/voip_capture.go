@@ -21,6 +21,8 @@ import (
 // before FinishCapture and retain their forwarding producer until it returns.
 type hunterVoIPCaptureOwner struct {
 	*voip.VoIPPacketProcessor
+	tracker               *voip.CallTracker
+	buffer                *voip.BufferManager
 	feedMu                sync.Mutex
 	observationClock      *observationclock.Clock
 	observationKnown      bool
@@ -54,15 +56,12 @@ func newHunterVoIPCaptureOwner(parent context.Context, tracker *voip.CallTracker
 		panic(err)
 	}
 
-	clock := observationclock.NewLive(nil)
-	if source, ok := forwarder.(interface{ IsOfflineCapture() bool }); ok && source.IsOfflineCapture() {
-		clock = observationclock.NewReplay()
-	}
+	clock := tracker.ObservationClock()
 	if err := processor.SetSMSObservationClock(clock); err != nil {
 		panic(err)
 	}
 	processor.SetAssembler(assembler)
-	return &hunterVoIPCaptureOwner{observationClock: clock, VoIPPacketProcessor: processor, tcp: tcp, assembler: assembler, ctx: ctx, cancel: cancel}
+	return &hunterVoIPCaptureOwner{tracker: tracker, buffer: buffer, observationClock: clock, VoIPPacketProcessor: processor, tcp: tcp, assembler: assembler, ctx: ctx, cancel: cancel}
 }
 
 func (o *hunterVoIPCaptureOwner) start() {
@@ -99,6 +98,9 @@ func (o *hunterVoIPCaptureOwner) FinishCapture(ctx context.Context) error {
 			} else {
 				o.observationHigh = o.observationClock.Advance(o.finalObservation)
 				o.observationKnown = true
+				o.tracker.AdvanceObservation(o.observationClock.Now())
+				o.buffer.AdvanceObservation(o.observationClock.Now())
+				o.ExpireSIPAnalysisCurrent()
 				o.ExpireSMSCurrent()
 			}
 		}
@@ -176,6 +178,9 @@ func (o *hunterVoIPCaptureOwner) advanceReplayObservationLocked(at time.Time) er
 	}
 	o.observationHigh = o.observationClock.Advance(at)
 	o.observationKnown = true
+	o.tracker.AdvanceObservation(o.observationClock.Now())
+	o.buffer.AdvanceObservation(o.observationClock.Now())
+	o.ExpireSIPAnalysisCurrent()
 	o.ExpireSMSCurrent()
 	return nil
 }

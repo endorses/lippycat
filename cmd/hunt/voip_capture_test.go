@@ -11,6 +11,7 @@ import (
 
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
 	"github.com/endorses/lippycat/internal/pkg/mediaadmission"
 	"github.com/endorses/lippycat/internal/pkg/voip"
 	"github.com/google/gopacket"
@@ -47,9 +48,13 @@ func (f *captureFinishForwarder) snapshot() ([]string, []string) {
 func testCaptureOwner(t *testing.T, parent context.Context, forwarder voip.PacketForwarder) *hunterVoIPCaptureOwner {
 	t.Helper()
 	cfg := *voip.DefaultConfig()
+	cfg.ObservationClock = observationclock.NewLive(nil)
+	if source, ok := forwarder.(interface{ IsOfflineCapture() bool }); ok && source.IsOfflineCapture() {
+		cfg.ObservationClock = observationclock.NewReplay()
+	}
 	tracker := voip.NewCallTrackerWithConfig(&cfg)
 	t.Cleanup(tracker.Shutdown)
-	buffers := voip.NewBufferManager(time.Minute, 20)
+	buffers := voip.NewBufferManagerWithObservationClock(time.Minute, 20, cfg.ObservationClock)
 	t.Cleanup(buffers.Close)
 	owner := newHunterVoIPCaptureOwner(parent, tracker, forwarder, buffers, cfg)
 	t.Cleanup(func() { require.NoError(t, owner.Close()) })

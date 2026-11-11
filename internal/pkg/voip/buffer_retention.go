@@ -145,6 +145,8 @@ func (bm *BufferManager) markSelectedRetained(callID string, lease *sipretention
 		return err
 	}
 	bm.mu.Lock()
+	bm.expireLocked()
+	bm.discardStaleMatchLocked(callID)
 	defer bm.mu.Unlock()
 	if bm.sipRetention != nil && (lease == nil || lease.Owner() != bm.sipRetention) {
 		owned.Release()
@@ -386,6 +388,8 @@ func (bm *BufferManager) reserveEvidenceLocked(callID string, ids []string, proo
 
 func (bm *BufferManager) prepareSelectionRetention(callID string) (*sipretention.Lease, error) {
 	bm.mu.Lock()
+	bm.expireLocked()
+	bm.discardStaleMatchLocked(callID)
 	defer bm.mu.Unlock()
 	if bm.retentionClosed {
 		return nil, sipretention.ErrClosed
@@ -405,6 +409,8 @@ func (bm *BufferManager) prepareSelectionRetention(callID string) (*sipretention
 func (bm *BufferManager) markCallMatchedOwned(callID string, metadata *CallMetadata, iface string, link layers.LinkType, state, selection *sipretention.Lease) error {
 	defer func() { state.Release(); selection.Release() }()
 	bm.mu.Lock()
+	bm.expireLocked()
+	bm.discardStaleMatchLocked(callID)
 	defer bm.mu.Unlock()
 	if bm.retentionClosed {
 		return sipretention.ErrClosed
@@ -435,7 +441,9 @@ func (bm *BufferManager) markCallMatchedOwned(callID string, metadata *CallMetad
 
 func (bm *BufferManager) newBuffer(callID string) *CallBuffer {
 	if bm.sipRetention == nil {
-		return NewCallBuffer(callID, bm.sdpEndpointLimit)
+		buffer := NewCallBuffer(callID, bm.sdpEndpointLimit)
+		buffer.createdAt = bm.observationClock.Now()
+		return buffer
 	}
-	return &CallBuffer{callID: strings.Clone(callID), rtpPortLimit: bm.sdpEndpointLimit, rtpPorts: make([]string, 0, bm.sdpEndpointLimit), createdAt: time.Now(), sipRetention: bm.sipRetention}
+	return &CallBuffer{callID: strings.Clone(callID), rtpPortLimit: bm.sdpEndpointLimit, rtpPorts: make([]string, 0, bm.sdpEndpointLimit), createdAt: bm.observationClock.Now(), sipRetention: bm.sipRetention}
 }

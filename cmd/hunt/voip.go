@@ -13,6 +13,7 @@ import (
 
 	"github.com/endorses/lippycat/internal/pkg/capture/admissionintegration"
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
+	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
 	"github.com/endorses/lippycat/internal/pkg/hunter"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/mediaadmission"
@@ -245,13 +246,17 @@ func runVoIPHunt(cmd *cobra.Command, args []string) (runErr error) {
 		}()
 		config.MediaAdmission = session
 	}
+	streamConfig.ObservationClock = observationclock.NewLive(nil)
+	if len(config.OfflineFiles) > 0 {
+		streamConfig.ObservationClock = observationclock.NewReplay()
+	}
 	var bufferMgr *voip.BufferManager
 	return runCatalogHunterRuntime(config, "voip", hunterRuntimeHooks{
 		setup: func(_ context.Context, _ *hunter.Hunter) (func(), error) {
 			if config.MediaAdmission != nil {
 				return nil, nil
 			}
-			bufferMgr = voip.NewBufferManager(5*time.Second, 200)
+			bufferMgr = voip.NewBufferManagerWithObservationClock(5*time.Second, 200, streamConfig.ObservationClock)
 			logger.Info("VoIP buffer manager initialized", "max_age", "5s", "max_size", 200)
 			return bufferMgr.Close, nil
 		},
@@ -269,7 +274,7 @@ func runVoIPHunt(cmd *cobra.Command, args []string) (runErr error) {
 
 // runVoIPHunterWithBuffering wraps hunter packet processing with VoIP buffering and TCP reassembly
 func runVoIPHunterWithBuffering(ctx context.Context, h *hunter.Hunter, bufferMgr *voip.BufferManager, streamConfig voip.Config, policyOptions ...voip.CapturePolicies) error {
-	tracker := voip.NewCallTracker()
+	tracker := voip.NewCallTrackerWithConfig(&streamConfig)
 	defer tracker.Shutdown()
 	owner := newHunterVoIPCaptureOwner(ctx, tracker, h, bufferMgr, streamConfig)
 	defer func() {

@@ -190,12 +190,17 @@ func (s *LocalSource) batchingOfflineLoop(buffer *capture.PacketBuffer) {
 	// Capture order is semantic for finite inputs, including cross-flow clocks.
 	// Keep live parallelism unchanged; finite raw ingress uses one worker.
 	s.batchingWorkerWithInjection(buffer.Receive(), false)
-	s.finishObservation()
+	if s.config.ProtocolMode != "voip" {
+		s.finishObservation()
+	}
 
 	if finisher, ok := assembler.(TCPAssemblerFinisher); ok {
 		s.recordOfflineError(finisher.FinishCapture(s.ctx))
 	}
 	injectionWorkers.Wait()
+	if s.config.ProtocolMode == "voip" {
+		s.finishObservation()
+	}
 	s.finishSMSObservation()
 	s.sendBatch()
 }

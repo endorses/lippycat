@@ -52,13 +52,13 @@ func (ct *CallTracker) ObserveOwnedSIP(result pipeline.SIPResult, held *sipreten
 	if result.Packet != nil && result.Packet.LinkType != 0 {
 		linkType = result.Packet.LinkType
 	}
-	call, err := ct.GetOrCreateCallChecked(result.CallID, linkType)
+	call, err := ct.GetOrCreateCallCheckedAt(result.CallID, linkType, result.Timestamp)
 	if err != nil {
 		return err
 	}
 	transferred := held
 	held = nil
-	if !call.setCallInfoStateOwned(method, transferred) {
+	if !call.setCallInfoStateOwnedAt(method, transferred, result.Timestamp) {
 		return fmt.Errorf("call lifetime retired before retained SIP state update: %w", ErrShuttingDown)
 	}
 	return nil

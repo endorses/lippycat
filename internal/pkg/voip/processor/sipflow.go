@@ -20,6 +20,7 @@ import (
 type processorSelectionStore struct{ processor *Processor }
 
 func (s processorSelectionStore) Selected(callID string) bool {
+	s.processor.cleanupExpiredCalls()
 	s.processor.mu.RLock()
 	defer s.processor.mu.RUnlock()
 	state, selected := s.processor.calls[callID]
@@ -58,6 +59,7 @@ func (r processorSIPRegistry) ObserveRetained(result pipeline.SIPResult, leases 
 
 func (r processorSIPRegistry) observe(result pipeline.SIPResult, leases sipflow.RegistryLeases) (sipflow.RegistryObservation, error) {
 	p := r.processor
+	p.cleanupExpiredCalls()
 	var stateLease *sipretention.Lease
 	if leases.State != nil {
 		var err error
@@ -74,7 +76,13 @@ func (r processorSIPRegistry) observe(result pipeline.SIPResult, leases sipflow.
 	if leases.State != nil {
 		detachCallMetadata(metadata)
 	}
-	observedState, createErr := p.getOrCreateCallChecked(metadata.CallID)
+	// Native replay supplies physical zero explicitly; legacy callers without
+	// timestamp evidence retain their historical current-time display fallback.
+	var physical []time.Time
+	if !result.Timestamp.IsZero() || result.Packet != nil && result.Packet.Source.Kind == pipeline.SourcePCAPReplay {
+		physical = []time.Time{result.Timestamp}
+	}
+	observedState, createErr := p.getOrCreateCallChecked(metadata.CallID, physical...)
 	if createErr != nil {
 		return sipflow.RegistryObservation{}, createErr
 	}
@@ -91,7 +99,7 @@ func (r processorSIPRegistry) observe(result pipeline.SIPResult, leases sipflow.
 	if !exists {
 		return sipflow.RegistryObservation{}, fmt.Errorf("call retired before SIP observation")
 	}
-	p.updateCallStateOwned(metadata.CallID, metadata.Method, metadata, stateLease)
+	p.updateCallStateOwned(metadata.CallID, metadata.Method, metadata, stateLease, physical...)
 	stateLease = nil
 	if len(result.SDP) > 0 && !p.config.DeferSDPAssociations {
 		for _, port := range p.parseSDPEndpointKeys(string(result.SDP)) {
@@ -201,6 +209,7 @@ func (p *Processor) PlanReassembledSIPRetention(result pipeline.SIPResult) (sipf
 }
 
 func (p *Processor) ProcessReassembledSIPResultRetained(result pipeline.SIPResult, leases sipflow.RegistryLeases) (*data.PacketMetadata, callregistry.Lifetime, error) {
+	p.cleanupExpiredCalls()
 	var proof capturepolicy.FilterSelectionProof
 	if matcher, ok := p.appFilter.(capturepolicy.SelectionProofMatcher); ok && result.Packet != nil {
 		direct, _, captured := matcher.MatchPacketWithSelectionProof(result.Packet.Packet())

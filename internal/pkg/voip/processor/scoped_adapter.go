@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/callregistry"
+	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
 	"github.com/endorses/lippycat/internal/pkg/mediaadmission"
 )
 
@@ -16,12 +17,14 @@ type timerKey struct {
 type completionTimer struct {
 	lifetime callregistry.Lifetime
 	timer    *time.Timer
+	deadline time.Time
 }
 type scopedSource struct {
 	mu       sync.Mutex
 	config   mediaadmission.Config
 	children map[mediaadmission.DomainID]*SourceAdapter
 	grace    time.Duration
+	clock    *observationclock.Clock
 	timers   map[timerKey]completionTimer
 	closed   bool
 }
@@ -38,6 +41,11 @@ func NewScopedSourceAdapter(config mediaadmission.Config, children map[mediaadmi
 		child := children[domain]
 		if child == nil || child.proc == nil || child.scoped != nil {
 			return nil, fmt.Errorf("missing local VoIP processor for domain %d", domain)
+		}
+		if state.clock == nil {
+			state.clock = child.proc.config.ObservationClock
+		} else if state.clock.Replay() != child.proc.config.ObservationClock.Replay() || state.clock.Replay() && state.clock != child.proc.config.ObservationClock {
+			return nil, fmt.Errorf("scoped replay processors require one shared observation clock")
 		}
 		state.children[domain] = child
 	}
@@ -80,7 +88,14 @@ func (s *scopedSource) complete(domain mediaadmission.DomainID, child *SourceAda
 		if old.lifetime == lifetime {
 			return
 		}
-		old.timer.Stop()
+		if old.timer != nil {
+			old.timer.Stop()
+		}
+	}
+	deadline := child.proc.completionRetentionBase(call.CallID, lifetime, reason).Add(s.grace)
+	if s.clock.Replay() {
+		s.timers[key] = completionTimer{lifetime: lifetime, deadline: deadline}
+		return
 	}
 	timer := time.AfterFunc(s.grace, func() {
 		s.mu.Lock()
@@ -93,7 +108,7 @@ func (s *scopedSource) complete(domain mediaadmission.DomainID, child *SourceAda
 		s.mu.Unlock()
 		child.proc.FinalizeCallLifetime(call.CallID, lifetime)
 	})
-	s.timers[key] = completionTimer{lifetime: lifetime, timer: timer}
+	s.timers[key] = completionTimer{lifetime: lifetime, timer: timer, deadline: deadline}
 }
 func (s *scopedSource) close() {
 	s.mu.Lock()
@@ -103,7 +118,9 @@ func (s *scopedSource) close() {
 	}
 	s.closed = true
 	for key, entry := range s.timers {
-		entry.timer.Stop()
+		if entry.timer != nil {
+			entry.timer.Stop()
+		}
 		delete(s.timers, key)
 	}
 	s.mu.Unlock()
@@ -217,4 +234,62 @@ func (a *SourceAdapter) RecordAttributedPacket(callID, iface string, lifetime ca
 	}); ok {
 		observer.RecordAttributedPacket(callID, lifetime, frame)
 	}
+}
+
+// AdvanceObservation expires every child and its capture-driven trailing-media
+// grace deadlines. Callers first drain earlier native callbacks across domains.
+func (a *SourceAdapter) AdvanceObservation(at time.Time) {
+	if a == nil {
+		return
+	}
+	if a.scoped == nil {
+		if a.proc != nil {
+			a.proc.AdvanceObservation(at)
+		}
+		return
+	}
+	s := a.scoped
+	for _, child := range s.children {
+		child.AdvanceObservation(at)
+	}
+	if s.clock != nil && s.clock.Replay() {
+		s.expireCompletions(s.clock.Now())
+	}
+}
+func (s *scopedSource) expireCompletions(now time.Time) {
+	for {
+		s.mu.Lock()
+		if s.closed {
+			s.mu.Unlock()
+			return
+		}
+		var key timerKey
+		var entry completionTimer
+		found := false
+		for candidate, value := range s.timers {
+			if value.timer == nil && !now.Before(value.deadline) {
+				key, entry, found = candidate, value, true
+				delete(s.timers, candidate)
+				break
+			}
+		}
+		s.mu.Unlock()
+		if !found {
+			return
+		}
+		s.children[key.domain].proc.FinalizeCallLifetime(key.callID, entry.lifetime)
+	}
+}
+
+// Timeout grace begins at the actual idle deadline, so a capture-time leap
+// beyond both deadlines cannot create a new trailing-media retention window.
+func (p *Processor) completionRetentionBase(callID string, lifetime callregistry.Lifetime, reason callregistry.EndReason) time.Time {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	if reason == callregistry.EndTimeout {
+		if state := p.calls[callID]; state != nil && state.info.Lifetime == lifetime {
+			return state.lastUpdated.Add(p.config.CallTimeout)
+		}
+	}
+	return p.config.ObservationClock.Now()
 }

@@ -261,3 +261,6 @@ func (p *VoIPPacketProcessor) DrainSIP(ctx context.Context) error {
 func (p *VoIPPacketProcessor) ExpireSMSCurrent() {
 	p.udpHandler.capturePolicy.sms.ExpireCurrent()
 }
+
+// ExpireSIPAnalysisCurrent ages retained UDP decisions after ordered progress.
+func (p *VoIPPacketProcessor) ExpireSIPAnalysisCurrent() { p.udpHandler.expireAnalysesCurrent() }

@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/endorses/lippycat/internal/pkg/callregistry"
+	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	sharedsip "github.com/endorses/lippycat/internal/pkg/sip"
 	"github.com/endorses/lippycat/internal/pkg/sipretention"
@@ -46,7 +47,11 @@ type CallInfo struct {
 	LinkType       layers.LinkType
 	tracker        *CallTracker
 	// Protected by tracker.mu; publication precedes lifecycle observer callbacks.
-	lifecycleReady bool
+	lifecycleReady     bool
+	retainedLast       time.Time
+	retentionKnown     bool
+	completionDeadline time.Time
+	completionKnown    bool
 }
 
 // CallLifecycleObserver owns side effects caused by registry admission and
@@ -132,6 +137,7 @@ func (ct *CallTracker) detachCallLocked(callID string) *CallInfo {
 }
 
 type CallTracker struct {
+	clock              *observationclock.Clock
 	sipWorkStarted     bool // guarded by mu; fences late owner replacement
 	sdpParseCounters   sharedsip.SDPParseCounters
 	sdpReporter        *sharedsip.SDPDiagnosticReporter
@@ -165,7 +171,7 @@ func (ct *CallTracker) registerEndpoint(endpoint, callID string) {
 }
 
 func (ct *CallTracker) registerEndpointLocked(endpoint, callID string) bool {
-	if endpoint == "" || callID == "" || ct.callMap[callID] == nil {
+	if endpoint == "" || callID == "" || ct.callMap[callID] == nil || ct.callExpiredLocked(ct.callMap[callID], ct.clock.Now()) {
 		return false
 	}
 	for _, existing := range ct.registry.CallIDsForEndpoint(endpoint) {
@@ -212,6 +218,11 @@ func NewCallTrackerWithCapacity(maxCalls int) *CallTracker {
 }
 
 func newCallTracker(config *Config, maxCalls int, output CallOutput) *CallTracker {
+	snapshot := *config
+	config = &snapshot
+	if config.ObservationClock == nil {
+		config.ObservationClock = observationclock.NewLive(nil)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	if maxCalls <= 0 {
 		maxCalls = DefaultMaxCalls
@@ -223,6 +234,7 @@ func newCallTracker(config *Config, maxCalls int, output CallOutput) *CallTracke
 		config.MaxEndpointAssociations = maxCalls * 8
 	}
 	tracker := &CallTracker{
+		clock:   config.ObservationClock,
 		callMap: make(map[string]*CallInfo),
 		registry: callregistry.New(callregistry.Config{
 			MaxCalls: maxCalls, MaxEndpointsPerCall: config.MaxEndpointsPerCall,
@@ -260,6 +272,12 @@ func (ct *CallTracker) PinCall(callID string) {
 	if callID == "" {
 		return
 	}
+	ct.ExpireObservationCurrent()
+	ct.mu.Lock()
+	defer ct.mu.Unlock()
+	if call := ct.callMap[callID]; call != nil && ct.callExpiredLocked(call, ct.clock.Now()) {
+		return
+	}
 	ct.registry.Pin(callID)
 }
 
@@ -269,6 +287,7 @@ func (ct *CallTracker) UnpinCall(callID string) {
 		return
 	}
 	ct.registry.Unpin(callID)
+	ct.ExpireObservationCurrent()
 }
 func (ct *CallTracker) IsPinned(callID string) bool {
 	return ct.registry.IsPinned(callID)
@@ -278,7 +297,7 @@ func (ct *CallTracker) startJanitor() {
 	ct.mu.Lock()
 	defer ct.mu.Unlock()
 
-	if !ct.janitorStarted {
+	if !ct.clock.Replay() && !ct.janitorStarted {
 		ct.janitorWG.Add(1)
 		go ct.janitorLoop()
 		ct.janitorStarted = true
@@ -337,7 +356,9 @@ func (ct *CallTracker) Shutdown() {
 	})
 }
 
-func (c *CallInfo) SetCallInfoState(newState string) {
+func (c *CallInfo) SetCallInfoState(newState string) { c.SetCallInfoStateAt(newState, time.Now()) }
+
+func (c *CallInfo) SetCallInfoStateAt(newState string, physicalAt time.Time) {
 	if c.tracker == nil {
 		return
 	}
@@ -347,17 +368,24 @@ func (c *CallInfo) SetCallInfoState(newState string) {
 		c.tracker.reportSIPRetentionError(err)
 		return
 	}
-	c.setCallInfoStateOwned(strings.Clone(newState), owned)
+	c.setCallInfoStateOwnedAt(strings.Clone(newState), owned, physicalAt)
 }
 
 func (c *CallInfo) setCallInfoStateOwned(newState string, owned *sipretention.Lease) bool {
+	return c.setCallInfoStateOwnedAt(newState, owned, time.Now())
+}
+
+func (c *CallInfo) setCallInfoStateOwnedAt(newState string, owned *sipretention.Lease, physicalAt time.Time) bool {
 	tracker := c.tracker
 	if tracker == nil {
 		owned.Release()
 		return false
 	}
+	tracker.ExpireObservationCurrent()
+	now := tracker.clock.Now()
 	tracker.mu.Lock()
-	if tracker.callMap[c.CallID] != c || tracker.shuttingDown.Load() != 0 {
+	now = tracker.clock.Now()
+	if tracker.callMap[c.CallID] != c || tracker.shuttingDown.Load() != 0 || tracker.callExpiredLocked(c, now) {
 		tracker.mu.Unlock()
 		owned.Release()
 		return false
@@ -365,14 +393,15 @@ func (c *CallInfo) setCallInfoStateOwned(newState string, owned *sipretention.Le
 	old := c.stateRetention
 	c.stateRetention = owned
 	c.State = newState
-	c.LastUpdated = time.Now()
+	c.LastUpdated = physicalAt
+	c.retainedLast, c.retentionKnown = now, true
 	tracker.registry.Upsert(callregistry.Call{CallID: c.CallID, State: c.State, Created: c.Created, LastUpdated: c.LastUpdated})
 	notifyEnded := false
 
 	// If this is a call termination message (BYE or CANCEL), set EndTime
 	if newState == "BYE" || newState == "CANCEL" {
 		if c.EndTime == nil {
-			now := time.Now()
+			now := physicalAt
 			c.EndTime = &now
 			logger.Debug("Call terminated",
 				"call_id", SanitizeCallIDForLogging(c.CallID),
@@ -418,6 +447,11 @@ func (ct *CallTracker) scheduleCallCompletion(call *CallInfo) {
 	if timer := ct.completionTimers[call.CallID]; timer != nil {
 		timer.Stop()
 	}
+	call.completionDeadline, call.completionKnown = ct.clock.Now().Add(gracePeriod), true
+	if ct.clock.Replay() {
+		ct.mu.Unlock()
+		return
+	}
 	ct.completionTimers[call.CallID] = time.AfterFunc(gracePeriod, func() {
 		found, err := ct.removeCallIf(call.CallID, call)
 		if err != nil {
@@ -431,11 +465,13 @@ func (ct *CallTracker) scheduleCallCompletion(call *CallInfo) {
 
 // GetCall retrieves a call owned by this tracker.
 func (tracker *CallTracker) GetCall(callID string) (*CallInfo, error) {
+	tracker.ExpireObservationCurrent()
+	now := tracker.clock.Now()
 	tracker.mu.RLock()
 	defer tracker.mu.RUnlock()
 
 	result, exists := tracker.callMap[callID]
-	if !exists {
+	if !exists || tracker.callExpiredLocked(result, now) {
 		return nil, errors.New("the CallID does not exist")
 	}
 
@@ -447,6 +483,8 @@ func (tracker *CallTracker) GetCall(callID string) (*CallInfo, error) {
 // This is used by call-aware TCP timeouts to keep connections open for active calls.
 // IsCallActive reports whether this tracker owns a call which has not ended.
 func (tracker *CallTracker) IsCallActive(callID string) bool {
+	tracker.ExpireObservationCurrent()
+	now := tracker.clock.Now()
 	if callID == "" {
 		return false
 	}
@@ -460,7 +498,7 @@ func (tracker *CallTracker) IsCallActive(callID string) bool {
 	}
 
 	// Call is active if EndTime is not set (no BYE/CANCEL received)
-	return call.EndTime == nil
+	return call.EndTime == nil && !tracker.callExpiredLocked(call, now)
 }
 
 // GetOrCreateCall returns the existing call or creates one owned by this tracker.
@@ -477,16 +515,28 @@ func (tracker *CallTracker) getOrCreateCall(callID string, linkType layers.LinkT
 }
 
 func (tracker *CallTracker) GetOrCreateCallChecked(callID string, linkType layers.LinkType) (*CallInfo, error) {
+	return tracker.GetOrCreateCallCheckedAt(callID, linkType, time.Now())
+}
+
+func (tracker *CallTracker) GetOrCreateCallCheckedAt(callID string, linkType layers.LinkType, physicalAt time.Time) (*CallInfo, error) {
+	tracker.ExpireObservationCurrent()
+	now := tracker.clock.Now()
 	if tracker.shuttingDown.Load() != 0 {
 		return nil, ErrShuttingDown
 	}
 	tracker.mu.Lock()
+	now = tracker.clock.Now()
 	tracker.sipWorkStarted = true
 	owner := tracker.config.SIPRetention
 	call, exists := tracker.callMap[callID]
-	if exists && call.lifecycleReady {
+	if exists && tracker.callExpiredLocked(call, now) {
 		tracker.mu.Unlock()
-		tracker.registry.Touch(callID, time.Now())
+		return nil, errors.New("call lifetime expired")
+	}
+	if exists && call.lifecycleReady {
+		call.retainedLast, call.retentionKnown = now, true
+		tracker.mu.Unlock()
+		tracker.registry.Touch(callID, physicalAt)
 		return call, nil
 	}
 	tracker.mu.Unlock()
@@ -510,16 +560,22 @@ func (tracker *CallTracker) GetOrCreateCallChecked(callID string, linkType layer
 		return nil, ErrShuttingDown
 	}
 
+	now = tracker.clock.Now()
 	call, exists = tracker.callMap[callID]
+	if exists && tracker.callExpiredLocked(call, now) {
+		tracker.mu.Unlock()
+		return nil, errors.New("call lifetime expired")
+	}
 	if !exists {
 		call = &CallInfo{
 			keyRetention: keyLease,
 			CallID:       callID,
 			State:        "NEW",
-			Created:      time.Now(),
-			LastUpdated:  time.Now(),
-			LinkType:     linkType,
-			tracker:      tracker,
+			Created:      physicalAt,
+			LastUpdated:  physicalAt,
+			retainedLast: now, retentionKnown: true,
+			LinkType: linkType,
+			tracker:  tracker,
 		}
 		accepted, evictedID := tracker.registry.UpsertWithEviction(callregistry.Call{
 			CallID: call.CallID, State: call.State, Created: call.Created, LastUpdated: call.LastUpdated,
@@ -608,8 +664,24 @@ func (ct *CallTracker) notifyCallEnded(call *CallInfo) error {
 	return nil
 }
 
-func (ct *CallTracker) touchCall(callID string) {
-	ct.registry.Touch(callID, time.Now())
+func (ct *CallTracker) touchCall(callID string) bool {
+	ct.ExpireObservationCurrent()
+	now := ct.clock.Now()
+	ct.mu.Lock()
+	defer ct.mu.Unlock()
+	now = ct.clock.Now()
+	call := ct.callMap[callID]
+	// Some callers admit directly through AdmissionRegistry; their owning
+	// service defines that lifetime. Never invent a tracker deadline for it.
+	if call == nil {
+		return ct.registry.Touch(callID, time.Now())
+	}
+	if ct.callExpiredLocked(call, now) {
+		return false
+	}
+	call.retainedLast, call.retentionKnown = now, true
+	ct.registry.Touch(callID, call.LastUpdated)
+	return true
 }
 
 // beginWrite admits a synchronous write only while shutdown has not begun.
@@ -746,33 +818,7 @@ func (ct *CallTracker) janitorLoop() {
 	}
 }
 
-func (ct *CallTracker) cleanupOldCalls() {
-	if ct.config.CallExpirationTime <= 0 {
-		return
-	}
-	cutoff := time.Now().Add(-ct.config.CallExpirationTime)
-	ct.lifecycleMu.Lock()
-	defer ct.lifecycleMu.Unlock()
-	ct.mu.Lock()
-	expired := make([]*CallInfo, 0)
-	for _, registryCall := range ct.registry.ExpiredUnpinned(cutoff) {
-		if call := ct.callMap[registryCall.CallID]; call != nil {
-			expired = append(expired, ct.detachCallLocked(registryCall.CallID))
-		}
-	}
-	ct.mu.Unlock()
-	for _, call := range expired {
-		if call == nil {
-			continue
-		}
-		err := ct.notifyCallEnded(call)
-		if err != nil {
-			logger.Error("Failed to close expired call output", "call_id", SanitizeCallIDForLogging(call.CallID), "error", err)
-		} else {
-			logger.Debug("Expired inactive call", "call_id", SanitizeCallIDForLogging(call.CallID))
-		}
-	}
-}
+func (ct *CallTracker) cleanupOldCalls() { ct.ExpireObservationCurrent() }
 
 // getCapturesDir returns a safe absolute path for the captures directory
 func getCapturesDir() (string, error) {

@@ -9667,3 +9667,81 @@ Catalan and German; both changed paragraphs were reviewed in rendered English,
 Catalan and German editions. Generated outputs were cleaned. Three narrow tasks
 are verified above: totals are 189 checked and 122 open. The broader plan remains
 in progress; unrelated event-schema drafts are unchanged and excluded.
+
+
+### SIP call, selection and media retention clock follow-through
+
+Bind call trackers, hunter matched-call/raw buffers and tap local call processors
+to immutable observation clocks at construction. Keep physical call presentation
+and packet timestamps separate from retention activity. Replay analysis must not
+expire from wall janitors or completion timers; captured progress drives exact
+idle and trailing-media deadlines. Lookup, refresh, pin and media-resolution
+paths must not revive expired authority between maintenance ticks. Preserve the
+existing independent authorization and learned-capture lease clocks.
+
+Hunter domains need independent mutable clock objects because their parser drains
+are sequenced individually. They receive the same ordered pass progress, while
+one domain cannot age another domain's callbacks before its own drain. Each
+hunter domain shares its clock across call tracking, buffering and SMS. Tap
+children share the source's ordered private protocol clock: all native parsers,
+sinks and injection ingestion have drained before it advances. Final VoIP source
+call-selection cache progress also waits for native EOF and injection drain.
+
+- [x] Integrate capture-owned observation clocks into hunter call tracking, matched-call buffers and pending SIP analyses, preserving physical times and current selection proofs.
+- [x] Integrate tap call/endpoint retention and exact-lifetime completion grace with ordered source progress; prevent stale live ingress from reviving expired call/media authority.
+- [x] Qualify native finite replay and final call-selection ordering, and make parser joins release terminal registry retention before signaling completion.
+
+CallTracker retains separate known activity and completion deadlines, with
+explicit physical-time variants for native SIP updates. Replay starts neither
+its wall janitor nor completion timers. Idle expiry respects existing pins;
+completion grace remains exact-generation authority. An expired tracker-owned
+call cannot acquire a pin or refresh its endpoints. External shared-registry
+calls retain their owner's lifecycle semantics rather than being rejected merely
+because they have no private tracker entry. Reentrant lifecycle callbacks refuse
+expired authority without recursively acquiring the lifecycle gate.
+
+BufferManager uses its bound clock for temporary buffers and matched selection.
+Inclusive expiry precedes public and retained-helper lookup/refresh paths;
+current policy and registry-lifetime checks remain independent requirements.
+Pending UDP parse decisions use the same retention timeline and are retired
+without an unbounded temporary identifier vector. Packet bytes and original
+physical timestamps remain unchanged. Runtime clock pointers are excluded from
+configuration serialization; configured byte/count/age limits are unchanged.
+
+The tap processor separates physical SIP/RTP updates from retained call activity.
+Replay completion entries are exact-lifetime capture-time deadlines, with timeout
+grace based on the original idle deadline. A large progress jump past both idle
+and grace cannot open a fresh grace window. Live semantic ingress expires stale
+calls before selection, endpoint resolution or refresh, independently of periodic
+janitor scheduling; observational call/stat snapshots do not age state.
+
+Actual tap PCAPNG replay verifies that a multipart SMS recovered beyond a native
+TCP gap reaches output before final excluded progress retires its call state.
+The call retains its physical Go-zero creation time. Source tests verify that
+accepted call-selection evidence remains available to native EOF callbacks and
+is aged only after finalization. Existing non-VoIP finalization order is preserved.
+Parser worker completion now follows release of the drain registry's final fixed
+allocation reference and closure of the worker signal; a returned join therefore
+permits immediate budget reuse without racing terminal ownership cleanup.
+
+The broad coherent-clock, identity and replay parent tasks remain open. This
+increment does not qualify midstream BPF-excluded progress across every owner,
+all legacy local/sniff composition paths, or every media/association cache.
+No new wire schema, dependency, authorization window or resource allowance is
+introduced. Unrelated event-schema drafts remain excluded and unchanged.
+
+Qualification: `make test build-matrix verify-no-li` passes using HEAD overlays
+for unrelated event-schema drafts. This covers integration and LI tests,
+supported non-CUDA binaries, compile-test partitions and vet; CUDA execution
+remains unavailable. Full affected hunter/tap/VoIP/source/pipeline/reassembly/
+SIP-flow/SMS-flow/call-registry races pass with `all,li` tags. Focused tracker,
+matched-buffer, processor, actual finite tap and source-finalization regressions
+pass three race repetitions; the immediate-retry parser join regression also
+passes 100 race repetitions. Nonpositive tracker idle expiry retains its prior
+disabled semantics while independent completion grace remains enforced.
+`make manual-check manual` passes with all 6,350 current messages translated in
+Catalan and German; changed rendered VoIP paragraphs were reviewed in all three
+editions and generated artifacts cleaned. Three narrow increment tasks are
+verified: totals are 192 checked and 122 open. Queued inherited selection still
+needs qualification through final downstream publication; callback/cache tests
+alone do not establish that broader selection-evidence requirement.

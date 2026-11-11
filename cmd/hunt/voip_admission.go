@@ -12,6 +12,7 @@ import (
 
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/capture/admissionintegration"
+	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
 	"github.com/endorses/lippycat/internal/pkg/hunter"
 	"github.com/endorses/lippycat/internal/pkg/hunter/forwarding"
 	"github.com/endorses/lippycat/internal/pkg/logger"
@@ -159,6 +160,12 @@ func newAdmissionHunterRouter(ctx context.Context, h voip.PacketForwarder, sessi
 
 func newScopedHunterRouter(ctx context.Context, h voip.PacketForwarder, domains mediaadmission.Config, interfaces []string, config voip.Config, session *admissionintegration.Session) (*admissionHunterRouter, error) {
 	config = voip.WithSIPRetention(config)
+	if config.ObservationClock == nil {
+		config.ObservationClock = observationclock.NewLive(nil)
+		if source, ok := h.(interface{ IsOfflineCapture() bool }); ok && source.IsOfflineCapture() {
+			config.ObservationClock = observationclock.NewReplay()
+		}
+	}
 	configs, err := admissionHunterConfigs(domains, interfaces, config)
 	if err != nil {
 		return nil, err
@@ -166,7 +173,12 @@ func newScopedHunterRouter(ctx context.Context, h voip.PacketForwarder, domains 
 	router := &admissionHunterRouter{config: domains, domains: make(map[mediaadmission.DomainID]*admissionHunterDomain)}
 	for _, child := range configs {
 		domain := child.domain
-		scope := &admissionHunterDomain{tracker: voip.NewCallTrackerWithConfig(&child.config), buffer: voip.NewBufferManager(5*time.Second, 200)}
+		// Independent async domains share pass progress, but not a mutable clock:
+		// another domain must drain before its own retention can advance.
+		if child.config.ObservationClock.Replay() {
+			child.config.ObservationClock = observationclock.NewReplay()
+		}
+		scope := &admissionHunterDomain{tracker: voip.NewCallTrackerWithConfig(&child.config), buffer: voip.NewBufferManagerWithObservationClock(5*time.Second, 200, child.config.ObservationClock)}
 		router.domains[domain] = scope
 		if session != nil {
 			retirementGrace := child.config.PCAPGracePeriod

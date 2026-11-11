@@ -1,6 +1,7 @@
 package voip
 
 import (
+	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
 	"github.com/endorses/lippycat/internal/pkg/sipretention"
 	"github.com/endorses/lippycat/internal/pkg/smsflow"
 	"sync"
@@ -26,6 +27,8 @@ func initConfigDefaults() {}
 
 // Config holds all configurable VoIP processing parameters
 type Config struct {
+	// ObservationClock is fixed before construction and governs analysis retention only.
+	ObservationClock *observationclock.Clock `json:"-" yaml:"-" mapstructure:"-"`
 	// SIP retention limits apply across all capture-owned parser and sink handoffs.
 	SIPRetainedPayloadBytes  uint64
 	SIPRetainedMetadataBytes uint64

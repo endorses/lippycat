@@ -68,7 +68,8 @@ func TestDetectRTPRefreshesCallActivity(t *testing.T) {
 	t.Cleanup(p.Close)
 	p.AssociateEndpoint("active-call", "192.0.2.2:10000")
 
-	stale := time.Now().Add(-time.Hour)
+	// Activity refresh applies only before the inclusive expiry deadline.
+	stale := time.Now().Add(-time.Hour / 2)
 	p.mu.Lock()
 	p.calls["active-call"].lastUpdated = stale
 	p.calls["active-call"].info.LastUpdated = stale

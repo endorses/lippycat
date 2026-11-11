@@ -37,6 +37,7 @@ func (s *LocalSource) advanceSMSReplayObservation(info capture.PacketInfo) error
 		}
 	}
 	clock.Advance(info.ObservationTime)
+	s.advanceVoIPObservation(info.ObservationTime)
 	// Earlier parsing may have lazily created the default controller.
 	s.expireSMSCurrent()
 	return nil
@@ -73,8 +74,20 @@ func (s *LocalSource) finishSMSObservation() {
 	s.smsMu.Lock()
 	controller, clock := s.smsFlow, s.smsObservationClock
 	s.smsMu.Unlock()
-	if controller != nil {
+	if controller != nil || s.config.ProtocolMode == "voip" {
 		clock.Advance(at)
-		controller.ExpireCurrent()
+		s.advanceVoIPObservation(at)
+		if controller != nil {
+			controller.ExpireCurrent()
+		}
+	}
+}
+
+func (s *LocalSource) advanceVoIPObservation(at time.Time) {
+	s.mu.Lock()
+	processor := s.voipProcessor
+	s.mu.Unlock()
+	if processor != nil {
+		processor.AdvanceObservation(at)
 	}
 }

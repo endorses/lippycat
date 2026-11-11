@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	sharedsip "github.com/endorses/lippycat/internal/pkg/sip"
 	"github.com/endorses/lippycat/internal/pkg/sipflow"
@@ -68,7 +69,10 @@ func TestBufferRetentionSurvivesAnalysisCloseAndConcurrentBufferClose(t *testing
 
 func TestBufferRetentionExpiresPacketsBeforeStickySelection(t *testing.T) {
 	owner := sipretention.New(1<<20, 1<<20)
-	bm := NewBufferManager(-time.Second, 100)
+	at := time.Time{}
+	clock := observationclock.NewReplay()
+	clock.Advance(at)
+	bm := NewBufferManagerWithObservationClock(time.Second, 100, clock)
 	t.Cleanup(bm.Close)
 	require.NoError(t, bm.SetSIPRetention(owner))
 	packet := createUDPPacket(4000, 4001, []byte("media"))
@@ -82,12 +86,11 @@ func TestBufferRetentionExpiresPacketsBeforeStickySelection(t *testing.T) {
 	require.NoError(t, store.MarkSelectedRetained("expiry", lease))
 	lease.Release()
 	require.Positive(t, owner.Snapshot().PayloadBytes)
-	bm.cleanupOldBuffers()
+	bm.AdvanceObservation(at.Add(time.Second))
 	require.Zero(t, owner.Snapshot().PayloadBytes)
 	require.Positive(t, owner.Snapshot().MetadataBytes)
 	require.True(t, bm.IsCallMatched("expiry"))
-	bm.matchedTTL = -time.Second
-	bm.cleanupOldBuffers()
+	bm.AdvanceObservation(at.Add(bm.matchedTTL))
 	require.Zero(t, owner.Snapshot().MetadataBytes)
 }
 

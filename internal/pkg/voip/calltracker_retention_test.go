@@ -6,6 +6,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/sipretention"
 	"github.com/google/gopacket/layers"
@@ -97,13 +98,15 @@ func TestCallTrackerRetentionReleasesOnExpiryAndCapacityEviction(t *testing.T) {
 			config.SIPRetention = owner
 			config.MaxCalls = 1
 			config.CallExpirationTime = time.Minute
+			config.ObservationClock = observationclock.NewReplay()
+			config.ObservationClock.Advance(time.Unix(1000, 0))
 			tracker := NewCallTrackerWithConfig(config)
 			defer tracker.Shutdown()
 			call := tracker.GetOrCreateCall("first", layers.LinkTypeEthernet)
 			require.NotNil(t, call)
 			call.SetCallInfoState("INVITE")
 			if mode == "expiry" {
-				tracker.registry.Touch(call.CallID, time.Now().Add(-time.Hour))
+				tracker.AdvanceObservation(time.Unix(1000, 0).Add(time.Minute))
 				tracker.cleanupOldCalls()
 			} else {
 				require.NotNil(t, tracker.GetOrCreateCall("second", layers.LinkTypeEthernet))

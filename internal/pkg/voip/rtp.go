@@ -128,6 +128,7 @@ func (tracker *CallTracker) GetCallIDForPacket(packet gopacket.Packet) string {
 // ResolveMediaPacket attributes media only from exact IP:port endpoints. It
 // deliberately excludes the legacy port-only diagnostic fallback.
 func (tracker *CallTracker) ResolveMediaPacket(packet gopacket.Packet) callregistry.MediaResolution {
+	tracker.ExpireObservationCurrent()
 	network := packet.NetworkLayer()
 	udpLayer := packet.Layer(layers.LayerTypeUDP)
 	if udpLayer == nil || network == nil {
@@ -138,7 +139,9 @@ func (tracker *CallTracker) ResolveMediaPacket(packet gopacket.Packet) callregis
 	destination := net.JoinHostPort(network.NetworkFlow().Dst().String(), strconv.Itoa(int(udp.DstPort)))
 	resolution := tracker.registry.ResolveMediaEndpoints(source, destination)
 	if resolution.Status == callregistry.MediaResolved {
-		tracker.touchCall(resolution.CallID)
+		if !tracker.touchCall(resolution.CallID) {
+			return callregistry.MediaResolution{Status: callregistry.MediaUnresolved}
+		}
 	}
 	return resolution
 }

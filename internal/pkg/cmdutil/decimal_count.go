@@ -21,14 +21,24 @@ type CountSetting struct {
 }
 
 func (s CountSetting) Resolve(v *viper.Viper, flags *pflag.FlagSet) (int, error) {
+	value, _, err := s.ResolveWithSource(v, flags)
+	return value, err
+}
+
+// ResolveWithSource resolves the same semantic value and precedence as Resolve.
+// SourceViper preserves uncertainty for programmatic Viper defaults/overrides.
+func (s CountSetting) ResolveWithSource(v *viper.Viper, flags *pflag.FlagSet) (int, SettingSource, error) {
+	source := fallbackSettingSource(v, s.Key)
 	var raw any
 	if flags != nil && flags.Lookup(s.Flag) != nil && flags.Changed(s.Flag) {
+		source = SourceFlag
 		raw = flags.Lookup(s.Flag).Value.String()
 	} else if env, found := os.LookupEnv(s.Environment); s.Environment != "" && found {
+		source = SourceEnvironment
 		raw = env
 	} else {
 		if SelectedConfigExplicitlyNull(v, s.Key) {
-			return 0, s.invalid()
+			return 0, source, s.invalid()
 		}
 		// Viper treats a null leaf as missing, even when a bound flag has a
 		// default. Inspect a nested setting's containing object first.
@@ -36,20 +46,20 @@ func (s CountSetting) Resolve(v *viper.Viper, flags *pflag.FlagSet) (int, error)
 		if len(path) > 1 {
 			if section, ok := v.Get(strings.Join(path[:len(path)-1], ".")).(map[string]any); ok {
 				if value, present := section[path[len(path)-1]]; present && value == nil {
-					return 0, s.invalid()
+					return 0, source, s.invalid()
 				}
 			}
 		}
 		raw = v.Get(s.Key)
 		if raw == nil {
-			return s.Default, nil
+			return s.Default, SourceDefault, nil
 		}
 	}
 	value, err := parseDecimalCount(raw, s.Signed)
 	if err != nil {
-		return 0, s.invalid()
+		return 0, source, s.invalid()
 	}
-	return value, nil
+	return value, source, nil
 }
 
 func (s CountSetting) invalid() error {
@@ -118,14 +128,24 @@ type Uint64Setting struct {
 }
 
 func (s Uint64Setting) Resolve(v *viper.Viper, flags *pflag.FlagSet) (uint64, error) {
+	value, _, err := s.ResolveWithSource(v, flags)
+	return value, err
+}
+
+// ResolveWithSource resolves the same semantic value and precedence as Resolve.
+// SourceViper preserves uncertainty for programmatic Viper defaults/overrides.
+func (s Uint64Setting) ResolveWithSource(v *viper.Viper, flags *pflag.FlagSet) (uint64, SettingSource, error) {
+	source := fallbackSettingSource(v, s.Key)
 	var raw any
 	if flags != nil && flags.Lookup(s.Flag) != nil && flags.Changed(s.Flag) {
+		source = SourceFlag
 		raw = flags.Lookup(s.Flag).Value.String()
 	} else if env, found := os.LookupEnv(s.Environment); s.Environment != "" && found {
+		source = SourceEnvironment
 		raw = env
 	} else {
 		if SelectedConfigExplicitlyNull(v, s.Key) {
-			return 0, s.invalid()
+			return 0, source, s.invalid()
 		}
 		// A nested file value must retain its native type. Reading its root
 		// avoids a bound leaf's flag/default masking null or malformed objects,
@@ -136,14 +156,14 @@ func (s Uint64Setting) Resolve(v *viper.Viper, flags *pflag.FlagSet) (uint64, er
 			for _, part := range parts[1:] {
 				object, ok := value.(map[string]any)
 				if !ok {
-					return 0, s.invalid()
+					return 0, source, s.invalid()
 				}
 				value, ok = object[part]
 				if !ok {
 					break
 				}
 				if value == nil {
-					return 0, s.invalid()
+					return 0, source, s.invalid()
 				}
 			}
 			if value != nil {
@@ -154,14 +174,14 @@ func (s Uint64Setting) Resolve(v *viper.Viper, flags *pflag.FlagSet) (uint64, er
 			raw = v.Get(s.Key)
 		}
 		if raw == nil {
-			return s.Default, nil
+			return s.Default, SourceDefault, nil
 		}
 	}
 	value, err := parseDecimalUint64(raw)
 	if err != nil {
-		return 0, s.invalid()
+		return 0, source, s.invalid()
 	}
-	return value, nil
+	return value, source, nil
 }
 
 // Uint64CountError identifies a safe diagnostic without retaining the rejected

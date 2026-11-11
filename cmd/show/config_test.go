@@ -1,0 +1,343 @@
+//go:build cli || all
+
+package show
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/endorses/lippycat/internal/pkg/cmdutil"
+	"github.com/spf13/viper"
+	"github.com/stretchr/testify/require"
+)
+
+func isolatedShowConfig(t *testing.T) {
+	t.Helper()
+	viper.Reset()
+	t.Cleanup(viper.Reset)
+	for _, key := range []string{
+		"LIPPYCAT_HUNTER_CAPTURE_SNAPLEN", "LIPPYCAT_HUNTER_BUFFER_SIZE", "LIPPYCAT_HUNTER_SIP_BUFFER_SIZE",
+		"LIPPYCAT_HUNTER_BATCH_SIZE", "LIPPYCAT_HUNTER_BATCH_TIMEOUT_MS", "LIPPYCAT_HUNTER_BATCH_QUEUE_SIZE",
+		"LIPPYCAT_HUNTER_SLOW_INTERVAL_MS", "LIPPYCAT_PCAP_BUFFER_SIZE", "LIPPYCAT_HUNTER_DISK_BUFFER_MAX_MB",
+		"LIPPYCAT_PCAP_TIMEOUT_MS", "PCAP_TIMEOUT_MS", "LIPPYCAT_HUNTER_CAPTURE_PAYLOAD_BYTES",
+		"LIPPYCAT_HUNTER_FORWARDING_PAYLOAD_BYTES", "LIPPYCAT_HUNTER_DISK_BUFFER_ENABLED",
+	} {
+		if previous, found := os.LookupEnv(key); found {
+			require.NoError(t, os.Unsetenv(key))
+			t.Cleanup(func() { require.NoError(t, os.Setenv(key, previous)) })
+		}
+	}
+}
+
+type showResourceReport struct {
+	Version   int              `json:"version"`
+	Role      string           `json:"role"`
+	Source    string           `json:"source"`
+	Resources []map[string]any `json:"resources"`
+}
+
+func decodeShowResources(t *testing.T, stdout string) (showResourceReport, map[string]map[string]any) {
+	t.Helper()
+	var report showResourceReport
+	decoder := json.NewDecoder(strings.NewReader(stdout))
+	decoder.UseNumber()
+	require.NoError(t, decoder.Decode(&report))
+	var extra any
+	require.ErrorIs(t, decoder.Decode(&extra), io.EOF, "diagnostics must emit exactly one JSON document")
+	require.Equal(t, 1, report.Version)
+	require.Equal(t, "hunter", report.Role)
+	expected := map[string]bool{
+		"hunter.buffer_size": true, "hunter.sip_buffer_size": true, "hunter.batch_size": true,
+		"hunter.batch_timeout_ms": true, "hunter.batch_queue_size": true, "hunter.slow_interval_ms": true,
+		"hunter.capture.snaplen": true, "pcap_buffer_size": true, "pcap_timeout_ms": true,
+		"hunter.capture_payload_bytes": true, "hunter.forwarding_payload_bytes": true,
+		"hunter.disk_buffer.enabled": true, "hunter.disk_buffer.max_mb": true,
+	}
+	rows := make(map[string]map[string]any)
+	require.Len(t, report.Resources, len(expected))
+	for _, row := range report.Resources {
+		key, ok := row["key"].(string)
+		require.True(t, ok)
+		require.True(t, expected[key], "effective diagnostics must use the fixed resource allowlist")
+		require.NotContains(t, rows, key, "resource keys must be unique")
+		rows[key] = row
+		for _, required := range []string{"requested", "effective", "requested_unit", "unit", "scope", "status", "source"} {
+			require.Contains(t, row, required)
+		}
+		for _, field := range []string{"requested_unit", "unit", "scope", "status", "source"} {
+			require.NotEmpty(t, row[field])
+		}
+		for key := range row {
+			require.Contains(t, []string{"key", "requested", "effective", "requested_unit", "unit", "scope", "status", "source", "backend"}, key)
+		}
+	}
+	return report, rows
+}
+
+func TestShowConfigEffectiveResolvesSelectedLayersSentinelsAndUnits(t *testing.T) {
+	isolatedShowConfig(t)
+	diskPath := filepath.Join(t.TempDir(), "must-not-open")
+	loadShowConfig(t, "api_key: PRIVATE_EFFECTIVE_CREDENTIAL\nunknown_selector: PRIVATE_SELECTOR\npcap_buffer_size: -1\npcap_timeout_ms: 0\nhunter:\n  buffer_size: 11\n  sip_buffer_size: 0\n  batch_timeout_ms: 250\n  batch_queue_size: 0\n  slow_interval_ms: 120\n  capture:\n    snaplen: 1024\n  capture_payload_bytes: 65536\n  forwarding_payload_bytes: 131072\n  disk_buffer:\n    enabled: true\n    max_mb: 0\n    dir: "+diskPath+"\n")
+	t.Setenv("LIPPYCAT_HUNTER_BUFFER_SIZE", "42")
+	t.Setenv("LIPPYCAT_HUNTER_CAPTURE_PAYLOAD_BYTES", "262144")
+	viper.Set("unknown_runtime_object", make(chan string))
+	before := viper.AllSettings()
+	stdout, stderr, err := executeShowConfig(t, "--effective")
+	require.NoError(t, err)
+	require.Empty(t, stderr)
+	report, rows := decodeShowResources(t, stdout)
+	require.Equal(t, "live", report.Source)
+	for _, tc := range []struct{ key, requested, effective, requestedUnit, unit, source string }{
+		{"hunter.buffer_size", "42", "42", "packets", "packets", "environment"},
+		{"hunter.sip_buffer_size", "0", "42", "packets", "packets", "viper"},
+		{"hunter.batch_size", "64", "64", "packet_products", "packet_products", "default"},
+		{"hunter.batch_timeout_ms", "250", "250", "milliseconds", "milliseconds", "viper"},
+		{"hunter.batch_queue_size", "0", "1000", "batches", "batches", "viper"},
+		{"pcap_buffer_size", "-1", "16777216", "bytes", "bytes", "viper"},
+		{"pcap_timeout_ms", "0", "200", "milliseconds", "milliseconds", "viper"},
+		{"hunter.capture_payload_bytes", "262144", "262144", "bytes", "bytes", "environment"},
+		{"hunter.disk_buffer.max_mb", "0", "1073741824", "MiB", "bytes", "viper"},
+	} {
+		row := rows[tc.key]
+		require.Equal(t, json.Number(tc.requested), row["requested"], tc.key)
+		require.Equal(t, json.Number(tc.effective), row["effective"], tc.key)
+		require.Equal(t, tc.requestedUnit, row["requested_unit"], tc.key)
+		require.Equal(t, tc.unit, row["unit"], tc.key)
+		require.Equal(t, tc.source, row["source"], tc.key)
+		require.Equal(t, "active", row["status"], tc.key)
+	}
+	require.Equal(t, true, rows["hunter.disk_buffer.enabled"]["requested"])
+	for _, key := range []string{"hunter.capture.snaplen", "pcap_buffer_size", "pcap_timeout_ms"} {
+		require.Equal(t, map[string]any{"availability": "unavailable", "reason": "capture_not_started"}, rows[key]["backend"])
+	}
+	for _, secret := range []string{"PRIVATE_EFFECTIVE_CREDENTIAL", "PRIVATE_SELECTOR", diskPath, "api_key", "unknown_selector"} {
+		require.NotContains(t, stdout+stderr, secret)
+	}
+	_, err = os.Stat(diskPath)
+	require.ErrorIs(t, err, os.ErrNotExist)
+	require.Equal(t, before, viper.AllSettings(), "effective diagnostics cannot mutate global configuration or install resource bindings")
+	require.Equal(t, 0, viper.GetInt("hunter.sip_buffer_size"), "inherited effective capacity cannot overwrite the configured sentinel")
+}
+
+func TestShowConfigEffectiveEnvironmentOnlyValuesDoNotInstallGlobalBindings(t *testing.T) {
+	isolatedShowConfig(t)
+	viper.Set("ordinary", "visible")
+	t.Setenv("LIPPYCAT_PCAP_TIMEOUT_MS", "17")
+	t.Setenv("LIPPYCAT_HUNTER_CAPTURE_PAYLOAD_BYTES", "65537")
+	t.Setenv("LIPPYCAT_HUNTER_FORWARDING_PAYLOAD_BYTES", "131073")
+	before := viper.AllSettings()
+	stdout, stderr, err := executeShowConfig(t, "--effective")
+	require.NoError(t, err)
+	require.Empty(t, stderr)
+	_, rows := decodeShowResources(t, stdout)
+	for key, value := range map[string]string{"pcap_timeout_ms": "17", "hunter.capture_payload_bytes": "65537", "hunter.forwarding_payload_bytes": "131073"} {
+		require.Equal(t, json.Number(value), rows[key]["requested"], key)
+		require.Equal(t, json.Number(value), rows[key]["effective"], key)
+		require.Equal(t, "environment", rows[key]["source"], key)
+		require.Nil(t, viper.Get(key), "diagnostic-only environment selection cannot add bindings to global Viper")
+	}
+	require.Equal(t, before, viper.AllSettings())
+}
+
+func TestShowConfigEffectiveOfflineApplicabilityAndFreshFlags(t *testing.T) {
+	isolatedShowConfig(t)
+	stdout, stderr, err := executeShowConfig(t, "--effective", "--source", "offline")
+	require.NoError(t, err)
+	require.Empty(t, stderr)
+	report, rows := decodeShowResources(t, stdout)
+	require.Equal(t, "offline", report.Source)
+	for _, key := range []string{"hunter.capture.snaplen", "pcap_buffer_size", "pcap_timeout_ms"} {
+		require.Equal(t, "inapplicable", rows[key]["status"])
+		require.Nil(t, rows[key]["effective"])
+		require.Equal(t, map[string]any{"availability": "inapplicable", "reason": "offline_source"}, rows[key]["backend"])
+	}
+	require.Equal(t, "inactive", rows["hunter.disk_buffer.max_mb"]["status"], "disabled disk overflow has no active byte capacity")
+	require.Nil(t, rows["hunter.disk_buffer.max_mb"]["effective"])
+	require.Equal(t, "active", rows["hunter.buffer_size"]["status"])
+	require.Equal(t, "active", rows["hunter.capture_payload_bytes"]["status"])
+	stdout, stderr, err = executeShowConfig(t, "--effective")
+	require.NoError(t, err)
+	require.Empty(t, stderr)
+	report, _ = decodeShowResources(t, stdout)
+	require.Equal(t, "live", report.Source, "fresh commands must not inherit earlier diagnostic flags")
+}
+
+func TestShowConfigEffectiveValidationDoesNotEchoInvalidResourceOrSecrets(t *testing.T) {
+	isolatedShowConfig(t)
+	loadShowConfig(t, "api_key: PRIVATE_FAILURE_CREDENTIAL\nhunter:\n  batch_size: 12\n")
+	t.Setenv("LIPPYCAT_HUNTER_BATCH_SIZE", "PRIVATE_INVALID_RESOURCE")
+	stdout, stderr, err := executeShowConfig(t, "--effective")
+	require.Error(t, err)
+	require.Empty(t, stdout)
+	require.Contains(t, err.Error(), "hunter.batch_size")
+	require.NotContains(t, stderr+err.Error(), "PRIVATE_")
+}
+
+func TestShowConfigEffectiveMarksProgrammaticViperProvenanceAsUncertain(t *testing.T) {
+	isolatedShowConfig(t)
+	viper.SetDefault("hunter.batch_size", 73)
+	viper.Set("hunter.batch_queue_size", 7)
+	before := viper.AllSettings()
+	stdout, stderr, err := executeShowConfig(t, "--effective")
+	require.NoError(t, err)
+	require.Empty(t, stderr)
+	_, rows := decodeShowResources(t, stdout)
+	for key, value := range map[string]string{"hunter.batch_size": "73", "hunter.batch_queue_size": "7"} {
+		require.Equal(t, json.Number(value), rows[key]["requested"])
+		require.Equal(t, "viper", rows[key]["source"], "Viper cannot distinguish a programmatic default from override")
+	}
+	require.Equal(t, before, viper.AllSettings())
+}
+
+func TestShowConfigEffectiveFileAndProgrammaticOverrideCannotClaimFileProvenance(t *testing.T) {
+	isolatedShowConfig(t)
+	loadShowConfig(t, "hunter:\n  batch_size: 7\n  capture_payload_bytes: 65536\n")
+	viper.Set("hunter.batch_size", 99)
+	viper.Set("hunter.capture_payload_bytes", uint64(131072))
+	before := viper.AllSettings()
+	stdout, stderr, err := executeShowConfig(t, "--effective")
+	require.NoError(t, err)
+	require.Empty(t, stderr)
+	_, rows := decodeShowResources(t, stdout)
+	for key, value := range map[string]string{"hunter.batch_size": "99", "hunter.capture_payload_bytes": "131072"} {
+		require.Equal(t, json.Number(value), rows[key]["requested"], key)
+		require.Equal(t, json.Number(value), rows[key]["effective"], key)
+		require.Equal(t, "viper", rows[key]["source"], "file presence cannot prove that its value won over Viper.Set")
+	}
+	require.Equal(t, before, viper.AllSettings())
+}
+
+func TestShowConfigEffectivePreservesExactUint64ByteValues(t *testing.T) {
+	isolatedShowConfig(t)
+	const payload uint64 = 9007199254740993 // First integer above float64's exact range.
+	viper.Set("hunter.capture_payload_bytes", payload)
+	stdout, stderr, err := executeShowConfig(t, "--effective")
+	require.NoError(t, err)
+	require.Empty(t, stderr)
+	_, rows := decodeShowResources(t, stdout)
+	require.Equal(t, json.Number("9007199254740993"), rows["hunter.capture_payload_bytes"]["requested"])
+	require.Equal(t, json.Number("9007199254740993"), rows["hunter.capture_payload_bytes"]["effective"])
+	require.Equal(t, payload, viper.Get("hunter.capture_payload_bytes"))
+}
+
+func TestShowConfigEffectiveRejectsExplicitZeroAndNullPositiveResources(t *testing.T) {
+	for _, value := range []string{"0", "null"} {
+		t.Run(value, func(t *testing.T) {
+			isolatedShowConfig(t)
+			loadShowConfig(t, "api_key: PRIVATE_INVALID_FILE_CREDENTIAL\nhunter:\n  buffer_size: "+value+"\n")
+			stdout, stderr, err := executeShowConfig(t, "--effective")
+			require.ErrorContains(t, err, "hunter.buffer_size")
+			require.Empty(t, stdout)
+			require.NotContains(t, stderr+err.Error(), "PRIVATE_")
+		})
+	}
+}
+
+func executeShowConfig(t *testing.T, args ...string) (string, string, error) {
+	t.Helper()
+	command := newConfigCommand()
+	var stdout, stderr bytes.Buffer
+	command.SetOut(&stdout)
+	command.SetErr(&stderr)
+	command.SilenceUsage = true
+	command.SetArgs(args)
+	err := command.Execute()
+	return stdout.String(), stderr.String(), err
+}
+
+func loadShowConfig(t *testing.T, text string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	require.NoError(t, os.WriteFile(path, []byte(text), 0600))
+	require.NoError(t, cmdutil.LoadConfigFile(viper.GetViper(), path))
+	return path
+}
+
+func TestShowConfigDefaultRedactsSelectedFileAndEnvironmentWithoutMutation(t *testing.T) {
+	isolatedShowConfig(t)
+	const fileSecret = "PRIVATE_FILE_API_CREDENTIAL"
+	const envSecret = "PRIVATE_ENV_API_CREDENTIAL"
+	const keyPath = "keys/client.key"
+	loadShowConfig(t, "api_key: "+fileSecret+"\npassword: "+fileSecret+"\ntls_key: "+keyPath+"\nordinary:\n  name: visible\n  count: 7\n")
+	t.Setenv("LIPPYCAT_TEST_SHOW_API_KEY", envSecret)
+	require.NoError(t, viper.BindEnv("api_key", "LIPPYCAT_TEST_SHOW_API_KEY"))
+	require.Equal(t, envSecret, viper.GetString("api_key"))
+	before := viper.AllSettings()
+	stdout, stderr, err := executeShowConfig(t)
+	require.NoError(t, err)
+	require.Empty(t, stderr)
+	var settings map[string]any
+	require.NoError(t, json.Unmarshal([]byte(stdout), &settings), "JSON must use Cobra's output writer")
+	require.Equal(t, map[string]any{"name": "visible", "count": float64(7)}, settings["ordinary"])
+	for _, secret := range []string{fileSecret, envSecret} {
+		require.NotContains(t, stdout+stderr, secret)
+	}
+	require.Equal(t, before, viper.AllSettings())
+	require.Equal(t, envSecret, viper.GetString("api_key"))
+	require.Equal(t, keyPath, viper.GetString("tls_key"))
+	require.Equal(t, keyPath, settings["tls_key"], "a configured key-file path is configuration, not inline key material")
+}
+
+func TestShowConfigDefaultRedactsMalformedCredentialBeforeJSONEncoding(t *testing.T) {
+	isolatedShowConfig(t)
+	malformed := make(chan string)
+	viper.Set("api_key", malformed)
+	viper.Set("ordinary", "visible")
+	stdout, stderr, err := executeShowConfig(t)
+	require.NoError(t, err, "secret values must be redacted before the JSON encoder sees them")
+	require.Empty(t, stderr)
+	var settings map[string]any
+	require.NoError(t, json.Unmarshal([]byte(stdout), &settings))
+	require.Equal(t, "visible", settings["ordinary"])
+	require.Equal(t, malformed, viper.Get("api_key"), "redaction cannot replace the application's configured credential")
+}
+
+func TestShowConfigDefaultEncodingFailureUsesCobraErrorPath(t *testing.T) {
+	isolatedShowConfig(t)
+	viper.Set("ordinary", make(chan string))
+	stdout, _, err := executeShowConfig(t)
+	require.Error(t, err)
+	require.Empty(t, stdout, "JSON encoding failure must not emit a successful-looking result or fmt stdout error")
+}
+
+func TestShowConfigRejectsDiagnosticArgumentsWithoutEcho(t *testing.T) {
+	for _, args := range [][]string{
+		{"--effective", "--source", "PRIVATE_INVALID_SOURCE"},
+		{"--source", "PRIVATE_SOURCE_WITHOUT_EFFECTIVE"},
+		{"--source", "live"},
+		{"--effective", "--PRIVATE_UNKNOWN_FLAG=PRIVATE_FLAG_VALUE"},
+		{"--effective=PRIVATE_INVALID_BOOLEAN"},
+	} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			isolatedShowConfig(t)
+			stdout, stderr, err := executeShowConfig(t, args...)
+			require.Error(t, err)
+			require.Empty(t, stdout)
+			require.NotContains(t, stderr+err.Error(), "PRIVATE_")
+		})
+	}
+}
+
+type showConfigFailedWriter struct{ err error }
+
+func (w showConfigFailedWriter) Write([]byte) (int, error) { return 0, w.err }
+
+func TestShowConfigOutputFailureUsesRedactedCobraErrorPath(t *testing.T) {
+	isolatedShowConfig(t)
+	viper.Set("ordinary", "visible")
+	command := newConfigCommand()
+	var stderr bytes.Buffer
+	command.SetOut(showConfigFailedWriter{err: errors.New("PRIVATE_OUTPUT_WRITER_CAUSE")})
+	command.SetErr(&stderr)
+	command.SilenceUsage = true
+	command.SetArgs(nil)
+	err := command.Execute()
+	require.ErrorContains(t, err, "cannot write configuration diagnostics")
+	require.NotContains(t, stderr.String()+err.Error(), "PRIVATE_")
+}

@@ -209,15 +209,19 @@ lc show filter --id myfilter -P localhost:55555 --insecure
 
 ### Config
 
-Show local TCP SIP configuration (no processor connection required).
+`show config` prints a local JSON settings map with inline credentials replaced by `[REDACTED]`. API-key records and credential subtrees are redacted before serialization; key file paths and public key IDs remain visible. The live configuration is not changed.
 
 ```bash
-# Show local configuration
 lc show config
-
-# JSON output
-lc show config --json
+lc show config --effective --source live
+lc show config --effective --source offline
 ```
+
+`show config --effective --source live` prints version 1 diagnostics for common hunter resources: requested and effective values, their units, source, scope and applicability. Use `--source offline` for file capture. Disabled disk capacity is inactive, and live capture settings are inapplicable offline.
+
+The effective view uses the same strict common-resource resolver as hunter startup. It does not query a running hunter or open capture devices, stores or listeners. Backend measurements remain unavailable before capture starts. A `viper` source means the public configuration API cannot determine whether the selected value came from a file, a programmatic override or a registered default. Protocol-specific resources and other roles are outside this view.
+
+If configuration cannot be serialized safely, the command fails without printing its values.
 
 ## Connection Flags
 
@@ -264,7 +268,7 @@ lc show topology -P processor:55555 --tls-ca ca.crt > topology-$(date +%Y%m%d).j
 
 ## Error Handling
 
-Errors are output as JSON to stderr with appropriate exit codes:
+Remote command errors are output as JSON to stderr with appropriate exit codes:
 
 ```json
 { "error": "processor address is required", "code": "UNAVAILABLE" }

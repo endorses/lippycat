@@ -1,0 +1,195 @@
+// Package hunterconfig shares strict common hunter resource selection with
+// local diagnostics. It does not open capture, construct a hunter, or inspect
+// arbitrary configuration values for output.
+package hunterconfig
+
+import (
+	"fmt"
+	"math"
+	"os"
+	"time"
+	"unsafe"
+
+	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/capture/pcaptypes"
+	"github.com/endorses/lippycat/internal/pkg/cmdutil"
+	"github.com/endorses/lippycat/internal/pkg/payloadbudget"
+	"github.com/endorses/lippycat/internal/pkg/pipeline"
+	"github.com/spf13/pflag"
+	"github.com/spf13/viper"
+)
+
+var (
+	SnaplenSetting      = cmdutil.CountSetting{Key: "hunter.capture.snaplen", Flag: "snaplen", Environment: "LIPPYCAT_HUNTER_CAPTURE_SNAPLEN", Default: pcaptypes.DefaultPcapSnapshotLen}
+	BufferSetting       = cmdutil.CountSetting{Key: "hunter.buffer_size", Flag: "buffer-size", Environment: "LIPPYCAT_HUNTER_BUFFER_SIZE", Default: 10000}
+	SIPSetting          = cmdutil.CountSetting{Key: "hunter.sip_buffer_size", Flag: "sip-buffer-size", Environment: "LIPPYCAT_HUNTER_SIP_BUFFER_SIZE"}
+	BatchSetting        = cmdutil.CountSetting{Key: "hunter.batch_size", Flag: "batch-size", Environment: "LIPPYCAT_HUNTER_BATCH_SIZE", Default: 64}
+	BatchTimeoutSetting = cmdutil.CountSetting{Key: "hunter.batch_timeout_ms", Flag: "batch-timeout", Environment: "LIPPYCAT_HUNTER_BATCH_TIMEOUT_MS", Default: 100}
+	BatchQueueSetting   = cmdutil.CountSetting{Key: "hunter.batch_queue_size", Flag: "batch-queue-size", Environment: "LIPPYCAT_HUNTER_BATCH_QUEUE_SIZE", Default: 1000}
+	SlowIntervalSetting = cmdutil.CountSetting{Key: "hunter.slow_interval_ms", Flag: "slow-interval-ms", Environment: "LIPPYCAT_HUNTER_SLOW_INTERVAL_MS", Default: 100}
+	PCAPBufferSetting   = cmdutil.CountSetting{Key: "pcap_buffer_size", Flag: "pcap-buffer-size", Environment: "LIPPYCAT_PCAP_BUFFER_SIZE", Default: pcaptypes.DefaultPcapBufferSize, Signed: true}
+	DiskBufferSetting   = cmdutil.CountSetting{Key: "hunter.disk_buffer.max_mb", Flag: "disk-buffer-max-mb", Environment: "LIPPYCAT_HUNTER_DISK_BUFFER_MAX_MB", Default: 1024}
+)
+
+var ReadTimeoutSetting = cmdutil.CountSetting{Key: "pcap_timeout_ms", Environment: "LIPPYCAT_PCAP_TIMEOUT_MS", Default: pcaptypes.DefaultPcapReadTimeoutMS}
+
+const LegacyReadTimeoutEnvironment = "PCAP_TIMEOUT_MS"
+
+var CapturePayloadSetting = cmdutil.Uint64Setting{Key: "hunter.capture_payload_bytes", Environment: "LIPPYCAT_HUNTER_CAPTURE_PAYLOAD_BYTES", Default: capture.DefaultInputPayloadBytes}
+var ForwardingPayloadSetting = cmdutil.Uint64Setting{Key: "hunter.forwarding_payload_bytes", Environment: "LIPPYCAT_HUNTER_FORWARDING_PAYLOAD_BYTES", Default: payloadbudget.DefaultBytes}
+var DiskEnabledSetting = cmdutil.BoolSetting{Key: "hunter.disk_buffer.enabled", Flag: "disk-buffer", Environment: "LIPPYCAT_HUNTER_DISK_BUFFER_ENABLED"}
+
+// Resources retains selected semantic requests. Runtime inheritance and unit
+// conversion are projected separately by Report, never mistaken for measurement.
+type Resources struct {
+	BufferSize, SIPBufferSize, BatchSize, BatchQueueSize int
+	BatchTimeout, SlowInterval                           time.Duration
+	Snaplen, KernelBufferBytes, ReadTimeoutMS, DiskMaxMB int
+	CapturePayloadBytes, ForwardingPayloadBytes          uint64
+	DiskEnabled                                          bool
+	sources                                              map[string]cmdutil.SettingSource
+}
+
+func CountSettings() []cmdutil.CountSetting {
+	return []cmdutil.CountSetting{SnaplenSetting, BufferSetting, SIPSetting, BatchSetting, BatchTimeoutSetting, BatchQueueSetting, SlowIntervalSetting, PCAPBufferSetting, DiskBufferSetting}
+}
+func Bind(v *viper.Viper, flags *pflag.FlagSet) error {
+	for _, s := range CountSettings() {
+		if flags != nil && flags.Lookup(s.Flag) != nil {
+			if err := v.BindPFlag(s.Key, flags.Lookup(s.Flag)); err != nil {
+				return fmt.Errorf("bind resource flag %s: %w", s.Flag, err)
+			}
+		}
+		if err := v.BindEnv(s.Key, s.Environment); err != nil {
+			return fmt.Errorf("bind resource environment %s: %w", s.Environment, err)
+		}
+	}
+	return nil
+}
+
+// ResolveCounts is the startup count projection. Dedicated payload/timeout
+// helpers remain separate to preserve existing startup validation order.
+func ResolveCounts(v *viper.Viper, flags *pflag.FlagSet) (Resources, error) {
+	r := Resources{sources: make(map[string]cmdutil.SettingSource)}
+	for _, f := range []struct {
+		s        cmdutil.CountSetting
+		p        *int
+		positive bool
+	}{
+		{BufferSetting, &r.BufferSize, true}, {SIPSetting, &r.SIPBufferSize, false}, {BatchSetting, &r.BatchSize, true}, {BatchQueueSetting, &r.BatchQueueSize, false},
+		{SnaplenSetting, &r.Snaplen, true}, {PCAPBufferSetting, &r.KernelBufferBytes, false}, {DiskBufferSetting, &r.DiskMaxMB, false},
+	} {
+		value, source, err := f.s.ResolveWithSource(v, flags)
+		if err != nil {
+			return Resources{}, err
+		}
+		if f.positive && value == 0 {
+			return Resources{}, fmt.Errorf("%s must be positive", f.s.Key)
+		}
+		*f.p = value
+		r.sources[f.s.Key] = source
+	}
+	for _, f := range []struct {
+		s cmdutil.CountSetting
+		p *time.Duration
+	}{{BatchTimeoutSetting, &r.BatchTimeout}, {SlowIntervalSetting, &r.SlowInterval}} {
+		value, source, err := f.s.ResolveWithSource(v, flags)
+		if err != nil {
+			return Resources{}, err
+		}
+		if value == 0 || int64(value) > math.MaxInt64/int64(time.Millisecond) {
+			return Resources{}, fmt.Errorf("%s must be positive milliseconds representable as a duration", f.s.Key)
+		}
+		*f.p = time.Duration(value) * time.Millisecond
+		r.sources[f.s.Key] = source
+	}
+	if err := pcaptypes.ValidateSnaplen(r.Snaplen); err != nil {
+		return Resources{}, fmt.Errorf("%s: %w", SnaplenSetting.Key, err)
+	}
+	if r.KernelBufferBytes > math.MaxInt32 {
+		return Resources{}, fmt.Errorf("pcap_buffer_size exceeds the libpcap signed 32-bit byte range")
+	}
+	if uint64(r.DiskMaxMB) > math.MaxUint64/(1024*1024) {
+		return Resources{}, fmt.Errorf("hunter.disk_buffer.max_mb overflows byte capacity")
+	}
+	maximum := int(^uint(0) >> 1)
+	sip := r.SIPBufferSize
+	if sip == 0 {
+		sip = r.BufferSize
+	}
+	queue := r.BatchQueueSize
+	if queue == 0 {
+		queue = 1000
+	}
+	if r.BufferSize > maximum/2 || sip > maximum-2*r.BufferSize {
+		return Resources{}, fmt.Errorf("hunter packet buffer aggregate capacity overflows int")
+	}
+	for _, f := range []struct {
+		key   string
+		count int
+		size  uintptr
+	}{{BufferSetting.Key, r.BufferSize, unsafe.Sizeof(capture.PacketInfo{})}, {SIPSetting.Key, sip, unsafe.Sizeof(capture.PacketInfo{})}, {BatchSetting.Key, r.BatchSize, unsafe.Sizeof((*pipeline.PacketEnvelope)(nil))}, {BatchQueueSetting.Key, queue, unsafe.Sizeof((*pipeline.PacketBatch)(nil))}} {
+		if f.count > maximum/int(f.size) {
+			return Resources{}, fmt.Errorf("%s allocation size overflows int", f.key)
+		}
+	}
+	if queue > maximum/r.BatchSize {
+		return Resources{}, fmt.Errorf("hunter queued packet capacity overflows int")
+	}
+	return r, nil
+}
+func ResolveReadTimeout(v *viper.Viper) (int, cmdutil.SettingSource, error) {
+	s := ReadTimeoutSetting
+	if _, present := os.LookupEnv(s.Environment); !present {
+		if _, legacy := os.LookupEnv(LegacyReadTimeoutEnvironment); legacy {
+			s.Environment = LegacyReadTimeoutEnvironment
+		}
+	}
+	value, source, err := s.ResolveWithSource(v, nil)
+	if err != nil {
+		return 0, source, err
+	}
+	if _, err = pcaptypes.ResolveReadTimeout(value); err != nil {
+		return 0, source, err
+	}
+	return value, source, nil
+}
+func resolvePayload(v *viper.Viper, s cmdutil.Uint64Setting, description string) (uint64, cmdutil.SettingSource, error) {
+	value, source, err := s.ResolveWithSource(v, nil)
+	if err != nil {
+		return 0, source, err
+	}
+	if value == 0 {
+		return 0, source, fmt.Errorf("%s must be positive %s bytes", s.Key, description)
+	}
+	return value, source, nil
+}
+func ResolveCapturePayload(v *viper.Viper) (uint64, cmdutil.SettingSource, error) {
+	return resolvePayload(v, CapturePayloadSetting, "retained input")
+}
+func ResolveForwardingPayload(v *viper.Viper) (uint64, cmdutil.SettingSource, error) {
+	return resolvePayload(v, ForwardingPayloadSetting, "retained queue payload")
+}
+func Resolve(v *viper.Viper, flags *pflag.FlagSet) (Resources, error) {
+	r, err := ResolveCounts(v, flags)
+	if err != nil {
+		return Resources{}, err
+	}
+	r.ReadTimeoutMS, r.sources[ReadTimeoutSetting.Key], err = ResolveReadTimeout(v)
+	if err != nil {
+		return Resources{}, err
+	}
+	r.CapturePayloadBytes, r.sources[CapturePayloadSetting.Key], err = ResolveCapturePayload(v)
+	if err != nil {
+		return Resources{}, err
+	}
+	r.ForwardingPayloadBytes, r.sources[ForwardingPayloadSetting.Key], err = ResolveForwardingPayload(v)
+	if err != nil {
+		return Resources{}, err
+	}
+	r.DiskEnabled, r.sources[DiskEnabledSetting.Key], err = DiskEnabledSetting.ResolveWithSource(v, flags)
+	if err != nil {
+		return Resources{}, err
+	}
+	return r, nil
+}

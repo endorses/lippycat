@@ -8642,3 +8642,73 @@ isolate the two unrelated local event-schema drafts, which remain untouched.
 CUDA execution was unavailable. No manual content, dependencies, wire formats,
 storage formats, flags or operational defaults changed. Checklist totals remain
 178 checked and 125 open.
+
+
+### Safe local configuration diagnostics compatibility decision
+
+Keep default `show config` output as a JSON settings map, replacing known inline
+credential subtrees with `[REDACTED]` before formatting and leaving the live Viper
+owner unchanged. Unsupported or cyclic diagnostic values return a generic error
+without invoking arbitrary formatters or echoing values. Key file paths and
+public key IDs remain useful non-secret diagnostics. No credential prefix is
+published.
+
+Add opt-in `show config --effective --source live|offline` for a versioned,
+whitelisted common hunter resource report. Share its setting catalog and strict
+resolution with hunter startup, preserving current precedence, sentinels and
+validation. Requested values retain their source units; effective values declare
+resolved units, scope and active/inactive/inapplicable status. Capture backend
+measurements remain explicitly unavailable before activation. A fallback Viper
+value whose origin cannot be distinguished through the public API is labeled
+`viper`, rather than guessed to be a file value or default. This view is local
+configuration resolution, not a query of a running hunter. Protocol-specific
+resources, other roles and backend measurements keep the broad diagnostics row
+open. No capture/store/listener is initialized by either view, and no runtime
+setting, wire format, storage format or resource default changes.
+
+
+### Local resource diagnostics and credential redaction increment
+
+Default local configuration output retains its JSON settings-map shape while
+redacting inline API keys, credential leaves and malformed credential containers
+before serialization. Detached snapshots preserve the live owner and mutable
+backing, reject cycles/custom encoders and return value-free errors. Key paths,
+public key IDs and benign similarly named settings remain visible. Cobra output
+and error handling now report failures rather than printing errors as successful
+configuration output.
+
+The opt-in effective view projects 13 common hunter resource rows from a shared,
+untagged catalog and strict selectors also used by startup. Requested units stay
+separate from converted effective units. SIP queue inheritance, batch-queue zero,
+kernel-buffer sentinels, read-timeout zero and disk byte defaults follow existing
+owners. Disabled disk capacity is inactive; live backend settings are inapplicable
+for offline sources. Backend measurements remain unavailable before activation.
+Exact uint64 values are preserved. Explicit flag/environment origins are known;
+ambiguous numeric Viper/file/default fallthrough is labeled `viper`, including
+programmatic overrides atop file values. Only an actually consumed immutable
+boolean file snapshot earns definite configuration provenance. Resolution neither
+binds new environment keys nor mutates settings, opens capture or creates stores.
+
+New shared/resolver and CLI-only/full show tests pass repeated race checks,
+including malformed credentials, rejected formatters, selected overrides, exact
+integers, sentinels, applicability and immutable diagnostics. The full hunter
+command suite passes in a fresh process. Repeating that entire suite inside one
+process exposes existing tests that reset global Viper without recreating
+init-time flag bindings; that optional repeated suite is not claimed qualified
+and no unrelated binding-test refactor is included. Real CLI-only binary smoke
+checks pass for default, live and offline views with a synthetic selected file:
+each prints one JSON document, redacts both credential forms and preserves the
+expected queue inheritance. Manual checks and all editions build with all 6,330
+current messages translated in each Catalan and German catalog; both affected
+rendered chapters were reviewed in every edition. Protocol-specific resources,
+other roles and runtime backend measurements keep the broad diagnostics row open.
+
+
+Final repository qualification: `make test build-matrix verify-no-li` passes
+with the corrected provenance expectations, including full integration and LI
+tests, every supported non-CUDA binary, compile-test partitions, vet and non-LI
+exclusion against the LI reference. CLI-only real-command smoke checks and both
+CLI/full show race suites pass after the final provenance change. Validation uses
+HEAD overlays for unrelated local event-schema drafts, which remain untouched.
+CUDA execution was unavailable. No dependencies, capture defaults, wire formats
+or storage formats changed. Checklist totals remain 178 checked and 125 open.

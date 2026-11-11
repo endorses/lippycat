@@ -36,7 +36,8 @@ All use:
 
 ### Local Commands
 
-- `show config` - Displays local TCP SIP configuration from `internal/pkg/voip`
+- `show config` - Displays a detached, redacted JSON settings map through `internal/pkg/configdiag`.
+- `show config --effective --source live|offline` - Reports common hunter resources through the untagged `internal/pkg/hunterconfig` resolver shared with startup. It never activates capture or queries a running hunter; backend measurements remain unavailable.
 
 ## Integration Pattern
 

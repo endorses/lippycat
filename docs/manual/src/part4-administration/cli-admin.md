@@ -280,13 +280,19 @@ lc show filter --id myfilter -P processor:55555 --tls-ca ca.crt
 
 ### `show config` {#show-config}
 
-Display local configuration as JSON. This is the only `show` subcommand that doesn't require a processor connection:
+`show config` prints a local JSON settings map with inline credentials replaced by `[REDACTED]`. API-key records and credential subtrees are redacted before serialization; key file paths and public key IDs remain visible. The live configuration is not changed.
 
 <!-- i18n:skip -->
 
 ```bash
 lc show config
 ```
+
+`show config --effective --source live` prints version 1 diagnostics for common hunter resources: requested and effective values, their units, source, scope and applicability. Use `--source offline` for file capture. Disabled disk capacity is inactive, and live capture settings are inapplicable offline.
+
+The effective view uses the same strict common-resource resolver as hunter startup. It does not query a running hunter or open capture devices, stores or listeners. Backend measurements remain unavailable before capture starts. A `viper` source means the public configuration API cannot determine whether the selected value came from a file, a programmatic override or a registered default. Protocol-specific resources and other roles are outside this view.
+
+If configuration cannot be serialized safely, the command fails without printing its values.
 
 ## Listing with `lc list` {#listing-with-lc-list}
 

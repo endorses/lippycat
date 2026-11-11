@@ -1,0 +1,157 @@
+package hunterconfig
+
+import (
+	"encoding/json"
+	"math"
+	"os"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/endorses/lippycat/internal/pkg/cmdutil"
+	"github.com/spf13/viper"
+	"github.com/stretchr/testify/require"
+)
+
+func resourcesViper(t *testing.T) *viper.Viper {
+	t.Helper()
+	v := viper.New()
+	v.SetConfigType("yaml")
+	for _, s := range append(CountSettings(), ReadTimeoutSetting) {
+		if s.Environment != "" {
+			t.Setenv(s.Environment, "")
+			require.NoError(t, os.Unsetenv(s.Environment))
+		}
+	}
+	for _, e := range []string{CapturePayloadSetting.Environment, ForwardingPayloadSetting.Environment, DiskEnabledSetting.Environment, LegacyReadTimeoutEnvironment} {
+		t.Setenv(e, "")
+		require.NoError(t, os.Unsetenv(e))
+	}
+	return v
+}
+func reportResource(t *testing.T, r Report, key string) Resource {
+	t.Helper()
+	for _, entry := range r.Resources {
+		if entry.Key == key {
+			return entry
+		}
+	}
+	t.Fatalf("missing %s", key)
+	return Resource{}
+}
+func TestCommonResourceReportDefaultsAndInheritedRequests(t *testing.T) {
+	v := resourcesViper(t)
+	require.NoError(t, v.ReadConfig(strings.NewReader("hunter:\n  sip_buffer_size: 0\n  batch_queue_size: 0\n  disk_buffer:\n    enabled: true\n    max_mb: 0\npcap_buffer_size: -7\npcap_timeout_ms: 0\n")))
+	resolved, err := Resolve(v, nil)
+	require.NoError(t, err)
+	report, err := resolved.Report("live")
+	require.NoError(t, err)
+	require.Equal(t, 1, report.Version)
+	require.Equal(t, "hunter", report.Role)
+	require.Len(t, report.Resources, 13)
+	sip := reportResource(t, report, SIPSetting.Key)
+	require.Equal(t, 0, sip.Requested)
+	require.Equal(t, 10000, sip.Effective)
+	require.Equal(t, cmdutil.SourceViper, sip.Source)
+	queue := reportResource(t, report, BatchQueueSetting.Key)
+	require.Equal(t, 0, queue.Requested)
+	require.Equal(t, 1000, queue.Effective)
+	kernel := reportResource(t, report, PCAPBufferSetting.Key)
+	require.Equal(t, -7, kernel.Requested)
+	require.Equal(t, 16<<20, kernel.Effective)
+	require.Equal(t, "unavailable", kernel.Backend.Availability)
+	timeout := reportResource(t, report, ReadTimeoutSetting.Key)
+	require.Equal(t, 0, timeout.Requested)
+	require.Equal(t, int64(200), timeout.Effective)
+	disk := reportResource(t, report, DiskBufferSetting.Key)
+	require.Equal(t, 0, disk.Requested)
+	require.Equal(t, uint64(1<<30), disk.Effective)
+	require.Equal(t, "MiB", disk.RequestedUnit)
+	require.Equal(t, "bytes", disk.Unit)
+	require.Equal(t, cmdutil.SourceDefault, reportResource(t, report, BatchSetting.Key).Source)
+}
+func TestCommonResourceReportOfflineAndDisabledScope(t *testing.T) {
+	v := resourcesViper(t)
+	r, err := Resolve(v, nil)
+	require.NoError(t, err)
+	report, err := r.Report("offline")
+	require.NoError(t, err)
+	for _, key := range []string{SnaplenSetting.Key, PCAPBufferSetting.Key, ReadTimeoutSetting.Key} {
+		entry := reportResource(t, report, key)
+		require.Equal(t, "inapplicable", entry.Status)
+		require.Nil(t, entry.Effective)
+	}
+	require.Equal(t, "inactive", reportResource(t, report, DiskBufferSetting.Key).Status)
+	require.Nil(t, reportResource(t, report, DiskBufferSetting.Key).Effective)
+	require.Equal(t, "active", reportResource(t, report, CapturePayloadSetting.Key).Status)
+	_, err = r.Report("remote")
+	require.Error(t, err)
+}
+func TestCommonResourceReportOnlyExposesWhitelistedSemanticValues(t *testing.T) {
+	v := resourcesViper(t)
+	require.NoError(t, v.ReadConfig(strings.NewReader("hunter:\n  api_key: credential-never-print\n  unknown:\n    password: secret-never-print\n  disk_buffer:\n    enabled: true\n    max_mb: 3\n  batch_size: 31\n")))
+	t.Setenv(BatchSetting.Environment, "41")
+	r, err := Resolve(v, nil)
+	require.NoError(t, err)
+	report, err := r.Report("live")
+	require.NoError(t, err)
+	require.Equal(t, 41, reportResource(t, report, BatchSetting.Key).Requested)
+	require.Equal(t, cmdutil.SourceEnvironment, reportResource(t, report, BatchSetting.Key).Source)
+	require.Equal(t, uint64(3<<20), reportResource(t, report, DiskBufferSetting.Key).Effective)
+	encoded, err := json.Marshal(report)
+	require.NoError(t, err)
+	for _, s := range []string{"api_key", "password", "unknown", "credential-never-print", "secret-never-print"} {
+		require.NotContains(t, string(encoded), s)
+	}
+}
+func TestCommonResourcesRejectUnsafeArithmeticAndMalformedRequests(t *testing.T) {
+	for _, tt := range []struct{ key, value string }{{BatchSetting.Key, "0"}, {BufferSetting.Key, "true"}, {BatchTimeoutSetting.Key, "0"}, {BatchSetting.Key, strconv.Itoa(int(^uint(0) >> 1))}, {PCAPBufferSetting.Key, strconv.FormatInt(math.MaxInt32+1, 10)}, {CapturePayloadSetting.Key, "0"}, {ForwardingPayloadSetting.Key, "1.5"}, {ReadTimeoutSetting.Key, "-1"}, {DiskEnabledSetting.Key, "1"}} {
+		t.Run(tt.key, func(t *testing.T) {
+			v := resourcesViper(t)
+			v.Set(tt.key, tt.value)
+			_, err := Resolve(v, nil)
+			require.Error(t, err)
+		})
+	}
+}
+func TestCommonReadTimeoutPreservesLegacyEnvironmentPrecedence(t *testing.T) {
+	v := resourcesViper(t)
+	t.Setenv(LegacyReadTimeoutEnvironment, "350")
+	r, err := Resolve(v, nil)
+	require.NoError(t, err)
+	require.Equal(t, 350, r.ReadTimeoutMS)
+	t.Setenv(ReadTimeoutSetting.Environment, "0")
+	r, err = Resolve(v, nil)
+	require.NoError(t, err)
+	report, err := r.Report("live")
+	require.NoError(t, err)
+	entry := reportResource(t, report, ReadTimeoutSetting.Key)
+	require.Equal(t, 0, entry.Requested)
+	require.Equal(t, int64(200), entry.Effective)
+	require.Equal(t, cmdutil.SourceEnvironment, entry.Source)
+}
+
+func TestResourceDiagnosticsDoNotMutateViperBindingsOrSettings(t *testing.T) {
+	v := resourcesViper(t)
+	v.SetDefault(ReadTimeoutSetting.Key, 200)
+	before := v.AllSettings()
+	t.Setenv(ReadTimeoutSetting.Environment, "350")
+	t.Setenv(CapturePayloadSetting.Environment, "12345")
+	t.Setenv(ForwardingPayloadSetting.Environment, "23456")
+	t.Setenv(BatchSetting.Environment, "41")
+	r, err := Resolve(v, nil)
+	require.NoError(t, err)
+	require.Equal(t, 350, r.ReadTimeoutMS)
+	_, err = r.Report("live")
+	require.NoError(t, err)
+	require.Equal(t, before, v.AllSettings())
+	require.Equal(t, 200, v.GetInt(ReadTimeoutSetting.Key))
+	require.False(t, v.IsSet(CapturePayloadSetting.Key))
+	require.False(t, v.IsSet(ForwardingPayloadSetting.Key))
+	require.False(t, v.IsSet(BatchSetting.Key))
+	t.Setenv(CapturePayloadSetting.Environment, "credential-not-a-count")
+	_, err = Resolve(v, nil)
+	require.Error(t, err)
+	require.NotContains(t, err.Error(), "credential-not-a-count")
+	require.Equal(t, before, v.AllSettings())
+}

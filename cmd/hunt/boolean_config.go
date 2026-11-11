@@ -10,6 +10,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
 	"github.com/endorses/lippycat/internal/pkg/hunter"
+	"github.com/endorses/lippycat/internal/pkg/hunterconfig"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
 )
@@ -18,7 +19,7 @@ var (
 	promiscSetting       = cmdutil.BoolSetting{Key: "promiscuous", Flag: "promisc", Environment: "LIPPYCAT_PROMISCUOUS"}
 	espNullSetting       = cmdutil.BoolSetting{Key: "esp_null", Flag: "esp-null", Environment: "LIPPYCAT_ESP_NULL"}
 	espHeuristicSetting  = cmdutil.BoolSetting{Key: "esp_heuristic", Flag: "esp-heuristic", Environment: "LIPPYCAT_ESP_HEURISTIC"}
-	diskEnabledSetting   = cmdutil.BoolSetting{Key: "hunter.disk_buffer.enabled", Flag: "disk-buffer", Environment: "LIPPYCAT_HUNTER_DISK_BUFFER_ENABLED"}
+	diskEnabledSetting   = hunterconfig.DiskEnabledSetting
 	eventFallbackSetting = cmdutil.BoolSetting{Key: "hunter.events.fallback_to_packets", Flag: "event-fallback-to-packets", Environment: "LIPPYCAT_HUNTER_EVENTS_FALLBACK_TO_PACKETS"}
 	debugAccessSetting   = cmdutil.BoolSetting{Key: "hunter.debug_allow_non_loopback", Flag: "debug-allow-non-loopback", Environment: "LIPPYCAT_HUNTER_DEBUG_ALLOW_NON_LOOPBACK"}
 	dnsNoticesSetting    = cmdutil.BoolSetting{Key: "events.dns.notices", Flag: "dns-notices", Environment: "LIPPYCAT_EVENTS_DNS_NOTICES"}

@@ -83,41 +83,56 @@ func parseSecurityBool(raw any) securityBoolState {
 }
 
 func (s SecurityBoolSetting) Resolve(v *viper.Viper, flags *pflag.FlagSet) (bool, error) {
-	file, present := selectedSecurityBool(v, s.Key)
-	legacy, legacyPresent := selectedSecurityBool(v, s.LegacyFileKey)
+	value, _, err := s.ResolveWithSource(v, flags)
+	return value, err
+}
+
+// ResolveWithSource preserves the authoritative boolean/alias validation path.
+func (s SecurityBoolSetting) ResolveWithSource(v *viper.Viper, flags *pflag.FlagSet) (bool, SettingSource, error) {
+	source := fallbackSettingSource(v, s.Key)
+	file, present, fileSource := selectedSecurityBoolWithSource(v, s.Key)
+	legacy, legacyPresent, legacySource := selectedSecurityBoolWithSource(v, s.LegacyFileKey)
 	if present && legacyPresent && file.valid && legacy.valid && file.value != legacy.value {
-		return false, fmt.Errorf("%s conflicts with %s in configuration file", s.Key, s.LegacyFileKey)
+		return false, source, fmt.Errorf("%s conflicts with %s in configuration file", s.Key, s.LegacyFileKey)
 	}
 	var state securityBoolState
 	switch {
 	case flags != nil && flags.Lookup(s.Flag) != nil && flags.Changed(s.Flag):
+		source = SourceFlag
 		state = parseSecurityBool(flags.Lookup(s.Flag).Value.String())
 	default:
 		if env, found := os.LookupEnv(s.Environment); s.Environment != "" && found {
+			source = SourceEnvironment
 			state = parseSecurityBool(env)
 		} else if present {
+			source = fileSource
 			state = file
 			if legacyPresent && !legacy.valid {
-				return false, &securityBoolError{key: s.LegacyFileKey}
+				return false, source, &securityBoolError{key: s.LegacyFileKey}
 			}
 		} else if legacyPresent {
+			source = legacySource
 			state = legacy
 		} else if raw := v.Get(s.Key); raw != nil {
 			// Preserve direct/programmatic Viper users without a loaded file.
 			state = parseSecurityBool(raw)
 		} else {
-			return s.Default, nil
+			return s.Default, SourceDefault, nil
 		}
 	}
 	if !state.valid {
-		return false, &securityBoolError{key: s.Key}
+		return false, source, &securityBoolError{key: s.Key}
 	}
-	return state.value, nil
+	return state.value, source, nil
 }
 
 func selectedSecurityBool(v *viper.Viper, key string) (securityBoolState, bool) {
+	state, present, _ := selectedSecurityBoolWithSource(v, key)
+	return state, present
+}
+func selectedSecurityBoolWithSource(v *viper.Viper, key string) (securityBoolState, bool, SettingSource) {
 	if key == "" {
-		return securityBoolState{}, false
+		return securityBoolState{}, false, SourceViper
 	}
 	selectedConfigSources.Lock()
 	source, found := selectedConfigSources.byOwner[weak.Make(v)]
@@ -125,11 +140,11 @@ func selectedSecurityBool(v *viper.Viper, key string) (securityBoolState, bool) 
 	runtime.KeepAlive(v)
 	if found && source.path == v.ConfigFileUsed() {
 		if state, present := source.securityBools[key]; present {
-			return state, true
+			return state, true, SourceConfiguration
 		}
 	}
 	if SelectedConfigExplicitlyNull(v, key) {
-		return securityBoolState{}, true
+		return securityBoolState{}, true, SourceViper
 	}
 	// Direct ReadConfig callers have no selected snapshot. Read an object's
 	// file leaf without allowing a bound leaf flag/environment to change the
@@ -140,19 +155,19 @@ func selectedSecurityBool(v *viper.Viper, key string) (securityBoolState, bool) 
 		for _, part := range parts[1:] {
 			object, ok := value.(map[string]any)
 			if !ok {
-				return securityBoolState{}, true
+				return securityBoolState{}, true, SourceViper
 			}
 			value, ok = object[part]
 			if !ok {
-				return securityBoolState{}, false
+				return securityBoolState{}, false, SourceViper
 			}
 		}
-		return parseSecurityBool(value), true
+		return parseSecurityBool(value), true, SourceViper
 	}
 	if v.InConfig(key) {
-		return parseSecurityBool(v.Get(key)), true
+		return parseSecurityBool(v.Get(key)), true, SourceViper
 	}
-	return securityBoolState{}, false
+	return securityBoolState{}, false, SourceViper
 }
 
 // Only parsed states for this fixed set of security and hunter boolean leaves

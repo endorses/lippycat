@@ -18,6 +18,11 @@ func (s BoolSetting) Resolve(v *viper.Viper, flags *pflag.FlagSet) (bool, error)
 	return (SecurityBoolSetting{Key: s.Key, Flag: s.Flag, Environment: s.Environment, Default: s.Default}).Resolve(v, flags)
 }
 
+// ResolveWithSource returns the same strict boolean with its selected source.
+func (s BoolSetting) ResolveWithSource(v *viper.Viper, flags *pflag.FlagSet) (bool, SettingSource, error) {
+	return (SecurityBoolSetting{Key: s.Key, Flag: s.Flag, Environment: s.Environment, Default: s.Default}).ResolveWithSource(v, flags)
+}
+
 // RegisterBoolFlag preserves the bool/GetBool and bare-flag contracts, including
 // a true default, while rejecting numeric or abbreviated boolean spellings.
 // InstallSecurityFlagErrors also sanitizes errors from these flags.

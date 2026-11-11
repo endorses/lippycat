@@ -271,6 +271,33 @@ func waitVoIPReplayStartup(ctx context.Context, delay time.Duration) error {
 }
 
 func runVoipPass(ctx context.Context, ch <-chan capture.PacketInfo, config *Config, callOutput CallOutput, packetOutputs *pipeline.PacketFanout, isOffline bool) (runErr error) {
+	ownedConfig := WithSIPRetention(*config)
+	config = &ownedConfig
+	var retentionMu sync.Mutex
+	var retentionErr error
+	previousError := config.OnSIPRetentionError
+	config.OnSIPRetentionError = func(err error) {
+		retentionMu.Lock()
+		first := retentionErr == nil && err != nil
+		if first {
+			retentionErr = err
+		}
+		retentionMu.Unlock()
+		if first {
+			logger.Warn("SIP capture retention refused", "error", err)
+			if previousError != nil {
+				previousError(err)
+			}
+		}
+	}
+	defer func() {
+		if isOffline {
+			retentionMu.Lock()
+			runErr = errors.Join(runErr, retentionErr)
+			retentionMu.Unlock()
+		}
+	}()
+
 	tracker := NewCallTrackerWithOutput(config, callOutput)
 	defer tracker.Shutdown()
 	bufferManager := NewBufferManager(5*time.Second, 200)
@@ -279,6 +306,12 @@ func runVoipPass(ctx context.Context, ch <-chan capture.PacketInfo, config *Conf
 
 	// Create handler for local file writing
 	handler := newLocalFileHandlerWithOutputs(tracker, bufferManager, packetOutputs)
+	if err := handler.SetSIPRetention(config.SIPRetention); err != nil {
+		return err
+	}
+	if err := handler.SetSIPRetentionErrorHandler(config.OnSIPRetentionError); err != nil {
+		return err
+	}
 	streamFactory := NewSipStreamFactoryWithConfig(ctx, handler, *tracker.config, tracker.IsCallActive)
 	if isOffline {
 		streamFactory = &replaySIPStreamFactory{sipStreamFactory: streamFactory.(*sipStreamFactory), ctx: ctx}

@@ -121,6 +121,9 @@ func registerDefaultSignatures(d *Detector) *Detector {
 	if err != nil {
 		panic(err)
 	}
+	if d.shared != nil {
+		sip.SetEntryBudget(d.shared.pairs)
+	}
 	d.RegisterSignature(sip)                    // Priority 150
 	d.RegisterSignature(voip.NewRTPSignature()) // Priority 140
 

@@ -16,8 +16,10 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/callregistry"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	sharedsip "github.com/endorses/lippycat/internal/pkg/sip"
+	"github.com/endorses/lippycat/internal/pkg/sipretention"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
+	"unsafe"
 )
 
 const (
@@ -34,13 +36,15 @@ var (
 // CallInfo contains registry state for a VoIP call. Output resources are owned
 // by the CallOutput service injected into its tracker.
 type CallInfo struct {
-	CallID      string
-	State       string
-	Created     time.Time
-	LastUpdated time.Time
-	EndTime     *time.Time // Set when BYE/CANCEL is detected
-	LinkType    layers.LinkType
-	tracker     *CallTracker
+	keyRetention   *sipretention.Lease
+	stateRetention *sipretention.Lease
+	CallID         string
+	State          string
+	Created        time.Time
+	LastUpdated    time.Time
+	EndTime        *time.Time // Set when BYE/CANCEL is detected
+	LinkType       layers.LinkType
+	tracker        *CallTracker
 	// Protected by tracker.mu; publication precedes lifecycle observer callbacks.
 	lifecycleReady bool
 }
@@ -128,6 +132,7 @@ func (ct *CallTracker) detachCallLocked(callID string) *CallInfo {
 }
 
 type CallTracker struct {
+	sipWorkStarted     bool // guarded by mu; fences late owner replacement
 	sdpParseCounters   sharedsip.SDPParseCounters
 	sdpReporter        *sharedsip.SDPDiagnosticReporter
 	callMap            map[string]*CallInfo
@@ -318,6 +323,7 @@ func (ct *CallTracker) Shutdown() {
 			calls = append(calls, call)
 			delete(ct.callMap, id)
 		}
+		ct.callMap = make(map[string]*CallInfo)
 		ct.mu.Unlock()
 		ct.registry.Close()
 		for _, call := range calls {
@@ -332,12 +338,32 @@ func (ct *CallTracker) Shutdown() {
 }
 
 func (c *CallInfo) SetCallInfoState(newState string) {
-	tracker := c.tracker
-	if tracker == nil {
+	if c.tracker == nil {
 		return
 	}
-	tracker.mu.Lock()
+	cost := trackerStateRetentionCost(newState)
+	owned, err := c.tracker.sipRetentionOwner().TryReserve(cost.Payload, cost.Metadata)
+	if err != nil {
+		c.tracker.reportSIPRetentionError(err)
+		return
+	}
+	c.setCallInfoStateOwned(strings.Clone(newState), owned)
+}
 
+func (c *CallInfo) setCallInfoStateOwned(newState string, owned *sipretention.Lease) bool {
+	tracker := c.tracker
+	if tracker == nil {
+		owned.Release()
+		return false
+	}
+	tracker.mu.Lock()
+	if tracker.callMap[c.CallID] != c || tracker.shuttingDown.Load() != 0 {
+		tracker.mu.Unlock()
+		owned.Release()
+		return false
+	}
+	old := c.stateRetention
+	c.stateRetention = owned
 	c.State = newState
 	c.LastUpdated = time.Now()
 	tracker.registry.Upsert(callregistry.Call{CallID: c.CallID, State: c.State, Created: c.Created, LastUpdated: c.LastUpdated})
@@ -357,9 +383,11 @@ func (c *CallInfo) SetCallInfoState(newState string) {
 		}
 	}
 	tracker.mu.Unlock()
+	old.Release()
 	if notifyEnded {
 		tracker.scheduleCallCompletion(c)
 	}
+	return true
 }
 
 // scheduleCallCompletion keeps the call admitted for a short trailing-media
@@ -441,18 +469,37 @@ func (tracker *CallTracker) GetOrCreateCall(callID string, linkType layers.LinkT
 }
 
 func (tracker *CallTracker) getOrCreateCall(callID string, linkType layers.LinkType) *CallInfo {
-	if tracker.shuttingDown.Load() != 0 {
-		return nil
+	call, err := tracker.GetOrCreateCallChecked(callID, linkType)
+	if err != nil {
+		tracker.reportSIPRetentionError(err)
 	}
-	tracker.mu.RLock()
+	return call
+}
+
+func (tracker *CallTracker) GetOrCreateCallChecked(callID string, linkType layers.LinkType) (*CallInfo, error) {
+	if tracker.shuttingDown.Load() != 0 {
+		return nil, ErrShuttingDown
+	}
+	tracker.mu.Lock()
+	tracker.sipWorkStarted = true
+	owner := tracker.config.SIPRetention
 	call, exists := tracker.callMap[callID]
 	if exists && call.lifecycleReady {
-		tracker.mu.RUnlock()
+		tracker.mu.Unlock()
 		tracker.registry.Touch(callID, time.Now())
-		return call
+		return call, nil
 	}
-	tracker.mu.RUnlock()
+	tracker.mu.Unlock()
 
+	// Key ownership is independent of replaceable SIP state and survives until
+	// this exact call lifetime ends. Admission precedes cloning or map mutation.
+	keyCost := uint64(len(callID)) + uint64(unsafe.Sizeof(CallInfo{})) + uint64(unsafe.Sizeof(callregistry.Call{})) + uint64(unsafe.Sizeof(time.Timer{})) + uint64(unsafe.Sizeof(time.Time{})) + 64
+	keyLease, reserveErr := owner.TryReserve(0, keyCost)
+	if reserveErr != nil {
+		return nil, reserveErr
+	}
+	defer func() { keyLease.Release() }()
+	callID = strings.Clone(callID)
 	// A published call may still be opening its output. Wait for the creator's
 	// lifecycle callbacks and recheck the map, including initialization rollback.
 	tracker.lifecycleMu.Lock()
@@ -460,37 +507,43 @@ func (tracker *CallTracker) getOrCreateCall(callID string, linkType layers.LinkT
 	tracker.mu.Lock()
 	if tracker.shuttingDown.Load() != 0 {
 		tracker.mu.Unlock()
-		return nil
+		return nil, ErrShuttingDown
 	}
 
 	call, exists = tracker.callMap[callID]
 	if !exists {
 		call = &CallInfo{
-			CallID:      callID,
-			State:       "NEW",
-			Created:     time.Now(),
-			LastUpdated: time.Now(),
-			LinkType:    linkType,
-			tracker:     tracker,
+			keyRetention: keyLease,
+			CallID:       callID,
+			State:        "NEW",
+			Created:      time.Now(),
+			LastUpdated:  time.Now(),
+			LinkType:     linkType,
+			tracker:      tracker,
 		}
-		before := tracker.registry.ActiveCalls()
-		if !tracker.registry.Upsert(callregistry.Call{
+		accepted, evictedID := tracker.registry.UpsertWithEviction(callregistry.Call{
 			CallID: call.CallID, State: call.State, Created: call.Created, LastUpdated: call.LastUpdated,
-		}) {
+		})
+		if !accepted {
 			tracker.mu.Unlock()
-			return nil
+			return nil, fmt.Errorf("call registry admission refused")
 		}
-		for _, prior := range before {
-			if _, retained := tracker.registry.Call(prior.CallID); !retained {
-				if old := tracker.callMap[prior.CallID]; old != nil {
-					delete(tracker.callMap, prior.CallID)
-					tracker.mu.Unlock()
-					_ = tracker.notifyCallEnded(old)
-					tracker.mu.Lock()
+		if evictedID != "" {
+			if old := tracker.callMap[evictedID]; old != nil {
+				delete(tracker.callMap, evictedID)
+				if timer := tracker.completionTimers[evictedID]; timer != nil {
+					timer.Stop()
+					delete(tracker.completionTimers, evictedID)
 				}
+				tracker.mu.Unlock()
+				if err := tracker.notifyCallEnded(old); err != nil {
+					logger.Error("Failed to close evicted call lifecycle", "call_id", SanitizeCallIDForLogging(evictedID), "error", err)
+				}
+				tracker.mu.Lock()
 			}
 		}
 		tracker.callMap[callID] = call
+		keyLease = nil
 	}
 	tracker.mu.Unlock()
 	if !exists {
@@ -517,13 +570,13 @@ func (tracker *CallTracker) getOrCreateCall(callID string, linkType layers.LinkT
 						"error", removeErr)
 				}
 			}
-			return nil
+			return nil, fmt.Errorf("initialize call lifecycle: %w", err)
 		}
 		tracker.mu.Lock()
 		call.lifecycleReady = true
 		tracker.mu.Unlock()
 	}
-	return call
+	return call, nil
 }
 
 func (ct *CallTracker) notifyCallStarted(call *CallInfo) error {
@@ -546,6 +599,7 @@ func (ct *CallTracker) replaceOutputForTest(output CallOutput) {
 }
 
 func (ct *CallTracker) notifyCallEnded(call *CallInfo) error {
+	defer ct.releaseCallSIPRetention(call)
 	for _, observer := range ct.lifecycleObservers {
 		if err := observer.OnCallEnded(call); err != nil {
 			return err

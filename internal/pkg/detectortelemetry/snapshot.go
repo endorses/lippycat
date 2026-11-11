@@ -11,9 +11,19 @@ import (
 // Snapshot returns a detached diagnostic snapshot. Entries are gauges, removals
 // and pressure episodes are cumulative, and last eviction sizes/durations are
 // samples. These values are not packet-loss counts.
-func Snapshot(d *detector.Detector) *management.DetectorTelemetry {
+func Snapshot(d interface{ Telemetry() detector.Telemetry }) *management.DetectorTelemetry {
 	if d == nil {
 		return nil
+	}
+	switch owner := d.(type) {
+	case *detector.Detector:
+		if owner == nil {
+			return nil
+		}
+	case *detector.ScopedSet:
+		if owner == nil {
+			return nil
+		}
 	}
 	s := d.Telemetry()
 	return &management.DetectorTelemetry{

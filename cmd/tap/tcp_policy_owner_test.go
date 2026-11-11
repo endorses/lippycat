@@ -5,12 +5,14 @@ package tap
 import (
 	"context"
 	"fmt"
+	"math"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/endorses/lippycat/internal/pkg/sipretention"
 	"github.com/endorses/lippycat/internal/pkg/voip"
 	"github.com/endorses/lippycat/internal/pkg/voip/capturepolicy"
 	voipprocessor "github.com/endorses/lippycat/internal/pkg/voip/processor"
@@ -137,7 +139,19 @@ func TestTapSourceAbortJoinsParserWithoutCancelingRuntime(t *testing.T) {
 }
 
 func TestTapPolicyOwnerDrainsCompleteMessagesWithFullInjectionBacklog(t *testing.T) {
-	routing := finiteTestRouting(t)
+	// Exercise the stable injection lane's capacity independently of SIP byte
+	// quotas, whose default can legitimately refuse this many retained results.
+	owner := sipretention.New(math.MaxUint64, math.MaxUint64)
+	streams := *voip.GetConfig()
+	streams.SIPRetention = owner
+	streams.SIPRetainedPayloadBytes = math.MaxUint64
+	streams.SIPRetainedMetadataBytes = math.MaxUint64
+	cfg := voipprocessor.DefaultConfig()
+	cfg.ApplicationFilter = tapAdmissionFilter{}
+	routing, err := newTapVoIPRouting(cfg, streams, 1, nil, time.Millisecond, []string{"capture"})
+	require.NoError(t, err)
+	t.Cleanup(routing.Close)
+	routing.Start(t.Context())
 	seq := uint32(1)
 	at := time.Unix(100, 0)
 	for i := 0; i < cap(routing.injection); i++ {
@@ -177,7 +191,14 @@ func TestTapPolicyOwnerDrainsCompleteMessagesWithFullInjectionBacklog(t *testing
 	require.Same(t, old, routing.handlers[0], "proof-aware selection state is retained while framing restarts")
 	require.True(t, routing.AssemblePacket(tapTCPPacket(t, "capture", 1, tapPolicyInvite("after-backlog"), at)))
 	require.NoError(t, routing.FinishCapture(t.Context()))
-	require.Equal(t, "after-backlog", (<-routing.injection).Metadata.GetSip().GetCallId())
+	last := <-routing.injection
+	require.Equal(t, "after-backlog", last.Metadata.GetSip().GetCallId())
+	if last.AfterProcess != nil {
+		last.AfterProcess()
+	}
+	routing.Close()
+	require.Zero(t, owner.Snapshot().PayloadBytes)
+	require.Zero(t, owner.Snapshot().MetadataBytes)
 }
 
 type tapPolicyProofFilter struct{ version atomic.Uint64 }

@@ -123,6 +123,11 @@ func NewReassemblyEngine(factory StreamFactory, cfg ReassemblyConfig) *Reassembl
 			pages++
 		}
 		shards[i] = capture.NewTCPAssemblerWithLimits(factory, cfg.MaxBufferedPagesPerConnection, pages)
+		if owner, ok := factory.(interface {
+			PageRetention() reassembly.PageRetention
+		}); ok {
+			shards[i].SetPageRetention(owner.PageRetention())
+		}
 	}
 	return &ReassemblyEngine{
 		factory: factory,

@@ -6,6 +6,7 @@ package tap
 
 import (
 	"fmt"
+	"github.com/endorses/lippycat/internal/pkg/sipretentionconfig"
 	"os"
 	"time"
 
@@ -80,6 +81,11 @@ Examples:
 		}
 		if _, err := detector.ResolveLimits(viper.GetViper()); err != nil {
 			return err
+		}
+		if cmd == voipTapCmd {
+			if _, err := sipretentionconfig.Read(viper.GetViper()); err != nil {
+				return err
+			}
 		}
 		if err := bindTapResourceSettings(viper.GetViper(), filterStoreFlags); err != nil {
 			return err

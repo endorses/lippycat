@@ -807,3 +807,5 @@ hunter:
 ```
 
 Flag values take precedence over config file values.
+
+Processor protocol enrichment keeps separate correlation state for known capture scopes and for live versus historical traffic. The configured flow, detection cache and SIP endpoint pair limits apply across these scopes together. At capacity, new retained state is refused without evicting valid sibling scope state. Replay expiry follows the processing order and capture high-water time, including accepted opaque records and backward timestamps. Known capture identities survive reconnect; legacy traffic without an epoch stays isolated to its local stream owner. Unknown physical source facts remain unknown. Shutting down one processor releases only its own enrichment state.

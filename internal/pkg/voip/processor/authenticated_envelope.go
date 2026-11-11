@@ -74,6 +74,14 @@ func (p *Processor) ProcessAuthenticatedEnvelope(envelope *pipeline.PacketEnvelo
 		},
 		Match: func(sip.Event) bool { return selected },
 	})
+	defer func() { analysis.Discard() }()
+	retained := analysis.TakeRetention()
+	transferred := false
+	defer func() {
+		if !transferred {
+			retained.Release()
+		}
+	}()
 	if analysis.Stage.Outcome == pipeline.OutcomeFiltered && analysis.SIP.CallID == "" {
 		return nil, nil
 	}
@@ -81,7 +89,8 @@ func (p *Processor) ProcessAuthenticatedEnvelope(envelope *pipeline.PacketEnvelo
 		return nil, analysis.Stage.Err
 	}
 	if analysis.Stage.Outcome == pipeline.OutcomeFiltered {
-		return &ProcessResult{PacketType: PacketTypeSIP, CallID: analysis.SIP.CallID, FilterEvaluated: true}, nil
+		transferred = true
+		return &ProcessResult{retention: retained, PacketType: PacketTypeSIP, CallID: analysis.SIP.CallID, FilterEvaluated: true}, nil
 	}
 	if analysis.Stage.Outcome != pipeline.OutcomeAccepted {
 		return nil, nil
@@ -90,8 +99,10 @@ func (p *Processor) ProcessAuthenticatedEnvelope(envelope *pipeline.PacketEnvelo
 	if !ok {
 		return nil, fmt.Errorf("authenticated SIP observation has unexpected registry attachment")
 	}
+	transferred = true
 	return &ProcessResult{
-		IsVoIP: true, PacketType: PacketTypeSIP, CallID: analysis.SIP.CallID, CallLifetime: attachment.lifetime,
+		retention: retained,
+		IsVoIP:    true, PacketType: PacketTypeSIP, CallID: analysis.SIP.CallID, CallLifetime: attachment.lifetime,
 		CallIDs: []string{analysis.SIP.CallID}, Metadata: attachment.pbMetadata, CallMetadata: attachment.metadata,
 		FilterEvaluated: true, FilterMatched: selected, FilterIDs: append([]string(nil), ids...),
 	}, analysis.MetadataError

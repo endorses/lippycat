@@ -5,6 +5,8 @@ package tap
 import (
 	"context"
 	"fmt"
+	"github.com/endorses/lippycat/internal/pkg/sipretention"
+	"github.com/endorses/lippycat/internal/pkg/sipretentionconfig"
 	"net/netip"
 	"os"
 	"strings"
@@ -564,6 +566,9 @@ func runVoIPTap(cmd *cobra.Command, args []string) error {
 		}
 	}()
 	localSource := runtime.localSource
+	if err := localSource.SetSIPRetention(streamConfig.SIPRetention); err != nil {
+		return err
+	}
 	appFilter := runtime.appFilter
 	if admissionSession != nil && policies.Media != voip.MediaProcessor {
 		if err := appFilter.SetAdmissionPolicyPreparer(func(prefixes []netip.Prefix, noFilters bool) (sharedfilter.PreparedApplicationPolicy, error) {
@@ -620,6 +625,7 @@ func runVoIPTap(cmd *cobra.Command, args []string) error {
 	// calls are tracked, so the default suits a normal target set — make it
 	// tunable for deployments with many simultaneous targets.
 	voipProcConfig.MaxCalls = cmdutil.GetIntConfig("voip.max_calls", voipProcConfig.MaxCalls)
+	streamConfig.OnSIPRetentionError = localSource.ReportSIPRetentionError
 	routing, err := newTapVoIPRouting(voipProcConfig, streamConfig, cmdutil.GetIntConfig("tap.voip.tcp_reassembly_shards", tcpReassemblyShards), admissionSession, callCompletionMonitorConfig.GracePeriod, runtime.sourceConfig.Interfaces, tapVoIPSourcePolicy{Policies: policies, Resolver: remoteRules, InterfaceDomains: interfaceDomains})
 	if err != nil {
 		return err
@@ -691,6 +697,12 @@ func tapVoIPCompletionConfig() *processor.CallCompletionMonitorConfig {
 
 func tapSIPStreamConfig(cmd *cobra.Command) (voip.Config, error) {
 	config := *voip.GetConfig()
+	limits, err := sipretentionconfig.Read(viper.GetViper())
+	if err != nil {
+		return config, err
+	}
+	config.SIPRetainedPayloadBytes, config.SIPRetainedMetadataBytes = limits.PayloadBytes, limits.MetadataBytes
+	config.SIPRetention = sipretention.New(limits.PayloadBytes, limits.MetadataBytes)
 	limit, err := cmdutil.GetIntConfigStrict("voip.max_streams", tcpMaxStreams)
 	if cmd.Flags().Changed("tcp-max-streams") {
 		limit, err = tcpMaxStreams, nil

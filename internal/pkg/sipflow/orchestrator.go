@@ -12,8 +12,11 @@ import (
 
 	"github.com/endorses/lippycat/internal/pkg/callregistry"
 	"github.com/endorses/lippycat/internal/pkg/logger"
+	"github.com/endorses/lippycat/internal/pkg/payloadbudget"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	sharedsip "github.com/endorses/lippycat/internal/pkg/sip"
+	"github.com/endorses/lippycat/internal/pkg/sipretention"
+	"unsafe"
 )
 
 var (
@@ -24,7 +27,11 @@ var (
 
 // Message is exactly one framed SIP message and its selection context.
 type Message struct {
-	Payload []byte
+	// Retention and EnvelopeRetention are borrowed input claims. Analyze retains
+	// independent references before any asynchronous result can outlive its caller.
+	Retention         *sipretention.Lease
+	EnvelopeRetention *sipretention.Lease
+	Payload           []byte
 	// Event carries a parser result produced by an ingress/framing layer. When
 	// present Analyze uses it directly and does not parse Payload again.
 	Event *sharedsip.Event
@@ -75,6 +82,7 @@ type Sink interface {
 }
 
 type SinkInput struct {
+	Retention  *RetainedResult
 	Result     pipeline.SIPResult
 	Attachment any
 }
@@ -111,16 +119,19 @@ type ReceiptMetadataObserver interface {
 }
 
 type Config struct {
-	MetadataObserver MetadataObserver
-	SelectionPolicy  callregistry.SelectionPolicy
-	SelectionStore   SelectionStore
-	Registry         Registry
-	Completion       CompletionPolicy
+	OnSIPRetentionError func(error)
+	SIPRetention        *sipretention.Owner
+	MetadataObserver    MetadataObserver
+	SelectionPolicy     callregistry.SelectionPolicy
+	SelectionStore      SelectionStore
+	Registry            Registry
+	Completion          CompletionPolicy
 }
 
 // ProcessResult reports orchestration acceptance separately from asynchronous
 // sink delivery. Sink enqueue outcomes are attributable by sink name.
 type ProcessResult struct {
+	retention     *RetainedResult
 	MetadataError error
 	SIP           pipeline.SIPResult
 	Stage         pipeline.Result
@@ -137,8 +148,9 @@ type sinkRegistration struct {
 }
 
 type delivery struct {
-	input SinkInput
-	done  func()
+	descriptor *sipretention.Lease
+	input      SinkInput
+	done       func()
 }
 
 type sinkCounters struct {
@@ -155,7 +167,10 @@ type SinkStats struct {
 }
 
 type Orchestrator struct {
-	cfg Config
+	workStarted atomic.Bool
+	pendingMu   sync.Mutex
+	pending     map[*RetainedResult]struct{}
+	cfg         Config
 
 	mu      sync.RWMutex
 	sinks   []*sinkRegistration
@@ -222,14 +237,97 @@ func (o *Orchestrator) Start(ctx context.Context) error {
 // Analyze synchronously parses and selects a message and updates call state.
 // It does not publish to sinks, allowing topology adapters to buffer selected
 // messages while preserving their parsed result and registry observation.
-func (o *Orchestrator) Analyze(message Message) ProcessResult {
+func (o *Orchestrator) Analyze(message Message) ProcessResult { return o.analyze(message, false) }
+
+// Prepare validates and owns an output without changing local selection or
+// registry state, for independent signalling export policies.
+func (o *Orchestrator) Prepare(message Message) ProcessResult { return o.analyze(message, true) }
+
+func (o *Orchestrator) analyze(message Message, prepare bool) (out ProcessResult) {
 	o.mu.RLock()
+	callback := o.cfg.OnSIPRetentionError
+	var resourceErr error
+	defer func() {
+		if resourceErr != nil && callback != nil {
+			callback(resourceErr)
+		}
+	}()
 	defer o.mu.RUnlock()
+	fail := func(err error) ProcessResult { resourceErr = err; return retentionFailure(err) }
 	if !o.started {
 		return ProcessResult{Stage: pipeline.Result{Outcome: pipeline.OutcomePermanentFailure, Err: ErrNotStarted}}
 	}
 	if o.closed || o.ctx.Err() != nil {
 		return ProcessResult{Stage: pipeline.Result{Outcome: pipeline.OutcomeShutdown, DropReason: pipeline.DropShutdown, Err: ErrClosed}}
+	}
+
+	o.workStarted.Store(true)
+	owner := o.cfg.SIPRetention
+	var retainedLeases []*sipretention.Lease
+	transferred := false
+	defer func() {
+		if !transferred && owner != nil && out.SIP.CallID != "" {
+			retained, _ := o.retainedResult(retainedLeases)
+			out.retention = retained
+			transferred = true
+		}
+		if !transferred {
+			for _, held := range retainedLeases {
+				held.Release()
+			}
+		}
+	}()
+	if owner != nil {
+		// Seven references cover descriptor, parser/envelope roots, parseworkspace,
+		// independent result copies, registry attachment and aliased registry
+		// state. Reserve storage before parsing or registry callbacks can allocate or mutate selected state.
+		descriptor, err := owner.TryReserve(0, uint64(unsafe.Sizeof(RetainedResult{}))+7*uint64(unsafe.Sizeof((*sipretention.Lease)(nil)))+2*uint64(unsafe.Sizeof(uintptr(0))))
+		if err != nil {
+			return fail(err)
+		}
+		retainedLeases = make([]*sipretention.Lease, 0, 7)
+		retainedLeases = append(retainedLeases, descriptor)
+		for _, borrowed := range []*sipretention.Lease{message.Retention, message.EnvelopeRetention} {
+			if borrowed == nil {
+				continue
+			}
+			if borrowed.Owner() != owner {
+				return fail(ErrRetainedInput)
+			}
+			held, err := borrowed.Retain()
+			if err != nil {
+				return fail(err)
+			}
+			retainedLeases = append(retainedLeases, held)
+		}
+		if message.Event != nil && message.Retention == nil {
+			return fail(ErrRetainedInput)
+		}
+		if message.Event == nil {
+			payload, metadata, err := sipretention.ParseWorkspaceCost(message.Payload)
+			if err != nil {
+				return fail(err)
+			}
+			if message.EnvelopeRetention == nil && message.Retention == nil {
+				arrays := [][]byte{message.Payload}
+				if message.Envelope != nil {
+					arrays = append(arrays, message.Envelope.Data)
+					if message.Envelope.Original != nil {
+						arrays = append(arrays, message.Envelope.Original.Data())
+					}
+				}
+				bytes, unionErr := payloadbudget.UnionBytes(arrays...)
+				if unionErr != nil {
+					return fail(unionErr)
+				}
+				payload += bytes
+			}
+			parseLease, err := owner.TryReserve(payload, metadata)
+			if err != nil {
+				return fail(err)
+			}
+			retainedLeases = append(retainedLeases, parseLease)
+		}
 	}
 
 	var event sharedsip.Event
@@ -249,21 +347,40 @@ func (o *Orchestrator) Analyze(message Message) ProcessResult {
 	if event.CallID == "" {
 		return ProcessResult{Stage: pipeline.Result{Outcome: pipeline.OutcomePermanentFailure, Err: fmt.Errorf("SIP message has no Call-ID")}}
 	}
+	if owner != nil {
+		cost, err := ResultRetentionCost(event, message.Envelope)
+		if err != nil {
+			return fail(err)
+		}
+		copied, err := reserveCost(owner, cost)
+		if err != nil {
+			return fail(err)
+		}
+		retainedLeases = append(retainedLeases, copied)
+	}
 	result := pipeline.SIPResultFromEvent(event, message.Envelope)
 	if message.Envelope != nil {
 		result.MatchedFilterIDs = append([]string(nil), message.Envelope.MatchedFilterIDs...)
 	}
 	if message.ExpectedCallID != "" && event.CallID != message.ExpectedCallID {
 		return ProcessResult{
-			SIP: pipeline.SIPResultFromEvent(event, message.Envelope),
+			SIP: result,
 			Stage: pipeline.Result{Outcome: pipeline.OutcomePermanentFailure,
 				Err: fmt.Errorf("parsed SIP Call-ID does not match framed Call-ID")},
 		}
 	}
 	if message.Validate != nil {
 		if err := message.Validate(event); err != nil {
-			return ProcessResult{SIP: pipeline.SIPResultFromEvent(event, message.Envelope), Stage: pipeline.Result{Outcome: pipeline.OutcomePermanentFailure, Err: err}}
+			return ProcessResult{SIP: result, Stage: pipeline.Result{Outcome: pipeline.OutcomePermanentFailure, Err: err}}
 		}
+	}
+	if prepare {
+		retained, err := o.retainedResult(retainedLeases)
+		if err != nil {
+			return fail(err)
+		}
+		transferred = true
+		return ProcessResult{retention: retained, SIP: result, Stage: pipeline.Result{Outcome: pipeline.OutcomeAccepted}}
 	}
 	var metadataErr error
 	if o.cfg.MetadataObserver != nil {
@@ -285,10 +402,64 @@ func (o *Orchestrator) Analyze(message Message) ProcessResult {
 	}) {
 		return ProcessResult{SIP: result, MetadataError: metadataErr, Stage: pipeline.Result{Outcome: pipeline.OutcomeFiltered}}
 	}
-	o.cfg.SelectionStore.MarkSelected(event.CallID)
+	var selectionLease *sipretention.Lease
+	var selectedStore RetainedSelectionStore
+	if owner != nil {
+		var ok bool
+		selectedStore, ok = o.cfg.SelectionStore.(RetainedSelectionStore)
+		if !ok {
+			return fail(ErrRetentionContract)
+		}
+		cost, err := selectedStore.SelectionRetentionCost(event.CallID)
+		if err != nil {
+			return fail(err)
+		}
+		selectionLease, err = reserveCost(owner, cost)
+		if err != nil {
+			return fail(err)
+		}
+		defer selectionLease.Release()
+	}
+	var registryLeases RegistryLeases
+	if owner != nil && o.cfg.Registry != nil {
+		planned, ok := o.cfg.Registry.(RetainedRegistry)
+		if !ok {
+			return fail(ErrRetentionContract)
+		}
+		plan, err := planned.RetentionPlan(result)
+		if err != nil {
+			return fail(err)
+		}
+		registryLeases.Attachment, err = reserveCost(owner, plan.Attachment)
+		if err != nil {
+			return fail(err)
+		}
+		retainedLeases = append(retainedLeases, registryLeases.Attachment)
+		registryLeases.State, err = reserveCost(owner, plan.State)
+		if err != nil {
+			return fail(err)
+		}
+		retainedLeases = append(retainedLeases, registryLeases.State)
+	}
+	if owner != nil {
+		if err := selectedStore.MarkSelectedRetained(event.CallID, selectionLease); err != nil {
+			return fail(err)
+		}
+	} else {
+		o.cfg.SelectionStore.MarkSelected(event.CallID)
+	}
 	if o.cfg.Registry != nil {
-		observation, observeErr := o.cfg.Registry.Observe(result)
+		var observation RegistryObservation
+		var observeErr error
+		if owner != nil {
+			observation, observeErr = o.cfg.Registry.(RetainedRegistry).ObserveRetained(result, registryLeases)
+		} else {
+			observation, observeErr = o.cfg.Registry.Observe(result)
+		}
 		if observeErr != nil {
+			if IsRetentionError(observeErr) {
+				resourceErr = observeErr
+			}
 			if !previouslySelected {
 				o.cfg.SelectionStore.Forget(event.CallID)
 			}
@@ -301,9 +472,19 @@ func (o *Orchestrator) Analyze(message Message) ProcessResult {
 		if o.cfg.MetadataObserver != nil {
 			metadataErr = errors.Join(metadataErr, o.cfg.MetadataObserver.Selected(result))
 		}
-		return ProcessResult{SIP: result, MetadataError: metadataErr, Stage: pipeline.Result{Outcome: pipeline.OutcomeAccepted}, Attachment: observation.Attachment, Terminal: o.cfg.Completion.Completes(event)}
+		retained, retainErr := o.retainedResult(retainedLeases)
+		if retainErr != nil {
+			return fail(retainErr)
+		}
+		transferred = true
+		return ProcessResult{retention: retained, SIP: result, MetadataError: metadataErr, Stage: pipeline.Result{Outcome: pipeline.OutcomeAccepted}, Attachment: observation.Attachment, Terminal: o.cfg.Completion.Completes(event)}
 	}
-	return ProcessResult{SIP: result, MetadataError: metadataErr, Stage: pipeline.Result{Outcome: pipeline.OutcomeAccepted}, Terminal: o.cfg.Completion.Completes(event)}
+	retained, retainErr := o.retainedResult(retainedLeases)
+	if retainErr != nil {
+		return fail(retainErr)
+	}
+	transferred = true
+	return ProcessResult{retention: retained, SIP: result, MetadataError: metadataErr, Stage: pipeline.Result{Outcome: pipeline.OutcomeAccepted}, Terminal: o.cfg.Completion.Completes(event)}
 }
 
 // Dispatch offers an accepted analysis to every sink. A full sink queue does
@@ -312,7 +493,16 @@ func (o *Orchestrator) Dispatch(analysis ProcessResult) ProcessResult {
 	if analysis.Stage.Outcome != pipeline.OutcomeAccepted {
 		return analysis
 	}
+	defer analysis.Discard()
+
 	o.mu.RLock()
+	callback := o.cfg.OnSIPRetentionError
+	var resourceErr error
+	defer func() {
+		if resourceErr != nil && callback != nil {
+			callback(resourceErr)
+		}
+	}()
 	defer o.mu.RUnlock()
 	if !o.started {
 		analysis.Stage = pipeline.Result{Outcome: pipeline.OutcomePermanentFailure, Err: ErrNotStarted}
@@ -323,26 +513,51 @@ func (o *Orchestrator) Dispatch(analysis ProcessResult) ProcessResult {
 		return analysis
 	}
 
+	if o.cfg.SIPRetention != nil && (analysis.retention == nil || analysis.retention.Owner() != o.cfg.SIPRetention) {
+		resourceErr = ErrRetentionContract
+		analysis.Stage = retentionFailure(resourceErr).Stage
+		return analysis
+	}
+
 	var pending atomic.Int64
+	callID, capturedAt := analysis.SIP.CallID, analysis.SIP.Timestamp
 	completion := func() {
 		if pending.Add(-1) != 0 {
 			return
 		}
 		if o.cfg.Registry != nil {
-			if _, err := o.cfg.Registry.Complete(analysis.SIP.CallID, analysis.SIP.Timestamp); err != nil {
+			if _, err := o.cfg.Registry.Complete(callID, capturedAt); err != nil {
 				logger.Error("Failed to complete SIP dialog",
 					"operation", "post_sink_completion",
 					"error", err)
 			}
 		}
-		o.cfg.SelectionStore.Forget(analysis.SIP.CallID)
+		o.cfg.SelectionStore.Forget(callID)
 	}
 	responses := make(map[string]pipeline.Result, len(o.sinks))
 	if analysis.Terminal {
 		pending.Store(int64(len(o.sinks)))
 	}
 	for _, registered := range o.sinks {
-		item := delivery{input: SinkInput{Result: analysis.SIP, Attachment: analysis.Attachment}}
+		held, retainErr := analysis.Retain()
+		var descriptor *sipretention.Lease
+		if retainErr == nil {
+			descriptor, retainErr = o.cfg.SIPRetention.TryReserve(0, uint64(unsafe.Sizeof(delivery{})))
+		}
+		if retainErr != nil {
+			if resourceErr == nil {
+				resourceErr = retainErr
+			}
+			held.Release()
+			dropped := pipeline.Result{Outcome: pipeline.OutcomeDropped, DropReason: pipeline.DropBufferFull, Err: retainErr}
+			registered.stats.record(dropped)
+			responses[registered.name] = dropped
+			if analysis.Terminal {
+				completion()
+			}
+			continue
+		}
+		item := delivery{descriptor: descriptor, input: SinkInput{Retention: held, Result: analysis.SIP, Attachment: analysis.Attachment}}
 		if analysis.Terminal {
 			item.done = completion
 		}
@@ -353,6 +568,8 @@ func (o *Orchestrator) Dispatch(analysis ProcessResult) ProcessResult {
 			dropped := pipeline.Result{Outcome: pipeline.OutcomeDropped, DropReason: pipeline.DropQueueFull}
 			registered.stats.record(dropped)
 			responses[registered.name] = dropped
+			item.input.Retention.Release()
+			item.descriptor.Release()
 			if item.done != nil {
 				item.done()
 			}
@@ -360,13 +577,13 @@ func (o *Orchestrator) Dispatch(analysis ProcessResult) ProcessResult {
 	}
 	if analysis.Terminal && len(o.sinks) == 0 {
 		if o.cfg.Registry != nil {
-			if _, err := o.cfg.Registry.Complete(analysis.SIP.CallID, analysis.SIP.Timestamp); err != nil {
+			if _, err := o.cfg.Registry.Complete(callID, capturedAt); err != nil {
 				logger.Error("Failed to complete SIP dialog",
 					"operation", "no_sink_completion",
 					"error", err)
 			}
 		}
-		o.cfg.SelectionStore.Forget(analysis.SIP.CallID)
+		o.cfg.SelectionStore.Forget(callID)
 	}
 	analysis.Sinks = responses
 	return analysis
@@ -382,10 +599,20 @@ func (o *Orchestrator) runSink(registered *sinkRegistration) {
 	defer o.wg.Done()
 	for item := range registered.queue {
 		result := registered.sink.HandleSIP(o.ctx, item.input)
+		if IsRetentionError(result.Err) {
+			o.mu.RLock()
+			callback := o.cfg.OnSIPRetentionError
+			o.mu.RUnlock()
+			if callback != nil {
+				callback(result.Err)
+			}
+		}
 		registered.stats.record(result)
 		if item.done != nil {
 			item.done()
 		}
+		item.input.Retention.Release()
+		item.descriptor.Release()
 	}
 }
 
@@ -402,7 +629,29 @@ func (o *Orchestrator) Close() {
 		close(registered.queue)
 	}
 	o.mu.Unlock()
+	// Release one pending root at a time; shutdown needs no uncharged
+	// temporary slice proportional to the number of undispatched analyses.
+	for {
+		o.pendingMu.Lock()
+		var retained *RetainedResult
+		for candidate := range o.pending {
+			retained = candidate
+			delete(o.pending, candidate)
+			break
+		}
+		if retained == nil {
+			o.pending = nil
+		}
+		o.pendingMu.Unlock()
+		if retained == nil {
+			break
+		}
+		retained.release(true)
+	}
 	o.wg.Wait()
+	if retained, ok := o.cfg.SelectionStore.(interface{ CloseSelectionRetention() }); ok {
+		retained.CloseSelectionRetention()
+	}
 	if o.cancel != nil {
 		o.cancel()
 	}

@@ -1,6 +1,7 @@
 package voip
 
 import (
+	"github.com/endorses/lippycat/internal/pkg/sipretention"
 	"github.com/endorses/lippycat/internal/pkg/smsflow"
 	"sync"
 	"time"
@@ -25,6 +26,11 @@ func initConfigDefaults() {}
 
 // Config holds all configurable VoIP processing parameters
 type Config struct {
+	// SIP retention limits apply across all capture-owned parser and sink handoffs.
+	SIPRetainedPayloadBytes  uint64
+	SIPRetainedMetadataBytes uint64
+	SIPRetention             *sipretention.Owner `json:"-" yaml:"-" mapstructure:"-"`
+	OnSIPRetentionError      func(error)         `json:"-" yaml:"-" mapstructure:"-"`
 	// SMS is resolved by command composition; keywords are optional.
 	SMS smsflow.Config
 	// Output and registry settings are resolved by command composition.

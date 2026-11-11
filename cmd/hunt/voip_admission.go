@@ -147,6 +147,7 @@ func newAdmissionHunterRouter(ctx context.Context, h voip.PacketForwarder, sessi
 }
 
 func newScopedHunterRouter(ctx context.Context, h voip.PacketForwarder, domains mediaadmission.Config, interfaces []string, config voip.Config, session *admissionintegration.Session) (*admissionHunterRouter, error) {
+	config = voip.WithSIPRetention(config)
 	configs, err := admissionHunterConfigs(domains, interfaces, config)
 	if err != nil {
 		return nil, err

@@ -253,6 +253,13 @@ func (p *Processor) processMediaControl(batch *source.PacketBatch) {
 			}
 			continue
 		}
+		processed := result.Process
+		retainedByEnvelope := false
+		defer func() {
+			if !retainedByEnvelope {
+				processed.Release()
+			}
+		}()
 		if result.Process.PacketType == voipprocessor.PacketTypeRTP {
 			if packet := envelope.Packet(); packet != nil && packet.NetworkLayer() != nil {
 				src, srcErr := netip.ParseAddr(packet.NetworkLayer().NetworkFlow().Src().String())
@@ -273,11 +280,27 @@ func (p *Processor) processMediaControl(batch *source.PacketBatch) {
 		envelope.InheritedMatchedFilterIDs = append([]string(nil), result.InheritedFilterIDs...)
 		envelope.MatchedFilterIDs = append(append([]string(nil), result.DirectFilterIDs...), result.InheritedFilterIDs...)
 		if result.Process.Metadata != nil {
+			claim, reserveErr := grpcadapter.ReserveMetadata(result.Process.RetentionOwner(), result.Process.Metadata)
+			if reserveErr != nil {
+				logger.Error("Central SIP metadata retention refused", "error", reserveErr)
+				continue
+			}
 			metadata, conversionErr := grpcadapter.MetadataFromProto(result.Process.Metadata)
 			if conversionErr != nil {
+				claim.Release()
 				logger.Error("Central call metadata conversion failed", "error", conversionErr)
 				continue
 			}
+			previousClaim, previousRelease := envelope.SIPRetention, envelope.ReleaseSIPResult
+			envelope.SIPRetention = claim
+			envelope.ReleaseSIPResult = func() {
+				previousClaim.Release()
+				if previousRelease != nil {
+					previousRelease()
+				}
+				processed.Release()
+			}
+			retainedByEnvelope = true
 			envelope.Metadata = metadata
 		}
 	}

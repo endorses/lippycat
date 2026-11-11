@@ -8,6 +8,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	sharedsip "github.com/endorses/lippycat/internal/pkg/sip"
 	"github.com/endorses/lippycat/internal/pkg/sipflow"
+	"github.com/endorses/lippycat/internal/pkg/sipretention"
 	"github.com/endorses/lippycat/internal/pkg/smsflow"
 	mediaadaptor "github.com/endorses/lippycat/internal/pkg/voip/admission"
 )
@@ -51,17 +52,19 @@ func (p *hunterCapturePolicy) set(policies CapturePolicies, remote RemoteMediaRe
 
 // policySIP handles non-default combinations without making export-all a local
 // media selection, or leaving local media ownership in processor-selected mode.
-func (p *hunterCapturePolicy) policySIP(info capture.PacketInfo, event *sharedsip.Event, payload []byte, expectedCallID string, options sharedsip.ParseOptions, filter ApplicationFilter, orchestrator *sipflow.Orchestrator, tracker *CallTracker, buffer *BufferManager, admission *mediaadaptor.Bridge) (bool, bool) {
+func (p *hunterCapturePolicy) policySIP(info capture.PacketInfo, event *sharedsip.Event, payload []byte, expectedCallID string, options sharedsip.ParseOptions, filter ApplicationFilter, orchestrator *sipflow.Orchestrator, tracker *CallTracker, buffer *BufferManager, admission *mediaadaptor.Bridge, retained ...*sipretention.Lease) (bool, bool) {
 	if p.policies == (CapturePolicies{Signalling: SignallingMatched, Media: MediaLocal}) {
 		return false, false
 	}
-	if event == nil {
-		parsed, err := sharedsip.Parse(payload, options)
-		if err != nil {
-			return true, false
-		}
-		event = &parsed
+	env := p.envelope(info)
+	input, cleanup, inputErr := policySIPInput(orchestrator, payload, event, env, options, retained)
+	if inputErr != nil {
+		orchestrator.ReportSIPRetentionError(inputErr)
+		return true, false
 	}
+	defer cleanup()
+	event = input.Event
+
 	if event.CallID == "" || (expectedCallID != "" && event.CallID != expectedCallID) || ValidateCallIDForSecurity(event.CallID) != nil {
 		return true, false
 	}
@@ -69,14 +72,17 @@ func (p *hunterCapturePolicy) policySIP(info capture.PacketInfo, event *sharedsi
 	if filter == nil {
 		direct = containsUserInHeaders(event.Headers)
 	}
-	env := p.envelope(info)
 	setHunterFilterProvenance(env, directIDs, nil)
-	result := pipeline.SIPResultFromEvent(*event, env)
-	analysis := sipflow.ProcessResult{SIP: result, Stage: pipeline.Result{Outcome: pipeline.OutcomeAccepted}}
+	input.ExpectedCallID = expectedCallID
+	input.FilterConfigured = true
+	input.DirectMatch = direct
+	var analysis sipflow.ProcessResult
+	defer func() { analysis.Discard() }()
+	var result pipeline.SIPResult
 	selected := direct
 	var inherited []string
 	if p.policies.Media == MediaLocal {
-		analysis = orchestrator.Analyze(sipflow.Message{Payload: payload, Event: event, ExpectedCallID: expectedCallID, Envelope: env, FilterConfigured: true, DirectMatch: direct})
+		analysis = orchestrator.Analyze(input)
 		if analysis.Stage.Outcome != pipeline.OutcomeAccepted && analysis.Stage.Outcome != pipeline.OutcomeFiltered {
 			return true, false
 		}
@@ -104,11 +110,18 @@ func (p *hunterCapturePolicy) policySIP(info capture.PacketInfo, event *sharedsi
 				}
 			}
 		}
-	} else if p.remote != nil {
-		if association, ok := p.remote.ResolveSignalling(*event, info.Packet, info.Interface); ok && association.CallID == event.CallID {
-			selected = true
-			inherited = association.InheritedFilterIDs
-			analysis.Attachment = remoteSignallingReceipt{event: *event, proof: association, required: !direct && p.policies.Signalling == SignallingMatched}
+	} else {
+		analysis = orchestrator.Prepare(input)
+		if analysis.Stage.Outcome != pipeline.OutcomeAccepted {
+			return true, false
+		}
+		result = analysis.SIP
+		if p.remote != nil {
+			if association, ok := p.remote.ResolveSignalling(*event, info.Packet, info.Interface); ok && association.CallID == event.CallID {
+				selected = true
+				inherited = association.InheritedFilterIDs
+				analysis.Attachment = remoteSignallingReceipt{event: *event, proof: association, required: !direct && p.policies.Signalling == SignallingMatched}
+			}
 		}
 	}
 	if p.policies.Signalling == SignallingMatched && !selected {
@@ -118,6 +131,14 @@ func (p *hunterCapturePolicy) policySIP(info capture.PacketInfo, event *sharedsi
 	// sink so the existing completion lifecycle clears sticky selection normally.
 	if p.policies.Signalling == SignallingNone && (p.policies.Media != MediaLocal || !selected) {
 		return true, false
+	}
+	if analysis.Stage.Outcome == pipeline.OutcomeFiltered {
+		analysis.Discard()
+		analysis = orchestrator.Prepare(input)
+		if analysis.Stage.Outcome != pipeline.OutcomeAccepted {
+			return true, false
+		}
+		result = analysis.SIP
 	}
 	setHunterFilterProvenance(env, directIDs, inherited)
 	freezeHunterLocalSelection(env, buffer, event.CallID, proof)

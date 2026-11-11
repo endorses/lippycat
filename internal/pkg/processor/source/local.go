@@ -44,6 +44,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
 	"github.com/endorses/lippycat/internal/pkg/protocolmeta"
 	"github.com/endorses/lippycat/internal/pkg/radius"
+	"github.com/endorses/lippycat/internal/pkg/sipretention"
 	"github.com/endorses/lippycat/internal/pkg/smsflow"
 	"github.com/endorses/lippycat/internal/pkg/sysmetrics"
 	"github.com/endorses/lippycat/internal/pkg/voip/capturepolicy"
@@ -73,6 +74,12 @@ type VoIPProcessor = *voipprocessor.SourceAdapter
 // for injection into the batch processing pipeline.
 // Used by TCP SIP handlers to inject reassembled packets with metadata.
 type InjectedPacket struct {
+	// ReleaseSIPResult ends buffer ownership on delivery or retirement without
+	// completing a call. AfterProcess is reserved for processed lifecycle work.
+	ReleaseSIPResult func()
+
+	SIPRetentionOwner *sipretention.Owner
+
 	CallLifetime callregistry.Lifetime
 	PacketInfo   capture.PacketInfo
 	Metadata     *data.PacketMetadata
@@ -88,90 +95,6 @@ type TCPAssembler interface {
 	// AssemblePacket processes a TCP packet for stream reconstruction.
 	// Returns true if the packet was handled (don't process further).
 	AssemblePacket(pktInfo capture.PacketInfo) bool
-}
-
-// cachedFilterIDs stores filter IDs with a timestamp for TTL-based cleanup.
-type cachedFilterIDs struct {
-	proof      capturepolicy.FilterSelectionProof
-	filterIDs  []string
-	storedAt   time.Time
-	generation uint64
-}
-
-const defaultCallFilterCacheSize = 10000
-
-type callFilterCache struct {
-	mu             sync.Mutex
-	entries        map[string]cachedFilterIDs
-	order          []cachedFilterOrder
-	maxSize        int
-	nextGeneration uint64
-}
-
-type cachedFilterOrder struct {
-	key        string
-	generation uint64
-}
-
-func newCallFilterCache(maxSize int) *callFilterCache {
-	if maxSize <= 0 {
-		maxSize = defaultCallFilterCacheSize
-	}
-	return &callFilterCache{entries: make(map[string]cachedFilterIDs), maxSize: maxSize}
-}
-
-func (c *callFilterCache) Store(key string, value cachedFilterIDs) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if _, exists := c.entries[key]; !exists {
-		if len(c.entries) >= c.maxSize {
-			for len(c.order) > 0 {
-				oldest := c.order[0]
-				c.order = c.order[1:]
-				if live, ok := c.entries[oldest.key]; ok && live.generation == oldest.generation {
-					delete(c.entries, oldest.key)
-					break
-				}
-			}
-		}
-		c.nextGeneration++
-		value.generation = c.nextGeneration
-		c.order = append(c.order, cachedFilterOrder{key: key, generation: value.generation})
-	} else {
-		value.generation = c.entries[key].generation
-	}
-	value.filterIDs = append([]string(nil), value.filterIDs...)
-	c.entries[key] = value
-}
-
-func (c *callFilterCache) Load(key string) (cachedFilterIDs, bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	value, ok := c.entries[key]
-	value.filterIDs = append([]string(nil), value.filterIDs...)
-	return value, ok
-}
-
-func (c *callFilterCache) Delete(key string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	delete(c.entries, key)
-}
-
-func (c *callFilterCache) DeleteExpired(now time.Time, ttl time.Duration) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	for key, entry := range c.entries {
-		if now.Sub(entry.storedAt) > ttl {
-			delete(c.entries, key)
-		}
-	}
-}
-
-func (c *callFilterCache) Len() int {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return len(c.entries)
 }
 
 // cachedFilterIDsForCall returns filter IDs inherited from exactly one call.
@@ -298,6 +221,10 @@ func credibleSIPMethod(method []byte) bool {
 // LocalSource captures packets from local network interfaces.
 // It implements the PacketSource interface for standalone capture mode.
 type LocalSource struct {
+	sipRetention *sipretention.Owner
+
+	sipRetentionErrorOnce sync.Once
+
 	smsMu                           sync.Mutex
 	smsConfig                       smsflow.Config
 	smsFiltering                    bool
@@ -313,14 +240,15 @@ type LocalSource struct {
 	observationDomains              atomic.Pointer[map[string]mediaadmission.DomainID]
 	radiusProcessor                 *radius.CaptureProcessor
 	// Configuration
-	config                LocalSourceConfig
-	configError           error
-	forwardingPayloadPool *payloadbudget.Pool
-	observationClock      *observationclock.Clock
-	finalObservation      time.Time
-	finalObservationKnown bool
-	finitePayload         *finiteRawPayloadGate
-	finitePayloadFailed   atomic.Bool
+	config                     LocalSourceConfig
+	configError                error
+	forwardingPayloadPool      *payloadbudget.Pool
+	observationClock           *observationclock.Clock
+	observationClockConfigured bool
+	finalObservation           time.Time
+	finalObservationKnown      bool
+	finitePayload              *finiteRawPayloadGate
+	finitePayloadFailed        atomic.Bool
 
 	// Capture state (packetBuffer is atomic: Stats() reads it concurrently with Start())
 	packetBuffer atomic.Pointer[capture.PacketBuffer]
@@ -523,6 +451,10 @@ func NewLocalSourceChecked(cfg LocalSourceConfig) (*LocalSource, error) {
 	if err != nil {
 		return nil, fmt.Errorf("initialize RADIUS capture: %w", err)
 	}
+	clock := observationclock.NewLive(nil)
+	if len(cfg.OfflineFiles) > 0 {
+		clock = observationclock.NewReplay()
+	}
 	s := &LocalSource{
 		radiusProcessor:         radiusProcessor,
 		forwardingPayloadPool:   payloadbudget.New(cfg.ForwardingPayloadBytes),
@@ -531,7 +463,8 @@ func NewLocalSourceChecked(cfg LocalSourceConfig) (*LocalSource, error) {
 		currentBatch:            make([]*pipeline.PacketEnvelope, 0, cfg.BatchSize),
 		batches:                 make(chan *PacketBatch, cfg.BatchBuffer),
 		stats:                   newLocalAtomicStats(),
-		callFilterCache:         newCallFilterCache(cfg.CallFilterCacheSize),
+		callFilterCache:         newCallFilterCacheWithClock(cfg.CallFilterCacheSize, clock),
+		observationClock:        clock,
 		selectionPolicy:         callregistry.StickySelectionPolicy{},
 		captureError:            make(chan error, 1),
 	}
@@ -765,6 +698,7 @@ func (s *LocalSource) Start(ctx context.Context) (result error) {
 			s.offlineErrorMu.Unlock()
 		}
 		s.closeSMS()
+		s.callFilterCache.Clear()
 		s.radiusProcessor.Close()
 		close(s.batches)
 		s.boundaryMu.Unlock()
@@ -831,21 +765,24 @@ func (s *LocalSource) Start(ctx context.Context) (result error) {
 		}
 	}()
 
-	// Start periodic cleanup of callFilterCache (remove entries older than 5 minutes)
-	s.wg.Add(1)
-	go func() {
-		defer s.wg.Done()
-		ticker := time.NewTicker(60 * time.Second)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-s.ctx.Done():
-				return
-			case <-ticker.C:
-				s.callFilterCache.DeleteExpired(time.Now(), 5*time.Minute)
+	// Replay state ages only when its capture owner advances. Live cleanup is
+	// periodic housekeeping; every lookup also enforces the exact deadline.
+	if !s.ObservationClock().Replay() {
+		s.wg.Add(1)
+		go func() {
+			defer s.wg.Done()
+			ticker := time.NewTicker(time.Minute)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-s.ctx.Done():
+					return
+				case <-ticker.C:
+					s.callFilterCache.Expire()
+				}
 			}
-		}
-	}()
+		}()
+	}
 
 	// All interface handles and filters must be ready before startup succeeds.
 	s.mu.Lock()
@@ -1093,7 +1030,7 @@ func getDetectionWorkerCount() int {
 // to it by flow (see batchingLoop). Because every packet of a flow arrives on the
 // same worker, per-flow detector state stays single-goroutine and in order.
 // Cross-worker shared state is concurrency-safe: the detector's cache/flow-tracker
-// (RWMutex) and SIP IP-pair map (sync.Map), callFilterCache (sync.Map),
+// (RWMutex) and SIP IP-pair map (sync.Map), callFilterCache (owned mutex),
 // currentBatch (batchMu), and stats (atomic). TCP assembler concurrency is
 // handled by the reassembly engine's flow shards.
 func (s *LocalSource) batchingWorker(input <-chan capture.PacketInfo) {
@@ -1111,6 +1048,13 @@ func (s *LocalSource) batchingWorkerWithInjection(input <-chan capture.PacketInf
 // processTCPInjection is also used by policy replacement after old producers
 // join, so queued injections cross the old processor barrier exactly once.
 func (s *LocalSource) processTCPInjection(injectedPkt InjectedPacket) {
+	releaseTransferred := false
+	defer func() {
+		if !releaseTransferred && injectedPkt.ReleaseSIPResult != nil {
+			injectedPkt.ReleaseSIPResult()
+		}
+	}()
+
 	defer injectedPkt.PacketInfo.ReleaseForwardingPayload()
 	// TCP SIP packet injected from TCP reassembly handler
 	// These packets already have metadata attached, so skip VoIP/DNS processing
@@ -1122,6 +1066,10 @@ func (s *LocalSource) processTCPInjection(injectedPkt InjectedPacket) {
 	}
 
 	if handled, packet := s.policyPacket(injectedPkt.PacketInfo, &injectedPkt); handled {
+		if packet != nil {
+			packet.releaseSIPResult = injectedPkt.ReleaseSIPResult
+			releaseTransferred = true
+		}
 		s.appendPolicyPacket(packet, injectedPkt.AfterProcess)
 
 		return
@@ -1191,16 +1139,32 @@ func (s *LocalSource) processTCPInjection(injectedPkt InjectedPacket) {
 		pbPkt.InheritedMatchedFilterIds = composeFilterIDs(inheritedIDs, nil)
 	}
 
+	owner := injectedPkt.SIPRetentionOwner
+	if owner == nil {
+		owner = s.sipRetention
+	}
+	metadataClaim, reserveErr := reserveSIPMetadata(owner, pbPkt.Metadata)
+	if reserveErr != nil {
+		s.ReportSIPRetentionError(reserveErr)
+		if injectedPkt.AfterProcess != nil {
+			injectedPkt.AfterProcess()
+		}
+		return
+	}
 	// Add to batch
 	envelope, err := s.normalizeObservedLocalPacket(pbPkt, injectedPkt.PacketInfo)
 	if err != nil {
 		s.stats.AddDropped(1)
+		metadataClaim.Release()
 		logger.Error("Failed to normalize injected local packet", "error", err)
 		if injectedPkt.AfterProcess != nil {
 			injectedPkt.AfterProcess()
 		}
 		return
 	}
+	envelope.SIPRetention = metadataClaim
+	envelope.ReleaseSIPResult = injectedPkt.ReleaseSIPResult
+	releaseTransferred = true
 	s.appendEnvelope(envelope, nil, injectedPkt.AfterProcess, s.smsSelectionCheck(injectedPkt.PacketInfo, injectedPkt.CallLifetime))
 
 }
@@ -1333,8 +1297,15 @@ func (s *LocalSource) processCapturedPacket(pktInfo capture.PacketInfo, tcpAssem
 	var mediaResolution callregistry.MediaResolution
 	var reuseVerdict, reuseMatched bool
 	var reuseIDs []string
+	var retainedVoIP *voipprocessor.SourceProcessResult
+	defer func() {
+		if retainedVoIP != nil {
+			retainedVoIP.Release()
+		}
+	}()
 	if voipProc != nil {
 		if result := voipProc.ProcessPacketInfo(pktInfo); result != nil {
+			retainedVoIP = result
 			voipCallID = result.GetCallID()
 			voipLifetime = result.GetCallLifetime()
 			mediaResolution = result.GetMediaResolution()
@@ -1466,12 +1437,29 @@ func (s *LocalSource) processCapturedPacket(pktInfo capture.PacketInfo, tcpAssem
 		pbPkt.InheritedMatchedFilterIds = inheritedMatchedFilterIDs
 	}
 
+	// Preflight the encoded metadata while the parsed result remains owned.
+	var metadataClaim *sipretention.Lease
+	if retainedVoIP != nil {
+		var reserveErr error
+		metadataClaim, reserveErr = reserveSIPMetadata(retainedVoIP.RetentionOwner(), pbPkt.Metadata)
+		if reserveErr != nil {
+			s.stats.AddDropped(1)
+			s.ReportSIPRetentionError(reserveErr)
+			return
+		}
+	}
 	// Add to batch
 	envelope, err := s.normalizeObservedLocalPacket(pbPkt, pktInfo)
 	if err != nil {
 		s.stats.AddDropped(1)
 		logger.Error("Failed to normalize local packet", "error", err)
+		metadataClaim.Release()
 		return
+	}
+	envelope.SIPRetention = metadataClaim
+	if retainedVoIP != nil {
+		envelope.ReleaseSIPResult = retainedVoIP.Release
+		retainedVoIP = nil
 	}
 	envelope.RADIUS = radiusObservation
 	if radiusObservation != nil && bytes.Equal(radiusObservation.Packet, envelope.Data) {

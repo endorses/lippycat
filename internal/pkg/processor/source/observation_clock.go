@@ -2,19 +2,22 @@ package source
 
 import (
 	"errors"
+	"time"
+
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
-	"time"
 )
 
 // SetObservationClock configures one immutable capture owner before Start.
 func (s *LocalSource) SetObservationClock(clock *observationclock.Clock) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if clock == nil || s.started || s.stopped || s.observationClock != nil {
+	if clock == nil || s.started || s.stopped || s.observationClockConfigured {
 		return errors.New("observation clock must be configured once before local capture starts")
 	}
 	s.observationClock = clock
+	s.observationClockConfigured = true
+	s.callFilterCache.SetClock(clock)
 	return nil
 }
 func (s *LocalSource) ObservationClock() *observationclock.Clock {
@@ -31,6 +34,7 @@ func (s *LocalSource) advancePacketObservation(info capture.PacketInfo) {
 	s.mu.Unlock()
 	if clock != nil {
 		clock.Advance(at)
+		s.callFilterCache.Expire()
 	}
 	if owner, ok := filter.(interface{ AdvanceObservation(time.Time) }); ok {
 		owner.AdvanceObservation(at)

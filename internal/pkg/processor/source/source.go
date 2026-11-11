@@ -65,7 +65,9 @@ type PacketBatch struct {
 	// HistoricalReplay prevents retained evidence from rearming current capture.
 	// Neither field is serialized or accepted from a remote packet claim.
 	MediaSourceTrusted bool
-	HistoricalReplay   bool
+	// DetectionOwner is local ingress continuity for legacy peers without capture epochs.
+	DetectionOwner   string
+	HistoricalReplay bool
 	// SourceID identifies where this batch came from.
 	// For hunters, this is the hunter ID.
 	// For local capture, this is "local" or the interface name.

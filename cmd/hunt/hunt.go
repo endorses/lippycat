@@ -4,6 +4,7 @@ package hunt
 
 import (
 	"fmt"
+	"github.com/endorses/lippycat/internal/pkg/sipretentionconfig"
 	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/capture"
@@ -40,6 +41,11 @@ Example:
 		}
 		if err := capture.ValidateIPDefragConfig(); err != nil {
 			return err
+		}
+		if cmd == voipHuntCmd {
+			if _, err := sipretentionconfig.Read(viper.GetViper()); err != nil {
+				return err
+			}
 		}
 		if cmd == dnsHuntCmd {
 			if err := validateHunterDNSMode(viper.GetViper(), cmd.Flags()); err != nil {

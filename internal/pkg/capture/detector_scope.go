@@ -1,0 +1,80 @@
+package capture
+
+import (
+	"github.com/endorses/lippycat/internal/pkg/observationscope"
+	"github.com/endorses/lippycat/internal/pkg/packetview"
+	"github.com/google/gopacket"
+	"github.com/google/gopacket/layers"
+)
+
+// PacketEncapsulationScope returns the bounded ordered VLAN/tunnel facts visible
+// in the analysis packet, including source-owned stripped-envelope stamps. A
+// missing/unrepresentable path remains unavailable rather than known empty.
+func PacketEncapsulationScope(packet gopacket.Packet) (observationscope.Scope, bool) {
+	if packet == nil {
+		return observationscope.Scope{}, false
+	}
+	var target gopacket.Layer
+	for _, layer := range packet.Layers() {
+		switch layer.(type) {
+		case gopacket.TransportLayer:
+			target = layer
+		}
+	}
+	if target == nil {
+		target = packet.NetworkLayer()
+	}
+	if target == nil {
+		target = packet.LinkLayer()
+	}
+	prefix, _, ok := espPacketPrefix(packet, target)
+	return prefix, ok
+}
+
+// OriginalPacketEncapsulation reconstructs scope with the same prefix ownership
+// as native normalization. It never infers a stripped prefix from legacy bytes.
+func OriginalPacketEncapsulation(record *OriginalRecord) (observationscope.Scope, bool) {
+	if record == nil {
+		return observationscope.Scope{}, false
+	}
+	recipe := record.Recipe()
+	current := packetview.DecodeOuter(record.Data(), record.LinkType())
+	for _, step := range recipe.Steps {
+		var prefix observationscope.Scope
+		var known bool
+		var retained uint8
+		switch step.Kind {
+		case packetview.VXLAN:
+			target := current.Packet.Layer(layers.LayerTypeVXLAN)
+			prefix, _, known = espPacketPrefix(current.Packet, target)
+		case packetview.ESPNULL:
+			target := current.Packet.Layer(layers.LayerTypeIPSecESP)
+			esp, ok := target.(*layers.IPSecESP)
+			if !ok {
+				return observationscope.Scope{}, false
+			}
+			key, ok := espPacketAssociation(current.Packet, target, esp.SPI)
+			if !ok {
+				return observationscope.Scope{}, false
+			}
+			prefix, known = espAssociationEncapsulation(key)
+			retained = espRetainedVLANs(current.Packet)
+		default:
+			return observationscope.Scope{}, false
+		}
+		if !known {
+			return observationscope.Scope{}, false
+		}
+		next, err := packetview.Apply(current.Packet.Data(), current.LinkType, packetview.Recipe{Version: packetview.Version, Steps: []packetview.Step{step}})
+		if err != nil {
+			return observationscope.Scope{}, false
+		}
+		// A partial recipe fences any remaining outer envelope. This helper is
+		// the transformation owner, so reopen exactly that current envelope for
+		// the next already validated step; semantic consumers keep the fence.
+		next = packetview.DecodeOuter(next.Packet.Data(), next.LinkType)
+		stampESPEncapsulation(next.Packet, prefix, retained)
+		current = next
+	}
+	return PacketEncapsulationScope(current.Packet)
+}

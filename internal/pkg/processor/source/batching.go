@@ -43,6 +43,7 @@ func (s *LocalSource) appendEnvelopeDirect(envelope *pipeline.PacketEnvelope, po
 		} else {
 			s.stats.AddDropped(1)
 		}
+		envelope.ReleaseForwardingPayload()
 		if after != nil {
 			after()
 		}

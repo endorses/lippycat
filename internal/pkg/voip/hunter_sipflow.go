@@ -5,7 +5,9 @@ package voip
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
+	"unsafe"
 
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/callregistry"
@@ -15,6 +17,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
 	sharedsip "github.com/endorses/lippycat/internal/pkg/sip"
 	"github.com/endorses/lippycat/internal/pkg/sipflow"
+	"github.com/endorses/lippycat/internal/pkg/sipretention"
 	"github.com/endorses/lippycat/internal/pkg/smsflow"
 	"github.com/endorses/lippycat/internal/pkg/voip/capturepolicy"
 	"github.com/google/gopacket"
@@ -28,6 +31,7 @@ var errMissingSIPPacket = errors.New("hunter SIP sink received no packet")
 type hunterSelectionStore struct {
 	mu       sync.RWMutex
 	selected map[string]struct{}
+	leases   map[string]*sipretention.Lease
 	current  func(string) bool
 }
 
@@ -68,14 +72,64 @@ func (s *hunterSelectionStore) Selected(callID string) bool {
 
 func (s *hunterSelectionStore) MarkSelected(callID string) {
 	s.mu.Lock()
-	s.selected[callID] = struct{}{}
+	if _, exists := s.selected[callID]; !exists {
+		s.selected[strings.Clone(callID)] = struct{}{}
+	}
 	s.mu.Unlock()
+}
+
+func (s *hunterSelectionStore) SelectionRetentionCost(callID string) (sipflow.RetentionCost, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if _, exists := s.selected[callID]; exists {
+		return sipflow.RetentionCost{}, nil
+	}
+	return sipflow.RetentionCost{Payload: uint64(len(callID)), Metadata: uint64(2*unsafe.Sizeof("") + unsafe.Sizeof((*sipretention.Lease)(nil)))}, nil
+}
+
+func (s *hunterSelectionStore) MarkSelectedRetained(callID string, lease *sipretention.Lease) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, exists := s.selected[callID]; exists {
+		return nil
+	}
+	if lease == nil {
+		return sipflow.ErrRetainedInput
+	}
+	retained, err := lease.Retain()
+	if err != nil {
+		return err
+	}
+	payload, metadata := retained.Costs()
+	if payload < uint64(len(callID)) || metadata < uint64(2*unsafe.Sizeof("")+unsafe.Sizeof((*sipretention.Lease)(nil))) {
+		retained.Release()
+		return sipflow.ErrRetainedInput
+	}
+	ownedID := strings.Clone(callID)
+	if s.leases == nil {
+		s.leases = make(map[string]*sipretention.Lease)
+	}
+	s.selected[ownedID] = struct{}{}
+	s.leases[ownedID] = retained
+	return nil
 }
 
 func (s *hunterSelectionStore) Forget(callID string) {
 	s.mu.Lock()
 	delete(s.selected, callID)
+	s.leases[callID].Release()
+	delete(s.leases, callID)
 	s.mu.Unlock()
+}
+
+func (s *hunterSelectionStore) CloseSelectionRetention() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, lease := range s.leases {
+		lease.Release()
+	}
+	clear(s.selected)
+	clear(s.leases)
 }
 
 type hunterForwardSink struct {
@@ -98,6 +152,17 @@ func (s hunterForwardSink) HandleSIP(ctx context.Context, input sipflow.SinkInpu
 		(input.Result.SMS == nil && input.Result.Method != "MESSAGE" && input.Result.CSeqMethod != "MESSAGE") {
 		return s.deliverSIP(ctx, input)
 	}
+	retained, retainErr := input.Retention.Retain()
+	if retainErr != nil {
+		return pipeline.Result{Outcome: pipeline.OutcomeDropped, DropReason: pipeline.DropBufferFull, Err: retainErr}
+	}
+	entryLease, reserveErr := input.Retention.Owner().TryReserve(0, uint64(unsafe.Sizeof(smsflow.Entry{}))+uint64(unsafe.Sizeof(sipflow.SinkInput{}))+uint64(unsafe.Sizeof(sync.Once{}))+128)
+	if reserveErr != nil {
+		retained.Release()
+		return pipeline.Result{Outcome: pipeline.OutcomeDropped, DropReason: pipeline.DropBufferFull, Err: reserveErr}
+	}
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { retained.Release(); entryLease.Release() }) }
 	current := func() bool {
 		env := input.Result.Packet
 		if env == nil {
@@ -130,7 +195,8 @@ func (s hunterForwardSink) HandleSIP(ctx context.Context, input sipflow.SinkInpu
 	if input.Result.Packet != nil {
 		size += len(input.Result.Packet.Data)
 	}
-	_, err := s.capturePolicy.sms.Process(smsflow.Entry{Result: input.Result, Size: size, Current: current, Deliver: func(result pipeline.SIPResult) error {
+	_, err := s.capturePolicy.sms.Process(smsflow.Entry{Result: input.Result, Size: size, Current: current, Discard: release, Deliver: func(result pipeline.SIPResult) error {
+		defer release()
 		input.Result = result
 		out := s.deliverSIP(ctx, input)
 		return out.Err
@@ -171,6 +237,11 @@ func (s hunterForwardSink) deliverSIP(ctx context.Context, input sipflow.SinkInp
 		}
 		setHunterFilterProvenance(env, env.DirectMatchedFilterIDs, association.InheritedFilterIDs)
 	}
+	metadataLease, reserveErr := reserveSIPMetadata(input.Retention.Owner(), input.Result)
+	if reserveErr != nil {
+		return pipeline.Result{Outcome: pipeline.OutcomeDropped, DropReason: pipeline.DropBufferFull, Err: reserveErr}
+	}
+	defer metadataLease.Release()
 	metadata := &data.PacketMetadata{Sip: &data.SIPMetadata{
 		CallId: input.Result.CallID, FromUser: input.Result.FromUser, ToUser: input.Result.ToUser,
 		FromTag: input.Result.FromTag, ToTag: input.Result.ToTag, FromUri: input.Result.FromURI,

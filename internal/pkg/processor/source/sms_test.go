@@ -16,6 +16,7 @@ import (
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
+	"github.com/endorses/lippycat/internal/pkg/sipretention"
 	"github.com/endorses/lippycat/internal/pkg/sms"
 	"github.com/endorses/lippycat/internal/pkg/smsflow"
 	"github.com/stretchr/testify/require"
@@ -481,4 +482,46 @@ func TestSMSLocalSourceFilterAcceptsSuppliedMetadataWithoutRawFrame(t *testing.T
 	require.Zero(t, completed)
 	batch.RunAfterProcess()
 	require.Equal(t, 1, completed)
+}
+
+func TestSMSRetainedScratchReleasesOnDecisionDiscard(t *testing.T) {
+	s := smsSource(t, []string{"hello"})
+	owner := sipretention.New(1<<20, 1<<20)
+	require.NoError(t, s.SetSIPRetention(owner))
+	envelope := smsSourcePacket(t, "pending-owned", "hel", 1)
+	s.appendEnvelope(envelope, nil, nil, nil)
+	require.EqualValues(t, 1, s.SMSStats().PendingMessages)
+	require.Positive(t, owner.Snapshot().PayloadBytes)
+	s.closeSMS()
+	require.Zero(t, owner.Snapshot().PayloadBytes)
+	require.Zero(t, owner.Snapshot().MetadataBytes)
+}
+
+func TestSMSPublishedRetirementReleasesWithoutAcknowledging(t *testing.T) {
+	s := smsSource(t, nil)
+	owner := sipretention.New(1<<20, 1<<20)
+	require.NoError(t, s.SetSIPRetention(owner))
+	var acknowledged atomic.Int32
+	s.appendEnvelope(smsSourcePacket(t, "owned-published", "hello", 0), nil, func() { acknowledged.Add(1) }, nil)
+	batch := smsBatch(t, s)
+	require.Positive(t, owner.Snapshot().PayloadBytes)
+	batch.ReleaseForwardingPayloads()
+	require.Zero(t, owner.Snapshot().PayloadBytes)
+	require.Zero(t, owner.Snapshot().MetadataBytes)
+	require.Zero(t, acknowledged.Load(), "retiring queue cleanup must not synthesize processing acknowledgment")
+}
+
+func TestSMSDecodePreflightRefusalReleasesOriginalEnvelope(t *testing.T) {
+	s := smsSource(t, nil)
+	owner := sipretention.New(1, 1<<20)
+	require.NoError(t, s.SetSIPRetention(owner))
+	envelope := smsSourcePacket(t, "decode-refusal", "hello", 0)
+	var released atomic.Int32
+	envelope.ReleaseSIPResult = func() { released.Add(1) }
+	s.appendEnvelope(envelope, nil, nil, nil)
+	require.EqualValues(t, 1, released.Load())
+	require.Empty(t, s.currentBatch)
+	require.Zero(t, owner.Snapshot().PayloadBytes)
+	require.Zero(t, owner.Snapshot().MetadataBytes)
+	require.Positive(t, owner.Snapshot().PayloadRejected)
 }

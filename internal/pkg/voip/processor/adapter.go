@@ -4,6 +4,8 @@ import (
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/callregistry"
 	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/sipflow"
+	"github.com/endorses/lippycat/internal/pkg/sipretention"
 	"github.com/google/gopacket"
 )
 
@@ -25,6 +27,8 @@ func NewSourceAdapter(proc *Processor) *SourceAdapter {
 // SourceProcessResult implements the source.VoIPResult interface.
 // It wraps the processor's ProcessResult for use with LocalSource.
 type SourceProcessResult struct {
+	retention *sipflow.RetainedResult
+
 	isVoIP          bool
 	callID          string
 	lifetime        callregistry.Lifetime
@@ -34,6 +38,19 @@ type SourceProcessResult struct {
 	filterEvaluated bool
 	filterMatched   bool
 	filterIDs       []string
+}
+
+// Release ends native-source ownership after normalization or refusal.
+func (r *SourceProcessResult) Release() {
+	if r != nil {
+		r.retention.Release()
+	}
+}
+func (r *SourceProcessResult) RetentionOwner() *sipretention.Owner {
+	if r == nil || r.retention == nil {
+		return nil
+	}
+	return r.retention.Owner()
 }
 
 // GetMediaResolution returns the explicit authoritative RTP ownership result.
@@ -97,7 +114,10 @@ func adaptSourceResult(result *ProcessResult) *SourceProcessResult {
 		return nil
 	}
 
+	retention := result.retention
+	result.retention = nil
 	return &SourceProcessResult{
+		retention:       retention,
 		isVoIP:          result.IsVoIP,
 		callID:          result.CallID,
 		lifetime:        result.CallLifetime,

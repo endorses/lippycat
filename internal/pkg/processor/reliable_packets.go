@@ -42,7 +42,7 @@ type packetCustody struct {
 	replayed   atomic.Uint64
 	duplicates atomic.Uint64
 	late       atomic.Uint64
-	watermarks map[string]int64 // bounded by the store's permanent session limit
+	watermarks map[string]time.Time // bounded by the store's permanent session limit
 	store      *packetreceipt.Store
 	signer     *packetreceipt.Signer
 	wake       chan struct{}
@@ -81,7 +81,7 @@ func (p *Processor) initPacketCustody() error {
 	if err != nil {
 		return err
 	}
-	p.packetCustody = &packetCustody{store: store, signer: signer, wake: make(chan struct{}, 1), watermarks: make(map[string]int64), current: make(map[currentPacketKey]bool)}
+	p.packetCustody = &packetCustody{store: store, signer: signer, wake: make(chan struct{}, 1), watermarks: make(map[string]time.Time), current: make(map[currentPacketKey]bool)}
 	return nil
 }
 
@@ -131,14 +131,17 @@ func (p *Processor) startPacketCustody(ctx context.Context) {
 						}
 					}
 					key := item.Identity.SourceId + "\x00" + item.Identity.ProducerSessionId + "\x00" + item.Identity.CaptureEpoch
-					watermark := runtime.watermarks[key]
-					for _, packet := range item.Batch.Packets {
-						if packet.TimestampNs > 0 && packet.TimestampNs < watermark {
+					watermark, seen := runtime.watermarks[key]
+					for index, packet := range item.Batch.Packets {
+						at := time.Unix(0, packet.TimestampNs)
+						if seen && at.Before(watermark) {
 							runtime.late.Add(1)
 						}
-						if packet.TimestampNs > watermark {
-							watermark = packet.TimestampNs
+						if !seen || at.After(watermark) {
+							watermark, seen = at, true
 						}
+						batch.Envelopes[index].Source.ObservationTime = watermark
+						batch.Envelopes[index].Source.ObservationTimeKnown = true
 					}
 					runtime.watermarks[key] = watermark
 					p.processBatch(batch)

@@ -451,3 +451,16 @@ func loadNonSIP(s *bufferedSIPStream) int64      { return atomic.LoadInt64(&s.no
 func storeDiscard(s *bufferedSIPStream, v int32) { atomic.StoreInt32(&s.discard, v) }
 func storeLocked(s *bufferedSIPStream, v int32)  { atomic.StoreInt32(&s.lockedOnSIP, v) }
 func storeNonSIP(s *bufferedSIPStream, v int64)  { atomic.StoreInt64(&s.nonSIPBytes, v) }
+
+func TestResync_RepeatedSuccessfulEmbeddedCRRecovery(t *testing.T) {
+	rec := &recordingSIPHandler{}
+	s, cancel := newResyncTestStream(t, rec)
+	defer cancel()
+	damaged := "INVITE sip:b@example.test SIP/2.0\r\nCall-ID: incomplete\r\nContent-Length: 12\r" +
+		"SIP/2.0 200 OK\r\nCall-ID: recovered\r\nCSeq: 1 INVITE\r\nContent-Length: 0\r\n\r\n"
+	const messages = 500
+	s.processSIPFromReader(strings.NewReader(strings.Repeat(damaged, messages)))
+	if got := atomic.LoadInt64(&s.processedMsgs); got != messages {
+		t.Fatalf("processed %d messages, want %d", got, messages)
+	}
+}

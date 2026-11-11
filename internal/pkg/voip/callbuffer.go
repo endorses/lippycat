@@ -6,31 +6,40 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
+	"github.com/endorses/lippycat/internal/pkg/sipflow"
+	"github.com/endorses/lippycat/internal/pkg/sipretention"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 )
 
 // CallBuffer holds packets for a call until filter decision is made
 type CallBuffer struct {
-	mu            sync.RWMutex
-	callID        string
-	sipPackets    []BufferedSIPPacket // Buffered SIP packets and their single-parse results
-	rtpPackets    []gopacket.Packet   // Buffered RTP packets
-	metadata      *CallMetadata       // Extracted SIP headers
-	filterChecked bool                // Whether filter match was evaluated
-	matched       bool                // Whether call matches filter
-	createdAt     time.Time
-	rtpPortLimit  int
-	rtpPorts      []string        // RTP ports for this call
-	interfaceName string          // Interface where packets were captured
-	linkType      layers.LinkType // Link type for PCAP writing (e.g., Ethernet, Linux cooked, raw IP)
+	sipRetention         *sipretention.Owner
+	stateRetention       *sipretention.Lease
+	sipCapacityRetention *sipretention.Lease
+	rtpCapacityRetention *sipretention.Lease
+	rtpRetention         []*sipretention.Lease
+	mu                   sync.RWMutex
+	callID               string
+	sipPackets           []BufferedSIPPacket // Buffered SIP packets and their single-parse results
+	rtpPackets           []gopacket.Packet   // Buffered RTP packets
+	metadata             *CallMetadata       // Extracted SIP headers
+	filterChecked        bool                // Whether filter match was evaluated
+	matched              bool                // Whether call matches filter
+	createdAt            time.Time
+	rtpPortLimit         int
+	rtpPorts             []string        // RTP ports for this call
+	interfaceName        string          // Interface where packets were captured
+	linkType             layers.LinkType // Link type for PCAP writing (e.g., Ethernet, Linux cooked, raw IP)
 }
 
 // BufferedSIPPacket keeps a SIP packet aligned with the typed result produced
 // when it first entered the shared parser/selection path.
 type BufferedSIPPacket struct {
-	Packet gopacket.Packet
-	Result pipeline.SIPResult
+	Retention       *sipflow.RetainedResult
+	packetRetention *sipretention.Lease
+	Packet          gopacket.Packet
+	Result          pipeline.SIPResult
 }
 
 // CallMetadata contains extracted SIP header information
@@ -164,13 +173,13 @@ func (cb *CallBuffer) AddRTPPort(port string) bool {
 		return true
 	}
 	if len(cb.rtpPorts) < cb.rtpPortLimit {
-		cb.rtpPorts = append(cb.rtpPorts, port)
+		cb.rtpPorts = append(cb.rtpPorts, strings.Clone(port))
 		return true
 	}
 	if strings.Contains(port, ":") {
 		for i, existing := range cb.rtpPorts {
 			if !strings.Contains(existing, ":") {
-				cb.rtpPorts[i] = port
+				cb.rtpPorts[i] = strings.Clone(port)
 				return true
 			}
 		}

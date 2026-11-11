@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/endorses/lippycat/internal/pkg/detector/entrybudget"
 	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
 	"github.com/endorses/lippycat/internal/pkg/detector/signatures"
 	"github.com/endorses/lippycat/internal/pkg/logger"
@@ -19,6 +20,7 @@ import (
 
 // Detector is the central protocol detection service
 type Detector struct {
+	shared             *domainBudget
 	clock              *observationclock.Clock
 	sweepMu            sync.Mutex
 	sweepStarted       bool
@@ -60,22 +62,29 @@ func NewWithConfig(limits Limits) (*Detector, error) {
 
 // NewWithConfigAndClock constructs one owner whose retention users share clock.
 func NewWithConfigAndClock(limits Limits, clock *observationclock.Clock) (*Detector, error) {
+	return newWithClockBudget(limits, clock, false, nil)
+}
+func newWithClockBudget(limits Limits, clock *observationclock.Clock, manual bool, budget *domainBudget) (*Detector, error) {
 	if clock == nil {
 		return nil, errors.New("nil detector observation clock")
 	}
 	if err := limits.Validate(); err != nil {
 		return nil, err
 	}
-	d := &Detector{
+	var flows, cache *entrybudget.Counter
+	if budget != nil {
+		flows, cache = budget.flows, budget.cache
+	}
+	d := &Detector{shared: budget,
 		clock:       clock,
 		limits:      limits,
 		signatures:  make([]signatures.Signature, 0),
 		portMap:     make(map[uint16]signatures.Signature),
-		cache:       NewDetectionCacheWithClock(5*time.Minute, limits.MaxCacheEntries, clock),
-		flows:       NewFlowTrackerWithClock(10*time.Minute, limits.MaxFlows, clock),
+		cache:       newDetectionCacheWithClock(5*time.Minute, limits.MaxCacheEntries, clock, manual, cache),
+		flows:       newFlowTrackerWithClock(10*time.Minute, limits.MaxFlows, clock, manual, flows),
 		cleanupStop: make(chan struct{}),
 	}
-	if !clock.Replay() {
+	if !manual && !clock.Replay() {
 		d.cleanupWG.Add(1)
 		go d.cleanupSignatures()
 	}
@@ -93,6 +102,10 @@ func (d *Detector) AdvanceObservation(observed time.Time) {
 	if !d.clock.Replay() {
 		return
 	}
+	d.maintainAt(now)
+}
+
+func (d *Detector) maintainAt(now time.Time) {
 	d.sweepMu.Lock()
 	defer d.sweepMu.Unlock()
 	if !d.sweepStarted || !now.Before(d.nextCacheSweep) {
@@ -571,6 +584,15 @@ func (d *Detector) Shutdown() {
 		}
 		if d.flows != nil {
 			d.flows.Close()
+		}
+		if d.shared != nil {
+			d.cache.Clear()
+			d.flows.Clear()
+			for _, sig := range d.GetSignatures() {
+				if owner, ok := sig.(interface{ ClearSIPIPPairs() }); ok {
+					owner.ClearSIPIPPairs()
+				}
+			}
 		}
 	})
 }

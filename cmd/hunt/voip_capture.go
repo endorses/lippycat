@@ -29,12 +29,20 @@ type hunterVoIPCaptureOwner struct {
 }
 
 func newHunterVoIPCaptureOwner(parent context.Context, tracker *voip.CallTracker, forwarder voip.PacketForwarder, buffer *voip.BufferManager, config voip.Config) *hunterVoIPCaptureOwner {
+	config = voip.WithSIPRetention(config)
 	ctx, cancel := context.WithCancel(parent)
 	tcp := voip.NewHunterForwardHandlerWithContext(ctx, tracker, forwarder, buffer)
 	factory := voip.NewReplaySipStreamFactoryWithConfig(ctx, tcp, config, tracker.IsCallActive)
 	assembler := pipeline.NewReassemblyEngine(factory, pipeline.DefaultReassemblyConfig())
 	processor := voip.NewVoIPPacketProcessorWithContext(ctx, tracker, forwarder, buffer)
 	processor.SetTCPHandler(tcp)
+	if err := processor.SetSIPRetention(config.SIPRetention); err != nil {
+		panic(err)
+	}
+	if err := processor.SetSIPRetentionErrorHandler(config.OnSIPRetentionError); err != nil {
+		panic(err)
+	}
+
 	processor.SetAssembler(assembler)
 	return &hunterVoIPCaptureOwner{VoIPPacketProcessor: processor, tcp: tcp, assembler: assembler, ctx: ctx, cancel: cancel}
 }

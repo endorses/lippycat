@@ -1,13 +1,18 @@
 package voip
 
 import (
+	"github.com/endorses/lippycat/internal/pkg/sipretention"
 	"net"
+	"reflect"
 	"strconv"
 	"strings"
 	"time"
+	"unsafe"
 
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/logger"
+	"github.com/endorses/lippycat/internal/pkg/offline"
+	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 )
@@ -82,7 +87,18 @@ func buildSIPPacketInfo(sipMessage []byte, srcEndpoint, dstEndpoint string, netF
 		netLayer = ip4
 	}
 
-	buf := gopacket.NewSerializeBuffer()
+	headerBytes := 14 + 20 + 20
+	if isIPv6 {
+		headerBytes += 20
+	}
+	prependBytes := headerBytes + len(sipMessage)
+	appendBytes := 0
+	if prependBytes < 60 {
+		appendBytes = 60 - prependBytes
+	}
+	// gopacket.Payload.SerializeTo also prepends; reserve the entire frame
+	// before serialization so none of the layer writes grows the backing array.
+	buf := gopacket.NewSerializeBufferExpectedSize(prependBytes, appendBytes)
 	opts := gopacket.SerializeOptions{FixLengths: true, ComputeChecksums: true}
 	if err := gopacket.SerializeLayers(buf, opts, eth, netLayer, tcp, gopacket.Payload(sipMessage)); err != nil {
 		logger.Debug("Failed to synthesize SIP packet for TCP forwarding", "error", err)
@@ -90,7 +106,7 @@ func buildSIPPacketInfo(sipMessage []byte, srcEndpoint, dstEndpoint string, netF
 	}
 
 	raw := buf.Bytes()
-	pkt := gopacket.NewPacket(raw, layers.LinkTypeEthernet, gopacket.Lazy)
+	pkt := gopacket.NewPacket(raw, layers.LinkTypeEthernet, gopacket.DecodeOptions{Lazy: true, NoCopy: true})
 	pkt.Metadata().CaptureInfo = gopacket.CaptureInfo{
 		Timestamp:     ts,
 		CaptureLength: len(raw),
@@ -115,4 +131,26 @@ func endpointPort(endpoint string) (uint16, bool) {
 		return 0, false
 	}
 	return uint16(p), true
+}
+
+// The lazy packet descriptor is library-private; derive its concrete size once
+// from an empty schema instance, before any producer-owned synthesis occurs.
+var synthesizedPacketDescriptorBytes = uint64(reflect.TypeOf(gopacket.NewPacket(nil, layers.LinkTypeEthernet, gopacket.Lazy)).Elem().Size())
+
+func reserveSIPPacket(owner *sipretention.Owner, payload []byte, flow gopacket.Flow) (*sipretention.Lease, error) {
+	if owner == nil {
+		return nil, nil
+	}
+	header := 14 + 20 + 20
+	if net.IP(flow.Src().Raw()).To4() == nil {
+		header += 20
+	}
+	frame := header + len(payload)
+	if frame < 60 {
+		frame = 60
+	}
+	// Serialization and lazy decoding each construct their own layer values;
+	// the immutable packet aliases the single preallocated serializer array.
+	metadata := synthesizedPacketDescriptorBytes + 2*(uint64(unsafe.Sizeof(layers.Ethernet{}))+uint64(unsafe.Sizeof(layers.IPv4{}))+uint64(unsafe.Sizeof(layers.IPv6{}))+uint64(unsafe.Sizeof(layers.TCP{}))) + uint64(unsafe.Sizeof(capture.PacketInfo{})) + uint64(unsafe.Sizeof(gopacket.Payload{})) + uint64(unsafe.Sizeof(offline.PacketProvenance{})) + uint64(unsafe.Sizeof(pipeline.PacketEnvelope{})) + 128
+	return owner.TryReserve(uint64(frame), metadata)
 }

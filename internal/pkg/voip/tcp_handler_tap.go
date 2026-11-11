@@ -5,8 +5,11 @@ package voip
 import (
 	"context"
 	"fmt"
+	"math"
+	"strings"
 	"sync"
 	"time"
+	"unsafe"
 
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/callregistry"
@@ -18,6 +21,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/processor/source"
 	sharedsip "github.com/endorses/lippycat/internal/pkg/sip"
 	"github.com/endorses/lippycat/internal/pkg/sipflow"
+	"github.com/endorses/lippycat/internal/pkg/sipretention"
 	"github.com/endorses/lippycat/internal/pkg/voip/capturepolicy"
 	"github.com/google/gopacket"
 )
@@ -28,10 +32,12 @@ type tapCallRegistry interface {
 }
 
 type tapSelections struct {
-	mu      sync.RWMutex
-	m       map[string]struct{}
-	proofs  map[string]capturepolicy.FilterSelectionProof
-	matcher capturepolicy.SelectionProofMatcher
+	mu          sync.RWMutex
+	m           map[string]struct{}
+	proofs      map[string]capturepolicy.FilterSelectionProof
+	leases      map[string]*sipretention.Lease
+	proofLeases map[string]*sipretention.Lease
+	matcher     capturepolicy.SelectionProofMatcher
 }
 
 func (s *tapSelections) Selected(id string) bool {
@@ -43,12 +49,121 @@ func (s *tapSelections) Selected(id string) bool {
 	}
 	return ok
 }
-func (s *tapSelections) MarkSelected(id string) { s.mu.Lock(); s.m[id] = struct{}{}; s.mu.Unlock() }
+func (s *tapSelections) MarkSelected(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, exists := s.m[id]; !exists {
+		s.m[strings.Clone(id)] = struct{}{}
+	}
+}
+func (s *tapSelections) SelectionRetentionCost(id string) (sipflow.RetentionCost, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if _, exists := s.m[id]; exists {
+		return sipflow.RetentionCost{}, nil
+	}
+	return sipflow.RetentionCost{Payload: uint64(len(id)), Metadata: uint64(2*unsafe.Sizeof("") + unsafe.Sizeof((*sipretention.Lease)(nil)))}, nil
+}
+func (s *tapSelections) MarkSelectedRetained(id string, lease *sipretention.Lease) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, exists := s.m[id]; exists {
+		return nil
+	}
+	if lease == nil {
+		return sipflow.ErrRetainedInput
+	}
+	retained, err := lease.Retain()
+	if err != nil {
+		return err
+	}
+	payload, metadata := retained.Costs()
+	if payload < uint64(len(id)) || metadata < uint64(2*unsafe.Sizeof("")+unsafe.Sizeof((*sipretention.Lease)(nil))) {
+		retained.Release()
+		return sipflow.ErrRetainedInput
+	}
+	ownedID := strings.Clone(id)
+	if s.leases == nil {
+		s.leases = make(map[string]*sipretention.Lease)
+	}
+	s.m[ownedID] = struct{}{}
+	s.leases[ownedID] = retained
+	return nil
+}
 func (s *tapSelections) Forget(id string) {
 	s.mu.Lock()
 	delete(s.m, id)
 	delete(s.proofs, id)
+	s.leases[id].Release()
+	s.proofLeases[id].Release()
+	delete(s.leases, id)
+	delete(s.proofLeases, id)
 	s.mu.Unlock()
+}
+
+func (s *tapSelections) closeRetention() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, lease := range s.leases {
+		lease.Release()
+	}
+	for _, lease := range s.proofLeases {
+		lease.Release()
+	}
+	clear(s.m)
+	clear(s.proofs)
+	clear(s.leases)
+	clear(s.proofLeases)
+}
+
+// mergeProof reserves the complete replacement before cloning or mutation.
+// Prior and replacement proofs coexist until the new owned map is published.
+func (s *tapSelections) mergeProof(owner *sipretention.Owner, id string, matcher capturepolicy.SelectionProofMatcher, proof capturepolicy.FilterSelectionProof) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cost := sipflow.RetentionCost{Payload: uint64(len(id)), Metadata: uint64(2*unsafe.Sizeof("") + unsafe.Sizeof(capturepolicy.FilterSelectionProof{}) + unsafe.Sizeof((*sipretention.Lease)(nil)))}
+	for _, candidate := range []capturepolicy.FilterSelectionProof{s.proofs[id], proof} {
+		for key := range candidate {
+			if err := cost.Add(sipflow.RetentionCost{Payload: uint64(len(key)), Metadata: uint64(unsafe.Sizeof("") + unsafe.Sizeof([32]byte{}))}); err != nil {
+				return err
+			}
+		}
+	}
+	// MergeCurrentProofs allocates temporary singleton maps while checking
+	// predicate generations. Reserve their logical entry workspace as well.
+	if cost.Metadata > math.MaxUint64-uint64(unsafe.Sizeof("")+unsafe.Sizeof([32]byte{})) {
+		return sipretention.ErrTooLarge
+	}
+	cost.Metadata += uint64(unsafe.Sizeof("") + unsafe.Sizeof([32]byte{}))
+	lease, err := owner.TryReserve(cost.Payload, cost.Metadata)
+	if err != nil {
+		return err
+	}
+	merged := make(capturepolicy.FilterSelectionProof, len(s.proofs[id])+len(proof))
+	for key, value := range proof {
+		merged[strings.Clone(key)] = value
+	}
+	for key, value := range s.proofs[id] {
+		if _, newer := merged[key]; newer {
+			continue
+		}
+		if valid, _ := matcher.CurrentSelection(capturepolicy.FilterSelectionProof{key: value}); valid {
+			merged[strings.Clone(key)] = value
+		}
+	}
+	ownedID := strings.Clone(id)
+	oldLease := s.proofLeases[id]
+	if s.proofs == nil {
+		s.proofs = make(map[string]capturepolicy.FilterSelectionProof)
+	}
+	if s.proofLeases == nil {
+		s.proofLeases = make(map[string]*sipretention.Lease)
+	}
+	delete(s.proofs, id)
+	delete(s.proofLeases, id)
+	s.proofs[ownedID], s.proofLeases[ownedID] = merged, lease
+	oldLease.Release()
+	return nil
 }
 
 type tapTerminalResponses struct{}
@@ -128,19 +243,47 @@ func (s tapInjectionSink) HandleSIP(ctx context.Context, in sipflow.SinkInput) p
 	if metadata == nil {
 		metadata, _ = in.Attachment.(*data.PacketMetadata)
 	}
+	var metadataLease *sipretention.Lease
 	if metadata == nil {
+		var err error
+		metadataLease, err = reserveSIPMetadata(in.Retention.Owner(), in.Result)
+		if err != nil {
+			finishMuted()
+			return pipeline.Result{Outcome: pipeline.OutcomeDropped, DropReason: pipeline.DropBufferFull, Err: err}
+		}
 		metadata = metadataFromSIPResult(in.Result)
 	}
+	metadataTransferred := false
+	defer func() {
+		if !metadataTransferred {
+			metadataLease.Release()
+		}
+	}()
+
 	if metadata.Sip == nil || in.Result.Packet == nil {
 		return pipeline.Result{Outcome: pipeline.OutcomePermanentFailure, Err: fmt.Errorf("tap SIP registry returned no metadata")}
 	}
+	retained, retainErr := in.Retention.Retain()
+	if retainErr != nil {
+		finishMuted()
+		return pipeline.Result{Outcome: pipeline.OutcomeDropped, DropReason: pipeline.DropBufferFull, Err: retainErr}
+	}
+	transferred := false
+	defer func() {
+		if !transferred {
+			retained.Release()
+		}
+	}()
 	var done chan struct{}
-	var callback func()
+	var once sync.Once
+	callback := func() { once.Do(func() { retained.Release(); metadataLease.Release() }) }
+
 	if attachment.terminal {
 		done = make(chan struct{})
-		var once sync.Once
 		callback = func() {
 			once.Do(func() {
+				retained.Release()
+				metadataLease.Release()
 				if attachment.complete != nil {
 					attachment.complete()
 				}
@@ -148,9 +291,11 @@ func (s tapInjectionSink) HandleSIP(ctx context.Context, in sipflow.SinkInput) p
 			})
 		}
 	}
-	injected := source.InjectedPacket{PacketInfo: captureadapter.ToPacketInfo(in.Result.Packet), Metadata: metadata, CallLifetime: attachment.lifetime, AfterProcess: callback}
+	injected := source.InjectedPacket{PacketInfo: captureadapter.ToPacketInfo(in.Result.Packet), Metadata: metadata, CallLifetime: attachment.lifetime, AfterProcess: callback, SIPRetentionOwner: in.Retention.Owner(), ReleaseSIPResult: func() { retained.Release(); metadataLease.Release() }}
 	select {
 	case s.ch <- injected:
+		transferred = true
+		metadataTransferred = true
 		if attachment.accepted != nil {
 			close(attachment.accepted)
 		}
@@ -192,6 +337,9 @@ func metadataFromSIPResult(r pipeline.SIPResult) *data.PacketMetadata {
 
 // TapTCPHandler adapts reassembled TCP messages to shared SIP orchestration.
 type TapTCPHandler struct {
+	sipRetention        *sipretention.Owner
+	onSIPRetentionError func(error)
+
 	ctx              context.Context
 	capturePolicy    *tapCapturePolicy
 	packetChan       chan<- source.InjectedPacket
@@ -237,7 +385,7 @@ func (h *TapTCPHandler) ensureFlow() *sipflow.Orchestrator {
 		h.selections = &tapSelections{m: make(map[string]struct{}), proofs: make(map[string]capturepolicy.FilterSelectionProof)}
 		h.selections.matcher, _ = h.appFilter.(capturepolicy.SelectionProofMatcher)
 	}
-	o, err := sipflow.New(sipflow.Config{MetadataObserver: observer, SelectionPolicy: callregistry.StickySelectionPolicy{}, SelectionStore: h.selections, Registry: registry, Completion: tapTerminalResponses{}})
+	o, err := sipflow.New(sipflow.Config{SIPRetention: h.sipRetention, OnSIPRetentionError: h.onSIPRetentionError, MetadataObserver: observer, SelectionPolicy: callregistry.StickySelectionPolicy{}, SelectionStore: h.selections, Registry: registry, Completion: tapTerminalResponses{}})
 	if err != nil {
 		logger.Error("Failed to create tap SIP orchestration", "error", err)
 		return nil
@@ -280,6 +428,17 @@ func (h *TapTCPHandler) Close() {
 	}
 }
 
+// CloseCaptureRetention retires selection ownership only at final capture end.
+// Parser replacement keeps proofs and their leases across RestartCapture.
+func (h *TapTCPHandler) CloseCaptureRetention() {
+	h.mu.Lock()
+	selections := h.selections
+	h.mu.Unlock()
+	if selections != nil {
+		selections.closeRetention()
+	}
+}
+
 func (h *TapTCPHandler) HandleSIPMessage(msg []byte, id, src, dst string, nf, tf gopacket.Flow) bool {
 	return h.HandleSIPMessageAt(msg, id, src, dst, nf, tf, time.Now())
 }
@@ -299,13 +458,25 @@ func (h *TapTCPHandler) HandleParsedSIPMessageFromSource(msg []byte, event share
 	return h.handleSIPMessage(msg, &event, event.CallID, src, dst, nf, tf, event.Timestamp, provenance)
 }
 
-func (h *TapTCPHandler) handleSIPMessage(msg []byte, event *sharedsip.Event, id, src, dst string, nf, tf gopacket.Flow, at time.Time, provenance pipeline.SourceProvenance) bool {
+func (h *TapTCPHandler) handleSIPMessage(msg []byte, event *sharedsip.Event, id, src, dst string, nf, tf gopacket.Flow, at time.Time, provenance pipeline.SourceProvenance, retained ...*sipretention.Lease) bool {
 	defer discardTCPBufferedPackets(nf, tf)
 	if h.ctx != nil && h.ctx.Err() != nil {
 		return false
 	}
 	if id == "" {
 		return false
+	}
+	packetLease, reserveErr := reserveSIPPacket(h.sipRetention, msg, nf)
+	if reserveErr != nil {
+		if h.onSIPRetentionError != nil {
+			h.onSIPRetentionError(reserveErr)
+		}
+		return false
+	}
+	defer packetLease.Release()
+	var parserLease *sipretention.Lease
+	if len(retained) > 0 {
+		parserLease = retained[0]
 	}
 	pkt, ok := buildSIPPacketInfo(msg, src, dst, nf, at)
 	if !ok {
@@ -322,14 +493,20 @@ func (h *TapTCPHandler) handleSIPMessage(msg []byte, event *sharedsip.Event, id,
 	capture.StampCapturePolicy(pkt.Packet, provenance.CapturePolicyGeneration)
 	pkt.Provenance = derivedVoIPPacketProvenance(provenance.PacketProvenance, pkt)
 	if h.capturePolicy.policies != (CapturePolicies{Signalling: SignallingMatched, Media: MediaLocal}) {
-		return h.handlePolicySIP(pkt, event, msg, id, sharedsip.OptionsForEndpoints(at, src, dst))
+		return h.handlePolicySIP(pkt, event, msg, id, sharedsip.OptionsForEndpoints(at, src, dst), parserLease, packetLease)
 	}
 	o := h.ensureFlow()
 	if o == nil {
 		return false
 	}
+	input, cleanupInput, inputErr := policySIPInput(o, msg, event, envelopeForObservedVoIPPacket(pkt), sharedsip.OptionsForEndpoints(at, src, dst), []*sipretention.Lease{parserLease, packetLease})
+	if inputErr != nil {
+		o.ReportSIPRetentionError(inputErr)
+		return false
+	}
+	defer cleanupInput()
 	r := o.Analyze(sipflow.Message{
-		Payload: msg, Event: event, ExpectedCallID: id, Envelope: envelopeForObservedVoIPPacket(pkt),
+		Retention: input.Retention, EnvelopeRetention: input.EnvelopeRetention, Payload: msg, Event: input.Event, ExpectedCallID: id, Envelope: envelopeForObservedVoIPPacket(pkt),
 		ParseOptions: sharedsip.OptionsForEndpoints(at, src, dst), FilterConfigured: true,
 		Match: func(event sharedsip.Event) bool {
 			if h.appFilter != nil {
@@ -345,6 +522,7 @@ func (h *TapTCPHandler) handleSIPMessage(msg []byte, event *sharedsip.Event, id,
 			return ValidateCallIDForSecurity(event.CallID)
 		},
 	})
+	defer r.Discard()
 	return h.dispatchSIP(o, r)
 }
 
@@ -384,9 +562,11 @@ func (h *TapTCPHandler) matchWithProof(id string, packet gopacket.Packet) (bool,
 	if matcher, ok := h.appFilter.(capturepolicy.SelectionProofMatcher); ok {
 		matched, ids, proof := matcher.MatchPacketWithSelectionProof(packet)
 		if matched && h.selections != nil {
-			h.selections.mu.Lock()
-			h.selections.proofs[id] = capturepolicy.MergeCurrentProofs(matcher, h.selections.proofs[id], proof)
-			h.selections.mu.Unlock()
+			if err := h.selections.mergeProof(h.sipRetention, id, matcher, proof); err != nil {
+				if h.onSIPRetentionError != nil {
+					h.onSIPRetentionError(err)
+				}
+			}
 		}
 		return matched, ids
 	}
@@ -397,3 +577,46 @@ func (h *TapTCPHandler) matchWithProof(id string, packet gopacket.Packet) (bool,
 	}
 	return h.appFilter != nil && h.appFilter.MatchPacket(packet), nil
 }
+
+func (h *TapTCPHandler) HandleRetainedParsedSIPMessageFromSource(message []byte, event sharedsip.Event, src, dst string, nf, tf gopacket.Flow, provenance pipeline.SourceProvenance, lease *sipretention.Lease) bool {
+	return h.handleSIPMessage(message, &event, event.CallID, src, dst, nf, tf, event.Timestamp, provenance, lease)
+}
+
+type retainedTapRegistry interface {
+	PlanReassembledSIPRetention(pipeline.SIPResult) (sipflow.RegistryRetention, error)
+	ProcessReassembledSIPResultRetained(pipeline.SIPResult, sipflow.RegistryLeases) (*data.PacketMetadata, callregistry.Lifetime, error)
+}
+
+func (a tapRegistryAdapter) RetentionPlan(result pipeline.SIPResult) (sipflow.RegistryRetention, error) {
+	plan := sipflow.RegistryRetention{Attachment: sipflow.RetentionCost{Metadata: uint64(unsafe.Sizeof(tapAttachment{})) + uint64(unsafe.Sizeof(sync.Once{})) + 128}}
+	if a.registry == nil {
+		return plan, nil
+	}
+	registry, ok := a.registry.(retainedTapRegistry)
+	if !ok {
+		return sipflow.RegistryRetention{}, sipflow.ErrRetentionContract
+	}
+	downstream, err := registry.PlanReassembledSIPRetention(result)
+	if err != nil {
+		return sipflow.RegistryRetention{}, err
+	}
+	if err = plan.Attachment.Add(downstream.Attachment); err != nil {
+		return sipflow.RegistryRetention{}, err
+	}
+	plan.State = downstream.State
+	return plan, nil
+}
+
+func (a tapRegistryAdapter) ObserveRetained(result pipeline.SIPResult, leases sipflow.RegistryLeases) (sipflow.RegistryObservation, error) {
+	if a.registry == nil || result.Packet == nil {
+		return sipflow.RegistryObservation{}, nil
+	}
+	registry, ok := a.registry.(retainedTapRegistry)
+	if !ok {
+		return sipflow.RegistryObservation{}, sipflow.ErrRetentionContract
+	}
+	metadata, lifetime, err := registry.ProcessReassembledSIPResultRetained(result, leases)
+	return sipflow.RegistryObservation{Attachment: tapAttachment{metadata: metadata, lifetime: lifetime}}, err
+}
+
+func (h *TapTCPHandler) SIPRetentionOwner() *sipretention.Owner { return h.sipRetention }

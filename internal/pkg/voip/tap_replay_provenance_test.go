@@ -11,6 +11,8 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/offline"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/processor/source"
+	"github.com/endorses/lippycat/internal/pkg/sipretention"
+	voipprocessor "github.com/endorses/lippycat/internal/pkg/voip/processor"
 	"github.com/google/gopacket"
 	"github.com/stretchr/testify/require"
 )
@@ -20,7 +22,13 @@ func TestTapNativeSIPRetainsCompletingRecordDerivedProvenance(t *testing.T) {
 	injection := make(chan source.InjectedPacket, 2)
 	handler := NewTapTCPHandler(injection)
 	handler.SetApplicationFilter(&targetSubstringFilter{target: "file-origin"})
-	handler.SetCallRegistry(&recordingSDPRegistrar{calls: make(map[string]string)})
+	owner := sipretention.New(0, 0)
+	require.NoError(t, handler.SetSIPRetention(owner))
+	config := voipprocessor.DefaultConfig()
+	config.SIPRetention = owner
+	registry := voipprocessor.New(config)
+	t.Cleanup(registry.Close)
+	handler.SetCallRegistry(registry)
 	t.Cleanup(handler.Close)
 	factory := NewReplaySipStreamFactoryWithConfig(context.Background(), handler, *GetConfig(), nil)
 	engine := pipeline.NewReassemblyEngine(factory, pipeline.DefaultReassemblyConfig())
@@ -44,6 +52,9 @@ func TestTapNativeSIPRetainsCompletingRecordDerivedProvenance(t *testing.T) {
 	handler.Close()
 	select {
 	case output := <-injection:
+		if output.ReleaseSIPResult != nil {
+			defer output.ReleaseSIPResult()
+		}
 		info := output.PacketInfo
 		require.Equal(t, "file-origin", output.Metadata.GetSip().GetCallId())
 		require.Equal(t, completing.SourcePath, info.SourcePath)

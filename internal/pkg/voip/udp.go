@@ -153,7 +153,17 @@ func handleUdpPacketsWithBufferAndOutputs(tracker *CallTracker, pkt capture.Pack
 			// Buffer the SIP packet with link type for proper PCAP writing.
 			// Returns true once the call is matched, from which point every SIP
 			// packet of the call is written directly instead of buffered.
-			alreadyMatched := buffer.AddSIPResult(callID, packet, analysis.SIP, metadata, pkt.Interface, pkt.LinkType)
+			retained, err := analysis.Retain()
+			if err != nil {
+				flow.ReportSIPRetentionError(err)
+				return
+			}
+			alreadyMatched, err := buffer.AddSIPResultRetained(callID, packet, analysis.SIP, metadata, pkt.Interface, pkt.LinkType, retained)
+			retained.Release()
+			if err != nil {
+				flow.ReportSIPRetentionError(err)
+				return
+			}
 
 			hasSDP := BytesContains(analysis.SIP.SDP, []byte("m=audio"))
 
@@ -298,7 +308,12 @@ func releaseBufferedSniffPacketsWithOutputs(tracker *CallTracker, callID string,
 		analysis := sipflow.ProcessResult{
 			SIP: buffered.Result, Stage: pipeline.Result{Outcome: pipeline.OutcomeAccepted}, Attachment: info,
 		}
-		delivery := flow.Dispatch(analysis)
+		retainedAnalysis, err := analysis.WithRetention(buffered.Retention)
+		if err != nil {
+			flow.ReportSIPRetentionError(err)
+			continue
+		}
+		delivery := flow.Dispatch(retainedAnalysis)
 		if delivery.Sinks[sniffSIPSinkName].Outcome != pipeline.OutcomeAccepted {
 			logger.Warn("Failed to deliver buffered UDP SIP packet", "call_id", SanitizeCallIDForLogging(callID))
 		}

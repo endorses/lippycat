@@ -16,7 +16,9 @@ package source
 
 import (
 	"context"
+	"strconv"
 	"sync"
+	"sync/atomic"
 
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/logger"
@@ -25,9 +27,12 @@ import (
 
 // GRPCSource receives packets from hunters via gRPC streaming.
 // It implements the PacketSource interface for the distributed capture mode.
+var grpcDetectionOwner atomic.Uint64
+
 type GRPCSource struct {
-	processorID   string
-	hunterManager *hunter.Manager
+	detectionOwner string
+	processorID    string
+	hunterManager  *hunter.Manager
 
 	// Packet batch channel for processing
 	batches chan *PacketBatch
@@ -59,7 +64,7 @@ func NewGRPCSource(cfg GRPCSourceConfig) *GRPCSource {
 		bufferSize = 1000 // Default buffer size
 	}
 
-	return &GRPCSource{
+	return &GRPCSource{detectionOwner: "grpc-source-" + strconv.FormatUint(grpcDetectionOwner.Add(1), 10),
 		processorID:   cfg.ProcessorID,
 		hunterManager: cfg.HunterManager,
 		batches:       make(chan *PacketBatch, bufferSize),
@@ -126,6 +131,7 @@ func (s *GRPCSource) Push(batch *data.PacketBatch) bool {
 		return false
 	}
 
+	internalBatch.DetectionOwner = s.detectionOwner
 	// Update stats (all packets from hunters are captured and forwarded)
 	for _, pkt := range batch.Packets {
 		s.stats.AddCaptured()
@@ -155,6 +161,9 @@ func (s *GRPCSource) PushInternal(batch *PacketBatch) bool {
 		return false
 	}
 
+	if batch.DetectionOwner == "" {
+		batch.DetectionOwner = s.detectionOwner
+	}
 	// Update stats (all packets are captured and forwarded)
 	for _, pkt := range batch.Envelopes {
 		s.stats.AddCaptured()

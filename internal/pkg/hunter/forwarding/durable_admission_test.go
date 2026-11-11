@@ -42,6 +42,9 @@ type admissionCustodyPeer struct {
 func (p *admissionCustodyPeer) StreamReliablePackets(stream data.ReliablePacketService_StreamReliablePacketsServer) error {
 	for {
 		message, err := stream.Recv()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
 		if err != nil {
 			return err
 		}

@@ -394,6 +394,8 @@ For TCP performance profile details, see [Performance Optimization](../part5-adv
 
 ### TCP Reassembly {#tcp-reassembly}
 
+SIP parser and handoff retention limits default to `67108864` and `16777216` bytes. Configure `voip.sip_retained_payload_bytes` and `voip.sip_retained_metadata_bytes`, or `LIPPYCAT_VOIP_SIP_RETAINED_PAYLOAD_BYTES` and `LIPPYCAT_VOIP_SIP_RETAINED_METADATA_BYTES`. Environment values override YAML. Explicit values must be positive unsigned decimal integers; typed zero selects the defaults. The allowances are shared across capture domains, stream directions, shards and policy generations. Payload and metadata exhaustion are independent resource refusals; finite capture reports an error after draining accepted work. These settings are separate from stream counts, forwarding queues and the `voip.tcp_memory_limit` allocation alert and garbage collection threshold. They do not cap allocator overhead or process RSS. There are no dedicated CLI flags. SMS assembly and other protocol owners retain separate resource limits; these settings do not cap every capture allocation.
+
 These settings control TCP stream reassembly for SIP-over-TCP. The `tcp_performance_mode` sets sensible defaults for all TCP parameters — override individual settings only when needed.
 
 `voip.max_streams` caps active buffered TCP SIP connections when positive;

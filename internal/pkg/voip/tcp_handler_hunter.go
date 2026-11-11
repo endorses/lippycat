@@ -5,6 +5,7 @@ package voip
 import (
 	"context"
 	"fmt"
+	"github.com/endorses/lippycat/internal/pkg/sipretention"
 	"time"
 
 	"github.com/endorses/lippycat/api/gen/data"
@@ -117,6 +118,9 @@ func forwardPacketWithFilterProvenance(forwarder PacketForwarder, packet gopacke
 // HunterForwardHandler handles SIP messages for hunter mode (lc hunt voip)
 // It checks filters, extracts metadata, and forwards matched calls to processor
 type HunterForwardHandler struct {
+	sipRetention        *sipretention.Owner
+	onSIPRetentionError func(error)
+
 	ctx              context.Context
 	capturePolicy    *hunterCapturePolicy
 	admission        *mediaadaptor.Bridge
@@ -211,16 +215,16 @@ func (h *HunterForwardHandler) HandleParsedSIPMessageFromSource(message []byte, 
 	return h.handleSIPMessage(message, &event, event.CallID, src, dst, nf, tf, event.Timestamp, source)
 }
 
-func (h *HunterForwardHandler) handleSIPMessage(sipMessage []byte, event *sharedsip.Event, callID string, srcEndpoint, dstEndpoint string, netFlow, transportFlow gopacket.Flow, capturedAt time.Time, source pipeline.SourceProvenance) bool {
+func (h *HunterForwardHandler) handleSIPMessage(sipMessage []byte, event *sharedsip.Event, callID string, srcEndpoint, dstEndpoint string, netFlow, transportFlow gopacket.Flow, capturedAt time.Time, source pipeline.SourceProvenance, retained ...*sipretention.Lease) bool {
 	if guarded, ok := h.forwarder.(PacketForwarderWithObservedCaptureBoundary); ok {
 		return guarded.WithObservedCaptureBoundary(source.CapturePolicyGeneration, func() bool {
-			return h.handleObservedSIPMessage(sipMessage, event, callID, srcEndpoint, dstEndpoint, netFlow, transportFlow, capturedAt, source)
+			return h.handleObservedSIPMessage(sipMessage, event, callID, srcEndpoint, dstEndpoint, netFlow, transportFlow, capturedAt, source, retained...)
 		})
 	}
-	return h.handleObservedSIPMessage(sipMessage, event, callID, srcEndpoint, dstEndpoint, netFlow, transportFlow, capturedAt, source)
+	return h.handleObservedSIPMessage(sipMessage, event, callID, srcEndpoint, dstEndpoint, netFlow, transportFlow, capturedAt, source, retained...)
 }
 
-func (h *HunterForwardHandler) handleObservedSIPMessage(sipMessage []byte, event *sharedsip.Event, callID string, srcEndpoint, dstEndpoint string, netFlow, transportFlow gopacket.Flow, capturedAt time.Time, source pipeline.SourceProvenance) bool {
+func (h *HunterForwardHandler) handleObservedSIPMessage(sipMessage []byte, event *sharedsip.Event, callID string, srcEndpoint, dstEndpoint string, netFlow, transportFlow gopacket.Flow, capturedAt time.Time, source pipeline.SourceProvenance, retained ...*sipretention.Lease) bool {
 	if callID == "" {
 		discardTCPBufferedPackets(netFlow, transportFlow)
 		return false
@@ -229,6 +233,18 @@ func (h *HunterForwardHandler) handleObservedSIPMessage(sipMessage []byte, event
 	// Synthesize a packet carrying exactly this reassembled SIP message so both
 	// matching and forwarding operate on THIS message rather than on the first
 	// raw packet buffered for the whole flow.
+	packetLease, reserveErr := reserveSIPPacket(h.sipRetention, sipMessage, netFlow)
+	if reserveErr != nil {
+		if h.onSIPRetentionError != nil {
+			h.onSIPRetentionError(reserveErr)
+		}
+		return false
+	}
+	defer packetLease.Release()
+	var parserLease *sipretention.Lease
+	if len(retained) > 0 {
+		parserLease = retained[0]
+	}
 	pkt, ok := buildSIPPacketInfo(sipMessage, srcEndpoint, dstEndpoint, netFlow, capturedAt)
 	if !ok {
 		logger.Warn("TCP SIP: failed to synthesize packet for message, dropping",
@@ -250,7 +266,7 @@ func (h *HunterForwardHandler) handleObservedSIPMessage(sipMessage []byte, event
 	capture.StampObservationScope(pkt.Packet, pkt.ObservationScope)
 	capture.StampCapturePolicy(pkt.Packet, source.CapturePolicyGeneration)
 	pkt.Provenance = derivedVoIPPacketProvenance(source.PacketProvenance, pkt)
-	if handled, forwarded := h.capturePolicy.policySIP(pkt, event, sipMessage, callID, sharedsip.OptionsForEndpoints(capturedAt, srcEndpoint, dstEndpoint), h.appFilter, h.orchestrator, h.tracker, h.bufferMgr, h.admission); handled {
+	if handled, forwarded := h.capturePolicy.policySIP(pkt, event, sipMessage, callID, sharedsip.OptionsForEndpoints(capturedAt, srcEndpoint, dstEndpoint), h.appFilter, h.orchestrator, h.tracker, h.bufferMgr, h.admission, parserLease, packetLease); handled {
 		discardTCPBufferedPackets(netFlow, transportFlow)
 		return forwarded
 	}
@@ -261,8 +277,14 @@ func (h *HunterForwardHandler) handleObservedSIPMessage(sipMessage []byte, event
 	}
 	envelope := h.capturePolicy.envelope(pkt)
 	setHunterFilterProvenance(envelope, directFilterIDs, inheritedFilterIDs)
+	input, cleanupInput, inputErr := policySIPInput(h.orchestrator, sipMessage, event, envelope, sharedsip.OptionsForEndpoints(capturedAt, srcEndpoint, dstEndpoint), []*sipretention.Lease{parserLease, packetLease})
+	if inputErr != nil {
+		h.orchestrator.ReportSIPRetentionError(inputErr)
+		return false
+	}
+	defer cleanupInput()
 	analysis := h.orchestrator.Analyze(sipflow.Message{
-		Payload: sipMessage, Event: event, ExpectedCallID: callID, Envelope: envelope,
+		Retention: input.Retention, EnvelopeRetention: input.EnvelopeRetention, Payload: sipMessage, Event: input.Event, ExpectedCallID: callID, Envelope: envelope,
 		ParseOptions:     sharedsip.OptionsForEndpoints(capturedAt, srcEndpoint, dstEndpoint),
 		FilterConfigured: true, DirectMatch: directMatch,
 		Match: func(event sharedsip.Event) bool {
@@ -272,6 +294,7 @@ func (h *HunterForwardHandler) handleObservedSIPMessage(sipMessage []byte, event
 			return ValidateCallIDForSecurity(event.CallID)
 		},
 	})
+	defer analysis.Discard()
 	if analysis.Stage.Outcome != pipeline.OutcomeAccepted || analysis.SIP.CallID != callID {
 		discardTCPBufferedPackets(netFlow, transportFlow)
 		return false
@@ -358,3 +381,9 @@ func matchPacketWithSelectionProof(filter ApplicationFilter, packet gopacket.Pac
 	matched, ids := matchPacketWithIDs(filter, packet)
 	return matched, ids, nil
 }
+
+func (h *HunterForwardHandler) HandleRetainedParsedSIPMessageFromSource(message []byte, event sharedsip.Event, src, dst string, nf, tf gopacket.Flow, source pipeline.SourceProvenance, lease *sipretention.Lease) bool {
+	return h.handleSIPMessage(message, &event, event.CallID, src, dst, nf, tf, event.Timestamp, source, lease)
+}
+
+func (h *HunterForwardHandler) SIPRetentionOwner() *sipretention.Owner { return h.sipRetention }

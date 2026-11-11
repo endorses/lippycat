@@ -42,6 +42,7 @@ func normalizeRelayOrigins(config map[string][]string) (map[string][]string, err
 // StreamRelayPackets authorizes the immediate processor and each original
 // capture source separately. Direct StreamPackets admission is unchanged.
 func (p *Processor) StreamRelayPackets(stream data.RelayDataService_StreamRelayPacketsServer) error {
+	detectionOwner := p.nextEnrichmentOwner()
 	open, err := stream.Recv()
 	if err != nil {
 		return err
@@ -120,6 +121,7 @@ func (p *Processor) StreamRelayPackets(stream data.RelayDataService_StreamRelayP
 		}
 		// Verified relay-to-origin delegation establishes transport origin trust;
 		// the normal RADIUS decoder and LI admission still validate each claim.
+		internal.DetectionOwner = detectionOwner
 		internal.RADIUSSourceTrusted = true
 		internal.MediaSourceTrusted = true
 		p.processBatch(internal)

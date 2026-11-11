@@ -13,11 +13,13 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unsafe"
 
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/reassembly"
 	sharedsip "github.com/endorses/lippycat/internal/pkg/sip"
+	"github.com/endorses/lippycat/internal/pkg/sipretention"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 )
@@ -54,6 +56,10 @@ type sourcedSIPMessageHandler interface {
 	HandleParsedSIPMessageFromSource([]byte, sharedsip.Event, string, string, gopacket.Flow, gopacket.Flow, pipeline.SourceProvenance) bool
 }
 
+type retainedSIPMessageHandler interface {
+	HandleRetainedParsedSIPMessageFromSource([]byte, sharedsip.Event, string, string, gopacket.Flow, gopacket.Flow, pipeline.SourceProvenance, *sipretention.Lease) bool
+}
+
 // bufferedSIPStream implements reassembly.Stream with a buffered channel.
 // This guarantees ReassembledSG() NEVER blocks, which is critical because:
 // 1. The assembler calls ReassembledSG() synchronously from the packet loop
@@ -67,6 +73,9 @@ type bufferedSIPStream struct {
 	// framing state; root coordinates their shared admission slot and teardown.
 	retainedMu       sync.Mutex // root only: short ownership/compare/admission operations
 	retained         []sipRetainedRange
+	retainedMetadata *sipretention.Lease
+	fixedRetention   *sipretention.Lease
+	workerRetention  *sipretention.Lease
 	retainedNext     int64         // assembler-owned logical byte position
 	rearmBegin       int64         // assembler-owned start of retained rearm prefix
 	integrityCleaned bool          // assembler-owned notification cleanup
@@ -94,6 +103,7 @@ type bufferedSIPStream struct {
 	nonSIPBytes      int64     // atomic - bytes scanned as non-SIP since the last successful SIP message
 	pendingGap       streamGap // assembler-owned; attached to the next queued chunk
 	rearmPrefix      []byte    // assembler-owned; bounded start-line probe after this half exits
+	rearmRetention   *sipretention.Lease
 
 	// State-based timeout support (Phase 3)
 	state            TCPState      // Current TCP state
@@ -114,6 +124,7 @@ type streamChunk struct {
 	timestamp time.Time
 	gap       streamGap
 	spans     []streamCaptureSpan
+	retention *sipretention.Lease
 }
 
 type streamCaptureSpan struct {
@@ -139,7 +150,9 @@ func sipCaptureSpans(sg reassembly.ScatterGather) []streamCaptureSpan {
 		// allocating per-byte-range provenance.
 		return nil
 	}
-	var spans []streamCaptureSpan
+	count := 0
+	reassembly.ForEachCaptureInfo(sg, func(int, gopacket.CaptureInfo) { count++ })
+	spans := make([]streamCaptureSpan, 0, count)
 	reassembly.ForEachCaptureInfo(sg, func(end int, ci gopacket.CaptureInfo) {
 		var source pipeline.SourceProvenance
 		for _, item := range ci.AncillaryData {
@@ -180,9 +193,38 @@ func (g *streamGap) merge(other streamGap) {
 // for the two TCP sequence spaces. Both readers start immediately.
 // Both netFlow (IP addresses) and transportFlow (ports) are needed to construct
 // proper IP:port endpoints for the SIP message handler.
-func newBufferedSIPStream(parentCtx context.Context, factory *sipStreamFactory, detector *CallIDDetector, netFlow, transportFlow gopacket.Flow) *bufferedSIPStream {
+func newBufferedSIPStream(parentCtx context.Context, factory *sipStreamFactory, detector *CallIDDetector, netFlow, transportFlow gopacket.Flow, claims ...*sipretention.Lease) *bufferedSIPStream {
+	var fixed *sipretention.Lease
+	if len(claims) > 0 {
+		fixed = claims[0]
+	} else {
+		payload, metadata := sipFixedStreamCosts()
+		var err error
+		fixed, err = factory.retentionOwner().TryReserve(payload, metadata)
+		if err != nil {
+			return nil
+		}
+	}
+	var first, second *sipretention.Lease
+	if len(claims) >= 3 {
+		first, second = claims[1], claims[2]
+	} else {
+		var err error
+		first, err = fixed.Retain()
+		if err != nil {
+			fixed.Release()
+			return nil
+		}
+		second, err = fixed.Retain()
+		if err != nil {
+			first.Release()
+			fixed.Release()
+			return nil
+		}
+	}
 	ctx, cancel := context.WithCancel(parentCtx)
 	s := &bufferedSIPStream{
+		fixedRetention: fixed, workerRetention: first,
 		dataChan:       make(chan streamChunk, streamBufferSize),
 		ctx:            ctx,
 		cancel:         cancel,
@@ -197,16 +239,17 @@ func newBufferedSIPStream(parentCtx context.Context, factory *sipStreamFactory, 
 	}
 	reverseCtx, reverseCancel := context.WithCancel(parentCtx)
 	s.reverse = &bufferedSIPStream{
-		root:           s,
-		dataChan:       make(chan streamChunk, streamBufferSize),
-		ctx:            reverseCtx,
-		cancel:         reverseCancel,
-		factory:        factory,
-		callIDDetector: NewCallIDDetector(),
-		netFlow:        netFlow.Reverse(),
-		transportFlow:  transportFlow.Reverse(),
-		createdAt:      s.createdAt,
-		state:          TCPStateOpening,
+		workerRetention: second,
+		root:            s,
+		dataChan:        make(chan streamChunk, streamBufferSize),
+		ctx:             reverseCtx,
+		cancel:          reverseCancel,
+		factory:         factory,
+		callIDDetector:  NewCallIDDetector(),
+		netFlow:         netFlow.Reverse(),
+		transportFlow:   transportFlow.Reverse(),
+		createdAt:       s.createdAt,
+		state:           TCPStateOpening,
 	}
 
 	// Create state change channel if state-based timeouts are enabled
@@ -278,6 +321,20 @@ func (s *bufferedSIPStream) fenceIntegrity() {
 // ambiguous conflicting overlap. Sequence gaps keep the established recoverable
 // SG-skip framing behavior; no bytes from a conflict may re-arm this generation.
 func (s *bufferedSIPStream) ReassemblyDiscontinuity(event reassembly.Discontinuity) {
+	if event.Reason == reassembly.QueueOverflow {
+		root := s.connection()
+		root.fenceIntegrity()
+		for _, half := range []*bufferedSIPStream{root, root.reverse} {
+			if half == nil {
+				continue
+			}
+			half.releaseThrough(int64(^uint64(0) >> 1))
+			half.rearmPrefix = nil
+			half.clearRearmRetention()
+		}
+		s.recordRetentionError(fmt.Errorf("SIP native reassembly retention refused"))
+		return
+	}
 	if event.Reason != reassembly.ConflictingOverlap {
 		return
 	}
@@ -288,9 +345,19 @@ func (s *bufferedSIPStream) ReassemblyDiscontinuity(event reassembly.Discontinui
 	}
 	root.integrityCleaned = true
 	root.retainedMu.Lock()
+	for _, span := range root.retained {
+		releaseSIPSpan(span)
+	}
 	root.retained = nil
+	root.retainedMetadata.Release()
+	root.retainedMetadata = nil
 	if root.reverse != nil {
+		for _, span := range root.reverse.retained {
+			releaseSIPSpan(span)
+		}
 		root.reverse.retained = nil
+		root.reverse.retainedMetadata.Release()
+		root.reverse.retainedMetadata = nil
 	}
 	root.retainedMu.Unlock()
 	atomic.AddInt64(&tcpStreamMetrics.conflictingOverlapAborts, 1)
@@ -299,6 +366,7 @@ func (s *bufferedSIPStream) ReassemblyDiscontinuity(event reassembly.Discontinui
 			continue
 		}
 		half.rearmPrefix = nil
+		half.clearRearmRetention()
 		half.pendingGap = streamGap{}
 		if half.cancel != nil {
 			half.cancel()
@@ -307,10 +375,11 @@ func (s *bufferedSIPStream) ReassemblyDiscontinuity(event reassembly.Discontinui
 		// with their worker is safe and releases all unconsumed retained chunks.
 		for {
 			select {
-			case _, ok := <-half.dataChan:
+			case chunk, ok := <-half.dataChan:
 				if !ok {
 					goto drained
 				}
+				chunk.retention.Release()
 			default:
 				goto drained
 			}
@@ -374,6 +443,7 @@ func (s *bufferedSIPStream) ReassembledSG(sg reassembly.ScatterGather, ac reasse
 		if gap.reason != streamGapNone && len(half.rearmPrefix) > 0 {
 			half.releaseRange(half.rearmBegin, half.rearmBegin+int64(len(half.rearmPrefix)))
 			half.rearmPrefix = nil
+			half.clearRearmRetention()
 			IncrementRearmRejectedChunk()
 		}
 		half.pendingGap.merge(gap)
@@ -383,10 +453,33 @@ func (s *bufferedSIPStream) ReassembledSG(sg reassembly.ScatterGather, ac reasse
 
 	// Copy the data out of the scatter-gather: its backing pages are reused after
 	// this call returns, so anything we keep must be copied.
+	retention, err := half.reserveSGChunk(sg, available)
+	if err != nil {
+		half.recordRetentionError(err)
+		return
+	}
+	readerRetention, err := retention.Retain()
+	if err != nil {
+		retention.Release()
+		half.recordRetentionError(err)
+		return
+	}
 	data := make([]byte, available)
 	copy(data, sg.Fetch(available))
 	IncrementReassembledWithData()
-	begin := half.retainChunk(sg, data)
+	begin := half.retainChunk(sg, data, retention)
+	if begin < 0 {
+		readerRetention.Release()
+		retention.Release()
+		half.recordRetentionError(sipretention.ErrMetadataFull)
+		return
+	}
+	queued := false
+	defer func() {
+		if !queued {
+			readerRetention.Release()
+		}
+	}()
 	chunkEnd := begin + int64(len(data))
 
 	// 4-tuple reuse re-arm: gopacket keeps the SAME Stream object for a reused
@@ -423,14 +516,47 @@ func (s *bufferedSIPStream) ReassembledSG(sg reassembly.ScatterGather, ac reasse
 				if prefixLen == 0 {
 					half.rearmBegin = begin
 				}
-				half.rebindRetained(half.rearmBegin, half.rearmPrefix)
+				if !half.rebindRetainedStorage(half.rearmBegin, half.rearmPrefix, half.rearmRetention) {
+					half.recordRetentionError(sipretention.ErrMetadataFull)
+				}
 			}
 			return
 		}
 		if prefixLen != 0 {
 			begin = prefixBegin
 		}
-		half.rebindRetained(begin, data)
+		if half.rearmRetention != nil {
+			if half.rearmRetention.Owner() != nil {
+				oldPayload, oldMetadata := readerRetention.Costs()
+				newPayload, _ := half.rearmRetention.Costs()
+				if oldPayload < uint64(available) || oldPayload-uint64(available) > ^uint64(0)-newPayload {
+					half.recordRetentionError(sipretention.ErrTooLarge)
+					half.clearRearmRetention()
+					return
+				}
+				if err := half.rearmRetention.Resize(newPayload+oldPayload-uint64(available), oldMetadata); err != nil {
+					half.recordRetentionError(err)
+					half.clearRearmRetention()
+					return
+				}
+			}
+			next, err := half.rearmRetention.Retain()
+			if err != nil {
+				half.recordRetentionError(err)
+				half.clearRearmRetention()
+				return
+			}
+			readerRetention.Release()
+			readerRetention = next
+			if !half.rebindRetainedStorage(begin, data, half.rearmRetention) {
+				half.recordRetentionError(sipretention.ErrMetadataFull)
+				half.clearRearmRetention()
+				return
+			}
+			half.clearRearmRetention()
+		} else {
+			half.rebindRetained(begin, data)
+		}
 		if !half.rearm() {
 			half.releaseRange(begin, chunkEnd)
 			return
@@ -452,7 +578,8 @@ func (s *bufferedSIPStream) ReassembledSG(sg reassembly.ScatterGather, ac reasse
 		}
 	}
 	select {
-	case half.dataChan <- streamChunk{begin: begin, data: data, timestamp: capturedAt, gap: gap, spans: spans}:
+	case half.dataChan <- streamChunk{begin: begin, data: data, timestamp: capturedAt, gap: gap, spans: spans, retention: readerRetention}:
+		queued = true
 		half.pendingGap = streamGap{}
 		// A reader can finish after the pre-publication rearm check. It owns no
 		// future chunks; release a send that raced its terminal queue drain.
@@ -479,12 +606,15 @@ func (s *bufferedSIPStream) ReassembledSG(sg reassembly.ScatterGather, ac reasse
 // Stream instead of appending to the stale one (the SIP-over-TCP port-reuse fix).
 func (s *bufferedSIPStream) ReassemblyComplete(ac reassembly.AssemblerContext) bool {
 	if atomic.CompareAndSwapInt32(&s.closed, 0, 1) {
+		s.fixedRetention.Release()
 		s.releaseRange(s.rearmBegin, s.rearmBegin+int64(len(s.rearmPrefix)))
 		s.rearmPrefix = nil
+		s.clearRearmRetention()
 		close(s.dataChan)
 		if s.reverse != nil {
 			s.reverse.releaseRange(s.reverse.rearmBegin, s.reverse.rearmBegin+int64(len(s.reverse.rearmPrefix)))
 			s.reverse.rearmPrefix = nil
+			s.reverse.clearRearmRetention()
 			close(s.reverse.dataChan)
 		}
 	}
@@ -504,6 +634,28 @@ func (s *bufferedSIPStream) ReassemblyComplete(ac reassembly.AssemblerContext) b
 // matching Done()/decrement), so a re-arm counts as a new stream.
 func (s *bufferedSIPStream) rearm() bool {
 	root := s.connection()
+	if atomic.LoadInt32(&root.closed) != 0 || root.integrityFenced() || atomic.LoadInt32(&s.finished) == 0 {
+		return false
+	}
+	workerClaim, err := root.fixedRetention.Retain()
+	if err != nil {
+		s.recordRetentionError(err)
+		return false
+	}
+	payload, metadata := sipFixedStreamCosts()
+	replacement, err := s.factory.retentionOwner().TryReserve(payload/2, metadata/2)
+	if err != nil {
+		workerClaim.Release()
+		s.recordRetentionError(err)
+		return false
+	}
+	defer replacement.Release()
+	committed := false
+	defer func() {
+		if !committed {
+			workerClaim.Release()
+		}
+	}()
 	root.workerMu.Lock()
 	defer root.workerMu.Unlock()
 	if atomic.LoadInt32(&root.closed) != 0 || root.integrityFenced() || atomic.LoadInt32(&s.finished) == 0 {
@@ -535,6 +687,8 @@ func (s *bufferedSIPStream) rearm() bool {
 		s.factory.lifecycleMu.Unlock()
 	}
 	root.liveWorkers++
+	s.workerRetention = workerClaim
+	committed = true
 
 	parentCtx := context.Background()
 	if s.factory != nil {
@@ -553,6 +707,7 @@ func (s *bufferedSIPStream) rearm() bool {
 	s.createdAt = time.Now()
 	s.pendingGap = streamGap{}
 	s.rearmPrefix = nil
+	s.clearRearmRetention()
 
 	// Reset per-message parser / lifecycle flags.
 	atomic.StoreInt32(&s.discard, 0)
@@ -582,6 +737,7 @@ func (s *bufferedSIPStream) rearm() bool {
 
 // processLoop reads from the buffered channel and processes SIP messages.
 func (s *bufferedSIPStream) processLoop() {
+	workerRetention := s.workerRetention
 	srcEndpoint, dstEndpoint := s.getEndpoints()
 	logger.Debug("SIP stream starting", "flow", srcEndpoint+"->"+dstEndpoint)
 
@@ -638,6 +794,7 @@ func (s *bufferedSIPStream) processLoop() {
 			discardTCPBufferedPackets(root.netFlow, root.transportFlow)
 		}
 		root.workerMu.Unlock()
+		workerRetention.Release()
 		if s.factory != nil {
 			s.factory.streamWorkers.Done()
 			s.factory.allWorkers.Done()
@@ -657,6 +814,7 @@ type streamChunkReader struct {
 	policyGeneration uint64
 	stream           *bufferedSIPStream
 	current          []byte
+	currentRetention *sipretention.Lease
 	timestamp        time.Time
 	gotData          bool
 	state            TCPState
@@ -761,16 +919,20 @@ func readBoundedLine(reader *bufio.Reader, limit int) (string, error) {
 
 func (r *streamChunkReader) Read(dst []byte) (int, error) {
 	if r.stream.integrityFenced() {
-		r.current = nil
-		r.pending = nil
-		r.spans = nil
+		r.release()
 		return 0, context.Canceled
 	}
 	for len(r.current) == 0 {
+		r.current = nil
+		r.currentRetention.Release()
+		r.currentRetention = nil
+		r.spans = nil
+		r.source = pipeline.SourceProvenance{}
 		if r.pending != nil {
 			chunk := *r.pending
 			r.pending = nil
 			r.current, r.timestamp, r.gotData = chunk.data, chunk.timestamp, true
+			r.currentRetention = chunk.retention
 			r.currentBegin = chunk.begin
 			if !r.firstObserved {
 				r.firstBegin, r.firstObserved = chunk.begin, true
@@ -810,6 +972,7 @@ func (r *streamChunkReader) Read(dst []byte) (int, error) {
 				}
 			}
 			r.current, r.timestamp, r.gotData = chunk.data, chunk.timestamp, true
+			r.currentRetention = chunk.retention
 			r.currentBegin = chunk.begin
 			if !r.firstObserved {
 				r.firstBegin, r.firstObserved = chunk.begin, true
@@ -839,9 +1002,7 @@ func (r *streamChunkReader) Read(dst []byte) (int, error) {
 		}
 	}
 	if r.stream.integrityFenced() {
-		r.current = nil
-		r.pending = nil
-		r.spans = nil
+		r.release()
 		return 0, context.Canceled
 	}
 	data := r.current
@@ -867,6 +1028,18 @@ func (r *streamChunkReader) Read(dst []byte) (int, error) {
 	return n, nil
 }
 
+func (r *streamChunkReader) release() {
+	r.current = nil
+	r.spans = nil
+	r.currentRetention.Release()
+	r.currentRetention = nil
+	r.source = pipeline.SourceProvenance{}
+	if r.pending != nil {
+		r.pending.retention.Release()
+		r.pending = nil
+	}
+}
+
 func (r *streamChunkReader) nextOffset() int64 {
 	if r.pending != nil {
 		return r.pending.begin
@@ -879,13 +1052,14 @@ func (r *streamChunkReader) Source() pipeline.SourceProvenance { return r.source
 
 // processSIPFromReader reads SIP messages from an io.Reader and processes them.
 func (s *bufferedSIPStream) processSIPFromReader(reader io.Reader) {
-	bufReader := bufio.NewReader(reader)
+	replayReader := &sipReplayReader{base: reader}
+	bufReader := bufio.NewReader(replayReader)
 	var ownership *sipParserOwnership
 	if chunks, ok := reader.(*streamChunkReader); ok {
 		ownership = &sipParserOwnership{reader: chunks}
 	}
 	if ownership != nil {
-		defer func() { s.releaseThrough(ownership.reader.ownedEnd) }()
+		defer func() { s.releaseThrough(ownership.reader.ownedEnd); ownership.reader.release() }()
 	}
 	timestamped, _ := reader.(interface{ Timestamp() time.Time })
 	sourced, _ := reader.(interface {
@@ -917,8 +1091,13 @@ func (s *bufferedSIPStream) processSIPFromReader(reader io.Reader) {
 		default:
 		}
 
-		sipMessage, err := s.readCompleteSipMessageFromReader(bufReader, ownership)
+		sipMessage, messageLease, err := s.readRetainedSipMessageFromReader(bufReader, ownership)
 		if err != nil {
+			messageLease.Release()
+			if isSIPRetentionError(err) {
+				s.recordRetentionError(err)
+				return
+			}
 			var framingErr *recoverableFramingError
 			var policyErr *contentLengthPolicyError
 			if errors.As(err, &framingErr) {
@@ -928,7 +1107,8 @@ func (s *bufferedSIPStream) processSIPFromReader(reader io.Reader) {
 					// bufio may retain bytes from the incomplete pre-gap message.
 					// Drop them; streamChunkReader retained the post-gap chunk.
 					ownership.boundary()
-					bufReader = bufio.NewReader(reader)
+					replayReader.pending = nil
+					bufReader.Reset(replayReader)
 					continue
 				}
 				if framingErr.scannedBytes > 0 && atomic.AddInt64(&s.nonSIPBytes, int64(framingErr.scannedBytes)) >= maxNonSIPBytesBeforeDiscard {
@@ -945,7 +1125,10 @@ func (s *bufferedSIPStream) processSIPFromReader(reader io.Reader) {
 				if len(framingErr.replay) > 0 {
 					// ReadString consumed a credible next start line together with the
 					// damaged header. Replay it without losing bytes already buffered.
-					bufReader = bufio.NewReader(io.MultiReader(bytes.NewReader(framingErr.replay), bufReader))
+					if err := replayReader.prepend(bufReader, framingErr.replay); err != nil {
+						s.recordRetentionError(err)
+						return
+					}
 				}
 				continue
 			} else if errors.As(err, &policyErr) {
@@ -1020,7 +1203,8 @@ func (s *bufferedSIPStream) processSIPFromReader(reader io.Reader) {
 		if sourced != nil {
 			source = sourced.Source()
 		}
-		s.processSipMessageFromSourceOwned(sipMessage, capturedAt, source, ownership)
+		s.processSipMessageFromSourceOwned(sipMessage, capturedAt, source, ownership, messageLease)
+		messageLease.Release()
 	}
 }
 
@@ -1033,6 +1217,12 @@ func (s *bufferedSIPStream) processSIPFromReader(reader io.Reader) {
 // 4-tuple) it scans forward within a bounded window for the next message
 // boundary and resumes there instead of condemning the whole connection.
 func (s *bufferedSIPStream) readCompleteSipMessageFromReader(bufReader *bufio.Reader, owners ...*sipParserOwnership) ([]byte, error) {
+	message, lease, err := s.readRetainedSipMessageFromReader(bufReader, owners...)
+	defer lease.Release()
+	return message, err
+}
+
+func (s *bufferedSIPStream) readRetainedSipMessageFromReader(bufReader *bufio.Reader, owners ...*sipParserOwnership) (result []byte, claim *sipretention.Lease, resultErr error) {
 	var ownership *sipParserOwnership
 	if len(owners) != 0 {
 		ownership = owners[0]
@@ -1049,10 +1239,15 @@ func (s *bufferedSIPStream) readCompleteSipMessageFromReader(bufReader *bufio.Re
 			// whether to keep the connection recoverable or discard it.
 			atomic.AddInt64(&s.nonSIPBytes, int64(scanned))
 		}
-		return nil, err
+		return nil, nil, err
 	}
 
-	var message strings.Builder
+	message := sipMessageBuffer{owner: s.factory.retentionOwner(), limit: securityConfig.MaxMessageSize}
+	defer func() {
+		if resultErr != nil {
+			message.lease.Release()
+		}
+	}()
 	var contentLength int
 	var contentLengthSeen bool
 	headersDone := false
@@ -1060,8 +1255,12 @@ func (s *bufferedSIPStream) readCompleteSipMessageFromReader(bufReader *bufio.Re
 
 	// The start line has already been read and validated; seed the message with
 	// it (normalising the line ending — harmless for parsing).
-	message.WriteString(startLine)
-	message.WriteString("\r\n")
+	if err := message.appendString(startLine); err != nil {
+		return nil, nil, err
+	}
+	if err := message.appendString("\r\n"); err != nil {
+		return nil, nil, err
+	}
 	headerCount++
 
 	for {
@@ -1070,43 +1269,48 @@ func (s *bufferedSIPStream) readCompleteSipMessageFromReader(bufReader *bufio.Re
 		}
 
 		if headersDone && contentLength > 0 {
-			content := make([]byte, contentLength)
+			if err := message.grow(contentLength); err != nil {
+				return nil, nil, err
+			}
+			content := message.data[len(message.data) : len(message.data)+contentLength]
 			n, err := io.ReadFull(bufReader, content)
 			ownership.consume(n)
 			if err != nil {
-				return nil, fmt.Errorf("failed to read SIP message content: %w", err)
+				return nil, nil, fmt.Errorf("failed to read SIP message content: %w", err)
 			}
-			message.Write(content)
+			message.data = message.data[:len(message.data)+contentLength]
 			break
 		}
 
 		select {
 		case <-s.ctx.Done():
-			return nil, s.ctx.Err()
+			return nil, nil, s.ctx.Err()
 		default:
 		}
 
 		line, err := readOwnedSIPLine(bufReader, maxSIPHeaderLineLength, ownership)
 		if err != nil {
 			if errors.Is(err, errSIPLineLimit) {
-				return nil, errNotSIP
+				return nil, nil, errNotSIP
 			}
-			return nil, fmt.Errorf("failed to read SIP message line: %w", err)
+			return nil, nil, fmt.Errorf("failed to read SIP message line: %w", err)
 		}
 
 		if suffix := credibleSIPAfterEmbeddedCR(line); suffix != "" {
-			return nil, &recoverableFramingError{
+			return nil, nil, &recoverableFramingError{
 				reason:       "embedded carriage return before SIP start",
 				replay:       []byte(suffix),
 				scannedBytes: len(line) - len(suffix),
 			}
 		}
 
-		message.WriteString(line)
+		if err := message.appendString(line); err != nil {
+			return nil, nil, err
+		}
 		headerCount++
 
 		if headerCount > maxSIPHeaders {
-			return nil, errNotSIP
+			return nil, nil, errNotSIP
 		}
 
 		if !headersDone && (line == "\r\n" || line == "\n") {
@@ -1126,25 +1330,25 @@ func (s *bufferedSIPStream) readCompleteSipMessageFromReader(bufReader *bufio.Re
 				lengthStr := strings.TrimSpace(line[colon+1:])
 				if length, parseErr := parseContentLengthSecurely(lengthStr, securityConfig); parseErr == nil {
 					if contentLengthSeen && length != contentLength {
-						return nil, &contentLengthPolicyError{err: errors.New("conflicting duplicate Content-Length values")}
+						return nil, nil, &contentLengthPolicyError{err: errors.New("conflicting duplicate Content-Length values")}
 					}
 					contentLength = length
 					contentLengthSeen = true
 				} else {
-					return nil, &contentLengthPolicyError{err: parseErr}
+					return nil, nil, &contentLengthPolicyError{err: parseErr}
 				}
 			}
 		}
 	}
 
-	messageBytes := []byte(message.String())
+	messageBytes := message.data
 
 	if err := validateMessageSize(len(messageBytes), securityConfig); err != nil {
 		logSIPParserWarning("message_size_policy")
-		return nil, fmt.Errorf("SIP message too large: %w", err)
+		return nil, nil, fmt.Errorf("SIP message too large: %w", err)
 	}
 
-	return messageBytes, nil
+	return messageBytes, message.lease, nil
 }
 
 // readSIPStartLine advances the reader to the next SIP message start line and
@@ -1325,12 +1529,45 @@ func (s *bufferedSIPStream) processSipMessageFromSource(sipMessage []byte, captu
 	s.processSipMessageFromSourceOwned(sipMessage, capturedAt, source, nil)
 }
 
-func (s *bufferedSIPStream) processSipMessageFromSourceOwned(sipMessage []byte, capturedAt time.Time, source pipeline.SourceProvenance, ownership *sipParserOwnership) {
+func (s *bufferedSIPStream) processSipMessageFromSourceOwned(sipMessage []byte, capturedAt time.Time, source pipeline.SourceProvenance, ownership *sipParserOwnership, claims ...*sipretention.Lease) {
 	defer ownership.discard()
 	if s.integrityFenced() {
 		return
 	}
 	srcEndpoint, dstEndpoint := s.getEndpoints()
+	var claim *sipretention.Lease
+	if len(claims) > 0 {
+		claim = claims[0]
+	}
+	payload, metadata, err := sipretention.ParseWorkspaceCost(sipMessage)
+	if err != nil {
+		s.recordRetentionError(err)
+		return
+	}
+	sourcePayload, sourceBytes, sourceValid := sipContextCosts(source)
+	if !sourceValid || sourceBytes > ^uint64(0)-metadata || sourcePayload > ^uint64(0)-payload {
+		s.recordRetentionError(sipretention.ErrTooLarge)
+		return
+	}
+	metadata += sourceBytes
+	payload += sourcePayload
+	if claim != nil {
+		if uint64(cap(sipMessage)) > ^uint64(0)-payload {
+			s.recordRetentionError(sipretention.ErrTooLarge)
+			return
+		}
+		if err = claim.Resize(uint64(cap(sipMessage))+payload, metadata); err != nil {
+			s.recordRetentionError(err)
+			return
+		}
+	} else {
+		claim, err = s.factory.retentionOwner().TryReserve(payload, metadata)
+		if err != nil {
+			s.recordRetentionError(err)
+			return
+		}
+		defer claim.Release()
+	}
 	event, err := sharedsip.Parse(sipMessage, sharedsip.OptionsForEndpoints(capturedAt, srcEndpoint, dstEndpoint))
 	if err == nil && event.CallID != "" {
 		admitted := false
@@ -1352,7 +1589,9 @@ func (s *bufferedSIPStream) processSipMessageFromSourceOwned(sipMessage []byte, 
 		}
 
 		if s.factory != nil && s.factory.handler != nil {
-			if handler, ok := s.factory.handler.(sourcedSIPMessageHandler); ok {
+			if handler, ok := s.factory.handler.(retainedSIPMessageHandler); ok {
+				handler.HandleRetainedParsedSIPMessageFromSource(sipMessage, event, srcEndpoint, dstEndpoint, s.netFlow, s.transportFlow, source, claim)
+			} else if handler, ok := s.factory.handler.(sourcedSIPMessageHandler); ok {
 				handler.HandleParsedSIPMessageFromSource(sipMessage, event, srcEndpoint, dstEndpoint, s.netFlow, s.transportFlow, source)
 			} else if handler, ok := s.factory.handler.(parsedSIPMessageHandler); ok {
 				handler.HandleParsedSIPMessage(sipMessage, event, srcEndpoint, dstEndpoint, s.netFlow, s.transportFlow)
@@ -1396,14 +1635,14 @@ func (c *CallIDDetector) SetCallID(id string) {
 		return
 	}
 
-	c.callID = id
+	c.callID = strings.Clone(id)
 	c.set = true
 
 	// Send to channel and close it to notify all waiters.
 	// The select handles the case where channel already has a value (shouldn't happen
 	// with first-wins semantics, but defensive).
 	select {
-	case c.detected <- id:
+	case c.detected <- c.callID:
 		close(c.detected)
 	default:
 		// Channel already has a value, just close it
@@ -1558,6 +1797,7 @@ func (s *bufferedSIPStream) collectRearmStart(data []byte) ([]byte, bool) {
 	// Rearm must use the same limit or it can reject a message the parser accepts.
 	const maxRearmPrefixBytes = resyncWindowBytes
 	if len(s.rearmPrefix) == 0 && isSIPKeepaliveOnly(data) {
+		s.clearRearmRetention()
 		IncrementRearmKeepaliveChunk()
 		return nil, false
 	}
@@ -1572,6 +1812,7 @@ func (s *bufferedSIPStream) collectRearmStart(data []byte) ([]byte, bool) {
 	}
 	if len(start) == 0 && total <= maxRearmPrefixBytes {
 		s.rearmPrefix = nil
+		s.clearRearmRetention()
 		IncrementRearmKeepaliveChunk()
 		return nil, false
 	}
@@ -1581,21 +1822,55 @@ func (s *bufferedSIPStream) collectRearmStart(data []byte) ([]byte, bool) {
 			if len(s.rearmPrefix) == 0 {
 				return data, true
 			}
-			complete := append(s.rearmPrefix, data...)
+			complete, claim, err := s.copyRearmInput(data)
+			if err != nil {
+				s.rearmPrefix = nil
+				s.clearRearmRetention()
+				s.recordRetentionError(err)
+				return nil, false
+			}
+			s.clearRearmRetention()
+			s.rearmRetention = claim
 			s.rearmPrefix = nil
 			return complete, true
 		}
 		s.rearmPrefix = nil
+		s.clearRearmRetention()
 		IncrementRearmRejectedChunk()
 		return nil, false
 	}
 	if total >= maxRearmPrefixBytes {
 		s.rearmPrefix = nil
+		s.clearRearmRetention()
 		IncrementRearmRejectedChunk()
 		return nil, false
 	}
-	s.rearmPrefix = append(s.rearmPrefix, data...)
+	prefix, claim, err := s.copyRearmInput(data)
+	if err != nil {
+		s.rearmPrefix = nil
+		s.clearRearmRetention()
+		s.recordRetentionError(err)
+		return nil, false
+	}
+	s.clearRearmRetention()
+	s.rearmRetention = claim
+	s.rearmPrefix = prefix
 	return nil, false
+}
+
+func (s *bufferedSIPStream) copyRearmInput(data []byte) ([]byte, *sipretention.Lease, error) {
+	if len(data) > int(^uint(0)>>1)-len(s.rearmPrefix) {
+		return nil, nil, sipretention.ErrTooLarge
+	}
+	n := len(s.rearmPrefix) + len(data)
+	claim, err := s.factory.retentionOwner().TryReserve(uint64(n), uint64(unsafe.Sizeof(sipChunkOwnership{})))
+	if err != nil {
+		return nil, nil, err
+	}
+	combined := make([]byte, n)
+	copy(combined, s.rearmPrefix)
+	copy(combined[len(s.rearmPrefix):], data)
+	return combined, claim, nil
 }
 
 // A finished half may receive a standalone CRLF keepalive before its next

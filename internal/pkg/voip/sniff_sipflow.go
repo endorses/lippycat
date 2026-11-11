@@ -2,6 +2,8 @@ package voip
 
 import (
 	"context"
+	"github.com/endorses/lippycat/internal/pkg/sipretention"
+	"math"
 	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/capture"
@@ -23,8 +25,32 @@ func (s sniffSelectionStore) Selected(callID string) bool {
 
 func (s sniffSelectionStore) MarkSelected(callID string) {
 	if s.mark && s.buffer != nil {
-		s.buffer.MarkCallMatched(callID, nil, "", layers.LinkTypeEthernet)
+		cost, err := s.SelectionRetentionCost(callID)
+		if err != nil {
+			s.buffer.retentionError(err)
+			return
+		}
+		lease, err := s.buffer.sipRetention.TryReserve(cost.Payload, cost.Metadata)
+		if err != nil {
+			s.buffer.retentionError(err)
+			return
+		}
+		defer lease.Release()
+		s.buffer.retentionError(s.MarkSelectedRetained(callID, lease))
 	}
+}
+
+func (s sniffSelectionStore) SelectionRetentionCost(callID string) (sipflow.RetentionCost, error) {
+	if !s.mark || s.buffer == nil {
+		return sipflow.RetentionCost{}, nil
+	}
+	return s.buffer.SelectionRetentionCost(callID)
+}
+func (s sniffSelectionStore) MarkSelectedRetained(callID string, lease *sipretention.Lease) error {
+	if !s.mark || s.buffer == nil {
+		return nil
+	}
+	return s.buffer.markSelectedRetained(callID, lease)
 }
 
 // Sniff retains the decision for the buffer manager's bounded TTL. This keeps
@@ -37,24 +63,77 @@ type sniffRegistry struct {
 	buffer     *BufferManager
 }
 
+func (r sniffRegistry) RetentionPlan(result pipeline.SIPResult) (sipflow.RegistryRetention, error) {
+	cost, err := r.tracker.SIPRetentionPlan(result)
+	if err != nil {
+		return sipflow.RegistryRetention{}, err
+	}
+	if uint64(len(result.SDP)) > (math.MaxUint64-cost.Metadata)/33 {
+		return sipflow.RegistryRetention{}, sipretention.ErrTooLarge
+	}
+	cost.Metadata += 33 * uint64(len(result.SDP))
+	if r.markBuffer && r.buffer != nil {
+		metadata := CallMetadata{CallID: result.CallID, From: result.From, To: result.To, FromTag: result.FromTag, ToTag: result.ToTag, PAssertedIdentity: result.PAssertedIdentity, Method: result.Method, CSeqMethod: result.CSeqMethod}
+		bufferCost, err := r.buffer.bufferStateCost(result.CallID, &metadata, "")
+		if err != nil {
+			return sipflow.RegistryRetention{}, err
+		}
+		if err := cost.Add(bufferCost); err != nil {
+			return sipflow.RegistryRetention{}, err
+		}
+	}
+	return sipflow.RegistryRetention{State: cost}, nil
+}
 func (r sniffRegistry) Observe(result pipeline.SIPResult) (sipflow.RegistryObservation, error) {
+	plan, err := r.RetentionPlan(result)
+	if err != nil {
+		return sipflow.RegistryObservation{}, err
+	}
+	lease, err := r.tracker.config.SIPRetention.TryReserve(plan.State.Payload, plan.State.Metadata)
+	if err != nil {
+		return sipflow.RegistryObservation{}, err
+	}
+	defer lease.Release()
+	return r.ObserveRetained(result, sipflow.RegistryLeases{State: lease})
+}
+func (r sniffRegistry) ObserveRetained(result pipeline.SIPResult, leases sipflow.RegistryLeases) (sipflow.RegistryObservation, error) {
+	trackerState, err := leases.State.Retain()
+	if err != nil {
+		return sipflow.RegistryObservation{}, err
+	}
+	var bufferState, selection *sipretention.Lease
+	if r.markBuffer && r.buffer != nil {
+		bufferState, err = leases.State.Retain()
+		if err != nil {
+			trackerState.Release()
+			return sipflow.RegistryObservation{}, err
+		}
+		selection, err = r.buffer.prepareSelectionRetention(result.CallID)
+		if err != nil {
+			trackerState.Release()
+			bufferState.Release()
+			return sipflow.RegistryObservation{}, err
+		}
+	}
+	defer func() { bufferState.Release(); selection.Release() }()
+	if err := r.tracker.ObserveOwnedSIP(result, trackerState); err != nil {
+		return sipflow.RegistryObservation{}, err
+	}
 	linkType := layers.LinkTypeEthernet
 	if result.Packet != nil && result.Packet.LinkType != 0 {
 		linkType = result.Packet.LinkType
 	}
-	call := r.tracker.GetOrCreateCall(result.CallID, linkType)
-	if call == nil {
-		return sipflow.RegistryObservation{}, ErrShuttingDown
-	}
-	call.SetCallInfoState(result.Method)
 	if len(result.SDP) > 0 && BytesContains(result.SDP, []byte("m=audio")) {
 		r.tracker.ExtractPortFromSDP(string(result.SDP), result.CallID)
 	}
 	if r.markBuffer && r.buffer != nil {
-		r.buffer.MarkCallMatched(result.CallID, callMetadataFromSIPResult(result), "", linkType)
+		owned, selected := bufferState, selection
+		bufferState = nil
+		selection = nil
+		if err := r.buffer.markCallMatchedOwned(result.CallID, callMetadataFromSIPResult(result), "", linkType, owned, selected); err != nil {
+			return sipflow.RegistryObservation{}, err
+		}
 	} else if r.buffer != nil {
-		// Buffered selection happens before its first registry observation.
-		// Bind that decision to the newly admitted lifetime before output.
 		r.buffer.bindMatchedLifetime(result.CallID)
 	}
 	return sipflow.RegistryObservation{}, nil
@@ -115,6 +194,10 @@ func newSniffSIPFlowWithOutputs(tracker *CallTracker, markSelection, updateRegis
 	cfg := sipflow.Config{
 		SelectionStore: sniffSelectionStore{mark: markSelection, buffer: buffer},
 		Completion:     sniffNeverComplete{},
+	}
+	if tracker.config != nil {
+		cfg.SIPRetention = tracker.config.SIPRetention
+		cfg.OnSIPRetentionError = tracker.config.OnSIPRetentionError
 	}
 	if updateRegistry {
 		cfg.Registry = sniffRegistry{tracker: tracker, markBuffer: true, buffer: buffer}

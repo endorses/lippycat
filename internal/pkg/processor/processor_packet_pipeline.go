@@ -201,7 +201,10 @@ func (p *Processor) processBatch(batch *source.PacketBatch) {
 
 	// Enrich packets with protocol detection if enabled
 	if p.enricher != nil {
-		p.enricher.Enrich(packets)
+		if err := p.enrichPacketBatch(batch, packets); err != nil {
+			logger.Error("Failed to enrich scoped packet batch", "source_id", sourceID, "error", err)
+			return
+		}
 	}
 
 	p.normalizeRADIUS(sourceID, packets)

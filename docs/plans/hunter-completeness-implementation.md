@@ -327,7 +327,7 @@ Primary modules: [capture](../../internal/pkg/capture),
 Verification:
 
 - [ ] Feed identical tuples through separate interfaces/VLANs/tunnels/files/epochs and prove no correlation, promotion, identity inheritance or reassembly leakage.
-- [ ] Test backward packet timestamps, wall-clock jumps, expiry exactly at its deadline and independent authorization expiry during paused replay.
+- [x] Test backward packet timestamps, wall-clock jumps, expiry exactly at its deadline and independent authorization expiry during paused replay.
 - [ ] Exercise reservation transfers and all error/cancellation exits; check aggregate usage across multiple workers/domains rather than only each instance.
 
 ## Phase 3 — Publish coherent policy and preserve selection lifetimes
@@ -726,7 +726,7 @@ Verification:
 - [x] Test new-connection rejection without collateral flush, shared bidirectional/sharded SIP quota, orphan controls, tuple replacement, ownership release and retry after capacity returns.
 - [ ] Test TCP identical/conflicting overlap and metadata exhaustion independently of payload exhaustion.
 - [x] Test native retained overlap geometry, identical retransmission, SYN payload and sequence wrap, both-direction cleanup, failed-generation aging/replacement, semantic fences, reader closure, queue overflow and incomplete HTTP framing.
-- [ ] Test parser/worker-held conflicting bytes and metadata exhaustion independently of payload exhaustion.
+- [x] Test parser/worker-held conflicting bytes and metadata exhaustion independently of payload exhaustion.
 - [x] Test general buffer/TLS conflicts after native release, whole-suffix rejection, identical retransmission, sequence wrap, consumed-prefix release, fragmented-input extent coalescing, opposite-direction isolation and shared framing-limit enforcement.
 - [x] Test pending HTTP/TLS headers, SSH framing/banners, SIP queue/read-ahead/message/replay/rearm ownership, publication/cancellation races, and offline copied buffers through conflict, commit, discard, gaps and fresh generations.
 - [ ] Check ownership/loss accounting after parser error, cancellation, EOF, timeout and shutdown; use race checks for affected concurrent owners.
@@ -8320,3 +8320,132 @@ synthetic-zero guidance is reviewed in English, Catalan and German. No dependenc
 wire, storage or schema revision changes are introduced. CUDA execution is not
 claimed. Both unrelated event-schema drafts remain unchanged and excluded from
 the commit. Current checklist: 176 checked and 127 open.
+
+
+### Call-selection cache retention compatibility decision
+
+Retain the existing five-minute selection-cache TTL and configured entry
+capacity. Replace stale FIFO descriptors with exactly one indexed list node per
+live entry; deletion, expiry and eviction unlink it and release references.
+Stored and returned call keys, IDs and selection proofs must be independently
+owned. Resolve expiry inclusively before load, store, refresh and capacity
+admission on the source-owned observation clock. Replay retains no wall-clock
+janitor and uses ordered raw-record and final-observation progress; standalone
+sources select live/replay clocks from their input mode and an explicit prestart
+clock replacement rebinds the cache before capture. Expired inherited proof may
+not merge into a fresh direct match; filter incarnation and revocation semantics
+remain intact. No TTL/default, wire, storage or authorization format changes.
+
+
+### Shared SIP retained ownership compatibility decision
+
+Introduce independent functional SIP payload and metadata resource allowances:
+`voip.sip_retained_payload_bytes` (64 MiB operational default) and
+`voip.sip_retained_metadata_bytes` (16 MiB operational default), with exact
+`LIPPYCAT_VOIP_SIP_RETAINED_PAYLOAD_BYTES` and
+`LIPPYCAT_VOIP_SIP_RETAINED_METADATA_BYTES` environment values before selected
+native YAML. Explicit values are positive decimal uint64 counts; typed zero
+selects defaults. No new flags or performance/RSS acceptance gates are introduced.
+The existing process-allocation alert/GC `TCPMemoryLimit`, stream counts, queue
+counts and downstream forwarding quota remain independent scopes.
+
+A producer-owned two-axis reservation owner spans native active reassembly pages,
+SG copies, sequence/provenance descriptors, queued/read-ahead/parser buffers,
+parsed message/result copies, synthetic packet buffers, topology attachments and
+asynchronous SIP sink/SMS handoff. Reuse one owner across domains, directions,
+shards, rearm and policy generations; only actual capture-lifetime replacement
+creates a new owner. Preflight allocations and replacement growth before copying;
+refuse with explicit resource outcomes rather than blocking under assembly/parser
+locks. Comparison authority release does not imply reader payload release.
+Claims and retained lease handles account for their own metadata. A local sourced
+handler lease API permits asynchronous retain/transfer until the final consumer
+finishes. Native page callbacks use nonblocking reserve/release on the same
+owner. Unsupported opaque attachment ownership must fail explicitly on bounded
+production paths, not be silently exempted or measured only after allocation.
+No wire, storage, signature, authorization or correlation format changes.
+
+
+### Processor-owned enrichment retention compatibility decision
+
+Replace process-global enrichment with a processor-owned scoped detector set.
+Native correlation uses exact observation scope; remote correlation uses known
+source/session/epoch, interface/domain and encapsulation facts without inventing
+missing physical provenance. Live and historical owners remain separate. Shared
+flow, result-cache and SIP-pair count allowances apply across children; refuse new
+retention when a shared allowance is full without flushing sibling state. Release
+charges on expiry, clear and close. Bound scope descriptors by the checked sum of
+existing count limits plus one in-flight scope, removing empty children. One
+central maintenance worker ages live children; replay clocks advance only in
+processing order. Shutdown closes only the owning processor's resources. Legacy
+unknown epochs use local stream ownership without advertising a physical epoch.
+No wire changes or new performance acceptance gates are introduced.
+
+
+### SIP selection retention lifetime decision
+
+Precharge sticky selection keys and independently replaceable predicate proofs
+before allocating their maps or strings. Retain existing tap selection and proof
+lifetimes across policy parser restarts, checking current authority on reuse.
+Their reservations survive the same boundary; parser shutdown alone must not
+release retained capture state. Final capture retirement releases these owners.
+Reservation refusal preserves independently valid prior selection and does not
+replace proof state. No filter-incarnation, revocation or call-correlation format
+changes are introduced.
+
+
+### Capture-owned cache, processor enrichment and SIP handoff increment
+
+The call-selection cache now owns one indexed FIFO node per live entry, detaches
+keys/IDs/proofs, expires inclusively before lookup or refresh, and follows the
+capture-owned live/replay clock. Repeated delete/reinsert no longer accumulates
+stale order descriptors. Raw and excluded-record EOF progress prune replay state
+without a wall-clock janitor.
+
+Processor enrichment owns scoped detector state instead of sharing the global
+detector. Aggregate flow/cache/SIP-pair allowances span scope children; full
+admission preserves valid siblings, empty children retire, and one processor's
+shutdown cannot stop another's state. Native identity and known wire facts define
+correlation, with separate live/historical clocks. Reliable replay applies
+accepted opaque observations and checked negative/zero high-water timestamps.
+Unavailable wire file/section facts and remote BPF-excluded progress remain
+unavailable rather than fabricated.
+
+SIP parser/handoff reservations now cover active native pages, SG copies and
+provenance, retained comparisons/readers, parser growth, framed results, synthetic
+packets, registry attachments and queued sink/native-source delivery. A reusable
+flat replay reader removes retained bufio-reader chains during repeated embedded
+CR recovery. Parsed and encoded metadata retain their leases independently of
+comparison authority, worker completion, registry replacement and stream close.
+CallTracker and processor call keys have independent lifetime reservations;
+BufferManager drains retain parsed results until callbacks finish. Sticky
+selection keys/proofs remain charged through tap policy parser restarts and
+release only at final capture retirement. Retiring queued TCP injection releases
+memory without acknowledging an unprocessed terminal call.
+
+Strict decimal resource settings resolve before startup side effects. Finite
+source tests exercise both resource axes through actual PCAP input, deliver the
+accepted prefix, return the exact resource error and release every tested charge.
+The combined paused-replay authorization test holds actual queued SIP while only
+the independent signed-lease clock reaches its deadline; current predicate proof
+and backward capture time cannot revive permission. Existing retained-conflict
+and independent-axis refusal tests substantiate the two checked test rows.
+
+The broad clock and producer-wide accounting rows remain open. Concrete remaining
+accounting work includes SMS controller/assembler internals, per-envelope
+authorization/proof copies, persistent SDP endpoint associations and arbitrary
+decoder trees, alongside the previously recorded SMTP/other protocol owners.
+The parser/handoff controls are not a claim to cap every capture allocation or
+process RSS; existing independent resource limits remain enforced.
+
+Qualification: the full test suite, supported build matrix/vet partitions and
+non-LI implementation exclusion check pass. Affected capture, detector, pipeline,
+processor, hunter, SIP/VoIP and command packages passed race checks; the forwarding
+package passed again after correcting the test peer to return normal completion
+on client EOF. The formerly intermittent durable-admission test also passed 20
+race repetitions. Manual checks and all language builds pass, with 6,327 current
+messages translated in each Catalan and German catalog; affected rendered
+paragraphs were reviewed. Validation used HEAD overlays for unrelated local event
+schema drafts, which remain untouched and excluded from this increment. No wire,
+storage-format or dependency changes are introduced. CUDA execution was not
+available. The plan now has 178 checked rows and 125 open rows; broad accounting
+and clock work described above remains open.

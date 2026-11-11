@@ -5,6 +5,7 @@ package sniff
 import (
 	"context"
 	"errors"
+	"github.com/endorses/lippycat/internal/pkg/sipretentionconfig"
 	"os"
 	"time"
 
@@ -33,6 +34,11 @@ func validateLiveCaptureBufferConfig(cmd *cobra.Command, args []string) error {
 	}
 	if err := capture.ValidateIPDefragConfig(); err != nil {
 		return err
+	}
+	if cmd != nil && cmd.Name() == "voip" {
+		if _, err := sipretentionconfig.Read(viper.GetViper()); err != nil {
+			return err
+		}
 	}
 	if cmd != nil {
 		bindSniffEventFlags(cmd)

@@ -12,6 +12,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/packetview"
 	"github.com/endorses/lippycat/internal/pkg/payloadbudget"
 	"github.com/endorses/lippycat/internal/pkg/radius"
+	"github.com/endorses/lippycat/internal/pkg/sipretention"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 )
@@ -106,6 +107,12 @@ type TLSSessionKeys struct {
 
 // PacketEnvelope is the normalized unit passed between ingress and stages.
 type PacketEnvelope struct {
+	// SIPRetention and ReleaseSIPResult retain local analyzer ownership through
+	// the final native queue consumer; they never cross a transport boundary.
+	SIPRetention     *sipretention.Lease `json:"-" yaml:"-"`
+	ReleaseSIPResult func()              `json:"-" yaml:"-"`
+	sipReleaseOnce   sync.Once
+
 	// Original owns physical bytes; Data and Packet remain the verified analysis view.
 	Original *packetview.OriginalRecord `json:"-" yaml:"-"`
 
@@ -321,6 +328,13 @@ func (p *PacketEnvelope) ReleaseForwardingPayload() {
 	lease := p.forwardingPayload
 	p.forwardingPayloadMu.Unlock()
 	lease.Release()
+	p.sipReleaseOnce.Do(func() {
+		p.SIPRetention.Release()
+		if p.ReleaseSIPResult != nil {
+			p.ReleaseSIPResult()
+		}
+		p.ReleaseSIPResult = nil
+	})
 }
 
 // ReserveForwardingPayloadCredit transfers a replay preallocation reservation.

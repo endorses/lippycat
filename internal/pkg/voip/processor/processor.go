@@ -7,16 +7,19 @@ package processor
 
 import (
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/callregistry"
 	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/captureadapter"
 	sharedsip "github.com/endorses/lippycat/internal/pkg/sip"
 	"github.com/endorses/lippycat/internal/pkg/sipflow"
+	"github.com/endorses/lippycat/internal/pkg/sipretention"
 	"github.com/endorses/lippycat/internal/pkg/voip/capturepolicy"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
@@ -38,6 +41,8 @@ type VoIPProcessor interface {
 
 // ProcessResult contains the result of processing a single packet.
 type ProcessResult struct {
+	retention *sipflow.RetainedResult
+
 	// IsVoIP indicates whether the packet is a VoIP packet (SIP or RTP).
 	IsVoIP bool
 
@@ -86,6 +91,20 @@ const (
 	PacketTypeRTP
 )
 
+func (r *ProcessResult) RetentionOwner() *sipretention.Owner {
+	if r == nil || r.retention == nil {
+		return nil
+	}
+	return r.retention.Owner()
+}
+
+// Release ends the caller's ownership of parsed SIP result storage.
+func (r *ProcessResult) Release() {
+	if r != nil {
+		r.retention.Release()
+	}
+}
+
 // CallInfo contains information about an active call.
 type CallInfo = callregistry.Call
 
@@ -129,6 +148,9 @@ type ApplicationFilter interface {
 
 // Config contains configuration for the VoIPProcessor.
 type Config struct {
+	SIPRetention        *sipretention.Owner `json:"-" yaml:"-" mapstructure:"-"`
+	OnSIPRetentionError func(error)         `json:"-" yaml:"-" mapstructure:"-"`
+
 	// DeferSDPAssociations leaves endpoint publication to the configured metadata
 	// observer's validated offer/answer path. The default preserves local behavior.
 	DeferSDPAssociations bool
@@ -211,6 +233,10 @@ type Processor struct {
 
 // callState holds internal state for a tracked call.
 type callState struct {
+	keyRetention *sipretention.Lease
+
+	retention *sipretention.Lease
+
 	selectionProof capturepolicy.FilterSelectionProof
 	info           CallInfo
 	metadata       *CallMetadata
@@ -218,7 +244,17 @@ type callState struct {
 }
 
 // New creates a new VoIPProcessor with the given configuration.
+func (s *callState) releaseSIPRetention() {
+	if s != nil {
+		s.retention.Release()
+		s.keyRetention.Release()
+	}
+}
+
 func New(cfg Config) *Processor {
+	if cfg.SIPRetention == nil {
+		cfg.SIPRetention = sipretention.New(0, 0)
+	}
 	if cfg.MaxCalls <= 0 {
 		cfg.MaxCalls = 10000
 	}
@@ -422,6 +458,9 @@ func (p *Processor) Close() {
 	p.janitorClosed = true
 	// Release every association on shutdown. The processor is the sole owner of
 	// these maps, so retaining them after Close only prolongs endpoint/call data.
+	for _, state := range p.calls {
+		state.releaseSIPRetention()
+	}
 	clear(p.calls)
 	p.mu.Unlock()
 	p.registry.Close()
@@ -483,6 +522,9 @@ func (p *Processor) cleanupExpiredCalls() {
 				notifications = append(notifications, pendingNotification{call: state.info, handler: p.completionHandler})
 				continue
 			}
+			if state := p.calls[callID]; state != nil {
+				state.releaseSIPRetention()
+			}
 			delete(p.calls, callID)
 			p.registry.Remove(callID, callregistry.EndTimeout)
 		}
@@ -497,6 +539,18 @@ func (p *Processor) cleanupExpiredCalls() {
 
 // getOrCreateCall gets or creates a call state for the given CallID.
 func (p *Processor) getOrCreateCall(callID string) *callState {
+	state, err := p.getOrCreateCallChecked(callID)
+	if err != nil {
+		if p.config.OnSIPRetentionError != nil {
+			p.config.OnSIPRetentionError(err)
+		} else {
+			logger.Warn("VoIP call admission refused", "error", err)
+		}
+	}
+	return state
+}
+
+func (p *Processor) getOrCreateCallChecked(callID string) (*callState, error) {
 	p.eventMu.Lock()
 	p.mu.Lock()
 
@@ -505,10 +559,18 @@ func (p *Processor) getOrCreateCall(callID string) *callState {
 		if p.janitorClosed {
 			p.mu.Unlock()
 			p.eventMu.Unlock()
-			return nil
+			return nil, fmt.Errorf("VoIP processor is closed")
 		}
+		keyClaim, keyErr := p.config.SIPRetention.TryReserve(0, uint64(len(callID)))
+		if keyErr != nil {
+			p.mu.Unlock()
+			p.eventMu.Unlock()
+			return nil, keyErr
+		}
+		callID = strings.Clone(callID)
 		now := time.Now()
 		state = &callState{
+			keyRetention: keyClaim,
 			info: CallInfo{
 				CallID:      callID,
 				State:       "NEW",
@@ -534,11 +596,11 @@ func (p *Processor) getOrCreateCall(callID string) *callState {
 		if notifyEviction && handler != nil {
 			handler(evicted, callregistry.EndEvicted)
 		}
-		return state
+		return state, nil
 	}
 	p.mu.Unlock()
 	p.eventMu.Unlock()
-	return state
+	return state, nil
 }
 
 // evictOldestCallLocked removes the oldest call (must hold mu lock).
@@ -565,6 +627,7 @@ func (p *Processor) evictOldestCallLocked(excludeCallID string) (CallInfo, bool)
 			p.pendingCompletion[oldestID] = callregistry.EndEvicted
 			return state.info, true
 		}
+		state.releaseSIPRetention()
 		delete(p.calls, oldestID)
 		p.registry.Remove(oldestID, callregistry.EndEvicted)
 		return state.info, true
@@ -687,6 +750,9 @@ func (p *Processor) removeCall(callID string, reason callregistry.EndReason) {
 	p.mu.Lock()
 	_, exists := p.calls[callID]
 	if exists {
+		if state := p.calls[callID]; state != nil {
+			state.releaseSIPRetention()
+		}
 		delete(p.calls, callID)
 		delete(p.pendingCompletion, callID)
 	}
@@ -712,20 +778,46 @@ func (p *Processor) touchCalls(callIDs []string) {
 
 // updateCallState updates the state and metadata for a call.
 func (p *Processor) updateCallState(callID, state string, metadata *CallMetadata) {
+	if err := p.updateCallStateRetained(callID, state, metadata, nil); err != nil {
+		panic(err)
+	}
+}
+
+// updateCallStateRetained transfers a reference to the precharged metadata
+// allocation into this exact call lifetime. The registry observation serializes
+// lifetime replacement with eventMu before calling this helper.
+func (p *Processor) updateCallStateRetained(callID, state string, metadata *CallMetadata, lease *sipretention.Lease) error {
+	var retained *sipretention.Lease
+	var err error
+	if lease != nil {
+		retained, err = lease.Retain()
+		if err != nil {
+			return err
+		}
+	}
+	p.updateCallStateOwned(callID, state, metadata, retained)
+	return nil
+}
+
+// updateCallStateOwned consumes an already reserved handle without allocating.
+func (p *Processor) updateCallStateOwned(callID, state string, metadata *CallMetadata, retained *sipretention.Lease) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-
+	var old *sipretention.Lease
 	if callState, exists := p.calls[callID]; exists {
 		callState.info.State = state
 		callState.info.LastUpdated = time.Now()
 		callState.lastUpdated = time.Now()
 		if metadata != nil {
-			callState.metadata = metadata
-			callState.info.From = metadata.From
-			callState.info.To = metadata.To
+			old = callState.retention
+			callState.metadata, callState.retention = metadata, retained
+			retained = nil
+			callState.info.From, callState.info.To = metadata.From, metadata.To
 		}
 		p.registry.Upsert(callState.info)
 	}
+	old.Release()
+	retained.Release()
 }
 
 // Ensure Processor implements VoIPProcessor.
@@ -776,6 +868,9 @@ func (p *Processor) FinalizeCallLifetime(callID string, lifetime callregistry.Li
 	reason := p.pendingCompletion[callID]
 	if reason == "" {
 		reason = callregistry.EndCompleted
+	}
+	if state := p.calls[callID]; state != nil {
+		state.releaseSIPRetention()
 	}
 	delete(p.calls, callID)
 	delete(p.pendingCompletion, callID)

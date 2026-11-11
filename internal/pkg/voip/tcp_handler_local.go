@@ -1,6 +1,7 @@
 package voip
 
 import (
+	"github.com/endorses/lippycat/internal/pkg/sipretention"
 	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/logger"
@@ -14,6 +15,9 @@ import (
 // LocalFileHandler handles SIP messages for local capture mode (lc sniff voip)
 // It writes matched calls to local PCAP files
 type LocalFileHandler struct {
+	sipRetention        *sipretention.Owner
+	onSIPRetentionError func(error)
+
 	tracker       *CallTracker
 	buffer        *BufferManager
 	packetOutputs *pipeline.PacketFanout
@@ -60,7 +64,7 @@ func (h *LocalFileHandler) HandleParsedSIPMessage(sipMessage []byte, event share
 	return h.handleSIPMessage(sipMessage, &event, event.CallID, srcEndpoint, dstEndpoint, netFlow, transportFlow, event.Timestamp)
 }
 
-func (h *LocalFileHandler) handleSIPMessage(sipMessage []byte, event *sharedsip.Event, callID string, srcEndpoint, dstEndpoint string, netFlow, transportFlow gopacket.Flow, capturedAt time.Time) bool {
+func (h *LocalFileHandler) handleSIPMessage(sipMessage []byte, event *sharedsip.Event, callID string, srcEndpoint, dstEndpoint string, netFlow, transportFlow gopacket.Flow, capturedAt time.Time, retained ...*sipretention.Lease) bool {
 	logger.Debug("TCP HandleSIPMessage called",
 		"call_id", SanitizeCallIDForLogging(callID),
 		"message_len", len(sipMessage),
@@ -91,6 +95,18 @@ func (h *LocalFileHandler) handleSIPMessage(sipMessage []byte, event *sharedsip.
 	// Synthesize a packet carrying exactly this SIP message, using the
 	// connection's real 5-tuple, so the PCAP contains one complete message per
 	// frame and nothing belonging to another call.
+	packetLease, reserveErr := reserveSIPPacket(h.sipRetention, sipMessage, netFlow)
+	if reserveErr != nil {
+		if h.onSIPRetentionError != nil {
+			h.onSIPRetentionError(reserveErr)
+		}
+		return false
+	}
+	defer packetLease.Release()
+	var parserLease *sipretention.Lease
+	if len(retained) > 0 {
+		parserLease = retained[0]
+	}
 	pkt, ok := buildSIPPacketInfo(sipMessage, srcEndpoint, dstEndpoint, netFlow, ts)
 	if !ok {
 		logger.Warn("TCP SIP: failed to synthesize packet for message, dropping",
@@ -106,13 +122,34 @@ func (h *LocalFileHandler) handleSIPMessage(sipMessage []byte, event *sharedsip.
 	}
 	flow := newSniffSIPFlowWithOutputs(h.tracker, true, true, h.packetOutputs, h.buffer)
 	defer flow.Close()
+	if h.sipRetention != nil {
+		if err := flow.SetSIPRetention(h.sipRetention); err != nil {
+			if h.onSIPRetentionError != nil {
+				h.onSIPRetentionError(err)
+			}
+			return false
+		}
+	}
+	if h.onSIPRetentionError != nil {
+		if err := flow.SetSIPRetentionErrorHandler(h.onSIPRetentionError); err != nil {
+			logger.Error("Configure SIP resource error notification", "error", err)
+			return false
+		}
+	}
+	input, cleanupInput, inputErr := policySIPInput(flow, sipMessage, event, envelope, sharedsip.OptionsForEndpoints(ts, srcEndpoint, dstEndpoint), []*sipretention.Lease{parserLease, packetLease})
+	if inputErr != nil {
+		flow.ReportSIPRetentionError(inputErr)
+		return false
+	}
+	defer cleanupInput()
 	analysis := flow.Analyze(sipflow.Message{
-		Payload: sipMessage, Event: event, ExpectedCallID: callID, Envelope: envelope,
+		Retention: input.Retention, EnvelopeRetention: input.EnvelopeRetention, Payload: sipMessage, Event: input.Event, ExpectedCallID: callID, Envelope: envelope,
 		ParseOptions:     sharedsip.OptionsForEndpoints(ts, srcEndpoint, dstEndpoint),
 		FilterConfigured: true,
 		Match:            func(event sharedsip.Event) bool { return containsUserInHeaders(event.Headers) },
 		Validate:         func(event sharedsip.Event) error { return ValidateCallIDForSecurity(event.CallID) },
 	})
+	defer analysis.Discard()
 	if analysis.Stage.Outcome != pipeline.OutcomeAccepted {
 		discardTCPBufferedPackets(netFlow, transportFlow)
 		return false
@@ -135,3 +172,9 @@ func (h *LocalFileHandler) handleSIPMessage(sipMessage []byte, event *sharedsip.
 
 	return true
 }
+
+func (h *LocalFileHandler) HandleRetainedParsedSIPMessageFromSource(message []byte, event sharedsip.Event, src, dst string, nf, tf gopacket.Flow, provenance pipeline.SourceProvenance, lease *sipretention.Lease) bool {
+	return h.handleSIPMessage(message, &event, event.CallID, src, dst, nf, tf, event.Timestamp, lease)
+}
+
+func (h *LocalFileHandler) SIPRetentionOwner() *sipretention.Owner { return h.sipRetention }

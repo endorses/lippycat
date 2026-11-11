@@ -20,12 +20,12 @@ func SIPResultFromEventWithSMS(event sharedsip.Event, env *PacketEnvelope, messa
 		From: event.From, To: event.To, FromUser: event.FromUser, ToUser: event.ToUser,
 		FromURI: event.FromURI, ToURI: event.ToURI, FromTag: event.FromTag, ToTag: event.ToTag,
 		PAssertedIdentity: event.PAssertedIdentity, ContentType: event.ContentType,
-		Body: append([]byte(nil), event.Body...), Headers: cloneSIPHeaders(event.Headers),
+		Body: cloneSIPResultBytes(event.Body), Headers: cloneSIPHeaders(event.Headers),
 		DuplicateReliableHeaders: event.DuplicateReliableHeaders,
 		ReliableHeaderEvidence:   event.ReliableHeaderEvidence,
 		SourceIP:                 event.SourceIP, DestinationIP: event.DestinationIP,
 		SourcePort: event.SourcePort, DestinationPort: event.DestinationPort,
-		SDP: append([]byte(nil), event.SDP...), Packet: env,
+		SDP: cloneSIPResultBytes(event.SDP), Packet: env,
 	}
 	result.SMS = sms.Clone(message)
 	if result.SMS == nil && event.Method == "MESSAGE" && sms.IsSMS(event.ContentType) {
@@ -49,4 +49,14 @@ func cloneSIPHeaders(headers map[string]string) map[string]string {
 		cloned[key] = value
 	}
 	return cloned
+}
+
+// Exact-sized owned arrays match the producer's preallocation retention plan.
+func cloneSIPResultBytes(value []byte) []byte {
+	if len(value) == 0 {
+		return nil
+	}
+	copyValue := make([]byte, len(value))
+	copy(copyValue, value)
+	return copyValue
 }

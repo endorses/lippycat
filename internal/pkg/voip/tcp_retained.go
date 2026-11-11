@@ -2,8 +2,11 @@ package voip
 
 import (
 	"bufio"
+	"math"
+	"unsafe"
 
 	"github.com/endorses/lippycat/internal/pkg/reassembly"
+	"github.com/endorses/lippycat/internal/pkg/sipretention"
 )
 
 // sipRetainedRange borrows the original owned SG copy. It follows bytes through
@@ -13,17 +16,68 @@ type sipRetainedRange struct {
 	begin, end int64
 	sequence   reassembly.Sequence
 	data       []byte
+	owner      *sipChunkOwnership
 }
 
-func (s *bufferedSIPStream) retainChunk(sg reassembly.ScatterGather, data []byte) int64 {
+type sipChunkOwnership struct {
+	lease *sipretention.Lease
+	spans int
+}
+
+func releaseSIPSpan(span sipRetainedRange) {
+	if span.owner == nil {
+		return
+	}
+	span.owner.spans--
+	if span.owner.spans == 0 {
+		span.owner.lease.Release()
+	}
+}
+
+func (s *bufferedSIPStream) ensureRetainedCapacityLocked(needed int) bool {
+	if needed <= cap(s.retained) {
+		return true
+	}
+	return s.replaceRetainedCapacityLocked(needed)
+}
+
+func (s *bufferedSIPStream) replaceRetainedCapacityLocked(needed int) bool {
+	if needed < 0 || uint64(needed) > math.MaxUint64/uint64(unsafe.Sizeof(sipRetainedRange{})) {
+		return false
+	}
+	claim, err := s.factory.retentionOwner().TryReserve(0, uint64(needed)*uint64(unsafe.Sizeof(sipRetainedRange{})))
+	if err != nil {
+		return false
+	}
+	next := make([]sipRetainedRange, len(s.retained), needed)
+	copy(next, s.retained)
+	s.retainedMetadata.Release()
+	s.retainedMetadata, s.retained = claim, next
+	return true
+}
+
+func (s *bufferedSIPStream) retainChunk(sg reassembly.ScatterGather, data []byte, claims ...*sipretention.Lease) int64 {
 	root := s.connection()
 	root.retainedMu.Lock()
 	defer root.retainedMu.Unlock()
 	begin := s.retainedNext
+	count := 0
+	reassembly.ForEachSequenceRange(sg, func(int, int, reassembly.Sequence) { count++ })
+	if s.retainedNext < 0 || uint64(len(data)) > math.MaxInt64-uint64(s.retainedNext) || count > math.MaxInt-len(s.retained) || !s.ensureRetainedCapacityLocked(len(s.retained)+count) {
+		root.fenceIntegrity()
+		return -1
+	}
+	var owner *sipChunkOwnership
+	if len(claims) > 0 && claims[0] != nil {
+		owner = &sipChunkOwnership{lease: claims[0], spans: count}
+	}
 	s.retainedNext += int64(len(data))
 	reassembly.ForEachSequenceRange(sg, func(lo, hi int, seq reassembly.Sequence) {
-		s.retained = append(s.retained, sipRetainedRange{begin + int64(lo), begin + int64(hi), seq, data[lo:hi]})
+		s.retained = append(s.retained, sipRetainedRange{begin: begin + int64(lo), end: begin + int64(hi), sequence: seq, data: data[lo:hi], owner: owner})
 	})
+	if count == 0 && len(claims) > 0 {
+		claims[0].Release()
+	}
 	return begin
 }
 
@@ -44,6 +98,15 @@ func (s *bufferedSIPStream) releaseRangeLocked(begin, end int64) {
 	// in that exceptional case; payload remains borrowed from the same chunk.
 	for _, span := range original {
 		if span.begin < begin && span.end > end {
+			claim, err := s.factory.retentionOwner().TryReserve(0, uint64(len(original)+1)*uint64(unsafe.Sizeof(sipRetainedRange{})))
+			if err != nil {
+				root := s.connection()
+				root.fenceIntegrity()
+				return
+			}
+			oldClaim := s.retainedMetadata
+			defer oldClaim.Release()
+			s.retainedMetadata = claim
 			kept = make([]sipRetainedRange, 0, len(original)+1)
 			break
 		}
@@ -55,11 +118,18 @@ func (s *bufferedSIPStream) releaseRangeLocked(begin, end int64) {
 		}
 		if span.begin < begin {
 			n := int(begin - span.begin)
-			kept = append(kept, sipRetainedRange{span.begin, begin, span.sequence, span.data[:n]})
+			kept = append(kept, sipRetainedRange{begin: span.begin, end: begin, sequence: span.sequence, data: span.data[:n], owner: span.owner})
 		}
 		if span.end > end {
 			n := int(end - span.begin)
-			kept = append(kept, sipRetainedRange{end, span.end, span.sequence.Add(n), span.data[n:]})
+			kept = append(kept, sipRetainedRange{begin: end, end: span.end, sequence: span.sequence.Add(n), data: span.data[n:], owner: span.owner})
+		}
+		if span.begin < begin && span.end > end {
+			if span.owner != nil {
+				span.owner.spans++
+			}
+		} else if span.begin >= begin && span.end <= end {
+			releaseSIPSpan(span)
 		}
 	}
 	if len(kept) <= len(original) {
@@ -67,6 +137,8 @@ func (s *bufferedSIPStream) releaseRangeLocked(begin, end int64) {
 	}
 	if len(kept) == 0 {
 		s.retained = nil
+		s.retainedMetadata.Release()
+		s.retainedMetadata = nil
 	} else {
 		s.retained = kept
 	}
@@ -155,6 +227,7 @@ func (s *bufferedSIPStream) drainRetainedQueue(queue <-chan streamChunk) {
 				return
 			}
 			s.releaseRange(chunk.begin, chunk.begin+int64(len(chunk.data)))
+			chunk.retention.Release()
 		default:
 			return
 		}
@@ -175,4 +248,38 @@ func (s *bufferedSIPStream) rebindRetained(begin int64, data []byte) {
 			span.data = data[span.begin-begin : span.end-begin]
 		}
 	}
+}
+
+func (s *bufferedSIPStream) rebindRetainedStorage(begin int64, data []byte, claim *sipretention.Lease) bool {
+	if claim == nil {
+		s.rebindRetained(begin, data)
+		return true
+	}
+	lease, err := claim.Retain()
+	if err != nil {
+		return false
+	}
+	owner := &sipChunkOwnership{lease: lease}
+	root := s.connection()
+	root.retainedMu.Lock()
+	defer root.retainedMu.Unlock()
+	end := begin + int64(len(data))
+	for i := range s.retained {
+		span := &s.retained[i]
+		if span.begin >= begin && span.end <= end {
+			releaseSIPSpan(*span)
+			span.owner = owner
+			owner.spans++
+			span.data = data[span.begin-begin : span.end-begin]
+		}
+	}
+	if owner.spans == 0 {
+		lease.Release()
+	}
+	return true
+}
+
+func (s *bufferedSIPStream) clearRearmRetention() {
+	s.rearmRetention.Release()
+	s.rearmRetention = nil
 }

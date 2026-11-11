@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
+	"github.com/endorses/lippycat/internal/pkg/detector/entrybudget"
 	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
 	"github.com/endorses/lippycat/internal/pkg/detector/signatures"
 	"github.com/endorses/lippycat/internal/pkg/simd"
@@ -32,6 +33,7 @@ type sipIPEntry struct {
 
 // SIPSignature detects SIP (Session Initiation Protocol) traffic
 type SIPSignature struct {
+	shared                    *entrybudget.Counter
 	clock                     *observationclock.Clock
 	methods                   []string
 	methodsBytes              [][]byte // Byte versions for SIMD matching
@@ -95,6 +97,7 @@ func (s *SIPSignature) SetObservationClock(clock *observationclock.Clock) {
 	if s.clock == clock {
 		return
 	}
+	s.shared.Release(uint64(len(s.knownSIPIPPairs)))
 	s.clock = clock
 	s.knownSIPIPPairs = make(map[string]*list.Element)
 	s.sipIPPairOrder.Init()
@@ -262,6 +265,10 @@ func (s *SIPSignature) recordSIPIPPair(srcIP, dstIP string) {
 		}
 		s.removeSIPIPPairLocked(oldest)
 	}
+	if !s.shared.Acquire() {
+		s.sipIPPairPressureEpisodes++
+		return
+	}
 	s.knownSIPIPPairs[key] = s.sipIPPairOrder.PushBack(&sipIPEntry{key: key, timestamp: now})
 }
 
@@ -283,6 +290,7 @@ func (s *SIPSignature) isKnownSIPIPPair(srcIP, dstIP string) bool {
 }
 
 func (s *SIPSignature) removeSIPIPPairLocked(element *list.Element) {
+	s.shared.Release(1)
 	delete(s.knownSIPIPPairs, element.Value.(*sipIPEntry).key)
 	s.sipIPPairOrder.Remove(element)
 }
@@ -554,4 +562,21 @@ func (s *SIPSignature) extractSDPInfo(payload string) SDPInfo {
 // Deprecated: Use extractSDPInfo for full SDP parsing including connection IP
 func (s *SIPSignature) extractSDPMediaPorts(payload string) []uint16 {
 	return s.extractSDPInfo(payload).MediaPorts
+}
+
+// SetEntryBudget is configured before publication by a scoped detector owner.
+func (s *SIPSignature) SetEntryBudget(counter *entrybudget.Counter) {
+	s.sipIPPairMu.Lock()
+	defer s.sipIPPairMu.Unlock()
+	if len(s.knownSIPIPPairs) != 0 {
+		panic("cannot replace an active SIP entry budget")
+	}
+	s.shared = counter
+}
+func (s *SIPSignature) ClearSIPIPPairs() {
+	s.sipIPPairMu.Lock()
+	defer s.sipIPPairMu.Unlock()
+	s.shared.Release(uint64(len(s.knownSIPIPPairs)))
+	clear(s.knownSIPIPPairs)
+	s.sipIPPairOrder.Init()
 }

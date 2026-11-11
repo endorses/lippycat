@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/detector"
+	"github.com/endorses/lippycat/internal/pkg/sipretention"
+	"github.com/endorses/lippycat/internal/pkg/sipretentionconfig"
 	"strings"
 	"time"
 
@@ -210,7 +212,14 @@ func voipHandler(cmd *cobra.Command, args []string) error {
 
 	// Snapshot command/config-file values before starting concurrent library work.
 	// The VoIP package deliberately has no dependency on Viper.
-	voip.SetConfig(loadVoIPLibraryConfig())
+	limits, err := sipretentionconfig.Read(viper.GetViper())
+	if err != nil {
+		return err
+	}
+	libraryConfig := loadVoIPLibraryConfig()
+	libraryConfig.SIPRetainedPayloadBytes, libraryConfig.SIPRetainedMetadataBytes = limits.PayloadBytes, limits.MetadataBytes
+	libraryConfig.SIPRetention = sipretention.New(limits.PayloadBytes, limits.MetadataBytes)
+	voip.SetConfig(libraryConfig)
 
 	return runProtocol(cmd, args, protocolcatalog.MustLookup("voip"), voipRuntimeHooks)
 }

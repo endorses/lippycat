@@ -6,6 +6,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/endorses/lippycat/internal/pkg/detector/entrybudget"
 	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
 	"github.com/endorses/lippycat/internal/pkg/detector/signatures"
 	"github.com/endorses/lippycat/internal/pkg/logger"
@@ -55,6 +56,7 @@ const (
 
 // DetectionCache provides caching for detection results
 type DetectionCache struct {
+	shared         *entrybudget.Counter
 	clock          *observationclock.Clock
 	entries        map[string]*cacheEntry
 	ttl            time.Duration
@@ -98,10 +100,13 @@ func NewDetectionCacheWithMaxEntries(ttl time.Duration, maxEntries int) *Detecti
 
 // NewDetectionCacheWithClock shares its owner retention timeline.
 func NewDetectionCacheWithClock(ttl time.Duration, maxEntries int, clock *observationclock.Clock) *DetectionCache {
+	return newDetectionCacheWithClock(ttl, maxEntries, clock, false, nil)
+}
+func newDetectionCacheWithClock(ttl time.Duration, maxEntries int, clock *observationclock.Clock, manual bool, shared *entrybudget.Counter) *DetectionCache {
 	if clock == nil {
 		panic("nil detector observation clock")
 	}
-	cache := &DetectionCache{
+	cache := &DetectionCache{shared: shared,
 		clock:           clock,
 		entries:         make(map[string]*cacheEntry),
 		cleanupKeyIndex: make(map[string]int),
@@ -111,7 +116,7 @@ func NewDetectionCacheWithClock(ttl time.Duration, maxEntries int, clock *observ
 	}
 
 	// Start cleanup goroutine
-	if !clock.Replay() {
+	if !manual && !clock.Replay() {
 		cache.cleanupWG.Add(1)
 		go cache.cleanup()
 	}
@@ -151,6 +156,10 @@ func (c *DetectionCache) Set(flowID string, result *signatures.DetectionResult) 
 	}
 	if _, exists := c.entries[flowID]; !exists {
 		c.evictOldestLocked(now)
+		if !c.shared.Acquire() {
+			c.pressureEpisodes.Add(1)
+			return
+		}
 		c.addCleanupKeyLocked(flowID)
 	}
 	c.entries[flowID] = &cacheEntry{
@@ -239,6 +248,7 @@ func (c *DetectionCache) Clear() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
+	c.shared.Release(uint64(len(c.entries)))
 	c.entries = make(map[string]*cacheEntry)
 	c.cleanupKeys = nil
 	c.cleanupKeyIndex = make(map[string]int)
@@ -316,6 +326,9 @@ func (c *DetectionCache) addCleanupKeyLocked(flowID string) {
 // removeLocked removes an entry and its cleanup schedule in constant time.
 // c.mu must be write-locked.
 func (c *DetectionCache) removeLocked(flowID string) {
+	if _, ok := c.entries[flowID]; ok {
+		c.shared.Release(1)
+	}
 	delete(c.entries, flowID)
 	index, scheduled := c.cleanupKeyIndex[flowID]
 	if !scheduled {

@@ -42,11 +42,10 @@ func (p *VoIPPacketProcessor) SetTCPHandler(handler *HunterForwardHandler) {
 
 // Close drains the independently buffered SIP sinks owned by both transports.
 func (p *VoIPPacketProcessor) Close() {
-	p.udpHandler.orchestrator.Close()
+	p.udpHandler.Close()
 	if p.tcpHandler != nil {
 		p.tcpHandler.orchestrator.Close()
 	}
-	p.udpHandler.capturePolicy.sms.Close()
 }
 
 // SetSMSConfig configures one decoder/assembly/filter context shared by UDP and

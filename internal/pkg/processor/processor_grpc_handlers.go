@@ -69,6 +69,7 @@ import (
 
 // StreamPackets handles packet streaming from hunters (Data Service)
 func (p *Processor) StreamPackets(stream data.DataService_StreamPacketsServer) error {
+	detectionOwner := p.nextEnrichmentOwner()
 	var hunterID string // Track which hunter this stream belongs to
 	var forwardingContract *hunter.PacketStreamContract
 	var learnedEvidenceVersions []uint32
@@ -127,6 +128,7 @@ func (p *Processor) StreamPackets(stream data.DataService_StreamPacketsServer) e
 		if err != nil {
 			return status.Errorf(codes.InvalidArgument, "invalid packet batch: %v", err)
 		}
+		internalBatch.DetectionOwner = detectionOwner
 		internalBatch.RADIUSSourceTrusted = radiusStreamSourceTrusted(stream.Context(), batch.HunterId)
 		internalBatch.MediaSourceTrusted = internalBatch.RADIUSSourceTrusted
 		p.processBatch(internalBatch)

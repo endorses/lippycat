@@ -9,6 +9,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	sharedsip "github.com/endorses/lippycat/internal/pkg/sip"
 	"github.com/endorses/lippycat/internal/pkg/sipflow"
+	"github.com/endorses/lippycat/internal/pkg/sipretention"
 )
 
 type tapCapturePolicy struct {
@@ -42,40 +43,54 @@ func tapFilterProvenance(env *pipeline.PacketEnvelope, direct, inherited []strin
 	env.MatchedFilterIDs = stableFilterIDs(append(append([]string(nil), direct...), inherited...))
 }
 
-func (h *TapTCPHandler) handlePolicySIP(info capture.PacketInfo, event *sharedsip.Event, message []byte, id string, options sharedsip.ParseOptions) bool {
-	if event == nil {
-		parsed, err := sharedsip.Parse(message, options)
-		if err != nil {
-			return false
-		}
-		event = &parsed
-	}
-	if event.CallID != id || ValidateCallIDForSecurity(event.CallID) != nil {
-		return false
-	}
-	env := envelopeForTapPacket(info)
-	direct := false
-	var directIDs, inherited []string
+func (h *TapTCPHandler) handlePolicySIP(info capture.PacketInfo, event *sharedsip.Event, message []byte, id string, options sharedsip.ParseOptions, retained ...*sipretention.Lease) bool {
 	o := h.ensureFlow()
 	if o == nil {
 		return false
 	}
+	env := envelopeForTapPacket(info)
+	input, cleanup, inputErr := policySIPInput(o, message, event, env, options, retained)
+	if inputErr != nil {
+		o.ReportSIPRetentionError(inputErr)
+		return false
+	}
+	defer cleanup()
+	event = input.Event
+
+	if event.CallID != id || ValidateCallIDForSecurity(event.CallID) != nil {
+		return false
+	}
+	direct := false
+	var directIDs, inherited []string
 	if h.appFilter != nil {
 		direct, directIDs = h.matchWithProof(id, info.Packet)
 	} else {
 		direct = containsUserInHeaders(event.Headers)
 	}
 	tapFilterProvenance(env, directIDs, nil)
+	input.ExpectedCallID = id
+	input.FilterConfigured = true
+	input.DirectMatch = direct
+	input.Validate = func(event sharedsip.Event) error { return ValidateCallIDForSecurity(event.CallID) }
 	var result sipflow.ProcessResult
+	defer func() { result.Discard() }()
 	if h.capturePolicy.policies.Media == MediaLocal {
-		result = o.Analyze(sipflow.Message{Payload: message, Event: event, ExpectedCallID: id, Envelope: env, ParseOptions: options, FilterConfigured: true, DirectMatch: direct, Validate: func(event sharedsip.Event) error { return ValidateCallIDForSecurity(event.CallID) }})
+		result = o.Analyze(input)
 		if result.Stage.Outcome != pipeline.OutcomeAccepted {
 			if h.capturePolicy.policies.Signalling != SignallingAll || result.Stage.Outcome != pipeline.OutcomeFiltered || result.SIP.CallID == "" {
 				return false
 			}
-			result.Stage = pipeline.Result{Outcome: pipeline.OutcomeAccepted}
+			result.Discard()
+			result = o.Prepare(input)
+			if result.Stage.Outcome != pipeline.OutcomeAccepted {
+				return false
+			}
 		}
 	} else {
+		result = o.Prepare(input)
+		if result.Stage.Outcome != pipeline.OutcomeAccepted {
+			return false
+		}
 		selected := direct
 		var receipt *tapRemoteReceipt
 		if h.capturePolicy.remote != nil {
@@ -89,7 +104,7 @@ func (h *TapTCPHandler) handlePolicySIP(info capture.PacketInfo, event *sharedsi
 			return false
 		}
 		tapFilterProvenance(env, directIDs, inherited)
-		result = sipflow.ProcessResult{SIP: pipeline.SIPResultFromEvent(*event, env), Stage: pipeline.Result{Outcome: pipeline.OutcomeAccepted}, Attachment: tapAttachment{remote: receipt}}
+		result.Attachment = tapAttachment{remote: receipt}
 	}
 	return h.dispatchSIP(o, result)
 }

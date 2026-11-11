@@ -1,20 +1,30 @@
 package voip
 
 import (
+	"fmt"
 	"github.com/endorses/lippycat/internal/pkg/callregistry"
 	sharedsip "github.com/endorses/lippycat/internal/pkg/sip"
 	"github.com/endorses/lippycat/internal/pkg/voip/capturepolicy"
+	"strings"
 	"sync"
 	"time"
+	"unsafe"
 
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
+	"github.com/endorses/lippycat/internal/pkg/sipflow"
+	"github.com/endorses/lippycat/internal/pkg/sipretention"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 )
 
 // BufferManager manages per-call packet buffers
 type BufferManager struct {
+	sipRetention           *sipretention.Owner
+	retentionClosed        bool
+	onSIPRetentionError    func(error)
+	selectionRetention     map[string]*sipretention.Lease
+	evidenceRetention      map[string]*sipretention.Lease
 	registry               *callregistry.Core
 	sdpEndpointLimit       int
 	sdpAssociationRejected uint64
@@ -87,48 +97,54 @@ func (bm *BufferManager) AddSIPResult(callID string, packet gopacket.Packet, res
 }
 
 func (bm *BufferManager) addSIPPacket(callID string, packet gopacket.Packet, result pipeline.SIPResult, metadata *CallMetadata, interfaceName string, linkType layers.LinkType) bool {
+	matched, err := bm.AddSIPResultRetained(callID, packet, result, metadata, interfaceName, linkType, nil)
+	bm.retentionError(err)
+	return matched
+}
+
+// AddSIPResultRetained borrows the analysis ownership only until return. A
+// buffered entry retains its own reference before its source flow can close.
+func (bm *BufferManager) AddSIPResultRetained(callID string, packet gopacket.Packet, result pipeline.SIPResult, metadata *CallMetadata, interfaceName string, linkType layers.LinkType, retained *sipflow.RetainedResult) (bool, error) {
 	bm.mu.Lock()
 	defer bm.mu.Unlock()
-
 	bm.discardStaleMatchLocked(callID)
 	alreadyMatched := bm.matchedValidLocked(callID)
-
-	buffer, exists := bm.buffers[callID]
-	if !exists {
-		buffer = NewCallBuffer(callID, bm.sdpEndpointLimit)
-		buffer.SetInterfaceName(interfaceName)
-		buffer.SetLinkType(linkType)
-		if alreadyMatched {
-			// The janitor reaps buffers by age, so a long call outlives its
-			// buffer. Restore the decision on the replacement buffer so RTP
-			// association keeps working for the rest of the call.
-			buffer.SetFilterResult(true)
-		}
-		bm.buffers[callID] = buffer
+	lease, err := bm.reserveBufferState(callID, metadata, interfaceName)
+	if err != nil {
+		return false, err
 	}
-
-	buffer.SetMetadata(metadata)
-
-	// Extract RTP ports from SDP if present. Re-INVITEs and delayed-offer
-	// answers can introduce new ports mid-call, so this runs for every packet
-	// carrying SDP, matched or not.
-	if metadata.SDPBody != "" {
-		ports := bm.extractSDPEndpoints(metadata.SDPBody)
-		for _, port := range ports {
+	buffer := bm.buffers[callID]
+	fresh := buffer == nil
+	if fresh {
+		buffer = bm.newBuffer(callID)
+	}
+	if packet != nil && !alreadyMatched {
+		if err := buffer.addRetainedSIP(packet, result, retained); err != nil {
+			lease.Release()
+			if fresh {
+				buffer.releaseRetention()
+			}
+			return false, err
+		}
+	}
+	if fresh {
+		bm.buffers[buffer.callID] = buffer
+	}
+	buffer = bm.installBufferStateLocked(callID, metadata, interfaceName, linkType, lease)
+	if alreadyMatched {
+		buffer.SetFilterResult(true)
+	}
+	if metadata != nil && metadata.SDPBody != "" {
+		for _, port := range bm.extractSDPEndpoints(metadata.SDPBody) {
 			if !buffer.AddRTPPort(port) {
 				bm.sdpAssociationRejected++
 			}
 		}
 	}
-
 	if alreadyMatched {
-		return true // Caller writes/forwards immediately; nothing to buffer
+		return true, nil
 	}
-
-	if packet != nil {
-		buffer.AddSIPResult(packet, result)
-	}
-	return false
+	return false, nil
 }
 
 // CheckFilterWithTypedCallback drains the original typed SIP results and RTP
@@ -150,7 +166,7 @@ func (bm *BufferManager) CheckFilterWithTypedCallback(
 	matched := filterFunc(metadata)
 	buffer.SetFilterResult(matched)
 	if !matched {
-		delete(bm.buffers, callID)
+		bm.releaseBufferLocked(callID)
 		packetCount := buffer.GetPacketCount()
 		bm.mu.Unlock()
 		logger.Debug("Call did not match filter, discarding buffer",
@@ -158,8 +174,19 @@ func (bm *BufferManager) CheckFilterWithTypedCallback(
 		return false
 	}
 
+	if err := bm.ensureSelectionRetentionLocked(callID); err != nil {
+		bm.mu.Unlock()
+		bm.retentionError(err)
+		return false
+	}
+	sip, rtp, release, err := buffer.drainRetainedTypedPackets()
+	if err != nil {
+		bm.mu.Unlock()
+		bm.retentionError(err)
+		return false
+	}
+	defer release()
 	bm.recordMatchLocked(callID)
-	sip, rtp := buffer.DrainTypedPackets()
 	interfaceName, linkType := buffer.GetInterfaceName(), buffer.GetLinkType()
 	bm.mu.Unlock()
 
@@ -194,7 +221,11 @@ func (bm *BufferManager) AddRTPPacket(callID string, port string, packet gopacke
 	if bm.buffers[callID] != buffer {
 		return false
 	}
-	buffer.AddRTPPacket(packet)
+	if err := buffer.addRetainedRTP(packet); err != nil {
+		bm.mu.Unlock()
+		bm.retentionError(err)
+		bm.mu.Lock()
+	}
 
 	return false // Buffered, don't forward yet
 }
@@ -218,7 +249,12 @@ func (bm *BufferManager) AddRTPPacketForEndpoints(callID, sourceEndpoint, destin
 	if bm.buffers[callID] != buffer {
 		return false, false
 	}
-	buffer.AddRTPPacket(packet)
+	if err := buffer.addRetainedRTP(packet); err != nil {
+		bm.mu.Unlock()
+		bm.retentionError(err)
+		bm.mu.Lock()
+		return false, false
+	}
 	return false, true
 }
 
@@ -238,6 +274,10 @@ func (bm *BufferManager) GetCallIDForRTPPort(port string) (string, bool) {
 
 // CheckFilter evaluates filter and returns decision + buffered packets if matched
 func (bm *BufferManager) CheckFilter(callID string, filterFunc func(*CallMetadata) bool) (matched bool, packets []gopacket.Packet) {
+	if bm.sipRetention != nil {
+		bm.retentionError(fmt.Errorf("bounded SIP CheckFilter requires callback ownership: %w", sipflow.ErrRetentionContract))
+		return false, nil
+	}
 	bm.mu.Lock()
 	defer bm.mu.Unlock()
 
@@ -264,7 +304,7 @@ func (bm *BufferManager) CheckFilter(callID string, filterFunc func(*CallMetadat
 			"to", buffer.GetMetadata().To)
 	} else {
 		// Discard buffer
-		delete(bm.buffers, callID)
+		bm.releaseBufferLocked(callID)
 		logger.Debug("Call did not match filter, discarding buffer",
 			"call_id", SanitizeCallIDForLogging(callID),
 			"packet_count", buffer.GetPacketCount())
@@ -280,31 +320,25 @@ func (bm *BufferManager) CheckFilterWithCallback(
 	filterFunc func(*CallMetadata) bool,
 	onMatch func(string, []gopacket.Packet, *CallMetadata, string, layers.LinkType),
 ) bool {
-	bm.mu.Lock()
-	buffer, exists := bm.buffers[callID]
-	if !exists || buffer.GetMetadata() == nil {
-		bm.mu.Unlock()
-		return false
-	}
-	metadata := *buffer.GetMetadata()
-	metadata.MediaPorts = append([]uint32(nil), metadata.MediaPorts...)
-	matched := filterFunc(&metadata)
-	buffer.SetFilterResult(matched)
-	if !matched {
-		delete(bm.buffers, callID)
-		bm.mu.Unlock()
-		return false
-	}
-	bm.recordMatchLocked(callID)
-	packets := buffer.DrainPackets()
-	interfaceName, linkType := buffer.GetInterfaceName(), buffer.GetLinkType()
-	bm.mu.Unlock()
-	// Sinks can consult current call selection and invoke registry observers.
-	// Delivery callbacks run after releasing the buffer-manager lock.
-	if onMatch != nil {
-		onMatch(callID, packets, &metadata, interfaceName, linkType)
-	}
-	return true
+	return bm.CheckFilterWithTypedCallback(callID, filterFunc, func(id string, sip []BufferedSIPPacket, rtp []gopacket.Packet, metadata *CallMetadata, iface string, link layers.LinkType) {
+		cost := uint64(len(sip)+len(rtp))*uint64(unsafe.Sizeof(gopacket.Packet(nil))) + uint64(unsafe.Sizeof(CallMetadata{})) + uint64(len(metadata.MediaPorts))*4
+		lease, err := bm.sipRetention.TryReserve(0, cost)
+		if err != nil {
+			bm.retentionError(err)
+			return
+		}
+		defer lease.Release()
+		packets := make([]gopacket.Packet, 0, len(sip)+len(rtp))
+		for _, entry := range sip {
+			packets = append(packets, entry.Packet)
+		}
+		packets = append(packets, rtp...)
+		copied := *metadata
+		copied.MediaPorts = append([]uint32(nil), metadata.MediaPorts...)
+		if onMatch != nil {
+			onMatch(id, packets, &copied, iface, link)
+		}
+	})
 }
 
 // MarkCallMatched records a call as matched without buffering a packet.
@@ -315,30 +349,37 @@ func (bm *BufferManager) CheckFilterWithCallback(
 // re-evaluated on their own headers and dropped when they carry no identity the
 // filter matches.
 func (bm *BufferManager) MarkCallMatched(callID string, metadata *CallMetadata, interfaceName string, linkType layers.LinkType) {
+	err := bm.markCallMatched(callID, metadata, interfaceName, linkType, nil)
+	bm.retentionError(err)
+}
+func (bm *BufferManager) markCallMatched(callID string, metadata *CallMetadata, interfaceName string, linkType layers.LinkType, borrowed *sipretention.Lease) error {
+	var lease *sipretention.Lease
+	var err error
 	bm.mu.Lock()
 	defer bm.mu.Unlock()
-
-	buffer, exists := bm.buffers[callID]
-	if !exists {
-		buffer = NewCallBuffer(callID, bm.sdpEndpointLimit)
-		buffer.SetInterfaceName(interfaceName)
-		buffer.SetLinkType(linkType)
-		bm.buffers[callID] = buffer
+	if borrowed != nil {
+		lease, err = borrowed.Retain()
+	} else {
+		lease, err = bm.reserveBufferState(callID, metadata, interfaceName)
 	}
-
-	if metadata != nil {
-		buffer.SetMetadata(metadata)
-		if metadata.SDPBody != "" {
-			for _, port := range bm.extractSDPEndpoints(metadata.SDPBody) {
-				if !buffer.AddRTPPort(port) {
-					bm.sdpAssociationRejected++
-				}
+	if err != nil {
+		return err
+	}
+	if err := bm.ensureSelectionRetentionLocked(callID); err != nil {
+		lease.Release()
+		return err
+	}
+	buffer := bm.installBufferStateLocked(callID, metadata, interfaceName, linkType, lease)
+	if metadata != nil && metadata.SDPBody != "" {
+		for _, port := range bm.extractSDPEndpoints(metadata.SDPBody) {
+			if !buffer.AddRTPPort(port) {
+				bm.sdpAssociationRejected++
 			}
 		}
 	}
-
 	buffer.SetFilterResult(true)
 	bm.recordMatchLocked(callID)
+	return nil
 }
 
 // IsCallMatched checks if a call has been evaluated and matched the filter.
@@ -360,8 +401,19 @@ func (bm *BufferManager) StoreMatchedFilterIDs(callID string, filterIDs []string
 	}
 	bm.mu.Lock()
 	bm.discardStaleMatchLocked(callID)
+	lease, err := bm.reserveEvidenceLocked(callID, filterIDs, nil)
+	if err != nil {
+		bm.mu.Unlock()
+		bm.retentionError(err)
+		return
+	}
+	previous := bm.evidenceRetention[callID]
 	combined := append(append([]string(nil), bm.matchedIDs[callID]...), filterIDs...)
-	bm.matchedIDs[callID] = stableFilterIDs(combined)
+	bm.matchedIDs[strings.Clone(callID)] = stableFilterIDs(combined)
+	if bm.sipRetention != nil {
+		bm.evidenceRetention[strings.Clone(callID)] = lease
+	}
+	previous.Release()
 	bm.mu.Unlock()
 }
 
@@ -386,7 +438,7 @@ func stableFilterIDs(filterIDs []string) []string {
 			continue
 		}
 		seen[id] = struct{}{}
-		result = append(result, id)
+		result = append(result, strings.Clone(id))
 	}
 	return result
 }
@@ -395,10 +447,11 @@ func stableFilterIDs(filterIDs []string) []string {
 func (bm *BufferManager) DiscardBuffer(callID string) {
 	bm.mu.Lock()
 	defer bm.mu.Unlock()
-	delete(bm.buffers, callID)
+	bm.releaseBufferLocked(callID)
 	if _, matched := bm.matchedCalls[callID]; !matched {
 		delete(bm.matchedIDs, callID)
 		delete(bm.selectionProofs, callID)
+		bm.releaseSelectionLocked(callID)
 	}
 }
 
@@ -445,10 +498,11 @@ func (bm *BufferManager) cleanupOldBuffers() {
 				"call_id", SanitizeCallIDForLogging(callID),
 				"age_seconds", int(age.Seconds()),
 				"packet_count", packetCount)
-			delete(bm.buffers, callID)
+			bm.releaseBufferLocked(callID)
 			if _, matched := bm.matchedCalls[callID]; !matched {
 				delete(bm.matchedIDs, callID)
 				delete(bm.selectionProofs, callID)
+				bm.releaseSelectionLocked(callID)
 			}
 			continue
 		}
@@ -459,10 +513,11 @@ func (bm *BufferManager) cleanupOldBuffers() {
 				"call_id", SanitizeCallIDForLogging(callID),
 				"packet_count", packetCount,
 				"max_size", bm.maxSize)
-			delete(bm.buffers, callID)
+			bm.releaseBufferLocked(callID)
 			if _, matched := bm.matchedCalls[callID]; !matched {
 				delete(bm.matchedIDs, callID)
 				delete(bm.selectionProofs, callID)
+				bm.releaseSelectionLocked(callID)
 			}
 		}
 	}
@@ -477,7 +532,8 @@ func (bm *BufferManager) cleanupOldBuffers() {
 			delete(bm.matchedLifetimes, callID)
 			delete(bm.matchedIDs, callID)
 			delete(bm.selectionProofs, callID)
-			delete(bm.buffers, callID)
+			bm.releaseSelectionLocked(callID)
+			bm.releaseBufferLocked(callID)
 		}
 	}
 }
@@ -489,6 +545,22 @@ func (bm *BufferManager) Close() {
 		close(bm.stopCh)
 		<-bm.janitorDone
 		bm.sdpReporter.Flush()
+		bm.mu.Lock()
+		bm.retentionClosed = true
+		for callID := range bm.buffers {
+			bm.releaseBufferLocked(callID)
+		}
+		for callID := range bm.selectionRetention {
+			bm.releaseSelectionLocked(callID)
+		}
+		for callID := range bm.evidenceRetention {
+			bm.releaseSelectionLocked(callID)
+		}
+		clear(bm.matchedCalls)
+		clear(bm.matchedLifetimes)
+		clear(bm.matchedIDs)
+		clear(bm.selectionProofs)
+		bm.mu.Unlock()
 	})
 }
 
@@ -588,7 +660,8 @@ func (bm *BufferManager) discardStaleMatchLocked(callID string) {
 		delete(bm.matchedLifetimes, callID)
 		delete(bm.matchedIDs, callID)
 		delete(bm.selectionProofs, callID)
-		delete(bm.buffers, callID)
+		bm.releaseSelectionLocked(callID)
+		bm.releaseBufferLocked(callID)
 	}
 }
 
@@ -630,7 +703,12 @@ func (bm *BufferManager) AddResolvedRTPPacket(resolution callregistry.MediaResol
 	if buffer == nil || (!buffer.IsRTPPort(source) && !buffer.IsRTPPort(destination)) {
 		return false, false, nil
 	}
-	buffer.AddRTPPacket(packet)
+	if err := buffer.addRetainedRTP(packet); err != nil {
+		bm.mu.Unlock()
+		bm.retentionError(err)
+		bm.mu.Lock()
+		return false, false, nil
+	}
 	return false, true, nil
 }
 
@@ -644,15 +722,27 @@ func (bm *BufferManager) StoreMatchedSelection(callID string, ids []string, proo
 	bm.mu.Lock()
 	defer bm.mu.Unlock()
 	bm.discardStaleMatchLocked(callID)
+	lease, err := bm.reserveEvidenceLocked(callID, ids, proof)
+	if err != nil {
+		bm.mu.Unlock()
+		bm.retentionError(err)
+		bm.mu.Lock()
+		return
+	}
+	previous := bm.evidenceRetention[callID]
+	if bm.sipRetention != nil {
+		bm.evidenceRetention[strings.Clone(callID)] = lease
+	}
+	defer previous.Release()
 	if bm.selectionMatcher != nil {
 		merged := make(capturepolicy.FilterSelectionProof)
 		for id, fingerprint := range bm.selectionProofs[callID] {
 			if valid, _ := bm.selectionMatcher.CurrentSelection(capturepolicy.FilterSelectionProof{id: fingerprint}); valid {
-				merged[id] = fingerprint
+				merged[strings.Clone(id)] = fingerprint
 			}
 		}
 		for id, fingerprint := range proof {
-			merged[id] = fingerprint
+			merged[strings.Clone(id)] = fingerprint
 		}
 		bm.selectionProofs[callID] = merged
 	}

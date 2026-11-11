@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"testing"
+	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/detector"
 	"github.com/endorses/lippycat/internal/pkg/detector/signatures/voip"
@@ -53,7 +54,7 @@ func TestVirtualHunterDetectorLifecycle(t *testing.T) {
 	require.NotNil(t, zero.SipIpPairPressureEpisodes, "current source reports measured zero")
 	require.Zero(t, zero.GetSipIpPairPressureEpisodes())
 	d.RegisterSignature(&sipTelemetrySignature{SIPSignature: voip.NewSIPSignature()})
-	got := p.SynthesizeVirtualHunter().GetStats().GetDetector()
+	got := detectortelemetry.Snapshot(d)
 	require.NotNil(t, got)
 	require.Equal(t, uint64(7), got.SipIpPairEntries)
 	require.Equal(t, uint64(100), got.SipIpPairMaxEntries)
@@ -61,5 +62,21 @@ func TestVirtualHunterDetectorLifecycle(t *testing.T) {
 	require.Equal(t, uint64(3), got.SipIpPairCapEvictions)
 	require.NotNil(t, got.SipIpPairPressureEpisodes)
 	require.Equal(t, uint64(5), got.GetSipIpPairPressureEpisodes())
+	require.Nil(t, p.SynthesizeVirtualHunter().GetStats().GetDetector(), "an unrelated global detector cannot supply this processor's measurements")
+	owned, err := detector.NewScopedSet(detector.Limits{MaxFlows: 4, MaxCacheEntries: 4, MaxSIPIPPairs: 4}, nil)
+	require.NoError(t, err)
+	t.Cleanup(owned.Shutdown)
+	p.detector = owned
+	at := time.Unix(-100, 0)
+	packet := enrichmentScopeBatch(t, []byte("INVITE sip:b@example.test SIP/2.0\r\nCall-ID: telemetry\r\nContent-Length: 0\r\n\r\n"), at, at, "epoch").Envelopes[0].Packet()
+	for _, domain := range []string{"a", "b"} {
+		result, err := owned.Detect(domain, "epoch", true, at, packet)
+		require.NoError(t, err)
+		require.Equal(t, "SIP", result.Protocol)
+	}
+	got = p.SynthesizeVirtualHunter().GetStats().GetDetector()
+	require.EqualValues(t, 2, got.SipIpPairEntries, "status reports the owned aggregate across namespaces")
+	require.EqualValues(t, 4, got.SipIpPairMaxEntries, "the configured shared cap is not multiplied by namespace")
+	require.Equal(t, detectortelemetry.Snapshot(owned), got, "status sampling neither advances nor retires owned state")
 	require.Same(t, d, detector.GetDefaultIfInitialized())
 }

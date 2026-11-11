@@ -5,7 +5,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"strings"
-	"time"
 
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/callregistry"
@@ -13,6 +12,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	sharedsip "github.com/endorses/lippycat/internal/pkg/sip"
+	"github.com/endorses/lippycat/internal/pkg/sipretention"
 	"github.com/endorses/lippycat/internal/pkg/voip/capturepolicy"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
@@ -45,6 +45,11 @@ func policySIPMetadata(event sharedsip.Event) *data.PacketMetadata {
 // policyPacket consumes non-default VoIP policies before legacy local ownership
 // and packet-level selectors can create an independent media allowance.
 type policyCapture struct {
+	releaseSIPResult func()
+
+	retention     *sipretention.Lease
+	metadataOwner *sipretention.Owner
+
 	signedCapturePolicy []byte
 	packet              *data.CapturedPacket
 	observed            capture.PacketInfo
@@ -97,6 +102,26 @@ func (s *LocalSource) policyPacket(info capture.PacketInfo, injected *InjectedPa
 		return true, &policyCapture{packet: result, observed: info, check: s.policyReleaseCheck(info, nil, &association, true)}
 	}
 	options := sharedsip.ParseOptions{Timestamp: packet.Metadata().Timestamp, SourceIP: packet.NetworkLayer().NetworkFlow().Src().String(), DestinationIP: packet.NetworkLayer().NetworkFlow().Dst().String()}
+	owner := s.sipRetention
+	if injected != nil && injected.SIPRetentionOwner != nil {
+		owner = injected.SIPRetentionOwner
+	}
+	payloadCost, metadataCost, costErr := sipretention.ParseWorkspaceCost(payload)
+	if costErr != nil {
+		s.ReportSIPRetentionError(costErr)
+		return true, nil
+	}
+	parsedClaim, costErr := owner.TryReserve(payloadCost, metadataCost)
+	if costErr != nil {
+		s.ReportSIPRetentionError(costErr)
+		return true, nil
+	}
+	transferred := false
+	defer func() {
+		if !transferred {
+			parsedClaim.Release()
+		}
+	}()
 	event, err := sharedsip.Parse(payload, options)
 	if err != nil || event.CallID == "" || len(event.CallID) > 1024 || strings.ContainsAny(event.CallID, "\x00\r\n") {
 		if policies.Media == capturepolicy.MediaProcessor {
@@ -118,6 +143,7 @@ func (s *LocalSource) policyPacket(info capture.PacketInfo, injected *InjectedPa
 			selected = direct || lifetime != (callregistry.Lifetime{})
 		} else if voipProc != nil {
 			result := voipProc.ProcessPacketInfo(info)
+			defer result.Release()
 			selected = result != nil && result.IsVoIPPacket() && result.GetMetadata() != nil && result.GetMetadata().Sip != nil
 			if result != nil {
 				lifetime = result.GetCallLifetime()
@@ -154,7 +180,8 @@ func (s *LocalSource) policyPacket(info capture.PacketInfo, injected *InjectedPa
 	result.DirectMatchedFilterIds = composeFilterIDs(directIDs, nil)
 	result.InheritedMatchedFilterIds = composeFilterIDs(inherited, nil)
 	result.MatchedFilterIds = composeFilterIDs(directIDs, inherited)
-	accepted := &policyCapture{packet: result, observed: info}
+	transferred = true
+	accepted := &policyCapture{packet: result, observed: info, retention: parsedClaim, metadataOwner: owner}
 	if policies.Media == capturepolicy.MediaProcessor {
 		accepted.check = s.policyReleaseCheck(info, &event, proof, !direct && policies.Signalling == capturepolicy.SignallingMatched)
 	}
@@ -162,11 +189,34 @@ func (s *LocalSource) policyPacket(info capture.PacketInfo, injected *InjectedPa
 }
 
 func (s *LocalSource) appendPolicyPacket(accepted *policyCapture, after func()) {
+	releaseTransferred := false
+	defer func() {
+		if !releaseTransferred && accepted != nil {
+			accepted.retention.Release()
+			if accepted.releaseSIPResult != nil {
+				accepted.releaseSIPResult()
+			}
+		}
+	}()
+
 	if accepted == nil || accepted.packet == nil && accepted.envelope == nil {
 		if after != nil {
 			after()
 		}
 		return
+	}
+	var encodedClaim *sipretention.Lease
+	if accepted.packet != nil && accepted.envelope == nil {
+		var reserveErr error
+		encodedClaim, reserveErr = reserveSIPMetadata(accepted.metadataOwner, accepted.packet.Metadata)
+		if reserveErr != nil {
+			s.ReportSIPRetentionError(reserveErr)
+			accepted.retention.Release()
+			if after != nil {
+				after()
+			}
+			return
+		}
 	}
 	envelope := accepted.envelope
 	var err error
@@ -182,12 +232,30 @@ func (s *LocalSource) appendPolicyPacket(accepted *policyCapture, after func()) 
 	}
 	if err != nil {
 		s.stats.AddDropped(1)
+		encodedClaim.Release()
+		accepted.retention.Release()
 		logger.Error("Normalize local policy packet", "error", err)
 		if after != nil {
 			after()
 		}
 		return
 	}
+	if encodedClaim != nil {
+		envelope.SIPRetention = encodedClaim
+	}
+	if accepted.retention != nil || accepted.releaseSIPResult != nil {
+		previousRelease := envelope.ReleaseSIPResult
+		envelope.ReleaseSIPResult = func() {
+			accepted.retention.Release()
+			if accepted.releaseSIPResult != nil {
+				accepted.releaseSIPResult()
+			}
+			if previousRelease != nil {
+				previousRelease()
+			}
+		}
+	}
+	releaseTransferred = true
 	s.appendEnvelope(envelope, accepted.signedCapturePolicy, after, accepted.check)
 }
 
@@ -228,7 +296,7 @@ func (s *LocalSource) policyReleaseCheck(info capture.PacketInfo, event *shareds
 }
 
 func (s *LocalSource) storeCallSelection(key string, ids []string, packet gopacket.Packet) {
-	cached := cachedFilterIDs{filterIDs: ids, storedAt: time.Now()}
+	cached := cachedFilterIDs{filterIDs: ids, storedAt: s.ObservationClock().Now()}
 	if matcher, ok := s.appFilter.(capturepolicy.SelectionProofMatcher); ok {
 		matched, currentIDs, proof := matcher.MatchPacketWithSelectionProof(packet)
 		if !matched {

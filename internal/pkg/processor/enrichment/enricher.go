@@ -7,7 +7,9 @@ import (
 
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/detector"
+	"github.com/endorses/lippycat/internal/pkg/detector/signatures"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
+	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 )
 
@@ -24,6 +26,7 @@ func sanitizeUTF8(s string) string {
 // Enricher handles packet metadata enrichment through protocol detection
 type Enricher struct {
 	detector *detector.Detector
+	scoped   *detector.ScopedSet
 }
 
 // NewEnricher creates a new packet enricher
@@ -35,11 +38,15 @@ func NewEnricher(detector *detector.Detector) *Enricher {
 
 // Enrich performs centralized protocol detection and enriches packet metadata
 func (e *Enricher) Enrich(packets []*data.CapturedPacket) {
-	if e.detector == nil {
-		return // No detector configured, skip enrichment
+	_ = e.enrich(packets, nil)
+}
+
+func (e *Enricher) enrich(packets []*data.CapturedPacket, resolve func(int, *data.CapturedPacket, gopacket.Packet) (*signatures.DetectionResult, error)) error {
+	if e.detector == nil && resolve == nil {
+		return nil // No detector configured, skip enrichment
 	}
 
-	for _, pkt := range packets {
+	for index, pkt := range packets {
 		// Decode packet from raw bytes (safe: link type is small enum from proto, values < 300)
 		goPacket, err := packetwire.AnalysisPacket(pkt)
 		if err != nil {
@@ -47,7 +54,16 @@ func (e *Enricher) Enrich(packets []*data.CapturedPacket) {
 		}
 
 		// Run centralized detection
-		result := e.detector.Detect(goPacket)
+		var result *signatures.DetectionResult
+		if resolve == nil {
+			result = e.detector.Detect(goPacket)
+		} else {
+			var err error
+			result, err = resolve(index, pkt, goPacket)
+			if err != nil {
+				return err
+			}
+		}
 
 		if result != nil && result.Protocol != "unknown" {
 			// Initialize metadata if not exists
@@ -129,6 +145,7 @@ func (e *Enricher) Enrich(packets []*data.CapturedPacket) {
 			}
 		}
 	}
+	return nil
 }
 
 // buildInfoString creates display info string from detection metadata

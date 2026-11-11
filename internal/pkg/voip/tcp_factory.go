@@ -8,6 +8,7 @@ import (
 
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/reassembly"
+	"github.com/endorses/lippycat/internal/pkg/sipretention"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 )
@@ -28,13 +29,14 @@ type sipStreamFactory struct {
 	// lastStreamLimitLogTime rate-limits the MaxStreams rejection warning
 	lastStreamLimitLogTime int64
 	// lifecycleMu orders rearm worker registration before Shutdown begins Wait.
-	lifecycleMu   sync.Mutex
-	allWorkers    sync.WaitGroup // tracks all background goroutines
-	streamWorkers sync.WaitGroup // stream parsers, drained separately at replay EOF
-	cleanupTicker *time.Ticker
-	closed        int32             // atomic flag to track if factory is closed
-	handler       SIPMessageHandler // handler for processing complete SIP messages
-	callActive    func(string) bool // injected registry query for call-aware timeouts
+	lifecycleMu         sync.Mutex
+	allWorkers          sync.WaitGroup // tracks all background goroutines
+	streamWorkers       sync.WaitGroup // stream parsers, drained separately at replay EOF
+	cleanupTicker       *time.Ticker
+	closed              int32             // atomic flag to track if factory is closed
+	handler             SIPMessageHandler // handler for processing complete SIP messages
+	callActive          func(string) bool // injected registry query for call-aware timeouts
+	initializationError error
 }
 
 type SIPStreamFactory interface {
@@ -51,8 +53,30 @@ func NewSipStreamFactory(ctx context.Context, handler SIPMessageHandler) SIPStre
 // query at the composition boundary prevents TCP stream aging from reaching into
 // package-global call state.
 func NewSipStreamFactoryWithConfig(ctx context.Context, handler SIPMessageHandler, cfg Config, callActive func(string) bool) SIPStreamFactory {
+	var bound *sipretention.Owner
+	if provider, ok := handler.(interface{ SIPRetentionOwner() *sipretention.Owner }); ok {
+		bound = provider.SIPRetentionOwner()
+	}
+	if cfg.SIPRetention == nil && bound != nil {
+		cfg.SIPRetention = bound
+	}
+	cfg = WithSIPRetention(cfg)
+	var bindError error
+	if bound != cfg.SIPRetention {
+		if binding, ok := handler.(interface {
+			SetSIPRetention(*sipretention.Owner) error
+		}); ok {
+			bindError = binding.SetSIPRetention(cfg.SIPRetention)
+		}
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	config := cfg
+	if bindError != nil {
+		cancel()
+		factory := &sipStreamFactory{ctx: ctx, cancel: cancel, config: &config, handler: handler, closed: 1, initializationError: bindError}
+		factory.recordRetentionError(bindError)
+		return factory
+	}
 
 	// Apply performance mode optimizations
 	applyPerformanceModeOptimizations(&config)
@@ -82,6 +106,8 @@ func NewSipStreamFactoryWithConfig(ctx context.Context, handler SIPMessageHandle
 
 	return factory
 }
+
+func (f *sipStreamFactory) InitializationError() error { return f.initializationError }
 
 // Shutdown gracefully shuts down the stream factory and waits for all goroutines to complete
 func (f *sipStreamFactory) Shutdown() error {
@@ -199,6 +225,28 @@ func (f *sipStreamFactory) New(net, transport gopacket.Flow, tcp *layers.TCP, ac
 		f.logGoroutineLimit()
 	}
 
+	payload, metadata := sipFixedStreamCosts()
+	retention, err := f.retentionOwner().TryReserve(payload, metadata)
+	if err != nil {
+		atomic.AddInt64(&f.activeGoroutines, -1)
+		f.recordRetentionError(err)
+		return nil
+	}
+	first, err := retention.Retain()
+	if err != nil {
+		retention.Release()
+		atomic.AddInt64(&f.activeGoroutines, -1)
+		f.recordRetentionError(err)
+		return nil
+	}
+	second, err := retention.Retain()
+	if err != nil {
+		first.Release()
+		retention.Release()
+		atomic.AddInt64(&f.activeGoroutines, -1)
+		f.recordRetentionError(err)
+		return nil
+	}
 	detector := NewCallIDDetector()
 
 	// Update metrics
@@ -210,7 +258,12 @@ func (f *sipStreamFactory) New(net, transport gopacket.Flow, tcp *layers.TCP, ac
 	// Create buffered stream - starts processing goroutine immediately
 	// but Reassembled() never blocks due to buffered channel
 	// Pass both network flow (IPs) and transport flow (ports) to construct proper endpoints
-	stream := newBufferedSIPStream(f.ctx, f, detector, net, transport)
+	stream := newBufferedSIPStream(f.ctx, f, detector, net, transport, retention, first, second)
+	if stream == nil {
+		atomic.AddInt64(&f.activeGoroutines, -1)
+		atomic.AddInt64(&tcpStreamMetrics.activeStreams, -1)
+		detector.Close()
+	}
 
 	return stream
 }

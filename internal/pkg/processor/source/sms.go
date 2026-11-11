@@ -3,8 +3,10 @@ package source
 import (
 	"errors"
 	"fmt"
+	"github.com/endorses/lippycat/internal/pkg/sipretention"
 	"sync"
 	"time"
+	"unsafe"
 
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/callregistry"
@@ -97,20 +99,38 @@ func (s *LocalSource) appendEnvelope(envelope *pipeline.PacketEnvelope, policy [
 		s.appendEnvelopeDirect(envelope, policy, after, check)
 		return
 	}
+	scratch, reserveErr := s.reserveLocalSMSWork(envelope, policy)
+	if reserveErr != nil {
+		s.ReportSIPRetentionError(reserveErr)
+		envelope.ReleaseForwardingPayload()
+		if after != nil {
+			after()
+		}
+		return
+	}
 	result, metadata, ok, err := localSMSResult(envelope)
 	if err != nil {
 		logger.Error("Decode local SMS metadata", "error", err)
 	}
 	if !ok || err != nil {
+		scratch.Release()
 		s.appendEnvelopeDirect(envelope, policy, after, check)
 		return
+	}
+	retainLocalSMSLease(envelope, scratch)
+	if envelope.SIPRetention == nil {
+		envelope.SIPRetention = scratch
+	}
+	discardEnvelope := func() {
+		envelope.ReleaseForwardingPayload()
+		if after != nil {
+			after()
+		}
 	}
 	controller, err := s.smsController()
 	if err != nil {
 		logger.Error("Initialize local SMS", "error", err)
-		if after != nil {
-			after()
-		}
+		discardEnvelope()
 		s.stats.AddDropped(1)
 		return
 	}
@@ -120,9 +140,7 @@ func (s *LocalSource) appendEnvelope(envelope *pipeline.PacketEnvelope, policy [
 	if controller.Enabled() && result.Headers != nil {
 		packet := envelope.Packet()
 		if transport := packet.TransportLayer(); transport != nil && smsflow.HasTrailingPayload(transport.LayerPayload(), len(result.Body)) {
-			if after != nil {
-				after()
-			}
+			discardEnvelope()
 			return
 		}
 	}
@@ -130,13 +148,14 @@ func (s *LocalSource) appendEnvelope(envelope *pipeline.PacketEnvelope, policy [
 	// handle closes. Their capture time cannot seed the replacement assembly.
 	if boundary := s.smsBoundaryTime.Load(); boundary != 0 && !envelope.CaptureTime.IsZero() && envelope.CaptureTime.UnixNano() < boundary {
 		if controller.Enabled() {
-			if after != nil {
-				after()
-			}
+			discardEnvelope()
 			return
 		}
 		if err := writeLocalSMSMetadata(envelope, metadata, result); err != nil {
 			logger.Error("Preserve retired local SMS metadata", "error", err)
+			s.ReportSIPRetentionError(err)
+			discardEnvelope()
+			return
 		}
 		s.appendEnvelopeDirect(envelope, policy, after, check)
 		return
@@ -149,7 +168,9 @@ func (s *LocalSource) appendEnvelope(envelope *pipeline.PacketEnvelope, policy [
 	result.Packet = &pipeline.PacketEnvelope{Source: scope}
 	// The raw packet, policy, and metadata remain owned by this entry until its
 	// final decision. AfterProcess transfers to the batch or runs on discard.
-	policy = append([]byte(nil), policy...)
+	ownedPolicy := make([]byte, len(policy))
+	copy(ownedPolicy, policy)
+	policy = ownedPolicy
 	var once sync.Once
 	completed := func() {
 		once.Do(func() {
@@ -172,8 +193,10 @@ func (s *LocalSource) appendEnvelope(envelope *pipeline.PacketEnvelope, policy [
 	if envelope.Metadata != nil {
 		size += len(envelope.Metadata.Payload)
 	}
-	_, err = controller.Process(smsflow.Entry{Result: result, Size: size, Current: releaseCheck, Discard: completed, Deliver: func(updated pipeline.SIPResult) error {
+	_, err = controller.Process(smsflow.Entry{Result: result, Size: size, Current: releaseCheck, Discard: func() { envelope.ReleaseForwardingPayload(); completed() }, Deliver: func(updated pipeline.SIPResult) error {
 		if err := writeLocalSMSMetadata(envelope, metadata, updated); err != nil {
+			s.ReportSIPRetentionError(err)
+			envelope.ReleaseForwardingPayload()
 			completed()
 			return err
 		}
@@ -189,11 +212,24 @@ func writeLocalSMSMetadata(envelope *pipeline.PacketEnvelope, metadata *data.Pac
 	if metadata.Sip == nil {
 		metadata.Sip = &data.SIPMetadata{CallId: result.CallID, Method: result.Method, CseqMethod: result.CSeqMethod, CseqNumber: result.CSeqNumber, ViaBranch: result.ViaBranch, FromUri: result.FromURI, ToUri: result.ToURI, FromUser: result.FromUser, ToUser: result.ToUser, FromTag: result.FromTag, ToTag: result.ToTag, PAssertedIdentity: result.PAssertedIdentity, ResponseCode: uint32(result.ResponseCode)}
 	}
+	owner := envelope.SIPRetention.Owner()
+	rewrite, reserveErr := owner.TryReserve(localSMSRewritePayload(result), uint64(unsafe.Sizeof(data.SMSMetadata{}))+uint64(unsafe.Sizeof(sms.Message{}))+uint64(unsafe.Sizeof(data.SMSMetadata_Assembly{}))+uint64(unsafe.Sizeof(data.SMSMetadata_Concatenation{}))+256)
+	if reserveErr != nil {
+		return reserveErr
+	}
+	defer rewrite.Release()
 	metadata.Sip.Sms = grpcadapter.ToProtoSMS(result.SMS)
+	encoded, reserveErr := grpcadapter.ReserveMetadata(owner, metadata)
+	if reserveErr != nil {
+		return reserveErr
+	}
+
 	normalized, err := grpcadapter.MetadataFromProto(metadata)
 	if err != nil {
+		encoded.Release()
 		return err
 	}
+	retainLocalSMSLease(envelope, encoded)
 	envelope.Metadata = normalized
 	return nil
 }
@@ -282,4 +318,49 @@ func (s *LocalSource) smsSelectionCheck(info capture.PacketInfo, lifetime callre
 		envelope.MatchedFilterIDs = composeFilterIDs(directIDs, inheritedIDs)
 		return true
 	}
+}
+
+// Wire length bounds unmarshal string/byte storage and repeated-field/map
+// descriptors before decoding. Parser and result copies are separately planned.
+func (s *LocalSource) reserveLocalSMSWork(envelope *pipeline.PacketEnvelope, policy []byte) (*sipretention.Lease, error) {
+	owner := s.sipRetention
+	if envelope.SIPRetention != nil {
+		owner = envelope.SIPRetention.Owner()
+	}
+	if owner == nil {
+		return nil, nil
+	}
+	var encoded int
+	if envelope.Metadata != nil {
+		encoded = len(envelope.Metadata.Payload)
+	}
+	var wire int
+	if transport := envelope.Packet().TransportLayer(); transport != nil {
+		wire = len(transport.LayerPayload())
+		if wire > 64<<10 {
+			wire = 64 << 10
+		}
+	}
+	return owner.TryReserve(uint64(4*wire+encoded+len(policy)+2048), uint64(64*encoded+64*wire)+uint64(unsafe.Sizeof(data.PacketMetadata{}))+uint64(unsafe.Sizeof(pipeline.SIPResult{}))+uint64(unsafe.Sizeof(smsflow.Entry{}))+1024)
+}
+
+func retainLocalSMSLease(envelope *pipeline.PacketEnvelope, lease *sipretention.Lease) {
+	if lease == nil {
+		return
+	}
+	previous := envelope.ReleaseSIPResult
+	envelope.ReleaseSIPResult = func() {
+		lease.Release()
+		if previous != nil {
+			previous()
+		}
+	}
+}
+
+func localSMSRewritePayload(result pipeline.SIPResult) uint64 {
+	if result.SMS == nil {
+		return 0
+	}
+	m := result.SMS
+	return uint64(64 + 2*len(m.Header) + 5*len(m.Assembly.Received) + 5*len(m.Assembly.Missing) + 3*(len(m.From)+len(m.To)))
 }

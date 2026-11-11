@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"github.com/endorses/lippycat/internal/pkg/sipretention"
 	"net"
 	"sort"
 	"strconv"
@@ -31,6 +32,9 @@ import (
 
 // UDPPacketHandler processes UDP SIP/RTP packets for hunter mode with buffering
 type UDPPacketHandler struct {
+	sipRetention        *sipretention.Owner
+	onSIPRetentionError func(error)
+
 	ctx                    context.Context
 	capturePolicy          *hunterCapturePolicy
 	admission              *mediaadaptor.Bridge
@@ -124,6 +128,14 @@ func NewUDPPacketHandlerWithContext(ctx context.Context, tracker *CallTracker, f
 }
 
 func (h *UDPPacketHandler) Close() {
+	h.analysisMu.Lock()
+	for id, entries := range h.bufferedSIP {
+		for _, entry := range entries {
+			entry.result.Discard()
+		}
+		delete(h.bufferedSIP, id)
+	}
+	h.analysisMu.Unlock()
 	h.orchestrator.Close()
 	if h.capturePolicy.sms != nil {
 		h.capturePolicy.sms.Close()
@@ -138,6 +150,9 @@ func (h *UDPPacketHandler) cacheAnalysis(callID string, result sipflow.ProcessRe
 	now := time.Now()
 	for id, entries := range h.bufferedSIP {
 		if len(entries) == 0 || now.Sub(entries[0].at) > h.bufferMgr.maxAge {
+			for _, entry := range entries {
+				entry.result.Discard()
+			}
 			delete(h.bufferedSIP, id)
 			evicted = append(evicted, id)
 		}
@@ -151,12 +166,18 @@ func (h *UDPPacketHandler) cacheAnalysis(callID string, result sipflow.ProcessRe
 			}
 		}
 		if oldestID != "" {
+			for _, entry := range h.bufferedSIP[oldestID] {
+				entry.result.Discard()
+			}
 			delete(h.bufferedSIP, oldestID)
 			evicted = append(evicted, oldestID)
 		}
 	}
 	entries := h.bufferedSIP[callID]
 	if len(entries) >= h.bufferMgr.maxSize {
+		for _, entry := range entries {
+			entry.result.Discard()
+		}
 		delete(h.bufferedSIP, callID)
 		evicted = append(evicted, callID)
 		entries = nil
@@ -184,6 +205,9 @@ func (h *UDPPacketHandler) takeAnalyses(callID string) []sipflow.ProcessResult {
 
 func (h *UDPPacketHandler) discardAnalyses(callID string) {
 	h.analysisMu.Lock()
+	for _, entry := range h.bufferedSIP[callID] {
+		entry.result.Discard()
+	}
 	delete(h.bufferedSIP, callID)
 	h.analysisMu.Unlock()
 }
@@ -549,6 +573,11 @@ func (h *UDPPacketHandler) handleRTPPacket(pkt capture.PacketInfo, layer *layers
 
 // forwardBufferedPackets forwards all buffered packets for a matched call
 func (h *UDPPacketHandler) forwardBufferedPackets(callID string, packets []gopacket.Packet, analyses []sipflow.ProcessResult, metadata *CallMetadata, interfaceName string, linkType layers.LinkType) {
+	defer func() {
+		for _, analysis := range analyses {
+			analysis.Discard()
+		}
+	}()
 	// Forward all buffered packets (SIP + RTP) with appropriate metadata
 	sipIndex := 0
 	for _, pkt := range packets {

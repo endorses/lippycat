@@ -71,11 +71,20 @@ func (p *Processor) detectSIPWithEnvelope(packet gopacket.Packet, udp *layers.UD
 		FilterConfigured: filterEvaluated, DirectMatch: filterMatched,
 		Validate: func(event sharedsip.Event) error { return validateCallID(event.CallID) },
 	})
+	defer func() { analysis.Discard() }()
+	retained := analysis.TakeRetention()
+	transferred := false
+	defer func() {
+		if !transferred {
+			retained.Release()
+		}
+	}()
 	if analysis.Stage.Outcome == pipeline.OutcomeFiltered {
 		if analysis.SIP.CallID == "" {
 			return nil
 		}
-		return &ProcessResult{PacketType: PacketTypeSIP, CallID: analysis.SIP.CallID,
+		transferred = true
+		return &ProcessResult{retention: retained, PacketType: PacketTypeSIP, CallID: analysis.SIP.CallID,
 			CallIDs: []string{analysis.SIP.CallID}, FilterEvaluated: filterEvaluated}
 	}
 	if analysis.Stage.Outcome != pipeline.OutcomeAccepted {
@@ -97,7 +106,9 @@ func (p *Processor) detectSIPWithEnvelope(packet gopacket.Packet, udp *layers.UD
 		p.CompleteCallLifetime(callID, attachment.lifetime)
 	}
 
+	transferred = true
 	return &ProcessResult{
+		retention:       retained,
 		IsVoIP:          true,
 		PacketType:      PacketTypeSIP,
 		CallID:          callID,

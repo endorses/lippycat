@@ -250,8 +250,9 @@ type Processor struct {
 	radiusCapture    *radius.CaptureProcessor
 	config           Config
 
+	enrichmentOwnerSequence atomic.Uint64
 	// Protocol detector (for centralized detection)
-	detector *detector.Detector
+	detector *detector.ScopedSet
 
 	// gRPC server
 	grpcServer *grpc.Server
@@ -367,7 +368,7 @@ func New(config Config) (_ *Processor, constructorErr error) {
 	if limitsErr != nil {
 		return nil, fmt.Errorf("detector configuration: %w", limitsErr)
 	}
-	if err := detector.CheckDefaultLimits(detectorLimits); err != nil {
+	if err := detector.ValidateScopedLimits(detectorLimits); err != nil {
 		return nil, fmt.Errorf("detector configuration: %w", err)
 	}
 
@@ -617,11 +618,11 @@ func New(config Config) (_ *Processor, constructorErr error) {
 	// Initialize protocol detector and enricher if enabled
 	if config.EnableDetection {
 		var detectorErr error
-		p.detector, detectorErr = detector.InitDefaultWithConfig(detectorLimits)
+		p.detector, detectorErr = detector.NewScopedSet(detectorLimits, nil)
 		if detectorErr != nil {
 			return nil, fmt.Errorf("initialize protocol detector: %w", detectorErr)
 		}
-		p.enricher = enrichment.NewEnricher(p.detector)
+		p.enricher = enrichment.NewOwnedEnricher(p.detector)
 		logger.Info("Protocol detection enabled on processor")
 	}
 
@@ -1317,7 +1318,7 @@ func (p *Processor) SynthesizeVirtualHunter() *management.ConnectedHunter {
 			TcpOrphanControls:               stats.TCPOrphanControls,
 			TcpAcceptRejectedControls:       stats.TCPAcceptRejectedControls,
 			TcpReplacementDroppedBytes:      stats.TCPReplacementDroppedBytes,
-			Detector:                        detectortelemetry.Snapshot(detector.GetDefaultIfInitialized()),
+			Detector:                        detectortelemetry.Snapshot(p.detector),
 			PcapWriter: &management.PcapWriterTelemetry{
 				ActiveWriters:              pcapStats.ActiveWriters,
 				Tombstones:                 pcapStats.Tombstones,

@@ -55,6 +55,9 @@ type tapVoIPSourcePolicy struct {
 }
 
 func newTapVoIPRouting(procConfig voipprocessor.Config, streamConfig voip.Config, shards int, session *admissionintegration.Session, grace time.Duration, interfaces []string, policyOptions ...tapVoIPSourcePolicy) (_ *tapVoIPRouting, err error) {
+	streamConfig = voip.WithSIPRetention(streamConfig)
+	procConfig.SIPRetention = streamConfig.SIPRetention
+	procConfig.OnSIPRetentionError = streamConfig.OnSIPRetentionError
 	policies := tapVoIPSourcePolicy{}
 	if len(policyOptions) > 0 {
 		policies = policyOptions[0]
@@ -124,6 +127,13 @@ func newTapVoIPRouting(procConfig voipprocessor.Config, streamConfig voip.Config
 				handler.RestartCapture(ctx)
 			} else {
 				handler = voip.NewTapTCPHandlerWithContext(ctx, r.injection)
+				if err := handler.SetSIPRetention(childStreams.SIPRetention); err != nil {
+					return nil, nil, err
+				}
+				if err := handler.SetSIPRetentionErrorHandler(childStreams.OnSIPRetentionError); err != nil {
+					return nil, nil, err
+				}
+
 				handler.SetApplicationFilter(procConfig.ApplicationFilter)
 				handler.SetCallRegistry(proc)
 				// Policies were normalized above, before any workers were created.
@@ -311,6 +321,7 @@ func (r *tapVoIPRouting) FinishCapture(ctx context.Context) error {
 		r.runWG.Wait()
 		for _, handler := range r.handlers {
 			handler.Close()
+			handler.CloseCaptureRetention()
 		}
 		close(r.injection)
 		r.cancelCurrentWorkers()

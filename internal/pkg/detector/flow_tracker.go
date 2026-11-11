@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/endorses/lippycat/internal/pkg/detector/entrybudget"
 	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
 	"github.com/endorses/lippycat/internal/pkg/detector/signatures"
 	"github.com/endorses/lippycat/internal/pkg/logger"
@@ -21,6 +22,7 @@ const (
 
 // FlowTracker manages flow contexts for stateful protocol detection
 type FlowTracker struct {
+	shared                 *entrybudget.Counter
 	clock                  *observationclock.Clock
 	flows                  map[string]*signatures.FlowContext
 	ttl                    time.Duration
@@ -90,10 +92,13 @@ func NewFlowTrackerWithMaxEntries(ttl time.Duration, maxEntries int) *FlowTracke
 
 // NewFlowTrackerWithClock shares its owner retention timeline.
 func NewFlowTrackerWithClock(ttl time.Duration, maxEntries int, clock *observationclock.Clock) *FlowTracker {
+	return newFlowTrackerWithClock(ttl, maxEntries, clock, false, nil)
+}
+func newFlowTrackerWithClock(ttl time.Duration, maxEntries int, clock *observationclock.Clock, manual bool, shared *entrybudget.Counter) *FlowTracker {
 	if clock == nil {
 		panic("nil detector observation clock")
 	}
-	tracker := &FlowTracker{
+	tracker := &FlowTracker{shared: shared,
 		clock:           clock,
 		flows:           make(map[string]*signatures.FlowContext),
 		ttl:             ttl,
@@ -105,7 +110,7 @@ func NewFlowTrackerWithClock(ttl time.Duration, maxEntries int, clock *observati
 	}
 
 	// Start cleanup goroutine
-	if !clock.Replay() {
+	if !manual && !clock.Replay() {
 		go tracker.cleanup()
 	} else {
 		close(tracker.cleanupDone)
@@ -128,12 +133,17 @@ func (f *FlowTracker) GetOrCreate(flowID string) *signatures.FlowContext {
 	}
 	if !ok {
 		f.evictOldestBatchLocked()
+		admitted := f.shared.Acquire()
 		flow = &signatures.FlowContext{
 			FlowID:    flowID,
 			FirstSeen: now,
 			LastSeen:  now,
 			Protocols: make([]string, 0),
 			Metadata:  make(map[string]interface{}),
+		}
+		if !admitted {
+			f.pressureEpisodes.Add(1)
+			return flow
 		}
 		f.flows[flowID] = flow
 		f.cleanupElements[flowID] = f.cleanupOrder.PushBack(flowID)
@@ -235,6 +245,9 @@ func (f *FlowTracker) Delete(flowID string) {
 // deleteLocked removes a flow and its cleanup scheduling state. Callers must
 // hold f.mu for writing.
 func (f *FlowTracker) deleteLocked(flowID string) {
+	if _, ok := f.flows[flowID]; ok {
+		f.shared.Release(1)
+	}
 	delete(f.flows, flowID)
 	if element, ok := f.cleanupElements[flowID]; ok {
 		f.cleanupOrder.Remove(element)
@@ -247,6 +260,7 @@ func (f *FlowTracker) Clear() {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
+	f.shared.Release(uint64(len(f.flows)))
 	f.flows = make(map[string]*signatures.FlowContext)
 	f.cleanupOrder.Init()
 	clear(f.cleanupElements)

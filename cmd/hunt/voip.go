@@ -4,7 +4,11 @@ package hunt
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"github.com/endorses/lippycat/internal/pkg/sipretention"
+	"github.com/endorses/lippycat/internal/pkg/sipretentionconfig"
+	"sync"
 	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/capture/admissionintegration"
@@ -103,7 +107,7 @@ func init() {
 	_ = viper.BindPFlag("voip.max_streams", voipHuntCmd.Flags().Lookup("tcp-max-streams"))
 }
 
-func runVoIPHunt(cmd *cobra.Command, args []string) error {
+func runVoIPHunt(cmd *cobra.Command, args []string) (runErr error) {
 	common, err := resolveHunterCommonConfig(viper.GetViper(), hunterCommandFlags(cmd))
 	if err != nil {
 		return err
@@ -124,6 +128,26 @@ func runVoIPHunt(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	var sipErrorMu sync.Mutex
+	var sipError error
+	streamConfig.OnSIPRetentionError = func(err error) {
+		if err == nil {
+			return
+		}
+		sipErrorMu.Lock()
+		defer sipErrorMu.Unlock()
+		if sipError == nil {
+			sipError = err
+			logger.Warn("SIP capture retention refused", "error", err)
+		}
+	}
+	defer func() {
+		if len(common.OfflineFiles) > 0 {
+			sipErrorMu.Lock()
+			runErr = errors.Join(runErr, sipError)
+			sipErrorMu.Unlock()
+		}
+	}()
 	streamConfig.SMS, err = smsconfig.ReadConfig(viper.GetViper(), "hunter.voip.sms")
 	if err != nil {
 		return err
@@ -290,6 +314,12 @@ func runVoIPHunterWithBuffering(ctx context.Context, h *hunter.Hunter, bufferMgr
 
 func huntSIPStreamConfig(cmd *cobra.Command) (voip.Config, error) {
 	config := *voip.GetConfig()
+	limits, err := sipretentionconfig.Read(viper.GetViper())
+	if err != nil {
+		return config, err
+	}
+	config.SIPRetainedPayloadBytes, config.SIPRetainedMetadataBytes = limits.PayloadBytes, limits.MetadataBytes
+	config.SIPRetention = sipretention.New(limits.PayloadBytes, limits.MetadataBytes)
 	idle, err := resolveHunterSIPIdleTimeout(viper.GetViper(), cmd.Flags())
 	if err != nil {
 		return config, err

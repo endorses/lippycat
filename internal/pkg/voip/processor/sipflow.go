@@ -4,8 +4,11 @@ import (
 	"context"
 	"fmt"
 	"github.com/endorses/lippycat/internal/pkg/callregistry"
+	"github.com/endorses/lippycat/internal/pkg/sipretention"
 	"github.com/endorses/lippycat/internal/pkg/voip/capturepolicy"
+	"strings"
 	"time"
+	"unsafe"
 
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
@@ -46,13 +49,34 @@ type processorSIPAttachment struct {
 type processorSIPRegistry struct{ processor *Processor }
 
 func (r processorSIPRegistry) Observe(result pipeline.SIPResult) (sipflow.RegistryObservation, error) {
+	return r.observe(result, sipflow.RegistryLeases{})
+}
+
+func (r processorSIPRegistry) ObserveRetained(result pipeline.SIPResult, leases sipflow.RegistryLeases) (sipflow.RegistryObservation, error) {
+	return r.observe(result, leases)
+}
+
+func (r processorSIPRegistry) observe(result pipeline.SIPResult, leases sipflow.RegistryLeases) (sipflow.RegistryObservation, error) {
 	p := r.processor
+	var stateLease *sipretention.Lease
+	if leases.State != nil {
+		var err error
+		stateLease, err = leases.State.Retain()
+		if err != nil {
+			return sipflow.RegistryObservation{}, err
+		}
+		defer func() { stateLease.Release() }()
+	}
 	if err := validateCallID(result.CallID); err != nil {
 		return sipflow.RegistryObservation{}, fmt.Errorf("validate Call-ID: %w", err)
 	}
-	observedState := p.getOrCreateCall(result.CallID)
-	if observedState == nil {
-		return sipflow.RegistryObservation{}, fmt.Errorf("processor closed")
+	metadata := callMetadataFromResult(result)
+	if leases.State != nil {
+		detachCallMetadata(metadata)
+	}
+	observedState, createErr := p.getOrCreateCallChecked(metadata.CallID)
+	if createErr != nil {
+		return sipflow.RegistryObservation{}, createErr
 	}
 	// Serialize the entire observation against expiry/finalization and reuse.
 	p.eventMu.Lock()
@@ -67,8 +91,8 @@ func (r processorSIPRegistry) Observe(result pipeline.SIPResult) (sipflow.Regist
 	if !exists {
 		return sipflow.RegistryObservation{}, fmt.Errorf("call retired before SIP observation")
 	}
-	metadata := callMetadataFromResult(result)
-	p.updateCallState(result.CallID, result.Method, metadata)
+	p.updateCallStateOwned(metadata.CallID, metadata.Method, metadata, stateLease)
+	stateLease = nil
 	if len(result.SDP) > 0 && !p.config.DeferSDPAssociations {
 		for _, port := range p.parseSDPEndpointKeys(string(result.SDP)) {
 			p.registry.TryAssociateEndpointForLifetime(result.CallID, call.Lifetime, port)
@@ -127,6 +151,7 @@ func newProcessorSIPFlow(p *Processor) *sipflow.Orchestrator {
 	flow, err := sipflow.New(sipflow.Config{
 		SelectionPolicy: p.selectionPolicy, SelectionStore: processorSelectionStore{processor: p},
 		Registry: processorSIPRegistry{processor: p}, Completion: processorNoCompletion{},
+		SIPRetention: p.config.SIPRetention, OnSIPRetentionError: p.config.OnSIPRetentionError,
 	})
 	if err != nil {
 		panic(err)
@@ -136,3 +161,75 @@ func newProcessorSIPFlow(p *Processor) *sipflow.Orchestrator {
 	}
 	return flow
 }
+
+// RetentionPlan bounds temporary parsing descriptors as well as independently
+// owned persistent metadata before any registry mutation or clone occurs.
+func (r processorSIPRegistry) RetentionPlan(result pipeline.SIPResult) (sipflow.RegistryRetention, error) {
+	var text uint64
+	for _, value := range []string{result.CallID, result.Method, result.CSeqMethod, result.ViaBranch, result.From, result.To, result.FromTag, result.ToTag, result.PAssertedIdentity, result.ContentType, result.Headers["p-access-network-info"], result.Headers["p-visited-network-id"]} {
+		text += uint64(len(value))
+	}
+	text += uint64(len(result.Body)) + uint64(len(result.SDP))
+	// Each delimiter can create a split descriptor, map entry and lower-case
+	// key. Four string extents cover parsing workspace plus detached values.
+	state := sipflow.RetentionCost{Metadata: uint64(unsafe.Sizeof(callState{})) + uint64(unsafe.Sizeof(callregistry.Call{})) + uint64(unsafe.Sizeof(CallMetadata{})) + 4*text + text*4*uint64(unsafe.Sizeof("")) + 128}
+	attachment := sipflow.RetentionCost{Metadata: uint64(unsafe.Sizeof(processorSIPAttachment{})) + uint64(unsafe.Sizeof(data.PacketMetadata{})) + uint64(unsafe.Sizeof(data.SIPMetadata{})) + uint64(unsafe.Sizeof(data.AccessNetworkInfo{})) + 128 + uint64(len(result.SDP))*4*uint64(unsafe.Sizeof(""))}
+	if message := result.SMS; message != nil {
+		attachment.Payload = uint64(64 + 2*len(message.Header) + len(message.Assembly.Received)*5 + len(message.Assembly.Missing)*5)
+		attachment.Metadata += uint64(unsafe.Sizeof(*message)) + uint64(unsafe.Sizeof(data.SMSMetadata{})) + uint64(unsafe.Sizeof(data.SMSMetadata_Assembly{})) + uint64(unsafe.Sizeof(data.SMSMetadata_Concatenation{})) + 64 + 3*uint64(len(message.From)+len(message.To))
+	}
+	return sipflow.RegistryRetention{Attachment: attachment, State: state}, nil
+}
+
+func detachCallMetadata(metadata *CallMetadata) {
+	for _, value := range []*string{&metadata.CallID, &metadata.From, &metadata.To, &metadata.FromTag, &metadata.ToTag, &metadata.PAssertedIdentity, &metadata.Method, &metadata.CSeqMethod, &metadata.ViaBranch, &metadata.SDPBody, &metadata.ContentType, &metadata.Body, &metadata.AccessType, &metadata.BSSID, &metadata.CellID, &metadata.LocalIP, &metadata.VisitedNetworkID} {
+		*value = strings.Clone(*value)
+	}
+	if metadata.AccessParams != nil {
+		detached := make(map[string]string, len(metadata.AccessParams))
+		for key, value := range metadata.AccessParams {
+			detached[strings.Clone(key)] = strings.Clone(value)
+		}
+		metadata.AccessParams = detached
+	}
+}
+
+// PlanReassembledSIPRetention exposes the same preallocation contract used by
+// UDP processing to a local TCP producer, without parsing or selecting again.
+func (p *Processor) PlanReassembledSIPRetention(result pipeline.SIPResult) (sipflow.RegistryRetention, error) {
+	return (processorSIPRegistry{processor: p}).RetentionPlan(result)
+}
+
+func (p *Processor) ProcessReassembledSIPResultRetained(result pipeline.SIPResult, leases sipflow.RegistryLeases) (*data.PacketMetadata, callregistry.Lifetime, error) {
+	var proof capturepolicy.FilterSelectionProof
+	if matcher, ok := p.appFilter.(capturepolicy.SelectionProofMatcher); ok && result.Packet != nil {
+		direct, _, captured := matcher.MatchPacketWithSelectionProof(result.Packet.Packet())
+		if !direct && !(processorSelectionStore{processor: p}).Selected(result.CallID) {
+			return nil, callregistry.Lifetime{}, fmt.Errorf("reassembled SIP selection is no longer current")
+		}
+		if direct {
+			proof = captured
+		}
+	}
+	observation, err := (processorSIPRegistry{processor: p}).ObserveRetained(result, leases)
+	if err != nil {
+		return nil, callregistry.Lifetime{}, err
+	}
+	attachment, ok := observation.Attachment.(processorSIPAttachment)
+	if !ok {
+		return nil, callregistry.Lifetime{}, fmt.Errorf("invalid retained processor SIP attachment")
+	}
+	if proof != nil {
+		p.mu.Lock()
+		if state := p.calls[result.CallID]; state != nil {
+			state.selectionProof = capturepolicy.MergeCurrentProofs(p.appFilter.(capturepolicy.SelectionProofMatcher), state.selectionProof, proof)
+		}
+		p.mu.Unlock()
+	}
+	return attachment.pbMetadata, attachment.lifetime, nil
+}
+
+func (processorSelectionStore) SelectionRetentionCost(string) (sipflow.RetentionCost, error) {
+	return sipflow.RetentionCost{}, nil
+}
+func (processorSelectionStore) MarkSelectedRetained(string, *sipretention.Lease) error { return nil }

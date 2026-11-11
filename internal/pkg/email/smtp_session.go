@@ -14,6 +14,7 @@ import (
 )
 
 type smtpDataDecision struct {
+	retainedInUse                bool
 	ready                        chan struct{}
 	resolved, approved, finished bool
 	replyBegin, replyEnd         int64
@@ -35,6 +36,7 @@ type smtpControlCommand struct {
 // transaction have finished. No released payload history is retained.
 type smtpSession struct {
 	mu                    sync.Mutex
+	retention             *smtpControlRetention
 	limit                 int
 	clientDir             reassembly.TCPFlowDirection
 	buffers               [2][]byte
@@ -166,6 +168,7 @@ func (s *smtpSession) finishData(end int64) {
 		s.releaseRepliesLocked()
 		if data.replyEnd == 0 {
 			delete(s.data, end)
+			s.recycleControlDecision(data)
 		}
 	}
 }
@@ -184,6 +187,7 @@ func (s *smtpSession) releaseRepliesLocked() {
 				}
 				s.heldReplyBytes -= int(data.replyEnd - data.replyBegin)
 				delete(s.data, end)
+				s.recycleControlDecision(data)
 			}
 		}
 	}
@@ -221,6 +225,10 @@ func (s *smtpSession) observe(sg reassembly.ScatterGather) bool {
 }
 
 func (s *smtpSession) observeLocked(sg reassembly.ScatterGather) bool {
+	return s.observeLockedWithPayload(sg, nil, false)
+}
+
+func (s *smtpSession) observeLockedWithPayload(sg reassembly.ScatterGather, payload []byte, supplied bool) bool {
 	dir, _, _, skip := sg.Info()
 	i := 0
 	if dir != s.clientDir {
@@ -249,7 +257,14 @@ func (s *smtpSession) observeLocked(sg reassembly.ScatterGather) bool {
 		return false
 	}
 	n, _ := sg.Lengths()
-	bytes := sg.Fetch(n)
+	bytes := payload
+	if supplied {
+		if n < 0 || len(bytes) != n {
+			return false
+		}
+	} else {
+		bytes = sg.Fetch(n)
+	}
 	if int64(len(bytes)) > math.MaxInt64-s.next[i] {
 		return false
 	}
@@ -275,38 +290,18 @@ func (s *smtpSession) observeLocked(sg reassembly.ScatterGather) bool {
 		if !s.reserveControl(1) {
 			return false
 		}
+		if !s.prepareControlBuffer(i, len(s.buffers[i])+1) {
+			return false
+		}
 		s.buffers[i] = append(s.buffers[i], b)
 		s.next[i]++
 		if b != '\n' {
 			continue
 		}
-		line := smtpOwnershipLine(s.buffers[i])
-		begin, end := s.lineBegin[i], s.next[i]
-		s.buffers[i] = nil
-		s.lineBegin[i] = end
-		kind, transaction := smtpOwnershipUnavailable, int64(0)
-		finalReply := false
-		if i == 0 {
-			var accepted bool
-			kind, transaction, accepted = s.observeClient(line, begin, end)
-			if !accepted {
-				return false
-			}
-		} else {
-			if s.ownership != nil {
-				kind, transaction = s.serverOwnershipLocked(line)
-				// Once QUIT abandons the envelope, older queued replies retain
-				// their owner without becoming new completed-message evidence.
-				finalReply = kind == smtpOwnershipTransaction && len(s.commands) > 0 && (s.commands[0].name == "DATA_END" || s.quitKnown[0])
-			}
-			s.observeServer(line, begin, end)
-			if s.protocolFailed {
-				return false
-			}
-		}
-		if !s.appendOwnershipLocked(i, begin, end, kind, transaction, finalReply) {
+		if !s.observeCompleteControlLine(i) {
 			return false
 		}
+		end := s.next[i]
 		if s.opaqueState || s.quitKnown[i] {
 			remaining := int64(len(bytes) - position - 1)
 			if remaining > 0 && s.ownership != nil {
@@ -362,10 +357,15 @@ func (s *smtpSession) observeClient(line string, begin, end int64) (smtpOwnershi
 				return smtpOwnershipUnavailable, 0, false
 			}
 			s.inData = false
+			oldData := s.activeData
 			s.activeData = nil
+			s.recycleControlDecision(oldData)
 			previousBegin := s.transactionBegin
 			s.transactionBegin = end
 			s.transactionReplyKnown = false
+			if !s.prepareControlCommands(len(s.commands) + 1) {
+				return smtpOwnershipUnavailable, 0, false
+			}
 			s.commands = append(s.commands, smtpControlCommand{name: "DATA_END", end: end, transactionBegin: previousBegin})
 		}
 		return smtpOwnershipTransaction, transaction, true
@@ -375,6 +375,9 @@ func (s *smtpSession) observeClient(line string, begin, end int64) (smtpOwnershi
 	}
 	if s.authActive {
 		if !s.reserveControl(64) {
+			return smtpOwnershipUnavailable, 0, false
+		}
+		if !s.prepareControlContinuations(len(s.continuations) + 1) {
 			return smtpOwnershipUnavailable, 0, false
 		}
 		s.continuations[end] = struct{}{}
@@ -389,6 +392,9 @@ func (s *smtpSession) observeClient(line string, begin, end int64) (smtpOwnershi
 		extra += 64
 	}
 	if !s.reserveControl(extra) {
+		return smtpOwnershipUnavailable, 0, false
+	}
+	if !s.prepareControlCommands(len(s.commands) + 1) {
 		return smtpOwnershipUnavailable, 0, false
 	}
 	command := smtpControlCommand{name: parsed.Command, end: end}
@@ -408,7 +414,17 @@ func (s *smtpSession) observeClient(line string, begin, end int64) (smtpOwnershi
 		s.authActive = true
 	}
 	if command.name == "DATA" {
-		data := &smtpDataDecision{ready: make(chan struct{}), clientBegin: s.transactionBegin, transactionReplyBegin: s.transactionReplyBegin, transactionReplyKnown: s.transactionReplyKnown}
+		if !s.prepareControlData(len(s.data) + 1) {
+			return smtpOwnershipUnavailable, 0, false
+		}
+		data, ok := s.newControlDecision()
+		if !ok {
+			return smtpOwnershipUnavailable, 0, false
+		}
+		data.ready = make(chan struct{})
+		data.clientBegin = s.transactionBegin
+		data.transactionReplyBegin = s.transactionReplyBegin
+		data.transactionReplyKnown = s.transactionReplyKnown
 		command.data = data
 		s.data[end] = data
 		s.activeData = data
@@ -491,6 +507,7 @@ func (s *smtpSession) observeServer(line string, begin, end int64) {
 			s.activeData = nil
 		}
 		s.resolve(command.data, code == 354)
+		s.recycleControlDecision(command.data)
 	}
 	if command.name == "STARTTLS" {
 		if code == 220 {
@@ -540,4 +557,42 @@ func (c *smtpConnection) ReassemblyComplete(ac reassembly.AssemblerContext) bool
 }
 func (c *smtpConnection) Accept(tcp *layers.TCP, ci gopacket.CaptureInfo, dir reassembly.TCPFlowDirection, next reassembly.Sequence, start *bool, ac reassembly.AssemblerContext) bool {
 	return c.TCPStreamConnection.Accept(tcp, ci, dir, next, start, ac)
+}
+
+func (s *smtpSession) observeCompleteControlLine(i int) bool {
+	workspace, ok := s.reserveControlLine(len(s.buffers[i]))
+	if !ok {
+		return false
+	}
+	defer s.releaseControlLine(workspace)
+	line := smtpOwnershipLine(s.buffers[i])
+	begin, end := s.lineBegin[i], s.next[i]
+	s.buffers[i] = nil
+	s.releaseControlBuffer(i)
+	s.lineBegin[i] = end
+	kind, transaction := smtpOwnershipUnavailable, int64(0)
+	finalReply := false
+	if i == 0 {
+		var accepted bool
+		kind, transaction, accepted = s.observeClient(line, begin, end)
+		if !accepted {
+			return false
+		}
+	} else {
+		if s.ownership != nil {
+			kind, transaction = s.serverOwnershipLocked(line)
+			// Once QUIT abandons the envelope, older queued replies retain
+			// their owner without becoming new completed-message evidence.
+			finalReply = kind == smtpOwnershipTransaction && len(s.commands) > 0 && (s.commands[0].name == "DATA_END" || s.quitKnown[0])
+		}
+		s.observeServer(line, begin, end)
+		if s.protocolFailed {
+			return false
+		}
+	}
+	if !s.appendOwnershipLocked(i, begin, end, kind, transaction, finalReply) {
+		return false
+	}
+
+	return true
 }

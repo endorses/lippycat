@@ -463,12 +463,15 @@ func (s *applicationStream) ReassembledSG(sg reassembly.ScatterGather, _ reassem
 				s.smtpRoleKnown = true
 				s.smtpFirstIsServer = srcSMTP
 			}
-			s.smtpControl = emailparser.NewSMTPControl(maxReassembledApplicationBytes, s.smtpFirstIsServer)
+			if !s.newSMTPControl(s.smtpFirstIsServer) {
+				s.abortIntegrity()
+				return
+			}
 		}
 		if s.smtpControl.Opaque() {
 			return
 		}
-		if !s.smtpControl.ObserveWithBudget(sg, maxReassembledApplicationBytes-retained-len(chunk)) {
+		if !s.smtpControl.ObservePayloadWithBudget(sg, chunk, maxReassembledApplicationBytes-retained-len(chunk)) {
 			s.abortIntegrity()
 			return
 		}
@@ -531,6 +534,7 @@ func (s *applicationStream) abortIntegrity() {
 	s.runtime.stats.ReassemblyAborts++
 	if s.smtpControl != nil {
 		s.smtpControl.Fail()
+		s.releaseSMTPControl()
 	}
 	if s.httpControl != nil {
 		s.httpControl.Fail()
@@ -562,7 +566,7 @@ func (s *applicationStream) clearApplicationState() {
 	s.smtpBody = strings.Builder{}
 	s.smtpBodySize, s.smtpBodyTruncated = 0, false
 	s.smtpContext, s.smtpContextSet = reassemblyMark{}, false
-	s.smtpControl = nil
+	s.releaseSMTPControl()
 	s.smtpDataEnd = 0
 	s.smtpFoldedHeader = ""
 	s.tlsHandshake, s.tlsHeaders = nil, nil
@@ -599,8 +603,12 @@ func (s *applicationStream) appendBuffer(chunk []byte) {
 
 func (s *applicationStream) ReassemblyComplete(reassembly.AssemblerContext) bool {
 	defer s.forgetDNSQueries()
+	if !s.completed && s.runtime.framingRetention() == nil {
+		defer s.releaseSMTPControl()
+	}
 	if !s.completed && s.runtime.framingRetention() != nil {
 		defer func() {
+			s.releaseSMTPControl()
 			s.clearApplicationState()
 			if s.reverse != nil {
 				s.reverse.clearApplicationState()

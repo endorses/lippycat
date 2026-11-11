@@ -193,13 +193,17 @@ HTTP and DNS profiles retain their separate configured limits.
 This allowance charges connection descriptors, queued reassembly pages before
 protocol classification, framing buffer capacities, sequence ranges, marks and
 owned source contexts. SMTP evidence copies, their sequence-range capacities and
-retained capture contexts also share this allowance through transaction retirement. Refused reservations stop incomplete framing; a new TCP
+retained capture contexts also share this allowance through transaction retirement.
+SMTP control descriptors, partial-line and command/table backing, decision pools
+and actual-line parser scratch use the same allowance. Control backing remains
+charged across logical deletion until reuse, replacement or connection retirement;
+a successful STARTTLS switch keeps an opaque tombstone. Refused reservations stop incomplete framing; a new TCP
 SYN is required to start a successor after admission refusal. EOF, reset, expiry
 and close release the corresponding ownership. The existing 1 MiB bidirectional
 application envelope also applies. Runtime statistics expose used/peak/limit bytes
 and reservation refusal categories separately from packet-loss counters.
 
-Protocol-specific parser state, SMTP control and attachment parsing, independent
+Application-parser state, previews and attachment parsing, independent
 connection/inventory tracking, and output queues have separate ownership; this
 allowance is not an overall memory or RSS limit. The effective policy changes
 analysis fingerprints, including for dedicated profiles. Pending reliable event

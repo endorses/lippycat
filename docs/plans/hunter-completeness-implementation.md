@@ -8853,3 +8853,71 @@ partitions, vet and non-LI exclusion against the LI reference. Validation uses
 HEAD overlays for unrelated local event-schema drafts, whose diff remains
 unchanged. CUDA execution was unavailable. No setting, default, dependency,
 analysis-policy schema, wire format or storage format changed in this increment.
+
+
+### SMTP control retention compatibility decision
+
+Charge generic event SMTP control storage to the existing shared reassembly
+allowance, without changing its default, the 1 MiB logical control/application
+envelope, or capture-ordered DATA/STARTTLS semantics. A bounded control constructor
+reserves fixed descriptors before allocation. Partial-line/command/table backing
+and decision handles retain their claims across logical deletion as appropriate;
+replacement storage is precharged while its predecessor remains owned. Parser
+scratch is transient and based on the actual completed line length, rather than
+a worst-case 1 MiB reservation on every idle connection.
+
+A borrowed-payload observer reuses the caller's already fetched bytes after
+checking the native offered length. It preserves direction, gaps and byte order,
+and avoids the existing second merged native Fetch copy. Legacy native SMTP
+construction keeps its existing ownership path. Quota callbacks only touch the
+ledger; a refusal returns to the runtime before it fences the generation. EOF
+resolution remains separate from final release so decisions remain available to
+semantic completion. Explicit close detaches state and releases claims exactly
+once; successful STARTTLS remains an opaque tombstone until connection retirement.
+
+This slice covers control-owned logical storage and bounded scratch, not Go
+allocator/RSS internals, application parser aliases, previews, MIME or asynchronous
+output custody. No wire/storage format or effective policy schema changes.
+
+
+### SMTP control storage and borrowed observation increment
+
+Generic event SMTP now preflights its control/session/parser/retention descriptors
+and accounts partial-line capacity, command-vector capacity, map backing envelopes
+and reusable DATA decision descriptors in the shared reassembly ledger. Logical
+control bytes retain their existing independent 1 MiB envelope. Deleted control
+entries leave their charged backing available for reuse; replacing backing holds
+old and new claims through copy. Transient conversion/parser scratch is reserved
+from actual complete-line length before string conversion and parsing, then
+released on every result. SMTP control borrows the runtime's fetched payload and
+never makes a second merged native Fetch copy on that path.
+
+End resolves pending decisions while retaining them for EOF consumers; both
+control observer APIs now reject post-End input. Explicit Close is terminal for
+both constructors, detaches owned references and releases bounded claims exactly
+once. This also prevents a late STARTTLS reply from closing a channel already
+closed at End. Runtime cleanup releases control at every application-state clear,
+including semantic completion; tests caught and corrected an earlier pointer-clear
+ordering that had discarded the owner before its deferred release. Successful
+STARTTLS keeps its opaque control tombstone until connection retirement.
+
+Focused email tests cover descriptor refusal without partial construction,
+borrowed-payload no-Fetch/length checks, actual-line scratch, partial-line refusal,
+shared-budget isolation, map and decision reuse, AUTH continuation deletion, End
+inspection and terminal Close/STARTTLS ordering. Runtime tests cover construction
+refusal, repeated complete transactions, STARTTLS opacity, large-line workspace
+refusal and zero ownership after terminal cleanup. Full email and protocol-analysis
+race suites pass three repeats; final focused control checks also pass after the
+last descriptor-reference cleanup. Independent review found no remaining issue.
+Application parser aliases, folded headers, previews, MIME/file projections and
+asynchronous output custody still keep broad producer accounting open. This
+increment adds no configuration/default or wire/storage/schema changes; checklist
+totals remain 178 checked and 125 open.
+
+
+Repository qualification for the SMTP control increment passes
+`make test build-matrix verify-no-li`: integration/LI tests, every supported
+non-CUDA binary, compile-test partitions, vet and non-LI exclusion against the LI
+reference. HEAD overlays protect unrelated local event-schema drafts, whose diff
+remains unchanged. CUDA execution was unavailable. DNS work was isolated from
+this qualification and is not claimed implemented by this increment.

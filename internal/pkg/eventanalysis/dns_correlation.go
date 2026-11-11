@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/api/gen/data"
+	"github.com/endorses/lippycat/internal/pkg/clockdomain"
 	dnsparser "github.com/endorses/lippycat/internal/pkg/dns"
 	"github.com/endorses/lippycat/internal/pkg/events"
 )
@@ -25,7 +26,7 @@ func (r *Runtime) observeDNSCorrelation(env events.Envelope, metadata *data.DNSM
 		observedAt = time.Time{}
 	}
 	result := r.dnsQueries.Observe(dnsparser.CorrelationInput{
-		Scope: scopes[0], Transport: env.Flow.Protocol,
+		Domain: r.domain, Scope: scopes[0], Transport: env.Flow.Protocol,
 		Source:      netip.AddrPortFrom(env.Flow.SourceAddress, env.Flow.SourcePort),
 		Destination: netip.AddrPortFrom(env.Flow.DestinationAddress, env.Flow.DestinationPort),
 		Generation:  completed.generation, ID: uint16(metadata.TransactionId), Opcode: completed.opcode,
@@ -47,16 +48,16 @@ func (r *Runtime) advanceDNSCaptureClock(at time.Time) {
 	if !r.dnsCaptureKnown || at.After(r.dnsCaptureWatermark) {
 		r.dnsCaptureWatermark = at
 		r.dnsCaptureKnown = true
-		if r.cfg.LiveExpiry {
+		if r.cfg.LiveExpiry && r.domain == clockdomain.Live {
 			r.dnsCaptureReceived = r.cfg.Now()
 			r.dnsCaptureReceivedKnown = true
 		}
 	}
-	r.dnsQueries.Advance(at)
+	r.dnsQueries.AdvanceDomain(r.domain, at)
 }
 
 func (s *applicationStream) forgetDNSQueries() {
 	if s.runtime.dnsQueries != nil && s.dnsGeneration != 0 {
-		s.runtime.dnsQueries.ForgetGeneration(s.dnsGeneration)
+		s.runtime.dnsQueries.ForgetGenerationDomain(s.domain, s.dnsGeneration)
 	}
 }

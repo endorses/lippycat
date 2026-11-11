@@ -109,7 +109,7 @@ func sourceContextReservation(source Source, hint string) uint64 {
 	base := contextRetentionBytes(c)
 	text := uint64(source.ObservationScope.RetainedTextBytes() + len(source.NodeID) + len(source.CaptureEpoch) + len(source.CaptureSource) + len(source.InterfaceName) + len(source.InputFile))
 	scopeKey := uint64(len("observation-scope-v1\x00")+6*4+5*5+2) + text
-	namespace := uint64(len("event-analysis-scope-v1\x00")+4*4) + scopeKey + uint64(len(source.NodeID)+len(source.CaptureEpoch)+len(source.CaptureSource))
+	namespace := uint64(1+len("event-analysis-scope-v1\x00")+4*4) + scopeKey + uint64(len(source.NodeID)+len(source.CaptureEpoch)+len(source.CaptureSource))
 	// Encoding append growth and temporary conversions coexist with final text.
 	return base + 4*(text+scopeKey+namespace) + uint64(2*observationscope.MaxEncapsulationLayers)*uint64(unsafe.Sizeof(observationscope.Layer{})) + uint64(reassembly.ConnectionRetentionBytes()) + uint64(capture.ObservedStreamRetentionBytes())
 }

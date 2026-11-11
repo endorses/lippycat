@@ -27,7 +27,7 @@ func (r *Runtime) observeDNSNotice(env events.Envelope, metadata *data.DNSMetada
 			return
 		}
 	}
-	decision := r.dnsTunneling.AnalyzeScopedAt(&types.DNSMetadata{QueryName: metadata.QueryName, QueryType: metadata.QueryType, IsResponse: metadata.IsResponse}, env.NodeID, env.Flow.SourceAddress.String(), env.Timestamp, scope)
+	decision := r.dnsTunneling.AnalyzeScopedDomainAt(&types.DNSMetadata{QueryName: metadata.QueryName, QueryType: metadata.QueryType, IsResponse: metadata.IsResponse}, env.NodeID, env.Flow.SourceAddress.String(), env.Timestamp, scope, r.domain)
 	if decision.Suppressed {
 		r.stats.DNSSuppressed++
 	}

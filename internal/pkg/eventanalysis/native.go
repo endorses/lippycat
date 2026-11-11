@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/clockdomain"
 	"github.com/endorses/lippycat/internal/pkg/packetview"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
@@ -82,6 +83,12 @@ func (r *Runtime) observeEnvelope(source Source, e *pipeline.PacketEnvelope) err
 	if e.Source.Kind != pipeline.SourceLiveCapture && e.Source.Kind != pipeline.SourcePCAPReplay {
 		return fmt.Errorf("native event analysis requires local capture provenance")
 	}
+	domain := clockdomain.Live
+	if e.Source.Kind == pipeline.SourcePCAPReplay {
+		domain = clockdomain.Replay
+	}
+	restore := r.selectDomain(domain)
+	defer restore()
 	raw, err := grpcadapter.NativeCapturedPacketCarrier(e, r.cfg.DNS == nil)
 	if err != nil {
 		return err

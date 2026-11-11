@@ -254,6 +254,12 @@ func (a *TCPAssembler) AssembleTCP(netFlow gopacket.Flow, tcp *layers.TCP, ts ti
 // gopacket leaves the assembler's internal mutex held; recovering would deadlock
 // every subsequent Assemble/Flush. Re-panic so the process restarts cleanly.
 func (a *TCPAssembler) FlushCloseOlderThan(cutoff time.Time) (flushed, closed int) {
+	return a.FlushCloseOlderThanMatching(cutoff, nil)
+}
+
+// FlushCloseOlderThanMatching ages matching namespaces under the shared assembler lock.
+// A nil predicate matches all. Predicates must not reenter the assembler.
+func (a *TCPAssembler) FlushCloseOlderThanMatching(cutoff time.Time, match func(string) bool) (flushed, closed int) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.explicitFlush.Store(true)
@@ -267,12 +273,16 @@ func (a *TCPAssembler) FlushCloseOlderThan(cutoff time.Time) (flushed, closed in
 			panic(r)
 		}
 	}()
-	return a.asm.FlushCloseOlderThan(cutoff)
+	return a.asm.FlushCloseOlderThanMatching(cutoff, match)
 }
 
 // FlushAll flushes and closes every stream regardless of age. Returns the number
 // of streams closed. Used at end-of-capture (offline) to drain all streams.
-func (a *TCPAssembler) FlushAll() (closed int) {
+func (a *TCPAssembler) FlushAll() (closed int) { return a.FlushAllMatching(nil) }
+
+// FlushAllMatching drains matching namespaces without retiring other clock domains.
+// A nil predicate matches all. Predicates must not reenter the assembler.
+func (a *TCPAssembler) FlushAllMatching(match func(string) bool) (closed int) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.explicitFlush.Store(true)
@@ -286,5 +296,5 @@ func (a *TCPAssembler) FlushAll() (closed int) {
 			panic(r)
 		}
 	}()
-	return a.asm.FlushAll()
+	return a.asm.FlushAllMatching(match)
 }

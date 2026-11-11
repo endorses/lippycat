@@ -9,6 +9,7 @@ import (
 
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/clockdomain"
 	emailparser "github.com/endorses/lippycat/internal/pkg/email"
 	"github.com/endorses/lippycat/internal/pkg/events"
 	httpparser "github.com/endorses/lippycat/internal/pkg/http"
@@ -23,6 +24,7 @@ import (
 const maxReassembledApplicationBytes = 1 << 20
 
 type reassemblyContext struct {
+	domain               clockdomain.Domain
 	captureInfo          gopacket.CaptureInfo
 	namespace            string
 	source               Source
@@ -148,7 +150,7 @@ func (f *applicationFactory) New(netFlow, tcpFlow gopacket.Flow, tcp *layers.TCP
 		f.runtime.nextDNSGeneration++
 		dnsGeneration = f.runtime.nextDNSGeneration
 	}
-	stream := &applicationStream{dnsGeneration: dnsGeneration, retainedWorkspace: reservation, runtime: f.runtime, netFlow: netFlow, tcpFlow: tcpFlow, flowKey: flowKey, partial: tcp == nil || !tcp.SYN}
+	stream := &applicationStream{domain: f.runtime.domain, dnsGeneration: dnsGeneration, retainedWorkspace: reservation, runtime: f.runtime, netFlow: netFlow, tcpFlow: tcpFlow, flowKey: flowKey, partial: tcp == nil || !tcp.SYN}
 	if tcp != nil && tcp.SYN {
 		stream.smtpRoleKnown = true
 		stream.smtpFirstIsServer = tcp.ACK
@@ -158,6 +160,7 @@ func (f *applicationFactory) New(netFlow, tcpFlow gopacket.Flow, tcp *layers.TCP
 }
 
 type applicationStream struct {
+	domain clockdomain.Domain
 	smtpRetentionState
 	smtpApplicationRetention
 	tlsRetentionState
@@ -253,7 +256,7 @@ func (s *applicationStream) applicationHalf(direction reassembly.TCPFlowDirectio
 	}
 	if s.reverse == nil {
 		s.reverse = &applicationStream{
-			owner: s, runtime: s.runtime, netFlow: s.netFlow.Reverse(),
+			owner: s, runtime: s.runtime, domain: s.domain, netFlow: s.netFlow.Reverse(),
 			tcpFlow: s.tcpFlow.Reverse(), flowKey: s.flowKey, partial: s.partial,
 		}
 	}
@@ -384,6 +387,8 @@ func (s *applicationStream) Accept(tcp *layers.TCP, _ gopacket.CaptureInfo, dire
 }
 
 func (s *applicationStream) ReassembledSG(sg reassembly.ScatterGather, _ reassembly.AssemblerContext) {
+	restore := s.runtime.selectDomain(s.domain)
+	defer restore()
 	if s.integrityFailed || s.httpOpaque {
 		return
 	}
@@ -606,6 +611,8 @@ func (s *applicationStream) appendBuffer(chunk []byte) {
 }
 
 func (s *applicationStream) ReassemblyComplete(reassembly.AssemblerContext) bool {
+	restore := s.runtime.selectDomain(s.domain)
+	defer restore()
 	defer s.forgetDNSQueries()
 	if !s.completed && s.runtime.framingRetention() == nil {
 		defer s.releaseSMTPControl()
@@ -1214,6 +1221,8 @@ func (s *applicationStream) emitDNS(mark reassemblyMark, message *completedDNSMe
 	s.emitCompletedApplication(mark.ctx, mark.ci, &data.PacketMetadata{Dns: message.metadata}, nil, message)
 }
 func (s *applicationStream) emitCompletedApplication(ctx reassemblyContext, ci gopacket.CaptureInfo, metadata *data.PacketMetadata, completed *types.HTTPMetadata, completedDNS *completedDNSMessage) {
+	restore := s.runtime.selectDomain(ctx.domain)
+	defer restore()
 	metadata.SrcIp, metadata.DstIp = s.netFlow.Src().String(), s.netFlow.Dst().String()
 	metadata.SrcPort, metadata.DstPort = uint32(flowPort(s.tcpFlow.Src())), uint32(flowPort(s.tcpFlow.Dst()))
 	metadata.Transport = "tcp"
@@ -1247,10 +1256,10 @@ func (s *applicationStream) emitCompletedApplication(ctx reassemblyContext, ci g
 	analysisScope := s.runtime.associationScope(ctx.source, env)
 	eligible := s.runtime.cfg.Policy.Inventory.Enabled && (!s.runtime.watermarkKnown || !ci.Timestamp.Before(s.runtime.watermark)) && (!s.runtime.expiryWatermarkKnown || ci.Timestamp.After(s.runtime.expiryWatermark.Add(-s.runtime.cfg.Connections.IdleTimeout)))
 	if analysisScope != "" {
-		if err := s.runtime.connections.SetAnalyzedService(env, analysisScope, service, eligible); err != nil {
+		if err := s.runtime.connections.SetAnalyzedServiceDomain(env, analysisScope, service, eligible, s.domain); err != nil {
 			s.runtime.stats.Invalid++
 		} else if eligible {
-			proof, err := s.runtime.connections.InventoryObservation(env, analysisScope)
+			proof, err := s.runtime.connections.InventoryObservationDomain(env, analysisScope, s.domain)
 			if err != nil {
 				s.runtime.stats.Invalid++
 			} else {
@@ -1354,10 +1363,11 @@ func (r *Runtime) observeTCP(source Source, packet gopacket.Packet, timestamp ti
 		r.stats.Invalid++
 		return
 	}
+	namespace = domainNamespace(r.domain, namespace)
 	netFlow := packet.NetworkLayer().NetworkFlow()
 	portFlow := tcp.TransportFlow()
 	flowKey := canonicalReassemblyFlowKey(namespace, netFlow, portFlow)
-	context := reassemblyContext{namespace: namespace, source: source, scope: scope, partial: partial, timestampUnavailable: timestampUnavailable, protocolHint: protocolHint, netFlow: netFlow, tcpFlow: portFlow, flowKey: flowKey}
+	context := reassemblyContext{domain: r.domain, namespace: namespace, source: source, scope: scope, partial: partial, timestampUnavailable: timestampUnavailable, protocolHint: protocolHint, netFlow: netFlow, tcpFlow: portFlow, flowKey: flowKey}
 	// Keep the existing immutable ancillary capture marks while providing the
 	// exact native namespace before connection lookup and overlap comparison.
 	context.captureInfo = gopacket.CaptureInfo{Timestamp: timestamp, AncillaryData: []interface{}{context}}

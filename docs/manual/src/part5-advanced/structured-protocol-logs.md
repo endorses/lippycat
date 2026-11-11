@@ -107,8 +107,17 @@ including Unix epoch, explicitly timed Go-zero and dates outside the signed
 nanosecond range. Untimed file records retain their synthesized source time.
 Numeric logs avoid timestamp wraparound; TSV precision and ordinary JSON numeric
 encoding are unchanged. Packet and event transports retain their checked limits
-and reject unsupported timestamps. Timestamp preservation does not yet isolate
-expiry clocks when a tap mixes local replay and remote live input.
+and reject unsupported timestamps.
+
+The shared event-analysis runtime keeps separate live and replay expiry clocks
+within its existing resource limits. Live idle timers cannot age replay
+evidence; replay progress and EOF leave live state intact. Identity, connection,
+DNS, DHCP, NTP, inventory and TCP state share aggregate capacities and byte
+budgets. Finite local replay applies its final capture high-water after accepted
+batches drain, including an excluded tail, then finalizes replay state. Between
+accepted batches, processor analysis receives no separate progress for filtered-
+only records; the next accepted batch or final drain applies that progress. This
+does not change packet selection, transport timestamps or authorization expiry.
 
 ## Streams and fields {#streams-and-fields}
 

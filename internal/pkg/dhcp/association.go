@@ -8,6 +8,8 @@ import (
 	"net/netip"
 	"sync"
 	"time"
+
+	"github.com/endorses/lippycat/internal/pkg/clockdomain"
 )
 
 type AssociationStatus string
@@ -57,6 +59,7 @@ type Stats struct {
 	Expired, Evicted, CapacitySuppressed, Ambiguous uint64
 }
 type key struct {
+	domain          clockdomain.Domain
 	scope, identity [32]byte
 	xid             uint32
 	relay           netip.Addr
@@ -69,20 +72,26 @@ type entry struct {
 	server      netip.Addr
 	last        time.Time
 	sequence    uint64
+	recency     uint64
 	id          [32]byte
+}
+
+type trackerClock struct {
+	watermark, expiry         time.Time
+	captureReady, expiryReady bool
 }
 
 // Tracker is safe for concurrent callers. Callers provide a scope containing
 // capture authority, producer epoch and input identity. Capture-time watermarks
 // only advance. Reset must accompany producer-session/EOF/close boundaries.
 type Tracker struct {
-	mu              sync.Mutex
-	config          Config
-	entries         map[key]entry
-	watermark       time.Time // Capture progress used to reject reordered new requests.
-	expiryWatermark time.Time // Capture progress plus live idle aging used for timeout expiry.
-	sequence        uint64
-	stats           Stats
+	mu       sync.Mutex
+	config   Config
+	entries  map[key]entry
+	clocks   [clockdomain.Count]trackerClock
+	recency  uint64
+	sequence uint64
+	stats    Stats
 }
 
 func NewTracker(c Config) (*Tracker, error) {
@@ -96,53 +105,82 @@ func (t *Tracker) Reset() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	clear(t.entries)
-	t.watermark = time.Time{}
-	t.expiryWatermark = time.Time{}
+	t.clocks = [clockdomain.Count]trackerClock{}
 	t.stats.Entries = 0
 	t.stats.Bytes = 0
 }
 
 func (t *Tracker) Stats() Stats { t.mu.Lock(); defer t.mu.Unlock(); return t.stats }
 
-// Advance expires state as capture time advances, including other protocols.
-func (t *Tracker) Advance(at time.Time) {
+// Advance and ExpireIdle preserve the original default-Live API.
+func (t *Tracker) Advance(at time.Time)    { t.AdvanceDomain(clockdomain.Live, at) }
+func (t *Tracker) ExpireIdle(at time.Time) { t.ExpireIdleDomain(clockdomain.Live, at) }
+func (t *Tracker) AdvanceDomain(domain clockdomain.Domain, at time.Time) {
+	if !domain.Valid() {
+		return
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if at.After(t.watermark) {
-		t.watermark = at
-	}
-	t.expireIdle(at)
+	t.advance(domain, at)
 }
-
-// ExpireIdle expires state without advancing capture admission. Live timers
-// may run ahead of transport-delayed packets that are still within the timeout.
-func (t *Tracker) ExpireIdle(at time.Time) {
+func (t *Tracker) advance(domain clockdomain.Domain, at time.Time) {
+	c := &t.clocks[domain]
+	if !c.captureReady || at.After(c.watermark) {
+		c.watermark, c.captureReady = at, true
+	}
+	t.expireIdle(domain, at)
+}
+func (t *Tracker) ExpireIdleDomain(domain clockdomain.Domain, at time.Time) {
+	if !domain.Valid() {
+		return
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.expireIdle(at)
+	t.expireIdle(domain, at)
 }
-
-func (t *Tracker) expireIdle(at time.Time) {
-	if at.After(t.expiryWatermark) {
-		t.expiryWatermark = at
+func (t *Tracker) expireIdle(domain clockdomain.Domain, at time.Time) {
+	c := &t.clocks[domain]
+	if !c.expiryReady || at.After(c.expiry) {
+		c.expiry, c.expiryReady = at, true
 	}
-	t.expire()
+	t.expire(domain)
+}
+func (t *Tracker) ResetDomain(domain clockdomain.Domain) {
+	if !domain.Valid() {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for k := range t.entries {
+		if k.domain == domain {
+			delete(t.entries, k)
+			t.stats.Entries--
+			t.stats.Bytes -= EntryBytes
+		}
+	}
+	t.clocks[domain] = trackerClock{}
 }
 
 // Observe never suppresses a message; capacity and correlation loss are solely
 // association outcomes. Retransmissions remain observations with the same ID.
 // Responses without client identifiers match hardware only when unambiguous.
 func (t *Tracker) Observe(scope string, at time.Time, m *Message) Association {
+	return t.ObserveDomain(clockdomain.Live, scope, at, m)
+}
+
+// ObserveDomain accepts an explicit known capture time, including Go zero.
+func (t *Tracker) ObserveDomain(domain clockdomain.Domain, scope string, at time.Time, m *Message) Association {
+	if !domain.Valid() {
+		return Association{Status: AssociationNotApplicable}
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if at.After(t.watermark) {
-		t.watermark = at
-	}
-	t.expireIdle(at)
+	t.advance(domain, at)
+	clock := t.clocks[domain]
 	if m == nil || m.Partial || m.Truncated || m.Role() == RoleUnknown || scope == "" {
 		return Association{Status: AssociationNotApplicable}
 	}
-	if !at.After(t.expiryWatermark.Add(-t.config.Timeout)) {
+	if !at.After(clock.expiry.Add(-t.config.Timeout)) {
 		return Association{Status: AssociationExpired}
 	}
 	hardware := sha256.Sum256(append([]byte{m.HardwareType}, m.HardwareAddress...))
@@ -152,7 +190,7 @@ func (t *Tracker) Observe(scope string, at time.Time, m *Message) Association {
 	} else if len(m.HardwareAddress) == 0 {
 		return Association{Status: AssociationMissing}
 	}
-	k := key{scope: sha256.Sum256([]byte(scope)), identity: identity, xid: m.TransactionID, relay: m.RelayAddress}
+	k := key{domain: domain, scope: sha256.Sum256([]byte(scope)), identity: identity, xid: m.TransactionID, relay: m.RelayAddress}
 	if m.Role() == RoleRequest {
 		// DECLINE/RELEASE carry no matching server reply. Preserve any previous
 		// exchange context, but do not turn them into request/reply evidence.
@@ -166,6 +204,10 @@ func (t *Tracker) Observe(scope string, at time.Time, m *Message) Association {
 			if at.Before(e.last) {
 				return association(AssociationRequest, e, m.ServerIdentifier)
 			}
+			if at.After(e.last) {
+				t.recency++
+				e.recency = t.recency
+			}
 			e.last = at
 			e.messageType = m.MessageType
 			e.server = m.ServerIdentifier
@@ -174,7 +216,7 @@ func (t *Tracker) Observe(scope string, at time.Time, m *Message) Association {
 		}
 		// Do not let reordered requests revive an exchange already expired or
 		// evicted at the current watermark. No unbounded tombstones are needed.
-		if at.Before(t.watermark) {
+		if clock.captureReady && at.Before(clock.watermark) {
 			return Association{Status: AssociationExpired}
 		}
 		if t.config.MaxBytes < EntryBytes {
@@ -185,8 +227,12 @@ func (t *Tracker) Observe(scope string, at time.Time, m *Message) Association {
 			t.evict()
 		}
 		t.sequence++
-		e := entry{key: k, hardware: hardware, hasHardware: len(m.HardwareAddress) > 0, messageType: m.MessageType, server: m.ServerIdentifier, last: at, sequence: t.sequence}
+		t.recency++
+		e := entry{recency: t.recency, key: k, hardware: hardware, hasHardware: len(m.HardwareAddress) > 0, messageType: m.MessageType, server: m.ServerIdentifier, last: at, sequence: t.sequence}
 		h := sha256.New()
+		if domain != clockdomain.Live {
+			h.Write([]byte{byte(domain)})
+		}
 		h.Write(k.scope[:])
 		h.Write(k.identity[:])
 		h.Write([]byte(k.relay.String()))
@@ -204,7 +250,7 @@ func (t *Tracker) Observe(scope string, at time.Time, m *Message) Association {
 	var matched entry
 	count := 0
 	for _, e := range t.entries {
-		if e.key.scope != k.scope || e.key.xid != k.xid || e.key.relay != k.relay || at.Before(e.last) {
+		if e.key.domain != domain || e.key.scope != k.scope || e.key.xid != k.xid || e.key.relay != k.relay || at.Before(e.last) {
 			continue
 		}
 		if len(m.ClientIdentifier) > 0 {
@@ -247,10 +293,14 @@ func association(status AssociationStatus, e entry, server netip.Addr) Associati
 	return a
 }
 
-func (t *Tracker) expire() {
-	cutoff := t.expiryWatermark.Add(-t.config.Timeout)
+func (t *Tracker) expire(domain clockdomain.Domain) {
+	clock := t.clocks[domain]
+	if !clock.expiryReady {
+		return
+	}
+	cutoff := clock.expiry.Add(-t.config.Timeout)
 	for k, e := range t.entries {
-		if !e.last.After(cutoff) {
+		if k.domain == domain && !e.last.After(cutoff) {
 			delete(t.entries, k)
 			t.stats.Entries--
 			t.stats.Bytes -= EntryBytes
@@ -259,16 +309,26 @@ func (t *Tracker) expire() {
 	}
 }
 
+// Each clock's oldest candidate preserves its timestamp policy. Cross-domain
+// pressure compares logical recency, never incomparable capture dates.
 func (t *Tracker) evict() {
-	var oldest entry
-	found := false
+	var candidates [clockdomain.Count]entry
+	var found [clockdomain.Count]bool
 	for _, e := range t.entries {
-		if !found || e.last.Before(oldest.last) || (e.last.Equal(oldest.last) && e.sequence < oldest.sequence) {
-			oldest = e
-			found = true
+		d := e.key.domain
+		old := candidates[d]
+		if !found[d] || e.last.Before(old.last) || e.last.Equal(old.last) && e.sequence < old.sequence {
+			candidates[d], found[d] = e, true
 		}
 	}
-	if found {
+	var oldest entry
+	have := false
+	for d, e := range candidates {
+		if found[d] && (!have || e.recency < oldest.recency || e.recency == oldest.recency && e.key.domain < oldest.key.domain) {
+			oldest, have = e, true
+		}
+	}
+	if have {
 		delete(t.entries, oldest.key)
 		t.stats.Entries--
 		t.stats.Bytes -= EntryBytes

@@ -1,0 +1,86 @@
+package eventanalysis
+
+import (
+	"time"
+
+	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/clockdomain"
+)
+
+// selectDomain changes only the clock view, under Runtime.mu. All bounded
+// owners stay shared. Callbacks retain their immutable originating domain:
+// global pressure can retire a sibling while processing another domain.
+func (r *Runtime) selectDomain(domain clockdomain.Domain) func() {
+	previous := r.domain
+	if previous == domain {
+		return func() {}
+	}
+	r.clocks[previous] = r.runtimeClock
+	r.runtimeClock = r.clocks[domain]
+	r.domain = domain
+	return func() {
+		r.clocks[r.domain] = r.runtimeClock
+		r.runtimeClock = r.clocks[previous]
+		r.domain = previous
+	}
+}
+
+func infoDomain(source Source, info capture.PacketInfo) clockdomain.Domain {
+	if source.InputFile != "" || source.ObservationScope.InputFile() != "" || info.SourcePath != "" || info.Provenance != nil || info.ObservationScope.InputFile() != "" {
+		return clockdomain.Replay
+	}
+	return clockdomain.Live
+}
+
+func domainNamespace(domain clockdomain.Domain, namespace string) string {
+	return string([]byte{byte(domain)}) + namespace
+}
+
+func (r *Runtime) matchesDomain() func(string) bool {
+	domain := r.domain
+	return func(namespace string) bool { return len(namespace) > 0 && namespace[0] == byte(domain) }
+}
+
+// EOFDomain finalizes only one local clock domain. It does not stop the live
+// timer, replace shared owners, or reset their aggregate resource accounting.
+func (r *Runtime) EOFDomain(domain clockdomain.Domain) {
+	if !domain.Valid() {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closed {
+		return
+	}
+	restore := r.selectDomain(domain)
+	defer restore()
+	r.eofSelectedDomain(true)
+}
+
+func (r *Runtime) eofSelectedDomain(clearIdentity bool) {
+	if r.tcpAssembler != nil {
+		r.tcpAssembler.FlushAllMatching(r.matchesDomain())
+	}
+	for _, ev := range r.connections.CloseDomain(r.domain) {
+		r.emitConnection(ev)
+	}
+	if clearIdentity {
+		r.identity.CloseDomain(r.domain)
+	}
+	if r.dnsTunneling != nil {
+		r.dnsTunneling.ResetDomain(r.domain)
+	}
+	r.dhcp.ResetDomain(r.domain)
+	r.ntp.ResetDomain(r.domain)
+	r.inventory.ResetDomain(r.domain)
+	if r.dnsQueries != nil {
+		r.dnsQueries.ResetDomain(r.domain)
+	}
+	r.resetSelectedClock()
+	r.domainGeneration[r.domain]++
+	r.associationValid = false
+}
+
+// ReplayProgress is an explicit local-only convenience for ordered source
+// progress, including records excluded before analysis admission.
+func (r *Runtime) ReplayProgress(at time.Time) { r.ExpireDomain(at, clockdomain.Replay) }

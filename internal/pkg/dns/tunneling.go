@@ -8,6 +8,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/endorses/lippycat/internal/pkg/clockdomain"
 	"github.com/endorses/lippycat/internal/pkg/types"
 )
 
@@ -58,11 +59,15 @@ type tunnelingCallback struct {
 // One scoped key owns all evidence and debounce state under the detector's
 // global domain budget. Distinct capture domains cannot share a finding.
 type tunnelingDomainKey struct {
-	scope  string
-	domain string
+	clockDomain clockdomain.Domain
+	scope       string
+	domain      string
 }
 
 func (key tunnelingDomainKey) less(other tunnelingDomainKey) bool {
+	if key.clockDomain != other.clockDomain {
+		return key.clockDomain < other.clockDomain
+	}
 	if key.domain != other.domain {
 		return key.domain < other.domain
 	}
@@ -78,6 +83,8 @@ type AlertConfig struct {
 
 // TunnelingDetector detects potential DNS tunneling attempts.
 type TunnelingDetector struct {
+	clocks        [2]tunnelingClock
+	touch         uint64
 	mu            sync.RWMutex
 	domainStats   map[tunnelingDomainKey]*domainStats
 	config        TunnelingConfig
@@ -97,7 +104,13 @@ type TunnelingDetector struct {
 }
 
 // domainStats tracks statistics for a domain to detect tunneling.
+type tunnelingClock struct {
+	watermark time.Time
+	known     bool
+}
+
 type domainStats struct {
+	touched                   uint64
 	BaseDomain                string
 	SubdomainCount            int64
 	TotalQueryLength          int64
@@ -256,7 +269,7 @@ func (td *TunnelingDetector) Analyze(metadata *types.DNSMetadata) {
 // Updates the metadata with tunneling score and entropy.
 // Triggers alerts when score crosses threshold (if alertConfig is set).
 func (td *TunnelingDetector) AnalyzeWithContext(metadata *types.DNSMetadata, hunterID, srcIP string) {
-	td.analyzeAt(metadata, hunterID, srcIP, time.Now(), true, "")
+	td.analyzeAt(metadata, hunterID, srcIP, time.Now(), true, "", clockdomain.Live)
 }
 
 // AnalyzeAt analyzes queries and responses using their observation time. It
@@ -269,10 +282,17 @@ func (td *TunnelingDetector) AnalyzeAt(metadata *types.DNSMetadata, hunterID, sr
 // AnalyzeScopedAt isolates evidence and debounce by capture scope while retaining
 // one global domain/evidence budget. Alert Domain remains the actual DNS domain.
 func (td *TunnelingDetector) AnalyzeScopedAt(metadata *types.DNSMetadata, hunterID, srcIP string, observedAt time.Time, scope string) TunnelingDecision {
-	return td.analyzeAt(metadata, hunterID, srcIP, observedAt, false, scope)
+	return td.AnalyzeScopedDomainAt(metadata, hunterID, srcIP, observedAt, scope, clockdomain.Live)
 }
 
-func (td *TunnelingDetector) analyzeAt(metadata *types.DNSMetadata, hunterID, srcIP string, observedAt time.Time, legacyCallback bool, scope string) TunnelingDecision {
+// AnalyzeScopedDomainAt keeps clock domains separate under the existing global capacity.
+func (td *TunnelingDetector) AnalyzeScopedDomainAt(metadata *types.DNSMetadata, hunterID, srcIP string, observedAt time.Time, scope string, domain clockdomain.Domain) TunnelingDecision {
+	return td.analyzeAt(metadata, hunterID, srcIP, observedAt, false, scope, domain)
+}
+func (td *TunnelingDetector) analyzeAt(metadata *types.DNSMetadata, hunterID, srcIP string, observedAt time.Time, legacyCallback bool, scope string, domain clockdomain.Domain) TunnelingDecision {
+	if !domain.Valid() {
+		return TunnelingDecision{}
+	}
 	if metadata == nil || metadata.QueryName == "" {
 		return TunnelingDecision{}
 	}
@@ -293,9 +313,10 @@ func (td *TunnelingDetector) analyzeAt(metadata *types.DNSMetadata, hunterID, sr
 		return TunnelingDecision{Stopped: true}
 	}
 
-	key := tunnelingDomainKey{scope: scope, domain: baseDomain}
+	key := tunnelingDomainKey{clockDomain: domain, scope: scope, domain: baseDomain}
+	td.advanceClock(domain, observedAt)
 	stats, exists := td.domainStats[key]
-	if exists && td.expired(stats.LastSeen, observedAt) {
+	if exists && td.expired(stats.LastSeen, td.clocks[domain].watermark) {
 		td.removeDomain(key)
 		exists = false
 	}
@@ -310,6 +331,9 @@ func (td *TunnelingDetector) analyzeAt(metadata *types.DNSMetadata, hunterID, sr
 		td.domainStats[key] = stats
 	}
 
+	// Touch ordinals order capacity pressure across incomparable clocks.
+	td.nextTouch()
+	stats.touched = td.touch
 	// Update statistics
 	stats.QueryCount++
 	stats.TotalQueryLength += int64(len(metadata.QueryName))
@@ -623,22 +647,48 @@ func IsSuspiciousName(name string) bool {
 	return false
 }
 
-// evictOldest removes the oldest entry from domainStats.
+// evictOldest preserves chronological ordering within each clock domain.
+// Across domains it compares monotonic touch ordinals, never capture dates.
 func (td *TunnelingDetector) evictOldest() {
-	var oldestKey tunnelingDomainKey
-	var oldestTime time.Time
-	found := false
-
-	for k, v := range td.domainStats {
-		if !found || v.LastSeen.Before(oldestTime) || v.LastSeen.Equal(oldestTime) && k.less(oldestKey) {
-			oldestKey = k
-			oldestTime = v.LastSeen
-			found = true
+	var keys [2]tunnelingDomainKey
+	var values [2]*domainStats
+	for key, value := range td.domainStats {
+		old := values[key.clockDomain]
+		if old == nil || value.LastSeen.Before(old.LastSeen) || value.LastSeen.Equal(old.LastSeen) && key.less(keys[key.clockDomain]) {
+			keys[key.clockDomain], values[key.clockDomain] = key, value
 		}
 	}
-
-	if found {
-		td.removeDomain(oldestKey)
+	selected := -1
+	for domain, value := range values {
+		if value != nil && (selected < 0 || value.touched < values[selected].touched || value.touched == values[selected].touched && keys[domain].less(keys[selected])) {
+			selected = domain
+		}
+	}
+	if selected >= 0 {
+		td.removeDomain(keys[selected])
+	}
+}
+func (td *TunnelingDetector) nextTouch() {
+	if td.touch == math.MaxUint64 {
+		keys := make([]tunnelingDomainKey, 0, len(td.domainStats))
+		for key := range td.domainStats {
+			keys = append(keys, key)
+		}
+		sort.Slice(keys, func(i, j int) bool {
+			a, b := td.domainStats[keys[i]].touched, td.domainStats[keys[j]].touched
+			return a < b || a == b && keys[i].less(keys[j])
+		})
+		for i, key := range keys {
+			td.domainStats[key].touched = uint64(i + 1)
+		}
+		td.touch = uint64(len(keys))
+	}
+	td.touch++
+}
+func (td *TunnelingDetector) advanceClock(domain clockdomain.Domain, at time.Time) {
+	clock := &td.clocks[domain]
+	if !clock.known || at.After(clock.watermark) {
+		clock.watermark, clock.known = at, true
 	}
 }
 
@@ -672,18 +722,49 @@ func (td *TunnelingDetector) cleanup() {
 
 // Expire removes evidence strictly older than MaxAge on the supplied observation
 // clock. Entries exactly at the age boundary retain the existing cleanup semantics.
-func (td *TunnelingDetector) Expire(at time.Time) {
+func (td *TunnelingDetector) Expire(at time.Time) { td.ExpireDomain(clockdomain.Live, at) }
+
+// ExpireDomain advances only the supplied clock, leaving the other domain intact.
+func (td *TunnelingDetector) ExpireDomain(domain clockdomain.Domain, at time.Time) {
+	if !domain.Valid() {
+		return
+	}
 	td.mu.Lock()
 	defer td.mu.Unlock()
 	if td.stopped {
 		return
 	}
 
+	td.advanceClock(domain, at)
 	for k, v := range td.domainStats {
-		if td.expired(v.LastSeen, at) {
+		if k.clockDomain == domain && td.expired(v.LastSeen, td.clocks[domain].watermark) {
 			td.removeDomain(k)
 		}
 	}
+}
+
+// ResetDomain discards one clock domain without changing global diagnostic counters.
+func (td *TunnelingDetector) ResetDomain(domain clockdomain.Domain) {
+	if !domain.Valid() {
+		return
+	}
+	td.mu.Lock()
+	defer td.mu.Unlock()
+	for key := range td.domainStats {
+		if key.clockDomain == domain {
+			td.removeDomain(key)
+		}
+	}
+	td.clocks[domain] = tunnelingClock{}
+}
+func (td *TunnelingDetector) Reset() {
+	td.mu.Lock()
+	defer td.mu.Unlock()
+	clear(td.domainStats)
+	clear(td.srcIPs)
+	clear(td.lastAlerted)
+	td.clocks = [2]tunnelingClock{}
+	td.touch = 0
 }
 
 func (td *TunnelingDetector) expired(last, at time.Time) bool {

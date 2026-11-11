@@ -7,6 +7,7 @@ import (
 
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/clockdomain"
 	"github.com/endorses/lippycat/internal/pkg/events"
 	"github.com/endorses/lippycat/internal/pkg/offline"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
@@ -48,8 +49,8 @@ func TestNativeCaptureTimesSurviveLocalAnalysisAndEOF(t *testing.T) {
 					require.NoError(t, err)
 					require.Equal(t, []bool{true}, accepted)
 				}
-				require.True(t, r.watermarkKnown)
-				require.True(t, at.Equal(r.watermark))
+				require.True(t, r.clocks[clockdomain.Replay].watermarkKnown)
+				require.True(t, at.Equal(r.clocks[clockdomain.Replay].watermark))
 				r.EOF()
 				require.NoError(t, d.Close(context.Background()))
 				count := 0
@@ -96,7 +97,7 @@ func TestNativeHighWaterIsSeparateFromPhysicalEventTime(t *testing.T) {
 	later := nativeTimeEnvelope(tcpPacket(t, 43000, 443, 100, true, nil, at.Add(-time.Second)), false)
 	later.Source.ObservationTime = at.Add(10 * time.Minute)
 	require.NoError(t, r.ObserveEnvelopes(Source{NodeID: "edge"}, []*pipeline.PacketEnvelope{first, later}))
-	require.True(t, later.Source.ObservationTime.Equal(r.watermark))
+	require.True(t, later.Source.ObservationTime.Equal(r.clocks[clockdomain.Replay].watermark))
 	r.EOF()
 	require.NoError(t, d.Close(context.Background()))
 	times := map[uint16]time.Time{}
@@ -161,7 +162,8 @@ func TestLiveReceiveClockMayStartAtGoZero(t *testing.T) {
 	r.cfg.Now = func() time.Time { return time.Time{} }
 	at := time.Unix(100, 0).UTC()
 	info := tcpPacket(t, 42000, 443, 100, true, nil, at)
-	info.SourcePath = "supplied.pcap"
+	// A physically timed live source uses the live receive clock.
+	info.ObservationTimeKnown = true
 	require.NoError(t, r.ObservePacket(Source{NodeID: "clock"}, info))
 	require.True(t, r.captureReceivedKnown)
 	require.True(t, r.captureReceived.IsZero())

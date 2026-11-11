@@ -389,7 +389,7 @@ func (s *applicationStream) emitSSH(index int, status events.SSHStatus, reason e
 		// inventory tracker deliberately supports its own separate proof set;
 		// this call labels the connection without extending that policy.
 		if scope := s.runtime.associationScope(mark.ctx.source, env); scope != "" {
-			if err := s.runtime.connections.SetAnalyzedService(env, scope, "SSH", false); err != nil {
+			if err := s.runtime.connections.SetAnalyzedServiceDomain(env, scope, "SSH", false, s.domain); err != nil {
 				s.runtime.stats.Invalid++
 			}
 		}

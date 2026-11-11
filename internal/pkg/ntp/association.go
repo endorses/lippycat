@@ -8,6 +8,8 @@ import (
 	"net/netip"
 	"sync"
 	"time"
+
+	"github.com/endorses/lippycat/internal/pkg/clockdomain"
 )
 
 type AssociationStatus string
@@ -50,9 +52,16 @@ type Stats struct {
 }
 
 type associationEntry struct {
+	domain    clockdomain.Domain
+	recency   uint64
 	id        [32]byte
 	first     time.Time
 	ambiguous bool
+}
+
+type associationClock struct {
+	watermark, expiry         time.Time
+	captureReady, expiryReady bool
 }
 
 // Associator uses a monotonic capture-time watermark and deterministic oldest
@@ -61,12 +70,12 @@ type associationEntry struct {
 // Duplicate client timestamps are ambiguous even if they may be retransmissions:
 // their replies cannot establish which independently observed request was echoed.
 type Associator struct {
-	mu              sync.Mutex
-	cfg             Config
-	entries         map[[32]byte]associationEntry
-	watermark       time.Time // Capture progress used to reject reordered new requests.
-	expiryWatermark time.Time // Capture progress plus live idle aging used for timeout expiry.
-	stats           Stats
+	mu      sync.Mutex
+	cfg     Config
+	entries map[[32]byte]associationEntry
+	clocks  [clockdomain.Count]associationClock
+	recency uint64
+	stats   Stats
 }
 
 func NewAssociator(cfg Config) (*Associator, error) {
@@ -96,49 +105,84 @@ func associationKey(scope string, client, server netip.AddrPort, raw uint64) [32
 	return key
 }
 
-func (a *Associator) advance(at time.Time) {
-	if at.After(a.watermark) {
-		a.watermark = at
+func (a *Associator) advance(domain clockdomain.Domain, at time.Time) {
+	c := &a.clocks[domain]
+	if !c.captureReady || at.After(c.watermark) {
+		c.watermark, c.captureReady = at, true
 	}
-	a.expireIdle(at)
+	a.expireIdle(domain, at)
 }
-
-func (a *Associator) expireIdle(at time.Time) {
-	if at.After(a.expiryWatermark) {
-		a.expiryWatermark = at
+func (a *Associator) expireIdle(domain clockdomain.Domain, at time.Time) {
+	c := &a.clocks[domain]
+	if !c.expiryReady || at.After(c.expiry) {
+		c.expiry, c.expiryReady = at, true
 	}
-	cutoff := a.expiryWatermark.Add(-a.cfg.Timeout)
+	cutoff := c.expiry.Add(-a.cfg.Timeout)
 	for key, entry := range a.entries {
-		if !entry.first.After(cutoff) {
+		if entry.domain == domain && !entry.first.After(cutoff) {
 			delete(a.entries, key)
 			a.stats.Expired++
 		}
 	}
 }
-
-// Advance expires state as capture time advances, including other protocols.
-func (a *Associator) Advance(at time.Time) { a.mu.Lock(); defer a.mu.Unlock(); a.advance(at) }
-
-// ExpireIdle expires state without advancing capture admission. Live timers
-// may run ahead of transport-delayed packets that are still within the timeout.
-func (a *Associator) ExpireIdle(at time.Time) {
+func (a *Associator) Advance(at time.Time)    { a.AdvanceDomain(clockdomain.Live, at) }
+func (a *Associator) ExpireIdle(at time.Time) { a.ExpireIdleDomain(clockdomain.Live, at) }
+func (a *Associator) AdvanceDomain(domain clockdomain.Domain, at time.Time) {
+	if !domain.Valid() {
+		return
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.expireIdle(at)
+	a.advance(domain, at)
+}
+func (a *Associator) ExpireIdleDomain(domain clockdomain.Domain, at time.Time) {
+	if !domain.Valid() {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.expireIdle(domain, at)
+}
+func (a *Associator) ResetDomain(domain clockdomain.Domain) {
+	if !domain.Valid() {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for key, entry := range a.entries {
+		if entry.domain == domain {
+			delete(a.entries, key)
+		}
+	}
+	a.clocks[domain] = associationClock{}
 }
 
 func (a *Associator) Observe(scope string, src, dst netip.AddrPort, at time.Time, o *Observation) Association {
+	return a.observe(clockdomain.Live, scope, src, dst, at, o, !at.IsZero())
+}
+
+// ObserveDomain receives a known capture time; Go zero is a valid supplied date.
+func (a *Associator) ObserveDomain(domain clockdomain.Domain, scope string, src, dst netip.AddrPort, at time.Time, o *Observation) Association {
+	return a.observe(domain, scope, src, dst, at, o, true)
+}
+func (a *Associator) observe(domain clockdomain.Domain, scope string, src, dst netip.AddrPort, at time.Time, o *Observation, known bool) Association {
+	if !domain.Valid() {
+		return Association{Status: AssociationNotApplicable}
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.advance(at)
+	if known {
+		a.advance(domain, at)
+	}
+	clock := a.clocks[domain]
 	if o == nil || o.Mode != 3 && o.Mode != 4 {
 		return Association{Status: AssociationNotApplicable}
 	}
-	if o.Partial || o.Truncated || scope == "" || at.IsZero() || !src.IsValid() || !dst.IsValid() || !associationEndpoint(src) || !associationEndpoint(dst) {
+	if o.Partial || o.Truncated || scope == "" || !known || !src.IsValid() || !dst.IsValid() || !associationEndpoint(src) || !associationEndpoint(dst) {
 		a.stats.Missing++
 		return Association{Status: AssociationMissing}
 	}
-	if !at.After(a.expiryWatermark.Add(-a.cfg.Timeout)) {
+	if !at.After(clock.expiry.Add(-a.cfg.Timeout)) {
 		a.stats.Late++
 		return Association{Status: AssociationExpired}
 	}
@@ -151,6 +195,12 @@ func (a *Associator) Observe(scope string, src, dst netip.AddrPort, at time.Time
 		return Association{Status: AssociationMissing}
 	}
 	key := associationKey(scope, client, server, raw)
+	if domain != clockdomain.Live {
+		var input [33]byte
+		input[0] = byte(domain)
+		copy(input[1:], key[:])
+		key = sha256.Sum256(input[:])
+	}
 	entry, found := a.entries[key]
 	if o.Mode == 4 {
 		if !found || at.Before(entry.first) {
@@ -171,7 +221,7 @@ func (a *Associator) Observe(scope string, src, dst netip.AddrPort, at time.Time
 	}
 	// An out-of-order request cannot revive evicted or expired state, even
 	// when its timestamp is still inside the configured timeout window.
-	if at.Before(a.watermark) {
+	if clock.captureReady && at.Before(clock.watermark) {
 		a.stats.Late++
 		return Association{Status: AssociationExpired}
 	}
@@ -180,22 +230,16 @@ func (a *Associator) Observe(scope string, src, dst netip.AddrPort, at time.Time
 		return Association{Status: AssociationCapacitySuppressed}
 	}
 	for len(a.entries) >= a.cfg.MaxEntries || int64(len(a.entries)+1)*AssociationEntryBytes > a.cfg.MaxBytes {
-		var oldestKey [32]byte
-		var oldest time.Time
-		for k, e := range a.entries {
-			if oldest.IsZero() || e.first.Before(oldest) || e.first.Equal(oldest) && string(k[:]) < string(oldestKey[:]) {
-				oldestKey, oldest = k, e.first
-			}
-		}
-		delete(a.entries, oldestKey)
-		a.stats.Evicted++
+		a.evict()
 	}
+
 	// Distinguish a later reuse of an expired request timestamp from its old exchange.
 	var idInput [44]byte
 	copy(idInput[:32], key[:])
 	binary.BigEndian.PutUint64(idInput[32:40], uint64(at.Unix()))
 	binary.BigEndian.PutUint32(idInput[40:], uint32(at.Nanosecond()))
-	entry = associationEntry{id: sha256.Sum256(idInput[:]), first: at}
+	a.recency++
+	entry = associationEntry{domain: domain, recency: a.recency, id: sha256.Sum256(idInput[:]), first: at}
 	a.entries[key] = entry
 	return Association{Status: AssociationRequest, ID: hex.EncodeToString(entry.id[:]), RequestSeen: true}
 }
@@ -212,11 +256,37 @@ func (a *Associator) Reset() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	clear(a.entries)
-	a.watermark = time.Time{}
-	a.expiryWatermark = time.Time{}
+	a.clocks = [clockdomain.Count]associationClock{}
 }
 
 func associationEndpoint(ep netip.AddrPort) bool {
 	addr := ep.Addr().Unmap()
 	return !addr.IsUnspecified() && !addr.IsMulticast() && addr != netip.AddrFrom4([4]byte{255, 255, 255, 255})
+}
+
+// Preserve each domain's oldest-first policy; global pressure arbitrates those
+// candidates by logical admission order instead of incomparable capture dates.
+func (a *Associator) evict() {
+	var candidates [clockdomain.Count][32]byte
+	var entries [clockdomain.Count]associationEntry
+	var found [clockdomain.Count]bool
+	for k, e := range a.entries {
+		d := e.domain
+		old := entries[d]
+		if !found[d] || e.first.Before(old.first) || e.first.Equal(old.first) && string(k[:]) < string(candidates[d][:]) {
+			candidates[d], entries[d], found[d] = k, e, true
+		}
+	}
+	var oldest [32]byte
+	var prior associationEntry
+	have := false
+	for d, e := range entries {
+		if found[d] && (!have || e.recency < prior.recency || e.recency == prior.recency && e.domain < prior.domain) {
+			oldest, prior, have = candidates[d], e, true
+		}
+	}
+	if have {
+		delete(a.entries, oldest)
+		a.stats.Evicted++
+	}
 }

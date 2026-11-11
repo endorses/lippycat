@@ -1,6 +1,8 @@
 package conntrack
 
 import (
+	"fmt"
+	"github.com/endorses/lippycat/internal/pkg/clockdomain"
 	"net/netip"
 	"strings"
 	"time"
@@ -38,6 +40,7 @@ type udpRequest struct {
 type inventoryProof struct {
 	requestTimeout          time.Duration
 	watermark               time.Time
+	watermarkKnown          bool
 	host                    events.InventoryEvidence
 	service                 events.InventoryEvidence
 	protocol                string
@@ -64,10 +67,11 @@ func (f *flow) observeInventory(o Observation, at time.Time) {
 		f.inventory = &inventoryProof{}
 	}
 	p := f.inventory
-	if at.Before(p.watermark) {
+	if p.watermarkKnown && at.Before(p.watermark) {
 		return
 	}
 	p.watermark = at
+	p.watermarkKnown = true
 	source, dest := endpoints(o.Envelope.Flow)
 	if o.Envelope.Flow.Protocol == flowid.ProtocolTCP {
 		p.observeTCP(source, dest, o.TCP, o.PayloadBytes)
@@ -199,11 +203,20 @@ func (p *inventoryProof) evidence() events.ConnEvidence {
 // input in the same analysis epoch. Generic SetService and Observation.Service
 // remain display labels and can never prove a known service.
 func (t *Tracker) SetAnalyzedService(env events.Envelope, scope, service string, eligible bool) error {
+	return t.SetAnalyzedServiceDomain(env, scope, service, eligible, clockdomain.Live)
+}
+
+// SetAnalyzedServiceDomain records parser evidence only in its owning domain.
+func (t *Tracker) SetAnalyzedServiceDomain(env events.Envelope, scope, service string, eligible bool, domain clockdomain.Domain) error {
+	if !domain.Valid() {
+		return fmt.Errorf("invalid clock domain")
+	}
 	key, err := flowid.Normalize(env.Flow)
 	if err != nil {
 		return err
 	}
 	tk := trackerKeyForEnvelope(key, env, scope)
+	tk.ClockDomain = domain
 	s := t.shardFor(tk)
 	s.Lock()
 	defer s.Unlock()
@@ -213,7 +226,7 @@ func (t *Tracker) SetAnalyzedService(env events.Envelope, scope, service string,
 	}
 	f.service = service
 	service = strings.ToLower(service)
-	if f.inventory == nil || !eligible || env.Flow.Protocol != flowid.ProtocolTCP || env.Timestamp.Before(f.inventory.watermark) {
+	if f.inventory == nil || !eligible || env.Flow.Protocol != flowid.ProtocolTCP || (f.inventory.watermarkKnown && env.Timestamp.Before(f.inventory.watermark)) {
 		return nil
 	}
 	switch service {
@@ -226,11 +239,20 @@ func (t *Tracker) SetAnalyzedService(env events.Envelope, scope, service string,
 // InventoryObservation snapshots the proof available for a still-active flow.
 // It leaves accounting and lifecycle state unchanged.
 func (t *Tracker) InventoryObservation(env events.Envelope, scope string) (*events.ConnEvent, error) {
+	return t.InventoryObservationDomain(env, scope, clockdomain.Live)
+}
+
+// InventoryObservationDomain snapshots proof only in its owning domain.
+func (t *Tracker) InventoryObservationDomain(env events.Envelope, scope string, domain clockdomain.Domain) (*events.ConnEvent, error) {
+	if !domain.Valid() {
+		return nil, fmt.Errorf("invalid clock domain")
+	}
 	key, err := flowid.Normalize(env.Flow)
 	if err != nil {
 		return nil, err
 	}
 	tk := trackerKeyForEnvelope(key, env, scope)
+	tk.ClockDomain = domain
 	s := t.shardFor(tk)
 	s.Lock()
 	defer s.Unlock()

@@ -57,3 +57,15 @@ func (s *LocalSource) finishObservation() {
 		s.advancePacketObservation(capture.PacketInfo{ObservationTime: at, ObservationTimeKnown: true})
 	}
 }
+
+// IsFiniteReplay identifies the immutable capture mode selected at construction.
+func (s *LocalSource) IsFiniteReplay() bool { return len(s.config.OfflineFiles) != 0 }
+
+// FinalObservation reports the reader's final high-water. Consumers must wait
+// for Batches to close and drain before applying it to their analysis owner:
+// recording this value does not authorize aging queued older packets early.
+func (s *LocalSource) FinalObservation() (time.Time, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.finalObservation, s.finalObservationKnown
+}

@@ -39,6 +39,7 @@ import (
 	learnedpb "github.com/endorses/lippycat/api/gen/learnedrules"
 	"github.com/endorses/lippycat/api/gen/management"
 	"github.com/endorses/lippycat/internal/pkg/auth"
+	"github.com/endorses/lippycat/internal/pkg/clockdomain"
 	"github.com/endorses/lippycat/internal/pkg/constants"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/processor/filtering"
@@ -328,9 +329,7 @@ func (p *Processor) Start(ctx context.Context) (startErr error) {
 		go func() {
 			defer p.wg.Done()
 			defer close(localBatchesDone)
-			for batch := range localSource.Batches() {
-				p.processBatch(batch)
-			}
+			p.consumeLocalSourceBatches(localSource)
 		}()
 	}
 
@@ -356,6 +355,26 @@ func (p *Processor) Start(ctx context.Context) (startErr error) {
 		}
 	}
 	return errors.Join(localErr, shutdownErr)
+}
+
+// consumeLocalSourceBatches hands the finite reader's final clock to analysis
+// only after its accepted processing prefix has drained. Live remote streams
+// sharing this runtime retain their independent lifecycle.
+func (p *Processor) consumeLocalSourceBatches(local *source.LocalSource) {
+	for batch := range local.Batches() {
+		p.processBatch(batch)
+	}
+	if !local.IsFiniteReplay() {
+		return
+	}
+	p.eventAnalysisMu.RLock()
+	defer p.eventAnalysisMu.RUnlock()
+	if p.eventRuntime != nil {
+		if at, known := local.FinalObservation(); known {
+			p.eventRuntime.ExpireDomain(at, clockdomain.Replay)
+		}
+		p.eventRuntime.EOFDomain(clockdomain.Replay)
+	}
 }
 
 func (p *Processor) registerGRPCServices(registrar grpc.ServiceRegistrar) {

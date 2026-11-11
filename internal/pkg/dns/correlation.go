@@ -8,6 +8,8 @@ import (
 	"sync"
 	"time"
 	"unsafe"
+
+	"github.com/endorses/lippycat/internal/pkg/clockdomain"
 )
 
 // CorrelationConfig bounds pending requests and ambiguity/consumption tombstones.
@@ -24,6 +26,7 @@ func DefaultCorrelationConfig() CorrelationConfig {
 }
 
 type CorrelationInput struct {
+	Domain              clockdomain.Domain
 	Scope               string
 	Transport           uint8
 	Source, Destination netip.AddrPort
@@ -50,6 +53,7 @@ type CorrelationStats struct {
 }
 
 type correlationKey struct {
+	domain         clockdomain.Domain
 	scope          string
 	client, server netip.AddrPort
 	generation     uint64
@@ -100,17 +104,27 @@ func (h *correlationExpiry) Pop() any {
 // Refused new requests quarantine new admissions through their bounded age window,
 // so an untracked request cannot masquerade as a later newly admitted ID owner.
 // This is bounded-age correlation, not proof against arbitrarily late traffic.
+type correlationClock struct {
+	expiry                               correlationExpiry
+	watermark, quarantine                time.Time
+	watermarkKnown, quarantineKnown      bool
+	unclockedEntries, untrackedUnclocked bool
+}
 type Correlator struct {
-	mu                              sync.Mutex
-	config                          CorrelationConfig
-	entries                         map[correlationKey]*correlationEntry
-	expiry                          correlationExpiry
-	watermark, quarantine           time.Time
-	watermarkKnown, quarantineKnown bool
-	stats                           CorrelationStats
-	externalBytes                   uint64 // tracker-owned native framing shares MaxBytes
-	unclockedEntries                bool
-	untrackedUnclocked              bool
+	mu               sync.Mutex
+	config           CorrelationConfig
+	entries          map[correlationKey]*correlationEntry
+	correlationClock // Legacy native tracker reads the Live watermark.
+	replayClock      correlationClock
+	stats            CorrelationStats
+	externalBytes    uint64
+}
+
+func (c *Correlator) clock(domain clockdomain.Domain) *correlationClock {
+	if domain == clockdomain.Replay {
+		return &c.replayClock
+	}
+	return &c.correlationClock
 }
 
 func NormalizeCorrelationConfig(config CorrelationConfig) (CorrelationConfig, error) {
@@ -142,23 +156,38 @@ func NewCorrelator(config CorrelationConfig) (*Correlator, error) {
 func correlationEntryBytes(scope string) uint64 {
 	return uint64(unsafe.Sizeof(correlationKey{})) + uint64(unsafe.Sizeof(correlationEntry{})) + 2*uint64(unsafe.Sizeof((*correlationEntry)(nil))) + uint64(len(scope))
 }
-func (c *Correlator) advance(now time.Time) {
-	if !c.watermarkKnown || now.After(c.watermark) {
-		c.watermark = now
-		c.watermarkKnown = true
+func (c *Correlator) advance(now time.Time) { c.advanceDomain(clockdomain.Live, now) }
+func (c *Correlator) advanceDomain(domain clockdomain.Domain, now time.Time) {
+	clock := c.clock(domain)
+	if !clock.watermarkKnown || now.After(clock.watermark) {
+		clock.watermark = now
+		clock.watermarkKnown = true
 	}
-	for len(c.expiry) > 0 && !c.expiry[0].deadline.After(c.watermark) {
-		e := heap.Pop(&c.expiry).(*correlationEntry)
+	for len(clock.expiry) > 0 && !clock.expiry[0].deadline.After(clock.watermark) {
+		e := heap.Pop(&clock.expiry).(*correlationEntry)
 		delete(c.entries, e.key)
 		c.stats.Bytes -= e.bytes
 		c.stats.Expired++
 	}
 }
-func (c *Correlator) Advance(now time.Time) { c.mu.Lock(); defer c.mu.Unlock(); c.advance(now) }
+func (c *Correlator) Advance(now time.Time) { c.AdvanceDomain(clockdomain.Live, now) }
+func (c *Correlator) AdvanceDomain(domain clockdomain.Domain, now time.Time) {
+	if !domain.Valid() {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.advanceDomain(domain, now)
+}
 func (c *Correlator) Observe(input CorrelationInput) CorrelationResult {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	var result CorrelationResult
+	if !input.Domain.Valid() {
+		c.stats.Invalid++
+		return result
+	}
+	clock := c.clock(input.Domain)
 	if input.Scope == "" || (input.Transport != 6 && input.Transport != 17) || (input.Transport == 6 && input.Generation == 0) || !input.Source.IsValid() || !input.Destination.IsValid() || input.Source.Port() == 0 || input.Destination.Port() == 0 || input.Opcode > 15 || input.QuestionCount == 0 {
 		c.stats.Invalid++
 		return result
@@ -166,13 +195,13 @@ func (c *Correlator) Observe(input CorrelationInput) CorrelationResult {
 	if input.ObservedAt.IsZero() && !input.TimestampKnown {
 		return c.observeUnclocked(input)
 	}
-	if !c.watermarkKnown || input.ObservedAt.After(c.watermark) {
-		c.watermark = input.ObservedAt
-		c.watermarkKnown = true
+	if !clock.watermarkKnown || input.ObservedAt.After(clock.watermark) {
+		clock.watermark = input.ObservedAt
+		clock.watermarkKnown = true
 	}
-	c.anchorUnclocked()
-	c.advance(input.ObservedAt)
-	if !input.ObservedAt.Add(c.config.MaxAge).After(c.watermark) {
+	c.anchorUnclocked(input.Domain)
+	c.advanceDomain(input.Domain, input.ObservedAt)
+	if !input.ObservedAt.Add(c.config.MaxAge).After(clock.watermark) {
 		c.stats.Stale++
 		return result
 	}
@@ -205,33 +234,34 @@ func (c *Correlator) Observe(input CorrelationInput) CorrelationResult {
 		deadline := input.ObservedAt.Add(c.config.MaxAge)
 		if deadline.After(entry.deadline) {
 			entry.deadline = deadline
-			heap.Fix(&c.expiry, entry.index)
+			heap.Fix(&clock.expiry, entry.index)
 		}
 		return result
 	}
 	bytes := correlationEntryBytes(input.Scope)
-	if c.quarantineKnown && c.watermark.Before(c.quarantine) {
+	if clock.quarantineKnown && clock.watermark.Before(clock.quarantine) {
 		c.stats.Quarantined++
-		c.extendQuarantine(input.ObservedAt)
+		c.extendQuarantine(input.Domain, input.ObservedAt)
 		return result
 	}
 	if len(c.entries) >= c.config.MaxPending || bytes > c.config.MaxBytes-c.stats.Bytes-c.externalBytes {
 		c.stats.CapacityRefused++
-		c.extendQuarantine(input.ObservedAt)
+		c.extendQuarantine(input.Domain, input.ObservedAt)
 		return result
 	}
 	key.scope = strings.Clone(input.Scope)
 	entry = &correlationEntry{key: key, question: input.QuestionIdentity, questionCount: input.QuestionCount, opcode: input.Opcode, observed: input.ObservedAt, deadline: input.ObservedAt.Add(c.config.MaxAge), bytes: bytes}
 	c.entries[key] = entry
-	heap.Push(&c.expiry, entry)
+	heap.Push(&clock.expiry, entry)
 	c.stats.Bytes += bytes
 	return result
 }
-func (c *Correlator) extendQuarantine(observed time.Time) {
+func (c *Correlator) extendQuarantine(domain clockdomain.Domain, observed time.Time) {
+	clock := c.clock(domain)
 	deadline := observed.Add(c.config.MaxAge)
-	if !c.quarantineKnown || deadline.After(c.quarantine) {
-		c.quarantine = deadline
-		c.quarantineKnown = true
+	if !clock.quarantineKnown || deadline.After(clock.quarantine) {
+		clock.quarantine = deadline
+		clock.quarantineKnown = true
 	}
 }
 
@@ -241,23 +271,47 @@ func (c *Correlator) Reset() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	clear(c.entries)
-	clear(c.expiry)
-	c.expiry = c.expiry[:0]
+	c.resetClock(clockdomain.Live)
+	c.resetClock(clockdomain.Replay)
 	c.stats.Bytes = 0
-	c.watermark, c.quarantine = time.Time{}, time.Time{}
-	c.watermarkKnown, c.quarantineKnown = false, false
-	c.unclockedEntries, c.untrackedUnclocked = false, false
+}
+func (c *Correlator) resetClock(domain clockdomain.Domain) {
+	clock := c.clock(domain)
+	clear(clock.expiry)
+	*clock = correlationClock{}
+}
+
+// ResetDomain retires only one clock domain; global counters and framing custody remain.
+func (c *Correlator) ResetDomain(domain clockdomain.Domain) {
+	if !domain.Valid() {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for key, entry := range c.entries {
+		if key.domain == domain {
+			delete(c.entries, key)
+			c.stats.Bytes -= entry.bytes
+		}
+	}
+	c.resetClock(domain)
 }
 
 // ForgetScopeGeneration retires a TCP connection generation without disturbing
 // other capture scopes. UDP has no connection generation and is left untouched.
 func (c *Correlator) ForgetScopeGeneration(scope string, generation uint64) {
+	c.ForgetScopeGenerationDomain(clockdomain.Live, scope, generation)
+}
+func (c *Correlator) ForgetScopeGenerationDomain(domain clockdomain.Domain, scope string, generation uint64) {
+	if !domain.Valid() {
+		return
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for key, entry := range c.entries {
-		if key.transport == 6 && key.scope == scope && key.generation == generation {
+		if key.domain == domain && key.transport == 6 && key.scope == scope && key.generation == generation {
 			if entry.index >= 0 {
-				heap.Remove(&c.expiry, entry.index)
+				heap.Remove(&c.clock(domain).expiry, entry.index)
 			}
 			delete(c.entries, key)
 			c.stats.Bytes -= entry.bytes
@@ -282,15 +336,21 @@ func (c *Correlator) Stats() CorrelationStats {
 // ForgetGeneration retires all scopes belonging to one globally unique native
 // TCP connection generation. Generation zero never identifies a retireable owner.
 func (c *Correlator) ForgetGeneration(generation uint64) {
+	c.ForgetGenerationDomain(clockdomain.Live, generation)
+}
+func (c *Correlator) ForgetGenerationDomain(domain clockdomain.Domain, generation uint64) {
+	if !domain.Valid() {
+		return
+	}
 	if generation == 0 {
 		return
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for key, entry := range c.entries {
-		if key.transport == 6 && key.generation == generation {
+		if key.domain == domain && key.transport == 6 && key.generation == generation {
 			if entry.index >= 0 {
-				heap.Remove(&c.expiry, entry.index)
+				heap.Remove(&c.clock(domain).expiry, entry.index)
 			}
 			delete(c.entries, key)
 			c.stats.Bytes -= entry.bytes
@@ -299,7 +359,7 @@ func (c *Correlator) ForgetGeneration(generation uint64) {
 }
 
 func correlationInputKey(input CorrelationInput) correlationKey {
-	key := correlationKey{scope: input.Scope, client: netip.AddrPortFrom(input.Source.Addr().Unmap(), input.Source.Port()), server: netip.AddrPortFrom(input.Destination.Addr().Unmap(), input.Destination.Port()), generation: input.Generation, id: input.ID, transport: input.Transport}
+	key := correlationKey{domain: input.Domain, scope: input.Scope, client: netip.AddrPortFrom(input.Source.Addr().Unmap(), input.Source.Port()), server: netip.AddrPortFrom(input.Destination.Addr().Unmap(), input.Destination.Port()), generation: input.Generation, id: input.ID, transport: input.Transport}
 	if input.Transport == 17 {
 		key.generation = 0
 	}
@@ -317,6 +377,7 @@ func (c *Correlator) ObserveUnclocked(input CorrelationInput) CorrelationResult 
 	return c.Observe(input)
 }
 func (c *Correlator) observeUnclocked(input CorrelationInput) CorrelationResult {
+	clock := c.clock(input.Domain)
 	c.stats.Unclocked++
 	if input.Response {
 		c.stats.Responses++
@@ -325,7 +386,7 @@ func (c *Correlator) observeUnclocked(input CorrelationInput) CorrelationResult 
 	}
 	entry := c.entries[correlationInputKey(input)]
 	if entry == nil {
-		c.untrackedUnclocked = true
+		clock.untrackedUnclocked = true
 		return CorrelationResult{}
 	}
 	if entry.state != correlationAmbiguous {
@@ -333,29 +394,30 @@ func (c *Correlator) observeUnclocked(input CorrelationInput) CorrelationResult 
 		c.stats.Ambiguous++
 	}
 	if !entry.awaitingClock {
-		heap.Remove(&c.expiry, entry.index)
+		heap.Remove(&clock.expiry, entry.index)
 		entry.awaitingClock = true
 	}
-	c.unclockedEntries = true
+	clock.unclockedEntries = true
 	return CorrelationResult{}
 }
-func (c *Correlator) anchorUnclocked() {
-	if c.untrackedUnclocked {
-		c.extendQuarantine(c.watermark)
-		c.untrackedUnclocked = false
+func (c *Correlator) anchorUnclocked(domain clockdomain.Domain) {
+	clock := c.clock(domain)
+	if clock.untrackedUnclocked {
+		c.extendQuarantine(domain, clock.watermark)
+		clock.untrackedUnclocked = false
 	}
-	if c.unclockedEntries {
-		deadline := c.watermark.Add(c.config.MaxAge)
+	if clock.unclockedEntries {
+		deadline := clock.watermark.Add(c.config.MaxAge)
 		for _, entry := range c.entries {
-			if entry.awaitingClock {
+			if entry.key.domain == domain && entry.awaitingClock {
 				entry.awaitingClock = false
 				if deadline.After(entry.deadline) {
 					entry.deadline = deadline
 				}
-				heap.Push(&c.expiry, entry)
+				heap.Push(&clock.expiry, entry)
 			}
 		}
-		c.unclockedEntries = false
+		clock.unclockedEntries = false
 	}
 }
 

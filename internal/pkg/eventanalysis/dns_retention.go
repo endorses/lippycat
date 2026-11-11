@@ -26,7 +26,7 @@ func (r *Runtime) taintDNSPayload(env events.Envelope, payload []byte, generatio
 		return
 	}
 	r.dnsQueries.ObserveUnclocked(dnsparser.CorrelationInput{
-		Scope: scope, Transport: env.Flow.Protocol,
+		Domain: r.domain, Scope: scope, Transport: env.Flow.Protocol,
 		Source:      netip.AddrPortFrom(env.Flow.SourceAddress, env.Flow.SourcePort),
 		Destination: netip.AddrPortFrom(env.Flow.DestinationAddress, env.Flow.DestinationPort),
 		Generation:  generation, ID: binary.BigEndian.Uint16(payload[:2]), Opcode: payload[2] >> 3 & 15,

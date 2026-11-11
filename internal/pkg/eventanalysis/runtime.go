@@ -16,6 +16,7 @@ import (
 
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/clockdomain"
 	"github.com/endorses/lippycat/internal/pkg/conntrack"
 	"github.com/endorses/lippycat/internal/pkg/dhcp"
 	dnsparser "github.com/endorses/lippycat/internal/pkg/dns"
@@ -112,20 +113,7 @@ type Stats struct {
 	SSH                                                           SSHStats
 }
 
-type Runtime struct {
-	mu                      sync.Mutex
-	httpRetention           *httpRetentionBudget
-	dnsRetention            *analysisRetentionBudget
-	reassemblyRetention     *analysisRetentionBudget
-	reassemblyRequireSYN    bool
-	dnsRequireSYN           bool
-	httpWorkspace           uint64
-	httpRequireSYN          bool
-	cfg                     Config
-	dhcp                    *dhcp.Tracker
-	ntp                     *ntp.Associator
-	generation              uint64
-	inventory               *inventory.Tracker
+type runtimeClock struct {
 	watermarkKnown          bool
 	expiryWatermarkKnown    bool
 	nextExpiryKnown         bool
@@ -135,30 +123,50 @@ type Runtime struct {
 	captureReceivedKnown    bool
 	dnsCaptureReceivedKnown bool
 	captureReceived         time.Time
-	identity                *flowid.Cache
-	connections             *conntrack.Tracker
-	tcpAssembler            *capture.TCPAssembler
-	activeTCPFlows          map[reassemblyFlowKey]*applicationStream
-	namespaceSource         reassemblySourceKey
-	namespaceValue          string
-	namespaceValid          bool
-	associationKey          associationScopeKey
-	associationValue        string
-	associationDigest       [32]byte
-	associationValid        bool
-	files                   *fileanalysis.Analyzer
-	dnsQueries              *dnsparser.Correlator
-	nextDNSGeneration       uint64
 	dnsCaptureWatermark     time.Time
 	dnsCaptureReceived      time.Time
-	dnsTunneling            *dnsparser.TunnelingDetector
-	dnsScope                string
 	nextExpiry              time.Time
-	closed                  bool
-	stats                   Stats
-	expiryStop              chan struct{}
-	expiryDone              chan struct{}
-	stopExpiry              sync.Once
+}
+
+type Runtime struct {
+	runtimeClock
+	clocks               [clockdomain.Count]runtimeClock
+	domain               clockdomain.Domain
+	domainGeneration     [clockdomain.Count]uint64
+	mu                   sync.Mutex
+	httpRetention        *httpRetentionBudget
+	dnsRetention         *analysisRetentionBudget
+	reassemblyRetention  *analysisRetentionBudget
+	reassemblyRequireSYN bool
+	dnsRequireSYN        bool
+	httpWorkspace        uint64
+	httpRequireSYN       bool
+	cfg                  Config
+	dhcp                 *dhcp.Tracker
+	ntp                  *ntp.Associator
+	generation           uint64
+	inventory            *inventory.Tracker
+	identity             *flowid.Cache
+	connections          *conntrack.Tracker
+	tcpAssembler         *capture.TCPAssembler
+	activeTCPFlows       map[reassemblyFlowKey]*applicationStream
+	namespaceSource      reassemblySourceKey
+	namespaceValue       string
+	namespaceValid       bool
+	associationKey       associationScopeKey
+	associationValue     string
+	associationDigest    [32]byte
+	associationValid     bool
+	files                *fileanalysis.Analyzer
+	dnsQueries           *dnsparser.Correlator
+	nextDNSGeneration    uint64
+	dnsTunneling         *dnsparser.TunnelingDetector
+	dnsScope             string
+	closed               bool
+	stats                Stats
+	expiryStop           chan struct{}
+	expiryDone           chan struct{}
+	stopExpiry           sync.Once
 }
 
 func New(cfg Config) (*Runtime, error) {
@@ -351,6 +359,8 @@ func (r *Runtime) ObserveCapturedAccepted(source Source, packets []*data.Capture
 func (r *Runtime) observeCapturedBatch(source Source, packets []*data.CapturedPacket, collect bool) ([]bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	restore := r.selectDomain(clockdomain.Live)
+	defer restore()
 	if r.closed {
 		return nil, fmt.Errorf("event analysis runtime is closed")
 	}
@@ -420,6 +430,8 @@ func (r *Runtime) ObservePacket(source Source, info capture.PacketInfo) error {
 			source.ObservationScope = capture.PacketObservationScope(info.Packet)
 		}
 	}
+	restore := r.selectDomain(infoDomain(source, info))
+	defer restore()
 	packet := info.Packet
 	var meta *data.PacketMetadata
 	var protocolHint string
@@ -617,6 +629,7 @@ func (r *Runtime) observeDecodedCaptured(source Source, raw *data.CapturedPacket
 	}
 	connObservation := conntrack.FromPacket(packet, env, inputMetadata.Protocol)
 	connObservation.TimestampKnown = true
+	connObservation.ClockDomain = r.domain
 	connObservation.AnalysisScope = r.associationScope(source, env)
 	// Empty scope means source normalization failed, not a default namespace.
 	// Preserve stateless metadata while refusing correlation and inventory state.
@@ -861,7 +874,7 @@ func (r *Runtime) envelope(source Source, meta *data.PacketMetadata, ts time.Tim
 	if r.watermarkKnown && r.watermark.After(retentionTime) {
 		retentionTime = r.watermark
 	}
-	return r.identity.EnrichObserved(env, retentionTime)
+	return r.identity.EnrichObservedDomain(env, retentionTime, r.domain)
 }
 
 func (r *Runtime) emit(ev events.Event) {
@@ -978,7 +991,7 @@ func (r *Runtime) advanceWatermark(at time.Time) {
 	if !r.watermarkKnown || at.After(r.watermark) {
 		r.watermark = at
 		r.watermarkKnown = true
-		if r.cfg.LiveExpiry {
+		if r.cfg.LiveExpiry && r.domain == clockdomain.Live {
 			r.captureReceived = r.cfg.Now()
 			r.captureReceivedKnown = true
 		}
@@ -990,6 +1003,11 @@ func (r *Runtime) advanceWatermark(at time.Time) {
 }
 
 func (r *Runtime) resetClocks() {
+	r.clocks = [clockdomain.Count]runtimeClock{}
+	r.runtimeClock = runtimeClock{}
+}
+
+func (r *Runtime) resetSelectedClock() {
 	r.watermarkKnown, r.expiryWatermarkKnown, r.nextExpiryKnown, r.dnsCaptureKnown = false, false, false, false
 	r.captureReceivedKnown, r.dnsCaptureReceivedKnown = false, false
 	r.watermark = time.Time{}
@@ -1004,12 +1022,14 @@ func (r *Runtime) expireIdle(now time.Time) {
 	if r.closed {
 		return
 	}
+	restore := r.selectDomain(clockdomain.Live)
+	defer restore()
 	if r.dnsQueries != nil && r.dnsCaptureReceivedKnown {
 		elapsed := now.Sub(r.dnsCaptureReceived)
 		if elapsed < 0 {
 			elapsed = 0
 		}
-		r.dnsQueries.Advance(r.dnsCaptureWatermark.Add(elapsed))
+		r.dnsQueries.AdvanceDomain(r.domain, r.dnsCaptureWatermark.Add(elapsed))
 	}
 	if !r.captureReceivedKnown {
 		return
@@ -1033,58 +1053,58 @@ func (r *Runtime) expireState(now time.Time, idle bool) {
 		r.expiryWatermark = now
 		r.expiryWatermarkKnown = true
 	}
-	r.inventory.Advance(r.expiryWatermark)
+	if idle {
+		r.inventory.ExpireIdleDomain(r.domain, r.expiryWatermark)
+	} else {
+		r.inventory.AdvanceDomain(r.domain, r.expiryWatermark)
+	}
 	if r.dnsTunneling != nil {
-		r.dnsTunneling.Expire(r.expiryWatermark)
+		r.dnsTunneling.ExpireDomain(r.domain, r.expiryWatermark)
 	}
 	if idle {
-		r.dhcp.ExpireIdle(now)
-		r.ntp.ExpireIdle(now)
+		r.dhcp.ExpireIdleDomain(r.domain, now)
+		r.ntp.ExpireIdleDomain(r.domain, now)
 	} else {
-		r.dhcp.Advance(now)
-		r.ntp.Advance(now)
+		r.dhcp.AdvanceDomain(r.domain, now)
+		r.ntp.AdvanceDomain(r.domain, now)
 	}
 	if r.tcpAssembler != nil {
-		r.tcpAssembler.FlushCloseOlderThan(now.Add(-r.cfg.Connections.IdleTimeout))
+		r.tcpAssembler.FlushCloseOlderThanMatching(now.Add(-r.cfg.Connections.IdleTimeout), r.matchesDomain())
 	}
-	for _, ev := range r.connections.Expire(now) {
+	for _, ev := range r.connections.ExpireDomain(now, r.domain) {
 		r.emitConnection(ev)
 	}
 }
-func (r *Runtime) Expire(now time.Time) {
+func (r *Runtime) Expire(now time.Time) { r.ExpireDomain(now, clockdomain.Live) }
+
+// ExpireDomain advances only the selected local capture clock.
+func (r *Runtime) ExpireDomain(now time.Time, domain clockdomain.Domain) {
+	if !domain.Valid() {
+		return
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	restore := r.selectDomain(domain)
+	defer restore()
 	if !r.closed {
 		r.advanceDNSCaptureClock(now)
 		r.expire(now)
 	}
 }
+
+// EOF finalizes all domains; mixed-source owners must use EOFDomain instead.
 func (r *Runtime) EOF() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.closed {
 		return
 	}
-	if r.tcpAssembler != nil {
-		r.tcpAssembler.FlushAll()
+	for domain := clockdomain.Live; domain < clockdomain.Count; domain++ {
+		restore := r.selectDomain(domain)
+		r.eofSelectedDomain(false)
+		restore()
 	}
-	for _, ev := range r.connections.Close() {
-		r.emitConnection(ev)
-	}
-	if r.dnsTunneling != nil {
-		r.dnsTunneling.Stop()
-	}
-	r.dhcp.Reset()
-	r.ntp.Reset()
-	r.inventory.Reset()
-	if r.dnsQueries != nil {
-		r.dnsQueries.Reset()
-	}
-	r.resetClocks()
-	r.generation++
-	r.httpRequireSYN = false
-	r.dnsRequireSYN = false
-	r.reassemblyRequireSYN = false
+	r.httpRequireSYN, r.dnsRequireSYN, r.reassemblyRequireSYN = false, false, false
 }
 func (r *Runtime) Reset() error {
 	r.mu.Lock()

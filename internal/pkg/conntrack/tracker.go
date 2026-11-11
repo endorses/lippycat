@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/endorses/lippycat/internal/pkg/clockdomain"
 	"github.com/endorses/lippycat/internal/pkg/events"
 	"github.com/endorses/lippycat/internal/pkg/flowid"
 )
@@ -25,6 +26,7 @@ type Config struct {
 
 // Observation is the accounting information available for one IP packet.
 type Observation struct {
+	ClockDomain clockdomain.Domain
 	// TimestampKnown distinguishes explicitly supplied Go-zero from legacy missing time.
 	TimestampKnown        bool
 	Envelope              events.Envelope
@@ -55,6 +57,7 @@ type Stats struct {
 }
 
 type trackerKey struct {
+	ClockDomain    clockdomain.Domain
 	AnalysisScope  string
 	Flow           flowid.Key
 	NodeID         string
@@ -73,6 +76,7 @@ const (
 type flow struct {
 	inventory                          *inventoryProof
 	key                                trackerKey
+	touch                              uint64
 	env                                events.Envelope
 	orig                               events.FlowTuple
 	first, last                        time.Time
@@ -93,6 +97,7 @@ type shard struct {
 type Tracker struct {
 	cfg                              Config
 	seed                             maphash.Seed
+	touches                          atomic.Uint64
 	shards                           []shard
 	depth                            atomic.Int64
 	observations, expired, evictions atomic.Uint64
@@ -128,6 +133,9 @@ func (t *Tracker) ObserveWithInventory(o Observation) ([]events.ConnEvent, *even
 }
 
 func (t *Tracker) observe(o Observation, inventory bool) ([]events.ConnEvent, *events.ConnEvent, error) {
+	if !o.ClockDomain.Valid() {
+		return nil, nil, fmt.Errorf("invalid clock domain")
+	}
 	key, err := flowid.Normalize(o.Envelope.Flow)
 	if err != nil {
 		return nil, nil, err
@@ -136,8 +144,10 @@ func (t *Tracker) observe(o Observation, inventory bool) ([]events.ConnEvent, *e
 	if now.IsZero() && !o.TimestampKnown {
 		now = time.Now()
 	}
+	touch := t.nextTouch()
 	t.observations.Add(1)
 	tk := trackerKeyForEnvelope(key, o.Envelope, o.AnalysisScope)
+	tk.ClockDomain = o.ClockDomain
 	s := t.shardFor(tk)
 	s.Lock()
 	f := s.flows[tk]
@@ -147,6 +157,9 @@ func (t *Tracker) observe(o Observation, inventory bool) ([]events.ConnEvent, *e
 		t.depth.Add(1)
 	} else {
 		f.update(o, now)
+	}
+	if touch > f.touch {
+		f.touch = touch
 	}
 	if f.inventory != nil {
 		f.inventory.requestTimeout = t.cfg.IdleTimeout
@@ -170,6 +183,14 @@ func (t *Tracker) observe(o Observation, inventory bool) ([]events.ConnEvent, *e
 // such as when an application message becomes recognizable only after TCP
 // reassembly. It does not alter packet or byte counters.
 func (t *Tracker) SetService(env events.Envelope, service string, scope ...string) error {
+	return t.SetServiceDomain(env, service, clockdomain.Live, scope...)
+}
+
+// SetServiceDomain updates service within one clock domain.
+func (t *Tracker) SetServiceDomain(env events.Envelope, service string, domain clockdomain.Domain, scope ...string) error {
+	if !domain.Valid() {
+		return fmt.Errorf("invalid clock domain")
+	}
 	if service == "" {
 		return nil
 	}
@@ -178,6 +199,7 @@ func (t *Tracker) SetService(env events.Envelope, service string, scope ...strin
 		return err
 	}
 	tk := trackerKeyForEnvelope(key, env, scope...)
+	tk.ClockDomain = domain
 	s := t.shardFor(tk)
 	s.Lock()
 	if f := s.flows[tk]; f != nil {
@@ -305,11 +327,22 @@ func (f *flow) addHistory(d direction, upper, lower byte) {
 }
 
 func (t *Tracker) Expire(now time.Time) []events.ConnEvent {
+	return t.ExpireDomain(now, clockdomain.Live)
+}
+
+// ExpireDomain ages only one clock domain; aggregate admission remains shared.
+func (t *Tracker) ExpireDomain(now time.Time, domain clockdomain.Domain) []events.ConnEvent {
+	if !domain.Valid() {
+		return nil
+	}
 	var out []events.ConnEvent
 	for i := range t.shards {
 		s := &t.shards[i]
 		s.Lock()
 		for k, f := range s.flows {
+			if k.ClockDomain != domain {
+				continue
+			}
 			timeout := t.cfg.IdleTimeout
 			if f.orig.Protocol == flowid.ProtocolTCP && !f.established {
 				timeout = t.cfg.HalfOpenTimeout
@@ -328,12 +361,24 @@ func (t *Tracker) Expire(now time.Time) []events.ConnEvent {
 }
 
 // Close emits every remaining flow. The tracker is empty when it returns.
-func (t *Tracker) Close() []events.ConnEvent {
+func (t *Tracker) Close() []events.ConnEvent { return t.closeMatching(nil) }
+
+// CloseDomain emits and retires only one domain. Close still retires all domains.
+func (t *Tracker) CloseDomain(domain clockdomain.Domain) []events.ConnEvent {
+	if !domain.Valid() {
+		return nil
+	}
+	return t.closeMatching(&domain)
+}
+func (t *Tracker) closeMatching(domain *clockdomain.Domain) []events.ConnEvent {
 	var out []events.ConnEvent
 	for i := range t.shards {
 		s := &t.shards[i]
 		s.Lock()
 		for k, f := range s.flows {
+			if domain != nil && k.ClockDomain != *domain {
+				continue
+			}
 			out = append(out, f.event())
 			delete(s.flows, k)
 			t.depth.Add(-1)
@@ -392,6 +437,9 @@ func flowTupleLess(a, b events.FlowTuple) bool {
 }
 
 func trackerKeyLess(a, b trackerKey) bool {
+	if a.ClockDomain != b.ClockDomain {
+		return a.ClockDomain < b.ClockDomain
+	}
 	if a.AnalysisScope != b.AnalysisScope {
 		return a.AnalysisScope < b.AnalysisScope
 	}
@@ -479,6 +527,7 @@ func (f *flow) state() string {
 func (t *Tracker) shardFor(k trackerKey) *shard {
 	var h maphash.Hash
 	h.SetSeed(t.seed)
+	h.WriteByte(byte(k.ClockDomain))
 	h.WriteString(k.NodeID)
 	h.WriteString(k.AnalysisScope)
 	h.WriteByte(k.Flow.Protocol)
@@ -493,32 +542,57 @@ func (t *Tracker) shardFor(k trackerKey) *shard {
 	return &t.shards[h.Sum64()%uint64(len(t.shards))]
 }
 
+// nextTouch saturates instead of wrapping logical recency. Once saturated,
+// deterministic key ordering resolves equal ordinals; resource bounds remain
+// enforced and no wall/capture timestamp is compared across clock domains.
+func (t *Tracker) nextTouch() uint64 {
+	for {
+		previous := t.touches.Load()
+		if previous == ^uint64(0) {
+			return previous
+		}
+		if t.touches.CompareAndSwap(previous, previous+1) {
+			return previous + 1
+		}
+	}
+}
+
 func (t *Tracker) evictOldest() (events.ConnEvent, bool) {
-	var candidate trackerKey
-	var candidateTime time.Time
-	found := false
-	var cs *shard
+	type choice struct {
+		key   trackerKey
+		at    time.Time
+		touch uint64
+		shard *shard
+		found bool
+	}
+	var choices [clockdomain.Count]choice
 	for i := range t.shards {
 		s := &t.shards[i]
 		s.Lock()
 		for _, f := range s.flows {
-			if !found || f.last.Before(candidateTime) || (f.last.Equal(candidateTime) && trackerKeyLess(f.key, candidate)) {
-				candidate, candidateTime, found = f.key, f.last, true
-				cs = s
+			c := &choices[f.key.ClockDomain]
+			if !c.found || f.last.Before(c.at) || (f.last.Equal(c.at) && trackerKeyLess(f.key, c.key)) {
+				*c = choice{key: f.key, at: f.last, touch: f.touch, shard: s, found: true}
 			}
 		}
 		s.Unlock()
 	}
-	if !found {
+	var candidate choice
+	for _, c := range choices {
+		if c.found && (!candidate.found || c.touch < candidate.touch || (c.touch == candidate.touch && trackerKeyLess(c.key, candidate.key))) {
+			candidate = c
+		}
+	}
+	if !candidate.found {
 		return events.ConnEvent{}, false
 	}
-	cs.Lock()
-	f, ok := cs.flows[candidate]
+	candidate.shard.Lock()
+	f, ok := candidate.shard.flows[candidate.key]
 	if ok {
-		delete(cs.flows, candidate)
+		delete(candidate.shard.flows, candidate.key)
 		t.depth.Add(-1)
 	}
-	cs.Unlock()
+	candidate.shard.Unlock()
 	if !ok {
 		return t.evictOldest()
 	}

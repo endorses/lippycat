@@ -37,7 +37,7 @@ func (r *Runtime) emitInventory(conn *events.ConnEvent) {
 	if !r.associationValid || conn.AnalysisScope != r.associationValue {
 		scopeID = sha256.Sum256([]byte(conn.AnalysisScope))
 	}
-	derived := r.inventory.ObserveScoped(scopeID, r.expiryWatermark, *conn, inventory.Evidence{
+	derived := r.inventory.ObserveScopedDomain(r.domain, scopeID, r.expiryWatermark, *conn, inventory.Evidence{
 		Host: proof.Host, Service: proof.Service, Responder: proof.Responder, Protocol: proof.Protocol,
 	})
 	for _, event := range derived {

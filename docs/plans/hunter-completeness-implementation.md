@@ -9454,3 +9454,58 @@ was reviewed in every edition. Unrelated event-schema drafts remain unchanged
 and were protected with HEAD overlays. No dependency, default, output schema or
 wire format changed. CUDA execution was unavailable. Task-generated manual
 output/cache and temporary validation files are removed after this batch.
+
+### Shared-owner clock isolation implementation decision
+
+The next increment adds two fixed local expiry domains, live and replay, within
+one runtime and its existing bounded owners. Domain-aware identity, connection,
+DNS, DHCP, NTP and inventory state shares aggregate admission and byte limits.
+TCP retains one pool and page budget, with immutable domain namespaces and
+predicate-scoped expiry/finalization. Wall timers advance only live state;
+explicit replay progress and EOF affect only replay state. Domain selection is
+local provenance, never an incoming wire assertion. Global resource pressure
+remains global; timestamps from different clocks do not determine eviction
+ordering across domains. Existing all-state shutdown remains available.
+
+- [x] Integrate fixed clock domains into the native/runtime observation paths and replay lifecycle.
+- [x] Verify mixed-domain expiry, finalization and aggregate resource limits before updating broader replay completion claims.
+
+
+Shared-owner clock isolation now covers native local observation and default-live
+remote packet analysis. Local provenance selects the domain; a transported field
+cannot opt into replay. Fixed per-domain capture/expiry/readiness state preserves
+known zero and year-zero observations. Reassembly callbacks retain their original
+domain even when global pressure retires another stream. Replay-only EOF closes
+its TCP, connection and correlation owners without resetting live state or its
+receive clock. Legacy all-state EOF keeps its existing identity-cache behavior.
+Aggregate counts, byte ledgers, TCP page pools and inventory scope limits remain
+shared. Cross-domain pressure compares logical recency rather than capture dates;
+within-domain timestamp/tie behavior remains compatible.
+
+Finite LocalSource completion hands its final high-water to analysis only after
+accepted batches drain, including a filtered tail, then finalizes Replay alone.
+An actual file-reader regression deliberately finishes the reader while its
+accepted packet stays queued and verifies ordering plus continued live connection
+accounting. Midstream filtered-only records still have no separate ordered
+processor progress marker: their high-water reaches analysis with the next
+accepted record or final drain. Broad replay/clock and lifecycle rows remain open.
+
+Independent review also corrected inventory idle expiry so elapsed live time
+cannot advance capture-order eligibility, and initialized connection inventory
+proof readiness explicitly for a first known year-zero observation. Tests cover
+year-zero TCP handshake/service proof and DHCP/NTP/DNS exchange proof, delayed
+live inventory evidence, identical tuples in both domains, paused replay during
+live ticks, selective HTTP completion, DNS evidence/correlation isolation and
+shared count/byte refusal. Full affected package race suites pass; focused
+mixed-source, tracker and finite-drain regressions pass three race repeats.
+Initial lifecycle fixture expectations for timezone representation and normalized
+producer identity were corrected before the passing processor race rerun.
+
+`make test build-matrix verify-no-li` passes with the unrelated event-schema drafts
+protected by HEAD overlays. This includes integration and LI tests, supported
+non-CUDA compile-test partitions and vet. CUDA execution remains unavailable.
+`make manual-check manual` passes; all 6,344 current messages are translated in
+Catalan and German, and the changed rendered paragraphs were reviewed in all
+three editions. No dependency, configured default, output schema or wire format
+changed. Two narrow increment tasks are verified: totals are 183 checked and 122
+open. The broader implementation plan remains in progress.

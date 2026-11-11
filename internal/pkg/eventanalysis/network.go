@@ -21,6 +21,7 @@ import (
 type associationScopeKey struct {
 	node, analysisEpoch string
 	generation          uint64
+	domainGeneration    uint64
 	source              reassemblySourceKey
 }
 
@@ -60,7 +61,7 @@ func (r *Runtime) associationScope(source Source, env events.Envelope) string {
 		r.associationDigest = [32]byte{}
 		return ""
 	}
-	key := associationScopeKey{node: env.NodeID, analysisEpoch: r.cfg.AnalysisEpoch, generation: r.generation, source: normalized}
+	key := associationScopeKey{node: env.NodeID, analysisEpoch: r.cfg.AnalysisEpoch, generation: r.generation, domainGeneration: r.domainGeneration[r.domain], source: normalized}
 	if !r.associationValid || key != r.associationKey {
 		encoded := []byte("event-analysis-association-v2\x00")
 		for _, value := range []string{key.node, key.analysisEpoch, encodeSourceNamespace(key.source)} {
@@ -68,6 +69,7 @@ func (r *Runtime) associationScope(source Source, env events.Envelope) string {
 			encoded = append(encoded, value...)
 		}
 		encoded = binary.BigEndian.AppendUint64(encoded, key.generation)
+		encoded = binary.BigEndian.AppendUint64(encoded, key.domainGeneration)
 		privateDigest := sha256.Sum256(encoded)
 		r.associationValue = "event-association-v2:" + hex.EncodeToString(privateDigest[:])
 		r.associationDigest = sha256.Sum256([]byte(r.associationValue))
@@ -99,7 +101,7 @@ func (r *Runtime) observeNetworkDatagram(source Source, env events.Envelope, pac
 		}
 		message.Partial = message.Partial || captureTruncated
 		message.Truncated = message.Truncated || captureTruncated
-		association := r.dhcp.Observe(r.associationScope(source, env), env.Timestamp, message)
+		association := r.dhcp.ObserveDomain(r.domain, r.associationScope(source, env), env.Timestamp, message)
 		env.Partial = env.Partial || message.Partial
 		ev := events.NewDHCPEvent(env)
 		ev.Operation, ev.MessageType, ev.HardwareType = message.Operation, message.MessageType, message.HardwareType
@@ -132,7 +134,7 @@ func (r *Runtime) observeNetworkDatagram(source Source, env events.Envelope, pac
 	}
 	observation.Partial = observation.Partial || captureTruncated
 	observation.Truncated = observation.Truncated || captureTruncated
-	association := r.ntp.Observe(r.associationScope(source, env), netip.AddrPortFrom(env.Flow.SourceAddress, env.Flow.SourcePort), netip.AddrPortFrom(env.Flow.DestinationAddress, env.Flow.DestinationPort), env.Timestamp, &observation)
+	association := r.ntp.ObserveDomain(r.domain, r.associationScope(source, env), netip.AddrPortFrom(env.Flow.SourceAddress, env.Flow.SourcePort), netip.AddrPortFrom(env.Flow.DestinationAddress, env.Flow.DestinationPort), env.Timestamp, &observation)
 	env.Partial = env.Partial || observation.Partial
 	ev := events.NewNTPEvent(env)
 	ev.Version, ev.Mode, ev.LeapIndicator, ev.Stratum = observation.Version, observation.Mode, observation.LeapIndicator, observation.Stratum

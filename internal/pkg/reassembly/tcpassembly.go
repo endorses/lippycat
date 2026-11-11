@@ -1640,13 +1640,22 @@ type FlushOptions struct {
 // Returns the number of connections flushed, and of those, the number closed
 // because of the flush.
 func (a *Assembler) FlushWithOptions(opt FlushOptions) (flushed, closed int) {
+	return a.flushWithOptionsMatching(opt, nil)
+}
+
+// FlushCloseOlderThanMatching ages only matching immutable stream namespaces.
+// A nil predicate matches all. The predicate must not reenter the assembler.
+func (a *Assembler) FlushCloseOlderThanMatching(t time.Time, match func(string) bool) (flushed, closed int) {
+	return a.flushWithOptionsMatching(FlushOptions{T: t, TC: t}, match)
+}
+func (a *Assembler) flushWithOptionsMatching(opt FlushOptions, match func(string) bool) (flushed, closed int) {
 	conns := a.connPool.connections()
 	closes := 0
 	flushes := 0
 	for _, conn := range conns {
 		remove := false
 		conn.mu.Lock()
-		if a.connPool.isRetired(conn) {
+		if a.connPool.isRetired(conn) || (match != nil && !match(conn.key.namespace)) {
 			conn.mu.Unlock()
 			a.connPool.release(conn)
 			continue
@@ -1701,16 +1710,20 @@ func (a *Assembler) flushClose(conn *connection, half *halfconnection, t time.Ti
 // FlushAll flushes all remaining data into all remaining connections and closes
 // those connections. It returns the total number of connections flushed/closed
 // by the call.
-func (a *Assembler) FlushAll() (closed int) {
+func (a *Assembler) FlushAll() (closed int) { return a.FlushAllMatching(nil) }
+
+// FlushAllMatching drains only matching namespaces, sharing the existing page pool.
+// A nil predicate matches all; predicates must not reenter the assembler.
+func (a *Assembler) FlushAllMatching(match func(string) bool) (closed int) {
 	conns := a.connPool.connections()
-	closed = len(conns)
 	for _, conn := range conns {
 		conn.mu.Lock()
-		if a.connPool.isRetired(conn) {
+		if a.connPool.isRetired(conn) || (match != nil && !match(conn.key.namespace)) {
 			conn.mu.Unlock()
 			a.connPool.release(conn)
 			continue
 		}
+		closed++
 		for _, half := range []*halfconnection{&conn.s2c, &conn.c2s} {
 			for !half.closed {
 				a.skipFlush(conn, half)

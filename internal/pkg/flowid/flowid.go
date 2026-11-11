@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/endorses/lippycat/internal/pkg/clockdomain"
 	"github.com/endorses/lippycat/internal/pkg/events"
 )
 
@@ -199,8 +200,13 @@ type Stats struct {
 	Expired   uint64
 }
 
+type cacheKey struct {
+	flow   Key
+	domain clockdomain.Domain
+}
+
 type entry struct {
-	key      Key
+	key      cacheKey
 	identity Identity
 	lastSeen time.Time
 }
@@ -209,7 +215,7 @@ type entry struct {
 type Cache struct {
 	cfg                                       Config
 	mu                                        sync.Mutex
-	entries                                   map[Key]*list.Element
+	entries                                   map[cacheKey]*list.Element
 	lru                                       list.List
 	lookups, hits, misses, evictions, expired atomic.Uint64
 }
@@ -221,7 +227,7 @@ func NewCache(cfg Config) (*Cache, error) {
 	if cfg.IdleTimeout <= 0 {
 		return nil, fmt.Errorf("flow identity idle timeout must be positive")
 	}
-	return &Cache{cfg: cfg, entries: make(map[Key]*list.Element, cfg.MaxEntries)}, nil
+	return &Cache{cfg: cfg, entries: make(map[cacheKey]*list.Element, cfg.MaxEntries)}, nil
 }
 
 // Lookup returns the identity for flow, creating one on a cache miss.
@@ -235,6 +241,14 @@ func (c *Cache) Lookup(flow events.FlowTuple, now time.Time) (Identity, error) {
 // LookupObserved uses an explicitly supplied observation time, including Go-zero.
 // Callers own its monotonic retention high-water; no wall-clock fallback applies.
 func (c *Cache) LookupObserved(flow events.FlowTuple, now time.Time) (Identity, error) {
+	return c.LookupObservedDomain(flow, now, clockdomain.Live)
+}
+
+// LookupObservedDomain isolates clock expiry while sharing global capacity and LRU pressure.
+func (c *Cache) LookupObservedDomain(flow events.FlowTuple, now time.Time, domain clockdomain.Domain) (Identity, error) {
+	if !domain.Valid() {
+		return Identity{}, fmt.Errorf("invalid clock domain")
+	}
 	key, err := Normalize(flow)
 	if err != nil {
 		return Identity{}, err
@@ -242,8 +256,9 @@ func (c *Cache) LookupObserved(flow events.FlowTuple, now time.Time) (Identity, 
 	c.lookups.Add(1)
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.expireLocked(now)
-	if elem, ok := c.entries[key]; ok {
+	c.expireLocked(now, domain)
+	scoped := cacheKey{flow: key, domain: domain}
+	if elem, ok := c.entries[scoped]; ok {
 		item := elem.Value.(*entry)
 		item.lastSeen = now
 		c.lru.MoveToFront(elem)
@@ -257,8 +272,8 @@ func (c *Cache) LookupObserved(flow events.FlowTuple, now time.Time) (Identity, 
 		return Identity{}, fmt.Errorf("generate flow UID: %w", err)
 	}
 	identity := Identity{UID: uid, CommunityID: communityID}
-	elem := c.lru.PushFront(&entry{key: key, identity: identity, lastSeen: now})
-	c.entries[key] = elem
+	elem := c.lru.PushFront(&entry{key: scoped, identity: identity, lastSeen: now})
+	c.entries[scoped] = elem
 	if c.lru.Len() > c.cfg.MaxEntries {
 		c.removeLocked(c.lru.Back())
 		c.evictions.Add(1)
@@ -279,7 +294,12 @@ func (c *Cache) Enrich(env events.Envelope) (events.Envelope, error) {
 // EnrichObserved retains the physical envelope timestamp while using the caller's
 // explicit retention high-water for identity expiry and refresh.
 func (c *Cache) EnrichObserved(env events.Envelope, retentionTime time.Time) (events.Envelope, error) {
-	identity, err := c.LookupObserved(env.Flow, retentionTime)
+	return c.EnrichObservedDomain(env, retentionTime, clockdomain.Live)
+}
+
+// EnrichObservedDomain preserves event time and isolates retention clock ownership.
+func (c *Cache) EnrichObservedDomain(env events.Envelope, retentionTime time.Time, domain clockdomain.Domain) (events.Envelope, error) {
+	identity, err := c.LookupObservedDomain(env.Flow, retentionTime, domain)
 	if err != nil {
 		return env, err
 	}
@@ -287,14 +307,43 @@ func (c *Cache) EnrichObserved(env events.Envelope, retentionTime time.Time) (ev
 	return env, nil
 }
 
-func (c *Cache) expireLocked(now time.Time) {
-	cutoff := now.Add(-c.cfg.IdleTimeout)
-	for elem := c.lru.Back(); elem != nil; elem = c.lru.Back() {
-		if elem.Value.(*entry).lastSeen.After(cutoff) {
-			return
+// ExpireDomain expires only identities governed by the supplied clock.
+func (c *Cache) ExpireDomain(now time.Time, domain clockdomain.Domain) {
+	if !domain.Valid() {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.expireLocked(now, domain)
+}
+
+// CloseDomain retires a clock domain without disturbing its peers.
+func (c *Cache) CloseDomain(domain clockdomain.Domain) {
+	if !domain.Valid() {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for elem := c.lru.Back(); elem != nil; {
+		prev := elem.Prev()
+		if elem.Value.(*entry).key.domain == domain {
+			c.removeLocked(elem)
 		}
-		c.removeLocked(elem)
-		c.expired.Add(1)
+		elem = prev
+	}
+}
+
+func (c *Cache) expireLocked(now time.Time, domain clockdomain.Domain) {
+	cutoff := now.Add(-c.cfg.IdleTimeout)
+	// Other domains and backward observations break any global timestamp ordering.
+	for elem := c.lru.Back(); elem != nil; {
+		prev := elem.Prev()
+		item := elem.Value.(*entry)
+		if item.key.domain == domain && !item.lastSeen.After(cutoff) {
+			c.removeLocked(elem)
+			c.expired.Add(1)
+		}
+		elem = prev
 	}
 }
 

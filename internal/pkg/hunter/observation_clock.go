@@ -4,6 +4,7 @@ package hunter
 
 import (
 	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/clockdomain"
 	"time"
 )
 
@@ -27,12 +28,16 @@ func (h *Hunter) finishEventObservation() {
 	defer h.eventMu.RUnlock()
 	h.advanceCaptureObservation(at)
 	if h.eventRuntime != nil {
-		h.eventRuntime.Expire(at)
+		h.eventRuntime.ExpireDomain(at, clockdomain.Replay)
 	}
 }
 func (h *Hunter) advanceEventObservation(info capture.PacketInfo) {
 	h.advanceCaptureObservation(info.ObservationTime)
 	if info.ObservationTimeKnown && h.eventRuntime != nil {
-		h.eventRuntime.Expire(info.ObservationTime)
+		domain := clockdomain.Live
+		if info.SourcePath != "" || info.Provenance != nil || info.ObservationScope.InputFile() != "" {
+			domain = clockdomain.Replay
+		}
+		h.eventRuntime.ExpireDomain(info.ObservationTime, domain)
 	}
 }

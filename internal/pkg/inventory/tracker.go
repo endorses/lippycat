@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/endorses/lippycat/internal/pkg/clockdomain"
 	"github.com/endorses/lippycat/internal/pkg/eventconfig"
 	"github.com/endorses/lippycat/internal/pkg/events"
 )
@@ -41,6 +42,7 @@ type Stats struct {
 }
 
 type key struct {
+	domain              clockdomain.Domain
 	scope               [32]byte
 	host                netip.Addr
 	port                uint16
@@ -60,6 +62,11 @@ type scopeState struct {
 	head, tail *entry
 }
 
+type inventoryClock struct {
+	watermark, expiry         time.Time
+	captureReady, expiryReady bool
+}
+
 // Tracker serializes access, keeps insertion-ordered global and per-scope lists,
 // and expires against a monotonic capture-time watermark. Suppressed duplicate
 // observations never extend retention. Call Reset at producer session boundaries.
@@ -70,7 +77,7 @@ type Tracker struct {
 	entries    map[key]*entry
 	scopes     map[[32]byte]*scopeState
 	head, tail *entry
-	watermark  time.Time
+	clocks     [clockdomain.Count]inventoryClock
 	stats      Stats
 }
 
@@ -242,24 +249,66 @@ func (t *Tracker) remove(e *entry) {
 	e.previous, e.next, e.scopePrevious, e.scopeNext = nil, nil, nil, nil
 }
 
-func (t *Tracker) advance(at time.Time) {
-	if at.After(t.watermark) {
-		t.watermark = at
+func (t *Tracker) advance(domain clockdomain.Domain, at time.Time) {
+	c := &t.clocks[domain]
+	if !c.captureReady || at.After(c.watermark) {
+		c.watermark, c.captureReady = at, true
 	}
-	cutoff := t.watermark.Add(-t.cfg.Retention)
-	for t.head != nil && !t.head.first.After(cutoff) {
-		t.remove(t.head)
-		t.stats.Expired++
+	t.expireIdle(domain, at)
+}
+func (t *Tracker) expireIdle(domain clockdomain.Domain, at time.Time) {
+	c := &t.clocks[domain]
+	if !c.expiryReady || at.After(c.expiry) {
+		c.expiry, c.expiryReady = at, true
+	}
+	cutoff := c.expiry.Add(-t.cfg.Retention)
+	// The shared FIFO interleaves incomparable domains; stopping at its head
+	// would let one clock hide expired entries belonging to the other.
+	for e := t.head; e != nil; {
+		next := e.next
+		if e.key.domain == domain && !e.first.After(cutoff) {
+			t.remove(e)
+			t.stats.Expired++
+		}
+		e = next
 	}
 }
-
-// Advance expires observations even when unrelated protocols advance capture time.
-func (t *Tracker) Advance(at time.Time) {
+func (t *Tracker) Advance(at time.Time)    { t.AdvanceDomain(clockdomain.Live, at) }
+func (t *Tracker) ExpireIdle(at time.Time) { t.ExpireIdleDomain(clockdomain.Live, at) }
+func (t *Tracker) AdvanceDomain(domain clockdomain.Domain, at time.Time) {
+	if !domain.Valid() {
+		return
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.cfg.Enabled {
-		t.advance(at)
+		t.advance(domain, at)
 	}
+}
+func (t *Tracker) ExpireIdleDomain(domain clockdomain.Domain, at time.Time) {
+	if !domain.Valid() {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.cfg.Enabled {
+		t.expireIdle(domain, at)
+	}
+}
+func (t *Tracker) ResetDomain(domain clockdomain.Domain) {
+	if !domain.Valid() {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for e := t.head; e != nil; {
+		next := e.next
+		if e.key.domain == domain {
+			t.remove(e)
+		}
+		e = next
+	}
+	t.clocks[domain] = inventoryClock{}
 }
 
 func (t *Tracker) admit(k key, at time.Time) bool {
@@ -312,28 +361,43 @@ func (t *Tracker) admit(k key, at time.Time) bool {
 // cannot revive state, even after eviction. Equal timestamps are processed in caller
 // order, with origin host, response host, then service as stable candidate order.
 func (t *Tracker) Observe(scope string, at time.Time, conn events.ConnEvent, evidence Evidence) []events.Event {
-	return t.observe(sha256.Sum256([]byte(scope)), scope != "", at, conn, evidence)
+	return t.observe(clockdomain.Live, sha256.Sum256([]byte(scope)), scope != "", at, conn, evidence, !at.IsZero())
 }
 
 // ObserveScoped accepts the SHA-256 identity of a nonempty analysis scope. It
 // avoids hashing stable producer provenance on every packet; retention and
 // re-emission still run for every observation.
 func (t *Tracker) ObserveScoped(scopeID [32]byte, at time.Time, conn events.ConnEvent, evidence Evidence) []events.Event {
-	return t.observe(scopeID, true, at, conn, evidence)
+	return t.observe(clockdomain.Live, scopeID, true, at, conn, evidence, !at.IsZero())
 }
 
-func (t *Tracker) observe(scopeID [32]byte, qualified bool, at time.Time, conn events.ConnEvent, evidence Evidence) []events.Event {
+// Explicit domain APIs receive a known supplied date, including Go zero.
+func (t *Tracker) ObserveDomain(domain clockdomain.Domain, scope string, at time.Time, conn events.ConnEvent, evidence Evidence) []events.Event {
+	return t.observe(domain, sha256.Sum256([]byte(scope)), scope != "", at, conn, evidence, true)
+}
+func (t *Tracker) ObserveScopedDomain(domain clockdomain.Domain, scopeID [32]byte, at time.Time, conn events.ConnEvent, evidence Evidence) []events.Event {
+	return t.observe(domain, scopeID, true, at, conn, evidence, true)
+}
+func (t *Tracker) observe(domain clockdomain.Domain, scopeID [32]byte, qualified bool, at time.Time, conn events.ConnEvent, evidence Evidence, known bool) []events.Event {
+	if !domain.Valid() {
+		return nil
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if !t.cfg.Enabled {
 		return nil
 	}
-	if at.Before(t.watermark) {
+	if !known {
+		t.stats.Unqualified++
+		return nil
+	}
+	clock := t.clocks[domain]
+	if clock.captureReady && at.Before(clock.watermark) || clock.expiryReady && !at.After(clock.expiry.Add(-t.cfg.Retention)) {
 		t.stats.Late++
 		return nil
 	}
-	t.advance(at)
-	if !qualified || at.IsZero() {
+	t.advance(domain, at)
+	if !qualified {
 		t.stats.Unqualified++
 		return nil
 	}
@@ -346,7 +410,7 @@ func (t *Tracker) observe(scopeID [32]byte, qualified bool, at time.Time, conn e
 	var output []events.Event
 	if hostEvidenceValid(evidence.Host, env.Flow.Protocol) {
 		for _, host := range []netip.Addr{origin, response} {
-			if !t.subject(host) || !t.admit(key{scope: scopeID, host: host}, at) {
+			if !t.subject(host) || !t.admit(key{domain: domain, scope: scopeID, host: host}, at) {
 				continue
 			}
 			event := events.NewKnownHostEvent(env)
@@ -364,7 +428,7 @@ func (t *Tracker) observe(scopeID [32]byte, qualified bool, at time.Time, conn e
 	}
 	observed := responder.IsValid() && (responder.Addr() == origin && responder.Port() == env.Flow.SourcePort || responder.Addr() == response && responder.Port() == env.Flow.DestinationPort)
 	if serviceEvidenceValid(evidence, env.Flow.Protocol, id) && observed && responder.Port() != 0 && t.subject(responder.Addr()) {
-		k := key{scope: scopeID, host: responder.Addr(), port: responder.Port(), transport: env.Flow.Protocol, protocol: id, service: true}
+		k := key{domain: domain, scope: scopeID, host: responder.Addr(), port: responder.Port(), transport: env.Flow.Protocol, protocol: id, service: true}
 		if t.admit(k, at) {
 			event := events.NewKnownServiceEvent(env)
 			event.Host, event.Port, event.Transport, event.Protocol, event.Evidence = responder.Addr(), responder.Port(), env.Flow.Protocol, protocol, evidence.Service
@@ -393,5 +457,5 @@ func (t *Tracker) Reset() {
 	clear(t.entries)
 	clear(t.scopes)
 	t.head, t.tail = nil, nil
-	t.watermark = time.Time{}
+	t.clocks = [clockdomain.Count]inventoryClock{}
 }

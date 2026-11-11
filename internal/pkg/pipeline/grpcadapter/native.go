@@ -51,7 +51,10 @@ func NativeCapturedPacketCarrier(e *pipeline.PacketEnvelope, includeSemanticMeta
 		if !observation.Capture.Timestamp.Equal(e.CaptureTime) || observation.Capture.LinkType != e.LinkType || observation.Capture.CapturedLength != e.CaptureLength || observation.Capture.OriginalLength != e.OriginalLength || !bytes.Equal(observation.Packet, e.Data) {
 			return nil, fmt.Errorf("RADIUS capture metadata differs from packet envelope")
 		}
-		if err := radius.ValidateProvenance(observation); err != nil {
+		if e.Source.PacketProvenance != nil && e.Source.PacketProvenance.Context.TimestampMissing && (observation.Association.Status == radius.AssociationRequest || observation.Association.Status == radius.AssociationUnique) {
+			return nil, fmt.Errorf("native RADIUS association has unavailable capture timestamp")
+		}
+		if err := radius.ValidateNativeProvenance(observation); err != nil {
 			return nil, fmt.Errorf("native RADIUS provenance: %w", err)
 		}
 	}

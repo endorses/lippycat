@@ -6,6 +6,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/endorses/lippycat/internal/pkg/clockdomain"
+
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
@@ -20,13 +22,18 @@ type ObservationMatcher interface {
 // CaptureProcessor owns validation and bounded association for one capture epoch.
 // Process must run before selection, including for nonmatching competitors.
 type CaptureProcessor struct {
-	lastReport time.Time
-	boundary   time.Time
-	now        time.Time
-	mu         sync.Mutex
-	ingress    *Ingress
-	correlator *Correlator
-	matcher    ObservationMatcher
+	lastReport    time.Time
+	boundary      time.Time
+	boundaryKnown bool
+	nowKnown      bool
+	now           time.Time
+	mu            sync.Mutex
+	ingress       *Ingress
+	replayIngress *Ingress
+	domainFailed  [clockdomain.Count]bool
+	correlator    *Correlator
+	matcher       ObservationMatcher
+	newIngress    func(CaptureScope, ...uint16) (*Ingress, error)
 }
 
 func NewCaptureProcessor(scope CaptureScope, ports ...uint16) (*CaptureProcessor, error) {
@@ -45,7 +52,11 @@ func NewCaptureProcessorWithConfig(scope CaptureScope, config CorrelatorConfig, 
 	if err != nil {
 		return nil, err
 	}
-	p := &CaptureProcessor{ingress: ingress}
+	replayIngress, err := NewIngress(scope, ports...)
+	if err != nil {
+		return nil, err
+	}
+	p := &CaptureProcessor{ingress: ingress, replayIngress: replayIngress, newIngress: NewIngress}
 	config.Now = func() time.Time { return p.now }
 	config.EvidenceCurrent = func(ref AttributionReference) bool { return p.matcher != nil && p.matcher.RADIUSEvidenceCurrent(ref) }
 	p.correlator, err = NewCorrelator(config)
@@ -56,11 +67,29 @@ func NewCaptureProcessorWithConfig(scope CaptureScope, config CorrelatorConfig, 
 }
 
 func (p *CaptureProcessor) Process(packet gopacket.Packet, linkType layers.LinkType, sourceID string, matcher ObservationMatcher) *Observation {
-	if p == nil || packet == nil {
+	return p.processDomain(clockdomain.Live, packet, linkType, sourceID, matcher, false, true)
+}
+
+// ProcessDomain accepts an explicitly known packet timestamp, including Go-zero.
+// Source progress may be supplied separately with AdvanceDomain before selection.
+func (p *CaptureProcessor) ProcessDomain(domain clockdomain.Domain, packet gopacket.Packet, linkType layers.LinkType, sourceID string, matcher ObservationMatcher) *Observation {
+	return p.processDomain(domain, packet, linkType, sourceID, matcher, true, true)
+}
+
+// ProcessUnclockedDomain preserves direct selection but prevents an untimed
+// packet from seeding or inheriting transaction authority.
+func (p *CaptureProcessor) ProcessUnclockedDomain(domain clockdomain.Domain, packet gopacket.Packet, linkType layers.LinkType, sourceID string, matcher ObservationMatcher) *Observation {
+	return p.processDomain(domain, packet, linkType, sourceID, matcher, true, false)
+}
+func (p *CaptureProcessor) processDomain(domain clockdomain.Domain, packet gopacket.Packet, linkType layers.LinkType, sourceID string, matcher ObservationMatcher, explicit, known bool) *Observation {
+	if p == nil || packet == nil || !domain.Valid() {
 		return nil
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.domainFailed[domain] {
+		return nil
+	}
 	if !captureCandidate(packet, p.ingress.ports) {
 		return nil
 	}
@@ -72,15 +101,23 @@ func (p *CaptureProcessor) Process(packet gopacket.Packet, linkType layers.LinkT
 	}()
 	p.matcher = matcher
 	defer func() { p.matcher = nil }()
-	observation, _, err := p.ingress.Observe(packet.Data(), linkType, packet.Metadata().CaptureInfo)
+	ingress := p.ingress
+	if domain == clockdomain.Replay {
+		ingress = p.replayIngress
+	}
+	observation, _, err := ingress.Observe(packet.Data(), linkType, packet.Metadata().CaptureInfo)
 	if err != nil {
 		return nil
 	}
-	if packet.Metadata().Timestamp.After(p.now) {
-		p.now = packet.Metadata().Timestamp
-	}
-	if p.now.IsZero() {
-		p.now = time.Now()
+	at := packet.Metadata().Timestamp
+	if !explicit {
+		if !p.nowKnown || at.After(p.now) {
+			p.now, p.nowKnown = at, true
+		}
+		if p.now.IsZero() {
+			p.now = time.Now()
+		}
+		at = p.now
 	}
 	if sourceID == "" {
 		sourceID = observation.Scope.SourceID
@@ -92,11 +129,14 @@ func (p *CaptureProcessor) Process(packet gopacket.Packet, linkType layers.LinkT
 	if matcher != nil {
 		_, _, observation.Direct = matcher.MatchRADIUSObservation(observation)
 	}
-	if !p.boundary.IsZero() && !observation.Capture.Timestamp.After(p.boundary) {
+	if domain == clockdomain.Live && p.boundaryKnown && !observation.Capture.Timestamp.After(p.boundary) {
 		observation.Association.Status = AssociationMissing
 		return observation
 	}
-	return p.correlator.Process(observation)
+	if !known {
+		return p.correlator.ProcessUnclockedDomain(domain, observation)
+	}
+	return p.correlator.ProcessDomain(domain, observation, at)
 }
 
 func (p *CaptureProcessor) Close() {
@@ -112,7 +152,7 @@ func (p *CaptureProcessor) Close() {
 func (p *CaptureProcessor) Stats() (ValidationStats, CorrelatorStats) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.ingress.Snapshot(), p.correlator.Stats()
+	return addValidationStats(p.ingress.Snapshot(), p.replayIngress.Snapshot()), p.correlator.Stats()
 }
 
 // AdvanceBoundary starts a fresh epoch after a live capture configuration change.
@@ -124,21 +164,19 @@ func (p *CaptureProcessor) AdvanceBoundary(boundary time.Time) error {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if !boundary.After(p.boundary) {
+	if p.boundaryKnown && !boundary.After(p.boundary) {
 		return nil
 	}
-	ingress, err := NewIngress(p.ingress.Scope(), p.ingress.ports...)
+	ingress, err := p.newIngress(p.ingress.Scope(), p.ingress.ports...)
 	if err != nil {
-		p.correlator.Close()
-		return err
+		p.correlator.ResetDomain(clockdomain.Live)
+		p.domainFailed[clockdomain.Live] = true
+		return fmt.Errorf("rotate RADIUS live capture epoch: %w", err)
 	}
 	p.logStats()
-	p.correlator.Close()
-	correlator, err := NewCorrelator(p.correlator.config)
-	if err != nil {
-		return err
-	}
-	p.ingress, p.correlator, p.boundary = ingress, correlator, boundary
+	p.correlator.ResetDomainStats(clockdomain.Live)
+	p.ingress, p.boundary, p.boundaryKnown = ingress, boundary, true
+	p.domainFailed[clockdomain.Live] = false
 	p.lastReport = time.Time{}
 	return nil
 }
@@ -179,17 +217,23 @@ func IsCaptureCandidate(packet gopacket.Packet, ports ...uint16) bool {
 
 // logStats exposes epoch-local counters at shutdown and capture-boundary rotation.
 func (p *CaptureProcessor) logStats() {
-	v, c := p.ingress.Snapshot(), p.correlator.Stats()
-	if v == (ValidationStats{}) {
-		return
+	for domain := clockdomain.Live; domain < clockdomain.Count; domain++ {
+		ingress, name := p.ingress, "live"
+		if domain == clockdomain.Replay {
+			ingress, name = p.replayIngress, "replay"
+		}
+		v, c := ingress.Snapshot(), p.correlator.DomainStats(domain)
+		if v == (ValidationStats{}) {
+			continue
+		}
+		scope := ingress.Scope()
+		logger.Info("RADIUS capture counters", "clock_domain", name, "scope", scope.OperatorScope, "epoch", fmt.Sprintf("%x", scope.Epoch), "origin", scope.OriginNodeID, "source", scope.SourceID,
+			"valid", v.Valid, "malformed", v.Malformed, "fragmented", v.Fragmented, "unsupported", v.Unsupported,
+			"requests", c.Requests, "matched_requests", c.MatchedRequests, "correlated_responses", c.Unique,
+			"unmatched_responses", c.Missing, "ambiguous_responses", c.Ambiguous, "expired_responses", c.Expired,
+			"incompatible_responses", c.Incompatible, "capacity_suppressed_responses", c.CapacitySuppressed,
+			"stale_references", c.StaleReferences, "state_exhaustion", c.CapacityLosses)
 	}
-	scope := p.ingress.Scope()
-	logger.Info("RADIUS capture counters", "scope", scope.OperatorScope, "epoch", fmt.Sprintf("%x", scope.Epoch), "origin", scope.OriginNodeID, "source", scope.SourceID,
-		"valid", v.Valid, "malformed", v.Malformed, "fragmented", v.Fragmented, "unsupported", v.Unsupported,
-		"requests", c.Requests, "matched_requests", c.MatchedRequests, "correlated_responses", c.Unique,
-		"unmatched_responses", c.Missing, "ambiguous_responses", c.Ambiguous, "expired_responses", c.Expired,
-		"incompatible_responses", c.Incompatible, "capacity_suppressed_responses", c.CapacitySuppressed,
-		"stale_references", c.StaleReferences, "state_exhaustion", c.CapacityLosses)
 }
 
 // CombineMatchers preserves independent ordinary and task attribution groups.
@@ -212,4 +256,51 @@ func (m combinedMatcher) MatchRADIUSObservation(o *Observation) (bool, []string,
 }
 func (m combinedMatcher) RADIUSEvidenceCurrent(r AttributionReference) bool {
 	return m.a.RADIUSEvidenceCurrent(r) || m.b.RADIUSEvidenceCurrent(r)
+}
+
+// AdvanceDomain advances a source clock independently of protocol selection.
+func (p *CaptureProcessor) AdvanceDomain(domain clockdomain.Domain, at time.Time) {
+	if p == nil || !domain.Valid() {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.correlator.AdvanceDomain(domain, at)
+}
+
+// ResetDomain retires correlation state after its accepted source prefix drains.
+func (p *CaptureProcessor) ResetDomain(domain clockdomain.Domain) error {
+	if p == nil {
+		return nil
+	}
+	if !domain.Valid() {
+		return fmt.Errorf("invalid RADIUS clock domain")
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.logStats()
+	// Detach old authority before an epoch allocation can fail. A failed domain
+	// remains closed to observations until a successful reset establishes it anew.
+	p.correlator.ResetDomainStats(domain)
+	p.domainFailed[domain] = true
+	ingress := p.ingress
+	if domain == clockdomain.Replay {
+		ingress = p.replayIngress
+	}
+	replacement, err := p.newIngress(ingress.Scope(), ingress.ports...)
+	if err != nil {
+		return fmt.Errorf("rotate RADIUS clock domain epoch: %w", err)
+	}
+	if domain == clockdomain.Live {
+		p.ingress = replacement
+		p.nowKnown, p.boundaryKnown = false, false
+	} else {
+		p.replayIngress = replacement
+	}
+	p.domainFailed[domain] = false
+	return nil
+}
+
+func addValidationStats(a, b ValidationStats) ValidationStats {
+	return ValidationStats{Valid: a.Valid + b.Valid, Fragmented: a.Fragmented + b.Fragmented, Malformed: a.Malformed + b.Malformed, Unsupported: a.Unsupported + b.Unsupported}
 }

@@ -6,7 +6,9 @@ import (
 	"fmt"
 
 	"github.com/endorses/lippycat/api/gen/data"
+	"github.com/endorses/lippycat/internal/pkg/clockdomain"
 	"github.com/endorses/lippycat/internal/pkg/logger"
+	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
 	"github.com/endorses/lippycat/internal/pkg/processor/source"
 	"github.com/endorses/lippycat/internal/pkg/radius"
@@ -21,6 +23,13 @@ func (p *Processor) normalizeNativeRADIUS(batch *source.PacketBatch, packets []*
 	defer p.radiusMu.Unlock()
 	for i, packet := range packets {
 		envelope := batch.Envelopes[i]
+		domain := clockdomain.Live
+		if envelope.Source.Kind == pipeline.SourcePCAPReplay {
+			domain = clockdomain.Replay
+		}
+		if p.radiusCapture != nil && envelope.Source.ObservationTimeKnown {
+			p.radiusCapture.AdvanceDomain(domain, envelope.Source.ObservationTime)
+		}
 		observation := envelope.RADIUS
 		claimed := observation != nil || envelope.RADIUSValidationError != nil
 		if observation == nil {
@@ -32,7 +41,17 @@ func (p *Processor) normalizeNativeRADIUS(batch *source.PacketBatch, packets []*
 					continue
 				}
 			}
-			observation = p.radiusCapture.Process(envelope.Packet(), envelope.LinkType, fmt.Sprintf("%d:%s:%d:%d:%s", len(batch.SourceID), batch.SourceID, envelope.Source.InterfaceIndex, len(envelope.Source.InterfaceName), envelope.Source.InterfaceName), nil)
+			if envelope.Source.ObservationTimeKnown {
+				p.radiusCapture.AdvanceDomain(domain, envelope.Source.ObservationTime)
+			}
+			sourceID := fmt.Sprintf("%d:%s:%d:%d:%s", len(batch.SourceID), batch.SourceID, envelope.Source.InterfaceIndex, len(envelope.Source.InterfaceName), envelope.Source.InterfaceName)
+			if envelope.Source.PacketProvenance != nil && envelope.Source.PacketProvenance.Context.TimestampMissing {
+				observation = p.radiusCapture.ProcessUnclockedDomain(domain, envelope.Packet(), envelope.LinkType, sourceID, nil)
+			} else if domain == clockdomain.Live && envelope.CaptureTime.IsZero() && !envelope.Source.ObservationTimeKnown {
+				observation = p.radiusCapture.Process(envelope.Packet(), envelope.LinkType, sourceID, nil)
+			} else {
+				observation = p.radiusCapture.ProcessDomain(domain, envelope.Packet(), envelope.LinkType, sourceID, nil)
+			}
 		}
 		if observation != nil || claimed {
 			packet.MatchedFilterIds, packet.DirectMatchedFilterIds, packet.InheritedMatchedFilterIds = nil, nil, nil

@@ -9509,3 +9509,80 @@ Catalan and German, and the changed rendered paragraphs were reviewed in all
 three editions. No dependency, configured default, output schema or wire format
 changed. Two narrow increment tasks are verified: totals are 183 checked and 122
 open. The broader implementation plan remains in progress.
+
+
+### RADIUS and native SMTP capture-clock follow-through
+
+RADIUS correlation and native hunter SMTP retain one shared bounded owner each.
+Add explicit clock availability and fixed live/replay RADIUS domains, preserving
+aggregate candidate/suppression/byte limits, direct criteria and independent
+current-authorization checks. Shared RADIUS state loss must quarantine every
+affected clock using that clock's own progress, including an unknown clock that
+has not yet acquired a high-water. Untimed records may validate and match direct
+criteria but cannot seed or inherit a timed request; competing unknown or stale
+requests conservatively fence association. Native known-zero times stay exact;
+wire request-first-seen remains limited by its existing nanosecond/sentinel axis.
+
+SMTP uses supplied effective replay high-water for retention while keeping raw
+original packet bytes, physical timestamps and generation evidence unchanged.
+Final excluded source progress is applied after raw ingress drains and before
+native finalization. The asynchronous cross-owner midstream progress marker
+remains separate work: it requires parser/injection barriers rather than a
+reader callback that could age an older queued message early.
+
+- [x] Wire fixed RADIUS domains, known-time/unclocked input and selective replay finalization through actual local, hunter and processor normalization paths.
+- [x] Qualify shared RADIUS capacity/quarantine, interleaved live/replay association, native timestamp validation and checked request-time wire bounds.
+- [x] Use effective replay progress and explicit clock readiness in native SMTP retention, preserving original provenance and ordered finalization.
+
+
+RADIUS now has two fixed expiry domains and independent ingress epochs within
+one correlator. Explicit known-zero/year-zero observations remain exact; untimed
+native input and absent wire timestamps validate/direct-match without timed
+association authority. Unknown or backward competitors install bounded guards.
+State-loss quarantine anchors separately to each affected domain, including one
+whose clock is not known yet. Candidate/suppression/byte gauges remain aggregate;
+per-domain cumulative counters reset with their ingress epoch and snapshots sum
+them once. Logs identify the correct clock domain and epoch. A failed live epoch
+allocation disables only Live; Replay survives and a later retry can recover.
+
+Actual source and hunter paths advance RADIUS progress before demand/protocol
+selection. Central normalization selects domain from native provenance, including
+packet-only operation without event sinks. After accepted local batches drain,
+final excluded progress precedes Replay-only correlation retirement/epoch rotation,
+independently of optional event runtime existence. Current authorization checks,
+transaction defaults and the existing wire profile remain unchanged.
+
+Native provenance validation distinguishes known zero from unavailable physical
+time; asserted request claims cannot replace a missing native/wire timestamp.
+Request-first-seen gets its own checked transport conversion: an in-range response
+cannot wrap a request timestamp from outside the signed-nanosecond range, and the
+wire zero sentinel remains unavailable. Final analyzer annotation refresh retains
+the exact native RADIUS sidecar rather than re-importing a narrowed carrier.
+Actual packet-subscriber tests cross the signed-wire lower bound with a valid
+request/response pair, preserving native analysis while refusing unsupported
+projection. In-range packet output remains functional. Interleaved packet-only
+and packet-plus-event paths, selective EOF, unknown competitors and known-zero
+native observations pass processor race regressions three times.
+
+SMTP now selects effective replay high-water explicitly, without initializing
+pre-year-one input from a zero sentinel or sampling the live clock for replay.
+Its private native expiry sidecar uses retention time while stored originals and
+creation evidence preserve physical timestamps. Explicit physical-knownness keeps
+known zero/year-zero SYN-ACKs from bypassing failed-generation freshness checks;
+truly unavailable time retains its existing behavior. Final excluded raw progress
+runs before native EOF. An actual reliable hunter/file test proves stale mail
+expires from an excluded tail and incomplete DATA cannot create selected output.
+Live diagnostics and aggregate mail reservations retain their existing behavior.
+
+Full affected RADIUS/email/capture/native-adapter/processor/source/hunter/forwarding
+race suites pass, alongside focused clock/freshness/boundary/output regressions
+with three race repeats. `make test build-matrix verify-no-li` passes, including
+integration/LI suites, supported non-CUDA binaries, compile-test partitions and
+vet. CUDA execution remains unavailable. `make manual-check manual` passes with
+all 6,347 current messages translated in Catalan and German; rendered RADIUS and
+SMTP paragraphs were reviewed in all editions. The manual's previous hyphenated
+line-wrap mismatch was corrected so its existing translation remains current.
+Three narrow increment tasks are checked: totals are 186 checked and 122 open.
+Broad identity, clock, accounting and asynchronous filtered-progress work remains
+open; no duplicated resource allowances, new wire fields or dependencies were
+introduced. Unrelated event-schema drafts remain protected and unchanged.

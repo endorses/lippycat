@@ -26491,21 +26491,8 @@ msgid "`total_bytes`"
 msgstr "`total_bytes`"
 
 #: src/part5-advanced/radius.md:176
-msgid ""
-"Invalid ranges and incompatible profile/target combinations fail "
-"configuration; limits are not silently clamped. Retransmissions do not "
-"extend the request lifetime. Capacity losses retain quiet guards; if "
-"necessary guard state cannot fit, inheritance stops globally until a full "
-"quiet period. Direct matching and independently selected outputs remain "
-"available."
-msgstr ""
-"Els intervals invàlids i les combinacions incompatibles de perfil/objectiu "
-"fan fallar la configuració; els límits no s'ajusten silenciosament. Les "
-"retransmissions no allarguen el cicle de vida de la petició. Les pèrdues de "
-"capacitat conserven proteccions de silenci; si l'estat de protecció "
-"necessari no hi cap, l'herència s'atura globalment fins que transcorri tot "
-"un període de silenci. La coincidència directa i les sortides seleccionades "
-"independentment continuen disponibles."
+msgid "Invalid ranges and incompatible profile/target combinations fail configuration; limits are not silently clamped. Retransmissions do not extend the request lifetime. Capacity losses retain quiet guards; if necessary guard state cannot fit, inheritance stops for every affected clock until that clock completes a full quiet period. Direct matching and independently selected outputs remain available."
+msgstr "Les combinacions de rangs i perfils/objectius no vàlides fan fallar la configuració; els límits no s’ajusten silenciosament. Les retransmissions no allarguen la vida de la petició. Les pèrdues de capacitat mantenen períodes de guarda; si l’estat de guarda necessari no hi cap, l’herència s’atura per a cada rellotge afectat fins que aquest completa un període de silenci sencer. La coincidència directa i les sortides seleccionades independentment continuen disponibles."
 
 #: src/part5-advanced/radius.md:203
 msgid "NatParas, line mappings, and X1 targets"
@@ -42206,3 +42193,18 @@ msgstr "L’anàlisi local nativa conserva les marques de temps de captura abans
 #: src/part5-advanced/structured-protocol-logs.md
 msgid "The shared event-analysis runtime keeps separate live and replay expiry clocks within its existing resource limits. Live idle timers cannot age replay evidence; replay progress and EOF leave live state intact. Identity, connection, DNS, DHCP, NTP, inventory and TCP state share aggregate capacities and byte budgets. Finite local replay applies its final capture high-water after accepted batches drain, including an excluded tail, then finalizes replay state. Between accepted batches, processor analysis receives no separate progress for filtered-only records; the next accepted batch or final drain applies that progress. This does not change packet selection, transport timestamps or authorization expiry."
 msgstr "El motor compartit d’anàlisi d’esdeveniments manté rellotges de caducitat separats per al trànsit en directe i la reproducció, dins dels límits de recursos existents. Els temporitzadors d’inactivitat en directe no poden fer caducar evidències de reproducció; el progrés i el final de la reproducció mantenen intacte l’estat en directe. L’estat d’identitat, connexions, DNS, DHCP, NTP, inventari i TCP comparteix les capacitats agregades i els pressupostos de bytes. La reproducció local finita aplica el màxim temporal final de captura després de processar els lots acceptats, incloent-hi una cua exclosa, i després finalitza l’estat de reproducció. Entre lots acceptats, l’anàlisi del processador no rep cap progrés separat dels registres filtrats; el lot acceptat següent o el buidatge final aplica aquest progrés. Això no canvia la selecció de paquets, les marques de temps del transport ni la caducitat de les autoritzacions."
+
+
+#: src/part5-advanced/radius.md
+msgid "RADIUS capture association keeps separate clocks and ingress epochs for live traffic and local replay. Candidate, suppression and byte limits remain shared. Known zero and pre-year-one capture times stay exact locally. Untimed records, absent wire timestamps and backward native observations cannot seed or inherit a timed request; competing observations fence ambiguous ownership. Direct matching remains available. Source high-water progress ages replay without wall-time cleanup. Final local replay progress applies after accepted batches drain, then only replay state is retired. Live epoch replacement resets its counters and state while preserving replay; an epoch allocation failure disables only the affected domain. Counter logs identify `clock_domain` and epoch; snapshot counters sum current domain epochs and shared gauges appear once. Authorization expiry and current predicate checks remain independent."
+msgstr "L’associació de captura RADIUS manté rellotges i èpoques d’entrada separats per al trànsit en directe i la reproducció local. Els límits de candidats, supressió i bytes continuen compartits. Els temps de captura zero coneguts i anteriors a l’any u es conserven exactament en local. Els registres sense temps, les marques de temps absents al transport i les observacions natives que retrocedeixen no poden iniciar una petició amb temps ni heretar-la; les observacions competidores bloquegen la propietat ambigua. La coincidència directa continua disponible. El progrés del màxim temporal de la font fa caducar la reproducció sense neteja segons el rellotge real. El progrés final de la reproducció local s’aplica després de processar els lots acceptats i després es retira només l’estat de reproducció. La substitució de l’època en directe reinicia els seus comptadors i estat mentre conserva la reproducció; un error d’assignació d’època desactiva només el domini afectat. Els registres de comptadors identifiquen `clock_domain` i l’època; els comptadors de les instantànies sumen les èpoques actuals dels dominis i els indicadors compartits apareixen una sola vegada. La caducitat de les autoritzacions i les comprovacions dels predicats actuals continuen independents."
+
+
+#: src/part5-advanced/radius.md
+msgid "RADIUS request-first-seen has its own checked wire timestamp. An in-range response timestamp cannot make an out-of-range request timestamp representable. Native analysis preserves those exact values; packet transport rejects unsupported request times, including Unix epoch zero because the existing wire field uses zero for unavailable time. No timestamp is wrapped or substituted."
+msgstr "El primer temps observat de la petició RADIUS té la seva pròpia marca de temps de transport comprovada. Una marca de temps de resposta dins del rang no fa representable una marca de temps de petició fora del rang. L’anàlisi nativa conserva aquests valors exactes; el transport de paquets rebutja temps de petició no admesos, incloent-hi el zero de l’època Unix perquè el camp de transport existent fa servir zero per indicar temps no disponible. Cap marca de temps es desborda ni se substitueix."
+
+
+#: src/part3-distributed/hunt.md
+msgid "Native SMTP retention follows the supplied effective replay high-water, including known Go-zero and pre-year-one times. The private TCP expiry clock uses that retention time while forwarding keeps original bytes and physical timestamps. A known zero timestamp cannot bypass failed-generation freshness checks. Paused replay does not age from wall-clock cleanup. After raw input drains, the final valid high-water, including an excluded tail, expires stale mail before native EOF finalization; progress never manufactures a completed message or selection authority."
+msgstr "La retenció SMTP nativa segueix el màxim temporal efectiu de reproducció subministrat, incloent-hi el valor zero de Go conegut i els temps anteriors a l’any u. El rellotge privat de caducitat TCP fa servir aquest temps de retenció mentre el reenviament conserva els bytes originals i les marques de temps físiques. Una marca de temps zero coneguda no pot eludir les comprovacions d’antiguitat de generacions fallides. La reproducció pausada no caduca per la neteja segons el rellotge real. Després de buidar l’entrada sense processar, el màxim temporal vàlid final, incloent-hi una cua exclosa, fa caducar el correu obsolet abans de la finalització nativa de final de fitxer; el progrés mai no fabrica un missatge complet ni autoritat de selecció."

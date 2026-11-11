@@ -25249,21 +25249,8 @@ msgid "`total_bytes`"
 msgstr "`total_bytes`"
 
 #: src/part5-advanced/radius.md:176
-msgid ""
-"Invalid ranges and incompatible profile/target combinations fail "
-"configuration; limits are not silently clamped. Retransmissions do not "
-"extend the request lifetime. Capacity losses retain quiet guards; if "
-"necessary guard state cannot fit, inheritance stops globally until a full "
-"quiet period. Direct matching and independently selected outputs remain "
-"available."
-msgstr ""
-"Ungültige Bereiche und inkompatible Profil-/Zielkombinationen führen zu "
-"Konfigurationsfehlern; Grenzen werden nicht stillschweigend angepasst. "
-"Erneute Übertragungen verlängern die Anfragelebensdauer nicht. "
-"Kapazitätsverluste behalten Ruhezeitschutz; passt notwendiger Schutzzustand "
-"nicht mehr, stoppt die Vererbung global bis zum Ablauf einer vollständigen "
-"Ruhezeit. Direkter Abgleich und unabhängig ausgewählte Ausgaben bleiben "
-"verfügbar."
+msgid "Invalid ranges and incompatible profile/target combinations fail configuration; limits are not silently clamped. Retransmissions do not extend the request lifetime. Capacity losses retain quiet guards; if necessary guard state cannot fit, inheritance stops for every affected clock until that clock completes a full quiet period. Direct matching and independently selected outputs remain available."
+msgstr "Ungültige Bereiche und unvereinbare Profil-/Zielkombinationen lassen die Konfiguration fehlschlagen; Grenzen werden nicht stillschweigend angepasst. Wiederholungen verlängern die Lebensdauer einer Anfrage nicht. Kapazitätsverluste hinterlassen Ruhezeit-Sperren; reicht der Platz für erforderliche Sperrzustände nicht aus, stoppt die Vererbung für jede betroffene Uhr, bis diese eine vollständige Ruhezeit durchlaufen hat. Direkte Treffer und unabhängig ausgewählte Ausgaben bleiben verfügbar."
 
 #: src/part5-advanced/radius.md:203
 msgid "NatParas, line mappings, and X1 targets"
@@ -42367,3 +42354,18 @@ msgstr "Die native lokale Analyse bewahrt Erfassungszeitstempel vor der Transpor
 #: src/part5-advanced/structured-protocol-logs.md
 msgid "The shared event-analysis runtime keeps separate live and replay expiry clocks within its existing resource limits. Live idle timers cannot age replay evidence; replay progress and EOF leave live state intact. Identity, connection, DNS, DHCP, NTP, inventory and TCP state share aggregate capacities and byte budgets. Finite local replay applies its final capture high-water after accepted batches drain, including an excluded tail, then finalizes replay state. Between accepted batches, processor analysis receives no separate progress for filtered-only records; the next accepted batch or final drain applies that progress. This does not change packet selection, transport timestamps or authorization expiry."
 msgstr "Die gemeinsame Ereignisanalyse führt getrennte Ablaufuhren für Live-Verkehr und Wiedergabe innerhalb der bestehenden Ressourcengrenzen. Live-Inaktivitätstimer können Wiedergabebelege nicht verfallen lassen; Wiedergabefortschritt und Dateiende lassen den Live-Zustand unverändert. Identitäts-, Verbindungs-, DNS-, DHCP-, NTP-, Inventar- und TCP-Zustände teilen sich die Gesamtkapazitäten und Bytebudgets. Eine endliche lokale Wiedergabe wendet den abschließenden Erfassungszeit-Höchststand nach der Verarbeitung akzeptierter Stapel an, einschließlich eines ausgeschlossenen Endabschnitts, und schließt anschließend den Wiedergabezustand ab. Zwischen akzeptierten Stapeln erhält die Prozessoranalyse keinen gesonderten Fortschritt für ausschließlich ausgefilterte Datensätze; der nächste akzeptierte Stapel oder die abschließende Leerung übernimmt diesen Fortschritt. Paketauswahl, Transportzeitstempel und der Ablauf von Berechtigungen ändern sich dadurch nicht."
+
+
+#: src/part5-advanced/radius.md
+msgid "RADIUS capture association keeps separate clocks and ingress epochs for live traffic and local replay. Candidate, suppression and byte limits remain shared. Known zero and pre-year-one capture times stay exact locally. Untimed records, absent wire timestamps and backward native observations cannot seed or inherit a timed request; competing observations fence ambiguous ownership. Direct matching remains available. Source high-water progress ages replay without wall-time cleanup. Final local replay progress applies after accepted batches drain, then only replay state is retired. Live epoch replacement resets its counters and state while preserving replay; an epoch allocation failure disables only the affected domain. Counter logs identify `clock_domain` and epoch; snapshot counters sum current domain epochs and shared gauges appear once. Authorization expiry and current predicate checks remain independent."
+msgstr "Die RADIUS-Erfassungszuordnung führt getrennte Uhren und Eingangsepochen für Live-Verkehr und lokale Wiedergabe. Kandidaten-, Unterdrückungs- und Bytegrenzen bleiben gemeinsam. Bekannte Nullzeitpunkte und Erfassungszeiten vor dem Jahr eins bleiben lokal exakt. Datensätze ohne Zeitangabe, fehlende Transportzeitstempel und rückläufige native Beobachtungen können keine zeitlich bestimmte Anfrage anlegen oder erben; konkurrierende Beobachtungen sperren mehrdeutige Zuordnungen. Direkte Treffer bleiben verfügbar. Der Zeit-Höchststand der Quelle lässt Wiedergabezustände ohne Bereinigung anhand der Echtzeituhr verfallen. Der abschließende lokale Wiedergabefortschritt wird nach der Verarbeitung akzeptierter Stapel angewendet; anschließend wird nur der Wiedergabezustand entfernt. Ein Austausch der Live-Epoche setzt deren Zähler und Zustand zurück und bewahrt die Wiedergabe; ein Fehler bei der Epochenzuweisung deaktiviert nur die betroffene Domäne. Zählerprotokolle nennen `clock_domain` und Epoche; Momentaufnahmen summieren die aktuellen Domänenepochen und führen gemeinsame Zustandsgrößen einmal auf. Der Ablauf von Berechtigungen und die Prüfung aktueller Prädikate bleiben unabhängig."
+
+
+#: src/part5-advanced/radius.md
+msgid "RADIUS request-first-seen has its own checked wire timestamp. An in-range response timestamp cannot make an out-of-range request timestamp representable. Native analysis preserves those exact values; packet transport rejects unsupported request times, including Unix epoch zero because the existing wire field uses zero for unavailable time. No timestamp is wrapped or substituted."
+msgstr "Der erste Beobachtungszeitpunkt einer RADIUS-Anfrage hat einen eigenen geprüften Transportzeitstempel. Ein Antwortzeitstempel innerhalb des Bereichs macht einen Anfragezeitstempel außerhalb des Bereichs nicht darstellbar. Die native Analyse bewahrt diese exakten Werte; der Pakettransport lehnt nicht unterstützte Anfragezeiten ab, einschließlich des Nullpunkts der Unix-Epoche, weil das bestehende Transportfeld null für eine nicht verfügbare Zeit verwendet. Kein Zeitstempel läuft über oder wird ersetzt."
+
+
+#: src/part3-distributed/hunt.md
+msgid "Native SMTP retention follows the supplied effective replay high-water, including known Go-zero and pre-year-one times. The private TCP expiry clock uses that retention time while forwarding keeps original bytes and physical timestamps. A known zero timestamp cannot bypass failed-generation freshness checks. Paused replay does not age from wall-clock cleanup. After raw input drains, the final valid high-water, including an excluded tail, expires stale mail before native EOF finalization; progress never manufactures a completed message or selection authority."
+msgstr "Die native SMTP-Aufbewahrung folgt dem übergebenen effektiven Wiedergabezeit-Höchststand, einschließlich bekannter Go-Nullwerte und Zeiten vor dem Jahr eins. Die private TCP-Ablaufuhr verwendet diese Aufbewahrungszeit, während die Weiterleitung Originalbytes und physische Zeitstempel bewahrt. Ein bekannter Nullzeitstempel kann Prüfungen des Alters fehlgeschlagener Generationen nicht umgehen. Eine pausierte Wiedergabe altert nicht durch Bereinigung anhand der Echtzeituhr. Nach der Verarbeitung der Roheingabe lässt der abschließende gültige Zeit-Höchststand einschließlich eines ausgeschlossenen Endabschnitts veraltete Mailzustände vor der nativen Dateiende-Finalisierung verfallen; Fortschritt erzeugt niemals eine vollständige Nachricht oder Auswahlberechtigung."

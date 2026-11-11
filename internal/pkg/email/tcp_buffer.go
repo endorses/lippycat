@@ -83,6 +83,7 @@ type MailBufferStore struct {
 	sessions          *MailBufferSession // intrusive registry; links are charged in each descriptor
 	nextID            uint64
 	watermark         time.Time
+	watermarkKnown    bool
 	closed            bool
 	stats             EmailTCPBufferStats
 	onLoss            func(string, uint64)
@@ -186,8 +187,9 @@ func (s *MailBufferStore) unlockNotify(events []mailBufferLoss) {
 	}
 }
 func (s *MailBufferStore) clockLocked(now time.Time) time.Time {
-	if now.After(s.watermark) {
+	if !s.watermarkKnown || now.After(s.watermark) {
 		s.watermark = now
+		s.watermarkKnown = true
 	}
 	return s.watermark
 }

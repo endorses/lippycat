@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/endorses/lippycat/internal/pkg/clockdomain"
 )
 
 // CorrelatorConfig limits retained association state. Zero fields select defaults.
@@ -24,6 +26,7 @@ type CorrelatorConfig struct {
 }
 
 type transactionKey struct {
+	Domain             clockdomain.Domain
 	Scope              CaptureScope
 	Client, Server     netip.AddrPort
 	Family, Identifier uint8
@@ -37,10 +40,11 @@ type requestCandidate struct {
 	bytes       int64
 }
 type transactionState struct {
-	candidates []requestCandidate
-	guard      AssociationStatus
-	until      time.Time
-	bytes      int64
+	candidates    []requestCandidate
+	guard         AssociationStatus
+	awaitingClock bool
+	until         time.Time
+	bytes         int64
 }
 
 // CorrelatorStats counters count observations, except Expirations (candidates),
@@ -60,14 +64,20 @@ type CorrelatorStats struct {
 
 // Correlator serializes association decisions; no background goroutine or sink
 // I/O is used. Owners may periodically call Cleanup; Process also expires state.
+type correlationClock struct {
+	last, nextCleanup, globalUntil  time.Time
+	known, cleanupKnown, suppressed bool
+}
+
 type Correlator struct {
-	mapPeak                        int
-	mu                             sync.Mutex
-	config                         CorrelatorConfig
-	states                         map[transactionKey]*transactionState
-	stats                          CorrelatorStats
-	last, nextCleanup, globalUntil time.Time
-	closed                         bool
+	mapPeak  int
+	mu       sync.Mutex
+	config   CorrelatorConfig
+	states   map[transactionKey]*transactionState
+	stats    CorrelatorStats
+	counters [clockdomain.Count]CorrelatorStats
+	clocks   [clockdomain.Count]correlationClock
+	closed   bool
 }
 
 func NewCorrelator(config CorrelatorConfig) (*Correlator, error) {
@@ -104,13 +114,57 @@ func NewCorrelator(config CorrelatorConfig) (*Correlator, error) {
 	return &Correlator{config: config, states: make(map[transactionKey]*transactionState)}, nil
 }
 
-func (c *Correlator) now() time.Time {
-	now := c.config.Now()
-	if now.Before(c.last) {
-		return c.last
+func (c *Correlator) advance(domain clockdomain.Domain, at time.Time) time.Time {
+	clock := &c.clocks[domain]
+	if !clock.known {
+		if clock.suppressed {
+			clock.globalUntil = at.Add(c.config.QuietGuard)
+		}
+		clock.last, clock.known = at, true
+		for key, state := range c.states {
+			if key.Domain == domain && state.awaitingClock {
+				state.until, state.awaitingClock = at.Add(c.config.QuietGuard), false
+			}
+		}
+	} else if at.After(clock.last) {
+		clock.last = at
 	}
-	c.last = now
-	return now
+	return clock.last
+}
+
+// AdvanceDomain advances only one explicit source clock, including known Go-zero.
+// Callers may supply source progress even when no RADIUS candidate is selected.
+func (c *Correlator) AdvanceDomain(domain clockdomain.Domain, at time.Time) {
+	if !domain.Valid() {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now := c.advance(domain, at)
+	c.cleanup(domain, now)
+}
+
+// ResetDomain releases one domain while preserving shared limits and counters.
+func (c *Correlator) ResetDomain(domain clockdomain.Domain) { c.resetDomain(domain, false) }
+
+// ResetDomainStats starts a fresh counter epoch for one capture ingress while
+// retaining the sibling counters and the sole shared resource gauges.
+func (c *Correlator) ResetDomainStats(domain clockdomain.Domain) { c.resetDomain(domain, true) }
+func (c *Correlator) resetDomain(domain clockdomain.Domain, resetStats bool) {
+	if !domain.Valid() {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for key := range c.states {
+		if key.Domain == domain {
+			c.remove(key)
+		}
+	}
+	c.clocks[domain] = correlationClock{}
+	if resetStats {
+		c.counters[domain] = CorrelatorStats{}
+	}
 }
 
 func scopeBytes(s CaptureScope) int64 {
@@ -135,6 +189,24 @@ func validAssociationScope(o *Observation) bool {
 // observation whose origin provenance has been authenticated by its caller.
 // Existing association/inherited claims are discarded. No response is buffered.
 func (c *Correlator) Process(input *Observation) *Observation {
+	return c.processDomain(clockdomain.Live, input, c.config.Now(), false, true)
+}
+
+// ProcessDomain uses an explicit source timestamp; zero is a known instant.
+// Backward packets cannot refresh requests or inherit from a later observation.
+func (c *Correlator) ProcessDomain(domain clockdomain.Domain, input *Observation, at time.Time) *Observation {
+	return c.processDomain(domain, input, at, true, true)
+}
+
+// ProcessUnclockedDomain validates and taints a transaction without timestamp
+// authority. Bounded guards anchor to the next known domain progress if needed.
+func (c *Correlator) ProcessUnclockedDomain(domain clockdomain.Domain, input *Observation) *Observation {
+	return c.processDomain(domain, input, time.Time{}, true, false)
+}
+func (c *Correlator) processDomain(domain clockdomain.Domain, input *Observation, at time.Time, explicit, known bool) *Observation {
+	if !domain.Valid() {
+		return nil
+	}
 	o := input.Clone()
 	if o == nil {
 		return nil
@@ -153,22 +225,26 @@ func (c *Correlator) Process(input *Observation) *Observation {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	now := c.now()
-	if !now.Before(c.nextCleanup) {
-		c.cleanup(now)
-		c.nextCleanup = now.Add(c.config.CleanupInterval)
+	clock := &c.clocks[domain]
+	now := clock.last
+	if known {
+		now = c.advance(domain, at)
+	}
+	if known && (!clock.cleanupKnown || !now.Before(clock.nextCleanup)) {
+		c.cleanup(domain, now)
+		clock.nextCleanup, clock.cleanupKnown = now.Add(c.config.CleanupInterval), true
 	}
 	request := m.Code == 1 || m.Code == 4
 	if request {
-		c.stats.Requests++
+		c.counters[domain].Requests++
 		if len(o.Direct) > 0 {
-			c.stats.MatchedRequests++
+			c.counters[domain].MatchedRequests++
 		}
 	}
 	finish := func(status AssociationStatus) *Observation {
 		o.Association.Status = status
 		if !request {
-			c.countResponse(status)
+			c.countResponse(domain, status)
 		}
 		return o
 	}
@@ -178,17 +254,36 @@ func (c *Correlator) Process(input *Observation) *Observation {
 	if !validAssociationScope(o) {
 		return finish(AssociationMissing)
 	}
-	if !c.globalUntil.IsZero() {
-		if now.Before(c.globalUntil) {
-			c.globalUntil = now.Add(c.config.QuietGuard)
+	key := transactionKey{domain, o.Scope, o.Endpoints.Client, o.Endpoints.Server, o.Endpoints.IPFamily, m.Identifier}
+	if !known {
+		if clock.suppressed {
+			if clock.known {
+				clock.globalUntil = now.Add(c.config.QuietGuard)
+			}
 			return finish(AssociationCapacitySuppressed)
 		}
-		c.globalUntil = time.Time{}
+		c.suppress(key, AssociationAmbiguous, now)
+		if state := c.states[key]; state != nil && !clock.known {
+			state.awaitingClock = true
+		}
+		return finish(AssociationMissing)
 	}
-	key := transactionKey{o.Scope, o.Endpoints.Client, o.Endpoints.Server, o.Endpoints.IPFamily, m.Identifier}
+	if clock.suppressed {
+		if now.Before(clock.globalUntil) {
+			clock.globalUntil = now.Add(c.config.QuietGuard)
+			return finish(AssociationCapacitySuppressed)
+		}
+		clock.suppressed = false
+	}
 	c.expireKey(key, now)
-	if !c.globalUntil.IsZero() {
+	if clock.suppressed {
 		return finish(AssociationCapacitySuppressed)
+	}
+	if explicit && at.Before(now) {
+		// Refusing a reordered competitor must not leave a newer same-key owner
+		// uniquely eligible for an otherwise indistinguishable later response.
+		c.suppress(key, AssociationAmbiguous, now)
+		return finish(AssociationMissing)
 	}
 	state := c.states[key]
 	if state != nil && state.guard != "" {
@@ -216,7 +311,7 @@ func (c *Correlator) Process(input *Observation) *Observation {
 				continue
 			}
 			if c.config.EvidenceCurrent == nil || !c.config.EvidenceCurrent(cloneReferences([]AttributionReference{ref})[0]) {
-				c.stats.StaleReferences++
+				c.counters[domain].StaleReferences++
 				continue
 			}
 			o.Inherited = append(o.Inherited, cloneReferences([]AttributionReference{ref})...)
@@ -226,12 +321,12 @@ func (c *Correlator) Process(input *Observation) *Observation {
 	if state != nil {
 		for _, candidate := range state.candidates {
 			if bytes.Equal(candidate.raw, m.Raw) {
-				c.stats.Retransmissions++
+				c.counters[domain].Retransmissions++
 				o.Association = candidate.association
 				return finish(AssociationRequest)
 			}
 		}
-		c.stats.Collisions++
+		c.counters[domain].Collisions++
 	}
 	cost := int64(512+len(m.Raw)) + evidenceBytes(o.Direct)
 	entryCost := int64(0)
@@ -239,7 +334,7 @@ func (c *Correlator) Process(input *Observation) *Observation {
 		entryCost = 1024 + scopeBytes(key.Scope)
 	}
 	if state != nil && len(state.candidates) >= c.config.MaxPerKey || c.stats.Candidates >= c.config.MaxCandidates || cost > c.config.CandidateBytes-c.stats.CandidateBytes || cost+entryCost > c.config.TotalBytes-c.stats.RetainedBytes {
-		c.stats.CapacityLosses++
+		c.counters[domain].CapacityLosses++
 		c.suppress(key, AssociationCapacitySuppressed, now)
 		return finish(AssociationCapacitySuppressed)
 	}
@@ -259,20 +354,20 @@ func (c *Correlator) Process(input *Observation) *Observation {
 	return o
 }
 
-func (c *Correlator) countResponse(s AssociationStatus) {
+func (c *Correlator) countResponse(domain clockdomain.Domain, s AssociationStatus) {
 	switch s {
 	case AssociationUnique:
-		c.stats.Unique++
+		c.counters[domain].Unique++
 	case AssociationMissing:
-		c.stats.Missing++
+		c.counters[domain].Missing++
 	case AssociationAmbiguous:
-		c.stats.Ambiguous++
+		c.counters[domain].Ambiguous++
 	case AssociationExpired:
-		c.stats.Expired++
+		c.counters[domain].Expired++
 	case AssociationIncompatible:
-		c.stats.Incompatible++
+		c.counters[domain].Incompatible++
 	case AssociationCapacitySuppressed:
-		c.stats.CapacitySuppressed++
+		c.counters[domain].CapacitySuppressed++
 	}
 }
 func (c *Correlator) remove(key transactionKey) {
@@ -305,16 +400,32 @@ func (c *Correlator) suppress(key transactionKey, status AssociationStatus, now 
 	c.remove(key)
 	cost := int64(1024) + scopeBytes(key.Scope)
 	if c.stats.SuppressionKeys >= c.config.MaxSuppressionKeys || cost > c.config.TotalBytes-c.stats.RetainedBytes {
+		var affected [clockdomain.Count]bool
+		affected[key.Domain] = true
+		for existing := range c.states {
+			affected[existing.Domain] = true
+		}
 		c.states = make(map[transactionKey]*transactionState)
 		c.mapPeak = 0
 		if status != AssociationCapacitySuppressed {
-			c.stats.CapacityLosses++
+			c.counters[key.Domain].CapacityLosses++
 		}
 		c.stats.Candidates = 0
 		c.stats.CandidateBytes = 0
 		c.stats.RetainedBytes = 0
 		c.stats.SuppressionKeys = 0
-		c.globalUntil = now.Add(c.config.QuietGuard)
+		for domain := clockdomain.Live; domain < clockdomain.Count; domain++ {
+			if !affected[domain] {
+				continue
+			}
+			clock := &c.clocks[domain]
+			// A state-loss guard belongs to its own clock. Unknown peers anchor on
+			// their first progress; no date is copied across domains.
+			clock.suppressed = true
+			if clock.known {
+				clock.globalUntil = clock.last.Add(c.config.QuietGuard)
+			}
+		}
 		return
 	}
 	key.Scope = ownScope(key.Scope)
@@ -329,7 +440,7 @@ func (c *Correlator) expireKey(key transactionKey, now time.Time) {
 		return
 	}
 	if s.guard != "" {
-		if !now.Before(s.until) {
+		if !s.awaitingClock && !now.Before(s.until) {
 			c.remove(key)
 		}
 		return
@@ -337,7 +448,7 @@ func (c *Correlator) expireKey(key transactionKey, now time.Time) {
 	expired := false
 	for _, r := range s.candidates {
 		if !now.Before(r.deadline) {
-			c.stats.Expirations++
+			c.counters[key.Domain].Expirations++
 			expired = true
 		}
 	}
@@ -349,17 +460,20 @@ func (c *Correlator) expireKey(key transactionKey, now time.Time) {
 		c.suppress(key, status, now)
 	}
 }
-func (c *Correlator) cleanup(now time.Time) {
+func (c *Correlator) cleanup(domain clockdomain.Domain, now time.Time) {
 	for key := range c.states {
-		c.expireKey(key, now)
+		if key.Domain == domain {
+			c.expireKey(key, now)
+		}
 	}
-	if !c.globalUntil.IsZero() && !now.Before(c.globalUntil) {
-		c.globalUntil = time.Time{}
+	clock := &c.clocks[domain]
+	if clock.suppressed && !now.Before(clock.globalUntil) {
+		clock.suppressed = false
 	}
 }
 
-// Cleanup expires idle state. It never extends a quiet guard without traffic.
-func (c *Correlator) Cleanup() { c.mu.Lock(); defer c.mu.Unlock(); c.cleanup(c.now()) }
+// Cleanup advances only the legacy Live clock. Explicit replay owners use AdvanceDomain.
+func (c *Correlator) Cleanup() { c.AdvanceDomain(clockdomain.Live, c.config.Now()) }
 
 // Close releases state and permanently prevents new inherited associations.
 func (c *Correlator) Close() {
@@ -377,7 +491,25 @@ func (c *Correlator) Stats() CorrelatorStats {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	s := c.stats
-	s.GlobalSuppressed = !c.globalUntil.IsZero() || c.closed
+	for _, counters := range c.counters {
+		s.MatchedRequests += counters.MatchedRequests
+		s.StaleReferences += counters.StaleReferences
+		s.Requests += counters.Requests
+		s.Retransmissions += counters.Retransmissions
+		s.Unique += counters.Unique
+		s.Missing += counters.Missing
+		s.Ambiguous += counters.Ambiguous
+		s.Expired += counters.Expired
+		s.Incompatible += counters.Incompatible
+		s.CapacitySuppressed += counters.CapacitySuppressed
+		s.Collisions += counters.Collisions
+		s.Expirations += counters.Expirations
+		s.CapacityLosses += counters.CapacityLosses
+	}
+	s.GlobalSuppressed = c.closed
+	for _, clock := range c.clocks {
+		s.GlobalSuppressed = s.GlobalSuppressed || clock.suppressed
+	}
 	return s
 }
 
@@ -404,4 +536,15 @@ func ownReferences(refs []AttributionReference) []AttributionReference {
 		}
 	}
 	return result
+}
+
+// DomainStats returns only cumulative counters for one capture epoch. Shared
+// resource gauges are deliberately absent; Stats is their sole aggregate view.
+func (c *Correlator) DomainStats(domain clockdomain.Domain) CorrelatorStats {
+	if !domain.Valid() {
+		return CorrelatorStats{}
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.counters[domain]
 }

@@ -31,6 +31,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/callregistry"
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/capture/pcaptypes"
+	"github.com/endorses/lippycat/internal/pkg/clockdomain"
 	"github.com/endorses/lippycat/internal/pkg/detector"
 	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
 	sharedfilter "github.com/endorses/lippycat/internal/pkg/filtering"
@@ -1269,7 +1270,18 @@ func (s *LocalSource) processCapturedPacket(pktInfo capture.PacketInfo, tcpAssem
 	filterConfigured := filter != nil
 	radiusMatcher, _ := filter.(radius.ObservationMatcher)
 	radiusMatcher = radius.CombineMatchers(radiusMatcher, s.config.RADIUSMatcher)
-	radiusObservation := s.radiusProcessor.Process(pktInfo.Packet, pktInfo.LinkType, pktInfo.Interface, radiusMatcher)
+	radiusDomain := capture.ExpiryClockDomain(pktInfo)
+	if s.IsFiniteReplay() {
+		radiusDomain = clockdomain.Replay
+	}
+	var radiusObservation *radius.Observation
+	if pktInfo.Provenance != nil && pktInfo.Provenance.Context.TimestampMissing {
+		radiusObservation = s.radiusProcessor.ProcessUnclockedDomain(radiusDomain, pktInfo.Packet, pktInfo.LinkType, pktInfo.Interface, radiusMatcher)
+	} else if radiusDomain == clockdomain.Live && pktInfo.Packet.Metadata().Timestamp.IsZero() && !pktInfo.ObservationTimeKnown {
+		radiusObservation = s.radiusProcessor.Process(pktInfo.Packet, pktInfo.LinkType, pktInfo.Interface, radiusMatcher)
+	} else {
+		radiusObservation = s.radiusProcessor.ProcessDomain(radiusDomain, pktInfo.Packet, pktInfo.LinkType, pktInfo.Interface, radiusMatcher)
+	}
 	if s.config.ProtocolMode == "radius" && radiusObservation == nil {
 		return
 	}

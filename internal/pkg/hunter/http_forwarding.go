@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"time"
 
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/capture"
@@ -79,6 +80,15 @@ func (h *Hunter) RecordHTTPLoss(reason string, packets uint64) {
 func (h *Hunter) finishCaptureProtocols(sourceEnded bool) {
 	if h.ownedHTTPProcessor != nil && (sourceEnded || h.ctx != nil && h.ctx.Err() != nil) {
 		h.ownedHTTPProcessor.FinishCapture()
+	}
+	if sourceEnded && h.captureManager != nil && h.captureManager.IsOffline() {
+		if observer, ok := h.packetProcessor.(interface{ AdvanceReplayObservation(time.Time) error }); ok {
+			if at, known := h.captureManager.FinalObservationTime(); known {
+				if err := observer.AdvanceReplayObservation(at); err != nil {
+					h.failPolicyBoundary(fmt.Errorf("advance final mail observation: %w", err))
+				}
+			}
+		}
 	}
 	if sourceEnded || h.ctx != nil && h.ctx.Err() != nil {
 		if finisher, ok := h.packetProcessor.(interface{ FinishCapture(context.Context) error }); ok {

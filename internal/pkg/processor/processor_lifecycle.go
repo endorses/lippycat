@@ -367,6 +367,18 @@ func (p *Processor) consumeLocalSourceBatches(local *source.LocalSource) {
 	if !local.IsFiniteReplay() {
 		return
 	}
+	// RADIUS normalization is independent of optional event sinks. Final source
+	// progress is ordered after accepted normalization, including an excluded tail.
+	p.radiusMu.Lock()
+	if p.radiusCapture != nil {
+		if at, known := local.FinalObservation(); known {
+			p.radiusCapture.AdvanceDomain(clockdomain.Replay, at)
+		}
+		if err := p.radiusCapture.ResetDomain(clockdomain.Replay); err != nil {
+			logger.Error("Finalize native replay RADIUS", "error", err)
+		}
+	}
+	p.radiusMu.Unlock()
 	p.eventAnalysisMu.RLock()
 	defer p.eventAnalysisMu.RUnlock()
 	if p.eventRuntime != nil {

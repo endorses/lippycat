@@ -10,7 +10,13 @@ import (
 // ValidateProvenance checks consistency, not source authentication or current
 // task admission. Inherited ownership cannot be proved by one response packet:
 // callers must establish capture-source trust and recheck current generations.
-func ValidateProvenance(o *Observation) error {
+func ValidateProvenance(o *Observation) error { return validateProvenance(o, false) }
+
+// ValidateNativeProvenance permits a resolved request at explicitly known Go-zero.
+// This does not widen the timestamp representation of transported observations.
+func ValidateNativeProvenance(o *Observation) error { return validateProvenance(o, true) }
+
+func validateProvenance(o *Observation, native bool) error {
 	if o == nil || o.Message == nil {
 		return fmt.Errorf("missing RADIUS observation")
 	}
@@ -30,8 +36,9 @@ func ValidateProvenance(o *Observation) error {
 			return fmt.Errorf("RADIUS unresolved association carries inheritance")
 		}
 	case AssociationRequest, AssociationUnique:
+		// Resolved status supplies presence; Go-zero is a valid native instant.
 		a := o.Association
-		if a.RequestInstanceID.Epoch != o.Scope.Epoch || a.RequestObservationID.Epoch != o.Scope.Epoch || a.RequestInstanceID.Sequence == 0 || a.RequestObservationID.Sequence == 0 || a.RequestFirstSeen.IsZero() {
+		if a.RequestInstanceID.Epoch != o.Scope.Epoch || a.RequestObservationID.Epoch != o.Scope.Epoch || a.RequestInstanceID.Sequence == 0 || a.RequestObservationID.Sequence == 0 || (!native && a.RequestFirstSeen.IsZero()) {
 			return fmt.Errorf("invalid RADIUS request association")
 		}
 		request := decoded.Message.Code == 1 || decoded.Message.Code == 4

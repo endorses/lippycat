@@ -40,6 +40,7 @@ type EmailPacketProcessor struct {
 	closed            bool
 	clockSet, offline bool
 	highWater         time.Time
+	highWaterKnown    bool
 	workers           sync.WaitGroup
 	closeOnce         sync.Once
 	finishOnce        sync.Once
@@ -156,11 +157,12 @@ func mailPacketKey(info capture.PacketInfo, tcp *layers.TCP) (MailSessionKey, er
 }
 
 type hunterMailContext struct {
-	captureInfo gopacket.CaptureInfo
-	namespace   string
-	info        capture.PacketInfo
-	key         MailSessionKey
-	now         time.Time
+	captureInfo   gopacket.CaptureInfo
+	namespace     string
+	info          capture.PacketInfo
+	key           MailSessionKey
+	now           time.Time
+	physicalKnown bool
 }
 
 func (c *hunterMailContext) ReassemblyNamespace() string          { return c.namespace }
@@ -187,24 +189,24 @@ func (p *EmailPacketProcessor) ProcessPacket(info capture.PacketInfo) bool {
 	}
 	p.clockSet = true
 	p.offline = offline
-	now := p.clock.Now()
+	var now time.Time
 	kind := pipeline.SourceLiveCapture
 	if offline {
 		kind = pipeline.SourcePCAPReplay
-		if packet.Metadata() != nil && packet.Metadata().Timestamp.After(p.highWater) {
-			p.highWater = packet.Metadata().Timestamp
+		at := info.ObservationTime
+		if !info.ObservationTimeKnown {
+			at = packet.Metadata().Timestamp
 		}
+		p.advanceReplayClockLocked(at)
 		now = p.highWater
+	} else {
+		now = p.clock.Now()
 	}
-	// Expiry precedes admission/refresh. Capture-time aging never advances from
-	// background wall time and cannot move backward with input timestamps.
-	p.expireBarriers(now)
-	p.store.Expire(now)
-	p.retirePending()
-	if offline {
-		if err := p.assembler.FlushOlderThan(now.Add(-p.store.Config().IdleTimeout)); err != nil {
-			logger.Error("Expire email reassembly", "error", err)
-		}
+	// Expiry precedes admission/refresh and uses the same selected source clock
+	// for buffers, failed-generation barriers and native reassembly.
+	if err := p.expireAtLocked(now); err != nil {
+		logger.Error("Expire email reassembly", "error", err)
+		return false
 	}
 	if packet.NetworkLayer() == nil {
 		return false
@@ -218,15 +220,27 @@ func (p *EmailPacketProcessor) ProcessPacket(info capture.PacketInfo) bool {
 		p.store.Reject("invalid_scope", 1)
 		return false
 	}
-	if p.rejectFailedGeneration(key, tcp, packet.NetworkLayer().NetworkFlow(), now, packet.Metadata().Timestamp) {
+	physicalKnown := !packet.Metadata().Timestamp.IsZero()
+	if offline {
+		physicalKnown = info.Provenance == nil || !info.Provenance.Context.TimestampMissing
+	}
+	if p.rejectFailedGeneration(key, tcp, packet.NetworkLayer().NetworkFlow(), now, packet.Metadata().Timestamp, physicalKnown) {
 		return false
 	}
 	namespaceBytes := binary.BigEndian.AppendUint64([]byte(key.Scope.LocalKey()), key.PolicyGeneration)
-	ac := &hunterMailContext{info: info, key: key, now: now, namespace: string(namespaceBytes)}
+	ac := &hunterMailContext{info: info, key: key, now: now, namespace: string(namespaceBytes), physicalKnown: physicalKnown}
 	if packet.Metadata() != nil {
 		ac.captureInfo = packet.Metadata().CaptureInfo
 	}
-	if err := p.assembler.AssembleWithContext(captureadapter.FromPacketInfo(info, kind), ac); err != nil {
+	// This envelope/context is private to native retention. Use the selected
+	// source clock for assembler aging; immutable forwarding originals keep the
+	// physical packet CaptureInfo and are never rewritten through this sidecar.
+	envelope := captureadapter.FromPacketInfo(info, kind)
+	if offline {
+		envelope.CaptureTime = now
+		ac.captureInfo.Timestamp = now
+	}
+	if err := p.assembler.AssembleWithContext(envelope, ac); err != nil {
 		p.store.Reject("assembly", 1)
 		logger.Error("Assemble email TCP packet", "error", err)
 	}
@@ -253,10 +267,12 @@ func (p *EmailPacketProcessor) cleanupRoutine() {
 		case <-ticker.C():
 			p.ingress.Lock()
 			sample := !p.closed
-			if sample {
-				now := p.clock.Now()
+			if sample && p.clockSet {
+				var now time.Time
 				if p.offline {
 					now = p.highWater
+				} else {
+					now = p.clock.Now()
 				}
 				p.expireBarriers(now)
 				p.store.Expire(now)
@@ -269,6 +285,43 @@ func (p *EmailPacketProcessor) cleanupRoutine() {
 		}
 	}
 }
+
+// AdvanceReplayObservation advances ordered replay progress, including records
+// excluded before packet analysis. It does not create capture or message evidence
+// and must run before FinishCapture seals admission. Authorization leases remain
+// owned by the independent capture policy boundary.
+func (p *EmailPacketProcessor) AdvanceReplayObservation(at time.Time) error {
+	p.ingress.Lock()
+	defer p.ingress.Unlock()
+	if p.closed || p.finishRequested.Load() {
+		return errors.New("email capture is closed")
+	}
+	if p.clockSet && !p.offline {
+		p.store.Reject("clock_source", 1)
+		return errors.New("email capture cannot mix live and replay clocks")
+	}
+	p.clockSet, p.offline = true, true
+	p.advanceReplayClockLocked(at)
+	return p.expireAtLocked(p.highWater)
+}
+func (p *EmailPacketProcessor) advanceReplayClockLocked(at time.Time) {
+	if !p.highWaterKnown || at.After(p.highWater) {
+		p.highWater, p.highWaterKnown = at, true
+	}
+}
+func (p *EmailPacketProcessor) expireAtLocked(now time.Time) error {
+	p.expireBarriers(now)
+	p.store.Expire(now)
+	p.retirePending()
+	if p.offline {
+		// Native expiry is strict-before; the store owns an inclusive deadline.
+		if err := p.assembler.FlushOlderThan(now.Add(-p.store.Config().IdleTimeout).Add(time.Nanosecond)); err != nil {
+			return fmt.Errorf("expire email TCP streams: %w", err)
+		}
+	}
+	return nil
+}
+
 func (p *EmailPacketProcessor) UpdateContentFilter(filter *ContentFilter) {
 	p.handler.UpdateContentFilter(filter)
 }
@@ -339,6 +392,7 @@ type hunterMailGeneration struct {
 	synKnown, firstKnown, ackKnown, hasData [2]bool
 	synSeq, firstSeq, ackSeq                [2]uint32
 	created                                 [2]time.Time
+	createdKnown                            [2]bool
 	network, transport                      gopacket.Flow
 	namespace                               string
 	*capture.TCPStreamConnection
@@ -550,7 +604,10 @@ func (g *hunterMailGeneration) Accept(tcp *layers.TCP, ci gopacket.CaptureInfo, 
 			if tcp.SYN {
 				g.firstSeq[index]++
 			}
-			g.created[index] = ci.Timestamp
+			// Fresh-generation authority uses original physical capture time,
+			// independently of the assembler's effective retention timestamp.
+			g.created[index] = ac.info.Packet.Metadata().Timestamp
+			g.createdKnown[index] = ac.physicalKnown
 		}
 		if tcp.SYN && !g.synKnown[index] {
 			g.synKnown[index] = true
@@ -705,7 +762,7 @@ func (p *EmailPacketProcessor) expireBarriers(now time.Time) {
 		g.releaseLifetime()
 	}
 }
-func (p *EmailPacketProcessor) rejectFailedGeneration(key MailSessionKey, tcp *layers.TCP, network gopacket.Flow, now, at time.Time) bool {
+func (p *EmailPacketProcessor) rejectFailedGeneration(key MailSessionKey, tcp *layers.TCP, network gopacket.Flow, now, at time.Time, atKnown bool) bool {
 	p.generationsMu.Lock()
 	g := p.generations[key]
 	if g == nil {
@@ -729,7 +786,9 @@ func (p *EmailPacketProcessor) rejectFailedGeneration(key MailSessionKey, tcp *l
 		case g.ackKnown[reverse] && tcp.Seq+1 == g.ackSeq[reverse]:
 		case !g.hasData[reverse] && !g.ackKnown[reverse]:
 		default:
-			fresh = at.IsZero() || !at.Before(g.created[reverse])
+			// Zero is a valid native capture time. Only genuinely unavailable
+			// physical evidence keeps the legacy permissive fallback.
+			fresh = !atKnown || !g.createdKnown[reverse] || !at.Before(g.created[reverse])
 		}
 	}
 	g.mu.Unlock()

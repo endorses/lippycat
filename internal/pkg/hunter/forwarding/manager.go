@@ -13,6 +13,7 @@ import (
 
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/clockdomain"
 	"github.com/endorses/lippycat/internal/pkg/constants"
 	"github.com/endorses/lippycat/internal/pkg/counterutil"
 	sharedfilter "github.com/endorses/lippycat/internal/pkg/filtering"
@@ -555,6 +556,9 @@ func (m *Manager) ForwardPackets(wg *sync.WaitGroup) {
 				if owner, ok := m.packetBufferProv.(interface{ FinalObservationTime() (time.Time, bool) }); ok {
 					if at, known := owner.FinalObservationTime(); known {
 						m.advanceObservation(at)
+						if m.radiusProcessor != nil {
+							m.radiusProcessor.AdvanceDomain(clockdomain.Replay, at)
+						}
 					}
 				}
 				// Channel closed: the source itself has finished, not just transport.
@@ -583,6 +587,9 @@ func (m *Manager) ForwardPackets(wg *sync.WaitGroup) {
 				// Replay admission time is stamped per accepted record; live clocks
 				// ignore this value and sample their own monotonic now.
 				m.advanceObservation(pktInfo.ObservationTime)
+				if pktInfo.ObservationTimeKnown && m.radiusProcessor != nil {
+					m.radiusProcessor.AdvanceDomain(capture.ExpiryClockDomain(pktInfo), pktInfo.ObservationTime)
+				}
 				if m.config.CaptureAllowed != nil && !m.config.CaptureAllowed(time.Now()) {
 					return
 				}
@@ -626,7 +633,15 @@ func (m *Manager) ForwardPackets(wg *sync.WaitGroup) {
 				}
 				radiusMatcher, _ := m.applicationFilter.(radius.ObservationMatcher)
 				radiusMatcher = radius.CombineMatchers(radiusMatcher, m.config.RADIUSMatcher)
-				radiusObservation := m.radiusProcessor.Process(pktInfo.Packet, pktInfo.LinkType, pktInfo.Interface, radiusMatcher)
+				var radiusObservation *radius.Observation
+				radiusDomain := capture.ExpiryClockDomain(pktInfo)
+				if pktInfo.Provenance != nil && pktInfo.Provenance.Context.TimestampMissing {
+					radiusObservation = m.radiusProcessor.ProcessUnclockedDomain(radiusDomain, pktInfo.Packet, pktInfo.LinkType, pktInfo.Interface, radiusMatcher)
+				} else if radiusDomain == clockdomain.Live && pktInfo.Packet.Metadata().Timestamp.IsZero() && !pktInfo.ObservationTimeKnown {
+					radiusObservation = m.radiusProcessor.Process(pktInfo.Packet, pktInfo.LinkType, pktInfo.Interface, radiusMatcher)
+				} else {
+					radiusObservation = m.radiusProcessor.ProcessDomain(radiusDomain, pktInfo.Packet, pktInfo.LinkType, pktInfo.Interface, radiusMatcher)
+				}
 				if m.config.RADIUSOnly && radiusObservation == nil {
 					return
 				}

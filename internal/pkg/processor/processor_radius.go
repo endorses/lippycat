@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/api/gen/data"
+	"github.com/endorses/lippycat/internal/pkg/clockdomain"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
@@ -25,6 +26,9 @@ func (p *Processor) normalizeRADIUS(sourceID string, packets []*data.CapturedPac
 	for _, packet := range packets {
 		if packet == nil {
 			continue
+		}
+		if p.radiusCapture != nil && packet.TimestampNs != 0 {
+			p.radiusCapture.AdvanceDomain(clockdomain.Live, time.Unix(0, packet.TimestampNs))
 		}
 		claimed := packet.Radius != nil
 		observation, err := grpcadapter.RADIUSFromProto(packet)
@@ -49,7 +53,13 @@ func (p *Processor) normalizeRADIUS(sourceID string, packets []*data.CapturedPac
 				continue
 			}
 			decoded.Metadata().CaptureInfo = gopacket.CaptureInfo{Timestamp: time.Unix(0, packet.TimestampNs), CaptureLength: int(analysis.CaptureLength), Length: int(analysis.OriginalLength)}
-			observation = p.radiusCapture.Process(decoded, layers.LinkType(analysis.LinkType), fmt.Sprintf("%d:%s:%d:%d:%s", len(sourceID), sourceID, packet.InterfaceIndex, len(packet.InterfaceName), packet.InterfaceName), nil)
+			captureSource := fmt.Sprintf("%d:%s:%d:%d:%s", len(sourceID), sourceID, packet.InterfaceIndex, len(packet.InterfaceName), packet.InterfaceName)
+			if packet.TimestampNs == 0 {
+				observation = p.radiusCapture.ProcessUnclockedDomain(clockdomain.Live, decoded, layers.LinkType(analysis.LinkType), captureSource, nil)
+			} else {
+				p.radiusCapture.AdvanceDomain(clockdomain.Live, time.Unix(0, packet.TimestampNs))
+				observation = p.radiusCapture.Process(decoded, layers.LinkType(analysis.LinkType), captureSource, nil)
+			}
 		}
 		if observation != nil || claimed {
 			packet.MatchedFilterIds, packet.DirectMatchedFilterIds, packet.InheritedMatchedFilterIds = nil, nil, nil

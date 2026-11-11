@@ -114,6 +114,9 @@ func RADIUSFromProto(p *data.CapturedPacket) (*radius.Observation, error) {
 		return nil, fmt.Errorf("RADIUS message differs from captured bytes")
 	}
 	o.Association.Status = radius.AssociationStatus(r.AssociationStatus)
+	if p.TimestampNs == 0 && (o.Association.Status == radius.AssociationRequest || o.Association.Status == radius.AssociationUnique) {
+		return nil, fmt.Errorf("RADIUS association has unavailable capture timestamp")
+	}
 	o.Association.RequestInstanceID, err = radiusIDFromProto(r.RequestInstanceId)
 	if err != nil {
 		return nil, err

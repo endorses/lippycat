@@ -11,6 +11,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/packetview"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
+	"github.com/endorses/lippycat/internal/pkg/radius"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 	"google.golang.org/protobuf/proto"
@@ -221,6 +222,17 @@ func capturedPacket(e *pipeline.PacketEnvelope, ownPayload bool) (*data.Captured
 	if e.RADIUS != nil {
 		if !e.RADIUS.Capture.Timestamp.Equal(e.CaptureTime) || e.RADIUS.Capture.LinkType != e.LinkType || e.RADIUS.Capture.CapturedLength != e.CaptureLength || e.RADIUS.Capture.OriginalLength != e.OriginalLength {
 			return nil, fmt.Errorf("RADIUS capture metadata differs from packet envelope")
+		}
+		// Request-first-seen has its own legacy nanosecond axis. A response
+		// captured in range may still refer to a native request outside that range.
+		if e.RADIUS.Association.Status == radius.AssociationRequest || e.RADIUS.Association.Status == radius.AssociationUnique {
+			ns, err := checkedWireTimestamp(e.RADIUS.Association.RequestFirstSeen, false)
+			if err != nil {
+				return nil, fmt.Errorf("encode RADIUS request timestamp: %w", err)
+			}
+			if ns == 0 {
+				return nil, fmt.Errorf("encode RADIUS request timestamp: epoch collides with unavailable wire timestamp")
+			}
 		}
 		p.Radius = RADIUSToProto(e.RADIUS)
 		if _, err := RADIUSFromProto(p); err != nil {

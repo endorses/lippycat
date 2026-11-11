@@ -115,8 +115,7 @@ evidence; replay progress and EOF leave live state intact. Identity, connection,
 DNS, DHCP, NTP, inventory and TCP state share aggregate capacities and byte
 budgets. Finite local replay applies its final capture high-water after accepted
 batches drain, including an excluded tail, then finalizes replay state. Between
-accepted batches, processor analysis receives no separate progress for filtered-
-only records; the next accepted batch or final drain applies that progress. This
+accepted batches, processor analysis receives no separate progress for filtered-only records; the next accepted batch or final drain applies that progress. This
 does not change packet selection, transport timestamps or authorization expiry.
 
 ## Streams and fields {#streams-and-fields}

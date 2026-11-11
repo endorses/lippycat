@@ -173,18 +173,18 @@ func (p *Processor) processBatch(batch *source.PacketBatch) {
 	if !packetOutput && !p.wantsEventAnalysis() {
 		return
 	}
-	nativeEvents := p.wantsEventAnalysis() && nativeEventBatch(batch)
+	nativeInput := nativeEventBatch(batch)
 	var protoBatch *data.PacketBatch
 	var packets []*data.CapturedPacket
 	var err error
 	wireAvailable := true
-	if nativeEvents && !packetOutput {
+	if nativeInput && !packetOutput {
 		packets, err = nativeEventCarriers(batch, true)
 	} else {
 		protoBatch, err = batch.ToProtoBatchE()
 		if err == nil {
 			packets = protoBatch.Packets
-		} else if nativeEvents {
+		} else if nativeInput {
 			// Wire timestamp bounds constrain packet sinks, not native event values.
 			logger.Error("Failed to project normalized packet batch", "error", err, "source_id", sourceID, "sequence", batch.Sequence)
 			wireAvailable = false
@@ -223,7 +223,7 @@ func (p *Processor) processBatch(batch *source.PacketBatch) {
 		}
 	}
 
-	if nativeEvents {
+	if nativeInput {
 		p.normalizeNativeRADIUS(batch, packets)
 		if err := retainNativeEventAnnotations(batch, packets); err != nil {
 			logger.Error("Failed to retain native analyzer annotations", "source_id", sourceID, "error", err)
@@ -556,6 +556,11 @@ func (p *Processor) needsPacketOutput() bool {
 func refreshEnvelopes(batch *source.PacketBatch, packets []*data.CapturedPacket) error {
 	if len(batch.Envelopes) != len(packets) {
 		return fmt.Errorf("envelope count %d differs from projected packet count %d", len(batch.Envelopes), len(packets))
+	}
+	if nativeEventBatch(batch) {
+		// Analyzer carriers are projections, never authority for native RADIUS or
+		// its independent request timestamp. Re-import only semantic annotations.
+		return retainNativeEventAnnotations(batch, packets)
 	}
 	for i, packet := range packets {
 		current := batch.Envelopes[i]

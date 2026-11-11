@@ -188,8 +188,28 @@ which overrides YAML, which overrides defaults. For example,
 Invalid ranges and incompatible profile/target combinations fail configuration;
 limits are not silently clamped. Retransmissions do not extend the request
 lifetime. Capacity losses retain quiet guards; if necessary guard state cannot
-fit, inheritance stops globally until a full quiet period. Direct matching and
-independently selected outputs remain available.
+fit, inheritance stops for every affected clock until that clock completes a
+full quiet period. Direct matching and independently selected outputs remain
+available.
+
+RADIUS capture association keeps separate clocks and ingress epochs for live
+traffic and local replay. Candidate, suppression and byte limits remain shared.
+Known zero and pre-year-one capture times stay exact locally. Untimed records,
+absent wire timestamps and backward native observations cannot seed or inherit a
+timed request; competing observations fence ambiguous ownership. Direct matching
+remains available. Source high-water progress ages replay without wall-time
+cleanup. Final local replay progress applies after accepted batches drain, then
+only replay state is retired. Live epoch replacement resets its counters and
+state while preserving replay; an epoch allocation failure disables only the
+affected domain. Counter logs identify `clock_domain` and epoch; snapshot
+counters sum current domain epochs and shared gauges appear once. Authorization
+expiry and current predicate checks remain independent.
+
+RADIUS request-first-seen has its own checked wire timestamp. An in-range
+response timestamp cannot make an out-of-range request timestamp representable.
+Native analysis preserves those exact values; packet transport rejects
+unsupported request times, including Unix epoch zero because the existing wire
+field uses zero for unavailable time. No timestamp is wrapped or substituted.
 
 <!-- i18n:skip -->
 

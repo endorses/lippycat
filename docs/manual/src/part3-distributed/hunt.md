@@ -490,6 +490,15 @@ error; original bytes and capture timestamps are preserved.
 
 Reliable SMTP packet forwarding preserves pending transactions across ordinary selector updates when capture restrictions stay unchanged. Retained originals still need an uninterrupted matching rule; removing and re-adding a rule cannot authorize its earlier bytes. BPF branch order and duplicate branches remain significant to capture-policy comparison. Changes to capture restrictions or signed capture authority retain the capture-generation boundary. Event forwarding and mixed learned/RADIUS capture retain their existing policy boundaries.
 
+Native SMTP retention follows the supplied effective replay high-water,
+including known Go-zero and pre-year-one times. The private TCP expiry clock
+uses that retention time while forwarding keeps original bytes and physical
+timestamps. A known zero timestamp cannot bypass failed-generation freshness
+checks. Paused replay does not age from wall-clock cleanup. After raw input
+drains, the final valid high-water, including an excluded tail, expires stale
+mail before native EOF finalization; progress never manufactures a completed
+message or selection authority.
+
 Original packets, selection evidence and ownership metadata count against the configured mail session and aggregate buffer limits. One captured original may belong to several SMTP transactions. The hunter waits for complete byte classification and, when selecting through message fields, requires at least one matching remote rule for every transaction sharing the original. Any local positive content filter must also match every transaction. Originals are never sliced or duplicated. Shared originals carry flow metadata only; inherited filter IDs identify rules matching the whole original, using the intersection across transactions rather than their union. Captured final replies remain bound to their native transaction without widening selection authority for earlier bytes.
 
 Reserved packet and selection queue capacity also counts against metadata, session and aggregate byte limits. Replacing a queue reserves both old and new storage temporarily. Remaining queue entries and detached leases keep their storage charged until release. A small byte budget may therefore refuse packets whose captured bytes alone would fit. Complete decoder and ancillary allocation accounting remains unfinished.

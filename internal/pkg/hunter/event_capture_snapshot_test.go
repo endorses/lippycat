@@ -166,7 +166,6 @@ func TestSubscribedSignedCaptureSnapshotDrainsEventCustodyBeforePublication(t *t
 		h.eventMu.RUnlock()
 		t.Fatal("event observation boundary opened before historical custody ACK")
 	}
-	require.False(t, oldDispatcher.Enqueue(events.NewDNSEvent(events.Envelope{})), "closed old dispatcher cannot admit new observations")
 	batches := h.eventSpool.Batches()
 	require.NotEmpty(t, batches)
 	var last uint64
@@ -190,6 +189,9 @@ func TestSubscribedSignedCaptureSnapshotDrainsEventCustodyBeforePublication(t *t
 	h.eventMu.RUnlock()
 	require.NotEqual(t, oldSession, newSession)
 	require.NotSame(t, oldRuntime, newRuntime)
+	// Publishing the successor follows dispatcher.Close. Pending custody and
+	// runtime closure alone can be observed before dispatcher shutdown begins.
+	require.False(t, oldDispatcher.Enqueue(events.NewDNSEvent(events.Envelope{})), "closed old dispatcher cannot admit new observations")
 	current, _ = af.CurrentSelection(oldProof)
 	require.False(t, current)
 	require.False(t, h.eventSpool.HasPending())

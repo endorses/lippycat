@@ -9335,3 +9335,18 @@ state rather than the processor's always-false return value and passes three
 race repetitions. Unrelated event-schema drafts were excluded through HEAD
 overlays and remain unchanged. CUDA execution was unavailable. Task-owned
 manual output, cache and temporary validation files are removed after this batch.
+
+
+### Signed capture snapshot shutdown observation fix
+
+The snapshot test now checks old-dispatcher rejection after observing the
+replacement runtime/session under the event publication lock. Pending custody
+can appear while runtime.Close emits its connection event, before dispatcher
+shutdown begins; runtime closure alone is not a dispatcher shutdown barrier.
+Successor publication follows dispatcher.Close and supplies the needed ordering.
+The pre-acknowledgement checks still prove old custody, old matcher/proof validity,
+closed runtime and the held observation boundary. No production behavior or API
+changes. Independent review confirms the corrected observation point. The test
+passes 50 race repetitions and the complete hunter race suite passes, resolving
+the intermittent verification limitation recorded above. Checklist totals remain
+181 checked and 122 open.

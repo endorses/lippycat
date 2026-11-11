@@ -160,6 +160,7 @@ func (f *applicationFactory) New(netFlow, tcpFlow gopacket.Flow, tcp *layers.TCP
 
 type applicationStream struct {
 	smtpRetentionState
+	smtpApplicationRetention
 	dnsGeneration uint64
 	// The native stream owns a connection slot and SSH's bidirectional state.
 	// Generic framing has a separate state for each direction; reverse is
@@ -558,6 +559,7 @@ func (s *applicationStream) abortIntegrity() {
 
 func (s *applicationStream) clearApplicationState() {
 	s.releaseSMTPStorage()
+	s.releaseSMTPApplication(true)
 	s.buffer, s.bufferStorage, s.marks = nil, nil, nil
 	s.protocolHint = ""
 	s.email, s.emailMetadata = nil, types.EmailMetadata{}
@@ -909,130 +911,176 @@ func (s *applicationStream) consumeTLSHandshake(count int) {
 }
 
 func (s *applicationStream) parseSMTP(fromServer bool) {
-	if s.email == nil {
-		s.email = emailparser.NewParser()
+	if !s.ensureSMTPParser() {
+		s.abortIntegrity()
+		return
 	}
+	for s.parseSMTPLine(fromServer) {
+	}
+}
+
+// A separate iteration scope keeps scratch charged across every synchronous
+// output callback, while releasing it before the next line or integrity fence.
+func (s *applicationStream) parseSMTPLine(fromServer bool) bool {
 	owner := s.smtpOwner()
 	control := owner.smtpControl
-	for {
-		if control != nil && !control.AllowRead(fromServer, s.smtpOffset) {
-			return
+	if control != nil && !control.AllowRead(fromServer, s.smtpOffset) {
+		return false
+	}
+	if !fromServer && s.smtpInData && control != nil {
+		resolved, approved := control.DataDecision(s.smtpDataEnd)
+		if resolved && !approved {
+			s.resetSMTPTransaction()
 		}
-		if !fromServer && s.smtpInData && control != nil {
+	}
+	end := bytes.IndexByte(s.buffer, '\n')
+	if end < 0 {
+		return false
+	}
+	count := end + 1
+	begin := s.smtpOffset
+	if !fromServer && control != nil && control.Continuation(begin+int64(count)) {
+		s.consumeSMTP(count)
+		return true
+	}
+	var release func()
+	var ok bool
+	if !fromServer && s.smtpInData {
+		release, ok = s.beginSMTPRawLine(count)
+	} else {
+		release, ok = s.beginSMTPLine(count)
+	}
+	if !ok {
+		s.abortIntegrity()
+		return false
+	}
+	defer release()
+	raw := string(s.buffer[:count])
+	line := strings.TrimSuffix(strings.TrimSuffix(raw, "\n"), "\r")
+	mark := s.contextThrough(count)
+	if !fromServer && s.smtpInData {
+		if control != nil {
 			resolved, approved := control.DataDecision(s.smtpDataEnd)
-			if resolved && !approved {
-				s.resetSMTPTransaction()
-			}
-		}
-		end := bytes.IndexByte(s.buffer, '\n')
-		if end < 0 {
-			return
-		}
-		count := end + 1
-		begin := s.smtpOffset
-		raw := string(s.buffer[:count])
-		line := strings.TrimSuffix(strings.TrimSuffix(raw, "\n"), "\r")
-		mark := s.contextThrough(count)
-		if !fromServer && control != nil && control.Continuation(begin+int64(count)) {
-			s.consumeSMTP(count)
-			continue
-		}
-		if !fromServer && s.smtpInData {
-			if control != nil {
-				resolved, approved := control.DataDecision(s.smtpDataEnd)
-				if !resolved || !approved {
-					s.abortIntegrity()
-					return
-				}
-			}
-			if line != "." && strings.HasPrefix(line, "..") {
-				line = line[1:]
-			}
-			if s.smtpInBody && line != "." && !s.canAddSMTPBody(line) {
+			if !resolved || !approved {
 				s.abortIntegrity()
-				return
-			}
-			if !s.retainSMTPLine(count, mark) {
-				s.abortIntegrity()
-				return
-			}
-			s.consumeSMTP(count)
-			if line == "." {
-				s.flushSMTPHeader()
-				metadata := &data.EmailMetadata{MailFrom: s.emailMetadata.MailFrom, RcptTo: append([]string(nil), s.emailMetadata.RcptTo...), Subject: s.emailMetadata.Subject, MessageId: s.emailMetadata.MessageID, ContentType: s.emailMetadata.ContentType, BodySize: int32(s.smtpBodySize), BodyTruncated: s.smtpBodyTruncated}
-				if s.runtime.cfg.IncludeEmailBodyPreview {
-					metadata.BodyPreview = s.smtpBody.String()
-				}
-				completion := s.smtpContext
-				if server := s.smtpServerHalf(); server != nil && server.smtpContextSet {
-					completion = mergeCaptureMarks(server.smtpContext, completion)
-				}
-				s.emit(completion.ctx, completion.ci, nil, nil, metadata)
-				s.resetSMTPTransaction()
-				continue
-			}
-			if !s.smtpInBody {
-				if line == "" {
-					s.flushSMTPHeader()
-					s.smtpInBody = true
-				} else if strings.HasPrefix(line, " ") || strings.HasPrefix(line, "\t") {
-					s.smtpFoldedHeader += " " + strings.TrimSpace(line)
-				} else {
-					s.flushSMTPHeader()
-					s.smtpFoldedHeader = line
-				}
-				continue
-			}
-			s.captureSMTPBody(line)
-			continue
-		}
-		parsed := types.EmailMetadata{}
-		recognized := s.email.ParseLine(line, &parsed, fromServer)
-		if recognized && !fromServer {
-			switch parsed.Command {
-			case "MAIL":
-				s.resetSMTPTransaction()
-				s.emailMetadata.MailFrom = parsed.MailFrom
-				if !s.retainSMTPLine(count, mark) {
-					s.abortIntegrity()
-					return
-				}
-			case "RCPT":
-				s.emailMetadata.RcptTo = append(s.emailMetadata.RcptTo, parsed.RcptTo...)
-				if !s.retainSMTPLine(count, mark) {
-					s.abortIntegrity()
-					return
-				}
-			case "DATA":
-				if !s.retainSMTPLine(count, mark) {
-					s.abortIntegrity()
-					return
-				}
-				s.smtpInData = true
-				s.smtpDataEnd = begin + int64(count)
-			case "RSET", "QUIT":
-				s.resetSMTPTransaction()
+				return false
 			}
 		}
-		if fromServer && control != nil && control.ServerRangeHeld(begin, begin+int64(count)) {
-			if !s.retainSMTPLine(count, mark) {
-				s.abortIntegrity()
-				return
-			}
+		if line != "." && strings.HasPrefix(line, "..") {
+			line = line[1:]
+		}
+		if s.smtpInBody && line != "." && !s.canAddSMTPBody(line) {
+			s.abortIntegrity()
+			return false
+		}
+		if !s.retainSMTPLine(count, mark) {
+			s.abortIntegrity()
+			return false
 		}
 		s.consumeSMTP(count)
-		if fromServer && control != nil {
-			control.ServerConsumed(begin, s.smtpOffset)
+		if line == "." {
+			if !s.flushSMTPHeader() {
+				s.abortIntegrity()
+				return false
+			}
+
+			completion := s.smtpContext
+			if server := s.smtpServerHalf(); server != nil && server.smtpContextSet {
+				completion = mergeCaptureMarks(server.smtpContext, completion)
+			}
+			if !s.emitSMTPMetadata(completion, true) {
+				s.abortIntegrity()
+				return false
+			}
+			s.resetSMTPTransaction()
+			return true
 		}
-		if !recognized {
-			continue
+		if !s.smtpInBody {
+			if line == "" {
+				if !s.flushSMTPHeader() {
+					s.abortIntegrity()
+					return false
+				}
+				s.smtpInBody = true
+			} else if strings.HasPrefix(line, " ") || strings.HasPrefix(line, "\t") {
+				if !s.setSMTPFolded(line, true) {
+					s.abortIntegrity()
+					return false
+				}
+			} else {
+				if !s.flushSMTPHeader() {
+					s.abortIntegrity()
+					return false
+				}
+				if !s.setSMTPFolded(line, false) {
+					s.abortIntegrity()
+					return false
+				}
+			}
+			return true
 		}
-		metadata := &data.EmailMetadata{MailFrom: s.emailMetadata.MailFrom, RcptTo: append([]string(nil), s.emailMetadata.RcptTo...)}
-		if s.smtpContextSet {
-			mark = mergeCaptureMarks(s.smtpContext, mark)
+		if !s.captureSMTPBody(line) {
+			s.abortIntegrity()
+			return false
 		}
-		s.emit(mark.ctx, mark.ci, nil, nil, metadata)
+		return true
 	}
+	parsed := types.EmailMetadata{}
+	recognized := s.email.ParseLine(line, &parsed, fromServer)
+	if recognized && !fromServer {
+		switch parsed.Command {
+		case "MAIL":
+			s.resetSMTPTransaction()
+			if !s.setSMTPEnvelope(parsed.MailFrom, nil) {
+				s.abortIntegrity()
+				return false
+			}
+			if !s.retainSMTPLine(count, mark) {
+				s.abortIntegrity()
+				return false
+			}
+		case "RCPT":
+			if !s.setSMTPEnvelope(s.emailMetadata.MailFrom, parsed.RcptTo) {
+				s.abortIntegrity()
+				return false
+			}
+			if !s.retainSMTPLine(count, mark) {
+				s.abortIntegrity()
+				return false
+			}
+		case "DATA":
+			if !s.retainSMTPLine(count, mark) {
+				s.abortIntegrity()
+				return false
+			}
+			s.smtpInData = true
+			s.smtpDataEnd = begin + int64(count)
+		case "RSET", "QUIT":
+			s.resetSMTPTransaction()
+		}
+	}
+	if fromServer && control != nil && control.ServerRangeHeld(begin, begin+int64(count)) {
+		if !s.retainSMTPLine(count, mark) {
+			s.abortIntegrity()
+			return false
+		}
+	}
+	s.consumeSMTP(count)
+	if fromServer && control != nil {
+		control.ServerConsumed(begin, s.smtpOffset)
+	}
+	if !recognized {
+		return true
+	}
+
+	if s.smtpContextSet {
+		mark = mergeCaptureMarks(s.smtpContext, mark)
+	}
+	if !s.emitSMTPMetadata(mark, false) {
+		s.abortIntegrity()
+		return false
+	}
+	return true
 }
 
 func (s *applicationStream) appendMarks(sg reassembly.ScatterGather) {
@@ -1148,30 +1196,6 @@ func mergeCaptureMarks(first, last reassemblyMark) reassemblyMark {
 		last.ctx.source = first.ctx.source
 	}
 	return last
-}
-
-func (s *applicationStream) captureSMTPBody(line string) {
-	hadBodyLine := s.smtpBodySize != 0
-	s.smtpBodySize += len(line) + 1
-	if !s.runtime.cfg.IncludeEmailBodyPreview || s.smtpBodyTruncated {
-		return
-	}
-	limit := s.runtime.cfg.Files.MaxFileSize
-	if s.runtime.cfg.EmailBodyPreviewMaxBytes > 0 {
-		limit = int64(s.runtime.cfg.EmailBodyPreviewMaxBytes)
-	}
-	if limit <= 0 || limit > maxReassembledApplicationBytes {
-		limit = maxReassembledApplicationBytes
-	}
-	// Count prior wire lines rather than retained preview bytes: an empty first
-	// line still separates the next line, including when that separator fills the
-	// configured preview. Sanitize while appending so UTF-8 replacement cannot
-	// expand a truncated preview beyond its byte limit.
-	if hadBodyLine && !emailparser.AppendSMTPBodyPreview(&s.smtpBody, "\n", int(limit)) {
-		s.smtpBodyTruncated = true
-		return
-	}
-	s.smtpBodyTruncated = !emailparser.AppendSMTPBodyPreview(&s.smtpBody, line, int(limit))
 }
 
 func (s *applicationStream) emit(ctx reassemblyContext, ci gopacket.CaptureInfo, tls *data.TLSMetadata, http *data.HTTPMetadata, email *data.EmailMetadata) {

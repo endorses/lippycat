@@ -145,7 +145,7 @@ func TestSMTPOwnershipConnectionEnvelopeAcrossCallbacks(t *testing.T) {
 	send(seq, line)
 	require.True(t, s.integrityFailed)
 	require.Empty(t, s.smtpEvidence)
-	require.Empty(t, s.smtpBody.String())
+	require.Empty(t, smtpPreviewForTest(s))
 }
 
 func TestSMTPOwnershipEnvelopeIncludesOppositeHalf(t *testing.T) {
@@ -178,7 +178,7 @@ func TestSMTPOwnershipEOFReleasesEvidence(t *testing.T) {
 	require.Empty(t, s.smtpEvidence)
 	require.Empty(t, s.smtpRanges)
 	require.Empty(t, s.emailMetadata.MailFrom)
-	require.Empty(t, s.smtpBody.String())
+	require.Empty(t, smtpPreviewForTest(s))
 }
 
 func TestSMTPOwnershipCompletedFieldsDoNotLeakIntoLaterEvents(t *testing.T) {

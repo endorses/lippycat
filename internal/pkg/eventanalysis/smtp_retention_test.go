@@ -164,21 +164,26 @@ func TestSMTPRetentionRealTransactionsReleaseBothDirections(t *testing.T) {
 	}
 }
 
-func TestSMTPRetentionRefusalFencesBeforeLineConsumption(t *testing.T) {
+func TestSMTPRetentionRefusalWithActiveParserScratch(t *testing.T) {
 	r, s, _ := smtpOwnershipRuntime(t)
 	mark := smtpRetentionMark("owner", time.Unix(1, 0))
 	smtpRetentionLine(s, "MAIL FROM:<alice@example.test>\r\n", 1001)
 	s.marks = []reassemblyMark{{end: len(s.buffer), ctx: mark.ctx, ci: mark.ci}}
+	require.True(t, s.ensureSMTPParser())
+	release, ok := s.beginSMTPLine(len(s.buffer))
+	require.True(t, ok)
 	before := r.ReassemblyRetentionStats()
 	held := before.Limit - before.Used - uint64(len(s.buffer))
 	require.True(t, r.framingRetention().reserve(held, "workspace"))
-	s.parseSMTP(false)
+	require.False(t, s.retainSMTPLine(len(s.buffer), mark))
+	s.abortIntegrity()
 	require.True(t, s.integrityFailed)
 	require.Zero(t, s.smtpOffset, "failed retention must not consume the semantic line")
 	require.Nil(t, s.smtpEvidence)
 	require.Equal(t, smtpRetentionState{}, s.smtpRetentionState)
 	require.Positive(t, r.ReassemblyRetentionStats().MetadataRejected)
 	r.framingRetention().release(held)
+	release()
 	r.EOF()
 	require.Zero(t, r.ReassemblyRetentionStats().Used)
 }

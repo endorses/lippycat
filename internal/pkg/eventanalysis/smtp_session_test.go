@@ -78,7 +78,7 @@ func TestGeneralSMTPSessionCaptured354DotTransparencyFoldAndEnvelopeReset(t *tes
 	send(true, Source{}, "250 old\r\n250 oldrcpt\r\n250 reset\r\n250 new\r\n250 newrcpt\r\n354 continue\r\n")
 	send(false, Source{}, "Subject: folded\r\n\tcontinued\r\n\r\n..hidden\r\n...\r\n")
 	for _, s := range r.activeTCPFlows {
-		require.Equal(t, ".hidden\n..", s.smtpBody.String())
+		require.Equal(t, ".hidden\n..", smtpPreviewForTest(s))
 		require.Equal(t, 11, s.smtpBodySize)
 	}
 	send(false, Source{}, ".\r\n")

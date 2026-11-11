@@ -357,3 +357,18 @@ func smtpNextCapacity(old, needed, limit int) int {
 	}
 	return max(needed, min(limit, max(1, old)*2))
 }
+
+// SMTPParseWorkspace returns the checked logical scratch envelope for parsing a
+// line of n bytes. The caller must reserve it before invoking Parser methods.
+func SMTPParseWorkspace(n int) (int, bool) { return smtpParseWorkspace(n) }
+
+// SMTPMetadataCost measures a deep, exact-capacity owned metadata copy.
+func SMTPMetadataCost(m *types.EmailMetadata) (int, bool) { return smtpMetadataCost(m) }
+
+// CloneSMTPMetadata detaches all string and slice backing. Callers enforcing a
+// budget must reserve SMTPMetadataCost before calling it.
+func CloneSMTPMetadata(m *types.EmailMetadata) *types.EmailMetadata { return cloneSMTPMetadata(m) }
+
+// SMTPPreviewPiece returns the next sanitized preview rune without allocating.
+// Invalid byte runs produce a single replacement rune, matching native SMTP.
+func SMTPPreviewPiece(text string) (piece, rest string) { return smtpPreviewPiece(text) }

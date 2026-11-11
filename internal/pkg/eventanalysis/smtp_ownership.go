@@ -1,11 +1,6 @@
 package eventanalysis
 
-import (
-	"math"
-	"strings"
-
-	"github.com/endorses/lippycat/internal/pkg/types"
-)
+import "math"
 
 // retainSMTPLine transfers semantic authority from the current framing buffer.
 // All calls precede consume; the exact bytes include CRLF and non-preview data.
@@ -39,11 +34,9 @@ func (s *applicationStream) resetSMTPTransaction() {
 		}
 	}
 	s.smtpDataEnd = 0
-	s.smtpFoldedHeader = ""
-	s.emailMetadata = types.EmailMetadata{}
+	s.releaseSMTPApplication(false)
 	s.releaseSMTPStorage()
 	s.smtpInData, s.smtpInBody = false, false
-	s.smtpBody = strings.Builder{}
 	s.smtpBodySize, s.smtpBodyTruncated = 0, false
 }
 
@@ -61,11 +54,24 @@ func (s *applicationStream) smtpServerHalf() *applicationStream {
 	return owner.reverse
 }
 func (s *applicationStream) consumeSMTP(count int) { s.smtpOffset += int64(count); s.consume(count) }
-func (s *applicationStream) flushSMTPHeader() {
-	if s.smtpFoldedHeader != "" {
-		s.email.ParseDataHeader(s.smtpFoldedHeader, &s.emailMetadata)
-		s.smtpFoldedHeader = ""
+func (s *applicationStream) flushSMTPHeader() bool {
+	if s.smtpFoldedHeader == "" {
+		return true
 	}
+	release, ok := s.smtpParseScratch(len(s.smtpFoldedHeader), false)
+	if !ok {
+		return false
+	}
+	defer release()
+	next := s.emailMetadata
+	s.email.ParseDataHeader(s.smtpFoldedHeader, &next)
+	if !s.replaceSMTPMetadata(&next) {
+		return false
+	}
+	s.smtpFoldedHeader = ""
+	s.smtpRetentionBudget().release(s.smtpApplicationRetention.foldedBytes)
+	s.smtpApplicationRetention.foldedBytes = 0
+	return true
 }
 
 func (s *applicationStream) smtpFromServer() bool {

@@ -8999,3 +8999,64 @@ complete the legacy DNS tracker consolidation checkbox. Its scope does not inclu
 the separate reconstructed-message/contributor selection requirements. Checklist
 totals are now 179 checked and 124 open. HEAD overlays protect unrelated local
 event-schema drafts, whose diff remains unchanged. CUDA execution was unavailable.
+
+
+### SMTP application parser retention compatibility decision
+
+Account generic SMTP parser descriptors, raw-line scratch, retained metadata,
+folded-header backing, recipient vectors and preview capacity in the existing
+shared reassembly allowance. Reuse the native parser's checked workspace and
+metadata-cost/deep-clone contracts. Replacement storage is admitted before copying
+while old ownership remains held. Persistent fields must detach raw-line and
+folded-string aliases before their scratch is released. Reserve protobuf/event
+projection descriptors and recipient vectors through synchronous emission, with
+asynchronous dispatcher custody remaining separate.
+
+Keep all existing protocol decisions, per-command emission, recipient order,
+body-size/UTF-8 preview semantics and the existing effective preview limit (which
+can reach 1 MiB). Refusal fences the generation before unaccounted allocation or
+publication. Transaction reset releases transaction owners; stream retirement
+also releases the parser. No setting, default, fingerprint/policy schema or wire/
+storage format changes. MIME/attachment and file-analysis internals remain an
+explicit separate accounting requirement.
+
+### SMTP application parser storage and projection increment
+
+Generic reconstructed SMTP now reserves parser descriptors before construction
+and scopes transient raw-line/parser workspace to each actual parse iteration.
+DATA lines reserve their raw copy without a nonexistent command parser workspace;
+AUTH continuations skip the unused copy. Folded headers reserve their own parser
+scratch at flush. Deep-owned persistent metadata detaches small address/header
+fields from full raw or folded backing before those temporary claims expire.
+Recipient candidates and owned arrays have explicit capacities; full replacement
+claims coexist with their predecessors. Folded strings and bounded UTF-8 preview
+backing likewise preflight replacement, preserving leading empty lines, invalid
+byte-run replacement, truncation and observed body-size semantics.
+
+SMTP protobuf/event descriptors, both exact recipient vectors and immutable
+preview conversion stay charged through synchronous emission and file handoff.
+The event recipient copy preserves nil/empty behavior. Immutable fields transfer
+to independent dispatcher custody at enqueue; this is not a claim that queued
+bytes, generic event envelopes or MIME/file scratch belong to the parser ledger.
+Transaction reset releases metadata, folded and preview storage; integrity and
+stream retirement also release the parser, with transient iteration claims held
+until their deferred cleanup. The existing generic byte allowance and all
+preview/protocol settings are unchanged.
+
+New focused tests prove refusal before parser construction/line interpretation,
+detachment of tiny retained fields from large raw/header backing, recipient and
+metadata replacement peaks, folded/preview old-new coexistence, UTF-8 preview
+parity, no output on projection refusal, immutable queued findings across reset,
+and zero terminal ownership. Existing preview tests now inspect the explicit
+preview owner rather than the retired generic builder. Full email/protocol
+analysis race suites and the new focused cases pass three repeats. Independent
+review found no remaining issue in this declared slice. MIME/attachment and file
+analysis internals, transported metadata and other producer owners remain open;
+checklist totals remain 179 checked and 124 open.
+
+Final repository qualification passes `make test build-matrix verify-no-li`:
+integration/LI tests, supported non-CUDA binaries, compile-test partitions, vet and
+non-LI exclusion against the LI reference. HEAD overlays protect unrelated local
+event-schema drafts, whose diff remains unchanged. CUDA execution was unavailable.
+No setting/default, dependency, policy schema or wire/storage format changed in
+this SMTP increment. Replay work is qualified and committed separately below.

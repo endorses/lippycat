@@ -197,13 +197,17 @@ retained capture contexts also share this allowance through transaction retireme
 SMTP control descriptors, partial-line and command/table backing, decision pools
 and actual-line parser scratch use the same allowance. Control backing remains
 charged across logical deletion until reuse, replacement or connection retirement;
-a successful STARTTLS switch keeps an opaque tombstone. Refused reservations stop incomplete framing; a new TCP
+a successful STARTTLS switch keeps an opaque tombstone. Native reconstructed SMTP
+also charges application-parser descriptors, actual-line scratch, deep-owned
+fields, folded headers, recipient arrays, preview backing and synchronous SMTP
+projections. Transaction reset releases transaction storage; connection retirement
+also releases the parser. Queued output custody remains separate. Refused reservations stop incomplete framing; a new TCP
 SYN is required to start a successor after admission refusal. EOF, reset, expiry
 and close release the corresponding ownership. The existing 1 MiB bidirectional
 application envelope also applies. Runtime statistics expose used/peak/limit bytes
 and reservation refusal categories separately from packet-loss counters.
 
-Application-parser state, previews and attachment parsing, independent
+Other protocol parser state, attachment/file decoding, transported metadata, independent
 connection/inventory tracking, and output queues have separate ownership; this
 allowance is not an overall memory or RSS limit. The effective policy changes
 analysis fingerprints, including for dedicated profiles. Pending reliable event

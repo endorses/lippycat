@@ -862,7 +862,10 @@ func (r *Runtime) emitCompletedMetadata(env events.Envelope, meta *data.PacketMe
 	if meta.Email != nil {
 		e := events.NewSMTPEvent(env)
 		e.MailFrom = meta.Email.MailFrom
-		e.Recipients = append([]string(nil), meta.Email.RcptTo...)
+		if len(meta.Email.RcptTo) > 0 {
+			e.Recipients = make([]string, len(meta.Email.RcptTo))
+			copy(e.Recipients, meta.Email.RcptTo)
+		}
 		e.Subject = meta.Email.Subject
 		e.MessageID = meta.Email.MessageId
 		r.emit(e)

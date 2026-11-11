@@ -10,6 +10,13 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
+func smtpPreviewForTest(s *applicationStream) string {
+	if s.smtpRetentionBudget() == nil {
+		return s.smtpBody.String()
+	}
+	return string(s.smtpApplicationRetention.preview)
+}
+
 func TestSMTPEventBodyPreviewOptInUTF8AndWireLineBounds(t *testing.T) {
 	for _, tc := range []struct {
 		name, body, want   string
@@ -37,7 +44,7 @@ func TestSMTPEventBodyPreviewOptInUTF8AndWireLineBounds(t *testing.T) {
 			send(false, Source{}, "Subject: bounded-preview\r\n\r\n"+tc.body+"\r\n")
 			require.Len(t, r.activeTCPFlows, 1)
 			for _, stream := range r.activeTCPFlows {
-				preview := stream.smtpBody.String()
+				preview := smtpPreviewForTest(stream)
 				require.Equal(t, tc.want, preview)
 				require.True(t, utf8.ValidString(preview))
 				require.LessOrEqual(t, int64(len(preview)), tc.limit)
@@ -55,7 +62,7 @@ func TestSMTPEventBodyPreviewOptInUTF8AndWireLineBounds(t *testing.T) {
 			}
 			require.Equal(t, 1, completed)
 			for _, stream := range r.activeTCPFlows {
-				require.Empty(t, stream.smtpBody.String())
+				require.Empty(t, smtpPreviewForTest(stream))
 				require.Zero(t, stream.smtpBodySize)
 				require.False(t, stream.smtpBodyTruncated)
 			}
@@ -75,10 +82,10 @@ func TestSMTPEventBodyPreviewResetsAfterTruncatedTransaction(t *testing.T) {
 		send(false, Source{}, "Subject: reset-preview\r\n\r\n"+body)
 		for _, stream := range r.activeTCPFlows {
 			if i == 0 {
-				require.Equal(t, "abc", stream.smtpBody.String())
+				require.Equal(t, "abc", smtpPreviewForTest(stream))
 				require.True(t, stream.smtpBodyTruncated)
 			} else {
-				require.Equal(t, "\nx", stream.smtpBody.String())
+				require.Equal(t, "\nx", smtpPreviewForTest(stream))
 				require.False(t, stream.smtpBodyTruncated)
 			}
 		}
@@ -102,7 +109,7 @@ func TestSMTPEventDedicatedPreviewLimitPreservesFileLimit(t *testing.T) {
 	send(true, Source{}, "250 sender\r\n354 continue\r\n")
 	send(false, Source{}, "Subject: limited\r\n\r\nabcdef\r\n")
 	for _, stream := range r.activeTCPFlows {
-		require.Equal(t, "abc", stream.smtpBody.String())
+		require.Equal(t, "abc", smtpPreviewForTest(stream))
 		require.True(t, stream.smtpBodyTruncated)
 	}
 	require.EqualValues(t, 100, r.cfg.Files.MaxFileSize)

@@ -304,6 +304,13 @@ func tapSourceConfigChecked(config processor.Config, effectiveBPF string, protoc
 	if err != nil {
 		return source.LocalSourceConfig{}, err
 	}
+	sourceConfig.OfflinePace, err = tapOfflinePaceSetting.Resolve(viper.GetViper(), filterStoreFlags)
+	if err != nil {
+		return source.LocalSourceConfig{}, err
+	}
+	if sourceConfig.OfflinePace && len(files) == 0 {
+		return source.LocalSourceConfig{}, fmt.Errorf("tap.offline.pace requires offline files")
+	}
 	requested, err := tapSnaplenSetting.Resolve(viper.GetViper(), filterStoreFlags)
 	if err != nil {
 		return source.LocalSourceConfig{}, err

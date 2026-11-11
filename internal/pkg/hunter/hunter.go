@@ -96,6 +96,7 @@ type Config struct {
 	HunterID               string
 	APIKey                 string // Optional processor credential; never include in diagnostics.
 	Interfaces             []string
+	OfflinePace            bool
 	OfflineFiles           []string // Internal finite argument-order source; mutually exclusive with live capture.
 	Snaplen                int      // Zero selects the live backend default; explicit values are bytes.
 	Promiscuous            *bool
@@ -364,6 +365,7 @@ func New(config Config) (*Hunter, error) {
 	captureManager := huntercapture.New(huntercapture.Config{
 		HunterID:              config.HunterID,
 		OfflineFiles:          config.OfflineFiles,
+		OfflinePace:           config.OfflinePace,
 		Snaplen:               config.Snaplen,
 		Promiscuous:           config.Promiscuous,
 		ReadTimeoutMS:         config.ReadTimeoutMS,

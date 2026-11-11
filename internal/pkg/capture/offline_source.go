@@ -108,6 +108,9 @@ func RunOfflineSourceOrderStream(ctx context.Context, paths []string, filter str
 	go func() { err := consumer(ctx, packets); cancel(); done <- err }()
 	var producerErr error
 	var highWater offlineObservationClock
+	var acceptedHighWater offlineObservationClock
+	abandonedPending := false
+	pacer := newOfflinePacer(ctx, options.OfflinePace)
 	for i, dev := range devices {
 		if err := ctx.Err(); err != nil {
 			producerErr = err
@@ -134,11 +137,18 @@ func RunOfflineSourceOrderStream(ctx context.Context, paths []string, filter str
 			if err != nil {
 				break
 			}
+			if err = pacer.wait(ctx, packet); err != nil {
+				abandonedPending = true
+				break
+			}
 			observePacket(&packet)
 			select {
 			case packets <- packet:
+				pacer.accepted(packet)
+				acceptedHighWater = highWater
 			case <-ctx.Done():
 				err = ctx.Err()
+				abandonedPending = true
 			}
 			if err != nil {
 				break
@@ -156,6 +166,12 @@ func RunOfflineSourceOrderStream(ctx context.Context, paths []string, filter str
 		}
 	}
 	if options.OnOfflineObservationComplete != nil {
+		// A pending paced or blocked-send record never entered analysis. Preserve
+		// only the accepted prefix if that record is abandoned. Actual EOF and
+		// reader faults still publish valid BPF-excluded trailing progress.
+		if abandonedPending {
+			highWater = acceptedHighWater
+		}
 		options.OnOfflineObservationComplete(highWater.high, highWater.seen)
 	}
 	close(packets)

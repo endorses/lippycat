@@ -335,6 +335,7 @@ type LocalSource struct {
 type LocalSourceConfig struct {
 	// OfflineFiles selects one finite argument-order pass; it excludes live sources.
 	OfflineFiles []string
+	OfflinePace  bool
 	ESPConfig    *capture.OfflineESPConfig
 	IPv4Defrag   capture.IPv4DefragConfig
 	IPv6Defrag   capture.IPv6DefragConfig

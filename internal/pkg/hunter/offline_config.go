@@ -13,6 +13,9 @@ import (
 // Validate finite source selection before constructing stores or live backends.
 // Header/link-specific BPF preflight belongs to the owned capture activation.
 func normalizeOfflineHunterConfig(config Config) (Config, error) {
+	if config.OfflinePace && len(config.OfflineFiles) == 0 {
+		return Config{}, errors.New("timestamp pacing requires offline files")
+	}
 	config.OfflineFiles = append([]string(nil), config.OfflineFiles...)
 	if len(config.OfflineFiles) == 0 {
 		return config, nil

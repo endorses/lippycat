@@ -74,6 +74,9 @@ func (s *LocalSource) applyInitialOfflinePolicy(ctx context.Context, filter stri
 type TCPAssemblerFinisher interface{ FinishCapture(context.Context) error }
 
 func (s *LocalSource) validateOfflineConfig() error {
+	if s.config.OfflinePace && len(s.config.OfflineFiles) == 0 {
+		return errors.New("timestamp pacing requires offline files")
+	}
 	if len(s.config.OfflineFiles) == 0 {
 		return nil
 	}
@@ -139,6 +142,7 @@ func (s *LocalSource) captureOfflinePackets(ctx context.Context, filter string, 
 	activated := false
 	err := capture.RunOfflineSourceOrderStream(ctx, s.config.OfflineFiles, filter, capture.CaptureOptions{
 		OnOfflineObservationComplete: s.recordFinalObservation,
+		OfflinePace:                  s.config.OfflinePace,
 		SourceNodeID:                 s.SourceID(), ESPConfig: s.config.ESPConfig, IPv4Defrag: s.config.IPv4Defrag, IPv6Defrag: s.config.IPv6Defrag,
 		ReassembleIPFragments: s.config.ProtocolMode == "voip", OnOriginalRecord: s.stats.AddCaptured,
 		OnCaptureActivation: func(string) error { activated = true; ready <- captureStartResult{}; return nil },

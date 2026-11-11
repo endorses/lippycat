@@ -266,6 +266,8 @@ func init() {
 	TapCmd.PersistentFlags().StringSliceVarP(&interfaces, "interface", "i", []string{"any"}, "Network interfaces to capture (comma-separated)")
 	TapCmd.PersistentFlags().StringVarP(&bpfFilter, "filter", "f", "", "BPF filter expression")
 	TapCmd.PersistentFlags().BoolVarP(&promiscuous, "promisc", "p", false, "Enable promiscuous mode")
+	TapCmd.PersistentFlags().Bool("replay-pace", false, "Pace offline replay by capture timestamp gaps (cancellable; requires --read-file)")
+	cmdutil.WrapBoolFlag(TapCmd.PersistentFlags().Lookup("replay-pace"), tapOfflinePaceSetting)
 	TapCmd.PersistentFlags().StringArray("read-file", nil, "Read a capture file once in argument order (repeat for multiple files)")
 	_ = viper.BindPFlag("tap.offline.files", TapCmd.PersistentFlags().Lookup("read-file"))
 	_ = viper.BindEnv("tap.offline.files", "LIPPYCAT_TAP_OFFLINE_FILES")

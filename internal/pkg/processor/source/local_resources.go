@@ -14,6 +14,9 @@ import (
 // allocation arithmetic before constructors allocate channels or capture state.
 // It supplies no process-memory acceptance target.
 func NormalizeLocalSourceConfig(cfg LocalSourceConfig) (LocalSourceConfig, error) {
+	if cfg.OfflinePace && len(cfg.OfflineFiles) == 0 {
+		return LocalSourceConfig{}, fmt.Errorf("timestamp pacing requires offline files")
+	}
 	for _, field := range []struct {
 		name  string
 		value int

@@ -177,6 +177,7 @@ func securityBoolSnapshot(source *viper.Viper) map[string]securityBoolState {
 	states := make(map[string]securityBoolState)
 	keys := []string{
 		"insecure", "promiscuous", "esp_null", "esp_heuristic",
+		"hunter.offline.pace", "tap.offline.pace",
 		"hunter.disk_buffer.enabled", "hunter.events.fallback_to_packets", "hunter.debug_allow_non_loopback",
 		"events.dns.notices", "hunter.events.dns.notices",
 		"events.inventory.enabled", "hunter.events.inventory.enabled",

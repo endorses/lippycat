@@ -179,6 +179,8 @@ func init() {
 	HuntCmd.PersistentFlags().StringVar(&hunterIDDeprecated, "hunter-id", "", "")
 	HuntCmd.PersistentFlags().Lookup("hunter-id").Deprecated = "use --id instead"
 	HuntCmd.PersistentFlags().Lookup("hunter-id").Hidden = true
+	HuntCmd.PersistentFlags().Bool("replay-pace", false, "Pace offline replay by capture timestamp gaps (cancellable; requires --read-file)")
+	cmdutil.WrapBoolFlag(HuntCmd.PersistentFlags().Lookup("replay-pace"), hunterOfflinePaceSetting)
 	HuntCmd.PersistentFlags().StringArrayVar(&offlineFiles, "read-file", nil, "Read a finite file pass in argument order (repeat for multiple inputs; requires reliable packets)")
 	HuntCmd.PersistentFlags().StringSliceVarP(&interfaces, "interface", "i", []string{"any"}, "Network interfaces to capture (comma-separated)")
 	HuntCmd.PersistentFlags().StringVarP(&bpfFilter, "filter", "f", "", "BPF filter expression")

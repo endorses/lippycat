@@ -13,6 +13,8 @@ import (
 	"github.com/spf13/viper"
 )
 
+var tapOfflinePaceSetting = cmdutil.BoolSetting{Key: "tap.offline.pace", Flag: "replay-pace", Environment: "LIPPYCAT_TAP_OFFLINE_PACE"}
+
 var tapOfflineSettings = cmdutil.OfflineSourceSettings{
 	Files:    cmdutil.StringListSetting{Key: "tap.offline.files", Flag: "read-file", Environment: "LIPPYCAT_TAP_OFFLINE_FILES"},
 	MaxFiles: capture.MaxOfflineSources,
@@ -30,7 +32,17 @@ var tapOfflineSettings = cmdutil.OfflineSourceSettings{
 // create resources. The runtime repeats this check for direct builder callers.
 func validateTapOfflineCommand(cmd *cobra.Command) error {
 	files, err := tapOfflineSettings.Resolve(viper.GetViper(), filterStoreFlags)
-	if err != nil || len(files) == 0 {
+	if err != nil {
+		return err
+	}
+	pace, err := tapOfflinePaceSetting.Resolve(viper.GetViper(), filterStoreFlags)
+	if err != nil {
+		return err
+	}
+	if pace && len(files) == 0 {
+		return fmt.Errorf("tap.offline.pace requires offline files")
+	}
+	if len(files) == 0 {
 		return err
 	}
 	config := processor.Config{}
@@ -51,6 +63,9 @@ func validateTapOfflineCommand(cmd *cobra.Command) error {
 }
 
 func validateTapOfflineRuntime(config processor.Config, sourceConfig source.LocalSourceConfig) error {
+	if sourceConfig.OfflinePace && len(sourceConfig.OfflineFiles) == 0 {
+		return fmt.Errorf("timestamp pacing requires offline files")
+	}
 	if len(sourceConfig.OfflineFiles) == 0 {
 		return nil
 	}

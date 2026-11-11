@@ -41468,8 +41468,8 @@ msgid "`LIPPYCAT_HUNTER_OFFLINE_FILES` accepts one CSV record; quote paths conta
 msgstr "`LIPPYCAT_HUNTER_OFFLINE_FILES` akzeptiert einen einzelnen CSV-Datensatz; setzen Sie Pfade mit Kommas in Anführungszeichen. Explizite Optionen haben Vorrang vor dieser Umgebungsvariable, danach folgt YAML. Beispielsweise liest die YAML-Liste `files: [\"one.pcap\", \"segment,2.pcapng.gz\", \"one.pcap\"]` die erste Datei zweimal."
 
 # Ordered file input.
-msgid "Up to 64 file arguments are read once in the supplied order, including repeated paths; timestamps do not reorder records. Supported PCAP, PCAPNG and gzip inputs use bounded readers and cancellable backpressure. The pass is unpaced, is not implicitly rewound, and needs no live-capture privileges."
-msgstr "Bis zu 64 Dateiargumente werden einmal in der angegebenen Reihenfolge gelesen, einschließlich wiederholter Pfade; Zeitstempel ordnen die Datensätze nicht um. Unterstützte PCAP-, PCAPNG- und gzip-Eingaben verwenden begrenzte Leser und abbrechbaren Rückstau. Der Durchlauf erfolgt ohne zeitliche Taktung, wird nicht implizit neu gestartet und benötigt keine Berechtigungen für die Live-Paketerfassung."
+msgid "Up to 64 file arguments are read once in the supplied order, including repeated paths; timestamps do not reorder records. Supported PCAP, PCAPNG and gzip inputs use bounded readers and cancellable backpressure. By default, the pass is unpaced; it is not implicitly rewound and needs no live-capture privileges."
+msgstr "Bis zu 64 Dateiargumente werden einmal in der angegebenen Reihenfolge gelesen, einschließlich wiederholter Pfade; Zeitstempel ordnen die Datensätze nicht um. Unterstützte PCAP-, PCAPNG- und gzip-Eingaben verwenden begrenzte Leser und abbrechbaren Rückstau. Standardmäßig erfolgt der Durchlauf ohne zeitliche Taktung; er wird nicht implizit zurückgespult und benötigt keine Berechtigungen für Live-Erfassung."
 
 # Ordered file input.
 msgid "File input suppresses omitted live interface, snaplen and promiscuous-mode defaults. Explicit live settings conflict with files, including `--interface any`, an explicit snaplen or promiscuous value, and `--pcap-buffer-size`, even at their defaults. Live eBPF admission cannot be combined with file input."
@@ -42310,3 +42310,39 @@ msgstr "Die Ansicht der wirksamen Werte verwendet dieselbe strikte Auflösung al
 #: src/part4-administration/cli-admin.md src/appendices/command-reference.md
 msgid "If configuration cannot be serialized safely, the command fails without printing its values."
 msgstr "Kann die Konfiguration nicht sicher serialisiert werden, schlägt der Befehl fehl, ohne ihre Werte auszugeben."
+
+#: src/part3-distributed/hunt.md:121 src/part3-distributed/tap.md:116
+msgid "Add `--replay-pace` for cancellable timestamp pacing; it defaults to `false` and requires file input. The first selected record with an original timestamp establishes the pacing baseline. Later waits follow nonnegative effective high-water gaps across files, including filtered intervals; backward and timestamp-less records keep the existing effective timeline. Downstream waits add wall delay without catch-up bursts. Pacing changes scheduling only, preserving capture timestamps, analysis clocks and authorization expiry."
+msgstr "Mit `--replay-pace` wird die Wiedergabe anhand der Zeitstempel mit abbrechbaren Wartezeiten getaktet; der Standardwert ist `false`, und eine Dateieingabe ist erforderlich. Der erste ausgewählte Datensatz mit einem ursprünglichen Zeitstempel legt die Taktungsgrundlage fest. Spätere Wartezeiten folgen den nichtnegativen Abständen des effektiven Zeitmaximums über Dateigrenzen hinweg, einschließlich gefilterter Intervalle; rückläufige Zeitstempel und Datensätze ohne Zeitstempel behalten die bestehende effektive Zeitachse bei. Wartezeiten nachgelagerter Verbraucher verlängern die reale Laufzeit, ohne anschließende Aufholbursts. Die Taktung ändert nur die Ablaufplanung und erhält Erfassungszeitstempel, Analyseuhren und den Ablauf von Berechtigungen."
+
+#: src/part3-distributed/hunt.md:123
+msgid "Pacing configuration uses `hunter.offline.pace` or `LIPPYCAT_HUNTER_OFFLINE_PACE`. Explicit flags override the environment variable, then YAML and the default. Values must be strict booleans; explicit `false` overrides an enabled lower-priority setting."
+msgstr "Die Taktung wird über `hunter.offline.pace` oder `LIPPYCAT_HUNTER_OFFLINE_PACE` konfiguriert. Explizite Flags haben Vorrang vor der Umgebungsvariablen, danach folgen YAML und der Standardwert. Werte müssen strikte boolesche Werte sein; ein explizites `false` überschreibt eine aktivierte Einstellung mit niedrigerer Priorität."
+
+#: src/part3-distributed/tap.md:118
+msgid "Pacing configuration uses `tap.offline.pace` or `LIPPYCAT_TAP_OFFLINE_PACE`. Explicit flags override the environment variable, then YAML and the default. Values must be strict booleans; explicit `false` overrides an enabled lower-priority setting."
+msgstr "Die Taktung wird über `tap.offline.pace` oder `LIPPYCAT_TAP_OFFLINE_PACE` konfiguriert. Explizite Flags haben Vorrang vor der Umgebungsvariablen, danach folgen YAML und der Standardwert. Werte müssen strikte boolesche Werte sein; ein explizites `false` überschreibt eine aktivierte Einstellung mit niedrigerer Priorität."
+
+#: src/appendices/command-reference.md:90
+msgid "`--replay-pace`"
+msgstr "`--replay-pace`"
+
+#: src/appendices/command-reference.md:90
+msgid "Hunt/tap cancellable timestamp pacing; requires file input"
+msgstr "Abbrechbare Zeitstempeltaktung für hunt/tap; erfordert Dateieingabe"
+
+#: src/appendices/config-reference.md:487
+msgid "`hunter.offline.pace`"
+msgstr "`hunter.offline.pace`"
+
+#: src/appendices/config-reference.md:487
+msgid "Cancellable timestamp pacing for file input. Flag `--replay-pace`, environment `LIPPYCAT_HUNTER_OFFLINE_PACE`; enabled pacing requires files."
+msgstr "Abbrechbare Zeitstempeltaktung für Dateieingabe. Flag `--replay-pace`, Umgebungsvariable `LIPPYCAT_HUNTER_OFFLINE_PACE`; aktivierte Taktung erfordert Dateien."
+
+#: src/appendices/config-reference.md:850
+msgid "`tap.offline.pace`"
+msgstr "`tap.offline.pace`"
+
+#: src/appendices/config-reference.md:850
+msgid "Cancellable timestamp pacing for file input. Flag `--replay-pace`, environment `LIPPYCAT_TAP_OFFLINE_PACE`; enabled pacing requires files."
+msgstr "Abbrechbare Zeitstempeltaktung für Dateieingabe. Flag `--replay-pace`, Umgebungsvariable `LIPPYCAT_TAP_OFFLINE_PACE`; aktivierte Taktung erfordert Dateien."

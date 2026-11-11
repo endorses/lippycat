@@ -484,6 +484,7 @@ Hunter nodes capture packets at the network edge and forward them to a processor
 | `hunter.failover.retry_max`             | duration | `"60s"`                           | Positive maximum retry delay; must not be less than the initial delay.                                     |
 | `hunter.interfaces`                     | list     | `["any"]`                         | Network interfaces to capture from.                                                                        |
 | `hunter.offline.files` | list | `[]` | Ordered literal file paths; preserves duplicates. Flag `--read-file`, environment `LIPPYCAT_HUNTER_OFFLINE_FILES` (CSV). |
+| `hunter.offline.pace` | boolean | `false` | Cancellable timestamp pacing for file input. Flag `--replay-pace`, environment `LIPPYCAT_HUNTER_OFFLINE_PACE`; enabled pacing requires files. |
 | `hunter.capture.snaplen`                | integer  | `262144`                          | Captured bytes per packet; range `1..1048576`, unsupported backend requests fail.                          |
 | `hunter.bpf_filter`                     | string   | `""`                              | BPF filter expression for kernel-level packet filtering. See [BPF Filter Reference](bpf-reference.md).     |
 | `hunter.buffer_size`                    | integer  | `10000`                           | Internal packet buffer size (number of packets).                                                           |
@@ -846,6 +847,7 @@ Tap packet and batch settings accept strict decimal integers: `tap.buffer_size`,
 | `tap.tap_id`                   | string   | `""`      | Alias for `tap.id`.                                                                                       |
 | `tap.interfaces`               | list     | `["any"]` | Network interfaces to capture from.                                                                       |
 | `tap.offline.files` | list | `[]` | Ordered literal file paths; preserves duplicates. Flag `--read-file`, environment `LIPPYCAT_TAP_OFFLINE_FILES` (CSV). |
+| `tap.offline.pace` | boolean | `false` | Cancellable timestamp pacing for file input. Flag `--replay-pace`, environment `LIPPYCAT_TAP_OFFLINE_PACE`; enabled pacing requires files. |
 | `tap.bpf_filter`               | string   | `""`      | BPF filter expression.                                                                                    |
 | `tap.buffer_size`              | integer  | `10000`   | Internal packet buffer size.                                                                              |
 | `tap.capture_payload_bytes` | uint64 | `67108864` | Positive retained capture input payload bytes, shared across all sources. Regular share is `floor(3 × total / 4)`; SIP uses the whole pool. Does not bound output, collectors or process RSS. |

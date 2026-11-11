@@ -37,7 +37,7 @@ func TestHuntPersistentFlagContract(t *testing.T) {
 		"event-delivery-profile": "reliable", "event-fallback-to-packets": "false",
 		"event-spool-dir": "/var/tmp/lippycat-event-spool", "event-spool-exhaustion-policy": "drop_oldest",
 		"event-spool-max-age": "24h0m0s", "event-spool-max-bytes": "1073741824", "forward-mode": "packets",
-		"hunter-id": "", "id": "", "insecure": "false", "interface": "[any]", "read-file": "[]",
+		"hunter-id": "", "id": "", "insecure": "false", "interface": "[any]", "read-file": "[]", "replay-pace": "false",
 		"no-filter-policy": "deny", "pcap-buffer-size": "16777216", "processor": "", "promisc": "false", "sip-buffer-size": "0", "slow-interval-ms": "100", "snaplen": "262144",
 		"processors": "[]", "processor-attempt-timeout": "10s", "processor-reconnect-attempts": "1",
 		"packet-delivery-profile": "best-effort", "packet-ack-scope": "",
@@ -173,12 +173,12 @@ func bindingFixture(flagType, original string) string {
 // explicit (default []) annotation for inventory-local-cidrs.
 func TestHuntRenderedHelpSnapshots(t *testing.T) {
 	want := map[string]string{
-		"hunt":  "95d5fee1c0bf7cb01a86b814b0b26870d5f577d5598494f89c4576207b89bd96",
-		"dns":   "fa59a0bd0aab571c8937a8365faf6cb3b9ce06c9ae9ae8eef88e3293b54218de",
-		"http":  "059169d690c45a3353583a9cf8444de7d1e3c88b90f8851516dcd0060324eb7b",
-		"tls":   "d2a8f4e69e8d8c0afcef4c249955c36e76ee8cd5e89e02f4c756158287b6ede2",
-		"email": "83056e574b6bc7713c9c5fb6a7d918840cf0539c92c41f61abbec8317d78bdc0",
-		"voip":  "104e4a071910e73241aa13b0f380ee695ef805787e4131cfd7097df950a09345",
+		"hunt":  "67cbc4a35e7730114d3a85f9c1838ddbd00e8a2dd7a1ba779823512b54a5a911",
+		"dns":   "1853e0ad020d89b2ec321a0e1c5c2781b73e80a045ca465198ad8c49149a2e78",
+		"http":  "096a08535e5cf3fa831b802426188c6b28763a28681d40d7b4b9f282f2127def",
+		"tls":   "d025b649309ba363b7d276ddd2eec067596d08ccb1e1f322bd97290455228dd3",
+		"email": "aae6df845f34a6729c6bc6c562de92370df560f2c315520671bac956b1160d67",
+		"voip":  "46c9106729575c24a2148685ba58e40d89eaca8ac5ce6533ca044aaed7817758",
 	}
 	commands := map[string]*cobra.Command{"hunt": HuntCmd, "dns": dnsHuntCmd, "http": httpHuntCmd, "tls": tlsHuntCmd, "email": emailHuntCmd, "voip": voipHuntCmd}
 	for name, cmd := range commands {

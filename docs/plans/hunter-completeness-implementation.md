@@ -945,7 +945,7 @@ Primary modules: [hunter source manager](../../internal/pkg/hunter/capture/manag
 - [x] Synthesize effective timestamps for explicitly timestamp-less source-order PCAPNG records from the shared pass high-water, while retaining physical missing timestamps and explicit provenance; cover both byte orders, backward timed records, argument boundaries and fresh-pass reset.
 - [x] Wire actual hunter/tap application detectors and edge DNS analyzers to capture-owned live/replay clocks; carry ordered BPF-excluded progress and final EOF high-water, including event-only capture and synthetic-zero/pre-year-1 cases, without advancing authorization time.
 - [ ] Apply high-water expiry before each valid record; backward timestamps cannot revive state. New passes revalidate inputs, get new capture epochs and reset fragments/TCP/detector/promotions/media/SMS/mail analysis without renewing authorization.
-- [ ] Implement unpaced backpressure without capture-loss accounting and optional cancellable timestamp pacing; connection waits do not advance the replay clock.
+- [x] Implement unpaced backpressure without capture-loss accounting and optional cancellable timestamp pacing; connection waits do not advance the replay clock.
 - [x] Provide per-call cancellable packet-buffer admission across lane serialization and capacity waits; keep accepted-tail draining separate from input closure, preserve TCP/SIP lane order and expose paused/closed admission without manufacturing overflow loss.
 - [ ] Detect changed input identity during a pass, distinguish EOF from corruption/cancellation and finalize incomplete analyses without invented future timestamps.
 - [x] Keep a dedicated local injection consumer alive through explicit TCP EOF finalization, join parser/orchestrator producers before closing their owned injection channel, release final completion callbacks and join the tap runtime on normal completion or cancellation.
@@ -9060,3 +9060,71 @@ non-LI exclusion against the LI reference. HEAD overlays protect unrelated local
 event-schema drafts, whose diff remains unchanged. CUDA execution was unavailable.
 No setting/default, dependency, policy schema or wire/storage format changed in
 this SMTP increment. Replay work is qualified and committed separately below.
+
+
+### Source-order replay timestamp pacing compatibility decision
+
+Add optional `--replay-pace`, strictly resolved through
+`hunter.offline.pace` / `tap.offline.pace` and their canonical environment variables.
+Its default is false; enabling it requires file input. Thread an immutable value
+to the common finite source-order runner used by both roles. The first physically
+timed record seeds pacing; initial timestamp-less synthetic-zero records remain
+immediate. Later gaps use nonnegative effective observation high-water progress,
+including backward, synthetic and cross-file records. Explicitly timed Go-zero
+is a real timestamp and must remain distinguishable from synthetic-zero input.
+
+Start each gap after the preceding successful unbuffered handoff. Downstream or
+connection waits add wall delay without catch-up bursts or advancing owned replay
+clocks. Timers are cancellable and valid gaps wider than one duration are split
+into checked cancellable waits rather than silently truncated. Abandoning a
+pending record during wait/send reports only accepted-prefix completion time;
+normal EOF and genuine reader failure retain existing valid excluded-tail timing.
+There is no speed multiplier, new resource limit or performance acceptance gate.
+Capture epochs, observation timestamps, input ordering and packet-loss accounting
+remain unchanged. Deterministic timer tests and actual role projections must
+qualify the behavior before the replay pacing checkbox is complete.
+
+
+### Cancellable source-order replay pacing increment
+
+Hunter and tap expose inherited `--replay-pace` with strict flag, canonical
+environment, selected YAML and default precedence. Both defaults remain false;
+enabled pacing without files fails before activation in command and direct
+constructors. Loaded null/malformed boolean selections remain errors. Frozen
+configuration flows through the actual hunter capture manager and tap local
+source to the common finite source-order runner. All protocol subcommands inherit
+the flag, with reviewed help snapshots updated accordingly.
+
+The shared pacer waits nonnegative effective observation high-water gaps after
+successful unbuffered handoff. Initial missing-time records do not establish a
+physical pacing baseline; an explicitly supplied Go-zero timestamp does. Backward
+and synthetic input retain existing observation-time semantics, and selected
+records account for filtered intervals and file boundaries. Timer waits use
+monotonic duration scheduling, split wider valid gaps into cancellable duration
+chunks and stop timers on every exit. Reader work/downstream waiting adds wall
+delay without catch-up bursts or invented replay/authorization clock progress.
+Abandoning a pending paced or blocked-send record reports only accepted-prefix
+completion time; normal EOF and genuine reader faults retain valid excluded-tail
+progress. The default unpaced path keeps existing bounded no-loss backpressure.
+
+Deterministic timer tests qualify gap order, synthetic and explicit zero,
+backward/cross-file/filtered timelines, wide chunks, blocked consumers, canceled
+wait/send and accepted-prefix final watermarks. Actual role-projection and
+preactivation tests cover all inherited commands, strict false precedence,
+loaded nulls and direct live-source refusal. Focused pacing race tests pass three
+repeats; complete affected capture, hunter, local-source, shared-config and
+hunt/tap command race suites pass. Independent review found no remaining issue.
+Existing unpaced lane/source cancellation and no-drop backpressure regressions
+also pass. This completes the replay pacing checkbox; other finite-pass lifecycle,
+reader-budget and replay-format requirements remain open.
+
+The English manual and Catalan/German catalogs document pacing, precedence and
+source-clock behavior in both role chapters and the command/config references.
+`make manual-check manual` passes with all 6,339 current messages translated in
+each catalog; affected rendered paragraphs and reference rows were reviewed in
+all editions. Catalog changes preserve unrelated entries without extraction
+reflow. Final repository `make test build-matrix verify-no-li` passes integration/
+LI tests, supported non-CUDA binaries, compile-test partitions, vet and non-LI
+exclusion against the LI reference. HEAD overlays protect unrelated local event
+schema drafts, whose diff remains unchanged; CUDA execution was unavailable.
+Checklist totals are now 180 checked and 123 open.

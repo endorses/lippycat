@@ -41313,8 +41313,8 @@ msgid "`LIPPYCAT_HUNTER_OFFLINE_FILES` accepts one CSV record; quote paths conta
 msgstr "`LIPPYCAT_HUNTER_OFFLINE_FILES` accepta un únic registre CSV; poseu entre cometes els camins que continguin comes. Les opcions explícites prevalen sobre aquesta variable d’entorn i, després, sobre el YAML. Per exemple, la llista YAML `files: [\"one.pcap\", \"segment,2.pcapng.gz\", \"one.pcap\"]` llegeix el primer fitxer dues vegades."
 
 # Ordered file input.
-msgid "Up to 64 file arguments are read once in the supplied order, including repeated paths; timestamps do not reorder records. Supported PCAP, PCAPNG and gzip inputs use bounded readers and cancellable backpressure. The pass is unpaced, is not implicitly rewound, and needs no live-capture privileges."
-msgstr "Es llegeixen una sola vegada fins a 64 arguments de fitxer en l’ordre indicat, inclosos els camins repetits; les marques de temps no reordenen els registres. Les entrades PCAP, PCAPNG i gzip admeses utilitzen lectors acotats i contrapressió cancel·lable. La passada no es temporitza, no es reinicia implícitament i no necessita privilegis de captura en viu."
+msgid "Up to 64 file arguments are read once in the supplied order, including repeated paths; timestamps do not reorder records. Supported PCAP, PCAPNG and gzip inputs use bounded readers and cancellable backpressure. By default, the pass is unpaced; it is not implicitly rewound and needs no live-capture privileges."
+msgstr "Es llegeixen una sola vegada fins a 64 arguments de fitxer en l’ordre indicat, inclosos els camins repetits; les marques temporals no reordenen els registres. Les entrades PCAP, PCAPNG i gzip compatibles fan servir lectors acotats i contrapressió cancel·lable. Per defecte, la passada no segueix cap ritme temporal; no es rebobina implícitament i no necessita privilegis de captura en directe."
 
 # Ordered file input.
 msgid "File input suppresses omitted live interface, snaplen and promiscuous-mode defaults. Explicit live settings conflict with files, including `--interface any`, an explicit snaplen or promiscuous value, and `--pcap-buffer-size`, even at their defaults. Live eBPF admission cannot be combined with file input."
@@ -42149,3 +42149,39 @@ msgstr "La vista efectiva utilitza el mateix resolutor estricte de recursos comu
 #: src/part4-administration/cli-admin.md src/appendices/command-reference.md
 msgid "If configuration cannot be serialized safely, the command fails without printing its values."
 msgstr "Si la configuració no es pot serialitzar de manera segura, l’ordre falla sense mostrar-ne els valors."
+
+#: src/part3-distributed/hunt.md:121 src/part3-distributed/tap.md:116
+msgid "Add `--replay-pace` for cancellable timestamp pacing; it defaults to `false` and requires file input. The first selected record with an original timestamp establishes the pacing baseline. Later waits follow nonnegative effective high-water gaps across files, including filtered intervals; backward and timestamp-less records keep the existing effective timeline. Downstream waits add wall delay without catch-up bursts. Pacing changes scheduling only, preserving capture timestamps, analysis clocks and authorization expiry."
+msgstr "Afegeix `--replay-pace` per reproduir al ritme de les marques temporals amb esperes cancel·lables; el valor predeterminat és `false` i cal una entrada de fitxer. El primer registre seleccionat amb una marca temporal original estableix la referència de ritme. Les esperes posteriors segueixen les diferències no negatives del màxim temporal efectiu entre fitxers, inclosos els intervals filtrats; els registres amb temps anteriors o sense marca temporal mantenen la línia temporal efectiva existent. Les esperes del consumidor afegeixen temps real sense ràfegues per recuperar el retard. El ritme només canvia la programació i conserva les marques temporals de captura, els rellotges d’anàlisi i la caducitat de l’autorització."
+
+#: src/part3-distributed/hunt.md:123
+msgid "Pacing configuration uses `hunter.offline.pace` or `LIPPYCAT_HUNTER_OFFLINE_PACE`. Explicit flags override the environment variable, then YAML and the default. Values must be strict booleans; explicit `false` overrides an enabled lower-priority setting."
+msgstr "La configuració del ritme fa servir `hunter.offline.pace` o `LIPPYCAT_HUNTER_OFFLINE_PACE`. Els indicadors explícits tenen prioritat sobre la variable d’entorn, després sobre el YAML i el valor predeterminat. Els valors han de ser booleans estrictes; un `false` explícit anul·la una opció activada amb menys prioritat."
+
+#: src/part3-distributed/tap.md:118
+msgid "Pacing configuration uses `tap.offline.pace` or `LIPPYCAT_TAP_OFFLINE_PACE`. Explicit flags override the environment variable, then YAML and the default. Values must be strict booleans; explicit `false` overrides an enabled lower-priority setting."
+msgstr "La configuració del ritme fa servir `tap.offline.pace` o `LIPPYCAT_TAP_OFFLINE_PACE`. Els indicadors explícits tenen prioritat sobre la variable d’entorn, després sobre el YAML i el valor predeterminat. Els valors han de ser booleans estrictes; un `false` explícit anul·la una opció activada amb menys prioritat."
+
+#: src/appendices/command-reference.md:90
+msgid "`--replay-pace`"
+msgstr "`--replay-pace`"
+
+#: src/appendices/command-reference.md:90
+msgid "Hunt/tap cancellable timestamp pacing; requires file input"
+msgstr "Ritme temporal cancel·lable de hunt/tap; requereix una entrada de fitxer"
+
+#: src/appendices/config-reference.md:487
+msgid "`hunter.offline.pace`"
+msgstr "`hunter.offline.pace`"
+
+#: src/appendices/config-reference.md:487
+msgid "Cancellable timestamp pacing for file input. Flag `--replay-pace`, environment `LIPPYCAT_HUNTER_OFFLINE_PACE`; enabled pacing requires files."
+msgstr "Ritme temporal cancel·lable per a entrades de fitxer. Indicador `--replay-pace`, variable d’entorn `LIPPYCAT_HUNTER_OFFLINE_PACE`; activar el ritme requereix fitxers."
+
+#: src/appendices/config-reference.md:850
+msgid "`tap.offline.pace`"
+msgstr "`tap.offline.pace`"
+
+#: src/appendices/config-reference.md:850
+msgid "Cancellable timestamp pacing for file input. Flag `--replay-pace`, environment `LIPPYCAT_TAP_OFFLINE_PACE`; enabled pacing requires files."
+msgstr "Ritme temporal cancel·lable per a entrades de fitxer. Indicador `--replay-pace`, variable d’entorn `LIPPYCAT_TAP_OFFLINE_PACE`; activar el ritme requereix fitxers."

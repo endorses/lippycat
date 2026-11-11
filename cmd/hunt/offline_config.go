@@ -12,6 +12,8 @@ import (
 	"github.com/spf13/viper"
 )
 
+var hunterOfflinePaceSetting = cmdutil.BoolSetting{Key: "hunter.offline.pace", Flag: "replay-pace", Environment: "LIPPYCAT_HUNTER_OFFLINE_PACE"}
+
 var hunterOfflineFilesSetting = cmdutil.StringListSetting{Key: "hunter.offline.files", Flag: "read-file", Environment: "LIPPYCAT_HUNTER_OFFLINE_FILES"}
 
 func hunterOfflineSourceSettings() cmdutil.OfflineSourceSettings {

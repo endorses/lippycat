@@ -19,6 +19,7 @@ import (
 type hunterCommonConfig struct {
 	ID                         string
 	OfflineFiles               []string
+	OfflinePace                bool
 	Interfaces                 []string
 	BPFFilter                  string
 	TLSCertFile                string
@@ -117,6 +118,13 @@ func resolveHunterCommonConfig(v *viper.Viper, flags *pflag.FlagSet) (hunterComm
 		return hunterCommonConfig{}, err
 	}
 	c.OfflineFiles = files
+	c.OfflinePace, err = hunterOfflinePaceSetting.Resolve(v, flags)
+	if err != nil {
+		return hunterCommonConfig{}, err
+	}
+	if c.OfflinePace && len(files) == 0 {
+		return hunterCommonConfig{}, fmt.Errorf("hunter.offline.pace requires offline files")
+	}
 	if len(files) > 0 {
 		if err := validateHunterOfflineAdmission(v, flags); err != nil {
 			return hunterCommonConfig{}, err
@@ -192,6 +200,7 @@ func (c hunterCommonConfig) apply(config *hunter.Config) {
 	config.SIPPriority = c.SIPPriority.Clone()
 	config.HunterID = c.ID
 	config.Interfaces = append([]string(nil), c.Interfaces...)
+	config.OfflinePace = c.OfflinePace
 	config.OfflineFiles = append([]string(nil), c.OfflineFiles...)
 	config.TLSCertFile, config.TLSKeyFile, config.TLSCAFile = c.TLSCertFile, c.TLSKeyFile, c.TLSCAFile
 	config.ForwardMode, config.EventDeliveryProfile = c.ForwardMode, c.EventDeliveryProfile

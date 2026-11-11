@@ -88,6 +88,7 @@ type Config struct {
 	// CaptureInterfaces optionally supplies capture devices for embedding/tests.
 	CaptureInterfaces     func() []pcaptypes.PcapInterface
 	RADIUSPorts           []uint16
+	OfflinePace           bool
 	OfflineFiles          []string // One finite argument-order pass; requires HunterID.
 	Interfaces            []string // Network interfaces to capture on
 	BaseFilter            string   // Base BPF filter
@@ -107,7 +108,7 @@ func New(config Config, mainCtx context.Context) *Manager {
 		config.CapturePayloadBytes = capture.DefaultInputPayloadBytes
 	}
 	m := &Manager{
-		captureOptions:        (capture.CaptureOptions{OnOriginalRecord: config.OnOriginalRecord, SourceNodeID: config.HunterID, Snaplen: config.Snaplen, Promiscuous: config.Promiscuous, ReadTimeoutMS: config.ReadTimeoutMS, ESPConfig: config.ESPConfig, ReassembleIPFragments: config.ReassembleIPFragments, IPv4Defrag: config.IPv4Defrag, IPv6Defrag: config.IPv6Defrag, FilterInstaller: config.FilterInstaller}).Clone(),
+		captureOptions:        (capture.CaptureOptions{OfflinePace: config.OfflinePace, OnOriginalRecord: config.OnOriginalRecord, SourceNodeID: config.HunterID, Snaplen: config.Snaplen, Promiscuous: config.Promiscuous, ReadTimeoutMS: config.ReadTimeoutMS, ESPConfig: config.ESPConfig, ReassembleIPFragments: config.ReassembleIPFragments, IPv4Defrag: config.IPv4Defrag, IPv6Defrag: config.IPv6Defrag, FilterInstaller: config.FilterInstaller}).Clone(),
 		captureInterfaces:     config.CaptureInterfaces,
 		onTerminalError:       config.OnTerminalError,
 		hunterID:              config.HunterID,
@@ -990,6 +991,9 @@ func (m *Manager) setGenerationResult(g *captureGeneration, err error) {
 }
 
 func (m *Manager) validateOfflineConfig() error {
+	if m.captureOptions.OfflinePace && len(m.offlineFiles) == 0 {
+		return errors.New("timestamp pacing requires offline files")
+	}
 	if len(m.offlineFiles) == 0 {
 		return nil
 	}

@@ -177,18 +177,20 @@ func (p *Parser) ParseRaw(payload []byte) *types.DNSMetadata {
 		AdditionalCount:    arCount,
 	}
 
-	// Parse question section
+	// Walk every question before answers. The display contract projects the
+	// first question, while validated correlation hashes the full question set.
 	offset := 12
-	if qdCount > 0 && offset < len(payload) {
-		name, newOffset := parseDomainName(payload, offset)
-		if newOffset > 0 && newOffset+4 <= len(payload) {
-			metadata.QueryName = name
-			qType := binary.BigEndian.Uint16(payload[newOffset : newOffset+2])
-			qClass := binary.BigEndian.Uint16(payload[newOffset+2 : newOffset+4])
-			metadata.QueryType = dnsTypeToString(layers.DNSType(qType))
-			metadata.QueryClass = dnsClassToString(layers.DNSClass(qClass))
-			offset = newOffset + 4
+	for i := uint16(0); i < qdCount; i++ {
+		name, next := parseDomainName(payload, offset)
+		if next < 0 || next+4 > len(payload) {
+			return metadata
 		}
+		if i == 0 {
+			metadata.QueryName = name
+			metadata.QueryType = dnsTypeToString(layers.DNSType(binary.BigEndian.Uint16(payload[next : next+2])))
+			metadata.QueryClass = dnsClassToString(layers.DNSClass(binary.BigEndian.Uint16(payload[next+2 : next+4])))
+		}
+		offset = next + 4
 	}
 
 	// Parse answer section
@@ -211,48 +213,15 @@ func (p *Parser) ParseRaw(payload []byte) *types.DNSMetadata {
 // Returns the name and the new offset, or empty string and -1 on error.
 func parseDomainName(payload []byte, offset int) (string, int) {
 	var parts []string
-	maxJumps := 10 // Prevent infinite loops from malformed packets
-	jumps := 0
-	originalOffset := offset
-	jumped := false
-
-	for offset < len(payload) {
-		length := int(payload[offset])
-
-		if length == 0 {
-			if !jumped {
-				originalOffset = offset + 1
-			}
-			break
+	end, ok := walkWireName(payload, offset, len(payload), func(label []byte) {
+		if len(label) > 0 {
+			parts = append(parts, sanitizeUTF8(string(label)))
 		}
-
-		// Handle compression pointer
-		if length&0xC0 == 0xC0 {
-			if offset+1 >= len(payload) {
-				return "", -1
-			}
-			pointer := int(binary.BigEndian.Uint16(payload[offset:offset+2]) & 0x3FFF)
-			if !jumped {
-				originalOffset = offset + 2
-			}
-			offset = pointer
-			jumped = true
-			jumps++
-			if jumps > maxJumps {
-				return "", -1
-			}
-			continue
-		}
-
-		offset++
-		if offset+length > len(payload) {
-			return "", -1
-		}
-		parts = append(parts, sanitizeUTF8(string(payload[offset:offset+length])))
-		offset += length
+	})
+	if !ok {
+		return "", -1
 	}
-
-	return strings.Join(parts, "."), originalOffset
+	return strings.Join(parts, "."), end
 }
 
 // parseResourceRecord parses a DNS resource record from the payload.
@@ -282,13 +251,13 @@ func parseResourceRecord(payload []byte, offset int) (types.DNSAnswer, int) {
 
 	// Parse RDATA based on type
 	rdata := payload[offset : offset+int(rdLength)]
-	answer.Data = formatRData(layers.DNSType(rrType), rdata, payload)
+	answer.Data = formatRData(layers.DNSType(rrType), rdata, payload, offset)
 
 	return answer, offset + int(rdLength)
 }
 
 // formatRData formats resource record data based on type.
-func formatRData(rrType layers.DNSType, rdata []byte, fullPayload []byte) string {
+func formatRData(rrType layers.DNSType, rdata []byte, fullPayload []byte, rdataOffset int) string {
 	switch rrType {
 	case layers.DNSTypeA:
 		if len(rdata) == 4 {
@@ -300,7 +269,7 @@ func formatRData(rrType layers.DNSType, rdata []byte, fullPayload []byte) string
 		}
 	case layers.DNSTypeCNAME, layers.DNSTypeNS, layers.DNSTypePTR:
 		// These contain a domain name (already sanitized by parseDomainName)
-		name, _ := parseDomainName(fullPayload, len(fullPayload)-len(rdata))
+		name, _ := parseDomainName(fullPayload, rdataOffset)
 		if name != "" {
 			return name
 		}
@@ -309,7 +278,7 @@ func formatRData(rrType layers.DNSType, rdata []byte, fullPayload []byte) string
 		if len(rdata) > 2 {
 			priority := binary.BigEndian.Uint16(rdata[0:2])
 			// parseDomainName already sanitizes
-			name, _ := parseDomainName(fullPayload, len(fullPayload)-len(rdata)+2)
+			name, _ := parseDomainName(fullPayload, rdataOffset+2)
 			return fmt.Sprintf("%d %s", priority, name)
 		}
 	case layers.DNSTypeTXT:

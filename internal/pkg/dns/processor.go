@@ -111,6 +111,9 @@ func (p *Processor) ProcessPacket(pktInfo capture.PacketInfo) bool {
 
 	// Parse DNS
 	metadata := p.parser.Parse(packet)
+	if p.tracker != nil {
+		p.tracker.ObserveCaptureInfo(pktInfo, metadata)
+	}
 	if metadata == nil {
 		logger.Debug("Failed to parse DNS packet")
 		return false
@@ -121,16 +124,6 @@ func (p *Processor) ProcessPacket(pktInfo capture.PacketInfo) bool {
 		logger.Debug("DNS query does not match domain patterns",
 			"query", metadata.QueryName)
 		return false
-	}
-
-	// Track query/response correlation
-	if p.tracker != nil {
-		scope, scopeErr := legacyQueryCaptureScope(pktInfo)
-		if scopeErr != nil {
-			logger.Debug("DNS correlation scope unavailable", "error", scopeErr)
-		} else {
-			p.tracker.ObservePacket(scope, packet, metadata)
-		}
 	}
 
 	// Analyze for tunneling
@@ -201,12 +194,18 @@ func (p *Processor) Stats() ProcessorStats {
 	if p.tracker != nil {
 		trackerStats := p.tracker.Stats()
 		stats.PendingQueries = trackerStats.PendingQueries
+		stats.Correlation = trackerStats.Correlation
+		stats.TCP = trackerStats.TCP
+		stats.RetainedBytes = trackerStats.RetainedBytes
 	}
 	return stats
 }
 
 // ProcessorStats holds processor statistics.
 type ProcessorStats struct {
+	Correlation    CorrelationStats
+	TCP            TCPTrackerStats
+	RetainedBytes  uint64
 	PendingQueries int
 }
 

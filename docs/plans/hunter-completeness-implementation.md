@@ -843,7 +843,7 @@ Primary modules: [hunter protocol setup](../../cmd/hunt),
 - [ ] Observe/reconstruct bounded eligible traffic before field-based positive selection. Avoid rejecting split DNS/TLS/HTTP/mail fields before their bytes reach reassembly.
 - [ ] Preserve contributing original packets, direction, observation scope, truncation/conflict status and policy lifetime; select completed messages and inherited responses using explicit evidence.
 - [ ] Unify protocol-port configuration, framing/resource limits and packet/event semantics. Unsupported/encrypted fields remain unavailable and cannot satisfy positive predicates.
-- [ ] Consolidate the legacy DNS tracker with scoped bounded correlation including transport ports, high-water/live clock semantics and framed TCP handling.
+- [x] Consolidate the legacy DNS tracker with scoped bounded correlation including transport ports, high-water/live clock semantics and framed TCP handling.
 - [x] Preserve capture-lifetime RADIUS typed matching, compound criteria, malformed-input rejection, request/response ambiguity and correlation through transport reconnect.
 
 ### HTTP and HTTPS
@@ -8921,3 +8921,81 @@ non-CUDA binary, compile-test partitions, vet and non-LI exclusion against the L
 reference. HEAD overlays protect unrelated local event-schema drafts, whose diff
 remains unchanged. CUDA execution was unavailable. DNS work was isolated from
 this qualification and is not claimed implemented by this increment.
+
+
+### Legacy DNS framed correlation compatibility decision
+
+Feed eligible native DNS TCP traffic into the shared scoped query tracker before
+packet-local filtering or parse-result early return in the legacy sniff/processor
+owners. Packet-local parsing still supplies the original metadata projection;
+this increment does not claim to account that parser's allocations.
+Use the existing DNS wire validator and metadata conversion with a real native
+connection generation. Length-prefixed split/coalesced messages update shared
+correlation and statistics through completed-message observations; scope,
+endpoints, completion capture info and generation remain explicit. No synthetic
+packet is introduced. Reconstructed metadata must not be attached arbitrarily to
+the fragment that completed it, and raw forwarding remains once per observation.
+Only an original containing exactly one complete frame may receive that frame's
+correlated packet metadata. Contributor-aware positive raw selection remains a
+separate open requirement.
+
+Tracker framing, queued pages, source contexts and descriptors share the existing
+tracker byte allowance with correlation, rather than multiplying a second pool.
+Active streams also obey the existing entry bound. Capture-time high-water/live
+expiry, real SYN generations, conflict/gap fencing, scope separation and terminal
+cleanup must hold in both legacy production paths. This adds no setting/default,
+wire/storage format or event-analysis policy schema. Completion of the tracker
+consolidation checkbox requires evidence from actual production integration, not
+only the new native adapter's unit tests.
+
+
+### Legacy DNS native TCP correlation increment
+
+The legacy query tracker now feeds native length-delimited TCP reconstruction
+into the same scoped correlator used for UDP. Native connection generations
+require an observed SYN and survive source separation by exact immutable scope.
+Both sniff and the edge DNS processor feed control and partial/coalesced records
+before parse-result early return or positive packet-local filtering. Completed
+frames update correlation/statistics independently of those filters. Exact whole
+single-frame originals can receive their own matching correlation scalars;
+fragments/coalesced records retain their original packet projection, and physical
+forwarding/packet sinks still receive each selected original only once.
+
+Tracker connection descriptors, native pages/context, partial frames, fetch and
+decode workspace share the existing correlation byte allowance. Native active
+connections also obey the existing pending-entry bound. Refusal preserves admitted
+siblings, fences incomplete state and forgets the affected generation. High-water
+and capture-mapped live expiry remain capture-owned. Conflict/gap, new SYN,
+Reset/Stop and EOF retirement drop pending generation evidence and release native
+ownership. Completed observations expose final-byte capture info from the native
+scatter/gather context, even when an earlier queued physical record supplied it;
+arbitrary ancillary graphs are detached rather than retained.
+
+Reusing the complete decoder exposed three corrected projection defects:
+questions after the first now advance the answer offset; name expansion shares
+the bounded wire-name validator rather than stopping after ten compression hops;
+and compressed RDATA uses its actual absolute offset even when later answers
+follow. Exact-original scalar projection also validates question count. Invalid
+or unavailable scope/network endpoints, truncated/fragmented observations,
+malformed framing and generations without a SYN cannot supply correlation.
+
+New tests split a frame at every byte boundary, coalesce frames, queue final bytes,
+reuse tuples with a fresh SYN, separate scopes, exercise shared byte/entry refusal
+and release, and qualify decoder answers with multiple questions, longer backward
+compression chains and nonfinal compressed RDATA. Actual sniff/processor tests
+prove that filtered or partial raw output does not disable correlation and that
+coalesced analysis never duplicates a physical packet. The full DNS race suite
+passes three repeats after the final context simplification. Packet-local parse
+allocation and reconstructed contributor-aware positive raw selection remain
+separate open requirements; no decryption, new settings/defaults or wire/storage
+formats are introduced.
+
+
+Final DNS repository qualification passes `make test build-matrix verify-no-li`,
+including integration/LI tests, all supported non-CUDA binaries, compile-test
+partitions, vet and non-LI exclusion against the LI reference. Independent review,
+full repeated DNS race checks and real sniff/processor integration evidence above
+complete the legacy DNS tracker consolidation checkbox. Its scope does not include
+the separate reconstructed-message/contributor selection requirements. Checklist
+totals are now 179 checked and 124 open. HEAD overlays protect unrelated local
+event-schema drafts, whose diff remains unchanged. CUDA execution was unavailable.

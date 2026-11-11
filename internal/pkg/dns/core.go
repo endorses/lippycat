@@ -154,6 +154,9 @@ func processDNSEnvelope(env *pipeline.PacketEnvelope) {
 
 	// Parse DNS
 	metadata := dnsParser.Parse(packet)
+	if dnsTracker != nil {
+		dnsTracker.ObserveCaptureInfo(pktInfo, metadata)
+	}
 	if metadata == nil {
 		return
 	}
@@ -165,16 +168,6 @@ func processDNSEnvelope(env *pipeline.PacketEnvelope) {
 
 	// Create packet display
 	pktDisplay := createPacketDisplayFromInfo(pktInfo, metadata)
-
-	// Track query/response correlation
-	if dnsTracker != nil {
-		scope, scopeErr := legacyQueryCaptureScope(pktInfo)
-		if scopeErr != nil {
-			logger.Debug("DNS correlation scope unavailable", "error", scopeErr)
-		} else {
-			dnsTracker.ObservePacket(scope, packet, metadata)
-		}
-	}
 
 	// Analyze for tunneling
 	if dnsTunneling != nil {

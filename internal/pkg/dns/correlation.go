@@ -106,6 +106,7 @@ type Correlator struct {
 	expiry                correlationExpiry
 	watermark, quarantine time.Time
 	stats                 CorrelationStats
+	externalBytes         uint64 // tracker-owned native framing shares MaxBytes
 	unclockedEntries      bool
 	untrackedUnclocked    bool
 }
@@ -210,7 +211,7 @@ func (c *Correlator) Observe(input CorrelationInput) CorrelationResult {
 		c.extendQuarantine(input.ObservedAt)
 		return result
 	}
-	if len(c.entries) >= c.config.MaxPending || bytes > c.config.MaxBytes-c.stats.Bytes {
+	if len(c.entries) >= c.config.MaxPending || bytes > c.config.MaxBytes-c.stats.Bytes-c.externalBytes {
 		c.stats.CapacityRefused++
 		c.extendQuarantine(input.ObservedAt)
 		return result
@@ -350,3 +351,24 @@ func (c *Correlator) anchorUnclocked() {
 		c.unclockedEntries = false
 	}
 }
+
+// reserveFraming is internal to the capture tracker. Correlation entries and
+// native framing share one allowance; this is not a second per-stream pool.
+func (c *Correlator) reserveFraming(bytes uint64) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if bytes > c.config.MaxBytes-c.stats.Bytes-c.externalBytes {
+		return false
+	}
+	c.externalBytes += bytes
+	return true
+}
+func (c *Correlator) releaseFraming(bytes uint64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if bytes > c.externalBytes {
+		panic("DNS framing release exceeds reservation")
+	}
+	c.externalBytes -= bytes
+}
+func (c *Correlator) framingBytes() uint64 { c.mu.Lock(); defer c.mu.Unlock(); return c.externalBytes }

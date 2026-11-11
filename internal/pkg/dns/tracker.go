@@ -16,9 +16,12 @@ import (
 // QueryTracker adapts original packet observations to the shared bounded DNS
 // correlator. Capture owners reset or stop it; no background goroutine is owned.
 type QueryTracker struct {
-	mu         sync.Mutex
-	correlator *Correlator
-	stopped    bool
+	mu                sync.Mutex
+	correlator        *Correlator
+	stopped           bool
+	tcp               *nativeDNSTracker
+	tcpStats          TCPTrackerStats
+	nextTCPGeneration uint64
 }
 
 // TrackerConfig preserves the legacy age setting while applying the shared
@@ -167,6 +170,7 @@ func (qt *QueryTracker) Advance(now time.Time) {
 	qt.mu.Lock()
 	defer qt.mu.Unlock()
 	if !qt.stopped {
+		qt.advanceTCP(now)
 		qt.correlator.Advance(now)
 	}
 }
@@ -176,6 +180,7 @@ func (qt *QueryTracker) Reset() {
 	}
 	qt.mu.Lock()
 	defer qt.mu.Unlock()
+	qt.closeTCP()
 	qt.correlator.Reset()
 }
 func (qt *QueryTracker) Stop() {
@@ -185,6 +190,7 @@ func (qt *QueryTracker) Stop() {
 	qt.mu.Lock()
 	defer qt.mu.Unlock()
 	qt.stopped = true
+	qt.closeTCP()
 	qt.correlator.Reset()
 }
 func (qt *QueryTracker) Stats() TrackerStats {
@@ -194,11 +200,13 @@ func (qt *QueryTracker) Stats() TrackerStats {
 	qt.mu.Lock()
 	defer qt.mu.Unlock()
 	shared := qt.correlator.Stats()
-	return TrackerStats{PendingQueries: shared.Pending, Correlation: shared}
+	return TrackerStats{PendingQueries: shared.Pending, Correlation: shared, TCP: qt.tcpStats, RetainedBytes: shared.Bytes + qt.correlator.framingBytes()}
 }
 
 type TrackerStats struct {
 	PendingQueries int
+	TCP            TCPTrackerStats
+	RetainedBytes  uint64
 	Correlation    CorrelationStats
 }
 

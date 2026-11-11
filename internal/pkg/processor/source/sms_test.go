@@ -501,20 +501,24 @@ func TestSMSPublishedRetirementReleasesWithoutAcknowledging(t *testing.T) {
 	s := smsSource(t, nil)
 	owner := sipretention.New(1<<20, 1<<20)
 	require.NoError(t, s.SetSIPRetention(owner))
+	baseline := owner.Snapshot().MetadataBytes
 	var acknowledged atomic.Int32
 	s.appendEnvelope(smsSourcePacket(t, "owned-published", "hello", 0), nil, func() { acknowledged.Add(1) }, nil)
 	batch := smsBatch(t, s)
 	require.Positive(t, owner.Snapshot().PayloadBytes)
 	batch.ReleaseForwardingPayloads()
 	require.Zero(t, owner.Snapshot().PayloadBytes)
-	require.Zero(t, owner.Snapshot().MetadataBytes)
+	require.Equal(t, baseline, owner.Snapshot().MetadataBytes, "the live controller descriptor remains owned")
 	require.Zero(t, acknowledged.Load(), "retiring queue cleanup must not synthesize processing acknowledgment")
+	s.closeSMS()
+	require.Zero(t, owner.Snapshot().MetadataBytes)
 }
 
 func TestSMSDecodePreflightRefusalReleasesOriginalEnvelope(t *testing.T) {
 	s := smsSource(t, nil)
 	owner := sipretention.New(1, 1<<20)
 	require.NoError(t, s.SetSIPRetention(owner))
+	baseline := owner.Snapshot().MetadataBytes
 	envelope := smsSourcePacket(t, "decode-refusal", "hello", 0)
 	var released atomic.Int32
 	envelope.ReleaseSIPResult = func() { released.Add(1) }
@@ -522,6 +526,8 @@ func TestSMSDecodePreflightRefusalReleasesOriginalEnvelope(t *testing.T) {
 	require.EqualValues(t, 1, released.Load())
 	require.Empty(t, s.currentBatch)
 	require.Zero(t, owner.Snapshot().PayloadBytes)
-	require.Zero(t, owner.Snapshot().MetadataBytes)
+	require.Equal(t, baseline, owner.Snapshot().MetadataBytes, "decode refusal must preserve the live controller's ownership")
 	require.Positive(t, owner.Snapshot().PayloadRejected)
+	s.closeSMS()
+	require.Zero(t, owner.Snapshot().MetadataBytes)
 }

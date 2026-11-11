@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/endorses/lippycat/internal/pkg/sipretention"
 )
 
 // Config bounds all pending and completed-deduplication state. Zero or negative
@@ -28,23 +30,29 @@ type Stats struct {
 }
 
 type assembly struct {
-	id       string
-	start    time.Time
-	parts    map[uint8]*Message
-	bytes    int
-	conflict bool
-	total    uint8
+	id            string
+	start         time.Time
+	parts         map[uint8]*Message
+	bytes         int
+	conflict      bool
+	total         uint8
+	retention     *sipretention.Lease
+	partRetention [256]*sipretention.Lease
 }
 
 // Assembler owns bounded per-observation-scope state and is safe for concurrent
 // use. It holds decoded text only; adapters own SIP transaction packet retention.
 type Assembler struct {
-	mu       sync.Mutex
-	config   Config
-	groups   map[string]*assembly
-	stats    Stats
-	sequence uint64
-	closed   bool
+	mu           sync.Mutex
+	config       Config
+	groups       map[string]*assembly
+	stats        Stats
+	sequence     uint64
+	closed       bool
+	owner        *sipretention.Owner
+	started      bool
+	mapRetention *sipretention.Lease
+	mapCapacity  int
 }
 
 // NewAssembler constructs an assembler with bounded defaults (1024 assemblies,
@@ -88,7 +96,15 @@ func GroupKey(scope string, m *Message) string {
 // Add returns an owned per-segment result with assembly progress. Complete
 // upstream metadata is preserved. Exact repeats do not consume state or renew
 // expiry, while contradictory content poisons that assembly until expiry.
+// A bound assembler returns nil: callers must use AddRetained to own the result.
 func (a *Assembler) Add(scope string, m *Message, now time.Time) *Message {
+	a.mu.Lock()
+	a.started = true
+	bounded := a.owner != nil
+	a.mu.Unlock()
+	if bounded {
+		return nil
+	}
 	out := Clone(m)
 	if out == nil {
 		return nil
@@ -210,9 +226,27 @@ func assemblyInfo(g *assembly, total uint8) AssemblyInfo {
 
 func (a *Assembler) remove(key string, g *assembly) {
 	delete(a.groups, key)
+	segments := len(g.parts)
+	for part := range g.parts {
+		delete(g.parts, part)
+	}
+	g.parts = nil
+	g.id = ""
+	for i, lease := range g.partRetention {
+		g.partRetention[i] = nil
+		lease.Release()
+	}
+	g.retention.Release()
+	g.retention = nil
+	if a.owner != nil && len(a.groups) == 0 {
+		a.groups = nil
+		a.mapRetention.Release()
+		a.mapRetention = nil
+		a.mapCapacity = 0
+	}
 	a.stats.Assemblies--
 	a.stats.Bytes -= g.bytes
-	a.stats.Segments -= len(g.parts)
+	a.stats.Segments -= segments
 }
 
 func (a *Assembler) expire(now time.Time) []*Message {
@@ -252,9 +286,15 @@ func (a *Assembler) expire(now time.Time) []*Message {
 
 // Expire releases pending and completed deduplication state at the deadline.
 // Results contain partial previews for display; they cannot authorize filtering.
+// A bound assembler discards previews; use ExpireRetained to own those results.
 func (a *Assembler) Expire(now time.Time) []*Message {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	a.started = true
+	if a.owner != nil {
+		a.expireDiscardLocked(now)
+		return nil
+	}
 	return a.expire(now)
 }
 
@@ -279,7 +319,17 @@ func (a *Assembler) Forget(id string) {
 func (a *Assembler) Reset() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.groups = make(map[string]*assembly)
+	for key, group := range a.groups {
+		a.remove(key, group)
+	}
+	if a.owner == nil {
+		a.groups = make(map[string]*assembly)
+	} else {
+		a.groups = nil
+	}
+	a.mapRetention.Release()
+	a.mapRetention = nil
+	a.mapCapacity = 0
 	a.stats = Stats{}
 }
 
@@ -287,6 +337,9 @@ func (a *Assembler) Reset() {
 func (a *Assembler) Close() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	for key, group := range a.groups {
+		a.remove(key, group)
+	}
 	a.groups = nil
 	a.stats = Stats{}
 	a.closed = true

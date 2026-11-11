@@ -8505,3 +8505,75 @@ compile-test partitions and vet. Validation used HEAD overlays for the unrelated
 local event-schema drafts, which remain untouched. CUDA execution was unavailable.
 No dependencies, wire formats or storage formats changed. Checklist totals remain
 178 checked and 125 open; the broad remaining requirements retain their scope.
+
+
+### SMS assembly and controller reservation compatibility decision
+
+Bind native SIP-carried SMS assembly and transaction control to the capture's
+existing two-axis SIP retention owner. Keep existing controller entry/byte limits,
+assembler group/segment/byte limits and expiry semantics. Retained input copies,
+group/part state, reference/control/decision keys, assembled output and callback
+scratch must reserve before allocation. Shared-owner refusal preserves the exact
+payload-versus-metadata cause and follows existing finite capture error reporting;
+no partially admitted result may be published. Persistent state and callback
+results have separate lifetimes, so reset or close cannot release bytes still in
+an admitted delivery callback. Legacy unbound helpers retain their compatibility
+API, while bound production paths must use explicit retained-result ownership.
+No new settings, defaults, wire formats, storage formats or performance gates are
+introduced. Other protocol owners and generic event SMTP remain separate gaps.
+
+
+Follow-up inspection keeps two independent gaps concrete. Generic processor/tap
+SMTP has no aggregate byte owner today: existing HTTP/DNS profile ledgers do not
+apply to generic SMTP. Completing that scope needs protocol-aware connection/page
+ownership, including pre-classification queued pages, plus control/parser/event
+projection workspace; enabling a profile-global ledger must not filter other
+protocols. No new SMTP default is claimed or introduced by this SMS increment.
+Direct `forwarding.New` also still allocates batch capacity and later constructs
+a ticker without its own checked boundary, despite checked CLI/hunter entry
+points; a checked constructor must reject invalid direct configuration before
+persistent stores or workers. Existing configuration rows retain that work.
+
+
+### SIP-carried SMS retained-state increment
+
+Native hunter UDP/TCP and tap source composition now bind default, reconfigured
+and lazily reconstructed SMS controllers to the capture's shared SIP owner. Both
+configuration orders preserve the binding. Assembler group/part state owns deep
+copies, keyed storage and preflighted assembled outputs through explicit result
+leases. Duplicate observations do not renew expiry or add persistent parts.
+Expiry previews retain separate ownership; allocation refusal still retires
+expired state. Legacy unbound assembly helpers preserve their existing behavior;
+bound production adapters use the retained-result API.
+
+Controller decisions, reference/control keys, queued SIP/SMS copies and index
+backing have distinct claims. Table capacity remains charged after entry deletion
+until reset/close or actual detachment; replacements reserve old/new coexistence.
+Control-list replacement includes every cloned prior key. Delivery and rejection
+clear processed vector slots before dropping their claims. Output leases remain
+live through synchronous callbacks, and concurrent reset waits for delivery.
+Exact shared payload/metadata refusal reaches hunter sink callbacks and tap finite
+capture error reporting. Existing configured SMS limits, selection revalidation
+and original processing acknowledgements remain unchanged.
+
+Assembler and controller package suites each pass three race repetitions. Actual
+hunter/tap UDP/TCP multipart paths and both binding orders pass repeated race
+checks; refusal tests exhaust the selected axis after successful owner startup,
+then verify exact cause, no publication and final release. Tests separately cover
+shared-owner siblings, immutable copies, duplicate/expiry behavior, replacement
+headroom, rejected decisions, control keys and blocked callback retirement. Full
+affected races pass for SMS, SMS flow, SIP flow, VoIP packages, local source and
+hunt/tap commands after final production changes. Review found no further
+ownership issue. Manual checks and all editions build with all 6,329 current
+messages translated in each Catalan and German catalog; rendered guidance is
+reviewed. Other protocol owners, generic event SMTP and broad producer accounting
+remain open; no broad checklist row is newly checked for this increment.
+
+
+Final repository qualification for SMS ownership: `make test build-matrix
+verify-no-li` passes, including the full integration and LI suites, supported
+non-CUDA binary builds, compile-test partitions, vet and non-LI implementation
+exclusion against the LI reference. Validation used HEAD overlays for the two
+unrelated local event-schema drafts; they remain untouched. CUDA execution was
+unavailable. No dependencies, settings, wire formats or storage formats changed.
+Checklist totals remain 178 checked and 125 open.

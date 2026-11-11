@@ -36,6 +36,12 @@ func (s *LocalSource) SetSMSConfig(config smsflow.Config) error {
 		return errors.New("SMS must be configured before source start")
 	}
 	s.smsMu.Lock()
+	if err := controller.SetSIPRetention(s.sipRetention); err != nil {
+		s.smsMu.Unlock()
+		s.mu.Unlock()
+		controller.Close()
+		return fmt.Errorf("bind local SMS retention: %w", err)
+	}
 	previous := s.smsFlow
 	s.smsConfig, s.smsFlow = config, controller
 	s.smsFiltering = controller.Enabled()
@@ -54,6 +60,10 @@ func (s *LocalSource) smsController() (*smsflow.Controller, error) {
 		controller, err := smsflow.New(s.smsConfig)
 		if err != nil {
 			return nil, err
+		}
+		if err := controller.SetSIPRetention(s.sipRetention); err != nil {
+			controller.Close()
+			return nil, fmt.Errorf("bind local SMS retention: %w", err)
 		}
 		s.smsFlow = controller
 	}
@@ -205,6 +215,10 @@ func (s *LocalSource) appendEnvelope(envelope *pipeline.PacketEnvelope, policy [
 	}})
 	if err != nil {
 		logger.Error("Process local SMS output", "error", err)
+		if errors.Is(err, sipretention.ErrPayloadFull) || errors.Is(err, sipretention.ErrMetadataFull) ||
+			errors.Is(err, sipretention.ErrTooLarge) || errors.Is(err, sipretention.ErrClosed) || errors.Is(err, sipretention.ErrReleased) {
+			s.ReportSIPRetentionError(err)
+		}
 	}
 }
 

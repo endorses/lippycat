@@ -10,11 +10,14 @@ import (
 	"fmt"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
+	"unsafe"
 
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	sharedsip "github.com/endorses/lippycat/internal/pkg/sip"
+	"github.com/endorses/lippycat/internal/pkg/sipretention"
 	"github.com/endorses/lippycat/internal/pkg/sms"
 )
 
@@ -43,8 +46,11 @@ type Entry struct {
 type queuedEntry struct {
 	Entry
 	sequence uint64
+	lease    *sipretention.Lease
 }
 type decision struct {
+	entriesLease             *sipretention.Lease
+	lease                    *sipretention.Lease
 	start                    time.Time
 	fingerprint              [32]byte
 	known, allowed, rejected bool
@@ -54,6 +60,7 @@ type decision struct {
 	responseSeen             bool
 }
 type referenceDecision struct {
+	lease       *sipretention.Lease
 	start       time.Time
 	transaction string
 	ambiguous   bool
@@ -68,17 +75,24 @@ type Stats struct {
 // Controller serializes bounded keyword decisions and output release. In
 // disabled mode it assembles text but never buffers or suppresses output.
 type Controller struct {
-	mu           sync.Mutex
-	config       Config
-	matcher      *sms.Matcher
-	assembler    *sms.Assembler
-	transactions map[string]*decision
-	references   map[string]referenceDecision
-	controls     map[string][]string
-	stats        Stats
-	sequence     uint64
-	closed       bool
-	done         chan struct{}
+	mu             sync.Mutex
+	retention      *sipretention.Owner
+	baseRetention  *sipretention.Lease
+	indexRetention [4]*sipretention.Lease
+	indexCapacity  [4]int
+	retentionErr   error
+	used           bool
+	controlLeases  map[string]*sipretention.Lease
+	config         Config
+	matcher        *sms.Matcher
+	assembler      *sms.Assembler
+	transactions   map[string]*decision
+	references     map[string]referenceDecision
+	controls       map[string][]string
+	stats          Stats
+	sequence       uint64
+	closed         bool
+	done           chan struct{}
 }
 
 // New constructs a controller. Empty keywords allocate no transaction cache.
@@ -101,6 +115,7 @@ func New(config Config) (*Controller, error) {
 		c.transactions = make(map[string]*decision)
 		c.references = make(map[string]referenceDecision)
 		c.controls = make(map[string][]string)
+		c.controlLeases = make(map[string]*sipretention.Lease)
 	}
 	return c, nil
 }
@@ -212,19 +227,35 @@ func contentFingerprint(r pipeline.SIPResult) [32]byte {
 
 // Process returns true if at least one output was delivered now. Pending and
 // rejected SMS return false without an error; counters distinguish those cases.
-func (c *Controller) Process(entry Entry) (bool, error) {
+func (c *Controller) Process(entry Entry) (forwarded bool, err error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.closed {
 		discard(entry)
 		return false, nil
 	}
-	r := entry.Result
-	now := r.Timestamp
+	c.used = true
+	c.retentionErr = nil
+	now := entry.Result.Timestamp
 	if now.IsZero() {
 		now = time.Now()
 	}
 	c.expire(now)
+	workspace, reserveErr := c.processWorkspace(entry.Result)
+	if reserveErr != nil {
+		c.stats.ResourceLimited++
+		discard(entry)
+		return false, reserveErr
+	}
+	defer workspace.Release()
+	defer func() {
+		if c.retentionErr != nil {
+			err = errors.Join(err, c.retentionErr)
+		}
+	}()
+	var assemblyLease *sipretention.Lease
+	defer func() { assemblyLease.Release() }()
+	r := entry.Result
 	if r.Method == "MESSAGE" && r.SMS == nil && sms.IsSMS(r.ContentType) {
 		decoded, err := sms.Decode(r.Body)
 		if err != nil && decoded == nil {
@@ -235,7 +266,11 @@ func (c *Controller) Process(entry Entry) (bool, error) {
 	scope := Scope(r)
 	if !c.matcher.Enabled() {
 		if r.SMS != nil {
-			r.SMS = c.assembler.Add(assemblyScope(scope, r), r.SMS, now)
+			r.SMS, assemblyLease, err = c.assembler.AddRetained(assemblyScope(scope, r), r.SMS, now)
+			if err != nil {
+				discard(entry)
+				return false, err
+			}
 		}
 		entry.Result = r
 		return deliver(entry)
@@ -252,6 +287,10 @@ func (c *Controller) Process(entry Entry) (bool, error) {
 			d = c.newDecision(key, now)
 		}
 		if d == nil {
+			if c.retentionErr != nil {
+				discard(entry)
+				return false, c.retentionErr
+			}
 			return deliver(entry)
 		}
 		if d.known && d.fingerprint != contentFingerprint(r) {
@@ -295,13 +334,18 @@ func (c *Controller) Process(entry Entry) (bool, error) {
 	// A supplied full assembly cannot prove that this capture policy admitted all
 	// contributors. Enabled filtering assembles only locally eligible messages.
 	suppliedStatus := r.SMS.Assembly.Status
-	r.SMS = sms.Clone(r.SMS)
-	r.SMS.Assembly = sms.AssemblyInfo{}
-	r.SMS = c.assembler.Add(assemblyScope(scope, r), r.SMS, now)
+	inputSMS := *r.SMS
+	inputSMS.Assembly = sms.AssemblyInfo{}
+	r.SMS, assemblyLease, err = c.assembler.AddRetained(assemblyScope(scope, r), &inputSMS, now)
+	if err != nil {
+		c.rejectGroup(d)
+		discard(entry)
+		return false, err
+	}
 	if suppliedStatus == sms.AssemblyConflict || suppliedStatus == sms.AssemblyExpired || suppliedStatus == sms.AssemblyResourceLimited {
 		r.SMS.Assembly.Status = suppliedStatus
 	}
-	d.group = r.SMS.Assembly.ID
+	d.group = strings.Clone(r.SMS.Assembly.ID)
 	entry.Result = r
 	if !c.retain(d, entry) {
 		c.rejectGroup(d)
@@ -316,11 +360,22 @@ func (c *Controller) Process(entry Entry) (bool, error) {
 	}
 	d.reference = reference(scope, r.SMS, false)
 	c.registerReference(d.reference, key, now)
+	if c.retentionErr != nil {
+		c.rejectGroup(d)
+		return false, c.retentionErr
+	}
 	if r.SMS.Concat != nil && r.SMS.Assembly.Status == sms.AssemblyPending {
 		return false, nil
 	}
 	group := c.group(d)
+	matchLease, matchErr := c.matchWorkspace(r.SMS)
+	if matchErr != nil {
+		c.stats.ResourceLimited++
+		c.rejectGroup(d)
+		return false, matchErr
+	}
 	allowed := c.matcher.Match(r.SMS)
+	matchLease.Release()
 	for _, candidate := range group {
 		if candidate.rejected {
 			allowed = false
@@ -354,8 +409,15 @@ func (c *Controller) newDecision(key string, now time.Time) *decision {
 	if len(c.transactions) >= c.config.MaxPendingMessages {
 		return nil
 	}
-	d := &decision{start: now}
-	c.transactions[key] = d
+	if !c.ensureIndex(0, len(c.transactions)+1) {
+		return nil
+	}
+	lease := c.claim(0, uint64(unsafe.Sizeof(decision{}))+uint64(len(key))+3*64+4*uint64(unsafe.Sizeof("")))
+	if c.retentionErr != nil {
+		return nil
+	}
+	d := &decision{start: now, lease: lease}
+	c.transactions[strings.Clone(key)] = d
 	return d
 }
 
@@ -382,7 +444,14 @@ func (c *Controller) rejectGroup(d *decision) {
 func (c *Controller) registerReference(rk, key string, now time.Time) {
 	old, exists := c.references[rk]
 	if !exists {
-		c.references[rk] = referenceDecision{start: now, transaction: key}
+		if !c.ensureIndex(1, len(c.references)+1) {
+			return
+		}
+		lease := c.claim(0, uint64(unsafe.Sizeof(referenceDecision{}))+uint64(len(rk)+len(key)))
+		if c.retentionErr != nil {
+			return
+		}
+		c.references[strings.Clone(rk)] = referenceDecision{start: now, transaction: strings.Clone(key), lease: lease}
 		return
 	}
 	if old.transaction == key && !old.ambiguous {
@@ -395,7 +464,7 @@ func (c *Controller) registerReference(rk, key string, now time.Time) {
 			c.reject(control)
 		}
 	}
-	delete(c.controls, rk)
+	c.dropControl(rk)
 }
 
 func (c *Controller) associatedControls(d *decision) []*decision {
@@ -412,7 +481,7 @@ func (c *Controller) associatedControls(d *decision) []*decision {
 			controls = append(controls, control)
 		}
 	}
-	delete(c.controls, d.reference)
+	c.dropControl(d.reference)
 	return controls
 }
 func (c *Controller) rejectControls(group []*decision) {
@@ -446,7 +515,33 @@ func (c *Controller) control(scope, key string, d *decision, m *sms.Message) (bo
 			}
 		}
 	}
-	c.controls[rk] = append(c.controls[rk], key)
+	if !c.ensureIndex(2, len(c.controls)+1) || !c.ensureIndex(3, len(c.controlLeases)+1) {
+		c.reject(d)
+		return false, c.retentionErr
+	}
+	old := c.controls[rk]
+	oldText := uint64(0)
+	for _, v := range old {
+		if !addCost(&oldText, uint64(len(v))) {
+			c.retentionErr = sipretention.ErrTooLarge
+			c.reject(d)
+			return false, c.retentionErr
+		}
+	}
+	lease := c.claim(0, uint64(len(rk))+uint64(unsafe.Sizeof([]string(nil)))+uint64(len(old)+1)*uint64(unsafe.Sizeof(""))+2*8*uint64(unsafe.Sizeof(uintptr(0)))+uint64(len(key))+oldText)
+	if c.retentionErr != nil {
+		c.reject(d)
+		return false, c.retentionErr
+	}
+	next := make([]string, len(old)+1)
+	for i, v := range old {
+		next[i] = strings.Clone(v)
+	}
+	next[len(old)] = strings.Clone(key)
+	previous := c.controlLeases[rk]
+	c.controls[strings.Clone(rk)] = next
+	c.controlLeases[rk] = lease
+	previous.Release()
 	return false, nil
 }
 
@@ -514,22 +609,40 @@ func (c *Controller) retain(d *decision, e Entry) bool {
 		return false
 	}
 	e.Size += metadata
-	// Envelopes/callbacks are already owned by adapters; clone the additional
-	// mutable result fields so later metadata enrichment cannot alter a decision.
-	e.Result.Body = append([]byte(nil), e.Result.Body...)
-	e.Result.SDP = append([]byte(nil), e.Result.SDP...)
-	e.Result.SMS = sms.Clone(e.Result.SMS)
-	if e.Result.Headers != nil {
-		headers := make(map[string]string, len(e.Result.Headers))
-		for k, v := range e.Result.Headers {
-			headers[k] = v
-		}
-		e.Result.Headers = headers
+	p, b, err := ownedResultCost(e.Result)
+	if err != nil {
+		c.retentionErr = err
+		c.stats.ResourceLimited++
+		discard(e)
+		return false
 	}
-	e.Result.MatchedFilterIDs = append([]string(nil), e.Result.MatchedFilterIDs...)
-	e.Result.Lifecycle = append([]pipeline.CallLifecycleObservation(nil), e.Result.Lifecycle...)
+	vectorCost, representable := mulCost(uint64(len(d.entries))+1, uint64(unsafe.Sizeof(queuedEntry{})))
+	if !representable {
+		c.retentionErr = sipretention.ErrTooLarge
+		discard(e)
+		return false
+	}
+	vectorLease := c.claim(0, vectorCost)
+	if c.retentionErr != nil {
+		discard(e)
+		return false
+	}
+	lease := c.claim(p, b)
+	if c.retentionErr != nil {
+		vectorLease.Release()
+		discard(e)
+		return false
+	}
+	e.Result = cloneResult(e.Result)
 	c.sequence++
-	d.entries = append(d.entries, queuedEntry{Entry: e, sequence: c.sequence})
+	next := make([]queuedEntry, len(d.entries)+1)
+	copy(next, d.entries)
+	next[len(d.entries)] = queuedEntry{Entry: e, sequence: c.sequence, lease: lease}
+	clear(d.entries)
+	d.entries = next
+	oldVector := d.entriesLease
+	d.entriesLease = vectorLease
+	oldVector.Release()
 	c.stats.PendingMessages++
 	c.stats.PendingBytes += e.Size
 	return true
@@ -559,7 +672,10 @@ func (c *Controller) release(decisions []*decision, assembly *sms.AssemblyInfo) 
 	var entries []queuedEntry
 	for _, d := range decisions {
 		entries = append(entries, d.entries...)
+		clear(d.entries)
 		d.entries = nil
+		d.entriesLease.Release()
+		d.entriesLease = nil
 	}
 	sort.SliceStable(entries, func(i, j int) bool {
 		a, b := entries[i], entries[j]
@@ -570,17 +686,19 @@ func (c *Controller) release(decisions []*decision, assembly *sms.AssemblyInfo) 
 	})
 	var err error
 	forwarded := false
-	for _, e := range entries {
+	for i := range entries {
+		e := entries[i]
+		entries[i] = queuedEntry{}
 		c.account(e.Entry)
 		if assembly != nil && e.Result.SMS != nil && e.Result.SMS.Status == sms.StatusDecoded {
-			e.Result.SMS = sms.Clone(e.Result.SMS)
 			e.Result.SMS.Assembly = *assembly
-			e.Result.SMS.Assembly.Received = append([]uint8(nil), assembly.Received...)
-			e.Result.SMS.Assembly.Missing = append([]uint8(nil), assembly.Missing...)
 		}
 		ok, next := deliver(e.Entry)
 		forwarded = forwarded || ok
 		err = errors.Join(err, next)
+		lease := e.lease
+		e = queuedEntry{}
+		lease.Release()
 	}
 	return forwarded, err
 }
@@ -591,11 +709,18 @@ func (c *Controller) reject(d *decision) {
 	}
 	d.rejected = true
 	d.allowed = false
-	for _, e := range d.entries {
+	for i := range d.entries {
+		e := d.entries[i]
+		d.entries[i] = queuedEntry{}
 		c.account(e.Entry)
 		discard(e.Entry)
+		lease := e.lease
+		e = queuedEntry{}
+		lease.Release()
 	}
 	d.entries = nil
+	d.entriesLease.Release()
+	d.entriesLease = nil
 }
 func deliver(e Entry) (bool, error) {
 	if e.Current != nil && !e.Current() {
@@ -615,21 +740,41 @@ func discard(e Entry) {
 }
 
 func (c *Controller) expire(now time.Time) {
-	c.assembler.Expire(now)
+	c.assembler.ExpireDiscard(now)
 	for key, d := range c.transactions {
 		if now.Before(d.start.Add(c.config.Assembly.Lifetime)) {
 			continue
 		}
-		c.rejectGroup(d)
+		c.reject(d)
+		for _, candidate := range c.transactions {
+			if d.group != "" && candidate.group == d.group {
+				c.reject(candidate)
+			}
+		}
+		for _, candidate := range c.transactions {
+			if candidate.rejected && candidate.reference != "" {
+				ref, ok := c.references[candidate.reference]
+				if ok && !ref.ambiguous {
+					for _, controlKey := range c.controls[candidate.reference] {
+						if control := c.transactions[controlKey]; control != nil {
+							c.reject(control)
+						}
+					}
+					c.dropControl(candidate.reference)
+				}
+			}
+		}
 		if d.group != "" {
 			c.assembler.Forget(d.group)
 		}
 		delete(c.transactions, key)
+		d.lease.Release()
 		c.stats.Expired++
 	}
 	for key, ref := range c.references {
 		if !now.Before(ref.start.Add(c.config.Assembly.Lifetime)) {
 			delete(c.references, key)
+			ref.lease.Release()
 		}
 	}
 	for key, txs := range c.controls {
@@ -640,7 +785,7 @@ func (c *Controller) expire(now time.Time) {
 			}
 		}
 		if len(live) == 0 {
-			delete(c.controls, key)
+			c.dropControl(key)
 		} else {
 			c.controls[key] = live
 		}
@@ -648,7 +793,12 @@ func (c *Controller) expire(now time.Time) {
 }
 
 // Expire drops retained output and decisions using the supplied observation clock.
-func (c *Controller) Expire(now time.Time) { c.mu.Lock(); defer c.mu.Unlock(); c.expire(now) }
+func (c *Controller) Expire(now time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.used = true
+	c.expire(now)
+}
 
 // Stats returns a content-free snapshot.
 func (c *Controller) Stats() Stats {
@@ -669,20 +819,37 @@ func (c *Controller) Close() {
 	c.closed = true
 	close(c.done)
 	c.clear()
+	c.baseRetention.Release()
+	c.baseRetention = nil
 	c.assembler.Close()
 }
 func (c *Controller) clear() {
 	for key, d := range c.transactions {
 		c.reject(d)
 		delete(c.transactions, key)
+		d.lease.Release()
+	}
+	for _, ref := range c.references {
+		ref.lease.Release()
 	}
 	clear(c.references)
 	clear(c.controls)
+	for key, l := range c.controlLeases {
+		l.Release()
+		delete(c.controlLeases, key)
+	}
+	c.clearIndexes()
 }
 
 // Reset drops pending output and assembly state at capture replacement or policy
 // generation change. It does not reopen a closed controller.
-func (c *Controller) Reset() { c.mu.Lock(); defer c.mu.Unlock(); c.clear(); c.assembler.Reset() }
+func (c *Controller) Reset() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.used = true
+	c.clear()
+	c.assembler.Reset()
+}
 
 // Run expires idle live-capture state. Offline callers supply their capture clock
 // through Process and Expire instead. Close also stops Run when the runtime
@@ -700,4 +867,10 @@ func (c *Controller) Run(ctx context.Context) {
 			c.Expire(now)
 		}
 	}
+}
+
+func (c *Controller) dropControl(key string) {
+	delete(c.controls, key)
+	c.controlLeases[key].Release()
+	delete(c.controlLeases, key)
 }

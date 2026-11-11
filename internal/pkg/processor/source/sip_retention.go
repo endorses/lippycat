@@ -46,6 +46,13 @@ func (s *LocalSource) SetSIPRetention(owner *sipretention.Owner) error {
 	if owner == nil {
 		return errors.New("SIP retention owner is required")
 	}
+	s.smsMu.Lock()
+	defer s.smsMu.Unlock()
+	if s.smsFlow != nil {
+		if err := s.smsFlow.SetSIPRetention(owner); err != nil {
+			return fmt.Errorf("bind local SMS retention: %w", err)
+		}
+	}
 	s.sipRetention = owner
 	return nil
 }

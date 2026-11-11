@@ -5,6 +5,11 @@ package voip
 import "github.com/endorses/lippycat/internal/pkg/sipretention"
 
 func (h *HunterForwardHandler) SetSIPRetention(owner *sipretention.Owner) error {
+	if h.capturePolicy != nil && h.capturePolicy.sms != nil {
+		if err := h.capturePolicy.sms.SetSIPRetention(owner); err != nil {
+			return err
+		}
+	}
 	if h.tracker != nil {
 		if err := h.tracker.SetSIPRetention(owner); err != nil {
 			return err
@@ -41,6 +46,11 @@ func (h *HunterForwardHandler) SetSIPRetentionErrorHandler(callback func(error))
 	return nil
 }
 func (h *UDPPacketHandler) SetSIPRetention(owner *sipretention.Owner) error {
+	if h.capturePolicy != nil && h.capturePolicy.sms != nil {
+		if err := h.capturePolicy.sms.SetSIPRetention(owner); err != nil {
+			return err
+		}
+	}
 	if h.tracker != nil {
 		if err := h.tracker.SetSIPRetention(owner); err != nil {
 			return err

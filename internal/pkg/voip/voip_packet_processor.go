@@ -55,6 +55,10 @@ func (p *VoIPPacketProcessor) SetSMSConfig(config smsflow.Config) error {
 	if err != nil {
 		return err
 	}
+	if err := controller.SetSIPRetention(p.udpHandler.sipRetention); err != nil {
+		controller.Close()
+		return err
+	}
 	p.udpHandler.capturePolicy.sms.Close()
 	p.udpHandler.capturePolicy.sms = controller
 	if p.tcpHandler != nil {

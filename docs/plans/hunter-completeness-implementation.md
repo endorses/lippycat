@@ -8789,3 +8789,67 @@ their contents remain untouched. CUDA execution was unavailable. No dependency,
 wire or storage format changes are included. The new generic framing default and
 analysis-fingerprint compatibility consequences are documented above and in the
 structured-log operations guide.
+
+
+### SMTP evidence retention compatibility decision
+
+Extend the existing generic framing ledger to own SMTP evidence capacity,
+sequence-range capacity and the merged capture context retained after framing
+consumes a line. This adds no setting or default: all connections and both SMTP
+directions share the existing `events.reassembly.max_retained_bytes` allowance.
+Keep the 1 MiB logical application/control envelope, routing and SMTP semantics.
+Dedicated HTTP/DNS profile ownership stays unchanged.
+
+Reserve replacement capacities before copying with old and new allocations
+simultaneously charged. Reserve the proposed merged SMTP context before marks
+are consumed; account separately for its direct context and the capture-info
+context, which can come from different records when time is unavailable. Keep
+evidence and context charged through synchronous event/file handoff, then detach
+before releasing on transaction/server retirement, integrity loss or terminal
+cleanup. Refusal fences the generation rather than dropping only a semantic
+line and allowing a later false completion.
+
+This is a dynamic SMTP evidence owner, not a full SMTP parser memory bound.
+Control/parser metadata, folded headers, previews, event projection scratch and
+MIME/file parsing still need explicit accounting. The effective policy schema,
+analysis fingerprint, wire format and storage format do not change in this
+increment; the preceding framing-policy fingerprint decision still applies.
+
+
+### SMTP evidence, range and context retention increment
+
+Generic SMTP directions now reserve exact evidence and sequence-range capacities
+from the existing shared reassembly owner before appending retained wire bytes.
+Range admission simulates the transfer/coalescing operation without allocation;
+separate wire spans remain separate when unretained control lines create gaps.
+Replacement reservations include old and new allocations during copy. Metadata
+refusal rolls back provisional payload admission before either array changes.
+The existing logical application/control envelope remains in force.
+
+Each retained direction also owns a high-water capture-context envelope separate
+from consumed framing marks. Merged context accounting includes both the semantic
+context and the capture-info ancillary context, preserving the case where a later
+record lacks a timestamp and an earlier capture record supplies it. Evidence and
+context survive synchronous event/file handoff and release on transaction reset;
+server authorization evidence retires with its client transaction. Opaque,
+integrity and terminal cleanup detach both halves before releasing ownership.
+Every retention refusal fences semantic interpretation before line consumption
+or publication. Identical retransmissions acquire no additional SMTP retention.
+
+New tests isolate evidence replacement coexistence, range-only exhaustion,
+metadata rollback, preserved wire gaps, mixed capture-context referents, duplicate
+stability, refusal before consumption, and bidirectional release on completion,
+RSET, conflict, EOF, reset, expiry and close. The full protocol-analysis race suite
+and the new focused retention suite each pass three repeats. Independent review
+found no issue in the declared dynamic ownership boundary. Parser aliases,
+control state, folded headers, preview backing, event projection scratch and
+MIME/file decoding remain concrete follow-up work. No broad checklist row is
+newly complete; totals remain 178 checked and 125 open.
+
+
+Final repository qualification passes `make test build-matrix verify-no-li`,
+including integration/LI tests, supported non-CUDA binaries, compile-test
+partitions, vet and non-LI exclusion against the LI reference. Validation uses
+HEAD overlays for unrelated local event-schema drafts, whose diff remains
+unchanged. CUDA execution was unavailable. No setting, default, dependency,
+analysis-policy schema, wire format or storage format changed in this increment.

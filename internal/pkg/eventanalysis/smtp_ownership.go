@@ -11,9 +11,18 @@ import (
 // All calls precede consume; the exact bytes include CRLF and non-preview data.
 // DATA retains a bounded complete transaction rather than unverifiable streamed
 // counters after their source bytes have been discarded.
-func (s *applicationStream) retainSMTPLine(count int) {
+func (s *applicationStream) retainSMTPLine(count int, mark reassemblyMark) bool {
+	if !s.prepareSMTPStorage(count, mark) {
+		return false
+	}
 	s.smtpRanges = transferApplicationRanges(s.smtpRanges, s.bufferRanges, 0, count, len(s.smtpEvidence))
 	s.smtpEvidence = append(s.smtpEvidence, s.buffer[:count]...)
+	if s.smtpContextSet {
+		s.smtpContext = mergeCaptureMarks(s.smtpContext, mark)
+	} else {
+		s.smtpContext, s.smtpContextSet = mark, true
+	}
+	return true
 }
 
 func (s *applicationStream) canAddSMTPBody(line string) bool {
@@ -26,18 +35,16 @@ func (s *applicationStream) resetSMTPTransaction() {
 			control.FinishData(s.smtpDataEnd)
 		}
 		if server := s.smtpServerHalf(); server != nil && server != s {
-			server.smtpEvidence, server.smtpRanges = nil, nil
-			server.smtpContext, server.smtpContextSet = reassemblyMark{}, false
+			server.releaseSMTPStorage()
 		}
 	}
 	s.smtpDataEnd = 0
 	s.smtpFoldedHeader = ""
 	s.emailMetadata = types.EmailMetadata{}
-	s.smtpEvidence, s.smtpRanges = nil, nil
+	s.releaseSMTPStorage()
 	s.smtpInData, s.smtpInBody = false, false
 	s.smtpBody = strings.Builder{}
 	s.smtpBodySize, s.smtpBodyTruncated = 0, false
-	s.smtpContext, s.smtpContextSet = reassemblyMark{}, false
 }
 
 func (s *applicationStream) smtpOwner() *applicationStream {

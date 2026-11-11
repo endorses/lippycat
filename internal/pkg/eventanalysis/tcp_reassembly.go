@@ -159,6 +159,7 @@ func (f *applicationFactory) New(netFlow, tcpFlow gopacket.Flow, tcp *layers.TCP
 }
 
 type applicationStream struct {
+	smtpRetentionState
 	dnsGeneration uint64
 	// The native stream owns a connection slot and SSH's bidirectional state.
 	// Generic framing has a separate state for each direction; reverse is
@@ -552,6 +553,7 @@ func (s *applicationStream) abortIntegrity() {
 }
 
 func (s *applicationStream) clearApplicationState() {
+	s.releaseSMTPStorage()
 	s.buffer, s.bufferStorage, s.marks = nil, nil, nil
 	s.protocolHint = ""
 	s.email, s.emailMetadata = nil, types.EmailMetadata{}
@@ -942,9 +944,11 @@ func (s *applicationStream) parseSMTP(fromServer bool) {
 				s.abortIntegrity()
 				return
 			}
-			s.retainSMTPLine(count)
+			if !s.retainSMTPLine(count, mark) {
+				s.abortIntegrity()
+				return
+			}
 			s.consumeSMTP(count)
-			s.mergeSMTPContext(mark)
 			if line == "." {
 				s.flushSMTPHeader()
 				metadata := &data.EmailMetadata{MailFrom: s.emailMetadata.MailFrom, RcptTo: append([]string(nil), s.emailMetadata.RcptTo...), Subject: s.emailMetadata.Subject, MessageId: s.emailMetadata.MessageID, ContentType: s.emailMetadata.ContentType, BodySize: int32(s.smtpBodySize), BodyTruncated: s.smtpBodyTruncated}
@@ -981,24 +985,32 @@ func (s *applicationStream) parseSMTP(fromServer bool) {
 			case "MAIL":
 				s.resetSMTPTransaction()
 				s.emailMetadata.MailFrom = parsed.MailFrom
-				s.retainSMTPLine(count)
-				s.mergeSMTPContext(mark)
+				if !s.retainSMTPLine(count, mark) {
+					s.abortIntegrity()
+					return
+				}
 			case "RCPT":
 				s.emailMetadata.RcptTo = append(s.emailMetadata.RcptTo, parsed.RcptTo...)
-				s.retainSMTPLine(count)
-				s.mergeSMTPContext(mark)
+				if !s.retainSMTPLine(count, mark) {
+					s.abortIntegrity()
+					return
+				}
 			case "DATA":
-				s.retainSMTPLine(count)
+				if !s.retainSMTPLine(count, mark) {
+					s.abortIntegrity()
+					return
+				}
 				s.smtpInData = true
 				s.smtpDataEnd = begin + int64(count)
-				s.mergeSMTPContext(mark)
 			case "RSET", "QUIT":
 				s.resetSMTPTransaction()
 			}
 		}
 		if fromServer && control != nil && control.ServerRangeHeld(begin, begin+int64(count)) {
-			s.retainSMTPLine(count)
-			s.mergeSMTPContext(mark)
+			if !s.retainSMTPLine(count, mark) {
+				s.abortIntegrity()
+				return
+			}
 		}
 		s.consumeSMTP(count)
 		if fromServer && control != nil {
@@ -1113,14 +1125,6 @@ func (s *applicationStream) mergeTLSContext(mark reassemblyMark) {
 		s.tlsContext.ctx.scope = events.CaptureScopeFiltered
 	}
 	s.tlsContext.ctx.partial = s.tlsContext.ctx.partial || mark.ctx.partial
-}
-
-func (s *applicationStream) mergeSMTPContext(mark reassemblyMark) {
-	if !s.smtpContextSet {
-		s.smtpContext, s.smtpContextSet = mark, true
-		return
-	}
-	s.smtpContext = mergeCaptureMarks(s.smtpContext, mark)
 }
 
 func mergeCaptureMarks(first, last reassemblyMark) reassemblyMark {

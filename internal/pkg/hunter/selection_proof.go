@@ -150,6 +150,9 @@ func (af *ApplicationFilter) MatchPacketLevelWithSelectionProof(packet gopacket.
 }
 
 func (af *ApplicationFilter) matchPacketWithSelectionProof(packet gopacket.Packet, scope packetMatchScope) (bool, []string, capturepolicy.FilterSelectionProof) {
+	if packet != nil && packet.Metadata() != nil {
+		af.AdvanceObservation(packet.Metadata().Timestamp)
+	}
 	af.mu.RLock()
 	defer af.mu.RUnlock()
 	matched, ids := af.matchPacketLocked(packet, scope, true)

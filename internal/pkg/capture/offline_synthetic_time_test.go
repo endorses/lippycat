@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
 	"github.com/stretchr/testify/require"
 )
 
@@ -62,6 +63,40 @@ func TestOfflineSourceMissingTimeUsesPassHighWaterAndPreservesPhysicalFacts(t *t
 				require.Equal(t, provenance.OriginalCapture.CaptureLength, provenance.EffectiveCapture.CaptureLength)
 				require.Equal(t, provenance.OriginalCapture.Length, provenance.EffectiveCapture.Length)
 				require.Equal(t, provenance.OriginalCapture.InterfaceIndex, provenance.EffectiveCapture.InterfaceIndex)
+			}
+		}
+	}
+}
+
+func TestOfflineSyntheticZeroEstablishesEffectiveObservationHighWater(t *testing.T) {
+	const offset = int64(-62135596801) // One second before Go zero, representable in PCAPNG.
+	for _, initialMissing := range []bool{false, true} {
+		types := []uint32{6, 3}
+		if initialMissing {
+			types = append([]uint32{3}, types...)
+		}
+		path := syntheticTimeFixture(t, binary.LittleEndian, types, make([]uint64, len(types)), offset)
+		var got []PacketInfo
+		require.NoError(t, RunOfflineSourceOrderStream(t.Context(), []string{path}, "", CaptureOptions{}, sourceIntegrationCollect(&got)))
+		require.Len(t, got, len(types))
+		retained := time.Unix(offset, 0).UTC()
+		if initialMissing {
+			retained = time.Time{}
+		}
+		clock := observationclock.NewReplay()
+		for i, packet := range got {
+			require.True(t, packet.ObservationTimeKnown, "known effective retention time is independent of physical timestamp availability")
+			require.True(t, packet.ObservationTime.Equal(retained))
+			clock.Advance(packet.ObservationTime)
+			require.True(t, clock.Now().Equal(retained), "capture admission and actual owner high-water must agree")
+			missing := types[i] == 3
+			require.Equal(t, missing, packet.Provenance.Context.TimestampMissing)
+			if missing {
+				require.True(t, packet.Provenance.OriginalCapture.Timestamp.IsZero())
+				require.True(t, packet.Packet.Metadata().Timestamp.Equal(retained))
+			} else {
+				require.True(t, packet.Provenance.OriginalCapture.Timestamp.Equal(time.Unix(offset, 0)))
+				require.True(t, packet.Packet.Metadata().Timestamp.Equal(time.Unix(offset, 0)), "backward physical/effective timestamp remains unchanged")
 			}
 		}
 	}

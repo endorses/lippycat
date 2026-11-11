@@ -33,6 +33,7 @@ func TestCheckedLocalConversionPreservesOriginalRecipeAndRejectsMismatch(t *test
 	wire, err := convertPacketInfoChecked(info)
 	require.NoError(t, err)
 	require.Equal(t, original.Data(), wire.Data)
+	require.Same(t, &original.Data()[0], &wire.Data[0], "local annotation carrier must borrow the physical packet allocation")
 	require.Equal(t, uint32(1), wire.PacketViewRecipe.Version)
 	require.Equal(t, uint32(ci.CaptureLength), wire.CaptureLength)
 	require.Equal(t, uint32(ci.Length), wire.OriginalLength)
@@ -50,4 +51,29 @@ func TestOpaqueLocalSMSCannotUseSuppliedMetadata(t *testing.T) {
 	_, _, selected, err := localSMSResult(env)
 	require.NoError(t, err)
 	require.False(t, selected)
+}
+
+func TestNativeCollectorRetainsOnlyOriginalPacketAllocation(t *testing.T) {
+	info := buildTCPPacket(t, 1)
+	ci := info.Packet.Metadata().CaptureInfo
+	ci.CaptureLength, ci.Length = len(info.Packet.Data()), len(info.Packet.Data())
+	original, err := packetview.NewOriginalRecord(info.Packet.Data(), info.LinkType, ci, packetview.Recipe{Version: packetview.Version})
+	require.NoError(t, err)
+	view, err := packetview.Apply(original.Data(), original.LinkType(), original.Recipe())
+	require.NoError(t, err)
+	view.Packet.Metadata().CaptureInfo = ci
+	info.Packet, info.Original = view.Packet, original
+	source := payloadSource(t, uint64(len(original.Data())))
+	carrier, err := convertPacketInfoChecked(info)
+	require.NoError(t, err)
+	require.Same(t, &original.Data()[0], &carrier.Data[0])
+	source.processCapturedPacket(info, nil)
+	batch := <-source.Batches()
+	require.Len(t, batch.Envelopes, 1)
+	require.Same(t, original, batch.Envelopes[0].Original)
+	require.Same(t, &original.Data()[0], &batch.Envelopes[0].Data[0])
+	require.EqualValues(t, len(original.Data()), source.ForwardingPayloadSnapshot().Bytes)
+	require.EqualValues(t, 1, source.ForwardingPayloadSnapshot().Allocations)
+	batch.RunAfterProcess()
+	require.Zero(t, source.ForwardingPayloadSnapshot().Bytes)
 }

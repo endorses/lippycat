@@ -162,6 +162,18 @@ func ToPacketBatch(b *pipeline.PacketBatch) (*data.PacketBatch, error) {
 }
 
 func ToCapturedPacket(e *pipeline.PacketEnvelope) (*data.CapturedPacket, error) {
+	return capturedPacket(e, true)
+}
+
+// CapturedPacketCarrier exposes annotations to local analyzer integrations while
+// borrowing immutable packet bytes from the supplied envelope. Its Data remains
+// valid only while that local owner is retained. Transport writers must use
+// ToCapturedPacket to obtain an independently owned packet.
+func CapturedPacketCarrier(e *pipeline.PacketEnvelope) (*data.CapturedPacket, error) {
+	return capturedPacket(e, false)
+}
+
+func capturedPacket(e *pipeline.PacketEnvelope, ownPayload bool) (*data.CapturedPacket, error) {
 	if e == nil {
 		return nil, fmt.Errorf("convert packet envelope: nil envelope")
 	}
@@ -172,7 +184,7 @@ func ToCapturedPacket(e *pipeline.PacketEnvelope) (*data.CapturedPacket, error) 
 	if err != nil {
 		return nil, fmt.Errorf("encode capture timestamp: %w", err)
 	}
-	p := &data.CapturedPacket{Data: append([]byte(nil), e.Data...), TimestampNs: captureNs, CaptureLength: uint32(e.CaptureLength), OriginalLength: uint32(e.OriginalLength), InterfaceIndex: e.Source.InterfaceIndex, LinkType: uint32(e.LinkType), InterfaceName: e.Source.InterfaceName, MatchedFilterIds: append([]string(nil), e.MatchedFilterIDs...), DirectMatchedFilterIds: append([]string(nil), e.DirectMatchedFilterIDs...), InheritedMatchedFilterIds: append([]string(nil), e.InheritedMatchedFilterIDs...), TlsKeys: toTLSKeys(e.TLSKeys)} // #nosec G115 -- pcap lengths and link type are wire fields
+	p := &data.CapturedPacket{Data: e.Data, TimestampNs: captureNs, CaptureLength: uint32(e.CaptureLength), OriginalLength: uint32(e.OriginalLength), InterfaceIndex: e.Source.InterfaceIndex, LinkType: uint32(e.LinkType), InterfaceName: e.Source.InterfaceName, MatchedFilterIds: append([]string(nil), e.MatchedFilterIDs...), DirectMatchedFilterIds: append([]string(nil), e.DirectMatchedFilterIDs...), InheritedMatchedFilterIds: append([]string(nil), e.InheritedMatchedFilterIDs...), TlsKeys: toTLSKeys(e.TLSKeys)} // #nosec G115 -- pcap lengths and link type are wire fields
 	allowSemanticMetadata := true
 	if e.Original != nil {
 		view, err := packetview.Apply(e.Original.Data(), e.Original.LinkType(), e.Original.Recipe())
@@ -195,8 +207,11 @@ func ToCapturedPacket(e *pipeline.PacketEnvelope) (*data.CapturedPacket, error) 
 		if err != nil {
 			return nil, err
 		}
-		p.Data, p.LinkType, p.TimestampNs = append([]byte(nil), e.Original.Data()...), uint32(e.Original.LinkType()), originalNs
+		p.Data, p.LinkType, p.TimestampNs = e.Original.Data(), uint32(e.Original.LinkType()), originalNs
 		p.CaptureLength, p.OriginalLength, p.PacketViewRecipe = uint32(ci.CaptureLength), uint32(ci.Length), recipe
+	}
+	if ownPayload {
+		p.Data = append([]byte(nil), p.Data...)
 	}
 	p.CaptureSelectionProof = append([]byte(nil), e.CaptureSelectionProof...)
 	if e.LearnedCaptureEvidence != nil {

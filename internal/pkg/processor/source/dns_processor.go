@@ -3,6 +3,7 @@
 package source
 
 import (
+	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
 	"github.com/endorses/lippycat/internal/pkg/dns"
 	"github.com/spf13/viper"
 )
@@ -13,10 +14,13 @@ func NewDNSProcessor(detectTunneling bool) DNSProcessor {
 }
 
 // NewDNSProcessorFromViper snapshots the tap DNS tunneling setting.
-func NewDNSProcessorFromViper() DNSProcessor {
+func NewDNSProcessorFromViper(clocks ...*observationclock.Clock) DNSProcessor {
 	detectTunneling := viper.GetBool("dns.detect_tunneling")
 	if !viper.IsSet("dns.detect_tunneling") {
 		detectTunneling = true
+	}
+	if len(clocks) > 0 && clocks[0] != nil {
+		return dns.NewAnalyzerWithObservationClock(detectTunneling, clocks[0])
 	}
 	return NewDNSProcessor(detectTunneling)
 }

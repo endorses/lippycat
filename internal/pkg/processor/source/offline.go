@@ -138,7 +138,8 @@ func (s *LocalSource) captureOfflinePackets(ctx context.Context, filter string, 
 	defer buffer.CloseInputs()
 	activated := false
 	err := capture.RunOfflineSourceOrderStream(ctx, s.config.OfflineFiles, filter, capture.CaptureOptions{
-		SourceNodeID: s.SourceID(), ESPConfig: s.config.ESPConfig, IPv4Defrag: s.config.IPv4Defrag, IPv6Defrag: s.config.IPv6Defrag,
+		OnOfflineObservationComplete: s.recordFinalObservation,
+		SourceNodeID:                 s.SourceID(), ESPConfig: s.config.ESPConfig, IPv4Defrag: s.config.IPv4Defrag, IPv6Defrag: s.config.IPv6Defrag,
 		ReassembleIPFragments: s.config.ProtocolMode == "voip", OnOriginalRecord: s.stats.AddCaptured,
 		OnCaptureActivation: func(string) error { activated = true; ready <- captureStartResult{}; return nil },
 		OnRuntimeError:      s.recordOfflineError,
@@ -177,6 +178,7 @@ func (s *LocalSource) batchingOfflineLoop(buffer *capture.PacketBuffer) {
 	// Capture order is semantic for finite inputs, including cross-flow clocks.
 	// Keep live parallelism unchanged; finite raw ingress uses one worker.
 	s.batchingWorkerWithInjection(buffer.Receive(), false)
+	s.finishObservation()
 
 	if finisher, ok := assembler.(TCPAssemblerFinisher); ok {
 		s.recordOfflineError(finisher.FinishCapture(s.ctx))

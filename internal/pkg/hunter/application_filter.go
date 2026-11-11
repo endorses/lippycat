@@ -10,12 +10,14 @@ import (
 	"net/netip"
 	"strings"
 	"sync"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/endorses/lippycat/api/gen/management"
 	"github.com/endorses/lippycat/internal/pkg/ahocorasick"
 	"github.com/endorses/lippycat/internal/pkg/detector"
+	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
 	"github.com/endorses/lippycat/internal/pkg/filtering"
 	"github.com/endorses/lippycat/internal/pkg/gpuaccel"
 	"github.com/endorses/lippycat/internal/pkg/hunter/filter"
@@ -65,6 +67,7 @@ type ApplicationFilter struct {
 
 	radiusFilters   []radiusApplicationFilter
 	gpuAccel        *gpuaccel.GPUAccelerator
+	ownsDetector    bool
 	detector        *detector.Detector // Protocol detector for accurate protocol detection
 	config          *gpuaccel.GPUConfig
 	sipUsers        []parsedFilter    // Parsed SIP user patterns (user part only, suffix matching)
@@ -132,6 +135,20 @@ func NewApplicationFilterWithLimits(config *gpuaccel.GPUConfig, limits detector.
 		return nil, detectorErr
 	}
 
+	return newApplicationFilterWithDetector(config, protocolDetector, false)
+}
+
+// NewApplicationFilterWithObservationClock owns independent detection state.
+// Its lifetime must span transport replacements and end after capture joins.
+func NewApplicationFilterWithObservationClock(config *gpuaccel.GPUConfig, limits detector.Limits, clock *observationclock.Clock) (*ApplicationFilter, error) {
+	protocolDetector, err := detector.NewWithDefaultSignaturesClock(limits, clock)
+	if err != nil {
+		return nil, err
+	}
+	return newApplicationFilterWithDetector(config, protocolDetector, true)
+}
+
+func newApplicationFilterWithDetector(config *gpuaccel.GPUConfig, protocolDetector *detector.Detector, owned bool) (*ApplicationFilter, error) {
 	// Convert gpuaccel.PatternAlgorithm to ahocorasick.Algorithm
 	acAlgorithm := ahocorasick.AlgorithmAuto
 	if config != nil {
@@ -147,6 +164,7 @@ func NewApplicationFilterWithLimits(config *gpuaccel.GPUConfig, limits detector.
 
 	af := &ApplicationFilter{
 		config:                   config,
+		ownsDetector:             owned,
 		detector:                 protocolDetector, // Use the validated shared detector.
 		sipUsers:                 make([]parsedFilter, 0),
 		sipURIs:                  make([]parsedFilter, 0),
@@ -734,6 +752,9 @@ func (af *ApplicationFilter) MatchPacket(packet gopacket.Packet) bool {
 }
 
 func (af *ApplicationFilter) matchPacket(packet gopacket.Packet, scope packetMatchScope, collectIDs bool) (bool, []string) {
+	if packet != nil && packet.Metadata() != nil {
+		af.AdvanceObservation(packet.Metadata().Timestamp)
+	}
 	af.mu.RLock()
 	defer af.mu.RUnlock()
 	return af.matchPacketLocked(packet, scope, collectIDs)
@@ -2013,7 +2034,14 @@ func normalizeIdentifier(pattern string, expectedLen int) string {
 	return result
 }
 
-// Close cleans up GPU resources
+// AdvanceObservation accepts every raw observation before selection can return early.
+func (af *ApplicationFilter) AdvanceObservation(at time.Time) {
+	if af.detector != nil {
+		af.detector.AdvanceObservation(at)
+	}
+}
+
+// Close joins the owned detector and releases accelerator resources.
 func (af *ApplicationFilter) Close() {
 	af.admissionMu.Lock()
 	af.mu.Lock()
@@ -2023,6 +2051,9 @@ func (af *ApplicationFilter) Close() {
 	af.policyGeneration++
 	af.mu.Unlock()
 	af.admissionMu.Unlock()
+	if af.ownsDetector && af.detector != nil {
+		af.detector.Shutdown()
+	}
 	if accelerator != nil {
 		if err := accelerator.Close(); err != nil {
 			logger.Error("Close application filter accelerator", "error", err)

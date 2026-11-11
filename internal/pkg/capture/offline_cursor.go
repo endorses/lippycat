@@ -337,7 +337,10 @@ func (c *offlineCursor) next(ctx context.Context, decoder *offlinePacketDecoder)
 		// replay time, and backward timestamps cannot revive old fragments.
 		clock := effectiveTimestamp
 		if c.highWater != nil {
-			if !location.Context.TimestampMissing && (!c.highWater.seen || clock.After(c.highWater.high)) {
+			// Synthetic zero is a valid effective observation, even before any
+			// physically timed record. It establishes retention time just like
+			// every other supplied effective timestamp.
+			if !c.highWater.seen || clock.After(c.highWater.high) {
 				c.highWater.high = clock
 				c.highWater.seen = true
 			}
@@ -482,7 +485,7 @@ func (c *offlineCursor) next(ctx context.Context, decoder *offlinePacketDecoder)
 		c.previous = newPacket.Metadata().Timestamp
 		c.hasPrevious = true
 		c.sequence++
-		result := PacketInfo{Original: original, ObservationScope: observationScope, LinkType: effectiveLinkType, Packet: newPacket, Interface: filepath.Base(c.path), SourcePath: c.path, SourceIndex: c.sourceIndex, SourceSequence: c.sequence - 1, SourceInterfaceID: uint32(ci.InterfaceIndex)}
+		result := PacketInfo{ObservationTime: clock, ObservationTimeKnown: c.highWater != nil, Original: original, ObservationScope: observationScope, LinkType: effectiveLinkType, Packet: newPacket, Interface: filepath.Base(c.path), SourcePath: c.path, SourceIndex: c.sourceIndex, SourceSequence: c.sequence - 1, SourceInterfaceID: uint32(ci.InterfaceIndex)}
 		{
 			var locator offline.Locator
 			if c.backings != nil {

@@ -32,6 +32,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/capture/pcaptypes"
 	"github.com/endorses/lippycat/internal/pkg/detector"
+	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
 	sharedfilter "github.com/endorses/lippycat/internal/pkg/filtering"
 	core "github.com/endorses/lippycat/internal/pkg/learnedrules"
 	"github.com/endorses/lippycat/internal/pkg/logger"
@@ -313,7 +314,11 @@ type LocalSource struct {
 	radiusProcessor                 *radius.CaptureProcessor
 	// Configuration
 	config                LocalSourceConfig
+	configError           error
 	forwardingPayloadPool *payloadbudget.Pool
+	observationClock      *observationclock.Clock
+	finalObservation      time.Time
+	finalObservationKnown bool
 	finitePayload         *finiteRawPayloadGate
 	finitePayloadFailed   atomic.Bool
 
@@ -481,6 +486,25 @@ func DefaultLocalSourceConfig() LocalSourceConfig {
 
 // NewLocalSource creates a new LocalSource for local packet capture.
 func NewLocalSource(cfg LocalSourceConfig) *LocalSource {
+	s, err := NewLocalSourceChecked(cfg)
+	if err == nil {
+		return s
+	}
+	// Compatibility callers still receive an owner, but invalid resources never
+	// reach allocation or capture startup. Its consumer is already terminal.
+	batches := make(chan *PacketBatch)
+	close(batches)
+	return &LocalSource{config: cfg, configError: err, batches: batches, stats: newLocalAtomicStats(), callFilterCache: newCallFilterCache(defaultCallFilterCacheSize)}
+}
+
+// NewLocalSourceChecked rejects invalid resource configuration before allocating
+// packet queues, protocol state, or capture owners.
+func NewLocalSourceChecked(cfg LocalSourceConfig) (*LocalSource, error) {
+	var err error
+	cfg, err = NormalizeLocalSourceConfig(cfg)
+	if err != nil {
+		return nil, err
+	}
 	cfg.SIPPriority = cfg.SIPPriority.Clone()
 	cfg.OfflineFiles = append([]string(nil), cfg.OfflineFiles...)
 	cfg.Interfaces = append([]string(nil), cfg.Interfaces...)
@@ -488,29 +512,6 @@ func NewLocalSource(cfg LocalSourceConfig) *LocalSource {
 		value := *cfg.ESPConfig
 		cfg.ESPConfig = &value
 	}
-	// Apply defaults
-	if cfg.ForwardingPayloadBytes == 0 {
-		cfg.ForwardingPayloadBytes = payloadbudget.DefaultBytes
-	}
-	if cfg.CapturePayloadBytes == 0 {
-		cfg.CapturePayloadBytes = capture.DefaultInputPayloadBytes
-	}
-	if cfg.BatchSize == 0 {
-		cfg.BatchSize = 100
-	}
-	if cfg.BatchTimeout == 0 {
-		cfg.BatchTimeout = 100 * time.Millisecond
-	}
-	if cfg.BufferSize == 0 {
-		cfg.BufferSize = 10000
-	}
-	if cfg.BatchBuffer == 0 {
-		cfg.BatchBuffer = 1000
-	}
-	if cfg.CallFilterCacheSize <= 0 {
-		cfg.CallFilterCacheSize = defaultCallFilterCacheSize
-	}
-
 	scope := cfg.RADIUSScope
 	if scope.OriginNodeID == "" {
 		scope.OriginNodeID = "local"
@@ -520,7 +521,7 @@ func NewLocalSource(cfg LocalSourceConfig) *LocalSource {
 	}
 	radiusProcessor, err := radius.NewCaptureProcessorWithConfig(scope, cfg.RADIUSCorrelation, cfg.RADIUSPorts...)
 	if err != nil {
-		logger.Error("Failed to initialize RADIUS capture", "error", err)
+		return nil, fmt.Errorf("initialize RADIUS capture: %w", err)
 	}
 	s := &LocalSource{
 		radiusProcessor:         radiusProcessor,
@@ -535,7 +536,7 @@ func NewLocalSource(cfg LocalSourceConfig) *LocalSource {
 		captureError:            make(chan error, 1),
 	}
 	s.finitePayload = newFiniteRawPayloadGate(s.forwardingPayloadPool, s.sendBatch)
-	return s
+	return s, nil
 }
 
 // SetPacketDemand sets a dynamic output-demand callback before Start. A nil
@@ -706,6 +707,9 @@ func (s *LocalSource) newPacketBuffer() (*capture.PacketBuffer, error) {
 // Start owns live capture until cancellation, or one finite file pass through
 // EOF/error and accepted-prefix batch drain. Every owner exit closes Batches.
 func (s *LocalSource) Start(ctx context.Context) (result error) {
+	if s.configError != nil {
+		return s.configError
+	}
 	s.boundaryMu.Lock()
 	s.mu.Lock()
 	if s.stopped {
@@ -1255,6 +1259,7 @@ func (s *LocalSource) batchingWorkerLoop(input <-chan capture.PacketInfo, receiv
 
 // processCapturedPacket owns one capture queue reference through synchronous processing.
 func (s *LocalSource) processCapturedPacket(pktInfo capture.PacketInfo, tcpAssembler TCPAssembler) {
+	s.advancePacketObservation(pktInfo)
 	defer pktInfo.ReleaseForwardingPayload()
 	if len(s.config.OfflineFiles) > 0 {
 		defer s.finitePayload.release()
@@ -2036,8 +2041,9 @@ func (s *LocalSource) Interfaces() []string {
 	return s.config.Interfaces
 }
 
-// convertPacketInfo converts capture.PacketInfo to protobuf CapturedPacket.
-// This is similar to forwarding.convertPacket but works with capture.PacketInfo.
+// convertPacketInfoChecked builds a local analyzer annotation carrier. Packet
+// storage is borrowed from immutable capture owners, never copied into a second
+// complete protobuf packet array. Actual transport encoding owns its bytes.
 func convertPacketInfoChecked(info capture.PacketInfo) (*data.CapturedPacket, error) {
 	kind := pipeline.SourceLiveCapture
 	if info.SourcePath != "" || info.Provenance != nil {
@@ -2052,7 +2058,14 @@ func convertPacketInfoChecked(info capture.PacketInfo) (*data.CapturedPacket, er
 			return nil, errors.New("analysis view differs from original packet recipe")
 		}
 		if kind != pipeline.SourcePCAPReplay {
-			return grpcadapter.ToCapturedPacket(captureadapter.FromPacketInfo(info, kind))
+			// The carrier exposes owned annotations while borrowing immutable local
+			// packet arrays. Keep RADIUS raw storage borrowed through this synchronous
+			// validation too; its parser-owned metadata retains its separate bounds.
+			observation := info.RADIUS
+			info.RADIUS = nil
+			envelope := captureadapter.FromPacketInfo(info, kind)
+			envelope.RADIUS = observation
+			return grpcadapter.CapturedPacketCarrier(envelope)
 		}
 	}
 	// This is an internal analysis-metadata carrier, not a wire publication.

@@ -141,6 +141,12 @@ type TunnelingConfig struct {
 	// DisableJanitor makes expiry entirely observation-clock driven through
 	// Expire. Canonical and offline runtimes should enable this option.
 	DisableJanitor bool
+	// Now supplies the owner's monotonic live retention time for cleanup.
+	// Nil retains legacy wall-clock cleanup.
+	Now func() time.Time `json:"-" yaml:"-" mapstructure:"-"`
+	// ExpireAtDeadline uses inclusive age expiry for capture-owned analyzers.
+	// Legacy callers retain their established strictly-older boundary.
+	ExpireAtDeadline bool `json:"-" yaml:"-" mapstructure:"-"`
 
 	// MaxTrackedSubdomains bounds distinct evidence per domain. Zero selects
 	// max(100, MaxUniqueSubdomains, 11), retaining score saturation by default.
@@ -289,7 +295,7 @@ func (td *TunnelingDetector) analyzeAt(metadata *types.DNSMetadata, hunterID, sr
 
 	key := tunnelingDomainKey{scope: scope, domain: baseDomain}
 	stats, exists := td.domainStats[key]
-	if exists && stats.LastSeen.Before(observedAt.Add(-td.config.MaxAge)) {
+	if exists && td.expired(stats.LastSeen, observedAt) {
 		td.removeDomain(key)
 		exists = false
 	}
@@ -649,6 +655,9 @@ func (td *TunnelingDetector) cleanupLoop() {
 	for {
 		select {
 		case at := <-td.cleanupTicker.C:
+			if td.config.Now != nil {
+				at = td.config.Now()
+			}
 			td.Expire(at)
 		case <-td.stop:
 			return
@@ -664,7 +673,6 @@ func (td *TunnelingDetector) cleanup() {
 // Expire removes evidence strictly older than MaxAge on the supplied observation
 // clock. Entries exactly at the age boundary retain the existing cleanup semantics.
 func (td *TunnelingDetector) Expire(at time.Time) {
-	cutoff := at.Add(-td.config.MaxAge)
 	td.mu.Lock()
 	defer td.mu.Unlock()
 	if td.stopped {
@@ -672,10 +680,17 @@ func (td *TunnelingDetector) Expire(at time.Time) {
 	}
 
 	for k, v := range td.domainStats {
-		if v.LastSeen.Before(cutoff) {
+		if td.expired(v.LastSeen, at) {
 			td.removeDomain(k)
 		}
 	}
+}
+
+func (td *TunnelingDetector) expired(last, at time.Time) bool {
+	if td.config.ExpireAtDeadline {
+		return !at.Before(last.Add(td.config.MaxAge))
+	}
+	return last.Before(at.Add(-td.config.MaxAge))
 }
 
 // Stop joins the janitor and drains accepted legacy callbacks. Callbacks must

@@ -155,6 +155,9 @@ func RunOfflineSourceOrderStream(ctx context.Context, paths []string, filter str
 			break
 		}
 	}
+	if options.OnOfflineObservationComplete != nil {
+		options.OnOfflineObservationComplete(highWater.high, highWater.seen)
+	}
 	close(packets)
 	// A source failure ends input, but does not revoke an already handed-off
 	// record. Let the consumer finish that prefix and observe channel closure.

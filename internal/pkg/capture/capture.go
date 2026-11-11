@@ -33,19 +33,21 @@ type PacketInfo struct {
 	Original *OriginalRecord // Physical nonfragment capture; Packet/LinkType remain analysis view.
 	// ObservationScope retains supplied local capture identity. It grants no
 	// selection authority and does not change correlation domains on its own.
-	ObservationScope  observationscope.Scope
-	inputPayload      *inputPayloadLease  // input-only ownership, stripped at merged handoff
-	queuedTCP         *queuedTCPFlow      // internal regular-lane ordering marker
-	drainBarrier      *packetDrainBarrier // internal consumer-acknowledged control marker
-	RADIUS            *radius.Observation
-	Provenance        *offline.PacketProvenance // Immutable normalized-byte locator; nil on legacy/live paths.
-	LinkType          layers.LinkType
-	Packet            gopacket.Packet
-	Interface         string // Display name of the interface or offline input.
-	SourcePath        string // Exact offline input path; empty for live capture.
-	SourceIndex       uint32 // Zero-based offline input argument index.
-	SourceSequence    uint64 // Zero-based logical packet position within that input.
-	SourceInterfaceID uint32 // PCAPNG interface domain; zero for classic PCAP.
+	ObservationTime      time.Time // Replay pass high-water at this record, distinct from physical time.
+	ObservationTimeKnown bool
+	ObservationScope     observationscope.Scope
+	inputPayload         *inputPayloadLease  // input-only ownership, stripped at merged handoff
+	queuedTCP            *queuedTCPFlow      // internal regular-lane ordering marker
+	drainBarrier         *packetDrainBarrier // internal consumer-acknowledged control marker
+	RADIUS               *radius.Observation
+	Provenance           *offline.PacketProvenance // Immutable normalized-byte locator; nil on legacy/live paths.
+	LinkType             layers.LinkType
+	Packet               gopacket.Packet
+	Interface            string // Display name of the interface or offline input.
+	SourcePath           string // Exact offline input path; empty for live capture.
+	SourceIndex          uint32 // Zero-based offline input argument index.
+	SourceSequence       uint64 // Zero-based logical packet position within that input.
+	SourceInterfaceID    uint32 // PCAPNG interface domain; zero for classic PCAP.
 }
 
 // espNullSPICache maps exactly scoped ESP associations confirmed as NULL-encrypted
@@ -697,6 +699,10 @@ type CaptureOptions struct {
 	// retries. Calls from different sources may run concurrently; it must be
 	// thread-safe, nonblocking, and must not wait for capture shutdown.
 	OnOriginalRecord func()
+	// OnOfflineObservationComplete records the final finite-pass high-water.
+	// It runs on the reader before closing handoff. Consumers must only record
+	// this value, then apply it after their accepted input drains, before EOF.
+	OnOfflineObservationComplete func(time.Time, bool)
 
 	// OnRuntimeError receives the first genuine failure after readiness, before
 	// fault logging or fault-induced generation cancellation. Read failures are

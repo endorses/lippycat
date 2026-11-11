@@ -1,0 +1,99 @@
+package source
+
+import (
+	"fmt"
+	"time"
+	"unsafe"
+
+	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/payloadbudget"
+	"github.com/endorses/lippycat/internal/pkg/pipeline"
+)
+
+// NormalizeLocalSourceConfig applies typed zero defaults and validates native
+// allocation arithmetic before constructors allocate channels or capture state.
+// It supplies no process-memory acceptance target.
+func NormalizeLocalSourceConfig(cfg LocalSourceConfig) (LocalSourceConfig, error) {
+	for _, field := range []struct {
+		name  string
+		value int
+	}{
+		{"batch_size", cfg.BatchSize}, {"buffer_size", cfg.BufferSize},
+		{"sip_buffer_size", cfg.SIPBufferSize}, {"batch_buffer", cfg.BatchBuffer},
+		{"call_filter_cache_size", cfg.CallFilterCacheSize},
+	} {
+		if field.value < 0 {
+			return LocalSourceConfig{}, fmt.Errorf("%s must be non-negative (got %d)", field.name, field.value)
+		}
+	}
+	if cfg.BatchTimeout < 0 {
+		return LocalSourceConfig{}, fmt.Errorf("batch_timeout must be non-negative (got %s)", cfg.BatchTimeout)
+	}
+	if cfg.BatchSize == 0 {
+		cfg.BatchSize = 100
+	}
+	if cfg.BatchTimeout == 0 {
+		cfg.BatchTimeout = 100 * time.Millisecond
+	}
+	if cfg.BufferSize == 0 {
+		cfg.BufferSize = 10000
+	}
+	if cfg.BatchBuffer == 0 {
+		cfg.BatchBuffer = 1000
+	}
+	if cfg.CallFilterCacheSize == 0 {
+		cfg.CallFilterCacheSize = defaultCallFilterCacheSize
+	}
+	if cfg.ForwardingPayloadBytes == 0 {
+		cfg.ForwardingPayloadBytes = payloadbudget.DefaultBytes
+	}
+	if cfg.CapturePayloadBytes == 0 {
+		cfg.CapturePayloadBytes = capture.DefaultInputPayloadBytes
+	}
+	maxInt := uint64(^uint(0) >> 1)
+	checkProduct := func(name string, count, size uint64) error {
+		if size != 0 && count > maxInt/size {
+			return fmt.Errorf("%s allocation exceeds native integer representation", name)
+		}
+		return nil
+	}
+	for _, field := range []struct {
+		name  string
+		count int
+		size  uintptr
+	}{
+		{"batch_size", cfg.BatchSize, unsafe.Sizeof((*pipeline.PacketEnvelope)(nil))},
+		{"batch_buffer", cfg.BatchBuffer, unsafe.Sizeof((*PacketBatch)(nil))},
+		{"buffer_size", cfg.BufferSize, unsafe.Sizeof(capture.PacketInfo{})},
+		{"sip_buffer_size", cfg.SIPBufferSize, unsafe.Sizeof(capture.PacketInfo{})},
+		{"call_filter_cache_size", cfg.CallFilterCacheSize, unsafe.Sizeof(cachedFilterOrder{})},
+	} {
+		if err := checkProduct(field.name, uint64(field.count), uint64(field.size)); err != nil {
+			return LocalSourceConfig{}, err
+		}
+	}
+	sip := cfg.SIPBufferSize
+	if sip == 0 {
+		sip = cfg.BufferSize
+	}
+	// The output lane matches the regular capacity. TotalCapacity returns int.
+	regular := uint64(cfg.BufferSize)
+	if regular > (maxInt-uint64(sip))/2 {
+		return LocalSourceConfig{}, fmt.Errorf("capture lane aggregate capacity exceeds native integer representation")
+	}
+	lanes := 2*regular + uint64(sip)
+	if err := checkProduct("capture lane aggregate", lanes, uint64(unsafe.Sizeof(capture.PacketInfo{}))); err != nil {
+		return LocalSourceConfig{}, err
+	}
+	// Queued batches plus the current batch each retain a pointer slice.
+	if uint64(cfg.BatchBuffer) == maxInt {
+		return LocalSourceConfig{}, fmt.Errorf("batch aggregate capacity exceeds native integer representation")
+	}
+	if err := checkProduct("batch aggregate", uint64(cfg.BatchBuffer)+1, uint64(cfg.BatchSize)); err != nil {
+		return LocalSourceConfig{}, err
+	}
+	if err := checkProduct("batch aggregate", (uint64(cfg.BatchBuffer)+1)*uint64(cfg.BatchSize), uint64(unsafe.Sizeof((*pipeline.PacketEnvelope)(nil)))); err != nil {
+		return LocalSourceConfig{}, err
+	}
+	return cfg, nil
+}

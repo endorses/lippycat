@@ -18,6 +18,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/capture/admissionintegration"
 	"github.com/endorses/lippycat/internal/pkg/capture/pcaptypes"
 	"github.com/endorses/lippycat/internal/pkg/detector"
+	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
 	"github.com/endorses/lippycat/internal/pkg/eventanalysis"
 	"github.com/endorses/lippycat/internal/pkg/eventconfig"
 	"github.com/endorses/lippycat/internal/pkg/events"
@@ -583,7 +584,11 @@ func (h *Hunter) Start(ctx context.Context) (runErr error) {
 		}
 	}
 
-	appFilter, err := NewApplicationFilterWithLimits(gpuConfig, h.detectorLimits)
+	observationClock := observationclock.NewLive(nil)
+	if len(h.config.OfflineFiles) > 0 {
+		observationClock = observationclock.NewReplay()
+	}
+	appFilter, err := NewApplicationFilterWithObservationClock(gpuConfig, h.detectorLimits, observationClock)
 	if err != nil {
 		if h.config.MediaAdmission != nil || h.config.FilterPolicy.Owner == "li" {
 			return h.startError(fmt.Errorf("initialize required admission selection filter: %w", err))
@@ -641,7 +646,7 @@ func (h *Hunter) Start(ctx context.Context) (runErr error) {
 
 	// Initialize DNS processor if tunneling detection is enabled
 	if h.config.EventAnalysis.EffectiveDNS().DetectTunneling {
-		h.dnsProcessor = NewDNSProcessor(true)
+		h.dnsProcessor = NewDNSProcessorWithObservationClock(true, observationClock)
 		logger.Info("DNS tunneling detection enabled at hunter edge")
 	}
 	defer func() {
@@ -1162,6 +1167,7 @@ func (h *Hunter) analyzeEvents() {
 			return
 		case info, ok := <-h.captureManager.GetPacketBuffer().Receive():
 			if !ok {
+				h.finishEventObservation()
 				return
 			}
 			if info.RunDrainBarrier() {

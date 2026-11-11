@@ -84,7 +84,12 @@ func NewWithDefaultSignatures() *Detector {
 }
 
 func NewWithDefaultSignaturesConfig(limits Limits) (*Detector, error) {
-	d, err := NewWithConfig(limits)
+	return NewWithDefaultSignaturesClock(limits, observationclock.NewLive(nil))
+}
+
+// NewWithDefaultSignaturesClock owns detector state on the supplied retention timeline.
+func NewWithDefaultSignaturesClock(limits Limits, clock *observationclock.Clock) (*Detector, error) {
+	d, err := NewWithConfigAndClock(limits, clock)
 	if err != nil {
 		return nil, err
 	}

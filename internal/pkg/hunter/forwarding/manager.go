@@ -512,6 +512,11 @@ func (m *Manager) ForwardPackets(wg *sync.WaitGroup) {
 
 		case pktInfo, ok := <-m.packetBufferProv.GetPacketBuffer().Receive():
 			if !ok {
+				if owner, ok := m.packetBufferProv.(interface{ FinalObservationTime() (time.Time, bool) }); ok {
+					if at, known := owner.FinalObservationTime(); known {
+						m.advanceObservation(at)
+					}
+				}
 				// Channel closed: the source itself has finished, not just transport.
 				if m.config.FinishCapture != nil {
 					m.config.FinishCapture(true)
@@ -535,6 +540,9 @@ func (m *Manager) ForwardPackets(wg *sync.WaitGroup) {
 					retired = true
 					return
 				}
+				// Replay admission time is stamped per accepted record; live clocks
+				// ignore this value and sample their own monotonic now.
+				m.advanceObservation(pktInfo.ObservationTime)
 				if m.config.CaptureAllowed != nil && !m.config.CaptureAllowed(time.Now()) {
 					return
 				}
@@ -1569,4 +1577,13 @@ func (m *Manager) readBudgetedDiskBatch() (*pipeline.PacketBatch, buffer.Settlem
 		return nil, settled, err
 	}
 	return batch, settled, nil
+}
+
+func (m *Manager) advanceObservation(at time.Time) {
+	if owner, ok := m.applicationFilter.(interface{ AdvanceObservation(time.Time) }); ok {
+		owner.AdvanceObservation(at)
+	}
+	if owner, ok := m.dnsMetadataProvider.(interface{ AdvanceObservation(time.Time) }); ok {
+		owner.AdvanceObservation(at)
+	}
 }

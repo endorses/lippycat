@@ -11,6 +11,7 @@ import (
 
 	"github.com/endorses/lippycat/internal/pkg/capture/pcaptypes"
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
+	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
 	"github.com/endorses/lippycat/internal/pkg/eventconfig"
 	"github.com/endorses/lippycat/internal/pkg/events/protoadapter"
 	"github.com/endorses/lippycat/internal/pkg/failover"
@@ -102,6 +103,10 @@ func newTapRuntime(config processor.Config, effectiveBPF string, protocol protoc
 	if hooks.ConfigureSourceConfig != nil {
 		hooks.ConfigureSourceConfig(&sourceConfig)
 	}
+	sourceConfig, err = source.NormalizeLocalSourceConfig(sourceConfig)
+	if err != nil {
+		return nil, err
+	}
 	if err := validateTapOfflineRuntime(config, sourceConfig); err != nil {
 		return nil, err
 	}
@@ -166,7 +171,17 @@ func newTapRuntime(config processor.Config, effectiveBPF string, protocol protoc
 	}
 
 	sourceConfig.BPFFilter = effectiveBPF
-	localSource := source.NewLocalSource(sourceConfig)
+	obsClock := observationclock.NewLive(nil)
+	if len(sourceConfig.OfflineFiles) > 0 {
+		obsClock = observationclock.NewReplay()
+	}
+	localSource, err := source.NewLocalSourceChecked(sourceConfig)
+	if err != nil {
+		return nil, errors.Join(err, p.Shutdown())
+	}
+	if err := localSource.SetObservationClock(obsClock); err != nil {
+		return nil, errors.Join(err, p.Shutdown())
+	}
 	localTarget = filtering.NewLocalTarget(filtering.LocalTargetConfig{SourceID: localSource.SourceID(), BaseBPF: effectiveBPF, ApplicationIPSelectors: hooks.ApplicationIPSelectors, CentralOnlyFilters: config.MediaRules.Enabled, ProcessorMedia: hooks.ProcessorMedia})
 	localTarget.SetBPFUpdater(localSource)
 	if len(sourceConfig.OfflineFiles) == 0 {
@@ -175,7 +190,7 @@ func newTapRuntime(config processor.Config, effectiveBPF string, protocol protoc
 		}
 	}
 
-	appFilter, err := createApplicationFilter(gpuConfig)
+	appFilter, err := createApplicationFilterWithObservationClock(gpuConfig, obsClock)
 	if err != nil {
 		return nil, errors.Join(err, p.Shutdown())
 	}
@@ -268,6 +283,14 @@ var tapSnaplenSetting = cmdutil.CountSetting{Key: "tap.capture.snaplen", Flag: "
 
 func tapSourceConfigChecked(config processor.Config, effectiveBPF string, protocol protocolcatalog.Spec) (source.LocalSourceConfig, error) {
 	sourceConfig := tapSourceConfig(config, effectiveBPF, protocol)
+	if err := bindTapResourceSettings(viper.GetViper(), filterStoreFlags); err != nil {
+		return source.LocalSourceConfig{}, err
+	}
+	var err error
+	sourceConfig, err = resolveTapResourcesFrom(viper.GetViper(), filterStoreFlags, sourceConfig)
+	if err != nil {
+		return source.LocalSourceConfig{}, err
+	}
 	payloadBytes, err := resolveTapCapturePayload(viper.GetViper())
 	if err != nil {
 		return source.LocalSourceConfig{}, err
@@ -278,10 +301,6 @@ func tapSourceConfigChecked(config processor.Config, effectiveBPF string, protoc
 		return source.LocalSourceConfig{}, err
 	}
 	files, err := tapOfflineSettings.Resolve(viper.GetViper(), filterStoreFlags)
-	if err != nil {
-		return source.LocalSourceConfig{}, err
-	}
-	sipCapacity, err := cmdutil.GetIntConfigStrict("tap.sip_buffer_size", sipBufferSize)
 	if err != nil {
 		return source.LocalSourceConfig{}, err
 	}
@@ -304,7 +323,6 @@ func tapSourceConfigChecked(config processor.Config, effectiveBPF string, protoc
 			return source.LocalSourceConfig{}, err
 		}
 	}
-	sourceConfig.SIPBufferSize = sipCapacity
 	sourceConfig.SIPPriority, err = resolveTapSIPPriorityConfig(viper.GetViper(), filterStoreFlags)
 	if err != nil {
 		return source.LocalSourceConfig{}, err

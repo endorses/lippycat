@@ -197,6 +197,8 @@ Primary files: [root variants](../../cmd/root_hunter.go),
 - [x] Resolve all 21 existing shared hunter inventory, DHCP/NTP, SSH and DNS analysis controls through strict CLI/canonical environment/selected YAML/default selection; preserve empty CIDR semantics, reject conflicting dedicated DNS ports and validate an owned policy before debug setup.
 - [x] Resolve the independent hunter forwarding queue payload budget as positive canonical environment/YAML bytes before startup effects, preserving typed omission and the existing capture-input scope.
 - [x] Resolve `tap.forwarding_payload_bytes` and its exact environment spelling as a positive uint64 before runtime effects, with environment precedence, typed-zero default and no dedicated flag.
+- [x] Resolve tap packet/SIP capacities, batch size/timeout and the shared kernel buffer from strict decimal CLI/environment/native YAML/defaults; check duration/native allocation arithmetic before startup effects and preserve existing zero/default sentinels.
+- [x] Validate native local-source capacities/cache size and timeout before allocation through a checked constructor; return the same early error from dormant legacy owners instead of panicking on negative or overflowing capacity.
 - [x] Reject negative event-spool age in direct hunter construction and spool opening before persistent ownership or filesystem effects; preserve existing zero, deadline and recovery semantics.
 - [x] Resolve hunter event-spool byte capacity as an unsigned 64-bit count through explicit CLI, canonical environment, normalized selected file and the 1 GiB default; preserve explicit zero unlimited and reject malformed selected values before debug, store or capture startup.
 - [x] Resolve common hunter capture/ESP, disk overflow, event fallback, debug access and DNS-notice/inventory/SSH switches as strict booleans with explicit-false precedence and typed runtime projection; preserve their established defaults and make inherited disk overflow functional in each protocol hunter.
@@ -694,6 +696,7 @@ configuration increment. The broader structured rejection-reason row remains ope
 - [ ] Bound merger/output/collector payload explicitly and release reservations exactly once through success, fallback, overflow, transfer, cancellation and forced shutdown. Count shared allocations once.
 - [x] Bound hunter queue-owned packet arrays through input overlap, merger/output, synchronous collector, incomplete/reconnect-persistent batches, ordinary sender and overflow handoff; count overlapping storage once and release through refusal, policy trimming, transfer, cancellation and final retirement. Keep native tap parity and independently retained parser/metadata scopes open in the parent requirement.
 - [x] Extend shared queue payload ownership to native tap capture, detection workers, current/published batches and synchronous processor handoff; preserve native metadata/evidence behavior and separate release from processing acknowledgements, with finite backpressure and explicit impossible-coexistence errors.
+- [x] Borrow immutable packet storage in synchronous native metadata carriers, eliminating their full-packet copies while preserving checked physical fields/recipes, evidence/metadata validation and independent owned transport exports.
 - [x] Make SIP promotion capacity, idle time, port hints and packet-local partial-prefix hints configurable. Use complete-prefix default, deterministic least-active eviction with insertion tie-break and scoped bidirectional keys.
 - [x] Handle initial SYN versus SYN-ACK, FIN/RST and expiry-before-refresh correctly. Keep hinting independent of application reassembly and refresh only on qualifying traffic.
 - [x] Harden IPv4: compare duplicate/overlapping bytes, invalidate conflicts, preserve the zero-offset header, validate non-final alignment and terminal bounds, expire before use and default to rejecting incoming work at quota.
@@ -940,6 +943,7 @@ Primary modules: [hunter source manager](../../internal/pkg/hunter/capture/manag
 - [x] Validate classic PCAP fractional timestamp ranges, checked PCAPNG tick/offset conversion and nonzero interface snaplen before accepting records; preserve valid wide seconds/nanoseconds timestamps and prior streaming records on later input failure. File snaplen must not trigger whole-file allocation.
 - [ ] Preserve file argument/section/interface/record identity and original timestamps. Mark timestamp-less records synthetic using the current high-water time or zero before the first timed record.
 - [x] Synthesize effective timestamps for explicitly timestamp-less source-order PCAPNG records from the shared pass high-water, while retaining physical missing timestamps and explicit provenance; cover both byte orders, backward timed records, argument boundaries and fresh-pass reset.
+- [x] Wire actual hunter/tap application detectors and edge DNS analyzers to capture-owned live/replay clocks; carry ordered BPF-excluded progress and final EOF high-water, including event-only capture and synthetic-zero/pre-year-1 cases, without advancing authorization time.
 - [ ] Apply high-water expiry before each valid record; backward timestamps cannot revive state. New passes revalidate inputs, get new capture epochs and reset fragments/TCP/detector/promotions/media/SMS/mail analysis without renewing authorization.
 - [ ] Implement unpaced backpressure without capture-loss accounting and optional cancellable timestamp pacing; connection waits do not advance the replay clock.
 - [x] Provide per-call cancellable packet-buffer admission across lane serialization and capacity waits; keep accepted-tail draining separate from input closure, preserve TCP/SIP lane order and expose paused/closed admission without manufacturing overflow loss.
@@ -8196,3 +8200,123 @@ resource-error and synthetic-time guidance is reviewed. No dependency, wire or
 storage revision changes are introduced; CUDA execution is not claimed. The two
 unrelated event-schema drafts are unchanged and excluded from this commit.
 Current checklist: 172 checked and 127 open.
+
+
+### Native local metadata-carrier compatibility decision
+
+Synchronous local capture metadata carriers may borrow immutable original or
+analysis packet storage instead of copying full packet arrays through a
+transport protobuf. Preserve physical capture fields and recipe representation,
+recipe/data validation, timestamp representability, RADIUS provenance checks,
+metadata suppression and owned annotation/evidence behavior. External transport
+encoding retains independent owned packet copies. Temporary transform/decoder
+validation scratch remains separate from retained carrier ownership. No format,
+profile, wire, configuration or default changes are introduced by this refactor.
+
+
+### Strict native source resource compatibility decision
+
+Resolve existing tap packet/SIP capacities, batch size and batch timeout through
+changed decimal CLI flags, canonical environment, native selected YAML and
+existing defaults in that order. Preserve SIP zero as automatic matching; reject
+explicit zero for positive capacities and timeout, malformed native types,
+negative counts, duration multiplication overflow and unrepresentable aggregate
+allocations before debug, capture or managed processor storage. Retain the shared
+`pcap_buffer_size` signed nonpositive default sentinel and signed 32-bit positive
+backend bound; do not invent a tap-specific kernel alias. No new flag or resource
+ceiling is introduced. Pure native-source normalization preserves typed-zero
+defaults, rejects negative capacities/cache size/timeouts and checks allocation
+arithmetic. A checked constructor returns errors before allocation; the legacy
+pointer-only constructor returns an inert error owner whose Start reports the
+same error before runtime effects. Invalid-owner Batches closes without work.
+
+### Capture-owned detector and DNS clock compatibility decision
+
+Actual hunter and tap capture owners use independent protocol detectors and DNS
+analyzers on an owned observation clock: monotonic current time for live capture,
+per-pass capture-time high-water for file input. Advance before raw-record demand,
+selection and classification, including unrelated observations. Reconnect retains
+the capture owner; a fresh pass receives fresh state. Replay starts no wall-clock
+maintenance workers. DNS evidence expires inclusively before lookup or refresh on
+the same clock; live maintenance uses that clock too. Existing global detector
+constructors remain compatibility surfaces, while these production owners use
+explicit construction. Physical observation timestamps, authorization validity,
+credential expiry and transport pacing remain separate. No wire/storage revision
+or new correlation permission is introduced. Call-selection cache retention
+remains an explicit separate clock gap until its own wiring is completed.
+
+
+The replay high-water is over valid effective observations, including the explicit
+synthetic zero used for an initial timestamp-less record. That zero establishes
+the retention timeline: a subsequently timed record before Go year 1 remains a
+physical/effective backward timestamp, cannot rewind expiry, and a following
+missing timestamp uses the established zero. If a pre-year-1 timed record comes
+first, its negative timestamp establishes the timeline normally. Physical time
+availability remains in `Context.TimestampMissing` and original capture metadata;
+local `ObservationTimeKnown` identifies an assigned effective retention time,
+not proof that the physical source supplied a timestamp. This correction avoids
+inventing a stateless-before-first-timed policy or suppressing valid untimed
+protocol processing.
+
+
+### Verified native carriers, resource preflight and capture clocks increment
+
+Native synchronous metadata carriers now borrow immutable original or analysis
+arrays through a checked local adapter. Real transport exports still own their
+packet copies. Recipe/data matching, physical capture fields, timestamp bounds,
+RADIUS provenance, opaque-view metadata suppression and owned evidence/TLS
+annotations share the same validation path. Tests assert pointer identity and one
+queue allocation in the local collector while transport output remains independent.
+Transform/provenance decoder scratch and separately retained metadata remain
+outside this carrier-only ownership improvement.
+
+Tap resource flags retain their existing names, int surfaces and help snapshots,
+with decimal lexical validation before mutation. Canonical environment overrides
+native selected YAML; changed CLI overrides both. SIP zero remains automatic;
+positive packet/batch/timeout controls reject explicit zero. Kernel nonpositive
+sentinels remain intact. Pure source normalization checks negative capacities,
+cache size, timeout and native allocation products before constructor allocation
+or managed processor stores. Legacy pointer-only constructors return dormant,
+closed-batch error owners and report the exact checked error at Start. Invalid
+RADIUS initialization is now returned through the checked constructor too. The
+established detector-validation priority remains ahead of tap resource refusal.
+
+Actual hunter/tap application filters now own their protocol detectors; edge DNS
+analyzers share the capture clock. Replay advances in consumer order, using local
+per-record high-water stamps that include prior BPF-excluded records. The final
+clock snapshot is recorded by the reader, then applied only after input drains
+and before protocol finalization, including event-only hunters. No reader-ahead
+callback advances an older queued observation. Live owners sample monotonic
+current time and replay starts no maintenance worker for these owners. DNS expiry
+is inclusive in the owned analyzer without changing legacy parallel callers.
+Runtime clock callbacks/options are excluded from serialized configuration and
+policy fingerprints; packet provenance additions are local-only.
+
+The initial synthetic-zero correction is covered with representable pre-year-1
+timestamps: zero participates only when an actual earlier missing-time observation
+used it, and a timed negative record arriving first establishes negative time
+normally. Original capture facts and missing-time markers remain exact. These
+changes do not complete the broad clock or all-owner accounting parents.
+Call-selection cache wall-clock/lookup expiry, its stale order descriptors under
+repeated deletion, processor global enrichment, SIP worker/derived-result metadata
+and aggregate SMTP evidence/preview ownership remain concrete follow-up gaps.
+
+
+Qualification: final `make test build-matrix verify-no-li` passes with a HEAD
+overlay for the two unrelated event-schema working drafts. Every supported
+non-CUDA binary and package partition builds/vets; non-LI exclusion passes against
+its LI reference. Broad affected race checks pass for processor/hunter/source,
+forwarding/capture managers, capture, DNS/detector/signatures, pipeline adapters
+and tap commands. After the final synthetic-zero correction, complete capture,
+source, forwarding and tap race suites pass again. Strict resource and checked
+constructor regressions pass ten repetitions; checked export/carrier parity and
+owned clock/EOF regressions pass repeated race checks. The new pre-year-1 and
+ordered EOF handoff cases pass 20 repetitions. CLI help snapshots pass unchanged
+with LI and without LI.
+
+`make manual-check manual` passes with all 6325 current messages translated in
+Catalan and German. Rendered configuration, capture-clock and corrected
+synthetic-zero guidance is reviewed in English, Catalan and German. No dependency,
+wire, storage or schema revision changes are introduced. CUDA execution is not
+claimed. Both unrelated event-schema drafts remain unchanged and excluded from
+the commit. Current checklist: 176 checked and 127 open.

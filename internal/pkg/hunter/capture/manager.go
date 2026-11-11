@@ -29,15 +29,17 @@ import (
 
 // Manager handles packet capture lifecycle
 type Manager struct {
-	lifecycleMu        sync.Mutex
-	resultMu           sync.Mutex
-	activeGeneration   *captureGeneration
-	confirmedLinks     []layers.LinkType // guarded by resultMu; successful readiness only
-	onTerminalError    func(error)
-	captureOptions     capture.CaptureOptions
-	captureInterfaces  func() []pcaptypes.PcapInterface
-	radiusBoundary     atomic.Int64
-	activeCaptureEpoch atomic.Pointer[string]
+	lifecycleMu           sync.Mutex
+	resultMu              sync.Mutex
+	activeGeneration      *captureGeneration
+	finalObservation      time.Time
+	finalObservationKnown bool
+	confirmedLinks        []layers.LinkType // guarded by resultMu; successful readiness only
+	onTerminalError       func(error)
+	captureOptions        capture.CaptureOptions
+	captureInterfaces     func() []pcaptypes.PcapInterface
+	radiusBoundary        atomic.Int64
+	activeCaptureEpoch    atomic.Pointer[string]
 	// Configuration
 	hunterID              string
 	offlineValidated      bool
@@ -1078,6 +1080,11 @@ func (m *Manager) startOffline(filters []*management.Filter) error {
 		activated := false
 		activation := options.OnCaptureActivation
 		options.OnCaptureActivation = func(epoch string) error { err := activation(epoch); activated = err == nil; return err }
+		options.OnOfflineObservationComplete = func(at time.Time, known bool) {
+			m.resultMu.Lock()
+			defer m.resultMu.Unlock()
+			m.finalObservation, m.finalObservationKnown = at, known
+		}
 		err := capture.RunOfflineSourceOrderStream(generation.ctx, paths, filter, options, func(ctx context.Context, packets <-chan capture.PacketInfo) error {
 			for packet := range packets {
 				if err := buffer.SendBlockingContext(ctx, packet); err != nil {
@@ -1104,4 +1111,11 @@ func (m *Manager) startOffline(filters []*management.Filter) error {
 		return fmt.Errorf("initialize offline capture: %w", err)
 	}
 	return nil
+}
+
+// FinalObservationTime is consumed only after the finite packet output drains.
+func (m *Manager) FinalObservationTime() (time.Time, bool) {
+	m.resultMu.Lock()
+	defer m.resultMu.Unlock()
+	return m.finalObservation, m.finalObservationKnown
 }

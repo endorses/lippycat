@@ -834,6 +834,8 @@ Tap combines local capture with processor capabilities. See [Standalone Mode wit
 
 #### Core Settings {#core-settings-2}
 
+Tap packet and batch settings accept strict decimal integers: `tap.buffer_size`, `tap.batch_size` and `tap.batch_timeout_ms` must be positive; `tap.sip_buffer_size: 0` retains automatic matching to the regular capacity. Their exact environment variables are `LIPPYCAT_TAP_BUFFER_SIZE`, `LIPPYCAT_TAP_BATCH_SIZE`, `LIPPYCAT_TAP_BATCH_TIMEOUT_MS` and `LIPPYCAT_TAP_SIP_BUFFER_SIZE`. Changed CLI flags override environment, then YAML and defaults. Malformed types, negative counts, duration overflow and unrepresentable allocations fail before capture, debug listeners or processor storage. The shared `pcap_buffer_size` key and `LIPPYCAT_PCAP_BUFFER_SIZE` keep the nonpositive default sentinel and the positive signed 32-bit backend bound. Typed source embeddings retain zero defaults; checked construction returns invalid resource errors before allocation.
+
 | Key                            | Type     | Default   | Description                                                                                               |
 | ------------------------------ | -------- | --------- | --------------------------------------------------------------------------------------------------------- |
 | `tap.id`                       | string   | `""`      | Tap node identifier.                                                                                      |

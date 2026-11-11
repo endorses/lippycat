@@ -31,6 +31,8 @@ const (
 type SourceProvenance struct {
 	// ObservationScope is immutable local capture identity, independent of
 	// transport/selection authority. Current wire adapters do not serialize it.
+	ObservationTime        time.Time // Local replay admission high-water; never a wire authority.
+	ObservationTimeKnown   bool
 	ObservationScope       observationscope.Scope
 	ObservationDomain      uint32
 	ObservationDomainKnown bool

@@ -28,6 +28,7 @@ func (h *Hunter) analyzeEventPacket(info capture.PacketInfo) {
 		h.statsCollector.IncrementDropped(1)
 		return
 	}
+	h.advanceEventObservation(info)
 	// A physical epoch is correlation identity, not an authorization lease.
 	if h.filterManager == nil || !h.filterManager.CaptureAllowed(time.Now()) {
 		h.statsCollector.IncrementDropped(1)

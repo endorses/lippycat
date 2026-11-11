@@ -15,12 +15,14 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/constants"
 	"github.com/endorses/lippycat/internal/pkg/debugserver"
 	"github.com/endorses/lippycat/internal/pkg/detector"
+	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
 	"github.com/endorses/lippycat/internal/pkg/failover"
 	"github.com/endorses/lippycat/internal/pkg/gpuaccel"
 	"github.com/endorses/lippycat/internal/pkg/hunter"
 	"github.com/endorses/lippycat/internal/pkg/logflags"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/processor"
+	"github.com/endorses/lippycat/internal/pkg/processor/source"
 	"github.com/endorses/lippycat/internal/pkg/protocolcatalog"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -77,6 +79,12 @@ Examples:
 			return err
 		}
 		if _, err := detector.ResolveLimits(viper.GetViper()); err != nil {
+			return err
+		}
+		if err := bindTapResourceSettings(viper.GetViper(), filterStoreFlags); err != nil {
+			return err
+		}
+		if _, err := resolveTapResourcesFrom(viper.GetViper(), filterStoreFlags, source.LocalSourceConfig{}); err != nil {
 			return err
 		}
 		if err := capture.ValidateIPDefragConfig(); err != nil {
@@ -256,11 +264,11 @@ func init() {
 	_ = viper.BindPFlag("tap.offline.files", TapCmd.PersistentFlags().Lookup("read-file"))
 	_ = viper.BindEnv("tap.offline.files", "LIPPYCAT_TAP_OFFLINE_FILES")
 	cmdutil.RegisterCountFlag(TapCmd.PersistentFlags(), &snaplen, tapSnaplenSetting, "", "Captured bytes per packet (1..1048576; unsupported requests fail)")
-	TapCmd.PersistentFlags().IntVar(&pcapBufferSize, "pcap-buffer-size", 16*1024*1024, "Kernel pcap buffer size in bytes (default 16MB, increase for high-traffic interfaces)")
-	TapCmd.PersistentFlags().IntVarP(&bufferSize, "buffer-size", "b", 10000, "Packet buffer size")
-	TapCmd.PersistentFlags().IntVar(&sipBufferSize, "sip-buffer-size", 0, "SIP priority buffer size (0 = match packet buffer size)")
-	TapCmd.PersistentFlags().IntVar(&batchSize, "batch-size", 100, "Packets per batch")
-	TapCmd.PersistentFlags().IntVar(&batchTimeout, "batch-timeout", 100, "Batch timeout in milliseconds")
+	cmdutil.RegisterCountFlag(TapCmd.PersistentFlags(), &pcapBufferSize, tapKernelBufferSetting, "", "Kernel pcap buffer size in bytes (default 16MB, increase for high-traffic interfaces)")
+	cmdutil.RegisterCountFlag(TapCmd.PersistentFlags(), &bufferSize, tapBufferSetting, "b", "Packet buffer size")
+	cmdutil.RegisterCountFlag(TapCmd.PersistentFlags(), &sipBufferSize, tapSIPSetting, "", "SIP priority buffer size (0 = match packet buffer size)")
+	cmdutil.RegisterCountFlag(TapCmd.PersistentFlags(), &batchSize, tapBatchSetting, "", "Packets per batch")
+	cmdutil.RegisterCountFlag(TapCmd.PersistentFlags(), &batchTimeout, tapBatchTimeoutSetting, "", "Batch timeout in milliseconds")
 
 	// ESP-NULL Decapsulation (persistent for voip subcommand)
 	TapCmd.PersistentFlags().BoolVar(&espNull, "esp-null", false, "Assume all ESP traffic is NULL-encrypted (skip content heuristics)")
@@ -714,6 +722,10 @@ func runTapProtocol(cmd *cobra.Command, args []string, protocol protocolcatalog.
 // This is a shared helper for all tap subcommands to avoid duplication.
 // The gpuConfig parameter controls GPU acceleration for VoIP filtering.
 func createApplicationFilter(gpuConfig GPUConfig) (*hunter.ApplicationFilter, error) {
+	return createApplicationFilterWithObservationClock(gpuConfig, nil)
+}
+
+func createApplicationFilterWithObservationClock(gpuConfig GPUConfig, clock *observationclock.Clock) (*hunter.ApplicationFilter, error) {
 	effectiveNoFilterPolicy := cmdutil.GetStringConfig("tap.no_filter_policy", noFilterPolicy)
 	if effectiveNoFilterPolicy != "allow" && effectiveNoFilterPolicy != "deny" {
 		return nil, fmt.Errorf("tap.no_filter_policy must be allow or deny")
@@ -728,7 +740,17 @@ func createApplicationFilter(gpuConfig GPUConfig) (*hunter.ApplicationFilter, er
 		}
 	}
 
-	appFilter, err := hunter.NewApplicationFilter(acceleratorConfig)
+	var appFilter *hunter.ApplicationFilter
+	var err error
+	if clock == nil {
+		appFilter, err = hunter.NewApplicationFilter(acceleratorConfig)
+	} else {
+		limits, limitErr := detector.ResolveLimits(viper.GetViper())
+		if limitErr != nil {
+			return nil, limitErr
+		}
+		appFilter, err = hunter.NewApplicationFilterWithObservationClock(acceleratorConfig, limits, clock)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to create application filter: %w", err)
 	}

@@ -5,10 +5,12 @@ package http
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"math"
 	"sync"
 	"sync/atomic"
+	"time"
 	"unsafe"
 
 	"github.com/endorses/lippycat/internal/pkg/capture"
@@ -39,6 +41,10 @@ type HTTPLossReporter interface{ RecordHTTPLoss(string, uint64) }
 type HTTPPacketProcessor struct {
 	ingress                    sync.Mutex
 	closed                     bool
+	clockSet, offline          bool
+	highWaterKnown             bool
+	highWater                  time.Time
+	idleTimeout                time.Duration
 	engine                     *pipeline.ReassemblyEngine
 	factory                    *hunterHTTPFactory
 	store                      *HunterBufferStore
@@ -69,6 +75,10 @@ func NewHTTPPacketProcessor(parent context.Context, provider HTTPSelectionProvid
 	ctx, cancel := context.WithCancel(parent)
 	p := &HTTPPacketProcessor{store: store, ctx: ctx, cancel: cancel, filter: filter, localGeneration: 1}
 	p.loss, _ = provider.(HTTPLossReporter)
+	p.idleTimeout = cfg.Reassembly.IdleTimeout
+	if p.idleTimeout <= 0 {
+		p.idleTimeout = pipeline.DefaultReassemblyConfig().IdleTimeout
+	}
 	native := NewHTTPStreamFactory(ctx, nil, cfg.Stream)
 	p.factory = &hunterHTTPFactory{processor: p, native: native, framingBytes: cfg.FramingBytes}
 	p.engine = pipeline.NewReassemblyEngine(p.factory, cfg.Reassembly)
@@ -116,7 +126,31 @@ func (p *HTTPPacketProcessor) recordLoss(reason string, count uint64) {
 func (p *HTTPPacketProcessor) ProcessPacket(info capture.PacketInfo) bool {
 	p.ingress.Lock()
 	defer p.ingress.Unlock()
-	if p.closed || p.ctx.Err() != nil || info.Packet == nil || info.Packet.NetworkLayer() == nil {
+	if p.closed || p.ctx.Err() != nil || info.Packet == nil {
+		return false
+	}
+	scope := info.ObservationScope
+	if !scope.Available() {
+		scope = capture.PacketObservationScope(info.Packet)
+	}
+	offline := info.SourcePath != "" || info.Provenance != nil || scope.InputFile() != ""
+	if p.clockSet && p.offline != offline {
+		p.recordLoss("clock_source", 1)
+		return false
+	}
+	p.clockSet, p.offline = true, offline
+	if offline {
+		at := info.ObservationTime
+		if !info.ObservationTimeKnown {
+			at = info.Packet.Metadata().Timestamp
+		}
+		if err := p.advanceReplayObservationLocked(at); err != nil {
+			p.recordLoss("assembly", 1)
+			logger.Error("Expire hunter HTTP replay", "error", err)
+			return false
+		}
+	}
+	if info.Packet.NetworkLayer() == nil {
 		return false
 	}
 	tcp, ok := info.Packet.TransportLayer().(*layers.TCP)
@@ -136,7 +170,7 @@ func (p *HTTPPacketProcessor) ProcessPacket(info capture.PacketInfo) bool {
 	// alias another scope, remote policy, or local selecting lifetime.
 	namespace := binary.BigEndian.AppendUint64([]byte(key.Scope.LocalKey()), key.PolicyGeneration)
 	namespace = binary.BigEndian.AppendUint64(namespace, generation)
-	ac := &hunterHTTPContext{namespace: string(namespace), info: info, key: key, localGeneration: generation, filter: filter}
+	ac := &hunterHTTPContext{namespace: string(namespace), info: info, key: key, localGeneration: generation, filter: filter, replay: offline, retentionTime: p.highWater, physicalKnown: !info.Packet.Metadata().Timestamp.IsZero()}
 	if md := info.Packet.Metadata(); md != nil {
 		ac.captureInfo = md.CaptureInfo
 		// Native pages need only immutable capture values and projected HTTP flags.
@@ -148,11 +182,23 @@ func (p *HTTPPacketProcessor) ProcessPacket(info capture.PacketInfo) bool {
 			ac.ancillary[0] = &ac.flags
 		}
 	}
+	if offline {
+		ac.physicalKnown = info.Provenance == nil || !info.Provenance.Context.TimestampMissing
+		index := 0
+		if ac.flags.partial || ac.flags.filtered {
+			index = 1
+		}
+		ac.ancillary[index] = ac
+	}
 	kind := pipeline.SourceLiveCapture
-	if info.SourcePath != "" || info.Provenance != nil || key.Scope.InputFile() != "" {
+	if offline {
 		kind = pipeline.SourcePCAPReplay
 	}
-	if err := p.engine.AssembleWithContext(captureadapter.FromPacketInfo(info, kind), ac); err != nil {
+	envelope := captureadapter.FromPacketInfo(info, kind)
+	if offline {
+		envelope.CaptureTime = p.highWater
+	}
+	if err := p.engine.AssembleWithContext(envelope, ac); err != nil {
 		p.recordLoss("assembly", 1)
 		logger.Error("Assemble hunter HTTP packet", "error", err)
 	}
@@ -164,6 +210,64 @@ func (p *HTTPPacketProcessor) ProcessPacket(info capture.PacketInfo) bool {
 		ac.owner.drain()
 	}
 	return false
+}
+
+// AdvanceReplayObservation ages native ownership from ordered source progress,
+// including records excluded before analysis. It preserves physical packet and
+// HTTP observation timestamps and must precede FinishCapture.
+func (p *HTTPPacketProcessor) AdvanceReplayObservation(at time.Time) error {
+	p.ingress.Lock()
+	defer p.ingress.Unlock()
+	if p.closed || p.ctx.Err() != nil {
+		return errors.New("HTTP capture is closed")
+	}
+	if p.clockSet && !p.offline {
+		p.recordLoss("clock_source", 1)
+		return errors.New("HTTP capture cannot mix live and replay clocks")
+	}
+	p.clockSet, p.offline = true, true
+	return p.advanceReplayObservationLocked(at)
+}
+func (p *HTTPPacketProcessor) advanceReplayObservationLocked(at time.Time) error {
+	if !p.highWaterKnown || at.After(p.highWater) {
+		p.highWater, p.highWaterKnown = at, true
+	}
+	// Fence incomplete HTTP authority before native expiry delivers reader EOF.
+	p.expireReplayControls(p.highWater.Add(-p.idleTimeout))
+	// The native assembler uses a strict-before cutoff; replay expiry is inclusive.
+	return p.engine.FlushOlderThan(p.highWater.Add(-p.idleTimeout).Add(time.Nanosecond))
+}
+
+// Native controls already form a bounded registry. Select one at a time so
+// expiry needs no unaccounted temporary pointer vector and never holds registry
+// or connection locks while entering the semantic control owner.
+func (p *HTTPPacketProcessor) expireReplayControls(cutoff time.Time) {
+	native := p.factory.native.(*httpStreamFactory)
+	for {
+		var expired *nativeHTTPConnection
+		native.admissionMu.Lock()
+		for connection := range native.controls {
+			owner, ok := connection.observer.(*hunterHTTPConnection)
+			if !ok {
+				continue
+			}
+			owner.mu.Lock()
+			eligible := owner.replay && !owner.expiryFenced && !owner.lastRetention.After(cutoff)
+			if eligible {
+				owner.expiryFenced = true
+				expired = connection
+			}
+			owner.mu.Unlock()
+			if expired != nil {
+				break
+			}
+		}
+		native.admissionMu.Unlock()
+		if expired == nil {
+			return
+		}
+		expired.control.expire()
+	}
 }
 
 // FinishCapture closes admission and joins native capture/parser ownership while
@@ -225,7 +329,10 @@ func httpHunterPacketKey(info capture.PacketInfo, tcp *layers.TCP) (HunterSessio
 type hunterHTTPContext struct {
 	captureInfo     gopacket.CaptureInfo
 	flags           hunterHTTPContextFlags
-	ancillary       [1]any
+	ancillary       [2]any
+	replay          bool
+	retentionTime   time.Time
+	physicalKnown   bool
 	namespace       string
 	info            capture.PacketInfo
 	key             HunterSessionKey
@@ -234,10 +341,29 @@ type hunterHTTPContext struct {
 	owner           *hunterHTTPConnection
 }
 
+// The assembler ages from the effective source clock. Control reads the
+// separately preserved physical time from this private, embedded projection.
+func (c *hunterHTTPContext) httpPhysicalCaptureTime() (time.Time, bool) {
+	return c.captureInfo.Timestamp, c.physicalKnown
+}
+
+// OriginalCaptureTimestamp supplies generation freshness evidence independently
+// of the effective timestamp used for native ownership expiry.
+func (c *hunterHTTPContext) OriginalCaptureTimestamp() (time.Time, bool) {
+	return c.captureInfo.Timestamp, c.physicalKnown
+}
 func (c *hunterHTTPContext) GetCaptureInfo() gopacket.CaptureInfo {
 	ci := c.captureInfo
+	n := 0
 	if c.flags.partial || c.flags.filtered {
-		ci.AncillaryData = c.ancillary[:]
+		n++
+	}
+	if c.replay {
+		ci.Timestamp = c.retentionTime
+		n++
+	}
+	if n > 0 {
+		ci.AncillaryData = c.ancillary[:n]
 	}
 	return ci
 }
@@ -277,7 +403,7 @@ func (f *hunterHTTPFactory) New(net, transport gopacket.Flow, tcp *layers.TCP, i
 		f.processor.store.End(session)
 		return nil
 	}
-	g := &hunterHTTPConnection{processor: f.processor, session: session, quota: quota, filter: ac.filter, localGeneration: ac.localGeneration, first: ac, namespace: ac.namespace}
+	g := &hunterHTTPConnection{processor: f.processor, session: session, quota: quota, filter: ac.filter, localGeneration: ac.localGeneration, first: ac, namespace: ac.namespace, replay: ac.replay, lastRetention: ac.retentionTime}
 	ac.owner = g
 	ac.key = session.Key()
 	// Native creation starts reader workers, so reserve its bounded metadata and

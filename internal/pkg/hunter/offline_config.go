@@ -54,3 +54,6 @@ func normalizeOfflineHunterConfig(config Config) (Config, error) {
 	}
 	return config, nil
 }
+
+// IsOfflineCapture reports the immutable source mode selected at construction.
+func (h *Hunter) IsOfflineCapture() bool { return len(h.config.OfflineFiles) != 0 }

@@ -226,6 +226,11 @@ func (s *bufferedSIPStream) drainRetainedQueue(queue <-chan streamChunk) {
 			if !ok {
 				return
 			}
+			if chunk.barrier != nil {
+				chunk.barrier.complete(nil)
+				chunk.barrier.releaseQueue()
+				continue
+			}
 			s.releaseRange(chunk.begin, chunk.begin+int64(len(chunk.data)))
 			chunk.retention.Release()
 		default:

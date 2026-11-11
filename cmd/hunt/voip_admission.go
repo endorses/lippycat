@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/capture/admissionintegration"
@@ -18,7 +19,6 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/voip"
 	sipadmission "github.com/endorses/lippycat/internal/pkg/voip/admission"
-	"time"
 )
 
 type admissionHunterDomain struct {
@@ -36,11 +36,22 @@ type admissionHunterRouter struct {
 }
 
 func (r *admissionHunterRouter) ProcessPacket(packet capture.PacketInfo) bool {
+	// Every domain belongs to this replay pass. Drain earlier accepted work in
+	// all domains before the next raw record advances their retention clocks.
+	if packet.ObservationTimeKnown {
+		for _, domain := range r.domains {
+			if domain.owner.observationClock.Replay() {
+				if err := domain.owner.AdvanceReplayObservation(packet.ObservationTime); err != nil {
+					return false
+				}
+			}
+		}
+	}
 	scope := r.domains[r.config.DomainForInterface(packet.Interface)]
 	if scope == nil {
 		return false
 	}
-	return scope.processor.ProcessPacket(packet)
+	return scope.owner.ProcessPacket(packet)
 }
 func (r *admissionHunterRouter) SetApplicationFilter(filter voip.ApplicationFilter) {
 	for _, scope := range r.domains {
@@ -241,4 +252,21 @@ func (r *admissionHunterRouter) SetCapturePolicies(p voip.CapturePolicies, resol
 		}
 	}
 	return nil
+}
+
+// Final source high-water belongs to every domain, even one with no selected tail.
+func (r *admissionHunterRouter) AdvanceReplayObservation(at time.Time) error {
+	var errs []error
+	for _, scope := range r.domains {
+		errs = append(errs, scope.owner.AdvanceReplayObservation(at))
+	}
+	return errors.Join(errs...)
+}
+
+func (r *admissionHunterRouter) RecordFinalReplayObservation(at time.Time) error {
+	var errs []error
+	for _, scope := range r.domains {
+		errs = append(errs, scope.owner.RecordFinalReplayObservation(at))
+	}
+	return errors.Join(errs...)
 }

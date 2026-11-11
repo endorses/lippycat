@@ -75,6 +75,8 @@ type VoIPProcessor = *voipprocessor.SourceAdapter
 // for injection into the batch processing pipeline.
 // Used by TCP SIP handlers to inject reassembled packets with metadata.
 type InjectedPacket struct {
+	injectionBarrier *tcpInjectionBarrier
+
 	// ReleaseSIPResult ends buffer ownership on delivery or retirement without
 	// completing a call. AfterProcess is reserved for processed lifecycle work.
 	ReleaseSIPResult func()
@@ -245,6 +247,7 @@ type LocalSource struct {
 	configError                error
 	forwardingPayloadPool      *payloadbudget.Pool
 	observationClock           *observationclock.Clock
+	smsObservationClock        *observationclock.Clock
 	observationClockConfigured bool
 	finalObservation           time.Time
 	finalObservationKnown      bool
@@ -457,6 +460,10 @@ func NewLocalSourceChecked(cfg LocalSourceConfig) (*LocalSource, error) {
 	if len(cfg.OfflineFiles) > 0 {
 		clock = observationclock.NewReplay()
 	}
+	smsClock := clock
+	if clock.Replay() {
+		smsClock = observationclock.NewReplay()
+	}
 	s := &LocalSource{
 		radiusProcessor:         radiusProcessor,
 		forwardingPayloadPool:   payloadbudget.New(cfg.ForwardingPayloadBytes),
@@ -467,6 +474,7 @@ func NewLocalSourceChecked(cfg LocalSourceConfig) (*LocalSource, error) {
 		stats:                   newLocalAtomicStats(),
 		callFilterCache:         newCallFilterCacheWithClock(cfg.CallFilterCacheSize, clock),
 		observationClock:        clock,
+		smsObservationClock:     smsClock,
 		selectionPolicy:         callregistry.StickySelectionPolicy{},
 		captureError:            make(chan error, 1),
 	}
@@ -1050,6 +1058,10 @@ func (s *LocalSource) batchingWorkerWithInjection(input <-chan capture.PacketInf
 // processTCPInjection is also used by policy replacement after old producers
 // join, so queued injections cross the old processor barrier exactly once.
 func (s *LocalSource) processTCPInjection(injectedPkt InjectedPacket) {
+	if RunInjectionBarrier(injectedPkt) {
+		return
+	}
+
 	releaseTransferred := false
 	defer func() {
 		if !releaseTransferred && injectedPkt.ReleaseSIPResult != nil {
@@ -1216,7 +1228,7 @@ func (s *LocalSource) batchingWorkerLoop(input <-chan capture.PacketInfo, receiv
 			s.processCapturedPacket(pktInfo, tcpAssembler)
 
 		case <-ticker.C:
-			s.expireSMS(time.Now())
+			s.expireSMSCurrent()
 			// Send batch on timeout
 			s.sendBatch()
 		}
@@ -1225,11 +1237,18 @@ func (s *LocalSource) batchingWorkerLoop(input <-chan capture.PacketInfo, receiv
 
 // processCapturedPacket owns one capture queue reference through synchronous processing.
 func (s *LocalSource) processCapturedPacket(pktInfo capture.PacketInfo, tcpAssembler TCPAssembler) {
-	s.advancePacketObservation(pktInfo)
 	defer pktInfo.ReleaseForwardingPayload()
 	if len(s.config.OfflineFiles) > 0 {
 		defer s.finitePayload.release()
 	}
+	if err := s.advanceSMSReplayObservation(pktInfo); err != nil {
+		s.recordOfflineError(fmt.Errorf("advance ordered SMS observation: %w", err))
+		if s.cancel != nil {
+			s.cancel()
+		}
+		return
+	}
+	s.advancePacketObservation(pktInfo)
 
 	if !s.hasPacketDemand() {
 		return

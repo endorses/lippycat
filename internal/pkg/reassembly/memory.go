@@ -330,6 +330,11 @@ func (p *StreamPool) getConnection(k key, end bool, ts time.Time, tcp *layers.TC
 			p.mu.Lock()
 			if s != nil {
 				conn, half, rev = p.newConnection(k, s, ts)
+				physical, known := originalCaptureTimestamp(ac, ts)
+				_, explicit := ac.(OriginalCaptureTimestampProvider)
+				half.originalCreated, half.originalCreatedKnown = physical, known
+				rev.originalCreated, rev.originalCreatedKnown = physical, known
+				half.originalTimestampExplicit, rev.originalTimestampExplicit = explicit, explicit
 				p.conns[k] = conn
 			}
 			delete(p.creating, k)

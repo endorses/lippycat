@@ -14,6 +14,7 @@ import (
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/callregistry"
 	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/clockdomain"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/captureadapter"
@@ -831,7 +832,11 @@ func (p *Processor) ProcessPacketInfo(info capture.PacketInfo) *ProcessResult {
 	if packet == nil {
 		return nil
 	}
-	envelope := captureadapter.FromPacketInfo(info, pipeline.SourceLiveCapture)
+	kind := pipeline.SourceLiveCapture
+	if capture.ExpiryClockDomain(info) == clockdomain.Replay {
+		kind = pipeline.SourcePCAPReplay
+	}
+	envelope := captureadapter.FromPacketInfo(info, kind)
 	if layer := packet.Layer(layers.LayerTypeUDP); layer != nil {
 		udp := layer.(*layers.UDP)
 		if result := p.detectRTP(packet, udp); result != nil {

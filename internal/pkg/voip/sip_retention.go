@@ -209,6 +209,6 @@ func (p sipPageRetention) ReleasePages(count int, context reassembly.AssemblerCo
 func sipFixedStreamCosts() (uint64, uint64) {
 	// Both directions own their bufio buffer and bounded line/string scratch.
 	payload := uint64(2 * (4096 + 4*max(resyncWindowBytes, maxSIPHeaderLineLength)))
-	metadata := uint64(2*unsafe.Sizeof(bufferedSIPStream{})+2*streamBufferSize*unsafe.Sizeof(streamChunk{})+2*unsafe.Sizeof(CallIDDetector{})+2*unsafe.Sizeof(streamChunkReader{})+2*unsafe.Sizeof(sipReplayReader{})) + uint64(reassembly.ConnectionRetentionBytes()) + 2*sharedsip.MaxMessageSize
+	metadata := uint64(2*unsafe.Sizeof(bufferedSIPStream{})+2*streamBufferSize*unsafe.Sizeof(streamChunk{})+2*unsafe.Sizeof(CallIDDetector{})+2*unsafe.Sizeof(streamChunkReader{})+2*unsafe.Sizeof(sipReplayReader{})) + uint64(reassembly.ConnectionRetentionBytes()) + 2*sharedsip.MaxMessageSize + 2*sipDrainSignalMetadataBytes
 	return payload, metadata
 }

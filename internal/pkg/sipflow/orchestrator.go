@@ -148,6 +148,7 @@ type sinkRegistration struct {
 }
 
 type delivery struct {
+	drainDone  chan struct{}
 	descriptor *sipretention.Lease
 	input      SinkInput
 	done       func()
@@ -167,6 +168,7 @@ type SinkStats struct {
 }
 
 type Orchestrator struct {
+	dispatchMu  sync.RWMutex
 	workStarted atomic.Bool
 	pendingMu   sync.Mutex
 	pending     map[*RetainedResult]struct{}
@@ -490,6 +492,8 @@ func (o *Orchestrator) analyze(message Message, prepare bool) (out ProcessResult
 // Dispatch offers an accepted analysis to every sink. A full sink queue does
 // not block any other sink. Non-accepted analyses are returned unchanged.
 func (o *Orchestrator) Dispatch(analysis ProcessResult) ProcessResult {
+	o.dispatchMu.RLock()
+	defer o.dispatchMu.RUnlock()
 	if analysis.Stage.Outcome != pipeline.OutcomeAccepted {
 		return analysis
 	}
@@ -598,6 +602,11 @@ func (o *Orchestrator) Process(message Message) ProcessResult {
 func (o *Orchestrator) runSink(registered *sinkRegistration) {
 	defer o.wg.Done()
 	for item := range registered.queue {
+		if item.drainDone != nil {
+			item.descriptor.Release()
+			close(item.drainDone)
+			continue
+		}
 		result := registered.sink.HandleSIP(o.ctx, item.input)
 		if IsRetentionError(result.Err) {
 			o.mu.RLock()
@@ -618,9 +627,11 @@ func (o *Orchestrator) runSink(registered *sinkRegistration) {
 
 // Close stops admission, drains all accepted sink work, and is idempotent.
 func (o *Orchestrator) Close() {
+	o.dispatchMu.Lock()
 	o.mu.Lock()
 	if o.closed {
 		o.mu.Unlock()
+		o.dispatchMu.Unlock()
 		o.wg.Wait()
 		return
 	}
@@ -629,6 +640,7 @@ func (o *Orchestrator) Close() {
 		close(registered.queue)
 	}
 	o.mu.Unlock()
+	o.dispatchMu.Unlock()
 	// Release one pending root at a time; shutdown needs no uncharged
 	// temporary slice proportional to the number of undispatched analyses.
 	for {
@@ -714,5 +726,62 @@ func (o *Orchestrator) SetMetadataObserver(observer MetadataObserver) error {
 		return ErrClosed
 	}
 	o.cfg.MetadataObserver = observer
+	return nil
+}
+
+// Drain waits for previously enqueued sink work without ending the capture.
+// Callers must first join parser callbacks that have not yet reached Dispatch.
+// It must not be called by a sink callback on this orchestrator.
+func (o *Orchestrator) Drain(ctx context.Context) error {
+	o.dispatchMu.RLock()
+	defer o.dispatchMu.RUnlock()
+	o.mu.RLock()
+	if !o.started {
+		o.mu.RUnlock()
+		return ErrNotStarted
+	}
+	if o.closed {
+		o.mu.RUnlock()
+		return ErrClosed
+	}
+	sinks, owner, ownerCtx := o.sinks, o.cfg.SIPRetention, o.ctx
+	o.mu.RUnlock()
+	for _, sink := range sinks {
+		// runtime/chan.go's hchan contains queue counters, buffer/type pointers,
+		// two waiter-list pairs and its lock; 128 bytes covers the supported 32/64
+		// bit header layouts. Unbuffered markers allocate no element backing array.
+		worker, err := owner.TryReserve(0, uint64(unsafe.Sizeof(delivery{}))+128)
+		if err != nil {
+			return err
+		}
+		waiter, err := worker.Retain()
+		if err != nil {
+			worker.Release()
+			return err
+		}
+		done := make(chan struct{})
+		item := delivery{descriptor: worker, drainDone: done}
+		select {
+		case sink.queue <- item:
+		case <-ctx.Done():
+			worker.Release()
+			waiter.Release()
+			return ctx.Err()
+		case <-ownerCtx.Done():
+			worker.Release()
+			waiter.Release()
+			return ownerCtx.Err()
+		}
+		select {
+		case <-done:
+			waiter.Release()
+		case <-ctx.Done():
+			waiter.Release()
+			return ctx.Err()
+		case <-ownerCtx.Done():
+			waiter.Release()
+			return ownerCtx.Err()
+		}
+	}
 	return nil
 }

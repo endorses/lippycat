@@ -24,7 +24,10 @@ type ControlRange struct{ Begin, End int64 }
 type ControlProvenance interface {
 	HTTPControlFlags() (partial, filtered bool)
 }
-type controlFlags struct{ partial, filtered bool }
+type controlFlags struct {
+	partial, filtered                 bool
+	timestampKnown, timestampExplicit bool
+}
 
 func controlAncillaryFlags(items []any) controlFlags {
 	var result controlFlags
@@ -39,18 +42,21 @@ func controlAncillaryFlags(items []any) controlFlags {
 }
 
 // ControlRequest is immutable captured identity. Timestamp is the first captured
-// header byte; a zero timestamp remains unavailable rather than using wall time.
+// header byte. Legacy zero timestamps remain unavailable; native replay can
+// explicitly identify a timed Go-zero capture.
 type ControlRequest struct {
-	Method, Host, Path, QueryString string
-	Timestamp                       time.Time
-	Partial, Filtered               bool
+	Method, Host, Path, QueryString   string
+	Timestamp                         time.Time
+	Partial, Filtered                 bool
+	timestampKnown, timestampExplicit bool
 }
 type ControlDecision struct {
-	Plan          BodyPlan
-	RequestMethod string
-	Request       ControlRequest
-	Associated    bool
-	ResponseTime  time.Time
+	Plan                                    BodyPlan
+	RequestMethod                           string
+	Request                                 ControlRequest
+	Associated                              bool
+	ResponseTime                            time.Time
+	responseTimeKnown, responseTimeExplicit bool
 }
 
 func (d ControlDecision) ApplyMetadata(m *types.HTTPMetadata) {
@@ -59,7 +65,9 @@ func (d ControlDecision) ApplyMetadata(m *types.HTTPMetadata) {
 	}
 	m.CorrelatedResponse = true
 	m.Method, m.Host, m.Path, m.QueryString = d.Request.Method, d.Request.Host, d.Request.Path, d.Request.QueryString
-	if !d.Request.Timestamp.IsZero() && !d.ResponseTime.IsZero() && !d.ResponseTime.Before(d.Request.Timestamp) {
+	requestKnown := d.Request.timestampKnown || !d.Request.timestampExplicit && !d.Request.Timestamp.IsZero()
+	responseKnown := d.responseTimeKnown || !d.responseTimeExplicit && !d.ResponseTime.IsZero()
+	if requestKnown && responseKnown && !d.ResponseTime.Before(d.Request.Timestamp) {
 		m.RequestResponseTimeMs = d.ResponseTime.Sub(d.Request.Timestamp).Milliseconds()
 	}
 }
@@ -252,7 +260,12 @@ func (c *Control) Fail() { c.mu.Lock(); defer c.mu.Unlock(); c.failLocked() }
 
 // End wakes unresolved readers but preserves captured decisions while healthy
 // workers drain. Complete releases their authority; Fail discards it immediately.
-func (c *Control) End() {
+func (c *Control) End() { c.end(false) }
+
+// expire prevents inactivity from becoming captured close-delimited completion.
+// Earlier complete decisions remain available to their synchronous handoffs.
+func (c *Control) expire() { c.end(true) }
+func (c *Control) end(expired bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.ended = true
@@ -265,7 +278,7 @@ func (c *Control) End() {
 	}
 	for i := range c.halves {
 		h := &c.halves[i]
-		if len(h.raw.data) > 0 || h.phase != 0 && h.phase != 6 {
+		if len(h.raw.data) > 0 || h.phase != 0 && (expired || h.phase != 6) {
 			c.stop(i)
 		}
 		h.raw = controlWire{}
@@ -388,7 +401,18 @@ func (c *Control) ObserveWithBudget(sg reassembly.ScatterGather, available int) 
 				continue
 			}
 			ci := sg.CaptureInfo(p)
+			var timeKnown, timeExplicit bool
+			// A hunter's native retention sidecar may carry an effective
+			// timestamp. HTTP identity still uses the original physical time.
+			for _, item := range ci.AncillaryData {
+				if physical, ok := item.(interface{ httpPhysicalCaptureTime() (time.Time, bool) }); ok {
+					ci.Timestamp, timeKnown = physical.httpPhysicalCaptureTime()
+					timeExplicit = true
+					break
+				}
+			}
 			flags := controlAncillaryFlags(ci.AncillaryData)
+			flags.timestampKnown, flags.timestampExplicit = timeKnown, timeExplicit
 			flags.partial = flags.partial || c.halves[i].partial
 			if i == 0 && c.pending != nil && offset >= c.pending.end && c.halves[0].phase == 0 {
 				if len(c.deferred.data) == 0 {
@@ -425,7 +449,7 @@ func (c *Control) byte(i int, offset int64, b byte, seq reassembly.Sequence, sta
 		if len(h.raw.data) == 0 {
 			h.begin = offset
 			h.timestamp = stamp
-			h.flags = controlFlags{}
+			h.flags = controlFlags{timestampKnown: flags.timestampKnown, timestampExplicit: flags.timestampExplicit}
 			h.bound = nil
 			h.current = nil
 			if i == 1 {
@@ -547,7 +571,7 @@ func (c *Control) head(i int, head *Head, end int64) error {
 		method = req.identity.Method
 	}
 	plan := head.Plan(method)
-	decision := ControlDecision{Plan: plan, RequestMethod: method, Associated: req != nil, ResponseTime: h.timestamp}
+	decision := ControlDecision{Plan: plan, RequestMethod: method, Associated: req != nil, ResponseTime: h.timestamp, responseTimeKnown: h.flags.timestampKnown, responseTimeExplicit: h.flags.timestampExplicit}
 	if req != nil {
 		decision.Request = req.identity
 	}
@@ -561,7 +585,7 @@ func (c *Control) head(i int, head *Head, end int64) error {
 		if !c.reserve(int(unsafe.Sizeof(controlMessage{})) + int(unsafe.Sizeof(controlRequest{})) + text) {
 			return fmt.Errorf("HTTP control metadata limit exceeded")
 		}
-		req = &controlRequest{identity: ControlRequest{Method: strings.Clone(m.Method), Host: strings.Clone(m.Host), Path: strings.Clone(m.Path), QueryString: strings.Clone(m.QueryString), Timestamp: h.timestamp, Partial: h.flags.partial, Filtered: h.flags.filtered}, raw: h.raw, begin: h.begin, end: end, allNext: c.requests}
+		req = &controlRequest{identity: ControlRequest{Method: strings.Clone(m.Method), Host: strings.Clone(m.Host), Path: strings.Clone(m.Path), QueryString: strings.Clone(m.QueryString), Timestamp: h.timestamp, timestampKnown: h.flags.timestampKnown, timestampExplicit: h.flags.timestampExplicit, Partial: h.flags.partial, Filtered: h.flags.filtered}, raw: h.raw, begin: h.begin, end: end, allNext: c.requests}
 		c.requests = req
 		h.raw = controlWire{}
 		if c.tail == nil {

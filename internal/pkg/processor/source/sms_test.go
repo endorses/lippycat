@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"github.com/endorses/lippycat/internal/pkg/callregistry"
 	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
 	"github.com/endorses/lippycat/internal/pkg/voip/capturepolicy"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
@@ -104,6 +105,8 @@ func TestSMSLocalSourceRetainedSelectionResetAndExpiry(t *testing.T) {
 	for _, mode := range []string{"selection", "capture-reset", "expiry"} {
 		t.Run(mode, func(t *testing.T) {
 			s := smsSource(t, []string{"hello"})
+			now := time.Unix(1000, 0)
+			require.NoError(t, s.SetObservationClock(observationclock.NewLive(func() time.Time { return now })))
 			selected := true
 			completed := 0
 			first := smsSourcePacket(t, "first", "hel", 1)
@@ -116,7 +119,8 @@ func TestSMSLocalSourceRetainedSelectionResetAndExpiry(t *testing.T) {
 			case "capture-reset":
 				s.closeSMS()
 			case "expiry":
-				s.expireSMS(first.CaptureTime.Add(6 * time.Minute))
+				now = now.Add(6 * time.Minute)
+				s.expireSMSCurrent()
 			}
 			require.Empty(t, s.currentBatch)
 			require.Zero(t, s.SMSStats().PendingMessages)

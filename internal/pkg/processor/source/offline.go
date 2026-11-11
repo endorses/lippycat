@@ -98,6 +98,14 @@ func (s *LocalSource) validateOfflineConfig() error {
 		if _, ok := assembler.(TCPAssemblerFinisher); !ok {
 			return errors.New("finite offline TCP reassembly requires a capture finisher")
 		}
+		s.smsMu.Lock()
+		smsEnabled := s.smsFlow != nil || s.config.ProtocolMode == "voip"
+		s.smsMu.Unlock()
+		if smsEnabled {
+			if _, ok := assembler.(interface{ DrainCapture(context.Context) error }); !ok {
+				return errors.New("finite SMS reassembly requires ordered observation drain")
+			}
+		}
 	}
 	return nil
 }
@@ -188,6 +196,7 @@ func (s *LocalSource) batchingOfflineLoop(buffer *capture.PacketBuffer) {
 		s.recordOfflineError(finisher.FinishCapture(s.ctx))
 	}
 	injectionWorkers.Wait()
+	s.finishSMSObservation()
 	s.sendBatch()
 }
 

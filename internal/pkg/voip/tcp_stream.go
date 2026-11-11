@@ -69,6 +69,11 @@ type retainedSIPMessageHandler interface {
 // packet capture loop always continues, even if processing is slow.
 // Data is dropped only when the buffer is full (better than freezing).
 type bufferedSIPStream struct {
+	replayCapture                  bool
+	registryPrevious, registryNext *bufferedSIPStream
+	registryRetention              *sipretention.Lease
+	drainRegistered                bool
+	workerDone                     chan struct{}
 	// The assembler sees the root stream. Each TCP half has its own reader and
 	// framing state; root coordinates their shared admission slot and teardown.
 	retainedMu       sync.Mutex // root only: short ownership/compare/admission operations
@@ -119,6 +124,7 @@ type bufferedSIPStream struct {
 const streamBufferSize = 64
 
 type streamChunk struct {
+	barrier   *sipReaderBarrier
 	begin     int64
 	data      []byte
 	timestamp time.Time
@@ -194,6 +200,9 @@ func (g *streamGap) merge(other streamGap) {
 // Both netFlow (IP addresses) and transportFlow (ports) are needed to construct
 // proper IP:port endpoints for the SIP message handler.
 func newBufferedSIPStream(parentCtx context.Context, factory *sipStreamFactory, detector *CallIDDetector, netFlow, transportFlow gopacket.Flow, claims ...*sipretention.Lease) *bufferedSIPStream {
+	return newBufferedSIPStreamWithCaptureClock(parentCtx, factory, detector, netFlow, transportFlow, false, claims...)
+}
+func newBufferedSIPStreamWithCaptureClock(parentCtx context.Context, factory *sipStreamFactory, detector *CallIDDetector, netFlow, transportFlow gopacket.Flow, replay bool, claims ...*sipretention.Lease) *bufferedSIPStream {
 	var fixed *sipretention.Lease
 	if len(claims) > 0 {
 		fixed = claims[0]
@@ -222,8 +231,20 @@ func newBufferedSIPStream(parentCtx context.Context, factory *sipStreamFactory, 
 			return nil
 		}
 	}
+	var registryClaim *sipretention.Lease
+	if factory != nil {
+		var err error
+		registryClaim, err = fixed.Retain()
+		if err != nil {
+			first.Release()
+			second.Release()
+			fixed.Release()
+			factory.recordRetentionError(err)
+			return nil
+		}
+	}
 	ctx, cancel := context.WithCancel(parentCtx)
-	s := &bufferedSIPStream{
+	s := &bufferedSIPStream{replayCapture: replay, registryRetention: registryClaim, workerDone: make(chan struct{}),
 		fixedRetention: fixed, workerRetention: first,
 		dataChan:       make(chan streamChunk, streamBufferSize),
 		ctx:            ctx,
@@ -238,18 +259,18 @@ func newBufferedSIPStream(parentCtx context.Context, factory *sipStreamFactory, 
 		slotReserved:   factory != nil,
 	}
 	reverseCtx, reverseCancel := context.WithCancel(parentCtx)
-	s.reverse = &bufferedSIPStream{
-		workerRetention: second,
-		root:            s,
-		dataChan:        make(chan streamChunk, streamBufferSize),
-		ctx:             reverseCtx,
-		cancel:          reverseCancel,
-		factory:         factory,
-		callIDDetector:  NewCallIDDetector(),
-		netFlow:         netFlow.Reverse(),
-		transportFlow:   transportFlow.Reverse(),
-		createdAt:       s.createdAt,
-		state:           TCPStateOpening,
+	s.reverse = &bufferedSIPStream{replayCapture: replay,
+		workerRetention: second, workerDone: make(chan struct{}),
+		root:           s,
+		dataChan:       make(chan streamChunk, streamBufferSize),
+		ctx:            reverseCtx,
+		cancel:         reverseCancel,
+		factory:        factory,
+		callIDDetector: NewCallIDDetector(),
+		netFlow:        netFlow.Reverse(),
+		transportFlow:  transportFlow.Reverse(),
+		createdAt:      s.createdAt,
+		state:          TCPStateOpening,
 	}
 
 	// Create state change channel if state-based timeouts are enabled
@@ -260,6 +281,7 @@ func newBufferedSIPStream(parentCtx context.Context, factory *sipStreamFactory, 
 
 	// Start processing goroutine immediately
 	if factory != nil {
+		factory.registerDrainStream(s)
 		factory.allWorkers.Add(2)
 		factory.streamWorkers.Add(2)
 	}
@@ -617,6 +639,7 @@ func (s *bufferedSIPStream) ReassemblyComplete(ac reassembly.AssemblerContext) b
 			s.reverse.clearRearmRetention()
 			close(s.reverse.dataChan)
 		}
+		s.unregisterDrainStream()
 	}
 	return true
 }
@@ -699,6 +722,7 @@ func (s *bufferedSIPStream) rearm() bool {
 	s.cancel = cancel
 	s.drainRetainedQueue(s.dataChan)
 	s.dataChan = make(chan streamChunk, streamBufferSize)
+	s.workerDone = make(chan struct{})
 	s.callIDDetector = NewCallIDDetector()
 	s.stateChan = nil
 	if s.factory != nil && s.factory.config != nil && s.factory.config.EnableStateTCPTimeouts {
@@ -738,6 +762,7 @@ func (s *bufferedSIPStream) rearm() bool {
 // processLoop reads from the buffered channel and processes SIP messages.
 func (s *bufferedSIPStream) processLoop() {
 	workerRetention := s.workerRetention
+	workerDone := s.workerDone
 	srcEndpoint, dstEndpoint := s.getEndpoints()
 	logger.Debug("SIP stream starting", "flow", srcEndpoint+"->"+dstEndpoint)
 
@@ -799,6 +824,8 @@ func (s *bufferedSIPStream) processLoop() {
 			s.factory.streamWorkers.Done()
 			s.factory.allWorkers.Done()
 		}
+		close(workerDone)
+		root.unregisterDrainStream()
 	}()
 
 	reader := &streamChunkReader{stream: s, state: TCPStateOpening}
@@ -948,19 +975,40 @@ func (r *streamChunkReader) Read(dst []byte) (int, error) {
 		if r.gotData {
 			timeout = r.stream.getTimeoutForState(r.state)
 		}
-		timer := time.NewTimer(timeout)
+		// Replay retention is governed by capture high-water in the native
+		// assembler. A wall read timer must not retire a paused incomplete message.
+		var timer *time.Timer
+		var timerC <-chan time.Time
+		if !r.stream.replayCapture {
+			makeTimer := time.NewTimer
+			if r.stream.factory != nil && r.stream.factory.newReadTimer != nil {
+				makeTimer = r.stream.factory.newReadTimer
+			}
+			timer = makeTimer(timeout)
+			timerC = timer.C
+		}
+		stopTimer := func() {
+			if timer != nil {
+				timer.Stop()
+			}
+		}
 		select {
 		case <-r.stream.ctx.Done():
-			timer.Stop()
+			stopTimer()
 			return 0, r.stream.ctx.Err()
 		case state := <-r.stream.stateChan:
-			timer.Stop()
+			stopTimer()
 			r.state = state
 			continue
 		case chunk, ok := <-r.stream.dataChan:
-			timer.Stop()
+			stopTimer()
 			if !ok {
 				return 0, io.EOF
+			}
+			if chunk.barrier != nil {
+				chunk.barrier.complete(nil)
+				chunk.barrier.releaseQueue()
+				continue
 			}
 			r.ownedEnd = chunk.begin + int64(len(chunk.data))
 			if chunk.gap.reason != streamGapNone {
@@ -982,7 +1030,7 @@ func (r *streamChunkReader) Read(dst []byte) (int, error) {
 			if r.state == TCPStateOpening {
 				r.state = TCPStateEstablished
 			}
-		case <-timer.C:
+		case <-timerC:
 			// Once this connection has carried a complete SIP message, leave
 			// idle reclamation to the assembler. The assembler owns the TCP
 			// sequence state and can evict the stream atomically; terminating

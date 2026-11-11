@@ -16,6 +16,9 @@ import (
 
 var ErrReassemblyClosed = errors.New("reassembly engine is closed")
 
+// ErrReassemblyDrainUnsupported means the factory cannot join nonterminal parser work.
+var ErrReassemblyDrainUnsupported = errors.New("reassembly factory does not support nonterminal capture drain")
+
 // StreamFactory owns every stream and worker created for TCP reassembly.
 type StreamFactory interface {
 	reassembly.StreamFactory
@@ -207,6 +210,25 @@ func (e *ReassemblyEngine) FlushOlderThan(cutoff time.Time) error {
 	}
 	e.flushOlderThan(cutoff)
 	return nil
+}
+
+// DrainCapture joins parser work admitted before this boundary without EOF.
+// The exclusive lifecycle gate excludes feed, aging and Close while the factory
+// drains. Parser callbacks must not reenter this engine's feed/lifecycle methods.
+func (e *ReassemblyEngine) DrainCapture(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	e.stateMu.Lock()
+	defer e.stateMu.Unlock()
+	if e.closed {
+		return ErrReassemblyClosed
+	}
+	drain, ok := e.factory.(interface{ DrainCapture(context.Context) error })
+	if !ok {
+		return ErrReassemblyDrainUnsupported
+	}
+	return drain.DrainCapture(ctx)
 }
 
 // CloseStream retires one exact tuple and native namespace under the engine's

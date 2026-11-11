@@ -9586,3 +9586,84 @@ Three narrow increment tasks are checked: totals are 186 checked and 122 open.
 Broad identity, clock, accounting and asynchronous filtered-progress work remains
 open; no duplicated resource allowances, new wire fields or dependencies were
 introduced. Unrelated event-schema drafts remain protected and unchanged.
+
+
+### Native HTTP retention and ordered SMS observation follow-through
+
+Use effective capture progress for native HTTP retention while preserving original
+physical timestamps and their availability as independent generation/correlation
+evidence. Explicit known Go-zero and pre-year-one time must remain distinguishable
+from missing physical time. Expiry must stop incomplete close-delimited responses;
+only captured closure or genuine source EOF may complete that framing. Earlier
+completed request custody must survive expiry of a later incomplete response.
+
+SMS needs a protocol-owned replay clock, separate from a reader that can already
+have reached later records. Join earlier native parser callbacks, SIP sink work
+and tap injection ingestion before advancing it. Barriers must not manufacture
+bytes, EOF, completion, timestamp evidence or packet statistics. Charge their
+markers and channel descriptors to the existing SIP owner, including canceled
+markers still queued for consumption/retirement. Preserve current authorization
+checks and existing configured limits without creating per-domain allowances.
+
+- [x] Separate physical generation freshness from native retention timestamps and qualify HTTP effective replay expiry without manufactured completion.
+- [x] Provide bounded non-EOF parser, SIP-sink and finite injection drains; prevent replay SIP readers from expiring on wall time.
+- [x] Wire private SMS observation progress through hunter and tap/local finite capture, including all hunter domains, lazy default controllers and final native/injection drain.
+
+HTTP now restores physical time and explicit knownness at each control byte while
+retaining native scatter/gather sequence interfaces. Its expiry fences incomplete
+response framing before native flush and preserves completed producer custody.
+The common native assembler accepts an optional physical-time provider for
+freshness comparisons; contexts without that provider preserve legacy behavior.
+Native HTTP and SMTP contexts supply independent physical facts rather than
+borrowing effective high-water time. No original packet bytes are rewritten.
+
+SIP factory drains retain each root until native closure and its parser callbacks
+have both joined. A reader acknowledges an ordered marker on its next read after
+releasing the previous chunk. Factory snapshots, signals, sink markers and finite
+injection markers reserve metadata before allocation. Canceled enqueued markers
+remain charged until the receiver consumes or retires them. Replay mode comes
+from explicit native provenance; the factory constructor name alone does not
+select it. Live reader deadlines retain their previous behavior.
+
+Hunter owners serialize feed/progress, drain earlier callbacks and sink work,
+then advance their private SMS clock. The domain router advances every replay
+owner before feeding the selected domain. Final excluded progress is recorded,
+then applied after native EOF makes accepted gap pages reachable and SIP sinks
+have drained. Both transport sinks join before closing their shared controller.
+Tap/local finite capture drains native engines, sinks and injection ingestion
+before per-record SMS progress, and applies final progress after the native
+finisher and injection consumer join. Default lazy controllers bind the same
+private clock, including when no explicit SMS filter was configured. Native UDP
+processor observation preserves replay provenance before observers run.
+
+Regressions cover known-zero/year-zero and missing physical time, backward
+physical observations, paused replay, exact expiry, callbacks blocked in flight,
+marker refusal/cancellation/retirement, lazy SMS initialization and ownership
+release. Actual hunter HTTP file output preserves completed originals while an
+excluded future tail cannot complete an incomplete response. Actual tap PCAPNG
+cases release valid multipart keyword output with physical Go-zero or untimed
+records, including a second message held behind a native sequence gap until EOF.
+Source tests independently observe final private-clock expiry after the finisher
+and injection queue join; terminal zero controller statistics alone are not used
+as expiry evidence.
+
+The broad replay/clock and lifecycle tasks remain open. SIP registries, call
+selection and media buffers still need their own clock integration. Inherited
+call-selection revalidation is not qualified by direct SMS selection tests.
+Midstream BPF-excluded progress across all protocol owners also remains open;
+these changes qualify accepted-record ordering and final excluded source tails.
+Current authorization, kernel lease, pacing, reconnect and shutdown clocks are
+unchanged. No dependency, wire schema or configured product limit changed.
+
+Qualification: `make test`, `make build-matrix` and `make verify-no-li` pass with
+the unrelated event-schema drafts protected by HEAD overlays. Supported non-CUDA
+binaries, compile-test partitions, vet, integration and LI suites pass; CUDA
+execution remains unavailable. Full affected HTTP/email/hunter/source/VoIP/
+pipeline/native-reassembly/SIP-flow/SMS-flow races pass. Focused clock, barrier,
+actual finite tap and hunter regressions also pass three race repetitions. The
+new timer regression uses the common factory so it compiles in every role.
+`make manual-check manual` passes with all 6,349 current messages translated in
+Catalan and German; both changed paragraphs were reviewed in rendered English,
+Catalan and German editions. Generated outputs were cleaned. Three narrow tasks
+are verified above: totals are 189 checked and 122 open. The broader plan remains
+in progress; unrelated event-schema drafts are unchanged and excluded.

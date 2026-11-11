@@ -10,6 +10,8 @@ VoIP call details show SMS text decoded from SIP `MESSAGE` bodies with media typ
 
 When filtering is enabled, multipart SMS waits for all parts, including keywords split across segment boundaries. Matching messages and their eligible contributing packets are released together. Nonmatching, undecodable, expired, or incomplete messages are suppressed. Without filtering, assembly does not delay forwarding. Bounded assembly and pending-packet settings are configured under `hunter.voip.sms` or `tap.voip.sms`.
 
+`hunt voip` and `tap voip` use a private source clock for SMS assembly and pending keyword-selection evidence. During file replay, the next observation advances that clock only after earlier native parsing, SMS processing and sink handoffs have drained; tap also drains earlier reassembled-packet injections. Pausing replay does not expire SMS state against wall time. The final valid observation, including a BPF-excluded tail, advances expiry after earlier work drains and before capture finalization. Original packet and decoded-message timestamps remain unchanged; authorization deadlines still use their existing clock. This clock handling applies to SMS retention and does not change SIP call-registry or media-association clocks.
+
 ## SIP Signaling Flow {#sip-signaling-flow}
 
 SIP (Session Initiation Protocol) uses a request/response model to establish, modify, and tear down voice and video calls. lippycat tracks the full dialog lifecycle. A typical successful call follows the sequence shown in {{#figure fig-sip-call-flow}}:

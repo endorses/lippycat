@@ -16,6 +16,19 @@ func (s *LocalSource) SetObservationClock(clock *observationclock.Clock) error {
 	if clock == nil || s.started || s.stopped || s.observationClockConfigured {
 		return errors.New("observation clock must be configured once before local capture starts")
 	}
+	smsClock := clock
+	if clock.Replay() {
+		smsClock = observationclock.NewReplay()
+	}
+	s.smsMu.Lock()
+	if s.smsFlow != nil {
+		if err := s.smsFlow.SetObservationClock(smsClock); err != nil {
+			s.smsMu.Unlock()
+			return err
+		}
+	}
+	s.smsObservationClock = smsClock
+	s.smsMu.Unlock()
 	s.observationClock = clock
 	s.observationClockConfigured = true
 	s.callFilterCache.SetClock(clock)

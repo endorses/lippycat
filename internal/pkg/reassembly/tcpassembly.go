@@ -497,18 +497,21 @@ const assemblerReturnValueInitialSize = 16
 
 /* one-way connection, i.e. halfconnection */
 type halfconnection struct {
-	dir               TCPFlowDirection
-	pages             int      // Number of pages used (both in first/last and saved)
-	saved             *page    // Doubly-linked list of in-order pages (seq < nextSeq) already given to Stream who told us to keep
-	first, last       *page    // Doubly-linked list of out-of-order pages (seq > nextSeq)
-	nextSeq           Sequence // sequence number of in-order received bytes
-	synSeq            Sequence // observed SYN ISN, or invalidSequence for passive capture
-	firstSeq          Sequence // first accepted passive sequence (late-SYN correlation)
-	ackSeq            Sequence
-	created, lastSeen time.Time
-	stream            Stream
-	closed            bool
-	hasData           bool // accepted payload in this generation
+	dir                       TCPFlowDirection
+	pages                     int      // Number of pages used (both in first/last and saved)
+	saved                     *page    // Doubly-linked list of in-order pages (seq < nextSeq) already given to Stream who told us to keep
+	first, last               *page    // Doubly-linked list of out-of-order pages (seq > nextSeq)
+	nextSeq                   Sequence // sequence number of in-order received bytes
+	synSeq                    Sequence // observed SYN ISN, or invalidSequence for passive capture
+	firstSeq                  Sequence // first accepted passive sequence (late-SYN correlation)
+	ackSeq                    Sequence
+	created, lastSeen         time.Time
+	originalCreated           time.Time
+	originalCreatedKnown      bool
+	originalTimestampExplicit bool
+	stream                    Stream
+	closed                    bool
+	hasData                   bool // accepted payload in this generation
 	// for stats
 	queuedBytes    int
 	queuedPackets  int
@@ -720,6 +723,22 @@ type AssemblerContext interface {
 	GetCaptureInfo() gopacket.CaptureInfo
 }
 
+// OriginalCaptureTimestampProvider optionally separates physical capture time
+// from the effective retention clock returned by GetCaptureInfo. The physical
+// value governs only generation freshness; it does not age buffered pages.
+// An explicit known Go-zero is valid. Without this interface, Go-zero retains
+// the legacy unavailable-timestamp meaning.
+type OriginalCaptureTimestampProvider interface {
+	OriginalCaptureTimestamp() (time.Time, bool)
+}
+
+func originalCaptureTimestamp(ac AssemblerContext, retention time.Time) (time.Time, bool) {
+	if original, ok := ac.(OriginalCaptureTimestampProvider); ok {
+		return original.OriginalCaptureTimestamp()
+	}
+	return retention, !retention.IsZero()
+}
+
 // StreamNamespaceProvider optionally isolates native connection ownership before
 // connection lookup, generation selection, or overlap comparison. The returned
 // string is an exact local identity, not a correlation policy or authorization.
@@ -798,7 +817,9 @@ func (a *Assembler) connectionForPacket(key key, t *layers.TCP, timestamp time.T
 		// A different bare SYN ISN starts a new generation. A SYN retransmission
 		// belongs to the current generation, as does a delayed handshake matching
 		// the first passive data sequence. SYN+ACK establishes the other half.
-		if newSYNGeneration(t, half, rev, timestamp) {
+		original, originalKnown := originalCaptureTimestamp(ac, timestamp)
+		_, originalExplicit := ac.(OriginalCaptureTimestampProvider)
+		if newSYNGeneration(t, half, rev, original, originalKnown, originalExplicit) {
 			a.retireForReplacement(conn)
 			continue
 		}
@@ -810,7 +831,7 @@ func (a *Assembler) connectionForPacket(key key, t *layers.TCP, timestamp time.T
 // reuse. When only the opposite half was captured, its ACK can confirm the late
 // opening SYN. An unmatched SYN captured after passive data is a new generation.
 // Two bare SYNs without payload/ACK evidence may be simultaneous open.
-func newSYNGeneration(t *layers.TCP, half, rev *halfconnection, timestamp time.Time) bool {
+func newSYNGeneration(t *layers.TCP, half, rev *halfconnection, timestamp time.Time, timestampKnown, timestampExplicit bool) bool {
 	if !t.SYN || t.ACK {
 		return false
 	}
@@ -833,7 +854,10 @@ func newSYNGeneration(t *layers.TCP, half, rev *halfconnection, timestamp time.T
 	// A handshake captured before the first observed packet may legitimately
 	// arrive late from another capture lane. Missing timestamps supply no such
 	// evidence; an unmatched SYN after data establishes fresh ownership.
-	return timestamp.IsZero() || !timestamp.Before(rev.created)
+	if !timestampExplicit && !rev.originalTimestampExplicit {
+		return timestamp.IsZero() || !timestamp.Before(rev.created)
+	}
+	return !timestampKnown || !rev.originalCreatedKnown || !timestamp.Before(rev.originalCreated)
 }
 
 // retireForReplacement consumes the caller's lock and pin, including when a

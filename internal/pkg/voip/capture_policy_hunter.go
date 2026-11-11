@@ -4,6 +4,7 @@ package voip
 
 import (
 	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	sharedsip "github.com/endorses/lippycat/internal/pkg/sip"
@@ -23,6 +24,7 @@ type hunterCapturePolicy struct {
 	policies       CapturePolicies
 	remote         RemoteMediaResolver
 	sms            *smsflow.Controller
+	smsClock       *observationclock.Clock
 	smsDomain      uint32
 	smsDomainKnown bool
 }

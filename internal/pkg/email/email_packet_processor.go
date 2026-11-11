@@ -163,6 +163,11 @@ type hunterMailContext struct {
 	key           MailSessionKey
 	now           time.Time
 	physicalKnown bool
+	physicalTime  time.Time
+}
+
+func (c *hunterMailContext) OriginalCaptureTimestamp() (time.Time, bool) {
+	return c.physicalTime, c.physicalKnown
 }
 
 func (c *hunterMailContext) ReassemblyNamespace() string          { return c.namespace }
@@ -228,7 +233,7 @@ func (p *EmailPacketProcessor) ProcessPacket(info capture.PacketInfo) bool {
 		return false
 	}
 	namespaceBytes := binary.BigEndian.AppendUint64([]byte(key.Scope.LocalKey()), key.PolicyGeneration)
-	ac := &hunterMailContext{info: info, key: key, now: now, namespace: string(namespaceBytes), physicalKnown: physicalKnown}
+	ac := &hunterMailContext{info: info, key: key, now: now, namespace: string(namespaceBytes), physicalKnown: physicalKnown, physicalTime: packet.Metadata().Timestamp}
 	if packet.Metadata() != nil {
 		ac.captureInfo = packet.Metadata().CaptureInfo
 	}

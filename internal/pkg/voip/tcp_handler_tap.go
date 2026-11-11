@@ -620,3 +620,15 @@ func (a tapRegistryAdapter) ObserveRetained(result pipeline.SIPResult, leases si
 }
 
 func (h *TapTCPHandler) SIPRetentionOwner() *sipretention.Owner { return h.sipRetention }
+
+// DrainSIP waits for accepted sink callbacks without closing parser ownership.
+// Capture owners must first join native parser work that can still dispatch.
+func (h *TapTCPHandler) DrainSIP(ctx context.Context) error {
+	h.mu.Lock()
+	flow := h.flow
+	h.mu.Unlock()
+	if flow == nil {
+		return nil
+	}
+	return flow.Drain(ctx)
+}

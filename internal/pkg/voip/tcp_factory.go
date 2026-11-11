@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/logger"
+	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/reassembly"
 	"github.com/endorses/lippycat/internal/pkg/sipretention"
 	"github.com/google/gopacket"
@@ -15,6 +16,10 @@ import (
 
 // sipStreamFactory manages TCP stream creation and lifecycle
 type sipStreamFactory struct {
+	newReadTimer     func(time.Duration) *time.Timer
+	streamsMu        sync.Mutex
+	streamsHead      *bufferedSIPStream
+	streamsCount     int
 	ctx              context.Context
 	cancel           context.CancelFunc
 	activeGoroutines int64
@@ -258,7 +263,16 @@ func (f *sipStreamFactory) New(net, transport gopacket.Flow, tcp *layers.TCP, ac
 	// Create buffered stream - starts processing goroutine immediately
 	// but Reassembled() never blocks due to buffered channel
 	// Pass both network flow (IPs) and transport flow (ports) to construct proper endpoints
-	stream := newBufferedSIPStream(f.ctx, f, detector, net, transport, retention, first, second)
+	replay := false
+	if ac != nil {
+		for _, value := range ac.GetCaptureInfo().AncillaryData {
+			if source, ok := value.(pipeline.SourceProvenance); ok && source.Kind == pipeline.SourcePCAPReplay {
+				replay = true
+				break
+			}
+		}
+	}
+	stream := newBufferedSIPStreamWithCaptureClock(f.ctx, f, detector, net, transport, replay, retention, first, second)
 	if stream == nil {
 		atomic.AddInt64(&f.activeGoroutines, -1)
 		atomic.AddInt64(&tcpStreamMetrics.activeStreams, -1)

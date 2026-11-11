@@ -6,6 +6,10 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"time"
+
+	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
 
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
@@ -17,15 +21,22 @@ import (
 // before FinishCapture and retain their forwarding producer until it returns.
 type hunterVoIPCaptureOwner struct {
 	*voip.VoIPPacketProcessor
-	tcp                *voip.HunterForwardHandler
-	assembler          *pipeline.ReassemblyEngine
-	ctx                context.Context
-	cancel             context.CancelFunc
-	mu                 sync.Mutex
-	started, finishing bool
-	workers            sync.WaitGroup
-	finishOnce         sync.Once
-	finishErr          error
+	feedMu                sync.Mutex
+	observationClock      *observationclock.Clock
+	observationKnown      bool
+	observationErr        error
+	observationHigh       time.Time
+	finalObservation      time.Time
+	finalObservationKnown bool
+	tcp                   *voip.HunterForwardHandler
+	assembler             *pipeline.ReassemblyEngine
+	ctx                   context.Context
+	cancel                context.CancelFunc
+	mu                    sync.Mutex
+	started, finishing    bool
+	workers               sync.WaitGroup
+	finishOnce            sync.Once
+	finishErr             error
 }
 
 func newHunterVoIPCaptureOwner(parent context.Context, tracker *voip.CallTracker, forwarder voip.PacketForwarder, buffer *voip.BufferManager, config voip.Config) *hunterVoIPCaptureOwner {
@@ -43,8 +54,15 @@ func newHunterVoIPCaptureOwner(parent context.Context, tracker *voip.CallTracker
 		panic(err)
 	}
 
+	clock := observationclock.NewLive(nil)
+	if source, ok := forwarder.(interface{ IsOfflineCapture() bool }); ok && source.IsOfflineCapture() {
+		clock = observationclock.NewReplay()
+	}
+	if err := processor.SetSMSObservationClock(clock); err != nil {
+		panic(err)
+	}
 	processor.SetAssembler(assembler)
-	return &hunterVoIPCaptureOwner{VoIPPacketProcessor: processor, tcp: tcp, assembler: assembler, ctx: ctx, cancel: cancel}
+	return &hunterVoIPCaptureOwner{observationClock: clock, VoIPPacketProcessor: processor, tcp: tcp, assembler: assembler, ctx: ctx, cancel: cancel}
 }
 
 func (o *hunterVoIPCaptureOwner) start() {
@@ -74,11 +92,25 @@ func (o *hunterVoIPCaptureOwner) FinishCapture(ctx context.Context) error {
 		o.finishing = true
 		o.mu.Unlock()
 		o.finishErr = o.assembler.Close()
+		o.feedMu.Lock()
+		if o.finalObservationKnown && o.observationErr == nil {
+			if err := o.VoIPPacketProcessor.DrainSIP(o.ctx); err != nil {
+				o.observationErr = err
+			} else {
+				o.observationHigh = o.observationClock.Advance(o.finalObservation)
+				o.observationKnown = true
+				o.ExpireSMSCurrent()
+			}
+		}
+		o.feedMu.Unlock()
 		o.VoIPPacketProcessor.Close()
 		o.cancel()
 		o.workers.Wait()
 	})
-	return errors.Join(o.finishErr, ctx.Err())
+	o.feedMu.Lock()
+	observationErr := o.observationErr
+	o.feedMu.Unlock()
+	return errors.Join(o.finishErr, observationErr, ctx.Err())
 }
 
 // Close is the abort fallback for setup failures and ordinary live shutdown.
@@ -112,4 +144,69 @@ func hunterVoIPCancellationOnly(err error) bool {
 	default:
 		return err == context.Canceled || err == context.DeadlineExceeded
 	}
+}
+
+// AdvanceReplayObservation is called only by the ordered raw owner, including
+// its final excluded tail. Queued earlier SIP callbacks complete before time moves.
+func (o *hunterVoIPCaptureOwner) AdvanceReplayObservation(at time.Time) error {
+	o.feedMu.Lock()
+	defer o.feedMu.Unlock()
+	err := o.advanceReplayObservationLocked(at)
+	if err != nil && o.observationClock.Replay() {
+		o.observationErr = err
+		o.cancel()
+	}
+	return err
+}
+func (o *hunterVoIPCaptureOwner) advanceReplayObservationLocked(at time.Time) error {
+	if !o.observationClock.Replay() {
+		return errors.New("live SIP owner cannot accept replay progress")
+	}
+	if o.observationErr != nil {
+		return o.observationErr
+	}
+	if o.observationKnown && !at.After(o.observationHigh) {
+		return nil
+	}
+	if err := o.assembler.DrainCapture(o.ctx); err != nil {
+		return err
+	}
+	if err := o.VoIPPacketProcessor.DrainSIP(o.ctx); err != nil {
+		return err
+	}
+	o.observationHigh = o.observationClock.Advance(at)
+	o.observationKnown = true
+	o.ExpireSMSCurrent()
+	return nil
+}
+func (o *hunterVoIPCaptureOwner) ProcessPacket(info capture.PacketInfo) bool {
+	o.feedMu.Lock()
+	defer o.feedMu.Unlock()
+	if o.observationClock.Replay() {
+		at := info.ObservationTime
+		if !info.ObservationTimeKnown && info.Packet != nil {
+			at = info.Packet.Metadata().Timestamp
+		}
+		if err := o.advanceReplayObservationLocked(at); err != nil {
+			o.observationErr = err
+			o.cancel()
+			logger.Error("Advance ordered hunter SIP observation", "error", err)
+			return false
+		}
+	}
+	return o.VoIPPacketProcessor.ProcessPacket(info)
+}
+
+// RecordFinalReplayObservation records an excluded final tail without aging SMS
+// that native EOF may still recover from queued pages beyond a transport gap.
+func (o *hunterVoIPCaptureOwner) RecordFinalReplayObservation(at time.Time) error {
+	o.feedMu.Lock()
+	defer o.feedMu.Unlock()
+	if !o.observationClock.Replay() {
+		return errors.New("live SIP owner cannot accept final replay progress")
+	}
+	if !o.finalObservationKnown || at.After(o.finalObservation) {
+		o.finalObservation, o.finalObservationKnown = at, true
+	}
+	return o.observationErr
 }

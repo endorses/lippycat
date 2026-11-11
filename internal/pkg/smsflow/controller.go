@@ -15,6 +15,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	sharedsip "github.com/endorses/lippycat/internal/pkg/sip"
 	"github.com/endorses/lippycat/internal/pkg/sipretention"
@@ -36,11 +37,15 @@ type Config struct {
 // Size accounts for packet/envelope storage captured by the callbacks; the
 // controller additionally charges its retained SIP and SMS result metadata.
 type Entry struct {
-	Result  pipeline.SIPResult
-	Size    int
-	Current func() bool
-	Deliver func(pipeline.SIPResult) error
-	Discard func()
+	// RetentionTime belongs to the bound protocol owner, independently of packet
+	// time. Replay callers preserve the record mark across asynchronous parsing.
+	RetentionTime      time.Time
+	RetentionTimeKnown bool
+	Result             pipeline.SIPResult
+	Size               int
+	Current            func() bool
+	Deliver            func(pipeline.SIPResult) error
+	Discard            func()
 }
 
 type queuedEntry struct {
@@ -75,24 +80,25 @@ type Stats struct {
 // Controller serializes bounded keyword decisions and output release. In
 // disabled mode it assembles text but never buffers or suppresses output.
 type Controller struct {
-	mu             sync.Mutex
-	retention      *sipretention.Owner
-	baseRetention  *sipretention.Lease
-	indexRetention [4]*sipretention.Lease
-	indexCapacity  [4]int
-	retentionErr   error
-	used           bool
-	controlLeases  map[string]*sipretention.Lease
-	config         Config
-	matcher        *sms.Matcher
-	assembler      *sms.Assembler
-	transactions   map[string]*decision
-	references     map[string]referenceDecision
-	controls       map[string][]string
-	stats          Stats
-	sequence       uint64
-	closed         bool
-	done           chan struct{}
+	observationClock *observationclock.Clock
+	mu               sync.Mutex
+	retention        *sipretention.Owner
+	baseRetention    *sipretention.Lease
+	indexRetention   [4]*sipretention.Lease
+	indexCapacity    [4]int
+	retentionErr     error
+	used             bool
+	controlLeases    map[string]*sipretention.Lease
+	config           Config
+	matcher          *sms.Matcher
+	assembler        *sms.Assembler
+	transactions     map[string]*decision
+	references       map[string]referenceDecision
+	controls         map[string][]string
+	stats            Stats
+	sequence         uint64
+	closed           bool
+	done             chan struct{}
 }
 
 // New constructs a controller. Empty keywords allocate no transaction cache.
@@ -237,10 +243,31 @@ func (c *Controller) Process(entry Entry) (forwarded bool, err error) {
 	c.used = true
 	c.retentionErr = nil
 	now := entry.Result.Timestamp
-	if now.IsZero() {
-		now = time.Now()
+	if c.observationClock != nil {
+		if !entry.RetentionTimeKnown {
+			discard(entry)
+			return false, ErrRetentionTimeUnavailable
+		}
+		high := c.observationClock.Now()
+		c.expire(high)
+		now = entry.RetentionTime
+		// A late callback cannot acquire a fresh lifetime at the reader's newer
+		// high-water. Its original admission time remains authoritative.
+		if now.After(high) {
+			discard(entry)
+			return false, ErrRetentionTimeAhead
+		}
+		if !high.Before(now.Add(c.config.Assembly.Lifetime)) {
+			c.stats.Expired++
+			discard(entry)
+			return false, nil
+		}
+	} else {
+		if now.IsZero() {
+			now = time.Now()
+		}
+		c.expire(now)
 	}
-	c.expire(now)
 	workspace, reserveErr := c.processWorkspace(entry.Result)
 	if reserveErr != nil {
 		c.stats.ResourceLimited++
@@ -797,6 +824,45 @@ func (c *Controller) Expire(now time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.used = true
+	if c.observationClock != nil {
+		now = c.observationClock.Advance(now)
+	}
+	c.expire(now)
+}
+
+// ErrRetentionTimeUnavailable rejects an asynchronous entry without its original
+// admission clock mark; the current clock cannot safely reconstruct that value.
+var ErrRetentionTimeUnavailable = errors.New("SMS entry retention time is unavailable")
+
+// ErrRetentionTimeAhead reports an admission mark whose protocol owner has not
+// advanced yet. It is an ordering error, not an expired SMS observation.
+var ErrRetentionTimeAhead = errors.New("SMS entry retention time is ahead of protocol progress")
+
+// SetObservationClock binds a capture owner before processing starts. A startup
+// override may replace an unused binding; no clock can change after use.
+// Result timestamps and Current authorization checks retain their own clocks.
+func (c *Controller) SetObservationClock(clock *observationclock.Clock) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if clock == nil || c.used || c.closed {
+		return errors.New("SMS observation clock must be configured before use")
+	}
+	c.observationClock = clock
+	return nil
+}
+
+// ExpireCurrent samples retention progress without advancing replay from a live
+// timer. Explicit source progress remains the capture owner's responsibility.
+func (c *Controller) ExpireCurrent() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.used = true
+	var now time.Time
+	if c.observationClock != nil {
+		now = c.observationClock.Now()
+	} else {
+		now = time.Now()
+	}
 	c.expire(now)
 }
 
@@ -863,8 +929,8 @@ func (c *Controller) Run(ctx context.Context) {
 			return
 		case <-c.done:
 			return
-		case now := <-ticker.C:
-			c.Expire(now)
+		case <-ticker.C:
+			c.ExpireCurrent()
 		}
 	}
 }

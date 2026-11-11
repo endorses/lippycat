@@ -8,6 +8,7 @@ import (
 	"math"
 	"sync"
 	"sync/atomic"
+	"time"
 	"unsafe"
 
 	"github.com/endorses/lippycat/api/gen/data"
@@ -43,6 +44,9 @@ type hunterHTTPConnection struct {
 	delivered, released [2]int64
 	mappings            *hunterHTTPOriginalMapping
 	failed              atomic.Bool
+	replay              bool
+	lastRetention       time.Time
+	expiryFenced        bool
 	endOnce             sync.Once
 }
 
@@ -158,6 +162,13 @@ func (g *hunterHTTPConnection) Accept(tcp *layers.TCP, ci gopacket.CaptureInfo, 
 		return false
 	}
 	accepted := g.Stream.Accept(tcp, ci, dir, next, start, ac)
+	if accepted && ac.replay {
+		g.mu.Lock()
+		if ac.retentionTime.After(g.lastRetention) {
+			g.lastRetention = ac.retentionTime
+		}
+		g.mu.Unlock()
+	}
 	if !accepted {
 		// Refused NewHalf has no registry entry for factory shutdown to discover.
 		// Fence future admissions before retiring a worker-free observer owner.
@@ -174,10 +185,25 @@ func (g *hunterHTTPConnection) Accept(tcp *layers.TCP, ci gopacket.CaptureInfo, 
 	return accepted
 }
 func (g *hunterHTTPConnection) ReassembledSG(sg reassembly.ScatterGather, ac reassembly.AssemblerContext) {
+	g.mu.Lock()
+	expired := g.expiryFenced
+	g.mu.Unlock()
+	if expired {
+		// An idle flush may expose queued gaps. These bytes no longer have HTTP
+		// authority; do not turn their retirement into a global integrity failure
+		// which would revoke earlier completed originals already in producer custody.
+		return
+	}
 	g.Stream.ReassembledSG(sg, ac)
 	g.releaseObserved()
 }
 func (g *hunterHTTPConnection) ReassemblyDiscontinuity(d reassembly.Discontinuity) {
+	g.mu.Lock()
+	expired := g.expiryFenced
+	g.mu.Unlock()
+	if expired {
+		return
+	}
 	g.fail("integrity")
 	if handler, ok := g.Stream.(interface {
 		ReassemblyDiscontinuity(reassembly.Discontinuity)

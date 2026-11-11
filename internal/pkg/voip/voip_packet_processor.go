@@ -4,7 +4,9 @@ package voip
 
 import (
 	"context"
+	"errors"
 	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/smsflow"
@@ -15,6 +17,7 @@ import (
 
 // VoIPPacketProcessor processes VoIP packets (SIP/RTP) with buffering for hunter mode
 type VoIPPacketProcessor struct {
+	smsClock   *observationclock.Clock
 	udpHandler *UDPPacketHandler
 	tcpHandler *HunterForwardHandler      // Optional: for wiring ApplicationFilter to TCP handler
 	assembler  *pipeline.ReassemblyEngine // TCP stream assembler for SIP reassembly
@@ -42,10 +45,12 @@ func (p *VoIPPacketProcessor) SetTCPHandler(handler *HunterForwardHandler) {
 
 // Close drains the independently buffered SIP sinks owned by both transports.
 func (p *VoIPPacketProcessor) Close() {
-	p.udpHandler.Close()
+	// Both transports share one SMS controller. Join TCP callbacks before UDP
+	// closes that controller, then join UDP and release its retained decisions.
 	if p.tcpHandler != nil {
 		p.tcpHandler.orchestrator.Close()
 	}
+	p.udpHandler.Close()
 }
 
 // SetSMSConfig configures one decoder/assembly/filter context shared by UDP and
@@ -54,6 +59,12 @@ func (p *VoIPPacketProcessor) SetSMSConfig(config smsflow.Config) error {
 	controller, err := smsflow.New(config)
 	if err != nil {
 		return err
+	}
+	if p.smsClock != nil {
+		if err := controller.SetObservationClock(p.smsClock); err != nil {
+			controller.Close()
+			return err
+		}
 	}
 	if err := controller.SetSIPRetention(p.udpHandler.sipRetention); err != nil {
 		controller.Close()
@@ -208,3 +219,45 @@ func (p *VoIPPacketProcessor) SetCapturePolicies(policies CapturePolicies, resol
 type hunterAssemblyContext struct{ info gopacket.CaptureInfo }
 
 func (c hunterAssemblyContext) GetCaptureInfo() gopacket.CaptureInfo { return c.info }
+
+// SetSMSObservationClock binds both transports before capture starts. Replay
+// owners must drain parser callbacks and DrainSIP before advancing this clock.
+// The controller and its resource quotas remain shared between transports.
+func (p *VoIPPacketProcessor) SetSMSObservationClock(clock *observationclock.Clock) error {
+	if clock == nil || p.smsClock != nil {
+		return errors.New("SMS observation clock must be configured once before capture")
+	}
+	first := p.udpHandler.capturePolicy
+	if err := first.sms.SetObservationClock(clock); err != nil {
+		return err
+	}
+	if p.tcpHandler != nil && p.tcpHandler.capturePolicy.sms != first.sms {
+		if err := p.tcpHandler.capturePolicy.sms.SetObservationClock(clock); err != nil {
+			return err
+		}
+	}
+	p.smsClock = clock
+	first.smsClock = clock
+	if p.tcpHandler != nil {
+		p.tcpHandler.capturePolicy.smsClock = clock
+	}
+	return nil
+}
+
+// DrainSIP waits until accepted transport sink callbacks have completed. It
+// leaves retained multipart decisions and the controller open for later input.
+func (p *VoIPPacketProcessor) DrainSIP(ctx context.Context) error {
+	if err := p.udpHandler.orchestrator.Drain(ctx); err != nil {
+		return err
+	}
+	if p.tcpHandler != nil {
+		return p.tcpHandler.orchestrator.Drain(ctx)
+	}
+	return nil
+}
+
+// ExpireSMSCurrent applies ordered protocol progress without advancing replay
+// from wall time. The capture owner first joins earlier parser and sink work.
+func (p *VoIPPacketProcessor) ExpireSMSCurrent() {
+	p.udpHandler.capturePolicy.sms.ExpireCurrent()
+}

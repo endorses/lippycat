@@ -78,17 +78,23 @@ func (h *Hunter) RecordHTTPLoss(reason string, packets uint64) {
 // finishCaptureProtocols preserves the capture owner through reconnect, then
 // joins native EOF before the producer's final seal at capture shutdown.
 func (h *Hunter) finishCaptureProtocols(sourceEnded bool) {
-	if h.ownedHTTPProcessor != nil && (sourceEnded || h.ctx != nil && h.ctx.Err() != nil) {
-		h.ownedHTTPProcessor.FinishCapture()
-	}
 	if sourceEnded && h.captureManager != nil && h.captureManager.IsOffline() {
-		if observer, ok := h.packetProcessor.(interface{ AdvanceReplayObservation(time.Time) error }); ok {
-			if at, known := h.captureManager.FinalObservationTime(); known {
-				if err := observer.AdvanceReplayObservation(at); err != nil {
-					h.failPolicyBoundary(fmt.Errorf("advance final mail observation: %w", err))
-				}
+		if at, known := h.captureManager.FinalObservationTime(); known {
+			var err error
+			if recorder, ok := h.packetProcessor.(interface{ RecordFinalReplayObservation(time.Time) error }); ok {
+				// Async SIP owners apply the final clock only after native EOF
+				// makes queued gap pages reachable and their callbacks drain.
+				err = recorder.RecordFinalReplayObservation(at)
+			} else if observer, ok := h.packetProcessor.(interface{ AdvanceReplayObservation(time.Time) error }); ok {
+				err = observer.AdvanceReplayObservation(at)
+			}
+			if err != nil {
+				h.failPolicyBoundary(fmt.Errorf("advance final protocol observation: %w", err))
 			}
 		}
+	}
+	if h.ownedHTTPProcessor != nil && (sourceEnded || h.ctx != nil && h.ctx.Err() != nil) {
+		h.ownedHTTPProcessor.FinishCapture()
 	}
 	if sourceEnded || h.ctx != nil && h.ctx.Err() != nil {
 		if finisher, ok := h.packetProcessor.(interface{ FinishCapture(context.Context) error }); ok {

@@ -16,6 +16,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/mediaadmission"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/processor/source"
+	"github.com/endorses/lippycat/internal/pkg/sipretention"
 	"github.com/endorses/lippycat/internal/pkg/voip"
 	voipadmission "github.com/endorses/lippycat/internal/pkg/voip/admission"
 	voipprocessor "github.com/endorses/lippycat/internal/pkg/voip/processor"
@@ -46,6 +47,7 @@ type tapVoIPRouting struct {
 	bridges        []*voipadmission.Bridge
 	injection      chan source.InjectedPacket
 	shards         int
+	retention      *sipretention.Owner
 }
 
 type tapVoIPSourcePolicy struct {
@@ -94,7 +96,7 @@ func newTapVoIPRouting(procConfig voipprocessor.Config, streamConfig voip.Config
 		return nil, fmt.Errorf("VoIP call/endpoint/positive TCP stream limit must accommodate %d observation domains", len(domains))
 	}
 	workerCtx, cancelWorkers := context.WithCancel(context.Background())
-	r := &tapVoIPRouting{workerCtx: workerCtx, cancelWorkers: cancelWorkers, config: cfg, children: make(map[mediaadmission.DomainID]*voipprocessor.SourceAdapter), engines: make(map[mediaadmission.DomainID]*pipeline.ReassemblyEngine), injection: make(chan source.InjectedPacket, 1000), shards: shards, newGeneration: make(map[mediaadmission.DomainID]func(context.Context) (*voip.TapTCPHandler, *pipeline.ReassemblyEngine, error))}
+	r := &tapVoIPRouting{retention: streamConfig.SIPRetention, workerCtx: workerCtx, cancelWorkers: cancelWorkers, config: cfg, children: make(map[mediaadmission.DomainID]*voipprocessor.SourceAdapter), engines: make(map[mediaadmission.DomainID]*pipeline.ReassemblyEngine), injection: make(chan source.InjectedPacket, 1000), shards: shards, newGeneration: make(map[mediaadmission.DomainID]func(context.Context) (*voip.TapTCPHandler, *pipeline.ReassemblyEngine, error))}
 	defer func() {
 		if err != nil {
 			r.Close()
@@ -378,4 +380,25 @@ func tapCancellationOnly(err error) bool {
 	default:
 		return err == context.Canceled || err == context.DeadlineExceeded
 	}
+}
+
+// DrainCapture orders protocol progress after all earlier callbacks and SMS
+// ingestion. It neither closes native streams nor completes partial messages.
+func (r *tapVoIPRouting) DrainCapture(ctx context.Context) error {
+	r.transitionMu.Lock()
+	defer r.transitionMu.Unlock()
+	if r.finishing || r.abortRequested.Load() {
+		return errors.New("tap capture is stopping")
+	}
+	for _, engine := range r.engines {
+		if err := engine.DrainCapture(ctx); err != nil {
+			return err
+		}
+	}
+	for _, handler := range r.handlers {
+		if err := handler.DrainSIP(ctx); err != nil {
+			return err
+		}
+	}
+	return source.DrainTCPInjection(ctx, r.injection, r.retention)
 }

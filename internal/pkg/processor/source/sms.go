@@ -42,6 +42,12 @@ func (s *LocalSource) SetSMSConfig(config smsflow.Config) error {
 		controller.Close()
 		return fmt.Errorf("bind local SMS retention: %w", err)
 	}
+	if err := controller.SetObservationClock(s.smsObservationClock); err != nil {
+		s.smsMu.Unlock()
+		s.mu.Unlock()
+		controller.Close()
+		return fmt.Errorf("bind local SMS clock: %w", err)
+	}
 	previous := s.smsFlow
 	s.smsConfig, s.smsFlow = config, controller
 	s.smsFiltering = controller.Enabled()
@@ -64,6 +70,10 @@ func (s *LocalSource) smsController() (*smsflow.Controller, error) {
 		if err := controller.SetSIPRetention(s.sipRetention); err != nil {
 			controller.Close()
 			return nil, fmt.Errorf("bind local SMS retention: %w", err)
+		}
+		if err := controller.SetObservationClock(s.smsObservationClock); err != nil {
+			controller.Close()
+			return nil, fmt.Errorf("bind local SMS clock: %w", err)
 		}
 		s.smsFlow = controller
 	}
@@ -203,7 +213,7 @@ func (s *LocalSource) appendEnvelope(envelope *pipeline.PacketEnvelope, policy [
 	if envelope.Metadata != nil {
 		size += len(envelope.Metadata.Payload)
 	}
-	_, err = controller.Process(smsflow.Entry{Result: result, Size: size, Current: releaseCheck, Discard: func() { envelope.ReleaseForwardingPayload(); completed() }, Deliver: func(updated pipeline.SIPResult) error {
+	_, err = controller.Process(smsflow.Entry{Result: result, Size: size, RetentionTime: s.smsRetentionTime(envelope), RetentionTimeKnown: true, Current: releaseCheck, Discard: func() { envelope.ReleaseForwardingPayload(); completed() }, Deliver: func(updated pipeline.SIPResult) error {
 		if err := writeLocalSMSMetadata(envelope, metadata, updated); err != nil {
 			s.ReportSIPRetentionError(err)
 			envelope.ReleaseForwardingPayload()

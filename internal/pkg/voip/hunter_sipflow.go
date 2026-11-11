@@ -7,6 +7,7 @@ import (
 	"errors"
 	"strings"
 	"sync"
+	"time"
 	"unsafe"
 
 	"github.com/endorses/lippycat/api/gen/data"
@@ -195,7 +196,15 @@ func (s hunterForwardSink) HandleSIP(ctx context.Context, input sipflow.SinkInpu
 	if input.Result.Packet != nil {
 		size += len(input.Result.Packet.Data)
 	}
-	_, err := s.capturePolicy.sms.Process(smsflow.Entry{Result: input.Result, Size: size, Current: current, Discard: release, Deliver: func(result pipeline.SIPResult) error {
+	var retentionTime time.Time
+	retentionTimeKnown := false
+	if clock := s.capturePolicy.smsClock; clock != nil {
+		retentionTime, retentionTimeKnown = clock.Now(), true
+		if clock.Replay() && input.Result.Packet != nil && input.Result.Packet.Source.ObservationTimeKnown {
+			retentionTime = input.Result.Packet.Source.ObservationTime
+		}
+	}
+	_, err := s.capturePolicy.sms.Process(smsflow.Entry{RetentionTime: retentionTime, RetentionTimeKnown: retentionTimeKnown, Result: input.Result, Size: size, Current: current, Discard: release, Deliver: func(result pipeline.SIPResult) error {
 		defer release()
 		input.Result = result
 		out := s.deliverSIP(ctx, input)

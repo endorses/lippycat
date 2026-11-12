@@ -203,7 +203,7 @@ func runOfflineOrderedStream(ctx context.Context, devices []pcaptypes.PcapInterf
 	cursors := make([]*offlineCursor, 0, len(devices))
 	defer func() {
 		for _, cursor := range cursors {
-			err = errors.Join(err, cursor.Close())
+			err = errors.Join(err, closeOfflineCursor(cursor))
 		}
 	}()
 	pending := offlinePacketHeap{}
@@ -313,7 +313,7 @@ func readAllPacketsFromDeviceContext(ctx context.Context, dev pcaptypes.PcapInte
 	if err != nil {
 		return nil, err
 	}
-	defer func() { err = errors.Join(err, cursor.Close()) }()
+	defer func() { err = errors.Join(err, closeOfflineCursor(cursor)) }()
 	for {
 		pkt, err := cursor.Next(ctx)
 		if errors.Is(err, io.EOF) {

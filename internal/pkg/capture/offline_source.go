@@ -85,7 +85,7 @@ func RunOfflineSourceOrderStream(ctx context.Context, paths []string, filter str
 			return err
 		}
 		baselines[i] = cursor.inputGuard.original
-		if err := errors.Join(cursor.inputGuard.Validate(), cursor.Close()); err != nil {
+		if err := errors.Join(cursor.inputGuard.Validate(), closeOfflineCursor(cursor)); err != nil {
 			return err
 		}
 	}
@@ -164,7 +164,7 @@ func RunOfflineSourceOrderStream(ctx context.Context, paths []string, filter str
 			err = nil
 		}
 		reportRuntime(err)
-		closeErr := cursor.Close()
+		closeErr := closeOfflineCursor(cursor)
 		reportRuntime(closeErr)
 		producerErr = errors.Join(err, closeErr)
 		if producerErr != nil {

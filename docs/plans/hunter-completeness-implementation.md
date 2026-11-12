@@ -955,6 +955,7 @@ Primary modules: [hunter source manager](../../internal/pkg/hunter/capture/manag
 - [x] Keep a dedicated local injection consumer alive through explicit TCP EOF finalization, join parser/orchestrator producers before closing their owned injection channel, release final completion callbacks and join the tap runtime on normal completion or cancellation.
 - [x] Guard direct offline cursor reads with opened-file and named-path identity, size and modification-time checks before and after reads; preserve input-change errors at EOF and compare finite-runner execution against preflight metadata.
 - [ ] Release all reader reservations and task-owned temporary files on failure/cancel/EOF. Deliver prior accepted records with an explicit final source failure if later input is corrupt.
+- [x] Retain a reachable, retryable cleanup owner when reader close fails, preserve its original terminal source error and charged reservations, and retry only after joined reader work in hunter and local tap shutdown. Keep locator registry cleanup behind retained scan-lease retirement.
 - [ ] Support packet/event and applicable reliable output without relabeling replay as new capture attempts; integrate equivalent local file-source behavior in tap.
 - [x] Preserve supplied file provenance through hunter/forwarding normalization, immediate VoIP selection and derived SIP products; classify reliable file-source connections as historical even for newly produced sequences and verify processor learning remains disabled.
 
@@ -10356,3 +10357,42 @@ window; its isolated race run passes three repetitions (30.032 s). This result
 is recorded rather than weakening the configured window or treating processing
 speed as a new acceptance requirement. CUDA link execution remains unavailable
 on this builder. The unrelated event-schema drafts remain untouched.
+
+
+### Reachable offline reader cleanup after close failure
+
+A failed cursor close now returns a typed `OfflineCleanupError` retaining its
+single cleanup owner. Wrapped and joined failures remain reachable with
+`errors.As`; retries serialize ownership and visit a repeated owner only once per
+operation. A successful retry releases descriptors and reservations without
+erasing the original source failure. A failed retry keeps both the owner and
+its charge. There is no global cleanup registry or multiplied reader budget.
+
+Constructor, preflight, source-order streaming, merge, sorting and locator paths
+retain failed cursor ownership. Sequential input retains at most one failed
+reader; merge keeps its existing source bound. Locator preparation also retains
+reader cleanup in the returned operation owner and retries it before closing the
+backing registry, avoiding a registry join waiting on that same retained scan
+lease. Existing storage cleanup owners retain their original accounting.
+
+Hunter generation completion and local tap source errors keep the original
+terminal error tree. They retry after the checked runner joins and again at
+joined shutdown; local source also retries after its final worker join. Failed
+preactivation cleanup remains reachable. Concurrent Stop and external retry
+calls cannot double-close an already settled owner or close a reader before its
+producer has joined. Later input corruption still preserves prior accepted
+records and the original source error.
+
+Focused core cleanup races pass three runs (6.828 s), and full capture/offline
+races pass (22.079 s / 11.713 s). Hunter focused cleanup races pass three runs,
+with affected lifecycle races also passing. Local source focused cleanup races
+pass three runs (1.097 s), full source races pass (3.050 s), and LI offline/Stop
+compatibility races pass (1.183 s). Independent ownership review found no
+additional defects. The broader all-path cleanup/reservation verification rows
+remain open.
+
+Required `make test`, `make build-matrix` and `make verify-no-li` pass with the
+existing unrelated-schema overlay. Full hunter capture/local source ownership
+races pass (6.344 s / 3.819 s). Supported role and LI build partitions compile
+and vet; CUDA link execution remains unavailable on this builder. No manual
+content, configuration defaults or dependencies change in this increment.

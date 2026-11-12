@@ -115,7 +115,7 @@ func newOfflineCursor(ctx context.Context, dev pcaptypes.PcapInterface, filter s
 			if report, ok := ctx.Value(offlineRuntimeErrorKey{}).(func(error)); ok {
 				report(err)
 			}
-			err = fmt.Errorf("offline source %q: %w", c.path, errors.Join(err, c.Close()))
+			err = fmt.Errorf("offline source %q: %w", c.path, errors.Join(err, closeOfflineCursor(c)))
 		}
 	}()
 	c.spiCache = newTTLCache[espAssociationKey, layers.IPProtocol](5 * time.Minute)
@@ -128,7 +128,7 @@ func newOfflineCursor(ctx context.Context, dev pcaptypes.PcapInterface, filter s
 			return nil, e
 		}
 		c.backings, c.backingID, input = cfg.registry, backing.ID, backing.Reader
-		c.closer = backing
+		c.closer = offlineReaderCloser(ctx, backing)
 		c.backingInput = backing
 		compressed = backing.Compressed
 	} else {
@@ -143,7 +143,7 @@ func newOfflineCursor(ctx context.Context, dev pcaptypes.PcapInterface, filter s
 		if e != nil {
 			return nil, fmt.Errorf("open offline source %q: %w", c.path, e)
 		}
-		c.closer = f
+		c.closer = offlineReaderCloser(ctx, f)
 		info, e := f.Stat()
 		if e != nil {
 			return nil, e

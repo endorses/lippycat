@@ -9,6 +9,7 @@ import (
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	sharedfilter "github.com/endorses/lippycat/internal/pkg/filtering"
+	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/captureadapter"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
@@ -151,6 +152,20 @@ func (s *LocalSource) recordOfflineError(err error) {
 	s.offlineErrorMu.Unlock()
 }
 
+// Cleanup retries retain the original terminal error tree, whose typed owner
+// remains reachable even after its descriptors and reservations are released.
+// Neither the source mutex nor the error-recording mutex is held during cleanup.
+func (s *LocalSource) retryOfflineCleanup() {
+	s.offlineCleanupMu.Lock()
+	defer s.offlineCleanupMu.Unlock()
+	s.offlineErrorMu.Lock()
+	failure := s.offlineError
+	s.offlineErrorMu.Unlock()
+	if err := capture.RetryOfflineCleanup(failure); err != nil {
+		logger.Error("Offline capture cleanup remains pending", "source_id", s.SourceID(), "error", err)
+	}
+}
+
 func (s *LocalSource) captureOfflinePackets(ctx context.Context, filter string, ready chan<- captureStartResult) {
 	buffer := s.packetBuffer.Load()
 	defer buffer.CloseInputs()
@@ -182,12 +197,12 @@ func (s *LocalSource) captureOfflinePackets(ctx context.Context, filter string, 
 		}
 		return nil
 	})
+	// The runner has joined all reader owners before returning. Retain its
+	// cleanup capability even when activation failed before readiness.
+	s.recordOfflineError(err)
+	s.retryOfflineCleanup()
 	if !activated {
 		ready <- captureStartResult{err: err}
-		return
-	}
-	if err != nil {
-		s.recordOfflineError(err)
 	}
 }
 

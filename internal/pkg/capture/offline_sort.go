@@ -153,7 +153,7 @@ func RunOfflineSortedStream(ctx context.Context, devices []pcaptypes.PcapInterfa
 		}
 		cursor.allowRegression = true
 		e = func() (readErr error) {
-			defer func() { readErr = errors.Join(readErr, cursor.Close()) }()
+			defer func() { readErr = errors.Join(readErr, closeOfflineCursor(cursor)) }()
 			for {
 				packet, e := cursor.Next(ctx)
 				if errors.Is(e, io.EOF) {

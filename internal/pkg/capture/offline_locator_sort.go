@@ -225,6 +225,7 @@ type locatorRange struct{ start, end uint64 }
 // Preparation finishes every normalized source and its hash before Replay can
 // construct an analysis consumer. Close remains retryable on cleanup failure.
 type OfflineLocatorStream struct {
+	readerCleanup       error // Closed scan owners must retire before their registry.
 	mu                  sync.Mutex
 	reservation         io.Closer
 	progress            func(OfflineSortProgress)
@@ -273,6 +274,10 @@ func (s *OfflineLocatorStream) Close() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.closed = true
+	if err := RetryOfflineCleanup(s.readerCleanup); err != nil {
+		return err
+	}
+	s.readerCleanup = nil
 	err := s.files.Close()
 	if !s.backingsTransferred {
 		err = errors.Join(err, s.backings.Close())
@@ -321,6 +326,7 @@ func PrepareOfflineLocatorStream(ctx context.Context, devices []pcaptypes.PcapIn
 	}
 	defer func() {
 		if err != nil {
+			s.readerCleanup = err
 			closeErr := s.Close()
 			err = errors.Join(err, closeErr)
 			if closeErr == nil {
@@ -370,7 +376,7 @@ func PrepareOfflineLocatorStream(ctx context.Context, devices []pcaptypes.PcapIn
 		var previous locatorKey
 		hasPrevious := false
 		e = func() (readErr error) {
-			defer func() { readErr = errors.Join(readErr, cursor.Close()) }()
+			defer func() { readErr = errors.Join(readErr, closeOfflineCursor(cursor)) }()
 			var key locatorKey
 			for {
 				p, e := cursor.next(ctx, &scanDecoder)

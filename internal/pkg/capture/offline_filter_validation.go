@@ -55,7 +55,7 @@ func ValidateOfflineSourceFilters(ctx context.Context, paths []string, expressio
 					err = bpfutil.ValidateExpression(expression, []layers.LinkType{link})
 				}
 			}
-			err = errors.Join(err, cursor.inputGuard.Validate(), cursor.Close())
+			err = errors.Join(err, cursor.inputGuard.Validate(), closeOfflineCursor(cursor))
 		}
 		if err != nil {
 			if ctx.Err() != nil {

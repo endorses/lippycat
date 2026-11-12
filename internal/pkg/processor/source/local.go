@@ -277,6 +277,7 @@ type LocalSource struct {
 	captureError       chan error
 	offlineErrorMu     sync.Mutex
 	offlineError       error
+	offlineCleanupMu   sync.Mutex
 
 	// Batching
 	publicationMu sync.Mutex // Finite batch sequence/publication order, never held during completion callbacks.
@@ -714,6 +715,7 @@ func (s *LocalSource) Start(ctx context.Context) (result error) {
 			pb.Close()
 		}
 		s.wg.Wait()
+		s.retryOfflineCleanup()
 		s.closeForwardingPayloads(retiring)
 		// Every capture generation and early fault callback has joined. Keep
 		// the first genuine cause ahead of its induced cancellation, including
@@ -2072,7 +2074,14 @@ func (s *LocalSource) Stop() {
 	s.boundaryMu.Lock()
 	s.mu.Lock()
 	dnsProcessor := s.dnsProcessor
+	captureDone := s.captureDone
 	s.mu.Unlock()
+	if len(s.config.OfflineFiles) > 0 {
+		if captureDone != nil {
+			<-captureDone
+		}
+		s.retryOfflineCleanup()
+	}
 	s.boundaryMu.Unlock()
 	if dnsProcessor != nil {
 		dnsProcessor.Stop()

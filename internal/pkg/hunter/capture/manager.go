@@ -440,6 +440,7 @@ func (m *Manager) start(dynamicFilters []*management.Filter) error {
 			m.reportGenerationError(generation, err)
 		}
 		m.setGenerationResult(generation, err)
+		m.retryGenerationOfflineCleanup(generation)
 		m.finishGeneration(generation)
 	}(generation.ctx, generation.done, options)
 
@@ -649,6 +650,10 @@ func (m *Manager) Stop() {
 			return
 		}
 	}
+	m.resultMu.Lock()
+	generation := m.activeGeneration
+	m.resultMu.Unlock()
+	m.retryGenerationOfflineCleanup(generation)
 	if m.packetBuffer != nil {
 		m.packetBuffer.Close()
 	}
@@ -871,6 +876,7 @@ func (m *Manager) CaptureBoundary() time.Time {
 // captureGeneration is the local owner token, independent of optional physical
 // observation identity. All result fields are protected by Manager.resultMu.
 type captureGeneration struct {
+	cleanupMu          sync.Mutex
 	ctx                context.Context
 	done               chan struct{}
 	callback           func(error)
@@ -1000,6 +1006,23 @@ func (m *Manager) setGenerationResult(g *captureGeneration, err error) {
 	m.resultMu.Lock()
 	g.finalError = err
 	m.resultMu.Unlock()
+}
+
+// The checked runner has joined its readers before exposing a failed cleanup
+// owner. Keep that owner in the generation result while retrying; even a
+// successful retry must not erase the source failure observed by Completion.
+func (m *Manager) retryGenerationOfflineCleanup(g *captureGeneration) {
+	if g == nil {
+		return
+	}
+	g.cleanupMu.Lock()
+	defer g.cleanupMu.Unlock()
+	m.resultMu.Lock()
+	err := g.finalError
+	m.resultMu.Unlock()
+	if err := capture.RetryOfflineCleanup(err); err != nil {
+		logger.Error("Offline capture cleanup retry failed", "error", err)
+	}
 }
 
 func (m *Manager) validateOfflineConfig() error {

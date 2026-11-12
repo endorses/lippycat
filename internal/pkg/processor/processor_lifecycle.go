@@ -62,9 +62,6 @@ func (p *Processor) Start(ctx context.Context) (startErr error) {
 		}
 	}()
 	if local, ok := p.packetSource.(*source.LocalSource); ok && local.IsFiniteReplay() {
-		if local.HasRepeatedOfflinePasses() && p.config.LIEnabled {
-			return errors.New("repeated offline capture with LI is not supported")
-		}
 		if err := local.EnableReplayPassBoundaries(); err != nil {
 			return fmt.Errorf("enable local replay pass boundaries: %w", err)
 		}
@@ -409,9 +406,31 @@ func (p *Processor) consumeLocalSourceBatches(local *source.LocalSource) {
 // finishLocalReplayPass runs only at an ordered local control marker after
 // native EOF and every preceding packet's processing callbacks have joined.
 // Remote live captures retain independent clocks, flow identities and authority.
+func (p *Processor) recordReplayPassFailure(err error) {
+	if err == nil {
+		return
+	}
+	p.replayFailureMu.Lock()
+	if p.replayFailure == nil {
+		p.replayFailure = err
+	}
+	p.replayFailureMu.Unlock()
+}
+
 func (p *Processor) finishLocalReplayPass(ctx context.Context, sourceID string, at time.Time, known bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	p.replayFailureMu.Lock()
+	failure := p.replayFailure
+	p.replayFailureMu.Unlock()
+	if failure != nil {
+		return failure
+	}
+	if local, ok := p.packetSource.(*source.LocalSource); ok && local.HasRepeatedOfflinePasses() {
+		if err := p.finishLICapturePass(ctx, "replay/"+local.CurrentCaptureEpoch()); err != nil {
+			return err
+		}
 	}
 	var result error
 	if p.upstreamManager != nil && !p.upstreamManager.ForwardingEvents() {

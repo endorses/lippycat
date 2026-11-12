@@ -88,7 +88,7 @@ Used by `sniff`, `hunt`, and `tap` for packet capture configuration.
 | `--interface`                 | `-i`  | string | `any`      | Network interface to capture on                            |
 | `--read-file` | | string array | `[]` | Hunt/tap ordered file input; repeat once per literal path |
 | `--replay-pace` | | boolean | `false` | Hunt/tap cancellable timestamp pacing; requires file input |
-| `--replay-count` | | integer | `1` | Total hunt/tap file-list passes, including the first; `1..4294967295`, requires file input; tap LI permits only one pass |
+| `--replay-count` | | integer | `1` | Total hunt/tap file-list passes, including the first; `1..4294967295`, requires file input |
 | `--replay-max-packet-bytes` | | integer | `1048576` | Captured packet bytes per record. File input required. |
 | `--replay-max-record-bytes` | | integer | `16777216` | Decoded record bytes, including framing and metadata. File input required. |
 | `--replay-max-reader-bytes` | | integer | `67108864` | Aggregate reader buffering and reserved workspace bytes. File input required. |

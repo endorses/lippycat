@@ -42488,8 +42488,8 @@ msgid "Use `--replay-count N` for exactly `N` complete passes over the selected 
 msgstr "Utilitzeu `--replay-count N` per executar exactament `N` passades completes sobre la llista de fitxers seleccionada, inclosa la primera passada. El valor per defecte és `1`; cal entrada de fitxers. El recompte ha de ser un enter de `1` a `4294967295`. Els valors de la CLI i de l’entorn utilitzen dígits decimals sense signe, espais ni unitats; el YAML requereix un enter o la mateixa cadena decimal. Es configura amb `tap.offline.repeat_count` o `LIPPYCAT_TAP_OFFLINE_REPEAT_COUNT`; les opcions explícites prevalen sobre l’entorn, el YAML i el valor per defecte."
 
 #: src/part3-distributed/tap.md:120
-msgid "Tap keeps the same local processor, source, filters and output sinks across passes. Native parser and call lifetimes are recreated; displayed SIP Call-ID values stay unchanged while per-call outputs distinguish the separate lifetimes. More than one pass is unavailable when LI is enabled. All offline tap input remains unavailable with upstream forwarding."
-msgstr "Tap conserva el mateix processador local, la mateixa font, els filtres i els receptors de sortida entre passades. Es recreen els analitzadors natius i els cicles de vida de les trucades; els valors SIP Call-ID mostrats no canvien, mentre que les sortides per trucada distingeixen els cicles de vida separats. Amb LI habilitada no es permet més d’una passada. Tota entrada fora de línia de tap continua sense ser compatible amb el reenviament a processadors superiors."
+msgid "Tap keeps the same local processor, source, filters and output sinks across passes. Native parser and call lifetimes are recreated; displayed SIP Call-ID values stay unchanged while per-call outputs distinguish the separate lifetimes. All offline tap input remains unavailable with upstream forwarding."
+msgstr "Tap manté el mateix processador local, la mateixa font, els filtres i les sortides entre passades. Els analitzadors natius i els cicles de vida de les trucades es creen de nou; els valors SIP Call-ID mostrats no canvien, mentre que les sortides per trucada distingeixen els cicles de vida separats. Les entrades de fitxer de tap continuen sense admetre el reenviament a processadors superiors."
 
 #: src/part3-distributed/tap.md:128
 msgid "Only `tap.offline.files`, `tap.offline.pace` and `tap.offline.repeat_count` are supported in the `tap.offline` configuration subtree and `LIPPYCAT_TAP_OFFLINE_*` environment namespace. Other options, including timestamp ordering, fail before runtime setup even when their value is zero, false, null or empty. Repeating `--read-file` adds another file argument; it does not enable an unlimited replay loop."
@@ -42500,8 +42500,8 @@ msgid "`--replay-count`"
 msgstr "`--replay-count`"
 
 #: src/appendices/command-reference.md:91
-msgid "Total hunt/tap file-list passes, including the first; `1..4294967295`, requires file input; tap LI permits only one pass"
-msgstr "Nombre total de passades de hunt/tap sobre la llista de fitxers, inclosa la primera; `1..4294967295`, cal entrada de fitxers; tap amb LI només permet una passada"
+msgid "Total hunt/tap file-list passes, including the first; `1..4294967295`, requires file input"
+msgstr "Nombre total de passades de hunt/tap sobre la llista de fitxers, inclosa la primera; `1..4294967295`, cal entrada de fitxer"
 
 #: src/appendices/config-reference.md:488
 msgid "`hunter.offline.repeat_count`"
@@ -42516,8 +42516,8 @@ msgid "`tap.offline.repeat_count`"
 msgstr "`tap.offline.repeat_count`"
 
 #: src/appendices/config-reference.md:852
-msgid "Total complete file-list passes, including the first; `1..4294967295`, files required. Flag `--replay-count`, environment `LIPPYCAT_TAP_OFFLINE_REPEAT_COUNT`; flags override environment, YAML and default. LI permits only one pass."
-msgstr "Nombre total de passades completes sobre la llista de fitxers, inclosa la primera; `1..4294967295`, calen fitxers. Opció `--replay-count`, entorn `LIPPYCAT_TAP_OFFLINE_REPEAT_COUNT`; les opcions prevalen sobre l’entorn, el YAML i el valor per defecte. LI només permet una passada."
+msgid "Total complete file-list passes, including the first; `1..4294967295`, files required. Flag `--replay-count`, environment `LIPPYCAT_TAP_OFFLINE_REPEAT_COUNT`; flags override environment, YAML and default."
+msgstr "Nombre total de passades completes sobre la llista de fitxers, inclosa la primera; `1..4294967295`, calen fitxers. Opció `--replay-count`, entorn `LIPPYCAT_TAP_OFFLINE_REPEAT_COUNT`; les opcions prevalen sobre l’entorn, el YAML i el valor per defecte."
 
 #: src/part3-distributed/hunt.md:119 src/part3-distributed/tap.md:114
 msgid "Up to the configured number of file arguments (default `1024`) are read sequentially in the supplied order on each pass, including repeated paths; timestamps do not reorder records. Supported PCAP, PCAPNG and gzip inputs use bounded readers and cancellable backpressure. By default, one unpaced pass runs without live-capture privileges."
@@ -42754,3 +42754,11 @@ msgstr "Arguments de fitxer seqüencials; els camins duplicats compten per separ
 #: src/appendices/config-reference.md:864
 msgid "Aggregate active interface descriptors across open readers. File input required; see [tap reader limits](../part3-distributed/tap.md#ordered-file-input)."
 msgstr "Descriptors d’interfície actius agregats entre els lectors oberts. Cal entrada de fitxers; vegeu els [límits de lector de tap](../part3-distributed/tap.md#ordered-file-input)."
+
+#: src/part3-distributed/tap.md:122
+msgid "LI supports repeated tap file input. Each pass has separate SIP/RTP media state. The first pass performs normal SIP logical call correlation; later passes only reuse retained decisions for the original Call-ID. A missing or expired decision uses a deterministic standalone Call-ID hash without creating correlation records, learning new evidence or extending correlation deadlines."
+msgstr "LI admet entrades de fitxer de tap amb diverses passades. Cada passada té un estat de mitjans SIP/RTP separat. La primera passada fa la correlació lògica habitual de trucades SIP; les passades posteriors només reutilitzen les decisions conservades per al Call-ID original. Si falta una decisió o ha caducat, es fa servir un hash determinista del Call-ID per a una trucada independent, sense crear registres de correlació, aprendre proves noves ni ampliar els terminis de correlació."
+
+#: src/part3-distributed/tap.md:124
+msgid "Accepted LI output and deferred callbacks settle before the next pass starts. Task authorization, revocation, destination checks and original delivery deadlines remain in force. RADIUS requests and their uniquely associated replies share a CIN within a pass; a new capture epoch identifies a separate exchange without extending its original request lifetime. Repetition does not reactivate tasks or renew logical call evidence."
+msgstr "Les sortides LI acceptades i les crides de retorn diferides es completen abans de començar la passada següent. Es mantenen l’autorització de les tasques, la revocació, les comprovacions de destinació i els terminis originals de lliurament. Les peticions RADIUS i les respostes associades de manera unívoca comparteixen una CIN dins d’una passada; una nova època de captura identifica un intercanvi separat sense ampliar la vida original de la petició. La repetició no reactiva tasques ni renova les proves lògiques de trucada."

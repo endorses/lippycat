@@ -947,7 +947,8 @@ Primary modules: [hunter source manager](../../internal/pkg/hunter/capture/manag
 - [ ] Apply high-water expiry before each valid record; backward timestamps cannot revive state. New passes revalidate inputs, get new capture epochs and reset fragments/TCP/detector/promotions/media/SMS/mail analysis without renewing authorization.
 - [x] Provide an explicit internal next-pass source boundary requiring successful reader completion, joined consumer and drained queues; preserve historical completion tokens and pinned capture policy, retire the old epoch only at that boundary and revalidate inputs before a fresh activation. Reset owned replay detector/cache/flow/SIP promotion clocks while retaining policy, accelerator resources and cumulative telemetry.
 - [x] Provide internal settled-custody packet epoch rotation, fresh producer sessions, delivery-attempt frontier reset and joined payload-only stream replacement on the existing authenticated registration; retain original authority deadlines and cumulative delivery counters. Keep repeat-count exposure pending full run/native/event lifecycle integration.
-- [x] Integrate a positive finite pass count into one hunter run and non-LI local tap: settle each source/native/delivery tail before rearming, recreate pass-owned native analysis and replay state, preserve run-owned policy/remote authority/event session/counters, stop on source or transition failure and publish final completion only after the final pass. Expose strict total-pass CLI/configuration counts; reject repeated LI tap capture explicitly pending logical correlation isolation.
+- [x] Integrate a positive finite pass count into one hunter run and non-LI local tap: settle each source/native/delivery tail before rearming, recreate pass-owned native analysis and replay state, preserve run-owned policy/remote authority/event session/counters, stop on source or transition failure and publish final completion only after the final pass. Expose strict total-pass CLI/configuration counts.
+- [x] Extend finite local tap passes to LI with immutable physical pass identity, private SIP/RTP media and delivery ownership, lookup-only logical correlation on later passes, joined accepted output tails and unchanged authorization, revocation and expiry checks.
 - [x] Implement unpaced backpressure without capture-loss accounting and optional cancellable timestamp pacing; connection waits do not advance the replay clock.
 - [x] Provide per-call cancellable packet-buffer admission across lane serialization and capacity waits; keep accepted-tail draining separate from input closure, preserve TCP/SIP lane order and expose paused/closed admission without manufacturing overflow loss.
 - [x] Detect changed input identity during a pass, distinguish EOF from corruption/cancellation and finalize incomplete analyses without invented future timestamps.
@@ -10288,3 +10289,70 @@ build pass with all 6,425 current messages translated per catalog; rendered
 checks cover twelve pages at desktop/mobile sizes. Generated book/browser state
 is cleaned. Reader-budget work is checked; totals are 205 checked and 116 open.
 The broader replay identity/clock/output-profile and cleanup rows remain open.
+
+### Finite LI tap replay and accepted call output
+
+Repeated local tap capture now carries an immutable pass ordinal and first
+capture epoch through source activation, native EOF and downstream settlement.
+Failed activation cannot publish the next ordinal. Private capture scope and
+call keys accompany local processing only; original packet timestamps, SIP
+Call-ID, protocol payloads and wire fields remain unchanged.
+
+Each pass owns separate SIP/RTP media attribution, pinned call membership and
+physical delivery identities. Compact delivery keys retain the existing
+128-byte custody bound; logical call correlation continues to use the original
+Call-ID and the existing v1 store contract. The first pass uses ordinary
+correlation. Later passes only look up a still-retained logical decision: they
+cannot add response/request evidence, allocate records, refresh activity or
+extend deadlines. Missing or expired decisions use the deterministic standalone
+Call-ID hash. Physical EOF does not terminate the retained logical decision.
+
+Finite replay snapshots retain their original scoped call admission until
+callback completion or cancellation. This lets a later request resolve an
+earlier response without a per-record wait, while physical finalization joins
+accepted callbacks before closing output. Cancellation, rejected handoff and
+normal completion release that admission exactly once. Required finalizers drain
+accepted replay X3 reorder entries before retiring physical calls; current task
+and destination authorization and original delivery deadlines still apply.
+Concurrent live calls retain their lifecycle gates and cannot forge replay
+ownership through a raw Call-ID. Residual admitted calls without an analyzer or
+writer observation also retire at the pass boundary.
+
+RADIUS retains its run-owned allocator and original exchange expiry. A fresh
+physical epoch identifies a new replayed exchange; request and response share a
+CIN within that exchange. Rearming does not renew the original request deadline,
+replace the allocator or change task generations. Revoking a task between passes
+suppresses later LI output while ordinary analysis continues.
+
+The broader replay clock, source identity, output profile and cleanup tasks
+remain open. Local file input still rejects upstream packet forwarding because
+that transport lacks the required replay provenance.
+
+Real native two-pass SIP-to-mTLS-MDF tests preserve the original SIP bytes, CIN
+and physical timestamps. Real-time task expiry and revocation between passes
+suppress later LI products while all four ordinary capture records remain.
+Memory-only X3 tests use the established committed administrative-state fixture:
+arrival order 1, 3, 2, 5 produces 1, 2, 3, 5 through physical EOF, including the
+buffered tail, while later media remains rejected. Focused replay/media/callback
+races pass three runs (4.436 s), as do response-before-request and accepted
+callback finalization races (1.323 s) and actual pending-response cancellation
+races (1.088 s). RADIUS processor/POI races pass three runs (47.985 s), and its
+allocator/deadline races pass three runs (4.167 s).
+
+Tap configuration races pass three runs in both ordinary and LI builds,
+including all seven protocol entry points. Source pass-identity races cover
+failed activation, cancellation and late acknowledgments. The full LI package
+race suite passes (45.867 s). Operator documentation and both translations are
+updated; manual validation and every edition build pass with all 6,427 current
+messages translated, followed by desktop/mobile rendered review.
+
+Required `make test`, `make build-matrix` and `make verify-no-li` pass with the
+existing overlay for unrelated event-schema drafts. Full ordinary processor and
+source races pass (19.982 s / 4.347 s). The full LI race run passes source
+(3.740 s) and the other processor tests, but reports one packet-order assertion
+in the existing central continuity fixture (`typed-true/dedup-true`, expected
+sequence 3, observed 2). That fixture uses a real 50 ms duplicate-comparison
+window; its isolated race run passes three repetitions (30.032 s). This result
+is recorded rather than weakening the configured window or treating processing
+speed as a new acceptance requirement. CUDA link execution remains unavailable
+on this builder. The unrelated event-schema drafts remain untouched.

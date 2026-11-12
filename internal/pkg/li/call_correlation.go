@@ -39,6 +39,7 @@ type CallCorrelationDecision struct {
 	Rule          string
 	Reason        string
 	token         uint64
+	nonRenewing   bool // repeated observation of an already reserved logical decision
 }
 
 type CallCorrelationPersistence interface {
@@ -440,8 +441,16 @@ func (c *CallCorrelator) resolveReservedContext(ctx context.Context, pkt *types.
 // packets are bounded by candidate count and the existing snapshot byte bound.
 // Callers must supply immutable packet/task snapshots to the completion callback.
 func (c *CallCorrelator) ResolveAsync(ctx context.Context, pkt *types.PacketDisplay, tasks []CallCorrelationTask, bytes int, fn func(CallCorrelationDecision)) error {
+	return c.resolveAsync(ctx, pkt, tasks, bytes, fn, false)
+}
+
+func (c *CallCorrelator) resolveAsync(ctx context.Context, pkt *types.PacketDisplay, tasks []CallCorrelationTask, bytes int, fn func(CallCorrelationDecision), replayOnly bool) error {
 	if fn == nil || bytes < 0 {
 		return errors.New("invalid LI correlation deferred packet")
+	}
+	if replayOnly {
+		deliver := fn
+		fn = func(decision CallCorrelationDecision) { decision.nonRenewing = true; deliver(decision) }
 	}
 	for {
 		if err := ctx.Err(); err != nil {
@@ -452,14 +461,22 @@ func (c *CallCorrelator) ResolveAsync(ctx context.Context, pkt *types.PacketDisp
 			c.mu.Unlock()
 			return errors.New("LI correlation closed")
 		}
-		if handled, err := c.queueResponseLocked(ctx, pkt, tasks, bytes, fn); handled {
-			c.mu.Unlock()
-			return err
+		if replayOnly {
+			if pkt != nil && pkt.VoIPData != nil {
+				c.expireRecord(pkt.VoIPData.CallID, c.now())
+			}
+		} else {
+			if handled, err := c.queueResponseLocked(ctx, pkt, tasks, bytes, fn); handled {
+				c.mu.Unlock()
+				return err
+			}
 		}
 		deferred := correlationDeferred{ctx: ctx, fn: fn, bytes: bytes}
 		if pkt != nil && pkt.VoIPData != nil {
 			if r := c.records[pkt.VoIPData.CallID]; r != nil && r.ready != nil {
-				c.observeKnown(pkt, r, c.now())
+				if !replayOnly {
+					c.observeKnown(pkt, r, c.now())
+				}
 				ownsDispatch := false
 				select {
 				case <-r.released:
@@ -494,6 +511,22 @@ func (c *CallCorrelator) ResolveAsync(ctx context.Context, pkt *types.PacketDisp
 					return errors.New("LI correlation closed")
 				}
 			}
+		}
+		if replayOnly {
+			decision := c.replayObservationLocked(pkt)
+			r := c.records[decision.CallID]
+			if r != nil && r.decision.token != decision.token {
+				r = nil
+			}
+			c.mu.Unlock()
+			if ctx.Err() == nil {
+				if r != nil {
+					c.deliverDirect(ctx, r, fn, false)
+				} else {
+					fn(decision)
+				}
+			}
+			return nil
 		}
 		decision := c.resolveLocked(pkt, tasks, &deferred)
 		if !deferred.queued && ctx.Err() == nil {
@@ -1135,7 +1168,9 @@ func (c *CallCorrelator) Published(d CallCorrelationDecision) {
 	if r == nil || r.decision.token != d.token {
 		return
 	}
-	r.last = c.now()
+	if !d.nonRenewing {
+		r.last = c.now()
+	}
 	if !r.published {
 		r.published = true
 		if d.Rule != "" {

@@ -42,7 +42,7 @@ func (p *Processor) beginLITaskDedup(task *li.InterceptTask, pkt *types.PacketDi
 			return nil, true
 		}
 		if pkt.VoIPData.IsRTP && pkt.VoIPData.CallID != "" && p.callLifecycle != nil {
-			probe, err := p.callLifecycle.Admit(pkt.VoIPData.CallID)
+			probe, err := p.callLifecycle.Admit(liCaptureCallKey(pkt, nil))
 			if err != nil {
 				admission.Release()
 				return nil, true

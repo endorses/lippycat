@@ -123,20 +123,25 @@ func (p *Processor) startLICorrelationMaintenance() {
 }
 
 // deferredLICorrelationPacket owns the mutable packet/task input and remembers
-// lifecycle identity without retaining an admission across storage I/O.
+// lifecycle identity. Finite replay retains its original admission until callback
+// completion so physical finalization joins accepted work; live input retains no
+// admission across storage I/O.
 type deferredLICorrelationPacket struct {
-	packet      *types.PacketDisplay
-	tasks       []*li.InterceptTask
-	bytes       int
-	generation  uint64
-	incarnation uuid.UUID
-	admittedAt  time.Time
-	provenance  any
-	dedup       *packetdedup.Observation
+	replayAdmission *CallAdmission
+	callKey         string
+	packet          *types.PacketDisplay
+	tasks           []*li.InterceptTask
+	bytes           int
+	generation      uint64
+	incarnation     uuid.UUID
+	admittedAt      time.Time
+	provenance      any
+	dedup           *packetdedup.Observation
 }
 
 func (p *Processor) snapshotLICorrelationPacket(pkt *types.PacketDisplay, tasks []*li.InterceptTask) (*deferredLICorrelationPacket, bool) {
 	snapshot := &deferredLICorrelationPacket{tasks: make([]*li.InterceptTask, 0, len(tasks)), bytes: 2048, admittedAt: time.Now()}
+	snapshot.callKey = liCaptureCallKey(pkt, nil)
 	clone := *pkt
 	clone.RawData = append([]byte(nil), pkt.RawData...)
 	// These protocol metadata objects are never consumed by the SIP/RTP LI path.
@@ -170,12 +175,21 @@ func (p *Processor) snapshotLICorrelationPacket(pkt *types.PacketDisplay, tasks 
 		clone.VoIPData = &voip
 		if shared, ok := p.liPacketAdmissions.Load(pkt); ok {
 			original := shared.(*CallAdmission)
+			snapshot.callKey = liCaptureCallKey(pkt, original)
+			if pkt.ReplayPass != 0 && p.isLIReplayCaptureKey(snapshot.callKey) {
+				retained, err := p.callLifecycle.AdmitGeneration(snapshot.callKey, original.Generation())
+				if err != nil {
+					return nil, false
+				}
+				retained.admittedAt = original.admittedAt
+				snapshot.replayAdmission = retained
+			}
 			snapshot.incarnation, snapshot.admittedAt = original.Incarnation(), original.admittedAt
 			if voip.IsRTP {
 				snapshot.generation = original.Generation()
 			}
 		} else if voip.IsRTP && voip.CallID != "" && p.callLifecycle != nil {
-			original, err := p.callLifecycle.Admit(voip.CallID)
+			original, err := p.callLifecycle.Admit(snapshot.callKey)
 			if err != nil {
 				return nil, false
 			}
@@ -202,6 +216,8 @@ func (p *Processor) snapshotLICorrelationPacket(pkt *types.PacketDisplay, tasks 
 			snapshot.dedup = &observation
 		}
 	}
+	clone.CaptureCallKey = snapshot.callKey
+	snapshot.bytes += 2*len(snapshot.callKey) + len(clone.CaptureScope)
 	snapshot.packet = &clone
 	return snapshot, true
 }
@@ -209,8 +225,11 @@ func (p *Processor) deliverLICorrelationSnapshot(snapshot *deferredLICorrelation
 	if p.ctx.Err() != nil {
 		return
 	}
-	if snapshot.generation != 0 {
-		admission, err := p.callLifecycle.AdmitGeneration(snapshot.packet.VoIPData.CallID, snapshot.generation)
+	if snapshot.replayAdmission != nil {
+		p.liPacketAdmissions.Store(snapshot.packet, snapshot.replayAdmission)
+		defer p.liPacketAdmissions.Delete(snapshot.packet)
+	} else if snapshot.generation != 0 {
+		admission, err := p.callLifecycle.AdmitGeneration(snapshot.callKey, snapshot.generation)
 		if err != nil {
 			recordLateX3Suppression(snapshot.packet.VoIPData.CallID, snapshot.generation, "correlation_snapshot_admission")
 			return
@@ -230,7 +249,7 @@ func (p *Processor) deliverLICorrelationSnapshot(snapshot *deferredLICorrelation
 		// stricter media lifecycle gate on X2 signaling.
 		stamp := &CallAdmission{admittedAt: snapshot.admittedAt}
 		if snapshot.incarnation != uuid.Nil {
-			stamp.call = &lifecycleCall{incarnation: snapshot.incarnation}
+			stamp.call = &lifecycleCall{callID: snapshot.callKey, incarnation: snapshot.incarnation}
 		}
 		p.liPacketAdmissions.Store(snapshot.packet, stamp)
 		defer p.liPacketAdmissions.Delete(snapshot.packet)

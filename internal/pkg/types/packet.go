@@ -14,6 +14,11 @@ import (
 type PacketDisplay struct {
 	Original   *packetview.OriginalRecord `json:"-" yaml:"-" offline:"-"`
 	ViewRecipe *packetview.Recipe         `json:"-" yaml:"-"`
+	// CaptureCallKey is private analysis ownership, independent of the original
+	// SIP Call-ID. ReplayPass is stamped by the local source, never by a peer.
+	CaptureScope   string `json:"-" yaml:"-" offline:"-"`
+	CaptureCallKey string `json:"-" yaml:"-" offline:"-"`
+	ReplayPass     uint32 `json:"-" yaml:"-" offline:"-"`
 
 	ObservationDomain      uint32 `json:",omitempty"`
 	ObservationDomainKnown bool   `json:",omitempty"`

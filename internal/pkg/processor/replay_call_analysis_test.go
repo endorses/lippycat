@@ -132,14 +132,13 @@ func TestScopedCorrelationDoesNotCreateMissingTagIdentity(t *testing.T) {
 	require.Zero(t, correlator.GetCallCount())
 }
 
-func TestRepeatedCaptureWithLIRefusesBeforeSourceOrServices(t *testing.T) {
+func TestRepeatedLIRequiresJoinedSourceBeforeActivation(t *testing.T) {
 	p, err := newTestProcessor(t, Config{ListenAddr: ":0", ProcessorID: "tap-li-guard"})
 	require.NoError(t, err)
 	passes := uint32(2)
 	local := source.NewLocalSource(source.LocalSourceConfig{OfflineFiles: []string{"missing-input"}, OfflinePasses: &passes})
 	p.SetPacketSource(local)
 	p.config.LIEnabled = true
-	require.ErrorContains(t, p.Start(context.Background()), "repeated offline capture with LI is not supported")
-	require.Nil(t, p.grpcServer)
-	require.Empty(t, local.CurrentCaptureEpoch(), "LI rejection precedes input activation")
+	require.ErrorContains(t, p.Start(context.Background()), "repeated offline capture requires ordered pass boundaries and native rearm")
+	require.Empty(t, local.CurrentCaptureEpoch(), "source validation precedes input activation")
 }

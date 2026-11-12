@@ -61,7 +61,7 @@ func (p *Processor) persistentX3Metadata(task *li.InterceptTask, pkt *types.Pack
 	metadata.StateIncarnation = p.liManager.StateIncarnation()
 	metadata.TaskEndAt = li.TaskAuthorizationCutoff(task)
 	metadata.Deadline = metadata.AdmittedAt.Add(p.config.LIDeliveryX3MaxAge)
-	metadata.CallID = pkt.VoIPData.CallID
+	metadata.CallID = p.liDeliveryCallKey(liCaptureCallKey(pkt, admission))
 	if admission != nil {
 		metadata.CallGeneration, metadata.CallIncarnation = admission.Generation(), admission.Incarnation()
 		metadata.Provenance = li.DeliveryProvenance{Kind: "call", CallID: metadata.CallID, CallGeneration: metadata.CallGeneration, CallIncarnation: metadata.CallIncarnation}
@@ -76,7 +76,11 @@ func (p *Processor) persistentX3Metadata(task *li.InterceptTask, pkt *types.Pack
 }
 
 func (p *Processor) closePersistentLICall(event CallFinalizationEvent) error {
+	event.CallID = p.liDeliveryCallKey(event.CallID)
 	if liDeliveryClient == nil {
+		if p.config.LIDeliveryX3SpoolDir == "" {
+			return nil
+		}
 		return errors.New("persistent call closure has no delivery owner")
 	}
 	var result error
@@ -94,6 +98,9 @@ func (p *Processor) closePersistentLICall(event CallFinalizationEvent) error {
 	})
 	if result != nil {
 		return result
+	}
+	if p.config.LIDeliveryX3SpoolDir == "" {
+		return nil
 	}
 	return liDeliveryClient.CloseCapture(context.Background(), event.CallID, event.Generation, event.CallIncarnation)
 }

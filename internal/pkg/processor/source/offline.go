@@ -162,7 +162,9 @@ func (s *LocalSource) captureOfflinePackets(ctx context.Context, filter string, 
 		SourceNodeID:                 s.SourceID(), ESPConfig: s.config.ESPConfig, IPv4Defrag: s.config.IPv4Defrag, IPv6Defrag: s.config.IPv6Defrag,
 		ReassembleIPFragments: s.config.ProtocolMode == "voip", OnOriginalRecord: s.stats.AddCaptured,
 		OnCaptureActivation: func(epoch string) error {
+			s.firstCaptureEpoch.CompareAndSwap(nil, &epoch)
 			s.captureEpoch.Store(&epoch)
+			s.currentReplayPass.Store(s.pendingReplayPass.Load())
 			activated = true
 			ready <- captureStartResult{}
 			return nil

@@ -28,7 +28,7 @@ func (p *Processor) queueOrderedX3(task *li.InterceptTask, pkt *types.PacketDisp
 			admission.Release()
 		}
 	}
-	metadata.CallID = pkt.VoIPData.CallID
+	metadata.CallID = p.liDeliveryCallKey(liCaptureCallKey(pkt, admission))
 	if admission != nil {
 		metadata.CallGeneration, metadata.CallIncarnation = admission.Generation(), admission.Incarnation()
 	}
@@ -82,7 +82,7 @@ func (p *Processor) queueOrderedX3(task *li.InterceptTask, pkt *types.PacketDisp
 			candidate.Discard()
 		}
 	}
-	accepted := buffer.(*delivery.ReorderBuffer).AcceptEntryX3AfterCommit(delivery.ReorderEntry{PDU: data, Metadata: metadata, CallID: metadata.CallID, Generation: metadata.CallGeneration, DeferredCopies: permits, DeferredSequence: sequence, ReserveCall: p.config.LIDeliveryX3SpoolDir != ""}, pkt.VoIPData.SSRC, pkt.VoIPData.SequenceNum, release)
+	accepted := buffer.(*delivery.ReorderBuffer).AcceptEntryX3AfterCommit(delivery.ReorderEntry{PDU: data, Metadata: metadata, CallID: metadata.CallID, Generation: metadata.CallGeneration, DeferredCopies: permits, DeferredSequence: sequence, ReserveCall: p.config.LIDeliveryX3SpoolDir != "" || p.isLIReplayCaptureKey(liCaptureCallKey(pkt, admission))}, pkt.VoIPData.SSRC, pkt.VoIPData.SequenceNum, release)
 	if accepted && published != nil {
 		published()
 	}
@@ -118,9 +118,12 @@ func (p *Processor) emitOrderedX3(xid uuid.UUID, generation uint64, entry delive
 		if !active {
 			return false
 		}
-		if entry.CallID != "" && p.callLifecycle != nil {
+		// Replayed products already reserved their exact physical call before
+		// finalization. The required finalizer drains those accepted permits;
+		// task authorization and the original delivery deadline still apply.
+		if entry.CallID != "" && p.callLifecycle != nil && !p.isLIReplayDeliveryKey(entry.CallID) {
 			var err error
-			callAdmission, err = p.callLifecycle.AdmitGeneration(entry.CallID, entry.Generation)
+			callAdmission, err = p.admitLIDeliveryCall(entry.CallID, entry.Generation)
 			if err != nil {
 				taskAdmission.Release()
 				return false

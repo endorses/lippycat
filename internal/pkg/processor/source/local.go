@@ -256,6 +256,9 @@ type LocalSource struct {
 	replayPassBoundaries       bool
 	replayPassRearm            func(context.Context, uint32) error
 	captureEpoch               atomic.Pointer[string]
+	firstCaptureEpoch          atomic.Pointer[string]
+	currentReplayPass          atomic.Uint32
+	pendingReplayPass          atomic.Uint32
 
 	// Capture state (packetBuffer is atomic: Stats() reads it concurrently with Start())
 	packetBuffer atomic.Pointer[capture.PacketBuffer]
@@ -493,6 +496,10 @@ func NewLocalSourceChecked(cfg LocalSourceConfig) (*LocalSource, error) {
 		captureError:            make(chan error, 1),
 	}
 	s.finitePayload = newFiniteRawPayloadGate(s.forwardingPayloadPool, s.sendBatch)
+	if len(cfg.OfflineFiles) != 0 {
+		s.currentReplayPass.Store(1)
+		s.pendingReplayPass.Store(1)
+	}
 	return s, nil
 }
 
@@ -1561,6 +1568,7 @@ func (s *LocalSource) publishBatch() func() {
 		MediaSourceTrusted:  true,
 		HistoricalReplay:    finite,
 		CaptureEpoch:        s.CurrentCaptureEpoch(),
+		ReplayPass:          s.CurrentReplayPass(),
 		SourceID:            s.SourceID(),
 		Envelopes:           s.currentBatch,
 		forwardingPayloads:  append([]*pipeline.PacketEnvelope(nil), s.currentBatch...),

@@ -42651,8 +42651,8 @@ msgid "Use `--replay-count N` for exactly `N` complete passes over the selected 
 msgstr "Mit `--replay-count N` werden genau `N` vollständige Durchläufe über die ausgewählte Dateiliste einschließlich des ersten Durchlaufs ausgeführt. Der Standard ist `1`; eine Dateieingabe ist erforderlich. Die Anzahl muss eine Ganzzahl von `1` bis `4294967295` sein. CLI- und Umgebungswerte verwenden vorzeichenlose Dezimalziffern ohne Leerzeichen oder Einheiten; YAML erfordert eine Ganzzahl oder dieselbe dezimale Zeichenfolge. Die Konfiguration erfolgt über `tap.offline.repeat_count` oder `LIPPYCAT_TAP_OFFLINE_REPEAT_COUNT`; explizite Flags haben Vorrang vor Umgebung, YAML und Standardwert."
 
 #: src/part3-distributed/tap.md:120
-msgid "Tap keeps the same local processor, source, filters and output sinks across passes. Native parser and call lifetimes are recreated; displayed SIP Call-ID values stay unchanged while per-call outputs distinguish the separate lifetimes. More than one pass is unavailable when LI is enabled. All offline tap input remains unavailable with upstream forwarding."
-msgstr "Tap behält über alle Durchläufe denselben lokalen Prozessor, dieselbe Quelle, dieselben Filter und Ausgabesenken. Native Parser und Aufruflebenszyklen werden neu erstellt; angezeigte SIP-Call-ID-Werte bleiben unverändert, während Ausgaben pro Aufruf die getrennten Lebenszyklen unterscheiden. Bei aktiviertem LI ist mehr als ein Durchlauf nicht verfügbar. Offline-Eingaben von Tap bleiben mit einer Weiterleitung an übergeordnete Prozessoren unvereinbar."
+msgid "Tap keeps the same local processor, source, filters and output sinks across passes. Native parser and call lifetimes are recreated; displayed SIP Call-ID values stay unchanged while per-call outputs distinguish the separate lifetimes. All offline tap input remains unavailable with upstream forwarding."
+msgstr "Tap behält über alle Durchläufe denselben lokalen Prozessor, dieselbe Quelle, dieselben Filter und Ausgabesenken. Native Parser und Anruflebenszyklen werden neu erstellt; angezeigte SIP-Call-ID-Werte bleiben unverändert, während Ausgaben pro Anruf die getrennten Lebenszyklen unterscheiden. Offline-Eingaben von Tap bleiben mit einer Weiterleitung an übergeordnete Prozessoren unvereinbar."
 
 #: src/part3-distributed/tap.md:128
 msgid "Only `tap.offline.files`, `tap.offline.pace` and `tap.offline.repeat_count` are supported in the `tap.offline` configuration subtree and `LIPPYCAT_TAP_OFFLINE_*` environment namespace. Other options, including timestamp ordering, fail before runtime setup even when their value is zero, false, null or empty. Repeating `--read-file` adds another file argument; it does not enable an unlimited replay loop."
@@ -42663,8 +42663,8 @@ msgid "`--replay-count`"
 msgstr "`--replay-count`"
 
 #: src/appendices/command-reference.md:91
-msgid "Total hunt/tap file-list passes, including the first; `1..4294967295`, requires file input; tap LI permits only one pass"
-msgstr "Gesamtzahl der Hunt-/Tap-Durchläufe über die Dateiliste einschließlich des ersten; `1..4294967295`, Dateieingabe erforderlich; Tap mit LI erlaubt nur einen Durchlauf"
+msgid "Total hunt/tap file-list passes, including the first; `1..4294967295`, requires file input"
+msgstr "Gesamtzahl der Hunt-/Tap-Durchläufe über die Dateiliste einschließlich des ersten; `1..4294967295`, Dateieingabe erforderlich"
 
 #: src/appendices/config-reference.md:488
 msgid "`hunter.offline.repeat_count`"
@@ -42679,8 +42679,8 @@ msgid "`tap.offline.repeat_count`"
 msgstr "`tap.offline.repeat_count`"
 
 #: src/appendices/config-reference.md:852
-msgid "Total complete file-list passes, including the first; `1..4294967295`, files required. Flag `--replay-count`, environment `LIPPYCAT_TAP_OFFLINE_REPEAT_COUNT`; flags override environment, YAML and default. LI permits only one pass."
-msgstr "Gesamtzahl vollständiger Durchläufe über die Dateiliste einschließlich des ersten; `1..4294967295`, Dateien erforderlich. Flag `--replay-count`, Umgebung `LIPPYCAT_TAP_OFFLINE_REPEAT_COUNT`; Flags haben Vorrang vor Umgebung, YAML und Standardwert. LI erlaubt nur einen Durchlauf."
+msgid "Total complete file-list passes, including the first; `1..4294967295`, files required. Flag `--replay-count`, environment `LIPPYCAT_TAP_OFFLINE_REPEAT_COUNT`; flags override environment, YAML and default."
+msgstr "Gesamtzahl vollständiger Durchläufe über die Dateiliste einschließlich des ersten; `1..4294967295`, Dateien erforderlich. Flag `--replay-count`, Umgebung `LIPPYCAT_TAP_OFFLINE_REPEAT_COUNT`; Flags haben Vorrang vor Umgebung, YAML und Standardwert."
 
 #: src/part3-distributed/hunt.md:119 src/part3-distributed/tap.md:114
 msgid "Up to the configured number of file arguments (default `1024`) are read sequentially in the supplied order on each pass, including repeated paths; timestamps do not reorder records. Supported PCAP, PCAPNG and gzip inputs use bounded readers and cancellable backpressure. By default, one unpaced pass runs without live-capture privileges."
@@ -42917,3 +42917,11 @@ msgstr "Sequenzielle Dateiargumente; doppelte Pfade zählen getrennt. Dateieinga
 #: src/appendices/config-reference.md:864
 msgid "Aggregate active interface descriptors across open readers. File input required; see [tap reader limits](../part3-distributed/tap.md#ordered-file-input)."
 msgstr "Gemeinsame aktive Schnittstellendeskriptoren aller offenen Leser. Dateieingabe erforderlich; siehe [Lesergrenzen für tap](../part3-distributed/tap.md#ordered-file-input)."
+
+#: src/part3-distributed/tap.md:122
+msgid "LI supports repeated tap file input. Each pass has separate SIP/RTP media state. The first pass performs normal SIP logical call correlation; later passes only reuse retained decisions for the original Call-ID. A missing or expired decision uses a deterministic standalone Call-ID hash without creating correlation records, learning new evidence or extending correlation deadlines."
+msgstr "LI unterstützt wiederholte Tap-Dateieingaben. Jeder Durchlauf besitzt einen getrennten SIP/RTP-Medienzustand. Der erste Durchlauf führt die normale logische SIP-Anrufkorrelation durch; spätere Durchläufe verwenden ausschließlich gespeicherte Entscheidungen für die ursprüngliche Call-ID. Fehlt eine Entscheidung oder ist sie abgelaufen, wird ein deterministischer eigenständiger Call-ID-Hash verwendet, ohne Korrelationsdatensätze anzulegen, neue Nachweise zu lernen oder Korrelationsfristen zu verlängern."
+
+#: src/part3-distributed/tap.md:124
+msgid "Accepted LI output and deferred callbacks settle before the next pass starts. Task authorization, revocation, destination checks and original delivery deadlines remain in force. RADIUS requests and their uniquely associated replies share a CIN within a pass; a new capture epoch identifies a separate exchange without extending its original request lifetime. Repetition does not reactivate tasks or renew logical call evidence."
+msgstr "Angenommene LI-Ausgaben und zurückgestellte Rückrufe werden vor dem nächsten Durchlauf abgearbeitet. Aufgabenberechtigung, Widerruf, Zielprüfungen und ursprüngliche Übermittlungsfristen bleiben wirksam. RADIUS-Anfragen und ihre eindeutig zugeordneten Antworten teilen innerhalb eines Durchlaufs eine CIN; eine neue Erfassungsepoche kennzeichnet einen getrennten Austausch, ohne dessen ursprüngliche Anfragelaufzeit zu verlängern. Wiederholungen reaktivieren keine Aufgaben und erneuern keine logischen Anrufnachweise."

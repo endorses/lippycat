@@ -209,6 +209,16 @@ func (r *MediaDirectionResolver) Stats() MediaDirectionStats {
 // targets, and SIP signalling for identity targets), falling back to learned
 // media state for RTP.
 func (r *MediaDirectionResolver) PayloadDirection(xid uuid.UUID, target TargetIdentity, pkt *types.PacketDisplay) x2x3.PayloadDirection {
+	key := ""
+	if pkt != nil && pkt.VoIPData != nil {
+		key = pkt.VoIPData.CallID
+	}
+	return r.PayloadDirectionForCapture(xid, target, pkt, key)
+}
+
+// PayloadDirectionForCapture separates physical media state from the original
+// logical Call-ID used by target matching and encoders. Capacity remains shared.
+func (r *MediaDirectionResolver) PayloadDirectionForCapture(xid uuid.UUID, target TargetIdentity, pkt *types.PacketDisplay, captureKey string) x2x3.PayloadDirection {
 	dir := PayloadDirectionForTarget(target, pkt)
 	if dir != x2x3.PayloadDirectionUnknown {
 		return dir
@@ -219,7 +229,7 @@ func (r *MediaDirectionResolver) PayloadDirection(xid uuid.UUID, target TargetId
 	if !isSIPIdentityTarget(target.Type) {
 		return dir
 	}
-	return r.directionForRTP(xid, pkt)
+	return r.directionForRTP(xid, pkt, captureKey)
 }
 
 // ObserveSIP records what a SIP packet reveals about an intercepted call: which
@@ -229,11 +239,21 @@ func (r *MediaDirectionResolver) PayloadDirection(xid uuid.UUID, target TargetId
 // X3-only tasks — the direction of the media depends on signalling that is not
 // itself delivered.
 func (r *MediaDirectionResolver) ObserveSIP(xid uuid.UUID, target TargetIdentity, pkt *types.PacketDisplay) {
+	key := ""
+	if pkt != nil && pkt.VoIPData != nil {
+		key = pkt.VoIPData.CallID
+	}
+	r.ObserveSIPForCapture(xid, target, pkt, key)
+}
+
+// ObserveSIPForCapture learns only for the caller's opaque physical capture key.
+// It does not rewrite raw SIP identity or create an authorization grant.
+func (r *MediaDirectionResolver) ObserveSIPForCapture(xid uuid.UUID, target TargetIdentity, pkt *types.PacketDisplay, captureKey string) {
 	if r == nil || pkt == nil || pkt.VoIPData == nil {
 		return
 	}
 	voip := pkt.VoIPData
-	if voip.IsRTP || voip.CallID == "" {
+	if voip.IsRTP || voip.CallID == "" || captureKey == "" {
 		return
 	}
 	if !isSIPIdentityTarget(target.Type) {
@@ -248,7 +268,7 @@ func (r *MediaDirectionResolver) ObserveSIP(xid uuid.UUID, target TargetIdentity
 	}
 
 	now := time.Now()
-	key := callMediaKey{xid: xid, callID: voip.CallID}
+	key := callMediaKey{xid: xid, callID: captureKey}
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -298,14 +318,14 @@ func (r *MediaDirectionResolver) ObserveSIP(xid uuid.UUID, target TargetIdentity
 }
 
 // directionForRTP resolves an RTP packet from learned call state.
-func (r *MediaDirectionResolver) directionForRTP(xid uuid.UUID, pkt *types.PacketDisplay) x2x3.PayloadDirection {
+func (r *MediaDirectionResolver) directionForRTP(xid uuid.UUID, pkt *types.PacketDisplay, captureKey string) x2x3.PayloadDirection {
 	voip := pkt.VoIPData
-	if voip.CallID == "" {
+	if voip.CallID == "" || captureKey == "" {
 		r.unknownRTP.Add(1)
 		return x2x3.PayloadDirectionUnknown
 	}
 
-	key := callMediaKey{xid: xid, callID: voip.CallID}
+	key := callMediaKey{xid: xid, callID: captureKey}
 
 	r.mu.Lock()
 	defer r.mu.Unlock()

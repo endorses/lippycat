@@ -339,6 +339,8 @@ type Processor struct {
 	localEventAnalysis       bool // Explicit local output requires analysis independently of upstream mode.
 	eventProducers           *events.ProducerSet
 	upstreamEventRouter      *upstream.EventRouter
+	replayFailureMu          sync.Mutex
+	replayFailure            error
 	localPolicyMu            sync.Mutex
 	subscriptionLimit        *subscriptionLimiter
 	logSink                  *logstream.Sink

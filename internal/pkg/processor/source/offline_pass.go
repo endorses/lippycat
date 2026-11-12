@@ -96,7 +96,7 @@ func (s *LocalSource) runOfflinePasses() error {
 			at, known := s.FinalObservation()
 			boundary := &ReplayPassBoundary{Pass: pass, Final: final, FinalObservation: at, FinalObservationKnown: known, result: make(chan error, 1)}
 			select {
-			case s.batches <- &PacketBatch{ReplayPassBoundary: boundary, SourceID: s.SourceID(), CaptureEpoch: s.CurrentCaptureEpoch(), HistoricalReplay: true}:
+			case s.batches <- &PacketBatch{ReplayPassBoundary: boundary, ReplayPass: s.CurrentReplayPass(), SourceID: s.SourceID(), CaptureEpoch: s.CurrentCaptureEpoch(), HistoricalReplay: true}:
 			case <-s.ctx.Done():
 				return s.ctx.Err()
 			}
@@ -157,6 +157,9 @@ func (s *LocalSource) rearmOfflinePass(next uint32) error {
 	s.captureCancel()
 	old.Close()
 	s.replacePacketBuffer(old, buffer)
+	// The old pass is fully joined. Publish only the pending ordinal here;
+	// successful activation commits it before any new record can be processed.
+	s.pendingReplayPass.Store(next)
 	s.mu.Lock()
 	err = s.startCaptureLocked(s.config.BPFFilter)
 	s.mu.Unlock()
@@ -177,6 +180,19 @@ func (s *LocalSource) rearmOfflinePass(next uint32) error {
 // downstream settlement. Live sources retain the empty legacy epoch.
 func (s *LocalSource) CurrentCaptureEpoch() string {
 	if epoch := s.captureEpoch.Load(); epoch != nil {
+		return *epoch
+	}
+	return ""
+}
+
+// CurrentReplayPass is stable through native EOF and downstream settlement.
+// Offline sources begin at one; live sources remain zero.
+func (s *LocalSource) CurrentReplayPass() uint32 { return s.currentReplayPass.Load() }
+
+// FirstCaptureEpoch is empty before successful activation and immutable after
+// the first pass, including when a later activation or settlement fails.
+func (s *LocalSource) FirstCaptureEpoch() string {
+	if epoch := s.firstCaptureEpoch.Load(); epoch != nil {
 		return *epoch
 	}
 	return ""

@@ -28,6 +28,39 @@ var ErrCallLifecycleIdentity = errors.New("call lifecycle identity unavailable")
 // while a committed per-call finalizer or external callback is still running.
 var ErrCaptureScopeUnsettled = errors.New("capture call scope finalization is not settled")
 
+// FinalizeCaptureScope retires residual admitted calls even when no analyzer
+// or writer produced an observation. Input for this scope must already be joined.
+func (r *CallLifecycleRegistry) FinalizeCaptureScope(scope string) error {
+	if r == nil {
+		return nil
+	}
+	if !validCallScope(scope) {
+		return errors.New("invalid capture call scope")
+	}
+	for {
+		r.mu.Lock()
+		id := ""
+		var generation uint64
+		for key, call := range r.active {
+			if candidate, _, ok := splitScopedCallKey(key); ok && candidate == scope {
+				id, generation = key, call.generation
+				break
+			}
+		}
+		r.mu.Unlock()
+		if id == "" {
+			return r.RequireCaptureScopeFinalizersJoined(scope)
+		}
+		result := r.FinalizeGeneration(id, generation, CallFinalizationCaptureEnd)
+		if result.Err != nil {
+			return result.Err
+		}
+		if !result.Finalized {
+			return ErrCaptureScopeUnsettled
+		}
+	}
+}
+
 // RequireCaptureScopeFinalizersJoined is a nonblocking settlement check. The
 // caller first joins input admission and finalizes its matching active calls.
 // Checking instead of waiting also permits a finalization callback to reenter a

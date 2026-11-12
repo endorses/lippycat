@@ -855,7 +855,7 @@ Tap packet and batch settings accept strict decimal integers: `tap.buffer_size`,
 | `tap.interfaces`               | list     | `["any"]` | Network interfaces to capture from.                                                                       |
 | `tap.offline.files` | list | `[]` | Ordered literal file paths; preserves duplicates. Flag `--read-file`, environment `LIPPYCAT_TAP_OFFLINE_FILES` (CSV). |
 | `tap.offline.pace` | boolean | `false` | Cancellable timestamp pacing for file input. Flag `--replay-pace`, environment `LIPPYCAT_TAP_OFFLINE_PACE`; enabled pacing requires files. |
-| `tap.offline.repeat_count` | integer | `1` | Total complete file-list passes, including the first; `1..4294967295`, files required. Flag `--replay-count`, environment `LIPPYCAT_TAP_OFFLINE_REPEAT_COUNT`; flags override environment, YAML and default. LI permits only one pass. |
+| `tap.offline.repeat_count` | integer | `1` | Total complete file-list passes, including the first; `1..4294967295`, files required. Flag `--replay-count`, environment `LIPPYCAT_TAP_OFFLINE_REPEAT_COUNT`; flags override environment, YAML and default. |
 | `tap.offline.max_packet_bytes` | integer | `1048576` | Captured packet bytes per record. File input required; see [tap reader limits](../part3-distributed/tap.md#ordered-file-input). |
 | `tap.offline.max_record_bytes` | integer | `16777216` | Decoded record bytes, including framing and metadata. File input required; see [tap reader limits](../part3-distributed/tap.md#ordered-file-input). |
 | `tap.offline.max_reader_bytes` | integer | `67108864` | Aggregate reader buffering and reserved workspace bytes. File input required; see [tap reader limits](../part3-distributed/tap.md#ordered-file-input). |

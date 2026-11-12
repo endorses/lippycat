@@ -214,7 +214,7 @@ func (m *SessionOutputManager) FinishCaptureScope(scope string) error {
 			}
 		}
 	}
-	result = errors.Join(result, m.lifecycle.RequireCaptureScopeFinalizersJoined(scope), writer.FinalizationError())
+	result = errors.Join(result, m.lifecycle.FinalizeCaptureScope(scope), writer.FinalizationError())
 	return result
 }
 

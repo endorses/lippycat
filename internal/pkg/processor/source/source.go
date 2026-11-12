@@ -57,6 +57,9 @@ type DNSProcessor interface {
 
 // PacketBatch contains a normalized batch of packets from a source.
 type PacketBatch struct {
+	// ReplayPass is local finite-pass identity, never a remote or wire claim.
+	// Zero denotes live/remote input; finite passes are one-based.
+	ReplayPass uint32
 	// ReplayPassBoundary is a local ordered control marker, never a packet batch.
 	ReplayPassBoundary  *ReplayPassBoundary
 	SignedCapturePolicy []byte

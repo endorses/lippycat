@@ -134,6 +134,7 @@ var _ li.FilterPusher = (*processorFilterPusher)(nil)
 // liStoragePreparation retains authenticated owners across New and Start.
 // Runtime globals are published only after the complete constructor succeeds.
 type liStoragePreparation struct {
+	captureCallbacks    liCaptureCallbacks
 	iriProfile          iriPolicyProfile
 	iriProfileError     error
 	sequencer           *x2x3.Sequencer
@@ -315,24 +316,25 @@ func (p *Processor) initLIRuntime() {
 	// media for an identity target is derived from the call's signalling.
 	liMediaDirection = li.NewMediaDirectionResolver(li.MediaDirectionConfig{})
 	if p.callLifecycle != nil {
-		if p.config.LIDeliveryX3SpoolDir != "" {
-			p.callLifecycle.SubscribeFinalizer(p.closePersistentLICall)
-		}
-		p.callLifecycle.Subscribe(func(event CallFinalizationEvent) {
-			if p.liStorage.correlation != nil {
-				p.liStorage.correlation.Finalize(event.CallID)
+		p.callLifecycle.SubscribeFinalizer(func(event CallFinalizationEvent) error {
+			if p.config.LIDeliveryX3SpoolDir != "" || p.isLIReplayCaptureKey(event.CallID) {
+				return p.closePersistentLICall(event)
 			}
-			if liDeliveryClient != nil && p.config.LIDeliveryX3SpoolDir == "" {
-				liDeliveryClient.CancelCall(event.CallID, event.Generation)
+			return nil
+		})
+		p.callLifecycle.Subscribe(func(event CallFinalizationEvent) {
+			p.finalizeLILogicalCall(event)
+			if liDeliveryClient != nil && p.config.LIDeliveryX3SpoolDir == "" && !p.isLIReplayCaptureKey(event.CallID) {
+				liDeliveryClient.CancelCall(p.liDeliveryCallKey(event.CallID), event.Generation)
 			}
 			liMediaDirection.ClearCall(event.CallID)
 			liPinnedCalls.Range(func(_, value any) bool {
 				value.(*sync.Map).Delete(event.CallID)
 				return true
 			})
-			if p.config.LIDeliveryX3SpoolDir == "" {
+			if p.config.LIDeliveryX3SpoolDir == "" && !p.isLIReplayCaptureKey(event.CallID) {
 				liReorderBuffers.Range(func(_, value any) bool {
-					discarded := value.(*delivery.ReorderBuffer).DiscardCall(event.CallID, event.Generation)
+					discarded := value.(*delivery.ReorderBuffer).DiscardCall(p.liDeliveryCallKey(event.CallID), event.Generation)
 					liX3BufferedDiscarded.Add(uint64(discarded)) // #nosec G115 -- bounded buffer count
 					return true
 				})
@@ -374,9 +376,9 @@ func (p *Processor) initLIRuntime() {
 		if deliverX3 && pkt.VoIPData != nil && !pkt.VoIPData.IsRTP && pkt.VoIPData.CallID != "" {
 			callsAny, _ := liPinnedCalls.LoadOrStore(task.XID, &sync.Map{})
 			calls := callsAny.(*sync.Map)
-			calls.LoadOrStore(pkt.VoIPData.CallID, struct{}{})
+			calls.LoadOrStore(liCaptureCallKey(pkt, nil), struct{}{})
 			if pkt.VoIPData.Method == "BYE" || pkt.VoIPData.Method == "CANCEL" {
-				calls.Delete(pkt.VoIPData.CallID)
+				calls.Delete(liCaptureCallKey(pkt, nil))
 			}
 		}
 
@@ -384,7 +386,7 @@ func (p *Processor) initLIRuntime() {
 		// gating: X3-only tasks deliver no IRI but their media still needs a
 		// direction, which only the signalling can supply.
 		if len(task.Targets) == 1 && pkt.VoIPData != nil && !pkt.VoIPData.IsRTP {
-			liMediaDirection.ObserveSIP(task.XID, task.Targets[0], pkt)
+			liMediaDirection.ObserveSIPForCapture(task.XID, task.Targets[0], pkt, liCaptureCallKey(pkt, nil))
 		}
 
 		// Encode and deliver X2 (IRI - signaling) for SIP packets
@@ -421,7 +423,7 @@ func (p *Processor) initLIRuntime() {
 						logger.Warn("X2 matched target encoding failed", "error", err)
 						return
 					}
-					pdu.Header.PayloadDirection = liMediaDirection.PayloadDirection(task.XID, task.Targets[0], pkt)
+					pdu.Header.PayloadDirection = liMediaDirection.PayloadDirectionForCapture(task.XID, task.Targets[0], pkt, liCaptureCallKey(pkt, nil))
 				}
 				data, err := pdu.MarshalBinary()
 				if err != nil {
@@ -466,7 +468,7 @@ func (p *Processor) initLIRuntime() {
 			}
 			defer taskAdmission.Release()
 
-			callID := pkt.VoIPData.CallID
+			callID := liCaptureCallKey(pkt, nil)
 			var admission *CallAdmission
 			ownsAdmission := false
 			if callID != "" && p.callLifecycle != nil {
@@ -507,7 +509,7 @@ func (p *Processor) initLIRuntime() {
 					logger.Warn("X3 matched target encoding failed", "error", err)
 					return
 				}
-				pdu.Header.PayloadDirection = liMediaDirection.PayloadDirection(task.XID, task.Targets[0], pkt)
+				pdu.Header.PayloadDirection = liMediaDirection.PayloadDirectionForCapture(task.XID, task.Targets[0], pkt, liCaptureCallKey(pkt, nil))
 			}
 			data, err := pdu.MarshalBinary()
 			if err != nil {
@@ -543,11 +545,52 @@ func (p *Processor) initLIRuntime() {
 			if !ok {
 				return
 			}
-			if err := p.liStorage.correlation.ResolveAsync(p.ctx, snapshot.packet, identities, snapshot.bytes, func(decision li.CallCorrelationDecision) {
+
+			releaseCapture, err := p.admitLICaptureCallback(snapshot.packet)
+			if err != nil {
+				if snapshot.replayAdmission != nil {
+					snapshot.replayAdmission.Release()
+				}
+				p.recordReplayPassFailure(err)
+				return
+			}
+			var callbackMu sync.Mutex
+			var releaseOnce sync.Once
+			done := func() {
+				releaseOnce.Do(func() {
+					if snapshot.replayAdmission != nil {
+						snapshot.replayAdmission.Release()
+					}
+					releaseCapture()
+				})
+			}
+			// Correlator cancellation may discard a queued callback entirely. Join its
+			// original admission here too, without racing an already running callback.
+			stopCancel := context.AfterFunc(p.ctx, func() {
+				callbackMu.Lock()
+				defer callbackMu.Unlock()
+				done()
+			})
+			deliver := func(decision li.CallCorrelationDecision) {
+				callbackMu.Lock()
+				defer callbackMu.Unlock()
+				defer done()
+				defer stopCancel()
 				p.deliverLICorrelationSnapshot(snapshot, decision, processPacket)
-			}); err != nil {
-				// Correlator counters retain aggregate bounded-queue rejection;
-				// never expose packet identities or key material in diagnostics.
+			}
+			if snapshot.packet.ReplayPass > 1 {
+				err = p.liStorage.correlation.ResolveReplayObservationAsync(p.ctx, snapshot.packet, snapshot.bytes, deliver)
+			} else {
+				err = p.liStorage.correlation.ResolveAsync(p.ctx, snapshot.packet, identities, snapshot.bytes, deliver)
+			}
+			if err != nil {
+				stopCancel()
+				callbackMu.Lock()
+				done()
+				callbackMu.Unlock()
+				if snapshot.packet.ReplayPass != 0 {
+					p.recordReplayPassFailure(err)
+				}
 				logger.Debug("LI correlation packet handoff rejected")
 			}
 		})
@@ -1068,7 +1111,7 @@ func (p *Processor) processLIPacketWithCaptureOrigin(pkt *types.PacketDisplay, d
 	// filter, so account and reject terminal media before task lookup. The packet
 	// callback performs the admission that covers encoding for live calls.
 	if admission == nil && pkt != nil && pkt.VoIPData != nil && pkt.VoIPData.IsRTP && pkt.VoIPData.CallID != "" && p.callLifecycle != nil {
-		probeAdmission, err := p.callLifecycle.Admit(pkt.VoIPData.CallID)
+		probeAdmission, err := p.callLifecycle.Admit(liCaptureCallKey(pkt, admission))
 		if err != nil {
 			recordLateX3Suppression(pkt.VoIPData.CallID, 0, "pipeline_admission")
 			return

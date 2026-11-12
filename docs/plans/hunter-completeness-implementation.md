@@ -937,7 +937,7 @@ Primary modules: [hunter source manager](../../internal/pkg/hunter/capture/manag
 - [x] Give the hunter capture manager an internal finite file-source owner with preflight readiness, stable per-generation completion/result snapshots, input-only queue closure after source join and explicit refusal of implicit file rewind; keep command/config exposure pending full downstream drain integration.
 - [x] Give local capture an internal finite file-source path with ordered ingress, cancellable batch backpressure, replay provenance, exact local capture timestamps and source-to-processor normal/error completion after accepted batch drain; retain command exposure and remaining protocol/time-domain qualification as open work.
 - [x] Integrate internal reliable-packet hunter file ownership with initial policy readiness, source and protocol joins, final producer sealing, verified custody and confirmed-loss completion; preserve accepted-prefix delivery on reader failure and refuse active policy replacement before mutation, with command and remaining output-profile qualification still open.
-- [ ] Expose reader budgets and reconcile these proposed configurable defaults with shared-reader constraints: packet 1 MiB, decoded record 16 MiB, producer reader buffering 64 MiB, task-owned temporary storage 1 GiB, 1,024 file arguments and 4,096 aggregate active interface descriptors. Enforce checked `max_packet_bytes + 16 <= max_record_bytes <= max_reader_bytes`; these are operational limits, not performance gates.
+- [x] Expose reader budgets and reconcile these proposed configurable defaults with shared-reader constraints: packet 1 MiB, decoded record 16 MiB, producer reader buffering 64 MiB, task-owned temporary storage 1 GiB, 1,024 file arguments and 4,096 aggregate active interface descriptors. Enforce checked `max_packet_bytes + 16 <= max_record_bytes <= max_reader_bytes`; these are operational limits, not performance gates.
 - [x] Validate lengths, alignment, interfaces, endianness, timestamp resolution/offset/overflow, compressed trailers and concatenated members before accepting affected records.
 - [x] Select bounded PCAP/PCAPNG parsers after exactly one outer gzip layer for direct and registry-backed inputs; qualify concatenated stream members, checksum/size/trailer failures, trailing garbage, nested-compression rejection and indexed cleanup without a partial base.
 - [x] Validate classic PCAP fractional timestamp ranges, checked PCAPNG tick/offset conversion and nonzero interface snaplen before accepting records; preserve valid wide seconds/nanoseconds timestamps and prior streaming records on later input failure. File snaplen must not trigger whole-file allocation.
@@ -10241,3 +10241,50 @@ three repetitions. This qualification covers repeated local tap. Single-pass
 mixed-live isolation, central raw-hunter pass ownership and complete wide/untimed
 wire provenance remain open, so the broad clock/replay rows remain unchecked.
 Task totals remain 204 checked and 117 open.
+
+
+### Configured native reader budgets and accepted-prefix output
+
+Hunter and tap expose the six offline reader limits through strict unsigned
+CLI/environment/YAML resolution. Defaults are 1 MiB captured packet, 16 MiB
+decoded record, 64 MiB aggregate reader buffering, 1 GiB task-owned temporary
+storage, 1,024 sequential arguments and 4,096 active interface descriptors.
+Explicit settings require files, including default-valued overrides. Native
+configuration owners apply and clone these defaults before resource construction;
+invalid values, arithmetic, relationships and workspace sizes fail early.
+
+The existing 64-source concurrent merge bound remains separate from sequential
+argument count. One operation shares buffering and interface reservations across
+preflight/execution/readers. Readers pre-reserve conservative overlapping block,
+packet, gzip/bufio/option and descriptor workspace. PCAPNG retained section,
+interface and replaceable statistics metadata is charged before library
+allocation and released at its actual consumption boundary. Exact optional
+interface-table capacity avoids unaccounted append growth; the vendored reader
+uses its existing Go language baseline. No dependency version changes.
+
+Indexed/backing consumers reuse the existing Storage memory ledger; a broader
+storage disk allowance is rejected instead of inventing another temporary
+allowance. Native source-order gzip streaming creates no temporary files.
+Limit faults preserve accepted prefix delivery, and failed cleanup retains its
+reservation until retry succeeds. Tests cover aggregate sibling pressure,
+metadata-heavy admission, section/statistics replacement, format/GZIP limits,
+cancellation/cleanup, immutable owner configuration, and real 65/1,024-argument
+source-order decoding from command-projected settings.
+
+Independent clock review also found a per-call output ordering issue: later
+records could expire a call while earlier accepted records still awaited the
+batch's writer stage. Replay-scoped non-LI per-call output now admits and writes
+each accepted record before the next observation advances expiry. Later output
+skips those attempts. A regression verifies exact original SIP bytes/timestamps,
+one close callback and rejection of later expired media; disabling early writes
+reproduces the failure. Ordinary/live/LI ordering is unchanged by this fix.
+
+Full capture/offline and vendored pcapgo race suites pass, along with repeated
+focused resource, owner, command and clock/output regressions. Every protocol's
+CLI/environment/YAML projection, strict preflight and reviewed help contracts are
+covered. `make test build-matrix verify-no-li` passes; focused regressions cover
+the subsequent output-order correction. English/Catalan/German manual checks and
+build pass with all 6,425 current messages translated per catalog; rendered
+checks cover twelve pages at desktop/mobile sizes. Generated book/browser state
+is cleaned. Reader-budget work is checked; totals are 205 checked and 116 open.
+The broader replay identity/clock/output-profile and cleanup rows remain open.

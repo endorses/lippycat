@@ -31,6 +31,7 @@ type offlinePacketReader interface {
 	ReadPacketData() ([]byte, gopacket.CaptureInfo, error)
 }
 type offlineCursor struct {
+	readerReservation *offlineReaderReservation
 	inputGuard        *offlineInputGuard
 	sourceScope       observationscope.Scope
 	preserveFragments bool // Finite source runner mirrors live capture's fragment policy.
@@ -74,6 +75,23 @@ func newOfflineCursor(ctx context.Context, dev pcaptypes.PcapInterface, filter s
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	var readerClaim *offlineReaderReservation
+	if b := offlineReaderBudgetFromContext(ctx); b != nil {
+		baseline, e := b.limits.workspaceBytes()
+		if e != nil {
+			return nil, e
+		}
+		readerClaim, e = reserveOfflineReader(ctx, baseline)
+		if e != nil {
+			return nil, e
+		}
+	}
+	claimTransferred := false
+	defer func() {
+		if !claimTransferred {
+			err = errors.Join(err, readerClaim.Close())
+		}
+	}()
 	espConfig := offlineESPConfigFromContext(ctx)
 	if err := espConfig.Validate(); err != nil {
 		return nil, newStartupError("", "configure offline ESP normalization", err, "invalid ESP configuration")
@@ -90,7 +108,8 @@ func newOfflineCursor(ctx context.Context, dev pcaptypes.PcapInterface, filter s
 	if err != nil {
 		return nil, err
 	}
-	c := &offlineCursor{espConfig: espConfig, path: dev.Name(), sourceIndex: sourceIndex, ip4: ipv4Defrag, ip6: v6}
+	c := &offlineCursor{readerReservation: readerClaim, espConfig: espConfig, path: dev.Name(), sourceIndex: sourceIndex, ip4: ipv4Defrag, ip6: v6}
+	claimTransferred = true
 	defer func() {
 		if err != nil {
 			if report, ok := ctx.Value(offlineRuntimeErrorKey{}).(func(error)); ok {
@@ -164,9 +183,13 @@ func newOfflineCursor(ctx context.Context, dev pcaptypes.PcapInterface, filter s
 		}
 	}
 	if string(magic) == "\x0a\x0d\x0d\x0a" {
-		framing := &checkedNGReader{reader: br, ctx: ctx, interfaceBudget: offlineInterfaceBudgetFromContext(ctx)}
+		framing := &checkedNGReader{reader: br, ctx: ctx, interfaceBudget: offlineInterfaceBudgetFromContext(ctx), readerBudget: offlineReaderBudgetFromContext(ctx)}
 		c.ngFraming = framing
-		r, e := pcapgo.NewNgReader(framing, pcapgo.NgReaderOptions{WantMixedLinkType: true})
+		ngOptions := pcapgo.NgReaderOptions{WantMixedLinkType: true}
+		if framing.readerBudget != nil {
+			ngOptions.InterfaceCapacity = int(framing.readerBudget.limits.MaxInterfaces)
+		}
+		r, e := pcapgo.NewNgReader(framing, ngOptions)
 		if e != nil {
 			return nil, fmt.Errorf("read PCAPNG header: %w", e)
 		}
@@ -191,6 +214,11 @@ func newOfflineCursor(ctx context.Context, dev pcaptypes.PcapInterface, filter s
 		r, e := newOfflinePCAPReader(br)
 		if e != nil {
 			return nil, fmt.Errorf("read PCAP header: %w", e)
+		}
+		if b := offlineReaderBudgetFromContext(ctx); b != nil {
+			r.maxPacketBytes = b.limits.MaxPacketBytes
+			r.maxRecordBytes = b.limits.MaxRecordBytes
+			r.snaplen = min(r.context.Snaplen, uint32(b.limits.MaxPacketBytes))
 		}
 		c.reader, c.linkType = r, r.LinkType()
 	}
@@ -255,8 +283,11 @@ func (c *offlineCursor) Close() error {
 		return nil
 	}
 	c.closed = true
+	c.reader = nil
+	var metadataErr error
 	if c.ngFraming != nil {
 		c.ngFraming.releaseInterfaces()
+		metadataErr = c.ngFraming.releaseReaderMetadata()
 		c.ngFraming = nil
 	}
 	c.ip4 = nil
@@ -272,10 +303,11 @@ func (c *offlineCursor) Close() error {
 	c.fragCache = nil
 	c.reader = nil
 	c.bpf = nil
-	var err error
+	err := metadataErr
 	if c.decompressor != nil {
-		err = c.decompressor.Close()
-		if err == nil {
+		closeErr := c.decompressor.Close()
+		err = errors.Join(err, closeErr)
+		if closeErr == nil {
 			c.decompressor = nil
 		}
 	}
@@ -285,6 +317,10 @@ func (c *offlineCursor) Close() error {
 		if closeErr == nil {
 			c.closer = nil
 		}
+	}
+	if c.closer == nil && c.decompressor == nil {
+		err = errors.Join(err, c.readerReservation.Close())
+		c.readerReservation = nil
 	}
 	return err
 }
@@ -352,8 +388,12 @@ func (c *offlineCursor) next(ctx context.Context, decoder *offlinePacketDecoder)
 				if c.ip6 != nil {
 					c.ip6.Close()
 				}
+				c.reader = nil
 				if c.ngFraming != nil {
 					c.ngFraming.releaseInterfaces()
+					if cleanupErr := c.ngFraming.releaseReaderMetadata(); cleanupErr != nil {
+						return PacketInfo{}, cleanupErr
+					}
 					c.ngFraming = nil
 				}
 				c.reader, c.readerEOF = nil, true
@@ -638,7 +678,11 @@ func (c *offlineCursor) selectBPF(link layers.LinkType) error {
 	if err != nil {
 		return err
 	}
-	filter, err := pcap.NewBPF(native, offlineMaxPacketBytes, c.filter)
+	snaplen := offlineMaxPacketBytes
+	if c.readerReservation != nil {
+		snaplen = int(c.readerReservation.budget.limits.MaxPacketBytes)
+	}
+	filter, err := pcap.NewBPF(native, snaplen, c.filter)
 	if err != nil {
 		return fmt.Errorf("compile BPF %q for link type %d: %w", c.filter, link, err)
 	}

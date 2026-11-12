@@ -19,7 +19,12 @@ func ValidateOfflineSourceFilters(ctx context.Context, paths []string, expressio
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if len(paths) == 0 || len(paths) > MaxOfflineSources {
+	var limitsErr error
+	ctx, limitsErr = withOfflineReaderOptions(ctx, options)
+	if limitsErr != nil {
+		return limitsErr
+	}
+	if len(paths) == 0 || uint64(len(paths)) > uint64(offlineFileLimitFromContext(ctx)) {
 		return errors.New("invalid offline capture source count")
 	}
 	options = options.Clone()

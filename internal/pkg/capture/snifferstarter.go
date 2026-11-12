@@ -190,7 +190,7 @@ func runOfflineOrderedStream(ctx context.Context, devices []pcaptypes.PcapInterf
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if len(devices) > MaxOfflineSources {
+	if len(devices) > MaxOfflineSources || uint64(len(devices)) > uint64(offlineFileLimitFromContext(ctx)) {
 		return fmt.Errorf("offline capture supports at most %d sources (got %d); use fewer input files", MaxOfflineSources, len(devices))
 	}
 	parentCtx := ctx

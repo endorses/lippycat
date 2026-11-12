@@ -6,12 +6,19 @@ import (
 	"fmt"
 
 	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/captureconfig"
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
 	"github.com/endorses/lippycat/internal/pkg/processor"
 	"github.com/endorses/lippycat/internal/pkg/processor/source"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )
+
+var tapOfflineReaderSettings = captureconfig.OfflineReaderSettings{Prefix: "tap.offline", EnvironmentPrefix: "LIPPYCAT_TAP_OFFLINE"}
+
+func resolveTapOfflineSource() ([]string, *capture.OfflineReaderLimits, error) {
+	return tapOfflineReaderSettings.ResolveFiles(viper.GetViper(), filterStoreFlags, tapOfflineSettings)
+}
 
 var tapOfflinePaceSetting = cmdutil.BoolSetting{Key: "tap.offline.pace", Flag: "replay-pace", Environment: "LIPPYCAT_TAP_OFFLINE_PACE"}
 
@@ -23,7 +30,7 @@ func resolveTapOfflinePasses(files []string) (*uint32, error) {
 
 var tapOfflineSettings = cmdutil.OfflineSourceSettings{
 	Files:    cmdutil.StringListSetting{Key: "tap.offline.files", Flag: "read-file", Environment: "LIPPYCAT_TAP_OFFLINE_FILES"},
-	MaxFiles: capture.MaxOfflineSources,
+	MaxFiles: int(capture.DefaultOfflineMaxFiles),
 	Options: []cmdutil.SourceSetting{
 		{Key: tapOfflinePaceSetting.Key, Flag: tapOfflinePaceSetting.Flag, Environment: tapOfflinePaceSetting.Environment},
 		{Key: tapOfflinePassesSetting.Key, Flag: tapOfflinePassesSetting.Flag, Environment: tapOfflinePassesSetting.Environment},
@@ -41,7 +48,7 @@ var tapOfflineSettings = cmdutil.OfflineSourceSettings{
 // Validate before debugging, protocol setup, or a kernel admission session can
 // create resources. The runtime repeats this check for direct builder callers.
 func validateTapOfflineCommand(cmd *cobra.Command) error {
-	files, err := tapOfflineSettings.Resolve(viper.GetViper(), filterStoreFlags)
+	files, _, err := resolveTapOfflineSource()
 	if err != nil {
 		return err
 	}

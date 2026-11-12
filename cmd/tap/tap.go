@@ -109,7 +109,7 @@ Examples:
 		if _, err := resolveTapGPUConfig(protocol); err != nil {
 			return err
 		}
-		files, err := tapOfflineSettings.Resolve(viper.GetViper(), filterStoreFlags)
+		files, _, err := resolveTapOfflineSource()
 		if err != nil {
 			return err
 		}
@@ -267,6 +267,7 @@ func init() {
 	TapCmd.PersistentFlags().StringVarP(&bpfFilter, "filter", "f", "", "BPF filter expression")
 	TapCmd.PersistentFlags().BoolVarP(&promiscuous, "promisc", "p", false, "Enable promiscuous mode")
 	TapCmd.PersistentFlags().Bool("replay-pace", false, "Pace offline replay by capture timestamp gaps (cancellable; requires --read-file)")
+	tapOfflineReaderSettings.RegisterFlags(TapCmd.PersistentFlags())
 	var replayCount uint64
 	cmdutil.RegisterUint64CountFlag(TapCmd.PersistentFlags(), &replayCount, tapOfflinePassesSetting, "", "Total finite source-order file passes (positive integer; requires --read-file)")
 	cmdutil.WrapBoolFlag(TapCmd.PersistentFlags().Lookup("replay-pace"), tapOfflinePaceSetting)

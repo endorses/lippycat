@@ -89,6 +89,12 @@ Used by `sniff`, `hunt`, and `tap` for packet capture configuration.
 | `--read-file` | | string array | `[]` | Hunt/tap ordered file input; repeat once per literal path |
 | `--replay-pace` | | boolean | `false` | Hunt/tap cancellable timestamp pacing; requires file input |
 | `--replay-count` | | integer | `1` | Total hunt/tap file-list passes, including the first; `1..4294967295`, requires file input; tap LI permits only one pass |
+| `--replay-max-packet-bytes` | | integer | `1048576` | Captured packet bytes per record. File input required. |
+| `--replay-max-record-bytes` | | integer | `16777216` | Decoded record bytes, including framing and metadata. File input required. |
+| `--replay-max-reader-bytes` | | integer | `67108864` | Aggregate reader buffering and reserved workspace bytes. File input required. |
+| `--replay-max-temp-bytes` | | integer | `1073741824` | Task-owned temporary storage bytes; streaming does not force spooling. File input required. |
+| `--replay-max-files` | | integer | `1024` | Sequential file arguments; duplicate paths count separately. File input required. |
+| `--replay-max-interfaces` | | integer | `4096` | Aggregate active interface descriptors across open readers. File input required. |
 | `--filter`                    | `-f`  | string |            | BPF filter expression (see [Appendix C](bpf-reference.md)) |
 | `--promisc` / `--promiscuous` | `-p`  | bool   | `false`    | Enable promiscuous mode                                    |
 | `--pcap-buffer-size`          |       | int    | `16777216` | PCAP kernel buffer size in bytes (16 MB)                   |

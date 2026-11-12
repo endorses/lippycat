@@ -16,6 +16,11 @@ import (
 // cannot distinguish that API from a same-valued programmatic override.
 type SourceSetting struct{ Key, Flag, Environment string }
 
+// IsExplicit reports whether a source setting was supplied rather than omitted.
+func (s SourceSetting) IsExplicit(v *viper.Viper, flags *pflag.FlagSet) bool {
+	return sourceSettingExplicit(v, flags, s)
+}
+
 // OfflineSourceSettings selects one finite argument-order file pass. MaxFiles
 // is the caller's existing source-count bound; zero leaves that check to its
 // owner. Files uses a StringArray flag for literal repeated CLI paths and the

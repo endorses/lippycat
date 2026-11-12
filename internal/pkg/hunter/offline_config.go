@@ -13,6 +13,20 @@ import (
 // Validate finite source selection before constructing stores or live backends.
 // Header/link-specific BPF preflight belongs to the owned capture activation.
 func normalizeOfflineHunterConfig(config Config) (Config, error) {
+	if len(config.OfflineFiles) > 0 && config.OfflineReaderLimits == nil {
+		limits := capture.DefaultOfflineReaderLimits()
+		config.OfflineReaderLimits = &limits
+	}
+	if config.OfflineReaderLimits != nil {
+		if len(config.OfflineFiles) == 0 {
+			return Config{}, errors.New("offline reader limits require offline files")
+		}
+		limits, err := config.OfflineReaderLimits.Resolve()
+		if err != nil {
+			return Config{}, fmt.Errorf("offline reader limits: %w", err)
+		}
+		config.OfflineReaderLimits = &limits
+	}
 	if config.OfflinePasses != nil {
 		if *config.OfflinePasses == 0 || len(config.OfflineFiles) == 0 {
 			return Config{}, errors.New("finite pass count requires offline files and a positive count")
@@ -33,8 +47,12 @@ func normalizeOfflineHunterConfig(config Config) (Config, error) {
 	if config.Snaplen != 0 || config.Promiscuous != nil || config.MediaAdmission != nil {
 		return Config{}, errors.New("offline files do not support live capture options")
 	}
-	if len(config.OfflineFiles) > capture.MaxOfflineSources {
-		return Config{}, fmt.Errorf("offline capture supports at most %d sources", capture.MaxOfflineSources)
+	maxFiles, err := capture.OfflineSourceArgumentLimit(config.OfflineReaderLimits)
+	if err != nil {
+		return Config{}, err
+	}
+	if uint64(len(config.OfflineFiles)) > uint64(maxFiles) {
+		return Config{}, fmt.Errorf("offline capture supports at most %d sources", maxFiles)
 	}
 	if config.EventFallbackToPackets {
 		return Config{}, errors.New("finite hunter input does not support event fallback")

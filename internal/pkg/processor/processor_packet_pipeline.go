@@ -31,6 +31,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/endorses/lippycat/api/gen/data"
@@ -265,6 +266,24 @@ func (p *Processor) processBatch(batch *source.PacketBatch) {
 	for index := range voipAllowed {
 		voipAllowed[index] = !batch.Envelopes[index].CallLifecycleRejected
 	}
+	// Replay clocks may finalize a call at the next record. Transfer each
+	// accepted record to its writer before exposing that later clock value.
+	// LI replay is rejected at configuration time; its admission ordering stays
+	// on the existing path below.
+	earlyCallWrites := make([]bool, len(packets))
+	writeReplayCallPacket := func(index int) {
+		if !strings.HasPrefix(callScope, "replay/") || p.isLIEnabled() || p.sessionOutputManager == nil || !voipAllowed[index] {
+			return
+		}
+		packet := callPackets[index]
+		if packet.Metadata == nil || packet.Metadata.Sip == nil || packet.Metadata.Sip.CallId == "" || len(packet.Data) == 0 {
+			return
+		}
+		earlyCallWrites[index] = true
+		if err := p.writeConsumerSessionPacket(batch, index, packet, nil); err != nil && !errors.Is(err, errSessionOutputClosed) && !IsCallFinalized(err) {
+			logger.Warn("Failed to write packet to call PCAP", "call_id", packets[index].Metadata.Sip.CallId, "error", err)
+		}
+	}
 	if p.callAggregator != nil {
 		for index, packet := range callPackets {
 			p.advanceCallAnalysisObservation(batch, index)
@@ -278,6 +297,7 @@ func (p *Processor) processBatch(batch *source.PacketBatch) {
 					claim, include = p.beginPacketConsumer(batch, index, "analysis/calls/"+packet.Metadata.Sip.CallId)
 					if !include {
 						voipAllowed[index] = p.duplicateCallPacketAllowed(packet)
+						writeReplayCallPacket(index)
 						continue
 					}
 				}
@@ -292,6 +312,7 @@ func (p *Processor) processBatch(batch *source.PacketBatch) {
 				}
 				finishPacketConsumer(claim, voipAllowed[index])
 			}
+			writeReplayCallPacket(index)
 		}
 	}
 
@@ -426,7 +447,7 @@ func (p *Processor) processBatch(batch *source.PacketBatch) {
 	// Writes separate SIP and RTP files for each call
 	if p.sessionOutputManager != nil {
 		for index, packet := range packets {
-			if !voipAllowed[index] {
+			if !voipAllowed[index] || earlyCallWrites[index] {
 				continue
 			}
 			// Check if packet has SIP metadata with call-id

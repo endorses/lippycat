@@ -22,15 +22,16 @@ type offlinePacketLocation struct {
 }
 
 type offlinePCAPReader struct {
-	reader   io.Reader
-	order    binary.ByteOrder
-	factor   uint32
-	snaplen  uint32
-	linkType layers.LinkType
-	offset   int64
-	ordinal  uint64
-	location offlinePacketLocation
-	context  offline.CaptureContext
+	maxPacketBytes, maxRecordBytes uint64
+	reader                         io.Reader
+	order                          binary.ByteOrder
+	factor                         uint32
+	snaplen                        uint32
+	linkType                       layers.LinkType
+	offset                         int64
+	ordinal                        uint64
+	location                       offlinePacketLocation
+	context                        offline.CaptureContext
 }
 
 func newOfflinePCAPReader(reader io.Reader) (*offlinePCAPReader, error) {
@@ -98,6 +99,12 @@ func (r *offlinePCAPReader) readPacketDataInto(scratch []byte) ([]byte, gopacket
 	caplen, original := r.order.Uint32(header[8:12]), r.order.Uint32(header[12:16])
 	if uint64(caplen) > uint64(math.MaxInt) || uint64(original) > uint64(math.MaxInt) {
 		return nil, ci, fmt.Errorf("PCAP packet lengths exceed addressable memory")
+	}
+	if r.maxPacketBytes != 0 && uint64(caplen) > r.maxPacketBytes {
+		return nil, ci, fmt.Errorf("PCAP packet exceeds max_packet_bytes (%d)", r.maxPacketBytes)
+	}
+	if r.maxRecordBytes != 0 && uint64(caplen)+16 > r.maxRecordBytes {
+		return nil, ci, fmt.Errorf("PCAP record exceeds max_record_bytes (%d)", r.maxRecordBytes)
 	}
 	ci.CaptureLength = int(caplen)
 	ci.Length = int(original)

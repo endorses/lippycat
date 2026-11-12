@@ -18,7 +18,7 @@ import (
 
 func TestOfflineManagerInvalidConfigurationBeforeBuffer(t *testing.T) {
 	path := startupCapturePath(t, 0)
-	many := make([]string, corecapture.MaxOfflineSources+1)
+	many := make([]string, corecapture.DefaultOfflineMaxFiles+1)
 	for i := range many {
 		many[i] = path
 	}

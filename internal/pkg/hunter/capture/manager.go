@@ -92,6 +92,7 @@ type Config struct {
 	CaptureInterfaces     func() []pcaptypes.PcapInterface
 	RADIUSPorts           []uint16
 	OfflinePace           bool
+	OfflineReaderLimits   *capture.OfflineReaderLimits
 	OfflineFiles          []string // One finite argument-order pass; requires HunterID.
 	Interfaces            []string // Network interfaces to capture on
 	BaseFilter            string   // Base BPF filter
@@ -107,11 +108,15 @@ type Config struct {
 
 // New creates a new capture manager
 func New(config Config, mainCtx context.Context) *Manager {
+	if len(config.OfflineFiles) > 0 && config.OfflineReaderLimits == nil {
+		limits := capture.DefaultOfflineReaderLimits()
+		config.OfflineReaderLimits = &limits
+	}
 	if config.CapturePayloadBytes == 0 {
 		config.CapturePayloadBytes = capture.DefaultInputPayloadBytes
 	}
 	m := &Manager{
-		captureOptions:        (capture.CaptureOptions{OfflinePace: config.OfflinePace, OnOriginalRecord: config.OnOriginalRecord, SourceNodeID: config.HunterID, Snaplen: config.Snaplen, Promiscuous: config.Promiscuous, ReadTimeoutMS: config.ReadTimeoutMS, ESPConfig: config.ESPConfig, ReassembleIPFragments: config.ReassembleIPFragments, IPv4Defrag: config.IPv4Defrag, IPv6Defrag: config.IPv6Defrag, FilterInstaller: config.FilterInstaller}).Clone(),
+		captureOptions:        (capture.CaptureOptions{OfflineReaderLimits: config.OfflineReaderLimits, OfflinePace: config.OfflinePace, OnOriginalRecord: config.OnOriginalRecord, SourceNodeID: config.HunterID, Snaplen: config.Snaplen, Promiscuous: config.Promiscuous, ReadTimeoutMS: config.ReadTimeoutMS, ESPConfig: config.ESPConfig, ReassembleIPFragments: config.ReassembleIPFragments, IPv4Defrag: config.IPv4Defrag, IPv6Defrag: config.IPv6Defrag, FilterInstaller: config.FilterInstaller}).Clone(),
 		captureInterfaces:     config.CaptureInterfaces,
 		onTerminalError:       config.OnTerminalError,
 		hunterID:              config.HunterID,
@@ -998,6 +1003,9 @@ func (m *Manager) setGenerationResult(g *captureGeneration, err error) {
 }
 
 func (m *Manager) validateOfflineConfig() error {
+	if m.captureOptions.OfflineReaderLimits != nil && len(m.offlineFiles) == 0 {
+		return errors.New("offline reader limits require offline files")
+	}
 	if m.captureOptions.OfflinePace && len(m.offlineFiles) == 0 {
 		return errors.New("timestamp pacing requires offline files")
 	}
@@ -1024,8 +1032,12 @@ func (m *Manager) validateOfflineConfig() error {
 	if len(m.interfaces) > 0 || m.captureInterfaces != nil {
 		return errors.New("offline files conflict with live capture sources")
 	}
-	if len(m.offlineFiles) > capture.MaxOfflineSources {
-		return fmt.Errorf("offline capture supports at most %d sources", capture.MaxOfflineSources)
+	maxFiles, err := capture.OfflineSourceArgumentLimit(m.captureOptions.OfflineReaderLimits)
+	if err != nil {
+		return err
+	}
+	if uint64(len(m.offlineFiles)) > uint64(maxFiles) {
+		return fmt.Errorf("offline capture supports at most %d sources", maxFiles)
 	}
 	if m.captureOptions.Snaplen != 0 || m.captureOptions.Promiscuous != nil || m.captureOptions.FilterInstaller != nil {
 		return errors.New("offline files do not support live capture options")

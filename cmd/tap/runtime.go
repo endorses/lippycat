@@ -304,10 +304,11 @@ func tapSourceConfigChecked(config processor.Config, effectiveBPF string, protoc
 	if err != nil {
 		return source.LocalSourceConfig{}, err
 	}
-	files, err := tapOfflineSettings.Resolve(viper.GetViper(), filterStoreFlags)
+	files, limits, err := resolveTapOfflineSource()
 	if err != nil {
 		return source.LocalSourceConfig{}, err
 	}
+	sourceConfig.OfflineReaderLimits = limits
 	sourceConfig.OfflinePasses, err = resolveTapOfflinePasses(files)
 	if err != nil {
 		return source.LocalSourceConfig{}, err

@@ -294,8 +294,12 @@ func PrepareOfflineLocatorStream(ctx context.Context, devices []pcaptypes.PcapIn
 	if storage == nil {
 		return nil, errors.New("offline locator ordering requires storage")
 	}
-	if len(devices) > MaxOfflineSources {
+	if len(devices) > MaxOfflineSources || uint64(len(devices)) > uint64(offlineFileLimitFromContext(ctx)) {
 		return nil, fmt.Errorf("offline capture supports at most %d sources", MaxOfflineSources)
+	}
+	ctx, err = withOfflineReaderStorage(ctx, storage)
+	if err != nil {
+		return nil, err
 	}
 	ctx, err = withOfflineIPv6Pool(ctx)
 	if err != nil {

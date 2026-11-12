@@ -698,6 +698,7 @@ func (pb *PacketBuffer) CloseInputs() {
 // preserves original fragments so validation and packet sinks see captured bytes.
 // Dedicated VoIP capture opts into reassembly for SIP messages exceeding the MTU.
 type CaptureOptions struct {
+	OfflineReaderLimits *OfflineReaderLimits
 	// OfflinePace optionally waits for effective timestamp gaps in finite source-order replay.
 	// The default is unpaced; it never advances a consumer observation clock.
 	OfflinePace bool

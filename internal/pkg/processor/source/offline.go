@@ -86,8 +86,12 @@ func (s *LocalSource) validateOfflineConfig() error {
 	if len(s.config.Interfaces) > 0 || s.config.CaptureInterfaces != nil || s.config.FilterInstaller != nil || s.config.Snaplen != 0 {
 		return errors.New("offline files cannot be combined with live interfaces or live capture options")
 	}
-	if len(s.config.OfflineFiles) > capture.MaxOfflineSources {
-		return fmt.Errorf("offline capture supports at most %d sources", capture.MaxOfflineSources)
+	maxFiles, err := capture.OfflineSourceArgumentLimit(s.config.OfflineReaderLimits)
+	if err != nil {
+		return err
+	}
+	if uint64(len(s.config.OfflineFiles)) > uint64(maxFiles) {
+		return fmt.Errorf("offline capture supports at most %d sources", maxFiles)
 	}
 	for _, path := range s.config.OfflineFiles {
 		if path == "" {
@@ -152,6 +156,7 @@ func (s *LocalSource) captureOfflinePackets(ctx context.Context, filter string, 
 	defer buffer.CloseInputs()
 	activated := false
 	err := capture.RunOfflineSourceOrderStream(ctx, s.config.OfflineFiles, filter, capture.CaptureOptions{
+		OfflineReaderLimits:          s.config.OfflineReaderLimits,
 		OnOfflineObservationComplete: s.recordFinalObservation,
 		OfflinePace:                  s.config.OfflinePace,
 		SourceNodeID:                 s.SourceID(), ESPConfig: s.config.ESPConfig, IPv4Defrag: s.config.IPv4Defrag, IPv6Defrag: s.config.IPv6Defrag,

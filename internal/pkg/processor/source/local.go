@@ -343,11 +343,12 @@ type LocalSourceConfig struct {
 	// OfflineFiles selects one finite argument-order pass; it excludes live sources.
 	OfflineFiles []string
 	// OfflinePasses is a positive finite count; nil selects one pass.
-	OfflinePasses *uint32
-	OfflinePace   bool
-	ESPConfig     *capture.OfflineESPConfig
-	IPv4Defrag    capture.IPv4DefragConfig
-	IPv6Defrag    capture.IPv6DefragConfig
+	OfflinePasses       *uint32
+	OfflineReaderLimits *capture.OfflineReaderLimits
+	OfflinePace         bool
+	ESPConfig           *capture.OfflineESPConfig
+	IPv4Defrag          capture.IPv4DefragConfig
+	IPv6Defrag          capture.IPv6DefragConfig
 
 	// FilterInstaller installs an optional composed filter on every capture generation.
 	FilterInstaller capture.FilterInstaller
@@ -448,6 +449,10 @@ func NewLocalSourceChecked(cfg LocalSourceConfig) (*LocalSource, error) {
 	if cfg.OfflinePasses != nil {
 		passes := *cfg.OfflinePasses
 		cfg.OfflinePasses = &passes
+	}
+	if cfg.OfflineReaderLimits != nil {
+		value := *cfg.OfflineReaderLimits
+		cfg.OfflineReaderLimits = &value
 	}
 	cfg.Interfaces = append([]string(nil), cfg.Interfaces...)
 	if cfg.ESPConfig != nil {

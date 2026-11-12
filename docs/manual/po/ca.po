@@ -42518,3 +42518,239 @@ msgstr "`tap.offline.repeat_count`"
 #: src/appendices/config-reference.md:852
 msgid "Total complete file-list passes, including the first; `1..4294967295`, files required. Flag `--replay-count`, environment `LIPPYCAT_TAP_OFFLINE_REPEAT_COUNT`; flags override environment, YAML and default. LI permits only one pass."
 msgstr "Nombre total de passades completes sobre la llista de fitxers, inclosa la primera; `1..4294967295`, calen fitxers. Opció `--replay-count`, entorn `LIPPYCAT_TAP_OFFLINE_REPEAT_COUNT`; les opcions prevalen sobre l’entorn, el YAML i el valor per defecte. LI només permet una passada."
+
+#: src/part3-distributed/hunt.md:119 src/part3-distributed/tap.md:114
+msgid "Up to the configured number of file arguments (default `1024`) are read sequentially in the supplied order on each pass, including repeated paths; timestamps do not reorder records. Supported PCAP, PCAPNG and gzip inputs use bounded readers and cancellable backpressure. By default, one unpaced pass runs without live-capture privileges."
+msgstr "A cada passada es llegeix seqüencialment fins al nombre configurat d’arguments de fitxer (`1024` per defecte) en l’ordre indicat, inclosos els camins repetits; les marques de temps no reordenen els registres. Les entrades PCAP, PCAPNG i gzip admeses utilitzen lectors limitats i contrapressió cancel·lable. Per defecte s’executa una passada sense regulació temporal ni privilegis de captura en directe."
+
+#: src/part3-distributed/hunt.md:127 src/part3-distributed/tap.md:124
+msgid "PCAPNG inputs may mix section byte orders and interface link types, timestamp resolutions and offsets. Section-local interface IDs and original packet times remain distinct. Within one input operation or pass, concurrently open readers share the configured active-interface limit (default `4096`); each section also stays within that limit. IPv4/IPv6 fragment owners stay isolated by section and interface while sharing the existing reassembly limits. Gzip inputs have the same bounds."
+msgstr "Les entrades PCAPNG poden combinar ordres de bytes de secció i tipus d’enllaç, resolucions i desplaçaments de marques de temps d’interfície. Els identificadors d’interfície locals a cada secció i els temps originals dels paquets continuen sent diferents. Dins d’una operació d’entrada o passada, els lectors oberts simultàniament comparteixen el límit configurat d’interfícies actives (`4096` per defecte); cada secció també es manté dins d’aquest límit. Els propietaris de fragments IPv4/IPv6 continuen aïllats per secció i interfície i comparteixen els límits de reassemblatge existents. Les entrades gzip tenen els mateixos límits."
+
+#: src/part3-distributed/hunt.md:133
+msgid "The `hunter.offline` configuration subtree and `LIPPYCAT_HUNTER_OFFLINE_*` environment namespace support files, pacing, finite repeat counts and the six reader limits below. Other options, including timestamp ordering, fail before runtime setup even when their value is zero, false, null or empty. Repeating `--read-file` adds another file argument; it does not enable an unlimited replay loop."
+msgstr "El subarbre de configuració `hunter.offline` i l’espai de noms d’entorn `LIPPYCAT_HUNTER_OFFLINE_*` admeten fitxers, regulació temporal, recomptes finits de repeticions i els sis límits de lector següents. Les altres opcions, inclosa l’ordenació per marques de temps, fallen abans de preparar l’execució, encara que el valor sigui zero, false, null o buit. Repetir `--read-file` afegeix un altre argument de fitxer; no activa un bucle de reproducció il·limitat."
+
+#: src/part3-distributed/hunt.md:135
+msgid "Reader limits use `hunter.offline.max_packet_bytes`, `hunter.offline.max_record_bytes`, `hunter.offline.max_reader_bytes`, `hunter.offline.max_temp_bytes`, `hunter.offline.max_files` and `hunter.offline.max_interfaces`. Corresponding environment variables use `LIPPYCAT_HUNTER_OFFLINE_MAX_*`, such as `LIPPYCAT_HUNTER_OFFLINE_MAX_PACKET_BYTES`. Explicit flags override environment, YAML and defaults. All limits must be positive integers; CLI, environment and string values require unsigned decimal digits without whitespace or units, while native YAML integers are accepted. Explicit limits require file input even at their default values. Invalid, overflowing or incompatible limits fail before runtime side effects."
+msgstr "Els límits dels lectors utilitzen `hunter.offline.max_packet_bytes`, `hunter.offline.max_record_bytes`, `hunter.offline.max_reader_bytes`, `hunter.offline.max_temp_bytes`, `hunter.offline.max_files` i `hunter.offline.max_interfaces`. Les variables d’entorn corresponents utilitzen `LIPPYCAT_HUNTER_OFFLINE_MAX_*`, com ara `LIPPYCAT_HUNTER_OFFLINE_MAX_PACKET_BYTES`. Les opcions explícites prevalen sobre l’entorn, el YAML i els valors per defecte. Tots els límits han de ser enters positius; els valors de la CLI, de l’entorn i de cadena requereixen dígits decimals sense signe, espais ni unitats, mentre que s’accepten els enters natius del YAML. Els límits explícits requereixen entrada de fitxers encara que tinguin els valors per defecte. Els límits invàlids, desbordats o incompatibles fallen abans de crear recursos d’execució."
+
+#: src/part3-distributed/hunt.md:137 src/part3-distributed/tap.md:134
+msgid "Setting"
+msgstr "Paràmetre"
+
+#: src/part3-distributed/hunt.md:139 src/appendices/config-reference.md:489
+msgid "`hunter.offline.max_packet_bytes`"
+msgstr "`hunter.offline.max_packet_bytes`"
+
+#: src/part3-distributed/hunt.md:139 src/part3-distributed/tap.md:136
+#: src/appendices/command-reference.md:92
+msgid "`--replay-max-packet-bytes`"
+msgstr "`--replay-max-packet-bytes`"
+
+#: src/part3-distributed/hunt.md:139 src/part3-distributed/tap.md:136
+msgid "`1048576` (1 MiB)"
+msgstr "`1048576` (1 MiB)"
+
+#: src/part3-distributed/hunt.md:139 src/part3-distributed/tap.md:136
+msgid "Captured packet bytes per record."
+msgstr "Bytes de paquets capturats per registre."
+
+#: src/part3-distributed/hunt.md:140 src/appendices/config-reference.md:490
+msgid "`hunter.offline.max_record_bytes`"
+msgstr "`hunter.offline.max_record_bytes`"
+
+#: src/part3-distributed/hunt.md:140 src/part3-distributed/tap.md:137
+#: src/appendices/command-reference.md:93
+msgid "`--replay-max-record-bytes`"
+msgstr "`--replay-max-record-bytes`"
+
+#: src/part3-distributed/hunt.md:140 src/part3-distributed/tap.md:137
+msgid "`16777216` (16 MiB)"
+msgstr "`16777216` (16 MiB)"
+
+#: src/part3-distributed/hunt.md:140 src/part3-distributed/tap.md:137
+msgid "Decoded record bytes, including framing and metadata."
+msgstr "Bytes de registre descodificat, inclosos l’emmarcament i les metadades."
+
+#: src/part3-distributed/hunt.md:141 src/appendices/config-reference.md:491
+msgid "`hunter.offline.max_reader_bytes`"
+msgstr "`hunter.offline.max_reader_bytes`"
+
+#: src/part3-distributed/hunt.md:141 src/part3-distributed/tap.md:138
+#: src/appendices/command-reference.md:94
+msgid "`--replay-max-reader-bytes`"
+msgstr "`--replay-max-reader-bytes`"
+
+#: src/part3-distributed/hunt.md:141 src/part3-distributed/tap.md:138
+msgid "Aggregate reader buffering and reserved workspace bytes."
+msgstr "Bytes agregats de memòria intermèdia del lector i d’espai de treball reservat."
+
+#: src/part3-distributed/hunt.md:142 src/appendices/config-reference.md:492
+msgid "`hunter.offline.max_temp_bytes`"
+msgstr "`hunter.offline.max_temp_bytes`"
+
+#: src/part3-distributed/hunt.md:142 src/part3-distributed/tap.md:139
+#: src/appendices/command-reference.md:95
+msgid "`--replay-max-temp-bytes`"
+msgstr "`--replay-max-temp-bytes`"
+
+#: src/part3-distributed/hunt.md:142 src/part3-distributed/tap.md:139
+msgid "`1073741824` (1 GiB)"
+msgstr "`1073741824` (1 GiB)"
+
+#: src/part3-distributed/hunt.md:142 src/part3-distributed/tap.md:139
+msgid "Task-owned temporary storage bytes; streaming does not force spooling."
+msgstr "Bytes d’emmagatzematge temporal propietat de la tasca; la lectura en flux no força l’emmagatzematge intermedi en disc."
+
+#: src/part3-distributed/hunt.md:143 src/appendices/config-reference.md:493
+msgid "`hunter.offline.max_files`"
+msgstr "`hunter.offline.max_files`"
+
+#: src/part3-distributed/hunt.md:143 src/part3-distributed/tap.md:140
+#: src/appendices/command-reference.md:96
+msgid "`--replay-max-files`"
+msgstr "`--replay-max-files`"
+
+#: src/part3-distributed/hunt.md:143 src/part3-distributed/tap.md:140
+msgid "Sequential file arguments; duplicate paths count separately."
+msgstr "Arguments de fitxer seqüencials; els camins duplicats compten per separat."
+
+#: src/part3-distributed/hunt.md:144 src/appendices/config-reference.md:494
+msgid "`hunter.offline.max_interfaces`"
+msgstr "`hunter.offline.max_interfaces`"
+
+#: src/part3-distributed/hunt.md:144 src/part3-distributed/tap.md:141
+#: src/appendices/command-reference.md:97
+msgid "`--replay-max-interfaces`"
+msgstr "`--replay-max-interfaces`"
+
+#: src/part3-distributed/hunt.md:144 src/part3-distributed/tap.md:141
+msgid "Aggregate active interface descriptors across open readers."
+msgstr "Descriptors d’interfície actius agregats entre els lectors oberts."
+
+#: src/part3-distributed/hunt.md:146 src/part3-distributed/tap.md:143
+msgid "Reader limits are shared across one native input operation or pass, independently of capture queues, fragment retention and protocol analysis budgets. Validation requires `max_packet_bytes + 16 <= max_record_bytes <= max_reader_bytes` and enough reader space for the checked workspace. Before reading, the reader conservatively reserves two maximum records, two maximum packets, gzip/bufio and option buffers, and exact interface tables. Metadata-heavy PCAPNG can exhaust the aggregate reader limit before allocation; a later limit failure preserves and drains the accepted prefix."
+msgstr "Els límits dels lectors es comparteixen dins d’una operació d’entrada nativa o passada, independentment de les cues de captura, la retenció de fragments i els pressupostos d’anàlisi de protocols. La validació requereix `max_packet_bytes + 16 <= max_record_bytes <= max_reader_bytes` i prou espai de lector per a l’espai de treball comprovat. Abans de llegir, el lector reserva conservadorament dos registres màxims, dos paquets màxims, memòries intermèdies gzip/bufio i d’opcions, i taules d’interfícies de mida exacta. Un PCAPNG amb moltes metadades pot esgotar el límit agregat del lector abans de l’assignació; un error de límit posterior conserva i buida el prefix acceptat."
+
+#: src/part3-distributed/hunt.md:148 src/part3-distributed/tap.md:145
+msgid "Native source-order streaming, including gzip input, currently creates no temporary files; `max_temp_bytes` does not enable or force spooling. Shared indexed storage retains its stricter existing memory ledger and rejects a storage disk allowance above this temporary limit before work begins; the reader limit does not create an independent subledger."
+msgstr "La lectura nativa en flux i en ordre de font, inclosa l’entrada gzip, actualment no crea fitxers temporals; `max_temp_bytes` no activa ni força l’emmagatzematge intermedi en disc. L’emmagatzematge indexat compartit conserva la seva comptabilitat de memòria existent més estricta i rebutja una assignació de disc superior a aquest límit temporal abans de començar; el límit del lector no crea una comptabilitat secundària independent."
+
+#: src/part3-distributed/hunt.md:150 src/part3-distributed/tap.md:147
+msgid "Hunt/tap file input now defaults to `1024` sequential arguments instead of `64`, and a `1 MiB` captured-packet limit instead of the legacy shared reader’s `16 MiB` limit. The separate cap of `64` sources for legacy concurrent merge readers is unchanged; it is not the file-argument cap for these native commands. Explicitly adjust validated limits if existing captures need larger packets."
+msgstr "L’entrada de fitxers de hunt/tap ara té per defecte `1024` arguments seqüencials en lloc de `64`, i un límit de paquets capturats d’`1 MiB` en lloc dels `16 MiB` del lector compartit antic. El límit separat de `64` fonts dels lectors antics de fusió concurrent no canvia; no és el límit d’arguments de fitxer d’aquestes ordres natives. Ajusteu explícitament els límits validats si les captures existents necessiten paquets més grans."
+
+#: src/part3-distributed/tap.md:122
+msgid "For repeated local tap file input, central call retry, BYE/grace, SMS and correlation expiry follow the consumed pass high-water, including excluded progress carried by the next selected record and EOF. Pausing replay does not age this protocol state; displayed physical timestamps and real-time authorization remain separate. These clock guarantees do not cover single-pass mixed-live or remote hunter analysis. Configured output idle limits and completed-call tombstone retention still use run time."
+msgstr "Per a l’entrada de fitxers repetida de tap local, la caducitat dels reintents de trucada centrals, BYE/període de gràcia, SMS i correlació segueix el màxim temporal consumit de la passada, inclòs el progrés exclòs transportat pel registre seleccionat següent i EOF. Pausar la reproducció no fa envellir aquest estat de protocol; les marques de temps físiques mostrades i l’autorització en temps real continuen separades. Aquestes garanties de rellotge no cobreixen una única passada barrejada amb trànsit en directe ni l’anàlisi de hunters remots. Els límits configurats d’inactivitat de sortida i la retenció de marques de trucades completades continuen utilitzant el temps d’execució."
+
+#: src/part3-distributed/tap.md:130
+msgid "The `tap.offline` configuration subtree and `LIPPYCAT_TAP_OFFLINE_*` environment namespace support files, pacing, finite repeat counts and the six reader limits below. Other options, including timestamp ordering, fail before runtime setup even when their value is zero, false, null or empty. Repeating `--read-file` adds another file argument; it does not enable an unlimited replay loop."
+msgstr "El subarbre de configuració `tap.offline` i l’espai de noms d’entorn `LIPPYCAT_TAP_OFFLINE_*` admeten fitxers, regulació temporal, recomptes finits de repeticions i els sis límits de lector següents. Les altres opcions, inclosa l’ordenació per marques de temps, fallen abans de preparar l’execució, encara que el valor sigui zero, false, null o buit. Repetir `--read-file` afegeix un altre argument de fitxer; no activa un bucle de reproducció il·limitat."
+
+#: src/part3-distributed/tap.md:132
+msgid "Reader limits use `tap.offline.max_packet_bytes`, `tap.offline.max_record_bytes`, `tap.offline.max_reader_bytes`, `tap.offline.max_temp_bytes`, `tap.offline.max_files` and `tap.offline.max_interfaces`. Corresponding environment variables use `LIPPYCAT_TAP_OFFLINE_MAX_*`, such as `LIPPYCAT_TAP_OFFLINE_MAX_PACKET_BYTES`. Explicit flags override environment, YAML and defaults. All limits must be positive integers; CLI, environment and string values require unsigned decimal digits without whitespace or units, while native YAML integers are accepted. Explicit limits require file input even at their default values. Invalid, overflowing or incompatible limits fail before runtime side effects."
+msgstr "Els límits dels lectors utilitzen `tap.offline.max_packet_bytes`, `tap.offline.max_record_bytes`, `tap.offline.max_reader_bytes`, `tap.offline.max_temp_bytes`, `tap.offline.max_files` i `tap.offline.max_interfaces`. Les variables d’entorn corresponents utilitzen `LIPPYCAT_TAP_OFFLINE_MAX_*`, com ara `LIPPYCAT_TAP_OFFLINE_MAX_PACKET_BYTES`. Les opcions explícites prevalen sobre l’entorn, el YAML i els valors per defecte. Tots els límits han de ser enters positius; els valors de la CLI, de l’entorn i de cadena requereixen dígits decimals sense signe, espais ni unitats, mentre que s’accepten els enters natius del YAML. Els límits explícits requereixen entrada de fitxers encara que tinguin els valors per defecte. Els límits invàlids, desbordats o incompatibles fallen abans de crear recursos d’execució."
+
+#: src/part3-distributed/tap.md:136 src/appendices/config-reference.md:859
+msgid "`tap.offline.max_packet_bytes`"
+msgstr "`tap.offline.max_packet_bytes`"
+
+#: src/part3-distributed/tap.md:137 src/appendices/config-reference.md:860
+msgid "`tap.offline.max_record_bytes`"
+msgstr "`tap.offline.max_record_bytes`"
+
+#: src/part3-distributed/tap.md:138 src/appendices/config-reference.md:861
+msgid "`tap.offline.max_reader_bytes`"
+msgstr "`tap.offline.max_reader_bytes`"
+
+#: src/part3-distributed/tap.md:139 src/appendices/config-reference.md:862
+msgid "`tap.offline.max_temp_bytes`"
+msgstr "`tap.offline.max_temp_bytes`"
+
+#: src/part3-distributed/tap.md:140 src/appendices/config-reference.md:863
+msgid "`tap.offline.max_files`"
+msgstr "`tap.offline.max_files`"
+
+#: src/part3-distributed/tap.md:141 src/appendices/config-reference.md:864
+msgid "`tap.offline.max_interfaces`"
+msgstr "`tap.offline.max_interfaces`"
+
+#: src/appendices/command-reference.md:92
+#: src/appendices/config-reference.md:489
+#: src/appendices/config-reference.md:859
+msgid "`1048576`"
+msgstr "`1048576`"
+
+#: src/appendices/command-reference.md:92
+msgid "Captured packet bytes per record. File input required."
+msgstr "Bytes de paquets capturats per registre. Cal entrada de fitxers."
+
+#: src/appendices/command-reference.md:93
+msgid "Decoded record bytes, including framing and metadata. File input required."
+msgstr "Bytes de registre descodificat, inclosos l’emmarcament i les metadades. Cal entrada de fitxers."
+
+#: src/appendices/command-reference.md:94
+msgid "Aggregate reader buffering and reserved workspace bytes. File input required."
+msgstr "Bytes agregats de memòria intermèdia del lector i d’espai de treball reservat. Cal entrada de fitxers."
+
+#: src/appendices/command-reference.md:95
+msgid "Task-owned temporary storage bytes; streaming does not force spooling. File input required."
+msgstr "Bytes d’emmagatzematge temporal propietat de la tasca; la lectura en flux no força l’emmagatzematge intermedi en disc. Cal entrada de fitxers."
+
+#: src/appendices/command-reference.md:96
+msgid "Sequential file arguments; duplicate paths count separately. File input required."
+msgstr "Arguments de fitxer seqüencials; els camins duplicats compten per separat. Cal entrada de fitxers."
+
+#: src/appendices/command-reference.md:97
+msgid "Aggregate active interface descriptors across open readers. File input required."
+msgstr "Descriptors d’interfície actius agregats entre els lectors oberts. Cal entrada de fitxers."
+
+#: src/appendices/config-reference.md:489
+msgid "Captured packet bytes per record. File input required; see [hunter reader limits](../part3-distributed/hunt.md#ordered-file-input)."
+msgstr "Bytes de paquets capturats per registre. Cal entrada de fitxers; vegeu els [límits de lector de hunter](../part3-distributed/hunt.md#ordered-file-input)."
+
+#: src/appendices/config-reference.md:490
+msgid "Decoded record bytes, including framing and metadata. File input required; see [hunter reader limits](../part3-distributed/hunt.md#ordered-file-input)."
+msgstr "Bytes de registre descodificat, inclosos l’emmarcament i les metadades. Cal entrada de fitxers; vegeu els [límits de lector de hunter](../part3-distributed/hunt.md#ordered-file-input)."
+
+#: src/appendices/config-reference.md:491
+msgid "Aggregate reader buffering and reserved workspace bytes. File input required; see [hunter reader limits](../part3-distributed/hunt.md#ordered-file-input)."
+msgstr "Bytes agregats de memòria intermèdia del lector i d’espai de treball reservat. Cal entrada de fitxers; vegeu els [límits de lector de hunter](../part3-distributed/hunt.md#ordered-file-input)."
+
+#: src/appendices/config-reference.md:492
+msgid "Task-owned temporary storage bytes; streaming does not force spooling. File input required; see [hunter reader limits](../part3-distributed/hunt.md#ordered-file-input)."
+msgstr "Bytes d’emmagatzematge temporal propietat de la tasca; la lectura en flux no força l’emmagatzematge intermedi en disc. Cal entrada de fitxers; vegeu els [límits de lector de hunter](../part3-distributed/hunt.md#ordered-file-input)."
+
+#: src/appendices/config-reference.md:493
+msgid "Sequential file arguments; duplicate paths count separately. File input required; see [hunter reader limits](../part3-distributed/hunt.md#ordered-file-input)."
+msgstr "Arguments de fitxer seqüencials; els camins duplicats compten per separat. Cal entrada de fitxers; vegeu els [límits de lector de hunter](../part3-distributed/hunt.md#ordered-file-input)."
+
+#: src/appendices/config-reference.md:494
+msgid "Aggregate active interface descriptors across open readers. File input required; see [hunter reader limits](../part3-distributed/hunt.md#ordered-file-input)."
+msgstr "Descriptors d’interfície actius agregats entre els lectors oberts. Cal entrada de fitxers; vegeu els [límits de lector de hunter](../part3-distributed/hunt.md#ordered-file-input)."
+
+#: src/appendices/config-reference.md:859
+msgid "Captured packet bytes per record. File input required; see [tap reader limits](../part3-distributed/tap.md#ordered-file-input)."
+msgstr "Bytes de paquets capturats per registre. Cal entrada de fitxers; vegeu els [límits de lector de tap](../part3-distributed/tap.md#ordered-file-input)."
+
+#: src/appendices/config-reference.md:860
+msgid "Decoded record bytes, including framing and metadata. File input required; see [tap reader limits](../part3-distributed/tap.md#ordered-file-input)."
+msgstr "Bytes de registre descodificat, inclosos l’emmarcament i les metadades. Cal entrada de fitxers; vegeu els [límits de lector de tap](../part3-distributed/tap.md#ordered-file-input)."
+
+#: src/appendices/config-reference.md:861
+msgid "Aggregate reader buffering and reserved workspace bytes. File input required; see [tap reader limits](../part3-distributed/tap.md#ordered-file-input)."
+msgstr "Bytes agregats de memòria intermèdia del lector i d’espai de treball reservat. Cal entrada de fitxers; vegeu els [límits de lector de tap](../part3-distributed/tap.md#ordered-file-input)."
+
+#: src/appendices/config-reference.md:862
+msgid "Task-owned temporary storage bytes; streaming does not force spooling. File input required; see [tap reader limits](../part3-distributed/tap.md#ordered-file-input)."
+msgstr "Bytes d’emmagatzematge temporal propietat de la tasca; la lectura en flux no força l’emmagatzematge intermedi en disc. Cal entrada de fitxers; vegeu els [límits de lector de tap](../part3-distributed/tap.md#ordered-file-input)."
+
+#: src/appendices/config-reference.md:863
+msgid "Sequential file arguments; duplicate paths count separately. File input required; see [tap reader limits](../part3-distributed/tap.md#ordered-file-input)."
+msgstr "Arguments de fitxer seqüencials; els camins duplicats compten per separat. Cal entrada de fitxers; vegeu els [límits de lector de tap](../part3-distributed/tap.md#ordered-file-input)."
+
+#: src/appendices/config-reference.md:864
+msgid "Aggregate active interface descriptors across open readers. File input required; see [tap reader limits](../part3-distributed/tap.md#ordered-file-input)."
+msgstr "Descriptors d’interfície actius agregats entre els lectors oberts. Cal entrada de fitxers; vegeu els [límits de lector de tap](../part3-distributed/tap.md#ordered-file-input)."

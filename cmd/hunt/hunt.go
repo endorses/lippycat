@@ -180,6 +180,7 @@ func init() {
 	HuntCmd.PersistentFlags().Lookup("hunter-id").Deprecated = "use --id instead"
 	HuntCmd.PersistentFlags().Lookup("hunter-id").Hidden = true
 	HuntCmd.PersistentFlags().Bool("replay-pace", false, "Pace offline replay by capture timestamp gaps (cancellable; requires --read-file)")
+	hunterOfflineReaderSettings.RegisterFlags(HuntCmd.PersistentFlags())
 	var replayCount uint64
 	cmdutil.RegisterUint64CountFlag(HuntCmd.PersistentFlags(), &replayCount, hunterOfflinePassesSetting, "", "Total finite source-order file passes (positive integer; requires --read-file)")
 	cmdutil.WrapBoolFlag(HuntCmd.PersistentFlags().Lookup("replay-pace"), hunterOfflinePaceSetting)

@@ -3,11 +3,13 @@ package capture
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"math"
 	"math/bits"
 	"time"
+	"unsafe"
 
 	"github.com/endorses/lippycat/internal/pkg/offline"
 	"github.com/google/gopacket"
@@ -23,27 +25,32 @@ type offlineNGInterface struct {
 	resolution      byte
 	timestampOffset int64
 	linkType        uint32
+	metadata, stats *offlineReaderReservation
 }
 type checkedNGReader struct {
-	reader             io.Reader
-	ctx                context.Context
-	order              binary.ByteOrder
-	pending            []byte
-	sections           uint64
-	sectionEnd         int64
-	sectionEndKnown    bool
-	interfaces         int
-	interfaceInfo      []offlineNGInterface
-	interfaceBudget    *offlineInterfaceBudget
-	reservedInterfaces int
-	snaplen            uint32
-	resolution         byte
-	timestampOffset    int64
-	packetTimestamp    time.Time
-	offset             int64
-	ordinal            uint64
-	location           offlinePacketLocation
-	linkType           uint32
+	readerBudget                                    *offlineReaderBudget
+	sectionMetadata, retiringSection, retiringStats *offlineReaderReservation
+	retiringInterfaces                              []offlineNGInterface
+	retiringInterfaceCount                          int
+	reader                                          io.Reader
+	ctx                                             context.Context
+	order                                           binary.ByteOrder
+	pending                                         []byte
+	sections                                        uint64
+	sectionEnd                                      int64
+	sectionEndKnown                                 bool
+	interfaces                                      int
+	interfaceInfo                                   []offlineNGInterface
+	interfaceBudget                                 *offlineInterfaceBudget
+	reservedInterfaces                              int
+	snaplen                                         uint32
+	resolution                                      byte
+	timestampOffset                                 int64
+	packetTimestamp                                 time.Time
+	offset                                          int64
+	ordinal                                         uint64
+	location                                        offlinePacketLocation
+	linkType                                        uint32
 }
 
 // pcapgo v1.1.19 treats explicit second resolution as microseconds and rounds
@@ -140,6 +147,9 @@ func (r *checkedNGReader) Read(p []byte) (int, error) {
 		return 0, err
 	}
 	if len(r.pending) == 0 {
+		if err := r.retireReaderMetadata(); err != nil {
+			return 0, err
+		}
 		var header [12]byte
 		if _, err := io.ReadFull(r.reader, header[:8]); err != nil {
 			if err == io.EOF && r.sectionEndKnown && r.offset < r.sectionEnd {
@@ -177,7 +187,15 @@ func (r *checkedNGReader) Read(p []byte) (int, error) {
 			if r.sections > uint64(math.MaxUint32)+1 {
 				return 0, fmt.Errorf("PCAPNG section identity overflow")
 			}
-			r.releaseInterfaces()
+			if r.readerBudget != nil {
+				r.retiringSection = r.sectionMetadata
+				r.sectionMetadata = nil
+				r.retiringInterfaces = r.interfaceInfo
+				r.retiringInterfaceCount = r.reservedInterfaces
+				r.reservedInterfaces = 0
+			} else {
+				r.releaseInterfaces()
+			}
 			r.interfaces = 0
 			r.interfaceInfo = nil
 		}
@@ -199,8 +217,12 @@ func (r *checkedNGReader) Read(p []byte) (int, error) {
 		case 5:
 			minimum = 24
 		}
-		if size < minimum || size%4 != 0 || size > offlineMaxPacketBytes {
-			return 0, fmt.Errorf("invalid or oversized PCAPNG block length %d (limit %d)", size, offlineMaxPacketBytes)
+		recordLimit := uint64(offlineMaxPacketBytes)
+		if r.readerBudget != nil {
+			recordLimit = r.readerBudget.limits.MaxRecordBytes
+		}
+		if size < minimum || size%4 != 0 || uint64(size) > recordLimit {
+			return 0, fmt.Errorf("invalid or oversized PCAPNG block length %d (limit %d)", size, recordLimit)
 		}
 		if r.offset > math.MaxInt64-int64(size) {
 			return 0, fmt.Errorf("PCAPNG block location overflow")
@@ -242,8 +264,12 @@ func (r *checkedNGReader) Read(p []byte) (int, error) {
 				return 0, err
 			}
 			r.interfaces++
-			if r.interfaces > maxOfflineNGInterfaces {
-				return 0, fmt.Errorf("PCAPNG active interface limit exceeded (%d)", maxOfflineNGInterfaces)
+			interfaceLimit := uint64(maxOfflineNGInterfaces)
+			if r.readerBudget != nil {
+				interfaceLimit = uint64(r.readerBudget.limits.MaxInterfaces)
+			}
+			if uint64(r.interfaces) > interfaceLimit {
+				return 0, fmt.Errorf("PCAPNG active interface limit exceeded (%d)", interfaceLimit)
 			}
 			r.snaplen = r.order.Uint32(block[12:16])
 			r.linkType = uint32(r.order.Uint16(block[8:10]))
@@ -263,6 +289,9 @@ func (r *checkedNGReader) Read(p []byte) (int, error) {
 			original := r.order.Uint32(block[24:28])
 			if uint64(original) > uint64(math.MaxInt) {
 				return 0, fmt.Errorf("PCAPNG packet length exceeds addressable memory")
+			}
+			if r.readerBudget != nil && uint64(caplen) > r.readerBudget.limits.MaxPacketBytes {
+				return 0, fmt.Errorf("PCAPNG packet exceeds max_packet_bytes (%d)", r.readerBudget.limits.MaxPacketBytes)
 			}
 			if r.snaplen != 0 && caplen > r.snaplen {
 				return 0, fmt.Errorf("PCAPNG captured length exceeds interface snap length")
@@ -285,6 +314,9 @@ func (r *checkedNGReader) Read(p []byte) (int, error) {
 			}
 			if r.snaplen != 0 && caplen > r.snaplen {
 				caplen = r.snaplen
+			}
+			if r.readerBudget != nil && uint64(caplen) > r.readerBudget.limits.MaxPacketBytes {
+				return 0, fmt.Errorf("PCAPNG packet exceeds max_packet_bytes (%d)", r.readerBudget.limits.MaxPacketBytes)
 			}
 			if uint64(caplen) > uint64(size)-16 {
 				return 0, fmt.Errorf("invalid PCAPNG simple packet length %d", caplen)
@@ -348,8 +380,27 @@ func (r *checkedNGReader) Read(p []byte) (int, error) {
 			}
 			options += (length + 3) &^ 3
 		}
+		if typ == 1 && r.readerBudget != nil && r.interfaceInfo == nil {
+			r.interfaceInfo = make([]offlineNGInterface, 0, int(r.readerBudget.limits.MaxInterfaces))
+		}
 		if typ == 1 {
 			r.interfaceInfo = append(r.interfaceInfo, offlineNGInterface{snaplen: r.snaplen, resolution: r.resolution, timestampOffset: r.timestampOffset, linkType: r.linkType})
+		}
+		if r.readerBudget != nil && (typ == 0x0a0d0d0a || typ == 1 || typ == 5) {
+			claim, err := reserveOfflineReader(r.ctx, uint64(size)+uint64(unsafe.Sizeof(offlineReaderReservation{}))+offline.TransientReservationMetadataBytes())
+			if err != nil {
+				return 0, err
+			}
+			switch typ {
+			case 0x0a0d0d0a:
+				r.sectionMetadata = claim
+			case 1:
+				r.interfaceInfo[len(r.interfaceInfo)-1].metadata = claim
+			case 5:
+				id := r.order.Uint32(block[8:12])
+				r.retiringStats = r.interfaceInfo[id].stats
+				r.interfaceInfo[id].stats = claim
+			}
 		}
 		if (typ == 2 || typ == 3 || typ == 6) && r.ordinal == math.MaxUint64 {
 			return 0, fmt.Errorf("PCAPNG packet ordinal overflow")
@@ -414,4 +465,33 @@ func (r *checkedNGReader) statisticsTimestamp(interfaceID uint32, encoded []byte
 		return fmt.Errorf("invalid PCAPNG statistics timestamp: %w", err)
 	}
 	return nil
+}
+
+// The next block is requested only after pcapgo has consumed and replaced the
+// preceding section/statistics metadata. Keep old/new reservations until then.
+func (r *checkedNGReader) retireReaderMetadata() error {
+	var result error
+	result = errors.Join(result, r.retiringSection.Close(), r.retiringStats.Close())
+	r.retiringSection, r.retiringStats = nil, nil
+	for i := range r.retiringInterfaces {
+		result = errors.Join(result, r.retiringInterfaces[i].metadata.Close(), r.retiringInterfaces[i].stats.Close())
+	}
+	r.retiringInterfaces = nil
+	if r.interfaceBudget != nil && r.retiringInterfaceCount != 0 {
+		r.interfaceBudget.mu.Lock()
+		r.interfaceBudget.used -= r.retiringInterfaceCount
+		r.retiringInterfaceCount = 0
+		r.interfaceBudget.mu.Unlock()
+	}
+	return result
+}
+func (r *checkedNGReader) releaseReaderMetadata() error {
+	result := r.retireReaderMetadata()
+	result = errors.Join(result, r.sectionMetadata.Close())
+	r.sectionMetadata = nil
+	for i := range r.interfaceInfo {
+		result = errors.Join(result, r.interfaceInfo[i].metadata.Close(), r.interfaceInfo[i].stats.Close())
+		r.interfaceInfo[i].metadata, r.interfaceInfo[i].stats = nil, nil
+	}
+	return result
 }

@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"time"
+	"unsafe"
 
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
@@ -20,6 +21,8 @@ import (
 
 // NgReaderOptions holds options for reading a pcapng file
 type NgReaderOptions struct {
+	// InterfaceCapacity optionally preallocates exact interface backing for a checked owner.
+	InterfaceCapacity int
 	// WantMixedLinkType enables reading a pcapng file containing multiple interfaces with varying link types. If false all link types must match, which is the libpcap behaviour and LinkType returns the link type of the first interface.
 	// If true the link type of the packet is also exposed via ci.AncillaryData[0].
 	WantMixedLinkType bool
@@ -59,6 +62,9 @@ type NgReader struct {
 
 // NewNgReader initializes a new writer, reads the first section header, and if necessary according to the options the first interface.
 func NewNgReader(r io.Reader, options NgReaderOptions) (*NgReader, error) {
+	if options.InterfaceCapacity < 0 || uint64(options.InterfaceCapacity) > uint64(^uint(0)>>1)/uint64(unsafe.Sizeof(NgInterface{})) {
+		return nil, errors.New("invalid interface capacity")
+	}
 	ret := &NgReader{
 		r: bufio.NewReader(r),
 		currentOption: ngOption{
@@ -67,6 +73,9 @@ func NewNgReader(r io.Reader, options NgReaderOptions) (*NgReader, error) {
 		options: options,
 	}
 
+	if options.InterfaceCapacity > 0 {
+		ret.ifaces = make([]NgInterface, 0, options.InterfaceCapacity)
+	}
 	//pcapng _must_ start with a section header
 	if err := ret.readBlock(); err != nil {
 		return nil, err
@@ -203,6 +212,9 @@ func (r *NgReader) readSectionHeader() error {
 		r.options.SectionEndCallback(interfaces, r.sectionInfo)
 	}
 	// clear the interfaces
+	for i := range r.ifaces {
+		r.ifaces[i] = NgInterface{}
+	}
 	r.ifaces = r.ifaces[:0]
 	r.activeSection = false
 

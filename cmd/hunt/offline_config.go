@@ -6,11 +6,14 @@ import (
 	"fmt"
 
 	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/captureconfig"
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
 )
+
+var hunterOfflineReaderSettings = captureconfig.OfflineReaderSettings{Prefix: "hunter.offline", EnvironmentPrefix: "LIPPYCAT_HUNTER_OFFLINE"}
 
 var hunterOfflinePaceSetting = cmdutil.BoolSetting{Key: "hunter.offline.pace", Flag: "replay-pace", Environment: "LIPPYCAT_HUNTER_OFFLINE_PACE"}
 
@@ -20,7 +23,7 @@ var hunterOfflineFilesSetting = cmdutil.StringListSetting{Key: "hunter.offline.f
 
 func hunterOfflineSourceSettings() cmdutil.OfflineSourceSettings {
 	return cmdutil.OfflineSourceSettings{
-		Files: hunterOfflineFilesSetting, MaxFiles: capture.MaxOfflineSources,
+		Files: hunterOfflineFilesSetting, MaxFiles: int(capture.DefaultOfflineMaxFiles),
 		Options: []cmdutil.SourceSetting{
 			{Key: hunterOfflinePaceSetting.Key, Flag: hunterOfflinePaceSetting.Flag, Environment: hunterOfflinePaceSetting.Environment},
 			{Key: hunterOfflinePassesSetting.Key, Flag: hunterOfflinePassesSetting.Flag, Environment: hunterOfflinePassesSetting.Environment},

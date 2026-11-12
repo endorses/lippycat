@@ -14,6 +14,23 @@ import (
 // allocation arithmetic before constructors allocate channels or capture state.
 // It supplies no process-memory acceptance target.
 func NormalizeLocalSourceConfig(cfg LocalSourceConfig) (LocalSourceConfig, error) {
+	if len(cfg.OfflineFiles) > 0 && cfg.OfflineReaderLimits == nil {
+		limits := capture.DefaultOfflineReaderLimits()
+		cfg.OfflineReaderLimits = &limits
+	}
+	if cfg.OfflineReaderLimits != nil {
+		if len(cfg.OfflineFiles) == 0 {
+			return LocalSourceConfig{}, fmt.Errorf("offline reader limits require offline files")
+		}
+		limits, err := cfg.OfflineReaderLimits.Resolve()
+		if err != nil {
+			return LocalSourceConfig{}, fmt.Errorf("offline reader limits: %w", err)
+		}
+		cfg.OfflineReaderLimits = &limits
+		if uint64(len(cfg.OfflineFiles)) > uint64(limits.MaxFiles) {
+			return LocalSourceConfig{}, fmt.Errorf("offline capture supports at most %d sources", limits.MaxFiles)
+		}
+	}
 	if cfg.OfflinePasses != nil {
 		if *cfg.OfflinePasses == 0 {
 			return LocalSourceConfig{}, fmt.Errorf("offline passes must be positive")

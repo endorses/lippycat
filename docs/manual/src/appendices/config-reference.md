@@ -486,6 +486,12 @@ Hunter nodes capture packets at the network edge and forward them to a processor
 | `hunter.offline.files` | list | `[]` | Ordered literal file paths; preserves duplicates. Flag `--read-file`, environment `LIPPYCAT_HUNTER_OFFLINE_FILES` (CSV). |
 | `hunter.offline.pace` | boolean | `false` | Cancellable timestamp pacing for file input. Flag `--replay-pace`, environment `LIPPYCAT_HUNTER_OFFLINE_PACE`; enabled pacing requires files. |
 | `hunter.offline.repeat_count` | integer | `1` | Total complete file-list passes, including the first; `1..4294967295`, files required. Flag `--replay-count`, environment `LIPPYCAT_HUNTER_OFFLINE_REPEAT_COUNT`; flags override environment, YAML and default. |
+| `hunter.offline.max_packet_bytes` | integer | `1048576` | Captured packet bytes per record. File input required; see [hunter reader limits](../part3-distributed/hunt.md#ordered-file-input). |
+| `hunter.offline.max_record_bytes` | integer | `16777216` | Decoded record bytes, including framing and metadata. File input required; see [hunter reader limits](../part3-distributed/hunt.md#ordered-file-input). |
+| `hunter.offline.max_reader_bytes` | integer | `67108864` | Aggregate reader buffering and reserved workspace bytes. File input required; see [hunter reader limits](../part3-distributed/hunt.md#ordered-file-input). |
+| `hunter.offline.max_temp_bytes` | integer | `1073741824` | Task-owned temporary storage bytes; streaming does not force spooling. File input required; see [hunter reader limits](../part3-distributed/hunt.md#ordered-file-input). |
+| `hunter.offline.max_files` | integer | `1024` | Sequential file arguments; duplicate paths count separately. File input required; see [hunter reader limits](../part3-distributed/hunt.md#ordered-file-input). |
+| `hunter.offline.max_interfaces` | integer | `4096` | Aggregate active interface descriptors across open readers. File input required; see [hunter reader limits](../part3-distributed/hunt.md#ordered-file-input). |
 | `hunter.capture.snaplen`                | integer  | `262144`                          | Captured bytes per packet; range `1..1048576`, unsupported backend requests fail.                          |
 | `hunter.bpf_filter`                     | string   | `""`                              | BPF filter expression for kernel-level packet filtering. See [BPF Filter Reference](bpf-reference.md).     |
 | `hunter.buffer_size`                    | integer  | `10000`                           | Internal packet buffer size (number of packets).                                                           |
@@ -850,6 +856,12 @@ Tap packet and batch settings accept strict decimal integers: `tap.buffer_size`,
 | `tap.offline.files` | list | `[]` | Ordered literal file paths; preserves duplicates. Flag `--read-file`, environment `LIPPYCAT_TAP_OFFLINE_FILES` (CSV). |
 | `tap.offline.pace` | boolean | `false` | Cancellable timestamp pacing for file input. Flag `--replay-pace`, environment `LIPPYCAT_TAP_OFFLINE_PACE`; enabled pacing requires files. |
 | `tap.offline.repeat_count` | integer | `1` | Total complete file-list passes, including the first; `1..4294967295`, files required. Flag `--replay-count`, environment `LIPPYCAT_TAP_OFFLINE_REPEAT_COUNT`; flags override environment, YAML and default. LI permits only one pass. |
+| `tap.offline.max_packet_bytes` | integer | `1048576` | Captured packet bytes per record. File input required; see [tap reader limits](../part3-distributed/tap.md#ordered-file-input). |
+| `tap.offline.max_record_bytes` | integer | `16777216` | Decoded record bytes, including framing and metadata. File input required; see [tap reader limits](../part3-distributed/tap.md#ordered-file-input). |
+| `tap.offline.max_reader_bytes` | integer | `67108864` | Aggregate reader buffering and reserved workspace bytes. File input required; see [tap reader limits](../part3-distributed/tap.md#ordered-file-input). |
+| `tap.offline.max_temp_bytes` | integer | `1073741824` | Task-owned temporary storage bytes; streaming does not force spooling. File input required; see [tap reader limits](../part3-distributed/tap.md#ordered-file-input). |
+| `tap.offline.max_files` | integer | `1024` | Sequential file arguments; duplicate paths count separately. File input required; see [tap reader limits](../part3-distributed/tap.md#ordered-file-input). |
+| `tap.offline.max_interfaces` | integer | `4096` | Aggregate active interface descriptors across open readers. File input required; see [tap reader limits](../part3-distributed/tap.md#ordered-file-input). |
 | `tap.bpf_filter`               | string   | `""`      | BPF filter expression.                                                                                    |
 | `tap.buffer_size`              | integer  | `10000`   | Internal packet buffer size.                                                                              |
 | `tap.capture_payload_bytes` | uint64 | `67108864` | Positive retained capture input payload bytes, shared across all sources. Regular share is `floor(3 × total / 4)`; SIP uses the whole pool. Does not bound output, collectors or process RSS. |

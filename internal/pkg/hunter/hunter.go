@@ -97,6 +97,7 @@ type Config struct {
 	APIKey                 string // Optional processor credential; never include in diagnostics.
 	Interfaces             []string
 	OfflinePace            bool
+	OfflineReaderLimits    *capture.OfflineReaderLimits
 	OfflineFiles           []string // Internal finite argument-order source; mutually exclusive with live capture.
 	OfflinePasses          *uint32  // Internal finite pass count; nil selects one pass.
 	Snaplen                int      // Zero selects the live backend default; explicit values are bytes.
@@ -360,8 +361,9 @@ func New(config Config) (*Hunter, error) {
 	ctx := context.Background()
 
 	// Create capture manager (will be recreated with proper context in Start())
-	typedCapture := (capture.CaptureOptions{Promiscuous: config.Promiscuous, ReadTimeoutMS: config.ReadTimeoutMS, ESPConfig: config.ESPConfig}).Clone()
+	typedCapture := (capture.CaptureOptions{Promiscuous: config.Promiscuous, ReadTimeoutMS: config.ReadTimeoutMS, ESPConfig: config.ESPConfig, OfflineReaderLimits: config.OfflineReaderLimits}).Clone()
 	config.Promiscuous, config.ReadTimeoutMS, config.ESPConfig = typedCapture.Promiscuous, typedCapture.ReadTimeoutMS, typedCapture.ESPConfig
+	config.OfflineReaderLimits = typedCapture.OfflineReaderLimits
 	var admissionInstaller capture.FilterInstaller
 	if config.MediaAdmission != nil {
 		admissionInstaller = config.MediaAdmission.Installer()
@@ -371,6 +373,7 @@ func New(config Config) (*Hunter, error) {
 		HunterID:              config.HunterID,
 		OfflineFiles:          config.OfflineFiles,
 		OfflinePace:           config.OfflinePace,
+		OfflineReaderLimits:   config.OfflineReaderLimits,
 		Snaplen:               config.Snaplen,
 		Promiscuous:           config.Promiscuous,
 		ReadTimeoutMS:         config.ReadTimeoutMS,

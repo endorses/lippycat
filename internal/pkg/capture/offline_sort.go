@@ -92,11 +92,15 @@ func RunOfflineSortedStream(ctx context.Context, devices []pcaptypes.PcapInterfa
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if len(devices) > MaxOfflineSources {
+	if len(devices) > MaxOfflineSources || uint64(len(devices)) > uint64(offlineFileLimitFromContext(ctx)) {
 		return nil, fmt.Errorf("offline capture supports at most %d sources (got %d); use fewer input files", MaxOfflineSources, len(devices))
 	}
 	if storage == nil {
 		return nil, errors.New("offline sorting requires storage")
+	}
+	ctx, err = withOfflineReaderStorage(ctx, storage)
+	if err != nil {
+		return nil, err
 	}
 	ctx, err = withOfflineIPv6Pool(ctx)
 	if err != nil {

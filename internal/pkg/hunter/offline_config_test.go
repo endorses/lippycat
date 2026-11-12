@@ -68,7 +68,7 @@ func TestHunterFiniteConfigRefusalPrecedesStoresAndLiveBackends(t *testing.T) {
 		{"empty path", func(c *Config) { c.OfflineFiles = []string{""} }},
 		{"missing", func(c *Config) { c.OfflineFiles[0] += ".missing" }},
 		{"directory", func(c *Config) { c.OfflineFiles = []string{t.TempDir()} }},
-		{"too many", func(c *Config) { c.OfflineFiles = make([]string, capture.MaxOfflineSources+1) }},
+		{"too many", func(c *Config) { c.OfflineFiles = make([]string, capture.DefaultOfflineMaxFiles+1) }},
 		{"best effort", func(c *Config) { c.Packets = packetforwarding.Config{} }},
 		{"events", func(c *Config) { c.ForwardMode = "events" }},
 		{"fallback", func(c *Config) { c.EventFallbackToPackets = true }},

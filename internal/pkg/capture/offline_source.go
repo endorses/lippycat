@@ -30,8 +30,14 @@ func RunOfflineSourceOrderStream(ctx context.Context, paths []string, filter str
 	if consumer == nil {
 		return errors.New("offline consumer is required")
 	}
-	if len(paths) > MaxOfflineSources {
-		return fmt.Errorf("offline capture supports at most %d sources (got %d)", MaxOfflineSources, len(paths))
+	var err error
+	ctx, err = withOfflineReaderOptions(ctx, options)
+	if err != nil {
+		return err
+	}
+	maxFiles := offlineFileLimitFromContext(ctx)
+	if uint64(len(paths)) > uint64(maxFiles) {
+		return fmt.Errorf("offline capture supports at most %d sources (got %d)", maxFiles, len(paths))
 	}
 	options = options.Clone()
 	if options.FilterInstaller != nil || options.Promiscuous != nil || options.Snaplen != 0 || options.ReassembleIPFragmentsWhen != nil {

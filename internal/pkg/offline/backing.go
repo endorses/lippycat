@@ -656,3 +656,12 @@ func (r *BackingRegistry) Describe(id uint32) (BackingDescription, error) {
 	b := r.entries[id-1]
 	return BackingDescription{Kind: b.kind, Size: b.size, Source: b.identity}, nil
 }
+
+// ReserveTransient shares the registry's storage allowance with bounded reader
+// buffers; it does not create a second cache allowance.
+func (r *BackingRegistry) ReserveTransient(ctx context.Context, n uint64) (io.Closer, error) {
+	return r.storage.ReserveTransient(ctx, n)
+}
+
+// DiskLimit reports the existing shared backing/scratch disk allowance.
+func (r *BackingRegistry) DiskLimit() uint64 { return r.storage.DiskLimit() }

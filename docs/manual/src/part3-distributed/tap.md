@@ -111,7 +111,7 @@ Repeat `--read-file PATH` to select ordered file input, or set `tap.offline.file
 
 `LIPPYCAT_TAP_OFFLINE_FILES` accepts one CSV record; quote paths containing commas. Explicit flags override this environment variable, then YAML. For example, the YAML list `files: ["one.pcap", "segment,2.pcapng.gz", "one.pcap"]` reads the first file twice.
 
-Up to 64 file arguments are read in the supplied order on each pass, including repeated paths; timestamps do not reorder records. Supported PCAP, PCAPNG and gzip inputs use bounded readers and cancellable backpressure. By default, one unpaced pass runs without live-capture privileges.
+Up to the configured number of file arguments (default `1024`) are read sequentially in the supplied order on each pass, including repeated paths; timestamps do not reorder records. Supported PCAP, PCAPNG and gzip inputs use bounded readers and cancellable backpressure. By default, one unpaced pass runs without live-capture privileges.
 
 Use `--replay-count N` for exactly `N` complete passes over the selected file list, including the first pass. The default is `1`; file input is required. Counts must be integers from `1` to `4294967295`. CLI and environment values use unsigned decimal digits without whitespace or units; YAML requires an integer or the same decimal string. Configuration uses `tap.offline.repeat_count` or `LIPPYCAT_TAP_OFFLINE_REPEAT_COUNT`; explicit flags override environment, YAML and the default.
 
@@ -119,13 +119,32 @@ Before another pass starts, accepted packets and native protocol output settle t
 
 Tap keeps the same local processor, source, filters and output sinks across passes. Native parser and call lifetimes are recreated; displayed SIP Call-ID values stay unchanged while per-call outputs distinguish the separate lifetimes. More than one pass is unavailable when LI is enabled. All offline tap input remains unavailable with upstream forwarding.
 
-PCAPNG inputs may mix section byte orders and interface link types, timestamp resolutions and offsets. Section-local interface IDs and original packet times remain distinct. Within one input operation or pass, concurrently open readers share a limit of 4,096 active interface descriptors; each section also stays within that limit. IPv4/IPv6 fragment owners stay isolated by section and interface while sharing the existing reassembly limits. Gzip inputs have the same bounds.
+For repeated local tap file input, central call retry, BYE/grace, SMS and correlation expiry follow the consumed pass high-water, including excluded progress carried by the next selected record and EOF. Pausing replay does not age this protocol state; displayed physical timestamps and real-time authorization remain separate. These clock guarantees do not cover single-pass mixed-live or remote hunter analysis. Configured output idle limits and completed-call tombstone retention still use run time.
+
+PCAPNG inputs may mix section byte orders and interface link types, timestamp resolutions and offsets. Section-local interface IDs and original packet times remain distinct. Within one input operation or pass, concurrently open readers share the configured active-interface limit (default `4096`); each section also stays within that limit. IPv4/IPv6 fragment owners stay isolated by section and interface while sharing the existing reassembly limits. Gzip inputs have the same bounds.
 
 Add `--replay-pace` for cancellable timestamp pacing; it defaults to `false` and requires file input. The first selected record with an original timestamp establishes the pacing baseline. Later waits follow nonnegative effective high-water gaps across files, including filtered intervals; backward and timestamp-less records keep the existing effective timeline. Downstream waits add wall delay without catch-up bursts. Pacing changes scheduling only, preserving capture timestamps, analysis clocks and authorization expiry.
 
 Pacing configuration uses `tap.offline.pace` or `LIPPYCAT_TAP_OFFLINE_PACE`. Explicit flags override the environment variable, then YAML and the default. Values must be strict booleans; explicit `false` overrides an enabled lower-priority setting.
 
-Only `tap.offline.files`, `tap.offline.pace` and `tap.offline.repeat_count` are supported in the `tap.offline` configuration subtree and `LIPPYCAT_TAP_OFFLINE_*` environment namespace. Other options, including timestamp ordering, fail before runtime setup even when their value is zero, false, null or empty. Repeating `--read-file` adds another file argument; it does not enable an unlimited replay loop.
+The `tap.offline` configuration subtree and `LIPPYCAT_TAP_OFFLINE_*` environment namespace support files, pacing, finite repeat counts and the six reader limits below. Other options, including timestamp ordering, fail before runtime setup even when their value is zero, false, null or empty. Repeating `--read-file` adds another file argument; it does not enable an unlimited replay loop.
+
+Reader limits use `tap.offline.max_packet_bytes`, `tap.offline.max_record_bytes`, `tap.offline.max_reader_bytes`, `tap.offline.max_temp_bytes`, `tap.offline.max_files` and `tap.offline.max_interfaces`. Corresponding environment variables use `LIPPYCAT_TAP_OFFLINE_MAX_*`, such as `LIPPYCAT_TAP_OFFLINE_MAX_PACKET_BYTES`. Explicit flags override environment, YAML and defaults. All limits must be positive integers; CLI, environment and string values require unsigned decimal digits without whitespace or units, while native YAML integers are accepted. Explicit limits require file input even at their default values. Invalid, overflowing or incompatible limits fail before runtime side effects.
+
+| Setting | Flag | Default | Description |
+| --- | --- | --- | --- |
+| `tap.offline.max_packet_bytes` | `--replay-max-packet-bytes` | `1048576` (1 MiB) | Captured packet bytes per record. |
+| `tap.offline.max_record_bytes` | `--replay-max-record-bytes` | `16777216` (16 MiB) | Decoded record bytes, including framing and metadata. |
+| `tap.offline.max_reader_bytes` | `--replay-max-reader-bytes` | `67108864` (64 MiB) | Aggregate reader buffering and reserved workspace bytes. |
+| `tap.offline.max_temp_bytes` | `--replay-max-temp-bytes` | `1073741824` (1 GiB) | Task-owned temporary storage bytes; streaming does not force spooling. |
+| `tap.offline.max_files` | `--replay-max-files` | `1024` | Sequential file arguments; duplicate paths count separately. |
+| `tap.offline.max_interfaces` | `--replay-max-interfaces` | `4096` | Aggregate active interface descriptors across open readers. |
+
+Reader limits are shared across one native input operation or pass, independently of capture queues, fragment retention and protocol analysis budgets. Validation requires `max_packet_bytes + 16 <= max_record_bytes <= max_reader_bytes` and enough reader space for the checked workspace. Before reading, the reader conservatively reserves two maximum records, two maximum packets, gzip/bufio and option buffers, and exact interface tables. Metadata-heavy PCAPNG can exhaust the aggregate reader limit before allocation; a later limit failure preserves and drains the accepted prefix.
+
+Native source-order streaming, including gzip input, currently creates no temporary files; `max_temp_bytes` does not enable or force spooling. Shared indexed storage retains its stricter existing memory ledger and rejects a storage disk allowance above this temporary limit before work begins; the reader limit does not create an independent subledger.
+
+Hunt/tap file input now defaults to `1024` sequential arguments instead of `64`, and a `1 MiB` captured-packet limit instead of the legacy shared reader’s `16 MiB` limit. The separate cap of `64` sources for legacy concurrent merge readers is unchanged; it is not the file-argument cap for these native commands. Explicitly adjust validated limits if existing captures need larger packets.
 
 For source-order file analysis, timestamp-less PCAPNG records use the effective high-water time seen so far in the pass, or zero before any earlier observation. That initial synthetic zero also participates in the high-water timeline. Backward timestamps do not lower that analysis clock. Original capture metadata retains the missing timestamp and its explicit provenance marker; this synthesis does not invent an original observation time.
 

@@ -6,6 +6,7 @@ import (
 	"hash"
 	"io"
 	"sync"
+	"unsafe"
 )
 
 type backingScanReader struct {
@@ -87,3 +88,6 @@ func (s *Storage) ReserveTransient(ctx context.Context, n uint64) (io.Closer, er
 	}
 	return &transientReservation{storage: s, bytes: n}, nil
 }
+
+// TransientReservationMetadataBytes reports the fixed handle retained by a reader reservation.
+func TransientReservationMetadataBytes() uint64 { return uint64(unsafe.Sizeof(transientReservation{})) }

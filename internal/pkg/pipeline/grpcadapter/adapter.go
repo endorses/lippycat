@@ -18,6 +18,16 @@ import (
 )
 
 func FromCapturedPacket(p *data.CapturedPacket, source pipeline.SourceProvenance) (*pipeline.PacketEnvelope, error) {
+	if err := packetwire.RejectOfflineProvenancePacket(p); err != nil {
+		return nil, err
+	}
+	if p == nil {
+		return nil, fmt.Errorf("convert captured packet: nil packet")
+	}
+	return fromCapturedPacketAt(p, source, time.Unix(0, p.TimestampNs))
+}
+
+func fromCapturedPacketAt(p *data.CapturedPacket, source pipeline.SourceProvenance, captureTime time.Time) (*pipeline.PacketEnvelope, error) {
 	if p == nil {
 		return nil, fmt.Errorf("convert captured packet: nil packet")
 	}
@@ -26,13 +36,13 @@ func FromCapturedPacket(p *data.CapturedPacket, source pipeline.SourceProvenance
 	}
 	source.InterfaceName, source.InterfaceIndex = p.InterfaceName, p.InterfaceIndex
 	source.ObservationDomain, source.ObservationDomainKnown = p.ObservationDomain, p.ObservationDomainKnown
-	e := &pipeline.PacketEnvelope{Data: append([]byte(nil), p.Data...), LinkType: layers.LinkType(p.LinkType), CaptureTime: time.Unix(0, p.TimestampNs), CaptureLength: int(p.CaptureLength), OriginalLength: int(p.OriginalLength), Source: source, MatchedFilterIDs: append([]string(nil), p.MatchedFilterIds...), DirectMatchedFilterIDs: append([]string(nil), p.DirectMatchedFilterIds...), InheritedMatchedFilterIDs: append([]string(nil), p.InheritedMatchedFilterIds...), TLSKeys: fromTLSKeys(p.TlsKeys)}
+	e := &pipeline.PacketEnvelope{Data: append([]byte(nil), p.Data...), LinkType: layers.LinkType(p.LinkType), CaptureTime: captureTime, CaptureLength: int(p.CaptureLength), OriginalLength: int(p.OriginalLength), Source: source, MatchedFilterIDs: append([]string(nil), p.MatchedFilterIds...), DirectMatchedFilterIDs: append([]string(nil), p.DirectMatchedFilterIds...), InheritedMatchedFilterIDs: append([]string(nil), p.InheritedMatchedFilterIds...), TLSKeys: fromTLSKeys(p.TlsKeys)}
 	if p.PacketViewRecipe != nil {
 		recipe, err := packetwire.RecipeFromProto(p.PacketViewRecipe)
 		if err != nil {
 			return nil, err
 		}
-		original, err := packetview.NewOriginalRecord(p.Data, layers.LinkType(p.LinkType), gopacket.CaptureInfo{Timestamp: time.Unix(0, p.TimestampNs), CaptureLength: int(p.CaptureLength), Length: int(p.OriginalLength), InterfaceIndex: int(p.InterfaceIndex)}, recipe)
+		original, err := packetview.NewOriginalRecord(p.Data, layers.LinkType(p.LinkType), gopacket.CaptureInfo{Timestamp: captureTime, CaptureLength: int(p.CaptureLength), Length: int(p.OriginalLength), InterfaceIndex: int(p.InterfaceIndex)}, recipe)
 		if err != nil {
 			return nil, err
 		}
@@ -105,6 +115,13 @@ func MetadataFromProto(metadata *data.PacketMetadata) (*pipeline.Metadata, error
 }
 
 func FromPacketBatch(b *data.PacketBatch) (*pipeline.PacketBatch, error) {
+	if err := packetwire.RejectOfflineProvenanceBatch(b); err != nil {
+		return nil, err
+	}
+	return fromPacketBatch(b, FromCapturedPacket)
+}
+
+func fromPacketBatch(b *data.PacketBatch, decode func(*data.CapturedPacket, pipeline.SourceProvenance) (*pipeline.PacketEnvelope, error)) (*pipeline.PacketBatch, error) {
 	if b == nil {
 		return nil, fmt.Errorf("convert packet batch: nil batch")
 	}
@@ -115,7 +132,7 @@ func FromPacketBatch(b *data.PacketBatch) (*pipeline.PacketBatch, error) {
 		out.Stats = pipeline.BatchStats{CounterEpoch: b.Stats.CounterEpoch, CountersSaturated: b.Stats.GetCountersSaturated(), CountersSaturatedKnown: b.Stats.CountersSaturated != nil, TotalCaptured: b.Stats.TotalCaptured, FilteredMatched: b.Stats.FilteredMatched, Dropped: b.Stats.Dropped, BufferUsage: b.Stats.BufferUsage, CaptureBufferRegularDrops: b.Stats.CaptureBufferRegularDrops, CaptureBufferSIPDrops: b.Stats.CaptureBufferSipDrops, CaptureBufferSIPDemotions: b.Stats.CaptureBufferSipDemotions, CaptureQueueRetiredPacketProducts: b.Stats.GetCaptureQueueRetiredPacketProducts(), CaptureQueueRetiredPacketProductsKnown: b.Stats.CaptureQueueRetiredPacketProducts != nil, BatchChannelDrops: b.Stats.BatchChannelDrops, RetirementDiscards: b.Stats.GetRetirementDiscards(), RetirementDiscardsKnown: b.Stats.RetirementDiscards != nil, BatchQueueRefusedPacketProducts: b.Stats.GetBatchQueueRefusedPacketProducts(), BatchQueueRefusedPacketProductsKnown: b.Stats.BatchQueueRefusedPacketProducts != nil, CaptureBufferRegularLen: b.Stats.CaptureBufferRegularLen, CaptureBufferRegularCapacity: b.Stats.CaptureBufferRegularCapacity, CaptureBufferSIPLen: b.Stats.CaptureBufferSipLen, CaptureBufferSIPCapacity: b.Stats.CaptureBufferSipCapacity, CaptureBufferOutputLen: b.Stats.CaptureBufferOutputLen, CaptureBufferOutputCapacity: b.Stats.CaptureBufferOutputCapacity}
 	}
 	for i, p := range b.Packets {
-		e, err := FromCapturedPacket(p, source)
+		e, err := decode(p, source)
 		if err != nil {
 			return nil, fmt.Errorf("convert packet %d: %w", i, err)
 		}
@@ -132,6 +149,10 @@ func FromPacketBatch(b *data.PacketBatch) (*pipeline.PacketBatch, error) {
 }
 
 func ToPacketBatch(b *pipeline.PacketBatch) (*data.PacketBatch, error) {
+	return toPacketBatch(b, ToCapturedPacket)
+}
+
+func toPacketBatch(b *pipeline.PacketBatch, encode func(*pipeline.PacketEnvelope) (*data.CapturedPacket, error)) (*data.PacketBatch, error) {
 	if b == nil {
 		return nil, fmt.Errorf("convert packet batch: nil batch")
 	}
@@ -156,7 +177,7 @@ func ToPacketBatch(b *pipeline.PacketBatch) (*data.PacketBatch, error) {
 		}
 	}
 	for i, e := range b.Packets {
-		p, err := ToCapturedPacket(e)
+		p, err := encode(e)
 		if err != nil {
 			return nil, fmt.Errorf("convert envelope %d: %w", i, err)
 		}
@@ -178,13 +199,17 @@ func CapturedPacketCarrier(e *pipeline.PacketEnvelope) (*data.CapturedPacket, er
 }
 
 func capturedPacket(e *pipeline.PacketEnvelope, ownPayload bool) (*data.CapturedPacket, error) {
+	return capturedPacketWithTimestamp(e, ownPayload, checkedWireTimestamp)
+}
+
+func capturedPacketWithTimestamp(e *pipeline.PacketEnvelope, ownPayload bool, timestamp func(time.Time, bool) (int64, error)) (*data.CapturedPacket, error) {
 	if e == nil {
 		return nil, fmt.Errorf("convert packet envelope: nil envelope")
 	}
 	if err := pipeline.ValidateCaptureEvidence(e); err != nil {
 		return nil, fmt.Errorf("encode capture evidence: %w", err)
 	}
-	captureNs, err := checkedWireTimestamp(e.CaptureTime, e.Source.Kind != pipeline.SourcePCAPReplay)
+	captureNs, err := timestamp(e.CaptureTime, e.Source.Kind != pipeline.SourcePCAPReplay)
 	if err != nil {
 		return nil, fmt.Errorf("encode capture timestamp: %w", err)
 	}
@@ -203,7 +228,7 @@ func capturedPacket(e *pipeline.PacketEnvelope, ownPayload bool) (*data.Captured
 			p.TlsKeys = nil
 		}
 		ci := e.Original.CaptureInfo()
-		originalNs, err := checkedWireTimestamp(ci.Timestamp, e.Source.Kind != pipeline.SourcePCAPReplay)
+		originalNs, err := timestamp(ci.Timestamp, e.Source.Kind != pipeline.SourcePCAPReplay)
 		if err != nil {
 			return nil, err
 		}

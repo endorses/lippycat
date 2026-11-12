@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"github.com/endorses/lippycat/api/gen/data"
+	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/signedwire"
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/reflect/protoreflect"
@@ -226,6 +227,9 @@ func scanProto(encoded []byte, descriptor protoreflect.MessageDescriptor, budget
 		number, kind, n := protowire.ConsumeTag(encoded)
 		if n < 0 {
 			return errors.New("invalid raw payload tag")
+		}
+		if descriptor.FullName() == "lippycat.data.CapturedPacket" && number == 19 {
+			return packetwire.ErrOfflineProvenanceUnsupported
 		}
 		encoded = encoded[n:]
 		if kind == protowire.StartGroupType || kind == protowire.EndGroupType {

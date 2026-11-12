@@ -16,6 +16,7 @@ import (
 
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/logger"
+	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/signedwire"
 	"google.golang.org/protobuf/proto"
@@ -110,6 +111,13 @@ func New(config Config) (*DiskOverflowBuffer, error) {
 	if err != nil {
 		return nil, fmt.Errorf("find stale buffer files: %w", err)
 	}
+	// Check the complete old file set before removing any record. An older
+	// profile must never erase evidence it cannot faithfully replay.
+	for _, match := range matches {
+		if err := rejectStoredOfflineProvenance(match); err != nil {
+			return nil, err
+		}
+	}
 	for _, match := range matches {
 		if err := os.Remove(match); err != nil {
 			return nil, fmt.Errorf("remove stale buffer file %s: %w", match, err)
@@ -144,6 +152,9 @@ func (b *DiskOverflowBuffer) WriteWithSelection(batch *data.PacketBatch, selecti
 	}
 	if batch == nil {
 		return fmt.Errorf("nil disk buffer batch")
+	}
+	if err := packetwire.RejectOfflineProvenanceBatch(batch); err != nil {
+		return err
 	}
 	if selection != nil && len(selection) != len(batch.Packets) {
 		return fmt.Errorf("local selection count differs from packet count")
@@ -259,26 +270,26 @@ func (b *DiskOverflowBuffer) readWithOutcome(selection *[]*pipeline.LocalSelecti
 	if b.closed {
 		return nil, Settlement{}, nil
 	}
-	var sequence uint64
+	sequence := b.readSequence
 	var record admittedRecord
 	var known bool
 	var filename string
 	var f *os.File
 	var err error
 	for {
-		sequence = b.readSequence
 		record, known = b.admitted[sequence]
 		filename = b.filename(sequence)
 		if b.accounted[sequence] && sequence < b.writeSequence {
-			b.readSequence++
+			sequence++
 			continue
 		}
 		f, err = os.Open(filename)
 		if os.IsNotExist(err) && !known {
 			if sequence < b.writeSequence {
-				b.readSequence++
+				sequence++
 				continue
 			}
+			b.readSequence = sequence
 			return nil, Settlement{}, nil
 		}
 		break
@@ -292,7 +303,13 @@ func (b *DiskOverflowBuffer) readWithOutcome(selection *[]*pipeline.LocalSelecti
 			if length > 10*1024*1024 {
 				err = fmt.Errorf("invalid batch length: %d", length)
 			} else {
-				if admit != nil {
+				// Inspect field headers before even terminal credit refusal can
+				// retire a profile this owner cannot faithfully represent.
+				err = packetwire.RejectOfflineProvenanceBatchReader(f, int64(length))
+				if err == nil {
+					_, err = f.Seek(4, io.SeekStart)
+				}
+				if err == nil && admit != nil {
 					if admissionErr := admit(uint64(length)); admissionErr != nil {
 						if errors.Is(admissionErr, ErrReadAdmissionDeferred) {
 							closeErr := f.Close()
@@ -307,6 +324,9 @@ func (b *DiskOverflowBuffer) readWithOutcome(selection *[]*pipeline.LocalSelecti
 				if err == nil {
 					payload := make([]byte, length)
 					_, err = io.ReadFull(f, payload)
+					if err == nil {
+						err = packetwire.RejectOfflineProvenanceBatchWire(payload)
+					}
 					if err == nil && known && record.selectionVersion != 0 && (record.selectionVersion != 1 || sha256.Sum256(payload) != record.payloadHash) {
 						err = fmt.Errorf("local admission evidence does not match stored batch")
 					}
@@ -328,6 +348,9 @@ func (b *DiskOverflowBuffer) readWithOutcome(selection *[]*pipeline.LocalSelecti
 		}
 		err = errors.Join(err, f.Close())
 	}
+	if errors.Is(err, packetwire.ErrOfflineProvenanceUnsupported) {
+		return nil, Settlement{}, fmt.Errorf("unsupported overflow record profile: %w", err)
+	}
 	if err == nil && !known {
 		err = fmt.Errorf("buffer record was not admitted by this owner")
 	}
@@ -344,7 +367,7 @@ func (b *DiskOverflowBuffer) readWithOutcome(selection *[]*pipeline.LocalSelecti
 		b.accounted[sequence] = true
 		b.writeFault = errors.Join(b.writeFault, removeErr)
 	}
-	b.readSequence++
+	b.readSequence = sequence + 1
 	if b.readSequence > b.writeSequence {
 		b.writeSequence = b.readSequence
 	}
@@ -381,6 +404,15 @@ func (b *DiskOverflowBuffer) CloseWithOutcome() (Settlement, error) {
 	if b.closed {
 		return Settlement{}, b.closeErr
 	}
+	matches, err := filepath.Glob(filepath.Join(b.dir, "batch-*.pb"))
+	if err != nil {
+		return Settlement{}, err
+	}
+	for _, filename := range matches {
+		if err := rejectStoredOfflineProvenance(filename); err != nil {
+			return Settlement{}, err
+		}
+	}
 	b.closed = true
 	var settlement Settlement
 	knownFiles := make(map[string]bool, len(b.admitted)+len(b.accounted))
@@ -391,8 +423,7 @@ func (b *DiskOverflowBuffer) CloseWithOutcome() (Settlement, error) {
 	for sequence := range b.accounted {
 		knownFiles[b.filename(sequence)] = true
 	}
-	matches, err := filepath.Glob(filepath.Join(b.dir, "batch-*.pb"))
-	b.closeErr = err
+	b.closeErr = nil
 	for _, filename := range matches {
 		if !knownFiles[filename] {
 			settlement.UnknownRecords = saturatedAdd(settlement.UnknownRecords, 1)
@@ -436,4 +467,30 @@ func (m DiskBufferMetrics) Utilization() float64 {
 		return 0.0
 	}
 	return float64(m.CurrentBytes) / float64(m.MaxBytes)
+}
+
+// rejectStoredOfflineProvenance recognizes unsupported packet sidecars without
+// decoding nested objects. Legacy malformed stale files retain their existing
+// cleanup policy; readable framed sidecars must instead survive inspection.
+func rejectStoredOfflineProvenance(filename string) (result error) {
+	file, err := os.Open(filename)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("inspect overflow profile: %w", err)
+	}
+	defer func() { result = errors.Join(result, file.Close()) }()
+	var prefix [4]byte
+	if _, err := io.ReadFull(file, prefix[:]); err != nil {
+		return nil
+	}
+	size := binary.BigEndian.Uint32(prefix[:])
+	if size > 10*1024*1024 {
+		return nil
+	}
+	if err := packetwire.RejectOfflineProvenanceBatchReader(file, int64(size)); errors.Is(err, packetwire.ErrOfflineProvenanceUnsupported) {
+		return fmt.Errorf("unsupported stored overflow profile: %w", err)
+	}
+	return nil
 }

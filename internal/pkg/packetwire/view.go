@@ -56,6 +56,13 @@ func RecipeToProto(recipe packetview.Recipe) (*data.PacketViewRecipe, error) {
 // AnalysisPacket replays supplied observation steps without consulting local
 // configuration or authority. A malformed supplied recipe never falls back.
 func AnalysisPacket(value *data.CapturedPacket) (gopacket.Packet, error) {
+	if err := RejectOfflineProvenancePacket(value); err != nil {
+		return nil, err
+	}
+	return analysisPacket(value)
+}
+
+func analysisPacket(value *data.CapturedPacket) (gopacket.Packet, error) {
 	if value == nil {
 		return nil, fmt.Errorf("nil captured packet")
 	}
@@ -89,6 +96,9 @@ func AnalysisPacket(value *data.CapturedPacket) (gopacket.Packet, error) {
 // AnalysisCapturedPacket is a detached projection for legacy analyzer APIs.
 // The physical packet and committed recipe are never mutated by projection.
 func AnalysisCapturedPacket(value *data.CapturedPacket) (*data.CapturedPacket, error) {
+	if err := RejectOfflineProvenancePacket(value); err != nil {
+		return nil, err
+	}
 	if value == nil {
 		return nil, fmt.Errorf("nil captured packet")
 	}
@@ -115,6 +125,9 @@ func AnalysisCapturedPacket(value *data.CapturedPacket) (*data.CapturedPacket, e
 }
 
 func ValidateBatchPacketViews(batch *data.PacketBatch, selected uint32) error {
+	if err := RejectOfflineProvenanceBatch(batch); err != nil {
+		return err
+	}
 	profile, err := NormalizePacketViewProfile(selected)
 	if err != nil {
 		return err

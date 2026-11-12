@@ -11,6 +11,7 @@ import (
 	"time"
 
 	data "github.com/endorses/lippycat/api/gen/data"
+	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/securestore"
 	"google.golang.org/protobuf/proto"
 )
@@ -165,6 +166,9 @@ func (s *Spool) Enqueue(batch *data.PacketBatch) (Result, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.available(); err != nil {
+		return Result{}, err
+	}
+	if err := packetwire.RejectOfflineProvenanceBatch(batch); err != nil {
 		return Result{}, err
 	}
 	if err := s.cleanup(); err != nil {

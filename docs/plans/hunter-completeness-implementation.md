@@ -944,6 +944,7 @@ Primary modules: [hunter source manager](../../internal/pkg/hunter/capture/manag
 - [x] Select bounded PCAP/PCAPNG parsers after exactly one outer gzip layer for direct and registry-backed inputs; qualify concatenated stream members, checksum/size/trailer failures, trailing garbage, nested-compression rejection and indexed cleanup without a partial base.
 - [x] Validate classic PCAP fractional timestamp ranges, checked PCAPNG tick/offset conversion and nonzero interface snaplen before accepting records; preserve valid wide seconds/nanoseconds timestamps and prior streaming records on later input failure. File snaplen must not trigger whole-file allocation.
 - [ ] Preserve file argument/section/interface/record identity and original timestamps. Mark timestamp-less records synthetic using the current high-water time or zero before the first timed record.
+- [x] Prepare a closed internal offline-provenance codec with exact timestamp availability and explicit original/representative-derived semantics; retain legacy encoding and refuse sidecars at unsupported network, queue and durable recovery boundaries before processing, acknowledgment or retirement.
 - [x] Synthesize effective timestamps for explicitly timestamp-less source-order PCAPNG records from the shared pass high-water, while retaining physical missing timestamps and explicit provenance; cover both byte orders, backward timed records, argument boundaries and fresh-pass reset.
 - [x] Wire actual hunter/tap application detectors and edge DNS analyzers to capture-owned live/replay clocks; carry ordered BPF-excluded progress and final EOF high-water, including event-only capture and synthetic-zero/pre-year-1 cases, without advancing authorization time.
 - [ ] Apply high-water expiry before each valid record; backward timestamps cannot revive state. New passes revalidate inputs, get new capture epochs and reset fragments/TCP/detector/promotions/media/SMS/mail analysis without renewing authorization.
@@ -10521,3 +10522,55 @@ passes. One unrelated fixed-port integration startup collided on localhost
 50066; its unchanged isolated test passes and the final required suite also
 passes. Supported role/LI partitions compile and vet; CUDA link execution remains
 unavailable. Neither dependencies nor configuration defaults change.
+
+### Preparatory offline provenance codec and unsupported-profile fences
+
+The raw packet schema now has a closed, versioned optional file-provenance
+sidecar and explicit internal codec/adapter entry points. Exact seconds and
+nanoseconds preserve known Unix epoch zero, available Go zero, wide dates and
+missing physical timestamps independently of synthetic effective time and
+observation high-water. Checked accessors reject contradictory packet headers.
+File argument, section, interface and record identities survive the internal
+round trip, including duplicate paths and an original file epoch distinct from
+the transport epoch. An unavailable file epoch remains unavailable after decoding
+and re-encoding. Legacy facts are not fabricated from absent sidecars.
+
+Physical originals with transformation recipes remain distinct from reconstructed
+products with representative metadata and unknown contributors. Decoding imports
+no local backing locators, complete encapsulation scope or source-kind authority.
+The separate legacy RADIUS timestamp bounds remain enforced. Default production
+encoding is unchanged; this increment advertises no capability and enables no
+new network or durable format.
+
+Current packet-view profiles reject any sidecar presence, including empty typed
+messages and unknown raw field tags, before processing or acknowledgment. Sender
+spool admission rejects before sequence allocation, expiry or orphan cleanup;
+active and orphan recovery preserve unsupported record bytes and checkpoints.
+Receiver custody scans packet field headers before decoding a sidecar subtree.
+Receipt signing inputs remain unchanged, and whole-batch digest tests prove that
+sidecar mutation invalidates an existing receipt.
+
+Overflow construction and Close preflight the complete old file set before
+removing anything. Read preflights before payload-credit admission, so even a
+terminal admission refusal cannot erase an unsupported record. The streaming
+scanner uses fixed scratch space and two bounded message levels rather than a
+payload-sized allocation. Refusal returns zero settlement and preserves the
+read cursor, ledger and stored evidence; malformed legacy stale files retain
+their existing cleanup behavior.
+
+Full packetwire races pass three runs (1.028 s), adapter races pass three runs
+(1.152 s), and final exact-time/scope/immutable-owner adapter races pass three
+runs (1.045 s).
+Sender spool, receiver custody and overflow races pass three runs
+(1.268 s, 2.086 s and 1.143 s). Actual processor ingress and subscriber refusal
+races pass three runs (1.059 s), including atomic mixed-batch refusal under both
+packet-view profiles. Broad file identity, output and replay rows remain open:
+negotiation, downstream time consumers, complete scope handling, relay behavior
+and prewrite downgrade fences must precede external admission.
+
+Required `make test`, `make build-matrix` and `make verify-no-li` pass on the
+final reviewed code using the existing unrelated-schema overlay. Independent
+reviews cover packetwire/stream bounds and adapter identity/authority behavior.
+Supported role and LI partitions compile and vet; CUDA link execution remains
+unavailable on this builder. No manual content, dependencies, configuration
+defaults or unrelated event-schema drafts change.

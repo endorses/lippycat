@@ -18,6 +18,7 @@ import (
 	"time"
 
 	data "github.com/endorses/lippycat/api/gen/data"
+	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/securestore"
 	"github.com/endorses/lippycat/internal/pkg/signedwire"
 	"google.golang.org/protobuf/proto"
@@ -184,6 +185,9 @@ func Open(config Config) (_ *Spool, result error) {
 		payload, err := s.read(name, int64(s.config.MaxRecordBytes))
 		if err != nil {
 			return fmt.Errorf("read orphan packet spool record: %w", err)
+		}
+		if err := packetwire.RejectOfflineProvenanceBatchWire(payload); err != nil {
+			return fmt.Errorf("unsupported orphan packet spool profile: %w", err)
 		}
 		batch := new(data.PacketBatch)
 		if err := signedwire.Validate(payload, batch.ProtoReflect().Descriptor()); err != nil {
@@ -367,6 +371,9 @@ func (s *Spool) readBatch(r record) (*data.PacketBatch, error) {
 	payload, err := s.read(recordName(r.Sequence), int64(s.config.MaxRecordBytes))
 	if err != nil {
 		return nil, err
+	}
+	if err := packetwire.RejectOfflineProvenanceBatchWire(payload); err != nil {
+		return nil, fmt.Errorf("unsupported packet spool profile: %w", err)
 	}
 	batch := new(data.PacketBatch)
 	if err := signedwire.Validate(payload, batch.ProtoReflect().Descriptor()); err != nil {

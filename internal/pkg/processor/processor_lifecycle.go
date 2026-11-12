@@ -61,6 +61,21 @@ func (p *Processor) Start(ctx context.Context) (startErr error) {
 			startErr = errors.Join(startErr, p.Shutdown())
 		}
 	}()
+	if local, ok := p.packetSource.(*source.LocalSource); ok && local.IsFiniteReplay() {
+		if local.HasRepeatedOfflinePasses() && p.config.LIEnabled {
+			return errors.New("repeated offline capture with LI is not supported")
+		}
+		if err := local.EnableReplayPassBoundaries(); err != nil {
+			return fmt.Errorf("enable local replay pass boundaries: %w", err)
+		}
+		if local.HasRepeatedOfflinePasses() {
+			if err := p.sessionOutputManager.SetCallIDDisplay(displayScopedCallID); err != nil {
+				return fmt.Errorf("configure replay call display identity: %w", err)
+			}
+		}
+	}
+
+	p.RefreshLocalCallLifecycleObserver()
 
 	// Repeat policy and file validation before lifecycle side effects, since
 	// environment and credential files can change after construction.
@@ -252,7 +267,11 @@ func (p *Processor) Start(ctx context.Context) (startErr error) {
 	if p.sessionOutputManager != nil {
 		// Wire up voip processor cleanup if available (tap mode with LocalSource)
 		if localSrc, ok := p.packetSource.(*source.LocalSource); ok {
-			p.sessionOutputManager.SetVoIPPortCleaner(localSrc)
+			if localSrc.HasRepeatedOfflinePasses() {
+				p.sessionOutputManager.SetVoIPPortCleaner(replayCallPortCleaner{local: localSrc})
+			} else {
+				p.sessionOutputManager.SetVoIPPortCleaner(localSrc)
+			}
 		}
 		p.sessionOutputManager.Start()
 	}
@@ -361,32 +380,97 @@ func (p *Processor) Start(ctx context.Context) (startErr error) {
 // only after its accepted processing prefix has drained. Live remote streams
 // sharing this runtime retain their independent lifecycle.
 func (p *Processor) consumeLocalSourceBatches(local *source.LocalSource) {
+	receivedBoundary := false
 	for batch := range local.Batches() {
+		if boundary := batch.ReplayPassBoundary; boundary != nil {
+			ctx := p.ctx
+			if ctx == nil {
+				ctx = context.Background()
+			}
+			err := p.finishLocalReplayPass(ctx, local.SourceID(), boundary.FinalObservation, boundary.FinalObservationKnown)
+			boundary.Complete(err)
+			batch.RunAfterProcess()
+			receivedBoundary = true
+			continue
+		}
 		p.processBatch(batch)
 	}
-	if !local.IsFiniteReplay() {
+	if !local.IsFiniteReplay() || receivedBoundary {
 		return
 	}
 	// RADIUS normalization is independent of optional event sinks. Final source
 	// progress is ordered after accepted normalization, including an excluded tail.
+	at, known := local.FinalObservation()
+	if err := p.finishLocalReplayPass(context.Background(), local.SourceID(), at, known); err != nil {
+		logger.Error("Finalize local replay", "error", err)
+	}
+}
+
+// finishLocalReplayPass runs only at an ordered local control marker after
+// native EOF and every preceding packet's processing callbacks have joined.
+// Remote live captures retain independent clocks, flow identities and authority.
+func (p *Processor) finishLocalReplayPass(ctx context.Context, sourceID string, at time.Time, known bool) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	var result error
+	if p.upstreamManager != nil && !p.upstreamManager.ForwardingEvents() {
+		return errors.New("finite replay packet upstream has no pass custody boundary")
+	}
+	if local, ok := p.packetSource.(*source.LocalSource); ok && local.HasRepeatedOfflinePasses() && p.sessionOutputManager != nil {
+		scope := "replay/" + local.CurrentCaptureEpoch()
+		if known && p.callAggregator != nil {
+			p.callAggregator.ExpireSMSDomain(scope, at)
+		}
+		if err := p.sessionOutputManager.FinishCaptureScope(scope); err != nil {
+			result = errors.Join(result, fmt.Errorf("finalize replay call outputs: %w", err))
+		}
+	}
+	if p.autoRotatePcapWriter != nil {
+		if err := p.autoRotatePcapWriter.Flush(); err != nil {
+			result = errors.Join(result, err)
+		}
+	}
 	p.radiusMu.Lock()
 	if p.radiusCapture != nil {
-		if at, known := local.FinalObservation(); known {
+		if known {
 			p.radiusCapture.AdvanceDomain(clockdomain.Replay, at)
 		}
 		if err := p.radiusCapture.ResetDomain(clockdomain.Replay); err != nil {
-			logger.Error("Finalize native replay RADIUS", "error", err)
+			result = errors.Join(result, fmt.Errorf("finalize native replay RADIUS: %w", err))
 		}
 	}
 	p.radiusMu.Unlock()
 	p.eventAnalysisMu.RLock()
-	defer p.eventAnalysisMu.RUnlock()
 	if p.eventRuntime != nil {
-		if at, known := local.FinalObservation(); known {
+		// Make native gap pages reachable before an excluded final observation
+		// can expire their incomplete analysis. No future EOF time is invented.
+		p.eventRuntime.EOFDomain(clockdomain.Replay)
+		if known {
 			p.eventRuntime.ExpireDomain(at, clockdomain.Replay)
 		}
+		// Final progress must not become the next explicit pass's high-water.
+		// EOF is selective and preserves the shared file extraction quota/ledger.
 		p.eventRuntime.EOFDomain(clockdomain.Replay)
 	}
+	p.eventAnalysisMu.RUnlock()
+	if p.eventDispatcher != nil {
+		if err := p.eventDispatcher.Flush(ctx); err != nil {
+			result = errors.Join(result, fmt.Errorf("flush replay event outputs: %w", err))
+		}
+	}
+	if p.upstreamEventRouter != nil {
+		nodeID, _ := p.eventSource(sourceID)
+		if err := p.upstreamEventRouter.WaitForSourceCustody(ctx, nodeID); err != nil {
+			result = errors.Join(result, fmt.Errorf("settle replay upstream events: %w", err))
+		}
+	}
+	if p.pcapWriter != nil {
+		if err := p.pcapWriter.Flush(ctx); err != nil {
+			result = errors.Join(result, fmt.Errorf("flush replay PCAP output: %w", err))
+		}
+	}
+	return result
 }
 
 func (p *Processor) registerGRPCServices(registrar grpc.ServiceRegistrar) {
@@ -416,6 +500,11 @@ func (p *Processor) Shutdown() error {
 
 		if p.cancel != nil {
 			p.cancel()
+		}
+		// Native parser ownership can precede LocalSource.Start. Join installed
+		// callbacks even when preflight fails before a source context exists.
+		if local, ok := p.packetSource.(*source.LocalSource); ok {
+			local.Stop()
 		}
 
 		// Stop accepting streams and let handlers already inside processBatch

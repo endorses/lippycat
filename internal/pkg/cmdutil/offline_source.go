@@ -90,11 +90,15 @@ func (s OfflineSourceSettings) validateSupportedOptions(v *viper.Viper) error {
 		keys[option.Key] = true
 		environments[option.Environment] = true
 	}
+	contract := "capture supports one finite source-order pass"
+	if keys[prefix+".repeat_count"] {
+		contract = "capture supports positive finite source-order pass counts"
+	}
 	selectedKeys := v.AllKeys()
 	sort.Strings(selectedKeys)
 	for _, key := range selectedKeys {
 		if strings.HasPrefix(key, prefix+".") && !keys[key] {
-			return fmt.Errorf("unsupported offline setting %s: capture supports one finite source-order pass", key)
+			return fmt.Errorf("unsupported offline setting %s: %s", key, contract)
 		}
 	}
 	if environmentPrefix, ok := strings.CutSuffix(s.Files.Environment, "_FILES"); ok && environmentPrefix != "" {
@@ -109,7 +113,7 @@ func (s OfflineSourceSettings) validateSupportedOptions(v *viper.Viper) error {
 		}
 		sort.Strings(names)
 		if len(names) > 0 {
-			return fmt.Errorf("unsupported offline environment setting %s: capture supports one finite source-order pass", names[0])
+			return fmt.Errorf("unsupported offline environment setting %s: %s", names[0], contract)
 		}
 	}
 	return nil

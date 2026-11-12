@@ -24,6 +24,34 @@ var ErrCallLifecycleShutdown = errors.New("call lifecycle registry is shut down"
 // be allocated. Existing incarnations can still finalize and drain on shutdown.
 var ErrCallLifecycleIdentity = errors.New("call lifecycle identity unavailable")
 
+// ErrCaptureScopeUnsettled prevents a replay boundary from acknowledging work
+// while a committed per-call finalizer or external callback is still running.
+var ErrCaptureScopeUnsettled = errors.New("capture call scope finalization is not settled")
+
+// RequireCaptureScopeFinalizersJoined is a nonblocking settlement check. The
+// caller first joins input admission and finalizes its matching active calls.
+// Checking instead of waiting also permits a finalization callback to reenter a
+// boundary safely: that boundary must fail rather than wait for itself.
+func (r *CallLifecycleRegistry) RequireCaptureScopeFinalizersJoined(scope string) error {
+	if !validCallScope(scope) {
+		return errors.New("invalid capture call scope")
+	}
+	if r == nil {
+		return nil
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if err := errors.Join(r.identityErr, r.finalizationErr); err != nil {
+		return fmt.Errorf("capture scope finalization failed: %w", err)
+	}
+	for key := range r.finalizing {
+		if got, _, ok := splitScopedCallKey(key); ok && got == scope {
+			return fmt.Errorf("%w: %q", ErrCaptureScopeUnsettled, scope)
+		}
+	}
+	return nil
+}
+
 // CallLifecycleConfig controls retention of terminal call state.
 type CallLifecycleConfig struct {
 	TombstoneTTL   time.Duration

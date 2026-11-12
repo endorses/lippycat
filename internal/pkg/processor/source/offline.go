@@ -74,6 +74,9 @@ func (s *LocalSource) applyInitialOfflinePolicy(ctx context.Context, filter stri
 type TCPAssemblerFinisher interface{ FinishCapture(context.Context) error }
 
 func (s *LocalSource) validateOfflineConfig() error {
+	if s.offlinePassCount() > 1 && (!s.replayPassBoundaries || s.replayPassRearm == nil) {
+		return errors.New("repeated offline capture requires ordered pass boundaries and native rearm")
+	}
 	if s.config.OfflinePace && len(s.config.OfflineFiles) == 0 {
 		return errors.New("timestamp pacing requires offline files")
 	}
@@ -153,8 +156,13 @@ func (s *LocalSource) captureOfflinePackets(ctx context.Context, filter string, 
 		OfflinePace:                  s.config.OfflinePace,
 		SourceNodeID:                 s.SourceID(), ESPConfig: s.config.ESPConfig, IPv4Defrag: s.config.IPv4Defrag, IPv6Defrag: s.config.IPv6Defrag,
 		ReassembleIPFragments: s.config.ProtocolMode == "voip", OnOriginalRecord: s.stats.AddCaptured,
-		OnCaptureActivation: func(string) error { activated = true; ready <- captureStartResult{}; return nil },
-		OnRuntimeError:      s.recordOfflineError,
+		OnCaptureActivation: func(epoch string) error {
+			s.captureEpoch.Store(&epoch)
+			activated = true
+			ready <- captureStartResult{}
+			return nil
+		},
+		OnRuntimeError: s.recordOfflineError,
 	}, func(ctx context.Context, packets <-chan capture.PacketInfo) error {
 		for packet := range packets {
 			if err := s.finitePayload.acquire(ctx, packet); err != nil {

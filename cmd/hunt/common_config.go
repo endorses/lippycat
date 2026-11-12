@@ -20,6 +20,7 @@ type hunterCommonConfig struct {
 	ID                         string
 	OfflineFiles               []string
 	OfflinePace                bool
+	OfflinePasses              *uint32
 	Interfaces                 []string
 	BPFFilter                  string
 	TLSCertFile                string
@@ -118,6 +119,10 @@ func resolveHunterCommonConfig(v *viper.Viper, flags *pflag.FlagSet) (hunterComm
 		return hunterCommonConfig{}, err
 	}
 	c.OfflineFiles = files
+	c.OfflinePasses, err = cmdutil.ResolveOfflinePassCount(v, flags, hunterOfflinePassesSetting, len(files) > 0)
+	if err != nil {
+		return hunterCommonConfig{}, err
+	}
 	c.OfflinePace, err = hunterOfflinePaceSetting.Resolve(v, flags)
 	if err != nil {
 		return hunterCommonConfig{}, err
@@ -201,6 +206,7 @@ func (c hunterCommonConfig) apply(config *hunter.Config) {
 	config.HunterID = c.ID
 	config.Interfaces = append([]string(nil), c.Interfaces...)
 	config.OfflinePace = c.OfflinePace
+	config.OfflinePasses = c.OfflinePasses
 	config.OfflineFiles = append([]string(nil), c.OfflineFiles...)
 	config.TLSCertFile, config.TLSKeyFile, config.TLSCAFile = c.TLSCertFile, c.TLSKeyFile, c.TLSCAFile
 	config.ForwardMode, config.EventDeliveryProfile = c.ForwardMode, c.EventDeliveryProfile

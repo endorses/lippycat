@@ -56,6 +56,24 @@ type tapVoIPSourcePolicy struct {
 	InterfaceDomains map[string]mediaadmission.DomainID
 }
 
+// newTapVoIPCapturePass installs fresh native protocol state at a joined source
+// boundary. Shared authority, retention and output owners are borrowed by the
+// routing children and remain owned by the command for the whole run.
+func newTapVoIPCapturePass(ctx context.Context, localSource *source.LocalSource, procConfig voipprocessor.Config, streamConfig voip.Config, shards int, session *admissionintegration.Session, grace time.Duration, interfaces []string, policies tapVoIPSourcePolicy) (tapCapturePass, error) {
+	procConfig.ObservationClock = localSource.ProtocolObservationClock()
+	routing, err := newTapVoIPRouting(procConfig, streamConfig, shards, session, grace, interfaces, policies)
+	if err != nil {
+		return tapCapturePass{}, err
+	}
+	localSource.SetVoIPProcessor(routing.adapter)
+	localSource.SetTCPInjectionChannel(routing.injection)
+	localSource.SetTCPAssembler(routing)
+	return tapCapturePass{
+		Start: func() { routing.Start(ctx) },
+		Close: func() error { routing.Close(); return nil },
+	}, nil
+}
+
 func newTapVoIPRouting(procConfig voipprocessor.Config, streamConfig voip.Config, shards int, session *admissionintegration.Session, grace time.Duration, interfaces []string, policyOptions ...tapVoIPSourcePolicy) (_ *tapVoIPRouting, err error) {
 	streamConfig = voip.WithSIPRetention(streamConfig)
 	procConfig.SIPRetention = streamConfig.SIPRetention
@@ -294,11 +312,10 @@ func (r *tapVoIPRouting) ResumePolicy(ctx context.Context) error {
 // AbortCapture is the source-owned cancellation boundary. Return only after
 // native parser and sink callbacks have joined, even if runtime remains alive.
 func (r *tapVoIPRouting) AbortCapture() {
-	r.abortRequested.Store(true)
-	r.cancelCurrentWorkers()
-	if err := r.FinishCapture(context.Background()); err != nil && !tapCancellationOnly(err) {
-		logger.Error("Abort tap TCP capture", "error", err)
-	}
+	// Cancellation owns the complete native lifetime, including constructor-
+	// started registry janitors and admission retries. Normal EOF still uses
+	// FinishCapture so accepted output can settle before registry teardown.
+	r.Close()
 }
 
 // FinishCapture stops native ingress, flushes EOF, joins parser and sink workers,

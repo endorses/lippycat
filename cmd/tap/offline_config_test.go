@@ -125,3 +125,56 @@ func TestTapOfflineRuntimeRejectsLivePostHookBeforeProcessorCreation(t *testing.
 	}})
 	require.ErrorContains(t, err, "live capture settings")
 }
+
+func TestTapOfflineLIPassGuardPreservesSinglePass(t *testing.T) {
+	one, two := uint32(1), uint32(2)
+	for _, test := range []struct {
+		name        string
+		enabled     bool
+		passes      *uint32
+		unsupported bool
+	}{
+		{name: "LI omitted count", enabled: true},
+		{name: "LI explicit one", enabled: true, passes: &one},
+		{name: "LI repeated", enabled: true, passes: &two, unsupported: true},
+		{name: "ordinary repeated", passes: &two},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			err := validateTapOfflineRuntime(processor.Config{LIEnabled: test.enabled}, source.LocalSourceConfig{OfflineFiles: []string{"capture.pcap"}, OfflinePasses: test.passes})
+			if test.unsupported {
+				require.ErrorContains(t, err, "LI enabled does not support more than one pass")
+			} else {
+				require.NoError(t, err)
+			}
+		})
+	}
+}
+
+func TestTapOfflineLIPassGuardRejectsBeforeProcessorCreation(t *testing.T) {
+	path, flags := tapOfflineFixture(t)
+	flags.AddFlagSet(TapCmd.PersistentFlags())
+	viper.Set("tap.forward_mode", "packets")
+	viper.Set("tap.events.delivery_profile", "memory-only")
+	viper.Set("tap.events.spool.exhaustion_policy", "drop_oldest")
+	viper.Set("tap.events.ingress.profile", "memory-only")
+	viper.Set("tap.offline.files", []string{path})
+	two := uint32(2)
+	runtime, err := newTapRuntime(processor.Config{LIEnabled: true}, "", protocolcatalog.MustLookup("generic"), tapRuntimeHooks{ConfigureSourceConfig: func(config *source.LocalSourceConfig) {
+		config.OfflinePasses = &two
+	}})
+	require.Nil(t, runtime)
+	require.ErrorContains(t, err, "LI enabled does not support more than one pass")
+}
+
+func TestTapOfflineLIRepeatedPreflightRunsBeforeDebugSetup(t *testing.T) {
+	path, _ := tapOfflineFixture(t)
+	viper.Set("tap.li.enabled", true)
+	if GetLIConfig() == nil {
+		t.Skip("requires LI build")
+	}
+	viper.Set("tap.offline.files", []string{path})
+	viper.Set("tap.offline.repeat_count", 2)
+	viper.Set("tap.debug_listen", "0.0.0.0:0")
+	require.ErrorContains(t, validateTapOfflineCommand(TapCmd), "LI enabled does not support more than one pass")
+	require.ErrorContains(t, TapCmd.PersistentPreRunE(TapCmd, nil), "LI enabled does not support more than one pass")
+}

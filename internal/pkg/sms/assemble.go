@@ -30,6 +30,7 @@ type Stats struct {
 }
 
 type assembly struct {
+	domain        string
 	id            string
 	start         time.Time
 	parts         map[uint8]*Message
@@ -98,6 +99,15 @@ func GroupKey(scope string, m *Message) string {
 // expiry, while contradictory content poisons that assembly until expiry.
 // A bound assembler returns nil: callers must use AddRetained to own the result.
 func (a *Assembler) Add(scope string, m *Message, now time.Time) *Message {
+	return a.add("", scope, m, now, false)
+}
+
+// AddDomain isolates observation clocks while sharing all configured limits.
+func (a *Assembler) AddDomain(domain, scope string, m *Message, now time.Time) *Message {
+	return a.add(domain, scope, m, now, true)
+}
+
+func (a *Assembler) add(domain, scope string, m *Message, now time.Time, selective bool) *Message {
 	a.mu.Lock()
 	a.started = true
 	bounded := a.owner != nil
@@ -126,11 +136,18 @@ func (a *Assembler) Add(scope string, m *Message, now time.Time) *Message {
 		out.Assembly = AssemblyInfo{Status: AssemblyComplete, Text: out.Text}
 		return out
 	}
-	a.expire(now)
+	if selective {
+		a.expireMatching(now, &domain)
+	} else {
+		a.expire(now)
+	}
 	c := out.Concat
 	if c.Total == 0 || c.Part == 0 || c.Part > c.Total || (c.ReferenceBits != 8 && c.ReferenceBits != 16) {
 		out.Assembly.Status = AssemblyConflict
 		return out
+	}
+	if selective && scope != "" {
+		scope = fmt.Sprintf("%q/%q", domain, scope)
 	}
 	key := GroupKey(scope, out)
 	if key == "" {
@@ -184,7 +201,7 @@ func (a *Assembler) Add(scope string, m *Message, now time.Time) *Message {
 	}
 	if g == nil {
 		a.sequence++
-		g = &assembly{id: fmt.Sprintf("%s:%d:%d", key, now.UnixNano(), a.sequence), start: now, parts: make(map[uint8]*Message), total: c.Total}
+		g = &assembly{domain: domain, id: fmt.Sprintf("%s:%d:%d", key, now.UnixNano(), a.sequence), start: now, parts: make(map[uint8]*Message), total: c.Total}
 		a.groups[key] = g
 		a.stats.Assemblies++
 	}
@@ -250,9 +267,16 @@ func (a *Assembler) remove(key string, g *assembly) {
 }
 
 func (a *Assembler) expire(now time.Time) []*Message {
+	return a.expireMatching(now, nil)
+}
+
+func (a *Assembler) expireMatching(now time.Time, domain *string) []*Message {
 	var expired []*Message
 	keys := make([]string, 0, len(a.groups))
 	for key, g := range a.groups {
+		if domain != nil && g.domain != *domain {
+			continue
+		}
 		if now.Before(g.start.Add(a.config.Lifetime)) {
 			continue
 		}
@@ -343,4 +367,25 @@ func (a *Assembler) Close() {
 	a.groups = nil
 	a.stats = Stats{}
 	a.closed = true
+}
+
+// ExpireDomain advances only one analysis clock without expanding capacity.
+func (a *Assembler) ExpireDomain(domain string, now time.Time) []*Message {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.owner != nil {
+		return nil
+	}
+	return a.expireMatching(now, &domain)
+}
+
+// ForgetDomain retires a drained analysis pass without manufacturing a time.
+func (a *Assembler) ForgetDomain(domain string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for key, g := range a.groups {
+		if g.domain == domain {
+			a.remove(key, g)
+		}
+	}
 }

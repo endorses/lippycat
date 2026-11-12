@@ -253,6 +253,9 @@ type LocalSource struct {
 	finalObservationKnown      bool
 	finitePayload              *finiteRawPayloadGate
 	finitePayloadFailed        atomic.Bool
+	replayPassBoundaries       bool
+	replayPassRearm            func(context.Context, uint32) error
+	captureEpoch               atomic.Pointer[string]
 
 	// Capture state (packetBuffer is atomic: Stats() reads it concurrently with Start())
 	packetBuffer atomic.Pointer[capture.PacketBuffer]
@@ -339,10 +342,12 @@ type LocalSource struct {
 type LocalSourceConfig struct {
 	// OfflineFiles selects one finite argument-order pass; it excludes live sources.
 	OfflineFiles []string
-	OfflinePace  bool
-	ESPConfig    *capture.OfflineESPConfig
-	IPv4Defrag   capture.IPv4DefragConfig
-	IPv6Defrag   capture.IPv6DefragConfig
+	// OfflinePasses is a positive finite count; nil selects one pass.
+	OfflinePasses *uint32
+	OfflinePace   bool
+	ESPConfig     *capture.OfflineESPConfig
+	IPv4Defrag    capture.IPv4DefragConfig
+	IPv6Defrag    capture.IPv6DefragConfig
 
 	// FilterInstaller installs an optional composed filter on every capture generation.
 	FilterInstaller capture.FilterInstaller
@@ -440,6 +445,10 @@ func NewLocalSourceChecked(cfg LocalSourceConfig) (*LocalSource, error) {
 	}
 	cfg.SIPPriority = cfg.SIPPriority.Clone()
 	cfg.OfflineFiles = append([]string(nil), cfg.OfflineFiles...)
+	if cfg.OfflinePasses != nil {
+		passes := *cfg.OfflinePasses
+		cfg.OfflinePasses = &passes
+	}
 	cfg.Interfaces = append([]string(nil), cfg.Interfaces...)
 	if cfg.ESPConfig != nil {
 		value := *cfg.ESPConfig
@@ -647,7 +656,7 @@ func (s *LocalSource) newPacketBuffer() (*capture.PacketBuffer, error) {
 	return packetBuffer, nil
 }
 
-// Start owns live capture until cancellation, or one finite file pass through
+// Start owns live capture until cancellation, or the configured finite passes through
 // EOF/error and accepted-prefix batch drain. Every owner exit closes Batches.
 func (s *LocalSource) Start(ctx context.Context) (result error) {
 	if s.configError != nil {
@@ -813,16 +822,7 @@ func (s *LocalSource) Start(ctx context.Context) (result error) {
 	startupLocked = false
 
 	if len(s.config.OfflineFiles) > 0 {
-		// EOF/fault stops the producer, not its accepted processing prefix.
-		// The finite owner closes inputs only after its runner has joined.
-		select {
-		case <-s.captureDone:
-		case <-s.ctx.Done():
-			s.captureCancel()
-			<-s.captureDone
-		}
-		<-s.batchingDone
-		result = s.ctx.Err()
+		result = s.runOfflinePasses()
 	} else {
 		<-s.ctx.Done()
 	}
@@ -1555,6 +1555,7 @@ func (s *LocalSource) publishBatch() func() {
 		RADIUSSourceTrusted: true,
 		MediaSourceTrusted:  true,
 		HistoricalReplay:    finite,
+		CaptureEpoch:        s.CurrentCaptureEpoch(),
 		SourceID:            s.SourceID(),
 		Envelopes:           s.currentBatch,
 		forwardingPayloads:  append([]*pipeline.PacketEnvelope(nil), s.currentBatch...),
@@ -2043,19 +2044,22 @@ type TCPPolicyOwner interface {
 // Stop gracefully stops the source.
 func (s *LocalSource) Stop() {
 	s.mu.Lock()
+	// Installed parser ownership is terminal even before capture starts.
+	s.stopped = true
 	if s.cancel != nil {
 		s.cancel()
 	}
-	dnsProcessor := s.dnsProcessor
 	owner, hasOwner := s.tcpAssembler.(TCPPolicyOwner)
-	hasLifetime := s.cancel != nil
 	s.mu.Unlock()
-	if hasOwner && hasLifetime {
+	if hasOwner {
 		owner.AbortCapture()
 	}
 	// Cancel asynchronous owners before waiting for a boundary that might be
 	// joining them. Once this lock passes, no old policy callback can resume.
 	s.boundaryMu.Lock()
+	s.mu.Lock()
+	dnsProcessor := s.dnsProcessor
+	s.mu.Unlock()
 	s.boundaryMu.Unlock()
 	if dnsProcessor != nil {
 		dnsProcessor.Stop()

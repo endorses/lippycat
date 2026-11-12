@@ -111,7 +111,13 @@ Repeat `--read-file PATH` to select ordered file input, or set `tap.offline.file
 
 `LIPPYCAT_TAP_OFFLINE_FILES` accepts one CSV record; quote paths containing commas. Explicit flags override this environment variable, then YAML. For example, the YAML list `files: ["one.pcap", "segment,2.pcapng.gz", "one.pcap"]` reads the first file twice.
 
-Up to 64 file arguments are read once in the supplied order, including repeated paths; timestamps do not reorder records. Supported PCAP, PCAPNG and gzip inputs use bounded readers and cancellable backpressure. By default, the pass is unpaced; it is not implicitly rewound and needs no live-capture privileges.
+Up to 64 file arguments are read in the supplied order on each pass, including repeated paths; timestamps do not reorder records. Supported PCAP, PCAPNG and gzip inputs use bounded readers and cancellable backpressure. By default, one unpaced pass runs without live-capture privileges.
+
+Use `--replay-count N` for exactly `N` complete passes over the selected file list, including the first pass. The default is `1`; file input is required. Counts must be integers from `1` to `4294967295`. CLI and environment values use unsigned decimal digits without whitespace or units; YAML requires an integer or the same decimal string. Configuration uses `tap.offline.repeat_count` or `LIPPYCAT_TAP_OFFLINE_REPEAT_COUNT`; explicit flags override environment, YAML and the default.
+
+Before another pass starts, accepted packets and native protocol output settle through the selected local or receiver custody boundary. Inputs are revalidated, capture analysis and replay clocks start fresh, and configured pacing restarts from the new pass. Cumulative counters, current filters and authorization deadlines remain run-owned: repetition neither renews authority nor rewrites original timestamps. A source failure drains the accepted prefix and ends the run; a settlement failure prevents the next pass. Only the final pass publishes final completion status.
+
+Tap keeps the same local processor, source, filters and output sinks across passes. Native parser and call lifetimes are recreated; displayed SIP Call-ID values stay unchanged while per-call outputs distinguish the separate lifetimes. More than one pass is unavailable when LI is enabled. All offline tap input remains unavailable with upstream forwarding.
 
 PCAPNG inputs may mix section byte orders and interface link types, timestamp resolutions and offsets. Section-local interface IDs and original packet times remain distinct. Within one input operation or pass, concurrently open readers share a limit of 4,096 active interface descriptors; each section also stays within that limit. IPv4/IPv6 fragment owners stay isolated by section and interface while sharing the existing reassembly limits. Gzip inputs have the same bounds.
 
@@ -119,7 +125,7 @@ Add `--replay-pace` for cancellable timestamp pacing; it defaults to `false` and
 
 Pacing configuration uses `tap.offline.pace` or `LIPPYCAT_TAP_OFFLINE_PACE`. Explicit flags override the environment variable, then YAML and the default. Values must be strict booleans; explicit `false` overrides an enabled lower-priority setting.
 
-Only `tap.offline.files` and `tap.offline.pace` are supported in the `tap.offline` configuration subtree and `LIPPYCAT_TAP_OFFLINE_*` environment namespace. Other options, including repetition counts and timestamp ordering, fail before runtime setup even when their value is zero, false, null or empty. Repeating `--read-file` adds another file argument; it does not enable an unlimited replay loop.
+Only `tap.offline.files`, `tap.offline.pace` and `tap.offline.repeat_count` are supported in the `tap.offline` configuration subtree and `LIPPYCAT_TAP_OFFLINE_*` environment namespace. Other options, including timestamp ordering, fail before runtime setup even when their value is zero, false, null or empty. Repeating `--read-file` adds another file argument; it does not enable an unlimited replay loop.
 
 For source-order file analysis, timestamp-less PCAPNG records use the effective high-water time seen so far in the pass, or zero before any earlier observation. That initial synthetic zero also participates in the high-water timeline. Backward timestamps do not lower that analysis clock. Original capture metadata retains the missing timestamp and its explicit provenance marker; this synthesis does not invent an original observation time.
 

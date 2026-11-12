@@ -14,12 +14,17 @@ import (
 
 var hunterOfflinePaceSetting = cmdutil.BoolSetting{Key: "hunter.offline.pace", Flag: "replay-pace", Environment: "LIPPYCAT_HUNTER_OFFLINE_PACE"}
 
+var hunterOfflinePassesSetting = cmdutil.Uint64Setting{Key: "hunter.offline.repeat_count", Flag: "replay-count", Environment: "LIPPYCAT_HUNTER_OFFLINE_REPEAT_COUNT", Default: 1}
+
 var hunterOfflineFilesSetting = cmdutil.StringListSetting{Key: "hunter.offline.files", Flag: "read-file", Environment: "LIPPYCAT_HUNTER_OFFLINE_FILES"}
 
 func hunterOfflineSourceSettings() cmdutil.OfflineSourceSettings {
 	return cmdutil.OfflineSourceSettings{
 		Files: hunterOfflineFilesSetting, MaxFiles: capture.MaxOfflineSources,
-		Options: []cmdutil.SourceSetting{{Key: hunterOfflinePaceSetting.Key, Flag: hunterOfflinePaceSetting.Flag, Environment: hunterOfflinePaceSetting.Environment}},
+		Options: []cmdutil.SourceSetting{
+			{Key: hunterOfflinePaceSetting.Key, Flag: hunterOfflinePaceSetting.Flag, Environment: hunterOfflinePaceSetting.Environment},
+			{Key: hunterOfflinePassesSetting.Key, Flag: hunterOfflinePassesSetting.Flag, Environment: hunterOfflinePassesSetting.Environment},
+		},
 		Live: []cmdutil.SourceSetting{
 			{Key: hunterInterfacesSetting.Key, Flag: hunterInterfacesSetting.Flag, Environment: hunterInterfacesSetting.Environment},
 			{Key: snaplenSetting.Key, Flag: snaplenSetting.Flag, Environment: snaplenSetting.Environment},

@@ -145,28 +145,29 @@ func TestLocalStopFencesConcurrentPolicyWithIndependentCallerContext(t *testing.
 	require.False(t, resumed.Load())
 }
 
-func TestLocalStopBeforeStartPreservesTCPSourceOwner(t *testing.T) {
-	s := NewLocalSource(LocalSourceConfig{Interfaces: []string{"test0"}, BatchBuffer: 4})
-	installLocalCaptureFixture(t, s)
-	fixture := s.config.CaptureInterfaces
-	s.config.CaptureInterfaces = func() []pcaptypes.PcapInterface {
-		return []pcaptypes.PcapInterface{&policyOfflineCaptureFixture{fixture()[0].(*localCaptureFixture)}}
+func TestLocalStopBeforeStartJoinsInstalledTCPSourceOwner(t *testing.T) {
+	s := NewLocalSource(DefaultLocalSourceConfig())
+	abortEntered := make(chan struct{})
+	releaseCallback := make(chan struct{})
+	callbackJoined := make(chan struct{})
+	go func() { <-releaseCallback; close(callbackJoined) }()
+	var once sync.Once
+	s.SetTCPAssembler(&sourceTCPPolicyOwner{abort: func() { once.Do(func() { close(abortEntered) }); <-callbackJoined }})
+	stopped := make(chan struct{})
+	go func() { s.Stop(); close(stopped) }()
+	<-abortEntered
+	select {
+	case <-stopped:
+		t.Fatal("Stop returned before the installed native callback joined")
+	default:
 	}
-	var aborted atomic.Bool
-	s.SetTCPAssembler(&sourceTCPPolicyOwner{abort: func() { aborted.Store(true) }})
-	s.Stop()
-	require.False(t, aborted.Load(), "Stop before Start cannot close an owner that has no source lifetime")
-	done := make(chan error, 1)
-	go func() { done <- s.Start(t.Context()) }()
-	require.Eventually(t, s.IsStarted, time.Second, time.Millisecond)
-	// Startup owns this gate through capture readiness and worker publication.
-	s.boundaryMu.Lock()
-	s.boundaryMu.Unlock()
-	require.False(t, aborted.Load(), "the subsequent Start must remain usable")
-	s.Stop()
-	require.NoError(t, <-done)
-	require.True(t, aborted.Load(), "a started lifetime must join its parser owner")
-	for batch := range s.Batches() {
-		batch.RunAfterProcess()
+	require.False(t, s.IsStarted(), "native ownership can exist independently of source startup")
+	close(releaseCallback)
+	select {
+	case <-stopped:
+	case <-time.After(time.Second):
+		t.Fatal("Stop did not join the installed native owner")
 	}
+	require.ErrorContains(t, s.Start(t.Context()), "local capture source is closed", "a stopped native owner cannot be reused by a later Start")
+	s.Stop()
 }

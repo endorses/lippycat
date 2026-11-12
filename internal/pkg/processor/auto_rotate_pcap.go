@@ -406,3 +406,19 @@ func (w *AutoRotatePcapWriter) Close() error {
 
 	return nil
 }
+
+// Flush syncs all writes accepted before this boundary without rotating the file.
+func (w *AutoRotatePcapWriter) Flush() error {
+	if w == nil {
+		return nil
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.currentFile == nil {
+		return nil
+	}
+	if err := w.currentFile.Sync(); err != nil {
+		return fmt.Errorf("sync auto-rotating PCAP: %w", err)
+	}
+	return nil
+}

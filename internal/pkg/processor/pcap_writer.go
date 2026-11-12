@@ -51,6 +51,7 @@ const (
 	CallFinalizationCapacityEviction CallFinalizationReason = "capacity_eviction"
 	CallFinalizationManual           CallFinalizationReason = "manual"
 	CallFinalizationShutdown         CallFinalizationReason = "shutdown"
+	CallFinalizationCaptureEnd       CallFinalizationReason = "capture_end"
 )
 
 // CallFinalizationResult describes the manager's terminal lifecycle decision.
@@ -101,6 +102,9 @@ type PcapWriterConfig struct {
 	MaxWriters      int           // Soft active-writer pressure threshold (0 = disabled)
 	BufferSize      int           // Write buffer size
 	SyncInterval    time.Duration // How often to sync to disk
+
+	// CallIDDisplay projects internal identity for filenames and hook metadata only.
+	CallIDDisplay func(string) string
 
 	// Callbacks for command hooks
 	OnFileClose    func(filePath string)   // Called when any PCAP file is closed
@@ -166,6 +170,7 @@ type PcapWriterManager struct {
 	lifecycle           *CallLifecycleRegistry
 	shutdown            bool
 	beforeFinalize      func(string, CallFinalizationReason)
+	finalizationErr     error
 	finalizationWaiters map[string][]chan pcapFinalizationOutcome
 	mu                  sync.RWMutex
 	finalizationWG      sync.WaitGroup
@@ -801,7 +806,7 @@ func (writer *CallPcapWriter) generateFilename(packetType string, fileIndex int)
 	pattern := writer.config.FilePattern
 
 	// Replace placeholders
-	pattern = strings.ReplaceAll(pattern, "{callid}", sanitizeFilename(writer.callID))
+	pattern = strings.ReplaceAll(pattern, "{callid}", sanitizeFilename(writer.displayCallID()))
 	pattern = strings.ReplaceAll(pattern, "{from}", sanitizeFilename(writer.from))
 	pattern = strings.ReplaceAll(pattern, "{to}", sanitizeFilename(writer.to))
 	pattern = strings.ReplaceAll(pattern, "{timestamp}", writer.startTime.Format("20060102_150405"))
@@ -990,7 +995,7 @@ func (writer *CallPcapWriter) finalizeWithBeforeCallbacks(reason CallFinalizatio
 	complete := reason == CallFinalizationProtocolComplete || reason == CallFinalizationIdleTimeout
 	callComplete := complete && !writer.complete
 	writer.complete = writer.complete || complete
-	meta := CallMetadata{CallID: writer.callID, DirName: writer.config.OutputDir, Caller: writer.from, Called: writer.to, CallDate: writer.startTime}
+	meta := CallMetadata{CallID: writer.displayCallID(), DirName: writer.config.OutputDir, Caller: writer.from, Called: writer.to, CallDate: writer.startTime}
 	writer.mu.Unlock()
 	if beforeCallbacks != nil {
 		beforeCallbacks()
@@ -1093,6 +1098,13 @@ func (pwm *PcapWriterManager) handleLifecycleFinalization(event CallFinalization
 
 	result := CallFinalizationResult{CallID: event.CallID, Reason: event.Reason, FinalizedAt: event.FinalizedAt, Finalized: true, HadWriter: writer != nil}
 	_, err := pwm.completeFinalization(result, writer, hook)
+	if err != nil {
+		pwm.mu.Lock()
+		if pwm.finalizationErr == nil {
+			pwm.finalizationErr = err
+		}
+		pwm.mu.Unlock()
+	}
 	outcome := pcapFinalizationOutcome{hadWriter: writer != nil, err: err}
 	for _, waiter := range waiters {
 		waiter <- outcome
@@ -1238,4 +1250,22 @@ func sanitizeFilename(s string) string {
 	}
 
 	return string(runes)
+}
+
+func (writer *CallPcapWriter) displayCallID() string {
+	if writer.config.CallIDDisplay != nil {
+		return writer.config.CallIDDisplay(writer.callID)
+	}
+	return writer.callID
+}
+
+// FinalizationError preserves the first resource-close failure even after its
+// writer has left the active map. A pass cannot settle past a failed closure.
+func (pwm *PcapWriterManager) FinalizationError() error {
+	if pwm == nil {
+		return nil
+	}
+	pwm.mu.RLock()
+	defer pwm.mu.RUnlock()
+	return pwm.finalizationErr
 }

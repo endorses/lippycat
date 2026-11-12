@@ -15,10 +15,19 @@ import (
 
 var tapOfflinePaceSetting = cmdutil.BoolSetting{Key: "tap.offline.pace", Flag: "replay-pace", Environment: "LIPPYCAT_TAP_OFFLINE_PACE"}
 
+var tapOfflinePassesSetting = cmdutil.Uint64Setting{Key: "tap.offline.repeat_count", Flag: "replay-count", Environment: "LIPPYCAT_TAP_OFFLINE_REPEAT_COUNT", Default: 1}
+
+func resolveTapOfflinePasses(files []string) (*uint32, error) {
+	return cmdutil.ResolveOfflinePassCount(viper.GetViper(), filterStoreFlags, tapOfflinePassesSetting, len(files) > 0)
+}
+
 var tapOfflineSettings = cmdutil.OfflineSourceSettings{
 	Files:    cmdutil.StringListSetting{Key: "tap.offline.files", Flag: "read-file", Environment: "LIPPYCAT_TAP_OFFLINE_FILES"},
 	MaxFiles: capture.MaxOfflineSources,
-	Options:  []cmdutil.SourceSetting{{Key: tapOfflinePaceSetting.Key, Flag: tapOfflinePaceSetting.Flag, Environment: tapOfflinePaceSetting.Environment}},
+	Options: []cmdutil.SourceSetting{
+		{Key: tapOfflinePaceSetting.Key, Flag: tapOfflinePaceSetting.Flag, Environment: tapOfflinePaceSetting.Environment},
+		{Key: tapOfflinePassesSetting.Key, Flag: tapOfflinePassesSetting.Flag, Environment: tapOfflinePassesSetting.Environment},
+	},
 	Live: []cmdutil.SourceSetting{
 		{Key: "tap.interfaces", Flag: "interface", Environment: "LIPPYCAT_TAP_INTERFACES"},
 		{Key: "tap.capture.snaplen", Flag: "snaplen", Environment: "LIPPYCAT_TAP_CAPTURE_SNAPLEN"},
@@ -35,6 +44,15 @@ func validateTapOfflineCommand(cmd *cobra.Command) error {
 	files, err := tapOfflineSettings.Resolve(viper.GetViper(), filterStoreFlags)
 	if err != nil {
 		return err
+	}
+	passes, err := resolveTapOfflinePasses(files)
+	if err != nil {
+		return err
+	}
+	if liConfig := GetLIConfig(); liConfig != nil {
+		if err := validateTapOfflineLIPasses(liConfig.Enabled, passes); err != nil {
+			return err
+		}
 	}
 	pace, err := tapOfflinePaceSetting.Resolve(viper.GetViper(), filterStoreFlags)
 	if err != nil {
@@ -63,7 +81,17 @@ func validateTapOfflineCommand(cmd *cobra.Command) error {
 	return nil
 }
 
+func validateTapOfflineLIPasses(enabled bool, passes *uint32) error {
+	if enabled && passes != nil && *passes > 1 {
+		return fmt.Errorf("tap offline replay with LI enabled does not support more than one pass")
+	}
+	return nil
+}
+
 func validateTapOfflineRuntime(config processor.Config, sourceConfig source.LocalSourceConfig) error {
+	if err := validateTapOfflineLIPasses(config.LIEnabled, sourceConfig.OfflinePasses); err != nil {
+		return err
+	}
 	if sourceConfig.OfflinePace && len(sourceConfig.OfflineFiles) == 0 {
 		return fmt.Errorf("timestamp pacing requires offline files")
 	}

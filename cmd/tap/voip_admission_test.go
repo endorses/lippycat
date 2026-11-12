@@ -253,3 +253,71 @@ func TestTapTCPIsolatedDomainsDoNotShareFraming(t *testing.T) {
 		t.Fatal("same-domain frame did not complete")
 	}
 }
+
+type tapAbortLifecycleObserver struct {
+	ended   chan struct{}
+	release chan struct{}
+}
+
+func (*tapAbortLifecycleObserver) OnCallStarted(callregistry.Call) {}
+func (o *tapAbortLifecycleObserver) OnCallEnded(callregistry.Call, callregistry.EndReason) {
+	close(o.ended)
+	<-o.release
+}
+
+func TestTapVoIPAbortJoinsConstructorOwnedAdapterAndAdmission(t *testing.T) {
+	cfg := mediaadmission.DefaultConfig()
+	cfg.Enabled = true
+	maps := &tapAdmissionMaps{keys: make(map[mediaadmission.EndpointKey]bool)}
+	controller, err := mediaadmission.NewController(t.Context(), cfg, maps)
+	require.NoError(t, err)
+	metadata, err := mediaadmission.NewMetadataStore(cfg)
+	require.NoError(t, err)
+	session := &admissionintegration.Session{Config: cfg, Controller: controller, Metadata: metadata}
+	defer func() { require.NoError(t, session.Close()) }()
+	observer := &tapAbortLifecycleObserver{ended: make(chan struct{}), release: make(chan struct{})}
+	pc := voipprocessor.DefaultConfig() // Live clock starts the registry janitor at construction.
+	pc.ApplicationFilter = tapAdmissionFilter{}
+	pc.LifecycleObservers = []callregistry.LifecycleObserver{observer}
+	routing, err := newTapVoIPRouting(pc, *voip.DefaultConfig(), 1, session, time.Second, []string{"left"})
+	require.NoError(t, err)
+	defer routing.Close()
+	release := sync.OnceFunc(func() { close(observer.release) })
+	defer release()
+	message := []byte("INVITE sip:b@example.invalid SIP/2.0\r\nVia: SIP/2.0/UDP 192.0.2.1;branch=z9hG4bKabort\r\nFrom: <sip:a@example.invalid>;tag=a\r\nTo: <sip:b@example.invalid>\r\nCall-ID: abort-call\r\nCSeq: 1 INVITE\r\nContent-Length: 0\r\n\r\n")
+	result := routing.adapter.ProcessPacketInfo(tapAdmissionPacket(t, "left", message, false))
+	require.NotNil(t, result)
+	result.Release()
+	require.Len(t, routing.adapter.ActiveCalls(), 1)
+	// EOF joins framing without ending registry ownership before accepted
+	// injections and downstream finalization have settled. Start is never called.
+	require.NoError(t, routing.FinishCapture(t.Context()))
+	require.Len(t, routing.adapter.ActiveCalls(), 1)
+	for _, bridge := range routing.bridges {
+		require.NoError(t, bridge.ObserveValidated(pipeline.SIPResult{}))
+	}
+	done := make(chan struct{})
+	go func() { routing.AbortCapture(); close(done) }()
+	select {
+	case <-observer.ended:
+	case <-time.After(5 * time.Second):
+		t.Fatal("abort did not close the constructor-owned call registry")
+	}
+	select {
+	case <-done:
+		t.Fatal("abort returned before the registry observer joined")
+	default:
+	}
+	release()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("abort did not join native ownership")
+	}
+	require.Empty(t, routing.adapter.ActiveCalls())
+	require.NotEmpty(t, routing.bridges)
+	for _, bridge := range routing.bridges {
+		require.ErrorIs(t, bridge.ObserveValidated(pipeline.SIPResult{}), mediaadmission.ErrClosed)
+	}
+	routing.AbortCapture() // The outer factory owner can close it again safely.
+}

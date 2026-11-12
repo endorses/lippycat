@@ -2,6 +2,7 @@ package pcap
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"sync"
@@ -22,7 +23,7 @@ type Writer struct {
 	file   *os.File
 	writer *pcapgo.Writer
 
-	writeQueue chan []*data.CapturedPacket
+	writeQueue chan writeRequest
 	writerWg   sync.WaitGroup
 	stateMu    sync.Mutex
 	started    bool
@@ -34,7 +35,13 @@ type Writer struct {
 	consecErrors    atomic.Uint64 // Consecutive write errors
 	lastErrorLogged atomic.Int64  // Timestamp of last error log
 
-	headerWritten bool // Whether the PCAP file header has been written
+	headerWritten bool   // Whether the PCAP file header has been written
+	flushedErrors uint64 // writer-worker owned; cumulative errors acknowledged by a boundary
+}
+
+type writeRequest struct {
+	packets []*data.CapturedPacket
+	flushed chan error
 }
 
 // NewWriter creates a new PCAP writer
@@ -55,7 +62,7 @@ func NewWriter(filePath string) (*Writer, error) {
 	w := &Writer{
 		file:       file,
 		writer:     pcapWriter,
-		writeQueue: make(chan []*data.CapturedPacket, constants.PCAPWriteQueueBuffer),
+		writeQueue: make(chan writeRequest, constants.PCAPWriteQueueBuffer),
 		stopDone:   make(chan struct{}),
 	}
 
@@ -119,11 +126,38 @@ func (w *Writer) QueuePackets(packets []*data.CapturedPacket) bool {
 		return false
 	}
 	select {
-	case w.writeQueue <- packets:
+	case w.writeQueue <- writeRequest{packets: packets}:
 		return true
 	default:
 		logger.Warn("PCAP write queue full, dropping batch", "packets", len(packets))
 		return false
+	}
+}
+
+// Flush places an ordered boundary behind already accepted writes, then syncs
+// the same open file. Subsequent capture passes retain the writer and its queue.
+func (w *Writer) Flush(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	result := make(chan error, 1)
+	w.stateMu.Lock()
+	if !w.started || w.stopped {
+		w.stateMu.Unlock()
+		return errors.New("PCAP writer is not active")
+	}
+	select {
+	case w.writeQueue <- writeRequest{flushed: result}:
+		w.stateMu.Unlock()
+	case <-ctx.Done():
+		w.stateMu.Unlock()
+		return ctx.Err()
+	}
+	select {
+	case err := <-result:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
 	}
 }
 
@@ -148,9 +182,21 @@ func (w *Writer) writeWorker() {
 
 	logger.Debug("PCAP write worker started")
 
-	for packets := range w.writeQueue {
+	for request := range w.writeQueue {
+		if request.flushed != nil {
+			var result error
+			if count := w.writeErrors.Load(); count != w.flushedErrors {
+				result = fmt.Errorf("PCAP output had %d write errors before flush", count-w.flushedErrors)
+				w.flushedErrors = count
+			}
+			if err := w.file.Sync(); err != nil {
+				result = errors.Join(result, fmt.Errorf("sync PCAP output: %w", err))
+			}
+			request.flushed <- result
+			continue
+		}
 		// Write batch to PCAP file (single writer - no mutex needed)
-		w.writePacketBatch(packets)
+		w.writePacketBatch(request.packets)
 	}
 	logger.Debug("PCAP write queue drained and closed")
 }
@@ -166,6 +212,8 @@ func (w *Writer) writePacketBatch(packets []*data.CapturedPacket) {
 			linkType = layers.LinkTypeEthernet // fallback for legacy packets without LinkType
 		}
 		if err := w.writer.WriteFileHeader(constants.DefaultPCAPSnapLen, linkType); err != nil {
+			w.writeErrors.Add(1)
+			w.consecErrors.Add(1)
 			logger.Error("Failed to write PCAP header", "error", err, "link_type", linkType)
 			return
 		}

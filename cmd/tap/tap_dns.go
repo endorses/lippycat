@@ -309,7 +309,14 @@ func runDNSTap(cmd *cobra.Command, args []string) error {
 
 	runtime, err := newTapRuntime(config, effectiveBPFFilter, protocolcatalog.MustLookup("dns"), tapRuntimeHooks{
 		ConfigureSource: func(localSource *source.LocalSource) {
-			localSource.SetDNSProcessor(source.NewDNSProcessorFromViper(localSource.ObservationClock()))
+			localSource.SetDNSProcessor(dns.NewAnalyzerWithObservationClock(detectTunneling, localSource.ObservationClock()))
+		},
+		RearmSource: func(localSource *source.LocalSource) error {
+			if previous := localSource.GetDNSProcessor(); previous != nil {
+				previous.Stop()
+			}
+			localSource.SetDNSProcessor(dns.NewAnalyzerWithObservationClock(detectTunneling, localSource.ObservationClock()))
+			return nil
 		},
 	})
 	if err != nil {

@@ -627,19 +627,14 @@ func runVoIPTap(cmd *cobra.Command, args []string) error {
 	// tunable for deployments with many simultaneous targets.
 	voipProcConfig.MaxCalls = cmdutil.GetIntConfig("voip.max_calls", voipProcConfig.MaxCalls)
 	streamConfig.OnSIPRetentionError = localSource.ReportSIPRetentionError
-	routing, err := newTapVoIPRouting(voipProcConfig, streamConfig, cmdutil.GetIntConfig("tap.voip.tcp_reassembly_shards", tcpReassemblyShards), admissionSession, callCompletionMonitorConfig.GracePeriod, runtime.sourceConfig.Interfaces, tapVoIPSourcePolicy{Policies: policies, Resolver: remoteRules, InterfaceDomains: interfaceDomains})
-	if err != nil {
-		return err
-	}
-	defer routing.Close()
 	if err := localSource.SetSMSConfig(smsConfig); err != nil {
 		return err
 	}
-	localSource.SetVoIPProcessor(routing.adapter)
 	localSource.SetSelectionPolicy(selectionPolicy)
-	runtime.processor.SetPacketSource(localSource)
-	localSource.SetTCPInjectionChannel(routing.injection)
-	localSource.SetTCPAssembler(routing)
+	reassemblyShards := cmdutil.GetIntConfig("tap.voip.tcp_reassembly_shards", tcpReassemblyShards)
+	runtime.capturePass = func(ctx context.Context) (tapCapturePass, error) {
+		return newTapVoIPCapturePass(ctx, localSource, voipProcConfig, streamConfig, reassemblyShards, admissionSession, callCompletionMonitorConfig.GracePeriod, runtime.sourceConfig.Interfaces, tapVoIPSourcePolicy{Policies: policies, Resolver: remoteRules, InterfaceDomains: interfaceDomains})
+	}
 	localSource.SetTCPStreamTelemetryProvider(func() source.TCPStreamTelemetry {
 		metrics := voip.GetTCPStreamMetrics()
 		return source.TCPStreamTelemetry{
@@ -656,7 +651,7 @@ func runVoIPTap(cmd *cobra.Command, args []string) error {
 	logger.Info("TCP SIP reassembly enabled for tap mode",
 		"tcp_handler", "TapTCPHandler",
 		"tcp_assembler", "reassembly.Assembler",
-		"tcp_reassembly_shards", routing.shards,
+		"tcp_reassembly_shards", reassemblyShards,
 		"injection_buffer", 1000)
 
 	logger.Info("VoIP Tap configuration",
@@ -673,7 +668,6 @@ func runVoIPTap(cmd *cobra.Command, args []string) error {
 	var mediaLoop sync.WaitGroup
 	defer mediaLoop.Wait()
 	runtime.startHook = func(ctx context.Context) {
-		routing.Start(ctx)
 		if remoteRules != nil {
 			mediaLoop.Add(1)
 			go func() {

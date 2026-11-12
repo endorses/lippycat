@@ -566,17 +566,31 @@ func (ca *CallAggregator) WasFinalized(callID string) bool {
 
 // ProcessPacket updates call state based on a received packet
 func (ca *CallAggregator) ProcessPacket(packet *data.CapturedPacket, hunterID string) {
+	ca.ProcessPacketScopedAnalysis(packet, hunterID, "")
+}
+
+// ProcessPacketScopedAnalysis keeps private assembly and expiry state separate
+// for explicit capture passes without changing visible source attribution.
+func (ca *CallAggregator) ProcessPacketScopedAnalysis(packet *data.CapturedPacket, hunterID, analysisScope string) {
 	if packet.Metadata == nil {
 		return
 	}
 
 	// Extract timestamp from packet
 	timestamp := time.Unix(0, packet.TimestampNs)
-	ca.ExpireSMS(timestamp)
+	if analysisScope == "" {
+		ca.ExpireSMS(timestamp)
+	} else {
+		ca.ExpireSMSDomain(analysisScope, timestamp)
+	}
 
 	// Handle SIP packets
 	if packet.Metadata.Sip != nil {
-		ca.processSIPPacket(packet, hunterID, timestamp)
+		if analysisScope == "" {
+			ca.processSIPPacket(packet, hunterID, timestamp)
+		} else {
+			ca.processSIPPacketFromDomain(packet, hunterID, timestamp, fmt.Sprintf("%q/%q", analysisScope, hunterID), analysisScope)
+		}
 	}
 
 	// Handle RTP packets
@@ -726,6 +740,10 @@ func (ca *CallAggregator) processSIPPacket(packet *data.CapturedPacket, hunterID
 }
 
 func (ca *CallAggregator) processSIPPacketFromSource(packet *data.CapturedPacket, hunterID string, timestamp time.Time, smsSourceID string) {
+	ca.processSIPPacketFromDomain(packet, hunterID, timestamp, smsSourceID, "")
+}
+
+func (ca *CallAggregator) processSIPPacketFromDomain(packet *data.CapturedPacket, hunterID string, timestamp time.Time, smsSourceID, analysisScope string) {
 	sip := packet.Metadata.Sip
 	if sip.CallId == "" {
 		return
@@ -879,7 +897,11 @@ func (ca *CallAggregator) processSIPPacketFromSource(packet *data.CapturedPacket
 			scopeInterface = ""
 		}
 		scope := fmt.Sprintf("%q/%q/%t/%d/%q/%q", smsSourceID, scopeInterface, packet.ObservationDomainKnown, packet.ObservationDomain, sharedsip.URI(from), sharedsip.URI(to))
-		message = ca.smsAssembler.Add(scope, message, timestamp)
+		if analysisScope == "" {
+			message = ca.smsAssembler.Add(scope, message, timestamp)
+		} else {
+			message = ca.smsAssembler.AddDomain(analysisScope, scope, message, timestamp)
+		}
 
 		record := types.SMSRecord{TransactionID: types.SMSTransactionID(scope, sip.CallId, sip.CseqNumber, sip.ViaBranch, message), Message: message}
 		call.SMS = types.MergeSMSRecords(call.SMS, []types.SMSRecord{record})
@@ -1916,4 +1938,24 @@ func (ca *CallAggregator) ClearSMS() {
 	}
 	ca.cachedCalls = nil
 	ca.callsDirty = true
+}
+
+// ExpireSMSDomain advances only one scoped analysis clock.
+func (ca *CallAggregator) ExpireSMSDomain(domain string, now time.Time) {
+	ca.mu.Lock()
+	defer ca.mu.Unlock()
+	for _, message := range ca.smsAssembler.ExpireDomain(domain, now) {
+		for _, call := range ca.calls {
+			call.SMS = types.UpdateSMSAssembly(call.SMS, message)
+		}
+		ca.callsDirty = true
+	}
+}
+
+// FinishCaptureAnalysis releases retained multipart assembly at a drained pass
+// boundary. Historical display snapshots and shared capacity are preserved.
+func (ca *CallAggregator) FinishCaptureAnalysis(domain string) {
+	ca.mu.Lock()
+	defer ca.mu.Unlock()
+	ca.smsAssembler.ForgetDomain(domain)
 }

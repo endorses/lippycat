@@ -32,6 +32,7 @@ type tapRuntimeHooks struct {
 	ApplicationIPSelectors bool
 	ConfigureGPU           func(GPUConfig) GPUConfig
 	ConfigureSource        func(*source.LocalSource)
+	RearmSource            func(*source.LocalSource) error
 	ConfigureSourceConfig  func(*source.LocalSourceConfig)
 }
 
@@ -42,6 +43,8 @@ type tapRuntime struct {
 	sourceConfig source.LocalSourceConfig
 	mode         string
 	startHook    func(context.Context)
+	capturePass  tapCapturePassFactory
+	rearmSource  func(*source.LocalSource) error
 }
 
 // newTapRuntime constructs the shared processor/source/filter graph used by tap
@@ -216,6 +219,7 @@ func newTapRuntime(config processor.Config, effectiveBPF string, protocol protoc
 		appFilter:    appFilter,
 		sourceConfig: sourceConfig,
 		mode:         mode,
+		rearmSource:  hooks.RearmSource,
 	}, nil
 }
 
@@ -304,6 +308,10 @@ func tapSourceConfigChecked(config processor.Config, effectiveBPF string, protoc
 	if err != nil {
 		return source.LocalSourceConfig{}, err
 	}
+	sourceConfig.OfflinePasses, err = resolveTapOfflinePasses(files)
+	if err != nil {
+		return source.LocalSourceConfig{}, err
+	}
 	sourceConfig.OfflinePace, err = tapOfflinePaceSetting.Resolve(viper.GetViper(), filterStoreFlags)
 	if err != nil {
 		return source.LocalSourceConfig{}, err
@@ -347,9 +355,31 @@ func (r *tapRuntime) run(nodeName string, config processor.Config) error {
 
 // runWithContext joins the processor on normal finite completion and on stop.
 // The processor owns capture, protocol finalization and output drain order.
-func (r *tapRuntime) runWithContext(parent context.Context, nodeName string, config processor.Config) error {
+func (r *tapRuntime) runWithContext(parent context.Context, nodeName string, config processor.Config) (runErr error) {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
+	passes := &tapCapturePasses{lifetime: ctx, factory: r.capturePass}
+	defer func() { runErr = errors.Join(runErr, passes.close()) }()
+	if err := passes.replace(ctx); err != nil {
+		return errors.Join(fmt.Errorf("initialize tap protocol pass: %w", err), r.processor.Shutdown())
+	}
+	if err := r.localSource.SetReplayPassRearm(func(setup context.Context, _ uint32) error {
+		if err := r.appFilter.ResetCaptureAnalysis(); err != nil {
+			return fmt.Errorf("reset tap capture analysis: %w", err)
+		}
+		if r.rearmSource != nil {
+			if err := r.rearmSource(r.localSource); err != nil {
+				return fmt.Errorf("rearm tap protocol source: %w", err)
+			}
+		}
+		if err := passes.replace(setup); err != nil {
+			return err
+		}
+		r.processor.RefreshLocalCallLifecycleObserver()
+		return nil
+	}); err != nil {
+		return errors.Join(err, r.processor.Shutdown())
+	}
 	result := make(chan error, 1)
 	go func() { result <- r.processor.Start(ctx) }()
 	if r.startHook != nil {

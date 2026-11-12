@@ -42453,3 +42453,68 @@ msgstr "La línia de retirades de la cua de captura mostra `capture_queue_retire
 #: src/part3-distributed/hunt.md
 msgid "The current event wire encoder cannot represent Go-zero (`time.Time{}`) event timestamps. It reports explicit event omissions instead of substituting another time. Native replay time and original packet metadata retain their existing meaning."
 msgstr "El codificador actual del protocol d’esdeveniments no pot representar marques de temps d’esdeveniment amb el valor zero de Go (`time.Time{}`). En registra omissions explícites en lloc de substituir-les per un altre instant. El temps de reproducció nadiu i les metadades dels paquets originals mantenen el seu significat."
+
+# Ordered file input.
+#: src/part3-distributed/hunt.md:119 src/part3-distributed/tap.md:114
+msgid "Up to 64 file arguments are read in the supplied order on each pass, including repeated paths; timestamps do not reorder records. Supported PCAP, PCAPNG and gzip inputs use bounded readers and cancellable backpressure. By default, one unpaced pass runs without live-capture privileges."
+msgstr "Es llegeixen fins a 64 arguments de fitxer en l’ordre indicat a cada passada, inclosos els camins repetits; les marques de temps no reordenen els registres. Les entrades PCAP, PCAPNG i gzip admeses utilitzen lectors limitats i contrapressió cancel·lable. Per defecte s’executa una passada sense regulació temporal ni privilegis de captura en directe."
+
+#: src/part3-distributed/hunt.md:121
+msgid "Use `--replay-count N` for exactly `N` complete passes over the selected file list, including the first pass. The default is `1`; file input is required. Counts must be integers from `1` to `4294967295`. CLI and environment values use unsigned decimal digits without whitespace or units; YAML requires an integer or the same decimal string. Configuration uses `hunter.offline.repeat_count` or `LIPPYCAT_HUNTER_OFFLINE_REPEAT_COUNT`; explicit flags override environment, YAML and the default."
+msgstr "Utilitzeu `--replay-count N` per executar exactament `N` passades completes sobre la llista de fitxers seleccionada, inclosa la primera passada. El valor per defecte és `1`; cal entrada de fitxers. El recompte ha de ser un enter de `1` a `4294967295`. Els valors de la CLI i de l’entorn utilitzen dígits decimals sense signe, espais ni unitats; el YAML requereix un enter o la mateixa cadena decimal. Es configura amb `hunter.offline.repeat_count` o `LIPPYCAT_HUNTER_OFFLINE_REPEAT_COUNT`; les opcions explícites prevalen sobre l’entorn, el YAML i el valor per defecte."
+
+#: src/part3-distributed/hunt.md:123 src/part3-distributed/tap.md:118
+msgid "Before another pass starts, accepted packets and native protocol output settle through the selected local or receiver custody boundary. Inputs are revalidated, capture analysis and replay clocks start fresh, and configured pacing restarts from the new pass. Cumulative counters, current filters and authorization deadlines remain run-owned: repetition neither renews authority nor rewrites original timestamps. A source failure drains the accepted prefix and ends the run; a settlement failure prevents the next pass. Only the final pass publishes final completion status."
+msgstr "Abans de començar una altra passada, els paquets acceptats i la sortida nativa dels protocols es completen fins al límit seleccionat de processament local o custòdia del receptor. Es revaliden les entrades, l’anàlisi de captura i els rellotges de reproducció comencen de nou, i la regulació temporal configurada es reinicia amb la passada nova. Els comptadors acumulats, els filtres actuals i els terminis d’autorització continuen pertanyent a tota l’execució: la repetició no renova l’autoritat ni modifica les marques de temps originals. Un error de la font buida el prefix acceptat i acaba l’execució; un error de finalització impedeix la passada següent. Només l’última passada publica l’estat final de compleció."
+
+#: src/part3-distributed/hunt.md:125
+msgid "Each reliable raw hunter pass uses a fresh capture epoch and producer session on the same authenticated registration. The settled sender spool rotates atomically to checkpoint version 2 while retaining its immutable bootstrap identity. Older binaries reject a rotated version-2 spool; downgrade requires a separately initialized compatible store, not editing or rolling back its identity files."
+msgstr "Cada passada fiable de paquets crus del hunter utilitza una època de captura i una sessió del productor noves dins del mateix registre autenticat. La cua persistent del remitent, un cop completada, canvia atòmicament a la versió 2 del punt de control i conserva la identitat inicial immutable. Els binaris antics rebutgen una cua persistent convertida a la versió 2; per tornar a una versió anterior cal un magatzem compatible inicialitzat per separat, en lloc d’editar o revertir els fitxers d’identitat."
+
+#: src/part3-distributed/hunt.md:133
+msgid "Only `hunter.offline.files`, `hunter.offline.pace` and `hunter.offline.repeat_count` are supported in the `hunter.offline` configuration subtree and `LIPPYCAT_HUNTER_OFFLINE_*` environment namespace. Other options, including timestamp ordering, fail before runtime setup even when their value is zero, false, null or empty. Repeating `--read-file` adds another file argument; it does not enable an unlimited replay loop."
+msgstr "Només s’admeten `hunter.offline.files`, `hunter.offline.pace` i `hunter.offline.repeat_count` al subarbre de configuració `hunter.offline` i a l’espai de noms d’entorn `LIPPYCAT_HUNTER_OFFLINE_*`. Les altres opcions, inclosa l’ordenació per marques de temps, fallen abans de preparar l’execució, encara que el valor sigui zero, false, null o buit. Repetir `--read-file` afegeix un altre argument de fitxer; no activa un bucle de reproducció il·limitat."
+
+#: src/part3-distributed/hunt.md:143
+msgid "File input keeps the configured forwarding mode and delivery profile. In the default packet mode, it requires an explicitly configured reliable packet profile, verified mTLS and initialized sender packet and receiver receipt stores; best-effort packet delivery is rejected. At EOF, the hunter joins protocol finalizers, seals its last partial batch and waits for custody and loss coverage at the configured receipt scope. Active file policy replacement remains unsupported; rewinding follows only the configured finite pass count."
+msgstr "La lectura de fitxers manté el mode de reenviament i el perfil de lliurament configurats. En el mode de paquets predeterminat, requereix un perfil fiable de paquets configurat explícitament, mTLS verificat i magatzems inicialitzats de paquets a l’emissor i de rebuts al receptor; es rebutja el lliurament de paquets de millor esforç. A EOF, el hunter espera els finalitzadors de protocol, segella l’últim lot parcial i espera la custòdia i la cobertura de pèrdues a l’àmbit de rebut configurat. La substitució activa de polítiques per a entrades de fitxer continua sense ser compatible; el rebobinat només segueix el nombre finit de passades configurat."
+
+#: src/part3-distributed/hunt.md:149
+msgid "After each source EOF, a finite hunter reports `WARNING` while accepted output drains, unless a source or terminal fault requires `ERROR`. Queued originals retain their capture epoch; EOF neither replaces their authority nor renews it. After the final pass’s readers, protocol finalizers and selected delivery profile settle, clean EOF reports `STOPPING`; a source corruption error keeps `ERROR` precedence."
+msgstr "Després de cada EOF de la font, un hunter finit informa `WARNING` mentre es buida la sortida acceptada, llevat que un error de la font o terminal requereixi `ERROR`. Els originals en cua conserven l’època de captura; EOF no substitueix ni renova la seva autoritat. Després de completar els lectors, els finalitzadors de protocol i el perfil de lliurament seleccionat de l’última passada, un EOF correcte informa `STOPPING`; un error de corrupció de la font manté la precedència d’`ERROR`."
+
+#: src/part3-distributed/tap.md:116
+msgid "Use `--replay-count N` for exactly `N` complete passes over the selected file list, including the first pass. The default is `1`; file input is required. Counts must be integers from `1` to `4294967295`. CLI and environment values use unsigned decimal digits without whitespace or units; YAML requires an integer or the same decimal string. Configuration uses `tap.offline.repeat_count` or `LIPPYCAT_TAP_OFFLINE_REPEAT_COUNT`; explicit flags override environment, YAML and the default."
+msgstr "Utilitzeu `--replay-count N` per executar exactament `N` passades completes sobre la llista de fitxers seleccionada, inclosa la primera passada. El valor per defecte és `1`; cal entrada de fitxers. El recompte ha de ser un enter de `1` a `4294967295`. Els valors de la CLI i de l’entorn utilitzen dígits decimals sense signe, espais ni unitats; el YAML requereix un enter o la mateixa cadena decimal. Es configura amb `tap.offline.repeat_count` o `LIPPYCAT_TAP_OFFLINE_REPEAT_COUNT`; les opcions explícites prevalen sobre l’entorn, el YAML i el valor per defecte."
+
+#: src/part3-distributed/tap.md:120
+msgid "Tap keeps the same local processor, source, filters and output sinks across passes. Native parser and call lifetimes are recreated; displayed SIP Call-ID values stay unchanged while per-call outputs distinguish the separate lifetimes. More than one pass is unavailable when LI is enabled. All offline tap input remains unavailable with upstream forwarding."
+msgstr "Tap conserva el mateix processador local, la mateixa font, els filtres i els receptors de sortida entre passades. Es recreen els analitzadors natius i els cicles de vida de les trucades; els valors SIP Call-ID mostrats no canvien, mentre que les sortides per trucada distingeixen els cicles de vida separats. Amb LI habilitada no es permet més d’una passada. Tota entrada fora de línia de tap continua sense ser compatible amb el reenviament a processadors superiors."
+
+#: src/part3-distributed/tap.md:128
+msgid "Only `tap.offline.files`, `tap.offline.pace` and `tap.offline.repeat_count` are supported in the `tap.offline` configuration subtree and `LIPPYCAT_TAP_OFFLINE_*` environment namespace. Other options, including timestamp ordering, fail before runtime setup even when their value is zero, false, null or empty. Repeating `--read-file` adds another file argument; it does not enable an unlimited replay loop."
+msgstr "Només s’admeten `tap.offline.files`, `tap.offline.pace` i `tap.offline.repeat_count` al subarbre de configuració `tap.offline` i a l’espai de noms d’entorn `LIPPYCAT_TAP_OFFLINE_*`. Les altres opcions, inclosa l’ordenació per marques de temps, fallen abans de preparar l’execució, encara que el valor sigui zero, false, null o buit. Repetir `--read-file` afegeix un altre argument de fitxer; no activa un bucle de reproducció il·limitat."
+
+#: src/appendices/command-reference.md:91
+msgid "`--replay-count`"
+msgstr "`--replay-count`"
+
+#: src/appendices/command-reference.md:91
+msgid "Total hunt/tap file-list passes, including the first; `1..4294967295`, requires file input; tap LI permits only one pass"
+msgstr "Nombre total de passades de hunt/tap sobre la llista de fitxers, inclosa la primera; `1..4294967295`, cal entrada de fitxers; tap amb LI només permet una passada"
+
+#: src/appendices/config-reference.md:488
+msgid "`hunter.offline.repeat_count`"
+msgstr "`hunter.offline.repeat_count`"
+
+#: src/appendices/config-reference.md:488
+msgid "Total complete file-list passes, including the first; `1..4294967295`, files required. Flag `--replay-count`, environment `LIPPYCAT_HUNTER_OFFLINE_REPEAT_COUNT`; flags override environment, YAML and default."
+msgstr "Nombre total de passades completes sobre la llista de fitxers, inclosa la primera; `1..4294967295`, calen fitxers. Opció `--replay-count`, entorn `LIPPYCAT_HUNTER_OFFLINE_REPEAT_COUNT`; les opcions prevalen sobre l’entorn, el YAML i el valor per defecte."
+
+#: src/appendices/config-reference.md:852
+msgid "`tap.offline.repeat_count`"
+msgstr "`tap.offline.repeat_count`"
+
+#: src/appendices/config-reference.md:852
+msgid "Total complete file-list passes, including the first; `1..4294967295`, files required. Flag `--replay-count`, environment `LIPPYCAT_TAP_OFFLINE_REPEAT_COUNT`; flags override environment, YAML and default. LI permits only one pass."
+msgstr "Nombre total de passades completes sobre la llista de fitxers, inclosa la primera; `1..4294967295`, calen fitxers. Opció `--replay-count`, entorn `LIPPYCAT_TAP_OFFLINE_REPEAT_COUNT`; les opcions prevalen sobre l’entorn, el YAML i el valor per defecte. LI només permet una passada."

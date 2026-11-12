@@ -37,7 +37,7 @@ func TestHuntPersistentFlagContract(t *testing.T) {
 		"event-delivery-profile": "reliable", "event-fallback-to-packets": "false",
 		"event-spool-dir": "/var/tmp/lippycat-event-spool", "event-spool-exhaustion-policy": "drop_oldest",
 		"event-spool-max-age": "24h0m0s", "event-spool-max-bytes": "1073741824", "forward-mode": "packets",
-		"hunter-id": "", "id": "", "insecure": "false", "interface": "[any]", "read-file": "[]", "replay-pace": "false",
+		"hunter-id": "", "id": "", "insecure": "false", "interface": "[any]", "read-file": "[]", "replay-pace": "false", "replay-count": "1",
 		"no-filter-policy": "deny", "pcap-buffer-size": "16777216", "processor": "", "promisc": "false", "sip-buffer-size": "0", "slow-interval-ms": "100", "snaplen": "262144",
 		"processors": "[]", "processor-attempt-timeout": "10s", "processor-reconnect-attempts": "1",
 		"packet-delivery-profile": "best-effort", "packet-ack-scope": "",
@@ -173,12 +173,12 @@ func bindingFixture(flagType, original string) string {
 // explicit (default []) annotation for inventory-local-cidrs.
 func TestHuntRenderedHelpSnapshots(t *testing.T) {
 	want := map[string]string{
-		"hunt":  "67cbc4a35e7730114d3a85f9c1838ddbd00e8a2dd7a1ba779823512b54a5a911",
-		"dns":   "1853e0ad020d89b2ec321a0e1c5c2781b73e80a045ca465198ad8c49149a2e78",
-		"http":  "096a08535e5cf3fa831b802426188c6b28763a28681d40d7b4b9f282f2127def",
-		"tls":   "d025b649309ba363b7d276ddd2eec067596d08ccb1e1f322bd97290455228dd3",
-		"email": "aae6df845f34a6729c6bc6c562de92370df560f2c315520671bac956b1160d67",
-		"voip":  "46c9106729575c24a2148685ba58e40d89eaca8ac5ce6533ca044aaed7817758",
+		"hunt":  "01ee4e41986a085622be730dbe6ce4f140f70da06768b2aca310ff475646fd94",
+		"dns":   "c793179364d87b3402f7c7b7daa20c4f05bfdbbd631913b21371054a6b957a6f",
+		"http":  "329e24e5e8fbf26f9703257431b3e31e60a58d7c285b7e663d3311ab21e2de7e",
+		"tls":   "16d872af6e6ea2107289d2ba4739051198e0868de9fc175403d3465aa978a2ad",
+		"email": "20b296039904b4b99d950bbb80ad1ca534047795c38d002721d5dcc3fda2afb2",
+		"voip":  "2fea5720d1dc83d80ccf1f257396d732579325667b82db46cb99eb963f146de7",
 	}
 	commands := map[string]*cobra.Command{"hunt": HuntCmd, "dns": dnsHuntCmd, "http": httpHuntCmd, "tls": tlsHuntCmd, "email": emailHuntCmd, "voip": voipHuntCmd}
 	for name, cmd := range commands {
@@ -189,6 +189,7 @@ func TestHuntRenderedHelpSnapshots(t *testing.T) {
 			t.Cleanup(func() { cmd.SetOut(originalOut) })
 			require.NoError(t, cmd.Help())
 			require.Contains(t, output.String(), "--read-file stringArray")
+			require.Contains(t, output.String(), "--replay-count uint ")
 			digest := fmt.Sprintf("%x", sha256.Sum256(output.Bytes()))
 			assert.Equal(t, want[name], digest, "rendered help changed; review it before updating this snapshot")
 		})

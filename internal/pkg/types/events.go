@@ -272,6 +272,7 @@ type SMSDisplayAssembler struct {
 }
 
 type smsDisplayAlias struct {
+	domain  string
 	id      string
 	expires time.Time
 }
@@ -282,13 +283,26 @@ const smsDisplayLifetime = 5 * time.Minute
 // segments when only local progress is available. Returned messages have
 // independent ownership.
 func (a *SMSDisplayAssembler) Add(scope string, message *sms.Message, now time.Time) *sms.Message {
+	return a.add("", scope, message, now, false)
+}
+
+// AddDomain keeps independent analysis clocks within the same bounded owner.
+func (a *SMSDisplayAssembler) AddDomain(domain, scope string, message *sms.Message, now time.Time) *sms.Message {
+	return a.add(domain, scope, message, now, true)
+}
+
+func (a *SMSDisplayAssembler) add(domain, scope string, message *sms.Message, now time.Time, selective bool) *sms.Message {
 	result := sms.Clone(message)
 	if result == nil {
 		return nil
 	}
 	upstreamID := result.Assembly.ID
 	if upstreamID != "" {
-		upstreamID = fmt.Sprintf("%q/%s", scope, upstreamID)
+		if selective {
+			upstreamID = fmt.Sprintf("%q/%q/%s", domain, scope, upstreamID)
+		} else {
+			upstreamID = fmt.Sprintf("%q/%s", scope, upstreamID)
+		}
 		result.Assembly.ID = upstreamID
 	}
 	switch result.Assembly.Status {
@@ -321,7 +335,11 @@ func (a *SMSDisplayAssembler) Add(scope string, message *sms.Message, now time.T
 	if a.assembler == nil {
 		a.assembler = sms.NewAssembler(sms.Config{Lifetime: smsDisplayLifetime})
 	}
-	result = a.assembler.Add(scope, result, now)
+	if selective {
+		result = a.assembler.AddDomain(domain, scope, result, now)
+	} else {
+		result = a.assembler.Add(scope, result, now)
+	}
 	localID := result.Assembly.ID
 	if localID != "" {
 		if result.Assembly.Status == sms.AssemblyResourceLimited {
@@ -332,7 +350,7 @@ func (a *SMSDisplayAssembler) Add(scope string, message *sms.Message, now time.T
 			}
 			alias, exists := a.aliases[localID]
 			if !exists {
-				alias = smsDisplayAlias{expires: now.Add(smsDisplayLifetime)}
+				alias = smsDisplayAlias{domain: domain, expires: now.Add(smsDisplayLifetime)}
 			}
 			if alias.id == "" {
 				alias.id = upstreamID
@@ -389,4 +407,43 @@ func (a *SMSDisplayAssembler) Close() {
 	}
 	a.aliases = nil
 	a.nextExpiry = time.Time{}
+}
+
+// ExpireDomain advances one observation clock while retaining sibling aliases.
+func (a *SMSDisplayAssembler) ExpireDomain(domain string, now time.Time) []*sms.Message {
+	if a.assembler == nil {
+		return nil
+	}
+	expired := a.assembler.ExpireDomain(domain, now)
+	for id, alias := range a.aliases {
+		if alias.domain == domain && !now.Before(alias.expires) {
+			delete(a.aliases, id)
+		}
+	}
+	a.nextExpiry = time.Time{}
+	for _, alias := range a.aliases {
+		if a.nextExpiry.IsZero() || alias.expires.Before(a.nextExpiry) {
+			a.nextExpiry = alias.expires
+		}
+	}
+	return expired
+}
+
+// ForgetDomain releases pass-owned retained assembly state, preserving the
+// independently owned message snapshots already displayed in call records.
+func (a *SMSDisplayAssembler) ForgetDomain(domain string) {
+	if a.assembler != nil {
+		a.assembler.ForgetDomain(domain)
+	}
+	for id, alias := range a.aliases {
+		if alias.domain == domain {
+			delete(a.aliases, id)
+		}
+	}
+	a.nextExpiry = time.Time{}
+	for _, alias := range a.aliases {
+		if a.nextExpiry.IsZero() || alias.expires.Before(a.nextExpiry) {
+			a.nextExpiry = alias.expires
+		}
+	}
 }

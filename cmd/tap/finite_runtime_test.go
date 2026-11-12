@@ -59,15 +59,28 @@ func TestTapRuntimeJoinsFiniteProcessorResult(t *testing.T) {
 			}
 			require.NoError(t, file.Close())
 			policy := eventconfig.Default()
+			passes := uint32(3)
 			config := processor.Config{ProcessorID: "finite-tap", ListenAddr: "127.0.0.1:0", FilterFile: filepath.Join(t.TempDir(), "managed", "filters.yaml"), EventAnalysis: &policy, GracefulShutdownTimeout: time.Second}
 			runtime, err := newTapRuntime(config, "", protocolcatalog.MustLookup("generic"), tapRuntimeHooks{ConfigureSourceConfig: func(c *source.LocalSourceConfig) {
 				c.Interfaces = nil
 				c.OfflineFiles = []string{path}
+				c.OfflinePasses = &passes
 				c.Snaplen = 0
 				c.BatchSize = 1
 				c.BufferSize = 4
 			}})
 			require.NoError(t, err)
+			created, started, closed, rearmed := 0, 0, 0, 0
+			runtime.rearmSource = func(*source.LocalSource) error { rearmed++; return nil }
+			runtime.capturePass = func(ctx context.Context) (tapCapturePass, error) {
+				require.Equal(t, created, closed, "previous native pass must join before replacement")
+				created++
+				return tapCapturePass{Start: func() { started++ }, Close: func() error {
+					require.ErrorIs(t, ctx.Err(), context.Canceled)
+					closed++
+					return nil
+				}}, nil
+			}
 			t.Cleanup(runtime.appFilter.Close)
 			t.Cleanup(func() { require.NoError(t, runtime.processor.Shutdown()) })
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
@@ -80,6 +93,14 @@ func TestTapRuntimeJoinsFiniteProcessorResult(t *testing.T) {
 			} else {
 				require.NoError(t, err)
 			}
+			wantPasses := int(passes)
+			if malformed {
+				wantPasses = 1
+			}
+			require.Equal(t, wantPasses, created)
+			require.Equal(t, created, started)
+			require.Equal(t, created-1, rearmed)
+			require.Equal(t, created, closed, "return joins every installed native pass")
 			require.False(t, runtime.localSource.IsStarted(), "return joins the capture owner")
 		})
 	}

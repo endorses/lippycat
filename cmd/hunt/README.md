@@ -51,13 +51,19 @@ Repeat `--read-file PATH` to select ordered file input, or set `hunter.offline.f
 
 `LIPPYCAT_HUNTER_OFFLINE_FILES` accepts one CSV record; quote paths containing commas. Explicit flags override this environment variable, then YAML. For example, the YAML list `files: ["one.pcap", "segment,2.pcapng.gz", "one.pcap"]` reads the first file twice.
 
-Up to 64 file arguments are read once in the supplied order, including repeated paths; timestamps do not reorder records. Supported PCAP, PCAPNG and gzip inputs use bounded readers and cancellable backpressure. By default, the pass is unpaced; it is not implicitly rewound and needs no live-capture privileges.
+Up to 64 file arguments are read in the supplied order on each pass, including repeated paths; timestamps do not reorder records. Supported PCAP, PCAPNG and gzip inputs use bounded readers and cancellable backpressure. By default, one unpaced pass runs without live-capture privileges.
+
+Use `--replay-count N` for exactly `N` complete passes over the selected file list, including the first pass. The default is `1`; file input is required. Counts must be integers from `1` to `4294967295`. CLI and environment values use unsigned decimal digits without whitespace or units; YAML requires an integer or the same decimal string. Configuration uses `hunter.offline.repeat_count` or `LIPPYCAT_HUNTER_OFFLINE_REPEAT_COUNT`; explicit flags override environment, YAML and the default.
+
+Before another pass starts, accepted packets and native protocol output settle through the selected local or receiver custody boundary. Inputs are revalidated, capture analysis and replay clocks start fresh, and configured pacing restarts from the new pass. Cumulative counters, current filters and authorization deadlines remain run-owned: repetition neither renews authority nor rewrites original timestamps. A source failure drains the accepted prefix and ends the run; a settlement failure prevents the next pass. Only the final pass publishes final completion status.
+
+Each reliable raw hunter pass uses a fresh capture epoch and producer session on the same authenticated registration. The settled sender spool rotates atomically to checkpoint version 2 while retaining its immutable bootstrap identity. Older binaries reject a rotated version-2 spool; downgrade requires a separately initialized compatible store, not editing or rolling back its identity files.
 
 Add `--replay-pace` for cancellable timestamp pacing; it defaults to `false` and requires file input. The first selected record with an original timestamp establishes the pacing baseline. Later waits follow nonnegative effective high-water gaps across files, including filtered intervals; backward and timestamp-less records keep the existing effective timeline. Downstream waits add wall delay without catch-up bursts. Pacing changes scheduling only, preserving capture timestamps, analysis clocks and authorization expiry.
 
 Pacing configuration uses `hunter.offline.pace` or `LIPPYCAT_HUNTER_OFFLINE_PACE`. Explicit flags override the environment variable, then YAML and the default. Values must be strict booleans; explicit `false` overrides an enabled lower-priority setting.
 
-Only `hunter.offline.files` and `hunter.offline.pace` are supported in the `hunter.offline` configuration subtree and `LIPPYCAT_HUNTER_OFFLINE_*` environment namespace. Other options, including repetition counts and timestamp ordering, fail before runtime setup even when their value is zero, false, null or empty. Repeating `--read-file` adds another file argument; it does not enable an unlimited replay loop.
+Only `hunter.offline.files`, `hunter.offline.pace` and `hunter.offline.repeat_count` are supported in the `hunter.offline` configuration subtree and `LIPPYCAT_HUNTER_OFFLINE_*` environment namespace. Other options, including timestamp ordering, fail before runtime setup even when their value is zero, false, null or empty. Repeating `--read-file` adds another file argument; it does not enable an unlimited replay loop.
 
 For source-order file analysis, timestamp-less PCAPNG records use the effective high-water time seen so far in the pass, or zero before any earlier observation. That initial synthetic zero also participates in the high-water timeline. Backward timestamps do not lower that analysis clock. Original capture metadata retains the missing timestamp and its explicit provenance marker; this synthesis does not invent an original observation time.
 
@@ -65,13 +71,13 @@ Hunter and tap application filtering and edge DNS tunneling analysis own their r
 
 File input suppresses omitted live interface, snaplen and promiscuous-mode defaults. Explicit live settings conflict with files, including `--interface any`, an explicit snaplen or promiscuous value, and `--pcap-buffer-size`, even at their defaults. Live eBPF admission cannot be combined with file input.
 
-File input keeps the configured forwarding mode and delivery profile. In the default packet mode, it requires an explicitly configured reliable packet profile, verified mTLS and initialized sender packet and receiver receipt stores; best-effort packet delivery is rejected. At EOF, the hunter joins protocol finalizers, seals its last partial batch and waits for custody and loss coverage at the configured receipt scope. Active file policy replacement and implicit rewind remain unsupported.
+File input keeps the configured forwarding mode and delivery profile. In the default packet mode, it requires an explicitly configured reliable packet profile, verified mTLS and initialized sender packet and receiver receipt stores; best-effort packet delivery is rejected. At EOF, the hunter joins protocol finalizers, seals its last partial batch and waits for custody and loss coverage at the configured receipt scope. Active file policy replacement remains unsupported; rewinding follows only the configured finite pass count.
 
 Explicit event mode supports `reliable` and `memory-only` delivery profiles for file input, with packet fallback disabled. EOF joins native protocol analysis and dispatcher sink admission, then waits for receiver acknowledgements of the sealed producer target. Reliable acknowledgements confirm durable receiver custody; memory-only acknowledgements confirm volatile receiver acceptance. A later corrupt record drains the accepted prefix and returns the source error. Cancellation preserves unacknowledged reliable custody. Completion still requires the final status acknowledgement. Original capture times and source identities remain unchanged; EOF does not invent a future analysis timestamp.
 
 The current event wire encoder cannot represent Go-zero (`time.Time{}`) event timestamps. It reports explicit event omissions instead of substituting another time. Native replay time and original packet metadata retain their existing meaning.
 
-After source EOF, a finite hunter reports `WARNING` while accepted output drains, unless a source or terminal fault requires `ERROR`. Queued originals retain their capture epoch; EOF neither replaces their authority nor renews it. After readers, protocol finalizers and the selected delivery profile settle, clean EOF reports `STOPPING`; a source corruption error keeps `ERROR` precedence.
+After each source EOF, a finite hunter reports `WARNING` while accepted output drains, unless a source or terminal fault requires `ERROR`. Queued originals retain their capture epoch; EOF neither replaces their authority nor renews it. After the final pass’s readers, protocol finalizers and selected delivery profile settle, clean EOF reports `STOPPING`; a source corruption error keeps `ERROR` precedence.
 
 Finite completion publishes a final heartbeat through the active generation’s sole sender and waits for that request’s own acknowledgement before success and transport teardown. An earlier periodic acknowledgement cannot satisfy it. The existing send timeout (5 seconds by default) bounds the entire final-status queue/send/acknowledgement operation, not the preceding capture or custody drain. Caller cancellation interrupts the wait. Failed final publication returns an error, joined with any source error, rather than clean success. The post-custody `raw_packets` snapshot exposes the acknowledged sequence and retained queue in processor status/topology and CLI JSON; an absent legacy snapshot is unavailable, not a measured zero.
 
@@ -328,6 +334,7 @@ Configure either a scalar processor or an ordered candidate list.
 - `-I, --id` - Unique hunter identifier (default: hostname)
 - `-i, --interface` - Network interfaces to capture (comma-separated, default: any)
 - `--read-file` - Ordered file input; repeat once per literal path (conflicts with explicit live capture settings)
+- `--replay-count` - Total file-list passes, including the first (default `1`; requires file input)
 - `-f, --filter` - BPF filter expression
 - `--snaplen` - Captured bytes per packet (default: 262144; range: 1..1048576)
 - `--no-filter-policy` - Selection with no applicable filters: `deny` (default) or explicit `allow`

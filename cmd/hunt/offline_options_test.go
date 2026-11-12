@@ -21,7 +21,7 @@ func TestHunterCobraPreflightRejectsUnsupportedOfflineRequests(t *testing.T) {
 				case "environment":
 					t.Setenv("LIPPYCAT_HUNTER_OFFLINE_ORDER", "timestamp")
 				case "flag":
-					args = []string{"--replay-count=0"}
+					args = []string{"--timestamp-sort"}
 				}
 				f.load(t)
 				f.command.SetArgs(args)

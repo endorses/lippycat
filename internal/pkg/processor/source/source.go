@@ -57,6 +57,8 @@ type DNSProcessor interface {
 
 // PacketBatch contains a normalized batch of packets from a source.
 type PacketBatch struct {
+	// ReplayPassBoundary is a local ordered control marker, never a packet batch.
+	ReplayPassBoundary  *ReplayPassBoundary
 	SignedCapturePolicy []byte
 	// RADIUSSourceTrusted is set only at local or authenticated direct ingress.
 	// It is never accepted from, or forwarded onto, the wire.

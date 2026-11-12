@@ -3,6 +3,7 @@
 package processor
 
 import (
+	"errors"
 	"sync"
 	"time"
 
@@ -50,21 +51,22 @@ type VoIPPortCleaner interface {
 
 // CallCompletionMonitor monitors call state and closes PCAP files after grace period
 type CallCompletionMonitor struct {
-	config       *CallCompletionMonitorConfig
-	aggregator   *voip.CallAggregator
-	pcapManager  *PcapWriterManager
-	lifecycle    *CallLifecycleRegistry
-	voipCleaner  VoIPPortCleaner             // Optional voip processor for port cleanup
-	pendingClose map[string]*pendingCallInfo // callID -> pending closure info
-	mu           sync.Mutex
-	transitionMu sync.Mutex
-	now          func() time.Time
-	checkTicker  *time.Ticker
-	stopChan     chan struct{}
-	wg           sync.WaitGroup
-	startOnce    sync.Once
-	stopOnce     sync.Once
-	cleanerOnce  sync.Once
+	config         *CallCompletionMonitorConfig
+	aggregator     *voip.CallAggregator
+	pcapManager    *PcapWriterManager
+	lifecycle      *CallLifecycleRegistry
+	voipCleaner    VoIPPortCleaner             // Optional voip processor for port cleanup
+	pendingClose   map[string]*pendingCallInfo // callID -> pending closure info
+	mu             sync.Mutex
+	transitionMu   sync.Mutex
+	finishingScope string // protected by transitionMu; one joined capture boundary at a time
+	now            func() time.Time
+	checkTicker    *time.Ticker
+	stopChan       chan struct{}
+	wg             sync.WaitGroup
+	startOnce      sync.Once
+	stopOnce       sync.Once
+	cleanerOnce    sync.Once
 }
 
 // NewCallCompletionMonitor creates a new call completion monitor
@@ -141,6 +143,10 @@ func NewCallCompletionMonitorWithLifecycle(
 
 // ProcessPacket serializes call-state transitions with finalization decisions.
 func (m *CallCompletionMonitor) ProcessPacket(packet *data.CapturedPacket, sourceID string) bool {
+	return m.ProcessPacketScopedAnalysis(packet, sourceID, "")
+}
+
+func (m *CallCompletionMonitor) ProcessPacketScopedAnalysis(packet *data.CapturedPacket, sourceID, analysisScope string) bool {
 	if m == nil || m.aggregator == nil || packet == nil || packet.Metadata == nil {
 		return false
 	}
@@ -172,7 +178,7 @@ func (m *CallCompletionMonitor) ProcessPacket(packet *data.CapturedPacket, sourc
 	if !m.aggregator.AcceptRTP(packet) {
 		return false
 	}
-	m.aggregator.ProcessPacket(packet, sourceID)
+	m.aggregator.ProcessPacketScopedAnalysis(packet, sourceID, analysisScope)
 	if packet.Metadata == nil || packet.Metadata.Sip == nil {
 		return true
 	}
@@ -467,6 +473,9 @@ func (m *CallCompletionMonitor) sweepIdleWriters() {
 	m.transitionMu.Lock()
 	defer m.transitionMu.Unlock()
 	closed := m.pcapManager.sweepIdleExcept(maxIdle, func(callID string) bool {
+		if scope, _, ok := splitScopedCallKey(callID); ok && scope == m.finishingScope {
+			return true
+		}
 		call, exists := m.aggregator.GetCall(callID)
 		return exists && call.State == voip.CallStateFailed && !call.RetryDeadline.IsZero() && m.now().Before(call.RetryDeadline)
 	})
@@ -515,4 +524,52 @@ func (m *CallCompletionMonitor) CancelPendingClose(callID string) {
 		delete(m.pendingClose, callID)
 		logger.Debug("Cancelled pending PCAP closure", "call_id", callID)
 	}
+}
+
+// FinishCaptureScope joins terminal output for one drained physical capture.
+// It serializes with timer decisions while leaving live sibling calls and the
+// shared monitor running. EOF does not claim protocol completion.
+func (m *CallCompletionMonitor) FinishCaptureScope(scope string) error {
+	if m == nil {
+		return nil
+	}
+	m.transitionMu.Lock()
+	if m.finishingScope != "" {
+		m.transitionMu.Unlock()
+		return errors.New("capture call scope finalization is already in progress")
+	}
+	m.finishingScope = scope
+	ids := make(map[string]struct{})
+	if m.aggregator != nil {
+		for _, call := range m.aggregator.GetCalls() {
+			if got, _, ok := splitScopedCallKey(call.CallID); ok && got == scope {
+				ids[call.CallID] = struct{}{}
+				// Timer scanning must not reschedule retired pass state after the lock
+				// is released for externally supplied resource-close callbacks.
+				m.aggregator.MarkFinalized(call.CallID)
+			}
+		}
+	}
+	m.mu.Lock()
+	for id := range m.pendingClose {
+		if got, _, ok := splitScopedCallKey(id); ok && got == scope {
+			ids[id] = struct{}{}
+			delete(m.pendingClose, id)
+		}
+	}
+	m.mu.Unlock()
+	m.transitionMu.Unlock()
+	defer func() { m.transitionMu.Lock(); m.finishingScope = ""; m.transitionMu.Unlock() }()
+	var result error
+	if m.lifecycle != nil {
+		for id := range ids {
+			result = errors.Join(result, m.lifecycle.Finalize(id, CallFinalizationCaptureEnd).Err)
+		}
+		result = errors.Join(result, m.lifecycle.RequireCaptureScopeFinalizersJoined(scope))
+	}
+	result = errors.Join(result, m.pcapManager.FinalizationError())
+	if m.aggregator != nil {
+		m.aggregator.FinishCaptureAnalysis(scope)
+	}
+	return result
 }

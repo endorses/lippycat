@@ -248,12 +248,17 @@ func (p *Processor) processBatch(batch *source.PacketBatch) {
 	}
 
 	// Aggregate VoIP call state from packet metadata
+	callScope := p.rawCallScope(batch)
+	callPackets := make([]*data.CapturedPacket, len(packets))
+	for index, packet := range packets {
+		callPackets[index] = scopedCallPacket(packet, callScope)
+	}
 	voipAllowed := make([]bool, len(packets))
 	for index := range voipAllowed {
 		voipAllowed[index] = !batch.Envelopes[index].CallLifecycleRejected
 	}
 	if p.callAggregator != nil {
-		for index, packet := range packets {
+		for index, packet := range callPackets {
 			if !voipAllowed[index] {
 				continue
 			}
@@ -269,12 +274,12 @@ func (p *Processor) processBatch(batch *source.PacketBatch) {
 				}
 				if p.sessionOutputManager != nil {
 					if monitor, ok := p.sessionOutputManager.monitor.(*CallCompletionMonitor); ok {
-						voipAllowed[index] = monitor.ProcessPacket(packet, sourceID)
+						voipAllowed[index] = monitor.ProcessPacketScopedAnalysis(packet, sourceID, callScope)
 					} else {
-						p.callAggregator.ProcessPacket(packet, sourceID)
+						p.callAggregator.ProcessPacketScopedAnalysis(packet, sourceID, callScope)
 					}
 				} else {
-					p.callAggregator.ProcessPacket(packet, sourceID)
+					p.callAggregator.ProcessPacketScopedAnalysis(packet, sourceID, callScope)
 				}
 				finishPacketConsumer(claim, voipAllowed[index])
 			}
@@ -283,7 +288,7 @@ func (p *Processor) processBatch(batch *source.PacketBatch) {
 
 	// Correlate SIP calls across B2BUA boundaries
 	if p.callCorrelator != nil {
-		for index, packet := range packets {
+		for index, packet := range callPackets {
 			if !voipAllowed[index] {
 				continue
 			}
@@ -292,7 +297,7 @@ func (p *Processor) processBatch(batch *source.PacketBatch) {
 				if !include {
 					continue
 				}
-				p.callCorrelator.ProcessPacket(packet, sourceID)
+				p.callCorrelator.processPacketScoped(packet, sourceID, callScope)
 				finishPacketConsumer(claim, true)
 			}
 		}
@@ -309,7 +314,7 @@ func (p *Processor) processBatch(batch *source.PacketBatch) {
 			if packet.Metadata == nil || packet.Metadata.Sip == nil || packet.Metadata.Sip.CallId == "" || len(packet.Data) == 0 {
 				continue
 			}
-			admission, admissionErr := p.callLifecycle.Admit(packet.Metadata.Sip.CallId)
+			admission, admissionErr := p.callLifecycle.Admit(callPackets[index].Metadata.Sip.CallId)
 			if admissionErr == nil {
 				packetAdmissions[index] = admission
 			}
@@ -419,7 +424,7 @@ func (p *Processor) processBatch(batch *source.PacketBatch) {
 				callID := packet.Metadata.Sip.CallId
 				// Admission and output ownership are independent of LI and other sinks.
 				if len(packet.Data) > 0 {
-					writeErr := p.writeConsumerSessionPacket(batch, index, packet, packetAdmissions[index])
+					writeErr := p.writeConsumerSessionPacket(batch, index, callPackets[index], packetAdmissions[index])
 					if writeErr != nil && !errors.Is(writeErr, errSessionOutputClosed) && !IsCallFinalized(writeErr) {
 						logger.Warn("Failed to write packet to call PCAP",
 							"call_id", callID,

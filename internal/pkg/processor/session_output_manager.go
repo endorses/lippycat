@@ -143,6 +143,81 @@ func (m *SessionOutputManager) Telemetry() PcapWriterTelemetry {
 	return m.writer.Telemetry()
 }
 
+// SetCallIDDisplay configures presentation before packet admission. Internal
+// lifecycle, writer and completion keys always retain their scoped identity.
+func (m *SessionOutputManager) SetCallIDDisplay(display func(string) string) error {
+	if m == nil {
+		return nil
+	}
+	m.lifecycleMu.Lock()
+	defer m.lifecycleMu.Unlock()
+	if m.closed {
+		return errSessionOutputClosed
+	}
+	if m.writer == nil {
+		return nil
+	}
+	m.writer.mu.Lock()
+	defer m.writer.mu.Unlock()
+	if m.writer.shutdown || len(m.writer.writers) != 0 {
+		return errors.New("call identity display must be configured before writer admission")
+	}
+	config := *m.writer.config
+	config.CallIDDisplay = display
+	m.writer.config = &config
+	return nil
+}
+
+// FinishCaptureScope finalizes a joined input pass without shutting down the
+// run's output owners. The caller must prevent new admission in this scope.
+// Other capture scopes remain writable and retain their completion policy.
+func (m *SessionOutputManager) FinishCaptureScope(scope string) error {
+	if m == nil {
+		return nil
+	}
+	if !validCallScope(scope) {
+		return errors.New("invalid capture call scope")
+	}
+	m.lifecycleMu.Lock()
+	if m.closed {
+		m.lifecycleMu.Unlock()
+		return errSessionOutputClosed
+	}
+	monitor, writer := m.monitor, m.writer
+	m.lifecycleMu.Unlock()
+	var result error
+	if finisher, ok := monitor.(interface{ FinishCaptureScope(string) error }); ok {
+		result = finisher.FinishCaptureScope(scope)
+	}
+	if writer != nil {
+		// Writers can exist without an aggregator observation. Consume one
+		// matching key at a time rather than copying the run-wide writer map.
+		for {
+			var key string
+			writer.mu.RLock()
+			for candidate := range writer.writers {
+				if got, _, ok := splitScopedCallKey(candidate); ok && got == scope {
+					key = candidate
+					break
+				}
+			}
+			writer.mu.RUnlock()
+			if key == "" {
+				break
+			}
+			finalized, err := writer.FinalizeCall(key, CallFinalizationCaptureEnd)
+			result = errors.Join(result, err)
+			if !finalized.Finalized {
+				// Never report a settled boundary while a parallel finalizer
+				// still owns a writer. The monitor normally joins this work.
+				return errors.Join(result, fmt.Errorf("capture scope %q writer %q is still finalizing", scope, key))
+			}
+		}
+	}
+	result = errors.Join(result, m.lifecycle.RequireCaptureScopeFinalizersJoined(scope), writer.FinalizationError())
+	return result
+}
+
 // WritePacket registers an in-flight operation before releasing the lifecycle
 // lock. Close first rejects new writes, then waits for admitted writes before
 // closing the writer, without holding a lock across external callbacks.

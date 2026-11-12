@@ -55,6 +55,7 @@ type CallLeg struct {
 
 // CorrelatedCall represents a call tracked across multiple hops
 type CorrelatedCall struct {
+	analysisScope string
 	CorrelationID string              // Hash of normalized tag pair
 	TagPair       [2]string           // Normalized [tag1, tag2] (sorted)
 	PhonePairKey  string              // Phone suffix pair key for B2BUA correlation
@@ -123,6 +124,10 @@ func (cc *CallCorrelator) Stop() {
 
 // ProcessPacket processes a packet and updates correlation state
 func (cc *CallCorrelator) ProcessPacket(packet *data.CapturedPacket, hunterID string) {
+	cc.processPacketScoped(packet, hunterID, "")
+}
+
+func (cc *CallCorrelator) processPacketScoped(packet *data.CapturedPacket, hunterID, scope string) {
 	if packet.Metadata == nil || packet.Metadata.Sip == nil {
 		return
 	}
@@ -148,6 +153,9 @@ func (cc *CallCorrelator) ProcessPacket(packet *data.CapturedPacket, hunterID st
 	if tagCorrelationID == "" {
 		return
 	}
+	if scope != "" {
+		tagCorrelationID = generateCorrelationID(scope, tagCorrelationID)
+	}
 
 	// Prefer full URIs if available, fallback to username only
 	fromUser := sip.FromUri
@@ -169,6 +177,9 @@ func (cc *CallCorrelator) ProcessPacket(packet *data.CapturedPacket, hunterID st
 	var phonePairKey string
 	if !exists && cc.phoneConfig.Enabled {
 		phonePairKey = phoneSuffixPairKey(fromUser, toUser, cc.phoneConfig.MinSuffixDigits)
+		if phonePairKey != "" && scope != "" {
+			phonePairKey = scopedCallKey(scope, phonePairKey)
+		}
 		if phonePairKey != "" {
 			if existingCorrelationID, found := cc.callsByPhonePair[phonePairKey]; found {
 				if existingCall, callFound := cc.calls[existingCorrelationID]; callFound {
@@ -191,6 +202,9 @@ func (cc *CallCorrelator) ProcessPacket(packet *data.CapturedPacket, hunterID st
 	// Ensure phonePairKey is computed if not already (needed for new calls)
 	if phonePairKey == "" && cc.phoneConfig.Enabled {
 		phonePairKey = phoneSuffixPairKey(fromUser, toUser, cc.phoneConfig.MinSuffixDigits)
+		if phonePairKey != "" && scope != "" {
+			phonePairKey = scopedCallKey(scope, phonePairKey)
+		}
 	}
 
 	if !exists {
@@ -199,6 +213,7 @@ func (cc *CallCorrelator) ProcessPacket(packet *data.CapturedPacket, hunterID st
 		sort.Strings(tags)
 
 		call = &CorrelatedCall{
+			analysisScope: scope,
 			CorrelationID: tagCorrelationID,
 			TagPair:       [2]string{tags[0], tags[1]},
 			PhonePairKey:  phonePairKey,
@@ -212,8 +227,8 @@ func (cc *CallCorrelator) ProcessPacket(packet *data.CapturedPacket, hunterID st
 		cc.calls[tagCorrelationID] = call
 
 		// Index by both tags for quick lookup
-		cc.callsByTag[tags[0]] = tagCorrelationID
-		cc.callsByTag[tags[1]] = tagCorrelationID
+		cc.callsByTag[correlationTagKey(scope, tags[0])] = tagCorrelationID
+		cc.callsByTag[correlationTagKey(scope, tags[1])] = tagCorrelationID
 
 		// Index by phone pair for B2BUA correlation
 		if cc.phoneConfig.Enabled && phonePairKey != "" {
@@ -468,6 +483,12 @@ func (cc *CallCorrelator) copyCall(call *CorrelatedCall) *CorrelatedCall {
 	// Deep copy call legs
 	for callID, leg := range call.CallLegs {
 		legCopy := *leg
+		if call.analysisScope != "" {
+			if _, original, ok := splitScopedCallKey(callID); ok {
+				callID = original
+				legCopy.CallID = original
+			}
+		}
 		callCopy.CallLegs[callID] = &legCopy
 	}
 
@@ -498,7 +519,7 @@ func (cc *CallCorrelator) cleanupStaleCalls(maxAge time.Duration) {
 		if now.Sub(call.LastSeen) > maxAge {
 			// Remove from tag index
 			for _, tag := range call.TagPair {
-				delete(cc.callsByTag, tag)
+				delete(cc.callsByTag, correlationTagKey(call.analysisScope, tag))
 			}
 
 			// Remove from phone pair index
@@ -617,4 +638,11 @@ func phoneSuffixPairKey(from, to string, minSuffixLen int) string {
 	sort.Strings(suffixes)
 
 	return suffixes[0] + ":" + suffixes[1]
+}
+
+func correlationTagKey(scope, tag string) string {
+	if scope == "" {
+		return tag
+	}
+	return scopedCallKey(scope, tag)
 }

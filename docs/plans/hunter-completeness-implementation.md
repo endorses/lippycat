@@ -932,7 +932,7 @@ Primary modules: [hunter source manager](../../internal/pkg/hunter/capture/manag
 [protocol runtime](../../internal/pkg/eventanalysis).
 
 - [x] Add ordered `hunter.offline.files` / repeated `--read-file`; selecting files suppresses omitted live `any`, while explicitly combining live sources and files fails.
-- [ ] Reuse bounded PCAP/PCAPNG/GZIP readers, source order by default, no deduplication and one finite pass by default. Reject zero/unlimited repeats and explicitly unsupported timestamp sorting.
+- [x] Reuse bounded PCAP/PCAPNG/GZIP readers, source order by default, no deduplication and one finite pass by default. Reject zero/unlimited repeats and explicitly unsupported timestamp sorting.
 - [x] Provide a shared finite argument-order runner with duplicate paths, backward timestamps, all-input header/filter preflight, one open input at a time, unbuffered cancellable handoff and joined consumer completion; retain existing reader constraints pending hunter/tap lifecycle integration.
 - [x] Give the hunter capture manager an internal finite file-source owner with preflight readiness, stable per-generation completion/result snapshots, input-only queue closure after source join and explicit refusal of implicit file rewind; keep command/config exposure pending full downstream drain integration.
 - [x] Give local capture an internal finite file-source path with ordered ingress, cancellable batch backpressure, replay provenance, exact local capture timestamps and source-to-processor normal/error completion after accepted batch drain; retain command exposure and remaining protocol/time-domain qualification as open work.
@@ -947,7 +947,7 @@ Primary modules: [hunter source manager](../../internal/pkg/hunter/capture/manag
 - [ ] Apply high-water expiry before each valid record; backward timestamps cannot revive state. New passes revalidate inputs, get new capture epochs and reset fragments/TCP/detector/promotions/media/SMS/mail analysis without renewing authorization.
 - [x] Provide an explicit internal next-pass source boundary requiring successful reader completion, joined consumer and drained queues; preserve historical completion tokens and pinned capture policy, retire the old epoch only at that boundary and revalidate inputs before a fresh activation. Reset owned replay detector/cache/flow/SIP promotion clocks while retaining policy, accelerator resources and cumulative telemetry.
 - [x] Provide internal settled-custody packet epoch rotation, fresh producer sessions, delivery-attempt frontier reset and joined payload-only stream replacement on the existing authenticated registration; retain original authority deadlines and cumulative delivery counters. Keep repeat-count exposure pending full run/native/event lifecycle integration.
-- [x] Integrate a positive internal finite pass count into one hunter run: settle each source/native/delivery tail before rearming, recreate pass-owned DNS/HTTP/mail/VoIP/SMS analysis and replay state, preserve run-owned policy/remote authority/event session/counters, stop on source or transition failure and publish final completion only after the final pass. Keep command count exposure and equivalent tap repetition open.
+- [x] Integrate a positive finite pass count into one hunter run and non-LI local tap: settle each source/native/delivery tail before rearming, recreate pass-owned native analysis and replay state, preserve run-owned policy/remote authority/event session/counters, stop on source or transition failure and publish final completion only after the final pass. Expose strict total-pass CLI/configuration counts; reject repeated LI tap capture explicitly pending logical correlation isolation.
 - [x] Implement unpaced backpressure without capture-loss accounting and optional cancellable timestamp pacing; connection waits do not advance the replay clock.
 - [x] Provide per-call cancellable packet-buffer admission across lane serialization and capacity waits; keep accepted-tail draining separate from input closure, preserve TCP/SIP lane order and expose paused/closed admission without manufacturing overflow loss.
 - [x] Detect changed input identity during a pass, distinguish EOF from corruption/cancellation and finalize incomplete analyses without invented future timestamps.
@@ -10147,3 +10147,70 @@ Final required qualification passes `make test build-matrix verify-no-li` with
 only the unrelated event-schema drafts isolated through HEAD overlays. All
 supported non-CUDA roles and LI partitions compile and vet; CUDA execution
 remains unavailable. No dependencies or manual text change in this increment.
+
+
+### Public finite counts and local tap pass settlement
+
+`--replay-count` now selects a positive total number of passes over the entire
+ordered file list for hunter and non-LI tap. The setting is
+`hunter.offline.repeat_count` or `tap.offline.repeat_count`, with documented
+environment equivalents and flag/environment/YAML/default precedence. Omission
+retains one pass; explicit counts require files, zero/unlimited and malformed
+counts fail before runtime effects, and the internal unsigned 32-bit count bound
+is enforced. Protocol command tests cover shared projection and precedence.
+
+Tap retains one LocalSource, processor, batch stream, policy and output sinks.
+Ordered local pass markers join native EOF, accepted processing, selective replay
+analysis retirement and output flush before revalidation and rearming. Recreated
+native owners use the existing run lifetime; DNS, application analysis and SMS
+state reset at the joined boundary. Native lifecycle observers are rebound before
+new capture admission. Cumulative counters and original authorization anchors
+remain intact. Live sibling state is retained instead of resetting the shared
+runtime wholesale.
+
+Repeated tap call lifetimes use private scoped analysis keys, including a separate
+live namespace in that composition. Original Call-ID values remain in packet
+subscribers, correlated call legs, filenames and command metadata. Per-call files
+remain distinct through exclusive creation. SMS domains share the existing
+assembly limits while separating capture clocks and fragments. Ordinary one-pass
+capture retains its original call identity behavior.
+
+Repeated capture with LI remains explicitly unavailable before source/service
+activation: logical LI correlation and media state still need isolation without
+renewing original authority. Offline tap upstream packet forwarding remains
+unsupported because that transport does not carry the required replay provenance.
+The broad reader-budget, wire identity/time and complete output-profile rows stay
+open; this increment does not claim every-protocol repeated end-to-end coverage.
+The bounded-reader/source-order/default-pass row is now verified and checked;
+totals are 204 checked and 117 open.
+
+
+Pass settlement also checks matching in-flight call finalizers after writers have
+left their active map. Callback reentry receives an explicit unsettled error
+instead of waiting on itself; another scope can still settle. Required finalizer
+and file-close failures remain sticky, so disappearing writer entries cannot
+turn a failed closure into successful next-pass admission. Barrier regressions
+cover blocked callbacks, sibling progress and earlier close failures.
+
+Startup failure now joins installed native owners before processor outputs close,
+even if source capture never started. Source stop is terminal. Native abort joins
+constructor-owned registry janitors, grace callbacks and admission retry workers
+as well as parser/injection owners; normal EOF still drains accepted native output
+before retiring these owners. Actual startup-failure and adapter/bridge callback
+barriers pass repeated race tests.
+
+English documentation and Catalan/German catalogs describe finite counts and the
+remaining LI/upstream limitations. `make manual-check manual` passes with all
+6,372 current messages translated in both catalogs. Rendered desktop/mobile
+review covers hunt/tap and both reference tables in every edition; generated book
+and browser resources are cleaned after review.
+
+
+Qualification passes `make test build-matrix verify-no-li`, the complete hunter
+and command race suites, the final source/command race suites, and repeated
+focused processor/output/SMS/native lifecycle races. The command help snapshots
+were reviewed with only the new inherited count flag changing their output.
+The unrelated event-schema drafts remain unchanged and excluded from this work;
+HEAD schema/generated-code overlays isolate those drafts during qualification.
+All supported non-CUDA build partitions compile and vet; CUDA execution remains
+unavailable. No dependency versions or performance acceptance gates change.

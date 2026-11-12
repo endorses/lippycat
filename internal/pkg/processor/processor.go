@@ -304,10 +304,11 @@ type Processor struct {
 	commandExecutor *CommandExecutor
 
 	// Protocol aggregators
-	callAggregator   *voip.CallAggregator // VoIP call state aggregation
-	callCorrelator   *CallCorrelator      // Cross-B2BUA call correlation
-	noticeCommands   *NoticeCommandSink
-	noticeGeneration string
+	localCallObserverOwner source.VoIPProcessor
+	callAggregator         *voip.CallAggregator // VoIP call state aggregation
+	callCorrelator         *CallCorrelator      // Cross-B2BUA call correlation
+	noticeCommands         *NoticeCommandSink
+	noticeGeneration       string
 
 	// Virtual interface manager
 	vifManager vinterface.Manager
@@ -1027,15 +1028,32 @@ func (p *Processor) SetPacketSource(packetSource source.PacketSource) {
 	if localSource, ok := packetSource.(*source.LocalSource); ok {
 		localSource.SetPacketDemand(p.needsPacketProcessing)
 	}
+	p.RefreshLocalCallLifecycleObserver()
+}
+
+// RefreshLocalCallLifecycleObserver binds a newly installed native owner before
+// capture admission. Replay compositions call it only after the old pass joins.
+func (p *Processor) RefreshLocalCallLifecycleObserver() {
 	if p.sessionOutputManager == nil {
 		return
 	}
-	if localSource, ok := packetSource.(*source.LocalSource); ok {
-		if voipProcessor := localSource.GetVoIPProcessor(); voipProcessor != nil {
-			voipProcessor.AddLifecycleObserver(p.sessionOutputManager)
-			voipProcessor.SetCompletionHandler(p.sessionOutputManager.OnCallEnded)
+	if localSource, ok := p.packetSource.(*source.LocalSource); ok {
+		if owner := localSource.GetVoIPProcessor(); owner != nil {
+			if owner == p.localCallObserverOwner {
+				return
+			}
+			if localSource.HasRepeatedOfflinePasses() {
+				observer := replayCallObserver{p: p, local: localSource}
+				owner.AddLifecycleObserver(observer)
+				owner.SetCompletionHandler(observer.OnCallEnded)
+			} else {
+				owner.AddLifecycleObserver(p.sessionOutputManager)
+				owner.SetCompletionHandler(p.sessionOutputManager.OnCallEnded)
+			}
+			p.localCallObserverOwner = owner
 		}
 	}
+
 }
 
 // SetFilterTarget sets the filter target for the processor.

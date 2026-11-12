@@ -104,3 +104,30 @@ func TestFiniteDerivedWaitRechecksNewRawHolder(t *testing.T) {
 	defer s.finitePayload.release()
 	require.ErrorIs(t, <-done, ErrFinitePayloadCoexistence)
 }
+
+func TestFiniteMetadataCannotWaitOnItsOwnRawHolder(t *testing.T) {
+	s := payloadSource(t, 10)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	s.ctx = ctx
+	raw := finitePayloadPacket(8)
+	require.NoError(t, s.finitePayload.acquire(ctx, raw))
+	defer s.finitePayload.release()
+	envelope := &pipeline.PacketEnvelope{Data: raw.Packet.Data()[:4], Metadata: &pipeline.Metadata{Payload: make([]byte, 3)}}
+	require.ErrorIs(t, s.waitFiniteForwardingPayload(envelope), ErrFinitePayloadCoexistence, "raw8 plus independent metadata3 cannot release itself through backpressure")
+	require.NoError(t, ctx.Err(), "impossible coexistence must fail before cancellation is needed")
+	require.EqualValues(t, 8, s.ForwardingPayloadSnapshot().Bytes, "refusal cannot partially reserve metadata")
+}
+
+func TestFiniteMetadataAliasDoesNotInventCoexistenceFailure(t *testing.T) {
+	s := payloadSource(t, 8)
+	raw := finitePayloadPacket(8)
+	require.NoError(t, s.finitePayload.acquire(t.Context(), raw))
+	envelope := &pipeline.PacketEnvelope{Data: raw.Packet.Data()[:4], Metadata: &pipeline.Metadata{Payload: raw.Packet.Data()[2:6]}}
+	require.NoError(t, s.waitFiniteForwardingPayload(envelope))
+	require.EqualValues(t, 8, s.ForwardingPayloadSnapshot().Bytes)
+	s.finitePayload.release()
+	require.EqualValues(t, 8, s.ForwardingPayloadSnapshot().Bytes, "metadata alias preserves the existing canonical raw extent until consumer release")
+	envelope.ReleaseForwardingPayload()
+	require.Zero(t, s.ForwardingPayloadSnapshot().Bytes)
+}

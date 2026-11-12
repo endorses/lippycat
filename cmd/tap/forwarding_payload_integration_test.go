@@ -10,9 +10,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
 	"github.com/endorses/lippycat/internal/pkg/processor"
 	"github.com/endorses/lippycat/internal/pkg/processor/source"
 	"github.com/endorses/lippycat/internal/pkg/protocolcatalog"
+	"github.com/endorses/lippycat/internal/pkg/protocolmeta"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 	"github.com/google/gopacket/pcapgo"
@@ -55,6 +57,22 @@ func TestTapFinitePayloadBudgetDrainsThroughProcessorToPCAP(t *testing.T) {
 		require.NoError(t, writer.WritePacket(gopacket.CaptureInfo{Timestamp: time.Unix(100+int64(marker), 123), CaptureLength: len(frame), Length: len(frame)}, frame))
 	}
 	require.NoError(t, input.Close())
+	// Match the source's flow enrichment and encoded annotation adapter. The
+	// immutable original/analysis bytes share storage; metadata owns a separate
+	// array. Admit exactly one complete record rather than one raw frame alone.
+	var oneRecordBytes uint64
+	for _, frame := range frames {
+		packet := gopacket.NewPacket(frame, layers.LinkTypeEthernet, gopacket.Default)
+		metadata, err := grpcadapter.MetadataFromProto(protocolmeta.Enrich(packet, nil, false))
+		require.NoError(t, err)
+		require.NotNil(t, metadata)
+		require.NotEmpty(t, metadata.Payload)
+		retained := uint64(len(frame) + len(metadata.Payload))
+		if oneRecordBytes == 0 {
+			oneRecordBytes = retained
+		}
+		require.Equal(t, oneRecordBytes, retained, "every fixture record has the same exact retained payload charge")
+	}
 	output := filepath.Join(dir, "output.pcap")
 	config := processor.Config{ProcessorID: "bounded-native", ListenAddr: "127.0.0.1:0", FilterFile: filepath.Join(dir, "managed", "filters.yaml"), WriteFile: output, GracefulShutdownTimeout: time.Second}
 	runtime, err := newTapRuntime(config, "", protocolcatalog.MustLookup("generic"), tapRuntimeHooks{ConfigureSourceConfig: func(c *source.LocalSourceConfig) {
@@ -65,7 +83,7 @@ func TestTapFinitePayloadBudgetDrainsThroughProcessorToPCAP(t *testing.T) {
 		c.BatchTimeout = time.Hour
 		c.BufferSize = 16
 		c.BatchBuffer = 1
-		c.ForwardingPayloadBytes = uint64(len(frames[0]))
+		c.ForwardingPayloadBytes = oneRecordBytes
 	}})
 	require.NoError(t, err)
 	t.Cleanup(runtime.appFilter.Close)
@@ -74,6 +92,7 @@ func TestTapFinitePayloadBudgetDrainsThroughProcessorToPCAP(t *testing.T) {
 	defer cancel()
 	require.NoError(t, runtime.runWithContext(ctx, "bounded native test", config))
 	require.NoError(t, ctx.Err(), "EOF must not require batch timeout or cancellation")
+	require.Equal(t, oneRecordBytes, runtime.localSource.ForwardingPayloadSnapshot().Limit)
 	require.Zero(t, runtime.localSource.ForwardingPayloadSnapshot().Bytes)
 	require.Zero(t, runtime.localSource.ForwardingPayloadSnapshot().Allocations)
 	require.Zero(t, runtime.localSource.Stats().PacketsDropped)

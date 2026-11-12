@@ -337,7 +337,7 @@ func (p *PacketEnvelope) ReserveForwardingPayload(pool *payloadbudget.Pool) erro
 	if p.forwardingPayloadClaimed {
 		return fmt.Errorf("packet envelope already admitted to forwarding payload owner")
 	}
-	lease, err := pool.TryAcquireWithExtra(p.Original, p.Data, p.forwardingExtraPayload())
+	lease, err := pool.TryAcquireWithMetadata(p.Original, p.Data, p.forwardingExtraPayload(), p.forwardingMetadataPayload())
 	if err != nil {
 		return err
 	}
@@ -373,7 +373,7 @@ func (p *PacketEnvelope) ReserveForwardingPayloadCredit(credit *payloadbudget.Cr
 	if p.forwardingPayloadClaimed {
 		return fmt.Errorf("packet envelope already admitted to forwarding payload owner")
 	}
-	lease, err := credit.AcquireWithExtra(p.Original, p.Data, p.forwardingExtraPayload())
+	lease, err := credit.AcquireWithMetadata(p.Original, p.Data, p.forwardingExtraPayload(), p.forwardingMetadataPayload())
 	if err != nil {
 		return err
 	}
@@ -384,6 +384,13 @@ func (p *PacketEnvelope) ReserveForwardingPayloadCredit(credit *payloadbudget.Cr
 func (p *PacketEnvelope) forwardingExtraPayload() []byte {
 	if p.RADIUS != nil {
 		return p.RADIUS.Packet
+	}
+	return nil
+}
+
+func (p *PacketEnvelope) forwardingMetadataPayload() []byte {
+	if p.Metadata != nil {
+		return p.Metadata.Payload
 	}
 	return nil
 }

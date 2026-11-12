@@ -63,17 +63,19 @@ func TestNativeCollectorRetainsOnlyOriginalPacketAllocation(t *testing.T) {
 	require.NoError(t, err)
 	view.Packet.Metadata().CaptureInfo = ci
 	info.Packet, info.Original = view.Packet, original
-	source := payloadSource(t, uint64(len(original.Data())))
+	source := payloadSource(t, nativeFinitePayloadCharge(t, original.Data()))
 	carrier, err := convertPacketInfoChecked(info)
 	require.NoError(t, err)
 	require.Same(t, &original.Data()[0], &carrier.Data[0])
 	source.processCapturedPacket(info, nil)
+	require.Len(t, source.Batches(), 1, "metadata-aware allowance admits the envelope")
 	batch := <-source.Batches()
 	require.Len(t, batch.Envelopes, 1)
 	require.Same(t, original, batch.Envelopes[0].Original)
 	require.Same(t, &original.Data()[0], &batch.Envelopes[0].Data[0])
-	require.EqualValues(t, len(original.Data()), source.ForwardingPayloadSnapshot().Bytes)
-	require.EqualValues(t, 1, source.ForwardingPayloadSnapshot().Allocations)
+	require.NotNil(t, batch.Envelopes[0].Metadata)
+	require.EqualValues(t, len(original.Data())+len(batch.Envelopes[0].Metadata.Payload), source.ForwardingPayloadSnapshot().Bytes)
+	require.EqualValues(t, 2, source.ForwardingPayloadSnapshot().Allocations, "raw aliases once; encoded metadata has independent backing")
 	batch.RunAfterProcess()
 	require.Zero(t, source.ForwardingPayloadSnapshot().Bytes)
 }

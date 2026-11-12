@@ -9,6 +9,9 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/payloadbudget"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
+	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
+	"github.com/endorses/lippycat/internal/pkg/protocolmeta"
+	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 	"github.com/stretchr/testify/require"
 )
@@ -98,7 +101,7 @@ func TestNativeForwardingPayloadFiniteBackpressureAndCancellation(t *testing.T) 
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		s.appendEnvelopeDirect(&pipeline.PacketEnvelope{Data: []byte("next")}, nil, nil, nil)
+		s.appendEnvelopeDirect(&pipeline.PacketEnvelope{Data: []byte("next"), Metadata: &pipeline.Metadata{Payload: []byte{1, 2}}}, nil, nil, nil)
 	}()
 	select {
 	case <-done:
@@ -118,7 +121,7 @@ func TestNativeForwardingPayloadFiniteBackpressureAndCancellation(t *testing.T) 
 	done = make(chan struct{})
 	go func() {
 		defer close(done)
-		s.appendEnvelopeDirect(&pipeline.PacketEnvelope{Data: []byte("last")}, nil, nil, nil)
+		s.appendEnvelopeDirect(&pipeline.PacketEnvelope{Data: []byte("last"), Metadata: &pipeline.Metadata{Payload: []byte{1, 2}}}, nil, nil, nil)
 	}()
 	cancel()
 	select {
@@ -130,12 +133,26 @@ func TestNativeForwardingPayloadFiniteBackpressureAndCancellation(t *testing.T) 
 	require.Zero(t, s.ForwardingPayloadSnapshot().Bytes)
 }
 
+func nativeFinitePayloadCharge(t *testing.T, raw []byte) uint64 {
+	t.Helper()
+	packet := gopacket.NewPacket(raw, layers.LinkTypeEthernet, gopacket.Default)
+	metadata, err := grpcadapter.MetadataFromProto(protocolmeta.Enrich(packet, nil, false))
+	require.NoError(t, err)
+	var encoded []byte
+	if metadata != nil {
+		encoded = metadata.Payload
+	}
+	bytes, err := payloadbudget.UnionBytes(raw, encoded)
+	require.NoError(t, err)
+	return bytes
+}
+
 func TestNativeFinitePayloadOneRecordAllowanceFlushesPartialBatch(t *testing.T) {
 	at := time.Unix(1000, 0)
 	path := finiteLocalFile(t, false, at, at.Add(time.Nanosecond), at.Add(2*time.Nanosecond), at.Add(3*time.Nanosecond))
-	// Each record fits exactly once. A high batch threshold must not strand the
-	// reader behind an incomplete batch holding the sole raw record allowance.
-	s := NewLocalSource(LocalSourceConfig{OfflineFiles: []string{path}, ForwardingPayloadBytes: uint64(len(finiteLocalFrame(t, 0))), BatchSize: 100, BatchTimeout: time.Hour})
+	// Each raw record and its encoded metadata fit exactly once. A high batch
+	// threshold must not strand the reader behind a partial batch.
+	s := NewLocalSource(LocalSourceConfig{OfflineFiles: []string{path}, ForwardingPayloadBytes: nativeFinitePayloadCharge(t, finiteLocalFrame(t, 0)), BatchSize: 100, BatchTimeout: time.Hour})
 	_, done := finiteLocalStart(t, s)
 	batches := finiteLocalCollect(t, s)
 	require.NoError(t, finiteLocalResult(t, done))
@@ -177,9 +194,10 @@ func TestNativeFiniteDerivedCoexistenceFailurePreservesPublishedPrefix(t *testin
 			prefix := finiteLocalFrame(t, 17)
 			raw := buildTCPPacket(t, 1)
 			derived := buildUDPPacket(t, 9999, string(make([]byte, 100)))
+			// This injected fixture has no precomputed metadata; only its raw data is retained.
 			limit := uint64(len(raw.Packet.Data()) + len(derived.Packet.Data()) - 1)
-			require.Greater(t, limit, uint64(len(prefix)+len(raw.Packet.Data())))
-			require.Greater(t, limit, uint64(len(derived.Packet.Data())), "derived record individually fits")
+			require.Greater(t, limit, nativeFinitePayloadCharge(t, prefix)+uint64(len(raw.Packet.Data())))
+			require.Greater(t, limit, uint64(len(derived.Packet.Data())), "injected derived record individually fits")
 			path := originalRecordFile(t, layers.LinkTypeEthernet, prefix, raw.Packet.Data())
 			s := NewLocalSource(LocalSourceConfig{OfflineFiles: []string{path}, BatchSize: batchSize, BatchTimeout: time.Hour, BatchBuffer: 4, ForwardingPayloadBytes: limit})
 			assembler := &finiteDerivedPayloadAssembler{source: s, injected: derived}
@@ -193,6 +211,42 @@ func TestNativeFiniteDerivedCoexistenceFailurePreservesPublishedPrefix(t *testin
 			require.Equal(t, []byte{17}, finiteLocalMarkers(t, batches))
 			require.Zero(t, s.ForwardingPayloadSnapshot().Bytes)
 
+		})
+	}
+}
+
+type finiteMetadataPayloadAssembler struct {
+	source        *LocalSource
+	metadataBytes int
+}
+
+func (*finiteMetadataPayloadAssembler) FinishCapture(context.Context) error { return nil }
+func (a *finiteMetadataPayloadAssembler) AssemblePacket(info capture.PacketInfo) bool {
+	// This selected product fits alone but its independent metadata cannot fit
+	// alongside the raw record still owned by this synchronous callback.
+	raw := info.Packet.Data()
+	a.source.appendEnvelopeDirect(&pipeline.PacketEnvelope{Data: raw[:1], Metadata: &pipeline.Metadata{Payload: make([]byte, a.metadataBytes)}}, nil, nil, nil)
+	return true
+}
+
+func TestNativeFiniteMetadataFailureDrainsAcceptedPrefix(t *testing.T) {
+	for _, batchSize := range []int{1, 100} {
+		t.Run(fmt.Sprint(batchSize), func(t *testing.T) {
+			prefix := finiteLocalFrame(t, 17)
+			raw := buildTCPPacket(t, 1)
+			metadataBytes := int(nativeFinitePayloadCharge(t, prefix)) + 1
+			limit := uint64(len(raw.Packet.Data()) + metadataBytes - 1)
+			require.GreaterOrEqual(t, limit, nativeFinitePayloadCharge(t, prefix)+uint64(len(raw.Packet.Data())), "accepted prefix can coexist with the next raw holder")
+			require.Greater(t, limit, uint64(1+metadataBytes), "derived data and metadata fit individually")
+			path := originalRecordFile(t, layers.LinkTypeEthernet, prefix, raw.Packet.Data())
+			s := NewLocalSource(LocalSourceConfig{OfflineFiles: []string{path}, BatchSize: batchSize, BatchTimeout: time.Hour, BatchBuffer: 4, ForwardingPayloadBytes: limit})
+			s.SetTCPAssembler(&finiteMetadataPayloadAssembler{source: s, metadataBytes: metadataBytes})
+			_, done := finiteLocalStart(t, s)
+			batches := finiteLocalCollect(t, s)
+			require.ErrorIs(t, finiteLocalResult(t, done), ErrFinitePayloadCoexistence)
+			require.Equal(t, []byte{17}, finiteLocalMarkers(t, batches))
+			require.Zero(t, s.Stats().BatchChannelDrops)
+			require.Zero(t, s.ForwardingPayloadSnapshot().Bytes)
 		})
 	}
 }

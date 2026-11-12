@@ -111,7 +111,7 @@ type allocationGroup struct {
 }
 
 // planArrays validates all counter/refcount arithmetic without changing roots.
-func (p *Pool) planArrays(arrays [3][]byte, count uint8) ([]allocationGroup, uint64, error) {
+func (p *Pool) planArrays(arrays [4][]byte, count uint8) ([]allocationGroup, uint64, error) {
 	items := make([]intervalItem, 0, int(count))
 	seen := make(map[*allocation]bool)
 	var requested []allocationKey

@@ -165,6 +165,9 @@ func (s *LocalSource) waitFiniteForwardingPayload(envelope *pipeline.PacketEnvel
 		if envelope.RADIUS != nil {
 			arrays = append(arrays, envelope.RADIUS.Packet)
 		}
+		if envelope.Metadata != nil {
+			arrays = append(arrays, envelope.Metadata.Payload)
+		}
 		bytes, err := s.finitePayload.unionBytes(arrays...)
 		if err != nil {
 			return err

@@ -1650,7 +1650,8 @@ func releasePayloads(packets []*pipeline.PacketEnvelope) {
 
 // readBudgetedDiskBatch never waits under overflowMu. The 10MiB disk prefix cap
 // separately bounds serialized scratch; 3x prefix reserves a conservative bound
-// for original, independent derived and RADIUS full-packet arrays before their allocation.
+// for original, independent derived, RADIUS full-packet and encoded metadata
+// arrays before their allocation.
 func (m *Manager) readBudgetedDiskBatch() (*pipeline.PacketBatch, buffer.Settlement, error) {
 	var credit *payloadbudget.Credit
 	defer func() { credit.Close() }()

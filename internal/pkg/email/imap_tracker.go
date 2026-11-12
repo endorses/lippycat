@@ -12,6 +12,10 @@ type IMAPTracker struct {
 	sessions map[string]*IMAPSession
 	mu       sync.RWMutex
 	config   TrackerConfig
+	stop     chan struct{}
+	done     chan struct{}
+	stopOnce sync.Once
+	stopped  bool
 }
 
 // IMAPSession represents an IMAP session.
@@ -65,6 +69,8 @@ func NewIMAPTracker(config TrackerConfig) *IMAPTracker {
 	tracker := &IMAPTracker{
 		sessions: make(map[string]*IMAPSession),
 		config:   config,
+		stop:     make(chan struct{}),
+		done:     make(chan struct{}),
 	}
 
 	// Start cleanup goroutine
@@ -74,9 +80,13 @@ func NewIMAPTracker(config TrackerConfig) *IMAPTracker {
 }
 
 // GetOrCreateSession gets or creates a session for the given connection.
+// It returns nil after Stop has closed admission.
 func (t *IMAPTracker) GetOrCreateSession(sessionID string) *IMAPSession {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if t.stopped {
+		return nil
+	}
 
 	session, exists := t.sessions[sessionID]
 	if !exists {
@@ -300,11 +310,17 @@ type IMAPTrackerStats struct {
 
 // cleanupLoop periodically cleans up expired sessions.
 func (t *IMAPTracker) cleanupLoop() {
+	defer close(t.done)
 	ticker := time.NewTicker(t.config.CleanupInterval)
 	defer ticker.Stop()
 
-	for range ticker.C {
-		t.cleanup()
+	for {
+		select {
+		case <-t.stop:
+			return
+		case <-ticker.C:
+			t.cleanup()
+		}
 	}
 }
 
@@ -338,9 +354,17 @@ func (t *IMAPTracker) evictOldest() {
 	}
 }
 
-// Stop stops the tracker and releases resources.
+// Stop closes admission, joins the cleanup worker and releases all sessions.
+// Concurrent and repeated calls wait for the same terminal owner.
 func (t *IMAPTracker) Stop() {
+	t.stopOnce.Do(func() {
+		t.mu.Lock()
+		t.stopped = true
+		close(t.stop)
+		t.mu.Unlock()
+	})
+	<-t.done
 	t.mu.Lock()
-	defer t.mu.Unlock()
-	t.sessions = make(map[string]*IMAPSession)
+	t.sessions = nil
+	t.mu.Unlock()
 }

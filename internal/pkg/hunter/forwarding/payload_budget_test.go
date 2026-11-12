@@ -12,9 +12,17 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/hunter/buffer"
 	"github.com/endorses/lippycat/internal/pkg/payloadbudget"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
+	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
 	"github.com/endorses/lippycat/internal/pkg/radius"
 	"github.com/stretchr/testify/require"
 )
+
+func forwardingBudgetMetadata(t *testing.T) *pipeline.Metadata {
+	t.Helper()
+	metadata, err := grpcadapter.MetadataFromProto(&data.PacketMetadata{Info: "metadata"})
+	require.NoError(t, err)
+	return metadata
+}
 
 func TestForwardingPayloadQueueSurvivesRouteRetirementAndEndsAtSend(t *testing.T) {
 	pool := payloadbudget.New(100)
@@ -24,9 +32,9 @@ func TestForwardingPayloadQueueSurvivesRouteRetirementAndEndsAtSend(t *testing.T
 	stats := &flowStats{}
 	cfg := Config{BatchSize: 2, DeferAdmission: true, ForwardingPayloadPool: pool}
 	first := New(cfg, stats, nil, ctx, queue)
-	packet := &pipeline.PacketEnvelope{Data: make([]byte, 60)}
+	packet := &pipeline.PacketEnvelope{Data: make([]byte, 60), Metadata: forwardingBudgetMetadata(t)}
 	require.False(t, first.AddPacketToBatch(packet))
-	require.EqualValues(t, 60, pool.Snapshot().Bytes)
+	require.EqualValues(t, 60+len(packet.Metadata.Payload), pool.Snapshot().Bytes)
 	rejected := &pipeline.PacketEnvelope{Data: make([]byte, 41)}
 	_, err := first.AddObservedPacket(rejected)
 	require.ErrorIs(t, err, payloadbudget.ErrFull)
@@ -34,7 +42,7 @@ func TestForwardingPayloadQueueSurvivesRouteRetirementAndEndsAtSend(t *testing.T
 	first.SendBatch()
 	require.Len(t, queue, 1)
 	require.NoError(t, first.Close())
-	require.EqualValues(t, 60, pool.Snapshot().Bytes)
+	require.EqualValues(t, 60+len(packet.Metadata.Payload), pool.Snapshot().Bytes)
 	second := New(cfg, stats, nil, ctx, queue)
 	defer func() { require.NoError(t, second.Close()) }()
 	stream := &recordingStream{ctx: ctx, sent: make(chan struct{}, 1)}
@@ -46,7 +54,7 @@ func TestForwardingPayloadQueueSurvivesRouteRetirementAndEndsAtSend(t *testing.T
 func TestForwardingPayloadTerminalPathsSettleOnce(t *testing.T) {
 	for _, outcome := range []string{"selection", "close", "queue_refused", "sink_error", "no_stream", "encode_error"} {
 		t.Run(outcome, func(t *testing.T) {
-			pool := payloadbudget.New(10)
+			pool := payloadbudget.New(20)
 			cfg := Config{BatchSize: 8, ForwardingPayloadPool: pool}
 			if outcome == "sink_error" {
 				cfg.BatchSink = func(*pipeline.PacketBatch) error { return errors.New("spool unavailable") }
@@ -54,9 +62,9 @@ func TestForwardingPayloadTerminalPathsSettleOnce(t *testing.T) {
 			m := New(cfg, &flowStats{}, nil, t.Context(), nil)
 			defer func() { require.NoError(t, m.Close()) }()
 			current := true
-			packet := &pipeline.PacketEnvelope{Data: make([]byte, 10), CurrentCaptureSelection: func() bool { return current }}
+			packet := &pipeline.PacketEnvelope{Data: make([]byte, 10), Metadata: forwardingBudgetMetadata(t), CurrentCaptureSelection: func() bool { return current }}
 			require.False(t, m.AddPacketToBatch(packet))
-			require.EqualValues(t, 10, pool.Snapshot().Bytes)
+			require.EqualValues(t, 10+len(packet.Metadata.Payload), pool.Snapshot().Bytes)
 			switch outcome {
 			case "selection":
 				current = false
@@ -70,7 +78,7 @@ func TestForwardingPayloadTerminalPathsSettleOnce(t *testing.T) {
 				m.currentBatch = nil
 			case "encode_error":
 				m.stream = &recordingStream{ctx: t.Context(), sent: make(chan struct{}, 1)}
-				packet.Metadata = &pipeline.Metadata{Encoding: 255}
+				packet.Metadata.Encoding = 255
 				require.False(t, m.sendBatch(&pipeline.PacketBatch{Packets: []*pipeline.PacketEnvelope{packet}}))
 				m.currentBatch = nil
 			}
@@ -80,12 +88,12 @@ func TestForwardingPayloadTerminalPathsSettleOnce(t *testing.T) {
 	}
 }
 func TestForwardingPayloadHeldUntilBlockedSendReturns(t *testing.T) {
-	pool := payloadbudget.New(20)
+	pool := payloadbudget.New(30)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	m := New(Config{BatchSize: 8, ForwardingPayloadPool: pool, SendTimeout: time.Hour}, &flowStats{}, nil, ctx, nil)
 	defer func() { require.NoError(t, m.Close()) }()
-	packet := &pipeline.PacketEnvelope{Data: make([]byte, 20)}
+	packet := &pipeline.PacketEnvelope{Data: make([]byte, 20), Metadata: forwardingBudgetMetadata(t)}
 	require.False(t, m.AddPacketToBatch(packet))
 	m.currentBatch = nil
 	stream := &blockingStream{ctx: ctx, started: make(chan struct{})}
@@ -93,7 +101,7 @@ func TestForwardingPayloadHeldUntilBlockedSendReturns(t *testing.T) {
 	done := make(chan bool, 1)
 	go func() { done <- m.sendBatch(&pipeline.PacketBatch{Packets: []*pipeline.PacketEnvelope{packet}}) }()
 	<-stream.started
-	require.EqualValues(t, 20, pool.Snapshot().Bytes)
+	require.EqualValues(t, 20+len(packet.Metadata.Payload), pool.Snapshot().Bytes)
 	_, err := pool.TryAcquire(nil, []byte{1})
 	require.ErrorIs(t, err, payloadbudget.ErrFull)
 	cancel()
@@ -101,12 +109,12 @@ func TestForwardingPayloadHeldUntilBlockedSendReturns(t *testing.T) {
 	require.Zero(t, pool.Snapshot().Bytes)
 }
 func TestForwardingPayloadCountsRADIUSFullPacketClone(t *testing.T) {
-	pool := payloadbudget.New(20)
+	pool := payloadbudget.New(30)
 	m := New(Config{BatchSize: 8, ForwardingPayloadPool: pool}, &flowStats{}, nil, t.Context(), nil)
 	defer func() { require.NoError(t, m.Close()) }()
-	packet := &pipeline.PacketEnvelope{Data: make([]byte, 10), RADIUS: &radius.Observation{Packet: make([]byte, 10)}}
+	packet := &pipeline.PacketEnvelope{Data: make([]byte, 10), RADIUS: &radius.Observation{Packet: make([]byte, 10)}, Metadata: forwardingBudgetMetadata(t)}
 	require.False(t, m.AddPacketToBatch(packet))
-	require.EqualValues(t, 20, pool.Snapshot().Bytes)
+	require.EqualValues(t, 20+len(packet.Metadata.Payload), pool.Snapshot().Bytes)
 	require.NoError(t, m.Close())
 	require.Zero(t, pool.Snapshot().Bytes)
 }
@@ -115,7 +123,7 @@ func TestDiskReplayPayloadDeferralPreservesCustodyAndRefinesCredit(t *testing.T)
 	stats := &flowStats{}
 	m := New(Config{BatchSize: 1, ForwardingPayloadPool: pool, DiskBufferEnabled: true, DiskBufferDir: t.TempDir()}, stats, nil, t.Context(), nil)
 	defer func() { require.NoError(t, m.Close()) }()
-	packet := &pipeline.PacketEnvelope{Data: make([]byte, 40)}
+	packet := &pipeline.PacketEnvelope{Data: make([]byte, 40), Metadata: forwardingBudgetMetadata(t)}
 	require.True(t, m.AddPacketToBatch(packet))
 	m.SendBatch()
 	require.Zero(t, pool.Snapshot().Bytes)
@@ -132,7 +140,7 @@ func TestDiskReplayPayloadDeferralPreservesCustodyAndRefinesCredit(t *testing.T)
 	require.NoError(t, err)
 	require.NotNil(t, batch)
 	require.Zero(t, settled.PacketProducts)
-	require.EqualValues(t, 40, pool.Snapshot().Bytes, "surplus conservative prefix credit must be returned")
+	require.EqualValues(t, 40+len(packet.Metadata.Payload), pool.Snapshot().Bytes, "surplus conservative prefix credit must be returned")
 	require.True(t, m.sendBatch(batch))
 	require.Zero(t, pool.Snapshot().Bytes)
 }

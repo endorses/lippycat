@@ -12,6 +12,10 @@ type SessionTracker struct {
 	sessions map[string]*Session
 	mu       sync.RWMutex
 	config   TrackerConfig
+	stop     chan struct{}
+	done     chan struct{}
+	stopOnce sync.Once
+	stopped  bool
 }
 
 // TrackerConfig holds configuration for the session tracker.
@@ -66,6 +70,8 @@ func NewSessionTracker(config TrackerConfig) *SessionTracker {
 	tracker := &SessionTracker{
 		sessions: make(map[string]*Session),
 		config:   config,
+		stop:     make(chan struct{}),
+		done:     make(chan struct{}),
 	}
 
 	// Start cleanup goroutine
@@ -75,9 +81,13 @@ func NewSessionTracker(config TrackerConfig) *SessionTracker {
 }
 
 // GetOrCreateSession gets or creates a session for the given connection.
+// It returns nil after Stop has closed admission.
 func (t *SessionTracker) GetOrCreateSession(sessionID string) *Session {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if t.stopped {
+		return nil
+	}
 
 	session, exists := t.sessions[sessionID]
 	if !exists {
@@ -207,11 +217,17 @@ type TrackerStats struct {
 
 // cleanupLoop periodically cleans up expired sessions.
 func (t *SessionTracker) cleanupLoop() {
+	defer close(t.done)
 	ticker := time.NewTicker(t.config.CleanupInterval)
 	defer ticker.Stop()
 
-	for range ticker.C {
-		t.cleanup()
+	for {
+		select {
+		case <-t.stop:
+			return
+		case <-ticker.C:
+			t.cleanup()
+		}
 	}
 }
 
@@ -245,10 +261,17 @@ func (t *SessionTracker) evictOldest() {
 	}
 }
 
-// Stop stops the tracker and releases resources.
+// Stop closes admission, joins the cleanup worker and releases all sessions.
+// Concurrent and repeated calls wait for the same terminal owner.
 func (t *SessionTracker) Stop() {
-	// Cleanup goroutine will be garbage collected
+	t.stopOnce.Do(func() {
+		t.mu.Lock()
+		t.stopped = true
+		close(t.stop)
+		t.mu.Unlock()
+	})
+	<-t.done
 	t.mu.Lock()
-	defer t.mu.Unlock()
-	t.sessions = make(map[string]*Session)
+	t.sessions = nil
+	t.mu.Unlock()
 }

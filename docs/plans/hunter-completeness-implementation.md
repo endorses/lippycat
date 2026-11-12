@@ -694,6 +694,7 @@ configuration increment. The broader structured rejection-reason row remains ope
 
 - [x] Add shared retained-input byte admission and the regular-lane share while preserving separate packet capacities, SIP-first service, fallback counters and TCP predecessor ordering.
 - [ ] Bound merger/output/collector payload explicitly and release reservations exactly once through success, fallback, overflow, transfer, cancellation and forced shutdown. Count shared allocations once.
+- [x] Include independently allocated encoded `Metadata.Payload` arrays in the existing shared forwarding payload allowance, with overlap deduplication, disk-credit transfer and exact release through route replacement, sender/cancellation failures and shutdown.
 - [x] Bound hunter queue-owned packet arrays through input overlap, merger/output, synchronous collector, incomplete/reconnect-persistent batches, ordinary sender and overflow handoff; count overlapping storage once and release through refusal, policy trimming, transfer, cancellation and final retirement. Keep native tap parity and independently retained parser/metadata scopes open in the parent requirement.
 - [x] Extend shared queue payload ownership to native tap capture, detection workers, current/published batches and synchronous processor handoff; preserve native metadata/evidence behavior and separate release from processing acknowledgements, with finite backpressure and explicit impossible-coexistence errors.
 - [x] Borrow immutable packet storage in synchronous native metadata carriers, eliminating their full-packet copies while preserving checked physical fields/recipes, evidence/metadata validation and independent owned transport exports.
@@ -716,6 +717,7 @@ configuration increment. The broader structured rejection-reason row remains ope
 - [x] Adopt tracked directional ownership, serialized worker admission, joined shutdown and bounded pending SMTP/IMAP/POP3 framing in standalone and multiprotocol email factories; preserve raw transaction/literal authority and capture-order POP3 correlation.
 - [ ] Complete ownership comparison for pending derived metadata, SMTP previews, SSH parser internals, reader pipelines and SIP worker/parser buffers; include their metadata reservations in the shared envelope.
 - [ ] Bound scoped mail sessions, total retained bytes and per-session content/contributors; implement stale-session cleanup and explicit loss instead of silent oldest-packet discard.
+- [x] Cancel and join each legacy SMTP, IMAP and POP3 session tracker cleanup worker at Stop; reject post-stop session creation, release retained session maps and keep repeated/concurrent Stop idempotent across file-pass instances.
 - [x] Replace global hunter SMTP packet buffers with per-capture, scoped native-generation owners; bound session/packet/raw-byte/content retention, count detached leases, expire before refresh and report loss without silent oldest-packet removal.
 
 Verification:
@@ -10396,3 +10398,126 @@ existing unrelated-schema overlay. Full hunter capture/local source ownership
 races pass (6.344 s / 3.819 s). Supported role and LI build partitions compile
 and vet; CUDA link execution remains unavailable on this builder. No manual
 content, configuration defaults or dependencies change in this increment.
+
+
+### Mail cleanup workers and encoded forwarding metadata
+
+Legacy SMTP, IMAP and POP3 trackers now own explicit cleanup-worker stop/done
+signals. Stop closes admission, joins the worker and releases session-map
+backing. Concurrent and repeated Stop calls join the same worker; a stopped
+instance cannot retain fresh sessions. Deterministic tests use a distant cleanup
+tick and explicit completion signals rather than goroutine-count or timing
+performance assertions. Separate pass instances retain no prior session state.
+Existing session limits, expiry clocks and the independently joined native mail
+processor remain unchanged. Focused lifecycle races pass five runs (1.047 s),
+full email races pass (1.437 s), and LI lifecycle compatibility races pass three
+runs (1.152 s). Aggregate mail payload/metadata accounting remains open.
+
+Forwarding reservations now include encoded queued metadata as a fourth retained
+byte span alongside original, analysis and separately cloned protocol packet
+bytes. Shared or overlapping backing storage is charged once and remains
+reserved until its final lease retires. Existing public reservation APIs remain
+compatible; new metadata-aware calls use the same configured allowance, credit
+and release owners. Oversized metadata on a one-byte packet is refused before
+queue admission. Disk replay transfers its existing conservative serialized
+credit to exact retained spans without adding a budget or default. Encoding
+scratch, parsed metadata object graphs and parser ownership remain separate.
+
+Payload budget, pipeline and hunter forwarding races pass three runs (1.102 s,
+1.128 s and 21.497 s), including metadata refusal, shared/overlapping arrays,
+route transfer, blocked-send cancellation, encoding failure, RADIUS clones and
+disk replay. Independent review found no substantive ownership or credit issue.
+
+Finite local input also includes encoded metadata in its raw/derived coexistence
+check. A record whose retained spans cannot fit fails explicitly rather than
+waiting for its own raw reservation forever. Feasible records retain cancellable
+backpressure and partial-batch flushing. Native collector and actual tap PCAP
+fixtures derive the exact raw-plus-encoded-metadata allowance; they preserve raw
+aliasing, all accepted records, zero drops and zero retained ownership at EOF.
+Metadata-less injected products retain their actual raw-only cost. Source races
+pass three runs in ordinary and LI builds (7.172 s / 7.181 s), and the tap
+integration races pass three runs in both builds (1.073 s / 1.180 s).
+
+Operator documentation and Catalan/German translations clarify the allowance's
+scope. Manual validation and every edition build pass with all 6,427 current
+messages translated; rendered desktop/mobile review passes and generated
+manual output is cleaned.
+
+### Lossless offline packet provenance compatibility decisions
+
+The local reader/envelope path already retains physical file argument, section,
+interface and record identities, original/effective timestamps and missing-time
+provenance. The raw protobuf/spool projection does not. The following decisions
+apply before changing that representation; they do not enable a new accepted
+configuration option or claim that raw replay already preserves these facts.
+
+The representation uses a closed, versioned optional raw-packet sidecar with
+checked seconds/nanoseconds timestamps, explicit physical timestamp availability,
+original/effective capture facts, file argument/section/interface/record identity
+and the original file capture epoch. Existing fields stay compatible; unknown
+legacy facts remain distinct from known epoch zero.
+
+An independent offline-provenance version is negotiated at registration and
+applicable stream-readiness boundaries. Packet-view profile versions are not
+repurposed, and support is not advertised before the complete path works. A
+legacy offer receives no new selected control fields, preserving legacy live
+traffic. Required lossless file input refuses capture or dequeue when any hop
+selects zero. Relays, upstreams and subscriptions preserve the selected support
+and original provenance rather than stripping the sidecar or relabeling its file
+epoch to fit an unsupported route.
+
+Sender retention requires a packet-spool checkpoint version beyond existing
+v1/v2, durably fenced before any sidecar bytes can reach active or orphan storage.
+Fencing only after appending a record would let a prior binary recover an
+unknown-sidecar orphan after a crash. The upgrade preserves the immutable
+producer anchor, capture/session identity, sequences and retained bytes; epoch
+rotation retains the required provenance version. Receiver custody similarly
+requires a checkpoint version beyond existing v1: version and receipt/retention
+state must commit atomically, or the writer must fence before any independently
+recoverable bytes. An uncertain upgrade cannot authorize a sidecar write. Prior
+binaries must refuse before replay, dispatch or retirement, preserving records.
+Existing sidecar-less stores remain readable without inventing historical facts.
+
+Receipt canonical signing inputs and legacy vectors remain unchanged:
+deterministic whole-batch hashing already authenticates additive sidecar fields.
+Tests must prove sidecar tampering changes the custody digest. Packetwire and
+envelope decoding reconstruct checked original/effective CaptureInfo, rather
+than only presentation metadata. Physical replay facts remain separate from
+trusted local source kind and current selection authority; sidecar presence
+cannot grant capture permission or revive historical selection. Existing record,
+transport and retention owners bound sidecar data.
+
+Qualification covers duplicate file arguments, reset interface identifiers
+across sections, compressed inputs, backward time, known epoch zero, wide and
+missing timestamps, old-peer refusal, unchanged legacy live traffic, restart and
+downgrade refusal. Both unrelated event-schema draft files remain untouched.
+
+The time contract has three checked axes with independent availability: original
+physical time, effective analysis time and retention high-water. Every consumer
+of a newly accepted profile must use the appropriate checked accessor, including
+LI, PCAP, call correlation and remote display; accepting a sidecar and then
+reading fallback `TimestampNs` zero would still lose the facts. Existing sink
+bounds remain enforced: a classic-PCAP sink may explicitly reject a wide time
+rather than substitute epoch zero.
+
+Reassembled TCP/SIP products contain synthesized headers and reconstructed
+content. They cannot claim that their emitted bytes are one physical file
+record. A sidecar must distinguish an observed original from a derived product
+with representative origin and no single original, or refuse that representation.
+Unknown contributors remain unknown rather than becoming a fabricated complete
+origin set. Timestamp synthesis alone does not describe packet reconstruction.
+
+Any preparatory internal helper must leave legacy wire encoding unchanged and
+reject sidecars at unsupported external/durable boundaries. The coherent enabling
+increment must include negotiation, decoder ownership, both downgrade fences
+and relay behavior together; adding an accepted flag alone is insufficient.
+
+
+Required `make test`, `make build-matrix` and `make verify-no-li` pass for the
+mail/metadata increment with the existing unrelated-schema overlay. The earlier
+broad run exposed the metadata-aware finite coexistence omission and outdated
+raw-only fixture budgets; those related issues are corrected and the final run
+passes. One unrelated fixed-port integration startup collided on localhost
+50066; its unchanged isolated test passes and the final required suite also
+passes. Supported role/LI partitions compile and vet; CUDA link execution remains
+unavailable. Neither dependencies nor configuration defaults change.

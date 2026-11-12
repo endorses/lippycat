@@ -35,10 +35,15 @@ func (c *Credit) Acquire(original *packetview.OriginalRecord, analysis []byte) (
 	return c.AcquireWithExtra(original, analysis, nil)
 }
 func (c *Credit) AcquireWithExtra(original *packetview.OriginalRecord, analysis, extra []byte) (*Lease, error) {
+	return c.AcquireWithMetadata(original, analysis, extra, nil)
+}
+
+// AcquireWithMetadata transfers credit to all retained packet and encoded metadata spans.
+func (c *Credit) AcquireWithMetadata(original *packetview.OriginalRecord, analysis, extra, metadata []byte) (*Lease, error) {
 	if c == nil {
 		return nil, nil
 	}
-	arrays, count := payloadArrays(original, analysis, extra)
+	arrays, count := payloadArrays(original, analysis, extra, metadata)
 	p := c.pool
 	p.mu.Lock()
 	defer p.mu.Unlock()

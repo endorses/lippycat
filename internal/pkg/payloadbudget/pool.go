@@ -1,5 +1,6 @@
 // Package payloadbudget owns queue-scoped reservations for immutable packet
-// backing arrays. It does not account parser state, metadata or encoding scratch.
+// backing arrays and encoded metadata payloads. Parser state, metadata objects
+// and encoding scratch remain independently owned.
 package payloadbudget
 
 import (
@@ -34,7 +35,7 @@ type Pool struct {
 
 type Lease struct {
 	pool  *Pool
-	nodes [3]*allocation
+	nodes [4]*allocation
 	count uint8
 	once  sync.Once
 }
@@ -50,14 +51,14 @@ func New(limit uint64) *Pool {
 	return &Pool{limit: limit, allocations: make(map[allocationKey]*allocation), changed: make(chan struct{})}
 }
 
-func payloadArrays(original *packetview.OriginalRecord, analysis []byte, extra []byte) ([3][]byte, uint8) {
-	var arrays [3][]byte
+func payloadArrays(original *packetview.OriginalRecord, analysis []byte, extra, metadata []byte) ([4][]byte, uint8) {
+	var arrays [4][]byte
 	var count uint8
 	if original != nil && len(original.Data()) != 0 {
 		arrays[0] = original.Data()
 		count = 1
 	}
-	for _, data := range [][]byte{analysis, extra} {
+	for _, data := range [][]byte{analysis, extra, metadata} {
 		if len(data) == 0 {
 			continue
 		}
@@ -78,11 +79,11 @@ func payloadArrays(original *packetview.OriginalRecord, analysis []byte, extra [
 	return arrays, count
 }
 
-func (p *Pool) tryAcquire(original *packetview.OriginalRecord, analysis []byte, extra []byte) (*Lease, <-chan struct{}, error) {
+func (p *Pool) tryAcquire(original *packetview.OriginalRecord, analysis []byte, extra, metadata []byte) (*Lease, <-chan struct{}, error) {
 	if p == nil {
 		return nil, nil, nil
 	}
-	arrays, count := payloadArrays(original, analysis, extra)
+	arrays, count := payloadArrays(original, analysis, extra, metadata)
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.closed {
@@ -100,7 +101,7 @@ func (p *Pool) tryAcquire(original *packetview.OriginalRecord, analysis []byte, 
 }
 
 func (p *Pool) TryAcquire(original *packetview.OriginalRecord, analysis []byte) (*Lease, error) {
-	lease, _, err := p.tryAcquire(original, analysis, nil)
+	lease, _, err := p.tryAcquire(original, analysis, nil, nil)
 	return lease, err
 }
 func (p *Pool) Acquire(ctx context.Context, original *packetview.OriginalRecord, analysis []byte) (*Lease, error) {
@@ -123,7 +124,7 @@ func (p *Pool) AcquireUntilWithExtra(ctx context.Context, original *packetview.O
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		lease, changed, err := p.tryAcquire(original, analysis, extra)
+		lease, changed, err := p.tryAcquire(original, analysis, extra, nil)
 		if !errors.Is(err, ErrFull) {
 			return lease, err
 		}
@@ -190,6 +191,13 @@ func keyFor(data []byte) allocationKey {
 // TryAcquireWithExtra also accounts a protocol observation's separately cloned
 // full-packet array; parsed metadata and attribute storage remain independent.
 func (p *Pool) TryAcquireWithExtra(original *packetview.OriginalRecord, analysis, extra []byte) (*Lease, error) {
-	lease, _, err := p.tryAcquire(original, analysis, extra)
+	lease, _, err := p.tryAcquire(original, analysis, extra, nil)
+	return lease, err
+}
+
+// TryAcquireWithMetadata accounts independent protocol and encoded metadata
+// payload arrays under the same queue owner, deduplicating overlapping views.
+func (p *Pool) TryAcquireWithMetadata(original *packetview.OriginalRecord, analysis, extra, metadata []byte) (*Lease, error) {
+	lease, _, err := p.tryAcquire(original, analysis, extra, metadata)
 	return lease, err
 }

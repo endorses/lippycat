@@ -441,13 +441,35 @@ func FromProtoBatch(pb *data.PacketBatch) *PacketBatch {
 
 // FromProtoBatchE converts at the gRPC boundary and reports malformed metadata.
 func FromProtoBatchE(pb *data.PacketBatch) (*PacketBatch, error) {
+	return fromProtoBatchE(pb, grpcadapter.FromPacketBatch)
+}
+
+// FromProtoBatchWithOfflineProvenanceE is an explicit internal conversion. It
+// does not advertise or enable the external profile. File facts remain remote
+// evidence and never establish local capture or current media authority.
+func FromProtoBatchWithOfflineProvenanceE(pb *data.PacketBatch) (*PacketBatch, error) {
+	batch, err := fromProtoBatchE(pb, grpcadapter.FromPacketBatchWithOfflineProvenance)
+	if err != nil || batch == nil {
+		return batch, err
+	}
+	for _, envelope := range batch.Envelopes {
+		if envelope.Source.PacketProvenance != nil {
+			batch.HistoricalReplay = true
+			break
+		}
+	}
+	return batch, nil
+}
+
+func fromProtoBatchE(pb *data.PacketBatch, decode func(*data.PacketBatch) (*pipeline.PacketBatch, error)) (*PacketBatch, error) {
 	if pb == nil {
 		return nil, nil
 	}
-	normalized, err := grpcadapter.FromPacketBatch(pb)
+	normalized, err := decode(pb)
 	if err != nil {
 		return nil, fmt.Errorf("normalize gRPC packet batch: %w", err)
 	}
+
 	return &PacketBatch{
 		SourceID:            pb.HunterId,
 		ProducerSessionID:   pb.ProducerSessionId,

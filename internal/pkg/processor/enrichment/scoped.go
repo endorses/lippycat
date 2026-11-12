@@ -4,11 +4,13 @@ import (
 	"encoding/binary"
 	"strconv"
 	"time"
+	"unicode/utf8"
 
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/detector"
 	"github.com/endorses/lippycat/internal/pkg/detector/signatures"
+	"github.com/endorses/lippycat/internal/pkg/observationscope"
 	"github.com/endorses/lippycat/internal/pkg/packetview"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/google/gopacket"
@@ -59,16 +61,46 @@ func (e *Enricher) EnrichObserved(packets []*data.CapturedPacket, envelopes []*p
 				at = source.ObservationTime
 			}
 		}
-		replay := context.HistoricalReplay || source.Kind == pipeline.SourcePCAPReplay
+		file := decodedFileObservation(source, envelope)
+		if file && packet.Metadata() != nil {
+			// Detect observes the analysis packet again. Keep that local decode
+			// on the exact effective time rather than a legacy wire placeholder.
+			packet.Metadata().Timestamp = envelope.CaptureTime
+		}
+		replay := context.HistoricalReplay || source.Kind == pipeline.SourcePCAPReplay || file
 		timeline, namespace := observationNamespace(source, envelope, packet, context)
 		return e.scoped.Detect(namespace, timeline, replay, at, packet)
 	})
 }
+
+// Explicitly decoded file facts restrict analysis to a replay timeline. They do
+// not turn a remote transport into a native capture or authorize its contents.
+func decodedFileObservation(source pipeline.SourceProvenance, envelope *pipeline.PacketEnvelope) bool {
+	if source.Kind == pipeline.SourcePCAPReplay || source.Kind == pipeline.SourceLiveCapture || envelope == nil || source.PacketProvenance == nil || !source.ObservationScope.Available() {
+		return false
+	}
+	_, known := source.ObservationScope.FileArgumentIndex()
+	return known
+}
+
 func observationNamespace(source pipeline.SourceProvenance, envelope *pipeline.PacketEnvelope, packet gopacket.Packet, context BatchContext) (string, string) {
 	scope := source.ObservationScope
 	native := source.Kind == pipeline.SourcePCAPReplay || source.Kind == pipeline.SourceLiveCapture
+	file := !native && decodedFileObservation(source, envelope)
 	var timeline, namespace string
-	if native && scope.Available() && scope.CaptureEpoch() != "" {
+	if file {
+		if scope.CaptureEpoch() != "" {
+			if context.TrustedOrigin && validFileOriginIdentifier(source.NodeID) && validFileOriginIdentifier(source.ProducerSessionID) {
+				timeline = key("file", source.NodeID, source.ProducerSessionID, scope.CaptureEpoch())
+			} else {
+				timeline = key("file-untrusted-origin", context.LegacyOwner, source.NodeID, source.ProducerSessionID, scope.CaptureEpoch())
+			}
+		} else {
+			// No transport epoch is substituted for an unavailable file epoch.
+			timeline = key("file-unknown-capture", context.LegacyOwner, source.NodeID, source.ProducerSessionID)
+		}
+		namespace = key("file", scope.LocalKey())
+	} else if native && scope.Available() && scope.CaptureEpoch() != "" {
 		timeline = key("native", scope.NodeID(), scope.ProducerSessionID(), scope.CaptureEpoch())
 		namespace = key("native", scope.LocalKey())
 	} else {
@@ -90,17 +122,32 @@ func observationNamespace(source pipeline.SourceProvenance, envelope *pipeline.P
 		prefix, known = capture.OriginalPacketEncapsulation(original)
 	} else if native && envelope != nil && envelope.Packet() != nil {
 		prefix, known = capture.PacketEncapsulationScope(envelope.Packet())
+	} else if file {
+		if source.PacketProvenance.Derived {
+			// Reconstructed bytes have representative file metadata, not a
+			// complete physical frame or its original encapsulation stack.
+			physical = nil
+			prefix, known = observationscope.Scope{}, false
+		} else {
+			originalKnown = true
+		}
 	}
 	version := "unknown"
-	switch network := physical.NetworkLayer().(type) {
-	case *layers.IPv4:
-		if network.Version == 4 && network.IHL >= 5 && len(network.Contents) >= int(network.IHL)*4 {
-			version = "4"
-		}
-	case *layers.IPv6:
-		if network.Version == 6 && len(network.Contents) >= 40 {
-			version = "6"
+	if physical != nil {
+		switch network := physical.NetworkLayer().(type) {
+		case *layers.IPv4:
+			if network.Version == 4 && network.IHL >= 5 && len(network.Contents) >= int(network.IHL)*4 {
+				version = "4"
+			}
+		case *layers.IPv6:
+			if network.Version == 6 && len(network.Contents) >= 40 {
+				version = "6"
+			}
 		}
 	}
 	return timeline, key(namespace, "encapsulation", strconv.FormatBool(known), prefix.LocalKey(), version, strconv.FormatBool(originalKnown || native))
+}
+
+func validFileOriginIdentifier(value string) bool {
+	return value != "" && len(value) <= observationscope.MaxIdentifierBytes && utf8.ValidString(value)
 }

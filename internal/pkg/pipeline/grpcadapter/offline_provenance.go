@@ -119,6 +119,9 @@ func ToPacketBatchWithOfflineProvenance(batch *pipeline.PacketBatch) (*data.Pack
 }
 
 func FromPacketBatchWithOfflineProvenance(batch *data.PacketBatch) (*pipeline.PacketBatch, error) {
+	if err := packetwire.ValidateOfflineProvenanceBatchHeaders(batch, packetwire.OfflineProvenanceVersion); err != nil {
+		return nil, err
+	}
 	return fromPacketBatch(batch, FromCapturedPacketWithOfflineProvenance)
 }
 

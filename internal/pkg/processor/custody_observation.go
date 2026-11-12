@@ -1,0 +1,95 @@
+//go:build processor || tap || all
+
+package processor
+
+import (
+	"errors"
+	"time"
+
+	"github.com/endorses/lippycat/api/gen/data"
+	"github.com/endorses/lippycat/internal/pkg/packetreceipt"
+	"github.com/endorses/lippycat/internal/pkg/packetwire"
+	"github.com/endorses/lippycat/internal/pkg/processor/source"
+)
+
+// applyObservationTimes runs only on the custody consumer. Its legacy watermark
+// registry remains bounded by permanent transport sessions, never file paths,
+// file epochs, interfaces or sections. File high-water availability is supplied
+// explicitly and cannot be inferred from legacy nanosecond placeholders.
+func (runtime *packetCustody) applyObservationTimes(identity *data.RawPacketIdentity, raw *data.PacketBatch, batch *source.PacketBatch, current bool) error {
+	if packetreceipt.ValidIdentity(identity) != nil || raw == nil || batch == nil || len(raw.Packets) != len(batch.Envelopes) {
+		return errors.New("invalid custody observation batch")
+	}
+	if raw.HunterId != identity.SourceId || raw.ProducerSessionId != identity.ProducerSessionId || raw.CaptureEpoch != identity.CaptureEpoch || batch.SourceID != identity.SourceId || batch.ProducerSessionID != identity.ProducerSessionId || batch.CaptureEpoch != identity.CaptureEpoch || raw.Sequence == 0 || raw.Sequence != batch.Sequence {
+		return errors.New("custody observation transport identity mismatch")
+	}
+	hasFile := false
+	for _, packet := range raw.Packets {
+		if packet != nil && packet.OfflineProvenance != nil {
+			hasFile = true
+			break
+		}
+	}
+	if hasFile {
+		if err := packetwire.ValidateOfflineProvenanceBatchHeaders(raw, packetwire.OfflineProvenanceVersion); err != nil {
+			return err
+		}
+	} else if err := packetwire.RejectOfflineProvenanceBatch(raw); err != nil {
+		return err
+	}
+	// Check the entire input before changing clocks, late counters or historical
+	// state; a malformed suffix must not partially advance accepted-prefix state.
+	for index, packet := range raw.Packets {
+		envelope := batch.Envelopes[index]
+		if packet == nil || envelope == nil {
+			return errors.New("nil custody observation packet")
+		}
+		if packet.OfflineProvenance != nil {
+			value, err := packetwire.ValidateOfflinePacketProvenance(packet)
+			if err != nil {
+				return err
+			}
+			if envelope.Source.PacketProvenance == nil || !envelope.CaptureTime.Equal(value.Packet.EffectiveCapture.Timestamp) || envelope.Source.ObservationTimeKnown != value.ObservationTimeKnown || !envelope.Source.ObservationTime.Equal(value.ObservationTime) {
+				return errors.New("custody envelope differs from exact offline clock")
+			}
+		} else {
+			if err := packetwire.RejectOfflineProvenancePacket(packet); err != nil {
+				return err
+			}
+			if envelope.Source.PacketProvenance != nil {
+				return errors.New("custody envelope has unvalidated file provenance")
+			}
+		}
+	}
+	batch.HistoricalReplay = batch.HistoricalReplay || !current
+	key := identity.SourceId + "\x00" + identity.ProducerSessionId + "\x00" + identity.CaptureEpoch
+	watermark, seen := runtime.watermarks[key]
+	legacySeen := false
+	for index, packet := range raw.Packets {
+		envelope := batch.Envelopes[index]
+		if packet.OfflineProvenance != nil {
+			batch.HistoricalReplay = true
+			if envelope.Source.ObservationTimeKnown && envelope.CaptureTime.Before(envelope.Source.ObservationTime) {
+				runtime.late.Add(1)
+			}
+			continue
+		}
+		at := time.Unix(0, packet.TimestampNs)
+		if seen && at.Before(watermark) {
+			runtime.late.Add(1)
+		}
+		if !seen || at.After(watermark) {
+			watermark, seen = at, true
+		}
+		envelope.Source.ObservationTime = watermark
+		envelope.Source.ObservationTimeKnown = true
+		legacySeen = true
+	}
+	if legacySeen {
+		if runtime.watermarks == nil {
+			runtime.watermarks = make(map[string]time.Time)
+		}
+		runtime.watermarks[key] = watermark
+	}
+	return nil
+}

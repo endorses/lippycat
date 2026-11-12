@@ -7,6 +7,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/callregistry"
 	"github.com/endorses/lippycat/internal/pkg/processor/source"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
 // A finite tap shares its bounded call owners with remote live inputs. Scope all
@@ -27,15 +28,17 @@ func scopedCallPacket(packet *data.CapturedPacket, scope string) *data.CapturedP
 	if scope == "" || packet == nil || packet.Metadata == nil || packet.Metadata.Sip == nil || packet.Metadata.Sip.CallId == "" {
 		return packet
 	}
-	// Only the analysis carrier is cloned; packet bytes remain immutable and are
-	// still owned by the batch while synchronous analysis/output consumes them.
-	result := &data.CapturedPacket{
-		TimestampNs: packet.TimestampNs, Data: packet.Data,
-		CaptureLength: packet.CaptureLength, OriginalLength: packet.OriginalLength,
-		LinkType: packet.LinkType, InterfaceName: packet.InterfaceName,
-		ObservationDomain: packet.ObservationDomain, ObservationDomainKnown: packet.ObservationDomainKnown,
-		Metadata: proto.Clone(packet.Metadata).(*data.PacketMetadata),
-	}
+	// Borrow every immutable batch-owned field, including future protobuf fields,
+	// without copying generated synchronization state or cloning raw payloads.
+	// Only metadata is owned here because analysis changes its SIP call key.
+	result := &data.CapturedPacket{}
+	input, output := packet.ProtoReflect(), result.ProtoReflect()
+	input.Range(func(field protoreflect.FieldDescriptor, value protoreflect.Value) bool {
+		output.Set(field, value)
+		return true
+	})
+	output.SetUnknown(input.GetUnknown())
+	result.Metadata = proto.Clone(packet.Metadata).(*data.PacketMetadata)
 	result.Metadata.Sip.CallId = scopedCallKey(scope, packet.Metadata.Sip.CallId)
 	return result
 }

@@ -946,6 +946,7 @@ Primary modules: [hunter source manager](../../internal/pkg/hunter/capture/manag
 - [ ] Preserve file argument/section/interface/record identity and original timestamps. Mark timestamp-less records synthetic using the current high-water time or zero before the first timed record.
 - [x] Prepare a closed internal offline-provenance codec with exact timestamp availability and explicit original/representative-derived semantics; retain legacy encoding and refuse sidecars at unsupported network, queue and durable recovery boundaries before processing, acknowledgment or retirement.
 - [x] Add explicit sticky internal sender-spool and receiver-custody format preparation before any offline sidecar publication; preserve legacy stores, custody identity and signatures, enforce closed preallocation validation, and qualify uncertain writes, restart and downgrade refusal without advertising external support.
+- [x] Preserve exact file facts through internal scoped-call carriers and explicit source decoding; distinguish file scopes from live/legacy analysis and retain supplied replay high-water without promoting transport identity or capture authority.
 - [x] Synthesize effective timestamps for explicitly timestamp-less source-order PCAPNG records from the shared pass high-water, while retaining physical missing timestamps and explicit provenance; cover both byte orders, backward timed records, argument boundaries and fresh-pass reset.
 - [x] Wire actual hunter/tap application detectors and edge DNS analyzers to capture-owned live/replay clocks; carry ordered BPF-excluded progress and final EOF high-water, including event-only capture and synthetic-zero/pre-year-1 cases, without advancing authorization time.
 - [ ] Apply high-water expiry before each valid record; backward timestamps cannot revive state. New passes revalidate inputs, get new capture epochs and reset fragments/TCP/detector/promotions/media/SMS/mail analysis without renewing authorization.
@@ -10634,6 +10635,63 @@ cover both storage owners; broad external provenance/output rows remain
 open.
 
 Required `make test`, `make build-matrix` and `make verify-no-li` pass for the
+final code with the existing unrelated-schema overlay. Supported role and LI
+partitions compile and vet; CUDA link execution remains unavailable. No manual
+content, dependencies, configuration defaults or unrelated event-schema drafts
+change.
+
+### Internal downstream file carriers, scopes and clocks
+
+Scoped-call analysis carriers now preserve every supplied protobuf field and
+unknown byte sequence. They borrow immutable batch-owned payloads, recipes,
+provenance and annotations rather than copying generated synchronization state
+or cloning raw data. Only metadata is separately owned before replacing its SIP
+Call-ID with the private analysis key. Original public identifiers and capture
+facts remain unchanged; descriptor-wide coverage guards future field additions.
+
+An explicit internal processor-source conversion uses the checked offline
+adapter while keeping SourceGRPC and leaving media/RADIUS trust unset. Default
+conversion and the production custody runner still refuse sidecars. The explicit
+batch adapter now rejects unknown packet-field shadows before conversion, so
+hidden raw field 4 cannot bypass the typed file contract.
+
+Custody observation handling prevalidates transport identity, sequence,
+cardinality and every packet before changing counters or clocks. It preserves
+existing historical restrictions and forces file observations historical even on
+a connection marked current. Supplied exact effective time and observation
+high-water availability survive independently of legacy nanosecond placeholders.
+File records neither allocate transport watermark entries nor invent unavailable
+high-water. Legacy records retain their existing session watermark and epoch-zero
+behavior. Authorization and delivery deadlines continue to use their existing
+wall/run clocks.
+
+Owned enrichment gives explicitly decoded remote file facts separate replay
+timelines and namespaces, including duplicate file arguments, sections and known
+interface zero. It uses the physical file epoch without substituting the
+transport epoch. Cross-owner sharing requires the existing trusted-origin signal
+and valid bounded source identity; untrusted or incomplete origins remain
+owner-isolated. An unavailable file epoch remains unavailable. Reconstructed
+representative bytes cannot claim complete physical encapsulation or IP-version
+facts; a retained original record remains authoritative for recipe-backed views.
+
+Before detector invocation, the locally decoded analysis packet receives its
+exact effective capture timestamp. This prevents the detector's own observation
+from advancing a known Go-zero or negative file clock to a legacy epoch-zero
+placeholder after explicit high-water handling. Shared source envelopes and wire
+carriers remain immutable. The integration fixture connects explicit source
+decoding, custody clocks and owned enrichment, proving cache isolation and expiry
+with wide/known-zero/missing timestamps and backward records.
+
+Normal/LI scoped-carrier races pass three runs (1.046 s / 1.053 s), adapter races
+pass three runs (1.212 s), and source races pass (3.027 s). Final custody clock
+races pass three runs (1.066 s); enrichment races pass three runs in ordinary and
+LI builds, including the final origin-isolation regressions (1.072 s). Processor
+LI replay/carrier/clock integration races pass three runs (1.951 s), including
+actual replay output and response/finalization ordering. Independent reviews
+cover identity, history, scope and carrier ownership. External negotiation,
+remaining downstream time consumers and broad provenance/output rows remain open.
+
+Required `make test`, `make build-matrix` and `make verify-no-li` pass on the
 final code with the existing unrelated-schema overlay. Supported role and LI
 partitions compile and vet; CUDA link execution remains unavailable. No manual
 content, dependencies, configuration defaults or unrelated event-schema drafts

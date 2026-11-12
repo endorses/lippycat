@@ -121,7 +121,11 @@ func (p *Processor) startPacketCustody(ctx context.Context) {
 					}
 					batch.RADIUSSourceTrusted = true // verified identity/delegation was required before durable acceptance
 					batch.MediaSourceTrusted = true
-					batch.HistoricalReplay = !current
+					if err := runtime.applyObservationTimes(item.Identity, item.Batch, batch, current); err != nil {
+						logger.Error("Accepted raw observation clock failed", "error", err)
+						p.blockFilterProcessing()
+						return
+					}
 					if p.mediaControl != nil {
 						for _, envelope := range batch.Envelopes {
 							if envelope.CaptureTime.Before(p.mediaControl.started) {
@@ -130,20 +134,6 @@ func (p *Processor) startPacketCustody(ctx context.Context) {
 							}
 						}
 					}
-					key := item.Identity.SourceId + "\x00" + item.Identity.ProducerSessionId + "\x00" + item.Identity.CaptureEpoch
-					watermark, seen := runtime.watermarks[key]
-					for index, packet := range item.Batch.Packets {
-						at := time.Unix(0, packet.TimestampNs)
-						if seen && at.Before(watermark) {
-							runtime.late.Add(1)
-						}
-						if !seen || at.After(watermark) {
-							watermark, seen = at, true
-						}
-						batch.Envelopes[index].Source.ObservationTime = watermark
-						batch.Envelopes[index].Source.ObservationTimeKnown = true
-					}
-					runtime.watermarks[key] = watermark
 					p.processBatch(batch)
 					if p.filterProcessingBlocked() {
 						continue

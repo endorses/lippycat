@@ -195,6 +195,13 @@ func (m *CallCompletionMonitor) ProcessPacketScopedAnalysis(packet *data.Capture
 	return true
 }
 
+func (m *CallCompletionMonitor) callDecisionTime(callID string) time.Time {
+	if m.aggregator != nil {
+		return m.aggregator.DecisionTime(callID)
+	}
+	return m.now()
+}
+
 // Start begins monitoring call completions
 func (m *CallCompletionMonitor) Start() {
 	if m == nil || m.aggregator == nil || m.lifecycle == nil {
@@ -278,12 +285,12 @@ func (m *CallCompletionMonitor) checkEndedCalls() {
 	m.aggregator.ProcessTimewaitExpiry()
 
 	calls := m.aggregator.GetCalls()
-	now := m.now()
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
 	for _, call := range calls {
+		now := m.callDecisionTime(call.CallID)
 		if m.aggregator.WasFinalized(call.CallID) {
 			continue
 		}
@@ -347,15 +354,13 @@ func (m *CallCompletionMonitor) ScheduleCloseReason(callID string, rtpExpected b
 	if _, pending := m.pendingClose[callID]; pending {
 		return
 	}
-	m.pendingClose[callID] = &pendingCallInfo{scheduledAt: m.now(), rtpExpected: rtpExpected, reason: reason}
+	m.pendingClose[callID] = &pendingCallInfo{scheduledAt: m.callDecisionTime(callID), rtpExpected: rtpExpected, reason: reason}
 }
 
 // processPendingClose closes PCAP files for calls whose grace period has expired
 func (m *CallCompletionMonitor) processPendingClose() {
 	m.transitionMu.Lock()
 	defer m.transitionMu.Unlock()
-	now := m.now()
-
 	m.mu.Lock()
 	type pendingFinalization struct {
 		callID         string
@@ -365,6 +370,7 @@ func (m *CallCompletionMonitor) processPendingClose() {
 	}
 	toClose := make([]pendingFinalization, 0)
 	for callID, info := range m.pendingClose {
+		now := m.callDecisionTime(callID)
 		if info.attemptVersion != 0 && m.aggregator != nil {
 			if call, exists := m.aggregator.GetCall(callID); exists && (call.AttemptVersion != info.attemptVersion || (info.retryFailure && call.State != voip.CallStateFailed)) {
 				delete(m.pendingClose, callID)
@@ -375,7 +381,7 @@ func (m *CallCompletionMonitor) processPendingClose() {
 		if info.retryFailure {
 			grace = 0
 		}
-		gracePeriodExpired := now.After(info.scheduledAt.Add(grace))
+		gracePeriodExpired := !now.Before(info.scheduledAt.Add(grace))
 		if !gracePeriodExpired {
 			continue
 		}
@@ -394,7 +400,7 @@ func (m *CallCompletionMonitor) processPendingClose() {
 			reason = "RTP received"
 		} else {
 			// RTP expected but not yet received, check timeout
-			timeoutExpired := now.After(info.scheduledAt.Add(m.config.RTPWaitTimeout))
+			timeoutExpired := !now.Before(info.scheduledAt.Add(m.config.RTPWaitTimeout))
 			if timeoutExpired {
 				shouldClose = true
 				reason = "RTP wait timeout"
@@ -477,7 +483,7 @@ func (m *CallCompletionMonitor) sweepIdleWriters() {
 			return true
 		}
 		call, exists := m.aggregator.GetCall(callID)
-		return exists && call.State == voip.CallStateFailed && !call.RetryDeadline.IsZero() && m.now().Before(call.RetryDeadline)
+		return exists && call.State == voip.CallStateFailed && !call.RetryDeadline.IsZero() && m.callDecisionTime(callID).Before(call.RetryDeadline)
 	})
 	if closed > 0 {
 		logger.Warn("Closed idle per-call PCAP writers",

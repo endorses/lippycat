@@ -417,11 +417,11 @@ func (p *Processor) finishLocalReplayPass(ctx context.Context, sourceID string, 
 	if p.upstreamManager != nil && !p.upstreamManager.ForwardingEvents() {
 		return errors.New("finite replay packet upstream has no pass custody boundary")
 	}
+	var retiringScope string
 	if local, ok := p.packetSource.(*source.LocalSource); ok && local.HasRepeatedOfflinePasses() && p.sessionOutputManager != nil {
 		scope := "replay/" + local.CurrentCaptureEpoch()
-		if known && p.callAggregator != nil {
-			p.callAggregator.ExpireSMSDomain(scope, at)
-		}
+		retiringScope = scope
+		p.advanceCallAnalysisFinalObservation(scope, at, known)
 		if err := p.sessionOutputManager.FinishCaptureScope(scope); err != nil {
 			result = errors.Join(result, fmt.Errorf("finalize replay call outputs: %w", err))
 		}
@@ -469,6 +469,9 @@ func (p *Processor) finishLocalReplayPass(ctx context.Context, sourceID string, 
 		if err := p.pcapWriter.Flush(ctx); err != nil {
 			result = errors.Join(result, fmt.Errorf("flush replay PCAP output: %w", err))
 		}
+	}
+	if result == nil && retiringScope != "" {
+		p.retireCallAnalysisScope(retiringScope)
 	}
 	return result
 }

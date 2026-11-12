@@ -10214,3 +10214,30 @@ The unrelated event-schema drafts remain unchanged and excluded from this work;
 HEAD schema/generated-code overlays isolate those drafts during qualification.
 All supported non-CUDA build partitions compile and vet; CUDA execution remains
 unavailable. No dependency versions or performance acceptance gates change.
+
+
+### Central analysis clocks for repeated local capture
+
+Repeated local tap now advances separate call-aggregation and correlation
+high-water clocks as each consumer reaches each original envelope. The two
+stages do not borrow later records' time from another stage or the end of the
+batch. Unrelated valid records and no-output processing paths still advance
+expiry; final excluded-source progress reaches both owners before settled EOF
+finalization. Physical packet and display timestamps remain unchanged.
+
+Retry, BYE/timewait, grace, SMS assembly and active correlation decisions use the
+private replay clock. Pauses and connection waits cannot age them through wall
+time. Concurrent live calls retain their normal clock. After a pass settles,
+lookup indexes and active clock ownership retire; displayed correlation history
+keeps the existing run-clock retention interval. Configured output-idle limits,
+tombstone retention, credentials and authorization remain run-owned.
+
+Deterministic tests cover inclusive deadlines, backward progress, known zero and
+pre-year-1 internal clock values, unrelated-record SMS expiry, frozen replay with
+advancing live time, phone windows, retired history and actual multi-record batch
+processing, including the earliest no-output shortcut. Full affected VoIP and
+processor race suites pass in ordinary and LI builds; focused new cases pass
+three repetitions. This qualification covers repeated local tap. Single-pass
+mixed-live isolation, central raw-hunter pass ownership and complete wide/untimed
+wire provenance remain open, so the broad clock/replay rows remain unchecked.
+Task totals remain 204 checked and 117 open.

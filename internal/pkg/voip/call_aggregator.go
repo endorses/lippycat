@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/api/gen/data"
+	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
 	sharedsip "github.com/endorses/lippycat/internal/pkg/sip"
@@ -105,6 +106,9 @@ func (cs CallState) String() string {
 
 // AggregatedCall represents a call tracked by the processor
 type AggregatedCall struct {
+	analysisClock    *observationclock.Clock
+	timewaitSince    time.Time
+	timewaitKnown    bool
 	SMS              []types.SMSRecord
 	CallID           string
 	From             string
@@ -113,13 +117,13 @@ type AggregatedCall struct {
 	StartTime        time.Time
 	EndTime          time.Time
 	LastPacketTime   time.Time // Timestamp of last packet seen for this call
-	TimewaitStart    time.Time // When BYE timewait period started (for CallStateEnding)
+	TimewaitStart    time.Time // Original BYE timestamp; retention uses a separate decision mark
 	LastResponseCode uint32    // Last SIP response code (especially for failed/busy calls)
 	RTPStats         *RTPQualityStats
 	Hunters          []string // Which hunters saw this call
 	PacketCount      int
 	SIPMethod        string    // Last SIP method seen
-	RetryDeadline    time.Time // Wall-clock deadline for a matched failed INVITE
+	RetryDeadline    time.Time // Decision-clock deadline for a matched failed INVITE
 	AttemptVersion   uint64    // Changes when a distinct INVITE attempt starts
 	currentAttempt   inviteAttempt
 	confirmedAttempt inviteAttempt
@@ -179,6 +183,7 @@ type RTPQualityStats struct {
 
 // CallAggregator aggregates call state from packet streams
 type CallAggregator struct {
+	analysisClocks     map[string]*observationclock.Clock
 	smsAssembler       types.SMSDisplayAssembler
 	calls              map[string]*AggregatedCall            // callID -> call state
 	retired            map[string]map[inviteAttempt]struct{} // old generations' transaction keys
@@ -253,7 +258,8 @@ func NewCallAggregatorWithCapacity(maxCalls int) *CallAggregator {
 		maxCalls:         maxCalls,
 		byeTimewait:      DefaultBYETimewait,
 		retryWindow:      2 * time.Minute,
-		now:              time.Now,
+		now:              observationclock.NewLive(nil).Now,
+		analysisClocks:   make(map[string]*observationclock.Clock),
 		callsDirty:       true, // Start dirty so first GetCalls builds cache
 	}
 }
@@ -265,8 +271,53 @@ func (ca *CallAggregator) SetClock(now func() time.Time) {
 		now = time.Now
 	}
 	ca.mu.Lock()
-	ca.now = now
+	ca.now = observationclock.NewLive(now).Now
 	ca.mu.Unlock()
+}
+
+// AdvanceCaptureAnalysis advances one replay owner's high-water before the next
+// record is admitted. The caller must serialize this with that owner's packet
+// processing; a reader must not publish future progress ahead of queued work.
+func (ca *CallAggregator) AdvanceCaptureAnalysis(scope string, at time.Time) {
+	if scope == "" {
+		return
+	}
+	ca.mu.Lock()
+	clock := ca.analysisClocks[scope]
+	if clock == nil {
+		clock = observationclock.NewReplay()
+		ca.analysisClocks[scope] = clock
+	}
+	high := clock.Advance(at)
+	for _, message := range ca.smsAssembler.ExpireDomain(scope, high) {
+		for _, call := range ca.calls {
+			call.SMS = types.UpdateSMSAssembly(call.SMS, message)
+		}
+		ca.callsDirty = true
+	}
+	ca.mu.Unlock()
+}
+
+// DecisionTime selects the call's private replay high-water or the configured
+// live decision clock. It never changes the original display timestamps.
+func (ca *CallAggregator) DecisionTime(callID string) time.Time {
+	ca.mu.RLock()
+	defer ca.mu.RUnlock()
+	return ca.decisionTimeLocked(ca.calls[callID])
+}
+
+func (ca *CallAggregator) decisionTimeLocked(call *AggregatedCall) time.Time {
+	if call != nil && call.analysisClock != nil {
+		return call.analysisClock.Now()
+	}
+	return ca.now()
+}
+
+func callTimewaitStart(call *AggregatedCall) time.Time {
+	if call.timewaitKnown {
+		return call.timewaitSince
+	}
+	return call.TimewaitStart
 }
 
 // SetRetryWindow sets the maximum time a failed INVITE can await a new attempt.
@@ -336,7 +387,7 @@ func (ca *CallAggregator) AcceptSIP(sip *data.SIPMetadata) bool {
 			return false
 		}
 		if sip.Method == "INVITE" {
-			if !identified || call.RetryDeadline.IsZero() || !ca.now().Before(call.RetryDeadline) {
+			if !identified || call.RetryDeadline.IsZero() || !ca.decisionTimeLocked(call).Before(call.RetryDeadline) {
 				ca.rejectedAttempts.Add(1)
 				return false
 			}
@@ -581,7 +632,13 @@ func (ca *CallAggregator) ProcessPacketScopedAnalysis(packet *data.CapturedPacke
 	if analysisScope == "" {
 		ca.ExpireSMS(timestamp)
 	} else {
-		ca.ExpireSMSDomain(analysisScope, timestamp)
+		ca.mu.RLock()
+		retainedAt := timestamp
+		if clock := ca.analysisClocks[analysisScope]; clock != nil {
+			retainedAt = clock.Now()
+		}
+		ca.mu.RUnlock()
+		ca.ExpireSMSDomain(analysisScope, retainedAt)
 	}
 
 	// Handle SIP packets
@@ -595,7 +652,7 @@ func (ca *CallAggregator) ProcessPacketScopedAnalysis(packet *data.CapturedPacke
 
 	// Handle RTP packets
 	if packet.Metadata.Rtp != nil {
-		ca.processRTPPacket(packet, hunterID, timestamp)
+		ca.processRTPPacketFromDomain(packet, hunterID, timestamp, analysisScope)
 	}
 }
 
@@ -782,6 +839,7 @@ func (ca *CallAggregator) processSIPPacketFromDomain(packet *data.CapturedPacket
 
 		call = &AggregatedCall{
 			CallID:         sip.CallId,
+			analysisClock:  ca.analysisClocks[analysisScope],
 			From:           from,
 			To:             to,
 			State:          CallStateNew,
@@ -900,7 +958,11 @@ func (ca *CallAggregator) processSIPPacketFromDomain(packet *data.CapturedPacket
 		if analysisScope == "" {
 			message = ca.smsAssembler.Add(scope, message, timestamp)
 		} else {
-			message = ca.smsAssembler.AddDomain(analysisScope, scope, message, timestamp)
+			retainedAt := timestamp
+			if clock := ca.analysisClocks[analysisScope]; clock != nil {
+				retainedAt = clock.Now()
+			}
+			message = ca.smsAssembler.AddDomain(analysisScope, scope, message, retainedAt)
 		}
 
 		record := types.SMSRecord{TransactionID: types.SMSTransactionID(scope, sip.CallId, sip.CseqNumber, sip.ViaBranch, message), Message: message}
@@ -934,7 +996,7 @@ func (ca *CallAggregator) processSIPPacketFromDomain(packet *data.CapturedPacket
 				return
 			}
 			call.attempts[attempt] = struct{}{}
-			if call.State == CallStateFailed && !call.RetryDeadline.IsZero() && ca.now().Before(call.RetryDeadline) {
+			if call.State == CallStateFailed && !call.RetryDeadline.IsZero() && ca.decisionTimeLocked(call).Before(call.RetryDeadline) {
 				call.State = CallStateTrying
 				call.retrying = true
 				ca.retriesSeen.Add(1)
@@ -979,7 +1041,7 @@ func (ca *CallAggregator) processSIPPacketFromDomain(packet *data.CapturedPacket
 		}
 	}
 	if sip.ResponseCode == 503 && sip.CseqMethod == "INVITE" && identified {
-		call.RetryDeadline = ca.now().Add(ca.retryWindow)
+		call.RetryDeadline = ca.decisionTimeLocked(call).Add(ca.retryWindow)
 	}
 	if len(sip.MediaPorts) > 0 {
 		if call.mediaPorts == nil {
@@ -1054,6 +1116,7 @@ func (ca *CallAggregator) updateCallState(call *AggregatedCall, method, cseqMeth
 		default:
 			call.State = CallStateEnding
 			call.TimewaitStart = timestamp
+			call.timewaitSince, call.timewaitKnown = ca.decisionTimeLocked(call), true
 			call.EndTime = timestamp // EndTime is set when BYE is received
 		}
 	case "CANCEL":
@@ -1107,6 +1170,7 @@ func (ca *CallAggregator) updateCallState(call *AggregatedCall, method, cseqMeth
 			if call.State == CallStateNew {
 				call.State = CallStateEnding
 				call.TimewaitStart = timestamp
+				call.timewaitSince, call.timewaitKnown = ca.decisionTimeLocked(call), true
 				call.EndTime = timestamp
 			}
 		case "CANCEL":
@@ -1158,14 +1222,18 @@ func (ca *CallAggregator) updateCallState(call *AggregatedCall, method, cseqMeth
 
 // processRTPPacketWithCodec processes an RTP packet with pre-extracted codec information
 func (ca *CallAggregator) processRTPPacketWithCodec(packet *data.CapturedPacket, hunterID string, timestamp time.Time, codec string) {
-	ca.processRTPPacketInternal(packet, hunterID, timestamp, codec)
+	ca.processRTPPacketInternal(packet, hunterID, timestamp, codec, "")
 }
 
 func (ca *CallAggregator) processRTPPacket(packet *data.CapturedPacket, hunterID string, timestamp time.Time) {
-	ca.processRTPPacketInternal(packet, hunterID, timestamp, "")
+	ca.processRTPPacketFromDomain(packet, hunterID, timestamp, "")
 }
 
-func (ca *CallAggregator) processRTPPacketInternal(packet *data.CapturedPacket, hunterID string, timestamp time.Time, preExtractedCodec string) {
+func (ca *CallAggregator) processRTPPacketFromDomain(packet *data.CapturedPacket, hunterID string, timestamp time.Time, analysisScope string) {
+	ca.processRTPPacketInternal(packet, hunterID, timestamp, "", analysisScope)
+}
+
+func (ca *CallAggregator) processRTPPacketInternal(packet *data.CapturedPacket, hunterID string, timestamp time.Time, preExtractedCodec, analysisScope string) {
 	rtp := packet.Metadata.Rtp
 	if rtp == nil {
 		return
@@ -1208,6 +1276,7 @@ func (ca *CallAggregator) processRTPPacketInternal(packet *data.CapturedPacket, 
 		// Create a minimal call entry from RTP
 		call = &AggregatedCall{
 			CallID:         callID,
+			analysisClock:  ca.analysisClocks[analysisScope],
 			State:          callState,
 			From:           from,
 			To:             to,
@@ -1681,7 +1750,7 @@ func (ca *CallAggregator) IsTimewaitExpired(callID string) bool {
 	}
 
 	// Check if timewait has expired
-	return ca.now().Sub(call.TimewaitStart) >= ca.byeTimewait
+	return ca.decisionTimeLocked(call).Sub(callTimewaitStart(call)) >= ca.byeTimewait
 }
 
 // CompleteTimewait transitions a call from ENDING to ENDED state if timewait has expired.
@@ -1700,7 +1769,7 @@ func (ca *CallAggregator) CompleteTimewait(callID string) bool {
 	}
 
 	// Check if timewait has expired
-	if ca.now().Sub(call.TimewaitStart) < ca.byeTimewait {
+	if ca.decisionTimeLocked(call).Sub(callTimewaitStart(call)) < ca.byeTimewait {
 		return false
 	}
 
@@ -1713,7 +1782,7 @@ func (ca *CallAggregator) CompleteTimewait(callID string) bool {
 		"call_id", callID,
 		"from_state", oldState.String(),
 		"to_state", call.State.String(),
-		"timewait_duration", ca.now().Sub(call.TimewaitStart))
+		"timewait_duration", ca.decisionTimeLocked(call).Sub(callTimewaitStart(call)))
 
 	return true
 }
@@ -1746,7 +1815,7 @@ func (ca *CallAggregator) ProcessTimewaitExpiry() int {
 		}
 
 		// Check if timewait has expired
-		if ca.now().Sub(call.TimewaitStart) >= ca.byeTimewait {
+		if ca.decisionTimeLocked(call).Sub(callTimewaitStart(call)) >= ca.byeTimewait {
 			oldState := call.State
 			call.State = CallStateEnded
 			ca.callsDirty = true
@@ -1756,7 +1825,7 @@ func (ca *CallAggregator) ProcessTimewaitExpiry() int {
 				"call_id", callID,
 				"from_state", oldState.String(),
 				"to_state", call.State.String(),
-				"timewait_duration", ca.now().Sub(call.TimewaitStart))
+				"timewait_duration", ca.decisionTimeLocked(call).Sub(callTimewaitStart(call)))
 		}
 	}
 
@@ -1958,4 +2027,5 @@ func (ca *CallAggregator) FinishCaptureAnalysis(domain string) {
 	ca.mu.Lock()
 	defer ca.mu.Unlock()
 	ca.smsAssembler.ForgetDomain(domain)
+	delete(ca.analysisClocks, domain)
 }

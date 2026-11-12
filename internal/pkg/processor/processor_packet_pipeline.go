@@ -178,6 +178,10 @@ func (p *Processor) processBatch(batch *source.PacketBatch) {
 
 	packetOutput := p.needsPacketOutput()
 	if !packetOutput && !p.wantsEventAnalysis() {
+		for index := range batch.Envelopes {
+			p.advanceCallAnalysisObservation(batch, index)
+			p.advanceCallCorrelationObservation(batch, index)
+		}
 		return
 	}
 	nativeInput := nativeEventBatch(batch)
@@ -242,6 +246,10 @@ func (p *Processor) processBatch(batch *source.PacketBatch) {
 		p.emitConsumerProtocolEvents(batch, packets)
 	}
 	if !packetOutput || !wireAvailable {
+		for index := range batch.Envelopes {
+			p.advanceCallAnalysisObservation(batch, index)
+			p.advanceCallCorrelationObservation(batch, index)
+		}
 		// Event forwarding and structured logs consume the analysis above. With
 		// no packet output, avoid packet-only aggregation and serialization.
 		return
@@ -259,6 +267,7 @@ func (p *Processor) processBatch(batch *source.PacketBatch) {
 	}
 	if p.callAggregator != nil {
 		for index, packet := range callPackets {
+			p.advanceCallAnalysisObservation(batch, index)
 			if !voipAllowed[index] {
 				continue
 			}
@@ -289,6 +298,7 @@ func (p *Processor) processBatch(batch *source.PacketBatch) {
 	// Correlate SIP calls across B2BUA boundaries
 	if p.callCorrelator != nil {
 		for index, packet := range callPackets {
+			p.advanceCallCorrelationObservation(batch, index)
 			if !voipAllowed[index] {
 				continue
 			}

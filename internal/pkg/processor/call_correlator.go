@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/api/gen/data"
+	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/types"
 )
@@ -55,16 +56,22 @@ type CallLeg struct {
 
 // CorrelatedCall represents a call tracked across multiple hops
 type CorrelatedCall struct {
-	analysisScope string
-	CorrelationID string              // Hash of normalized tag pair
-	TagPair       [2]string           // Normalized [tag1, tag2] (sorted)
-	PhonePairKey  string              // Phone suffix pair key for B2BUA correlation
-	FromUser      string              // From user (participant A)
-	ToUser        string              // To user (participant B)
-	CallLegs      map[string]*CallLeg // Key: CallID, Value: leg details
-	StartTime     time.Time
-	LastSeen      time.Time
-	State         CallState // TRYING, RINGING, ESTABLISHED, ENDED
+	analysisClock   *observationclock.Clock
+	decisionStart   time.Time
+	decisionSeen    time.Time
+	decisionKnown   bool
+	retiredAt       time.Time
+	analysisRetired bool
+	analysisScope   string
+	CorrelationID   string              // Hash of normalized tag pair
+	TagPair         [2]string           // Normalized [tag1, tag2] (sorted)
+	PhonePairKey    string              // Phone suffix pair key for B2BUA correlation
+	FromUser        string              // From user (participant A)
+	ToUser          string              // To user (participant B)
+	CallLegs        map[string]*CallLeg // Key: CallID, Value: leg details
+	StartTime       time.Time
+	LastSeen        time.Time
+	State           CallState // TRYING, RINGING, ESTABLISHED, ENDED
 }
 
 // PhoneCorrelationConfig configures phone number suffix matching
@@ -85,6 +92,8 @@ func DefaultPhoneCorrelationConfig() PhoneCorrelationConfig {
 
 // CallCorrelator correlates call legs based on SIP dialog tags and phone number suffixes
 type CallCorrelator struct {
+	analysisClocks   map[string]*observationclock.Clock
+	now              func() time.Time
 	calls            map[string]*CorrelatedCall // Key: CorrelationID
 	callsByTag       map[string]string          // Key: individual tag -> CorrelationID (for quick lookup)
 	callsByPhonePair map[string]string          // Key: phone suffix pair -> CorrelationID
@@ -102,6 +111,8 @@ func NewCallCorrelator() *CallCorrelator {
 // NewCallCorrelatorWithConfig creates a new call correlator with custom phone correlation config
 func NewCallCorrelatorWithConfig(phoneConfig PhoneCorrelationConfig) *CallCorrelator {
 	cc := &CallCorrelator{
+		analysisClocks:   make(map[string]*observationclock.Clock),
+		now:              observationclock.NewLive(nil).Now,
 		calls:            make(map[string]*CorrelatedCall),
 		callsByTag:       make(map[string]string),
 		callsByPhonePair: make(map[string]string),
@@ -169,9 +180,19 @@ func (cc *CallCorrelator) processPacketScoped(packet *data.CapturedPacket, hunte
 
 	cc.mu.Lock()
 	defer cc.mu.Unlock()
+	retainedAt := cc.now()
+	windowAt := timestamp
+	clock := cc.analysisClocks[scope]
+	if clock != nil {
+		retainedAt = clock.Now()
+		windowAt = retainedAt
+	}
 
 	// Try to find an existing call by tag correlation ID first
 	call, exists := cc.calls[tagCorrelationID]
+	if exists && call.analysisRetired {
+		return
+	}
 
 	// If not found by tag, try phone suffix correlation (for B2BUA scenarios)
 	var phonePairKey string
@@ -184,7 +205,12 @@ func (cc *CallCorrelator) processPacketScoped(packet *data.CapturedPacket, hunte
 			if existingCorrelationID, found := cc.callsByPhonePair[phonePairKey]; found {
 				if existingCall, callFound := cc.calls[existingCorrelationID]; callFound {
 					// Check time window - only correlate if within configured window
-					if timestamp.Sub(existingCall.StartTime) <= cc.phoneConfig.TimeWindow {
+					start := existingCall.StartTime
+					if existingCall.analysisClock != nil {
+						start = existingCall.decisionStart
+					}
+					age := windowAt.Sub(start)
+					if age >= 0 && age <= cc.phoneConfig.TimeWindow {
 						call = existingCall
 						exists = true
 						logger.Info("Correlated call leg via phone suffix",
@@ -214,6 +240,7 @@ func (cc *CallCorrelator) processPacketScoped(packet *data.CapturedPacket, hunte
 
 		call = &CorrelatedCall{
 			analysisScope: scope,
+			analysisClock: clock, decisionStart: windowAt, decisionSeen: retainedAt, decisionKnown: true,
 			CorrelationID: tagCorrelationID,
 			TagPair:       [2]string{tags[0], tags[1]},
 			PhonePairKey:  phonePairKey,
@@ -271,6 +298,7 @@ func (cc *CallCorrelator) processPacketScoped(packet *data.CapturedPacket, hunte
 
 	// Update call state
 	call.LastSeen = timestamp
+	call.decisionSeen, call.decisionKnown = retainedAt, true
 	cc.updateCallState(call, sip.Method, sip.ResponseCode)
 }
 
@@ -305,6 +333,9 @@ func (cc *CallCorrelator) ProcessPacketDisplay(pkt *types.PacketDisplay, nodeID 
 
 	// Try to find an existing call by tag correlation ID first
 	call, exists := cc.calls[tagCorrelationID]
+	if exists && call.analysisRetired {
+		return
+	}
 
 	// If not found by tag, try phone suffix correlation (for B2BUA scenarios)
 	var phonePairKey string
@@ -314,7 +345,8 @@ func (cc *CallCorrelator) ProcessPacketDisplay(pkt *types.PacketDisplay, nodeID 
 			if existingCorrelationID, found := cc.callsByPhonePair[phonePairKey]; found {
 				if existingCall, callFound := cc.calls[existingCorrelationID]; callFound {
 					// Check time window - only correlate if within configured window
-					if pkt.Timestamp.Sub(existingCall.StartTime) <= cc.phoneConfig.TimeWindow {
+					age := pkt.Timestamp.Sub(existingCall.StartTime)
+					if age >= 0 && age <= cc.phoneConfig.TimeWindow {
 						call = existingCall
 						exists = true
 						logger.Info("Correlated call leg via phone suffix (display)",
@@ -386,6 +418,7 @@ func (cc *CallCorrelator) ProcessPacketDisplay(pkt *types.PacketDisplay, nodeID 
 
 	// Update call state
 	call.LastSeen = pkt.Timestamp
+	call.decisionSeen, call.decisionKnown = cc.now(), true
 	cc.updateCallState(call, voip.Method, leg.ResponseCode)
 }
 
@@ -511,32 +544,74 @@ func (cc *CallCorrelator) cleanupLoop() {
 func (cc *CallCorrelator) cleanupStaleCalls(maxAge time.Duration) {
 	cc.mu.Lock()
 	defer cc.mu.Unlock()
+	cc.expireLocked("", false, maxAge)
+}
 
-	now := time.Now()
-	removed := 0
+// AdvanceCaptureAnalysis expires one active replay scope before its next
+// observation is processed. Physical packet timestamps remain display data.
+func (cc *CallCorrelator) AdvanceCaptureAnalysis(scope string, at time.Time) {
+	if scope == "" {
+		return
+	}
+	cc.mu.Lock()
+	defer cc.mu.Unlock()
+	clock := cc.analysisClocks[scope]
+	if clock == nil {
+		clock = observationclock.NewReplay()
+		cc.analysisClocks[scope] = clock
+	}
+	clock.Advance(at)
+	cc.expireLocked(scope, true, 20*time.Minute)
+}
 
-	for correlationID, call := range cc.calls {
-		if now.Sub(call.LastSeen) > maxAge {
-			// Remove from tag index
-			for _, tag := range call.TagPair {
-				delete(cc.callsByTag, correlationTagKey(call.analysisScope, tag))
-			}
-
-			// Remove from phone pair index
-			if call.PhonePairKey != "" {
-				delete(cc.callsByPhonePair, call.PhonePairKey)
-			}
-
-			delete(cc.calls, correlationID)
-			removed++
+// FinishCaptureAnalysis detaches a settled pass's lookup indexes. Its displayed
+// snapshots keep the existing twenty-minute retention on the run clock, without
+// retaining a mutable analysis clock entry or borrowing another pass's time.
+func (cc *CallCorrelator) FinishCaptureAnalysis(scope string) {
+	if scope == "" {
+		return
+	}
+	cc.mu.Lock()
+	defer cc.mu.Unlock()
+	for id, call := range cc.calls {
+		if call.analysisScope == scope && !call.analysisRetired {
+			cc.removeIndexesLocked(id, call)
+			call.analysisRetired, call.retiredAt = true, cc.now()
 		}
 	}
+	delete(cc.analysisClocks, scope)
+}
 
-	if removed > 0 {
-		logger.Info("Cleaned up stale correlated calls",
-			"removed", removed,
-			"remaining", len(cc.calls),
-			"max_age", maxAge)
+func (cc *CallCorrelator) removeIndexesLocked(id string, call *CorrelatedCall) {
+	for _, tag := range call.TagPair {
+		key := correlationTagKey(call.analysisScope, tag)
+		if cc.callsByTag[key] == id {
+			delete(cc.callsByTag, key)
+		}
+	}
+	if call.PhonePairKey != "" && cc.callsByPhonePair[call.PhonePairKey] == id {
+		delete(cc.callsByPhonePair, call.PhonePairKey)
+	}
+}
+
+func (cc *CallCorrelator) expireLocked(scope string, selective bool, maxAge time.Duration) {
+	for id, call := range cc.calls {
+		if selective && call.analysisScope != scope {
+			continue
+		}
+		now, last := cc.now(), call.LastSeen
+		if call.decisionKnown {
+			last = call.decisionSeen
+		}
+		if call.analysisRetired {
+			last = call.retiredAt
+		} else if call.analysisClock != nil {
+			now = call.analysisClock.Now()
+		}
+		if !now.Before(last.Add(maxAge)) {
+			cc.removeIndexesLocked(id, call)
+			delete(cc.calls, id)
+		}
 	}
 }
 

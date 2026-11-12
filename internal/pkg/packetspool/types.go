@@ -33,6 +33,7 @@ var (
 	ErrIdentity       = errors.New("packet spool identity or receipt binding mismatch")
 	ErrReceipt        = errors.New("packet spool receipt exceeds established coverage")
 	ErrCleanup        = errors.New("packet spool committed mutation needs cleanup")
+	ErrEpochPending   = errors.New("packet spool capture epoch still owns unreceipted custody")
 )
 
 // Config requires an explicit destination, receipt scope, and protection mode.
@@ -190,6 +191,10 @@ type state struct {
 	LastSequence, AckedSequence, LossVersion uint64
 	Records                                  []record
 	Losses                                   []LossRange
+	// Version 2 keeps the initialization identity as an immutable store anchor;
+	// the checkpoint atomically owns the active epoch and producer identity.
+	OriginIdentity  *Identity `json:",omitempty"`
+	EpochGeneration uint64    `json:",omitempty"`
 }
 
 // fileOps provides package-local publication/cleanup fault seams. Production

@@ -40,7 +40,7 @@ func logicalBytes(records []record) (uint64, error) {
 	return total, nil
 }
 func (s *Spool) validateState(next state) error {
-	if next.Version != 1 || !s.matches(next.Identity) || next.AckedSequence > next.LastSequence {
+	if !s.validCheckpointIdentity(next) || next.AckedSequence > next.LastSequence {
 		return ErrIdentity
 	}
 	if len(next.Records) > s.config.MaxRecords || len(next.Losses) > s.config.MaxLossRanges {

@@ -38,6 +38,7 @@ type Spool struct {
 	writer            *securestore.Writer
 	fs                fileOps
 	state             state
+	originIdentity    Identity // immutable identity.packetspool bootstrap anchor
 	orphans           map[string]struct{}
 	uncertain, closed bool
 	cleanupErr        error
@@ -91,6 +92,7 @@ func Initialize(config Config) (result error) {
 	if id.CaptureEpoch == "" {
 		id.CaptureEpoch = hex.EncodeToString(random[16:])
 	}
+	s.originIdentity = id
 	s.state = state{Version: 1, Identity: id}
 	identity, err := json.Marshal(id)
 	if err != nil {
@@ -137,9 +139,10 @@ func Open(config Config) (_ *Spool, result error) {
 	if err := decodeJSON(identity, &id); err != nil {
 		return nil, fmt.Errorf("decode packet spool identity: %w", err)
 	}
-	if !s.matches(id) {
+	if !s.matchesStoreIdentity(id) {
 		return nil, ErrIdentity
 	}
+	s.originIdentity = id
 	checkpoint, err := s.read(stateName, maxManifest)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, ErrNotInitialized
@@ -150,12 +153,12 @@ func Open(config Config) (_ *Spool, result error) {
 	if err := decodeJSON(checkpoint, &s.state); err != nil {
 		return nil, fmt.Errorf("decode packet spool checkpoint: %w", err)
 	}
-	if s.state.Identity != id {
-		return nil, ErrIdentity
-	}
 	if err := s.validateState(s.state); err != nil {
 		return nil, err
 	}
+	// The immutable file anchors initialization; v2 checkpoint publication is
+	// the sole authority for the current epoch and session.
+	id = s.state.Identity
 	active := make(map[string]bool, len(s.state.Records))
 	for _, record := range s.state.Records {
 		if _, err := s.readBatch(record); err != nil {
@@ -258,8 +261,11 @@ func (s *Spool) openCrypto() error {
 	return err
 }
 
+func (s *Spool) matchesStoreIdentity(id Identity) bool {
+	return validID(id.SessionID) && validID(id.CaptureEpoch) && id.SourceID == s.config.SourceID && id.DestinationID == s.config.DestinationID && id.AckScope == s.config.AckScope && id.Protection == s.config.Protection
+}
 func (s *Spool) matches(id Identity) bool {
-	return validID(id.SessionID) && validID(id.CaptureEpoch) && id.SourceID == s.config.SourceID && id.DestinationID == s.config.DestinationID && id.AckScope == s.config.AckScope && id.Protection == s.config.Protection && (s.config.CaptureEpoch == "" || s.config.CaptureEpoch == id.CaptureEpoch)
+	return s.matchesStoreIdentity(id) && (s.config.CaptureEpoch == "" || s.config.CaptureEpoch == id.CaptureEpoch)
 }
 
 func recordName(sequence uint64) string { return fmt.Sprintf("%020d.packetbatch", sequence) }

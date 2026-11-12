@@ -292,19 +292,29 @@ func TestFiniteHunterEventsChangedInputDrainsAcceptedPrefix(t *testing.T) {
 			}
 			f := newFiniteEventFixture(t, profile, packets, false, false, false)
 			barrier := &finiteEventSelectionBarrier{entered: make(chan struct{}), release: make(chan struct{})}
+			unblock := sync.OnceFunc(func() { close(barrier.release) })
 			f.h.SetPacketProcessor(barrier)
 			_, _, done := runFiniteHunter(t, f.h)
+			t.Cleanup(unblock)
 			select {
 			case <-barrier.entered:
 			case <-time.After(5 * time.Second):
 				t.Fatal("native event predicate not reached")
 			}
+			// The original-record counter increments before the post-read identity
+			// check. Wait for actual FIFO ownership instead: while the first
+			// predicate is blocked, an output product proves the second original
+			// passed validation and is available to the same event consumer.
+			require.Eventually(t, func() bool {
+				return f.h.captureManager.GetPacketBuffer().Snapshot().OutputLength >= 1
+			}, 5*time.Second, time.Millisecond, "second valid original must be queued before changing its input")
 			stat, err := os.Stat(f.path)
 			require.NoError(t, err)
 			require.NoError(t, os.Chtimes(f.path, stat.ModTime().Add(time.Hour), stat.ModTime().Add(time.Hour)))
-			close(barrier.release)
+			unblock()
 			require.ErrorIs(t, finiteHunterResult(t, done), offline.ErrSourceChanged)
 			require.True(t, barrier.finished.Load())
+			require.GreaterOrEqual(t, barrier.calls.Load(), int32(2))
 			require.True(t, f.h.hasFiniteSourceFault())
 			require.True(t, f.h.finiteCaptureCompleted.Load())
 			snapshot := f.h.eventSpool.CompletionSnapshot()

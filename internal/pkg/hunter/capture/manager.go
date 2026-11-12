@@ -43,6 +43,8 @@ type Manager struct {
 	// Configuration
 	hunterID              string
 	offlineValidated      bool
+	offlineNextPrepared   bool
+	offlineExpression     string
 	offlineFiles          []string
 	interfaces            []string
 	baseFilter            string
@@ -58,6 +60,7 @@ type Manager struct {
 	resolveProcessor      func(context.Context, string) ([]netip.Addr, error)
 
 	// Packet buffer (shared with forwarding)
+	bufferMu     sync.RWMutex // publishes replacements to concurrent telemetry readers
 	packetBuffer *capture.PacketBuffer
 
 	// Capture lifecycle
@@ -145,6 +148,8 @@ func New(config Config, mainCtx context.Context) *Manager {
 
 // GetPacketBuffer returns the packet buffer channel for reading packets
 func (m *Manager) GetPacketBuffer() *capture.PacketBuffer {
+	m.bufferMu.RLock()
+	defer m.bufferMu.RUnlock()
 	return m.packetBuffer
 }
 
@@ -312,7 +317,9 @@ func (m *Manager) prepareBuffer() error {
 	if err != nil {
 		return fmt.Errorf("create packet buffer: %w", err)
 	}
+	m.bufferMu.Lock()
 	m.packetBuffer = buffer
+	m.bufferMu.Unlock()
 	return nil
 }
 
@@ -1041,7 +1048,7 @@ func (m *Manager) validateOfflineConfig() error {
 // startOffline launches one source owner. It never implicitly rewinds a pass.
 // Requires lifecycleMu, like the live start path.
 func (m *Manager) startOffline(filters []*management.Filter) error {
-	if m.captureDone != nil {
+	if m.captureDone != nil && !m.offlineNextPrepared {
 		return errors.New("finite offline capture cannot be started again")
 	}
 	effective, err := sharedfilter.ProjectCapturePolicy(filters, sharedfilter.CapturePolicyOptions{SourceID: m.hunterID})
@@ -1049,9 +1056,14 @@ func (m *Manager) startOffline(filters []*management.Filter) error {
 		return fmt.Errorf("validate capture filters: %w", err)
 	}
 	filter := m.buildCaptureBPFFilter(effective, "")
+	if m.offlineNextPrepared && filter != m.offlineExpression {
+		return errors.New("finite offline capture cannot change capture policy between passes")
+	}
 	if err := m.prepareBuffer(); err != nil {
 		return err
 	}
+	m.offlineNextPrepared = false
+	m.offlineExpression = filter
 	m.captureCtx, m.captureCancel = context.WithCancel(m.mainCtx)
 	generation := &captureGeneration{ctx: m.captureCtx, done: make(chan struct{})}
 	m.resultMu.Lock()

@@ -572,6 +572,30 @@ func (d *Detector) ClearFlows() {
 	d.flows.Clear()
 }
 
+// ResetReplayAnalysis starts an explicit pass on a drained, independently owned
+// replay detector. It retains signatures, limits and cumulative telemetry; no
+// live or shared timeline may be rewound through this operation.
+func (d *Detector) ResetReplayAnalysis() error {
+	if !d.clock.Replay() || d.shared != nil {
+		return errors.New("capture analysis reset requires an independent replay detector")
+	}
+	d.sweepMu.Lock()
+	defer d.sweepMu.Unlock()
+	d.cache.Clear()
+	d.flows.Clear()
+	for _, sig := range d.GetSignatures() {
+		if owner, ok := sig.(interface{ ClearSIPIPPairs() }); ok {
+			owner.ClearSIPIPPairs()
+		}
+	}
+	if err := d.clock.ResetReplay(); err != nil {
+		return err
+	}
+	d.sweepStarted = false
+	d.nextCacheSweep, d.nextFlowSweep, d.nextSignatureSweep = time.Time{}, time.Time{}, time.Time{}
+	return nil
+}
+
 // Shutdown stops all background goroutines and cleans up resources
 func (d *Detector) Shutdown() {
 	d.shutdownOnce.Do(func() {

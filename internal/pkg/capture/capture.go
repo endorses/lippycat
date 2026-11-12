@@ -644,8 +644,11 @@ func (pb *PacketBuffer) Close() {
 	}
 	pb.reportBufferPressure(true)
 
-	// Always wait for merger goroutine to finish (it will close mergedCh)
+	// Always wait for merger goroutine to finish (it will close mergedCh).
 	pb.mergerWg.Wait()
+	// CloseInputs preserves this child context for draining. Terminal Close
+	// must detach it even when the merger had already completed normally.
+	pb.cancel()
 	pb.releaseAbandonedInputPayloads()
 	pb.tcpOrderMu.Lock()
 	clear(pb.tcpRegular)

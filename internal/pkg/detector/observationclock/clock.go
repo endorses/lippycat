@@ -3,6 +3,7 @@
 package observationclock
 
 import (
+	"errors"
 	"sync"
 	"time"
 )
@@ -24,6 +25,19 @@ func NewLive(now func() time.Time) *Clock {
 }
 
 func NewReplay() *Clock { return &Clock{} }
+
+// ResetReplay starts a new explicitly owned pass. The owner must first join
+// every user of the previous pass and clear its retained analysis state.
+// Authorization and transport clocks must never use this operation.
+func (c *Clock) ResetReplay() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.now != nil {
+		return errors.New("cannot reset a live observation clock")
+	}
+	c.high, c.seen = time.Time{}, false
+	return nil
+}
 
 // Replay is fixed at construction and safe to read without taking the clock lock.
 func (c *Clock) Replay() bool { return c.now == nil }

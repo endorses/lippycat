@@ -19,12 +19,13 @@ import (
 // Its process-local epoch survives stream replacement, but never a new collector.
 // The lock order is counters, then spool; no lock is held across wire I/O.
 type DeliveryCounters struct {
-	mu              sync.Mutex
-	spool           *packetspool.Spool
-	values          management.RawPacketDeliveryCounters
-	highestSequence uint64
-	hasAttempt      bool
-	forwarded       func(uint64)
+	mu               sync.Mutex
+	spool            *packetspool.Spool
+	values           management.RawPacketDeliveryCounters
+	frontierIdentity packetspool.Identity
+	highestSequence  uint64
+	hasAttempt       bool
+	forwarded        func(uint64)
 }
 
 // NewDeliveryCounters creates an observer for exactly one immutable spool owner.
@@ -43,7 +44,7 @@ func NewDeliveryCountersWithForwarded(spool *packetspool.Spool, forwarded func(u
 	if _, err := rand.Read(epoch[:]); err != nil {
 		return nil, fmt.Errorf("create delivery counter epoch: %w", err)
 	}
-	return &DeliveryCounters{spool: spool, forwarded: forwarded, values: management.RawPacketDeliveryCounters{Epoch: hex.EncodeToString(epoch[:])}}, nil
+	return &DeliveryCounters{spool: spool, frontierIdentity: spool.Identity(), forwarded: forwarded, values: management.RawPacketDeliveryCounters{Epoch: hex.EncodeToString(epoch[:])}}, nil
 }
 
 // SnapshotWithSpool copies a coherent, read-only custody and delivery observation.
@@ -128,4 +129,29 @@ func (c *DeliveryCounters) acknowledge(batch bool, packets int, ack func() (pack
 		}
 	}
 	return err
+}
+
+// ResetAttemptFrontierAfterRotation begins sequence classification for a freshly
+// rotated capture identity. The caller must first join all old payload senders
+// and receivers. Cumulative counters and their epoch remain run-owned.
+func (c *DeliveryCounters) ResetAttemptFrontierAfterRotation(previous packetspool.Identity) error {
+	if c == nil {
+		return errors.New("delivery counters are unavailable")
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	current := c.spool.Identity()
+	if c.frontierIdentity != previous {
+		return errors.New("delivery attempt frontier identity changed")
+	}
+	if current == previous || current.SessionID == previous.SessionID || current.CaptureEpoch == previous.CaptureEpoch {
+		return errors.New("delivery attempt frontier requires a fresh producer session and capture epoch")
+	}
+	if current.SourceID != previous.SourceID || current.DestinationID != previous.DestinationID || current.AckScope != previous.AckScope || current.Protection != previous.Protection {
+		return errors.New("delivery attempt frontier cannot change custody authority")
+	}
+	c.frontierIdentity = current
+	c.highestSequence = 0
+	c.hasAttempt = false
+	return nil
 }

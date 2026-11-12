@@ -144,8 +144,11 @@ type Manager struct {
 	eventClient    eventsv1.EventServiceClient
 
 	// Packet streaming
-	stream   data.DataService_StreamPacketsClient
-	streamMu sync.Mutex
+	packetOperationMu sync.Mutex
+	packetMu          sync.Mutex
+	packetPass        *packetPass
+	stream            data.DataService_StreamPacketsClient
+	streamMu          sync.Mutex
 
 	// Managers
 	statsCollector     StatsCollector
@@ -433,6 +436,12 @@ func (m *Manager) connectionManager(wg *sync.WaitGroup) {
 			}
 			continue
 		}
+		m.packetMu.Lock()
+		if m.packetPass != nil {
+			m.packetPass.cancel()
+			m.packetPass = nil
+		}
+		m.packetMu.Unlock()
 		m.registration = nil
 		m.heartbeatGeneration = nil
 		m.endpoint = endpoint
@@ -474,7 +483,7 @@ func (m *Manager) connectionManager(wg *sync.WaitGroup) {
 		}
 		if m.acceptedMode == management.ForwardingMode_FORWARDING_MODE_PACKETS {
 			m.forwardingPolicyMu.Lock()
-			forwarder, err := m.createForwardingManager(m.sourceContext(), m.stream)
+			forwarder, err := m.createForwardingManager(m.packetContext(), m.stream)
 			if err != nil {
 				m.forwardingPolicyMu.Unlock()
 				stop := m.recordAttemptFailure(endpoint.Address, err)
@@ -495,7 +504,12 @@ func (m *Manager) connectionManager(wg *sync.WaitGroup) {
 				}
 				continue
 			}
-			forwarder.SetDisconnectCallback(func() { m.markSourceGenerationDisconnected(generation) })
+			packetOwner := m.packetPassSnapshot()
+			forwarder.SetDisconnectCallback(func() {
+				if m.currentPacketPass(packetOwner) {
+					m.markSourceGenerationDisconnected(generation)
+				}
+			})
 			m.clientsMu.Lock()
 			m.forwardingManager = forwarder
 			m.clientsMu.Unlock()
@@ -505,13 +519,13 @@ func (m *Manager) connectionManager(wg *sync.WaitGroup) {
 			m.firstControl = nil
 			// The old-policy consumer must run while pending policy drains source
 			// admission. The network sender remains gated until publication succeeds.
-			m.launchSourceWorker(func() {
+			m.launchPacketWorker(func() {
 				var worker sync.WaitGroup
 				worker.Add(1)
 				forwarder.ForwardPackets(&worker)
 			})
 			m.forwardingPolicyMu.Unlock()
-			m.launchSourceWorker(m.handleStreamControl)
+			m.launchPacketWorker(m.handleStreamControl)
 		}
 		var startHistoricalReplay func() error
 		if m.acceptedMode == management.ForwardingMode_FORWARDING_MODE_EVENTS && m.eventSetupCommit != nil {
@@ -861,6 +875,12 @@ func (m *Manager) registrationContext() context.Context {
 
 // register registers hunter with processor
 func (m *Manager) register() error {
+	m.packetMu.Lock()
+	if m.packetPass != nil {
+		m.packetPass.cancel()
+		m.packetPass = nil
+	}
+	m.packetMu.Unlock()
 	m.registration = nil
 	m.heartbeatGeneration = nil
 	logger.Info("Registering with processor", "hunter_id", m.config.HunterID)
@@ -1070,56 +1090,64 @@ func validatePacketControl(control *data.StreamControl) error {
 // probe. This sends no captured traffic and never enters forwarding statistics.
 // Legacy packet peers ACK ordinary empty batches, so no new RPC is required.
 func (m *Manager) startStreaming() error {
-	return m.boundedSetup(func() error {
-		var stream data.DataService_StreamPacketsClient
-		var err error
-		if m.config.OpenPacketStream != nil {
-			stream, err = m.config.OpenPacketStream(m.sourceContext(), m.registrationContext(), m.dataConn)
-		} else {
-			stream, err = m.dataClient.StreamPackets(m.sourceContext())
-		}
-		if err != nil {
-			return fmt.Errorf("create packet stream: %w", err)
-		}
+	return m.boundedSetup(func() error { return m.startStreamingWithSetup(m.registrationContext()) })
+}
+
+// startStreamingWithSetup keeps a replacement operation deadline separate from
+// the accepted stream lifetime. The source registration setup context is never
+// overwritten by a subsequent finite pass.
+func (m *Manager) startStreamingWithSetup(setup context.Context) error {
+	if err := setup.Err(); err != nil {
+		return err
+	}
+	var stream data.DataService_StreamPacketsClient
+	var err error
+	if m.config.OpenPacketStream != nil {
+		stream, err = m.config.OpenPacketStream(m.packetContext(), setup, m.dataConn)
+	} else {
+		stream, err = m.dataClient.StreamPackets(m.packetContext())
+	}
+	if err != nil {
+		return fmt.Errorf("create packet stream: %w", err)
+	}
+	m.streamMu.Lock()
+	m.stream = stream
+	m.streamMu.Unlock()
+	if err := stream.Send(&data.PacketBatch{HunterId: m.config.HunterID, TimestampNs: time.Now().UnixNano(), LearnedEvidenceVersions: []uint32{learnedwire.EvidenceVersion}}); err != nil {
+		return fmt.Errorf("probe packet ingress: %w", err)
+	}
+	control, err := stream.Recv()
+	if err != nil {
+		return fmt.Errorf("packet ingress readiness: %w", err)
+	}
+	if err := validatePacketControl(control); err != nil {
+		return err
+	}
+	bits, err := packetwire.ValidateLinkTypeSelection(m.registration.GetRawLinkTypeBits(), control.RawLinkTypeBits)
+	if err != nil {
+		return fmt.Errorf("packet readiness raw link-type selection: %w", err)
+	}
+	registeredBits, err := packetwire.NormalizeLinkTypeBits(m.registration.GetRawLinkTypeBits())
+	if err != nil {
+		return err
+	}
+	if m.config.OpenPacketStream == nil && bits != registeredBits {
+		return errors.New("packet readiness changed registration raw link-type selection")
+	}
+	profile, err := packetwire.ValidatePacketViewSelection(m.registration.GetPacketViewProfile(), control.PacketViewProfile)
+	if err != nil {
+		return fmt.Errorf("packet readiness view selection: %w", err)
+	}
+	if m.config.OpenPacketStream == nil && profile != m.registration.GetPacketViewProfile() {
+		return errors.New("packet readiness changed registration packet view selection")
+	}
+	if m.config.OpenPacketStream == nil {
 		m.streamMu.Lock()
-		m.stream = stream
+		m.stream = learnedwire.NewPacketStream(stream, control.GetLearnedEvidenceVersions(), bits, profile)
 		m.streamMu.Unlock()
-		if err := stream.Send(&data.PacketBatch{HunterId: m.config.HunterID, TimestampNs: time.Now().UnixNano(), LearnedEvidenceVersions: []uint32{learnedwire.EvidenceVersion}}); err != nil {
-			return fmt.Errorf("probe packet ingress: %w", err)
-		}
-		control, err := stream.Recv()
-		if err != nil {
-			return fmt.Errorf("packet ingress readiness: %w", err)
-		}
-		if err := validatePacketControl(control); err != nil {
-			return err
-		}
-		bits, err := packetwire.ValidateLinkTypeSelection(m.registration.GetRawLinkTypeBits(), control.RawLinkTypeBits)
-		if err != nil {
-			return fmt.Errorf("packet readiness raw link-type selection: %w", err)
-		}
-		registeredBits, err := packetwire.NormalizeLinkTypeBits(m.registration.GetRawLinkTypeBits())
-		if err != nil {
-			return err
-		}
-		if m.config.OpenPacketStream == nil && bits != registeredBits {
-			return errors.New("packet readiness changed registration raw link-type selection")
-		}
-		profile, err := packetwire.ValidatePacketViewSelection(m.registration.GetPacketViewProfile(), control.PacketViewProfile)
-		if err != nil {
-			return fmt.Errorf("packet readiness view selection: %w", err)
-		}
-		if m.config.OpenPacketStream == nil && profile != m.registration.GetPacketViewProfile() {
-			return errors.New("packet readiness changed registration packet view selection")
-		}
-		if m.config.OpenPacketStream == nil {
-			m.streamMu.Lock()
-			m.stream = learnedwire.NewPacketStream(stream, control.GetLearnedEvidenceVersions(), bits, profile)
-			m.streamMu.Unlock()
-		}
-		m.firstControl = control
-		return nil
-	})
+	}
+	m.firstControl = control
+	return nil
 }
 
 func (m *Manager) startEventStreaming() error {
@@ -1203,7 +1231,11 @@ func (m *Manager) startEventStreaming() error {
 
 // handleStreamControl receives flow control messages from processor
 func (m *Manager) handleStreamControl() {
+	pass := m.packetPassSnapshot()
 	ctx := m.sourceContext()
+	if pass != nil {
+		ctx = pass.ctx
+	}
 	generation := m.generation.Load()
 	logger.Debug("handleStreamControl goroutine starting")
 	defer logger.Debug("handleStreamControl goroutine exiting")
@@ -1237,7 +1269,9 @@ func (m *Manager) handleStreamControl() {
 		ctrl, err := stream.Recv()
 		if err == io.EOF {
 			logger.Info("Stream closed by processor")
-			m.markSourceGenerationDisconnected(generation)
+			if m.currentPacketPass(pass) {
+				m.markSourceGenerationDisconnected(generation)
+			}
 			return
 		}
 		if err != nil {
@@ -1248,19 +1282,26 @@ func (m *Manager) handleStreamControl() {
 				return
 			}
 			logger.Error("Stream control error", "error", err)
-			m.markSourceGenerationDisconnected(generation)
+			if m.currentPacketPass(pass) {
+				m.markSourceGenerationDisconnected(generation)
+			}
 			return
 		}
 
 		if err := validatePacketControl(ctrl); err != nil {
 			logger.Error("Invalid packet stream control", "error", err)
-			m.markSourceGenerationDisconnected(generation)
+			if m.currentPacketPass(pass) {
+				m.markSourceGenerationDisconnected(generation)
+			}
 			return
 		}
 		logger.Debug("Received flow control",
 			"ack_sequence", ctrl.AckSequence,
 			"flow_control", ctrl.FlowControl)
 
+		if ctx.Err() != nil || !m.currentPacketPass(pass) {
+			return
+		}
 		// Delegate to flow control handler (hunter → forwarding manager)
 		if m.flowControlHandler != nil {
 			m.flowControlHandler(ctrl)
@@ -1421,6 +1462,10 @@ func (m *Manager) cleanup() {
 		m.connCancel()
 	}
 
+	// A finite replacement owns the payload fields until its canceled setup or
+	// sender join returns. Never close or clear those fields concurrently.
+	m.packetOperationMu.Lock()
+	defer m.packetOperationMu.Unlock()
 	// Closing management transport releases stream receivers, including partial setup.
 	if m.managementConn != nil {
 		if err := m.managementConn.Close(); err != nil {
@@ -1474,6 +1519,12 @@ func (m *Manager) cleanup() {
 			logger.Error("Close retired forwarding manager", "error", err, "processor", m.config.ProcessorAddr)
 		}
 	}
+	m.packetMu.Lock()
+	if m.packetPass != nil {
+		m.packetPass.cancel()
+		m.packetPass = nil
+	}
+	m.packetMu.Unlock()
 	m.registration = nil
 	m.heartbeatGeneration = nil
 	m.clientsMu.Lock()

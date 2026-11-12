@@ -2036,9 +2036,29 @@ func normalizeIdentifier(pattern string, expectedLen int) string {
 
 // AdvanceObservation accepts every raw observation before selection can return early.
 func (af *ApplicationFilter) AdvanceObservation(at time.Time) {
+	af.mu.RLock()
+	defer af.mu.RUnlock()
 	if af.detector != nil {
 		af.detector.AdvanceObservation(at)
 	}
+}
+
+// ResetCaptureAnalysis begins an explicit pass after the capture owner has
+// joined the previous queue consumers and protocol callbacks. Matcher policy,
+// immutable selection lifetimes, accelerator resources and detector cumulative
+// counters survive; only pass-owned replay detection and promotion state resets.
+func (af *ApplicationFilter) ResetCaptureAnalysis() error {
+	af.admissionMu.Lock()
+	defer af.admissionMu.Unlock()
+	af.mu.Lock()
+	defer af.mu.Unlock()
+	if af.policyClosed {
+		return errors.New("application filter is closed")
+	}
+	if !af.ownsDetector || af.detector == nil {
+		return errors.New("capture analysis reset requires an owned replay detector")
+	}
+	return af.detector.ResetReplayAnalysis()
 }
 
 // Close joins the owned detector and releases accelerator resources.

@@ -945,6 +945,8 @@ Primary modules: [hunter source manager](../../internal/pkg/hunter/capture/manag
 - [x] Synthesize effective timestamps for explicitly timestamp-less source-order PCAPNG records from the shared pass high-water, while retaining physical missing timestamps and explicit provenance; cover both byte orders, backward timed records, argument boundaries and fresh-pass reset.
 - [x] Wire actual hunter/tap application detectors and edge DNS analyzers to capture-owned live/replay clocks; carry ordered BPF-excluded progress and final EOF high-water, including event-only capture and synthetic-zero/pre-year-1 cases, without advancing authorization time.
 - [ ] Apply high-water expiry before each valid record; backward timestamps cannot revive state. New passes revalidate inputs, get new capture epochs and reset fragments/TCP/detector/promotions/media/SMS/mail analysis without renewing authorization.
+- [x] Provide an explicit internal next-pass source boundary requiring successful reader completion, joined consumer and drained queues; preserve historical completion tokens and pinned capture policy, retire the old epoch only at that boundary and revalidate inputs before a fresh activation. Reset owned replay detector/cache/flow/SIP promotion clocks while retaining policy, accelerator resources and cumulative telemetry.
+- [x] Provide internal settled-custody packet epoch rotation, fresh producer sessions, delivery-attempt frontier reset and joined payload-only stream replacement on the existing authenticated registration; retain original authority deadlines and cumulative delivery counters. Keep repeat-count exposure pending full run/native/event lifecycle integration.
 - [x] Implement unpaced backpressure without capture-loss accounting and optional cancellable timestamp pacing; connection waits do not advance the replay clock.
 - [x] Provide per-call cancellable packet-buffer admission across lane serialization and capacity waits; keep accepted-tail draining separate from input closure, preserve TCP/SIP lane order and expose paused/closed admission without manufacturing overflow loss.
 - [x] Detect changed input identity during a pass, distinguish EOF from corruption/cancellation and finalize incomplete analyses without invented future timestamps.
@@ -10007,3 +10009,78 @@ behavior. The original termination row and two independently verified scoped
 tasks are checked: totals are 200 checked and 118 open. Finite repeat counts,
 full reader budgets, complete wire time/provenance and broad stage-loss/shutdown
 classification retain their open requirements.
+
+
+### Repeated-pass custody upgrade boundary
+
+Finite repeat counts remain unsupported until their complete pass lifecycle is
+implemented. Repetition must keep the authenticated registration, verified policy
+lease and original remote-rule expiry anchors; it cannot recreate those owners
+or refresh authority merely to restart an input file.
+
+Reliable packet passes require distinct durable capture identity. The planned
+explicit empty-spool epoch transition retains the immutable v1 identity file as
+an origin anchor and publishes a v2 checkpoint containing the current identity
+and rotation generation. Existing v1 directories remain readable and unchanged
+until explicit rotation. Stored packet/loss record encodings and signed receipt
+inputs remain unchanged. A rotation requires joined producer/payload owners,
+settled custody and losses, no orphan cleanup or uncertain storage, and no pinned
+configuration epoch conflict. It creates a fresh cryptographic producer session
+as well as a fresh capture epoch: existing ACK APIs do not carry the epoch, so
+retaining the session while restarting sequence numbers could alias old receipts.
+
+Only one checkpoint replacement publishes the transition. Before-publication
+failures retain the old identity; uncertain publication freezes mutation until
+reopen; a committed checkpoint establishes the new identity even if later cleanup
+reports an error. Reopen validates its invariant source/destination/scope/storage
+settings against the immutable origin anchor. A pristine same-target retry is
+idempotent. Old binaries must refuse a v2 directory rather than reinterpret or
+reset it; downgrade and unverified reverse migration are unsupported. This is an
+explicit storage compatibility change, not an authorization renewal. Packet
+payload stream replacement uses the existing authenticated registration and
+must join the old stream before transition and accept the replacement before
+new capture begins.
+
+Implemented internal boundaries now cover a successful source completion token,
+an explicitly joined consumer and empty old queues before source rearming. The
+old epoch remains valid through its tail; only successful preparation retires
+it. Capture policy stays pinned across the gap, original completion snapshots
+remain usable, changed inputs are preflighted again and new activation mints a
+fresh epoch. Concurrent telemetry reads use synchronized buffer publication.
+Terminal buffer closure also detaches its context after an already graceful
+drain, without inventing discarded output.
+
+Owned replay detectors can clear cache, flow and learned SIP promotion state and
+rewind their observation clock after that join. They retain the configured
+matcher, policy lifetimes, accelerator resources, limits and cumulative counters;
+live or borrowed observation timelines cannot be reset this way. Reliable raw
+stores implement the v2 transition above, and delivery counters reset only their
+per-identity attempt frontier. Payload replacement joins old sender/control work,
+accepts a replacement ingress probe on the same registration and checks original
+authority before rotation and admission. Its setup deadline is separate from
+the accepted stream lifetime.
+
+These are prerequisites, not command-level repetition. Remaining work includes
+the single-run pass loop, fresh native protocol owners, event EOF/flush/reset
+without closing run-owned producer/session/dispatcher/transport, equivalent tap
+integration, positive finite-count configuration and actual multi-pass
+end-to-end qualification. Repeat requests continue to fail explicitly. The two
+scoped internal tasks are checked; the broad replay requirements stay open.
+
+Qualification: source-boundary and complete packet-spool race suites pass three
+repetitions. Full affected buffer/detector, connection, forwarding and packet
+delivery race suites pass. Tests cover changed inputs, historical completion
+tokens, joined/drained refusal, old receipt/callback fencing, storage publication
+faults, original authority expiry and replacement setup deadlines. The existing
+changed-input event regression now waits for its second valid FIFO-owned
+original before changing the file; it retains strict event ordering/timestamps
+and passes 20 ordinary and 20 race repetitions across both delivery profiles.
+
+`make test`, `make build-matrix` and `make verify-no-li` pass with the two unrelated
+event-schema drafts isolated by HEAD overlays. Required non-CUDA build partitions
+and vet pass; CUDA execution remains unavailable. No manual content changes or
+dependency changes are needed for these internal APIs. Totals are 202 checked
+and 118 open.
+
+The final complete hunter and hunt/tap command `all,li` race suites also pass,
+run after the ordinary integration suite so restart fixtures do not overlap.

@@ -4,6 +4,7 @@ package hunt
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/endorses/lippycat/internal/pkg/hunter"
@@ -15,15 +16,16 @@ import (
 // hunterRuntimeHooks describes analyzer setup surrounding the common hunter
 // lifecycle. Protocol identity and capabilities come only from the catalog.
 type hunterRuntimeHooks struct {
-	setup func(context.Context, *hunter.Hunter) (func(), error)
-	start func(context.Context, *hunter.Hunter) error
+	setup       func(context.Context, *hunter.Hunter) (func(), error)
+	capturePass hunter.CaptureProtocolPassFactory
+	start       func(context.Context, *hunter.Hunter) error
 }
 
 func runHunterRuntime(config hunter.Config, protocol protocolcatalog.Spec, hooks hunterRuntimeHooks) error {
 	return runHunterRuntimeWithContext(context.Background(), config, protocol, hooks)
 }
 
-func runHunterRuntimeWithContext(parent context.Context, config hunter.Config, protocol protocolcatalog.Spec, hooks hunterRuntimeHooks) error {
+func runHunterRuntimeWithContext(parent context.Context, config hunter.Config, protocol protocolcatalog.Spec, hooks hunterRuntimeHooks) (runErr error) {
 	if err := validateHunterForwardingConfig(config); err != nil {
 		return err
 	}
@@ -55,6 +57,13 @@ func runHunterRuntimeWithContext(parent context.Context, config hunter.Config, p
 		}
 	}
 
+	if hooks.capturePass != nil {
+		if err := h.ConfigureCaptureProtocolPass(ctx, hooks.capturePass); err != nil {
+			return fmt.Errorf("initialize %s capture protocol pass: %w", protocol.Name, err)
+		}
+		defer func() { runErr = errors.Join(runErr, h.CloseCaptureProtocolPass()) }()
+	}
+
 	start := hooks.start
 	if start == nil {
 		start = func(ctx context.Context, h *hunter.Hunter) error { return h.Start(ctx) }
@@ -64,7 +73,6 @@ func runHunterRuntimeWithContext(parent context.Context, config hunter.Config, p
 		result <- start(ctx, h)
 	}()
 
-	var runErr error
 	select {
 	case runErr = <-result:
 		cancel()

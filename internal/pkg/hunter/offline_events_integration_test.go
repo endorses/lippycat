@@ -90,11 +90,12 @@ func (g *finiteEventGate) StreamEvents(stream eventsv1.EventService_StreamEvents
 }
 
 type finiteEventFixture struct {
-	h         *Hunter
-	path      string
-	receiver  *failoverProcessorRuntime
-	gate      *finiteEventGate
-	heartbeat *finiteHeartbeatControl
+	h             *Hunter
+	path          string
+	receiver      *failoverProcessorRuntime
+	gate          *finiteEventGate
+	heartbeat     *finiteHeartbeatControl
+	registrations *atomic.Uint32
 }
 
 func newFiniteEventFixture(t *testing.T, profile string, packets []capture.PacketInfo, corrupt, blockACK, blockHeartbeat bool, configure ...func(*Config)) *finiteEventFixture {
@@ -109,7 +110,13 @@ func newFiniteEventFixture(t *testing.T, profile string, packets []capture.Packe
 	heartbeat := &finiteHeartbeatControl{block: blockHeartbeat, entered: make(chan struct{}), release: make(chan struct{})}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
-	server := grpc.NewServer(grpc.Creds(credentials.NewTLS(&tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{pair}, ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: roots})), grpc.StreamInterceptor(func(srv any, stream grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
+	registrations := new(atomic.Uint32)
+	server := grpc.NewServer(grpc.Creds(credentials.NewTLS(&tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{pair}, ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: roots})), grpc.UnaryInterceptor(func(ctx context.Context, request any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
+		if info.FullMethod == management.ManagementService_RegisterHunter_FullMethodName {
+			registrations.Add(1)
+		}
+		return handler(ctx, request)
+	}), grpc.StreamInterceptor(func(srv any, stream grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
 		return handler(srv, finiteReceiptGate{ServerStream: stream, heartbeat: heartbeat})
 	}))
 	management.RegisterManagementServiceServer(server, receiver.p)
@@ -147,7 +154,7 @@ func newFiniteEventFixture(t *testing.T, profile string, packets []capture.Packe
 	require.NoError(t, err)
 	heartbeat.settled = h.finiteCaptureCompleted.Load
 	t.Cleanup(func() { require.NoError(t, h.Close()) })
-	return &finiteEventFixture{h, path, receiver, gate, heartbeat}
+	return &finiteEventFixture{h, path, receiver, gate, heartbeat, registrations}
 }
 func finiteNTPPackets(t *testing.T) []capture.PacketInfo {
 	t.Helper()

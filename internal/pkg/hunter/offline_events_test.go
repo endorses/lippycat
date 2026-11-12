@@ -48,27 +48,29 @@ func TestFiniteEventCancellationJoinsQueuedDispatcherBeforeSeal(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("accepted event did not enter sink")
 	}
-	h := &Hunter{ctx: ctx, eventDispatcher: d, eventProductionDone: make(chan struct{}), statsCollector: stats.New()}
+	h := &Hunter{ctx: ctx, eventDispatcher: d, statsCollector: stats.New()}
+	require.NoError(t, h.prepareFiniteEventPass())
+	finish := h.finiteEventConsumerFinisher()
 	cancel()
-	go h.finishFiniteEventProduction()
+	go finish()
 	// Rejected admission proves Stop has fenced the producer. The blocked
 	// callback must still own the final production boundary after cancellation.
 	require.Eventually(t, func() bool { return !d.Enqueue(events.NewDNSEvent(events.Envelope{})) }, 5*time.Second, time.Millisecond)
 	require.False(t, sink.closed.Load())
 	select {
-	case <-h.eventProductionDone:
+	case <-h.finiteEventPassDone():
 		t.Fatal("production sealed before sink callback joined")
 	default:
 	}
 	release()
 	select {
-	case <-h.eventProductionDone:
+	case <-h.finiteEventPassDone():
 	case <-time.After(5 * time.Second):
 		t.Fatal("finite dispatcher did not join")
 	}
 	require.GreaterOrEqual(t, sink.finished.Load(), int32(2))
 	require.True(t, sink.closed.Load())
-	require.NoError(t, h.eventProductionErr)
+	require.NoError(t, h.eventPass.err)
 }
 func TestFiniteEventCompletionRejectsUnsettledStorageFaults(t *testing.T) {
 	for _, tc := range []struct {

@@ -44,6 +44,14 @@ func (h *Hunter) quiesceControlSources(parent context.Context, cancel context.Ca
 // dispatcher can add final loss metadata; retain spool ownership until the last
 // pinned diagnostic attempt and every transport payload owner have joined.
 func (h *Hunter) closeEventsWithFinalStatus(parent context.Context, cancel context.CancelFunc, wg *sync.WaitGroup) {
+	// A pass factory may have started native workers before source activation
+	// failed, so no event consumer exists to run its usual EOF finalizer. Join
+	// that owner while dispatcher admission and spool custody are still alive.
+	// Native close callbacks may acquire eventMu or publish final events.
+	if err := h.CloseCaptureProtocolPass(); err != nil {
+		h.failTerminal(fmt.Errorf("close native event capture pass: %w", err))
+		logger.Error("Failed to close native event capture pass", "error", err)
+	}
 	h.eventMu.Lock()
 	if h.eventRuntime != nil {
 		h.eventRuntime.Close()

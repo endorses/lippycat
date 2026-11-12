@@ -99,7 +99,7 @@ func (h *Hunter) forwardRetainedPacket(info capture.PacketInfo, metadata *data.P
 	if info.Packet == nil {
 		return fmt.Errorf("cannot forward nil retained packet")
 	}
-	manager := h.packetProducer
+	manager := h.reliablePacketProducer()
 	if manager == nil && h.connectionManager != nil {
 		manager = h.connectionManager.GetForwardingManager()
 	}

@@ -13,7 +13,6 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/capture/admissionintegration"
 	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
-	"github.com/endorses/lippycat/internal/pkg/hunter"
 	"github.com/endorses/lippycat/internal/pkg/hunter/forwarding"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/mediaadmission"
@@ -206,38 +205,6 @@ func newScopedHunterRouter(ctx context.Context, h voip.PacketForwarder, domains 
 		scope.processor.SetSMSObservationDomain(uint32(domain))
 	}
 	return router, nil
-}
-
-func runAdmissionVoIPHunter(ctx context.Context, h *hunter.Hunter, session *admissionintegration.Session, interfaces []string, config voip.Config, policyOptions ...voip.CapturePolicies) error {
-	return runScopedVoIPHunter(ctx, h, session.Config, interfaces, config, session, policyOptions...)
-}
-
-func runScopedVoIPHunter(ctx context.Context, h *hunter.Hunter, domains mediaadmission.Config, interfaces []string, config voip.Config, session *admissionintegration.Session, policyOptions ...voip.CapturePolicies) error {
-	router, err := newScopedHunterRouter(ctx, h, domains, interfaces, config, session)
-	if err != nil {
-		return err
-	}
-	defer func() {
-		if err := router.Close(); err != nil {
-			logger.Error("Close hunter admission router", "error", err)
-		}
-	}()
-	policies := voip.CapturePolicies{}
-	if len(policyOptions) > 0 {
-		policies = policyOptions[0]
-	}
-	if err := router.SetCapturePolicies(policies, hunterMediaResolver(h)); err != nil {
-		return err
-	}
-	h.SetPacketProcessor(router)
-	for _, scope := range router.domains {
-		scope.owner.start()
-	}
-
-	if err := h.Start(ctx); err != nil {
-		return fmt.Errorf("start admission-enabled hunter: %w", err)
-	}
-	return nil
 }
 
 // FinishCapture drains every independent observation-domain owner before seal.

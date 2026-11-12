@@ -1,0 +1,175 @@
+//go:build hunter || all
+
+package hunter
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+
+	"github.com/endorses/lippycat/internal/pkg/hunter/forwarding"
+)
+
+// CaptureProtocolPass owns native protocol analysis for one capture pass. The
+// processor and its workers are installed before ingress starts. FinishCapture
+// joins normal EOF; Close releases that finished owner or aborts failed setup.
+// Authority, filters and remote subscriptions belong to Hunter, not this owner.
+type CaptureProtocolPass struct {
+	Processor forwarding.PacketProcessor
+	Start     func()
+	// Close must cancel and join every native worker and forwarding callback,
+	// even when it returns a cleanup error. Only quiescent resource cleanup
+	// may remain retryable; a returned error must never leave callback producers.
+	Close func() error
+}
+
+// CaptureProtocolPassFactory recreates native analysis using the unchanged
+// configured policy and the current Hunter as forwarding/authorization owner.
+// Its context owns native lifetime; bounded setup may cancel it before publication,
+// but a successful rearm does not retain the setup operation deadline.
+type CaptureProtocolPassFactory func(context.Context, *Hunter) (CaptureProtocolPass, error)
+
+type captureProtocolPassState struct {
+	mu      sync.Mutex
+	factory CaptureProtocolPassFactory
+	current *CaptureProtocolPass
+	closed  bool
+}
+
+// ConfigureCaptureProtocolPass installs the initial native owner before Start.
+// It retains the factory so the run owner can rebuild analysis at a joined
+// finite-pass boundary. It must not be called during an active capture.
+func (h *Hunter) ConfigureCaptureProtocolPass(ctx context.Context, factory CaptureProtocolPassFactory) error {
+	if factory == nil {
+		return errors.New("capture protocol pass factory is required")
+	}
+	state := &h.captureProtocols
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	if state.factory != nil || state.closed {
+		return errors.New("capture protocol pass is already configured or closed")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	owner, err := h.newCaptureProtocolPass(ctx, ctx, factory)
+	if err != nil {
+		return err
+	}
+	state.factory, state.current = factory, owner
+	h.installCaptureProtocolPass(owner)
+	if owner.Start != nil {
+		owner.Start()
+	}
+	return nil
+}
+func (h *Hunter) newCaptureProtocolPass(setup, lifetime context.Context, factory CaptureProtocolPassFactory) (*CaptureProtocolPass, error) {
+	if lifetime == nil {
+		return nil, errors.New("capture protocol pass requires a run lifetime")
+	}
+	if err := setup.Err(); err != nil {
+		return nil, err
+	}
+	if err := lifetime.Err(); err != nil {
+		return nil, err
+	}
+	ownerCtx, cancel := context.WithCancel(lifetime)
+	unlink := context.AfterFunc(setup, cancel)
+	owner, err := factory(ownerCtx, h)
+	if err == nil && owner.Processor == nil {
+		err = errors.New("capture protocol pass has no processor")
+	}
+	if err == nil {
+		err = errors.Join(setup.Err(), lifetime.Err())
+	}
+	if !unlink() {
+		err = errors.Join(err, setup.Err())
+	}
+	if err != nil {
+		cancel()
+		if owner.Close != nil {
+			err = errors.Join(err, owner.Close())
+		}
+		return nil, fmt.Errorf("construct capture protocol pass: %w", err)
+	}
+	closeOwner := owner.Close
+	owner.Close = func() error {
+		cancel()
+		if closeOwner != nil {
+			return closeOwner()
+		}
+		return nil
+	}
+	return &owner, nil
+}
+func (h *Hunter) hasCaptureProtocolPassFactory() bool {
+	state := &h.captureProtocols
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	return state.factory != nil && !state.closed
+}
+
+// rearmCaptureProtocolPass requires the old source, processor, forwarding
+// callbacks and consumer to have joined. Publication uses the same setter as
+// initial setup; the caller owns the surrounding producer/ingress boundary.
+// ctx bounds setup only; the installed native owner belongs to h.ctx.
+func (h *Hunter) rearmCaptureProtocolPass(ctx context.Context) error {
+	state := &h.captureProtocols
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	if state.factory == nil {
+		return nil
+	}
+	if state.closed {
+		return errors.New("capture protocol pass is closed")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if state.current != nil {
+		old := state.current
+		if old.Close != nil {
+			if err := old.Close(); err != nil {
+				return fmt.Errorf("close prior capture protocol pass: %w", err)
+			}
+		}
+		state.current = nil
+	}
+	next, err := h.newCaptureProtocolPass(ctx, h.ctx, state.factory)
+	if err != nil {
+		return err
+	}
+	state.current = next
+	h.installCaptureProtocolPass(next)
+	if next.Start != nil {
+		next.Start()
+	}
+	return nil
+}
+
+// CloseCaptureProtocolPass releases the current native owner after Start joins.
+// Repeated cleanup does not revisit owners retired at earlier pass boundaries.
+func (h *Hunter) CloseCaptureProtocolPass() error {
+	state := &h.captureProtocols
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	state.closed = true
+	owner := state.current
+	if owner != nil && owner.Close != nil {
+		if err := owner.Close(); err != nil {
+			return err
+		}
+	}
+	state.current = nil
+	return nil
+}
+
+func (h *Hunter) installCaptureProtocolPass(owner *CaptureProtocolPass) {
+	h.SetPacketProcessor(owner.Processor)
+	if h.applicationFilter != nil {
+		if receiver, ok := owner.Processor.(forwarding.ApplicationFilterReceiver); ok {
+			receiver.SetApplicationFilter(h.applicationFilter)
+		}
+	}
+}

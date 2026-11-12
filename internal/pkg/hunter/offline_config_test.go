@@ -36,6 +36,23 @@ func TestHunterFiniteConfigClonesPathsAndNormalizesProfile(t *testing.T) {
 	require.Equal(t, "receiver", normalized.Packets.AckScope)
 }
 
+func TestHunterFinitePassCountIsPositiveOfflineAndImmutable(t *testing.T) {
+	config := offlineHunterConfigFixture(t)
+	count := uint32(3)
+	config.OfflinePasses = &count
+	normalized, err := normalizeOfflineHunterConfig(config)
+	require.NoError(t, err)
+	count = 9
+	require.EqualValues(t, 3, *normalized.OfflinePasses)
+	count = 0
+	_, err = normalizeOfflineHunterConfig(config)
+	require.ErrorContains(t, err, "positive count")
+	count = 1
+	config.OfflineFiles = nil
+	_, err = normalizeOfflineHunterConfig(config)
+	require.ErrorContains(t, err, "offline files")
+}
+
 func TestHunterFiniteConfigRefusalPrecedesStoresAndLiveBackends(t *testing.T) {
 	for _, test := range []struct {
 		name string

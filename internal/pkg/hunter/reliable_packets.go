@@ -137,16 +137,45 @@ func (h *Hunter) startReliablePacketProducer() error {
 	if h.packetSpool == nil {
 		return nil
 	}
+	producer, err := h.newReliablePacketProducer()
+	if err != nil {
+		return err
+	}
+	h.installReliablePacketProducer(producer)
+	h.launchReliablePacketProducer(producer)
+	h.startPacketAuthorityWatcher()
+	return nil
+}
+
+func (h *Hunter) newReliablePacketProducer() (*forwarding.Manager, error) {
 	config := h.packetForwardingConfig()
 	config.BatchSink = h.retainPacketBatch
 	producer, err := forwarding.NewChecked(config, h.statsCollector, h.captureManager, h.ctx, nil)
 	if err != nil {
-		return fmt.Errorf("construct reliable packet producer: %w", err)
+		return nil, fmt.Errorf("construct reliable packet producer: %w", err)
 	}
+	h.configurePacketProcessor(producer)
+	return producer, nil
+}
+
+func (h *Hunter) reliablePacketProducer() *forwarding.Manager {
+	h.packetProducerMu.RLock()
+	defer h.packetProducerMu.RUnlock()
+	return h.packetProducer
+}
+
+func (h *Hunter) installReliablePacketProducer(producer *forwarding.Manager) {
+	h.packetProducerMu.Lock()
 	h.packetProducer = producer
-	h.configurePacketProcessor(h.packetProducer)
+	h.packetProducerMu.Unlock()
+}
+
+func (h *Hunter) launchReliablePacketProducer(producer *forwarding.Manager) {
 	h.wg.Add(1)
-	go h.packetProducer.ForwardPackets(&h.wg)
+	go producer.ForwardPackets(&h.wg)
+}
+
+func (h *Hunter) startPacketAuthorityWatcher() {
 	if h.config.FilterPolicy.Owner == "li" {
 		h.wg.Add(1)
 		go func() {
@@ -160,7 +189,26 @@ func (h *Hunter) startReliablePacketProducer() error {
 				case <-ticker.C:
 				}
 				quiesceCtx, cancel := context.WithTimeout(h.ctx, h.config.Failover.AttemptTimeout)
-				err := h.packetProducer.WithCaptureBoundary(func() error { return h.filterManager.QuiesceExpiredPolicy(quiesceCtx) })
+				h.packetProducerMu.RLock()
+				producer := h.packetProducer
+				var err error
+				if producer != nil {
+					select {
+					case <-producer.ProductionDone():
+						// The joined pass cannot admit new work. The successor
+						// still checks the original authority before activation.
+					default:
+						err = producer.WithCaptureBoundary(func() error { return h.filterManager.QuiesceExpiredPolicy(quiesceCtx) })
+						if errors.Is(err, forwarding.ErrCaptureProvenance) {
+							select {
+							case <-producer.ProductionDone():
+								err = nil
+							default:
+							}
+						}
+					}
+				}
+				h.packetProducerMu.RUnlock()
 				cancel()
 				if err != nil {
 					h.failPolicyBoundary(fmt.Errorf("stop expired capture policy: %w", err))
@@ -172,12 +220,11 @@ func (h *Hunter) startReliablePacketProducer() error {
 			}
 		}()
 	}
-	return nil
 }
 
 func (h *Hunter) closeReliablePackets() {
-	if h.packetProducer != nil {
-		if err := h.packetProducer.Close(); err != nil {
+	if producer := h.reliablePacketProducer(); producer != nil {
+		if err := producer.Close(); err != nil {
 			h.failPolicyBoundary(fmt.Errorf("close raw packet producer: %w", err))
 			logger.Error("Close raw packet producer", "error", err)
 		}
@@ -196,9 +243,9 @@ func (h *Hunter) closeReliablePackets() {
 func (h *Hunter) Close() error {
 	return h.closeWhenIdle(func() error {
 		h.closeOwnedHTTPProcessor()
-		var err error
-		if h.packetProducer != nil {
-			err = errors.Join(err, h.packetProducer.Close())
+		err := h.CloseCaptureProtocolPass()
+		if producer := h.reliablePacketProducer(); producer != nil {
+			err = errors.Join(err, producer.Close())
 		}
 		h.closeForwardingPayloads()
 		h.closeRADIUSCapture()
@@ -325,11 +372,12 @@ func (h *Hunter) rawPacketStatus() *management.RawPacketStatus {
 // waitReliablePacketProduction joins the finite producer, then freezes the last
 // committed sequence. Source completion alone does not imply a sealed batch.
 func (h *Hunter) waitReliablePacketProduction(ctx context.Context) (uint64, error) {
-	if h.packetProducer == nil || h.packetSpool == nil {
+	producer := h.reliablePacketProducer()
+	if producer == nil || h.packetSpool == nil {
 		return 0, errors.New("reliable packet producer is not configured")
 	}
 	select {
-	case <-h.packetProducer.ProductionDone():
+	case <-producer.ProductionDone():
 	case <-ctx.Done():
 		if err := h.terminalError(); err != nil {
 			return 0, err

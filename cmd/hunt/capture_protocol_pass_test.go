@@ -1,0 +1,109 @@
+//go:build hunter || all
+
+package hunt
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/endorses/lippycat/internal/pkg/email"
+	"github.com/endorses/lippycat/internal/pkg/hunter"
+	"github.com/endorses/lippycat/internal/pkg/mediaadmission"
+	"github.com/endorses/lippycat/internal/pkg/voip"
+	"github.com/google/gopacket/layers"
+	"github.com/google/gopacket/pcapgo"
+	"github.com/stretchr/testify/require"
+)
+
+func protocolPassHunter(t *testing.T) *hunter.Hunter {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "pass-input.pcap")
+	file, err := os.Create(path)
+	require.NoError(t, err)
+	require.NoError(t, pcapgo.NewWriter(file).WriteFileHeader(65535, layers.LinkTypeEthernet))
+	require.NoError(t, file.Close())
+	h, err := hunter.New(hunter.Config{HunterID: "protocol-pass", ProcessorAddr: "processor:55555", ForwardMode: "events", OfflineFiles: []string{path}})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, h.Close()) })
+	return h
+}
+func TestVoIPProtocolPassFactoryRebuildsFinishedClockTrackerAndNativeWorkers(t *testing.T) {
+	for _, scoped := range []bool{false, true} {
+		name := "single"
+		if scoped {
+			name = "scoped"
+		}
+		t.Run(name, func(t *testing.T) {
+			h := protocolPassHunter(t)
+			config := hunter.Config{Interfaces: []string{"eth0"}}
+			if scoped {
+				config.VoIPInterfaceDomains = map[string]mediaadmission.DomainID{"eth0": 1}
+			}
+			stream := voip.WithSIPRetention(*voip.DefaultConfig())
+			factory := hunterVoIPProtocolPassFactory(config, stream, voip.CapturePolicies{})
+			owners := func(pass hunter.CaptureProtocolPass) []*hunterVoIPCaptureOwner {
+				if router, ok := pass.Processor.(*admissionHunterRouter); ok {
+					var result []*hunterVoIPCaptureOwner
+					for _, scope := range router.domains {
+						result = append(result, scope.owner)
+					}
+					return result
+				}
+				return []*hunterVoIPCaptureOwner{pass.Processor.(*hunterVoIPCaptureOwner)}
+			}
+			first, err := factory(t.Context(), h)
+			require.NoError(t, err)
+			defer func() { require.NoError(t, first.Close()) }()
+			first.Start()
+			old := owners(first)
+			require.Len(t, old, 1)
+			require.True(t, old[0].observationClock.Replay())
+			at := time.Date(2035, 1, 1, 0, 0, 0, 0, time.UTC)
+			old[0].observationClock.Advance(at)
+			oldCall := old[0].tracker.GetOrCreateCall("same-call", layers.LinkTypeEthernet)
+			require.NotNil(t, oldCall)
+			require.NoError(t, first.Processor.(interface{ FinishCapture(context.Context) error }).FinishCapture(t.Context()))
+			require.NoError(t, first.Close())
+			second, err := factory(t.Context(), h)
+			require.NoError(t, err)
+			defer func() { require.NoError(t, second.Close()) }()
+			next := owners(second)
+			require.Len(t, next, 1)
+			require.NotSame(t, old[0], next[0])
+			require.NotSame(t, old[0].tracker, next[0].tracker)
+			require.NotSame(t, old[0].assembler, next[0].assembler)
+			require.NotSame(t, old[0].observationClock, next[0].observationClock)
+			require.True(t, next[0].observationClock.Now().IsZero(), "prior pass high-water cannot age the next pass")
+			_, err = next[0].tracker.GetCall("same-call")
+			require.Error(t, err)
+			nextCall := next[0].tracker.GetOrCreateCall("same-call", layers.LinkTypeEthernet)
+			require.NotNil(t, nextCall)
+			require.NotSame(t, oldCall, nextCall)
+			second.Start()
+			require.NoError(t, second.Processor.(interface{ FinishCapture(context.Context) error }).FinishCapture(t.Context()))
+		})
+	}
+}
+
+func TestEmailProtocolPassFactoryRecreatesTerminalNativeProcessor(t *testing.T) {
+	h := protocolPassHunter(t)
+	factory := hunterEmailProtocolPassFactory(hunterEmailConfig{Protocol: "smtp", Ports: []uint16{25}, CaptureBody: true, MaxBodySize: 65536, Content: email.ContentFilterConfig{SenderPatterns: []string{"alice@example.test"}}})
+	first, err := factory(t.Context(), h)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, first.Close()) }()
+	old := first.Processor.(*email.EmailPacketProcessor)
+	require.NoError(t, old.FinishCapture(t.Context()))
+	require.NoError(t, first.Close())
+	second, err := factory(t.Context(), h)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, second.Close()) }()
+	next := second.Processor.(*email.EmailPacketProcessor)
+	require.NotSame(t, old, next)
+	require.NotSame(t, old.GetHandler(), next.GetHandler())
+	require.Zero(t, next.GetBufferStats().RetainedBytes)
+	require.Zero(t, next.GetBufferStats().InFlightBytes)
+	require.NoError(t, next.FinishCapture(t.Context()))
+}

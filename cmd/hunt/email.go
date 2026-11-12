@@ -3,14 +3,11 @@
 package hunt
 
 import (
-	"context"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
 	"github.com/endorses/lippycat/internal/pkg/email"
-	"github.com/endorses/lippycat/internal/pkg/hunter"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -169,24 +166,7 @@ func runEmailHunt(cmd *cobra.Command, args []string) error {
 		"smtp_ports", ports)
 
 	return runCatalogHunterRuntime(config, "email", hunterRuntimeHooks{
-		setup: func(ctx context.Context, h *hunter.Hunter) (func(), error) {
-			contentFilter := email.NewContentFilter(mailConfig.Content)
-			smtpConfig := email.SMTPStreamFactoryConfig{
-				MaxGoroutines: 1000, CleanupInterval: 30 * time.Second, ServerPorts: ports,
-				CaptureBody: mailConfig.CaptureBody, MaxBodySize: mailConfig.MaxBodySize,
-			}
-			processor, err := email.NewEmailPacketProcessorChecked(ctx, h, contentFilter, smtpConfig)
-			if err != nil {
-				return nil, err
-			}
-			h.SetPacketProcessor(processor)
-			logger.Info("SMTP hunter initialized with TCP reassembly and content filtering",
-				"protocol", protocol, "has_sender_filter", len(mailConfig.Content.SenderPatterns) > 0,
-				"has_recipient_filter", len(mailConfig.Content.RecipientPatterns) > 0,
-				"has_subject_filter", len(mailConfig.Content.SubjectPatterns) > 0,
-				"has_keywords", len(mailConfig.Content.Keywords) > 0, "capture_body", smtpConfig.CaptureBody)
-			return processor.Close, nil
-		},
+		capturePass: hunterEmailProtocolPassFactory(mailConfig),
 	})
 }
 

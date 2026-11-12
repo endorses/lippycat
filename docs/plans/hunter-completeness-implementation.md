@@ -947,6 +947,7 @@ Primary modules: [hunter source manager](../../internal/pkg/hunter/capture/manag
 - [ ] Apply high-water expiry before each valid record; backward timestamps cannot revive state. New passes revalidate inputs, get new capture epochs and reset fragments/TCP/detector/promotions/media/SMS/mail analysis without renewing authorization.
 - [x] Provide an explicit internal next-pass source boundary requiring successful reader completion, joined consumer and drained queues; preserve historical completion tokens and pinned capture policy, retire the old epoch only at that boundary and revalidate inputs before a fresh activation. Reset owned replay detector/cache/flow/SIP promotion clocks while retaining policy, accelerator resources and cumulative telemetry.
 - [x] Provide internal settled-custody packet epoch rotation, fresh producer sessions, delivery-attempt frontier reset and joined payload-only stream replacement on the existing authenticated registration; retain original authority deadlines and cumulative delivery counters. Keep repeat-count exposure pending full run/native/event lifecycle integration.
+- [x] Integrate a positive internal finite pass count into one hunter run: settle each source/native/delivery tail before rearming, recreate pass-owned DNS/HTTP/mail/VoIP/SMS analysis and replay state, preserve run-owned policy/remote authority/event session/counters, stop on source or transition failure and publish final completion only after the final pass. Keep command count exposure and equivalent tap repetition open.
 - [x] Implement unpaced backpressure without capture-loss accounting and optional cancellable timestamp pacing; connection waits do not advance the replay clock.
 - [x] Provide per-call cancellable packet-buffer admission across lane serialization and capacity waits; keep accepted-tail draining separate from input closure, preserve TCP/SIP lane order and expose paused/closed admission without manufacturing overflow loss.
 - [x] Detect changed input identity during a pass, distinguish EOF from corruption/cancellation and finalize incomplete analyses without invented future timestamps.
@@ -10013,8 +10014,8 @@ classification retain their open requirements.
 
 ### Repeated-pass custody upgrade boundary
 
-Finite repeat counts remain unsupported until their complete pass lifecycle is
-implemented. Repetition must keep the authenticated registration, verified policy
+Command-level finite repeat counts remain unsupported until the complete hunter
+and tap pass lifecycle is exposed. Repetition must keep the authenticated registration, verified policy
 lease and original remote-rule expiry anchors; it cannot recreate those owners
 or refresh authority merely to restart an input file.
 
@@ -10084,3 +10085,65 @@ and 118 open.
 
 The final complete hunter and hunt/tap command `all,li` race suites also pass,
 run after the ordinary integration suite so restart fixtures do not overlap.
+
+### Single-run hunter pass integration
+
+The hunter now accepts an internal optional positive finite pass count. The
+constructor copies the supplied count, rejects zero or live-source combinations
+and retains one pass when omitted. One `Hunter.Start` owns the loop; each pass
+joins source/native work and settles its negotiated packet/event delivery before
+any new source opens. Source failure delivers its accepted prefix and terminates
+the run. Pass-transition failure records a terminal diagnostic cause; final
+normal completion and its acknowledged heartbeat happen only after the last pass.
+
+Reliable raw repetition replaces only joined payload transport, rotates the
+settled spool session/epoch, resets its attempt frontier and publishes a fresh
+unstarted packet producer before accepting the replacement ingress probe. Actual
+capture starts afterward. Producer publication is synchronized with the single
+run-owned LI watcher; an already joined pass is not treated as an authorization
+failure merely because its producer is closed. Event repetition keeps its
+producer/session, sequences, dispatcher, sink, spool and transport. Each consumer
+owns a separate completion holder; native EOF and final observation precede
+runtime reset and dispatcher flush, and a frozen custody target must retire
+before rearming. Old finalizers cannot seal a successor holder.
+
+Pass reset joins DNS callbacks before rewinding their shared detector clock,
+recreates DNS and configured HTTP children and resets only the replay RADIUS
+domain. Native command factories recreate email and plain/scoped VoIP owners,
+including their reassembly, clocks, call/buffer and SMS analysis. Matcher policy,
+selection lifetimes, configured retention owners, remote media/learned authority,
+original registration and cumulative telemetry remain run-owned. A successful
+native setup detaches its operation deadline from the installed worker lifetime;
+failed setup cancels and joins the unpublished owner. Every native close joins
+callbacks even when resource cleanup reports an error.
+
+Current authority is checked immediately before each finite source activation.
+A signed online-only lease regression disconnects the original lease after a
+joined first pass and proves that the prepared second pass cannot read records,
+create a source generation or publish an epoch; no replacement lease is installed.
+This proves unavailable authority refusal, without pretending to test elapsed
+expiry using a fabricated future wall time. Pre-activation failure after native
+setup joins that new owner before event dispatcher/spool teardown, including
+cleanup-error reporting and reentrant close callbacks.
+
+Real mTLS hunter/processor tests replay three passes with exactly one registration.
+Raw tests verify three distinct custody sessions/epochs, identical original
+bytes, restarted per-session batch sequences and cumulative acknowledgement and
+attempt counters. Reliable and memory-only event tests keep one producer session,
+advance event sequences, preserve original times and create fresh connection UIDs
+for reused tuples. Actual native selection/custody uses and joins one owner per
+pass. Held receiver receipts prevent another pass; cancellation does not rotate
+identity or read more input. Corruption terminates after its settled accepted
+prefix. New pass tests and affected native, event, reset and authority checks pass
+repeated race runs; the complete hunter and hunt/tap command race suites pass.
+
+Public repeat configuration and equivalent tap repetition remain open. Existing
+command/config requests for repeat options still fail explicitly; this increment
+does not claim tap parity, every-protocol repeated end-to-end qualification or
+complete wire time/provenance support. The scoped internal task is checked;
+totals are 203 checked and 118 open.
+
+Final required qualification passes `make test build-matrix verify-no-li` with
+only the unrelated event-schema drafts isolated through HEAD overlays. All
+supported non-CUDA roles and LI partitions compile and vet; CUDA execution
+remains unavailable. No dependencies or manual text change in this increment.

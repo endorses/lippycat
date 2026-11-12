@@ -13,10 +13,8 @@ import (
 
 	"github.com/endorses/lippycat/internal/pkg/capture/admissionintegration"
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
-	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
 	"github.com/endorses/lippycat/internal/pkg/hunter"
 	"github.com/endorses/lippycat/internal/pkg/logger"
-	"github.com/endorses/lippycat/internal/pkg/mediaadmission"
 	"github.com/endorses/lippycat/internal/pkg/smsconfig"
 	"github.com/endorses/lippycat/internal/pkg/voip"
 	"github.com/spf13/cobra"
@@ -246,75 +244,9 @@ func runVoIPHunt(cmd *cobra.Command, args []string) (runErr error) {
 		}()
 		config.MediaAdmission = session
 	}
-	streamConfig.ObservationClock = observationclock.NewLive(nil)
-	if len(config.OfflineFiles) > 0 {
-		streamConfig.ObservationClock = observationclock.NewReplay()
-	}
-	var bufferMgr *voip.BufferManager
 	return runCatalogHunterRuntime(config, "voip", hunterRuntimeHooks{
-		setup: func(_ context.Context, _ *hunter.Hunter) (func(), error) {
-			if config.MediaAdmission != nil {
-				return nil, nil
-			}
-			bufferMgr = voip.NewBufferManagerWithObservationClock(5*time.Second, 200, streamConfig.ObservationClock)
-			logger.Info("VoIP buffer manager initialized", "max_age", "5s", "max_size", 200)
-			return bufferMgr.Close, nil
-		},
-		start: func(ctx context.Context, h *hunter.Hunter) error {
-			if config.MediaAdmission != nil {
-				return runAdmissionVoIPHunter(ctx, h, config.MediaAdmission, config.Interfaces, streamConfig, policies)
-			}
-			if len(config.VoIPInterfaceDomains) > 0 {
-				return runScopedVoIPHunter(ctx, h, mediaadmission.Config{InterfaceDomains: config.VoIPInterfaceDomains}, config.Interfaces, streamConfig, nil, policies)
-			}
-			return runVoIPHunterWithBuffering(ctx, h, bufferMgr, streamConfig, policies)
-		},
+		capturePass: hunterVoIPProtocolPassFactory(config, streamConfig, policies),
 	})
-}
-
-// runVoIPHunterWithBuffering wraps hunter packet processing with VoIP buffering and TCP reassembly
-func runVoIPHunterWithBuffering(ctx context.Context, h *hunter.Hunter, bufferMgr *voip.BufferManager, streamConfig voip.Config, policyOptions ...voip.CapturePolicies) error {
-	tracker := voip.NewCallTrackerWithConfig(&streamConfig)
-	defer tracker.Shutdown()
-	owner := newHunterVoIPCaptureOwner(ctx, tracker, h, bufferMgr, streamConfig)
-	defer func() {
-		if err := owner.Close(); err != nil {
-			logger.Error("Close hunter VoIP capture", "error", err)
-		}
-	}()
-	processor := owner.VoIPPacketProcessor
-	policies := voip.CapturePolicies{}
-	if len(policyOptions) > 0 {
-		policies = policyOptions[0]
-	}
-	if err := processor.SetCapturePolicies(policies, hunterMediaResolver(h)); err != nil {
-		return err
-	}
-	if err := processor.SetSMSConfig(streamConfig.SMS); err != nil {
-		return err
-	}
-
-	h.SetPacketProcessor(owner)
-
-	logger.Info("VoIP hunter initialized with full TCP reassembly",
-		"tcp_handler", "HunterForwardHandler",
-		"tcp_assembler", "reassembly.Assembler",
-		"udp_handler", "UDPPacketHandler",
-		"buffer_manager", "enabled",
-		"features", "TCP SIP reassembly, UDP SIP buffering, UDP RTP buffering")
-
-	owner.start()
-
-	// Start the hunter's normal operation
-	// The hunter will capture packets and forward them via its existing pipeline:
-	// - TCP SIP packets: reassembled by tcpassembly, filtered by HunterForwardHandler
-	// - UDP SIP packets: buffered by UDPPacketHandler until filter decision
-	// - UDP RTP packets: buffered by UDPPacketHandler, associated with SIP calls
-	if err := h.Start(ctx); err != nil {
-		return fmt.Errorf("failed to start hunter: %w", err)
-	}
-
-	return nil
 }
 
 func huntSIPStreamConfig(cmd *cobra.Command) (voip.Config, error) {

@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -52,6 +53,7 @@ type finiteHeartbeatControl struct {
 type finiteStatusOptions struct {
 	block       bool
 	sendTimeout time.Duration
+	passes      *uint32
 }
 
 func (s finiteReceiptGate) SendMsg(message any) error {
@@ -79,6 +81,7 @@ type finiteHunterFixture struct {
 	closeReceiver  func()
 	receiver       *processor.Processor
 	heartbeat      *finiteHeartbeatControl
+	registrations  atomic.Uint32
 }
 
 func newFiniteHunterFixture(t *testing.T, corrupt, blockReceipt bool, filter *management.Filter, options ...finiteStatusOptions) *finiteHunterFixture {
@@ -120,7 +123,12 @@ func newFiniteHunterFixture(t *testing.T, corrupt, blockReceipt bool, filter *ma
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	var gateOnce sync.Once
-	server := grpc.NewServer(grpc.Creds(credentials.NewTLS(&tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{pair}, ClientCAs: roots, ClientAuth: tls.RequireAndVerifyClientCert})), grpc.StreamInterceptor(func(srv any, stream grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
+	server := grpc.NewServer(grpc.Creds(credentials.NewTLS(&tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{pair}, ClientCAs: roots, ClientAuth: tls.RequireAndVerifyClientCert})), grpc.UnaryInterceptor(func(ctx context.Context, request any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
+		if info.FullMethod == management.ManagementService_RegisterHunter_FullMethodName {
+			f.registrations.Add(1)
+		}
+		return handler(ctx, request)
+	}), grpc.StreamInterceptor(func(srv any, stream grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
 		return handler(srv, finiteReceiptGate{ServerStream: stream, block: blockReceipt, entered: f.receiptBlocked, once: &gateOnce, heartbeat: f.heartbeat})
 	}))
 	management.RegisterManagementServiceServer(server, receiver)
@@ -142,6 +150,7 @@ func newFiniteHunterFixture(t *testing.T, corrupt, blockReceipt bool, filter *ma
 	require.NoError(t, packetspool.Initialize(spool))
 	f.config = Config{OfflineFiles: []string{path}, HunterID: "edge", Processors: []failover.Endpoint{{Address: listener.Addr().String()}}, Failover: failover.Config{AttemptTimeout: time.Second, RetryInitial: 10 * time.Millisecond, RetryMax: 20 * time.Millisecond}, BufferSize: 8, BatchSize: 100, BatchTimeout: time.Hour, TLSEnabled: true, TLSCAFile: certificate, TLSCertFile: certificate, TLSKeyFile: key, NoFilterPolicy: "allow", Packets: delivery}
 	f.config.SendTimeout = statusOptions.sendTimeout
+	f.config.OfflinePasses = statusOptions.passes
 	f.hunter, err = New(f.config)
 	require.NoError(t, err)
 	f.heartbeat.settled = f.hunter.finiteCaptureCompleted.Load

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/hunter"
 	"github.com/endorses/lippycat/internal/pkg/protocolcatalog"
 	"github.com/stretchr/testify/require"
@@ -130,3 +131,28 @@ func TestHunterRuntimeAcceptsSuccessfulOwnerReturnWithoutSignal(t *testing.T) {
 		t.Fatal("runtime ignored a successful owner return")
 	}
 }
+
+func TestHunterRuntimeCapturePassCleanupWaitsForRunAndPreservesCleanupError(t *testing.T) {
+	cleanupErr := errors.New("native owner cleanup failed")
+	started, returned := false, false
+	closed := 0
+	err := runHunterRuntime(hunter.Config{ProcessorAddr: "processor:55555", HunterID: "native-pass-runtime"}, protocolcatalog.MustLookup("email"), hunterRuntimeHooks{
+		capturePass: func(context.Context, *hunter.Hunter) (hunter.CaptureProtocolPass, error) {
+			return hunter.CaptureProtocolPass{Processor: &runtimeNativeProcessor{}, Start: func() { started = true }, Close: func() error {
+				require.True(t, returned, "native cleanup must follow joined Start")
+				closed++
+				if closed == 1 {
+					return cleanupErr
+				}
+				return nil
+			}}, nil
+		},
+		start: func(context.Context, *hunter.Hunter) error { require.True(t, started); returned = true; return nil },
+	})
+	require.ErrorIs(t, err, cleanupErr)
+	require.Equal(t, 2, closed, "Hunter.Close retries the previously failed native cleanup")
+}
+
+type runtimeNativeProcessor struct{}
+
+func (*runtimeNativeProcessor) ProcessPacket(capture.PacketInfo) bool { return false }

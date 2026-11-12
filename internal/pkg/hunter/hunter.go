@@ -98,6 +98,7 @@ type Config struct {
 	Interfaces             []string
 	OfflinePace            bool
 	OfflineFiles           []string // Internal finite argument-order source; mutually exclusive with live capture.
+	OfflinePasses          *uint32  // Internal finite pass count; nil selects one pass.
 	Snaplen                int      // Zero selects the live backend default; explicit values are bytes.
 	Promiscuous            *bool
 	ReadTimeoutMS          *int // Optional requested libpcap read timeout in milliseconds; zero selects 200.
@@ -167,6 +168,7 @@ type Hunter struct {
 	packetDelivery           *packetforwarding.DeliveryCounters
 	packetReceiptVerifier    *packetreceipt.Verifier
 	packetProducer           *forwarding.Manager
+	packetProducerMu         sync.RWMutex
 	eventAnalysisStarted     atomic.Bool // initial event policy has no analysis consumer before accepted event mode
 	packetPacer              *pacing.Limiter
 	radiusProcessor          *radius.CaptureProcessor // capture-lifetime owner; transports borrow it
@@ -189,6 +191,7 @@ type Hunter struct {
 
 	// Custom packet processing
 	packetProcessor      forwarding.PacketProcessor // Optional custom processor for VoIP buffering, etc.
+	captureProtocols     captureProtocolPassState
 	ownedHTTPProcessor   *httpcapture.HTTPPacketProcessor
 	httpEventSelector    *httpEventSelector
 	dnsEventSelector     *dnsEventSelector
@@ -217,9 +220,8 @@ type Hunter struct {
 	eventLossSource        *events.Dispatcher
 	eventLossCount         uint64
 	eventLastBatch         uint64
-	eventProductionDone    chan struct{}
-	eventProductionOnce    sync.Once
-	eventProductionErr     error
+	eventPass              *finiteEventPass
+	eventPassMu            sync.Mutex
 }
 
 // New creates a new hunter instance
@@ -530,6 +532,7 @@ func (h *Hunter) Start(ctx context.Context) (runErr error) {
 	defer h.cancel()
 	defer h.closeForwardingPayloads()
 	defer h.closeReliablePackets()
+	defer func() { runErr = errors.Join(runErr, h.CloseCaptureProtocolPass()) }()
 	defer h.closeOwnedHTTPProcessor()
 	defer h.closeRADIUSCapture()
 	if h.mediaRules != nil {
@@ -558,7 +561,9 @@ func (h *Hunter) Start(ctx context.Context) (runErr error) {
 	}
 	if h.config.ForwardMode == "events" {
 		if h.captureManager.IsOffline() {
-			h.eventProductionDone = make(chan struct{})
+			if err := h.prepareFiniteEventPass(); err != nil {
+				return h.startError(err)
+			}
 		}
 		if err := h.initializeEventForwarding(); err != nil {
 			return h.startError(err)
@@ -678,6 +683,9 @@ func (h *Hunter) Start(ctx context.Context) (runErr error) {
 		h.cancel()
 		h.quiesceControlSources(ctx, controlCancel, &controlWG)
 		h.wg.Wait()
+		// A prepared native pass can have workers even if its next source
+		// fails preflight before any packet consumer is launched.
+		runErr = errors.Join(runErr, h.CloseCaptureProtocolPass())
 		// A timed Stop must never permit stores to close while a capture
 		// owner remains alive. Join only after connection callbacks finish,
 		// since policy callbacks can themselves hold the capture lifecycle lock.
@@ -1175,7 +1183,7 @@ func (h *Hunter) newEventForwarder(spool *eventspool.Spool, sessionID string) (*
 
 func (h *Hunter) analyzeEvents() {
 	if h.IsOfflineCapture() {
-		defer h.finishFiniteEventProduction()
+		defer h.finiteEventConsumerFinisher()()
 	}
 	h.eventAnalysisStarted.Store(true)
 	for {
@@ -1280,8 +1288,8 @@ func (h *Hunter) ApplyInitialCaptureSnapshot(encoded []byte, noConsumer, consume
 		}
 		return producer.ApplyCapturePolicy(encoded, consumerDrained)
 	}
-	if h.packetProducer != nil {
-		return apply(h.ctx, h.packetProducer)
+	if producer := h.reliablePacketProducer(); producer != nil {
+		return apply(h.ctx, producer)
 	}
 	if h.connectionManager != nil {
 		_, err := h.connectionManager.WithForwardingManager(apply)
@@ -1450,8 +1458,8 @@ func (h *Hunter) drainRawPolicySource(parent context.Context) error {
 // withPolicyProducer snapshots one route owner for the entire operation. A
 // retired callback cannot select or mutate the producer of a successor route.
 func (h *Hunter) withPolicyProducer(operation func(context.Context, *forwarding.Manager) error, unstarted func() error) error {
-	if h.packetProducer != nil {
-		return operation(h.ctx, h.packetProducer)
+	if producer := h.reliablePacketProducer(); producer != nil {
+		return operation(h.ctx, producer)
 	}
 	if h.connectionManager != nil {
 		_, err := h.connectionManager.WithForwardingManager(func(ctx context.Context, producer *forwarding.Manager) error {
@@ -1637,11 +1645,11 @@ func (h *Hunter) ForwardPacketInfoWithSelectionChecks(info capture.PacketInfo, m
 		return fmt.Errorf("cannot forward nil packet")
 	}
 
-	if h.connectionManager == nil && h.packetProducer == nil {
+	if h.connectionManager == nil && h.reliablePacketProducer() == nil {
 		return fmt.Errorf("connection manager not initialized")
 	}
 
-	forwardingManager := h.packetProducer
+	forwardingManager := h.reliablePacketProducer()
 	if forwardingManager == nil {
 		forwardingManager = h.connectionManager.GetForwardingManager()
 	}
@@ -1705,7 +1713,7 @@ func (h *Hunter) GetStatsValues() (captured, matched, forwarded, dropped, buffer
 // WithObservedCaptureBoundary retains the capture generation across asynchronous
 // protocol parsing before it can mutate sticky selection or media associations.
 func (h *Hunter) WithObservedCaptureBoundary(generation uint64, apply func() bool) bool {
-	producer := h.packetProducer
+	producer := h.reliablePacketProducer()
 	if producer == nil && h.connectionManager != nil {
 		producer = h.connectionManager.GetForwardingManager()
 	}

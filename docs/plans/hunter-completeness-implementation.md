@@ -945,6 +945,7 @@ Primary modules: [hunter source manager](../../internal/pkg/hunter/capture/manag
 - [x] Validate classic PCAP fractional timestamp ranges, checked PCAPNG tick/offset conversion and nonzero interface snaplen before accepting records; preserve valid wide seconds/nanoseconds timestamps and prior streaming records on later input failure. File snaplen must not trigger whole-file allocation.
 - [ ] Preserve file argument/section/interface/record identity and original timestamps. Mark timestamp-less records synthetic using the current high-water time or zero before the first timed record.
 - [x] Prepare a closed internal offline-provenance codec with exact timestamp availability and explicit original/representative-derived semantics; retain legacy encoding and refuse sidecars at unsupported network, queue and durable recovery boundaries before processing, acknowledgment or retirement.
+- [x] Add explicit sticky internal sender-spool and receiver-custody format preparation before any offline sidecar publication; preserve legacy stores, custody identity and signatures, enforce closed preallocation validation, and qualify uncertain writes, restart and downgrade refusal without advertising external support.
 - [x] Synthesize effective timestamps for explicitly timestamp-less source-order PCAPNG records from the shared pass high-water, while retaining physical missing timestamps and explicit provenance; cover both byte orders, backward timed records, argument boundaries and fresh-pass reset.
 - [x] Wire actual hunter/tap application detectors and edge DNS analyzers to capture-owned live/replay clocks; carry ordered BPF-excluded progress and final EOF high-water, including event-only capture and synthetic-zero/pre-year-1 cases, without advancing authorization time.
 - [ ] Apply high-water expiry before each valid record; backward timestamps cannot revive state. New passes revalidate inputs, get new capture epochs and reset fragments/TCP/detector/promotions/media/SMS/mail analysis without renewing authorization.
@@ -10574,3 +10575,66 @@ reviews cover packetwire/stream bounds and adapter identity/authority behavior.
 Supported role and LI partitions compile and vet; CUDA link execution remains
 unavailable on this builder. No manual content, dependencies, configuration
 defaults or unrelated event-schema drafts change.
+
+### Internal durable provenance preparation
+
+Sender retention and receiver custody now expose explicit internal format
+preparation. A separate checkpoint transaction permanently selects the supported
+sidecar version before sidecar bytes can be published. Sender checkpoint v3
+retains the immutable initialization anchor and any rotated session/epoch;
+receiver checkpoint v2 retains existing session history and receipts. Preparation
+does not require an empty store or rotate capture identity. Legacy stores remain
+at their existing formats until explicitly prepared. Version zero is a no-op
+only for an unprepared store; a prepared owner cannot downgrade.
+
+Preparation reports the existing NotCommitted, Uncertain and Committed outcomes.
+An uncertain owner remains frozen until reopen, which validates whichever
+checkpoint actually reached durable storage. A committed error retains the
+prepared state and same-version retry is idempotent. Subsequent rotation, ACK,
+processing, loss and retirement operations preserve the selected format even
+after all payloads drain. Prior strict checkpoint decoders refuse the new format
+before replay or collection, including sidecar orphan recovery after a crash.
+
+Prepared owners validate closed sidecar framing before protobuf allocation and
+exact packet facts after their existing decode bounds. The shared raw validator
+walks a fixed, nonrecursive schema, rejects duplicate singular fields, unknown
+sidecar fields, wrong wire types, noncanonical encodings and scalar overflow,
+and allocates no payload or sidecar. It adds no new operational size, depth or
+message-count limit. Existing custody byte/message/depth constraints and signed
+wire validation remain active. Invalid prepared records preserve their evidence;
+legacy profile-zero admission and recovery guards remain in force.
+
+An internal integration fixture carries native file facts through sender
+retention, sender restart, receiver custody, receiver restart and pending replay.
+It preserves wide dates, known Unix/Go zero, missing physical time, synthetic
+effective time, observation high-water, file argument/section/interface/record
+identity and the original file epoch independently of the transport epoch.
+Receipt digests remain identical; ordinary decoding still refuses these packets.
+Selective sender ACK and receiver processing release payload ownership while
+retaining the prepared format. This adds no production caller, capability
+advertisement, flag or external admission path.
+
+Sender admission checks closed metadata before cleanup, then applies packet
+recipes only after both the original and identity-assigned encoded product fit
+the configured record limit. Oversized records retain the established exact-loss
+accounting without payload decoding. Tests cover both size boundaries, fitting
+malformed payloads and oversized malformed metadata. Existing duplicate-receipt
+tests now compare protobuf contents with `proto.Equal`, avoiding reflection-cache
+state differences exposed by the added read validation; receipt behavior is
+unchanged.
+
+Full sender-spool races pass three runs (1.327 s), receiver-custody races pass
+three runs (2.187 s), and the additional uncertain-old checkpoint recovery races
+pass three runs in private/encrypted modes (1.038 s). Packetwire races pass three
+runs (1.124 s); final structural/header tests retain large borrowed inputs and
+input immutability checks, without allocation-count performance gates. The
+sender/custody restart integration races pass three runs (1.088 s), and full
+packet-forwarding control races pass three runs (2.555 s). Independent reviews
+cover both storage owners; broad external provenance/output rows remain
+open.
+
+Required `make test`, `make build-matrix` and `make verify-no-li` pass for the
+final code with the existing unrelated-schema overlay. Supported role and LI
+partitions compile and vet; CUDA link execution remains unavailable. No manual
+content, dependencies, configuration defaults or unrelated event-schema drafts
+change.

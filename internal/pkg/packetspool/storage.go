@@ -18,7 +18,6 @@ import (
 	"time"
 
 	data "github.com/endorses/lippycat/api/gen/data"
-	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/securestore"
 	"github.com/endorses/lippycat/internal/pkg/signedwire"
 	"google.golang.org/protobuf/proto"
@@ -186,7 +185,7 @@ func Open(config Config) (_ *Spool, result error) {
 		if err != nil {
 			return fmt.Errorf("read orphan packet spool record: %w", err)
 		}
-		if err := packetwire.RejectOfflineProvenanceBatchWire(payload); err != nil {
+		if err := s.validateOfflineWire(payload); err != nil {
 			return fmt.Errorf("unsupported orphan packet spool profile: %w", err)
 		}
 		batch := new(data.PacketBatch)
@@ -195,6 +194,9 @@ func Open(config Config) (_ *Spool, result error) {
 		}
 		if err := proto.Unmarshal(payload, batch); err != nil {
 			return fmt.Errorf("decode orphan packet spool record: %w", err)
+		}
+		if err := s.validateOfflineBatch(batch); err != nil {
+			return err
 		}
 		sequence, _ := parseRecordName(name)
 		if batch.HunterId != id.SourceID || batch.ProducerSessionId != id.SessionID || batch.CaptureEpoch != id.CaptureEpoch || batch.Sequence != sequence {
@@ -372,7 +374,7 @@ func (s *Spool) readBatch(r record) (*data.PacketBatch, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := packetwire.RejectOfflineProvenanceBatchWire(payload); err != nil {
+	if err := s.validateOfflineWire(payload); err != nil {
 		return nil, fmt.Errorf("unsupported packet spool profile: %w", err)
 	}
 	batch := new(data.PacketBatch)
@@ -381,6 +383,9 @@ func (s *Spool) readBatch(r record) (*data.PacketBatch, error) {
 	}
 	if err := proto.Unmarshal(payload, batch); err != nil {
 		return nil, fmt.Errorf("decode packet spool record: %w", err)
+	}
+	if err := s.validateOfflineBatch(batch); err != nil {
+		return nil, err
 	}
 	id := s.state.Identity
 	if batch.Sequence != r.Sequence || batch.HunterId != id.SourceID || batch.ProducerSessionId != id.SessionID || batch.CaptureEpoch != id.CaptureEpoch {

@@ -186,6 +186,7 @@ type record struct {
 	Digest   string
 }
 type state struct {
+	OfflineProvenanceVersion                 uint32 `json:",omitempty"`
 	Version                                  uint32
 	Identity                                 Identity
 	LastSequence, AckedSequence, LossVersion uint64

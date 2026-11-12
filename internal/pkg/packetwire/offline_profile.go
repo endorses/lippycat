@@ -1,0 +1,258 @@
+package packetwire
+
+import (
+	"errors"
+	"fmt"
+	"math"
+	"unicode/utf8"
+
+	"github.com/endorses/lippycat/api/gen/data"
+	"google.golang.org/protobuf/encoding/protowire"
+)
+
+// ValidateOfflineProvenanceBatchWire performs only structural preflight for an
+// explicitly selected internal storage profile. It borrows raw and does not
+// decode packets or allocate sidecars. Callers must apply their existing record,
+// field and decode bounds before unmarshalling, then call
+// ValidateOfflineProvenanceBatch for semantic validation. This does not authorize
+// external admission or replace the default provenance refusal.
+func ValidateOfflineProvenanceBatchWire(raw []byte, version uint32) error {
+	switch version {
+	case 0:
+		return RejectOfflineProvenanceBatchWire(raw)
+	case OfflineProvenanceVersion:
+		return scanOfflineProfile(raw, offlineBatchSchema)
+	default:
+		return fmt.Errorf("unsupported offline provenance profile %d", version)
+	}
+}
+
+// ValidateOfflineProvenanceBatch validates decoded facts after the storage owner
+// has checked raw framing and its existing admission/decode bounds. Unknown raw
+// packet/sidecar fields cannot hide facts from the typed representation.
+func ValidateOfflineProvenanceBatch(batch *data.PacketBatch, version uint32) error {
+	if err := ValidateOfflineProvenanceBatchHeaders(batch, version); err != nil {
+		return err
+	}
+	if version != OfflineProvenanceVersion || batch == nil {
+		return nil
+	}
+	for i, packet := range batch.Packets {
+		if packet != nil && packet.OfflineProvenance != nil {
+			if _, err := ValidateOfflinePacketProvenance(packet); err != nil {
+				return fmt.Errorf("packet %d: %w", i, err)
+			}
+		}
+	}
+	return nil
+}
+
+// ValidateOfflineProvenanceBatchHeaders checks closed metadata and physical
+// header agreement without decoding packet bytes or applying a view recipe.
+// Storage owners can use this before cleanup and encoded-size admission, then
+// perform full ValidateOfflineProvenanceBatch only within their existing limit.
+// Recipe schema validation is bounded by the existing packet-view step limit;
+// payload-dependent recipe validation remains in the full validator.
+func ValidateOfflineProvenanceBatchHeaders(batch *data.PacketBatch, version uint32) error {
+	switch version {
+	case 0:
+		return RejectOfflineProvenanceBatch(batch)
+	case OfflineProvenanceVersion:
+	default:
+		return fmt.Errorf("unsupported offline provenance profile %d", version)
+	}
+	if batch == nil {
+		return nil
+	}
+	if err := rejectOfflineProfileShadow(batch.ProtoReflect().GetUnknown(), 4); err != nil {
+		return err
+	}
+	for i, packet := range batch.Packets {
+		if packet == nil {
+			continue
+		}
+		if err := rejectOfflineProfileShadow(packet.ProtoReflect().GetUnknown(), OfflineProvenanceFieldNumber); err != nil {
+			return fmt.Errorf("packet %d: %w", i, err)
+		}
+		if packet.OfflineProvenance != nil {
+			if _, err := validateOfflinePacketHeader(packet); err != nil {
+				return fmt.Errorf("packet %d: %w", i, err)
+			}
+			if packet.PacketViewRecipe != nil {
+				if _, err := RecipeFromProto(packet.PacketViewRecipe); err != nil {
+					return fmt.Errorf("packet %d recipe: %w", i, err)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+type offlineProfileSchema uint8
+
+const (
+	offlineBatchSchema offlineProfileSchema = iota
+	offlinePacketSchema
+	offlineSidecarSchema
+	offlineContextSchema
+	offlineInfoSchema
+	offlineTimeSchema
+)
+
+type offlineProfileKind uint8
+
+const (
+	offlineUint32 offlineProfileKind = iota
+	offlineUint64
+	offlineInt64
+	offlineBool
+	offlineString
+	offlineMessage
+)
+
+// The closed message graph has fixed depth: sidecar -> capture info -> time.
+// No recursive or caller-selected schema is traversed.
+func offlineProfileField(schema offlineProfileSchema, number protowire.Number) (offlineProfileKind, offlineProfileSchema, bool) {
+	switch schema {
+	case offlineBatchSchema:
+		return offlineMessage, offlinePacketSchema, number == 4
+	case offlinePacketSchema:
+		return offlineMessage, offlineSidecarSchema, number == OfflineProvenanceFieldNumber
+	case offlineSidecarSchema:
+		switch number {
+		case 1, 3, 9, 11, 14:
+			return offlineUint32, 0, true
+		case 4, 5:
+			return offlineUint64, 0, true
+		case 2, 6:
+			return offlineString, 0, true
+		case 7:
+			return offlineMessage, offlineContextSchema, true
+		case 8, 10:
+			return offlineMessage, offlineInfoSchema, true
+		case 12:
+			return offlineMessage, offlineTimeSchema, true
+		case 13:
+			return offlineBool, 0, true
+		}
+	case offlineContextSchema:
+		switch {
+		case number >= 1 && number <= 8:
+			return offlineUint32, 0, true
+		case number == 9:
+			return offlineInt64, 0, true
+		case number == 10:
+			return offlineBool, 0, true
+		}
+	case offlineInfoSchema:
+		if number == 1 {
+			return offlineMessage, offlineTimeSchema, true
+		}
+		if number >= 2 && number <= 4 {
+			return offlineUint32, 0, true
+		}
+	case offlineTimeSchema:
+		if number == 1 {
+			return offlineInt64, 0, true
+		}
+		if number == 2 {
+			return offlineUint32, 0, true
+		}
+	}
+	return 0, 0, false
+}
+
+func scanOfflineProfile(raw []byte, schema offlineProfileSchema) error {
+	closed := schema >= offlineSidecarSchema
+	var seen uint32
+	for len(raw) != 0 {
+		number, wireKind, n := protowire.ConsumeTag(raw)
+		if n < 0 || number < 1 || number > protowire.MaxValidNumber {
+			return errors.New("invalid offline profile wire tag")
+		}
+		raw = raw[n:]
+		if wireKind == protowire.StartGroupType || wireKind == protowire.EndGroupType {
+			return errors.New("unsupported offline profile wire group")
+		}
+		kind, child, known := offlineProfileField(schema, number)
+		if !known {
+			if closed {
+				return errors.New("unknown offline profile sidecar field")
+			}
+			n = protowire.ConsumeFieldValue(number, wireKind, raw)
+			if n < 0 {
+				return errors.New("invalid offline profile wire value")
+			}
+			raw = raw[n:]
+			continue
+		}
+		if n != protowire.SizeVarint(uint64(number)<<3|uint64(wireKind)) {
+			return errors.New("noncanonical offline profile wire tag")
+		}
+		// Batch packets are repeated. Every sidecar and every field within its
+		// fixed message graph is singular, including explicitly encoded zeroes.
+		if schema != offlineBatchSchema {
+			bit := uint32(1) << uint32(number)
+			if seen&bit != 0 {
+				return errors.New("duplicate offline profile field")
+			}
+			seen |= bit
+		}
+		if kind == offlineMessage || kind == offlineString {
+			if wireKind != protowire.BytesType {
+				return errors.New("invalid offline profile bytes wire kind")
+			}
+			value, size := protowire.ConsumeBytes(raw)
+			if size < 0 {
+				return errors.New("invalid offline profile message length")
+			}
+			if size-len(value) != protowire.SizeVarint(uint64(len(value))) {
+				return errors.New("noncanonical offline profile message length")
+			}
+			if kind == offlineString && !utf8.Valid(value) {
+				return errors.New("invalid offline profile string")
+			}
+			if kind == offlineMessage {
+				if err := scanOfflineProfile(value, child); err != nil {
+					return err
+				}
+			}
+			raw = raw[size:]
+			continue
+		}
+		if wireKind != protowire.VarintType {
+			return errors.New("invalid offline profile scalar wire kind")
+		}
+		value, size := protowire.ConsumeVarint(raw)
+		if size < 0 || size != protowire.SizeVarint(value) {
+			return errors.New("invalid or noncanonical offline profile scalar")
+		}
+		if kind == offlineUint32 && value > math.MaxUint32 || kind == offlineBool && value > 1 {
+			return errors.New("offline profile scalar overflow")
+		}
+		raw = raw[size:]
+	}
+	return nil
+}
+
+func rejectOfflineProfileShadow(raw []byte, shadow protowire.Number) error {
+	for len(raw) != 0 {
+		number, kind, n := protowire.ConsumeTag(raw)
+		if n < 0 || number < 1 || number > protowire.MaxValidNumber {
+			return errors.New("invalid offline profile unknown wire tag")
+		}
+		if number == shadow {
+			return errors.New("unknown wire field shadows offline profile facts")
+		}
+		if kind == protowire.StartGroupType || kind == protowire.EndGroupType {
+			return errors.New("unsupported offline profile unknown wire group")
+		}
+		raw = raw[n:]
+		n = protowire.ConsumeFieldValue(number, kind, raw)
+		if n < 0 {
+			return errors.New("invalid offline profile unknown wire value")
+		}
+		raw = raw[n:]
+	}
+	return nil
+}

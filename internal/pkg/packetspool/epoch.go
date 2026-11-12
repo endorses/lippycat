@@ -14,8 +14,21 @@ import (
 // validCheckpointIdentity accepts legacy checkpoints without migration. A v2
 // checkpoint is the single publication point for an epoch change: the immutable
 // initialization anchor must still match the separately protected identity file.
+// Version 3 adds the sticky provenance profile without requiring epoch rotation.
 func (s *Spool) validCheckpointIdentity(next state) bool {
 	if !s.matches(next.Identity) {
+		return false
+	}
+	if next.Version == 3 {
+		if next.OfflineProvenanceVersion != 1 {
+			return false
+		}
+		if next.EpochGeneration == 0 {
+			return next.Identity == s.originIdentity && next.OriginIdentity == nil
+		}
+		return next.OriginIdentity != nil && *next.OriginIdentity == s.originIdentity && next.Identity.SessionID != s.originIdentity.SessionID
+	}
+	if next.OfflineProvenanceVersion != 0 {
 		return false
 	}
 	switch next.Version {
@@ -39,7 +52,8 @@ func (s *Spool) validCheckpointIdentity(next state) bool {
 // pins this store and forbids rotation to a different epoch.
 //
 // Version 2 is published by one atomic checkpoint replacement; identity.packetspool
-// remains the immutable bootstrap anchor. Legacy stores remain v1 until rotation.
+// remains the immutable bootstrap anchor. Legacy stores remain v1 until rotation;
+// prepared stores retain their v3 provenance fence through every rotation.
 // Old binaries reject v2. An uncertain result freezes mutation until reopen;
 // recovery observes exactly the old or new checkpoint, never a mixed identity.
 // A committed error may already expose the new Identity; OutcomeOf reports it.
@@ -71,7 +85,7 @@ func (s *Spool) RotateCaptureEpoch(ctx context.Context, newEpoch string) error {
 		return ErrIdentity
 	}
 	if newEpoch == s.state.Identity.CaptureEpoch {
-		if s.state.Version == 2 && s.state.LastSequence == 0 {
+		if s.state.EpochGeneration > 0 && s.state.LastSequence == 0 {
 			return nil
 		}
 		return ErrIdentity
@@ -88,6 +102,9 @@ func (s *Spool) RotateCaptureEpoch(ctx context.Context, newEpoch string) error {
 		return errors.New("packet spool producer session collision")
 	}
 	next := state{Version: 2, Identity: s.state.Identity, LossVersion: s.state.LossVersion, EpochGeneration: s.state.EpochGeneration + 1}
+	if s.state.OfflineProvenanceVersion != 0 {
+		next.Version, next.OfflineProvenanceVersion = 3, s.state.OfflineProvenanceVersion
+	}
 	anchor := s.originIdentity
 	next.OriginIdentity = &anchor
 	next.Identity.SessionID, next.Identity.CaptureEpoch = session, newEpoch

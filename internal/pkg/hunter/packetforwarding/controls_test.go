@@ -136,7 +136,7 @@ func TestRawPresenceVariantsAndWholeEnvelopeValidation(t *testing.T) {
 	_, err = s.Recv()
 	require.NoError(t, err)
 	require.Equal(t, committed, spool.Status())
-	require.Equal(t, later[0], s.expected)
+	require.True(t, proto.Equal(later[0], s.expected), "duplicate receipt must preserve the outstanding packet contents")
 	require.Equal(t, batch.Sequence, s.acked)
 	// Invalid controls remain invalid even when the receipt is already known.
 	wire.control.Control = &data.StreamControl{FlowControl: data.FlowControl(99)}

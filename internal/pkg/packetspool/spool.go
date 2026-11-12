@@ -11,7 +11,6 @@ import (
 	"time"
 
 	data "github.com/endorses/lippycat/api/gen/data"
-	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/securestore"
 	"google.golang.org/protobuf/proto"
 )
@@ -168,8 +167,21 @@ func (s *Spool) Enqueue(batch *data.PacketBatch) (Result, error) {
 	if err := s.available(); err != nil {
 		return Result{}, err
 	}
-	if err := packetwire.RejectOfflineProvenanceBatch(batch); err != nil {
+	if err := s.validateOfflineHeaders(batch); err != nil {
 		return Result{}, err
+	}
+	// Preserve exact oversized-record loss accounting without decoding payloads
+	// that cannot fit. Identity assignment can itself cross the existing bound.
+	var prepared *data.PacketBatch
+	if s.state.OfflineProvenanceVersion != 0 && batch != nil && uint64(proto.Size(batch)) <= s.config.MaxRecordBytes {
+		prepared = proto.Clone(batch).(*data.PacketBatch)
+		id := s.state.Identity
+		prepared.HunterId, prepared.ProducerSessionId, prepared.CaptureEpoch, prepared.Sequence = id.SourceID, id.SessionID, id.CaptureEpoch, s.state.LastSequence+1
+		if uint64(proto.Size(prepared)) <= s.config.MaxRecordBytes {
+			if err := s.validateOfflineBatch(prepared); err != nil {
+				return Result{}, err
+			}
+		}
 	}
 	if err := s.cleanup(); err != nil {
 		return Result{}, err
@@ -199,7 +211,10 @@ func (s *Spool) Enqueue(batch *data.PacketBatch) (Result, error) {
 	if uint64(proto.Size(batch)) > s.config.MaxRecordBytes {
 		result.Dropped = true
 	} else {
-		result.Batch = proto.Clone(batch).(*data.PacketBatch)
+		result.Batch = prepared
+		if result.Batch == nil {
+			result.Batch = proto.Clone(batch).(*data.PacketBatch)
+		}
 		result.Batch.HunterId, result.Batch.ProducerSessionId, result.Batch.CaptureEpoch, result.Batch.Sequence = id.SourceID, id.SessionID, id.CaptureEpoch, next.LastSequence
 		if uint64(proto.Size(result.Batch)) > s.config.MaxRecordBytes {
 			result.Dropped = true

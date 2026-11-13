@@ -2,8 +2,10 @@ package processor
 
 import (
 	"bytes"
+	"fmt"
 	"strings"
 
+	"github.com/endorses/lippycat/internal/pkg/callregistry"
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/captureadapter"
@@ -73,7 +75,12 @@ func (p *Processor) detectSIPWithEnvelope(packet gopacket.Packet, udp *layers.UD
 	analysis := p.sipFlow.Analyze(sipflow.Message{
 		Payload: payload, Envelope: envelope, ParseOptions: opts,
 		FilterConfigured: filterEvaluated, DirectMatch: filterMatched,
-		Validate: func(event sharedsip.Event) error { return validateCallID(event.CallID) },
+		Validate: func(event sharedsip.Event) error {
+			if !p.LocalSIPAllowed(event, envelope) {
+				return fmt.Errorf("SIP message lacks mandatory local qualification")
+			}
+			return validateCallID(event.CallID)
+		},
 	})
 	defer func() { analysis.Discard() }()
 	retained := analysis.TakeRetention()
@@ -96,35 +103,39 @@ func (p *Processor) detectSIPWithEnvelope(packet gopacket.Packet, udp *layers.UD
 	}
 	callID := analysis.SIP.CallID
 	key := p.callKey(callID, scope)
-	if filterMatched && proof != nil {
-		p.mu.Lock()
-		if state := p.calls[key]; state != nil {
-			state.selectionProof = capturepolicy.MergeCurrentProofs(p.appFilter.(capturepolicy.SelectionProofMatcher), state.selectionProof, proof)
-		}
-		p.mu.Unlock()
-	}
 	attachment, ok := analysis.Attachment.(processorSIPAttachment)
 	if !ok {
 		return nil
 	}
-	if completeTerminal && isTerminalDialogResponse(attachment.metadata) {
+	if filterMatched && proof != nil && attachment.lifetime != (callregistry.Lifetime{}) {
+		p.mu.Lock()
+		if state := p.calls[key]; state != nil {
+			current, ok := p.registry.Call(key)
+			if ok && current.Lifetime == attachment.lifetime {
+				state.selectionProof = capturepolicy.MergeCurrentProofs(p.appFilter.(capturepolicy.SelectionProofMatcher), state.selectionProof, proof)
+			}
+		}
+		p.mu.Unlock()
+	}
+	if completeTerminal && attachment.lifetime != (callregistry.Lifetime{}) && isTerminalDialogResponse(attachment.metadata) {
 		p.CompleteCallScopeLifetime(callID, scope, attachment.lifetime)
 	}
 
 	transferred = true
 	return &ProcessResult{
-		retention:       retained,
-		IsVoIP:          true,
-		PacketType:      PacketTypeSIP,
-		CallID:          callID,
-		CorrelationKey:  scope,
-		CallLifetime:    attachment.lifetime,
-		CallIDs:         []string{callID},
-		Metadata:        attachment.pbMetadata,
-		CallMetadata:    attachment.metadata,
-		FilterEvaluated: filterEvaluated,
-		FilterMatched:   filterMatched,
-		FilterIDs:       filterIDs,
+		retention:        retained,
+		IsVoIP:           true,
+		LocalSIPSelected: true,
+		PacketType:       PacketTypeSIP,
+		CallID:           callID,
+		CorrelationKey:   scope,
+		CallLifetime:     attachment.lifetime,
+		CallIDs:          []string{callID},
+		Metadata:         attachment.pbMetadata,
+		CallMetadata:     attachment.metadata,
+		FilterEvaluated:  filterEvaluated,
+		FilterMatched:    filterMatched,
+		FilterIDs:        filterIDs,
 	}
 }
 

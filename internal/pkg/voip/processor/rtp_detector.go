@@ -62,7 +62,8 @@ func (p *Processor) detectRTPInEnvelope(packet gopacket.Packet, udp *layers.UDP,
 		key = callID
 	}
 	var callIDs []string
-	if resolution.Status == callregistry.MediaResolved {
+	qualified := resolution.Status == callregistry.MediaResolved && p.locallyQualifiedKey(key)
+	if resolution.Status == callregistry.MediaResolved && qualified {
 		if !packet.Metadata().Timestamp.IsZero() || len(nativeReplay) > 0 && nativeReplay[0] {
 			p.touchCalls([]string{key}, packet.Metadata().Timestamp)
 		} else {
@@ -83,14 +84,15 @@ func (p *Processor) detectRTPInEnvelope(packet gopacket.Packet, udp *layers.UDP,
 	}
 
 	return &ProcessResult{
-		IsVoIP:          true,
-		PacketType:      PacketTypeRTP,
-		CallID:          callID,
-		CorrelationKey:  scope,
-		CallLifetime:    resolution.Lifetime,
-		CallIDs:         callIDs,
-		MediaResolution: resolution,
-		Metadata:        pbMetadata,
+		IsVoIP:           true,
+		LocalSIPSelected: qualified,
+		PacketType:       PacketTypeRTP,
+		CallID:           callID,
+		CorrelationKey:   scope,
+		CallLifetime:     resolution.Lifetime,
+		CallIDs:          callIDs,
+		MediaResolution:  resolution,
+		Metadata:         pbMetadata,
 	}
 }
 

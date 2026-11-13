@@ -25,6 +25,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/sipretention"
 	"github.com/endorses/lippycat/internal/pkg/voip/capturepolicy"
 	voipprocessor "github.com/endorses/lippycat/internal/pkg/voip/processor"
+	"github.com/endorses/lippycat/internal/pkg/voip/sipusers"
 	"github.com/google/gopacket"
 )
 
@@ -174,7 +175,10 @@ func (tapTerminalResponses) Completes(e sharedsip.Event) bool {
 	return e.ResponseCode >= 200 && (e.CSeqMethod == "BYE" || e.CSeqMethod == "CANCEL")
 }
 
-type tapRegistryAdapter struct{ registry tapCallRegistry }
+type tapRegistryAdapter struct {
+	registry tapCallRegistry
+	handler  *TapTCPHandler
+}
 
 func (a tapRegistryAdapter) Observe(r pipeline.SIPResult) (sipflow.RegistryObservation, error) {
 	if a.registry == nil || r.Packet == nil {
@@ -184,7 +188,8 @@ func (a tapRegistryAdapter) Observe(r pipeline.SIPResult) (sipflow.RegistryObser
 		ProcessReassembledSIPResultWithLifetime(pipeline.SIPResult) (*data.PacketMetadata, callregistry.Lifetime, error)
 	}); ok {
 		metadata, lifetime, err := scoped.ProcessReassembledSIPResultWithLifetime(r)
-		return sipflow.RegistryObservation{Attachment: tapAttachment{metadata: metadata, lifetime: lifetime}}, err
+		stateless := a.handler != nil && a.handler.localSIPSelector.Configured() && lifetime == (callregistry.Lifetime{})
+		return sipflow.RegistryObservation{Stateless: stateless, Attachment: tapAttachment{metadata: metadata, lifetime: lifetime}}, err
 	}
 	metadata, err := a.registry.ProcessReassembledSIPResult(r)
 	if err != nil {
@@ -202,12 +207,13 @@ type tapInjectionSink struct {
 }
 
 type tapAttachment struct {
-	remote   *tapRemoteReceipt
-	lifetime callregistry.Lifetime
-	metadata *data.PacketMetadata
-	terminal bool
-	complete func()
-	accepted chan struct{}
+	localSIPSelected bool
+	remote           *tapRemoteReceipt
+	lifetime         callregistry.Lifetime
+	metadata         *data.PacketMetadata
+	terminal         bool
+	complete         func()
+	accepted         chan struct{}
 }
 
 func (s tapInjectionSink) HandleSIP(ctx context.Context, in sipflow.SinkInput) pipeline.Result {
@@ -293,7 +299,7 @@ func (s tapInjectionSink) HandleSIP(ctx context.Context, in sipflow.SinkInput) p
 			})
 		}
 	}
-	injected := source.InjectedPacket{PacketInfo: captureadapter.ToPacketInfo(in.Result.Packet), Metadata: metadata, CallLifetime: attachment.lifetime, AfterProcess: callback, SIPRetentionOwner: in.Retention.Owner(), ReleaseSIPResult: func() { retained.Release(); metadataLease.Release() }}
+	injected := source.InjectedPacket{PacketInfo: captureadapter.ToPacketInfo(in.Result.Packet), Metadata: metadata, CallLifetime: attachment.lifetime, AfterProcess: callback, SIPRetentionOwner: in.Retention.Owner(), LocalSIPSelected: attachment.localSIPSelected, ReleaseSIPResult: func() { retained.Release(); metadataLease.Release() }}
 	select {
 	case s.ch <- injected:
 		transferred = true
@@ -339,6 +345,7 @@ func metadataFromSIPResult(r pipeline.SIPResult) *data.PacketMetadata {
 
 // TapTCPHandler adapts reassembled TCP messages to shared SIP orchestration.
 type TapTCPHandler struct {
+	localSIPSelector           *sipusers.Selector
 	liveCorrelationIsolation   bool
 	fileCorrelationIsolation   bool
 	fileCorrelationDomain      uint32
@@ -381,7 +388,7 @@ func (h *TapTCPHandler) ensureFlow() *sipflow.Orchestrator {
 	if h.flow != nil {
 		return h.flow
 	}
-	var registry sipflow.Registry = tapRegistryAdapter{h.registry}
+	var registry sipflow.Registry = tapRegistryAdapter{registry: h.registry, handler: h}
 	observer := h.metadataObserver
 	if h.capturePolicy.policies.Media == MediaProcessor {
 		registry = nil
@@ -391,7 +398,16 @@ func (h *TapTCPHandler) ensureFlow() *sipflow.Orchestrator {
 		h.selections = &tapSelections{m: make(map[string]struct{}), proofs: make(map[string]capturepolicy.FilterSelectionProof)}
 		h.selections.matcher, _ = h.appFilter.(capturepolicy.SelectionProofMatcher)
 	}
-	o, err := sipflow.New(sipflow.Config{SIPRetention: h.sipRetention, OnSIPRetentionError: h.onSIPRetentionError, MetadataObserver: observer, SelectionPolicy: callregistry.StickySelectionPolicy{}, SelectionStore: h.selections, SelectionKey: h.selectionKey, Registry: registry, Completion: tapTerminalResponses{}})
+	var selectionStore sipflow.SelectionStore = h.selections
+	if h.localSIPSelector.Configured() {
+		native, ok := h.registry.(interface{ SIPSelectionStore() sipflow.SelectionStore })
+		if !ok {
+			logger.Error("Local SIP selection requires native bounded selection ownership")
+			return nil
+		}
+		selectionStore = native.SIPSelectionStore()
+	}
+	o, err := sipflow.New(sipflow.Config{DeferSelectionUntilRegistry: h.localSIPSelector.Configured(), SIPRetention: h.sipRetention, OnSIPRetentionError: h.onSIPRetentionError, MetadataObserver: observer, SelectionPolicy: callregistry.StickySelectionPolicy{}, SelectionStore: selectionStore, SelectionKey: h.selectionKey, Registry: registry, Completion: tapTerminalResponses{}})
 	if err != nil {
 		logger.Error("Failed to create tap SIP orchestration", "error", err)
 		return nil
@@ -529,6 +545,9 @@ func (h *TapTCPHandler) handleSIPMessage(msg []byte, event *sharedsip.Event, id,
 			return containsUserInHeaders(event.Headers)
 		},
 		Validate: func(event sharedsip.Event) error {
+			if !h.localSIPAllowed(event, h.envelopeForPacket(pkt)) {
+				return fmt.Errorf("SIP message lacks mandatory local qualification")
+			}
 			if event.CallID != id {
 				return fmt.Errorf("reassembled Call-ID %q does not match framed Call-ID %q", event.CallID, id)
 			}
@@ -548,7 +567,7 @@ func (h *TapTCPHandler) dispatchSIP(o *sipflow.Orchestrator, r sipflow.ProcessRe
 		}
 		accepted := make(chan struct{})
 		var complete func()
-		if r.Terminal && h.registry != nil {
+		if r.Terminal && h.registry != nil && (!h.localSIPSelector.Configured() || attachment.lifetime != (callregistry.Lifetime{})) {
 			callID := r.SIP.CallID
 			scope, scopeErr := h.correlationKey(r.SIP.Packet)
 			if scopeErr != nil {
@@ -573,7 +592,7 @@ func (h *TapTCPHandler) dispatchSIP(o *sipflow.Orchestrator, r sipflow.ProcessRe
 				}
 			}
 		}
-		r.Attachment = tapAttachment{lifetime: attachment.lifetime, metadata: metadata, terminal: r.Terminal, complete: complete, accepted: accepted, remote: attachment.remote}
+		r.Attachment = tapAttachment{lifetime: attachment.lifetime, metadata: metadata, terminal: r.Terminal, complete: complete, accepted: accepted, remote: attachment.remote, localSIPSelected: true}
 		r = o.Dispatch(r)
 		if sinkResult, ok := r.Sinks["tap_processor"]; ok && sinkResult.Outcome == pipeline.OutcomeAccepted {
 			<-accepted
@@ -601,7 +620,7 @@ func (h *TapTCPHandler) matchWithProof(id string, packet gopacket.Packet) (bool,
 	}
 	if matcher, ok := h.appFilter.(capturepolicy.SelectionProofMatcher); ok {
 		matched, ids, proof := matcher.MatchPacketWithSelectionProof(packet)
-		if matched && h.selections != nil {
+		if matched && h.selections != nil && !h.localSIPSelector.Configured() {
 			if err := h.selections.mergeProof(h.sipRetention, id, matcher, proof); err != nil {
 				if h.onSIPRetentionError != nil {
 					h.onSIPRetentionError(err)
@@ -656,7 +675,8 @@ func (a tapRegistryAdapter) ObserveRetained(result pipeline.SIPResult, leases si
 		return sipflow.RegistryObservation{}, sipflow.ErrRetentionContract
 	}
 	metadata, lifetime, err := registry.ProcessReassembledSIPResultRetained(result, leases)
-	return sipflow.RegistryObservation{Attachment: tapAttachment{metadata: metadata, lifetime: lifetime}}, err
+	stateless := a.handler != nil && a.handler.localSIPSelector.Configured() && lifetime == (callregistry.Lifetime{})
+	return sipflow.RegistryObservation{Stateless: stateless, Attachment: tapAttachment{metadata: metadata, lifetime: lifetime}}, err
 }
 
 func (h *TapTCPHandler) SIPRetentionOwner() *sipretention.Owner { return h.sipRetention }
@@ -742,4 +762,27 @@ func (h *TapTCPHandler) SetLiveCorrelationIsolation(enabled bool) error {
 	}
 	h.liveCorrelationIsolation = enabled
 	return nil
+}
+
+// SetLocalSIPSelector installs an immutable mandatory selector before flow admission.
+func (h *TapTCPHandler) SetLocalSIPSelector(selector *sipusers.Selector) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.flow != nil {
+		return fmt.Errorf("local SIP selector must be installed before reassembly")
+	}
+	h.localSIPSelector = selector
+	return nil
+}
+
+func (h *TapTCPHandler) localSIPAllowed(event sharedsip.Event, envelope *pipeline.PacketEnvelope) bool {
+	if !h.localSIPSelector.Configured() {
+		return true
+	}
+	if registry, ok := h.registry.(interface {
+		LocalSIPAllowed(sharedsip.Event, *pipeline.PacketEnvelope) bool
+	}); ok {
+		return registry.LocalSIPAllowed(event, envelope)
+	}
+	return h.localSIPSelector.MatchHeaders(event.Headers)
 }

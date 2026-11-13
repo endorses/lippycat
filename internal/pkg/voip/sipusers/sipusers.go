@@ -45,7 +45,7 @@ func AddSipUserChecked(username string, newSipUser *SipUser) error {
 	if newSipUser == nil {
 		return fmt.Errorf("SIP user metadata is required")
 	}
-	normalizedUsername, err := normalizeConfiguredSipPattern(username)
+	parsed, err := parseConfiguredPattern(username)
 	if err != nil {
 		return err
 	}
@@ -56,15 +56,7 @@ func AddSipUserChecked(username string, newSipUser *SipUser) error {
 		su := &SipUser{ExpirationDate: newSipUser.ExpirationDate}
 		sipUserMap[username] = su
 
-		// Parse the pattern for wildcard support
-		pattern, patternType := filtering.ParsePattern(normalizedUsername)
-		_, phoneErr := filtering.CanonicalizePhonePattern(username)
-		parsedPatterns[username] = parsedPattern{
-			original:    username,
-			pattern:     pattern,
-			patternType: patternType,
-			phone:       phoneErr == nil && username != "*",
-		}
+		parsedPatterns[username] = parsed
 	}
 	return nil
 }
@@ -169,15 +161,7 @@ func IsSurveiled(sipHeader string) bool {
 
 	// Match against all parsed patterns
 	for _, parsed := range parsedPatterns {
-		// Match using the appropriate pattern type (prefix, suffix, contains)
-		value := extractedUser
-		if parsed.phone {
-			value = filtering.NormalizeObservedPhone(value)
-			if value == "" {
-				continue
-			}
-		}
-		if filtering.Match(value, parsed.pattern, parsed.patternType) {
+		if matchesParsedPattern(parsed, extractedUser) {
 			return true
 		}
 	}

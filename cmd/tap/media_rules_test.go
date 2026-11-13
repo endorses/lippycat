@@ -57,18 +57,36 @@ func TestTapLocalMediaSubscriptionScopesExpiryAndWithdrawal(t *testing.T) {
 	require.NoError(t, publisher.ApplySnapshot(control, 2, []mediarules.Rule{rule}))
 	packet := tapRuleMediaPacket(t)
 	require.Eventually(t, func() bool { _, ok := r.ResolveMedia(packet, "left"); return ok }, time.Second, time.Millisecond)
-	_, ok := r.ResolveMedia(packet, "right")
-	require.False(t, ok, "remote hunter domain does not become local authority")
-	_, ok = r.ResolveSignalling(sip.Event{CallID: rule.Call.CallID, FromTag: "alice", ToTag: "bob", Method: "BYE", CSeqMethod: "BYE"}, packet, "left")
+	mediaAssociation, ok := r.ResolveMedia(packet, "left")
 	require.True(t, ok)
+	require.Equal(t, rule.Call.FromTag, mediaAssociation.FromTag)
+	require.Equal(t, rule.Call.ToTag, mediaAssociation.ToTag)
+	_, ok = r.ResolveMedia(packet, "right")
+	require.False(t, ok, "remote hunter domain does not become local authority")
+	signallingAssociation, ok := r.ResolveSignalling(sip.Event{CallID: rule.Call.CallID, FromTag: "alice", ToTag: "bob", Method: "BYE", CSeqMethod: "BYE"}, packet, "left")
+	require.True(t, ok)
+	require.Equal(t, rule.Call.FromTag, signallingAssociation.FromTag)
+	require.Equal(t, rule.Call.ToTag, signallingAssociation.ToTag)
+	require.True(t, signallingAssociation.SameSelection(mediaAssociation))
 	_, ok = r.ResolveSignalling(sip.Event{CallID: rule.Call.CallID, FromTag: "alice", ToTag: "wrong", Method: "BYE", CSeqMethod: "BYE"}, packet, "left")
 	require.False(t, ok)
-	require.NoError(t, publisher.ApplySnapshot(control, 3, nil))
+	// A refreshed dialog under the same public Call-ID and remote lifetime
+	// must not inherit a prior queued dialog's local qualification.
+	rule.Call.FromTag, rule.Call.ToTag = "new-from", "new-to"
+	rule.Revision = 3
+	require.NoError(t, publisher.ApplySnapshot(control, 3, []mediarules.Rule{rule}))
+	require.Eventually(t, func() bool {
+		current, resolved := r.ResolveMedia(packet, "left")
+		return resolved && current.FromTag == "new-from" && current.ToTag == "new-to" && !mediaAssociation.SameSelection(current)
+	}, time.Second, time.Millisecond)
+	_, ok = r.ResolveSignalling(sip.Event{CallID: rule.Call.CallID, FromTag: "alice", ToTag: "bob", Method: "BYE", CSeqMethod: "BYE"}, packet, "left")
+	require.False(t, ok)
+	require.NoError(t, publisher.ApplySnapshot(control, 4, nil))
 	require.Eventually(t, func() bool { _, ok := r.ResolveMedia(packet, "left"); return !ok }, time.Second, time.Millisecond)
-	rule.Revision = 4
+	rule.Revision = 5
 	rule.ExpiresAt = time.Now().Add(40 * time.Millisecond)
 	rule.NotBefore = time.Now()
-	require.NoError(t, publisher.ApplySnapshot(control, 4, []mediarules.Rule{rule}))
+	require.NoError(t, publisher.ApplySnapshot(control, 5, []mediarules.Rule{rule}))
 	require.Eventually(t, func() bool { _, ok := r.ResolveMedia(packet, "left"); return ok }, time.Second, time.Millisecond)
 	require.Eventually(t, func() bool { _, ok := r.ResolveMedia(packet, "left"); return !ok }, time.Second, time.Millisecond)
 	cancel()

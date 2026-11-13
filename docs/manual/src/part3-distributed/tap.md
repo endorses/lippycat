@@ -246,6 +246,8 @@ VoIP capture with SIP user filtering:
 sudo lc tap voip --no-filter-policy allow -i eth0 --sip-user alicent --insecure
 ```
 
+`--sip-user` supplies a local SIP user/phone restriction for completed UDP and reassembled TCP messages. It checks `From`, `To` and `P-Asserted-Identity`, supports comma-separated wildcard patterns, and uses the existing phone-number normalization. A matching call can retain local eligibility only within its scoped call lifetime; unrelated or ambiguous media cannot borrow it. Managed selection and authorization still apply. `--no-filter-policy allow` permits standalone selection when no managed filters exist; a local user does not override the default `deny` policy. `--signalling-policy all` also remains subject to this local restriction.
+
 VoIP capture with TLS and a per-call PCAP directory:
 
 <!-- i18n:skip -->

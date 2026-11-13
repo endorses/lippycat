@@ -29,7 +29,6 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/smsconfig"
 	"github.com/endorses/lippycat/internal/pkg/voip"
 	voipprocessor "github.com/endorses/lippycat/internal/pkg/voip/processor"
-	"github.com/endorses/lippycat/internal/pkg/voip/sipusers"
 	"github.com/google/gopacket/layers"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -136,7 +135,6 @@ Example:
 			if cmd.Flags().Changed("sip-user") {
 				return fmt.Errorf("cannot use both --sipuser (deprecated) and --sip-user; use --sip-user only")
 			}
-			sipuser = sipuserDeprecated
 			logger.Warn("--sipuser is deprecated, use --sip-user instead")
 		}
 		return nil
@@ -215,6 +213,10 @@ func init() {
 }
 
 func runVoIPTap(cmd *cobra.Command, args []string) error {
+	localConfig, err := tapVoIPCommandConfig(cmd)
+	if err != nil {
+		return err
+	}
 	if err := validateTapOfflineCommand(cmd); err != nil {
 		return err
 	}
@@ -240,23 +242,6 @@ func runVoIPTap(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	logger.Info("Starting lippycat in standalone VoIP tap mode")
-
-	// Initialize SIP user surveillance list
-	expirationDate := time.Date(1, 1, 1, 1, 1, 1, 1, time.UTC)
-	su := sipusers.SipUser{ExpirationDate: expirationDate}
-
-	// Parse and add SIP users if specified
-	if sipuser != "" {
-		for _, user := range strings.Split(sipuser, ",") {
-			user = strings.TrimSpace(user)
-			if user != "" {
-				if err := sipusers.AddSipUserChecked(user, &su); err != nil {
-					return fmt.Errorf("invalid SIP user selector: %w", err)
-				}
-				logger.Info("Added SIP user for monitoring", "user", user)
-			}
-		}
-	}
 
 	security, securityErr := cmdutil.ResolveSecurityTransport(viper.GetViper(), filterStoreFlags, "tap", true)
 	if securityErr != nil {
@@ -622,6 +607,7 @@ func runVoIPTap(cmd *cobra.Command, args []string) error {
 	selectionPolicy := callregistry.StickySelectionPolicy{}
 	voipProcConfig.SelectionPolicy = selectionPolicy
 	voipProcConfig.ApplicationFilter = appFilter
+	voipProcConfig.LocalSIPSelector = localConfig.Users
 	// LocalSource reuses this verdict instead of re-matching each packet. It needs
 	// the IDs regardless of LI: they also key the CallID->filterIDs cache that lets
 	// RTP inherit its call's filter association.
@@ -664,7 +650,7 @@ func runVoIPTap(cmd *cobra.Command, args []string) error {
 		"mode", runtime.mode,
 		"interfaces", runtime.sourceConfig.Interfaces,
 		"bpf_filter", runtime.sourceConfig.BPFFilter,
-		"sipuser", sipuser,
+		"local_sip_selection", localConfig.Users.Configured(),
 		"per_call_pcap", effectivePerCallPcap,
 		"listen", config.ListenAddr,
 		"tcp_performance_mode", tcpPerformanceMode,

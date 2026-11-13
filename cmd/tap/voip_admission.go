@@ -67,6 +67,10 @@ func newTapVoIPCapturePass(ctx context.Context, localSource *source.LocalSource,
 	if err != nil {
 		return tapCapturePass{}, err
 	}
+	if err := localSource.SetLocalSIPSelectionRequired(procConfig.LocalSIPSelector.Configured()); err != nil {
+		routing.Close()
+		return tapCapturePass{}, err
+	}
 	localSource.SetVoIPProcessor(routing.adapter)
 	localSource.SetTCPInjectionChannel(routing.injection)
 	localSource.SetTCPAssembler(routing)
@@ -124,6 +128,7 @@ func newTapVoIPRouting(procConfig voipprocessor.Config, streamConfig voip.Config
 	}()
 	for i, domain := range domains {
 		childConfig := procConfig
+		childConfig.DeferSDPAssociations = childConfig.DeferSDPAssociations || policies.Policies.Media == voip.MediaProcessor
 		childConfig.MaxCalls = partitionTapLimit(procConfig.MaxCalls, len(domains), i)
 		childConfig.MaxEndpointAssociations = partitionTapLimit(procConfig.MaxEndpointAssociations, len(domains), i)
 		childStreams := streamConfig
@@ -161,6 +166,9 @@ func newTapVoIPRouting(procConfig voipprocessor.Config, streamConfig voip.Config
 				}
 
 				handler.SetApplicationFilter(procConfig.ApplicationFilter)
+				if err := handler.SetLocalSIPSelector(procConfig.LocalSIPSelector); err != nil {
+					return nil, nil, err
+				}
 				handler.SetCallRegistry(proc)
 				if err := handler.SetLiveCorrelationIsolation(procConfig.LiveCorrelationIsolation); err != nil {
 					return nil, nil, err

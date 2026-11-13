@@ -62,6 +62,8 @@ type Registry interface {
 // value to its sinks. Attachment is deliberately opaque: protobuf conversion
 // and other topology details remain outside this package.
 type RegistryObservation struct {
+	// Stateless exports a direct result without granting or completing dialog ownership.
+	Stateless        bool
 	Lifecycle        []pipeline.CallLifecycleObservation
 	MatchedFilterIDs []string
 	Attachment       any
@@ -119,11 +121,14 @@ type ReceiptMetadataObserver interface {
 }
 
 type Config struct {
-	OnSIPRetentionError func(error)
-	SIPRetention        *sipretention.Owner
-	MetadataObserver    MetadataObserver
-	SelectionPolicy     callregistry.SelectionPolicy
-	SelectionStore      SelectionStore
+	// DeferSelectionUntilRegistry keeps native stateless results ownership-neutral.
+	// Legacy users retain pre-observation selection and metadata callbacks.
+	DeferSelectionUntilRegistry bool
+	OnSIPRetentionError         func(error)
+	SIPRetention                *sipretention.Owner
+	MetadataObserver            MetadataObserver
+	SelectionPolicy             callregistry.SelectionPolicy
+	SelectionStore              SelectionStore
 	// SelectionKey privately scopes selection ownership without changing parsed SIP fields.
 	SelectionKey func(pipeline.SIPResult) (string, error)
 	Registry     Registry
@@ -395,12 +400,18 @@ func (o *Orchestrator) analyze(message Message, prepare bool) (out ProcessResult
 		}
 	}
 	var metadataErr error
-	if o.cfg.MetadataObserver != nil {
+	observeMetadata := func() {
+		if o.cfg.MetadataObserver == nil {
+			return
+		}
 		if observer, ok := o.cfg.MetadataObserver.(ReceiptMetadataObserver); ok {
 			metadataErr = observer.ObserveValidatedReceipt(&result)
 		} else {
 			metadataErr = o.cfg.MetadataObserver.ObserveValidated(result)
 		}
+	}
+	if !o.cfg.DeferSelectionUntilRegistry {
+		observeMetadata()
 	}
 	previouslySelected := o.cfg.SelectionStore.Selected(selectionKey)
 	directMatch := message.DirectMatch
@@ -412,6 +423,9 @@ func (o *Orchestrator) analyze(message Message, prepare bool) (out ProcessResult
 		DirectMatch:        directMatch,
 		PreviouslySelected: previouslySelected,
 	}) {
+		if o.cfg.DeferSelectionUntilRegistry {
+			observeMetadata()
+		}
 		return ProcessResult{SIP: result, MetadataError: metadataErr, Stage: pipeline.Result{Outcome: pipeline.OutcomeFiltered}}
 	}
 	var selectionLease *sipretention.Lease
@@ -453,12 +467,22 @@ func (o *Orchestrator) analyze(message Message, prepare bool) (out ProcessResult
 		}
 		retainedLeases = append(retainedLeases, registryLeases.State)
 	}
-	if owner != nil {
-		if err := selectedStore.MarkSelectedRetained(selectionKey, selectionLease); err != nil {
+	selectionMarked := false
+	markSelection := func() error {
+		if owner != nil {
+			if err := selectedStore.MarkSelectedRetained(selectionKey, selectionLease); err != nil {
+				return err
+			}
+		} else {
+			o.cfg.SelectionStore.MarkSelected(selectionKey)
+		}
+		selectionMarked = true
+		return nil
+	}
+	if !o.cfg.DeferSelectionUntilRegistry {
+		if err := markSelection(); err != nil {
 			return fail(err)
 		}
-	} else {
-		o.cfg.SelectionStore.MarkSelected(selectionKey)
 	}
 	if o.cfg.Registry != nil {
 		var observation RegistryObservation
@@ -472,16 +496,25 @@ func (o *Orchestrator) analyze(message Message, prepare bool) (out ProcessResult
 			if IsRetentionError(observeErr) {
 				resourceErr = observeErr
 			}
-			if !previouslySelected {
+			if selectionMarked && !previouslySelected {
 				o.cfg.SelectionStore.Forget(selectionKey)
 			}
 			return ProcessResult{SIP: result, MetadataError: metadataErr, Stage: pipeline.Result{Outcome: pipeline.OutcomePermanentFailure, Err: fmt.Errorf("observe SIP call: %w", observeErr)}}
+		}
+		if observation.Stateless && message.FilterConfigured && !directMatch {
+			return ProcessResult{SIP: result, Stage: pipeline.Result{Outcome: pipeline.OutcomeFiltered}}
+		}
+		if o.cfg.DeferSelectionUntilRegistry && !observation.Stateless {
+			if err := markSelection(); err != nil {
+				return fail(err)
+			}
+			observeMetadata()
 		}
 		result.Lifecycle = append(result.Lifecycle, observation.Lifecycle...)
 		if len(observation.MatchedFilterIDs) > 0 {
 			result.MatchedFilterIDs = append([]string(nil), observation.MatchedFilterIDs...)
 		}
-		if o.cfg.MetadataObserver != nil {
+		if o.cfg.MetadataObserver != nil && !observation.Stateless {
 			metadataErr = errors.Join(metadataErr, o.cfg.MetadataObserver.Selected(result))
 		}
 		retained, retainErr := o.retainedResult(retainedLeases)
@@ -489,7 +522,13 @@ func (o *Orchestrator) analyze(message Message, prepare bool) (out ProcessResult
 			return fail(retainErr)
 		}
 		transferred = true
-		return ProcessResult{retention: retained, SIP: result, MetadataError: metadataErr, Stage: pipeline.Result{Outcome: pipeline.OutcomeAccepted}, Attachment: observation.Attachment, Terminal: o.cfg.Completion.Completes(event)}
+		return ProcessResult{retention: retained, SIP: result, MetadataError: metadataErr, Stage: pipeline.Result{Outcome: pipeline.OutcomeAccepted}, Attachment: observation.Attachment, Terminal: !observation.Stateless && o.cfg.Completion.Completes(event)}
+	}
+	if o.cfg.DeferSelectionUntilRegistry {
+		if err := markSelection(); err != nil {
+			return fail(err)
+		}
+		observeMetadata()
 	}
 	retained, retainErr := o.retainedResult(retainedLeases)
 	if retainErr != nil {

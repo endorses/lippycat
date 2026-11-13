@@ -64,6 +64,9 @@ func (r processorSIPRegistry) observe(result pipeline.SIPResult, leases sipflow.
 		return sipflow.RegistryObservation{}, scopeErr
 	}
 	key := p.callKey(result.CallID, scope)
+	if !p.LocalSIPAllowed(sharedsip.Event{CallID: result.CallID, Headers: result.Headers, FromTag: result.FromTag, ToTag: result.ToTag}, result.Packet) {
+		return sipflow.RegistryObservation{}, fmt.Errorf("SIP message lacks mandatory local qualification")
+	}
 	p.cleanupExpiredCalls()
 	var stateLease *sipretention.Lease
 	if leases.State != nil {
@@ -77,6 +80,18 @@ func (r processorSIPRegistry) observe(result pipeline.SIPResult, leases sipflow.
 	if err := validateCallID(result.CallID); err != nil {
 		return sipflow.RegistryObservation{}, fmt.Errorf("validate Call-ID: %w", err)
 	}
+
+	// A direct local positive survives an incompatible dialog sharing the visible
+	// ID, but must not replace that dialog's native state or media ownership.
+	p.mu.RLock()
+	old := p.calls[key]
+	incompatible := old != nil && (!p.localCallCurrentLocked(key, old) || !compatibleLocalDialog(old.metadata, sharedsip.Event{FromTag: result.FromTag, ToTag: result.ToTag}))
+	p.mu.RUnlock()
+	directLocal := p.config.LocalSIPSelector.MatchHeaders(result.Headers)
+	if p.config.LocalSIPSelector.Configured() && incompatible && directLocal {
+		metadata := callMetadataFromResult(result)
+		return sipflow.RegistryObservation{Stateless: true, Attachment: processorSIPAttachment{metadata: metadata, pbMetadata: protobufMetadataFromResult(result, metadata)}}, nil
+	}
 	metadata := callMetadataFromResult(result)
 	if leases.State != nil {
 		detachCallMetadata(metadata)
@@ -87,23 +102,40 @@ func (r processorSIPRegistry) observe(result pipeline.SIPResult, leases sipflow.
 	if !result.Timestamp.IsZero() || result.Packet != nil && result.Packet.Source.Kind == pipeline.SourcePCAPReplay {
 		physical = []time.Time{result.Timestamp}
 	}
-	observedState, createErr := p.getOrCreateScopedCallChecked(metadata.CallID, scope, physical...)
-	if createErr != nil {
-		return sipflow.RegistryObservation{}, createErr
+	var observedState *callState
+	if p.config.LocalSIPSelector.Configured() && !directLocal {
+		observedState = old
+		if observedState == nil {
+			return sipflow.RegistryObservation{}, fmt.Errorf("local SIP qualification retired")
+		}
+	} else {
+		var createErr error
+		observedState, createErr = p.getOrCreateScopedCallChecked(metadata.CallID, scope, physical...)
+		if createErr != nil {
+			return sipflow.RegistryObservation{}, createErr
+		}
 	}
 	// Serialize the entire observation against expiry/finalization and reuse.
 	p.eventMu.Lock()
 	defer p.eventMu.Unlock()
 	p.mu.RLock()
 	sameLifetime := p.calls[key] == observedState
+	statelessDirect := p.config.LocalSIPSelector.Configured() && directLocal && (!sameLifetime || !p.localCallCurrentLocked(key, observedState) || observedState.metadata != nil && !compatibleLocalDialog(observedState.metadata, sharedsip.Event{FromTag: result.FromTag, ToTag: result.ToTag}))
+	localCurrent := !p.config.LocalSIPSelector.Configured() || directLocal || p.localCallCurrentLocked(key, observedState) && observedState.localSIPQualified && compatibleLocalDialog(observedState.metadata, sharedsip.Event{FromTag: result.FromTag, ToTag: result.ToTag})
 	p.mu.RUnlock()
-	if !sameLifetime {
+	if statelessDirect {
+		return sipflow.RegistryObservation{Stateless: true, Attachment: processorSIPAttachment{metadata: metadata, pbMetadata: protobufMetadataFromResult(result, metadata)}}, nil
+	}
+	if !sameLifetime || !localCurrent {
 		return sipflow.RegistryObservation{}, fmt.Errorf("call lifetime retired before SIP observation")
 	}
 	call, exists := p.registry.Call(key)
 	if !exists {
 		return sipflow.RegistryObservation{}, fmt.Errorf("call retired before SIP observation")
 	}
+	p.mu.Lock()
+	observedState.localSIPQualified = p.config.LocalSIPSelector.Configured()
+	p.mu.Unlock()
 	p.updateCallStateOwned(key, metadata.Method, metadata, stateLease, physical...)
 	stateLease = nil
 	if len(result.SDP) > 0 && !p.config.DeferSDPAssociations {
@@ -162,7 +194,8 @@ func protobufMetadataFromResult(result pipeline.SIPResult, metadata *CallMetadat
 
 func newProcessorSIPFlow(p *Processor) *sipflow.Orchestrator {
 	flow, err := sipflow.New(sipflow.Config{
-		SelectionPolicy: p.selectionPolicy, SelectionKey: p.selectionKey, SelectionStore: processorSelectionStore{processor: p},
+		DeferSelectionUntilRegistry: p.config.LocalSIPSelector.Configured(),
+		SelectionPolicy:             p.selectionPolicy, SelectionKey: p.selectionKey, SelectionStore: processorSelectionStore{processor: p},
 		Registry: processorSIPRegistry{processor: p}, Completion: processorNoCompletion{},
 		SIPRetention: p.config.SIPRetention, OnSIPRetentionError: p.config.OnSIPRetentionError,
 	})
@@ -221,8 +254,10 @@ func (p *Processor) PlanReassembledSIPRetention(result pipeline.SIPResult) (sipf
 func (p *Processor) ProcessReassembledSIPResultRetained(result pipeline.SIPResult, leases sipflow.RegistryLeases) (*data.PacketMetadata, callregistry.Lifetime, error) {
 	p.cleanupExpiredCalls()
 	var proof capturepolicy.FilterSelectionProof
+	directPermission := p.appFilter == nil
 	if matcher, ok := p.appFilter.(capturepolicy.SelectionProofMatcher); ok && result.Packet != nil {
 		direct, _, captured := matcher.MatchPacketWithSelectionProof(result.Packet.Packet())
+		directPermission = direct
 		key, keyErr := p.selectionKey(result)
 		if keyErr != nil {
 			return nil, callregistry.Lifetime{}, keyErr
@@ -234,19 +269,32 @@ func (p *Processor) ProcessReassembledSIPResultRetained(result pipeline.SIPResul
 			proof = captured
 		}
 	}
+	if p.appFilter != nil {
+		if _, ok := p.appFilter.(capturepolicy.SelectionProofMatcher); !ok && result.Packet != nil {
+			directPermission = p.appFilter.MatchPacket(result.Packet.Packet())
+		}
+	}
+
 	observation, err := (processorSIPRegistry{processor: p}).ObserveRetained(result, leases)
 	if err != nil {
 		return nil, callregistry.Lifetime{}, err
 	}
+	if observation.Stateless && !directPermission {
+		return nil, callregistry.Lifetime{}, fmt.Errorf("stateless SIP requires direct current selection")
+	}
+
 	attachment, ok := observation.Attachment.(processorSIPAttachment)
 	if !ok {
 		return nil, callregistry.Lifetime{}, fmt.Errorf("invalid retained processor SIP attachment")
 	}
-	if proof != nil {
+	if proof != nil && attachment.lifetime != (callregistry.Lifetime{}) {
 		p.mu.Lock()
 		key, _ := p.selectionKey(result)
 		if state := p.calls[key]; state != nil {
-			state.selectionProof = capturepolicy.MergeCurrentProofs(p.appFilter.(capturepolicy.SelectionProofMatcher), state.selectionProof, proof)
+			current, ok := p.registry.Call(key)
+			if ok && current.Lifetime == attachment.lifetime {
+				state.selectionProof = capturepolicy.MergeCurrentProofs(p.appFilter.(capturepolicy.SelectionProofMatcher), state.selectionProof, proof)
+			}
 		}
 		p.mu.Unlock()
 	}
@@ -257,3 +305,10 @@ func (processorSelectionStore) SelectionRetentionCost(string) (sipflow.Retention
 	return sipflow.RetentionCost{}, nil
 }
 func (processorSelectionStore) MarkSelectedRetained(string, *sipretention.Lease) error { return nil }
+
+// SIPSelectionStore exposes the native bounded call selection owner to an
+// in-process TCP orchestrator using the identical private scoped key. It never
+// creates a second sticky map or reconstructs proof after registry observation.
+func (p *Processor) SIPSelectionStore() sipflow.SelectionStore {
+	return processorSelectionStore{processor: p}
+}

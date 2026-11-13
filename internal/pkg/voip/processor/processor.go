@@ -23,6 +23,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/sipflow"
 	"github.com/endorses/lippycat/internal/pkg/sipretention"
 	"github.com/endorses/lippycat/internal/pkg/voip/capturepolicy"
+	"github.com/endorses/lippycat/internal/pkg/voip/sipusers"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 )
@@ -43,7 +44,9 @@ type VoIPProcessor interface {
 
 // ProcessResult contains the result of processing a single packet.
 type ProcessResult struct {
-	retention *sipflow.RetainedResult
+	// LocalSIPSelected freezes local qualification for this accepted observation.
+	LocalSIPSelected bool
+	retention        *sipflow.RetainedResult
 
 	// IsVoIP indicates whether the packet is a VoIP packet (SIP or RTP).
 	IsVoIP bool
@@ -151,6 +154,8 @@ type ApplicationFilter interface {
 
 // Config contains configuration for the VoIPProcessor.
 type Config struct {
+	// LocalSIPSelector is an immutable mandatory local qualification, independent of managed selection.
+	LocalSIPSelector *sipusers.Selector
 	// FileCorrelationIsolation isolates native file records within shared configured budgets.
 	FileCorrelationIsolation bool
 	// LiveCorrelationIsolation isolates supplied local live capture generations.
@@ -246,7 +251,9 @@ type Processor struct {
 
 // callState holds internal state for a tracked call.
 type callState struct {
-	keyRetention *sipretention.Lease
+	localSIPQualified    bool
+	localSelectionClosed bool
+	keyRetention         *sipretention.Lease
 
 	retention *sipretention.Lease
 
@@ -383,8 +390,10 @@ func (p *Processor) ProcessReassembledSIPResult(result pipeline.SIPResult) (*dat
 func (p *Processor) ProcessReassembledSIPResultWithLifetime(result pipeline.SIPResult) (*data.PacketMetadata, callregistry.Lifetime, error) {
 	p.cleanupExpiredCalls()
 	var proof capturepolicy.FilterSelectionProof
+	directPermission := p.appFilter == nil
 	if matcher, ok := p.appFilter.(capturepolicy.SelectionProofMatcher); ok && result.Packet != nil {
 		direct, _, captured := matcher.MatchPacketWithSelectionProof(result.Packet.Packet())
+		directPermission = direct
 		key, keyErr := p.selectionKey(result)
 		if keyErr != nil {
 			return nil, callregistry.Lifetime{}, keyErr
@@ -397,19 +406,32 @@ func (p *Processor) ProcessReassembledSIPResultWithLifetime(result pipeline.SIPR
 		}
 	}
 
+	if p.appFilter != nil {
+		if _, ok := p.appFilter.(capturepolicy.SelectionProofMatcher); !ok && result.Packet != nil {
+			directPermission = p.appFilter.MatchPacket(result.Packet.Packet())
+		}
+	}
+
 	observation, err := (processorSIPRegistry{processor: p}).Observe(result)
 	if err != nil {
 		return nil, callregistry.Lifetime{}, fmt.Errorf("observe reassembled SIP result: %w", err)
 	}
+	if observation.Stateless && !directPermission {
+		return nil, callregistry.Lifetime{}, fmt.Errorf("stateless SIP requires direct current selection")
+	}
+
 	attachment, ok := observation.Attachment.(processorSIPAttachment)
 	if !ok {
 		return nil, callregistry.Lifetime{}, fmt.Errorf("observe reassembled SIP result: unexpected attachment type %T", observation.Attachment)
 	}
-	if proof != nil {
+	if proof != nil && attachment.lifetime != (callregistry.Lifetime{}) {
 		p.mu.Lock()
 		key, _ := p.selectionKey(result)
 		if state := p.calls[key]; state != nil {
-			state.selectionProof = capturepolicy.MergeCurrentProofs(p.appFilter.(capturepolicy.SelectionProofMatcher), state.selectionProof, proof)
+			current, ok := p.registry.Call(key)
+			if ok && current.Lifetime == attachment.lifetime {
+				state.selectionProof = capturepolicy.MergeCurrentProofs(p.appFilter.(capturepolicy.SelectionProofMatcher), state.selectionProof, proof)
+			}
 		}
 		p.mu.Unlock()
 	}
@@ -555,6 +577,7 @@ func (p *Processor) cleanupExpiredCallsAt(now time.Time) {
 					continue
 				}
 				p.pendingCompletion[callID] = callregistry.EndTimeout
+				state.localSelectionClosed = true
 				notifications = append(notifications, pendingNotification{call: state.info, handler: p.completionHandler})
 				continue
 			}
@@ -678,6 +701,7 @@ func (p *Processor) evictOldestCallLocked(excludeCallID string) (CallInfo, bool)
 		state := p.calls[oldestID]
 		if p.completionHandler != nil {
 			p.pendingCompletion[oldestID] = callregistry.EndEvicted
+			state.localSelectionClosed = true
 			return state.info, true
 		}
 		state.releaseSIPRetention()
@@ -782,6 +806,11 @@ func (p *Processor) completeCall(callID string, expected callregistry.Lifetime) 
 			return
 		}
 		p.pendingCompletion[callID] = callregistry.EndCompleted
+		p.mu.Lock()
+		if state := p.calls[callID]; state != nil {
+			state.localSelectionClosed = true
+		}
+		p.mu.Unlock()
 		handler := p.completionHandler
 		p.eventMu.Unlock()
 		handler(call, callregistry.EndCompleted)

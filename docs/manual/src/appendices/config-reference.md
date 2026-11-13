@@ -1001,6 +1001,8 @@ keys mirror the hunter protocol filter settings. `lc tap radius` uses the
 | `tap.voip.pattern_algorithm`     | string  | `"auto"`     | Pattern matching algorithm: `"auto"`, `"linear"`, or `"aho-corasick"`.                                                                        |
 | `tap.voip.pattern_buffer_mb`     | integer | `64`         | Pattern buffer memory in MB.                                                                                                                  |
 
+The local user setting resolves explicit `--sip-user` (or deprecated `--sipuser`), then `LIPPYCAT_TAP_VOIP_SIP_USER`, then selected YAML `tap.voip.sip_user` (legacy `tap.voip.sipuser`), then an empty default. An explicit empty string clears the lower-precedence user setting. Conflicting aliases at the same source are rejected; the two CLI aliases cannot be supplied together. Settings are validated and detached before startup, and separate tap runs do not share a surveillance list.
+
 #### Tap TLS Key Log {#tap-tls-key-log}
 
 | Key                         | Type   | Default | Description                                                                              |

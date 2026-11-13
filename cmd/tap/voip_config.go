@@ -1,0 +1,110 @@
+//go:build tap || all
+
+package tap
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"strings"
+	"unicode"
+
+	"github.com/endorses/lippycat/internal/pkg/cmdutil"
+	"github.com/endorses/lippycat/internal/pkg/voip/sipusers"
+	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
+	"github.com/spf13/viper"
+)
+
+type tapVoIPConfig struct{ Users *sipusers.Selector }
+type tapVoIPConfigKey struct{}
+
+func prepareTapVoIPCommand(cmd *cobra.Command) error {
+	config, err := resolveTapVoIPConfig(viper.GetViper(), cmd.Flags())
+	if err != nil {
+		return err
+	}
+	ctx := cmd.Context()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	cmd.SetContext(context.WithValue(ctx, tapVoIPConfigKey{}, config))
+	return nil
+}
+
+func tapVoIPCommandConfig(cmd *cobra.Command) (tapVoIPConfig, error) {
+	if ctx := cmd.Context(); ctx != nil {
+		if config, ok := ctx.Value(tapVoIPConfigKey{}).(tapVoIPConfig); ok {
+			return config, nil
+		}
+	}
+	return resolveTapVoIPConfig(viper.GetViper(), cmd.Flags())
+}
+
+func resolveTapVoIPConfig(v *viper.Viper, flags *pflag.FlagSet) (tapVoIPConfig, error) {
+	invalid := func() (tapVoIPConfig, error) {
+		return tapVoIPConfig{}, fmt.Errorf("tap.voip.sip_user requires a comma-separated string of valid SIP user patterns")
+	}
+	changed := func(name string) bool { return flags != nil && flags.Lookup(name) != nil && flags.Changed(name) }
+	var text string
+	if changed("sip-user") && changed("sipuser") {
+		return tapVoIPConfig{}, fmt.Errorf("cannot use both --sip-user and deprecated --sipuser")
+	}
+	if changed("sip-user") || changed("sipuser") {
+		name := "sip-user"
+		if changed("sipuser") {
+			name = "sipuser"
+		}
+		var err error
+		text, err = flags.GetString(name)
+		if err != nil {
+			return invalid()
+		}
+	} else if value, present := os.LookupEnv("LIPPYCAT_TAP_VOIP_SIP_USER"); present {
+		text = value
+	} else {
+		canonical, hasCanonical, err := cmdutil.SelectedNativeSetting(v, "tap.voip.sip_user")
+		if err != nil {
+			return invalid()
+		}
+		legacy, hasLegacy, err := cmdutil.SelectedNativeSetting(v, "tap.voip.sipuser")
+		if err != nil {
+			return invalid()
+		}
+		if hasCanonical {
+			var ok bool
+			text, ok = canonical.(string)
+			if !ok {
+				return invalid()
+			}
+		}
+		if hasLegacy {
+			value, ok := legacy.(string)
+			if !ok {
+				return invalid()
+			}
+			if hasCanonical && text != value {
+				return tapVoIPConfig{}, fmt.Errorf("tap.voip.sip_user conflicts with legacy tap.voip.sipuser")
+			}
+			text = value
+		}
+	}
+	if strings.ContainsFunc(text, unicode.IsControl) {
+		return invalid()
+	}
+	var patterns []string
+	if text != "" {
+		patterns = strings.Split(text, ",")
+		for i := range patterns {
+			patterns[i] = strings.TrimSpace(patterns[i])
+			if patterns[i] == "" {
+				return invalid()
+			}
+		}
+	}
+	users, err := sipusers.NewSelector(patterns)
+	if err != nil {
+		return invalid()
+	}
+	return tapVoIPConfig{Users: users}, nil
+}

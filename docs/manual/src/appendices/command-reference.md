@@ -648,6 +648,8 @@ Inherits all `lc tap` flags, plus:
 | `--pattern-algorithm`     | string | `auto`     | Pattern matching algorithm: `auto`, `linear`, `aho-corasick`                     |
 | `--pattern-buffer-mb`     | int    | `64`       | Pattern buffer size (MB)                                                         |
 
+For `tap voip`, `--sip-user` is an additional local restriction on completed SIP messages and their eligible call media; managed alternatives and signalling `all` cannot bypass it. See [tap VoIP selection](../part3-distributed/tap.md#voip-tap-voip) and [configuration precedence](config-reference.md#tap--tap-node).
+
 `--tcp-max-streams` also uses `voip.max_streams` in configuration. A positive
 value intentionally discards SIP data for rejected new or restarted streams.
 Discarded connections can still occupy reassembly pool entries until they

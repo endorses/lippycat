@@ -75,6 +75,7 @@ type VoIPProcessor = *voipprocessor.SourceAdapter
 // for injection into the batch processing pipeline.
 // Used by TCP SIP handlers to inject reassembled packets with metadata.
 type InjectedPacket struct {
+	LocalSIPSelected bool
 	injectionBarrier *tcpInjectionBarrier
 
 	// ReleaseSIPResult ends buffer ownership on delivery or retirement without
@@ -300,9 +301,10 @@ type LocalSource struct {
 	packetDemand func() bool
 
 	// Optional VoIP processing for SIP/RTP metadata extraction
-	voipProcessor       VoIPProcessor
-	voipPolicies        capturepolicy.CapturePolicies
-	remoteMediaResolver capturepolicy.RemoteMediaResolver
+	voipProcessor             VoIPProcessor
+	localSIPSelectionRequired bool
+	voipPolicies              capturepolicy.CapturePolicies
+	remoteMediaResolver       capturepolicy.RemoteMediaResolver
 
 	// Optional DNS processing for DNS parsing and tunneling detection
 	dnsProcessor DNSProcessor
@@ -1110,6 +1112,15 @@ func (s *LocalSource) processTCPInjection(injectedPkt InjectedPacket) {
 		return
 	}
 
+	s.mu.Lock()
+	localRequired := s.localSIPSelectionRequired
+	s.mu.Unlock()
+	if localRequired && !injectedPkt.LocalSIPSelected {
+		if injectedPkt.AfterProcess != nil {
+			injectedPkt.AfterProcess()
+		}
+		return
+	}
 	if handled, packet := s.policyPacket(injectedPkt.PacketInfo, &injectedPkt); handled {
 		if packet != nil {
 			packet.releaseSIPResult = injectedPkt.ReleaseSIPResult
@@ -1312,13 +1323,19 @@ func (s *LocalSource) processCapturedPacket(pktInfo capture.PacketInfo, tcpAssem
 		return
 	}
 
-	if learned, err := s.learnedPacket(pktInfo); err != nil {
-		s.stats.AddDropped(1)
-		logger.Debug("Local learned packet selection rejected", "error", err)
-		return
-	} else if learned != nil {
-		s.appendPolicyPacket(learned, nil)
-		return
+	s.mu.Lock()
+	localRequired := s.localSIPSelectionRequired
+	s.mu.Unlock()
+	if !localRequired {
+		if learned, err := s.learnedPacket(pktInfo); err != nil {
+			s.stats.AddDropped(1)
+			logger.Debug("Local learned packet selection rejected", "error", err)
+			return
+		} else if learned != nil {
+			s.appendPolicyPacket(learned, nil)
+			return
+		}
+
 	}
 
 	// Route TCP packets to assembler if set (for TCP SIP reassembly)
@@ -1407,6 +1424,9 @@ func (s *LocalSource) processCapturedPacket(pktInfo capture.PacketInfo, tcpAssem
 				isVoIPPacket = true
 			}
 		}
+	}
+	if localRequired && (retainedVoIP == nil || !retainedVoIP.LocalSIPSelected()) {
+		return
 	}
 	if isVoIPPacket && pbPkt.Metadata != nil && pbPkt.Metadata.Rtp != nil && mediaResolution.Status != callregistry.MediaResolved {
 		s.stats.AddRTPResolution(mediaResolution.Status)

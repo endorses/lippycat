@@ -56,6 +56,9 @@ func (h *TapTCPHandler) handlePolicySIP(info capture.PacketInfo, event *sharedsi
 	}
 	defer cleanup()
 	event = input.Event
+	if !h.localSIPAllowed(*event, env) {
+		return false
+	}
 
 	if event.CallID != id || ValidateCallIDForSecurity(event.CallID) != nil {
 		return false
@@ -85,6 +88,13 @@ func (h *TapTCPHandler) handlePolicySIP(info capture.PacketInfo, event *sharedsi
 			if result.Stage.Outcome != pipeline.OutcomeAccepted {
 				return false
 			}
+			if h.localSIPSelector.Configured() {
+				if observer, ok := h.registry.(interface {
+					ObserveQualifiedLocalSIP(sharedsip.Event, *pipeline.PacketEnvelope, bool, ...*sipretention.Lease) bool
+				}); ok {
+					observer.ObserveQualifiedLocalSIP(*event, env, true, input.Retention)
+				}
+			}
 		}
 	} else {
 		result = o.Prepare(input)
@@ -98,6 +108,13 @@ func (h *TapTCPHandler) handlePolicySIP(info capture.PacketInfo, event *sharedsi
 				selected = true
 				inherited = association.InheritedFilterIDs
 				receipt = &tapRemoteReceipt{event: *event, proof: association, required: !direct && h.capturePolicy.policies.Signalling == SignallingMatched}
+			}
+		}
+		if h.localSIPSelector.Configured() {
+			if observer, ok := h.registry.(interface {
+				ObserveQualifiedLocalSIP(sharedsip.Event, *pipeline.PacketEnvelope, bool, ...*sipretention.Lease) bool
+			}); ok {
+				observer.ObserveQualifiedLocalSIP(*event, env, selected || h.capturePolicy.policies.Signalling == SignallingAll, input.Retention)
 			}
 		}
 		if h.capturePolicy.policies.Signalling == SignallingNone || h.capturePolicy.policies.Signalling == SignallingMatched && !selected {

@@ -238,7 +238,7 @@ func (r *tapMediaRules) ready(sequence uint64) bool {
 }
 
 func tapRemoteAssociation(call mediarules.CallAssociation, session mediarules.Session) voip.RemoteCallAssociation {
-	return voip.RemoteCallAssociation{CallID: call.CallID, Lifetime: call.Lifetime, SelectionRevision: call.SelectionRevision, CapturePolicyRevision: call.CapturePolicyRevision, ProcessorID: session.ProcessorID, ControlGeneration: session.Generation, InheritedFilterIDs: append([]string(nil), call.FilterIDs...)}
+	return voip.RemoteCallAssociation{CallID: call.CallID, FromTag: call.FromTag, ToTag: call.ToTag, Lifetime: call.Lifetime, SelectionRevision: call.SelectionRevision, CapturePolicyRevision: call.CapturePolicyRevision, ProcessorID: session.ProcessorID, ControlGeneration: session.Generation, InheritedFilterIDs: append([]string(nil), call.FilterIDs...)}
 }
 
 func (r *tapMediaRules) ResolveMedia(packet gopacket.Packet, iface string) (voip.RemoteCallAssociation, bool) {

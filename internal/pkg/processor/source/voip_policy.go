@@ -60,6 +60,7 @@ type policyCapture struct {
 func (s *LocalSource) policyPacket(info capture.PacketInfo, injected *InjectedPacket) (bool, *policyCapture) {
 	s.mu.Lock()
 	policies, remote, filter, voipProc := s.voipPolicies, s.remoteMediaResolver, s.appFilter, s.voipProcessor
+	localRequired := s.localSIPSelectionRequired
 	s.mu.Unlock()
 	if policies == (capturepolicy.CapturePolicies{}) || policies == (capturepolicy.CapturePolicies{Signalling: capturepolicy.SignallingMatched, Media: capturepolicy.MediaLocal}) {
 		return false, nil
@@ -83,6 +84,9 @@ func (s *LocalSource) policyPacket(info capture.PacketInfo, injected *InjectedPa
 		}
 		association, ok := remote.ResolveMedia(packet, info.Interface)
 		if !ok || association.CallID == "" {
+			return true, nil
+		}
+		if localRequired && (voipProc == nil || !voipProc.LocalDialogQualifiedInfo(info, association.CallID, association.FromTag, association.ToTag)) {
 			return true, nil
 		}
 		association = association.Clone()
@@ -129,6 +133,9 @@ func (s *LocalSource) policyPacket(info capture.PacketInfo, injected *InjectedPa
 		}
 		return false, nil
 	}
+	if localRequired && (injected == nil && (voipProc == nil || !voipProc.LocalSIPAllowedInfo(info, event)) || injected != nil && !injected.LocalSIPSelected) {
+		return true, nil
+	}
 	direct := true
 	var directIDs, inherited []string
 	if filter != nil {
@@ -166,6 +173,9 @@ func (s *LocalSource) policyPacket(info capture.PacketInfo, injected *InjectedPa
 			current := association
 			proof = &current
 		}
+	}
+	if localRequired && injected == nil && voipProc != nil && (policies.Media == capturepolicy.MediaProcessor || policies.Signalling == capturepolicy.SignallingAll && !selected) {
+		voipProc.ObserveQualifiedLocalSIPInfo(info, event, selected || policies.Signalling == capturepolicy.SignallingAll, parsedClaim)
 	}
 	if policies.Signalling == capturepolicy.SignallingNone || policies.Signalling == capturepolicy.SignallingMatched && !selected {
 		return true, nil
@@ -307,4 +317,15 @@ func (s *LocalSource) storeCallSelection(key string, ids []string, packet gopack
 		cached.filterIDs = composeFilterIDs(currentIDs, s.cachedFilterIDsForCall(key))
 	}
 	s.callFilterCache.Store(key, cached)
+}
+
+// SetLocalSIPSelectionRequired fences every local bypass before capture starts.
+func (s *LocalSource) SetLocalSIPSelectionRequired(required bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.started && s.localSIPSelectionRequired != required {
+		return errors.New("local SIP selection must be configured before source start")
+	}
+	s.localSIPSelectionRequired = required
+	return nil
 }

@@ -12394,3 +12394,99 @@ durable-store format changed.
 These six verified native email tap tasks bring checklist accounting to 248
 checked and 110 open. The umbrella shared-pipeline, tap-parity and mail-resource
 rows remain open for other paths and aggregate qualification.
+
+
+### Tap VoIP local SIP-user selection
+
+`tap voip` currently binds its local SIP-user key but initializes only a legacy
+process-global surveillance map. The active native UDP and TCP paths receive an
+application filter that bypasses that map. The local request must become an
+immutable capture-lifetime restriction, resolved before debug/runtime side
+effects and applied consistently to completed SIP messages and their existing
+scoped call/media inheritance. Local selection remains conjunctive with the
+applicable managed selection policy; it supplies no invented management IDs or
+signed authority. Signalling `all` cannot bypass an explicit local restriction.
+
+Preserve exact call/source lifetimes, captured policy proofs, bounded SIP
+retention and final queued-publication checks. Already accepted queued output
+must retain its captured local evidence through normal call completion, while
+managed revocation continues to invalidate its existing captured proof. Empty
+local configuration preserves existing no-filter policy behavior. Replay and
+independent runtime instances cannot share a local selector or call allowance.
+
+- [x] Resolve canonical and deprecated SIP-user command/config inputs with explicit CLI/environment/selected-YAML/default precedence, empty clearing and early validation; remove tap's global surveillance mutation.
+- [x] Share immutable matching with existing SIP-user phone/wildcard semantics and apply the local restriction to native UDP and reassembled TCP selection without replacing managed proofs or call lifetimes.
+- [x] Preserve local selection through scoped signalling/media inheritance, non-default signalling/media policies, queued publication, replay and terminal release using bounded existing owners.
+- [x] Verify effective settings and actual selected packet output, independent managed alternatives, segmented messages, lifetime changes and multiple runtime instances with focused races and required role/LI checks.
+- [x] Update affected command/manual behavior and all translations, validate rendered editions, and commit verified code with checked plan evidence.
+
+
+Tap VoIP local selection verification
+
+Tap command preflight now resolves its own immutable SIP-user selector before
+runtime/debug side effects. Explicit canonical or deprecated CLI values take
+precedence over the exact documented environment variable, selected YAML aliases
+and the empty default. Empty values clear lower sources; conflicting aliases,
+invalid scalar/list syntax and malformed patterns fail safely without printing
+selector values. Wildcard matching requires an available captured identity
+field. Existing phone/wildcard semantics are shared with the legacy matcher, while tap no longer mutates the
+global surveillance list.
+
+Completed UDP and reassembled TCP messages apply the local restriction before
+sticky selection, registry observation or independent signalling export. Local
+call eligibility belongs to the existing bounded native state and exact private
+source/dialog lifetime. Timeout, completion, pending eviction, replay replacement
+and call reuse cannot renew it. Frozen accepted receipts survive ordinary queued
+completion/expiry; current managed predicate proofs still control final output.
+The source gate precedes learned-rule, remote and IP fallback paths. Processor
+media requires the captured local dialog and exact current remote tags/domain;
+remote lifetimes remain distinct, and local SDP cannot replace processor endpoint
+authority.
+
+A directly permitted packet from an incompatible dialog can be exported without
+owning the sibling call. Explicit stateless registry results require current direct
+selection permission, defer sticky/metadata commits, suppress ownership callbacks
+and cannot complete or grant media to that sibling. Native TCP selection borrows
+the processor's existing bounded proof store instead of maintaining another
+late-committed map. Default shared-flow consumers keep their existing ordering.
+Retained parser/state/attachment claims release through the existing ownership
+graph, including stateless results and refused output.
+
+Actual source-to-processor PCAP regressions cover UDP and split/persistent TCP,
+local matches/misses, managed IP and empty-policy alternatives, signalling
+matched/all/none, compatible and incompatible dialogs, orphan/ambiguous media,
+expiry, repeated passes and independent runtimes. Processor-media conjunction is
+exercised with a trusted resolver fixture; exact rule subscription/tag refresh
+has separate real-store regressions. These tests do not claim new signed-wire or
+privileged eBPF qualification. UDP assertions preserve original bytes, lengths
+and capture time; TCP assertions preserve its existing synthesized complete
+message and provenance contract. Broader original-TCP representation work
+remains open.
+
+Focused actual-output, configuration, matcher and shared-flow authority races
+pass three repetitions in ordinary and LI builds. Native registry/bridge tests
+verify sibling endpoint, terminal and proof isolation, direct-managed refusal,
+retirement/reuse, pending expiry/eviction, retained charge and legacy callback
+behavior. Full affected command and native/source/admission/shared-flow race
+partitions pass in both builds. Independent configuration, scope, retention and
+publication review found no remaining substantive defect in this increment.
+
+Manual checks and all three edition builds pass with all 6,520 current messages
+translated in German and Catalan. All eighteen affected desktop/mobile paragraph
+renderings were reviewed across the three editions; command examples, keys,
+links and heading identifiers remain intact. No dependency, public schema, wire
+revision, signing input or durable-store format changed.
+
+
+`make test` passes, including the full ordinary integration suite and dedicated
+LI package tests. Final `make build-matrix` and `make verify-no-li` pass for all
+supported non-CUDA role/LI compilation, vet and non-LI exclusion partitions.
+A new regression's accidental dependency on a hunter-only test helper was
+removed; its self-contained tap and tap/LI race runs pass three repetitions.
+CUDA qualification remains unrun without a configured toolchain. The two
+unrelated API drafts remain untouched and were excluded from these checks with
+an overlay of their committed baseline.
+
+These five verified tasks bring checklist accounting to 253 checked and 110
+open. The broader shared-pipeline and tap-parity rows remain open for their
+remaining paths and aggregate qualification.

@@ -27,7 +27,8 @@ func NewSourceAdapter(proc *Processor) *SourceAdapter {
 // SourceProcessResult implements the source.VoIPResult interface.
 // It wraps the processor's ProcessResult for use with LocalSource.
 type SourceProcessResult struct {
-	retention *sipflow.RetainedResult
+	localSIPSelected bool
+	retention        *sipflow.RetainedResult
 
 	isVoIP          bool
 	callID          string
@@ -120,17 +121,18 @@ func adaptSourceResult(result *ProcessResult) *SourceProcessResult {
 	retention := result.retention
 	result.retention = nil
 	return &SourceProcessResult{
-		retention:       retention,
-		isVoIP:          result.IsVoIP,
-		callID:          result.CallID,
-		correlationKey:  result.CorrelationKey,
-		lifetime:        result.CallLifetime,
-		callIDs:         result.CallIDs,
-		mediaResolution: result.MediaResolution,
-		metadata:        result.Metadata,
-		filterEvaluated: result.FilterEvaluated,
-		filterMatched:   result.FilterMatched,
-		filterIDs:       result.FilterIDs,
+		retention:        retention,
+		localSIPSelected: result.LocalSIPSelected,
+		isVoIP:           result.IsVoIP,
+		callID:           result.CallID,
+		correlationKey:   result.CorrelationKey,
+		lifetime:         result.CallLifetime,
+		callIDs:          result.CallIDs,
+		mediaResolution:  result.MediaResolution,
+		metadata:         result.Metadata,
+		filterEvaluated:  result.FilterEvaluated,
+		filterMatched:    result.FilterMatched,
+		filterIDs:        result.FilterIDs,
 	}
 }
 
@@ -180,3 +182,5 @@ func (a *SourceAdapter) CleanupCallPorts(callID string) {
 	} // An unscoped output event cannot retire a local domain.
 	a.proc.FinalizeCallCleanup(callID)
 }
+
+func (r *SourceProcessResult) LocalSIPSelected() bool { return r != nil && r.localSIPSelected }

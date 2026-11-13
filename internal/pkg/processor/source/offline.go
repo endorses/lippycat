@@ -228,6 +228,7 @@ func (s *LocalSource) batchingOfflineLoop(buffer *capture.PacketBuffer) {
 		s.recordOfflineError(finisher.FinishCapture(s.ctx))
 	}
 	injectionWorkers.Wait()
+	s.recordOfflineError(s.finishNativeCapture())
 	if s.config.ProtocolMode == "voip" {
 		s.finishObservation()
 	}

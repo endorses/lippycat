@@ -11890,3 +11890,89 @@ pass; CUDA link checks remain skipped without a configured toolchain. Unrelated
 local event-schema drafts remain untouched and excluded from qualification through a temporary HEAD
 overlay. No dependency, public schema, durable-store or signing revision changes.
 Checklist accounting is now 225 checked and 110 open.
+
+### Native TLS tap integration and compatibility decision
+
+The unchanged committed hunter package and the complete required `make test`
+target now pass on recheck. The temporary qualification overlay adds buffer
+statistics only to the existing mail fixture's failure message and supplies
+committed definitions for unrelated local schema drafts. Neither fixture limits
+nor runtime behavior changed. The earlier mail failure remains recorded above;
+approval for changing that unrelated fixture remains pending.
+
+Dedicated `tap tls` previously accepted local SNI selectors without installing
+them in its output path and parsed the flag backing variable for ports. Native
+integration now shares the existing TLS framer and original-contributor owner
+with hunter, using one
+immutable typed command configuration and the existing per-pass tap lifecycle.
+Local SNI alternatives form one mandatory selector family, conjunctive with
+management selection. Neither management IP matches nor no-filter admission may
+bypass a configured local SNI restriction. Selection of an indivisible original
+requires every completed message owner to satisfy that local family.
+
+The local source publishes retained originals through its existing batch and
+consumer boundaries, with ordinary grouped lifetime proofs and final guards.
+It does not manufacture signed capture authority or route completed TLS evidence
+back through packet-local field matching. Finite EOF settles the native owner
+before closing batches, and replay rearms a fresh owner using the existing pass
+coordinator. Existing shared byte, session, idle and application bounds apply;
+no wire/storage revision, dependency or new numeric default is planned.
+
+- [x] Resolve tap TLS ports and local SNI/file settings as immutable typed values with flag/environment/YAML precedence, validating before runtime side effects.
+- [x] Share native TLS captured-predicate selection with a local publisher, preserving the independent conjunctive local SNI family and ordinary grouped proofs.
+- [x] Integrate a bounded native TLS original owner with tap source publication, replay progress, EOF and joined shutdown through the existing pass lifecycle.
+- [x] Verify actual tap TLS output for split/coalesced originals, configured ports, local and management restrictions, revocation, bounded refusal and repeated capture; update operator documentation and translations.
+
+
+Native TLS tap verification
+
+The tap-visible provider shares captured predicate snapshots, grouped proofs and
+allocation preflight with the hunter. Thin hunter publication adapters preserve
+its existing statistics and reliable custody behavior. An immutable command SNI
+filter is a separate conjunct: no direct IP or unfiltered management permission
+can bypass it, and a missing, opaque or unfinished owner supplies no local match.
+Purely local selection supplies no invented management ID or signed authority.
+The source rejects native installation alongside independently configured VoIP,
+learned, RADIUS or conflicting TCP/capture-policy selectors rather than silently
+bypassing their admission.
+
+Source publication serializes borrowed typed metadata into independently owned
+queue metadata before returning. Original/proof leases survive batching and
+consumer admission, then retire exactly once even on abandonment, payload quota
+refusal, guard rejection or cancellation. Reentrant release callbacks execute
+after publication and policy locks are released. One existing source worker
+preserves global original order. Each finite pass advances ordered observation
+progress, applies the final source high-water and joins native EOF before
+settlement/rearm. Pre-start stop and startup failures also retire installed
+owners. The shared TLS owner now applies its recorded final replay observation
+before flushing, covering hunter EOF as well as local tap.
+
+Thirteen actual tap source-to-processor-to-PCAP cases pass three race repetitions
+in ordinary and LI builds (1.762 s / 5.668 s). They cover nondefault ports, local
+SNI under allow/deny and remote IP/SNI rules, split/coalesced/incomplete originals,
+exact bytes and physical timestamps, two passes, rule withdrawal and
+remove/re-add after real prefix capture, and a configured forwarding allowance
+refusal after native admission. Native and source quotas return to zero. Source
+unit tests cover every publication guard boundary, metadata borrowing, drop and
+abandoned-queue cleanup, reentrant release and forbidden independent selector
+composition. Source/pipeline race suites pass; focused source races pass three
+repetitions in both ordinary and LI builds (1.073 s / 1.081 s).
+
+Shared provider and existing HTTP/hunter selection races pass three repetitions
+in ordinary and LI builds (1.659 s / 1.628 s), with standalone tap partition
+checks too. Full affected command and TLS race suites pass for both builds
+(tap 5.290 s / 6.454 s; hunt 5.563 s / 5.612 s; TLS 1.889 s / 1.873 s).
+Typed configuration tests verify all three settings' selected sources, explicit
+empties, native scalar types, shared capture/framing ports and limits, file
+snapshot stability and validation before debug setup or selector I/O. The full
+required `make test`, `make build-matrix` and `make verify-no-li` pass. The earlier
+mail fixture remains unchanged and does not fail these qualification runs.
+CUDA linking remains skipped without a configured toolchain.
+
+Manual checks and every edition build pass with all 6,455 current messages
+translated in German and Catalan; nine rendered hunt/tap/TLS pages are reviewed.
+Unrelated event-schema drafts remain untouched and are excluded using the same
+temporary qualification overlay. No dependency, signed-authority, public schema
+or durable-store format changes. Dedicated TLS tap parity is verified; the
+broader common-pipeline and tap parity rows remain open for other protocols and
+shared paths. Checklist accounting is now 229 checked and 110 open.

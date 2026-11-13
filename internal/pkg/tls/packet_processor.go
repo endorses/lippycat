@@ -407,6 +407,11 @@ func (p *PacketProcessor) FinishCapture(ctx context.Context) error {
 			p.workers.Wait()
 			p.ingress.Lock()
 			defer p.ingress.Unlock()
+			if p.finalKnown && p.clock != nil && p.clock.Replay() {
+				p.now = p.clock.Advance(p.final)
+				p.nowKnown = true
+				p.expire()
+			}
 			p.assembler.FlushAll()
 			p.drainFrames()
 			for o := p.rawHead; o != nil; o = o.next {

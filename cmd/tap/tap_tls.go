@@ -64,6 +64,10 @@ func init() {
 }
 
 func runTLSTap(cmd *cobra.Command, args []string) error {
+	effective, err := tapTLSCommandConfig(cmd)
+	if err != nil {
+		return err
+	}
 	logger.Info("Starting lippycat in standalone TLS tap mode")
 
 	security, securityErr := cmdutil.ResolveSecurityTransport(viper.GetViper(), filterStoreFlags, "tap", true)
@@ -73,45 +77,18 @@ func runTLSTap(cmd *cobra.Command, args []string) error {
 
 	// Build TLS filter
 	filterBuilder := tls.NewFilterBuilder()
-	ports, err := tls.ParsePorts(tlsTapPorts)
-	if err != nil {
-		return fmt.Errorf("invalid --tls-port value: %w", err)
-	}
 
 	baseBPFFilter := cmdutil.GetStringConfig("tap.bpf_filter", bpfFilter)
 	filterConfig := tls.FilterConfig{
-		Ports:      ports,
+		Ports:      effective.Ports,
 		BaseFilter: baseBPFFilter,
 	}
 	effectiveBPFFilter := filterBuilder.Build(filterConfig)
 
-	// Get SNI pattern for filtering
-	sniPattern := cmdutil.GetStringConfig("tap.tls.sni_pattern", tlsTapSNIPattern)
-	sniFile := cmdutil.GetStringConfig("tap.tls.sni_file", tlsTapSNIFile)
-
-	// Store SNI pattern in viper for processor-level TLS filtering
-	if sniPattern != "" {
-		viper.Set("tls.sni_pattern", sniPattern)
-	}
-
-	// Load additional patterns from file if specified
-	if sniFile != "" {
-		filePatterns, err := tls.LoadSNIPatternsFromFile(sniFile)
-		if err != nil {
-			return fmt.Errorf("failed to load SNI file: %w", err)
-		}
-		viper.Set("tls.sni_patterns", filePatterns)
-		logger.Info("Loaded SNI patterns from file", "count", len(filePatterns), "file", sniFile)
-	}
-
-	if err := tls.ValidateConfiguredContentFilter(); err != nil {
-		return err
-	}
-
 	logger.Info("TLS BPF filter configured",
-		"ports", tlsTapPorts,
-		"sni_pattern", sniPattern,
-		"sni_file", sniFile,
+		"ports", effective.Ports,
+		"sni_pattern", effective.SNIPattern,
+		"sni_file", effective.SNIFile,
 		"effective_filter", effectiveBPFFilter)
 
 	// Build auto-rotate PCAP config - default for TLS mode
@@ -256,18 +233,19 @@ func runTLSTap(cmd *cobra.Command, args []string) error {
 		logger.Info("Security: TLS ENABLED, Mode: " + authMode)
 	}
 
-	runtime, err := newTapRuntime(config, effectiveBPFFilter, protocolcatalog.MustLookup("tls"), tapRuntimeHooks{})
+	runtime, err := newTapRuntime(config, effectiveBPFFilter, protocolcatalog.MustLookup("tls"), tapRuntimeHooks{ApplicationIPSelectors: true})
 	if err != nil {
 		return err
 	}
+	runtime.capturePass = tapTLSProtocolPassFactory(runtime.localSource, runtime.appFilter, effective)
 
 	logger.Info("TLS Tap configuration",
 		"tap_id", effectiveTapID,
 		"mode", runtime.mode,
 		"interfaces", runtime.sourceConfig.Interfaces,
 		"bpf_filter", runtime.sourceConfig.BPFFilter,
-		"tls_ports", tlsTapPorts,
-		"sni_pattern", sniPattern,
+		"tls_ports", effective.Ports,
+		"sni_pattern", effective.SNIPattern,
 		"auto_rotate_pcap", effectiveAutoRotate,
 		"listen", config.ListenAddr)
 

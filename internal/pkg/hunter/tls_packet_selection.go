@@ -1,4 +1,4 @@
-//go:build hunter || all
+//go:build hunter || tap || all
 
 package hunter
 
@@ -12,11 +12,34 @@ import (
 	"github.com/endorses/lippycat/api/gen/management"
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/filtering"
-	"github.com/endorses/lippycat/internal/pkg/hunter/forwarding"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	tlscapture "github.com/endorses/lippycat/internal/pkg/tls"
 	"github.com/endorses/lippycat/internal/pkg/voip/capturepolicy"
 )
+
+// TLSPacketPublisher admits a retained original and reevaluates selection at
+// admission and final sealing. It owns release after either acceptance or refusal.
+type TLSPacketPublisher func(capture.PacketInfo, *data.PacketMetadata, func(*pipeline.PacketEnvelope) bool, func()) error
+
+// TLSPacketSelectionProvider bridges immutable captured policy to native TLS
+// framing. A configured local filter is an additional requirement for every
+// message owner, including when IP or empty-policy selection authorizes raw bytes.
+type TLSPacketSelectionProvider struct {
+	filter  *ApplicationFilter
+	local   *tlscapture.ContentFilter
+	publish TLSPacketPublisher
+	report  func(string, uint64)
+}
+
+// NewTLSPacketSelectionProvider borrows the matcher and optional immutable,
+// run-owned local filter. The caller must join native processing before closing
+// these owners. The publisher must preserve ErrPacketSelectionRejected on refusal.
+func NewTLSPacketSelectionProvider(filter *ApplicationFilter, local *tlscapture.ContentFilter, publish TLSPacketPublisher, report func(string, uint64)) *TLSPacketSelectionProvider {
+	if local != nil && !local.HasFilters() {
+		local = nil
+	}
+	return &TLSPacketSelectionProvider{filter: filter, local: local, publish: publish, report: report}
+}
 
 var errTLSSelectionScope = errors.New("TLS selection belongs to another matcher or input")
 var errTLSSelectionLimit = errors.New("TLS selection exceeds supplied metadata limit")
@@ -32,6 +55,7 @@ type tlsSelectionCandidate struct {
 }
 type tlsSelectionSnapshot struct {
 	owner      *ApplicationFilter
+	local      *tlscapture.ContentFilter
 	candidates []tlsSelectionCandidate
 	direct     []tlsSelectionIdentity
 	unfiltered [32]byte
@@ -79,8 +103,8 @@ func (af *ApplicationFilter) tlsSnapshotBudgetLocked(info capture.PacketInfo, li
 	return
 }
 
-func (h *Hunter) TLSPacketSnapshotBudget(info capture.PacketInfo, limit int) (int, error) {
-	af := h.applicationFilter
+func (p *TLSPacketSelectionProvider) TLSPacketSnapshotBudget(info capture.PacketInfo, limit int) (int, error) {
+	af := p.filter
 	if af == nil || info.Packet == nil {
 		return 0, errTLSSelectionScope
 	}
@@ -90,8 +114,8 @@ func (h *Hunter) TLSPacketSnapshotBudget(info capture.PacketInfo, limit int) (in
 	return n, err
 }
 
-func (h *Hunter) SnapshotTLSPacket(info capture.PacketInfo, limit int) (tlscapture.PacketSelectionSnapshot, error) {
-	af := h.applicationFilter
+func (p *TLSPacketSelectionProvider) SnapshotTLSPacket(info capture.PacketInfo, limit int) (tlscapture.PacketSelectionSnapshot, error) {
+	af := p.filter
 	if af == nil || info.Packet == nil {
 		return nil, errTLSSelectionScope
 	}
@@ -101,7 +125,7 @@ func (h *Hunter) SnapshotTLSPacket(info capture.PacketInfo, limit int) (tlscaptu
 	if err != nil {
 		return nil, err
 	}
-	s := &tlsSelectionSnapshot{owner: af, bytes: n, candidates: make([]tlsSelectionCandidate, 0, nc), direct: make([]tlsSelectionIdentity, 0, nd)}
+	s := &tlsSelectionSnapshot{owner: af, local: p.local, bytes: n, candidates: make([]tlsSelectionCandidate, 0, nc), direct: make([]tlsSelectionIdentity, 0, nd)}
 	if af.allowsUnfilteredLocked() {
 		s.unfiltered = af.unfilteredSelectionFingerprint
 	}
@@ -124,7 +148,7 @@ func (h *Hunter) SnapshotTLSPacket(info capture.PacketInfo, limit int) (tlscaptu
 
 func (s *tlsSelectionSnapshot) Intersect(other tlscapture.PacketSelectionSnapshot, limit int) (tlscapture.PacketSelectionSnapshot, error) {
 	next, ok := other.(*tlsSelectionSnapshot)
-	if !ok || s == nil || next == nil || s.owner != next.owner {
+	if !ok || s == nil || next == nil || s.owner != next.owner || s.local != next.local {
 		return nil, errTLSSelectionScope
 	}
 	total, count := 0, 0
@@ -156,7 +180,7 @@ func (s *tlsSelectionSnapshot) Intersect(other tlscapture.PacketSelectionSnapsho
 	}) {
 		return nil, errTLSSelectionLimit
 	}
-	r := &tlsSelectionSnapshot{owner: s.owner, bytes: total, candidates: make([]tlsSelectionCandidate, 0, count)}
+	r := &tlsSelectionSnapshot{owner: s.owner, local: s.local, bytes: total, candidates: make([]tlsSelectionCandidate, 0, count)}
 	if s.unfiltered == next.unfiltered {
 		r.unfiltered = s.unfiltered
 	}
@@ -169,9 +193,11 @@ func (s *tlsSelectionSnapshot) Intersect(other tlscapture.PacketSelectionSnapsho
 }
 
 type tlsMessageProof struct {
-	owner  *ApplicationFilter
-	tokens capturepolicy.FilterSelectionProof
-	bytes  int
+	owner        *ApplicationFilter
+	local        *tlscapture.ContentFilter
+	localMatched bool
+	tokens       capturepolicy.FilterSelectionProof
+	bytes        int
 }
 
 func (p *tlsMessageProof) Bytes() int {
@@ -196,16 +222,16 @@ func tlsProofBudget(s *tlsSelectionSnapshot, limit int) (int, error) {
 	}
 	return total, nil
 }
-func (h *Hunter) TLSMessageProofBudget(snapshot tlscapture.PacketSelectionSnapshot, limit int) (int, error) {
+func (p *TLSPacketSelectionProvider) TLSMessageProofBudget(snapshot tlscapture.PacketSelectionSnapshot, limit int) (int, error) {
 	s, ok := snapshot.(*tlsSelectionSnapshot)
-	if !ok || s == nil || s.owner != h.applicationFilter {
+	if !ok || s == nil || s.owner != p.filter || s.local != p.local {
 		return 0, errTLSSelectionScope
 	}
 	return tlsProofBudget(s, limit)
 }
-func (h *Hunter) SelectTLSMessage(snapshot tlscapture.PacketSelectionSnapshot, message tlscapture.PacketMessage, limit int) (tlscapture.PacketMessageProof, error) {
+func (p *TLSPacketSelectionProvider) SelectTLSMessage(snapshot tlscapture.PacketSelectionSnapshot, message tlscapture.PacketMessage, limit int) (tlscapture.PacketMessageProof, error) {
 	s, ok := snapshot.(*tlsSelectionSnapshot)
-	if !ok || s == nil || s.owner != h.applicationFilter {
+	if !ok || s == nil || s.owner != p.filter || s.local != p.local {
 		return nil, errTLSSelectionScope
 	}
 	budget, err := tlsProofBudget(s, limit)
@@ -245,32 +271,34 @@ func (h *Hunter) SelectTLSMessage(snapshot tlscapture.PacketSelectionSnapshot, m
 		}
 	}
 	unfiltered := s.unfiltered != ([32]byte{}) && af.allowsUnfilteredLocked() && af.unfilteredSelectionFingerprint == s.unfiltered
-	if count == 0 && !unfiltered {
+	if count == 0 && !unfiltered && p.local == nil {
 		return nil, nil
 	}
 	capacity := count
 	if unfiltered {
 		capacity++
 	}
-	p := &tlsMessageProof{owner: af, bytes: budget, tokens: make(capturepolicy.FilterSelectionProof, capacity)}
+	proof := &tlsMessageProof{owner: af, local: p.local, localMatched: p.local == nil || p.local.Match(metadata), bytes: budget, tokens: make(capturepolicy.FilterSelectionProof, capacity)}
 	for _, c := range s.candidates {
 		if matched(c) {
-			p.tokens[strings.Clone(c.id)] = c.lifetime
+			proof.tokens[strings.Clone(c.id)] = c.lifetime
 		}
 	}
 	if unfiltered {
-		p.tokens[unfilteredSelection] = s.unfiltered
+		proof.tokens[unfilteredSelection] = s.unfiltered
 	}
-	return p, nil
+	return proof, nil
 }
 
-func (h *Hunter) TLSOriginalOwnersBudget(snapshot tlscapture.PacketSelectionSnapshot, ownerCount, limit int) (int, error) {
+const tlsGroupedSelectionBytes = int(unsafe.Sizeof(httpPacketSelection{})) + int(unsafe.Sizeof((*TLSPacketSelectionProvider)(nil))) + int(unsafe.Sizeof(tlscapture.PacketSelectedContribution{})) + int(unsafe.Sizeof((func(capture.PacketInfo, *data.PacketMetadata, func() bool, func()) error)(nil)))
+
+func (p *TLSPacketSelectionProvider) TLSOriginalOwnersBudget(snapshot tlscapture.PacketSelectionSnapshot, ownerCount, limit int) (int, error) {
 	s, ok := snapshot.(*tlsSelectionSnapshot)
-	if !ok || s == nil || s.owner != h.applicationFilter {
+	if !ok || s == nil || s.owner != p.filter || s.local != p.local {
 		return 0, errTLSSelectionScope
 	}
-	total, err := httpGroupedBaseBudget(ownerCount, limit)
-	if err != nil {
+	total, err := packetGroupedBaseBudget(ownerCount, limit, tlsGroupedSelectionBytes)
+	if err != nil || !tlsCharge(&total, limit, int(unsafe.Sizeof(TLSPacketSelectionProvider{}))) {
 		return 0, errTLSSelectionLimit
 	}
 	for _, c := range s.direct {
@@ -298,12 +326,15 @@ func (h *Hunter) TLSOriginalOwnersBudget(snapshot tlscapture.PacketSelectionSnap
 	}
 	return total, nil
 }
-func (h *Hunter) SelectTLSOriginalOwners(snapshot tlscapture.PacketSelectionSnapshot, owners []tlscapture.PacketMessageProof, limit int) (tlscapture.PacketSelectedContribution, error) {
-	s, ok := snapshot.(*tlsSelectionSnapshot)
-	if !ok || s == nil || s.owner != h.applicationFilter {
+func (p *TLSPacketSelectionProvider) SelectTLSOriginalOwners(snapshot tlscapture.PacketSelectionSnapshot, owners []tlscapture.PacketMessageProof, limit int) (tlscapture.PacketSelectedContribution, error) {
+	if p.publish == nil {
 		return tlscapture.PacketSelectedContribution{}, errTLSSelectionScope
 	}
-	n, err := h.TLSOriginalOwnersBudget(snapshot, len(owners), limit)
+	s, ok := snapshot.(*tlsSelectionSnapshot)
+	if !ok || s == nil || s.owner != p.filter || s.local != p.local {
+		return tlscapture.PacketSelectedContribution{}, errTLSSelectionScope
+	}
+	n, err := p.TLSOriginalOwnersBudget(snapshot, len(owners), limit)
 	if err != nil {
 		return tlscapture.PacketSelectedContribution{}, err
 	}
@@ -312,9 +343,19 @@ func (h *Hunter) SelectTLSOriginalOwners(snapshot tlscapture.PacketSelectionSnap
 		if owner == nil {
 			continue
 		}
-		p, ok := owner.(*tlsMessageProof)
-		if !ok || p == nil || p.owner != s.owner {
+		proof, ok := owner.(*tlsMessageProof)
+		if !ok || proof == nil || proof.owner != s.owner || proof.local != s.local {
 			return tlscapture.PacketSelectedContribution{}, errTLSSelectionScope
+		}
+	}
+	if p.local != nil {
+		if len(owners) == 0 {
+			return tlscapture.PacketSelectedContribution{}, nil
+		}
+		for _, owner := range owners {
+			if owner == nil || !owner.(*tlsMessageProof).localMatched {
+				return tlscapture.PacketSelectedContribution{}, nil
+			}
 		}
 	}
 	af := s.owner
@@ -381,7 +422,7 @@ func (h *Hunter) SelectTLSOriginalOwners(snapshot tlscapture.PacketSelectionSnap
 	}
 	af.mu.RUnlock()
 	return tlscapture.PacketSelectedContribution{Bytes: n, ForwardRetained: func(info capture.PacketInfo, metadata *data.PacketMetadata, guard func() bool, release func()) error {
-		err := h.forwardRetainedPacket(info, metadata, func(e *pipeline.PacketEnvelope) bool {
+		err := p.publish(info, metadata, func(e *pipeline.PacketEnvelope) bool {
 			if guard != nil && !guard() {
 				return false
 			}
@@ -409,21 +450,14 @@ func (h *Hunter) SelectTLSOriginalOwners(snapshot tlscapture.PacketSelectionSnap
 			}
 			return true
 		}, release)
-		if errors.Is(err, forwarding.ErrCaptureProvenance) {
-			return errors.Join(tlscapture.ErrPacketSelectionRejected, err)
-		}
-		if err == nil && h.statsCollector != nil {
-			h.statsCollector.IncrementMatched()
-		}
 		return err
 	}}, nil
 }
 
-func (h *Hunter) RecordTLSLoss(_ string, packets uint64) {
-	if h.statsCollector != nil {
-		h.statsCollector.IncrementAnalysisLoss(1)
-		h.statsCollector.IncrementQueueLoss(packets)
+func (p *TLSPacketSelectionProvider) RecordTLSLoss(reason string, packets uint64) {
+	if p.report != nil {
+		p.report(reason, packets)
 	}
 }
 
-var _ tlscapture.PacketSelectionProvider = (*Hunter)(nil)
+var _ tlscapture.PacketSelectionProvider = (*TLSPacketSelectionProvider)(nil)

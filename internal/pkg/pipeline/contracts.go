@@ -126,6 +126,11 @@ type PacketEnvelope struct {
 	ReleaseSIPResult func()              `json:"-" yaml:"-"`
 	sipReleaseOnce   sync.Once
 
+	// ReleaseRetainedPacket ends a native original contributor lease when its
+	// final local queue consumer retires, including abandoned batch cleanup.
+	ReleaseRetainedPacket func() `json:"-" yaml:"-"`
+	retainedReleaseOnce   sync.Once
+
 	// Original owns physical bytes; Data and Packet remain the verified analysis view.
 	Original *packetview.OriginalRecord `json:"-" yaml:"-"`
 
@@ -367,6 +372,12 @@ func (p *PacketEnvelope) ReleaseForwardingPayload() {
 	lease := p.forwardingPayload
 	p.forwardingPayloadMu.Unlock()
 	lease.Release()
+	p.retainedReleaseOnce.Do(func() {
+		if p.ReleaseRetainedPacket != nil {
+			p.ReleaseRetainedPacket()
+		}
+		p.ReleaseRetainedPacket = nil
+	})
 	p.sipReleaseOnce.Do(func() {
 		p.SIPRetention.Release()
 		if p.ReleaseSIPResult != nil {

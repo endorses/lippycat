@@ -315,6 +315,9 @@ type LocalSource struct {
 	// When set, TCP packets are routed to the assembler instead of direct processing
 	tcpAssembler TCPAssembler
 
+	nativePacketProcessor NativePacketProcessor
+	nativePacketFinished  bool
+
 	// Optional bounded TCP SIP telemetry supplied by the VoIP composition root.
 	tcpStreamTelemetryProvider func() TCPStreamTelemetry
 
@@ -715,6 +718,8 @@ func (s *LocalSource) Start(ctx context.Context) (result error) {
 			pb.Close()
 		}
 		s.wg.Wait()
+		result = errors.Join(result, s.finishNativeCapture())
+		s.sendBatch()
 		s.retryOfflineCleanup()
 		s.closeForwardingPayloads(retiring)
 		// Every capture generation and early fault callback has joined. Keep
@@ -737,6 +742,15 @@ func (s *LocalSource) Start(ctx context.Context) (result error) {
 		s.boundaryMu.Unlock()
 	}()
 
+	s.mu.Lock()
+	var nativeConfigError error
+	if s.nativePacketProcessor != nil {
+		nativeConfigError = s.validateNativePacketProcessorLocked()
+	}
+	s.mu.Unlock()
+	if nativeConfigError != nil {
+		return nativeConfigError
+	}
 	if err := s.validateOfflineConfig(); err != nil {
 		return err
 	}
@@ -760,6 +774,9 @@ func (s *LocalSource) Start(ctx context.Context) (result error) {
 		workers = getDetectionWorkerCount()
 	}
 	s.mu.Lock()
+	if s.nativePacketProcessor != nil {
+		workers = 1
+	}
 	s.detectionWorkers = workers
 	s.mu.Unlock()
 
@@ -1247,6 +1264,14 @@ func (s *LocalSource) batchingWorkerLoop(input <-chan capture.PacketInfo, receiv
 			s.processCapturedPacket(pktInfo, tcpAssembler)
 
 		case <-ticker.C:
+			if !s.IsFiniteReplay() {
+				if err := s.advanceNativeObservation(capture.PacketInfo{}); err != nil {
+					logger.Error("Advance native capture observation", "error", err)
+					if s.cancel != nil {
+						s.cancel()
+					}
+				}
+			}
 			s.expireSMSCurrent()
 			// Send batch on timeout
 			s.sendBatch()
@@ -1268,8 +1293,22 @@ func (s *LocalSource) processCapturedPacket(pktInfo capture.PacketInfo, tcpAssem
 		return
 	}
 	s.advancePacketObservation(pktInfo)
+	if err := s.advanceNativeObservation(pktInfo); err != nil {
+		s.recordOfflineError(fmt.Errorf("advance native observation: %w", err))
+		if s.cancel != nil {
+			s.cancel()
+		}
+		return
+	}
 
 	if !s.hasPacketDemand() {
+		return
+	}
+
+	s.mu.Lock()
+	native := s.nativePacketProcessor
+	s.mu.Unlock()
+	if native != nil && !native.ProcessPacket(pktInfo) {
 		return
 	}
 
@@ -1542,7 +1581,24 @@ func (s *LocalSource) sendBatch() {
 
 // publishBatch returns cleanup instead of invoking callbacks under a caller's
 // policy lock. Finite publications serialize sequence assignment and queue send.
-func (s *LocalSource) publishBatch() func() {
+func (s *LocalSource) publishBatch() (completion func()) {
+	// Native lease callbacks can reenter source publication. Retire removed
+	// originals only after the finite publication lock has been released.
+	var retired []*pipeline.PacketEnvelope
+	defer func() {
+		if len(retired) == 0 {
+			return
+		}
+		previous := completion
+		completion = func() {
+			for _, envelope := range retired {
+				envelope.ReleaseForwardingPayload()
+			}
+			if previous != nil {
+				previous()
+			}
+		}
+	}()
 	finite := len(s.config.OfflineFiles) > 0
 	if finite {
 		s.publicationMu.Lock()
@@ -1609,26 +1665,32 @@ func (s *LocalSource) publishBatch() func() {
 	s.batchMu.Unlock()
 	s.stats.AddBatch()
 	if len(policyChecks) > 0 {
-		check := func(batch *PacketBatch) {
+		check := func(batch *PacketBatch) []*pipeline.PacketEnvelope {
+			var rejected []*pipeline.PacketEnvelope
 			retained := batch.Envelopes[:0]
 			for _, envelope := range batch.Envelopes {
 				if current := policyChecks[envelope]; current != nil && !current(envelope) {
 					s.stats.AddDropped(1)
-					envelope.ReleaseForwardingPayload()
+					rejected = append(rejected, envelope)
 					continue
 				}
 				retained = append(retained, envelope)
 			}
 			clear(batch.Envelopes[len(retained):])
 			batch.Envelopes = retained
+			return rejected
 		}
-		check(batch)
+		retired = check(batch)
 		if len(batch.Envelopes) == 0 {
 			return func() { batch.ReleaseForwardingPayloads(); batch.RunAfterProcess() }
 		}
 		// Queue ownership retains the original checks. Analysis cache retirement
 		// cannot replace the captured evidence checked at consumer admission.
-		batch.beforeProcess = check
+		batch.beforeProcess = func(batch *PacketBatch) {
+			for _, envelope := range check(batch) {
+				envelope.ReleaseForwardingPayload()
+			}
+		}
 	}
 
 	if finite {
@@ -2063,6 +2125,7 @@ func (s *LocalSource) Stop() {
 	s.mu.Lock()
 	// Installed parser ownership is terminal even before capture starts.
 	s.stopped = true
+	started := s.started
 	if s.cancel != nil {
 		s.cancel()
 	}
@@ -2070,6 +2133,11 @@ func (s *LocalSource) Stop() {
 	s.mu.Unlock()
 	if hasOwner {
 		owner.AbortCapture()
+	}
+	if !started {
+		if err := s.finishNativeCapture(); err != nil {
+			logger.Error("Finish unused native packet processor", "error", err)
+		}
 	}
 	// Cancel asynchronous owners before waiting for a boundary that might be
 	// joining them. Once this lock passes, no old policy callback can resume.

@@ -279,6 +279,16 @@ sudo lc tap http --no-filter-policy allow -i eth0 \
 
 TLS-optimized capture with fingerprint analysis and SNI filtering.
 
+Dedicated `tap tls` reconstructs split and coalesced hellos and delivers each selected original once in capture order, preserving its bytes, lengths, timestamps and source identity. Every message sharing an original must remain selected, including shared TLS record headers and an unresolved successor. Captured management-rule alternatives are grouped per message; flat inherited IDs contain only IDs common to every owner. Current authority is checked at admission and final sealing. Native framing requires an observed SYN; midstream data needs independent IP or explicit no-filter authority.
+
+Local `--sni` and `--sni-file` patterns form one family of alternatives: every completed message owner must match at least one configured pattern, in addition to management selection. IP or no-filter authority cannot bypass this local requirement, including for midstream, opaque or unresolved data. Management rules can also select JA3, JA3S and JA4; no local fingerprint flags are added. With no local SNI patterns, independent IP and explicit no-filter selection retain their usual behavior.
+
+Native TLS packet retention shares `events.reassembly.max_retained_bytes` (default 64 MiB) across original bytes, provenance, ownership graphs, selection proofs, reassembly pages and parser state. It uses the existing 100,000-session and five-minute idle bounds, with a combined 1 MiB application-retention limit per connection across both directions. The aggregate byte allowance is shared, not a separate allowance for each namespace or connection. It includes reusable bounded namespace workspace; totals below the native reservation minimum are rejected before startup. No new resource defaults are introduced.
+
+TLS settings use explicit flags, then `LIPPYCAT_TAP_TLS_PORTS`, `LIPPYCAT_TAP_TLS_SNI_PATTERN` and `LIPPYCAT_TAP_TLS_SNI_FILE`, then YAML `tap.tls.ports`, `tap.tls.sni_pattern` and `tap.tls.sni_file`. Ports default to `443` and require a string of distinct comma-separated decimal values from 1 through 65535, including in YAML; explicitly empty ports are invalid. An empty local selector disables only that source. A selected nonempty SNI-file path must provide at least one valid pattern. The file is loaded once before debug or runtime startup and retained as an immutable configuration snapshot; global TLS settings are unchanged.
+
+At EOF, native TLS retires unresolved framing without inventing hello fields. Offline replay drains pending native work at each pass boundary and starts fresh TLS state for the next pass. These original-contribution guarantees apply to dedicated TLS capture.
+
 ```bash
 # TLS capture
 sudo lc tap tls --no-filter-policy allow --interface eth0 --insecure

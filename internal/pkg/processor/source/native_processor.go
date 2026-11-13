@@ -1,0 +1,185 @@
+package source
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+
+	"github.com/endorses/lippycat/api/gen/data"
+	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/logger"
+	"github.com/endorses/lippycat/internal/pkg/pipeline"
+	"github.com/endorses/lippycat/internal/pkg/voip/capturepolicy"
+)
+
+// NativePacketProcessor owns original packets before local application matching.
+// ProcessPacket returns true only when the ordinary packet path should continue.
+// FinishCapture joins every asynchronous publication before returning.
+type NativePacketProcessor interface {
+	ProcessPacket(capture.PacketInfo) bool
+	FinishCapture(context.Context) error
+}
+
+// ErrRetainedSelectionRejected reports an intentionally unselected original.
+var ErrRetainedSelectionRejected = errors.New("retained local packet selection rejected")
+
+// SetNativePacketProcessor installs a composition-owned processor before capture
+// or at an already joined finite replay boundary. Ownership must be fresh for
+// each pass; the source finishes it before downstream settlement and rearm.
+func (s *LocalSource) SetNativePacketProcessor(owner NativePacketProcessor) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if owner == nil || s.stopped {
+		return errors.New("native packet processor requires an open source and non-nil owner")
+	}
+	if s.started {
+		if !s.IsFiniteReplay() || s.batchingDone == nil {
+			return errors.New("native packet processor cannot change during capture")
+		}
+		select {
+		case <-s.batchingDone:
+		default:
+			return errors.New("native packet processor requires a joined replay boundary")
+		}
+	}
+	if err := s.validateNativePacketProcessorLocked(); err != nil {
+		return err
+	}
+	s.nativePacketProcessor = owner
+	s.nativePacketFinished = false
+	return nil
+}
+
+// Native reconstruction currently represents ordinary generic/TLS selection.
+// Other selectors must retain their own independent admission paths rather than
+// being silently bypassed by a completed-message permission.
+func (s *LocalSource) validateNativePacketProcessorLocked() error {
+	if s.config.ProtocolMode != "" && s.config.ProtocolMode != "generic" && s.config.ProtocolMode != "tls" {
+		return errors.New("native packet processing requires generic or TLS source mode")
+	}
+	if s.tcpAssembler != nil || s.tcpInjectionChan != nil || s.learnedRuntime != nil || s.remoteMediaResolver != nil || s.config.RADIUSMatcher != nil || s.voipProcessor != nil || s.dnsProcessor != nil || s.voipPolicies != (capturepolicy.CapturePolicies{}) {
+		return errors.New("native packet processing cannot bypass another local protocol or capture-policy selector")
+	}
+	return nil
+}
+
+// PublishRetainedPacket transfers an original and its bounded selection custody
+// into the normal local batch queue. validate supplies completed-message
+// authority and is checked now, at publication, and before consumer side effects.
+// It may populate process-local selection evidence, but cannot manufacture a
+// signed capture-policy artifact. release is consumed on every exit, exactly once.
+func (s *LocalSource) PublishRetainedPacket(info capture.PacketInfo, metadata *data.PacketMetadata, validate func(*pipeline.PacketEnvelope) bool, release func()) error {
+	var once sync.Once
+	done := func() {
+		once.Do(func() {
+			if release != nil {
+				release()
+			}
+		})
+	}
+	s.mu.Lock()
+	ctx, stopped := s.ctx, s.stopped
+	err := s.validateNativePacketProcessorLocked()
+	s.mu.Unlock()
+	if err != nil {
+		done()
+		return err
+	}
+	if stopped || ctx == nil {
+		done()
+		return errors.New("local native capture is not active")
+	}
+	if err := ctx.Err(); err != nil {
+		done()
+		return err
+	}
+	if validate == nil {
+		done()
+		return ErrRetainedSelectionRejected
+	}
+	packet, err := convertPacketInfoChecked(info)
+	if err != nil {
+		done()
+		return fmt.Errorf("convert retained original: %w", err)
+	}
+	packet.Metadata = metadata
+	envelope, err := s.normalizeObservedLocalPacket(packet, info)
+	if err != nil {
+		done()
+		return fmt.Errorf("normalize retained original: %w", err)
+	}
+	envelope.ReleaseRetainedPacket = done
+	check := func(envelope *pipeline.PacketEnvelope) bool {
+		if !validate(envelope) {
+			return false
+		}
+		// Ordinary native selection cannot attach transport authority to an original.
+		if len(envelope.CaptureSelectionProof) != 0 || envelope.LearnedCaptureEvidence != nil {
+			return false
+		}
+		return true
+	}
+	if !check(envelope) {
+		done()
+		return ErrRetainedSelectionRejected
+	}
+	s.appendEnvelope(envelope, nil, nil, check)
+	return nil
+}
+
+func (s *LocalSource) advanceNativeObservation(info capture.PacketInfo) error {
+	s.mu.Lock()
+	owner := s.nativePacketProcessor
+	s.mu.Unlock()
+	if owner == nil {
+		return nil
+	}
+	if s.IsFiniteReplay() {
+		if !info.ObservationTimeKnown {
+			return nil
+		}
+		if observer, ok := owner.(interface{ AdvanceReplayObservation(time.Time) error }); ok {
+			return observer.AdvanceReplayObservation(info.ObservationTime)
+		}
+		return nil
+	}
+	if observer, ok := owner.(interface{ AdvanceObservation() error }); ok {
+		return observer.AdvanceObservation()
+	}
+	return nil
+}
+
+func (s *LocalSource) finishNativeCapture() error {
+	s.mu.Lock()
+	owner := s.nativePacketProcessor
+	at, known := s.finalObservation, s.finalObservationKnown
+	if owner == nil || s.nativePacketFinished {
+		s.mu.Unlock()
+		return nil
+	}
+	s.nativePacketFinished = true
+	s.mu.Unlock()
+	var result error
+	if s.IsFiniteReplay() && known {
+		if observer, ok := owner.(interface{ RecordFinalReplayObservation(time.Time) error }); ok {
+			result = observer.RecordFinalReplayObservation(at)
+		}
+		if observer, ok := owner.(interface{ AdvanceReplayObservation(time.Time) error }); ok {
+			result = errors.Join(result, observer.AdvanceReplayObservation(at))
+		}
+	}
+	// Cancellation already releases blocked queue sends. Join before Batches can
+	// close or a replay callback can replace the owner; no publication may escape.
+	return errors.Join(result, owner.FinishCapture(context.Background()))
+}
+
+// RecordNativeAnalysisLoss separates failed analysis from lost original records.
+// A refusal involving no originals must not manufacture packet loss.
+func (s *LocalSource) RecordNativeAnalysisLoss(reason string, originals uint64) {
+	if originals != 0 {
+		s.stats.AddDropped(originals)
+	}
+	logger.Debug("Native packet analysis incomplete", "reason", reason, "originals", originals)
+}

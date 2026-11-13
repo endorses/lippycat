@@ -4,15 +4,13 @@ import (
 	"strings"
 
 	"github.com/endorses/lippycat/api/gen/data"
+	"github.com/endorses/lippycat/internal/pkg/tls"
 	"github.com/endorses/lippycat/internal/pkg/types"
 )
 
 // TLSToProto converts shared TLS analyzer output to transport metadata.
 func TLSToProto(m *types.TLSMetadata) *data.TLSMetadata {
-	if m == nil {
-		return nil
-	}
-	return &data.TLSMetadata{ClientHelloObserved: m.ClientHelloObserved, EchOffered: m.ClientHelloObserved && m.ECHOffered, Version: m.Version, VersionRaw: uint32(m.VersionRaw), RecordVersion: uint32(m.RecordVersion), HandshakeType: m.HandshakeType, IsServer: m.IsServer, SessionId: m.SessionID, Sni: m.SNI, CipherSuites: uint16s(m.CipherSuites), Extensions: uint16s(m.Extensions), SupportedGroups: uint16s(m.SupportedGroups), SignatureAlgorithms: uint16s(m.SignatureAlgos), EcPointFormats: uint8s(m.ECPointFormats), AlpnProtocols: append([]string(nil), m.ALPNProtocols...), SupportedVersions: uint16s(m.SupportedVersions), SelectedCipher: uint32(m.SelectedCipher), Compression: uint32(m.Compression), Ja3: m.JA3Fingerprint, Ja3S: m.JA3SFingerprint, Ja4: m.JA4Fingerprint, CorrelatedPeer: m.CorrelatedPeer, HandshakeTimeMs: m.HandshakeTimeMs, RiskScore: m.RiskScore, RiskFlags: int32(m.RiskFlags)} // #nosec G115 -- bounded risk bitmask
+	return tls.MetadataToProto(m)
 }
 
 // HTTPToProto converts shared HTTP analyzer output to transport metadata.
@@ -26,22 +24,6 @@ func HTTPToProto(m *types.HTTPMetadata, includeHeaders bool) *data.HTTPMetadata 
 		for key, value := range m.Headers {
 			result.Headers[strings.ToLower(key)] = value
 		}
-	}
-	return result
-}
-
-func uint16s(values []uint16) []uint32 {
-	result := make([]uint32, len(values))
-	for i, value := range values {
-		result[i] = uint32(value)
-	}
-	return result
-}
-
-func uint8s(values []uint8) []uint32 {
-	result := make([]uint32, len(values))
-	for i, value := range values {
-		result[i] = uint32(value)
 	}
 	return result
 }

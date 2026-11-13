@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/endorses/lippycat/internal/pkg/eventanalysis"
+	"github.com/endorses/lippycat/internal/pkg/eventconfig"
 	"github.com/endorses/lippycat/internal/pkg/hunter"
 	tlscapture "github.com/endorses/lippycat/internal/pkg/tls"
 	"github.com/spf13/cobra"
@@ -176,4 +178,60 @@ func TestHunterTLSCompletedEventProfileAndFallbackPreflight(t *testing.T) {
 	err = HuntCmd.PersistentPreRunE(cmd, nil)
 	require.ErrorContains(t, err, "does not support packet fallback")
 	require.NotContains(t, err.Error(), "debug")
+}
+
+func TestHunterTLSNativePacketLimitsUseExistingSharedPolicy(t *testing.T) {
+	v, cmd := hunterTLSConfigFixture(t)
+	t.Setenv("LIPPYCAT_EVENTS_REASSEMBLY_MAX_RETAINED_BYTES", "")
+	require.NoError(t, os.Unsetenv("LIPPYCAT_EVENTS_REASSEMBLY_MAX_RETAINED_BYTES"))
+	readHunterTLSConfigYAML(t, v, "events:\n  reassembly:\n    max_retained_bytes: 8388608\nhunter:\n  tls:\n    ports: '18443'\n")
+	require.NoError(t, validateHunterTLSMode(v, cmd.Flags()))
+	retention, err := eventconfig.ResolveReassembly(v)
+	require.NoError(t, err)
+	effective, err := resolveHunterTLSConfig(v, cmd.Flags())
+	require.NoError(t, err)
+	config := effective.packetProcessorConfig(retention.MaxRetainedBytes)
+	require.EqualValues(t, 8<<20, config.MaxBytes)
+	require.Equal(t, eventanalysis.DefaultMaxConnections, config.MaxSessions)
+	require.Equal(t, eventanalysis.DefaultConnectionIdleTimeout, config.MaxAge)
+	require.Equal(t, eventanalysis.MaxReassembledApplicationBytes, config.MaxApplicationBytes)
+	require.Equal(t, []uint16{18443}, config.Ports)
+	effective.Ports[0] = 443
+	require.Equal(t, uint16(18443), config.Ports[0])
+	t.Setenv("LIPPYCAT_EVENTS_REASSEMBLY_MAX_RETAINED_BYTES", "16777216")
+	retention, err = eventconfig.ResolveReassembly(v)
+	require.NoError(t, err)
+	require.EqualValues(t, 16<<20, retention.MaxRetainedBytes)
+	require.NoError(t, validateHunterTLSMode(v, cmd.Flags()))
+}
+
+func TestHunterTLSNativePacketLimitFailsBeforeDebugOrRuntime(t *testing.T) {
+	for _, source := range []string{"environment", "yaml"} {
+		for _, value := range []string{"0", "1", "-1", "SECRET-invalid"} {
+			t.Run(source+"/"+value, func(t *testing.T) {
+				v, cmd := hunterTLSConfigFixture(t)
+				t.Setenv("LIPPYCAT_EVENTS_REASSEMBLY_MAX_RETAINED_BYTES", "")
+				require.NoError(t, os.Unsetenv("LIPPYCAT_EVENTS_REASSEMBLY_MAX_RETAINED_BYTES"))
+				if source == "environment" {
+					t.Setenv("LIPPYCAT_EVENTS_REASSEMBLY_MAX_RETAINED_BYTES", value)
+				} else {
+					readHunterTLSConfigYAML(t, v, "events:\n  reassembly:\n    max_retained_bytes: "+value+"\n")
+				}
+				previous, previousCommand := *viper.GetViper(), tlsHuntCmd
+				t.Cleanup(func() { *viper.GetViper(), tlsHuntCmd = previous, previousCommand })
+				*viper.GetViper(), tlsHuntCmd = *v, cmd
+				viper.Set("hunter.debug_listen", "0.0.0.0:0")
+				before := viper.AllSettings()
+				err := HuntCmd.PersistentPreRunE(cmd, nil)
+				require.Error(t, err)
+				require.NotContains(t, err.Error(), "SECRET")
+				require.NotContains(t, err.Error(), "debug")
+				require.Equal(t, before, viper.AllSettings())
+				err = runTLSHunt(cmd, nil)
+				require.Error(t, err)
+				require.NotContains(t, err.Error(), "processor")
+				require.Equal(t, before, viper.AllSettings())
+			})
+		}
+	}
 }

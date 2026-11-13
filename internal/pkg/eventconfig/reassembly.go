@@ -8,8 +8,10 @@ import (
 )
 
 // ReassemblyPolicy bounds shared generic TCP framing across all connections
-// and capture scopes in one analysis runtime. Dedicated completed-message HTTP
-// and DNS profiles keep their independent existing retention configurations.
+// and capture scopes in one analysis runtime. Dedicated hunter TLS packet
+// reconstruction uses the same configured allowance for its native owner.
+// Dedicated completed-message HTTP and DNS profiles keep their independent
+// existing retention configurations.
 // Protocol-derived state and output queues have separate ownership bounds.
 type ReassemblyPolicy struct {
 	MaxRetainedBytes uint64

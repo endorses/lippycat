@@ -188,10 +188,10 @@ func New(cfg Config) (*Runtime, error) {
 		cfg.Flow.IdleTimeout = 5 * time.Minute
 	}
 	if cfg.Connections.MaxFlows <= 0 {
-		cfg.Connections.MaxFlows = 100000
+		cfg.Connections.MaxFlows = DefaultMaxConnections
 	}
 	if cfg.Connections.IdleTimeout <= 0 {
-		cfg.Connections.IdleTimeout = 5 * time.Minute
+		cfg.Connections.IdleTimeout = DefaultConnectionIdleTimeout
 	}
 	if cfg.Connections.HalfOpenTimeout <= 0 {
 		cfg.Connections.HalfOpenTimeout = 30 * time.Second

@@ -866,7 +866,7 @@ Primary modules: [hunter protocol setup](../../cmd/hunt),
 - [x] Extract the existing bounded TLS record/handshake framer for shared event and native-packet use, retaining record-header and payload dependencies across coalesced owners.
 - [x] Require one exact complete hello for packet-local TLS field authority; trailing, fragmented, truncated or incomplete payload cannot borrow an earlier hello's selectors.
 - [x] Select dedicated hunter TLS events only after bounded native hello completion, applying configured ports and current selectors at the completed-message boundary.
-- [ ] Install shared native TLS reconstruction before packet selection, with exact original contributors, conjunctive coalesced owners, captured predicate lifetimes and final producer revalidation.
+- [x] Install shared native TLS reconstruction before packet selection, with exact original contributors, conjunctive coalesced owners, captured predicate lifetimes and final producer revalidation.
 - [x] Require complete unambiguous ClientHello/ServerHello extension framing before fingerprints; reject duplicate/invalid extensions and compute valid no-extension fingerprints.
 - [x] Keep legacy and negotiated versions separate, correct JA3S, handle HelloRetryRequest explicitly and validate GREASE/list/order behavior for JA3/JA3S/JA4.
 - [x] Preserve ECH offer counts and ClientHello availability; opaque inner names remain unavailable across packet and event selection.
@@ -11807,3 +11807,86 @@ No dependency, public schema, durable-store or signing revision changes.
 Checklist accounting is now 224 checked and 111 open after adding explicit TLS
 subtasks; native TLS original-contributor packet integration and the broader
 common-pipeline rows remain open.
+
+### Native TLS original-contributor compatibility decision
+
+Dedicated `hunt tls` packet mode now installs a capture-owned native processor
+through the existing capture-pass factory. It uses the same shared TLS
+record/handshake framer as event mode, preserving exact originals instead of
+manufacturing captured packets. Message dependencies include every contributing
+record header as well as handshake payload. Original byte coverage is a union;
+selection remains the conjunction of all completed and pending message owners,
+including headers shared with an incomplete successor. Captured IP/no-filter
+permission remains original-local and final producer admission/seal revalidates
+surviving captured predicate lifetimes.
+
+This mode uses the existing `events.reassembly.max_retained_bytes` allowance
+for one shared total across originals/provenance, immutable selection evidence,
+native pages, framing, decoding and graph ownership. Existing native event
+connection-count, idle-expiry and combined-application bounds supply the
+remaining limits; no new numeric defaults or performance gates are introduced.
+These logical claims are not heap/RSS estimates. A physical source/pass and
+strict capture-policy generation own reconstruction. Equivalent ordinary policy
+publication may preserve already captured lifetimes, but newly enabled or
+re-added predicates cannot select older bytes. A SYN establishes the native TCP
+generation; midstream input can qualify only through independent original-local
+permission. Replay receives fresh owners and its capture high-water clock;
+transport replacement does not reset an active capture owner.
+
+FIFO publication spans flows and directions. Raw producer custody and pending
+semantic conflict evidence have separate references; releasing one cannot erase
+another pending owner. Released history supplies no renewed selection authority.
+Unresolved, opaque, invalid or refused contributors cannot borrow an earlier
+hello's fields. Split/coalesced originals carry flow metadata; exact single-hello
+originals may retain their validated typed metadata. Generic `hunt` retains its
+exact packet-local shortcut. Public schemas, signed authority, stored custody
+formats and dependency versions remain unchanged.
+
+
+Native TLS contributor verification
+
+The processor retains separate original byte-coverage and pending-message
+references, including shared TLS record headers. Early independently selected
+originals keep conflict evidence until dependent interpretation settles. Complete
+unsupported handshake messages are intentional nonmatches; opaque interruptions
+cannot bridge an unfinished hello. Unknown or contradictory physical provenance
+cannot establish a native interpretation. Budget refusal fences the exact source,
+ordered encapsulation and capture-policy generation without fencing a same-tuple
+sibling. An ingress-owned namespace workspace, derived from existing source
+representability bounds, remains charged inside the configured total even under
+pressure. Startup rejects totals below the descriptor/native minimum; this is
+neither a new default nor a heap/RSS requirement. Both directional record buffers
+and pending handshakes share the existing combined application envelope.
+
+Actual source-worker tests cover every record split, coalesced owners, shared
+headers with an unfinished successor, original order across reverse completion,
+opaque interruptions, conflicting retransmissions, ECH outer-name selection,
+predicate revocation/re-addition and final producer validation. Reliable mTLS
+custody tests preserve exact original bytes and provenance across equivalent
+policy publication while refusing revival of older bytes by a re-added rule.
+Split/coalesced originals remain flow-only; no packet or transport proof is
+manufactured. Generic packet-local matching and local tap packet integration
+retain their documented scope; broader common-pipeline tasks remain open.
+
+Full TLS package race suites pass three repetitions in ordinary and LI builds
+(3.535 s / 3.476 s). Final command/source/producer integration races pass three
+repetitions (hunter 3.345 s / 4.559 s); affected event runtime, metadata projection
+and command race suites also pass. Processor-only test compilation is checked.
+Manual validation and all three editions build, with all 6,451 messages translated
+in German and Catalan and rendered review of the affected hunt/TLS pages.
+
+The required full ordinary test run reports one existing mail QUIT fixture
+failure: `TestMailNativeQUITDrainsBinaryTailBeyondLineBudgetBeforeFIN` times out
+waiting for independently selected binary tail input before FIN. Its burst is
+1,088,000 bytes against the fixture's default 1 MiB shared content allowance;
+queued reader ownership can exceed that allowance depending on scheduling. The
+failed run does not report buffer statistics, so quota refusal is a concrete
+possible cause, not a confirmed diagnosis of that run. Isolated committed-HEAD
+and current-tree checks each pass three repetitions. Approval is pending for a
+test-only explicit 4 MiB allowance matching the existing STARTTLS burst fixture;
+production limits and the original line-budget assertion remain unchanged.
+The dedicated LI test partition, `make build-matrix` and `make verify-no-li`
+pass; CUDA link checks remain skipped without a configured toolchain. Unrelated
+local event-schema drafts remain untouched and excluded from qualification through a temporary HEAD
+overlay. No dependency, public schema, durable-store or signing revision changes.
+Checklist accounting is now 225 checked and 110 open.

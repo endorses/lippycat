@@ -8,7 +8,10 @@ import (
 	"strings"
 
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
+	"github.com/endorses/lippycat/internal/pkg/eventanalysis"
+	"github.com/endorses/lippycat/internal/pkg/eventconfig"
 	"github.com/endorses/lippycat/internal/pkg/hunter"
+	tlscapture "github.com/endorses/lippycat/internal/pkg/tls"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
 )
@@ -74,7 +77,7 @@ func (c hunterTLSConfig) applyForwardingConfig(config *hunter.Config) {
 }
 
 func validateHunterTLSMode(v *viper.Viper, flags *pflag.FlagSet) error {
-	_, err := resolveHunterTLSConfig(v, flags)
+	effective, err := resolveHunterTLSConfig(v, flags)
 	if err != nil {
 		return err
 	}
@@ -83,7 +86,11 @@ func validateHunterTLSMode(v *viper.Viper, flags *pflag.FlagSet) error {
 		return err
 	}
 	if !strings.EqualFold(mode, "events") {
-		return nil
+		retention, err := eventconfig.ResolveReassembly(v)
+		if err != nil {
+			return err
+		}
+		return effective.packetProcessorConfig(retention.MaxRetainedBytes).Validate()
 	}
 	fallback, err := eventFallbackSetting.Resolve(v, flags)
 	if err != nil {
@@ -93,4 +100,17 @@ func validateHunterTLSMode(v *viper.Viper, flags *pflag.FlagSet) error {
 		return fmt.Errorf("TLS event selection does not support packet fallback")
 	}
 	return nil
+}
+
+func (c hunterTLSConfig) packetProcessorConfig(bytes uint64) tlscapture.PacketProcessorConfig {
+	ports := make([]uint16, len(c.Ports))
+	for i, port := range c.Ports {
+		ports[i] = uint16(port)
+	}
+	return tlscapture.PacketProcessorConfig{
+		MaxBytes: bytes, MaxSessions: eventanalysis.DefaultMaxConnections,
+		MaxAge:              eventanalysis.DefaultConnectionIdleTimeout,
+		MaxApplicationBytes: eventanalysis.MaxReassembledApplicationBytes,
+		Ports:               ports,
+	}
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/email"
 	"github.com/endorses/lippycat/internal/pkg/hunter"
 	"github.com/endorses/lippycat/internal/pkg/mediaadmission"
+	tlscapture "github.com/endorses/lippycat/internal/pkg/tls"
 	"github.com/endorses/lippycat/internal/pkg/voip"
 	"github.com/google/gopacket/layers"
 	"github.com/google/gopacket/pcapgo"
@@ -128,6 +129,34 @@ func TestDNSProtocolPassFactoryRecreatesRetiredCaptureOwner(t *testing.T) {
 	next := second.Processor.(*dnscapture.PacketProcessor)
 	require.NotSame(t, old, next)
 	require.Positive(t, next.Stats().RetainedBytes, "the new owner's fixed descriptors use its own reservation")
+	require.Zero(t, next.Stats().RetainedPackets)
+	require.Zero(t, next.Stats().ActiveSessions)
+	require.Zero(t, old.Stats().RetainedBytes)
+	require.Error(t, old.AdvanceReplayObservation(time.Unix(1001, 0)))
+	require.NoError(t, next.AdvanceReplayObservation(time.Time{}))
+	require.NoError(t, next.FinishCapture(t.Context()))
+	require.Zero(t, next.Stats().RetainedBytes)
+}
+
+func TestTLSProtocolPassFactoryRecreatesRetiredCaptureOwner(t *testing.T) {
+	h := protocolPassHunter(t)
+	config := hunterTLSConfig{Ports: []int{18443}}
+	factory := hunterTLSProtocolPassFactory(config.packetProcessorConfig(64 << 20))
+	first, err := factory(t.Context(), h)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, first.Close()) })
+	old := first.Processor.(*tlscapture.PacketProcessor)
+	require.Equal(t, []string{"bpf", "ip_address", "tls_sni", "tls_ja3", "tls_ja3s", "tls_ja4"}, old.SupportedCaptureFilterTypes())
+	require.True(t, old.PreservesSelectionLifetimes())
+	require.NoError(t, old.AdvanceReplayObservation(time.Unix(1000, 0)))
+	require.NoError(t, old.FinishCapture(t.Context()))
+	require.NoError(t, first.Close())
+	second, err := factory(t.Context(), h)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, second.Close()) })
+	next := second.Processor.(*tlscapture.PacketProcessor)
+	require.NotSame(t, old, next)
+	require.Positive(t, next.Stats().RetainedBytes)
 	require.Zero(t, next.Stats().RetainedPackets)
 	require.Zero(t, next.Stats().ActiveSessions)
 	require.Zero(t, old.Stats().RetainedBytes)

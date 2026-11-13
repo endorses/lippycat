@@ -125,5 +125,13 @@ func runTLSHunt(cmd *cobra.Command, args []string) error {
 		"tls_ports", effective.Ports)
 
 	// SNI and fingerprint filtering is managed by the processor and pushed to hunters via gRPC.
-	return runCatalogHunterRuntime(config, "tls", hunterRuntimeHooks{})
+	hooks := hunterRuntimeHooks{}
+	if config.ForwardMode != "events" {
+		native := effective.packetProcessorConfig(config.EventAnalysis.EffectiveReassembly().MaxRetainedBytes)
+		if err := native.Validate(); err != nil {
+			return err
+		}
+		hooks.capturePass = hunterTLSProtocolPassFactory(native)
+	}
+	return runCatalogHunterRuntime(config, "tls", hooks)
 }

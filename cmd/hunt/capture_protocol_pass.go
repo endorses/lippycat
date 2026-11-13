@@ -5,6 +5,7 @@ package hunt
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/capture/admissionintegration"
@@ -14,8 +15,25 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/hunter"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/mediaadmission"
+	tlscapture "github.com/endorses/lippycat/internal/pkg/tls"
 	"github.com/endorses/lippycat/internal/pkg/voip"
 )
+
+func hunterTLSProtocolPassFactory(config tlscapture.PacketProcessorConfig) hunter.CaptureProtocolPassFactory {
+	config.Ports = slices.Clone(config.Ports)
+	return func(ctx context.Context, h *hunter.Hunter) (hunter.CaptureProtocolPass, error) {
+		pass := config
+		pass.ObservationClock = observationclock.NewLive(nil)
+		if h.IsOfflineCapture() {
+			pass.ObservationClock = observationclock.NewReplay()
+		}
+		processor, err := tlscapture.NewPacketProcessor(ctx, h, pass)
+		if err != nil {
+			return hunter.CaptureProtocolPass{}, err
+		}
+		return hunter.CaptureProtocolPass{Processor: processor, Close: func() error { processor.Close(); return nil }}, nil
+	}
+}
 
 func hunterDNSProtocolPassFactory(config dnscapture.PacketProcessorConfig) hunter.CaptureProtocolPassFactory {
 	return func(ctx context.Context, h *hunter.Hunter) (hunter.CaptureProtocolPass, error) {

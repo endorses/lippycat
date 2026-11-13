@@ -21,7 +21,7 @@ import (
 	"github.com/google/gopacket/layers"
 )
 
-const maxReassembledApplicationBytes = 1 << 20
+const maxReassembledApplicationBytes = MaxReassembledApplicationBytes
 
 type reassemblyContext struct {
 	domain               clockdomain.Domain

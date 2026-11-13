@@ -3,14 +3,21 @@
 package processor
 
 import (
+	"bytes"
+	"encoding/base64"
+	"errors"
 	"fmt"
+	"slices"
+	"strconv"
 	"time"
 
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/clockdomain"
 	"github.com/endorses/lippycat/internal/pkg/logger"
+	"github.com/endorses/lippycat/internal/pkg/offline"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
+	"github.com/endorses/lippycat/internal/pkg/processor/source"
 	"github.com/endorses/lippycat/internal/pkg/radius"
 	"github.com/endorses/lippycat/internal/pkg/types"
 	"github.com/google/gopacket"
@@ -21,8 +28,12 @@ import (
 // events. Legacy raw traffic gets local observational association only; neither
 // path confers LI authorization through generic filter IDs.
 func (p *Processor) normalizeRADIUS(sourceID string, packets []*data.CapturedPacket) {
-	p.radiusMu.Lock()
-	defer p.radiusMu.Unlock()
+	if err := p.normalizeRADIUSBatch(&source.PacketBatch{SourceID: sourceID}, packets); err != nil {
+		logger.Warn("Invalid RADIUS capture batch", "source_id", sourceID, "error", err)
+	}
+}
+
+func (p *Processor) normalizeRADIUSLegacyLocked(sourceID string, packets []*data.CapturedPacket) {
 	for _, packet := range packets {
 		if packet == nil {
 			continue
@@ -82,8 +93,192 @@ func (p *Processor) normalizeRADIUS(sourceID string, packets []*data.CapturedPac
 	}
 }
 
+// radiusFileInput borrows one validated effective view for this synchronous
+// batch. Association state remains inside the existing bounded correlator.
+type radiusFileInput struct {
+	packet     gopacket.Packet
+	provenance packetwire.OfflineProvenance
+	sourceKey  string
+	isolated   bool
+	ownerKey   string
+	owner      *radius.ReplayOwner
+}
+
+func (p *Processor) normalizeRADIUSBatch(batch *source.PacketBatch, packets []*data.CapturedPacket) error {
+	if batch == nil {
+		return errors.New("missing RADIUS batch owner")
+	}
+	if err := packetwire.ValidateOfflineProvenanceBatchHeaders(&data.PacketBatch{Packets: packets}, 1); err != nil {
+		return err
+	}
+	files := make([]radiusFileInput, len(packets))
+	owner := batch.DetectionOwner
+	for i, packet := range packets {
+		if packet == nil || packet.OfflineProvenance == nil {
+			continue
+		}
+		decoded, value, err := packetwire.AnalysisPacketWithOfflineProvenance(packet)
+		if err != nil {
+			return fmt.Errorf("validate file RADIUS input %d: %w", i, err)
+		}
+		if i >= len(batch.Envelopes) || batch.Envelopes[i] == nil {
+			return errors.New("file RADIUS input has no decoded owner")
+		}
+		envelope := batch.Envelopes[i]
+		scope := envelope.Source.ObservationScope
+		argument, argumentKnown := scope.FileArgumentIndex()
+		section, sectionKnown := scope.FileSectionID()
+		iface, ifaceKnown := scope.FileInterfaceID()
+		ng := value.Packet.Context.Format == offline.CaptureFormatPCAPNG
+		if scope.NodeID() != envelope.Source.NodeID || scope.ProducerSessionID() != envelope.Source.ProducerSessionID || scope.InterfaceName() != envelope.Source.InterfaceName || envelope.Source.InterfaceName != packet.InterfaceName || sectionKnown != ng || ifaceKnown != ng || ng && (section != value.Packet.Context.SectionID || iface != value.Packet.Context.InterfaceID) {
+			return errors.New("file RADIUS scope differs from decoded provenance")
+		}
+		if envelope.Source.PacketProvenance == nil || !radiusFileProvenanceEqual(envelope.Source.PacketProvenance, value.Packet) || !bytes.Equal(envelope.Data, decoded.Data()) || envelope.CaptureLength != value.Packet.EffectiveCapture.CaptureLength || envelope.OriginalLength != value.Packet.EffectiveCapture.Length || envelope.LinkType != value.Packet.EffectiveLinkType || envelope.Source.NodeID != batch.SourceID || envelope.Source.ProducerSessionID != batch.ProducerSessionID || envelope.Source.CaptureEpoch != batch.CaptureEpoch || envelope.Source.InputFile != value.Packet.SourcePath || envelope.Source.ArgumentIndex != value.Packet.SourceIndex || envelope.Source.LogicalSequence != value.Packet.LogicalSequence || !scope.Available() || !argumentKnown || argument != value.Packet.SourceIndex || scope.InputFile() != value.Packet.SourcePath || scope.CaptureEpoch() != value.CaptureEpoch || !envelope.CaptureTime.Equal(value.Packet.EffectiveCapture.Timestamp) || envelope.Source.ObservationTimeKnown != value.ObservationTimeKnown || !envelope.Source.ObservationTime.Equal(value.ObservationTime) {
+			return errors.New("file RADIUS input differs from decoded provenance")
+		}
+		// Untrusted or incomplete file origins cannot share a transport owner's
+		// association state. Keep unavailable file epoch unavailable; never replace
+		// it with the transport epoch. Encoding preserves the exact private key in
+		// the existing UTF-8 scope field and existing charged correlation storage.
+		isolated := !batch.MediaSourceTrusted || scope.NodeID() == "" || scope.ProducerSessionID() == "" || scope.CaptureEpoch() == ""
+		files[i] = radiusFileInput{packet: decoded, provenance: value, sourceKey: base64.RawURLEncoding.EncodeToString([]byte(scope.LocalKey())), isolated: isolated}
+	}
+	// Reserve a fallback owner only after every record validated successfully.
+	for i := range files {
+		if files[i].packet == nil {
+			continue
+		}
+		isolation := ""
+		if files[i].isolated {
+			if owner == "" {
+				owner = p.nextEnrichmentOwner()
+			}
+			isolation = strconv.Itoa(len(owner)) + ":" + owner
+		}
+		files[i].sourceKey = "file/" + isolation + "/" + files[i].sourceKey
+		continuity := batch.DetectionOwner
+		if continuity == "" {
+			continuity = isolation
+		}
+		scope := batch.Envelopes[i].Source.ObservationScope
+		encode := func(value string) string { return base64.RawURLEncoding.EncodeToString([]byte(value)) }
+		files[i].ownerKey = "radius-file/" + encode(continuity) + "/" + encode(scope.NodeID()) + "/" + encode(scope.ProducerSessionID()) + "/" + encode(scope.CaptureEpoch())
+	}
+
+	p.radiusMu.Lock()
+	defer p.radiusMu.Unlock()
+	// Reserve every pass owner before advancing a clock or mutating annotations.
+	for i := range files {
+		if files[i].packet == nil {
+			continue
+		}
+		if p.radiusCapture == nil {
+			var err error
+			p.radiusCapture, err = radius.NewCaptureProcessor(radius.CaptureScope{OriginNodeID: "processor:" + p.config.ProcessorID, SourceID: "legacy"})
+			if err != nil {
+				return fmt.Errorf("initialize file RADIUS observations: %w", err)
+			}
+		}
+		var err error
+		files[i].owner, err = p.radiusCapture.AcquireReplayOwner(files[i].ownerKey)
+		if err != nil {
+			return fmt.Errorf("reserve file RADIUS owner: %w", err)
+		}
+	}
+	for i, packet := range packets {
+		if packet == nil {
+			continue
+		}
+		input := files[i]
+		if input.packet == nil {
+			p.normalizeRADIUSLegacyLocked(batch.SourceID, []*data.CapturedPacket{packet})
+			continue
+		}
+		if input.provenance.ObservationTimeKnown {
+			if err := p.radiusCapture.AdvanceReplayOwner(input.owner, input.provenance.ObservationTime); err != nil {
+				return err
+			}
+		}
+		claimed := packet.Radius != nil
+		if claimed {
+			logger.Warn("Imported file RADIUS claim is not capture authority", "source_id", batch.SourceID)
+			packet.Radius = nil
+		}
+		var observation *radius.Observation
+		var err error
+		if input.provenance.Packet.Context.TimestampMissing {
+			observation, err = p.radiusCapture.ProcessUnclockedReplayOwner(input.owner, input.packet, input.provenance.Packet.EffectiveLinkType, input.sourceKey)
+		} else {
+			observation, err = p.radiusCapture.ProcessReplayOwner(input.owner, input.packet, input.provenance.Packet.EffectiveLinkType, input.sourceKey)
+		}
+		if err != nil {
+			return err
+		}
+		if observation != nil || claimed {
+			packet.MatchedFilterIds, packet.DirectMatchedFilterIds, packet.InheritedMatchedFilterIds = nil, nil, nil
+		}
+		if observation == nil {
+			continue
+		}
+		envelope := batch.Envelopes[i]
+		envelope.RADIUS = observation
+		envelope.RADIUSValidationError = nil
+		// Original missing-time availability stays on provenance; association was
+		// unclocked and cannot seed or inherit request evidence.
+		if err := radiusFileWireTimes(observation, input.provenance.Packet.Context.TimestampMissing); err != nil {
+			envelope.RADIUSValidationError = err
+			logger.Warn("File RADIUS observation has no supported signed wire timestamp", "source_id", batch.SourceID, "error", err)
+		} else {
+			packet.Radius = grpcadapter.RADIUSToProto(observation)
+		}
+		if packet.Metadata == nil {
+			packet.Metadata = &data.PacketMetadata{}
+		}
+		m := types.RADIUSMetadataFromObservation(observation)
+		packet.Metadata.Protocol, packet.Metadata.Info = "RADIUS", m.Summary()
+		packet.Metadata.SrcIp, packet.Metadata.DstIp = observation.Endpoints.Source.Addr().String(), observation.Endpoints.Destination.Addr().String()
+		packet.Metadata.SrcPort, packet.Metadata.DstPort = uint32(observation.Endpoints.Source.Port()), uint32(observation.Endpoints.Destination.Port())
+		packet.Metadata.Transport = "udp"
+		packet.Metadata.Sip, packet.Metadata.Rtp = nil, nil
+		packet.Metadata.Dns, packet.Metadata.Email, packet.Metadata.Tls, packet.Metadata.Http = nil, nil, nil, nil
+	}
+	return nil
+}
+
+func radiusFileWireTimes(observation *radius.Observation, missing bool) error {
+	if missing {
+		return errors.New("original file RADIUS timestamp is unavailable")
+	}
+	represented := func(at time.Time) bool {
+		ns := packetwire.OfflineLegacyTimestamp(at)
+		return ns != 0 && time.Unix(0, ns).Equal(at)
+	}
+	if !represented(observation.Capture.Timestamp) {
+		return errors.New("file RADIUS capture timestamp is not representable")
+	}
+	if observation.Association.Status == radius.AssociationRequest || observation.Association.Status == radius.AssociationUnique {
+		if !represented(observation.Association.RequestFirstSeen) {
+			return errors.New("file RADIUS request timestamp is not representable")
+		}
+	}
+	return nil
+}
+
 // radiusDeliveryStats belongs to one processor. All fields count RADIUS callback
 // outcomes/PDUs, not per-destination delivery attempts; guarded by radiusLIMu.
 type radiusDeliveryStats struct {
 	StaleGeneration, EncodingErrors, AllocationErrors, Encoded, QueueAccepted, QueueErrors, Skipped uint64
+}
+
+func radiusFileProvenanceEqual(original *offline.PacketProvenance, value offline.PacketProvenance) bool {
+	sameCapture := func(a, b gopacket.CaptureInfo) bool {
+		return a.Timestamp.Equal(b.Timestamp) && a.CaptureLength == b.CaptureLength && a.Length == b.Length && a.InterfaceIndex == b.InterfaceIndex
+	}
+	if original.Context != value.Context || original.SourcePath != value.SourcePath || original.SourceIndex != value.SourceIndex || original.PhysicalOrdinal != value.PhysicalOrdinal || original.LogicalSequence != value.LogicalSequence || original.Derived != value.Derived || original.OriginalLinkType != value.OriginalLinkType || original.EffectiveLinkType != value.EffectiveLinkType || !sameCapture(original.OriginalCapture, value.OriginalCapture) || !sameCapture(original.EffectiveCapture, value.EffectiveCapture) {
+		return false
+	}
+	if original.ViewRecipe == nil || value.ViewRecipe == nil {
+		return original.ViewRecipe == nil && value.ViewRecipe == nil
+	}
+	return original.ViewRecipe.Version == value.ViewRecipe.Version && slices.Equal(original.ViewRecipe.Steps, value.ViewRecipe.Steps)
 }

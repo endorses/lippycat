@@ -4,7 +4,6 @@ package processor
 
 import (
 	"sort"
-	"time"
 
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/api/gen/management"
@@ -14,6 +13,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/learnedrules/wire"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	voiprules "github.com/endorses/lippycat/internal/pkg/voip/learnedrules"
+	"github.com/google/gopacket"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -88,9 +88,23 @@ func (p *Processor) validateLearnedMediaArtifact(encodedPolicy []byte, packet *d
 	if decodeErr != nil || p.sharedPolicy.state.Verifier().Verify(signed) != nil || p.sharedPolicy.state.Verifier().VerifyMediaRule(rule) != nil {
 		return core.ErrAuthority
 	}
-	decoded, err := packetwire.AnalysisPacket(packet)
+	capturedAt, err := packetwire.PacketOriginalCaptureTime(packet)
 	if err != nil {
 		return err
 	}
-	return capturegrant.ValidateRule(signed.Snapshot, rule, sourceID, packet.ObservationDomain, decoded, time.Unix(0, packet.TimestampNs))
+	decoded, err := capturedMediaAnalysisPacket(packet)
+	if err != nil {
+		return err
+	}
+	return capturegrant.ValidateRule(signed.Snapshot, rule, sourceID, packet.ObservationDomain, decoded, capturedAt)
+}
+
+// capturedMediaAnalysisPacket selects explicit internal decoding only after the
+// caller checked physical capture availability and representation.
+func capturedMediaAnalysisPacket(packet *data.CapturedPacket) (gopacket.Packet, error) {
+	if packet.OfflineProvenance != nil {
+		decoded, _, err := packetwire.AnalysisPacketWithOfflineProvenance(packet)
+		return decoded, err
+	}
+	return packetwire.AnalysisPacket(packet)
 }

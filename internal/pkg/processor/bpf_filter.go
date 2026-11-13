@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/endorses/lippycat/api/gen/data"
+	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
 // BPF filter patterns for parsing expressions
@@ -241,15 +242,18 @@ func (f *BPFFilter) FilterBatch(batch *data.PacketBatch) *data.PacketBatch {
 		return nil
 	}
 
-	// Return new batch with filtered packets
-	return &data.PacketBatch{
-		HunterId:             batch.HunterId,
-		Sequence:             batch.Sequence,
-		TimestampNs:          batch.TimestampNs,
-		Packets:              filtered,
-		Stats:                batch.Stats,
-		MonitorEventAnalysis: batch.MonitorEventAnalysis,
-	}
+	// Borrow immutable batch-owned facts, including future/unknown fields,
+	// without copying protobuf synchronization state or cloning packet payloads.
+	// Only the selected packet list belongs to this projection.
+	result := &data.PacketBatch{}
+	input, output := batch.ProtoReflect(), result.ProtoReflect()
+	input.Range(func(field protoreflect.FieldDescriptor, value protoreflect.Value) bool {
+		output.Set(field, value)
+		return true
+	})
+	output.SetUnknown(input.GetUnknown())
+	result.Packets = filtered
+	return result
 }
 
 // Expression returns the original BPF expression.

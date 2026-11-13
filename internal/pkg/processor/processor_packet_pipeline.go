@@ -49,6 +49,13 @@ import (
 // a decoded transport payload. In particular, it never searches IP or TCP
 // headers for SIP text and never includes a following pipelined message.
 func sipPayloadFromPacketView(pkt *data.CapturedPacket) []byte {
+	if pkt != nil && pkt.OfflineProvenance != nil {
+		analysis, facts, err := packetwire.AnalysisPacketWithOfflineProvenance(pkt)
+		if err != nil {
+			return nil
+		}
+		return sipPayloadFromCapturedPacket(analysis.Data(), facts.Packet.EffectiveLinkType)
+	}
 	analysis, err := packetwire.AnalysisCapturedPacket(pkt)
 	if err != nil {
 		return nil
@@ -241,7 +248,10 @@ func (p *Processor) processBatch(batch *source.PacketBatch) {
 		}
 		p.emitConsumerNativeProtocolEvents(batch)
 	} else {
-		p.normalizeRADIUS(sourceID, packets)
+		if err := p.normalizeRADIUSBatch(batch, packets); err != nil {
+			logger.Error("Failed to normalize RADIUS capture batch", "source_id", sourceID, "error", err)
+			return
+		}
 		p.emitConsumerProtocolEvents(batch, packets)
 	}
 	if !packetOutput || !wireAvailable {

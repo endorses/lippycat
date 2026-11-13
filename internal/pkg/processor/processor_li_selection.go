@@ -26,6 +26,17 @@ import (
 // including its call incarnation, endpoints, issuer, source and capture interval.
 // Opaque IDs alone never authorize packets on the local-selection path.
 func (p *Processor) validateLICaptureSelectionProof(snapshot *management.PolicySnapshot, packet *data.CapturedPacket, hunterID string) ([]string, error) {
+	capturedAt, err := packetwire.PacketOriginalCaptureTime(packet)
+	if err != nil {
+		return nil, li.ErrCaptureAuthority
+	}
+	return p.validateLICaptureSelectionProofAt(snapshot, packet, hunterID, capturedAt)
+}
+
+// validateLICaptureSelectionProofAt borrows an already checked physical time.
+// Display snapshots carry that exact time directly; no UnixNano round trip may
+// replace it with a wrapped or synthetic observation.
+func (p *Processor) validateLICaptureSelectionProofAt(snapshot *management.PolicySnapshot, packet *data.CapturedPacket, hunterID string, capturedAt time.Time) ([]string, error) {
 	if packet == nil || snapshot == nil || p.liManager == nil {
 		return nil, li.ErrCaptureAuthority
 	}
@@ -43,7 +54,7 @@ func (p *Processor) validateLICaptureSelectionProof(snapshot *management.PolicyS
 			legacy := proto.Clone(packet).(*data.CapturedPacket)
 			legacy.LearnedCaptureEvidence = nil
 			legacy.CaptureSelectionProof = proof
-			ids, err := p.validateLICaptureSelectionProof(snapshot, legacy, hunterID)
+			ids, err := p.validateLICaptureSelectionProofAt(snapshot, legacy, hunterID, capturedAt)
 			if err != nil {
 				return nil, err
 			}
@@ -89,8 +100,7 @@ func (p *Processor) validateLICaptureSelectionProof(snapshot *management.PolicyS
 	if err := p.sharedPolicy.state.Verifier().VerifyMediaRule(rule); err != nil {
 		return nil, li.ErrCaptureAuthority
 	}
-	capturedAt := time.Unix(0, packet.TimestampNs)
-	decoded, err := packetwire.AnalysisPacket(packet)
+	decoded, err := capturedMediaAnalysisPacket(packet)
 	if err != nil {
 		return nil, li.ErrCaptureAuthority
 	}
@@ -113,6 +123,15 @@ func (p *Processor) validateLICaptureSelectionProof(snapshot *management.PolicyS
 	return ids, nil
 }
 
+// liDisplayCaptureTime validates the existing signed-nanosecond authority
+// format without changing an exact native time. Unsupported times fail closed.
+func liDisplayCaptureTime(packet *types.PacketDisplay) (time.Time, error) {
+	if packet == nil || packet.Timestamp.IsZero() || !time.Unix(0, packet.Timestamp.UnixNano()).Equal(packet.Timestamp) {
+		return time.Time{}, li.ErrCaptureAuthority
+	}
+	return packet.Timestamp, nil
+}
+
 // liSelectionCaptureAuthority repeats raw proof checks at delivery while allowing
 // old capture leases to expire. Current task revocation/generation remains live.
 func (p *Processor) liSelectionCaptureAuthority(packet *types.PacketDisplay, direct, inherited []string, encoded, proof []byte) (*li.HandoverAuthority, error) {
@@ -126,7 +145,11 @@ func (p *Processor) liSelectionCaptureAuthority(packet *types.PacketDisplay, dir
 	if err != nil {
 		return nil, err
 	}
-	raw := &data.CapturedPacket{Data: packet.RawData, LinkType: uint32(packet.LinkType), TimestampNs: packet.Timestamp.UnixNano(), ObservationDomain: packet.ObservationDomain, ObservationDomainKnown: packet.ObservationDomainKnown, DirectMatchedFilterIds: direct, InheritedMatchedFilterIds: inherited, CaptureSelectionProof: proof}
+	capturedAt, err := liDisplayCaptureTime(packet)
+	if err != nil {
+		return nil, err
+	}
+	raw := &data.CapturedPacket{Data: packet.RawData, LinkType: uint32(packet.LinkType), ObservationDomain: packet.ObservationDomain, ObservationDomainKnown: packet.ObservationDomainKnown, DirectMatchedFilterIds: direct, InheritedMatchedFilterIds: inherited, CaptureSelectionProof: proof}
 	if packet.Original != nil || packet.ViewRecipe != nil {
 		viewRecipe := packet.ViewRecipe
 		if packet.Original != nil {
@@ -144,12 +167,12 @@ func (p *Processor) liSelectionCaptureAuthority(packet *types.PacketDisplay, dir
 			raw.CaptureLength, raw.OriginalLength = uint32(ci.CaptureLength), uint32(ci.Length)
 		}
 	}
-	ids, err := p.validateLICaptureSelectionProof(snapshot, raw, packet.NodeID)
+	ids, err := p.validateLICaptureSelectionProofAt(snapshot, raw, packet.NodeID, capturedAt)
 	if err != nil {
 		return nil, err
 	}
 	all := append(append(append([]string(nil), direct...), inherited...), ids...)
-	if err := p.liManager.ValidateHandoverAuthority(snapshot.CaptureAuthority, snapshot.Filters, all, packet.NodeID, packet.Timestamp, time.Now(), p.config.LIHandover); err != nil {
+	if err := p.liManager.ValidateHandoverAuthority(snapshot.CaptureAuthority, snapshot.Filters, all, packet.NodeID, capturedAt, time.Now(), p.config.LIHandover); err != nil {
 		return nil, err
 	}
 	return li.DecodeHandoverAuthority(snapshot.CaptureAuthority)

@@ -14,6 +14,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/filterpolicy"
 	"github.com/endorses/lippycat/internal/pkg/li"
 	"github.com/endorses/lippycat/internal/pkg/logger"
+	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/types"
 )
 
@@ -206,6 +207,10 @@ func (p *Processor) validateLICapturePolicy(batch *data.PacketBatch) error {
 		if packet == nil {
 			return li.ErrCaptureAuthority
 		}
+		capturedAt, err := packetwire.PacketOriginalCaptureTime(packet)
+		if err != nil {
+			return li.ErrCaptureAuthority
+		}
 		ids := capturePacketFilterIDs(packet)
 		selectionIDs, err := p.validateLICaptureSelectionProof(snapshot, packet, batch.HunterId)
 		if err != nil {
@@ -223,7 +228,7 @@ func (p *Processor) validateLICapturePolicy(batch *data.PacketBatch) error {
 				ids = append(ids, filter.Id)
 			}
 		}
-		if err := p.liManager.ValidateHandoverAuthority(snapshot.CaptureAuthority, snapshot.Filters, ids, batch.HunterId, time.Unix(0, packet.TimestampNs), time.Now(), p.config.LIHandover); err != nil {
+		if err := p.liManager.ValidateHandoverAuthority(snapshot.CaptureAuthority, snapshot.Filters, ids, batch.HunterId, capturedAt, time.Now(), p.config.LIHandover); err != nil {
 			return err
 		}
 	}
@@ -247,12 +252,16 @@ func (p *Processor) liPacketCaptureAuthority(packet *types.PacketDisplay, direct
 	if err != nil {
 		return nil, err
 	}
+	capturedAt, err := liDisplayCaptureTime(packet)
+	if err != nil {
+		return nil, err
+	}
 	raw := &data.CapturedPacket{DirectMatchedFilterIds: direct, InheritedMatchedFilterIds: inherited}
-	if _, err := p.validateLICaptureSelectionProof(snapshot, raw, packet.NodeID); err != nil {
+	if _, err := p.validateLICaptureSelectionProofAt(snapshot, raw, packet.NodeID, capturedAt); err != nil {
 		return nil, err
 	}
 	ids := append(append([]string(nil), direct...), inherited...)
-	if err := p.liManager.ValidateHandoverAuthority(snapshot.CaptureAuthority, snapshot.Filters, ids, packet.NodeID, packet.Timestamp, time.Now(), p.config.LIHandover); err != nil {
+	if err := p.liManager.ValidateHandoverAuthority(snapshot.CaptureAuthority, snapshot.Filters, ids, packet.NodeID, capturedAt, time.Now(), p.config.LIHandover); err != nil {
 		return nil, err
 	}
 	return li.DecodeHandoverAuthority(snapshot.CaptureAuthority)

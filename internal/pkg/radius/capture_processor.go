@@ -2,9 +2,12 @@ package radius
 
 import (
 	"encoding/binary"
+	"errors"
 	"fmt"
+	"math"
 	"sync"
 	"time"
+	"unsafe"
 
 	"github.com/endorses/lippycat/internal/pkg/clockdomain"
 
@@ -19,21 +22,25 @@ type ObservationMatcher interface {
 	RADIUSEvidenceCurrent(AttributionReference) bool
 }
 
-// CaptureProcessor owns validation and bounded association for one capture epoch.
+// CaptureProcessor owns validation and bounded association for native capture
+// domains and explicitly reserved historical pass owners.
 // Process must run before selection, including for nonmatching competitors.
 type CaptureProcessor struct {
-	lastReport    time.Time
-	boundary      time.Time
-	boundaryKnown bool
-	nowKnown      bool
-	now           time.Time
-	mu            sync.Mutex
-	ingress       *Ingress
-	replayIngress *Ingress
-	domainFailed  [clockdomain.Count]bool
-	correlator    *Correlator
-	matcher       ObservationMatcher
-	newIngress    func(CaptureScope, ...uint16) (*Ingress, error)
+	lastReport              time.Time
+	boundary                time.Time
+	boundaryKnown           bool
+	nowKnown                bool
+	now                     time.Time
+	mu                      sync.Mutex
+	ingress                 *Ingress
+	replayIngress           *Ingress
+	replayOwners            map[string]*captureReplayOwner
+	replayOwnerPeak         int
+	retiredReplayValidation ValidationStats
+	domainFailed            [clockdomain.Count]bool
+	correlator              *Correlator
+	matcher                 ObservationMatcher
+	newIngress              func(CaptureScope, ...uint16) (*Ingress, error)
 }
 
 func NewCaptureProcessor(scope CaptureScope, ports ...uint16) (*CaptureProcessor, error) {
@@ -147,12 +154,21 @@ func (p *CaptureProcessor) Close() {
 	defer p.mu.Unlock()
 	p.logStats()
 	p.correlator.Close()
+	for _, owner := range p.replayOwners {
+		p.retiredReplayValidation = addValidationStats(p.retiredReplayValidation, owner.ingress.Snapshot())
+	}
+	p.replayOwners = nil
+	p.replayOwnerPeak = 0
 }
 
 func (p *CaptureProcessor) Stats() (ValidationStats, CorrelatorStats) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return addValidationStats(p.ingress.Snapshot(), p.replayIngress.Snapshot()), p.correlator.Stats()
+	validation := addValidationStats(addValidationStats(p.ingress.Snapshot(), p.replayIngress.Snapshot()), p.retiredReplayValidation)
+	for _, owner := range p.replayOwners {
+		validation = addValidationStats(validation, owner.ingress.Snapshot())
+	}
+	return validation, p.correlator.Stats()
 }
 
 // AdvanceBoundary starts a fresh epoch after a live capture configuration change.
@@ -303,4 +319,128 @@ func (p *CaptureProcessor) ResetDomain(domain clockdomain.Domain) error {
 
 func addValidationStats(a, b ValidationStats) ValidationStats {
 	return ValidationStats{Valid: a.Valid + b.Valid, Fragmented: a.Fragmented + b.Fragmented, Malformed: a.Malformed + b.Malformed, Unsupported: a.Unsupported + b.Unsupported}
+}
+
+// captureReplayOwner keeps one file pass's decoder identity stable independently
+// of the native replay domain. Correlator reserves its complete wrapper allowance
+// before this ingress or its copied ports are allocated.
+type captureReplayOwner struct {
+	handle  *ReplayOwner
+	ingress *Ingress
+}
+
+// AcquireReplayOwner returns the charged owner for one ingress continuity and
+// physical pass identity. Files and interfaces within the pass share its clock.
+// Identity must come from the local source owner, never act as authorization.
+func (p *CaptureProcessor) AcquireReplayOwner(identity string) (*ReplayOwner, error) {
+	if p == nil || identity == "" {
+		return nil, errors.New("RADIUS replay owner identity is required")
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if owner := p.replayOwners[identity]; owner != nil {
+		return owner.handle, nil
+	}
+	descriptors := int64(unsafe.Sizeof(captureReplayOwner{})+unsafe.Sizeof(Ingress{})+unsafe.Sizeof(IDGenerator{})) + 64
+	if int64(len(p.ingress.ports)) > (math.MaxInt64-descriptors)/2 {
+		return nil, errors.New("RADIUS replay owner port allocation overflows")
+	}
+	extra := descriptors + int64(len(p.ingress.ports))*2
+	owner, err := p.correlator.newReplayOwner(identity, extra)
+	if err != nil {
+		return nil, err
+	}
+	ingress, err := p.newIngress(p.ingress.Scope(), p.ingress.ports...)
+	if err != nil {
+		return nil, errors.Join(fmt.Errorf("create RADIUS replay ingress: %w", err), p.correlator.RetireReplayOwner(owner))
+	}
+	if p.replayOwners == nil {
+		p.replayOwners = make(map[string]*captureReplayOwner)
+	}
+	p.replayOwners[owner.Identity()] = &captureReplayOwner{handle: owner, ingress: ingress}
+	p.replayOwnerPeak = max(p.replayOwnerPeak, len(p.replayOwners))
+	return owner, nil
+}
+
+// AdvanceReplayOwner advances a file pass without consulting wall time or
+// another owner's clock, including progress from unrelated selected records.
+func (p *CaptureProcessor) AdvanceReplayOwner(owner *ReplayOwner, at time.Time) error {
+	if p == nil || owner == nil {
+		return errors.New("RADIUS replay owner is required")
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if entry := p.replayOwners[owner.Identity()]; entry == nil || entry.handle != owner {
+		return errors.New("RADIUS replay owner is not active on this capture processor")
+	}
+	return p.correlator.AdvanceReplayOwner(owner, at)
+}
+
+// ProcessReplayOwner analyzes a known-time file record without learning task or
+// filter evidence. Retention advances only through AdvanceReplayOwner. The
+// file's observation identity survives native-domain reset.
+func (p *CaptureProcessor) ProcessReplayOwner(owner *ReplayOwner, packet gopacket.Packet, linkType layers.LinkType, sourceID string) (*Observation, error) {
+	return p.processReplayOwner(owner, packet, linkType, sourceID, true)
+}
+
+// ProcessUnclockedReplayOwner prevents an untimed record from seeding or
+// inheriting a request, while retaining truthful raw observational analysis.
+func (p *CaptureProcessor) ProcessUnclockedReplayOwner(owner *ReplayOwner, packet gopacket.Packet, linkType layers.LinkType, sourceID string) (*Observation, error) {
+	return p.processReplayOwner(owner, packet, linkType, sourceID, false)
+}
+
+func (p *CaptureProcessor) processReplayOwner(owner *ReplayOwner, packet gopacket.Packet, linkType layers.LinkType, sourceID string, known bool) (*Observation, error) {
+	if p == nil || owner == nil || packet == nil {
+		return nil, errors.New("RADIUS replay owner and packet are required")
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	entry := p.replayOwners[owner.Identity()]
+	if entry == nil || entry.handle != owner {
+		return nil, errors.New("RADIUS replay owner is not active on this capture processor")
+	}
+	if !captureCandidate(packet, entry.ingress.ports) {
+		return nil, nil
+	}
+	observation, outcome, err := entry.ingress.Observe(packet.Data(), linkType, packet.Metadata().CaptureInfo)
+	if err != nil {
+		if outcome == "" {
+			return nil, fmt.Errorf("observe RADIUS replay input: %w", err)
+		}
+		// Invalid protocol candidates are accounted by ingress validation.
+		return nil, nil
+	}
+	observation.Scope.SourceID = sourceID
+	return p.correlator.processReplayOwner(owner, observation, packet.Metadata().Timestamp, known, false)
+}
+
+// RetireReplayOwner releases an owner's clock, correlation state, ingress and
+// lookup backing after the caller joins its source and every queued consumer.
+// It is not safe to retire on disconnect before accepted source work drains.
+func (p *CaptureProcessor) RetireReplayOwner(owner *ReplayOwner) error {
+	if p == nil || owner == nil {
+		return errors.New("RADIUS replay owner is required")
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	identity := owner.Identity()
+	if err := p.correlator.RetireReplayOwner(owner); err != nil {
+		return err
+	}
+	if entry := p.replayOwners[identity]; entry != nil && entry.handle == owner {
+		p.retiredReplayValidation = addValidationStats(p.retiredReplayValidation, entry.ingress.Snapshot())
+		delete(p.replayOwners, identity)
+	}
+	if len(p.replayOwners) == 0 {
+		p.replayOwners = nil
+		p.replayOwnerPeak = 0
+	} else if len(p.replayOwners)*2 < p.replayOwnerPeak {
+		compact := make(map[string]*captureReplayOwner, len(p.replayOwners))
+		for key, entry := range p.replayOwners {
+			compact[key] = entry
+		}
+		p.replayOwners = compact
+		p.replayOwnerPeak = len(compact)
+	}
+	return nil
 }

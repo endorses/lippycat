@@ -10755,3 +10755,82 @@ on the final code with the existing unrelated-schema overlay. Supported role
 and LI partitions compile and vet; CUDA link execution remains unavailable.
 This increment changes no manual content, dependencies, configuration defaults
 or unrelated event-schema drafts.
+
+### Physical capture authority and isolated RADIUS replay ownership
+
+The physical capture-time accessor distinguishes an available original from
+synthetic replay time and a representative reconstruction. LI packet entry
+validates the complete represented view and refuses missing physical time or
+representative origins before callbacks or output ownership. SIP analysis uses
+the checked effective view; LI delivery retains physical time. Actual TLS MDF
+output preserves known Go-zero, Unix epoch, current and wide timestamps in the
+existing legacy timestamp layout, and task revocation still prevents output.
+
+Signed media and LI capture checks use physical time independently of effective
+analysis time and retention progress. Display snapshots pass their exact time
+directly into proof validation instead of encoding and decoding `UnixNano`.
+Existing signed-nanosecond bounds reject unsupported dates explicitly; their
+wrapped aliases cannot enter an authorized interval. Current task expiry,
+generation, signature and revocation checks retain their wall-clock boundaries.
+No additional dynamic sidecar is retained by asynchronous display snapshots.
+
+BPF subscriber filtering now preserves every immutable batch field, including
+origin/session, transport epoch, policy, learned versions and unknown future
+fields. Only the filtered packet list is separately owned. Packet, sidecar and
+payload owners remain borrowed until the existing subscriber acceptance clone.
+
+Processor file RADIUS analysis validates the entire batch's exact facts and
+decoded owners before changing protocol state or allocating replay owners.
+Imported RADIUS claims are reanalyzed observationally without a matcher; file
+facts do not establish capture authority or promote transport trust. Effective
+views support raw, NULL and recipe-backed records. Original missing time remains
+unavailable for request inheritance. Wide or absent signed-wire timestamps stay
+on the exact local observation and presentation path rather than becoming a
+wrapped RADIUS annotation.
+
+Independent file passes need independent clocks and ingress epochs. Transaction
+scope keys alone cannot provide this: a future date in one capture must not
+expire another capture, and native replay reset must not rotate an independent
+file owner's observation identity. Opaque parent-bound replay owners provide
+separate clocks under the existing shared candidate, suppression and byte limits.
+Their descriptors, identity strings, lookup backing, ingress and copied ports
+remain charged even with no candidates. Pressure preserves those reservations
+and anchors suppression on each affected owner's own known high-water. Unknown
+time stays unknown until that owner receives progress.
+
+Capture time never supplies missing retention progress. A timed request keeps
+its exact physical first-seen time while expiry follows the existing owner clock.
+A response or retransmission preceding that physical request taints the
+transaction instead of inheriting from its future. Retired handles clear charged
+identity backing and detach their parent safely, even when stale handles remain
+reachable; identity reads and retirement are synchronized.
+
+Files and interfaces in one pass share its clock; unrelated ingress continuity
+or physical pass identity selects a separate owner. Legacy live/native replay
+reset cannot erase explicit file owners, their counters or their request state.
+Retirement rejects stale and foreign handles, removes only that owner's state
+and preserves cumulative counters. Lookup removal requires a joined caller
+boundary; disconnect is not such a boundary. Network profile admission remains
+closed until coordinated readiness and session retirement are implemented.
+
+Shared physical-time accessor races pass three runs (1.157 s). Actual MDF,
+authority, SIP-view and BPF consumer races pass three runs in LI builds (4.251 s),
+including current expiry/revocation and physical-versus-effective interval
+inversion. The complete RADIUS core race suite passes three runs (1.247 s).
+Final file/owner/chronology races pass three runs in ordinary and LI builds
+(processor 1.892 s / 1.903 s), and broader existing RADIUS races pass once in
+both builds (processor 1.315 s / 63.912 s). An earlier three-repeat legacy LI
+selection reached its aggregate 180-second harness timeout; its final single run
+and focused three-repeat regressions pass. No product performance gate was added.
+Independent reviews cover authority, resource accounting, clock ownership and
+retirement. No manual content, dependency, configuration default or unrelated
+event-schema draft changes.
+
+Required `make test`, `make build-matrix` and `make verify-no-li` pass on the
+final code with the existing unrelated-schema overlay. Supported role and LI
+partitions compile and vet; CUDA link execution remains unavailable. The broad
+offline provenance/output rows remain open. Their enabling path still needs an
+explicit lossless processing projection, annotation-only refresh of file owners,
+prepared-custody decoder selection, isolated call/session retirement and coherent
+peer, relay and subscriber readiness. Native RADIUS wire annotations must use the
+same timestamp representability guard before exact file projection is enabled.

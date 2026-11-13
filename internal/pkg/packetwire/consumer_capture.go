@@ -30,6 +30,33 @@ func PacketAnalysisTime(packet *data.CapturedPacket) (time.Time, error) {
 	return value.Packet.EffectiveCapture.Timestamp, nil
 }
 
+// PacketOriginalCaptureTime returns a physical original's capture time for
+// authority checks. Synthetic time and representative origins cannot establish
+// that fact. Legacy timestamp zero retains its existing Unix-epoch meaning;
+// callers separately enforce their signed-format and authorization bounds.
+func PacketOriginalCaptureTime(packet *data.CapturedPacket) (time.Time, error) {
+	if packet == nil {
+		return time.Time{}, errors.New("nil packet")
+	}
+	if packet.OfflineProvenance == nil {
+		if err := RejectOfflineProvenancePacket(packet); err != nil {
+			return time.Time{}, err
+		}
+		return time.Unix(0, packet.TimestampNs), nil
+	}
+	value, err := validateOfflinePacketHeader(packet)
+	if err != nil {
+		return time.Time{}, err
+	}
+	if value.Packet.Context.TimestampMissing {
+		return time.Time{}, errors.New("original physical capture timestamp is unavailable")
+	}
+	if value.Representation != OfflineOriginal {
+		return time.Time{}, errors.New("representative packet has no single physical original")
+	}
+	return value.Packet.OriginalCapture.Timestamp, nil
+}
+
 // PacketOutputCaptureInfo describes the represented bytes for a capture sink.
 // An untimed original uses only the effective synthetic time; its physical
 // lengths and interface remain intact, and the input's missing-time fact remains

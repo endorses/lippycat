@@ -4,10 +4,10 @@ package processor
 
 import (
 	"strconv"
-	"time"
 
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/logger"
+	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/processor/source"
 	"github.com/endorses/lippycat/internal/pkg/types"
@@ -19,6 +19,17 @@ import (
 func (p *Processor) processBatchLIPacket(batch *source.PacketBatch, index int, pkt *data.CapturedPacket, admission *CallAdmission) {
 	// Skip packets without matched filter IDs (not targeted by LI)
 	if len(pkt.MatchedFilterIds) == 0 && pkt.Radius == nil {
+		return
+	}
+	if pkt.OfflineProvenance != nil {
+		if _, err := packetwire.ValidateOfflinePacketProvenance(pkt); err != nil {
+			logger.Warn("LI packet capture facts rejected", "error", err)
+			return
+		}
+	}
+	capturedAt, err := packetwire.PacketOriginalCaptureTime(pkt)
+	if err != nil {
+		logger.Warn("LI physical capture time rejected", "error", err)
 		return
 	}
 	logger.Info("LI processing packet with filter IDs",
@@ -33,7 +44,7 @@ func (p *Processor) processBatchLIPacket(batch *source.PacketBatch, index int, p
 		Interface:              pkt.InterfaceName,
 		ObservationDomain:      pkt.ObservationDomain,
 		ObservationDomainKnown: pkt.ObservationDomainKnown,
-		Timestamp:              time.Unix(0, pkt.TimestampNs),
+		Timestamp:              capturedAt,
 		RawData:                pkt.Data,
 		LinkType:               layers.LinkType(pkt.LinkType),
 		NodeID:                 batch.SourceID,

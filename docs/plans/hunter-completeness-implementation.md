@@ -12251,3 +12251,56 @@ signing-input or durable-store format changes.
 Dedicated native HTTP tap parity is verified. These five completed tasks bring
 checklist accounting to 240 checked and 110 open. Broader shared-pipeline and
 tap-parity rows remain open for other protocols and shared paths.
+
+
+### Heartbeat cancellation cause preservation
+
+Required native email tap qualification exposed
+`TestFiniteHunterFinalStatusFailurePreservesSourceCauseAndCustody/caller_cancellation`:
+the corrupt source error remained joined, but final status publication returned
+`heartbeat generation unavailable` without `context.Canceled`. The generic
+finite-source fixture does not install native mail or the SMTP analysis profile.
+The heartbeat and offline lifecycle files were unchanged when this failure was observed.
+
+The original fixture passed twenty isolated repetitions on unchanged committed
+code, consistent with a scheduling-dependent failure. A temporary diagnostic
+against that same committed code reproduced the exact error at a retired lane:
+when cancellation and lane completion are both ready before request admission,
+the lane branch returns its terminal error without checking caller cancellation.
+The manager's no-lane owner-completion branch has the same missing precedence
+check; the post-admission wait already preserves cancellation. A periodic report
+can satisfy the fixture's final-status barrier before its explicit final request
+is admitted, which exposes this window during shutdown.
+
+The user approved this repair on 2026-11-13. Preserve the existing source-error
+join, exact stream-generation ownership, cancellation joins and durable custody.
+Only caller-error precedence at pre-admission terminal branches needs repair;
+neither a passing retry nor weakened fixture expectations resolves the defect.
+
+- [x] Preserve caller cancellation/deadline causes when heartbeat publication meets a retired lane or owner before admission, without changing generation or stream-join ownership.
+- [x] Add controlled cancellation/retirement regressions, preserve the existing finite-source error/custody checks, and pass focused races plus the required repository qualification before committing.
+
+
+Both pre-admission terminal branches now check the caller's context before
+returning lane/owner unavailability. Controlled regressions cover simultaneous
+cancellation or deadline with a retired lane, no-lane owner retirement and a
+periodic report blocking explicit request admission. An active caller still
+receives the actual owner failure. Stream receiver retirement still joins; no
+source-error, custody or existing fixture expectation changed.
+
+Full connection race suites pass in ordinary and LI builds (3.373 s / 3.320 s).
+Focused cancellation races pass three repetitions, and the original finite
+source/final-status error-and-custody regression passes twenty race repetitions
+(30.774 s).
+
+The final required `make test`, `make build-matrix` and `make verify-no-li`
+pass, including dedicated LI tests, supported role/LI build and vet partitions,
+and non-LI implementation exclusion. The initial final-suite retry met a
+transient fixed-port collision at `127.0.0.1:50068`; it cleared without a source
+or fixture change, and the complete qualification then passed. CUDA link checks
+remain unrun without a configured toolchain. Checks used the committed API
+baseline through an overlay, preserving unrelated API drafts untouched.
+
+These two verified repairs bring checklist accounting to 242 checked and 110
+open before the separate native email tap increment. Broader lifecycle and
+shutdown-coordinator tasks remain open.

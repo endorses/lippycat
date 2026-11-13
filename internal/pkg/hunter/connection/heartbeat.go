@@ -53,6 +53,9 @@ func (m *Manager) PublishHeartbeat(ctx context.Context) error {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-ownerDone:
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			return ErrHeartbeatUnavailable
 		case <-changed:
 		}
@@ -69,6 +72,9 @@ func publishHeartbeatOnLane(ctx context.Context, lane *heartbeatLane) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	case <-lane.done:
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		return lane.err
 	case lane.requests <- req:
 	}

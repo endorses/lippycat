@@ -313,7 +313,7 @@ func (s *LocalSource) smsSelectionCheck(info capture.PacketInfo, lifetime callre
 	if filter == nil {
 		return nil
 	}
-	cacheKey := s.filterCacheKey(event.CallID, info.Interface, lifetime)
+	cacheKey := s.filterCacheKeyForPacket(event.CallID, info, lifetime)
 	var directProof, inheritedProof capturepolicy.FilterSelectionProof
 	if matcher, ok := filter.(capturepolicy.SelectionProofMatcher); ok {
 		_, _, directProof = matcher.MatchPacketWithSelectionProof(info.Packet)

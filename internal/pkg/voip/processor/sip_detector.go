@@ -66,6 +66,10 @@ func (p *Processor) detectSIPWithEnvelope(packet gopacket.Packet, udp *layers.UD
 	if envelope == nil {
 		envelope = captureadapter.FromPacketInfo(capture.PacketInfo{Packet: packet, LinkType: linkType}, pipeline.SourceLiveCapture)
 	}
+	scope, scopeErr := p.correlationKey(envelope)
+	if scopeErr != nil {
+		return nil
+	}
 	analysis := p.sipFlow.Analyze(sipflow.Message{
 		Payload: payload, Envelope: envelope, ParseOptions: opts,
 		FilterConfigured: filterEvaluated, DirectMatch: filterMatched,
@@ -85,15 +89,16 @@ func (p *Processor) detectSIPWithEnvelope(packet gopacket.Packet, udp *layers.UD
 		}
 		transferred = true
 		return &ProcessResult{retention: retained, PacketType: PacketTypeSIP, CallID: analysis.SIP.CallID,
-			CallIDs: []string{analysis.SIP.CallID}, FilterEvaluated: filterEvaluated}
+			CallIDs: []string{analysis.SIP.CallID}, CorrelationKey: scope, FilterEvaluated: filterEvaluated}
 	}
 	if analysis.Stage.Outcome != pipeline.OutcomeAccepted {
 		return nil
 	}
 	callID := analysis.SIP.CallID
+	key := p.callKey(callID, scope)
 	if filterMatched && proof != nil {
 		p.mu.Lock()
-		if state := p.calls[callID]; state != nil {
+		if state := p.calls[key]; state != nil {
 			state.selectionProof = capturepolicy.MergeCurrentProofs(p.appFilter.(capturepolicy.SelectionProofMatcher), state.selectionProof, proof)
 		}
 		p.mu.Unlock()
@@ -103,7 +108,7 @@ func (p *Processor) detectSIPWithEnvelope(packet gopacket.Packet, udp *layers.UD
 		return nil
 	}
 	if completeTerminal && isTerminalDialogResponse(attachment.metadata) {
-		p.CompleteCallLifetime(callID, attachment.lifetime)
+		p.CompleteCallScopeLifetime(callID, scope, attachment.lifetime)
 	}
 
 	transferred = true
@@ -112,6 +117,7 @@ func (p *Processor) detectSIPWithEnvelope(packet gopacket.Packet, udp *layers.UD
 		IsVoIP:          true,
 		PacketType:      PacketTypeSIP,
 		CallID:          callID,
+		CorrelationKey:  scope,
 		CallLifetime:    attachment.lifetime,
 		CallIDs:         []string{callID},
 		Metadata:        attachment.pbMetadata,

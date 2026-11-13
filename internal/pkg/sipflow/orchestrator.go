@@ -124,8 +124,10 @@ type Config struct {
 	MetadataObserver    MetadataObserver
 	SelectionPolicy     callregistry.SelectionPolicy
 	SelectionStore      SelectionStore
-	Registry            Registry
-	Completion          CompletionPolicy
+	// SelectionKey privately scopes selection ownership without changing parsed SIP fields.
+	SelectionKey func(pipeline.SIPResult) (string, error)
+	Registry     Registry
+	Completion   CompletionPolicy
 }
 
 // ProcessResult reports orchestration acceptance separately from asynchronous
@@ -384,6 +386,14 @@ func (o *Orchestrator) analyze(message Message, prepare bool) (out ProcessResult
 		transferred = true
 		return ProcessResult{retention: retained, SIP: result, Stage: pipeline.Result{Outcome: pipeline.OutcomeAccepted}}
 	}
+	selectionKey := event.CallID
+	if o.cfg.SelectionKey != nil {
+		var err error
+		selectionKey, err = o.cfg.SelectionKey(result)
+		if err != nil {
+			return ProcessResult{SIP: result, Stage: pipeline.Result{Outcome: pipeline.OutcomePermanentFailure, Err: err}}
+		}
+	}
 	var metadataErr error
 	if o.cfg.MetadataObserver != nil {
 		if observer, ok := o.cfg.MetadataObserver.(ReceiptMetadataObserver); ok {
@@ -392,7 +402,7 @@ func (o *Orchestrator) analyze(message Message, prepare bool) (out ProcessResult
 			metadataErr = o.cfg.MetadataObserver.ObserveValidated(result)
 		}
 	}
-	previouslySelected := o.cfg.SelectionStore.Selected(event.CallID)
+	previouslySelected := o.cfg.SelectionStore.Selected(selectionKey)
 	directMatch := message.DirectMatch
 	if message.Match != nil {
 		directMatch = directMatch || message.Match(event)
@@ -412,7 +422,7 @@ func (o *Orchestrator) analyze(message Message, prepare bool) (out ProcessResult
 		if !ok {
 			return fail(ErrRetentionContract)
 		}
-		cost, err := selectedStore.SelectionRetentionCost(event.CallID)
+		cost, err := selectedStore.SelectionRetentionCost(selectionKey)
 		if err != nil {
 			return fail(err)
 		}
@@ -444,11 +454,11 @@ func (o *Orchestrator) analyze(message Message, prepare bool) (out ProcessResult
 		retainedLeases = append(retainedLeases, registryLeases.State)
 	}
 	if owner != nil {
-		if err := selectedStore.MarkSelectedRetained(event.CallID, selectionLease); err != nil {
+		if err := selectedStore.MarkSelectedRetained(selectionKey, selectionLease); err != nil {
 			return fail(err)
 		}
 	} else {
-		o.cfg.SelectionStore.MarkSelected(event.CallID)
+		o.cfg.SelectionStore.MarkSelected(selectionKey)
 	}
 	if o.cfg.Registry != nil {
 		var observation RegistryObservation
@@ -463,7 +473,7 @@ func (o *Orchestrator) analyze(message Message, prepare bool) (out ProcessResult
 				resourceErr = observeErr
 			}
 			if !previouslySelected {
-				o.cfg.SelectionStore.Forget(event.CallID)
+				o.cfg.SelectionStore.Forget(selectionKey)
 			}
 			return ProcessResult{SIP: result, MetadataError: metadataErr, Stage: pipeline.Result{Outcome: pipeline.OutcomePermanentFailure, Err: fmt.Errorf("observe SIP call: %w", observeErr)}}
 		}
@@ -525,6 +535,16 @@ func (o *Orchestrator) Dispatch(analysis ProcessResult) ProcessResult {
 
 	var pending atomic.Int64
 	callID, capturedAt := analysis.SIP.CallID, analysis.SIP.Timestamp
+	selectionKey := callID
+	if o.cfg.SelectionKey != nil {
+		var err error
+		selectionKey, err = o.cfg.SelectionKey(analysis.SIP)
+		if err != nil {
+			analysis.Stage = pipeline.Result{Outcome: pipeline.OutcomePermanentFailure, Err: err}
+			return analysis
+		}
+	}
+
 	completion := func() {
 		if pending.Add(-1) != 0 {
 			return
@@ -536,7 +556,7 @@ func (o *Orchestrator) Dispatch(analysis ProcessResult) ProcessResult {
 					"error", err)
 			}
 		}
-		o.cfg.SelectionStore.Forget(callID)
+		o.cfg.SelectionStore.Forget(selectionKey)
 	}
 	responses := make(map[string]pipeline.Result, len(o.sinks))
 	if analysis.Terminal {
@@ -587,7 +607,7 @@ func (o *Orchestrator) Dispatch(analysis ProcessResult) ProcessResult {
 					"error", err)
 			}
 		}
-		o.cfg.SelectionStore.Forget(callID)
+		o.cfg.SelectionStore.Forget(selectionKey)
 	}
 	analysis.Sinks = responses
 	return analysis

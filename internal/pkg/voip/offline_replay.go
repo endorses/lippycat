@@ -5,6 +5,8 @@ package voip
 import (
 	"context"
 	"errors"
+
+	"github.com/endorses/lippycat/internal/pkg/observationscope"
 )
 
 // replaySIPStreamFactory drains parsers after ReassemblyEngine.Close has
@@ -36,5 +38,13 @@ func (f *replaySIPStreamFactory) Shutdown() error {
 // before Shutdown; callers must keep message consumers alive until it returns.
 func NewReplaySipStreamFactoryWithConfig(ctx context.Context, handler SIPMessageHandler, cfg Config, callActive func(string) bool) SIPStreamFactory {
 	factory := NewSipStreamFactoryWithConfig(ctx, handler, cfg, callActive).(*sipStreamFactory)
+	return &replaySIPStreamFactory{sipStreamFactory: factory, ctx: ctx}
+}
+
+// NewReplaySipStreamFactoryWithScopedCallActive uses immutable input scope for
+// call-aware stream retention while preserving one shared stream capacity.
+func NewReplaySipStreamFactoryWithScopedCallActive(ctx context.Context, handler SIPMessageHandler, cfg Config, active func(string, observationscope.Scope) bool) SIPStreamFactory {
+	factory := NewSipStreamFactoryWithConfig(ctx, handler, cfg, nil).(*sipStreamFactory)
+	factory.callActiveScoped = active
 	return &replaySIPStreamFactory{sipStreamFactory: factory, ctx: ctx}
 }

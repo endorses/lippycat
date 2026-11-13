@@ -152,7 +152,7 @@ func (s *LocalSource) policyPacket(info capture.PacketInfo, injected *InjectedPa
 				}
 			}
 		}
-		key := s.filterCacheKey(event.CallID, info.Interface, lifetime)
+		key := s.filterCacheKeyForPacket(event.CallID, info, lifetime)
 		if selected && direct && len(directIDs) > 0 && key != "" {
 			s.storeCallSelection(key, composeFilterIDs(s.cachedFilterIDsForCall(key), directIDs), packet)
 		}

@@ -31,6 +31,7 @@ type SourceProcessResult struct {
 
 	isVoIP          bool
 	callID          string
+	correlationKey  string
 	lifetime        callregistry.Lifetime
 	callIDs         []string
 	mediaResolution callregistry.MediaResolution
@@ -68,6 +69,8 @@ func (r *SourceProcessResult) IsVoIPPacket() bool {
 func (r *SourceProcessResult) GetCallID() string {
 	return r.callID
 }
+
+func (r *SourceProcessResult) GetCorrelationKey() string { return r.correlationKey }
 
 func (r *SourceProcessResult) GetCallLifetime() callregistry.Lifetime { return r.lifetime }
 
@@ -120,6 +123,7 @@ func adaptSourceResult(result *ProcessResult) *SourceProcessResult {
 		retention:       retention,
 		isVoIP:          result.IsVoIP,
 		callID:          result.CallID,
+		correlationKey:  result.CorrelationKey,
 		lifetime:        result.CallLifetime,
 		callIDs:         result.CallIDs,
 		mediaResolution: result.MediaResolution,

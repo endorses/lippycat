@@ -13,6 +13,7 @@ import (
 type timerKey struct {
 	domain mediaadmission.DomainID
 	callID string
+	scope  string
 }
 type completionTimer struct {
 	lifetime callregistry.Lifetime
@@ -47,10 +48,19 @@ func NewScopedSourceAdapter(config mediaadmission.Config, children map[mediaadmi
 		} else if state.clock.Replay() != child.proc.config.ObservationClock.Replay() || state.clock.Replay() && state.clock != child.proc.config.ObservationClock {
 			return nil, fmt.Errorf("scoped replay processors require one shared observation clock")
 		}
+		if child.proc.config.FileCorrelationIsolation {
+			for _, call := range child.ActiveCalls() {
+				if call.CorrelationKey != "" {
+					return nil, fmt.Errorf("native file domain must be bound before call admission")
+				}
+			}
+		}
 		state.children[domain] = child
 	}
 	for domain, child := range state.children {
 		domain, child := domain, child
+		child.proc.fileCorrelationDomain = uint32(domain)
+		child.proc.fileCorrelationDomainKnown = true
 		child.SetCompletionHandler(func(call callregistry.Call, reason callregistry.EndReason) {
 			state.complete(domain, child, call, reason)
 		})
@@ -61,7 +71,7 @@ func (s *scopedSource) child(iface string) *SourceAdapter {
 	return s.children[s.config.DomainForInterface(iface)]
 }
 func (s *scopedSource) complete(domain mediaadmission.DomainID, child *SourceAdapter, call callregistry.Call, reason callregistry.EndReason) {
-	active, ok := child.proc.Call(call.CallID)
+	active, ok := child.proc.CallScope(call.CallID, call.CorrelationKey)
 	if !ok {
 		return
 	}
@@ -70,12 +80,12 @@ func (s *scopedSource) complete(domain mediaadmission.DomainID, child *SourceAda
 	}
 	lifetime := active.Lifetime
 	if reason == callregistry.EndEvicted || reason == callregistry.EndShutdown {
-		child.proc.FinalizeCallLifetime(call.CallID, lifetime)
+		child.proc.FinalizeCallScopeLifetime(call.CallID, call.CorrelationKey, lifetime)
 		return
 	}
 	// Notification runs before the existing call completion timer and outside
 	// coordinator locks, so observers can safely cancel intermediate cleanup.
-	if !child.proc.registry.NotifyCallCompleting(call.CallID, lifetime) {
+	if !child.proc.registry.NotifyCallCompleting(child.proc.callKey(call.CallID, call.CorrelationKey), lifetime) {
 		return
 	}
 	s.mu.Lock()
@@ -83,7 +93,7 @@ func (s *scopedSource) complete(domain mediaadmission.DomainID, child *SourceAda
 	if s.closed {
 		return
 	}
-	key := timerKey{domain, call.CallID}
+	key := timerKey{domain, call.CallID, call.CorrelationKey}
 	if old, ok := s.timers[key]; ok {
 		if old.lifetime == lifetime {
 			return
@@ -92,7 +102,7 @@ func (s *scopedSource) complete(domain mediaadmission.DomainID, child *SourceAda
 			old.timer.Stop()
 		}
 	}
-	deadline := child.proc.completionRetentionBase(call.CallID, lifetime, reason).Add(s.grace)
+	deadline := child.proc.completionRetentionBase(child.proc.callKey(call.CallID, call.CorrelationKey), lifetime, reason).Add(s.grace)
 	if s.clock.Replay() {
 		s.timers[key] = completionTimer{lifetime: lifetime, deadline: deadline}
 		return
@@ -106,7 +116,7 @@ func (s *scopedSource) complete(domain mediaadmission.DomainID, child *SourceAda
 		}
 		delete(s.timers, key)
 		s.mu.Unlock()
-		child.proc.FinalizeCallLifetime(call.CallID, lifetime)
+		child.proc.FinalizeCallScopeLifetime(call.CallID, call.CorrelationKey, lifetime)
 	})
 	s.timers[key] = completionTimer{lifetime: lifetime, timer: timer, deadline: deadline}
 }
@@ -154,6 +164,9 @@ func (a *SourceAdapter) FilterCacheKeyForLifetime(callID, iface string, lifetime
 	if callID == "" {
 		return ""
 	}
+	if child := a.correlationChild(iface); child != nil && child.proc != nil && child.proc.config.FileCorrelationIsolation {
+		return a.FilterCacheKeyForScopeLifetime(callID, iface, "", lifetime)
+	}
 	if a.scoped == nil {
 		return callID
 	}
@@ -190,7 +203,11 @@ func (a *SourceAdapter) AddSelectionLifecycleObserver(observer callregistry.Life
 		return
 	}
 	if a.scoped == nil {
-		a.AddLifecycleObserver(observer)
+		if a.proc != nil && a.proc.config.FileCorrelationIsolation {
+			a.AddLifecycleObserver(selectionObserver{0, observer})
+		} else {
+			a.AddLifecycleObserver(observer)
+		}
 		return
 	}
 	for domain, child := range a.scoped.children {
@@ -277,7 +294,7 @@ func (s *scopedSource) expireCompletions(now time.Time) {
 		if !found {
 			return
 		}
-		s.children[key.domain].proc.FinalizeCallLifetime(key.callID, entry.lifetime)
+		s.children[key.domain].proc.FinalizeCallScopeLifetime(key.callID, key.scope, entry.lifetime)
 	}
 }
 

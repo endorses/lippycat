@@ -1,0 +1,243 @@
+package processor
+
+import (
+	"encoding/binary"
+	"fmt"
+	"math"
+
+	"github.com/endorses/lippycat/internal/pkg/sipretention"
+
+	"github.com/endorses/lippycat/internal/pkg/callregistry"
+	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/clockdomain"
+	"github.com/endorses/lippycat/internal/pkg/mediaadmission"
+	"github.com/endorses/lippycat/internal/pkg/observationscope"
+	"github.com/endorses/lippycat/internal/pkg/offline"
+	"github.com/endorses/lippycat/internal/pkg/pipeline"
+	"github.com/endorses/lippycat/internal/pkg/pipeline/captureadapter"
+)
+
+func (p *Processor) correlationKey(envelope *pipeline.PacketEnvelope) (string, error) {
+	if !p.config.FileCorrelationIsolation {
+		return "", nil
+	}
+	scope, err := NativeCorrelationKey(envelope)
+	if err != nil || scope == "" || !p.fileCorrelationDomainKnown {
+		return scope, err
+	}
+	return observationscope.FileCorrelationDomainKey(scope, p.fileCorrelationDomain)
+}
+func (p *Processor) callKey(callID, scope string) string {
+	if !p.config.FileCorrelationIsolation {
+		return callID
+	}
+	return NativeCallKey(callID, scope)
+}
+func privateScopeKey(kind, scope, value string) string {
+	key := []byte("lc/native/v1/" + kind + "\x00")
+	key = binary.BigEndian.AppendUint64(key, uint64(len(scope)))
+	key = append(key, scope...)
+	key = binary.BigEndian.AppendUint64(key, uint64(len(value)))
+	key = append(key, value...)
+	return string(key)
+}
+func (p *Processor) endpointKey(endpoint, scope string) string {
+	if endpoint == "" || !p.config.FileCorrelationIsolation {
+		return endpoint
+	}
+	return privateScopeKey("endpoint", scope, endpoint)
+}
+func (p *Processor) selectionKey(result pipeline.SIPResult) (string, error) {
+	scope, err := p.correlationKey(result.Packet)
+	if err != nil {
+		return "", err
+	}
+	return p.callKey(result.CallID, scope), nil
+}
+
+// CallScope returns one original Call-ID in its immutable physical namespace.
+func (p *Processor) CallScope(callID, scope string) (callregistry.Call, bool) {
+	return p.callKeySnapshot(p.callKey(callID, scope))
+}
+
+// CompleteCallScopeLifetime completes only the selected physical call incarnation.
+func (p *Processor) CompleteCallScopeLifetime(callID, scope string, lifetime callregistry.Lifetime) {
+	p.completeCall(p.callKey(callID, scope), lifetime)
+}
+
+// FinalizeCallScopeLifetime removes only the selected physical call incarnation.
+func (p *Processor) FinalizeCallScopeLifetime(callID, scope string, lifetime callregistry.Lifetime) {
+	p.finalizeCallKeyLifetime(p.callKey(callID, scope), lifetime)
+}
+
+// CleanupCallPortsScope retires one physical call without touching a sibling.
+func (p *Processor) CleanupCallPortsScope(callID, scope string) {
+	p.removeCall(p.callKey(callID, scope), callregistry.EndCompleted)
+}
+
+func (a *SourceAdapter) correlationChild(iface string) *SourceAdapter {
+	if a == nil {
+		return nil
+	}
+	if a.scoped != nil {
+		return a.scoped.child(iface)
+	}
+	return a
+}
+
+// FilterCacheKeyForScopeLifetime looks up the exact physical call incarnation.
+func (a *SourceAdapter) FilterCacheKeyForScopeLifetime(callID, iface, scope string, lifetime callregistry.Lifetime) string {
+	child := a.correlationChild(iface)
+	if child == nil || child.proc == nil {
+		return ""
+	}
+	if scope != "" && !child.proc.config.FileCorrelationIsolation {
+		return ""
+	}
+	call, ok := child.proc.CallScope(callID, scope)
+	if !ok || call.Lifetime != lifetime {
+		return ""
+	}
+	if a.scoped == nil && !child.proc.config.FileCorrelationIsolation {
+		return callID
+	}
+	domain := mediaadmission.DomainID(0)
+	if a.scoped != nil {
+		domain = a.scoped.config.DomainForInterface(iface)
+	}
+	return scopedCacheKey(domain, call)
+}
+
+// RecordAttributedPacketScope preserves the physical owner through media callbacks.
+func (a *SourceAdapter) RecordAttributedPacketScope(callID, iface, scope string, lifetime callregistry.Lifetime, frame []byte) {
+	child := a.correlationChild(iface)
+	if child == nil || child.proc == nil {
+		return
+	}
+	call, ok := child.proc.CallScope(callID, scope)
+	if !ok || call.Lifetime != lifetime {
+		return
+	}
+	if observer, ok := child.mediaObserver.(interface {
+		RecordAttributedPacketScope(string, string, callregistry.Lifetime, []byte)
+	}); ok {
+		observer.RecordAttributedPacketScope(callID, scope, lifetime, frame)
+		return
+	}
+	if scope == "" {
+		child.RecordAttributedPacket(callID, iface, lifetime, frame)
+	}
+}
+
+// RecordAttributedMediaScope preserves the physical owner through media callbacks.
+func (a *SourceAdapter) RecordAttributedMediaScope(callID, iface, scope string, lifetime callregistry.Lifetime) {
+	child := a.correlationChild(iface)
+	if child == nil || child.proc == nil {
+		return
+	}
+	call, ok := child.proc.CallScope(callID, scope)
+	if !ok || call.Lifetime != lifetime {
+		return
+	}
+	if observer, ok := child.mediaObserver.(interface {
+		RecordAttributedMediaScope(string, string, callregistry.Lifetime)
+	}); ok {
+		observer.RecordAttributedMediaScope(callID, scope, lifetime)
+		return
+	}
+	if scope == "" {
+		child.RecordAttributedMedia(callID, iface, lifetime)
+	}
+}
+
+// CleanupCallPortsScope never allows an unscoped completion to retire a sibling.
+func (a *SourceAdapter) CleanupCallPortsScope(callID, scope string) {
+	if a == nil {
+		return
+	}
+	if a.scoped != nil {
+		for _, child := range a.scoped.children {
+			child.CleanupCallPortsScope(callID, scope)
+		}
+		return
+	}
+	if a.proc != nil {
+		a.proc.CleanupCallPortsScope(callID, scope)
+	}
+}
+
+// NativeCallKey is a collision-free private key; it never replaces SIP metadata.
+func NativeCallKey(callID, scope string) string { return privateScopeKey("call", scope, callID) }
+
+// NativeCorrelationKey preserves known and unavailable file facts without inventing an epoch.
+func NativeCorrelationKey(envelope *pipeline.PacketEnvelope) (string, error) {
+	if envelope == nil {
+		return "", fmt.Errorf("file correlation requires packet provenance")
+	}
+	if envelope.Source.Kind != pipeline.SourcePCAPReplay {
+		return "", nil
+	}
+	scope := envelope.Source.ObservationScope
+	if scope.InputFile() == "" {
+		facts := scope.Facts()
+		facts.InputFile = envelope.Source.InputFile
+		if provenance := envelope.Source.PacketProvenance; provenance != nil {
+			if facts.InputFile == "" {
+				facts.InputFile = provenance.SourcePath
+			}
+			facts.FileArgumentIndex, facts.FileArgumentIndexKnown = provenance.SourceIndex, true
+			if provenance.Context.Format == offline.CaptureFormatPCAPNG {
+				facts.FileSectionID, facts.FileSectionIDKnown = provenance.Context.SectionID, true
+				facts.FileInterfaceID, facts.FileInterfaceIDKnown = provenance.Context.InterfaceID, true
+			}
+		}
+		var err error
+		scope, err = observationscope.New(facts)
+		if err != nil {
+			return "", err
+		}
+	}
+	return observationscope.FileCorrelationKey(scope)
+}
+
+// CorrelationKeyForPacketInfo resolves the same private identity used by native SIP/RTP processing.
+func (a *SourceAdapter) CorrelationKeyForPacketInfo(info capture.PacketInfo) (string, error) {
+	child := a.correlationChild(info.Interface)
+	if child == nil || child.proc == nil {
+		return "", fmt.Errorf("native VoIP observation domain unavailable")
+	}
+	if !child.proc.config.FileCorrelationIsolation {
+		return "", nil
+	}
+	kind := pipeline.SourceLiveCapture
+	if capture.ExpiryClockDomain(info) == clockdomain.Replay {
+		kind = pipeline.SourcePCAPReplay
+	}
+	return child.proc.correlationKey(captureadapter.FromPacketInfo(info, kind))
+}
+
+// callKeyRetentionBytes covers independently retained call identifiers and the
+// private namespace repeated in each possible endpoint key. The reservation
+// belongs to the call lifetime, so replacing SDP metadata cannot release it.
+func (p *Processor) callKeyRetentionBytes(rawID, scope, key string) (uint64, error) {
+	cost := uint64(len(rawID)) + uint64(len(scope)) + uint64(len(key))
+	if p.config.FileCorrelationIsolation {
+		extent := uint64(len(p.endpointKey("x", scope)) - 1)
+		count := uint64(p.config.MaxEndpointsPerCall)
+		if extent != 0 && count > (math.MaxUint64-cost)/extent {
+			return 0, sipretention.ErrTooLarge
+		}
+		cost += count * extent
+	}
+	return cost, nil
+}
+
+// FileCorrelationDomainForInterface reports the configured native domain only;
+// captured physical domain facts are independent and remain unchanged.
+func (a *SourceAdapter) FileCorrelationDomainForInterface(iface string) (uint32, bool) {
+	child := a.correlationChild(iface)
+	if child == nil || child.proc == nil || !child.proc.config.FileCorrelationIsolation {
+		return 0, false
+	}
+	return child.proc.fileCorrelationDomain, child.proc.fileCorrelationDomainKnown
+}

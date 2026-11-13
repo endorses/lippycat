@@ -1129,7 +1129,7 @@ func (s *LocalSource) processTCPInjection(injectedPkt InjectedPacket) {
 		if pbPkt.Metadata != nil && pbPkt.Metadata.Sip != nil {
 			callID = pbPkt.Metadata.Sip.CallId
 		}
-		cacheKey := s.filterCacheKey(callID, injectedPkt.PacketInfo.Interface, injectedPkt.CallLifetime)
+		cacheKey := s.filterCacheKeyForPacket(callID, injectedPkt.PacketInfo, injectedPkt.CallLifetime)
 		inheritedIDs := s.cachedFilterIDsForCall(cacheKey)
 		selected := selectionPolicy.Select(callregistry.SelectionInput{
 			FilterConfigured:   true,
@@ -1148,7 +1148,7 @@ func (s *LocalSource) processTCPInjection(injectedPkt InjectedPacket) {
 			if pbPkt.Metadata != nil && pbPkt.Metadata.Sip != nil && pbPkt.Metadata.Rtp == nil {
 				callID := pbPkt.Metadata.Sip.CallId
 				if callID != "" {
-					cacheKey := s.filterCacheKey(callID, injectedPkt.PacketInfo.Interface, injectedPkt.CallLifetime)
+					cacheKey := s.filterCacheKeyForPacket(callID, injectedPkt.PacketInfo, injectedPkt.CallLifetime)
 					if cacheKey != "" {
 						cachedCallIDs := s.cachedFilterIDsForCall(cacheKey)
 						s.storeCallSelection(cacheKey, composeFilterIDs(cachedCallIDs, directIDs), injectedPkt.PacketInfo.Packet)
@@ -1344,6 +1344,7 @@ func (s *LocalSource) processCapturedPacket(pktInfo capture.PacketInfo, tcpAssem
 	// detecting SIP, so reuse its verdict rather than matching again.
 	var isVoIPPacket bool
 	var voipCallID string
+	var voipCorrelationKey string
 	var voipLifetime callregistry.Lifetime
 	var mediaResolution callregistry.MediaResolution
 	var reuseVerdict, reuseMatched bool
@@ -1358,6 +1359,7 @@ func (s *LocalSource) processCapturedPacket(pktInfo capture.PacketInfo, tcpAssem
 		if result := voipProc.ProcessPacketInfo(pktInfo); result != nil {
 			retainedVoIP = result
 			voipCallID = result.GetCallID()
+			voipCorrelationKey = result.GetCorrelationKey()
 			voipLifetime = result.GetCallLifetime()
 			mediaResolution = result.GetMediaResolution()
 			reuseVerdict, reuseMatched, reuseIDs = result.FilterVerdict()
@@ -1436,7 +1438,7 @@ func (s *LocalSource) processCapturedPacket(pktInfo capture.PacketInfo, tcpAssem
 		} else if pbPkt.Metadata != nil && pbPkt.Metadata.Sip != nil && voipCallID == "" {
 			voipCallID = pbPkt.Metadata.Sip.CallId
 		}
-		inheritedFilterIDs := s.cachedFilterIDsForCall(s.filterCacheKey(voipCallID, pktInfo.Interface, voipLifetime))
+		inheritedFilterIDs := s.cachedFilterIDsForCall(s.filterCacheKeyForScope(voipCallID, pktInfo.Interface, voipCorrelationKey, voipLifetime))
 		selected := selectionPolicy.Select(callregistry.SelectionInput{
 			FilterConfigured:   filterConfigured,
 			DirectMatch:        matched,
@@ -1455,7 +1457,7 @@ func (s *LocalSource) processCapturedPacket(pktInfo capture.PacketInfo, tcpAssem
 			if len(directFilterIDs) > 0 && pbPkt.Metadata != nil && pbPkt.Metadata.Sip != nil && pbPkt.Metadata.Rtp == nil {
 				callID := pbPkt.Metadata.Sip.CallId
 				if callID != "" {
-					cacheKey := s.filterCacheKey(callID, pktInfo.Interface, voipLifetime)
+					cacheKey := s.filterCacheKeyForScope(callID, pktInfo.Interface, voipCorrelationKey, voipLifetime)
 					if cacheKey != "" {
 						cachedCallIDs := s.cachedFilterIDsForCall(cacheKey)
 						s.storeCallSelection(cacheKey, composeFilterIDs(cachedCallIDs, directFilterIDs), pktInfo.Packet)
@@ -1520,10 +1522,10 @@ func (s *LocalSource) processCapturedPacket(pktInfo capture.PacketInfo, tcpAssem
 		envelope.RADIUS.Packet = envelope.Data
 	}
 	if voipProc != nil && mediaResolution.Status == callregistry.MediaResolved && pbPkt.Metadata != nil && pbPkt.Metadata.Rtp != nil {
-		voipProc.RecordAttributedMedia(mediaResolution.CallID, pktInfo.Interface, mediaResolution.Lifetime)
+		voipProc.RecordAttributedMediaScope(mediaResolution.CallID, pktInfo.Interface, voipCorrelationKey, mediaResolution.Lifetime)
 		captureInfo := pktInfo.Packet.Metadata().CaptureInfo
 		if captureInfo.Length == len(pktInfo.Packet.Data()) && captureInfo.CaptureLength == captureInfo.Length {
-			voipProc.RecordAttributedPacket(mediaResolution.CallID, pktInfo.Interface, mediaResolution.Lifetime, pktInfo.Packet.Data())
+			voipProc.RecordAttributedPacketScope(mediaResolution.CallID, pktInfo.Interface, voipCorrelationKey, mediaResolution.Lifetime, pktInfo.Packet.Data())
 		}
 	}
 	// A packet is forwarded only after it can be admitted to a batch.
@@ -2180,4 +2182,37 @@ func (s *LocalSource) filterCacheKey(callID, iface string, lifetime callregistry
 		return callID
 	}
 	return processor.FilterCacheKeyForLifetime(callID, iface, lifetime)
+}
+
+// filterCacheKeyForScope retains an already resolved physical call incarnation.
+// Empty scope preserves legacy live behavior; a private file key is never
+// downgraded to a raw Call-ID when lookup or lifetime validation fails.
+func (s *LocalSource) filterCacheKeyForScope(callID, iface, scope string, lifetime callregistry.Lifetime) string {
+	if scope == "" {
+		return s.filterCacheKey(callID, iface, lifetime)
+	}
+	s.mu.Lock()
+	processor := s.voipProcessor
+	s.mu.Unlock()
+	if processor == nil {
+		return ""
+	}
+	return processor.FilterCacheKeyForScopeLifetime(callID, iface, scope, lifetime)
+}
+
+// TCP injection and queued SMS retain the original packet facts rather than a
+// current-source cursor. Resolve exactly the native processor's file key.
+func (s *LocalSource) filterCacheKeyForPacket(callID string, info capture.PacketInfo, lifetime callregistry.Lifetime) string {
+	s.mu.Lock()
+	processor := s.voipProcessor
+	s.mu.Unlock()
+	if processor == nil {
+		return callID
+	}
+	scope, err := processor.CorrelationKeyForPacketInfo(info)
+	if err != nil {
+		logger.Error("Resolve local VoIP selection scope", "error", err)
+		return ""
+	}
+	return s.filterCacheKeyForScope(callID, info.Interface, scope, lifetime)
 }

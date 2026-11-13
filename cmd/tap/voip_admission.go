@@ -14,6 +14,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/capture/admissionintegration"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/mediaadmission"
+	"github.com/endorses/lippycat/internal/pkg/observationscope"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/processor/source"
 	"github.com/endorses/lippycat/internal/pkg/sipretention"
@@ -61,6 +62,7 @@ type tapVoIPSourcePolicy struct {
 // routing children and remain owned by the command for the whole run.
 func newTapVoIPCapturePass(ctx context.Context, localSource *source.LocalSource, procConfig voipprocessor.Config, streamConfig voip.Config, shards int, session *admissionintegration.Session, grace time.Duration, interfaces []string, policies tapVoIPSourcePolicy) (tapCapturePass, error) {
 	procConfig.ObservationClock = localSource.ProtocolObservationClock()
+	procConfig.FileCorrelationIsolation = localSource.IsFiniteReplay()
 	routing, err := newTapVoIPRouting(procConfig, streamConfig, shards, session, grace, interfaces, policies)
 	if err != nil {
 		return tapCapturePass{}, err
@@ -156,6 +158,14 @@ func newTapVoIPRouting(procConfig voipprocessor.Config, streamConfig voip.Config
 
 				handler.SetApplicationFilter(procConfig.ApplicationFilter)
 				handler.SetCallRegistry(proc)
+				if err := handler.SetFileCorrelationIsolation(procConfig.FileCorrelationIsolation); err != nil {
+					return nil, nil, err
+				}
+				if session != nil || len(domains) != 1 {
+					if err := handler.SetFileCorrelationDomain(uint32(domain)); err != nil {
+						return nil, nil, err
+					}
+				}
 				// Policies were normalized above, before any workers were created.
 				if policyErr := handler.SetCapturePolicies(policies.Policies, policies.Resolver); policyErr != nil {
 					return nil, nil, policyErr
@@ -164,7 +174,29 @@ func newTapVoIPRouting(procConfig voipprocessor.Config, streamConfig voip.Config
 					handler.SetMetadataObserver(bridge)
 				}
 			}
-			factory := voip.NewReplaySipStreamFactoryWithConfig(ctx, handler, childStreams, func(callID string) bool { _, active := proc.Call(callID); return active })
+			var factory voip.SIPStreamFactory
+			if procConfig.FileCorrelationIsolation {
+				factory = voip.NewReplaySipStreamFactoryWithScopedCallActive(ctx, handler, childStreams, func(callID string, scope observationscope.Scope) bool {
+					key := ""
+					if scope.InputFile() != "" {
+						var err error
+						key, err = observationscope.FileCorrelationKey(scope)
+						if err != nil {
+							return false
+						}
+						if session != nil || len(domains) != 1 {
+							key, err = observationscope.FileCorrelationDomainKey(key, uint32(domain))
+							if err != nil {
+								return false
+							}
+						}
+					}
+					_, active := proc.CallScope(callID, key)
+					return active
+				})
+			} else {
+				factory = voip.NewReplaySipStreamFactoryWithConfig(ctx, handler, childStreams, func(callID string) bool { _, active := proc.Call(callID); return active })
+			}
 			reassemblyConfig := pipeline.DefaultReassemblyConfig()
 			reassemblyConfig.ShardCount = shards
 			return handler, pipeline.NewReassemblyEngine(factory, reassemblyConfig), nil

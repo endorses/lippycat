@@ -39,6 +39,11 @@ type SourceProvenance struct {
 	ObservationDomainKnown bool
 	// CapturePolicyGeneration is a local producer capability, never serialized.
 	CapturePolicyGeneration uint64
+	// NativeCallDomain is the immutable local VoIP routing owner, separately
+	// from captured observation facts. It supplies isolation, never authority,
+	// and is excluded from external encodings.
+	NativeCallDomain      uint32 `json:"-"`
+	NativeCallDomainKnown bool   `json:"-"`
 	// OfflineRepresentation retains the checked file sidecar representation.
 	// Zero means unavailable for native owners; explicit adapters accept only
 	// original (1) or derived representative (2). It supplies no authority.

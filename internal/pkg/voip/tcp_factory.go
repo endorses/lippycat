@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/logger"
+	"github.com/endorses/lippycat/internal/pkg/observationscope"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/reassembly"
 	"github.com/endorses/lippycat/internal/pkg/sipretention"
@@ -40,6 +41,7 @@ type sipStreamFactory struct {
 	cleanupTicker       *time.Ticker
 	closed              int32             // atomic flag to track if factory is closed
 	handler             SIPMessageHandler // handler for processing complete SIP messages
+	callActiveScoped    func(string, observationscope.Scope) bool
 	callActive          func(string) bool // injected registry query for call-aware timeouts
 	initializationError error
 }
@@ -230,7 +232,20 @@ func (f *sipStreamFactory) New(net, transport gopacket.Flow, tcp *layers.TCP, ac
 		f.logGoroutineLimit()
 	}
 
+	replay := false
+	var callScope observationscope.Scope
+	if ac != nil {
+		for _, value := range ac.GetCaptureInfo().AncillaryData {
+			if source, ok := value.(pipeline.SourceProvenance); ok && source.Kind == pipeline.SourcePCAPReplay {
+				replay = true
+				callScope = source.ObservationScope
+				break
+			}
+		}
+	}
 	payload, metadata := sipFixedStreamCosts()
+	// Both directions borrow one immutable source scope for their joined lifetime.
+	metadata += uint64(callScope.RetainedTextBytes())
 	retention, err := f.retentionOwner().TryReserve(payload, metadata)
 	if err != nil {
 		atomic.AddInt64(&f.activeGoroutines, -1)
@@ -263,16 +278,7 @@ func (f *sipStreamFactory) New(net, transport gopacket.Flow, tcp *layers.TCP, ac
 	// Create buffered stream - starts processing goroutine immediately
 	// but Reassembled() never blocks due to buffered channel
 	// Pass both network flow (IPs) and transport flow (ports) to construct proper endpoints
-	replay := false
-	if ac != nil {
-		for _, value := range ac.GetCaptureInfo().AncillaryData {
-			if source, ok := value.(pipeline.SourceProvenance); ok && source.Kind == pipeline.SourcePCAPReplay {
-				replay = true
-				break
-			}
-		}
-	}
-	stream := newBufferedSIPStreamWithCaptureClock(f.ctx, f, detector, net, transport, replay, retention, first, second)
+	stream := newBufferedSIPStreamWithObservationScope(f.ctx, f, detector, net, transport, replay, callScope, retention, first, second)
 	if stream == nil {
 		atomic.AddInt64(&f.activeGoroutines, -1)
 		atomic.AddInt64(&tcpStreamMetrics.activeStreams, -1)

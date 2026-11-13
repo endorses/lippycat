@@ -16,6 +16,7 @@ import (
 	"unsafe"
 
 	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
+	"github.com/endorses/lippycat/internal/pkg/observationscope"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	sharedsip "github.com/endorses/lippycat/internal/pkg/sip"
 	"github.com/endorses/lippycat/internal/pkg/sipretention"
@@ -141,6 +142,7 @@ func hashStrings(fields ...string) string {
 
 // Scope binds assembly and decision state to the producer/capture and SIP
 // subscriber pair. It deliberately excludes Call-ID and transport endpoints.
+// Invalid file context returns an empty key, which Process refuses.
 func Scope(r pipeline.SIPResult) string {
 	var source pipeline.SourceProvenance
 	if r.Packet != nil {
@@ -154,10 +156,26 @@ func Scope(r pipeline.SIPResult) string {
 		parties[1] = r.ToURI
 	}
 	sort.Strings(parties)
+	if source.ObservationScope.InputFile() != "" {
+		// A known observation domain does not erase physical file identity. The
+		// same subscriber/reference in another argument, section or interface
+		// cannot supply a missing multipart segment or transaction decision.
+		key, err := observationscope.FileCorrelationKey(source.ObservationScope)
+		if err != nil {
+			return ""
+		}
+		if source.NativeCallDomainKnown {
+			key, err = observationscope.FileCorrelationDomainKey(key, source.NativeCallDomain)
+			if err != nil {
+				return ""
+			}
+		}
+		return hashStrings("sms-file-v1", source.NodeID, source.ProducerSessionID, source.CaptureEpoch, key, strconv.FormatUint(source.CapturePolicyGeneration, 10), parties[0], parties[1])
+	}
 	iface := source.InterfaceName
 	input := source.InputFile
 	interfaceIndex, argumentIndex := source.InterfaceIndex, source.ArgumentIndex
-	if source.ObservationDomainKnown {
+	if source.ObservationDomainKnown && input == "" {
 		iface = ""
 		input = ""
 		interfaceIndex, argumentIndex = 0, 0
@@ -240,6 +258,11 @@ func (c *Controller) Process(entry Entry) (forwarded bool, err error) {
 		discard(entry)
 		return false, nil
 	}
+	scope := Scope(entry.Result)
+	if scope == "" {
+		discard(entry)
+		return false, fmt.Errorf("SMS file correlation: %w", observationscope.ErrInvalidScope)
+	}
 	c.used = true
 	c.retentionErr = nil
 	now := entry.Result.Timestamp
@@ -290,7 +313,6 @@ func (c *Controller) Process(entry Entry) (forwarded bool, err error) {
 		}
 		r.SMS = decoded
 	}
-	scope := Scope(r)
 	if !c.matcher.Enabled() {
 		if r.SMS != nil {
 			r.SMS, assemblyLease, err = c.assembler.AddRetained(assemblyScope(scope, r), r.SMS, now)

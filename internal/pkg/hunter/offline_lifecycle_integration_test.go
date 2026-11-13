@@ -37,13 +37,14 @@ import (
 
 type finiteReceiptGate struct {
 	grpc.ServerStream
-	block      bool
-	entered    chan struct{}
-	once       *sync.Once
-	heartbeat  *finiteHeartbeatControl
-	rawControl func(grpc.ServerStream, *data.ReliablePacketControl) error
-	fixture    *finiteHunterFixture
-	lastBatch  *data.ReliablePacketMessage
+	block                bool
+	entered              chan struct{}
+	once                 *sync.Once
+	heartbeat            *finiteHeartbeatControl
+	rawControl           func(grpc.ServerStream, *data.ReliablePacketControl) error
+	beforeFilterSnapshot func()
+	fixture              *finiteHunterFixture
+	lastBatch            *data.ReliablePacketMessage
 }
 
 type finiteHeartbeatControl struct {
@@ -55,10 +56,11 @@ type finiteHeartbeatControl struct {
 }
 
 type finiteStatusOptions struct {
-	block       bool
-	sendTimeout time.Duration
-	passes      *uint32
-	rawControl  func(grpc.ServerStream, *data.ReliablePacketControl) error
+	block                bool
+	sendTimeout          time.Duration
+	passes               *uint32
+	rawControl           func(grpc.ServerStream, *data.ReliablePacketControl) error
+	beforeFilterSnapshot func()
 }
 
 func (s finiteReceiptGate) RecvMsg(message any) error {
@@ -73,6 +75,9 @@ func (s finiteReceiptGate) RecvMsg(message any) error {
 }
 
 func (s finiteReceiptGate) SendMsg(message any) error {
+	if snapshot, ok := message.(*management.FilterUpdate); ok && snapshot.Snapshot && s.beforeFilterSnapshot != nil {
+		s.beforeFilterSnapshot()
+	}
 	if c, ok := message.(*data.ReliablePacketControl); ok && s.fixture != nil && c.Receipt != nil && c.Receipt.Sequence > 0 && s.lastBatch != nil && s.lastBatch.Batch != nil && c.Receipt.Sequence == s.lastBatch.Batch.Sequence {
 		s.fixture.receivedMu.Lock()
 		duplicate := false
@@ -167,7 +172,7 @@ func newFiniteHunterFixture(t *testing.T, corrupt, blockReceipt bool, filter *ma
 		}
 		return handler(ctx, request)
 	}), grpc.StreamInterceptor(func(srv any, stream grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
-		return handler(srv, &finiteReceiptGate{ServerStream: stream, block: blockReceipt, entered: f.receiptBlocked, once: &gateOnce, heartbeat: f.heartbeat, rawControl: statusOptions.rawControl, fixture: f, lastBatch: &data.ReliablePacketMessage{}})
+		return handler(srv, &finiteReceiptGate{ServerStream: stream, block: blockReceipt, entered: f.receiptBlocked, once: &gateOnce, heartbeat: f.heartbeat, rawControl: statusOptions.rawControl, beforeFilterSnapshot: statusOptions.beforeFilterSnapshot, fixture: f, lastBatch: &data.ReliablePacketMessage{}})
 	}))
 	management.RegisterManagementServiceServer(server, receiver)
 	data.RegisterReliablePacketServiceServer(server, receiver)

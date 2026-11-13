@@ -256,6 +256,14 @@ func (s *LocalSource) normalizeObservedPacket(packet *data.CapturedPacket, info 
 	}
 	envelope.Source.ObservationDomain = packet.ObservationDomain
 	envelope.Source.ObservationDomainKnown = packet.ObservationDomainKnown
+	if kind == pipeline.SourcePCAPReplay {
+		s.mu.Lock()
+		native := s.voipProcessor
+		s.mu.Unlock()
+		if native != nil {
+			envelope.Source.NativeCallDomain, envelope.Source.NativeCallDomainKnown = native.FileCorrelationDomainForInterface(info.Interface)
+		}
+	}
 	if kind == pipeline.SourcePCAPReplay && envelope.Metadata != nil {
 		envelope.Stages = envelope.Stages.With(pipeline.StageDetected).With(pipeline.StageAnalyzed)
 	}

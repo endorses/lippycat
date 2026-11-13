@@ -8,6 +8,9 @@ import (
 
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/callregistry"
+	"github.com/endorses/lippycat/internal/pkg/logger"
+	"github.com/endorses/lippycat/internal/pkg/observationscope"
+	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/processor/source"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
@@ -24,7 +27,7 @@ func (p *Processor) rawCallScope(batch *source.PacketBatch) string {
 		return "live"
 	}
 	local, ok := p.packetSource.(*source.LocalSource)
-	if !ok || !local.HasRepeatedOfflinePasses() {
+	if !ok || !local.IsFiniteReplay() {
 		return ""
 	}
 	if batch.HistoricalReplay && batch.SourceID == local.SourceID() {
@@ -43,6 +46,20 @@ func (p *Processor) callPacketScope(batch *source.PacketBatch, index int) (strin
 		return child, parent, err
 	}
 	if strings.HasPrefix(parent, "replay/") {
+		if batch.Envelopes[index].Source.PacketProvenance != nil {
+			key, err := observationscope.FileCorrelationKey(batch.Envelopes[index].Source.ObservationScope)
+			if err != nil {
+				return "", "", err
+			}
+			if origin := batch.Envelopes[index].Source; origin.Kind == pipeline.SourcePCAPReplay && origin.NativeCallDomainKnown {
+				key, err = observationscope.FileCorrelationDomainKey(key, origin.NativeCallDomain)
+				if err != nil {
+					return "", "", err
+				}
+			}
+			child, err := fileCallScopeFromKey(parent, key)
+			return child, parent, err
+		}
 		return parent, parent, nil
 	}
 	return parent, "", nil
@@ -96,7 +113,16 @@ func (o replayCallObserver) OnCallStarted(call callregistry.Call) {
 	o.p.sessionOutputManager.OnCallStarted(call)
 }
 func (o replayCallObserver) OnCallEnded(call callregistry.Call, reason callregistry.EndReason) {
-	call.CallID = scopedCallKey("replay/"+o.local.CurrentCaptureEpoch(), call.CallID)
+	parent := "replay/" + o.local.CurrentCaptureEpoch()
+	if call.CorrelationKey != "" {
+		child, err := fileCallScopeFromKey(parent, call.CorrelationKey)
+		if err != nil {
+			logger.Error("Resolve native call completion scope", "operation", "finalize_native_file_call", "call_id", call.CallID, "error", err)
+			return
+		}
+		parent = child
+	}
+	call.CallID = scopedCallKey(parent, call.CallID)
 	o.p.sessionOutputManager.OnCallEnded(call, reason)
 }
 
@@ -105,7 +131,12 @@ type replayCallPortCleaner struct{ local *source.LocalSource }
 func (c replayCallPortCleaner) CleanupCallPorts(key string) {
 	scope, original, ok := splitScopedCallKey(key)
 	// Old-pass timer finalization must never remove a reused current-pass tuple.
-	if ok && scope == "replay/"+c.local.CurrentCaptureEpoch() {
-		c.local.CleanupCallPorts(original)
+	if !ok || callScopeOwner(scope) != "replay/"+c.local.CurrentCaptureEpoch() {
+		return
 	}
+	if _, key, child := splitFileCallScopeKey(scope); child {
+		c.local.GetVoIPProcessor().CleanupCallPortsScope(original, key)
+		return
+	}
+	c.local.CleanupCallPorts(original)
 }

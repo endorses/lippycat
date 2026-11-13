@@ -55,8 +55,9 @@ type ProcessResult struct {
 	// For SIP packets, this is extracted from headers.
 	// For RTP packets, this is populated only after authoritative exact-endpoint
 	// resolution succeeds.
-	CallID       string
-	CallLifetime callregistry.Lifetime
+	CallID         string
+	CorrelationKey string
+	CallLifetime   callregistry.Lifetime
 
 	// CallIDs contains the Call-IDs associated with this packet. For RTP it is
 	// either empty or contains the single authoritatively resolved Call-ID;
@@ -150,6 +151,8 @@ type ApplicationFilter interface {
 
 // Config contains configuration for the VoIPProcessor.
 type Config struct {
+	// FileCorrelationIsolation isolates native file records within shared configured budgets.
+	FileCorrelationIsolation bool
 	// ObservationClock is a startup-bound retention owner. Nil keeps live
 	// behavior; replay callers advance it only after prior callbacks drain.
 	// It never replaces physical packet or decoded protocol timestamps.
@@ -209,9 +212,11 @@ func DefaultConfig() Config {
 
 // Processor implements VoIPProcessor for SIP/RTP packet processing.
 type Processor struct {
-	sdpParseCounters sharedsip.SDPParseCounters
-	sdpReporter      *sharedsip.SDPDiagnosticReporter
-	config           Config
+	fileCorrelationDomain      uint32
+	fileCorrelationDomainKnown bool
+	sdpParseCounters           sharedsip.SDPParseCounters
+	sdpReporter                *sharedsip.SDPDiagnosticReporter
+	config                     Config
 
 	// Call tracking
 	calls     map[string]*callState
@@ -378,7 +383,11 @@ func (p *Processor) ProcessReassembledSIPResultWithLifetime(result pipeline.SIPR
 	var proof capturepolicy.FilterSelectionProof
 	if matcher, ok := p.appFilter.(capturepolicy.SelectionProofMatcher); ok && result.Packet != nil {
 		direct, _, captured := matcher.MatchPacketWithSelectionProof(result.Packet.Packet())
-		if !direct && !(processorSelectionStore{processor: p}).Selected(result.CallID) {
+		key, keyErr := p.selectionKey(result)
+		if keyErr != nil {
+			return nil, callregistry.Lifetime{}, keyErr
+		}
+		if !direct && !(processorSelectionStore{processor: p}).Selected(key) {
 			return nil, callregistry.Lifetime{}, fmt.Errorf("reassembled SIP selection is no longer current")
 		}
 		if direct {
@@ -396,7 +405,8 @@ func (p *Processor) ProcessReassembledSIPResultWithLifetime(result pipeline.SIPR
 	}
 	if proof != nil {
 		p.mu.Lock()
-		if state := p.calls[result.CallID]; state != nil {
+		key, _ := p.selectionKey(result)
+		if state := p.calls[key]; state != nil {
 			state.selectionProof = capturepolicy.MergeCurrentProofs(p.appFilter.(capturepolicy.SelectionProofMatcher), state.selectionProof, proof)
 		}
 		p.mu.Unlock()
@@ -493,7 +503,7 @@ func (p *Processor) RegisterSDP(callID, sdp string) {
 	}
 	_ = p.getOrCreateCall(callID)
 	for _, endpoint := range p.parseSDPEndpointKeys(sdp) {
-		p.registerRTPPort(callID, endpoint)
+		p.registerRTPPort(p.callKey(callID, ""), p.endpointKey(endpoint, ""))
 	}
 }
 
@@ -575,6 +585,11 @@ func (p *Processor) getOrCreateCall(callID string) *callState {
 }
 
 func (p *Processor) getOrCreateCallChecked(callID string, physical ...time.Time) (*callState, error) {
+	return p.getOrCreateScopedCallChecked(callID, "", physical...)
+}
+
+func (p *Processor) getOrCreateScopedCallChecked(rawID, scope string, physical ...time.Time) (*callState, error) {
+	callID := p.callKey(rawID, scope)
 	p.cleanupExpiredCalls()
 	p.eventMu.Lock()
 	p.mu.Lock()
@@ -586,7 +601,13 @@ func (p *Processor) getOrCreateCallChecked(callID string, physical ...time.Time)
 			p.eventMu.Unlock()
 			return nil, fmt.Errorf("VoIP processor is closed")
 		}
-		keyClaim, keyErr := p.config.SIPRetention.TryReserve(0, uint64(len(callID)))
+		keyBytes, keyErr := p.callKeyRetentionBytes(rawID, scope, callID)
+		if keyErr != nil {
+			p.mu.Unlock()
+			p.eventMu.Unlock()
+			return nil, keyErr
+		}
+		keyClaim, keyErr := p.config.SIPRetention.TryReserve(0, keyBytes)
 		if keyErr != nil {
 			p.mu.Unlock()
 			p.eventMu.Unlock()
@@ -601,10 +622,11 @@ func (p *Processor) getOrCreateCallChecked(callID string, physical ...time.Time)
 		state = &callState{
 			keyRetention: keyClaim,
 			info: CallInfo{
-				CallID:      callID,
-				State:       "NEW",
-				Created:     captured,
-				LastUpdated: captured,
+				CallID:         strings.Clone(rawID),
+				CorrelationKey: strings.Clone(scope),
+				State:          "NEW",
+				Created:        captured,
+				LastUpdated:    captured,
 			},
 			lastUpdated: now,
 		}
@@ -615,7 +637,7 @@ func (p *Processor) getOrCreateCallChecked(callID string, physical ...time.Time)
 		if len(p.calls) > p.config.MaxCalls {
 			evicted, notifyEviction = p.evictOldestCallLocked(callID)
 		}
-		p.registry.Upsert(state.info)
+		p.registry.UpsertKey(callID, state.info)
 		if observed, ok := p.registry.Call(callID); ok {
 			state.info = observed
 		}
@@ -684,7 +706,9 @@ func (p *Processor) getAllCallIDsForPort(port string) []string {
 }
 
 // Call returns a copy of the tracked call.
-func (p *Processor) Call(callID string) (callregistry.Call, bool) {
+func (p *Processor) Call(callID string) (callregistry.Call, bool) { return p.CallScope(callID, "") }
+
+func (p *Processor) callKeySnapshot(callID string) (callregistry.Call, bool) {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	state, ok := p.calls[callID]
@@ -696,13 +720,13 @@ func (p *Processor) Call(callID string) (callregistry.Call, bool) {
 
 // CallIDsForEndpoint returns a copy of all calls associated with endpoint.
 func (p *Processor) CallIDsForEndpoint(endpoint string) []string {
-	return p.getAllCallIDsForPort(endpoint)
+	return p.getAllCallIDsForPort(p.endpointKey(endpoint, ""))
 }
 
 // ResolveMediaEndpoints returns the registry's atomic exact-endpoint result.
 func (p *Processor) ResolveMediaEndpoints(sourceEndpoint, destinationEndpoint string) callregistry.MediaResolution {
 	p.cleanupExpiredCalls()
-	return p.registry.ResolveMediaEndpoints(sourceEndpoint, destinationEndpoint)
+	return p.registry.ResolveMediaEndpoints(p.endpointKey(sourceEndpoint, ""), p.endpointKey(destinationEndpoint, ""))
 }
 
 // AssociateEndpoint associates a media endpoint with an existing call.
@@ -710,12 +734,13 @@ func (p *Processor) AssociateEndpoint(callID, endpoint string) {
 	if callID == "" || endpoint == "" || p.getOrCreateCall(callID) == nil {
 		return
 	}
-	p.registerRTPPort(callID, endpoint)
+	p.registerRTPPort(p.callKey(callID, ""), p.endpointKey(endpoint, ""))
 }
 
 // CleanupCallPorts removes all port-to-callID mappings for a given callID.
 // This should be called when a call ends to prevent port collisions with new calls.
 func (p *Processor) CleanupCallPorts(callID string) {
+	callID = p.callKey(callID, "")
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
@@ -731,9 +756,11 @@ func (p *Processor) CleanupCallPorts(callID string) {
 // processors remove attribution immediately; processors with an external
 // completion handler retain it through that coordinator's trailing-media grace
 // period.
-func (p *Processor) CompleteCall(callID string) { p.completeCall(callID, callregistry.Lifetime{}) }
+func (p *Processor) CompleteCall(callID string) {
+	p.completeCall(p.callKey(callID, ""), callregistry.Lifetime{})
+}
 func (p *Processor) CompleteCallLifetime(callID string, lifetime callregistry.Lifetime) {
-	p.completeCall(callID, lifetime)
+	p.completeCall(p.callKey(callID, ""), lifetime)
 }
 func (p *Processor) completeCall(callID string, expected callregistry.Lifetime) {
 	p.eventMu.Lock()
@@ -759,12 +786,13 @@ func (p *Processor) completeCall(callID string, expected callregistry.Lifetime) 
 		return
 	}
 	p.eventMu.Unlock()
-	p.FinalizeCallLifetime(callID, current.Lifetime)
+	p.finalizeCallKeyLifetime(callID, current.Lifetime)
 }
 
 // FinalizeCallCleanup removes a call after an external lifecycle coordinator
 // has crossed its atomic finalization boundary.
 func (p *Processor) FinalizeCallCleanup(callID string) {
+	callID = p.callKey(callID, "")
 	p.eventMu.Lock()
 	reason := p.pendingCompletion[callID]
 	p.eventMu.Unlock()
@@ -853,7 +881,7 @@ func (p *Processor) updateCallStateOwned(callID, state string, metadata *CallMet
 			retained = nil
 			callState.info.From, callState.info.To = metadata.From, metadata.To
 		}
-		p.registry.Upsert(callState.info)
+		p.registry.UpsertKey(callID, callState.info)
 	}
 	old.Release()
 	retained.Release()
@@ -876,9 +904,13 @@ func (p *Processor) ProcessPacketInfo(info capture.PacketInfo) *ProcessResult {
 		kind = pipeline.SourcePCAPReplay
 	}
 	envelope := captureadapter.FromPacketInfo(info, kind)
+	if kind == pipeline.SourcePCAPReplay && p.config.FileCorrelationIsolation {
+		envelope.Source.NativeCallDomain = p.fileCorrelationDomain
+		envelope.Source.NativeCallDomainKnown = p.fileCorrelationDomainKnown
+	}
 	if layer := packet.Layer(layers.LayerTypeUDP); layer != nil {
 		udp := layer.(*layers.UDP)
-		if result := p.detectRTP(packet, udp, kind == pipeline.SourcePCAPReplay); result != nil {
+		if result := p.detectRTPInEnvelope(packet, udp, envelope, kind == pipeline.SourcePCAPReplay); result != nil {
 			return result
 		}
 		return p.detectSIPWithEnvelope(packet, udp, udp.Payload, true, envelope)
@@ -901,6 +933,10 @@ func (p *Processor) SetMetadataObserver(observer sipflow.MetadataObserver) error
 // FinalizeCallLifetime retires only the immutable local lifetime captured by a
 // domain completion timer. A delayed callback cannot remove reused Call-ID state.
 func (p *Processor) FinalizeCallLifetime(callID string, lifetime callregistry.Lifetime) {
+	p.FinalizeCallScopeLifetime(callID, "", lifetime)
+}
+
+func (p *Processor) finalizeCallKeyLifetime(callID string, lifetime callregistry.Lifetime) {
 	p.eventMu.Lock()
 	defer p.eventMu.Unlock()
 	p.mu.Lock()

@@ -51,7 +51,7 @@ func TestTapTCPAssemblerUsesSuppliedFileFactsForReplayKind(t *testing.T) {
 			info := tapTCPPacket(t, "capture", 1, []byte("INVITE sip:a@example.test SIP/2.0\r\n"), time.Unix(0, 0))
 			info.SourcePath = tc.path
 			var err error
-			info.ObservationScope, err = observationscope.New(observationscope.Facts{InputFile: tc.inputFile})
+			info.ObservationScope, err = observationscope.New(observationscope.Facts{NodeID: "tap", ProducerSessionID: "source", CaptureEpoch: "pass", InputFile: tc.inputFile})
 			require.NoError(t, err)
 			require.True(t, NewTapTCPAssembler(engine).AssemblePacket(info))
 			require.Len(t, factory.sources, 1)

@@ -15,6 +15,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/callregistry"
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/logger"
+	"github.com/endorses/lippycat/internal/pkg/observationscope"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/captureadapter"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
@@ -23,6 +24,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/sipflow"
 	"github.com/endorses/lippycat/internal/pkg/sipretention"
 	"github.com/endorses/lippycat/internal/pkg/voip/capturepolicy"
+	voipprocessor "github.com/endorses/lippycat/internal/pkg/voip/processor"
 	"github.com/google/gopacket"
 )
 
@@ -337,8 +339,11 @@ func metadataFromSIPResult(r pipeline.SIPResult) *data.PacketMetadata {
 
 // TapTCPHandler adapts reassembled TCP messages to shared SIP orchestration.
 type TapTCPHandler struct {
-	sipRetention        *sipretention.Owner
-	onSIPRetentionError func(error)
+	fileCorrelationIsolation   bool
+	fileCorrelationDomain      uint32
+	fileCorrelationDomainKnown bool
+	sipRetention               *sipretention.Owner
+	onSIPRetentionError        func(error)
 
 	ctx              context.Context
 	capturePolicy    *tapCapturePolicy
@@ -385,7 +390,7 @@ func (h *TapTCPHandler) ensureFlow() *sipflow.Orchestrator {
 		h.selections = &tapSelections{m: make(map[string]struct{}), proofs: make(map[string]capturepolicy.FilterSelectionProof)}
 		h.selections.matcher, _ = h.appFilter.(capturepolicy.SelectionProofMatcher)
 	}
-	o, err := sipflow.New(sipflow.Config{SIPRetention: h.sipRetention, OnSIPRetentionError: h.onSIPRetentionError, MetadataObserver: observer, SelectionPolicy: callregistry.StickySelectionPolicy{}, SelectionStore: h.selections, Registry: registry, Completion: tapTerminalResponses{}})
+	o, err := sipflow.New(sipflow.Config{SIPRetention: h.sipRetention, OnSIPRetentionError: h.onSIPRetentionError, MetadataObserver: observer, SelectionPolicy: callregistry.StickySelectionPolicy{}, SelectionStore: h.selections, SelectionKey: h.selectionKey, Registry: registry, Completion: tapTerminalResponses{}})
 	if err != nil {
 		logger.Error("Failed to create tap SIP orchestration", "error", err)
 		return nil
@@ -499,14 +504,14 @@ func (h *TapTCPHandler) handleSIPMessage(msg []byte, event *sharedsip.Event, id,
 	if o == nil {
 		return false
 	}
-	input, cleanupInput, inputErr := policySIPInput(o, msg, event, envelopeForObservedVoIPPacket(pkt), sharedsip.OptionsForEndpoints(at, src, dst), []*sipretention.Lease{parserLease, packetLease})
+	input, cleanupInput, inputErr := policySIPInput(o, msg, event, h.envelopeForPacket(pkt), sharedsip.OptionsForEndpoints(at, src, dst), []*sipretention.Lease{parserLease, packetLease})
 	if inputErr != nil {
 		o.ReportSIPRetentionError(inputErr)
 		return false
 	}
 	defer cleanupInput()
 	r := o.Analyze(sipflow.Message{
-		Retention: input.Retention, EnvelopeRetention: input.EnvelopeRetention, Payload: msg, Event: input.Event, ExpectedCallID: id, Envelope: envelopeForObservedVoIPPacket(pkt),
+		Retention: input.Retention, EnvelopeRetention: input.EnvelopeRetention, Payload: msg, Event: input.Event, ExpectedCallID: id, Envelope: h.envelopeForPacket(pkt),
 		ParseOptions: sharedsip.OptionsForEndpoints(at, src, dst), FilterConfigured: true,
 		Match: func(event sharedsip.Event) bool {
 			if h.appFilter != nil {
@@ -537,7 +542,20 @@ func (h *TapTCPHandler) dispatchSIP(o *sipflow.Orchestrator, r sipflow.ProcessRe
 		var complete func()
 		if r.Terminal && h.registry != nil {
 			callID := r.SIP.CallID
+			scope, scopeErr := h.correlationKey(r.SIP.Packet)
+			if scopeErr != nil {
+				return false
+			}
 			complete = func() {
+				if scoped, ok := h.registry.(interface {
+					CompleteCallScopeLifetime(string, string, callregistry.Lifetime)
+				}); ok {
+					scoped.CompleteCallScopeLifetime(callID, scope, attachment.lifetime)
+					return
+				}
+				if scope != "" {
+					return
+				}
 				if scoped, ok := h.registry.(interface {
 					CompleteCallLifetime(string, callregistry.Lifetime)
 				}); ok {
@@ -559,6 +577,20 @@ func (h *TapTCPHandler) dispatchSIP(o *sipflow.Orchestrator, r sipflow.ProcessRe
 }
 
 func (h *TapTCPHandler) matchWithProof(id string, packet gopacket.Packet) (bool, []string) {
+	if h.fileCorrelationIsolation {
+		scope := ""
+		if observed := capture.PacketObservationScope(packet); observed.InputFile() != "" {
+			var err error
+			scope, err = observationscope.FileCorrelationKey(observed)
+			if err == nil && h.fileCorrelationDomainKnown {
+				scope, err = observationscope.FileCorrelationDomainKey(scope, h.fileCorrelationDomain)
+			}
+			if err != nil {
+				return false, nil
+			}
+		}
+		id = voipprocessor.NativeCallKey(id, scope)
+	}
 	if matcher, ok := h.appFilter.(capturepolicy.SelectionProofMatcher); ok {
 		matched, ids, proof := matcher.MatchPacketWithSelectionProof(packet)
 		if matched && h.selections != nil {
@@ -631,4 +663,58 @@ func (h *TapTCPHandler) DrainSIP(ctx context.Context) error {
 		return nil
 	}
 	return flow.Drain(ctx)
+}
+
+// SetFileCorrelationIsolation binds native file ownership before parser startup.
+func (h *TapTCPHandler) SetFileCorrelationIsolation(enabled bool) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.flow != nil {
+		return fmt.Errorf("file correlation isolation is startup-bound")
+	}
+	h.fileCorrelationIsolation = enabled
+	return nil
+}
+func (h *TapTCPHandler) correlationKey(envelope *pipeline.PacketEnvelope) (string, error) {
+	if !h.fileCorrelationIsolation {
+		return "", nil
+	}
+	scope, err := voipprocessor.NativeCorrelationKey(envelope)
+	if err != nil || scope == "" || !h.fileCorrelationDomainKnown {
+		return scope, err
+	}
+	return observationscope.FileCorrelationDomainKey(scope, h.fileCorrelationDomain)
+}
+func (h *TapTCPHandler) selectionKey(result pipeline.SIPResult) (string, error) {
+	if !h.fileCorrelationIsolation {
+		return result.CallID, nil
+	}
+	scope, err := h.correlationKey(result.Packet)
+	if err != nil {
+		return "", err
+	}
+	return voipprocessor.NativeCallKey(result.CallID, scope), nil
+}
+
+// SetFileCorrelationDomain binds the configured local domain before startup.
+// The supplied packet's physical observation domain remains unchanged.
+func (h *TapTCPHandler) SetFileCorrelationDomain(domain uint32) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.flow != nil {
+		return fmt.Errorf("file correlation domain is startup-bound")
+	}
+	h.fileCorrelationDomain, h.fileCorrelationDomainKnown = domain, true
+	return nil
+}
+
+// envelopeForPacket binds the configured native owner before metadata observers
+// run. It does not replace captured observation-domain evidence.
+func (h *TapTCPHandler) envelopeForPacket(info capture.PacketInfo) *pipeline.PacketEnvelope {
+	envelope := envelopeForObservedVoIPPacket(info)
+	if envelope.Source.Kind == pipeline.SourcePCAPReplay && h.fileCorrelationIsolation {
+		envelope.Source.NativeCallDomain = h.fileCorrelationDomain
+		envelope.Source.NativeCallDomainKnown = h.fileCorrelationDomainKnown
+	}
+	return envelope
 }

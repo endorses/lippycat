@@ -1050,7 +1050,7 @@ func (p *Processor) RefreshLocalCallLifecycleObserver() {
 			if owner == p.localCallObserverOwner {
 				return
 			}
-			if localSource.HasRepeatedOfflinePasses() {
+			if localSource.IsFiniteReplay() {
 				observer := replayCallObserver{p: p, local: localSource}
 				owner.AddLifecycleObserver(observer)
 				owner.SetCompletionHandler(observer.OnCallEnded)

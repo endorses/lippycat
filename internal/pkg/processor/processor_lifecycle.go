@@ -65,7 +65,7 @@ func (p *Processor) Start(ctx context.Context) (startErr error) {
 		if err := local.EnableReplayPassBoundaries(); err != nil {
 			return fmt.Errorf("enable local replay pass boundaries: %w", err)
 		}
-		if local.HasRepeatedOfflinePasses() {
+		if local.IsFiniteReplay() {
 			if err := p.sessionOutputManager.SetCallIDDisplay(displayScopedCallID); err != nil {
 				return fmt.Errorf("configure replay call display identity: %w", err)
 			}
@@ -264,7 +264,7 @@ func (p *Processor) Start(ctx context.Context) (startErr error) {
 	if p.sessionOutputManager != nil {
 		// Wire up voip processor cleanup if available (tap mode with LocalSource)
 		if localSrc, ok := p.packetSource.(*source.LocalSource); ok {
-			if localSrc.HasRepeatedOfflinePasses() {
+			if localSrc.IsFiniteReplay() {
 				p.sessionOutputManager.SetVoIPPortCleaner(replayCallPortCleaner{local: localSrc})
 			} else {
 				p.sessionOutputManager.SetVoIPPortCleaner(localSrc)
@@ -427,7 +427,7 @@ func (p *Processor) finishLocalReplayPass(ctx context.Context, sourceID string, 
 	if failure != nil {
 		return failure
 	}
-	if local, ok := p.packetSource.(*source.LocalSource); ok && local.HasRepeatedOfflinePasses() {
+	if local, ok := p.packetSource.(*source.LocalSource); ok && local.IsFiniteReplay() {
 		if err := p.finishLICapturePass(ctx, "replay/"+local.CurrentCaptureEpoch()); err != nil {
 			return err
 		}
@@ -437,7 +437,7 @@ func (p *Processor) finishLocalReplayPass(ctx context.Context, sourceID string, 
 		return errors.New("finite replay packet upstream has no pass custody boundary")
 	}
 	var retiringScope string
-	if local, ok := p.packetSource.(*source.LocalSource); ok && local.HasRepeatedOfflinePasses() && p.sessionOutputManager != nil {
+	if local, ok := p.packetSource.(*source.LocalSource); ok && local.IsFiniteReplay() && p.sessionOutputManager != nil {
 		scope := "replay/" + local.CurrentCaptureEpoch()
 		retiringScope = scope
 		p.advanceCallAnalysisFinalObservation(scope, at, known)

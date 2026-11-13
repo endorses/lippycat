@@ -11239,3 +11239,86 @@ change in this increment. The complete replay-provenance/output and qualificatio
 rows remain open: signed transport retirement does not grant session-specific
 parser EOF or reconstruct pre-crash analysis. Checklist accounting remains 213
 checked and 116 open.
+
+### Native replay file isolation compatibility decision
+
+Native tap SIP/RTP processing distinguishes physical file arguments,
+PCAPNG sections and interfaces before TCP assembly, media association and
+selection. One pass clock and the existing bounded processor/registry owners
+remain shared; file children do not multiply configured call, endpoint or SIP
+retention limits. Public SIP Call-IDs remain unchanged. Private selection,
+registry, call-output and callback cleanup keys carry immutable file identity.
+Logical LI correlation keeps its original identity and deadlines across passes.
+
+Configured native routing domains additionally bind private file keys without
+overwriting captured observation-domain facts. A fixed local-only domain value
+and availability bit carry that owner into central output and SMS processing;
+neither is serialized or used as authority. Complete prepared physical key bytes
+remain unchanged. Domain wrappers are canonical and cannot be nested.
+
+The shared internal physical-file key preserves the existing prepared-call
+key bytes for complete facts, including numeric presence bits. Native unknown
+node/session/epoch facts stay unknown; the input-file fact is required. Packet
+IP version, encapsulation and backend/display interface names do not split SIP
+from its media. These local keys supply correlation isolation, not authority.
+No network, signature or durable-store format is enabled or changed by this
+integration. Reliable file-provenance and parser EOF require their separate
+recovery and output-publication contract.
+
+Native TCP reassembly now separates file argument, section and interface before
+interpreting bytes. Its stream key additionally preserves IP and ordered
+encapsulation facts; changing a backend label cannot join another physical file.
+UDP and reconstructed TCP SIP use the same private call and selection keys.
+Endpoint association, delayed completion and selection-cache lookups carry that
+key and the exact registry lifetime. Public packet and call-status Call-IDs keep
+their original text, including strings resembling private keys.
+
+Every finite native pass now owns per-file call-analysis children, including a
+single pass. Children share their parent's replay clock and resource owners.
+Physical callback keys, central output keys and native cleanup agree, including
+identical physical facts routed through distinct configured domains. Finishing
+one child cannot remove a sibling's endpoints, writer or selected identities;
+parent EOF finishes all its children while leaving concurrent live calls open.
+Native LI delivery retains private physical ownership and lookup-only logical
+correlation on later passes; capture EOF does not finalize the logical CIN.
+
+Local source normalization carries the fixed native domain independently of
+captured scope. The same owner reaches UDP/TCP metadata observers before
+orchestration, TCP injection, queued selection checks and central output.
+Multipart SMS and response decisions preserve physical file and native-domain
+identity even when a shared observation domain is known. Neither another file's
+part nor another domain's response can complete or inherit selected state.
+
+Call, endpoint and stream limits remain aggregate. Private key text is charged
+under the existing SIP owner before retention, including checked endpoint
+namespace extents for the configured per-call limit. Endpoint references borrow
+the registry's one owned call-key backing rather than retaining equal temporary
+copies on SDP updates. Scope backing shared by bidirectional TCP streams is
+reserved once and released after both owners join. No new default, resource cap,
+wire advertisement or durable format is introduced.
+
+Actual tap command regressions exercise orphan media in another file, reused
+arguments, same-named PCAPNG interfaces and sections, split TCP SIP across files,
+and independent complete TCP dialogs. Central native tests verify eight distinct
+file children, exact original packet bytes and timestamps, independent configured
+domains, scoped EOF and live siblings. Selection and multipart SMS tests verify
+physical identity, availability bits and exact registry lifetimes. Ordinary and
+LI race selections pass three repetitions; complete processor suites pass in
+both builds. Actual two-pass SIP and RADIUS MDF delivery and logical correlation
+replay regressions retain the existing LI authorization and non-renewal checks.
+
+The broad check exposed an existing hunter identity fixture race, reproduced
+against committed code. Its initial subscription snapshot could still validate
+the input after the fixture deliberately changed that input, causing a policy
+preflight disconnect before accepted-prefix publication. The fixture now joins
+the actual initial snapshot validation before mutation, retaining the production
+identity and selection checks. Both ordinary and LI race runs pass thirty
+repetitions. No production policy was relaxed.
+
+Final `make test`, `make build-matrix` and `make verify-no-li` pass using the
+existing unrelated-schema overlay. Supported ordinary and LI partitions compile
+and vet; CUDA link builds remain untested without the CUDA toolchain. No
+dependencies or manual content changed, and the unrelated event-schema drafts
+remain untouched. The complete provenance, reliable file-output, recovery and
+qualification rows remain open; native file isolation alone does not finish
+them. Checklist accounting remains 213 checked and 116 open.

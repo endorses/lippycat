@@ -7,12 +7,25 @@ import (
 
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/callregistry"
+	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 )
 
 // detectRTP checks if a UDP packet is RTP for a tracked call.
 func (p *Processor) detectRTP(packet gopacket.Packet, udp *layers.UDP, nativeReplay ...bool) *ProcessResult {
+	return p.detectRTPInEnvelope(packet, udp, nil, nativeReplay...)
+}
+
+func (p *Processor) detectRTPInEnvelope(packet gopacket.Packet, udp *layers.UDP, envelope *pipeline.PacketEnvelope, nativeReplay ...bool) *ProcessResult {
+	scope := ""
+	if envelope != nil {
+		var err error
+		scope, err = p.correlationKey(envelope)
+		if err != nil {
+			return nil
+		}
+	}
 	p.cleanupExpiredCalls()
 	// Check if the destination or source port is tracked
 	// Use numeric port values to avoid service name suffixes (e.g., "20000(dnp)")
@@ -42,14 +55,18 @@ func (p *Processor) detectRTP(packet gopacket.Packet, udp *layers.UDP, nativeRep
 	if dstIP != "" {
 		destinationEndpoint = net.JoinHostPort(dstIP, dstPort)
 	}
-	resolution := p.registry.ResolveMediaEndpoints(sourceEndpoint, destinationEndpoint)
+	resolution := p.registry.ResolveMediaEndpoints(p.endpointKey(sourceEndpoint, scope), p.endpointKey(destinationEndpoint, scope))
 	callID := resolution.CallID
+	key := resolution.PrivateCallKey
+	if key == "" {
+		key = callID
+	}
 	var callIDs []string
 	if resolution.Status == callregistry.MediaResolved {
 		if !packet.Metadata().Timestamp.IsZero() || len(nativeReplay) > 0 && nativeReplay[0] {
-			p.touchCalls([]string{callID}, packet.Metadata().Timestamp)
+			p.touchCalls([]string{key}, packet.Metadata().Timestamp)
 		} else {
-			p.touchCalls([]string{callID})
+			p.touchCalls([]string{key})
 		}
 		callIDs = []string{callID}
 	}
@@ -69,6 +86,7 @@ func (p *Processor) detectRTP(packet gopacket.Packet, udp *layers.UDP, nativeRep
 		IsVoIP:          true,
 		PacketType:      PacketTypeRTP,
 		CallID:          callID,
+		CorrelationKey:  scope,
 		CallLifetime:    resolution.Lifetime,
 		CallIDs:         callIDs,
 		MediaResolution: resolution,

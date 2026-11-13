@@ -33,8 +33,8 @@ func liCaptureCallKey(packet *types.PacketDisplay, admission *CallAdmission) str
 // Delivery retains the existing 128-byte private key bound. Logical CIN and
 // encoders continue to use the original Call-ID, including the retained v1 store.
 func (p *Processor) liDeliveryCallKey(captureKey string) string {
-	local, repeated := p.packetSource.(*source.LocalSource)
-	if !repeated || !local.HasRepeatedOfflinePasses() {
+	local, finite := p.packetSource.(*source.LocalSource)
+	if !finite || !local.IsFiniteReplay() {
 		return captureKey
 	}
 	scope, _, ok := splitScopedCallKey(captureKey)
@@ -57,10 +57,10 @@ func (p *Processor) finalizeLILogicalCall(event CallFinalizationEvent) {
 		return
 	}
 	id := event.CallID
-	if local, ok := p.packetSource.(*source.LocalSource); ok && local.HasRepeatedOfflinePasses() {
+	if local, ok := p.packetSource.(*source.LocalSource); ok && local.IsFiniteReplay() {
 		scope, original, scoped := splitScopedCallKey(id)
 		if scoped {
-			if scope != "live" && (scope != "replay/"+local.FirstCaptureEpoch() || event.Reason == CallFinalizationCaptureEnd) {
+			if scope != "live" && (callScopeOwner(scope) != "replay/"+local.FirstCaptureEpoch() || event.Reason == CallFinalizationCaptureEnd) {
 				return
 			}
 			id = original
@@ -170,27 +170,27 @@ func (p *Processor) finishLICapturePass(ctx context.Context, scope string) error
 	return p.liStorage.captureCallbacks.join(ctx, scope)
 }
 
-// Compact identities are trusted only inside the repeated local composition.
+// Compact identities are trusted only inside the finite local composition.
 // Raw packet Call-IDs are encoded before entering this private namespace.
 func (p *Processor) isLIReplayDeliveryKey(key string) bool {
 	local, ok := p.packetSource.(*source.LocalSource)
-	return ok && local.HasRepeatedOfflinePasses() && strings.HasPrefix(key, "lc-li-capture:v1:")
+	return ok && local.IsFiniteReplay() && strings.HasPrefix(key, "lc-li-capture:v1:")
 }
 
 func (p *Processor) isLIReplayCaptureKey(key string) bool {
 	local, ok := p.packetSource.(*source.LocalSource)
-	if !ok || !local.HasRepeatedOfflinePasses() {
+	if !ok || !local.IsFiniteReplay() {
 		return false
 	}
 	scope, _, scoped := splitScopedCallKey(key)
-	return scoped && strings.HasPrefix(scope, "replay/")
+	return scoped && strings.HasPrefix(callScopeOwner(scope), "replay/")
 }
 
 // The concurrent live sibling retains its lifecycle gate. Resolve its compact
 // delivery key using the existing bounded registry rather than a second index.
 func (p *Processor) admitLIDeliveryCall(key string, generation uint64) (*CallAdmission, error) {
-	local, repeated := p.packetSource.(*source.LocalSource)
-	if !repeated || !local.HasRepeatedOfflinePasses() || !strings.HasPrefix(key, "lc-li-live:v1:") {
+	local, finite := p.packetSource.(*source.LocalSource)
+	if !finite || !local.IsFiniteReplay() || !strings.HasPrefix(key, "lc-li-live:v1:") {
 		return p.callLifecycle.AdmitGeneration(key, generation)
 	}
 	p.callLifecycle.mu.Lock()

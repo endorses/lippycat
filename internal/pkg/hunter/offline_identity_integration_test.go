@@ -6,9 +6,11 @@ import (
 	"context"
 	"os"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/endorses/lippycat/api/gen/management"
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/offline"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
@@ -47,7 +49,20 @@ func (p *changedInputHunterProcessor) FinishCapture(context.Context) error {
 func TestFiniteHunterChangedInputDrainsPrefixAndReportsIdentityFailure(t *testing.T) {
 	for _, mutation := range []string{"replace", "truncate"} {
 		t.Run(mutation, func(t *testing.T) {
-			f := newFiniteHunterFixture(t, false, false, nil)
+			var snapshotSent atomic.Bool
+			f := newFiniteHunterFixture(t, false, false, nil, finiteStatusOptions{beforeFilterSnapshot: func() { snapshotSent.Store(true) }})
+			// Registration installs the first policy; the stream then echoes its
+			// initial snapshot. Both validate the input identity before deciding
+			// whether the capture policy is unchanged. Join that actual stream
+			// candidate while the file is still intact, not a callback count.
+			initialSnapshot := make(chan struct{})
+			var snapshotCandidate sync.Once
+			f.hunter.filterManager.SetFilterValidator(func([]*management.Filter) error {
+				if snapshotSent.Load() {
+					snapshotCandidate.Do(func() { close(initialSnapshot) })
+				}
+				return nil
+			})
 			path := f.config.OfflineFiles[0]
 			file, err := os.Create(path)
 			require.NoError(t, err)
@@ -70,6 +85,15 @@ func TestFiniteHunterChangedInputDrainsPrefixAndReportsIdentityFailure(t *testin
 			case <-time.After(5 * time.Second):
 				t.Fatal("actual original did not reach forwarding ingress")
 			}
+			select {
+			case <-initialSnapshot:
+			case <-time.After(5 * time.Second):
+				t.Fatal("initial policy snapshot did not reach input validation")
+			}
+			// SetInitialFilters takes the same application mutex as the stream
+			// update, joining its validation and unchanged-policy return. The
+			// registration's identical empty policy preserves actual selection.
+			require.NoError(t, f.hunter.filterManager.SetInitialFilters(nil))
 			if mutation == "replace" {
 				replacement := path + ".replacement"
 				raw, err := os.ReadFile(path)

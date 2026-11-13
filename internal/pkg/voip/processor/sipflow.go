@@ -3,18 +3,18 @@ package processor
 import (
 	"context"
 	"fmt"
-	"github.com/endorses/lippycat/internal/pkg/callregistry"
-	"github.com/endorses/lippycat/internal/pkg/sipretention"
-	"github.com/endorses/lippycat/internal/pkg/voip/capturepolicy"
 	"strings"
 	"time"
 	"unsafe"
 
 	"github.com/endorses/lippycat/api/gen/data"
+	"github.com/endorses/lippycat/internal/pkg/callregistry"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
 	sharedsip "github.com/endorses/lippycat/internal/pkg/sip"
 	"github.com/endorses/lippycat/internal/pkg/sipflow"
+	"github.com/endorses/lippycat/internal/pkg/sipretention"
+	"github.com/endorses/lippycat/internal/pkg/voip/capturepolicy"
 )
 
 type processorSelectionStore struct{ processor *Processor }
@@ -59,6 +59,11 @@ func (r processorSIPRegistry) ObserveRetained(result pipeline.SIPResult, leases 
 
 func (r processorSIPRegistry) observe(result pipeline.SIPResult, leases sipflow.RegistryLeases) (sipflow.RegistryObservation, error) {
 	p := r.processor
+	scope, scopeErr := p.correlationKey(result.Packet)
+	if scopeErr != nil {
+		return sipflow.RegistryObservation{}, scopeErr
+	}
+	key := p.callKey(result.CallID, scope)
 	p.cleanupExpiredCalls()
 	var stateLease *sipretention.Lease
 	if leases.State != nil {
@@ -82,7 +87,7 @@ func (r processorSIPRegistry) observe(result pipeline.SIPResult, leases sipflow.
 	if !result.Timestamp.IsZero() || result.Packet != nil && result.Packet.Source.Kind == pipeline.SourcePCAPReplay {
 		physical = []time.Time{result.Timestamp}
 	}
-	observedState, createErr := p.getOrCreateCallChecked(metadata.CallID, physical...)
+	observedState, createErr := p.getOrCreateScopedCallChecked(metadata.CallID, scope, physical...)
 	if createErr != nil {
 		return sipflow.RegistryObservation{}, createErr
 	}
@@ -90,20 +95,20 @@ func (r processorSIPRegistry) observe(result pipeline.SIPResult, leases sipflow.
 	p.eventMu.Lock()
 	defer p.eventMu.Unlock()
 	p.mu.RLock()
-	sameLifetime := p.calls[result.CallID] == observedState
+	sameLifetime := p.calls[key] == observedState
 	p.mu.RUnlock()
 	if !sameLifetime {
 		return sipflow.RegistryObservation{}, fmt.Errorf("call lifetime retired before SIP observation")
 	}
-	call, exists := p.registry.Call(result.CallID)
+	call, exists := p.registry.Call(key)
 	if !exists {
 		return sipflow.RegistryObservation{}, fmt.Errorf("call retired before SIP observation")
 	}
-	p.updateCallStateOwned(metadata.CallID, metadata.Method, metadata, stateLease, physical...)
+	p.updateCallStateOwned(key, metadata.Method, metadata, stateLease, physical...)
 	stateLease = nil
 	if len(result.SDP) > 0 && !p.config.DeferSDPAssociations {
 		for _, port := range p.parseSDPEndpointKeys(string(result.SDP)) {
-			p.registry.TryAssociateEndpointForLifetime(result.CallID, call.Lifetime, port)
+			p.registry.TryAssociateEndpointForLifetime(key, call.Lifetime, p.endpointKey(port, scope))
 		}
 	}
 	return sipflow.RegistryObservation{Attachment: processorSIPAttachment{
@@ -157,7 +162,7 @@ func protobufMetadataFromResult(result pipeline.SIPResult, metadata *CallMetadat
 
 func newProcessorSIPFlow(p *Processor) *sipflow.Orchestrator {
 	flow, err := sipflow.New(sipflow.Config{
-		SelectionPolicy: p.selectionPolicy, SelectionStore: processorSelectionStore{processor: p},
+		SelectionPolicy: p.selectionPolicy, SelectionKey: p.selectionKey, SelectionStore: processorSelectionStore{processor: p},
 		Registry: processorSIPRegistry{processor: p}, Completion: processorNoCompletion{},
 		SIPRetention: p.config.SIPRetention, OnSIPRetentionError: p.config.OnSIPRetentionError,
 	})
@@ -174,6 +179,11 @@ func newProcessorSIPFlow(p *Processor) *sipflow.Orchestrator {
 // owned persistent metadata before any registry mutation or clone occurs.
 func (r processorSIPRegistry) RetentionPlan(result pipeline.SIPResult) (sipflow.RegistryRetention, error) {
 	var text uint64
+	scope, scopeErr := r.processor.correlationKey(result.Packet)
+	if scopeErr != nil {
+		return sipflow.RegistryRetention{}, scopeErr
+	}
+	text += uint64(len(scope))
 	for _, value := range []string{result.CallID, result.Method, result.CSeqMethod, result.ViaBranch, result.From, result.To, result.FromTag, result.ToTag, result.PAssertedIdentity, result.ContentType, result.Headers["p-access-network-info"], result.Headers["p-visited-network-id"]} {
 		text += uint64(len(value))
 	}
@@ -213,7 +223,11 @@ func (p *Processor) ProcessReassembledSIPResultRetained(result pipeline.SIPResul
 	var proof capturepolicy.FilterSelectionProof
 	if matcher, ok := p.appFilter.(capturepolicy.SelectionProofMatcher); ok && result.Packet != nil {
 		direct, _, captured := matcher.MatchPacketWithSelectionProof(result.Packet.Packet())
-		if !direct && !(processorSelectionStore{processor: p}).Selected(result.CallID) {
+		key, keyErr := p.selectionKey(result)
+		if keyErr != nil {
+			return nil, callregistry.Lifetime{}, keyErr
+		}
+		if !direct && !(processorSelectionStore{processor: p}).Selected(key) {
 			return nil, callregistry.Lifetime{}, fmt.Errorf("reassembled SIP selection is no longer current")
 		}
 		if direct {
@@ -230,7 +244,8 @@ func (p *Processor) ProcessReassembledSIPResultRetained(result pipeline.SIPResul
 	}
 	if proof != nil {
 		p.mu.Lock()
-		if state := p.calls[result.CallID]; state != nil {
+		key, _ := p.selectionKey(result)
+		if state := p.calls[key]; state != nil {
 			state.selectionProof = capturepolicy.MergeCurrentProofs(p.appFilter.(capturepolicy.SelectionProofMatcher), state.selectionProof, proof)
 		}
 		p.mu.Unlock()

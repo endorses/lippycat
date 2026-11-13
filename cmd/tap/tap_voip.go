@@ -65,7 +65,12 @@ func (a *TapTCPAssembler) AssemblePacket(pktInfo capture.PacketInfo) bool {
 		kind = pipeline.SourcePCAPReplay
 	}
 	env := captureadapter.FromPacketInfo(pktInfo, kind)
-	if err := a.assembler.AssembleWithContext(env, tapPacketContext(packet, env.Source)); err != nil {
+	assemblyContext, err := tapPacketContext(packet, env.Source)
+	if err != nil {
+		logger.Error("Refused tap TCP capture scope", "error", err)
+		return false
+	}
+	if err := a.assembler.AssembleWithContext(env, assemblyContext); err != nil {
 		logger.Error("Failed to assemble tap TCP packet", "error", err)
 		return false
 	}

@@ -48,7 +48,7 @@ func (h *TapTCPHandler) handlePolicySIP(info capture.PacketInfo, event *sharedsi
 	if o == nil {
 		return false
 	}
-	env := envelopeForTapPacket(info)
+	env := h.envelopeForPacket(info)
 	input, cleanup, inputErr := policySIPInput(o, message, event, env, options, retained)
 	if inputErr != nil {
 		o.ReportSIPRetentionError(inputErr)

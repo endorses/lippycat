@@ -107,17 +107,29 @@ func TestReplayCaptureFinalizerAllowsLiveSiblingCallbackReentry(t *testing.T) {
 	require.True(t, ok)
 }
 
-func TestOnePassCapturePreservesUnscopedCallIdentity(t *testing.T) {
+func TestOnePassCaptureScopesPrivateIdentityAndPreservesPublicCallID(t *testing.T) {
 	p, err := newTestProcessor(t, Config{ListenAddr: ":0", ProcessorID: "tap-one"})
 	require.NoError(t, err)
 	local := source.NewLocalSource(source.LocalSourceConfig{OfflineFiles: []string{"unused"}})
 	p.SetPacketSource(local)
-	p.subscriberManager.Add("one-pass")
+	subscriber := p.subscriberManager.Add("one-pass")
 	raw := scopedCallKey("live", "raw-peer-id")
-	p.processBatch(replayCallBatch(t, local.SourceID(), "epoch", raw, true, time.Unix(100, 0)))
-	_, ok := p.callAggregator.GetCall(raw)
-	require.True(t, ok, "one-pass call identity retains compatibility, including reserved-looking raw text")
-	require.Len(t, p.callAggregator.GetCalls(), 1)
+	at := time.Unix(100, 0)
+	p.processBatch(replayCallBatch(t, local.SourceID(), "epoch", raw, true, at))
+	private := scopedCallKey("replay/epoch", raw)
+	_, ok := p.callAggregator.GetCall(private)
+	require.True(t, ok, "one finite pass owns a private capture identity")
+	_, ok = p.callAggregator.GetCall(raw)
+	require.False(t, ok, "reserved-looking raw text cannot become an internal identity")
+	require.Equal(t, raw, (<-subscriber).Packets[0].Metadata.Sip.CallId)
+	p.processBatch(replayCallBatch(t, "remote", "live-epoch", raw, false, at))
+	_, ok = p.callAggregator.GetCall(scopedCallKey("live", raw))
+	require.True(t, ok, "same raw live Call-ID remains independently owned")
+	require.Equal(t, raw, (<-subscriber).Packets[0].Metadata.Sip.CallId)
+	require.Len(t, p.callAggregator.GetCalls(), 2)
+	require.NoError(t, p.sessionOutputManager.FinishCaptureScope("replay/epoch"))
+	require.True(t, p.callLifecycle.IsFinalized(private))
+	require.False(t, p.callLifecycle.IsFinalized(scopedCallKey("live", raw)))
 }
 
 func TestScopedCorrelationDoesNotCreateMissingTagIdentity(t *testing.T) {

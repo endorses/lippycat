@@ -17,13 +17,15 @@ type Lifetime struct{ Session, Generation uint64 }
 var registrySessions atomic.Uint64
 
 type Call struct {
-	Lifetime    Lifetime
-	CallID      string
-	State       string
-	From        string
-	To          string
-	Created     time.Time
-	LastUpdated time.Time
+	// CorrelationKey privately identifies a physical input scope; CallID stays original.
+	CorrelationKey string
+	Lifetime       Lifetime
+	CallID         string
+	State          string
+	From           string
+	To             string
+	Created        time.Time
+	LastUpdated    time.Time
 }
 
 type EndReason string
@@ -94,6 +96,9 @@ const (
 // MediaResolution is an attribution result, not a candidate list. CallID is
 // populated only when Status is MediaResolved.
 type MediaResolution struct {
+	// PrivateCallKey identifies the registry entry without rewriting the displayed CallID.
+	PrivateCallKey string
+	CorrelationKey string
 	// Lifetime is captured atomically with ownership; callers must not look up
 	// a potentially reused Call-ID later to inherit selection.
 	Lifetime Lifetime
@@ -195,7 +200,17 @@ func (c *Core) Upsert(call Call) bool {
 // It reports the call removed by this mutation so callers can discard their
 // associated state without taking and comparing full registry snapshots.
 func (c *Core) UpsertWithEviction(call Call) (accepted bool, evictedID string) {
-	if call.CallID == "" {
+	return c.upsertKey(call.CallID, call)
+}
+
+// UpsertKey stores a call under an immutable private identity while preserving its original CallID.
+func (c *Core) UpsertKey(key string, call Call) bool {
+	accepted, _ := c.upsertKey(key, call)
+	return accepted
+}
+
+func (c *Core) upsertKey(key string, call Call) (accepted bool, evictedID string) {
+	if key == "" || call.CallID == "" {
 		return false, ""
 	}
 	c.mu.Lock()
@@ -203,11 +218,15 @@ func (c *Core) UpsertWithEviction(call Call) (accepted bool, evictedID string) {
 		c.mu.Unlock()
 		return false, ""
 	}
-	previous, existed := c.calls[call.CallID]
+	previous, existed := c.calls[key]
 	if existed {
+		if previous.CallID != call.CallID || previous.CorrelationKey != call.CorrelationKey {
+			c.mu.Unlock()
+			return false, ""
+		}
 		call.Lifetime = previous.Lifetime
-		c.calls[call.CallID] = call
-		c.touchLocked(call.CallID)
+		c.calls[key] = call
+		c.touchLocked(key)
 		c.mu.Unlock()
 		return true, ""
 	}
@@ -217,7 +236,7 @@ func (c *Core) UpsertWithEviction(call Call) (accepted bool, evictedID string) {
 		if oldest != nil {
 			removed := c.removeLocked(oldest.Value.(string))
 			evicted = &removed
-			evictedID = removed.CallID
+			evictedID = oldest.Value.(string)
 		}
 		if oldest == nil {
 			c.mu.Unlock()
@@ -226,9 +245,9 @@ func (c *Core) UpsertWithEviction(call Call) (accepted bool, evictedID string) {
 	}
 	c.nextLifetime++
 	call.Lifetime = Lifetime{Session: c.session, Generation: c.nextLifetime}
-	c.calls[call.CallID] = call
-	c.recencyIndex[call.CallID] = c.recency.PushFront(call.CallID)
-	c.markRecentLocked(call.CallID)
+	c.calls[key] = call
+	c.recencyIndex[key] = c.recency.PushFront(key)
+	c.markRecentLocked(key)
 	observers := append([]LifecycleObserver(nil), c.config.Observers...)
 	c.mu.Unlock()
 	if evicted != nil {
@@ -381,6 +400,10 @@ func (c *Core) tryAssociateEndpoint(callID string, lifetime Lifetime, endpoint s
 		c.mu.Unlock()
 		return false
 	}
+	// Association indexes borrow the registry-owned key. Equal caller keys can
+	// have distinct backing strings (for example each parsed SIP update); do
+	// not retain another copy of the private namespace per endpoint.
+	callID = c.recencyIndex[callID].Value.(string)
 	if _, ok := c.callEndpoints[callID][endpoint]; ok {
 		c.mu.Unlock()
 		return true
@@ -444,7 +467,13 @@ func (c *Core) AssociateEndpoint(callID, endpoint string) {
 func (c *Core) CallIDsForEndpoint(endpoint string) []string {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	return append([]string(nil), c.endpointCalls[endpoint]...)
+	result := make([]string, 0, len(c.endpointCalls[endpoint]))
+	for _, key := range c.endpointCalls[endpoint] {
+		if call, ok := c.calls[key]; ok {
+			result = append(result, call.CallID)
+		}
+	}
+	return result
 }
 
 // ResolveMediaEndpoints atomically snapshots the active owners of two exact
@@ -492,7 +521,12 @@ func (c *Core) ResolveMediaEndpoints(sourceEndpoint, destinationEndpoint string)
 	case 0:
 		return MediaResolution{Status: MediaUnresolved}
 	case 1:
-		return MediaResolution{Status: MediaResolved, CallID: resolvedID, Lifetime: c.calls[resolvedID].Lifetime}
+		call := c.calls[resolvedID]
+		privateKey := ""
+		if resolvedID != call.CallID {
+			privateKey = resolvedID
+		}
+		return MediaResolution{Status: MediaResolved, CallID: call.CallID, PrivateCallKey: privateKey, CorrelationKey: call.CorrelationKey, Lifetime: call.Lifetime}
 	default:
 		return MediaResolution{Status: MediaAmbiguous}
 	}
@@ -504,8 +538,12 @@ func (c *Core) ResolveMediaEndpoints(sourceEndpoint, destinationEndpoint string)
 func (c *Core) MostRecentCallIDForEndpoint(endpoint string) (string, bool) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	callID, ok := c.endpointWinner[endpoint]
-	return callID, ok
+	key, ok := c.endpointWinner[endpoint]
+	if !ok {
+		return "", false
+	}
+	call, ok := c.calls[key]
+	return call.CallID, ok
 }
 
 // EndpointsForCall returns an owned snapshot in lexical order so presentation

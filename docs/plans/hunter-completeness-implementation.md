@@ -12074,3 +12074,70 @@ dependency, public schema, signing-input or durable-store format changes.
 Dedicated DNS tap parity is verified; the broader common-pipeline and tap parity
 rows remain open for other protocols and shared paths. Checklist accounting is
 now 233 checked and 110 open.
+
+### Native mail publication ordering repair
+
+The required role/LI build, package-compilation and vet matrix passes. Full
+`make test` exposed the existing
+`TestNativeAllMailUsesOneProcessorForCompletedSMTPPOP3AndIMAP` ordering defect:
+a source sequence of 3 was published after 26. An unchanged HEAD overlay
+reproduced the failure twice in twenty repetitions (5 after 14 and 3 after 14),
+so it predates the HTTP tap increment. This differs from the previously reported
+mail QUIT fixture issue; that fixture remains outside this repair.
+
+The user approved this repair on 2026-11-13. Per-generation publication locking
+cannot enforce capture order across independent SMTP, POP3 and IMAP workers.
+Native mail needs one shared admission-order frontier and a serialized publisher
+driver. The frontier must include independent selection and every terminal
+path, without another unbounded output queue. Completed later generations keep
+charged originals, selection metadata and publication custody until their
+positions resolve; rejected, aborted and EOF-incomplete predecessors release
+positions. Current-policy sealing, aggregate resource limits and release
+callbacks outside locks remain mandatory. Legacy non-native mail paths retain
+their existing behavior.
+
+- [x] Enforce bounded native mail publication order across SMTP, POP3 and IMAP generations, retaining independent proof and charged publication custody until publication or terminal cleanup.
+- [x] Verify deterministic cross-flow selection, predecessor rejection/incomplete EOF, withdrawal, quota refusal, active publication and cancellation; pass the existing multiprotocol ordering regression and full required qualification before committing this repair.
+
+
+Native mail publication verification
+
+The shared native store reserves one intrusive publication ticket per original
+before policy callbacks. A single driver publishes the ready capture-order
+frontier across SMTP, POP3 and IMAP generations; later completed messages cannot
+pass unresolved predecessors. Original, snapshot, graph, projection and ticket
+custody remain charged through parked and active publication. External policy,
+publication and release callbacks run outside publication/store locks.
+
+Independent original permission is frozen before native framing sees an
+admitted record. It can publish without another input or EOF, survives later
+semantic failure, and still requires current local and management lifetimes.
+Parser and publication owners share the existing raw allocation. Completed
+SMTP producer custody survives ordinary owner close; POP3/IMAP retain their
+existing final integrity guard. Cancellation, close, refusal and incomplete EOF
+release every publication position and reservation. A detached original whose
+selection callback is still pending counts once on abort, including late
+callback failure; an already active external publisher is not counted again.
+Already published independent originals do not become raw loss on parser abort.
+
+Deterministic tests cover all six cross-protocol directions with selected,
+unselected and EOF-incomplete predecessors; withdrawal and remove/re-addition;
+actual malformed IMAP framing with independent IP evidence and mandatory local
+selection; quota refusal; active external publication; cancellation and closed
+store cleanup; and abort during blocked selection with late success or error.
+Existing scope and generation fixtures now settle real EOF or the older active
+callback before expecting later capture-order output. The conflicting-overlap
+fixture retains exact output/loss assertions while accounting for both active
+and parked detached leases.
+
+Final full affected race suites pass in ordinary builds (email 1.342 s,
+hunter 38.518 s) and LI builds (email 1.346 s, hunter 38.971 s). Publication
+ownership, cancellation and late-selector races pass three repetitions. The
+original multiprotocol ordering regression passes twenty race repetitions.
+Final combined `make test`, `make build-matrix` and `make verify-no-li` all pass,
+including dedicated LI tests and every supported non-CUDA role/LI build and
+vet partition. CUDA linking remains unrun without a configured CUDA toolchain.
+No dependency, public schema, signing-input or durable-store format changes.
+
+This repair completes two verified tasks. Checklist accounting is now 235
+checked and 110 open; broader shared-pipeline and tap-parity work remains open.

@@ -42,6 +42,8 @@ type MailBufferSession struct {
 	heldBytes            uint64
 	workers, leases      int
 	admissions           int // pre-provider reservations pin the session
+	publicationUnready   int
+	publicationLive      *mailPublication
 	metadataReservations int
 	graph                *mailOwnershipGraph // accessed under store.mu
 	contentBytes         int
@@ -78,17 +80,19 @@ type mailBufferLoss struct {
 // Packet/byte reservations include detached leases until Release, even after
 // abort, expiry, generation replacement, EOF or shutdown.
 type MailBufferStore struct {
-	mu                sync.Mutex
-	cfg               MailBufferConfig
-	sessions          *MailBufferSession // intrusive registry; links are charged in each descriptor
-	nextID            uint64
-	watermark         time.Time
-	watermarkKnown    bool
-	closed            bool
-	stats             EmailTCPBufferStats
-	onLoss            func(string, uint64)
-	selectionProvider MailSelectionProvider
-	selectionLifetime *struct{ marker byte }
+	mu                               sync.Mutex
+	publicationOwner                 *EmailPacketProcessor
+	publicationHead, publicationTail *mailPublication
+	cfg                              MailBufferConfig
+	sessions                         *MailBufferSession // intrusive registry; links are charged in each descriptor
+	nextID                           uint64
+	watermark                        time.Time
+	watermarkKnown                   bool
+	closed                           bool
+	stats                            EmailTCPBufferStats
+	onLoss                           func(string, uint64)
+	selectionProvider                MailSelectionProvider
+	selectionLifetime                *struct{ marker byte }
 }
 
 // EmailTCPBufferStats is an owner-local snapshot. TotalPackets counts queued and
@@ -169,6 +173,9 @@ func (s *MailBufferStore) SetLossHandler(handler func(string, uint64)) {
 func (s *MailBufferStore) unlockNotify(events []mailBufferLoss) {
 	handler := s.onLoss
 	s.mu.Unlock()
+	if s.publicationOwner != nil {
+		s.publicationOwner.requestPublication()
+	}
 	// Also release notifications skipped when an earlier callback panics.
 	defer func() {
 		for _, e := range events {
@@ -315,10 +322,23 @@ func (s *MailBufferStore) Buffer(session *MailBufferSession, info capture.Packet
 		return false
 	}
 	rawBytes := uint64(len(info.Packet.Data()))
-	if metadataBytes > math.MaxUint64-rawBytes || session.heldPackets >= s.cfg.MaxSessionPackets-session.admissions || s.stats.TotalPackets >= s.cfg.MaxPackets-s.stats.InFlightAdmissionPackets || rawBytes+metadataBytes > s.cfg.MaxSessionBytes-session.heldBytes || rawBytes+metadataBytes > s.cfg.MaxBytes-s.stats.RetainedBytes {
+	ticketBytes := uint64(0)
+	if s.publicationOwner != nil {
+		ticketBytes = uint64(mailPublicationBytes)
+	}
+	if metadataBytes > math.MaxUint64-rawBytes || session.heldPackets >= s.cfg.MaxSessionPackets-session.admissions || s.stats.TotalPackets >= s.cfg.MaxPackets-s.stats.InFlightAdmissionPackets || rawBytes+metadataBytes > s.cfg.MaxSessionBytes-session.heldBytes || rawBytes+metadataBytes > s.cfg.MaxBytes-s.stats.RetainedBytes || ticketBytes > s.cfg.MaxSessionBytes-session.heldBytes-(rawBytes+metadataBytes) || ticketBytes > s.cfg.MaxBytes-s.stats.RetainedBytes-(rawBytes+metadataBytes) {
 		s.stats.RejectedPackets++
 		s.stats.LostPackets++
 		s.abortLocked(session, "packet_limit", &preEvents)
+		preEvents[len(preEvents)-1].packets++
+		s.unlockNotify(preEvents)
+		return false
+	}
+	publication := s.beginPublicationLocked(session)
+	if s.publicationOwner != nil && publication == nil {
+		s.stats.RejectedPackets++
+		s.stats.LostPackets++
+		s.abortLocked(session, "metadata_limit", &preEvents)
 		preEvents[len(preEvents)-1].packets++
 		s.unlockNotify(preEvents)
 		return false
@@ -363,6 +383,22 @@ func (s *MailBufferStore) Buffer(session *MailBufferSession, info capture.Packet
 			return
 		}
 		reserved = false
+		if publication != nil {
+			q := publication.proof
+			publication.proof = nil
+			publication.selected = MailSelectedContribution{}
+			publication.guard = nil
+			publication.metadata = nil
+			publication.snapshot = nil
+			if q != nil && !q.released {
+				q.released = true
+				s.releaseMetadataLocked(session, q.bytes)
+				q.bytes = 0
+				session.metadataReservations--
+			}
+			s.removePublicationLocked(publication)
+			publication = nil
+		}
 		session.admissions--
 		session.heldBytes -= originalBytes
 		s.stats.RetainedBytes -= originalBytes
@@ -441,6 +477,25 @@ func (s *MailBufferStore) Buffer(session *MailBufferSession, info capture.Packet
 		s.stats.InFlightAdmissionBytes -= uint64(excess)
 		snapshotReserved = selectionBytes
 	}
+	// Freeze independent proof before this record becomes visible to parser
+	// callbacks. Admission and snapshot reservations remain pinned across calls.
+	if publication != nil {
+		s.unlockNotify(events)
+		events = nil
+		prepareErr := s.publicationOwner.prepareIndependentPublication(session, info, selection, publication)
+		s.mu.Lock()
+		if prepareErr != nil || s.closed || session.failed || session.ended || providerLifetime != s.selectionLifetime {
+			s.stats.RejectedPackets++
+			s.stats.LostPackets++
+			if !session.failed {
+				s.abortLocked(session, "selection_limit", &events)
+				events[len(events)-1].packets++
+			} else {
+				events = append(events, mailBufferLoss{reason: "packet_refused", packets: 1})
+			}
+			return false
+		}
+	}
 	// Queue backing is reserved while original and snapshot admission remain pinned.
 	// Failure cannot allocate a replacement or hide the old backing charge.
 	if !s.growQueueLocked(session) {
@@ -453,6 +508,14 @@ func (s *MailBufferStore) Buffer(session *MailBufferSession, info capture.Packet
 	// Clone while original metadata, snapshot and queue backing remain reserved.
 	// Then transfer those existing charges to queue ownership without a gap.
 	info = cloneMailOriginal(info, originalBytes, metadataBytes)
+	if publication != nil {
+		publication.packet = info.Packet
+		if publication.independent {
+			publication.info = info
+			publication.ready = true
+			session.publicationUnready--
+		}
+	}
 	reserved = false
 	session.admissions--
 	s.stats.InFlightAdmissionPackets--
@@ -510,27 +573,42 @@ func (s *MailBufferStore) End(session *MailBufferSession) {
 }
 
 func (s *MailBufferStore) dropQueuedLocked(session *MailBufferSession, lost bool) uint64 {
+	deferred := mailDeferredRaw{}
+	for i, packet := range session.packets {
+		deferred.add(s.deferIndependentRawLocked(session, packet, session.selections[i], true))
+	}
 	count := len(session.packets)
-	session.heldPackets -= count
-	session.heldBytes -= session.queuedBytes
-	s.stats.TotalPackets -= count
-	s.stats.RetainedBytes -= session.queuedBytes
-	s.stats.RetainedMetadataBytes -= session.queuedMetadataBytes
+	for _, packet := range session.packets {
+		s.discardPublicationLocked(session, packet.Packet)
+	}
+	session.heldPackets -= count - deferred.count
+	session.heldBytes -= session.queuedBytes - deferred.bytes
+	s.stats.TotalPackets -= count - deferred.count
+	s.stats.RetainedBytes -= session.queuedBytes - deferred.bytes
+	s.stats.RetainedMetadataBytes -= session.queuedMetadataBytes - deferred.metadata
 	session.queuedMetadataBytes = 0
 	if lost {
-		s.stats.LostPackets += uint64(count)
+		s.stats.LostPackets += uint64(count - deferred.protected)
 	} else {
-		s.stats.DiscardedPackets += uint64(count)
+		s.stats.DiscardedPackets += uint64(count - deferred.protected)
 	}
-	s.stats.RetainedSelectionBytes -= uint64(session.queuedSelectionBytes)
-	session.selectionBytes -= session.queuedSelectionBytes
+	s.stats.RetainedSelectionBytes -= uint64(session.queuedSelectionBytes - deferred.selection)
+	session.selectionBytes -= session.queuedSelectionBytes - deferred.selection
 	session.queuedSelectionBytes = 0
 	s.releaseQueueBackingLocked(session)
 	session.queuedBytes = 0
-	return uint64(count)
+	return uint64(count - deferred.protected)
 }
 func (s *MailBufferStore) retireLocked(session *MailBufferSession) {
-	if !session.registered || !session.ended || session.workers != 0 || session.leases != 0 || session.metadataReservations != 0 || session.admissions != 0 || session.abortCallbacks != 0 {
+	if !session.registered || !session.ended || session.workers != 0 || session.leases != 0 || session.admissions != 0 || session.abortCallbacks != 0 {
+		return
+	}
+	// Native framing is joined. Retire parser-only queue ownership even when
+	// an independently selected original or its producer proof still pins custody.
+	if s.publicationOwner != nil && (session.graph == nil || session.graph.closed) {
+		s.dropQueuedLocked(session, false)
+	}
+	if session.metadataReservations != session.publicationUnready {
 		return
 	}
 	s.dropQueuedLocked(session, false)
@@ -629,6 +707,16 @@ func (s *MailBufferStore) abortLocked(session *MailBufferSession, reason string,
 	}
 	s.stats.AbortedSessions++
 	lost := s.dropQueuedLocked(session, true)
+	// Detached leases, including those still inside selection callbacks, await
+	// global publisher admission. The active publisher is already unlinked;
+	// provisional admissions have no packet and independent authority survives.
+	for r := s.publicationHead; r != nil; r = r.next {
+		if r.session == session && r.packet != nil && !r.independent {
+			r.lossCounted = true
+			lost++
+			s.stats.LostPackets++
+		}
+	}
 	session.abortCallbacks++
 	*events = append(*events, mailBufferLoss{callbackOwner: session, reason: reason, packets: lost, hook: hook})
 }
@@ -710,6 +798,7 @@ func (s *MailBufferStore) DiscardMatching(session *MailBufferSession, match func
 	for i, packet := range session.packets {
 		selection := session.selections[i]
 		if match(packet) {
+			s.discardPublicationLocked(session, packet.Packet)
 			count++
 			bytes += mailOriginalBytes(packet.Packet)
 			metadataBytes += mailOriginalMetadataBytes(packet.Packet)
@@ -926,17 +1015,20 @@ func (r *MailMetadataReservation) Release() {
 // Abort does not revoke an already admitted external forwarding call; Release
 // must run after that owner stops using both originals and associated content.
 type MailBufferLease struct {
-	store          *MailBufferStore
-	session        *MailBufferSession
-	packets        []capture.PacketInfo
-	selections     []MailSelectionSnapshot
-	common         MailSelectionSnapshot
-	selectionBytes int
-	bytes          uint64
-	metadataBytes  uint64
-	contentBytes   int
-	backingBytes   int // legacy lease descriptor and exact-capacity detached arrays
-	once           sync.Once
+	store              *MailBufferStore
+	session            *MailBufferSession
+	packets            []capture.PacketInfo
+	selections         []MailSelectionSnapshot
+	common             MailSelectionSnapshot
+	selectionBytes     int
+	bytes              uint64
+	metadataBytes      uint64
+	contentBytes       int
+	backingBytes       int // legacy lease descriptor and exact-capacity detached arrays
+	once               sync.Once
+	publicationMu      sync.Mutex
+	publicationRefs    int
+	publicationRelease bool
 }
 
 func (s *MailBufferStore) Acquire(session *MailBufferSession, contentBytes int) *MailBufferLease {
@@ -1148,6 +1240,10 @@ func (l *MailBufferLease) Discard(index int) {
 	if index < 0 || index >= len(l.packets) || l.packets[index].Packet == nil {
 		return
 	}
+	if s.independentPublicationLocked(l.session, l.packets[index].Packet) != nil {
+		return
+	}
+	s.discardPublicationLocked(l.session, l.packets[index].Packet)
 	l.packets[index] = capture.PacketInfo{}
 	l.selections[index] = nil
 	s.stats.DiscardedPackets++
@@ -1157,27 +1253,41 @@ func (l *MailBufferLease) Release() {
 	if l == nil {
 		return
 	}
+	l.publicationMu.Lock()
+	l.publicationRelease = true
+	if l.publicationRefs != 0 {
+		l.publicationMu.Unlock()
+		return
+	}
+	l.publicationMu.Unlock()
 	l.once.Do(func() {
 		s := l.store
 		s.mu.Lock()
 		defer s.mu.Unlock()
+		deferred := mailDeferredRaw{}
+		for i, packet := range l.packets {
+			deferred.add(s.deferIndependentRawLocked(l.session, packet, l.selections[i], false))
+		}
 		count := len(l.packets)
-		s.stats.TotalPackets -= count
-		s.stats.RetainedBytes -= l.bytes
-		s.stats.RetainedMetadataBytes -= l.metadataBytes
+		s.stats.TotalPackets -= count - deferred.count
+		s.stats.RetainedBytes -= l.bytes - deferred.bytes
+		s.stats.RetainedMetadataBytes -= l.metadataBytes - deferred.metadata
 		s.releaseMetadataLocked(l.session, l.backingBytes)
 		l.backingBytes = 0
-		s.stats.InFlightPackets -= count
-		s.stats.InFlightBytes -= l.bytes
+		s.stats.InFlightPackets -= count - deferred.count
+		s.stats.InFlightBytes -= l.bytes - deferred.bytes
 		s.stats.InFlightContentBytes -= uint64(l.contentBytes)
-		s.stats.RetainedSelectionBytes -= uint64(l.selectionBytes)
-		s.stats.InFlightSelectionBytes -= uint64(l.selectionBytes)
+		s.stats.RetainedSelectionBytes -= uint64(l.selectionBytes - deferred.selection)
+		s.stats.InFlightSelectionBytes -= uint64(l.selectionBytes - deferred.selection)
 		session := l.session
-		session.heldPackets -= count
-		session.heldBytes -= l.bytes
+		session.heldPackets -= count - deferred.count
+		session.heldBytes -= l.bytes - deferred.bytes
 		session.leases--
 		session.contentBytes -= l.contentBytes
-		session.selectionBytes -= l.selectionBytes
+		session.selectionBytes -= l.selectionBytes - deferred.selection
+		for _, packet := range l.packets {
+			s.discardPublicationLocked(session, packet.Packet)
+		}
 		clear(l.packets)
 		l.packets = nil
 		clear(l.selections)

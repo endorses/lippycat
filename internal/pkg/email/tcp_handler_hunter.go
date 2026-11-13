@@ -152,6 +152,10 @@ func (h *EmailHunterHandler) handleClassifiedSession(session *MailBufferSession,
 		return
 	}
 	defer lease.Release()
+	if !lease.reserveProjection(mailProjectionBytes(len(m.RcptTo))) {
+		h.store.Abort(session, "metadata_limit")
+		return
+	}
 	metadata := &data.PacketMetadata{Email: &data.EmailMetadata{MailFrom: m.MailFrom, RcptTo: append([]string(nil), m.RcptTo...), Subject: m.Subject, MessageId: m.MessageID, ContentType: m.ContentType, BodyPreview: m.BodyPreview, BodySize: int32(m.BodySize), BodyTruncated: m.BodyTruncated}}
 	h.forwardClassifiedLease(session, lease, m, metadata, contributes)
 }
@@ -171,6 +175,9 @@ func (h *EmailHunterHandler) handleOriginalPrefix(session *MailBufferSession, re
 func (h *EmailHunterHandler) forwardClassifiedLease(session *MailBufferSession, lease *MailBufferLease, m *types.EmailMetadata, metadata *data.PacketMetadata, contributes func(capture.PacketInfo) bool) {
 	original, hasOriginal := h.forwarder.(EmailPacketInfoForwarder)
 	for index, packet := range lease.Packets() {
+		if h.store.independentlySelected(session, packet.Packet) {
+			continue
+		}
 		var err error
 		snapshot, common := lease.Selection(index)
 		message := contributes == nil || contributes(packet)
@@ -234,9 +241,46 @@ func (h *EmailHunterHandler) forwardClassifiedLease(session *MailBufferSession, 
 					h.store.Abort(session, "selection_invalid")
 					return
 				}
+				if h.store.publicationOwner != nil {
+					release := lease.retainPublication()
+					if h.store.parkPublication(session, packet, selectedMetadata, selected, localCurrent, proofReservation, release) {
+						continue
+					}
+					release()
+					proofReservation.Release()
+					lease.Discard(index)
+					continue
+				}
+
 				err = selected.ForwardRetained(packet, selectedMetadata, localCurrent, proofReservation.Release)
 			} else {
+				if h.store.publicationOwner != nil {
+					release := lease.retainPublication()
+					if h.store.parkPublication(session, packet, selectedMetadata, selected, localCurrent, proofReservation, release) {
+						continue
+					}
+					release()
+					proofReservation.Release()
+					lease.Discard(index)
+					continue
+				}
+
 				err = selected.Forward(packet, selectedMetadata, localCurrent)
+			}
+		} else if h.store.publicationOwner != nil {
+			selected := MailSelectedContribution{Forward: func(info capture.PacketInfo, md *data.PacketMetadata, guard func() bool) error {
+				if !guard() {
+					return nil
+				}
+				if hasOriginal {
+					return original.ForwardEmailPacket(info, md)
+				}
+				return h.forwarder.ForwardPacketWithMetadata(info.Packet, md, info.Interface, info.LinkType)
+			}}
+			release := lease.retainPublication()
+			if !h.store.parkPublication(session, packet, metadata, selected, localCurrent, nil, release) {
+				release()
+				lease.Discard(index)
 			}
 		} else if hasOriginal {
 			err = original.ForwardEmailPacket(packet, metadata)

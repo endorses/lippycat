@@ -137,6 +137,9 @@ func TestEmailProcessorScopedNativeAndOwnerIsolation(t *testing.T) {
 	other, _ := processorMail(t, MailBufferConfig{}, false, &processorMailForwarder{results: make(chan processorMailResult, 4)})
 	other.ProcessPacket(processorMailPacket(t, a, seq+uint32(len(prefix)), false, ".\r\n", clock.Now()))
 	p.ProcessPacket(processorMailPacket(t, a, seq+uint32(len(prefix)), false, ".\r\n", clock.Now()))
+	require.Equal(t, 2, p.GetBufferStats().ActiveBuffers)
+	// The unavailable B original precedes A's terminator in capture order.
+	require.NoError(t, p.FinishCapture(context.Background()))
 	for i := 0; i < 4; i++ {
 		result := processorMailTake(t, f)
 		require.Equal(t, a, result.info.ObservationScope)
@@ -144,7 +147,7 @@ func TestEmailProcessorScopedNativeAndOwnerIsolation(t *testing.T) {
 		require.EqualValues(t, 5, result.metadata.Email.BodySize)
 	}
 	require.Empty(t, f.results)
-	require.Equal(t, 2, p.GetBufferStats().ActiveBuffers)
+	require.Zero(t, p.GetBufferStats().ActiveBuffers)
 }
 func TestEmailProcessorScopeFactsAndMirrorDomainProjection(t *testing.T) {
 	base := observationscope.Facts{CaptureEpoch: "epoch", ProducerSessionID: "producer", InterfaceName: "a", ObservationDomainKnown: true, ObservationDomain: 7}
@@ -249,6 +252,9 @@ func TestEmailProcessorLateOldRetirementCannotCloseReplacement(t *testing.T) {
 	p.ProcessPacket(processorMailPacket(t, scope, seq, false, prefix, c.Now()))
 	p.store.Abort(old.session, "late_old")
 	p.ProcessPacket(processorMailPacket(t, scope, seq+uint32(len(prefix)), false, ".\r\n", c.Now()))
+	// Release the older active publisher after the replacement exists. Global
+	// capture order forbids publishing the replacement ahead of that callback.
+	once.Do(func() { close(f.release) })
 	found := false
 	for i := 0; i < 7; i++ {
 		if processorMailTake(t, f).metadata.Email.Subject == "new" {

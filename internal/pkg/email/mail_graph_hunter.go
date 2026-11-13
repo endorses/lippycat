@@ -11,6 +11,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/types"
 	"github.com/google/gopacket/layers"
 	"math"
+	"unsafe"
 )
 
 // syncOriginalGraph publishes native facts only. It never matches policy or
@@ -147,13 +148,17 @@ func (g *hunterMailGeneration) drainOriginalGraph() {
 			}
 			return
 		}
-		h.forwardGraphOriginal(g.session, lease, g.protocol, func() bool { return g.pop3 == nil || !g.pop3.failed.Load() })
-		lease.Release()
+		if !h.forwardGraphOriginal(g.session, lease, g.protocol) {
+			lease.Release()
+		}
 	}
 }
 
-func (h *EmailHunterHandler) forwardGraphOriginal(session *MailBufferSession, lease *mailStoreGraphLease, protocol string, integrityCurrent func() bool) {
+func (h *EmailHunterHandler) forwardGraphOriginal(session *MailBufferSession, lease *mailStoreGraphLease, protocol string) (parked bool) {
 	info, snapshot, _ := lease.graph.packet()
+	if h.store.independentlySelected(session, info.Packet) {
+		return false
+	}
 	packet, ok := snapshot.(*mailLocalSelection)
 	if !ok || packet.lifetime == nil {
 		lease.raw.Discard(0)
@@ -163,7 +168,7 @@ func (h *EmailHunterHandler) forwardGraphOriginal(session *MailBufferSession, le
 	localCurrent := func() bool {
 		h.filterMu.RLock()
 		defer h.filterMu.RUnlock()
-		return h.filterLifetime == token && (integrityCurrent == nil || integrityCurrent())
+		return h.filterLifetime == token
 	}
 	h.filterMu.RLock()
 	positive := h.contentFilter != nil && h.contentFilter.HasFilters()
@@ -179,6 +184,20 @@ func (h *EmailHunterHandler) forwardGraphOriginal(session *MailBufferSession, le
 			return
 		}
 		owners = nil // unavailable/control bytes require independent packet authority
+	}
+	// POP3/IMAP retain their integrity guard through final producer sealing.
+	// SMTP admission is checked by the shared driver before external custody;
+	// ordinary owner Close must not revoke an already accepted SMTP product.
+	if len(owners) > 0 && (protocol == "POP3" || protocol == "IMAP") {
+		capturedCurrent := localCurrent
+		localCurrent = func() bool {
+			if !capturedCurrent() {
+				return false
+			}
+			h.store.mu.Lock()
+			defer h.store.mu.Unlock()
+			return !session.failed
+		}
 	}
 	for _, owner := range owners {
 		local, valid := owner.Common.(*mailLocalSelection)
@@ -216,6 +235,11 @@ func (h *EmailHunterHandler) forwardGraphOriginal(session *MailBufferSession, le
 	var metadata *data.PacketMetadata
 	if len(owners) == 1 {
 		m := owners[0].Metadata
+		if !lease.reserveProjection(mailProjectionBytes(len(m.RcptTo))) {
+			reservation.Release()
+			h.store.abortGraphPublication(lease, "metadata_limit")
+			return false
+		}
 		metadata = &data.PacketMetadata{Email: &data.EmailMetadata{MailFrom: m.MailFrom, RcptTo: append([]string(nil), m.RcptTo...), Subject: m.Subject, MessageId: m.MessageID, ContentType: m.ContentType, BodyPreview: m.BodyPreview, BodySize: int32(m.BodySize), BodyTruncated: m.BodyTruncated}}
 	}
 	if protocol == "" {
@@ -223,14 +247,28 @@ func (h *EmailHunterHandler) forwardGraphOriginal(session *MailBufferSession, le
 	}
 	if protocol != "" {
 		if metadata == nil {
+			if !lease.reserveProjection(int(unsafe.Sizeof(data.PacketMetadata{}))) {
+				reservation.Release()
+				h.store.abortGraphPublication(lease, "metadata_limit")
+				return false
+			}
 			metadata = &data.PacketMetadata{}
 		}
 		metadata.Protocol = protocol
+	}
+	if h.store.parkPublication(session, info, metadata, selected, localCurrent, reservation, lease.Release) {
+		return true
+	}
+	if h.store.publicationOwner != nil {
+		reservation.Release()
+		lease.raw.Discard(0)
+		return false
 	}
 	if err := selected.ForwardRetained(info, metadata, localCurrent, reservation.Release); err != nil {
 		h.forwardErrors.Add(1)
 		logger.Error("Failed to forward SMTP original", "error", err)
 	}
+	return false
 }
 
 // finishOriginalGraph runs while the final parser worker still pins the store.
@@ -273,6 +311,22 @@ func (g *hunterMailGeneration) finishOriginalGraph(publish bool) {
 // the graph after the original is released; it can still constrain later bytes.
 func (g *hunterMailGeneration) forwardIndependentGraphHead() bool {
 	h, s := g.processor.handler, g.processor.store
+	s.mu.Lock()
+	graph := g.session.graph
+	already := graph != nil && graph.head != nil && s.independentPublicationLocked(g.session, graph.head.info.Packet) != nil
+	s.mu.Unlock()
+	if already {
+		lease, err := s.acquireGraphReady(g.session, true, true)
+		if err != nil {
+			g.graphFailure(err)
+			return false
+		}
+		if lease == nil {
+			return false
+		}
+		lease.Release()
+		return true
+	}
 	copy, copyErr := s.copyGraphIndependentSnapshot(g.session)
 	if copyErr != nil {
 		g.graphFailure(copyErr)
@@ -326,7 +380,22 @@ func (g *hunterMailGeneration) forwardIndependentGraphHead() bool {
 	info, _, _ := lease.graph.packet()
 	var metadata *data.PacketMetadata
 	if g.protocol != "" {
+		if !lease.reserveProjection(int(unsafe.Sizeof(data.PacketMetadata{}))) {
+			reservation.Release()
+			s.abortGraphPublication(lease, "metadata_limit")
+			lease.Release()
+			return false
+		}
 		metadata = &data.PacketMetadata{Protocol: g.protocol}
+	}
+	if s.parkPublication(g.session, info, metadata, selected, guard, reservation, lease.Release) {
+		return true
+	}
+	if s.publicationOwner != nil {
+		reservation.Release()
+		lease.raw.Discard(0)
+		lease.Release()
+		return false
 	}
 	if err := selected.ForwardRetained(info, metadata, guard, reservation.Release); err != nil {
 		h.forwardErrors.Add(1)

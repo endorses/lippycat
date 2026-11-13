@@ -190,6 +190,9 @@ func (s *MailBufferStore) closeGraph(session *MailBufferSession) {
 	defer s.mu.Unlock()
 	if g := sessionMailGraph(session); s.ownsLocked(session) && g != nil {
 		g.close()
+		if s.publicationOwner != nil {
+			s.dropQueuedLocked(session, false)
+		}
 		s.retireLocked(session)
 	}
 }
@@ -339,9 +342,13 @@ func (s *MailBufferStore) abortGraphPublication(lease *mailStoreGraphLease, reas
 	lost := uint64(0)
 	for i, info := range raw.packets {
 		if info.Packet != nil {
+			alreadyLost := s.publicationLossCountedLocked(raw.session, info.Packet)
+			s.discardPublicationLocked(raw.session, info.Packet)
 			raw.packets[i] = capture.PacketInfo{}
 			raw.selections[i] = nil
-			lost++
+			if !alreadyLost {
+				lost++
+			}
 		}
 	}
 	s.stats.LostPackets += lost

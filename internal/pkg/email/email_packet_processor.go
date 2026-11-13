@@ -24,29 +24,32 @@ import (
 // EmailPacketProcessor owns raw retention and parser generations for one capture
 // lifetime. Transport reconnects do not replace it or multiply its budgets.
 type EmailPacketProcessor struct {
-	generationsMu     sync.Mutex
-	generations       map[MailSessionKey]*hunterMailGeneration
-	retireMu          sync.Mutex
-	pendingRetire     []*hunterMailGeneration
-	wake              chan struct{}
-	ctx               context.Context
-	cancel            context.CancelFunc
-	assembler         *pipeline.ReassemblyEngine
-	handler           *EmailHunterHandler
-	store             *MailBufferStore
-	factory           *hunterMailFactory
-	clock             pipeline.Clock
-	ingress           sync.Mutex
-	closed            bool
-	clockSet, offline bool
-	highWater         time.Time
-	highWaterKnown    bool
-	workers           sync.WaitGroup
-	closeOnce         sync.Once
-	finishOnce        sync.Once
-	finishRequested   atomic.Bool
-	finishDone        chan struct{}
-	finishErr         error
+	publicationMu      sync.Mutex
+	publicationRunning bool
+	publicationDone    chan struct{}
+	generationsMu      sync.Mutex
+	generations        map[MailSessionKey]*hunterMailGeneration
+	retireMu           sync.Mutex
+	pendingRetire      []*hunterMailGeneration
+	wake               chan struct{}
+	ctx                context.Context
+	cancel             context.CancelFunc
+	assembler          *pipeline.ReassemblyEngine
+	handler            *EmailHunterHandler
+	store              *MailBufferStore
+	factory            *hunterMailFactory
+	clock              pipeline.Clock
+	ingress            sync.Mutex
+	closed             bool
+	clockSet, offline  bool
+	highWater          time.Time
+	highWaterKnown     bool
+	workers            sync.WaitGroup
+	closeOnce          sync.Once
+	finishOnce         sync.Once
+	finishRequested    atomic.Bool
+	finishDone         chan struct{}
+	finishErr          error
 }
 
 func NewEmailPacketProcessor(ctx context.Context, forwarder EmailPacketForwarder, filter *ContentFilter, config SMTPStreamFactoryConfig) *EmailPacketProcessor {
@@ -87,6 +90,7 @@ func newEmailPacketProcessor(parent context.Context, forwarder EmailPacketForwar
 		config.ServerPorts = DefaultSMTPPorts
 	}
 	p := &EmailPacketProcessor{ctx: ctx, cancel: cancel, store: store, clock: clock, wake: make(chan struct{}, 1), finishDone: make(chan struct{}), generations: make(map[MailSessionKey]*hunterMailGeneration)}
+	store.publicationOwner = p
 	p.handler = newEmailHunterHandlerWithStore(forwarder, filter, store)
 	p.factory = &hunterMailFactory{processor: p, config: config}
 	if len(protocols) != 0 && protocols[0] == "pop3" {
@@ -268,6 +272,7 @@ func (p *EmailPacketProcessor) cleanupRoutine() {
 		case <-p.ctx.Done():
 			return
 		case <-p.wake:
+			p.drainPublication()
 			p.ingress.Lock()
 			if !p.closed {
 				p.retirePending()
@@ -352,6 +357,8 @@ func (p *EmailPacketProcessor) FinishCapture(ctx context.Context) error {
 			p.closed = true
 			p.ingress.Unlock()
 			p.finishErr = p.assembler.Close()
+			p.releaseJoinedGenerations()
+			p.joinPublication()
 			p.cancel()
 			p.workers.Wait()
 		}()
@@ -619,6 +626,8 @@ func (f *hunterMailFactory) Shutdown() error {
 		// ReassemblyEngine has delivered real EOF to every stream. Preserve
 		// admitted parser/forwarding callbacks before revoking their contexts.
 		f.workers.drain()
+		f.processor.releaseJoinedGenerations()
+		f.processor.joinPublication()
 	}
 	f.workers.shutdown(func() { f.processor.cancel() })
 	return nil
@@ -891,4 +900,23 @@ func (p *EmailPacketProcessor) rejectFailedGeneration(key MailSessionKey, tcp *l
 		p.store.Reject("failed_generation", 1)
 	}
 	return blocked
+}
+
+// The assembler and parser workers have joined. Failed-generation barriers no
+// longer protect a live tuple and must not pin EOF ownership past completion.
+func (p *EmailPacketProcessor) releaseJoinedGenerations() {
+	for {
+		p.generationsMu.Lock()
+		var owner *hunterMailGeneration
+		for key, g := range p.generations {
+			owner = g
+			delete(p.generations, key)
+			break
+		}
+		p.generationsMu.Unlock()
+		if owner == nil {
+			return
+		}
+		owner.releaseLifetime()
+	}
 }

@@ -285,7 +285,8 @@ func (p *PacketProcessor) retireReady() {
 	// Publication advances only through resolved original observations. An
 	// independently selected head can advance early while keeping its semantic
 	// reference; later completed flows never overtake an unresolved predecessor.
-	for o := p.rawHead; o != nil; o = o.next {
+	for o, next := p.rawHead, (*packetOriginal)(nil); o != nil; o = next {
+		next = o.next
 		if o.ordered {
 			continue
 		}
@@ -307,11 +308,36 @@ func (p *PacketProcessor) retireReady() {
 		}
 		p.resolveOriginal(o)
 		o.ordered = true
+		// Return a resolved predecessor's graph reservation before probing
+		// an unrelated successor's independent alternative under pressure.
+		p.retireOriginal(o)
 	}
-	for link := &p.rawHead; *link != nil; {
-		o := *link
-		if !o.ordered || !o.terminal && o.covered < o.payload {
-			link = &o.next
+	for o, next := p.rawHead, (*packetOriginal)(nil); o != nil; o = next {
+		next = o.next
+		if o.ordered && (o.terminal || o.covered >= o.payload) {
+			p.retireOriginal(o)
+		}
+	}
+	for link := &p.streams; *link != nil; {
+		s := *link
+		if !s.terminal || s.originals != nil {
+			link = &s.next
+			continue
+		}
+		if s.failed && !s.reported {
+			p.fault(s.reason, 0)
+			s.reported = true
+		}
+		// Completed frame jobs have already drained before this method runs.
+		*link = s.next
+		s.next = nil
+		p.release(s.charge)
+		s.charge = 0
+	}
+}
+func (p *PacketProcessor) retireOriginal(o *packetOriginal) {
+	for link := &p.rawHead; *link != nil; link = &(*link).next {
+		if *link != o {
 			continue
 		}
 		*link = o.next
@@ -346,24 +372,10 @@ func (p *PacketProcessor) retireReady() {
 			p.release(uint64(unsafe.Sizeof(packetEdge{})))
 		}
 		o.releaseRef()
-	}
-	for link := &p.streams; *link != nil; {
-		s := *link
-		if !s.terminal || s.originals != nil {
-			link = &s.next
-			continue
-		}
-		if s.failed && !s.reported {
-			p.fault(s.reason, 0)
-			s.reported = true
-		}
-		// Completed frame jobs have already drained before this method runs.
-		*link = s.next
-		s.next = nil
-		p.release(s.charge)
-		s.charge = 0
+		return
 	}
 }
+
 func (p *PacketProcessor) compareOriginals(s *packetStream, direction reassembly.TCPFlowDirection, sequence reassembly.Sequence, incoming []byte) int {
 	different := 0
 	for o := s.originals; o != nil; o = o.streamNext {

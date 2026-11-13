@@ -14,11 +14,23 @@ import (
 // Empty policy is a distinct ordinary group; it cannot inherit a neighboring
 // learned packet's signed capture snapshot.
 func (s *LocalSource) appendEnvelopeDirect(envelope *pipeline.PacketEnvelope, policy []byte, after func(), check func(*pipeline.PacketEnvelope) bool) {
+	// Legacy callers receive admission failures through existing source counters
+	// and finite completion errors rather than a return value.
+	if err := s.appendEnvelopeDirectChecked(envelope, policy, after, check, true); err != nil {
+		return
+	}
+}
+
+// appendEnvelopeDirectChecked returns only collector admission failures. Once
+// inserted, later queue/consumer guards retain their independent lifetimes.
+// recordDrop is false when a native owner reports the refused original through
+// RecordNativeAnalysisLoss; recording it here too would count the same loss twice.
+func (s *LocalSource) appendEnvelopeDirectChecked(envelope *pipeline.PacketEnvelope, policy []byte, after func(), check func(*pipeline.PacketEnvelope) bool, recordDrop bool) error {
 	if envelope == nil {
 		if after != nil {
 			after()
 		}
-		return
+		return nil
 	}
 	err := envelope.ReserveForwardingPayload(s.forwardingPayloadPool)
 	if errors.Is(err, payloadbudget.ErrFull) && len(s.config.OfflineFiles) > 0 {
@@ -40,14 +52,14 @@ func (s *LocalSource) appendEnvelopeDirect(envelope *pipeline.PacketEnvelope, po
 			} else {
 				s.stats.AddRetirementDiscards(1)
 			}
-		} else {
+		} else if recordDrop {
 			s.stats.AddDropped(1)
 		}
 		envelope.ReleaseForwardingPayload()
 		if after != nil {
 			after()
 		}
-		return
+		return err
 	}
 	s.stats.AddForwarded(uint64(len(envelope.Data)))
 	var completions []func()
@@ -86,4 +98,5 @@ func (s *LocalSource) appendEnvelopeDirect(envelope *pipeline.PacketEnvelope, po
 	if count >= s.config.BatchSize || (len(s.config.OfflineFiles) > 0 && after != nil) {
 		s.sendBatch()
 	}
+	return nil
 }

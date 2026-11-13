@@ -11976,3 +11976,101 @@ temporary qualification overlay. No dependency, signed-authority, public schema
 or durable-store format changes. Dedicated TLS tap parity is verified; the
 broader common-pipeline and tap parity rows remain open for other protocols and
 shared paths. Checklist accounting is now 229 checked and 110 open.
+
+### Native DNS tap integration and compatibility decision
+
+Dedicated `tap dns` shares the native DNS packet owner and its exact-original
+publication path with hunter. This replaces packet-local domain matching and
+legacy source parsing with completed-message selection/enrichment. Local domain
+patterns form an independent OR family, conjunctive with management selection;
+IP or empty-policy admission cannot bypass that family. Only validated wire
+question names, answer owner names and CNAME targets can satisfy it; correlation
+metadata supplies no new positive domain authority. Coalesced originals require
+all completed owners, preserving captured predicate lifetimes and final guards.
+
+Ports, UDP-only, domain/file settings and legacy tunneling enablement use
+strict selected-source resolution and one pre-runtime snapshot. The existing
+shared reassembly byte allowance and connection-count bound provide native
+limits; query correlation retains its established normalized bounds and expiry.
+No dependency, public wire, signed authority or retained-store revision changes.
+Explicit canonical analysis ports must agree with dedicated capture ports;
+explicit canonical notice enablement retains precedence over the legacy toggle.
+Canonical notices remain processor-owned and are not synthesized by source
+metadata enrichment. Each pass owns its analyzer and native state on one
+observation timeline, with EOF join before analyzer retirement and fresh replay
+state through the existing tap pass coordinator.
+
+The DNS owner also enforces the existing physical-source, ordered-prefix,
+generation and resource-refusal isolation requirements. Source-key workspace is
+charged before allocation within the supplied native allowance; exact refusal
+fencing preserves sibling scopes and capture-policy generations. This introduces
+no numeric default or performance
+gate. Missing UDP source identity disables correlation but does not invent or
+erase direct evidence from a complete validated datagram.
+
+- [x] Resolve tap DNS ports, UDP-only, domain/file and tunneling settings immutably with typed source precedence; keep canonical analysis ports/notices consistent before runtime side effects.
+- [x] Share native DNS selection and completed-message enrichment with tap, requiring every owner to satisfy any configured local domain family and revalidating ordinary management lifetimes.
+- [x] Integrate DNS tap native EOF/replay/analyzer ownership and verify exact source/prefix/generation fencing with precharged namespace workspace.
+- [x] Verify actual DNS tap output and canonical notices through UDP, split/coalesced TCP, nondefault ports, UDP-only, policy replacement, quota refusal and repeated capture; update documentation and translations.
+
+Native DNS tap verification
+
+The shared selection provider retains exact captured predicate lifetimes and an
+immutable local-domain owner. Validated completed messages enrich metadata once
+before selection; wire questions, answer owners and CNAME targets supply local
+matches, while correlation supplies none. Local constraints remain mandatory
+under direct IP and explicit no-filter management alternatives. Grouped owner
+proofs and ordinary final guards preserve revocation and remove/re-add behavior
+without inventing signed authority. Hunter adapters preserve their existing
+statistics and forwarding behavior.
+
+Physical source stamps, explicit interface/file names and independently decoded
+encapsulation must agree before semantic interpretation. Missing source names
+are normalized without merging distinct sources. Namespace scratch is reserved
+before allocation, including when all dynamic capacity is occupied. Pressure
+fencing includes capture-policy generation; a refused stream cannot terminate a
+sibling generation. Resolved predecessors release graph reservations before a
+successor's independent selection probe. The final replay high-water expires
+state before EOF can flush queued frames. Dedicated tests exercise contradictory
+contexts, unknown-source UDP direct evidence, exact generation isolation under
+full capacity and expiry of a queued frame before final flush.
+
+The shared native source publisher now returns pre-collector quota errors rather
+than reporting successful admission. The native owner records the corresponding
+loss once; the legacy source path keeps its own accounting. A later queued guard
+refusal remains a separate stage and does not undo prior collector admission.
+Actual DNS and TLS tap quota regressions verify zero forwarded originals, two
+lost originals, exactly two aggregate source drops and complete reservation
+release in both ordinary and LI builds. Source unit tests cover full/oversized
+payloads, finite failure/cancellation, reentrant release and later inline guard
+refusal.
+
+Nineteen actual DNS tap scenarios pass three race repetitions in ordinary and LI
+builds, including exact UDP and split/coalesced TCP output, nondefault ports,
+UDP-only mode, conjunctive local/management restrictions, policy withdrawal,
+two-pass replay, quota refusal and canonical-notice enablement/precedence.
+Canonical analysis emits one completed-message notice when enabled and none
+when explicitly disabled, including with legacy enrichment enabled. Typed
+configuration tests cover selected flag/environment/YAML values, explicit
+false/empty settings, invalid native types, port agreement, one-time file
+snapshots and failure before selector I/O or debug startup. Independent review
+found no substantive configuration or runtime-lifecycle issue.
+
+Full affected ordinary/LI race suites pass for tap (5.620 s / 7.141 s), hunt
+(5.290 s / 5.155 s), DNS (2.856 s / 2.866 s), source (3.187 s / 3.195 s) and
+pipeline (1.051 s / 1.061 s). Focused native source admission races pass three
+repetitions in both builds; shared provider tests also pass standalone tap and
+tap/LI partitions. Manual checks and all edition builds pass with all 6,461
+current messages translated in German and Catalan. Six rendered tap/DNS pages
+are reviewed, including localized configuration and canonical-notice guidance.
+
+The final sequential `make test`, `make build-matrix` and `make verify-no-li`
+pass. An earlier rerun encountered an occupied fixed integration-test port
+(`127.0.0.1:50064`); the listener was absent on inspection and the unchanged suite
+passed on retry after concurrent qualification finished. CUDA linking remains
+unrun without its configured toolchain. Unrelated event-schema drafts remain
+untouched and are excluded using the temporary qualification overlay. No
+dependency, public schema, signing-input or durable-store format changes.
+Dedicated DNS tap parity is verified; the broader common-pipeline and tap parity
+rows remain open for other protocols and shared paths. Checklist accounting is
+now 233 checked and 110 open.

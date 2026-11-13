@@ -91,9 +91,9 @@ const maxDNSFrameBytes = 65535 + 2
 // generation evidence. All callbacks and lifecycle operations are serialized by
 // the tracker mutex; callbacks must not reenter this tracker.
 func (qt *QueryTracker) ObserveTCP(scope observationscope.Scope, packet gopacket.Packet, observe func(TCPObservation)) int {
-	return qt.observeTCPOriginal(scope, packet, observe, nil, capture.PacketInfo{})
+	return qt.observeTCPOriginal(scope, packet, observe, nil, capture.PacketInfo{}, nil)
 }
-func (qt *QueryTracker) observeTCPOriginal(scope observationscope.Scope, packet gopacket.Packet, observe func(TCPObservation), original *packetOriginal, info capture.PacketInfo) int {
+func (qt *QueryTracker) observeTCPOriginal(scope observationscope.Scope, packet gopacket.Packet, observe func(TCPObservation), original *packetOriginal, info capture.PacketInfo, prepared *dnsTCPContext) int {
 	if qt == nil || packet == nil || packet.NetworkLayer() == nil || packet.Metadata() == nil || !knownQueryScope(scope) {
 		return 0
 	}
@@ -108,9 +108,18 @@ func (qt *QueryTracker) observeTCPOriginal(scope observationscope.Scope, packet 
 	if _, ok := netip.AddrFromSlice(network.Dst().Raw()); !ok {
 		return 0
 	}
-	prefix, known := queryPacketPrefix(packet)
-	if !known {
-		return 0
+	var prefix observationscope.Scope
+	if qt.packetOwner != nil {
+		if prepared == nil || prepared.namespace == "" {
+			return 0
+		}
+		prefix = prepared.prefix
+	} else {
+		var known bool
+		prefix, known = queryPacketPrefix(packet)
+		if !known {
+			return 0
+		}
 	}
 	qt.mu.Lock()
 	defer qt.mu.Unlock()
@@ -132,6 +141,9 @@ func (qt *QueryTracker) observeTCPOriginal(scope observationscope.Scope, packet 
 	// two flags and its immutable supplied text. Encoding append replacement plus
 	// final conversion and this call's context coexist before any native copy.
 	temporary := queryNamespaceWorkspace(scope, prefix) + uint64(unsafe.Sizeof(dnsTCPContext{}))
+	if qt.packetOwner != nil {
+		temporary = 0
+	}
 	if !qt.correlator.reserveFraming(temporary) {
 		qt.tcpStats.Refused++
 		qt.failTCP(scope, prefix, packet.NetworkLayer().NetworkFlow(), tcp.TransportFlow())
@@ -153,9 +165,11 @@ func (qt *QueryTracker) observeTCPOriginal(scope observationscope.Scope, packet 
 	n.observe = observe
 	n.delivered = 0
 	defer func() { n.observe = nil }()
-	namespace := queryNamespace(scope, prefix)
-	if qt.packetOwner != nil {
-		namespace = string(binary.BigEndian.AppendUint64([]byte(namespace), capture.CapturePolicyGeneration(packet)))
+	namespace := ""
+	if prepared != nil {
+		namespace = prepared.namespace
+	} else {
+		namespace = queryNamespace(scope, prefix)
 	}
 	ci := packet.Metadata().CaptureInfo
 	ci.AncillaryData = nil

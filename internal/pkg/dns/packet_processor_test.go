@@ -344,7 +344,9 @@ func TestDNSPacketOwnerUnavailableAnalysisIndependentOriginalIsNotRawLoss(t *tes
 }
 func TestDNSPacketOwnerSharedByteRefusalFencesOnlyAffectedScope(t *testing.T) {
 	v := &packetTestProvider{generation: 1, selected: map[uint16]bool{7: true}}
-	p, err := NewPacketProcessor(context.Background(), v, PacketProcessorConfig{MaxBytes: 64 << 10, MaxSessions: 20, Ports: []uint16{53}, MaxAge: 30 * time.Second, ObservationClock: observationclock.NewReplay()})
+	cfg := PacketProcessorConfig{MaxSessions: 20, Ports: []uint16{53}, MaxAge: 30 * time.Second, ObservationClock: observationclock.NewReplay()}
+	cfg.MaxBytes = packetProcessorFixedBytes(cfg) + (64 << 10)
+	p, err := NewPacketProcessor(context.Background(), v, cfg)
 	require.NoError(t, err)
 	defer func() {
 		p.Close()
@@ -356,7 +358,7 @@ func TestDNSPacketOwnerSharedByteRefusalFencesOnlyAffectedScope(t *testing.T) {
 	at := time.Unix(100, 0)
 	feed := func(iface string, packet gopacket.Packet) {
 		p.ProcessPacket(capture.PacketInfo{Packet: packet, LinkType: layers.LinkTypeEthernet, SourcePath: "dns.pcap", ObservationScope: trackerScope(t, "edge", iface), ObservationTime: at, ObservationTimeKnown: true})
-		require.LessOrEqual(t, p.Stats().RetainedBytes, uint64(64<<10))
+		require.LessOrEqual(t, p.Stats().RetainedBytes, cfg.MaxBytes)
 	}
 	feed("one", nativeDNSPacket(t, false, 100, true, nil, at))
 	feed("two", nativeDNSPacket(t, false, 100, true, nil, at))

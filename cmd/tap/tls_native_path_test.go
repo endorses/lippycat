@@ -244,6 +244,13 @@ func TestTapNativeTLSLocalSNIConjoinsOrdinarySelection(t *testing.T) {
 			if nativeOwner != nil {
 				ownerStats := nativeOwner.Stats()
 				require.EqualValues(t, len(original), ownerStats.ProcessedPackets, "both split originals must reach native capture")
+				if tc.quota {
+					require.Zero(t, ownerStats.ForwardedPackets, "refused source admission cannot count as native forwarding")
+					require.EqualValues(t, len(chunks), ownerStats.LostPackets, "each selected original refused custody is lost once")
+					sourceStats := runtime.localSource.Stats()
+					require.Zero(t, sourceStats.PacketsForwarded)
+					require.Equal(t, ownerStats.LostPackets, sourceStats.PacketsDropped, "native loss reporting must not duplicate source drops")
+				}
 				require.Zero(t, ownerStats.RetainedBytes)
 				require.Zero(t, ownerStats.RetainedPackets)
 				require.Zero(t, ownerStats.ActiveSessions)

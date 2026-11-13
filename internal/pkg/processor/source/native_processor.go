@@ -52,12 +52,12 @@ func (s *LocalSource) SetNativePacketProcessor(owner NativePacketProcessor) erro
 	return nil
 }
 
-// Native reconstruction currently represents ordinary generic/TLS selection.
+// Native reconstruction represents ordinary generic, TLS, or DNS selection.
 // Other selectors must retain their own independent admission paths rather than
 // being silently bypassed by a completed-message permission.
 func (s *LocalSource) validateNativePacketProcessorLocked() error {
-	if s.config.ProtocolMode != "" && s.config.ProtocolMode != "generic" && s.config.ProtocolMode != "tls" {
-		return errors.New("native packet processing requires generic or TLS source mode")
+	if s.config.ProtocolMode != "" && s.config.ProtocolMode != "generic" && s.config.ProtocolMode != "tls" && s.config.ProtocolMode != "dns" {
+		return errors.New("native packet processing requires generic, TLS, or DNS source mode")
 	}
 	if s.tcpAssembler != nil || s.tcpInjectionChan != nil || s.learnedRuntime != nil || s.remoteMediaResolver != nil || s.config.RADIUSMatcher != nil || s.voipProcessor != nil || s.dnsProcessor != nil || s.voipPolicies != (capturepolicy.CapturePolicies{}) {
 		return errors.New("native packet processing cannot bypass another local protocol or capture-policy selector")
@@ -70,6 +70,7 @@ func (s *LocalSource) validateNativePacketProcessorLocked() error {
 // authority and is checked now, at publication, and before consumer side effects.
 // It may populate process-local selection evidence, but cannot manufacture a
 // signed capture-policy artifact. release is consumed on every exit, exactly once.
+// Success denotes collector admission, not later guarded publication or delivery.
 func (s *LocalSource) PublishRetainedPacket(info capture.PacketInfo, metadata *data.PacketMetadata, validate func(*pipeline.PacketEnvelope) bool, release func()) error {
 	var once sync.Once
 	done := func() {
@@ -125,8 +126,9 @@ func (s *LocalSource) PublishRetainedPacket(info capture.PacketInfo, metadata *d
 		done()
 		return ErrRetainedSelectionRejected
 	}
-	s.appendEnvelope(envelope, nil, nil, check)
-	return nil
+	// Native composition excludes VoIP/SMS routing. Its owner reports refused
+	// originals, while the checked gateway preserves finite errors and cleanup.
+	return s.appendEnvelopeDirectChecked(envelope, nil, nil, check, false)
 }
 
 func (s *LocalSource) advanceNativeObservation(info capture.PacketInfo) error {

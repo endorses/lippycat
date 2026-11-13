@@ -8,6 +8,7 @@ import (
 
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/payloadbudget"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
 	"github.com/endorses/lippycat/internal/pkg/voip/capturepolicy"
@@ -75,14 +76,16 @@ func TestNativeRetainedPublicationGuardsAndRetirement(t *testing.T) {
 				require.EqualValues(t, 1, released.Load())
 				return
 			}
+			if mode == "quota" {
+				require.ErrorIs(t, err, payloadbudget.ErrTooLarge)
+				require.EqualValues(t, 1, released.Load())
+				require.Zero(t, s.ForwardingPayloadSnapshot().Bytes)
+				require.Zero(t, s.Stats().PacketsForwarded)
+				return
+			}
 			require.NoError(t, err)
 			// The local queue owns an encoded metadata projection, not this borrowed value.
 			metadata.Tls.Sni = "mutated.example"
-			if mode == "quota" {
-				require.EqualValues(t, 1, released.Load())
-				require.Zero(t, s.ForwardingPayloadSnapshot().Bytes)
-				return
-			}
 			require.Zero(t, released.Load())
 			if mode == "publication" {
 				active = false
@@ -178,7 +181,7 @@ func TestNativeSourceFiniteEOFFinishesBeforePassSettlement(t *testing.T) {
 }
 
 func TestNativeSourceRejectsUnrepresentableSelectorsAndActiveReplacement(t *testing.T) {
-	for _, mode := range []string{"voip", "dns", "radius", "http"} {
+	for _, mode := range []string{"voip", "radius", "http"} {
 		s := NewLocalSource(LocalSourceConfig{ProtocolMode: mode})
 		require.Error(t, s.SetNativePacketProcessor(&nativeSourceOwner{}))
 		s.radiusProcessor.Close()
@@ -271,4 +274,87 @@ func TestNativeSourceCannotBypassIndependentCapturePolicies(t *testing.T) {
 		require.Empty(t, s.Batches())
 		s.radiusProcessor.Close()
 	}
+}
+
+func TestNativeSourceAllowsDedicatedDNSWithoutLegacySelector(t *testing.T) {
+	s := NewLocalSource(LocalSourceConfig{ProtocolMode: "dns"})
+	t.Cleanup(s.radiusProcessor.Close)
+	require.NoError(t, s.SetNativePacketProcessor(&nativeSourceOwner{}))
+	s.SetDNSProcessor(&repeatStopDNS{})
+	require.Error(t, s.SetNativePacketProcessor(&nativeSourceOwner{}))
+}
+
+func TestNativeRetainedAdmissionRefusalReturnsErrorAndReportsLossOnce(t *testing.T) {
+	for _, mode := range []string{"live too large", "live full", "finite too large"} {
+		t.Run(mode, func(t *testing.T) {
+			config := LocalSourceConfig{ProtocolMode: "tls", BatchSize: 100, BatchBuffer: 1, ForwardingPayloadBytes: 1}
+			if mode == "live full" {
+				config.ForwardingPayloadBytes = 4096
+			}
+			if mode == "finite too large" {
+				config.OfflineFiles = []string{"finite"}
+			}
+			s := NewLocalSource(config)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			s.ctx, s.cancel = ctx, cancel
+			t.Cleanup(s.radiusProcessor.Close)
+			var held *payloadbudget.Lease
+			if mode == "live full" {
+				var err error
+				held, err = s.forwardingPayloadPool.TryAcquire(nil, make([]byte, 4096))
+				require.NoError(t, err)
+				defer held.Release()
+			}
+			released := 0
+			err := s.PublishRetainedPacket(buildTCPPacket(t, 7), nil, func(*pipeline.PacketEnvelope) bool { return true }, func() { released++; s.sendBatch() })
+			expected := payloadbudget.ErrTooLarge
+			if mode == "live full" {
+				expected = payloadbudget.ErrFull
+			}
+			require.ErrorIs(t, err, expected)
+			require.Equal(t, 1, released, "refusal releases outside source publication locks")
+			require.Empty(t, s.currentBatch)
+			require.Empty(t, s.Batches())
+			require.Zero(t, s.Stats().PacketsForwarded)
+			require.Zero(t, s.Stats().PacketsDropped, "native owner owns this preadmission loss")
+			s.RecordNativeAnalysisLoss("forward", 1)
+			require.EqualValues(t, 1, s.Stats().PacketsDropped)
+			if mode == "finite too large" {
+				require.ErrorIs(t, ctx.Err(), context.Canceled)
+				require.ErrorIs(t, s.offlineError, expected)
+				require.True(t, s.finitePayloadFailed.Load())
+			}
+			held.Release()
+			require.Zero(t, s.ForwardingPayloadSnapshot().Bytes)
+			require.Zero(t, s.ForwardingPayloadSnapshot().Allocations)
+		})
+	}
+}
+
+func TestNativeRetainedAdmissionSuccessSurvivesLaterInlineGuardRefusal(t *testing.T) {
+	s := NewLocalSource(LocalSourceConfig{ProtocolMode: "tls", BatchSize: 1, BatchBuffer: 1})
+	s.ctx = t.Context()
+	t.Cleanup(s.radiusProcessor.Close)
+	checks, released := 0, 0
+	err := s.PublishRetainedPacket(buildTCPPacket(t, 7), nil, func(*pipeline.PacketEnvelope) bool { checks++; return checks == 1 }, func() { released++ })
+	require.NoError(t, err, "collector admission is distinct from subsequent publication")
+	require.Equal(t, 2, checks)
+	require.Equal(t, 1, released)
+	require.Empty(t, s.Batches())
+	require.EqualValues(t, 1, s.Stats().PacketsForwarded)
+	require.EqualValues(t, 1, s.Stats().PacketsDropped)
+	require.Zero(t, s.ForwardingPayloadSnapshot().Bytes)
+}
+
+func TestLegacyDirectAdmissionStillAccountsOwnPayloadRefusal(t *testing.T) {
+	s := NewLocalSource(LocalSourceConfig{ForwardingPayloadBytes: 1})
+	s.ctx = t.Context()
+	t.Cleanup(s.radiusProcessor.Close)
+	info := buildTCPPacket(t, 7)
+	envelope := pipeline.NewDecodedPacketEnvelope(info.Packet, info.LinkType)
+	s.appendEnvelopeDirect(envelope, nil, nil, nil)
+	require.EqualValues(t, 1, s.Stats().PacketsDropped)
+	require.Zero(t, s.Stats().PacketsForwarded)
+	require.Zero(t, s.ForwardingPayloadSnapshot().Bytes)
 }

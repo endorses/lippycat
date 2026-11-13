@@ -12,7 +12,6 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/dns"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/processor"
-	"github.com/endorses/lippycat/internal/pkg/processor/source"
 	"github.com/endorses/lippycat/internal/pkg/protocolcatalog"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -64,6 +63,8 @@ func init() {
 	dnsTapCmd.Flags().StringVar(&dnsTapDomainPattern, "domain", "", "Filter by domain pattern (glob-style, e.g., '*.example.com')")
 	dnsTapCmd.Flags().StringVar(&dnsTapDomainsFile, "domains-file", "", "Load domain patterns from file (one per line, # for comments)")
 	dnsTapCmd.Flags().BoolVar(&dnsTapDetectTunneling, "detect-tunneling", true, "Enable DNS tunneling detection")
+	cmdutil.WrapBoolFlag(dnsTapCmd.Flags().Lookup("udp-only"), tapDNSUDPOnlySetting)
+	cmdutil.WrapBoolFlag(dnsTapCmd.Flags().Lookup("detect-tunneling"), tapDNSTunnelingSetting)
 
 	// DNS tunneling detection command hook
 	dnsTapCmd.Flags().StringVar(&dnsTunnelingCommand, "tunneling-command", "", "Command to execute when DNS tunneling detected (supports %domain%, %score%, %entropy%, %queries%, %srcips%, %hunter%, %timestamp%)")
@@ -83,6 +84,10 @@ func init() {
 }
 
 func runDNSTap(cmd *cobra.Command, args []string) error {
+	effective, err := tapDNSCommandConfig(cmd)
+	if err != nil {
+		return err
+	}
 	logger.Info("Starting lippycat in standalone DNS tap mode")
 
 	security, securityErr := cmdutil.ResolveSecurityTransport(viper.GetViper(), filterStoreFlags, "tap", true)
@@ -92,52 +97,21 @@ func runDNSTap(cmd *cobra.Command, args []string) error {
 
 	// Build DNS filter
 	filterBuilder := dns.NewFilterBuilder()
-	ports, err := dns.ParsePorts(dnsTapPorts)
-	if err != nil {
-		return fmt.Errorf("invalid --dns-port value: %w", err)
-	}
 
 	baseBPFFilter := cmdutil.GetStringConfig("tap.bpf_filter", bpfFilter)
 	filterConfig := dns.FilterConfig{
-		Ports:      ports,
-		UDPOnly:    dnsTapUDPOnly,
+		Ports:      effective.Ports,
+		UDPOnly:    effective.UDPOnly,
 		BaseFilter: baseBPFFilter,
 	}
 	effectiveBPFFilter := filterBuilder.Build(filterConfig)
 
-	// Get domain pattern for filtering
-	domainPattern := cmdutil.GetStringConfig("tap.dns.domain_pattern", dnsTapDomainPattern)
-	domainsFile := cmdutil.GetStringConfig("tap.dns.domains_file", dnsTapDomainsFile)
-
-	// Store domain pattern in viper for processor-level DNS filtering
-	if domainPattern != "" {
-		viper.Set("dns.domain_pattern", domainPattern)
-	}
-
-	// Load additional patterns from file if specified
-	if domainsFile != "" {
-		filePatterns, err := dns.LoadDomainsFromFile(domainsFile)
-		if err != nil {
-			return fmt.Errorf("failed to load domains file: %w", err)
-		}
-		viper.Set("dns.domain_patterns", filePatterns)
-		logger.Info("Loaded domain patterns from file", "count", len(filePatterns), "file", domainsFile)
-	}
-
-	if err := dns.ValidateConfiguredContentFilter(); err != nil {
-		return err
-	}
-
-	// Set tunneling detection config for processor-level DNS analysis
-	detectTunneling := cmdutil.GetBoolConfig("dns.detect_tunneling", dnsTapDetectTunneling)
-	viper.Set("dns.detect_tunneling", detectTunneling)
-
 	logger.Info("DNS BPF filter configured",
-		"udp_only", dnsTapUDPOnly,
-		"ports", dnsTapPorts,
-		"domain_pattern", domainPattern,
-		"domains_file", domainsFile,
-		"detect_tunneling", detectTunneling,
+		"udp_only", effective.UDPOnly,
+		"ports", effective.Ports,
+		"domain_pattern", effective.DomainPattern,
+		"domains_file", effective.DomainsFile,
+		"detect_tunneling", effective.DetectTunneling,
 		"effective_filter", effectiveBPFFilter)
 
 	// Build auto-rotate PCAP config - default for DNS mode
@@ -307,30 +281,21 @@ func runDNSTap(cmd *cobra.Command, args []string) error {
 		logger.Info("Security: TLS ENABLED, Mode: " + authMode)
 	}
 
-	runtime, err := newTapRuntime(config, effectiveBPFFilter, protocolcatalog.MustLookup("dns"), tapRuntimeHooks{
-		ConfigureSource: func(localSource *source.LocalSource) {
-			localSource.SetDNSProcessor(dns.NewAnalyzerWithObservationClock(detectTunneling, localSource.ObservationClock()))
-		},
-		RearmSource: func(localSource *source.LocalSource) error {
-			if previous := localSource.GetDNSProcessor(); previous != nil {
-				previous.Stop()
-			}
-			localSource.SetDNSProcessor(dns.NewAnalyzerWithObservationClock(detectTunneling, localSource.ObservationClock()))
-			return nil
-		},
-	})
+	config.EventAnalysis = effective.Analysis
+	runtime, err := newTapRuntime(config, effectiveBPFFilter, protocolcatalog.MustLookup("dns"), tapRuntimeHooks{ApplicationIPSelectors: true})
 	if err != nil {
 		return err
 	}
+	runtime.capturePass = tapDNSProtocolPassFactory(runtime.localSource, runtime.appFilter, effective)
 
 	logger.Info("DNS Tap configuration",
 		"tap_id", effectiveTapID,
 		"mode", runtime.mode,
 		"interfaces", runtime.sourceConfig.Interfaces,
 		"bpf_filter", runtime.sourceConfig.BPFFilter,
-		"dns_ports", dnsTapPorts,
-		"udp_only", dnsTapUDPOnly,
-		"domain_pattern", domainPattern,
+		"dns_ports", effective.Ports,
+		"udp_only", effective.UDPOnly,
+		"domain_pattern", effective.DomainPattern,
 		"auto_rotate_pcap", effectiveAutoRotate,
 		"listen", config.ListenAddr)
 

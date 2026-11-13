@@ -239,12 +239,15 @@ func (p *PacketProcessor) ProcessPacket(info capture.PacketInfo) bool {
 	// Independently captured IP/unfiltered evidence may publish now. The graph
 	// retains its own reference until all semantic dependencies have settled.
 
+	context, contextValid := p.captureContext(info)
+	if !contextValid {
+		original.terminal, original.failed = true, true
+		original.reason = "source_context"
+		p.retireReady()
+		return false
+	}
 	if tcp, ok := packet.TransportLayer().(*layers.TCP); ok {
-		scope := info.ObservationScope
-		if !scope.Available() {
-			scope = capture.PacketObservationScope(packet)
-		}
-		p.tracker.observeTCPOriginal(scope, packet, nil, original, info)
+		p.tracker.observeTCPOriginal(context.scope, packet, nil, original, info, &context)
 		if original.stream == nil {
 			original.terminal = true
 			original.failed = true
@@ -264,11 +267,7 @@ func (p *PacketProcessor) ProcessPacket(info capture.PacketInfo) bool {
 				metadata := NewParser().ParseRaw(wire)
 				if metadata != nil {
 					p.currentInfo = info
-					scope := info.ObservationScope
-					if !scope.Available() {
-						scope = capture.PacketObservationScope(packet)
-					}
-					p.tracker.ObservePacket(scope, packet, metadata)
+					p.tracker.ObservePacket(context.scope, packet, metadata)
 					p.currentInfo = capture.PacketInfo{}
 					p.completeUDP(original, wire, metadata)
 				} else {
@@ -331,6 +330,18 @@ func (p *PacketProcessor) FinishCapture(ctx context.Context) error {
 			p.workers.Wait()
 			p.ingress.Lock()
 			defer p.ingress.Unlock()
+			if p.finalKnown {
+				if p.clock == nil {
+					p.clock = p.cfg.ObservationClock
+				}
+				if p.clock != nil && p.clock.Replay() {
+					p.now = p.clock.Advance(p.final)
+					p.nowKnown = true
+					p.tracker.Advance(p.now)
+					p.drainFrames()
+					p.retireReady()
+				}
+			}
 			p.tracker.mu.Lock()
 			p.tracker.closeTCP()
 			p.tracker.mu.Unlock()
@@ -342,9 +353,6 @@ func (p *PacketProcessor) FinishCapture(ctx context.Context) error {
 				}
 			}
 			p.retireReady()
-			if p.finalKnown {
-				p.tracker.Advance(p.final)
-			}
 			p.tracker.Stop()
 			p.release(p.fixed)
 			p.fixed = 0
@@ -565,7 +573,7 @@ func (p *PacketProcessor) addCounter(counter *uint64, n uint64) {
 	}
 }
 func packetProcessorFixedBytes(cfg PacketProcessorConfig) uint64 {
-	return uint64(unsafe.Sizeof(atomic.Int64{})+unsafe.Sizeof(PacketProcessor{})+unsafe.Sizeof(QueryTracker{})+unsafe.Sizeof(Correlator{})) + uint64(len(cfg.Ports))*2
+	return dnsPacketNamespaceScratch() + uint64(unsafe.Sizeof(atomic.Int64{})+unsafe.Sizeof(PacketProcessor{})+unsafe.Sizeof(QueryTracker{})+unsafe.Sizeof(Correlator{})) + uint64(len(cfg.Ports))*2
 }
 
 func (p *PacketProcessor) fenceRefusedInput(info capture.PacketInfo) {
@@ -576,15 +584,19 @@ func (p *PacketProcessor) fenceRefusedInput(info capture.PacketInfo) {
 	if !ok {
 		return
 	}
-	scope := info.ObservationScope
-	if !scope.Available() {
-		scope = capture.PacketObservationScope(info.Packet)
-	}
-	prefix, known := queryPacketPrefix(info.Packet)
-	if !known {
+	context, valid := p.captureContext(info)
+	if !valid || context.namespace == "" {
 		return
 	}
 	p.tracker.mu.Lock()
-	p.tracker.failTCP(scope, prefix, info.Packet.NetworkLayer().NetworkFlow(), tcp.TransportFlow())
-	p.tracker.mu.Unlock()
+	defer p.tracker.mu.Unlock()
+	if p.tracker.tcp == nil {
+		return
+	}
+	netFlow, tcpFlow := info.Packet.NetworkLayer().NetworkFlow(), tcp.TransportFlow()
+	for stream := p.tracker.tcp.head; stream != nil; stream = stream.next {
+		if stream.namespace == context.namespace && ((stream.netFlow == netFlow && stream.tcpFlow == tcpFlow) || (stream.netFlow.Reverse() == netFlow && stream.tcpFlow.Reverse() == tcpFlow)) {
+			stream.failWithReason("retention_limit")
+		}
+	}
 }

@@ -1,4 +1,4 @@
-//go:build hunter || all
+//go:build hunter || tap || all
 
 package hunter
 
@@ -13,10 +13,39 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	dnscapture "github.com/endorses/lippycat/internal/pkg/dns"
 	"github.com/endorses/lippycat/internal/pkg/filtering"
-	"github.com/endorses/lippycat/internal/pkg/hunter/forwarding"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/voip/capturepolicy"
 )
+
+// DNSPacketPublisher transfers an original to custody, checking its guard at
+// admission and final sealing and invoking release exactly once on completion.
+type DNSPacketPublisher func(capture.PacketInfo, *data.PacketMetadata, func(*pipeline.PacketEnvelope) bool, func()) error
+
+// DNSPacketSelectionProvider combines captured management authority with an
+// optional immutable local domain predicate over each original's message owners.
+type DNSPacketSelectionProvider struct {
+	filter  *ApplicationFilter
+	local   *dnsLocalSelection
+	observe func(dnscapture.PacketMessage)
+	publish DNSPacketPublisher
+	report  func(string, uint64)
+}
+
+type dnsLocalSelection struct{ domains []string }
+
+// NewDNSPacketSelectionProvider clones local patterns into one immutable run
+// owner. The observer borrows each validated completed message before selection.
+// Native processing must join before the matcher and publisher owners close.
+func NewDNSPacketSelectionProvider(filter *ApplicationFilter, localDomains []string, observe func(dnscapture.PacketMessage), publish DNSPacketPublisher, report func(string, uint64)) *DNSPacketSelectionProvider {
+	var local *dnsLocalSelection
+	if len(localDomains) != 0 {
+		local = &dnsLocalSelection{domains: make([]string, len(localDomains))}
+		for i, domain := range localDomains {
+			local.domains[i] = strings.Clone(domain)
+		}
+	}
+	return &DNSPacketSelectionProvider{filter: filter, local: local, observe: observe, publish: publish, report: report}
+}
 
 var errDNSSelectionScope = errors.New("DNS selection belongs to another matcher or input")
 var errDNSSelectionLimit = errors.New("DNS selection exceeds supplied metadata limit")
@@ -31,6 +60,7 @@ type dnsSelectionCandidate struct {
 }
 type dnsSelectionSnapshot struct {
 	owner      *ApplicationFilter
+	local      *dnsLocalSelection
 	candidates []dnsSelectionCandidate
 	direct     []dnsSelectionIdentity
 	unfiltered [32]byte
@@ -78,8 +108,8 @@ func (af *ApplicationFilter) dnsSnapshotBudgetLocked(info capture.PacketInfo, li
 	return
 }
 
-func (h *Hunter) DNSPacketSnapshotBudget(info capture.PacketInfo, limit int) (int, error) {
-	af := h.applicationFilter
+func (p *DNSPacketSelectionProvider) DNSPacketSnapshotBudget(info capture.PacketInfo, limit int) (int, error) {
+	af := p.filter
 	if af == nil || info.Packet == nil {
 		return 0, errDNSSelectionScope
 	}
@@ -89,8 +119,8 @@ func (h *Hunter) DNSPacketSnapshotBudget(info capture.PacketInfo, limit int) (in
 	return n, err
 }
 
-func (h *Hunter) SnapshotDNSPacket(info capture.PacketInfo, limit int) (dnscapture.PacketSelectionSnapshot, error) {
-	af := h.applicationFilter
+func (p *DNSPacketSelectionProvider) SnapshotDNSPacket(info capture.PacketInfo, limit int) (dnscapture.PacketSelectionSnapshot, error) {
+	af := p.filter
 	if af == nil || info.Packet == nil {
 		return nil, errDNSSelectionScope
 	}
@@ -100,7 +130,7 @@ func (h *Hunter) SnapshotDNSPacket(info capture.PacketInfo, limit int) (dnscaptu
 	if err != nil {
 		return nil, err
 	}
-	s := &dnsSelectionSnapshot{owner: af, bytes: n, candidates: make([]dnsSelectionCandidate, 0, nc), direct: make([]dnsSelectionIdentity, 0, nd)}
+	s := &dnsSelectionSnapshot{owner: af, local: p.local, bytes: n, candidates: make([]dnsSelectionCandidate, 0, nc), direct: make([]dnsSelectionIdentity, 0, nd)}
 	if af.allowsUnfilteredLocked() {
 		s.unfiltered = af.unfilteredSelectionFingerprint
 	}
@@ -123,7 +153,7 @@ func (h *Hunter) SnapshotDNSPacket(info capture.PacketInfo, limit int) (dnscaptu
 
 func (s *dnsSelectionSnapshot) Intersect(other dnscapture.PacketSelectionSnapshot, limit int) (dnscapture.PacketSelectionSnapshot, error) {
 	next, ok := other.(*dnsSelectionSnapshot)
-	if !ok || s == nil || next == nil || s.owner != next.owner {
+	if !ok || s == nil || next == nil || s.owner != next.owner || s.local != next.local {
 		return nil, errDNSSelectionScope
 	}
 	total, count := 0, 0
@@ -155,7 +185,7 @@ func (s *dnsSelectionSnapshot) Intersect(other dnscapture.PacketSelectionSnapsho
 	}) {
 		return nil, errDNSSelectionLimit
 	}
-	r := &dnsSelectionSnapshot{owner: s.owner, bytes: total, candidates: make([]dnsSelectionCandidate, 0, count)}
+	r := &dnsSelectionSnapshot{owner: s.owner, local: s.local, bytes: total, candidates: make([]dnsSelectionCandidate, 0, count)}
 	if s.unfiltered == next.unfiltered {
 		r.unfiltered = s.unfiltered
 	}
@@ -168,9 +198,11 @@ func (s *dnsSelectionSnapshot) Intersect(other dnscapture.PacketSelectionSnapsho
 }
 
 type dnsMessageProof struct {
-	owner  *ApplicationFilter
-	tokens capturepolicy.FilterSelectionProof
-	bytes  int
+	owner        *ApplicationFilter
+	local        *dnsLocalSelection
+	localMatched bool
+	tokens       capturepolicy.FilterSelectionProof
+	bytes        int
 }
 
 func (p *dnsMessageProof) Bytes() int {
@@ -195,16 +227,16 @@ func dnsProofBudget(s *dnsSelectionSnapshot, limit int) (int, error) {
 	}
 	return total, nil
 }
-func (h *Hunter) DNSMessageProofBudget(snapshot dnscapture.PacketSelectionSnapshot, limit int) (int, error) {
+func (p *DNSPacketSelectionProvider) DNSMessageProofBudget(snapshot dnscapture.PacketSelectionSnapshot, limit int) (int, error) {
 	s, ok := snapshot.(*dnsSelectionSnapshot)
-	if !ok || s == nil || s.owner != h.applicationFilter {
+	if !ok || s == nil || s.owner != p.filter || s.local != p.local {
 		return 0, errDNSSelectionScope
 	}
 	return dnsProofBudget(s, limit)
 }
-func (h *Hunter) SelectDNSMessage(snapshot dnscapture.PacketSelectionSnapshot, message dnscapture.PacketMessage, limit int) (dnscapture.PacketMessageProof, error) {
+func (p *DNSPacketSelectionProvider) SelectDNSMessage(snapshot dnscapture.PacketSelectionSnapshot, message dnscapture.PacketMessage, limit int) (dnscapture.PacketMessageProof, error) {
 	s, ok := snapshot.(*dnsSelectionSnapshot)
-	if !ok || s == nil || s.owner != h.applicationFilter {
+	if !ok || s == nil || s.owner != p.filter || s.local != p.local {
 		return nil, errDNSSelectionScope
 	}
 	budget, err := dnsProofBudget(s, limit)
@@ -214,8 +246,17 @@ func (h *Hunter) SelectDNSMessage(snapshot dnscapture.PacketSelectionSnapshot, m
 	if !dnscapture.ValidateWire(message.Wire) {
 		return nil, nil
 	}
-	if h.dnsProcessor != nil {
-		h.dnsProcessor.AnalyzeMetadata(message.Metadata, message.CaptureInfo.Timestamp, message.TimestampKnown)
+	if p.observe != nil {
+		p.observe(message)
+	}
+	localMatched := p.local == nil
+	if p.local != nil {
+		dnscapture.VisitSelectionNames(message.Wire, func(domain string) {
+			localMatched = localMatched || filtering.MatchAnyDomainGlob(p.local.domains, domain)
+		})
+		if !localMatched {
+			return nil, nil
+		}
 	}
 	af := s.owner
 	af.mu.RLock()
@@ -238,38 +279,43 @@ func (h *Hunter) SelectDNSMessage(snapshot dnscapture.PacketSelectionSnapshot, m
 		}
 	}
 	unfiltered := s.unfiltered != ([32]byte{}) && af.allowsUnfilteredLocked() && af.unfilteredSelectionFingerprint == s.unfiltered
-	if count == 0 && !unfiltered {
+	if count == 0 && !unfiltered && p.local == nil {
 		return nil, nil
 	}
 	capacity := count
 	if unfiltered {
 		capacity++
 	}
-	p := &dnsMessageProof{owner: af, bytes: budget, tokens: make(capturepolicy.FilterSelectionProof, capacity)}
+	proof := &dnsMessageProof{owner: af, local: p.local, localMatched: localMatched, bytes: budget, tokens: make(capturepolicy.FilterSelectionProof, capacity)}
 	for _, c := range s.candidates {
 		if matched(c) {
-			p.tokens[strings.Clone(c.id)] = c.lifetime
+			proof.tokens[strings.Clone(c.id)] = c.lifetime
 		}
 	}
 	if unfiltered {
-		p.tokens[unfilteredSelection] = s.unfiltered
+		proof.tokens[unfilteredSelection] = s.unfiltered
 	}
-	return p, nil
+	return proof, nil
 }
 
-func (h *Hunter) DNSOriginalOwnersBudget(snapshot dnscapture.PacketSelectionSnapshot, ownerCount, limit int) (int, error) {
+const dnsGroupedSelectionBytes = int(unsafe.Sizeof(httpPacketSelection{})) + int(unsafe.Sizeof((*DNSPacketSelectionProvider)(nil))) + int(unsafe.Sizeof(dnscapture.PacketSelectedContribution{})) + int(unsafe.Sizeof((func(capture.PacketInfo, *data.PacketMetadata, func() bool, func()) error)(nil)))
+
+func (p *DNSPacketSelectionProvider) DNSOriginalOwnersBudget(snapshot dnscapture.PacketSelectionSnapshot, ownerCount, limit int) (int, error) {
 	s, ok := snapshot.(*dnsSelectionSnapshot)
-	if !ok || s == nil || s.owner != h.applicationFilter {
+	if !ok || s == nil || s.owner != p.filter || s.local != p.local {
 		return 0, errDNSSelectionScope
 	}
-	total, err := httpGroupedBaseBudget(ownerCount, limit)
-	if err != nil {
+	total, err := packetGroupedBaseBudget(ownerCount, limit, dnsGroupedSelectionBytes)
+	if err != nil || !dnsCharge(&total, limit, int(unsafe.Sizeof(DNSPacketSelectionProvider{}))) {
 		return 0, errDNSSelectionLimit
 	}
 	for _, c := range s.direct {
 		if !dnsCharge(&total, limit, int(unsafe.Sizeof(c)), len(c.id)) {
 			return 0, errDNSSelectionLimit
 		}
+	}
+	if s.unfiltered != ([32]byte{}) && !dnsCharge(&total, limit, int(unsafe.Sizeof(dnsSelectionIdentity{})), len(unfilteredSelection)) {
+		return 0, errDNSSelectionLimit
 	}
 	perOwner := 0
 	for _, c := range s.candidates {
@@ -288,12 +334,15 @@ func (h *Hunter) DNSOriginalOwnersBudget(snapshot dnscapture.PacketSelectionSnap
 	}
 	return total, nil
 }
-func (h *Hunter) SelectDNSOriginalOwners(snapshot dnscapture.PacketSelectionSnapshot, owners []dnscapture.PacketMessageProof, limit int) (dnscapture.PacketSelectedContribution, error) {
-	s, ok := snapshot.(*dnsSelectionSnapshot)
-	if !ok || s == nil || s.owner != h.applicationFilter {
+func (p *DNSPacketSelectionProvider) SelectDNSOriginalOwners(snapshot dnscapture.PacketSelectionSnapshot, owners []dnscapture.PacketMessageProof, limit int) (dnscapture.PacketSelectedContribution, error) {
+	if p.publish == nil {
 		return dnscapture.PacketSelectedContribution{}, errDNSSelectionScope
 	}
-	n, err := h.DNSOriginalOwnersBudget(snapshot, len(owners), limit)
+	s, ok := snapshot.(*dnsSelectionSnapshot)
+	if !ok || s == nil || s.owner != p.filter || s.local != p.local {
+		return dnscapture.PacketSelectedContribution{}, errDNSSelectionScope
+	}
+	n, err := p.DNSOriginalOwnersBudget(snapshot, len(owners), limit)
 	if err != nil {
 		return dnscapture.PacketSelectedContribution{}, err
 	}
@@ -302,37 +351,85 @@ func (h *Hunter) SelectDNSOriginalOwners(snapshot dnscapture.PacketSelectionSnap
 		if owner == nil {
 			continue
 		}
-		p, ok := owner.(*dnsMessageProof)
-		if !ok || p == nil || p.owner != s.owner {
+		proof, ok := owner.(*dnsMessageProof)
+		if !ok || proof == nil || proof.owner != s.owner || proof.local != s.local {
 			return dnscapture.PacketSelectedContribution{}, errDNSSelectionScope
 		}
 	}
-	af := s.owner
-	selection := httpPacketSelection{direct: make(capturepolicy.FilterSelectionProof, len(s.direct)), owners: make([]capturepolicy.FilterSelectionProof, len(owners)), unfiltered: s.unfiltered}
-	for _, c := range s.direct {
-		selection.direct[strings.Clone(c.id)] = c.lifetime
-	}
-	for i, owner := range owners {
-		if owner == nil {
-			continue
+	if p.local != nil {
+		if len(owners) == 0 {
+			return dnscapture.PacketSelectedContribution{}, nil
 		}
-		p := owner.(*dnsMessageProof)
-		proof := make(capturepolicy.FilterSelectionProof)
-		for _, c := range s.candidates {
-			if token, present := p.tokens[c.id]; present && token == c.lifetime {
-				proof[strings.Clone(c.id)] = token
+		for _, owner := range owners {
+			if owner == nil || !owner.(*dnsMessageProof).localMatched {
+				return dnscapture.PacketSelectedContribution{}, nil
 			}
 		}
-		if token, present := p.tokens[unfilteredSelection]; present && token == s.unfiltered && token != ([32]byte{}) {
-			proof[unfilteredSelection] = token
-		}
-		selection.owners[i] = proof
 	}
-	if matched, _, _ := af.currentHTTPPacketSelection(selection); !matched {
+	af := s.owner
+	af.mu.RLock()
+	current := func(id string, token [32]byte) bool {
+		return token != ([32]byte{}) && af.selectionFingerprints[id] == token
+	}
+	unfiltered := s.unfiltered != ([32]byte{}) && af.allowsUnfilteredLocked() && af.unfilteredSelectionFingerprint == s.unfiltered
+	directCount := 0
+	for _, c := range s.direct {
+		if current(c.id, c.lifetime) {
+			directCount++
+		}
+	}
+	visitOwner := func(owner dnscapture.PacketMessageProof, visit func(dnsSelectionIdentity)) int {
+		if owner == nil {
+			return 0
+		}
+		proof := owner.(*dnsMessageProof)
+		count := 0
+		for _, c := range s.candidates {
+			if token, present := proof.tokens[c.id]; present && token == c.lifetime && current(c.id, token) {
+				count++
+				if visit != nil {
+					visit(c.dnsSelectionIdentity)
+				}
+			}
+		}
+		if token, present := proof.tokens[unfilteredSelection]; present && token == s.unfiltered && unfiltered {
+			count++
+			if visit != nil {
+				visit(dnsSelectionIdentity{id: unfilteredSelection, lifetime: token})
+			}
+		}
+		return count
+	}
+	allOwners := len(owners) != 0
+	for _, owner := range owners {
+		allOwners = visitOwner(owner, nil) != 0 && allOwners
+	}
+	if directCount == 0 && !unfiltered && !allOwners {
+		af.mu.RUnlock()
 		return dnscapture.PacketSelectedContribution{}, nil
 	}
+	// Construct owned evidence only after a positive, current all-owner check.
+	selection := httpPacketSelection{direct: make(capturepolicy.FilterSelectionProof, directCount), owners: make([]capturepolicy.FilterSelectionProof, len(owners))}
+	if unfiltered {
+		selection.unfiltered = s.unfiltered
+	}
+	for _, candidate := range s.direct {
+		if current(candidate.id, candidate.lifetime) {
+			selection.direct[strings.Clone(candidate.id)] = candidate.lifetime
+		}
+	}
+	for i, owner := range owners {
+		count := visitOwner(owner, nil)
+		if count == 0 {
+			continue
+		}
+		proof := make(capturepolicy.FilterSelectionProof, count)
+		visitOwner(owner, func(candidate dnsSelectionIdentity) { proof[strings.Clone(candidate.id)] = candidate.lifetime })
+		selection.owners[i] = proof
+	}
+	af.mu.RUnlock()
 	return dnscapture.PacketSelectedContribution{Bytes: n, ForwardRetained: func(info capture.PacketInfo, metadata *data.PacketMetadata, guard func() bool, release func()) error {
-		err := h.forwardRetainedPacket(info, metadata, func(e *pipeline.PacketEnvelope) bool {
+		err := p.publish(info, metadata, func(e *pipeline.PacketEnvelope) bool {
 			if guard != nil && !guard() {
 				return false
 			}
@@ -360,21 +457,14 @@ func (h *Hunter) SelectDNSOriginalOwners(snapshot dnscapture.PacketSelectionSnap
 			}
 			return true
 		}, release)
-		if errors.Is(err, forwarding.ErrCaptureProvenance) {
-			return errors.Join(dnscapture.ErrPacketSelectionRejected, err)
-		}
-		if err == nil && h.statsCollector != nil {
-			h.statsCollector.IncrementMatched()
-		}
 		return err
 	}}, nil
 }
 
-func (h *Hunter) RecordDNSLoss(_ string, packets uint64) {
-	if h.statsCollector != nil {
-		h.statsCollector.IncrementAnalysisLoss(1)
-		h.statsCollector.IncrementQueueLoss(packets)
+func (p *DNSPacketSelectionProvider) RecordDNSLoss(reason string, packets uint64) {
+	if p.report != nil {
+		p.report(reason, packets)
 	}
 }
 
-var _ dnscapture.PacketSelectionProvider = (*Hunter)(nil)
+var _ dnscapture.PacketSelectionProvider = (*DNSPacketSelectionProvider)(nil)

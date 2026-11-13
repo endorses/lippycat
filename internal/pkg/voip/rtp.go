@@ -22,6 +22,16 @@ func (tracker *CallTracker) ExtractPortFromSDP(sdpBody string, callID string) {
 	parsed := sharedsip.ParseSDPResult(sdpBody, tracker.config.MaxEndpointsPerCall)
 	tracker.sdpParseCounters.Observe(parsed)
 	endpoints := legacySDPEndpointKeys(sdpBody, parsed, tracker.config.MaxEndpointsPerCall)
+	tracker.mu.RLock()
+	call := tracker.callMap[callID]
+	scope := ""
+	if call != nil {
+		scope = call.CorrelationKey
+	}
+	tracker.mu.RUnlock()
+	for i, endpoint := range endpoints {
+		endpoints[i] = hunterEndpointKey(endpoint, scope)
+	}
 
 	if len(endpoints) == 0 {
 		return
@@ -32,8 +42,7 @@ func (tracker *CallTracker) ExtractPortFromSDP(sdpBody string, callID string) {
 		tracker.registerEndpoint(endpoint, callID)
 		if len(tracker.registry.CallIDsForEndpoint(endpoint)) > 0 {
 			logger.Debug("Registered RTP endpoint mapping",
-				"endpoint", endpoint,
-				"call_id", SanitizeCallIDForLogging(callID),
+				"endpoint_count", len(endpoints),
 				"total_calls_on_port", len(tracker.registry.CallIDsForEndpoint(endpoint)))
 		}
 	}
@@ -128,6 +137,9 @@ func (tracker *CallTracker) GetCallIDForPacket(packet gopacket.Packet) string {
 // ResolveMediaPacket attributes media only from exact IP:port endpoints. It
 // deliberately excludes the legacy port-only diagnostic fallback.
 func (tracker *CallTracker) ResolveMediaPacket(packet gopacket.Packet) callregistry.MediaResolution {
+	return tracker.ResolveMediaPacketScoped(packet, "")
+}
+func (tracker *CallTracker) ResolveMediaPacketScoped(packet gopacket.Packet, scope string) callregistry.MediaResolution {
 	tracker.ExpireObservationCurrent()
 	network := packet.NetworkLayer()
 	udpLayer := packet.Layer(layers.LayerTypeUDP)
@@ -137,9 +149,9 @@ func (tracker *CallTracker) ResolveMediaPacket(packet gopacket.Packet) callregis
 	udp := udpLayer.(*layers.UDP)
 	source := net.JoinHostPort(network.NetworkFlow().Src().String(), strconv.Itoa(int(udp.SrcPort)))
 	destination := net.JoinHostPort(network.NetworkFlow().Dst().String(), strconv.Itoa(int(udp.DstPort)))
-	resolution := tracker.registry.ResolveMediaEndpoints(source, destination)
+	resolution := tracker.registry.ResolveMediaEndpoints(hunterEndpointKey(source, scope), hunterEndpointKey(destination, scope))
 	if resolution.Status == callregistry.MediaResolved {
-		if !tracker.touchCall(resolution.CallID) {
+		if !tracker.touchCall(mediaResolutionKey(resolution)) {
 			return callregistry.MediaResolution{Status: callregistry.MediaUnresolved}
 		}
 	}
@@ -203,7 +215,6 @@ func (tracker *CallTracker) CleanupPortMappings(callID string) {
 
 	if len(removed) > 0 {
 		logger.Debug("Cleaned up RTP port mappings for ended call",
-			"call_id", SanitizeCallIDForLogging(callID),
 			"removed_endpoints", len(removed))
 	}
 }

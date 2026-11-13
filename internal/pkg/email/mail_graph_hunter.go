@@ -214,6 +214,12 @@ func (h *EmailHunterHandler) forwardGraphOriginal(session *MailBufferSession, le
 		m := owners[0].Metadata
 		metadata = &data.PacketMetadata{Email: &data.EmailMetadata{MailFrom: m.MailFrom, RcptTo: append([]string(nil), m.RcptTo...), Subject: m.Subject, MessageId: m.MessageID, ContentType: m.ContentType, BodyPreview: m.BodyPreview, BodySize: int32(m.BodySize), BodyTruncated: m.BodyTruncated}}
 	}
+	if h.protocol != "" {
+		if metadata == nil {
+			metadata = &data.PacketMetadata{}
+		}
+		metadata.Protocol = h.protocol
+	}
 	if err := selected.ForwardRetained(info, metadata, localCurrent, reservation.Release); err != nil {
 		h.forwardErrors.Add(1)
 		logger.Error("Failed to forward SMTP original", "error", err)

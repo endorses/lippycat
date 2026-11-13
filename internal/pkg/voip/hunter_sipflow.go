@@ -85,7 +85,7 @@ func (s *hunterSelectionStore) SelectionRetentionCost(callID string) (sipflow.Re
 	if _, exists := s.selected[callID]; exists {
 		return sipflow.RetentionCost{}, nil
 	}
-	return sipflow.RetentionCost{Payload: uint64(len(callID)), Metadata: uint64(2*unsafe.Sizeof("") + unsafe.Sizeof((*sipretention.Lease)(nil)))}, nil
+	return sipflow.RetentionCost{Metadata: uint64(len(callID)) + uint64(2*unsafe.Sizeof("")+unsafe.Sizeof((*sipretention.Lease)(nil)))}, nil
 }
 
 func (s *hunterSelectionStore) MarkSelectedRetained(callID string, lease *sipretention.Lease) error {
@@ -101,8 +101,8 @@ func (s *hunterSelectionStore) MarkSelectedRetained(callID string, lease *sipret
 	if err != nil {
 		return err
 	}
-	payload, metadata := retained.Costs()
-	if payload < uint64(len(callID)) || metadata < uint64(2*unsafe.Sizeof("")+unsafe.Sizeof((*sipretention.Lease)(nil))) {
+	_, metadata := retained.Costs()
+	if metadata < uint64(len(callID))+uint64(2*unsafe.Sizeof("")+unsafe.Sizeof((*sipretention.Lease)(nil))) {
 		retained.Release()
 		return sipflow.ErrRetainedInput
 	}
@@ -308,6 +308,7 @@ func newHunterPolicySIPOrchestratorWithContext(ctx context.Context, forwarder Pa
 	}
 	orchestrator, err := sipflow.New(sipflow.Config{
 		SelectionStore:  store,
+		SelectionKey:    hunterSISelectionKey,
 		SelectionPolicy: policy,
 		Completion:      hunterDialogCompletionPolicy{},
 	})

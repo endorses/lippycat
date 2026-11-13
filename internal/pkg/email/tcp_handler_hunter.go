@@ -36,6 +36,7 @@ type EmailLossReporter interface {
 // EmailHunterHandler filters complete immutable SMTP transaction snapshots.
 // Packet ownership belongs to its store, never to a tuple-indexed metadata map.
 type EmailHunterHandler struct {
+	protocol          string
 	forwarder         EmailPacketForwarder
 	filterMu          sync.RWMutex
 	contentFilter     *ContentFilter

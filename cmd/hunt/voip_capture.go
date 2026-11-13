@@ -12,6 +12,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
 
 	"github.com/endorses/lippycat/internal/pkg/logger"
+	"github.com/endorses/lippycat/internal/pkg/observationscope"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/voip"
 )
@@ -45,7 +46,13 @@ func newHunterVoIPCaptureOwner(parent context.Context, tracker *voip.CallTracker
 	config = voip.WithSIPRetention(config)
 	ctx, cancel := context.WithCancel(parent)
 	tcp := voip.NewHunterForwardHandlerWithContext(ctx, tracker, forwarder, buffer)
-	factory := voip.NewReplaySipStreamFactoryWithConfig(ctx, tcp, config, tracker.IsCallActive)
+	factory := voip.NewReplaySipStreamFactoryWithScopedCallActive(ctx, tcp, config, func(rawID string, scope observationscope.Scope) bool {
+		if scope.InputFile() == "" {
+			return tracker.IsCallActive(rawID)
+		}
+		key, err := observationscope.FileCorrelationKey(scope)
+		return err == nil && tracker.IsCallActiveScoped(rawID, key)
+	})
 	assembler := pipeline.NewReassemblyEngine(factory, pipeline.DefaultReassemblyConfig())
 	processor := voip.NewVoIPPacketProcessorWithContext(ctx, tracker, forwarder, buffer)
 	processor.SetTCPHandler(tcp)

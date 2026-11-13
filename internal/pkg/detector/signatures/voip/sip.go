@@ -126,7 +126,7 @@ func (s *SIPSignature) Detect(ctx *signatures.DetectionContext) *signatures.Dete
 		// has no SIP payload but belongs to the same SIP signalling path.
 		if ctx.Transport == "TCP" && ctx.Packet != nil {
 			if tcp, ok := ctx.Packet.TransportLayer().(*layers.TCP); ok && (tcp.RST || tcp.FIN) {
-				if s.isKnownSIPIPPair(ctx.SrcIP, ctx.DstIP) && hasDSCPEF(ctx.Packet) {
+				if s.isKnownSIPIPPairScoped(ctx.CorrelationNamespace, ctx.SrcIP, ctx.DstIP) && hasDSCPEF(ctx.Packet) {
 					return &signatures.DetectionResult{
 						Protocol:    "SIP",
 						Confidence:  signatures.ConfidenceLow,
@@ -221,7 +221,7 @@ func (s *SIPSignature) Detect(ctx *signatures.DetectionContext) *signatures.Dete
 	metadata["matched_method"] = matchedMethod
 
 	// Record this IP pair as a known SIP endpoint pair for future TCP teardown correlation.
-	s.recordSIPIPPair(ctx.SrcIP, ctx.DstIP)
+	s.recordSIPIPPairScoped(ctx.CorrelationNamespace, ctx.SrcIP, ctx.DstIP)
 
 	return &signatures.DetectionResult{
 		Protocol:    "SIP",
@@ -242,7 +242,11 @@ func normalizeSIPIPPair(ip1, ip2 string) string {
 // recordSIPIPPair stores or refreshes a known pair. Taking time under the lock
 // keeps observation order consistent with the eviction list across goroutines.
 func (s *SIPSignature) recordSIPIPPair(srcIP, dstIP string) {
-	key := normalizeSIPIPPair(srcIP, dstIP)
+	s.recordSIPIPPairScoped("", srcIP, dstIP)
+}
+
+func (s *SIPSignature) recordSIPIPPairScoped(namespace, srcIP, dstIP string) {
+	key := signatures.ScopedLookupKey(namespace, normalizeSIPIPPair(srcIP, dstIP))
 	s.sipIPPairMu.Lock()
 	defer s.sipIPPairMu.Unlock()
 	now := s.clock.Now()
@@ -274,7 +278,11 @@ func (s *SIPSignature) recordSIPIPPair(srcIP, dstIP string) {
 
 // isKnownSIPIPPair checks TTL without refreshing the last SIP observation.
 func (s *SIPSignature) isKnownSIPIPPair(srcIP, dstIP string) bool {
-	key := normalizeSIPIPPair(srcIP, dstIP)
+	return s.isKnownSIPIPPairScoped("", srcIP, dstIP)
+}
+
+func (s *SIPSignature) isKnownSIPIPPairScoped(namespace, srcIP, dstIP string) bool {
+	key := signatures.ScopedLookupKey(namespace, normalizeSIPIPPair(srcIP, dstIP))
 	s.sipIPPairMu.Lock()
 	defer s.sipIPPairMu.Unlock()
 	element, ok := s.knownSIPIPPairs[key]

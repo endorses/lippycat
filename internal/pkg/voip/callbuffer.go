@@ -44,6 +44,7 @@ type BufferedSIPPacket struct {
 
 // CallMetadata contains extracted SIP header information
 type CallMetadata struct {
+	CorrelationKey    string `json:"-"`
 	From              string
 	To                string
 	FromTag           string // SIP From tag parameter (for dialog correlation)

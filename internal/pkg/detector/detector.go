@@ -13,6 +13,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
 	"github.com/endorses/lippycat/internal/pkg/detector/signatures"
 	"github.com/endorses/lippycat/internal/pkg/logger"
+	"github.com/endorses/lippycat/internal/pkg/observationscope"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 	"github.com/spf13/viper"
@@ -297,6 +298,25 @@ func (d *Detector) Detect(packet gopacket.Packet) *signatures.DetectionResult {
 	return d.detect(packet)
 }
 
+// DetectScoped isolates native file classifications within the same configured
+// flow, cache and SIP-pair limits and observation clock. Empty scope preserves
+// legacy detection; private scope keys never replace the displayed tuple hash.
+func (d *Detector) DetectScoped(scope observationscope.Scope, packet gopacket.Packet) (*signatures.DetectionResult, error) {
+	if !scope.Available() {
+		return d.Detect(packet), nil
+	}
+	namespace, err := observationscope.FileStreamKey(scope)
+	if err != nil {
+		return nil, err
+	}
+	if d.clock.Replay() {
+		d.observationMu.Lock()
+		defer d.observationMu.Unlock()
+	}
+	d.observePacket(packet)
+	return d.detectInNamespace(packet, namespace), nil
+}
+
 // DetectObserved uses supplied progress without deriving it from packet time.
 func (d *Detector) DetectObserved(at time.Time, known bool, packet gopacket.Packet) *signatures.DetectionResult {
 	if d.clock.Replay() {
@@ -320,14 +340,18 @@ func (d *Detector) DetectObserved(at time.Time, known bool, packet gopacket.Pack
 // detect uses an already selected observation timeline. Scoped callers must not
 // let a packet's effective timestamp advance an independently supplied clock.
 func (d *Detector) detect(packet gopacket.Packet) *signatures.DetectionResult {
+	return d.detectInNamespace(packet, "")
+}
+
+func (d *Detector) detectInNamespace(packet gopacket.Packet, namespace string) *signatures.DetectionResult {
 	if result := detectRADIUS(packet); result != nil {
 		return result
 	}
-	ctx := d.buildContext(packet)
+	ctx := d.buildContextInNamespace(packet, namespace)
 
 	// Check cache only for flow/session protocols, not for single-packet protocols
 	// This optimization skips cache for DNS, HTTP GET, etc.
-	if cached := d.cache.Get(ctx.FlowID); cached != nil {
+	if cached := d.cache.Get(ctx.LookupKey); cached != nil {
 		// Only use cache if it was explicitly requested for this protocol
 		if cached.CacheStrategy != signatures.CacheNever {
 			return cached
@@ -376,7 +400,7 @@ func (d *Detector) cacheAndUpdateFlow(ctx *signatures.DetectionContext, result *
 	// Only cache based on strategy
 	switch result.CacheStrategy {
 	case signatures.CacheFlow, signatures.CacheSession:
-		d.cache.Set(ctx.FlowID, result)
+		d.cache.Set(ctx.LookupKey, result)
 	}
 
 	// Update flow context
@@ -457,6 +481,10 @@ func (d *Detector) BuildContext(packet gopacket.Packet) *signatures.DetectionCon
 }
 
 func (d *Detector) buildContext(packet gopacket.Packet) *signatures.DetectionContext {
+	return d.buildContextInNamespace(packet, "")
+}
+
+func (d *Detector) buildContextInNamespace(packet gopacket.Packet, namespace string) *signatures.DetectionContext {
 	ctx := &signatures.DetectionContext{
 		Packet:    packet,
 		Transport: "unknown",
@@ -561,8 +589,10 @@ func (d *Detector) buildContext(packet gopacket.Packet) *signatures.DetectionCon
 	// Generate flow ID
 	ctx.FlowID = generateFlowID(ctx.SrcIP, ctx.DstIP, ctx.SrcPort, ctx.DstPort, ctx.Transport)
 
-	// Get or create flow context
-	ctx.Flow = d.flows.GetOrCreate(ctx.FlowID)
+	// Private lookup identity never changes the original displayed tuple hash.
+	ctx.CorrelationNamespace = namespace
+	ctx.LookupKey = signatures.ScopedLookupKey(namespace, ctx.FlowID)
+	ctx.Flow = d.flows.getOrCreateScoped(ctx.LookupKey, ctx.FlowID)
 
 	return ctx
 }

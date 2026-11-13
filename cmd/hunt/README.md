@@ -523,9 +523,11 @@ lc hunt dns --no-filter-policy allow \
 
 ### `lc hunt email` - Email Hunter Mode
 
-Email hunter mode selects complete plaintext SMTP transactions and forwards their retained original packets to the processor. The default SMTP ports are `25,587`.
+Email hunter mode selects complete plaintext SMTP transactions or POP3 retrievals and forwards their retained original packets to the processor. SMTP remains the default mode with ports `25,587`.
 
 Remote email-address selectors match the completed SMTP envelope sender and every recipient; subject selectors match the unfolded Subject header. Remote email and per-packet IP matches combine with OR, and local content filters must also match. The default empty-policy behavior is deny; `--no-filter-policy allow` permits an explicitly empty remote policy. Rules added or re-added after a contribution was captured cannot select its historical bytes. Selection is checked again at producer admission and batch sealing.
+
+POP3 packet mode (`--protocol pop3`, default port `110`) selects completed `RETR` and `TOP` responses. Address selectors use a valid single `Sender` address, otherwise a single `From` address, and every valid `To`, `Cc` and `Bcc` recipient; subject selectors use the unfolded Subject header. Original command and response packets share the existing mail ownership and selection limits. Incomplete or refused retrievals cannot supply message-field matches. Successful `STLS` ends plaintext interpretation in both directions. POP3 event mode, implicit TLS port `995`, IMAP and `all` remain unsupported and fail startup.
 
 Reliable SMTP packet forwarding preserves pending transactions across ordinary selector updates when capture restrictions stay unchanged. Retained originals still need an uninterrupted matching rule; removing and re-adding a rule cannot authorize its earlier bytes. BPF branch order and duplicate branches remain significant to capture-policy comparison. Changes to capture restrictions or signed capture authority retain the capture-generation boundary. Event forwarding and mixed learned/RADIUS capture retain their existing policy boundaries.
 
@@ -551,12 +553,13 @@ SMTP body previews preserve leading, consecutive and trailing empty body lines a
 
 With `LOG_LEVEL=DEBUG`, native SMTP writes a local `SMTP buffer stats` record on each 30-second cleanup tick and once after shutdown cleanup. The `phase` field is `periodic` or `shutdown`; `buffer_stats` includes pending and shared ownership counts, retained-byte gauges and cumulative fixed first-abort categories. Shutdown snapshots may retain bytes while an external lease or callback still owns state. Records contain no paths, subjects, addresses or arbitrary reason labels.
 
-Explicit `imap`, `pop3` and `all` modes, IMAP/POP3 port options, mailbox/command filters and implicit TLS ports fail startup until those hunter paths are implemented. STARTTLS ciphertext is unavailable for plaintext content filtering.
+Explicit `imap` and `all` modes, IMAP port options, mailbox/command filters and implicit TLS ports fail startup. SMTP STARTTLS and POP3 STLS ciphertext are unavailable for plaintext content filtering. POP3 supports packet forwarding; its event mode is rejected before startup.
 
 **Email-Specific Flags:**
 
-- `--protocol` - `smtp` (default); other modes are currently unsupported
+- `--protocol` - `smtp` (default) or `pop3` for plaintext packet forwarding
 - `--smtp-port` - Distinct decimal SMTP ports (default: `25,587`)
+- `--pop3-port` - Distinct decimal POP3 ports (default: `110`); requires `--protocol pop3`
 - `--sender`, `--recipient`, `--subject` - Local glob patterns
 - `--keywords` - Subject/body keywords; body matching requires explicit `--capture-body`
 - `--capture-body` - Enable bounded body previews (default: `false`)

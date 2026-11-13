@@ -868,7 +868,8 @@ Primary modules: [hunter protocol setup](../../cmd/hunt),
 
 ### SMTP, IMAP and POP3
 
-- [ ] Wire the declared SMTP/IMAP/POP3/all hunter modes to the appropriate analyzer and remote field extraction; reject a mode until its implementation is usable.
+- [x] Wire plaintext SMTP and POP3 hunter packet modes to bounded native analyzers and completed-message remote field selection; reject unavailable modes and output profiles before startup.
+- [ ] Complete IMAP and combined `all` hunter modes with bounded native analysis and remote field extraction; keep them explicitly refused until usable.
 - [x] Reject unsupported hunter IMAP/POP3/all modes and inactive mail options before startup side effects; default to plaintext SMTP on ports 25/587 and resolve its CLI/environment/YAML settings strictly.
 - [ ] Implement bidirectional SMTP transaction state: successful DATA response, dot unstuffing, folded headers, MAIL/RSET envelope reset, transaction correlation and STARTTLS opacity.
 - [x] Share bounded, capture-ordered SMTP control state across directional reader factories and scoped hunter generations; require captured DATA approval, decode dot transparency/folded headers and stop plaintext interpretation after successful STARTTLS.
@@ -11242,7 +11243,7 @@ checked and 116 open.
 
 ### Native replay file isolation compatibility decision
 
-Native tap SIP/RTP processing distinguishes physical file arguments,
+Native tap and hunter SIP/RTP processing distinguishes physical file arguments,
 PCAPNG sections and interfaces before TCP assembly, media association and
 selection. One pass clock and the existing bounded processor/registry owners
 remain shared; file children do not multiply configured call, endpoint or SIP
@@ -11273,7 +11274,7 @@ Endpoint association, delayed completion and selection-cache lookups carry that
 key and the exact registry lifetime. Public packet and call-status Call-IDs keep
 their original text, including strings resembling private keys.
 
-Every finite native pass now owns per-file call-analysis children, including a
+Every finite native tap pass now owns per-file call-analysis children, including a
 single pass. Children share their parent's replay clock and resource owners.
 Physical callback keys, central output keys and native cleanup agree, including
 identical physical facts routed through distinct configured domains. Finishing
@@ -11322,3 +11323,73 @@ dependencies or manual content changed, and the unrelated event-schema drafts
 remain untouched. The complete provenance, reliable file-output, recovery and
 qualification rows remain open; native file isolation alone does not finish
 them. Checklist accounting remains 213 checked and 116 open.
+
+Native hunter VoIP now uses physical file keys for TCP assembly, sticky SIP
+selection, call lifetimes, SDP endpoint ownership, pending analyses and media
+proofs. Callback, expiry and eviction paths remove the exact private owner while
+public SIP metadata and diagnostic Call-IDs retain their original text. UDP and
+reconstructed TCP share the same file context. Tracker, buffer, endpoint and
+cached-analysis namespace text uses the existing shared retention owners; native
+TCP connection and queued-page namespace backing is also charged before retention.
+No per-file tracker, worker pool or independent allowance is introduced.
+
+Application-filter protocol detection now separates native file flow caches and
+SIP promotion pairs under the existing single detector's limits and replay clock.
+Private lookup identities preserve physical argument, section, interface and
+packet-layer scope while public tuple FlowIDs stay unchanged. Cache state from
+TLS in one file cannot suppress SIP identity selection in another file. Fresh
+pass reset clears detection state without reviving selection or authorization.
+Live and unavailable legacy scope retain their existing behavior.
+
+### POP3 hunter packet-mode compatibility decision
+
+POP3 support requires the same bounded original-packet ownership and current
+selection checks as SMTP before its mode can be accepted. Its plaintext default
+is port `110`, with explicit custom plaintext ports allowed and implicit
+TLS port `995` refused. The existing default SMTP mode and ports `25,587` stay
+unchanged; explicit POP3 settings were previously unsupported. Strict selected
+CLI, canonical environment and YAML validation must precede runtime effects.
+
+Completed `RETR` and `TOP` messages can supply address and subject fields;
+incomplete, refused or encrypted content cannot satisfy those predicates.
+Successful `STLS` ends plaintext interpretation in both directions. Body preview
+remains opt-in and bounded. POP3 support initially applies to best-effort and
+reliable packet forwarding. Event mode remains explicitly refused until it has
+an implemented event contract; this change does not extend or reinterpret the
+SMTP event schema. IMAP and `all` remain explicitly unsupported hunter modes.
+
+POP3 packet mode is implemented through the shared mail original-ownership graph,
+selection proofs, aggregate session/byte limits and capture-owned clock. A native
+controller associates commands and replies in capture order, retains `RETR`/`TOP`
+contributors through multiline completion, and keeps AUTH challenge responses
+inside their command without retaining credential text. Successful `STLS` makes
+both directions opaque, including bytes following the reply in the same packet.
+Completed folded headers provide deterministic sender, recipient and subject
+fields; malformed authoritative sender headers cannot preserve an earlier
+fallback. Preview capture remains opt-in, bounded and reset per retrieval.
+
+Actual hunter tests cover grouped originals, removal/re-addition of selectors,
+AUTH and STLS, malformed-header order, `TOP 0`, every To/Cc/Bcc recipient, bounded
+native state and terminal backing release. Reliable mTLS custody tests cover
+completed and incomplete input, corrupt-source accepted-prefix delivery and two
+passes with distinct native owners and complete reservation release. New command
+contracts validate strict port/configuration precedence and refuse POP3 events
+before the debug listener. Ordinary and LI race selections pass three runs;
+the complete ordinary email race suite passes, as do complete ordinary and LI
+command, hunter, detector and VoIP race suites. The command-owner VoIP regression passes both UDP and TCP
+with reused Call-IDs/endpoints across physical file identities.
+
+The matching manual content is updated in English, German and Catalan. Network
+file-provenance negotiation, durable parser/output recovery, IMAP and combined
+mail modes remain separate open work. Checklist accounting is now 214 checked
+and 116 open after separating the implemented SMTP/POP3 packet modes from the
+remaining IMAP/`all` requirement.
+
+Final `make test`, `make build-matrix`, `make verify-no-li`, `make manual-check`
+and `make manual` pass against the integrated worktree. The existing overlay
+preserves the unrelated event-schema drafts; those files remain untouched.
+Supported ordinary and LI partitions compile and vet. CUDA link checks remain
+unavailable without the CUDA toolchain. All three manual editions build and
+preserve their shared code, links and heading contracts; the installed Gettext
+helper reports its existing mdBook version mismatch warning. No dependencies,
+wire signatures or durable-store formats change in this increment.

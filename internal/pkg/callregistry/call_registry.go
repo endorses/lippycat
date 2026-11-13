@@ -209,6 +209,12 @@ func (c *Core) UpsertKey(key string, call Call) bool {
 	return accepted
 }
 
+// UpsertKeyWithEviction preserves the private identity of a removed registry
+// entry so its owner can release the matching retained state.
+func (c *Core) UpsertKeyWithEviction(key string, call Call) (accepted bool, evictedKey string) {
+	return c.upsertKey(key, call)
+}
+
 func (c *Core) upsertKey(key string, call Call) (accepted bool, evictedID string) {
 	if key == "" || call.CallID == "" {
 		return false, ""

@@ -58,7 +58,15 @@ func TestStickySelectionRetainsOnlyClonedKeyUntilForgetOrClose(t *testing.T) {
 			require.True(t, store.Selected(id))
 			require.Equal(t, id, key())
 			require.True(t, unsafe.StringData(id) != unsafe.StringData(key()), "selection must not retain the parser's entire backing message")
-			require.EqualValues(t, len(id), owner.Snapshot().PayloadBytes)
+			cost, err := store.SelectionRetentionCost("another-key")
+			require.NoError(t, err)
+			if kind == "hunter" {
+				require.Zero(t, owner.Snapshot().PayloadBytes, "private identity bytes are metadata")
+				require.GreaterOrEqual(t, owner.Snapshot().MetadataBytes, uint64(len(id)))
+				require.Zero(t, cost.Payload)
+			} else {
+				require.EqualValues(t, len(id), owner.Snapshot().PayloadBytes)
+			}
 			before := owner.Snapshot()
 			reserveSelection(t, store, owner, id)
 			require.Equal(t, before.PayloadBytes, owner.Snapshot().PayloadBytes)

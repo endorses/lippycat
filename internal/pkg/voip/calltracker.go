@@ -40,6 +40,8 @@ type CallInfo struct {
 	keyRetention   *sipretention.Lease
 	stateRetention *sipretention.Lease
 	CallID         string
+	PrivateCallKey string `json:"-"`
+	CorrelationKey string `json:"-"`
 	State          string
 	Created        time.Time
 	LastUpdated    time.Time
@@ -64,23 +66,23 @@ type CallLifecycleObserver interface {
 type callOutputLifecycleAdapter struct{ output CallOutput }
 
 func (a callOutputLifecycleAdapter) OnCallStarted(call *CallInfo) error {
-	return a.output.OpenSession(call.CallID, call.LinkType)
+	return a.output.OpenSession(call.identityKey(), call.LinkType)
 }
 func (a callOutputLifecycleAdapter) OnCallEnded(call *CallInfo) error {
-	return a.output.CloseSession(call.CallID)
+	return a.output.CloseSession(call.identityKey())
 }
 
 func (c *CallInfo) writeSIP(packet gopacket.Packet) error {
 	if c.tracker == nil {
 		return ErrWriterNotInitialized
 	}
-	return c.tracker.writePacket(c.CallID, packet, PacketTypeSIP)
+	return c.tracker.writePacket(c.identityKey(), packet, PacketTypeSIP)
 }
 func (c *CallInfo) writeRTP(packet gopacket.Packet) error {
 	if c.tracker == nil {
 		return ErrWriterNotInitialized
 	}
-	return c.tracker.writePacket(c.CallID, packet, PacketTypeRTP)
+	return c.tracker.writePacket(c.identityKey(), packet, PacketTypeRTP)
 }
 
 // Close emits a lifecycle callback; CallInfo itself owns no resources.
@@ -88,7 +90,7 @@ func (c *CallInfo) Close() error {
 	if c.tracker == nil {
 		return nil
 	}
-	_, err := c.tracker.removeCall(c.CallID)
+	_, err := c.tracker.removeCall(c.identityKey())
 	return err
 }
 
@@ -181,7 +183,7 @@ func (ct *CallTracker) registerEndpointLocked(endpoint, callID string) bool {
 	}
 	if _, ok := ct.registry.Call(callID); !ok {
 		call := ct.callMap[callID]
-		ct.registry.Upsert(callregistry.Call{CallID: call.CallID, State: call.State, Created: call.Created, LastUpdated: call.LastUpdated})
+		ct.registry.UpsertKey(call.identityKey(), callregistry.Call{CallID: call.CallID, CorrelationKey: call.CorrelationKey, State: call.State, Created: call.Created, LastUpdated: call.LastUpdated})
 	}
 	if !ct.registry.TryAssociateEndpoint(callID, endpoint) {
 		return false
@@ -385,7 +387,7 @@ func (c *CallInfo) setCallInfoStateOwnedAt(newState string, owned *sipretention.
 	now := tracker.clock.Now()
 	tracker.mu.Lock()
 	now = tracker.clock.Now()
-	if tracker.callMap[c.CallID] != c || tracker.shuttingDown.Load() != 0 || tracker.callExpiredLocked(c, now) {
+	if tracker.callMap[c.identityKey()] != c || tracker.shuttingDown.Load() != 0 || tracker.callExpiredLocked(c, now) {
 		tracker.mu.Unlock()
 		owned.Release()
 		return false
@@ -395,7 +397,7 @@ func (c *CallInfo) setCallInfoStateOwnedAt(newState string, owned *sipretention.
 	c.State = newState
 	c.LastUpdated = physicalAt
 	c.retainedLast, c.retentionKnown = now, true
-	tracker.registry.Upsert(callregistry.Call{CallID: c.CallID, State: c.State, Created: c.Created, LastUpdated: c.LastUpdated})
+	tracker.registry.UpsertKey(c.identityKey(), callregistry.Call{CallID: c.CallID, CorrelationKey: c.CorrelationKey, State: c.State, Created: c.Created, LastUpdated: c.LastUpdated})
 	notifyEnded := false
 
 	// If this is a call termination message (BYE or CANCEL), set EndTime
@@ -428,23 +430,23 @@ func (ct *CallTracker) scheduleCallCompletion(call *CallInfo) {
 		gracePeriod = 5 * time.Second
 	}
 	ct.mu.Lock()
-	if ct.shuttingDown.Load() != 0 || ct.callMap[call.CallID] != call {
+	if ct.shuttingDown.Load() != 0 || ct.callMap[call.identityKey()] != call {
 		ct.mu.Unlock()
 		return
 	}
-	active, exists := ct.registry.Call(call.CallID)
+	active, exists := ct.registry.Call(call.identityKey())
 	ct.mu.Unlock()
-	if !exists || !ct.registry.NotifyCallCompleting(call.CallID, active.Lifetime) {
+	if !exists || !ct.registry.NotifyCallCompleting(call.identityKey(), active.Lifetime) {
 		return
 	}
 	// Completion observers may reenter shutdown or replace the call. Revalidate
 	// the owned pointer before installing a timer for the captured generation.
 	ct.mu.Lock()
-	if ct.shuttingDown.Load() != 0 || ct.callMap[call.CallID] != call {
+	if ct.shuttingDown.Load() != 0 || ct.callMap[call.identityKey()] != call {
 		ct.mu.Unlock()
 		return
 	}
-	if timer := ct.completionTimers[call.CallID]; timer != nil {
+	if timer := ct.completionTimers[call.identityKey()]; timer != nil {
 		timer.Stop()
 	}
 	call.completionDeadline, call.completionKnown = ct.clock.Now().Add(gracePeriod), true
@@ -452,8 +454,8 @@ func (ct *CallTracker) scheduleCallCompletion(call *CallInfo) {
 		ct.mu.Unlock()
 		return
 	}
-	ct.completionTimers[call.CallID] = time.AfterFunc(gracePeriod, func() {
-		found, err := ct.removeCallIf(call.CallID, call)
+	ct.completionTimers[call.identityKey()] = time.AfterFunc(gracePeriod, func() {
+		found, err := ct.removeCallIf(call.identityKey(), call)
 		if err != nil {
 			logger.Error("Failed to complete call lifecycle", "call_id", SanitizeCallIDForLogging(call.CallID), "error", err)
 		} else if found {
@@ -519,6 +521,11 @@ func (tracker *CallTracker) GetOrCreateCallChecked(callID string, linkType layer
 }
 
 func (tracker *CallTracker) GetOrCreateCallCheckedAt(callID string, linkType layers.LinkType, physicalAt time.Time) (*CallInfo, error) {
+	return tracker.GetOrCreateCallScopedCheckedAt(callID, "", linkType, physicalAt)
+}
+
+func (tracker *CallTracker) GetOrCreateCallScopedCheckedAt(rawID, scope string, linkType layers.LinkType, physicalAt time.Time) (*CallInfo, error) {
+	callID := HunterCallKey(rawID, scope)
 	tracker.ExpireObservationCurrent()
 	now := tracker.clock.Now()
 	if tracker.shuttingDown.Load() != 0 {
@@ -543,7 +550,14 @@ func (tracker *CallTracker) GetOrCreateCallCheckedAt(callID string, linkType lay
 
 	// Key ownership is independent of replaceable SIP state and survives until
 	// this exact call lifetime ends. Admission precedes cloning or map mutation.
-	keyCost := uint64(len(callID)) + uint64(unsafe.Sizeof(CallInfo{})) + uint64(unsafe.Sizeof(callregistry.Call{})) + uint64(unsafe.Sizeof(time.Timer{})) + uint64(unsafe.Sizeof(time.Time{})) + 64
+	keyCost := uint64(len(callID)+len(rawID)+len(scope)) + uint64(unsafe.Sizeof(CallInfo{})) + uint64(unsafe.Sizeof(callregistry.Call{})) + uint64(unsafe.Sizeof(time.Timer{})) + uint64(unsafe.Sizeof(time.Time{})) + 64
+	if scope != "" {
+		extra, err := hunterEndpointCapacityCost(scope, tracker.config.MaxEndpointsPerCall)
+		if err != nil || extra > ^uint64(0)-keyCost {
+			return nil, sipretention.ErrTooLarge
+		}
+		keyCost += extra
+	}
 	keyLease, reserveErr := owner.TryReserve(0, keyCost)
 	if reserveErr != nil {
 		return nil, reserveErr
@@ -568,17 +582,19 @@ func (tracker *CallTracker) GetOrCreateCallCheckedAt(callID string, linkType lay
 	}
 	if !exists {
 		call = &CallInfo{
-			keyRetention: keyLease,
-			CallID:       callID,
-			State:        "NEW",
-			Created:      physicalAt,
-			LastUpdated:  physicalAt,
-			retainedLast: now, retentionKnown: true,
+			keyRetention:   keyLease,
+			CallID:         strings.Clone(rawID),
+			PrivateCallKey: callID,
+			CorrelationKey: strings.Clone(scope),
+			State:          "NEW",
+			Created:        physicalAt,
+			LastUpdated:    physicalAt,
+			retainedLast:   now, retentionKnown: true,
 			LinkType: linkType,
 			tracker:  tracker,
 		}
-		accepted, evictedID := tracker.registry.UpsertWithEviction(callregistry.Call{
-			CallID: call.CallID, State: call.State, Created: call.Created, LastUpdated: call.LastUpdated,
+		accepted, evictedID := tracker.registry.UpsertKeyWithEviction(callID, callregistry.Call{
+			CallID: call.CallID, CorrelationKey: call.CorrelationKey, State: call.State, Created: call.Created, LastUpdated: call.LastUpdated,
 		})
 		if !accepted {
 			tracker.mu.Unlock()
@@ -608,7 +624,7 @@ func (tracker *CallTracker) GetOrCreateCallCheckedAt(callID string, linkType lay
 		// releasing the registry lock so observers may safely query the registry.
 		if err := tracker.notifyCallStarted(call); err != nil {
 			logger.Error("Failed to initialize call lifecycle",
-				"call_id", SanitizeCallIDForLogging(callID),
+				"call_id", SanitizeCallIDForLogging(rawID),
 				"error", err)
 			// Roll back the exact generation that failed to initialize. End
 			// notification lets observers which started successfully release any
@@ -622,7 +638,7 @@ func (tracker *CallTracker) GetOrCreateCallCheckedAt(callID string, linkType lay
 			if failedCall != nil {
 				if removeErr := tracker.notifyCallEnded(failedCall); removeErr != nil {
 					logger.Error("Failed to roll back call lifecycle",
-						"call_id", SanitizeCallIDForLogging(callID),
+						"call_id", SanitizeCallIDForLogging(rawID),
 						"error", removeErr)
 				}
 			}

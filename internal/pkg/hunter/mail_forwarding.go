@@ -36,6 +36,10 @@ func (h *Hunter) ForwardEmailPacket(info capture.PacketInfo, metadata *data.Pack
 // producer seals custody. Ordinary predicate lifetimes never become signed
 // capture artifacts or acquire authorization from transported metadata.
 func (h *Hunter) forwardSelectedEmailPacket(info capture.PacketInfo, metadata *data.PacketMetadata, selection mailPacketSelection, localGuard func() bool, release ...func()) error {
+	protocol := "SMTP"
+	if metadata.GetProtocol() == "POP3" {
+		protocol = "POP3"
+	}
 	// Singular completed metadata requires exactly one semantic owner. Raw IP
 	// selection without an owner and shared originals carry flow metadata only.
 	if len(selection.owners) != 1 {
@@ -50,7 +54,7 @@ func (h *Hunter) forwardSelectedEmailPacket(info capture.PacketInfo, metadata *d
 		}
 		metadata.SrcIp, metadata.DstIp = flow.SrcIp, flow.DstIp
 		metadata.SrcPort, metadata.DstPort, metadata.Transport = flow.SrcPort, flow.DstPort, flow.Transport
-		metadata.Protocol = "SMTP"
+		metadata.Protocol = protocol
 	}
 	return h.forwardRetainedPacket(info, metadata, func(env *pipeline.PacketEnvelope) bool {
 		env.LocalSelection = &pipeline.LocalSelectionProof{Direct: pipeline.SelectionTokenSet(selection.direct), Owners: make([]pipeline.SelectionTokenSet, len(selection.owners))}

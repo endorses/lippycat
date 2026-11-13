@@ -35,21 +35,21 @@ var (
 
 var emailHuntCmd = &cobra.Command{
 	Use:   "email",
-	Short: "Run as Email hunter with SMTP filtering",
-	Long: `Run lippycat in SMTP hunter mode with TCP reassembly and content filtering.
+	Short: "Run as Email hunter with SMTP or POP3 filtering",
+	Long: `Run lippycat in email hunter mode with TCP reassembly and content filtering.
 
-The hunter currently supports plaintext SMTP on configured ports (default: 25,587).
-IMAP, POP3, all-protocol mode and implicit TLS content analysis are unsupported
-and fail before capture starts. STARTTLS ciphertext is not plaintext email.
+The hunter supports plaintext SMTP (default: 25,587) and POP3 (default: 110).
+POP3 supports packet forwarding only. IMAP, all-protocol mode and implicit TLS
+content analysis fail before capture starts. STARTTLS/STLS ciphertext is opaque.
 
 Features:
-- SMTP TCP stream reassembly
-- Envelope sender/recipient and subject filtering (glob patterns)
+- SMTP and POP3 TCP stream reassembly
+- SMTP envelope or completed POP3 header sender/recipient and subject filtering
 - Subject keyword matching; body keyword matching requires --capture-body
 - Bounded body previews controlled by --max-body-size
 
 Keywords do not enable body capture. Local content filters apply to complete
-SMTP transactions; configured capture-policy checks still apply at forwarding.
+SMTP transactions or POP3 RETR/TOP responses; configured capture-policy checks still apply at forwarding.
 
 Example:
   lc hunt email --processor processor:55555
@@ -64,20 +64,20 @@ func init() {
 	HuntCmd.AddCommand(emailHuntCmd)
 
 	// Protocol selection
-	emailHuntCmd.Flags().StringVar(&hunterEmailProtocol, "protocol", "smtp", "Email protocol: smtp (imap, pop3 and all are unsupported)")
+	emailHuntCmd.Flags().StringVar(&hunterEmailProtocol, "protocol", "smtp", "Email protocol: smtp or pop3 (imap and all are unsupported)")
 
 	// Port configuration
 	emailHuntCmd.Flags().StringVar(&hunterEmailPorts, "smtp-port", "25,587", "Plaintext SMTP ports, comma-separated (implicit TLS ports unsupported)")
 	emailHuntCmd.Flags().StringVar(&hunterEmailImapPorts, "imap-port", "143,993", "Unsupported in hunter mode; specifying this option fails startup")
-	emailHuntCmd.Flags().StringVar(&hunterEmailPop3Ports, "pop3-port", "110,995", "Unsupported in hunter mode; specifying this option fails startup")
+	emailHuntCmd.Flags().StringVar(&hunterEmailPop3Ports, "pop3-port", "110", "Plaintext POP3 ports, comma-separated (implicit TLS ports unsupported)")
 
 	// Content filter flags for local filtering
 	emailHuntCmd.Flags().StringVar(&hunterEmailSender, "sender", "", "Sender address patterns (comma-separated, glob-style)")
 	emailHuntCmd.Flags().StringVar(&hunterEmailRecipient, "recipient", "", "Recipient address patterns (comma-separated, glob-style)")
 	emailHuntCmd.Flags().StringVar(&hunterEmailSubject, "subject", "", "Subject patterns (comma-separated, glob-style)")
 	emailHuntCmd.Flags().StringVar(&hunterEmailKeywords, "keywords", "", "Body/subject keywords (comma-separated)")
-	emailHuntCmd.Flags().StringVar(&hunterEmailMailbox, "mailbox", "", "Unsupported in SMTP hunter mode")
-	emailHuntCmd.Flags().StringVar(&hunterEmailCommand, "command", "", "Unsupported in SMTP hunter mode")
+	emailHuntCmd.Flags().StringVar(&hunterEmailMailbox, "mailbox", "", "Unsupported in email hunter mode")
+	emailHuntCmd.Flags().StringVar(&hunterEmailCommand, "command", "", "Unsupported in email hunter mode")
 	cmdutil.RegisterBoolFlag(emailHuntCmd.Flags(), &hunterCaptureBody, hunterEmailCaptureBodySetting, "", "Enable body capture for keyword filtering")
 	cmdutil.RegisterCountFlag(emailHuntCmd.Flags(), &hunterMaxBodySize, hunterEmailBodySizeSetting, "", "Maximum captured body preview in bytes (positive decimal integer)")
 
@@ -105,7 +105,7 @@ func runEmailHunt(cmd *cobra.Command, args []string) error {
 	if securityErr != nil {
 		return securityErr
 	}
-	logger.Info("Starting lippycat in SMTP hunter mode")
+	logger.Info("Starting lippycat in email hunter mode")
 	protocol, ports := mailConfig.Protocol, mailConfig.Ports
 
 	// Build email filter
@@ -163,7 +163,7 @@ func runEmailHunt(cmd *cobra.Command, args []string) error {
 		"hunter_id", config.HunterID,
 		"processor", config.ProcessorAddr,
 		"interfaces", config.Interfaces,
-		"smtp_ports", ports)
+		"ports", ports)
 
 	return runCatalogHunterRuntime(config, "email", hunterRuntimeHooks{
 		capturePass: hunterEmailProtocolPassFactory(mailConfig),

@@ -2,6 +2,7 @@ package voip
 
 import (
 	"context"
+	"math"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -244,8 +245,24 @@ func (f *sipStreamFactory) New(net, transport gopacket.Flow, tcp *layers.TCP, ac
 		}
 	}
 	payload, metadata := sipFixedStreamCosts()
-	// Both directions borrow one immutable source scope for their joined lifetime.
-	metadata += uint64(callScope.RetainedTextBytes())
+	// Both directions and the native connection borrow these immutable keys
+	// for one joined lifetime. The fixed descriptor cost excludes text backing.
+	textBytes := uint64(callScope.RetainedTextBytes())
+	if scoped, ok := ac.(reassembly.StreamNamespaceProvider); ok {
+		namespaceBytes := uint64(len(scoped.ReassemblyNamespace()))
+		if namespaceBytes > math.MaxUint64-textBytes {
+			atomic.AddInt64(&f.activeGoroutines, -1)
+			f.recordRetentionError(sipretention.ErrTooLarge)
+			return nil
+		}
+		textBytes += namespaceBytes
+	}
+	if textBytes > math.MaxUint64-metadata {
+		atomic.AddInt64(&f.activeGoroutines, -1)
+		f.recordRetentionError(sipretention.ErrTooLarge)
+		return nil
+	}
+	metadata += textBytes
 	retention, err := f.retentionOwner().TryReserve(payload, metadata)
 	if err != nil {
 		atomic.AddInt64(&f.activeGoroutines, -1)

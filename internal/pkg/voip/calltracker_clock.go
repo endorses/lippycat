@@ -36,7 +36,7 @@ func (ct *CallTracker) callExpiredLocked(call *CallInfo, now time.Time) bool {
 	if call.completionKnown && !now.Before(call.completionDeadline) {
 		return true
 	}
-	if ct.config.CallExpirationTime <= 0 || ct.registry.IsPinned(call.CallID) {
+	if ct.config.CallExpirationTime <= 0 || ct.registry.IsPinned(call.identityKey()) {
 		return false
 	}
 	last := call.retainedLast

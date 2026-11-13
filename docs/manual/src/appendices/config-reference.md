@@ -652,8 +652,8 @@ tap:
 | ---------------------------- | ------- | ----------- | -------------------------------------------- |
 | `hunter.email.smtp_ports`    | string  | `"25,587"`  | Plaintext SMTP ports.                        |
 | `hunter.email.imap_ports`    | string  | `"143,993"` | Unsupported; explicit setting fails startup. |
-| `hunter.email.pop3_ports`    | string  | `"110,995"` | Unsupported; explicit setting fails startup. |
-| `hunter.email.protocol`      | string  | `"smtp"`    | Only `"smtp"` is supported.                  |
+| `hunter.email.pop3_ports`    | string  | `"110"`     | Plaintext POP3 ports; requires `"pop3"`.      |
+| `hunter.email.protocol`      | string  | `"smtp"`    | Plaintext `"smtp"` or `"pop3"` packet mode.    |
 | `hunter.email.capture_body`  | boolean | `false`     | Capture email body.                          |
 | `hunter.email.max_body_size` | integer | `65536`     | Max body size.                               |
 | `hunter.email.sender`        | string  | `""`        | Sender filter.                               |
@@ -1017,7 +1017,7 @@ These keys are available in CUDA builds.
 | `tap.voip_filter.gpu_backend`    | string  | `"auto"` | GPU backend: `"auto"`, `"cuda"`, `"opencl"`, or `"cpu-simd"`. |
 | `tap.voip_filter.gpu_batch_size` | integer | `100`    | Batch size for GPU filter processing.                         |
 
-Tap also supports `tap.http` and `tap.email` sections with the same keys as `hunter.http` and `hunter.email` respectively.
+Tap has separate `tap.http` and `tap.email` sections. Protocol availability is command-specific: hunter POP3 packet support does not enable POP3 content filtering or body capture in tap.
 
 ---
 

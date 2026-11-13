@@ -121,6 +121,10 @@ func newFlowTrackerWithClock(ttl time.Duration, maxEntries int, clock *observati
 
 // GetOrCreate retrieves an existing flow or creates a new one
 func (f *FlowTracker) GetOrCreate(flowID string) *signatures.FlowContext {
+	return f.getOrCreateScoped(flowID, flowID)
+}
+
+func (f *FlowTracker) getOrCreateScoped(flowID, displayID string) *signatures.FlowContext {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
@@ -135,7 +139,7 @@ func (f *FlowTracker) GetOrCreate(flowID string) *signatures.FlowContext {
 		f.evictOldestBatchLocked()
 		admitted := f.shared.Acquire()
 		flow = &signatures.FlowContext{
-			FlowID:    flowID,
+			FlowID:    displayID,
 			FirstSeen: now,
 			LastSeen:  now,
 			Protocols: make([]string, 0),

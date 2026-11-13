@@ -20,11 +20,15 @@ func hunterEmailProtocolPassFactory(config hunterEmailConfig) hunter.CaptureProt
 	return func(ctx context.Context, h *hunter.Hunter) (hunter.CaptureProtocolPass, error) {
 		content := email.NewContentFilter(config.Content)
 		smtp := email.SMTPStreamFactoryConfig{MaxGoroutines: 1000, CleanupInterval: 30 * time.Second, ServerPorts: config.Ports, CaptureBody: config.CaptureBody, MaxBodySize: config.MaxBodySize}
-		processor, err := email.NewEmailPacketProcessorChecked(ctx, h, content, smtp)
+		constructor := email.NewEmailPacketProcessorChecked
+		if config.Protocol == "pop3" {
+			constructor = email.NewPOP3PacketProcessorChecked
+		}
+		processor, err := constructor(ctx, h, content, smtp)
 		if err != nil {
 			return hunter.CaptureProtocolPass{}, err
 		}
-		logger.Info("SMTP hunter initialized with TCP reassembly and content filtering", "protocol", config.Protocol, "has_sender_filter", len(config.Content.SenderPatterns) > 0, "has_recipient_filter", len(config.Content.RecipientPatterns) > 0, "has_subject_filter", len(config.Content.SubjectPatterns) > 0, "has_keywords", len(config.Content.Keywords) > 0, "capture_body", smtp.CaptureBody)
+		logger.Info("Email hunter initialized with TCP reassembly and content filtering", "protocol", config.Protocol, "has_sender_filter", len(config.Content.SenderPatterns) > 0, "has_recipient_filter", len(config.Content.RecipientPatterns) > 0, "has_subject_filter", len(config.Content.SubjectPatterns) > 0, "has_keywords", len(config.Content.Keywords) > 0, "capture_body", smtp.CaptureBody)
 		return hunter.CaptureProtocolPass{Processor: processor, Close: func() error { processor.Close(); return nil }}, nil
 	}
 }

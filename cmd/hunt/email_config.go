@@ -19,6 +19,7 @@ import (
 
 var hunterEmailProtocolSetting = cmdutil.StringSetting{Key: "hunter.email.protocol", Flag: "protocol", Environment: "LIPPYCAT_HUNTER_EMAIL_PROTOCOL", Default: "smtp"}
 var hunterEmailPortsSetting = cmdutil.StringSetting{Key: "hunter.email.smtp_ports", Flag: "smtp-port", Environment: "LIPPYCAT_HUNTER_EMAIL_SMTP_PORTS", Default: "25,587"}
+var hunterEmailPOP3PortsSetting = cmdutil.StringSetting{Key: "hunter.email.pop3_ports", Flag: "pop3-port", Environment: "LIPPYCAT_HUNTER_EMAIL_POP3_PORTS", Default: "110"}
 var hunterEmailBodySizeSetting = cmdutil.CountSetting{Key: "hunter.email.max_body_size", Flag: "max-body-size", Environment: "LIPPYCAT_HUNTER_EMAIL_MAX_BODY_SIZE", Default: 65536}
 
 func hunterEmailTextSetting(leaf, flag string) cmdutil.StringSetting {
@@ -51,21 +52,35 @@ func resolveHunterEmailConfig(v *viper.Viper, flags *pflag.FlagSet) (hunterEmail
 	if err != nil {
 		return result, err
 	}
-	if protocol != "smtp" {
-		return result, fmt.Errorf("%s supports only smtp; imap, pop3 and all are not implemented in hunter mode", hunterEmailProtocolSetting.Key)
+	if protocol != "smtp" && protocol != "pop3" {
+		return result, fmt.Errorf("%s supports only smtp and pop3; imap and all are not implemented in hunter mode", hunterEmailProtocolSetting.Key)
 	}
 	result.Protocol = protocol
-	for _, item := range []struct{ leaf, flag string }{{"imap_ports", "imap-port"}, {"pop3_ports", "pop3-port"}, {"mailbox", "mailbox"}, {"command", "command"}} {
+	for _, item := range []struct{ leaf, flag string }{{"imap_ports", "imap-port"}, {"mailbox", "mailbox"}, {"command", "command"}} {
 		setting := hunterEmailTextSetting(item.leaf, item.flag)
 		if emailSettingExplicit(v, flags, setting) {
-			return result, fmt.Errorf("%s is unsupported by the SMTP hunter", setting.Key)
+			return result, fmt.Errorf("%s is unsupported by the email hunter", setting.Key)
 		}
 	}
-	ports, err := hunterEmailPortsSetting.Resolve(v, flags)
+	active, inactive := hunterEmailPortsSetting, hunterEmailPOP3PortsSetting
+	if protocol == "pop3" {
+		active, inactive = inactive, active
+		mode, err := hunterForwardModeSetting.Resolve(v, flags)
+		if err != nil {
+			return result, err
+		}
+		if strings.EqualFold(mode, "events") {
+			return result, fmt.Errorf("POP3 hunter supports packet forwarding only; event forwarding is unsupported")
+		}
+	}
+	if emailSettingExplicit(v, flags, inactive) {
+		return result, fmt.Errorf("%s is unsupported for the selected email protocol", inactive.Key)
+	}
+	ports, err := active.Resolve(v, flags)
 	if err != nil {
 		return result, err
 	}
-	result.Ports, err = parseHunterEmailPorts(ports)
+	result.Ports, err = parseHunterEmailPortsForSetting(ports, active.Key)
 	if err != nil {
 		return result, err
 	}
@@ -114,8 +129,12 @@ func resolveHunterEmailConfig(v *viper.Viper, flags *pflag.FlagSet) (hunterEmail
 }
 
 func parseHunterEmailPorts(text string) ([]uint16, error) {
+	return parseHunterEmailPortsForSetting(text, hunterEmailPortsSetting.Key)
+}
+
+func parseHunterEmailPortsForSetting(text, key string) ([]uint16, error) {
 	invalid := func() ([]uint16, error) {
-		return nil, fmt.Errorf("%s must contain distinct decimal ports from 1 through 65535", hunterEmailPortsSetting.Key)
+		return nil, fmt.Errorf("%s must contain distinct decimal ports from 1 through 65535", key)
 	}
 	parts := strings.Split(text, ",")
 	if len(parts) > 65535 {
@@ -134,7 +153,7 @@ func parseHunterEmailPorts(text string) ([]uint16, error) {
 		}
 		port := uint16(value)
 		if port == 465 || port == 993 || port == 995 {
-			return nil, fmt.Errorf("%s cannot include implicit TLS ports: encrypted email content analysis is unsupported", hunterEmailPortsSetting.Key)
+			return nil, fmt.Errorf("%s cannot include implicit TLS ports: encrypted email content analysis is unsupported", key)
 		}
 		if _, duplicate := seen[port]; duplicate {
 			return invalid()

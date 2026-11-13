@@ -59,7 +59,7 @@ func NewEmailPacketProcessor(ctx context.Context, forwarder EmailPacketForwarder
 func NewEmailPacketProcessorChecked(ctx context.Context, forwarder EmailPacketForwarder, filter *ContentFilter, config SMTPStreamFactoryConfig) (*EmailPacketProcessor, error) {
 	return newEmailPacketProcessor(ctx, forwarder, filter, config, pipeline.DefaultReassemblyConfig().Clock)
 }
-func newEmailPacketProcessor(parent context.Context, forwarder EmailPacketForwarder, filter *ContentFilter, config SMTPStreamFactoryConfig, clock pipeline.Clock) (*EmailPacketProcessor, error) {
+func newEmailPacketProcessor(parent context.Context, forwarder EmailPacketForwarder, filter *ContentFilter, config SMTPStreamFactoryConfig, clock pipeline.Clock, protocols ...string) (*EmailPacketProcessor, error) {
 	if config.MaxGoroutines < 0 || config.MaxBodySize < 0 || config.MaxPendingBytes < 0 || config.CleanupInterval < 0 {
 		return nil, fmt.Errorf("negative email processor limit")
 	}
@@ -89,6 +89,10 @@ func newEmailPacketProcessor(parent context.Context, forwarder EmailPacketForwar
 	p := &EmailPacketProcessor{ctx: ctx, cancel: cancel, store: store, clock: clock, wake: make(chan struct{}, 1), finishDone: make(chan struct{}), generations: make(map[MailSessionKey]*hunterMailGeneration)}
 	p.handler = newEmailHunterHandlerWithStore(forwarder, filter, store)
 	p.factory = &hunterMailFactory{processor: p, config: config}
+	if len(protocols) != 0 && protocols[0] == "pop3" {
+		p.factory.pop3 = true
+		p.handler.protocol = "POP3"
+	}
 	p.factory.workers = newEmailWorkerLifecycle(ctx, config.MaxGoroutines, &p.factory.active)
 	p.assembler = pipeline.NewReassemblyEngine(p.factory, pipeline.ReassemblyConfig{FlushInterval: 30 * time.Second, IdleTimeout: store.Config().IdleTimeout, Clock: clock})
 	p.workers.Add(2)
@@ -385,6 +389,7 @@ func (p *EmailPacketProcessor) Close() {
 }
 
 type hunterMailFactory struct {
+	pop3      bool
 	processor *EmailPacketProcessor
 	config    SMTPStreamFactoryConfig
 	workers   *emailWorkerLifecycle
@@ -404,6 +409,7 @@ type hunterMailGeneration struct {
 	processor       *EmailPacketProcessor
 	session         *MailBufferSession
 	smtp            *smtpSession
+	pop3            *hunterPOP3Control
 	first           *hunterMailContext
 	mu              sync.Mutex
 	publication     sync.Mutex
@@ -416,6 +422,9 @@ func (f *hunterMailFactory) New(_ gopacket.Flow, _ gopacket.Flow, _ *layers.TCP,
 	ac, ok := input.(*hunterMailContext)
 	if !ok {
 		return nil
+	}
+	if f.pop3 {
+		return f.newPOP3(ac)
 	}
 	p := f.processor
 	session := p.store.Open(ac.key, ac.now)
@@ -596,7 +605,12 @@ func (g *hunterMailGeneration) Accept(tcp *layers.TCP, ci gopacket.CaptureInfo, 
 	if !first && !g.processor.store.Buffer(g.session, ac.info, ac.now) {
 		return false
 	}
-	accepted := g.TCPStreamConnection.Accept(tcp, ci, dir, next, start, context)
+	accepted := true
+	if g.pop3 != nil {
+		*start = true
+	} else {
+		accepted = g.TCPStreamConnection.Accept(tcp, ci, dir, next, start, context)
+	}
 	if accepted {
 		g.mu.Lock()
 		index := 0
@@ -645,7 +659,10 @@ func (g *hunterMailGeneration) Accept(tcp *layers.TCP, ci gopacket.CaptureInfo, 
 // raw originals remain comparable after the parser released its directional
 // input, including a raw lease blocked in an already admitted external call.
 func (g *hunterMailGeneration) CompareRetainedOverlap(dir reassembly.TCPFlowDirection, seq reassembly.Sequence, incoming []byte) int {
-	differing := g.TCPStreamConnection.CompareRetainedOverlap(dir, seq, incoming)
+	differing := 0
+	if g.TCPStreamConnection != nil {
+		differing = g.TCPStreamConnection.CompareRetainedOverlap(dir, seq, incoming)
+	}
 	if differing != 0 || !g.sharedOriginals {
 		return differing
 	}
@@ -654,13 +671,19 @@ func (g *hunterMailGeneration) CompareRetainedOverlap(dir reassembly.TCPFlowDire
 		role = 1
 	}
 	differing = int(g.processor.store.compareGraphRetainedOverlap(g.session, role, uint32(seq), incoming))
-	if differing != 0 {
+	if differing != 0 && g.TCPStreamConnection != nil {
 		g.TCPStreamConnection.FenceRetainedInterpretation()
 	}
 	return differing
 }
 
 func (g *hunterMailGeneration) ReassembledSG(sg reassembly.ScatterGather, ac reassembly.AssemblerContext) {
+	if g.pop3 != nil {
+		if err := g.pop3.observe(sg); err != nil {
+			g.processor.store.Abort(g.session, "pop3_framing")
+		}
+		return
+	}
 	if !g.smtp.observe(sg) {
 		g.ReassemblyDiscontinuity(reassembly.Discontinuity{Reason: reassembly.QueueOverflow})
 		return
@@ -684,6 +707,9 @@ func (g *hunterMailGeneration) ReassemblyDiscontinuity(d reassembly.Discontinuit
 	}
 }
 func (g *hunterMailGeneration) ReassemblyComplete(context reassembly.AssemblerContext) bool {
+	if g.pop3 != nil {
+		return g.pop3.complete()
+	}
 	g.smtp.end()
 	g.mu.Lock()
 	g.ended = true

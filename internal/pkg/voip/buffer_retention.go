@@ -66,7 +66,12 @@ func (bm *BufferManager) bufferStateCost(callID string, metadata *CallMetadata, 
 	}
 	cost.Metadata += uint64(bm.sdpEndpointLimit) * (uint64(unsafe.Sizeof("")) + 64)
 	if metadata != nil {
-		for _, text := range []string{metadata.From, metadata.To, metadata.FromTag, metadata.ToTag, metadata.PAssertedIdentity, metadata.CallID, metadata.Method, metadata.CSeqMethod, metadata.ViaBranch, metadata.SDPBody} {
+		if extra, err := hunterEndpointCapacityCost(metadata.CorrelationKey, bm.sdpEndpointLimit); err != nil {
+			return cost, err
+		} else if err = cost.Add(sipflow.RetentionCost{Metadata: extra}); err != nil {
+			return cost, err
+		}
+		for _, text := range []string{metadata.CorrelationKey, metadata.From, metadata.To, metadata.FromTag, metadata.ToTag, metadata.PAssertedIdentity, metadata.CallID, metadata.Method, metadata.CSeqMethod, metadata.ViaBranch, metadata.SDPBody} {
 			if err := cost.Add(sipflow.RetentionCost{Metadata: uint64(len(text))}); err != nil {
 				return cost, err
 			}
@@ -93,6 +98,7 @@ func detachedCallMetadata(metadata *CallMetadata) *CallMetadata {
 	result.ToTag = strings.Clone(metadata.ToTag)
 	result.PAssertedIdentity = strings.Clone(metadata.PAssertedIdentity)
 	result.CallID = strings.Clone(metadata.CallID)
+	result.CorrelationKey = strings.Clone(metadata.CorrelationKey)
 	result.Method = strings.Clone(metadata.Method)
 	result.CSeqMethod = strings.Clone(metadata.CSeqMethod)
 	result.ViaBranch = strings.Clone(metadata.ViaBranch)
@@ -428,7 +434,7 @@ func (bm *BufferManager) markCallMatchedOwned(callID string, metadata *CallMetad
 	buffer := bm.installBufferStateLocked(callID, metadata, iface, link, state)
 	state = nil
 	if metadata != nil && metadata.SDPBody != "" {
-		for _, port := range bm.extractSDPEndpoints(metadata.SDPBody) {
+		for _, port := range bm.extractScopedSDPEndpoints(metadata.SDPBody, metadata.CorrelationKey) {
 			if !buffer.AddRTPPort(port) {
 				bm.sdpAssociationRejected++
 			}

@@ -154,6 +154,13 @@ func pageSIPCosts(count int, context reassembly.AssemblerContext) (uint64, uint6
 	if context != nil {
 		info := context.GetCaptureInfo()
 		contextBytes = uint64(unsafe.Sizeof(info)) + uint64(cap(info.AncillaryData))*uint64(unsafe.Sizeof(any(nil)))
+		if scoped, ok := context.(reassembly.StreamNamespaceProvider); ok {
+			namespaceBytes := uint64(unsafe.Sizeof("")) + uint64(len(scoped.ReassemblyNamespace()))
+			if namespaceBytes > math.MaxUint64-contextBytes {
+				return 0, 0, false
+			}
+			contextBytes += namespaceBytes
+		}
 		for _, value := range info.AncillaryData[:cap(info.AncillaryData)] {
 			var p, n uint64
 			if source, ok := value.(pipeline.SourceProvenance); ok {

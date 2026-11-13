@@ -102,7 +102,7 @@ func newNativeSharedMailHarness(t *testing.T, filters []*management.Filter, loca
 	return newNativeSharedMailHarnessBatch(t, filters, local, 1)
 }
 
-func newNativeSharedMailHarnessBatch(t *testing.T, filters []*management.Filter, local *email.ContentFilter, batchSize int) *nativeSharedMailHarness {
+func newNativeSharedMailHarnessBatch(t *testing.T, filters []*management.Filter, local *email.ContentFilter, batchSize int, protocols ...string) *nativeSharedMailHarness {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	collector := stats.New()
@@ -113,7 +113,13 @@ func newNativeSharedMailHarnessBatch(t *testing.T, filters []*management.Filter,
 	require.NoError(t, err)
 	require.NoError(t, af.UpdateFiltersChecked(filters))
 	h := &Hunter{config: Config{HunterID: "native-shared"}, packetProducer: manager, applicationFilter: af, statsCollector: collector}
-	processor, err := email.NewEmailPacketProcessorChecked(ctx, h, local, email.SMTPStreamFactoryConfig{})
+	constructor := email.NewEmailPacketProcessorChecked
+	parserConfig := email.SMTPStreamFactoryConfig{}
+	if len(protocols) != 0 && protocols[0] == "pop3" {
+		constructor = email.NewPOP3PacketProcessorChecked
+		parserConfig.CaptureBody = true
+	}
+	processor, err := constructor(ctx, h, local, parserConfig)
 	require.NoError(t, err)
 	processed := make(chan struct{}, 64)
 	manager.SetPacketProcessor(selectedMailPathProcessor{processor, processed})

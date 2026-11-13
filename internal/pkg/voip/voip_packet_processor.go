@@ -5,9 +5,13 @@ package voip
 import (
 	"context"
 	"errors"
+	"fmt"
+
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
 	"github.com/endorses/lippycat/internal/pkg/logger"
+	"github.com/endorses/lippycat/internal/pkg/observationscope"
+	"github.com/endorses/lippycat/internal/pkg/offline"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/smsflow"
 	mediaadaptor "github.com/endorses/lippycat/internal/pkg/voip/admission"
@@ -152,7 +156,12 @@ func (p *VoIPPacketProcessor) ProcessPacket(pktInfo capture.PacketInfo) bool {
 			env := envelopeForObservedVoIPPacket(pktInfo)
 			info := pktInfo.Packet.Metadata().CaptureInfo
 			info.AncillaryData = append(append([]any(nil), info.AncillaryData...), env.Source)
-			if err := p.assembler.AssembleWithContext(env, hunterAssemblyContext{info}); err != nil {
+			assemblyContext, err := newHunterAssemblyContext(info, env.Source)
+			if err != nil {
+				logger.Error("Refused hunter TCP packet with invalid file provenance", "error", err)
+				return false
+			}
+			if err := p.assembler.AssembleWithContext(env, assemblyContext); err != nil {
 				logger.Error("Failed to assemble TCP packet", "error", err)
 			}
 		} else {
@@ -216,9 +225,53 @@ func (p *VoIPPacketProcessor) SetCapturePolicies(policies CapturePolicies, resol
 	return nil
 }
 
-type hunterAssemblyContext struct{ info gopacket.CaptureInfo }
+type hunterAssemblyContext struct {
+	info      gopacket.CaptureInfo
+	namespace string
+}
 
 func (c hunterAssemblyContext) GetCaptureInfo() gopacket.CaptureInfo { return c.info }
+func (c hunterAssemblyContext) ReassemblyNamespace() string          { return c.namespace }
+
+func newHunterAssemblyContext(info gopacket.CaptureInfo, source pipeline.SourceProvenance) (hunterAssemblyContext, error) {
+	result := hunterAssemblyContext{info: info}
+	if source.Kind != pipeline.SourcePCAPReplay {
+		return result, nil
+	}
+	facts := source.ObservationScope.Facts()
+	if facts.InputFile == "" {
+		facts.InputFile = source.InputFile
+	} else if source.InputFile != "" && facts.InputFile != source.InputFile {
+		return hunterAssemblyContext{}, fmt.Errorf("hunter TCP file path disagrees with observation scope: %w", observationscope.ErrInvalidScope)
+	}
+	if origin := source.PacketProvenance; origin != nil {
+		if facts.InputFile == "" {
+			facts.InputFile = origin.SourcePath
+		} else if origin.SourcePath != "" && facts.InputFile != origin.SourcePath {
+			return hunterAssemblyContext{}, fmt.Errorf("hunter TCP original file path disagrees with observation scope: %w", observationscope.ErrInvalidScope)
+		}
+		if facts.FileArgumentIndexKnown && facts.FileArgumentIndex != origin.SourceIndex {
+			return hunterAssemblyContext{}, fmt.Errorf("hunter TCP argument disagrees with observation scope: %w", observationscope.ErrInvalidScope)
+		}
+		facts.FileArgumentIndex, facts.FileArgumentIndexKnown = origin.SourceIndex, true
+		if origin.Context.Format == offline.CaptureFormatPCAPNG {
+			if facts.FileSectionIDKnown && facts.FileSectionID != origin.Context.SectionID || facts.FileInterfaceIDKnown && facts.FileInterfaceID != origin.Context.InterfaceID {
+				return hunterAssemblyContext{}, fmt.Errorf("hunter TCP section/interface disagrees with observation scope: %w", observationscope.ErrInvalidScope)
+			}
+			facts.FileSectionID, facts.FileSectionIDKnown = origin.Context.SectionID, true
+			facts.FileInterfaceID, facts.FileInterfaceIDKnown = origin.Context.InterfaceID, true
+		}
+	}
+	scope, err := observationscope.New(facts)
+	if err != nil {
+		return hunterAssemblyContext{}, fmt.Errorf("hunter TCP file scope: %w", err)
+	}
+	result.namespace, err = observationscope.FileStreamKey(scope)
+	if err != nil {
+		return hunterAssemblyContext{}, fmt.Errorf("hunter TCP file namespace: %w", err)
+	}
+	return result, nil
+}
 
 // SetSMSObservationClock binds both transports before capture starts. Replay
 // owners must drain parser callbacks and DrainSIP before advancing this clock.

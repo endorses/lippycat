@@ -896,7 +896,7 @@ Inherits all `lc hunt` flags, plus:
 
 ### `lc hunt email` {#lc-hunt-email}
 
-Plaintext SMTP hunter with local content filtering. IMAP, POP3, `all`, mailbox/command filters and implicit TLS content analysis are currently unsupported and fail startup.
+Plaintext SMTP or POP3 hunter with local content filtering. POP3 supports completed `RETR`/`TOP` packet forwarding and stops plaintext analysis after successful `STLS`. POP3 event mode, IMAP, `all`, mailbox/command filters and implicit TLS content analysis are unsupported and fail startup.
 
 <!-- i18n:skip -->
 
@@ -908,10 +908,10 @@ Inherits all `lc hunt` flags, plus:
 
 | Flag              | Type   | Default   | Description                                |
 | ----------------- | ------ | --------- | ------------------------------------------ |
-| `--protocol`      | string | `smtp`    | Only `smtp` is supported                   |
+| `--protocol`      | string | `smtp`    | Plaintext `smtp` or `pop3`                 |
 | `--smtp-port`     | string | `25,587`  | SMTP ports                                 |
 | `--imap-port`     | string | `143,993` | Unsupported; explicit option fails startup |
-| `--pop3-port`     | string | `110,995` | Unsupported; explicit option fails startup |
+| `--pop3-port`     | string | `110`     | POP3 ports; requires `--protocol pop3`     |
 | `--sender`        | string |           | Sender patterns                            |
 | `--recipient`     | string |           | Recipient patterns                         |
 | `--subject`       | string |           | Subject patterns                           |

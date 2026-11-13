@@ -270,10 +270,16 @@ func (h *HunterForwardHandler) handleObservedSIPMessage(sipMessage []byte, event
 		discardTCPBufferedPackets(netFlow, transportFlow)
 		return forwarded
 	}
+	scope, scopeErr := HunterPacketCorrelationKey(pkt)
+	if scopeErr != nil {
+		logger.Error("Resolve hunter TCP file scope", "call_id", callID, "error", scopeErr)
+		return false
+	}
+	key := HunterCallKey(callID, scope)
 	directMatch, directFilterIDs, selectionProof := matchPacketWithSelectionProof(h.appFilter, pkt.Packet)
 	var inheritedFilterIDs []string
 	if h.bufferMgr != nil {
-		inheritedFilterIDs = h.bufferMgr.MatchedFilterIDs(callID)
+		inheritedFilterIDs = h.bufferMgr.MatchedFilterIDs(key)
 	}
 	envelope := h.capturePolicy.envelope(pkt)
 	setHunterFilterProvenance(envelope, directFilterIDs, inheritedFilterIDs)
@@ -300,17 +306,17 @@ func (h *HunterForwardHandler) handleObservedSIPMessage(sipMessage []byte, event
 		return false
 	}
 	if directMatch && h.bufferMgr != nil {
-		h.bufferMgr.StoreMatchedSelection(callID, directFilterIDs, selectionProof)
+		h.bufferMgr.StoreMatchedSelection(key, directFilterIDs, selectionProof)
 	}
-	freezeHunterLocalSelection(envelope, h.bufferMgr, callID, selectionProof)
+	freezeHunterLocalSelection(envelope, h.bufferMgr, key, selectionProof)
 	result, method := analysis.SIP, analysis.SIP.Method
 	if method == "MESSAGE" || result.CSeqMethod == "MESSAGE" {
-		freezeSMSSelection(envelope, h.appFilter, h.bufferMgr, pkt.Packet, callID, directMatch, selectionProof, false)
+		freezeSMSSelection(envelope, h.appFilter, h.bufferMgr, pkt.Packet, key, directMatch, selectionProof, false)
 	}
 	h.orchestrator.Dispatch(analysis)
 	// Every selected TCP dialog needs an immutable registry lifetime, including
 	// delayed-offer messages without SDP and captures with kernel admission off.
-	if call := h.tracker.GetOrCreateCallAt(callID, pkt.LinkType, pkt.Packet.Metadata().Timestamp); call != nil {
+	if call := h.tracker.GetOrCreateCallScopedAt(callID, scope, pkt.LinkType, pkt.Packet.Metadata().Timestamp); call != nil {
 		call.SetCallInfoStateAt(method, pkt.Packet.Metadata().Timestamp)
 		if h.admission != nil {
 			if err := h.admission.Selected(result); err != nil {
@@ -321,6 +327,7 @@ func (h *HunterForwardHandler) handleObservedSIPMessage(sipMessage []byte, event
 
 	metadata := &CallMetadata{
 		CallID:            callID,
+		CorrelationKey:    scope,
 		From:              result.FromUser,
 		To:                result.ToUser,
 		FromTag:           result.FromTag,
@@ -343,13 +350,13 @@ func (h *HunterForwardHandler) handleObservedSIPMessage(sipMessage []byte, event
 
 	// Extract RTP ports from SDP for future RTP packet association
 	if len(result.SDP) > 0 {
-		h.tracker.ExtractPortFromSDP(string(result.SDP), callID)
+		h.tracker.ExtractPortFromSDP(string(result.SDP), key)
 	}
 
 	// Register the call as matched so its RTP media and later in-dialog messages
 	// (BYE/CANCEL) are forwarded too.
 	if h.bufferMgr != nil && !analysis.Terminal {
-		h.bufferMgr.MarkCallMatched(callID, metadata, "", layers.LinkTypeEthernet)
+		h.bufferMgr.MarkCallMatched(key, metadata, "", layers.LinkTypeEthernet)
 	}
 
 	discardTCPBufferedPackets(netFlow, transportFlow)

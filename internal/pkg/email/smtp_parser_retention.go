@@ -28,10 +28,14 @@ type smtpParserRetention struct {
 }
 
 func newSMTPParserRetention(quota smtpOwnershipQuota) *smtpParserRetention {
+	return newMailParserRetention(quota, smtpParserStartupBytes)
+}
+
+func newMailParserRetention(quota smtpOwnershipQuota, startupBytes int) *smtpParserRetention {
 	if quota == nil {
 		return nil
 	}
-	if !quota.Grow(smtpParserStartupBytes) {
+	if startupBytes < 0 || !quota.Grow(startupBytes) {
 		quota.Release()
 		return nil
 	}

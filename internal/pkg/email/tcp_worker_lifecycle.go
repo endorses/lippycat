@@ -73,6 +73,24 @@ func (l *emailWorkerLifecycle) connection(makeRun func(*capture.TCPStreamReader,
 
 func (l *emailWorkerLifecycle) closeAdmission() { l.mu.Lock(); l.closed = true; l.mu.Unlock() }
 
+// launch admits a session publication worker under the same configured worker
+// budget as reader-backed parsers. It creates no additional transport reader.
+func (l *emailWorkerLifecycle) launch(run func()) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.closed || l.ctx.Err() != nil || atomic.LoadInt64(l.active) >= int64(l.max) {
+		return false
+	}
+	atomic.AddInt64(l.active, 1)
+	l.workers.Add(1)
+	go func() {
+		defer l.workers.Done()
+		defer atomic.AddInt64(l.active, -1)
+		run()
+	}()
+	return true
+}
+
 // drain is called only after the assembler has delivered EOF to every stream.
 // Closing admission prevents Add racing the wait while buffered messages drain.
 func (l *emailWorkerLifecycle) drain() { l.closeAdmission(); l.workers.Wait() }

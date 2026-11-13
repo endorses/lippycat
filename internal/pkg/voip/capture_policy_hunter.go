@@ -70,6 +70,12 @@ func (p *hunterCapturePolicy) policySIP(info capture.PacketInfo, event *sharedsi
 	if event.CallID == "" || (expectedCallID != "" && event.CallID != expectedCallID) || ValidateCallIDForSecurity(event.CallID) != nil {
 		return true, false
 	}
+	scope, scopeErr := HunterPacketCorrelationKey(info)
+	if scopeErr != nil {
+		logger.Error("Resolve hunter policy SIP file scope", "call_id", event.CallID, "error", scopeErr)
+		return true, false
+	}
+	key := HunterCallKey(event.CallID, scope)
 	direct, directIDs, proof := matchPacketWithSelectionProof(filter, info.Packet)
 	if filter == nil {
 		direct = containsUserInHeaders(event.Headers)
@@ -91,11 +97,11 @@ func (p *hunterCapturePolicy) policySIP(info capture.PacketInfo, event *sharedsi
 		result = analysis.SIP
 		selected = analysis.Stage.Outcome == pipeline.OutcomeAccepted
 		if selected {
-			if call := tracker.GetOrCreateCallAt(event.CallID, info.LinkType, event.Timestamp); call != nil {
+			if call := tracker.GetOrCreateCallScopedAt(event.CallID, scope, info.LinkType, event.Timestamp); call != nil {
 				call.SetCallInfoStateAt(event.Method, event.Timestamp)
 			}
 			if len(result.SDP) > 0 {
-				tracker.ExtractPortFromSDP(string(result.SDP), event.CallID)
+				tracker.ExtractPortFromSDP(string(result.SDP), key)
 			}
 			if admission != nil {
 				if err := admission.Selected(result); err != nil {
@@ -104,11 +110,11 @@ func (p *hunterCapturePolicy) policySIP(info capture.PacketInfo, event *sharedsi
 			}
 			if buffer != nil {
 				if direct {
-					buffer.StoreMatchedSelection(event.CallID, directIDs, proof)
+					buffer.StoreMatchedSelection(key, directIDs, proof)
 				}
-				inherited = buffer.MatchedFilterIDs(event.CallID)
+				inherited = buffer.MatchedFilterIDs(key)
 				if !analysis.Terminal {
-					buffer.MarkCallMatched(event.CallID, &CallMetadata{CallID: event.CallID, From: result.From, To: result.To, FromTag: result.FromTag, ToTag: result.ToTag, Method: result.Method, CSeqMethod: result.CSeqMethod, CSeqNumber: result.CSeqNumber, ViaBranch: result.ViaBranch, SDPBody: string(result.SDP), MediaPorts: sharedsip.MediaPorts(result.SDP)}, info.Interface, info.LinkType)
+					buffer.MarkCallMatched(key, &CallMetadata{CallID: event.CallID, CorrelationKey: scope, From: result.From, To: result.To, FromTag: result.FromTag, ToTag: result.ToTag, Method: result.Method, CSeqMethod: result.CSeqMethod, CSeqNumber: result.CSeqNumber, ViaBranch: result.ViaBranch, SDPBody: string(result.SDP), MediaPorts: sharedsip.MediaPorts(result.SDP)}, info.Interface, info.LinkType)
 				}
 			}
 		}
@@ -143,13 +149,13 @@ func (p *hunterCapturePolicy) policySIP(info capture.PacketInfo, event *sharedsi
 		result = analysis.SIP
 	}
 	setHunterFilterProvenance(env, directIDs, inherited)
-	freezeHunterLocalSelection(env, buffer, event.CallID, proof)
+	freezeHunterLocalSelection(env, buffer, key, proof)
 	if receipt, ok := analysis.Attachment.(remoteSignallingReceipt); ok {
 		freezeRemoteSignalling(env, receipt)
 	}
 	analysis.SIP = result
 	if result.Method == "MESSAGE" || result.CSeqMethod == "MESSAGE" {
-		freezeSMSSelection(env, filter, buffer, info.Packet, event.CallID, direct, proof, p.policies.Signalling == SignallingAll)
+		freezeSMSSelection(env, filter, buffer, info.Packet, key, direct, proof, p.policies.Signalling == SignallingAll)
 	}
 	analysis.Stage = pipeline.Result{Outcome: pipeline.OutcomeAccepted}
 	analysis = orchestrator.Dispatch(analysis)

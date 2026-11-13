@@ -16,8 +16,10 @@ import (
 
 	"github.com/endorses/lippycat/api/gen/management"
 	"github.com/endorses/lippycat/internal/pkg/ahocorasick"
+	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/detector"
 	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
+	"github.com/endorses/lippycat/internal/pkg/detector/signatures"
 	"github.com/endorses/lippycat/internal/pkg/filtering"
 	"github.com/endorses/lippycat/internal/pkg/gpuaccel"
 	"github.com/endorses/lippycat/internal/pkg/hunter/filter"
@@ -1652,11 +1654,33 @@ func (af *ApplicationFilter) matchSingleIP(addr netip.Addr) (string, bool) {
 	return "", false
 }
 
+// detectPacket isolates native file protocol state before any cached result or
+// promotion can gate selector parsing. Live/legacy packets keep the same lookup.
+func (af *ApplicationFilter) detectPacket(packet gopacket.Packet) *signatures.DetectionResult {
+	scope := capture.PacketObservationScope(packet)
+	if scope.InputFile() == "" {
+		_, argumentKnown := scope.FileArgumentIndex()
+		_, sectionKnown := scope.FileSectionID()
+		_, interfaceKnown := scope.FileInterfaceID()
+		if argumentKnown || sectionKnown || interfaceKnown {
+			logger.Error("Refused protocol detection with missing physical file identity")
+			return nil
+		}
+		return af.detector.Detect(packet)
+	}
+	result, err := af.detector.DetectScoped(scope, packet)
+	if err != nil {
+		logger.Error("Refused protocol detection with invalid physical file identity", "error", err)
+		return nil
+	}
+	return result
+}
+
 // isSIPPacket gates every route into SIP identity extraction.
 func (af *ApplicationFilter) isSIPPacket(packet gopacket.Packet) bool {
 	// Use centralized detector for accurate protocol detection
 	// This replaces unreliable port-based heuristics
-	result := af.detector.Detect(packet)
+	result := af.detectPacket(packet)
 	if result == nil {
 		return false
 	}
@@ -1668,7 +1692,7 @@ func (af *ApplicationFilter) isSIPPacket(packet gopacket.Packet) bool {
 // Returns true if the packet is DNS and matches at least one filter, along with matched filter IDs.
 func (af *ApplicationFilter) matchDNSPacket(packet gopacket.Packet) (bool, []string) {
 	// First check if this is a DNS packet using the detector
-	result := af.detector.Detect(packet)
+	result := af.detectPacket(packet)
 	if result == nil || result.Protocol != "DNS" {
 		return false, nil
 	}
@@ -1731,7 +1755,7 @@ func (af *ApplicationFilter) matchDNSPacket(packet gopacket.Packet) (bool, []str
 // Returns true if the packet is email and matches at least one filter, along with matched filter IDs.
 func (af *ApplicationFilter) matchEmailPacket(packet gopacket.Packet) (bool, []string) {
 	// First check if this is an email protocol packet using the detector
-	result := af.detector.Detect(packet)
+	result := af.detectPacket(packet)
 	if result == nil {
 		return false, nil
 	}
@@ -1818,7 +1842,7 @@ func (af *ApplicationFilter) matchEmailPacket(packet gopacket.Packet) (bool, []s
 // Returns true if the packet is TLS and matches at least one filter, along with matched filter IDs.
 func (af *ApplicationFilter) matchTLSPacket(packet gopacket.Packet) (bool, []string) {
 	// First check if this is a TLS packet using the detector
-	result := af.detector.Detect(packet)
+	result := af.detectPacket(packet)
 	if result == nil || result.Protocol != "TLS" {
 		return false, nil
 	}

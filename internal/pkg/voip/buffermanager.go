@@ -154,7 +154,7 @@ func (bm *BufferManager) AddSIPResultRetained(callID string, packet gopacket.Pac
 		buffer.SetFilterResult(true)
 	}
 	if metadata != nil && metadata.SDPBody != "" {
-		for _, port := range bm.extractSDPEndpoints(metadata.SDPBody) {
+		for _, port := range bm.extractScopedSDPEndpoints(metadata.SDPBody, metadata.CorrelationKey) {
 			if !buffer.AddRTPPort(port) {
 				bm.sdpAssociationRejected++
 			}
@@ -190,7 +190,7 @@ func (bm *BufferManager) CheckFilterWithTypedCallback(
 		packetCount := buffer.GetPacketCount()
 		bm.mu.Unlock()
 		logger.Debug("Call did not match filter, discarding buffer",
-			"call_id", SanitizeCallIDForLogging(callID), "packet_count", packetCount)
+			"call_id", bufferCallIDForLogging(buffer), "packet_count", packetCount)
 		return false
 	}
 
@@ -211,7 +211,7 @@ func (bm *BufferManager) CheckFilterWithTypedCallback(
 	bm.mu.Unlock()
 
 	logger.Info("Call matched filter, invoking typed callback",
-		"call_id", SanitizeCallIDForLogging(callID), "packet_count", len(sip)+len(rtp),
+		"call_id", bufferCallIDForLogging(buffer), "packet_count", len(sip)+len(rtp),
 		"from", metadata.From, "to", metadata.To)
 	if onMatch != nil {
 		onMatch(callID, sip, rtp, metadata, interfaceName, linkType)
@@ -303,7 +303,7 @@ func (bm *BufferManager) CheckFilter(callID string, filterFunc func(*CallMetadat
 		// filter check for the same call cannot re-emit them.
 		packets = buffer.DrainPackets()
 		logger.Info("Call matched filter, flushing buffer",
-			"call_id", SanitizeCallIDForLogging(callID),
+			"call_id", bufferCallIDForLogging(buffer),
 			"packet_count", len(packets),
 			"from", buffer.GetMetadata().From,
 			"to", buffer.GetMetadata().To)
@@ -311,7 +311,7 @@ func (bm *BufferManager) CheckFilter(callID string, filterFunc func(*CallMetadat
 		// Discard buffer
 		bm.releaseBufferLocked(callID)
 		logger.Debug("Call did not match filter, discarding buffer",
-			"call_id", SanitizeCallIDForLogging(callID),
+			"call_id", bufferCallIDForLogging(buffer),
 			"packet_count", buffer.GetPacketCount())
 	}
 
@@ -378,7 +378,7 @@ func (bm *BufferManager) markCallMatched(callID string, metadata *CallMetadata, 
 	}
 	buffer := bm.installBufferStateLocked(callID, metadata, interfaceName, linkType, lease)
 	if metadata != nil && metadata.SDPBody != "" {
-		for _, port := range bm.extractSDPEndpoints(metadata.SDPBody) {
+		for _, port := range bm.extractScopedSDPEndpoints(metadata.SDPBody, metadata.CorrelationKey) {
 			if !buffer.AddRTPPort(port) {
 				bm.sdpAssociationRejected++
 			}
@@ -514,7 +514,7 @@ func (bm *BufferManager) cleanupOldBuffersLocked(now time.Time) {
 		// Check age
 		if !now.Before(created.Add(bm.maxAge)) {
 			logger.Warn("Discarding buffer due to age",
-				"call_id", SanitizeCallIDForLogging(callID),
+				"call_id", bufferCallIDForLogging(buffer),
 				"age_seconds", int(age.Seconds()),
 				"packet_count", packetCount)
 			bm.releaseBufferLocked(callID)
@@ -529,7 +529,7 @@ func (bm *BufferManager) cleanupOldBuffersLocked(now time.Time) {
 		// Check size
 		if packetCount > bm.maxSize {
 			logger.Warn("Discarding buffer due to size",
-				"call_id", SanitizeCallIDForLogging(callID),
+				"call_id", bufferCallIDForLogging(buffer),
 				"packet_count", packetCount,
 				"max_size", bm.maxSize)
 			bm.releaseBufferLocked(callID)
@@ -545,7 +545,6 @@ func (bm *BufferManager) cleanupOldBuffersLocked(now time.Time) {
 	for callID, matchTime := range bm.matchedCalls {
 		if !now.Before(matchTime.Add(bm.matchedTTL)) {
 			logger.Debug("Removing expired matched call entry",
-				"call_id", SanitizeCallIDForLogging(callID),
 				"age_hours", int(now.Sub(matchTime).Hours()))
 			delete(bm.matchedCalls, callID)
 			delete(bm.matchedLifetimes, callID)
@@ -691,17 +690,17 @@ func (bm *BufferManager) MatchedFilterIDsForResolution(resolution callregistry.M
 	bm.mu.Lock()
 	bm.expireLocked()
 	defer bm.mu.Unlock()
-	if !bm.currentResolutionLocked(resolution, source, destination) || !bm.matchedValidLocked(resolution.CallID) {
+	if !bm.currentResolutionLocked(resolution, source, destination) || !bm.matchedValidLocked(mediaResolutionKey(resolution)) {
 		return nil
 	}
-	return bm.currentFilterIDsLocked(resolution.CallID)
+	return bm.currentFilterIDsLocked(mediaResolutionKey(resolution))
 }
 func (bm *BufferManager) currentResolutionLocked(resolution callregistry.MediaResolution, source, destination string) bool {
 	if bm.registry == nil || resolution.Status != callregistry.MediaResolved {
 		return false
 	}
 	current := bm.registry.ResolveMediaEndpoints(source, destination)
-	return current.Status == callregistry.MediaResolved && current.CallID == resolution.CallID && current.Lifetime == resolution.Lifetime
+	return current.Status == callregistry.MediaResolved && mediaResolutionKey(current) == mediaResolutionKey(resolution) && current.Lifetime == resolution.Lifetime
 }
 
 // AddResolvedRTPPacket preserves matched forwarding after temporary packet
@@ -714,14 +713,14 @@ func (bm *BufferManager) AddResolvedRTPPacket(resolution callregistry.MediaResol
 	if !bm.currentResolutionLocked(resolution, source, destination) {
 		return false, false, nil
 	}
-	if bm.matchedValidLocked(resolution.CallID) {
-		return true, true, bm.currentFilterIDsLocked(resolution.CallID)
+	if bm.matchedValidLocked(mediaResolutionKey(resolution)) {
+		return true, true, bm.currentFilterIDsLocked(mediaResolutionKey(resolution))
 	}
 	// An expired or revoked match must not fall back to a stale matched buffer.
-	if _, matched := bm.matchedCalls[resolution.CallID]; matched {
+	if _, matched := bm.matchedCalls[mediaResolutionKey(resolution)]; matched {
 		return false, false, nil
 	}
-	buffer := bm.buffers[resolution.CallID]
+	buffer := bm.buffers[mediaResolutionKey(resolution)]
 	if buffer == nil || (!buffer.IsRTPPort(source) && !buffer.IsRTPPort(destination)) {
 		return false, false, nil
 	}
@@ -830,13 +829,13 @@ func (bm *BufferManager) currentFilterIDsLocked(callID string) []string {
 func (bm *BufferManager) MediaSelectionCheck(resolution callregistry.MediaResolution, source, destination string) func() bool {
 	bm.mu.Lock()
 	bm.expireLocked()
-	proof := capturepolicy.MergeProofs(nil, bm.selectionProofs[resolution.CallID])
+	proof := capturepolicy.MergeProofs(nil, bm.selectionProofs[mediaResolutionKey(resolution)])
 	bm.mu.Unlock()
 	return func() bool {
 		bm.mu.Lock()
 		bm.expireLocked()
 		defer bm.mu.Unlock()
-		if !bm.currentResolutionLocked(resolution, source, destination) || !bm.matchedValidLocked(resolution.CallID) {
+		if !bm.currentResolutionLocked(resolution, source, destination) || !bm.matchedValidLocked(mediaResolutionKey(resolution)) {
 			return false
 		}
 		if bm.selectionMatcher != nil {
@@ -857,3 +856,11 @@ func (bm *BufferManager) AdvanceObservation(at time.Time) {
 
 // ExpireCurrent applies existing progress without advancing replay from a timer.
 func (bm *BufferManager) ExpireCurrent() { bm.cleanupOldBuffers() }
+
+// Buffer metadata carries the public SIP identity independently of private keys.
+func bufferCallIDForLogging(buffer *CallBuffer) string {
+	if metadata := buffer.GetMetadata(); metadata != nil {
+		return SanitizeCallIDForLogging(metadata.CallID)
+	}
+	return ""
+}

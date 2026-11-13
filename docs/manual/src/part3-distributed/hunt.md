@@ -510,9 +510,11 @@ sudo lc hunt tls --no-filter-policy allow --processor processor:55555 -i eth0 \
 
 ### Email Hunter (`hunt email`) {#email-hunter-hunt-email}
 
-Captures plaintext SMTP transactions with local sender, recipient and subject filtering. The default ports are `25,587`. IMAP, POP3, `all`, mailbox/command filters and implicit TLS ports are currently unsupported and fail startup before capture or the optional debug listener starts.
+Captures plaintext SMTP transactions or POP3 retrievals with local sender, recipient and subject filtering. SMTP remains the default mode with ports `25,587`. POP3 packet mode uses port `110` by default. IMAP, `all`, mailbox/command filters and implicit TLS ports are unsupported and fail startup before capture or the optional debug listener starts.
 
 Remote email-address selectors match the completed SMTP envelope sender and every recipient; subject selectors match the unfolded Subject header. Remote email and per-packet IP matches combine with OR, and local content filters must also match. The default empty-policy behavior is deny; `--no-filter-policy allow` permits an explicitly empty remote policy. Rules added or re-added after a contribution was captured cannot select its historical bytes. Selection is checked again at producer admission and batch sealing.
+
+POP3 packet mode (`--protocol pop3`, default port `110`) selects completed `RETR` and `TOP` responses. Address selectors use a valid single `Sender` address, otherwise a single `From` address, and every valid `To`, `Cc` and `Bcc` recipient; subject selectors use the unfolded Subject header. Original command and response packets share the existing mail ownership and selection limits. Incomplete or refused retrievals cannot supply message-field matches. Successful `STLS` ends plaintext interpretation in both directions. POP3 event mode, implicit TLS port `995`, IMAP and `all` remain unsupported and fail startup.
 
 Finite reliable file capture drains native SMTP parsing before sealing delivery.
 EOF does not complete an unfinished DATA transaction or authorize it through
@@ -563,7 +565,7 @@ sudo lc hunt email --no-filter-policy allow --processor processor:55555 -i eth0 
   --protocol smtp --sender "*@suspicious.com" --tls-ca ca.crt
 ```
 
-**Email-specific flags**: `--protocol` (`smtp`), `--smtp-port`, `--sender`, `--recipient`, `--subject`, `--keywords`, `--capture-body`, `--max-body-size`. Body previews require explicit capture enablement; keywords never enable capture implicitly. The hunter preview byte limit must be from `1` through `2147483647` (default `65536`); zero is rejected. Settings resolve CLI, exact `LIPPYCAT_HUNTER_EMAIL_*` environment variables, YAML `hunter.email`, then defaults.
+**Email-specific flags**: `--protocol` (`smtp` or `pop3`), `--smtp-port`, `--pop3-port` (default `110`; requires `--protocol pop3`), `--sender`, `--recipient`, `--subject`, `--keywords`, `--capture-body`, `--max-body-size`. Body previews require explicit capture enablement; keywords never enable capture implicitly. The hunter preview byte limit must be from `1` through `2147483647` (default `65536`); zero is rejected. Settings resolve CLI, exact `LIPPYCAT_HUNTER_EMAIL_*` environment variables, YAML `hunter.email`, then defaults.
 
 ### RADIUS Hunter (`hunt radius`) {#radius-hunter-hunt-radius}
 

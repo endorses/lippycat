@@ -59,6 +59,10 @@ type DetectionContext struct {
 	// Flow tracking
 	FlowID string
 	Flow   *FlowContext
+	// CorrelationNamespace and LookupKey are private analysis identities. They
+	// must never be copied into protocol metadata or public flow identifiers.
+	CorrelationNamespace string `json:"-"`
+	LookupKey            string `json:"-"`
 
 	// Context for cancellation and deadlines
 	Context context.Context

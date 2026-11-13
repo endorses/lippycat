@@ -20,8 +20,8 @@ func hunterEmailFixture(t *testing.T) (*viper.Viper, *cobra.Command) {
 	v := viper.New()
 	command := &cobra.Command{Use: "email"}
 	flags := command.Flags()
-	settings := []cmdutil.StringSetting{hunterEmailProtocolSetting, hunterEmailPortsSetting}
-	for _, pair := range [][2]string{{"imap_ports", "imap-port"}, {"pop3_ports", "pop3-port"}, {"sender", "sender"}, {"recipient", "recipient"}, {"subject", "subject"}, {"keywords", "keywords"}, {"mailbox", "mailbox"}, {"command", "command"}} {
+	settings := []cmdutil.StringSetting{hunterEmailProtocolSetting, hunterEmailPortsSetting, hunterEmailPOP3PortsSetting, hunterForwardModeSetting}
+	for _, pair := range [][2]string{{"imap_ports", "imap-port"}, {"sender", "sender"}, {"recipient", "recipient"}, {"subject", "subject"}, {"keywords", "keywords"}, {"mailbox", "mailbox"}, {"command", "command"}} {
 		setting := hunterEmailTextSetting(pair[0], pair[1])
 		if pair[0] == "imap_ports" {
 			setting.Default = "143,993"
@@ -129,7 +129,7 @@ func TestHunterEmailRejectsInvalidSelectedSettings(t *testing.T) {
 }
 
 func TestRunEmailHuntRejectsUnsupportedModesBeforeRuntime(t *testing.T) {
-	for _, protocol := range []string{"imap", "pop3", "all", "SECRET", ""} {
+	for _, protocol := range []string{"imap", "all", "SECRET", ""} {
 		t.Run(protocol, func(t *testing.T) {
 			v, command := hunterEmailFixture(t)
 			previous := *viper.GetViper()
@@ -184,4 +184,50 @@ func TestHunterEmailExplicitEmptyOptionalSelectorClearsLowerPriority(t *testing.
 	config, err = resolveHunterEmailConfig(v, command.Flags())
 	require.NoError(t, err)
 	require.False(t, email.NewContentFilter(config.Content).HasFilters())
+}
+
+func TestHunterPOP3ResolvedPortsAndSourcePriority(t *testing.T) {
+	v, command := hunterEmailFixture(t)
+	require.NoError(t, command.Flags().Set("protocol", "pop3"))
+	config, err := resolveHunterEmailConfig(v, command.Flags())
+	require.NoError(t, err)
+	require.Equal(t, []uint16{110}, config.Ports)
+	readHunterEmailYAML(t, v, "hunter:\n  email:\n    pop3_ports: [invalid]\n")
+	t.Setenv(hunterEmailPOP3PortsSetting.Environment, "1110")
+	config, err = resolveHunterEmailConfig(v, command.Flags())
+	require.NoError(t, err)
+	require.Equal(t, []uint16{1110}, config.Ports)
+	t.Setenv(hunterEmailPOP3PortsSetting.Environment, "invalid")
+	require.NoError(t, command.Flags().Set("pop3-port", "2110,3110"))
+	config, err = resolveHunterEmailConfig(v, command.Flags())
+	require.NoError(t, err)
+	require.Equal(t, []uint16{2110, 3110}, config.Ports)
+}
+
+func TestHunterPOP3RejectsUnsupportedSettingsBeforeRuntime(t *testing.T) {
+	for _, tc := range []struct{ flag, value, reason string }{
+		{"pop3-port", "995", "implicit TLS"}, {"pop3-port", "", "hunter.email.pop3_ports"},
+		{"smtp-port", "25", "hunter.email.smtp_ports"}, {"forward-mode", "events", "packet forwarding only"},
+	} {
+		t.Run(tc.flag+tc.value, func(t *testing.T) {
+			v, command := hunterEmailFixture(t)
+			require.NoError(t, command.Flags().Set("protocol", "pop3"))
+			require.NoError(t, command.Flags().Set(tc.flag, tc.value))
+			_, err := resolveHunterEmailConfig(v, command.Flags())
+			require.ErrorContains(t, err, tc.reason)
+		})
+	}
+}
+
+func TestHunterPOP3PreRunRejectsEventModeBeforeDebugSetup(t *testing.T) {
+	v, command := hunterEmailFixture(t)
+	previous, previousCommand := *viper.GetViper(), emailHuntCmd
+	t.Cleanup(func() { *viper.GetViper(), emailHuntCmd = previous, previousCommand })
+	*viper.GetViper(), emailHuntCmd = *v, command
+	require.NoError(t, command.Flags().Set("protocol", "pop3"))
+	require.NoError(t, command.Flags().Set("forward-mode", "events"))
+	viper.Set("hunter.debug_listen", "0.0.0.0:0")
+	err := HuntCmd.PersistentPreRunE(command, nil)
+	require.ErrorContains(t, err, "packet forwarding only")
+	require.NotContains(t, err.Error(), "debug")
 }

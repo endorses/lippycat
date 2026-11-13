@@ -113,7 +113,18 @@ func Initialize(config Config) (result error) {
 	return err
 }
 
-func Open(config Config) (_ *Spool, result error) {
+func Open(config Config) (*Spool, error) {
+	return openCheckpoint(config, false)
+}
+
+// OpenRetirementRecovery opens only an authenticated, durably sealed producer.
+// Unsealed stores are refused before payload recovery, orphan collection or
+// directory synchronization. It never seals a store or changes its identity.
+func OpenRetirementRecovery(config Config) (*Spool, error) {
+	return openCheckpoint(config, true)
+}
+
+func openCheckpoint(config Config, requireRetirement bool) (_ *Spool, result error) {
 	s, err := openStore(config, false)
 	if err != nil {
 		return nil, err
@@ -155,6 +166,9 @@ func Open(config Config) (_ *Spool, result error) {
 	}
 	if err := s.validateState(s.state); err != nil {
 		return nil, err
+	}
+	if requireRetirement && !s.state.RetirementRequested {
+		return nil, ErrRetirementPending
 	}
 	// The immutable file anchors initialization; v2 checkpoint publication is
 	// the sole authority for the current epoch and session.

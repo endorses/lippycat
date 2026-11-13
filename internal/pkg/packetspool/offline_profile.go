@@ -28,7 +28,7 @@ func (s *Spool) PrepareOfflineProvenance(version uint32) error {
 		return nil
 	}
 	next := cloneState(s.state)
-	next.Version, next.OfflineProvenanceVersion = 3, version
+	next.Version, next.OfflineProvenanceVersion = max(next.Version, 3), version
 	committed, err := s.commit(next)
 	if err == nil {
 		return nil

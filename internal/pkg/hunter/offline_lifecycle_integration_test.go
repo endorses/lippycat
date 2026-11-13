@@ -32,14 +32,18 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
+	"google.golang.org/protobuf/proto"
 )
 
 type finiteReceiptGate struct {
 	grpc.ServerStream
-	block     bool
-	entered   chan struct{}
-	once      *sync.Once
-	heartbeat *finiteHeartbeatControl
+	block      bool
+	entered    chan struct{}
+	once       *sync.Once
+	heartbeat  *finiteHeartbeatControl
+	rawControl func(grpc.ServerStream, *data.ReliablePacketControl) error
+	fixture    *finiteHunterFixture
+	lastBatch  *data.ReliablePacketMessage
 }
 
 type finiteHeartbeatControl struct {
@@ -54,9 +58,41 @@ type finiteStatusOptions struct {
 	block       bool
 	sendTimeout time.Duration
 	passes      *uint32
+	rawControl  func(grpc.ServerStream, *data.ReliablePacketControl) error
+}
+
+func (s finiteReceiptGate) RecvMsg(message any) error {
+	if err := s.ServerStream.RecvMsg(message); err != nil {
+		return err
+	}
+	if raw, ok := message.(*data.ReliablePacketMessage); ok && raw.Batch != nil && s.lastBatch != nil {
+		proto.Reset(s.lastBatch)
+		proto.Merge(s.lastBatch, raw)
+	}
+	return nil
 }
 
 func (s finiteReceiptGate) SendMsg(message any) error {
+	if c, ok := message.(*data.ReliablePacketControl); ok && s.fixture != nil && c.Receipt != nil && c.Receipt.Sequence > 0 && s.lastBatch != nil && s.lastBatch.Batch != nil && c.Receipt.Sequence == s.lastBatch.Batch.Sequence {
+		s.fixture.receivedMu.Lock()
+		duplicate := false
+		for _, accepted := range s.fixture.received {
+			if proto.Equal(accepted.Identity, s.lastBatch.Identity) && accepted.Batch.Sequence == s.lastBatch.Batch.Sequence {
+				duplicate = true
+				break
+			}
+		}
+		if !duplicate {
+			s.fixture.received = append(s.fixture.received, packetreceipt.Pending{Identity: proto.Clone(s.lastBatch.Identity).(*data.RawPacketIdentity), Batch: proto.Clone(s.lastBatch.Batch).(*data.PacketBatch)})
+		}
+		s.fixture.receivedMu.Unlock()
+	}
+
+	if control, ok := message.(*data.ReliablePacketControl); ok && s.rawControl != nil {
+		if err := s.rawControl(s.ServerStream, control); err != nil {
+			return err
+		}
+	}
 	if _, ok := message.(*management.ProcessorHeartbeat); ok && s.heartbeat.block && s.heartbeat.settled() {
 		s.heartbeat.once.Do(func() { close(s.heartbeat.entered) })
 		select {
@@ -82,6 +118,8 @@ type finiteHunterFixture struct {
 	receiver       *processor.Processor
 	heartbeat      *finiteHeartbeatControl
 	registrations  atomic.Uint32
+	receivedMu     sync.Mutex
+	received       []packetreceipt.Pending
 }
 
 func newFiniteHunterFixture(t *testing.T, corrupt, blockReceipt bool, filter *management.Filter, options ...finiteStatusOptions) *finiteHunterFixture {
@@ -129,13 +167,20 @@ func newFiniteHunterFixture(t *testing.T, corrupt, blockReceipt bool, filter *ma
 		}
 		return handler(ctx, request)
 	}), grpc.StreamInterceptor(func(srv any, stream grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
-		return handler(srv, finiteReceiptGate{ServerStream: stream, block: blockReceipt, entered: f.receiptBlocked, once: &gateOnce, heartbeat: f.heartbeat})
+		return handler(srv, &finiteReceiptGate{ServerStream: stream, block: blockReceipt, entered: f.receiptBlocked, once: &gateOnce, heartbeat: f.heartbeat, rawControl: statusOptions.rawControl, fixture: f, lastBatch: &data.ReliablePacketMessage{}})
 	}))
 	management.RegisterManagementServiceServer(server, receiver)
 	data.RegisterReliablePacketServiceServer(server, receiver)
 	serverDone := make(chan error, 1)
 	go func() { serverDone <- server.Serve(listener) }()
+	receiverCtx, stopReceiver := context.WithCancel(t.Context())
+	receiverDone := make(chan error, 1)
+	go func() { receiverDone <- receiver.Start(receiverCtx) }()
+	require.Eventually(t, func() bool { return receiver.ListenAddr() != "" }, time.Second, time.Millisecond)
+
 	f.closeReceiver = sync.OnceFunc(func() {
+		stopReceiver()
+		require.NoError(t, <-receiverDone)
 		server.Stop()
 		err := <-serverDone
 		if !errors.Is(err, grpc.ErrServerStopped) {
@@ -182,16 +227,18 @@ func finiteHunterResult(t *testing.T, done <-chan error) error {
 		return context.DeadlineExceeded
 	}
 }
+
+// finiteHunterCustody returns authenticated accepted batches observed at the
+// receiver boundary. The real processing runner now consumes its durable queue
+// before a retirement receipt can be emitted; Pending is no longer an archive.
 func finiteHunterCustody(t *testing.T, f *finiteHunterFixture) []packetreceipt.Pending {
 	t.Helper()
 	f.closeReceiver()
-	store, err := packetreceipt.Open(f.store)
-	require.NoError(t, err)
-	defer func() { require.NoError(t, store.Close()) }()
-	pending, err := store.Pending(16)
-	require.NoError(t, err)
-	return pending
+	f.receivedMu.Lock()
+	defer f.receivedMu.Unlock()
+	return append([]packetreceipt.Pending(nil), f.received...)
 }
+
 func TestFiniteHunterStartDrainsFinalPartialBatchAndReceipt(t *testing.T) {
 	for _, corrupt := range []bool{false, true} {
 		t.Run(map[bool]string{false: "clean EOF", true: "accepted prefix before corruption"}[corrupt], func(t *testing.T) {

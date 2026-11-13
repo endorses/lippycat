@@ -15,12 +15,13 @@ import (
 // checkpoint is the single publication point for an epoch change: the immutable
 // initialization anchor must still match the separately protected identity file.
 // Version 3 adds the sticky provenance profile without requiring epoch rotation.
+// Version 4 adds durable sender retirement; it supports either provenance profile.
 func (s *Spool) validCheckpointIdentity(next state) bool {
 	if !s.matches(next.Identity) {
 		return false
 	}
-	if next.Version == 3 {
-		if next.OfflineProvenanceVersion != 1 {
+	if next.Version == 3 || next.Version == 4 {
+		if next.Version == 3 && next.OfflineProvenanceVersion != 1 || next.Version == 4 && next.OfflineProvenanceVersion > 1 {
 			return false
 		}
 		if next.EpochGeneration == 0 {
@@ -53,7 +54,9 @@ func (s *Spool) validCheckpointIdentity(next state) bool {
 //
 // Version 2 is published by one atomic checkpoint replacement; identity.packetspool
 // remains the immutable bootstrap anchor. Legacy stores remain v1 until rotation;
-// prepared stores retain their v3 provenance fence through every rotation.
+// prepared stores retain their provenance fence through every rotation. Once
+// sender retirement has been selected (v4), each new rotation requires a
+// confirmed retirement and preserves that format with fresh retirement flags.
 // Old binaries reject v2. An uncertain result freezes mutation until reopen;
 // recovery observes exactly the old or new checkpoint, never a mixed identity.
 // A committed error may already expose the new Identity; OutcomeOf reports it.
@@ -81,6 +84,9 @@ func (s *Spool) RotateCaptureEpoch(ctx context.Context, newEpoch string) error {
 	if len(s.state.Records) != 0 || len(s.state.Losses) != 0 || s.state.AckedSequence != s.state.LastSequence {
 		return ErrEpochPending
 	}
+	if s.state.Version == 4 && !s.state.RetirementConfirmed && newEpoch != s.state.Identity.CaptureEpoch {
+		return ErrRetirementPending
+	}
 	if !validID(newEpoch) || s.config.CaptureEpoch != "" && newEpoch != s.config.CaptureEpoch {
 		return ErrIdentity
 	}
@@ -104,6 +110,9 @@ func (s *Spool) RotateCaptureEpoch(ctx context.Context, newEpoch string) error {
 	next := state{Version: 2, Identity: s.state.Identity, LossVersion: s.state.LossVersion, EpochGeneration: s.state.EpochGeneration + 1}
 	if s.state.OfflineProvenanceVersion != 0 {
 		next.Version, next.OfflineProvenanceVersion = 3, s.state.OfflineProvenanceVersion
+	}
+	if s.state.Version == 4 {
+		next.Version = 4
 	}
 	anchor := s.originIdentity
 	next.OriginIdentity = &anchor

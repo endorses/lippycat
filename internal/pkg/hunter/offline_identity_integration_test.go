@@ -29,9 +29,11 @@ type changedInputHunterProcessor struct {
 }
 
 func (p *changedInputHunterProcessor) ProcessPacket(info capture.PacketInfo) bool {
+	p.once.Do(func() { close(p.entered); <-p.release })
+	// Selection belongs to admission after the test's input-mutation gate. A
+	// concurrent initial policy publication may retire tokens held before it.
 	matched, ids, proof := p.hunter.applicationFilter.MatchPacketWithSelectionProof(info.Packet)
 	selection := (&pipeline.LocalSelectionProof{Direct: pipeline.SelectionTokenSet(proof)}).Clone()
-	p.once.Do(func() { close(p.entered); <-p.release })
 	if matched && p.err == nil {
 		p.err = p.hunter.ForwardPacketInfoWithLocalSelection(info, nil, ids, nil, nil, nil, selection)
 	}

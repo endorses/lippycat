@@ -71,6 +71,10 @@ message ReliablePacketMessage {
     // Original physical bytes plus a bounded typed transformation recipe.
     // 0 is legacy; 1 is original+recipe. Frozen at stream readiness.
     uint32 packet_view_profile = 11;
+    // Offer on the payload-free open only. Version 1 requires joined accepted
+    // consumers and configured output flush before signed session retirement.
+    // Selection is fixed at readiness; this does not negotiate file provenance.
+    uint32 session_retirement_version = 12;
 }
 
 message RawPacketReceipt {
@@ -85,6 +89,9 @@ message RawPacketReceipt {
     string authority_id = 8;
     // Signature over the deterministic encoding with this field cleared.
     bytes signature = 9;
+    // Signed retirement contract. Nonzero is valid only on canonical retired
+    // receipts; 0 preserves the legacy signing input and retirement semantics.
+    uint32 session_retirement_version = 10;
 }
 
 message ReliablePacketControl {
@@ -101,6 +108,8 @@ message ReliablePacketControl {
     // Original physical bytes plus a bounded typed transformation recipe.
     // 0 is legacy; 1 is original+recipe. Frozen at stream readiness.
     uint32 packet_view_profile = 7;
+    // Readiness selection only; never inferred from an intermediate relay.
+    uint32 session_retirement_version = 8;
 }
 
 message RelayPacketMessage {

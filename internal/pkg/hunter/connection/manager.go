@@ -47,6 +47,11 @@ type Config struct {
 	HasTerminalFault func() bool
 	// HasSourceFault reports finite input failure while accepted output drains.
 	HasSourceFault func() bool
+	// PacketPassRetryAllowed restricts payload-only recovery to sealed custody.
+	PacketPassRetryAllowed func() bool
+	PacketPassRetryTimeout time.Duration
+	// RetainedOutputOnly reconnects custody without configuring a capture source.
+	RetainedOutputOnly bool
 	// CaptureAuthorityAllowed is a pure current-eligibility observation, not
 	// capture admission. A false result is a recoverable health warning.
 	CaptureAuthorityAllowed func(time.Time) bool
@@ -144,11 +149,13 @@ type Manager struct {
 	eventClient    eventsv1.EventServiceClient
 
 	// Packet streaming
-	packetOperationMu sync.Mutex
-	packetMu          sync.Mutex
-	packetPass        *packetPass
-	stream            data.DataService_StreamPacketsClient
-	streamMu          sync.Mutex
+	packetOperationMu       sync.Mutex
+	packetTransitionMu      sync.Mutex
+	packetTransitionVersion atomic.Uint64
+	packetMu                sync.Mutex
+	packetPass              *packetPass
+	stream                  data.DataService_StreamPacketsClient
+	streamMu                sync.Mutex
 
 	// Managers
 	statsCollector     StatsCollector
@@ -163,16 +170,18 @@ type Manager struct {
 	modeReady          chan management.ForwardingMode
 	startupError       chan error
 
-	statusMu            sync.RWMutex
-	status              Status
-	endpoint            failover.Endpoint
-	setupCtx            context.Context
-	registration        *management.RegistrationResponse
-	heartbeatGeneration []byte
-	heartbeatMu         sync.Mutex
-	heartbeatLane       *heartbeatLane
-	heartbeatChanged    chan struct{}
-	firstControl        *data.StreamControl
+	statusMu                sync.RWMutex
+	status                  Status
+	endpoint                failover.Endpoint
+	setupCtx                context.Context
+	registrationAdmissionMu sync.Mutex
+	hadReadyRegistration    atomic.Bool
+	registration            *management.RegistrationResponse
+	heartbeatGeneration     []byte
+	heartbeatMu             sync.Mutex
+	heartbeatLane           *heartbeatLane
+	heartbeatChanged        chan struct{}
+	firstControl            *data.StreamControl
 
 	candidateKinds   []eventsv1.EventKind
 	eventSetupCommit func() error
@@ -359,6 +368,15 @@ func (m *Manager) markGenerationDisconnected(generation uint64) {
 		return
 	}
 
+	// A sealed sender can recover only its payload stream. Losing the shared
+	// registration/control owner ends this invocation; reopening registration
+	// would give already completed capture a fresh authority lifetime.
+	if m.finalStatus.Load() == nil && m.config.PacketPassRetryAllowed != nil && m.config.PacketPassRetryAllowed() {
+		m.reconnecting = true
+		m.reconnectMu.Unlock()
+		m.publishTerminal(errors.New("authenticated registration lost during sealed packet retirement"))
+		return
+	}
 	m.reconnecting = true
 	cancel := m.connCancel
 	m.reconnectMu.Unlock()
@@ -422,6 +440,10 @@ func (m *Manager) connectionManager(wg *sync.WaitGroup) {
 	for m.ctx.Err() == nil {
 		if m.finalStatus.Load() != nil {
 			<-m.ctx.Done()
+			return
+		}
+		if m.hadReadyRegistration.Load() && m.config.PacketPassRetryAllowed != nil && m.config.PacketPassRetryAllowed() {
+			m.publishTerminal(errors.New("sealed packet retirement cannot renew its registration"))
 			return
 		}
 		endpoint, index, wait := selector.Next(time.Now())
@@ -506,9 +528,7 @@ func (m *Manager) connectionManager(wg *sync.WaitGroup) {
 			}
 			packetOwner := m.packetPassSnapshot()
 			forwarder.SetDisconnectCallback(func() {
-				if m.currentPacketPass(packetOwner) {
-					m.markSourceGenerationDisconnected(generation)
-				}
+				m.markPacketPassDisconnected(packetOwner, generation)
 			})
 			m.clientsMu.Lock()
 			m.forwardingManager = forwarder
@@ -539,36 +559,18 @@ func (m *Manager) connectionManager(wg *sync.WaitGroup) {
 				return commitHistorical()
 			}
 		}
-		var pendingErr error
-		if policy, ok := m.filterManager.(interface{ ApplyPendingInitialWithHistoricalReplay(func() error) error }); ok {
-			pendingErr = policy.ApplyPendingInitialWithHistoricalReplay(startHistoricalReplay)
-		} else if policy, ok := m.filterManager.(interface{ ApplyPendingInitialE() error }); ok {
-			pendingErr = policy.ApplyPendingInitialE()
-		} else {
-			m.filterManager.ApplyPendingInitial()
-		}
-		if pendingErr != nil {
-			stop := m.recordAttemptFailure(endpoint.Address, pendingErr)
-			logger.Error("Failed to apply processor policy", "processor", endpoint.Address, "error", pendingErr)
-			m.cleanup()
-			selector.Failed(index, time.Now())
-			if stop {
-				return
+		if !m.config.RetainedOutputOnly {
+			var pendingErr error
+			if policy, ok := m.filterManager.(interface{ ApplyPendingInitialWithHistoricalReplay(func() error) error }); ok {
+				pendingErr = policy.ApplyPendingInitialWithHistoricalReplay(startHistoricalReplay)
+			} else if policy, ok := m.filterManager.(interface{ ApplyPendingInitialE() error }); ok {
+				pendingErr = policy.ApplyPendingInitialE()
+			} else {
+				m.filterManager.ApplyPendingInitial()
 			}
-			continue
-		}
-		// Successful policy rotation may deliberately replace the producer and
-		// cancel this generation. Reconnect that route without publishing it ready.
-		if m.connCtx.Err() != nil {
-			m.cleanup()
-			selector.Connected(index)
-			selector.Disconnected(index)
-			continue
-		}
-		if m.eventSetupCommit != nil {
-			if err := m.eventSetupCommit(); err != nil {
-				stop := m.recordAttemptFailure(endpoint.Address, err)
-				logger.Error("Failed to commit event ingress readiness", "error", err)
+			if pendingErr != nil {
+				stop := m.recordAttemptFailure(endpoint.Address, pendingErr)
+				logger.Error("Failed to apply processor policy", "processor", endpoint.Address, "error", pendingErr)
 				m.cleanup()
 				selector.Failed(index, time.Now())
 				if stop {
@@ -576,7 +578,28 @@ func (m *Manager) connectionManager(wg *sync.WaitGroup) {
 				}
 				continue
 			}
+			// Successful policy rotation may deliberately replace the producer and
+			// cancel this generation. Reconnect that route without publishing it ready.
+			if m.connCtx.Err() != nil {
+				m.cleanup()
+				selector.Connected(index)
+				selector.Disconnected(index)
+				continue
+			}
+			if m.eventSetupCommit != nil {
+				if err := m.eventSetupCommit(); err != nil {
+					stop := m.recordAttemptFailure(endpoint.Address, err)
+					logger.Error("Failed to commit event ingress readiness", "error", err)
+					m.cleanup()
+					selector.Failed(index, time.Now())
+					if stop {
+						return
+					}
+					continue
+				}
+			}
 		}
+
 		if m.acceptedMode == management.ForwardingMode_FORWARDING_MODE_PACKETS {
 			forwarder := m.GetForwardingManager()
 			forwarder.ReleaseAdmission()
@@ -598,6 +621,7 @@ func (m *Manager) connectionManager(wg *sync.WaitGroup) {
 		m.statusMu.Unlock()
 
 		m.publishAcceptedMode()
+		m.hadReadyRegistration.Store(true)
 		if run := m.mediaRulesRun; run != nil {
 			sourceCtx := m.sourceContext()
 			m.launchSourceWorker(func() {
@@ -608,7 +632,9 @@ func (m *Manager) connectionManager(wg *sync.WaitGroup) {
 				}
 			})
 		}
-		m.launchSourceWorker(m.subscribeToFilters)
+		if !m.config.RetainedOutputOnly {
+			m.launchSourceWorker(m.subscribeToFilters)
+		}
 		m.connWg.Add(1)
 		heartbeatOwner := m.snapshotHeartbeatOwner()
 		go m.sendHeartbeatsFor(heartbeatOwner)
@@ -710,6 +736,9 @@ func (m *Manager) connectAndRegister() error {
 		if err := m.startEventStreaming(); err != nil {
 			return err
 		}
+	}
+	if m.config.RetainedOutputOnly {
+		return nil
 	}
 	if policy, ok := m.filterManager.(interface {
 		InitializePolicy(context.Context, grpc.ClientConnInterface) error
@@ -948,7 +977,15 @@ func (m *Manager) register() error {
 		},
 	}
 
+	if err := m.lockRegistrationAdmission(m.registrationContext()); err != nil {
+		return err
+	}
+	if m.hadReadyRegistration.Load() && m.config.PacketPassRetryAllowed != nil && m.config.PacketPassRetryAllowed() {
+		m.registrationAdmissionMu.Unlock()
+		return errors.New("sealed packet retirement cannot renew its registration")
+	}
 	resp, err := m.mgmtClient.RegisterHunter(m.registrationContext(), req)
+	m.registrationAdmissionMu.Unlock()
 	if err != nil {
 		return fmt.Errorf("registration failed: %w", err)
 	}
@@ -1026,7 +1063,7 @@ func (m *Manager) register() error {
 	m.heartbeatGeneration = append([]byte(nil), resp.GetHeartbeatGeneration()...)
 	// Direct register calls in compatibility tests have no setup transaction.
 	// Production publishes only after bounded ingress readiness and policy setup.
-	if m.setupCtx == nil {
+	if m.setupCtx == nil && !m.config.RetainedOutputOnly {
 		if err := m.filterManager.SetInitialFilters(resp.Filters); err != nil {
 			return fmt.Errorf("apply initial processor filters: %w", err)
 		}
@@ -1269,9 +1306,7 @@ func (m *Manager) handleStreamControl() {
 		ctrl, err := stream.Recv()
 		if err == io.EOF {
 			logger.Info("Stream closed by processor")
-			if m.currentPacketPass(pass) {
-				m.markSourceGenerationDisconnected(generation)
-			}
+			m.markPacketPassDisconnected(pass, generation)
 			return
 		}
 		if err != nil {
@@ -1282,17 +1317,13 @@ func (m *Manager) handleStreamControl() {
 				return
 			}
 			logger.Error("Stream control error", "error", err)
-			if m.currentPacketPass(pass) {
-				m.markSourceGenerationDisconnected(generation)
-			}
+			m.markPacketPassDisconnected(pass, generation)
 			return
 		}
 
 		if err := validatePacketControl(ctrl); err != nil {
 			logger.Error("Invalid packet stream control", "error", err)
-			if m.currentPacketPass(pass) {
-				m.markSourceGenerationDisconnected(generation)
-			}
+			m.markPacketPassDisconnected(pass, generation)
 			return
 		}
 		logger.Debug("Received flow control",

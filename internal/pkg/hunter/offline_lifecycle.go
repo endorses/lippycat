@@ -115,7 +115,7 @@ func (h *Hunter) settleFiniteCapturePass(ctx context.Context, completion *hunter
 		if err != nil {
 			return sourceErr, fmt.Errorf("finish finite packet production: %w", err)
 		}
-		if err := h.waitReliablePacketDelivery(ctx, target); err != nil {
+		if err := h.waitReliablePacketRetirement(ctx, target); err != nil {
 			return sourceErr, fmt.Errorf("finish finite packet delivery: %w", err)
 		}
 	}
@@ -177,7 +177,7 @@ func (h *Hunter) advanceFiniteCapturePass(ctx context.Context, previous *hunterc
 		if err != nil {
 			return err
 		}
-		return h.waitReliablePacketDelivery(ctx, target)
+		return h.waitReliablePacketRetirement(ctx, target)
 	}, func(ctx context.Context) error {
 		// Remove the old owner under the LI watcher's operation lock before
 		// closing it. New production is published only after native rearming.

@@ -1,5 +1,8 @@
 // Package packetreceipt defines authenticated, selective raw packet custody
-// receipts. A receipt covers durable ingestion, never downstream side effects.
+// receipts. Data and loss receipts cover durable ingestion. Version-1 session
+// retirement additionally joins admitted consumers and configured output flush.
+// It does not assert parser EOF, reconstruct already processed products, or
+// prove MDF acknowledgement.
 package packetreceipt
 
 import (
@@ -138,6 +141,9 @@ func (s *Signer) Sign(receipt *data.RawPacketReceipt) error {
 	if s == nil || s.key == nil || receipt == nil || len(receipt.ProtoReflect().GetUnknown()) > 0 || ValidIdentity(receipt.GetIdentity()) != nil {
 		return errors.New("valid raw receipt and signing authority are required")
 	}
+	if err := ValidateSessionRetirementReceipt(receipt); err != nil {
+		return err
+	}
 	receipt.ProtocolVersion = ProtocolVersion
 	receipt.AuthorityId = s.authority
 	encoded, err := receiptBytes(receipt)
@@ -160,6 +166,9 @@ func (s *Signer) Sign(receipt *data.RawPacketReceipt) error {
 func (v *Verifier) Verify(receipt *data.RawPacketReceipt, id *data.RawPacketIdentity, batch *data.PacketBatch) error {
 	if v == nil || ValidIdentity(id) != nil || receipt == nil || len(receipt.ProtoReflect().GetUnknown()) > 0 || ValidIdentity(receipt.GetIdentity()) != nil || len(receipt.Signature) > 65536 || len(receipt.Losses) > 65536 || receipt.ProtocolVersion != ProtocolVersion || receipt.AuthorityId != v.authority || !proto.Equal(receipt.Identity, id) {
 		return errors.New("receipt identity, authority, or version mismatch")
+	}
+	if err := ValidateSessionRetirementReceipt(receipt); err != nil {
+		return err
 	}
 	encoded, err := receiptBytes(receipt)
 	if err != nil {

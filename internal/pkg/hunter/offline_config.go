@@ -13,6 +13,10 @@ import (
 // Validate finite source selection before constructing stores or live backends.
 // Header/link-specific BPF preflight belongs to the owned capture activation.
 func normalizeOfflineHunterConfig(config Config) (Config, error) {
+	return normalizeOfflineHunterConfigWithInspection(config, true)
+}
+
+func normalizeOfflineHunterConfigWithInspection(config Config, inspect bool) (Config, error) {
 	if len(config.OfflineFiles) > 0 && config.OfflineReaderLimits == nil {
 		limits := capture.DefaultOfflineReaderLimits()
 		config.OfflineReaderLimits = &limits
@@ -81,16 +85,31 @@ func normalizeOfflineHunterConfig(config Config) (Config, error) {
 		if path == "" {
 			return Config{}, errors.New("offline source path is empty")
 		}
-		info, err := os.Stat(path)
-		if err != nil {
-			return Config{}, fmt.Errorf("inspect offline source: %w", err)
-		}
-		if !info.Mode().IsRegular() {
-			return Config{}, errors.New("offline source must be a regular file")
+	}
+	if inspect {
+		if err := validateOfflineHunterFiles(config.OfflineFiles); err != nil {
+			return Config{}, err
 		}
 	}
+
 	return config, nil
 }
 
 // IsOfflineCapture reports the immutable source mode selected at construction.
 func (h *Hunter) IsOfflineCapture() bool { return len(h.config.OfflineFiles) != 0 }
+
+func validateOfflineHunterFiles(files []string) error {
+	for _, path := range files {
+		if path == "" {
+			return errors.New("offline source path is empty")
+		}
+		info, err := os.Stat(path)
+		if err != nil {
+			return fmt.Errorf("inspect offline source: %w", err)
+		}
+		if !info.Mode().IsRegular() {
+			return errors.New("offline source must be a regular file")
+		}
+	}
+	return nil
+}

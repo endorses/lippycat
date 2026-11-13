@@ -257,6 +257,10 @@ func (p *Processor) StreamReliablePackets(stream data.ReliablePacketService_Stre
 	if _, err := packetwire.NormalizePacketViewProfile(open.PacketViewProfile); err != nil {
 		return status.Error(codes.InvalidArgument, err.Error())
 	}
+	if err := packetreceipt.ValidateSessionRetirementVersion(open.SessionRetirementVersion); err != nil {
+		return status.Error(codes.InvalidArgument, err.Error())
+	}
+	retirementVersion := open.SessionRetirementVersion
 	id := open.Identity
 	registeredBits := packetwire.LegacyLinkTypeBits
 	var registeredProfile uint32
@@ -318,7 +322,7 @@ func (p *Processor) StreamReliablePackets(stream data.ReliablePacketService_Stre
 	if err := p.packetCustody.signer.Sign(ready); err != nil {
 		return status.Error(codes.Internal, "raw receipt signing unavailable")
 	}
-	if err := stream.Send(&data.ReliablePacketControl{ProtocolVersion: 1, Identity: id, Receipt: ready, RawLinkTypeBits: packetwire.WireLinkTypeSelection(open.RawLinkTypeBits, bits), PacketViewProfile: profile, LearnedEvidenceVersions: learnedEvidenceVersions, Control: &data.StreamControl{FlowControl: p.flowController.Determine()}}); err != nil {
+	if err := stream.Send(&data.ReliablePacketControl{ProtocolVersion: 1, Identity: id, Receipt: ready, SessionRetirementVersion: retirementVersion, RawLinkTypeBits: packetwire.WireLinkTypeSelection(open.RawLinkTypeBits, bits), PacketViewProfile: profile, LearnedEvidenceVersions: learnedEvidenceVersions, Control: &data.StreamControl{FlowControl: p.flowController.Determine()}}); err != nil {
 		return err
 	}
 	for {
@@ -329,7 +333,7 @@ func (p *Processor) StreamReliablePackets(stream data.ReliablePacketService_Stre
 		if err != nil {
 			return err
 		}
-		if message.ProtocolVersion != 1 || !proto.Equal(message.Identity, id) || message.RelayId != open.RelayId || message.RawLinkTypeBits != 0 || message.PacketViewProfile != 0 {
+		if message.ProtocolVersion != 1 || !proto.Equal(message.Identity, id) || message.RelayId != open.RelayId || message.RawLinkTypeBits != 0 || message.PacketViewProfile != 0 || message.SessionRetirementVersion != 0 {
 			return status.Error(codes.InvalidArgument, "reliable raw stream contract changed")
 		}
 		if !validateGeneration() {
@@ -375,6 +379,19 @@ func (p *Processor) StreamReliablePackets(stream data.ReliablePacketService_Stre
 		}
 		if duplicate && message.Batch != nil {
 			p.packetCustody.duplicates.Add(uint64(len(message.Batch.Packets)))
+		}
+		if receipt.Retired && retirementVersion != 0 {
+			// A retained tombstone may have been written by a legacy receiver. Never
+			// upgrade its guarantee without joining this receiver's configured outputs.
+			if duplicate {
+				if err := p.flushRawCustodyOutputs(stream.Context()); err != nil {
+					return status.Errorf(codes.FailedPrecondition, "flush retained raw retirement: %v", err)
+				}
+			}
+			if !validateGeneration() {
+				return status.Error(codes.FailedPrecondition, "raw source registration replaced")
+			}
+			receipt.SessionRetirementVersion = retirementVersion
 		}
 		if err := p.packetCustody.signer.Sign(receipt); err != nil {
 			return status.Error(codes.Internal, "raw receipt signing unavailable")
@@ -437,6 +454,13 @@ func (p *Processor) proxyReliablePackets(stream data.ReliablePacketService_Strea
 	if ready == nil || ready.ProtocolVersion != packetreceipt.ProtocolVersion || !proto.Equal(ready.Identity, open.Identity) || len(ready.ProtoReflect().GetUnknown()) != 0 || ready.Control != nil && (ready.Control.RawLinkTypeBits != 0 || ready.Control.PacketViewProfile != 0 || len(ready.Control.ProtoReflect().GetUnknown()) != 0) {
 		return status.Error(codes.FailedPrecondition, "invalid upstream reliable readiness")
 	}
+	if err := packetreceipt.ValidateSessionRetirementSelection(message.SessionRetirementVersion, ready.SessionRetirementVersion); err != nil {
+		return status.Error(codes.FailedPrecondition, err.Error())
+	}
+	retirementVersion := ready.SessionRetirementVersion
+	if r := ready.Receipt; r != nil && (r.SessionRetirementVersion != 0 || r.Retired || r.Sequence != 0 || r.LossGeneration != 0 || len(r.Losses) != 0 || len(r.ContentSha256) != 0) {
+		return status.Error(codes.FailedPrecondition, "invalid upstream retirement readiness receipt")
+	}
 	bits, err := packetwire.ValidateLinkTypeSelection(message.RawLinkTypeBits, ready.RawLinkTypeBits)
 	if err != nil {
 		return status.Error(codes.FailedPrecondition, err.Error())
@@ -472,7 +496,7 @@ func (p *Processor) proxyReliablePackets(stream data.ReliablePacketService_Strea
 		if err != nil {
 			return err
 		}
-		if message.ProtocolVersion != 1 || !proto.Equal(message.Identity, open.Identity) || message.RelayId != open.RelayId || message.RawLinkTypeBits != 0 || message.PacketViewProfile != 0 {
+		if message.ProtocolVersion != 1 || !proto.Equal(message.Identity, open.Identity) || message.RelayId != open.RelayId || message.RawLinkTypeBits != 0 || message.PacketViewProfile != 0 || message.SessionRetirementVersion != 0 {
 			return status.Error(codes.InvalidArgument, "raw relay stream contract changed")
 		}
 		if !validateGeneration() {
@@ -501,8 +525,16 @@ func (p *Processor) proxyReliablePackets(stream data.ReliablePacketService_Strea
 		if err != nil {
 			return err
 		}
-		if receipt == nil || receipt.PacketViewProfile != 0 || receipt.Control != nil && receipt.Control.PacketViewProfile != 0 {
+		if receipt == nil || receipt.PacketViewProfile != 0 || receipt.SessionRetirementVersion != 0 || receipt.Control != nil && receipt.Control.PacketViewProfile != 0 {
 			return status.Error(codes.FailedPrecondition, "upstream packet view negotiation changed after readiness")
+		}
+		if r := receipt.Receipt; r != nil {
+			if err := packetreceipt.ValidateSessionRetirementReceipt(r); err != nil {
+				return status.Error(codes.FailedPrecondition, err.Error())
+			}
+			if r.Retired && (!message.RetireSession || r.SessionRetirementVersion != retirementVersion) {
+				return status.Error(codes.FailedPrecondition, "central retirement receipt contract mismatch")
+			}
 		}
 		if !proto.Equal(receipt.Identity, open.Identity) {
 			return fmt.Errorf("central raw receipt route identity mismatch")

@@ -40,6 +40,9 @@ func logicalBytes(records []record) (uint64, error) {
 	return total, nil
 }
 func (s *Spool) validateState(next state) error {
+	if next.Version < 4 && (next.RetirementRequested || next.RetirementConfirmed) || next.RetirementConfirmed && (!next.RetirementRequested || len(next.Records) != 0 || len(next.Losses) != 0 || next.AckedSequence != next.LastSequence) {
+		return errors.New("packet spool retirement checkpoint is invalid")
+	}
 	if !s.validCheckpointIdentity(next) || next.AckedSequence > next.LastSequence {
 		return ErrIdentity
 	}
@@ -166,6 +169,9 @@ func (s *Spool) Enqueue(batch *data.PacketBatch) (Result, error) {
 	defer s.mu.Unlock()
 	if err := s.available(); err != nil {
 		return Result{}, err
+	}
+	if s.state.RetirementRequested {
+		return Result{}, ErrRetirementSealed
 	}
 	if err := s.validateOfflineHeaders(batch); err != nil {
 		return Result{}, err
@@ -588,6 +594,7 @@ func (s *Spool) Status() Status {
 	status := Status{Identity: s.state.Identity, PendingRecords: len(s.state.Records), PendingLosses: len(coverage(s.state).Ranges), LogicalBytes: bytes, LastSequence: s.state.LastSequence, AckedSequence: s.state.AckedSequence, DurabilityUncertain: s.uncertain, Closed: s.closed}
 	// addLoss advances this durable version exactly once per lost batch. Receipt
 	// compaction never resets it, so confirmed gaps remain visible in diagnostics.
+	status.RetirementRequested, status.RetirementConfirmed = s.state.RetirementRequested, s.state.RetirementConfirmed
 	status.DroppedRecords = s.state.LossVersion
 	if s.cleanupErr != nil {
 		status.CleanupError = s.cleanupErr.Error()

@@ -26,14 +26,16 @@ const (
 )
 
 var (
-	ErrNotInitialized = errors.New("packet spool requires explicit initialization")
-	ErrClosed         = errors.New("packet spool is closed")
-	ErrUncertain      = errors.New("packet spool durability is uncertain; reopen required")
-	ErrLossCapacity   = errors.New("packet spool loss metadata capacity exhausted; confirm losses before retry")
-	ErrIdentity       = errors.New("packet spool identity or receipt binding mismatch")
-	ErrReceipt        = errors.New("packet spool receipt exceeds established coverage")
-	ErrCleanup        = errors.New("packet spool committed mutation needs cleanup")
-	ErrEpochPending   = errors.New("packet spool capture epoch still owns unreceipted custody")
+	ErrNotInitialized    = errors.New("packet spool requires explicit initialization")
+	ErrClosed            = errors.New("packet spool is closed")
+	ErrUncertain         = errors.New("packet spool durability is uncertain; reopen required")
+	ErrLossCapacity      = errors.New("packet spool loss metadata capacity exhausted; confirm losses before retry")
+	ErrIdentity          = errors.New("packet spool identity or receipt binding mismatch")
+	ErrReceipt           = errors.New("packet spool receipt exceeds established coverage")
+	ErrCleanup           = errors.New("packet spool committed mutation needs cleanup")
+	ErrRetirementSealed  = errors.New("packet spool is sealed for retirement")
+	ErrRetirementPending = errors.New("packet spool retirement is not confirmed")
+	ErrEpochPending      = errors.New("packet spool capture epoch still owns unreceipted custody")
 )
 
 // Config requires an explicit destination, receipt scope, and protection mode.
@@ -168,15 +170,16 @@ const (
 )
 
 type Status struct {
-	Identity                      Identity
-	PendingRecords, PendingLosses int
-	LogicalBytes                  uint64
-	LastSequence, AckedSequence   uint64
-	DroppedRecords                uint64
-	OldestAge                     time.Duration
-	OldestAgeState                OldestAgeState
-	DurabilityUncertain, Closed   bool
-	CleanupError                  string
+	Identity                                 Identity
+	PendingRecords, PendingLosses            int
+	LogicalBytes                             uint64
+	LastSequence, AckedSequence              uint64
+	DroppedRecords                           uint64
+	OldestAge                                time.Duration
+	OldestAgeState                           OldestAgeState
+	RetirementRequested, RetirementConfirmed bool
+	DurabilityUncertain, Closed              bool
+	CleanupError                             string
 }
 
 type record struct {
@@ -188,6 +191,8 @@ type record struct {
 type state struct {
 	OfflineProvenanceVersion                 uint32 `json:",omitempty"`
 	Version                                  uint32
+	RetirementRequested                      bool `json:",omitempty"`
+	RetirementConfirmed                      bool `json:",omitempty"`
 	Identity                                 Identity
 	LastSequence, AckedSequence, LossVersion uint64
 	Records                                  []record

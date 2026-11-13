@@ -234,6 +234,9 @@ func (s *Store) Accept(message *data.ReliablePacketMessage) (*data.RawPacketRece
 	if message == nil || message.ProtocolVersion != ProtocolVersion || ValidIdentity(message.Identity) != nil || message.Identity.DestinationId != s.config.DestinationID {
 		return nil, false, errors.New("invalid raw custody identity")
 	}
+	if message.SessionRetirementVersion != 0 {
+		return nil, false, errors.New("raw session retirement negotiation is open-only")
+	}
 	if message.RetireSession && !canonicalRetirement(message) {
 		return nil, false, errors.New("invalid raw retirement envelope")
 	}

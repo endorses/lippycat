@@ -11124,3 +11124,118 @@ existing unrelated-schema overlay. Supported role and LI partitions compile,
 test and vet. CUDA link execution remains unavailable. Independent reviews
 cover the durable seal, commit outcomes, duplicate retry authority, worker
 fairness, callback-to-child handoff and nonterminal output resource joins.
+
+
+### Sender retirement compatibility decision
+
+A producer will durably seal its exact spool identity and final sequence only
+once native production joins. Existing records and exact losses may still drain;
+no wire retirement request is sent until all ordinary custody has settled.
+Checkpoint version 4 records requested and confirmed retirement, independently
+of the selected offline profile. Legacy versions 1 through 3 remain readable and
+unchanged until explicit sealing. Older readers refuse version 4; preparation
+and rotation never downgrade it. A version-4 epoch can rotate only after verified
+retirement confirmation; the fresh identity retains version 4 but starts with
+neither retirement flag set.
+
+The new retirement contract needs explicit reliable-stream readiness selection.
+Existing version-1 receipts from older receivers do not prove deferred consumer
+and output settlement. New reliable open/control fields offer and select session
+retirement version 1, and a nonzero version in retired receipts is covered by the
+existing domain-separated signature. Version-zero signing inputs remain exactly
+unchanged. Selection is fixed for a stream; retirement messages do not renegotiate
+it. All relays on a retirement-enabled route must understand this negotiation and
+preserve the central signature. Finite reliable capture requests this contract
+before input activation and refuses an unsupported route. Existing ordinary live
+streams retain version-zero compatibility unless they explicitly request the new
+contract. File-provenance negotiation remains a separate, closed capability.
+
+Only the existing payload sender issues retirement controls. It bypasses data
+pause and pacing for control, verifies the complete envelope and canonical signed
+receipt before local confirmation, and does not count retirement as packet/loss
+ACKs. Cancellation or lost confirmation preserves the sealed identity for retry;
+payload-only replacement under the existing registration must preserve policy
+owners and authorization deadlines. A receipt never grants parser EOF or renews
+logical correlation or capture authority.
+
+The sender now seals its joined producer durably, drains ordinary payload and
+exact losses, and uses its existing sole wire sender for retirement. A signed
+version-1 retirement receipt is required before local confirmation or a new
+capture epoch. Canonical validation and expected-state checks precede all local
+confirmation and flow changes. Retirement controls bypass packet pause and
+pacing, do not advance packet/loss counters, and leave the confirmed sender parked
+until its owner joins it. Old receipt signatures and ordinary live readiness
+remain compatible. Receiver-store admission also refuses open-only negotiation
+fields before allocation, duplicate handling or durable publication.
+
+Sealed payload transport can be replaced under the original registration without
+renewing capture authority. Finite settlement must release the payload replacement
+gates while waiting for confirmation, so a lost confirmation can recover during
+both final completion and a pass transition. A separate transition owner prevents
+concurrent callers from settling one epoch and rotating another. Registration
+ownership is rechecked before rotation; a successor's admission does not inherit
+the operation deadline as its lifetime.
+
+After sealing, failure of the shared registration or heartbeat/control owner is
+terminal for the invocation. It preserves recoverable custody and cannot create
+a fresh registration lifetime; only payload transport can retry under the
+existing owner. Stale callbacks retain generation fencing, ordinary unsealed
+reconnection remains available, and initial output-only recovery may establish
+its first registration. Both predecessor and failed-successor callbacks join
+outside the policy gate before a replacement is published.
+Durable sealing and the actual registration RPC share a separate cancellable
+admission gate. A reconnect paused in endpoint setup cannot cross a committed
+seal and acquire new registration authority; an already admitted RPC settles
+before the seal can publish. Payload-only recovery does not acquire that gate.
+Failed successor cleanup also joins the sole sender before its stream is closed.
+
+Restart recovery of a sealed spool is output-only. The constructor authenticates
+the existing checkpoint before deciding to skip file inspection; an unsealed
+store is refused by that probe before payload recovery or orphan cleanup. Normal
+source and configuration validation remains in force for fresh capture. Recovery
+retains the same exclusive spool owner, requires the negotiated retirement route,
+and drains or observes confirmation without opening an input, starting a packet
+producer, rotating identity or applying capture policy. Its final status reports
+retained output settlement without claiming a newly completed capture.
+
+Sender and spool race suites pass three repetitions in ordinary and LI builds.
+Coverage includes pause-independent retirement, exact loss and payload drain,
+missing confirmation and same-identity retry, unsolicited/legacy/foreign/stale
+receipts, invalid combined controls, negotiation refusal before readiness,
+idempotent confirmation and unchanged packet/loss telemetry. Checkpoint recovery
+tests cover private and encrypted stores, requested and confirmed state, legacy
+versions, untouched unsealed orphans, corrupt retained payload, identity mismatch
+and publication outcomes. Signed contract tests preserve fixed legacy signing
+bytes and reject version tampering. Actual authenticated direct and proxy tests
+qualify selection, unsupported peers, late renegotiation, central downgrade
+refusal and legacy tombstone output-flush failure; their race selections pass
+three repetitions in both builds.
+
+The existing native repeated-LI implementation remains enabled. Actual two-pass
+SIP and RADIUS MDF delivery, accepted media EOF drain and lookup-only correlation
+replay regressions pass under the LI race detector. This verification does not
+extend LI support to imported prepared-capture handles or complete per-file media
+isolation within one pass. Those independent boundaries remain unchanged.
+
+Actual hunter completion and two-pass tests withhold retirement confirmation,
+exercise lost confirmation both before final completion and before rotation,
+drain a corrupt source's accepted prefix through PAUSE, and retire empty input.
+Restart tests delete the input before construction, verify both requested and
+confirmed recovery, retain the original identity and leave capture counters and
+new-capture completion unset. Constructor failures release the recovery lock;
+structurally invalid capture configuration remains refused. An unsupported
+retirement route cannot activate input. Connection regressions cover callback
+joins, failed successor setup, transition serialization, post-settlement failure,
+registration replacement, stale heartbeat callbacks, sealed shared-control
+failure and the actual registration/seal admission gate. Focused selections pass
+three race repetitions in ordinary and LI builds; full hunter, connection and
+forwarding race suites pass in both builds.
+
+Final `make test`, `make build-matrix` and `make verify-no-li` pass against the
+completed implementation with the existing unrelated-schema overlay. Supported
+ordinary and LI partitions compile, test and vet; CUDA link execution remains
+unavailable. No dependencies, manual content or unrelated event-schema drafts
+change in this increment. The complete replay-provenance/output and qualification
+rows remain open: signed transport retirement does not grant session-specific
+parser EOF or reconstruct pre-crash analysis. Checklist accounting remains 213
+checked and 116 open.

@@ -28,7 +28,7 @@ func (f *finitePassFactory) CreateForwardingManager(ctx context.Context, stream 
 	owner.SetStream(stream)
 	return owner
 }
-func finitePassConnection(t *testing.T, handler func(*data.StreamControl), allowed *atomic.Bool) (*Manager, *candidateProcessor) {
+func finitePassConnection(t *testing.T, handler func(*data.StreamControl), allowed *atomic.Bool, options ...func(*Config)) (*Manager, *candidateProcessor) {
 	t.Helper()
 	peer := &candidateProcessor{packetBatches: make(chan *data.PacketBatch, 4)}
 	address := startCandidate(t, peer)
@@ -36,6 +36,9 @@ func finitePassConnection(t *testing.T, handler func(*data.StreamControl), allow
 	factory := &finitePassFactory{stats: stats.New(), queue: make(chan *pipeline.PacketBatch, 4)}
 	cfg := failoverTestConfig(address)
 	cfg.CaptureAuthorityAllowed = func(time.Time) bool { return allowed.Load() }
+	for _, option := range options {
+		option(&cfg)
+	}
 	m := New(cfg, factory.stats, &mockFilterManager{}, nil, factory, handler)
 	var workers sync.WaitGroup
 	m.Start(ctx, &workers)
@@ -170,8 +173,8 @@ func TestFinitePacketPassDeadlineBeforeBoundaryDoesNotMutateRegistration(t *test
 	var allowed atomic.Bool
 	allowed.Store(true)
 	m, peer := finitePassConnection(t, nil, &allowed)
-	m.forwardingPolicyMu.Lock()
-	defer m.forwardingPolicyMu.Unlock()
+	m.packetTransitionMu.Lock()
+	defer m.packetTransitionMu.Unlock()
 	ctx, cancel := context.WithCancel(t.Context())
 	ctx, deadlineCancel := context.WithTimeout(ctx, time.Second)
 	defer deadlineCancel()

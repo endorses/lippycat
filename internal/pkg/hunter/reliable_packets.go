@@ -78,18 +78,23 @@ func (h *Hunter) configureReliablePackets() error {
 	if err := securestore.CheckIndependent(storageKeys...); err != nil {
 		return fmt.Errorf("capture storage keys must be independent: %w", err)
 	}
-	spool, err := packetspool.Open(spoolConfig)
-	if err != nil {
-		return err
+	spool := h.packetSpool
+	if spool == nil {
+		spool, err = packetspool.Open(spoolConfig)
+		if err != nil {
+			return err
+		}
 	}
 	delivery, err := packetforwarding.NewDeliveryCountersWithForwarded(spool, func(count uint64) {
 		h.statsCollector.IncrementForwarded(count)
 		counterutil.AddWithMarker(&h.packetReplay, count, h.statsCollector.MarkCountersSaturated)
 	})
 	if err != nil {
-		if closeErr := spool.Close(); closeErr != nil {
-			logger.Error("Close packet spool after delivery counter setup failure", "error", closeErr)
-			return errors.Join(err, closeErr)
+		if h.packetSpool == nil {
+			if closeErr := spool.Close(); closeErr != nil {
+				logger.Error("Close packet spool after delivery counter setup failure", "error", closeErr)
+				return errors.Join(err, closeErr)
+			}
 		}
 		return err
 	}
@@ -444,3 +449,55 @@ func reliablePacketCompletionError(status packetspool.Status) error {
 	}
 	return nil
 }
+
+// waitReliablePacketRetirement seals only a joined finite producer. Ordinary
+// custody delivery remains usable by callers that do not own protocol EOF.
+func (h *Hunter) waitReliablePacketRetirement(ctx context.Context, target uint64) error {
+	if h.packetSpool == nil {
+		return errors.New("reliable packet spool is not configured")
+	}
+	identity := h.packetSpool.Identity()
+	seal := func() error { return h.packetSpool.SealForRetirement(ctx, identity, target) }
+	var sealErr error
+	if h.connectionManager != nil {
+		sealErr = h.connectionManager.WithPacketRetirementSeal(ctx, seal)
+	} else {
+		sealErr = seal()
+	}
+	if err := sealErr; err != nil {
+		return fmt.Errorf("seal finite packet retirement: %w", err)
+	}
+	if err := h.waitReliablePacketDelivery(ctx, target); err != nil {
+		return err
+	}
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		if err := h.terminalError(); err != nil {
+			return err
+		}
+		status := h.packetSpool.Status()
+		if status.Identity != identity || status.LastSequence != target {
+			return packetspool.ErrIdentity
+		}
+		if err := reliablePacketCompletionError(status); err != nil {
+			return err
+		}
+		if status.RetirementConfirmed {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+		}
+	}
+}
+
+// retainedOutputCapture validates passive policy configuration without binding
+// it to a source. This lifetime can only deliver already committed packet bytes;
+// installing selector state cannot start input or change their captured proofs.
+type retainedOutputCapture struct{}
+
+func (retainedOutputCapture) Restart([]*management.Filter) error             { return nil }
+func (retainedOutputCapture) ApplyInitialFilters([]*management.Filter) error { return nil }

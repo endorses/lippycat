@@ -226,9 +226,9 @@ type Hunter struct {
 }
 
 // New creates a new hunter instance
-func New(config Config) (*Hunter, error) {
+func New(config Config) (_ *Hunter, result error) {
 	var sourceErr error
-	config, sourceErr = normalizeOfflineHunterConfig(config)
+	config, sourceErr = normalizeOfflineHunterConfigWithInspection(config, false)
 	if sourceErr != nil {
 		return nil, sourceErr
 	}
@@ -326,6 +326,32 @@ func New(config Config) (*Hunter, error) {
 		return nil, err
 	}
 	config.RADIUSPorts = append([]uint16(nil), config.RADIUSPorts...)
+	// The recovery-only open authenticates the existing checkpoint and refuses
+	// unsealed stores before any payload recovery or cleanup. Keep its exclusive
+	// owner through construction; it is never opened twice.
+	var recoverySpool *packetspool.Spool
+	if config.Packets.DeliveryProfile == "reliable" {
+		spoolConfig, err := config.Packets.SpoolConfig(config.HunterID)
+		if err != nil {
+			return nil, err
+		}
+		recoverySpool, err = packetspool.OpenRetirementRecovery(spoolConfig)
+		if err != nil {
+			if sourceErr := validateOfflineHunterFiles(config.OfflineFiles); sourceErr != nil {
+				return nil, sourceErr
+			}
+			if !errors.Is(err, packetspool.ErrRetirementPending) {
+				return nil, err
+			}
+		}
+	} else if err := validateOfflineHunterFiles(config.OfflineFiles); err != nil {
+		return nil, err
+	}
+	defer func() {
+		if result != nil && recoverySpool != nil {
+			result = errors.Join(result, recoverySpool.Close())
+		}
+	}()
 	radiusScope := config.RADIUSScope
 	radiusScope.OriginNodeID = config.HunterID
 	radiusProcessor, err := radius.NewCaptureProcessorWithConfig(radiusScope, config.RADIUSCorrelation, config.RADIUSPorts...)
@@ -401,6 +427,7 @@ func New(config Config) (*Hunter, error) {
 	}
 
 	h := &Hunter{
+		packetSpool:           recoverySpool,
 		forwardingPayloadPool: forwardingPayloadPool,
 		requestedFilterTypes:  requestedFilterTypes,
 		radiusProcessor:       radiusProcessor,
@@ -428,8 +455,12 @@ func New(config Config) (*Hunter, error) {
 	}
 
 	// Create filter manager with capture restarter interface
-	h.filterManager = filtering.New(config.HunterID, captureManager, h)
-	if config.HTTPPacketProcessorFactory != nil {
+	var policyCapture filtering.CaptureRestarter = captureManager
+	if recoverySpool != nil {
+		policyCapture = retainedOutputCapture{}
+	}
+	h.filterManager = filtering.New(config.HunterID, policyCapture, h)
+	if config.HTTPPacketProcessorFactory != nil && recoverySpool == nil {
 		processor, err := config.HTTPPacketProcessorFactory(ctx, h)
 		if err != nil {
 			if processor != nil {
@@ -489,6 +520,7 @@ func New(config Config) (*Hunter, error) {
 	// This allows filter manager to hot-reload app-level filters without restart
 
 	constructed = true
+	recoverySpool = nil
 	return h, nil
 }
 
@@ -520,6 +552,7 @@ func (h *Hunter) Start(ctx context.Context) (runErr error) {
 			}
 		}
 	}()
+	recoveringPackets := h.packetSpool != nil && h.packetSpool.Status().RetirementRequested
 	h.ctx, h.cancel = context.WithCancel(ctx)
 	// Producer cancellation must not destroy the current registration's final
 	// diagnostic lane. Caller cancellation still stops both lifetimes immediately.
@@ -559,8 +592,10 @@ func (h *Hunter) Start(ctx context.Context) (runErr error) {
 	logger.Info("Capture read timeout configuration", "requested_ms", timeoutDiagnostic.RequestedMS, "effective_configured_ms", timeoutDiagnostic.EffectiveConfiguredMS, "units", timeoutDiagnostic.Units, "scope", timeoutDiagnostic.Scope, "status", timeoutDiagnostic.Status)
 	espDiagnostic := h.CaptureESPDiagnostics()
 	logger.Info("Capture ESP normalization configuration", "enabled", espDiagnostic.Enabled, "mode", espDiagnostic.Mode, "configured_icv_bytes", espDiagnostic.ConfiguredICVBytes, "icv_policy", espDiagnostic.ICVPolicy, "units", espDiagnostic.Units, "scope", espDiagnostic.Scope, "status", espDiagnostic.Status)
-	if err := h.validateFiniteProcessor(); err != nil {
-		return h.startError(err)
+	if !recoveringPackets {
+		if err := h.validateFiniteProcessor(); err != nil {
+			return h.startError(err)
+		}
 	}
 	if h.config.ForwardMode == "events" {
 		if h.captureManager.IsOffline() {
@@ -655,13 +690,16 @@ func (h *Hunter) Start(ctx context.Context) (runErr error) {
 		}
 	}()
 
-	radiusIngress, err := h.finalizeFilterCapabilities()
-	if err != nil {
-		return h.startError(err)
+	var radiusIngress bool
+	if !recoveringPackets {
+		radiusIngress, err = h.finalizeFilterCapabilities()
+		if err != nil {
+			return h.startError(err)
+		}
 	}
 
 	// Initialize DNS processor if tunneling detection is enabled
-	if h.config.EventAnalysis.EffectiveDNS().DetectTunneling {
+	if !recoveringPackets && h.config.EventAnalysis.EffectiveDNS().DetectTunneling {
 		h.dnsProcessor = NewDNSProcessorWithObservationClock(true, observationClock)
 		logger.Info("DNS tunneling detection enabled at hunter edge")
 	}
@@ -677,8 +715,10 @@ func (h *Hunter) Start(ctx context.Context) (runErr error) {
 
 	// A waiting shared-policy hunter establishes authenticated policy before
 	// opening capture. Its stable queue can already serve transport readiness.
-	if err := h.captureManager.PrepareBuffer(); err != nil {
-		return h.startError(err)
+	if !recoveringPackets {
+		if err := h.captureManager.PrepareBuffer(); err != nil {
+			return h.startError(err)
+		}
 	}
 	defer h.captureManager.Stop()
 	var lastCaptureLosses captureLossSample
@@ -694,7 +734,9 @@ func (h *Hunter) Start(ctx context.Context) (runErr error) {
 		// since policy callbacks can themselves hold the capture lifecycle lock.
 		h.joinCaptureAndSampleLosses(&lastCaptureLosses)
 	}()
-	h.maintainMediaRules()
+	if !recoveringPackets {
+		h.maintainMediaRules()
+	}
 	// Periodically update stats with system metrics
 	h.wg.Add(1)
 	go func() {
@@ -718,9 +760,11 @@ func (h *Hunter) Start(ctx context.Context) (runErr error) {
 		}
 	}()
 
-	captureStarted := !h.captureManager.IsOffline() && h.filterManager.SharedStartupReady()
-	if err := h.startReliablePacketProducer(); err != nil {
-		return h.startError(fmt.Errorf("start reliable raw producer: %w", err))
+	captureStarted := !recoveringPackets && !h.captureManager.IsOffline() && h.filterManager.SharedStartupReady()
+	if !recoveringPackets {
+		if err := h.startReliablePacketProducer(); err != nil {
+			return h.startError(fmt.Errorf("start reliable raw producer: %w", err))
+		}
 	}
 	if captureStarted {
 		if err := h.captureManager.Start(h.filterManager.GetFilters()); err != nil {
@@ -740,10 +784,19 @@ func (h *Hunter) Start(ctx context.Context) (runErr error) {
 	// Create and start connection manager (handles initial connect and reconnections)
 	h.connectionManager = connection.New(
 		connection.Config{
-			HasTerminalFault: h.hasTerminalFault,
-			HasSourceFault:   h.hasFiniteSourceFault,
-			CaptureActivated: h.captureReadyForStatus,
-			CaptureCompleted: h.finiteCaptureCompleted.Load,
+			HasTerminalFault:       h.hasTerminalFault,
+			HasSourceFault:         h.hasFiniteSourceFault,
+			CaptureActivated:       h.captureReadyForStatus,
+			CaptureCompleted:       h.finiteCaptureCompleted.Load,
+			PacketPassRetryTimeout: h.config.SendTimeout,
+			RetainedOutputOnly:     recoveringPackets,
+			PacketPassRetryAllowed: func() bool {
+				if h.packetSpool == nil {
+					return false
+				}
+				s := h.packetSpool.Status()
+				return s.RetirementRequested && !s.Closed && !s.DurabilityUncertain
+			},
 			CaptureAuthorityAllowed: func(now time.Time) bool {
 				return h.filterManager.CaptureAuthorityStatus(now).Allowed
 			},
@@ -759,6 +812,9 @@ func (h *Hunter) Start(ctx context.Context) (runErr error) {
 			Processors:         append([]failover.Endpoint(nil), h.config.Processors...),
 			Failover:           h.config.Failover,
 			OnEndpoint: func(ctx context.Context, endpoint failover.Endpoint) error {
+				if recoveringPackets {
+					return nil
+				}
 				// An attempted route does not replace the authenticated media
 				// session. Existing signed offline rules retain their bounded
 				// deadlines; openMediaRules invalidates them during new control
@@ -809,6 +865,27 @@ func (h *Hunter) Start(ctx context.Context) (runErr error) {
 		h.connectionManager.FreezeForFinalStatus()
 	}
 	h.connectionManager.StartWithSourceContext(controlCtx, h.ctx, &controlWG)
+	if recoveringPackets {
+		mode, err := h.connectionManager.WaitAcceptedMode(h.ctx)
+		if err != nil {
+			return h.startError(fmt.Errorf("wait for recovered packet output route: %w", err))
+		}
+		if mode != management.ForwardingMode_FORWARDING_MODE_PACKETS {
+			return h.startError(errors.New("recovered packet output requires packet forwarding mode"))
+		}
+		status := h.packetSpool.Status()
+		if err := h.waitReliablePacketRetirement(h.ctx, status.LastSequence); err != nil {
+			return fmt.Errorf("finish recovered packet output: %w", err)
+		}
+		logger.Info("Recovered packet output retirement completed; capture input was not started", "hunter_id", h.config.HunterID)
+		publication, cancel := context.WithTimeout(h.ctx, h.config.SendTimeout)
+		defer cancel()
+		if err := h.connectionManager.PublishHeartbeat(publication); err != nil {
+			return fmt.Errorf("publish recovered packet output status: %w", err)
+		}
+		return nil
+	}
+
 	if !captureStarted {
 		if h.captureManager.IsOffline() {
 			// Readiness is published only after the registered processor's

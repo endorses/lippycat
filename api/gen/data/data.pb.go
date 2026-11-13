@@ -558,8 +558,12 @@ type ReliablePacketMessage struct {
 	// Original physical bytes plus a bounded typed transformation recipe.
 	// 0 is legacy; 1 is original+recipe. Frozen at stream readiness.
 	PacketViewProfile uint32 `protobuf:"varint,11,opt,name=packet_view_profile,json=packetViewProfile,proto3" json:"packet_view_profile,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// Offer on the payload-free open only. Version 1 requires joined accepted
+	// consumers and configured output flush before signed session retirement.
+	// Selection is fixed at readiness; this does not negotiate file provenance.
+	SessionRetirementVersion uint32 `protobuf:"varint,12,opt,name=session_retirement_version,json=sessionRetirementVersion,proto3" json:"session_retirement_version,omitempty"`
+	unknownFields            protoimpl.UnknownFields
+	sizeCache                protoimpl.SizeCache
 }
 
 func (x *ReliablePacketMessage) Reset() {
@@ -669,6 +673,13 @@ func (x *ReliablePacketMessage) GetPacketViewProfile() uint32 {
 	return 0
 }
 
+func (x *ReliablePacketMessage) GetSessionRetirementVersion() uint32 {
+	if x != nil {
+		return x.SessionRetirementVersion
+	}
+	return 0
+}
+
 type RawPacketReceipt struct {
 	state           protoimpl.MessageState `protogen:"open.v1"`
 	ProtocolVersion uint32                 `protobuf:"varint,1,opt,name=protocol_version,json=protocolVersion,proto3" json:"protocol_version,omitempty"`
@@ -681,9 +692,12 @@ type RawPacketReceipt struct {
 	Retired        bool                  `protobuf:"varint,7,opt,name=retired,proto3" json:"retired,omitempty"`
 	AuthorityId    string                `protobuf:"bytes,8,opt,name=authority_id,json=authorityId,proto3" json:"authority_id,omitempty"`
 	// Signature over the deterministic encoding with this field cleared.
-	Signature     []byte `protobuf:"bytes,9,opt,name=signature,proto3" json:"signature,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Signature []byte `protobuf:"bytes,9,opt,name=signature,proto3" json:"signature,omitempty"`
+	// Signed retirement contract. Nonzero is valid only on canonical retired
+	// receipts; 0 preserves the legacy signing input and retirement semantics.
+	SessionRetirementVersion uint32 `protobuf:"varint,10,opt,name=session_retirement_version,json=sessionRetirementVersion,proto3" json:"session_retirement_version,omitempty"`
+	unknownFields            protoimpl.UnknownFields
+	sizeCache                protoimpl.SizeCache
 }
 
 func (x *RawPacketReceipt) Reset() {
@@ -779,6 +793,13 @@ func (x *RawPacketReceipt) GetSignature() []byte {
 	return nil
 }
 
+func (x *RawPacketReceipt) GetSessionRetirementVersion() uint32 {
+	if x != nil {
+		return x.SessionRetirementVersion
+	}
+	return 0
+}
+
 type ReliablePacketControl struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Control *StreamControl         `protobuf:"bytes,1,opt,name=control,proto3" json:"control,omitempty"`
@@ -794,8 +815,10 @@ type ReliablePacketControl struct {
 	// Original physical bytes plus a bounded typed transformation recipe.
 	// 0 is legacy; 1 is original+recipe. Frozen at stream readiness.
 	PacketViewProfile uint32 `protobuf:"varint,7,opt,name=packet_view_profile,json=packetViewProfile,proto3" json:"packet_view_profile,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// Readiness selection only; never inferred from an intermediate relay.
+	SessionRetirementVersion uint32 `protobuf:"varint,8,opt,name=session_retirement_version,json=sessionRetirementVersion,proto3" json:"session_retirement_version,omitempty"`
+	unknownFields            protoimpl.UnknownFields
+	sizeCache                protoimpl.SizeCache
 }
 
 func (x *ReliablePacketControl) Reset() {
@@ -873,6 +896,13 @@ func (x *ReliablePacketControl) GetRawLinkTypeBits() uint32 {
 func (x *ReliablePacketControl) GetPacketViewProfile() uint32 {
 	if x != nil {
 		return x.PacketViewProfile
+	}
+	return 0
+}
+
+func (x *ReliablePacketControl) GetSessionRetirementVersion() uint32 {
+	if x != nil {
+		return x.SessionRetirementVersion
 	}
 	return 0
 }
@@ -4751,7 +4781,7 @@ const file_data_proto_rawDesc = "" +
 	"\tack_scope\x18\x05 \x01(\tR\backScope\">\n" +
 	"\x12RawPacketLossRange\x12\x14\n" +
 	"\x05first\x18\x01 \x01(\x04R\x05first\x12\x12\n" +
-	"\x04last\x18\x02 \x01(\x04R\x04last\"\x9a\x04\n" +
+	"\x04last\x18\x02 \x01(\x04R\x04last\"\xd8\x04\n" +
 	"\x15ReliablePacketMessage\x12)\n" +
 	"\x10protocol_version\x18\x01 \x01(\rR\x0fprotocolVersion\x12<\n" +
 	"\bidentity\x18\x02 \x01(\v2 .lippycat.data.RawPacketIdentityR\bidentity\x12\x19\n" +
@@ -4764,7 +4794,8 @@ const file_data_proto_rawDesc = "" +
 	"\x19learned_evidence_versions\x18\t \x03(\rR\x17learnedEvidenceVersions\x12+\n" +
 	"\x12raw_link_type_bits\x18\n" +
 	" \x01(\rR\x0frawLinkTypeBits\x12.\n" +
-	"\x13packet_view_profile\x18\v \x01(\rR\x11packetViewProfile\"\xfd\x02\n" +
+	"\x13packet_view_profile\x18\v \x01(\rR\x11packetViewProfile\x12<\n" +
+	"\x1asession_retirement_version\x18\f \x01(\rR\x18sessionRetirementVersion\"\xbb\x03\n" +
 	"\x10RawPacketReceipt\x12)\n" +
 	"\x10protocol_version\x18\x01 \x01(\rR\x0fprotocolVersion\x12<\n" +
 	"\bidentity\x18\x02 \x01(\v2 .lippycat.data.RawPacketIdentityR\bidentity\x12\x1a\n" +
@@ -4774,7 +4805,9 @@ const file_data_proto_rawDesc = "" +
 	"\x06losses\x18\x06 \x03(\v2!.lippycat.data.RawPacketLossRangeR\x06losses\x12\x18\n" +
 	"\aretired\x18\a \x01(\bR\aretired\x12!\n" +
 	"\fauthority_id\x18\b \x01(\tR\vauthorityId\x12\x1c\n" +
-	"\tsignature\x18\t \x01(\fR\tsignature\"\x8c\x03\n" +
+	"\tsignature\x18\t \x01(\fR\tsignature\x12<\n" +
+	"\x1asession_retirement_version\x18\n" +
+	" \x01(\rR\x18sessionRetirementVersion\"\xca\x03\n" +
 	"\x15ReliablePacketControl\x126\n" +
 	"\acontrol\x18\x01 \x01(\v2\x1c.lippycat.data.StreamControlR\acontrol\x12)\n" +
 	"\x10protocol_version\x18\x02 \x01(\rR\x0fprotocolVersion\x12<\n" +
@@ -4782,7 +4815,8 @@ const file_data_proto_rawDesc = "" +
 	"\areceipt\x18\x04 \x01(\v2\x1f.lippycat.data.RawPacketReceiptR\areceipt\x12:\n" +
 	"\x19learned_evidence_versions\x18\x05 \x03(\rR\x17learnedEvidenceVersions\x12+\n" +
 	"\x12raw_link_type_bits\x18\x06 \x01(\rR\x0frawLinkTypeBits\x12.\n" +
-	"\x13packet_view_profile\x18\a \x01(\rR\x11packetViewProfile\"\xa5\x02\n" +
+	"\x13packet_view_profile\x18\a \x01(\rR\x11packetViewProfile\x12<\n" +
+	"\x1asession_retirement_version\x18\b \x01(\rR\x18sessionRetirementVersion\"\xa5\x02\n" +
 	"\x12RelayPacketMessage\x12\x19\n" +
 	"\brelay_id\x18\x01 \x01(\tR\arelayId\x12)\n" +
 	"\x10protocol_version\x18\x02 \x01(\rR\x0fprotocolVersion\x120\n" +

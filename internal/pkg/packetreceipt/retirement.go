@@ -18,7 +18,7 @@ var ErrRetirementPending = errors.New("raw custody retirement awaits consumer se
 var ErrSessionSealed = errors.New("raw custody session is sealed for retirement")
 
 func canonicalRetirement(message *data.ReliablePacketMessage) bool {
-	return message.Batch == nil && len(message.Losses) == 0 && message.LossGeneration == 0 && !message.CurrentCapture && len(message.LearnedEvidenceVersions) == 0 && message.RawLinkTypeBits == 0 && message.PacketViewProfile == 0 && len(message.ProtoReflect().GetUnknown()) == 0
+	return message.Batch == nil && len(message.Losses) == 0 && message.LossGeneration == 0 && !message.CurrentCapture && len(message.LearnedEvidenceVersions) == 0 && message.RawLinkTypeBits == 0 && message.PacketViewProfile == 0 && message.SessionRetirementVersion == 0 && len(message.ProtoReflect().GetUnknown()) == 0
 }
 func sessionProcessed(session *custodySession) bool {
 	for _, record := range session.Records {
@@ -95,4 +95,43 @@ func (s *Store) CompleteRetirement(id *data.RawPacketIdentity) (*data.RawPacketR
 		return nil, &securestore.CommitError{Op: "complete raw custody retirement", Outcome: outcome, Err: err}
 	}
 	return receipt, nil
+}
+
+// SessionRetirementVersion requires joined accepted consumers and configured
+// output flush before a retired receipt. It does not authorize parser EOF.
+const SessionRetirementVersion uint32 = 1
+
+func ValidateSessionRetirementVersion(version uint32) error {
+	if version > SessionRetirementVersion {
+		return errors.New("unsupported raw session retirement version")
+	}
+	return nil
+}
+
+func ValidateSessionRetirementSelection(offer, selected uint32) error {
+	if err := ValidateSessionRetirementVersion(offer); err != nil {
+		return err
+	}
+	if err := ValidateSessionRetirementVersion(selected); err != nil {
+		return err
+	}
+	if selected > offer {
+		return errors.New("unoffered raw session retirement selection")
+	}
+	return nil
+}
+
+// ValidateSessionRetirementReceipt preserves all legacy version-zero signing
+// inputs. A nonzero contract is meaningful only for a canonical retired receipt.
+func ValidateSessionRetirementReceipt(receipt *data.RawPacketReceipt) error {
+	if receipt == nil {
+		return errors.New("raw receipt is required")
+	}
+	if err := ValidateSessionRetirementVersion(receipt.SessionRetirementVersion); err != nil {
+		return err
+	}
+	if receipt.SessionRetirementVersion != 0 && (!receipt.Retired || receipt.Sequence != 0 || receipt.LossGeneration != 0 || len(receipt.ContentSha256) != 0 || len(receipt.Losses) != 0) {
+		return errors.New("raw session retirement version requires canonical retired receipt")
+	}
+	return nil
 }

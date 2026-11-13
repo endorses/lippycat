@@ -18,6 +18,7 @@ type packetPass struct {
 	ctx     context.Context
 	cancel  context.CancelFunc
 	workers sync.WaitGroup
+	retry   sync.Once
 }
 
 func (m *Manager) packetContext() context.Context {
@@ -68,6 +69,19 @@ func (m *Manager) ReplacePacketPass(ctx context.Context, settle func(context.Con
 	if settle == nil || rotate == nil {
 		return nil, errors.New("finite packet replacement requires settlement and rotation callbacks")
 	}
+	transitionVersion := m.packetTransitionVersion.Load()
+	sourceGeneration := m.generation.Load()
+	sourceLifetime := m.sourceContext()
+	if err := m.lockPacketTransition(ctx); err != nil {
+		return nil, err
+	}
+	defer m.packetTransitionMu.Unlock()
+	if m.generation.Load() != sourceGeneration || m.sourceContext() != sourceLifetime {
+		return nil, errors.New("finite packet registration changed before settlement")
+	}
+	if transitionVersion != m.packetTransitionVersion.Load() {
+		return nil, errors.New("finite packet transition owner changed")
+	}
 	m.sourceMu.Lock()
 	if m.sourceQuiescing || m.finalStatus.Load() != nil || m.sourceGeneration == nil || m.sourceGeneration.Err() != nil {
 		m.sourceMu.Unlock()
@@ -76,11 +90,30 @@ func (m *Manager) ReplacePacketPass(ctx context.Context, settle func(context.Con
 	m.sourceWg.Add(1)
 	m.sourceMu.Unlock()
 	defer m.sourceWg.Done()
+	// Settlement may need a payload-only retry. Keep the source lifetime pinned,
+	// but do not hold the replacement/policy gates while waiting for its receipt.
+	// The active payload owner is reloaded under both gates after settlement.
+	settling := m.GetForwardingManager()
+	if settling == nil {
+		return nil, errors.New("finite packet generation is not available")
+	}
+	defer func() {
+		if err != nil {
+			m.publishTerminal(fmt.Errorf("replace finite packet pass: %w", err))
+		}
+	}()
+	if err = settle(ctx, settling); err != nil {
+		err = fmt.Errorf("settle prior packet pass: %w", err)
+		return nil, err
+	}
 	if err = m.lockPacketReplacement(ctx); err != nil {
 		return nil, err
 	}
 	defer m.packetOperationMu.Unlock()
 	defer m.forwardingPolicyMu.Unlock()
+	if m.generation.Load() != sourceGeneration || m.sourceContext() != sourceLifetime || sourceLifetime == nil || sourceLifetime.Err() != nil {
+		return nil, errors.New("finite packet registration changed during settlement")
+	}
 	old := m.GetForwardingManager()
 	pass := m.packetPassSnapshot()
 	if old == nil || pass == nil || pass.ctx.Err() != nil || m.finalStatus.Load() != nil {
@@ -91,14 +124,6 @@ func (m *Manager) ReplacePacketPass(ctx context.Context, settle func(context.Con
 	m.statusMu.RUnlock()
 	if !connected {
 		return nil, errors.New("finite packet registration is not ready")
-	}
-	defer func() {
-		if err != nil {
-			m.publishTerminal(fmt.Errorf("replace finite packet pass: %w", err))
-		}
-	}()
-	if err = settle(ctx, old); err != nil {
-		return nil, fmt.Errorf("settle prior packet pass: %w", err)
 	}
 	if err = old.FreezeFinitePass(ctx); err != nil {
 		return nil, err
@@ -123,6 +148,15 @@ func (m *Manager) ReplacePacketPass(ctx context.Context, settle func(context.Con
 	if err = ctx.Err(); err != nil {
 		return nil, err
 	}
+	next, err = m.installPacketPass(ctx, true)
+	if err == nil {
+		m.packetTransitionVersion.Add(1)
+	}
+	return next, err
+}
+
+// installPacketPass requires packetOperationMu and forwardingPolicyMu.
+func (m *Manager) installPacketPass(ctx context.Context, requireAuthority bool) (next *forwarding.Manager, err error) {
 	sourceCtx := m.sourceContext()
 	if sourceCtx.Err() != nil {
 		return nil, sourceCtx.Err()
@@ -151,9 +185,7 @@ func (m *Manager) ReplacePacketPass(ctx context.Context, settle func(context.Con
 	}
 	generation := m.generation.Load()
 	next.SetDisconnectCallback(func() {
-		if m.currentPacketPass(nextPass) {
-			m.markSourceGenerationDisconnected(generation)
-		}
+		m.markPacketPassDisconnected(nextPass, generation)
 	})
 	if m.firstControl != nil {
 		next.HandleFlowControl(m.firstControl)
@@ -170,7 +202,7 @@ func (m *Manager) ReplacePacketPass(ctx context.Context, settle func(context.Con
 		cancel()
 		return nil, err
 	}
-	if m.config.CaptureAuthorityAllowed != nil && !m.config.CaptureAuthorityAllowed(time.Now()) {
+	if requireAuthority && m.config.CaptureAuthorityAllowed != nil && !m.config.CaptureAuthorityAllowed(time.Now()) {
 		cancel()
 		return nil, errors.New("capture authority expired before packet admission")
 	}
@@ -197,6 +229,24 @@ func (m *Manager) lockPacketReplacement(ctx context.Context) error {
 				return nil
 			}
 			m.packetOperationMu.Unlock()
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+		}
+	}
+}
+
+func (m *Manager) lockPacketTransition(ctx context.Context) error {
+	ticker := time.NewTicker(time.Millisecond)
+	defer ticker.Stop()
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if m.packetTransitionMu.TryLock() {
+			return nil
 		}
 		select {
 		case <-ctx.Done():

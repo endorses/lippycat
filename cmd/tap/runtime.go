@@ -29,6 +29,7 @@ import (
 // topology wiring, not a second protocol specification.
 type tapRuntimeHooks struct {
 	ProcessorMedia         bool
+	HTTPSelection          bool
 	ApplicationIPSelectors bool
 	ConfigureGPU           func(GPUConfig) GPUConfig
 	ConfigureSource        func(*source.LocalSource)
@@ -200,6 +201,12 @@ func newTapRuntime(config processor.Config, effectiveBPF string, protocol protoc
 	if err := appFilter.SetSourceID(localSource.SourceID()); err != nil {
 		appFilter.Close()
 		return nil, errors.Join(err, p.Shutdown())
+	}
+	if hooks.HTTPSelection {
+		if err := appFilter.SetHTTPSelectionEnabled(true); err != nil {
+			appFilter.Close()
+			return nil, errors.Join(err, p.Shutdown())
+		}
 	}
 	localSource.SetApplicationFilter(appFilter)
 	localTarget.SetApplicationFilter(appFilter)

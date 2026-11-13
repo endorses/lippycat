@@ -1,4 +1,4 @@
-//go:build hunter || all
+//go:build hunter || tap || all
 
 package http
 
@@ -430,7 +430,12 @@ func (l *HunterOriginalLease) Valid() bool {
 	s := l.store
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.valid(l.session) && !l.session.failed && !s.closed && l.original != nil
+	// Independent leases carry only original-local authority. A later HTTP
+	// reconstruction failure cannot revoke that already selected raw packet.
+	if !s.valid(l.session) || s.closed || l.original == nil {
+		return false
+	}
+	return !l.session.failed || l.independent && len(l.owners) == 0 && l.original.independentSelected
 }
 func (l *HunterOriginalLease) Release() {
 	if l == nil {
@@ -502,6 +507,10 @@ func (s *HunterBufferStore) acquire(session *HunterBufferSession, independent bo
 				s.mu.Unlock()
 				return nil, nil
 			}
+		}
+		if s.ordered && s.orderHead != r && !(independent && target != 0) {
+			s.mu.Unlock()
+			return nil, nil
 		}
 		rejected := false
 		for e := r.edges; e != nil; e = e.next {
@@ -634,6 +643,7 @@ func (s *HunterBufferStore) acquire(session *HunterBufferSession, independent bo
 			lease.bytes -= budget - selected.Bytes
 			lease.content -= budget - selected.Bytes
 			lease.selected = selected
+			r.independentSelected = independent && (selected.Forward != nil || selected.ForwardRetained != nil)
 		}
 		if err != nil {
 			s.abort(session)
@@ -675,6 +685,11 @@ func (s *HunterBufferStore) acquire(session *HunterBufferSession, independent bo
 			lease.Release()
 			continue
 		}
+		s.mu.Lock()
+		if s.ordered {
+			r.pendingLease = lease
+		}
+		s.mu.Unlock()
 		return lease, nil
 	}
 }
@@ -695,21 +710,26 @@ func (s *HunterBufferStore) removeQueued(session *HunterBufferSession, r *hunter
 	}
 }
 func (s *HunterBufferStore) DropOriginal(session *HunterBufferSession, id HTTPOriginalID) bool {
+	removed, _ := s.dropOriginal(session, id)
+	return removed
+}
+func (s *HunterBufferStore) dropOriginal(session *HunterBufferSession, id HTTPOriginalID) (bool, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.valid(session) || session.jobs > 0 {
-		return false
+		return false, false
 	}
 	r := s.original(session, id)
 	if r == nil || r.leased {
-		return false
+		return false, false
 	}
+	lost := r.packetCharged && !r.independentSelected
 	s.removeQueued(session, r)
 	s.stats.DroppedPackets++
 	s.drop(session, r)
 	s.retireReleased(session)
 	s.retire(session)
-	return true
+	return true, lost
 }
 func (s *HunterBufferStore) StopDirection(session *HunterBufferSession, direction int, begin int64) {
 	s.mu.Lock()

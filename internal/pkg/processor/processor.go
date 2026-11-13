@@ -81,15 +81,19 @@ import (
 // Config contains processor configuration
 type Config struct {
 	// LearnedAdapters are immutable typed extensions registered before capture starts.
-	LearnedAdapters                    []core.Adapter
-	LearnedRules                       *LearnedRulesConfig
-	MediaRules                         MediaRulesConfig
-	PacketDedup                        packetdedup.Settings
-	PrepareUpstream                    func(context.Context, failover.Endpoint) error
-	PacketCustody                      PacketCustodyConfig
-	FilterPolicy                       filterpolicy.Config
-	LICallCorrelation                  li.CallCorrelationConfig
-	EventAnalysis                      *eventconfig.Config
+	LearnedAdapters   []core.Adapter
+	LearnedRules      *LearnedRulesConfig
+	MediaRules        MediaRulesConfig
+	PacketDedup       packetdedup.Settings
+	PrepareUpstream   func(context.Context, failover.Endpoint) error
+	PacketCustody     PacketCustodyConfig
+	FilterPolicy      filterpolicy.Config
+	LICallCorrelation li.CallCorrelationConfig
+	EventAnalysis     *eventconfig.Config
+	// HTTPAnalysis is an optional completed-message profile for local HTTP
+	// capture. New owns its configuration and port array. A supplied Selector
+	// must remain immutable for this processor's lifetime.
+	HTTPAnalysis                       *eventanalysis.HTTPConfig
 	ListenAddr                         string
 	ProcessorID                        string
 	UpstreamAddr                       string
@@ -367,6 +371,11 @@ type Processor struct {
 
 // New creates a new processor instance
 func New(config Config) (_ *Processor, constructorErr error) {
+	var httpErr error
+	config.HTTPAnalysis, httpErr = normalizeHTTPAnalysis(config.HTTPAnalysis)
+	if httpErr != nil {
+		return nil, httpErr
+	}
 	if config.LogConfig != nil && config.LogConfig.EmailBodyPreviewMaxBytes < 0 {
 		return nil, fmt.Errorf("email body preview limit must be non-negative")
 	}

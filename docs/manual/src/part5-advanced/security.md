@@ -571,87 +571,7 @@ For standalone live capture:
 sudo lc sniff http -i eth0 --tls-keylog /tmp/sslkeys.log
 ```
 
-For live capture in tap mode:
-
-<!-- i18n:skip -->
-
-```bash
-sudo lc tap http --no-filter-policy allow -i eth0 --tls-keylog /tmp/sslkeys.log
-```
-
-For real-time key injection via a named pipe, create the pipe:
-
-<!-- i18n:skip -->
-
-```bash
-mkfifo /tmp/sslkeys.pipe
-```
-
-Start tap with the pipe:
-
-<!-- i18n:skip -->
-
-```bash
-sudo lc tap http --no-filter-policy allow -i eth0 --tls-keylog-pipe /tmp/sslkeys.pipe &
-```
-
-Start the target application with the same pipe:
-
-<!-- i18n:skip -->
-
-```bash
-SSLKEYLOGFILE=/tmp/sslkeys.pipe ./myserver
-```
-
-### Distributed Key Forwarding {#distributed-key-forwarding}
-
-In distributed mode, hunters automatically forward TLS session keys to the processor alongside captured packets, as shown in {{#figure fig-session-key-forwarding}}:
-
-<!-- i18n:skip -->
-
-<figure id="fig-session-key-forwarding">
-
-<!-- i18n:skip -->
-
-```mermaid
-flowchart LR
-    subgraph Hunter
-        HK["--tls-keylog /tmp/keys.log"]
-    end
-
-    subgraph Processor
-        PW["Writes paired files:<br/>session.pcap + session.keys"]
-    end
-
-    Hunter -->|"gRPC (TLS-encrypted)<br/>packets + session keys"| Processor
-```
-
-<figcaption>Forwarding TLS session keys from hunter to processor.</figcaption>
-
-<!-- i18n:skip -->
-
-</figure>
-
-Capture with the key log on the hunter:
-
-<!-- i18n:skip -->
-
-```bash
-sudo lc hunt http --no-filter-policy allow -i eth0 \
-  --processor central:55555 \
-  --tls-keylog /tmp/sslkeys.log \
-  --tls-ca ca.crt
-```
-
-On the processor, store keys alongside PCAPs:
-
-<!-- i18n:skip -->
-
-```bash
-lc process --listen :55555 \
-  --tls-keylog-dir /var/capture/keys \
-  --tls-cert server.crt --tls-key server.key
-```
+Dedicated `tap http` and `hunt http` do not decrypt HTTPS or deliver TLS keys. Nonempty `--tls-keylog` and `--tls-keylog-pipe` settings fail before startup; hunters do not automatically pair forwarded packets with application session keys. Obtain keys separately from the monitored application when using supported local sniff, watch or Wireshark decryption.
 
 ### Offline Analysis {#offline-analysis}
 
@@ -682,7 +602,7 @@ Lippycat's key log files are fully compatible with Wireshark:
 3. Set **(Pre)-Master-Secret log filename** to the key log file.
 4. Click **Apply** — decrypted content is now visible.
 
-For distributed captures, the processor writes paired files that you can hand directly to Wireshark:
+A separately obtained application key log can be paired with a capture in Wireshark:
 
 <!-- i18n:skip -->
 
@@ -1047,5 +967,5 @@ openssl verify -CAfile ca-cert.pem server-cert.pem
 
 1. Verify the key log file exists and contains entries.
 2. Check that keys were captured during the TLS handshake (keys cannot be generated after the fact).
-3. In distributed mode, confirm the hunter has `--tls-keylog` set and the processor has `--tls-keylog-dir` configured.
+3. For distributed captures, obtain application keys separately; dedicated HTTP hunter and tap commands do not accept key delivery.
 4. For Wireshark, ensure the key log format starts with `CLIENT_RANDOM` or `CLIENT_HANDSHAKE_TRAFFIC_SECRET`.

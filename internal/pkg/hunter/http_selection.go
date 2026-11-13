@@ -1,4 +1,4 @@
-//go:build hunter || all
+//go:build hunter || tap || all
 
 package hunter
 
@@ -13,9 +13,28 @@ import (
 	"github.com/endorses/lippycat/api/gen/management"
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	httpcapture "github.com/endorses/lippycat/internal/pkg/http"
+	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/types"
 	"github.com/endorses/lippycat/internal/pkg/voip/capturepolicy"
 )
+
+// HTTPPacketPublisher admits an original and reevaluates its guard at admission
+// and final sealing. It invokes release exactly once on acceptance or refusal.
+type HTTPPacketPublisher func(capture.PacketInfo, *data.PacketMetadata, func(*pipeline.PacketEnvelope) bool, func()) error
+
+// HTTPPacketSelectionProvider retains captured management-rule lifetimes for
+// native completed-message selection. The native processor owns local filters.
+type HTTPPacketSelectionProvider struct {
+	filter  *ApplicationFilter
+	publish HTTPPacketPublisher
+	report  func(string, uint64)
+}
+
+// NewHTTPPacketSelectionProvider borrows the matcher and publisher for one run.
+// Native workers and pending publications must join before those owners close.
+func NewHTTPPacketSelectionProvider(af *ApplicationFilter, publish HTTPPacketPublisher, report func(string, uint64)) *HTTPPacketSelectionProvider {
+	return &HTTPPacketSelectionProvider{filter: af, publish: publish, report: report}
+}
 
 var errHTTPSelectionScope = errors.New("http selection belongs to another matcher or input")
 
@@ -47,8 +66,8 @@ func (s *httpSelectionSnapshot) Bytes() int {
 // HTTPSnapshotSelectionBudget computes the owned snapshot representation without
 // allocation. SnapshotHTTPSelection checks the same bound again under the policy
 // lock; a policy change cannot allocate beyond the reservation it was offered.
-func (h *Hunter) HTTPSnapshotSelectionBudget(info capture.PacketInfo, limit int) (int, error) {
-	af := h.applicationFilter
+func (p *HTTPPacketSelectionProvider) HTTPSnapshotSelectionBudget(info capture.PacketInfo, limit int) (int, error) {
+	af := p.filter
 	if af == nil || info.Packet == nil {
 		return 0, errHTTPSelectionScope
 	}
@@ -87,8 +106,8 @@ func (af *ApplicationFilter) httpSnapshotSelectionBudgetLocked(info capture.Pack
 	return total, candidateCount, directCount, nil
 }
 
-func (h *Hunter) SnapshotHTTPSelection(info capture.PacketInfo, limit int) (httpcapture.HTTPSelectionSnapshot, error) {
-	af := h.applicationFilter
+func (p *HTTPPacketSelectionProvider) SnapshotHTTPSelection(info capture.PacketInfo, limit int) (httpcapture.HTTPSelectionSnapshot, error) {
+	af := p.filter
 	if af == nil || info.Packet == nil {
 		return nil, errHTTPSelectionScope
 	}
@@ -166,19 +185,19 @@ func (s *httpSelectionSnapshot) Intersect(other httpcapture.HTTPSelectionSnapsho
 	return result, nil
 }
 
-func (h *Hunter) SelectHTTPContribution(snapshot, common httpcapture.HTTPSelectionSnapshot, completed *types.HTTPMetadata) (httpcapture.HTTPSelectedContribution, error) {
-	return h.SelectHTTPOriginalOwners(snapshot, []httpcapture.HTTPOwnerSelection{{Common: common, Metadata: completed}}, int(^uint(0)>>1))
+func (p *HTTPPacketSelectionProvider) SelectHTTPContribution(snapshot, common httpcapture.HTTPSelectionSnapshot, completed *types.HTTPMetadata) (httpcapture.HTTPSelectedContribution, error) {
+	return p.SelectHTTPOriginalOwners(snapshot, []httpcapture.HTTPOwnerSelection{{Common: common, Metadata: completed}}, int(^uint(0)>>1))
 }
 
-var _ httpcapture.HTTPSelectionProvider = (*Hunter)(nil)
+var _ httpcapture.HTTPSelectionProvider = (*HTTPPacketSelectionProvider)(nil)
 
-func (h *Hunter) SelectHTTPOriginal(snapshot httpcapture.HTTPSelectionSnapshot) (httpcapture.HTTPSelectedContribution, error) {
-	return h.SelectHTTPOriginalOwners(snapshot, nil, int(^uint(0)>>1))
+func (p *HTTPPacketSelectionProvider) SelectHTTPOriginal(snapshot httpcapture.HTTPSelectionSnapshot) (httpcapture.HTTPSelectedContribution, error) {
+	return p.SelectHTTPOriginalOwners(snapshot, nil, int(^uint(0)>>1))
 }
 
-var _ httpcapture.HTTPOriginalSelectionProvider = (*Hunter)(nil)
+var _ httpcapture.HTTPOriginalSelectionProvider = (*HTTPPacketSelectionProvider)(nil)
 
-const httpGroupedSelectionBytes = int(unsafe.Sizeof(httpPacketSelection{})) + int(unsafe.Sizeof((*Hunter)(nil))) + int(unsafe.Sizeof(httpcapture.HTTPSelectedContribution{})) + int(unsafe.Sizeof((func(capture.PacketInfo, *data.PacketMetadata, func() bool, func()) error)(nil)))
+const httpGroupedSelectionBytes = int(unsafe.Sizeof(httpPacketSelection{})) + int(unsafe.Sizeof((*HTTPPacketSelectionProvider)(nil))) + int(unsafe.Sizeof(httpcapture.HTTPSelectedContribution{})) + int(unsafe.Sizeof((func(capture.PacketInfo, *data.PacketMetadata, func() bool, func()) error)(nil))) + int(unsafe.Sizeof(HTTPPacketSelectionProvider{}))
 
 func httpGroupedBaseBudget(ownerCount, limit int) (int, error) {
 	return packetGroupedBaseBudget(ownerCount, limit, httpGroupedSelectionBytes)
@@ -188,9 +207,9 @@ func httpGroupedBaseBudget(ownerCount, limit int) (int, error) {
 // than mutable match results. Every inherited proof is a subset of this packet's
 // candidates, irrespective of the common owner snapshots or subsequent policy
 // withdrawals. No metadata adapter, map, slice or closure is allocated here.
-func (h *Hunter) HTTPOriginalOwnersBudget(snapshot httpcapture.HTTPSelectionSnapshot, ownerCount int) (int, error) {
+func (p *HTTPPacketSelectionProvider) HTTPOriginalOwnersBudget(snapshot httpcapture.HTTPSelectionSnapshot, ownerCount int) (int, error) {
 	packet, ok := snapshot.(*httpSelectionSnapshot)
-	if !ok || packet == nil || packet.owner == nil || packet.owner != h.applicationFilter {
+	if !ok || packet == nil || packet.owner == nil || packet.owner != p.filter {
 		return 0, errHTTPSelectionScope
 	}
 	af := packet.owner
@@ -205,6 +224,9 @@ func (h *Hunter) HTTPOriginalOwnersBudget(snapshot httpcapture.HTTPSelectionSnap
 		if !chargeHTTPSelection(&total, limit, httpProofEntryBytes, len(candidate.id)) {
 			return 0, errHTTPSelectionLimit
 		}
+	}
+	if packet.unfiltered && !chargeHTTPSelection(&total, limit, httpProofEntryBytes, len(unfilteredSelection)) {
+		return 0, errHTTPSelectionLimit
 	}
 	perOwner := 0
 	for _, candidate := range packet.candidates {
@@ -224,11 +246,14 @@ func (h *Hunter) HTTPOriginalOwnersBudget(snapshot httpcapture.HTTPSelectionSnap
 	return total, nil
 }
 
-var _ httpcapture.HTTPGroupedSelectionBudgetProvider = (*Hunter)(nil)
+var _ httpcapture.HTTPGroupedSelectionBudgetProvider = (*HTTPPacketSelectionProvider)(nil)
 
-func (h *Hunter) SelectHTTPOriginalOwners(snapshot httpcapture.HTTPSelectionSnapshot, owners []httpcapture.HTTPOwnerSelection, limit int) (httpcapture.HTTPSelectedContribution, error) {
+func (p *HTTPPacketSelectionProvider) SelectHTTPOriginalOwners(snapshot httpcapture.HTTPSelectionSnapshot, owners []httpcapture.HTTPOwnerSelection, limit int) (httpcapture.HTTPSelectedContribution, error) {
+	if p.publish == nil {
+		return httpcapture.HTTPSelectedContribution{}, errHTTPSelectionScope
+	}
 	packet, ok := snapshot.(*httpSelectionSnapshot)
-	if !ok || packet == nil || packet.owner == nil || packet.owner != h.applicationFilter {
+	if !ok || packet == nil || packet.owner == nil || packet.owner != p.filter {
 		return httpcapture.HTTPSelectedContribution{}, errHTTPSelectionScope
 	}
 	for _, owner := range owners {
@@ -283,6 +308,9 @@ func (h *Hunter) SelectHTTPOriginalOwners(snapshot httpcapture.HTTPSelectionSnap
 		allOwners = allOwners && count != 0
 	}
 	unfiltered := packet.unfiltered && af.allowsUnfilteredLocked() && af.unfilteredSelectionFingerprint == packet.unfilteredLifetime
+	if unfiltered && !chargeHTTPSelection(&total, limit, httpProofEntryBytes, len(unfilteredSelection)) {
+		return httpcapture.HTTPSelectedContribution{}, errHTTPSelectionLimit
+	}
 	if directCount == 0 && !unfiltered && !allOwners {
 		return httpcapture.HTTPSelectedContribution{}, nil
 	}
@@ -301,14 +329,21 @@ func (h *Hunter) SelectHTTPOriginalOwners(snapshot httpcapture.HTTPSelectionSnap
 		selection.owners[index] = proof
 	}
 	retained := func(info capture.PacketInfo, metadata *data.PacketMetadata, localGuard func() bool, release func()) error {
-		return h.forwardSelectedHTTPPacket(info, metadata, selection, localGuard, release)
+		return p.forwardSelectedHTTPPacket(info, metadata, selection, localGuard, release)
 	}
 	return httpcapture.HTTPSelectedContribution{Bytes: total, ForwardRetained: retained, Forward: func(info capture.PacketInfo, metadata *data.PacketMetadata, localGuard func() bool) error {
 		return retained(info, metadata, localGuard, nil)
 	}}, nil
 }
 
-var _ httpcapture.HTTPGroupedSelectionProvider = (*Hunter)(nil)
+var _ httpcapture.HTTPGroupedSelectionProvider = (*HTTPPacketSelectionProvider)(nil)
+
+// RecordHTTPLoss reports analysis incidents separately from unpublished originals.
+func (p *HTTPPacketSelectionProvider) RecordHTTPLoss(reason string, originals uint64) {
+	if p.report != nil {
+		p.report(reason, originals)
+	}
+}
 
 func (s *httpSelectionSnapshot) IndependentSnapshotSize() int {
 	if s == nil {

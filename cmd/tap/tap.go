@@ -70,6 +70,11 @@ Examples:
     --li-x1-tls-cert x1-server.crt --li-x1-tls-key x1-server.key \
     --li-delivery-tls-cert delivery.crt --li-delivery-tls-key delivery.key`,
 	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
+		if cmd == httpTapCmd {
+			if err := prepareTapHTTPCommand(cmd); err != nil {
+				return err
+			}
+		}
 		if cmd == dnsTapCmd {
 			if err := prepareTapDNSCommand(cmd); err != nil {
 				return err

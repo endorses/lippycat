@@ -1,4 +1,4 @@
-//go:build hunter || all
+//go:build hunter || tap || all
 
 package http
 
@@ -23,6 +23,7 @@ type HunterBufferConfig struct {
 }
 type HunterSessionKey struct {
 	Scope            observationscope.Scope
+	Prefix           observationscope.Scope
 	Flow             string
 	PolicyGeneration uint64
 }
@@ -41,16 +42,23 @@ type HunterBufferStats struct {
 	AbortedSessions, DroppedPackets                            uint64
 }
 type HunterBufferStore struct {
-	mu       sync.Mutex
-	cfg      HunterBufferConfig
-	provider HTTPSelectionProvider
-	sessions *HunterBufferSession
-	stats    HunterBufferStats
-	closed   bool
-	next     uint64
+	mu                   sync.Mutex
+	cfg                  HunterBufferConfig
+	provider             HTTPSelectionProvider
+	sessions             *HunterBufferSession
+	stats                HunterBufferStats
+	closed               bool
+	next                 uint64
+	ordered              bool
+	orderHead, orderTail *hunterOriginal
 }
 type HunterBufferSession struct {
 	store                                     *HunterBufferStore
+	publicationOwner                          *hunterHTTPConnection
+	publicationEnded                          bool
+	publicationActive                         int
+	publicationQueued                         int
+	independentOnly                           bool
 	operation                                 sync.Mutex
 	key                                       HunterSessionKey
 	next                                      *HunterBufferSession
@@ -68,6 +76,7 @@ type HunterBufferSession struct {
 	stopped                                   [2]bool
 	stopAt                                    [2]int64
 	nextOriginal                              uint64
+	unreportedAbortLoss                       uint64
 }
 type hunterSnapshot struct {
 	value      HTTPSelectionSnapshot
@@ -84,10 +93,15 @@ type hunterOriginal struct {
 	rangeValue                       HTTPOriginalRange
 	mapped, leased                   bool
 	independent, sent, packetCharged bool
+	independentSelected              bool
 	unavailable                      bool
 	covered                          int64
 	edges                            *hunterEdge
 	next, liveNext                   *hunterOriginal
+	orderNext, orderPrev             *hunterOriginal
+	session                          *HunterBufferSession
+	orderQueued                      bool
+	pendingLease                     *HunterOriginalLease
 }
 
 func NewHunterBufferStore(cfg HunterBufferConfig, provider HTTPSelectionProvider) (*HunterBufferStore, error) {
@@ -131,7 +145,7 @@ func (s *HunterBufferStore) release(session *HunterBufferSession, n uint64, cont
 	session.content -= content
 }
 func (s *HunterBufferStore) Open(key HunterSessionKey) *HunterBufferSession {
-	text := key.Scope.RetainedTextBytes()
+	text := key.Scope.RetainedTextBytes() + key.Prefix.RetainedTextBytes()
 	if text < 0 || len(key.Flow) > s.cfg.MaxContentBytes {
 		return nil
 	}
@@ -144,7 +158,7 @@ func (s *HunterBufferStore) Open(key HunterSessionKey) *HunterBufferSession {
 	s.stats.RetainedBytes += base
 	s.stats.ActiveSessions++
 	s.next++
-	session := &HunterBufferSession{store: s, key: HunterSessionKey{Scope: key.Scope, Flow: strings.Clone(key.Flow), PolicyGeneration: key.PolicyGeneration}, base: base, id: s.next, registered: true, next: s.sessions}
+	session := &HunterBufferSession{store: s, key: HunterSessionKey{Scope: key.Scope, Prefix: key.Prefix, Flow: strings.Clone(key.Flow), PolicyGeneration: key.PolicyGeneration}, base: base, id: s.next, registered: true, next: s.sessions}
 	s.sessions = session
 	return session
 }
@@ -278,6 +292,16 @@ func (s *HunterBufferStore) Buffer(session *HunterBufferSession, info capture.Pa
 	session.nextOriginal++
 	r := &hunterOriginal{id: HTTPOriginalID(session.nextOriginal), info: owned, snapshot: &hunterSnapshot{value: snapshot, size: actual, refs: 1}, packetCharged: true, bytes: uint64(raw) + metadata + uint64(record), raw: raw, payload: len(payload), payloadData: payload, liveNext: session.live}
 	session.live = r
+	if s.ordered {
+		r.session, r.orderQueued, r.orderPrev = session, true, s.orderTail
+		session.publicationQueued++
+		if s.orderTail == nil {
+			s.orderHead = r
+		} else {
+			s.orderTail.orderNext = r
+		}
+		s.orderTail = r
+	}
 	if session.tail == nil {
 		session.head = r
 	} else {
@@ -310,6 +334,7 @@ func (s *HunterBufferStore) drop(session *HunterBufferSession, r *hunterOriginal
 		return
 	}
 	*at = r.liveNext
+	s.removePublication(r)
 	s.release(session, r.bytes, int(unsafe.Sizeof(hunterOriginal{})))
 	if r.packetCharged {
 		s.stats.RetainedPackets--
@@ -325,6 +350,7 @@ func (s *HunterBufferStore) drop(session *HunterBufferSession, r *hunterOriginal
 	r.payloadData = nil
 	r.snapshot = nil
 	r.edges = nil
+	r.pendingLease = nil
 	s.collectOwners(session)
 }
 func (s *HunterBufferStore) pop(session *HunterBufferSession) *hunterOriginal {
@@ -344,6 +370,11 @@ func (s *HunterBufferStore) abort(session *HunterBufferSession) {
 	}
 	if !session.failed {
 		session.failed = true
+		for r := session.live; r != nil; r = r.liveNext {
+			if r.packetCharged && !r.independentSelected {
+				session.unreportedAbortLoss++
+			}
+		}
 		s.stats.AbortedSessions++
 	}
 	if session.jobs > 0 {
@@ -372,15 +403,12 @@ func (s *HunterBufferStore) Abort(session *HunterBufferSession) {
 func (s *HunterBufferStore) AbortCount(session *HunterBufferSession) uint64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var count uint64
-	if s.valid(session) && !session.failed {
-		for r := session.live; r != nil; r = r.liveNext {
-			if r.packetCharged {
-				count++
-			}
-		}
-	}
 	s.abort(session)
+	var count uint64
+	if s.valid(session) {
+		count = session.unreportedAbortLoss
+		session.unreportedAbortLoss = 0
+	}
 	s.retire(session)
 	return count
 }
@@ -404,7 +432,7 @@ func (s *HunterBufferStore) finish(session *HunterBufferSession) {
 	at := &session.head
 	for *at != nil {
 		r := *at
-		if r.payload != 0 && !s.originalReady(r) {
+		if !session.independentOnly && r.payload != 0 && !s.originalReady(r) {
 			*at = r.next
 			r.next = nil
 			s.stats.DroppedPackets++
@@ -519,4 +547,23 @@ func (q *HunterMetadataReservation) Release() {
 	q.bytes = 0
 	q.session.reservations--
 	s.retire(q.session)
+}
+
+// Global native workspace/pages share the same aggregate allowance as sessions.
+func (s *HunterBufferStore) reserveGlobal(n uint64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || n > s.cfg.MaxBytes-s.stats.RetainedBytes {
+		return false
+	}
+	s.stats.RetainedBytes += n
+	return true
+}
+func (s *HunterBufferStore) releaseGlobal(n uint64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if n > s.stats.RetainedBytes {
+		panic("HTTP global reservation over-release")
+	}
+	s.stats.RetainedBytes -= n
 }

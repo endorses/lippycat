@@ -82,6 +82,7 @@ type ReassemblyEngine struct {
 	agingMu           sync.Mutex
 	latestCaptureTime time.Time
 	captureTimeAging  bool
+	captureTimeKnown  bool
 
 	runOnce   sync.Once
 	closeOnce sync.Once
@@ -196,6 +197,9 @@ func (e *ReassemblyEngine) flushOlder() {
 // to retire replay state at its inclusive idle deadline without changing any
 // packet or callback timestamp.
 func (e *ReassemblyEngine) flushReplayOlder() {
+	if !e.captureTimeKnown {
+		return
+	}
 	e.flushOlderThan(e.latestCaptureTime.Add(-e.cfg.IdleTimeout).Add(time.Nanosecond))
 }
 
@@ -303,10 +307,17 @@ func (e *ReassemblyEngine) AssembleWithContext(env *PacketEnvelope, ac reassembl
 		// not race between the high-water update and this record's assembly.
 		e.agingMu.Lock()
 		defer e.agingMu.Unlock()
-		if !e.captureTimeAging || env.CaptureTime.After(e.latestCaptureTime) {
-			e.latestCaptureTime = env.CaptureTime
+		at, known := env.CaptureTime, true
+		if owner, ok := ac.(interface{ ReassemblyObservationTime() (time.Time, bool) }); ok {
+			at, known = owner.ReassemblyObservationTime()
 		}
-		e.captureTimeAging = true // Availability is independent of time.Time's zero value.
+		if known && (!e.captureTimeKnown || at.After(e.latestCaptureTime)) {
+			e.latestCaptureTime = at
+			e.captureTimeKnown = true
+		}
+		// Replay mode is known independently of clock availability. Before its
+		// first timed observation, maintenance must not substitute wall time.
+		e.captureTimeAging = true
 		e.flushReplayOlder()
 	}
 	netFlow := packet.NetworkLayer().NetworkFlow()

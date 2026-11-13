@@ -643,8 +643,8 @@ tap:
 | `hunter.http.method`          | string  | `""`                       | HTTP method filter.     |
 | `hunter.http.status`          | string  | `""`                       | Status code filter.     |
 | `hunter.http.keywords`        | string  | `""`                       | Content keywords.       |
-| `hunter.http.tls_keylog`      | string  | `""`                       | TLS key log file path.  |
-| `hunter.http.tls_keylog_pipe` | string  | `""`                       | TLS key log pipe path.  |
+| `hunter.http.tls_keylog`      | string  | `""`                       | Nonempty value rejected. |
+| `hunter.http.tls_keylog_pipe` | string  | `""`                       | Nonempty value rejected. |
 
 **`hunter.email` — Email filtering:**
 

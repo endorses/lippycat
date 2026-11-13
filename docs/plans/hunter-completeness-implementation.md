@@ -12141,3 +12141,113 @@ No dependency, public schema, signing-input or durable-store format changes.
 
 This repair completes two verified tasks. Checklist accounting is now 235
 checked and 110 open; broader shared-pipeline and tap-parity work remains open.
+
+### Native HTTP tap integration and compatibility decision
+
+Dedicated `tap http` must use shared bounded HTTP reconstruction before local
+or management field selection. Exact originals keep their captured predicate
+lifetimes and grouped completed-owner requirements. The existing native local
+content filter remains mandatory under independently captured IP or no-filter
+management authority. Canonical processor HTTP events use the same detached
+ports, header/body limits and immutable local filter; their reconstruction does
+not manufacture new management authority. Each processor lifetime has its own
+event producer identity, so changing an immutable profile cannot reuse an older
+delivery identity. No wire, signing-input or retained-store revision changes.
+
+Typed tap settings retain their existing keys, defaults and single-pattern
+surfaces, with explicit flag/environment/YAML precedence and one-time pattern
+file loading before runtime side effects. Native buffer/session/header controls
+use the existing hunter HTTP limits and defaults. Nonempty keylog file or pipe
+settings are rejected before file access: the old tap options only wrote unused
+configuration and never installed decryption or authorized key delivery. Live
+capture-policy changes must join old native HTTP workers before the processor
+barrier and rearm a fresh owner before capture resumes. Ordered source prefixes,
+physical context consistency and configured aggregate resource limits remain
+mandatory, including saved native page/context ownership. Reservation minima
+derive from bounded representation requirements, without performance gates or
+new default resource targets.
+
+- [x] Resolve HTTP tap selectors, ports, body and native resource settings immutably before runtime side effects; reject unsupported HTTPS modes and snapshot selected files once.
+- [x] Share native HTTP captured-predicate selection and exact-original publication with tap, preserving grouped owner conjunction, direct alternatives and final lifetime guards.
+- [x] Integrate native HTTP tap EOF/replay and live policy-boundary ownership; enforce source/prefix/generation isolation and configured aggregate reservations through native queues and leases.
+- [x] Preserve global captured-original order across HTTP flows whose messages finish at different times, including unselected predecessors, independent packet selection and resource refusal, without a second unbounded output queue.
+- [x] Align typed processor HTTP analysis with tap ports, limits and local completed-message selection; verify actual output, policy replacement, replay and resource refusal, and update documentation and translations.
+
+
+Native HTTP tap verification
+
+Tap resolves every selected HTTP setting without global configuration writes,
+validates native and canonical limits before runtime side effects, and loads
+all selected pattern files once. Explicit false and empty settings preserve
+precedence. Unsupported nonempty keylog modes fail before selector I/O or debug
+startup. The detached profile drives capture ports, native selection and
+canonical HTTP/file observations, including configured plaintext HTTP on port
+443. Processor construction validates and clones the profile before opening
+resources; each processor lifetime retains a distinct event producer identity.
+
+The shared provider preserves captured management lifetimes, grouped owner
+conjunction and independent packet alternatives through admission and final
+sealing. Native local content restrictions remain mandatory. Physical source
+facts and ordered decoded prefixes fence interpretation, and capture-generation
+changes cannot borrow an older incomplete message. Live policy replacement
+joins native publication before downstream settlement, then installs a fresh
+HTTP owner before capture resumes. Replay applies its final observation
+high-water before EOF can expose queued tails. Unknown replay time does not
+substitute wall time; an explicitly known zero-valued timestamp remains valid.
+
+Global publication order uses intrusive links on already charged originals.
+Later ready flows wait behind unresolved predecessors without a second packet
+queue. Parked independent leases keep their captured permission and packet/byte
+charges through unrelated HTTP framing failure, while final guards still deny
+withdrawn lifetimes. Active publication and queued originals pin ended framing
+owners until custody transfers or cancels. Semantic-only failures remain
+observable without manufacturing raw packet loss; invalidated originals and
+pre-admission refusal are counted once. Subsequent packets in a failed HTTP
+generation may still use their own independent raw permission, but cannot
+bypass local content filters or recover semantic authority.
+
+Actual source-to-processor-to-PCAP regressions verify split/coalesced messages,
+all local selector categories, management host/URL/IP alternatives, custom
+ports, repeated passes, original bytes/timestamps/order, withdrawal and
+remove/re-addition, quota refusal and complete reservation release. Cross-flow
+cases include selected, unselected and EOF-incomplete predecessors. HEAD,
+informational responses, CONNECT and 101 preserve their captured framing
+boundaries without treating later opaque bytes as an integrity failure of
+already completed originals. Invalid UTF-8 in unrelated optional enrichment is
+omitted after selection without dropping authorized originals or replacing it
+with matching text; opaque body bytes remain unchanged. Canonical response and
+file observations use the same configured preview and completed local filter.
+The real native policy-owner adapter also proves that an old request prefix
+cannot complete after rearm and every retired generation releases its bytes.
+
+Focused native HTTP, shared-provider, source-policy, replay and tap output races
+pass three repetitions in ordinary and LI builds. Existing hunter HTTP
+selection, actual ingress and finite EOF races pass three repetitions in both
+builds (3.367 s / 3.633 s). Full tap/hunt command race suites pass once per build;
+full processor and event-analysis race suites also pass. Repeating whole CLI
+packages in one process exposed existing global-fixture state retention; the
+unchanged fixtures pass once per process, while the affected focused suites are
+independently repeatable. The HTTP CLI contract includes the three new native
+resource controls and truthful keylog help in both ordinary and LI editions.
+
+Manual checks and all edition builds pass with all 6,455 current messages
+translated in German and Catalan. Fifteen affected page/edition combinations
+pass rendered review, including tap HTTP configuration, canonical analysis and
+accurate HTTPS limitations. Independent publication-custody and configuration
+review found no remaining substantive defect.
+
+
+Final HTTP tap qualification
+
+The final combined `make test`, `make build-matrix` and `make verify-no-li`
+pass after the independent native mail ordering repair, including dedicated LI
+tests and all supported non-CUDA role/LI compilation and vet partitions. Full
+standalone tap command/HTTP/hunter race partitions also pass in ordinary and LI
+builds. CUDA link qualification remains unrun without a configured toolchain.
+The manual content and translations retain the verified all-edition build and
+rendered review results recorded above. No dependency, public schema,
+signing-input or durable-store format changes.
+
+Dedicated native HTTP tap parity is verified. These five completed tasks bring
+checklist accounting to 240 checked and 110 open. Broader shared-pipeline and
+tap-parity rows remain open for other protocols and shared paths.

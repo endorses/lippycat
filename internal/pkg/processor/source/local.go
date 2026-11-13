@@ -2007,7 +2007,13 @@ func (s *LocalSource) ApplyPolicyBoundary(ctx context.Context, filter string, ap
 
 	s.mu.Lock()
 	owner, hasOwner := s.tcpAssembler.(TCPPolicyOwner)
+	nativePolicy, hasNativePolicy := s.nativePacketProcessor.(NativePolicyOwner)
 	s.mu.Unlock()
+	if hasNativePolicy {
+		if err := nativePolicy.QuiescePolicy(ctx); err != nil {
+			return fmt.Errorf("quiesce local native policy owner: %w", err)
+		}
+	}
 	if hasOwner {
 		quiesced := make(chan error, 1)
 		go func() { quiesced <- owner.QuiescePolicy(ctx) }()
@@ -2073,6 +2079,11 @@ injectionsDrained:
 	if hasOwner {
 		if err := owner.ResumePolicy(s.ctx); err != nil {
 			return fmt.Errorf("resume local TCP policy owner: %w", err)
+		}
+	}
+	if hasNativePolicy {
+		if err := nativePolicy.ResumePolicy(s.ctx); err != nil {
+			return fmt.Errorf("resume local native policy owner: %w", err)
 		}
 	}
 

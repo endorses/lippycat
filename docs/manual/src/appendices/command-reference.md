@@ -690,7 +690,7 @@ HTTP-specific standalone capture.
 lc tap http [flags]
 ```
 
-Inherits all `lc tap` flags, plus the same HTTP filtering flags as `lc sniff http`: `--http-port`, `--host`, `--path`, `--method`, `--status`, `--user-agent`, `--content-type`, pattern file flags, `--capture-body`, `--max-body-size`, `--tls-keylog`, and `--tls-keylog-pipe`.
+Inherits all `lc tap` flags, plus `--http-port`, `--host`, `--path`, `--method`, `--status`, `--user-agent`, `--content-type`, pattern file flags, `--capture-body`, `--max-body-size`, `--http-buffer-bytes`, `--http-max-sessions` and `--http-max-header-bytes`. Nonempty `--tls-keylog` and `--tls-keylog-pipe` settings are rejected; tap HTTP does not decrypt HTTPS. See [tap HTTP configuration](../part3-distributed/tap.md#http-tap-http).
 
 ---
 
@@ -871,8 +871,8 @@ Inherits all `lc hunt` flags, plus:
 | `--keywords`        | string |                          | Body/URL keywords         |
 | `--capture-body`    | bool   | `false`                  | Enable body capture       |
 | `--max-body-size`   | int    | `65536`                  | Maximum body capture size |
-| `--tls-keylog`      | string |                          | TLS key log file          |
-| `--tls-keylog-pipe` | string |                          | TLS key log named pipe    |
+| `--tls-keylog`      | string |                          | Nonempty value rejected   |
+| `--tls-keylog-pipe` | string |                          | Nonempty value rejected   |
 
 ---
 

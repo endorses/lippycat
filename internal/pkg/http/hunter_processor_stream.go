@@ -1,4 +1,4 @@
-//go:build hunter || all
+//go:build hunter || tap || all
 
 package http
 
@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 	"unsafe"
 
 	"github.com/endorses/lippycat/api/gen/data"
@@ -29,7 +30,8 @@ type hunterHTTPOriginalMapping struct {
 	next        *hunterHTTPOriginalMapping
 }
 type hunterHTTPConnection struct {
-	namespace string
+	namespace              string
+	netFlow, transportFlow gopacket.Flow
 	reassembly.Stream
 	processor           *HTTPPacketProcessor
 	session             *HunterBufferSession
@@ -38,7 +40,6 @@ type hunterHTTPConnection struct {
 	localGeneration     uint64
 	first               *hunterHTTPContext
 	mu                  sync.Mutex
-	publication         sync.Mutex
 	origin              [2]reassembly.Sequence
 	known               [2]bool
 	delivered, released [2]int64
@@ -46,6 +47,7 @@ type hunterHTTPConnection struct {
 	failed              atomic.Bool
 	replay              bool
 	lastRetention       time.Time
+	lastRetentionKnown  bool
 	expiryFenced        bool
 	endOnce             sync.Once
 }
@@ -56,48 +58,53 @@ func httpHunterDirection(dir reassembly.TCPFlowDirection) int {
 	}
 	return 1
 }
-func (g *hunterHTTPConnection) positive() bool { return g.filter != nil && g.filter.HasFilters() }
-func (g *hunterHTTPConnection) fail(reason string) {
+func (g *hunterHTTPConnection) positive() bool     { return g.filter != nil && g.filter.HasFilters() }
+func (g *hunterHTTPConnection) fail(reason string) { g.failWithIncomingLoss(reason, 0) }
+
+// incoming counts only an original rejected before the store can account for it.
+func (g *hunterHTTPConnection) failWithIncomingLoss(reason string, incoming uint64) {
 	if g.failed.CompareAndSwap(false, true) {
 		invalidated := g.processor.store.AbortCount(g.session)
-		// A preflight or failed incoming admission can already have fenced the
-		// graph before this callback. The faulting observation still counts once.
-		g.processor.recordLoss(reason, max(uint64(1), invalidated))
+		g.processor.recordLoss(reason, invalidated+incoming)
+		g.processor.drainPublication()
 	}
 }
-func (g *hunterHTTPConnection) retain(tcp *layers.TCP, dir reassembly.TCPFlowDirection, ac *hunterHTTPContext) error {
+func (g *hunterHTTPConnection) retain(tcp *layers.TCP, dir reassembly.TCPFlowDirection, ac *hunterHTTPContext) (uint64, error) {
 	if g.failed.Load() {
-		return fmt.Errorf("HTTP interpretation unavailable")
+		return 1, fmt.Errorf("HTTP interpretation unavailable")
 	}
 	if len(tcp.Payload) == 0 && g.positive() {
-		return nil
+		return 0, nil
 	}
 	id, err := g.processor.store.Buffer(g.session, ac.info)
 	if err != nil {
-		return err
+		return 1, err
 	}
 	// Independent packet-local IP/empty-policy proof must be probed before a
 	// worker can classify or stop this observation. HTTP-only candidates do not
 	// match this probe and remain retained for completed owner selection.
 	if !g.positive() {
 		if err := g.drainOriginal(id); err != nil {
-			return err
+			return 0, err
 		}
 	}
 	index := httpHunterDirection(dir)
 	if len(tcp.Payload) == 0 {
 		err := g.processor.store.Register(g.session, id, HTTPOriginalRange{Direction: index})
 		if errors.Is(err, ErrHTTPOriginalUnavailable) {
-			return nil
+			return 0, nil
 		}
-		return err
+		return 0, err
 	}
 	n := int(unsafe.Sizeof(hunterHTTPOriginalMapping{})) + int(unsafe.Sizeof(hunterHTTPContext{}))
 
 	reservation, err := g.processor.store.ReserveMetadata(g.session, n)
 	if err != nil {
-		g.processor.store.DropOriginal(g.session, id)
-		return err
+		_, lost := g.processor.store.dropOriginal(g.session, id)
+		if lost {
+			return 1, err
+		}
+		return 0, err
 	}
 	sequence := reassembly.Sequence(tcp.Seq)
 	if tcp.SYN {
@@ -109,9 +116,9 @@ func (g *hunterHTTPConnection) retain(tcp *layers.TCP, dir reassembly.TCPFlowDir
 	record.next = g.mappings
 	g.mappings = record
 	if g.known[index] {
-		return g.register(record)
+		return 0, g.register(record)
 	}
-	return nil
+	return 0, nil
 }
 func (g *hunterHTTPConnection) logical(index int, sequence reassembly.Sequence) (int64, bool) {
 	reference := g.delivered[index]
@@ -147,7 +154,16 @@ func (g *hunterHTTPConnection) register(record *hunterHTTPOriginalMapping) error
 func (g *hunterHTTPConnection) Accept(tcp *layers.TCP, ci gopacket.CaptureInfo, dir reassembly.TCPFlowDirection, next reassembly.Sequence, start *bool, input reassembly.AssemblerContext) bool {
 	ac, ok := input.(*hunterHTTPContext)
 	if !ok || ac.key != g.session.Key() || ac.localGeneration != g.localGeneration {
-		g.fail("namespace_collision")
+		g.failWithIncomingLoss("namespace_collision", 1)
+		return false
+	}
+	// Completed parser boundaries and failed generations have no further HTTP
+	// authority. Original-local IP/empty-policy evidence remains independently
+	// available without a local positive selector, using a fresh raw-only owner.
+	if g.failed.Load() || g.directionStopped(dir) {
+		if !g.positive() {
+			g.processor.forwardIndependentOriginal(ac.info)
+		}
 		return false
 	}
 	// Reuse the connection's already charged immutable routing text after
@@ -157,17 +173,21 @@ func (g *hunterHTTPConnection) Accept(tcp *layers.TCP, ci gopacket.CaptureInfo, 
 	ac.owner = g
 	if ac == g.first {
 		g.first = nil
-	} else if err := g.retain(tcp, dir, ac); err != nil {
-		g.fail("original_limit")
+	} else if incoming, err := g.retain(tcp, dir, ac); err != nil {
+		g.failWithIncomingLoss("original_limit", incoming)
 		return false
 	}
 	accepted := g.Stream.Accept(tcp, ci, dir, next, start, ac)
 	if accepted && ac.replay {
 		g.mu.Lock()
-		if ac.retentionTime.After(g.lastRetention) {
+		if ac.retentionKnown && (!g.lastRetentionKnown || ac.retentionTime.After(g.lastRetention)) {
 			g.lastRetention = ac.retentionTime
+			g.lastRetentionKnown = true
 		}
 		g.mu.Unlock()
+	}
+	if !accepted && g.directionStopped(dir) {
+		return false
 	}
 	if !accepted {
 		// Refused NewHalf has no registry entry for factory shutdown to discover.
@@ -184,6 +204,20 @@ func (g *hunterHTTPConnection) Accept(tcp *layers.TCP, ci gopacket.CaptureInfo, 
 	}
 	return accepted
 }
+func (g *hunterHTTPConnection) directionStopped(dir reassembly.TCPFlowDirection) bool {
+	index := httpHunterDirection(dir)
+	store := g.processor.store
+	if native, ok := g.Stream.(*nativeHTTPConnection); ok {
+		server := native.firstIsServer != (dir == reassembly.TCPDirServerToClient)
+		if begin, stopped := native.control.StoppedOffset(server); stopped {
+			store.StopDirection(g.session, index, begin)
+		}
+	}
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	return store.valid(g.session) && !g.session.failed && (g.session.ended || g.session.stopped[index])
+}
+
 func (g *hunterHTTPConnection) ReassembledSG(sg reassembly.ScatterGather, ac reassembly.AssemblerContext) {
 	g.mu.Lock()
 	expired := g.expiryFenced
@@ -347,57 +381,29 @@ func (g *hunterHTTPConnection) EndHTTPStream() {
 			g.mappings = record.next
 			record.reservation.Release()
 		}
-		g.quota.Release()
 		g.mu.Unlock()
+		g.processor.endPublication(g)
 	})
 }
-func (g *hunterHTTPConnection) drain() {
-	g.publication.Lock()
-	defer g.publication.Unlock()
-	for !g.failed.Load() {
-		var lease *HunterOriginalLease
-		var err error
-		if !g.positive() {
-			lease, err = g.processor.store.AcquireIndependent(g.session)
-		}
-		if err == nil && lease == nil {
-			lease, err = g.processor.store.AcquireReady(g.session)
-		}
-		if err != nil {
-			g.fail("selection")
-			return
-		}
-		if lease == nil {
-			return
-		}
-		if !g.forwardLease(lease) {
-			return
-		}
-	}
-}
+func (g *hunterHTTPConnection) drain() { g.processor.drainPublication() }
 func (g *hunterHTTPConnection) drainOriginal(id HTTPOriginalID) error {
-	g.publication.Lock()
-	defer g.publication.Unlock()
-	lease, err := g.processor.store.AcquireIndependentID(g.session, id)
-	if err != nil {
-		return err
-	}
-	if lease != nil && !g.forwardLease(lease) {
-		return fmt.Errorf("HTTP independent original forwarding failed")
-	}
-	return nil
+	// Freeze independent authority before native framing can reject this packet.
+	// Its already charged lease waits on the shared capture-order frontier.
+	_, err := g.processor.store.AcquireIndependentID(g.session, id)
+	g.processor.drainPublication()
+	return err
 }
 func (g *hunterHTTPConnection) forwardLease(lease *HunterOriginalLease) bool {
 	selected := lease.Selected()
 	if selected.ForwardRetained == nil {
 		lease.Release()
-		g.fail("retained_forwarder")
+		g.failWithIncomingLoss("retained_forwarder", 1)
 		return false
 	}
 	metadata, quota, err := g.transportMetadata(lease)
 	if err != nil {
 		lease.Release()
-		g.fail("metadata_limit")
+		g.failWithIncomingLoss("metadata_limit", 1)
 		return false
 	}
 	p, local := g.processor, g.localGeneration
@@ -414,7 +420,10 @@ func (g *hunterHTTPConnection) forwardLease(lease *HunterOriginalLease) bool {
 		lease.Release()
 	}
 	if err := selected.ForwardRetained(lease.Info(), metadata, guard, release); err != nil {
-		g.processor.recordLoss("forward", 1)
+		release()
+		if !errors.Is(err, ErrHTTPSelectionRejected) {
+			g.processor.recordLoss("forward", 1)
+		}
 	} else {
 		g.processor.forwarded.Add(1)
 	}
@@ -436,5 +445,13 @@ func (g *hunterHTTPConnection) transportMetadata(lease *HunterOriginalLease) (*d
 		return nil, nil, err
 	}
 	wire := &data.HTTPMetadata{Type: m.Type, IsServer: m.IsServer, Method: m.Method, Path: m.Path, Version: m.Version, StatusCode: uint32(m.StatusCode), StatusReason: m.StatusReason, Host: m.Host, Server: m.Server, ContentType: m.ContentType, ContentLength: m.ContentLength, UserAgent: m.UserAgent, RequestTime: m.RequestTime, ResponseTime: m.ResponseTime, IsHttps: m.IsHTTPS, HasAuth: m.HasAuth, CorrelatedResponse: m.CorrelatedResponse, RequestResponseTimeMs: m.RequestResponseTimeMs, QueryString: m.QueryString, BodyPreview: []byte(m.BodyPreview), BodySize: uint64(m.BodySize), BodyTruncated: m.BodyTruncated}
+
+	// HTTP obs-text is valid on the wire but cannot inhabit protobuf strings.
+	// Selection already used the original parsed values; omit only enrichment.
+	for _, text := range []*string{&wire.Type, &wire.Method, &wire.Path, &wire.Version, &wire.StatusReason, &wire.Host, &wire.Server, &wire.ContentType, &wire.UserAgent, &wire.QueryString} {
+		if !utf8.ValidString(*text) {
+			*text = ""
+		}
+	}
 	return &data.PacketMetadata{Http: wire}, q, nil
 }

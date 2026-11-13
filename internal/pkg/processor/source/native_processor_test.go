@@ -2,6 +2,7 @@ package source
 
 import (
 	"context"
+	"fmt"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -181,7 +182,7 @@ func TestNativeSourceFiniteEOFFinishesBeforePassSettlement(t *testing.T) {
 }
 
 func TestNativeSourceRejectsUnrepresentableSelectorsAndActiveReplacement(t *testing.T) {
-	for _, mode := range []string{"voip", "radius", "http"} {
+	for _, mode := range []string{"voip", "radius"} {
 		s := NewLocalSource(LocalSourceConfig{ProtocolMode: mode})
 		require.Error(t, s.SetNativePacketProcessor(&nativeSourceOwner{}))
 		s.radiusProcessor.Close()
@@ -357,4 +358,88 @@ func TestLegacyDirectAdmissionStillAccountsOwnPayloadRefusal(t *testing.T) {
 	require.EqualValues(t, 1, s.Stats().PacketsDropped)
 	require.Zero(t, s.Stats().PacketsForwarded)
 	require.Zero(t, s.ForwardingPayloadSnapshot().Bytes)
+}
+
+func TestNativeSourceAllowsDedicatedHTTP(t *testing.T) {
+	s := NewLocalSource(LocalSourceConfig{ProtocolMode: "http"})
+	t.Cleanup(s.radiusProcessor.Close)
+	require.NoError(t, s.SetNativePacketProcessor(&nativeSourceOwner{}))
+}
+
+type nativePolicyTestOwner struct {
+	nativeSourceOwner
+	quiesce func(context.Context) error
+	resume  func(context.Context) error
+}
+
+func (o *nativePolicyTestOwner) QuiescePolicy(ctx context.Context) error { return o.quiesce(ctx) }
+func (o *nativePolicyTestOwner) ResumePolicy(ctx context.Context) error  { return o.resume(ctx) }
+
+func TestNativeSourcePolicyBoundaryJoinsPublicationBeforeApply(t *testing.T) {
+	s := NewLocalSource(LocalSourceConfig{ProtocolMode: "http", Interfaces: []string{"test0"}, BatchSize: 100, BatchTimeout: time.Hour, BufferSize: 5, BatchBuffer: 4})
+	installLocalCaptureFixture(t, s)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	s.ctx, s.cancel = ctx, cancel
+	var applied, resumed, released atomic.Bool
+	owner := &nativePolicyTestOwner{
+		quiesce: func(context.Context) error {
+			return s.PublishRetainedPacket(buildTCPPacket(t, 1), nil, func(*pipeline.PacketEnvelope) bool { return true }, func() { require.False(t, applied.Load()); released.Store(true) })
+		},
+		resume: func(resumeCtx context.Context) error {
+			require.NoError(t, resumeCtx.Err())
+			require.True(t, applied.Load())
+			require.True(t, released.Load())
+			resumed.Store(true)
+			return nil
+		},
+	}
+	require.NoError(t, s.SetNativePacketProcessor(owner))
+	s.started = true
+	s.captureDone = make(chan struct{})
+	close(s.captureDone)
+	s.batchingDone = make(chan struct{})
+	pb := capture.NewPacketBuffer(ctx, 1)
+	s.packetBuffer.Store(pb)
+	s.wg.Add(1)
+	go func() { defer close(s.batchingDone); s.batchingLoopWithWorkers(1) }()
+	consumerDone := make(chan struct{})
+	go func() {
+		defer close(consumerDone)
+		for batch := range s.batches {
+			batch.RunBeforeProcess()
+			batch.RunAfterProcess()
+		}
+	}()
+	require.NoError(t, s.ApplyPolicyBoundary(t.Context(), "tcp", func() error { require.True(t, released.Load()); applied.Store(true); return nil }))
+	require.True(t, resumed.Load())
+	cancel()
+	s.packetBuffer.Load().Close()
+	s.wg.Wait()
+	close(s.batches)
+	<-consumerDone
+	s.radiusProcessor.Close()
+	require.Zero(t, s.ForwardingPayloadSnapshot().Bytes)
+}
+
+func TestNativeSourceFailedPolicyQuiesceLeavesCaptureFenced(t *testing.T) {
+	s := NewLocalSource(LocalSourceConfig{ProtocolMode: "http", Interfaces: []string{"test0"}})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	s.ctx, s.cancel = ctx, cancel
+	var applied, resumed atomic.Bool
+	failure := fmt.Errorf("native parser join failed")
+	require.NoError(t, s.SetNativePacketProcessor(&nativePolicyTestOwner{quiesce: func(context.Context) error { return failure }, resume: func(context.Context) error { resumed.Store(true); return nil }}))
+	s.started = true
+	s.captureDone = make(chan struct{})
+	close(s.captureDone)
+	s.batchingDone = make(chan struct{})
+	close(s.batchingDone)
+	pb := capture.NewPacketBuffer(ctx, 1)
+	s.packetBuffer.Store(pb)
+	require.ErrorIs(t, s.ApplyPolicyBoundary(t.Context(), "tcp", func() error { applied.Store(true); return nil }), failure)
+	require.False(t, applied.Load())
+	require.False(t, resumed.Load())
+	pb.Close()
+	s.radiusProcessor.Close()
 }

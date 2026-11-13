@@ -1,12 +1,16 @@
-//go:build hunter || all
+//go:build hunter || tap || all
 
 package http
 
 import (
+	"errors"
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/types"
 )
+
+// ErrHTTPSelectionRejected distinguishes withdrawn selection from packet loss.
+var ErrHTTPSelectionRejected = errors.New("HTTP retained selection rejected")
 
 // HTTPSelectionSnapshot is immutable process-local selecting evidence. Bytes
 // accounts its owned logical representation. Intersect is a pure bounded

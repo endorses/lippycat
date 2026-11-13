@@ -249,7 +249,11 @@ func (c hunterHTTPConfig) streamProcessorConfig(packetLimit int) (http.HTTPHunte
 	if framing >= c.BufferBytes {
 		return http.HTTPHunterProcessorConfig{}, fmt.Errorf("hunter.http.buffer_bytes must exceed the configured HTTP framing reservation (%d bytes)", framing)
 	}
-	return http.HTTPHunterProcessorConfig{Stream: stream, FramingBytes: framing, Reassembly: pipeline.DefaultReassemblyConfig(), Buffer: http.HunterBufferConfig{MaxBytes: uint64(c.BufferBytes), MaxPackets: packetLimit, MaxSessions: c.MaxSessions, MaxContentBytes: c.BufferBytes, MaxBodySize: c.MaxBodySize}}, nil
+	result := http.HTTPHunterProcessorConfig{Stream: stream, FramingBytes: framing, Reassembly: pipeline.DefaultReassemblyConfig(), Buffer: http.HunterBufferConfig{MaxBytes: uint64(c.BufferBytes), MaxPackets: packetLimit, MaxSessions: c.MaxSessions, MaxContentBytes: c.BufferBytes, MaxBodySize: c.MaxBodySize}}
+	if err := result.Validate(); err != nil {
+		return http.HTTPHunterProcessorConfig{}, fmt.Errorf("hunter HTTP retention: %w", err)
+	}
+	return result, nil
 }
 
 // eventProcessorConfig maps the same resolved settings into the completed event

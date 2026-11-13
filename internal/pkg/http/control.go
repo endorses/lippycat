@@ -348,7 +348,13 @@ func (c *Control) DirectionStopped(server bool) bool {
 func (c *Control) StoppedOffset(server bool) (int64, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	h := &c.halves[c.index(server)]
+	index := c.index(server)
+	h := &c.halves[index]
+	// Protocol upgrades have a capture-ordered cutoff even when framing ended
+	// successfully. Expose that boundary to raw contributor ownership too.
+	if c.opaque && (!h.stopped || c.cutoff[index] < h.stopAt) {
+		return c.cutoff[index], true
+	}
 	return h.stopAt, h.stopped
 }
 func (c *Control) Observe(sg reassembly.ScatterGather) error { return c.ObserveWithBudget(sg, c.limit) }

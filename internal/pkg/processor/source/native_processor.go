@@ -22,6 +22,14 @@ type NativePacketProcessor interface {
 	FinishCapture(context.Context) error
 }
 
+// NativePolicyOwner joins asynchronous completed-message publication at the
+// existing live capture-policy boundary, then starts fresh framing after the
+// processor has settled old custody and the new policy is published.
+type NativePolicyOwner interface {
+	QuiescePolicy(context.Context) error
+	ResumePolicy(context.Context) error
+}
+
 // ErrRetainedSelectionRejected reports an intentionally unselected original.
 var ErrRetainedSelectionRejected = errors.New("retained local packet selection rejected")
 
@@ -52,12 +60,12 @@ func (s *LocalSource) SetNativePacketProcessor(owner NativePacketProcessor) erro
 	return nil
 }
 
-// Native reconstruction represents ordinary generic, TLS, or DNS selection.
+// Native reconstruction represents ordinary generic, TLS, DNS, or HTTP selection.
 // Other selectors must retain their own independent admission paths rather than
 // being silently bypassed by a completed-message permission.
 func (s *LocalSource) validateNativePacketProcessorLocked() error {
-	if s.config.ProtocolMode != "" && s.config.ProtocolMode != "generic" && s.config.ProtocolMode != "tls" && s.config.ProtocolMode != "dns" {
-		return errors.New("native packet processing requires generic, TLS, or DNS source mode")
+	if s.config.ProtocolMode != "" && s.config.ProtocolMode != "generic" && s.config.ProtocolMode != "tls" && s.config.ProtocolMode != "dns" && s.config.ProtocolMode != "http" {
+		return errors.New("native packet processing requires generic, TLS, DNS, or HTTP source mode")
 	}
 	if s.tcpAssembler != nil || s.tcpInjectionChan != nil || s.learnedRuntime != nil || s.remoteMediaResolver != nil || s.config.RADIUSMatcher != nil || s.voipProcessor != nil || s.dnsProcessor != nil || s.voipPolicies != (capturepolicy.CapturePolicies{}) {
 		return errors.New("native packet processing cannot bypass another local protocol or capture-policy selector")

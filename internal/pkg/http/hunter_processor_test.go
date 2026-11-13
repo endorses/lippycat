@@ -1,4 +1,4 @@
-//go:build hunter || all
+//go:build hunter || tap || all
 
 package http
 
@@ -60,6 +60,7 @@ type hunterHTTPTestProvider struct {
 	hold, independent bool
 	host              string
 	losses            uint64
+	incidents         uint64
 }
 
 func newHunterHTTPTestProvider() *hunterHTTPTestProvider {
@@ -123,6 +124,7 @@ func (p *hunterHTTPTestProvider) SelectHTTPOriginalOwners(snapshot HTTPSelection
 func (p *hunterHTTPTestProvider) RecordHTTPLoss(_ string, n uint64) {
 	p.mu.Lock()
 	p.losses += n
+	p.incidents++
 	p.mu.Unlock()
 }
 func (p *hunterHTTPTestProvider) seal() {
@@ -432,10 +434,11 @@ func TestHTTPHunterProcessorExplicitReservationFailure(t *testing.T) {
 	cfg.Buffer.MaxContentBytes = 1024
 	p := hunterHTTPTestProcessor(t, provider, nil, cfg)
 	p.ProcessPacket(hunterHTTPTestPacket(t, false, 1, true, "GET / HTTP/1.1\r\n\r\n"))
-	require.Zero(t, p.GetBufferStats().RetainedBytes)
+	require.Equal(t, HTTPHunterProcessorFixedReservation(cfg), p.GetBufferStats().RetainedBytes)
 	require.Zero(t, p.GetBufferStats().ActiveSessions)
 	require.Positive(t, p.GetBufferStats().LostPackets)
 	p.Close()
+	require.Zero(t, p.GetBufferStats().RetainedBytes)
 	cfg = hunterHTTPTestConfig()
 	cfg.FramingBytes = 0
 	_, err := NewHTTPPacketProcessor(context.Background(), provider, nil, cfg)
@@ -460,8 +463,8 @@ func TestHTTPHunterProcessorTunnelBytesCannotBorrowPositiveHTTPFields(t *testing
 func TestHTTPHunterProcessorStreamCopyQuotaPrecedesNativeDelivery(t *testing.T) {
 	provider := newHunterHTTPTestProvider()
 	cfg := hunterHTTPTestConfig()
-	cfg.FramingBytes = 1024
-	cfg.Buffer.MaxContentBytes = 4096
+	cfg.FramingBytes, _ = HunterFramingReservation(cfg.Stream)
+	cfg.Buffer.MaxContentBytes = cfg.FramingBytes + 4096
 	p := hunterHTTPTestProcessor(t, provider, NewContentFilter(ContentFilterConfig{HostPatterns: []string{"allowed.test"}}), cfg)
 	large := "GET / HTTP/1.1\r\nHost: allowed.test\r\nX-Large: " + string(bytes.Repeat([]byte("x"), 3000)) + "\r\n\r\n"
 	p.ProcessPacket(hunterHTTPTestPacket(t, false, 1, true, large))

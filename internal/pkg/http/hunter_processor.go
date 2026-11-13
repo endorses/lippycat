@@ -1,4 +1,4 @@
-//go:build hunter || all
+//go:build hunter || tap || all
 
 package http
 
@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -39,25 +40,30 @@ type HTTPHunterProcessorConfig struct {
 type HTTPLossReporter interface{ RecordHTTPLoss(string, uint64) }
 
 type HTTPPacketProcessor struct {
-	ingress                    sync.Mutex
-	closed                     bool
-	clockSet, offline          bool
-	highWaterKnown             bool
-	highWater                  time.Time
-	idleTimeout                time.Duration
-	engine                     *pipeline.ReassemblyEngine
-	factory                    *hunterHTTPFactory
-	store                      *HunterBufferStore
-	ctx                        context.Context
-	cancel                     context.CancelFunc
-	workers                    sync.WaitGroup
-	closeOnce                  sync.Once
-	finishOnce                 sync.Once
-	filterMu                   sync.RWMutex
-	filter                     *ContentFilter
-	localGeneration            uint64
-	loss                       HTTPLossReporter
-	processed, forwarded, lost atomic.Uint64
+	ingress                                  sync.Mutex
+	publicationMu                            sync.Mutex
+	publicationRunning, publicationRequested bool
+	closed                                   bool
+	fixed                                    uint64
+	final                                    time.Time
+	finalKnown                               bool
+	clockSet, offline                        bool
+	highWaterKnown                           bool
+	highWater                                time.Time
+	idleTimeout                              time.Duration
+	engine                                   *pipeline.ReassemblyEngine
+	factory                                  *hunterHTTPFactory
+	store                                    *HunterBufferStore
+	ctx                                      context.Context
+	cancel                                   context.CancelFunc
+	workers                                  sync.WaitGroup
+	closeOnce                                sync.Once
+	finishOnce                               sync.Once
+	filterMu                                 sync.RWMutex
+	filter                                   *ContentFilter
+	localGeneration                          uint64
+	loss                                     HTTPLossReporter
+	processed, forwarded, lost               atomic.Uint64
 }
 type HTTPHunterProcessorStats struct {
 	HunterBufferStats
@@ -65,15 +71,24 @@ type HTTPHunterProcessorStats struct {
 }
 
 func NewHTTPPacketProcessor(parent context.Context, provider HTTPSelectionProvider, filter *ContentFilter, cfg HTTPHunterProcessorConfig) (*HTTPPacketProcessor, error) {
-	if parent == nil || cfg.FramingBytes <= 0 || cfg.Stream.MaxGoroutines <= 0 || cfg.Stream.MaxHeaderBytes <= 0 || cfg.Stream.MaxBodySize < 0 || cfg.Stream.CleanupInterval < 0 || cfg.Stream.CaptureBody && (cfg.Stream.MaxBodySize == 0 || cfg.Stream.MaxBodySize > cfg.Buffer.MaxBodySize) {
-		return nil, fmt.Errorf("invalid HTTP hunter processor configuration")
+	if parent == nil {
+		return nil, fmt.Errorf("HTTP capture context is required")
+	}
+	if err := cfg.Validate(); err != nil {
+		return nil, err
 	}
 	store, err := NewHunterBufferStore(cfg.Buffer, provider)
 	if err != nil {
 		return nil, err
 	}
+	store.ordered = true
+	fixed := HTTPHunterProcessorFixedReservation(cfg)
+	if !store.reserveGlobal(fixed) {
+		return nil, fmt.Errorf("HTTP processor workspace reservation refused")
+	}
+	cfg.Stream.ServerPorts = slices.Clone(cfg.Stream.ServerPorts)
 	ctx, cancel := context.WithCancel(parent)
-	p := &HTTPPacketProcessor{store: store, ctx: ctx, cancel: cancel, filter: filter, localGeneration: 1}
+	p := &HTTPPacketProcessor{store: store, ctx: ctx, cancel: cancel, filter: filter, localGeneration: 1, fixed: fixed}
 	p.loss, _ = provider.(HTTPLossReporter)
 	p.idleTimeout = cfg.Reassembly.IdleTimeout
 	if p.idleTimeout <= 0 {
@@ -115,9 +130,6 @@ func (p *HTTPPacketProcessor) GetBufferStats() HTTPHunterProcessorStats {
 	return HTTPHunterProcessorStats{HunterBufferStats: p.store.Stats(), ProcessedPackets: p.processed.Load(), ForwardedPackets: p.forwarded.Load(), LostPackets: p.lost.Load()}
 }
 func (p *HTTPPacketProcessor) recordLoss(reason string, count uint64) {
-	if count == 0 {
-		return
-	}
 	p.lost.Add(count)
 	if p.loss != nil {
 		p.loss.RecordHTTPLoss(reason, count)
@@ -126,6 +138,7 @@ func (p *HTTPPacketProcessor) recordLoss(reason string, count uint64) {
 func (p *HTTPPacketProcessor) ProcessPacket(info capture.PacketInfo) bool {
 	p.ingress.Lock()
 	defer p.ingress.Unlock()
+	defer p.drainPublication()
 	if p.closed || p.ctx.Err() != nil || info.Packet == nil {
 		return false
 	}
@@ -141,13 +154,17 @@ func (p *HTTPPacketProcessor) ProcessPacket(info capture.PacketInfo) bool {
 	p.clockSet, p.offline = true, offline
 	if offline {
 		at := info.ObservationTime
-		if !info.ObservationTimeKnown {
+		known := info.ObservationTimeKnown
+		if !known && info.Provenance == nil && !info.Packet.Metadata().Timestamp.IsZero() {
 			at = info.Packet.Metadata().Timestamp
+			known = true
 		}
-		if err := p.advanceReplayObservationLocked(at); err != nil {
-			p.recordLoss("assembly", 1)
-			logger.Error("Expire hunter HTTP replay", "error", err)
-			return false
+		if known {
+			if err := p.advanceReplayObservationLocked(at); err != nil {
+				p.recordLoss("assembly", 1)
+				logger.Error("Expire hunter HTTP replay", "error", err)
+				return false
+			}
 		}
 	}
 	if info.Packet.NetworkLayer() == nil {
@@ -160,6 +177,13 @@ func (p *HTTPPacketProcessor) ProcessPacket(info capture.PacketInfo) bool {
 	p.processed.Add(1)
 	key, err := httpHunterPacketKey(info, tcp)
 	if err != nil {
+		p.filterMu.RLock()
+		positive := p.filter != nil && p.filter.HasFilters()
+		p.filterMu.RUnlock()
+		if !positive {
+			p.forwardIndependentOriginal(info)
+			return false
+		}
 		p.recordLoss("invalid_scope", 1)
 		return false
 	}
@@ -168,9 +192,14 @@ func (p *HTTPPacketProcessor) ProcessPacket(info capture.PacketInfo) bool {
 	p.filterMu.RUnlock()
 	// The scope key is length-framed internally. Fixed-width generations cannot
 	// alias another scope, remote policy, or local selecting lifetime.
-	namespace := binary.BigEndian.AppendUint64([]byte(key.Scope.LocalKey()), key.PolicyGeneration)
+	namespace := []byte("http-capture-v1\x00")
+	for _, part := range []string{key.Scope.LocalKey(), key.Prefix.LocalKey()} {
+		namespace = binary.BigEndian.AppendUint32(namespace, uint32(len(part)))
+		namespace = append(namespace, part...)
+	}
+	namespace = binary.BigEndian.AppendUint64(namespace, key.PolicyGeneration)
 	namespace = binary.BigEndian.AppendUint64(namespace, generation)
-	ac := &hunterHTTPContext{namespace: string(namespace), info: info, key: key, localGeneration: generation, filter: filter, replay: offline, retentionTime: p.highWater, physicalKnown: !info.Packet.Metadata().Timestamp.IsZero()}
+	ac := &hunterHTTPContext{namespace: string(namespace), info: info, key: key, localGeneration: generation, filter: filter, replay: offline, retentionTime: p.highWater, retentionKnown: p.highWaterKnown, physicalKnown: !info.Packet.Metadata().Timestamp.IsZero()}
 	if md := info.Packet.Metadata(); md != nil {
 		ac.captureInfo = md.CaptureInfo
 		// Native pages need only immutable capture values and projected HTTP flags.
@@ -252,7 +281,10 @@ func (p *HTTPPacketProcessor) expireReplayControls(cutoff time.Time) {
 				continue
 			}
 			owner.mu.Lock()
-			eligible := owner.replay && !owner.expiryFenced && !owner.lastRetention.After(cutoff)
+			if owner.replay && !owner.lastRetentionKnown {
+				owner.lastRetention, owner.lastRetentionKnown = p.highWater, true
+			}
+			eligible := owner.replay && owner.lastRetentionKnown && !owner.expiryFenced && !owner.lastRetention.After(cutoff)
 			if eligible {
 				owner.expiryFenced = true
 				expired = connection
@@ -267,6 +299,10 @@ func (p *HTTPPacketProcessor) expireReplayControls(cutoff time.Time) {
 			return
 		}
 		expired.control.expire()
+		owner := expired.observer.(*hunterHTTPConnection)
+		if _, err := p.engine.CloseStream(owner.netFlow, owner.transportFlow, owner.namespace); err != nil {
+			logger.Error("Close expired HTTP replay stream", "error", err)
+		}
 	}
 }
 
@@ -277,12 +313,19 @@ func (p *HTTPPacketProcessor) FinishCapture() {
 	p.finishOnce.Do(func() {
 		p.ingress.Lock()
 		p.closed = true
+		if p.finalKnown && p.clockSet && p.offline {
+			if err := p.advanceReplayObservationLocked(p.final); err != nil {
+				logger.Error("Advance final HTTP replay observation", "error", err)
+			}
+		}
 		p.ingress.Unlock()
 		if err := p.engine.Close(); err != nil {
 			logger.Error("Close HTTP hunter reassembly", "error", err)
 		}
 		p.cancel()
 		p.workers.Wait()
+		p.store.releaseGlobal(p.fixed)
+		p.fixed = 0
 	})
 }
 func (p *HTTPPacketProcessor) Close() {
@@ -294,7 +337,17 @@ func httpHunterPacketKey(info capture.PacketInfo, tcp *layers.TCP) (HunterSessio
 	if !scope.Available() {
 		scope = capture.PacketObservationScope(info.Packet)
 	}
+	stamp := capture.PacketObservationScope(info.Packet)
+	if scope.Available() && stamp.Available() && scope != stamp {
+		return HunterSessionKey{}, fmt.Errorf("conflicting HTTP source scope")
+	}
 	facts := scope.Facts()
+	if facts.InterfaceName != "" && info.Interface != "" && facts.InterfaceName != info.Interface {
+		return HunterSessionKey{}, fmt.Errorf("conflicting HTTP source interface")
+	}
+	if facts.InputFile != "" && info.SourcePath != "" && facts.InputFile != info.SourcePath {
+		return HunterSessionKey{}, fmt.Errorf("conflicting HTTP source file")
+	}
 	if facts.InterfaceName == "" {
 		facts.InterfaceName = info.Interface
 	}
@@ -323,7 +376,38 @@ func httpHunterPacketKey(info capture.PacketInfo, tcp *layers.TCP) (HunterSessio
 	if err != nil {
 		return HunterSessionKey{}, err
 	}
-	return HunterSessionKey{Scope: projected, Flow: createHTTPSessionID(info.Packet.NetworkLayer().NetworkFlow(), tcp.TransportFlow()), PolicyGeneration: capture.CapturePolicyGeneration(info.Packet)}, nil
+	_, indexKnown := projected.InterfaceIndex()
+	_, domainKnown := projected.ObservationDomain()
+	if !projected.Available() || projected.InterfaceName() == "" && projected.InputFile() == "" && !indexKnown && !domainKnown {
+		return HunterSessionKey{}, fmt.Errorf("HTTP source scope unavailable")
+	}
+	prefix, known := capture.PacketEncapsulationScope(info.Packet)
+	if !known || info.NativeEncapsulationScope.Available() && info.NativeEncapsulationScope != prefix {
+		return HunterSessionKey{}, fmt.Errorf("conflicting or unavailable HTTP encapsulation")
+	}
+	md := info.Packet.Metadata()
+	if md == nil || md.Truncated {
+		return HunterSessionKey{}, fmt.Errorf("incomplete HTTP original")
+	}
+	var parent gopacket.Layer
+	complete := false
+	for _, layer := range info.Packet.Layers() {
+		if ip, ok := layer.(*layers.IPv4); ok && (ip.FragOffset != 0 || ip.Flags&layers.IPv4MoreFragments != 0) {
+			return HunterSessionKey{}, fmt.Errorf("fragmented HTTP original")
+		}
+		if layer.LayerType() == layers.LayerTypeIPv6Fragment {
+			return HunterSessionKey{}, fmt.Errorf("fragmented HTTP original")
+		}
+		if layer == tcp {
+			complete = parent != nil && len(parent.LayerPayload()) == len(tcp.Contents)+len(tcp.Payload)
+			break
+		}
+		parent = layer
+	}
+	if !complete {
+		return HunterSessionKey{}, fmt.Errorf("incomplete HTTP transport")
+	}
+	return HunterSessionKey{Scope: projected, Prefix: prefix, Flow: createHTTPSessionID(info.Packet.NetworkLayer().NetworkFlow(), tcp.TransportFlow()), PolicyGeneration: capture.CapturePolicyGeneration(info.Packet)}, nil
 }
 
 type hunterHTTPContext struct {
@@ -332,6 +416,7 @@ type hunterHTTPContext struct {
 	ancillary       [2]any
 	replay          bool
 	retentionTime   time.Time
+	retentionKnown  bool
 	physicalKnown   bool
 	namespace       string
 	info            capture.PacketInfo
@@ -366,6 +451,9 @@ func (c *hunterHTTPContext) GetCaptureInfo() gopacket.CaptureInfo {
 		ci.AncillaryData = c.ancillary[:n]
 	}
 	return ci
+}
+func (c *hunterHTTPContext) ReassemblyObservationTime() (time.Time, bool) {
+	return c.retentionTime, c.retentionKnown
 }
 func (c *hunterHTTPContext) ReassemblyNamespace() string            { return c.namespace }
 func (c *hunterHTTPContext) HTTPStreamObserver() HTTPStreamObserver { return c.owner }
@@ -403,13 +491,14 @@ func (f *hunterHTTPFactory) New(net, transport gopacket.Flow, tcp *layers.TCP, i
 		f.processor.store.End(session)
 		return nil
 	}
-	g := &hunterHTTPConnection{processor: f.processor, session: session, quota: quota, filter: ac.filter, localGeneration: ac.localGeneration, first: ac, namespace: ac.namespace, replay: ac.replay, lastRetention: ac.retentionTime}
+	g := &hunterHTTPConnection{processor: f.processor, session: session, quota: quota, filter: ac.filter, localGeneration: ac.localGeneration, first: ac, namespace: ac.namespace, netFlow: net, transportFlow: transport, replay: ac.replay, lastRetention: ac.retentionTime, lastRetentionKnown: ac.retentionKnown}
+	session.publicationOwner = g
 	ac.owner = g
 	ac.key = session.Key()
 	// Native creation starts reader workers, so reserve its bounded metadata and
 	// preserve the first original before invoking it.
-	if err := g.retain(tcp, reassembly.TCPDirClientToServer, ac); err != nil {
-		g.fail("original_limit")
+	if incoming, err := g.retain(tcp, reassembly.TCPDirClientToServer, ac); err != nil {
+		g.failWithIncomingLoss("original_limit", incoming)
 		g.EndHTTPStream()
 		return nil
 	}

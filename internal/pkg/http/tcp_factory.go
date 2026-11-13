@@ -1,4 +1,4 @@
-//go:build cli || hunter || all
+//go:build cli || hunter || tap || all
 
 package http
 

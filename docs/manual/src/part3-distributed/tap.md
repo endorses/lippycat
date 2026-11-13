@@ -343,7 +343,13 @@ sudo lc tap dns --no-filter-policy allow -i eth0 --dns-port 53,5353 --udp-only -
 
 ### HTTP (`tap http`) {#http-tap-http}
 
-HTTP capture with host, path, and method filtering:
+Dedicated `tap http` reconstructs complete split and coalesced TCP messages and delivers each selected original once in capture order, preserving bytes, lengths, timestamps and source identity. Every message sharing an original must satisfy local content filters and current management selection. Remote alternatives remain grouped per message; flat inherited IDs contain only IDs common to every owner. Independent IP or explicit no-filter selection may forward unavailable HTTP payload only without local content filters. Captured predicate lifetimes are checked again at admission and final sealing.
+
+Local HTTP filter categories are conjunctive; patterns within a category are alternatives. Body keyword matching requires `--capture-body` and examines only the bounded body preview (default 65536 bytes); URL, query-string and User-Agent keyword matches remain available without body capture. Selection waits for complete framing, including chunks and trailers. EOF drains pending work; each replay pass recreates native framing state, and live policy boundaries join the old parser before admitting a fresh generation.
+
+Tap HTTP settings use explicit flags, then matching `LIPPYCAT_TAP_HTTP_*` environment variables, then `tap.http.*` YAML values, then defaults. Text keys are `ports`, `host_pattern`, `path_pattern`, `methods`, `status_codes`, `user_agent_pattern`, `content_type_pattern`, `hosts_file`, `paths_file`, `user_agents_file`, `content_types_file` and `keywords_file`; environment suffixes are the uppercase keys. Ports require a string of distinct decimal ports from 1 through 65535, including in YAML (default `80,8080,8000,3000,8888`); explicitly empty ports are invalid. Empty selectors disable only that source. Selected pattern files must contain at least one valid pattern and are loaded once before debug or runtime startup.
+
+Resource keys are `buffer_bytes`, `max_sessions`, `max_header_bytes`, `capture_body` (boolean) and `max_body_size`, with the same uppercase environment suffixes. `--http-buffer-bytes` defaults to 67108864 shared logical bytes for originals, framing, provenance, parser workspace and proofs; `--buffer-size` also limits retained packet count. `--http-max-sessions` defaults to 1000 and `--http-max-header-bytes` to 1048576. Native page and context reservations are charged before admission; configurations below the required reservation minimum fail before startup. The same typed snapshot supplies canonical HTTP analysis ports and its body-preview profile; header and preview sizes must fit the existing 1 MiB representability limits. These logical limits are not Go heap or RSS bounds.
 
 HTTP capture with host filtering:
 
@@ -353,13 +359,7 @@ HTTP capture with host filtering:
 sudo lc tap http --no-filter-policy allow -i eth0 --host "*.example.com" --insecure
 ```
 
-HTTP capture with HTTPS decryption:
-
-<!-- i18n:skip -->
-
-```bash
-sudo lc tap http --no-filter-policy allow -i eth0 --tls-keylog /tmp/sslkeys.log --insecure
-```
+HTTPS content selection and TLS key delivery are unavailable in `tap http` and `hunt http`. Nonempty `--tls-keylog` or `--tls-keylog-pipe` settings are rejected before startup. Local sniff and watch decryption are separate features.
 
 ### TLS (`tap tls`) {#tls-tap-tls}
 

@@ -262,7 +262,11 @@ sudo lc tap email --no-filter-policy allow -i eth0 \
 
 ### `lc tap http` - HTTP Standalone Capture
 
-HTTP-optimized capture with content filtering and HTTPS decryption support.
+HTTP capture with bounded native message reconstruction and content filtering.
+
+Dedicated `tap http` reconstructs complete split and coalesced TCP messages and delivers each selected original once in capture order, preserving bytes, lengths, timestamps and source identity. Every message sharing an original must satisfy local content filters and current management selection. Remote alternatives remain grouped per message; flat inherited IDs contain only IDs common to every owner. Independent IP or explicit no-filter selection may forward unavailable HTTP payload only without local content filters. Captured predicate lifetimes are checked again at admission and final sealing.
+
+Local HTTP filter categories are conjunctive; patterns within a category are alternatives. Body keyword matching requires `--capture-body` and examines only the bounded body preview (default 65536 bytes); URL, query-string and User-Agent keyword matches remain available without body capture. Selection waits for complete framing, including chunks and trailers. EOF drains pending work; each replay pass recreates native framing state, and live policy boundaries join the old parser before admitting a fresh generation.
 
 ```bash
 # HTTP capture
@@ -276,9 +280,6 @@ sudo lc tap http --no-filter-policy allow -i eth0 --path "/api/*" --insecure
 
 # Filter by method
 sudo lc tap http --no-filter-policy allow -i eth0 --method "POST,PUT,DELETE" --insecure
-
-# HTTPS decryption with keylog
-sudo lc tap http --no-filter-policy allow -i eth0 --tls-keylog /tmp/sslkeys.log --insecure
 
 # HTTP capture with auto-rotating PCAP
 sudo lc tap http --no-filter-policy allow -i eth0 \
@@ -653,17 +654,24 @@ These flags are only available with the `lc tap http` subcommand:
 - `--paths-file` - Load path patterns from file (one per line)
 - `--user-agents-file` - Load user-agent patterns from file (one per line)
 - `--content-types-file` - Load content-type patterns from file (one per line)
-- `--keywords-file` - Load keywords from file for body matching (Aho-Corasick)
+- `--keywords-file` - Load keywords for path, query, User-Agent and optional body matching
 
 #### Body Capture
 
 - `--capture-body` - Enable HTTP body content capture (for keyword matching)
 - `--max-body-size` - Maximum body size to capture in bytes (default: 64KB)
 
-#### TLS Decryption (HTTPS)
+#### Native Resources and Configuration
 
-- `--tls-keylog` - Path to SSLKEYLOGFILE for TLS decryption (HTTPS traffic)
-- `--tls-keylog-pipe` - Path to named pipe for real-time TLS key injection
+- `--http-buffer-bytes` - Aggregate logical retention (default: `67108864`)
+- `--http-max-sessions` - Shared session/parser limit (default: `1000`)
+- `--http-max-header-bytes` - Start/header/trailer limit (default: `1048576`)
+
+Tap HTTP settings use explicit flags, then matching `LIPPYCAT_TAP_HTTP_*` environment variables, then `tap.http.*` YAML values, then defaults. Text keys are `ports`, `host_pattern`, `path_pattern`, `methods`, `status_codes`, `user_agent_pattern`, `content_type_pattern`, `hosts_file`, `paths_file`, `user_agents_file`, `content_types_file` and `keywords_file`; environment suffixes are the uppercase keys. Ports require a string of distinct decimal ports from 1 through 65535, including in YAML (default `80,8080,8000,3000,8888`); explicitly empty ports are invalid. Empty selectors disable only that source. Selected pattern files must contain at least one valid pattern and are loaded once before debug or runtime startup.
+
+Resource keys are `buffer_bytes`, `max_sessions`, `max_header_bytes`, `capture_body` (boolean) and `max_body_size`, with the same uppercase environment suffixes. `--http-buffer-bytes` defaults to 67108864 shared logical bytes for originals, framing, provenance, parser workspace and proofs; `--buffer-size` also limits retained packet count. `--http-max-sessions` defaults to 1000 and `--http-max-header-bytes` to 1048576. Native page and context reservations are charged before admission; configurations below the required reservation minimum fail before startup. The same typed snapshot supplies canonical HTTP analysis ports and its body-preview profile; header and preview sizes must fit the existing 1 MiB representability limits. These logical limits are not Go heap or RSS bounds.
+
+HTTPS content selection and TLS key delivery are unavailable in `tap http` and `hunt http`. Nonempty `--tls-keylog` or `--tls-keylog-pipe` settings are rejected before startup. Local sniff and watch decryption are separate features.
 
 ### TLS-Specific Flags (tap tls only)
 
@@ -1027,12 +1035,12 @@ processor:
 | Per-call PCAP           | No             | No              | Yes (default)  | No             | No             | No             | No             | Process only             |
 | Auto-rotate PCAP        | No             | Yes             | Yes            | Yes (default)  | Yes (default)  | Yes (default)  | Yes (default)  | Process only             |
 | DNS tunneling detection | No             | No              | No             | Yes            | No             | No             | No             | Process only             |
-| HTTPS decryption        | No             | No              | No             | No             | No             | Yes            | No             | Process only             |
+| HTTPS decryption        | No             | No              | No             | No             | No             | No             | No             | Process only             |
 | Fingerprinting          | No             | No              | No             | No             | No             | No             | JA3/JA3S/JA4   | Process only             |
 | Upstream forwarding     | No             | Yes             | Yes            | Yes            | Yes            | Yes            | Yes            | Process only             |
 | Distributed capture     | No             | No              | No             | No             | No             | No             | No             | Yes                      |
 | Deployment              | Single machine | Single machine  | Single machine | Single machine | Single machine | Single machine | Single machine | Multi-machine            |
-| Use case                | Quick analysis | General capture | VoIP calls     | DNS monitoring | Email capture  | HTTP/HTTPS     | TLS analysis   | Distributed production   |
+| Use case                | Quick analysis | General capture | VoIP calls     | DNS monitoring | Email capture  | HTTP           | TLS analysis   | Distributed production   |
 
 ## Performance Tuning
 

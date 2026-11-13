@@ -13,7 +13,6 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/processor"
 	"github.com/endorses/lippycat/internal/pkg/protocolcatalog"
-	"github.com/endorses/lippycat/internal/pkg/tls"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )
@@ -34,6 +33,9 @@ var (
 	httpTapKeywordsFile     string
 	httpTapCaptureBody      bool
 	httpTapMaxBodySize      int
+	httpTapBufferBytes      int
+	httpTapMaxSessions      int
+	httpTapHeaderBytes      int
 
 	// TLS decryption flags
 	httpTapTLSKeylog     string
@@ -52,7 +54,7 @@ HTTP tap mode combines local HTTP-optimized capture with full processor capabili
 - Supports upstream forwarding in hierarchical mode
 - Request/response tracking and correlation
 - Content filtering (host, path, method, status, keywords)
-- HTTPS decryption via SSLKEYLOGFILE
+- Bounded native HTTP reconstruction before content selection
 
 Filter Options:
   --host         Match host header (glob pattern)
@@ -61,15 +63,14 @@ Filter Options:
   --status       Match status codes (e.g., "404", "4xx", "400-499")
   --user-agent   Match User-Agent header (glob pattern)
   --content-type Match Content-Type header (glob pattern)
-  --keywords-file Keywords for body matching (Aho-Corasick)
+  --keywords-file Keywords for path, query, User-Agent and optional body matching
 
 Body Capture (for keyword matching in body):
   --capture-body      Enable body content capture (default: false)
   --max-body-size     Maximum body size to capture (default: 64KB)
 
-TLS Decryption (HTTPS):
-  --tls-keylog        Path to SSLKEYLOGFILE for HTTPS decryption
-  --tls-keylog-pipe   Path to named pipe for real-time TLS key injection
+HTTPS content mode is unavailable. Nonempty --tls-keylog and
+--tls-keylog-pipe settings are rejected before runtime startup.
 
 Pattern Files (one pattern per line, # for comments):
   --hosts-file, --paths-file, --user-agents-file, --content-types-file
@@ -81,7 +82,7 @@ Example:
   lc tap http -i eth0 --host "*.example.com"
   lc tap http -i eth0 --path "/api/*"
   lc tap http -i eth0 --method "POST,PUT"
-  lc tap http -i eth0 --tls-keylog /tmp/sslkeys.log --insecure`,
+  lc tap http -i eth0 --capture-body --keywords-file keywords.txt`,
 	RunE: runHTTPTap,
 }
 
@@ -102,15 +103,27 @@ func init() {
 	httpTapCmd.Flags().StringVar(&httpTapPathsFile, "paths-file", "", "Load path patterns from file (one per line)")
 	httpTapCmd.Flags().StringVar(&httpTapUserAgentsFile, "user-agents-file", "", "Load user-agent patterns from file (one per line)")
 	httpTapCmd.Flags().StringVar(&httpTapContentTypesFile, "content-types-file", "", "Load content-type patterns from file (one per line)")
-	httpTapCmd.Flags().StringVar(&httpTapKeywordsFile, "keywords-file", "", "Load keywords from file for body matching (Aho-Corasick)")
+	httpTapCmd.Flags().StringVar(&httpTapKeywordsFile, "keywords-file", "", "Load keywords for path, query, User-Agent and optional body matching")
 
 	// Body capture flags
-	httpTapCmd.Flags().BoolVar(&httpTapCaptureBody, "capture-body", false, "Enable HTTP body content capture (for keyword matching)")
-	httpTapCmd.Flags().IntVar(&httpTapMaxBodySize, "max-body-size", 65536, "Maximum body size to capture in bytes (default: 64KB)")
+	cmdutil.RegisterBoolFlag(httpTapCmd.Flags(), &httpTapCaptureBody, tapHTTPCaptureBodySetting, "", "Enable HTTP body content capture (for keyword matching)")
+	cmdutil.RegisterCountFlag(httpTapCmd.Flags(), &httpTapMaxBodySize, tapHTTPBodySizeSetting, "", "Maximum body size to capture in bytes (default: 64KB)")
+	for _, item := range []struct {
+		setting cmdutil.CountSetting
+		target  *int
+		usage   string
+	}{
+		{tapHTTPBufferBytesSetting, &httpTapBufferBytes, "Aggregate logical native HTTP retention in bytes"},
+		{tapHTTPMaxSessionsSetting, &httpTapMaxSessions, "Maximum native HTTP sessions and directional parser workers"},
+		{tapHTTPHeaderBytesSetting, &httpTapHeaderBytes, "Maximum HTTP start/header/trailer bytes per message"},
+	} {
+		cmdutil.RegisterCountFlag(httpTapCmd.Flags(), item.target, item.setting, "", item.usage)
+		_ = viper.BindPFlag(item.setting.Key, httpTapCmd.Flags().Lookup(item.setting.Flag))
+	}
 
 	// TLS decryption flags
-	httpTapCmd.Flags().StringVar(&httpTapTLSKeylog, "tls-keylog", "", "Path to SSLKEYLOGFILE for TLS decryption (HTTPS traffic)")
-	httpTapCmd.Flags().StringVar(&httpTapTLSKeylogPipe, "tls-keylog-pipe", "", "Path to named pipe for real-time TLS key injection")
+	httpTapCmd.Flags().StringVar(&httpTapTLSKeylog, "tls-keylog", "", "Unsupported HTTPS content mode: nonempty keylog paths are rejected")
+	httpTapCmd.Flags().StringVar(&httpTapTLSKeylogPipe, "tls-keylog-pipe", "", "Unsupported HTTPS content mode: nonempty keylog pipe paths are rejected")
 
 	// Bind HTTP-specific flags to viper
 	_ = viper.BindPFlag("tap.http.ports", httpTapCmd.Flags().Lookup("http-port"))
@@ -132,6 +145,10 @@ func init() {
 }
 
 func runHTTPTap(cmd *cobra.Command, args []string) error {
+	effective, err := tapHTTPCommandConfig(cmd)
+	if err != nil {
+		return err
+	}
 	logger.Info("Starting lippycat in standalone HTTP tap mode")
 
 	security, securityErr := cmdutil.ResolveSecurityTransport(viper.GetViper(), filterStoreFlags, "tap", true)
@@ -139,118 +156,18 @@ func runHTTPTap(cmd *cobra.Command, args []string) error {
 		return securityErr
 	}
 
-	// Set HTTP filter patterns from flags
-	if cmd.Flags().Changed("host") {
-		viper.Set("http.host_pattern", httpTapHost)
-	}
-	if cmd.Flags().Changed("path") {
-		viper.Set("http.path_pattern", httpTapPath)
-	}
-	if cmd.Flags().Changed("method") {
-		methods := http.ParseMethods(httpTapMethods)
-		viper.Set("http.methods", methods)
-	}
-	if cmd.Flags().Changed("status") {
-		statusCodes := http.ParseStatusCodes(httpTapStatusCodes)
-		viper.Set("http.status_codes", statusCodes)
-	}
-	if cmd.Flags().Changed("user-agent") {
-		viper.Set("http.user_agent_pattern", httpTapUserAgent)
-	}
-	if cmd.Flags().Changed("content-type") {
-		viper.Set("http.content_type_pattern", httpTapContentType)
-	}
-	if cmd.Flags().Changed("capture-body") {
-		viper.Set("http.capture_body", httpTapCaptureBody)
-	}
-	if cmd.Flags().Changed("max-body-size") {
-		viper.Set("http.max_body_size", httpTapMaxBodySize)
-	}
-
-	// Load patterns from files if specified
-	if httpTapHostsFile != "" {
-		patterns, err := http.LoadPatternsFromFile(httpTapHostsFile)
-		if err != nil {
-			return fmt.Errorf("failed to load hosts file: %w", err)
-		}
-		viper.Set("http.host_patterns", patterns)
-		logger.Info("Loaded host patterns from file", "count", len(patterns), "file", httpTapHostsFile)
-	}
-
-	if httpTapPathsFile != "" {
-		patterns, err := http.LoadPatternsFromFile(httpTapPathsFile)
-		if err != nil {
-			return fmt.Errorf("failed to load paths file: %w", err)
-		}
-		viper.Set("http.url_patterns", patterns)
-		logger.Info("Loaded path patterns from file", "count", len(patterns), "file", httpTapPathsFile)
-	}
-
-	if httpTapUserAgentsFile != "" {
-		patterns, err := http.LoadPatternsFromFile(httpTapUserAgentsFile)
-		if err != nil {
-			return fmt.Errorf("failed to load user-agents file: %w", err)
-		}
-		viper.Set("http.user_agent_patterns", patterns)
-		logger.Info("Loaded user-agent patterns from file", "count", len(patterns), "file", httpTapUserAgentsFile)
-	}
-
-	if httpTapContentTypesFile != "" {
-		patterns, err := http.LoadPatternsFromFile(httpTapContentTypesFile)
-		if err != nil {
-			return fmt.Errorf("failed to load content-types file: %w", err)
-		}
-		viper.Set("http.content_type_patterns", patterns)
-		logger.Info("Loaded content-type patterns from file", "count", len(patterns), "file", httpTapContentTypesFile)
-	}
-
-	if httpTapKeywordsFile != "" {
-		keywords, err := http.LoadKeywordsFromFile(httpTapKeywordsFile)
-		if err != nil {
-			return fmt.Errorf("failed to load keywords file: %w", err)
-		}
-		viper.Set("http.keywords", keywords)
-		logger.Info("Loaded keywords from file", "count", len(keywords), "file", httpTapKeywordsFile)
-	}
-
-	if err := http.ValidateConfiguredContentFilter(); err != nil {
-		return err
-	}
-
-	// Configure TLS decryption if specified
-	tlsKeylogPath := httpTapTLSKeylog
-	if tlsKeylogPath == "" {
-		tlsKeylogPath = httpTapTLSKeylogPipe
-	}
-	if tlsKeylogPath != "" {
-		decryptConfig := tls.DecryptConfig{
-			KeylogFile: httpTapTLSKeylog,
-			KeylogPipe: httpTapTLSKeylogPipe,
-		}
-		if err := decryptConfig.Validate(); err != nil {
-			return fmt.Errorf("invalid TLS keylog configuration: %w", err)
-		}
-		viper.Set("http.tls_keylog", tlsKeylogPath)
-		viper.Set("http.tls_decryption_enabled", true)
-		logger.Info("TLS decryption configured", "keylog", tlsKeylogPath)
-	}
-
 	// Build HTTP filter
 	filterBuilder := http.NewFilterBuilder()
-	ports, err := http.ParsePorts(httpTapPorts)
-	if err != nil {
-		return fmt.Errorf("invalid --http-port value: %w", err)
-	}
 
 	baseBPFFilter := cmdutil.GetStringConfig("tap.bpf_filter", bpfFilter)
 	filterConfig := http.FilterConfig{
-		Ports:      ports,
+		Ports:      effective.Ports,
 		BaseFilter: baseBPFFilter,
 	}
 	effectiveBPFFilter := filterBuilder.Build(filterConfig)
 
 	logger.Info("HTTP BPF filter configured",
-		"ports", httpTapPorts,
+		"ports", effective.Ports,
 		"effective_filter", effectiveBPFFilter)
 
 	// Build auto-rotate PCAP config - default for HTTP mode
@@ -395,23 +312,24 @@ func runHTTPTap(cmd *cobra.Command, args []string) error {
 		logger.Info("Security: TLS ENABLED, Mode: " + authMode)
 	}
 
-	runtime, err := newTapRuntime(config, effectiveBPFFilter, protocolcatalog.MustLookup("http"), tapRuntimeHooks{})
+	config.HTTPAnalysis, err = effective.analysisConfig()
 	if err != nil {
 		return err
 	}
+	runtime, err := newTapRuntime(config, effectiveBPFFilter, protocolcatalog.MustLookup("http"), tapRuntimeHooks{ApplicationIPSelectors: true, HTTPSelection: true})
+	if err != nil {
+		return err
+	}
+
+	runtime.capturePass = tapHTTPProtocolPassFactory(runtime.localSource, runtime.appFilter, effective, runtime.sourceConfig.BufferSize)
 
 	logger.Info("HTTP Tap configuration",
 		"tap_id", effectiveTapID,
 		"mode", runtime.mode,
 		"interfaces", runtime.sourceConfig.Interfaces,
 		"bpf_filter", runtime.sourceConfig.BPFFilter,
-		"http_ports", httpTapPorts,
-		"host_filter", httpTapHost,
-		"path_filter", httpTapPath,
-		"method_filter", httpTapMethods,
-		"status_filter", httpTapStatusCodes,
+		"http_ports", effective.Ports,
 		"auto_rotate_pcap", effectiveAutoRotate,
-		"tls_decryption", tlsKeylogPath != "",
 		"listen", config.ListenAddr)
 
 	return runtime.run("HTTP Tap node", config)

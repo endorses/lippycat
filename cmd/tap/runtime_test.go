@@ -142,9 +142,9 @@ func TestTapProtocolCLIContracts(t *testing.T) {
 		},
 		"http": {
 			cmd: httpTapCmd, short: "Standalone HTTP capture with full processor capabilities",
-			helpHash: "ef1786f01501587dfc9afe2dddc6df74aa86d6ff539c0ce61d49e3815016be11",
-			flags:    tapFlagDefaults("capture-body", "false", "content-type", "", "content-types-file", "", "host", "", "hosts-file", "", "http-port", "80,8080,8000,3000,8888", "keywords-file", "", "max-body-size", "65536", "method", "", "path", "", "paths-file", "", "status", "", "tls-keylog", "", "tls-keylog-pipe", "", "user-agent", "", "user-agents-file", ""),
-			bindings: tapBindings("capture-body", "tap.http.capture_body", "content-type", "tap.http.content_type_pattern", "content-types-file", "tap.http.content_types_file", "host", "tap.http.host_pattern", "hosts-file", "tap.http.hosts_file", "http-port", "tap.http.ports", "keywords-file", "tap.http.keywords_file", "max-body-size", "tap.http.max_body_size", "method", "tap.http.methods", "path", "tap.http.path_pattern", "paths-file", "tap.http.paths_file", "status", "tap.http.status_codes", "tls-keylog", "tap.http.tls_keylog", "tls-keylog-pipe", "tap.http.tls_keylog_pipe", "user-agent", "tap.http.user_agent_pattern", "user-agents-file", "tap.http.user_agents_file"),
+			helpHash: "aa85a97b391634a1c23f7ba69d146b053770077ef66697b0bf3832b9c614de1d",
+			flags:    tapFlagDefaults("capture-body", "false", "content-type", "", "content-types-file", "", "host", "", "hosts-file", "", "http-port", "80,8080,8000,3000,8888", "http-buffer-bytes", "67108864", "http-max-sessions", "1000", "http-max-header-bytes", "1048576", "keywords-file", "", "max-body-size", "65536", "method", "", "path", "", "paths-file", "", "status", "", "tls-keylog", "", "tls-keylog-pipe", "", "user-agent", "", "user-agents-file", ""),
+			bindings: tapBindings("capture-body", "tap.http.capture_body", "content-type", "tap.http.content_type_pattern", "content-types-file", "tap.http.content_types_file", "host", "tap.http.host_pattern", "hosts-file", "tap.http.hosts_file", "http-port", "tap.http.ports", "http-buffer-bytes", "tap.http.buffer_bytes", "http-max-sessions", "tap.http.max_sessions", "http-max-header-bytes", "tap.http.max_header_bytes", "keywords-file", "tap.http.keywords_file", "max-body-size", "tap.http.max_body_size", "method", "tap.http.methods", "path", "tap.http.path_pattern", "paths-file", "tap.http.paths_file", "status", "tap.http.status_codes", "tls-keylog", "tap.http.tls_keylog", "tls-keylog-pipe", "tap.http.tls_keylog_pipe", "user-agent", "tap.http.user_agent_pattern", "user-agents-file", "tap.http.user_agents_file"),
 		},
 		"tls": {
 			cmd: tlsTapCmd, short: "Standalone TLS capture with full processor capabilities",
@@ -171,7 +171,7 @@ func TestTapProtocolCLIContracts(t *testing.T) {
 	if TapCmd.PersistentFlags().Lookup("li-enabled") != nil {
 		liHashes := map[string]string{
 			"dns":   "dd1ade5ef7ba0322bdbf930c93f50336928290655e5990597cfd8c5c1d30c01c",
-			"http":  "02e738df24ddaf1120d245b8fb83e853d206975537d25b3218150c4f8a2937cf",
+			"http":  "5b5a2d5e7014da1f4341a39c9f5b8f49be37fa7865dac6897b21c98fdfc39753",
 			"tls":   "4416f855cfd2413eecbd76c8f441c17ea1ff01d0dd05c41f1c3b8f7c31da722f",
 			"email": "7f66700dae0ffdc73f63a48858e7a232a10c67f6ef57516b26ca1ae7b71354aa",
 			"voip":  "1e3048a4aed5c14ef6b05cacc66c76c901f89b6359701c30870204e380db0ad0",

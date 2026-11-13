@@ -2,6 +2,7 @@ package detector
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"hash/fnv"
 	"sort"
@@ -298,23 +299,76 @@ func (d *Detector) Detect(packet gopacket.Packet) *signatures.DetectionResult {
 	return d.detect(packet)
 }
 
-// DetectScoped isolates native file classifications within the same configured
-// flow, cache and SIP-pair limits and observation clock. Empty scope preserves
+// DetectScoped isolates physical observation classifications within the same
+// configured flow, cache and SIP-pair limits and observation clock. Empty scope preserves
 // legacy detection; private scope keys never replace the displayed tuple hash.
 func (d *Detector) DetectScoped(scope observationscope.Scope, packet gopacket.Packet) (*signatures.DetectionResult, error) {
 	if !scope.Available() {
 		return d.Detect(packet), nil
 	}
-	namespace, err := observationscope.FileStreamKey(scope)
+	namespace, err := detectorScopedNamespace(scope)
 	if err != nil {
 		return nil, err
 	}
+	return d.detectWithScopedNamespace(namespace, packet), nil
+}
+
+// DetectScopedWithEncapsulation keeps immutable source facts and the independently
+// checked packet prefix as separate axes. A known source prefix cannot suppress
+// VLAN/tunnel facts present in the current analysis packet.
+func (d *Detector) DetectScopedWithEncapsulation(scope, checkedPrefix observationscope.Scope, packet gopacket.Packet) (*signatures.DetectionResult, error) {
+	if !scope.Available() {
+		return nil, observationscope.ErrInvalidScope
+	}
+	path, known := checkedPrefix.Encapsulation()
+	if !known {
+		return nil, observationscope.ErrInvalidScope
+	}
+	canonical, err := observationscope.New(observationscope.Facts{EncapsulationKnown: true, Layers: path})
+	if err != nil || canonical != checkedPrefix {
+		return nil, observationscope.ErrInvalidScope
+	}
+	source, err := detectorScopedNamespace(scope)
+	if err != nil {
+		return nil, err
+	}
+	key := []byte("checked-detector-scope-v1\x00")
+	for _, part := range []string{source, checkedPrefix.LocalKey()} {
+		key = binary.BigEndian.AppendUint32(key, uint32(len(part)))
+		key = append(key, part...)
+	}
+	return d.detectWithScopedNamespace(string(key), packet), nil
+}
+
+func detectorScopedNamespace(scope observationscope.Scope) (string, error) {
+	var namespace string
+	if scope.InputFile() != "" {
+		var err error
+		namespace, err = observationscope.FileStreamKey(scope)
+		if err != nil {
+			return "", err
+		}
+	} else {
+		_, argumentKnown := scope.FileArgumentIndex()
+		_, sectionKnown := scope.FileSectionID()
+		_, interfaceKnown := scope.FileInterfaceID()
+		if argumentKnown || sectionKnown || interfaceKnown {
+			return "", observationscope.ErrInvalidScope
+		}
+		// Physical live identity intentionally retains the interface even when
+		// a separate logical correlation policy groups observation domains.
+		namespace = "live-observation-v1\x00" + scope.LocalKey()
+	}
+	return namespace, nil
+}
+
+func (d *Detector) detectWithScopedNamespace(namespace string, packet gopacket.Packet) *signatures.DetectionResult {
 	if d.clock.Replay() {
 		d.observationMu.Lock()
 		defer d.observationMu.Unlock()
 	}
 	d.observePacket(packet)
-	return d.detectInNamespace(packet, namespace), nil
+	return d.detectInNamespace(packet, namespace)
 }
 
 // DetectObserved uses supplied progress without deriving it from packet time.

@@ -67,7 +67,7 @@ func TestCaptureFragmentsAcrossInterfacesAndFamilies(t *testing.T) {
 					output = append(output, packet)
 				}
 				if reassemble {
-					require.Len(t, output, 1)
+					require.Empty(t, output, "fragments from distinct physical interfaces cannot combine")
 				} else {
 					require.Len(t, output, 2)
 				}
@@ -91,7 +91,7 @@ func TestCaptureFragmentsAcrossInterfacesAndFamilies(t *testing.T) {
 					require.Equal(t, attempted, snapshot.FragmentIngress["eth0"].IPv4Attempted)
 					require.Equal(t, attempted, snapshot.FragmentIngress["eth1"].IPv4Attempted)
 					if reassemble {
-						require.Equal(t, uint64(1), snapshot.IPv4Defrag.CompletedDatagrams)
+						require.Zero(t, snapshot.IPv4Defrag.CompletedDatagrams)
 					}
 				}
 			})

@@ -896,7 +896,11 @@ Inherits all `lc hunt` flags, plus:
 
 ### `lc hunt email` {#lc-hunt-email}
 
-Plaintext SMTP or POP3 hunter with local content filtering. POP3 supports completed `RETR`/`TOP` packet forwarding and stops plaintext analysis after successful `STLS`. POP3 event mode, IMAP, `all`, mailbox/command filters and implicit TLS content analysis are unsupported and fail startup.
+Hunter email packet mode supports plaintext `smtp`, `pop3`, `imap` and `all`. SMTP remains the default with ports `25,587`; POP3 defaults to `110` and IMAP to `143`. Combined mode requires disjoint server ports and shares one aggregate mail buffer, worker budget and observation clock across all three protocols.
+
+IMAP packet mode selects one complete, unambiguous `FETCH` full-message/header literal with captured closing syntax, or one checked `APPEND` message literal, only after its matching captured tagged `OK`. FETCH requires one positive 32-bit message number; `UID FETCH` requires the matching captured UID before the literal. Only a standalone full-message or header section is supported; ranges, sets, partial sections, multiple messages and extra requested attributes remain unavailable. Address and subject selectors use the same decoded header rules as POP3. Failed, incomplete, unsolicited or competing content cannot supply message-field matches. Captured successful `SELECT`/`EXAMINE` establishes mailbox context; mailbox atoms and quoted strings are supported, while mailbox literals remain unavailable. Pending or failed selection clears the prior mailbox context. Unavailable mailbox or command fields cannot match a local positive predicate. The command predicate uses `FETCH` (including `UID FETCH`) or `APPEND`. AUTH continuations remain control traffic. Successful `STARTTLS` ends plaintext interpretation in both directions.
+
+Implicit TLS ports `465`, `993` and `995` are rejected. POP3, IMAP and `all` support packet forwarding only; event mode fails before startup. Local `--mailbox` and `--command` glob filters require `imap` or `all` and apply to completed IMAP messages. SMTP STARTTLS, POP3 STLS and IMAP STARTTLS ciphertext cannot satisfy plaintext content filters.
 
 <!-- i18n:skip -->
 
@@ -906,20 +910,20 @@ lc hunt email [flags]
 
 Inherits all `lc hunt` flags, plus:
 
-| Flag              | Type   | Default   | Description                                |
-| ----------------- | ------ | --------- | ------------------------------------------ |
-| `--protocol`      | string | `smtp`    | Plaintext `smtp` or `pop3`                 |
-| `--smtp-port`     | string | `25,587`  | SMTP ports                                 |
-| `--imap-port`     | string | `143,993` | Unsupported; explicit option fails startup |
-| `--pop3-port`     | string | `110`     | POP3 ports; requires `--protocol pop3`     |
-| `--sender`        | string |           | Sender patterns                            |
-| `--recipient`     | string |           | Recipient patterns                         |
-| `--subject`       | string |           | Subject patterns                           |
-| `--mailbox`       | string |           | Unsupported; explicit option fails startup |
-| `--command`       | string |           | Unsupported; explicit option fails startup |
-| `--keywords`      | string |           | Body/subject keywords                      |
-| `--capture-body`  | bool   | `false`   | Enable body capture                        |
-| `--max-body-size` | int    | `65536`   | Maximum body capture size                  |
+| Flag              | Type   | Default   | Description                                                  |
+| ----------------- | ------ | --------- | ------------------------------------------------------------ |
+| `--protocol`      | string | `smtp`    | Plaintext `smtp`, `pop3`, `imap` or `all`                    |
+| `--smtp-port`     | string | `25,587`  | SMTP ports                                                   |
+| `--imap-port`     | string | `143`     | IMAP ports; requires `imap` or `all`                         |
+| `--pop3-port`     | string | `110`     | POP3 ports; requires `pop3` or `all`                         |
+| `--sender`        | string |           | Sender patterns                                              |
+| `--recipient`     | string |           | Recipient patterns                                           |
+| `--subject`       | string |           | Subject patterns                                             |
+| `--mailbox`       | string |           | IMAP mailbox glob patterns; requires `imap` or `all`         |
+| `--command`       | string |           | IMAP message-command glob patterns; requires `imap` or `all` |
+| `--keywords`      | string |           | Body/subject keywords                                        |
+| `--capture-body`  | bool   | `false`   | Enable body capture                                          |
+| `--max-body-size` | int    | `65536`   | Maximum body capture size                                    |
 
 ---
 

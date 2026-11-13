@@ -59,7 +59,7 @@ func TestHuntProtocolCLIContract(t *testing.T) {
 		{"dns", "Run as DNS hunter with query filtering", "lc hunt dns --processor processor:55555", dnsHuntCmd, map[string]string{"detect-tunneling": "true", "dns-buffer-bytes": "67108864", "dns-max-sessions": "100000", "dns-port": "53", "udp-only": "false"}},
 		{"http", "Run as HTTP hunter with content filtering", "lc hunt http --processor processor:55555", httpHuntCmd, map[string]string{"capture-body": "false", "host": "", "http-buffer-bytes": "67108864", "http-max-sessions": "1000", "http-max-header-bytes": "1048576", "http-port": "80,8080,8000,3000,8888", "keywords": "", "max-body-size": "65536", "method": "", "path": "", "status": "", "tls-keylog": "", "tls-keylog-pipe": ""}},
 		{"tls", "Run as TLS hunter with fingerprint filtering", "lc hunt tls --processor processor:55555", tlsHuntCmd, map[string]string{"tls-port": "443"}},
-		{"email", "Run as Email hunter with SMTP or POP3 filtering", "lc hunt email --processor processor:55555", emailHuntCmd, map[string]string{"capture-body": "false", "command": "", "imap-port": "143,993", "keywords": "", "mailbox": "", "max-body-size": "65536", "pop3-port": "110", "protocol": "smtp", "recipient": "", "sender": "", "smtp-port": "25,587", "subject": ""}},
+		{"email", "Run as Email hunter with SMTP, POP3 or IMAP filtering", "lc hunt email --processor processor:55555", emailHuntCmd, map[string]string{"capture-body": "false", "command": "", "imap-port": "143", "keywords": "", "mailbox": "", "max-body-size": "65536", "pop3-port": "110", "protocol": "smtp", "recipient": "", "sender": "", "smtp-port": "25,587", "subject": ""}},
 		{"voip", "Run as VoIP hunter with call buffering", "lc hunt voip --processor processor:55555", voipHuntCmd, map[string]string{"signalling-policy": "matched", "media-policy": "local", "pattern-algorithm": "auto", "pattern-buffer-mb": "64", "rtp-ebpf": "false", "rtp-ebpf-failure-policy": "open", "rtp-ebpf-mode": "enforce", "rtp-ebpf-shadow-sample-every": "1", "rtp-port-range": "", "sip-port": "", "sms-keywords": "[]", "sms-keywords-file": "", "tcp-max-streams": "0", "tcp-sip-idle-timeout": "0", "udp-only": "false"}},
 	}
 
@@ -174,11 +174,11 @@ func bindingFixture(flagType, original string) string {
 // explicit (default []) annotation for inventory-local-cidrs.
 func TestHuntRenderedHelpSnapshots(t *testing.T) {
 	want := map[string]string{
-		"hunt":  "3cedbcc2b0186cbb4d6b3028bbc0b91923c589bedf2d8e210a2e5964d22d6e23",
+		"hunt":  "08feb9949f5a80046b6d48d44e98b65094533561e865fe3bf15c50419d109991",
 		"dns":   "10d48a753f48d5dfd066f0630f7b71afe991cfe40df98f1de0bf807a23cd093a",
 		"http":  "4794846fe52200b4228db35fbeda9c0598b95b097d456de8a6a423c6e42876d1",
 		"tls":   "da47e0428e448bd8bace1d34d8731df8a6f96b4b347fe1abd6fb87facc2c2c06",
-		"email": "273adb4403c510c312b22eb67f2631aa1eb4f1bac9f4896cbd56cf4fe5944796",
+		"email": "fd0b47e8dcbba296e992d225861f20a05d9598fae287ab456f24355598123257",
 		"voip":  "e290f1a0cd4f3aedd70bb9fe3721ab12177f0ca3ada341aaefe90d0c602a98bd",
 	}
 	commands := map[string]*cobra.Command{"hunt": HuntCmd, "dns": dnsHuntCmd, "http": httpHuntCmd, "tls": tlsHuntCmd, "email": emailHuntCmd, "voip": voipHuntCmd}

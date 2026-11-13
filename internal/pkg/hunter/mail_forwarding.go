@@ -37,8 +37,8 @@ func (h *Hunter) ForwardEmailPacket(info capture.PacketInfo, metadata *data.Pack
 // capture artifacts or acquire authorization from transported metadata.
 func (h *Hunter) forwardSelectedEmailPacket(info capture.PacketInfo, metadata *data.PacketMetadata, selection mailPacketSelection, localGuard func() bool, release ...func()) error {
 	protocol := "SMTP"
-	if metadata.GetProtocol() == "POP3" {
-		protocol = "POP3"
+	if metadata.GetProtocol() == "POP3" || metadata.GetProtocol() == "IMAP" {
+		protocol = metadata.GetProtocol()
 	}
 	// Singular completed metadata requires exactly one semantic owner. Raw IP
 	// selection without an owner and shared originals carry flow metadata only.

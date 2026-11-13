@@ -976,10 +976,13 @@ func (s *applicationStream) parseSMTPLine(fromServer bool) bool {
 				return false
 			}
 		}
-		if line != "." && strings.HasPrefix(line, "..") {
+		// DATA termination is a property of the captured wire line. A stuffed
+		// literal dot must remain content after transparency decoding.
+		dataEnd := line == "."
+		if !dataEnd && strings.HasPrefix(line, ".") {
 			line = line[1:]
 		}
-		if s.smtpInBody && line != "." && !s.canAddSMTPBody(line) {
+		if s.smtpInBody && !dataEnd && !s.canAddSMTPBody(line) {
 			s.abortIntegrity()
 			return false
 		}
@@ -988,7 +991,7 @@ func (s *applicationStream) parseSMTPLine(fromServer bool) bool {
 			return false
 		}
 		s.consumeSMTP(count)
-		if line == "." {
+		if dataEnd {
 			if !s.flushSMTPHeader() {
 				s.abortIntegrity()
 				return false

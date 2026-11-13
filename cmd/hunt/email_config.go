@@ -19,6 +19,7 @@ import (
 
 var hunterEmailProtocolSetting = cmdutil.StringSetting{Key: "hunter.email.protocol", Flag: "protocol", Environment: "LIPPYCAT_HUNTER_EMAIL_PROTOCOL", Default: "smtp"}
 var hunterEmailPortsSetting = cmdutil.StringSetting{Key: "hunter.email.smtp_ports", Flag: "smtp-port", Environment: "LIPPYCAT_HUNTER_EMAIL_SMTP_PORTS", Default: "25,587"}
+var hunterEmailIMAPPortsSetting = cmdutil.StringSetting{Key: "hunter.email.imap_ports", Flag: "imap-port", Environment: "LIPPYCAT_HUNTER_EMAIL_IMAP_PORTS", Default: "143"}
 var hunterEmailPOP3PortsSetting = cmdutil.StringSetting{Key: "hunter.email.pop3_ports", Flag: "pop3-port", Environment: "LIPPYCAT_HUNTER_EMAIL_POP3_PORTS", Default: "110"}
 var hunterEmailBodySizeSetting = cmdutil.CountSetting{Key: "hunter.email.max_body_size", Flag: "max-body-size", Environment: "LIPPYCAT_HUNTER_EMAIL_MAX_BODY_SIZE", Default: 65536}
 
@@ -32,6 +33,7 @@ type hunterEmailConfig struct {
 	CaptureBody bool
 	MaxBodySize int
 	Content     email.ContentFilterConfig
+	NativePorts email.NativeMailProtocols
 }
 
 func emailSettingExplicit(v *viper.Viper, flags *pflag.FlagSet, setting cmdutil.StringSetting) bool {
@@ -52,37 +54,60 @@ func resolveHunterEmailConfig(v *viper.Viper, flags *pflag.FlagSet) (hunterEmail
 	if err != nil {
 		return result, err
 	}
-	if protocol != "smtp" && protocol != "pop3" {
-		return result, fmt.Errorf("%s supports only smtp and pop3; imap and all are not implemented in hunter mode", hunterEmailProtocolSetting.Key)
+	if protocol != "smtp" && protocol != "pop3" && protocol != "imap" && protocol != "all" {
+		return result, fmt.Errorf("%s supports only smtp, pop3, imap and all", hunterEmailProtocolSetting.Key)
 	}
 	result.Protocol = protocol
-	for _, item := range []struct{ leaf, flag string }{{"imap_ports", "imap-port"}, {"mailbox", "mailbox"}, {"command", "command"}} {
-		setting := hunterEmailTextSetting(item.leaf, item.flag)
-		if emailSettingExplicit(v, flags, setting) {
-			return result, fmt.Errorf("%s is unsupported by the email hunter", setting.Key)
+	result.Content.IMAPCommandsOnly = protocol == "imap" || protocol == "all"
+	if protocol != "imap" && protocol != "all" {
+		for _, item := range []struct{ leaf, flag string }{{"mailbox", "mailbox"}, {"command", "command"}} {
+			setting := hunterEmailTextSetting(item.leaf, item.flag)
+			if emailSettingExplicit(v, flags, setting) {
+				return result, fmt.Errorf("%s is unsupported for the selected email protocol", setting.Key)
+			}
 		}
 	}
-	active, inactive := hunterEmailPortsSetting, hunterEmailPOP3PortsSetting
-	if protocol == "pop3" {
-		active, inactive = inactive, active
+	if protocol != "smtp" {
 		mode, err := hunterForwardModeSetting.Resolve(v, flags)
 		if err != nil {
 			return result, err
 		}
 		if strings.EqualFold(mode, "events") {
-			return result, fmt.Errorf("POP3 hunter supports packet forwarding only; event forwarding is unsupported")
+			return result, fmt.Errorf("POP3, IMAP and combined email hunters support packet forwarding only; event forwarding is unsupported")
 		}
 	}
-	if emailSettingExplicit(v, flags, inactive) {
-		return result, fmt.Errorf("%s is unsupported for the selected email protocol", inactive.Key)
-	}
-	ports, err := active.Resolve(v, flags)
-	if err != nil {
-		return result, err
-	}
-	result.Ports, err = parseHunterEmailPortsForSetting(ports, active.Key)
-	if err != nil {
-		return result, err
+	seen := make(map[uint16]struct{})
+	for _, entry := range []struct {
+		protocol string
+		setting  cmdutil.StringSetting
+		target   *[]uint16
+	}{
+		{"smtp", hunterEmailPortsSetting, &result.NativePorts.SMTP},
+		{"pop3", hunterEmailPOP3PortsSetting, &result.NativePorts.POP3},
+		{"imap", hunterEmailIMAPPortsSetting, &result.NativePorts.IMAP},
+	} {
+		if protocol != "all" && protocol != entry.protocol {
+			if emailSettingExplicit(v, flags, entry.setting) {
+				return result, fmt.Errorf("%s is unsupported for the selected email protocol", entry.setting.Key)
+			}
+			continue
+		}
+		text, err := entry.setting.Resolve(v, flags)
+		if err != nil {
+			return result, err
+		}
+		ports, err := parseHunterEmailPortsForSetting(text, entry.setting.Key)
+		if err != nil {
+			return result, err
+		}
+		for _, port := range ports {
+			if _, exists := seen[port]; exists {
+				return result, fmt.Errorf("email server ports must be distinct across protocols")
+			}
+			seen[port] = struct{}{}
+		}
+		*entry.target = ports
+		result.Ports = append(result.Ports, ports...)
 	}
 	result.CaptureBody, err = hunterEmailCaptureBodySetting.Resolve(v, flags)
 	if err != nil {
@@ -103,6 +128,8 @@ func resolveHunterEmailConfig(v *viper.Viper, flags *pflag.FlagSet) (hunterEmail
 		{"recipient", "recipient", &result.Content.RecipientPatterns},
 		{"subject", "subject", &result.Content.SubjectPatterns},
 		{"keywords", "keywords", &result.Content.Keywords},
+		{"mailbox", "mailbox", &result.Content.MailboxPatterns},
+		{"command", "command", &result.Content.CommandPatterns},
 	} {
 		setting := hunterEmailTextSetting(item.leaf, item.flag)
 		text, err := setting.Resolve(v, flags)

@@ -389,11 +389,12 @@ func (p *EmailPacketProcessor) Close() {
 }
 
 type hunterMailFactory struct {
-	pop3      bool
-	processor *EmailPacketProcessor
-	config    SMTPStreamFactoryConfig
-	workers   *emailWorkerLifecycle
-	active    int64
+	pop3          bool
+	protocolPorts map[uint16]string
+	processor     *EmailPacketProcessor
+	config        SMTPStreamFactoryConfig
+	workers       *emailWorkerLifecycle
+	active        int64
 }
 type hunterMailGeneration struct {
 	parserWorkers                           int
@@ -410,6 +411,7 @@ type hunterMailGeneration struct {
 	session         *MailBufferSession
 	smtp            *smtpSession
 	pop3            *hunterPOP3Control
+	protocol        string
 	first           *hunterMailContext
 	mu              sync.Mutex
 	publication     sync.Mutex
@@ -423,7 +425,28 @@ func (f *hunterMailFactory) New(_ gopacket.Flow, _ gopacket.Flow, _ *layers.TCP,
 	if !ok {
 		return nil
 	}
-	if f.pop3 {
+	protocol := ""
+	if f.protocolPorts != nil {
+		tcp, ok := ac.info.Packet.TransportLayer().(*layers.TCP)
+		if !ok {
+			return nil
+		}
+		source, destination := f.protocolPorts[uint16(tcp.SrcPort)], f.protocolPorts[uint16(tcp.DstPort)]
+		if source != "" && destination != "" && source != destination {
+			return nil
+		}
+		protocol = destination
+		if protocol == "" {
+			protocol = source
+		}
+		if protocol == "" {
+			return nil
+		}
+	}
+	if protocol == "imap" {
+		return f.newIMAP(ac)
+	}
+	if f.pop3 || protocol == "pop3" {
 		return f.newPOP3(ac)
 	}
 	p := f.processor

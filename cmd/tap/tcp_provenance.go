@@ -5,6 +5,7 @@ package tap
 import (
 	"fmt"
 
+	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/observationscope"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/google/gopacket"
@@ -37,6 +38,12 @@ func tapPacketContext(packet gopacket.Packet, source pipeline.SourceProvenance) 
 			return tapAssemblyContext{}, fmt.Errorf("tap TCP physical file namespace: %w", err)
 		}
 		source.ObservationScope = scope
+	} else {
+		var err error
+		namespace, err = capture.LiveStreamNamespace(packet, source.ObservationScope, source.InterfaceName)
+		if err != nil {
+			return tapAssemblyContext{}, fmt.Errorf("tap TCP physical live namespace: %w", err)
+		}
 	}
 	info.AncillaryData = append(append([]any(nil), info.AncillaryData...), source)
 	return tapAssemblyContext{info: info, namespace: namespace}, nil

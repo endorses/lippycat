@@ -156,9 +156,9 @@ func (p *VoIPPacketProcessor) ProcessPacket(pktInfo capture.PacketInfo) bool {
 			env := envelopeForObservedVoIPPacket(pktInfo)
 			info := pktInfo.Packet.Metadata().CaptureInfo
 			info.AncillaryData = append(append([]any(nil), info.AncillaryData...), env.Source)
-			assemblyContext, err := newHunterAssemblyContext(info, env.Source)
+			assemblyContext, err := newHunterAssemblyContext(info, env.Source, pktInfo.Packet)
 			if err != nil {
-				logger.Error("Refused hunter TCP packet with invalid file provenance", "error", err)
+				logger.Error("Refused hunter TCP packet with invalid physical provenance", "error", err)
 				return false
 			}
 			if err := p.assembler.AssembleWithContext(env, assemblyContext); err != nil {
@@ -233,10 +233,16 @@ type hunterAssemblyContext struct {
 func (c hunterAssemblyContext) GetCaptureInfo() gopacket.CaptureInfo { return c.info }
 func (c hunterAssemblyContext) ReassemblyNamespace() string          { return c.namespace }
 
-func newHunterAssemblyContext(info gopacket.CaptureInfo, source pipeline.SourceProvenance) (hunterAssemblyContext, error) {
+func newHunterAssemblyContext(info gopacket.CaptureInfo, source pipeline.SourceProvenance, packets ...gopacket.Packet) (hunterAssemblyContext, error) {
 	result := hunterAssemblyContext{info: info}
 	if source.Kind != pipeline.SourcePCAPReplay {
-		return result, nil
+		var packet gopacket.Packet
+		if len(packets) != 0 {
+			packet = packets[0]
+		}
+		var err error
+		result.namespace, err = capture.LiveStreamNamespace(packet, source.ObservationScope, source.InterfaceName)
+		return result, err
 	}
 	facts := source.ObservationScope.Facts()
 	if facts.InputFile == "" {

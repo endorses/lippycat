@@ -44,6 +44,7 @@ type hunterPOP3Command struct {
 // mutable state: only immutable, budgeted graph facts cross that boundary.
 type hunterPOP3Control struct {
 	mu                                                                   sync.Mutex
+	imap                                                                 *hunterIMAPControl
 	g                                                                    *hunterMailGeneration
 	quota                                                                *MailMetadataReservation
 	used, limit                                                          int
@@ -65,6 +66,12 @@ type hunterPOP3Control struct {
 }
 
 func (f *hunterMailFactory) newPOP3(ac *hunterMailContext) reassembly.Stream {
+	return f.newNativeMail(ac, "POP3")
+}
+func (f *hunterMailFactory) newIMAP(ac *hunterMailContext) reassembly.Stream {
+	return f.newNativeMail(ac, "IMAP")
+}
+func (f *hunterMailFactory) newNativeMail(ac *hunterMailContext, protocol string) reassembly.Stream {
 	p := f.processor
 	session := p.store.Open(ac.key, ac.now)
 	if session == nil {
@@ -76,7 +83,7 @@ func (f *hunterMailFactory) newPOP3(ac *hunterMailContext) reassembly.Stream {
 		return nil
 	}
 	ctx, cancel := context.WithCancel(p.ctx)
-	g := &hunterMailGeneration{processor: p, session: session, first: ac, cancel: cancel, namespace: ac.namespace, lifetime: true, last: ac.now, sharedOriginals: true}
+	g := &hunterMailGeneration{protocol: protocol, processor: p, session: session, first: ac, cancel: cancel, namespace: ac.namespace, lifetime: true, last: ac.now, sharedOriginals: true}
 	g.smtp = newSMTPSession(f.config.MaxPendingBytes)
 	g.network, g.transport = ac.info.Packet.NetworkLayer().NetworkFlow(), ac.info.Packet.TransportLayer().TransportFlow()
 	g.smtp.clientDir = reassembly.TCPDirClientToServer
@@ -90,6 +97,9 @@ func (f *hunterMailFactory) newPOP3(ac *hunterMailContext) reassembly.Stream {
 	quota := p.store.ReserveMetadata(session, 0)
 	parserQuota := p.store.ReserveMetadata(session, 0)
 	startup := int(unsafe.Sizeof(hunterPOP3Control{})) + int(unsafe.Sizeof(hunterMailGeneration{})) + int(unsafe.Sizeof(smtpSession{})) + 2*int(unsafe.Sizeof(uintptr(0)))
+	if protocol == "IMAP" {
+		startup += int(unsafe.Sizeof(hunterIMAPControl{}))
+	}
 	var retention *smtpParserRetention
 	if parserQuota != nil {
 		retention = newMailParserRetention(parserQuota, int(unsafe.Sizeof(smtpParserRetention{})))
@@ -114,6 +124,9 @@ func (f *hunterMailFactory) newPOP3(ac *hunterMailContext) reassembly.Stream {
 	}
 	c := &hunterPOP3Control{g: g, quota: quota, used: startup, limit: f.config.MaxPendingBytes, wake: make(chan struct{}, 1), done: make(chan struct{})}
 	c.parser.retention = retention
+	if protocol == "IMAP" {
+		c.imap = &hunterIMAPControl{base: c}
+	}
 	g.pop3 = c
 	if !p.store.WorkerStart(session) {
 		c.release()
@@ -190,6 +203,10 @@ func (c *hunterPOP3Control) release() {
 		return
 	}
 	c.closed = true
+	if c.imap != nil {
+		c.imap.release()
+		c.imap = nil
+	}
 	c.buffers = [2][]byte{}
 	c.head, c.tail, c.active = nil, nil, nil
 	c.lineCommand = nil
@@ -273,6 +290,9 @@ func (c *hunterPOP3Control) observe(sg reassembly.ScatterGather) error {
 	defer c.mu.Unlock()
 	if c.closed || c.failed.Load() {
 		return fmt.Errorf("POP3 generation retired")
+	}
+	if c.imap != nil {
+		return c.imap.observe(sg)
 	}
 	direction, _, _, skip := sg.Info()
 	if skip > 0 {
@@ -362,14 +382,22 @@ func (c *hunterPOP3Control) clientLine(line string, begin, end int64) error {
 	command := hunterPOP3Command{begin: begin, end: end}
 	switch name {
 	case "RETR", "TOP":
-		command.name = name
+		if name == "RETR" {
+			command.name = "RETR"
+		} else {
+			command.name = "TOP"
+		}
 		command.multiline = true
 		command.content = true
 	case "CAPA":
 		command.name = "CAPA"
 		command.multiline = true
 	case "LIST", "UIDL":
-		command.name = name
+		if name == "LIST" {
+			command.name = "LIST"
+		} else {
+			command.name = "UIDL"
+		}
 		command.multiline = strings.TrimSpace(argument) == ""
 	case "STLS":
 		command.name = "STLS"
@@ -439,7 +467,7 @@ func (c *hunterPOP3Control) serverLine(line string, begin, end int64) error {
 			c.popCommand()
 			return nil
 		}
-		if strings.HasPrefix(line, "..") {
+		if strings.HasPrefix(line, ".") {
 			line = line[1:]
 		}
 		if owner.content {
@@ -514,7 +542,7 @@ func (c *hunterPOP3Control) startMessage(command *hunterPOP3Command) error {
 	c.parser.retention.drop(&c.parser.retention.folded)
 	c.parser.retention.body = nil
 	c.parser.retention.drop(&c.parser.retention.preview)
-	m := &types.EmailMetadata{Protocol: "POP3", IsServer: true, Command: "RETR_COMPLETE", POP3Command: command.name, POP3Status: "+OK"}
+	m := &types.EmailMetadata{Protocol: c.g.protocol, IsServer: true, Command: "RETR_COMPLETE", POP3Command: command.name, POP3Status: "+OK"}
 	next, ok := c.parser.replaceMetadata(m, &c.parser.retention.envelope)
 	if !ok {
 		return fmt.Errorf("POP3 message metadata refused")

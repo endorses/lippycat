@@ -5,6 +5,7 @@ import (
 	"container/heap"
 	"errors"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -112,8 +113,9 @@ func (d *IPv6Defragmenter) AggregateSnapshot() IPv6DefragSnapshot {
 }
 
 type ipv6FlowKey struct {
-	flow gopacket.Flow
-	id   uint32
+	namespace string
+	flow      gopacket.Flow
+	id        uint32
 }
 type ipv6Fragment struct {
 	offset uint16
@@ -161,6 +163,12 @@ func (d *IPv6Defragmenter) DefragIPv6(ip *layers.IPv6, frag *layers.IPv6Fragment
 	return d.DefragIPv6WithTimestamp(ip, frag, time.Now())
 }
 func (d *IPv6Defragmenter) DefragIPv6WithTimestamp(ip *layers.IPv6, frag *layers.IPv6Fragment, t time.Time) (*layers.IPv6, error) {
+	return d.DefragIPv6ScopedWithTimestamp(ip, frag, t, "")
+}
+
+// DefragIPv6ScopedWithTimestamp isolates fragment identities while retaining one
+// shared admission pool and expiry clock. Empty namespace preserves legacy keys.
+func (d *IPv6Defragmenter) DefragIPv6ScopedWithTimestamp(ip *layers.IPv6, frag *layers.IPv6Fragment, t time.Time, namespace string) (*layers.IPv6, error) {
 	p := d.pool
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -182,7 +190,7 @@ func (d *IPv6Defragmenter) DefragIPv6WithTimestamp(ip *layers.IPv6, frag *layers
 	keyed := ip.SrcIP.To16() != nil && ip.DstIP.To16() != nil
 	var key ipv6FlowKey
 	if keyed {
-		key = ipv6FlowKey{gopacket.NewFlow(layers.EndpointIPv6, ip.SrcIP.To16(), ip.DstIP.To16()), frag.Identification}
+		key = ipv6FlowKey{namespace: namespace, flow: gopacket.NewFlow(layers.EndpointIPv6, ip.SrcIP.To16(), ip.DstIP.To16()), id: frag.Identification}
 	}
 	fl := d.ipFlows[key]
 	malformed := func(err error) (*layers.IPv6, error) {
@@ -262,6 +270,7 @@ func (d *IPv6Defragmenter) DefragIPv6WithTimestamp(ip *layers.IPv6, frag *layers
 		return reject(errors.New("defrag6: reassembly capacity exhausted"))
 	}
 	if fl == nil {
+		key.namespace = strings.Clone(namespace)
 		p.serial++
 		fl = &ipv6FragmentList{owner: d, key: key, totalLen: -1, lastSeen: p.highWater, serial: p.serial}
 		d.ipFlows[key] = fl

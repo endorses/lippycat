@@ -24,6 +24,14 @@ func hunterEmailProtocolPassFactory(config hunterEmailConfig) hunter.CaptureProt
 		if config.Protocol == "pop3" {
 			constructor = email.NewPOP3PacketProcessorChecked
 		}
+		if config.Protocol == "imap" {
+			constructor = email.NewIMAPPacketProcessorChecked
+		}
+		if config.Protocol == "all" {
+			constructor = func(ctx context.Context, forwarder email.EmailPacketForwarder, filter *email.ContentFilter, options email.SMTPStreamFactoryConfig) (*email.EmailPacketProcessor, error) {
+				return email.NewNativeMailPacketProcessorChecked(ctx, forwarder, filter, options, config.NativePorts)
+			}
+		}
 		processor, err := constructor(ctx, h, content, smtp)
 		if err != nil {
 			return hunter.CaptureProtocolPass{}, err

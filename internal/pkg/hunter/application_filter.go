@@ -1654,23 +1654,22 @@ func (af *ApplicationFilter) matchSingleIP(addr netip.Addr) (string, bool) {
 	return "", false
 }
 
-// detectPacket isolates native file protocol state before any cached result or
-// promotion can gate selector parsing. Live/legacy packets keep the same lookup.
+// detectPacket isolates protocol state using checked physical source facts
+// before a cached result or promotion can gate selector parsing. The private
+// projection never changes the packet's immutable observation stamp.
 func (af *ApplicationFilter) detectPacket(packet gopacket.Packet) *signatures.DetectionResult {
 	scope := capture.PacketObservationScope(packet)
-	if scope.InputFile() == "" {
-		_, argumentKnown := scope.FileArgumentIndex()
-		_, sectionKnown := scope.FileSectionID()
-		_, interfaceKnown := scope.FileInterfaceID()
-		if argumentKnown || sectionKnown || interfaceKnown {
-			logger.Error("Refused protocol detection with missing physical file identity")
-			return nil
-		}
+	if !scope.Available() {
 		return af.detector.Detect(packet)
 	}
-	result, err := af.detector.DetectScoped(scope, packet)
+	checked, available := capture.PacketEncapsulationScope(packet)
+	if !available {
+		logger.Error("Refused protocol detection with unavailable physical encapsulation")
+		return nil
+	}
+	result, err := af.detector.DetectScopedWithEncapsulation(scope, checked, packet)
 	if err != nil {
-		logger.Error("Refused protocol detection with invalid physical file identity", "error", err)
+		logger.Error("Refused protocol detection with invalid observation identity", "error", err)
 		return nil
 	}
 	return result

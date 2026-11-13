@@ -147,12 +147,12 @@ func (g *hunterMailGeneration) drainOriginalGraph() {
 			}
 			return
 		}
-		h.forwardGraphOriginal(g.session, lease)
+		h.forwardGraphOriginal(g.session, lease, g.protocol)
 		lease.Release()
 	}
 }
 
-func (h *EmailHunterHandler) forwardGraphOriginal(session *MailBufferSession, lease *mailStoreGraphLease) {
+func (h *EmailHunterHandler) forwardGraphOriginal(session *MailBufferSession, lease *mailStoreGraphLease, protocols ...string) {
 	info, snapshot, _ := lease.graph.packet()
 	packet, ok := snapshot.(*mailLocalSelection)
 	if !ok || packet.lifetime == nil {
@@ -214,11 +214,15 @@ func (h *EmailHunterHandler) forwardGraphOriginal(session *MailBufferSession, le
 		m := owners[0].Metadata
 		metadata = &data.PacketMetadata{Email: &data.EmailMetadata{MailFrom: m.MailFrom, RcptTo: append([]string(nil), m.RcptTo...), Subject: m.Subject, MessageId: m.MessageID, ContentType: m.ContentType, BodyPreview: m.BodyPreview, BodySize: int32(m.BodySize), BodyTruncated: m.BodyTruncated}}
 	}
-	if h.protocol != "" {
+	protocol := h.protocol
+	if len(protocols) != 0 && protocols[0] != "" {
+		protocol = protocols[0]
+	}
+	if protocol != "" {
 		if metadata == nil {
 			metadata = &data.PacketMetadata{}
 		}
-		metadata.Protocol = h.protocol
+		metadata.Protocol = protocol
 	}
 	if err := selected.ForwardRetained(info, metadata, localCurrent, reservation.Release); err != nil {
 		h.forwardErrors.Add(1)
@@ -317,7 +321,11 @@ func (g *hunterMailGeneration) forwardIndependentGraphHead() bool {
 		return false
 	}
 	info, _, _ := lease.graph.packet()
-	if err := selected.ForwardRetained(info, nil, guard, reservation.Release); err != nil {
+	var metadata *data.PacketMetadata
+	if g.protocol != "" {
+		metadata = &data.PacketMetadata{Protocol: g.protocol}
+	}
+	if err := selected.ForwardRetained(info, metadata, guard, reservation.Release); err != nil {
 		h.forwardErrors.Add(1)
 		logger.Error("Failed to forward independent SMTP original", "error", err)
 	}

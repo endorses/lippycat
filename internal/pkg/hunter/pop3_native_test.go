@@ -22,11 +22,15 @@ type pop3NativePart struct {
 	text             string
 }
 
-func pop3NativeOriginals(t *testing.T, parts []pop3NativePart) []capture.PacketInfo {
+func pop3NativeOriginals(t *testing.T, parts []pop3NativePart, ports ...uint16) []capture.PacketInfo {
 	t.Helper()
 	templates, _ := nativeSharedMailOriginals(t, []string{"template"})
 	scope, err := observationscope.New(observationscope.Facts{NodeID: "native-shared", ProducerSessionID: "producer", CaptureEpoch: "pop3-pass", InterfaceName: "mail", InputFile: "pop3.pcapng", FileArgumentIndexKnown: true, FileSectionIDKnown: true, FileInterfaceIDKnown: true})
 	require.NoError(t, err)
+	port := uint16(110)
+	if len(ports) != 0 {
+		port = ports[0]
+	}
 	seq := [2]uint32{1000, 9000}
 	now := time.Now()
 	result := make([]capture.PacketInfo, 0, len(parts))
@@ -40,9 +44,9 @@ func pop3NativeOriginals(t *testing.T, parts []pop3NativePart) []capture.PacketI
 		ip := *original.Layer(layers.LayerTypeIPv4).(*layers.IPv4)
 		tcp := *original.Layer(layers.LayerTypeTCP).(*layers.TCP)
 		if part.server {
-			tcp.SrcPort = 110
+			tcp.SrcPort = layers.TCPPort(port)
 		} else {
-			tcp.DstPort = 110
+			tcp.DstPort = layers.TCPPort(port)
 		}
 		tcp.Seq, tcp.Ack = seq[dir], seq[1-dir]
 		tcp.SYN, tcp.FIN, tcp.ACK = part.syn, part.fin, !part.syn || part.server
@@ -216,5 +220,19 @@ func TestNativePOP3CompletedHeaderAddresses(t *testing.T) {
 				require.Empty(t, metadata.Email.BodyPreview)
 			}
 		})
+	}
+}
+
+func TestNativePOP3RemovesOneDotFromEveryNonterminatingDotLeadingLine(t *testing.T) {
+	h := newNativeSharedMailHarnessBatch(t, []*management.Filter{nativeSharedSubjectRule("subject", "selected")}, nil, 1, "pop3")
+	originals := pop3NativeOriginals(t, []pop3NativePart{{syn: true}, {server: true, syn: true}, {server: true, text: "+OK ready\r\n"}, {text: "RETR 1\r\n"}, {server: true, text: "+OK message\r\n.Subject: selected\r\n\r\n.only\r\n..two\r\n.\r\n"}, {fin: true}, {server: true, fin: true}})
+	h.feed(t, originals)
+	seen := assertNativeSharedOriginalFacts(t, originals, h.finish(t))
+	require.Len(t, seen, 2)
+	for _, envelope := range seen {
+		metadata := &data.PacketMetadata{}
+		require.NoError(t, proto.Unmarshal(envelope.Metadata.Payload, metadata))
+		require.Equal(t, "selected", metadata.Email.Subject)
+		require.Equal(t, "only\n.two", metadata.Email.BodyPreview)
 	}
 }

@@ -30,6 +30,10 @@ type ContentFilterConfig struct {
 
 	// CommandPatterns filters by IMAP/POP3 command (glob-style patterns).
 	CommandPatterns []string
+
+	// IMAPCommandsOnly restricts command predicates in explicit hunter IMAP/all composition.
+	// Generic protocol filters preserve their existing command semantics.
+	IMAPCommandsOnly bool
 }
 
 // ContentFilter applies content-based filtering to email metadata.
@@ -42,6 +46,7 @@ type ContentFilter struct {
 	keywordsMatcher   *ahocorasick.BufferedMatcher
 	mailboxPatterns   []string
 	commandPatterns   []string
+	imapCommandsOnly  bool
 }
 
 // NewContentFilter creates a new email content filter.
@@ -54,6 +59,7 @@ func NewContentFilter(config ContentFilterConfig) *ContentFilter {
 		keywords:          ownContentPatterns(config.Keywords),
 		mailboxPatterns:   ownContentPatterns(config.MailboxPatterns),
 		commandPatterns:   ownContentPatterns(config.CommandPatterns),
+		imapCommandsOnly:  config.IMAPCommandsOnly,
 	}
 
 	// Create Aho-Corasick matcher for keywords if provided
@@ -166,6 +172,9 @@ func (cf *ContentFilter) Match(metadata *types.EmailMetadata) bool {
 
 	// Check command patterns (IMAP/POP3 command)
 	if len(cf.commandPatterns) > 0 {
+		if cf.imapCommandsOnly && (metadata.Protocol != "IMAP" || metadata.IMAPCommand == "") {
+			return false
+		}
 		command := cf.getCommand(metadata)
 		if command == "" || !filtering.MatchAnyGlob(cf.commandPatterns, command) {
 			return false

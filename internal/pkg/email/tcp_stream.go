@@ -273,7 +273,7 @@ func (s *SMTPStream) run() (result smtpRunResult) {
 				}
 				s.resetTransaction()
 			} else if s.inBodyMode {
-				if strings.HasPrefix(line, "..") {
+				if strings.HasPrefix(line, ".") {
 					line = line[1:]
 				}
 				if !s.captureBodyLine(line) {
@@ -285,7 +285,7 @@ func (s *SMTPStream) run() (result smtpRunResult) {
 				}
 				s.inBodyMode = true
 			} else {
-				if strings.HasPrefix(line, "..") {
+				if strings.HasPrefix(line, ".") {
 					line = line[1:]
 				}
 				if strings.HasPrefix(line, " ") || strings.HasPrefix(line, "\t") {

@@ -35,21 +35,23 @@ var (
 
 var emailHuntCmd = &cobra.Command{
 	Use:   "email",
-	Short: "Run as Email hunter with SMTP or POP3 filtering",
+	Short: "Run as Email hunter with SMTP, POP3 or IMAP filtering",
 	Long: `Run lippycat in email hunter mode with TCP reassembly and content filtering.
 
-The hunter supports plaintext SMTP (default: 25,587) and POP3 (default: 110).
-POP3 supports packet forwarding only. IMAP, all-protocol mode and implicit TLS
-content analysis fail before capture starts. STARTTLS/STLS ciphertext is opaque.
+The hunter supports plaintext SMTP (25,587), POP3 (110), IMAP (143), or all
+three with disjoint server ports and shared resource limits. POP3, IMAP and all
+support packet forwarding only. Implicit TLS content analysis is unsupported.
+Successful STARTTLS/STLS makes subsequent traffic opaque.
 
 Features:
-- SMTP and POP3 TCP stream reassembly
-- SMTP envelope or completed POP3 header sender/recipient and subject filtering
+- SMTP, POP3 and IMAP TCP stream reassembly
+- SMTP envelope or completed POP3/IMAP header sender/recipient and subject filtering
 - Subject keyword matching; body keyword matching requires --capture-body
 - Bounded body previews controlled by --max-body-size
 
 Keywords do not enable body capture. Local content filters apply to complete
-SMTP transactions or POP3 RETR/TOP responses; configured capture-policy checks still apply at forwarding.
+SMTP transactions, POP3 RETR/TOP responses, or unambiguous IMAP FETCH/APPEND
+literals with captured tagged OK completion; configured capture-policy checks still apply at forwarding.
 
 Example:
   lc hunt email --processor processor:55555
@@ -64,11 +66,11 @@ func init() {
 	HuntCmd.AddCommand(emailHuntCmd)
 
 	// Protocol selection
-	emailHuntCmd.Flags().StringVar(&hunterEmailProtocol, "protocol", "smtp", "Email protocol: smtp or pop3 (imap and all are unsupported)")
+	emailHuntCmd.Flags().StringVar(&hunterEmailProtocol, "protocol", "smtp", "Email protocol: smtp, pop3, imap or all")
 
 	// Port configuration
 	emailHuntCmd.Flags().StringVar(&hunterEmailPorts, "smtp-port", "25,587", "Plaintext SMTP ports, comma-separated (implicit TLS ports unsupported)")
-	emailHuntCmd.Flags().StringVar(&hunterEmailImapPorts, "imap-port", "143,993", "Unsupported in hunter mode; specifying this option fails startup")
+	emailHuntCmd.Flags().StringVar(&hunterEmailImapPorts, "imap-port", "143", "Plaintext IMAP ports, comma-separated (implicit TLS ports unsupported)")
 	emailHuntCmd.Flags().StringVar(&hunterEmailPop3Ports, "pop3-port", "110", "Plaintext POP3 ports, comma-separated (implicit TLS ports unsupported)")
 
 	// Content filter flags for local filtering
@@ -76,8 +78,8 @@ func init() {
 	emailHuntCmd.Flags().StringVar(&hunterEmailRecipient, "recipient", "", "Recipient address patterns (comma-separated, glob-style)")
 	emailHuntCmd.Flags().StringVar(&hunterEmailSubject, "subject", "", "Subject patterns (comma-separated, glob-style)")
 	emailHuntCmd.Flags().StringVar(&hunterEmailKeywords, "keywords", "", "Body/subject keywords (comma-separated)")
-	emailHuntCmd.Flags().StringVar(&hunterEmailMailbox, "mailbox", "", "Unsupported in email hunter mode")
-	emailHuntCmd.Flags().StringVar(&hunterEmailCommand, "command", "", "Unsupported in email hunter mode")
+	emailHuntCmd.Flags().StringVar(&hunterEmailMailbox, "mailbox", "", "IMAP mailbox patterns for completed FETCH/APPEND messages (glob-style)")
+	emailHuntCmd.Flags().StringVar(&hunterEmailCommand, "command", "", "IMAP message command patterns: FETCH or APPEND (glob-style)")
 	cmdutil.RegisterBoolFlag(emailHuntCmd.Flags(), &hunterCaptureBody, hunterEmailCaptureBodySetting, "", "Enable body capture for keyword filtering")
 	cmdutil.RegisterCountFlag(emailHuntCmd.Flags(), &hunterMaxBodySize, hunterEmailBodySizeSetting, "", "Maximum captured body preview in bytes (positive decimal integer)")
 

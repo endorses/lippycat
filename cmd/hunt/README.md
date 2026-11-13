@@ -523,11 +523,13 @@ lc hunt dns --no-filter-policy allow \
 
 ### `lc hunt email` - Email Hunter Mode
 
-Email hunter mode selects complete plaintext SMTP transactions or POP3 retrievals and forwards their retained original packets to the processor. SMTP remains the default mode with ports `25,587`.
+Hunter email packet mode supports plaintext `smtp`, `pop3`, `imap` and `all`. SMTP remains the default with ports `25,587`; POP3 defaults to `110` and IMAP to `143`. Combined mode requires disjoint server ports and shares one aggregate mail buffer, worker budget and observation clock across all three protocols.
 
 Remote email-address selectors match the completed SMTP envelope sender and every recipient; subject selectors match the unfolded Subject header. Remote email and per-packet IP matches combine with OR, and local content filters must also match. The default empty-policy behavior is deny; `--no-filter-policy allow` permits an explicitly empty remote policy. Rules added or re-added after a contribution was captured cannot select its historical bytes. Selection is checked again at producer admission and batch sealing.
 
-POP3 packet mode (`--protocol pop3`, default port `110`) selects completed `RETR` and `TOP` responses. Address selectors use a valid single `Sender` address, otherwise a single `From` address, and every valid `To`, `Cc` and `Bcc` recipient; subject selectors use the unfolded Subject header. Original command and response packets share the existing mail ownership and selection limits. Incomplete or refused retrievals cannot supply message-field matches. Successful `STLS` ends plaintext interpretation in both directions. POP3 event mode, implicit TLS port `995`, IMAP and `all` remain unsupported and fail startup.
+POP3 packet mode (`--protocol pop3`, default port `110`) selects completed `RETR` and `TOP` responses. Address selectors use a valid single `Sender` address, otherwise a single `From` address, and every valid `To`, `Cc` and `Bcc` recipient; subject selectors use the unfolded Subject header. Original command and response packets share the existing mail ownership and selection limits. Incomplete or refused retrievals cannot supply message-field matches. Successful `STLS` ends plaintext interpretation in both directions.
+
+IMAP packet mode selects one complete, unambiguous `FETCH` full-message/header literal with captured closing syntax, or one checked `APPEND` message literal, only after its matching captured tagged `OK`. FETCH requires one positive 32-bit message number; `UID FETCH` requires the matching captured UID before the literal. Only a standalone full-message or header section is supported; ranges, sets, partial sections, multiple messages and extra requested attributes remain unavailable. Address and subject selectors use the same decoded header rules as POP3. Failed, incomplete, unsolicited or competing content cannot supply message-field matches. Captured successful `SELECT`/`EXAMINE` establishes mailbox context; mailbox atoms and quoted strings are supported, while mailbox literals remain unavailable. Pending or failed selection clears the prior mailbox context. Unavailable mailbox or command fields cannot match a local positive predicate. The command predicate uses `FETCH` (including `UID FETCH`) or `APPEND`. AUTH continuations remain control traffic. Successful `STARTTLS` ends plaintext interpretation in both directions.
 
 Reliable SMTP packet forwarding preserves pending transactions across ordinary selector updates when capture restrictions stay unchanged. Retained originals still need an uninterrupted matching rule; removing and re-adding a rule cannot authorize its earlier bytes. BPF branch order and duplicate branches remain significant to capture-policy comparison. Changes to capture restrictions or signed capture authority retain the capture-generation boundary. Event forwarding and mixed learned/RADIUS capture retain their existing policy boundaries.
 
@@ -553,13 +555,15 @@ SMTP body previews preserve leading, consecutive and trailing empty body lines a
 
 With `LOG_LEVEL=DEBUG`, native SMTP writes a local `SMTP buffer stats` record on each 30-second cleanup tick and once after shutdown cleanup. The `phase` field is `periodic` or `shutdown`; `buffer_stats` includes pending and shared ownership counts, retained-byte gauges and cumulative fixed first-abort categories. Shutdown snapshots may retain bytes while an external lease or callback still owns state. Records contain no paths, subjects, addresses or arbitrary reason labels.
 
-Explicit `imap` and `all` modes, IMAP port options, mailbox/command filters and implicit TLS ports fail startup. SMTP STARTTLS and POP3 STLS ciphertext are unavailable for plaintext content filtering. POP3 supports packet forwarding; its event mode is rejected before startup.
+Implicit TLS ports `465`, `993` and `995` are rejected. POP3, IMAP and `all` support packet forwarding only; event mode fails before startup. Local `--mailbox` and `--command` glob filters require `imap` or `all` and apply to completed IMAP messages. SMTP STARTTLS, POP3 STLS and IMAP STARTTLS ciphertext cannot satisfy plaintext content filters.
 
 **Email-Specific Flags:**
 
-- `--protocol` - `smtp` (default) or `pop3` for plaintext packet forwarding
+- `--protocol` - `smtp` (default), `pop3`, `imap` or `all` for plaintext packet forwarding
 - `--smtp-port` - Distinct decimal SMTP ports (default: `25,587`)
-- `--pop3-port` - Distinct decimal POP3 ports (default: `110`); requires `--protocol pop3`
+- `--pop3-port` - Distinct decimal POP3 ports (default: `110`); requires `pop3` or `all`
+- `--imap-port` - Distinct decimal IMAP ports (default: `143`); requires `imap` or `all`
+- `--mailbox`, `--command` - Local IMAP mailbox and message-command glob patterns; requires `imap` or `all`
 - `--sender`, `--recipient`, `--subject` - Local glob patterns
 - `--keywords` - Subject/body keywords; body matching requires explicit `--capture-body`
 - `--capture-body` - Enable bounded body previews (default: `false`)

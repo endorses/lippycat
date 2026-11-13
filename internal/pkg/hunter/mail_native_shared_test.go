@@ -119,6 +119,16 @@ func newNativeSharedMailHarnessBatch(t *testing.T, filters []*management.Filter,
 		constructor = email.NewPOP3PacketProcessorChecked
 		parserConfig.CaptureBody = true
 	}
+	if len(protocols) != 0 && protocols[0] == "imap" {
+		constructor = email.NewIMAPPacketProcessorChecked
+		parserConfig.CaptureBody = true
+	}
+	if len(protocols) != 0 && protocols[0] == "all" {
+		constructor = func(ctx context.Context, forwarder email.EmailPacketForwarder, filter *email.ContentFilter, config email.SMTPStreamFactoryConfig) (*email.EmailPacketProcessor, error) {
+			return email.NewNativeMailPacketProcessorChecked(ctx, forwarder, filter, config, email.NativeMailProtocols{SMTP: []uint16{25, 587}, POP3: []uint16{110}, IMAP: []uint16{143}})
+		}
+		parserConfig.CaptureBody = true
+	}
 	processor, err := constructor(ctx, h, local, parserConfig)
 	require.NoError(t, err)
 	processed := make(chan struct{}, 64)

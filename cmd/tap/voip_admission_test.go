@@ -9,6 +9,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/capture/admissionintegration"
 	"github.com/endorses/lippycat/internal/pkg/mediaadmission"
+	"github.com/endorses/lippycat/internal/pkg/observationscope"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	sharedsip "github.com/endorses/lippycat/internal/pkg/sip"
 	"github.com/endorses/lippycat/internal/pkg/voip"
@@ -162,11 +163,21 @@ func TestTapTCPProvenanceFollowsQueuedContributingBytes(t *testing.T) {
 			first, second := message("first"), message("second")
 			cut := len(first) / 2
 			base := time.Now()
-			require.True(t, routing.AssemblePacket(tapTCPPacket(t, "right", 1, first[:cut], base)))
+			// Backend display labels may differ, but every contributor belongs
+			// to the same supplied physical source. Separate physical sources
+			// must never fill this stream's gap.
+			physical, err := observationscope.New(observationscope.Facts{InterfaceName: "physical-right"})
+			require.NoError(t, err)
+			packet := func(label string, seq uint32, data []byte, at time.Time) capture.PacketInfo {
+				info := tapTCPPacket(t, label, seq, data, at)
+				info.ObservationScope = physical
+				return info
+			}
+			require.True(t, routing.AssemblePacket(packet("right", 1, first[:cut], base)))
 			// The second message arrives before the missing tail of the first.
 			// Its queued capture provenance must survive the later gap fill.
-			require.True(t, routing.AssemblePacket(tapTCPPacket(t, "right", uint32(1+len(first)), second, base.Add(time.Second))))
-			require.True(t, routing.AssemblePacket(tapTCPPacket(t, "left", uint32(1+cut), first[cut:], base.Add(2*time.Second))))
+			require.True(t, routing.AssemblePacket(packet("right", uint32(1+len(first)), second, base.Add(time.Second))))
+			require.True(t, routing.AssemblePacket(packet("left", uint32(1+cut), first[cut:], base.Add(2*time.Second))))
 			for _, want := range []struct {
 				id, iface string
 				at        time.Time

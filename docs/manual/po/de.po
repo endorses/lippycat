@@ -42976,3 +42976,87 @@ msgstr "`\"110\"`"
 #: src/appendices/config-reference.md:655
 msgid "Plaintext POP3 ports; requires `\"pop3\"`."
 msgstr "Klartext-POP3-Ports; erfordert `\"pop3\"`."
+
+#: src/part3-distributed/hunt.md:513 src/appendices/command-reference.md:899
+msgid "Hunter email packet mode supports plaintext `smtp`, `pop3`, `imap` and `all`. SMTP remains the default with ports `25,587`; POP3 defaults to `110` and IMAP to `143`. Combined mode requires disjoint server ports and shares one aggregate mail buffer, worker budget and observation clock across all three protocols."
+msgstr "Der E-Mail-Paketmodus des Hunters unterstützt Klartext-`smtp`, `pop3`, `imap` und `all`. SMTP bleibt der Standard mit den Ports `25,587`; POP3 verwendet standardmäßig `110` und IMAP `143`. Der kombinierte Modus erfordert getrennte Serverports und teilt einen gemeinsamen E-Mail-Puffer, ein Worker-Budget und eine Beobachtungsuhr für alle drei Protokolle."
+
+#: src/part3-distributed/hunt.md:517
+msgid "POP3 packet mode (`--protocol pop3`, default port `110`) selects completed `RETR` and `TOP` responses. Address selectors use a valid single `Sender` address, otherwise a single `From` address, and every valid `To`, `Cc` and `Bcc` recipient; subject selectors use the unfolded Subject header. Original command and response packets share the existing mail ownership and selection limits. Incomplete or refused retrievals cannot supply message-field matches. Successful `STLS` ends plaintext interpretation in both directions."
+msgstr "Der POP3-Paketmodus (`--protocol pop3`, Standardport `110`) wählt abgeschlossene `RETR`- und `TOP`-Antworten aus. Adressselektoren verwenden eine gültige einzelne `Sender`-Adresse, andernfalls eine einzelne `From`-Adresse, sowie alle gültigen Empfänger aus `To`, `Cc` und `Bcc`; Betreffselektoren verwenden den entfalteten Subject-Header. Ursprüngliche Befehls- und Antwortpakete teilen sich die bestehenden Grenzen für Mail-Eigentümerschaft und Auswahl. Unvollständige oder abgelehnte Abrufe können keine Treffer auf Nachrichtenfelder liefern. Ein erfolgreiches `STLS` beendet die Klartextinterpretation in beiden Richtungen."
+
+#: src/part3-distributed/hunt.md:519 src/appendices/command-reference.md:901
+msgid "IMAP packet mode selects one complete, unambiguous `FETCH` full-message/header literal with captured closing syntax, or one checked `APPEND` message literal, only after its matching captured tagged `OK`. FETCH requires one positive 32-bit message number; `UID FETCH` requires the matching captured UID before the literal. Only a standalone full-message or header section is supported; ranges, sets, partial sections, multiple messages and extra requested attributes remain unavailable. Address and subject selectors use the same decoded header rules as POP3. Failed, incomplete, unsolicited or competing content cannot supply message-field matches. Captured successful `SELECT`/`EXAMINE` establishes mailbox context; mailbox atoms and quoted strings are supported, while mailbox literals remain unavailable. Pending or failed selection clears the prior mailbox context. Unavailable mailbox or command fields cannot match a local positive predicate. The command predicate uses `FETCH` (including `UID FETCH`) or `APPEND`. AUTH continuations remain control traffic. Successful `STARTTLS` ends plaintext interpretation in both directions."
+msgstr "Der IMAP-Paketmodus wählt ein vollständiges, eindeutig zugeordnetes `FETCH`-Literal mit der gesamten Nachricht oder ihren Headern und mitgeschnittener Abschlusssyntax oder ein geprüftes `APPEND`-Nachrichtenliteral erst nach dem passenden mitgeschnittenen getaggten `OK` aus. FETCH erfordert eine einzelne positive 32-Bit-Nachrichtennummer; `UID FETCH` erfordert die passende mitgeschnittene UID vor dem Literal. Es wird nur eine eigenständige Sektion mit der gesamten Nachricht oder ihren Headern unterstützt; Bereiche, Mengen, Teilsektionen, mehrere Nachrichten und zusätzlich angeforderte Attribute bleiben nicht verfügbar. Adress- und Betreffselektoren verwenden dieselben dekodierten Headerregeln wie POP3. Fehlgeschlagene, unvollständige, unaufgeforderte oder konkurrierende Inhalte können keine Treffer auf Nachrichtenfelder liefern. Ein mitgeschnittenes erfolgreiches `SELECT`/`EXAMINE` legt den Postfachkontext fest; Postfachatome und Zeichenketten in Anführungszeichen werden unterstützt, Postfachliterale bleiben dagegen nicht verfügbar. Eine ausstehende oder fehlgeschlagene Auswahl löscht den bisherigen Postfachkontext. Nicht verfügbare Postfach- oder Befehlsfelder können kein lokales positives Prädikat erfüllen. Das Befehlsprädikat verwendet `FETCH` (einschließlich `UID FETCH`) oder `APPEND`. AUTH-Fortsetzungen bleiben Steuerverkehr. Ein erfolgreiches `STARTTLS` beendet die Klartextinterpretation in beiden Richtungen."
+
+#: src/part3-distributed/hunt.md:521 src/appendices/command-reference.md:903
+msgid "Implicit TLS ports `465`, `993` and `995` are rejected. POP3, IMAP and `all` support packet forwarding only; event mode fails before startup. Local `--mailbox` and `--command` glob filters require `imap` or `all` and apply to completed IMAP messages. SMTP STARTTLS, POP3 STLS and IMAP STARTTLS ciphertext cannot satisfy plaintext content filters."
+msgstr "Die impliziten TLS-Ports `465`, `993` und `995` werden abgelehnt. POP3, IMAP und `all` unterstützen nur Paketweiterleitung; der Ereignismodus scheitert vor dem Start. Lokale Glob-Filter `--mailbox` und `--command` erfordern `imap` oder `all` und gelten für abgeschlossene IMAP-Nachrichten. SMTP-STARTTLS-, POP3-STLS- und IMAP-STARTTLS-Chiffretext kann keine Klartext-Inhaltsfilter erfüllen."
+
+#: src/part3-distributed/hunt.md:572
+msgid "**Email-specific flags**: `--protocol` (`smtp`, `pop3`, `imap` or `all`), `--smtp-port` (default `25,587`), `--pop3-port` (default `110`), `--imap-port` (default `143`), `--sender`, `--recipient`, `--subject`, `--keywords`, `--mailbox`, `--command`, `--capture-body`, `--max-body-size`. Mailbox/command filters require `imap` or `all`. Body previews require explicit capture enablement; keywords never enable capture implicitly. The hunter preview byte limit must be from `1` through `2147483647` (default `65536`); zero is rejected. Settings resolve CLI, exact `LIPPYCAT_HUNTER_EMAIL_*` environment variables, YAML `hunter.email`, then defaults."
+msgstr "**E-Mail-spezifische Flags**: `--protocol` (`smtp`, `pop3`, `imap` oder `all`), `--smtp-port` (Standard `25,587`), `--pop3-port` (Standard `110`), `--imap-port` (Standard `143`), `--sender`, `--recipient`, `--subject`, `--keywords`, `--mailbox`, `--command`, `--capture-body`, `--max-body-size`. Postfach-/Befehlsfilter erfordern `imap` oder `all`. Körpervorschauen erfordern eine explizite Aktivierung der Erfassung; Schlüsselwörter aktivieren sie niemals implizit. Die Bytegrenze für die Hunter-Vorschau muss zwischen `1` und `2147483647` liegen (Standard `65536`); null wird abgelehnt. Die Priorität ist CLI, exakte `LIPPYCAT_HUNTER_EMAIL_*`-Umgebungsvariablen, YAML `hunter.email`, dann Standardwerte."
+
+#: src/part5-advanced/performance.md:165
+msgid "Mail retention rejects incoming work at capacity without evicting other sessions or silently removing oldest packets. Overflow or integrity failure clears incomplete raw retention and reports known packet loss. Native pages are retired without reentering the assembler; a bounded failed-generation barrier still rejects old payload and the same opening SYN until teardown, a distinct opening SYN or the original idle deadline. Failed input cannot refresh that deadline. Live expiry uses the owned clock; replay uses capture-time high water, so backward timestamps and wall time cannot revive or prematurely expire replay state. Forwarding preserves original capture provenance and uses the current producer policy checks. Body previews require explicit capture enablement; sender, recipient and subject values are absent from default hunter diagnostics. Session/packet/byte/expiry/abort gauges and counters are owner-local; analysis notices and known queue losses remain separate from transport failure accounting. SMTP, POP3, IMAP and combined hunter packet modes share these bounded original-packet and selection owners; POP3, IMAP and combined event modes are unsupported."
+msgstr "Die Mail-Aufbewahrung lehnt bei ausgeschöpfter Kapazität neue Arbeit ab, ohne andere Sitzungen zu verdrängen oder stillschweigend die ältesten Pakete zu entfernen. Überlauf oder Integritätsverlust löschen unvollständig aufbewahrte Rohdaten und melden bekannte Paketverluste. Native Seiten werden freigegeben, ohne erneut in den Assembler einzutreten; eine begrenzte Sperre für die fehlgeschlagene Generation weist alte Nutzdaten und dasselbe eröffnende SYN weiterhin ab, bis die Verbindung abgebaut wird, ein anderes eröffnendes SYN eintrifft oder die ursprüngliche Leerlauffrist endet. Fehlgeschlagene Eingaben können diese Frist nicht verlängern. Der Ablauf bei Live-Erfassung verwendet die eigene Uhr; die Wiedergabe verwendet den höchsten bisherigen Erfassungszeitpunkt, sodass rückläufige Zeitstempel und die Wanduhr den Wiedergabezustand weder wiederbeleben noch vorzeitig ablaufen lassen können. Die Weiterleitung bewahrt die ursprüngliche Erfassungsherkunft und verwendet die aktuellen Richtlinienprüfungen des Produzenten. Inhaltsvorschauen erfordern eine ausdrücklich aktivierte Erfassung; Absender-, Empfänger- und Betreffwerte fehlen in den standardmäßigen Hunter-Diagnosen. Messwerte und Zähler für Sitzungen, Pakete, Bytes, Ablauf und Abbruch gehören zum jeweiligen Eigentümer; Analysehinweise und bekannte Warteschlangenverluste bleiben von der Bilanzierung von Transportfehlern getrennt. SMTP-, POP3-, IMAP- und kombinierte Hunter-Paketmodi teilen diese begrenzten Besitzer für Originalpakete und Auswahl; POP3-, IMAP- und kombinierte Ereignismodi werden nicht unterstützt."
+
+#: src/part5-advanced/performance.md:167
+msgid "SMTP reader factories and the hunter share bounded control state observed in native TCP delivery order, before parser workers run. A DATA completion requires a captured, correctly associated 354 reply before message content; rejected or unavailable approval cannot authorize a message. Dot transparency and folded headers affect decoded metadata while original bytes remain retained for integrity comparison. A successful STARTTLS reply ends plaintext parsing and hunter mail retention; later encrypted bytes cannot satisfy content filters. The same control rules govern general event SMTP reconstruction; completed-message SMTP event selection remains separate work. POP3 hunter packet mode classifies commands and replies in capture order, selects completed `RETR`/`TOP` messages, and ends plaintext interpretation after a successful `STLS` reply. IMAP hunter selection requires an unambiguous captured literal and tagged `OK`, with mailbox context from successful `SELECT`/`EXAMINE`. AUTH continuations remain control traffic; successful IMAP `STARTTLS` ends plaintext interpretation."
+msgstr "SMTP-Reader-Factories und der Hunter teilen sich begrenzten Steuerzustand, der in der nativen TCP-Übermittlungsreihenfolge erfasst wird, bevor Parser-Worker laufen. Ein DATA-Abschluss erfordert eine mitgeschnittene, korrekt zugeordnete 354-Antwort vor dem Nachrichteninhalt; abgelehnte oder nicht verfügbare Zustimmung kann keine Nachricht autorisieren. Punkttransparenz und gefaltete Header beeinflussen die dekodierten Metadaten, während die Originalbytes für den Integritätsvergleich erhalten bleiben. Eine erfolgreiche STARTTLS-Antwort beendet die Klartextanalyse und die E-Mail-Aufbewahrung des Hunters; spätere verschlüsselte Bytes können keine Inhaltsfilter erfüllen. Dieselben Steuerregeln gelten für die SMTP-Rekonstruktion im allgemeinen Ereignispfad; die Auswahl abgeschlossener SMTP-Nachrichten im Ereignispfad bleibt eine separate Aufgabe. Der POP3-Hunter-Paketmodus klassifiziert Befehle und Antworten in Erfassungsreihenfolge, wählt abgeschlossene `RETR`/`TOP`-Nachrichten aus und beendet die Klartextinterpretation nach einer erfolgreichen `STLS`-Antwort. Die IMAP-Hunter-Auswahl erfordert ein eindeutig zugeordnetes mitgeschnittenes Literal und getaggtes `OK`, mit Postfachkontext aus erfolgreichem `SELECT`/`EXAMINE`. AUTH-Fortsetzungen bleiben Steuerverkehr; erfolgreiches IMAP-`STARTTLS` beendet die Klartextinterpretation."
+
+#: src/appendices/command-reference.md:915
+msgid "Plaintext `smtp`, `pop3`, `imap` or `all`"
+msgstr "Klartext-`smtp`, `pop3`, `imap` oder `all`"
+
+#: src/appendices/command-reference.md:917
+msgid "`143`"
+msgstr "`143`"
+
+#: src/appendices/command-reference.md:917
+msgid "IMAP ports; requires `imap` or `all`"
+msgstr "IMAP-Ports; erfordert `imap` oder `all`"
+
+#: src/appendices/command-reference.md:918
+msgid "POP3 ports; requires `pop3` or `all`"
+msgstr "POP3-Ports; erfordert `pop3` oder `all`"
+
+#: src/appendices/command-reference.md:922
+msgid "IMAP mailbox glob patterns; requires `imap` or `all`"
+msgstr "Glob-Muster für IMAP-Postfächer; erfordert `imap` oder `all`"
+
+#: src/appendices/command-reference.md:923
+msgid "IMAP message-command glob patterns; requires `imap` or `all`"
+msgstr "Glob-Muster für IMAP-Nachrichtenbefehle; erfordert `imap` oder `all`"
+
+#: src/appendices/config-reference.md:653
+msgid "Plaintext SMTP ports; requires `\"smtp\"` or `\"all\"`."
+msgstr "Klartext-SMTP-Ports; erfordert `\"smtp\"` oder `\"all\"`."
+
+#: src/appendices/config-reference.md:654
+msgid "`\"143\"`"
+msgstr "`\"143\"`"
+
+#: src/appendices/config-reference.md:654
+msgid "Plaintext IMAP ports; requires `\"imap\"` or `\"all\"`."
+msgstr "Klartext-IMAP-Ports; erfordert `\"imap\"` oder `\"all\"`."
+
+#: src/appendices/config-reference.md:655
+msgid "Plaintext POP3 ports; requires `\"pop3\"` or `\"all\"`."
+msgstr "Klartext-POP3-Ports; erfordert `\"pop3\"` oder `\"all\"`."
+
+#: src/appendices/config-reference.md:656
+msgid "Plaintext `\"smtp\"`, `\"pop3\"`, `\"imap\"` or `\"all\"` packet mode."
+msgstr "Klartext-Paketmodus `\"smtp\"`, `\"pop3\"`, `\"imap\"` oder `\"all\"`."
+
+#: src/appendices/config-reference.md:662
+msgid "Local IMAP mailbox glob patterns; requires `\"imap\"` or `\"all\"`."
+msgstr "Lokale Glob-Muster für IMAP-Postfächer; erfordert `\"imap\"` oder `\"all\"`."
+
+#: src/appendices/config-reference.md:663
+msgid "Local IMAP message-command glob patterns; requires `\"imap\"` or `\"all\"`."
+msgstr "Lokale Glob-Muster für IMAP-Nachrichtenbefehle; erfordert `\"imap\"` oder `\"all\"`."
+
+#: src/appendices/config-reference.md:666
+msgid "Hunter email settings resolve CLI, exact `LIPPYCAT_HUNTER_EMAIL_*` environment variables, YAML, then defaults. Port settings use `LIPPYCAT_HUNTER_EMAIL_SMTP_PORTS`, `LIPPYCAT_HUNTER_EMAIL_POP3_PORTS` and `LIPPYCAT_HUNTER_EMAIL_IMAP_PORTS`; the protocol setting uses `LIPPYCAT_HUNTER_EMAIL_PROTOCOL`. Explicit empty/invalid ports, duplicate or overlapping server ports, and implicit TLS ports `465`, `993`, `995` fail startup. Port options for inactive protocols are rejected. Mailbox/command settings require `imap` or `all`; POP3, IMAP and combined event modes are unsupported. Body capture remains opt-in; `max_body_size` must be a positive decimal integer representable by the email metadata format. These hunter restrictions do not change `sniff email` or `tap email` mode selection."
+msgstr "Die E-Mail-Einstellungen des Hunters werden aus CLI, exakten `LIPPYCAT_HUNTER_EMAIL_*`-Umgebungsvariablen, YAML und danach Standardwerten aufgelöst. Porteinstellungen verwenden `LIPPYCAT_HUNTER_EMAIL_SMTP_PORTS`, `LIPPYCAT_HUNTER_EMAIL_POP3_PORTS` und `LIPPYCAT_HUNTER_EMAIL_IMAP_PORTS`; die Protokolleinstellung verwendet `LIPPYCAT_HUNTER_EMAIL_PROTOCOL`. Explizit leere/ungültige Ports, doppelte oder überlappende Serverports und die impliziten TLS-Ports `465`, `993`, `995` lassen den Start scheitern. Portoptionen für inaktive Protokolle werden abgelehnt. Postfach-/Befehlseinstellungen erfordern `imap` oder `all`; POP3-, IMAP- und kombinierte Ereignismodi werden nicht unterstützt. Die Körpererfassung bleibt optional; `max_body_size` muss eine positive Dezimalzahl sein, die im E-Mail-Metadatenformat darstellbar ist. Diese Hunter-Einschränkungen ändern die Modusauswahl von `sniff email` oder `tap email` nicht."

@@ -1527,8 +1527,8 @@ func captureFromPreparedReader(ctx context.Context, iface pcaptypes.PcapInterfac
 	}
 	var lastOfflineSweep time.Time
 
-	// Note: defragmenter is shared across all interfaces to correctly reassemble
-	// IP fragments that may arrive on different interfaces (e.g., due to port mirror splits)
+	// Fragment owners share admission limits; exact physical namespaces prevent
+	// fragments from unrelated interfaces or encapsulations from combining.
 
 	statsCtx, stopStats := context.WithCancel(ctx)
 	statsTicker := time.NewTicker(time.Second)
@@ -1706,11 +1706,15 @@ func captureFromPreparedReader(ctx context.Context, iface pcaptypes.PcapInterfac
 					// Feed fragment to defragmenter
 					var reassembledIP *layers.IPv4
 					var err error
-					if offlineInput {
-						reassembledIP, err = defragmenter.DefragIPv4WithTimestamp(ip4, packet.Metadata().Timestamp)
-					} else {
-						reassembledIP, err = defragmenter.DefragIPv4(ip4)
+					namespace, namespaceErr := fragmentNamespace(packet, ip4, iface.Name())
+					if namespaceErr != nil {
+						return namespaceErr
 					}
+					fragmentAt := time.Now()
+					if offlineInput {
+						fragmentAt = packet.Metadata().Timestamp
+					}
+					reassembledIP, err = defragmenter.DefragIPv4ScopedWithTimestamp(ip4, fragmentAt, namespace)
 					if err != nil {
 						logger.Debug("IPv4 defragmentation error",
 							"error", err,
@@ -1750,11 +1754,15 @@ func captureFromPreparedReader(ctx context.Context, iface pcaptypes.PcapInterfac
 
 						var reassembledIP6 *layers.IPv6
 						var err error
-						if offlineInput {
-							reassembledIP6, err = v6defragmenter.DefragIPv6WithTimestamp(ip6, frag, packet.Metadata().Timestamp)
-						} else {
-							reassembledIP6, err = v6defragmenter.DefragIPv6(ip6, frag)
+						namespace, namespaceErr := fragmentNamespace(packet, ip6, iface.Name())
+						if namespaceErr != nil {
+							return namespaceErr
 						}
+						fragmentAt := time.Now()
+						if offlineInput {
+							fragmentAt = packet.Metadata().Timestamp
+						}
+						reassembledIP6, err = v6defragmenter.DefragIPv6ScopedWithTimestamp(ip6, frag, fragmentAt, namespace)
 						if err != nil {
 							logger.Debug("IPv6 defragmentation error",
 								"error", err,

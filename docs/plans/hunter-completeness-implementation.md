@@ -869,9 +869,9 @@ Primary modules: [hunter protocol setup](../../cmd/hunt),
 ### SMTP, IMAP and POP3
 
 - [x] Wire plaintext SMTP and POP3 hunter packet modes to bounded native analyzers and completed-message remote field selection; reject unavailable modes and output profiles before startup.
-- [ ] Complete IMAP and combined `all` hunter modes with bounded native analysis and remote field extraction; keep them explicitly refused until usable.
-- [x] Reject unsupported hunter IMAP/POP3/all modes and inactive mail options before startup side effects; default to plaintext SMTP on ports 25/587 and resolve its CLI/environment/YAML settings strictly.
-- [ ] Implement bidirectional SMTP transaction state: successful DATA response, dot unstuffing, folded headers, MAIL/RSET envelope reset, transaction correlation and STARTTLS opacity.
+- [x] Complete IMAP and combined `all` hunter packet modes with bounded native analysis and remote field extraction; reject unsupported framing and output profiles explicitly.
+- [x] Reject unsupported hunter mail output profiles, implicit TLS ports and inactive mail options before startup side effects; default to plaintext SMTP on ports 25/587 and resolve CLI/environment/YAML settings strictly.
+- [x] Implement bidirectional SMTP transaction state: successful DATA response, dot unstuffing, folded headers, MAIL/RSET envelope reset, transaction correlation and STARTTLS opacity.
 - [x] Share bounded, capture-ordered SMTP control state across directional reader factories and scoped hunter generations; require captured DATA approval, decode dot transparency/folded headers and stop plaintext interpretation after successful STARTTLS.
 - [x] Apply the shared control rules to general event SMTP reconstruction with nonblocking approval queries, retained authorizing replies, conservative reply provenance, role validation and a shared raw-framing/control budget; qualify raw processor, local-source and hunter event transport paths.
 - [x] Select completed hunter SMTP envelopes and unfolded subjects using bounded capture-time predicate lifetimes; retain packet-local IP provenance, local-filter conjunction and admission/seal revalidation without reviving withdrawn rules.
@@ -900,7 +900,7 @@ Primary modules: [hunter protocol setup](../../cmd/hunt),
 - [x] Reserve and independently clone attached RADIUS observation backing before SMTP admission callbacks; carry all descriptor, array and text charges through cancellation and detached legacy/graph leases until release.
 - [x] Qualify native shared-original attribution at real LI manager task lookup using explicit synthetic mappings, preserving common-only task claims and leaving unsupported SMTP delivery and signed authority qualification explicit.
 - [x] Serialize packet batch detachment through final selection release and custody admission so concurrent timer/parser flushes preserve original order; keep release outside the batching mutex and prove ordering at blocked-release barriers for sink and queue outputs.
-- [ ] Support indivisible raw packets contributing to multiple SMTP transactions without leaking later bytes, losing contributor evidence or reviving selection after a policy change.
+- [x] Support indivisible raw packets contributing to multiple SMTP transactions without leaking later bytes, losing contributor evidence or reviving selection after a policy change.
 - [x] Enforce the SMTP preview byte bound after UTF-8 sanitization, preserve original bytes and body accounting, and remove legacy packet diagnostic address values.
 - [x] Preserve empty SMTP body lines within the encoded preview bound, reset each transaction and qualify actual body-keyword selection against the retained preview.
 - [x] Detach local email filter pattern arrays at construction so caller configuration edits cannot change installed selection without explicit replacement.
@@ -11393,3 +11393,98 @@ unavailable without the CUDA toolchain. All three manual editions build and
 preserve their shared code, links and heading contracts; the installed Gettext
 helper reports its existing mdBook version mismatch warning. No dependencies,
 wire signatures or durable-store formats change in this increment.
+
+### IMAP and combined hunter packet-mode compatibility decision
+
+The default protocol remains SMTP on `25,587`. POP3 retains plaintext port
+`110`; IMAP adds plaintext port `143`, with explicit custom plaintext ports
+allowed. Implicit TLS ports `465`, `993` and `995` remain refused. Combined
+`all` mode routes disjoint configured server ports through one mail processor,
+original-ownership graph, reassembler and aggregate session/byte allowance.
+Ambiguous port assignments fail preflight rather than guessing a protocol.
+
+IMAP and combined modes support packet forwarding only; event mode remains
+explicitly refused without an implemented event contract. Message selectors use
+complete, unambiguous captured FETCH or APPEND literals after matching tagged
+`OK`; negative, incomplete and ambiguous replies cannot supply those fields.
+Command and mailbox predicates require captured state, and successful STARTTLS
+ends plaintext interpretation. No authorization, expiry, durable-store or event
+schema contract changes are authorized by enabling these modes.
+
+### Native live physical-state isolation
+
+Native IPv4 and IPv6 capture now key fragment retention by supplied physical
+source and a checked encapsulation prefix ending at the fragmented IP header.
+An inner VXLAN header visible only in the first outer fragment cannot split its
+siblings. Actual interface names supply missing physical interface facts;
+producer, session, epoch and index identities are never fabricated. Unavailable
+required encapsulation is refused before admission. IPv6 namespaces share the
+existing datagram map, clock and aggregate pool rather than creating owners per
+scope. Matching contexts complete normally and terminal cleanup releases the
+same shared reservations.
+
+Native hunter and tap TCP assembly also preserve physical source identity and
+the independently checked full analysis-packet prefix. Supplied known-empty
+encapsulation cannot hide an actual VLAN or owned tunnel. Physical interface
+separation remains effective when interfaces share a logical observation domain.
+Supplied original IP version and known-zero interface indices remain intact;
+private derivation does not mutate source stamps. Existing file namespace bytes
+and genuinely unavailable legacy identity retain their compatibility behavior.
+Logical call/media domain policy remains separate from byte-stream identity.
+
+Application-filter detection uses the same physical separation within its one
+detector's existing flow, cache and SIP-pair allowances. Private cache keys do
+not alter public tuple FlowIDs or introduce per-source budgets. This advances
+the common-scope requirement; complete propagation through every correlation
+and output boundary remains open.
+
+### Native mail completion and qualification
+
+IMAP and combined `all` packet modes now use the one native mail processor and
+its bounded ownership graph, workers, capture clock and selection reservations.
+FETCH extraction requires one positive 32-bit message number, or a UID whose
+exact value is captured before the response literal. Supported standalone
+full-message/header sections must match the request; sets, ranges, partial
+sections, unsolicited data, competing commands and extra attributes cannot
+supply message fields. Literal lengths are checked before retention, and
+matching closing syntax and tagged `OK` precede publication. APPEND requires its
+captured continuation when synchronizing. Early rejection retires parser
+ownership safely while discarding an already-started literal tail. Successful
+STARTTLS makes both directions opaque at the captured boundary.
+
+Captured SELECT/EXAMINE and supported APPEND mailbox arguments supply local
+mailbox predicates; pending, failed or ambiguous selection clears old context.
+The local command predicate applies only to completed IMAP FETCH/APPEND, even
+in combined mode. Missing fields cannot match wildcard predicates. Protocol
+labels belong to each native generation rather than a shared handler, including
+independent packet selection without message fields.
+
+SMTP and POP3 transparency now remove the first dot from every nonterminating
+dot-leading line while preserving original bytes. SMTP event reconstruction
+recognizes the original terminator before unstuffing, so a literal dot line
+cannot prematurely complete DATA. Actual producer tests retain whole shared
+originals and common-only selection evidence. Existing native SMTP transaction,
+reset, STARTTLS, shared-original and policy-revalidation coverage justifies
+checking off those two previously open parent tasks; broader signed delivery,
+resource and event-path qualification remains open.
+
+IMAP tests exercise captured completion, negative and premature replies,
+continuations, quoted/invalid mailbox arguments, exact sequence/UID attribution,
+selector removal/re-addition, shared session/worker limits, checked literal
+overflow and terminal release. Reliable file tests cover EOF, incomplete input,
+corrupt-input accepted prefixes and separate owners across two passes. Combined
+mode tests run completed SMTP, POP3 and IMAP messages through the same processor.
+The matching operator content is translated into German and Catalan and checked
+in every rendered manual edition. Checklist accounting is now 217 checked and
+113 open; the remaining common-scope and full packet/event qualification rows
+remain open.
+
+Final integrated ordinary and LI race suites pass for capture, detector, native
+mail, hunter, event analysis, processor and hunter/tap commands. Required
+`make test`, `make build-matrix` and `make verify-no-li` pass with the existing
+unrelated-schema overlay selected explicitly through the make command line.
+All supported ordinary and LI partitions compile and vet; CUDA link checks are
+skipped because the CUDA toolchain is unavailable. `make manual-check manual`
+passes, and rendered review covers all affected chapters in English, German
+and Catalan. No dependencies, public event schemas, signed-wire contracts or
+durable-store formats change in this increment.

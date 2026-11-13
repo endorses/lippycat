@@ -60,12 +60,12 @@ func (s *LocalSource) SetNativePacketProcessor(owner NativePacketProcessor) erro
 	return nil
 }
 
-// Native reconstruction represents ordinary generic, TLS, DNS, or HTTP selection.
+// Native reconstruction represents ordinary generic, TLS, DNS, HTTP, or email selection.
 // Other selectors must retain their own independent admission paths rather than
 // being silently bypassed by a completed-message permission.
 func (s *LocalSource) validateNativePacketProcessorLocked() error {
-	if s.config.ProtocolMode != "" && s.config.ProtocolMode != "generic" && s.config.ProtocolMode != "tls" && s.config.ProtocolMode != "dns" && s.config.ProtocolMode != "http" {
-		return errors.New("native packet processing requires generic, TLS, DNS, or HTTP source mode")
+	if s.config.ProtocolMode != "" && s.config.ProtocolMode != "generic" && s.config.ProtocolMode != "tls" && s.config.ProtocolMode != "dns" && s.config.ProtocolMode != "http" && s.config.ProtocolMode != "email" {
+		return errors.New("native packet processing requires generic, TLS, DNS, HTTP, or email source mode")
 	}
 	if s.tcpAssembler != nil || s.tcpInjectionChan != nil || s.learnedRuntime != nil || s.remoteMediaResolver != nil || s.config.RADIUSMatcher != nil || s.voipProcessor != nil || s.dnsProcessor != nil || s.voipPolicies != (capturepolicy.CapturePolicies{}) {
 		return errors.New("native packet processing cannot bypass another local protocol or capture-policy selector")

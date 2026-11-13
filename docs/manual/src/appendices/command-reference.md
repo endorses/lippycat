@@ -716,7 +716,7 @@ Inherits all `lc tap` flags, plus:
 
 ### `lc tap email` {#lc-tap-email}
 
-Email-specific standalone capture.
+Native plaintext SMTP, POP3 and IMAP standalone packet capture; `all` is the default. Ports default to SMTP `25,587`, IMAP `143` and POP3 `110`. Implicit TLS ports `465`, `993` and `995` are rejected; successful STARTTLS/STLS ends plaintext content interpretation.
 
 <!-- i18n:skip -->
 
@@ -724,7 +724,7 @@ Email-specific standalone capture.
 lc tap email [flags]
 ```
 
-Inherits all `lc tap` flags, plus the same email filtering flags as `lc sniff email`: protocol and port flags, address/sender/recipient/subject filters, pattern file flags, `--mailbox`, `--command`, `--capture-body`, `--max-body-size`, and `--keywords-file`.
+Inherits all `lc tap` flags, plus protocol and port flags, completed address/sender/recipient/subject filters, pattern file flags, `--mailbox`, `--command`, `--capture-body`, `--max-body-size`, and `--keywords-file`. Mailbox and command filters require `imap` or `all` and select completed IMAP `FETCH`/`APPEND` messages; POP3 command filtering is unsupported. Native body previews are opt-in for every protocol, with a `65536`-byte default (`0` selects that default). SMTP and `all` additionally enforce the existing 1 MiB canonical preview envelope. Canonical email events and file analysis remain SMTP-only. See [tap email](../part3-distributed/tap.md#email-tap-email) for original-packet selection, replay, preview bounds and configuration.
 
 ---
 

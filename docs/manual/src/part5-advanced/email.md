@@ -85,7 +85,7 @@ To filter by recipient specifically:
 sudo lc sniff email -i eth0 --recipient bob@example.com
 ```
 
-Body preview capture is opt-in and requires `--protocol smtp` or `--protocol pop3`; enabling it with `imap` or `all` is rejected before capture. `email.capture_body` requires a boolean, and `email.max_body_size` accepts integers from `0` through `2147483647`; `0` retains the local `65536`-byte default. Explicit flags override configuration-file values. Negative, fractional and malformed selected values fail startup.
+For `sniff email`, body preview capture is opt-in and requires `--protocol smtp` or `--protocol pop3`; enabling it with `imap` or `all` is rejected before capture. `email.capture_body` requires a boolean, and `email.max_body_size` accepts integers from `0` through `2147483647`; `0` retains the local `65536`-byte default. Explicit flags override configuration-file values. Negative, fractional and malformed selected values fail startup.
 
 Native SMTP and POP3 previews are bounded by their UTF-8 encoded byte length after sanitization, preserve empty lines, and reset preview content, truncation and size accounting for each message. A preview never ends inside a UTF-8 character. Keyword matching can use only captured preview content within that limit; keywords never enable body capture implicitly.
 
@@ -93,7 +93,9 @@ Routine email startup diagnostics summarize content filters without logging send
 
 ## Email Metadata Fields {#email-metadata-fields}
 
-Native hunter SMTP reader queues, copied chunks and retained sequence-range arrays reserve the existing content, session and aggregate byte allowances before allocation. A blocked pipe write or a parser checkpoint that retains part of a chunk keeps its backing charged until the last reference is released. Even the fixed queue cost can refuse admission under a small budget; the first abort remains visible. Native POP3 and IMAP retain pending semantic evidence after an independently IP-selected original is published, until all pending metadata dependencies release it. Evidence outside unambiguous TCP serial ordering aborts the affected generation. These guarantees do not account for every allocation in every parser.
+Native hunter and tap SMTP reader queues, copied chunks and retained sequence-range arrays reserve the existing content, session and aggregate byte allowances before allocation. A blocked pipe write or a parser checkpoint that retains part of a chunk keeps its backing charged until the last reference is released. Even the fixed queue cost can refuse admission under a small budget; the first abort remains visible. Native POP3 and IMAP retain pending semantic evidence after an independently IP-selected original is published, until all pending metadata dependencies release it. Evidence outside unambiguous TCP serial ordering aborts the affected generation. These guarantees do not account for every allocation in every parser.
+
+Dedicated `tap email` uses the native SMTP/POP3/IMAP packet-selection path, with completed local fields and opt-in bounded previews in every protocol mode. Its `tap.email.*` settings are separate from local sniff settings. Whole originals retain their capture order and current selecting authority across asynchronous completion; EOF drains pending work and each replay pass starts fresh. Canonical email events and file analysis remain SMTP-only. See [tap email](../part3-distributed/tap.md#email-tap-email) for plaintext defaults, supported IMAP literals and commands, and mode-specific preview bounds. These tap capabilities do not change sniff or watch behavior.
 
 | Field            | Description                    | JSON Path                    |
 | ---------------- | ------------------------------ | ---------------------------- |

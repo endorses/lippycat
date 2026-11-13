@@ -58,7 +58,7 @@ func newTapRuntime(config processor.Config, effectiveBPF string, protocol protoc
 	if hooks.ConfigureGPU != nil {
 		gpuConfig = hooks.ConfigureGPU(gpuConfig)
 	}
-	if protocol.Name == "email" {
+	if protocol.Name == "email" && config.SMTPAnalysis == nil {
 		if err := applyTapEmailBody(&config); err != nil {
 			return nil, err
 		}

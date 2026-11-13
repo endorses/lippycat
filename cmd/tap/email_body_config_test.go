@@ -20,7 +20,7 @@ import (
 func TestTapEmailBodyRejectsBeforeDebugStoresAndUnsupportedModes(t *testing.T) {
 	previous, flags := *viper.GetViper(), emailBodyFlags
 	t.Cleanup(func() { *viper.GetViper() = previous; emailBodyFlags = flags })
-	for _, yaml := range []string{"capture_body: 1", "capture_body: null", "max_body_size: -1", "max_body_size: 1.5", "capture_body: true\n    protocol: imap", "capture_body: true\n    protocol: pop3", "capture_body: true\n    protocol: all"} {
+	for _, yaml := range []string{"capture_body: 1", "capture_body: null", "max_body_size: -1", "max_body_size: 1.5"} {
 		viper.Reset()
 		emailBodyFlags = pflag.NewFlagSet("body", pflag.ContinueOnError)
 		viper.SetConfigType("yaml")

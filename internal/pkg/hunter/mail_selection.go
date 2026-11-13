@@ -1,4 +1,4 @@
-//go:build hunter || all
+//go:build hunter || tap || all
 
 package hunter
 
@@ -14,9 +14,34 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/email"
 	"github.com/endorses/lippycat/internal/pkg/filtering"
+	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/types"
 	"github.com/endorses/lippycat/internal/pkg/voip/capturepolicy"
 )
+
+// MailPacketPublisher admits an original and reevaluates its guard at admission
+// and final sealing. It invokes release exactly once on acceptance or refusal.
+type MailPacketPublisher func(capture.PacketInfo, *data.PacketMetadata, func(*pipeline.PacketEnvelope) bool, func()) error
+
+// MailPacketSelectionProvider retains captured predicate lifetimes for native
+// completed-message selection. The native processor owns local content filters.
+type MailPacketSelectionProvider struct {
+	filter  *ApplicationFilter
+	publish MailPacketPublisher
+	report  func(string, uint64)
+}
+
+// NewMailPacketSelectionProvider borrows the matcher and publisher for one run.
+// Join native workers and pending publications before closing either owner.
+func NewMailPacketSelectionProvider(af *ApplicationFilter, publish MailPacketPublisher, report func(string, uint64)) *MailPacketSelectionProvider {
+	return &MailPacketSelectionProvider{filter: af, publish: publish, report: report}
+}
+
+func (p *MailPacketSelectionProvider) RecordEmailLoss(reason string, originals uint64) {
+	if p.report != nil {
+		p.report(reason, originals)
+	}
+}
 
 var errMailSelectionLimit = errors.New("mail selection exceeds supplied metadata limit")
 var errMailSelectionScope = errors.New("mail selection belongs to another matcher or input")
@@ -65,8 +90,8 @@ func chargeMailSelection(total *int, limit int, amounts ...int) bool {
 // MailSnapshotSelectionBudget computes the owned snapshot representation without
 // allocation. SnapshotMailSelection checks the same bound again under the policy
 // lock; a policy change cannot allocate beyond the reservation it was offered.
-func (h *Hunter) MailSnapshotSelectionBudget(info capture.PacketInfo, limit int) (int, error) {
-	af := h.applicationFilter
+func (p *MailPacketSelectionProvider) MailSnapshotSelectionBudget(info capture.PacketInfo, limit int) (int, error) {
+	af := p.filter
 	if af == nil || info.Packet == nil {
 		return 0, errMailSelectionScope
 	}
@@ -114,8 +139,8 @@ func (af *ApplicationFilter) mailSnapshotSelectionBudgetLocked(info capture.Pack
 	return total, candidateCount, directCount, nil
 }
 
-func (h *Hunter) SnapshotMailSelection(info capture.PacketInfo, limit int) (email.MailSelectionSnapshot, error) {
-	af := h.applicationFilter
+func (p *MailPacketSelectionProvider) SnapshotMailSelection(info capture.PacketInfo, limit int) (email.MailSelectionSnapshot, error) {
+	af := p.filter
 	if af == nil || info.Packet == nil {
 		return nil, errMailSelectionScope
 	}
@@ -208,24 +233,28 @@ func mailCandidateMatches(c mailSelectionCandidate, m *types.EmailMetadata) bool
 	return false
 }
 
-func (h *Hunter) SelectMailContribution(snapshot, common email.MailSelectionSnapshot, completed *types.EmailMetadata) (email.MailSelectedContribution, error) {
-	return h.SelectMailOriginalOwners(snapshot, []email.MailOwnerSelection{{Common: common, Metadata: completed}}, int(^uint(0)>>1))
+func (p *MailPacketSelectionProvider) SelectMailContribution(snapshot, common email.MailSelectionSnapshot, completed *types.EmailMetadata) (email.MailSelectedContribution, error) {
+	return p.SelectMailOriginalOwners(snapshot, []email.MailOwnerSelection{{Common: common, Metadata: completed}}, int(^uint(0)>>1))
 }
 
-var _ email.MailSelectionProvider = (*Hunter)(nil)
+var _ email.MailSelectionProvider = (*MailPacketSelectionProvider)(nil)
 
-func (h *Hunter) SelectMailOriginal(snapshot email.MailSelectionSnapshot) (email.MailSelectedContribution, error) {
-	return h.SelectMailOriginalOwners(snapshot, nil, int(^uint(0)>>1))
+func (p *MailPacketSelectionProvider) SelectMailOriginal(snapshot email.MailSelectionSnapshot) (email.MailSelectedContribution, error) {
+	return p.SelectMailOriginalOwners(snapshot, nil, int(^uint(0)>>1))
 }
 
-var _ email.MailOriginalSelectionProvider = (*Hunter)(nil)
+var _ email.MailOriginalSelectionProvider = (*MailPacketSelectionProvider)(nil)
 
 // The charge describes owned logical evidence: map headers, entries and their
 // owned ID text, the owner slice and forwarding closure. Go allocator overhead
 // is deliberately not represented as physical-memory accounting.
 const mailProofMapBytes = int(unsafe.Sizeof(capturepolicy.FilterSelectionProof{}))
 const mailProofEntryBytes = int(unsafe.Sizeof(mailSelectionIdentity{}))
-const mailGroupedSelectionBytes = int(unsafe.Sizeof(mailPacketSelection{})) + int(unsafe.Sizeof((*Hunter)(nil))) + int(unsafe.Sizeof(email.MailSelectedContribution{})) + int(unsafe.Sizeof((func(capture.PacketInfo, *data.PacketMetadata, func() bool, func()) error)(nil)))
+
+// Hunter compatibility wrappers may create a provider and publisher capture for
+// this retained proof. Charge those fixed descriptors conservatively even when
+// tap supplies a run-owned provider; never retain them outside the proof budget.
+const mailGroupedSelectionBytes = int(unsafe.Sizeof(MailPacketSelectionProvider{})) + int(unsafe.Sizeof((*ApplicationFilter)(nil))) + int(unsafe.Sizeof(mailPacketSelection{})) + int(unsafe.Sizeof((*MailPacketSelectionProvider)(nil))) + int(unsafe.Sizeof(email.MailSelectedContribution{})) + int(unsafe.Sizeof((func(capture.PacketInfo, *data.PacketMetadata, func() bool, func()) error)(nil)))
 
 // mailGroupedBaseBudget charges the shared retained representation and both
 // the map-valued owner slice elements and their logical map headers.
@@ -244,9 +273,9 @@ func mailGroupedBaseBudget(ownerCount, limit int) (int, error) {
 // than mutable match results. Every inherited proof is a subset of this packet's
 // candidates, irrespective of the common owner snapshots or subsequent policy
 // withdrawals. No metadata adapter, map, slice or closure is allocated here.
-func (h *Hunter) MailOriginalOwnersBudget(snapshot email.MailSelectionSnapshot, ownerCount int) (int, error) {
+func (p *MailPacketSelectionProvider) MailOriginalOwnersBudget(snapshot email.MailSelectionSnapshot, ownerCount int) (int, error) {
 	packet, ok := snapshot.(*mailSelectionSnapshot)
-	if !ok || packet == nil || packet.owner == nil || packet.owner != h.applicationFilter {
+	if !ok || packet == nil || packet.owner == nil || packet.owner != p.filter {
 		return 0, errMailSelectionScope
 	}
 	af := packet.owner
@@ -280,11 +309,11 @@ func (h *Hunter) MailOriginalOwnersBudget(snapshot email.MailSelectionSnapshot, 
 	return total, nil
 }
 
-var _ email.MailGroupedSelectionBudgetProvider = (*Hunter)(nil)
+var _ email.MailGroupedSelectionBudgetProvider = (*MailPacketSelectionProvider)(nil)
 
-func (h *Hunter) SelectMailOriginalOwners(snapshot email.MailSelectionSnapshot, owners []email.MailOwnerSelection, limit int) (email.MailSelectedContribution, error) {
+func (p *MailPacketSelectionProvider) SelectMailOriginalOwners(snapshot email.MailSelectionSnapshot, owners []email.MailOwnerSelection, limit int) (email.MailSelectedContribution, error) {
 	packet, ok := snapshot.(*mailSelectionSnapshot)
-	if !ok || packet == nil || packet.owner == nil || packet.owner != h.applicationFilter {
+	if !ok || packet == nil || packet.owner == nil || packet.owner != p.filter {
 		return email.MailSelectedContribution{}, errMailSelectionScope
 	}
 	for _, owner := range owners {
@@ -357,14 +386,14 @@ func (h *Hunter) SelectMailOriginalOwners(snapshot email.MailSelectionSnapshot, 
 		selection.owners[index] = proof
 	}
 	retained := func(info capture.PacketInfo, metadata *data.PacketMetadata, localGuard func() bool, release func()) error {
-		return h.forwardSelectedEmailPacket(info, metadata, selection, localGuard, release)
+		return p.forwardSelectedEmailPacket(info, metadata, selection, localGuard, release)
 	}
 	return email.MailSelectedContribution{Bytes: total, ForwardRetained: retained, Forward: func(info capture.PacketInfo, metadata *data.PacketMetadata, localGuard func() bool) error {
 		return retained(info, metadata, localGuard, nil)
 	}}, nil
 }
 
-var _ email.MailGroupedSelectionProvider = (*Hunter)(nil)
+var _ email.MailGroupedSelectionProvider = (*MailPacketSelectionProvider)(nil)
 
 func (s *mailSelectionSnapshot) IndependentSnapshotSize() int {
 	if s == nil {

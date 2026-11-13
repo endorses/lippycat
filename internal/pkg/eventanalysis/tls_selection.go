@@ -84,8 +84,13 @@ func (s *applicationStream) emitTLS(mark reassemblyMark, metadata *data.TLSMetad
 	s.emitCompletedApplication(mark.ctx, mark.ci, &data.PacketMetadata{Tls: metadata}, nil, nil, true)
 }
 
-func (r *Runtime) transportOnlyProfile() bool { return r.cfg.DNS != nil || r.cfg.TLS != nil }
+func (r *Runtime) transportOnlyProfile() bool {
+	return r.cfg.DNS != nil || r.cfg.TLS != nil || r.cfg.SMTP != nil
+}
 func (r *Runtime) profileProtocolHint() string {
+	if r.cfg.SMTP != nil {
+		return "smtp"
+	}
 	if r.cfg.TLS != nil {
 		return "tls"
 	}

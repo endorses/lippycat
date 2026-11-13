@@ -93,7 +93,9 @@ type Config struct {
 	// HTTPAnalysis is an optional completed-message profile for local HTTP
 	// capture. New owns its configuration and port array. A supplied Selector
 	// must remain immutable for this processor's lifetime.
-	HTTPAnalysis                       *eventanalysis.HTTPConfig
+	HTTPAnalysis *eventanalysis.HTTPConfig
+	// SMTPAnalysis supplies immutable plaintext roles and completed-message selection.
+	SMTPAnalysis                       *eventanalysis.SMTPConfig
 	ListenAddr                         string
 	ProcessorID                        string
 	UpstreamAddr                       string
@@ -375,6 +377,14 @@ func New(config Config) (_ *Processor, constructorErr error) {
 	config.HTTPAnalysis, httpErr = normalizeHTTPAnalysis(config.HTTPAnalysis)
 	if httpErr != nil {
 		return nil, httpErr
+	}
+	var smtpErr error
+	config.SMTPAnalysis, smtpErr = normalizeSMTPAnalysis(config.SMTPAnalysis)
+	if smtpErr != nil {
+		return nil, smtpErr
+	}
+	if config.SMTPAnalysis != nil && config.HTTPAnalysis != nil {
+		return nil, fmt.Errorf("HTTP and SMTP analysis profiles are mutually exclusive")
 	}
 	if config.LogConfig != nil && config.LogConfig.EmailBodyPreviewMaxBytes < 0 {
 		return nil, fmt.Errorf("email body preview limit must be non-negative")

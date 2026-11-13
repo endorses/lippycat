@@ -154,8 +154,8 @@ func TestTapProtocolCLIContracts(t *testing.T) {
 		},
 		"email": {
 			cmd: emailTapCmd, short: "Standalone email capture with full processor capabilities",
-			helpHash: "97d4beb1594fa02d328e3f54193775b83f3d5c823750f881aabaf636aa07e6da",
-			flags:    tapFlagDefaults("address", "", "addresses-file", "", "capture-body", "false", "command", "", "imap-port", "143,993", "keywords-file", "", "mailbox", "", "max-body-size", "65536", "pop3-port", "110,995", "protocol", "all", "recipient", "", "recipients-file", "", "sender", "", "senders-file", "", "smtp-port", "25,587,465", "subject", "", "subjects-file", ""),
+			helpHash: "33efa22b0adedfcd63b0757117fab8d86dc81f4c0f45806b05bf6c34d1e57325",
+			flags:    tapFlagDefaults("address", "", "addresses-file", "", "capture-body", "false", "command", "", "imap-port", "143", "keywords-file", "", "mailbox", "", "max-body-size", "65536", "pop3-port", "110", "protocol", "all", "recipient", "", "recipients-file", "", "sender", "", "senders-file", "", "smtp-port", "25,587", "subject", "", "subjects-file", ""),
 			bindings: tapBindings("address", "tap.email.address_pattern", "addresses-file", "tap.email.addresses_file", "capture-body", "tap.email.capture_body", "command", "tap.email.command_pattern", "imap-port", "tap.email.imap_ports", "keywords-file", "tap.email.keywords_file", "mailbox", "tap.email.mailbox_pattern", "max-body-size", "tap.email.max_body_size", "pop3-port", "tap.email.pop3_ports", "protocol", "tap.email.protocol", "recipient", "tap.email.recipient_pattern", "recipients-file", "tap.email.recipients_file", "sender", "tap.email.sender_pattern", "senders-file", "tap.email.senders_file", "smtp-port", "tap.email.smtp_ports", "subject", "tap.email.subject_pattern", "subjects-file", "tap.email.subjects_file"),
 		},
 		"voip": {
@@ -173,7 +173,7 @@ func TestTapProtocolCLIContracts(t *testing.T) {
 			"dns":   "dd1ade5ef7ba0322bdbf930c93f50336928290655e5990597cfd8c5c1d30c01c",
 			"http":  "5b5a2d5e7014da1f4341a39c9f5b8f49be37fa7865dac6897b21c98fdfc39753",
 			"tls":   "4416f855cfd2413eecbd76c8f441c17ea1ff01d0dd05c41f1c3b8f7c31da722f",
-			"email": "7f66700dae0ffdc73f63a48858e7a232a10c67f6ef57516b26ca1ae7b71354aa",
+			"email": "771fe29419c4739182918d1b0beb0bd328fc0f18c9ea076be0c5861319513d0b",
 			"voip":  "1e3048a4aed5c14ef6b05cacc66c76c901f89b6359701c30870204e380db0ad0",
 		}
 		for name, hash := range liHashes {

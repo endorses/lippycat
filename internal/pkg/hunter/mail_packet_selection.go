@@ -1,4 +1,4 @@
-//go:build hunter || all
+//go:build hunter || tap || all
 
 package hunter
 
@@ -12,9 +12,6 @@ import (
 // an owner are ORed; all owners must remain selected. Packet-local IP evidence
 // selects independently. The caller must retain and account for every owner
 // proof until the producer releases its selection callback.
-//
-// The current SMTP buffer supplies one owner. Multiple owners must not be wired
-// to it until native byte classification and retained-original ownership exist.
 type mailPacketSelection struct {
 	direct     capturepolicy.FilterSelectionProof
 	owners     []capturepolicy.FilterSelectionProof

@@ -43023,3 +43023,274 @@ msgstr "Valor no buit rebutjat"
 
 msgid "Nonempty value rejected."
 msgstr "Valor no buit rebutjat."
+
+#. Native tap email selection and configuration.
+msgid "Native plaintext SMTP, POP3 and IMAP packet capture shares one bounded mail store and worker budget. The default protocol is `all`; plaintext ports default to SMTP `25,587`, IMAP `143` and POP3 `110`. Implicit TLS ports `465`, `993` and `995` are rejected. Successful SMTP STARTTLS, POP3 STLS or IMAP STARTTLS ends plaintext interpretation; ciphertext cannot satisfy content filters."
+msgstr "La captura nativa de paquets SMTP, POP3 i IMAP en text pla comparteix un únic magatzem de correu limitat i un pressupost de treballadors. El protocol per defecte és `all`; els ports en text pla per defecte són SMTP `25,587`, IMAP `143` i POP3 `110`. Es rebutgen els ports TLS implícits `465`, `993` i `995`. Un SMTP STARTTLS, POP3 STLS o IMAP STARTTLS reeixit acaba la interpretació en text pla; les dades xifrades no poden satisfer filtres de contingut."
+
+#. Native tap email selection and configuration.
+msgid "Local address, sender, recipient, subject and keyword filters use completed message facts. Configured filter groups are conjunctive; patterns within a group are alternatives. IMAP `--mailbox` and `--command` require `imap` or `all`; supported message commands are `FETCH` (including `UID FETCH`) and `APPEND`, not POP3 commands. A selected IMAP message needs an unambiguous supported literal and its captured tagged `OK`; mailbox context requires a captured successful `SELECT` or `EXAMINE`. Incomplete, conflicting or unavailable fields cannot satisfy a positive selector."
+msgstr "Els filtres locals d’adreça, remitent, destinatari, assumpte i paraules clau utilitzen dades de missatges completats. Cal satisfer tots els grups de filtres configurats; els patrons d’un mateix grup són alternatives. Les opcions IMAP `--mailbox` i `--command` requereixen `imap` o `all`; les ordres de missatge admeses són `FETCH` (incloent-hi `UID FETCH`) i `APPEND`, no ordres POP3. Un missatge IMAP seleccionat necessita un literal admès inequívoc i el seu `OK` etiquetat capturat; el context de bústia requereix un `SELECT` o `EXAMINE` reeixit capturat. Els camps incomplets, contradictoris o no disponibles no poden satisfer un selector positiu."
+
+#. Native tap email selection and configuration.
+msgid "Selected output preserves each whole original's bytes, lengths, timestamps and capture order. Configured local positive filters must hold for every message sharing an original. Original-local IP or explicit no-filter permission remains an alternative to completed management field matches; neither bypasses configured local selectors. Completed management field selection needs a captured, still-current selecting alternative for every contributing message. Pending original bytes, ownership and selection proofs stay charged until publication or discard. EOF joins pending work; each replay pass and capture-policy rearm starts fresh native mail state, so another file or lifetime cannot complete an earlier prefix. Replay expiry follows capture-time high-water progress."
+msgstr "La sortida seleccionada conserva els bytes, les longituds, les marques de temps i l’ordre de captura de cada original complet. Els filtres positius locals configurats s’han de satisfer per a tots els missatges que comparteixen un original. El permís IP propi de l’original o el permís explícit sense filtres continua sent una alternativa als filtres de gestió sobre camps completats; cap dels dos no eludeix els selectors locals configurats. La selecció de gestió sobre camps completats necessita una alternativa de selecció capturada i encara vigent per a cada missatge que hi contribueix. Els bytes originals pendents, les relacions de pertinença i les proves de selecció continuen comptabilitzats fins a la publicació o el descart. EOF espera la feina pendent; cada passada de reproducció i cada reactivació de la política de captura comença amb un estat natiu de correu nou, de manera que un altre fitxer o període de vida no pot completar un prefix anterior. La caducitat en reproducció segueix el màxim temps de captura assolit."
+
+#. Native tap email selection and configuration.
+msgid "Canonical structured email events and file analysis remain SMTP-only. Explicit SMTP capture ports also establish canonical analysis roles on custom ports, and completed SMTP events apply the same local selectors. Native POP3/IMAP packet selection does not add POP3/IMAP structured event streams."
+msgstr "Els esdeveniments estructurats canònics de correu i l’anàlisi de fitxers continuen limitats a SMTP. Els ports explícits de captura SMTP també estableixen els rols de l’anàlisi canònica en ports personalitzats, i els esdeveniments SMTP completats apliquen els mateixos selectors locals. La selecció nativa de paquets POP3/IMAP no afegeix fluxos d’esdeveniments estructurats POP3/IMAP."
+
+#. Native tap email selection and configuration.
+msgid "Body capture is opt-in for every native mail protocol; keywords never enable it implicitly and can only inspect retained preview content. The default preview limit is `65536` bytes (64 KiB); `0` selects that default. `tap.email.capture_body` requires a boolean and `tap.email.max_body_size` accepts decimal integers from `0` through `2147483647`. SMTP and `all` additionally require a preview limit no larger than `1048576` bytes (1 MiB), within the existing shared canonical application-retention envelope. Pure POP3/IMAP modes have no additional canonical 1 MiB setting restriction; their existing native content, session and aggregate bounds still apply. A preview limit is not a reservation or a process-memory limit."
+msgstr "La captura del cos requereix activació explícita per a tots els protocols natius de correu; les paraules clau no l’activen mai implícitament i només poden examinar el contingut de previsualització retingut. El límit de previsualització per defecte és de `65536` bytes (64 KiB); `0` selecciona aquest valor. `tap.email.capture_body` requereix un booleà i `tap.email.max_body_size` accepta enters decimals de `0` a `2147483647`. SMTP i `all` també requereixen un límit de previsualització no superior a `1048576` bytes (1 MiB), dins del pressupost compartit existent de retenció d’aplicacions canòniques. Els modes exclusivament POP3/IMAP no tenen cap restricció canònica addicional d’1 MiB per a aquest paràmetre; continuen aplicant-se els límits natius existents de contingut, sessió i agregació. Un límit de previsualització no és una reserva ni un límit de memòria del procés."
+
+#. Native tap email selection and configuration.
+msgid "The SMTP preview setting also reaches canonical SMTP and file analysis independently of `files.max_size`. Explicit `--capture-body=false` disables the separate log preview opt-in; omitting the email body setting preserves that log option. POP3/IMAP previews support native selection without adding canonical email events or file extraction for those protocols."
+msgstr "El paràmetre de previsualització SMTP també arriba a l’anàlisi canònica SMTP i de fitxers independentment de `files.max_size`. L’opció explícita `--capture-body=false` desactiva l’activació separada de previsualització dels registres; ometre el paràmetre del cos del correu conserva aquesta opció de registre. Les previsualitzacions POP3/IMAP permeten la selecció nativa sense afegir esdeveniments canònics de correu ni extracció de fitxers per a aquests protocols."
+
+#. Native tap email selection and configuration.
+msgid "Email settings resolve explicit flags, then exact `LIPPYCAT_TAP_EMAIL_*` environment variables, then `tap.email.*` YAML values, then defaults. The selected values and pattern files become an immutable snapshot before debug or runtime startup; global `email.*` settings are unchanged. Ports must be nonempty strings of distinct decimal values from 1 through 65535, with no overlap between protocols; port settings for inactive protocols are rejected. Empty local selectors clear only their own source. Selected pattern files must contain at least one valid pattern. See the [tap email configuration reference](../appendices/config-reference.md#tap-email-configuration) for every exact key and environment variable."
+msgstr "Els paràmetres de correu es resolen amb les opcions explícites, després les variables d’entorn exactes `LIPPYCAT_TAP_EMAIL_*`, després els valors YAML `tap.email.*` i finalment els valors per defecte. Els valors seleccionats i els fitxers de patrons formen una instantània immutable abans d’iniciar la depuració o l’execució; els paràmetres globals `email.*` no canvien. Els ports han de ser cadenes no buides de valors decimals diferents de l’1 al 65535, sense solapaments entre protocols; es rebutgen els paràmetres de ports de protocols inactius. Els selectors locals buits només esborren la seva pròpia font. Els fitxers de patrons seleccionats han de contenir almenys un patró vàlid. Consulteu la [referència de configuració de tap email](../appendices/config-reference.md#tap-email-configuration) per a totes les claus i variables d’entorn exactes."
+
+#. Native tap email selection and configuration.
+msgid "For `sniff email`, body preview capture is opt-in and requires `--protocol smtp` or `--protocol pop3`; enabling it with `imap` or `all` is rejected before capture. `email.capture_body` requires a boolean, and `email.max_body_size` accepts integers from `0` through `2147483647`; `0` retains the local `65536`\\-byte default. Explicit flags override configuration-file values. Negative, fractional and malformed selected values fail startup."
+msgstr "A `sniff email`, la captura de previsualitzacions del cos requereix activació explícita i `--protocol smtp` o `--protocol pop3`; activar-la amb `imap` o `all` es rebutja abans de la captura. `email.capture_body` requereix un booleà i `email.max_body_size` accepta enters de `0` a `2147483647`; `0` conserva el valor local per defecte de `65536` bytes. Les opcions explícites prevalen sobre els valors del fitxer de configuració. Els valors seleccionats negatius, fraccionaris o malformats impedeixen l’inici."
+
+#. Native tap email selection and configuration.
+msgid "Native hunter and tap SMTP reader queues, copied chunks and retained sequence-range arrays reserve the existing content, session and aggregate byte allowances before allocation. A blocked pipe write or a parser checkpoint that retains part of a chunk keeps its backing charged until the last reference is released. Even the fixed queue cost can refuse admission under a small budget; the first abort remains visible. Native POP3 and IMAP retain pending semantic evidence after an independently IP-selected original is published, until all pending metadata dependencies release it. Evidence outside unambiguous TCP serial ordering aborts the affected generation. These guarantees do not account for every allocation in every parser."
+msgstr "Les cues de lectura SMTP natives de Hunter i Tap, els blocs copiats i les matrius d’intervals de seqüència retingudes reserven els pressupostos existents de bytes de contingut, sessió i agregació abans de l’assignació. Una escriptura de canonada bloquejada o un punt de control del parser que reté part d’un bloc manté la memòria comptabilitzada fins que s’allibera l’última referència. Fins i tot el cost fix de la cua pot impedir l’admissió amb un pressupost petit; el primer avortament continua visible. Els protocols natius POP3 i IMAP retenen proves semàntiques pendents després de publicar un original seleccionat independentment per IP, fins que totes les dependències pendents de metadades les alliberen. Les proves fora d’un ordre de seqüència TCP inequívoc avorten la generació afectada. Aquestes garanties no comptabilitzen totes les assignacions de tots els parsers."
+
+#. Native tap email selection and configuration.
+msgid "Dedicated `tap email` uses the native SMTP/POP3/IMAP packet-selection path, with completed local fields and opt-in bounded previews in every protocol mode. Its `tap.email.*` settings are separate from local sniff settings. Whole originals retain their capture order and current selecting authority across asynchronous completion; EOF drains pending work and each replay pass starts fresh. Canonical email events and file analysis remain SMTP-only. See [tap email](../part3-distributed/tap.md#email-tap-email) for plaintext defaults, supported IMAP literals and commands, and mode-specific preview bounds. These tap capabilities do not change sniff or watch behavior."
+msgstr "El mode dedicat `tap email` utilitza el camí natiu de selecció de paquets SMTP/POP3/IMAP, amb camps locals completats i previsualitzacions limitades d’activació explícita en tots els modes de protocol. Els seus paràmetres `tap.email.*` són independents dels paràmetres locals de sniff. Els originals complets conserven l’ordre de captura i l’autoritat de selecció actual durant la compleció asíncrona; EOF drena la feina pendent i cada passada de reproducció comença de nou. Els esdeveniments canònics de correu i l’anàlisi de fitxers continuen limitats a SMTP. Consulteu [tap email](../part3-distributed/tap.md#email-tap-email) per als valors en text pla per defecte, els literals i les ordres IMAP admesos i els límits de previsualització de cada mode. Aquestes funcions de tap no canvien el comportament de sniff ni de watch."
+
+#. Native tap email selection and configuration.
+msgid "Native plaintext SMTP, POP3 and IMAP standalone packet capture; `all` is the default. Ports default to SMTP `25,587`, IMAP `143` and POP3 `110`. Implicit TLS ports `465`, `993` and `995` are rejected; successful STARTTLS/STLS ends plaintext content interpretation."
+msgstr "Captura nativa autònoma de paquets SMTP, POP3 i IMAP en text pla; `all` és el valor per defecte. Els ports per defecte són SMTP `25,587`, IMAP `143` i POP3 `110`. Es rebutgen els ports TLS implícits `465`, `993` i `995`; un STARTTLS/STLS reeixit acaba la interpretació del contingut en text pla."
+
+#. Native tap email selection and configuration.
+msgid "Inherits all `lc tap` flags, plus protocol and port flags, completed address/sender/recipient/subject filters, pattern file flags, `--mailbox`, `--command`, `--capture-body`, `--max-body-size`, and `--keywords-file`. Mailbox and command filters require `imap` or `all` and select completed IMAP `FETCH`/`APPEND` messages; POP3 command filtering is unsupported. Native body previews are opt-in for every protocol, with a `65536`\\-byte default (`0` selects that default). SMTP and `all` additionally enforce the existing 1 MiB canonical preview envelope. Canonical email events and file analysis remain SMTP-only. See [tap email](../part3-distributed/tap.md#email-tap-email) for original-packet selection, replay, preview bounds and configuration."
+msgstr "Hereta totes les opcions de `lc tap`, més les de protocol i ports, filtres de camps d’adreça/remitent/destinatari/assumpte completats, opcions de fitxers de patrons, `--mailbox`, `--command`, `--capture-body`, `--max-body-size` i `--keywords-file`. Els filtres de bústia i ordre requereixen `imap` o `all` i seleccionen missatges IMAP `FETCH`/`APPEND` completats; no s’admet el filtratge d’ordres POP3. Les previsualitzacions natives del cos requereixen activació explícita per a tots els protocols, amb un valor per defecte de `65536` bytes (`0` selecciona aquest valor). SMTP i `all` també apliquen el pressupost canònic existent de previsualització d’1 MiB. Els esdeveniments canònics de correu i l’anàlisi de fitxers continuen limitats a SMTP. Consulteu [tap email](../part3-distributed/tap.md#email-tap-email) per a la selecció de paquets originals, la reproducció, els límits de previsualització i la configuració."
+
+#. Native tap email selection and configuration.
+msgid "Tap Email"
+msgstr "Correu de Tap"
+
+#. Native tap email selection and configuration.
+msgid "Dedicated `tap email` resolves explicit flags, then the exact environment variables below, then the selected `tap.email.*` YAML keys, then defaults. Each selector and selected pattern file is loaded into an immutable configuration snapshot before startup; no global `email.*` setting is changed. Empty local selectors clear only their own source. Selected files must contain at least one valid pattern."
+msgstr "El mode dedicat `tap email` resol les opcions explícites, després les variables d’entorn exactes indicades a continuació, després les claus YAML seleccionades `tap.email.*` i finalment els valors per defecte. Cada selector i fitxer de patrons seleccionat es carrega en una instantània de configuració immutable abans de l’inici; no es modifica cap paràmetre global `email.*`. Els selectors locals buits només esborren la seva pròpia font. Els fitxers seleccionats han de contenir almenys un patró vàlid."
+
+#. Native tap email selection and configuration.
+msgid "`tap.email.protocol`"
+msgstr "`tap.email.protocol`"
+
+#. Native tap email selection and configuration.
+msgid "`LIPPYCAT_TAP_EMAIL_PROTOCOL`"
+msgstr "`LIPPYCAT_TAP_EMAIL_PROTOCOL`"
+
+#. Native tap email selection and configuration.
+msgid "Plaintext `smtp`, `imap`, `pop3` or `all`."
+msgstr "`smtp`, `imap`, `pop3` o `all` en text pla."
+
+#. Native tap email selection and configuration.
+msgid "`tap.email.smtp_ports`"
+msgstr "`tap.email.smtp_ports`"
+
+#. Native tap email selection and configuration.
+msgid "`LIPPYCAT_TAP_EMAIL_SMTP_PORTS`"
+msgstr "`LIPPYCAT_TAP_EMAIL_SMTP_PORTS`"
+
+#. Native tap email selection and configuration.
+msgid "SMTP server ports; requires `smtp` or `all`."
+msgstr "Ports del servidor SMTP; requereix `smtp` o `all`."
+
+#. Native tap email selection and configuration.
+msgid "`tap.email.imap_ports`"
+msgstr "`tap.email.imap_ports`"
+
+#. Native tap email selection and configuration.
+msgid "`LIPPYCAT_TAP_EMAIL_IMAP_PORTS`"
+msgstr "`LIPPYCAT_TAP_EMAIL_IMAP_PORTS`"
+
+#. Native tap email selection and configuration.
+msgid "IMAP server ports; requires `imap` or `all`."
+msgstr "Ports del servidor IMAP; requereix `imap` o `all`."
+
+#. Native tap email selection and configuration.
+msgid "`tap.email.pop3_ports`"
+msgstr "`tap.email.pop3_ports`"
+
+#. Native tap email selection and configuration.
+msgid "`LIPPYCAT_TAP_EMAIL_POP3_PORTS`"
+msgstr "`LIPPYCAT_TAP_EMAIL_POP3_PORTS`"
+
+#. Native tap email selection and configuration.
+msgid "POP3 server ports; requires `pop3` or `all`."
+msgstr "Ports del servidor POP3; requereix `pop3` o `all`."
+
+#. Native tap email selection and configuration.
+msgid "`tap.email.address_pattern`"
+msgstr "`tap.email.address_pattern`"
+
+#. Native tap email selection and configuration.
+msgid "`LIPPYCAT_TAP_EMAIL_ADDRESS_PATTERN`"
+msgstr "`LIPPYCAT_TAP_EMAIL_ADDRESS_PATTERN`"
+
+#. Native tap email selection and configuration.
+msgid "Sender-or-recipient glob."
+msgstr "Patró glob de remitent o destinatari."
+
+#. Native tap email selection and configuration.
+msgid "`tap.email.sender_pattern`"
+msgstr "`tap.email.sender_pattern`"
+
+#. Native tap email selection and configuration.
+msgid "`LIPPYCAT_TAP_EMAIL_SENDER_PATTERN`"
+msgstr "`LIPPYCAT_TAP_EMAIL_SENDER_PATTERN`"
+
+#. Native tap email selection and configuration.
+msgid "Completed sender glob."
+msgstr "Patró glob del remitent d’un missatge completat."
+
+#. Native tap email selection and configuration.
+msgid "`tap.email.recipient_pattern`"
+msgstr "`tap.email.recipient_pattern`"
+
+#. Native tap email selection and configuration.
+msgid "`LIPPYCAT_TAP_EMAIL_RECIPIENT_PATTERN`"
+msgstr "`LIPPYCAT_TAP_EMAIL_RECIPIENT_PATTERN`"
+
+#. Native tap email selection and configuration.
+msgid "Completed recipient glob."
+msgstr "Patró glob del destinatari d’un missatge completat."
+
+#. Native tap email selection and configuration.
+msgid "`tap.email.subject_pattern`"
+msgstr "`tap.email.subject_pattern`"
+
+#. Native tap email selection and configuration.
+msgid "`LIPPYCAT_TAP_EMAIL_SUBJECT_PATTERN`"
+msgstr "`LIPPYCAT_TAP_EMAIL_SUBJECT_PATTERN`"
+
+#. Native tap email selection and configuration.
+msgid "Completed subject glob."
+msgstr "Patró glob de l’assumpte d’un missatge completat."
+
+#. Native tap email selection and configuration.
+msgid "`tap.email.mailbox_pattern`"
+msgstr "`tap.email.mailbox_pattern`"
+
+#. Native tap email selection and configuration.
+msgid "`LIPPYCAT_TAP_EMAIL_MAILBOX_PATTERN`"
+msgstr "`LIPPYCAT_TAP_EMAIL_MAILBOX_PATTERN`"
+
+#. Native tap email selection and configuration.
+msgid "IMAP mailbox glob; requires `imap` or `all`."
+msgstr "Patró glob de bústia IMAP; requereix `imap` o `all`."
+
+#. Native tap email selection and configuration.
+msgid "`tap.email.command_pattern`"
+msgstr "`tap.email.command_pattern`"
+
+#. Native tap email selection and configuration.
+msgid "`LIPPYCAT_TAP_EMAIL_COMMAND_PATTERN`"
+msgstr "`LIPPYCAT_TAP_EMAIL_COMMAND_PATTERN`"
+
+#. Native tap email selection and configuration.
+msgid "Completed IMAP `FETCH`/`APPEND` command glob; requires `imap` or `all`."
+msgstr "Patró glob d’ordre IMAP `FETCH`/`APPEND` completada; requereix `imap` o `all`."
+
+#. Native tap email selection and configuration.
+msgid "`tap.email.addresses_file`"
+msgstr "`tap.email.addresses_file`"
+
+#. Native tap email selection and configuration.
+msgid "`LIPPYCAT_TAP_EMAIL_ADDRESSES_FILE`"
+msgstr "`LIPPYCAT_TAP_EMAIL_ADDRESSES_FILE`"
+
+#. Native tap email selection and configuration.
+msgid "Additional address patterns file."
+msgstr "Fitxer de patrons d’adreça addicionals."
+
+#. Native tap email selection and configuration.
+msgid "`tap.email.senders_file`"
+msgstr "`tap.email.senders_file`"
+
+#. Native tap email selection and configuration.
+msgid "`LIPPYCAT_TAP_EMAIL_SENDERS_FILE`"
+msgstr "`LIPPYCAT_TAP_EMAIL_SENDERS_FILE`"
+
+#. Native tap email selection and configuration.
+msgid "Additional sender patterns file."
+msgstr "Fitxer de patrons de remitent addicionals."
+
+#. Native tap email selection and configuration.
+msgid "`tap.email.recipients_file`"
+msgstr "`tap.email.recipients_file`"
+
+#. Native tap email selection and configuration.
+msgid "`LIPPYCAT_TAP_EMAIL_RECIPIENTS_FILE`"
+msgstr "`LIPPYCAT_TAP_EMAIL_RECIPIENTS_FILE`"
+
+#. Native tap email selection and configuration.
+msgid "Additional recipient patterns file."
+msgstr "Fitxer de patrons de destinatari addicionals."
+
+#. Native tap email selection and configuration.
+msgid "`tap.email.subjects_file`"
+msgstr "`tap.email.subjects_file`"
+
+#. Native tap email selection and configuration.
+msgid "`LIPPYCAT_TAP_EMAIL_SUBJECTS_FILE`"
+msgstr "`LIPPYCAT_TAP_EMAIL_SUBJECTS_FILE`"
+
+#. Native tap email selection and configuration.
+msgid "Additional subject patterns file."
+msgstr "Fitxer de patrons d’assumpte addicionals."
+
+#. Native tap email selection and configuration.
+msgid "`tap.email.keywords_file`"
+msgstr "`tap.email.keywords_file`"
+
+#. Native tap email selection and configuration.
+msgid "`LIPPYCAT_TAP_EMAIL_KEYWORDS_FILE`"
+msgstr "`LIPPYCAT_TAP_EMAIL_KEYWORDS_FILE`"
+
+#. Native tap email selection and configuration.
+msgid "Subject/body keywords file; body matching requires capture opt-in."
+msgstr "Fitxer de paraules clau d’assumpte/cos; la cerca al cos requereix activar-ne la captura."
+
+#. Native tap email selection and configuration.
+msgid "`tap.email.capture_body`"
+msgstr "`tap.email.capture_body`"
+
+#. Native tap email selection and configuration.
+msgid "`LIPPYCAT_TAP_EMAIL_CAPTURE_BODY`"
+msgstr "`LIPPYCAT_TAP_EMAIL_CAPTURE_BODY`"
+
+#. Native tap email selection and configuration.
+msgid "Enable native bounded body previews for every selected protocol."
+msgstr "Activeu previsualitzacions natives limitades del cos per a tots els protocols seleccionats."
+
+#. Native tap email selection and configuration.
+msgid "`tap.email.max_body_size`"
+msgstr "`tap.email.max_body_size`"
+
+#. Native tap email selection and configuration.
+msgid "`LIPPYCAT_TAP_EMAIL_MAX_BODY_SIZE`"
+msgstr "`LIPPYCAT_TAP_EMAIL_MAX_BODY_SIZE`"
+
+#. Native tap email selection and configuration.
+msgid "Preview bytes; `0` selects the 64 KiB default."
+msgstr "Bytes de previsualització; `0` selecciona el valor per defecte de 64 KiB."
+
+#. Native tap email selection and configuration.
+msgid "Port values must be nonempty strings of distinct decimal ports from 1 through 65535. Duplicate or overlapping server ports, settings for inactive protocols, and implicit TLS ports `465`, `993`, `995` fail startup. Successful SMTP STARTTLS, POP3 STLS and IMAP STARTTLS end plaintext interpretation. Mailbox/command selectors require `imap` or `all` and apply only to completed supported IMAP messages; POP3 command filtering is unsupported."
+msgstr "Els valors de ports han de ser cadenes no buides de ports decimals diferents de l’1 al 65535. Els ports de servidor duplicats o solapats, els paràmetres de protocols inactius i els ports TLS implícits `465`, `993`, `995` impedeixen l’inici. Un SMTP STARTTLS, POP3 STLS i IMAP STARTTLS reeixit acaba la interpretació en text pla. Els selectors de bústia/ordre requereixen `imap` o `all` i només s’apliquen a missatges IMAP admesos completats; no s’admet el filtratge d’ordres POP3."
+
+#. Native tap email selection and configuration.
+msgid "Body capture requires a boolean; preview size requires an integer from `0` through `2147483647`, with `0` selecting `65536`. SMTP and `all` reject preview limits above `1048576` bytes because canonical SMTP analysis uses the existing shared 1 MiB application-retention envelope. Pure POP3/IMAP modes impose no additional canonical 1 MiB setting restriction; existing native retention bounds still govern admission. Canonical email events and file analysis remain SMTP-only. See [tap email](../part3-distributed/tap.md#email-tap-email) for completed selection, original custody and replay behavior."
+msgstr "La captura del cos requereix un booleà; la mida de previsualització requereix un enter de `0` a `2147483647`, amb `0` seleccionant `65536`. SMTP i `all` rebutgen límits de previsualització superiors a `1048576` bytes perquè l’anàlisi canònica SMTP utilitza el pressupost compartit existent de retenció d’aplicacions d’1 MiB. Els modes exclusivament POP3/IMAP no imposen cap restricció canònica addicional d’1 MiB per a aquest paràmetre; els límits natius existents de retenció continuen governant l’admissió. Els esdeveniments canònics de correu i l’anàlisi de fitxers continuen limitats a SMTP. Consulteu [tap email](../part3-distributed/tap.md#email-tap-email) per a la selecció completada, la custòdia dels originals i el comportament de reproducció."
+
+msgid "Exact environment variables:"
+msgstr "Variables d’entorn exactes:"

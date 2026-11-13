@@ -52,10 +52,15 @@ Email tap mode combines local email capture with full processor capabilities:
 - Content filtering (sender, recipient, subject, keywords, mailbox, command)
 
 Protocol Selection:
-  --protocol smtp    SMTP only (ports 25, 465, 587)
-  --protocol imap    IMAP only (ports 143, 993)
-  --protocol pop3    POP3 only (ports 110, 995)
+  --protocol smtp    SMTP only (ports 25, 587)
+  --protocol imap    IMAP only (port 143)
+  --protocol pop3    POP3 only (port 110)
   --protocol all     All email protocols (default)
+
+Only plaintext mail is reconstructed. Explicit implicit-TLS ports (465, 993,
+995) are unsupported; encrypted bytes after STARTTLS/STLS cannot satisfy
+positive content selectors. Mailbox/command selectors require imap or all.
+SMTP supplies canonical mail/file events; POP3/IMAP supply selected packets.
 
 Filter Options:
   --address       Match either sender OR recipient (glob pattern)
@@ -63,12 +68,12 @@ Filter Options:
   --recipient     Match recipient only (RCPT TO, glob pattern)
   --subject       Match subject line (glob pattern)
   --mailbox       Match IMAP mailbox name (glob pattern)
-  --command       Match IMAP/POP3 command (glob pattern, e.g., "FETCH", "RETR")
+  --command       Match IMAP command (glob pattern, e.g., "FETCH", "APPEND")
   --keywords-file Keywords for subject/body matching (Aho-Corasick)
 
 Body Capture (for keyword matching in body):
   --capture-body      Enable body content capture (default: false)
-  --max-body-size     Maximum body size to capture (default: 64KB)
+  --max-body-size     Maximum bounded preview (0 uses 64KB; SMTP/all maximum: 1MiB)
 
 Pattern Files (one pattern per line, # for comments):
   --addresses-file, --senders-file, --recipients-file, --subjects-file
@@ -94,9 +99,9 @@ func init() {
 	emailTapCmd.Flags().StringVar(&emailTapProtocol, "protocol", "all", "Email protocol to capture: smtp, imap, pop3, all")
 
 	// Port configuration
-	emailTapCmd.Flags().StringVar(&emailTapPorts, "smtp-port", "25,587,465", "SMTP port(s) to capture, comma-separated")
-	emailTapCmd.Flags().StringVar(&emailTapImapPorts, "imap-port", "143,993", "IMAP port(s) to capture, comma-separated")
-	emailTapCmd.Flags().StringVar(&emailTapPop3Ports, "pop3-port", "110,995", "POP3 port(s) to capture, comma-separated")
+	emailTapCmd.Flags().StringVar(&emailTapPorts, "smtp-port", "25,587", "Plaintext SMTP server ports, comma-separated (implicit TLS unsupported)")
+	emailTapCmd.Flags().StringVar(&emailTapImapPorts, "imap-port", "143", "Plaintext IMAP server ports, comma-separated (implicit TLS unsupported)")
+	emailTapCmd.Flags().StringVar(&emailTapPop3Ports, "pop3-port", "110", "Plaintext POP3 server ports, comma-separated (implicit TLS unsupported)")
 
 	// Email-specific flags - single patterns
 	emailTapCmd.Flags().StringVar(&emailTapAddress, "address", "", "Filter by email address pattern (matches sender OR recipient, glob-style)")
@@ -104,7 +109,7 @@ func init() {
 	emailTapCmd.Flags().StringVar(&emailTapRecipient, "recipient", "", "Filter by recipient address pattern (RCPT TO, glob-style)")
 	emailTapCmd.Flags().StringVar(&emailTapSubject, "subject", "", "Filter by subject pattern (glob-style)")
 	emailTapCmd.Flags().StringVar(&emailTapMailbox, "mailbox", "", "Filter by IMAP mailbox name (glob-style)")
-	emailTapCmd.Flags().StringVar(&emailTapCommand, "command", "", "Filter by IMAP/POP3 command (glob-style, e.g., FETCH, RETR)")
+	emailTapCmd.Flags().StringVar(&emailTapCommand, "command", "", "Filter by IMAP command (glob-style, e.g., FETCH, APPEND)")
 
 	// Email filter file flags - bulk patterns
 	emailTapCmd.Flags().StringVar(&emailTapAddressesFile, "addresses-file", "", "Load address patterns from file (one per line)")
@@ -115,7 +120,7 @@ func init() {
 
 	// Body capture flags
 	emailTapCmd.Flags().BoolVar(&emailTapCaptureBody, "capture-body", false, "Enable email body content capture (for keyword matching)")
-	emailTapCmd.Flags().IntVar(&emailTapMaxBodySize, "max-body-size", 65536, "Maximum body size to capture in bytes (default: 64KB)")
+	cmdutil.RegisterCountFlag(emailTapCmd.Flags(), &emailTapMaxBodySize, cmdutil.CountSetting{Key: "tap.email.max_body_size", Flag: "max-body-size", Environment: "LIPPYCAT_TAP_EMAIL_MAX_BODY_SIZE", Default: 65536}, "", "Maximum bounded preview bytes (0 uses 64KB; SMTP/all maximum: 1MiB)")
 
 	// Bind email-specific flags to viper
 	_ = viper.BindPFlag("tap.email.protocol", emailTapCmd.Flags().Lookup("protocol"))
@@ -139,185 +144,19 @@ func init() {
 }
 
 func runEmailTap(cmd *cobra.Command, args []string) error {
+	effective, err := tapEmailCommandConfig(cmd)
+	if err != nil {
+		return err
+	}
+	if _, err := effective.analysisConfig(); err != nil {
+		return err
+	}
 	logger.Info("Starting lippycat in standalone Email tap mode")
-
 	security, securityErr := cmdutil.ResolveSecurityTransport(viper.GetViper(), filterStoreFlags, "tap", true)
 	if securityErr != nil {
 		return securityErr
 	}
-
-	// Set email filter patterns from flags
-	if cmd.Flags().Changed("protocol") {
-		viper.Set("email.protocol", emailTapProtocol)
-	}
-	if cmd.Flags().Changed("address") {
-		viper.Set("email.address_pattern", emailTapAddress)
-	}
-	if cmd.Flags().Changed("sender") {
-		viper.Set("email.sender_pattern", emailTapSender)
-	}
-	if cmd.Flags().Changed("recipient") {
-		viper.Set("email.recipient_pattern", emailTapRecipient)
-	}
-	if cmd.Flags().Changed("subject") {
-		viper.Set("email.subject_pattern", emailTapSubject)
-	}
-	if cmd.Flags().Changed("mailbox") {
-		viper.Set("email.mailbox_pattern", emailTapMailbox)
-	}
-	if cmd.Flags().Changed("command") {
-		viper.Set("email.command_pattern", emailTapCommand)
-	}
-	if cmd.Flags().Changed("smtp-port") {
-		viper.Set("email.smtp_ports", emailTapPorts)
-	}
-	if cmd.Flags().Changed("imap-port") {
-		viper.Set("email.imap_ports", emailTapImapPorts)
-	}
-	if cmd.Flags().Changed("pop3-port") {
-		viper.Set("email.pop3_ports", emailTapPop3Ports)
-	}
-	if cmd.Flags().Changed("capture-body") {
-		viper.Set("email.capture_body", emailTapCaptureBody)
-	}
-	if cmd.Flags().Changed("max-body-size") {
-		viper.Set("email.max_body_size", emailTapMaxBodySize)
-	}
-
-	// Load patterns from files if specified
-	if emailTapAddressesFile != "" {
-		patterns, err := email.LoadEmailPatternsFromFile(emailTapAddressesFile)
-		if err != nil {
-			return fmt.Errorf("failed to load addresses file: %w", err)
-		}
-		viper.Set("email.address_patterns", patterns)
-		logger.Info("Loaded address patterns from file", "count", len(patterns), "file", emailTapAddressesFile)
-	}
-
-	if emailTapSendersFile != "" {
-		patterns, err := email.LoadEmailPatternsFromFile(emailTapSendersFile)
-		if err != nil {
-			return fmt.Errorf("failed to load senders file: %w", err)
-		}
-		viper.Set("email.sender_patterns", patterns)
-		logger.Info("Loaded sender patterns from file", "count", len(patterns), "file", emailTapSendersFile)
-	}
-
-	if emailTapRecipientsFile != "" {
-		patterns, err := email.LoadEmailPatternsFromFile(emailTapRecipientsFile)
-		if err != nil {
-			return fmt.Errorf("failed to load recipients file: %w", err)
-		}
-		viper.Set("email.recipient_patterns", patterns)
-		logger.Info("Loaded recipient patterns from file", "count", len(patterns), "file", emailTapRecipientsFile)
-	}
-
-	if emailTapSubjectsFile != "" {
-		patterns, err := email.LoadSubjectPatternsFromFile(emailTapSubjectsFile)
-		if err != nil {
-			return fmt.Errorf("failed to load subjects file: %w", err)
-		}
-		viper.Set("email.subject_patterns", patterns)
-		logger.Info("Loaded subject patterns from file", "count", len(patterns), "file", emailTapSubjectsFile)
-	}
-
-	if emailTapKeywordsFile != "" {
-		keywords, err := email.LoadKeywordsFromFile(emailTapKeywordsFile)
-		if err != nil {
-			return fmt.Errorf("failed to load keywords file: %w", err)
-		}
-		viper.Set("email.keywords", keywords)
-		logger.Info("Loaded keywords from file", "count", len(keywords), "file", emailTapKeywordsFile)
-	}
-
-	if err := email.ValidateConfiguredContentFilter(); err != nil {
-		return err
-	}
-
-	// Determine protocol and ports
-	protocol := viper.GetString("email.protocol")
-	if protocol == "" {
-		protocol = "all"
-	}
-
-	// Build port list based on protocol selection
-	var ports []uint16
-	switch protocol {
-	case "smtp":
-		smtpPortStr := viper.GetString("email.smtp_ports")
-		if smtpPortStr == "" {
-			smtpPortStr = emailTapPorts
-		}
-		parsed, err := email.ParsePorts(smtpPortStr)
-		if err != nil {
-			return fmt.Errorf("invalid SMTP port specification: %w", err)
-		}
-		ports = parsed
-	case "imap":
-		imapPortStr := viper.GetString("email.imap_ports")
-		if imapPortStr == "" {
-			imapPortStr = emailTapImapPorts
-		}
-		parsed, err := email.ParsePorts(imapPortStr)
-		if err != nil {
-			return fmt.Errorf("invalid IMAP port specification: %w", err)
-		}
-		if len(parsed) == 0 {
-			ports = email.DefaultIMAPPorts
-		} else {
-			ports = parsed
-		}
-	case "pop3":
-		pop3PortStr := viper.GetString("email.pop3_ports")
-		if pop3PortStr == "" {
-			pop3PortStr = emailTapPop3Ports
-		}
-		parsed, err := email.ParsePorts(pop3PortStr)
-		if err != nil {
-			return fmt.Errorf("invalid POP3 port specification: %w", err)
-		}
-		if len(parsed) == 0 {
-			ports = email.DefaultPOP3Ports
-		} else {
-			ports = parsed
-		}
-	case "all":
-		// Combine all protocol ports
-		var allPorts []uint16
-		smtpPortStr := viper.GetString("email.smtp_ports")
-		if smtpPortStr == "" {
-			smtpPortStr = emailTapPorts
-		}
-		smtpParsed, err := email.ParsePorts(smtpPortStr)
-		if err == nil && len(smtpParsed) > 0 {
-			allPorts = append(allPorts, smtpParsed...)
-		} else {
-			allPorts = append(allPorts, email.DefaultSMTPPorts...)
-		}
-		imapPortStr := viper.GetString("email.imap_ports")
-		if imapPortStr == "" {
-			imapPortStr = emailTapImapPorts
-		}
-		imapParsed, err := email.ParsePorts(imapPortStr)
-		if err == nil && len(imapParsed) > 0 {
-			allPorts = append(allPorts, imapParsed...)
-		} else {
-			allPorts = append(allPorts, email.DefaultIMAPPorts...)
-		}
-		pop3PortStr := viper.GetString("email.pop3_ports")
-		if pop3PortStr == "" {
-			pop3PortStr = emailTapPop3Ports
-		}
-		pop3Parsed, err := email.ParsePorts(pop3PortStr)
-		if err == nil && len(pop3Parsed) > 0 {
-			allPorts = append(allPorts, pop3Parsed...)
-		} else {
-			allPorts = append(allPorts, email.DefaultPOP3Ports...)
-		}
-		ports = allPorts
-	default:
-		return fmt.Errorf("invalid protocol: %s (valid: smtp, imap, pop3, all)", protocol)
-	}
+	protocol, ports := effective.Protocol, effective.Ports
 
 	// Build email filter
 	filterBuilder := email.NewFilterBuilder()
@@ -476,17 +315,28 @@ func runEmailTap(cmd *cobra.Command, args []string) error {
 		logger.Info("Security: TLS ENABLED, Mode: " + authMode)
 	}
 
-	runtime, err := newTapRuntime(config, effectiveBPFFilter, protocolcatalog.MustLookup("email"), tapRuntimeHooks{})
+	effective.applyBodyLogConfig(&config)
+	config.SMTPAnalysis, err = effective.analysisConfig()
+	if err != nil {
+		return err
+	}
+	runtime, err := newTapRuntime(config, effectiveBPFFilter, protocolcatalog.MustLookup("email"), tapRuntimeHooks{ApplicationIPSelectors: true})
 	if err != nil {
 		return err
 	}
 
-	logEmailTapConfiguration(runtime, config, effectiveTapID, protocol, ports, effectiveAutoRotate)
+	runtime.capturePass = tapEmailProtocolPassFactory(runtime.localSource, runtime.appFilter, effective, runtime.sourceConfig.BufferSize)
+	logEmailTapConfiguration(runtime, config, effectiveTapID, protocol, ports, effectiveAutoRotate, effective.Content)
 
 	return runtime.run("Email Tap node", config)
 }
 
-func logEmailTapConfiguration(runtime *tapRuntime, config processor.Config, id, protocol string, ports []uint16, rotate bool) {
+func logEmailTapConfiguration(runtime *tapRuntime, config processor.Config, id, protocol string, ports []uint16, rotate bool, content ...email.ContentFilterConfig) {
+	counts := email.ConfiguredFilterDiagnosticCounts()
+	if len(content) > 0 {
+		c := content[0]
+		counts = email.FilterDiagnosticCounts{Addresses: len(c.AddressPatterns), Senders: len(c.SenderPatterns), Recipients: len(c.RecipientPatterns), Subjects: len(c.SubjectPatterns), Mailboxes: len(c.MailboxPatterns), Commands: len(c.CommandPatterns), Keywords: len(c.Keywords)}
+	}
 	logger.Info("Email Tap configuration",
 		"tap_id", id,
 		"mode", runtime.mode,
@@ -494,7 +344,7 @@ func logEmailTapConfiguration(runtime *tapRuntime, config processor.Config, id, 
 		"protocol", protocol,
 		"bpf_filter", runtime.sourceConfig.BPFFilter,
 		"ports", ports,
-		"content_filters", email.ConfiguredFilterDiagnosticCounts(),
+		"content_filters", counts,
 		"auto_rotate_pcap", rotate,
 		"listen", config.ListenAddr)
 }

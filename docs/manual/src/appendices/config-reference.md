@@ -1017,7 +1017,55 @@ These keys are available in CUDA builds.
 | `tap.voip_filter.gpu_backend`    | string  | `"auto"` | GPU backend: `"auto"`, `"cuda"`, `"opencl"`, or `"cpu-simd"`. |
 | `tap.voip_filter.gpu_batch_size` | integer | `100`    | Batch size for GPU filter processing.                         |
 
-Tap has separate `tap.http` and `tap.email` sections. Protocol availability is command-specific: hunter POP3 packet support does not enable POP3 content filtering or body capture in tap.
+#### Tap Email {#tap-email-configuration}
+
+Dedicated `tap email` resolves explicit flags, then the exact environment variables below, then the selected `tap.email.*` YAML keys, then defaults. Each selector and selected pattern file is loaded into an immutable configuration snapshot before startup; no global `email.*` setting is changed. Empty local selectors clear only their own source. Selected files must contain at least one valid pattern.
+
+| Key                           | Default    | Description                                                             |
+| ---                           | ---        | ---                                                                     |
+| `tap.email.protocol`          | `"all"`    | Plaintext `smtp`, `imap`, `pop3` or `all`.                              |
+| `tap.email.smtp_ports`        | `"25,587"` | SMTP server ports; requires `smtp` or `all`.                            |
+| `tap.email.imap_ports`        | `"143"`    | IMAP server ports; requires `imap` or `all`.                            |
+| `tap.email.pop3_ports`        | `"110"`    | POP3 server ports; requires `pop3` or `all`.                            |
+| `tap.email.address_pattern`   | `""`       | Sender-or-recipient glob.                                               |
+| `tap.email.sender_pattern`    | `""`       | Completed sender glob.                                                  |
+| `tap.email.recipient_pattern` | `""`       | Completed recipient glob.                                               |
+| `tap.email.subject_pattern`   | `""`       | Completed subject glob.                                                 |
+| `tap.email.mailbox_pattern`   | `""`       | IMAP mailbox glob; requires `imap` or `all`.                            |
+| `tap.email.command_pattern`   | `""`       | Completed IMAP `FETCH`/`APPEND` command glob; requires `imap` or `all`. |
+| `tap.email.addresses_file`    | `""`       | Additional address patterns file.                                       |
+| `tap.email.senders_file`      | `""`       | Additional sender patterns file.                                        |
+| `tap.email.recipients_file`   | `""`       | Additional recipient patterns file.                                     |
+| `tap.email.subjects_file`     | `""`       | Additional subject patterns file.                                       |
+| `tap.email.keywords_file`     | `""`       | Subject/body keywords file; body matching requires capture opt-in.      |
+| `tap.email.capture_body`      | `false`    | Enable native bounded body previews for every selected protocol.        |
+| `tap.email.max_body_size`     | `65536`    | Preview bytes; `0` selects the 64 KiB default.                          |
+
+Exact environment variables:
+
+| Key                           | Environment variable                   |
+| ---                           | ---                                    |
+| `tap.email.protocol`          | `LIPPYCAT_TAP_EMAIL_PROTOCOL`          |
+| `tap.email.smtp_ports`        | `LIPPYCAT_TAP_EMAIL_SMTP_PORTS`        |
+| `tap.email.imap_ports`        | `LIPPYCAT_TAP_EMAIL_IMAP_PORTS`        |
+| `tap.email.pop3_ports`        | `LIPPYCAT_TAP_EMAIL_POP3_PORTS`        |
+| `tap.email.address_pattern`   | `LIPPYCAT_TAP_EMAIL_ADDRESS_PATTERN`   |
+| `tap.email.sender_pattern`    | `LIPPYCAT_TAP_EMAIL_SENDER_PATTERN`    |
+| `tap.email.recipient_pattern` | `LIPPYCAT_TAP_EMAIL_RECIPIENT_PATTERN` |
+| `tap.email.subject_pattern`   | `LIPPYCAT_TAP_EMAIL_SUBJECT_PATTERN`   |
+| `tap.email.mailbox_pattern`   | `LIPPYCAT_TAP_EMAIL_MAILBOX_PATTERN`   |
+| `tap.email.command_pattern`   | `LIPPYCAT_TAP_EMAIL_COMMAND_PATTERN`   |
+| `tap.email.addresses_file`    | `LIPPYCAT_TAP_EMAIL_ADDRESSES_FILE`    |
+| `tap.email.senders_file`      | `LIPPYCAT_TAP_EMAIL_SENDERS_FILE`      |
+| `tap.email.recipients_file`   | `LIPPYCAT_TAP_EMAIL_RECIPIENTS_FILE`   |
+| `tap.email.subjects_file`     | `LIPPYCAT_TAP_EMAIL_SUBJECTS_FILE`     |
+| `tap.email.keywords_file`     | `LIPPYCAT_TAP_EMAIL_KEYWORDS_FILE`     |
+| `tap.email.capture_body`      | `LIPPYCAT_TAP_EMAIL_CAPTURE_BODY`      |
+| `tap.email.max_body_size`     | `LIPPYCAT_TAP_EMAIL_MAX_BODY_SIZE`     |
+
+Port values must be nonempty strings of distinct decimal ports from 1 through 65535. Duplicate or overlapping server ports, settings for inactive protocols, and implicit TLS ports `465`, `993`, `995` fail startup. Successful SMTP STARTTLS, POP3 STLS and IMAP STARTTLS end plaintext interpretation. Mailbox/command selectors require `imap` or `all` and apply only to completed supported IMAP messages; POP3 command filtering is unsupported.
+
+Body capture requires a boolean; preview size requires an integer from `0` through `2147483647`, with `0` selecting `65536`. SMTP and `all` reject preview limits above `1048576` bytes because canonical SMTP analysis uses the existing shared 1 MiB application-retention envelope. Pure POP3/IMAP modes impose no additional canonical 1 MiB setting restriction; existing native retention bounds still govern admission. Canonical email events and file analysis remain SMTP-only. See [tap email](../part3-distributed/tap.md#email-tap-email) for completed selection, original custody and replay behavior.
 
 ---
 

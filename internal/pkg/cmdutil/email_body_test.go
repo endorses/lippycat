@@ -39,3 +39,28 @@ func TestEmailBodySelectionStrictTypesPriorityAndZeroDefault(t *testing.T) {
 		require.NotContains(t, err.Error(), "PRIVATE-invalid")
 	}
 }
+
+func TestResolveEmailBodyExactEnvironment(t *testing.T) {
+	v := viper.New()
+	v.Set("tap.email.capture_body", true)
+	v.Set("tap.email.max_body_size", 123)
+	t.Setenv("LIPPYCAT_TAP_EMAIL_CAPTURE_BODY", "false")
+	t.Setenv("LIPPYCAT_TAP_EMAIL_MAX_BODY_SIZE", "0")
+	flags := pflag.NewFlagSet("email", pflag.ContinueOnError)
+	flags.Bool("capture-body", false, "")
+	flags.Int("max-body-size", 65536, "")
+	body, err := ResolveEmailBodyWithEnvironment(v, flags, "tap.email", "LIPPYCAT_TAP_EMAIL")
+	require.NoError(t, err)
+	require.False(t, body.Capture)
+	require.Equal(t, 65536, body.MaxBytes)
+	require.NoError(t, flags.Set("capture-body", "true"))
+	require.NoError(t, flags.Set("max-body-size", "99"))
+	body, err = ResolveEmailBodyWithEnvironment(v, flags, "tap.email", "LIPPYCAT_TAP_EMAIL")
+	require.NoError(t, err)
+	require.True(t, body.Capture)
+	require.Equal(t, 99, body.MaxBytes)
+	legacy, err := ResolveEmailBody(v, nil, "tap.email")
+	require.NoError(t, err)
+	require.True(t, legacy.Capture)
+	require.Equal(t, 123, legacy.MaxBytes)
+}

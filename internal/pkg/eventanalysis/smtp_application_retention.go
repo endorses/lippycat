@@ -168,15 +168,9 @@ func (s *applicationStream) appendSMTPPreview(text string, limit int) (complete,
 func (s *applicationStream) captureSMTPBody(line string) bool {
 	hadBodyLine := s.smtpBodySize != 0
 	s.smtpBodySize += len(line) + 1
-	if !s.runtime.cfg.IncludeEmailBodyPreview || s.smtpBodyTruncated {
+	capture, limit := s.runtime.smtpPreviewSettings()
+	if !capture || s.smtpBodyTruncated {
 		return true
-	}
-	limit := s.runtime.cfg.Files.MaxFileSize
-	if s.runtime.cfg.EmailBodyPreviewMaxBytes > 0 {
-		limit = int64(s.runtime.cfg.EmailBodyPreviewMaxBytes)
-	}
-	if limit <= 0 || limit > maxReassembledApplicationBytes {
-		limit = maxReassembledApplicationBytes
 	}
 	// Preserve the unbounded legacy builder surface for dedicated profiles.
 	if s.smtpRetentionBudget() == nil {
@@ -207,12 +201,13 @@ func (s *applicationStream) captureSMTPBody(line string) bool {
 // optional immutable preview coexist with their source backing during emission.
 func (s *applicationStream) emitSMTPMetadata(mark reassemblyMark, completion bool) bool {
 	count := len(s.emailMetadata.RcptTo)
-	const fixed = uint64(unsafe.Sizeof(data.EmailMetadata{})) + uint64(unsafe.Sizeof(data.PacketMetadata{})) + uint64(unsafe.Sizeof(events.SMTPEvent{}))
+	const fixed = uint64(unsafe.Sizeof(data.EmailMetadata{})) + uint64(unsafe.Sizeof(data.PacketMetadata{})) + uint64(unsafe.Sizeof(events.SMTPEvent{})) + uint64(unsafe.Sizeof(types.EmailMetadata{}))
 	if uint64(count) > (math.MaxUint64-fixed)/(2*uint64(unsafe.Sizeof(""))) {
 		return s.smtpRetentionBudget().reject("metadata")
 	}
 	cost := fixed + 2*uint64(count)*uint64(unsafe.Sizeof(""))
-	preview := completion && s.runtime.cfg.IncludeEmailBodyPreview
+	capturePreview, _ := s.runtime.smtpPreviewSettings()
+	preview := completion && capturePreview
 	if preview {
 		bytes := uint64(len(s.smtpApplicationRetention.preview))
 		if bytes > math.MaxUint64-cost {
@@ -239,7 +234,14 @@ func (s *applicationStream) emitSMTPMetadata(mark reassemblyMark, completion boo
 			}
 		}
 	}
-	s.emit(mark.ctx, mark.ci, nil, nil, metadata)
+	var completed *types.EmailMetadata
+	if completion {
+		message := s.emailMetadata
+		message.Protocol = "SMTP"
+		message.BodyPreview, message.BodySize, message.BodyTruncated = metadata.BodyPreview, s.smtpBodySize, s.smtpBodyTruncated
+		completed = &message
+	}
+	s.emitApplicationCompletion(mark.ctx, mark.ci, &data.PacketMetadata{Email: metadata}, nil, nil, false, completed)
 	return true
 }
 

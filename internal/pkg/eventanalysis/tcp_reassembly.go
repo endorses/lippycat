@@ -439,11 +439,21 @@ func (s *applicationStream) ReassembledSG(sg reassembly.ScatterGather, _ reassem
 		retained += len(s.reverse.buffer) + len(s.reverse.smtpEvidence)
 	}
 	srcPort, dstPort := flowPort(s.tcpFlow.Src()), flowPort(s.tcpFlow.Dst())
-	srcSMTP, dstSMTP := isSMTPPort(srcPort), isSMTPPort(dstPort)
-	higherFraming := s.runtime.configuredTLSFlow(s.tcpFlow) || s.runtime.configuredHTTPFlow(s.tcpFlow) || s.httpCommitted || half.framedProtocol == "http" || half.httpCloseBody != nil || half.isDNSStream(ctx.protocolHint) || ctx.protocolHint == "tls" || isTLSPort(srcPort) || isTLSPort(dstPort) || ctx.protocolHint == "http" || isHTTPPort(srcPort) || isHTTPPort(dstPort)
+	srcSMTP, dstSMTP := s.runtime.smtpServerPort(srcPort), s.runtime.smtpServerPort(dstPort)
+	configuredSMTP := s.runtime.configuredSMTPFlow(s.tcpFlow)
+	higherFraming := !configuredSMTP && (s.runtime.configuredTLSFlow(s.tcpFlow) || s.runtime.configuredHTTPFlow(s.tcpFlow) || s.httpCommitted || half.framedProtocol == "http" || half.httpCloseBody != nil || half.isDNSStream(ctx.protocolHint) || ctx.protocolHint == "tls" || isTLSPort(srcPort) || isTLSPort(dstPort) || ctx.protocolHint == "http" || isHTTPPort(srcPort) || isHTTPPort(dstPort))
 	isSMTP := s.smtpControl != nil || !higherFraming && (ctx.protocolHint == "smtp" || srcSMTP || dstSMTP)
 	if isSMTP {
 		if s.smtpControl == nil {
+			if configuredSMTP {
+				// Explicit profiles require a unique configured server endpoint;
+				// a captured SYN cannot turn an ambiguous role into one.
+				if srcSMTP == dstSMTP {
+					s.abortIntegrity()
+					return
+				}
+				s.smtpRoleKnown, s.smtpFirstIsServer = true, srcSMTP
+			}
 			// Earlier unclassified bytes may include control lines from either
 			// direction. Their original cross-direction delivery order is no
 			// longer available for bootstrapping SMTP authority from a late hint.
@@ -474,7 +484,7 @@ func (s *applicationStream) ReassembledSG(sg reassembly.ScatterGather, _ reassem
 			return
 		}
 	}
-	if !s.observeHTTPControl(sg, ctx, chunk, retained, priorApplication) {
+	if !configuredSMTP && !s.observeHTTPControl(sg, ctx, chunk, retained, priorApplication) {
 		s.abortIntegrity()
 		return
 	}
@@ -683,6 +693,8 @@ func (s *applicationStream) parse() {
 	}
 	srcPort, dstPort := flowPort(s.tcpFlow.Src()), flowPort(s.tcpFlow.Dst())
 	switch {
+	case s.runtime.configuredSMTPFlow(s.tcpFlow):
+		s.parseSMTP(s.smtpFromServer())
 	case s.runtime.configuredTLSFlow(s.tcpFlow):
 		s.parseTLS()
 	case s.runtime.configuredDNSFlow(s.tcpFlow):
@@ -1156,6 +1168,10 @@ func (s *applicationStream) emitDNS(mark reassemblyMark, message *completedDNSMe
 	s.emitCompletedApplication(mark.ctx, mark.ci, &data.PacketMetadata{Dns: message.metadata}, nil, message)
 }
 func (s *applicationStream) emitCompletedApplication(ctx reassemblyContext, ci gopacket.CaptureInfo, metadata *data.PacketMetadata, completed *types.HTTPMetadata, completedDNS *completedDNSMessage, nativeTLS ...bool) {
+	s.emitApplicationCompletion(ctx, ci, metadata, completed, completedDNS, len(nativeTLS) > 0 && nativeTLS[0], nil)
+}
+
+func (s *applicationStream) emitApplicationCompletion(ctx reassemblyContext, ci gopacket.CaptureInfo, metadata *data.PacketMetadata, completed *types.HTTPMetadata, completedDNS *completedDNSMessage, nativeTLS bool, completedSMTP *types.EmailMetadata) {
 	restore := s.runtime.selectDomain(ctx.domain)
 	defer restore()
 	metadata.SrcIp, metadata.DstIp = s.netFlow.Src().String(), s.netFlow.Dst().String()
@@ -1202,7 +1218,7 @@ func (s *applicationStream) emitCompletedApplication(ctx reassemblyContext, ci g
 			}
 		}
 	}
-	s.runtime.emitCompletedMetadata(env, metadata, completed, completedDNS, len(nativeTLS) > 0 && nativeTLS[0], analysisScope)
+	s.runtime.emitNativeMetadata(env, metadata, completed, completedDNS, nativeTLS, completedSMTP, analysisScope)
 	s.partial = false
 }
 

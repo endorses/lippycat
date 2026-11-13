@@ -3,8 +3,6 @@
 package tap
 
 import (
-	"fmt"
-
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
 	"github.com/endorses/lippycat/internal/pkg/processor"
 	"github.com/spf13/pflag"
@@ -14,18 +12,7 @@ import (
 var emailBodyFlags *pflag.FlagSet
 
 func resolveTapEmailBody() (cmdutil.EmailBodyConfig, error) {
-	config, err := cmdutil.ResolveEmailBody(viper.GetViper(), emailBodyFlags, "tap.email")
-	if err != nil {
-		return config, err
-	}
-	protocol, err := (cmdutil.StringSetting{Key: "tap.email.protocol", Flag: "protocol", Default: "all"}).Resolve(viper.GetViper(), emailBodyFlags)
-	if err != nil {
-		return config, err
-	}
-	if config.Capture && protocol != "smtp" {
-		return config, fmt.Errorf("tap.email.capture_body requires protocol smtp; IMAP and POP3 body analysis is unsupported by tap")
-	}
-	return config, nil
+	return cmdutil.ResolveEmailBodyWithEnvironment(viper.GetViper(), emailBodyFlags, "tap.email", "LIPPYCAT_TAP_EMAIL")
 }
 
 func applyTapEmailBody(config *processor.Config) error {

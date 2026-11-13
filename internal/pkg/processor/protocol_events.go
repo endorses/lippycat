@@ -66,6 +66,7 @@ func (p *Processor) initializeEventAnalysisLocked() error {
 		Dispatcher: p.eventDispatcher, Files: fileCfg,
 		Policy:             p.config.EventAnalysis,
 		HTTP:               p.config.HTTPAnalysis,
+		SMTP:               p.config.SMTPAnalysis,
 		IncludeHTTPHeaders: includeHeaders, IncludeEmailBodyPreview: includeEmailBody, EmailBodyPreviewMaxBytes: emailBodyLimit,
 		LiveExpiry:     true,
 		DetectorNodeID: p.noticeAuthority(), DetectorGeneration: p.noticeGeneration,

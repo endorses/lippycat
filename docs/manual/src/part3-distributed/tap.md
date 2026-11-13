@@ -385,7 +385,13 @@ sudo lc tap tls --no-filter-policy allow -i eth0 --sni "*.example.com" --insecur
 
 ### Email (`tap email`) {#email-tap-email}
 
-SMTP, IMAP, and POP3 capture with address filtering:
+Native plaintext SMTP, POP3 and IMAP packet capture shares one bounded mail store and worker budget. The default protocol is `all`; plaintext ports default to SMTP `25,587`, IMAP `143` and POP3 `110`. Implicit TLS ports `465`, `993` and `995` are rejected. Successful SMTP STARTTLS, POP3 STLS or IMAP STARTTLS ends plaintext interpretation; ciphertext cannot satisfy content filters.
+
+Local address, sender, recipient, subject and keyword filters use completed message facts. Configured filter groups are conjunctive; patterns within a group are alternatives. IMAP `--mailbox` and `--command` require `imap` or `all`; supported message commands are `FETCH` (including `UID FETCH`) and `APPEND`, not POP3 commands. A selected IMAP message needs an unambiguous supported literal and its captured tagged `OK`; mailbox context requires a captured successful `SELECT` or `EXAMINE`. Incomplete, conflicting or unavailable fields cannot satisfy a positive selector.
+
+Selected output preserves each whole original's bytes, lengths, timestamps and capture order. Configured local positive filters must hold for every message sharing an original. Original-local IP or explicit no-filter permission remains an alternative to completed management field matches; neither bypasses configured local selectors. Completed management field selection needs a captured, still-current selecting alternative for every contributing message. Pending original bytes, ownership and selection proofs stay charged until publication or discard. EOF joins pending work; each replay pass and capture-policy rearm starts fresh native mail state, so another file or lifetime cannot complete an earlier prefix. Replay expiry follows capture-time high-water progress.
+
+Canonical structured email events and file analysis remain SMTP-only. Explicit SMTP capture ports also establish canonical analysis roles on custom ports, and completed SMTP events apply the same local selectors. Native POP3/IMAP packet selection does not add POP3/IMAP structured event streams.
 
 SMTP-only email capture:
 
@@ -403,9 +409,11 @@ Email capture with sender filtering:
 sudo lc tap email --no-filter-policy allow -i eth0 --sender "*@suspicious.com" --insecure
 ```
 
-Body preview capture in `tap email` requires `--protocol smtp`; enabling it with `imap`, `pop3` or `all` is rejected before startup. `tap.email.capture_body` requires a boolean, and `tap.email.max_body_size` accepts integers from `0` through `2147483647`; `0` retains the local `65536`-byte default. Explicit flags override configuration-file values. Invalid selected values fail before startup resources are opened.
+Body capture is opt-in for every native mail protocol; keywords never enable it implicitly and can only inspect retained preview content. The default preview limit is `65536` bytes (64 KiB); `0` selects that default. `tap.email.capture_body` requires a boolean and `tap.email.max_body_size` accepts decimal integers from `0` through `2147483647`. SMTP and `all` additionally require a preview limit no larger than `1048576` bytes (1 MiB), within the existing shared canonical application-retention envelope. Pure POP3/IMAP modes have no additional canonical 1 MiB setting restriction; their existing native content, session and aggregate bounds still apply. A preview limit is not a reservation or a process-memory limit.
 
-The tap SMTP preview limit reaches local SMTP and file analysis independently of `files.max_size`. Explicit `--capture-body=false` disables previews even when `--log-include-email-body-preview` is enabled; omitting the email body setting preserves that separate log option. This SMTP support does not implement IMAP or POP3 body capture or a complete email packet-selection pipeline.
+The SMTP preview setting also reaches canonical SMTP and file analysis independently of `files.max_size`. Explicit `--capture-body=false` disables the separate log preview opt-in; omitting the email body setting preserves that log option. POP3/IMAP previews support native selection without adding canonical email events or file extraction for those protocols.
+
+Email settings resolve explicit flags, then exact `LIPPYCAT_TAP_EMAIL_*` environment variables, then `tap.email.*` YAML values, then defaults. The selected values and pattern files become an immutable snapshot before debug or runtime startup; global `email.*` settings are unchanged. Ports must be nonempty strings of distinct decimal values from 1 through 65535, with no overlap between protocols; port settings for inactive protocols are rejected. Empty local selectors clear only their own source. Selected pattern files must contain at least one valid pattern. See the [tap email configuration reference](../appendices/config-reference.md#tap-email-configuration) for every exact key and environment variable.
 
 Routine email startup diagnostics summarize content filters without logging sender, recipient, subject, mailbox, command or keyword selector text. Deliberately requested protocol stdout/JSON and structured `smtp.log` metadata retain their documented fields.
 

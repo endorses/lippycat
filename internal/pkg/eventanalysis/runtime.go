@@ -73,6 +73,7 @@ type Config struct {
 	Files                    fileanalysis.Config
 	IncludeHTTPHeaders       bool
 	HTTP                     *HTTPConfig
+	SMTP                     *SMTPConfig
 	DNS                      *DNSConfig
 	TLS                      *TLSConfig
 	IncludeEmailBodyPreview  bool
@@ -223,8 +224,19 @@ func New(cfg Config) (*Runtime, error) {
 	if err := cfg.Policy.Validate(); err != nil {
 		return nil, fmt.Errorf("event analysis policy: %w", err)
 	}
-	if cfg.DNS != nil && cfg.HTTP != nil || cfg.TLS != nil && (cfg.HTTP != nil || cfg.DNS != nil) {
-		return nil, fmt.Errorf("DNS, HTTP and TLS completed-message profiles are mutually exclusive")
+	profiles := 0
+	for _, enabled := range []bool{cfg.DNS != nil, cfg.HTTP != nil, cfg.TLS != nil, cfg.SMTP != nil} {
+		if enabled {
+			profiles++
+		}
+	}
+	if profiles > 1 {
+		return nil, fmt.Errorf("DNS, HTTP, TLS and SMTP completed-message profiles are mutually exclusive")
+	}
+	var smtpErr error
+	cfg.SMTP, smtpErr = normalizeSMTPConfig(cfg.SMTP)
+	if smtpErr != nil {
+		return nil, smtpErr
 	}
 	if err := cfg.TLS.Validate(); err != nil {
 		return nil, err
@@ -676,6 +688,12 @@ func (r *Runtime) observeDecodedCaptured(source Source, raw *data.CapturedPacket
 			return ts, nil
 		}
 	}
+	if r.cfg.SMTP != nil {
+		tcp, ok := packet.TransportLayer().(*layers.TCP)
+		if !ok || !r.configuredSMTPFlow(tcp.TransportFlow()) {
+			return ts, nil
+		}
+	}
 	if _, tcp := packet.TransportLayer().(*layers.TCP); tcp {
 		// Packet-local analyzers may recognize an incomplete TCP segment. Wait
 		// for bounded reassembly so all paths emit the same canonical event at
@@ -873,6 +891,9 @@ func applicationProtocolHint(meta *data.PacketMetadata) string {
 	case meta.Tls != nil:
 		return "tls"
 	case meta.Email != nil:
+		if strings.EqualFold(meta.Protocol, "imap") || strings.EqualFold(meta.Protocol, "pop3") {
+			return ""
+		}
 		return "smtp"
 	}
 	switch strings.ToLower(meta.Protocol) {
@@ -928,6 +949,13 @@ func (r *Runtime) emitMetadataWithCompletedHTTP(env events.Envelope, meta *data.
 	r.emitCompletedMetadata(env, meta, completed, nil, false, scope...)
 }
 func (r *Runtime) emitCompletedMetadata(env events.Envelope, meta *data.PacketMetadata, completed *types.HTTPMetadata, completedDNS *completedDNSMessage, nativeTLS bool, scope ...string) {
+	r.emitNativeMetadata(env, meta, completed, completedDNS, nativeTLS, nil, scope...)
+}
+
+func (r *Runtime) emitNativeMetadata(env events.Envelope, meta *data.PacketMetadata, completed *types.HTTPMetadata, completedDNS *completedDNSMessage, nativeTLS bool, completedSMTP *types.EmailMetadata, scope ...string) {
+	if r.cfg.SMTP != nil && !r.selectCompletedSMTP(env, completedSMTP) {
+		return
+	}
 	if r.cfg.TLS != nil {
 		if meta.Tls != nil && r.selectCompletedTLS(env, meta.Tls, nativeTLS) {
 			r.emitTLSMetadata(env, meta.Tls)
@@ -958,6 +986,9 @@ func (r *Runtime) emitCompletedMetadata(env events.Envelope, meta *data.PacketMe
 		e.MessageID = meta.Email.MessageId
 		r.emit(e)
 		r.emitSMTPFiles(env, meta.Email)
+	}
+	if r.cfg.SMTP != nil {
+		return
 	}
 	if meta.Tls != nil {
 		r.emitTLSMetadata(env, meta.Tls)

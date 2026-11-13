@@ -3,6 +3,7 @@ package cmdutil
 import (
 	"fmt"
 	"math"
+	"strings"
 
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
@@ -16,11 +17,23 @@ type EmailBodyConfig struct {
 }
 
 func ResolveEmailBody(v *viper.Viper, flags *pflag.FlagSet, prefix string) (EmailBodyConfig, error) {
-	capture, err := (BoolSetting{Key: prefix + ".capture_body", Flag: "capture-body"}).Resolve(v, flags)
+	return ResolveEmailBodyWithEnvironment(v, flags, prefix, "")
+}
+
+// ResolveEmailBodyWithEnvironment applies the same bounded preview contract
+// using exact environment names below envPrefix, when nonempty.
+func ResolveEmailBodyWithEnvironment(v *viper.Viper, flags *pflag.FlagSet, prefix, envPrefix string) (EmailBodyConfig, error) {
+	environment := func(suffix string) string {
+		if envPrefix == "" {
+			return ""
+		}
+		return strings.TrimSuffix(envPrefix, "_") + "_" + suffix
+	}
+	capture, err := (BoolSetting{Key: prefix + ".capture_body", Flag: "capture-body", Environment: environment("CAPTURE_BODY")}).Resolve(v, flags)
 	if err != nil {
 		return EmailBodyConfig{}, err
 	}
-	size, err := (CountSetting{Key: prefix + ".max_body_size", Flag: "max-body-size", Default: 65536}).Resolve(v, flags)
+	size, err := (CountSetting{Key: prefix + ".max_body_size", Flag: "max-body-size", Environment: environment("MAX_BODY_SIZE"), Default: 65536}).Resolve(v, flags)
 	if err != nil {
 		return EmailBodyConfig{}, err
 	}

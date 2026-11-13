@@ -12304,3 +12304,93 @@ baseline through an overlay, preserving unrelated API drafts untouched.
 These two verified repairs bring checklist accounting to 242 checked and 110
 open before the separate native email tap increment. Broader lifecycle and
 shutdown-coordinator tasks remain open.
+
+
+### Native email tap integration
+
+Dedicated `tap email` must use the shared bounded native SMTP, POP3 and IMAP
+processor before local or management field selection. One capture lifetime owns
+one aggregate mail store and worker budget across enabled protocols. Shared
+captured predicate proofs, global original publication order and retained
+release callbacks must reach local producer sealing. Policy replacement joins
+the old native owner before the processor barrier and installs a fresh owner
+before capture resumes. Replay high-water and file/epoch scope remain distinct
+from authorization and predicate lifetime.
+
+Typed tap configuration retains its single-pattern and pattern-file surfaces,
+with explicit CLI/environment/selected-YAML/default precedence and one-time
+file loading before runtime side effects. Default protocol remains `all`.
+Plaintext server defaults become SMTP 25/587, IMAP 143 and POP3 110; previously
+listed implicit-TLS ports never supplied encrypted completed-message analysis.
+Explicit implicit-TLS requests, overlapping protocol ports and ineffective
+protocol-specific settings must fail before startup. Mailbox and command
+selection follows the native IMAP/all completed-message contract; POP3 command
+selection must not be advertised as working. Native bounded body matching now
+covers the selected plaintext protocols. Canonical SMTP body/file analysis
+remains separate from POP3/IMAP packet capture and uses the existing shared
+analyzer, not another event parser or queue.
+
+An immutable SMTP analysis profile supplies configured server roles and local
+completed-message selection to the canonical processor path. Custom ports,
+including ports conventionally used by other protocols, must retain SMTP
+framing without trusting transported Email metadata as completion authority.
+POP3/IMAP metadata cannot manufacture SMTP hints or events. The existing common
+TCP/application retention envelope remains in force; unsupported body-preview
+sizes must fail during preflight rather than be silently clamped. No new
+performance gate, wire revision, signing input or durable-store format.
+
+- [x] Share bounded captured mail selection and final publication with tap while preserving hunter transport behavior and pure-role build isolation.
+- [x] Resolve tap email ports, selectors, files and body settings immutably before side effects; reject unsupported or inapplicable requests and preserve explicit clearing values.
+- [x] Integrate one scoped native mail owner into tap source EOF, replay and live policy replacement, preserving global exact-original publication and aggregate custody.
+- [x] Align canonical SMTP server roles, completed local selection and bounded preview with the detached tap profile; prevent POP3/IMAP metadata from asserting SMTP completion.
+- [x] Verify actual tap packet/event output across protocols, custom ports, selection lifetime changes, replay, refusal and terminal cleanup using focused race regressions and required role/LI checks.
+- [x] Update command/manual behavior and all configured translations, render affected editions, and commit verified implementation with checked tasks and evidence.
+
+
+Native email tap verification
+
+The shared mail selection provider now serves hunter and tap through the same
+captured, grouped all-owner proofs and final immutable-policy checks. Hunter
+transport remains behind its role tag. A tap capture lifetime owns one bounded
+native SMTP/POP3/IMAP store; EOF, replay, policy replacement and shutdown join and
+release that owner before publication barriers. Actual source-to-processor PCAP
+regressions verify exact originals, global cross-protocol publication order,
+custom ports, selector lifetimes, pass/epoch separation, refusal accounting and
+terminal custody. Independent original-local IP selection remains available.
+
+Typed tap email configuration resolves CLI, exact documented environment,
+selected YAML and defaults before side effects, loads selector files once and
+preserves explicit clearing values. Plaintext roles, ambiguous ports, inactive
+settings, strict decimal counts and actual preview envelopes are validated.
+SMTP/all use the existing canonical application envelope; pure POP3/IMAP retain
+their native bounds. The detached canonical SMTP profile requires completed
+local predicates, respects custom server roles and preserves UTF-8 preview
+boundaries when a larger separate log preview is enabled. POP3/IMAP projections
+cannot assert SMTP completion.
+
+Full affected tap, hunt, mail, hunter, processor, source, event-analysis and
+configuration race partitions pass in ordinary and LI builds. Focused native
+mail source, ordering, policy/replay, shared-provider and SMTP selection races
+pass three repetitions in both builds. Final strict-flag and UTF-8 boundary
+regressions pass, including the ordinary/LI pure-tap help contracts. Independent
+configuration, publication-custody and source-owner review found no remaining
+substantive defect.
+
+Manual checks and all three edition builds pass: all 6,517 current messages are
+translated in German and Catalan. Fifteen affected page/edition combinations
+pass desktop/mobile rendered review, with exact environment mappings and
+truthful plaintext, body-selection and canonical SMTP limitations.
+
+The final combined `make test`, `make build-matrix` and `make verify-no-li`
+pass after the independent heartbeat cancellation repair, including the full
+ordinary integration suite, dedicated LI tests, supported non-CUDA role/LI
+compilation and vet partitions, and non-LI implementation exclusion. A transient
+fixed-port collision cleared without a source or fixture change before the
+passing complete run. CUDA qualification remains unrun without a configured
+toolchain. All checks preserve the two unrelated API drafts through an overlay
+of their committed baseline; no public schema, wire revision, signing input or
+durable-store format changed.
+
+These six verified native email tap tasks bring checklist accounting to 248
+checked and 110 open. The umbrella shared-pipeline, tap-parity and mail-resource
+rows remain open for other paths and aggregate qualification.

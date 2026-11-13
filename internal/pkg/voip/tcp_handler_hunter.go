@@ -233,7 +233,7 @@ func (h *HunterForwardHandler) handleObservedSIPMessage(sipMessage []byte, event
 	// Synthesize a packet carrying exactly this reassembled SIP message so both
 	// matching and forwarding operate on THIS message rather than on the first
 	// raw packet buffered for the whole flow.
-	packetLease, reserveErr := reserveSIPPacket(h.sipRetention, sipMessage, netFlow)
+	packetLease, reserveErr := reserveSIPPacket(h.sipRetention, sipMessage, netFlow, source.NativeEncapsulationScope)
 	if reserveErr != nil {
 		if h.onSIPRetentionError != nil {
 			h.onSIPRetentionError(reserveErr)
@@ -262,6 +262,13 @@ func (h *HunterForwardHandler) handleObservedSIPMessage(sipMessage []byte, event
 	pkt.SourcePath = source.InputFile
 	pkt.SourceIndex = source.ArgumentIndex
 	pkt.SourceSequence = source.LogicalSequence
+	pkt.NativeEncapsulationScope = source.NativeEncapsulationScope
+	if pkt.NativeEncapsulationScope.Available() {
+		if err := capture.StampDerivedEncapsulation(pkt.Packet, pkt.NativeEncapsulationScope); err != nil {
+			logger.Error("Refused derived SIP encapsulation", "error", err)
+			return false
+		}
+	}
 	pkt.ObservationScope = source.ObservationScope
 	capture.StampObservationScope(pkt.Packet, pkt.ObservationScope)
 	capture.StampCapturePolicy(pkt.Packet, source.CapturePolicyGeneration)
@@ -270,7 +277,7 @@ func (h *HunterForwardHandler) handleObservedSIPMessage(sipMessage []byte, event
 		discardTCPBufferedPackets(netFlow, transportFlow)
 		return forwarded
 	}
-	scope, scopeErr := HunterPacketCorrelationKey(pkt)
+	scope, scopeErr := h.capturePolicy.correlationKey(pkt)
 	if scopeErr != nil {
 		logger.Error("Resolve hunter TCP file scope", "call_id", callID, "error", scopeErr)
 		return false
@@ -394,3 +401,8 @@ func (h *HunterForwardHandler) HandleRetainedParsedSIPMessageFromSource(message 
 }
 
 func (h *HunterForwardHandler) SIPRetentionOwner() *sipretention.Owner { return h.sipRetention }
+
+// CallCorrelationKey derives this handler's immutable configured logical owner.
+func (h *HunterForwardHandler) CallCorrelationKey(source pipeline.SourceProvenance) (string, error) {
+	return h.capturePolicy.sourceCorrelationKey(source)
+}

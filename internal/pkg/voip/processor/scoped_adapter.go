@@ -48,7 +48,7 @@ func NewScopedSourceAdapter(config mediaadmission.Config, children map[mediaadmi
 		} else if state.clock.Replay() != child.proc.config.ObservationClock.Replay() || state.clock.Replay() && state.clock != child.proc.config.ObservationClock {
 			return nil, fmt.Errorf("scoped replay processors require one shared observation clock")
 		}
-		if child.proc.config.FileCorrelationIsolation {
+		if child.proc.correlationIsolationEnabled() {
 			for _, call := range child.ActiveCalls() {
 				if call.CorrelationKey != "" {
 					return nil, fmt.Errorf("native file domain must be bound before call admission")
@@ -164,7 +164,7 @@ func (a *SourceAdapter) FilterCacheKeyForLifetime(callID, iface string, lifetime
 	if callID == "" {
 		return ""
 	}
-	if child := a.correlationChild(iface); child != nil && child.proc != nil && child.proc.config.FileCorrelationIsolation {
+	if child := a.correlationChild(iface); child != nil && child.proc != nil && child.proc.correlationIsolationEnabled() {
 		return a.FilterCacheKeyForScopeLifetime(callID, iface, "", lifetime)
 	}
 	if a.scoped == nil {
@@ -203,7 +203,7 @@ func (a *SourceAdapter) AddSelectionLifecycleObserver(observer callregistry.Life
 		return
 	}
 	if a.scoped == nil {
-		if a.proc != nil && a.proc.config.FileCorrelationIsolation {
+		if a.proc != nil && a.proc.correlationIsolationEnabled() {
 			a.AddLifecycleObserver(selectionObserver{0, observer})
 		} else {
 			a.AddLifecycleObserver(observer)

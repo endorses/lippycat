@@ -6,6 +6,7 @@ import (
 	"math"
 	"sync"
 	"sync/atomic"
+	"unsafe"
 
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/reassembly"
@@ -37,7 +38,7 @@ var ErrTCPStreamIntegrity = errors.New("TCP stream integrity lost")
 // stream instead of appending to the stale one.
 type TCPHalfStream struct {
 	mu         sync.Mutex
-	dataChan   chan []byte
+	dataChan   chan tcpStreamChunk
 	writer     *io.PipeWriter
 	closed     bool
 	failed     bool
@@ -45,7 +46,35 @@ type TCPHalfStream struct {
 	done       chan struct{}
 	connection *TCPStreamConnection
 	direction  reassembly.TCPFlowDirection
+	storage    *tcpReaderStorage
 }
+
+// TCPReaderRetention supplies one reader's existing aggregate storage owner.
+// Calls are serialized by its connection and must not call back into the reader.
+type TCPReaderRetention interface {
+	Grow(int) bool
+	Shrink(int) bool
+	Release()
+}
+
+type tcpStreamChunk struct {
+	data  []byte
+	owner *tcpReaderChunk
+}
+
+type tcpReaderChunk struct {
+	data    []byte
+	storage *tcpReaderStorage
+	refs    int
+}
+
+type tcpReaderStorage struct {
+	quota              TCPReaderRetention
+	chunks, rangeBytes int
+	closed, pumpDone   bool
+}
+
+const tcpReaderFixedBytes = int(unsafe.Sizeof(TCPHalfStream{})+unsafe.Sizeof(TCPStreamReader{})+unsafe.Sizeof(tcpReaderStorage{})) + tcpHalfStreamBufferChunks*int(unsafe.Sizeof(tcpStreamChunk{}))
 
 // NewTCPHalfStream creates an owned bounded queue and reader. Callers must close
 // the reader when finished. Integrity failure interrupts even a blocked write;
@@ -55,10 +84,32 @@ func NewTCPHalfStream() (*TCPHalfStream, *TCPStreamReader) {
 }
 
 func newTCPHalfStream(connection *TCPStreamConnection, direction reassembly.TCPFlowDirection) (*TCPHalfStream, *TCPStreamReader) {
+	var storage *tcpReaderStorage
+	if connection != nil && connection.retention != nil {
+		quota := connection.retention(direction)
+		if quota == nil {
+			connection.retentionRefused = true
+			return nil, nil
+		}
+		if !quota.Grow(tcpReaderFixedBytes) {
+			quota.Release()
+			connection.retentionRefused = true
+			return nil, nil
+		}
+		storage = &tcpReaderStorage{quota: quota}
+	}
 	pr, pw := io.Pipe()
-	s := &TCPHalfStream{dataChan: make(chan []byte, tcpHalfStreamBufferChunks), writer: pw, done: make(chan struct{}), connection: connection, direction: direction}
+	s := &TCPHalfStream{dataChan: make(chan tcpStreamChunk, tcpHalfStreamBufferChunks), writer: pw, done: make(chan struct{}), connection: connection, direction: direction, storage: storage}
 	go func() {
 		defer close(s.done)
+		defer func() {
+			if connection != nil && storage != nil {
+				connection.mu.Lock()
+				storage.pumpDone = true
+				storage.retireLocked()
+				connection.mu.Unlock()
+			}
+		}()
 		defer func() {
 			if err := pw.Close(); err != nil {
 				logger.Error("Failed to close TCP stream pipe", "operation", "close_pipe_writer", "error", err)
@@ -69,9 +120,14 @@ func newTCPHalfStream(connection *TCPStreamConnection, direction reassembly.TCPF
 			failed := s.failed
 			s.mu.Unlock()
 			if failed {
+				s.releaseChunk(b.owner)
 				return
 			}
-			if _, err := pw.Write(b); err != nil {
+			_, err := pw.Write(b.data)
+			b.data = nil
+			s.releaseChunk(b.owner)
+			b.owner = nil
+			if err != nil {
 				// Reader closure also releases queued allocations without waiting
 				// for a future packet or native connection completion.
 				s.abort()
@@ -126,6 +182,12 @@ func (s *TCPHalfStream) abortLocked() {
 	s.stopped.Store(true)
 	if s.connection != nil {
 		s.connection.clearHalf(s.direction)
+		if s.storage != nil {
+			s.connection.mu.Lock()
+			s.storage.closed = true
+			s.storage.retireLocked()
+			s.connection.mu.Unlock()
+		}
 	}
 	// PipeWriter.CloseWithError is nonblocking and unblocks any active write.
 	if err := s.writer.CloseWithError(ErrTCPStreamIntegrity); err != nil {
@@ -135,8 +197,10 @@ func (s *TCPHalfStream) abortLocked() {
 		s.closed = true
 		close(s.dataChan)
 	}
-	for range s.dataChan {
-	} // release queued bytes; sends hold mu too
+	for b := range s.dataChan {
+		b.data = nil
+		s.releaseChunk(b.owner)
+	} // sends hold mu too
 }
 
 func (s *TCPHalfStream) abort() {
@@ -186,7 +250,7 @@ func (s *TCPHalfStream) ReassembledSG(sg reassembly.ScatterGather, ac reassembly
 	}
 	data := append([]byte(nil), sg.Fetch(available)...)
 	select {
-	case s.dataChan <- data:
+	case s.dataChan <- tcpStreamChunk{data: data}:
 	default:
 		s.abortLocked()
 	}
@@ -213,22 +277,27 @@ func (s *TCPHalfStream) ReassemblyComplete(ac reassembly.AssemblerContext) bool 
 // reading or copying into a buffered parser does not release their ownership.
 // The registry is not retransmission history and contains no released bytes.
 type TCPStreamConnection struct {
-	mu        sync.Mutex
-	startMu   sync.Mutex
-	starter   func(*TCPStreamConnection, reassembly.TCPFlowDirection) bool
-	halves    [2]*TCPHalfStream
-	attempted [2]bool
-	retained  [2][]tcpReaderRange
-	next      [2]int64
-	failed    bool
-	complete  bool
-	handoffs  int
+	mu                    sync.Mutex
+	startMu               sync.Mutex
+	starter               func(*TCPStreamConnection, reassembly.TCPFlowDirection) bool
+	halves                [2]*TCPHalfStream
+	attempted             [2]bool
+	retained              [2][]tcpReaderRange
+	next                  [2]int64
+	failed                bool
+	complete              bool
+	handoffs              int
+	retention             func(reassembly.TCPFlowDirection) TCPReaderRetention
+	readerFailure         func(string)
+	readerFailureReported bool
+	retentionRefused      bool
 }
 
 type tcpReaderRange struct {
 	begin, end int64
 	sequence   reassembly.Sequence
 	data       []byte
+	chunk      *tcpReaderChunk
 }
 
 func tcpDirectionIndex(dir reassembly.TCPFlowDirection) int {
@@ -241,7 +310,15 @@ func tcpDirectionIndex(dir reassembly.TCPFlowDirection) int {
 // NewTCPStreamConnection starts the first-observed direction. Returning nil
 // preserves native factory-refusal semantics when its worker cannot be admitted.
 func NewTCPStreamConnection(starter func(*TCPStreamConnection, reassembly.TCPFlowDirection) bool) *TCPStreamConnection {
-	c := &TCPStreamConnection{starter: starter}
+	return NewTCPStreamConnectionWithRetention(starter, nil, nil)
+}
+
+// NewTCPStreamConnectionWithRetention reserves reader storage before creating a
+// pipe or queue. A nil factory preserves legacy uncharged reader behavior.
+// readerFailure reports a fixed metadata_limit, queue_limit or integrity reason
+// once, outside reader locks, before a reader-local fault retires its workers.
+func NewTCPStreamConnectionWithRetention(starter func(*TCPStreamConnection, reassembly.TCPFlowDirection) bool, retention func(reassembly.TCPFlowDirection) TCPReaderRetention, readerFailure func(string)) *TCPStreamConnection {
+	c := &TCPStreamConnection{starter: starter, retention: retention, readerFailure: readerFailure}
 	if !c.ensureHalf(reassembly.TCPDirClientToServer) {
 		return nil
 	}
@@ -264,7 +341,13 @@ func (c *TCPStreamConnection) NewHalf(dir reassembly.TCPFlowDirection) *TCPStrea
 
 func (c *TCPStreamConnection) ensureHalf(dir reassembly.TCPFlowDirection) bool {
 	c.startMu.Lock()
-	defer c.startMu.Unlock()
+	refused := false
+	defer func() {
+		c.startMu.Unlock()
+		if refused {
+			c.failReader("metadata_limit", reassembly.QueueOverflow)
+		}
+	}()
 	i := tcpDirectionIndex(dir)
 	c.mu.Lock()
 	if c.failed || c.complete {
@@ -281,9 +364,13 @@ func (c *TCPStreamConnection) ensureHalf(dir reassembly.TCPFlowDirection) bool {
 	admitted := c.starter != nil && c.starter(c, dir)
 	c.mu.Lock()
 	half := c.halves[i]
+	refused = c.retentionRefused
+	if refused {
+		c.markFailedLocked()
+	}
 	if !admitted {
+		c.clearRangesLocked(i)
 		c.halves[i] = nil
-		c.retained[i] = nil
 	}
 	ok := admitted && half != nil && !c.failed && !c.complete
 	c.mu.Unlock()
@@ -315,7 +402,8 @@ func (c *TCPStreamConnection) ReassembledSG(sg reassembly.ScatterGather, ac reas
 
 func (c *TCPStreamConnection) markFailedLocked() {
 	c.failed = true
-	c.retained = [2][]tcpReaderRange{}
+	c.clearRangesLocked(0)
+	c.clearRangesLocked(1)
 }
 
 func (c *TCPStreamConnection) ReassemblyDiscontinuity(reassembly.Discontinuity) {
@@ -345,7 +433,7 @@ func (c *TCPStreamConnection) ReassemblyComplete(ac reassembly.AssemblerContext)
 
 func (c *TCPStreamConnection) clearHalf(dir reassembly.TCPFlowDirection) {
 	c.mu.Lock()
-	c.retained[tcpDirectionIndex(dir)] = nil
+	c.clearRangesLocked(tcpDirectionIndex(dir))
 	c.mu.Unlock()
 }
 
@@ -362,7 +450,7 @@ func (s *TCPHalfStream) reassembledTracked(sg reassembly.ScatterGather) {
 		c.markFailedLocked()
 		c.mu.Unlock()
 		s.mu.Unlock()
-		c.ReassemblyDiscontinuity(reassembly.Discontinuity{Reason: reassembly.SequenceGap})
+		c.failReader("integrity", reassembly.SequenceGap)
 		return
 	}
 	available, _ := sg.Lengths()
@@ -370,7 +458,6 @@ func (s *TCPHalfStream) reassembledTracked(sg reassembly.ScatterGather) {
 		s.mu.Unlock()
 		return
 	}
-	data := append([]byte(nil), sg.Fetch(available)...)
 	c.mu.Lock()
 	if c.failed {
 		c.mu.Unlock()
@@ -379,28 +466,54 @@ func (s *TCPHalfStream) reassembledTracked(sg reassembly.ScatterGather) {
 	}
 	i := tcpDirectionIndex(s.direction)
 	begin := c.next[i]
-	if int64(len(data)) > math.MaxInt64-begin {
+	count, valid := 0, true
+	reassembly.ForEachSequenceRange(sg, func(lo, hi int, _ reassembly.Sequence) {
+		if lo < 0 || hi <= lo || hi > available || count == math.MaxInt {
+			valid = false
+			return
+		}
+		count++
+	})
+	refused := !valid || int64(available) > math.MaxInt64-begin || !c.growRangesLocked(i, count)
+	chunkCost := available
+	if available > math.MaxInt-int(unsafe.Sizeof(tcpReaderChunk{})) {
+		refused = true
+	} else {
+		chunkCost += int(unsafe.Sizeof(tcpReaderChunk{}))
+	}
+	if !refused && s.storage != nil {
+		refused = s.storage.quota == nil || !s.storage.quota.Grow(chunkCost)
+	}
+	if refused {
 		c.markFailedLocked()
 		c.mu.Unlock()
 		s.mu.Unlock()
-		c.ReassemblyDiscontinuity(reassembly.Discontinuity{Reason: reassembly.QueueOverflow})
+		c.failReader("metadata_limit", reassembly.QueueOverflow)
 		return
 	}
-	c.next[i] += int64(len(data))
+	data := make([]byte, available)
+	copy(data, sg.Fetch(available))
+	chunk := &tcpReaderChunk{data: data, storage: s.storage, refs: 1}
+	if s.storage != nil {
+		s.storage.chunks++
+	}
+	c.next[i] += int64(available)
 	reassembly.ForEachSequenceRange(sg, func(lo, hi int, seq reassembly.Sequence) {
-		c.retained[i] = append(c.retained[i], tcpReaderRange{begin + int64(lo), begin + int64(hi), seq, data[lo:hi]})
+		chunk.refs++
+		c.retained[i] = append(c.retained[i], tcpReaderRange{begin: begin + int64(lo), end: begin + int64(hi), sequence: seq, data: data[lo:hi], chunk: chunk})
 	})
 	overflow := false
 	select {
-	case s.dataChan <- data:
+	case s.dataChan <- tcpStreamChunk{data: data, owner: chunk}:
 	default:
+		c.releaseChunkLocked(chunk)
 		c.markFailedLocked()
 		overflow = true
 	}
 	c.mu.Unlock()
 	s.mu.Unlock()
 	if overflow {
-		c.ReassemblyDiscontinuity(reassembly.Discontinuity{Reason: reassembly.QueueOverflow})
+		c.failReader("queue_limit", reassembly.QueueOverflow)
 	}
 }
 
@@ -450,20 +563,34 @@ func (r *TCPStreamReader) DeliveredOffset() int64 { return r.delivered.Load() }
 func (r *TCPStreamReader) ReleaseRange(begin, end int64) {
 	if c := r.stream.connection; c != nil {
 		c.mu.Lock()
-		c.releaseRangeLocked(tcpDirectionIndex(r.stream.direction), begin, end)
+		ok := c.releaseRangeLocked(tcpDirectionIndex(r.stream.direction), begin, end)
 		c.mu.Unlock()
+		if !ok {
+			c.failReader("metadata_limit", reassembly.QueueOverflow)
+		}
 	}
 }
 
-func (c *TCPStreamConnection) releaseRangeLocked(i int, begin, end int64) {
+func (c *TCPStreamConnection) releaseRangeLocked(i int, begin, end int64) bool {
 	if begin >= end {
-		return
+		return true
 	}
 	original := c.retained[i]
 	kept := original[:0]
+	replaced := false
 	for _, span := range original {
 		if span.begin < begin && span.end > end {
-			kept = make([]tcpReaderRange, 0, len(original)+1)
+			if len(original) == math.MaxInt {
+				c.markFailedLocked()
+				return false
+			}
+			var ok bool
+			kept, ok = c.reserveRangesLocked(i, len(original)+1)
+			if !ok {
+				c.markFailedLocked()
+				return false
+			}
+			replaced = true
 			break
 		}
 	}
@@ -472,22 +599,34 @@ func (c *TCPStreamConnection) releaseRangeLocked(i int, begin, end int64) {
 			kept = append(kept, span)
 			continue
 		}
-		if span.begin < begin {
-			n := int(begin - span.begin)
-			kept = append(kept, tcpReaderRange{span.begin, begin, span.sequence, span.data[:n]})
+		left, right := span.begin < begin, span.end > end
+		if left && right && span.chunk != nil {
+			span.chunk.refs++
 		}
-		if span.end > end {
+		if left {
+			n := int(begin - span.begin)
+			kept = append(kept, tcpReaderRange{begin: span.begin, end: begin, sequence: span.sequence, data: span.data[:n], chunk: span.chunk})
+		}
+		if right {
 			n := int(end - span.begin)
-			kept = append(kept, tcpReaderRange{end, span.end, span.sequence.Add(n), span.data[n:]})
+			kept = append(kept, tcpReaderRange{begin: end, end: span.end, sequence: span.sequence.Add(n), data: span.data[n:], chunk: span.chunk})
+		}
+		if !left && !right {
+			span.data = nil
+			c.releaseChunkLocked(span.chunk)
 		}
 	}
-	if len(kept) <= len(original) {
+	if replaced {
+		clear(original)
+		c.replaceRangesLocked(i, kept)
+	} else {
 		clear(original[len(kept):])
+		c.retained[i] = kept
 	}
 	if len(kept) == 0 {
-		kept = nil
+		c.clearRangesLocked(i)
 	}
-	c.retained[i] = kept
+	return true
 }
 
 // CommitThrough releases discarded parser input through its consumed cursor.
@@ -507,8 +646,10 @@ func (r *TCPStreamReader) BeginHandoff(end int64) bool {
 	if c.failed || r.stream.stopped.Load() {
 		return false
 	}
+	if !c.releaseRangeLocked(tcpDirectionIndex(r.stream.direction), 0, end) {
+		return false
+	}
 	c.handoffs++
-	c.releaseRangeLocked(tcpDirectionIndex(r.stream.direction), 0, end)
 	return true
 }
 

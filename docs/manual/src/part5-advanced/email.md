@@ -93,6 +93,8 @@ Routine email startup diagnostics summarize content filters without logging send
 
 ## Email Metadata Fields {#email-metadata-fields}
 
+Native hunter SMTP reader queues, copied chunks and retained sequence-range arrays reserve the existing content, session and aggregate byte allowances before allocation. A blocked pipe write or a parser checkpoint that retains part of a chunk keeps its backing charged until the last reference is released. Even the fixed queue cost can refuse admission under a small budget; the first abort remains visible. Native POP3 and IMAP retain pending semantic evidence after an independently IP-selected original is published, until all pending metadata dependencies release it. Evidence outside unambiguous TCP serial ordering aborts the affected generation. These guarantees do not account for every allocation in every parser.
+
 | Field            | Description                    | JSON Path                    |
 | ---------------- | ------------------------------ | ---------------------------- |
 | Protocol         | SMTP, IMAP, or POP3            | `.EmailData.Protocol`        |

@@ -147,12 +147,12 @@ func (g *hunterMailGeneration) drainOriginalGraph() {
 			}
 			return
 		}
-		h.forwardGraphOriginal(g.session, lease, g.protocol)
+		h.forwardGraphOriginal(g.session, lease, g.protocol, func() bool { return g.pop3 == nil || !g.pop3.failed.Load() })
 		lease.Release()
 	}
 }
 
-func (h *EmailHunterHandler) forwardGraphOriginal(session *MailBufferSession, lease *mailStoreGraphLease, protocols ...string) {
+func (h *EmailHunterHandler) forwardGraphOriginal(session *MailBufferSession, lease *mailStoreGraphLease, protocol string, integrityCurrent func() bool) {
 	info, snapshot, _ := lease.graph.packet()
 	packet, ok := snapshot.(*mailLocalSelection)
 	if !ok || packet.lifetime == nil {
@@ -160,7 +160,11 @@ func (h *EmailHunterHandler) forwardGraphOriginal(session *MailBufferSession, le
 		return
 	}
 	token := packet.lifetime
-	localCurrent := func() bool { h.filterMu.RLock(); defer h.filterMu.RUnlock(); return h.filterLifetime == token }
+	localCurrent := func() bool {
+		h.filterMu.RLock()
+		defer h.filterMu.RUnlock()
+		return h.filterLifetime == token && (integrityCurrent == nil || integrityCurrent())
+	}
 	h.filterMu.RLock()
 	positive := h.contentFilter != nil && h.contentFilter.HasFilters()
 	h.filterMu.RUnlock()
@@ -214,9 +218,8 @@ func (h *EmailHunterHandler) forwardGraphOriginal(session *MailBufferSession, le
 		m := owners[0].Metadata
 		metadata = &data.PacketMetadata{Email: &data.EmailMetadata{MailFrom: m.MailFrom, RcptTo: append([]string(nil), m.RcptTo...), Subject: m.Subject, MessageId: m.MessageID, ContentType: m.ContentType, BodyPreview: m.BodyPreview, BodySize: int32(m.BodySize), BodyTruncated: m.BodyTruncated}}
 	}
-	protocol := h.protocol
-	if len(protocols) != 0 && protocols[0] != "" {
-		protocol = protocols[0]
+	if protocol == "" {
+		protocol = h.protocol
 	}
 	if protocol != "" {
 		if metadata == nil {

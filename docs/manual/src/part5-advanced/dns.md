@@ -2,6 +2,10 @@
 
 The DNS analyzer correlates queries with their responses and measures resolution latency.
 
+Packet-mode DNS domain matching validates the whole original UDP message or exactly one complete length-prefixed TCP message before matching question names, answer owner names and CNAME targets. Truncated, fragmented, malformed, trailing, split or coalesced messages cannot supply a DNS field match. Link padding outside the declared IP envelope is permitted. Reconstructed DNS event selection remains separate; packet-mode matching does not forward synthetic reconstructed packets.
+
+Native DNS query correlation and TCP framing combine the supplied source identity with the independently checked VLAN and owned tunnel prefix. A supplied empty encapsulation stamp cannot hide the actual packet prefix. Different prefixes cannot lend query authority or partial TCP bytes to one another; they share the existing retention limits.
+
 ## Query/Response Correlation {#queryresponse-correlation}
 
 lippycat matches DNS queries to their responses using the transaction ID (a 16-bit identifier in the DNS header), as shown in {{#figure fig-dns-query-response}}. When a response is correlated, the `QueryResponseTimeMs` field shows the round-trip time in milliseconds.

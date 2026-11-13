@@ -11,6 +11,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/observationscope"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
+	"github.com/endorses/lippycat/internal/pkg/pipeline/captureadapter"
 	"github.com/endorses/lippycat/internal/pkg/processor/source"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
@@ -27,7 +28,13 @@ func (p *Processor) rawCallScope(batch *source.PacketBatch) string {
 		return "live"
 	}
 	local, ok := p.packetSource.(*source.LocalSource)
-	if !ok || !local.IsFiniteReplay() {
+	if !ok {
+		return ""
+	}
+	if !local.IsFiniteReplay() {
+		if native := local.GetVoIPProcessor(); native != nil && native.LiveCorrelationIsolationEnabled() {
+			return "live"
+		}
 		return ""
 	}
 	if batch.HistoricalReplay && batch.SourceID == local.SourceID() {
@@ -38,6 +45,20 @@ func (p *Processor) rawCallScope(batch *source.PacketBatch) string {
 
 func (p *Processor) callPacketScope(batch *source.PacketBatch, index int) (string, string, error) {
 	parent := p.rawCallScope(batch)
+	if parent == "live" {
+		if local, ok := p.packetSource.(*source.LocalSource); ok && batch.SourceID == local.SourceID() {
+			if native := local.GetVoIPProcessor(); native != nil && native.LiveCorrelationIsolationEnabled() {
+				key, err := captureadapter.LiveCorrelationKey(batch.Envelopes[index])
+				if err != nil {
+					return "", "", err
+				}
+				if key != "" {
+					scope, err := liveCallScopeFromKey(key)
+					return scope, "", err
+				}
+			}
+		}
+	}
 	if batch.CallAnalysisOwner != "" {
 		if batch.Envelopes[index].Source.PacketProvenance == nil {
 			return "live", "", nil
@@ -113,9 +134,18 @@ func (o replayCallObserver) OnCallStarted(call callregistry.Call) {
 	o.p.sessionOutputManager.OnCallStarted(call)
 }
 func (o replayCallObserver) OnCallEnded(call callregistry.Call, reason callregistry.EndReason) {
-	parent := "replay/" + o.local.CurrentCaptureEpoch()
+	parent := "live"
+	if o.local.IsFiniteReplay() {
+		parent = "replay/" + o.local.CurrentCaptureEpoch()
+	}
 	if call.CorrelationKey != "" {
-		child, err := fileCallScopeFromKey(parent, call.CorrelationKey)
+		var child string
+		var err error
+		if captureadapter.ValidLiveCorrelationKey(call.CorrelationKey) {
+			child, err = liveCallScopeFromKey(call.CorrelationKey)
+		} else {
+			child, err = fileCallScopeFromKey(parent, call.CorrelationKey)
+		}
 		if err != nil {
 			logger.Error("Resolve native call completion scope", "operation", "finalize_native_file_call", "call_id", call.CallID, "error", err)
 			return
@@ -131,7 +161,22 @@ type replayCallPortCleaner struct{ local *source.LocalSource }
 func (c replayCallPortCleaner) CleanupCallPorts(key string) {
 	scope, original, ok := splitScopedCallKey(key)
 	// Old-pass timer finalization must never remove a reused current-pass tuple.
-	if !ok || callScopeOwner(scope) != "replay/"+c.local.CurrentCaptureEpoch() {
+	if !ok {
+		return
+	}
+	if key, live := splitLiveCallScope(scope); live {
+		if native := c.local.GetVoIPProcessor(); native != nil && native.LiveCorrelationIsolationEnabled() {
+			native.CleanupCallPortsScope(original, key)
+		}
+		return
+	}
+	if scope == "live" {
+		if native := c.local.GetVoIPProcessor(); native != nil && native.LiveCorrelationIsolationEnabled() {
+			native.CleanupCallPortsScope(original, "")
+		}
+		return
+	}
+	if callScopeOwner(scope) != "replay/"+c.local.CurrentCaptureEpoch() {
 		return
 	}
 	if _, key, child := splitFileCallScopeKey(scope); child {

@@ -184,7 +184,7 @@ func newScopedHunterRouter(ctx context.Context, h voip.PacketForwarder, domains 
 			if retirementGrace <= 0 {
 				retirementGrace = voip.DefaultConfig().PCAPGracePeriod
 			}
-			bridge, err := sipadmission.New(sipadmission.Config{RetirementGrace: retirementGrace, Domain: domain, Limits: session.Config, Registry: scope.tracker.AdmissionRegistry(), Controller: session.Controller, Metadata: session.Metadata, Diagnostics: session, OnError: func(err error) { logger.Error("Hunter media admission is incomplete", "domain", domain, "error", err) }})
+			bridge, err := sipadmission.New(sipadmission.Config{NativeCorrelation: sipadmission.NativeCorrelationHunter, RetirementGrace: retirementGrace, Domain: domain, Limits: session.Config, Registry: scope.tracker.AdmissionRegistry(), Controller: session.Controller, Metadata: session.Metadata, Diagnostics: session, OnError: func(err error) { logger.Error("Hunter media admission is incomplete", "domain", domain, "error", err) }})
 			if err != nil {
 				return nil, errors.Join(err, router.Close())
 			}

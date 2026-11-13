@@ -32,6 +32,7 @@ type hunterCapturePolicy struct {
 func (p *hunterCapturePolicy) envelope(info capture.PacketInfo) *pipeline.PacketEnvelope {
 	env := envelopeForHunterPacket(info)
 	env.Source.ObservationDomain, env.Source.ObservationDomainKnown = p.smsDomain, p.smsDomainKnown
+	env.Source.NativeCallDomain, env.Source.NativeCallDomainKnown = p.smsDomain, p.smsDomainKnown
 	return env
 }
 
@@ -70,7 +71,7 @@ func (p *hunterCapturePolicy) policySIP(info capture.PacketInfo, event *sharedsi
 	if event.CallID == "" || (expectedCallID != "" && event.CallID != expectedCallID) || ValidateCallIDForSecurity(event.CallID) != nil {
 		return true, false
 	}
-	scope, scopeErr := HunterPacketCorrelationKey(info)
+	scope, scopeErr := p.correlationKey(info)
 	if scopeErr != nil {
 		logger.Error("Resolve hunter policy SIP file scope", "call_id", event.CallID, "error", scopeErr)
 		return true, false
@@ -160,4 +161,14 @@ func (p *hunterCapturePolicy) policySIP(info capture.PacketInfo, event *sharedsi
 	analysis.Stage = pipeline.Result{Outcome: pipeline.OutcomeAccepted}
 	analysis = orchestrator.Dispatch(analysis)
 	return true, p.policies.Signalling != SignallingNone && analysis.Stage.Outcome == pipeline.OutcomeAccepted
+}
+
+func (p *hunterCapturePolicy) correlationKey(info capture.PacketInfo) (string, error) {
+	return p.sourceCorrelationKey(p.envelope(info).Source)
+}
+func (p *hunterCapturePolicy) sourceCorrelationKey(source pipeline.SourceProvenance) (string, error) {
+	if source.Kind == pipeline.SourceLiveCapture {
+		source.NativeCallDomain, source.NativeCallDomainKnown = p.smsDomain, p.smsDomainKnown
+	}
+	return HunterCorrelationKey(source)
 }

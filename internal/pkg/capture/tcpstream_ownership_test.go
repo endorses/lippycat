@@ -18,10 +18,12 @@ type readerOwnershipFactory struct {
 	readers       [2]*TCPStreamReader
 	calls         [2]int
 	refuseReverse bool
+	retention     func(reassembly.TCPFlowDirection) TCPReaderRetention
+	readerFailure func(string)
 }
 
 func (f *readerOwnershipFactory) New(gopacket.Flow, gopacket.Flow, *layers.TCP, reassembly.AssemblerContext) reassembly.Stream {
-	f.connection = NewTCPStreamConnection(func(c *TCPStreamConnection, dir reassembly.TCPFlowDirection) bool {
+	f.connection = NewTCPStreamConnectionWithRetention(func(c *TCPStreamConnection, dir reassembly.TCPFlowDirection) bool {
 		i := tcpDirectionIndex(dir)
 		f.calls[i]++
 		if i == 1 && f.refuseReverse {
@@ -29,7 +31,10 @@ func (f *readerOwnershipFactory) New(gopacket.Flow, gopacket.Flow, *layers.TCP, 
 		}
 		f.readers[i] = c.NewHalf(dir)
 		return f.readers[i] != nil
-	})
+	}, f.retention, f.readerFailure)
+	if f.connection == nil {
+		return nil
+	}
 	return f.connection
 }
 func ownershipAssembler(t *testing.T, f *readerOwnershipFactory) (*TCPAssembler, func(reassembly.TCPFlowDirection, uint32, bool, string)) {

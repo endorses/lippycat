@@ -64,6 +64,7 @@ func NewIMAPPacketProcessorChecked(ctx context.Context, forwarder EmailPacketFor
 }
 
 type hunterIMAPCommand struct {
+	evidence                          *nativeMailEvidenceOwner
 	requestedID                       uint32
 	uid                               bool
 	section                           string
@@ -78,6 +79,7 @@ type hunterIMAPCommand struct {
 // Only captured, unambiguous command/literal/tagged-completion chains can
 // publish message fields. Unsolicited or competing FETCH data stays unavailable.
 type hunterIMAPControl struct {
+	mailboxEvidence                                            *nativeMailEvidenceOwner
 	discardClientTail                                          bool
 	mailbox                                                    string
 	serverTail, appendTail, awaitingLiteralApproval, fetchTail *hunterIMAPCommand
@@ -98,6 +100,7 @@ func (c *hunterIMAPControl) release() {
 	c.head, c.tail, c.lineOwner, c.messageOwner, c.auth, c.upgrade = nil, nil, nil, nil, nil, nil
 	c.literalOwner = [2]*hunterIMAPCommand{}
 	c.mailbox = ""
+	c.mailboxEvidence = nil
 	c.serverTail, c.appendTail, c.awaitingLiteralApproval, c.fetchTail = nil, nil, nil, nil
 }
 func imapNativeTag(value string) bool {
@@ -132,7 +135,11 @@ func (c *hunterIMAPControl) classify(dir int, begin, end int64, owner *hunterIMA
 		kind = smtpOwnershipTransaction
 		id = owner.begin
 	}
-	return c.base.classify(dir, begin, end, kind, id)
+	var semantic *nativeMailEvidenceOwner
+	if owner != nil {
+		semantic = owner.evidence
+	}
+	return c.base.classify(dir, begin, end, kind, id, semantic)
 }
 func (c *hunterIMAPControl) observe(sg reassembly.ScatterGather) error {
 	b := c.base
@@ -353,8 +360,17 @@ func (c *hunterIMAPControl) clientLine(line string, begin, end int64) error {
 	if !b.grow(cost) {
 		return fmt.Errorf("IMAP command retention refused")
 	}
+	var dependency *nativeMailEvidenceOwner
+	if command.fetch {
+		dependency = c.mailboxEvidence
+	}
+	semantic, err := b.evidence.newOwner(begin, dependency)
+	if err != nil {
+		return err
+	}
 	cmd := new(hunterIMAPCommand)
 	*cmd = command
+	cmd.evidence = semantic
 	if cmd.name == "AUTHENTICATE" {
 		c.auth = cmd
 	}
@@ -511,6 +527,10 @@ func (c *hunterIMAPControl) serverLine(line string, begin, end int64) error {
 		}
 		previous := len(c.mailbox)
 		c.mailbox = strings.Clone(cmd.mailbox)
+		if cmd.mailbox != "" {
+			c.mailboxEvidence = cmd.evidence
+			c.mailboxEvidence.refs++
+		}
 		b.shrink(previous)
 	}
 	if c.auth == cmd {
@@ -550,6 +570,8 @@ func (c *hunterIMAPControl) serverLine(line string, begin, end int64) error {
 func (c *hunterIMAPControl) remove(cmd *hunterIMAPCommand) {
 	b := c.base
 	ownsMessage := c.messageOwner == cmd
+	cmd.evidence.pending = false
+	cmd.evidence = nil
 	var previous *hunterIMAPCommand
 	for item := c.head; item != nil; item = item.next {
 		if item == cmd {
@@ -663,7 +685,15 @@ func (c *hunterIMAPControl) wasPending(cmd *hunterIMAPCommand) bool {
 	return false
 }
 
-func (c *hunterIMAPControl) clearMailbox() { n := len(c.mailbox); c.mailbox = ""; c.base.shrink(n) }
+func (c *hunterIMAPControl) clearMailbox() {
+	if c.mailboxEvidence != nil {
+		c.mailboxEvidence.refs--
+		c.mailboxEvidence = nil
+	}
+	n := len(c.mailbox)
+	c.mailbox = ""
+	c.base.shrink(n)
+}
 func (c *hunterIMAPControl) otherSelectionPending(selected *hunterIMAPCommand) bool {
 	for cmd := c.head; cmd != nil; cmd = cmd.next {
 		if cmd != selected && (cmd.name == "SELECT" || cmd.name == "EXAMINE") {

@@ -234,7 +234,10 @@ func TestMailNativeSTARTTLSDrainsLongBinaryInputAndCancelsWithoutFIN(t *testing.
 			require.Greater(t, 17*len(payload), email.DefaultMaxEmailPendingBytes)
 			prefix = append(prefix, originals[len(originals)-2:]...)
 			originals = nativeQuitResequence(t, prefix, nil)
-			h := newNativeSharedMailHarness(t, []*management.Filter{{Id: "packet-ip", Type: management.FilterType_FILTER_IP_ADDRESS, Pattern: "192.0.2.10", Enabled: true}}, nil)
+			// This fixture tests streaming beyond the SMTP line bound. Its burst
+			// also needs explicit reader-queue headroom independent of that bound.
+			config := email.SMTPStreamFactoryConfig{HunterBuffer: email.MailBufferConfig{MaxContentBytes: 4 << 20}}
+			h := newNativeSharedMailHarnessConfigured(t, []*management.Filter{{Id: "packet-ip", Type: management.FilterType_FILTER_IP_ADDRESS, Pattern: "192.0.2.10", Enabled: true}}, nil, 1, config)
 			h.feed(t, originals[:len(originals)-2])
 			packets := nativeSTARTTLSWaitForSource(t, h, uint64(len(originals)-3))
 			require.Zero(t, h.processor.GetBufferStats().AbortedSessions, "TLS terminal draining must not frame ciphertext as SMTP lines")

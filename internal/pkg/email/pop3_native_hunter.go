@@ -34,6 +34,7 @@ func NewPOP3PacketProcessorChecked(ctx context.Context, forwarder EmailPacketFor
 }
 
 type hunterPOP3Command struct {
+	evidence           *nativeMailEvidenceOwner
 	next               *hunterPOP3Command
 	name               string // one of the fixed protocol command names, never credential text
 	begin, end         int64
@@ -43,6 +44,7 @@ type hunterPOP3Command struct {
 // Native framing is serialized by reassembly. The publisher never reads its
 // mutable state: only immutable, budgeted graph facts cross that boundary.
 type hunterPOP3Control struct {
+	evidence                                                             *nativeMailEvidence
 	mu                                                                   sync.Mutex
 	imap                                                                 *hunterIMAPControl
 	g                                                                    *hunterMailGeneration
@@ -96,7 +98,7 @@ func (f *hunterMailFactory) newNativeMail(ac *hunterMailContext, protocol string
 	ledger := p.store.ReserveMetadata(session, 0)
 	quota := p.store.ReserveMetadata(session, 0)
 	parserQuota := p.store.ReserveMetadata(session, 0)
-	startup := int(unsafe.Sizeof(hunterPOP3Control{})) + int(unsafe.Sizeof(hunterMailGeneration{})) + int(unsafe.Sizeof(smtpSession{})) + 2*int(unsafe.Sizeof(uintptr(0)))
+	startup := int(unsafe.Sizeof(nativeMailEvidence{})) + int(unsafe.Sizeof(hunterPOP3Control{})) + int(unsafe.Sizeof(hunterMailGeneration{})) + int(unsafe.Sizeof(smtpSession{})) + 2*int(unsafe.Sizeof(uintptr(0)))
 	if protocol == "IMAP" {
 		startup += int(unsafe.Sizeof(hunterIMAPControl{}))
 	}
@@ -124,6 +126,7 @@ func (f *hunterMailFactory) newNativeMail(ac *hunterMailContext, protocol string
 	}
 	c := &hunterPOP3Control{g: g, quota: quota, used: startup, limit: f.config.MaxPendingBytes, wake: make(chan struct{}, 1), done: make(chan struct{})}
 	c.parser.retention = retention
+	c.evidence = &nativeMailEvidence{control: c}
 	if protocol == "IMAP" {
 		c.imap = &hunterIMAPControl{base: c}
 	}
@@ -187,6 +190,11 @@ func (c *hunterPOP3Control) publish(ctx context.Context) {
 			g.publication.Lock()
 			g.drainOriginalGraph()
 			g.publication.Unlock()
+			c.mu.Lock()
+			if c.evidence != nil {
+				c.evidence.prune()
+			}
+			c.mu.Unlock()
 		}
 	}
 }
@@ -206,6 +214,10 @@ func (c *hunterPOP3Control) release() {
 	if c.imap != nil {
 		c.imap.release()
 		c.imap = nil
+	}
+	if c.evidence != nil {
+		c.evidence.clear()
+		c.evidence = nil
 	}
 	c.buffers = [2][]byte{}
 	c.head, c.tail, c.active = nil, nil, nil
@@ -275,7 +287,16 @@ func pop3BufferCapacity(current, limit int) (int, bool) {
 	}
 	return max(1, current*2), true
 }
-func (c *hunterPOP3Control) classify(dir int, begin, end int64, kind smtpOwnershipKind, owner int64) error {
+func (c *hunterPOP3Control) classify(dir int, begin, end int64, kind smtpOwnershipKind, owner int64, evidenceOwners ...*nativeMailEvidenceOwner) error {
+	var semantic *nativeMailEvidenceOwner
+	if len(evidenceOwners) != 0 {
+		semantic = evidenceOwners[0]
+	} else if kind == smtpOwnershipTransaction {
+		semantic = c.evidence.owner(owner)
+	}
+	if err := c.evidence.classify(dir, begin, end, semantic); err != nil {
+		return err
+	}
 	s := c.g.smtp
 	s.mu.Lock()
 	ok := s.appendOwnershipLocked(dir, begin, end, kind, owner)
@@ -291,9 +312,6 @@ func (c *hunterPOP3Control) observe(sg reassembly.ScatterGather) error {
 	if c.closed || c.failed.Load() {
 		return fmt.Errorf("POP3 generation retired")
 	}
-	if c.imap != nil {
-		return c.imap.observe(sg)
-	}
 	direction, _, _, skip := sg.Info()
 	if skip > 0 {
 		return fmt.Errorf("POP3 stream discontinuity")
@@ -303,6 +321,17 @@ func (c *hunterPOP3Control) observe(sg reassembly.ScatterGather) error {
 		dir = 1
 	}
 	n, _ := sg.Lengths()
+	s := c.g.smtp
+	s.mu.Lock()
+	begin := s.next[dir]
+	s.mu.Unlock()
+	if err := c.evidence.append(sg, dir, begin); err != nil {
+		return err
+	}
+	defer c.evidence.prune()
+	if c.imap != nil {
+		return c.imap.observe(sg)
+	}
 	bytes := sg.Fetch(n)
 	for _, b := range bytes {
 		s := c.g.smtp
@@ -370,7 +399,7 @@ func (c *hunterPOP3Control) clientLine(line string, begin, end int64) error {
 			return fmt.Errorf("POP3 authentication continuation owner unavailable")
 		}
 		c.head.end = end
-		return c.classify(0, begin, end, smtpOwnershipControl, 0)
+		return c.classify(0, begin, end, smtpOwnershipControl, 0, c.head.evidence)
 	}
 	// No retained command argument or authentication text is needed for response
 	// association. The full original remains charged in the graph instead.
@@ -414,7 +443,12 @@ func (c *hunterPOP3Control) clientLine(line string, begin, end int64) error {
 	if command.content {
 		kind = smtpOwnershipTransaction
 	}
-	if err := c.classify(0, begin, end, kind, begin); err != nil {
+	semantic, err := c.evidence.newOwner(begin, nil)
+	if err != nil {
+		return err
+	}
+	command.evidence = semantic
+	if err := c.classify(0, begin, end, kind, begin, semantic); err != nil {
 		return err
 	}
 	if !c.grow(int(unsafe.Sizeof(hunterPOP3Command{}))) {
@@ -435,7 +469,10 @@ func (c *hunterPOP3Control) popCommand() {
 		return
 	}
 	previous := c.head
+	previous.evidence.pending = false
+	previous.evidence = nil
 	c.head = previous.next
+	previous.next = nil
 	if c.head == nil {
 		c.tail = nil
 	}
@@ -454,7 +491,7 @@ func (c *hunterPOP3Control) serverLine(line string, begin, end int64) error {
 			kind = smtpOwnershipTransaction
 			id = owner.begin
 		}
-		if err := c.classify(1, begin, end, kind, id); err != nil {
+		if err := c.classify(1, begin, end, kind, id, owner.evidence); err != nil {
 			return err
 		}
 		if line == "." {
@@ -488,7 +525,11 @@ func (c *hunterPOP3Control) serverLine(line string, begin, end int64) error {
 	if !positive && !negative && !(challenge && command != nil && command.name == "AUTH") {
 		kind = smtpOwnershipUnavailable
 	}
-	if err := c.classify(1, begin, end, kind, id); err != nil {
+	var semantic *nativeMailEvidenceOwner
+	if command != nil {
+		semantic = command.evidence
+	}
+	if err := c.classify(1, begin, end, kind, id, semantic); err != nil {
 		return err
 	}
 	if challenge && command != nil && command.name == "AUTH" {
@@ -710,6 +751,9 @@ func (c *hunterPOP3Control) finishMessage(command *hunterPOP3Command) error {
 			verdict = mailOwnerRejected
 		}
 		h.filterMu.RUnlock()
+	}
+	if semantic := c.evidence.owner(command.begin); semantic != nil {
+		semantic.graph = metadata != nil && verdict == mailOwnerAccepted
 	}
 	if err := c.g.processor.store.resolveGraphOwner(c.g.session, command.begin, metadata, verdict); err != nil {
 		return err

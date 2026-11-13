@@ -444,6 +444,8 @@ Regular input may occupy at most `floor(3 × total / 4)` bytes, while SIP-priori
 
 DNS hunter mode captures and forwards DNS queries/responses to the processor.
 
+Packet-mode DNS domain matching validates the whole original UDP message or exactly one complete length-prefixed TCP message before matching question names, answer owner names and CNAME targets. Truncated, fragmented, malformed, trailing, split or coalesced messages cannot supply a DNS field match. Link padding outside the declared IP envelope is permitted. Reconstructed DNS event selection remains separate; packet-mode matching does not forward synthetic reconstructed packets.
+
 **Features:**
 
 - DNS query/response capture

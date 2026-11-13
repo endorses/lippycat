@@ -339,6 +339,7 @@ func metadataFromSIPResult(r pipeline.SIPResult) *data.PacketMetadata {
 
 // TapTCPHandler adapts reassembled TCP messages to shared SIP orchestration.
 type TapTCPHandler struct {
+	liveCorrelationIsolation   bool
 	fileCorrelationIsolation   bool
 	fileCorrelationDomain      uint32
 	fileCorrelationDomainKnown bool
@@ -471,7 +472,7 @@ func (h *TapTCPHandler) handleSIPMessage(msg []byte, event *sharedsip.Event, id,
 	if id == "" {
 		return false
 	}
-	packetLease, reserveErr := reserveSIPPacket(h.sipRetention, msg, nf)
+	packetLease, reserveErr := reserveSIPPacket(h.sipRetention, msg, nf, provenance.NativeEncapsulationScope)
 	if reserveErr != nil {
 		if h.onSIPRetentionError != nil {
 			h.onSIPRetentionError(reserveErr)
@@ -493,6 +494,13 @@ func (h *TapTCPHandler) handleSIPMessage(msg []byte, event *sharedsip.Event, id,
 	pkt.SourcePath = provenance.InputFile
 	pkt.SourceIndex = provenance.ArgumentIndex
 	pkt.SourceSequence = provenance.LogicalSequence
+	pkt.NativeEncapsulationScope = provenance.NativeEncapsulationScope
+	if pkt.NativeEncapsulationScope.Available() {
+		if err := capture.StampDerivedEncapsulation(pkt.Packet, pkt.NativeEncapsulationScope); err != nil {
+			logger.Error("Refused derived SIP encapsulation", "error", err)
+			return false
+		}
+	}
 	pkt.ObservationScope = provenance.ObservationScope
 	capture.StampObservationScope(pkt.Packet, pkt.ObservationScope)
 	capture.StampCapturePolicy(pkt.Packet, provenance.CapturePolicyGeneration)
@@ -676,6 +684,12 @@ func (h *TapTCPHandler) SetFileCorrelationIsolation(enabled bool) error {
 	return nil
 }
 func (h *TapTCPHandler) correlationKey(envelope *pipeline.PacketEnvelope) (string, error) {
+	if envelope != nil && envelope.Source.Kind == pipeline.SourceLiveCapture {
+		if !h.liveCorrelationIsolation {
+			return "", nil
+		}
+		return captureadapter.LiveCorrelationKey(envelope)
+	}
 	if !h.fileCorrelationIsolation {
 		return "", nil
 	}
@@ -686,7 +700,7 @@ func (h *TapTCPHandler) correlationKey(envelope *pipeline.PacketEnvelope) (strin
 	return observationscope.FileCorrelationDomainKey(scope, h.fileCorrelationDomain)
 }
 func (h *TapTCPHandler) selectionKey(result pipeline.SIPResult) (string, error) {
-	if !h.fileCorrelationIsolation {
+	if !h.fileCorrelationIsolation && !h.liveCorrelationIsolation {
 		return result.CallID, nil
 	}
 	scope, err := h.correlationKey(result.Packet)
@@ -712,9 +726,20 @@ func (h *TapTCPHandler) SetFileCorrelationDomain(domain uint32) error {
 // run. It does not replace captured observation-domain evidence.
 func (h *TapTCPHandler) envelopeForPacket(info capture.PacketInfo) *pipeline.PacketEnvelope {
 	envelope := envelopeForObservedVoIPPacket(info)
-	if envelope.Source.Kind == pipeline.SourcePCAPReplay && h.fileCorrelationIsolation {
+	if envelope.Source.Kind == pipeline.SourcePCAPReplay && h.fileCorrelationIsolation || envelope.Source.Kind == pipeline.SourceLiveCapture && h.liveCorrelationIsolation {
 		envelope.Source.NativeCallDomain = h.fileCorrelationDomain
 		envelope.Source.NativeCallDomainKnown = h.fileCorrelationDomainKnown
 	}
 	return envelope
+}
+
+// SetLiveCorrelationIsolation binds checked native live ownership before startup.
+func (h *TapTCPHandler) SetLiveCorrelationIsolation(enabled bool) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.flow != nil {
+		return fmt.Errorf("live correlation isolation is startup-bound")
+	}
+	h.liveCorrelationIsolation = enabled
+	return nil
 }

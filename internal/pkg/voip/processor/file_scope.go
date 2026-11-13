@@ -18,6 +18,17 @@ import (
 )
 
 func (p *Processor) correlationKey(envelope *pipeline.PacketEnvelope) (string, error) {
+	if !p.correlationIsolationEnabled() {
+		return "", nil
+	}
+	if envelope != nil && envelope.Source.Kind == pipeline.SourceLiveCapture {
+		if !p.config.LiveCorrelationIsolation {
+			return "", nil
+		}
+		local := &pipeline.PacketEnvelope{Source: envelope.Source}
+		local.Source.NativeCallDomain, local.Source.NativeCallDomainKnown = p.fileCorrelationDomain, p.fileCorrelationDomainKnown
+		return captureadapter.LiveCorrelationKey(local)
+	}
 	if !p.config.FileCorrelationIsolation {
 		return "", nil
 	}
@@ -28,7 +39,7 @@ func (p *Processor) correlationKey(envelope *pipeline.PacketEnvelope) (string, e
 	return observationscope.FileCorrelationDomainKey(scope, p.fileCorrelationDomain)
 }
 func (p *Processor) callKey(callID, scope string) string {
-	if !p.config.FileCorrelationIsolation {
+	if !p.correlationIsolationEnabled() {
 		return callID
 	}
 	return NativeCallKey(callID, scope)
@@ -42,7 +53,7 @@ func privateScopeKey(kind, scope, value string) string {
 	return string(key)
 }
 func (p *Processor) endpointKey(endpoint, scope string) string {
-	if endpoint == "" || !p.config.FileCorrelationIsolation {
+	if endpoint == "" || !p.correlationIsolationEnabled() {
 		return endpoint
 	}
 	return privateScopeKey("endpoint", scope, endpoint)
@@ -91,14 +102,14 @@ func (a *SourceAdapter) FilterCacheKeyForScopeLifetime(callID, iface, scope stri
 	if child == nil || child.proc == nil {
 		return ""
 	}
-	if scope != "" && !child.proc.config.FileCorrelationIsolation {
+	if scope != "" && !child.proc.correlationIsolationEnabled() {
 		return ""
 	}
 	call, ok := child.proc.CallScope(callID, scope)
 	if !ok || call.Lifetime != lifetime {
 		return ""
 	}
-	if a.scoped == nil && !child.proc.config.FileCorrelationIsolation {
+	if a.scoped == nil && !child.proc.correlationIsolationEnabled() {
 		return callID
 	}
 	domain := mediaadmission.DomainID(0)
@@ -175,7 +186,7 @@ func NativeCorrelationKey(envelope *pipeline.PacketEnvelope) (string, error) {
 		return "", fmt.Errorf("file correlation requires packet provenance")
 	}
 	if envelope.Source.Kind != pipeline.SourcePCAPReplay {
-		return "", nil
+		return captureadapter.LiveCorrelationKey(envelope)
 	}
 	scope := envelope.Source.ObservationScope
 	if scope.InputFile() == "" {
@@ -206,7 +217,7 @@ func (a *SourceAdapter) CorrelationKeyForPacketInfo(info capture.PacketInfo) (st
 	if child == nil || child.proc == nil {
 		return "", fmt.Errorf("native VoIP observation domain unavailable")
 	}
-	if !child.proc.config.FileCorrelationIsolation {
+	if !child.proc.correlationIsolationEnabled() {
 		return "", nil
 	}
 	kind := pipeline.SourceLiveCapture
@@ -221,7 +232,7 @@ func (a *SourceAdapter) CorrelationKeyForPacketInfo(info capture.PacketInfo) (st
 // belongs to the call lifetime, so replacing SDP metadata cannot release it.
 func (p *Processor) callKeyRetentionBytes(rawID, scope, key string) (uint64, error) {
 	cost := uint64(len(rawID)) + uint64(len(scope)) + uint64(len(key))
-	if p.config.FileCorrelationIsolation {
+	if p.correlationIsolationEnabled() {
 		extent := uint64(len(p.endpointKey("x", scope)) - 1)
 		count := uint64(p.config.MaxEndpointsPerCall)
 		if extent != 0 && count > (math.MaxUint64-cost)/extent {
@@ -236,8 +247,69 @@ func (p *Processor) callKeyRetentionBytes(rawID, scope, key string) (uint64, err
 // captured physical domain facts are independent and remain unchanged.
 func (a *SourceAdapter) FileCorrelationDomainForInterface(iface string) (uint32, bool) {
 	child := a.correlationChild(iface)
-	if child == nil || child.proc == nil || !child.proc.config.FileCorrelationIsolation {
+	if child == nil || child.proc == nil || !child.proc.correlationIsolationEnabled() {
 		return 0, false
 	}
 	return child.proc.fileCorrelationDomain, child.proc.fileCorrelationDomainKnown
+}
+
+func (p *Processor) correlationIsolationEnabled() bool {
+	return p.config.FileCorrelationIsolation || p.config.LiveCorrelationIsolation
+}
+
+// LiveCorrelationIsolationEnabled reports startup-bound local live ownership.
+func (a *SourceAdapter) LiveCorrelationIsolationEnabled() bool {
+	if a == nil {
+		return false
+	}
+	if a.scoped != nil {
+		for _, child := range a.scoped.children {
+			if child.LiveCorrelationIsolationEnabled() {
+				return true
+			}
+		}
+		return false
+	}
+	return a.proc != nil && a.proc.config.LiveCorrelationIsolation
+}
+
+// NativeEndpointKey encodes a local processor endpoint in its call namespace.
+func NativeEndpointKey(endpoint, scope string) string {
+	return privateScopeKey("endpoint", scope, endpoint)
+}
+
+// NativeKeyValue accepts only the complete expected private key representation.
+// kind is one of the closed local call/endpoint codecs, never a wire selector.
+func NativeKeyValue(key, scope, kind string) (string, bool) {
+	if kind != "call" && kind != "endpoint" {
+		return "", false
+	}
+	prefix := "lc/native/v1/" + kind + "\x00"
+	if len(key) < len(prefix) || key[:len(prefix)] != prefix {
+		return "", false
+	}
+	rest := key[len(prefix):]
+	if len(rest) < 8 {
+		return "", false
+	}
+	size := binary.BigEndian.Uint64([]byte(rest[:8]))
+	rest = rest[8:]
+	if size > uint64(len(rest)) || rest[:size] != scope {
+		return "", false
+	}
+	rest = rest[size:]
+	if len(rest) < 8 {
+		return "", false
+	}
+	size = binary.BigEndian.Uint64([]byte(rest[:8]))
+	rest = rest[8:]
+	if size != uint64(len(rest)) {
+		return "", false
+	}
+	return rest, true
+}
+
+// SourceCorrelationKey derives the same immutable local owner used by packet admission.
+func (p *Processor) SourceCorrelationKey(source pipeline.SourceProvenance) (string, error) {
+	return p.correlationKey(&pipeline.PacketEnvelope{Source: source})
 }

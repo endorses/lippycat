@@ -502,7 +502,7 @@ func (f *hunterMailFactory) New(_ gopacket.Flow, _ gopacket.Flow, _ *layers.TCP,
 		generation.sharedOriginals = true
 	}
 	var stream reassembly.Stream
-	stream = f.workers.connection(func(reader *capture.TCPStreamReader, dir reassembly.TCPFlowDirection) func() {
+	stream = f.workers.connectionWithRetention(func(reader *capture.TCPStreamReader, dir reassembly.TCPFlowDirection) func() {
 		admitted := p.store.WorkerStart(session)
 		if admitted {
 			generation.mu.Lock()
@@ -574,6 +574,14 @@ func (f *hunterMailFactory) New(_ gopacket.Flow, _ gopacket.Flow, _ *layers.TCP,
 				p.store.Abort(session, "parser_end")
 			}
 		}
+	}, func(reassembly.TCPFlowDirection) capture.TCPReaderRetention {
+		quota := p.store.ReserveMetadata(session, 0)
+		if quota == nil {
+			return nil
+		}
+		return quota
+	}, func(reason string) {
+		p.store.Abort(session, reason)
 	})
 	if stream == nil {
 		cancel()
@@ -693,7 +701,24 @@ func (g *hunterMailGeneration) CompareRetainedOverlap(dir reassembly.TCPFlowDire
 	if dir != g.smtp.clientDir {
 		role = 1
 	}
+	if g.pop3 != nil {
+		c := g.pop3
+		c.mu.Lock()
+		if c.evidence != nil && !c.closed && !c.failed.Load() {
+			differing = c.evidence.compare(role, seq, incoming)
+		}
+		if differing != 0 {
+			c.failed.Store(true)
+		}
+		c.mu.Unlock()
+		if differing != 0 {
+			return differing
+		}
+	}
 	differing = int(g.processor.store.compareGraphRetainedOverlap(g.session, role, uint32(seq), incoming))
+	if differing != 0 && g.pop3 != nil {
+		g.pop3.failed.Store(true)
+	}
 	if differing != 0 && g.TCPStreamConnection != nil {
 		g.TCPStreamConnection.FenceRetainedInterpretation()
 	}

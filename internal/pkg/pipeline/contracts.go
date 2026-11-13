@@ -32,11 +32,15 @@ const (
 type SourceProvenance struct {
 	// ObservationScope is immutable local capture identity, independent of
 	// transport/selection authority. Current wire adapters do not serialize it.
-	ObservationTime        time.Time // Local replay admission high-water; never a wire authority.
-	ObservationTimeKnown   bool
-	ObservationScope       observationscope.Scope
-	ObservationDomain      uint32
-	ObservationDomainKnown bool
+	ObservationTime      time.Time // Local replay admission high-water; never a wire authority.
+	ObservationTimeKnown bool
+	ObservationScope     observationscope.Scope
+	// NativeEncapsulationScope retains only the independently checked local
+	// ordered encapsulation prefix, including known-empty availability. It is
+	// not a capture-source claim or external authority.
+	NativeEncapsulationScope observationscope.Scope `json:"-"`
+	ObservationDomain        uint32
+	ObservationDomainKnown   bool
 	// CapturePolicyGeneration is a local producer capability, never serialized.
 	CapturePolicyGeneration uint64
 	// NativeCallDomain is the immutable local VoIP routing owner, separately

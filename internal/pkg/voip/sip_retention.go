@@ -108,7 +108,7 @@ func sipContextBytes(source pipeline.SourceProvenance) uint64 {
 func sipContextCosts(source pipeline.SourceProvenance) (uint64, uint64, bool) {
 	payload := uint64(0)
 	total := uint64(unsafe.Sizeof(source))
-	for _, n := range []int{len(source.NodeID), len(source.ProducerSessionID), len(source.InterfaceName), len(source.InputFile), len(source.CaptureEpoch), source.ObservationScope.RetainedTextBytes()} {
+	for _, n := range []int{len(source.NodeID), len(source.ProducerSessionID), len(source.InterfaceName), len(source.InputFile), len(source.CaptureEpoch), source.ObservationScope.RetainedTextBytes(), source.NativeEncapsulationScope.RetainedTextBytes()} {
 		if n < 0 || uint64(n) > math.MaxUint64-total {
 			return 0, 0, false
 		}

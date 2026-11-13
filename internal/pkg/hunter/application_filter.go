@@ -20,6 +20,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/detector"
 	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
 	"github.com/endorses/lippycat/internal/pkg/detector/signatures"
+	dnswire "github.com/endorses/lippycat/internal/pkg/dns"
 	"github.com/endorses/lippycat/internal/pkg/filtering"
 	"github.com/endorses/lippycat/internal/pkg/gpuaccel"
 	"github.com/endorses/lippycat/internal/pkg/hunter/filter"
@@ -29,7 +30,6 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/tls"
 	"github.com/endorses/lippycat/internal/pkg/voip"
 	"github.com/google/gopacket"
-	"github.com/google/gopacket/layers"
 	"github.com/kentik/patricia"
 	"github.com/kentik/patricia/generics_tree"
 	"github.com/spf13/viper"
@@ -1690,63 +1690,24 @@ func (af *ApplicationFilter) isSIPPacket(packet gopacket.Packet) bool {
 // matchDNSPacket checks if a packet is DNS and matches domain filters.
 // Returns true if the packet is DNS and matches at least one filter, along with matched filter IDs.
 func (af *ApplicationFilter) matchDNSPacket(packet gopacket.Packet) (bool, []string) {
-	// First check if this is a DNS packet using the detector
-	result := af.detectPacket(packet)
-	if result == nil || result.Protocol != "DNS" {
+	wire, valid := dnswire.PacketWire(packet)
+	if !valid {
 		return false, nil
 	}
-
-	// Parse DNS layer to get query/response domains
-	dnsLayer := packet.Layer(layers.LayerTypeDNS)
-	if dnsLayer == nil {
-		return false, nil
-	}
-
-	dns, ok := dnsLayer.(*layers.DNS)
-	if !ok {
-		return false, nil
-	}
-
-	// Collect all domain names from queries and answers
-	var domains []string
-
-	// Extract query names
-	for _, question := range dns.Questions {
-		if len(question.Name) > 0 {
-			domains = append(domains, string(question.Name))
-		}
-	}
-
-	// Extract answer names (for responses)
-	for _, answer := range dns.Answers {
-		if len(answer.Name) > 0 {
-			domains = append(domains, string(answer.Name))
-		}
-		// Also extract CNAME targets
-		if answer.Type == layers.DNSTypeCNAME && len(answer.CNAME) > 0 {
-			domains = append(domains, string(answer.CNAME))
-		}
-	}
-
-	if len(domains) == 0 {
-		return false, nil
-	}
-
-	// Match domains against filters
+	// TCP framing is validated before selection; a transport-blind detector may
+	// interpret its length prefix as a DNS header and must not gate this route.
 	var matchedFilterIDs []string
-	seen := make(map[string]bool) // Deduplicate filter IDs
-
-	for _, domain := range domains {
-		if matched, filterIDs := af.dnsMatcher.MatchDomain(domain); matched {
-			for _, id := range filterIDs {
+	seen := make(map[string]bool)
+	dnswire.VisitSelectionNames(wire, func(domain string) {
+		if matched, ids := af.dnsMatcher.MatchDomain(domain); matched {
+			for _, id := range ids {
 				if !seen[id] {
 					seen[id] = true
 					matchedFilterIDs = append(matchedFilterIDs, id)
 				}
 			}
 		}
-	}
-
+	})
 	return len(matchedFilterIDs) > 0, matchedFilterIDs
 }
 

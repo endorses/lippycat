@@ -370,7 +370,7 @@ func (h *UDPPacketHandler) handleSIPPacket(pkt capture.PacketInfo, layer *layers
 		return false
 	}
 	result, rawCallID := analysis.SIP, analysis.SIP.CallID
-	scope, scopeErr := HunterPacketCorrelationKey(pkt)
+	scope, scopeErr := h.capturePolicy.correlationKey(pkt)
 	if scopeErr != nil {
 		analysis.Discard()
 		logger.Error("Resolve hunter SIP file scope", "call_id", rawCallID, "error", scopeErr)
@@ -552,7 +552,7 @@ func (h *UDPPacketHandler) handleRTPPacket(pkt capture.PacketInfo, layer *layers
 		srcIP = netLayer.NetworkFlow().Src().String()
 	}
 
-	scope, scopeErr := HunterPacketCorrelationKey(pkt)
+	scope, scopeErr := h.capturePolicy.correlationKey(pkt)
 	if scopeErr != nil {
 		logger.Error("Resolve hunter media file scope", "error", scopeErr)
 		return false
@@ -588,9 +588,9 @@ func (h *UDPPacketHandler) handleRTPPacket(pkt capture.PacketInfo, layer *layers
 	payload := layer.Payload
 	mediaHeader := len(payload) >= 12 || (len(payload) >= 8 && payload[1] >= 192 && payload[1] <= 223)
 	if h.admission != nil && mediaHeader && payload[0]>>6 == 2 {
-		h.admission.RecordAttributedMedia(resolution.CallID, resolution.Lifetime)
+		h.admission.RecordAttributedMediaScope(resolution.CallID, resolution.CorrelationKey, resolution.Lifetime)
 		if completeCorrelationPacket(packet) {
-			h.admission.RecordAttributedPacket(resolution.CallID, resolution.Lifetime, packet.Data())
+			h.admission.RecordAttributedPacketScope(resolution.CallID, resolution.CorrelationKey, resolution.Lifetime, packet.Data())
 		}
 	}
 	bufCallID := mediaResolutionKey(resolution)
@@ -689,9 +689,9 @@ func (h *UDPPacketHandler) forwardBufferedPackets(callID string, packets []gopac
 		if h.admission != nil {
 			resolution := h.tracker.ResolveMediaPacketScoped(pkt, scope)
 			if resolution.Status == callregistry.MediaResolved && mediaResolutionKey(resolution) == callID {
-				h.admission.RecordAttributedMedia(callID, resolution.Lifetime)
+				h.admission.RecordAttributedMediaScope(resolution.CallID, resolution.CorrelationKey, resolution.Lifetime)
 				if completeCorrelationPacket(pkt) {
-					h.admission.RecordAttributedPacket(callID, resolution.Lifetime, pkt.Data())
+					h.admission.RecordAttributedPacketScope(resolution.CallID, resolution.CorrelationKey, resolution.Lifetime, pkt.Data())
 				}
 			}
 		}

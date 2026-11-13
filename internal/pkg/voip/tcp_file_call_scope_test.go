@@ -25,9 +25,9 @@ func TestScopedCallAwareTimeoutUsesImmutablePhysicalScope(t *testing.T) {
 	detector.callID = "same"
 	detector.set = true
 	factory := &sipStreamFactory{config: config, callActive: func(string) bool { return true }, callActiveScoped: func(id string, scope observationscope.Scope) bool { return id == "same" && scope == a }}
-	stream := &bufferedSIPStream{factory: factory, callIDDetector: detector, callObservationScope: a}
+	stream := &bufferedSIPStream{factory: factory, callIDDetector: detector, callSource: pipeline.SourceProvenance{ObservationScope: a}}
 	require.True(t, stream.isAssociatedCallActive())
-	stream.callObservationScope = b
+	stream.callSource.ObservationScope = b
 	require.False(t, stream.isAssociatedCallActive(), "sibling file cannot extend this stream with raw Call-ID state")
 }
 

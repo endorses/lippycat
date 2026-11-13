@@ -47,7 +47,7 @@ func mailOriginalMetadataSize(info capture.PacketInfo) (uint64, bool) {
 		n += size
 		return true
 	}
-	if !add(uint64(len(info.Interface))) || !add(uint64(len(info.SourcePath))) || !add(uint64(scopeBytes)) {
+	if !add(uint64(len(info.Interface))) || !add(uint64(len(info.SourcePath))) || !add(uint64(scopeBytes)) || !add(uint64(info.NativeEncapsulationScope.RetainedTextBytes())) {
 		return 0, false
 	}
 	ancillary := func(items []any) bool {

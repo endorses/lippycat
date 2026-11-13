@@ -8,11 +8,16 @@ import (
 	"strings"
 
 	"github.com/endorses/lippycat/internal/pkg/observationscope"
+	"github.com/endorses/lippycat/internal/pkg/pipeline/captureadapter"
 )
 
 const scopedCallPrefix = "lc-call-scope:v1:"
 
 func validCallScope(scope string) bool {
+	if strings.HasPrefix(scope, liveCallScopePrefix) {
+		_, ok := splitLiveCallScope(scope)
+		return ok
+	}
 	if strings.HasPrefix(scope, fileCallScopePrefix) {
 		_, ok := splitFileCallScope(scope)
 		return ok
@@ -112,6 +117,9 @@ func splitFileCallScopeKey(scope string) (string, string, bool) {
 }
 
 func callScopeOwner(scope string) string {
+	if _, ok := splitLiveCallScope(scope); ok {
+		return "live"
+	}
 	if parent, ok := splitFileCallScope(scope); ok {
 		return parent
 	}
@@ -128,6 +136,29 @@ func callScopeBelongsTo(candidate, parent string) bool {
 	if candidate == parent {
 		return true
 	}
+	if _, live := splitLiveCallScope(candidate); live {
+		return parent == "live"
+	}
 	owner, ok := splitFileCallScope(candidate)
 	return ok && owner == parent
+}
+
+const liveCallScopePrefix = "lc-live-call-scope:v1:"
+
+func liveCallScopeFromKey(key string) (string, error) {
+	if !captureadapter.ValidLiveCorrelationKey(key) {
+		return "", errors.New("invalid native live call scope")
+	}
+	return liveCallScopePrefix + base64.RawURLEncoding.EncodeToString([]byte(key)), nil
+}
+func splitLiveCallScope(scope string) (string, bool) {
+	if !strings.HasPrefix(scope, liveCallScopePrefix) {
+		return "", false
+	}
+	value := strings.TrimPrefix(scope, liveCallScopePrefix)
+	decoded, err := base64.RawURLEncoding.Strict().DecodeString(value)
+	if err != nil || base64.RawURLEncoding.EncodeToString(decoded) != value || !captureadapter.ValidLiveCorrelationKey(string(decoded)) {
+		return "", false
+	}
+	return string(decoded), true
 }

@@ -153,6 +153,8 @@ type ApplicationFilter interface {
 type Config struct {
 	// FileCorrelationIsolation isolates native file records within shared configured budgets.
 	FileCorrelationIsolation bool
+	// LiveCorrelationIsolation isolates supplied local live capture generations.
+	LiveCorrelationIsolation bool
 	// ObservationClock is a startup-bound retention owner. Nil keeps live
 	// behavior; replay callers advance it only after prior callbacks drain.
 	// It never replaces physical packet or decoded protocol timestamps.
@@ -904,7 +906,7 @@ func (p *Processor) ProcessPacketInfo(info capture.PacketInfo) *ProcessResult {
 		kind = pipeline.SourcePCAPReplay
 	}
 	envelope := captureadapter.FromPacketInfo(info, kind)
-	if kind == pipeline.SourcePCAPReplay && p.config.FileCorrelationIsolation {
+	if kind == pipeline.SourcePCAPReplay && p.config.FileCorrelationIsolation || kind == pipeline.SourceLiveCapture && p.config.LiveCorrelationIsolation {
 		envelope.Source.NativeCallDomain = p.fileCorrelationDomain
 		envelope.Source.NativeCallDomainKnown = p.fileCorrelationDomainKnown
 	}

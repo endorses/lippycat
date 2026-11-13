@@ -3,6 +3,7 @@ package capture
 import (
 	"encoding/binary"
 	"net/netip"
+	"unsafe"
 
 	"github.com/endorses/lippycat/internal/pkg/observationscope"
 	"github.com/google/gopacket"
@@ -218,4 +219,41 @@ func espRetainedVLANs(packet gopacket.Packet) uint8 {
 		}
 	}
 	return count
+}
+
+// StampDerivedEncapsulation transfers an already checked source-owned prefix to
+// a fresh derived packet whose outer bytes were removed by local processing.
+// It preserves the original observation stamp and grants no selection authority.
+// Callers must never use it to relabel a received original packet.
+func StampDerivedEncapsulation(packet gopacket.Packet, prefix observationscope.Scope) error {
+	if packet == nil || packet.Metadata() == nil {
+		return observationscope.ErrInvalidScope
+	}
+	layers, known := prefix.Encapsulation()
+	if !known {
+		return observationscope.ErrInvalidScope
+	}
+	checked, err := observationscope.New(observationscope.Facts{EncapsulationKnown: true, Layers: layers})
+	if err != nil {
+		return err
+	}
+	if checked != prefix {
+		return observationscope.ErrInvalidScope
+	}
+	stampESPEncapsulation(packet, prefix)
+	return nil
+}
+
+// DerivedEncapsulationRetentionBytes measures the checked annotation before a
+// fresh derived packet retains it. Immutable prefix text is charged per owner.
+func DerivedEncapsulationRetentionBytes(prefix observationscope.Scope) (uint64, bool) {
+	path, known := prefix.Encapsulation()
+	if !known {
+		return 0, false
+	}
+	checked, err := observationscope.New(observationscope.Facts{EncapsulationKnown: true, Layers: path})
+	if err != nil || checked != prefix {
+		return 0, false
+	}
+	return uint64(unsafe.Sizeof(espEncapsulationStamp{})) + uint64(unsafe.Sizeof(any(nil))) + uint64(prefix.RetainedTextBytes()), true
 }

@@ -417,12 +417,18 @@ func TestHunterUDPBuffersUntilSDPThenForwardsStickyDialog(t *testing.T) {
 	answer := []byte(fmt.Sprintf("SIP/2.0 200 OK\r\nFrom: <sip:anonymous@example.test>\r\nTo: <sip:bob@example.test>\r\nCall-ID: udp-sticky\r\nCSeq: 1 INVITE\r\nContent-Type: application/sdp\r\nContent-Length: %d\r\n\r\n%s", len(sdp), sdp))
 	p2 := createUDPPacket(5060, 5060, answer)
 	p2.Metadata().Timestamp = time.Unix(101, 0)
-	require.True(t, handler.HandleUDPPacket(capture.PacketInfo{Packet: p2, Interface: "eth-test", LinkType: layers.LinkTypeEthernet}, p2.TransportLayer().(*layers.UDP)))
+	laterFacts := scope.Facts()
+	laterFacts.InterfaceName = "eth-mirror"
+	laterScope, err := observationscope.New(laterFacts)
+	require.NoError(t, err)
+	require.False(t, handler.HandleUDPPacket(capture.PacketInfo{Packet: p2, Interface: "eth-test", LinkType: layers.LinkTypeEthernet}, p2.TransportLayer().(*layers.UDP)), "unscoped SDP cannot borrow a scoped INVITE selection")
+	require.Zero(t, forwarder.count())
+	require.True(t, handler.HandleUDPPacket(capture.PacketInfo{Packet: p2, Interface: "eth-mirror", LinkType: layers.LinkTypeEthernet, ObservationScope: laterScope}, p2.TransportLayer().(*layers.UDP)))
 	require.Eventually(t, func() bool { return forwarder.count() == 2 }, time.Second, time.Millisecond)
 
 	bye := []byte("BYE sip:bob@example.test SIP/2.0\r\nCall-ID: udp-sticky\r\nCSeq: 2 BYE\r\nContent-Length: 0\r\n\r\n")
 	p3 := createUDPPacket(5060, 5060, bye)
-	require.True(t, handler.HandleUDPPacket(capture.PacketInfo{Packet: p3, Interface: "eth-test", LinkType: layers.LinkTypeEthernet}, p3.TransportLayer().(*layers.UDP)))
+	require.True(t, handler.HandleUDPPacket(capture.PacketInfo{Packet: p3, Interface: "eth-mirror", LinkType: layers.LinkTypeEthernet, ObservationScope: laterScope}, p3.TransportLayer().(*layers.UDP)))
 	require.Eventually(t, func() bool { return forwarder.count() == 3 }, time.Second, time.Millisecond)
 	handler.Close()
 	forwarder.mu.Lock()
@@ -432,6 +438,6 @@ func TestHunterUDPBuffersUntilSDPThenForwardsStickyDialog(t *testing.T) {
 	require.False(t, capture.PacketObservationScope(p1).Available(), "the original captured packet remains borrowed and unchanged")
 	require.Equal(t, scope, capture.PacketObservationScope(forwarder.records[0].packet), "buffered release retains original scope, including ordered encapsulation")
 	for _, record := range forwarder.records[1:] {
-		require.False(t, capture.PacketObservationScope(record.packet).Available(), "later packets cannot borrow a buffered packet's scope")
+		require.Equal(t, laterScope, capture.PacketObservationScope(record.packet), "later packets retain independently supplied mirror scope")
 	}
 }

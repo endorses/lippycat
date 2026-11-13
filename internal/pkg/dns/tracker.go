@@ -106,12 +106,28 @@ func (qt *QueryTracker) ObservePacket(scope observationscope.Scope, packet gopac
 	if !ok {
 		return false
 	}
+	prefix, known := queryPacketPrefix(packet)
+	if !known {
+		return false
+	}
 	qt.mu.Lock()
 	defer qt.mu.Unlock()
 	if qt.stopped {
 		return false
 	}
-	result := qt.correlator.Observe(CorrelationInput{Scope: scope.LocalKey(), Transport: transport, Source: netip.AddrPortFrom(source, sourcePort), Destination: netip.AddrPortFrom(destination, destinationPort), Generation: generation, ID: metadata.TransactionID, Opcode: (wire[2] >> 3) & 15, QuestionIdentity: identity, QuestionCount: count, Response: metadata.IsResponse, ObservedAt: packet.Metadata().Timestamp})
+	// Preserve observation-driven expiry before temporary key admission, so
+	// expired entries cannot deny the workspace needed for this observation.
+	qt.correlator.Advance(packet.Metadata().Timestamp)
+	workspace := queryNamespaceWorkspace(scope, prefix)
+	if !qt.correlator.reserveFraming(workspace) {
+		qt.correlator.mu.Lock()
+		qt.correlator.stats.CapacityRefused++
+		qt.correlator.mu.Unlock()
+		return false
+	}
+	defer qt.correlator.releaseFraming(workspace)
+	namespace := queryNamespace(scope, prefix)
+	result := qt.correlator.Observe(CorrelationInput{Scope: namespace, Transport: transport, Source: netip.AddrPortFrom(source, sourcePort), Destination: netip.AddrPortFrom(destination, destinationPort), Generation: generation, ID: metadata.TransactionID, Opcode: (wire[2] >> 3) & 15, QuestionIdentity: identity, QuestionCount: count, Response: metadata.IsResponse, ObservedAt: packet.Metadata().Timestamp})
 	if result.Correlated {
 		metadata.CorrelatedQuery = true
 		metadata.QueryResponseTimeMs = result.RTT.Milliseconds()

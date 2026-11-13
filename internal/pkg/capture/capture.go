@@ -36,18 +36,20 @@ type PacketInfo struct {
 	ObservationTime      time.Time // Replay pass high-water at this record, distinct from physical time.
 	ObservationTimeKnown bool
 	ObservationScope     observationscope.Scope
-	inputPayload         *inputPayloadLease  // input-only ownership, stripped at merged handoff
-	queuedTCP            *queuedTCPFlow      // internal regular-lane ordering marker
-	drainBarrier         *packetDrainBarrier // internal consumer-acknowledged control marker
-	RADIUS               *radius.Observation
-	Provenance           *offline.PacketProvenance // Immutable normalized-byte locator; nil on legacy/live paths.
-	LinkType             layers.LinkType
-	Packet               gopacket.Packet
-	Interface            string // Display name of the interface or offline input.
-	SourcePath           string // Exact offline input path; empty for live capture.
-	SourceIndex          uint32 // Zero-based offline input argument index.
-	SourceSequence       uint64 // Zero-based logical packet position within that input.
-	SourceInterfaceID    uint32 // PCAPNG interface domain; zero for classic PCAP.
+	// NativeEncapsulationScope carries a checked prefix through local derived views.
+	NativeEncapsulationScope observationscope.Scope `json:"-"`
+	inputPayload             *inputPayloadLease     // input-only ownership, stripped at merged handoff
+	queuedTCP                *queuedTCPFlow         // internal regular-lane ordering marker
+	drainBarrier             *packetDrainBarrier    // internal consumer-acknowledged control marker
+	RADIUS                   *radius.Observation
+	Provenance               *offline.PacketProvenance // Immutable normalized-byte locator; nil on legacy/live paths.
+	LinkType                 layers.LinkType
+	Packet                   gopacket.Packet
+	Interface                string // Display name of the interface or offline input.
+	SourcePath               string // Exact offline input path; empty for live capture.
+	SourceIndex              uint32 // Zero-based offline input argument index.
+	SourceSequence           uint64 // Zero-based logical packet position within that input.
+	SourceInterfaceID        uint32 // PCAPNG interface domain; zero for classic PCAP.
 }
 
 // espNullSPICache maps exactly scoped ESP associations confirmed as NULL-encrypted

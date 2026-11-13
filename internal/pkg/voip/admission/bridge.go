@@ -39,6 +39,8 @@ type Diagnostics interface {
 }
 
 type Config struct {
+	// NativeCorrelation enables only the checked local registry projection.
+	NativeCorrelation NativeCorrelationMode
 	// AcceptSource is an explicit composition boundary for authenticated remote
 	// observations. The caller must validate transport identity and observation
 	// scope before invoking the bridge. Nil retains local-capture-only behavior.
@@ -138,6 +140,12 @@ func New(cfg Config) (*Bridge, error) {
 	if cfg.RetirementGrace < 0 {
 		return nil, errors.New("negative endpoint retirement grace")
 	}
+	if cfg.NativeCorrelation > NativeCorrelationTap {
+		return nil, errors.New("unsupported native correlation mode")
+	}
+	if cfg.NativeCorrelation != NativeCorrelationDisabled {
+		cfg.Registry = &nativeRegistry{parent: cfg.Registry, mode: cfg.NativeCorrelation}
+	}
 	b := &Bridge{cfg: cfg, session: bridgeSessions.Add(1), selected: make(map[string]*selectedCall), stop: make(chan struct{}), done: make(chan struct{})}
 	cfg.Registry.AddObserver(b)
 	cfg.Registry.AddEndpointObserver(b)
@@ -171,14 +179,24 @@ func (validatedObservation) SIPObservationReceipt() {}
 // Callers that may delay selection should carry the receipt returned in result
 // by ObserveValidatedReceipt; staging alone cannot prove receipt after eviction.
 func (b *Bridge) ObserveValidated(result pipeline.SIPResult) error {
-	return b.observeValidated(&result)
+	projected, err := b.nativeResult(result)
+	if err != nil {
+		return b.report(err)
+	}
+	return b.observeValidated(&projected)
 }
 
 func (b *Bridge) ObserveValidatedReceipt(result *pipeline.SIPResult) error {
 	if result == nil {
 		return errors.New("nil validated SIP observation")
 	}
-	return b.observeValidated(result)
+	projected, err := b.nativeResult(*result)
+	if err != nil {
+		return b.report(err)
+	}
+	err = b.observeValidated(&projected)
+	result.ObservationReceipt = projected.ObservationReceipt
+	return err
 }
 
 func (b *Bridge) observeValidated(result *pipeline.SIPResult) error {
@@ -381,6 +399,11 @@ func compatible(key mediaadmission.DialogKey, result pipeline.SIPResult) bool {
 // message. Hunter adapters without a sipflow.Registry call it explicitly after
 // creating/updating their tracker. It never manufactures a registry lifetime.
 func (b *Bridge) Selected(result pipeline.SIPResult) error {
+	projected, projectionErr := b.nativeResult(result)
+	if projectionErr != nil {
+		return b.report(projectionErr)
+	}
+	result = projected
 	// Serialize endpoint publication as well as derivation updates. Otherwise a
 	// delayed promotion could reinstall endpoints retired by a newer exchange.
 	b.publicationMu.Lock()
@@ -422,7 +445,7 @@ func (b *Bridge) Selected(result pipeline.SIPResult) error {
 		current = nil
 	}
 	if current == nil {
-		owner, err := b.cfg.Controller.BeginOwner(b.cfg.Domain, result.CallID)
+		owner, err := b.cfg.Controller.BeginOwner(b.cfg.Domain, b.ownerLabel(result.CallID))
 		if err != nil {
 			errs = append(errs, err)
 			if owner.Session == 0 {

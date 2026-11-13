@@ -264,7 +264,7 @@ func (p *Processor) Start(ctx context.Context) (startErr error) {
 	if p.sessionOutputManager != nil {
 		// Wire up voip processor cleanup if available (tap mode with LocalSource)
 		if localSrc, ok := p.packetSource.(*source.LocalSource); ok {
-			if localSrc.IsFiniteReplay() {
+			if native := localSrc.GetVoIPProcessor(); localSrc.IsFiniteReplay() || native != nil && native.LiveCorrelationIsolationEnabled() {
 				p.sessionOutputManager.SetVoIPPortCleaner(replayCallPortCleaner{local: localSrc})
 			} else {
 				p.sessionOutputManager.SetVoIPPortCleaner(localSrc)

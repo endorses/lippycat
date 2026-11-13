@@ -310,7 +310,7 @@ Primary modules: [capture](../../internal/pkg/capture),
 [detector](../../internal/pkg/detector), and
 [hunter statistics](../../internal/pkg/hunter/stats).
 
-- [ ] Define one observation identity containing producer/capture epoch, source/interface or file argument/section/interface identity, IP version, ordered VLAN identity and supported tunnel scope. Keep unknown scope distinct.
+- [x] Define one observation identity containing producer/capture epoch, source/interface or file argument/section/interface identity, IP version, ordered VLAN identity and supported tunnel scope. Keep unknown scope distinct.
 - [x] Add a bounded immutable comparable local scope value for supplied producer/session/epoch, physical source/file identifiers, IP version, known/unknown domain and ordered VLAN/VXLAN/ESP facts; keep physical provenance separate from correlation policy and authority.
 - [x] Preserve explicitly supplied scope through local packet/envelope adapters, hunter conversion and packet-only forwarding, synthesized SIP, tap ordinary/injected batching and local event projections. Preserve byte-range marks without changing stream/correlation keys or wire/storage schemas.
 - [x] Mint physical activation scope in hunter/tap shared capture before observer publication: validate every source identity before opening handles, share one fresh capture epoch per invocation, and retain exact source name, original outer IP version and supplied live interface index across transformations. Keep unavailable delivery/domain/encapsulation/file facts explicit.
@@ -925,7 +925,7 @@ Verification:
 - [ ] For each affected protocol, run complete, every relevant segmented boundary, retransmitted, coalesced, truncated, malformed, ambiguous and resource-exhausted inputs through both command packet and event paths.
 - [ ] Assert selected original bytes and complete attribution, not just parser fields; include publication boundaries and response inheritance.
 - [ ] Compare real hunter/processor output with equivalent local tap behavior and retain existing ECH/SMS/RADIUS/SSH/DNS-notice integration coverage.
-- [ ] Assert explicit rejection of unsupported HTTPS/mail modes and no content/credential leakage in default diagnostics.
+- [x] Assert explicit rejection of unsupported HTTPS/mail modes and no content/credential leakage in default diagnostics.
 
 ## Phase 11 — Add bounded offline hunter capture
 
@@ -11488,3 +11488,115 @@ skipped because the CUDA toolchain is unavailable. `make manual-check manual`
 passes, and rendered review covers all affected chapters in English, German
 and Catalan. No dependencies, public event schemas, signed-wire contracts or
 durable-store formats change in this increment.
+
+### Live native correlation and retained-reader compatibility decision
+
+Native live call, media and SMS lookup will preserve supplied capture activation,
+producer/session and encapsulation facts. An explicitly configured logical
+observation domain continues to share mirrored interfaces by projecting away
+only physical interface name/index. Logical SIP/media/SMS ownership also
+excludes the original packet IP version so captured SDP can associate explicitly
+negotiated media from another IP family; endpoint validation remains
+family-specific, and physical byte-stream/detector namespaces retain IP facts.
+Producer/session/epoch and the independently checked ordered encapsulation prefix
+remain part of logical ownership. Existing file correlation and file SMS
+projection remain unchanged. Local typed prefix carriers preserve checked facts
+through synthesized TCP SIP without changing immutable source stamps, public
+Call-IDs, signed media inputs or wire/storage contracts. Existing shared
+registries and reservations remain the owners; this does not create allowances
+per interface, tunnel or packet.
+
+Native reader queue payload, sequence-range backing and queue descriptors will
+use the existing mail session/content/aggregate reservation owner before retained
+allocation. Charges survive both parser checkpoints and a blocked pipe write
+until the final reference is released. Queue overflow, quota refusal and
+integrity failure fence interpretation rather than joining bytes across loss.
+These are logical retained-storage charges, not a Go heap/RSS acceptance gate;
+configured limits and defaults remain unchanged.
+
+### Retained native input and DNS selection evidence
+
+Native SMTP reader payload copies, fixed queue descriptors and retained TCP
+sequence-array backing now reserve the existing mail content/session/aggregate
+budget before allocation. Array replacement reserves old and new storage during
+copying. Shared chunks keep their complete backing charge while either a parser
+range or queued/blocked pipe write owns it. Checkpoints and integrity fences
+cannot release a blocked writer's storage early; close joins the pump before
+final reservation retirement. Reader-local byte/queue refusal now reports its
+owning mail session once, including first/reverse reader admission, instead of
+letting workers exit with a live unreported session. Ordinary worker-limit
+refusal keeps its established directional behavior.
+
+Actual native tests separate reader-queue exhaustion from preview exhaustion.
+The long STARTTLS binary-drain fixture explicitly configures queue headroom for
+its burst while retaining the original SMTP line bound. No product default or
+performance gate changes. Focused ordinary/LI races cover fixed admission,
+shared quota refusal without sibling eviction, range replacement, blocked pump
+ownership, normal EOF and concurrent close; the complete capture and mail race
+suites also pass.
+
+Native POP3 and IMAP now retain charged byte/sequence evidence for pending
+semantic metadata independently of early raw packet publication. Command, tag,
+mailbox, header and preview dependencies retain the exact still-live intervals
+while sharing indivisible allocation backing. Retiring one coalesced owner does
+not preserve a comparison history for its released prefix. Identical retained
+retransmissions remain nonduplicating; conflicting evidence fences later
+semantic admission without revoking independent packet authority. A successful
+producer admission remains the semantic handoff boundary, rather than extending
+parser history through transport queues. TCP serial distance at or beyond the
+inherent half-space bound is refused before interpretation. Actual producer
+races cover early IP publication, tag/mailbox dependency changes, sequence wrap,
+coalesced owner retirement, resource refusal and final release.
+
+DNS-positive packet selection now validates the complete message before visiting
+questions, answer owners and CNAMEs. UDP declared lengths must cover the complete
+immediate IP/extension payload; link padding stays outside that test. TCP needs
+one exact length-prefixed frame. Malformed, truncated, fragmented, partial and
+coalesced inputs cannot borrow a decoded prefix's domain authority. Split or
+coalesced TCP packet forwarding still needs a native contributor/selection owner
+and remains open. Existing native DNS trackers independently retain checked
+VLAN/tunnel prefix identity within their one configured byte ledger, including
+namespace scratch and expiry before admission. Supplied known-empty scope
+cannot hide an actual prefix. Distinct directed outer tunnel transports remain
+distinct; these tests do not establish an inferred bidirectional tunnel policy.
+
+The observation-identity definition is verified complete by immutable Scope,
+canonical presence-aware LocalKey and ordered VLAN/VXLAN/ESP tests. Its separate
+all-path propagation row remains open. Unsupported HTTPS/mail profile rejection
+and default INFO operational diagnostics are also verified by actual command
+preflight and redaction tests. Deliberate protocol output, DEBUG content and
+selected nonsecret configuration display are outside that default-diagnostic
+claim. Checklist accounting is now 219 checked and 111 open.
+
+
+Native live SIP call selection, SDP/media endpoints and multipart SMS now use
+private local namespaces containing supplied producer/session/epoch and the
+independently checked physical prefix. Explicit mirror domains share interfaces
+within the same activation; unscoped input cannot borrow that ownership. Native
+tap enables the same policy for TCP reconstruction, its call registry and
+central output/cleanup. Raw public Call-IDs and signed media identities remain
+unchanged. Synthesized TCP SIP retains the original checked prefix through
+packet-only filtering and accounts for its retained text. Existing shared
+registries, lifetime tokens and resource owners continue to enforce their limits.
+
+Actual producer regressions cover sticky UDP selection, scoped RTP endpoints,
+VLAN separation, explicit mirror controls, unscoped rejection, multipart SMS,
+IPv4 SIP with IPv6 SDP-negotiated media, TCP injection, shared endpoint custody,
+and central cleanup. The legacy sticky-dialog fixture now supplies independent
+mirror provenance throughout rather than mixing scoped and unscoped packets.
+The DNS runtime preflight fixture separately supplies its checked ingress prefix
+and still asserts zero caller lazy-decoder invocations before and after runtime
+refusal. Independent review found no additional reader-retention or native
+call/media integration defect.
+
+Final integrated ordinary and LI race suites pass across capture, DNS, native
+mail, hunter, pipeline adapters, SMS, processor, VoIP and hunter/tap commands;
+event analysis also passes both complete race suites. LI qualification includes
+existing repeated native tap capture, isolated media, read-only logical replay,
+expiry, revocation and delivery settlement. This support already exists in
+commit `744cfc46`; the separate imported prepared-capture LI guard remains intact.
+`make test`, `make build-matrix` and `make verify-no-li` pass with the protected
+schema overlay explicitly selected. CUDA link checks remain skipped because
+there is no configured CUDA toolchain. `make manual-check manual` passes with
+German and Catalan translations and rendered review. No dependencies, public
+event schemas, signed-wire contracts or durable-store formats change.

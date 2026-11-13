@@ -70,7 +70,7 @@ type retainedSIPMessageHandler interface {
 // packet capture loop always continues, even if processing is slow.
 // Data is dropped only when the buffer is full (better than freezing).
 type bufferedSIPStream struct {
-	callObservationScope           observationscope.Scope
+	callSource                     pipeline.SourceProvenance
 	replayCapture                  bool
 	registryPrevious, registryNext *bufferedSIPStream
 	registryRetention              *sipretention.Lease
@@ -209,6 +209,9 @@ func newBufferedSIPStreamWithCaptureClock(parentCtx context.Context, factory *si
 }
 
 func newBufferedSIPStreamWithObservationScope(parentCtx context.Context, factory *sipStreamFactory, detector *CallIDDetector, netFlow, transportFlow gopacket.Flow, replay bool, scope observationscope.Scope, claims ...*sipretention.Lease) *bufferedSIPStream {
+	return newBufferedSIPStreamWithSource(parentCtx, factory, detector, netFlow, transportFlow, replay, pipeline.SourceProvenance{ObservationScope: scope}, claims...)
+}
+func newBufferedSIPStreamWithSource(parentCtx context.Context, factory *sipStreamFactory, detector *CallIDDetector, netFlow, transportFlow gopacket.Flow, replay bool, source pipeline.SourceProvenance, claims ...*sipretention.Lease) *bufferedSIPStream {
 	var fixed *sipretention.Lease
 	if len(claims) > 0 {
 		fixed = claims[0]
@@ -250,7 +253,7 @@ func newBufferedSIPStreamWithObservationScope(parentCtx context.Context, factory
 		}
 	}
 	ctx, cancel := context.WithCancel(parentCtx)
-	s := &bufferedSIPStream{callObservationScope: scope, replayCapture: replay, registryRetention: registryClaim, workerDone: make(chan struct{}),
+	s := &bufferedSIPStream{callSource: source, replayCapture: replay, registryRetention: registryClaim, workerDone: make(chan struct{}),
 		fixedRetention: fixed, workerRetention: first,
 		dataChan:       make(chan streamChunk, streamBufferSize),
 		ctx:            ctx,
@@ -265,7 +268,7 @@ func newBufferedSIPStreamWithObservationScope(parentCtx context.Context, factory
 		slotReserved:   factory != nil,
 	}
 	reverseCtx, reverseCancel := context.WithCancel(parentCtx)
-	s.reverse = &bufferedSIPStream{callObservationScope: scope, replayCapture: replay,
+	s.reverse = &bufferedSIPStream{callSource: source, replayCapture: replay,
 		workerRetention: second, workerDone: make(chan struct{}),
 		root:           s,
 		dataChan:       make(chan streamChunk, streamBufferSize),
@@ -1567,8 +1570,11 @@ func (s *bufferedSIPStream) isAssociatedCallActive() bool {
 
 	// Query the registry owned by the composition root. A missing query means no
 	// call-aware extension, rather than falling back to hidden global state.
+	if s.factory.callActiveSource != nil {
+		return s.factory.callActiveSource(callID, s.callSource)
+	}
 	if s.factory.callActiveScoped != nil {
-		return s.factory.callActiveScoped(callID, s.callObservationScope)
+		return s.factory.callActiveScoped(callID, s.callSource.ObservationScope)
 	}
 	if s.factory.callActive == nil {
 		return false

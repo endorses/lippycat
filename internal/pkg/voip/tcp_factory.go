@@ -6,6 +6,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unsafe"
 
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/observationscope"
@@ -43,6 +44,7 @@ type sipStreamFactory struct {
 	closed              int32             // atomic flag to track if factory is closed
 	handler             SIPMessageHandler // handler for processing complete SIP messages
 	callActiveScoped    func(string, observationscope.Scope) bool
+	callActiveSource    func(string, pipeline.SourceProvenance) bool
 	callActive          func(string) bool // injected registry query for call-aware timeouts
 	initializationError error
 }
@@ -234,12 +236,12 @@ func (f *sipStreamFactory) New(net, transport gopacket.Flow, tcp *layers.TCP, ac
 	}
 
 	replay := false
-	var callScope observationscope.Scope
+	var callSource pipeline.SourceProvenance
 	if ac != nil {
 		for _, value := range ac.GetCaptureInfo().AncillaryData {
-			if source, ok := value.(pipeline.SourceProvenance); ok && source.Kind == pipeline.SourcePCAPReplay {
-				replay = true
-				callScope = source.ObservationScope
+			if source, ok := value.(pipeline.SourceProvenance); ok {
+				replay = source.Kind == pipeline.SourcePCAPReplay
+				callSource = source
 				break
 			}
 		}
@@ -247,7 +249,14 @@ func (f *sipStreamFactory) New(net, transport gopacket.Flow, tcp *layers.TCP, ac
 	payload, metadata := sipFixedStreamCosts()
 	// Both directions and the native connection borrow these immutable keys
 	// for one joined lifetime. The fixed descriptor cost excludes text backing.
-	textBytes := uint64(callScope.RetainedTextBytes())
+	_, contextBytes, contextOK := sipContextCosts(callSource)
+	if !contextOK {
+		atomic.AddInt64(&f.activeGoroutines, -1)
+		f.recordRetentionError(sipretention.ErrTooLarge)
+		return nil
+	}
+	// The SourceProvenance descriptor is already included in the stream cost.
+	textBytes := contextBytes - uint64(unsafe.Sizeof(callSource))
 	if scoped, ok := ac.(reassembly.StreamNamespaceProvider); ok {
 		namespaceBytes := uint64(len(scoped.ReassemblyNamespace()))
 		if namespaceBytes > math.MaxUint64-textBytes {
@@ -295,7 +304,7 @@ func (f *sipStreamFactory) New(net, transport gopacket.Flow, tcp *layers.TCP, ac
 	// Create buffered stream - starts processing goroutine immediately
 	// but Reassembled() never blocks due to buffered channel
 	// Pass both network flow (IPs) and transport flow (ports) to construct proper endpoints
-	stream := newBufferedSIPStreamWithObservationScope(f.ctx, f, detector, net, transport, replay, callScope, retention, first, second)
+	stream := newBufferedSIPStreamWithSource(f.ctx, f, detector, net, transport, replay, callSource, retention, first, second)
 	if stream == nil {
 		atomic.AddInt64(&f.activeGoroutines, -1)
 		atomic.AddInt64(&tcpStreamMetrics.activeStreams, -1)

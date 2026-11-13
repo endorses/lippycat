@@ -39,6 +39,7 @@ type TCPTrackerStats struct {
 type dnsTCPContext struct {
 	ci        gopacket.CaptureInfo
 	scope     observationscope.Scope
+	prefix    observationscope.Scope
 	namespace string
 }
 
@@ -63,6 +64,7 @@ type dnsTCPStream struct {
 	tracker          *nativeDNSTracker
 	next, previous   *dnsTCPStream
 	scope            observationscope.Scope
+	prefix           observationscope.Scope
 	namespace        string
 	netFlow, tcpFlow gopacket.Flow
 	generation       uint64
@@ -94,6 +96,10 @@ func (qt *QueryTracker) ObserveTCP(scope observationscope.Scope, packet gopacket
 	if _, ok := netip.AddrFromSlice(network.Dst().Raw()); !ok {
 		return 0
 	}
+	prefix, known := queryPacketPrefix(packet)
+	if !known {
+		return 0
+	}
 	qt.mu.Lock()
 	defer qt.mu.Unlock()
 	if qt.stopped {
@@ -111,10 +117,10 @@ func (qt *QueryTracker) ObserveTCP(scope observationscope.Scope, packet gopacket
 	// Scope's LocalKey encoding has six length prefixes, five tagged integers,
 	// two flags and its immutable supplied text. Encoding append replacement plus
 	// final conversion and this call's context coexist before any native copy.
-	temporary := uint64(scope.RetainedTextBytes()+128)*4 + uint64(unsafe.Sizeof(dnsTCPContext{}))
+	temporary := queryNamespaceWorkspace(scope, prefix) + uint64(unsafe.Sizeof(dnsTCPContext{}))
 	if !qt.correlator.reserveFraming(temporary) {
 		qt.tcpStats.Refused++
-		qt.failTCP(scope, packet.NetworkLayer().NetworkFlow(), tcp.TransportFlow())
+		qt.failTCP(scope, prefix, packet.NetworkLayer().NetworkFlow(), tcp.TransportFlow())
 		return 0
 	}
 	defer qt.correlator.releaseFraming(temporary)
@@ -133,10 +139,10 @@ func (qt *QueryTracker) ObserveTCP(scope observationscope.Scope, packet gopacket
 	n.observe = observe
 	n.delivered = 0
 	defer func() { n.observe = nil }()
-	namespace := scope.LocalKey()
+	namespace := queryNamespace(scope, prefix)
 	ci := packet.Metadata().CaptureInfo
 	ci.AncillaryData = nil
-	context := dnsTCPContext{ci: ci, scope: scope, namespace: namespace}
+	context := dnsTCPContext{ci: ci, scope: scope, prefix: prefix, namespace: namespace}
 	n.assembler.AssembleWithContext(packet.NetworkLayer().NetworkFlow(), tcp, context)
 	return n.delivered
 }
@@ -206,12 +212,12 @@ func (qt *QueryTracker) closeTCP() {
 	n.assembler = nil
 	qt.correlator.releaseFraming(n.fixed)
 }
-func (qt *QueryTracker) failTCP(scope observationscope.Scope, netFlow, tcpFlow gopacket.Flow) {
+func (qt *QueryTracker) failTCP(scope, prefix observationscope.Scope, netFlow, tcpFlow gopacket.Flow) {
 	if qt.tcp == nil {
 		return
 	}
 	for s := qt.tcp.head; s != nil; s = s.next {
-		if s.scope == scope && ((s.netFlow == netFlow && s.tcpFlow == tcpFlow) || (s.netFlow.Reverse() == netFlow && s.tcpFlow.Reverse() == tcpFlow)) {
+		if s.scope == scope && s.prefix == prefix && ((s.netFlow == netFlow && s.tcpFlow == tcpFlow) || (s.netFlow.Reverse() == netFlow && s.tcpFlow.Reverse() == tcpFlow)) {
 			s.fail()
 		}
 	}
@@ -232,13 +238,13 @@ func (f *dnsTCPFactory) New(netFlow, tcpFlow gopacket.Flow, tcp *layers.TCP, con
 		q.tcpStats.Refused++
 		return nil
 	}
-	fixed := uint64(unsafe.Sizeof(dnsTCPStream{})) + uint64(reassembly.ConnectionRetentionBytes()+capture.ObservedStreamRetentionBytes()) + 2*uint64(len(c.namespace)) + uint64(c.scope.RetainedTextBytes())
+	fixed := uint64(unsafe.Sizeof(dnsTCPStream{})) + uint64(reassembly.ConnectionRetentionBytes()+capture.ObservedStreamRetentionBytes()) + 2*uint64(len(c.namespace)) + uint64(c.scope.RetainedTextBytes()+c.prefix.RetainedTextBytes())
 	if !q.correlator.reserveFraming(fixed) {
 		q.tcpStats.Refused++
 		return nil
 	}
 	q.nextTCPGeneration++
-	s := &dnsTCPStream{tracker: n, scope: c.scope, namespace: strings.Clone(c.namespace), netFlow: netFlow, tcpFlow: tcpFlow, generation: q.nextTCPGeneration, last: c.ci.Timestamp, fixed: fixed, next: n.head}
+	s := &dnsTCPStream{tracker: n, scope: c.scope, prefix: c.prefix, namespace: strings.Clone(c.namespace), netFlow: netFlow, tcpFlow: tcpFlow, generation: q.nextTCPGeneration, last: c.ci.Timestamp, fixed: fixed, next: n.head}
 	if n.head != nil {
 		n.head.previous = s
 	}
@@ -390,6 +396,7 @@ func (s *dnsTCPStream) ReassemblyComplete(reassembly.AssemblerContext) bool {
 	s.next, s.previous = nil, nil
 	s.namespace = ""
 	s.scope = observationscope.Scope{}
+	s.prefix = observationscope.Scope{}
 	q.correlator.releaseFraming(s.fixed)
 	s.fixed = 0
 	q.tcpStats.ActiveConnections--
@@ -402,7 +409,7 @@ func (n *nativeDNSTracker) ReservePages(count int, context reassembly.AssemblerC
 	}
 	per := uint64(0)
 	if c, ok := context.(dnsTCPContext); ok {
-		per = uint64(unsafe.Sizeof(c)) + uint64(len(c.namespace)+c.scope.RetainedTextBytes())
+		per = uint64(unsafe.Sizeof(c)) + uint64(len(c.namespace)+c.scope.RetainedTextBytes()+c.prefix.RetainedTextBytes())
 	}
 	if count > 0 && per > (math.MaxUint64-uint64(size))/uint64(count) {
 		return false
@@ -420,7 +427,7 @@ func (n *nativeDNSTracker) ReleasePages(count int, context reassembly.AssemblerC
 	}
 	per := uint64(0)
 	if c, ok := context.(dnsTCPContext); ok {
-		per = uint64(unsafe.Sizeof(c)) + uint64(len(c.namespace)+c.scope.RetainedTextBytes())
+		per = uint64(unsafe.Sizeof(c)) + uint64(len(c.namespace)+c.scope.RetainedTextBytes()+c.prefix.RetainedTextBytes())
 	}
 	n.owner.correlator.releaseFraming(uint64(size) + uint64(count)*per)
 }

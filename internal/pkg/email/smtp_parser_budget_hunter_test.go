@@ -281,7 +281,7 @@ func TestNativeSMTPParserBudgetRefusesPreviewBeforePublication(t *testing.T) {
 	clock := &processorMailClock{now: time.Unix(100, 0)}
 	p, err := newEmailPacketProcessor(context.Background(), provider, nil, SMTPStreamFactoryConfig{
 		CaptureBody: true, MaxBodySize: 64 << 10,
-		HunterBuffer: MailBufferConfig{MaxContentBytes: 24 << 10},
+		HunterBuffer: MailBufferConfig{MaxContentBytes: 96 << 10},
 	}, clock)
 	require.NoError(t, err)
 	t.Cleanup(p.Close)
@@ -302,7 +302,8 @@ func TestNativeSMTPParserBudgetRefusesPreviewBeforePublication(t *testing.T) {
 	require.NotNil(t, generation)
 	// Block the ordinary command handoff while queueing both directions and
 	// their FINs. Native framing only keeps short lines/coalesced ranges. The
-	// body preview, unlike raw packet custody, uses the content envelope.
+	// body preview and tracked reader input share the content envelope. Give
+	// queued input room so this fixture reaches the parser's preview reservation.
 	generation.publication.Lock()
 	locked := true
 	defer func() {
@@ -312,7 +313,7 @@ func TestNativeSMTPParserBudgetRefusesPreviewBeforePublication(t *testing.T) {
 	}()
 	commands := "MAIL FROM:<sender@example.test>\r\nRCPT TO:<recipient@example.test>\r\nDATA\r\n"
 	replies := "250 sender\r\n250 recipient\r\n354 continue\r\n"
-	body := "Subject: selected\r\n\r\n" + strings.Repeat("body preview must be owned\r\n", 1300) + ".\r\n"
+	body := "Subject: selected\r\n\r\n" + strings.Repeat("body preview must be owned\r\n", 2000) + ".\r\n"
 	process(processorMailPacket(t, scope, 101, false, commands, clock.Now()))
 	process(processorMailDirectionalPacket(t, scope, 40100, false, true, replies, clock.Now()))
 	process(processorMailPacket(t, scope, 101+uint32(len(commands)), false, body, clock.Now()))
@@ -321,7 +322,7 @@ func TestNativeSMTPParserBudgetRefusesPreviewBeforePublication(t *testing.T) {
 	nativeBytes := generation.smtp.controlBytesLocked()
 	generation.smtp.mu.Unlock()
 	require.False(t, protocolFailed, "native framing accepted the short body lines")
-	require.Less(t, nativeBytes, 24<<10, "observer ownership is below the content limit")
+	require.Less(t, nativeBytes, 96<<10, "observer ownership is below the content limit")
 	process(parserOutcomeFIN(t, processorMailPacket(t, scope, 101+uint32(len(commands)+len(body)), false, "", clock.Now())))
 	process(parserOutcomeFIN(t, processorMailDirectionalPacket(t, scope, 40100+uint32(len(replies)), false, true, "", clock.Now())))
 	require.Zero(t, p.GetBufferStats().AbortedSessions)
@@ -331,7 +332,7 @@ func TestNativeSMTPParserBudgetRefusesPreviewBeforePublication(t *testing.T) {
 	case reason := <-provider.loss:
 		require.Equal(t, "parser_end", reason, "native parser content reservation must own this failure")
 	case <-time.After(5 * time.Second):
-		t.Fatal("native parser did not report configured content exhaustion")
+		t.Fatalf("native parser did not report configured content exhaustion: stats=%+v results=%d", p.GetBufferStats(), len(provider.results))
 	}
 	p.Close()
 	require.Empty(t, provider.results, "refused preview must not publish selected metadata or originals")

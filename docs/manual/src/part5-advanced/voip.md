@@ -16,6 +16,8 @@ In `tap voip`, locally retained SMS selection and processor-authorized VoIP asso
 
 ## SIP Signaling Flow {#sip-signaling-flow}
 
+Live SIP, media and SMS correlation keeps producer, session, capture epoch and the independently checked actual VLAN/tunnel prefix in its private identity. Only an explicitly configured mirror domain projects physical interfaces into a shared domain. Raw public Call-IDs and signed authorization inputs remain unchanged. File argument, section and interface isolation remains separate from this live grouping.
+
 `hunt voip` and `tap voip` also use the source clock for SIP call state, buffered call selection and media-endpoint associations. Live capture uses monotonic current time. Replay advances retention from ordered source observations and starts no wall-clock cleanup worker or call-completion timer for these owners. Call inactivity, packet-buffer age, matched-selection lifetime and trailing-media completion grace expire at their configured deadlines before lookup or refresh. During replay, completion grace ends when observation time reaches its deadline; pausing replay does not consume it. Tap applies final source progress after native parsing and reassembled-packet injections have joined. Physical packet and dialog timestamps remain unchanged. Signed capture leases, selection proofs and release-time authorization checks keep their separate current-authority rules.
 
 SIP (Session Initiation Protocol) uses a request/response model to establish, modify, and tear down voice and video calls. lippycat tracks the full dialog lifecycle. A typical successful call follows the sequence shown in {{#figure fig-sip-call-flow}}:

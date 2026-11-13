@@ -36,7 +36,11 @@ func newEmailWorkerLifecycle(ctx context.Context, maximum int, active *int64) *e
 }
 
 func (l *emailWorkerLifecycle) connection(makeRun func(*capture.TCPStreamReader, reassembly.TCPFlowDirection) func()) reassembly.Stream {
-	c := capture.NewTCPStreamConnection(func(c *capture.TCPStreamConnection, d reassembly.TCPFlowDirection) bool {
+	return l.connectionWithRetention(makeRun, nil, nil)
+}
+
+func (l *emailWorkerLifecycle) connectionWithRetention(makeRun func(*capture.TCPStreamReader, reassembly.TCPFlowDirection) func(), retention func(reassembly.TCPFlowDirection) capture.TCPReaderRetention, readerFailure func(string)) reassembly.Stream {
+	c := capture.NewTCPStreamConnectionWithRetention(func(c *capture.TCPStreamConnection, d reassembly.TCPFlowDirection) bool {
 		l.mu.Lock()
 		defer l.mu.Unlock()
 		if l.closed || l.ctx.Err() != nil || atomic.LoadInt64(l.active) >= int64(l.max) {
@@ -64,7 +68,7 @@ func (l *emailWorkerLifecycle) connection(makeRun func(*capture.TCPStreamReader,
 			run()
 		}()
 		return true
-	})
+	}, retention, readerFailure)
 	if c == nil {
 		return nil
 	}

@@ -18,6 +18,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
 	"github.com/endorses/lippycat/internal/pkg/observationscope"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
+	"github.com/endorses/lippycat/internal/pkg/pipeline/captureadapter"
 	sharedsip "github.com/endorses/lippycat/internal/pkg/sip"
 	"github.com/endorses/lippycat/internal/pkg/sipretention"
 	"github.com/endorses/lippycat/internal/pkg/sms"
@@ -171,6 +172,13 @@ func Scope(r pipeline.SIPResult) string {
 			}
 		}
 		return hashStrings("sms-file-v1", source.NodeID, source.ProducerSessionID, source.CaptureEpoch, key, strconv.FormatUint(source.CapturePolicyGeneration, 10), parties[0], parties[1])
+	}
+	if source.Kind == pipeline.SourceLiveCapture && source.ObservationScope.Available() {
+		key, err := captureadapter.LiveCorrelationKey(r.Packet)
+		if err != nil || key == "" {
+			return ""
+		}
+		return hashStrings("sms-live-v1", key, strconv.FormatUint(source.CapturePolicyGeneration, 10), parties[0], parties[1])
 	}
 	iface := source.InterfaceName
 	input := source.InputFile

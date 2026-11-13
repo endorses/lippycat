@@ -179,6 +179,7 @@ func ResultRetentionCost(event sharedsip.Event, envelope *pipeline.PacketEnvelop
 	cost := RetentionCost{Payload: uint64(len(event.Body)) + uint64(len(event.SDP)), Metadata: uint64(unsafe.Sizeof(pipeline.SIPResult{})) + uint64(len(event.Headers))*2*uint64(unsafe.Sizeof(""))}
 	if envelope != nil {
 		cost.Metadata += uint64(len(envelope.MatchedFilterIDs)) * uint64(unsafe.Sizeof(""))
+		cost.Metadata += uint64(unsafe.Sizeof(envelope.Source.NativeEncapsulationScope)) + uint64(envelope.Source.NativeEncapsulationScope.RetainedTextBytes())
 	}
 	mediaType, _, _ := strings.Cut(event.ContentType, ";")
 	if event.Method == "MESSAGE" && strings.EqualFold(strings.TrimSpace(mediaType), "application/vnd.3gpp.sms") {

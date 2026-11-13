@@ -256,7 +256,7 @@ func (s *LocalSource) normalizeObservedPacket(packet *data.CapturedPacket, info 
 	}
 	envelope.Source.ObservationDomain = packet.ObservationDomain
 	envelope.Source.ObservationDomainKnown = packet.ObservationDomainKnown
-	if kind == pipeline.SourcePCAPReplay {
+	if kind == pipeline.SourcePCAPReplay || kind == pipeline.SourceLiveCapture {
 		s.mu.Lock()
 		native := s.voipProcessor
 		s.mu.Unlock()

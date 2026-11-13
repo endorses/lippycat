@@ -1,7 +1,7 @@
 package voip
 
 import (
-	"github.com/endorses/lippycat/internal/pkg/sipretention"
+	"math"
 	"net"
 	"reflect"
 	"strconv"
@@ -11,8 +11,10 @@ import (
 
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/logger"
+	"github.com/endorses/lippycat/internal/pkg/observationscope"
 	"github.com/endorses/lippycat/internal/pkg/offline"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
+	"github.com/endorses/lippycat/internal/pkg/sipretention"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 )
@@ -137,7 +139,7 @@ func endpointPort(endpoint string) (uint16, bool) {
 // from an empty schema instance, before any producer-owned synthesis occurs.
 var synthesizedPacketDescriptorBytes = uint64(reflect.TypeOf(gopacket.NewPacket(nil, layers.LinkTypeEthernet, gopacket.Lazy)).Elem().Size())
 
-func reserveSIPPacket(owner *sipretention.Owner, payload []byte, flow gopacket.Flow) (*sipretention.Lease, error) {
+func reserveSIPPacket(owner *sipretention.Owner, payload []byte, flow gopacket.Flow, prefixes ...observationscope.Scope) (*sipretention.Lease, error) {
 	if owner == nil {
 		return nil, nil
 	}
@@ -152,5 +154,17 @@ func reserveSIPPacket(owner *sipretention.Owner, payload []byte, flow gopacket.F
 	// Serialization and lazy decoding each construct their own layer values;
 	// the immutable packet aliases the single preallocated serializer array.
 	metadata := synthesizedPacketDescriptorBytes + 2*(uint64(unsafe.Sizeof(layers.Ethernet{}))+uint64(unsafe.Sizeof(layers.IPv4{}))+uint64(unsafe.Sizeof(layers.IPv6{}))+uint64(unsafe.Sizeof(layers.TCP{}))) + uint64(unsafe.Sizeof(capture.PacketInfo{})) + uint64(unsafe.Sizeof(gopacket.Payload{})) + uint64(unsafe.Sizeof(offline.PacketProvenance{})) + uint64(unsafe.Sizeof(pipeline.PacketEnvelope{})) + 128
+	for _, prefix := range prefixes {
+		if !prefix.Available() {
+			continue
+		}
+		annotation, ok := capture.DerivedEncapsulationRetentionBytes(prefix)
+		// PacketInfo and the envelope retain their own immutable prefix references.
+		text := uint64(prefix.RetainedTextBytes())
+		if !ok || text > (math.MaxUint64-annotation)/2 || annotation+2*text > math.MaxUint64-metadata {
+			return nil, sipretention.ErrTooLarge
+		}
+		metadata += annotation + 2*text
+	}
 	return owner.TryReserve(uint64(frame), metadata)
 }

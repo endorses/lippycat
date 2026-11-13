@@ -14,7 +14,6 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/capture/admissionintegration"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/mediaadmission"
-	"github.com/endorses/lippycat/internal/pkg/observationscope"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/processor/source"
 	"github.com/endorses/lippycat/internal/pkg/sipretention"
@@ -63,6 +62,7 @@ type tapVoIPSourcePolicy struct {
 func newTapVoIPCapturePass(ctx context.Context, localSource *source.LocalSource, procConfig voipprocessor.Config, streamConfig voip.Config, shards int, session *admissionintegration.Session, grace time.Duration, interfaces []string, policies tapVoIPSourcePolicy) (tapCapturePass, error) {
 	procConfig.ObservationClock = localSource.ProtocolObservationClock()
 	procConfig.FileCorrelationIsolation = localSource.IsFiniteReplay()
+	procConfig.LiveCorrelationIsolation = !localSource.IsFiniteReplay()
 	routing, err := newTapVoIPRouting(procConfig, streamConfig, shards, session, grace, interfaces, policies)
 	if err != nil {
 		return tapCapturePass{}, err
@@ -133,7 +133,11 @@ func newTapVoIPRouting(procConfig voipprocessor.Config, streamConfig voip.Config
 		r.children[domain] = adapter
 		var bridge *voipadmission.Bridge
 		if session != nil && policies.Policies.Media != voip.MediaProcessor {
-			bridge, err = voipadmission.New(voipadmission.Config{RetirementGrace: grace, Domain: domain, Limits: cfg, Registry: proc.CallRegistry(), Controller: session.Controller, Metadata: session.Metadata, Diagnostics: session, OnError: func(err error) { logger.Error("Tap media admission update failed", "error", err) }})
+			nativeMode := voipadmission.NativeCorrelationDisabled
+			if procConfig.LiveCorrelationIsolation {
+				nativeMode = voipadmission.NativeCorrelationTap
+			}
+			bridge, err = voipadmission.New(voipadmission.Config{NativeCorrelation: nativeMode, RetirementGrace: grace, Domain: domain, Limits: cfg, Registry: proc.CallRegistry(), Controller: session.Controller, Metadata: session.Metadata, Diagnostics: session, OnError: func(err error) { logger.Error("Tap media admission update failed", "error", err) }})
 			if err != nil {
 				return nil, err
 			}
@@ -158,6 +162,9 @@ func newTapVoIPRouting(procConfig voipprocessor.Config, streamConfig voip.Config
 
 				handler.SetApplicationFilter(procConfig.ApplicationFilter)
 				handler.SetCallRegistry(proc)
+				if err := handler.SetLiveCorrelationIsolation(procConfig.LiveCorrelationIsolation); err != nil {
+					return nil, nil, err
+				}
 				if err := handler.SetFileCorrelationIsolation(procConfig.FileCorrelationIsolation); err != nil {
 					return nil, nil, err
 				}
@@ -175,21 +182,11 @@ func newTapVoIPRouting(procConfig voipprocessor.Config, streamConfig voip.Config
 				}
 			}
 			var factory voip.SIPStreamFactory
-			if procConfig.FileCorrelationIsolation {
-				factory = voip.NewReplaySipStreamFactoryWithScopedCallActive(ctx, handler, childStreams, func(callID string, scope observationscope.Scope) bool {
-					key := ""
-					if scope.InputFile() != "" {
-						var err error
-						key, err = observationscope.FileCorrelationKey(scope)
-						if err != nil {
-							return false
-						}
-						if session != nil || len(domains) != 1 {
-							key, err = observationscope.FileCorrelationDomainKey(key, uint32(domain))
-							if err != nil {
-								return false
-							}
-						}
+			if procConfig.FileCorrelationIsolation || procConfig.LiveCorrelationIsolation {
+				factory = voip.NewReplaySipStreamFactoryWithSourceCallActive(ctx, handler, childStreams, func(callID string, origin pipeline.SourceProvenance) bool {
+					key, err := proc.SourceCorrelationKey(origin)
+					if err != nil {
+						return false
 					}
 					_, active := proc.CallScope(callID, key)
 					return active

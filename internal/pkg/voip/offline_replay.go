@@ -7,6 +7,7 @@ import (
 	"errors"
 
 	"github.com/endorses/lippycat/internal/pkg/observationscope"
+	"github.com/endorses/lippycat/internal/pkg/pipeline"
 )
 
 // replaySIPStreamFactory drains parsers after ReassemblyEngine.Close has
@@ -46,5 +47,13 @@ func NewReplaySipStreamFactoryWithConfig(ctx context.Context, handler SIPMessage
 func NewReplaySipStreamFactoryWithScopedCallActive(ctx context.Context, handler SIPMessageHandler, cfg Config, active func(string, observationscope.Scope) bool) SIPStreamFactory {
 	factory := NewSipStreamFactoryWithConfig(ctx, handler, cfg, nil).(*sipStreamFactory)
 	factory.callActiveScoped = active
+	return &replaySIPStreamFactory{sipStreamFactory: factory, ctx: ctx}
+}
+
+// NewReplaySipStreamFactoryWithSourceCallActive retains immutable checked source
+// context for call-aware timeouts, sharing the same stream admission budget.
+func NewReplaySipStreamFactoryWithSourceCallActive(ctx context.Context, handler SIPMessageHandler, cfg Config, active func(string, pipeline.SourceProvenance) bool) SIPStreamFactory {
+	factory := NewSipStreamFactoryWithConfig(ctx, handler, cfg, nil).(*sipStreamFactory)
+	factory.callActiveSource = active
 	return &replaySIPStreamFactory{sipStreamFactory: factory, ctx: ctx}
 }

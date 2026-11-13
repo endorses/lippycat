@@ -148,7 +148,14 @@ func TestNativeDNSPreflightSkipsLazyDecoderAndOpaqueMetadata(t *testing.T) {
 	calls := 0
 	original := gopacket.NewPacket(raw.Data, dnsCountingLocalDecoder{&calls}, gopacket.DecodeOptions{Lazy: true, NoCopy: true})
 	original.Metadata().CaptureInfo = gopacket.CaptureInfo{Timestamp: time.Time{}, CaptureLength: len(raw.Data), Length: len(raw.Data)}
-	e := nativeTimeEnvelope(capture.PacketInfo{Packet: original, LinkType: layers.LinkTypeEthernet}, false)
+	// Native ingress has already checked the independent physical prefix.
+	// Supplying that fact keeps adapter construction out of this runtime
+	// preflight test: an unstamped adapter must inspect the caller's layers.
+	checked := gopacket.NewPacket(raw.Data, layers.LinkTypeEthernet, gopacket.Default)
+	prefix, known := capture.PacketEncapsulationScope(checked)
+	require.True(t, known)
+	e := nativeTimeEnvelope(capture.PacketInfo{Packet: original, LinkType: layers.LinkTypeEthernet, NativeEncapsulationScope: prefix}, false)
+	require.Zero(t, calls, "fixture construction must leave the caller decoder lazy")
 	e.Metadata = &pipeline.Metadata{Protocol: "DNS", SourceIP: "192.0.2.1", DestinationIP: "192.0.2.53", SourcePort: 41000, DestinationPort: 53, Transport: "udp", Encoding: pipeline.MetadataProtobuf, Payload: []byte("not a protobuf application tree")}
 	require.NoError(t, r.ObserveEnvelopes(Source{NodeID: "edge"}, []*pipeline.PacketEnvelope{e}))
 	require.Zero(t, calls, "dedicated DNS never forces caller decoder")

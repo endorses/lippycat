@@ -63,6 +63,7 @@ type CorrelatedCall struct {
 	decisionKnown   bool
 	retiredAt       time.Time
 	analysisRetired bool
+	analysisOwner   string
 	analysisScope   string
 	CorrelationID   string              // Hash of normalized tag pair
 	TagPair         [2]string           // Normalized [tag1, tag2] (sorted)
@@ -140,15 +141,27 @@ func (cc *CallCorrelator) ProcessPacket(packet *data.CapturedPacket, hunterID st
 }
 
 func (cc *CallCorrelator) processPacketScoped(packet *data.CapturedPacket, hunterID, scope string) {
+	cc.mu.RLock()
+	owner := ""
+	if cc.analysisClocks[scope] != nil {
+		owner = scope
+	}
+	cc.mu.RUnlock()
+	cc.processPacketAnalysis(packet, hunterID, scope, owner)
+}
+
+// processPacketAnalysis separates correlation identity from the pass clock shared
+// by merged file namespaces. A nonempty clock owner must already be active.
+func (cc *CallCorrelator) processPacketAnalysis(packet *data.CapturedPacket, hunterID, namespace, clockOwner string) bool {
 	if packet == nil || packet.Metadata == nil || packet.Metadata.Sip == nil {
-		return
+		return false
 	}
 
 	sip := packet.Metadata.Sip
 	timestamp, err := packetwire.PacketAnalysisTime(packet)
 	if err != nil {
 		logger.Warn("Rejected call correlation timestamp", "error", err)
-		return
+		return false
 	}
 	var observation time.Time
 	var observationKnown bool
@@ -156,7 +169,7 @@ func (cc *CallCorrelator) processPacketScoped(packet *data.CapturedPacket, hunte
 		observation, observationKnown, err = packetwire.PacketObservationTimestamp(packet)
 		if err != nil {
 			logger.Warn("Rejected call correlation observation time", "error", err)
-			return
+			return false
 		}
 	}
 
@@ -170,16 +183,16 @@ func (cc *CallCorrelator) processPacketScoped(packet *data.CapturedPacket, hunte
 			"call_id", sip.CallId,
 			"method", sip.Method,
 			"from_tag", fromTag)
-		return
+		return false
 	}
 
 	// Generate correlation ID from normalized tag pair
 	tagCorrelationID := generateCorrelationID(fromTag, toTag)
 	if tagCorrelationID == "" {
-		return
+		return false
 	}
-	if scope != "" {
-		tagCorrelationID = generateCorrelationID(scope, tagCorrelationID)
+	if namespace != "" {
+		tagCorrelationID = generateCorrelationID(namespace, tagCorrelationID)
 	}
 
 	// Prefer full URIs if available, fallback to username only
@@ -196,15 +209,14 @@ func (cc *CallCorrelator) processPacketScoped(packet *data.CapturedPacket, hunte
 	defer cc.mu.Unlock()
 	var retainedAt time.Time
 	windowAt := timestamp
-	clock := cc.analysisClocks[scope]
-	if packet.OfflineProvenance != nil && (scope == "" || clock == nil) {
+	clock := cc.analysisClocks[clockOwner]
+	if (clockOwner != "" && clock == nil) || (packet.OfflineProvenance != nil && clockOwner == "") {
 		logger.Warn("Rejected file call correlation without an owned analysis scope")
-		return
+		return false
 	}
 	if clock != nil {
 		if observationKnown {
-			clock.Advance(observation)
-			cc.expireLocked(scope, true, 20*time.Minute)
+			cc.advanceCaptureAnalysisLocked(clockOwner, clock, observation)
 		}
 		retainedAt = clock.Now()
 		windowAt = retainedAt
@@ -214,20 +226,20 @@ func (cc *CallCorrelator) processPacketScoped(packet *data.CapturedPacket, hunte
 
 	// Try to find an existing call by tag correlation ID first
 	call, exists := cc.calls[tagCorrelationID]
-	if exists && call.analysisRetired {
-		return
+	if exists && (call.analysisRetired || call.analysisOwner != clockOwner) {
+		return false
 	}
 
 	// If not found by tag, try phone suffix correlation (for B2BUA scenarios)
 	var phonePairKey string
 	if !exists && cc.phoneConfig.Enabled {
 		phonePairKey = phoneSuffixPairKey(fromUser, toUser, cc.phoneConfig.MinSuffixDigits)
-		if phonePairKey != "" && scope != "" {
-			phonePairKey = scopedCallKey(scope, phonePairKey)
+		if phonePairKey != "" && namespace != "" {
+			phonePairKey = scopedCallKey(namespace, phonePairKey)
 		}
 		if phonePairKey != "" {
 			if existingCorrelationID, found := cc.callsByPhonePair[phonePairKey]; found {
-				if existingCall, callFound := cc.calls[existingCorrelationID]; callFound {
+				if existingCall, callFound := cc.calls[existingCorrelationID]; callFound && !existingCall.analysisRetired && existingCall.analysisOwner == clockOwner && (clock == nil || existingCall.decisionKnown && clock.Known()) {
 					// Check time window - only correlate if within configured window
 					start := existingCall.StartTime
 					if existingCall.analysisClock != nil {
@@ -252,8 +264,8 @@ func (cc *CallCorrelator) processPacketScoped(packet *data.CapturedPacket, hunte
 	// Ensure phonePairKey is computed if not already (needed for new calls)
 	if phonePairKey == "" && cc.phoneConfig.Enabled {
 		phonePairKey = phoneSuffixPairKey(fromUser, toUser, cc.phoneConfig.MinSuffixDigits)
-		if phonePairKey != "" && scope != "" {
-			phonePairKey = scopedCallKey(scope, phonePairKey)
+		if phonePairKey != "" && namespace != "" {
+			phonePairKey = scopedCallKey(namespace, phonePairKey)
 		}
 	}
 
@@ -263,8 +275,8 @@ func (cc *CallCorrelator) processPacketScoped(packet *data.CapturedPacket, hunte
 		sort.Strings(tags)
 
 		call = &CorrelatedCall{
-			analysisScope: scope,
-			analysisClock: clock, decisionStart: windowAt, decisionSeen: retainedAt, decisionKnown: true,
+			analysisScope: namespace, analysisOwner: clockOwner,
+			analysisClock: clock, decisionStart: windowAt, decisionSeen: retainedAt, decisionKnown: clock == nil || clock.Known(),
 			CorrelationID: tagCorrelationID,
 			TagPair:       [2]string{tags[0], tags[1]},
 			PhonePairKey:  phonePairKey,
@@ -278,8 +290,8 @@ func (cc *CallCorrelator) processPacketScoped(packet *data.CapturedPacket, hunte
 		cc.calls[tagCorrelationID] = call
 
 		// Index by both tags for quick lookup
-		cc.callsByTag[correlationTagKey(scope, tags[0])] = tagCorrelationID
-		cc.callsByTag[correlationTagKey(scope, tags[1])] = tagCorrelationID
+		cc.callsByTag[correlationTagKey(namespace, tags[0])] = tagCorrelationID
+		cc.callsByTag[correlationTagKey(namespace, tags[1])] = tagCorrelationID
 
 		// Index by phone pair for B2BUA correlation
 		if cc.phoneConfig.Enabled && phonePairKey != "" {
@@ -322,8 +334,9 @@ func (cc *CallCorrelator) processPacketScoped(packet *data.CapturedPacket, hunte
 
 	// Update call state
 	call.LastSeen = timestamp
-	call.decisionSeen, call.decisionKnown = retainedAt, true
+	call.decisionSeen, call.decisionKnown = retainedAt, clock == nil || clock.Known()
 	cc.updateCallState(call, sip.Method, sip.ResponseCode)
+	return true
 }
 
 // ProcessPacketDisplay processes a PacketDisplay (for TUI offline mode)
@@ -571,6 +584,34 @@ func (cc *CallCorrelator) cleanupStaleCalls(maxAge time.Duration) {
 	cc.expireLocked("", false, maxAge)
 }
 
+// BeginCaptureAnalysis reserves an unclocked pass owner without inventing
+// progress. Namespaces within the pass share this existing clock entry.
+func (cc *CallCorrelator) BeginCaptureAnalysis(owner string) {
+	if owner == "" {
+		return
+	}
+	cc.mu.Lock()
+	defer cc.mu.Unlock()
+	if cc.analysisClocks[owner] == nil {
+		cc.analysisClocks[owner] = observationclock.NewReplay()
+	}
+}
+
+func (cc *CallCorrelator) advanceCaptureAnalysisLocked(owner string, clock *observationclock.Clock, at time.Time) {
+	first := !clock.Known()
+	clock.Advance(at)
+	if first {
+		// Unknown progress is not the available Go-zero instant. Anchor previously
+		// unclocked decisions only when their owner actually supplies its first time.
+		for _, call := range cc.calls {
+			if call.analysisOwner == owner && !call.analysisRetired && !call.decisionKnown {
+				call.decisionStart, call.decisionSeen, call.decisionKnown = at, at, true
+			}
+		}
+	}
+	cc.expireLocked(owner, true, 20*time.Minute)
+}
+
 // AdvanceCaptureAnalysis expires one active replay scope before its next
 // observation is processed. Physical packet timestamps remain display data.
 func (cc *CallCorrelator) AdvanceCaptureAnalysis(scope string, at time.Time) {
@@ -584,8 +625,7 @@ func (cc *CallCorrelator) AdvanceCaptureAnalysis(scope string, at time.Time) {
 		clock = observationclock.NewReplay()
 		cc.analysisClocks[scope] = clock
 	}
-	clock.Advance(at)
-	cc.expireLocked(scope, true, 20*time.Minute)
+	cc.advanceCaptureAnalysisLocked(scope, clock, at)
 }
 
 // FinishCaptureAnalysis detaches a settled pass's lookup indexes. Its displayed
@@ -598,7 +638,7 @@ func (cc *CallCorrelator) FinishCaptureAnalysis(scope string) {
 	cc.mu.Lock()
 	defer cc.mu.Unlock()
 	for id, call := range cc.calls {
-		if call.analysisScope == scope && !call.analysisRetired {
+		if call.analysisOwner == scope && !call.analysisRetired {
 			cc.removeIndexesLocked(id, call)
 			call.analysisRetired, call.retiredAt = true, cc.now()
 		}
@@ -620,7 +660,10 @@ func (cc *CallCorrelator) removeIndexesLocked(id string, call *CorrelatedCall) {
 
 func (cc *CallCorrelator) expireLocked(scope string, selective bool, maxAge time.Duration) {
 	for id, call := range cc.calls {
-		if selective && call.analysisScope != scope {
+		if selective && call.analysisOwner != scope {
+			continue
+		}
+		if !call.analysisRetired && call.analysisClock != nil && (!call.analysisClock.Known() || !call.decisionKnown) {
 			continue
 		}
 		var now time.Time

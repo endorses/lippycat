@@ -10924,3 +10924,87 @@ processor race selection passes three repetitions in ordinary and LI builds
 (2.021 s / 2.024 s). Checklist accounting remains 213 checked and 116 open: this
 increment completes internal prerequisites without claiming the broader offline
 output or coordinated-readiness guarantees.
+
+### Joined internal file-call ownership
+
+An internal prepared capture handle now owns one file pass in a processor. The
+handle is installed before call processing begins and is the only admission for
+that pass. Whole-batch physical facts and event-runtime compatibility are
+checked before constructor publication. The prepared composition refuses
+unowned file or native replay work before sinks, including after retirement;
+ordinary live inputs remain available. A processor has one prepared owner for
+its lifetime. Finishing it cannot reopen retained call generations or rotate
+the fixed event timeline. Independent prepared capture lifecycles remain future
+work.
+
+Correlation namespaces distinguish file arguments, paths, PCAPNG sections and
+interfaces, observation domains, ingress sessions and physical epochs. They
+normalize display/backend and packet-layer fields that may differ between SIP
+and its media. Every member file shares its parent's existing bounded replay
+clock rather than allocating a clock per namespace. The aggregator, correlator
+and completion monitor accept namespace and clock ownership separately and
+recheck active ownership at mutation. Raw live Call-IDs are scoped in this
+composition, including values resembling internal keys. Public packet IDs
+retain their original spelling. Unknown progress remains unknown; the first
+known observation anchors private retention state without changing exact
+display times or manufacturing expiry progress.
+
+Only one synchronous batch may enter a handle at a time. Overlapping attempts
+return a retryable unsettled result. Admission covers packet consumers, payload
+releases and after-processing callbacks. Finish seals admission before checking
+joined work and is safe to call from a callback: it returns unsettled instead
+of waiting for itself. A retry finalizes only its child call writers and
+lifecycle entries, leaving live siblings open. It finishes the matching event
+timeline, flushes dispatcher and packet outputs, waits configured upstream
+event custody, retires an existing RADIUS owner without allocating one, and
+releases pass clock state. Failure retains sealed ownership for retry.
+Successful and abandoned handles detach their processor and identity backing;
+shutdown joins accepted work and abandons an incomplete pass without claiming
+successful EOF.
+
+Explicit handle processing returns actual analysis, correlation, lifecycle and
+per-call writer refusals. Failed output claims remain retryable while
+independent consumer receipts remain accepted. A deterministic failed-directory
+test repairs the sink and verifies that retry writes exactly one physical
+packet. Legacy writer no-op behavior remains unchanged. Call analysis uses
+exact effective time; per-call PCAP output retains original physical bytes and
+capture time, including when effective time lies outside signed nanosecond
+range. Packet-only call processing does not invent absent retention progress.
+
+Prepared file calls remain internal. Default unowned call processing, raw
+packet subscribers and packet upstream forwarding still refuse the file
+profile. Correlated status cannot export the private scoped identity through
+its existing unprepared format, including after handle retirement. Imported
+prepared handles also refuse LI-enabled processors until logical replay
+identity and joined delivery callbacks are supplied. This does not restrict the
+existing native repeated LI tap path: actual repeated SIP/RADIUS MDF delivery,
+current revocation and expiry, private media draining and lookup-only
+non-renewing logical correlation remain verified. Native per-file media
+isolation within one pass is still pending and is not enabled by the central
+call namespace work.
+
+The broad clock, provenance, replay-output and coordinated-readiness rows
+remain open. Reliable session retirement still needs a durable ordered boundary
+behind accepted batches; disconnect and ordinary processed-record checkpoints
+do not supply source EOF. No manual content, dependency, configuration default
+or unrelated event-schema draft changes belong to this increment.
+
+Whole VoIP and event-analysis race suites pass three repetitions in ordinary
+and LI builds. Namespace/clock, monitor, scope-family and RADIUS owner lookup
+race regressions also pass. Final processor prepared-call and related
+replay/correlator race selections pass three repetitions in ordinary and LI
+builds. Barrier tests join reentrant processing callbacks, detached finalizers
+and accepted callbacks during shutdown before consumer closure. Actual output
+tests cover four file contexts, forged raw live IDs, unavailable progress, wide
+effective timestamps, original PCAP bytes/time, stale or foreign handles,
+fixed-owner retirement, pre-start LI refusal and private status refusal. Native
+repeated LI delivery and non-renewal regressions pass under race checks.
+Checklist accounting remains 213 checked and 116 open; these internal
+prerequisites do not complete the broader output and readiness rows.
+
+Required `make test`, `make build-matrix` and `make verify-no-li` pass with the
+existing unrelated-schema overlay. Supported ordinary and LI role partitions
+compile, test and vet. CUDA link execution remains unavailable. Final
+independent review findings about unowned replay interference, upstream custody
+and retired call-generation reuse are resolved and covered by the
+prepared-owner boundary.

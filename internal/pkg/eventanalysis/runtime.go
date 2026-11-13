@@ -129,8 +129,9 @@ type runtimeClock struct {
 }
 
 type Runtime struct {
-	preparedReplayOwner preparedReplayOwner
-	nativeReplaySeen    bool
+	preparedReplayOwner    preparedReplayOwner
+	preparedReplayFinished bool
+	nativeReplaySeen       bool
 	runtimeClock
 	clocks               [clockdomain.Count]runtimeClock
 	domain               clockdomain.Domain
@@ -1016,6 +1017,7 @@ func (r *Runtime) advanceWatermark(at time.Time) {
 
 func (r *Runtime) resetClocks() {
 	r.preparedReplayOwner = preparedReplayOwner{}
+	r.preparedReplayFinished = false
 	r.nativeReplaySeen = false
 	r.clocks = [clockdomain.Count]runtimeClock{}
 	r.runtimeClock = runtimeClock{}

@@ -5,6 +5,7 @@ import (
 
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/clockdomain"
+	"github.com/endorses/lippycat/internal/pkg/observationscope"
 )
 
 type preparedReplayOwner struct{ node, session, epoch string }
@@ -37,6 +38,17 @@ func validatePreparedPacket(info capture.PacketInfo) (preparedReplayOwner, error
 // physical pass share it. No clock, protocol state, or counters advance here.
 // The binding lasts until Close; native EOF and Reset cannot rotate it.
 func (r *Runtime) PreparePackets(infos []capture.PacketInfo) error {
+	return r.preparePackets(infos, true)
+}
+
+// CheckPreparedPackets validates the same complete batch and runtime ownership
+// contract as PreparePackets without binding an owner or changing any state.
+// Callers must still prepare at actual admission; a successful check is not a lease.
+func (r *Runtime) CheckPreparedPackets(infos []capture.PacketInfo) error {
+	return r.preparePackets(infos, false)
+}
+
+func (r *Runtime) preparePackets(infos []capture.PacketInfo, bind bool) error {
 	var owner preparedReplayOwner
 	for _, info := range infos {
 		current, err := validatePreparedPacket(info)
@@ -56,19 +68,32 @@ func (r *Runtime) PreparePackets(infos []capture.PacketInfo) error {
 	if owner == (preparedReplayOwner{}) {
 		return nil
 	}
-	return r.admitPreparedReplay(owner)
+	if bind {
+		return r.admitPreparedReplay(owner)
+	}
+	return r.checkPreparedReplay(owner)
 }
 
 // admitPreparedReplay and admitNativeReplay require Runtime.mu. There is one
 // fixed owner slot, rather than another independently growing retention map.
 func (r *Runtime) admitPreparedReplay(owner preparedReplayOwner) error {
+	if err := r.checkPreparedReplay(owner); err != nil {
+		return err
+	}
+	r.preparedReplayOwner = owner
+	return nil
+}
+
+func (r *Runtime) checkPreparedReplay(owner preparedReplayOwner) error {
+	if r.preparedReplayFinished {
+		return fmt.Errorf("prepared file capture is finished")
+	}
 	if r.nativeReplaySeen {
 		return fmt.Errorf("prepared file event cannot share a native replay timeline")
 	}
 	if r.preparedReplayOwner != (preparedReplayOwner{}) && r.preparedReplayOwner != owner {
 		return fmt.Errorf("prepared file event belongs to an unrelated replay owner")
 	}
-	r.preparedReplayOwner = owner
 	return nil
 }
 func (r *Runtime) admitNativeReplay() error {
@@ -98,4 +123,31 @@ func (r *Runtime) ObservePreparedPacket(source Source, info capture.PacketInfo) 
 		return err
 	}
 	return r.observePacketLocked(source, info, true)
+}
+
+// FinishPreparedCapture finalizes only the bound replay timeline at its captured
+// end. The caller must first seal and join source admission. Matching repeated
+// calls are idempotent; the owner remains bound and sealed until Runtime.Close.
+// An unbound runtime is untouched, including any native replay observations.
+func (r *Runtime) FinishPreparedCapture(scope observationscope.Scope) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.preparedReplayOwner == (preparedReplayOwner{}) {
+		return nil
+	}
+	owner, err := preparedOwner(capture.PacketInfo{ObservationScope: scope})
+	if err != nil {
+		return err
+	}
+	if owner != r.preparedReplayOwner {
+		return fmt.Errorf("prepared capture finish belongs to an unrelated replay owner")
+	}
+	if r.preparedReplayFinished {
+		return nil
+	}
+	r.preparedReplayFinished = true
+	restore := r.selectDomain(clockdomain.Replay)
+	defer restore()
+	r.eofSelectedDomain(true)
+	return nil
 }

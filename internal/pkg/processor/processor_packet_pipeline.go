@@ -30,7 +30,6 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/logger"
@@ -164,6 +163,16 @@ func (p *Processor) processBatch(batch *source.PacketBatch) {
 // processBatchChecked exposes refusal to durable custody so an accepted record
 // cannot be checkpointed after conversion or consumer preparation failed.
 func (p *Processor) processBatchChecked(batch *source.PacketBatch) error {
+	return p.processBatchCheckedWithCalls(batch, nil)
+}
+
+func (p *Processor) processBatchCheckedWithCalls(batch *source.PacketBatch, capture *preparedCallCapture) error {
+	var releaseCalls func()
+	defer func() {
+		if releaseCalls != nil {
+			releaseCalls()
+		}
+	}()
 	// Complete local lifecycle transitions after the processing attempt on every
 	// exit path, including normalization/encoding failures.
 	defer batch.ReleaseForwardingPayloads()
@@ -177,6 +186,16 @@ func (p *Processor) processBatchChecked(batch *source.PacketBatch) error {
 	}
 	if p.filterProcessingBlocked() {
 		return errors.New("packet processing is blocked")
+	}
+	var admissionErr error
+	releaseCalls, admissionErr = p.admitPreparedCallBatch(batch, capture)
+	if admissionErr != nil {
+		return admissionErr
+	}
+	if batch.CallAnalysisOwner != "" {
+		previous := batch.DetectionOwner
+		batch.DetectionOwner = batch.CallAnalysisOwner
+		defer func() { batch.DetectionOwner = previous }()
 	}
 	// The local profile is explicit. It is not a negotiated capability of packet
 	// subscribers or upstream peers, and must never be stripped for those sinks.
@@ -252,6 +271,10 @@ func (p *Processor) processBatchChecked(batch *source.PacketBatch) error {
 		"source_id", sourceID,
 		"sequence", batch.Sequence,
 		"packets", len(packets))
+	callScopes, callOwners, err := p.prepareCallPacketScopes(batch)
+	if err != nil {
+		return err
+	}
 
 	// Enrich packets with protocol detection if enabled
 	if p.enricher != nil {
@@ -262,7 +285,7 @@ func (p *Processor) processBatchChecked(batch *source.PacketBatch) error {
 	}
 	// File call owners require a joined session lifecycle before they can share
 	// the live call registries. Keep unsupported attempts visible and retryable.
-	if packetOutput && batch.OfflineProvenanceVersion != 0 {
+	if packetOutput && batch.OfflineProvenanceVersion != 0 && batch.CallAnalysisOwner == "" {
 		for _, packet := range packets {
 			if packet.OfflineProvenance != nil && packet.Metadata != nil && (packet.Metadata.Sip != nil || packet.Metadata.Rtp != nil) {
 				return errors.New("file packet call processing requires an owned replay lifecycle")
@@ -316,10 +339,9 @@ func (p *Processor) processBatchChecked(batch *source.PacketBatch) error {
 	}
 
 	// Aggregate VoIP call state from packet metadata
-	callScope := p.rawCallScope(batch)
 	callPackets := make([]*data.CapturedPacket, len(packets))
 	for index, packet := range packets {
-		callPackets[index] = scopedCallPacket(packet, callScope)
+		callPackets[index] = scopedCallPacket(packet, callScopes[index])
 	}
 	voipAllowed := make([]bool, len(packets))
 	for index := range voipAllowed {
@@ -331,9 +353,9 @@ func (p *Processor) processBatchChecked(batch *source.PacketBatch) error {
 	// snapshots acquire separate exact-generation custody for their callbacks.
 	earlyCallWrites := make([]bool, len(packets))
 	earlyLIHandled := make([]bool, len(packets))
-	writeReplayCallPacket := func(index int) {
-		if !strings.HasPrefix(callScope, "replay/") || !voipAllowed[index] {
-			return
+	writeReplayCallPacket := func(index int) error {
+		if callOwners[index] == "" || !voipAllowed[index] {
+			return nil
 		}
 		packet := callPackets[index]
 		var admission *CallAdmission
@@ -343,28 +365,39 @@ func (p *Processor) processBatchChecked(batch *source.PacketBatch) error {
 			if err != nil {
 				voipAllowed[index] = false
 				logger.Debug("Replay packet call admission rejected", "call_id", packet.Metadata.Sip.CallId, "error", err)
-				return
+				if capture != nil {
+					return fmt.Errorf("prepared call packet %d admission: %w", index, err)
+				}
+				return nil
 			}
 		}
+		defer admission.Release()
 		if p.isLIEnabled() {
 			earlyLIHandled[index] = true
 			p.processBatchLIPacket(batch, index, packets[index], admission)
 		}
 		if p.sessionOutputManager != nil && packet.Metadata != nil && packet.Metadata.Sip != nil && packet.Metadata.Sip.CallId != "" && len(packet.Data) != 0 {
 			earlyCallWrites[index] = true
-			if err := p.writeConsumerSessionPacket(batch, index, packet, admission); err != nil && !errors.Is(err, errSessionOutputClosed) && !IsCallFinalized(err) {
-				logger.Warn("Failed to write packet to call PCAP", "call_id", packets[index].Metadata.Sip.CallId, "error", err)
+			if err := p.writeConsumerSessionPacket(batch, index, packet, admission); err != nil {
+				if capture != nil {
+					return fmt.Errorf("write prepared call packet %d: %w", index, err)
+				}
+				if !errors.Is(err, errSessionOutputClosed) && !IsCallFinalized(err) {
+					logger.Warn("Failed to write packet to call PCAP", "call_id", packets[index].Metadata.Sip.CallId, "error", err)
+				}
 			}
 		}
 		// Replay snapshots retain their own exact-generation admission until the
 		// callback finishes. Release this record's LI/PCAP admission before
 		// accepting the next record, which may supply required response evidence.
-		admission.Release()
-		return
+		return nil
 	}
 	for index, packet := range callPackets {
 		p.advanceCallAnalysisObservation(batch, index)
 		if !voipAllowed[index] {
+			if capture != nil {
+				return fmt.Errorf("prepared call packet %d lifecycle admission rejected", index)
+			}
 			continue
 		}
 		if p.callAggregator != nil && packet.Metadata != nil && (packet.Metadata.Sip != nil || packet.Metadata.Rtp != nil) {
@@ -374,22 +407,32 @@ func (p *Processor) processBatchChecked(batch *source.PacketBatch) error {
 				claim, include = p.beginPacketConsumer(batch, index, "analysis/calls/"+packet.Metadata.Sip.CallId)
 				if !include {
 					voipAllowed[index] = p.duplicateCallPacketAllowed(packet)
-					writeReplayCallPacket(index)
+					if capture != nil && !voipAllowed[index] {
+						return fmt.Errorf("prepared call packet %d duplicate lifecycle admission rejected", index)
+					}
+					if err := writeReplayCallPacket(index); err != nil {
+						return err
+					}
 					continue
 				}
 			}
 			if p.sessionOutputManager != nil {
 				if monitor, ok := p.sessionOutputManager.monitor.(*CallCompletionMonitor); ok {
-					voipAllowed[index] = monitor.ProcessPacketScopedAnalysis(packet, sourceID, callScope)
+					voipAllowed[index] = monitor.ProcessPacketAnalysis(packet, sourceID, callScopes[index], callOwners[index])
 				} else {
-					p.callAggregator.ProcessPacketScopedAnalysis(packet, sourceID, callScope)
+					voipAllowed[index] = p.callAggregator.ProcessPacketAnalysis(packet, sourceID, callScopes[index], callOwners[index])
 				}
 			} else {
-				p.callAggregator.ProcessPacketScopedAnalysis(packet, sourceID, callScope)
+				voipAllowed[index] = p.callAggregator.ProcessPacketAnalysis(packet, sourceID, callScopes[index], callOwners[index])
 			}
 			finishPacketConsumer(claim, voipAllowed[index])
+			if capture != nil && !voipAllowed[index] {
+				return fmt.Errorf("prepared call packet %d analysis rejected", index)
+			}
 		}
-		writeReplayCallPacket(index)
+		if err := writeReplayCallPacket(index); err != nil {
+			return err
+		}
 	}
 
 	// Correlate SIP calls across B2BUA boundaries
@@ -404,8 +447,11 @@ func (p *Processor) processBatchChecked(batch *source.PacketBatch) error {
 				if !include {
 					continue
 				}
-				p.callCorrelator.processPacketScoped(packet, sourceID, callScope)
-				finishPacketConsumer(claim, true)
+				accepted := p.callCorrelator.processPacketAnalysis(packet, sourceID, callScopes[index], callOwners[index])
+				finishPacketConsumer(claim, accepted)
+				if capture != nil && !accepted {
+					return fmt.Errorf("prepared call packet %d correlation rejected", index)
+				}
 			}
 		}
 	}
@@ -413,6 +459,11 @@ func (p *Processor) processBatchChecked(batch *source.PacketBatch) error {
 	// Process LI (Lawful Interception) if enabled
 	// This is a no-op if built without -tags li or if LI is not enabled
 	packetAdmissions := make([]*CallAdmission, len(packets))
+	defer func() {
+		for _, admission := range packetAdmissions {
+			admission.Release()
+		}
+	}()
 	if p.isLIEnabled() && p.sessionOutputManager != nil && p.sessionOutputManager.writer != nil && p.callLifecycle != nil {
 		for index, packet := range packets {
 			if !voipAllowed[index] || earlyLIHandled[index] {
@@ -425,12 +476,10 @@ func (p *Processor) processBatchChecked(batch *source.PacketBatch) error {
 			if admissionErr == nil {
 				packetAdmissions[index] = admission
 			}
-		}
-		defer func() {
-			for _, admission := range packetAdmissions {
-				admission.Release()
+			if capture != nil && admissionErr != nil {
+				return fmt.Errorf("prepared call packet %d admission: %w", index, admissionErr)
 			}
-		}()
+		}
 	}
 	if p.isLIEnabled() {
 		for index, pkt := range packets {
@@ -454,6 +503,9 @@ func (p *Processor) processBatchChecked(batch *source.PacketBatch) error {
 				// Admission and output ownership are independent of LI and other sinks.
 				if len(packet.Data) > 0 {
 					writeErr := p.writeConsumerSessionPacket(batch, index, callPackets[index], packetAdmissions[index])
+					if capture != nil && writeErr != nil {
+						return fmt.Errorf("write prepared call packet %d: %w", index, writeErr)
+					}
 					if writeErr != nil && !errors.Is(writeErr, errSessionOutputClosed) && !IsCallFinalized(writeErr) {
 						logger.Warn("Failed to write packet to call PCAP",
 							"call_id", callID,

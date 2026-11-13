@@ -238,17 +238,23 @@ type StructuredLogConfig struct {
 
 // Processor represents a processor node
 type Processor struct {
-	mediaControl     *processorMediaControl
-	learnedControl   *processorLearnedControl
-	packetDuplicates *packetdedup.Detector
-	liHandoverCancel context.CancelFunc
-	liHandoverWG     sync.WaitGroup
-	packetCustody    *packetCustody
-	sharedPolicy     *processorPolicy
-	sdpDiagnostics   *processorSDPDiagnostics
-	radiusMu         sync.Mutex
-	radiusCapture    *radius.CaptureProcessor
-	config           Config
+	callCompositionMu     sync.Mutex
+	callProcessingStarted bool
+	preparedCallScopes    atomic.Bool
+	preparedCalls         *preparedCallCapture
+	preparedCallsClosing  bool
+	preparedCallsWG       sync.WaitGroup
+	mediaControl          *processorMediaControl
+	learnedControl        *processorLearnedControl
+	packetDuplicates      *packetdedup.Detector
+	liHandoverCancel      context.CancelFunc
+	liHandoverWG          sync.WaitGroup
+	packetCustody         *packetCustody
+	sharedPolicy          *processorPolicy
+	sdpDiagnostics        *processorSDPDiagnostics
+	radiusMu              sync.Mutex
+	radiusCapture         *radius.CaptureProcessor
+	config                Config
 
 	enrichmentOwnerSequence atomic.Uint64
 	// Protocol detector (for centralized detection)

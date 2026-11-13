@@ -147,11 +147,24 @@ func (m *CallCompletionMonitor) ProcessPacket(packet *data.CapturedPacket, sourc
 }
 
 func (m *CallCompletionMonitor) ProcessPacketScopedAnalysis(packet *data.CapturedPacket, sourceID, analysisScope string) bool {
+	return m.processPacketAnalysis(packet, sourceID, analysisScope, analysisScope, false)
+}
+
+// ProcessPacketAnalysis consumes an explicitly registered capture owner while
+// keeping file correlation identity separate from its shared retention clock.
+func (m *CallCompletionMonitor) ProcessPacketAnalysis(packet *data.CapturedPacket, sourceID, namespace, clockOwner string) bool {
+	return m.processPacketAnalysis(packet, sourceID, namespace, clockOwner, true)
+}
+
+func (m *CallCompletionMonitor) processPacketAnalysis(packet *data.CapturedPacket, sourceID, namespace, clockOwner string, strict bool) bool {
 	if m == nil || m.aggregator == nil || packet == nil || packet.Metadata == nil {
 		return false
 	}
 	m.transitionMu.Lock()
 	defer m.transitionMu.Unlock()
+	if strict && !m.aggregator.CanProcessPacketAnalysis(packet, namespace, clockOwner) {
+		return false
+	}
 	if sip := packet.Metadata.Sip; sip != nil && m.lifecycle != nil && (m.lifecycle.HasCompletedCall(sip.CallId) || m.aggregator.WasFinalized(sip.CallId)) {
 		if !m.aggregator.CanRestartInvite(sip) {
 			return false
@@ -178,7 +191,13 @@ func (m *CallCompletionMonitor) ProcessPacketScopedAnalysis(packet *data.Capture
 	if !m.aggregator.AcceptRTP(packet) {
 		return false
 	}
-	m.aggregator.ProcessPacketScopedAnalysis(packet, sourceID, analysisScope)
+	if strict {
+		if !m.aggregator.ProcessPacketAnalysis(packet, sourceID, namespace, clockOwner) {
+			return false
+		}
+	} else {
+		m.aggregator.ProcessPacketScopedAnalysis(packet, sourceID, namespace)
+	}
 	if packet.Metadata == nil || packet.Metadata.Sip == nil {
 		return true
 	}
@@ -479,7 +498,7 @@ func (m *CallCompletionMonitor) sweepIdleWriters() {
 	m.transitionMu.Lock()
 	defer m.transitionMu.Unlock()
 	closed := m.pcapManager.sweepIdleExcept(maxIdle, func(callID string) bool {
-		if scope, _, ok := splitScopedCallKey(callID); ok && scope == m.finishingScope {
+		if scope, _, ok := splitScopedCallKey(callID); ok && callScopeBelongsTo(scope, m.finishingScope) {
 			return true
 		}
 		call, exists := m.aggregator.GetCall(callID)
@@ -548,7 +567,7 @@ func (m *CallCompletionMonitor) FinishCaptureScope(scope string) error {
 	ids := make(map[string]struct{})
 	if m.aggregator != nil {
 		for _, call := range m.aggregator.GetCalls() {
-			if got, _, ok := splitScopedCallKey(call.CallID); ok && got == scope {
+			if got, _, ok := splitScopedCallKey(call.CallID); ok && callScopeBelongsTo(got, scope) {
 				ids[call.CallID] = struct{}{}
 				// Timer scanning must not reschedule retired pass state after the lock
 				// is released for externally supplied resource-close callbacks.
@@ -558,7 +577,7 @@ func (m *CallCompletionMonitor) FinishCaptureScope(scope string) error {
 	}
 	m.mu.Lock()
 	for id := range m.pendingClose {
-		if got, _, ok := splitScopedCallKey(id); ok && got == scope {
+		if got, _, ok := splitScopedCallKey(id); ok && callScopeBelongsTo(got, scope) {
 			ids[id] = struct{}{}
 			delete(m.pendingClose, id)
 		}

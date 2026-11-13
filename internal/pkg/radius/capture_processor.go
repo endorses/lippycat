@@ -329,6 +329,26 @@ type captureReplayOwner struct {
 	ingress *Ingress
 }
 
+// LookupReplayOwner returns only an existing active owner. It reserves no
+// resources and does not advance ingress, correlation clocks or counters.
+func (p *CaptureProcessor) LookupReplayOwner(identity string) *ReplayOwner {
+	if p == nil || identity == "" {
+		return nil
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	entry := p.replayOwners[identity]
+	if entry == nil {
+		return nil
+	}
+	p.correlator.mu.Lock()
+	defer p.correlator.mu.Unlock()
+	if !p.correlator.validOwner(entry.handle) {
+		return nil
+	}
+	return entry.handle
+}
+
 // AcquireReplayOwner returns the charged owner for one ingress continuity and
 // physical pass identity. Files and interfaces within the pass share its clock.
 // Identity must come from the local source owner, never act as authorization.

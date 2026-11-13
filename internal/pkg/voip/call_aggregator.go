@@ -15,6 +15,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
 	sharedsip "github.com/endorses/lippycat/internal/pkg/sip"
+	"github.com/endorses/lippycat/internal/pkg/sms"
 	"github.com/endorses/lippycat/internal/pkg/types"
 )
 
@@ -108,6 +109,7 @@ func (cs CallState) String() string {
 // AggregatedCall represents a call tracked by the processor
 type AggregatedCall struct {
 	analysisClock      *observationclock.Clock
+	unclockedRetention bool
 	retryDeadlineKnown bool
 	timewaitSince      time.Time
 	timewaitKnown      bool
@@ -277,6 +279,24 @@ func (ca *CallAggregator) SetClock(now func() time.Time) {
 	ca.mu.Unlock()
 }
 
+// BeginCaptureAnalysis registers one pass-owned clock without manufacturing
+// observation progress. Owner descriptors share the existing call capacity.
+func (ca *CallAggregator) BeginCaptureAnalysis(owner string) bool {
+	if owner == "" {
+		return false
+	}
+	ca.mu.Lock()
+	defer ca.mu.Unlock()
+	if ca.analysisClocks[owner] != nil {
+		return true
+	}
+	if len(ca.analysisClocks) >= ca.maxCalls {
+		return false
+	}
+	ca.analysisClocks[owner] = observationclock.NewReplay()
+	return true
+}
+
 // AdvanceCaptureAnalysis advances one replay owner's high-water before the next
 // record is admitted. The caller must serialize this with that owner's packet
 // processing; a reader must not publish future progress ahead of queued work.
@@ -287,6 +307,10 @@ func (ca *CallAggregator) AdvanceCaptureAnalysis(scope string, at time.Time) {
 	ca.mu.Lock()
 	clock := ca.analysisClocks[scope]
 	if clock == nil {
+		if len(ca.analysisClocks) >= ca.maxCalls {
+			ca.mu.Unlock()
+			return
+		}
 		clock = observationclock.NewReplay()
 		ca.analysisClocks[scope] = clock
 	}
@@ -295,6 +319,26 @@ func (ca *CallAggregator) AdvanceCaptureAnalysis(scope string, at time.Time) {
 }
 
 func (ca *CallAggregator) advanceCaptureAnalysisLocked(scope string, clock *observationclock.Clock, at time.Time) {
+	if !clock.Known() {
+		ca.smsAssembler.ForgetDomain(scope)
+		for _, call := range ca.calls {
+			if call.analysisClock == clock && call.unclockedRetention {
+				if call.timewaitKnown {
+					call.timewaitSince = at
+				}
+				if callRetryDeadlineKnown(call) {
+					call.RetryDeadline = at.Add(ca.retryWindow)
+				}
+				for _, record := range call.SMS {
+					if record.Message != nil && record.Message.Assembly.Status == sms.AssemblyPending {
+						record.Message.Assembly.Status = sms.AssemblyExpired
+					}
+				}
+				call.unclockedRetention = false
+				ca.callsDirty = true
+			}
+		}
+	}
 	high := clock.Advance(at)
 	for _, message := range ca.smsAssembler.ExpireDomain(scope, high) {
 		for _, call := range ca.calls {
@@ -633,64 +677,107 @@ func (ca *CallAggregator) ProcessPacket(packet *data.CapturedPacket, hunterID st
 // ProcessPacketScopedAnalysis keeps private assembly and expiry state separate
 // for explicit capture passes without changing visible source attribution.
 func (ca *CallAggregator) ProcessPacketScopedAnalysis(packet *data.CapturedPacket, hunterID, analysisScope string) {
-	if packet == nil || packet.Metadata == nil {
-		return
-	}
+	ca.processPacketAnalysis(packet, hunterID, analysisScope, analysisScope, false)
+}
 
-	// Extract timestamp from packet
+// CanProcessPacketAnalysis checks immutable packet facts and the current owner
+// without advancing clocks or changing call/assembly state. Processing rechecks
+// the captured owner pointer under the actual mutation lock.
+func (ca *CallAggregator) CanProcessPacketAnalysis(packet *data.CapturedPacket, namespace, clockOwner string) bool {
+	if packet == nil || packet.Metadata == nil {
+		return false
+	}
+	if _, err := packetwire.PacketAnalysisTime(packet); err != nil {
+		return false
+	}
+	if packet.OfflineProvenance != nil {
+		if _, _, err := packetwire.PacketObservationTimestamp(packet); err != nil {
+			return false
+		}
+	}
+	ca.mu.RLock()
+	defer ca.mu.RUnlock()
+	clock := ca.analysisClocks[clockOwner]
+	if (clockOwner != "" || packet.OfflineProvenance != nil) && (clockOwner == "" || clock == nil) {
+		return false
+	}
+	if packet.Metadata.Sip != nil {
+		if call := ca.calls[packet.Metadata.Sip.CallId]; call != nil && call.analysisClock != clock {
+			return false
+		}
+	}
+	return true
+}
+
+// ProcessPacketAnalysis separates the immutable correlation namespace from the
+// pass's retention clock. Call IDs are already scoped by the calling owner.
+// A nonempty clockOwner must be active; no missing owner falls back to live.
+func (ca *CallAggregator) ProcessPacketAnalysis(packet *data.CapturedPacket, hunterID, namespace, clockOwner string) bool {
+	return ca.processPacketAnalysis(packet, hunterID, namespace, clockOwner, true)
+}
+func (ca *CallAggregator) processPacketAnalysis(packet *data.CapturedPacket, hunterID, namespace, clockOwner string, strict bool) bool {
+	if strict && !ca.CanProcessPacketAnalysis(packet, namespace, clockOwner) {
+		return false
+	}
+	if packet == nil || packet.Metadata == nil {
+		return false
+	}
 	timestamp, err := packetwire.PacketAnalysisTime(packet)
 	if err != nil {
 		logger.Warn("Rejected call aggregation timestamp", "error", err)
-		return
+		return false
 	}
-	var fileClock *observationclock.Clock
+	var expected *observationclock.Clock
+	ca.mu.Lock()
+	clock := ca.analysisClocks[clockOwner]
+	if (strict && clockOwner != "" || packet.OfflineProvenance != nil) && (clockOwner == "" || clock == nil) {
+		ca.mu.Unlock()
+		return false
+	}
+	if clock != nil {
+		expected = clock
+	}
 	if packet.OfflineProvenance != nil {
 		observation, known, err := packetwire.PacketObservationTimestamp(packet)
 		if err != nil {
-			logger.Warn("Rejected call aggregation observation time", "error", err)
-			return
-		}
-		ca.mu.Lock()
-		clock := ca.analysisClocks[analysisScope]
-		if analysisScope == "" || clock == nil {
 			ca.mu.Unlock()
-			logger.Warn("Rejected file call aggregation without an owned analysis scope")
-			return
+			return false
 		}
-		fileClock = clock
-		if !known {
-			observation = clock.Now()
+		if known {
+			ca.advanceCaptureAnalysisLocked(clockOwner, clock, observation)
 		}
-		ca.advanceCaptureAnalysisLocked(analysisScope, clock, observation)
-		ca.mu.Unlock()
+	} else if clock != nil && clock.Known() {
+		ca.expireSMSDomainLocked(clockOwner, clock.Now())
 	}
-	if fileClock != nil {
-		// File expiry was completed under the owned clock lock above.
-	} else if analysisScope == "" {
-		ca.ExpireSMS(timestamp)
-	} else {
-		ca.mu.RLock()
-		retainedAt := timestamp
-		if clock := ca.analysisClocks[analysisScope]; clock != nil {
-			retainedAt = clock.Now()
-		}
-		ca.mu.RUnlock()
-		ca.ExpireSMSDomain(analysisScope, retainedAt)
-	}
-
-	// Handle SIP packets
-	if packet.Metadata.Sip != nil {
-		if analysisScope == "" {
-			ca.processSIPPacket(packet, hunterID, timestamp)
+	ca.mu.Unlock()
+	if clock == nil {
+		if strict {
+			ca.ExpireSMSDomain("", ca.now())
+		} else if clockOwner == "" {
+			ca.ExpireSMS(timestamp)
 		} else {
-			ca.processSIPPacketFromDomain(packet, hunterID, timestamp, fmt.Sprintf("%q/%q", analysisScope, hunterID), analysisScope, fileClock)
+			ca.ExpireSMSDomain(clockOwner, timestamp)
 		}
 	}
-
-	// Handle RTP packets
-	if packet.Metadata.Rtp != nil {
-		ca.processRTPPacketFromDomain(packet, hunterID, timestamp, analysisScope, fileClock)
+	accepted := false
+	if packet.Metadata.Sip != nil {
+		smsSource := hunterID
+		if namespace != "" {
+			smsSource = fmt.Sprintf("%q/%q", namespace, hunterID)
+		}
+		liveAt := timestamp
+		if strict && clockOwner == "" {
+			liveAt = ca.now()
+		}
+		accepted = ca.processSIPPacketFromDomainAt(packet, hunterID, timestamp, smsSource, clockOwner, liveAt, strict, expected)
 	}
+	if packet.Metadata.Rtp != nil {
+		accepted = ca.processRTPPacketFromDomain(packet, hunterID, timestamp, clockOwner, expected) || accepted
+	}
+	if packet.Metadata.Sip == nil && packet.Metadata.Rtp == nil {
+		return true
+	}
+	return accepted
 }
 
 // ProcessPacketDisplay updates call state from a PacketDisplay (for TUI offline mode)
@@ -837,20 +924,26 @@ func (ca *CallAggregator) processSIPPacketFromSource(packet *data.CapturedPacket
 	ca.processSIPPacketFromDomain(packet, hunterID, timestamp, smsSourceID, "")
 }
 
-func (ca *CallAggregator) processSIPPacketFromDomain(packet *data.CapturedPacket, hunterID string, timestamp time.Time, smsSourceID, analysisScope string, expectedClock ...*observationclock.Clock) {
+func (ca *CallAggregator) processSIPPacketFromDomain(packet *data.CapturedPacket, hunterID string, timestamp time.Time, smsSourceID, analysisScope string, expectedClock ...*observationclock.Clock) bool {
+	return ca.processSIPPacketFromDomainAt(packet, hunterID, timestamp, smsSourceID, analysisScope, timestamp, false, expectedClock...)
+}
+func (ca *CallAggregator) processSIPPacketFromDomainAt(packet *data.CapturedPacket, hunterID string, timestamp time.Time, smsSourceID, analysisScope string, liveAt time.Time, selectiveLive bool, expectedClock ...*observationclock.Clock) bool {
 	sip := packet.Metadata.Sip
 	if sip.CallId == "" {
-		return
+		return true
 	}
 
 	ca.mu.Lock()
 	defer ca.mu.Unlock()
 
-	if packet.OfflineProvenance != nil && !ca.fileClockCurrentLocked(analysisScope, expectedClock) {
+	if (packet.OfflineProvenance != nil || len(expectedClock) == 1 && expectedClock[0] != nil) && !ca.fileClockCurrentLocked(analysisScope, expectedClock) {
 		logger.Warn("Rejected file SIP packet after analysis scope retirement")
-		return
+		return false
 	}
 	call, exists := ca.calls[sip.CallId]
+	if exists && len(expectedClock) == 1 && call.analysisClock != expectedClock[0] {
+		return false
+	}
 	if !exists {
 		// A call is created from any message that belongs to an INVITE
 		// dialog: the INVITE itself, or — when the INVITE was missed or
@@ -863,7 +956,7 @@ func (ca *CallAggregator) processSIPPacketFromDomain(packet *data.CapturedPacket
 		// never creates a call. If every SIP message is missed, the call
 		// is still created from RTP once SDP is parsed.
 		if !isDialogMethod(effectiveSIPMethod(sip)) {
-			return
+			return true
 		}
 
 		ca.callsDirty = true // Invalidate cache on mutation
@@ -879,14 +972,15 @@ func (ca *CallAggregator) processSIPPacketFromDomain(packet *data.CapturedPacket
 		}
 
 		call = &AggregatedCall{
-			CallID:         sip.CallId,
-			analysisClock:  ca.analysisClocks[analysisScope],
-			From:           from,
-			To:             to,
-			State:          CallStateNew,
-			StartTime:      timestamp, // Use packet timestamp instead of time.Now()
-			LastPacketTime: timestamp, // Initialize with first packet timestamp
-			Hunters:        make([]string, 0),
+			CallID:             sip.CallId,
+			analysisClock:      ca.analysisClocks[analysisScope],
+			unclockedRetention: ca.analysisClocks[analysisScope] != nil && !ca.analysisClocks[analysisScope].Known(),
+			From:               from,
+			To:                 to,
+			State:              CallStateNew,
+			StartTime:          timestamp, // Use packet timestamp instead of time.Now()
+			LastPacketTime:     timestamp, // Initialize with first packet timestamp
+			Hunters:            make([]string, 0),
 			// Note: RTPStats is intentionally not initialized here.
 			// It will be created when the first RTP packet arrives,
 			// allowing proper codec detection from RTP payload type.
@@ -997,7 +1091,11 @@ func (ca *CallAggregator) processSIPPacketFromDomain(packet *data.CapturedPacket
 		}
 		scope := fmt.Sprintf("%q/%q/%t/%d/%q/%q", smsSourceID, scopeInterface, packet.ObservationDomainKnown, packet.ObservationDomain, sharedsip.URI(from), sharedsip.URI(to))
 		if analysisScope == "" {
-			message = ca.smsAssembler.Add(scope, message, timestamp)
+			if selectiveLive {
+				message = ca.smsAssembler.AddDomain("", scope, message, liveAt)
+			} else {
+				message = ca.smsAssembler.Add(scope, message, liveAt)
+			}
 		} else {
 			retainedAt := timestamp
 			if clock := ca.analysisClocks[analysisScope]; clock != nil {
@@ -1034,7 +1132,7 @@ func (ca *CallAggregator) processSIPPacketFromDomain(packet *data.CapturedPacket
 		if _, seen := call.attempts[attempt]; !seen {
 			if len(call.attempts) >= 8 {
 				ca.rejectedAttempts.Add(1)
-				return
+				return true
 			}
 			call.attempts[attempt] = struct{}{}
 			if call.State == CallStateFailed && callRetryDeadlineKnown(call) && ca.decisionTimeLocked(call).Before(call.RetryDeadline) {
@@ -1057,17 +1155,17 @@ func (ca *CallAggregator) processSIPPacketFromDomain(packet *data.CapturedPacket
 		_, known := call.attempts[attempt]
 		_, failed := call.failedAttempts[attempt]
 		if !identified || !known || failed {
-			return
+			return true
 		}
 		if sip.ResponseCode >= 400 {
 			call.failedAttempts[attempt] = struct{}{}
 			if call.established {
 				call.currentAttempt = call.confirmedAttempt
-				return // A failed in-dialog re-INVITE cannot end the established call.
+				return true // A failed in-dialog re-INVITE cannot end the established call.
 			}
 			for other := range call.attempts {
 				if _, otherFailed := call.failedAttempts[other]; !otherFailed {
-					return // Another INVITE can still answer.
+					return true // Another INVITE can still answer.
 				}
 			}
 		}
@@ -1111,6 +1209,7 @@ func (ca *CallAggregator) processSIPPacketFromDomain(packet *data.CapturedPacket
 		ca.recoveredCalls.Add(1)
 	}
 	call.PacketCount++
+	return true
 }
 
 // updateCallState advances a call's state from one SIP message. method is
@@ -1278,14 +1377,14 @@ func (ca *CallAggregator) processRTPPacket(packet *data.CapturedPacket, hunterID
 	ca.processRTPPacketFromDomain(packet, hunterID, timestamp, "")
 }
 
-func (ca *CallAggregator) processRTPPacketFromDomain(packet *data.CapturedPacket, hunterID string, timestamp time.Time, analysisScope string, expectedClock ...*observationclock.Clock) {
-	ca.processRTPPacketInternal(packet, hunterID, timestamp, "", analysisScope, expectedClock...)
+func (ca *CallAggregator) processRTPPacketFromDomain(packet *data.CapturedPacket, hunterID string, timestamp time.Time, analysisScope string, expectedClock ...*observationclock.Clock) bool {
+	return ca.processRTPPacketInternal(packet, hunterID, timestamp, "", analysisScope, expectedClock...)
 }
 
-func (ca *CallAggregator) processRTPPacketInternal(packet *data.CapturedPacket, hunterID string, timestamp time.Time, preExtractedCodec, analysisScope string, expectedClock ...*observationclock.Clock) {
+func (ca *CallAggregator) processRTPPacketInternal(packet *data.CapturedPacket, hunterID string, timestamp time.Time, preExtractedCodec, analysisScope string, expectedClock ...*observationclock.Clock) bool {
 	rtp := packet.Metadata.Rtp
 	if rtp == nil {
-		return
+		return true
 	}
 
 	// Get CallID from SIP metadata (hunter includes this for RTP association)
@@ -1294,21 +1393,24 @@ func (ca *CallAggregator) processRTPPacketInternal(packet *data.CapturedPacket, 
 		logger.Debug("RTP packet without CallID, skipping quality tracking",
 			"ssrc", rtp.Ssrc,
 			"hunter", hunterID)
-		return
+		return true
 	}
 
 	callID := sip.CallId
 
 	ca.mu.Lock()
 	defer ca.mu.Unlock()
-	if packet.OfflineProvenance != nil && !ca.fileClockCurrentLocked(analysisScope, expectedClock) {
+	if (packet.OfflineProvenance != nil || len(expectedClock) == 1 && expectedClock[0] != nil) && !ca.fileClockCurrentLocked(analysisScope, expectedClock) {
 		logger.Warn("Rejected file RTP packet after analysis scope retirement")
-		return
+		return false
 	}
-	ca.callsDirty = true // Invalidate cache on potential mutation
 
 	// Find or create the associated call
 	call, exists := ca.calls[callID]
+	if exists && len(expectedClock) == 1 && call.analysisClock != expectedClock[0] {
+		return false
+	}
+	ca.callsDirty = true // Invalidate cache on admitted mutation
 	if !exists {
 		// Determine if this is an RTP-only call (synthetic CallID)
 		isRTPOnly := strings.HasPrefix(callID, "rtp-")
@@ -1328,14 +1430,15 @@ func (ca *CallAggregator) processRTPPacketInternal(packet *data.CapturedPacket, 
 
 		// Create a minimal call entry from RTP
 		call = &AggregatedCall{
-			CallID:         callID,
-			analysisClock:  ca.analysisClocks[analysisScope],
-			State:          callState,
-			From:           from,
-			To:             to,
-			StartTime:      timestamp,
-			LastPacketTime: timestamp,
-			Hunters:        []string{hunterID},
+			CallID:             callID,
+			analysisClock:      ca.analysisClocks[analysisScope],
+			unclockedRetention: ca.analysisClocks[analysisScope] != nil && !ca.analysisClocks[analysisScope].Known(),
+			State:              callState,
+			From:               from,
+			To:                 to,
+			StartTime:          timestamp,
+			LastPacketTime:     timestamp,
+			Hunters:            []string{hunterID},
 			// Note: RTPStats is intentionally not initialized here - will be done below
 		}
 
@@ -1537,6 +1640,7 @@ func (ca *CallAggregator) processRTPPacketInternal(packet *data.CapturedPacket, 
 	stats.MOS = calculateMOS(stats.PacketLoss, stats.Jitter)
 
 	call.PacketCount++
+	return true
 }
 
 // GetCalls returns all tracked calls sorted by StartTime (chronological order).
@@ -2066,6 +2170,9 @@ func (ca *CallAggregator) ClearSMS() {
 func (ca *CallAggregator) ExpireSMSDomain(domain string, now time.Time) {
 	ca.mu.Lock()
 	defer ca.mu.Unlock()
+	ca.expireSMSDomainLocked(domain, now)
+}
+func (ca *CallAggregator) expireSMSDomainLocked(domain string, now time.Time) {
 	for _, message := range ca.smsAssembler.ExpireDomain(domain, now) {
 		for _, call := range ca.calls {
 			call.SMS = types.UpdateSMSAssembly(call.SMS, message)

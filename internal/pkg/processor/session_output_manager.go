@@ -197,7 +197,7 @@ func (m *SessionOutputManager) FinishCaptureScope(scope string) error {
 			var key string
 			writer.mu.RLock()
 			for candidate := range writer.writers {
-				if got, _, ok := splitScopedCallKey(candidate); ok && got == scope {
+				if got, _, ok := splitScopedCallKey(candidate); ok && callScopeBelongsTo(got, scope) {
 					key = candidate
 					break
 				}

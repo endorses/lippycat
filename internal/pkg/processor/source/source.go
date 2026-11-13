@@ -58,6 +58,9 @@ type DNSProcessor interface {
 
 // PacketBatch contains a normalized batch of packets from a source.
 type PacketBatch struct {
+	// CallAnalysisOwner is installed only during a joined processor-owned file
+	// capture attempt. It is never decoded from or projected onto a transport.
+	CallAnalysisOwner string
 	// OfflineProvenanceVersion selects a local processing projection only. It
 	// neither authorizes file facts nor negotiates an external wire profile.
 	OfflineProvenanceVersion uint32

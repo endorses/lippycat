@@ -125,6 +125,27 @@ func (p *Processor) preparePreparedProtocolEvents(batch *source.PacketBatch, pac
 	return p.prepareEventTimelineLocked(prepared)
 }
 
+// checkPreparedProtocolEvents checks constructor compatibility without claiming
+// a timeline. Processing must still prepare the runtime before packet output.
+func (p *Processor) checkPreparedProtocolEvents(batch *source.PacketBatch, packets []*data.CapturedPacket) error {
+	p.eventAnalysisMu.RLock()
+	defer p.eventAnalysisMu.RUnlock()
+	if p.eventRuntime == nil || !p.wantsEventAnalysisLocked() {
+		return nil
+	}
+	prepared, err := preparePacketEvents(batch, packets)
+	if err != nil {
+		return err
+	}
+	var infos []capture.PacketInfo
+	for _, input := range prepared {
+		if input.file {
+			infos = append(infos, input.info)
+		}
+	}
+	return p.eventRuntime.CheckPreparedPackets(infos)
+}
+
 func (p *Processor) prepareEventTimelineLocked(prepared []preparedPacketEvent) error {
 	var infos []capture.PacketInfo
 	for _, input := range prepared {

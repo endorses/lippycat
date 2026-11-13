@@ -161,8 +161,7 @@ func (p *Processor) normalizeRADIUSBatch(batch *source.PacketBatch, packets []*d
 			continuity = isolation
 		}
 		scope := batch.Envelopes[i].Source.ObservationScope
-		encode := func(value string) string { return base64.RawURLEncoding.EncodeToString([]byte(value)) }
-		files[i].ownerKey = "radius-file/" + encode(continuity) + "/" + encode(scope.NodeID()) + "/" + encode(scope.ProducerSessionID()) + "/" + encode(scope.CaptureEpoch())
+		files[i].ownerKey = radiusFileOwnerKey(continuity, scope.NodeID(), scope.ProducerSessionID(), scope.CaptureEpoch())
 	}
 
 	p.radiusMu.Lock()
@@ -262,4 +261,11 @@ func radiusFileProvenanceEqual(original *offline.PacketProvenance, value offline
 		return original.ViewRecipe == nil && value.ViewRecipe == nil
 	}
 	return original.ViewRecipe.Version == value.ViewRecipe.Version && slices.Equal(original.ViewRecipe.Steps, value.ViewRecipe.Steps)
+}
+
+// radiusFileOwnerKey preserves the joined capture's clock identity independently
+// of each file namespace. Components use the existing delimiter-safe encoding.
+func radiusFileOwnerKey(continuity, node, session, physicalEpoch string) string {
+	encode := func(value string) string { return base64.RawURLEncoding.EncodeToString([]byte(value)) }
+	return "radius-file/" + encode(continuity) + "/" + encode(node) + "/" + encode(session) + "/" + encode(physicalEpoch)
 }

@@ -1635,7 +1635,13 @@ func (p *Processor) SubscribeCorrelatedCalls(req *data.SubscribeRequest, stream 
 		<-stream.Context().Done()
 		return nil
 	}
+	p.callCompositionMu.Lock()
+	if p.preparedCallScopes.Load() {
+		p.callCompositionMu.Unlock()
+		return status.Error(codes.FailedPrecondition, "prepared file call status has no negotiated external profile")
+	}
 	p.correlatedCallSubscribers.Add(1)
+	p.callCompositionMu.Unlock()
 	defer p.correlatedCallSubscribers.Add(-1)
 	clientID := req.ClientId
 	if clientID == "" {

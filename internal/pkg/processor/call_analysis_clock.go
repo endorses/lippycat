@@ -20,6 +20,9 @@ func (p *Processor) replayCallObservation(batch *source.PacketBatch, index int) 
 		return "", time.Time{}, false
 	}
 	observation := batch.Envelopes[index].Source
+	if batch.CallAnalysisOwner != "" && observation.PacketProvenance == nil {
+		return "", time.Time{}, false
+	}
 	return scope, observation.ObservationTime, observation.ObservationTimeKnown
 }
 

@@ -515,9 +515,7 @@ func (p *Processor) registerGRPCServices(registrar grpc.ServiceRegistrar) {
 // Safe to call multiple times — only the first call performs cleanup.
 func (p *Processor) Shutdown() error {
 	p.shutdownOnce.Do(func() {
-		p.radiusMu.Lock()
-		p.radiusCapture.Close()
-		p.radiusMu.Unlock()
+		p.sealPreparedCallAdmission()
 		logger.Info("Shutting down processor")
 
 		if p.cancel != nil {
@@ -552,6 +550,10 @@ func (p *Processor) Shutdown() error {
 		// Once this returns there is no producer that can call processBatch.
 		p.wg.Wait()
 		p.shutdownErr = errors.Join(p.shutdownErr, p.closePacketCustody())
+		p.abandonPreparedCalls()
+		p.radiusMu.Lock()
+		p.radiusCapture.Close()
+		p.radiusMu.Unlock()
 		p.shutdownErr = errors.Join(p.shutdownErr, p.closeMediaControl())
 		if p.learnedControl != nil {
 			p.shutdownErr = errors.Join(p.shutdownErr, p.learnedControl.store.Close())

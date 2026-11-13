@@ -3,6 +3,9 @@
 package processor
 
 import (
+	"fmt"
+	"strings"
+
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/callregistry"
 	"github.com/endorses/lippycat/internal/pkg/processor/source"
@@ -14,6 +17,12 @@ import (
 // keys in that composition, including live inputs, so raw Call-IDs cannot forge
 // another capture's internal identity. Public packets retain their wire IDs.
 func (p *Processor) rawCallScope(batch *source.PacketBatch) string {
+	if batch.CallAnalysisOwner != "" {
+		return batch.CallAnalysisOwner
+	}
+	if p.preparedCallScopes.Load() {
+		return "live"
+	}
 	local, ok := p.packetSource.(*source.LocalSource)
 	if !ok || !local.HasRepeatedOfflinePasses() {
 		return ""
@@ -22,6 +31,41 @@ func (p *Processor) rawCallScope(batch *source.PacketBatch) string {
 		return "replay/" + batch.CaptureEpoch
 	}
 	return "live"
+}
+
+func (p *Processor) callPacketScope(batch *source.PacketBatch, index int) (string, string, error) {
+	parent := p.rawCallScope(batch)
+	if batch.CallAnalysisOwner != "" {
+		if batch.Envelopes[index].Source.PacketProvenance == nil {
+			return "live", "", nil
+		}
+		child, err := fileCallScope(parent, batch.Envelopes[index].Source.ObservationScope)
+		return child, parent, err
+	}
+	if strings.HasPrefix(parent, "replay/") {
+		return parent, parent, nil
+	}
+	return parent, "", nil
+}
+
+func (p *Processor) prepareCallPacketScopes(batch *source.PacketBatch) ([]string, []string, error) {
+	namespaces, owners := make([]string, len(batch.Envelopes)), make([]string, len(batch.Envelopes))
+	for i := range batch.Envelopes {
+		var err error
+		namespaces[i], owners[i], err = p.callPacketScope(batch, i)
+		if err != nil {
+			return nil, nil, fmt.Errorf("file call namespace %d: %w", i, err)
+		}
+		if owners[i] != "" {
+			if p.callAggregator != nil && !p.callAggregator.BeginCaptureAnalysis(owners[i]) {
+				return nil, nil, fmt.Errorf("file call clock %d has no capacity", i)
+			}
+			if p.callCorrelator != nil {
+				p.callCorrelator.BeginCaptureAnalysis(owners[i])
+			}
+		}
+	}
+	return namespaces, owners, nil
 }
 
 func scopedCallPacket(packet *data.CapturedPacket, scope string) *data.CapturedPacket {

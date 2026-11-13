@@ -53,7 +53,12 @@ func (p *Processor) processBatchLIPacket(batch *source.PacketBatch, index int, p
 	display.CaptureScope = p.rawCallScope(batch)
 	if pkt.Metadata != nil && pkt.Metadata.Sip != nil && pkt.Metadata.Sip.CallId != "" {
 		display.CaptureCallKey = pkt.Metadata.Sip.CallId
-		if scope := p.rawCallScope(batch); scope != "" {
+		scope, _, err := p.callPacketScope(batch, index)
+		if err != nil {
+			logger.Warn("LI packet call namespace rejected", "error", err)
+			return
+		}
+		if scope != "" {
 			display.CaptureCallKey = scopedCallKey(scope, pkt.Metadata.Sip.CallId)
 		}
 	}

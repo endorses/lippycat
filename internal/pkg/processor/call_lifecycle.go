@@ -42,7 +42,7 @@ func (r *CallLifecycleRegistry) FinalizeCaptureScope(scope string) error {
 		id := ""
 		var generation uint64
 		for key, call := range r.active {
-			if candidate, _, ok := splitScopedCallKey(key); ok && candidate == scope {
+			if candidate, _, ok := splitScopedCallKey(key); ok && callScopeBelongsTo(candidate, scope) {
 				id, generation = key, call.generation
 				break
 			}
@@ -78,7 +78,7 @@ func (r *CallLifecycleRegistry) RequireCaptureScopeFinalizersJoined(scope string
 		return fmt.Errorf("capture scope finalization failed: %w", err)
 	}
 	for key := range r.finalizing {
-		if got, _, ok := splitScopedCallKey(key); ok && got == scope {
+		if got, _, ok := splitScopedCallKey(key); ok && callScopeBelongsTo(got, scope) {
 			return fmt.Errorf("%w: %q", ErrCaptureScopeUnsettled, scope)
 		}
 	}

@@ -24,9 +24,10 @@ type timelineKey struct {
 	replay bool
 }
 type scopedTimeline struct {
-	key   timelineKey
-	clock *observationclock.Clock
-	refs  uint64
+	key       timelineKey
+	clock     *observationclock.Clock
+	refs      uint64
+	unclocked bool
 }
 type domainKey struct {
 	namespace string
@@ -91,6 +92,13 @@ func (s *ScopedSet) Limits() Limits { return s.limits }
 // Detect preserves the timeline's high-water across namespaces and transport
 // replacements. Callers supply native per-record admission time when available.
 func (s *ScopedSet) Detect(namespace, timeline string, replay bool, at time.Time, packet gopacket.Packet) (*signatures.DetectionResult, error) {
+	return s.DetectObserved(namespace, timeline, replay, at, true, packet)
+}
+
+// DetectObserved keeps unavailable observation progress separate from the
+// packet's effective capture time. A false known flag preserves the existing
+// replay high-water and never seeds a new timeline from a placeholder.
+func (s *ScopedSet) DetectObserved(namespace, timeline string, replay bool, at time.Time, known bool, packet gopacket.Packet) (*signatures.DetectionResult, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
@@ -106,7 +114,25 @@ func (s *ScopedSet) Detect(namespace, timeline string, replay bool, at time.Time
 		t = &scopedTimeline{key: tk, clock: clock}
 		s.timelines[tk] = t
 	}
-	t.clock.Advance(at)
+	if known {
+		// Every namespace on this timeline may retain unclocked classifications.
+		// Clear them together before introducing the first real capture timestamp.
+		if t.unclocked {
+			for _, domain := range s.domains {
+				if domain.key.timeline == t {
+					domain.detector.clearUnclockedAnalysis()
+					s.removeIfEmpty(domain)
+				}
+			}
+			t.unclocked = false
+			// Removing every empty child may retire the descriptor. Keep the same
+			// just-established timeline while admitting the current observation.
+			s.timelines[tk] = t
+		}
+		t.clock.Advance(at)
+	} else if replay && !t.clock.Known() {
+		t.unclocked = true
+	}
 	key := domainKey{namespace, t}
 	d := s.domains[key]
 	if d == nil {
@@ -135,8 +161,7 @@ func (s *ScopedSet) Detect(namespace, timeline string, replay bool, at time.Time
 	s.current = d
 	defer func() { s.current = nil; s.removeIfEmpty(d) }()
 	before := d.detector.Telemetry()
-	d.detector.AdvanceObservation(at)
-	result := d.detector.Detect(packet)
+	result := d.detector.DetectObserved(at, known, packet)
 	s.observeSamples(before, d.detector.Telemetry())
 	return result, nil
 }

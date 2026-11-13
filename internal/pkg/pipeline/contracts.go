@@ -39,15 +39,19 @@ type SourceProvenance struct {
 	ObservationDomainKnown bool
 	// CapturePolicyGeneration is a local producer capability, never serialized.
 	CapturePolicyGeneration uint64
-	PacketProvenance        *offline.PacketProvenance
-	ArgumentIndex           uint32
-	LogicalSequence         uint64
-	Kind                    SourceKind
-	NodeID                  string
-	ProducerSessionID       string
-	CaptureEpoch            string
-	InterfaceName           string
-	InputFile               string
+	// OfflineRepresentation retains the checked file sidecar representation.
+	// Zero means unavailable for native owners; explicit adapters accept only
+	// original (1) or derived representative (2). It supplies no authority.
+	OfflineRepresentation uint32
+	PacketProvenance      *offline.PacketProvenance
+	ArgumentIndex         uint32
+	LogicalSequence       uint64
+	Kind                  SourceKind
+	NodeID                string
+	ProducerSessionID     string
+	CaptureEpoch          string
+	InterfaceName         string
+	InputFile             string
 	// InterfaceIndex is scoped to this source: a backend interface index for
 	// live capture, or an input-file interface ID for PCAP replay.
 	InterfaceIndex uint32

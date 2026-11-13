@@ -49,7 +49,8 @@ func (r *Runtime) EOFDomain(domain clockdomain.Domain) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.closed {
+	if r.closed || (domain == clockdomain.Replay && r.preparedReplayOwner != (preparedReplayOwner{})) {
+		// Unscoped native EOF cannot finalize an owned prepared timeline.
 		return
 	}
 	restore := r.selectDomain(domain)

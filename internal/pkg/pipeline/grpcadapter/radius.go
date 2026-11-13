@@ -141,3 +141,29 @@ func RADIUSFromProto(p *data.CapturedPacket) (*radius.Observation, error) {
 	}
 	return o, nil
 }
+
+// RADIUSWireTimes checks whether exact native observation times can be represented
+// by the legacy signed-nanosecond RADIUS annotation. Callers must independently
+// validate the observation's structure and captured bytes before using this check
+// to omit a local-only annotation. It supplies no capture or task authority.
+func RADIUSWireTimes(observation *radius.Observation, missing bool) error {
+	if observation == nil {
+		return fmt.Errorf("missing RADIUS observation")
+	}
+	if missing {
+		return fmt.Errorf("original file RADIUS timestamp is unavailable")
+	}
+	represented := func(at time.Time) bool {
+		ns := packetwire.OfflineLegacyTimestamp(at)
+		return ns != 0 && time.Unix(0, ns).Equal(at)
+	}
+	if !represented(observation.Capture.Timestamp) {
+		return fmt.Errorf("RADIUS capture timestamp is not representable")
+	}
+	if observation.Association.Status == radius.AssociationRequest || observation.Association.Status == radius.AssociationUnique {
+		if !represented(observation.Association.RequestFirstSeen) {
+			return fmt.Errorf("RADIUS request timestamp is not representable")
+		}
+	}
+	return nil
+}

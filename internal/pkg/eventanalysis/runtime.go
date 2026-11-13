@@ -129,6 +129,8 @@ type runtimeClock struct {
 }
 
 type Runtime struct {
+	preparedReplayOwner preparedReplayOwner
+	nativeReplaySeen    bool
 	runtimeClock
 	clocks               [clockdomain.Count]runtimeClock
 	domain               clockdomain.Domain
@@ -404,6 +406,10 @@ func (r *Runtime) observeCapturedBatch(source Source, packets []*data.CapturedPa
 func (r *Runtime) ObservePacket(source Source, info capture.PacketInfo) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	return r.observePacketLocked(source, info, false)
+}
+
+func (r *Runtime) observePacketLocked(source Source, info capture.PacketInfo, prepared bool) error {
 	if r.closed {
 		return fmt.Errorf("event analysis runtime is closed")
 	}
@@ -430,7 +436,13 @@ func (r *Runtime) ObservePacket(source Source, info capture.PacketInfo) error {
 			source.ObservationScope = capture.PacketObservationScope(info.Packet)
 		}
 	}
-	restore := r.selectDomain(infoDomain(source, info))
+	domain := infoDomain(source, info)
+	if domain == clockdomain.Replay && !prepared {
+		if err := r.admitNativeReplay(); err != nil {
+			return err
+		}
+	}
+	restore := r.selectDomain(domain)
 	defer restore()
 	packet := info.Packet
 	var meta *data.PacketMetadata
@@ -1003,6 +1015,8 @@ func (r *Runtime) advanceWatermark(at time.Time) {
 }
 
 func (r *Runtime) resetClocks() {
+	r.preparedReplayOwner = preparedReplayOwner{}
+	r.nativeReplaySeen = false
 	r.clocks = [clockdomain.Count]runtimeClock{}
 	r.runtimeClock = runtimeClock{}
 }
@@ -1084,6 +1098,10 @@ func (r *Runtime) ExpireDomain(now time.Time, domain clockdomain.Domain) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	// Unscoped native progress cannot advance an explicitly owned prepared timeline.
+	if domain == clockdomain.Replay && r.admitNativeReplay() != nil {
+		return
+	}
 	restore := r.selectDomain(domain)
 	defer restore()
 	if !r.closed {
@@ -1100,15 +1118,23 @@ func (r *Runtime) EOF() {
 		return
 	}
 	for domain := clockdomain.Live; domain < clockdomain.Count; domain++ {
+		if domain == clockdomain.Replay && r.preparedReplayOwner != (preparedReplayOwner{}) {
+			continue
+		}
 		restore := r.selectDomain(domain)
 		r.eofSelectedDomain(false)
 		restore()
 	}
-	r.httpRequireSYN, r.dnsRequireSYN, r.reassemblyRequireSYN = false, false, false
+	if r.preparedReplayOwner == (preparedReplayOwner{}) {
+		r.httpRequireSYN, r.dnsRequireSYN, r.reassemblyRequireSYN = false, false, false
+	}
 }
 func (r *Runtime) Reset() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.preparedReplayOwner != (preparedReplayOwner{}) {
+		return fmt.Errorf("prepared replay ownership requires runtime close before reset")
+	}
 	if r.closed {
 		return fmt.Errorf("event analysis runtime is closed")
 	}

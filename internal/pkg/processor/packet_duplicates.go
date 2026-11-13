@@ -98,18 +98,30 @@ func (selected selectedConsumerPackets) finish(accepted bool) {
 	}
 }
 
-func (p *Processor) queueUnifiedPCAPPackets(batch *source.PacketBatch, packets []*data.CapturedPacket) {
+func (p *Processor) queueUnifiedPCAPPackets(batch *source.PacketBatch, packets []*data.CapturedPacket) bool {
 	if p.packetDuplicates == nil {
-		p.pcapWriter.QueuePackets(packets)
-		return
+		return p.pcapWriter.QueuePackets(packets)
 	}
 	selected := p.selectPacketConsumer(batch, packets, "pcap/unified")
 	if len(selected.packets) > 0 {
-		selected.finish(p.pcapWriter.QueuePackets(selected.packets))
+		accepted := p.pcapWriter.QueuePackets(selected.packets)
+		selected.finish(accepted)
+		return accepted
 	}
+	return true
 }
 
 func (p *Processor) emitConsumerProtocolEvents(batch *source.PacketBatch, packets []*data.CapturedPacket) {
+	if batch != nil && batch.OfflineProvenanceVersion != 0 {
+		if err := p.emitPreparedProtocolEvents(batch, packets); err != nil {
+			logger.Warn("Failed to analyze prepared protocol events", "source_id", batch.SourceID, "error", err)
+		}
+		return
+	}
+	if err := packetwire.RejectOfflineProvenanceBatch(&data.PacketBatch{Packets: packets}); err != nil {
+		logger.Warn("Refused unprepared protocol event facts", "error", err)
+		return
+	}
 	if p.packetDuplicates == nil {
 		p.emitProtocolEventsWithScope(batch.SourceID, batch.CaptureEpoch, packets)
 		return

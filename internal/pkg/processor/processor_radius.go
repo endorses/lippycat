@@ -225,7 +225,7 @@ func (p *Processor) normalizeRADIUSBatch(batch *source.PacketBatch, packets []*d
 		envelope.RADIUSValidationError = nil
 		// Original missing-time availability stays on provenance; association was
 		// unclocked and cannot seed or inherit request evidence.
-		if err := radiusFileWireTimes(observation, input.provenance.Packet.Context.TimestampMissing); err != nil {
+		if err := grpcadapter.RADIUSWireTimes(observation, input.provenance.Packet.Context.TimestampMissing); err != nil {
 			envelope.RADIUSValidationError = err
 			logger.Warn("File RADIUS observation has no supported signed wire timestamp", "source_id", batch.SourceID, "error", err)
 		} else {
@@ -241,25 +241,6 @@ func (p *Processor) normalizeRADIUSBatch(batch *source.PacketBatch, packets []*d
 		packet.Metadata.Transport = "udp"
 		packet.Metadata.Sip, packet.Metadata.Rtp = nil, nil
 		packet.Metadata.Dns, packet.Metadata.Email, packet.Metadata.Tls, packet.Metadata.Http = nil, nil, nil, nil
-	}
-	return nil
-}
-
-func radiusFileWireTimes(observation *radius.Observation, missing bool) error {
-	if missing {
-		return errors.New("original file RADIUS timestamp is unavailable")
-	}
-	represented := func(at time.Time) bool {
-		ns := packetwire.OfflineLegacyTimestamp(at)
-		return ns != 0 && time.Unix(0, ns).Equal(at)
-	}
-	if !represented(observation.Capture.Timestamp) {
-		return errors.New("file RADIUS capture timestamp is not representable")
-	}
-	if observation.Association.Status == radius.AssociationRequest || observation.Association.Status == radius.AssociationUnique {
-		if !represented(observation.Association.RequestFirstSeen) {
-			return errors.New("file RADIUS request timestamp is not representable")
-		}
 	}
 	return nil
 }

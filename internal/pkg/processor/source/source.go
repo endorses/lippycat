@@ -16,6 +16,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/callregistry"
 	"github.com/endorses/lippycat/internal/pkg/counterutil"
 	"github.com/endorses/lippycat/internal/pkg/mediaadmission"
+	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
 	"github.com/endorses/lippycat/internal/pkg/sysmetrics"
@@ -57,6 +58,9 @@ type DNSProcessor interface {
 
 // PacketBatch contains a normalized batch of packets from a source.
 type PacketBatch struct {
+	// OfflineProvenanceVersion selects a local processing projection only. It
+	// neither authorizes file facts nor negotiates an external wire profile.
+	OfflineProvenanceVersion uint32
 	// ReplayPass is local finite-pass identity, never a remote or wire claim.
 	// Zero denotes live/remote input; finite passes are one-based.
 	ReplayPass uint32
@@ -452,6 +456,7 @@ func FromProtoBatchWithOfflineProvenanceE(pb *data.PacketBatch) (*PacketBatch, e
 	if err != nil || batch == nil {
 		return batch, err
 	}
+	batch.OfflineProvenanceVersion = packetwire.OfflineProvenanceVersion
 	for _, envelope := range batch.Envelopes {
 		if envelope.Source.PacketProvenance != nil {
 			batch.HistoricalReplay = true
@@ -496,6 +501,29 @@ func (b *PacketBatch) ToProtoBatchE() (*data.PacketBatch, error) {
 	if b == nil {
 		return nil, nil
 	}
+	if b.OfflineProvenanceVersion != 0 {
+		return nil, fmt.Errorf("encode external packet batch profile %d: %w", b.OfflineProvenanceVersion, packetwire.ErrOfflineProvenanceUnsupported)
+	}
+	return b.toProtoBatchE(grpcadapter.ToPacketBatch)
+}
+
+// ToProcessingProtoBatchE projects immutable source envelopes for local processor
+// consumers using the explicitly selected profile. It does not enable transport.
+func (b *PacketBatch) ToProcessingProtoBatchE() (*data.PacketBatch, error) {
+	if b == nil {
+		return nil, nil
+	}
+	switch b.OfflineProvenanceVersion {
+	case 0:
+		return b.toProtoBatchE(grpcadapter.ToPacketBatch)
+	case packetwire.OfflineProvenanceVersion:
+		return b.toProtoBatchE(grpcadapter.ToPacketBatchWithOfflineProvenance)
+	default:
+		return nil, fmt.Errorf("processing packet batch profile %d: %w", b.OfflineProvenanceVersion, packetwire.ErrOfflineProvenanceUnsupported)
+	}
+}
+
+func (b *PacketBatch) toProtoBatchE(encode func(*pipeline.PacketBatch) (*data.PacketBatch, error)) (*data.PacketBatch, error) {
 	normalized := &pipeline.PacketBatch{
 		SignedCapturePolicy: append([]byte(nil), b.SignedCapturePolicy...),
 		Source:              pipeline.SourceProvenance{NodeID: b.SourceID, ProducerSessionID: b.ProducerSessionID, CaptureEpoch: b.CaptureEpoch}, Sequence: b.Sequence,
@@ -505,7 +533,7 @@ func (b *PacketBatch) ToProtoBatchE() (*data.PacketBatch, error) {
 		normalized.HasStats = true
 		normalized.Stats = pipeline.BatchStats{CounterEpoch: b.Stats.CounterEpoch, CountersSaturated: b.Stats.GetCountersSaturated(), CountersSaturatedKnown: b.Stats.CountersSaturated != nil, TotalCaptured: b.Stats.TotalCaptured, FilteredMatched: b.Stats.FilteredMatched, Dropped: b.Stats.Dropped, BufferUsage: b.Stats.BufferUsage, CaptureBufferRegularDrops: b.Stats.CaptureBufferRegularDrops, CaptureBufferSIPDrops: b.Stats.CaptureBufferSipDrops, CaptureBufferSIPDemotions: b.Stats.CaptureBufferSipDemotions, CaptureQueueRetiredPacketProducts: b.Stats.GetCaptureQueueRetiredPacketProducts(), CaptureQueueRetiredPacketProductsKnown: b.Stats.CaptureQueueRetiredPacketProducts != nil, BatchChannelDrops: b.Stats.BatchChannelDrops, BatchQueueRefusedPacketProducts: b.Stats.GetBatchQueueRefusedPacketProducts(), BatchQueueRefusedPacketProductsKnown: b.Stats.BatchQueueRefusedPacketProducts != nil, RetirementDiscards: b.Stats.GetRetirementDiscards(), RetirementDiscardsKnown: b.Stats.RetirementDiscards != nil, CaptureBufferRegularLen: b.Stats.CaptureBufferRegularLen, CaptureBufferRegularCapacity: b.Stats.CaptureBufferRegularCapacity, CaptureBufferSIPLen: b.Stats.CaptureBufferSipLen, CaptureBufferSIPCapacity: b.Stats.CaptureBufferSipCapacity, CaptureBufferOutputLen: b.Stats.CaptureBufferOutputLen, CaptureBufferOutputCapacity: b.Stats.CaptureBufferOutputCapacity}
 	}
-	pb, err := grpcadapter.ToPacketBatch(normalized)
+	pb, err := encode(normalized)
 	if err != nil {
 		return nil, fmt.Errorf("encode gRPC packet batch: %w", err)
 	}

@@ -18,5 +18,5 @@ func (p *Processor) enrichPacketBatch(batch *source.PacketBatch, packets []*data
 	if legacy == "" {
 		legacy = p.nextEnrichmentOwner()
 	}
-	return p.enricher.EnrichObserved(packets, batch.Envelopes, enrichment.BatchContext{Source: pipeline.SourceProvenance{NodeID: batch.SourceID, ProducerSessionID: batch.ProducerSessionID, CaptureEpoch: batch.CaptureEpoch}, HistoricalReplay: batch.HistoricalReplay, TrustedOrigin: batch.MediaSourceTrusted, LegacyOwner: legacy})
+	return p.enricher.EnrichObserved(packets, batch.Envelopes, enrichment.BatchContext{OfflineProvenanceVersion: batch.OfflineProvenanceVersion, Source: pipeline.SourceProvenance{NodeID: batch.SourceID, ProducerSessionID: batch.ProducerSessionID, CaptureEpoch: batch.CaptureEpoch}, HistoricalReplay: batch.HistoricalReplay, TrustedOrigin: batch.MediaSourceTrusted, LegacyOwner: legacy})
 }

@@ -156,6 +156,14 @@ func sipMetadataForLI(pkt *data.CapturedPacket) *types.VoIPMetadata {
 // processBatch processes a received packet batch using the source.PacketBatch abstraction.
 // This supports both gRPC (distributed) and local (standalone tap) packet sources.
 func (p *Processor) processBatch(batch *source.PacketBatch) {
+	if err := p.processBatchChecked(batch); err != nil {
+		logger.Error("Packet processing attempt failed", "source_id", batch.SourceID, "sequence", batch.Sequence, "error", err)
+	}
+}
+
+// processBatchChecked exposes refusal to durable custody so an accepted record
+// cannot be checkpointed after conversion or consumer preparation failed.
+func (p *Processor) processBatchChecked(batch *source.PacketBatch) error {
 	// Complete local lifecycle transitions after the processing attempt on every
 	// exit path, including normalization/encoding failures.
 	defer batch.ReleaseForwardingPayloads()
@@ -165,13 +173,38 @@ func (p *Processor) processBatch(batch *source.PacketBatch) {
 	hadPackets := len(batch.Envelopes) > 0
 	batch.RunBeforeProcess()
 	if hadPackets && len(batch.Envelopes) == 0 {
-		return
+		return nil
 	}
 	if p.filterProcessingBlocked() {
-		return
+		return errors.New("packet processing is blocked")
+	}
+	// The local profile is explicit. It is not a negotiated capability of packet
+	// subscribers or upstream peers, and must never be stripped for those sinks.
+	if batch.OfflineProvenanceVersion != 0 && (p.hasPacketSubscribers() || p.upstreamManager != nil && !p.upstreamManager.ForwardingEvents()) {
+		return packetwire.ErrOfflineProvenanceUnsupported
+	}
+	var preparedProjection *data.PacketBatch
+	refreshPrepared := false
+	eventAnalysis := p.wantsEventAnalysis()
+	if batch.OfflineProvenanceVersion != 0 {
+		var err error
+		preparedProjection, err = p.prepareProcessingProjection(batch, eventAnalysis)
+		if err != nil {
+			return err
+		}
+		for _, envelope := range batch.Envelopes {
+			refreshPrepared = refreshPrepared || envelope.LearnedCaptureEvidence != nil
+		}
 	}
 
 	p.validateLearnedBatch(batch)
+	if refreshPrepared {
+		var err error
+		preparedProjection, err = p.prepareProcessingProjection(batch, eventAnalysis)
+		if err != nil {
+			return err
+		}
+	}
 
 	sourceID := batch.SourceID
 	packetCount := uint64(len(batch.Envelopes))
@@ -183,22 +216,24 @@ func (p *Processor) processBatch(batch *source.PacketBatch) {
 	p.processMediaControl(batch)
 
 	packetOutput := p.needsPacketOutput()
-	if !packetOutput && !p.wantsEventAnalysis() {
+	if !packetOutput && !eventAnalysis {
 		for index := range batch.Envelopes {
 			p.advanceCallAnalysisObservation(batch, index)
 			p.advanceCallCorrelationObservation(batch, index)
 		}
-		return
+		return nil
 	}
 	nativeInput := nativeEventBatch(batch)
 	var protoBatch *data.PacketBatch
 	var packets []*data.CapturedPacket
 	var err error
 	wireAvailable := true
-	if nativeInput && !packetOutput {
+	if preparedProjection != nil {
+		protoBatch, packets = preparedProjection, preparedProjection.Packets
+	} else if nativeInput && !packetOutput {
 		packets, err = nativeEventCarriers(batch, true)
 	} else {
-		protoBatch, err = batch.ToProtoBatchE()
+		protoBatch, err = batch.ToProcessingProtoBatchE()
 		if err == nil {
 			packets = protoBatch.Packets
 		} else if nativeInput {
@@ -210,7 +245,7 @@ func (p *Processor) processBatch(batch *source.PacketBatch) {
 	}
 	if err != nil {
 		logger.Error("Failed to prepare normalized packet batch", "error", err, "source_id", sourceID, "sequence", batch.Sequence)
-		return
+		return fmt.Errorf("prepare normalized packet batch: %w", err)
 	}
 
 	logger.Debug("Received packet batch",
@@ -218,12 +253,28 @@ func (p *Processor) processBatch(batch *source.PacketBatch) {
 		"sequence", batch.Sequence,
 		"packets", len(packets))
 
-	// Queue packets for async PCAP write if configured
-	if wireAvailable && p.pcapWriter != nil {
-		p.queueUnifiedPCAPPackets(batch, packets)
+	// Enrich packets with protocol detection if enabled
+	if p.enricher != nil {
+		if err := p.enrichPacketBatch(batch, packets); err != nil {
+			logger.Error("Failed to enrich scoped packet batch", "source_id", sourceID, "error", err)
+			return fmt.Errorf("enrich scoped packet batch: %w", err)
+		}
 	}
-
-	// Process TLS session keys from packets (for decryption support)
+	// File call owners require a joined session lifecycle before they can share
+	// the live call registries. Keep unsupported attempts visible and retryable.
+	if packetOutput && batch.OfflineProvenanceVersion != 0 {
+		for _, packet := range packets {
+			if packet.OfflineProvenance != nil && packet.Metadata != nil && (packet.Metadata.Sip != nil || packet.Metadata.Rtp != nil) {
+				return errors.New("file packet call processing requires an owned replay lifecycle")
+			}
+		}
+	}
+	// Preparation must succeed before accepting irreversible packet outputs.
+	if wireAvailable && p.pcapWriter != nil {
+		if accepted := p.queueUnifiedPCAPPackets(batch, packets); !accepted && batch.OfflineProvenanceVersion != 0 {
+			return errors.New("prepared packet batch was refused by unified PCAP output")
+		}
+	}
 	if wireAvailable && p.tlsKeylogWriter != nil {
 		for _, packet := range packets {
 			if packet.TlsKeys != nil {
@@ -232,27 +283,27 @@ func (p *Processor) processBatch(batch *source.PacketBatch) {
 		}
 	}
 
-	// Enrich packets with protocol detection if enabled
-	if p.enricher != nil {
-		if err := p.enrichPacketBatch(batch, packets); err != nil {
-			logger.Error("Failed to enrich scoped packet batch", "source_id", sourceID, "error", err)
-			return
-		}
-	}
-
 	if nativeInput {
 		p.normalizeNativeRADIUS(batch, packets)
 		if err := retainNativeEventAnnotations(batch, packets); err != nil {
 			logger.Error("Failed to retain native analyzer annotations", "source_id", sourceID, "error", err)
-			return
+			return fmt.Errorf("retain native analyzer annotations: %w", err)
 		}
 		p.emitConsumerNativeProtocolEvents(batch)
 	} else {
 		if err := p.normalizeRADIUSBatch(batch, packets); err != nil {
 			logger.Error("Failed to normalize RADIUS capture batch", "source_id", sourceID, "error", err)
-			return
+			return fmt.Errorf("normalize RADIUS capture batch: %w", err)
 		}
-		p.emitConsumerProtocolEvents(batch, packets)
+		if batch.OfflineProvenanceVersion != 0 {
+			if eventAnalysis {
+				if err := p.emitPreparedProtocolEvents(batch, packets); err != nil {
+					return fmt.Errorf("analyze prepared protocol events: %w", err)
+				}
+			}
+		} else {
+			p.emitConsumerProtocolEvents(batch, packets)
+		}
 	}
 	if !packetOutput || !wireAvailable {
 		for index := range batch.Envelopes {
@@ -261,7 +312,7 @@ func (p *Processor) processBatch(batch *source.PacketBatch) {
 		}
 		// Event forwarding and structured logs consume the analysis above. With
 		// no packet output, avoid packet-only aggregation and serialization.
-		return
+		return nil
 	}
 
 	// Aggregate VoIP call state from packet metadata
@@ -442,12 +493,12 @@ func (p *Processor) processBatch(batch *source.PacketBatch) {
 	if forwardPackets || monitorPackets {
 		if err := refreshEnvelopes(batch, packets); err != nil {
 			logger.Error("Failed to retain processed packet metadata", "error", err, "source_id", batch.SourceID, "sequence", batch.Sequence)
-			return
+			return fmt.Errorf("retain processed packet metadata: %w", err)
 		}
 		protoBatch, err = batch.ToProtoBatchE()
 		if err != nil {
 			logger.Error("Failed to encode processed packet batch", "error", err, "source_id", batch.SourceID, "sequence", batch.Sequence)
-			return
+			return fmt.Errorf("encode processed packet batch: %w", err)
 		}
 		if monitorPackets {
 			protoBatch.MonitorEventAnalysis = data.MonitorEventAnalysis_MONITOR_EVENT_ANALYSIS_CLIENT_REQUIRED
@@ -514,7 +565,7 @@ func (p *Processor) processBatch(batch *source.PacketBatch) {
 			}
 		}
 	}
-
+	return nil
 }
 
 // needsPacketProcessing is also used by local capture before protocol parsing.
@@ -550,6 +601,9 @@ func refreshEnvelopes(batch *source.PacketBatch, packets []*data.CapturedPacket)
 		// Analyzer carriers are projections, never authority for native RADIUS or
 		// its independent request timestamp. Re-import only semantic annotations.
 		return retainNativeEventAnnotations(batch, packets)
+	}
+	if batch.OfflineProvenanceVersion != 0 {
+		return refreshPreparedAnnotations(batch, packets)
 	}
 	for i, packet := range packets {
 		current := batch.Envelopes[i]

@@ -38,18 +38,33 @@ func NewEnricher(detector *detector.Detector) *Enricher {
 
 // Enrich performs centralized protocol detection and enriches packet metadata
 func (e *Enricher) Enrich(packets []*data.CapturedPacket) {
+	if err := validateObservedPackets(packets, nil, 0); err != nil {
+		return
+	}
 	_ = e.enrich(packets, nil)
 }
 
 func (e *Enricher) enrich(packets []*data.CapturedPacket, resolve func(int, *data.CapturedPacket, gopacket.Packet) (*signatures.DetectionResult, error)) error {
+	return e.enrichDecoded(packets, resolve, nil)
+}
+func (e *Enricher) enrichDecoded(packets []*data.CapturedPacket, resolve func(int, *data.CapturedPacket, gopacket.Packet) (*signatures.DetectionResult, error), decode func(*data.CapturedPacket) (gopacket.Packet, error)) error {
 	if e.detector == nil && resolve == nil {
 		return nil // No detector configured, skip enrichment
 	}
 
 	for index, pkt := range packets {
 		// Decode packet from raw bytes (safe: link type is small enum from proto, values < 300)
-		goPacket, err := packetwire.AnalysisPacket(pkt)
+		var goPacket gopacket.Packet
+		var err error
+		if decode != nil {
+			goPacket, err = decode(pkt)
+		} else {
+			goPacket, err = packetwire.AnalysisPacket(pkt)
+		}
 		if err != nil {
+			if decode != nil && pkt != nil && pkt.OfflineProvenance != nil {
+				return err
+			}
 			continue
 		}
 

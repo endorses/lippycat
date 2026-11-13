@@ -203,6 +203,10 @@ func capturedPacket(e *pipeline.PacketEnvelope, ownPayload bool) (*data.Captured
 }
 
 func capturedPacketWithTimestamp(e *pipeline.PacketEnvelope, ownPayload bool, timestamp func(time.Time, bool) (int64, error)) (*data.CapturedPacket, error) {
+	return capturedPacketWithTimestampProfile(e, ownPayload, timestamp, false)
+}
+
+func capturedPacketWithTimestampProfile(e *pipeline.PacketEnvelope, ownPayload bool, timestamp func(time.Time, bool) (int64, error), exactOffline bool) (*data.CapturedPacket, error) {
 	if e == nil {
 		return nil, fmt.Errorf("convert packet envelope: nil envelope")
 	}
@@ -251,20 +255,39 @@ func capturedPacketWithTimestamp(e *pipeline.PacketEnvelope, ownPayload bool, ti
 		if !e.RADIUS.Capture.Timestamp.Equal(e.CaptureTime) || e.RADIUS.Capture.LinkType != e.LinkType || e.RADIUS.Capture.CapturedLength != e.CaptureLength || e.RADIUS.Capture.OriginalLength != e.OriginalLength {
 			return nil, fmt.Errorf("RADIUS capture metadata differs from packet envelope")
 		}
-		// Request-first-seen has its own legacy nanosecond axis. A response
-		// captured in range may still refer to a native request outside that range.
-		if e.RADIUS.Association.Status == radius.AssociationRequest || e.RADIUS.Association.Status == radius.AssociationUnique {
-			ns, err := checkedWireTimestamp(e.RADIUS.Association.RequestFirstSeen, false)
-			if err != nil {
-				return nil, fmt.Errorf("encode RADIUS request timestamp: %w", err)
+		omitRADIUS := false
+		if exactOffline {
+			if err := radius.ValidateNativeProvenance(e.RADIUS); err != nil {
+				return nil, fmt.Errorf("encode exact RADIUS provenance: %w", err)
 			}
-			if ns == 0 {
-				return nil, fmt.Errorf("encode RADIUS request timestamp: epoch collides with unavailable wire timestamp")
+			if !bytes.Equal(e.RADIUS.Packet, e.Data) {
+				return nil, fmt.Errorf("RADIUS observation differs from effective packet bytes")
 			}
+			missing := e.Source.PacketProvenance != nil && e.Source.PacketProvenance.Context.TimestampMissing
+			omitRADIUS = RADIUSWireTimes(e.RADIUS, missing) != nil
 		}
-		p.Radius = RADIUSToProto(e.RADIUS)
-		if _, err := RADIUSFromProto(p); err != nil {
-			return nil, fmt.Errorf("encode RADIUS provenance: %w", err)
+		if !omitRADIUS {
+			// Request-first-seen has its own legacy nanosecond axis. A response
+			// captured in range may still refer to a native request outside that range.
+			if e.RADIUS.Association.Status == radius.AssociationRequest || e.RADIUS.Association.Status == radius.AssociationUnique {
+				ns, err := checkedWireTimestamp(e.RADIUS.Association.RequestFirstSeen, false)
+				if err != nil {
+					return nil, fmt.Errorf("encode RADIUS request timestamp: %w", err)
+				}
+				if ns == 0 {
+					return nil, fmt.Errorf("encode RADIUS request timestamp: epoch collides with unavailable wire timestamp")
+				}
+			}
+			p.Radius = RADIUSToProto(e.RADIUS)
+			verification := p
+			if exactOffline {
+				// The annotation describes the effective analysis view. Physical time and
+				// bytes remain on the original record and its checked file sidecar.
+				verification = &data.CapturedPacket{Data: e.Data, TimestampNs: packetwire.OfflineLegacyTimestamp(e.CaptureTime), CaptureLength: uint32(e.CaptureLength), OriginalLength: uint32(e.OriginalLength), LinkType: uint32(e.LinkType), Radius: p.Radius}
+			}
+			if _, err := RADIUSFromProto(verification); err != nil {
+				return nil, fmt.Errorf("encode RADIUS provenance: %w", err)
+			}
 		}
 	}
 	if e.Metadata != nil && allowSemanticMetadata {

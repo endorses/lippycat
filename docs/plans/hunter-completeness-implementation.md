@@ -10834,3 +10834,93 @@ explicit lossless processing projection, annotation-only refresh of file owners,
 prepared-custody decoder selection, isolated call/session retirement and coherent
 peer, relay and subscriber readiness. Native RADIUS wire annotations must use the
 same timestamp representability guard before exact file projection is enabled.
+
+### Lossless internal file processing and prepared custody consumers
+
+An explicit local processing profile now projects mixed file and legacy
+envelopes without removing checked file facts. Batch identity, policy, stats and
+optional counter availability share the existing construction path. The external
+packet encoder refuses the selected profile rather than silently downgrading it;
+no peer, relay or subscriber capability is advertised by this increment.
+
+Original and representative records retain their checked representation on the
+normalized source owner. A time-derived original without a reconstruction recipe
+must remain original: deriving its representation from `Derived` alone changed
+physical PCAP time into effective analysis time. Exact projection now preserves
+that distinction and rejects unknown or contradictory supplied representations.
+Recipe-backed records retain immutable physical bytes and effective analysis
+views independently.
+
+Prepared enrichment validates the complete batch, its canonical decoded scopes,
+exact times, original/effective bytes and recipe agreement before changing
+metadata or detector state. Default enrichment rejects file sidecars. Explicit
+scoped and ordinary detector observations use only supplied retention progress;
+an unavailable high-water cannot be inferred from effective packet time. State
+classified before the first known replay observation is cleared conservatively
+when that observation arrives, including timestamps preceding Go zero. Other
+known timelines and subsequent unavailable-progress records retain their state.
+Live classification retains its existing concurrency behavior.
+
+Annotation refresh decodes the whole batch before publishing any annotation
+change. It preserves exact capture/provenance, physical byte owners and local
+RADIUS observations, including their independent request timestamps and
+validation errors. RADIUS annotations with unavailable or unrepresentable signed
+wire times remain local; malformed provenance, capture metadata or bytes still
+fail. Existing signed filter/evidence fields are preserved. Native normalization
+uses the same representability helper, and recipe-backed RADIUS verification uses
+the effective view while output retains the physical record.
+
+Custody decoding selects only the store's committed durable profile. The real
+pending-record worker can recover that profile after restart and process a file
+record through typed DNS events and physical PCAP output. A checked processing
+result prevents conversion, preparation and selected PCAP admission refusals
+from being checkpointed as processed. Whole-batch facts are checked before early
+processing hooks or the no-output return; lifecycle releases still run on refusal.
+
+Prepared event consumption validates every record before taking duplicate
+ownership. File observations use exact effective views and typed packet events;
+legacy records retain the established consumer. Claims settle only on actual
+runtime acceptance. Missing retention progress is explicitly refused before
+event state changes while packet-only PCAP remains usable without event progress.
+The preparatory event API binds the runtime's existing replay timeline to one
+checked ingress/session/physical-pass owner. It checks the whole batch before
+binding; another owner is refused before pipeline hooks or packet output.
+Files and interfaces within the same pass share that timeline. Native replay,
+unscoped progress/EOF and reset cannot enter or rotate a bound prepared timeline.
+The binding ends with runtime closure; it is not a substitute for independent
+joined event owners for arbitrary capture sessions.
+
+File SIP/RTP call processing and external packet sinks remain
+visibly refused until their lifecycle and readiness paths are complete. Durable
+refusals retain the original pending record.
+
+The broad provenance, clock, offline output and qualification rows remain open.
+Remaining integration includes joined call/session retirement, independent event
+owner lifecycles, complete protocol-owner separation of capture time from
+retention progress, and coordinated peer, relay and subscriber readiness.
+No manual content, dependency, configuration default or unrelated event-schema
+draft changes are part of this increment.
+
+Complete adapter/source, detector/enrichment and event-analysis race suites pass
+three repetitions in ordinary and LI builds. Tests cover actual file sidecars,
+known Go zero and Unix epoch, wide dates, unavailable physical time, unknown
+retention progress, backward observations, original recipe views and mixed
+legacy records. Barrier tests preserve live detector concurrency; shared-clock
+tests clear pre-clock state when another retention user supplies the first known
+observation without resetting that shared clock.
+
+Processor integration exercises real committed-store restart, pending dequeue,
+typed DNS sinks, physical PCAP bytes/time and completion checkpointing. Refused
+call lifecycles, packet subscribers, unknown event progress, unsupported PCAP time,
+malformed facts and unrelated replay owners leave pending custody intact and
+avoid accepted output. Whole-batch and annotation suffix tests reject partial
+state changes. Existing native, duplicate-consumer, idle and custody-observation
+paths remain covered in both ordinary and LI race selections.
+
+Final required `make test`, `make build-matrix` and `make verify-no-li` pass with
+the existing unrelated-schema overlay. Supported ordinary and LI role partitions
+compile, test and vet; CUDA link execution remains unavailable. The final broader
+processor race selection passes three repetitions in ordinary and LI builds
+(2.021 s / 2.024 s). Checklist accounting remains 213 checked and 116 open: this
+increment completes internal prerequisites without claiming the broader offline
+output or coordinated-readiness guarantees.

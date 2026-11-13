@@ -256,3 +256,63 @@ func TestExplicitOfflineEncoderRejectsImmutableOriginalContradictions(t *testing
 		})
 	}
 }
+
+func TestOfflineMixedBatchSelectsPerEnvelopeWithoutRelabeling(t *testing.T) {
+	at := time.Unix(100, 3)
+	original := offlineProvenanceEnvelope(t, at, at, false, true)
+	representative := offlineProvenanceEnvelope(t, at, at, false, true)
+	representative.Original = nil
+	legacy := &pipeline.PacketEnvelope{Data: append([]byte(nil), original.Data...), CaptureTime: at, CaptureLength: len(original.Data), OriginalLength: len(original.Data), LinkType: original.LinkType, Source: pipeline.SourceProvenance{Kind: pipeline.SourceLiveCapture}}
+	batch := &pipeline.PacketBatch{Source: pipeline.SourceProvenance{NodeID: "transport", ProducerSessionID: "session", CaptureEpoch: "transport-epoch"}, Sequence: 11, CreatedAt: at, Packets: []*pipeline.PacketEnvelope{original, legacy, representative}}
+	before := append([]byte(nil), original.Original.Data()...)
+	wire, err := ToPacketBatchWithOfflineProvenance(batch)
+	require.NoError(t, err)
+	require.Len(t, wire.Packets, 3)
+	require.EqualValues(t, packetwire.OfflineOriginal, wire.Packets[0].OfflineProvenance.Representation)
+	require.NotNil(t, wire.Packets[0].PacketViewRecipe)
+	require.Equal(t, original.Original.Data(), wire.Packets[0].Data)
+	require.Nil(t, wire.Packets[1].OfflineProvenance)
+	require.EqualValues(t, packetwire.OfflineDerivedRepresentative, wire.Packets[2].OfflineProvenance.Representation)
+	require.Nil(t, wire.Packets[2].PacketViewRecipe)
+	require.Equal(t, representative.Data, wire.Packets[2].Data)
+	require.Equal(t, before, original.Original.Data())
+	require.Equal(t, pipeline.SourceLiveCapture, legacy.Source.Kind)
+	require.Equal(t, "transport-epoch", wire.CaptureEpoch)
+	require.Equal(t, "physical-file-epoch", wire.Packets[0].OfflineProvenance.CaptureEpoch)
+	require.Equal(t, "physical-file-epoch", wire.Packets[2].OfflineProvenance.CaptureEpoch)
+	// Unknown representations are not silently projected as original or legacy.
+	wire.Packets[2].OfflineProvenance.Representation = 99
+	_, err = FromPacketBatchWithOfflineProvenance(wire)
+	require.Error(t, err)
+}
+
+func TestOfflineOriginalDerivedTimeWithoutRecipeRetainsRepresentation(t *testing.T) {
+	physical, effective := time.Unix(100, 3), time.Unix(200, 4)
+	native := offlineProvenanceEnvelope(t, physical, effective, false, false)
+	native.Original = nil
+	native.Source.PacketProvenance.Derived = true
+	native.Source.OfflineRepresentation = uint32(packetwire.OfflineOriginal)
+	wire, err := ToCapturedPacketWithOfflineProvenance(native)
+	require.NoError(t, err)
+	require.Nil(t, wire.PacketViewRecipe)
+	require.EqualValues(t, packetwire.OfflineOriginal, wire.OfflineProvenance.Representation)
+	decoded, err := FromCapturedPacketWithOfflineProvenance(wire, pipeline.SourceProvenance{Kind: pipeline.SourceGRPC})
+	require.NoError(t, err)
+	require.Nil(t, decoded.Original, "time-only derivation must not invent a byte owner or recipe")
+	require.EqualValues(t, packetwire.OfflineOriginal, decoded.Source.OfflineRepresentation)
+	projected, err := ToCapturedPacketWithOfflineProvenance(decoded)
+	require.NoError(t, err)
+	require.True(t, proto.Equal(wire, projected), "original representation cannot become representative merely because Derived is true")
+	ci, err := packetwire.PacketOutputCaptureInfo(projected)
+	require.NoError(t, err)
+	require.True(t, ci.Timestamp.Equal(physical))
+	at, err := packetwire.PacketAnalysisTime(projected)
+	require.NoError(t, err)
+	require.True(t, at.Equal(effective))
+	decoded.Source.OfflineRepresentation = 99
+	_, err = ToCapturedPacketWithOfflineProvenance(decoded)
+	require.ErrorContains(t, err, "unknown representation")
+	decoded.Source.PacketProvenance = nil
+	_, err = ToPacketBatchWithOfflineProvenance(&pipeline.PacketBatch{Packets: []*pipeline.PacketEnvelope{decoded}})
+	require.Error(t, err, "explicit representation without its facts cannot fall back to legacy")
+}

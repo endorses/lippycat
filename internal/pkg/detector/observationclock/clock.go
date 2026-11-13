@@ -42,6 +42,10 @@ func (c *Clock) ResetReplay() error {
 // Replay is fixed at construction and safe to read without taking the clock lock.
 func (c *Clock) Replay() bool { return c.now == nil }
 
+// Known reports whether any authoritative observation has seeded the clock.
+// Reading availability never samples the live clock or invents replay progress.
+func (c *Clock) Known() bool { c.mu.Lock(); defer c.mu.Unlock(); return c.seen }
+
 func (c *Clock) Now() time.Time {
 	c.mu.Lock()
 	defer c.mu.Unlock()

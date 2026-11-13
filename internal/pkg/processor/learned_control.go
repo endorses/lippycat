@@ -17,6 +17,7 @@ import (
 	core "github.com/endorses/lippycat/internal/pkg/learnedrules"
 	"github.com/endorses/lippycat/internal/pkg/learnedrules/captureadapter"
 	learnedwire "github.com/endorses/lippycat/internal/pkg/learnedrules/wire"
+	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
 	"github.com/endorses/lippycat/internal/pkg/processor/source"
@@ -231,6 +232,9 @@ func (p *Processor) validateLearnedBatch(batch *source.PacketBatch) {
 		var capturedInherited []string
 		if valid {
 			raw, err := grpcadapter.ToCapturedPacket(packet)
+			if batch.OfflineProvenanceVersion == packetwire.OfflineProvenanceVersion && packet.Source.PacketProvenance != nil {
+				raw, err = grpcadapter.ToCapturedPacketWithOfflineProvenance(packet)
+			}
 			if err != nil {
 				valid = false
 			} else if _, err = capturedMediaProofs(raw); err != nil {

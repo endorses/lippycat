@@ -85,6 +85,19 @@ func (p *Processor) initPacketCustody() error {
 	return nil
 }
 
+// decodePending selects only the store's committed durable format, never a
+// capability inferred from packet contents or a new network peer's claims.
+func (runtime *packetCustody) decodePending(batch *data.PacketBatch) (*source.PacketBatch, error) {
+	switch runtime.store.OfflineProvenanceVersion() {
+	case 0:
+		return source.FromProtoBatchE(batch)
+	case packetwire.OfflineProvenanceVersion:
+		return source.FromProtoBatchWithOfflineProvenanceE(batch)
+	default:
+		return nil, packetwire.ErrOfflineProvenanceUnsupported
+	}
+}
+
 func (p *Processor) startPacketCustody(ctx context.Context) {
 	runtime := p.packetCustody
 	if runtime == nil {
@@ -113,7 +126,7 @@ func (p *Processor) startPacketCustody(ctx context.Context) {
 				}
 				if len(pending) > 0 {
 					item := pending[0]
-					batch, err := source.FromProtoBatchE(item.Batch)
+					batch, err := runtime.decodePending(item.Batch)
 					if err != nil {
 						logger.Error("Accepted raw packet conversion failed", "error", err)
 						p.blockFilterProcessing()
@@ -134,7 +147,11 @@ func (p *Processor) startPacketCustody(ctx context.Context) {
 							}
 						}
 					}
-					p.processBatch(batch)
+					if err := p.processBatchChecked(batch); err != nil {
+						logger.Error("Accepted raw packet processing refused", "error", err)
+						p.blockFilterProcessing()
+						return
+					}
 					if p.filterProcessingBlocked() {
 						continue
 					}

@@ -21,6 +21,8 @@ import (
 // Detector is the central protocol detection service
 type Detector struct {
 	shared             *domainBudget
+	observationMu      sync.Mutex
+	unclockedAnalysis  bool
 	clock              *observationclock.Clock
 	sweepMu            sync.Mutex
 	sweepStarted       bool
@@ -98,6 +100,16 @@ func (d *Detector) ObservationClock() *observationclock.Clock { return d.clock }
 // AdvanceObservation advances replay time even for unclassified records. Bounded
 // reclamation supplements inclusive key checks; live owners sample supplied now.
 func (d *Detector) AdvanceObservation(observed time.Time) {
+	if d.clock.Replay() {
+		d.observationMu.Lock()
+		defer d.observationMu.Unlock()
+	}
+	d.advanceObservation(observed)
+}
+func (d *Detector) advanceObservation(observed time.Time) {
+	if d.clock.Replay() {
+		d.clearUnclockedAnalysisLocked()
+	}
 	now := d.clock.Advance(observed)
 	if !d.clock.Replay() {
 		return
@@ -134,7 +146,7 @@ func (d *Detector) observePacket(packet gopacket.Packet) {
 	if packet != nil && packet.Metadata() != nil {
 		observed = packet.Metadata().Timestamp
 	}
-	d.AdvanceObservation(observed)
+	d.advanceObservation(observed)
 }
 
 // Limits returns the detector's immutable effective entry capacities.
@@ -277,7 +289,37 @@ func (d *Detector) GetSignatures() []signatures.Signature {
 
 // Detect performs protocol detection on a packet
 func (d *Detector) Detect(packet gopacket.Packet) *signatures.DetectionResult {
+	if d.clock.Replay() {
+		d.observationMu.Lock()
+		defer d.observationMu.Unlock()
+	}
 	d.observePacket(packet)
+	return d.detect(packet)
+}
+
+// DetectObserved uses supplied progress without deriving it from packet time.
+func (d *Detector) DetectObserved(at time.Time, known bool, packet gopacket.Packet) *signatures.DetectionResult {
+	if d.clock.Replay() {
+		d.observationMu.Lock()
+		defer d.observationMu.Unlock()
+	}
+	if known {
+		d.advanceObservation(at)
+	} else if d.clock.Replay() {
+		if d.clock.Known() {
+			// Another owner may seed this shared clock without entering this detector.
+			// Drop only classifications retained before that progress was available.
+			d.clearUnclockedAnalysisLocked()
+		} else {
+			d.unclockedAnalysis = true
+		}
+	}
+	return d.detect(packet)
+}
+
+// detect uses an already selected observation timeline. Scoped callers must not
+// let a packet's effective timestamp advance an independently supplied clock.
+func (d *Detector) detect(packet gopacket.Packet) *signatures.DetectionResult {
 	if result := detectRADIUS(packet); result != nil {
 		return result
 	}
@@ -376,6 +418,10 @@ func isWellKnownPort(port uint16) bool {
 
 // DetectWithoutCache performs detection without using or updating cache
 func (d *Detector) DetectWithoutCache(packet gopacket.Packet) *signatures.DetectionResult {
+	if d.clock.Replay() {
+		d.observationMu.Lock()
+		defer d.observationMu.Unlock()
+	}
 	d.observePacket(packet)
 	if result := detectRADIUS(packet); result != nil {
 		return result
@@ -402,6 +448,10 @@ func (d *Detector) DetectWithoutCache(packet gopacket.Packet) *signatures.Detect
 
 // buildContext creates a detection context from a packet
 func (d *Detector) BuildContext(packet gopacket.Packet) *signatures.DetectionContext {
+	if d.clock.Replay() {
+		d.observationMu.Lock()
+		defer d.observationMu.Unlock()
+	}
 	d.observePacket(packet)
 	return d.buildContext(packet)
 }
@@ -572,10 +622,41 @@ func (d *Detector) ClearFlows() {
 	d.flows.Clear()
 }
 
+// clearUnclockedAnalysis drops state classified before an observation clock
+// was available. Placeholder Go zero must not become a real retention deadline.
+func (d *Detector) clearUnclockedAnalysis() {
+	if d.clock.Replay() {
+		d.observationMu.Lock()
+		defer d.observationMu.Unlock()
+	}
+	d.clearUnclockedAnalysisLocked()
+}
+func (d *Detector) clearUnclockedAnalysisLocked() {
+	if !d.unclockedAnalysis {
+		return
+	}
+	d.cache.Clear()
+	d.flows.Clear()
+	for _, sig := range d.GetSignatures() {
+		if owner, ok := sig.(interface{ ClearSIPIPPairs() }); ok {
+			owner.ClearSIPIPPairs()
+		}
+	}
+	d.unclockedAnalysis = false
+	d.sweepMu.Lock()
+	d.sweepStarted = false
+	d.nextCacheSweep, d.nextFlowSweep, d.nextSignatureSweep = time.Time{}, time.Time{}, time.Time{}
+	d.sweepMu.Unlock()
+}
+
 // ResetReplayAnalysis starts an explicit pass on a drained, independently owned
 // replay detector. It retains signatures, limits and cumulative telemetry; no
 // live or shared timeline may be rewound through this operation.
 func (d *Detector) ResetReplayAnalysis() error {
+	if d.clock.Replay() {
+		d.observationMu.Lock()
+		defer d.observationMu.Unlock()
+	}
 	if !d.clock.Replay() || d.shared != nil {
 		return errors.New("capture analysis reset requires an independent replay detector")
 	}
@@ -588,6 +669,7 @@ func (d *Detector) ResetReplayAnalysis() error {
 			owner.ClearSIPIPPairs()
 		}
 	}
+	d.unclockedAnalysis = false
 	if err := d.clock.ResetReplay(); err != nil {
 		return err
 	}

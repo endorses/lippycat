@@ -1,7 +1,9 @@
 package enrichment
 
 import (
+	"bytes"
 	"encoding/binary"
+	"fmt"
 	"strconv"
 	"time"
 	"unicode/utf8"
@@ -12,16 +14,20 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/detector/signatures"
 	"github.com/endorses/lippycat/internal/pkg/observationscope"
 	"github.com/endorses/lippycat/internal/pkg/packetview"
+	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
+	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
+	"google.golang.org/protobuf/proto"
 )
 
 type BatchContext struct {
-	Source           pipeline.SourceProvenance
-	HistoricalReplay bool
-	TrustedOrigin    bool
-	LegacyOwner      string
+	OfflineProvenanceVersion uint32
+	Source                   pipeline.SourceProvenance
+	HistoricalReplay         bool
+	TrustedOrigin            bool
+	LegacyOwner              string
 }
 
 func NewOwnedEnricher(owner *detector.ScopedSet) *Enricher { return &Enricher{scoped: owner} }
@@ -34,11 +40,30 @@ func key(parts ...string) string {
 	return string(out)
 }
 func (e *Enricher) EnrichObserved(packets []*data.CapturedPacket, envelopes []*pipeline.PacketEnvelope, context BatchContext) error {
-	if e.scoped == nil {
-		e.Enrich(packets)
-		return nil
+	// Validate the complete batch before metadata or detector caches can change.
+	if err := validateObservedPackets(packets, envelopes, context.OfflineProvenanceVersion); err != nil {
+		return err
 	}
-	return e.enrich(packets, func(index int, pkt *data.CapturedPacket, packet gopacket.Packet) (*signatures.DetectionResult, error) {
+	decode := func(pkt *data.CapturedPacket) (gopacket.Packet, error) {
+		if pkt != nil && pkt.OfflineProvenance != nil {
+			packet, _, err := packetwire.AnalysisPacketWithOfflineProvenance(pkt)
+			return packet, err
+		}
+		return packetwire.AnalysisPacket(pkt)
+	}
+	if e.scoped == nil {
+		if e.detector == nil {
+			return nil
+		}
+		return e.enrichDecoded(packets, func(index int, pkt *data.CapturedPacket, packet gopacket.Packet) (*signatures.DetectionResult, error) {
+			if pkt.OfflineProvenance != nil {
+				source := envelopes[index].Source
+				return e.detector.DetectObserved(source.ObservationTime, source.ObservationTimeKnown, packet), nil
+			}
+			return e.detector.Detect(packet), nil
+		}, decode)
+	}
+	return e.enrichDecoded(packets, func(index int, pkt *data.CapturedPacket, packet gopacket.Packet) (*signatures.DetectionResult, error) {
 		var envelope *pipeline.PacketEnvelope
 		if index < len(envelopes) {
 			envelope = envelopes[index]
@@ -69,8 +94,53 @@ func (e *Enricher) EnrichObserved(packets []*data.CapturedPacket, envelopes []*p
 		}
 		replay := context.HistoricalReplay || source.Kind == pipeline.SourcePCAPReplay || file
 		timeline, namespace := observationNamespace(source, envelope, packet, context)
+		if pkt.OfflineProvenance != nil {
+			return e.scoped.DetectObserved(namespace, timeline, replay, at, source.ObservationTimeKnown, packet)
+		}
 		return e.scoped.Detect(namespace, timeline, replay, at, packet)
-	})
+	}, decode)
+}
+
+func validateObservedPackets(packets []*data.CapturedPacket, envelopes []*pipeline.PacketEnvelope, version uint32) error {
+	if version > packetwire.OfflineProvenanceVersion {
+		return fmt.Errorf("unsupported enrichment offline provenance version %d", version)
+	}
+	for index, pkt := range packets {
+		if version == 0 {
+			if err := packetwire.RejectOfflineProvenancePacket(pkt); err != nil {
+				return fmt.Errorf("enrichment packet %d: %w", index, err)
+			}
+			continue
+		}
+		if err := packetwire.ValidateOfflineProvenanceBatchHeaders(&data.PacketBatch{Packets: []*data.CapturedPacket{pkt}}, version); err != nil {
+			return err
+		}
+		if pkt == nil || pkt.OfflineProvenance == nil {
+			continue
+		}
+		if _, _, err := packetwire.AnalysisPacketWithOfflineProvenance(pkt); err != nil {
+			return fmt.Errorf("enrichment packet %d: %w", index, err)
+		}
+		if index >= len(envelopes) || envelopes[index] == nil {
+			return fmt.Errorf("enrichment packet %d: decoded file envelope required", index)
+		}
+		envelope := envelopes[index]
+		expected, err := grpcadapter.FromCapturedPacketWithOfflineProvenance(pkt, envelope.Source)
+		if err != nil {
+			return fmt.Errorf("enrichment packet %d envelope decode: %w", index, err)
+		}
+		if expected.Source.ObservationScope.LocalKey() != envelope.Source.ObservationScope.LocalKey() {
+			return fmt.Errorf("enrichment packet %d: file scope differs from checked packet", index)
+		}
+		encoded, err := grpcadapter.ToCapturedPacketWithOfflineProvenance(envelope)
+		if err != nil {
+			return fmt.Errorf("enrichment packet %d envelope: %w", index, err)
+		}
+		if !proto.Equal(encoded.OfflineProvenance, pkt.OfflineProvenance) || !proto.Equal(encoded.PacketViewRecipe, pkt.PacketViewRecipe) || !bytes.Equal(encoded.Data, pkt.Data) || encoded.TimestampNs != pkt.TimestampNs || encoded.LinkType != pkt.LinkType || encoded.InterfaceIndex != pkt.InterfaceIndex || encoded.CaptureLength != pkt.CaptureLength || encoded.OriginalLength != pkt.OriginalLength {
+			return fmt.Errorf("enrichment packet %d: file envelope differs from checked packet", index)
+		}
+	}
+	return nil
 }
 
 // Explicitly decoded file facts restrict analysis to a replay timeline. They do

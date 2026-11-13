@@ -63,7 +63,13 @@ func (p *Processor) normalizeNativeRADIUS(batch *source.PacketBatch, packets []*
 		envelope.RADIUSValidationError = nil
 		// This annotation is needed only by optional wire packet sinks. Native event
 		// analysis consumes envelope.RADIUS and never derives time from this value.
-		packet.Radius = grpcadapter.RADIUSToProto(observation)
+		missing := envelope.Source.PacketProvenance != nil && envelope.Source.PacketProvenance.Context.TimestampMissing
+		if err := grpcadapter.RADIUSWireTimes(observation, missing); err != nil {
+			envelope.RADIUSValidationError = err
+			packet.Radius = nil
+		} else {
+			packet.Radius = grpcadapter.RADIUSToProto(observation)
+		}
 		if packet.Metadata == nil {
 			packet.Metadata = &data.PacketMetadata{}
 		}

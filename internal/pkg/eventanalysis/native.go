@@ -87,6 +87,11 @@ func (r *Runtime) observeEnvelope(source Source, e *pipeline.PacketEnvelope) err
 	if e.Source.Kind == pipeline.SourcePCAPReplay {
 		domain = clockdomain.Replay
 	}
+	if domain == clockdomain.Replay {
+		if err := r.admitNativeReplay(); err != nil {
+			return err
+		}
+	}
 	restore := r.selectDomain(domain)
 	defer restore()
 	raw, err := grpcadapter.NativeCapturedPacketCarrier(e, r.cfg.DNS == nil)

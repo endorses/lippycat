@@ -36,9 +36,20 @@ func ToCapturedPacketWithOfflineProvenance(envelope *pipeline.PacketEnvelope) (*
 	if !envelope.Source.ObservationScope.Available() && envelope.Source.Kind == pipeline.SourcePCAPReplay {
 		epoch = envelope.Source.CaptureEpoch
 	}
-	representation := packetwire.OfflineOriginal
-	if envelope.Original == nil && provenance.Derived {
-		representation = packetwire.OfflineDerivedRepresentative
+	representation := packetwire.OfflineRepresentation(envelope.Source.OfflineRepresentation)
+	switch representation {
+	case 0:
+		representation = packetwire.OfflineOriginal
+		if envelope.Original == nil && provenance.Derived {
+			representation = packetwire.OfflineDerivedRepresentative
+		}
+	case packetwire.OfflineOriginal:
+	case packetwire.OfflineDerivedRepresentative:
+		if envelope.Original != nil {
+			return nil, fmt.Errorf("encode offline provenance: representative has an original byte owner")
+		}
+	default:
+		return nil, fmt.Errorf("encode offline provenance: unknown representation %d", representation)
 	}
 	value := packetwire.OfflineProvenance{Packet: provenance, CaptureEpoch: epoch, ObservationTime: envelope.Source.ObservationTime, ObservationTimeKnown: envelope.Source.ObservationTimeKnown, Representation: representation}
 	sidecar, err := packetwire.OfflineProvenanceToProto(value)
@@ -47,9 +58,9 @@ func ToCapturedPacketWithOfflineProvenance(envelope *pipeline.PacketEnvelope) (*
 	}
 	// Exact timestamps live in the checked sidecar. In particular, neither a
 	// wide date nor the explicitly available Go zero enters legacy UnixNano.
-	packet, err := capturedPacketWithTimestamp(envelope, true, func(at time.Time, _ bool) (int64, error) {
+	packet, err := capturedPacketWithTimestampProfile(envelope, true, func(at time.Time, _ bool) (int64, error) {
 		return packetwire.OfflineLegacyTimestamp(at), nil
-	})
+	}, true)
 	if err != nil {
 		return nil, err
 	}
@@ -102,6 +113,7 @@ func FromCapturedPacketWithOfflineProvenance(packet *data.CapturedPacket, source
 	}
 	// Local backing locators are never imported as remotely resolvable storage.
 	provenance.Locator, provenance.OriginalLocator = offline.Locator{}, offline.Locator{}
+	envelope.Source.OfflineRepresentation = uint32(value.Representation)
 	envelope.Source.PacketProvenance = &provenance
 	envelope.Source.InputFile, envelope.Source.ArgumentIndex, envelope.Source.LogicalSequence = provenance.SourcePath, provenance.SourceIndex, provenance.LogicalSequence
 	envelope.Source.ObservationScope = scope
@@ -112,10 +124,19 @@ func FromCapturedPacketWithOfflineProvenance(packet *data.CapturedPacket, source
 	return envelope, nil
 }
 
-// ToPacketBatchWithOfflineProvenance requires explicit native provenance for
-// every packet. Batch creation time retains its existing transport-time bounds.
+// ToPacketBatchWithOfflineProvenance encodes supplied file facts exactly and
+// retains legacy encoding for other envelopes. Selection is explicit; source kind
+// and trust never imply support. Batch creation retains transport-time bounds.
 func ToPacketBatchWithOfflineProvenance(batch *pipeline.PacketBatch) (*data.PacketBatch, error) {
-	return toPacketBatch(batch, ToCapturedPacketWithOfflineProvenance)
+	return toPacketBatch(batch, func(envelope *pipeline.PacketEnvelope) (*data.CapturedPacket, error) {
+		if envelope != nil && envelope.Source.PacketProvenance != nil {
+			return ToCapturedPacketWithOfflineProvenance(envelope)
+		}
+		if envelope != nil && envelope.Source.OfflineRepresentation != 0 {
+			return nil, fmt.Errorf("encode offline provenance: representation without file provenance")
+		}
+		return ToCapturedPacket(envelope)
+	})
 }
 
 func FromPacketBatchWithOfflineProvenance(batch *data.PacketBatch) (*pipeline.PacketBatch, error) {

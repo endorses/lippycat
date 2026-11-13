@@ -9,12 +9,28 @@ import (
 
 	"github.com/endorses/lippycat/internal/pkg/capture/admissionintegration"
 	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
+	dnscapture "github.com/endorses/lippycat/internal/pkg/dns"
 	"github.com/endorses/lippycat/internal/pkg/email"
 	"github.com/endorses/lippycat/internal/pkg/hunter"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/mediaadmission"
 	"github.com/endorses/lippycat/internal/pkg/voip"
 )
+
+func hunterDNSProtocolPassFactory(config dnscapture.PacketProcessorConfig) hunter.CaptureProtocolPassFactory {
+	return func(ctx context.Context, h *hunter.Hunter) (hunter.CaptureProtocolPass, error) {
+		pass := config
+		pass.ObservationClock = observationclock.NewLive(nil)
+		if h.IsOfflineCapture() {
+			pass.ObservationClock = observationclock.NewReplay()
+		}
+		processor, err := dnscapture.NewPacketProcessor(ctx, h, pass)
+		if err != nil {
+			return hunter.CaptureProtocolPass{}, err
+		}
+		return hunter.CaptureProtocolPass{Processor: processor, Close: func() error { processor.Close(); return nil }}, nil
+	}
+}
 
 func hunterEmailProtocolPassFactory(config hunterEmailConfig) hunter.CaptureProtocolPassFactory {
 	return func(ctx context.Context, h *hunter.Hunter) (hunter.CaptureProtocolPass, error) {

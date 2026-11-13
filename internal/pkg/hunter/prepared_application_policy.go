@@ -225,6 +225,7 @@ func (p *preparedApplicationPolicy) Commit() error {
 	af.updateSelectionFingerprintsLocked(p.filters)
 	af.updateMailSelectionRulesLocked(p.filters)
 	af.updateHTTPSelectionRulesLocked(p.filters)
+	af.updateDNSSelectionRulesLocked(p.filters)
 	af.policyGeneration++
 	candidate.gpuAccel = nil // ownership transferred; Close only retires old state
 	p.candidate = nil

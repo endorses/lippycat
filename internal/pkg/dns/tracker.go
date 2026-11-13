@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/observationscope"
 	"github.com/endorses/lippycat/internal/pkg/types"
 	"github.com/google/gopacket"
@@ -16,6 +17,8 @@ import (
 // QueryTracker adapts original packet observations to the shared bounded DNS
 // correlator. Capture owners reset or stop it; no background goroutine is owned.
 type QueryTracker struct {
+	packetOwner       *PacketProcessor
+	currentOriginal   *packetOriginal
 	mu                sync.Mutex
 	correlator        *Correlator
 	stopped           bool
@@ -117,7 +120,9 @@ func (qt *QueryTracker) ObservePacket(scope observationscope.Scope, packet gopac
 	}
 	// Preserve observation-driven expiry before temporary key admission, so
 	// expired entries cannot deny the workspace needed for this observation.
-	qt.correlator.Advance(packet.Metadata().Timestamp)
+	if qt.packetOwner == nil {
+		qt.correlator.Advance(packet.Metadata().Timestamp)
+	}
 	workspace := queryNamespaceWorkspace(scope, prefix)
 	if !qt.correlator.reserveFraming(workspace) {
 		qt.correlator.mu.Lock()
@@ -127,7 +132,18 @@ func (qt *QueryTracker) ObservePacket(scope observationscope.Scope, packet gopac
 	}
 	defer qt.correlator.releaseFraming(workspace)
 	namespace := queryNamespace(scope, prefix)
-	result := qt.correlator.Observe(CorrelationInput{Scope: namespace, Transport: transport, Source: netip.AddrPortFrom(source, sourcePort), Destination: netip.AddrPortFrom(destination, destinationPort), Generation: generation, ID: metadata.TransactionID, Opcode: (wire[2] >> 3) & 15, QuestionIdentity: identity, QuestionCount: count, Response: metadata.IsResponse, ObservedAt: packet.Metadata().Timestamp})
+	input := CorrelationInput{Scope: namespace, Transport: transport, Source: netip.AddrPortFrom(source, sourcePort), Destination: netip.AddrPortFrom(destination, destinationPort), Generation: generation, ID: metadata.TransactionID, Opcode: (wire[2] >> 3) & 15, QuestionIdentity: identity, QuestionCount: count, Response: metadata.IsResponse, ObservedAt: packet.Metadata().Timestamp}
+	var result CorrelationResult
+	if qt.packetOwner != nil {
+		input.Scope = string(binary.BigEndian.AppendUint64([]byte(namespace), capture.CapturePolicyGeneration(packet)))
+		input.TimestampKnown = packetPhysicalKnown(qt.packetOwner.currentInfo)
+		if !input.TimestampKnown {
+			input.ObservedAt = time.Time{}
+		}
+		result = qt.correlator.observe(input, false)
+	} else {
+		result = qt.correlator.Observe(input)
+	}
 	if result.Correlated {
 		metadata.CorrelatedQuery = true
 		metadata.QueryResponseTimeMs = result.RTT.Milliseconds()

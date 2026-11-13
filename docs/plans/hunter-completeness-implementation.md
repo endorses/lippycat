@@ -845,6 +845,7 @@ Primary modules: [hunter protocol setup](../../cmd/hunt),
 - [ ] Observe/reconstruct bounded eligible traffic before field-based positive selection. Avoid rejecting split DNS/TLS/HTTP/mail fields before their bytes reach reassembly.
 - [ ] Preserve contributing original packets, direction, observation scope, truncation/conflict status and policy lifetime; select completed messages and inherited responses using explicit evidence.
 - [ ] Unify protocol-port configuration, framing/resource limits and packet/event semantics. Unsupported/encrypted fields remain unavailable and cannot satisfy positive predicates.
+- [x] Install bounded native DNS packet reconstruction before domain selection; preserve exact split/coalesced originals with immutable contributor predicates, conjunctive message owners, common-only attribution and final producer revalidation.
 - [x] Consolidate the legacy DNS tracker with scoped bounded correlation including transport ports, high-water/live clock semantics and framed TCP handling.
 - [x] Preserve capture-lifetime RADIUS typed matching, compound criteria, malformed-input rejection, request/response ambiguity and correlation through transport reconnect.
 
@@ -858,7 +859,7 @@ Primary modules: [hunter protocol setup](../../cmd/hunt),
 - [x] Reject ambiguous Transfer-Encoding/Content-Length, duplicate conflicting lengths and invalid framing; stop the affected direction rather than resynchronize unsafely.
 - [x] Wire remote host/URL matcher branches and canonical host/path/query views; unavailable/unrecognized content must not bypass a configured positive selector.
 - [x] Wire body/header/content limits and keyword selection to the actual retained content with explicit capture enablement.
-- [ ] Complete matched-session TLS-key delivery, authorization and decryption before advertising HTTPS content filtering; otherwise reject that explicit mode. Reliable key side products need their own acknowledged identity/retention path.
+- [x] Complete matched-session TLS-key delivery, authorization and decryption before advertising HTTPS content filtering; otherwise reject that explicit mode. Reliable key side products need their own acknowledged identity/retention path.
 
 ### TLS and ECH
 
@@ -11600,3 +11601,92 @@ schema overlay explicitly selected. CUDA link checks remain skipped because
 there is no configured CUDA toolchain. `make manual-check manual` passes with
 German and Catalan translations and rendered review. No dependencies, public
 event schemas, signed-wire contracts or durable-store formats change.
+
+
+### Native DNS packet reconstruction compatibility decision
+
+Dedicated `hunt dns` packet forwarding now installs the existing native DNS
+framer before positive domain selection. This extends the existing exact-frame
+packet behavior to split and coalesced TCP frames without manufacturing captured
+packets. An indivisible original spanning multiple messages needs surviving
+selection for every owner; independent captured IP or empty-policy permission
+remains original-local. Flat inherited IDs authorize every owner, while local
+grouped evidence retains alternative predicates. Captured predicate lifetimes
+remain subject to acceptance and seal checks; adding a filter cannot select
+historical message bytes. Generic `hunt` packet-local matching is unchanged.
+
+The existing `hunter.dns.buffer_bytes` and `hunter.dns.max_sessions` settings are
+applicable in dedicated packet mode as well as event mode, retaining their
+64 MiB and 100000-session defaults. Packet mode uses one logical allowance for
+retained raw/source descriptors, predicate evidence, native framing/pages and
+query correlation across all capture sources; these are neither heap/RSS claims
+nor performance targets. No wire, signed artifact or durable-store format
+changes. Unsupported older behavior is not reinterpreted as recorded authority.
+
+TCP domain selection requires an observed SYN to establish the native framing
+generation. Midstream input without that proof can qualify only through its
+independent captured IP or empty-policy permission. Replay passes receive fresh
+owners and never use wall-clock ticks to advance retained-state expiry.
+
+### Native DNS packet reconstruction implementation and qualification
+
+Dedicated packet mode now uses the shared native assembler and DNS framer before
+domain selection. Immutable contributor snapshots intersect across a completed
+message. Coalesced originals require every message owner's surviving permission;
+their flat inherited IDs contain only common predicates. Independent packet
+permission remains local to its original. Producer admission and seal revalidate
+captured lifetimes. Equivalent ordinary policy publication preserves incomplete
+messages, while predicate withdrawal/re-addition and strict capture-generation
+changes cannot authorize older bytes. Generic packet-local DNS behavior remains
+unchanged.
+
+An ordered publication frontier preserves original capture order across flows
+and directions. Early independent publication releases raw output custody while
+pending semantic owners retain their conflict evidence. Exact pending
+retransmissions can share surviving owners; released history supplies no domain
+authority. Half-space ambiguity, malformed framing and unresolved owners stop
+the affected reconstruction without manufacturing packets. Physical timestamp
+knownness remains separate from retention time; split frames require timestamp
+proof from every contributor before query/response RTT is available.
+
+One configured byte ledger covers original bytes and provenance, selection
+snapshots/proofs, framing pages and ranges, decoding workspaces, graph edges and
+query correlation. Existing query byte/count subset limits remain enforced
+inside that total. Live expiry uses the owned monotonic clock; replay advances
+from observations and applies its final watermark after accepted frames drain.
+Cancelled finish establishes an immediate ingress fence, and final close still
+joins the native owner before producer storage retires. Tests verify final zero
+claims, shared-limit refusal without sibling eviction, exact expiry boundaries,
+counter saturation and policy refusal without false raw-packet loss.
+
+Completed logical DNS messages retain the configured tunneling analysis, once
+per message, and exact-frame originals retain typed scalar metadata. Split and
+coalesced originals remain flow-only. Successful raw-original admissions update
+matched-packet counters once per original. Actual source-worker and reliable
+spool tests exercise framing, FIFO ordering, metadata preservation, policy
+publication, revocation, cancellation and EOF rather than only provider mocks.
+
+Related ownership checks also close a queued SIP reader barrier reservation on
+conflict while keeping drain joined behind an admitted blocked callback. Native
+SSH pending banner state now rejects inherent TCP serial half-space ambiguity
+before interpretation and releases the affected reservations. Focused ordinary
+and LI races cover both changes.
+
+The HTTPS alternative is verified through explicit rejection: both nonempty
+keylog file and pipe modes fail before debug, file, transport or capture setup.
+Command tests cover flag/environment/YAML precedence, explicit empty overrides,
+redacted errors and unchanged global configuration. This closes the existing
+"otherwise reject" branch; HTTPS decryption and reliable key side-product
+delivery are not advertised or implemented by this increment.
+
+`make test`, `make build-matrix` and `make verify-no-li` pass with an overlay
+excluding the unrelated local schema drafts. The affected DNS, capture, event
+analysis, hunter, VoIP, processor and hunter/tap command LI race suites pass;
+native DNS core and actual source-worker tests also pass three runs in ordinary
+and LI race builds. The final complete ordinary hunter and hunter-command race
+suites pass as well. `make manual-check manual` passes with all 6444 messages
+translated in both German and Catalan, and the changed caveats reviewed in all
+three rendered editions. CUDA link builds remain skipped without a configured
+CUDA toolchain. No dependencies, public schemas, wire contracts, durable-store
+formats or performance gates change. Checklist accounting is now 221 checked
+and 110 open; the broader common-pipeline and all-path tasks remain open.

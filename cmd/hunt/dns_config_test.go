@@ -223,9 +223,9 @@ func TestHunterDNSResourceRejectsMalformedNativeValues(t *testing.T) {
 	}
 }
 
-func TestHunterDNSResourceControlsRequireEvents(t *testing.T) {
+func TestHunterDNSResourceControlsApplyToPacketAndEventModes(t *testing.T) {
 	v, flags := hunterDNSConfigFixture(t)
-	require.NoError(t, validateHunterDNSMode(v, flags), "bound unchanged defaults do not opt into event controls")
+	require.NoError(t, validateHunterDNSMode(v, flags))
 	for _, setting := range []cmdutil.CountSetting{hunterDNSBufferBytesSetting, hunterDNSMaxSessionsSetting} {
 		for _, source := range []string{"flag", "env", "yaml"} {
 			t.Run(setting.Flag+source, func(t *testing.T) {
@@ -239,7 +239,7 @@ func TestHunterDNSResourceControlsRequireEvents(t *testing.T) {
 					_, leaf, _ := strings.Cut(setting.Key, "hunter.dns.")
 					readHunterDNSYAML(t, v, "hunter:\n  dns:\n    "+leaf+": 75000000\n")
 				}
-				require.ErrorContains(t, validateHunterDNSMode(v, flags), "requires DNS event forwarding mode")
+				require.NoError(t, validateHunterDNSMode(v, flags))
 				v.Set(hunterForwardModeSetting.Key, "events")
 				require.NoError(t, validateHunterDNSMode(v, flags))
 			})

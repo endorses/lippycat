@@ -118,6 +118,7 @@ type Correlator struct {
 	replayClock      correlationClock
 	stats            CorrelationStats
 	externalBytes    uint64
+	totalLimit       uint64
 }
 
 func (c *Correlator) clock(domain clockdomain.Domain) *correlationClock {
@@ -148,7 +149,7 @@ func NewCorrelator(config CorrelationConfig) (*Correlator, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Correlator{config: config, entries: make(map[correlationKey]*correlationEntry)}, nil
+	return &Correlator{config: config, totalLimit: config.MaxBytes, entries: make(map[correlationKey]*correlationEntry)}, nil
 }
 
 // Include both the map key and the entry's heap/map value descriptors. Heap spare
@@ -179,7 +180,8 @@ func (c *Correlator) AdvanceDomain(domain clockdomain.Domain, now time.Time) {
 	defer c.mu.Unlock()
 	c.advanceDomain(domain, now)
 }
-func (c *Correlator) Observe(input CorrelationInput) CorrelationResult {
+func (c *Correlator) Observe(input CorrelationInput) CorrelationResult { return c.observe(input, true) }
+func (c *Correlator) observe(input CorrelationInput, advance bool) CorrelationResult {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	var result CorrelationResult
@@ -192,18 +194,22 @@ func (c *Correlator) Observe(input CorrelationInput) CorrelationResult {
 		c.stats.Invalid++
 		return result
 	}
-	if input.ObservedAt.IsZero() && !input.TimestampKnown {
+	if input.ObservedAt.IsZero() && !input.TimestampKnown || !advance && !clock.watermarkKnown {
 		return c.observeUnclocked(input)
 	}
-	if !clock.watermarkKnown || input.ObservedAt.After(clock.watermark) {
+	if advance && (!clock.watermarkKnown || input.ObservedAt.After(clock.watermark)) {
 		clock.watermark = input.ObservedAt
 		clock.watermarkKnown = true
 	}
 	c.anchorUnclocked(input.Domain)
-	c.advanceDomain(input.Domain, input.ObservedAt)
-	if !input.ObservedAt.Add(c.config.MaxAge).After(clock.watermark) {
+	c.advanceDomain(input.Domain, clock.watermark)
+	if advance && !input.ObservedAt.Add(c.config.MaxAge).After(clock.watermark) {
 		c.stats.Stale++
 		return result
+	}
+	retentionAt := input.ObservedAt
+	if !advance {
+		retentionAt = clock.watermark
 	}
 	key := correlationInputKey(input)
 	if input.Response {
@@ -231,7 +237,7 @@ func (c *Correlator) Observe(input CorrelationInput) CorrelationResult {
 			c.stats.Ambiguous++
 		}
 		// A reused key remains unavailable through the newest request's age window.
-		deadline := input.ObservedAt.Add(c.config.MaxAge)
+		deadline := retentionAt.Add(c.config.MaxAge)
 		if deadline.After(entry.deadline) {
 			entry.deadline = deadline
 			heap.Fix(&clock.expiry, entry.index)
@@ -241,16 +247,16 @@ func (c *Correlator) Observe(input CorrelationInput) CorrelationResult {
 	bytes := correlationEntryBytes(input.Scope)
 	if clock.quarantineKnown && clock.watermark.Before(clock.quarantine) {
 		c.stats.Quarantined++
-		c.extendQuarantine(input.Domain, input.ObservedAt)
+		c.extendQuarantine(input.Domain, retentionAt)
 		return result
 	}
-	if len(c.entries) >= c.config.MaxPending || bytes > c.config.MaxBytes-c.stats.Bytes-c.externalBytes {
+	if len(c.entries) >= c.config.MaxPending || bytes > c.config.MaxBytes-c.stats.Bytes || bytes > c.totalLimit-c.stats.Bytes-c.externalBytes {
 		c.stats.CapacityRefused++
-		c.extendQuarantine(input.Domain, input.ObservedAt)
+		c.extendQuarantine(input.Domain, retentionAt)
 		return result
 	}
 	key.scope = strings.Clone(input.Scope)
-	entry = &correlationEntry{key: key, question: input.QuestionIdentity, questionCount: input.QuestionCount, opcode: input.Opcode, observed: input.ObservedAt, deadline: input.ObservedAt.Add(c.config.MaxAge), bytes: bytes}
+	entry = &correlationEntry{key: key, question: input.QuestionIdentity, questionCount: input.QuestionCount, opcode: input.Opcode, observed: input.ObservedAt, deadline: retentionAt.Add(c.config.MaxAge), bytes: bytes}
 	c.entries[key] = entry
 	heap.Push(&clock.expiry, entry)
 	c.stats.Bytes += bytes
@@ -426,7 +432,7 @@ func (c *Correlator) anchorUnclocked(domain clockdomain.Domain) {
 func (c *Correlator) reserveFraming(bytes uint64) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if bytes > c.config.MaxBytes-c.stats.Bytes-c.externalBytes {
+	if bytes > c.totalLimit-c.stats.Bytes-c.externalBytes {
 		return false
 	}
 	c.externalBytes += bytes

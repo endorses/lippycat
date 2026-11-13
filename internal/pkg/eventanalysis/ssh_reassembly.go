@@ -33,6 +33,8 @@ type sshConnection struct {
 }
 
 type sshHalf struct {
+	logicalNext            uint64
+	identificationOffset   uint64
 	parser                 sshparser.Stream
 	identification         *sshparser.Identification
 	identificationPosition sshparser.IdentificationPosition
@@ -201,6 +203,9 @@ func (s *applicationStream) reassembleSSH(sg reassembly.ScatterGather, skip int)
 		}
 	}
 	process := func(data []byte, ci gopacket.CaptureInfo, sequence reassembly.Sequence, positioned bool) {
+		if s.integrityFailed || s.sshRejected {
+			return
+		}
 		ctx, ok := captureContext(ci)
 		if !ok {
 			return
@@ -300,6 +305,12 @@ func (s *applicationStream) feedSSH(index int, payload []byte, mark reassemblyMa
 	if len(payload) == 0 || half.terminal {
 		return
 	}
+	if !half.acceptsAdvance(len(payload)) {
+		s.abortIntegrity()
+		return
+	}
+	begin := half.logicalNext
+	half.logicalNext += uint64(len(payload))
 	half.last, half.observed = mark, true
 	half.partial = half.partial || mark.ctx.partial
 	half.filtered = half.filtered || mark.ctx.scope == events.CaptureScopeFiltered
@@ -307,10 +318,35 @@ func (s *applicationStream) feedSSH(index int, payload []byte, mark reassemblyMa
 		s.emitSSHTerminal(index, nil)
 		return
 	}
+	refused := false
 	emit := func(observation sshparser.Observation) {
+		if refused {
+			return
+		}
 		if observation.Identification != nil {
 			half.identification = observation.Identification
 			half.identificationPosition = observation.IdentificationPosition
+			if positioned && observation.IdentificationPosition.Known {
+				delta := int64(int32(observation.IdentificationPosition.Sequence - uint32(sequence)))
+				if delta < 0 {
+					if uint64(-delta) > begin {
+						refused = true
+					} else {
+						half.identificationOffset = begin - uint64(-delta)
+					}
+				} else if uint64(delta) > math.MaxUint64-begin {
+					refused = true
+				} else {
+					half.identificationOffset = begin + uint64(delta)
+				}
+				if !half.acceptsAdvance(0) {
+					refused = true
+				}
+				if refused {
+					half.parser.Stop(sshparser.StopGap)
+					return
+				}
+			}
 			s.emitSSH(index, events.SSHStatusBanner, events.SSHReasonNone, nil)
 		}
 		if observation.KEXINIT != nil {
@@ -322,6 +358,10 @@ func (s *applicationStream) feedSSH(index int, payload []byte, mark reassemblyMa
 		err = half.parser.FeedAt(payload, uint32(sequence), emit)
 	} else {
 		err = half.parser.Feed(payload, emit)
+	}
+	if refused {
+		s.abortIntegrity()
+		return
 	}
 	if err != nil {
 		s.runtime.stats.Invalid++
@@ -485,4 +525,18 @@ func compareSSHRetainedString(retained string, position, sequence reassembly.Seq
 		}
 	}
 	return differing
+}
+
+// A pending identification still supplies fields to the terminal observation.
+// TCP serial comparisons cease to identify its original bytes at half-space;
+// refuse before feeding a whole span, without retaining released history.
+func (h *sshHalf) acceptsAdvance(count int) bool {
+	if count < 0 || uint64(count) > math.MaxUint64-h.logicalNext {
+		return false
+	}
+	if h.terminal || h.identification == nil || !h.identificationPosition.Known {
+		return true
+	}
+	next := h.logicalNext + uint64(count)
+	return next >= h.identificationOffset && (next == h.identificationOffset || next-h.identificationOffset-1 < 1<<31)
 }

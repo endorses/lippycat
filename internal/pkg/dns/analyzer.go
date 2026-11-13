@@ -75,9 +75,23 @@ func (a *Analyzer) ProcessPacket(packet gopacket.Packet) *types.DNSMetadata {
 		a.AdvanceObservation(packet.Metadata().Timestamp)
 	}
 	metadata := a.parser.Parse(packet)
+	var at time.Time
+	known := packet.Metadata() != nil
+	if known {
+		at = packet.Metadata().Timestamp
+	}
+	a.AnalyzeMetadata(metadata, at, known)
+	return metadata
+}
+
+// AnalyzeMetadata enriches a validated completed message without reparsing its
+// bytes. Native framing owners call it once per message, including messages
+// spanning multiple originals. The existing detector owns its separate bounds;
+// enrichment supplies no packet selection or correlation authority.
+func (a *Analyzer) AnalyzeMetadata(metadata *types.DNSMetadata, at time.Time, known bool) {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
-	eligible := a.boundary.IsZero() || packet.Metadata() != nil && packet.Metadata().Timestamp.After(a.boundary)
+	eligible := a.boundary.IsZero() || known && at.After(a.boundary)
 	if metadata != nil && a.tunneling != nil && !a.stopped && eligible {
 		if a.clock == nil {
 			a.tunneling.Analyze(metadata)
@@ -85,7 +99,6 @@ func (a *Analyzer) ProcessPacket(packet gopacket.Packet) *types.DNSMetadata {
 			a.tunneling.AnalyzeAt(metadata, "", "", a.clock.Now())
 		}
 	}
-	return metadata
 }
 
 // GetSuspiciousDomains returns domains whose tunneling score meets threshold.

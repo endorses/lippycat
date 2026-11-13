@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
+	"github.com/endorses/lippycat/internal/pkg/reassembly"
 	"github.com/endorses/lippycat/internal/pkg/sipretention"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
@@ -250,4 +251,46 @@ func TestSIPReplayPartialReaderUsesCaptureExpiryInsteadOfWallTimer(t *testing.T)
 			}
 		})
 	}
+}
+
+func TestSIPConflictRetiresQueuedBarrierWithoutOvertakingCallback(t *testing.T) {
+	h := &drainSIPHandler{entered: make(chan struct{}, 1), release: make(chan struct{})}
+	f, s, owner := drainSIPFixture(t, h)
+	released := false
+	t.Cleanup(func() {
+		if !released {
+			close(h.release)
+		}
+		drainFinish(t, f, s, owner)
+	})
+	s.ReassembledSG(&retentionSG{bytes: []byte(drainSIPMessage)}, nil)
+	select {
+	case <-h.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("SIP callback not entered")
+	}
+	done := make(chan error, 1)
+	go func() { done <- s.drainCapture(t.Context()) }()
+	marker := drainQueuedMarker(t, s)
+	s.ReassemblyDiscontinuity(reassembly.Discontinuity{Reason: reassembly.ConflictingOverlap})
+	require.True(t, s.integrityFenced())
+	require.Empty(t, s.dataChan)
+	_, err := marker.queueRetention.Retain()
+	require.ErrorIs(t, err, sipretention.ErrReleased, "conflict retires the discarded marker's charged queue reference")
+	marker.releaseQueue() // repeated cleanup cannot release its caller reference
+	select {
+	case <-marker.done:
+		t.Fatal("discarded marker reported completion before callback joined")
+	default:
+	}
+	select {
+	case err := <-done:
+		t.Fatalf("drain overtook admitted callback after conflict: %v", err)
+	default:
+	}
+	s.ReassembledSG(&retentionSG{bytes: []byte(drainSIPMessage)}, nil)
+	close(h.release)
+	released = true
+	require.NoError(t, drainWait(t, done))
+	require.EqualValues(t, 1, h.calls.Load(), "fenced generation cannot publish another callback")
 }

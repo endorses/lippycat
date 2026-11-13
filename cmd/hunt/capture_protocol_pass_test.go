@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	dnscapture "github.com/endorses/lippycat/internal/pkg/dns"
 	"github.com/endorses/lippycat/internal/pkg/email"
 	"github.com/endorses/lippycat/internal/pkg/hunter"
 	"github.com/endorses/lippycat/internal/pkg/mediaadmission"
@@ -106,4 +107,32 @@ func TestEmailProtocolPassFactoryRecreatesTerminalNativeProcessor(t *testing.T) 
 	require.Zero(t, next.GetBufferStats().RetainedBytes)
 	require.Zero(t, next.GetBufferStats().InFlightBytes)
 	require.NoError(t, next.FinishCapture(t.Context()))
+}
+
+func TestDNSProtocolPassFactoryRecreatesRetiredCaptureOwner(t *testing.T) {
+	h := protocolPassHunter(t)
+	config := hunterDNSConfig{Ports: []uint16{18053}, BufferBytes: 64 << 20, MaxSessions: 3}
+	factory := hunterDNSProtocolPassFactory(config.packetProcessorConfig())
+	first, err := factory(t.Context(), h)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, first.Close()) })
+	old := first.Processor.(*dnscapture.PacketProcessor)
+	require.Equal(t, []string{"bpf", "ip_address", "dns_domain"}, old.SupportedCaptureFilterTypes())
+	require.True(t, old.PreservesSelectionLifetimes())
+	require.NoError(t, old.AdvanceReplayObservation(time.Unix(1000, 0)))
+	require.NoError(t, old.FinishCapture(t.Context()))
+	require.NoError(t, first.Close())
+	second, err := factory(t.Context(), h)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, second.Close()) })
+	next := second.Processor.(*dnscapture.PacketProcessor)
+	require.NotSame(t, old, next)
+	require.Positive(t, next.Stats().RetainedBytes, "the new owner's fixed descriptors use its own reservation")
+	require.Zero(t, next.Stats().RetainedPackets)
+	require.Zero(t, next.Stats().ActiveSessions)
+	require.Zero(t, old.Stats().RetainedBytes)
+	require.Error(t, old.AdvanceReplayObservation(time.Unix(1001, 0)))
+	require.NoError(t, next.AdvanceReplayObservation(time.Time{}))
+	require.NoError(t, next.FinishCapture(t.Context()))
+	require.Zero(t, next.Stats().RetainedBytes)
 }

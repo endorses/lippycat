@@ -4,11 +4,11 @@ package hunt
 
 import (
 	"fmt"
-	"os"
 	"strconv"
 	"strings"
 
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
+	dnscapture "github.com/endorses/lippycat/internal/pkg/dns"
 	"github.com/endorses/lippycat/internal/pkg/eventconfig"
 	"github.com/endorses/lippycat/internal/pkg/hunter"
 	"github.com/spf13/pflag"
@@ -56,12 +56,7 @@ func validateHunterDNSMode(v *viper.Viper, flags *pflag.FlagSet) error {
 		}
 		return effective.eventProcessorConfig().Validate()
 	}
-	for _, setting := range []cmdutil.CountSetting{hunterDNSBufferBytesSetting, hunterDNSMaxSessionsSetting} {
-		if dnsResourceSettingExplicit(v, flags, setting) {
-			return fmt.Errorf("%s requires DNS event forwarding mode", setting.Key)
-		}
-	}
-	return nil
+	return effective.packetProcessorConfig().Validate()
 }
 
 func (c hunterDNSConfig) applyForwardingConfig(config *hunter.Config) {
@@ -150,14 +145,9 @@ func (c hunterDNSConfig) apply(config *hunter.Config, canonicalNoticesProvided b
 func (c hunterDNSConfig) eventProcessorConfig() *hunter.DNSEventConfig {
 	return &hunter.DNSEventConfig{Ports: append([]uint16(nil), c.Ports...), UDPOnly: c.UDPOnly, MaxSessions: c.MaxSessions, MaxRetainedBytes: uint64(c.BufferBytes)}
 }
-func dnsResourceSettingExplicit(v *viper.Viper, flags *pflag.FlagSet, setting cmdutil.CountSetting) bool {
-	if flags != nil && flags.Lookup(setting.Flag) != nil && flags.Changed(setting.Flag) {
-		return true
-	}
-	if _, present := os.LookupEnv(setting.Environment); present {
-		return true
-	}
-	return v.IsSet(setting.Key) || cmdutil.SelectedConfigExplicitlyNull(v, setting.Key)
+func (c hunterDNSConfig) packetProcessorConfig() dnscapture.PacketProcessorConfig {
+	return dnscapture.PacketProcessorConfig{Ports: append([]uint16(nil), c.Ports...), UDPOnly: c.UDPOnly,
+		MaxBytes: uint64(c.BufferBytes), MaxSessions: c.MaxSessions, MaxAge: dnscapture.DefaultCorrelationConfig().MaxAge}
 }
 
 // The dedicated parser/capture ports remain authoritative. An inherited shared

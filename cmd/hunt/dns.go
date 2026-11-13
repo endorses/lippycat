@@ -58,8 +58,8 @@ func init() {
 		target  *int
 		usage   string
 	}{
-		{hunterDNSBufferBytesSetting, &hunterDNSBufferBytes, "Aggregate logical DNS event framing and provenance bytes (event mode only)"},
-		{hunterDNSMaxSessionsSetting, &hunterDNSMaxSessions, "Maximum DNS event TCP sessions across capture sources (event mode only)"},
+		{hunterDNSBufferBytesSetting, &hunterDNSBufferBytes, "Aggregate logical DNS framing, provenance and retained-original bytes"},
+		{hunterDNSMaxSessionsSetting, &hunterDNSMaxSessions, "Maximum DNS TCP sessions across capture sources"},
 	} {
 		cmdutil.RegisterCountFlag(dnsHuntCmd.Flags(), item.target, item.setting, "", item.usage)
 		_ = viper.BindPFlag(item.setting.Key, dnsHuntCmd.Flags().Lookup(item.setting.Flag))
@@ -157,5 +157,17 @@ func runDNSHunt(cmd *cobra.Command, args []string) error {
 		"udp_only", effective.UDPOnly)
 
 	// Domain filtering is managed by the processor and pushed to hunters via gRPC.
-	return runCatalogHunterRuntime(config, "dns", hunterRuntimeHooks{})
+	hooks := hunterRuntimeHooks{}
+	if config.ForwardMode != "events" {
+		native := effective.packetProcessorConfig()
+		if correlation := config.EventAnalysis.EffectiveDNS().QueryCorrelation; correlation != nil {
+			resolved, err := dns.NormalizeCorrelationConfig(*correlation)
+			if err != nil {
+				return err
+			}
+			native.Correlation, native.MaxAge = &resolved, resolved.MaxAge
+		}
+		hooks.capturePass = hunterDNSProtocolPassFactory(native)
+	}
+	return runCatalogHunterRuntime(config, "dns", hooks)
 }

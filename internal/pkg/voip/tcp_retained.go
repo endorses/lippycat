@@ -220,6 +220,13 @@ func readOwnedSIPLine(reader *bufio.Reader, limit int, ownership *sipParserOwner
 }
 
 func (s *bufferedSIPStream) drainRetainedQueue(queue <-chan streamChunk) {
+	s.discardRetainedQueue(queue, true)
+}
+
+// A conflict can discard queued markers while an already-admitted callback is
+// still running. Release their queue custody without reporting a successful
+// barrier: its caller must join workerDone before confirming that handoff.
+func (s *bufferedSIPStream) discardRetainedQueue(queue <-chan streamChunk, completeBarriers bool) {
 	for {
 		select {
 		case chunk, ok := <-queue:
@@ -227,7 +234,9 @@ func (s *bufferedSIPStream) drainRetainedQueue(queue <-chan streamChunk) {
 				return
 			}
 			if chunk.barrier != nil {
-				chunk.barrier.complete(nil)
+				if completeBarriers {
+					chunk.barrier.complete(nil)
+				}
 				chunk.barrier.releaseQueue()
 				continue
 			}

@@ -115,6 +115,7 @@ type ApplicationFilter struct {
 	selectionDefinitions           map[string][32]byte
 	mailSelectionRules             []mailSelectionRule
 	httpSelectionRules             []httpSelectionRule
+	dnsSelectionRules              []dnsSelectionRule
 	httpSelectionEnabled           bool
 	unfilteredSelectionFingerprint [32]byte
 	noFilterPolicy                 NoFilterPolicy // Policy when no filters are configured (allow/deny)
@@ -399,6 +400,7 @@ func (af *ApplicationFilter) updateFiltersStateDetached(filters []*management.Fi
 	af.updateSelectionFingerprintsLocked(filters)
 	af.updateMailSelectionRulesLocked(filters)
 	af.updateHTTPSelectionRulesLocked(filters)
+	af.updateDNSSelectionRulesLocked(filters)
 	af.updateRADIUSFiltersLocked(filters)
 
 	// Clear existing

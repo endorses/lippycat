@@ -1,0 +1,303 @@
+//go:build hunter || all
+
+package hunter
+
+import (
+	"context"
+	"encoding/binary"
+	"fmt"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/endorses/lippycat/api/gen/management"
+	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
+	dnscapture "github.com/endorses/lippycat/internal/pkg/dns"
+	"github.com/endorses/lippycat/internal/pkg/hunter/forwarding"
+	"github.com/endorses/lippycat/internal/pkg/hunter/stats"
+	"github.com/endorses/lippycat/internal/pkg/pipeline"
+	"github.com/google/gopacket"
+	"github.com/google/gopacket/layers"
+	"github.com/stretchr/testify/require"
+)
+
+type nativeDNSHarness struct {
+	h         *Hunter
+	filter    *ApplicationFilter
+	processor *dnscapture.PacketProcessor
+	batches   []*pipeline.PacketBatch
+	cancel    context.CancelFunc
+	t         *testing.T
+	buffer    *capture.PacketBuffer
+	processed chan struct{}
+}
+
+func nativeDNSPath(t *testing.T, rules ...*management.Filter) *nativeDNSHarness {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	af, err := NewApplicationFilter(nil)
+	require.NoError(t, err)
+	require.NoError(t, af.UpdateFiltersChecked(rules))
+	f := &nativeDNSHarness{filter: af, cancel: cancel, t: t, buffer: capture.NewPacketBuffer(ctx, 64), processed: make(chan struct{}, 64)}
+	collector := stats.New()
+	manager := forwarding.New(forwarding.Config{HunterID: "dns-native", BatchSize: 100, BatchTimeout: time.Hour, RequireCaptureProvenance: true, CaptureAllowed: func(time.Time) bool { return true }, ValidateCaptureSelection: func(*pipeline.PacketEnvelope) bool { return true }, InitialCapturePolicy: []byte("dns-native-authority"), BatchSink: func(b *pipeline.PacketBatch) error { f.batches = append(f.batches, b); return nil }}, collector, mailForwardingBufferProvider{f.buffer}, ctx, nil)
+	f.h = &Hunter{config: Config{HunterID: "dns-native"}, applicationFilter: af, packetProducer: manager, statsCollector: collector}
+	f.processor, err = dnscapture.NewPacketProcessor(ctx, f.h, dnscapture.PacketProcessorConfig{MaxBytes: 64 << 20, MaxSessions: 100000, Ports: []uint16{53}, MaxAge: 30 * time.Second, ObservationClock: observationclock.NewReplay()})
+	require.NoError(t, err)
+	manager.SetApplicationFilter(af)
+	manager.SetPacketProcessor(nativeDNSPathProcessor{f.processor, f.processed})
+	var workers sync.WaitGroup
+	workers.Add(1)
+	go manager.ForwardPackets(&workers)
+	t.Cleanup(func() {
+		cancel()
+		workers.Wait()
+		f.buffer.Close()
+		f.processor.Close()
+		require.NoError(t, manager.Close())
+		require.Zero(t, f.processor.Stats().RetainedBytes)
+		af.Close()
+	})
+	return f
+}
+func nativeDNSFrame(t *testing.T, name string) []byte {
+	t.Helper()
+	b := gopacket.NewSerializeBuffer()
+	require.NoError(t, (&layers.DNS{ID: 71, Questions: []layers.DNSQuestion{{Name: []byte(name), Type: layers.DNSTypeA, Class: layers.DNSClassIN}}}).SerializeTo(b, gopacket.SerializeOptions{FixLengths: true}))
+	return append(binary.BigEndian.AppendUint16(nil, uint16(len(b.Bytes()))), b.Bytes()...)
+}
+func nativeDNSOriginals(t *testing.T, chunks ...[]byte) []capture.PacketInfo {
+	parts := []pop3NativePart{{syn: true}}
+	for _, chunk := range chunks {
+		parts = append(parts, pop3NativePart{text: string(chunk)})
+	}
+	originals := pop3NativeOriginals(t, parts, 53)
+	for i := range originals {
+		originals[i].ObservationTime = originals[i].Packet.Metadata().Timestamp
+		originals[i].ObservationTimeKnown = true
+	}
+	return originals
+}
+func (f *nativeDNSHarness) feed(originals []capture.PacketInfo) {
+	for _, info := range originals {
+		require.True(f.t, f.buffer.Send(info))
+	}
+	for range originals {
+		select {
+		case <-f.processed:
+		case <-time.After(time.Second):
+			f.t.Fatal("native DNS capture queue did not drain")
+		}
+	}
+}
+func (f *nativeDNSHarness) output(t *testing.T, originals []capture.PacketInfo) map[uint64]*pipeline.PacketEnvelope {
+	t.Helper()
+	require.NoError(t, f.processor.FinishCapture(context.Background()))
+	f.h.packetProducer.SendBatch()
+	var packets []*pipeline.PacketEnvelope
+	for _, batch := range f.batches {
+		require.Equal(t, []byte("dns-native-authority"), batch.SignedCapturePolicy)
+		packets = append(packets, batch.Packets...)
+	}
+	return assertNativeSharedOriginalFacts(t, originals, packets)
+}
+func dnsNativeRule(id, name string) *management.Filter {
+	return &management.Filter{Id: id, Type: management.FilterType_FILTER_DNS_DOMAIN, Pattern: name, Enabled: true}
+}
+
+func TestDNSNativeProducerEveryTCPFrameSplitPreservesContributors(t *testing.T) {
+	frame := nativeDNSFrame(t, "selected.test")
+	for split := 1; split < len(frame); split++ {
+		t.Run(fmt.Sprint(split), func(t *testing.T) {
+			f := nativeDNSPath(t, dnsNativeRule("dns", "selected.test"))
+			originals := nativeDNSOriginals(t, frame[:split], frame[split:])
+			f.feed(originals)
+			seen := f.output(t, originals)
+			require.Len(t, seen, 2)
+			for _, sequence := range []uint64{1, 2} {
+				e := seen[sequence]
+				require.NotNil(t, e)
+				require.Equal(t, []string{"dns"}, e.InheritedMatchedFilterIDs)
+				require.Empty(t, e.DirectMatchedFilterIDs)
+				require.NotNil(t, e.LocalSelection)
+				require.Empty(t, e.CaptureSelectionProof, "ordinary DNS lifetimes never become signed wire authority")
+				require.Len(t, e.LocalSelection.Owners, 1)
+			}
+			require.Zero(t, f.processor.Stats().RetainedBytes)
+		})
+	}
+}
+func TestDNSNativeProducerCoalescedOwnersAndIncompleteTail(t *testing.T) {
+	for _, mode := range []string{"disjoint", "unmatched", "truncated", "truncated direct IP"} {
+		t.Run(mode, func(t *testing.T) {
+			first := nativeDNSFrame(t, "a.test")
+			second := nativeDNSFrame(t, "b.test")
+			rules := []*management.Filter{dnsNativeRule("a", "a.test"), dnsNativeRule("b", "b.test")}
+			if mode == "unmatched" {
+				second = nativeDNSFrame(t, "unselected.invalid")
+			}
+			if mode == "truncated" || mode == "truncated direct IP" {
+				second = second[:len(second)-1]
+			}
+			original := nativeDNSOriginals(t, append(first, second...))
+			if mode == "truncated direct IP" {
+				rules = append(rules, &management.Filter{Id: "ip", Type: management.FilterType_FILTER_IP_ADDRESS, Pattern: original[1].Packet.NetworkLayer().NetworkFlow().Src().String(), Enabled: true})
+			}
+			f := nativeDNSPath(t, rules...)
+			f.feed(original)
+			seen := f.output(t, original)
+			if mode == "unmatched" || mode == "truncated" {
+				require.Empty(t, seen)
+				return
+			}
+			e := seen[1]
+			require.NotNil(t, e)
+			if mode == "disjoint" {
+				require.Len(t, seen, 1)
+				require.Empty(t, e.MatchedFilterIDs)
+				require.Len(t, e.LocalSelection.Owners, 2)
+			} else {
+				require.Equal(t, []string{"ip"}, e.DirectMatchedFilterIDs)
+			}
+		})
+	}
+}
+func TestDNSNativeProducerPolicyCannotReviveOrSealRevokedProof(t *testing.T) {
+	for _, mode := range []string{"between fragments", "before batch seal"} {
+		t.Run(mode, func(t *testing.T) {
+			rule := dnsNativeRule("dns", "selected.test")
+			f := nativeDNSPath(t, rule)
+			frame := nativeDNSFrame(t, "selected.test")
+			split := len(frame) / 2
+			originals := nativeDNSOriginals(t, frame[:split], frame[split:])
+			if mode == "between fragments" {
+				f.feed(originals[:2])
+			} else {
+				f.feed(originals)
+			}
+			require.Empty(t, f.batches, "completed contributors still await batch sealing")
+			if mode == "before batch seal" {
+				// Exercise the deferred current-proof guard itself. Normal policy
+				// publication deliberately seals already admitted output first.
+				require.NoError(t, f.filter.UpdateFiltersChecked(nil))
+			} else {
+				require.NoError(t, f.h.packetProducer.ApplySelectionPolicy(func() error { return f.filter.UpdateFiltersChecked(nil) }))
+			}
+			if mode == "between fragments" {
+				require.NoError(t, f.h.packetProducer.ApplySelectionPolicy(func() error { return f.filter.UpdateFiltersChecked([]*management.Filter{rule}) }))
+				f.feed(originals[2:])
+			}
+			require.Empty(t, f.output(t, originals))
+			require.Zero(t, f.processor.Stats().RetainedBytes)
+		})
+	}
+}
+func TestDNSNativeProducerCancellationReleasesAcceptedOutputAndPartialState(t *testing.T) {
+	f := nativeDNSPath(t, dnsNativeRule("dns", "selected.test"))
+	frame := nativeDNSFrame(t, "selected.test")
+	originals := nativeDNSOriginals(t, frame, frame[:3])
+	f.feed(originals)
+	require.Positive(t, f.processor.Stats().RetainedBytes)
+	f.cancel()
+	f.processor.Close()
+	require.NoError(t, f.h.packetProducer.Close())
+	require.Zero(t, f.processor.Stats().RetainedBytes)
+	require.Zero(t, f.processor.Stats().RetainedPackets)
+}
+
+type nativeDNSPathProcessor struct {
+	processor *dnscapture.PacketProcessor
+	processed chan struct{}
+}
+
+func (p nativeDNSPathProcessor) ProcessPacket(info capture.PacketInfo) bool {
+	p.processor.ProcessPacket(info)
+	p.processed <- struct{}{}
+	return false
+}
+
+func TestDNSNativeProducerResponseCannotOvertakePendingRequest(t *testing.T) {
+	request := nativeDNSFrame(t, "selected.test")
+	response := append([]byte(nil), request...)
+	response[4] |= 0x80 // DNS QR; the TCP length prefix remains physical framing.
+	split := len(request) / 2
+	originals := pop3NativeOriginals(t, []pop3NativePart{{syn: true}, {text: string(request[:split])}, {server: true, text: string(response)}, {text: string(request[split:])}}, 53)
+	for i := range originals {
+		originals[i].ObservationTime = originals[i].Packet.Metadata().Timestamp
+		originals[i].ObservationTimeKnown = true
+	}
+	f := nativeDNSPath(t, dnsNativeRule("dns", "selected.test"))
+	f.feed(originals[:3])
+	f.h.packetProducer.SendBatch()
+	require.Empty(t, f.batches, "completed reverse message must wait behind unresolved earlier original")
+	f.feed(originals[3:])
+	seen := f.output(t, originals)
+	require.Len(t, seen, 3)
+	for _, sequence := range []uint64{1, 2, 3} {
+		require.NotNil(t, seen[sequence])
+		require.Equal(t, []string{"dns"}, seen[sequence].InheritedMatchedFilterIDs)
+	}
+}
+
+func TestDNSNativeProducerIndependentIPCannotOvertakeEarlierPendingStream(t *testing.T) {
+	frame := nativeDNSFrame(t, "selected.test")
+	split := len(frame) / 2
+	originals := nativeDNSOriginals(t, frame[:split], frame[split:])
+	other := nativeDNSOriginals(t)[0]
+	sourceIP := []byte{198, 51, 100, 99}
+	ip := *other.Packet.Layer(layers.LayerTypeIPv4).(*layers.IPv4)
+	ip.SrcIP = sourceIP
+	tcp := *other.Packet.Layer(layers.LayerTypeTCP).(*layers.TCP)
+	require.NoError(t, tcp.SetNetworkLayerForChecksum(&ip))
+	eth := *other.Packet.Layer(layers.LayerTypeEthernet).(*layers.Ethernet)
+	buffer := gopacket.NewSerializeBuffer()
+	require.NoError(t, gopacket.SerializeLayers(buffer, gopacket.SerializeOptions{FixLengths: true, ComputeChecksums: true}, &eth, &ip, &tcp))
+	packet := gopacket.NewPacket(buffer.Bytes(), layers.LayerTypeEthernet, gopacket.Default)
+	packet.Metadata().CaptureInfo = other.Packet.Metadata().CaptureInfo
+	packet.Metadata().CaptureLength = len(buffer.Bytes())
+	packet.Metadata().Length = len(buffer.Bytes())
+	other.Packet = packet
+	originals = nativeMailInsertRetransmission(originals, 2, other)
+	for i := range originals {
+		originals[i].ObservationTime = originals[i].Packet.Metadata().Timestamp
+		originals[i].ObservationTimeKnown = true
+	}
+	f := nativeDNSPath(t, dnsNativeRule("dns", "selected.test"), &management.Filter{Id: "ip", Type: management.FilterType_FILTER_IP_ADDRESS, Pattern: "198.51.100.99", Enabled: true})
+	f.feed(originals[:3])
+	f.h.packetProducer.SendBatch()
+	require.Empty(t, f.batches, "independent IP authority does not change capture order")
+	f.feed(originals[3:])
+	seen := f.output(t, originals)
+	require.Len(t, seen, 3)
+	require.Equal(t, []string{"ip"}, seen[2].DirectMatchedFilterIDs)
+	require.Equal(t, []string{"dns"}, seen[1].InheritedMatchedFilterIDs)
+	require.Equal(t, []string{"dns"}, seen[3].InheritedMatchedFilterIDs)
+}
+
+func TestDNSNativeProducerCaptureBoundaryCannotBorrowEarlierPrefix(t *testing.T) {
+	for _, captureChange := range []bool{false, true} {
+		t.Run(map[bool]string{false: "unchanged selection lifetime", true: "capture generation replacement"}[captureChange], func(t *testing.T) {
+			f := nativeDNSPath(t, dnsNativeRule("dns", "selected.test"))
+			frame := nativeDNSFrame(t, "selected.test")
+			split := len(frame) / 2
+			originals := nativeDNSOriginals(t, frame[:split], frame[split:])
+			f.feed(originals[:2])
+			token := f.filter.selectionFingerprints["dns"]
+			if captureChange {
+				require.NoError(t, f.h.packetProducer.ApplyCapturePolicy([]byte("dns-native-replacement"), func() error { return nil }))
+			} else {
+				require.NoError(t, f.h.packetProducer.ApplySelectionPolicy(func() error { return nil }))
+			}
+			require.Equal(t, token, f.filter.selectionFingerprints["dns"], "capture boundary test must keep ordinary predicate unchanged")
+			f.feed(originals[2:])
+			seen := f.output(t, originals)
+			if captureChange {
+				require.Empty(t, seen, "new capture authority cannot borrow a previous generation's prefix")
+			} else {
+				require.Len(t, seen, 2, "selection publication with unchanged predicate preserves native owner")
+			}
+			require.Zero(t, f.processor.Stats().RetainedBytes)
+		})
+	}
+}

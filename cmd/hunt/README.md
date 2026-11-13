@@ -444,7 +444,9 @@ Regular input may occupy at most `floor(3 × total / 4)` bytes, while SIP-priori
 
 DNS hunter mode captures and forwards DNS queries/responses to the processor.
 
-Packet-mode DNS domain matching validates the whole original UDP message or exactly one complete length-prefixed TCP message before matching question names, answer owner names and CNAME targets. Truncated, fragmented, malformed, trailing, split or coalesced messages cannot supply a DNS field match. Link padding outside the declared IP envelope is permitted. Reconstructed DNS event selection remains separate; packet-mode matching does not forward synthetic reconstructed packets.
+Generic `hunt` DNS field matching remains packet-local and requires a complete valid UDP message or exactly one complete length-prefixed TCP message. Dedicated `hunt dns` packet mode also reconstructs split and coalesced TCP messages within its shared retention limits. It matches question names, answer owner names and CNAME targets, retaining and forwarding each original captured packet at most once. It does not forward synthetic reconstructed packets. Link padding outside the declared IP envelope is permitted.
+
+Dedicated TCP DNS field selection requires an observed SYN to establish the framing generation; data without that SYN needs independently captured IP or explicit no-filter authority, without inferring a message boundary. A coalesced original requires a surviving DNS match for every message it contains, unless independently captured IP or explicit no-filter policy authorizes that original. Inherited filter IDs include only IDs common to every message owner. Capture-predicate lifetimes are rechecked at producer admission and sealing. Final policy rejection is distinct from analysis failure and packet loss.
 
 **Features:**
 
@@ -472,7 +474,7 @@ from 1 through 65535; duplicate ports are rejected.
 
 Explicit `--dns-notices` / `events.dns.notices` settings retain precedence over
 the legacy tunneling switch. Configured DNS ports apply to capture and canonical
-DNS event analysis.
+native DNS analysis.
 
 With `--forward-mode events`, DNS domain filters run after complete UDP or
 length-delimited TCP reconstruction. Every question name, answer owner and CNAME
@@ -480,9 +482,8 @@ target participates; each completed message is selected independently. Rejected
 DNS messages do not produce related tunneling notices. Connection and inventory
 observations remain independent. Configured ports restrict event analysis even
 when a detector suggests DNS elsewhere, and `--udp-only` disables TCP DNS event
-reconstruction. Packet fallback is rejected for this profile. Raw packet mode
-still uses packet-local DNS selection. Pending records from an earlier profile
-must be drained using that profile before switching.
+reconstruction. Packet fallback is rejected for this profile. Pending records
+from an earlier profile must be drained using that profile before switching.
 
 DNS event correlation observes validated questions before output filtering and
 requires matching capture scope, transport endpoints, transaction ID, opcode and
@@ -495,11 +496,11 @@ or unavailable capture time can delay new association; independent admitted quer
 and policy replacement clear this state; transport reconnect preserves it.
 These correlation limits are separate from the DNS analysis retention budget.
 
-`--dns-buffer-bytes` defaults to 67108864 bytes (64 MiB); `--dns-max-sessions` defaults to 100000 active TCP sessions. Both require strictly positive integers that fit the native integer range. Explicit flags override `LIPPYCAT_HUNTER_DNS_BUFFER_BYTES` / `LIPPYCAT_HUNTER_DNS_MAX_SESSIONS`, then `hunter.dns.buffer_bytes` / `hunter.dns.max_sessions` in YAML, then defaults. Explicit retention settings require `--forward-mode events` and are validated before debug, capture or network setup.
+`--dns-buffer-bytes` defaults to 67108864 bytes (64 MiB); `--dns-max-sessions` defaults to 100000 active TCP sessions. Both apply to packet and event modes and require strictly positive integers that fit the native integer range. Explicit flags override `LIPPYCAT_HUNTER_DNS_BUFFER_BYTES` / `LIPPYCAT_HUNTER_DNS_MAX_SESSIONS`, then `hunter.dns.buffer_bytes` / `hunter.dns.max_sessions` in YAML, then defaults. Settings are validated before debug, capture or network setup.
 
-The DNS byte budget is shared across capture sources. It covers active native connections and descriptors, provenance and source context, capture marks and sequence ranges, application-buffer capacities, queued reassembly pages, and each message’s decoded, typed, protobuf and event projection workspace through selection and publication. It measures logical retained storage, not Go heap or RSS. The independently bounded query tracker, connection/inventory trackers, dispatcher queues, selector-owned allocations and idle allocator caches are outside this budget. The byte limit may refuse admission before the session limit is reached.
+The DNS byte and session budgets are shared across all capture sources and namespaces in one producer. Packet mode includes retained originals, framing, metadata and selection evidence; event mode includes native connections and descriptors, provenance, capture marks and sequence ranges, application buffers, queued reassembly pages and message projection workspace through selection and publication. The byte budget measures logical retained storage, not Go heap or RSS. Query correlation keeps its additional pending-query and byte limits within the shared allowance. Connection/inventory trackers, dispatcher queues, selector-owned state and idle allocator caches retain their separate bounds. The byte limit may refuse admission before the session limit is reached.
 
-A refused TCP workspace, session or source admission requires a fresh SYN before that flow can resume analysis. Failure to retain metadata context may conservatively fence owners whose affected scope cannot be identified. Reservation refusals count analysis-loss attempts; they are not kernel packet-loss, raw-packet-loss or event-sequence-loss counts. Raw DNS packet selection and legacy packet-local TCP limitations remain unchanged.
+A refused TCP workspace, session or source admission requires a fresh SYN before that flow can resume analysis. Failure to retain metadata context may conservatively fence owners whose affected scope cannot be identified. Reservation refusals report analysis incidents. In packet mode, raw loss counts only unpublished originals that cannot be analyzed or retained; valid nonmatches are not loss, and independently authorized originals already published are not counted again. In event mode, analysis-loss attempts are not kernel packet-loss, raw-packet-loss or event-sequence-loss counts. Malformed messages, framing gaps and conflicting retained bytes cannot supply DNS semantic selection.
 
 Canonical DNS analysis now projects the validated decoded message directly. This corrects answer offsets after multiple questions, uses distinct NS, PTR and CNAME targets, and preserves AD/CD flags. Complete strict wire validation remains required; no wire format, event schema or dependency changes are involved.
 

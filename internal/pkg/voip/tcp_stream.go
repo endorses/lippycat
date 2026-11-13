@@ -402,20 +402,10 @@ func (s *bufferedSIPStream) ReassemblyDiscontinuity(event reassembly.Discontinui
 		if half.cancel != nil {
 			half.cancel()
 		}
-		// Only the assembler sends or closes these queues. Receiving concurrently
-		// with their worker is safe and releases all unconsumed retained chunks.
-		for {
-			select {
-			case chunk, ok := <-half.dataChan:
-				if !ok {
-					goto drained
-				}
-				chunk.retention.Release()
-			default:
-				goto drained
-			}
-		}
-	drained:
+		// Receiving concurrently with the worker is safe. A discarded barrier
+		// releases its queue credit but still joins an admitted callback through
+		// workerDone before reporting success.
+		half.discardRetainedQueue(half.dataChan, false)
 	}
 }
 

@@ -37,23 +37,30 @@ type TCPTrackerStats struct {
 	Completed, Refused, Invalid, Discontinuities uint64
 }
 type dnsTCPContext struct {
-	ci        gopacket.CaptureInfo
-	scope     observationscope.Scope
-	prefix    observationscope.Scope
-	namespace string
+	retention      time.Time
+	retentionKnown bool
+	physicalKnown  bool
+	ci             gopacket.CaptureInfo
+	scope          observationscope.Scope
+	prefix         observationscope.Scope
+	namespace      string
 }
 
 func (c dnsTCPContext) GetCaptureInfo() gopacket.CaptureInfo { return c.ci }
 func (c dnsTCPContext) ReassemblyNamespace() string          { return c.namespace }
+func (c dnsTCPContext) OriginalCaptureTimestamp() (time.Time, bool) {
+	return c.ci.Timestamp, c.physicalKnown
+}
 
 type nativeDNSTracker struct {
-	owner     *QueryTracker
-	assembler *capture.TCPAssembler
-	head      *dnsTCPStream
-	watermark time.Time
-	observe   func(TCPObservation)
-	delivered int
-	fixed     uint64
+	owner          *QueryTracker
+	assembler      *capture.TCPAssembler
+	head           *dnsTCPStream
+	watermark      time.Time
+	watermarkKnown bool
+	observe        func(TCPObservation)
+	delivered      int
+	fixed          uint64
 }
 type dnsTCPHalf struct {
 	buffer   []byte
@@ -62,6 +69,8 @@ type dnsTCPHalf struct {
 }
 type dnsTCPStream struct {
 	tracker          *nativeDNSTracker
+	packet           *packetStream
+	lastKnown        bool
 	next, previous   *dnsTCPStream
 	scope            observationscope.Scope
 	prefix           observationscope.Scope
@@ -82,6 +91,9 @@ const maxDNSFrameBytes = 65535 + 2
 // generation evidence. All callbacks and lifecycle operations are serialized by
 // the tracker mutex; callbacks must not reenter this tracker.
 func (qt *QueryTracker) ObserveTCP(scope observationscope.Scope, packet gopacket.Packet, observe func(TCPObservation)) int {
+	return qt.observeTCPOriginal(scope, packet, observe, nil, capture.PacketInfo{})
+}
+func (qt *QueryTracker) observeTCPOriginal(scope observationscope.Scope, packet gopacket.Packet, observe func(TCPObservation), original *packetOriginal, info capture.PacketInfo) int {
 	if qt == nil || packet == nil || packet.NetworkLayer() == nil || packet.Metadata() == nil || !knownQueryScope(scope) {
 		return 0
 	}
@@ -106,8 +118,10 @@ func (qt *QueryTracker) ObserveTCP(scope observationscope.Scope, packet gopacket
 		return 0
 	}
 	at := packet.Metadata().Timestamp
-	qt.advanceTCP(at)
-	qt.correlator.Advance(at)
+	if qt.packetOwner == nil {
+		qt.advanceTCP(at)
+		qt.correlator.Advance(at)
+	}
 	if packet.Metadata().Truncated || packet.Metadata().CaptureLength < packet.Metadata().Length || packet.Layer(layers.LayerTypeIPv6Fragment) != nil {
 		return 0
 	}
@@ -130,7 +144,7 @@ func (qt *QueryTracker) ObserveTCP(scope observationscope.Scope, packet gopacket
 			qt.tcpStats.Refused++
 			return 0
 		}
-		native := &nativeDNSTracker{owner: qt, fixed: fixed, watermark: qt.correlator.watermark}
+		native := &nativeDNSTracker{owner: qt, fixed: fixed, watermark: qt.correlator.watermark, watermarkKnown: qt.correlator.watermarkKnown}
 		native.assembler = capture.NewTCPAssembler(&dnsTCPFactory{tracker: native})
 		native.assembler.SetPageRetention(native)
 		qt.tcp = native
@@ -140,9 +154,18 @@ func (qt *QueryTracker) ObserveTCP(scope observationscope.Scope, packet gopacket
 	n.delivered = 0
 	defer func() { n.observe = nil }()
 	namespace := queryNamespace(scope, prefix)
+	if qt.packetOwner != nil {
+		namespace = string(binary.BigEndian.AppendUint64([]byte(namespace), capture.CapturePolicyGeneration(packet)))
+	}
 	ci := packet.Metadata().CaptureInfo
 	ci.AncillaryData = nil
-	context := dnsTCPContext{ci: ci, scope: scope, prefix: prefix, namespace: namespace}
+	context := dnsTCPContext{ci: ci, scope: scope, prefix: prefix, namespace: namespace, retention: at, retentionKnown: !at.IsZero(), physicalKnown: !at.IsZero()}
+	if qt.packetOwner != nil {
+		context.retention, context.retentionKnown = qt.packetOwner.now, qt.packetOwner.nowKnown
+		context.physicalKnown = packetPhysicalKnown(info)
+	}
+	qt.currentOriginal = original
+	defer func() { qt.currentOriginal = nil }()
 	n.assembler.AssembleWithContext(packet.NetworkLayer().NetworkFlow(), tcp, context)
 	return n.delivered
 }
@@ -187,16 +210,18 @@ func (qt *QueryTracker) advanceTCP(at time.Time) {
 		return
 	}
 	n := qt.tcp
-	if at.After(n.watermark) {
+	if !n.watermarkKnown || at.After(n.watermark) {
+		n.watermarkKnown = true
 		n.watermark = at
 	}
 	for stream := n.head; stream != nil; {
 		next := stream.next
-		if stream.last.IsZero() && !n.watermark.IsZero() {
+		if !stream.lastKnown && n.watermarkKnown {
+			stream.lastKnown = true
 			stream.last = n.watermark
 		}
-		if !stream.last.IsZero() && !n.watermark.Before(stream.last.Add(qt.correlator.config.MaxAge)) {
-			stream.fail()
+		if stream.lastKnown && !n.watermark.Before(stream.last.Add(qt.streamAge())) {
+			stream.failWithReason("expired")
 			n.assembler.CloseStream(stream.netFlow, stream.tcpFlow, stream.namespace)
 		}
 		stream = next
@@ -226,7 +251,7 @@ func (qt *QueryTracker) failTCP(scope, prefix observationscope.Scope, netFlow, t
 func (f *dnsTCPFactory) New(netFlow, tcpFlow gopacket.Flow, tcp *layers.TCP, context reassembly.AssemblerContext) reassembly.Stream {
 	n := f.tracker
 	q := n.owner
-	if tcp == nil || !tcp.SYN || q.tcpStats.ActiveConnections >= q.correlator.config.MaxPending || q.nextTCPGeneration == math.MaxUint64 {
+	if tcp == nil || !tcp.SYN || q.tcpStats.ActiveConnections >= q.connectionLimit() || q.nextTCPGeneration == math.MaxUint64 {
 		q.tcpStats.Refused++
 		return nil
 	}
@@ -234,7 +259,7 @@ func (f *dnsTCPFactory) New(netFlow, tcpFlow gopacket.Flow, tcp *layers.TCP, con
 	if !ok {
 		return nil
 	}
-	if !c.ci.Timestamp.IsZero() && !c.ci.Timestamp.Add(q.correlator.config.MaxAge).After(n.watermark) {
+	if c.retentionKnown && n.watermarkKnown && !c.retention.Add(q.streamAge()).After(n.watermark) {
 		q.tcpStats.Refused++
 		return nil
 	}
@@ -244,7 +269,14 @@ func (f *dnsTCPFactory) New(netFlow, tcpFlow gopacket.Flow, tcp *layers.TCP, con
 		return nil
 	}
 	q.nextTCPGeneration++
-	s := &dnsTCPStream{tracker: n, scope: c.scope, prefix: c.prefix, namespace: strings.Clone(c.namespace), netFlow: netFlow, tcpFlow: tcpFlow, generation: q.nextTCPGeneration, last: c.ci.Timestamp, fixed: fixed, next: n.head}
+	s := &dnsTCPStream{tracker: n, scope: c.scope, prefix: c.prefix, namespace: strings.Clone(c.namespace), netFlow: netFlow, tcpFlow: tcpFlow, generation: q.nextTCPGeneration, last: c.retention, lastKnown: c.retentionKnown, fixed: fixed, next: n.head}
+	if q.packetOwner != nil {
+		s.packet = q.packetOwner.newStream(s.generation)
+		if s.packet == nil {
+			q.correlator.releaseFraming(fixed)
+			return nil
+		}
+	}
 	if n.head != nil {
 		n.head.previous = s
 	}
@@ -252,13 +284,24 @@ func (f *dnsTCPFactory) New(netFlow, tcpFlow gopacket.Flow, tcp *layers.TCP, con
 	q.tcpStats.ActiveConnections++
 	return s
 }
-func (s *dnsTCPStream) Accept(tcp *layers.TCP, ci gopacket.CaptureInfo, _ reassembly.TCPFlowDirection, _ reassembly.Sequence, start *bool, _ reassembly.AssemblerContext) bool {
+func (s *dnsTCPStream) Accept(tcp *layers.TCP, ci gopacket.CaptureInfo, direction reassembly.TCPFlowDirection, nextSequence reassembly.Sequence, start *bool, ac reassembly.AssemblerContext) bool {
 	if s.failed || s.complete {
 		return false
 	}
 	*start = true
-	if ci.Timestamp.After(s.last) {
-		s.last = ci.Timestamp
+	at, known := ci.Timestamp, !ci.Timestamp.IsZero()
+	if context, ok := ac.(dnsTCPContext); ok {
+		at, known = context.retention, context.retentionKnown
+		if s.packet != nil {
+			if !s.tracker.owner.packetOwner.bind(s.packet, s.tracker.owner.currentOriginal, tcp, direction, nextSequence) {
+				s.fail()
+				return false
+			}
+		}
+	}
+	if known && (!s.lastKnown || at.After(s.last)) {
+		s.last = at
+		s.lastKnown = true
 	}
 	return true
 }
@@ -278,7 +321,7 @@ func (s *dnsTCPStream) ReassembledSG(sg reassembly.ScatterGather, _ reassembly.A
 	q := s.tracker.owner
 	if !q.correlator.reserveFraming(uint64(available)) {
 		q.tcpStats.Refused++
-		s.fail()
+		s.failWithReason("retention_limit")
 		return
 	}
 	defer q.correlator.releaseFraming(uint64(available))
@@ -334,7 +377,7 @@ func (s *dnsTCPStream) grow(half *dnsTCPHalf, capacity int) bool {
 	q := s.tracker.owner
 	if !q.correlator.reserveFraming(uint64(capacity)) {
 		q.tcpStats.Refused++
-		s.fail()
+		s.failWithReason("retention_limit")
 		return false
 	}
 	next := make([]byte, len(half.buffer), capacity)
@@ -345,11 +388,17 @@ func (s *dnsTCPStream) grow(half *dnsTCPHalf, capacity int) bool {
 	q.correlator.releaseFraming(old)
 	return true
 }
-func (s *dnsTCPStream) fail() {
+func (s *dnsTCPStream) fail() { s.failWithReason("integrity") }
+func (s *dnsTCPStream) failWithReason(reason string) {
 	if s.failed || s.complete {
 		return
 	}
 	s.failed = true
+	if s.packet != nil {
+		s.packet.reason = reason
+		s.tracker.owner.packetOwner.endStream(s.packet, true)
+		s.packet = nil
+	}
 	s.tracker.owner.tcpStats.Discontinuities++
 	s.tracker.owner.correlator.ForgetGeneration(s.generation)
 	s.clear()
@@ -369,6 +418,9 @@ func (s *dnsTCPStream) CompareRetainedOverlap(direction reassembly.TCPFlowDirect
 		half = &s.halves[1]
 	}
 	different := 0
+	if s.packet != nil {
+		different = s.tracker.owner.packetOwner.compareOriginals(s.packet, direction, sequence, incoming)
+	}
 	for i, value := range incoming {
 		position := sequence.Add(i).Difference(half.start)
 		if position <= 0 && -position < len(half.buffer) && value != half.buffer[-position] {
@@ -382,6 +434,10 @@ func (s *dnsTCPStream) ReassemblyComplete(reassembly.AssemblerContext) bool {
 		return true
 	}
 	s.complete = true
+	if s.packet != nil {
+		s.tracker.owner.packetOwner.endStream(s.packet, false)
+		s.packet = nil
+	}
 	s.clear()
 	q := s.tracker.owner
 	q.correlator.ForgetGeneration(s.generation)
@@ -435,7 +491,7 @@ func (n *nativeDNSTracker) ReleasePages(count int, context reassembly.AssemblerC
 func (s *dnsTCPStream) message(wire []byte, start reassembly.Sequence, ci gopacket.CaptureInfo, direction reassembly.TCPFlowDirection) {
 	if !ValidateWire(wire) {
 		s.tracker.owner.tcpStats.Invalid++
-		s.fail()
+		s.failWithReason("invalid")
 		return
 	}
 	// The existing raw parser is reused after full structural validation. DNS
@@ -449,7 +505,7 @@ func (s *dnsTCPStream) message(wire []byte, start reassembly.Sequence, ci gopack
 	q := s.tracker.owner
 	if !q.correlator.reserveFraming(workspace) {
 		q.tcpStats.Refused++
-		s.fail()
+		s.failWithReason("retention_limit")
 		return
 	}
 	defer q.correlator.releaseFraming(workspace)
@@ -471,12 +527,43 @@ func (s *dnsTCPStream) message(wire []byte, start reassembly.Sequence, ci gopack
 	destination, _ := netip.AddrFromSlice(netFlow.Dst().Raw())
 	sourcePort := binary.BigEndian.Uint16(tcpFlow.Src().Raw())
 	destinationPort := binary.BigEndian.Uint16(tcpFlow.Dst().Raw())
-	result := q.correlator.Observe(CorrelationInput{Scope: s.namespace, Transport: 6, Source: netip.AddrPortFrom(source, sourcePort), Destination: netip.AddrPortFrom(destination, destinationPort), Generation: s.generation, ID: metadata.TransactionID, Opcode: wire[2] >> 3 & 15, QuestionIdentity: identity, QuestionCount: count, Response: metadata.IsResponse, ObservedAt: ci.Timestamp})
+	input := CorrelationInput{Scope: s.namespace, Transport: 6, Source: netip.AddrPortFrom(source, sourcePort), Destination: netip.AddrPortFrom(destination, destinationPort), Generation: s.generation, ID: metadata.TransactionID, Opcode: wire[2] >> 3 & 15, QuestionIdentity: identity, QuestionCount: count, Response: metadata.IsResponse, ObservedAt: ci.Timestamp}
+	var result CorrelationResult
+	if q.packetOwner != nil {
+		input.TimestampKnown = q.packetOwner.framePhysicalKnown(s.packet, direction, start, len(wire)+2)
+		if !input.TimestampKnown {
+			input.ObservedAt = time.Time{}
+		}
+		result = q.correlator.observe(input, false)
+	} else {
+		result = q.correlator.Observe(input)
+	}
 	metadata.CorrelatedQuery = result.Correlated
 	metadata.QueryResponseTimeMs = result.RTT.Milliseconds()
+	if s.packet != nil {
+		message := PacketMessage{Wire: wire, Metadata: metadata, Generation: s.generation, Direction: direction, StartSequence: start, FrameBytes: len(wire) + 2, CaptureInfo: ci, TimestampKnown: input.TimestampKnown}
+		if !q.packetOwner.queueFrame(s.packet, message, workspace) {
+			s.fail()
+			return
+		}
+	}
 	q.tcpStats.Completed++
 	s.tracker.delivered++
 	if s.tracker.observe != nil {
 		s.tracker.observe(TCPObservation{Metadata: metadata, Scope: s.scope, CaptureInfo: ci, NetFlow: netFlow, TransportFlow: tcpFlow, Generation: s.generation, StartSequence: start, FrameBytes: len(wire) + 2})
 	}
+}
+
+func (q *QueryTracker) connectionLimit() int {
+	if q.packetOwner != nil {
+		return q.packetOwner.cfg.MaxSessions
+	}
+	return q.correlator.config.MaxPending
+}
+
+func (q *QueryTracker) streamAge() time.Duration {
+	if q.packetOwner != nil {
+		return q.packetOwner.cfg.MaxAge
+	}
+	return q.correlator.config.MaxAge
 }

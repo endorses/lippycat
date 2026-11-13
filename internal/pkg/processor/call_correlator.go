@@ -13,6 +13,7 @@ import (
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
 	"github.com/endorses/lippycat/internal/pkg/logger"
+	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/types"
 )
 
@@ -139,12 +140,25 @@ func (cc *CallCorrelator) ProcessPacket(packet *data.CapturedPacket, hunterID st
 }
 
 func (cc *CallCorrelator) processPacketScoped(packet *data.CapturedPacket, hunterID, scope string) {
-	if packet.Metadata == nil || packet.Metadata.Sip == nil {
+	if packet == nil || packet.Metadata == nil || packet.Metadata.Sip == nil {
 		return
 	}
 
 	sip := packet.Metadata.Sip
-	timestamp := time.Unix(0, packet.TimestampNs)
+	timestamp, err := packetwire.PacketAnalysisTime(packet)
+	if err != nil {
+		logger.Warn("Rejected call correlation timestamp", "error", err)
+		return
+	}
+	var observation time.Time
+	var observationKnown bool
+	if packet.OfflineProvenance != nil {
+		observation, observationKnown, err = packetwire.PacketObservationTimestamp(packet)
+		if err != nil {
+			logger.Warn("Rejected call correlation observation time", "error", err)
+			return
+		}
+	}
 
 	// Extract tags
 	fromTag := sip.FromTag
@@ -180,12 +194,22 @@ func (cc *CallCorrelator) processPacketScoped(packet *data.CapturedPacket, hunte
 
 	cc.mu.Lock()
 	defer cc.mu.Unlock()
-	retainedAt := cc.now()
+	var retainedAt time.Time
 	windowAt := timestamp
 	clock := cc.analysisClocks[scope]
+	if packet.OfflineProvenance != nil && (scope == "" || clock == nil) {
+		logger.Warn("Rejected file call correlation without an owned analysis scope")
+		return
+	}
 	if clock != nil {
+		if observationKnown {
+			clock.Advance(observation)
+			cc.expireLocked(scope, true, 20*time.Minute)
+		}
 		retainedAt = clock.Now()
 		windowAt = retainedAt
+	} else {
+		retainedAt = cc.now()
 	}
 
 	// Try to find an existing call by tag correlation ID first
@@ -599,7 +623,13 @@ func (cc *CallCorrelator) expireLocked(scope string, selective bool, maxAge time
 		if selective && call.analysisScope != scope {
 			continue
 		}
-		now, last := cc.now(), call.LastSeen
+		var now time.Time
+		last := call.LastSeen
+		if call.analysisRetired || call.analysisClock == nil {
+			now = cc.now()
+		} else {
+			now = call.analysisClock.Now()
+		}
 		if call.decisionKnown {
 			last = call.decisionSeen
 		}

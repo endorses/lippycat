@@ -4,16 +4,15 @@ package processor
 
 import (
 	"strconv"
-	"time"
 
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/eventanalysis"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/packetdedup"
+	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/processor/source"
 	"github.com/endorses/lippycat/internal/pkg/types"
 	"github.com/endorses/lippycat/internal/pkg/vinterface"
-	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 	"google.golang.org/protobuf/proto"
 )
@@ -199,6 +198,10 @@ func (p *Processor) injectConsumerPacket(batch *source.PacketBatch, index int, p
 // output ownership and includes its incarnation in the consumer key. Reused
 // Call-IDs cannot inherit suppression from an independent earlier lifecycle.
 func (p *Processor) writeConsumerSessionPacket(batch *source.PacketBatch, index int, packet *data.CapturedPacket, admission *CallAdmission) error {
+	ci, err := packetwire.PacketOutputCaptureInfo(packet)
+	if err != nil {
+		return err
+	}
 	meta := packet.Metadata.Sip
 	owned := false
 	if p.packetDuplicates != nil && p.sessionOutputManager.writer != nil && admission == nil && p.callLifecycle != nil {
@@ -220,11 +223,12 @@ func (p *Processor) writeConsumerSessionPacket(batch *source.PacketBatch, index 
 			return nil
 		}
 	}
-	var err error
-	if admission != nil {
-		err = p.sessionOutputManager.writePacketWithAdmission(admission, meta.CallId, meta.FromUser, meta.ToUser, time.Unix(0, packet.TimestampNs), packet.Data, layers.LinkType(packet.LinkType), packet.Metadata.Rtp != nil, gopacket.CaptureInfo{Timestamp: time.Unix(0, packet.TimestampNs), CaptureLength: int(packet.CaptureLength), Length: int(packet.OriginalLength)})
+	if packet.OfflineProvenance != nil {
+		err = p.sessionOutputManager.writeExactSessionPacket(admission, packet, ci)
+	} else if admission != nil {
+		err = p.sessionOutputManager.writePacketWithAdmission(admission, meta.CallId, meta.FromUser, meta.ToUser, ci.Timestamp, packet.Data, layers.LinkType(packet.LinkType), packet.Metadata.Rtp != nil, ci)
 	} else {
-		err = p.sessionOutputManager.WritePacket(meta.CallId, meta.FromUser, meta.ToUser, time.Unix(0, packet.TimestampNs), packet.Data, layers.LinkType(packet.LinkType), packet.Metadata.Rtp != nil, gopacket.CaptureInfo{Timestamp: time.Unix(0, packet.TimestampNs), CaptureLength: int(packet.CaptureLength), Length: int(packet.OriginalLength)})
+		err = p.sessionOutputManager.WritePacket(meta.CallId, meta.FromUser, meta.ToUser, ci.Timestamp, packet.Data, layers.LinkType(packet.LinkType), packet.Metadata.Rtp != nil, ci)
 	}
 	finishPacketConsumer(claim, err == nil)
 	return err
@@ -250,4 +254,18 @@ func (p *Processor) duplicateCallPacketAllowed(packet *data.CapturedPacket) bool
 		}
 	}
 	return p.callAggregator.AcceptSIP(packet.Metadata.Sip) && p.callAggregator.AcceptRTP(packet)
+}
+
+func (p *Processor) writeConsumerRotatingPacket(batch *source.PacketBatch, index int, packet *data.CapturedPacket) error {
+	ci, err := packetwire.PacketOutputCaptureInfo(packet)
+	if err != nil {
+		return err
+	}
+	claim, include := p.beginPacketConsumer(batch, index, "pcap/rotate")
+	if !include {
+		return nil
+	}
+	err = p.autoRotatePcapWriter.writePacket(ci.Timestamp, packet.Data, layers.LinkType(packet.LinkType), packet.OfflineProvenance != nil, ci)
+	finishPacketConsumer(claim, err == nil)
+	return err
 }

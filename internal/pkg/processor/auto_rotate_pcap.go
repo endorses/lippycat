@@ -61,6 +61,8 @@ type AutoRotatePcapWriter struct {
 	packetCount     int
 	fileIndex       int
 	linkType        layers.LinkType // Link type for PCAP files (set from first packet)
+	linkKnown       bool
+	exactLink       bool
 	mu              sync.Mutex
 	idleTimer       *time.Timer
 	syncTicker      *time.Ticker
@@ -101,6 +103,10 @@ func NewAutoRotatePcapWriter(config *AutoRotateConfig) (*AutoRotatePcapWriter, e
 // WritePacket writes a packet to the current auto-rotating PCAP file. Optional
 // metadata preserves captured/original lengths; omitted metadata describes complete bytes.
 func (w *AutoRotatePcapWriter) WritePacket(timestamp time.Time, data []byte, linkType layers.LinkType, metadata ...gopacket.CaptureInfo) error {
+	return w.writePacket(timestamp, data, linkType, false, metadata...)
+}
+
+func (w *AutoRotatePcapWriter) writePacket(timestamp time.Time, data []byte, linkType layers.LinkType, exactLink bool, metadata ...gopacket.CaptureInfo) error {
 	if w == nil || !w.config.Enabled {
 		return nil
 	}
@@ -112,11 +118,17 @@ func (w *AutoRotatePcapWriter) WritePacket(timestamp time.Time, data []byte, lin
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
-	// Store link type from first packet (used for all files)
-	if w.linkType == 0 {
-		w.linkType = linkType
-		logger.Debug("Set auto-rotate PCAP link type", "link_type", linkType)
+	previousLink, previousKnown, previousExact := w.linkType, w.linkKnown, w.exactLink
+	if !exactLink && linkType == 0 {
+		linkType = layers.LinkTypeEthernet
 	}
+	if w.linkKnown && w.linkType != linkType && (w.exactLink || exactLink) {
+		return fmt.Errorf("auto-rotate PCAP packet link type differs from file header")
+	}
+	if !w.linkKnown {
+		w.linkType, w.linkKnown = linkType, true
+	}
+	w.exactLink = w.exactLink || exactLink
 
 	// Check if we need to rotate based on size or duration
 	if w.shouldRotate() {
@@ -128,6 +140,7 @@ func (w *AutoRotatePcapWriter) WritePacket(timestamp time.Time, data []byte, lin
 	// Create new file if needed
 	if w.currentFile == nil {
 		if err := w.createNewFile(timestamp); err != nil {
+			w.linkType, w.linkKnown, w.exactLink = previousLink, previousKnown, previousExact
 			return fmt.Errorf("failed to create new auto-rotate PCAP file: %w", err)
 		}
 	}
@@ -230,7 +243,7 @@ func (w *AutoRotatePcapWriter) createNewFile(timestamp time.Time) error {
 	// Create PCAP writer with actual link type from captured packets
 	// Default to Ethernet if no packets received yet (shouldn't happen in normal flow)
 	linkType := w.linkType
-	if linkType == 0 {
+	if !w.linkKnown && linkType == 0 {
 		linkType = layers.LinkTypeEthernet
 	}
 	pcapWriter := pcapgo.NewWriterNanos(file)

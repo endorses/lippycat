@@ -12,6 +12,9 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/eventanalysis"
 	"github.com/endorses/lippycat/internal/pkg/events"
 	"github.com/endorses/lippycat/internal/pkg/logger"
+	"github.com/endorses/lippycat/internal/pkg/packetwire"
+	"github.com/endorses/lippycat/internal/pkg/pipeline"
+	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
 	"github.com/endorses/lippycat/internal/pkg/types"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
@@ -63,6 +66,15 @@ func (a *packetEventAnalysis) start() error {
 }
 
 func (a *packetEventAnalysis) observe(batch *data.PacketBatch) error {
+	if err := packetwire.RejectOfflineProvenanceBatch(batch); err != nil {
+		return err
+	}
+	return a.observePrepared(batch)
+}
+
+// observePrepared is an internal exact-facts consumer, not transport admission.
+// The public subscription path continues to reject all offline sidecars.
+func (a *packetEventAnalysis) observePrepared(batch *data.PacketBatch) error {
 	if batch == nil || len(batch.Packets) == 0 || batch.MonitorEventAnalysis != data.MonitorEventAnalysis_MONITOR_EVENT_ANALYSIS_CLIENT_REQUIRED || !a.active() {
 		return nil
 	}
@@ -94,6 +106,29 @@ func (a *packetEventAnalysis) observe(batch *data.PacketBatch) error {
 		if raw == nil {
 			continue
 		}
+		at, err := packetwire.PacketAnalysisTime(raw)
+		if err != nil {
+			recordError(err)
+			continue
+		}
+		if raw.OfflineProvenance != nil {
+			envelope, err := grpcadapter.FromCapturedPacketWithOfflineProvenance(raw, pipeline.SourceProvenance{Kind: pipeline.SourceGRPC, NodeID: nodeID, ProducerSessionID: batch.ProducerSessionId, CaptureEpoch: batch.CaptureEpoch})
+			if err != nil {
+				recordError(err)
+				continue
+			}
+			packetSource := source
+			packetSource.CaptureEpoch = envelope.Source.ObservationScope.CaptureEpoch()
+			packetSource.ObservationScope = envelope.Source.ObservationScope
+			packetSource.InputFile = envelope.Source.InputFile
+			packetSource.InterfaceName, packetSource.InterfaceIndex = raw.InterfaceName, raw.InterfaceIndex
+			if err := a.runtime.ObservePacket(packetSource, capture.PacketInfo{Packet: envelope.Packet(), LinkType: envelope.LinkType, Interface: raw.InterfaceName,
+				SourcePath: envelope.Source.InputFile, SourceIndex: envelope.Source.ArgumentIndex, Provenance: envelope.Source.PacketProvenance,
+				ObservationScope: envelope.Source.ObservationScope, ObservationTime: envelope.Source.ObservationTime, ObservationTimeKnown: envelope.Source.ObservationTimeKnown}); err != nil {
+				recordError(err)
+			}
+			continue
+		}
 		if len(raw.Data) == 0 {
 			if err := a.runtime.ObserveCaptured(source, []*data.CapturedPacket{raw}); err != nil {
 				recordError(err)
@@ -101,7 +136,7 @@ func (a *packetEventAnalysis) observe(batch *data.PacketBatch) error {
 			continue
 		}
 		packet := gopacket.NewPacket(raw.Data, layers.LinkType(raw.LinkType), gopacket.Default)
-		packet.Metadata().CaptureInfo = gopacket.CaptureInfo{Timestamp: time.Unix(0, raw.TimestampNs), CaptureLength: int(raw.CaptureLength), Length: int(raw.OriginalLength), InterfaceIndex: int(raw.InterfaceIndex)}
+		packet.Metadata().CaptureInfo = gopacket.CaptureInfo{Timestamp: at, CaptureLength: int(raw.CaptureLength), Length: int(raw.OriginalLength), InterfaceIndex: int(raw.InterfaceIndex)}
 		packetSource := source
 		packetSource.InterfaceName = raw.InterfaceName
 		packetSource.InterfaceIndex = raw.InterfaceIndex

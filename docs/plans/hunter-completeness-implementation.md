@@ -947,6 +947,7 @@ Primary modules: [hunter source manager](../../internal/pkg/hunter/capture/manag
 - [x] Prepare a closed internal offline-provenance codec with exact timestamp availability and explicit original/representative-derived semantics; retain legacy encoding and refuse sidecars at unsupported network, queue and durable recovery boundaries before processing, acknowledgment or retirement.
 - [x] Add explicit sticky internal sender-spool and receiver-custody format preparation before any offline sidecar publication; preserve legacy stores, custody identity and signatures, enforce closed preallocation validation, and qualify uncertain writes, restart and downgrade refusal without advertising external support.
 - [x] Preserve exact file facts through internal scoped-call carriers and explicit source decoding; distinguish file scopes from live/legacy analysis and retain supplied replay high-water without promoting transport identity or capture authority.
+- [x] Prepare checked exact-time projections for PCAP, owned call analysis and remote presentation; preserve represented bytes/link/lengths, refuse unsupported file retention and classic-PCAP times, and verify failed output cannot settle duplicate admission.
 - [x] Synthesize effective timestamps for explicitly timestamp-less source-order PCAPNG records from the shared pass high-water, while retaining physical missing timestamps and explicit provenance; cover both byte orders, backward timed records, argument boundaries and fresh-pass reset.
 - [x] Wire actual hunter/tap application detectors and edge DNS analyzers to capture-owned live/replay clocks; carry ordered BPF-excluded progress and final EOF high-water, including event-only capture and synthetic-zero/pre-year-1 cases, without advancing authorization time.
 - [ ] Apply high-water expiry before each valid record; backward timestamps cannot revive state. New passes revalidate inputs, get new capture epochs and reset fragments/TCP/detector/promotions/media/SMS/mail analysis without renewing authorization.
@@ -10696,3 +10697,61 @@ final code with the existing unrelated-schema overlay. Supported role and LI
 partitions compile and vet; CUDA link execution remains unavailable. No manual
 content, dependencies, configuration defaults or unrelated event-schema drafts
 change.
+
+### Exact-time downstream consumer preparation
+
+Checked consumer projections now distinguish effective analysis/display time
+from represented capture output. Timed originals retain physical capture time,
+lengths and interface; explicitly untimed originals use only the effective
+synthetic timestamp while their missing physical time remains unchanged.
+Representative derived records use effective capture information matching their
+emitted bytes. Legacy nanosecond zero retains its existing Unix-epoch meaning.
+Closed-header errors and hidden provenance fields refuse projection without
+fallback; full recipe validation remains the profile-admission responsibility.
+
+Unified, per-call and rotating PCAP consumers use those projections. Exact NULL
+link type zero is available independently of legacy omitted-link fallback.
+Incompatible links and unrepresentable classic-PCAP times refuse output before
+successful sink admission or duplicate settlement. Session output retains one
+shared lifecycle barrier for legacy and exact writes.
+
+Call aggregation and correlation use effective time and supplied observation
+high-water only under an existing private replay-clock owner. File packets cannot
+create an owner implicitly or fall back to live wall-clock retention. Mutation
+checks preserve the original owner across retirement/replacement. Known Go-zero
+retry deadlines and RTP arrivals are distinguished from unavailable values.
+
+Remote display, raw SMS parsing and explicit internal event analysis consume
+checked effective capture facts without changing source trust. Displayed raw
+bytes retain their represented link and lengths; recipe-backed RADIUS analysis
+uses the effective view. Remote file call/SMS/RTP retention remains explicitly
+refused until an isolated scoped owner is implemented. Public monitoring streams
+continue to reject offline sidecars before analysis state is created.
+
+This increment does not enable negotiation, change default wire encoding or
+complete the broad provenance/output tasks. Remaining prerequisites include
+authoritative LI/learned-media time consumers, processor RADIUS scope handling,
+complete source/output projection, remote scoped retention and coordinated
+peer/relay/subscription readiness.
+
+The next call-scope increment must separate per-record correlation namespace
+from joined pass/session clock ownership. Mixed file arguments and interfaces
+must not allocate an unbounded clock registry or collide with raw live Call-IDs.
+Reliable stream disconnect is not file EOF: owner retirement requires an ordered
+consumer boundary, while ordinary processed-record checkpoints retain the owner.
+
+Shared projection races pass three runs (1.146 s). Full VoIP races pass
+(17.264 s); correlation, replay-clock and completion-monitor races pass three
+runs (1.828 s). Remote package races pass (2.880 s), with affected LI cases and
+NULL/recipe-backed RADIUS regressions also passing three runs. Final affected
+PCAP, session-output, auto-rotate and duplicate-admission races pass three runs
+in ordinary and LI builds (processor 4.180 s / 4.752 s). Actual sink tests cover
+physical and synthetic timestamps, represented lengths, exact NULL, explicit
+wide/Go-zero refusal, mixed-link refusal before rotation, unchanged legacy zero
+behavior and initial-open failure followed by a successful different-link retry.
+Independent reviews cover time availability, writer lifecycle and link-state
+rollback. Required `make test`, `make build-matrix` and `make verify-no-li` pass
+on the final code with the existing unrelated-schema overlay. Supported role
+and LI partitions compile and vet; CUDA link execution remains unavailable.
+This increment changes no manual content, dependencies, configuration defaults
+or unrelated event-schema drafts.

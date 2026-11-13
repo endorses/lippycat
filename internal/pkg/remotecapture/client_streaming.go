@@ -9,7 +9,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"time"
 
 	"github.com/endorses/lippycat/api/gen/data"
 	eventsv1 "github.com/endorses/lippycat/api/gen/events/v1"
@@ -118,22 +117,31 @@ func (c *Client) StreamPacketsWithFilter(hunterIDs []string) error {
 					displays := make([]types.PacketDisplay, 0, len(batch.Packets))
 					callEnded := false
 					for _, pkt := range batch.Packets {
+						display, err := c.convertToPacketDisplayE(pkt, batch.HunterId)
+						if err != nil {
+							logger.Warn("Refused invalid remote packet", "hunter_id", batch.HunterId, "error", err)
+							continue
+						}
 						c.callsMu.Lock()
-						c.expireSMSLocked(time.Unix(0, pkt.TimestampNs))
+						c.expireSMSLocked(display.Timestamp)
 						c.callsMu.Unlock()
-						display := c.convertToPacketDisplay(pkt, batch.HunterId)
 						displays = append(displays, display)
 
 						// Update call state from VoIP metadata
 						if pkt.Metadata != nil {
 							if pkt.Metadata.Sip != nil {
-								if c.updateCallState(pkt, batch.HunterId) {
+								terminal, err := c.updateCallStateE(pkt, batch.HunterId)
+								if err != nil {
+									logger.Warn("Refused remote call mutation", "hunter_id", batch.HunterId, "error", err)
+								} else if terminal {
 									callEnded = true
 								}
 							}
 							// Update RTP quality metrics
 							if pkt.Metadata.Rtp != nil {
-								c.updateRTPQuality(pkt)
+								if err := c.updateRTPQualityE(pkt); err != nil {
+									logger.Warn("Refused remote RTP mutation", "hunter_id", batch.HunterId, "error", err)
+								}
 							}
 						}
 					}

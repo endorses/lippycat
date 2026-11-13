@@ -12,6 +12,7 @@ import (
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/constants"
 	"github.com/endorses/lippycat/internal/pkg/logger"
+	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	pcaputil "github.com/endorses/lippycat/internal/pkg/pcap"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
@@ -34,6 +35,11 @@ type Writer struct {
 	writeErrors     atomic.Uint64 // Total write errors
 	consecErrors    atomic.Uint64 // Consecutive write errors
 	lastErrorLogged atomic.Int64  // Timestamp of last error log
+
+	queuedLinkKnown bool
+	queuedLinkType  layers.LinkType
+	queuedExactLink bool
+	fileLinkType    layers.LinkType
 
 	headerWritten bool   // Whether the PCAP file header has been written
 	flushedErrors uint64 // writer-worker owned; cumulative errors acknowledged by a boundary
@@ -125,8 +131,38 @@ func (w *Writer) QueuePackets(packets []*data.CapturedPacket) bool {
 	if !w.started || w.stopped {
 		return false
 	}
+	linkKnown, linkType, exactLink := w.queuedLinkKnown, w.queuedLinkType, w.queuedExactLink
+	for _, packet := range packets {
+		ci, err := packetwire.PacketOutputCaptureInfo(packet)
+		if err != nil {
+			logger.Warn("PCAP queue rejected invalid capture record", "error", err)
+			return false
+		}
+		if err := pcaputil.ValidateCaptureInfo(ci, packet.Data, constants.DefaultPCAPSnapLen); err != nil {
+			if packet.OfflineProvenance != nil {
+				logger.Warn("PCAP queue rejected invalid capture record", "error", err)
+				return false
+			}
+			// Legacy invalid records retain asynchronous error reporting, but
+			// cannot select a header that their worker write will never create.
+			continue
+		}
+		actualLink := layers.LinkType(packet.LinkType)
+		if packet.OfflineProvenance == nil && actualLink == 0 {
+			actualLink = layers.LinkTypeEthernet
+		}
+		if linkKnown && actualLink != linkType && (exactLink || packet.OfflineProvenance != nil) {
+			logger.Warn("PCAP queue rejected mixed link types", "file_link_type", linkType, "packet_link_type", actualLink)
+			return false
+		}
+		if !linkKnown {
+			linkKnown, linkType = true, actualLink
+		}
+		exactLink = exactLink || packet.OfflineProvenance != nil
+	}
 	select {
 	case w.writeQueue <- writeRequest{packets: packets}:
+		w.queuedLinkKnown, w.queuedLinkType, w.queuedExactLink = linkKnown, linkType, exactLink
 		return true
 	default:
 		logger.Warn("PCAP write queue full, dropping batch", "packets", len(packets))
@@ -205,35 +241,29 @@ func (w *Writer) writeWorker() {
 func (w *Writer) writePacketBatch(packets []*data.CapturedPacket) {
 	// No mutex needed - single writer goroutine ensures serial access
 
-	// Write PCAP file header on first batch, using the actual link type
-	if !w.headerWritten && len(packets) > 0 {
-		linkType := layers.LinkType(packets[0].LinkType)
-		if linkType == 0 {
-			linkType = layers.LinkTypeEthernet // fallback for legacy packets without LinkType
-		}
-		if err := w.writer.WriteFileHeader(constants.DefaultPCAPSnapLen, linkType); err != nil {
-			w.writeErrors.Add(1)
-			w.consecErrors.Add(1)
-			logger.Error("Failed to write PCAP header", "error", err, "link_type", linkType)
-			return
-		}
-		w.headerWritten = true
-	}
-
 	batchErrors := 0
 	for _, pkt := range packets {
-		// Convert timestamp
-		timestamp := time.Unix(0, pkt.TimestampNs)
-
-		// Create capture info
-		ci := gopacket.CaptureInfo{
-			Timestamp:     timestamp,
-			CaptureLength: int(pkt.CaptureLength),
-			Length:        int(pkt.OriginalLength),
+		ci, writeErr := packetwire.PacketOutputCaptureInfo(pkt)
+		if writeErr == nil {
+			writeErr = pcaputil.ValidateCaptureInfo(ci, pkt.Data, constants.DefaultPCAPSnapLen)
 		}
-
-		// Write packet
-		if err := writeValidatedPacket(w.writer, ci, pkt.Data); err != nil {
+		if writeErr == nil && !w.headerWritten {
+			linkType := layers.LinkType(pkt.LinkType)
+			if pkt.OfflineProvenance == nil && linkType == 0 {
+				linkType = layers.LinkTypeEthernet
+			}
+			writeErr = w.writer.WriteFileHeader(constants.DefaultPCAPSnapLen, linkType)
+			if writeErr == nil {
+				w.headerWritten, w.fileLinkType = true, linkType
+			}
+		}
+		if writeErr == nil && pkt.OfflineProvenance != nil && layers.LinkType(pkt.LinkType) != w.fileLinkType {
+			writeErr = fmt.Errorf("PCAP packet link type differs from file header")
+		}
+		if writeErr == nil {
+			writeErr = writeValidatedPacket(w.writer, ci, pkt.Data)
+		}
+		if err := writeErr; err != nil {
 			batchErrors++
 			w.writeErrors.Add(1)
 			consecErrors := w.consecErrors.Add(1)

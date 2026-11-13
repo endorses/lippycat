@@ -137,6 +137,8 @@ type CallPcapWriter struct {
 	startTime  time.Time
 	lastWrite  time.Time
 	linkType   layers.LinkType // Link type for PCAP files (set from first packet)
+	linkKnown  bool
+	exactLink  bool
 	// SIP file
 	sipFile        *os.File
 	sipWriter      *pcapgo.Writer
@@ -319,6 +321,10 @@ func (pwm *PcapWriterManager) WritePacket(callID, from, to string, timestamp tim
 // when its generation no longer owns callID. Direct manager writes pass zero and
 // intentionally target the current generation.
 func (pwm *PcapWriterManager) writePacketGeneration(callID, from, to string, timestamp time.Time, data []byte, linkType layers.LinkType, isRTP bool, requiredGeneration uint64, metadata ...gopacket.CaptureInfo) error {
+	return pwm.writePacketGenerationExact(callID, from, to, timestamp, data, linkType, isRTP, requiredGeneration, false, metadata...)
+}
+
+func (pwm *PcapWriterManager) writePacketGenerationExact(callID, from, to string, timestamp time.Time, data []byte, linkType layers.LinkType, isRTP bool, requiredGeneration uint64, exactLink bool, metadata ...gopacket.CaptureInfo) error {
 	if pwm == nil || !pwm.config.Enabled {
 		return nil
 	}
@@ -336,13 +342,17 @@ func (pwm *PcapWriterManager) writePacketGeneration(callID, from, to string, tim
 	if requiredGeneration != 0 && admission.Generation() != requiredGeneration {
 		return fmt.Errorf("%w: call %q generation %d is no longer current", ErrCallPcapWriterClosed, callID, requiredGeneration)
 	}
-	return pwm.writePacketWithAdmission(admission, callID, from, to, timestamp, data, linkType, isRTP, metadata...)
+	return pwm.writePacketWithAdmissionExact(admission, callID, from, to, timestamp, data, linkType, isRTP, exactLink, metadata...)
 }
 
 // writePacketWithAdmission performs the irreversible PCAP acceptance step under
 // a packet-scoped admission already held by the processor pipeline. This keeps
 // LI and PCAP on the same side of a concurrent finalization boundary.
 func (pwm *PcapWriterManager) writePacketWithAdmission(admission *CallAdmission, callID, from, to string, timestamp time.Time, data []byte, linkType layers.LinkType, isRTP bool, metadata ...gopacket.CaptureInfo) error {
+	return pwm.writePacketWithAdmissionExact(admission, callID, from, to, timestamp, data, linkType, isRTP, false, metadata...)
+}
+
+func (pwm *PcapWriterManager) writePacketWithAdmissionExact(admission *CallAdmission, callID, from, to string, timestamp time.Time, data []byte, linkType layers.LinkType, isRTP bool, exactLink bool, metadata ...gopacket.CaptureInfo) error {
 	if pwm == nil || !pwm.config.Enabled || admission == nil {
 		return nil
 	}
@@ -361,9 +371,9 @@ func (pwm *PcapWriterManager) writePacketWithAdmission(admission *CallAdmission,
 	var closedPath string
 	var writeErr error
 	if isRTP {
-		closedPath, writeErr = writer.writeRTPPacket(timestamp, data, linkType, metadata...)
+		closedPath, writeErr = writer.writeRTPPacketExact(timestamp, data, linkType, exactLink, metadata...)
 	} else {
-		closedPath, writeErr = writer.writeSIPPacket(timestamp, data, linkType, metadata...)
+		closedPath, writeErr = writer.writeSIPPacketExact(timestamp, data, linkType, exactLink, metadata...)
 	}
 	// Claim callback order while the manager lease still prevents finalization.
 	// The callback itself runs after the manager lock is released.
@@ -489,6 +499,10 @@ func (writer *CallPcapWriter) WriteSIPPacket(timestamp time.Time, data []byte, l
 }
 
 func (writer *CallPcapWriter) writeSIPPacket(timestamp time.Time, data []byte, linkType layers.LinkType, metadata ...gopacket.CaptureInfo) (string, error) {
+	return writer.writeSIPPacketExact(timestamp, data, linkType, false, metadata...)
+}
+
+func (writer *CallPcapWriter) writeSIPPacketExact(timestamp time.Time, data []byte, linkType layers.LinkType, exactLink bool, metadata ...gopacket.CaptureInfo) (string, error) {
 	if writer == nil {
 		return "", nil
 	}
@@ -505,17 +519,24 @@ func (writer *CallPcapWriter) writeSIPPacket(timestamp time.Time, data []byte, l
 	var closedPath string
 	defer writer.mu.Unlock()
 
-	// Store link type from first packet (used for all files in this call)
-	if writer.linkType == 0 {
-		writer.linkType = linkType
-		logger.Debug("Set PCAP link type for call", "call_id", writer.callID, "link_type", linkType)
+	previousLink, previousKnown, previousExact := writer.linkType, writer.linkKnown, writer.exactLink
+	if !exactLink && linkType == 0 {
+		linkType = layers.LinkTypeEthernet
 	}
+	if writer.linkKnown && writer.linkType != linkType && (writer.exactLink || exactLink) {
+		return "", fmt.Errorf("per-call PCAP packet link type differs from file header")
+	}
+	if !writer.linkKnown {
+		writer.linkType, writer.linkKnown = linkType, true
+	}
+	writer.exactLink = writer.exactLink || exactLink
 
 	// Create SIP file on first SIP packet (deferred from createInitialFiles)
 	if writer.sipWriter == nil {
 		var err error
 		closedPath, err = writer.rotateSIPFile()
 		if err != nil {
+			writer.linkType, writer.linkKnown, writer.exactLink = previousLink, previousKnown, previousExact
 			return closedPath, fmt.Errorf("failed to create SIP PCAP file: %w", err)
 		}
 	}
@@ -557,6 +578,10 @@ func (writer *CallPcapWriter) WriteRTPPacket(timestamp time.Time, data []byte, l
 }
 
 func (writer *CallPcapWriter) writeRTPPacket(timestamp time.Time, data []byte, linkType layers.LinkType, metadata ...gopacket.CaptureInfo) (string, error) {
+	return writer.writeRTPPacketExact(timestamp, data, linkType, false, metadata...)
+}
+
+func (writer *CallPcapWriter) writeRTPPacketExact(timestamp time.Time, data []byte, linkType layers.LinkType, exactLink bool, metadata ...gopacket.CaptureInfo) (string, error) {
 	if writer == nil {
 		return "", nil
 	}
@@ -573,17 +598,24 @@ func (writer *CallPcapWriter) writeRTPPacket(timestamp time.Time, data []byte, l
 	var closedPath string
 	defer writer.mu.Unlock()
 
-	// Store link type from first packet (used for all files in this call)
-	if writer.linkType == 0 {
-		writer.linkType = linkType
-		logger.Debug("Set PCAP link type for call", "call_id", writer.callID, "link_type", linkType)
+	previousLink, previousKnown, previousExact := writer.linkType, writer.linkKnown, writer.exactLink
+	if !exactLink && linkType == 0 {
+		linkType = layers.LinkTypeEthernet
 	}
+	if writer.linkKnown && writer.linkType != linkType && (writer.exactLink || exactLink) {
+		return "", fmt.Errorf("per-call PCAP packet link type differs from file header")
+	}
+	if !writer.linkKnown {
+		writer.linkType, writer.linkKnown = linkType, true
+	}
+	writer.exactLink = writer.exactLink || exactLink
 
 	// Create RTP file on first RTP packet (deferred from createInitialFiles)
 	if writer.rtpWriter == nil {
 		var err error
 		closedPath, err = writer.rotateRTPFile()
 		if err != nil {
+			writer.linkType, writer.linkKnown, writer.exactLink = previousLink, previousKnown, previousExact
 			return closedPath, fmt.Errorf("failed to create RTP PCAP file: %w", err)
 		}
 	}
@@ -679,7 +711,7 @@ func (pwm *PcapWriterManager) finalizeCallIfIdle(callID string, maxIdle time.Dur
 // so Call-ID reuse after tombstone expiry cannot mutate finalized output.
 func (writer *CallPcapWriter) openCallPcapFile(filePath string) (*os.File, *pcapgo.Writer, string, error) {
 	linkType := writer.linkType
-	if linkType == 0 {
+	if !writer.linkKnown && linkType == 0 {
 		linkType = layers.LinkTypeEthernet
 	}
 

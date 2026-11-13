@@ -31,7 +31,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/logger"
@@ -420,14 +419,7 @@ func (p *Processor) processBatch(batch *source.PacketBatch) {
 
 			// Write non-VoIP packet to auto-rotating PCAP
 			if len(packet.Data) > 0 {
-				claim, include := p.beginPacketConsumer(batch, index, "pcap/rotate")
-				if !include {
-					continue
-				}
-				timestamp := time.Unix(0, packet.TimestampNs)
-				linkType := layers.LinkType(packet.LinkType)
-				writeErr := p.autoRotatePcapWriter.WritePacket(timestamp, packet.Data, linkType, gopacket.CaptureInfo{Timestamp: timestamp, CaptureLength: int(packet.CaptureLength), Length: int(packet.OriginalLength)})
-				finishPacketConsumer(claim, writeErr == nil)
+				writeErr := p.writeConsumerRotatingPacket(batch, index, packet)
 				if writeErr != nil {
 					logger.Warn("Failed to write packet to auto-rotate PCAP", "error", writeErr)
 				}
@@ -471,12 +463,18 @@ func (p *Processor) processBatch(batch *source.PacketBatch) {
 		// We need to convert the protobuf packets to types.PacketDisplay format
 		displayPackets := make([]types.PacketDisplay, 0, len(packets))
 		for index, pkt := range packets {
+			timestamp, err := packetwire.PacketAnalysisTime(pkt)
+			if err != nil {
+				p.vifInjectionErrors.Add(1)
+				logger.Warn("Refused virtual interface packet timestamp", "error", err)
+				continue
+			}
 			display := types.PacketDisplay{
 				Original:               batch.Envelopes[index].Original,
 				Interface:              pkt.InterfaceName,
 				ObservationDomain:      pkt.ObservationDomain,
 				ObservationDomainKnown: pkt.ObservationDomainKnown,
-				Timestamp:              time.Unix(0, pkt.TimestampNs),
+				Timestamp:              timestamp,
 				RawData:                pkt.Data,                      // Raw packet bytes (includes Ethernet header if LinkType is Ethernet)
 				LinkType:               layers.LinkType(pkt.LinkType), // Link layer type (Ethernet, Raw IP, etc.)
 			}

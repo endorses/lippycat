@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/callregistry"
 	"github.com/endorses/lippycat/internal/pkg/voip"
 	"github.com/google/gopacket"
@@ -222,43 +223,36 @@ func (m *SessionOutputManager) FinishCaptureScope(scope string) error {
 // lock. Close first rejects new writes, then waits for admitted writes before
 // closing the writer, without holding a lock across external callbacks.
 func (m *SessionOutputManager) WritePacket(
-	callID, from, to string,
-	timestamp time.Time,
-	data []byte,
-	linkType layers.LinkType,
-	isRTP bool,
-	metadata ...gopacket.CaptureInfo,
+	callID, from, to string, timestamp time.Time, data []byte,
+	linkType layers.LinkType, isRTP bool, metadata ...gopacket.CaptureInfo,
 ) error {
-	if m == nil {
-		return nil
-	}
-	m.lifecycleMu.Lock()
-	if m.closed {
-		m.lifecycleMu.Unlock()
-		return errSessionOutputClosed
-	}
-	writer := m.writer
-	if writer != nil {
-		m.writesWG.Add(1)
-	}
-	m.lifecycleMu.Unlock()
-	if writer == nil {
-		return nil
-	}
-	defer m.writesWG.Done()
-
-	return writer.WritePacket(callID, from, to, timestamp, data, linkType, isRTP, metadata...)
+	return m.withPacketWriter(func(writer *PcapWriterManager) error {
+		return writer.WritePacket(callID, from, to, timestamp, data, linkType, isRTP, metadata...)
+	})
 }
 
 func (m *SessionOutputManager) writePacketWithAdmission(
-	admission *CallAdmission,
-	callID, from, to string,
-	timestamp time.Time,
-	data []byte,
-	linkType layers.LinkType,
-	isRTP bool,
-	metadata ...gopacket.CaptureInfo,
+	admission *CallAdmission, callID, from, to string, timestamp time.Time,
+	data []byte, linkType layers.LinkType, isRTP bool, metadata ...gopacket.CaptureInfo,
 ) error {
+	return m.withPacketWriter(func(writer *PcapWriterManager) error {
+		return writer.writePacketWithAdmission(admission, callID, from, to, timestamp, data, linkType, isRTP, metadata...)
+	})
+}
+
+// writeExactSessionPacket preserves explicit link availability behind the same
+// lifecycle barrier as legacy writes. It never upgrades capture authority.
+func (m *SessionOutputManager) writeExactSessionPacket(admission *CallAdmission, packet *data.CapturedPacket, ci gopacket.CaptureInfo) error {
+	return m.withPacketWriter(func(writer *PcapWriterManager) error {
+		meta := packet.Metadata.Sip
+		if admission != nil {
+			return writer.writePacketWithAdmissionExact(admission, meta.CallId, meta.FromUser, meta.ToUser, ci.Timestamp, packet.Data, layers.LinkType(packet.LinkType), packet.Metadata.Rtp != nil, true, ci)
+		}
+		return writer.writePacketGenerationExact(meta.CallId, meta.FromUser, meta.ToUser, ci.Timestamp, packet.Data, layers.LinkType(packet.LinkType), packet.Metadata.Rtp != nil, 0, true, ci)
+	})
+}
+
+func (m *SessionOutputManager) withPacketWriter(write func(*PcapWriterManager) error) error {
 	if m == nil {
 		return nil
 	}
@@ -276,7 +270,7 @@ func (m *SessionOutputManager) writePacketWithAdmission(
 		return nil
 	}
 	defer m.writesWG.Done()
-	return writer.writePacketWithAdmission(admission, callID, from, to, timestamp, data, linkType, isRTP, metadata...)
+	return write(writer)
 }
 
 // Close is safe for concurrent use and preserves shutdown ordering: stop the

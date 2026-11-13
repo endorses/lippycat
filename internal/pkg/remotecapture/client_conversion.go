@@ -18,6 +18,8 @@ import (
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/api/gen/management"
 	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/logger"
+	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
 	sharedsip "github.com/endorses/lippycat/internal/pkg/sip"
 	"github.com/endorses/lippycat/internal/pkg/sms"
@@ -26,15 +28,39 @@ import (
 
 // convertToPacketDisplay converts a CapturedPacket to PacketDisplay
 func (c *Client) convertToPacketDisplay(pkt *data.CapturedPacket, hunterID string) types.PacketDisplay {
+	display, err := c.convertToPacketDisplayE(pkt, hunterID)
+	if err != nil {
+		logger.Warn("Failed to convert remote packet", "hunter_id", hunterID, "error", err)
+	}
+	return display
+}
+
+// convertToPacketDisplayE is an internal exact-facts conversion. Stream admission
+// still refuses offline sidecars until a transport profile is negotiated.
+func (c *Client) convertToPacketDisplayE(pkt *data.CapturedPacket, hunterID string) (types.PacketDisplay, error) {
+	ts, err := packetwire.PacketAnalysisTime(pkt)
+	if err != nil {
+		return types.PacketDisplay{}, fmt.Errorf("remote packet time: %w", err)
+	}
+
 	// Determine link type from packet metadata (safe: link types are small enum values)
 	linkType := layers.LinkType(pkt.LinkType) // #nosec G115
-	if linkType == 0 {
+	if linkType == 0 && pkt.OfflineProvenance == nil {
 		// Default to Ethernet if not specified
 		linkType = layers.LinkTypeEthernet
 	}
 
 	// Parse packet using gopacket with correct link type
 	packet := gopacket.NewPacket(pkt.Data, linkType, gopacket.Default)
+	analysisLinkType := linkType
+	if pkt.OfflineProvenance != nil {
+		var err error
+		packet, _, err = packetwire.AnalysisPacketWithOfflineProvenance(pkt)
+		if err != nil {
+			return types.PacketDisplay{}, fmt.Errorf("remote packet view: %w", err)
+		}
+		analysisLinkType = layers.LinkType(pkt.OfflineProvenance.EffectiveLinkType)
+	}
 
 	// Use shared extraction logic for basic fields
 	fields := capture.ExtractPacketFields(packet)
@@ -116,9 +142,6 @@ func (c *Client) convertToPacketDisplay(pkt *data.CapturedPacket, hunterID strin
 			}
 		}
 	}
-
-	// Parse timestamp
-	ts := time.Unix(0, pkt.TimestampNs)
 
 	// Use interface name from packet (set by hunter), or fall back to index-based lookup
 	var ifaceName string
@@ -246,8 +269,10 @@ func (c *Client) convertToPacketDisplay(pkt *data.CapturedPacket, hunterID strin
 	if o, err := grpcadapter.RADIUSFromProto(pkt); err == nil && o != nil {
 		radiusData = types.RADIUSMetadataFromObservation(o)
 	} else {
-		packet.Metadata().CaptureInfo = gopacket.CaptureInfo{Timestamp: ts, CaptureLength: int(pkt.CaptureLength), Length: int(pkt.OriginalLength)}
-		radiusData = capture.RADIUSDisplay(capture.PacketInfo{Packet: packet, LinkType: linkType})
+		if pkt.OfflineProvenance == nil {
+			packet.Metadata().CaptureInfo = gopacket.CaptureInfo{Timestamp: ts, CaptureLength: int(pkt.CaptureLength), Length: int(pkt.OriginalLength)}
+		}
+		radiusData = capture.RADIUSDisplay(capture.PacketInfo{Packet: packet, LinkType: analysisLinkType})
 	}
 	if radiusData != nil {
 		protocol, info = "RADIUS", radiusData.Summary()
@@ -272,7 +297,7 @@ func (c *Client) convertToPacketDisplay(pkt *data.CapturedPacket, hunterID strin
 		DNSData:                dnsData,   // DNS metadata if applicable
 		LinkType:               linkType,  // Link layer type
 		RADIUSData:             radiusData,
-	}
+	}, nil
 }
 
 // convertToHunterInfo converts ConnectedHunter to HunterInfo
@@ -457,18 +482,47 @@ func effectiveSIPMethod(sip *data.SIPMetadata) string {
 // (e.g. a BYE ending the call), so the caller can flush the update to the
 // handler immediately instead of waiting for the next (possibly never-arriving)
 // packet batch.
-func (c *Client) updateCallState(pkt *data.CapturedPacket, hunterID string) (becameTerminal bool) {
+func (c *Client) updateCallState(pkt *data.CapturedPacket, hunterID string) bool {
+	terminal, err := c.updateCallStateE(pkt, hunterID)
+	if err != nil {
+		logger.Warn("Failed to update remote call", "hunter_id", hunterID, "error", err)
+	}
+	return terminal
+}
+
+// remoteCallTime prevents file observations from entering live call and SMS
+// retention. A file-scoped owner is required before that admission can open.
+func remoteCallTime(pkt *data.CapturedPacket) (time.Time, error) {
+	at, err := packetwire.PacketAnalysisTime(pkt)
+	if err != nil {
+		return time.Time{}, err
+	}
+	if pkt.OfflineProvenance != nil {
+		return time.Time{}, fmt.Errorf("remote file call retention requires an explicit scoped owner")
+	}
+	return at, nil
+}
+
+func (c *Client) updateCallStateE(pkt *data.CapturedPacket, hunterID string) (bool, error) {
+	timestamp, err := remoteCallTime(pkt)
+	if err != nil {
+		return false, err
+	}
+	if pkt.Metadata == nil {
+		return false, nil
+	}
+
 	sip := pkt.Metadata.Sip
 	if sip == nil || sip.CallId == "" {
-		return false
+		return false, nil
 	}
 
 	c.callsMu.Lock()
 	defer c.callsMu.Unlock()
 	if c.smsClosed {
-		return false
+		return false, nil
 	}
-	c.expireSMSLocked(time.Unix(0, pkt.TimestampNs))
+	c.expireSMSLocked(timestamp)
 
 	call, exists := c.calls[sip.CallId]
 	if !exists {
@@ -480,7 +534,7 @@ func (c *Client) updateCallState(pkt *data.CapturedPacket, hunterID string) (bec
 		// since it has no BYE to end it and would otherwise sit "Active"
 		// forever.
 		if !isDialogMethod(effectiveSIPMethod(sip)) {
-			return false
+			return false, nil
 		}
 
 		// Prefer full URIs if available, fallback to username only
@@ -499,7 +553,7 @@ func (c *Client) updateCallState(pkt *data.CapturedPacket, hunterID string) (bec
 			From:      from,
 			To:        to,
 			State:     "NEW",
-			StartTime: time.Unix(0, pkt.TimestampNs),
+			StartTime: timestamp,
 			NodeID:    c.nodeID,
 			Hunters:   []string{hunterID},
 		}
@@ -529,7 +583,7 @@ func (c *Client) updateCallState(pkt *data.CapturedPacket, hunterID string) (bec
 			scopeInterface = ""
 		}
 		scope := fmt.Sprintf("%q/%q/%q/%t/%d/%q/%q", c.nodeID, hunterID, scopeInterface, pkt.ObservationDomainKnown, pkt.ObservationDomain, sharedsip.URI(from), sharedsip.URI(to))
-		message = c.smsAssembler.Add(scope, message, time.Unix(0, pkt.TimestampNs))
+		message = c.smsAssembler.Add(scope, message, timestamp)
 
 		call.SMS = types.MergeSMSRecords(call.SMS, []types.SMSRecord{{TransactionID: types.SMSTransactionID(scope, sip.CallId, sip.CseqNumber, sip.ViaBranch, message), Message: message}})
 		for _, related := range c.calls {
@@ -540,7 +594,6 @@ func (c *Client) updateCallState(pkt *data.CapturedPacket, hunterID string) (bec
 
 	// Update state based on SIP method and response code
 	call.PacketCount++
-	timestamp := time.Unix(0, pkt.TimestampNs)
 	prevState := call.State
 	deriveSIPState(call, sip.Method, sip.CseqMethod, sip.ResponseCode, timestamp)
 
@@ -549,7 +602,7 @@ func (c *Client) updateCallState(pkt *data.CapturedPacket, hunterID string) (bec
 	// arrives — but a terminating call is frequently the last traffic for that
 	// dialog, so without an immediate flush the ENDED state can be swallowed by
 	// the throttle and the TUI shows the call active indefinitely.
-	return isTerminalCallState(call.State) && call.State != prevState
+	return isTerminalCallState(call.State) && call.State != prevState, nil
 }
 
 // deriveSIPState updates call state based on SIP message.
@@ -667,11 +720,24 @@ func deriveSIPState(call *types.CallInfo, method, cseqMethod string, responseCod
 
 // updateRTPQuality updates RTP quality metrics from packet metadata
 func (c *Client) updateRTPQuality(pkt *data.CapturedPacket) {
+	if err := c.updateRTPQualityE(pkt); err != nil {
+		logger.Warn("Failed to update remote RTP quality", "error", err)
+	}
+}
+
+func (c *Client) updateRTPQualityE(pkt *data.CapturedPacket) error {
+	if _, err := remoteCallTime(pkt); err != nil {
+		return err
+	}
+	if pkt.Metadata == nil {
+		return nil
+	}
+
 	rtp := pkt.Metadata.Rtp
 	sip := pkt.Metadata.Sip
 
 	if rtp == nil || sip == nil || sip.CallId == "" {
-		return
+		return nil
 	}
 
 	callID := sip.CallId
@@ -683,7 +749,7 @@ func (c *Client) updateRTPQuality(pkt *data.CapturedPacket) {
 	call, exists := c.calls[callID]
 	if !exists {
 		// RTP packet without prior SIP - shouldn't happen normally but be defensive
-		return
+		return nil
 	}
 
 	// Get or initialize RTP stats for this call
@@ -749,6 +815,7 @@ func (c *Client) updateRTPQuality(pkt *data.CapturedPacket) {
 
 	// Calculate MOS (Mean Opinion Score) based on packet loss and jitter
 	call.MOS = calculateMOS(call.PacketLoss, call.Jitter)
+	return nil
 }
 
 // maybeNotifyCallUpdates periodically notifies handler of call state updates
@@ -802,11 +869,24 @@ func cloneMediaAdmissionStatus(status *management.MediaAdmissionStatus) *managem
 // remoteSMS only falls back to a complete raw SIP message. Older peers require
 // no remote TCP reassembler and missing bytes never become guessed text.
 func remoteSMS(packet *data.CapturedPacket, decoded gopacket.Packet) *sms.Message {
+	message, err := remoteSMSE(packet, decoded)
+	if err != nil {
+		logger.Warn("Failed to parse remote SMS", "error", err)
+	}
+	return message
+}
+
+func remoteSMSE(packet *data.CapturedPacket, decoded gopacket.Packet) (*sms.Message, error) {
+	at, err := packetwire.PacketAnalysisTime(packet)
+	if err != nil {
+		return nil, fmt.Errorf("remote SMS time: %w", err)
+	}
+
 	if packet.Metadata == nil || packet.Metadata.Sip == nil {
-		return nil
+		return nil, nil
 	}
 	if supplied := grpcadapter.FromProtoSMS(packet.Metadata.Sip.Sms); supplied != nil {
-		return supplied
+		return supplied, nil
 	}
 	var raw []byte
 	if len(raw) == 0 {
@@ -816,26 +896,32 @@ func remoteSMS(packet *data.CapturedPacket, decoded gopacket.Packet) *sms.Messag
 				link = layers.LinkTypeEthernet
 			}
 			decoded = gopacket.NewPacket(packet.Data, link, gopacket.Default)
+			if packet.OfflineProvenance != nil {
+				decoded, _, err = packetwire.AnalysisPacketWithOfflineProvenance(packet)
+				if err != nil {
+					return nil, err
+				}
+			}
 		}
 		if transport := decoded.TransportLayer(); transport != nil {
 			raw = transport.LayerPayload()
 		}
 	}
 	if !bytes.Contains(raw, []byte("\r\n\r\n")) && !bytes.Contains(raw, []byte("\n\n")) {
-		return nil
+		return nil, nil
 	}
-	event, err := sharedsip.Parse(raw, sharedsip.ParseOptions{Timestamp: time.Unix(0, packet.TimestampNs)})
+	event, err := sharedsip.Parse(raw, sharedsip.ParseOptions{Timestamp: at})
 	if err != nil || event.CallID != packet.Metadata.Sip.CallId || !sms.IsSMS(event.ContentType) {
-		return nil
+		return nil, nil
 	}
 	if event.Headers["content-length"] == "" && strings.EqualFold(packet.Metadata.Transport, "tcp") {
-		return nil
+		return nil, nil
 	}
 	message, decodeErr := sms.Decode(event.Body)
 	if decodeErr != nil && message == nil {
-		return &sms.Message{Status: sms.StatusMalformed, Encoding: sms.EncodingUnknown}
+		return &sms.Message{Status: sms.StatusMalformed, Encoding: sms.EncodingUnknown}, nil
 	}
-	return message
+	return message, nil
 }
 
 // pruneSMSContent releases oldest SMS text while retaining ordinary call state.

@@ -94,15 +94,15 @@ func (r *Runtime) observeEnvelope(source Source, e *pipeline.PacketEnvelope) err
 	}
 	restore := r.selectDomain(domain)
 	defer restore()
-	raw, err := grpcadapter.NativeCapturedPacketCarrier(e, r.cfg.DNS == nil)
+	raw, err := grpcadapter.NativeCapturedPacketCarrier(e, !r.transportOnlyProfile())
 	if err != nil {
 		return err
 	}
 	var packet gopacket.Packet
-	if r.cfg.DNS != nil {
-		// Dedicated DNS owns application admission. Re-decode only transport,
-		// rather than forcing a caller's lazy DNS decoder before reservation.
-		packet = gopacket.NewPacket(e.Data, dnsTransportDecoder{e.LinkType}, gopacket.NoCopy)
+	if r.transportOnlyProfile() {
+		// Dedicated profiles own application admission. Re-decode only transport,
+		// rather than forcing a caller's lazy application decoder before reservation.
+		packet = gopacket.NewPacket(e.Data, transportOnlyDecoder{e.LinkType}, gopacket.NoCopy)
 		packet.Metadata().CaptureInfo = gopacket.CaptureInfo{Timestamp: e.CaptureTime, CaptureLength: e.CaptureLength, Length: e.OriginalLength, InterfaceIndex: int(e.Source.InterfaceIndex)}
 	} else {
 		packet = e.Packet()
@@ -137,9 +137,9 @@ func (r *Runtime) observeEnvelope(source Source, e *pipeline.PacketEnvelope) err
 	}
 	hint := ""
 	if raw.Metadata == nil {
-		if r.cfg.DNS != nil {
-			raw.Metadata = dnsCapturedFlowMetadata(packet)
-			hint = "dns"
+		if r.transportOnlyProfile() {
+			raw.Metadata = capturedTransportMetadata(packet)
+			hint = r.profileProtocolHint()
 		} else {
 			raw.Metadata, hint = protocolmeta.EnrichForReassembly(packet)
 		}

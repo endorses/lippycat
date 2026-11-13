@@ -863,6 +863,10 @@ Primary modules: [hunter protocol setup](../../cmd/hunt),
 
 ### TLS and ECH
 
+- [x] Extract the existing bounded TLS record/handshake framer for shared event and native-packet use, retaining record-header and payload dependencies across coalesced owners.
+- [x] Require one exact complete hello for packet-local TLS field authority; trailing, fragmented, truncated or incomplete payload cannot borrow an earlier hello's selectors.
+- [x] Select dedicated hunter TLS events only after bounded native hello completion, applying configured ports and current selectors at the completed-message boundary.
+- [ ] Install shared native TLS reconstruction before packet selection, with exact original contributors, conjunctive coalesced owners, captured predicate lifetimes and final producer revalidation.
 - [x] Require complete unambiguous ClientHello/ServerHello extension framing before fingerprints; reject duplicate/invalid extensions and compute valid no-extension fingerprints.
 - [x] Keep legacy and negotiated versions separate, correct JA3S, handle HelloRetryRequest explicitly and validate GREASE/list/order behavior for JA3/JA3S/JA4.
 - [x] Preserve ECH offer counts and ClientHello availability; opaque inner names remain unavailable across packet and event selection.
@@ -11690,3 +11694,116 @@ three rendered editions. CUDA link builds remain skipped without a configured
 CUDA toolchain. No dependencies, public schemas, wire contracts, durable-store
 formats or performance gates change. Checklist accounting is now 221 checked
 and 110 open; the broader common-pipeline and all-path tasks remain open.
+
+### Shared TLS framing and packet-local authority compatibility decision
+
+The existing event-analysis TLS record/handshake framer will move into a shared
+TLS component. It will retain the same supplied byte limit and caller-owned
+reservation interface, with no new numeric defaults. Event analysis keeps its
+native TCP assembly, combined directional envelope, parser-workspace and
+projection ownership. The shared framer exposes both handshake payload ranges
+and every contributing record-header range; a header shared with an incomplete
+successor cannot retire when only the first coalesced hello completes.
+Record version and provenance are retained per contributing record within that
+same byte allowance. Retiring a completed hello recomputes the successor's
+context from its surviving records, rather than inheriting the earlier hello's
+source or record version. These descriptor/context claims can cause an honest
+earlier resource refusal; they do not increase the configured allowance.
+
+Packet-local positive TLS authority will require one complete validated hello
+occupying the entire immediate TCP payload. Metadata parsing and detector hints
+may continue recognizing a prefix; they do not grant packet selection. Generic
+or dedicated fallback packets containing partial, extra or opaque payload must
+qualify through independent direct evidence until the native TLS contributor
+owner is installed. This prevents an earlier hello from selecting later
+unexamined bytes. It does not claim that split/coalesced packet selection is
+complete. The native owner will consume the same shared framer through the
+existing capture-pass integration, preserving original custody and policy
+lifetimes without introducing a second hunter packet loop. Public wire,
+storage, signing, dependencies and performance gates remain unchanged.
+
+Dedicated `hunt tls --forward-mode events` will admit capture-eligible bytes to
+the existing bounded event runtime before TLS field selection. A mutually
+exclusive completed-TLS profile will honor the command's configured ports and
+select only validated native hellos. Existing event reassembly byte/session
+limits and clock/expiry ownership remain unchanged. Physical epoch fencing and
+serialized event-policy replacement continue to discard pending earlier-policy
+state, so a new predicate cannot select an older prefix. The profile's ports,
+local capture BPF and no-filter behavior enter a versioned analysis fingerprint;
+older generic retained event directories cannot silently acquire this profile.
+This changes neither the event schema nor custody format, and does not enable
+split packet forwarding before its separate native contributor owner exists.
+
+### Shared TLS framing and completed-event selection implementation
+
+The shared `tls.StreamFramer` now owns record-to-handshake assembly for the
+existing event runtime. Event analysis retains TCP assembly and its combined
+directional envelope, and adapts its existing reservation categories to the
+shared component. There is no parallel event-only handshake assembler. Record
+headers and handshake payload have distinct original TCP range dependencies;
+headers shared by completed and incomplete owners remain available for conflict
+comparison. Replacement arrays are precharged while prior backing remains
+owned, and callback refusal preserves pending evidence until final release.
+
+Per-record provenance and record version now follow the surviving dependencies.
+A hello spanning records one and two cannot lend record one's source, partial
+flag or version to a successor starting in record two. Retired context
+references are cleared before their text reservation is released; live descriptor
+backing remains charged. Focused tests cover shared headers, retained overlap,
+replacement refusal, callback refusal, context refusal and final zero usage.
+Pending hellos cannot bridge application-data, alert or heartbeat records; prior
+completed output and independent reverse-direction interpretation survive that
+directional stop. Existing compatibility CCS handling is preserved. See
+[RFC 8446 section 5.1](https://www.rfc-editor.org/rfc/rfc8446.html#section-5.1)
+for fragmented-handshake record boundaries.
+
+Dedicated hunter TLS event mode now sends capture-eligible segments to that
+bounded runtime before SNI/JA3/JA3S/JA4 selection. A native-only completion marker
+distinguishes validated hello interpretation from transported metadata and
+detector hints. The owned TLS port list takes precedence over generic HTTP/SSH
+port conventions, and each coalesced hello has its own selection decision.
+Non-TCP input and other application metadata cannot acquire TLS-profile output
+rights. Independent connection accounting remains available. The existing
+shared reassembly limits and connection expiry still apply, with refusal
+reported as analysis loss rather than fabricated packet loss.
+
+The concrete capability catalog contains BPF, IP and TLS field families without
+claiming RADIUS ingress. Explicit event-to-packet fallback fails before runtime
+setup. Current capture permission and field/IP/no-filter selection are checked
+at completed-message admission. Actual policy publication resets pending
+interpretation and the event producer: removing and re-adding an unchanged rule
+ID cannot complete an earlier prefix, while a full fresh-generation hello still
+selects. The versioned TLS analysis fingerprint prevents retained generic-profile
+events from being relabeled; recovery refusal leaves the original bytes and
+stored policy unchanged.
+
+Generic and dedicated packet-local TLS matching now requires exactly one complete
+validated hello occupying the immediate TCP payload. Tests reject a matching
+hello followed by a second hello/record, an incomplete record or an opaque tail,
+as well as truncated and fragmented originals. Independent direct IP selection
+survives without attaching unavailable TLS IDs. Metadata and detector prefix
+recognition retain their existing separate behavior. This is a packet-local
+authority correction; the native split/coalesced packet contributor task remains
+open.
+
+Runtime qualification covers every TCP split and TLS-record boundary, coalesced
+hello gates, configured nondefault ports, forged metadata, lazy caller decoders
+and unrelated datagram protocols. The actual hunter capture-buffer, native
+analysis, event custody and mTLS processor path delivers only the selected split
+and coalesced hellos with source provenance and valid delivery identity, without
+substituting raw packet output. ECH outer-name visibility and HRR's own JA3S
+remain intact; HRR output does not mark an event as established.
+
+Final ordinary and LI race suites pass for hunter/commands, TLS, event analysis,
+processor packages, pipeline adapters and tap/sniff/watch. Shared-framer and
+completed-profile boundary tests also pass repeated focused race runs. The
+reviewed TLS command help snapshot is updated. `make test`, `make build-matrix`
+and `make verify-no-li` pass against committed schema definitions through the
+temporary overlay, leaving unrelated local drafts untouched. CUDA link checks
+remain explicitly skipped without a configured toolchain. `make manual-check`
+and `make manual` pass for English, Catalan and German, with all 6448 current
+messages translated in both catalogs and rendered review of the changed text.
+No dependency, public schema, durable-store or signing revision changes.
+Checklist accounting is now 224 checked and 111 open after adding explicit TLS
+subtasks; native TLS original-contributor packet integration and the broader
+common-pipeline rows remain open.

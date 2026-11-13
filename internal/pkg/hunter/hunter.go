@@ -132,6 +132,7 @@ type Config struct {
 	HTTPPacketProcessorFactory func(context.Context, *Hunter) (*httpcapture.HTTPPacketProcessor, error)
 	HTTPEvents                 *HTTPEventConfig
 	DNSEvents                  *DNSEventConfig
+	TLSEvents                  *TLSEventConfig
 	// TLS settings
 	TLSEnabled            bool   // Enable TLS encryption for gRPC connections
 	TLSCertFile           string // Path to TLS certificate file (for server verification)
@@ -196,6 +197,7 @@ type Hunter struct {
 	ownedHTTPProcessor   *httpcapture.HTTPPacketProcessor
 	httpEventSelector    *httpEventSelector
 	dnsEventSelector     *dnsEventSelector
+	tlsEventSelector     *tlsEventSelector
 	requestedFilterTypes []string
 
 	// Persistent batch queue (survives reconnections)
@@ -253,6 +255,10 @@ func New(config Config) (_ *Hunter, result error) {
 	}
 	var err error
 	config, err = NormalizeResourceConfig(config)
+	if err != nil {
+		return nil, err
+	}
+	config, err = normalizeTLSEventConfig(config)
 	if err != nil {
 		return nil, err
 	}
@@ -380,7 +386,7 @@ func New(config Config) (_ *Hunter, result error) {
 	}
 	// Validate cached policy against the expected default capture path. Start
 	// refines this catalog after an optional custom processor is installed.
-	config.SupportedFilterTypes = sharedfilter.CaptureFilterCatalog(config.SupportedFilterTypes, config.VoIPMode, !config.VoIPMode && config.DNSEvents == nil, true)
+	config.SupportedFilterTypes = sharedfilter.CaptureFilterCatalog(config.SupportedFilterTypes, config.VoIPMode, !config.VoIPMode && config.DNSEvents == nil && config.TLSEvents == nil, true)
 
 	// Create main context for initialization (will be replaced in Start())
 	// This is just for the capture manager constructor
@@ -494,6 +500,11 @@ func New(config Config) (_ *Hunter, result error) {
 	if config.DNSEvents != nil {
 		h.dnsEventSelector = &dnsEventSelector{hunter: h}
 		config.SupportedFilterTypes = dnsEventFilterCatalog(requestedFilterTypes)
+		h.config.SupportedFilterTypes = config.SupportedFilterTypes
+	}
+	if config.TLSEvents != nil {
+		h.tlsEventSelector = &tlsEventSelector{hunter: h}
+		config.SupportedFilterTypes = tlsEventFilterCatalog(requestedFilterTypes)
 		h.config.SupportedFilterTypes = config.SupportedFilterTypes
 	}
 	if err := h.filterManager.SetSupportedFilterTypes(config.SupportedFilterTypes); err != nil {
@@ -1204,7 +1215,7 @@ func (h *Hunter) eventSessionPolicy(sessionID string) eventspool.SessionPolicy {
 		analysis = h.config.EventAnalysis.Clone()
 	}
 	return eventspool.SessionPolicy{
-		AnalysisFingerprint: h.dnsEventAnalysisFingerprint(h.eventAnalysisFingerprint(analysis.Fingerprint())),
+		AnalysisFingerprint: h.tlsEventAnalysisFingerprint(h.dnsEventAnalysisFingerprint(h.eventAnalysisFingerprint(analysis.Fingerprint()))),
 		Version:             1, SourceNodeID: h.config.HunterID, ProducerSessionID: sessionID,
 		DeliveryProfile: deliveryProfile, IncludeHTTPHeaders: viper.GetBool("logs.include_http_headers"), SemanticRevision: 1,
 	}
@@ -1234,6 +1245,9 @@ func (h *Hunter) newEventPipeline(spool *eventspool.Spool, producer *events.Prod
 	if h.config.DNSEvents != nil {
 		runtimeConfig.DNS = h.config.DNSEvents.parserConfig(h.dnsEventSelector)
 		runtimeConfig.MaxReassemblyStreams = h.config.DNSEvents.MaxSessions
+	}
+	if h.config.TLSEvents != nil {
+		runtimeConfig.TLS = h.config.TLSEvents.parserConfig(h.tlsEventSelector)
 	}
 	runtime, err := eventanalysis.New(runtimeConfig)
 	if err != nil {

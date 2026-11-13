@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
+	"github.com/endorses/lippycat/internal/pkg/hunter"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
 )
@@ -59,4 +60,37 @@ func parseHunterTLSPorts(text string) ([]int, error) {
 		text = rest
 	}
 	return ports, nil
+}
+
+func (c hunterTLSConfig) applyForwardingConfig(config *hunter.Config) {
+	if config.ForwardMode != "events" {
+		return
+	}
+	ports := make([]uint16, len(c.Ports))
+	for i, port := range c.Ports {
+		ports[i] = uint16(port)
+	}
+	config.TLSEvents = &hunter.TLSEventConfig{Ports: ports}
+}
+
+func validateHunterTLSMode(v *viper.Viper, flags *pflag.FlagSet) error {
+	_, err := resolveHunterTLSConfig(v, flags)
+	if err != nil {
+		return err
+	}
+	mode, err := hunterForwardModeSetting.Resolve(v, flags)
+	if err != nil {
+		return err
+	}
+	if !strings.EqualFold(mode, "events") {
+		return nil
+	}
+	fallback, err := eventFallbackSetting.Resolve(v, flags)
+	if err != nil {
+		return err
+	}
+	if fallback {
+		return fmt.Errorf("TLS event selection does not support packet fallback")
+	}
+	return nil
 }

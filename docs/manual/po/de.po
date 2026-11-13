@@ -41114,7 +41114,7 @@ msgid ""
 "receive fingerprints. Packet-local filtering needs a complete hello in the "
 "packet; stream event analysis can assemble TLS records and TCP segments. A "
 "HelloRetryRequest retains its own JA3S fingerprint but does not complete "
-"correlation, establish a TLS event or initialize final decryption keys."
+"correlation, mark a TLS event as established or initialize final decryption keys."
 msgstr ""
 "TLS-Hello-Felder und Fingerabdrücke werden erst nach vollständiger, "
 "eindeutiger Prüfung der Struktur veröffentlicht. Doppelte Erweiterungen, "
@@ -41125,8 +41125,8 @@ msgstr ""
 "ebenfalls Fingerabdrücke. Paketlokale Filterung benötigt ein vollständiges "
 "Hello im Paket; die Analyse von Stream-Ereignissen kann TLS-Records und "
 "TCP-Segmente zusammensetzen. Ein HelloRetryRequest behält seinen eigenen "
-"JA3S-Fingerabdruck, schließt aber keine Korrelation ab, setzt kein "
-"TLS-Ereignis auf etabliert und initialisiert keine endgültigen "
+"JA3S-Fingerabdruck, schließt aber keine Korrelation ab, markiert kein "
+"TLS-Ereignis als etabliert und initialisiert keine endgültigen "
 "Entschlüsselungsschlüssel."
 
 #: src/part5-advanced/tls.md:100
@@ -43060,3 +43060,19 @@ msgstr "Die Live-Korrelation von SIP, Medien und SMS behält Produzent, Sitzung,
 #: src/part3-distributed/hunt.md src/part5-advanced/dns.md
 msgid "Dedicated TCP DNS field selection requires an observed SYN to establish the framing generation; data without that SYN needs independently captured IP or explicit no-filter authority, without inferring a message boundary. A coalesced original requires a surviving DNS match for every message it contains, unless independently captured IP or explicit no-filter policy authorizes that original. Inherited filter IDs include only IDs common to every message owner. Capture-predicate lifetimes are rechecked at producer admission and sealing. Final policy rejection is distinct from analysis failure and packet loss."
 msgstr "Die dedizierte TCP-DNS-Feldauswahl erfordert einen beobachteten SYN, um die Framing-Generation festzulegen; Daten ohne diesen SYN benötigen eine unabhängig erfasste IP-Berechtigung oder eine ausdrückliche Berechtigung ohne Filter, ohne eine Nachrichtengrenze abzuleiten. Ein Original mit zusammengefassten Nachrichten erfordert für jede enthaltene Nachricht einen weiterhin gültigen DNS-Treffer, sofern nicht eine unabhängig erfasste IP-Berechtigung oder eine ausdrückliche Richtlinie ohne Filter dieses Original zulässt. Geerbte Filter-IDs enthalten nur IDs, die allen Nachrichteninhabern gemeinsam sind. Die Gültigkeitsdauer der Erfassungsprädikate wird bei der Zulassung zum Produzenten und beim Versiegeln erneut geprüft. Eine endgültige Richtlinienablehnung unterscheidet sich von Analysefehlern und Paketverlusten."
+
+#: src/part3-distributed/hunt.md src/part5-advanced/tls.md
+msgid "TLS event mode (`--forward-mode events`) reconstructs complete native hellos before applying SNI or JA3/JA3S/JA4 selection. It supports TCP splits, handshakes spanning TLS records and several hellos in one record or TCP payload. The configured `--tls-port` values govern both capture and this dedicated event profile; each completed hello is selected separately."
+msgstr "Der TLS-Ereignismodus (`--forward-mode events`) rekonstruiert vollständige native Hellos, bevor die Auswahl nach SNI oder JA3/JA3S/JA4 erfolgt. Unterstützt werden Aufteilungen auf TCP-Segmente, Handshakes über mehrere TLS-Records und mehrere Hellos in einem Record oder einer TCP-Nutzlast. Die konfigurierten Werte von `--tls-port` gelten sowohl für die Erfassung als auch für dieses dedizierte Ereignisprofil; jedes vollständige Hello wird separat ausgewählt."
+
+#: src/part3-distributed/hunt.md src/part5-advanced/tls.md
+msgid "Pending TLS framing uses the existing shared `events.reassembly.max_retained_bytes` allowance and connection bounds. A capture-policy generation change resets pending interpretation, so earlier bytes cannot supply a later generation’s positive match. Missing, conflicting or refused bytes cannot establish hello fields."
+msgstr "Die ausstehende TLS-Rekonstruktion verwendet das bestehende gemeinsame Budget `events.reassembly.max_retained_bytes` und die Verbindungsgrenzen. Ein Wechsel der Erfassungsrichtliniengeneration setzt die ausstehende Interpretation zurück; frühere Bytes können daher keinen positiven Treffer für eine spätere Generation liefern. Fehlende, widersprüchliche oder abgewiesene Bytes können keine Hello-Felder begründen."
+
+#: src/part3-distributed/hunt.md src/part5-advanced/tls.md
+msgid "TLS packet mode currently requires a single TLS record containing exactly one complete, validated hello that occupies the entire immediate TCP payload for a positive SNI or fingerprint match. Partial, coalesced, trailing, truncated or fragmented input cannot borrow fields from a valid prefix. Independent IP selection and unfiltered admission remain available. Forwarding all contributing originals for split or coalesced TLS packet selection is not yet supported."
+msgstr "Der TLS-Paketmodus erfordert für einen positiven SNI- oder Fingerabdrucktreffer derzeit einen einzelnen TLS-Record mit genau einem vollständigen, validierten Hello, der die gesamte unmittelbare TCP-Nutzlast belegt. Teilweise, zusammengefasste, abgeschnittene oder fragmentierte Eingaben sowie Eingaben mit nachfolgenden Bytes können keine Felder aus einem gültigen Präfix übernehmen. Unabhängige IP-Auswahl und ungefilterte Zulassung bleiben verfügbar. Die Weiterleitung aller beitragenden Originalpakete bei der Auswahl aufgeteilter oder zusammengefasster TLS-Nachrichten wird noch nicht unterstützt."
+
+#: src/part3-distributed/hunt.md src/part5-advanced/tls.md
+msgid "The dedicated TLS event profile has a versioned selection fingerprint. Retained event directories created under the earlier generic TLS profile remain bound to that original profile and are refused under the new fingerprint; drain them using their original profile before switching. They are not silently relabeled. This changes neither the event wire format nor the retained-store format."
+msgstr "Das dedizierte TLS-Ereignisprofil besitzt einen versionierten Auswahlfingerabdruck. Aufbewahrte Ereignisverzeichnisse aus dem früheren generischen TLS-Profil bleiben an dieses ursprüngliche Profil gebunden und werden unter dem neuen Fingerabdruck abgewiesen; leeren Sie sie vor dem Wechsel mit ihrem ursprünglichen Profil. Sie werden nicht stillschweigend umgekennzeichnet. Weder das Ereignisübertragungsformat noch das Format des Aufbewahrungsspeichers ändert sich dadurch."

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"mime"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -73,6 +74,7 @@ type Config struct {
 	IncludeHTTPHeaders       bool
 	HTTP                     *HTTPConfig
 	DNS                      *DNSConfig
+	TLS                      *TLSConfig
 	IncludeEmailBodyPreview  bool
 	EmailBodyPreviewMaxBytes int // Zero keeps the existing file-analysis preview bound.
 	Now                      func() time.Time
@@ -221,8 +223,18 @@ func New(cfg Config) (*Runtime, error) {
 	if err := cfg.Policy.Validate(); err != nil {
 		return nil, fmt.Errorf("event analysis policy: %w", err)
 	}
-	if cfg.DNS != nil && cfg.HTTP != nil {
-		return nil, fmt.Errorf("DNS and HTTP completed-message profiles are mutually exclusive")
+	if cfg.DNS != nil && cfg.HTTP != nil || cfg.TLS != nil && (cfg.HTTP != nil || cfg.DNS != nil) {
+		return nil, fmt.Errorf("DNS, HTTP and TLS completed-message profiles are mutually exclusive")
+	}
+	if err := cfg.TLS.Validate(); err != nil {
+		return nil, err
+	}
+	if cfg.TLS != nil {
+		owned := *cfg.TLS
+		owned.Ports = slices.Clone(owned.Ports)
+		slices.Sort(owned.Ports)
+		owned.Ports = slices.Compact(owned.Ports)
+		cfg.TLS = &owned
 	}
 	if err := cfg.DNS.Validate(); err != nil {
 		return nil, err
@@ -449,16 +461,16 @@ func (r *Runtime) observePacketLocked(source Source, info capture.PacketInfo, pr
 	var meta *data.PacketMetadata
 	var protocolHint string
 	var radiusMetadata *data.RADIUSObservation
-	if r.cfg.DNS != nil {
+	if r.transportOnlyProfile() {
 		// Never ask a caller's lazy packet to decode a layer. Data/Metadata
 		// expose capture facts without advancing that decoder. Our own view
-		// stops at transport before any canonical DNS workspace is admitted.
-		packet = gopacket.NewPacket(info.Packet.Data(), dnsTransportDecoder{info.LinkType}, gopacket.NoCopy)
+		// stops at transport before the native application workspace is admitted.
+		packet = gopacket.NewPacket(info.Packet.Data(), transportOnlyDecoder{info.LinkType}, gopacket.NoCopy)
 		truncated := packet.Metadata().Truncated
 		*packet.Metadata() = *info.Packet.Metadata()
 		packet.Metadata().Truncated = packet.Metadata().Truncated || truncated
-		meta = dnsCapturedFlowMetadata(packet)
-		protocolHint = "dns"
+		meta = capturedTransportMetadata(packet)
+		protocolHint = r.profileProtocolHint()
 	} else {
 		meta, protocolHint = protocolmeta.EnrichForReassembly(packet)
 		// RADIUS retains native time on the sidecar below.
@@ -557,11 +569,11 @@ func (r *Runtime) observeDecodedCaptured(source Source, raw *data.CapturedPacket
 		ts = r.cfg.Now()
 	}
 	inputMetadata := raw.Metadata
-	if r.cfg.DNS != nil {
-		// Dedicated DNS consumes only captured flow facts. Discard transported
+	if r.transportOnlyProfile() {
+		// Dedicated profiles consume only captured flow facts. Discard transported
 		// application projections without cloning their arbitrarily large trees.
-		inputMetadata = dnsFlowMetadata(raw.Metadata)
-		protocolHint = "dns"
+		inputMetadata = flowOnlyMetadata(raw.Metadata)
+		protocolHint = r.profileProtocolHint()
 	}
 	if packet == nil && raw.PacketViewRecipe != nil {
 		var err error
@@ -572,10 +584,10 @@ func (r *Runtime) observeDecodedCaptured(source Source, raw *data.CapturedPacket
 	}
 	if packet == nil {
 		decoder := gopacket.Decoder(layers.LinkType(raw.LinkType))
-		if r.cfg.DNS != nil {
+		if r.transportOnlyProfile() {
 			// Eager transport-only decoding keeps ErrorLayer/Layer/Layers safe:
-			// none can later force standard-port DNS decoding before reservation.
-			decoder = dnsTransportDecoder{decoder}
+			// none can later force standard-port application decoding before reservation.
+			decoder = transportOnlyDecoder{decoder}
 		}
 		packet = gopacket.NewPacket(raw.Data, decoder, gopacket.NoCopy)
 	}
@@ -620,7 +632,7 @@ func (r *Runtime) observeDecodedCaptured(source Source, raw *data.CapturedPacket
 	eligible := r.cfg.Policy.Inventory.Enabled && (!r.watermarkKnown || !ts.Before(r.watermark)) && (!r.expiryWatermarkKnown || ts.After(r.expiryWatermark.Add(-r.cfg.Connections.IdleTimeout))) && !truncated && packetEvidenceMatches(packet, env.Flow)
 	r.advanceWatermark(ts)
 	udpEvidence := r.observeNetworkDatagram(source, env, packet, truncated)
-	if r.cfg.DNS == nil {
+	if !r.transportOnlyProfile() {
 		observation, radiusErr := grpcadapter.RADIUSFromProto(raw)
 		if native != nil {
 			observation, radiusErr = native.radius, nil
@@ -658,13 +670,19 @@ func (r *Runtime) observeDecodedCaptured(source Source, raw *data.CapturedPacket
 			r.emitConnection(ev)
 		}
 	}
+	if r.cfg.TLS != nil {
+		tcp, ok := packet.TransportLayer().(*layers.TCP)
+		if !ok || !r.configuredTLSFlow(tcp.TransportFlow()) {
+			return ts, nil
+		}
+	}
 	if _, tcp := packet.TransportLayer().(*layers.TCP); tcp {
 		// Packet-local analyzers may recognize an incomplete TCP segment. Wait
 		// for bounded reassembly so all paths emit the same canonical event at
 		// the final-byte timestamp. The result remains useful as a parser hint
 		// for protocols detected on non-standard ports.
 		metadata := inputMetadata
-		if r.cfg.DNS == nil {
+		if !r.transportOnlyProfile() {
 			metadata = proto.Clone(raw.Metadata).(*data.PacketMetadata)
 		}
 		if protocolHint == "" {
@@ -676,7 +694,7 @@ func (r *Runtime) observeDecodedCaptured(source Source, raw *data.CapturedPacket
 	} else {
 		// Keep compatibility with metadata-only captured packets.
 		metadata := inputMetadata
-		if r.cfg.DNS == nil && r.dnsQueries != nil {
+		if !r.transportOnlyProfile() && r.dnsQueries != nil {
 			// Correlation clears untrusted association fields on an owned view,
 			// including metadata-only captures with no completed wire proof.
 			metadata = proto.Clone(raw.Metadata).(*data.PacketMetadata)
@@ -702,14 +720,14 @@ func (r *Runtime) observeDecodedCaptured(source Source, raw *data.CapturedPacket
 				}
 			}
 		}
-		r.emitCompletedMetadata(env, metadata, nil, completedDNS, r.associationScope(source, env))
+		r.emitCompletedMetadata(env, metadata, nil, completedDNS, false, r.associationScope(source, env))
 	}
 	return ts, nil
 }
 
-// dnsCapturedFlowMetadata extracts only network endpoints and transport facts
+// capturedTransportMetadata extracts only network endpoints and transport facts
 // from the already bounded local view; it performs no application recognition.
-func dnsCapturedFlowMetadata(packet gopacket.Packet) *data.PacketMetadata {
+func capturedTransportMetadata(packet gopacket.Packet) *data.PacketMetadata {
 	metadata := &data.PacketMetadata{}
 	if network := packet.NetworkLayer(); network != nil {
 		metadata.SrcIp = network.NetworkFlow().Src().String()
@@ -728,45 +746,45 @@ func dnsCapturedFlowMetadata(packet gopacket.Packet) *data.PacketMetadata {
 	return metadata
 }
 
-// dnsFlowMetadata owns only its descriptor. Immutable flow text is borrowed for
+// flowOnlyMetadata owns only its descriptor. Immutable flow text is borrowed for
 // this synchronous observation; application trees, maps and unknown protobuf
-// fields are never retained or copied into the dedicated DNS profile.
-func dnsFlowMetadata(m *data.PacketMetadata) *data.PacketMetadata {
+// fields are never retained or copied into a transport-only profile.
+func flowOnlyMetadata(m *data.PacketMetadata) *data.PacketMetadata {
 	return &data.PacketMetadata{Protocol: m.Protocol, SrcIp: m.SrcIp, DstIp: m.DstIp, SrcPort: m.SrcPort, DstPort: m.DstPort, Transport: m.Transport}
 }
 
-// dnsTransportDecoder uses the normal link/network/transport decoders, stopping
+// transportOnlyDecoder uses the normal link/network/transport decoders, stopping
 // immediately after the first transport layer. Wrapping each NextDecoder keeps
 // even eager standard-port dispatch from reaching an application decoder.
-type dnsTransportDecoder struct{ first gopacket.Decoder }
+type transportOnlyDecoder struct{ first gopacket.Decoder }
 
-func (d dnsTransportDecoder) Decode(bytes []byte, p gopacket.PacketBuilder) error {
-	b := &dnsTransportBuilder{PacketBuilder: p}
+func (d transportOnlyDecoder) Decode(bytes []byte, p gopacket.PacketBuilder) error {
+	b := &transportOnlyBuilder{PacketBuilder: p}
 	return d.first.Decode(bytes, b)
 }
 
-type dnsTransportBuilder struct {
+type transportOnlyBuilder struct {
 	gopacket.PacketBuilder
 	transport bool
 }
 
-func (b *dnsTransportBuilder) SetTransportLayer(layer gopacket.TransportLayer) {
+func (b *transportOnlyBuilder) SetTransportLayer(layer gopacket.TransportLayer) {
 	b.transport = true
 	b.PacketBuilder.SetTransportLayer(layer)
 }
-func (b *dnsTransportBuilder) NextDecoder(next gopacket.Decoder) error {
+func (b *transportOnlyBuilder) NextDecoder(next gopacket.Decoder) error {
 	if b.transport {
 		return nil
 	}
-	return b.PacketBuilder.NextDecoder(dnsTransportStep{next: next, builder: b})
+	return b.PacketBuilder.NextDecoder(transportOnlyStep{next: next, builder: b})
 }
 
-type dnsTransportStep struct {
+type transportOnlyStep struct {
 	next    gopacket.Decoder
-	builder *dnsTransportBuilder
+	builder *transportOnlyBuilder
 }
 
-func (d dnsTransportStep) Decode(bytes []byte, _ gopacket.PacketBuilder) error {
+func (d transportOnlyStep) Decode(bytes []byte, _ gopacket.PacketBuilder) error {
 	return d.next.Decode(bytes, d.builder)
 }
 
@@ -907,9 +925,15 @@ func (r *Runtime) emitMetadata(env events.Envelope, meta *data.PacketMetadata, s
 	r.emitMetadataWithCompletedHTTP(env, meta, nil, scope...)
 }
 func (r *Runtime) emitMetadataWithCompletedHTTP(env events.Envelope, meta *data.PacketMetadata, completed *types.HTTPMetadata, scope ...string) {
-	r.emitCompletedMetadata(env, meta, completed, nil, scope...)
+	r.emitCompletedMetadata(env, meta, completed, nil, false, scope...)
 }
-func (r *Runtime) emitCompletedMetadata(env events.Envelope, meta *data.PacketMetadata, completed *types.HTTPMetadata, completedDNS *completedDNSMessage, scope ...string) {
+func (r *Runtime) emitCompletedMetadata(env events.Envelope, meta *data.PacketMetadata, completed *types.HTTPMetadata, completedDNS *completedDNSMessage, nativeTLS bool, scope ...string) {
+	if r.cfg.TLS != nil {
+		if meta.Tls != nil && r.selectCompletedTLS(env, meta.Tls, nativeTLS) {
+			r.emitTLSMetadata(env, meta.Tls)
+		}
+		return
+	}
 	if meta.Dns != nil {
 		r.observeDNSCorrelation(env, meta.Dns, completedDNS, scope)
 	}
@@ -936,15 +960,19 @@ func (r *Runtime) emitCompletedMetadata(env events.Envelope, meta *data.PacketMe
 		r.emitSMTPFiles(env, meta.Email)
 	}
 	if meta.Tls != nil {
-		tls := MapTLS(env, meta.Tls)
-		r.stats.TLSClientHelloCount += tls.ClientHelloCount
-		r.stats.TLSECHOfferedCount += tls.ECHOfferedCount
-		r.emit(tls)
+		r.emitTLSMetadata(env, meta.Tls)
 	}
 	if meta.Http != nil && r.selectCompletedHTTP(env, completed) {
 		r.emit(MapHTTP(env, meta.Http, r.cfg.IncludeHTTPHeaders))
 		r.emitHTTPFile(env, meta.Http)
 	}
+}
+
+func (r *Runtime) emitTLSMetadata(env events.Envelope, metadata *data.TLSMetadata) {
+	tls := MapTLS(env, metadata)
+	r.stats.TLSClientHelloCount += tls.ClientHelloCount
+	r.stats.TLSECHOfferedCount += tls.ECHOfferedCount
+	r.emit(tls)
 }
 
 func (r *Runtime) emitSMTPFiles(env events.Envelope, meta *data.EmailMetadata) {

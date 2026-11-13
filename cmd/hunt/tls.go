@@ -20,7 +20,7 @@ var (
 var tlsHuntCmd = &cobra.Command{
 	Use:   "tls",
 	Short: "Run as TLS hunter with fingerprint filtering",
-	Long: `Run lippycat in TLS hunter mode with packet forwarding.
+	Long: `Run lippycat in TLS hunter mode with packet or completed-handshake event forwarding.
 
 TLS hunter mode captures TLS handshakes and forwards them to the processor
 for analysis, including JA3/JA3S/JA4 fingerprinting.
@@ -56,6 +56,9 @@ func runTLSHunt(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	if err := validateHunterTLSMode(viper.GetViper(), cmd.Flags()); err != nil {
+		return err
+	}
 	logger.Info("Starting lippycat in TLS hunter mode")
 
 	_, securityErr := cmdutil.ResolveSecurityTransport(viper.GetViper(), eventPolicyFlags, "hunter", false)
@@ -85,6 +88,8 @@ func runTLSHunt(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+
+	effective.applyForwardingConfig(&config)
 
 	// Validate TLS configuration: CA file required when TLS is enabled
 	if config.TLSEnabled && config.TLSCAFile == "" && !config.TLSSkipVerify {

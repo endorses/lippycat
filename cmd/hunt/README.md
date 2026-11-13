@@ -645,7 +645,15 @@ Event mode uses a combined 1 MiB framing envelope per connection. Header and bod
 
 TLS hunter mode captures TLS handshakes and forwards them to the processor for fingerprint analysis.
 
-TLS hello fields and fingerprints are published only after complete, unambiguous framing validation. Duplicate extensions, malformed enclosing lengths and malformed SNI, supported-group, point-format, signature-algorithm, ALPN or supported-version vectors are rejected. Unknown extension bodies remain opaque. Valid older hellos without extensions still receive fingerprints. Packet-local filtering needs a complete hello in the packet; stream event analysis can assemble TLS records and TCP segments. A HelloRetryRequest retains its own JA3S fingerprint but does not complete correlation, establish a TLS event or initialize final decryption keys.
+TLS event mode (`--forward-mode events`) reconstructs complete native hellos before applying SNI or JA3/JA3S/JA4 selection. It supports TCP splits, handshakes spanning TLS records and several hellos in one record or TCP payload. The configured `--tls-port` values govern both capture and this dedicated event profile; each completed hello is selected separately.
+
+Pending TLS framing uses the existing shared `events.reassembly.max_retained_bytes` allowance and connection bounds. A capture-policy generation change resets pending interpretation, so earlier bytes cannot supply a later generation’s positive match. Missing, conflicting or refused bytes cannot establish hello fields.
+
+TLS packet mode currently requires a single TLS record containing exactly one complete, validated hello that occupies the entire immediate TCP payload for a positive SNI or fingerprint match. Partial, coalesced, trailing, truncated or fragmented input cannot borrow fields from a valid prefix. Independent IP selection and unfiltered admission remain available. Forwarding all contributing originals for split or coalesced TLS packet selection is not yet supported.
+
+The dedicated TLS event profile has a versioned selection fingerprint. Retained event directories created under the earlier generic TLS profile remain bound to that original profile and are refused under the new fingerprint; drain them using their original profile before switching. They are not silently relabeled. This changes neither the event wire format nor the retained-store format.
+
+TLS hello fields and fingerprints are published only after complete, unambiguous framing validation. Duplicate extensions, malformed enclosing lengths and malformed SNI, supported-group, point-format, signature-algorithm, ALPN or supported-version vectors are rejected. Unknown extension bodies remain opaque. Valid older hellos without extensions still receive fingerprints. Packet-local filtering needs a complete hello in the packet; stream event analysis can assemble TLS records and TCP segments. A HelloRetryRequest retains its own JA3S fingerprint but does not complete correlation, mark a TLS event as established or initialize final decryption keys.
 
 JA3 and JA3S use the hello’s wire legacy version, independently of the advertised or selected version shown as `Version`. Canonical JA3S preserves every server extension ID in wire order, including GREASE values; client JA3 excludes GREASE. Earlier builds could use the selected TLS 1.3 version in JA3S or omit server GREASE extensions. Regenerate affected stored JA3S values and `tls_ja3s` filters using the corrected recipe; legacy and corrected fingerprints are not matched interchangeably.
 
@@ -665,8 +673,7 @@ JA3 and JA3S use the hello’s wire legacy version, independently of the adverti
 `--tls-port` overrides `LIPPYCAT_HUNTER_TLS_PORTS`, which overrides the YAML key
 `hunter.tls.ports`. The default is `443`. Values must be a comma-separated list
 of decimal ports from 1 through 65535; duplicate ports are rejected. These ports
-control capture. TLS event-analysis ports and stream-aware SNI selection remain
-separate limitations.
+control capture and the dedicated TLS event profile.
 
 **Example:**
 

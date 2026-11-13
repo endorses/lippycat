@@ -39,8 +39,8 @@ func (h *Hunter) analyzeEventPacket(info capture.PacketInfo) {
 		h.statsCollector.IncrementAnalysisLoss(1)
 		return
 	}
-	if h.httpEventSelector != nil || h.dnsEventSelector != nil {
-		// HTTP/DNS selection runs on completed messages. All capture-eligible
+	if h.httpEventSelector != nil || h.dnsEventSelector != nil || h.tlsEventSelector != nil {
+		// HTTP/DNS/TLS selection runs on completed messages. All capture-eligible
 		// fragments must reach reconstruction before field predicates run.
 	} else if h.packetProcessor != nil {
 		if !h.packetProcessor.ProcessPacket(info) {
@@ -56,19 +56,24 @@ func (h *Hunter) analyzeEventPacket(info capture.PacketInfo) {
 	var before uint64
 	boundedHTTP := h.config.HTTPEvents != nil && h.config.HTTPEvents.MaxRetainedBytes > 0
 	boundedDNS := h.config.DNSEvents != nil && h.config.DNSEvents.MaxRetainedBytes > 0
-	if boundedHTTP {
+	boundedTLS := h.config.TLSEvents != nil
+	if boundedTLS {
+		before = h.eventRuntime.ReassemblyRetentionStats().Rejected
+	} else if boundedHTTP {
 		before = h.eventRuntime.HTTPRetentionStats().Rejected
 	} else if boundedDNS {
 		before = h.eventRuntime.DNSRetentionStats().Rejected
 	}
 	err := h.eventRuntime.ObservePacket(eventanalysis.Source{NodeID: h.config.HunterID, CaptureSource: h.config.HunterID, InterfaceName: info.Interface, CaptureScope: events.CaptureScopeFiltered}, info)
 	var refused uint64
-	if boundedHTTP {
+	if boundedTLS {
+		refused = h.eventRuntime.ReassemblyRetentionStats().Rejected - before
+	} else if boundedHTTP {
 		refused = h.eventRuntime.HTTPRetentionStats().Rejected - before
 	} else if boundedDNS {
 		refused = h.eventRuntime.DNSRetentionStats().Rejected - before
 	}
-	if boundedHTTP || boundedDNS {
+	if boundedHTTP || boundedDNS || boundedTLS {
 		// Refused analysis reservations are not missing kernel packets, messages or
 		// fabricated event sequence ranges. The concrete profiles are exclusive.
 		h.statsCollector.IncrementAnalysisLoss(refused)

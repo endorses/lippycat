@@ -177,7 +177,7 @@ func TestHuntRenderedHelpSnapshots(t *testing.T) {
 		"hunt":  "08feb9949f5a80046b6d48d44e98b65094533561e865fe3bf15c50419d109991",
 		"dns":   "5cac8bd86f35269b7952bae25be5aace3d5d676f56c0d589967898d5df4cf947",
 		"http":  "4794846fe52200b4228db35fbeda9c0598b95b097d456de8a6a423c6e42876d1",
-		"tls":   "da47e0428e448bd8bace1d34d8731df8a6f96b4b347fe1abd6fb87facc2c2c06",
+		"tls":   "ba95c91547996b33d48a7d144e4aebad466e8c409d7eaa291d09cb1bae56175e",
 		"email": "fd0b47e8dcbba296e992d225861f20a05d9598fae287ab456f24355598123257",
 		"voip":  "e290f1a0cd4f3aedd70bb9fe3721ab12177f0ca3ada341aaefe90d0c602a98bd",
 	}

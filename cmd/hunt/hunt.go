@@ -53,7 +53,7 @@ Example:
 			}
 		}
 		if cmd == tlsHuntCmd {
-			if _, err := resolveHunterTLSConfig(viper.GetViper(), cmd.Flags()); err != nil {
+			if err := validateHunterTLSMode(viper.GetViper(), cmd.Flags()); err != nil {
 				return err
 			}
 		}

@@ -1814,7 +1814,7 @@ func (af *ApplicationFilter) matchTLSPacket(packet gopacket.Packet) (bool, []str
 		return false, nil
 	}
 
-	tlsMetadata := af.tlsParser.Parse(packet)
+	tlsMetadata := af.tlsParser.ParsePacketHello(packet)
 	if tlsMetadata == nil {
 		return false, nil
 	}

@@ -163,7 +163,7 @@ type applicationStream struct {
 	domain clockdomain.Domain
 	smtpRetentionState
 	smtpApplicationRetention
-	tlsRetentionState
+	tlsFramer     tlsparser.StreamFramer[reassemblyMark]
 	dnsGeneration uint64
 	// The native stream owns a connection slot and SSH's bidirectional state.
 	// Generic framing has a separate state for each direction; reverse is
@@ -178,10 +178,6 @@ type applicationStream struct {
 	owner                 *applicationStream
 	reverse               *applicationStream
 	bufferRanges          []applicationSequenceRange
-	tlsRanges             []applicationSequenceRange
-	tlsHeaders            []byte
-	tlsHeaderRanges       []applicationSequenceRange
-	tlsHeaderPayloadEnds  []int
 	runtime               *Runtime
 	netFlow, tcpFlow      gopacket.Flow
 	flowKey               reassemblyFlowKey
@@ -220,10 +216,6 @@ type applicationStream struct {
 	httpOffset            int64
 	httpCloseHeaderEnd    int64
 	httpOpaque            bool
-	tlsHandshake          []byte
-	tlsRecordVersion      uint16
-	tlsContext            reassemblyMark
-	tlsContextSet         bool
 	httpCloseBody         *types.HTTPMetadata
 	httpCloseHeaderBytes  int
 	httpCloseContext      reassemblyMark
@@ -276,8 +268,7 @@ func (s *applicationStream) CompareRetainedOverlap(direction reassembly.TCPFlowD
 	}
 	if half != nil {
 		differing := compareApplicationRanges(half.buffer, half.bufferRanges, sequence, incoming) +
-			compareApplicationRanges(half.tlsHandshake, half.tlsRanges, sequence, incoming) +
-			compareApplicationRanges(half.tlsHeaders, half.tlsHeaderRanges, sequence, incoming) +
+			half.tlsFramer.CompareRetainedOverlap(sequence, incoming) +
 			compareApplicationRanges(half.smtpEvidence, half.smtpRanges, sequence, incoming)
 		if differing != 0 {
 			return differing
@@ -410,7 +401,7 @@ func (s *applicationStream) ReassembledSG(sg reassembly.ScatterGather, _ reassem
 	if previousHalf != nil && (previousHalf.tlsFramingLost || previousHalf.httpFramingLost) {
 		return
 	}
-	if !s.httpCommitted && !s.runtime.configuredHTTPFlow(s.tcpFlow) && !s.runtime.configuredDNSFlow(s.tcpFlow) && s.reassembleSSH(sg, skip) {
+	if !s.httpCommitted && !s.runtime.configuredHTTPFlow(s.tcpFlow) && !s.runtime.configuredDNSFlow(s.tcpFlow) && !s.runtime.configuredTLSFlow(s.tcpFlow) && s.reassembleSSH(sg, skip) {
 		return
 	}
 	if skip > 0 {
@@ -449,7 +440,7 @@ func (s *applicationStream) ReassembledSG(sg reassembly.ScatterGather, _ reassem
 	}
 	srcPort, dstPort := flowPort(s.tcpFlow.Src()), flowPort(s.tcpFlow.Dst())
 	srcSMTP, dstSMTP := isSMTPPort(srcPort), isSMTPPort(dstPort)
-	higherFraming := s.runtime.configuredHTTPFlow(s.tcpFlow) || s.httpCommitted || half.framedProtocol == "http" || half.httpCloseBody != nil || half.isDNSStream(ctx.protocolHint) || ctx.protocolHint == "tls" || isTLSPort(srcPort) || isTLSPort(dstPort) || ctx.protocolHint == "http" || isHTTPPort(srcPort) || isHTTPPort(dstPort)
+	higherFraming := s.runtime.configuredTLSFlow(s.tcpFlow) || s.runtime.configuredHTTPFlow(s.tcpFlow) || s.httpCommitted || half.framedProtocol == "http" || half.httpCloseBody != nil || half.isDNSStream(ctx.protocolHint) || ctx.protocolHint == "tls" || isTLSPort(srcPort) || isTLSPort(dstPort) || ctx.protocolHint == "http" || isHTTPPort(srcPort) || isHTTPPort(dstPort)
 	isSMTP := s.smtpControl != nil || !higherFraming && (ctx.protocolHint == "smtp" || srcSMTP || dstSMTP)
 	if isSMTP {
 		if s.smtpControl == nil {
@@ -578,13 +569,9 @@ func (s *applicationStream) clearApplicationState() {
 	s.releaseSMTPControl()
 	s.smtpDataEnd = 0
 	s.smtpFoldedHeader = ""
-	s.tlsHandshake, s.tlsHeaders = nil, nil
-	s.tlsHeaderRanges, s.tlsHeaderPayloadEnds = nil, nil
-	s.tlsRecordVersion = 0
-	s.tlsContext, s.tlsContextSet = reassemblyMark{}, false
 	s.httpCloseBody, s.httpCloseContext = nil, reassemblyMark{}
 	s.httpCloseHeaderBytes = 0
-	s.bufferRanges, s.tlsRanges = nil, nil
+	s.bufferRanges = nil
 	s.releaseFramingDynamic()
 }
 
@@ -696,6 +683,8 @@ func (s *applicationStream) parse() {
 	}
 	srcPort, dstPort := flowPort(s.tcpFlow.Src()), flowPort(s.tcpFlow.Dst())
 	switch {
+	case s.runtime.configuredTLSFlow(s.tcpFlow):
+		s.parseTLS()
 	case s.runtime.configuredDNSFlow(s.tcpFlow):
 		s.parseDNS()
 	case s.runtime.configuredHTTPFlow(s.tcpFlow):
@@ -816,77 +805,39 @@ func (s *applicationStream) stopHTTPFraming() {
 }
 
 func (s *applicationStream) parseTLS() {
-	for len(s.buffer) >= 5 {
-		length := int(binary.BigEndian.Uint16(s.buffer[3:5])) + 5
-		recordVersion := binary.BigEndian.Uint16(s.buffer[1:3])
-		if length > maxReassembledApplicationBytes || s.buffer[0] < 20 || s.buffer[0] > 24 ||
-			recordVersion < tlsparser.VersionSSL30 || recordVersion > tlsparser.VersionTLS13 ||
-			(s.buffer[0] == tlsparser.RecordTypeHandshake && length > 16384+5) {
-			// Invalid framing cannot safely identify the next record boundary.
-			// Stop this direction while preserving independent reverse hellos.
+	for {
+		length, disposition := tlsparser.NextRecord(s.buffer, maxReassembledApplicationBytes)
+		switch disposition {
+		case tlsparser.StreamPending:
+			return
+		case tlsparser.StreamInvalid:
 			s.stopTLSFraming()
 			return
-		}
-		if len(s.buffer) < length {
-			return
-		}
-		frame := s.buffer[:length]
-		mark := s.contextThrough(length)
-		if frame[0] != tlsparser.RecordTypeHandshake || len(frame) == 5 {
-			// An empty record contributes no handshake byte or pending
-			// metadata authority; do not retain or merge it as evidence.
-			s.consume(length)
-			continue
 		}
 		owner := s
 		if s.owner != nil {
 			owner = s.owner
 		}
-		retained := len(owner.tlsHandshake) + len(owner.tlsHeaders)
+		retained := owner.tlsFramer.PendingBytes()
 		if owner.reverse != nil {
-			retained += len(owner.reverse.tlsHandshake) + len(owner.reverse.tlsHeaders)
+			retained += owner.reverse.tlsFramer.PendingBytes()
 		}
-		if len(frame) > 5 && retained+len(frame) > maxReassembledApplicationBytes {
+		if disposition != tlsparser.StreamOpaque && retained+length > maxReassembledApplicationBytes {
 			s.runtime.stats.Invalid++
 			s.abortIntegrity()
 			return
 		}
-		if !s.prepareTLSStorage(length, mark) {
+		mark := s.contextThrough(length)
+		result := s.tlsFramer.Feed(s.buffer[:length], tlsApplicationRanges(s.bufferRanges), mark, s.tlsHooks())
+		switch result {
+		case tlsparser.StreamInvalid:
+			s.stopTLSFraming()
+			return
+		case tlsparser.StreamRejected:
 			s.abortIntegrity()
 			return
 		}
-		if len(frame) > 5 {
-			// Record headers remain framing evidence for copied handshake
-			// payload until its last contributed byte has been consumed.
-			s.tlsHeaderRanges = transferApplicationRanges(s.tlsHeaderRanges, s.bufferRanges, 0, 5, len(s.tlsHeaders))
-			s.tlsHeaders = append(s.tlsHeaders, frame[:5]...)
-			s.tlsHeaderPayloadEnds = append(s.tlsHeaderPayloadEnds, len(s.tlsHandshake)+len(frame)-5)
-		}
-		s.tlsRanges = transferApplicationRanges(s.tlsRanges, s.bufferRanges, 5, length, len(s.tlsHandshake))
 		s.consume(length)
-		if len(s.tlsHandshake) == 0 {
-			s.tlsRecordVersion = binary.BigEndian.Uint16(frame[1:3])
-		}
-		s.tlsHandshake = append(s.tlsHandshake, frame[5:]...)
-		s.mergeTLSContext(mark)
-		for len(s.tlsHandshake) >= 4 {
-			handshakeLength := int(s.tlsHandshake[1])<<16 | int(s.tlsHandshake[2])<<8 | int(s.tlsHandshake[3])
-			messageEnd := handshakeLength + 4
-			if messageEnd > maxReassembledApplicationBytes {
-				s.stopTLSFraming()
-				return
-			}
-			if len(s.tlsHandshake) < messageEnd {
-				break
-			}
-			if !s.emitTLSHandshake(messageEnd) {
-				s.abortIntegrity()
-				return
-			}
-		}
-		if len(s.tlsHandshake) == 0 {
-			s.releaseTLSStorage()
-		}
 	}
 }
 
@@ -898,27 +849,8 @@ func (s *applicationStream) stopTLSFraming() {
 	s.clearApplicationState()
 }
 
-// consumeTLSHandshake releases raw record headers only when all payload they
-// framed has left the pending handshake owner. A coalesced record can contribute
-// to a completed handshake and to its incomplete successor.
-func (s *applicationStream) consumeTLSHandshake(count int) {
-	s.tlsHandshake = s.tlsHandshake[count:]
-	s.tlsRanges = trimApplicationRanges(s.tlsRanges, count)
-	drop := 0
-	for drop < len(s.tlsHeaderPayloadEnds) && s.tlsHeaderPayloadEnds[drop] <= count {
-		drop++
-	}
-	if drop == len(s.tlsHeaderPayloadEnds) {
-		s.tlsHeaders, s.tlsHeaderRanges, s.tlsHeaderPayloadEnds = nil, nil, nil
-		return
-	}
-	s.tlsHeaderPayloadEnds = s.tlsHeaderPayloadEnds[drop:]
-	for i := range s.tlsHeaderPayloadEnds {
-		s.tlsHeaderPayloadEnds[i] -= count
-	}
-	s.tlsHeaders = s.tlsHeaders[5*drop:]
-	s.tlsHeaderRanges = trimApplicationRanges(s.tlsHeaderRanges, 5*drop)
-}
+// consumeTLSHandshake delegates evidence retirement to the shared framer.
+func (s *applicationStream) consumeTLSHandshake(count int) { s.tlsFramer.Consume(count, s.tlsHooks()) }
 
 func (s *applicationStream) parseSMTP(fromServer bool) {
 	if !s.ensureSMTPParser() {
@@ -1185,7 +1117,7 @@ func (s *applicationStream) consume(count int) {
 }
 
 func (s *applicationStream) mergeTLSContext(mark reassemblyMark) {
-	s.tlsContext, s.tlsContextSet = s.nextTLSContext(mark), true
+	s.tlsFramer.Context, s.tlsFramer.ContextSet = s.nextTLSContext(mark), true
 }
 
 func mergeCaptureMarks(first, last reassemblyMark) reassemblyMark {
@@ -1223,7 +1155,7 @@ func (s *applicationStream) emitDNS(mark reassemblyMark, message *completedDNSMe
 	message.timestampKnown = !mark.ctx.timestampUnavailable
 	s.emitCompletedApplication(mark.ctx, mark.ci, &data.PacketMetadata{Dns: message.metadata}, nil, message)
 }
-func (s *applicationStream) emitCompletedApplication(ctx reassemblyContext, ci gopacket.CaptureInfo, metadata *data.PacketMetadata, completed *types.HTTPMetadata, completedDNS *completedDNSMessage) {
+func (s *applicationStream) emitCompletedApplication(ctx reassemblyContext, ci gopacket.CaptureInfo, metadata *data.PacketMetadata, completed *types.HTTPMetadata, completedDNS *completedDNSMessage, nativeTLS ...bool) {
 	restore := s.runtime.selectDomain(ctx.domain)
 	defer restore()
 	metadata.SrcIp, metadata.DstIp = s.netFlow.Src().String(), s.netFlow.Dst().String()
@@ -1270,7 +1202,7 @@ func (s *applicationStream) emitCompletedApplication(ctx reassemblyContext, ci g
 			}
 		}
 	}
-	s.runtime.emitCompletedMetadata(env, metadata, completed, completedDNS, analysisScope)
+	s.runtime.emitCompletedMetadata(env, metadata, completed, completedDNS, len(nativeTLS) > 0 && nativeTLS[0], analysisScope)
 	s.partial = false
 }
 

@@ -36,7 +36,7 @@ func (s *applicationStream) observeHTTPControl(sg reassembly.ScatterGather, ctx 
 		if hint == "" && half != nil {
 			hint = half.protocolHint
 		}
-		if !configured && ((half != nil && half.isDNSStream(hint)) || hint == "tls" || isTLSPort(src) || isTLSPort(dst)) {
+		if !configured && (s.runtime.configuredTLSFlow(s.tcpFlow) || (half != nil && half.isDNSStream(hint)) || hint == "tls" || isTLSPort(src) || isTLSPort(dst)) {
 			return true
 		}
 		if !configured && hint != "http" && (half == nil || half.framedProtocol != "http") && !isHTTPPort(src) && !isHTTPPort(dst) {

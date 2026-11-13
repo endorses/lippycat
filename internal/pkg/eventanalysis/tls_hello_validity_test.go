@@ -174,8 +174,8 @@ func TestTLSFramingFailurePreservesIndependentReverseHello(t *testing.T) {
 			require.True(t, stream.tlsFramingLost)
 			require.False(t, stream.integrityFailed)
 			require.Nil(t, stream.bufferStorage)
-			require.Nil(t, stream.tlsHandshake)
-			require.Nil(t, stream.tlsHeaders)
+			require.Nil(t, stream.tlsFramer.Handshake)
+			require.Nil(t, stream.tlsFramer.Headers)
 			observe(false, 1001+uint32(len(hello)+len(invalid)), "A", hello)
 			body := make([]byte, 38)
 			body[0], body[1], body[35], body[36] = 3, 3, 0x13, 1
@@ -193,6 +193,57 @@ func TestTLSFramingFailurePreservesIndependentReverseHello(t *testing.T) {
 			require.NotEmpty(t, hellos[0].JA3)
 			require.NotEmpty(t, hellos[1].JA3S)
 			require.EqualValues(t, 1, runtime.Stats().TLSClientHelloCount, "later bytes in the failed direction stay unavailable")
+		})
+	}
+}
+
+func TestTLSOpaqueInterruptionPreservesCompletedAndReverseHellos(t *testing.T) {
+	for _, kind := range []byte{21, 23, 24} {
+		t.Run(fmt.Sprintf("type=%d", kind), func(t *testing.T) {
+			runtime, dispatcher, sink := testRuntime(t, 16)
+			defer runtime.Close()
+			source := Source{NodeID: "interrupted-producer", CaptureSource: "fixture"}
+			now := time.Unix(100, 0)
+			observe := func(reverse bool, sequence uint32, flags string, payload []byte) {
+				require.NoError(t, runtime.ObservePacket(source, inventoryTCPPacket(t, "192.0.2.20", "192.0.2.80", reverse, sequence, 0, flags, string(payload), now)))
+			}
+			observe(false, 1000, "S", nil)
+			observe(true, 2000, "SA", nil)
+			hello := testClientHello()
+			observe(false, 1001, "A", hello)
+			// Retain a second hello fragment, then interrupt its record sequence.
+			header := append([]byte(nil), hello[:5]...)
+			binary.BigEndian.PutUint16(header[3:5], 5)
+			prefix := append(header, hello[5:10]...)
+			sequence := uint32(1001 + len(hello))
+			observe(false, sequence, "A", prefix)
+			sequence += uint32(len(prefix))
+			opaque := []byte{kind, 3, 3, 0, 1, 0}
+			observe(false, sequence, "A", opaque)
+			sequence += uint32(len(opaque))
+			stream := onlyApplicationStream(t, runtime)
+			require.True(t, stream.tlsFramingLost)
+			require.False(t, stream.integrityFailed)
+			require.Nil(t, stream.tlsFramer.Handshake)
+			// Even a fresh positive boundary cannot revive the failed direction.
+			observe(false, sequence, "A", hello)
+			body := make([]byte, 38)
+			body[0], body[1], body[35], body[36] = 3, 3, 0x13, 1
+			server := tlsHelloLengths(append([]byte{22, 3, 3, 0, 0, 2, 0, 0, 0}, body...))
+			observe(true, 2001, "A", server)
+			runtime.EOF()
+			require.NoError(t, dispatcher.Close(context.Background()))
+			var hellos []events.TLSEvent
+			for _, event := range sink.events {
+				if event, ok := event.(events.TLSEvent); ok {
+					hellos = append(hellos, event)
+				}
+			}
+			require.Len(t, hellos, 2)
+			require.NotEmpty(t, hellos[0].JA3)
+			require.NotEmpty(t, hellos[1].JA3S)
+			require.EqualValues(t, 1, runtime.Stats().TLSClientHelloCount)
+			require.Positive(t, runtime.Stats().Invalid)
 		})
 	}
 }

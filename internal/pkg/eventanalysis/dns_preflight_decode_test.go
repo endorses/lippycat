@@ -26,7 +26,7 @@ func TestDNSPreflightStandardPortAccessorsCannotForceApplicationDecode(t *testin
 	raw := dnsPreflightRaw(t, payload)
 	standard := gopacket.NewPacket(raw.Data, layers.LinkTypeEthernet, gopacket.NoCopy)
 	require.NotNil(t, standard.Layer(layers.LayerTypeDNS), "fixture exercises auto DNS dispatch")
-	packet := gopacket.NewPacket(raw.Data, dnsTransportDecoder{layers.LinkTypeEthernet}, gopacket.NoCopy)
+	packet := gopacket.NewPacket(raw.Data, transportOnlyDecoder{layers.LinkTypeEthernet}, gopacket.NoCopy)
 	require.Nil(t, packet.ErrorLayer())
 	require.NotEmpty(t, packet.Layers())
 	require.Nil(t, packet.ApplicationLayer())
@@ -73,7 +73,7 @@ func TestDNSPreflightIgnoresSuppliedApplicationAllocationTrees(t *testing.T) {
 	require.Same(t, supplied, raw.Metadata.Dns)
 	require.Len(t, supplied.Answers, 4096)
 	require.Zero(t, r.DNSRetentionStats().Used)
-	view := dnsFlowMetadata(raw.Metadata)
+	view := flowOnlyMetadata(raw.Metadata)
 	require.Nil(t, view.Dns)
 	require.Nil(t, view.Http)
 	require.Nil(t, view.Email)
@@ -163,7 +163,7 @@ func TestDNSPreflightLocalPreservesDetectedTransportTruncation(t *testing.T) {
 	// Trusting only the caller's false Truncated bit would wrongly publish DNS.
 	udpLength := binary.BigEndian.Uint16(raw.Data[38:40])
 	binary.BigEndian.PutUint16(raw.Data[38:40], udpLength+1)
-	detected := gopacket.NewPacket(raw.Data, dnsTransportDecoder{layers.LinkTypeEthernet}, gopacket.NoCopy)
+	detected := gopacket.NewPacket(raw.Data, transportOnlyDecoder{layers.LinkTypeEthernet}, gopacket.NoCopy)
 	require.True(t, detected.Metadata().Truncated)
 	calls := 0
 	original := gopacket.NewPacket(raw.Data, dnsCountingLocalDecoder{&calls}, gopacket.DecodeOptions{Lazy: true, NoCopy: true})

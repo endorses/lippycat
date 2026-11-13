@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/endorses/lippycat/internal/pkg/hunter"
 	tlscapture "github.com/endorses/lippycat/internal/pkg/tls"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -149,5 +150,30 @@ func TestHunterTLSPreRunRejectsInvalidPortsBeforeDebugSetup(t *testing.T) {
 	err := HuntCmd.PersistentPreRunE(cmd, nil)
 	require.ErrorContains(t, err, hunterTLSPortsSetting.Key)
 	require.NotContains(t, err.Error(), "SECRET")
+	require.NotContains(t, err.Error(), "debug")
+}
+
+func TestHunterTLSCompletedEventProfileAndFallbackPreflight(t *testing.T) {
+	v, cmd := hunterTLSConfigFixture(t)
+	readHunterTLSConfigYAML(t, v, "hunter:\n  forward_mode: events\n  tls:\n    ports: '18443,19443'\n")
+	require.NoError(t, validateHunterTLSMode(v, cmd.Flags()))
+	effective, err := resolveHunterTLSConfig(v, cmd.Flags())
+	require.NoError(t, err)
+	cfg := hunter.Config{ForwardMode: "events"}
+	effective.applyForwardingConfig(&cfg)
+	require.Equal(t, []uint16{18443, 19443}, cfg.TLSEvents.Ports)
+	effective.Ports[0] = 443
+	require.Equal(t, uint16(18443), cfg.TLSEvents.Ports[0])
+	packets := hunter.Config{ForwardMode: "packets"}
+	effective.applyForwardingConfig(&packets)
+	require.Nil(t, packets.TLSEvents)
+	v.Set(eventFallbackSetting.Key, true)
+	require.ErrorContains(t, validateHunterTLSMode(v, cmd.Flags()), "does not support packet fallback")
+	previous, previousCommand := *viper.GetViper(), tlsHuntCmd
+	t.Cleanup(func() { *viper.GetViper(), tlsHuntCmd = previous, previousCommand })
+	*viper.GetViper(), tlsHuntCmd = *v, cmd
+	viper.Set("hunter.debug_listen", "0.0.0.0:0")
+	err = HuntCmd.PersistentPreRunE(cmd, nil)
+	require.ErrorContains(t, err, "does not support packet fallback")
 	require.NotContains(t, err.Error(), "debug")
 }

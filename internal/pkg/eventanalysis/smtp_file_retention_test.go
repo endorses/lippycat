@@ -25,7 +25,7 @@ func TestSMTPFileRetentionRefusalKeepsValidSMTPEventAndSeparateCounters(t *testi
 	r.reassemblyRetention.stats.Limit = 0
 	env := smtpFileEnvelope(t, r)
 	before := r.Stats()
-	r.emitCompletedMetadata(env, &data.PacketMetadata{Email: &data.EmailMetadata{MailFrom: "a@b", ContentType: "multipart/mixed; boundary=x", BodyPreview: "--x\r\nContent-Disposition: attachment; filename=a\r\n\r\nhello\r\n--x--\r\n"}}, nil, nil)
+	r.emitCompletedMetadata(env, &data.PacketMetadata{Email: &data.EmailMetadata{MailFrom: "a@b", ContentType: "multipart/mixed; boundary=x", BodyPreview: "--x\r\nContent-Disposition: attachment; filename=a\r\n\r\nhello\r\n--x--\r\n"}}, nil, nil, false)
 	require.Equal(t, before.Invalid, r.Stats().Invalid)
 	require.Equal(t, before.Dropped, r.Stats().Dropped)
 	require.Positive(t, r.ReassemblyRetentionStats().DecodeRejected)
@@ -43,7 +43,7 @@ func TestSMTPFileRetentionLateMalformedPartKeepsPreviousNoFilesBehavior(t *testi
 	r.cfg.IncludeEmailBodyPreview = true
 	body := "--x\r\nContent-Disposition: attachment; filename=a\r\n\r\nhello\r\n--x\r\ninvalid\r\n\r\nbody\r\n--x--\r\n"
 	before := r.Stats()
-	r.emitCompletedMetadata(smtpFileEnvelope(t, r), &data.PacketMetadata{Email: &data.EmailMetadata{ContentType: "multipart/mixed; boundary=x", BodyPreview: body}}, nil, nil)
+	r.emitCompletedMetadata(smtpFileEnvelope(t, r), &data.PacketMetadata{Email: &data.EmailMetadata{ContentType: "multipart/mixed; boundary=x", BodyPreview: body}}, nil, nil, false)
 	require.Equal(t, before.Invalid+1, r.Stats().Invalid)
 	require.Zero(t, r.ReassemblyRetentionStats().Rejected)
 	require.Zero(t, r.ReassemblyRetentionStats().Used)

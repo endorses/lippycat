@@ -80,6 +80,11 @@ func (r *Runtime) associationScope(source Source, env events.Envelope) string {
 }
 
 func (r *Runtime) observeNetworkDatagram(source Source, env events.Envelope, packet gopacket.Packet, captureTruncated bool) *conntrack.UDPEvidence {
+	if r.cfg.TLS != nil {
+		// A dedicated TCP hello profile supplies no datagram application
+		// authority, including when supplied on a conventional DHCP/NTP port.
+		return nil
+	}
 	udp, ok := packet.TransportLayer().(*layers.UDP)
 	if !ok {
 		return nil

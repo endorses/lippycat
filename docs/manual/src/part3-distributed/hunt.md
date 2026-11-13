@@ -501,6 +501,14 @@ HTTP event mode rejects `--event-fallback-to-packets`. HTTPS content decryption 
 
 Captures TLS handshakes for fingerprint analysis (JA3/JA3S/JA4).
 
+TLS event mode (`--forward-mode events`) reconstructs complete native hellos before applying SNI or JA3/JA3S/JA4 selection. It supports TCP splits, handshakes spanning TLS records and several hellos in one record or TCP payload. The configured `--tls-port` values govern both capture and this dedicated event profile; each completed hello is selected separately.
+
+Pending TLS framing uses the existing shared `events.reassembly.max_retained_bytes` allowance and connection bounds. A capture-policy generation change resets pending interpretation, so earlier bytes cannot supply a later generation’s positive match. Missing, conflicting or refused bytes cannot establish hello fields.
+
+TLS packet mode currently requires a single TLS record containing exactly one complete, validated hello that occupies the entire immediate TCP payload for a positive SNI or fingerprint match. Partial, coalesced, trailing, truncated or fragmented input cannot borrow fields from a valid prefix. Independent IP selection and unfiltered admission remain available. Forwarding all contributing originals for split or coalesced TLS packet selection is not yet supported.
+
+The dedicated TLS event profile has a versioned selection fingerprint. Retained event directories created under the earlier generic TLS profile remain bound to that original profile and are refused under the new fingerprint; drain them using their original profile before switching. They are not silently relabeled. This changes neither the event wire format nor the retained-store format.
+
 TLS hunter on multiple ports:
 
 <!-- i18n:skip -->

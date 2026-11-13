@@ -40962,7 +40962,7 @@ msgid ""
 "receive fingerprints. Packet-local filtering needs a complete hello in the "
 "packet; stream event analysis can assemble TLS records and TCP segments. A "
 "HelloRetryRequest retains its own JA3S fingerprint but does not complete "
-"correlation, establish a TLS event or initialize final decryption keys."
+"correlation, mark a TLS event as established or initialize final decryption keys."
 msgstr ""
 "Les dades i les empremtes de les salutacions TLS només es publiquen després "
 "de validar-ne completament l’estructura sense ambigüitats. Es rebutgen les "
@@ -40973,8 +40973,8 @@ msgstr ""
 "sense extensions també reben empremtes. El filtratge per paquet necessita "
 "una salutació completa dins del paquet; l’anàlisi d’esdeveniments de flux "
 "pot reconstruir registres TLS i segments TCP. Un HelloRetryRequest conserva "
-"la seva pròpia empremta JA3S, però no completa la correlació, no estableix "
-"un esdeveniment TLS ni inicialitza les claus de desxifratge definitives."
+"la seva pròpia empremta JA3S, però no completa la correlació, no marca "
+"cap esdeveniment TLS com a establert ni inicialitza les claus de desxifratge definitives."
 
 #: src/part5-advanced/tls.md:100
 msgid ""
@@ -42898,3 +42898,19 @@ msgstr "La correlació en directe de SIP, mitjans i SMS conserva el productor, l
 #: src/part3-distributed/hunt.md src/part5-advanced/dns.md
 msgid "Dedicated TCP DNS field selection requires an observed SYN to establish the framing generation; data without that SYN needs independently captured IP or explicit no-filter authority, without inferring a message boundary. A coalesced original requires a surviving DNS match for every message it contains, unless independently captured IP or explicit no-filter policy authorizes that original. Inherited filter IDs include only IDs common to every message owner. Capture-predicate lifetimes are rechecked at producer admission and sealing. Final policy rejection is distinct from analysis failure and packet loss."
 msgstr "La selecció de camps DNS sobre TCP dedicada requereix un SYN observat per establir la generació d’emmarcat; les dades sense aquell SYN necessiten una autorització IP capturada independentment o una autorització explícita sense filtres, sense inferir cap límit de missatge. Un original amb missatges agrupats requereix una coincidència DNS encara vigent per a cada missatge que conté, llevat que una autorització IP capturada independentment o una política explícita sense filtres autoritzi aquell original. Els identificadors de filtre heretats només inclouen els comuns a tots els propietaris dels missatges. La vigència dels predicats de captura es torna a comprovar en l’admissió al productor i en el segellament. El rebuig final per política és diferent d’una fallada d’anàlisi i de la pèrdua de paquets."
+
+#: src/part3-distributed/hunt.md src/part5-advanced/tls.md
+msgid "TLS event mode (`--forward-mode events`) reconstructs complete native hellos before applying SNI or JA3/JA3S/JA4 selection. It supports TCP splits, handshakes spanning TLS records and several hellos in one record or TCP payload. The configured `--tls-port` values govern both capture and this dedicated event profile; each completed hello is selected separately."
+msgstr "El mode d’esdeveniments TLS (`--forward-mode events`) reconstrueix els hellos natius complets abans d’aplicar la selecció per SNI o JA3/JA3S/JA4. Admet divisions entre segments TCP, handshakes repartits entre registres TLS i diversos hellos en un mateix registre o càrrega útil TCP. Els valors configurats de `--tls-port` regeixen tant la captura com aquest perfil d’esdeveniments dedicat; cada hello complet se selecciona per separat."
+
+#: src/part3-distributed/hunt.md src/part5-advanced/tls.md
+msgid "Pending TLS framing uses the existing shared `events.reassembly.max_retained_bytes` allowance and connection bounds. A capture-policy generation change resets pending interpretation, so earlier bytes cannot supply a later generation’s positive match. Missing, conflicting or refused bytes cannot establish hello fields."
+msgstr "La reconstrucció TLS pendent utilitza el límit compartit existent `events.reassembly.max_retained_bytes` i els límits de connexions. Un canvi de generació de la política de captura reinicia la interpretació pendent, de manera que els bytes anteriors no poden aportar una coincidència positiva d’una generació posterior. Els bytes absents, conflictius o refusats no poden establir camps del hello."
+
+#: src/part3-distributed/hunt.md src/part5-advanced/tls.md
+msgid "TLS packet mode currently requires a single TLS record containing exactly one complete, validated hello that occupies the entire immediate TCP payload for a positive SNI or fingerprint match. Partial, coalesced, trailing, truncated or fragmented input cannot borrow fields from a valid prefix. Independent IP selection and unfiltered admission remain available. Forwarding all contributing originals for split or coalesced TLS packet selection is not yet supported."
+msgstr "El mode de paquets TLS requereix actualment un únic registre TLS que contingui exactament un hello complet i validat i que ocupi tota la càrrega útil TCP immediata per obtenir una coincidència positiva de SNI o empremta. Les entrades parcials, agrupades, amb dades sobrants, truncades o fragmentades no poden aprofitar camps d’un prefix vàlid. La selecció independent per IP i l’admissió sense filtres continuen disponibles. Encara no s’admet reenviar tots els originals contribuents per a la selecció de paquets TLS dividits o agrupats."
+
+#: src/part3-distributed/hunt.md src/part5-advanced/tls.md
+msgid "The dedicated TLS event profile has a versioned selection fingerprint. Retained event directories created under the earlier generic TLS profile remain bound to that original profile and are refused under the new fingerprint; drain them using their original profile before switching. They are not silently relabeled. This changes neither the event wire format nor the retained-store format."
+msgstr "El perfil d’esdeveniments TLS dedicat té una empremta de selecció versionada. Els directoris d’esdeveniments retinguts creats amb l’antic perfil TLS genèric continuen vinculats a aquell perfil original i es refusen amb la nova empremta; buideu-los amb el perfil original abans de canviar. No es reetiqueten silenciosament. Això no modifica ni el format de transmissió dels esdeveniments ni el format del magatzem retingut."

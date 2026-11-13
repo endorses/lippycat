@@ -3,6 +3,7 @@
 package processor
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -163,6 +164,7 @@ type CallPcapWriter struct {
 	syncErrors      int // Count of sync errors during periodic sync
 	closed          bool
 	complete        bool
+	resourceErr     error
 }
 
 // PcapWriterManager manages PCAP writers for multiple calls
@@ -176,6 +178,7 @@ type PcapWriterManager struct {
 	finalizationWaiters map[string][]chan pcapFinalizationOutcome
 	mu                  sync.RWMutex
 	finalizationWG      sync.WaitGroup
+	finalizingWriters   map[*CallPcapWriter]struct{}
 
 	suppressedLatePackets  atomic.Uint64
 	lastLateWarning        atomic.Int64
@@ -192,6 +195,72 @@ type PcapWriterManager struct {
 type pcapFinalizationOutcome struct {
 	hadWriter bool
 	err       error
+}
+
+// Flush synchronizes admitted SIP and RTP bytes without closing calls or
+// invoking hooks. The caller must first join its input boundary. Writers detached
+// for finalization remain covered until their actual resource-close boundary;
+// external callbacks are never waited here and may safely reenter Flush.
+// Cancellation is checked around locking and each synchronous File.Sync, which
+// the operating system does not make interruptible by context cancellation.
+func (pwm *PcapWriterManager) Flush(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if pwm == nil {
+		return nil
+	}
+	pwm.mu.RLock()
+	defer pwm.mu.RUnlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if pwm.shutdown {
+		return ErrCallPcapWriterClosed
+	}
+	result := pwm.finalizationErr
+	for _, writer := range pwm.writers {
+		result = errors.Join(result, writer.flush(ctx))
+		if ctx.Err() != nil {
+			return result
+		}
+	}
+	for writer := range pwm.finalizingWriters {
+		result = errors.Join(result, writer.flush(ctx))
+		if ctx.Err() != nil {
+			return result
+		}
+	}
+	return result
+}
+
+func (writer *CallPcapWriter) flush(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	writer.mu.Lock()
+	defer writer.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	result := writer.resourceErr
+	for _, file := range []struct {
+		name string
+		file *os.File
+	}{{"SIP", writer.sipFile}, {"RTP", writer.rtpFile}} {
+		if file.file != nil {
+			if err := file.file.Sync(); err != nil {
+				result = errors.Join(result, fmt.Errorf("sync %s PCAP for call %q file %q: %w", file.name, writer.callID, file.file.Name(), err))
+			}
+		}
+		if err := ctx.Err(); err != nil {
+			return errors.Join(result, err)
+		}
+	}
+	return result
 }
 
 // SetBeforeFinalize installs the lifecycle cleanup hook. It runs at most once
@@ -1028,6 +1097,8 @@ func (writer *CallPcapWriter) finalizeWithBeforeCallbacks(reason CallFinalizatio
 	callComplete := complete && !writer.complete
 	writer.complete = writer.complete || complete
 	meta := CallMetadata{CallID: writer.displayCallID(), DirName: writer.config.OutputDir, Caller: writer.from, Called: writer.to, CallDate: writer.startTime}
+	resourceErr := errors.Join(finalizationErrors...)
+	writer.resourceErr = resourceErr
 	writer.mu.Unlock()
 	if beforeCallbacks != nil {
 		beforeCallbacks()
@@ -1045,7 +1116,7 @@ func (writer *CallPcapWriter) finalizeWithBeforeCallbacks(reason CallFinalizatio
 		}
 	}
 
-	return errors.Join(finalizationErrors...)
+	return resourceErr
 }
 
 // CloseCall closes both PCAP files and fires the OnCallComplete callback
@@ -1119,6 +1190,10 @@ func (pwm *PcapWriterManager) handleLifecycleFinalization(event CallFinalization
 	writer := pwm.writers[event.CallID]
 	if writer != nil && writer.generation == event.Generation {
 		delete(pwm.writers, event.CallID)
+		if pwm.finalizingWriters == nil {
+			pwm.finalizingWriters = make(map[*CallPcapWriter]struct{})
+		}
+		pwm.finalizingWriters[writer] = struct{}{}
 		pwm.finalizationWG.Add(1)
 	} else {
 		writer = nil
@@ -1191,12 +1266,24 @@ func (pwm *PcapWriterManager) completeFinalization(result CallFinalizationResult
 	}
 	released := false
 	releaseFinalization := func() {
+		writer.mu.Lock()
+		resourceErr := writer.resourceErr
+		writer.mu.Unlock()
+		pwm.mu.Lock()
+		if pwm.finalizationErr == nil {
+			pwm.finalizationErr = resourceErr
+		}
+		delete(pwm.finalizingWriters, writer)
+		if len(pwm.finalizingWriters) == 0 {
+			pwm.finalizingWriters = nil
+		}
+		pwm.mu.Unlock()
 		pwm.finalizationWG.Done()
 		released = true
 	}
 	defer func() {
 		if !released {
-			pwm.finalizationWG.Done()
+			releaseFinalization()
 		}
 	}()
 	return result, writer.finalizeWithBeforeCallbacks(reason, releaseFinalization)

@@ -36,7 +36,7 @@ func (s *Store) PrepareOfflineProvenance(version uint32) (resultErr error) {
 		return errors.New("raw custody offline provenance downgrade rejected")
 	}
 	next := s.clone()
-	next.Version = 2
+	next.Version = max(next.Version, 2)
 	next.OfflineProvenanceVersion = version
 	outcome, resultErr = s.commitOutcome(next)
 	return resultErr

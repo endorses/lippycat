@@ -12,6 +12,10 @@ import (
 // PacketDisplay represents a packet for display purposes.
 // This type is shared between capture, remote capture, and TUI components.
 type PacketDisplay struct {
+	// DeferredConsumerAdmission is a local custody lease factory. It conveys no
+	// capture selection, replay classification, or authorization.
+	DeferredConsumerAdmission func() (func(), error) `json:"-" yaml:"-" offline:"-"`
+
 	Original   *packetview.OriginalRecord `json:"-" yaml:"-" offline:"-"`
 	ViewRecipe *packetview.Recipe         `json:"-" yaml:"-"`
 	// CaptureCallKey is private analysis ownership, independent of the original

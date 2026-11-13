@@ -1,11 +1,23 @@
 package packetreceipt
 
 import (
-	"github.com/endorses/lippycat/internal/pkg/securestore"
 	"time"
+
+	"github.com/endorses/lippycat/internal/pkg/securestore"
 )
 
 func (s *Store) Keyring() *securestore.Keyring { return s.keys }
+
+// SessionLimit is the store's configured aggregate session-history bound.
+// Consumers use this same allowance for descriptors rather than adding a pool.
+func (s *Store) SessionLimit() int {
+	if s == nil {
+		return 0
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.config.MaxSessions
+}
 
 type Stats struct {
 	PendingRecords, HistoryRecords, Sessions int

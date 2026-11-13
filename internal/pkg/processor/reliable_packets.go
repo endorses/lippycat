@@ -39,6 +39,9 @@ type packetCustody struct {
 	// Restoring retained payload never restores current capture selection.
 	currentMu  sync.Mutex
 	current    map[currentPacketKey]bool
+	consumers  map[currentPacketKey]*rawConsumerOwner
+	started    bool
+	closing    bool
 	replayed   atomic.Uint64
 	duplicates atomic.Uint64
 	late       atomic.Uint64
@@ -81,7 +84,7 @@ func (p *Processor) initPacketCustody() error {
 	if err != nil {
 		return err
 	}
-	p.packetCustody = &packetCustody{store: store, signer: signer, wake: make(chan struct{}, 1), watermarks: make(map[string]time.Time), current: make(map[currentPacketKey]bool)}
+	p.packetCustody = &packetCustody{store: store, signer: signer, wake: make(chan struct{}, 1), watermarks: make(map[string]time.Time), current: make(map[currentPacketKey]bool), consumers: make(map[currentPacketKey]*rawConsumerOwner)}
 	return nil
 }
 
@@ -103,15 +106,29 @@ func (p *Processor) startPacketCustody(ctx context.Context) {
 	if runtime == nil {
 		return
 	}
+	runtime.currentMu.Lock()
+	if runtime.started || runtime.closing {
+		runtime.currentMu.Unlock()
+		return
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	runtime.cancel = cancel
+	runtime.started = true
 	runtime.wg.Add(1)
+	runtime.currentMu.Unlock()
 	go func() {
 		defer runtime.wg.Done()
 		ticker := time.NewTicker(time.Second)
 		defer ticker.Stop()
 		for ctx.Err() == nil {
 			if !p.filterProcessingBlocked() {
+				if err := p.settleRawRetirements(ctx); err != nil {
+					if ctx.Err() == nil {
+						logger.Error("Raw custody retirement failed", "error", err)
+						p.blockFilterProcessing()
+					}
+					return
+				}
 				runtime.currentMu.Lock()
 				pending, err := runtime.store.Pending(1)
 				current := false
@@ -134,6 +151,13 @@ func (p *Processor) startPacketCustody(ctx context.Context) {
 					}
 					batch.RADIUSSourceTrusted = true // verified identity/delegation was required before durable acceptance
 					batch.MediaSourceTrusted = true
+					owner, err := p.rawCustodyConsumer(item.Identity)
+					if err != nil {
+						logger.Error("Accepted raw consumer ownership failed", "error", err)
+						p.blockFilterProcessing()
+						return
+					}
+					batch.DeferredConsumerAdmission = owner.Admit
 					if err := runtime.applyObservationTimes(item.Identity, item.Batch, batch, current); err != nil {
 						logger.Error("Accepted raw observation clock failed", "error", err)
 						p.blockFilterProcessing()
@@ -185,9 +209,12 @@ func (p *Processor) closePacketCustody() error {
 	if p.packetCustody == nil {
 		return nil
 	}
+	p.packetCustody.currentMu.Lock()
+	p.packetCustody.closing = true
 	if p.packetCustody.cancel != nil {
 		p.packetCustody.cancel()
 	}
+	p.packetCustody.currentMu.Unlock()
 	p.packetCustody.wg.Wait()
 	return p.packetCustody.store.Close()
 }
@@ -337,7 +364,13 @@ func (p *Processor) StreamReliablePackets(stream data.ReliablePacketService_Stre
 			p.packetCustody.current[captureRecordKey(id, message.Batch.Sequence)] = true
 		}
 		p.packetCustody.currentMu.Unlock()
-		if err != nil {
+		if errors.Is(err, packetreceipt.ErrRetirementPending) {
+			p.packetCustody.notify()
+			receipt, err = p.waitRawRetirement(stream.Context(), message, validateGeneration)
+			if err != nil {
+				return err
+			}
+		} else if err != nil {
 			return status.Errorf(codes.FailedPrecondition, "raw custody rejected: %v", err)
 		}
 		if duplicate && message.Batch != nil {
@@ -346,10 +379,7 @@ func (p *Processor) StreamReliablePackets(stream data.ReliablePacketService_Stre
 		if err := p.packetCustody.signer.Sign(receipt); err != nil {
 			return status.Error(codes.Internal, "raw receipt signing unavailable")
 		}
-		select {
-		case p.packetCustody.wake <- struct{}{}:
-		default:
-		}
+		p.packetCustody.notify()
 		if err := stream.Send(&data.ReliablePacketControl{ProtocolVersion: 1, Identity: id, Receipt: receipt, Control: &data.StreamControl{AckSequence: receipt.Sequence, FlowControl: p.flowController.Determine()}}); err != nil {
 			return err
 		}

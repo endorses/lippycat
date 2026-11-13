@@ -104,6 +104,8 @@ func TestCustodyNeverAcknowledgesHolesAndRetainsBoundedDuplicateHistory(t *testi
 	retire.Batch = nil
 	retire.RetireSession = true
 	_, _, err = store.Accept(retire)
+	require.ErrorIs(t, err, ErrRetirementPending)
+	_, err = store.CompleteRetirement(retire.Identity)
 	require.NoError(t, err)
 	_, _, err = store.Accept(custodyTestMessage(1))
 	require.ErrorContains(t, err, "retired")

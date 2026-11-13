@@ -3,6 +3,7 @@
 package processor
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"sync"
@@ -217,6 +218,18 @@ func (m *SessionOutputManager) FinishCaptureScope(scope string) error {
 	}
 	result = errors.Join(result, m.lifecycle.FinalizeCaptureScope(scope), writer.FinalizationError())
 	return result
+}
+
+// Flush synchronizes current per-call output without finalizing calls. It uses
+// the ordinary writer-operation barrier so Close joins every admitted flush.
+func (m *SessionOutputManager) Flush(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return m.withPacketWriter(func(writer *PcapWriterManager) error { return writer.Flush(ctx) })
 }
 
 // WritePacket registers an in-flight operation before releasing the lifecycle

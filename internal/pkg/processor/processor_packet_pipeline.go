@@ -382,6 +382,9 @@ func (p *Processor) processBatchCheckedWithCalls(batch *source.PacketBatch, capt
 				if capture != nil {
 					return fmt.Errorf("write prepared call packet %d: %w", index, err)
 				}
+				if batch.DeferredConsumerAdmission != nil && !errors.Is(err, errSessionOutputClosed) && !IsCallFinalized(err) {
+					return fmt.Errorf("write raw custody call packet %d: %w", index, err)
+				}
 				if !errors.Is(err, errSessionOutputClosed) && !IsCallFinalized(err) {
 					logger.Warn("Failed to write packet to call PCAP", "call_id", packets[index].Metadata.Sip.CallId, "error", err)
 				}
@@ -505,6 +508,9 @@ func (p *Processor) processBatchCheckedWithCalls(batch *source.PacketBatch, capt
 					writeErr := p.writeConsumerSessionPacket(batch, index, callPackets[index], packetAdmissions[index])
 					if capture != nil && writeErr != nil {
 						return fmt.Errorf("write prepared call packet %d: %w", index, writeErr)
+					}
+					if batch.DeferredConsumerAdmission != nil && writeErr != nil && !errors.Is(writeErr, errSessionOutputClosed) && !IsCallFinalized(writeErr) {
+						return fmt.Errorf("write raw custody call packet %d: %w", index, writeErr)
 					}
 					if writeErr != nil && !errors.Is(writeErr, errSessionOutputClosed) && !IsCallFinalized(writeErr) {
 						logger.Warn("Failed to write packet to call PCAP",

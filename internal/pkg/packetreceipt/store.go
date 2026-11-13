@@ -55,12 +55,13 @@ type acceptedRecord struct {
 	Processed  bool   `json:"processed"`
 }
 type custodySession struct {
-	Identity       *data.RawPacketIdentity    `json:"identity"`
-	Records        []acceptedRecord           `json:"records"`
-	Losses         []*data.RawPacketLossRange `json:"losses,omitempty"`
-	LossGeneration uint64                     `json:"loss_generation"`
-	LastLossDigest string                     `json:"last_loss_digest,omitempty"`
-	Retired        bool                       `json:"retired"`
+	Identity            *data.RawPacketIdentity    `json:"identity"`
+	Records             []acceptedRecord           `json:"records"`
+	Losses              []*data.RawPacketLossRange `json:"losses,omitempty"`
+	LossGeneration      uint64                     `json:"loss_generation"`
+	LastLossDigest      string                     `json:"last_loss_digest,omitempty"`
+	Retired             bool                       `json:"retired"`
+	RetirementRequested bool                       `json:"retirement_requested,omitempty"`
 }
 type custodyState struct {
 	Version                  int                        `json:"version"`
@@ -100,11 +101,14 @@ func sessionKey(id *data.RawPacketIdentity) (string, error) {
 }
 
 func (s *Store) validateState() error {
-	if (s.state.Version != 1 || s.state.OfflineProvenanceVersion != 0) && (s.state.Version != 2 || s.state.OfflineProvenanceVersion != 1) || s.state.StoreID != s.identity.StoreID || s.state.Protection != s.config.Protection || s.state.Destination != s.config.DestinationID || s.state.Sessions == nil || len(s.state.Sessions) > s.config.MaxSessions {
+	if !validCustodyFormat(s.state.Version, s.state.OfflineProvenanceVersion) || s.state.StoreID != s.identity.StoreID || s.state.Protection != s.config.Protection || s.state.Destination != s.config.DestinationID || s.state.Sessions == nil || len(s.state.Sessions) > s.config.MaxSessions {
 		return errors.New("raw custody checkpoint identity or bounds rejected")
 	}
 	count := 0
 	for key, session := range s.state.Sessions {
+		if session != nil && session.RetirementRequested && s.state.Version < 3 {
+			return errors.New("raw custody retirement requires checkpoint v3")
+		}
 		if session == nil || ValidIdentity(session.Identity) != nil || session.Identity.DestinationId != s.config.DestinationID || len(session.Losses) > s.config.MaxLossRanges {
 			return errors.New("invalid raw custody session")
 		}
@@ -218,7 +222,9 @@ func (s *Store) ready() error {
 }
 
 // Accept returns a selective unsigned receipt only after durable publication.
-// The service signs it with the configured destination authority.
+// The service signs it with the configured destination authority. Retirement
+// instead durably seals the session and returns ErrRetirementPending without a
+// receipt until the caller settles consumers and calls CompleteRetirement.
 func (s *Store) Accept(message *data.ReliablePacketMessage) (*data.RawPacketReceipt, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -228,6 +234,9 @@ func (s *Store) Accept(message *data.ReliablePacketMessage) (*data.RawPacketRece
 	if message == nil || message.ProtocolVersion != ProtocolVersion || ValidIdentity(message.Identity) != nil || message.Identity.DestinationId != s.config.DestinationID {
 		return nil, false, errors.New("invalid raw custody identity")
 	}
+	if message.RetireSession && !canonicalRetirement(message) {
+		return nil, false, errors.New("invalid raw retirement envelope")
+	}
 	id := message.Identity
 	key, err := sessionKey(id)
 	if err != nil {
@@ -235,10 +244,13 @@ func (s *Store) Accept(message *data.ReliablePacketMessage) (*data.RawPacketRece
 	}
 	old := s.state.Sessions[key]
 	if old != nil && old.Retired {
-		if message.RetireSession && message.Batch == nil && len(message.Losses) == 0 && message.LossGeneration == 0 {
+		if message.RetireSession {
 			return &data.RawPacketReceipt{Identity: proto.Clone(id).(*data.RawPacketIdentity), Retired: true}, true, nil
 		}
 		return nil, false, errors.New("raw producer session is retired")
+	}
+	if old != nil && old.RetirementRequested && message.RetireSession {
+		return nil, true, ErrRetirementPending
 	}
 	next := s.clone()
 	session := next.Sessions[key]
@@ -284,6 +296,9 @@ func (s *Store) Accept(message *data.ReliablePacketMessage) (*data.RawPacketRece
 				return receipt, true, nil
 			}
 		}
+		if session.RetirementRequested {
+			return nil, false, ErrSessionSealed
+		}
 		for _, r := range session.Losses {
 			if message.Batch.Sequence >= r.First && message.Batch.Sequence <= r.Last {
 				return nil, false, errors.New("raw sequence was already retired by accounted loss")
@@ -321,6 +336,9 @@ func (s *Store) Accept(message *data.ReliablePacketMessage) (*data.RawPacketRece
 			receipt.Losses = message.Losses
 			return proto.Clone(receipt).(*data.RawPacketReceipt), true, nil
 		} else {
+			if session.RetirementRequested {
+				return nil, false, ErrSessionSealed
+			}
 			merged := append(append([]*data.RawPacketLossRange(nil), session.Losses...), message.Losses...)
 			sort.Slice(merged, func(i, j int) bool { return merged[i].First < merged[j].First })
 			var coverage []*data.RawPacketLossRange
@@ -346,13 +364,13 @@ func (s *Store) Accept(message *data.ReliablePacketMessage) (*data.RawPacketRece
 		receipt.LossGeneration = session.LossGeneration
 		receipt.Losses = message.Losses
 	} else if message.RetireSession {
-		for _, record := range session.Records {
-			if !record.Processed {
-				return nil, false, errors.New("cannot retire unfinished raw custody")
-			}
+		session.RetirementRequested = true
+		next.Version = 3
+		outcome, err := s.commitOutcome(next)
+		if err != nil {
+			return nil, false, &securestore.CommitError{Op: "request raw custody retirement", Outcome: outcome, Err: err}
 		}
-		session.Retired = true
-		receipt.Retired = true
+		return nil, false, ErrRetirementPending
 	} else {
 		return nil, false, errors.New("empty raw acceptance request")
 	}

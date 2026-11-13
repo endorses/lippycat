@@ -89,8 +89,10 @@ func TestCustodyPrepareOfflineStickyAcrossProcessingRetirementAndRecovery(t *tes
 			require.NoError(t, store.Processed(legacy.Identity, 2, legacyReceipt.ContentSha256))
 			retire := &data.ReliablePacketMessage{ProtocolVersion: 1, Identity: message.Identity, RetireSession: true}
 			_, _, err = store.Accept(retire)
+			require.ErrorIs(t, err, ErrRetirementPending)
+			_, err = store.CompleteRetirement(retire.Identity)
 			require.NoError(t, err)
-			require.Equal(t, 2, store.state.Version)
+			require.Equal(t, 3, store.state.Version)
 			require.EqualValues(t, 1, store.OfflineProvenanceVersion())
 			// An old strict checkpoint decoder cannot mistake the new format for v1,
 			// including after sidecar payload retirement leaves only duplicate history.
@@ -109,7 +111,7 @@ func TestCustodyPrepareOfflineStickyAcrossProcessingRetirementAndRecovery(t *tes
 			require.NoError(t, store.Close())
 			store, err = Open(config)
 			require.NoError(t, err)
-			require.Equal(t, 2, store.state.Version)
+			require.Equal(t, 3, store.state.Version)
 			require.EqualValues(t, 1, store.OfflineProvenanceVersion())
 			pending, err = store.Pending(8)
 			require.NoError(t, err)

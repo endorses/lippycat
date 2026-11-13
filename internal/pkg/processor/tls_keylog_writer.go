@@ -10,8 +10,11 @@ package processor
 
 import (
 	"bufio"
+	"context"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -78,7 +81,11 @@ type TLSKeylogWriter struct {
 	keysWritten  uint64
 	keysEvicted  uint64
 
-	mu sync.Mutex
+	mu        sync.Mutex
+	outputErr error
+	closed    bool
+	closeOnce sync.Once
+	closeErr  error
 }
 
 // NewTLSKeylogWriter creates a new TLS keylog writer.
@@ -104,6 +111,7 @@ func NewTLSKeylogWriter(config *TLSKeylogWriterConfig) (*TLSKeylogWriter, error)
 	// Create output directory if specified
 	if config.OutputDir != "" {
 		if err := os.MkdirAll(config.OutputDir, 0750); err != nil {
+			store.Stop()
 			return nil, fmt.Errorf("failed to create keylog output directory: %w", err)
 		}
 		logger.Info("TLS keylog writer initialized",
@@ -123,12 +131,15 @@ func NewTLSKeylogWriter(config *TLSKeylogWriterConfig) (*TLSKeylogWriter, error)
 // ProcessPacketKeys extracts and stores TLS session keys from a captured packet.
 // This should be called during packet processing for packets that contain TLS keys.
 func (w *TLSKeylogWriter) ProcessPacketKeys(packet *data.CapturedPacket) {
-	if packet.TlsKeys == nil {
+	if w == nil || packet == nil || packet.TlsKeys == nil {
 		return
 	}
 
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if w.closed {
+		return
+	}
 
 	w.keysReceived++
 
@@ -255,6 +266,7 @@ func (w *TLSKeylogWriter) writeEntry(clientRandomHex, label string, secret []byt
 
 	// Ensure we have an open file
 	if err := w.ensureFileOpen(); err != nil {
+		w.rememberOutputError(fmt.Errorf("open TLS keylog output: %w", err))
 		logger.Warn("Failed to open keylog file", "error", err)
 		return
 	}
@@ -263,13 +275,19 @@ func (w *TLSKeylogWriter) writeEntry(clientRandomHex, label string, secret []byt
 	secretHex := hex.EncodeToString(secret)
 	line := fmt.Sprintf("%s %s %s\n", label, clientRandomHex, secretHex)
 
-	if _, err := w.currentWriter.WriteString(line); err != nil {
+	n, err := w.currentWriter.WriteString(line)
+	if err == nil && n != len(line) {
+		err = io.ErrShortWrite
+	}
+	if err != nil {
+		w.rememberOutputError(fmt.Errorf("write TLS keylog output: %w", err))
 		logger.Warn("Failed to write keylog entry", "error", err)
 		return
 	}
 
 	// Flush to ensure the entry is written
 	if err := w.currentWriter.Flush(); err != nil {
+		w.rememberOutputError(fmt.Errorf("flush TLS keylog output: %w", err))
 		logger.Warn("Failed to flush keylog file", "error", err)
 		return
 	}
@@ -337,40 +355,87 @@ func (w *TLSKeylogWriter) Stats() (received, written uint64) {
 	return w.keysReceived, w.keysWritten
 }
 
-// Close closes the keylog file and stops all cleanup goroutines.
-func (w *TLSKeylogWriter) Close() error {
-	// Stop the writtenKeys cleanup goroutine
-	close(w.stopChan)
-	w.wg.Wait()
+// rememberOutputError retains only the first unacknowledged output failure.
+// Called with mu held. A later successful flush cannot recover a dropped entry.
+func (w *TLSKeylogWriter) rememberOutputError(err error) {
+	if w.outputErr == nil {
+		w.outputErr = err
+	}
+}
 
+// Flush synchronizes current file output without closing it. Any earlier output
+// admission failure remains visible for this writer's lifetime; keys retained
+// only in memory do not become file-delivery acknowledgements. Context checks
+// surround locking and synchronous I/O; File.Sync itself is not interruptible.
+func (w *TLSKeylogWriter) Flush(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if w == nil {
+		return nil
+	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-
-	// Stop the key store cleanup goroutine
-	if w.keyStore != nil {
-		w.keyStore.Stop()
+	if w.closed {
+		return errors.Join(w.outputErr, os.ErrClosed)
 	}
+	return w.flushLocked(ctx)
+}
 
-	// Close the file
+func (w *TLSKeylogWriter) flushLocked(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return errors.Join(w.outputErr, err)
+	}
+	if w.currentWriter != nil {
+		if err := w.currentWriter.Flush(); err != nil {
+			w.rememberOutputError(fmt.Errorf("flush TLS keylog output: %w", err))
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return errors.Join(w.outputErr, err)
+	}
 	if w.currentFile != nil {
-		if w.currentWriter != nil {
-			if err := w.currentWriter.Flush(); err != nil {
-				logger.Warn("Failed to flush keylog file on close", "error", err)
-			}
+		if err := w.currentFile.Sync(); err != nil {
+			w.rememberOutputError(fmt.Errorf("sync TLS keylog output: %w", err))
 		}
-		if err := w.currentFile.Close(); err != nil {
-			logger.Warn("Failed to close keylog file", "error", err)
-			return err
-		}
-		w.currentFile = nil
-		w.currentWriter = nil
-
-		logger.Info("Closed TLS keylog file",
-			"path", w.currentFilePath,
-			"keys_written", w.keysWritten)
 	}
+	return errors.Join(w.outputErr, ctx.Err())
+}
 
-	return nil
+// Close seals packet admission and joins cleanup before releasing file ownership.
+// It is safe for repeated and concurrent callers and reports retained output
+// failures as well as cleanup errors.
+func (w *TLSKeylogWriter) Close() error {
+	if w == nil {
+		return nil
+	}
+	w.closeOnce.Do(func() {
+		w.mu.Lock()
+		w.closed = true
+		close(w.stopChan)
+		w.mu.Unlock()
+		w.wg.Wait()
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		if w.keyStore != nil {
+			w.keyStore.Stop()
+		}
+		flushErr := w.flushLocked(context.Background())
+		var closeErr error
+		if w.currentFile != nil {
+			closeErr = w.currentFile.Close()
+			if closeErr != nil {
+				logger.Warn("Failed to close keylog file", "error", closeErr)
+			}
+			w.currentFile, w.currentWriter = nil, nil
+			logger.Info("Closed TLS keylog file", "path", w.currentFilePath, "keys_written", w.keysWritten)
+		}
+		w.closeErr = errors.Join(flushErr, closeErr)
+	})
+	return w.closeErr
 }
 
 // cleanupLoop periodically removes expired entries from writtenKeys.
@@ -431,23 +496,20 @@ func (w *TLSKeylogWriter) evictOldestLocked() {
 func (w *TLSKeylogWriter) RotateFile() error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-
-	// Close current file
-	if w.currentFile != nil {
-		if w.currentWriter != nil {
-			if err := w.currentWriter.Flush(); err != nil {
-				logger.Warn("Failed to flush keylog file on rotate", "error", err)
-			}
-		}
-		if err := w.currentFile.Close(); err != nil {
-			logger.Warn("Failed to close keylog file on rotate", "error", err)
-		}
-		w.currentFile = nil
-		w.currentWriter = nil
+	if w.closed {
+		return errors.Join(w.outputErr, os.ErrClosed)
 	}
-
-	// Open new file on next write
-	return nil
+	flushErr := w.flushLocked(context.Background())
+	var closeErr error
+	if w.currentFile != nil {
+		closeErr = w.currentFile.Close()
+		if closeErr != nil {
+			w.rememberOutputError(fmt.Errorf("close rotated TLS keylog output: %w", closeErr))
+			logger.Warn("Failed to close keylog file on rotate", "error", closeErr)
+		}
+		w.currentFile, w.currentWriter = nil, nil
+	}
+	return errors.Join(flushErr, w.outputErr, closeErr)
 }
 
 // CurrentFilePath returns the path to the current keylog file.

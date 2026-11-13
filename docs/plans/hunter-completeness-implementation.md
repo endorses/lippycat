@@ -11008,3 +11008,119 @@ compile, test and vet. CUDA link execution remains unavailable. Final
 independent review findings about unowned replay interference, upstream custody
 and retired call-generation reuse are resolved and covered by the
 prepared-owner boundary.
+
+### Ordered raw retirement compatibility decision
+
+Reliable transport retirement will use a durable two-stage request and
+completion boundary. A canonical retirement request seals its exact
+source/session/epoch/ destination/ack-scope identity against new records and
+new loss generations. Existing accepted content and the currently supported
+duplicate loss receipt remain retryable. The worker processes accepted records
+before joining configured output admission and flushes. Only then may a
+separate store completion commit the retired tombstone and supply a signed
+retirement receipt. Stream disconnect and cancellation leave the request
+pending; they do not supply capture EOF.
+
+Legacy custody checkpoints at versions 1 and 2 remain readable without
+automatic migration. The first retirement request commits sticky checkpoint
+version 3, which retains the independently selected offline profile at zero or
+one. Older readers must refuse version 3; no writer downgrades it after
+completion or profile preparation. Existing retired legacy sessions remain
+valid. This adds no wire fields and changes no packet digests, signed receipt
+inputs, destination binding or duplicate identities. All session/record/loss
+and checkpoint byte limits and existing uncertain-publication barriers remain
+in force.
+
+Transport retirement does not terminate shared live Call-IDs, logical LI
+correlations or an entire live parser domain. Session-specific capture/parser
+EOF requires its own immutable owner. Processed records still release their
+stored payload as before; this boundary does not claim reconstruction of
+pre-crash analyzer state or incomplete protocol products. Selected file
+provenance remains closed at network ingress until its independent lifecycle
+and readiness paths are complete.
+
+ ### Durable ordered transport retirement and output barriers
+
+Raw receiver custody now persists a retirement request before waiting for any
+consumer. The request seals the full immutable transport identity globally,
+including across parallel streams and restart. Accepted batch/content receipts
+and the supported duplicate loss generation remain available; newly appended
+payload or loss coverage is refused. Pending controls become eligible only
+after all accepted records are processed. Store completion is separate and
+idempotent; no pending, uncommitted or uncertain mutation can supply a retired
+receipt. Canonical retirement envelopes are checked before either first
+acceptance or retired retries.
+
+The existing single pending-record worker settles eligible retirements between
+batches. Session descriptors use the store's configured session limit. Active
+deferred consumers are checked without blocking the worker, so another session
+can deliver required response evidence. Callback-to-reorder handoff acquires a
+child lease before releasing the callback lease; the zero transition seals
+retirement atomically. Reorder delivery handoff, refusal and discard settle the
+lease exactly once. Local lease factories are excluded from packet and offline
+projections and do not change replay classification, capture selection, LI
+logical correlation, authorization or existing deadlines. This joins accepted
+LI work through its configured delivery admission boundary, not an MDF socket
+ACK.
+
+The RPC waits without holding receipt-store or current-authority locks.
+Cancelled or replaced streams leave a recoverable pending control; generation
+and relay delegation are rechecked while waiting. Signed retired receipts are
+generated only from committed retired state. Ordinary batch and loss receipt
+behavior and central proxy routing remain intact. Receiver custody with an
+external upstream remains refused by the existing ingress contract.
+
+Output settlement flushes the event dispatcher, unified PCAP, nonterminal
+per-call SIP/RTP files, rotating PCAP and configured TLS-keylog output. A
+defensive internal event route also uses its existing source-custody boundary.
+Per-call flush includes writers detached for resource finalization, returns
+resource errors and leaves calls, logical correlations and completion hooks
+unchanged. Keylog flush retains the first earlier output admission or sync
+failure so a later successful write or rotation cannot conceal a dropped entry.
+Memory-only key storage keeps its existing behavior; close and rotation share
+the same synchronized owner. Raw worker per-call write failures now retain the
+original pending batch instead of checkpointing a missing product; expected
+finalized-call no-ops remain unchanged.
+
+This transport boundary does not finalize shared live parser domains or calls,
+recover pre-crash analyzer state from already processed payload, negotiate file
+provenance or implement sender-side retirement. Session-specific parser/capture
+EOF and complete reliable file output still need their own immutable ownership
+and recovery contract. The broad provenance, replay-output, transport and
+qualification rows remain open.
+
+Private and encrypted receipt-store race suites pass three repetitions in
+normal and LI builds. Tests cover old formats, sticky version 3, selected
+offline formats, sealed duplicates, no-append admission, incomplete retirement,
+restart, byte limits and every publication outcome, including a blocked commit
+barrier. Actual authenticated receiver tests verify signed receipt withholding,
+sibling processing while a lease is active, call preservation, PCAP bytes after
+the flush boundary, idempotent receipts, cancellation, generation replacement,
+pending control recovery and sink refusal. A failed per-call open retains
+payload and pending retirement across restart; repaired output contains exactly
+one packet. These receiver tests pass three race repetitions in ordinary and LI
+builds.
+
+Counter/lease, actual LI deferred-response cancellation, callback-to-reorder
+handoff and complete reorder lifecycle race selections pass three repetitions.
+Writer and finalization selections cover concurrent flush/write, detached
+resource closure, reentrant callbacks and retained errors. Existing and new TLS
+keylog races cover write/flush/sync/open failures, memory-only storage and
+concurrent close/rotation, with no secret bytes added to errors. No manual,
+dependency, configuration default or unrelated event-schema draft changes
+belong to this increment. Checklist accounting remains 213 checked and 116
+open.
+
+The pending worker has one non-restartable runtime owner. Start and close share
+its admission lock, so close cannot race a new wait-group registration or leave
+an uncancelled replacement reading a released store. Concurrent start/close and
+stale post-close start regressions preserve a clean shutdown. Retained detached
+PCAP resource errors preserve their original error-chain identity.
+
+Final affected processor race selections pass three repetitions in ordinary and
+LI builds, including existing reliable paths and prepared-capture retirement.
+Required `make test`, `make build-matrix` and `make verify-no-li` pass with the
+existing unrelated-schema overlay. Supported role and LI partitions compile,
+test and vet. CUDA link execution remains unavailable. Independent reviews
+cover the durable seal, commit outcomes, duplicate retry authority, worker
+fairness, callback-to-child handoff and nonterminal output resource joins.

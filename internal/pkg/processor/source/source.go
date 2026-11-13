@@ -58,6 +58,10 @@ type DNSProcessor interface {
 
 // PacketBatch contains a normalized batch of packets from a source.
 type PacketBatch struct {
+	// DeferredConsumerAdmission is installed only by the local custody runner,
+	// never decoded from or projected onto a packet transport.
+	DeferredConsumerAdmission func() (func(), error) `json:"-" yaml:"-" offline:"-"`
+
 	// CallAnalysisOwner is installed only during a joined processor-owned file
 	// capture attempt. It is never decoded from or projected onto a transport.
 	CallAnalysisOwner string

@@ -133,14 +133,25 @@ func (c *liCaptureCallbacks) join(ctx context.Context, scope string) error {
 }
 
 func (p *Processor) admitLICaptureCallback(packet *types.PacketDisplay) (func(), error) {
-	if packet == nil || packet.ReplayPass == 0 || p.liStorage == nil {
-		return func() {}, nil
+	releaseDeferred := func() {}
+	if packet != nil && packet.DeferredConsumerAdmission != nil {
+		var err error
+		releaseDeferred, err = packet.DeferredConsumerAdmission()
+		if err != nil {
+			return nil, err
+		}
 	}
-	scope := packet.CaptureScope
-	if !strings.HasPrefix(scope, "replay/") {
-		return func() {}, nil
+	releaseCapture := func() {}
+	if packet != nil && packet.ReplayPass != 0 && p.liStorage != nil && strings.HasPrefix(packet.CaptureScope, "replay/") {
+		var err error
+		releaseCapture, err = p.liStorage.captureCallbacks.admit(packet.CaptureScope)
+		if err != nil {
+			releaseDeferred()
+			return nil, err
+		}
 	}
-	return p.liStorage.captureCallbacks.admit(scope)
+	var once sync.Once
+	return func() { once.Do(func() { releaseCapture(); releaseDeferred() }) }, nil
 }
 
 func (p *Processor) finishLICapturePass(ctx context.Context, scope string) error {

@@ -28,6 +28,23 @@ func (p *Processor) queueOrderedX3(task *li.InterceptTask, pkt *types.PacketDisp
 			admission.Release()
 		}
 	}
+	var complete func()
+	if pkt.DeferredConsumerAdmission != nil {
+		var err error
+		complete, err = pkt.DeferredConsumerAdmission()
+		if err != nil {
+			release()
+			recordBufferedX3Discard(len(task.DestinationIDs))
+			logger.Debug("Ordered X3 custody admission rejected", "xid", task.XID, "error", err)
+			return false
+		}
+	}
+	transferred := false
+	defer func() {
+		if !transferred && complete != nil {
+			complete()
+		}
+	}()
 	metadata.CallID = p.liDeliveryCallKey(liCaptureCallKey(pkt, admission))
 	if admission != nil {
 		metadata.CallGeneration, metadata.CallIncarnation = admission.Generation(), admission.Incarnation()
@@ -82,7 +99,8 @@ func (p *Processor) queueOrderedX3(task *li.InterceptTask, pkt *types.PacketDisp
 			candidate.Discard()
 		}
 	}
-	accepted := buffer.(*delivery.ReorderBuffer).AcceptEntryX3AfterCommit(delivery.ReorderEntry{PDU: data, Metadata: metadata, CallID: metadata.CallID, Generation: metadata.CallGeneration, DeferredCopies: permits, DeferredSequence: sequence, ReserveCall: p.config.LIDeliveryX3SpoolDir != "" || p.isLIReplayCaptureKey(liCaptureCallKey(pkt, admission))}, pkt.VoIPData.SSRC, pkt.VoIPData.SequenceNum, release)
+	transferred = true // Reorder settles completion on every accepted or refused path.
+	accepted := buffer.(*delivery.ReorderBuffer).AcceptEntryX3AfterCommit(delivery.ReorderEntry{OnComplete: complete, PDU: data, Metadata: metadata, CallID: metadata.CallID, Generation: metadata.CallGeneration, DeferredCopies: permits, DeferredSequence: sequence, ReserveCall: p.config.LIDeliveryX3SpoolDir != "" || p.isLIReplayCaptureKey(liCaptureCallKey(pkt, admission))}, pkt.VoIPData.SSRC, pkt.VoIPData.SequenceNum, release)
 	if accepted && published != nil {
 		published()
 	}

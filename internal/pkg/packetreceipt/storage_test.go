@@ -154,9 +154,12 @@ func TestCustodyRetirementRetryAndSessionHistoryArePermanent(t *testing.T) {
 	message.Batch = nil
 	message.RetireSession = true
 	retired, duplicate, err := store.Accept(message)
+	require.ErrorIs(t, err, ErrRetirementPending)
+	require.Nil(t, retired)
+	require.False(t, duplicate)
+	retired, err = store.CompleteRetirement(message.Identity)
 	require.NoError(t, err)
 	require.True(t, retired.Retired)
-	require.False(t, duplicate)
 	require.NoError(t, store.Close())
 	store, err = Open(config)
 	require.NoError(t, err)
@@ -257,6 +260,8 @@ func TestCustodyDuplicateControlsAvoidNewPublications(t *testing.T) {
 	losses.LossGeneration = 0
 	losses.RetireSession = true
 	_, _, err = store.Accept(losses)
+	require.ErrorIs(t, err, ErrRetirementPending)
+	_, err = store.CompleteRetirement(losses.Identity)
 	require.NoError(t, err)
 	writes = 0
 	_, duplicate, err = store.Accept(losses)

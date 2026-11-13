@@ -49,6 +49,10 @@ type bufferedPDU struct {
 // Metadata carries the call incarnation by value; reorder neither creates nor
 // infers one from Call-ID, SSRC, or the local generation.
 type ReorderEntry struct {
+	// OnComplete joins local accepted-work ownership after delivery handoff or
+	// rejection/discard. It is not serialized and must not reenter the buffer.
+	OnComplete func() `json:"-" yaml:"-" offline:"-"`
+
 	// DeferredCopies share one ordered sequence allocation. Each permit still
 	// owns an independent destination product and its existing one-use gates.
 	DeferredCopies   []*AcceptedX3
@@ -127,6 +131,10 @@ func (rb *ReorderBuffer) DeliverEntryX3AfterCommit(entry ReorderEntry, ssrc uint
 // runs on rejection too. The producer must relinquish Accepted on this call;
 // every rejection, duplicate, discard or delivered callback settles it once.
 func (rb *ReorderBuffer) AcceptEntryX3AfterCommit(entry ReorderEntry, ssrc uint32, seq uint16, afterCommit func()) bool {
+	if complete := entry.OnComplete; complete != nil {
+		var once sync.Once
+		entry.OnComplete = func() { once.Do(complete) }
+	}
 	now := time.Now()
 	// Start local residence at the first reorder admission when the producer
 	// has not supplied an earlier admission. Final delivery enqueue must not

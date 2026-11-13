@@ -142,6 +142,9 @@ func (rb *ReorderBuffer) retireCallsLocked() {
 }
 
 func (entry ReorderEntry) releaseAccepted() {
+	if entry.OnComplete != nil {
+		defer entry.OnComplete()
+	}
 	if entry.Accepted != nil {
 		entry.Accepted.Release()
 	}

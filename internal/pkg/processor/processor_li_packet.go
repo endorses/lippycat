@@ -49,6 +49,7 @@ func (p *Processor) processBatchLIPacket(batch *source.PacketBatch, index int, p
 		LinkType:               layers.LinkType(pkt.LinkType),
 		NodeID:                 batch.SourceID,
 	}
+	display.DeferredConsumerAdmission = batch.DeferredConsumerAdmission
 	display.ReplayPass = batch.ReplayPass
 	display.CaptureScope = p.rawCallScope(batch)
 	if pkt.Metadata != nil && pkt.Metadata.Sip != nil && pkt.Metadata.Sip.CallId != "" {

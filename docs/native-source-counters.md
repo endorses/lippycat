@@ -42,13 +42,28 @@ establish a new loss taxonomy or a unique count of missing original records.
 Event analysis, dispatch and upstream routing have independently owned counters.
 Their lifetime and internal arithmetic are not made source-owned by the virtual
 hunter projection; recreating an analysis runtime can still change those derived
-stage views. Dispatcher counters additionally saturate within their own epoch;
-the virtual projection carries that sticky marker into the native source even
-when the final loss sum itself does not overflow. This does not qualify every
-analysis or upstream counter update or create a common transaction across those
-owners. Media attribution, TCP recovery, detector and independent raw-delivery
-counters also retain their separate scopes. Resource and queue gauges do not
-acquire cumulative semantics.
+stage views. Dispatcher counters and direct analysis-runtime counters saturate
+within their own epochs. The virtual projection carries their overflow markers
+into the native source even when the final loss sum itself does not overflow.
+Analysis overflow is latched when it occurs so replacing the runtime before a
+status read cannot hide it.
+
+`eventanalysis.Stats.CounterEpoch` identifies one runtime object independently of
+capture, detector and producer identities. Reset, EOF and Close preserve that
+diagnostic epoch and its direct cumulative counters. `OwnedCountersSaturated`
+covers direct observation, emission/refusal, reconstruction, TLS, DNS notice and
+runtime-owned SSH cumulative fields. It excludes resource gauges and separately
+owned retention budgets, DHCP/NTP, inventory and DNS trackers. Their resets,
+arithmetic and units retain their existing contracts. The one-time
+`OnCountersSaturated` callback runs under the runtime lock after its marker is
+set; observers must be nonblocking and must not re-enter the runtime. Hunter and
+processor observers only set atomic parent markers. Overflow in an observation
+or emission counter does not create analysis loss or a packet drop.
+
+This does not qualify every analysis or upstream counter update or create a
+common transaction across those owners. Media attribution, TCP recovery,
+detector and independent raw-delivery counters also retain their separate
+scopes. Resource and queue gauges do not acquire cumulative semantics.
 
 `GRPCSource` receipt statistics and foreign batch owners receive no invented
 source epoch or known-false saturation value. Existing incoming batch metadata

@@ -102,7 +102,7 @@ func (r *Runtime) observeNetworkDatagram(source Source, env events.Envelope, pac
 			return nil
 		}
 		if err != nil {
-			r.stats.Invalid++
+			r.addOwnedCounter(&r.stats.Invalid, 1)
 		}
 		message.Partial = message.Partial || captureTruncated
 		message.Truncated = message.Truncated || captureTruncated

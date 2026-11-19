@@ -338,24 +338,25 @@ type Processor struct {
 	}
 
 	// TLS keylog writer for session key storage and file output
-	tlsKeylogWriter          *TLSKeylogWriter
-	eventDispatcher          *events.Dispatcher
-	eventBroadcaster         *broadcast.Broadcaster
-	eventService             eventsv1.EventServiceServer
-	eventIngress             *eventIngress
-	eventAnalysisMu          sync.RWMutex
-	eventAnalysisSubscribers int
-	eventAnalysisClosed      bool
-	eventRuntime             *eventanalysis.Runtime
-	finalEventStats          eventanalysis.Stats
-	localEventAnalysis       bool // Explicit local output requires analysis independently of upstream mode.
-	eventProducers           *events.ProducerSet
-	upstreamEventRouter      *upstream.EventRouter
-	replayFailureMu          sync.Mutex
-	replayFailure            error
-	localPolicyMu            sync.Mutex
-	subscriptionLimit        *subscriptionLimiter
-	logSink                  *logstream.Sink
+	tlsKeylogWriter                *TLSKeylogWriter
+	eventDispatcher                *events.Dispatcher
+	eventBroadcaster               *broadcast.Broadcaster
+	eventService                   eventsv1.EventServiceServer
+	eventIngress                   *eventIngress
+	eventAnalysisMu                sync.RWMutex
+	eventAnalysisSubscribers       int
+	eventAnalysisClosed            bool
+	eventRuntime                   *eventanalysis.Runtime
+	finalEventStats                eventanalysis.Stats
+	eventAnalysisCountersSaturated atomic.Bool
+	localEventAnalysis             bool // Explicit local output requires analysis independently of upstream mode.
+	eventProducers                 *events.ProducerSet
+	upstreamEventRouter            *upstream.EventRouter
+	replayFailureMu                sync.Mutex
+	replayFailure                  error
+	localPolicyMu                  sync.Mutex
+	subscriptionLimit              *subscriptionLimiter
+	logSink                        *logstream.Sink
 
 	// Control
 	ctx          context.Context
@@ -1257,7 +1258,7 @@ func (p *Processor) SynthesizeVirtualHunter() *management.ConnectedHunter {
 	if p.eventDispatcher != nil {
 		eventDispatcherStats = p.eventDispatcher.Stats()
 	}
-	if eventDispatcherStats.CountersSaturated {
+	if eventDispatcherStats.CountersSaturated || eventRuntimeStats.OwnedCountersSaturated || p.eventAnalysisCountersSaturated.Load() {
 		localSource.MarkCountersSaturated()
 		stats.CountersSaturated = true
 	}

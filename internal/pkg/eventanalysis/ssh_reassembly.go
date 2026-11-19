@@ -127,14 +127,14 @@ func (s *applicationStream) admitSSH() bool {
 	policy := s.runtime.cfg.Policy.EffectiveSSH()
 	stats := &s.runtime.stats.SSH
 	if stats.ActiveFlows >= policy.MaxFlows || sshFlowReservationBytes > policy.MaxBytes-stats.ReservedBytes {
-		stats.Rejected++
+		s.runtime.addOwnedCounter(&stats.Rejected, 1)
 		s.sshRejected = true
 		return false
 	}
 	s.ssh = &sshConnection{}
 	stats.ActiveFlows++
 	stats.ReservedBytes += sshFlowReservationBytes
-	stats.Admitted++
+	s.runtime.addOwnedCounter(&stats.Admitted, 1)
 	// A protocol identification supersedes the generic prospective buffer.
 	s.clearApplicationState()
 	if s.reverse != nil {
@@ -364,7 +364,7 @@ func (s *applicationStream) feedSSH(index int, payload []byte, mark reassemblyMa
 		return
 	}
 	if err != nil {
-		s.runtime.stats.Invalid++
+		s.runtime.addOwnedCounter(&s.runtime.stats.Invalid, 1)
 	}
 	if half.parser.Stopped() && !half.terminal {
 		s.emitSSHTerminal(index, nil)
@@ -409,7 +409,7 @@ func (s *applicationStream) emitSSH(index int, status events.SSHStatus, reason e
 	}
 	env, err := s.runtime.envelope(mark.ctx.source, metadata, mark.ci.Timestamp, scope, half.partial || status == events.SSHStatusPartial)
 	if err != nil {
-		s.runtime.stats.Invalid++
+		s.runtime.addOwnedCounter(&s.runtime.stats.Invalid, 1)
 		return
 	}
 	event := events.NewSSHEvent(env)
@@ -430,7 +430,7 @@ func (s *applicationStream) emitSSH(index int, status events.SSHStatus, reason e
 		// this call labels the connection without extending that policy.
 		if scope := s.runtime.associationScope(mark.ctx.source, env); scope != "" {
 			if err := s.runtime.connections.SetAnalyzedServiceDomain(env, scope, "SSH", false, s.domain); err != nil {
-				s.runtime.stats.Invalid++
+				s.runtime.addOwnedCounter(&s.runtime.stats.Invalid, 1)
 			}
 		}
 	}
@@ -446,11 +446,11 @@ func (s *applicationStream) emitSSH(index int, status events.SSHStatus, reason e
 		}
 	}
 	if status == events.SSHStatusBanner {
-		s.runtime.stats.SSH.Banners++
+		s.runtime.addOwnedCounter(&s.runtime.stats.SSH.Banners, 1)
 	} else if status == events.SSHStatusComplete {
-		s.runtime.stats.SSH.Complete++
+		s.runtime.addOwnedCounter(&s.runtime.stats.SSH.Complete, 1)
 	} else {
-		s.runtime.stats.SSH.Partial++
+		s.runtime.addOwnedCounter(&s.runtime.stats.SSH.Partial, 1)
 	}
 	s.runtime.emit(event)
 }

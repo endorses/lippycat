@@ -140,7 +140,7 @@ func (s *applicationStream) parseDNS() {
 		s.consume(end)
 		if message == nil {
 			if s.runtime.DNSRetentionStats().DecodeRejected == beforeRefused {
-				s.runtime.stats.Invalid++
+				s.runtime.addOwnedCounter(&s.runtime.stats.Invalid, 1)
 			}
 			s.partial = true
 			continue

@@ -1185,6 +1185,7 @@ legacy-counter, shutdown and tap qualifications remain separate open tasks.
 - [ ] Keep reliable progress, attempts/replays, duplicate receipts, retained age/bytes, loss coverage and fault/uncertainty separate; telemetry must never mutate ownership. Handle wall-clock changes and unknown restored age explicitly.
 - [x] Distinguish count-only event loss before identity allocation from exact range coverage afterward; retain terminal pending loss visibility even when no later ordinary event is produced.
 - [x] Saturate dispatcher enqueue, fanout, drop and sink-error counters within their own epoch; preserve identity-stage refusal markers and carry observed overflow through hunter queue-loss sampling and tap native status.
+- [x] Saturate direct analysis-runtime and runtime-owned SSH cumulative counters with a distinct diagnostic epoch and sticky parent overflow observation; preserve gauges, authority generations, resource refusal behavior and separately scoped tracker counters.
 - [x] Preserve the hunter's first terminal setup, producer or storage cause through cancellation and owner cleanup; keep ordinary cancellation and committed retention-policy losses nonfatal, and give latched faults precedence over healthy transport and graceful stopping.
 - [x] Propagate checked post-readiness capture faults before cleanup, join readers and cancellation watchers, preserve the first cause in hunter and tap, and fence stale capture generations while retaining benign offline EOF and deliberate cancellation.
 - [x] Implement fault-aware health for connecting, negotiating, ready, retry/cooldown, stopping and terminal failure. A successful heartbeat cannot erase capture/auth/authority/durability failure.
@@ -12530,3 +12531,38 @@ unrun without a configured toolchain. Existing manual saturation and stage-unit
 contracts remain applicable; the dedicated counter documentation records this
 owner's completed boundary. Broader lifetime, loss-taxonomy and common-snapshot
 rows remain open.
+
+
+### Runtime-owned analysis counters and deterministic LI continuity
+
+Direct runtime observation, emission/refusal, invalid, reconstruction, TLS,
+DNS-notice and runtime-owned SSH cumulative counters now saturate. A runtime
+object has its own diagnostic CounterEpoch, independent of capture, detector,
+policy and producer identities. Exact maxima remain representable without an
+overflow claim. Counters and the sticky OwnedCountersSaturated marker survive
+expiry, EOF, reset and close. Gauges and authority generations retain their
+existing semantics. A once-only nonblocking overflow observer latches hunter
+and processor parent markers, preserving overflow across analysis replacement
+without fabricating analysis loss or missing packets. Separately owned
+retention-budget, DHCP/NTP, inventory and DNS tracker counters remain outside
+this completed boundary; the broader cumulative and common-snapshot rows remain
+open. Retention refusal classification still requires a separate outcome API.
+
+Near-maximum regressions drive actual concurrent observation/snapshots, ordinary
+and lossless output refusal, TLS/ECH completion, DNS notice refusal, SSH framing
+and capacity rejection, and reassembly gaps. The full analysis race suite passes
+three repetitions; affected ordinary and LI races and native virtual-status
+regressions pass. Independent review found no related defect. The approved LI
+continuity fixture repair controls only the duplicate-evidence clock, removes
+wall-time assumptions between signature/LI processing steps, and explicitly
+checks suppression inside the window and retention at its boundary. Its four
+typed/legacy and enabled/disabled configurations pass three race repetitions;
+authorization clocks, expiry waits and exact output assertions remain intact.
+
+Required make test passes, including all-tag integration and dedicated LI
+packages. Supported non-CUDA role/LI compilation and vet, plus verify-no-li,
+pass. These checks use an isolated source overlay excluding the unrelated API
+drafts and unfinished destination/recovery work; they qualify this independent
+counter increment. No schema, signing input, storage format, dependency or
+setting changes. Existing manual counter contracts remain applicable. CUDA
+checks remain unrun without the configured toolchain.

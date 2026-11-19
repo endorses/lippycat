@@ -60,7 +60,7 @@ func (r *Runtime) observeEnvelopes(source Source, envelopes []*pipeline.PacketEn
 	for i, envelope := range envelopes {
 		err := r.observeEnvelope(source, envelope)
 		if err != nil {
-			r.stats.Invalid++
+			r.addOwnedCounter(&r.stats.Invalid, 1)
 			invalid++
 			if firstErr == nil {
 				firstErr = err

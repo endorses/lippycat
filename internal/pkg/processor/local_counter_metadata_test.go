@@ -36,3 +36,19 @@ func TestVirtualHunterUsesNativeCounterLifetimeAndOptionalSaturation(t *testing.
 	require.Empty(t, p.packetSource.Stats().CounterEpoch)
 	require.False(t, p.packetSource.Stats().CountersSaturatedKnown)
 }
+
+func TestVirtualHunterRetainsAnalysisOverflowWithoutManufacturingLoss(t *testing.T) {
+	local := source.NewLocalSource(source.LocalSourceConfig{OfflineFiles: []string{filepath.Join(t.TempDir(), "unopened.pcap")}})
+	t.Cleanup(func() { require.Error(t, local.Start(t.Context())) })
+	p := &Processor{packetSource: local, config: Config{ProcessorID: "tap"}, sessionOutputManager: newSessionOutputManager(nil, nil)}
+	epoch := local.Stats().CounterEpoch
+	p.finalEventStats = eventanalysis.Stats{CounterEpoch: "retired-analysis", OwnedCountersSaturated: true, Observed: math.MaxUint64}
+	stats := p.SynthesizeVirtualHunter().Stats
+	require.True(t, stats.GetCountersSaturated())
+	require.Equal(t, epoch, stats.CounterEpoch, "analysis overflow does not replace the capture collector's identity")
+	require.Zero(t, stats.AnalysisLosses, "overflow in observed opportunities does not manufacture analysis loss")
+	require.Zero(t, stats.PacketsDropped)
+	require.True(t, local.Stats().CountersSaturated)
+	p.finalEventStats = eventanalysis.Stats{CounterEpoch: "replacement-analysis"}
+	require.True(t, p.SynthesizeVirtualHunter().Stats.GetCountersSaturated(), "replacing an analysis owner cannot clear observed source overflow")
+}

@@ -103,7 +103,7 @@ func (s *applicationStream) emitTLSMessage(message tlsparser.StreamMessage[reass
 	defer b.release(work)
 	metadata := tlsparser.NewParser().ParseHandshake(message.RecordVersion, message.Handshake)
 	if metadata == nil {
-		s.runtime.stats.Invalid++
+		s.runtime.addOwnedCounter(&s.runtime.stats.Invalid, 1)
 		return true
 	}
 	projection, ok := tlsProjectionBytes(metadata)

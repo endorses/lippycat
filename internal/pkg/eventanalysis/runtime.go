@@ -56,6 +56,10 @@ type Source struct {
 // Config controls bounded analysis state. Dispatcher lifecycle remains owned by
 // the caller so sinks can be registered before it is started.
 type Config struct {
+	// OnCountersSaturated observes the first direct runtime/SSH counter overflow.
+	// It runs after the sticky flag is set, under Runtime.mu; it must not block
+	// or re-enter the runtime. Reset, snapshots and exact maxima never call it.
+	OnCountersSaturated func()
 	// Policy is an owned snapshot; nil selects finite defaults.
 	Policy *eventconfig.Config
 	// AnalysisEpoch is the producer session identity when available.
@@ -96,6 +100,14 @@ type Config struct {
 }
 
 type Stats struct {
+	// CounterEpoch identifies this runtime lifetime, including Reset and EOF.
+	// Never calculate cumulative deltas across different epochs.
+	CounterEpoch string
+	// OwnedCountersSaturated is sticky when a direct runtime cumulative counter
+	// or SSH cumulative counter overflows. Those counts then describe lower
+	// bounds. Imported tracker and retention-budget populations, and all gauges,
+	// are independent and explicitly outside this marker's scope.
+	OwnedCountersSaturated                                 bool
 	ReassemblyRetention                                    AnalysisRetentionStats
 	HTTPRetention                                          HTTPRetentionStats
 	DNSRetention                                           DNSRetentionStats
@@ -272,7 +284,7 @@ func New(cfg Config) (*Runtime, error) {
 	if cfg.DetectorGeneration == "" {
 		cfg.DetectorGeneration = cfg.AnalysisEpoch
 	}
-	r := &Runtime{cfg: cfg}
+	r := &Runtime{cfg: cfg, stats: Stats{CounterEpoch: rand.Text()}}
 	if cfg.HTTP == nil && cfg.DNS == nil {
 		r.reassemblyRetention = &analysisRetentionBudget{stats: AnalysisRetentionStats{Limit: cfg.Policy.EffectiveReassembly().MaxRetainedBytes}}
 	}
@@ -402,7 +414,7 @@ func (r *Runtime) observeCapturedBatch(source Source, packets []*data.CapturedPa
 	for index, raw := range packets {
 		ts, err := r.observeCaptured(source, raw)
 		if err != nil {
-			r.stats.Invalid++
+			r.addOwnedCounter(&r.stats.Invalid, 1)
 			invalid++
 			if firstErr == nil {
 				firstErr = err
@@ -439,7 +451,7 @@ func (r *Runtime) observePacketLocked(source Source, info capture.PacketInfo, pr
 		return fmt.Errorf("event analysis runtime is closed")
 	}
 	if info.Packet == nil {
-		r.stats.Invalid++
+		r.addOwnedCounter(&r.stats.Invalid, 1)
 		return fmt.Errorf("capture packet is required")
 	}
 	if source.InterfaceName == "" {
@@ -488,7 +500,7 @@ func (r *Runtime) observePacketLocked(source Source, info capture.PacketInfo, pr
 		// RADIUS retains native time on the sidecar below.
 	}
 	if meta == nil {
-		r.stats.Invalid++
+		r.addOwnedCounter(&r.stats.Invalid, 1)
 		return fmt.Errorf("capture packet metadata enrichment failed")
 	}
 
@@ -517,7 +529,7 @@ func (r *Runtime) observePacketLocked(source Source, info capture.PacketInfo, pr
 		Radius:         radiusMetadata,
 	}, protocolHint, packet, &native)
 	if err != nil {
-		r.stats.Invalid++
+		r.addOwnedCounter(&r.stats.Invalid, 1)
 		return err
 	}
 	r.expireAfterBatch(observedAt)
@@ -636,7 +648,7 @@ func (r *Runtime) observeDecodedCaptured(source Source, raw *data.CapturedPacket
 	if err != nil {
 		return time.Time{}, err
 	}
-	r.stats.Observed++
+	r.addOwnedCounter(&r.stats.Observed, 1)
 	if supplied {
 		r.advanceDNSCaptureClock(ts)
 	}
@@ -930,15 +942,15 @@ func (r *Runtime) envelope(source Source, meta *data.PacketMetadata, ts time.Tim
 }
 
 func (r *Runtime) emit(ev events.Event) {
-	r.stats.Emitted++
+	r.addOwnedCounter(&r.stats.Emitted, 1)
 	if r.cfg.LosslessDelivery {
 		if !r.cfg.Dispatcher.EnqueueLossless(context.Background(), ev) {
-			r.stats.Dropped++
+			r.addOwnedCounter(&r.stats.Dropped, 1)
 		}
 		return
 	}
 	if !r.cfg.Dispatcher.Enqueue(ev) {
-		r.stats.Dropped++
+		r.addOwnedCounter(&r.stats.Dropped, 1)
 	}
 }
 
@@ -1001,8 +1013,8 @@ func (r *Runtime) emitNativeMetadata(env events.Envelope, meta *data.PacketMetad
 
 func (r *Runtime) emitTLSMetadata(env events.Envelope, metadata *data.TLSMetadata) {
 	tls := MapTLS(env, metadata)
-	r.stats.TLSClientHelloCount += tls.ClientHelloCount
-	r.stats.TLSECHOfferedCount += tls.ECHOfferedCount
+	r.addOwnedCounter(&r.stats.TLSClientHelloCount, tls.ClientHelloCount)
+	r.addOwnedCounter(&r.stats.TLSECHOfferedCount, tls.ECHOfferedCount)
 	r.emit(tls)
 }
 
@@ -1024,14 +1036,14 @@ func (r *Runtime) emitSMTPFiles(env events.Envelope, meta *data.EmailMetadata) {
 			return err
 		}
 		if err != nil {
-			r.stats.Invalid++
+			r.addOwnedCounter(&r.stats.Invalid, 1)
 		}
 		return nil
 	})
 	// Resource refusal is reported by the shared ledger, not malformed traffic
 	// or packet-loss counters. A valid SMTP event already emitted remains valid.
 	if err != nil && !errors.Is(err, fileanalysis.ErrSMTPAttachmentRetention) {
-		r.stats.Invalid++
+		r.addOwnedCounter(&r.stats.Invalid, 1)
 	}
 }
 
@@ -1048,7 +1060,7 @@ func (r *Runtime) emitHTTPFile(env events.Envelope, meta *data.HTTPMetadata) {
 	}
 	ev, content, err := r.files.Analyze(fileanalysis.Observation{Envelope: env, Source: "HTTP", Filename: filename, ContentType: meta.ContentType, ContentEncoding: meta.Headers["content-encoding"], Content: meta.BodyPreview, TotalBytes: meta.BodySize, Truncated: meta.BodyTruncated})
 	if err != nil {
-		r.stats.Invalid++
+		r.addOwnedCounter(&r.stats.Invalid, 1)
 		return
 	}
 	r.emit(ev)

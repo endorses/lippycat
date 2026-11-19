@@ -113,7 +113,7 @@ func (f *applicationFactory) New(netFlow, tcpFlow gopacket.Flow, tcp *layers.TCP
 	// retired any predecessor generation. A refusal must not allocate a pool
 	// entry or disturb an already admitted connection.
 	if len(f.runtime.activeTCPFlows) >= f.runtime.cfg.MaxReassemblyStreams {
-		f.runtime.stats.ReassemblyRejected++
+		f.runtime.addOwnedCounter(&f.runtime.stats.ReassemblyRejected, 1)
 		if f.runtime.dnsRetention != nil {
 			f.runtime.dnsRetention.reject("workspace")
 		}
@@ -128,13 +128,13 @@ func (f *applicationFactory) New(netFlow, tcpFlow gopacket.Flow, tcp *layers.TCP
 			return nil
 		}
 		if f.runtime.requiresFramingSYN() && (tcp == nil || !tcp.SYN || tcp.ACK) {
-			f.runtime.stats.ReassemblyRejected++
+			f.runtime.addOwnedCounter(&f.runtime.stats.ReassemblyRejected, 1)
 			return nil
 		}
 		reservation = f.runtime.framingWorkspace() + fixedConnectionBytes() + uint64(len(flowKey.namespace))
 		if !f.runtime.framingRetention().reserve(reservation, "workspace") {
 			f.runtime.refuseFramingContinuity()
-			f.runtime.stats.ReassemblyRejected++
+			f.runtime.addOwnedCounter(&f.runtime.stats.ReassemblyRejected, 1)
 			return nil
 		}
 	}
@@ -144,7 +144,7 @@ func (f *applicationFactory) New(netFlow, tcpFlow gopacket.Flow, tcp *layers.TCP
 			if reservation != 0 {
 				f.runtime.framingRetention().release(reservation)
 			}
-			f.runtime.stats.ReassemblyRejected++
+			f.runtime.addOwnedCounter(&f.runtime.stats.ReassemblyRejected, 1)
 			return nil
 		}
 		f.runtime.nextDNSGeneration++
@@ -539,7 +539,7 @@ func (s *applicationStream) abortIntegrity() {
 	}
 	s.integrityFailed, s.partial, s.dnsFramingLost = true, true, true
 	s.forgetDNSQueries()
-	s.runtime.stats.ReassemblyAborts++
+	s.runtime.addOwnedCounter(&s.runtime.stats.ReassemblyAborts, 1)
 	if s.smtpControl != nil {
 		s.smtpControl.Fail()
 		s.releaseSMTPControl()
@@ -672,7 +672,7 @@ func (s *applicationStream) completeApplication() {
 		s.httpCloseBody = nil
 	}
 	if len(s.buffer) != 0 {
-		s.runtime.stats.Invalid++
+		s.runtime.addOwnedCounter(&s.runtime.stats.Invalid, 1)
 	}
 	s.clearApplicationState()
 }
@@ -811,7 +811,7 @@ func (s *applicationStream) stopHTTPFraming() {
 	if control := s.httpOwner().httpControl; control != nil {
 		control.StopDirection(s.httpFromServer(), s.httpOffset)
 	}
-	s.runtime.stats.Invalid++
+	s.runtime.addOwnedCounter(&s.runtime.stats.Invalid, 1)
 	s.httpFramingLost, s.partial = true, true
 	s.clearApplicationState()
 }
@@ -835,7 +835,7 @@ func (s *applicationStream) parseTLS() {
 			retained += owner.reverse.tlsFramer.PendingBytes()
 		}
 		if disposition != tlsparser.StreamOpaque && retained+length > maxReassembledApplicationBytes {
-			s.runtime.stats.Invalid++
+			s.runtime.addOwnedCounter(&s.runtime.stats.Invalid, 1)
 			s.abortIntegrity()
 			return
 		}
@@ -856,7 +856,7 @@ func (s *applicationStream) parseTLS() {
 // stopTLSFraming releases pending directional state without interpreting later
 // continuation bytes as a new message or invalidating independent reverse data.
 func (s *applicationStream) stopTLSFraming() {
-	s.runtime.stats.Invalid++
+	s.runtime.addOwnedCounter(&s.runtime.stats.Invalid, 1)
 	s.tlsFramingLost, s.partial = true, true
 	s.clearApplicationState()
 }
@@ -1183,7 +1183,7 @@ func (s *applicationStream) emitApplicationCompletion(ctx reassemblyContext, ci 
 	}
 	env, err := s.runtime.envelope(ctx.source, metadata, ci.Timestamp, scope, ctx.partial || s.partial)
 	if err != nil {
-		s.runtime.stats.Invalid++
+		s.runtime.addOwnedCounter(&s.runtime.stats.Invalid, 1)
 		return
 	}
 	service := ""
@@ -1208,11 +1208,11 @@ func (s *applicationStream) emitApplicationCompletion(ctx reassemblyContext, ci 
 	eligible := s.runtime.cfg.Policy.Inventory.Enabled && (!s.runtime.watermarkKnown || !ci.Timestamp.Before(s.runtime.watermark)) && (!s.runtime.expiryWatermarkKnown || ci.Timestamp.After(s.runtime.expiryWatermark.Add(-s.runtime.cfg.Connections.IdleTimeout)))
 	if analysisScope != "" {
 		if err := s.runtime.connections.SetAnalyzedServiceDomain(env, analysisScope, service, eligible, s.domain); err != nil {
-			s.runtime.stats.Invalid++
+			s.runtime.addOwnedCounter(&s.runtime.stats.Invalid, 1)
 		} else if eligible {
 			proof, err := s.runtime.connections.InventoryObservationDomain(env, analysisScope, s.domain)
 			if err != nil {
-				s.runtime.stats.Invalid++
+				s.runtime.addOwnedCounter(&s.runtime.stats.Invalid, 1)
 			} else {
 				s.runtime.emitInventory(proof)
 			}
@@ -1286,7 +1286,7 @@ func (r *Runtime) observeTCP(source Source, packet gopacket.Packet, timestamp ti
 	if r.framingRetention() != nil {
 		for _, text := range []string{source.NodeID, source.CaptureEpoch, source.CaptureSource, source.InterfaceName, source.InputFile} {
 			if len(text) > observationscope.MaxIdentifierBytes || !utf8.ValidString(text) {
-				r.stats.Invalid++
+				r.addOwnedCounter(&r.stats.Invalid, 1)
 				return
 			}
 		}
@@ -1299,7 +1299,7 @@ func (r *Runtime) observeTCP(source Source, packet gopacket.Packet, timestamp ti
 				stream.abortIntegrity()
 			}
 			r.refuseFramingContinuity()
-			r.stats.ReassemblyRejected++
+			r.addOwnedCounter(&r.stats.ReassemblyRejected, 1)
 			return
 		}
 		defer r.framingRetention().release(temporary)
@@ -1311,7 +1311,7 @@ func (r *Runtime) observeTCP(source Source, packet gopacket.Packet, timestamp ti
 		namespace, err = r.cachedSourceNamespace(source)
 	}
 	if err != nil {
-		r.stats.Invalid++
+		r.addOwnedCounter(&r.stats.Invalid, 1)
 		return
 	}
 	namespace = domainNamespace(r.domain, namespace)

@@ -16,20 +16,20 @@ func (r *Runtime) observeDNSNotice(env events.Envelope, metadata *data.DNSMetada
 		return
 	}
 	if metadata.QueryName == "" || len(metadata.QueryName) > 253 {
-		r.stats.Invalid++
+		r.addOwnedCounter(&r.stats.Invalid, 1)
 		return
 	}
 	scope := ""
 	if len(scopes) > 0 {
 		scope = scopes[0]
 		if scope == "" {
-			r.stats.Invalid++
+			r.addOwnedCounter(&r.stats.Invalid, 1)
 			return
 		}
 	}
 	decision := r.dnsTunneling.AnalyzeScopedDomainAt(&types.DNSMetadata{QueryName: metadata.QueryName, QueryType: metadata.QueryType, IsResponse: metadata.IsResponse}, env.NodeID, env.Flow.SourceAddress.String(), env.Timestamp, scope, r.domain)
 	if decision.Suppressed {
-		r.stats.DNSSuppressed++
+		r.addOwnedCounter(&r.stats.DNSSuppressed, 1)
 	}
 	if decision.Alert == nil {
 		return
@@ -64,11 +64,11 @@ func (r *Runtime) observeDNSNotice(env events.Envelope, metadata *data.DNSMetada
 	notice.DNS = evidence
 	assigned, ok := r.cfg.Dispatcher.AssignIdentity(notice).(events.NoticeEvent)
 	if !ok {
-		r.stats.DNSNoticeDropped++
+		r.addOwnedCounter(&r.stats.DNSNoticeDropped, 1)
 		return
 	}
-	r.stats.DNSNotices++
-	r.stats.Emitted++
+	r.addOwnedCounter(&r.stats.DNSNotices, 1)
+	r.addOwnedCounter(&r.stats.Emitted, 1)
 	admitted := false
 	if r.cfg.LosslessDelivery {
 		admitted = r.cfg.Dispatcher.EnqueueLossless(context.Background(), assigned)
@@ -76,14 +76,14 @@ func (r *Runtime) observeDNSNotice(env events.Envelope, metadata *data.DNSMetada
 		admitted = r.cfg.Dispatcher.Enqueue(assigned)
 	}
 	if !admitted {
-		r.stats.Dropped++
-		r.stats.DNSNoticeDropped++
+		r.addOwnedCounter(&r.stats.Dropped, 1)
+		r.addOwnedCounter(&r.stats.DNSNoticeDropped, 1)
 	}
 	// Local action admission is independent of best-effort output queue pressure.
 	// Its worker owns separate bounds, deduplication and outcome counters.
 	if r.cfg.OnLocalNotice != nil {
 		if err := r.cfg.OnLocalNotice(assigned.Clone()); err != nil {
-			r.stats.DNSActionDropped++
+			r.addOwnedCounter(&r.stats.DNSActionDropped, 1)
 		}
 	}
 }

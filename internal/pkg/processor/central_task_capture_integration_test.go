@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"math/big"
 	"net"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -69,6 +70,20 @@ func centralTaskCaptureSourceContinuity(t *testing.T, dedup, typed bool) {
 	f.config.TLSCertFile, f.config.TLSKeyFile, f.config.TLSCAFile = "../../../test/testcerts/li/mdf-server-cert.pem", "../../../test/testcerts/li/mdf-server-key.pem", "../../../test/testcerts/li/ca-cert.pem"
 	products := f.listenMDF(t)
 	p := f.open(t)
+	// Only the duplicate-evidence clock is controlled. Crypto, task/capture
+	// authorization, delivery and call completion retain their real clocks.
+	var dedupNow atomic.Int64
+	dedupNow.Store(time.Now().UnixNano())
+	advanceDedupClock := func(at time.Time) {
+		dedupNow.Store(max(dedupNow.Load(), at.UnixNano()))
+	}
+	if dedup {
+		cfg := p.config.PacketDedup.Config() // New has normalized the bounds.
+		cfg.Clock = func() time.Time { return time.Unix(0, dedupNow.Load()) }
+		detector, err := packetdedup.New(cfg)
+		require.NoError(t, err)
+		p.packetDuplicates = detector
+	}
 	require.NoError(t, p.startLIManager())
 	require.NoError(t, p.startSharedPolicy(context.Background()))
 	require.NoError(t, p.publishLIHandoverPolicy(time.Now()))
@@ -146,9 +161,6 @@ func centralTaskCaptureSourceContinuity(t *testing.T, dedup, typed bool) {
 	overlapStarted := time.Now()
 	for index, node := range []string{"hunter-a", "hunter-b", "hunter-b", "hunter-a", "hunter-a", "hunter-b"} {
 		sequence := uint16(index/2 + 1)
-		if index == 2 || index == 5 {
-			time.Sleep(p.config.PacketDedup.Window + time.Millisecond)
-		}
 		payload := []byte{0x80, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 42, 0, 1, 2, 3}
 		binary.BigEndian.PutUint16(payload[2:4], sequence)
 		envelope := centralEnvelope(t, node, payload, true)
@@ -162,6 +174,11 @@ func centralTaskCaptureSourceContinuity(t *testing.T, dedup, typed bool) {
 			pairCapture = envelope.CaptureTime
 		} else {
 			envelope.CaptureTime = pairCapture
+		}
+		advanceDedupClock(envelope.CaptureTime)
+		if index == 5 {
+			// Equality is already outside the configured evidence window.
+			advanceDedupClock(pairCapture.Add(p.config.PacketDedup.Window))
 		}
 		if !dedup || index%2 == 0 || index == 5 {
 			expected = append(expected, expectedMedia{node, sequence})
@@ -193,7 +210,20 @@ func centralTaskCaptureSourceContinuity(t *testing.T, dedup, typed bool) {
 		normalized, err := source.FromProtoBatchE(batch)
 		require.NoError(t, err)
 		normalized.MediaSourceTrusted = true
+		var before packetdedup.Stats
+		if dedup {
+			before = p.packetDuplicates.Stats()
+		}
 		p.processBatch(normalized)
+		if dedup {
+			after := p.packetDuplicates.Stats()
+			if index == 1 || index == 3 {
+				require.Greater(t, after.Duplicates, before.Duplicates, "paired capture stays inside the evidence window regardless of processing time")
+			}
+			if index == 5 {
+				require.Greater(t, after.OutsideWindow, before.OutsideWindow, "the boundary copy remains eligible")
+			}
+		}
 		if firstAdmitted.IsZero() {
 			firstAdmitted = time.Now()
 		}
@@ -219,6 +249,7 @@ func centralTaskCaptureSourceContinuity(t *testing.T, dedup, typed bool) {
 	require.NoError(t, err)
 	replay.MediaSourceTrusted = true
 	replay.HistoricalReplay = true
+	advanceDedupClock(time.Now())
 	p.processBatch(replay)
 	expected = append(expected, expectedMedia{"hunter-a", 1})
 	require.Empty(t, p.mediaControl.store.Snapshot().Rules, "historical replay cannot renew expired capture rules")

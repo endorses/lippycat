@@ -1205,7 +1205,7 @@ Verification:
 
 ## Phase 13 — Qualify integrations and publish operator documentation
 
-- [ ] Maintain a public coverage ledger linking each assessment finding to its implementation, focused tests and result. Mark unsupported/not-run distinctly from passed and record source/schema/storage revisions.
+- [x] Maintain a public coverage ledger linking each assessment finding to its implementation, focused tests and result. Mark unsupported/not-run distinctly from passed and record source/schema/storage revisions. See the [32-finding ledger](../research/hunter-completeness-coverage.md), reviewed at `1d007cb7`; individual regression pointers are not represented as newly executed tests.
 - [ ] Qualify generic and protocol hunters in best-effort packets and supported event/reliable profiles, with processor-owned/shared policy, enabled/blocked destinations and single/sticky-failover routes as applicable.
 - [ ] Exercise source activation, policy change, scope collision, resource exhaustion, malformed control, restart recovery, signed-wire compatibility and bounded shutdown in integrated scenarios. Use subprocess crash tests only where needed for actual durability boundaries.
 - [ ] Verify local tap parity and targeted sniff/watch/processor regressions for changed shared APIs. Validate all relevant `all`, `hunter`, `processor`, `tap`, `cli`, `tui` and LI combinations; run CUDA-specific checks only where the dependency/toolchain is available.
@@ -12648,3 +12648,19 @@ translated in each catalog. CUDA checks remain unrun without its toolchain.
 No schema, signing-input, durable-format, dependency, setting or default change
 is included. Other imported trackers, scoring evidence, stage accounting and
 common snapshot qualification remain open.
+
+
+### Finding coverage ledger snapshot
+
+The [public ledger](../research/hunter-completeness-coverage.md) maps all 32
+baseline findings to committed behavior, source paths, focused regression names
+and remaining scope at `1d007cb7`. Twelve findings have a bounded implemented
+profile and twenty remain partial; this classification is not plan completion.
+The ledger separates prior executed package/suite results from regression
+pointers not individually rerun for this documentation increment, and marks
+unsupported, privileged live/backend, CUDA and full cross-product qualification
+explicitly. Exact committed schema, signing and storage blobs identify the
+reviewed artifacts. All 32 headings, identifiers, source/test paths, named test
+declarations and document links pass integrity checks. No product tests were
+rerun for this documentation-only increment. Underlying broad implementation
+and qualification tasks remain open.

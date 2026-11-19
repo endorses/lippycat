@@ -1,0 +1,923 @@
+# Hunter completeness coverage ledger
+
+Source reviewed and last qualified: `1d007cb7` on `main` (2026-11-19).
+
+This ledger maps all 32 findings in the [baseline
+assessment](hunter-completeness-assessment.md) to committed implementation, focused
+regression tests and remaining scope. HC identifiers are local references introduced
+here; the baseline remains a historical review of
+`e774552d59df33c6c09bf02fdb505c020214637e`. The [implementation
+plan](../plans/hunter-completeness-implementation.md) records increment-level execution
+evidence.
+
+## Reading the results
+
+Implemented means the bounded behavior described in that row exists at the reviewed
+source revision. Partial means substantive behavior exists but the original finding has
+remaining work. Neither label establishes every protocol, build, backend or deployment
+combination. Unsupported behavior is stated explicitly; it has no passing qualification
+result.
+
+The focused test names below are source-verified regression pointers. They were not
+individually rerun for this documentation review, so their per-scenario execution result
+here is not-run, rather than passed. Package/suite results from the last implementation
+increment are recorded separately below. A green suite does not turn an unexecuted
+interoperability, crash, privilege or hardware scenario into a passed finding.
+
+Uncommitted implementation drafts are excluded. In particular, this snapshot does not
+include the destination-binding upgrade. Source, schema and storage references below
+must be read at the pinned commit with git show; links show repository locations and may
+advance as implementation continues.
+
+## Executed qualification at this source revision
+
+| Check | Observed result | Scope and limits |
+| --- | --- | --- |
+| Affected ordinary race suites | Passed | DHCP, NTP, event analysis, hunter and processor. |
+| Affected LI race suites | Passed | Same affected packages with LI enabled. |
+| Focused DHCP/NTP diagnostic lifecycle and runtime/native projection | Passed | Dedicated association-counter regressions; repeated runtime/native races. |
+| `make test` | Passed | Required all-tag suite, including integration, and dedicated LI package suite. |
+| `make build-matrix verify-no-li` | Passed | Supported non-CUDA build partitions and applicable vet/exclusion checks. |
+| `make manual-check`; `make manual` | Passed | English, German and Catalan; all 6,522 current translation messages complete. Existing mdBook/gettext version warning did not prevent the build. |
+| CUDA hardware/backend checks | Not-run | No configured CUDA qualification toolchain/hardware. |
+| Privileged live NIC/backend matrix; arbitrary external peers | Not-run | Controlled/file-backed fixtures do not qualify these deployments. |
+| Every finding’s full protocol/output/restart/ambiguity cross-product | Not-run | Focused regressions and broad suites establish only their exercised cases. |
+
+These checks qualified the committed source through an overlay excluding unrelated
+uncommitted drafts. This documentation increment runs only ledger integrity checks. It
+introduces no schema, signing, storage, dependency or performance acceptance change.
+
+## Source, schema and storage revisions
+
+Git blob IDs identify the exact committed artifacts reviewed; they are not invented
+protocol or storage version numbers. The ledger does not authorize migration or
+downgrade. Existing negotiated versions, ownership checks and uncertainty handling
+remain authoritative.
+
+| Artifact | Committed path | Git blob at `1d007cb7` |
+| --- | --- | --- |
+| Raw packet/data schema | [api/proto/data.proto](../../api/proto/data.proto) | `a295e2105542a2668f5d54db1cb44d6000f79544` |
+| Event schema | [api/proto/events/v1/events.proto](../../api/proto/events/v1/events.proto) | `6c6adf200d1fbf5aa250782483bdd644f180c18a` |
+| Management/status schema | [api/proto/management.proto](../../api/proto/management.proto) | `98b5b945cf531bc09226cd4336684f7d4c4bbcbe` |
+| Analysis profile implementation | [internal/pkg/eventanalysis/runtime.go](../../internal/pkg/eventanalysis/runtime.go) | `3ea5e098e2a73548a12b56635669109539990773` |
+| Raw receipt signing | [internal/pkg/packetreceipt/receipt.go](../../internal/pkg/packetreceipt/receipt.go) | `49c2ba116675c324413a4682855603c8d4cd4377` |
+| Policy signing | [internal/pkg/filterpolicy/signature.go](../../internal/pkg/filterpolicy/signature.go) | `7e329b464ce46965c496223e72925f604aaa94e0` |
+| Selection signing profile | [internal/pkg/filterpolicy/selection.go](../../internal/pkg/filterpolicy/selection.go) | `03586ac4ed200650340fbd8f0a2bcc2e094d0a1c` |
+| Event spool policy and format | [internal/pkg/hunter/eventspool/spool.go](../../internal/pkg/hunter/eventspool/spool.go) | `55aa70dffa03680a569d68bb9e67ad8c49d8bb6e` |
+| Event journal/checkpoint recovery | [internal/pkg/hunter/eventspool/storage.go](../../internal/pkg/hunter/eventspool/storage.go) | `15fac92aa1125936e11fcd66f933676ef5a76411` |
+| Raw spool persistence | [internal/pkg/packetspool/storage.go](../../internal/pkg/packetspool/storage.go) | `4957b7a1063a054ee7a2693915b565415734e5e0` |
+| Event ingress WAL/checkpoints | [internal/pkg/processor/event_ingress.go](../../internal/pkg/processor/event_ingress.go) | `b7f4574f87e13533b0ea02e57ff3cd4515f34fc6` |
+
+## Finding coverage
+
+12 findings have an implemented bounded profile; 20 remain partial. This is a finding classification, not a percentage of total plan completion.
+
+| Finding | State |
+| --- | --- |
+| [HC-01: File errors and aliases need deterministic handling](#hc-01) | Implemented |
+| [HC-02: Validation and effective settings are incomplete](#hc-02) | Partial |
+| [HC-03: Ordinary live startup can succeed without working capture](#hc-03) | Implemented |
+| [HC-04: Project effective rules before building every matcher](#hc-04) | Implemented |
+| [HC-05: Semantic equality does not establish an uninterrupted selection lifetime](#hc-05) | Partial |
+| [HC-06: Revalidate after queues, immediately before publication](#hc-06) | Partial |
+| [HC-07: Attribution loses independently matching IDs](#hc-07) | Partial |
+| [HC-08: Pattern languages and normalized field views need one definition](#hc-08) | Partial |
+| [HC-09: Capture-policy replacement is not uniformly transactional](#hc-09) | Implemented |
+| [HC-10: Scope is narrower than the observations being combined](#hc-10) | Partial |
+| [HC-11: Packet capacities do not enforce a retained-payload envelope](#hc-11) | Partial |
+| [HC-12: SIP promotion needs explicit policy and clock control](#hc-12) | Implemented |
+| [HC-13: IPv4 and IPv6 reconstruction need different amounts of work](#hc-13) | Partial |
+| [HC-14: Detector and general TCP limits need consistent exhaustion behavior](#hc-14) | Partial |
+| [HC-15: Link formats and offline hunter mode remain incomplete](#hc-15) | Partial |
+| [HC-16: Stream reconstruction must precede field-based selection](#hc-16) | Partial |
+| [HC-17: HTTP needs framing and command integration work](#hc-17) | Partial |
+| [HC-18: TLS fingerprints must require complete, unambiguous input](#hc-18) | Implemented |
+| [HC-19: Mail command modes and SMTP transactions need reconciliation](#hc-19) | Partial |
+| [HC-20: SIP, media, SMS and general TCP need scope and ambiguity validation](#hc-20) | Partial |
+| [HC-21: RADIUS, SSH and DNS notices exist; reconnect and boundary coverage remain](#hc-21) | Partial |
+| [HC-22: Encapsulation loses the full observation chain](#hc-22) | Partial |
+| [HC-23: Sender startup needs a policy and flow-control admission barrier](#hc-23) | Implemented |
+| [HC-24: Control envelopes must be validated before any state mutation](#hc-24) | Implemented |
+| [HC-25: SLOW must be a persistent admission state](#hc-25) | Implemented |
+| [HC-26: Destination blocking is distinct from route failure](#hc-26) | Partial |
+| [HC-27: Hunter client API-key authentication is missing](#hc-27) | Implemented |
+| [HC-28: Normalize production guards and validate TLS early](#hc-28) | Implemented |
+| [HC-29: Canonical signed-wire handling needs an explicit compatibility boundary](#hc-29) | Implemented |
+| [HC-30: Shutdown must join every owner within one total budget](#hc-30) | Partial |
+| [HC-31: Counter boundaries and availability need completion](#hc-31) | Partial |
+| [HC-32: Resource sampling is partly complete; fault-aware health is not](#hc-32) | Partial |
+
+<a id="hc-01"></a>
+
+### HC-01 — File errors and aliases need deterministic handling
+
+Implementation state: **implemented**. Selected-file loading uses the effective account
+home, an exclusive explicit path or first-existing automatic path, fatal selected-file
+errors and one byte snapshot before command effects. Declared hunter/shared aliases
+merge complementary leaves and reject typed conflicts and incompatible object shapes.
+
+Implementation: [internal/pkg/cmdutil/config_file.go](../../internal/pkg/cmdutil/config_file.go); [internal/pkg/cmdutil/config_aliases.go](../../internal/pkg/cmdutil/config_aliases.go); [cmd/root_hunter.go](../../cmd/root_hunter.go).
+
+Focused regression pointers:
+
+- [`TestSelectedConfigFailureDoesNotFallBack`](../../internal/pkg/cmdutil/config_file_test.go)
+
+- [`TestInstallConfigLoaderStopsBeforeSideEffects`](../../internal/pkg/cmdutil/config_file_test.go)
+
+- [`TestSelectedFileAliasFailureDoesNotPublishPartialConfiguration`](../../internal/pkg/cmdutil/config_aliases_test.go)
+
+Execution result: **not-run individually for this ledger**; see the executed
+package/suite qualification above. Implemented for the selected-file loader and declared
+aliases. Arbitrary direct viper.ReadConfig callers do not acquire its snapshot/presence
+contract. These named tests do not establish every root/build combination or every
+supported codec.
+
+<a id="hc-02"></a>
+
+### HC-02 — Validation and effective settings are incomplete
+
+Implementation state: **partial**. Common resource resolution uses exact environment
+names, CLI/environment/file precedence, strict counts, explicit zero semantics and
+checked duration/allocation/product arithmetic. Hunter construction rejects negative
+BufferSize, SIPBufferSize, BatchSize and BatchQueueSize before allocation. A fixed
+13-setting resource report exposes requested/effective values, units, scopes and
+inactive/inapplicable states.
+
+Implementation: [cmd/hunt/config.go](../../cmd/hunt/config.go); [cmd/hunt/resource_config.go](../../cmd/hunt/resource_config.go); [internal/pkg/hunterconfig/resources.go](../../internal/pkg/hunterconfig/resources.go); [internal/pkg/cmdutil/decimal_count.go](../../internal/pkg/cmdutil/decimal_count.go); [internal/pkg/hunter/resources.go](../../internal/pkg/hunter/resources.go); [internal/pkg/hunterconfig/report.go](../../internal/pkg/hunterconfig/report.go).
+
+Focused regression pointers:
+
+- [`TestHunterResourcesRejectInvalidAndOverflowingInputs`](../../cmd/hunt/resource_config_test.go)
+
+- [`TestInvalidResourcesFailBeforeAllocationAndPersistentState`](../../internal/pkg/hunter/resources_test.go)
+
+- [`TestCommonResourceReportOfflineAndDisabledScope`](../../internal/pkg/hunterconfig/resources_test.go)
+
+Execution result: **not-run individually for this ledger**; see the executed
+package/suite qualification above. At committed HEAD 1d007cb7, destination_access and a
+common configurable drain/total shutdown contract are absent. The fixed resource report
+is not exhaustive effective configuration for every protocol, store and retry setting.
+These tests do not directly cover all capacities across CLI/environment/YAML negative
+inputs.
+
+<a id="hc-03"></a>
+
+### HC-03 — Ordinary live startup can succeed without working capture
+
+Implementation state: **implemented**. Ordinary startup creates coordinated readiness
+independently of installer presence, validates candidates/BPF, prepares sources and
+filters before admission, waits for the generation and unwinds source failures.
+Transport security validation precedes resource-bearing hunter setup.
+
+Implementation: [internal/pkg/hunter/capture/manager.go](../../internal/pkg/hunter/capture/manager.go); [internal/pkg/capture/capture.go](../../internal/pkg/capture/capture.go); [internal/pkg/hunter/security.go](../../internal/pkg/hunter/security.go).
+
+Focused regression pointers:
+
+- [`TestOrdinaryStartWaitsForEverySourceAndRollsBack`](../../internal/pkg/hunter/capture/startup_test.go)
+
+- [`TestOrdinaryStartReturnsSourceAndFilterFailures`](../../internal/pkg/hunter/capture/startup_test.go)
+
+- [`TestCaptureReadinessGatesAllInterfacesAndClosesFailedGeneration`](../../internal/pkg/capture/capture_readiness_test.go)
+
+Execution result: **not-run individually for this ledger**; see the executed
+package/suite qualification above. Implemented for coordinated startup and failure
+propagation. Controlled/file-backed interface fixtures include permission failure but do
+not qualify actual privileged live NIC/backend behavior. An uncooperative backend opener
+lacks a demonstrated bounded-cancellation guarantee.
+
+<a id="hc-04"></a>
+
+### HC-04 — Project effective rules before building every matcher
+
+Implementation state: **implemented**. The common effective-policy projection detaches
+and deduplicates definitions, excludes disabled/ineligible targets and validates
+effective predicates, capabilities and conflicting IDs before matcher/capture
+publication. BPF remains an admission restriction without creating application identity.
+
+Implementation: [internal/pkg/filtering/effective_policy.go](../../internal/pkg/filtering/effective_policy.go); [internal/pkg/hunter/application_filter.go](../../internal/pkg/hunter/application_filter.go); [internal/pkg/hunter/capture/manager.go](../../internal/pkg/hunter/capture/manager.go).
+
+Focused regression pointers:
+
+- [`TestApplicationPolicyDefaultsDenyAndBPFHasNoApplicationIdentity`](../../internal/pkg/hunter/application_policy_test.go)
+
+- [`TestRejectedApplicationCandidatePreservesMatcherAndProof`](../../internal/pkg/hunter/application_policy_test.go)
+
+- [`TestCaptureBPFUsesOnlyEnabledExactTargetDistributedRules`](../../internal/pkg/hunter/capture/effective_policy_test.go)
+
+Execution result: **not-run individually for this ledger**; see the executed
+package/suite qualification above. Implemented for common policy publication. Projection
+does not establish semantic completeness of every advertised protocol/backend
+combination. Unsupported active families are rejected; dormant unsupported definitions
+grant no output authority.
+
+<a id="hc-05"></a>
+
+### HC-05 — Semantic equality does not establish an uninterrupted selection lifetime
+
+Implementation state: **partial**. Process-local ordinary selection uses fresh random
+lifetimes, preserving only continuous equal definitions while ignoring cosmetic
+revision/description and other-source targeting. Empty-policy lifetimes and original
+direct/owner intersections prevent old evidence from reviving or rematching against new
+predicates; ordinary proof stays distinct from authenticated capture policy.
+
+Implementation: [internal/pkg/hunter/selection_proof.go](../../internal/pkg/hunter/selection_proof.go); [internal/pkg/pipeline/selection.go](../../internal/pkg/pipeline/selection.go).
+
+Focused regression pointers:
+
+- [`TestSelectionProofCannotReviveAfterPredicateInterruption`](../../internal/pkg/hunter/selection_proof_test.go)
+
+- [`TestUnfilteredSelectionHasContinuousLifetime`](../../internal/pkg/hunter/selection_proof_test.go)
+
+- [`TestSelectionProofRetainsOnlyUninterruptedOriginalMatches`](../../internal/pkg/hunter/selection_proof_test.go)
+
+Execution result: **not-run individually for this ledger**; see the executed
+package/suite qualification above. Local ordinary token behavior is implemented. These
+tests do not qualify every stream-message, media and reliable-restart combination.
+Cross-matcher/restart ordinary proof is intentionally nonportable; authenticated durable
+provenance requires separate evidence.
+
+<a id="hc-06"></a>
+
+### HC-06 — Revalidate after queues, immediately before publication
+
+Implementation state: **partial**. Ordinary memory/disk send admission intersects local
+selection after pacing, under the publication fence and before encoding/send, trims
+attribution and drops revoked products. Disk overflow preserves local value evidence
+through selection sidecars.
+
+Implementation: [internal/pkg/hunter/forwarding/manager.go](../../internal/pkg/hunter/forwarding/manager.go); [internal/pkg/hunter/buffer/disk_buffer.go](../../internal/pkg/hunter/buffer/disk_buffer.go).
+
+Focused regression pointers:
+
+- [`TestOrdinaryQueueFinalAdmissionUsesOriginalLifetimes`](../../internal/pkg/hunter/queued_selection_test.go)
+
+- [`TestOrdinarySelectionIsCheckedAfterSlowDeadline`](../../internal/pkg/hunter/queued_selection_test.go)
+
+- [`TestOrdinaryFinalIntersectionPrecedesAuthorityAttributionCheck`](../../internal/pkg/hunter/queued_selection_test.go)
+
+Execution result: **not-run individually for this ledger**; see the executed
+package/suite qualification above. Memory/disk tests cover remove-readd, new, equivalent
+and partial predicates. Full finding also requires current destination permission,
+reliable replay and all SIP/media paths; persistent destination access is absent at
+HEAD. Publication after final admission does not retroactively revoke that admitted
+send.
+
+<a id="hc-07"></a>
+
+### HC-07 — Attribution loses independently matching IDs
+
+Implementation state: **partial**. IP and phone indexes retain ID lists and
+independently satisfied exact/CIDR/endpoints/phone predicates. TLS handshake matching
+deduplicates all matching SNI/fingerprint IDs under one snapshot. CurrentLocalSelection
+keeps direct and inherited evidence separate.
+
+Implementation: [internal/pkg/hunter/application_filter.go](../../internal/pkg/hunter/application_filter.go); [internal/pkg/hunter/filter/tls.go](../../internal/pkg/hunter/filter/tls.go); [internal/pkg/hunter/selection_proof.go](../../internal/pkg/hunter/selection_proof.go).
+
+Focused regression pointers:
+
+- [`TestIPAttributionIncludesEveryMatchingPredicate`](../../internal/pkg/hunter/attribution_test.go)
+
+- [`TestPhoneAttributionIncludesDuplicateAndOverlappingSuffixes`](../../internal/pkg/hunter/attribution_test.go)
+
+- [`TestTLSAttributionIncludesEveryMatchingFingerprint`](../../internal/pkg/hunter/filter/tls_test.go)
+
+Execution result: **not-run individually for this ledger**; see the executed
+package/suite qualification above. Identified IP/phone/TLS index behavior is
+implemented, with IPv4/IPv6, duplicate/overlap/both-endpoint and mixed IP/phone
+fixtures. Boolean batch checks do not qualify full attribution-vector parity across
+CPU/SIMD/CUDA; hardware backend qualification remains separate.
+
+<a id="hc-08"></a>
+
+### HC-08 — Pattern languages and normalized field views need one definition
+
+Implementation state: **partial**. Shared pattern code validates SIP edge/contains
+grammar and literal-star escapes, whole-field glob stars, ASCII folding, domain
+terminal-dot normalization and configured phone grammar separately from lenient
+observed-number extraction. DNS/TLS matchers apply shared domain semantics and
+fingerprint case rules.
+
+Implementation: [internal/pkg/filtering/pattern.go](../../internal/pkg/filtering/pattern.go); [internal/pkg/filtering/glob.go](../../internal/pkg/filtering/glob.go); [internal/pkg/filtering/phone_pattern.go](../../internal/pkg/filtering/phone_pattern.go); [internal/pkg/hunter/filter/dns.go](../../internal/pkg/hunter/filter/dns.go); [internal/pkg/hunter/filter/tls.go](../../internal/pkg/hunter/filter/tls.go).
+
+Focused regression pointers:
+
+- [`TestSIPPatternDialectValidation`](../../internal/pkg/filtering/pattern_validation_semantics_test.go)
+
+- [`TestPatternDialectsAndASCIIIdentity`](../../internal/pkg/filtering/pattern_validation_semantics_test.go)
+
+- [`TestPhoneWildcardMatchesAcrossCPUAlgorithms`](../../internal/pkg/hunter/phone_pattern_parity_test.go)
+
+Execution result: **not-run individually for this ledger**; see the executed
+package/suite qualification above. CPU linear/Aho-Corasick wildcard fixtures are
+concrete; these tests do not establish every dialect's matching and attribution vectors
+across CPU/SIMD/GPU/batch. Observed-number normalization intentionally stays lenient and
+separate from configured-selector validation.
+
+<a id="hc-09"></a>
+
+### HC-09 — Capture-policy replacement is not uniformly transactional
+
+Implementation state: **implemented**. Prepared ordinary/shared publication stages
+independently owned matchers/admission participants and rejects stale commits.
+Publication occurs once within the coordinated boundary. Prepublication failure retains
+old authority; postpublication source failure preserves new lifetimes, fences admission
+and exposes pending recovery without recreating old authority.
+
+Implementation: [internal/pkg/hunter/prepared_application_policy.go](../../internal/pkg/hunter/prepared_application_policy.go); [internal/pkg/hunter/filtering/manager.go](../../internal/pkg/hunter/filtering/manager.go); [internal/pkg/hunter/capture/manager.go](../../internal/pkg/hunter/capture/manager.go); [internal/pkg/hunter/filtering/capture_policy.go](../../internal/pkg/hunter/filtering/capture_policy.go).
+
+Focused regression pointers:
+
+- [`TestPreparedApplicationPolicyAbortAndStaleCommitPreserveLifetime`](../../internal/pkg/hunter/prepared_application_policy_test.go)
+
+- [`TestRealCapturePublicationFailureAndRetryPreserveCommittedLifetime`](../../internal/pkg/hunter/capture_publication_integration_test.go)
+
+- [`TestSignedDesiredCommitAndApplicationPublicationHaveDistinctOutcomes`](../../internal/pkg/hunter/filtering/publication_recovery_test.go)
+
+Execution result: **not-run individually for this ledger**; see the executed
+package/suite qualification above. Implemented for prepared publication and explicit
+fenced recovery. Staged APIs reject legacy admission observers without transactional
+preparation. File-backed capture fixtures inject installation failure; native
+accelerator/kernel/backend restoration under hardware faults remains unqualified by
+these tests. Signed desired-state durability and application publication are distinct
+outcomes.
+
+<a id="hc-10"></a>
+
+### HC-10 — Scope is narrower than the observations being combined
+
+Implementation state: **partial**. Immutable observation scope owns source/file epoch,
+interface/section IDs, ordered layers, IP version and unknown-vs-known facts. Physical
+namespaces feed live streams, scoped fragments, SIP scheduling, TCP predecessor keys and
+detector state. IPv6 scopes and detector domain budgets share aggregate reservations.
+
+Implementation: [internal/pkg/observationscope/scope.go](../../internal/pkg/observationscope/scope.go); [internal/pkg/capture/live_stream_scope.go](../../internal/pkg/capture/live_stream_scope.go); [internal/pkg/capture/admission_scope.go](../../internal/pkg/capture/admission_scope.go); [internal/pkg/capture/defrag.go](../../internal/pkg/capture/defrag.go); [internal/pkg/capture/ipv6defrag.go](../../internal/pkg/capture/ipv6defrag.go); [internal/pkg/capture/sip_flow_classifier.go](../../internal/pkg/capture/sip_flow_classifier.go); [internal/pkg/capture/tcp_queue_order.go](../../internal/pkg/capture/tcp_queue_order.go); [internal/pkg/detector/detector.go](../../internal/pkg/detector/detector.go).
+
+Focused regression pointers:
+
+- [`TestAdmissionDomainsIsolateFragmentsAndESPCaches`](../../internal/pkg/capture/admission_scope_test.go)
+
+- [`TestIPv6CaptureDomainsShareBudgetAndTelemetry`](../../internal/pkg/capture/ipv6_budget_test.go)
+
+- [`TestLiveScopedDetectorSharesLimitsAndPreservesPublicFlowID`](../../internal/pkg/detector/live_scope_test.go)
+
+Execution result: **not-run individually for this ledger**; see the executed
+package/suite qualification above. At HEAD, newCaptureDomainStates in
+internal/pkg/capture/admission_scope.go creates a fresh
+IPv4DefragmenterWithConfig(base4.config) for each installer domain, unlike shared IPv6
+NewScope. capture.go calls it at line 1013, so nominal IPv4 capacity can multiply across
+these owners. These tests do not qualify every analyzer/tunnel isolation/accounting
+combination.
+
+<a id="hc-11"></a>
+
+### HC-11 — Packet capacities do not enforce a retained-payload envelope
+
+Implementation state: **partial**. Shared retained-input byte reservations enforce a
+regular-lane share, while forwarding payload leases cover merger/output, hunter batching
+and route retirement, and native tap handoff. Shared storage is charged once and
+released through refusal, transfer, cancellation and retirement.
+
+Implementation: [internal/pkg/capture/packet_buffer_payload.go](../../internal/pkg/capture/packet_buffer_payload.go); [internal/pkg/capture/packet_buffer_forwarding_payload.go](../../internal/pkg/capture/packet_buffer_forwarding_payload.go); [internal/pkg/hunter/forwarding_payload.go](../../internal/pkg/hunter/forwarding_payload.go); [internal/pkg/processor/source/local.go](../../internal/pkg/processor/source/local.go).
+
+Focused regression pointers:
+
+- [`TestInputPayloadConcurrentCloseAndAdmissionReleaseExactlyOnce`](../../internal/pkg/capture/packet_buffer_payload_test.go)
+
+- [`TestForwardingPayloadSurvivesRouteRetirementAndCountsSharedArraysOnce`](../../internal/pkg/hunter/forwarding_payload_integration_test.go)
+
+- [`TestNativeForwardingPayloadSharedViewsAndConsumerCompletion`](../../internal/pkg/processor/source/forwarding_payload_test.go)
+
+Execution result: **not-run individually for this ledger**; see the executed
+package/suite qualification above. Complete the unified producer-wide parser, metadata
+and contributor envelope across all independent retention owners. Queue and forwarding
+limits are not a total RSS bound.
+
+<a id="hc-12"></a>
+
+### HC-12 — SIP promotion needs explicit policy and clock control
+
+Implementation state: **implemented**. SIP scheduling examines packet-local bytes
+without reconstruction. Complete-prefix promotion is the default; partial-prefix and
+port hints are independent opt-ins. One scoped bidirectional owner applies deterministic
+least-active eviction, deadline-before-refresh high-water expiry and terminal/SYN
+handling. Observational snapshots do not advance the capture clock.
+
+Implementation: [internal/pkg/capture/sip_flow_classifier.go](../../internal/pkg/capture/sip_flow_classifier.go); [internal/pkg/capture/packet_buffer_config.go](../../internal/pkg/capture/packet_buffer_config.go).
+
+Focused regression pointers:
+
+- [`TestTCPSIPFlowClassifierHintsArePacketLocalAndOptIn`](../../internal/pkg/capture/sip_flow_classifier_test.go)
+
+- [`TestTCPSIPFlowClassifierQualifyingRefreshAndInclusiveHighWaterExpiry`](../../internal/pkg/capture/sip_flow_classifier_test.go)
+
+- [`TestTCPSIPFlowClassifierDeterministicLeastActiveEviction`](../../internal/pkg/capture/sip_flow_classifier_test.go)
+
+Execution result: **not-run individually for this ledger**; see the executed
+package/suite qualification above. No additional gap identified in this
+scheduling-policy finding. Scheduling hints do not establish complete SIP semantic
+reconstruction or selection authority.
+
+<a id="hc-13"></a>
+
+### HC-13 — IPv4 and IPv6 reconstruction need different amounts of work
+
+Implementation state: **partial**. IPv4 reconstruction compares overlaps, invalidates
+conflicts, preserves the zero-offset header and rejects incoming work at pressure. IPv6
+separates atomic fragments and enforces finite shared datagram, fragment and payload
+bounds across scoped owners. Both paths apply logical expiry before retained use,
+including offline observation progress. Strict configuration resolves existing limits
+before activation.
+
+Implementation: [internal/pkg/capture/defrag.go](../../internal/pkg/capture/defrag.go); [internal/pkg/capture/ipv6defrag.go](../../internal/pkg/capture/ipv6defrag.go); [internal/pkg/capture/ipv6_context.go](../../internal/pkg/capture/ipv6_context.go); [internal/pkg/capture/defrag_config.go](../../internal/pkg/capture/defrag_config.go).
+
+Focused regression pointers:
+
+- [`TestIPv4PressureRejectsOnlyIncomingWorkAndRecovers`](../../internal/pkg/capture/defrag_security_test.go)
+
+- [`TestIPv6ConcurrentScopesCannotMultiplyLimits`](../../internal/pkg/capture/ipv6_budget_test.go)
+
+- [`TestIPv4OfflineOrdinaryRecordAdvancesExpiryBeforeBPF`](../../internal/pkg/capture/defrag_safety_integration_test.go)
+
+Execution result: **not-run individually for this ledger**; see the executed
+package/suite qualification above. Complete structured operator coverage of rejection,
+expiry and eviction reasons and the broader fragment-contributor original/provenance
+contract. Optional explicit eviction behavior is not established by
+reject-without-eviction tests.
+
+<a id="hc-14"></a>
+
+### HC-14 — Detector and general TCP limits need consistent exhaustion behavior
+
+Implementation state: **partial**. Checked detector configuration rejects invalid
+unlimited settings and owns finite limits. General event TCP admission refuses new
+connections at the stream cap before allocation without flushing admitted connections,
+with framing reservations. Existing shared bidirectional SIP quotas remain enforced
+across shards.
+
+Implementation: [internal/pkg/detector/config.go](../../internal/pkg/detector/config.go); [internal/pkg/detector/cache.go](../../internal/pkg/detector/cache.go); [internal/pkg/detector/flow_tracker.go](../../internal/pkg/detector/flow_tracker.go); [internal/pkg/eventanalysis/tcp_reassembly.go](../../internal/pkg/eventanalysis/tcp_reassembly.go).
+
+Focused regression pointers:
+
+- [`TestResolveLimitsStrictBoundedSettings`](../../internal/pkg/detector/config_test.go)
+
+- [`TestRuntimeTCPAdmissionPreservesSplitHTTPAtCapacity`](../../internal/pkg/eventanalysis/tcp_admission_test.go)
+
+- [`TestTCPSIPQuotaRefusalAcrossShardedPipeline`](../../internal/pkg/voip/tcp_admission_test.go)
+
+Execution result: **not-run individually for this ledger**; see the executed
+package/suite qualification above. Complete shared application payload, metadata and
+contributor accounting and every parser-owner exhaustion combination. Legacy constructor
+compatibility must not be confused with the checked bounded hunter path.
+
+<a id="hc-15"></a>
+
+### HC-15 — Link formats and offline hunter mode remain incomplete
+
+Implementation state: **partial**. Local link identity is full-width, with cooked-v2
+decoding and physical interface identity. Peer width negotiation restricts raw egress to
+actual support. Hunter file capture runs ordered finite passes with joined native EOF,
+reliable receipt drain, acknowledged final status and fresh pass owners without
+replacing transport registration.
+
+Implementation: [third_party/gopacket/layers/enums.go](../../third_party/gopacket/layers/enums.go); [internal/pkg/capture/cooked_rebuild.go](../../internal/pkg/capture/cooked_rebuild.go); [internal/pkg/hunter/capture/manager.go](../../internal/pkg/hunter/capture/manager.go); [internal/pkg/hunter/capture/offline_pass.go](../../internal/pkg/hunter/capture/offline_pass.go); [internal/pkg/hunter/offline_lifecycle.go](../../internal/pkg/hunter/offline_lifecycle.go).
+
+Focused regression pointers:
+
+- [`TestCookedV2FieldsDecodeIPAndDescribeOpaqueFrames`](../../internal/pkg/capture/cooked_v2_test.go)
+
+- [`TestFiniteHunterStartDrainsFinalPartialBatchAndReceipt`](../../internal/pkg/hunter/offline_lifecycle_integration_test.go)
+
+- [`TestFinitePacketHunterRepeatsWithFreshCustodyOnOneRegistration`](../../internal/pkg/hunter/offline_repeat_integration_test.go)
+
+Execution result: **not-run individually for this ledger**; see the executed
+package/suite qualification above. Qualify equivalent tap file lifecycle, provenance and
+the complete packet/event mode matrix. Unknown preserved link codes remain opaque rather
+than decoded. Dynamic policy replacement during an active finite pass is deliberately
+refused.
+
+<a id="hc-16"></a>
+
+### HC-16 — Stream reconstruction must precede field-based selection
+
+Implementation state: **partial**. HTTP, TLS and DNS completed-message selection
+providers reconstruct before semantic selection, retain bounded contributing-original
+evidence and require every applicable owner through final publication guards.
+Unavailable fields cannot supply positive semantic proof, while independently valid IP
+selection can survive unavailable message interpretation.
+
+Implementation: [internal/pkg/hunter/http_selection_hunter.go](../../internal/pkg/hunter/http_selection_hunter.go); [internal/pkg/hunter/tls_packet_selection_hunter.go](../../internal/pkg/hunter/tls_packet_selection_hunter.go); [internal/pkg/hunter/dns_selection.go](../../internal/pkg/hunter/dns_selection.go); [internal/pkg/eventanalysis/dns_reassembly.go](../../internal/pkg/eventanalysis/dns_reassembly.go).
+
+Focused regression pointers:
+
+- [`TestDNSSelectionSplitTCPConfiguredPortPrecedenceAndCoalescedMessages`](../../internal/pkg/eventanalysis/dns_selection_test.go)
+
+- [`TestTLSEventHunterReconstructsBeforeSelectionOnConfiguredPorts`](../../internal/pkg/hunter/tls_event_path_test.go)
+
+- [`TestConcreteHTTPHunterPreservesOriginalsThroughProducerSeal`](../../internal/pkg/hunter/http_ingress_test.go)
+
+Execution result: **not-run individually for this ledger**; see the executed
+package/suite qualification above. Complete all protocol/output combinations,
+fragment-contributor originals and cross-cutting parser metadata ownership. These
+focused completed-message paths do not prove the whole matrix.
+
+<a id="hc-17"></a>
+
+### HC-17 — HTTP needs framing and command integration work
+
+Implementation state: **partial**. Shared strict HTTP header and chunk framing rejects
+ambiguous input. Completed-message packet and event selection use configured ports,
+bounded previews, transaction correlation and original-owner authority. Hunter HTTPS
+keylog content settings are rejected before startup rather than advertised as
+operational decryption.
+
+Implementation: [internal/pkg/http/framing.go](../../internal/pkg/http/framing.go); [internal/pkg/http/framing_chunks.go](../../internal/pkg/http/framing_chunks.go); [internal/pkg/hunter/http_selection.go](../../internal/pkg/hunter/http_selection.go); [internal/pkg/hunter/http_event_selection.go](../../internal/pkg/hunter/http_event_selection.go); [cmd/hunt/http.go](../../cmd/hunt/http.go).
+
+Focused regression pointers:
+
+- [`TestSharedHTTPFramingRejectsAmbiguousOrMalformedHeaders`](../../internal/pkg/http/framing_test.go)
+
+- [`TestHTTPSelectionBoundedChunkedKeywordAndNextMessage`](../../internal/pkg/eventanalysis/http_selection_test.go)
+
+- [`TestHTTPActualHunterCompletedSelectionTransport`](../../internal/pkg/hunter/http_event_path_test.go)
+
+Execution result: **not-run individually for this ledger**; see the executed
+package/suite qualification above. HTTPS content filtering and authenticated
+matched-session key delivery remain unsupported. Complete the packet/event/tap
+cross-product and full parser-contribution ownership accounting.
+
+<a id="hc-18"></a>
+
+### HC-18 — TLS fingerprints must require complete, unambiguous input
+
+Implementation state: **implemented**. TLS parsing requires complete valid hello framing
+and extension vectors before exposing fingerprints. Malformed or duplicate extensions
+are rejected; no-extension hellos receive fingerprints. Legacy and negotiated server
+versions remain distinct, HelloRetryRequest is recognized and JA3/JA4 recipes retain
+GREASE handling.
+
+Implementation: [internal/pkg/tls/parser.go](../../internal/pkg/tls/parser.go); [internal/pkg/tls/ja3.go](../../internal/pkg/tls/ja3.go); [internal/pkg/tls/hello/retry.go](../../internal/pkg/tls/hello/retry.go).
+
+Focused regression pointers:
+
+- [`TestHelloRequiresCompleteUnambiguousFraming`](../../internal/pkg/tls/hello_validation_test.go)
+
+- [`TestServerHelloPreservesLegacyVersionAndRecognizesRetry`](../../internal/pkg/tls/hello_validation_test.go)
+
+- [`TestCalculateJA4ReferenceVector`](../../internal/pkg/tls/ja3_test.go)
+
+Execution result: **not-run individually for this ledger**; see the executed
+package/suite qualification above. No additional gap identified in this
+fingerprint-validity finding. ECH offer/outer visibility does not reveal encrypted inner
+names. Broader transport selection and ownership qualification remain separate.
+
+<a id="hc-19"></a>
+
+### HC-19 — Mail command modes and SMTP transactions need reconciliation
+
+Implementation state: **partial**. SMTP now uses bidirectional accepted-354 DATA
+transitions, bounded folded headers, dot unstuffing, envelope resets and STARTTLS
+opacity. Scoped native mail retention bounds include detached leases. Plaintext SMTP,
+POP3, IMAP and combined packet modes resolve explicit body capture and protocol-specific
+settings.
+
+Implementation: [internal/pkg/email/smtp_session.go](../../internal/pkg/email/smtp_session.go); [internal/pkg/email/tcp_stream.go](../../internal/pkg/email/tcp_stream.go); [internal/pkg/email/tcp_buffer.go](../../internal/pkg/email/tcp_buffer.go); [cmd/hunt/email_config.go](../../cmd/hunt/email_config.go).
+
+Focused regression pointers:
+
+- [`TestSMTPFactoryCapturedDataFoldedHeadersDotUnstuffingAndReset`](../../internal/pkg/email/smtp_session_test.go)
+
+- [`TestMailBufferQuotaIncludesDetachedLeasesAndDoesNotEvictOthers`](../../internal/pkg/email/mail_buffer_store_test.go)
+
+- [`TestMailNativeSTARTTLSEncryptedOriginalsRequireIndependentSelection`](../../internal/pkg/hunter/mail_native_starttls_test.go)
+
+Execution result: **not-run individually for this ledger**; see the executed
+package/suite qualification above. Complete all mail packet/event/tap combinations and
+every metadata/preview lifetime. POP3, IMAP and combined email event forwarding are
+explicitly rejected; implicit-TLS content analysis remains unsupported.
+
+<a id="hc-20"></a>
+
+### HC-20 — SIP, media, SMS and general TCP need scope and ambiguity validation
+
+Implementation state: **partial**. SIP and media retain direct/sticky selection proof
+and authoritative ownership checks. SMS selection retains owner lifetimes through
+producer sealing. Native and general event TCP paths compare retained overlap bytes and
+fence conflicting semantic generations using scoped reconstruction ownership.
+
+Implementation: [internal/pkg/hunter/hunter.go](../../internal/pkg/hunter/hunter.go); [internal/pkg/voip/hunter_sipflow.go](../../internal/pkg/voip/hunter_sipflow.go); [internal/pkg/capture/reassembly.go](../../internal/pkg/capture/reassembly.go); [internal/pkg/reassembly/tcpassembly.go](../../internal/pkg/reassembly/tcpassembly.go); [internal/pkg/eventanalysis/tcp_reassembly.go](../../internal/pkg/eventanalysis/tcp_reassembly.go).
+
+Focused regression pointers:
+
+- [`TestHunterRTPRequiresAuthoritativeOwnership`](../../internal/pkg/voip/hunter_sipflow_test.go)
+
+- [`TestHunterSMSRetainsSelectionCheckUntilProducerSeal`](../../internal/pkg/voip/hunter_sms_test.go)
+
+- [`TestTCPAssemblerForwardsRetainedOverlapCheckerAndCountsConflict`](../../internal/pkg/capture/reassembly_retained_overlap_test.go)
+
+Execution result: **not-run individually for this ledger**; see the executed
+package/suite qualification above. Qualify the complete forked-dialog, re-INVITE/UPDATE,
+early-media, endpoint-reuse and ambiguity matrix and multipart
+duplicate/conflict/expiry/revocation cases through actual packet and event transports.
+Complete every parser-held contributor envelope.
+
+<a id="hc-21"></a>
+
+### HC-21 — RADIUS, SSH and DNS notices exist; reconnect and boundary coverage remain
+
+Implementation state: **partial**. Hunter RADIUS interpretation belongs to a
+capture-lifetime processor borrowed by replaceable transports. DNS legacy tracking wraps
+the bounded scoped shared correlator, validates whole wire input and requires native TCP
+generation; observation progress drives expiry without a janitor. SSH/HASSH and DNS
+notices have actual hunter transport and output paths.
+
+Implementation: [internal/pkg/hunter/hunter.go](../../internal/pkg/hunter/hunter.go); [internal/pkg/hunter/reliable_packets.go](../../internal/pkg/hunter/reliable_packets.go); [internal/pkg/dns/tracker.go](../../internal/pkg/dns/tracker.go); [internal/pkg/dns/tracker_tcp.go](../../internal/pkg/dns/tracker_tcp.go).
+
+Focused regression pointers:
+
+- [`TestHunterRADIUSCaptureLifetimeSurvivesTransportReplacement`](../../internal/pkg/hunter/radius_capture_lifetime_test.go)
+
+- [`TestSSHActualHunterTransportSubscriptionAndLog`](../../internal/pkg/hunter/ssh_path_test.go)
+
+- [`TestDNSNoticeActualHunterRejectsPeerWithoutNoticeSupport`](../../internal/pkg/hunter/dns_notice_path_test.go)
+
+Execution result: **not-run individually for this ledger**; see the executed
+package/suite qualification above. Complete the truncation, role, scoped-heuristic,
+reconnect and optional-kind loss matrix across packet/event/tap paths. Existing
+foundations and targeted end-to-end tests do not establish every combination.
+
+<a id="hc-22"></a>
+
+### HC-22 — Encapsulation loses the full observation chain
+
+Implementation state: **partial**. Versioned packet-view recipes bound nested VXLAN and
+ESP-NULL traversal to sixteen steps and preserve validated nonfragment physical
+bytes/link format separately from analysis views. Supported orders replay explicitly.
+Opaque, malformed and depth-exhausted inner content cannot expose positive semantic
+layers, while validated outer IP facts remain independently eligible.
+
+Implementation: [internal/pkg/packetview/recipe.go](../../internal/pkg/packetview/recipe.go); [internal/pkg/packetview/decode.go](../../internal/pkg/packetview/decode.go); [internal/pkg/packetview/transform.go](../../internal/pkg/packetview/transform.go); [internal/pkg/capture/capture.go](../../internal/pkg/capture/capture.go).
+
+Focused regression pointers:
+
+- [`TestRecipeReplaysBothNestedOrders`](../../internal/pkg/packetview/recipe_test.go)
+
+- [`TestDecoderStopsBeforeNestedFramesAndDepthExhaustion`](../../internal/pkg/packetview/recipe_test.go)
+
+- [`TestOriginalRecordOwnsBytesRecipeAndPhysicalMetadata`](../../internal/pkg/packetview/recipe_test.go)
+
+Execution result: **not-run individually for this ledger**; see the executed
+package/suite qualification above. Complete retention of every contributing original
+fragment and the observation-chain provenance contract across every consumer.
+Unsupported or encrypted tunnels remain opaque rather than implicitly decoded.
+
+<a id="hc-23"></a>
+
+### HC-23 — Sender startup needs a policy and flow-control admission barrier
+
+Implementation state: **implemented**. Current packet and event senders keep data
+admission gated until stream readiness, initial control and required pending policy
+commit. This covers preexisting memory/disk backlog and initial PAUSE within the
+implemented transport profiles.
+
+Implementation: [internal/pkg/hunter/connection/manager.go](../../internal/pkg/hunter/connection/manager.go); [internal/pkg/hunter/forwarding/manager.go](../../internal/pkg/hunter/forwarding/manager.go); [internal/pkg/hunter/eventforwarding/client.go](../../internal/pkg/hunter/eventforwarding/client.go).
+
+Focused regression pointers:
+
+- [`TestBacklogAdmissionWaitsForPendingPolicy`](../../internal/pkg/hunter/connection/admission_test.go)
+
+- [`TestDiskBacklogWaitsForAdmissionAndInitialPause`](../../internal/pkg/hunter/forwarding/pacing_test.go)
+
+- [`TestEventCandidateAdmissionWaitsForPolicyCommit`](../../internal/pkg/hunter/eventforwarding/pacing_test.go)
+
+Execution result: **not-run individually for this ledger**; see the executed
+package/suite qualification above. The evidence qualifies the implemented startup
+profiles and controlled transport/policy boundaries; it does not establish
+interoperability with arbitrary external peers.
+
+<a id="hc-24"></a>
+
+### HC-24 — Control envelopes must be validated before any state mutation
+
+Implementation state: **implemented**. Raw control presence variants validate before
+readiness, pacing or custody mutation. Event acceptance and subsequent controls validate
+kinds, flow/error semantics and offered-history ACK/NACK bounds before retirement;
+persisted offer history supports reconnect and recovery.
+
+Implementation: [internal/pkg/hunter/packetforwarding/client.go](../../internal/pkg/hunter/packetforwarding/client.go); [internal/pkg/hunter/eventforwarding/client.go](../../internal/pkg/hunter/eventforwarding/client.go); [internal/pkg/hunter/eventspool/spool.go](../../internal/pkg/hunter/eventspool/spool.go).
+
+Focused regression pointers:
+
+- [`TestRawPresenceVariantsAndWholeEnvelopeValidation`](../../internal/pkg/hunter/packetforwarding/controls_test.go)
+
+- [`TestRawReadinessPresenceAndInvalidCombinedEnvelopeAreAtomic`](../../internal/pkg/hunter/packetforwarding/control_atomicity_test.go)
+
+- [`TestEventOfferHistorySurvivesRestart`](../../internal/pkg/hunter/eventforwarding/controls_test.go)
+
+Execution result: **not-run individually for this ledger**; see the executed
+package/suite qualification above. Legacy event manifests require replay to establish
+offered history before acknowledgement. Qualification is bounded to the supported
+versioned raw/event control contracts.
+
+<a id="hc-25"></a>
+
+### HC-25 — SLOW must be a persistent admission state
+
+Implementation state: **implemented**. Persistent monotonic admission deadlines pace
+packet and event data while SLOW, survive packet connection replacement and keep
+controls responsive. Negotiated independent loss reporting can pass unsent payload
+without granting payload custody.
+
+Implementation: [internal/pkg/hunter/pacing/pacing.go](../../internal/pkg/hunter/pacing/pacing.go); [internal/pkg/hunter/forwarding/manager.go](../../internal/pkg/hunter/forwarding/manager.go); [internal/pkg/hunter/eventforwarding/client.go](../../internal/pkg/hunter/eventforwarding/client.go); [internal/pkg/hunter/packetforwarding/client.go](../../internal/pkg/hunter/packetforwarding/client.go).
+
+Focused regression pointers:
+
+- [`TestSlowDeadlineSurvivesPacketConnectionGeneration`](../../internal/pkg/hunter/forwarding/pacing_test.go)
+
+- [`TestEventSlowDeadlinesKeepControlsResponsive`](../../internal/pkg/hunter/eventforwarding/pacing_test.go)
+
+- [`TestIndependentLossReportPassesUnsentPayloadWithoutCustodyAdvance`](../../internal/pkg/hunter/eventforwarding/loss_reports_test.go)
+
+Execution result: **not-run individually for this ledger**; see the executed
+package/suite qualification above. Legacy receivers lacking negotiated independent
+event-loss reporting do not gain that service implicitly. The implemented claim applies
+to current negotiated lanes.
+
+<a id="hc-26"></a>
+
+### HC-26 — Destination blocking is distinct from route failure
+
+Implementation state: **partial**. Reliable raw records, recovery and signed receipt
+validation bind source/session, logical destination and acknowledgement scope.
+Retirement recovery preserves that sealed identity.
+
+Implementation: [internal/pkg/packetspool/types.go](../../internal/pkg/packetspool/types.go); [internal/pkg/packetspool/spool.go](../../internal/pkg/packetspool/spool.go); [internal/pkg/hunter/packetforwarding/config.go](../../internal/pkg/hunter/packetforwarding/config.go); [internal/pkg/hunter/reliable_packets.go](../../internal/pkg/hunter/reliable_packets.go); [internal/pkg/hunter/eventspool/spool.go](../../internal/pkg/hunter/eventspool/spool.go).
+
+Focused regression pointers:
+
+- [`TestRestartIdentityOwnershipAndReceiptBinding`](../../internal/pkg/packetspool/spool_test.go)
+
+- [`TestOpenRetirementRecoveryValidatesThenRestoresSealedIdentity`](../../internal/pkg/packetspool/retirement_recovery_test.go)
+
+Execution result: **not-run individually for this ledger**; see the executed
+package/suite qualification above. Committed HEAD lacks durable destination access
+blocking/quarantine across equivalent endpoints and restart, explicit authenticated
+re-enable, administrative purge with committed exact loss, and an event destination
+namespace/binding. Unfinished worktree destination changes are excluded.
+
+<a id="hc-27"></a>
+
+### HC-27 — Hunter client API-key authentication is missing
+
+Implementation state: **implemented**. Hunter configuration accepts optional
+printable-ASCII credentials with a 4096-byte maximum, rejects invalid values before
+state/connectivity, requires TLS for configured keys and omits credential bytes from
+errors. Per-RPC credentials on both management and data connections cover unary and
+streaming services, reconnects and hook-created clients.
+
+Implementation: [cmd/hunt/common_config.go](../../cmd/hunt/common_config.go); [internal/pkg/hunter/connection/security.go](../../internal/pkg/hunter/connection/security.go); [internal/pkg/hunter/connection/manager.go](../../internal/pkg/hunter/connection/manager.go).
+
+Focused regression pointers:
+
+- [`TestHunterAPIKeyPrecedenceAndValidation`](../../cmd/hunt/security_test.go)
+
+- [`TestValidateAPIKey`](../../internal/pkg/hunter/connection/security_test.go)
+
+- [`TestAPIKeyDialOptionsCoverAllRPCsAndReconnects`](../../internal/pkg/hunter/connection/security_test.go)
+
+Execution result: **not-run individually for this ledger**; see the executed
+package/suite qualification above. This is credential validation and propagation, not an
+additional per-hunter identity authorization model. Empty credentials mean omission.
+
+<a id="hc-28"></a>
+
+### HC-28 — Normalize production guards and validate TLS early
+
+Implementation state: **implemented**. Common strict production-boolean handling and TLS
+validation reject unsafe combinations before durable state or capture activation,
+including invalid roots and client certificate/key pairing. Reconnection revalidates
+credentials. Reliable raw delivery requires verified mutual TLS, and verified TLS 1.2
+compatibility is supported.
+
+Implementation: [internal/pkg/tlsutil/client_policy.go](../../internal/pkg/tlsutil/client_policy.go); [internal/pkg/tlsutil/tlsutil.go](../../internal/pkg/tlsutil/tlsutil.go); [internal/pkg/hunter/connection/security.go](../../internal/pkg/hunter/connection/security.go); [internal/pkg/hunter/security.go](../../internal/pkg/hunter/security.go); [cmd/hunt/hunt.go](../../cmd/hunt/hunt.go).
+
+Focused regression pointers:
+
+- [`TestProductionModeStrictCommonPolicy`](../../internal/pkg/tlsutil/production_test.go)
+
+- [`TestNewValidatesSecurityBeforePersistentState`](../../internal/pkg/hunter/security_test.go)
+
+- [`TestHunterRejectsMalformedProductionBeforePersistentState`](../../internal/pkg/hunter/security_test.go)
+
+Execution result: **not-run individually for this ledger**; see the executed
+package/suite qualification above. Qualification covers the existing transport profiles;
+external deployment certificate provisioning is outside this evidence.
+
+<a id="hc-29"></a>
+
+### HC-29 — Canonical signed-wire handling needs an explicit compatibility boundary
+
+Implementation state: **implemented**. Protected protobuf schemas receive bounded
+raw-wire ambiguity checks before typed allocation, with 4 MiB policy, 10000-filter,
+depth-32 and 100000-field limits. Golden authenticated inputs and versioned signing
+profiles preserve explicit legacy receipt/media boundaries. Incompatible assigned hunter
+IDs are rejected without relabeling retained custody.
+
+Implementation: [internal/pkg/signedwire/registry.go](../../internal/pkg/signedwire/registry.go); [internal/pkg/signedwire/validate.go](../../internal/pkg/signedwire/validate.go); [internal/pkg/signedwire/grpc.go](../../internal/pkg/signedwire/grpc.go); [internal/pkg/signedwire/limits.go](../../internal/pkg/signedwire/limits.go); [internal/pkg/filterpolicy/decode.go](../../internal/pkg/filterpolicy/decode.go); [internal/pkg/filterpolicy/signature.go](../../internal/pkg/filterpolicy/signature.go); [internal/pkg/filterpolicy/selection.go](../../internal/pkg/filterpolicy/selection.go); [internal/pkg/packetreceipt/receipt.go](../../internal/pkg/packetreceipt/receipt.go); [internal/pkg/hunter/connection/manager.go](../../internal/pkg/hunter/connection/manager.go).
+
+Focused regression pointers:
+
+- [`TestPolicyEnvelopeBudgetsBeforeAllocation`](../../internal/pkg/signedwire/validate_test.go)
+
+- [`TestGRPCRejectsRawPolicyResponsesBeforeUnaryAndStreamTypedDecode`](../../internal/pkg/signedwire/grpc_test.go)
+
+- [`TestSigningProfilesAuthenticateGoldenInputsAcrossReceivers`](../../internal/pkg/filterpolicy/signature_profiles_test.go)
+
+Execution result: **not-run individually for this ledger**; see the executed
+package/suite qualification above. Canonical handling is schema- and profile-specific;
+it does not establish canonical validation for arbitrary opaque application payloads.
+
+<a id="hc-30"></a>
+
+### HC-30 — Shutdown must join every owner within one total budget
+
+Implementation state: **partial**. All Hunter command paths join the real run owner;
+single-run and close fences preserve stores while capture remains active. Transport
+cleanup cancels/closes and joins sender/receiver owners before replacement. Terminal
+results survive cleanup, and finite passes join protocol EOF, custody and final status
+publication.
+
+Implementation: [cmd/hunt/runtime.go](../../cmd/hunt/runtime.go); [internal/pkg/hunter/lifecycle.go](../../internal/pkg/hunter/lifecycle.go); [internal/pkg/hunter/health.go](../../internal/pkg/hunter/health.go); [internal/pkg/hunter/connection/manager.go](../../internal/pkg/hunter/connection/manager.go); [internal/pkg/hunter/connection/heartbeat.go](../../internal/pkg/hunter/connection/heartbeat.go); [internal/pkg/hunter/offline_lifecycle.go](../../internal/pkg/hunter/offline_lifecycle.go).
+
+Focused regression pointers:
+
+- [`TestOrdinaryHunterCancellationWaitsForOwnerAndPreservesResult`](../../cmd/hunt/runtime_test.go)
+
+- [`TestHunterStartRetainsStoreUntilCaptureOwnerActuallyExits`](../../internal/pkg/hunter/lifecycle_test.go)
+
+- [`TestSendTimeoutCancelsExactGenerationAndForcesTransportClose`](../../internal/pkg/hunter/connection/manager_test.go)
+
+Execution result: **not-run individually for this ledger**; see the executed
+package/suite qualification above. A uniform shutdown origin and one total deadline
+across capture, protocol finalization, drain, transport and store stages remain absent,
+as does the complete clean/incomplete-delivery/cleanup-failure outcome contract. Cleanup
+still performs unbounded joins after grace/forced transport close; preserving ownership
+is not proof of bounded total shutdown.
+
+<a id="hc-31"></a>
+
+### HC-31 — Counter boundaries and availability need completion
+
+Implementation state: **partial**. Original capture accounting includes queue-refused
+input before dequeue. Collector epochs, saturation and snapshot barriers survive
+route/buffer replacement; capture retirement, producer retirement and final memory/disk
+queue refusals have separate measurements. SIP demotion remains nonloss. Eventanalysis,
+packet deduplication and DHCP/NTP owners have additional independent diagnostic
+lifetimes.
+
+Implementation: [internal/pkg/hunter/stats/collector.go](../../internal/pkg/hunter/stats/collector.go); [internal/pkg/hunter/stats/counters.go](../../internal/pkg/hunter/stats/counters.go); [internal/pkg/hunter/connection/manager.go](../../internal/pkg/hunter/connection/manager.go); [internal/pkg/hunter/forwarding/manager.go](../../internal/pkg/hunter/forwarding/manager.go); [internal/pkg/eventanalysis/counters.go](../../internal/pkg/eventanalysis/counters.go); [internal/pkg/dhcp/association.go](../../internal/pkg/dhcp/association.go); [internal/pkg/ntp/association.go](../../internal/pkg/ntp/association.go).
+
+Focused regression pointers:
+
+- [`TestCollectorSnapshotBarrierPreservesCausalCapturedMatchedCounts`](../../internal/pkg/hunter/stats/counters_test.go)
+
+- [`TestRouteAndBufferReplacementShareHeartbeatBatchLifetimeAndSaturation`](../../internal/pkg/hunter/connection/counter_snapshot_test.go)
+
+- [`TestActualQueueRefusalsDistinguishSuccessfulSpill`](../../internal/pkg/hunter/forwarding/queue_refusals_test.go)
+
+Execution result: **not-run individually for this ledger**; see the executed
+package/suite qualification above. The collector bufferBytes gauge still has no
+production SetBufferBytes wiring. Legacy BatchChannelDrops includes unclassified
+nonqueue post-capture rejections. Full intentional-rejection/revocation/transport reason
+populations and every separately owned diagnostic counter family remain incomplete;
+inventory, DNS and conntrack cumulative diagnostics still contain plain increments. This
+is not complete producer-owned memory accounting.
+
+<a id="hc-32"></a>
+
+### HC-32 — Resource sampling is partly complete; fault-aware health is not
+
+Implementation state: **partial**. Linux samples refresh visible memory hierarchy limits
+with independent RSS/limit availability and immutable sample timestamps. Health
+distinguishes connection lifecycle, source activation/finite drain and authority from
+terminal producer/source faults; warning ratios are explicitly labelled heuristics.
+Negotiated heartbeat generations protect replacement health, with an explicit legacy
+limitation. Raw producer age exposes empty, known, unavailable and restored-unknown
+states until committed retirement.
+
+Implementation: [internal/pkg/sysmetrics/collector.go](../../internal/pkg/sysmetrics/collector.go); [internal/pkg/sysmetrics/collector_linux.go](../../internal/pkg/sysmetrics/collector_linux.go); [internal/pkg/sysmetrics/memory_linux.go](../../internal/pkg/sysmetrics/memory_linux.go); [internal/pkg/sysmetrics/cgroup_sample_linux.go](../../internal/pkg/sysmetrics/cgroup_sample_linux.go); [internal/pkg/hunter/connection/manager.go](../../internal/pkg/hunter/connection/manager.go); [internal/pkg/hunter/connection/heartbeat.go](../../internal/pkg/hunter/connection/heartbeat.go); [internal/pkg/hunter/filtering/capture_policy.go](../../internal/pkg/hunter/filtering/capture_policy.go); [internal/pkg/processor/hunter/manager.go](../../internal/pkg/processor/hunter/manager.go); [internal/pkg/hunter/reliable_packets.go](../../internal/pkg/hunter/reliable_packets.go); [internal/pkg/packetreceipt/stats.go](../../internal/pkg/packetreceipt/stats.go).
+
+Focused regression pointers:
+
+- [`TestMemorySampleRefreshesAndClearsFailures`](../../internal/pkg/sysmetrics/memory_linux_test.go)
+
+- [`TestActualDurableSinkFaultSurvivesHealthyHeartbeatAcknowledgements`](../../internal/pkg/hunter/health_heartbeat_fault_test.go)
+
+- [`TestStatusAgeRecoveredHeadIsUnknownUntilItsCommittedRetirement`](../../internal/pkg/packetspool/status_age_test.go)
+
+Execution result: **not-run individually for this ledger**; see the executed
+package/suite qualification above. Receiver packetreceipt.Stats still derives oldest age
+from persisted AcceptedNS and time.Since, clamps negative values to zero, and lacks
+recovered-origin trust/availability distinction. Linux fixtures do not establish
+non-Linux resource behavior or every host cgroup layout. Broader fault/authority cause
+detail remains separate from the implemented scalar health and selection surfaces;
+legacy delayed-first heartbeats do not provide generation proof.

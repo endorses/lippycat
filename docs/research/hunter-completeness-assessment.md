@@ -7,7 +7,8 @@ Reviewed branch: `main`
 Reviewed revision: `e774552d59df33c6c09bf02fdb505c020214637e`
 
 This assessment records that baseline. Subsequent fixes and their verification are
-tracked in the [implementation plan](../plans/hunter-completeness-implementation.md).
+tracked in the [implementation plan](../plans/hunter-completeness-implementation.md)
+and the [finding coverage ledger](hunter-completeness-coverage.md).
 
 ## Assessment
 

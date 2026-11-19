@@ -42090,6 +42090,23 @@ msgstr ""
 "Heuristik; die Knotenaktivität setzt ihren Vergleich bei einem "
 "Epochenwechsel zurück."
 
+#: src/part4-administration/operations.md:211
+msgid ""
+"When local analysis is active, the source saturation marker also retains "
+"overflow observed in direct analysis, retention-refusal and DHCP/NTP "
+"diagnostic counters. Association diagnostics count outcomes and removed "
+"entries rather than lost packets; their overflow does not add analysis "
+"losses or packet drops. Reading status never clears the marker or expires "
+"association state."
+msgstr ""
+"Wenn die lokale Analyse aktiv ist, behält die Sättigungsmarkierung der "
+"Quelle auch beobachtete Überläufe in Zählern der direkten Analyse, "
+"abgewiesener Speicherreservierungen und DHCP/NTP-Diagnosen bei. "
+"Assoziationsdiagnosen zählen Ergebnisse und entfernte Einträge statt "
+"verlorener Pakete; ihr Überlauf erhöht weder Analyseverluste noch "
+"Paketverluste. Das Lesen des Status löscht die Markierung nicht und lässt "
+"keinen Assoziationszustand ablaufen."
+
 #: src/part3-distributed/hunt.md
 msgid ""
 "VoIP capture controls resolve explicit flags, then exact environment "

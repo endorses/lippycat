@@ -39,8 +39,9 @@ func TestVirtualHunterUsesNativeCounterLifetimeAndOptionalSaturation(t *testing.
 
 func TestVirtualHunterRetainsAnalysisOverflowWithoutManufacturingLoss(t *testing.T) {
 	for name, initial := range map[string]eventanalysis.Stats{
-		"direct":    {OwnedCountersSaturated: true},
-		"retention": {RetentionCountersSaturated: true},
+		"direct":      {OwnedCountersSaturated: true},
+		"retention":   {RetentionCountersSaturated: true},
+		"association": {AssociationCountersSaturated: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			local := source.NewLocalSource(source.LocalSourceConfig{OfflineFiles: []string{filepath.Join(t.TempDir(), "unopened.pcap")}})

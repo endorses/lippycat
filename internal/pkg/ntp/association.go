@@ -1,6 +1,7 @@
 package ntp
 
 import (
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/clockdomain"
+	"github.com/endorses/lippycat/internal/pkg/counterutil"
 )
 
 type AssociationStatus string
@@ -46,6 +48,9 @@ func DefaultConfig() Config {
 const AssociationEntryBytes int64 = 256
 
 type Stats struct {
+	// CounterEpoch and CountersSaturated describe this owner's cumulative lower bounds.
+	CounterEpoch                                                   string
+	CountersSaturated                                              bool
 	Entries                                                        int
 	Bytes                                                          int64
 	Expired, Evicted, Ambiguous, Missing, CapacitySuppressed, Late uint64
@@ -70,19 +75,40 @@ type associationClock struct {
 // Duplicate client timestamps are ambiguous even if they may be retransmissions:
 // their replies cannot establish which independently observed request was echoed.
 type Associator struct {
-	mu      sync.Mutex
-	cfg     Config
-	entries map[[32]byte]associationEntry
-	clocks  [clockdomain.Count]associationClock
-	recency uint64
-	stats   Stats
+	mu                     sync.Mutex
+	cfg                    Config
+	entries                map[[32]byte]associationEntry
+	clocks                 [clockdomain.Count]associationClock
+	recency                uint64
+	stats                  Stats
+	observeCounterOverflow func() // Immutable; called once under mu, nonblocking and non-reentrant.
 }
 
 func NewAssociator(cfg Config) (*Associator, error) {
+	return NewAssociatorWithCounterObserver(cfg, nil)
+}
+
+// NewAssociatorWithCounterObserver observes the first cumulative diagnostic
+// overflow. observe runs under the owner mutex and must be nonblocking and
+// non-reentrant; it must not call Stats or change association ownership.
+func NewAssociatorWithCounterObserver(cfg Config, observe func()) (*Associator, error) {
 	if cfg.MaxEntries <= 0 || cfg.MaxBytes <= 0 || cfg.Timeout <= 0 {
 		return nil, fmt.Errorf("NTP association limits and timeout must be positive")
 	}
-	return &Associator{cfg: cfg, entries: make(map[[32]byte]associationEntry)}, nil
+	return &Associator{cfg: cfg, entries: make(map[[32]byte]associationEntry), stats: Stats{CounterEpoch: rand.Text()}, observeCounterOverflow: observe}, nil
+}
+
+// incrementCounter changes only diagnostics; association outcomes and bounded
+// entry/byte accounting remain independent. The caller holds a.mu.
+func (a *Associator) incrementCounter(value *uint64) {
+	next, overflow := counterutil.Sum(*value, 1)
+	if overflow && !a.stats.CountersSaturated {
+		a.stats.CountersSaturated = true
+		if a.observeCounterOverflow != nil {
+			a.observeCounterOverflow()
+		}
+	}
+	*value = next
 }
 
 func associationKey(scope string, client, server netip.AddrPort, raw uint64) [32]byte {
@@ -121,7 +147,7 @@ func (a *Associator) expireIdle(domain clockdomain.Domain, at time.Time) {
 	for key, entry := range a.entries {
 		if entry.domain == domain && !entry.first.After(cutoff) {
 			delete(a.entries, key)
-			a.stats.Expired++
+			a.incrementCounter(&a.stats.Expired)
 		}
 	}
 }
@@ -179,11 +205,11 @@ func (a *Associator) observe(domain clockdomain.Domain, scope string, src, dst n
 		return Association{Status: AssociationNotApplicable}
 	}
 	if o.Partial || o.Truncated || scope == "" || !known || !src.IsValid() || !dst.IsValid() || !associationEndpoint(src) || !associationEndpoint(dst) {
-		a.stats.Missing++
+		a.incrementCounter(&a.stats.Missing)
 		return Association{Status: AssociationMissing}
 	}
 	if !at.After(clock.expiry.Add(-a.cfg.Timeout)) {
-		a.stats.Late++
+		a.incrementCounter(&a.stats.Late)
 		return Association{Status: AssociationExpired}
 	}
 	client, server, raw := src, dst, o.Transmit.Raw
@@ -191,7 +217,7 @@ func (a *Associator) observe(domain clockdomain.Domain, scope string, src, dst n
 		client, server, raw = dst, src, o.Origin.Raw
 	}
 	if raw == 0 {
-		a.stats.Missing++
+		a.incrementCounter(&a.stats.Missing)
 		return Association{Status: AssociationMissing}
 	}
 	key := associationKey(scope, client, server, raw)
@@ -204,11 +230,11 @@ func (a *Associator) observe(domain clockdomain.Domain, scope string, src, dst n
 	entry, found := a.entries[key]
 	if o.Mode == 4 {
 		if !found || at.Before(entry.first) {
-			a.stats.Missing++
+			a.incrementCounter(&a.stats.Missing)
 			return Association{Status: AssociationMissing}
 		}
 		if entry.ambiguous {
-			a.stats.Ambiguous++
+			a.incrementCounter(&a.stats.Ambiguous)
 			return Association{Status: AssociationAmbiguous, RequestSeen: true}
 		}
 		return Association{Status: AssociationUnique, ID: hex.EncodeToString(entry.id[:]), RequestSeen: true}
@@ -216,17 +242,17 @@ func (a *Associator) observe(domain clockdomain.Domain, scope string, src, dst n
 	if found {
 		entry.ambiguous = true
 		a.entries[key] = entry
-		a.stats.Ambiguous++
+		a.incrementCounter(&a.stats.Ambiguous)
 		return Association{Status: AssociationAmbiguous, RequestSeen: true}
 	}
 	// An out-of-order request cannot revive evicted or expired state, even
 	// when its timestamp is still inside the configured timeout window.
 	if clock.captureReady && at.Before(clock.watermark) {
-		a.stats.Late++
+		a.incrementCounter(&a.stats.Late)
 		return Association{Status: AssociationExpired}
 	}
 	if a.cfg.MaxBytes < AssociationEntryBytes {
-		a.stats.CapacitySuppressed++
+		a.incrementCounter(&a.stats.CapacitySuppressed)
 		return Association{Status: AssociationCapacitySuppressed}
 	}
 	for len(a.entries) >= a.cfg.MaxEntries || int64(len(a.entries)+1)*AssociationEntryBytes > a.cfg.MaxBytes {
@@ -287,6 +313,6 @@ func (a *Associator) evict() {
 	}
 	if have {
 		delete(a.entries, oldest)
-		a.stats.Evicted++
+		a.incrementCounter(&a.stats.Evicted)
 	}
 }

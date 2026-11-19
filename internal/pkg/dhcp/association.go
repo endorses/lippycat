@@ -1,6 +1,7 @@
 package dhcp
 
 import (
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/clockdomain"
+	"github.com/endorses/lippycat/internal/pkg/counterutil"
 )
 
 type AssociationStatus string
@@ -55,6 +57,12 @@ func (c Config) Validate() error {
 const EntryBytes = 512
 
 type Stats struct {
+	// CounterEpoch identifies this tracker's diagnostic lifetime, including resets.
+	// It is independent of association identity and capture authority.
+	CounterEpoch string
+	// CountersSaturated qualifies cumulative counts as lower bounds after overflow.
+	// Entries and Bytes remain exact resource gauges.
+	CountersSaturated                               bool
 	Entries, Bytes                                  int
 	Expired, Evicted, CapacitySuppressed, Ambiguous uint64
 }
@@ -85,20 +93,40 @@ type trackerClock struct {
 // capture authority, producer epoch and input identity. Capture-time watermarks
 // only advance. Reset must accompany producer-session/EOF/close boundaries.
 type Tracker struct {
-	mu       sync.Mutex
-	config   Config
-	entries  map[key]entry
-	clocks   [clockdomain.Count]trackerClock
-	recency  uint64
-	sequence uint64
-	stats    Stats
+	mu                       sync.Mutex
+	config                   Config
+	entries                  map[key]entry
+	clocks                   [clockdomain.Count]trackerClock
+	recency                  uint64
+	sequence                 uint64
+	stats                    Stats
+	observeCountersSaturated func()
 }
 
 func NewTracker(c Config) (*Tracker, error) {
+	return NewTrackerWithCounterObserver(c, nil)
+}
+
+// NewTrackerWithCounterObserver reports the first cumulative counter overflow.
+// observe is immutable and runs under the tracker mutex; it must be nonblocking
+// and must not reenter the tracker. It does not participate in association policy.
+func NewTrackerWithCounterObserver(c Config, observe func()) (*Tracker, error) {
 	if err := c.Validate(); err != nil {
 		return nil, err
 	}
-	return &Tracker{config: c, entries: make(map[key]entry)}, nil
+	return &Tracker{config: c, entries: make(map[key]entry), stats: Stats{CounterEpoch: rand.Text()}, observeCountersSaturated: observe}, nil
+}
+
+// addCounter requires t.mu and never applies to association or resource state.
+func (t *Tracker) addCounter(value *uint64, delta uint64) {
+	next, overflow := counterutil.Sum(*value, delta)
+	*value = next
+	if overflow && !t.stats.CountersSaturated {
+		t.stats.CountersSaturated = true
+		if t.observeCountersSaturated != nil {
+			t.observeCountersSaturated()
+		}
+	}
 }
 
 func (t *Tracker) Reset() {
@@ -220,7 +248,7 @@ func (t *Tracker) ObserveDomain(domain clockdomain.Domain, scope string, at time
 			return Association{Status: AssociationExpired}
 		}
 		if t.config.MaxBytes < EntryBytes {
-			t.stats.CapacitySuppressed++
+			t.addCounter(&t.stats.CapacitySuppressed, 1)
 			return Association{Status: AssociationCapacitySuppressed}
 		}
 		for len(t.entries) >= t.config.MaxEntries || t.stats.Bytes > t.config.MaxBytes-EntryBytes {
@@ -276,7 +304,7 @@ func (t *Tracker) ObserveDomain(domain clockdomain.Domain, scope string, at time
 		return Association{Status: AssociationMissing}
 	}
 	if count > 1 {
-		t.stats.Ambiguous++
+		t.addCounter(&t.stats.Ambiguous, 1)
 		return Association{Status: AssociationAmbiguous}
 	}
 	return association(AssociationUnique, matched, m.ServerIdentifier)
@@ -304,7 +332,7 @@ func (t *Tracker) expire(domain clockdomain.Domain) {
 			delete(t.entries, k)
 			t.stats.Entries--
 			t.stats.Bytes -= EntryBytes
-			t.stats.Expired++
+			t.addCounter(&t.stats.Expired, 1)
 		}
 	}
 }
@@ -332,6 +360,6 @@ func (t *Tracker) evict() {
 		delete(t.entries, oldest.key)
 		t.stats.Entries--
 		t.stats.Bytes -= EntryBytes
-		t.stats.Evicted++
+		t.addCounter(&t.stats.Evicted, 1)
 	}
 }

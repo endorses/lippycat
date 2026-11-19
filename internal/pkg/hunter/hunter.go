@@ -1214,7 +1214,7 @@ func (h *Hunter) newEventPipeline(spool *eventspool.Spool, producer *events.Prod
 	if err = dispatcher.Register(sink); err != nil {
 		return nil, nil, nil, err
 	}
-	runtimeConfig := eventanalysis.Config{OnCountersSaturated: h.statsCollector.MarkCountersSaturated, OnRetentionCountersSaturated: h.statsCollector.MarkCountersSaturated, Policy: h.config.EventAnalysis, DetectorNodeID: h.config.HunterID, AnalysisEpoch: producer.SessionID(), Dispatcher: dispatcher, LiveExpiry: !h.IsOfflineCapture(), IncludeHTTPHeaders: viper.GetBool("logs.include_http_headers")}
+	runtimeConfig := eventanalysis.Config{OnCountersSaturated: h.statsCollector.MarkCountersSaturated, OnRetentionCountersSaturated: h.statsCollector.MarkCountersSaturated, OnAssociationCountersSaturated: h.statsCollector.MarkCountersSaturated, Policy: h.config.EventAnalysis, DetectorNodeID: h.config.HunterID, AnalysisEpoch: producer.SessionID(), Dispatcher: dispatcher, LiveExpiry: !h.IsOfflineCapture(), IncludeHTTPHeaders: viper.GetBool("logs.include_http_headers")}
 	if h.config.HTTPEvents != nil {
 		runtimeConfig.HTTP = h.config.HTTPEvents.parserConfig(h.httpEventSelector)
 		runtimeConfig.MaxReassemblyStreams = h.config.HTTPEvents.MaxSessions

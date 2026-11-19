@@ -37,3 +37,22 @@ func (r *Runtime) notifyRetentionCountersSaturatedLocked() {
 		}
 	}
 }
+
+// recordAssociationCountersSaturatedLocked is the private DHCP/NTP observer.
+// Runtime.mu is already held by every runtime-owned tracker mutation. Nested
+// tracker locks may still be held, so this records scalar state only.
+func (r *Runtime) recordAssociationCountersSaturatedLocked() {
+	r.stats.AssociationCountersSaturated = true
+}
+
+// notifyCounterObserversLocked runs at mutating public entry exits, after all
+// nested owner locks unwind. Reading diagnostics never invokes an observer.
+func (r *Runtime) notifyCounterObserversLocked() {
+	r.notifyRetentionCountersSaturatedLocked()
+	if r.stats.AssociationCountersSaturated && !r.associationSaturationNotified {
+		r.associationSaturationNotified = true
+		if r.cfg.OnAssociationCountersSaturated != nil {
+			r.cfg.OnAssociationCountersSaturated()
+		}
+	}
+}

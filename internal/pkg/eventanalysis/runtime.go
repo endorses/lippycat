@@ -65,6 +65,11 @@ type Config struct {
 	// ledger locks have been released; it must not block or re-enter the runtime.
 	// Snapshots, Reset and exact maxima do not independently trigger it.
 	OnRetentionCountersSaturated func()
+	// OnAssociationCountersSaturated observes the first DHCP/NTP diagnostic
+	// overflow in this runtime. It runs under Runtime.mu after nested tracker
+	// locks unwind; it must not block or re-enter the runtime. Snapshots never
+	// notify. Replacing an association tracker does not clear this observation.
+	OnAssociationCountersSaturated func()
 	// Policy is an owned snapshot; nil selects finite defaults.
 	Policy *eventconfig.Config
 	// AnalysisEpoch is the producer session identity when available.
@@ -115,7 +120,11 @@ type Stats struct {
 	OwnedCountersSaturated bool
 	// RetentionCountersSaturated is sticky across this runtime's retention
 	// ledgers. It excludes direct runtime counters and imported trackers/gauges.
-	RetentionCountersSaturated                             bool
+	RetentionCountersSaturated bool
+	// AssociationCountersSaturated covers DHCP/NTP cumulative diagnostics only.
+	// Their own epochs identify tracker replacement; gauges and association IDs
+	// remain independent of diagnostic saturation.
+	AssociationCountersSaturated                           bool
 	ReassemblyRetention                                    AnalysisRetentionStats
 	HTTPRetention                                          HTTPRetentionStats
 	DNSRetention                                           DNSRetentionStats
@@ -152,11 +161,12 @@ type runtimeClock struct {
 }
 
 type Runtime struct {
-	activeObservationOutcome    *ObservationOutcome
-	retentionSaturationNotified bool
-	preparedReplayOwner         preparedReplayOwner
-	preparedReplayFinished      bool
-	nativeReplaySeen            bool
+	activeObservationOutcome      *ObservationOutcome
+	retentionSaturationNotified   bool
+	associationSaturationNotified bool
+	preparedReplayOwner           preparedReplayOwner
+	preparedReplayFinished        bool
+	nativeReplaySeen              bool
 	runtimeClock
 	clocks               [clockdomain.Count]runtimeClock
 	domain               clockdomain.Domain
@@ -344,11 +354,11 @@ func (r *Runtime) stopLiveExpiry() {
 
 func (r *Runtime) resetState() error {
 	var err error
-	r.dhcp, err = dhcp.NewTracker(r.cfg.Policy.DHCP)
+	r.dhcp, err = dhcp.NewTrackerWithCounterObserver(r.cfg.Policy.DHCP, r.recordAssociationCountersSaturatedLocked)
 	if err != nil {
 		return fmt.Errorf("initialize DHCP association: %w", err)
 	}
-	r.ntp, err = ntp.NewAssociator(r.cfg.Policy.NTP)
+	r.ntp, err = ntp.NewAssociatorWithCounterObserver(r.cfg.Policy.NTP, r.recordAssociationCountersSaturatedLocked)
 	if err != nil {
 		return fmt.Errorf("initialize NTP association: %w", err)
 	}
@@ -408,7 +418,7 @@ func (r *Runtime) ObserveCapturedAccepted(source Source, packets []*data.Capture
 func (r *Runtime) observeCapturedBatch(source Source, packets []*data.CapturedPacket, collect bool) ([]bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	defer r.notifyRetentionCountersSaturatedLocked()
+	defer r.notifyCounterObserversLocked()
 	restore := r.selectDomain(clockdomain.Live)
 	defer restore()
 	if r.closed {
@@ -472,7 +482,7 @@ type ObservationOutcome struct {
 func (r *Runtime) ObservePacketWithOutcome(source Source, info capture.PacketInfo) (outcome ObservationOutcome, err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	defer r.notifyRetentionCountersSaturatedLocked()
+	defer r.notifyCounterObserversLocked()
 	previous := r.activeObservationOutcome
 	r.activeObservationOutcome = &outcome
 	defer func() { r.activeObservationOutcome = previous }()
@@ -1140,7 +1150,7 @@ func (r *Runtime) resetSelectedClock() {
 func (r *Runtime) expireIdle(now time.Time) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	defer r.notifyRetentionCountersSaturatedLocked()
+	defer r.notifyCounterObserversLocked()
 	if r.closed {
 		return
 	}
@@ -1206,7 +1216,7 @@ func (r *Runtime) ExpireDomain(now time.Time, domain clockdomain.Domain) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	defer r.notifyRetentionCountersSaturatedLocked()
+	defer r.notifyCounterObserversLocked()
 	// Unscoped native progress cannot advance an explicitly owned prepared timeline.
 	if domain == clockdomain.Replay && r.admitNativeReplay() != nil {
 		return
@@ -1223,7 +1233,7 @@ func (r *Runtime) ExpireDomain(now time.Time, domain clockdomain.Domain) {
 func (r *Runtime) EOF() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	defer r.notifyRetentionCountersSaturatedLocked()
+	defer r.notifyCounterObserversLocked()
 	if r.closed {
 		return
 	}
@@ -1242,7 +1252,7 @@ func (r *Runtime) EOF() {
 func (r *Runtime) Reset() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	defer r.notifyRetentionCountersSaturatedLocked()
+	defer r.notifyCounterObserversLocked()
 	if r.preparedReplayOwner != (preparedReplayOwner{}) {
 		return fmt.Errorf("prepared replay ownership requires runtime close before reset")
 	}
@@ -1261,7 +1271,7 @@ func (r *Runtime) Close() {
 	r.stopLiveExpiry()
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	defer r.notifyRetentionCountersSaturatedLocked()
+	defer r.notifyCounterObserversLocked()
 	if r.closed {
 		return
 	}

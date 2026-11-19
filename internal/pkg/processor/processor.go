@@ -1258,7 +1258,7 @@ func (p *Processor) SynthesizeVirtualHunter() *management.ConnectedHunter {
 	if p.eventDispatcher != nil {
 		eventDispatcherStats = p.eventDispatcher.Stats()
 	}
-	if eventDispatcherStats.CountersSaturated || eventRuntimeStats.OwnedCountersSaturated || eventRuntimeStats.RetentionCountersSaturated || p.eventAnalysisCountersSaturated.Load() {
+	if eventDispatcherStats.CountersSaturated || eventRuntimeStats.OwnedCountersSaturated || eventRuntimeStats.RetentionCountersSaturated || eventRuntimeStats.AssociationCountersSaturated || p.eventAnalysisCountersSaturated.Load() {
 		localSource.MarkCountersSaturated()
 		stats.CountersSaturated = true
 	}

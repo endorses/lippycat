@@ -1188,6 +1188,7 @@ legacy-counter, shutdown and tap qualifications remain separate open tasks.
 - [x] Saturate direct analysis-runtime and runtime-owned SSH cumulative counters with a distinct diagnostic epoch and sticky parent overflow observation; preserve gauges, authority generations, resource refusal behavior and separately scoped tracker counters.
 - [x] Report actual per-observation retention refusals independently of saturated ledger diagnostics; preserve DNS malformed/refusal classification, budget enforcement, exact gauges and releases, and parent overflow visibility.
 - [x] Make duplicate-detector snapshots observational, saturate cumulative decisions within a separate diagnostic epoch, and expose compatible status metadata without changing claim decisions or resource bounds.
+- [x] Saturate DHCP/NTP association diagnostic counters within per-owner epochs, preserve exact gauges and association decisions, and retain overflow in runtime/source parents across tracker and runtime replacement without mutating policy or status-read behavior.
 - [x] Preserve the hunter's first terminal setup, producer or storage cause through cancellation and owner cleanup; keep ordinary cancellation and committed retention-policy losses nonfatal, and give latched faults precedence over healthy transport and graceful stopping.
 - [x] Propagate checked post-readiness capture faults before cleanup, join readers and cancellation watchers, preserve the first cause in hunter and tap, and fence stale capture generations while retaining benign offline EOF and deliberate cancellation.
 - [x] Implement fault-aware health for connecting, negotiating, ready, retry/cooldown, stopping and terminal failure. A successful heartbeat cannot erase capture/auth/authority/durability failure.
@@ -12610,3 +12611,40 @@ documentation and the affected English, German and Catalan manual content are
 updated. Manual checks and all editions build; all 6,521 current messages are
 translated in each catalog. Broader imported-tracker, stage accounting, metric
 snapshot and aggregate qualification rows remain open.
+
+
+### DHCP/NTP association diagnostic lifetimes
+
+DHCP's four and NTP's six cumulative association diagnostic counts now saturate
+with separate per-tracker epochs and sticky overflow markers. Reaching an exact
+maximum alone does not assert overflow. Entry/byte gauges, recency, exchange
+sequence, association IDs, ambiguity, ordering, expiry and eviction decisions
+retain their existing semantics. Reset and ResetDomain clear the appropriate
+state while preserving that tracker's epoch and cumulative diagnostics. Runtime
+Reset creates new tracker owners and new diagnostic epochs; their counts must
+not be compared across that replacement.
+
+Immutable constructor observers report each child's first overflow under its
+existing mutex and only record runtime scalar state under the already-held
+runtime lock. Public parent notification occurs once after nested locks unwind.
+The runtime's separate AssociationCountersSaturated marker survives tracker
+replacement; hunter and processor source parents retain the observation across
+runtime replacement. Reading Stats never expires state, clears markers or
+invokes observers. Overflow does not manufacture analysis loss or dropped
+packets. Observer wiring remains outside serializable policy and fingerprints.
+
+Actual association operations exercise all ten cumulative fields at exact-max
+and overflow boundaries, including NTP's distinct missing/late branches. Tests
+preserve association outcomes, gauge limits, recency, detached/concurrent
+snapshots and domain/reset lifetimes. NTP's full race suite and focused runtime
+lifecycle/native projection regressions pass three repetitions. Final affected
+DHCP, NTP, eventanalysis, hunter and processor ordinary/LI race suites pass.
+Independent review found no defect. Required make test, supported non-CUDA
+role/LI compilation and vet, and verify-no-li pass using a current-HEAD source
+overlay excluding unrelated API and unfinished destination/recovery drafts.
+Counter documentation and the affected English/German/Catalan manual content
+are updated; manual checks and all editions build with all 6,522 current messages
+translated in each catalog. CUDA checks remain unrun without its toolchain.
+No schema, signing-input, durable-format, dependency, setting or default change
+is included. Other imported trackers, scoring evidence, stage accounting and
+common snapshot qualification remain open.

@@ -54,8 +54,8 @@ diagnostic epoch and its direct cumulative counters. `OwnedCountersSaturated`
 covers direct observation, emission/refusal, reconstruction, TLS, DNS notice and
 runtime-owned SSH cumulative fields. It excludes resource gauges and separately
 owned retention budgets, DHCP/NTP, inventory and DNS trackers. Retention
-ledger behavior is described below; imported trackers retain their existing
-reset, arithmetic and unit contracts. The one-time
+ledger and DHCP/NTP diagnostic behavior is described below; inventory and DNS
+trackers retain their existing reset, arithmetic and unit contracts. The one-time
 `OnCountersSaturated` callback runs under the runtime lock after its marker is
 set; observers must be nonblocking and must not re-enter the runtime. Hunter and
 processor observers only set atomic parent markers. Overflow in an observation
@@ -72,6 +72,24 @@ including multiple independent attempts for one input. Hunter analysis accountin
 and DNS malformed-versus-resource classification use explicit outcomes instead
 of differences between cumulative diagnostics. Count saturation never admits
 bytes, revives a parser, releases reservations or fabricates packet loss.
+
+DHCP and NTP association diagnostics have separate tracker `CounterEpoch` values
+and sticky `CountersSaturated` markers. DHCP's expired, evicted, ambiguous and
+capacity-suppressed counts and NTP's additional missing/late counts saturate.
+These counts describe association outcomes or removed entries, not missing
+packets. Entry/byte gauges, recency, request identity, ambiguity and eviction
+choices retain exact existing semantics. Tracker Reset/ResetDomain preserve
+cumulative diagnostics and their epoch while clearing the appropriate state;
+a new tracker has a new epoch. Runtime Reset replaces these tracker owners, so
+compare their counts only within the reported tracker epoch.
+
+The runtime's `AssociationCountersSaturated` marker retains an observed DHCP/NTP
+overflow across tracker replacement. Constructor-only observers record scalar
+state under the tracker and already-held runtime locks; public parent observers
+run once after nested locks unwind. No callback enters serializable policy or
+its fingerprint. Stats remains observational, and parent saturation does not add
+analysis loss or packet drops. Inventory, DNS scoring evidence and other imported
+populations remain outside this completed diagnostic scope.
 
 The processor's duplicate-evidence detector also owns independent diagnostic
 counters. Its nonzero numeric `counter_epoch`, optional `counters_saturated` and

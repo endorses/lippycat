@@ -41929,6 +41929,22 @@ msgstr ""
 "la saturació i suprimeixen l’heurística de taxa de pèrdua; l’activitat del "
 "node reinicia la comparació quan canvia l’època."
 
+#: src/part4-administration/operations.md:211
+msgid ""
+"When local analysis is active, the source saturation marker also retains "
+"overflow observed in direct analysis, retention-refusal and DHCP/NTP "
+"diagnostic counters. Association diagnostics count outcomes and removed "
+"entries rather than lost packets; their overflow does not add analysis "
+"losses or packet drops. Reading status never clears the marker or expires "
+"association state."
+msgstr ""
+"Quan l’anàlisi local és activa, la marca de saturació de la font també "
+"conserva els desbordaments observats en els comptadors d’anàlisi directa, de "
+"rebuig de reserves i de diagnòstic DHCP/NTP. Els diagnòstics d’associació "
+"compten resultats i entrades eliminades en lloc de paquets perduts; el seu "
+"desbordament no afegeix pèrdues d’anàlisi ni de paquets. Llegir l’estat no "
+"esborra la marca ni fa caducar l’estat d’associació."
+
 #: src/part3-distributed/hunt.md
 msgid ""
 "VoIP capture controls resolve explicit flags, then exact environment "

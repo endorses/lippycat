@@ -107,7 +107,7 @@ func (h *Hunter) finishFiniteEventProduction(pass *finiteEventPass) {
 			} else {
 				productionErr = errors.Join(productionErr, dispatcher.Flush(h.ctx))
 			}
-			h.sampleEventQueueLosses(dispatcher)
+			h.sampleEventQueueLossesIfCurrent(dispatcher)
 		}
 		pass.mu.Lock()
 		pass.err = productionErr

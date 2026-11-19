@@ -1184,6 +1184,7 @@ legacy-counter, shutdown and tap qualifications remain separate open tasks.
 - [x] Refresh Linux memory membership and applicable visible v1/v2 ancestor limits each sample; propagate explicit RSS availability and finite/unlimited/unavailable limit state through hunter, tap, processor and TUI status without cached stale values.
 - [ ] Keep reliable progress, attempts/replays, duplicate receipts, retained age/bytes, loss coverage and fault/uncertainty separate; telemetry must never mutate ownership. Handle wall-clock changes and unknown restored age explicitly.
 - [x] Distinguish count-only event loss before identity allocation from exact range coverage afterward; retain terminal pending loss visibility even when no later ordinary event is produced.
+- [x] Saturate dispatcher enqueue, fanout, drop and sink-error counters within their own epoch; preserve identity-stage refusal markers and carry observed overflow through hunter queue-loss sampling and tap native status.
 - [x] Preserve the hunter's first terminal setup, producer or storage cause through cancellation and owner cleanup; keep ordinary cancellation and committed retention-policy losses nonfatal, and give latched faults precedence over healthy transport and graceful stopping.
 - [x] Propagate checked post-readiness capture faults before cleanup, join readers and cancellation watchers, preserve the first cause in hunter and tap, and fence stale capture generations while retaining benign offline EOF and deliberate cancellation.
 - [x] Implement fault-aware health for connecting, negotiating, ready, retry/cooldown, stopping and terminal failure. A successful heartbeat cannot erase capture/auth/authority/durability failure.
@@ -12490,3 +12491,42 @@ an overlay of their committed baseline.
 These five verified tasks bring checklist accounting to 253 checked and 110
 open. The broader shared-pipeline and tap-parity rows remain open for their
 remaining paths and aggregate qualification.
+
+
+### Dispatcher counter saturation and current-owner observation
+
+Every dispatcher cumulative enqueue, sink-fanout, queue-drop, sink-error and
+identity-refusal addition now saturates at the unsigned 64-bit maximum. The
+sticky dispatcher-wide marker is separate from the narrower refusal marker;
+reaching an exactly representable maximum alone does not assert overflow.
+Existing ordinary, atomic-batch and lossless admission, exact drop notifications,
+queue capacity and caller custody semantics are unchanged. Read-only stats do
+not reset counters or consume work.
+
+Hunter queue-loss sampling uses an overflow-safe sum and preserves the run
+collector's cumulative history across dispatcher replacement. Current-owner
+selection and the detached snapshot remain under the event lifecycle lock;
+a delayed finite finalizer cannot rebase the sampler onto a retired dispatcher.
+Tap carries the dispatcher's overflow observation into the native source marker,
+including when the final aggregate itself remains representable. Overflow in
+nonloss populations never manufactures a final event or packet loss.
+
+Actual admission, atomic refusal, input/sink queue pressure, two-sink fanout,
+exact identified notification and eight concurrent sink-error workers exercise
+exact-maximum and overflowing arithmetic. Focused and full events race suites
+pass three repetitions. Final affected ordinary and LI race suites pass for
+events, hunter, hunter statistics and processor. The deterministic A-to-B-to-C
+regression rejects a delayed A finalizer and retains exactly one observation of
+each owner's loss count. Independent review found the stale-owner issue and
+confirmed its repair and lock ordering.
+
+The required full ordinary and dedicated LI tests, supported non-CUDA role/LI
+compilation and vet, and non-LI implementation exclusion pass. These checks use
+an isolated source overlay excluding the unrelated API drafts and the pending,
+unapproved destination/recovery drafts; they qualify this independent telemetry
+increment, not the unfinished destination upgrade. No public schema, signing
+input, storage format, dependency or setting changes. CUDA qualification remains
+unrun without a configured toolchain. Existing manual saturation and stage-unit
+contracts remain applicable; the dedicated counter documentation records this
+owner's completed boundary. Broader lifetime, loss-taxonomy and common-snapshot
+rows remain open.

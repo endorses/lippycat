@@ -69,7 +69,7 @@ func (d *Dispatcher) EnqueueLossless(ctx context.Context, ev Event) bool {
 	}
 	select {
 	case d.queue <- dispatchItem{event: ev, admittedAt: time.Now(), lossless: true}:
-		d.enqueued.Add(1)
+		d.addCounter(&d.enqueued, 1)
 		return true
 	case <-ctx.Done():
 	case <-d.ctx.Done():

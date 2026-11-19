@@ -25,6 +25,22 @@ through the caller's original unassigned input. Exact drop observers receive
 those locally allocated identities. Lossless cancellation follows the same
 distinction.
 
+Dispatcher cumulative counters saturate at the unsigned 64-bit maximum rather
+than wrap. `Stats.CountersSaturated` is sticky for the dispatcher epoch and covers
+enqueue, sink fanout, queue drops, sink errors and refusal observations. The
+separate `RefusalCountersSaturated` marker describes only the two identity-stage
+refusal counters. An exactly representable maximum remains exact until another
+positive addition overflows. Saturation changes neither admission nor delivery,
+and does not suppress exact drop notifications or create a final loss proof.
+Stats reads leave the counters, queue and markers unchanged.
+
+Hunter queue-loss sampling uses a saturating sum of dispatcher and sink drops,
+retains the cumulative collector history when the dispatcher is replaced, and
+carries dispatcher overflow into the collector's existing saturation marker.
+Tap's virtual hunter status likewise retains observed dispatcher saturation in
+the native source marker. These observations preserve existing event-attempt
+and fanout units; they are not additional lost-packet totals.
+
 `eventspool.Spool.LossMetadataSnapshot`,
 `eventforwarding.Sink.LossMetadataSnapshot`, and
 `eventforwarding.Client.LossMetadataSnapshot` read diagnostic metadata only.

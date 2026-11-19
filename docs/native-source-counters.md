@@ -42,10 +42,13 @@ establish a new loss taxonomy or a unique count of missing original records.
 Event analysis, dispatch and upstream routing have independently owned counters.
 Their lifetime and internal arithmetic are not made source-owned by the virtual
 hunter projection; recreating an analysis runtime can still change those derived
-stage views. This increment protects their final addition, not every upstream
-counter update or a common transaction across those owners. Media attribution,
-TCP recovery, detector and independent raw-delivery counters also retain their
-separate scopes. Resource and queue gauges do not acquire cumulative semantics.
+stage views. Dispatcher counters additionally saturate within their own epoch;
+the virtual projection carries that sticky marker into the native source even
+when the final loss sum itself does not overflow. This does not qualify every
+analysis or upstream counter update or create a common transaction across those
+owners. Media attribution, TCP recovery, detector and independent raw-delivery
+counters also retain their separate scopes. Resource and queue gauges do not
+acquire cumulative semantics.
 
 `GRPCSource` receipt statistics and foreign batch owners receive no invented
 source epoch or known-false saturation value. Existing incoming batch metadata

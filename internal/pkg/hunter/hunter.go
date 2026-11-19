@@ -761,12 +761,7 @@ func (h *Hunter) Start(ctx context.Context) (runErr error) {
 			case <-ticker.C:
 				h.statsCollector.SetSystemMetrics(metricsCollector.Get())
 				h.updateCaptureLossStats(&lastCaptureLosses)
-				h.eventMu.RLock()
-				dispatcher := h.eventDispatcher
-				h.eventMu.RUnlock()
-				if dispatcher != nil {
-					h.sampleEventQueueLosses(dispatcher)
-				}
+				h.sampleEventQueueLosses()
 			}
 		}
 	}()
@@ -1115,24 +1110,6 @@ func (h *Hunter) joinCaptureAndSampleLosses(previous *captureLossSample) {
 	h.updateCaptureLossStats(previous)
 }
 
-func (h *Hunter) sampleEventQueueLosses(dispatcher *events.Dispatcher) {
-	if dispatcher == nil {
-		return
-	}
-	h.eventLossMu.Lock()
-	defer h.eventLossMu.Unlock()
-	if dispatcher != h.eventLossSource {
-		h.eventLossSource = dispatcher
-		h.eventLossCount = 0
-	}
-	stats := dispatcher.Stats()
-	current := stats.Dropped + stats.SinkDropped
-	if current > h.eventLossCount {
-		h.statsCollector.IncrementQueueLoss(current - h.eventLossCount)
-	}
-	h.eventLossCount = current
-}
-
 func (h *Hunter) initializeEventForwarding() error {
 	h.eventMu.Lock()
 	defer h.eventMu.Unlock()
@@ -1456,7 +1433,7 @@ func (h *Hunter) ApplyPolicyChangeWithHistoricalReplay(apply func() error, start
 		h.failPolicyBoundary(failure)
 		return failure
 	}
-	h.sampleEventQueueLosses(h.eventDispatcher)
+	h.sampleEventQueueLossesLocked(h.eventDispatcher)
 	if startReplay != nil && h.eventSpool.HasPending() {
 		if err := startReplay(); err != nil {
 			failure := fmt.Errorf("start fenced historical event replay: %w", err)

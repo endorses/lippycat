@@ -1257,6 +1257,10 @@ func (p *Processor) SynthesizeVirtualHunter() *management.ConnectedHunter {
 	if p.eventDispatcher != nil {
 		eventDispatcherStats = p.eventDispatcher.Stats()
 	}
+	if eventDispatcherStats.CountersSaturated {
+		localSource.MarkCountersSaturated()
+		stats.CountersSaturated = true
+	}
 	var upstreamLosses upstream.LossSnapshot
 	if p.upstreamEventRouter != nil {
 		upstreamLosses = p.upstreamEventRouter.Losses()

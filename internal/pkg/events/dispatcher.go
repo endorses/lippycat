@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/endorses/lippycat/internal/pkg/counterutil"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 )
 
@@ -104,6 +105,9 @@ type Stats struct {
 	// CounterEpoch changes with dispatcher replacement; never delta across epochs.
 	CounterEpoch                                           string
 	Enqueued, Dispatched, Dropped, SinkDropped, SinkErrors uint64
+	// CountersSaturated is sticky for this dispatcher lifetime. A true value
+	// qualifies cumulative counts as lower bounds, independently of queue gauges.
+	CountersSaturated bool
 	// Refusal/drop observations retain allocation stage. They include retryable
 	// lossless refusal and sink fanout, so are not unique or final loss totals.
 	UnassignedRefusals, AssignedRefusals uint64
@@ -144,6 +148,7 @@ type Dispatcher struct {
 	enqueued, dispatched, dropped, sinkDropped, sinkErrors atomic.Uint64
 	unassignedDropped, assignedDropped                     atomic.Uint64
 	lossCountersSaturated                                  atomic.Bool
+	countersSaturated                                      atomic.Bool
 	terminal                                               atomic.Bool
 }
 
@@ -258,17 +263,17 @@ func (d *Dispatcher) Enqueue(ev Event) bool {
 	observers := d.lockDropObservers(ev)
 	defer unlockDropObservers(observers)
 	if d.terminal.Load() {
-		d.dropped.Add(1)
+		d.addCounter(&d.dropped, 1)
 		d.recordLossIdentity(ev)
 		notifyDropObserversLocked(observers, ev, item.admittedAt)
 		return false
 	}
 	select {
 	case d.queue <- item:
-		d.enqueued.Add(1)
+		d.addCounter(&d.enqueued, 1)
 		return true
 	default:
-		d.dropped.Add(1)
+		d.addCounter(&d.dropped, 1)
 		d.recordLossIdentity(ev)
 		notifyDropObserversLocked(observers, ev, item.admittedAt)
 		return false
@@ -333,7 +338,7 @@ func (d *Dispatcher) EnqueueBatch(input []Event) bool {
 	for _, event := range events {
 		d.queue <- dispatchItem{event: event, admittedAt: now}
 	}
-	d.enqueued.Add(uint64(len(events)))
+	d.addCounter(&d.enqueued, uint64(len(events)))
 	return true
 }
 
@@ -349,7 +354,7 @@ func (d *Dispatcher) recordRefusal(event Event, notifyExact bool) {
 	if isNilEvent(event) {
 		return
 	}
-	d.dropped.Add(1)
+	d.addCounter(&d.dropped, 1)
 	d.recordLossIdentity(event)
 	if !notifyExact || !hasDeliveryIdentity(event.Envelope()) {
 		return
@@ -367,16 +372,14 @@ func (d *Dispatcher) recordLossIdentity(event Event) {
 	if hasDeliveryIdentity(event.Envelope()) {
 		counter = &d.assignedDropped
 	}
-	for {
-		previous := counter.Load()
-		if previous == ^uint64(0) {
-			d.lossCountersSaturated.Store(true)
-			return
-		}
-		if counter.CompareAndSwap(previous, previous+1) {
-			return
-		}
-	}
+	counterutil.AddWithMarker(counter, 1, func() {
+		d.countersSaturated.Store(true)
+		d.lossCountersSaturated.Store(true)
+	})
+}
+
+func (d *Dispatcher) addCounter(counter *atomic.Uint64, delta uint64) {
+	counterutil.Add(counter, delta, &d.countersSaturated)
 }
 
 // notifyDropObservers lets best-effort transports report an explicit gap for
@@ -446,7 +449,7 @@ func (d *Dispatcher) runDispatcher() {
 					// Accepted offline work is drained even after admission is
 					// canceled. Backpressure bounds both dispatcher and sink queues.
 					reg.queue <- sinkItem{event: ev, admittedAt: item.admittedAt}
-					d.dispatched.Add(1)
+					d.addCounter(&d.dispatched, 1)
 					continue
 				}
 				observer, observesDrops := reg.sink.(dropObserver)
@@ -455,9 +458,9 @@ func (d *Dispatcher) runDispatcher() {
 				}
 				select {
 				case reg.queue <- sinkItem{event: ev, admittedAt: item.admittedAt}:
-					d.dispatched.Add(1)
+					d.addCounter(&d.dispatched, 1)
 				default:
-					d.sinkDropped.Add(1)
+					d.addCounter(&d.sinkDropped, 1)
 					d.recordLossIdentity(ev)
 					if observesDrops {
 						observer.HandleDroppedEventLocked(ev, item.admittedAt)
@@ -507,7 +510,7 @@ func (d *Dispatcher) runSink(reg *registration) {
 			// Publish the admission boundary before reporting the failure. A
 			// logger may block, and observers of SinkErrors must already see
 			// terminal failures reject new work.
-			d.sinkErrors.Add(1)
+			d.addCounter(&d.sinkErrors, 1)
 			d.cfg.Logger.Error("normalized event sink failed", "kind", item.event.Kind(), "error", err)
 		}
 	}
@@ -611,7 +614,7 @@ func (d *Dispatcher) QueueMetrics() []QueueMetric {
 	return metrics
 }
 func (d *Dispatcher) Stats() Stats {
-	return Stats{CounterEpoch: d.counterEpoch, Enqueued: d.enqueued.Load(), Dispatched: d.dispatched.Load(), Dropped: d.dropped.Load(), SinkDropped: d.sinkDropped.Load(), SinkErrors: d.sinkErrors.Load(), UnassignedRefusals: d.unassignedDropped.Load(), AssignedRefusals: d.assignedDropped.Load(), RefusalCountersSaturated: d.lossCountersSaturated.Load()}
+	return Stats{CounterEpoch: d.counterEpoch, Enqueued: d.enqueued.Load(), Dispatched: d.dispatched.Load(), Dropped: d.dropped.Load(), SinkDropped: d.sinkDropped.Load(), SinkErrors: d.sinkErrors.Load(), UnassignedRefusals: d.unassignedDropped.Load(), AssignedRefusals: d.assignedDropped.Load(), RefusalCountersSaturated: d.lossCountersSaturated.Load(), CountersSaturated: d.countersSaturated.Load()}
 }
 
 func waitGroup(ctx context.Context, wg *sync.WaitGroup) error {

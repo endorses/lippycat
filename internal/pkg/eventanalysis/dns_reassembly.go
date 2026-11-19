@@ -38,22 +38,31 @@ func (r *Runtime) rawDNSMessage(packet gopacket.Packet, hint string) *completedD
 	if info := packet.Metadata().CaptureInfo; info.CaptureLength < info.Length {
 		return nil
 	}
-	return r.completeDNSMessage(udp.Payload)
+	message, _ := r.completeDNSMessage(udp.Payload)
+	return message
 }
 
-func (r *Runtime) completeDNSMessage(payload []byte) *completedDNSMessage {
+type dnsCompletionOutcome uint8
+
+const (
+	dnsMalformed dnsCompletionOutcome = iota
+	dnsComplete
+	dnsRetentionRefused
+)
+
+func (r *Runtime) completeDNSMessage(payload []byte) (*completedDNSMessage, dnsCompletionOutcome) {
 	if len(payload) < minDNSMessageBytes || !validateDNSWire(payload) {
-		return nil
+		return nil, dnsMalformed
 	}
 	reservation := uint64(0)
 	if r.dnsRetention != nil {
 		var err error
 		reservation, err = DNSDecodingReservation(payload)
 		if err != nil {
-			return nil
+			return nil, dnsMalformed
 		}
 		if !r.dnsRetention.reserve(reservation, "decode") {
-			return nil
+			return nil, dnsRetentionRefused
 		}
 	}
 	retained := false
@@ -71,7 +80,7 @@ func (r *Runtime) completeDNSMessage(payload []byte) *completedDNSMessage {
 	// Calling DNS.DecodeFromBytes directly bypasses that protection.
 	decoded := gopacket.NewPacket(payload, layers.LayerTypeDNS, gopacket.NoCopy)
 	if decoded.ErrorLayer() != nil || decoded.Layer(layers.LayerTypeDNS) == nil {
-		return nil
+		return nil, dnsMalformed
 	}
 	// Project the validated decode once. Recovery parsing cannot establish exact
 	// answer offsets after multiple questions or shared compression targets.
@@ -82,12 +91,12 @@ func (r *Runtime) completeDNSMessage(payload []byte) *completedDNSMessage {
 		var valid bool
 		message.question, message.questionCount, valid = dnsparser.QuestionIdentity(payload)
 		if !valid {
-			return nil
+			return nil, dnsMalformed
 		}
 	}
 	if r.cfg.DNS == nil {
 		retained = true
-		return message
+		return message, dnsComplete
 	}
 	domains := make([]string, 0, len(wire.Questions)+2*len(wire.Answers))
 	add := func(name []byte) {
@@ -106,7 +115,7 @@ func (r *Runtime) completeDNSMessage(payload []byte) *completedDNSMessage {
 	}
 	message.domains = domains
 	retained = true
-	return message
+	return message, dnsComplete
 }
 
 func (s *applicationStream) isDNSStream(hint string) bool {
@@ -131,15 +140,14 @@ func (s *applicationStream) parseDNS() {
 		if len(s.buffer) < end {
 			return
 		}
-		beforeRefused := s.runtime.DNSRetentionStats().DecodeRejected
-		message := s.runtime.completeDNSMessage(s.buffer[2:end])
+		message, outcome := s.runtime.completeDNSMessage(s.buffer[2:end])
 		mark := s.contextThrough(end)
 		if message == nil {
 			s.taintDNSPayload(mark, s.buffer[2:end])
 		}
 		s.consume(end)
 		if message == nil {
-			if s.runtime.DNSRetentionStats().DecodeRejected == beforeRefused {
+			if outcome == dnsMalformed {
 				s.runtime.addOwnedCounter(&s.runtime.stats.Invalid, 1)
 			}
 			s.partial = true

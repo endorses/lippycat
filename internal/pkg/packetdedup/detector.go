@@ -8,12 +8,16 @@ package packetdedup
 import (
 	"bytes"
 	"container/list"
+	"crypto/rand"
 	"crypto/sha256"
+	"encoding/binary"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/endorses/lippycat/internal/pkg/counterutil"
 	"github.com/google/gopacket/layers"
 )
 
@@ -76,6 +80,13 @@ func (decision Decision) String() string {
 // Stats counts raw attempts independently of eventual accepted claims. A caller
 // retries Begin after InFlight, so attempts need not equal input packet count.
 type Stats struct {
+	// CounterEpoch identifies this detector lifetime, independently of its volatile cache.
+	// Cumulative deltas are meaningful only within one epoch. This nonzero random
+	// diagnostic value is not an authorization identity.
+	CounterEpoch uint64
+	// CountersSaturated is sticky when any cumulative count exceeds uint64.
+	// Gauges retain their exact charged values and never participate in this marker.
+	CountersSaturated                                        bool
 	Attempts, Claims, Commits, Duplicates, InFlight, Repeats uint64
 	Unsupported, Ambiguous, Capacity, OutsideWindow          uint64
 	Aborts, Expired, ExpiredPending                          uint64
@@ -115,7 +126,15 @@ func New(config Config) (*Detector, error) {
 	if config.Clock == nil {
 		config.Clock = time.Now
 	}
-	return &Detector{config: config, entries: make(map[cacheKey]*entry)}, nil
+	var seed [8]byte
+	if _, err := rand.Read(seed[:]); err != nil {
+		return nil, fmt.Errorf("create packet duplicate diagnostic counter epoch: %w", err)
+	}
+	epoch := binary.BigEndian.Uint64(seed[:])
+	if epoch == 0 {
+		epoch = 1
+	}
+	return &Detector{config: config, entries: make(map[cacheKey]*entry), stats: Stats{CounterEpoch: epoch}}, nil
 }
 
 const entryOverhead int64 = 384
@@ -127,65 +146,65 @@ const sourceOverhead int64 = 64
 func (d *Detector) Begin(observation Observation) (Decision, *Claim) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.stats.Attempts++
+	d.addCounter(&d.stats.Attempts, 1)
 	now := d.config.Clock()
 	d.expire(now)
 	if observation.Consumer == "" || observation.Domain == "" || observation.Flow == "" || observation.Source == "" || observation.CapturedAt.IsZero() || observation.CapturedAt.After(now.Add(d.config.Window)) {
-		d.stats.Ambiguous++
+		d.addCounter(&d.stats.Ambiguous, 1)
 		return RetainAmbiguous, nil
 	}
 	if now.Sub(observation.CapturedAt) >= d.config.Window {
-		d.stats.OutsideWindow++
+		d.addCounter(&d.stats.OutsideWindow, 1)
 		return RetainOutsideWindow, nil
 	}
 	identityBytes := int64(len(observation.Consumer)) + int64(len(observation.Domain)) + int64(len(observation.Flow)) + int64(len(observation.Source))
 	if identityBytes > d.config.MaxBytes || int64(len(observation.Packet)) > d.config.MaxBytes {
-		d.stats.Capacity++
+		d.addCounter(&d.stats.Capacity, 1)
 		return RetainCapacity, nil
 	}
 	canonical, decision := canonicalPacket(observation.Packet, observation.LinkType)
 	if decision != Accept {
 		if decision == RetainAmbiguous {
-			d.stats.Ambiguous++
+			d.addCounter(&d.stats.Ambiguous, 1)
 		} else {
-			d.stats.Unsupported++
+			d.addCounter(&d.stats.Unsupported, 1)
 		}
 		return decision, nil
 	}
 	key := cacheKey{consumer: observation.Consumer, domain: observation.Domain, flow: observation.Flow, digest: sha256.Sum256(canonical)}
 	if found := d.entries[key]; found != nil {
 		if !bytes.Equal(canonical, found.content) {
-			d.stats.Ambiguous++
+			d.addCounter(&d.stats.Ambiguous, 1)
 			return RetainAmbiguous, nil
 		}
 		if _, seen := found.sources[observation.Source]; seen {
 			found.ambiguous = true
-			d.stats.Repeats++
+			d.addCounter(&d.stats.Repeats, 1)
 			return RetainRepeat, nil
 		}
 		if found.ambiguous {
-			d.stats.Ambiguous++
+			d.addCounter(&d.stats.Ambiguous, 1)
 			return RetainAmbiguous, nil
 		}
 		if !found.accepted {
-			d.stats.InFlight++
+			d.addCounter(&d.stats.InFlight, 1)
 			return InFlight, &Claim{detector: d, record: found}
 		}
 		cost := sourceOverhead + int64(len(observation.Source))
 		if cost > d.config.MaxBytes-d.stats.Bytes {
-			d.stats.Capacity++
+			d.addCounter(&d.stats.Capacity, 1)
 			return RetainCapacity, nil
 		}
 		found.sources[strings.Clone(observation.Source)] = struct{}{}
 		found.size += cost
 		d.stats.Bytes += cost
 		d.stats.Contributors++
-		d.stats.Duplicates++
+		d.addCounter(&d.stats.Duplicates, 1)
 		return Duplicate, nil
 	}
 	cost := entryOverhead + sourceOverhead + identityBytes + int64(len(canonical))
 	if len(d.entries) >= d.config.MaxEntries || cost > d.config.MaxBytes-d.stats.Bytes {
-		d.stats.Capacity++
+		d.addCounter(&d.stats.Capacity, 1)
 		return RetainCapacity, nil
 	}
 	// Clone identity strings so small keys cannot retain a large caller buffer.
@@ -198,7 +217,7 @@ func (d *Detector) Begin(observation Observation) (Decision, *Claim) {
 	d.stats.Entries++
 	d.stats.Contributors++
 	d.stats.Bytes += cost
-	d.stats.Claims++
+	d.addCounter(&d.stats.Claims, 1)
 	return Accept, &Claim{detector: d, record: record, owner: true}
 }
 
@@ -225,7 +244,7 @@ func (c *Claim) Commit() bool {
 	}
 	c.record.accepted = true
 	close(c.record.done)
-	d.stats.Commits++
+	d.addCounter(&d.stats.Commits, 1)
 	return true
 }
 func (c *Claim) Abort() bool {
@@ -239,7 +258,7 @@ func (c *Claim) Abort() bool {
 		return false
 	}
 	d.remove(c.record)
-	d.stats.Aborts++
+	d.addCounter(&d.stats.Aborts, 1)
 	return true
 }
 
@@ -266,9 +285,9 @@ func (d *Detector) expire(now time.Time) {
 		if now.Sub(record.created) < d.config.Window {
 			return
 		}
-		d.stats.Expired++
+		d.addCounter(&d.stats.Expired, 1)
 		if !record.accepted {
-			d.stats.ExpiredPending++
+			d.addCounter(&d.stats.ExpiredPending, 1)
 		}
 		d.remove(record)
 	}
@@ -283,10 +302,28 @@ func (d *Detector) remove(record *entry) {
 		close(record.done)
 	}
 }
-func (d *Detector) Stats() Stats {
+
+// addCounter requires d.mu and applies only to cumulative diagnostic counts.
+func (d *Detector) addCounter(value *uint64, delta uint64) {
+	next, overflow := counterutil.Sum(*value, delta)
+	*value = next
+	if overflow {
+		d.stats.CountersSaturated = true
+	}
+}
+
+// Sweep deliberately expires cache ownership at the configured clock. It has
+// the same expiry boundary used by Begin and Commit and starts no worker.
+func (d *Detector) Sweep() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.expire(d.config.Clock())
+}
+
+// Stats returns a detached observation without expiring claims or releasing resources.
+func (d *Detector) Stats() Stats {
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	return d.stats
 }
 

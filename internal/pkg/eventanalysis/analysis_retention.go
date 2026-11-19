@@ -1,12 +1,14 @@
 package eventanalysis
 
 import (
+	"crypto/rand"
 	"math"
 	"strings"
 	"sync"
 	"unsafe"
 
 	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/counterutil"
 	"github.com/endorses/lippycat/internal/pkg/events"
 	"github.com/endorses/lippycat/internal/pkg/observationscope"
 	"github.com/endorses/lippycat/internal/pkg/reassembly"
@@ -17,6 +19,11 @@ import (
 // loss. Empty native caches and independent connection/inventory state are not
 // application message retention. Rejected counts refused reservation attempts.
 type AnalysisRetentionStats struct {
+	// CounterEpoch identifies this ledger lifetime, including runtime Reset.
+	CounterEpoch string
+	// CountersSaturated means cumulative refusal counts are lower bounds.
+	// It never describes Used, Peak or Limit, which remain exact ownership gauges.
+	CountersSaturated                                                  bool
 	Used, Peak, Limit, Rejected                                        uint64
 	WorkspaceRejected, BufferRejected, MetadataRejected, PagesRejected uint64
 	DecodeRejected                                                     uint64
@@ -24,21 +31,37 @@ type AnalysisRetentionStats struct {
 type analysisRetentionBudget struct {
 	mu    sync.Mutex
 	stats AnalysisRetentionStats
+	// Immutable after construction. Called under mu, and for runtime-owned
+	// ledgers under Runtime.mu, to record scalars only; never reenter an owner.
+	onRefusal func(saturated bool)
+}
+
+func newAnalysisRetentionBudget(limit uint64, onRefusal func(bool)) *analysisRetentionBudget {
+	return &analysisRetentionBudget{stats: AnalysisRetentionStats{CounterEpoch: rand.Text(), Limit: limit}, onRefusal: onRefusal}
+}
+
+func (b *analysisRetentionBudget) addRefusalCounterLocked(value *uint64) {
+	next, overflow := counterutil.Sum(*value, 1)
+	*value = next
+	b.stats.CountersSaturated = b.stats.CountersSaturated || overflow
 }
 
 func (b *analysisRetentionBudget) rejectLocked(kind string) {
-	b.stats.Rejected++
+	b.addRefusalCounterLocked(&b.stats.Rejected)
 	switch kind {
 	case "workspace":
-		b.stats.WorkspaceRejected++
+		b.addRefusalCounterLocked(&b.stats.WorkspaceRejected)
 	case "buffer":
-		b.stats.BufferRejected++
+		b.addRefusalCounterLocked(&b.stats.BufferRejected)
 	case "metadata":
-		b.stats.MetadataRejected++
+		b.addRefusalCounterLocked(&b.stats.MetadataRejected)
 	case "pages":
-		b.stats.PagesRejected++
+		b.addRefusalCounterLocked(&b.stats.PagesRejected)
 	case "decode":
-		b.stats.DecodeRejected++
+		b.addRefusalCounterLocked(&b.stats.DecodeRejected)
+	}
+	if b.onRefusal != nil {
+		b.onRefusal(b.stats.CountersSaturated)
 	}
 }
 func (b *analysisRetentionBudget) reject(kind string) bool {

@@ -48,6 +48,7 @@ func (r *Runtime) ObserveEnvelopesAccepted(source Source, envelopes []*pipeline.
 func (r *Runtime) observeEnvelopes(source Source, envelopes []*pipeline.PacketEnvelope, collect bool) ([]bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	defer r.notifyRetentionCountersSaturatedLocked()
 	if r.closed {
 		return nil, fmt.Errorf("event analysis runtime is closed")
 	}

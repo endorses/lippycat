@@ -55,6 +55,17 @@ control-failed states; `open_duration_ns` retains cumulative confirmed-open time
 These fields contain no call identities, endpoint addresses or raw errors. See
 [media admission diagnostics](../../docs/VOIP_EBPF_ADMISSION.md#failure-and-diagnostic-modes).
 
+When overlap suppression is enabled, `packet_duplicates` includes a separate
+nonzero numeric `counter_epoch` and an optional `counters_saturated` marker.
+Compare cumulative counts only within one detector epoch. A true marker means
+lower bounds, present false means no overflow was observed, and absence means
+unknown. `claims` counts cache reservations; `expired` counts reclaimed entries
+and `expired_pending` counts entries reclaimed before acceptance. Entry,
+contributor and byte gauges count allocated cache state, including expired
+entries awaiting cleanup. Status reads do not expire claims or release state.
+Older peers can omit the additional fields. See
+[overlap diagnostics](../../docs/manual/src/part3-distributed/media-selection.md#media-status).
+
 When LI delivery is configured, status also includes `li_delivery` with aggregate
 X2/X3 enqueue, written, dropped, retry, and queue-depth statistics. Its
 `destinations` object is keyed by destination UUID and includes separate X2/X3

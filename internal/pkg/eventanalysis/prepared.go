@@ -62,6 +62,7 @@ func (r *Runtime) preparePackets(infos []capture.PacketInfo, bind bool) error {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	defer r.notifyRetentionCountersSaturatedLocked()
 	if r.closed {
 		return fmt.Errorf("event analysis runtime is closed")
 	}
@@ -116,6 +117,7 @@ func (r *Runtime) ObservePreparedPacket(source Source, info capture.PacketInfo) 
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	defer r.notifyRetentionCountersSaturatedLocked()
 	if r.closed {
 		return fmt.Errorf("event analysis runtime is closed")
 	}
@@ -132,6 +134,7 @@ func (r *Runtime) ObservePreparedPacket(source Source, info capture.PacketInfo) 
 func (r *Runtime) FinishPreparedCapture(scope observationscope.Scope) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	defer r.notifyRetentionCountersSaturatedLocked()
 	if r.preparedReplayOwner == (preparedReplayOwner{}) {
 		return nil
 	}

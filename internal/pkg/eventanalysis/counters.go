@@ -14,3 +14,26 @@ func (r *Runtime) addOwnedCounter(value *uint64, delta uint64) {
 		}
 	}
 }
+
+// recordRetentionRefusalLocked is the immutable ledger callback. Runtime.mu is
+// already held; nested ledger, assembler or SMTP locks may also be held. Only
+// scalar state is updated here, with no locking, reentry or external callbacks.
+func (r *Runtime) recordRetentionRefusalLocked(saturated bool) {
+	r.stats.RetentionCountersSaturated = r.stats.RetentionCountersSaturated || saturated
+	if outcome := r.activeObservationOutcome; outcome != nil {
+		next, overflow := counterutil.Sum(outcome.RetentionRefusals, 1)
+		outcome.RetentionRefusals = next
+		outcome.RetentionRefusalsSaturated = outcome.RetentionRefusalsSaturated || overflow
+	}
+}
+
+// notifyRetentionCountersSaturatedLocked runs only at a mutating public entry
+// point's exit, after nested owner locks have unwound. Snapshots never call it.
+func (r *Runtime) notifyRetentionCountersSaturatedLocked() {
+	if r.stats.RetentionCountersSaturated && !r.retentionSaturationNotified {
+		r.retentionSaturationNotified = true
+		if r.cfg.OnRetentionCountersSaturated != nil {
+			r.cfg.OnRetentionCountersSaturated()
+		}
+	}
+}

@@ -1186,6 +1186,8 @@ legacy-counter, shutdown and tap qualifications remain separate open tasks.
 - [x] Distinguish count-only event loss before identity allocation from exact range coverage afterward; retain terminal pending loss visibility even when no later ordinary event is produced.
 - [x] Saturate dispatcher enqueue, fanout, drop and sink-error counters within their own epoch; preserve identity-stage refusal markers and carry observed overflow through hunter queue-loss sampling and tap native status.
 - [x] Saturate direct analysis-runtime and runtime-owned SSH cumulative counters with a distinct diagnostic epoch and sticky parent overflow observation; preserve gauges, authority generations, resource refusal behavior and separately scoped tracker counters.
+- [x] Report actual per-observation retention refusals independently of saturated ledger diagnostics; preserve DNS malformed/refusal classification, budget enforcement, exact gauges and releases, and parent overflow visibility.
+- [x] Make duplicate-detector snapshots observational, saturate cumulative decisions within a separate diagnostic epoch, and expose compatible status metadata without changing claim decisions or resource bounds.
 - [x] Preserve the hunter's first terminal setup, producer or storage cause through cancellation and owner cleanup; keep ordinary cancellation and committed retention-policy losses nonfatal, and give latched faults precedence over healthy transport and graceful stopping.
 - [x] Propagate checked post-readiness capture faults before cleanup, join readers and cancellation watchers, preserve the first cause in hunter and tap, and fence stale capture generations while retaining benign offline EOF and deliberate cancellation.
 - [x] Implement fault-aware health for connecting, negotiating, ready, retry/cooldown, stopping and terminal failure. A successful heartbeat cannot erase capture/auth/authority/durability failure.
@@ -12566,3 +12568,45 @@ drafts and unfinished destination/recovery work; they qualify this independent
 counter increment. No schema, signing input, storage format, dependency or
 setting changes. Existing manual counter contracts remain applicable. CUDA
 checks remain unrun without the configured toolchain.
+
+
+### Retention refusal outcomes and observational duplicate status
+
+Reservation ledgers now saturate their six cumulative refusal fields within a
+separate diagnostic epoch and retain a sticky overflow marker. Used, peak and
+limit gauges, rollback, release and resource admission remain exact. Explicit
+per-observation outcomes count actual refusal attempts, including independent
+inventory and semantic decoding attempts for one packet. Hunter accounting no
+longer subtracts cumulative snapshots. DNS TCP completion explicitly distinguishes
+malformed input from quota refusal even after decode diagnostics saturate.
+Runtime and parent overflow markers survive owner replacement; once-only parent
+notification occurs after nested locks and operation-local outcomes unwind.
+Snapshots do not publish refusals or callbacks. No new packet-loss taxonomy or
+fabricated event sequence coverage is introduced.
+
+Duplicate-evidence diagnostics now saturate all thirteen cumulative decision and
+claim counts while preserving exact entry/contributor/byte charges. Stats is a
+pure detached observation: it cannot expire a claim, close its completion channel
+or release state. Explicit Sweep, Begin and claim Commit own expiry. A nonzero
+numeric diagnostic epoch remains with the detector, independently of capture or
+authority. Additive management fields 14 through 18 report claims, expired and
+expired-pending counts, epoch and optional saturation. Existing fields 1 through
+13 and their units are unchanged. Protobuf and JSON retain absent/false/true
+saturation meaning; a frozen legacy descriptor verifies old/new wire behavior
+and unknown-field preservation. No raw/event schema, signature-input, durable
+format, dependency, default or resource-limit change is included.
+
+Actual malformed and quota-refused DNS frames, multiple/concurrent observation
+outcomes, saturation boundaries, callback isolation and reservation release pass
+focused regressions and three full eventanalysis race repetitions. Actual
+detector decision/claim/expiry paths qualify every cumulative field and prove
+concurrent snapshots cannot retire pending ownership. Processor status and native
+overflow projection regressions pass. Independent review found no substantive
+defect. Final affected ordinary and LI race suites, required make test, supported
+non-CUDA role/LI compilation/vet and verify-no-li pass through the isolated source
+overlay excluding unrelated API and unfinished destination/recovery drafts.
+CUDA checks remain unrun without their configured toolchain. Command/counter
+documentation and the affected English, German and Catalan manual content are
+updated. Manual checks and all editions build; all 6,521 current messages are
+translated in each catalog. Broader imported-tracker, stage accounting, metric
+snapshot and aggregate qualification rows remain open.

@@ -64,11 +64,12 @@ func (p *Processor) initializeEventAnalysisLocked() error {
 	}
 	runtime, err := eventanalysis.New(eventanalysis.Config{
 		Dispatcher: p.eventDispatcher, Files: fileCfg,
-		OnCountersSaturated: func() { p.eventAnalysisCountersSaturated.Store(true) },
-		Policy:              p.config.EventAnalysis,
-		HTTP:                p.config.HTTPAnalysis,
-		SMTP:                p.config.SMTPAnalysis,
-		IncludeHTTPHeaders:  includeHeaders, IncludeEmailBodyPreview: includeEmailBody, EmailBodyPreviewMaxBytes: emailBodyLimit,
+		OnCountersSaturated:          func() { p.eventAnalysisCountersSaturated.Store(true) },
+		OnRetentionCountersSaturated: func() { p.eventAnalysisCountersSaturated.Store(true) },
+		Policy:                       p.config.EventAnalysis,
+		HTTP:                         p.config.HTTPAnalysis,
+		SMTP:                         p.config.SMTPAnalysis,
+		IncludeHTTPHeaders:           includeHeaders, IncludeEmailBodyPreview: includeEmailBody, EmailBodyPreviewMaxBytes: emailBodyLimit,
 		LiveExpiry:     true,
 		DetectorNodeID: p.noticeAuthority(), DetectorGeneration: p.noticeGeneration,
 		DisableDNSNotices:  !p.canonicalDNSOwner(),

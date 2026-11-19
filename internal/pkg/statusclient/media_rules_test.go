@@ -13,7 +13,7 @@ import (
 
 func TestMediaAndDuplicateStatusTransportAndJSON(t *testing.T) {
 	media := &management.MediaRuleStatus{Enabled: true, Ready: true, Generation: 3, Revision: 7, Sequence: 9, Rules: 2, Endpoints: 4, Bytes: 512, Subscribers: 1, Expired: 8, StaleUpdates: 6, Resyncs: 5, ActiveCalls: 2, ApplicationFailed: true}
-	duplicates := &management.PacketDuplicateStatus{Attempts: 30, Committed: 10, Duplicates: 3, InFlight: 1, RepeatsRetained: 2, UnsupportedRetained: 4, AmbiguousRetained: 5, CapacityRetained: 6, OutsideWindowRetained: 7, Aborted: 8, Entries: 9, Contributors: 10, Bytes: 4096}
+	duplicates := &management.PacketDuplicateStatus{Attempts: 30, Committed: 10, Duplicates: 3, InFlight: 1, RepeatsRetained: 2, UnsupportedRetained: 4, AmbiguousRetained: 5, CapacityRetained: 6, OutsideWindowRetained: 7, Aborted: 8, Entries: 9, Contributors: 10, Bytes: 4096, Claims: 11, Expired: 12, ExpiredPending: 13, CounterEpoch: 42, CountersSaturated: proto.Bool(true)}
 	input := &management.StatusResponse{ProcessorStats: &management.ProcessorStats{MediaRules: media, PacketDuplicates: duplicates}}
 	encoded, err := proto.Marshal(input)
 	require.NoError(t, err)
@@ -30,9 +30,10 @@ func TestMediaAndDuplicateStatusTransportAndJSON(t *testing.T) {
 		require.EqualValues(t, 6, status["stale_updates"])
 		require.Equal(t, true, status["application_failed"])
 		retained := object["packet_duplicates"].(map[string]any)
-		for key, want := range map[string]float64{"attempts": 30, "committed": 10, "duplicates": 3, "in_flight": 1, "repeats_retained": 2, "unsupported_retained": 4, "ambiguous_retained": 5, "capacity_retained": 6, "outside_window_retained": 7, "aborted": 8, "entries": 9, "contributors": 10, "bytes": 4096} {
+		for key, want := range map[string]float64{"attempts": 30, "committed": 10, "duplicates": 3, "in_flight": 1, "repeats_retained": 2, "unsupported_retained": 4, "ambiguous_retained": 5, "capacity_retained": 6, "outside_window_retained": 7, "aborted": 8, "entries": 9, "contributors": 10, "bytes": 4096, "claims": 11, "expired": 12, "expired_pending": 13, "counter_epoch": 42} {
 			require.Equal(t, want, retained[key], key)
 		}
+		require.Equal(t, true, retained["counters_saturated"])
 	}
 	hunters, err := HuntersToJSON([]*management.ConnectedHunter{{HunterId: "hunter-a", Stats: &management.HunterStats{MediaRules: media}}}, false)
 	require.NoError(t, err)
@@ -41,6 +42,29 @@ func TestMediaAndDuplicateStatusTransportAndJSON(t *testing.T) {
 	status := objects[0]["stats"].(map[string]any)["media_rules"].(map[string]any)
 	require.Equal(t, true, status["ready"])
 	require.EqualValues(t, 7, status["revision"])
+}
+
+func TestDuplicateCounterSaturationPresenceSurvivesTransportAndJSON(t *testing.T) {
+	for _, saturated := range []*bool{nil, proto.Bool(false), proto.Bool(true)} {
+		input := &management.PacketDuplicateStatus{Attempts: 1, CountersSaturated: saturated}
+		encoded, err := proto.Marshal(input)
+		require.NoError(t, err)
+		var received management.PacketDuplicateStatus
+		require.NoError(t, proto.Unmarshal(encoded, &received))
+		require.Equal(t, saturated, received.CountersSaturated)
+		for _, pretty := range []bool{false, true} {
+			body, err := StatusResponseToJSON(&management.StatusResponse{ProcessorStats: &management.ProcessorStats{PacketDuplicates: &received}}, pretty)
+			require.NoError(t, err)
+			var object map[string]any
+			require.NoError(t, json.Unmarshal(body, &object))
+			status := object["packet_duplicates"].(map[string]any)
+			value, known := status["counters_saturated"]
+			require.Equal(t, saturated != nil, known)
+			if saturated != nil {
+				require.Equal(t, *saturated, value)
+			}
+		}
+	}
 }
 
 func TestMediaAndDuplicateStatusUnavailableAndPendingDefaults(t *testing.T) {

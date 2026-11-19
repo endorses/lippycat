@@ -60,6 +60,11 @@ type Config struct {
 	// It runs after the sticky flag is set, under Runtime.mu; it must not block
 	// or re-enter the runtime. Reset, snapshots and exact maxima never call it.
 	OnCountersSaturated func()
+	// OnRetentionCountersSaturated observes the first retention-ledger counter
+	// overflow in this runtime. It runs under Runtime.mu after nested parser and
+	// ledger locks have been released; it must not block or re-enter the runtime.
+	// Snapshots, Reset and exact maxima do not independently trigger it.
+	OnRetentionCountersSaturated func()
 	// Policy is an owned snapshot; nil selects finite defaults.
 	Policy *eventconfig.Config
 	// AnalysisEpoch is the producer session identity when available.
@@ -107,7 +112,10 @@ type Stats struct {
 	// or SSH cumulative counter overflows. Those counts then describe lower
 	// bounds. Imported tracker and retention-budget populations, and all gauges,
 	// are independent and explicitly outside this marker's scope.
-	OwnedCountersSaturated                                 bool
+	OwnedCountersSaturated bool
+	// RetentionCountersSaturated is sticky across this runtime's retention
+	// ledgers. It excludes direct runtime counters and imported trackers/gauges.
+	RetentionCountersSaturated                             bool
 	ReassemblyRetention                                    AnalysisRetentionStats
 	HTTPRetention                                          HTTPRetentionStats
 	DNSRetention                                           DNSRetentionStats
@@ -144,9 +152,11 @@ type runtimeClock struct {
 }
 
 type Runtime struct {
-	preparedReplayOwner    preparedReplayOwner
-	preparedReplayFinished bool
-	nativeReplaySeen       bool
+	activeObservationOutcome    *ObservationOutcome
+	retentionSaturationNotified bool
+	preparedReplayOwner         preparedReplayOwner
+	preparedReplayFinished      bool
+	nativeReplaySeen            bool
 	runtimeClock
 	clocks               [clockdomain.Count]runtimeClock
 	domain               clockdomain.Domain
@@ -286,10 +296,10 @@ func New(cfg Config) (*Runtime, error) {
 	}
 	r := &Runtime{cfg: cfg, stats: Stats{CounterEpoch: rand.Text()}}
 	if cfg.HTTP == nil && cfg.DNS == nil {
-		r.reassemblyRetention = &analysisRetentionBudget{stats: AnalysisRetentionStats{Limit: cfg.Policy.EffectiveReassembly().MaxRetainedBytes}}
+		r.reassemblyRetention = newAnalysisRetentionBudget(cfg.Policy.EffectiveReassembly().MaxRetainedBytes, r.recordRetentionRefusalLocked)
 	}
 	if cfg.DNS != nil && cfg.DNS.MaxRetainedBytes > 0 {
-		r.dnsRetention = &analysisRetentionBudget{stats: AnalysisRetentionStats{Limit: cfg.DNS.MaxRetainedBytes}}
+		r.dnsRetention = newAnalysisRetentionBudget(cfg.DNS.MaxRetainedBytes, r.recordRetentionRefusalLocked)
 	}
 	if cfg.HTTP != nil && cfg.HTTP.MaxRetainedBytes > 0 {
 		workspace, err := HTTPFramingReservation(*cfg.HTTP)
@@ -297,7 +307,7 @@ func New(cfg Config) (*Runtime, error) {
 			return nil, fmt.Errorf("HTTP retention workspace: %w", err)
 		}
 		r.httpWorkspace = uint64(workspace)
-		r.httpRetention = &httpRetentionBudget{stats: HTTPRetentionStats{Limit: cfg.HTTP.MaxRetainedBytes}}
+		r.httpRetention = newAnalysisRetentionBudget(cfg.HTTP.MaxRetainedBytes, r.recordRetentionRefusalLocked)
 	}
 	if err := r.resetState(); err != nil {
 		return nil, err
@@ -398,6 +408,7 @@ func (r *Runtime) ObserveCapturedAccepted(source Source, packets []*data.Capture
 func (r *Runtime) observeCapturedBatch(source Source, packets []*data.CapturedPacket, collect bool) ([]bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	defer r.notifyRetentionCountersSaturatedLocked()
 	restore := r.selectDomain(clockdomain.Live)
 	defer restore()
 	if r.closed {
@@ -441,9 +452,32 @@ func (r *Runtime) observeCapturedBatch(source Source, packets []*data.CapturedPa
 // ObservePacket adapts local capture through the existing protocol analyzers
 // before entering the canonical stateful path.
 func (r *Runtime) ObservePacket(source Source, info capture.PacketInfo) error {
+	_, err := r.ObservePacketWithOutcome(source, info)
+	return err
+}
+
+// ObservationOutcome describes actual work during one serialized observation,
+// including its synchronous expiry. Refusals count reservation attempts, not
+// packets, messages or delivery sequence ranges. Diagnostic snapshots do not
+// participate in this result.
+type ObservationOutcome struct {
+	RetentionRefusals uint64
+	// RetentionRefusalsSaturated marks a nonzero lower bound if the operation's
+	// actual refusal count cannot be represented. It is not a diagnostic delta.
+	RetentionRefusalsSaturated bool
+}
+
+// ObservePacketWithOutcome retains ObservePacket behavior and reports actual
+// retention refusals, including multiple independent attempts for one input.
+func (r *Runtime) ObservePacketWithOutcome(source Source, info capture.PacketInfo) (outcome ObservationOutcome, err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.observePacketLocked(source, info, false)
+	defer r.notifyRetentionCountersSaturatedLocked()
+	previous := r.activeObservationOutcome
+	r.activeObservationOutcome = &outcome
+	defer func() { r.activeObservationOutcome = previous }()
+	err = r.observePacketLocked(source, info, false)
+	return outcome, err
 }
 
 func (r *Runtime) observePacketLocked(source Source, info capture.PacketInfo, prepared bool) error {
@@ -1106,6 +1140,7 @@ func (r *Runtime) resetSelectedClock() {
 func (r *Runtime) expireIdle(now time.Time) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	defer r.notifyRetentionCountersSaturatedLocked()
 	if r.closed {
 		return
 	}
@@ -1171,6 +1206,7 @@ func (r *Runtime) ExpireDomain(now time.Time, domain clockdomain.Domain) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	defer r.notifyRetentionCountersSaturatedLocked()
 	// Unscoped native progress cannot advance an explicitly owned prepared timeline.
 	if domain == clockdomain.Replay && r.admitNativeReplay() != nil {
 		return
@@ -1187,6 +1223,7 @@ func (r *Runtime) ExpireDomain(now time.Time, domain clockdomain.Domain) {
 func (r *Runtime) EOF() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	defer r.notifyRetentionCountersSaturatedLocked()
 	if r.closed {
 		return
 	}
@@ -1205,6 +1242,7 @@ func (r *Runtime) EOF() {
 func (r *Runtime) Reset() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	defer r.notifyRetentionCountersSaturatedLocked()
 	if r.preparedReplayOwner != (preparedReplayOwner{}) {
 		return fmt.Errorf("prepared replay ownership requires runtime close before reset")
 	}
@@ -1223,6 +1261,7 @@ func (r *Runtime) Close() {
 	r.stopLiveExpiry()
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	defer r.notifyRetentionCountersSaturatedLocked()
 	if r.closed {
 		return
 	}

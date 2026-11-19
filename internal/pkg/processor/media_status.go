@@ -45,7 +45,16 @@ func (p *Processor) packetDuplicateStatusProto() *management.PacketDuplicateStat
 		return nil
 	}
 	s := p.packetDuplicates.Stats()
-	return &management.PacketDuplicateStatus{Attempts: s.Attempts, Committed: s.Commits, Duplicates: s.Duplicates, InFlight: s.InFlight, RepeatsRetained: s.Repeats, UnsupportedRetained: s.Unsupported, AmbiguousRetained: s.Ambiguous, CapacityRetained: s.Capacity, OutsideWindowRetained: s.OutsideWindow, Aborted: s.Aborts, Entries: uint64(s.Entries), Contributors: uint64(s.Contributors), Bytes: uint64(s.Bytes)}
+	return &management.PacketDuplicateStatus{
+		Attempts: s.Attempts, Committed: s.Commits, Duplicates: s.Duplicates,
+		InFlight: s.InFlight, RepeatsRetained: s.Repeats,
+		UnsupportedRetained: s.Unsupported, AmbiguousRetained: s.Ambiguous,
+		CapacityRetained: s.Capacity, OutsideWindowRetained: s.OutsideWindow,
+		Aborted: s.Aborts, Claims: s.Claims, Expired: s.Expired,
+		ExpiredPending: s.ExpiredPending, CounterEpoch: s.CounterEpoch,
+		CountersSaturated: &s.CountersSaturated,
+		Entries:           uint64(s.Entries), Contributors: uint64(s.Contributors), Bytes: uint64(s.Bytes),
+	}
 }
 
 func learnedStatus(store *core.Store) *management.LearnedRuleStatus {

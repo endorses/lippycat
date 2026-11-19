@@ -1058,6 +1058,14 @@ message PacketDuplicateStatus {
     uint64 entries = 11;
     uint64 contributors = 12;
     uint64 bytes = 13;
+    // Additional diagnostic counts and detector lifetime metadata. These do
+    // not identify capture, task authority, or durable delivery ownership.
+    uint64 claims = 14;
+    uint64 expired = 15;
+    uint64 expired_pending = 16;
+    uint64 counter_epoch = 17;
+    // Absent on older peers; present false means overflow was not observed.
+    optional bool counters_saturated = 18;
 }
 
 // No call identifiers, selectors, addresses or SIP header values are exposed.

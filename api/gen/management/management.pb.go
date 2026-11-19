@@ -5300,8 +5300,16 @@ type PacketDuplicateStatus struct {
 	Entries               uint64                 `protobuf:"varint,11,opt,name=entries,proto3" json:"entries,omitempty"`
 	Contributors          uint64                 `protobuf:"varint,12,opt,name=contributors,proto3" json:"contributors,omitempty"`
 	Bytes                 uint64                 `protobuf:"varint,13,opt,name=bytes,proto3" json:"bytes,omitempty"`
-	unknownFields         protoimpl.UnknownFields
-	sizeCache             protoimpl.SizeCache
+	// Additional diagnostic counts and detector lifetime metadata. These do
+	// not identify capture, task authority, or durable delivery ownership.
+	Claims         uint64 `protobuf:"varint,14,opt,name=claims,proto3" json:"claims,omitempty"`
+	Expired        uint64 `protobuf:"varint,15,opt,name=expired,proto3" json:"expired,omitempty"`
+	ExpiredPending uint64 `protobuf:"varint,16,opt,name=expired_pending,json=expiredPending,proto3" json:"expired_pending,omitempty"`
+	CounterEpoch   uint64 `protobuf:"varint,17,opt,name=counter_epoch,json=counterEpoch,proto3" json:"counter_epoch,omitempty"`
+	// Absent on older peers; present false means overflow was not observed.
+	CountersSaturated *bool `protobuf:"varint,18,opt,name=counters_saturated,json=countersSaturated,proto3,oneof" json:"counters_saturated,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *PacketDuplicateStatus) Reset() {
@@ -5423,6 +5431,41 @@ func (x *PacketDuplicateStatus) GetBytes() uint64 {
 		return x.Bytes
 	}
 	return 0
+}
+
+func (x *PacketDuplicateStatus) GetClaims() uint64 {
+	if x != nil {
+		return x.Claims
+	}
+	return 0
+}
+
+func (x *PacketDuplicateStatus) GetExpired() uint64 {
+	if x != nil {
+		return x.Expired
+	}
+	return 0
+}
+
+func (x *PacketDuplicateStatus) GetExpiredPending() uint64 {
+	if x != nil {
+		return x.ExpiredPending
+	}
+	return 0
+}
+
+func (x *PacketDuplicateStatus) GetCounterEpoch() uint64 {
+	if x != nil {
+		return x.CounterEpoch
+	}
+	return 0
+}
+
+func (x *PacketDuplicateStatus) GetCountersSaturated() bool {
+	if x != nil && x.CountersSaturated != nil {
+		return *x.CountersSaturated
+	}
+	return false
 }
 
 // No call identifiers, selectors, addresses or SIP header values are exposed.
@@ -11172,7 +11215,7 @@ const file_management_proto_rawDesc = "" +
 	"\x13supported_protocols\x18\x06 \x03(\rR\x12supportedProtocols\"F\n" +
 	"\x1aLearnedRuleQualifierStatus\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x18\n" +
-	"\aversion\x18\x02 \x01(\rR\aversion\"\xee\x03\n" +
+	"\aversion\x18\x02 \x01(\rR\aversion\"\xb9\x05\n" +
 	"\x15PacketDuplicateStatus\x12\x1a\n" +
 	"\battempts\x18\x01 \x01(\x04R\battempts\x12\x1c\n" +
 	"\tcommitted\x18\x02 \x01(\x04R\tcommitted\x12\x1e\n" +
@@ -11189,7 +11232,13 @@ const file_management_proto_rawDesc = "" +
 	" \x01(\x04R\aaborted\x12\x18\n" +
 	"\aentries\x18\v \x01(\x04R\aentries\x12\"\n" +
 	"\fcontributors\x18\f \x01(\x04R\fcontributors\x12\x14\n" +
-	"\x05bytes\x18\r \x01(\x04R\x05bytes\"\xd0\r\n" +
+	"\x05bytes\x18\r \x01(\x04R\x05bytes\x12\x16\n" +
+	"\x06claims\x18\x0e \x01(\x04R\x06claims\x12\x18\n" +
+	"\aexpired\x18\x0f \x01(\x04R\aexpired\x12'\n" +
+	"\x0fexpired_pending\x18\x10 \x01(\x04R\x0eexpiredPending\x12#\n" +
+	"\rcounter_epoch\x18\x11 \x01(\x04R\fcounterEpoch\x122\n" +
+	"\x12counters_saturated\x18\x12 \x01(\bH\x00R\x11countersSaturated\x88\x01\x01B\x15\n" +
+	"\x13_counters_saturated\"\xd0\r\n" +
 	"\x16LICallCorrelationStats\x12R\n" +
 	"\aadopted\x18\x01 \x03(\v28.lippycat.management.LICallCorrelationStats.AdoptedEntryR\aadopted\x12[\n" +
 	"\n" +
@@ -12174,6 +12223,7 @@ func file_management_proto_init() {
 	}
 	file_management_proto_msgTypes[10].OneofWrappers = []any{}
 	file_management_proto_msgTypes[33].OneofWrappers = []any{}
+	file_management_proto_msgTypes[41].OneofWrappers = []any{}
 	file_management_proto_msgTypes[63].OneofWrappers = []any{
 		(*TopologyUpdate_HunterConnected)(nil),
 		(*TopologyUpdate_HunterDisconnected)(nil),

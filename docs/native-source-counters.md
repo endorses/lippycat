@@ -53,12 +53,37 @@ capture, detector and producer identities. Reset, EOF and Close preserve that
 diagnostic epoch and its direct cumulative counters. `OwnedCountersSaturated`
 covers direct observation, emission/refusal, reconstruction, TLS, DNS notice and
 runtime-owned SSH cumulative fields. It excludes resource gauges and separately
-owned retention budgets, DHCP/NTP, inventory and DNS trackers. Their resets,
-arithmetic and units retain their existing contracts. The one-time
+owned retention budgets, DHCP/NTP, inventory and DNS trackers. Retention
+ledger behavior is described below; imported trackers retain their existing
+reset, arithmetic and unit contracts. The one-time
 `OnCountersSaturated` callback runs under the runtime lock after its marker is
 set; observers must be nonblocking and must not re-enter the runtime. Hunter and
 processor observers only set atomic parent markers. Overflow in an observation
 or emission counter does not create analysis loss or a packet drop.
+
+Retention ledgers separately expose their own diagnostic `CounterEpoch` and
+sticky `CountersSaturated`; their six cumulative reservation-refusal counts
+saturate while `Used`, `Peak` and `Limit` remain exact ownership gauges. The
+runtime's separate `RetentionCountersSaturated` marker and one-time observer
+retain overflow across parent analysis replacement. Public mutating operations
+notify after nested owner locks are released; diagnostic snapshots never notify.
+`ObservePacketWithOutcome` reports actual refusal attempts within that operation,
+including multiple independent attempts for one input. Hunter analysis accounting
+and DNS malformed-versus-resource classification use explicit outcomes instead
+of differences between cumulative diagnostics. Count saturation never admits
+bytes, revives a parser, releases reservations or fabricates packet loss.
+
+The processor's duplicate-evidence detector also owns independent diagnostic
+counters. Its nonzero numeric `counter_epoch`, optional `counters_saturated` and
+cumulative `claims`, `expired` and `expired_pending` are additive fields in
+`packet_duplicates` status. All thirteen cumulative detector counts saturate;
+its entry, contributor and byte gauges remain exact. Reading detector or
+processor status never expires a claim or releases cache state. `Begin`, claim
+`Commit` and explicit `Sweep` perform expiry; idle expired entries remain charged
+until an owner performs cleanup. The detector has no background worker and
+survives route/buffer replacement. Its epoch is diagnostic, not capture identity
+or authority. Older reports omit the new metadata, so absence is not evidence
+of unsaturated counts. This does not alter reliable retry/custody accounting.
 
 This does not qualify every analysis or upstream counter update or create a
 common transaction across those owners. Media attribution, TCP recovery,

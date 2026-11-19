@@ -49,6 +49,7 @@ func (r *Runtime) EOFDomain(domain clockdomain.Domain) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	defer r.notifyRetentionCountersSaturatedLocked()
 	if r.closed || (domain == clockdomain.Replay && r.preparedReplayOwner != (preparedReplayOwner{})) {
 		// Unscoped native EOF cannot finalize an owned prepared timeline.
 		return

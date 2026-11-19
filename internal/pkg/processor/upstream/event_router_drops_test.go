@@ -20,7 +20,7 @@ type routerDropObserver interface {
 }
 
 func TestEventRouterPreservesDispatcherDropsBeforeOlderEvents(t *testing.T) {
-	manager := NewManager(Config{ForwardMode: "events"}, nil)
+	manager := boundEventManager(t)
 	router, err := NewEventRouter(manager, EventRouterConfig{SpoolDirectory: t.TempDir(), Policy: eventspool.DropOldest})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, router.Close(context.Background())) })
@@ -49,7 +49,7 @@ func TestEventRouterPreservesDispatcherDropsBeforeOlderEvents(t *testing.T) {
 }
 
 func TestEventRouterFlushPersistsDropsWithoutAnExistingRoute(t *testing.T) {
-	router, err := NewEventRouter(NewManager(Config{ForwardMode: "events"}, nil), EventRouterConfig{SpoolDirectory: t.TempDir(), Policy: eventspool.DropOldest})
+	router, err := NewEventRouter(boundEventManager(t), EventRouterConfig{SpoolDirectory: t.TempDir(), Policy: eventspool.DropOldest})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, router.Close(context.Background())) })
 	failed, ok := any(router).(interface{ HandleFailedEvent(events.Event) })
@@ -66,7 +66,7 @@ func TestEventRouterFlushPersistsDropsWithoutAnExistingRoute(t *testing.T) {
 
 func TestEventRouterRouteFailureRetainsAssignedEvents(t *testing.T) {
 	base := filepath.Join(t.TempDir(), "spool")
-	router, err := NewEventRouter(NewManager(Config{ForwardMode: "events"}, nil), EventRouterConfig{SpoolDirectory: base, Policy: eventspool.DropOldest})
+	router, err := NewEventRouter(boundEventManager(t), EventRouterConfig{SpoolDirectory: base, Policy: eventspool.DropOldest})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, router.Close(context.Background())) })
 	require.NoError(t, os.WriteFile(base, []byte("block spool creation"), 0600))
@@ -85,7 +85,7 @@ func TestEventRouterRouteFailureRetainsAssignedEvents(t *testing.T) {
 }
 
 func TestEventRouterRetiresDropOnlySession(t *testing.T) {
-	router, err := NewEventRouter(NewManager(Config{ForwardMode: "events"}, nil), EventRouterConfig{SpoolDirectory: t.TempDir(), Policy: eventspool.DropOldest})
+	router, err := NewEventRouter(boundEventManager(t), EventRouterConfig{SpoolDirectory: t.TempDir(), Policy: eventspool.DropOldest})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, router.Close(context.Background())) })
 	const node, session = "tap-node", "30313233343536373839616263646566"
@@ -103,7 +103,7 @@ func TestEventRouterRetiresDropOnlySession(t *testing.T) {
 
 func TestEventRouterFlushCannotReopenRoutesAfterFailedClose(t *testing.T) {
 	base := filepath.Join(t.TempDir(), "spool")
-	router, err := NewEventRouter(NewManager(Config{ForwardMode: "events"}, nil), EventRouterConfig{SpoolDirectory: base, Policy: eventspool.DropOldest})
+	router, err := NewEventRouter(boundEventManager(t), EventRouterConfig{SpoolDirectory: base, Policy: eventspool.DropOldest})
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(base, []byte("block spool creation"), 0600))
 	router.HandleFailedEvent(routedDNS("tap-node", "30313233343536373839616263646566", 1))

@@ -22,13 +22,13 @@ func TestHTTPEventRecoveryBindsCompletedSelectionProfile(t *testing.T) {
 				const node = "http-edge"
 				const session = "30313233343536373839616263646566"
 				config := Config{HunterID: node, ProcessorAddr: "processor:55555", ForwardMode: "events", HTTPEvents: httpEventConfigFixture(), EventDeliveryProfile: "reliable", EventSpoolDir: t.TempDir()}
-				old, err := New(config)
+				old, err := New(eventFixtureConfig(t, config))
 				require.NoError(t, err)
 				t.Cleanup(func() { require.NoError(t, old.Close()) })
 				policy := old.eventSessionPolicy(session)
-				spool, err := eventspool.Open(eventspool.Config{Directory: config.EventSpoolDir})
+				spool, err := eventspool.Open(eventFixtureSpoolConfig(t, eventspool.Config{Directory: config.EventSpoolDir}))
 				require.NoError(t, err)
-				require.NoError(t, spool.BindSessionPolicy(policy))
+				require.NoError(t, spool.BindSessionPolicy(eventFixturePolicy(t, policy)))
 				e := events.NewHTTPEvent(events.Envelope{Timestamp: time.Unix(1, 0), NodeID: node, ProducerSessionID: session, EventSequence: 1, EventID: events.DeliveryEventID(node, session, 1), UID: "uid", Flow: events.FlowTuple{Protocol: 6, SourceAddress: netip.MustParseAddr("192.0.2.1"), DestinationAddress: netip.MustParseAddr("192.0.2.2"), SourcePort: 42000, DestinationPort: 18080}, CaptureScope: events.CaptureScopeFiltered})
 				e.Method, e.URI = "GET", "/retained"
 				batch, err := protoadapter.ToProtoBatch(node, session, 1, []events.Event{e}, nil, 1)
@@ -59,14 +59,14 @@ func TestHTTPEventRecoveryBindsCompletedSelectionProfile(t *testing.T) {
 				case "capture restriction":
 					nextConfig.BPFFilter = "tcp port 18080"
 				}
-				next, err := New(nextConfig)
+				next, err := New(eventFixtureConfig(t, nextConfig))
 				require.NoError(t, err)
 				t.Cleanup(func() { require.NoError(t, next.Close()) })
 				next.ctx = context.Background()
 				err = next.initializeEventForwarding()
 				if change != "unchanged" && !drained {
 					require.ErrorContains(t, err, "pending records use policy")
-					reopened, err := eventspool.Open(eventspool.Config{Directory: config.EventSpoolDir})
+					reopened, err := eventspool.Open(eventFixtureSpoolConfig(t, eventspool.Config{Directory: config.EventSpoolDir}))
 					require.NoError(t, err)
 					defer func() { require.NoError(t, reopened.Close()) }()
 					require.True(t, proto.Equal(saved, reopened.Batches()[0]), "mismatched startup cannot rewrite accepted historical events")

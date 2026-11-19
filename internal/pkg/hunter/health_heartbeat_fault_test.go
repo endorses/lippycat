@@ -89,7 +89,7 @@ func testActualRuntimeFaultWithHealthyHeartbeat(t *testing.T, exhaustProducer bo
 	served := make(chan error, 1)
 	go func() { served <- server.Serve(listener) }()
 	t.Cleanup(func() { server.Stop(); require.NoError(t, <-served) })
-	h, err := New(Config{HunterID: "health-sink-edge", ProcessorAddr: listener.Addr().String(), ForwardMode: "events", EventSpoolDir: t.TempDir(), EventDeliveryProfile: "reliable"})
+	h, err := New(eventFixtureConfig(t, Config{HunterID: "health-sink-edge", ProcessorAddr: listener.Addr().String(), ForwardMode: "events", EventSpoolDir: t.TempDir(), EventDeliveryProfile: "reliable"}))
 	require.NoError(t, err)
 	h.ctx, h.cancel = context.WithCancel(ctx)
 	t.Cleanup(func() {
@@ -110,7 +110,7 @@ func testActualRuntimeFaultWithHealthyHeartbeat(t *testing.T, exhaustProducer bo
 	})
 	if exhaustProducer {
 		const session = "30313233343536373839616263646566"
-		h.eventSpool, err = eventspool.Open(eventspool.Config{Directory: h.config.EventSpoolDir})
+		h.eventSpool, err = eventspool.Open(eventFixtureSpoolConfig(t, eventspool.Config{Directory: h.config.EventSpoolDir}))
 		require.NoError(t, err)
 		require.NoError(t, h.eventSpool.BindSessionPolicy(h.eventSessionPolicy(session)))
 		producer, err := events.ResumeLiveProducer(h.config.HunterID, session, ^uint64(0)-1)
@@ -192,7 +192,7 @@ func TestActualAuthorityPublicationFailureSurvivesHealthyHeartbeatAcknowledgemen
 	served := make(chan error, 1)
 	go func() { served <- server.Serve(listener) }()
 	t.Cleanup(func() { server.Stop(); require.NoError(t, <-served) })
-	h, err := New(Config{HunterID: "authority-health-edge", ProcessorAddr: listener.Addr().String(), ForwardMode: "packets"})
+	h, err := New(eventFixtureConfig(t, Config{HunterID: "authority-health-edge", ProcessorAddr: listener.Addr().String(), ForwardMode: "packets"}))
 	require.NoError(t, err)
 	h.ctx, h.cancel = context.WithCancel(ctx)
 	t.Cleanup(func() { h.cancel(); require.NoError(t, h.Close()) })

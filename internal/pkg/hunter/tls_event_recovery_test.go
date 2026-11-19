@@ -25,14 +25,14 @@ func TestTLSEventPendingGenericCustodyRefusedWithoutRelabeling(t *testing.T) {
 	cfg.EventDeliveryProfile = "reliable"
 	generic := cfg
 	generic.TLSEvents = nil
-	old, err := New(generic)
+	old, err := New(eventFixtureConfig(t, generic))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, old.Close()) })
 	const session = "30313233343536373839616263646566"
 	policy := old.eventSessionPolicy(session)
-	spool, err := eventspool.Open(eventspool.Config{Directory: cfg.EventSpoolDir})
+	spool, err := eventspool.Open(eventFixtureSpoolConfig(t, eventspool.Config{Directory: cfg.EventSpoolDir}))
 	require.NoError(t, err)
-	require.NoError(t, spool.BindSessionPolicy(policy))
+	require.NoError(t, spool.BindSessionPolicy(eventFixturePolicy(t, policy)))
 	e := events.NewTLSEvent(events.Envelope{Timestamp: time.Unix(1, 0), NodeID: cfg.HunterID, ProducerSessionID: session, EventSequence: 1, EventID: events.DeliveryEventID(cfg.HunterID, session, 1), UID: "uid", Flow: events.FlowTuple{Protocol: 6, SourceAddress: netip.MustParseAddr("192.0.2.1"), DestinationAddress: netip.MustParseAddr("192.0.2.2"), SourcePort: 42000, DestinationPort: 18443}, CaptureScope: events.CaptureScopeFiltered})
 	e.ServerName = "selected.test"
 	batch, err := protoadapter.ToProtoBatch(cfg.HunterID, session, 1, []events.Event{e}, nil, 1)
@@ -42,13 +42,13 @@ func TestTLSEventPendingGenericCustodyRefusedWithoutRelabeling(t *testing.T) {
 	require.True(t, retention.Stored)
 	saved := spool.Batches()[0]
 	require.NoError(t, spool.Close())
-	next, err := New(cfg)
+	next, err := New(eventFixtureConfig(t, cfg))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, next.Close()) })
 	next.ctx = context.Background()
 	err = next.initializeEventForwarding()
 	require.ErrorContains(t, err, "pending records use policy")
-	reopened, err := eventspool.Open(eventspool.Config{Directory: cfg.EventSpoolDir})
+	reopened, err := eventspool.Open(eventFixtureSpoolConfig(t, eventspool.Config{Directory: cfg.EventSpoolDir}))
 	require.NoError(t, err)
 	defer func() { require.NoError(t, reopened.Close()) }()
 	require.True(t, proto.Equal(saved, reopened.Batches()[0]))
@@ -61,7 +61,7 @@ func TestTLSEventPolicyBoundaryCannotSelectHistoricalPrefix(t *testing.T) {
 	cfg := tlsEventHunterConfig()
 	cfg.EventSpoolDir = t.TempDir()
 	cfg.EventDeliveryProfile = "memory_only"
-	h, err := New(cfg)
+	h, err := New(eventFixtureConfig(t, cfg))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, h.Close()) })
 	h.ctx, h.cancel = context.WithCancel(context.Background())

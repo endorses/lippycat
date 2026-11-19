@@ -13,6 +13,7 @@ import (
 	"time"
 
 	eventsv1 "github.com/endorses/lippycat/api/gen/events/v1"
+	"github.com/endorses/lippycat/internal/pkg/eventdest"
 	"github.com/endorses/lippycat/internal/pkg/eventloss"
 	"github.com/endorses/lippycat/internal/pkg/events"
 	"github.com/endorses/lippycat/internal/pkg/hunter/eventforwarding"
@@ -27,6 +28,7 @@ type EventRouterConfig struct {
 	MaxAge         time.Duration
 	Policy         eventspool.ExhaustionPolicy
 	Profile        eventsv1.IngressProfile
+	Destination    eventdest.Binding
 }
 
 type EventRouter struct {
@@ -256,6 +258,21 @@ func NewEventRouter(manager *Manager, config EventRouterConfig) (*EventRouter, e
 	if err := manager.validateConfiguredTransport(); err != nil {
 		return nil, err
 	}
+	if config.Destination == (eventdest.Binding{}) {
+		config.Destination = manager.config.EventDestination
+	}
+	if config.Destination != manager.config.EventDestination {
+		return nil, fmt.Errorf("upstream event router destination differs from its transport")
+	}
+	if config.Profile == eventsv1.IngressProfile_INGRESS_PROFILE_UNSPECIFIED {
+		config.Profile = eventsv1.IngressProfile_INGRESS_PROFILE_RELIABLE
+	}
+	if config.Profile != eventsv1.IngressProfile_INGRESS_PROFILE_RELIABLE && config.Profile != eventsv1.IngressProfile_INGRESS_PROFILE_MEMORY_ONLY {
+		return nil, fmt.Errorf("unsupported upstream event ingress profile")
+	}
+	if config.Profile == eventsv1.IngressProfile_INGRESS_PROFILE_RELIABLE && config.Destination == (eventdest.Binding{}) {
+		return nil, fmt.Errorf("reliable upstream events require an explicit destination and authority binding")
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	r := &EventRouter{manager: manager, config: config, routes: make(map[eventRouteKey]*eventRoute), ctx: ctx, cancel: cancel}
 	if err := r.loadExisting(); err != nil {
@@ -292,7 +309,7 @@ func (r *EventRouter) loadExisting() error {
 			if err := r.manager.validateTransport(); err != nil {
 				return err
 			}
-			spool, err := eventspool.Open(eventspool.Config{Directory: dir, MaxBytes: r.config.MaxBytes, MaxRecordBytes: r.config.MaxRecordBytes, MaxAge: r.config.MaxAge, Policy: r.config.Policy})
+			spool, err := eventspool.Open(r.spoolConfig(dir))
 			if err != nil {
 				return err
 			}
@@ -372,7 +389,7 @@ func (r *EventRouter) newRoute(nodeID, sessionID string) (*eventRoute, error) {
 		return nil, err
 	}
 	dir := filepath.Join(r.config.SpoolDirectory, identityPathPart(nodeID), identityPathPart(sessionID))
-	spool, err := eventspool.Open(eventspool.Config{Directory: dir, MaxBytes: r.config.MaxBytes, MaxRecordBytes: r.config.MaxRecordBytes, MaxAge: r.config.MaxAge, Policy: r.config.Policy})
+	spool, err := eventspool.Open(r.spoolConfig(dir))
 	if err != nil {
 		return nil, err
 	}
@@ -390,7 +407,7 @@ func (r *EventRouter) routeFromSpool(nodeID, sessionID string, lastBatch uint64,
 	if err := spool.BindSessionPolicy(r.sessionPolicy(nodeID, sessionID)); err != nil {
 		return nil, errors.Join(fmt.Errorf("bind upstream event route session policy: %w", err), spool.Close())
 	}
-	client, err := eventforwarding.New(eventforwarding.Config{SourceNodeID: nodeID, ProducerSessionID: sessionID, EventAPIMajor: 1, SemanticProfileRevision: 1, EventKinds: r.manager.eventKinds(), Profile: r.config.Profile, RelayNodeID: r.manager.config.ProcessorID, OnLoss: r.recordLoss}, spool)
+	client, err := eventforwarding.New(eventforwarding.Config{SourceNodeID: nodeID, ProducerSessionID: sessionID, EventAPIMajor: 1, SemanticProfileRevision: 1, EventKinds: r.manager.eventKinds(), Profile: r.config.Profile, RelayNodeID: r.manager.config.ProcessorID, OnLoss: r.recordLoss, Destination: r.config.Destination}, spool)
 	if err != nil {
 		return nil, errors.Join(err, spool.Close())
 	}
@@ -421,10 +438,20 @@ func (r *EventRouter) sessionPolicy(nodeID, sessionID string) eventspool.Session
 	if r.config.Profile == eventsv1.IngressProfile_INGRESS_PROFILE_MEMORY_ONLY {
 		deliveryProfile = "memory_only"
 	}
-	return eventspool.SessionPolicy{
+	policy := eventspool.SessionPolicy{
 		Version: 1, SourceNodeID: nodeID, ProducerSessionID: sessionID,
 		DeliveryProfile: deliveryProfile, IncludeHTTPHeaders: false, SemanticRevision: 1,
 	}
+	if r.config.Destination != (eventdest.Binding{}) {
+		policy.Version = 2
+		policy.DestinationID = r.config.Destination.DestinationID
+		policy.AuthoritySPKIFingerprint = r.config.Destination.AuthoritySPKIFingerprint
+	}
+	return policy
+}
+
+func (r *EventRouter) spoolConfig(directory string) eventspool.Config {
+	return eventspool.Config{Directory: directory, MaxBytes: r.config.MaxBytes, MaxRecordBytes: r.config.MaxRecordBytes, MaxAge: r.config.MaxAge, Policy: r.config.Policy, DestinationID: r.config.Destination.DestinationID, AuthoritySPKIFingerprint: r.config.Destination.AuthoritySPKIFingerprint}
 }
 
 func (r *EventRouter) serve(ctx context.Context, client *eventforwarding.Client) {
@@ -454,6 +481,15 @@ func (r *EventRouter) serve(ctx context.Context, client *eventforwarding.Client)
 		}
 		attemptCtx, cancelAttempt := context.WithCancel(ctx)
 		stopGeneration := context.AfterFunc(generation.ctx, cancelAttempt)
+		if r.config.Destination != (eventdest.Binding{}) {
+			var bindingErr error
+			attemptCtx, bindingErr = eventdest.WithBinding(attemptCtx, r.config.Destination)
+			if bindingErr != nil {
+				stopGeneration()
+				cancelAttempt()
+				return
+			}
+		}
 		stream, err := service.StreamEvents(attemptCtx)
 		if err == nil {
 			if err = client.SetAcceptedKinds(r.manager.eventKinds()); err == nil {

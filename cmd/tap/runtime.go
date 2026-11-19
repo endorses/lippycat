@@ -231,6 +231,15 @@ func newTapRuntime(config processor.Config, effectiveBPF string, protocol protoc
 }
 
 func applyTapEventTransportConfig(config *processor.Config) error {
+	var err error
+	config.UpstreamEventDestination, err = cmdutil.ResolveEventDestination(viper.GetViper(), eventTransportFlags, "tap")
+	if err != nil {
+		return err
+	}
+	config.EventDestinationID, err = cmdutil.ResolveEventIngressDestination(viper.GetViper(), eventTransportFlags, "tap")
+	if err != nil {
+		return err
+	}
 	config.UpstreamForwardMode = strings.ToLower(viper.GetString("tap.forward_mode"))
 	config.UpstreamEventFallbackToPackets = viper.GetBool("tap.events.fallback_to_packets")
 	config.UpstreamEventDeliveryProfile = normalizeEventProfile(viper.GetString("tap.events.delivery_profile"))

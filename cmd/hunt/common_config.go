@@ -8,6 +8,7 @@ import (
 
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
+	"github.com/endorses/lippycat/internal/pkg/eventdest"
 	"github.com/endorses/lippycat/internal/pkg/hunter"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
@@ -29,6 +30,7 @@ type hunterCommonConfig struct {
 	TLSCAFile                  string
 	ForwardMode                string
 	EventDeliveryProfile       string
+	EventDestination           eventdest.Binding
 	EventSpoolDir              string
 	EventSpoolExhaustionPolicy string
 	PacketDeliveryProfile      string
@@ -114,6 +116,11 @@ func resolveHunterCommonConfig(v *viper.Viper, flags *pflag.FlagSet) (hunterComm
 			return hunterCommonConfig{}, err
 		}
 		*field.destination = value
+	}
+	var bindingErr error
+	c.EventDestination, bindingErr = cmdutil.ResolveEventDestination(v, flags, "hunter")
+	if bindingErr != nil {
+		return hunterCommonConfig{}, bindingErr
 	}
 	files, limits, err := hunterOfflineReaderSettings.ResolveFiles(v, flags, hunterOfflineSourceSettings())
 	if err != nil {
@@ -213,6 +220,7 @@ func (c hunterCommonConfig) apply(config *hunter.Config) {
 	config.OfflineFiles = append([]string(nil), c.OfflineFiles...)
 	config.TLSCertFile, config.TLSKeyFile, config.TLSCAFile = c.TLSCertFile, c.TLSKeyFile, c.TLSCAFile
 	config.ForwardMode, config.EventDeliveryProfile = c.ForwardMode, c.EventDeliveryProfile
+	config.EventDestination = c.EventDestination
 	config.EventSpoolDir, config.EventSpoolExhaustionPolicy = c.EventSpoolDir, c.EventSpoolExhaustionPolicy
 	config.Packets.DeliveryProfile, config.Packets.AckScope = c.PacketDeliveryProfile, c.PacketAckScope
 }

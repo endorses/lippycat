@@ -281,7 +281,9 @@ or provide packet-dependent output for that producer.
 ```bash
 sudo lc hunt --no-filter-policy allow -P processor:55555 -i eth0 --forward-mode events \
   --event-delivery-profile reliable \
-  --event-spool-dir /var/lib/lippycat/event-spool --tls-ca ca.crt
+  --event-spool-dir /var/lib/lippycat/event-spool \
+  --event-destination-id central-events --event-trusted-cert central.crt \
+  --tls-cert node.crt --tls-key node.key --tls-ca ca.crt
 ```
 
 The default reliable profile retains unacknowledged batches in a recoverable
@@ -292,6 +294,8 @@ be lost if the processor crashes. Configure byte/age limits and choose
 Hunter status includes `stats.event_loss_status` when supported. `lc show hunter` returns the nested JSON, and remote TUI statistics show pending event-loss observations. Dispatcher refusals before and after identity allocation are separate from loss metadata. Volatile local pending loss, spool-pending loss and retained carrier observations remain separate populations; each kind reports count-only observations, exact event cardinality and range units. They can overlap and must not be summed as unique lost events.
 
 Collector and dispatcher epochs identify independent measurement lifetimes. Missing telemetry or an unsupported version is unavailable; a supported report with no producer or dispatcher identifies an absent owner. A health-only heartbeat preserves the last observation, while a new registration or a stats-bearing legacy report clears it. Spool durability describes the sender’s actual storage, independently of the processor’s `memory-only` ingress profile. Terminal, sequence-exhaustion, overflow, closed, uncertainty, checkpoint and capacity flags qualify the counts. Saturated counts are lower bounds; closed snapshots describe last held metadata. Status reads never flush, expire or advance custody and do not establish freshness after disconnection.
+
+Configure the authenticated immediate receiver before enabling reliable events. See [Event receiver binding](../part4-administration/operations.md#event-receiver-binding) for mTLS, custody scope, immutable storage identity and migration, and the [configuration reference](../appendices/config-reference.md#event-receiver-binding-settings) for flags, YAML and environment variables.
 
 ### Operating the reliable event spool {#operating-the-reliable-event-spool}
 
@@ -304,10 +308,7 @@ cannot be stored, forwarding stops instead of hiding the loss. For recovery
 behavior and the safe response to startup or durability errors, see
 [Event spool storage and recovery](../part4-administration/operations.md#event-spool-storage-and-recovery).
 
-Event capability and analysis policy are negotiated. Incompatibility fails
-closed unless `--event-fallback-to-packets` explicitly permits raw-packet
-fallback. Keep that flag off where event mode is a privacy boundary. Existing
-packet-only nodes remain compatible because packet mode is the default.
+Event capability and analysis policy are negotiated. Bound event modes fail closed and reject packet fallback. Only unbound `memory-only` compatibility mode may explicitly allow `--event-fallback-to-packets`, subject to protocol-specific restrictions. Packet mode remains the default for packet-only peers.
 
 Metadata is not anonymous: URLs, mail addresses, DNS names, certificates, and
 file attributes may be sensitive. Use TLS/mTLS, authorize node identities,

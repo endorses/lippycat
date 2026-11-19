@@ -234,11 +234,7 @@ from **local eviction**, where the bounded TUI ring removes an older row that ha
 already arrived. Transport loss affects completeness; eviction affects only the
 display window.
 
-During rolling upgrades, update processors before event producers and keep
-packet mode as the compatibility baseline. Opt into fallback only after checking
-its bandwidth and privacy impact. Keep sensitive-field and file-metadata gates
-disabled unless required, and protect event spools, WALs, logs, and TUI transport
-as capture evidence.
+During rolling upgrades, update processors before event producers and keep packet mode as the compatibility baseline. Packet fallback is limited to explicitly unbound `memory-only` compatibility mode. Keep sensitive-field and file-metadata gates disabled unless required, and protect event spools, WALs, logs, and TUI transport as capture evidence.
 
 ### Event loss reports during PAUSE {#event-loss-reports-during-pause}
 
@@ -248,9 +244,33 @@ Each report is bound to the current hunter or relay registration generation and 
 
 Reliable report receipts live under `--event-ingress-wal-dir` in the versioned `loss-receipts` sidecar. The ordinary ingress WAL and receipt sidecar share `--event-ingress-wal-max-bytes`; memory-only receipt tracking also uses this configured byte bound. Receipt storage retains deduplication evidence instead of evicting entries when full, and refuses new reports at the limit. Temporary replacement workspace is outside this bound, so monitor filesystem space separately. A durability-uncertain commit blocks further report mutation and ordinary ingress until the same storage is reopened for recovery.
 
-Recording the first reliable loss-only carrier upgrades the receiver’s ingress checkpoint to storage version `2`, whether the carrier arrives in ordinary order or through an independent report. Older binaries reject that checkpoint; deleting the sidecar or changing the version is not a downgrade procedure. Upgrade receiving processors before hunters and processor relays. Preserve the upgraded ingress directory and use a binary that understands its format when recovering or rolling back software.
+Legacy unbound receivers record sparse loss custody with storage version `2`. Bound receivers keep checkpoint version `3` and retain sparse custody version `2` inside that ownership envelope. Deleting the loss-receipt sidecar or changing a version is not a downgrade procedure. Upgrade receiving processors before hunters and processor relays, and preserve the entire ingress directory for recovery with a compatible binary.
 
 `ProcessorStats.event_loss_reports` exposes `version`, `durable`, `unique_reports`, per-kind loss counts, `retained_reports`, `retained_bytes`, `max_bytes`, `uncertain` and `saturated`. Queue losses combine dispatch and buffer reports; transport losses include reconnect reports. These are receiver observations of distinct immutable carriers, separate from hunter heartbeat snapshots and successful payload delivery. Different carriers can contain overlapping loss coverage, so do not sum these counters as unique missing events or add them to source heartbeat totals. Memory-only observations reset on restart; reliable observations follow the retained receipt store. Loss-count sums saturate at the unsigned 64-bit maximum and set `saturated` when the sum cannot be represented.
+
+### Event receiver binding {#event-receiver-binding}
+
+Start the immediate receiver with the same logical ID advertised by its senders. The sender’s `--event-trusted-cert central.crt` must pin this receiver’s presented leaf key.
+
+<!-- i18n:skip -->
+
+```bash
+lc process --listen :55555 --id central \
+  --event-ingress-profile reliable \
+  --event-ingress-destination-id central-events \
+  --event-ingress-wal-dir /var/lib/lippycat/event-ingress \
+  --tls-cert central.crt --tls-key central.key --tls-ca ca.crt --tls-client-auth
+```
+
+Reliable event senders, processor upstream relays and reliable receivers require an explicit immediate-receiver binding and verified mutual TLS. Bound event modes reject `--event-fallback-to-packets`. Legacy unbound `memory-only` operation remains available; packet mode remains the compatibility default.
+
+Configure `--event-destination-id` and `--event-trusted-cert` together on each sender or upstream relay. The certificate must be a single PEM certificate for the receiving service. Its SHA-256 SubjectPublicKeyInfo fingerprint pins the actual TLS peer leaf key, in addition to normal certificate verification. Route addresses may change only within the same logical destination and pinned authority. IDs contain 1–256 printable ASCII characters without whitespace.
+
+On the receiver, set `--event-ingress-destination-id` to the same logical ID and enable verified client-certificate authentication with `--tls-client-auth`, `--tls-cert`, `--tls-key` and `--tls-ca`. Binding metadata and the authenticated receiver header are checked before event payload is sent or received. An ACK means the immediate receiver’s queue admission or WAL custody under the selected profile; it is not a signed central or downstream-consumer receipt.
+
+Bound sender manifests, journals and session policy use version `2`. Bound receiver checkpoints use version `3` with a destination-bearing WAL header; older readers reject these formats before replay. Sparse loss receipts retain their own custody and deduplication state. Sender destination and pinned authority, and receiver logical destination, remain immutable after all payloads drain.
+
+Wrong destination or pinned key and nonempty legacy stores without a binding are refused before recovery mutation; retained backlog is not automatically relabeled. Preserve the directory and drain with the old deployment and original configuration, or quarantine it unchanged. Empty legacy sender storage may start a new bound producer identity. Use a separate directory for an authority change. Preserve the complete directory after an uncertain commit and reopen it with the same binding for recovery.
 
 ### Event spool storage and recovery {#event-spool-storage-and-recovery}
 

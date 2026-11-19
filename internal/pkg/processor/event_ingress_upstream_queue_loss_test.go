@@ -9,12 +9,14 @@ import (
 	"time"
 
 	eventsv1 "github.com/endorses/lippycat/api/gen/events/v1"
+	"github.com/endorses/lippycat/internal/pkg/eventdest"
 	"github.com/endorses/lippycat/internal/pkg/events"
 	"github.com/endorses/lippycat/internal/pkg/events/broadcast"
 	"github.com/endorses/lippycat/internal/pkg/events/protoadapter"
 	"github.com/endorses/lippycat/internal/pkg/hunter/eventspool"
 	"github.com/endorses/lippycat/internal/pkg/processor/upstream"
 	"github.com/stretchr/testify/require"
+	"strings"
 )
 
 func TestEventIngressAcceptsUpstreamQueueLossBeforeRouteCreation(t *testing.T) {
@@ -43,9 +45,12 @@ func TestEventIngressAcceptsUpstreamQueueLossBeforeRouteCreation(t *testing.T) {
 				assigned = append(assigned, decoded[0])
 			}
 			dir := t.TempDir()
-			manager := upstream.NewManager(upstream.Config{ForwardMode: "events"}, nil)
+			binding := eventdest.Binding{DestinationID: "receiver", AuthoritySPKIFingerprint: strings.Repeat("0", 64)}
+			certFile, keyFile, caFile, cleanup := createTestCerts(t)
+			t.Cleanup(cleanup)
+			manager := upstream.NewManager(upstream.Config{TLSEnabled: true, TLSCertFile: certFile, TLSKeyFile: keyFile, TLSCAFile: caFile, ForwardMode: "events", EventDestination: binding}, nil)
 			t.Cleanup(manager.Disconnect)
-			router, err := upstream.NewEventRouter(manager, upstream.EventRouterConfig{SpoolDirectory: dir})
+			router, err := upstream.NewEventRouter(manager, upstream.EventRouterConfig{SpoolDirectory: dir, Destination: binding})
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, router.Close(ctx)) })
 			observer, ok := any(router).(interface {
@@ -71,7 +76,7 @@ func TestEventIngressAcceptsUpstreamQueueLossBeforeRouteCreation(t *testing.T) {
 			routeDirs, err := filepath.Glob(filepath.Join(dir, "*", "*"))
 			require.NoError(t, err)
 			require.Len(t, routeDirs, 1)
-			spool, err := eventspool.Open(eventspool.Config{Directory: routeDirs[0]})
+			spool, err := eventspool.Open(eventspool.Config{Directory: routeDirs[0], DestinationID: binding.DestinationID, AuthoritySPKIFingerprint: binding.AuthoritySPKIFingerprint})
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, spool.Close()) })
 			envelope := assigned[0].Envelope()

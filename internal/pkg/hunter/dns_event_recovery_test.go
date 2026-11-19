@@ -40,14 +40,14 @@ func TestDNSEventRecoveryBindsCompletedProfileAndCurrentPolicy(t *testing.T) {
 				cfg := dnsEventHunterConfig()
 				cfg.EventSpoolDir = t.TempDir()
 				cfg.EventDeliveryProfile = "reliable"
-				old, err := New(cfg)
+				old, err := New(eventFixtureConfig(t, cfg))
 				require.NoError(t, err)
 				t.Cleanup(func() { require.NoError(t, old.Close()) })
 				const session = "30313233343536373839616263646566"
 				policy := old.eventSessionPolicy(session)
-				spool, err := eventspool.Open(eventspool.Config{Directory: cfg.EventSpoolDir})
+				spool, err := eventspool.Open(eventFixtureSpoolConfig(t, eventspool.Config{Directory: cfg.EventSpoolDir}))
 				require.NoError(t, err)
-				require.NoError(t, spool.BindSessionPolicy(policy))
+				require.NoError(t, spool.BindSessionPolicy(eventFixturePolicy(t, policy)))
 				e := events.NewDNSEvent(events.Envelope{Timestamp: time.Unix(1, 0), NodeID: cfg.HunterID, ProducerSessionID: session, EventSequence: 1, EventID: events.DeliveryEventID(cfg.HunterID, session, 1), UID: "uid", Flow: events.FlowTuple{Protocol: 17, SourceAddress: netip.MustParseAddr("192.0.2.1"), DestinationAddress: netip.MustParseAddr("192.0.2.53"), SourcePort: 42000, DestinationPort: 18053}, CaptureScope: events.CaptureScopeFiltered})
 				e.Query = "selected.test"
 				batch, err := protoadapter.ToProtoBatch(cfg.HunterID, session, 1, []events.Event{e}, nil, 1)
@@ -85,14 +85,14 @@ func TestDNSEventRecoveryBindsCompletedProfileAndCurrentPolicy(t *testing.T) {
 					p.DNS = &dns
 					cfg.EventAnalysis = &p
 				}
-				next, err := New(cfg)
+				next, err := New(eventFixtureConfig(t, cfg))
 				require.NoError(t, err)
 				t.Cleanup(func() { require.NoError(t, next.Close()) })
 				next.ctx = context.Background()
 				err = next.initializeEventForwarding()
 				if change != "unchanged" && !drained {
 					require.ErrorContains(t, err, "pending records use policy")
-					reopened, err := eventspool.Open(eventspool.Config{Directory: cfg.EventSpoolDir})
+					reopened, err := eventspool.Open(eventFixtureSpoolConfig(t, eventspool.Config{Directory: cfg.EventSpoolDir}))
 					require.NoError(t, err)
 					require.True(t, proto.Equal(saved, reopened.Batches()[0]))
 					got, ok := reopened.SessionPolicy()
@@ -118,7 +118,7 @@ func TestDNSEventPolicyBoundaryCannotJoinUnfinishedWireMessage(t *testing.T) {
 	cfg := dnsEventHunterConfig()
 	cfg.EventSpoolDir = t.TempDir()
 	cfg.EventDeliveryProfile = "memory_only"
-	h, err := New(cfg)
+	h, err := New(eventFixtureConfig(t, cfg))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, h.Close()) })
 	h.ctx, h.cancel = context.WithCancel(context.Background())

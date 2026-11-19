@@ -20,6 +20,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/constants"
 	"github.com/endorses/lippycat/internal/pkg/counterutil"
+	"github.com/endorses/lippycat/internal/pkg/eventdest"
 	"github.com/endorses/lippycat/internal/pkg/eventloss"
 	"github.com/endorses/lippycat/internal/pkg/events/protoadapter"
 	"github.com/endorses/lippycat/internal/pkg/failover"
@@ -1189,6 +1190,15 @@ func (m *Manager) startStreamingWithSetup(setup context.Context) error {
 
 func (m *Manager) startEventStreaming() error {
 	ctx, cancel := context.WithCancel(m.sourceContext())
+	forwarder := m.getEventForwarder()
+	if binding := forwarder.Destination(); binding != (eventdest.Binding{}) {
+		bound, err := eventdest.WithBinding(ctx, binding)
+		if err != nil {
+			cancel()
+			return err
+		}
+		ctx = bound
+	}
 	stream, err := m.eventClient.StreamEvents(ctx)
 	if err != nil {
 		cancel()
@@ -1198,7 +1208,6 @@ func (m *Manager) startEventStreaming() error {
 	proceed := make(chan struct{})
 	committed := make(chan error, 1)
 	exited := make(chan error, 1)
-	forwarder := m.getEventForwarder()
 	var reporter eventforwarding.LossReporter
 	if m.registration.GetLossReportVersion() == eventloss.Version {
 		reporter = eventloss.Reporter(m.mgmtClient, m.config.HunterID, m.registration.GetLossReportGeneration(), uint32(forwarder.IngressProfile()))

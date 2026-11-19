@@ -388,7 +388,7 @@ func TestHunterTypedAnalysisPolicyRejectsBeforePersistentState(t *testing.T) {
 			policy := eventconfig.Default()
 			tc.change(&policy)
 			root := filepath.Join(t.TempDir(), "not-created")
-			h, err := hunter.New(hunter.Config{HunterID: "edge", ProcessorAddr: "processor:55555", ForwardMode: "events", EventAnalysis: &policy, EventSpoolDir: filepath.Join(root, "events"), FilterPolicy: filterpolicy.Config{Mode: "shared", Domain: "shared", AuthorityID: "authority", TrustedCertFile: filepath.Join(root, "authority.pem"), StateFile: filepath.Join(root, "policy.state")}})
+			h, err := hunter.New(hunter.Config{HunterID: "edge", ProcessorAddr: "processor:55555", ForwardMode: "events", EventDeliveryProfile: "memory_only", EventAnalysis: &policy, EventSpoolDir: filepath.Join(root, "events"), FilterPolicy: filterpolicy.Config{Mode: "shared", Domain: "shared", AuthorityID: "authority", TrustedCertFile: filepath.Join(root, "authority.pem"), StateFile: filepath.Join(root, "policy.state")}})
 			require.Nil(t, h)
 			require.ErrorContains(t, err, tc.want)
 			_, err = os.Stat(root)

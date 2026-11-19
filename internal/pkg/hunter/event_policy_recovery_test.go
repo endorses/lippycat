@@ -52,7 +52,7 @@ func TestRecoveredEventAnalysisPolicy(t *testing.T) {
 				old.Inventory.LocalCIDRs = []string{"192.0.2.0/24", "2001:db8::/32"}
 			}
 			config := Config{ProcessorAddr: "processor:55555", HunterID: node, ForwardMode: "events", EventSpoolDir: dir, EventDeliveryProfile: "reliable", EventAnalysis: &old}
-			h, err := New(config)
+			h, err := New(eventFixtureConfig(t, config))
 			require.NoError(t, err)
 			policy := h.eventSessionPolicy(session)
 			if tc.change == "revision" {
@@ -66,9 +66,9 @@ func TestRecoveredEventAnalysisPolicy(t *testing.T) {
 			if tc.legacy {
 				policy.AnalysisFingerprint = ""
 			}
-			spool, err := eventspool.Open(eventspool.Config{Directory: dir})
+			spool, err := eventspool.Open(eventFixtureSpoolConfig(t, eventspool.Config{Directory: dir}))
 			require.NoError(t, err)
-			require.NoError(t, spool.BindSessionPolicy(policy))
+			require.NoError(t, spool.BindSessionPolicy(eventFixturePolicy(t, policy)))
 			e := events.NewDNSEvent(events.Envelope{Timestamp: time.Unix(1, 0), NodeID: node, ProducerSessionID: session, EventSequence: 7, EventID: events.DeliveryEventID(node, session, 7), UID: "uid", Flow: events.FlowTuple{Protocol: 17, SourceAddress: netip.MustParseAddr("192.0.2.1"), DestinationAddress: netip.MustParseAddr("192.0.2.2"), SourcePort: 53000, DestinationPort: 53}, CaptureScope: events.CaptureScopeFiltered})
 			batch, err := protoadapter.ToProtoBatch(node, session, 3, []events.Event{e}, nil, 1)
 			require.NoError(t, err)
@@ -92,7 +92,7 @@ func TestRecoveredEventAnalysisPolicy(t *testing.T) {
 				next.Inventory.LocalCIDRs = []string{"2001:db8::1/32", "192.0.2.12/24", "192.0.2.0/24"}
 			}
 			config.EventAnalysis = &next
-			h, err = New(config)
+			h, err = New(eventFixtureConfig(t, config))
 			require.NoError(t, err)
 			// The owner snapshot must remain independent from later caller mutations.
 			next.NTP.MaxEntries++
@@ -100,7 +100,7 @@ func TestRecoveredEventAnalysisPolicy(t *testing.T) {
 			err = h.initializeEventForwarding()
 			if tc.reject {
 				require.ErrorContains(t, err, "pending records use policy")
-				recovered, openErr := eventspool.Open(eventspool.Config{Directory: dir})
+				recovered, openErr := eventspool.Open(eventFixtureSpoolConfig(t, eventspool.Config{Directory: dir}))
 				require.NoError(t, openErr)
 				defer func() { require.NoError(t, recovered.Close()) }()
 				require.Len(t, recovered.Batches(), 1)

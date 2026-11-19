@@ -4,11 +4,13 @@ package processor
 
 import (
 	"context"
-	"net"
+	"crypto/tls"
+	"path/filepath"
 	"testing"
 	"time"
 
 	eventsv1 "github.com/endorses/lippycat/api/gen/events/v1"
+	"github.com/endorses/lippycat/internal/pkg/eventdest"
 	"github.com/endorses/lippycat/internal/pkg/events"
 	"github.com/endorses/lippycat/internal/pkg/events/protoadapter"
 	"github.com/endorses/lippycat/internal/pkg/hunter/eventspool"
@@ -16,30 +18,35 @@ import (
 	"github.com/endorses/lippycat/internal/testutil/eventfixture"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/credentials"
 	"google.golang.org/protobuf/proto"
 )
 
-func networkGRPCProcessor(t *testing.T, id, profile string) (*Processor, string) {
+func networkGRPCProcessor(t *testing.T, pki relayTestPKI, id, profile string) (*Processor, string) {
 	t.Helper()
-	p, err := newTestProcessor(t, Config{ListenAddr: "127.0.0.1:0", ProcessorID: id, EventIngressProfile: profile, EventIngressWALDirectory: t.TempDir(), EventAllowSensitiveFields: true})
+	pair, certificate, key := pki.identity(t, id)
+	config := Config{ListenAddr: "127.0.0.1:0", ProcessorID: id, EventIngressProfile: profile, EventIngressWALDirectory: filepath.Join(t.TempDir(), "custody"), EventAllowSensitiveFields: true, TLSEnabled: true, TLSClientAuth: true, TLSCAFile: pki.caFile, TLSCertFile: certificate, TLSKeyFile: key}
+	if profile == "reliable" {
+		config.EventDestinationID = id
+	}
+	p, err := newTestProcessor(t, config)
 	require.NoError(t, err)
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	server := grpc.NewServer()
-	p.registerGRPCServices(server)
-	done := make(chan error, 1)
-	go func() { done <- server.Serve(listener) }()
-	t.Cleanup(func() { server.Stop(); require.NoError(t, <-done) })
-	return p, listener.Addr().String()
+	return p, serveRelayTestProcessor(t, p, pair, pki.pool)
 }
-func networkGRPCRouter(t *testing.T, node, address string, profile eventsv1.IngressProfile) *upstream.EventRouter {
+func networkGRPCRouter(t *testing.T, pki relayTestPKI, node, address string, receiver *Processor, profile eventsv1.IngressProfile) *upstream.EventRouter {
 	t.Helper()
-	manager := upstream.NewManager(upstream.Config{Address: address, ProcessorID: node, ListenAddress: "127.0.0.1:1", ForwardMode: "events"}, nil)
+	_, certificate, key := pki.identity(t, node)
+	var binding eventdest.Binding
+	if profile == eventsv1.IngressProfile_INGRESS_PROFILE_RELIABLE {
+		var err error
+		binding, err = eventdest.LoadBinding(receiver.config.EventDestinationID, receiver.config.TLSCertFile)
+		require.NoError(t, err)
+	}
+	manager := upstream.NewManager(upstream.Config{Address: address, ProcessorID: node, ListenAddress: "127.0.0.1:1", ForwardMode: "events", EventDestination: binding, TLSEnabled: true, TLSCAFile: pki.caFile, TLSCertFile: certificate, TLSKeyFile: key}, nil)
 	require.NoError(t, manager.Start())
 	t.Cleanup(manager.Disconnect)
 	require.Eventually(t, func() bool { return manager.GetUpstreamProcessorID() != "" }, 5*time.Second, time.Millisecond)
-	router, err := upstream.NewEventRouter(manager, upstream.EventRouterConfig{SpoolDirectory: t.TempDir(), Policy: eventspool.DropOldest, Profile: profile})
+	router, err := upstream.NewEventRouter(manager, upstream.EventRouterConfig{SpoolDirectory: t.TempDir(), Policy: eventspool.DropOldest, Profile: profile, Destination: binding})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, router.Close(context.Background())) })
 	return router
@@ -49,20 +56,22 @@ func TestNetworkGRPCHierarchyAndSubscription(t *testing.T) {
 	input := networkProcessorEvents(t, "network-origin")
 	for _, profile := range []string{"memory_only", "reliable"} {
 		t.Run(profile, func(t *testing.T) {
+			pki := newRelayTestPKI(t)
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			wireProfile := eventsv1.IngressProfile_INGRESS_PROFILE_MEMORY_ONLY
 			if profile == "reliable" {
 				wireProfile = eventsv1.IngressProfile_INGRESS_PROFILE_RELIABLE
 			}
-			central, centralAddress := networkGRPCProcessor(t, "network-central", profile)
+			central, centralAddress := networkGRPCProcessor(t, pki, "network-central", profile)
 			require.NoError(t, central.eventDispatcher.Start(context.Background()))
-			middle, middleAddress := networkGRPCProcessor(t, "network-middle", profile)
-			middleRouter := networkGRPCRouter(t, "network-middle", centralAddress, wireProfile)
+			middle, middleAddress := networkGRPCProcessor(t, pki, "network-middle", profile)
+			middleRouter := networkGRPCRouter(t, pki, "network-middle", centralAddress, central, wireProfile)
 			require.NoError(t, middle.eventDispatcher.Register(middleRouter))
 			require.NoError(t, middle.eventDispatcher.Start(context.Background()))
-			edgeRouter := networkGRPCRouter(t, "network-edge", middleAddress, wireProfile)
-			conn, err := grpc.NewClient(centralAddress, grpc.WithTransportCredentials(insecure.NewCredentials()))
+			edgeRouter := networkGRPCRouter(t, pki, "network-edge", middleAddress, middle, wireProfile)
+			observer, _, _ := pki.identity(t, "observer")
+			conn, err := grpc.NewClient(centralAddress, grpc.WithTransportCredentials(credentials.NewTLS(&tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{observer}, RootCAs: pki.pool})))
 			require.NoError(t, err)
 			defer func() { require.NoError(t, conn.Close()) }()
 			stream, err := eventsv1.NewEventServiceClient(conn).SubscribeEvents(ctx, &eventsv1.EventSubscribeRequest{SubscriptionVersion: 1, EventKinds: []eventsv1.EventKind{eventsv1.EventKind_EVENT_KIND_DHCP, eventsv1.EventKind_EVENT_KIND_NTP}, IncludeSensitiveFields: true})

@@ -36,7 +36,9 @@ func TestHunterRejectsInvalidCaptureIdentityBeforePersistentState(t *testing.T) 
 		{"\xff", []string{"valid0"}, "hunter.id"},
 	} {
 		root := filepath.Join(t.TempDir(), "persistent")
-		h, err := New(Config{HunterID: tc.id, Interfaces: tc.interfaces, ProcessorAddr: "processor:55555", ForwardMode: "events", EventDeliveryProfile: "reliable", EventSpoolDir: root})
+		// This fixture checks identity preflight before persistence, independently
+		// of reliable receiver authentication and custody.
+		h, err := New(Config{HunterID: tc.id, Interfaces: tc.interfaces, ProcessorAddr: "processor:55555", ForwardMode: "events", EventDeliveryProfile: "memory_only", EventSpoolDir: root})
 		require.Nil(t, h)
 		require.ErrorContains(t, err, tc.key)
 		require.NotContains(t, err.Error(), "SECRET")

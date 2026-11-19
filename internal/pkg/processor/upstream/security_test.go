@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/api/gen/data"
+	eventsv1 "github.com/endorses/lippycat/api/gen/events/v1"
 	"github.com/endorses/lippycat/internal/pkg/failover"
 	"github.com/endorses/lippycat/internal/pkg/hunter/eventspool"
 	"github.com/stretchr/testify/require"
@@ -62,7 +63,7 @@ func TestUpstreamSecurityEventRecoveryRejectsBeforeSpoolEffects(t *testing.T) {
 	t.Cleanup(manager.Disconnect)
 	root := filepath.Join(t.TempDir(), "must-not-exist")
 	t.Setenv("LIPPYCAT_PRODUCTION", "TRUE")
-	router, err := NewEventRouter(manager, EventRouterConfig{SpoolDirectory: root})
+	router, err := NewEventRouter(manager, EventRouterConfig{SpoolDirectory: root, Profile: eventsv1.IngressProfile_INGRESS_PROFILE_MEMORY_ONLY})
 	require.Nil(t, router)
 	require.ErrorContains(t, err, "plaintext")
 	_, err = os.Stat(root)
@@ -72,7 +73,7 @@ func TestUpstreamSecurityEventRecoveryRejectsBeforeSpoolEffects(t *testing.T) {
 	// normalize/validate its files and could change custody state.
 	t.Setenv("LIPPYCAT_PRODUCTION", "")
 	root = t.TempDir()
-	router, err = NewEventRouter(manager, EventRouterConfig{SpoolDirectory: root, Policy: eventspool.DropOldest})
+	router, err = NewEventRouter(manager, EventRouterConfig{SpoolDirectory: root, Policy: eventspool.DropOldest, Profile: eventsv1.IngressProfile_INGRESS_PROFILE_MEMORY_ONLY})
 	require.NoError(t, err)
 	require.NoError(t, router.HandleEvent(context.Background(), routedDNS("node", "30313233343536373839616263646566", 1)))
 	require.NoError(t, router.Close(context.Background()))
@@ -83,7 +84,7 @@ func TestUpstreamSecurityEventRecoveryRejectsBeforeSpoolEffects(t *testing.T) {
 	before, err := os.ReadFile(records[0])
 	require.NoError(t, err)
 	t.Setenv("LIPPYCAT_PRODUCTION", "TRUE")
-	router, err = NewEventRouter(manager, EventRouterConfig{SpoolDirectory: root})
+	router, err = NewEventRouter(manager, EventRouterConfig{SpoolDirectory: root, Profile: eventsv1.IngressProfile_INGRESS_PROFILE_MEMORY_ONLY})
 	require.Nil(t, router)
 	require.ErrorContains(t, err, "plaintext", "policy must precede even corrupt recovered spool parsing")
 	after, err := os.ReadFile(records[0])
@@ -96,7 +97,7 @@ func TestUpstreamSecurityStopsFutureEventRouteCreation(t *testing.T) {
 	manager := NewManager(Config{ForwardMode: "events"}, nil)
 	t.Cleanup(manager.Disconnect)
 	root := filepath.Join(t.TempDir(), "must-not-exist")
-	router, err := NewEventRouter(manager, EventRouterConfig{SpoolDirectory: root})
+	router, err := NewEventRouter(manager, EventRouterConfig{SpoolDirectory: root, Profile: eventsv1.IngressProfile_INGRESS_PROFILE_MEMORY_ONLY})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, router.Close(context.Background())) })
 	t.Setenv("LIPPYCAT_PRODUCTION", "TRUE")
@@ -136,7 +137,7 @@ func TestUpstreamConfiguredErrorPrecedesEventSpoolRecovery(t *testing.T) {
 	beforeStatus := spool.Status()
 	beforeFiles, err := os.ReadDir(directory)
 	require.NoError(t, err)
-	router, err = NewEventRouter(manager, EventRouterConfig{SpoolDirectory: root})
+	router, err = NewEventRouter(manager, EventRouterConfig{SpoolDirectory: root, Profile: eventsv1.IngressProfile_INGRESS_PROFILE_MEMORY_ONLY})
 	require.Nil(t, router)
 	require.ErrorIs(t, err, manager.configErr)
 	require.Equal(t, beforeStatus, spool.Status())

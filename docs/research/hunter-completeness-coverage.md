@@ -921,3 +921,63 @@ recovered-origin trust/availability distinction. Linux fixtures do not establish
 non-Linux resource behavior or every host cgroup layout. Broader fault/authority cause
 detail remains separate from the implemented scalar health and selection surfaces;
 legacy delayed-first heartbeats do not provide generation proof.
+
+
+<a id="hc-26-follow-up"></a>
+
+## HC-26 follow-up — Authenticated event receiver binding
+
+This follow-up extends the earlier `1d007cb7` snapshot. HC-26 remains **partial**:
+event receiver binding is implemented, while durable access blocking, explicit
+re-enable and administrative purge with committed exact loss remain open. The
+other baseline finding classifications are unchanged.
+
+Hunter and processor/tap upstream event senders now bind a producer session to
+an explicit logical immediate receiver and its pinned TLS leaf public key. The
+receiver binds its WAL to its logical destination. Routing between equivalent
+endpoints preserves those identities; it cannot relabel retained work. Verified
+mutual TLS and strict versioned metadata/header checks precede payload, sender
+readiness and offered progress. Reliable production paths require the binding;
+bound paths reject packet fallback. Explicit legacy unbound `memory_only` paths
+retain their existing semantics. An ACK continues to mean immediate-receiver
+admission or WAL custody under the negotiated profile.
+
+Sender session policy, manifests and journals use version 2; bound receiver
+checkpoints use version 3 and an incompatible destination-bearing WAL header.
+Record payload schemas and receipt/signature inputs are unchanged. Recovery
+checks destination ownership before repair, truncation, synchronization or
+cleanup. Nonempty legacy backlog is refused unchanged, interrupted initialization
+retains authority, and completed binding cannot silently recreate missing WAL
+custody. A drained bound store remains immutable.
+
+The following focused executions passed with races and three repetitions:
+
+| Boundary | Focused regression examples | Observed result |
+| --- | --- | --- |
+| Sender recovery and uncertain custody | [`TestBoundRecoveryRefusalPrecedesJournalRepairAndCleanup`, `TestBoundACKUncertaintyRetainsExactLossOfferAndCustody`](../../internal/pkg/hunter/eventspool/destination_test.go) | Passed in the full spool race suite, three repetitions. |
+| Receiver ownership and corruption | [`TestEventIngressDestinationPreflightPreservesLegacyBytes`, `TestCompletedEventIngressBindingRejectsLostWALOnlyCustodyUnchanged`](../../internal/pkg/processor/event_destination_recovery_test.go) | Passed in focused receiver races, three repetitions. |
+| Actual upstream authentication and replay | [`TestUpstreamDestinationRejectsHeadersAndPeerBeforeReadinessOrOpen`, `TestUpstreamRouteReauthenticatesBeforeOpenAndOfferedHistory`, `TestUpstreamBoundReplaySurvivesEquivalentEndpointAndRouterRestart`](../../internal/pkg/processor/upstream/event_destination_test.go) | Passed in the full upstream race suite, three repetitions. |
+| Hunter EOF and retained prefix | [`TestFiniteHunterEventsDrainRealEOFAndCorruptPrefix`, `TestFiniteHunterEventsDrainRecoveredPrefixBeforeNewTail`](../../internal/pkg/hunter/offline_events_integration_test.go) | Passed in focused finite/initial-policy races, three repetitions. |
+| Actual processor pause/loss/reconnect and hierarchy | [`TestEventLossRPCPausedRealProcessorPreservesOrderedCustody`](../../internal/pkg/processor/event_loss_rpc_test.go), [`TestNetworkGRPCHierarchyAndSubscription`](../../internal/pkg/processor/network_grpc_path_test.go) | Passed in focused processor transport races, three repetitions. |
+
+Constructor/command regressions also cover the live-profile bypass, strict setting
+precedence, partial/non-string binding input and IDs that cannot be transmitted
+in ordinary gRPC metadata. Final ordinary and LI affected race suites, `make test`, build-matrix/vet,
+LI exclusion and all manual editions passed; the plan records their scope. Privileged
+live capture, CUDA and arbitrary external-peer interoperability remain **not-run**.
+This increment does not qualify the remaining administrative destination controls.
+
+Exact implementation artifacts for this follow-up are identified below. These
+Git blobs supplement the baseline revision table; they are content revisions,
+not additional on-wire version numbers.
+
+| Artifact | Path | Git blob |
+| --- | --- | --- |
+| Metadata/TLS binding | [internal/pkg/eventdest/binding.go](../../internal/pkg/eventdest/binding.go) | `360fa4b2cc63c7904762ea374dd2c0cb38f79adb` |
+| Sender policy and format | [internal/pkg/hunter/eventspool/spool.go](../../internal/pkg/hunter/eventspool/spool.go) | `14733d7352e9c2e069aeddae815dba24a8bdd0a1` |
+| Sender recovery | [internal/pkg/hunter/eventspool/storage.go](../../internal/pkg/hunter/eventspool/storage.go) | `7f9c41d90efbc4ca9d44d1dea6111d149c573c8d` |
+| Sender destination preflight | [internal/pkg/hunter/eventspool/destination.go](../../internal/pkg/hunter/eventspool/destination.go) | `743f888e4f55bb1b308b2c4d9f49b8a338efb92e` |
+| Receiver ingress/WAL | [internal/pkg/processor/event_ingress.go](../../internal/pkg/processor/event_ingress.go) | `f67e3c49d6603277beafb3368e35be11482e69ba` |
+| Receiver destination recovery | [internal/pkg/processor/event_destination.go](../../internal/pkg/processor/event_destination.go) | `a85514afeb250270115e0fbcd71d378a838276c4` |
+| Sender publication boundary | [internal/pkg/hunter/eventforwarding/client.go](../../internal/pkg/hunter/eventforwarding/client.go) | `99fbcd2f51e88438ecc9740f8ea2c0b46dc4a5fb` |
+| Upstream authentication | [internal/pkg/processor/upstream/manager.go](../../internal/pkg/processor/upstream/manager.go) | `c6dd50f57a5a4052dac19290cafb417cab2a2b14` |

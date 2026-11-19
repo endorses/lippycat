@@ -27,7 +27,7 @@ func protocolPassHunter(t *testing.T) *hunter.Hunter {
 	require.NoError(t, err)
 	require.NoError(t, pcapgo.NewWriter(file).WriteFileHeader(65535, layers.LinkTypeEthernet))
 	require.NoError(t, file.Close())
-	h, err := hunter.New(hunter.Config{HunterID: "protocol-pass", ProcessorAddr: "processor:55555", ForwardMode: "events", OfflineFiles: []string{path}})
+	h, err := hunter.New(hunter.Config{HunterID: "protocol-pass", ProcessorAddr: "processor:55555", ForwardMode: "events", EventDeliveryProfile: "memory_only", OfflineFiles: []string{path}})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, h.Close()) })
 	return h

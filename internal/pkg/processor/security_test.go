@@ -71,6 +71,8 @@ func TestProcessorSecurityValidatesActiveUpstreamBeforeStores(t *testing.T) {
 	defer cleanup()
 	for _, structured := range []bool{false, true} {
 		root := filepath.Join(t.TempDir(), "must-not-exist")
+		// Keep this early TLS-failure fixture outside reliable custody so its
+		// malformed trust roots remain the configuration error under test.
 		config := Config{
 			ProcessorID: "upstream-security", ListenAddr: "127.0.0.1:0",
 			TLSEnabled: true, TLSCertFile: cert, TLSKeyFile: key,
@@ -78,6 +80,7 @@ func TestProcessorSecurityValidatesActiveUpstreamBeforeStores(t *testing.T) {
 			FilterFile:          filepath.Join(root, "filters", "policy.yaml"),
 			WriteFile:           filepath.Join(root, "output.pcap"),
 			UpstreamForwardMode: "events", UpstreamEventSpoolDirectory: filepath.Join(root, "events"),
+			UpstreamEventDeliveryProfile: "memory_only",
 		}
 		if structured {
 			config.UpstreamProcessors = []failover.Endpoint{{Address: "127.0.0.1:55555"}}
@@ -99,14 +102,17 @@ func TestProcessorSecurityValidatesActiveUpstreamBeforeStores(t *testing.T) {
 func TestProcessorSecurityRejectsPlaintextUpstreamSNIWithoutStoreEffects(t *testing.T) {
 	t.Setenv("LIPPYCAT_PRODUCTION", "")
 	root := filepath.Join(t.TempDir(), "must-not-exist")
+	// This fixture must reach transport validation without claiming reliable
+	// event custody or creating any upstream store.
 	config := Config{
 		ProcessorID: "upstream-sni-security", ListenAddr: "127.0.0.1:0",
 		UpstreamProcessors:  []failover.Endpoint{{Address: "127.0.0.1:55555", TLSServerName: "processor.example"}},
 		UpstreamForwardMode: "events", UpstreamEventSpoolDirectory: filepath.Join(root, "upstream-events"),
-		FilterFile:       filepath.Join(root, "filters", "policy.yaml"),
-		WriteFile:        filepath.Join(root, "output.pcap"),
-		PcapWriterConfig: &PcapWriterConfig{Enabled: true, OutputDir: filepath.Join(root, "calls")},
-		TLSKeylogConfig:  &TLSKeylogWriterConfig{OutputDir: filepath.Join(root, "keys")},
+		UpstreamEventDeliveryProfile: "memory_only",
+		FilterFile:                   filepath.Join(root, "filters", "policy.yaml"),
+		WriteFile:                    filepath.Join(root, "output.pcap"),
+		PcapWriterConfig:             &PcapWriterConfig{Enabled: true, OutputDir: filepath.Join(root, "calls")},
+		TLSKeylogConfig:              &TLSKeylogWriterConfig{OutputDir: filepath.Join(root, "keys")},
 	}
 	p, err := New(config)
 	require.Nil(t, p)

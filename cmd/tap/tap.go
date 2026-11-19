@@ -26,6 +26,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/processor/source"
 	"github.com/endorses/lippycat/internal/pkg/protocolcatalog"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
 )
 
@@ -271,7 +272,10 @@ var (
 	structuredLogFlags    logflags.Values
 )
 
+var eventTransportFlags *pflag.FlagSet
+
 func init() {
+	eventTransportFlags = TapCmd.PersistentFlags()
 	cmdutil.InstallSecurityFlagErrors(TapCmd)
 	installTapSIPPriorityFlagErrors(TapCmd)
 	registerTapSIPPriorityFlags(TapCmd.PersistentFlags())
@@ -329,6 +333,9 @@ func init() {
 	TapCmd.PersistentFlags().StringVar(&forwardMode, "forward-mode", "packets", "Upstream forwarding mode: packets or events")
 	TapCmd.PersistentFlags().BoolVar(&eventFallbackToPackets, "event-fallback-to-packets", false, "Allow an event-mode upstream session to visibly fall back to packet forwarding when negotiation fails")
 	TapCmd.PersistentFlags().StringVar(&eventDeliveryProfile, "event-delivery-profile", "reliable", "Upstream event delivery profile: reliable or memory-only")
+	TapCmd.PersistentFlags().String("event-destination-id", "", "Logical immediate receiver for event custody")
+	TapCmd.PersistentFlags().String("event-trusted-cert", "", "PEM certificate pinning the event receiver public key")
+	TapCmd.PersistentFlags().String("event-ingress-destination-id", "", "Logical event custody identity served by this node")
 	TapCmd.PersistentFlags().StringVar(&eventSpoolDir, "event-spool-dir", "/var/tmp/lippycat-tap-event-spool", "Crash-recoverable upstream event spool directory")
 	TapCmd.PersistentFlags().Uint64Var(&eventSpoolMaxBytes, "event-spool-max-bytes", 1<<30, "Maximum upstream event spool size in bytes (0 = unlimited)")
 	TapCmd.PersistentFlags().DurationVar(&eventSpoolMaxAge, "event-spool-max-age", 24*time.Hour, "Maximum age of upstream event batches in the spool (0 = unlimited)")
@@ -452,6 +459,9 @@ func init() {
 	_ = viper.BindPFlag("tap.forward_mode", TapCmd.PersistentFlags().Lookup("forward-mode"))
 	_ = viper.BindPFlag("tap.events.fallback_to_packets", TapCmd.PersistentFlags().Lookup("event-fallback-to-packets"))
 	_ = viper.BindPFlag("tap.events.delivery_profile", TapCmd.PersistentFlags().Lookup("event-delivery-profile"))
+	_ = viper.BindPFlag("tap.events.destination_id", TapCmd.PersistentFlags().Lookup("event-destination-id"))
+	_ = viper.BindPFlag("tap.events.trusted_cert", TapCmd.PersistentFlags().Lookup("event-trusted-cert"))
+	_ = viper.BindPFlag("tap.events.ingress.destination_id", TapCmd.PersistentFlags().Lookup("event-ingress-destination-id"))
 	_ = viper.BindPFlag("tap.events.spool.dir", TapCmd.PersistentFlags().Lookup("event-spool-dir"))
 	_ = viper.BindPFlag("tap.events.spool.max_bytes", TapCmd.PersistentFlags().Lookup("event-spool-max-bytes"))
 	_ = viper.BindPFlag("tap.events.spool.max_age", TapCmd.PersistentFlags().Lookup("event-spool-max-age"))

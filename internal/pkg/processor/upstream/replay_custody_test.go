@@ -11,7 +11,7 @@ import (
 )
 
 func TestReplayCustodyJoinsLocalTailWithoutRetiringSessionOrLiveSibling(t *testing.T) {
-	manager := NewManager(Config{ForwardMode: "events"}, nil)
+	manager := boundEventManager(t)
 	router, err := NewEventRouter(manager, EventRouterConfig{SpoolDirectory: t.TempDir(), Policy: eventspool.DropOldest, Profile: eventsv1.IngressProfile_INGRESS_PROFILE_RELIABLE})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, router.Close(context.Background())) })

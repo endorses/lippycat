@@ -546,14 +546,14 @@ processor explicitly:
 lc process --listen :55555 --id regional \
   --processor central:55555 --forward-mode events \
   --event-delivery-profile reliable \
+  --event-destination-id central-events --event-trusted-cert central.crt \
   --event-spool-dir /var/lib/lippycat/processor-event-spool \
   --tls-cert server.crt --tls-key server.key --tls-ca ca.crt
 ```
 
-The relay preserves the originating producer identity and sequence. Reliable
-mode retains unacknowledged batches in the event spool; memory-only mode can
-lose acknowledged work on a crash. Packet fallback is disabled unless
-`--event-fallback-to-packets` is explicitly set.
+The relay preserves the originating producer identity and sequence. Reliable mode retains unacknowledged batches in the event spool; memory-only mode can lose acknowledged work on a crash. Bound event modes reject packet fallback. Only unbound `memory-only` compatibility mode may explicitly enable `--event-fallback-to-packets`.
+
+Configure the authenticated immediate receiver before enabling reliable events. See [Event receiver binding](../part4-administration/operations.md#event-receiver-binding) for mTLS, custody scope, immutable storage identity and migration, and the [configuration reference](../appendices/config-reference.md#event-receiver-binding-settings) for flags, YAML and environment variables.
 
 ### Operating the reliable upstream event spool {#operating-the-reliable-upstream-event-spool}
 

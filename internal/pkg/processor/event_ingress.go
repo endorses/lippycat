@@ -20,6 +20,7 @@ import (
 	"time"
 
 	eventsv1 "github.com/endorses/lippycat/api/gen/events/v1"
+	"github.com/endorses/lippycat/internal/pkg/eventdest"
 	"github.com/endorses/lippycat/internal/pkg/eventloss"
 	"github.com/endorses/lippycat/internal/pkg/events"
 	"github.com/endorses/lippycat/internal/pkg/events/protoadapter"
@@ -33,6 +34,7 @@ const defaultIngressMaxBatchBytes = protoadapter.MaxEncodedBatchBytes
 const eventIngressRetryInterval = 10 * time.Millisecond
 
 type EventIngressPolicy struct {
+	DestinationID string
 	Dispatcher    *events.Dispatcher
 	Profile       string
 	WALDirectory  string
@@ -56,6 +58,7 @@ func ingressKey(sourceNodeID, producerSessionID string) ingressSessionKey {
 }
 
 type eventIngress struct {
+	destinationID string
 	dispatcher    *events.Dispatcher
 	enqueueBatch  func([]events.Event) bool
 	profile       eventsv1.IngressProfile
@@ -76,6 +79,11 @@ type eventIngress struct {
 }
 
 func newEventIngress(p EventIngressPolicy) (*eventIngress, error) {
+	if p.DestinationID != "" {
+		if err := eventdest.ValidateDestination(p.DestinationID); err != nil {
+			return nil, err
+		}
+	}
 	profile := eventsv1.IngressProfile_INGRESS_PROFILE_MEMORY_ONLY
 	if p.Profile != "" && p.Profile != "memory_only" && p.Profile != "reliable" {
 		return nil, fmt.Errorf("invalid event ingress profile %q", p.Profile)
@@ -90,7 +98,7 @@ func newEventIngress(p EventIngressPolicy) (*eventIngress, error) {
 		return nil, fmt.Errorf("event ingress maximum batch bytes %d is below the durable forwarding contract %d", p.MaxBatchBytes, protoadapter.MaxEncodedBatchBytes)
 	}
 	i := &eventIngress{
-		dispatcher: p.Dispatcher, profile: profile, maxBatchBytes: p.MaxBatchBytes,
+		destinationID: p.DestinationID, dispatcher: p.Dispatcher, profile: profile, maxBatchBytes: p.MaxBatchBytes,
 		sessions: make(map[ingressSessionKey]ingressSession), delivered: make(map[ingressSessionKey]ingressSession),
 		pending: make(map[ingressSessionKey][]pendingIngressBatch), retryStop: make(chan struct{}),
 	}
@@ -101,7 +109,7 @@ func newEventIngress(p EventIngressPolicy) (*eventIngress, error) {
 		if p.WALDirectory == "" {
 			return nil, errors.New("reliable event ingress requires a WAL directory")
 		}
-		wal, err := openEventWAL(p.WALDirectory, p.WALMaxBytes)
+		wal, err := openEventWALForDestination(p.WALDirectory, p.WALMaxBytes, p.DestinationID)
 		if err != nil {
 			return nil, err
 		}
@@ -118,6 +126,23 @@ func newEventIngress(p EventIngressPolicy) (*eventIngress, error) {
 	i.lossReceipts = receipts
 	if i.wal != nil {
 		i.wal.lossReceipts = receipts
+		// The file was opened before receipt ownership was acquired. A previous
+		// owner may have completed its final append/reset in between; only the
+		// exclusively owned size may drive recovery limits or append rollback.
+		info, err := i.wal.file.Stat()
+		if err != nil {
+			return nil, errors.Join(err, i.wal.close())
+		}
+		i.wal.size = info.Size()
+		if i.wal.size > i.wal.maxBytes-i.wal.receiptBytes {
+			return nil, errors.Join(errors.New("recovered WAL and loss receipts exceed configured byte limit"), i.wal.close())
+		}
+		if p.DestinationID != "" && i.wal.size != 0 {
+			i.wal.walHeaderSize = int64(len(boundIngressWALHeader(p.DestinationID)))
+		}
+		if err := i.wal.bindDestination(p.DestinationID); err != nil {
+			return nil, errors.Join(err, i.wal.close())
+		}
 	}
 	return i, nil
 }
@@ -125,6 +150,18 @@ func newEventIngress(p EventIngressPolicy) (*eventIngress, error) {
 func (s *EventService) StreamEvents(stream eventsv1.EventService_StreamEventsServer) error {
 	if s.ingress == nil || s.ingress.dispatcher == nil {
 		return status.Error(codes.FailedPrecondition, "event ingress is unavailable")
+	}
+	if err := eventdest.ValidateRequest(stream.Context(), s.ingress.destinationID); err != nil {
+		return status.Error(codes.PermissionDenied, err.Error())
+	}
+	if s.ingress.destinationID != "" {
+		headers, err := eventdest.ResponseHeaders(s.ingress.destinationID)
+		if err != nil {
+			return status.Error(codes.FailedPrecondition, err.Error())
+		}
+		if err = stream.SendHeader(headers); err != nil {
+			return err
+		}
 	}
 	first, err := stream.Recv()
 	if err != nil {
@@ -569,6 +606,8 @@ func (i *eventIngress) recover() error {
 
 type eventWAL struct {
 	storageVersion uint32
+	walHeaderSize  int64
+	destinationID  string
 	receiptBytes   int64
 	lossReceipts   *lossReceiptStore
 	mu             sync.Mutex
@@ -582,6 +621,13 @@ type eventWAL struct {
 }
 
 func openEventWAL(dir string, max int64) (*eventWAL, error) {
+	return openEventWALForDestination(dir, max, "")
+}
+
+func openEventWALForDestination(dir string, max int64, destination string) (*eventWAL, error) {
+	if err := preflightIngressDestination(dir, destination); err != nil {
+		return nil, err
+	}
 	if max <= 0 {
 		max = 1 << 30
 	}
@@ -597,13 +643,22 @@ func openEventWAL(dir string, max int64) (*eventWAL, error) {
 		_ = f.Close()
 		return nil, err
 	}
-	return &eventWAL{file: f, storageVersion: 1, maxBytes: max, maxRecordBytes: defaultIngressMaxBatchBytes, size: info.Size(), dir: dir}, nil
+	w := &eventWAL{file: f, destinationID: destination, storageVersion: 1, maxBytes: max, maxRecordBytes: defaultIngressMaxBatchBytes, size: info.Size(), dir: dir}
+	if destination != "" && info.Size() != 0 {
+		w.walHeaderSize = int64(len(boundIngressWALHeader(destination)))
+	}
+	return w, nil
 }
 
 func (w *eventWAL) checkpoint(sessions map[ingressSessionKey]ingressSession) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	durable := durableIngressCheckpoint{Version: w.storageVersion, Sessions: make([]durableIngressSession, 0, len(sessions))}
+	if w.destinationID != "" {
+		durable.Version = 3
+		durable.DestinationID = w.destinationID
+		durable.CustodyVersion = w.storageVersion
+	}
 	for key, state := range sessions {
 		durable.Sessions = append(durable.Sessions, durableIngressSession{SourceNodeID: key.sourceNodeID, ProducerSessionID: key.producerSessionID, Batch: state.batch, Event: state.event})
 	}
@@ -654,6 +709,20 @@ func (w *eventWAL) loadCheckpoint() (map[ingressSessionKey]ingressSession, error
 	if durable.Version == 0 {
 		return loadLegacyIngressCheckpoint(payload)
 	}
+	if durable.Version == 3 {
+		if err := validateBoundIngressCheckpoint(payload); err != nil {
+			return nil, err
+		}
+		if durable.DestinationID == "" || durable.DestinationID != w.destinationID || (durable.CustodyVersion != 1 && durable.CustodyVersion != 2) {
+			return nil, errors.New("event ingress WAL destination mismatch or invalid bound checkpoint")
+		}
+		durable.Version = durable.CustodyVersion
+	} else if w.destinationID != "" {
+		// Empty legacy checkpoints are upgraded only by bindDestination, before use.
+		if len(durable.Sessions) != 0 {
+			return nil, errors.New("legacy event ingress WAL has no authenticated destination")
+		}
+	}
 	if durable.Version != 1 && durable.Version != 2 {
 		return nil, fmt.Errorf("decode event ingress checkpoint: unsupported version %d", durable.Version)
 	}
@@ -689,8 +758,10 @@ func loadLegacyIngressCheckpoint(payload []byte) (map[ingressSessionKey]ingressS
 }
 
 type durableIngressCheckpoint struct {
-	Version  uint32                  `json:"version"`
-	Sessions []durableIngressSession `json:"sessions"`
+	DestinationID  string                  `json:"destination_id,omitempty"`
+	CustodyVersion uint32                  `json:"custody_version,omitempty"`
+	Version        uint32                  `json:"version"`
+	Sessions       []durableIngressSession `json:"sessions"`
 }
 
 type durableIngressSession struct {
@@ -751,11 +822,11 @@ func (w *eventWAL) rollbackAppend() error {
 func (w *eventWAL) replay(fn func(*eventsv1.ProtocolEventBatch) error) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if _, err := w.file.Seek(0, io.SeekStart); err != nil {
+	if _, err := w.file.Seek(w.walHeaderSize, io.SeekStart); err != nil {
 		return err
 	}
 	r := bufio.NewReader(w.file)
-	var validSize int64
+	validSize := w.walHeaderSize
 	for {
 		var h [8]byte
 		_, err := io.ReadFull(r, h[:])
@@ -826,16 +897,16 @@ func (w *eventWAL) reset() error {
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if err := w.file.Truncate(0); err != nil {
+	if err := w.file.Truncate(w.walHeaderSize); err != nil {
 		return err
 	}
-	if _, err := w.file.Seek(0, io.SeekStart); err != nil {
+	if _, err := w.file.Seek(w.walHeaderSize, io.SeekStart); err != nil {
 		return err
 	}
 	if err := w.file.Sync(); err != nil {
 		return err
 	}
-	w.size = 0
+	w.size = w.walHeaderSize
 	return nil
 }
 

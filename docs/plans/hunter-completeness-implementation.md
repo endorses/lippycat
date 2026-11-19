@@ -12497,6 +12497,43 @@ open. The broader shared-pipeline and tap-parity rows remain open for their
 remaining paths and aggregate qualification.
 
 
+### Authenticated event receiver binding compatibility decision
+
+Event delivery will bind retained producer sessions to an explicit logical
+receiving service and its pinned SHA-256 SubjectPublicKeyInfo fingerprint.
+Endpoint addresses remain routing choices within that binding. The existing
+event ACK continues to mean the configured immediate receiver's admission or
+WAL custody according to the negotiated profile; it does not assert a signed
+central or downstream-consumer receipt. Processor upstream forwarding owns a
+separate explicit receiver binding and must preserve its retained historical
+binding across route changes. No simultaneous multi-destination capture is added.
+
+A versioned gRPC metadata contract carries the requested receiver identity and
+receiver's configured identity. Both peers reject missing, duplicate, malformed
+or unsupported binding metadata for an explicitly bound session. The sender
+requires verified TLS and the pinned peer key before exposing any event payload,
+releasing readiness or persisting offered progress. Unsupported old peers cannot
+silently downgrade a bound stream. Existing event protobuf fields and signature inputs remain unchanged.
+
+Bound session policy and spool/checkpoint format version 2 persist destination
+and pinned authority alongside the existing source/session identity, sequences,
+records, exact loss coverage and offered history. Legacy destination-less backlog
+cannot acquire authority from present endpoints or configuration. It remains
+untouched with an actionable error; operators retain the old deployment to drain
+it or preserve the directory separately. An empty legacy store may start a new
+producer identity under an explicit binding. Old readers must reject bound state;
+no unsupported downgrade or automatic relabeling is allowed. Receiver WAL state
+must likewise retain its configured destination rather than infer historical
+ownership at reopen. Commit uncertainty and exclusive ownership remain intact.
+
+- [x] Implement destination-bound versioned event session policy and durable spool recovery, preserving legacy backlog and exact loss/offer identity through failed commits.
+- [x] Implement strict authenticated receiver metadata negotiation with pinned verified TLS before event payload, readiness or offered-state mutation.
+- [x] Wire explicit immutable receiver binding through hunter, processor ingress and processor upstream configuration and reconnect paths.
+- [x] Bind receiver WAL ownership and upstream retained work to their configured logical receiver; reject unrelated route or authority replacement without relabeling backlog.
+- [x] Verify old/new negotiation, same-destination reconnect, wrong destination/key, legacy recovery, failed persistence and actual receiver ACK custody with focused races and required build checks.
+- [x] Document receiver-scoped custody, settings, migration and downgrade behavior in command/manual references and every translation, then commit verified implementation and checked plan evidence.
+
+
 ### Dispatcher counter saturation and current-owner observation
 
 Every dispatcher cumulative enqueue, sink-fanout, queue-drop, sink-error and
@@ -12664,3 +12701,60 @@ reviewed artifacts. All 32 headings, identifiers, source/test paths, named test
 declarations and document links pass integrity checks. No product tests were
 rerun for this documentation-only increment. Underlying broad implementation
 and qualification tasks remain open.
+
+
+### Authenticated event receiver binding and recovery
+
+Hunter and processor/tap upstream reliable event delivery now require an
+explicit logical immediate receiver and pinned SHA-256 TLS leaf SPKI, alongside
+verified mutual TLS. Processor/tap reliable ingress requires its configured
+logical destination. Shared strict settings preserve flag/environment/file
+precedence, reject partial pairs and non-string values, and reject identifiers
+that ordinary gRPC metadata cannot transmit. Direct live constructors reject
+unsupported profiles before persistent effects. Bound modes cannot fall back
+to raw packets; explicit unbound memory-only compatibility remains available.
+
+Version-1 metadata negotiation authenticates headers and peer before Open,
+payload, readiness or offered progress. Each upstream route reauthenticates
+after the payload-free readiness probe. Same-destination/key reconnect and
+equivalent endpoints preserve retained producer/session identity. ACK custody
+continues to belong to the configured immediate receiver; no signed central or
+downstream receipt is introduced.
+
+Bound sender session policy/manifests/journals use version 2. Bound receiver
+checkpoints use version 3, retaining the underlying custody version, with an
+incompatible destination-bearing WAL header. Old readers reject bound formats.
+Read-only ownership checks precede repair, truncation, synchronization and
+cleanup. Legacy nonempty backlog refuses unchanged; empty legacy sender state
+may create a new bound producer. Binding remains immutable after drain. Failed
+and uncertain commits preserve records, exact losses and offered history. A
+completed receiver binding refuses missing checkpoint/WAL custody rather than
+reinitializing it; checkpoint-only interrupted initialization remains recoverable.
+No event protobuf schema, receipt signing input or dependency changes are made.
+
+Focused spool, receiver, upstream authentication/replay, finite hunter and real
+processor pause/loss/reconnect/hierarchy races pass three repetitions. Existing
+reliable fixtures retain reliable custody and now use real mutual TLS and
+explicit bindings; pure analysis-demand/security tests explicitly select their
+non-custody memory-only profile. The paused-WAL assertion excludes only the
+preexisting format header and still proves no ordinary batch append under PAUSE.
+Independent review found and resolved non-ASCII metadata IDs, completed-binding
+WAL corruption recovery and the direct live profile-validation bypass.
+
+Final ordinary affected races pass for command utilities, hunt/process/tap,
+binding, event forwarding, connection and spool; full hunter and processor races
+also pass (processor 19.566s). Final affected LI races pass for all these
+packages plus upstream (processor 154.953s). `make test` passes its all-tag
+integration suite and dedicated LI packages; `make build-matrix verify-no-li`
+passes supported builds, vet and LI exclusion. Qualification uses the unchanged
+committed event API schema. CUDA and
+privileged live-capture/backend qualification remain unrun.
+
+Command references and the English manual describe settings, receiver custody,
+migration, downgrade and failure behavior. German and Catalan each translate all
+6,547 current messages; `make manual-check` and every-edition `make manual` pass.
+The existing mdBook/gettext version warning does not prevent the build. The
+[coverage ledger](../research/hunter-completeness-coverage.md#hc-26-follow-up)
+records focused results and exact new source/storage blobs. Durable access
+blocking, authenticated re-enable, administrative purge and broader phase-8/13
+qualification remain open.

@@ -36,7 +36,7 @@ func catalogHunter(t *testing.T, config Config, matcher bool) *Hunter {
 	t.Helper()
 	config.HunterID = "catalog-edge"
 	config.ProcessorAddr = "processor:55555"
-	h, err := New(config)
+	h, err := New(eventFixtureConfig(t, config))
 	require.NoError(t, err)
 	if matcher {
 		af, err := NewApplicationFilter(nil)
@@ -240,7 +240,7 @@ func TestConcreteHTTPStartupCatalog(t *testing.T) {
 		{"empty", []string{}, []string{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			h, err := New(Config{HunterID: "edge", ProcessorAddr: "processor:55555", SupportedFilterTypes: tc.requested, HTTPPacketProcessorFactory: concreteHTTPFactory})
+			h, err := New(eventFixtureConfig(t, Config{HunterID: "edge", ProcessorAddr: "processor:55555", SupportedFilterTypes: tc.requested, HTTPPacketProcessorFactory: concreteHTTPFactory}))
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, h.Close()) })
 			af, err := NewApplicationFilter(nil)
@@ -258,10 +258,10 @@ func TestConcreteHTTPStartupCatalog(t *testing.T) {
 
 func TestConcreteHTTPStartupRejectsEventModeAndFakeClaims(t *testing.T) {
 	called := false
-	_, err := New(Config{HunterID: "edge", ProcessorAddr: "processor:55555", ForwardMode: "events", HTTPPacketProcessorFactory: func(context.Context, *Hunter) (*httpcapture.HTTPPacketProcessor, error) {
+	_, err := New(eventFixtureConfig(t, Config{HunterID: "edge", ProcessorAddr: "processor:55555", ForwardMode: "events", HTTPPacketProcessorFactory: func(context.Context, *Hunter) (*httpcapture.HTTPPacketProcessor, error) {
 		called = true
 		return nil, nil
-	}})
+	}}))
 	require.ErrorContains(t, err, "requires packet forwarding mode")
 	require.False(t, called)
 	h := catalogHunter(t, Config{SupportedFilterTypes: []string{"bpf", "http_host", "http_path"}}, true)
@@ -285,10 +285,10 @@ func TestConcreteHTTPStartupCachedPolicyAndDisableFence(t *testing.T) {
 	cfg.SigningKeyFile = ""
 	cfg.Startup = "cached"
 	config := Config{HunterID: "edge", ProcessorAddr: "processor:55555", SupportedFilterTypes: []string{"bpf", "http_host", "http_path"}, FilterPolicy: cfg}
-	_, err = New(config)
+	_, err = New(eventFixtureConfig(t, config))
 	require.Error(t, err, "generic cached HTTP policy still fails construction")
 	config.HTTPPacketProcessorFactory = concreteHTTPFactory
-	h, err := New(config)
+	h, err := New(eventFixtureConfig(t, config))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, h.Close()) })
 	require.Len(t, h.filterManager.GetFilters(), 1)
@@ -311,6 +311,6 @@ func TestConcreteHTTPStartupCachedPolicyAndDisableFence(t *testing.T) {
 
 func TestConcreteHTTPFactoryFailureReturnsOriginalError(t *testing.T) {
 	sentinel := errors.New("constructor failed")
-	_, err := New(Config{HunterID: "edge", ProcessorAddr: "processor:55555", HTTPPacketProcessorFactory: func(context.Context, *Hunter) (*httpcapture.HTTPPacketProcessor, error) { return nil, sentinel }})
+	_, err := New(eventFixtureConfig(t, Config{HunterID: "edge", ProcessorAddr: "processor:55555", HTTPPacketProcessorFactory: func(context.Context, *Hunter) (*httpcapture.HTTPPacketProcessor, error) { return nil, sentinel }}))
 	require.ErrorIs(t, err, sentinel)
 }

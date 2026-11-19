@@ -34,6 +34,7 @@ func TestHuntPersistentFlagContract(t *testing.T) {
 		"buffer-size": "10000", "debug-allow-non-loopback": "false", "debug-listen": "",
 		"disk-buffer": "false", "disk-buffer-dir": "/var/tmp/lippycat-buffer", "disk-buffer-max-mb": "1024",
 		"esp-heuristic": "false", "esp-icv-size": "-1", "esp-null": "false", "filter": "",
+		"event-destination-id": "", "event-trusted-cert": "",
 		"event-delivery-profile": "reliable", "event-fallback-to-packets": "false",
 		"event-spool-dir": "/var/tmp/lippycat-event-spool", "event-spool-exhaustion-policy": "drop_oldest",
 		"event-spool-max-age": "24h0m0s", "event-spool-max-bytes": "1073741824", "forward-mode": "packets",
@@ -174,12 +175,12 @@ func bindingFixture(flagType, original string) string {
 // explicit (default []) annotation for inventory-local-cidrs.
 func TestHuntRenderedHelpSnapshots(t *testing.T) {
 	want := map[string]string{
-		"hunt":  "08feb9949f5a80046b6d48d44e98b65094533561e865fe3bf15c50419d109991",
-		"dns":   "5cac8bd86f35269b7952bae25be5aace3d5d676f56c0d589967898d5df4cf947",
-		"http":  "4794846fe52200b4228db35fbeda9c0598b95b097d456de8a6a423c6e42876d1",
-		"tls":   "ba95c91547996b33d48a7d144e4aebad466e8c409d7eaa291d09cb1bae56175e",
-		"email": "fd0b47e8dcbba296e992d225861f20a05d9598fae287ab456f24355598123257",
-		"voip":  "e290f1a0cd4f3aedd70bb9fe3721ab12177f0ca3ada341aaefe90d0c602a98bd",
+		"hunt":  "01bf54a0110253bf46dbe13ee221339e6c5b4365bc7fe2c9be2e06ab86b47dde",
+		"dns":   "c0dd4e0f421791c4e6346d0f7770fc5bd3c72aa5a0f9185bca9ca557f8965ba8",
+		"http":  "bcd6d17c813439e042ab9d4624c7f0b7fafbef7fd74e2bb4402864dcf8b77dc6",
+		"tls":   "440b4c64fce7fe906cfc201dfd89ba1dd544b20c29f87a731570fa1b8e6a725a",
+		"email": "78537a02bf5923a55d8bbd5b3cdf30a13ecd66c1d1668f7f775cf6a8e8a669bd",
+		"voip":  "3f9ff3eda750951196cd42b929addd484ba194cebc6247023a0d42d773abebd7",
 	}
 	commands := map[string]*cobra.Command{"hunt": HuntCmd, "dns": dnsHuntCmd, "http": httpHuntCmd, "tls": tlsHuntCmd, "email": emailHuntCmd, "voip": voipHuntCmd}
 	for name, cmd := range commands {

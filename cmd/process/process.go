@@ -23,6 +23,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/processor"
 	"github.com/endorses/lippycat/internal/pkg/signals"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
 )
 
@@ -166,7 +167,10 @@ var (
 	structuredLogFlags    logflags.Values
 )
 
+var eventTransportFlags *pflag.FlagSet
+
 func init() {
+	eventTransportFlags = ProcessCmd.Flags()
 	cmdutil.InstallSecurityFlagErrors(ProcessCmd)
 	_ = viper.BindEnv("processor.tls.client_auth", "LIPPYCAT_PROCESSOR_TLS_CLIENT_AUTH")
 	_ = viper.BindEnv("processor.insecure", "LIPPYCAT_PROCESSOR_INSECURE")
@@ -188,6 +192,9 @@ func init() {
 	ProcessCmd.Flags().StringVar(&forwardMode, "forward-mode", "packets", "Upstream forwarding mode: packets or events")
 	ProcessCmd.Flags().BoolVar(&eventFallbackToPackets, "event-fallback-to-packets", false, "Allow an event-mode upstream session to visibly fall back to packet forwarding when negotiation fails")
 	ProcessCmd.Flags().StringVar(&eventDeliveryProfile, "event-delivery-profile", "reliable", "Upstream event delivery profile: reliable or memory-only")
+	ProcessCmd.Flags().String("event-destination-id", "", "Logical immediate receiver for event custody")
+	ProcessCmd.Flags().String("event-trusted-cert", "", "PEM certificate pinning the event receiver public key")
+	ProcessCmd.Flags().String("event-ingress-destination-id", "", "Logical event custody identity served by this node")
 	ProcessCmd.Flags().StringVar(&eventSpoolDir, "event-spool-dir", "/var/tmp/lippycat-processor-event-spool", "Crash-recoverable upstream event spool directory")
 	ProcessCmd.Flags().Uint64Var(&eventSpoolMaxBytes, "event-spool-max-bytes", 1<<30, "Maximum upstream event spool size in bytes (0 = unlimited)")
 	ProcessCmd.Flags().DurationVar(&eventSpoolMaxAge, "event-spool-max-age", 24*time.Hour, "Maximum age of upstream event batches in the spool (0 = unlimited)")
@@ -275,6 +282,9 @@ func init() {
 	_ = viper.BindPFlag("processor.forward_mode", ProcessCmd.Flags().Lookup("forward-mode"))
 	_ = viper.BindPFlag("processor.events.fallback_to_packets", ProcessCmd.Flags().Lookup("event-fallback-to-packets"))
 	_ = viper.BindPFlag("processor.events.delivery_profile", ProcessCmd.Flags().Lookup("event-delivery-profile"))
+	_ = viper.BindPFlag("processor.events.destination_id", ProcessCmd.Flags().Lookup("event-destination-id"))
+	_ = viper.BindPFlag("processor.events.trusted_cert", ProcessCmd.Flags().Lookup("event-trusted-cert"))
+	_ = viper.BindPFlag("processor.events.ingress.destination_id", ProcessCmd.Flags().Lookup("event-ingress-destination-id"))
 	_ = viper.BindPFlag("processor.events.spool.dir", ProcessCmd.Flags().Lookup("event-spool-dir"))
 	_ = viper.BindPFlag("processor.events.spool.max_bytes", ProcessCmd.Flags().Lookup("event-spool-max-bytes"))
 	_ = viper.BindPFlag("processor.events.spool.max_age", ProcessCmd.Flags().Lookup("event-spool-max-age"))
@@ -745,6 +755,15 @@ func normalizeEventProfile(profile string) string {
 }
 
 func applyProcessEventTransportConfig(config *processor.Config) error {
+	var err error
+	config.UpstreamEventDestination, err = cmdutil.ResolveEventDestination(viper.GetViper(), eventTransportFlags, "processor")
+	if err != nil {
+		return err
+	}
+	config.EventDestinationID, err = cmdutil.ResolveEventIngressDestination(viper.GetViper(), eventTransportFlags, "processor")
+	if err != nil {
+		return err
+	}
 	config.UpstreamForwardMode = strings.ToLower(viper.GetString("processor.forward_mode"))
 	config.UpstreamEventFallbackToPackets = viper.GetBool("processor.events.fallback_to_packets")
 	config.UpstreamEventDeliveryProfile = normalizeEventProfile(viper.GetString("processor.events.delivery_profile"))

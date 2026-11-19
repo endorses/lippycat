@@ -19,6 +19,7 @@ import (
 	eventsv1 "github.com/endorses/lippycat/api/gen/events/v1"
 	"github.com/endorses/lippycat/api/gen/management"
 	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/eventdest"
 	"github.com/endorses/lippycat/internal/pkg/events"
 	"github.com/endorses/lippycat/internal/pkg/events/protoadapter"
 	"github.com/endorses/lippycat/internal/pkg/failover"
@@ -41,14 +42,37 @@ type finiteEventGate struct {
 	block   bool
 	entered chan struct{}
 	once    sync.Once
+	binding eventdest.Binding
 }
 
 func (g *finiteEventGate) StreamEvents(stream eventsv1.EventService_StreamEventsServer) error {
+	if err := eventdest.ValidateRequest(stream.Context(), g.binding.DestinationID); err != nil {
+		return err
+	}
 	ctx, cancel := context.WithCancel(stream.Context())
 	defer cancel()
+	if g.binding != (eventdest.Binding{}) {
+		var err error
+		ctx, err = eventdest.WithBinding(ctx, g.binding)
+		if err != nil {
+			return err
+		}
+	}
 	peer, err := g.client.StreamEvents(ctx)
 	if err != nil {
 		return err
+	}
+	if g.binding != (eventdest.Binding{}) {
+		headers, err := peer.Header()
+		if err != nil {
+			return err
+		}
+		if err := eventdest.VerifyResponse(peer.Context(), headers, g.binding); err != nil {
+			return err
+		}
+		if err := stream.SendHeader(headers); err != nil {
+			return err
+		}
 	}
 	result := make(chan error, 2)
 	go func() {
@@ -101,12 +125,16 @@ type finiteEventFixture struct {
 func newFiniteEventFixture(t *testing.T, profile string, packets []capture.PacketInfo, corrupt, blockACK, blockHeartbeat bool, configure ...func(*Config)) *finiteEventFixture {
 	t.Helper()
 	pair, certificate, key, roots := rawIntegrationCertificate(t)
-	receiver := startFailoverProcessor(t, processor.Config{ProcessorID: "finite-events", ListenAddr: "127.0.0.1:0", FilterFile: filepath.Join(t.TempDir(), "managed", "filters.yaml"), TLSEnabled: true, TLSClientAuth: true, TLSCAFile: certificate, TLSCertFile: certificate, TLSKeyFile: key, EventIngressProfile: profile, EventIngressWALDirectory: t.TempDir(), EventQueueSize: 32, GracefulShutdownTimeout: 100 * time.Millisecond}, pair, roots, events.KindNTP, events.KindConn, events.KindSMTP, events.KindFileMetadata, events.KindHTTP)
+	var binding eventdest.Binding
+	if profile == "reliable" {
+		binding = eventFixtureBinding(t, certificate)
+	}
+	receiver := startFailoverProcessor(t, processor.Config{ProcessorID: "finite-events", ListenAddr: "127.0.0.1:0", FilterFile: filepath.Join(t.TempDir(), "managed", "filters.yaml"), TLSEnabled: true, TLSClientAuth: true, TLSCAFile: certificate, TLSCertFile: certificate, TLSKeyFile: key, EventIngressProfile: profile, EventDestinationID: binding.DestinationID, EventIngressWALDirectory: filepath.Join(t.TempDir(), "private-wal"), EventQueueSize: 32, GracefulShutdownTimeout: 100 * time.Millisecond}, pair, roots, events.KindNTP, events.KindConn, events.KindSMTP, events.KindFileMetadata, events.KindHTTP)
 	// Management and ingress share the same receiver registration and policy owner.
 	conn, err := grpc.NewClient(receiver.address, grpc.WithTransportCredentials(credentials.NewTLS(&tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{pair}, RootCAs: roots})))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, conn.Close()) })
-	gate := &finiteEventGate{client: eventsv1.NewEventServiceClient(conn), block: blockACK, entered: make(chan struct{})}
+	gate := &finiteEventGate{client: eventsv1.NewEventServiceClient(conn), block: blockACK, entered: make(chan struct{}), binding: binding}
 	heartbeat := &finiteHeartbeatControl{block: blockHeartbeat, entered: make(chan struct{}), release: make(chan struct{})}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
@@ -146,7 +174,7 @@ func newFiniteEventFixture(t *testing.T, profile string, packets []capture.Packe
 		require.NoError(t, err)
 	}
 	require.NoError(t, file.Close())
-	config := Config{HunterID: "finite-event-edge", OfflineFiles: []string{path}, Processors: []failover.Endpoint{{Address: listener.Addr().String()}}, Failover: failover.Config{AttemptTimeout: time.Second, RetryInitial: 10 * time.Millisecond, RetryMax: 20 * time.Millisecond}, BufferSize: 8, NoFilterPolicy: "allow", ForwardMode: "events", EventDeliveryProfile: profile, EventSpoolDir: t.TempDir(), TLSEnabled: true, TLSCAFile: certificate, TLSCertFile: certificate, TLSKeyFile: key, SendTimeout: time.Second}
+	config := Config{HunterID: "finite-event-edge", OfflineFiles: []string{path}, Processors: []failover.Endpoint{{Address: listener.Addr().String()}}, Failover: failover.Config{AttemptTimeout: time.Second, RetryInitial: 10 * time.Millisecond, RetryMax: 20 * time.Millisecond}, BufferSize: 8, NoFilterPolicy: "allow", ForwardMode: "events", EventDeliveryProfile: profile, EventDestination: binding, EventSpoolDir: t.TempDir(), TLSEnabled: true, TLSCAFile: certificate, TLSCertFile: certificate, TLSKeyFile: key, SendTimeout: time.Second}
 	for _, configure := range configure {
 		configure(&config)
 	}
@@ -361,7 +389,7 @@ func TestFiniteHunterEventsDrainRecoveredPrefixBeforeNewTail(t *testing.T) {
 		t.Run(profile, func(t *testing.T) {
 			f := newFiniteEventFixture(t, profile, finiteNTPPackets(t), false, false, false)
 			const session = "30313233343536373839616263646566"
-			spool, err := eventspool.Open(eventspool.Config{Directory: f.h.config.EventSpoolDir})
+			spool, err := eventspool.Open(eventspool.Config{Directory: f.h.config.EventSpoolDir, DestinationID: f.h.config.EventDestination.DestinationID, AuthoritySPKIFingerprint: f.h.config.EventDestination.AuthoritySPKIFingerprint})
 			require.NoError(t, err)
 			require.NoError(t, spool.BindSessionPolicy(f.h.eventSessionPolicy(session)))
 			env := events.Envelope{Timestamp: time.Unix(2, 0).UTC(), EventID: events.DeliveryEventID(f.h.config.HunterID, session, 1), ProducerSessionID: session, EventSequence: 1, UID: "old-flow", NodeID: f.h.config.HunterID, Flow: events.FlowTuple{Protocol: 17, SourceAddress: netip.MustParseAddr("192.0.2.1"), DestinationAddress: netip.MustParseAddr("192.0.2.2"), SourcePort: 123, DestinationPort: 40000}, CaptureScope: events.CaptureScopeFiltered}

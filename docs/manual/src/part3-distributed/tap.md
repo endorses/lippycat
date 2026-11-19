@@ -61,16 +61,14 @@ post-write hooks continue to work:
 ```bash
 sudo lc tap --no-filter-policy allow -i eth0 -P central:55555 --forward-mode events \
   --auto-rotate-pcap --auto-rotate-pcap-dir /var/lib/lippycat/pcap \
-  --event-spool-dir /var/lib/lippycat/event-spool --tls-ca ca.crt
+  --event-spool-dir /var/lib/lippycat/event-spool \
+  --event-destination-id central-events --event-trusted-cert central.crt \
+  --tls-cert node.crt --tls-key node.key --tls-ca ca.crt
 ```
 
-Use this topology to retain forensic evidence at the edge while centralizing
-less revealing metadata. Reliable event delivery uses a recoverable spool;
-`memory-only` can lose queue-admitted events on processor crash. Protect both
-PCAP and event spools with restricted permissions, encryption and retention
-limits. Event negotiation fails closed unless
-`--event-fallback-to-packets` explicitly permits fallback. The default packet
-mode remains interoperable with packet-only upstream versions.
+Use this topology to retain forensic evidence at the edge while centralizing less revealing metadata. Reliable event delivery uses a recoverable spool; `memory-only` can lose queue-admitted events on processor crash. Protect PCAP and event spools with restricted permissions, encryption and retention limits. Bound event modes reject packet fallback. Only unbound `memory-only` compatibility mode may explicitly permit fallback. Default packet mode remains interoperable with packet-only upstream versions.
+
+Configure the authenticated immediate receiver before enabling reliable events. See [Event receiver binding](../part4-administration/operations.md#event-receiver-binding) for mTLS, custody scope, immutable storage identity and migration, and the [configuration reference](../appendices/config-reference.md#event-receiver-binding-settings) for flags, YAML and environment variables.
 
 ### Operating the reliable upstream event spool {#operating-the-reliable-upstream-event-spool}
 

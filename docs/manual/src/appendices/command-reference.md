@@ -585,6 +585,7 @@ lc tap [flags]
 | `--event-allow-sensitive-fields`  |       | bool   | `false`       | Permit authorized requests for sensitive HTTP, SMTP, and file fields |
 | `--event-allow-file-metadata`     |       | bool   | `false`       | Permit authorized file-metadata requests; never file content         |
 | `--event-ingress-profile`         |       | string | `memory-only` | Downstream event acknowledgement: `memory-only` or `reliable`        |
+| `--event-ingress-destination-id`  |       | string |               | Logical event custody identity served locally                        |
 | `--event-ingress-wal-dir`         |       | string |               | Recoverable ingress WAL; required for reliable profile               |
 | `--event-ingress-wal-max-bytes`   |       | int64  | `1073741824`  | Maximum event-ingress WAL size                                       |
 | `--event-ingress-max-batch-bytes` |       | int    | `4194304`     | Maximum accepted event batch size                                    |
@@ -602,8 +603,10 @@ lc tap [flags]
 | `--processor-attempt-timeout`     |       | duration | `10s`                               | Deadline for each processor setup attempt                       |
 | `--processor-reconnect-attempts`  |       | int      | `1`                                 | Active processor retries; `0` advances immediately              |
 | `--forward-mode`                  |       | string   | `packets`                           | Upstream representation: `packets` or `events`                  |
-| `--event-fallback-to-packets`     |       | bool     | `false`                             | Explicitly allow packet fallback after failed event negotiation |
+| `--event-fallback-to-packets`     |       | bool     | `false`                             | Permit fallback only in unbound `memory-only` event mode        |
 | `--event-delivery-profile`        |       | string   | `reliable`                          | `reliable` or `memory-only` event delivery                      |
+| `--event-destination-id`          |       | string   |                                     | Logical immediate receiver for event custody                    |
+| `--event-trusted-cert`            |       | string   |                                     | PEM certificate pinning the receiver leaf public key            |
 | `--event-spool-dir`               |       | string   | `/var/tmp/lippycat-tap-event-spool` | Recoverable upstream event spool                                |
 | `--event-spool-max-bytes`         |       | uint     | `1073741824`                        | Spool byte limit (0 = unlimited)                                |
 | `--event-spool-max-age`           |       | duration | `24h`                               | Spool age limit (0 = unlimited)                                 |
@@ -764,8 +767,10 @@ lc hunt [flags]
 | `--processor-attempt-timeout`     |       | duration | `10s`                           | Deadline for each processor setup attempt                          |
 | `--processor-reconnect-attempts`  |       | int      | `1`                             | Active processor retries; `0` advances immediately                 |
 | `--forward-mode`                  |       | string   | `packets`                       | Upstream representation: `packets` or `events`                     |
-| `--event-fallback-to-packets`     |       | bool     | `false`                         | Explicitly allow packet fallback after failed event negotiation    |
+| `--event-fallback-to-packets`     |       | bool     | `false`                         | Permit fallback only in unbound `memory-only` event mode           |
 | `--event-delivery-profile`        |       | string   | `reliable`                      | `reliable` or `memory-only` event delivery                         |
+| `--event-destination-id`          |       | string   |                                 | Logical immediate receiver for event custody                       |
+| `--event-trusted-cert`            |       | string   |                                 | PEM certificate pinning the receiver leaf public key               |
 | `--event-spool-dir`               |       | string   | `/var/tmp/lippycat-event-spool` | Recoverable event spool                                            |
 | `--event-spool-max-bytes`         |       | uint     | `1073741824`                    | Spool byte limit (0 = unlimited)                                   |
 | `--event-spool-max-age`           |       | duration | `24h`                           | Spool age limit (0 = unlimited)                                    |
@@ -967,6 +972,7 @@ lc process [flags]
 | `--event-allow-sensitive-fields`  |       | bool   | `false`       | Permit authorized requests for sensitive HTTP, SMTP, and file fields |
 | `--event-allow-file-metadata`     |       | bool   | `false`       | Permit authorized file-metadata requests; never file content         |
 | `--event-ingress-profile`         |       | string | `memory-only` | Event acknowledgement profile: `memory-only` or `reliable`           |
+| `--event-ingress-destination-id`  |       | string |               | Logical event custody identity served locally                        |
 | `--event-ingress-wal-dir`         |       | string |               | Recoverable ingress WAL; required for reliable profile               |
 | `--event-ingress-wal-max-bytes`   |       | int64  | `1073741824`  | Maximum event-ingress WAL size                                       |
 | `--event-ingress-max-batch-bytes` |       | int    | `4194304`     | Maximum accepted event batch size                                    |
@@ -991,8 +997,10 @@ lc process [flags]
 | `--processor-attempt-timeout`     |       | duration | `10s`                                     | Deadline for each processor setup attempt                       |
 | `--processor-reconnect-attempts`  |       | int      | `1`                                       | Active processor retries; `0` advances immediately              |
 | `--forward-mode`                  |       | string   | `packets`                                 | Upstream representation: `packets` or `events`                  |
-| `--event-fallback-to-packets`     |       | bool     | `false`                                   | Explicitly allow packet fallback after failed event negotiation |
+| `--event-fallback-to-packets`     |       | bool     | `false`                                   | Permit fallback only in unbound `memory-only` event mode        |
 | `--event-delivery-profile`        |       | string   | `reliable`                                | `reliable` or `memory-only` event delivery                      |
+| `--event-destination-id`          |       | string   |                                           | Logical immediate receiver for event custody                    |
+| `--event-trusted-cert`            |       | string   |                                           | PEM certificate pinning the receiver leaf public key            |
 | `--event-spool-dir`               |       | string   | `/var/tmp/lippycat-processor-event-spool` | Recoverable upstream event spool                                |
 | `--event-spool-max-bytes`         |       | uint     | `1073741824`                              | Spool byte limit (0 = unlimited)                                |
 | `--event-spool-max-age`           |       | duration | `24h`                                     | Spool age limit (0 = unlimited)                                 |

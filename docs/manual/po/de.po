@@ -43568,3 +43568,159 @@ msgstr ""
 "ht umgehen. Siehe [Tap-VoIP-Auswahl](../part3-distributed/tap.md#voip-"
 "tap-voip) und [Konfigurationspriorität](config-reference.md#tap--tap-n"
 "ode)."
+
+#: src/part4-administration/operations.md:271
+msgid "Bound sender manifests, journals and session policy use version `2`. Bound receiver checkpoints use version `3` with a destination-bearing WAL header; older readers reject these formats before replay. Sparse loss receipts retain their own custody and deduplication state. Sender destination and pinned authority, and receiver logical destination, remain immutable after all payloads drain."
+msgstr "Gebundene Sendermanifeste, Journale und Sitzungsrichtlinien verwenden Version `2`. Gebundene Empfänger-Checkpoints verwenden Version `3` mit einem WAL-Header, der das Ziel enthält; ältere Leser lehnen diese Formate vor der Wiedergabe ab. Belege lückenhafter Verlustmeldungen behalten ihren eigenen Verwahrungs- und Deduplizierungszustand. Senderziel und gebundene Autorität sowie das logische Empfängerziel bleiben unveränderlich, nachdem alle Nutzdaten abgeflossen sind."
+
+#: src/part4-administration/operations.md:267
+#: src/appendices/config-reference.md:1361
+msgid "Configure `--event-destination-id` and `--event-trusted-cert` together on each sender or upstream relay. The certificate must be a single PEM certificate for the receiving service. Its SHA-256 SubjectPublicKeyInfo fingerprint pins the actual TLS peer leaf key, in addition to normal certificate verification. Route addresses may change only within the same logical destination and pinned authority. IDs contain 1–256 printable ASCII characters without whitespace."
+msgstr "Konfigurieren Sie `--event-destination-id` und `--event-trusted-cert` gemeinsam auf jedem Sender oder Upstream-Relay. Das Zertifikat muss ein einzelnes PEM-Zertifikat für den empfangenden Dienst sein. Sein SHA-256-SubjectPublicKeyInfo-Fingerabdruck bindet zusätzlich zur normalen Zertifikatsprüfung den tatsächlichen Blattschlüssel der TLS-Gegenstelle. Routenadressen dürfen sich nur innerhalb desselben logischen Ziels und derselben gebundenen Autorität ändern. IDs bestehen aus 1–256 druckbaren ASCII-Zeichen ohne Leerraum."
+
+#: src/part3-distributed/hunt.md:298 src/part3-distributed/process.md:556
+#: src/part3-distributed/tap.md:71
+msgid "Configure the authenticated immediate receiver before enabling reliable events. See [Event receiver binding](../part4-administration/operations.md#event-receiver-binding) for mTLS, custody scope, immutable storage identity and migration, and the [configuration reference](../appendices/config-reference.md#event-receiver-binding-settings) for flags, YAML and environment variables."
+msgstr "Konfigurieren Sie den authentifizierten unmittelbaren Empfänger, bevor Sie zuverlässige Ereignisübertragung aktivieren. Unter [Bindung des Ereignisempfängers](../part4-administration/operations.md#event-receiver-binding) finden Sie Informationen zu mTLS, zum Umfang der Verwahrung, zur unveränderlichen Speicheridentität und zur Migration; die [Konfigurationsreferenz](../appendices/config-reference.md#event-receiver-binding-settings) beschreibt Flags, YAML und Umgebungsvariablen."
+
+#: src/part4-administration/operations.md:237
+msgid "During rolling upgrades, update processors before event producers and keep packet mode as the compatibility baseline. Packet fallback is limited to explicitly unbound `memory-only` compatibility mode. Keep sensitive-field and file-metadata gates disabled unless required, and protect event spools, WALs, logs, and TUI transport as capture evidence."
+msgstr "Aktualisieren Sie bei schrittweisen Upgrades die Prozessoren vor den Ereigniserzeugern und behalten Sie den Paketmodus als Kompatibilitätsbasis bei. Der Paketrückfall ist auf den ausdrücklich ungebundenen Kompatibilitätsmodus `memory-only` beschränkt. Lassen Sie Freigaben für sensible Felder und Dateimetadaten deaktiviert, sofern sie nicht benötigt werden, und schützen Sie Ereignisspools, WALs, Protokolle und den TUI-Transport als Erfassungsbeweise."
+
+#: src/part3-distributed/hunt.md:311
+msgid "Event capability and analysis policy are negotiated. Bound event modes fail closed and reject packet fallback. Only unbound `memory-only` compatibility mode may explicitly allow `--event-fallback-to-packets`, subject to protocol-specific restrictions. Packet mode remains the default for packet-only peers."
+msgstr "Ereignisfähigkeiten und Analyserichtlinien werden ausgehandelt. Gebundene Ereignismodi verweigern bei Fehlern die Verarbeitung und lehnen den Paketrückfall ab. Nur der ungebundene Kompatibilitätsmodus `memory-only` darf `--event-fallback-to-packets` ausdrücklich erlauben; protokollspezifische Einschränkungen gelten weiterhin. Für Gegenstellen, die nur Pakete unterstützen, bleibt der Paketmodus die Voreinstellung."
+
+#: src/part4-administration/operations.md:251
+msgid "Event receiver binding"
+msgstr "Bindung des Ereignisempfängers"
+
+#: src/appendices/config-reference.md:1351
+msgid "Event receiver binding settings"
+msgstr "Einstellungen zur Bindung des Ereignisempfängers"
+
+#: src/appendices/config-reference.md:1359
+msgid "Explicit flags override the documented environment variables, then YAML, then defaults. Both sender binding settings default to empty and must be supplied together; receiver identity also defaults to empty."
+msgstr "Ausdrückliche Flags haben Vorrang vor den dokumentierten Umgebungsvariablen, danach folgen YAML und die Voreinstellungen. Beide Senderbindungseinstellungen sind standardmäßig leer und müssen gemeinsam angegeben werden; auch die Empfängeridentität ist standardmäßig leer."
+
+#: src/appendices/config-reference.md:1353
+msgid "Hunter sender settings use `hunter.events.destination_id` and `hunter.events.trusted_cert`, or `LIPPYCAT_HUNTER_EVENTS_DESTINATION_ID` and `LIPPYCAT_HUNTER_EVENTS_TRUSTED_CERT`."
+msgstr "Die Sendereinstellungen des Hunters verwenden `hunter.events.destination_id` und `hunter.events.trusted_cert` oder `LIPPYCAT_HUNTER_EVENTS_DESTINATION_ID` und `LIPPYCAT_HUNTER_EVENTS_TRUSTED_CERT`."
+
+#: src/part4-administration/operations.md:247
+msgid "Legacy unbound receivers record sparse loss custody with storage version `2`. Bound receivers keep checkpoint version `3` and retain sparse custody version `2` inside that ownership envelope. Deleting the loss-receipt sidecar or changing a version is not a downgrade procedure. Upgrade receiving processors before hunters and processor relays, and preserve the entire ingress directory for recovery with a compatible binary."
+msgstr "Ältere ungebundene Empfänger erfassen die Verwahrung lückenhafter Verlustmeldungen mit Speicherversion `2`. Gebundene Empfänger behalten Checkpoint-Version `3` bei und speichern darin die Verwahrungsversion `2`. Das Löschen der zusätzlichen Verlustbelegdatei oder das Ändern einer Version ist kein Downgrade-Verfahren. Aktualisieren Sie empfangende Prozessoren vor Huntern und Prozessor-Relays und bewahren Sie das gesamte Eingangsverzeichnis für die Wiederherstellung mit einer kompatiblen Binärdatei auf."
+
+#: src/appendices/command-reference.md:588
+#: src/appendices/command-reference.md:975
+msgid "Logical event custody identity served locally"
+msgstr "Lokal angebotene logische Identität für die Ereignisverwahrung"
+
+#: src/appendices/command-reference.md:608
+#: src/appendices/command-reference.md:772
+#: src/appendices/command-reference.md:1002
+msgid "Logical immediate receiver for event custody"
+msgstr "Logischer unmittelbarer Empfänger für die Ereignisverwahrung"
+
+#: src/part4-administration/operations.md:269
+msgid "On the receiver, set `--event-ingress-destination-id` to the same logical ID and enable verified client-certificate authentication with `--tls-client-auth`, `--tls-cert`, `--tls-key` and `--tls-ca`. Binding metadata and the authenticated receiver header are checked before event payload is sent or received. An ACK means the immediate receiver’s queue admission or WAL custody under the selected profile; it is not a signed central or downstream-consumer receipt."
+msgstr "Setzen Sie auf dem Empfänger `--event-ingress-destination-id` auf dieselbe logische ID und aktivieren Sie die verifizierte Clientzertifikat-Authentifizierung mit `--tls-client-auth`, `--tls-cert`, `--tls-key` und `--tls-ca`. Bindungsmetadaten und der authentifizierte Empfängerheader werden geprüft, bevor Ereignisnutzdaten gesendet oder empfangen werden. Ein ACK bedeutet Warteschlangenaufnahme oder WAL-Verwahrung beim unmittelbaren Empfänger gemäß dem ausgewählten Profil; es ist kein signierter zentraler Beleg oder Beleg eines nachgelagerten Verbrauchers."
+
+#: src/appendices/command-reference.md:609
+#: src/appendices/command-reference.md:773
+#: src/appendices/command-reference.md:1003
+msgid "PEM certificate pinning the receiver leaf public key"
+msgstr "PEM-Zertifikat zur Bindung des öffentlichen Blattschlüssels des Empfängers"
+
+#: src/appendices/command-reference.md:606
+#: src/appendices/command-reference.md:770
+#: src/appendices/command-reference.md:1000
+msgid "Permit fallback only in unbound `memory-only` event mode"
+msgstr "Rückfall nur im ungebundenen Ereignismodus `memory-only` erlauben"
+
+#: src/appendices/config-reference.md:1355
+msgid "Processor upstream settings use `processor.events.destination_id` and `processor.events.trusted_cert`, or `LIPPYCAT_PROCESSOR_EVENTS_DESTINATION_ID` and `LIPPYCAT_PROCESSOR_EVENTS_TRUSTED_CERT`. The local receiver uses `processor.events.ingress.destination_id` or `LIPPYCAT_PROCESSOR_EVENTS_INGRESS_DESTINATION_ID`."
+msgstr "Die Upstream-Einstellungen des Prozessors verwenden `processor.events.destination_id` und `processor.events.trusted_cert` oder `LIPPYCAT_PROCESSOR_EVENTS_DESTINATION_ID` und `LIPPYCAT_PROCESSOR_EVENTS_TRUSTED_CERT`. Der lokale Empfänger verwendet `processor.events.ingress.destination_id` oder `LIPPYCAT_PROCESSOR_EVENTS_INGRESS_DESTINATION_ID`."
+
+#: src/part4-administration/operations.md:265
+msgid "Reliable event senders, processor upstream relays and reliable receivers require an explicit immediate-receiver binding and verified mutual TLS. Bound event modes reject `--event-fallback-to-packets`. Legacy unbound `memory-only` operation remains available; packet mode remains the compatibility default."
+msgstr "Zuverlässige Ereignissender, Upstream-Relays von Prozessoren und zuverlässige Empfänger erfordern eine ausdrückliche Bindung an den unmittelbaren Empfänger sowie verifiziertes gegenseitiges TLS. Gebundene Ereignismodi lehnen `--event-fallback-to-packets` ab. Der ältere ungebundene Betrieb mit `memory-only` bleibt verfügbar; der Paketmodus bleibt die Kompatibilitätsvoreinstellung."
+
+#: src/part4-administration/operations.md:253
+msgid "Start the immediate receiver with the same logical ID advertised by its senders. The sender’s `--event-trusted-cert central.crt` must pin this receiver’s presented leaf key."
+msgstr "Starten Sie den unmittelbaren Empfänger mit derselben logischen ID, die seine Sender angeben. Das `--event-trusted-cert central.crt` des Senders muss den von diesem Empfänger präsentierten Blattschlüssel binden."
+
+#: src/appendices/config-reference.md:1357
+msgid "Tap upstream settings use `tap.events.destination_id` and `tap.events.trusted_cert`, or `LIPPYCAT_TAP_EVENTS_DESTINATION_ID` and `LIPPYCAT_TAP_EVENTS_TRUSTED_CERT`. The local receiver uses `tap.events.ingress.destination_id` or `LIPPYCAT_TAP_EVENTS_INGRESS_DESTINATION_ID`."
+msgstr "Die Upstream-Einstellungen des Taps verwenden `tap.events.destination_id` und `tap.events.trusted_cert` oder `LIPPYCAT_TAP_EVENTS_DESTINATION_ID` und `LIPPYCAT_TAP_EVENTS_TRUSTED_CERT`. Der lokale Empfänger verwendet `tap.events.ingress.destination_id` oder `LIPPYCAT_TAP_EVENTS_INGRESS_DESTINATION_ID`."
+
+#: src/part3-distributed/process.md:554
+msgid "The relay preserves the originating producer identity and sequence. Reliable mode retains unacknowledged batches in the event spool; memory-only mode can lose acknowledged work on a crash. Bound event modes reject packet fallback. Only unbound `memory-only` compatibility mode may explicitly enable `--event-fallback-to-packets`."
+msgstr "Das Relay bewahrt die ursprüngliche Erzeugeridentität und Sequenz. Der zuverlässige Modus hält unbestätigte Batches im Ereignisspool; im reinen Speichermodus kann bestätigte Arbeit bei einem Absturz verloren gehen. Gebundene Ereignismodi lehnen den Paketrückfall ab. Nur der ungebundene Kompatibilitätsmodus `memory-only` darf `--event-fallback-to-packets` ausdrücklich aktivieren."
+
+#: src/part3-distributed/tap.md:69
+msgid "Use this topology to retain forensic evidence at the edge while centralizing less revealing metadata. Reliable event delivery uses a recoverable spool; `memory-only` can lose queue-admitted events on processor crash. Protect PCAP and event spools with restricted permissions, encryption and retention limits. Bound event modes reject packet fallback. Only unbound `memory-only` compatibility mode may explicitly permit fallback. Default packet mode remains interoperable with packet-only upstream versions."
+msgstr "Verwenden Sie diese Topologie, um forensische Beweise am Netzrand zu bewahren und weniger aufschlussreiche Metadaten zentral zu sammeln. Zuverlässige Ereigniszustellung verwendet einen wiederherstellbaren Spool; bei `memory-only` können in die Warteschlange aufgenommene Ereignisse bei einem Prozessorabsturz verloren gehen. Schützen Sie PCAP- und Ereignisspools mit eingeschränkten Berechtigungen, Verschlüsselung und Aufbewahrungsgrenzen. Gebundene Ereignismodi lehnen den Paketrückfall ab. Nur der ungebundene Kompatibilitätsmodus `memory-only` darf den Rückfall ausdrücklich erlauben. Der voreingestellte Paketmodus bleibt mit reinen Paket-Upstream-Versionen interoperabel."
+
+#: src/part4-administration/operations.md:273
+msgid "Wrong destination or pinned key and nonempty legacy stores without a binding are refused before recovery mutation; retained backlog is not automatically relabeled. Preserve the directory and drain with the old deployment and original configuration, or quarantine it unchanged. Empty legacy sender storage may start a new bound producer identity. Use a separate directory for an authority change. Preserve the complete directory after an uncertain commit and reopen it with the same binding for recovery."
+msgstr "Ein falsches Ziel oder ein falscher gebundener Schlüssel sowie nicht leere ältere Speicher ohne Bindung werden vor Änderungen durch die Wiederherstellung abgewiesen; zurückgehaltene Arbeit wird nicht automatisch umetikettiert. Bewahren Sie das Verzeichnis auf und leeren Sie es mit der alten Bereitstellung und Originalkonfiguration oder isolieren Sie es unverändert. Leerer älterer Senderspeicher darf eine neue gebundene Erzeugeridentität beginnen. Verwenden Sie bei einem Autoritätswechsel ein separates Verzeichnis. Bewahren Sie nach einem unsicheren Commit das vollständige Verzeichnis auf und öffnen Sie es zur Wiederherstellung mit derselben Bindung erneut."
+
+#: src/appendices/command-reference.md:608
+#: src/appendices/command-reference.md:772
+#: src/appendices/command-reference.md:1002
+msgid "`--event-destination-id`"
+msgstr "`--event-destination-id`"
+
+#: src/appendices/command-reference.md:588
+#: src/appendices/command-reference.md:975
+msgid "`--event-ingress-destination-id`"
+msgstr "`--event-ingress-destination-id`"
+
+#: src/appendices/command-reference.md:609
+#: src/appendices/command-reference.md:773
+#: src/appendices/command-reference.md:1003
+msgid "`--event-trusted-cert`"
+msgstr "`--event-trusted-cert`"
+
+#: src/part3-distributed/architecture.md:89
+msgid "Event mode reduces bandwidth and raw-content exposure, but the receiver cannot reconstruct packet evidence or repeat packet-dependent analysis. Use a tap with local PCAP retention when both centralized metadata and edge evidence are required. Event API and analysis capabilities are negotiated. Bound event modes reject packet fallback; only unbound `memory-only` compatibility mode may explicitly permit a logged fallback. In hierarchical event mode, processors retain origin identity and use a recoverable spool and acknowledgement boundary for each forwarding hop."
+msgstr "Der Ereignismodus verringert Bandbreite und Offenlegung von Rohinhalten, aber der Empfänger kann Paketbeweise weder rekonstruieren noch paketabhängige Analysen wiederholen. Verwenden Sie einen Tap mit lokaler PCAP-Aufbewahrung, wenn sowohl zentrale Metadaten als auch Beweise am Netzrand benötigt werden. Ereignis-API und Analysefähigkeiten werden ausgehandelt. Gebundene Ereignismodi lehnen den Paketrückfall ab; nur der ungebundene Kompatibilitätsmodus `memory-only` darf einen protokollierten Rückfall ausdrücklich erlauben. Im hierarchischen Ereignismodus bewahren Prozessoren die Ursprungsidentität und verwenden für jeden Weiterleitungsschritt einen wiederherstellbaren Spool und eine eigene Bestätigungsgrenze."
+
+#: src/appendices/config-reference.md:506
+#: src/appendices/config-reference.md:718
+#: src/appendices/config-reference.md:917
+msgid "Permit fallback only in unbound `memory-only` event mode."
+msgstr "Rückfall nur im ungebundenen Ereignismodus `memory-only` erlauben."
+
+#: src/appendices/config-reference.md
+msgid "`hunter.events.destination_id`"
+msgstr "`hunter.events.destination_id`"
+
+#: src/appendices/config-reference.md
+msgid "`hunter.events.trusted_cert`"
+msgstr "`hunter.events.trusted_cert`"
+
+#: src/appendices/config-reference.md
+msgid "`processor.events.destination_id`"
+msgstr "`processor.events.destination_id`"
+
+#: src/appendices/config-reference.md
+msgid "`processor.events.ingress.destination_id`"
+msgstr "`processor.events.ingress.destination_id`"
+
+#: src/appendices/config-reference.md
+msgid "`processor.events.trusted_cert`"
+msgstr "`processor.events.trusted_cert`"
+
+#: src/appendices/config-reference.md
+msgid "`tap.events.destination_id`"
+msgstr "`tap.events.destination_id`"
+
+#: src/appendices/config-reference.md
+msgid "`tap.events.ingress.destination_id`"
+msgstr "`tap.events.ingress.destination_id`"
+
+#: src/appendices/config-reference.md
+msgid "`tap.events.trusted_cert`"
+msgstr "`tap.events.trusted_cert`"

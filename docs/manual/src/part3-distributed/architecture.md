@@ -89,8 +89,9 @@ representation:
 Event mode reduces bandwidth and raw-content exposure, but the receiver cannot
 reconstruct packet evidence or repeat packet-dependent analysis. Use a tap with
 local PCAP retention when both centralized metadata and edge evidence are
-required. Event API and analysis capabilities are negotiated; incompatibility
-fails closed unless the producer explicitly permits a logged packet fallback.
+required. Event API and analysis capabilities are negotiated. Bound event modes
+reject packet fallback; only unbound `memory-only` compatibility mode may
+explicitly permit a logged fallback.
 In hierarchical event mode, processors retain origin identity and use a
 recoverable spool and acknowledgement boundary for each forwarding hop.
 

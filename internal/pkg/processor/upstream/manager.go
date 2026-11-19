@@ -12,6 +12,7 @@ import (
 	eventsv1 "github.com/endorses/lippycat/api/gen/events/v1"
 	"github.com/endorses/lippycat/api/gen/management"
 	"github.com/endorses/lippycat/internal/pkg/constants"
+	"github.com/endorses/lippycat/internal/pkg/eventdest"
 	"github.com/endorses/lippycat/internal/pkg/eventloss"
 	"github.com/endorses/lippycat/internal/pkg/events/protoadapter"
 	"github.com/endorses/lippycat/internal/pkg/failover"
@@ -44,6 +45,7 @@ type Config struct {
 	OutboundQueueSize      int
 	ForwardMode            string
 	EventFallbackToPackets bool
+	EventDestination       eventdest.Binding
 	RequiredEventKinds     []eventsv1.EventKind
 	InventoryEnabled       bool
 	DNSNoticesEnabled      bool
@@ -436,6 +438,15 @@ func (m *Manager) connectEndpoint(endpoint failover.Endpoint) error {
 		generation.stream = stream
 		generation.rawLinkTypeBits = packetwire.PeerLinkTypeBits(stream)
 		generation.packetViewProfile = packetwire.PeerPacketViewProfile(stream)
+	} else if m.config.EventDestination != (eventdest.Binding{}) {
+		// Authenticate the immediate event receiver before publishing connection
+		// readiness. This probe sends no Open or payload; producer routes repeat
+		// the check on their own streams before advancing offered history.
+		if err := m.verifyEventDestination(attemptCtx, eventsv1.NewEventServiceClient(conn)); err != nil {
+			stopAttempt()
+			generationCancel()
+			return err
+		}
 	}
 
 	if !stopAttempt() || attemptCtx.Err() != nil || generationCtx.Err() != nil {
@@ -913,7 +924,50 @@ func (m *Manager) Configured() bool { return len(m.config.Endpoints) > 0 }
 // validateTransport checks current production policy without rereading
 // credential files or changing an already verified TLS session.
 func (m *Manager) validateTransport() error {
+	if m.config.EventDestination != (eventdest.Binding{}) {
+		if err := m.config.EventDestination.Validate(); err != nil {
+			return fmt.Errorf("invalid upstream event destination binding")
+		}
+		if m.config.ForwardMode != "events" || !m.config.TLSEnabled {
+			return fmt.Errorf("bound upstream events require verified TLS and event forwarding")
+		}
+		if m.config.TLSCertFile == "" || m.config.TLSKeyFile == "" {
+			return fmt.Errorf("bound upstream events require verified mutual TLS")
+		}
+		if m.config.EventFallbackToPackets {
+			return fmt.Errorf("bound upstream events cannot fall back to packets")
+		}
+	}
 	return tlsutil.ValidateClientTransport(m.config.TLSEnabled, false)
+}
+
+func (m *Manager) verifyEventDestination(ctx context.Context, service eventsv1.EventServiceClient) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	ctx, err := eventdest.WithBinding(ctx, m.config.EventDestination)
+	if err != nil {
+		return fmt.Errorf("bind upstream event destination: %w", err)
+	}
+	stream, err := service.StreamEvents(ctx)
+	if err != nil {
+		return fmt.Errorf("open upstream event destination probe: %w", err)
+	}
+	headers, err := stream.Header()
+	if err == nil {
+		err = eventdest.VerifyResponse(stream.Context(), headers, m.config.EventDestination)
+	}
+	err = errors.Join(err, stream.CloseSend())
+	cancel()
+	// Join the probe's receive side before publishing the generation. Its
+	// terminal receive error is expected after cancellation; a control before
+	// any producer Open is an invalid unsolicited application response.
+	if _, receiveErr := stream.Recv(); receiveErr == nil {
+		err = errors.Join(err, errors.New("event destination probe received unsolicited control"))
+	}
+	if err != nil {
+		return fmt.Errorf("authenticate upstream event destination: %w", err)
+	}
+	return nil
 }
 
 func (m *Manager) validateConfiguredTransport() error {

@@ -83,7 +83,7 @@ func TestNew(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			hunter, err := New(tt.config)
+			hunter, err := New(eventFixtureConfig(t, tt.config))
 
 			if tt.wantErr {
 				require.Error(t, err)
@@ -128,13 +128,13 @@ func TestCapturedPacket(t *testing.T) {
 
 // TestGetStatsCollector tests statistics collector retrieval
 func TestGetStatsCollector(t *testing.T) {
-	hunter, err := New(Config{
+	hunter, err := New(eventFixtureConfig(t, Config{
 		ProcessorAddr: "localhost:55555",
 		HunterID:      "test-hunter",
 		Interfaces:    []string{"eth0"},
 		BatchSize:     10,
 		BufferSize:    100,
-	})
+	}))
 	require.NoError(t, err)
 
 	statsCollector := hunter.GetStatsCollector()
@@ -149,7 +149,7 @@ func TestGetStatsCollector(t *testing.T) {
 }
 
 func TestCaptureLossStatsSampleBufferOverflowOnce(t *testing.T) {
-	hunter, err := New(Config{ProcessorAddr: "processor:55555", HunterID: "hunter-loss", BufferSize: 1})
+	hunter, err := New(eventFixtureConfig(t, Config{ProcessorAddr: "processor:55555", HunterID: "hunter-loss", BufferSize: 1}))
 	require.NoError(t, err)
 	require.NoError(t, hunter.captureManager.PrepareBuffer())
 	defer hunter.captureManager.Stop()
@@ -167,12 +167,12 @@ func TestCaptureLossStatsSampleBufferOverflowOnce(t *testing.T) {
 }
 
 func TestHunterThreadsSIPBufferCapacityToCaptureManager(t *testing.T) {
-	hunter, err := New(Config{
+	hunter, err := New(eventFixtureConfig(t, Config{
 		ProcessorAddr: "processor.example.invalid:55555",
 		HunterID:      "hunter-buffer-config",
 		BufferSize:    2,
 		SIPBufferSize: 3,
-	})
+	}))
 	require.NoError(t, err)
 	require.NoError(t, hunter.captureManager.PrepareBuffer())
 	defer hunter.captureManager.Stop()
@@ -184,7 +184,7 @@ func TestHunterThreadsSIPBufferCapacityToCaptureManager(t *testing.T) {
 }
 
 func TestEventPolicyChangeRotatesProducerSession(t *testing.T) {
-	hunter, err := New(Config{ProcessorAddr: "processor:55555", HunterID: "hunter-rotate", ForwardMode: "events", EventSpoolDir: t.TempDir(), EventDeliveryProfile: "memory_only"})
+	hunter, err := New(eventFixtureConfig(t, Config{ProcessorAddr: "processor:55555", HunterID: "hunter-rotate", ForwardMode: "events", EventSpoolDir: t.TempDir(), EventDeliveryProfile: "memory_only"}))
 	require.NoError(t, err)
 	hunter.ctx, hunter.cancel = context.WithCancel(context.Background())
 	defer hunter.cancel()
@@ -201,10 +201,10 @@ func TestEventPolicyChangeRotatesProducerSession(t *testing.T) {
 func TestInitializeEventForwardingAllowsRecoveredFinalSequenceToDrain(t *testing.T) {
 	const session = "30313233343536373839616263646566"
 	dir := t.TempDir()
-	spool, err := eventspool.Open(eventspool.Config{Directory: dir})
+	spool, err := eventspool.Open(eventFixtureSpoolConfig(t, eventspool.Config{Directory: dir}))
 	require.NoError(t, err)
 	policy := eventspool.SessionPolicy{Version: 1, SourceNodeID: "hunter-final", ProducerSessionID: session, DeliveryProfile: "reliable", SemanticRevision: 1, AnalysisFingerprint: eventconfig.Default().Fingerprint()}
-	require.NoError(t, spool.BindSessionPolicy(policy))
+	require.NoError(t, spool.BindSessionPolicy(eventFixturePolicy(t, policy)))
 	event := events.NewDNSEvent(events.Envelope{Timestamp: time.Unix(1, 0), EventID: events.DeliveryEventID("hunter-final", session, ^uint64(0)), ProducerSessionID: session, EventSequence: ^uint64(0), UID: "uid", NodeID: "hunter-final", Flow: events.FlowTuple{Protocol: 17, SourceAddress: netip.MustParseAddr("192.0.2.1"), DestinationAddress: netip.MustParseAddr("192.0.2.2"), SourcePort: 53, DestinationPort: 53000}, CaptureScope: events.CaptureScopeFiltered})
 	batch, err := protoadapter.ToProtoBatch("hunter-final", session, ^uint64(0), []events.Event{event}, nil, 1)
 	require.NoError(t, err)
@@ -213,7 +213,7 @@ func TestInitializeEventForwardingAllowsRecoveredFinalSequenceToDrain(t *testing
 	require.True(t, result.Stored)
 	require.NoError(t, spool.Close())
 
-	hunter, err := New(Config{ProcessorAddr: "processor:55555", HunterID: "hunter-final", ForwardMode: "events", EventSpoolDir: dir, EventDeliveryProfile: "reliable"})
+	hunter, err := New(eventFixtureConfig(t, Config{ProcessorAddr: "processor:55555", HunterID: "hunter-final", ForwardMode: "events", EventSpoolDir: dir, EventDeliveryProfile: "reliable"}))
 	require.NoError(t, err)
 	hunter.ctx = context.Background()
 	require.NoError(t, hunter.initializeEventForwarding())
@@ -230,16 +230,16 @@ func TestInitializeEventForwardingAllowsRecoveredFinalSequenceToDrain(t *testing
 func TestInitializeEventForwardingStagesRecoveredTerminalLosses(t *testing.T) {
 	const session = "30313233343536373839616263646566"
 	dir := t.TempDir()
-	spool, err := eventspool.Open(eventspool.Config{Directory: dir})
+	spool, err := eventspool.Open(eventFixtureSpoolConfig(t, eventspool.Config{Directory: dir}))
 	require.NoError(t, err)
 	policy := eventspool.SessionPolicy{Version: 1, SourceNodeID: "hunter-loss-final", ProducerSessionID: session, DeliveryProfile: "reliable", SemanticRevision: 1, AnalysisFingerprint: eventconfig.Default().Fingerprint()}
-	require.NoError(t, spool.BindSessionPolicy(policy))
+	require.NoError(t, spool.BindSessionPolicy(eventFixturePolicy(t, policy)))
 	retention, err := spool.RetainLosses([]*eventsv1.EventLoss{{Kind: eventsv1.LossKind_LOSS_KIND_TRANSPORT, Count: 1, SourceNodeId: "hunter-loss-final", ProducerSessionId: session, EventSequenceRanges: []*eventsv1.SequenceRange{{First: ^uint64(0), Last: ^uint64(0)}}}})
 	require.NoError(t, err)
 	require.True(t, retention.Committed)
 	require.NoError(t, spool.Close())
 
-	hunter, err := New(Config{ProcessorAddr: "processor:55555", HunterID: "hunter-loss-final", ForwardMode: "events", EventSpoolDir: dir, EventDeliveryProfile: "reliable"})
+	hunter, err := New(eventFixtureConfig(t, Config{ProcessorAddr: "processor:55555", HunterID: "hunter-loss-final", ForwardMode: "events", EventSpoolDir: dir, EventDeliveryProfile: "reliable"}))
 	require.NoError(t, err)
 	hunter.ctx = context.Background()
 	require.NoError(t, hunter.initializeEventForwarding())
@@ -260,10 +260,10 @@ func TestInitializeEventForwardingStagesRecoveredTerminalLosses(t *testing.T) {
 func TestInitializeEventForwardingDrainsFinalCarrierBeforeTerminalResidualLoss(t *testing.T) {
 	const session = "30313233343536373839616263646566"
 	dir := t.TempDir()
-	spool, err := eventspool.Open(eventspool.Config{Directory: dir})
+	spool, err := eventspool.Open(eventFixtureSpoolConfig(t, eventspool.Config{Directory: dir}))
 	require.NoError(t, err)
 	policy := eventspool.SessionPolicy{Version: 1, SourceNodeID: "hunter-fragmented-final", ProducerSessionID: session, DeliveryProfile: "reliable", SemanticRevision: 1, AnalysisFingerprint: eventconfig.Default().Fingerprint()}
-	require.NoError(t, spool.BindSessionPolicy(policy))
+	require.NoError(t, spool.BindSessionPolicy(eventFixturePolicy(t, policy)))
 	seed := &eventsv1.ProtocolEventBatch{SourceNodeId: policy.SourceNodeID, ProducerSessionId: session, BatchSequence: ^uint64(0) - 1, SemanticProfileRevision: 1}
 	result, err := spool.Enqueue(seed)
 	require.NoError(t, err)
@@ -284,7 +284,7 @@ func TestInitializeEventForwardingDrainsFinalCarrierBeforeTerminalResidualLoss(t
 	require.True(t, retention.Committed)
 	require.NoError(t, spool.Close())
 
-	hunter, err := New(Config{ProcessorAddr: "processor:55555", HunterID: policy.SourceNodeID, ForwardMode: "events", EventSpoolDir: dir, EventDeliveryProfile: "reliable"})
+	hunter, err := New(eventFixtureConfig(t, Config{ProcessorAddr: "processor:55555", HunterID: policy.SourceNodeID, ForwardMode: "events", EventSpoolDir: dir, EventDeliveryProfile: "reliable"}))
 	require.NoError(t, err)
 	hunter.ctx = context.Background()
 	require.NoError(t, hunter.initializeEventForwarding(), "the committed final carrier must remain forwardable even when residual exact loss cannot receive another sequence")
@@ -303,9 +303,9 @@ func TestInitializeEventForwardingStartsDrainBeforeTerminalLossOnFullDropNewSpoo
 	const session = "30313233343536373839616263646566"
 	dir := t.TempDir()
 	policy := eventspool.SessionPolicy{Version: 1, SourceNodeID: "hunter-full-final", ProducerSessionID: session, DeliveryProfile: "reliable", SemanticRevision: 1, AnalysisFingerprint: eventconfig.Default().Fingerprint()}
-	spool, err := eventspool.Open(eventspool.Config{Directory: dir, Policy: eventspool.DropNew})
+	spool, err := eventspool.Open(eventFixtureSpoolConfig(t, eventspool.Config{Directory: dir, Policy: eventspool.DropNew}))
 	require.NoError(t, err)
-	require.NoError(t, spool.BindSessionPolicy(policy))
+	require.NoError(t, spool.BindSessionPolicy(eventFixturePolicy(t, policy)))
 	event := events.NewDNSEvent(events.Envelope{Timestamp: time.Unix(1, 0), EventID: events.DeliveryEventID(policy.SourceNodeID, session, ^uint64(0)-1), ProducerSessionID: session, EventSequence: ^uint64(0) - 1, UID: "uid", NodeID: policy.SourceNodeID, Flow: events.FlowTuple{Protocol: 17, SourceAddress: netip.MustParseAddr("192.0.2.1"), DestinationAddress: netip.MustParseAddr("192.0.2.2"), SourcePort: 53, DestinationPort: 53000}, CaptureScope: events.CaptureScopeFiltered})
 	batch, err := protoadapter.ToProtoBatch(policy.SourceNodeID, session, 1, []events.Event{event}, nil, 1)
 	require.NoError(t, err)
@@ -318,7 +318,7 @@ func TestInitializeEventForwardingStartsDrainBeforeTerminalLossOnFullDropNewSpoo
 	require.True(t, retention.Committed)
 	require.NoError(t, spool.Close())
 
-	hunter, err := New(Config{ProcessorAddr: "processor:55555", HunterID: policy.SourceNodeID, ForwardMode: "events", EventSpoolDir: dir, EventSpoolMaxBytes: maxBytes, EventSpoolExhaustionPolicy: string(eventspool.DropNew), EventDeliveryProfile: "reliable"})
+	hunter, err := New(eventFixtureConfig(t, Config{ProcessorAddr: "processor:55555", HunterID: policy.SourceNodeID, ForwardMode: "events", EventSpoolDir: dir, EventSpoolMaxBytes: maxBytes, EventSpoolExhaustionPolicy: string(eventspool.DropNew), EventDeliveryProfile: "reliable"}))
 	require.NoError(t, err)
 	hunter.ctx = context.Background()
 	require.NoError(t, hunter.initializeEventForwarding(), "recovery must start the forwarder before a full spool has capacity for the terminal loss carrier")
@@ -351,13 +351,13 @@ func TestExhaustedRecoveryFailsClosedOnSpoolRecoveryBarrier(t *testing.T) {
 
 // TestStatsAtomic tests that stats can be safely updated from multiple goroutines
 func TestStatsAtomic(t *testing.T) {
-	hunter, err := New(Config{
+	hunter, err := New(eventFixtureConfig(t, Config{
 		ProcessorAddr: "localhost:55555",
 		HunterID:      "test-hunter",
 		Interfaces:    []string{"eth0"},
 		BatchSize:     10,
 		BufferSize:    100,
-	})
+	}))
 	require.NoError(t, err)
 
 	// Increment stats from multiple goroutines
@@ -487,12 +487,12 @@ func TestBatchSizeConfiguration(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			hunter, err := New(Config{
+			hunter, err := New(eventFixtureConfig(t, Config{
 				HunterID:      "test-hunter",
 				Interfaces:    []string{"eth0"},
 				ProcessorAddr: "localhost:55555",
 				BatchSize:     tt.batchSize,
-			})
+			}))
 
 			require.NoError(t, err)
 			assert.NotNil(t, hunter)

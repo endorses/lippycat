@@ -54,7 +54,9 @@ func TestEventSubscriptionControlsStandaloneAnalysis(t *testing.T) {
 func TestEventSubscriptionReleasePreservesConfiguredOutput(t *testing.T) {
 	for _, output := range []string{"local", "upstream"} {
 		t.Run(output, func(t *testing.T) {
-			cfg := Config{ListenAddr: ":0", ProcessorID: "demand", UpstreamForwardMode: "events"}
+			// Only configured output demand is exercised; no receiver or durable
+			// delivery is involved in this subscription lifecycle fixture.
+			cfg := Config{ListenAddr: ":0", ProcessorID: "demand", UpstreamForwardMode: "events", UpstreamEventDeliveryProfile: "memory_only"}
 			if output == "upstream" {
 				cfg.UpstreamAddr = "upstream:55555"
 				cfg.UpstreamEventSpoolDirectory = t.TempDir()

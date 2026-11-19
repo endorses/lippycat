@@ -18,7 +18,7 @@ func httpEventConfigFixture() *HTTPEventConfig {
 
 func TestHTTPEventConfigOwnsLocalPolicyAndBindsSession(t *testing.T) {
 	original := Config{HunterID: "http-edge", ProcessorAddr: "processor:55555", ForwardMode: "events", HTTPEvents: httpEventConfigFixture()}
-	h, err := New(original)
+	h, err := New(eventFixtureConfig(t, original))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, h.Close()) })
 	require.NotNil(t, h.httpEventSelector)
@@ -29,7 +29,7 @@ func TestHTTPEventConfigOwnsLocalPolicyAndBindsSession(t *testing.T) {
 	original.HTTPEvents.Content.Methods[0] = "POST"
 	original.HTTPEvents.MaxSessions++
 	require.Equal(t, before, h.eventSessionPolicy("session").AnalysisFingerprint, "caller mutations cannot rewrite current or retained policy")
-	changed, err := New(original)
+	changed, err := New(eventFixtureConfig(t, original))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, changed.Close()) })
 	require.NotEqual(t, before, changed.eventSessionPolicy("session").AnalysisFingerprint)
@@ -57,7 +57,7 @@ func TestHTTPEventConfigRejectsUnsupportedCombinationsBeforeCapture(t *testing.T
 		t.Run(tc.name, func(t *testing.T) {
 			c := Config{HunterID: "http-edge", ProcessorAddr: "processor:55555", ForwardMode: "events", HTTPEvents: httpEventConfigFixture()}
 			tc.change(&c)
-			h, err := New(c)
+			h, err := New(eventFixtureConfig(t, c))
 			require.Error(t, err)
 			require.Nil(t, h)
 		})
@@ -73,7 +73,7 @@ func TestHTTPEventConfigRejectsUnsupportedCombinationsBeforeCapture(t *testing.T
 func TestHTTPEventLegacyUnboundedFingerprintCompatibility(t *testing.T) {
 	profile := httpEventConfigFixture()
 	profile.MaxRetainedBytes = 0
-	h, err := New(Config{HunterID: "http-edge", ProcessorAddr: "processor:55555", ForwardMode: "events", HTTPEvents: profile})
+	h, err := New(eventFixtureConfig(t, Config{HunterID: "http-edge", ProcessorAddr: "processor:55555", ForwardMode: "events", HTTPEvents: profile}))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, h.Close()) })
 	// The committed pre-ledger profile shape had no aggregate-byte field. Its

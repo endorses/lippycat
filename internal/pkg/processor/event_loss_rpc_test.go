@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/tls"
 	"net"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/endorses/lippycat/api/gen/data"
 	eventsv1 "github.com/endorses/lippycat/api/gen/events/v1"
 	"github.com/endorses/lippycat/api/gen/management"
+	"github.com/endorses/lippycat/internal/pkg/eventdest"
 	"github.com/endorses/lippycat/internal/pkg/eventloss"
 	"github.com/endorses/lippycat/internal/pkg/hunter/eventforwarding"
 	"github.com/endorses/lippycat/internal/pkg/hunter/eventspool"
@@ -21,7 +23,6 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
-	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
 	"google.golang.org/protobuf/proto"
@@ -105,15 +106,30 @@ func TestEventLossRPCPausedRealProcessorPreservesOrderedCustody(t *testing.T) {
 	}
 }
 func testEventLossPausedProcessor(t *testing.T, profile string, lostReceipt bool) {
-	p, err := newTestProcessor(t, Config{ProcessorID: "central", ListenAddr: "127.0.0.1:0", EventIngressProfile: profile, EventIngressWALDirectory: t.TempDir(), EventIngressWALMaxBytes: 1 << 20})
+	pki := newRelayTestPKI(t)
+	serverPair, certificate, key := pki.identity(t, "central")
+	clientPair, _, _ := pki.identity(t, "node-a")
+	config := Config{ProcessorID: "central", ListenAddr: "127.0.0.1:0", EventIngressProfile: profile, EventIngressWALDirectory: filepath.Join(t.TempDir(), "custody"), EventIngressWALMaxBytes: 1 << 20, TLSEnabled: true, TLSClientAuth: true, TLSCAFile: pki.caFile, TLSCertFile: certificate, TLSKeyFile: key}
+	var binding eventdest.Binding
+	if profile == "reliable" {
+		config.EventDestinationID = "central"
+		var err error
+		binding, err = eventdest.LoadBinding(config.EventDestinationID, certificate)
+		require.NoError(t, err)
+	}
+	p, err := newTestProcessor(t, config)
 	require.NoError(t, err)
+	var initialWALSize int64
+	if p.eventIngress.wal != nil {
+		initialWALSize = p.eventIngress.wal.size // A bound WAL owns a format header, not an ordinary batch.
+	}
 	require.NoError(t, p.eventDispatcher.Start(context.Background()))
 	var flow atomic.Int32
 	flow.Store(int32(data.FlowControl_FLOW_PAUSE))
 	p.eventIngress.flowControl = flow.Load
 	listener := bufconn.Listen(1 << 20)
 	var reportCalls atomic.Int32
-	server := grpc.NewServer(grpc.UnaryInterceptor(func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
+	server := grpc.NewServer(grpc.Creds(credentials.NewTLS(&tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{serverPair}, ClientCAs: pki.pool, ClientAuth: tls.RequireAndVerifyClientCert})), grpc.UnaryInterceptor(func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
 		response, err := handler(ctx, req)
 		if info.FullMethod == "/lippycat.management.ManagementService/ReportEventLosses" {
 			call := reportCalls.Add(1)
@@ -131,7 +147,7 @@ func testEventLossPausedProcessor(t *testing.T, profile string, lostReceipt bool
 	t.Cleanup(func() { server.Stop(); require.NoError(t, listener.Close()); <-serveDone })
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	conn, err := grpc.DialContext(ctx, "passthrough:///loss-test", grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) { return listener.Dial() }), grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithBlock())
+	conn, err := grpc.DialContext(ctx, "passthrough:///loss-test", grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) { return listener.Dial() }), grpc.WithTransportCredentials(credentials.NewTLS(&tls.Config{MinVersion: tls.VersionTLS12, ServerName: "central", Certificates: []tls.Certificate{clientPair}, RootCAs: pki.pool})), grpc.WithBlock())
 	require.NoError(t, err)
 	defer func() { require.NoError(t, conn.Close()) }()
 	mgmt := management.NewManagementServiceClient(conn)
@@ -148,14 +164,15 @@ func testEventLossPausedProcessor(t *testing.T, profile string, lostReceipt bool
 	loss := sparseLossCarrier(t, 2)
 	lossBytes, lossDigest, err := eventloss.Encode(loss)
 	require.NoError(t, err)
-	spool, err := eventspool.Open(eventspool.Config{Directory: t.TempDir(), MaxBytes: 1 << 20})
+	spool, err := eventspool.Open(eventspool.Config{Directory: t.TempDir(), MaxBytes: 1 << 20, DestinationID: binding.DestinationID, AuthoritySPKIFingerprint: binding.AuthoritySPKIFingerprint})
 	require.NoError(t, err)
 	defer func() { require.NoError(t, spool.Close()) }()
 	ingressProfile := eventsv1.IngressProfile_INGRESS_PROFILE_MEMORY_ONLY
 	if profile == "reliable" {
 		ingressProfile = eventsv1.IngressProfile_INGRESS_PROFILE_RELIABLE
+		require.NoError(t, spool.BindSessionPolicy(eventspool.SessionPolicy{Version: 2, DestinationID: binding.DestinationID, AuthoritySPKIFingerprint: binding.AuthoritySPKIFingerprint, SourceNodeID: payload.SourceNodeId, ProducerSessionID: payload.ProducerSessionId, DeliveryProfile: profile, SemanticRevision: 1}))
 	}
-	producer, err := eventforwarding.New(eventforwarding.Config{SemanticProfileRevision: 1, SourceNodeID: payload.SourceNodeId, ProducerSessionID: payload.ProducerSessionId, Profile: ingressProfile, EventKinds: []eventsv1.EventKind{eventsv1.EventKind_EVENT_KIND_DNS}}, spool)
+	producer, err := eventforwarding.New(eventforwarding.Config{Destination: binding, SemanticProfileRevision: 1, SourceNodeID: payload.SourceNodeId, ProducerSessionID: payload.ProducerSessionId, Profile: ingressProfile, EventKinds: []eventsv1.EventKind{eventsv1.EventKind_EVENT_KIND_DNS}}, spool)
 	require.NoError(t, err)
 	_, err = producer.Enqueue(payload)
 	require.NoError(t, err)
@@ -165,6 +182,11 @@ func testEventLossPausedProcessor(t *testing.T, profile string, lostReceipt bool
 	var activeDone chan error
 	start := func() {
 		streamCtx, cancelStream := context.WithCancel(ctx)
+		if binding != (eventdest.Binding{}) {
+			var err error
+			streamCtx, err = eventdest.WithBinding(streamCtx, binding)
+			require.NoError(t, err)
+		}
 		stream, err := eventsv1.NewEventServiceClient(conn).StreamEvents(streamCtx)
 		require.NoError(t, err)
 		done := make(chan error, 1)
@@ -206,11 +228,14 @@ func testEventLossPausedProcessor(t *testing.T, profile string, lostReceipt bool
 	require.Len(t, report.Reports, 1)
 	require.True(t, proto.Equal(loss, report.Reports[0]))
 	p.eventIngress.mu.Lock()
-	require.Empty(t, p.eventIngress.sessions)
+	sessions := len(p.eventIngress.sessions)
+	var currentWALSize int64
 	if p.eventIngress.wal != nil {
-		require.Zero(t, p.eventIngress.wal.size)
+		currentWALSize = p.eventIngress.wal.size
 	}
 	p.eventIngress.mu.Unlock()
+	require.Zero(t, sessions)
+	require.Equal(t, initialWALSize, currentWALSize, "loss-only progress cannot append ordinary batches while paused")
 	require.Empty(t, observed.batches)
 	offered, err := spool.OfferedThrough(payload.SourceNodeId, payload.ProducerSessionId)
 	require.NoError(t, err)

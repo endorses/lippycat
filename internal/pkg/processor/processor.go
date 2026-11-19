@@ -47,6 +47,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/eventanalysis"
 	"github.com/endorses/lippycat/internal/pkg/eventcoalesce"
 	"github.com/endorses/lippycat/internal/pkg/eventconfig"
+	"github.com/endorses/lippycat/internal/pkg/eventdest"
 	"github.com/endorses/lippycat/internal/pkg/events"
 	"github.com/endorses/lippycat/internal/pkg/events/broadcast"
 	"github.com/endorses/lippycat/internal/pkg/events/protoadapter"
@@ -109,6 +110,7 @@ type Config struct {
 	UpstreamEventSpoolMaxBytes         uint64
 	UpstreamEventSpoolMaxAge           time.Duration
 	UpstreamEventSpoolExhaustionPolicy string
+	UpstreamEventDestination           eventdest.Binding
 	MaxHunters                         int  // Maximum concurrent hunter connections (0 = unlimited)
 	MaxSubscribers                     int  // Maximum concurrent TUI/monitoring subscribers (0 = unlimited)
 	EventAllowSensitiveFields          bool // Permit authenticated event subscribers to request sensitive fields
@@ -219,6 +221,7 @@ type Config struct {
 	// EventIngressProfile is "reliable" (WAL + fsync before ACK) or
 	// "memory_only" (ACK after queue admission; processor crashes can lose it).
 	EventIngressProfile       string
+	EventDestinationID        string
 	EventIngressWALDirectory  string
 	EventIngressWALMaxBytes   int64
 	EventIngressMaxBatchBytes int
@@ -226,6 +229,42 @@ type Config struct {
 	// GracefulShutdownTimeout bounds waiting for clients to close gRPC streams.
 	// Zero uses the five-second default.
 	GracefulShutdownTimeout time.Duration
+}
+
+// ValidateEventDestinationConfig checks logical event custody without opening
+// stores or transports. Memory-only legacy ingress remains explicitly unbound.
+func ValidateEventDestinationConfig(config Config) error {
+	if config.EventIngressProfile == "reliable" && config.EventDestinationID == "" {
+		return fmt.Errorf("reliable event ingress requires event_destination_id")
+	}
+	if config.EventDestinationID != "" {
+		if err := eventdest.ValidateDestination(config.EventDestinationID); err != nil {
+			return fmt.Errorf("invalid event_destination_id")
+		}
+		if !config.TLSEnabled || !config.TLSClientAuth {
+			return fmt.Errorf("bound event ingress requires verified mutual TLS")
+		}
+	}
+	bound := config.UpstreamEventDestination != (eventdest.Binding{})
+	hasUpstream := config.UpstreamAddr != "" || len(config.UpstreamProcessors) != 0
+	if hasUpstream && config.UpstreamForwardMode == "events" && config.UpstreamEventDeliveryProfile != "memory_only" && !bound {
+		return fmt.Errorf("reliable upstream events require destination_id and trusted_cert")
+	}
+	if bound {
+		if err := config.UpstreamEventDestination.Validate(); err != nil {
+			return fmt.Errorf("invalid upstream event destination binding")
+		}
+		if !hasUpstream || config.UpstreamForwardMode != "events" {
+			return fmt.Errorf("upstream event destination requires event forwarding to a configured upstream")
+		}
+		if config.UpstreamEventFallbackToPackets {
+			return fmt.Errorf("authenticated upstream event destination does not support packet fallback")
+		}
+		if !config.TLSEnabled || config.TLSCertFile == "" || config.TLSKeyFile == "" {
+			return fmt.Errorf("bound upstream events require verified mutual TLS")
+		}
+	}
+	return nil
 }
 
 // StructuredLogConfig configures normalized protocol file logs.
@@ -374,6 +413,9 @@ type Processor struct {
 
 // New creates a new processor instance
 func New(config Config) (_ *Processor, constructorErr error) {
+	if err := ValidateEventDestinationConfig(config); err != nil {
+		return nil, err
+	}
 	var httpErr error
 	config.HTTPAnalysis, httpErr = normalizeHTTPAnalysis(config.HTTPAnalysis)
 	if httpErr != nil {
@@ -569,7 +611,7 @@ func New(config Config) (_ *Processor, constructorErr error) {
 		ProcessorNodeID: config.ProcessorID, subscriptionLimit: p.subscriptionLimit,
 		AllowSensitiveFields: config.EventAllowSensitiveFields,
 		AllowFileMetadata:    config.EventAllowFileMetadata,
-	}, EventIngressPolicy{Dispatcher: p.eventDispatcher, Profile: config.EventIngressProfile, WALDirectory: config.EventIngressWALDirectory, WALMaxBytes: config.EventIngressWALMaxBytes, MaxBatchBytes: config.EventIngressMaxBatchBytes})
+	}, EventIngressPolicy{Dispatcher: p.eventDispatcher, Profile: config.EventIngressProfile, DestinationID: config.EventDestinationID, WALDirectory: config.EventIngressWALDirectory, WALMaxBytes: config.EventIngressWALMaxBytes, MaxBatchBytes: config.EventIngressMaxBatchBytes})
 	if err != nil {
 		return nil, fmt.Errorf("initialize event subscription service: %w", err)
 	}
@@ -884,6 +926,7 @@ func New(config Config) (_ *Processor, constructorErr error) {
 				ListenAddress:          config.ListenAddr, // Use the listen address so upstream can query back
 				ForwardMode:            config.UpstreamForwardMode,
 				EventFallbackToPackets: config.UpstreamEventFallbackToPackets,
+				EventDestination:       config.UpstreamEventDestination,
 			},
 			&p.packetsForwarded,
 		)
@@ -899,6 +942,7 @@ func New(config Config) (_ *Processor, constructorErr error) {
 				MaxAge:         config.UpstreamEventSpoolMaxAge,
 				Policy:         eventspool.ExhaustionPolicy(config.UpstreamEventSpoolExhaustionPolicy),
 				Profile:        profile,
+				Destination:    config.UpstreamEventDestination,
 			})
 			if routerErr != nil {
 				return nil, fmt.Errorf("initialize upstream event router: %w", routerErr)

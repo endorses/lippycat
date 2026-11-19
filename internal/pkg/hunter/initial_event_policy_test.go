@@ -59,12 +59,12 @@ func TestInitialEventPolicyDiscardsPrepolicyBytesWithoutRotatingDurableSession(t
 	}{{name: "first_success"}, {name: "first_commit_rejected", fail: true}, {name: "cached_changed", cached: true}, {name: "cached_changed_commit_rejected", cached: true, fail: true}} {
 		t.Run(tc.name, func(t *testing.T) {
 			failCommit := tc.fail
-			h, err := New(Config{HunterID: "initial-event-edge", ProcessorAddr: "127.0.0.1:55555", ForwardMode: "events", SupportedFilterTypes: []string{"bpf", "ip_address", "http_host"}, NoFilterPolicy: "allow", EventSpoolDir: t.TempDir(), EventDeliveryProfile: "reliable", HTTPEvents: httpEventConfigFixture(), CaptureInterfaces: emptyPathCaptureInterfaces(t), BufferSize: 8})
+			h, err := New(eventFixtureConfig(t, Config{HunterID: "initial-event-edge", ProcessorAddr: "127.0.0.1:55555", ForwardMode: "events", SupportedFilterTypes: []string{"bpf", "ip_address", "http_host"}, NoFilterPolicy: "allow", EventSpoolDir: t.TempDir(), EventDeliveryProfile: "reliable", HTTPEvents: httpEventConfigFixture(), CaptureInterfaces: emptyPathCaptureInterfaces(t), BufferSize: 8}))
 			require.NoError(t, err)
 			h.ctx, h.cancel = context.WithTimeout(context.Background(), 5*time.Second)
 			t.Cleanup(func() { h.cancel(); require.NoError(t, h.Close()) })
 			source, session := h.config.HunterID, "30313233343536373839616263646566"
-			seed, err := eventspool.Open(eventspool.Config{Directory: h.config.EventSpoolDir})
+			seed, err := eventspool.Open(eventspool.Config{Directory: h.config.EventSpoolDir, DestinationID: h.config.EventDestination.DestinationID, AuthoritySPKIFingerprint: h.config.EventDestination.AuthoritySPKIFingerprint})
 			require.NoError(t, err)
 			policy := h.eventSessionPolicy(session)
 			require.NoError(t, seed.BindSessionPolicy(policy))

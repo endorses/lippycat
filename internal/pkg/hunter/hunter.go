@@ -21,6 +21,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
 	"github.com/endorses/lippycat/internal/pkg/eventanalysis"
 	"github.com/endorses/lippycat/internal/pkg/eventconfig"
+	"github.com/endorses/lippycat/internal/pkg/eventdest"
 	"github.com/endorses/lippycat/internal/pkg/events"
 	"github.com/endorses/lippycat/internal/pkg/events/protoadapter"
 	"github.com/endorses/lippycat/internal/pkg/failover"
@@ -150,6 +151,7 @@ type Config struct {
 	ForwardMode                string
 	EventFallbackToPackets     bool
 	EventDeliveryProfile       string
+	EventDestination           eventdest.Binding
 	EventSpoolDir              string
 	EventSpoolMaxBytes         uint64
 	EventSpoolMaxAge           time.Duration
@@ -1113,7 +1115,7 @@ func (h *Hunter) joinCaptureAndSampleLosses(previous *captureLossSample) {
 func (h *Hunter) initializeEventForwarding() error {
 	h.eventMu.Lock()
 	defer h.eventMu.Unlock()
-	spool, err := eventspool.Open(eventspool.Config{Directory: h.config.EventSpoolDir, MaxBytes: h.config.EventSpoolMaxBytes, MaxAge: h.config.EventSpoolMaxAge, Policy: eventspool.ExhaustionPolicy(h.config.EventSpoolExhaustionPolicy)})
+	spool, err := eventspool.Open(eventspool.Config{Directory: h.config.EventSpoolDir, MaxBytes: h.config.EventSpoolMaxBytes, MaxAge: h.config.EventSpoolMaxAge, Policy: eventspool.ExhaustionPolicy(h.config.EventSpoolExhaustionPolicy), DestinationID: h.config.EventDestination.DestinationID, AuthoritySPKIFingerprint: h.config.EventDestination.AuthoritySPKIFingerprint})
 	if err != nil {
 		return fmt.Errorf("initialize hunter event spool: %w", err)
 	}
@@ -1191,11 +1193,17 @@ func (h *Hunter) eventSessionPolicy(sessionID string) eventspool.SessionPolicy {
 	if h.config.EventAnalysis != nil {
 		analysis = h.config.EventAnalysis.Clone()
 	}
-	return eventspool.SessionPolicy{
+	policy := eventspool.SessionPolicy{
 		AnalysisFingerprint: h.tlsEventAnalysisFingerprint(h.dnsEventAnalysisFingerprint(h.eventAnalysisFingerprint(analysis.Fingerprint()))),
 		Version:             1, SourceNodeID: h.config.HunterID, ProducerSessionID: sessionID,
 		DeliveryProfile: deliveryProfile, IncludeHTTPHeaders: viper.GetBool("logs.include_http_headers"), SemanticRevision: 1,
 	}
+	if h.config.EventDestination != (eventdest.Binding{}) {
+		policy.Version = 2
+		policy.DestinationID = h.config.EventDestination.DestinationID
+		policy.AuthoritySPKIFingerprint = h.config.EventDestination.AuthoritySPKIFingerprint
+	}
+	return policy
 }
 
 func (h *Hunter) newEventPipeline(spool *eventspool.Spool, producer *events.Producer, firstBatch uint64) (*eventforwarding.Client, *events.Dispatcher, *eventanalysis.Runtime, error) {
@@ -1242,7 +1250,7 @@ func (h *Hunter) newEventForwarder(spool *eventspool.Spool, sessionID string) (*
 	if h.config.EventDeliveryProfile == "memory_only" {
 		profile = eventsv1.IngressProfile_INGRESS_PROFILE_MEMORY_ONLY
 	}
-	return eventforwarding.New(eventforwarding.Config{SlowInterval: h.config.SlowInterval, SourceNodeID: h.config.HunterID, ProducerSessionID: sessionID, EventAPIMajor: 1, SemanticProfileRevision: 1, EventKinds: protoadapter.SupportedKinds(h.config.EventAnalysis != nil && h.config.EventAnalysis.Inventory.Enabled), Profile: profile, OnLoss: func(kind eventsv1.LossKind, count uint64) {
+	return eventforwarding.New(eventforwarding.Config{SlowInterval: h.config.SlowInterval, Destination: h.config.EventDestination, SourceNodeID: h.config.HunterID, ProducerSessionID: sessionID, EventAPIMajor: 1, SemanticProfileRevision: 1, EventKinds: protoadapter.SupportedKinds(h.config.EventAnalysis != nil && h.config.EventAnalysis.Inventory.Enabled), Profile: profile, OnLoss: func(kind eventsv1.LossKind, count uint64) {
 		switch kind {
 		case eventsv1.LossKind_LOSS_KIND_TRANSPORT:
 			h.statsCollector.IncrementTransportLoss(count)

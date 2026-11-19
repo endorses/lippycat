@@ -30,9 +30,11 @@ func TestEventAnalysisRequiresConfiguredOutput(t *testing.T) {
 		{name: "explicitly disabled logs", logStage: "none"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			// This matrix checks analysis demand without connecting or claiming
+			// durable receiver custody, so use the explicit legacy memory profile.
 			cfg := Config{ListenAddr: ":0", ProcessorID: "mode-test", EventQueueSize: 16,
 				UpstreamAddr: tc.upstream, UpstreamForwardMode: tc.mode,
-				UpstreamEventSpoolDirectory: t.TempDir()}
+				UpstreamEventSpoolDirectory: t.TempDir(), UpstreamEventDeliveryProfile: "memory_only"}
 			if tc.logStage != "" {
 				cfg.LogConfig = &StructuredLogConfig{Enabled: true, Directory: t.TempDir(), EmitStage: tc.logStage, QueueSize: 16}
 			}

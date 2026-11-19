@@ -49,7 +49,7 @@ func TestHunterTerminalRetentionFaultReturnsAfterCaptureCleanup(t *testing.T) {
 			if scenario == "uncommitted failure" {
 				require.NoError(t, spool.Close())
 			}
-			h, err := New(Config{HunterID: "edge", ProcessorAddr: "127.0.0.1:1", BufferSize: 8, NoFilterPolicy: "allow"})
+			h, err := New(eventFixtureConfig(t, Config{HunterID: "edge", ProcessorAddr: "127.0.0.1:1", BufferSize: 8, NoFilterPolicy: "allow"}))
 			require.NoError(t, err)
 			h.packetSpool = spool
 			file, err := os.Create(filepath.Join(t.TempDir(), "empty.pcap"))
@@ -121,7 +121,7 @@ func TestHunterTerminalRetentionFaultReturnsAfterCaptureCleanup(t *testing.T) {
 func TestHunterTerminalEventRecoveryCannotDiscardUnrepresentableLoss(t *testing.T) {
 	const session = "30313233343536373839616263646566"
 	directory := t.TempDir()
-	h, err := New(Config{HunterID: "event-terminal", ProcessorAddr: "processor:55555", ForwardMode: "events", EventSpoolDir: directory, EventDeliveryProfile: "reliable"})
+	h, err := New(eventFixtureConfig(t, Config{HunterID: "event-terminal", ProcessorAddr: "processor:55555", ForwardMode: "events", EventSpoolDir: directory, EventDeliveryProfile: "reliable"}))
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		if h.cancel != nil {
@@ -138,7 +138,7 @@ func TestHunterTerminalEventRecoveryCannotDiscardUnrepresentableLoss(t *testing.
 		}
 		require.NoError(t, h.Close())
 	})
-	spool, err := eventspool.Open(eventspool.Config{Directory: directory})
+	spool, err := eventspool.Open(eventFixtureSpoolConfig(t, eventspool.Config{Directory: directory}))
 	require.NoError(t, err)
 	policy := h.eventSessionPolicy(session)
 	require.NoError(t, spool.BindSessionPolicy(policy))
@@ -167,7 +167,7 @@ func TestHunterTerminalEventRecoveryCannotDiscardUnrepresentableLoss(t *testing.
 }
 
 func TestHunterTerminalEventSessionRotationPreservesStorageCause(t *testing.T) {
-	h, err := New(Config{HunterID: "rotation-terminal", ProcessorAddr: "processor:55555", ForwardMode: "events", EventSpoolDir: t.TempDir(), EventDeliveryProfile: "reliable"})
+	h, err := New(eventFixtureConfig(t, Config{HunterID: "rotation-terminal", ProcessorAddr: "processor:55555", ForwardMode: "events", EventSpoolDir: t.TempDir(), EventDeliveryProfile: "reliable"}))
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		if h.cancel != nil {
@@ -257,7 +257,7 @@ func terminalFaultDNSEvent(query string) events.DNSEvent {
 }
 
 func TestHunterTerminalActualEventSinkCallbackPreservesClosedSpoolCause(t *testing.T) {
-	h, err := New(Config{HunterID: "sink-terminal", ProcessorAddr: "processor:55555", ForwardMode: "events", EventSpoolDir: t.TempDir(), EventDeliveryProfile: "reliable"})
+	h, err := New(eventFixtureConfig(t, Config{HunterID: "sink-terminal", ProcessorAddr: "processor:55555", ForwardMode: "events", EventSpoolDir: t.TempDir(), EventDeliveryProfile: "reliable"}))
 	require.NoError(t, err)
 	h.ctx, h.cancel = context.WithCancel(context.Background())
 	t.Cleanup(func() {
@@ -291,7 +291,7 @@ func TestHunterTerminalActualEventSinkCallbackPreservesClosedSpoolCause(t *testi
 
 func TestHunterTerminalActualEventProducerExhaustionPreservesFinalDurableEvent(t *testing.T) {
 	const session = "30313233343536373839616263646566"
-	h, err := New(Config{HunterID: "producer-terminal", ProcessorAddr: "processor:55555", ForwardMode: "events", EventSpoolDir: t.TempDir(), EventDeliveryProfile: "reliable"})
+	h, err := New(eventFixtureConfig(t, Config{HunterID: "producer-terminal", ProcessorAddr: "processor:55555", ForwardMode: "events", EventSpoolDir: t.TempDir(), EventDeliveryProfile: "reliable"}))
 	require.NoError(t, err)
 	h.ctx, h.cancel = context.WithCancel(context.Background())
 	t.Cleanup(func() {
@@ -309,7 +309,7 @@ func TestHunterTerminalActualEventProducerExhaustionPreservesFinalDurableEvent(t
 		}
 		require.NoError(t, h.Close())
 	})
-	h.eventSpool, err = eventspool.Open(eventspool.Config{Directory: h.config.EventSpoolDir})
+	h.eventSpool, err = eventspool.Open(eventFixtureSpoolConfig(t, eventspool.Config{Directory: h.config.EventSpoolDir}))
 	require.NoError(t, err)
 	require.NoError(t, h.eventSpool.BindSessionPolicy(h.eventSessionPolicy(session)))
 	producer, err := events.ResumeLiveProducer(h.config.HunterID, session, ^uint64(0)-1)
@@ -368,7 +368,7 @@ func TestHunterTerminalFaultVisibleBeforeBlockedLogger(t *testing.T) {
 	spool, err := packetspool.Open(config)
 	require.NoError(t, err)
 	require.NoError(t, spool.Close())
-	h, err := New(Config{HunterID: "edge", ProcessorAddr: "127.0.0.1:1", BufferSize: 8, NoFilterPolicy: "allow"})
+	h, err := New(eventFixtureConfig(t, Config{HunterID: "edge", ProcessorAddr: "127.0.0.1:1", BufferSize: 8, NoFilterPolicy: "allow"}))
 	require.NoError(t, err)
 	h.ctx, h.cancel = context.WithCancel(context.Background())
 	h.packetSpool = spool
@@ -428,7 +428,7 @@ func TestHunterTerminalReliableQuiesceDeadlinePreservesCaptureJoin(t *testing.T)
 	spool, err := packetspool.Open(config)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, spool.Close()) })
-	h, err := New(Config{HunterID: "edge", ProcessorAddr: "127.0.0.1:1", BufferSize: 8, NoFilterPolicy: "allow", Failover: failover.Config{AttemptTimeout: time.Nanosecond}})
+	h, err := New(eventFixtureConfig(t, Config{HunterID: "edge", ProcessorAddr: "127.0.0.1:1", BufferSize: 8, NoFilterPolicy: "allow", Failover: failover.Config{AttemptTimeout: time.Nanosecond}}))
 	require.NoError(t, err)
 	h.packetSpool = spool
 	file, err := os.Create(filepath.Join(t.TempDir(), "empty.pcap"))

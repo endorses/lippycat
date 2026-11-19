@@ -43401,3 +43401,159 @@ msgstr ""
 "udir. Vegeu la [selecció VoIP de tap](../part3-distributed/tap.md#voip"
 "-tap-voip) i la [precedència de configuració](config-reference.md#tap-"
 "-tap-node)."
+
+#: src/part4-administration/operations.md:271
+msgid "Bound sender manifests, journals and session policy use version `2`. Bound receiver checkpoints use version `3` with a destination-bearing WAL header; older readers reject these formats before replay. Sparse loss receipts retain their own custody and deduplication state. Sender destination and pinned authority, and receiver logical destination, remain immutable after all payloads drain."
+msgstr "Els manifests, els diaris i la política de sessió dels emissors vinculats utilitzen la versió `2`. Els punts de control dels receptors vinculats utilitzen la versió `3` amb una capçalera WAL que conté el destí; els lectors antics rebutgen aquests formats abans de reproduir-los. Els rebuts de pèrdues disperses conserven el seu propi estat de custòdia i deduplicació. El destí i l’autoritat fixada de l’emissor, i el destí lògic del receptor, continuen sent immutables després de buidar tota la càrrega."
+
+#: src/part4-administration/operations.md:267
+#: src/appendices/config-reference.md:1361
+msgid "Configure `--event-destination-id` and `--event-trusted-cert` together on each sender or upstream relay. The certificate must be a single PEM certificate for the receiving service. Its SHA-256 SubjectPublicKeyInfo fingerprint pins the actual TLS peer leaf key, in addition to normal certificate verification. Route addresses may change only within the same logical destination and pinned authority. IDs contain 1–256 printable ASCII characters without whitespace."
+msgstr "Configureu conjuntament `--event-destination-id` i `--event-trusted-cert` a cada emissor o relé ascendent. El certificat ha de ser un únic certificat PEM del servei receptor. La seva empremta SHA-256 de SubjectPublicKeyInfo fixa la clau del certificat final del node TLS real, a més de la verificació normal del certificat. Les adreces de ruta només poden canviar dins del mateix destí lògic i autoritat fixada. Els identificadors contenen entre 1 i 256 caràcters ASCII imprimibles sense espais en blanc."
+
+#: src/part3-distributed/hunt.md:298 src/part3-distributed/process.md:556
+#: src/part3-distributed/tap.md:71
+msgid "Configure the authenticated immediate receiver before enabling reliable events. See [Event receiver binding](../part4-administration/operations.md#event-receiver-binding) for mTLS, custody scope, immutable storage identity and migration, and the [configuration reference](../appendices/config-reference.md#event-receiver-binding-settings) for flags, YAML and environment variables."
+msgstr "Configureu el receptor immediat autenticat abans d’activar els esdeveniments fiables. Consulteu [Vinculació del receptor d’esdeveniments](../part4-administration/operations.md#event-receiver-binding) per a mTLS, l’abast de la custòdia, la identitat immutable de l’emmagatzematge i la migració, i la [referència de configuració](../appendices/config-reference.md#event-receiver-binding-settings) per als indicadors, YAML i les variables d’entorn."
+
+#: src/part4-administration/operations.md:237
+msgid "During rolling upgrades, update processors before event producers and keep packet mode as the compatibility baseline. Packet fallback is limited to explicitly unbound `memory-only` compatibility mode. Keep sensitive-field and file-metadata gates disabled unless required, and protect event spools, WALs, logs, and TUI transport as capture evidence."
+msgstr "En les actualitzacions graduals, actualitzeu els processadors abans que els productors d’esdeveniments i manteniu el mode de paquets com a base de compatibilitat. El retorn a paquets es limita al mode de compatibilitat `memory-only` explícitament sense vinculació. Manteniu desactivades les opcions de camps sensibles i metadades de fitxers tret que siguin necessàries, i protegiu els spools d’esdeveniments, els WAL, els registres i el transport de la TUI com a proves de captura."
+
+#: src/part3-distributed/hunt.md:311
+msgid "Event capability and analysis policy are negotiated. Bound event modes fail closed and reject packet fallback. Only unbound `memory-only` compatibility mode may explicitly allow `--event-fallback-to-packets`, subject to protocol-specific restrictions. Packet mode remains the default for packet-only peers."
+msgstr "Les capacitats d’esdeveniments i la política d’anàlisi es negocien. Els modes d’esdeveniments vinculats es tanquen davant d’errors i rebutgen el retorn a paquets. Només el mode de compatibilitat `memory-only` sense vinculació pot permetre explícitament `--event-fallback-to-packets`, subjecte a les restriccions de cada protocol. El mode de paquets continua sent el predeterminat per als nodes que només admeten paquets."
+
+#: src/part4-administration/operations.md:251
+msgid "Event receiver binding"
+msgstr "Vinculació del receptor d’esdeveniments"
+
+#: src/appendices/config-reference.md:1351
+msgid "Event receiver binding settings"
+msgstr "Configuració de la vinculació del receptor d’esdeveniments"
+
+#: src/appendices/config-reference.md:1359
+msgid "Explicit flags override the documented environment variables, then YAML, then defaults. Both sender binding settings default to empty and must be supplied together; receiver identity also defaults to empty."
+msgstr "Els indicadors explícits prevalen sobre les variables d’entorn documentades, seguides de YAML i dels valors predeterminats. Els dos paràmetres de vinculació de l’emissor són buits per defecte i s’han de proporcionar conjuntament; la identitat del receptor també és buida per defecte."
+
+#: src/appendices/config-reference.md:1353
+msgid "Hunter sender settings use `hunter.events.destination_id` and `hunter.events.trusted_cert`, or `LIPPYCAT_HUNTER_EVENTS_DESTINATION_ID` and `LIPPYCAT_HUNTER_EVENTS_TRUSTED_CERT`."
+msgstr "La configuració de l’emissor hunter utilitza `hunter.events.destination_id` i `hunter.events.trusted_cert`, o bé `LIPPYCAT_HUNTER_EVENTS_DESTINATION_ID` i `LIPPYCAT_HUNTER_EVENTS_TRUSTED_CERT`."
+
+#: src/part4-administration/operations.md:247
+msgid "Legacy unbound receivers record sparse loss custody with storage version `2`. Bound receivers keep checkpoint version `3` and retain sparse custody version `2` inside that ownership envelope. Deleting the loss-receipt sidecar or changing a version is not a downgrade procedure. Upgrade receiving processors before hunters and processor relays, and preserve the entire ingress directory for recovery with a compatible binary."
+msgstr "Els receptors antics sense vinculació registren la custòdia de pèrdues disperses amb la versió d’emmagatzematge `2`. Els receptors vinculats mantenen la versió `3` del punt de control i conserven la versió `2` de custòdia dispersa dins d’aquest embolcall de propietat. Eliminar el fitxer auxiliar de rebuts de pèrdua o canviar una versió no és un procediment de retorn a una versió anterior. Actualitzeu els processadors receptors abans que els hunters i els relés de processador, i preserveu tot el directori d’entrada per recuperar-lo amb un binari compatible."
+
+#: src/appendices/command-reference.md:588
+#: src/appendices/command-reference.md:975
+msgid "Logical event custody identity served locally"
+msgstr "Identitat lògica de custòdia d’esdeveniments servida localment"
+
+#: src/appendices/command-reference.md:608
+#: src/appendices/command-reference.md:772
+#: src/appendices/command-reference.md:1002
+msgid "Logical immediate receiver for event custody"
+msgstr "Receptor immediat lògic per a la custòdia d’esdeveniments"
+
+#: src/part4-administration/operations.md:269
+msgid "On the receiver, set `--event-ingress-destination-id` to the same logical ID and enable verified client-certificate authentication with `--tls-client-auth`, `--tls-cert`, `--tls-key` and `--tls-ca`. Binding metadata and the authenticated receiver header are checked before event payload is sent or received. An ACK means the immediate receiver’s queue admission or WAL custody under the selected profile; it is not a signed central or downstream-consumer receipt."
+msgstr "Al receptor, establiu `--event-ingress-destination-id` amb el mateix identificador lògic i activeu l’autenticació verificada de certificats de client amb `--tls-client-auth`, `--tls-cert`, `--tls-key` i `--tls-ca`. Les metadades de vinculació i la capçalera autenticada del receptor es comproven abans d’enviar o rebre càrrega d’esdeveniments. Un ACK significa admissió a la cua o custòdia al WAL del receptor immediat segons el perfil seleccionat; no és un rebut signat central ni d’un consumidor posterior."
+
+#: src/appendices/command-reference.md:609
+#: src/appendices/command-reference.md:773
+#: src/appendices/command-reference.md:1003
+msgid "PEM certificate pinning the receiver leaf public key"
+msgstr "Certificat PEM que fixa la clau pública del certificat final del receptor"
+
+#: src/appendices/command-reference.md:606
+#: src/appendices/command-reference.md:770
+#: src/appendices/command-reference.md:1000
+msgid "Permit fallback only in unbound `memory-only` event mode"
+msgstr "Permet el retorn només en el mode d’esdeveniments `memory-only` sense vinculació"
+
+#: src/appendices/config-reference.md:1355
+msgid "Processor upstream settings use `processor.events.destination_id` and `processor.events.trusted_cert`, or `LIPPYCAT_PROCESSOR_EVENTS_DESTINATION_ID` and `LIPPYCAT_PROCESSOR_EVENTS_TRUSTED_CERT`. The local receiver uses `processor.events.ingress.destination_id` or `LIPPYCAT_PROCESSOR_EVENTS_INGRESS_DESTINATION_ID`."
+msgstr "La configuració ascendent del processador utilitza `processor.events.destination_id` i `processor.events.trusted_cert`, o bé `LIPPYCAT_PROCESSOR_EVENTS_DESTINATION_ID` i `LIPPYCAT_PROCESSOR_EVENTS_TRUSTED_CERT`. El receptor local utilitza `processor.events.ingress.destination_id` o `LIPPYCAT_PROCESSOR_EVENTS_INGRESS_DESTINATION_ID`."
+
+#: src/part4-administration/operations.md:265
+msgid "Reliable event senders, processor upstream relays and reliable receivers require an explicit immediate-receiver binding and verified mutual TLS. Bound event modes reject `--event-fallback-to-packets`. Legacy unbound `memory-only` operation remains available; packet mode remains the compatibility default."
+msgstr "Els emissors fiables d’esdeveniments, els relés ascendents de processador i els receptors fiables requereixen una vinculació explícita amb el receptor immediat i TLS mutu verificat. Els modes d’esdeveniments vinculats rebutgen `--event-fallback-to-packets`. El funcionament antic `memory-only` sense vinculació continua disponible; el mode de paquets continua sent el predeterminat de compatibilitat."
+
+#: src/part4-administration/operations.md:253
+msgid "Start the immediate receiver with the same logical ID advertised by its senders. The sender’s `--event-trusted-cert central.crt` must pin this receiver’s presented leaf key."
+msgstr "Inicieu el receptor immediat amb el mateix identificador lògic que anuncien els seus emissors. El `--event-trusted-cert central.crt` de l’emissor ha de fixar la clau del certificat final que presenta aquest receptor."
+
+#: src/appendices/config-reference.md:1357
+msgid "Tap upstream settings use `tap.events.destination_id` and `tap.events.trusted_cert`, or `LIPPYCAT_TAP_EVENTS_DESTINATION_ID` and `LIPPYCAT_TAP_EVENTS_TRUSTED_CERT`. The local receiver uses `tap.events.ingress.destination_id` or `LIPPYCAT_TAP_EVENTS_INGRESS_DESTINATION_ID`."
+msgstr "La configuració ascendent del tap utilitza `tap.events.destination_id` i `tap.events.trusted_cert`, o bé `LIPPYCAT_TAP_EVENTS_DESTINATION_ID` i `LIPPYCAT_TAP_EVENTS_TRUSTED_CERT`. El receptor local utilitza `tap.events.ingress.destination_id` o `LIPPYCAT_TAP_EVENTS_INGRESS_DESTINATION_ID`."
+
+#: src/part3-distributed/process.md:554
+msgid "The relay preserves the originating producer identity and sequence. Reliable mode retains unacknowledged batches in the event spool; memory-only mode can lose acknowledged work on a crash. Bound event modes reject packet fallback. Only unbound `memory-only` compatibility mode may explicitly enable `--event-fallback-to-packets`."
+msgstr "El relé conserva la identitat i la seqüència del productor original. El mode fiable reté els lots no confirmats a l’spool d’esdeveniments; el mode només en memòria pot perdre feina confirmada si es produeix una fallada. Els modes d’esdeveniments vinculats rebutgen el retorn a paquets. Només el mode de compatibilitat `memory-only` sense vinculació pot activar explícitament `--event-fallback-to-packets`."
+
+#: src/part3-distributed/tap.md:69
+msgid "Use this topology to retain forensic evidence at the edge while centralizing less revealing metadata. Reliable event delivery uses a recoverable spool; `memory-only` can lose queue-admitted events on processor crash. Protect PCAP and event spools with restricted permissions, encryption and retention limits. Bound event modes reject packet fallback. Only unbound `memory-only` compatibility mode may explicitly permit fallback. Default packet mode remains interoperable with packet-only upstream versions."
+msgstr "Utilitzeu aquesta topologia per conservar proves forenses a la perifèria mentre centralitzeu metadades menys reveladores. El lliurament fiable d’esdeveniments utilitza un spool recuperable; `memory-only` pot perdre esdeveniments admesos a la cua si el processador falla. Protegiu els spools de PCAP i d’esdeveniments amb permisos restringits, xifratge i límits de retenció. Els modes d’esdeveniments vinculats rebutgen el retorn a paquets. Només el mode de compatibilitat `memory-only` sense vinculació pot permetre explícitament aquest retorn. El mode de paquets predeterminat continua sent interoperable amb les versions ascendents que només admeten paquets."
+
+#: src/part4-administration/operations.md:273
+msgid "Wrong destination or pinned key and nonempty legacy stores without a binding are refused before recovery mutation; retained backlog is not automatically relabeled. Preserve the directory and drain with the old deployment and original configuration, or quarantine it unchanged. Empty legacy sender storage may start a new bound producer identity. Use a separate directory for an authority change. Preserve the complete directory after an uncertain commit and reopen it with the same binding for recovery."
+msgstr "Un destí o una clau fixada incorrectes, i els magatzems antics no buits sense vinculació, es rebutgen abans de modificar res durant la recuperació; la feina retinguda no es reetiqueta automàticament. Preserveu el directori i buideu-lo amb el desplegament antic i la configuració original, o poseu-lo en quarantena sense canvis. L’emmagatzematge antic buit de l’emissor pot iniciar una nova identitat de productor vinculada. Utilitzeu un directori separat per canviar d’autoritat. Després d’una confirmació incerta, preserveu tot el directori i torneu-lo a obrir amb la mateixa vinculació per recuperar-lo."
+
+#: src/appendices/command-reference.md:608
+#: src/appendices/command-reference.md:772
+#: src/appendices/command-reference.md:1002
+msgid "`--event-destination-id`"
+msgstr "`--event-destination-id`"
+
+#: src/appendices/command-reference.md:588
+#: src/appendices/command-reference.md:975
+msgid "`--event-ingress-destination-id`"
+msgstr "`--event-ingress-destination-id`"
+
+#: src/appendices/command-reference.md:609
+#: src/appendices/command-reference.md:773
+#: src/appendices/command-reference.md:1003
+msgid "`--event-trusted-cert`"
+msgstr "`--event-trusted-cert`"
+
+#: src/part3-distributed/architecture.md:89
+msgid "Event mode reduces bandwidth and raw-content exposure, but the receiver cannot reconstruct packet evidence or repeat packet-dependent analysis. Use a tap with local PCAP retention when both centralized metadata and edge evidence are required. Event API and analysis capabilities are negotiated. Bound event modes reject packet fallback; only unbound `memory-only` compatibility mode may explicitly permit a logged fallback. In hierarchical event mode, processors retain origin identity and use a recoverable spool and acknowledgement boundary for each forwarding hop."
+msgstr "El mode d’esdeveniments redueix l’amplada de banda i l’exposició de contingut en brut, però el receptor no pot reconstruir proves de paquets ni repetir anàlisis que en depenen. Utilitzeu un tap amb retenció local de PCAP quan calguin tant metadades centralitzades com proves a la perifèria. L’API d’esdeveniments i les capacitats d’anàlisi es negocien. Els modes d’esdeveniments vinculats rebutgen el retorn a paquets; només el mode de compatibilitat `memory-only` sense vinculació pot permetre explícitament un retorn registrat. En el mode d’esdeveniments jeràrquic, els processadors conserven la identitat d’origen i utilitzen un spool recuperable i un límit de confirmació per a cada salt de reenviament."
+
+#: src/appendices/config-reference.md:506
+#: src/appendices/config-reference.md:718
+#: src/appendices/config-reference.md:917
+msgid "Permit fallback only in unbound `memory-only` event mode."
+msgstr "Permet el retorn només en el mode d’esdeveniments `memory-only` sense vinculació."
+
+#: src/appendices/config-reference.md
+msgid "`hunter.events.destination_id`"
+msgstr "`hunter.events.destination_id`"
+
+#: src/appendices/config-reference.md
+msgid "`hunter.events.trusted_cert`"
+msgstr "`hunter.events.trusted_cert`"
+
+#: src/appendices/config-reference.md
+msgid "`processor.events.destination_id`"
+msgstr "`processor.events.destination_id`"
+
+#: src/appendices/config-reference.md
+msgid "`processor.events.ingress.destination_id`"
+msgstr "`processor.events.ingress.destination_id`"
+
+#: src/appendices/config-reference.md
+msgid "`processor.events.trusted_cert`"
+msgstr "`processor.events.trusted_cert`"
+
+#: src/appendices/config-reference.md
+msgid "`tap.events.destination_id`"
+msgstr "`tap.events.destination_id`"
+
+#: src/appendices/config-reference.md
+msgid "`tap.events.ingress.destination_id`"
+msgstr "`tap.events.ingress.destination_id`"
+
+#: src/appendices/config-reference.md
+msgid "`tap.events.trusted_cert`"
+msgstr "`tap.events.trusted_cert`"

@@ -28,7 +28,7 @@ func routedDNS(node, session string, sequence uint64) events.Event {
 
 func TestEventRouterPersistsIndependentProducerSessions(t *testing.T) {
 	dir := t.TempDir()
-	manager := NewManager(Config{ForwardMode: "events"}, nil)
+	manager := boundEventManager(t)
 	router, err := NewEventRouter(manager, EventRouterConfig{SpoolDirectory: dir, Policy: eventspool.DropOldest, Profile: eventsv1.IngressProfile_INGRESS_PROFILE_RELIABLE})
 	require.NoError(t, err)
 
@@ -58,7 +58,7 @@ func TestEventRouterAdvancesOnceAfterCommittedCleanupFailure(t *testing.T) {
 		node    = "tap-node"
 		session = "30313233343536373839616263646566"
 	)
-	manager := NewManager(Config{ForwardMode: "events"}, nil)
+	manager := boundEventManager(t)
 
 	// Measure two ordinary records so the real route below is guaranteed to
 	// replace old records when the third record also inherits eviction losses.
@@ -114,7 +114,7 @@ func TestEventRouterAdvancesOnceAfterCommittedCleanupFailure(t *testing.T) {
 
 func TestEventRouterRejectsRecoveredSessionPolicyMismatch(t *testing.T) {
 	dir := t.TempDir()
-	manager := NewManager(Config{ForwardMode: "events"}, nil)
+	manager := boundEventManager(t)
 	reliable := EventRouterConfig{SpoolDirectory: dir, Policy: eventspool.DropOldest, Profile: eventsv1.IngressProfile_INGRESS_PROFILE_RELIABLE}
 	router, err := NewEventRouter(manager, reliable)
 	require.NoError(t, err)
@@ -134,17 +134,17 @@ func TestEventRouterRecoversFinalBatchAsDrainOnly(t *testing.T) {
 	)
 	dir := t.TempDir()
 	routeDir := filepath.Join(dir, identityPathPart(node), identityPathPart(session))
-	spool, err := eventspool.Open(eventspool.Config{Directory: routeDir})
+	manager := boundEventManager(t)
+	fixture := &EventRouter{config: EventRouterConfig{Destination: manager.config.EventDestination}}
+	spool, err := eventspool.Open(fixture.spoolConfig(routeDir))
 	require.NoError(t, err)
-	require.NoError(t, spool.BindSessionPolicy(eventspool.SessionPolicy{Version: 1, SourceNodeID: node, ProducerSessionID: session, DeliveryProfile: "reliable", SemanticRevision: 1}))
+	require.NoError(t, spool.BindSessionPolicy(fixture.sessionPolicy(node, session)))
 	batch, err := protoadapter.ToProtoBatch(node, session, ^uint64(0), []events.Event{routedDNS(node, session, ^uint64(0))}, nil, 1)
 	require.NoError(t, err)
 	result, err := spool.Enqueue(batch)
 	require.NoError(t, err)
 	require.True(t, result.Stored)
 	require.NoError(t, spool.Close())
-
-	manager := NewManager(Config{ForwardMode: "events"}, nil)
 	router, err := NewEventRouter(manager, EventRouterConfig{SpoolDirectory: dir, Policy: eventspool.DropOldest, Profile: eventsv1.IngressProfile_INGRESS_PROFILE_RELIABLE})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, router.Close(context.Background())) })
@@ -157,7 +157,7 @@ func TestEventRouterRecoversFinalBatchAsDrainOnly(t *testing.T) {
 
 func TestEventRouterKeepsSanitizedIdentityCollisionsIndependent(t *testing.T) {
 	dir := t.TempDir()
-	manager := NewManager(Config{ForwardMode: "events"}, nil)
+	manager := boundEventManager(t)
 	router, err := NewEventRouter(manager, EventRouterConfig{SpoolDirectory: dir, Policy: eventspool.DropOldest, Profile: eventsv1.IngressProfile_INGRESS_PROFILE_RELIABLE})
 	require.NoError(t, err)
 
@@ -177,7 +177,7 @@ func TestEventRouterKeepsSanitizedIdentityCollisionsIndependent(t *testing.T) {
 
 func TestEventRouterFlushPersistsTerminalUnsupportedLoss(t *testing.T) {
 	dir := t.TempDir()
-	manager := NewManager(Config{ForwardMode: "events"}, nil)
+	manager := boundEventManager(t)
 	router, err := NewEventRouter(manager, EventRouterConfig{SpoolDirectory: dir, Policy: eventspool.DropOldest, Profile: eventsv1.IngressProfile_INGRESS_PROFILE_RELIABLE})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, router.Close(context.Background())) })
@@ -219,7 +219,7 @@ func TestEventRouterSeparatesLossCounters(t *testing.T) {
 
 func TestEventRouterDrainAndRetireWaitsForAcknowledgment(t *testing.T) {
 	dir := t.TempDir()
-	manager := NewManager(Config{ForwardMode: "events"}, nil)
+	manager := boundEventManager(t)
 	router, err := NewEventRouter(manager, EventRouterConfig{SpoolDirectory: dir, Policy: eventspool.DropOldest, Profile: eventsv1.IngressProfile_INGRESS_PROFILE_RELIABLE})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, router.Close(context.Background())) })
@@ -254,7 +254,7 @@ func TestEventRouterDrainAndRetireWaitsForAcknowledgment(t *testing.T) {
 }
 
 func TestEventRouterDrainAndRetireHonorsContext(t *testing.T) {
-	manager := NewManager(Config{ForwardMode: "events"}, nil)
+	manager := boundEventManager(t)
 	router, err := NewEventRouter(manager, EventRouterConfig{SpoolDirectory: t.TempDir(), Policy: eventspool.DropOldest, Profile: eventsv1.IngressProfile_INGRESS_PROFILE_RELIABLE})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, router.Close(context.Background())) })
@@ -267,7 +267,7 @@ func TestEventRouterDrainAndRetireHonorsContext(t *testing.T) {
 
 func TestEventRouterDrainAndRetireDeadlinePreservesActiveHandlerAndAllowsRetry(t *testing.T) {
 	dir := t.TempDir()
-	manager := NewManager(Config{ForwardMode: "events"}, nil)
+	manager := boundEventManager(t)
 	router, err := NewEventRouter(manager, EventRouterConfig{SpoolDirectory: dir, Policy: eventspool.DropOldest, Profile: eventsv1.IngressProfile_INGRESS_PROFILE_RELIABLE})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, router.Close(context.Background())) })
@@ -306,25 +306,25 @@ func TestEventRouterDrainAndRetireDeadlinePreservesActiveHandlerAndAllowsRetry(t
 
 func TestEventRouterCloseReleasesSpoolOwnership(t *testing.T) {
 	dir := t.TempDir()
-	manager := NewManager(Config{ForwardMode: "events"}, nil)
+	manager := boundEventManager(t)
 	router, err := NewEventRouter(manager, EventRouterConfig{SpoolDirectory: dir, Policy: eventspool.DropOldest, Profile: eventsv1.IngressProfile_INGRESS_PROFILE_RELIABLE})
 	require.NoError(t, err)
 	node, session := "tap-node", "30313233343536373839616263646566"
 	require.NoError(t, router.HandleEvent(context.Background(), routedDNS(node, session, 1)))
 	spoolDir := filepath.Join(dir, identityPathPart(node), identityPathPart(session))
 
-	_, err = eventspool.Open(eventspool.Config{Directory: spoolDir})
+	_, err = eventspool.Open(router.spoolConfig(spoolDir))
 	require.Error(t, err, "an active route must retain exclusive spool ownership")
 	require.NoError(t, router.Close(context.Background()))
 
-	reopened, err := eventspool.Open(eventspool.Config{Directory: spoolDir})
+	reopened, err := eventspool.Open(router.spoolConfig(spoolDir))
 	require.NoError(t, err)
 	require.NoError(t, reopened.Close())
 }
 
 func TestEventRouterOversizedThenValidBatchAdvancesThroughAck(t *testing.T) {
 	dir := t.TempDir()
-	manager := NewManager(Config{ForwardMode: "events"}, nil)
+	manager := boundEventManager(t)
 	router, err := NewEventRouter(manager, EventRouterConfig{
 		SpoolDirectory: dir, MaxRecordBytes: 1024, Policy: eventspool.DropOldest, Profile: eventsv1.IngressProfile_INGRESS_PROFILE_RELIABLE,
 	})
@@ -356,7 +356,7 @@ func TestEventRouterOversizedThenValidBatchAdvancesThroughAck(t *testing.T) {
 
 func TestEventRouterTransportInvalidThenValidBatchAdvancesThroughAck(t *testing.T) {
 	dir := t.TempDir()
-	manager := NewManager(Config{ForwardMode: "events"}, nil)
+	manager := boundEventManager(t)
 	router, err := NewEventRouter(manager, EventRouterConfig{
 		SpoolDirectory: dir, Policy: eventspool.DropOldest, Profile: eventsv1.IngressProfile_INGRESS_PROFILE_RELIABLE,
 	})
@@ -387,7 +387,7 @@ func TestEventRouterTransportInvalidThenValidBatchAdvancesThroughAck(t *testing.
 
 func TestDrainAndRetireWaitsForAdmittedHandleBeforeFinalFlush(t *testing.T) {
 	dir := t.TempDir()
-	manager := NewManager(Config{ForwardMode: "events"}, nil)
+	manager := boundEventManager(t)
 	router, err := NewEventRouter(manager, EventRouterConfig{SpoolDirectory: dir, Policy: eventspool.DropOldest, Profile: eventsv1.IngressProfile_INGRESS_PROFILE_RELIABLE})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, router.Close(context.Background())) })
@@ -434,7 +434,7 @@ func TestDrainAndRetireWaitsForAdmittedHandleBeforeFinalFlush(t *testing.T) {
 
 func TestEventRouterCloseWaitsForAdmittedHandleAndReleasesOwnership(t *testing.T) {
 	dir := t.TempDir()
-	manager := NewManager(Config{ForwardMode: "events"}, nil)
+	manager := boundEventManager(t)
 	router, err := NewEventRouter(manager, EventRouterConfig{SpoolDirectory: dir, Policy: eventspool.DropOldest, Profile: eventsv1.IngressProfile_INGRESS_PROFILE_RELIABLE})
 	require.NoError(t, err)
 	node, session := "tap-node", "30313233343536373839616263646566"
@@ -474,14 +474,14 @@ func TestEventRouterCloseWaitsForAdmittedHandleAndReleasesOwnership(t *testing.T
 	require.NoError(t, <-closed)
 
 	spoolDir := filepath.Join(dir, identityPathPart(node), identityPathPart(session))
-	reopened, err := eventspool.Open(eventspool.Config{Directory: spoolDir})
+	reopened, err := eventspool.Open(router.spoolConfig(spoolDir))
 	require.NoError(t, err)
 	require.NoError(t, reopened.Close())
 }
 
 func TestEventRouterCloseDeadlineDoesNotCloseSpoolUnderActiveHandler(t *testing.T) {
 	dir := t.TempDir()
-	manager := NewManager(Config{ForwardMode: "events"}, nil)
+	manager := boundEventManager(t)
 	router, err := NewEventRouter(manager, EventRouterConfig{SpoolDirectory: dir, Policy: eventspool.DropOldest, Profile: eventsv1.IngressProfile_INGRESS_PROFILE_RELIABLE})
 	require.NoError(t, err)
 	const node, session = "tap-node", "30313233343536373839616263646566"
@@ -507,13 +507,13 @@ func TestEventRouterCloseDeadlineDoesNotCloseSpoolUnderActiveHandler(t *testing.
 	defer cancel()
 	require.ErrorIs(t, router.Close(ctx), context.DeadlineExceeded)
 	require.False(t, route.spool.Status().Closed, "a timed-out close must not race an admitted handler")
-	_, err = eventspool.Open(eventspool.Config{Directory: filepath.Join(dir, identityPathPart(node), identityPathPart(session))})
+	_, err = eventspool.Open(router.spoolConfig(filepath.Join(dir, identityPathPart(node), identityPathPart(session))))
 	require.Error(t, err, "the timed-out close must retain exclusive spool ownership")
 
 	close(release)
 	require.NoError(t, <-handled)
 	require.NoError(t, router.Close(context.Background()))
-	reopened, err := eventspool.Open(eventspool.Config{Directory: filepath.Join(dir, identityPathPart(node), identityPathPart(session))})
+	reopened, err := eventspool.Open(router.spoolConfig(filepath.Join(dir, identityPathPart(node), identityPathPart(session))))
 	require.NoError(t, err)
 	require.NoError(t, reopened.Close())
 }

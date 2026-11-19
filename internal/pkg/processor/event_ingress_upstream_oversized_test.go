@@ -4,6 +4,14 @@ package processor
 
 import (
 	"context"
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/hex"
+	"github.com/endorses/lippycat/internal/pkg/eventdest"
+	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/peer"
 	"io"
 	"net/netip"
 	"path/filepath"
@@ -30,6 +38,11 @@ type upstreamIngressTestStream struct {
 	mu      sync.Mutex
 	open    *eventsv1.EventIngressOpen
 	batches []*eventsv1.ProtocolEventBatch
+}
+
+func (s *upstreamIngressTestStream) Context() context.Context { return s.ctx }
+func (s *upstreamIngressTestStream) Header() (metadata.MD, error) {
+	return eventdest.ResponseHeaders("receiver")
 }
 
 func (s *upstreamIngressTestStream) Send(message *eventsv1.EventIngressMessage) error {
@@ -69,7 +82,10 @@ func (s *upstreamIngressTestStream) Recv() (*eventsv1.EventIngressControl, error
 }
 
 func TestUpstreamOversizedThenValidEventReachesIngressAndACKs(t *testing.T) {
-	ctx := context.Background()
+	cert := &x509.Certificate{Raw: []byte("verified-server"), RawSubjectPublicKeyInfo: []byte("fixture-spki")}
+	digest := sha256.Sum256(cert.RawSubjectPublicKeyInfo)
+	binding := eventdest.Binding{DestinationID: "receiver", AuthoritySPKIFingerprint: hex.EncodeToString(digest[:])}
+	ctx := peer.NewContext(context.Background(), &peer.Peer{AuthInfo: credentials.TLSInfo{State: tls.ConnectionState{Version: tls.VersionTLS13, PeerCertificates: []*x509.Certificate{cert}, VerifiedChains: [][]*x509.Certificate{{cert}}}}})
 	dispatcher, err := events.NewDispatcher(events.Config{QueueSize: 4, SinkQueueSize: 4})
 	require.NoError(t, err)
 	broadcaster := broadcast.New()
@@ -88,10 +104,13 @@ func TestUpstreamOversizedThenValidEventReachesIngressAndACKs(t *testing.T) {
 		session = "30313233343536373839616263646566"
 	)
 	spoolRoot := t.TempDir()
-	manager := upstream.NewManager(upstream.Config{ForwardMode: "events", ProcessorID: "relay-a"}, nil)
+	certFile, keyFile, caFile, cleanup := createTestCerts(t)
+	t.Cleanup(cleanup)
+	manager := upstream.NewManager(upstream.Config{TLSEnabled: true, TLSCertFile: certFile, TLSKeyFile: keyFile, TLSCAFile: caFile, ForwardMode: "events", ProcessorID: "relay-a", EventDestination: binding}, nil)
 	t.Cleanup(manager.Disconnect)
 	router, err := upstream.NewEventRouter(manager, upstream.EventRouterConfig{
 		SpoolDirectory: spoolRoot,
+		Destination:    binding,
 		MaxRecordBytes: 1024,
 		Policy:         eventspool.DropOldest,
 		Profile:        eventsv1.IngressProfile_INGRESS_PROFILE_RELIABLE,
@@ -108,7 +127,7 @@ func TestUpstreamOversizedThenValidEventReachesIngressAndACKs(t *testing.T) {
 	routeDirs, err := filepath.Glob(filepath.Join(spoolRoot, "*", "*"))
 	require.NoError(t, err)
 	require.Len(t, routeDirs, 1)
-	spool, err := eventspool.Open(eventspool.Config{Directory: routeDirs[0], MaxRecordBytes: 1024})
+	spool, err := eventspool.Open(eventspool.Config{Directory: routeDirs[0], MaxRecordBytes: 1024, DestinationID: binding.DestinationID, AuthoritySPKIFingerprint: binding.AuthoritySPKIFingerprint})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, spool.Close()) })
 	client, err := eventforwarding.New(eventforwarding.Config{
@@ -117,6 +136,7 @@ func TestUpstreamOversizedThenValidEventReachesIngressAndACKs(t *testing.T) {
 		EventKinds:              []eventsv1.EventKind{eventsv1.EventKind_EVENT_KIND_DNS},
 		Profile:                 eventsv1.IngressProfile_INGRESS_PROFILE_RELIABLE,
 		RelayNodeID:             "relay-a",
+		Destination:             binding,
 	}, spool)
 	require.NoError(t, err)
 

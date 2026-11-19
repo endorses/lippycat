@@ -15,7 +15,7 @@ func tlsEventHunterConfig() Config {
 func TestTLSEventConfigOwnsProfileAndFingerprint(t *testing.T) {
 	original := tlsEventHunterConfig()
 	original.TLSEvents.Ports = []uint16{18444, 18443, 18443}
-	h, err := New(original)
+	h, err := New(eventFixtureConfig(t, original))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, h.Close()) })
 	require.NotNil(t, h.tlsEventSelector)
@@ -52,14 +52,14 @@ func TestTLSEventConfigRejectsIncompatibleProfilesAndProcessors(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := tlsEventHunterConfig()
 			tc.change(&cfg)
-			h, err := New(cfg)
+			h, err := New(eventFixtureConfig(t, cfg))
 			require.Error(t, err)
 			require.Nil(t, h)
 		})
 	}
 	cfg := tlsEventHunterConfig()
 	cfg.SupportedFilterTypes = []string{"bpf", "ip_address", "tls_sni", "tls_ja3", "tls_ja3s", "tls_ja4", "radius_username", "dns_domain", "email_subject"}
-	h, err := New(cfg)
+	h, err := New(eventFixtureConfig(t, cfg))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, h.Close()) })
 	af, err := NewApplicationFilter(nil)

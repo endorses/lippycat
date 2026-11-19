@@ -384,12 +384,14 @@ Tap packet and batch settings accept strict decimal integers: `tap.buffer_size`,
 - `--processor-attempt-timeout` - Connection setup deadline (default: `10s`)
 - `--processor-reconnect-attempts` - Active upstream retry count (default: `1`; `0` advances immediately)
 - `--forward-mode` - `packets` (default) or normalized `events`, for upstream forwarding and TUI monitoring
-- `--event-fallback-to-packets` - Explicitly permit compatibility fallback to raw packets
+- `--event-fallback-to-packets` - Permit fallback only in unbound `memory-only` event mode
 - `--event-delivery-profile` - `reliable` (default) or `memory-only`
+- `--event-destination-id` / `--event-trusted-cert` - Logical receiver and certificate pin (required for reliable events)
 - `--event-spool-dir` - Recoverable upstream event spool directory
 - `--event-spool-max-bytes` / `--event-spool-max-age` - Spool retention limits
 - `--event-spool-exhaustion-policy` - `drop_oldest` (default) or `drop_new`
 - `--event-ingress-profile` - Downstream event ingress: `memory-only` (default) or `reliable`
+- `--event-ingress-destination-id` - Local logical receiver identity (required for reliable ingress)
 - `--event-ingress-wal-dir` - Recoverable ingress WAL (required for reliable ingress)
 - `--event-ingress-wal-max-bytes` - Ingress WAL limit (default: 1 GiB)
 - `--event-ingress-max-batch-bytes` - Maximum accepted event batch (default and minimum: 4 MiB)
@@ -417,16 +419,44 @@ remain local in event mode:
 ```bash
 sudo lc tap --no-filter-policy allow -i eth0 -P central:55555 --forward-mode events \
   --auto-rotate-pcap --auto-rotate-pcap-dir /var/lib/lippycat/pcap \
-  --event-spool-dir /var/lib/lippycat/event-spool --tls-ca ca.crt
+  --event-spool-dir /var/lib/lippycat/event-spool \
+  --event-destination-id central-events --event-trusted-cert central.crt \
+  --tls-cert node.crt --tls-key node.key --tls-ca ca.crt
 ```
 
 This is the recommended topology when the central site needs metadata but the
 edge must preserve forensic evidence. Protect both PCAP and event spools with
 least-privilege permissions, storage encryption, retention limits, and TLS or
-mTLS in transit. Event negotiation fails closed unless
-`--event-fallback-to-packets` explicitly authorizes the privacy-impacting
-fallback. Packet-only upstream nodes remain compatible with the default packet
+mTLS in transit. Bound event modes reject packet fallback; only unbound
+`memory-only` compatibility mode may explicitly permit it. Packet-only upstream
+nodes remain compatible with the default packet
 mode.
+
+### Authenticated event receiver binding
+
+Start the immediate receiver with the same logical ID advertised by its senders. The sender’s `--event-trusted-cert central.crt` must pin this receiver’s presented leaf key.
+
+```bash
+lc process --listen :55555 --id central \
+  --event-ingress-profile reliable \
+  --event-ingress-destination-id central-events \
+  --event-ingress-wal-dir /var/lib/lippycat/event-ingress \
+  --tls-cert central.crt --tls-key central.key --tls-ca ca.crt --tls-client-auth
+```
+
+Reliable event senders, processor upstream relays and reliable receivers require an explicit immediate-receiver binding and verified mutual TLS. Bound event modes reject `--event-fallback-to-packets`. Legacy unbound `memory-only` operation remains available; packet mode remains the compatibility default.
+
+Configure `--event-destination-id` and `--event-trusted-cert` together on each sender or upstream relay. The certificate must be a single PEM certificate for the receiving service. Its SHA-256 SubjectPublicKeyInfo fingerprint pins the actual TLS peer leaf key, in addition to normal certificate verification. Route addresses may change only within the same logical destination and pinned authority. IDs contain 1–256 printable ASCII characters without whitespace.
+
+On the receiver, set `--event-ingress-destination-id` to the same logical ID and enable verified client-certificate authentication with `--tls-client-auth`, `--tls-cert`, `--tls-key` and `--tls-ca`. Binding metadata and the authenticated receiver header are checked before event payload is sent or received. An ACK means the immediate receiver’s queue admission or WAL custody under the selected profile; it is not a signed central or downstream-consumer receipt.
+
+Bound sender manifests, journals and session policy use version `2`. Bound receiver checkpoints use version `3` with a destination-bearing WAL header; older readers reject these formats before replay. Sparse loss receipts retain their own custody and deduplication state. Sender destination and pinned authority, and receiver logical destination, remain immutable after all payloads drain.
+
+Wrong destination or pinned key and nonempty legacy stores without a binding are refused before recovery mutation; retained backlog is not automatically relabeled. Preserve the directory and drain with the old deployment and original configuration, or quarantine it unchanged. Empty legacy sender storage may start a new bound producer identity. Use a separate directory for an authority change. Preserve the complete directory after an uncertain commit and reopen it with the same binding for recovery.
+
+Tap upstream settings use `tap.events.destination_id` and `tap.events.trusted_cert`, or `LIPPYCAT_TAP_EVENTS_DESTINATION_ID` and `LIPPYCAT_TAP_EVENTS_TRUSTED_CERT`. The local receiver uses `tap.events.ingress.destination_id` or `LIPPYCAT_TAP_EVENTS_INGRESS_DESTINATION_ID`.
+
+Explicit flags override the documented environment variables, then YAML, then defaults. Both sender binding settings default to empty and must be supplied together; receiver identity also defaults to empty.
 
 #### Reliable upstream event spool operation
 

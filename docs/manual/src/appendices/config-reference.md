@@ -503,8 +503,10 @@ Hunter nodes capture packets at the network edge and forward them to a processor
 | `hunter.batch_queue_size`               | integer  | `1000`                            | Batch send queue capacity; `0` selects 1000 batches.                                                       |
 | `hunter.no_filter_policy`               | string   | `"deny"`                          | Behavior when no processor filters are configured: `"allow"` forwards all packets, `"deny"` forwards none. |
 | `hunter.forward_mode`                   | string   | `"packets"`                       | Upstream representation: `"packets"` or `"events"`.                                                        |
-| `hunter.events.fallback_to_packets`     | boolean  | `false`                           | Explicitly allow packet fallback when event negotiation fails.                                             |
+| `hunter.events.fallback_to_packets`     | boolean  | `false`                           | Permit fallback only in unbound `memory-only` event mode.                                                                                                                                                                                                  |
 | `hunter.events.delivery_profile`        | string   | `"reliable"`                      | Event delivery: `"reliable"` or `"memory-only"`.                                                           |
+| `hunter.events.destination_id`          | string   | `""`                              | Logical immediate receiver for event custody                                                                                                                                                                                                               |
+| `hunter.events.trusted_cert`            | string   | `""`                              | PEM certificate pinning the receiver leaf public key                                                                                                                                                                                                       |
 | `hunter.events.spool.dir`               | string   | `"/var/tmp/lippycat-event-spool"` | Recoverable event spool directory.                                                                         |
 | `hunter.events.spool.max_bytes`         | integer  | `1073741824`                      | Spool byte limit (0 = unlimited).                                                                          |
 | `hunter.events.spool.max_age`           | duration | `"24h"`                           | Spool age limit (0 = unlimited).                                                                           |
@@ -525,7 +527,8 @@ Use a nonnegative Go duration string such as `30m`, `1.5h`, `1h30m`, `0`, `0s`, 
 ```bash
 sudo env LIPPYCAT_HUNTER_EVENTS_SPOOL_MAX_AGE=6h \
   lc hunt --processor processor:55555 -i eth0 \
-  --tls-ca ca.crt --forward-mode events
+  --tls-ca ca.crt --tls-cert node.crt --tls-key node.key --forward-mode events \
+  --event-destination-id central-events --event-trusted-cert central.crt
 ```
 
 The empty applicable-filter policy uses `hunter.no_filter_policy` or `LIPPYCAT_HUNTER_NO_FILTER_POLICY`; `--no-filter-policy` takes precedence. Only lowercase `allow` and `deny` are valid, and `deny` is the default for every hunter protocol. `allow` remains subject to explicit capture restrictions and does not bypass active application selectors.
@@ -714,8 +717,10 @@ Processor nodes receive packets from hunters, perform analysis, write PCAPs, and
 | `processor.failover.retry_max`             | duration | `"60s"`                                     | Positive maximum retry delay; must not be less than the initial delay.                                       |
 | `processor.upstream_addr`                  | string   | `""`                                        | Alias for `processor.processor_addr`.                                                                        |
 | `processor.forward_mode`                   | string   | `"packets"`                                 | Upstream representation: `"packets"` or normalized `"events"`.                                               |
-| `processor.events.fallback_to_packets`     | boolean  | `false`                                     | Explicitly allow visible packet fallback after failed event negotiation.                                     |
+| `processor.events.fallback_to_packets`     | boolean  | `false`                                     | Permit fallback only in unbound `memory-only` event mode.                                                    |
 | `processor.events.delivery_profile`        | string   | `"reliable"`                                | Upstream event delivery: `"reliable"` or `"memory-only"`.                                                    |
+| `processor.events.destination_id`          | string   | `""`                                        | Logical immediate receiver for event custody                                                                 |
+| `processor.events.trusted_cert`            | string   | `""`                                        | PEM certificate pinning the receiver leaf public key                                                         |
 | `processor.events.spool.dir`               | string   | `"/var/tmp/lippycat-processor-event-spool"` | Recoverable per-producer upstream event spool root.                                                          |
 | `processor.events.spool.max_bytes`         | integer  | `1073741824`                                | Logical event spool byte limit (0 = unlimited).                                                              |
 | `processor.events.spool.max_age`           | duration | `"24h"`                                     | Maximum retained event-batch age (0 = unlimited).                                                            |
@@ -727,6 +732,7 @@ Processor nodes receive packets from hunters, perform analysis, write PCAPs, and
 | `processor.display_stats`                  | boolean  | `true`                                      | Display periodic statistics to stdout.                                                                       |
 | `processor.enable_detection`               | boolean  | `true`                                      | Enable protocol detection on received packets.                                                               |
 | `processor.events.ingress.profile`         | string   | `"memory-only"`                             | Event acknowledgement profile: `"memory-only"` or `"reliable"`.                                              |
+| `processor.events.ingress.destination_id`  | string   | `""`                                        | Logical event custody identity served locally                                                                |
 | `processor.events.ingress.wal_dir`         | string   | `""`                                        | Recoverable event-ingress WAL directory; required for reliable ingress.                                      |
 | `processor.events.ingress.wal_max_bytes`   | integer  | `1073741824`                                | Maximum event-ingress WAL size.                                                                              |
 | `processor.events.ingress.max_batch_bytes` | integer  | `4194304`                                   | Maximum accepted serialized event batch; minimum 4194304 for durable sender compatibility.                   |
@@ -890,6 +896,7 @@ Tap packet and batch settings accept strict decimal integers: `tap.buffer_size`,
 | `tap.events.allow_sensitive_fields`  | boolean | `false`         | Permit authorized subscribers to request sensitive HTTP, SMTP, and file fields.            |
 | `tap.events.allow_file_metadata`     | boolean | `false`         | Permit authorized subscribers to request file metadata; file content is never exposed.     |
 | `tap.events.ingress.profile`         | string  | `"memory-only"` | Downstream event-ingress acknowledgement profile: `"memory-only"` or `"reliable"`.         |
+| `tap.events.ingress.destination_id`  | string  | `""`            | Logical event custody identity served locally                                              |
 | `tap.events.ingress.wal_dir`         | string  | `""`            | Recoverable event-ingress WAL directory; required for reliable ingress.                    |
 | `tap.events.ingress.wal_max_bytes`   | integer | `1073741824`    | Maximum event-ingress WAL size.                                                            |
 | `tap.events.ingress.max_batch_bytes` | integer | `4194304`       | Maximum accepted serialized event batch; minimum 4194304 for durable sender compatibility. |
@@ -913,8 +920,10 @@ TLS is enabled by default unless `tap.insecure` is true. Provide `tap.tls.cert_f
 | `tap.failover.retry_max`             | duration | `"60s"`                               | Positive maximum retry delay; must not be less than the initial delay.           |
 | `tap.upstream_addr`                  | string   | `""`                                  | Alias for `tap.processor_addr`.                                                  |
 | `tap.forward_mode`                   | string   | `"packets"`                           | Upstream representation: `"packets"` or `"events"`.                              |
-| `tap.events.fallback_to_packets`     | boolean  | `false`                               | Explicitly permit packet fallback after event negotiation failure.               |
+| `tap.events.fallback_to_packets`     | boolean  | `false`                               | Permit fallback only in unbound `memory-only` event mode.                        |
 | `tap.events.delivery_profile`        | string   | `"reliable"`                          | Upstream event delivery: `"reliable"` or `"memory-only"`.                        |
+| `tap.events.destination_id`          | string   | `""`                                  | Logical immediate receiver for event custody                                     |
+| `tap.events.trusted_cert`            | string   | `""`                                  | PEM certificate pinning the receiver leaf public key                             |
 | `tap.events.spool.dir`               | string   | `"/var/tmp/lippycat-tap-event-spool"` | Recoverable upstream event spool directory.                                      |
 | `tap.events.spool.max_bytes`         | integer  | `1073741824`                          | Upstream event spool byte limit (0 = unlimited).                                 |
 | `tap.events.spool.max_age`           | duration | `"24h"`                               | Upstream event spool age limit (0 = unlimited).                                  |
@@ -1346,3 +1355,15 @@ li:
 ## Selective IRI policy profile {#selective-iri-policy-profile}
 
 The root-level key `li.iri_policy_profile` selects an optional JSON fact profile for LI-enabled `process`, `tap`, and tap protocol subcommands. Its default is empty; the built-in `ETSI / IRIEvents / All` criterion needs no file. The flag `--li-iri-policy-profile` overrides `LIPPYCAT_LI_IRI_POLICY_PROFILE` and YAML. Unknown fields, duplicate keys, invalid mappings, or unsupported profile versions fail startup. Changes require a restart and renewed ADMF confirmation for policy-dependent tasks. See [Selective IRI policies](../part5-advanced/lawful-interception.md#selective-iri-policies).
+
+## Event receiver binding settings {#event-receiver-binding-settings}
+
+Hunter sender settings use `hunter.events.destination_id` and `hunter.events.trusted_cert`, or `LIPPYCAT_HUNTER_EVENTS_DESTINATION_ID` and `LIPPYCAT_HUNTER_EVENTS_TRUSTED_CERT`.
+
+Processor upstream settings use `processor.events.destination_id` and `processor.events.trusted_cert`, or `LIPPYCAT_PROCESSOR_EVENTS_DESTINATION_ID` and `LIPPYCAT_PROCESSOR_EVENTS_TRUSTED_CERT`. The local receiver uses `processor.events.ingress.destination_id` or `LIPPYCAT_PROCESSOR_EVENTS_INGRESS_DESTINATION_ID`.
+
+Tap upstream settings use `tap.events.destination_id` and `tap.events.trusted_cert`, or `LIPPYCAT_TAP_EVENTS_DESTINATION_ID` and `LIPPYCAT_TAP_EVENTS_TRUSTED_CERT`. The local receiver uses `tap.events.ingress.destination_id` or `LIPPYCAT_TAP_EVENTS_INGRESS_DESTINATION_ID`.
+
+Explicit flags override the documented environment variables, then YAML, then defaults. Both sender binding settings default to empty and must be supplied together; receiver identity also defaults to empty.
+
+Configure `--event-destination-id` and `--event-trusted-cert` together on each sender or upstream relay. The certificate must be a single PEM certificate for the receiving service. Its SHA-256 SubjectPublicKeyInfo fingerprint pins the actual TLS peer leaf key, in addition to normal certificate verification. Route addresses may change only within the same logical destination and pinned authority. IDs contain 1–256 printable ASCII characters without whitespace.

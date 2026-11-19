@@ -81,7 +81,7 @@ func TestSubscribedSignedCaptureSnapshotDrainsEventCustodyBeforePublication(t *t
 	cfg.SigningKeyFile = ""
 	policy := eventconfig.Default()
 	policy.Inventory.Enabled = false
-	h, err := New(Config{EventAnalysis: &policy, HunterID: "event-capture-edge", ProcessorAddr: "processor:55555", ForwardMode: "events", EventDeliveryProfile: "reliable", EventSpoolDir: t.TempDir(), FilterPolicy: cfg, SupportedFilterTypes: []string{"ip_address"}})
+	h, err := New(eventFixtureConfig(t, Config{EventAnalysis: &policy, HunterID: "event-capture-edge", ProcessorAddr: "processor:55555", ForwardMode: "events", EventDeliveryProfile: "reliable", EventSpoolDir: t.TempDir(), FilterPolicy: cfg, SupportedFilterTypes: []string{"ip_address"}}))
 	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(context.Background())
 	h.ctx, h.cancel = ctx, cancel

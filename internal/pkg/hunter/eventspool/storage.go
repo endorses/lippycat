@@ -25,9 +25,15 @@ import (
 func (s *Spool) syncRecoveredState() error {
 	f, err := s.fs.openFile(journalPath(s.config.Directory, s.generation), os.O_WRONLY, 0o600)
 	if err == nil {
-		syncErr := f.Sync()
-		s.metrics.Syncs++
-		err = errors.Join(syncErr, f.Close())
+		if s.recoveryTailOffset != nil {
+			err = f.Truncate(*s.recoveryTailOffset)
+		}
+		var syncErr error
+		if err == nil {
+			syncErr = f.Sync()
+			s.metrics.Syncs++
+		}
+		err = errors.Join(err, syncErr, f.Close())
 	}
 	if err != nil {
 		s.uncertain = true
@@ -38,6 +44,7 @@ func (s *Spool) syncRecoveredState() error {
 		return fmt.Errorf("%w: sync recovered directory: %v", ErrDurabilityUncertain, err)
 	}
 	s.metrics.Syncs++
+	s.recoveryTailOffset = nil
 	return nil
 }
 
@@ -46,7 +53,7 @@ func (s *Spool) syncRecoveredState() error {
 // still names the retired immutable files.
 func (s *Spool) resolveJournal(base manifest) (manifest, uint64, error) {
 	path := journalPath(s.config.Directory, base.Generation)
-	f, err := openRegularNoFollow(path, os.O_RDWR)
+	f, err := openRegularNoFollow(path, os.O_RDONLY)
 	if errors.Is(err, os.ErrNotExist) {
 		return manifest{}, 0, errors.New("open event spool: manifest exists without journal")
 	}
@@ -58,7 +65,7 @@ func (s *Spool) resolveJournal(base manifest) (manifest, uint64, error) {
 	if _, err = io.ReadFull(f, header); err != nil {
 		return manifest{}, 0, fmt.Errorf("read event spool journal header: %w", err)
 	}
-	if string(header[:8]) != string(journalMagic[:]) || binary.BigEndian.Uint32(header[8:12]) != manifestVersion || binary.BigEndian.Uint64(header[12:20]) != base.Generation {
+	if string(header[:8]) != string(journalMagic[:]) || binary.BigEndian.Uint32(header[8:12]) != base.Version || binary.BigEndian.Uint64(header[12:20]) != base.Generation {
 		return manifest{}, 0, errors.New("read event spool journal: invalid format or generation")
 	}
 	records := make(map[string]manifestRecord, len(base.Records))
@@ -91,15 +98,14 @@ func (s *Spool) resolveJournal(base manifest) (manifest, uint64, error) {
 			break
 		}
 		if errors.Is(readErr, io.ErrUnexpectedEOF) {
-			if err = f.Truncate(offset); err != nil {
-				return manifest{}, 0, fmt.Errorf("truncate journal tail: %w", err)
-			}
+			tail := offset
+			s.recoveryTailOffset = &tail
 			break
 		}
 		if readErr != nil {
 			return manifest{}, 0, fmt.Errorf("read journal frame header: %w", readErr)
 		}
-		if string(header[:8]) != string(journalMagic[:]) || binary.BigEndian.Uint32(header[8:12]) != manifestVersion || binary.BigEndian.Uint64(header[12:20]) != base.Generation || crc32.ChecksumIEEE(header[:32]) != binary.BigEndian.Uint32(header[32:36]) {
+		if string(header[:8]) != string(journalMagic[:]) || binary.BigEndian.Uint32(header[8:12]) != base.Version || binary.BigEndian.Uint64(header[12:20]) != base.Generation || crc32.ChecksumIEEE(header[:32]) != binary.BigEndian.Uint32(header[32:36]) {
 			return manifest{}, 0, fmt.Errorf("read event spool journal: corrupt frame header at offset %d", offset)
 		}
 		frameSequence := binary.BigEndian.Uint64(header[20:28])
@@ -110,9 +116,8 @@ func (s *Spool) resolveJournal(base manifest) (manifest, uint64, error) {
 		frame := make([]byte, int(length)+4)
 		if _, readErr = io.ReadFull(f, frame); readErr != nil {
 			if errors.Is(readErr, io.EOF) || errors.Is(readErr, io.ErrUnexpectedEOF) {
-				if err = f.Truncate(offset); err != nil {
-					return manifest{}, 0, fmt.Errorf("truncate journal tail: %w", err)
-				}
+				tail := offset
+				s.recoveryTailOffset = &tail
 				break
 			}
 			return manifest{}, 0, fmt.Errorf("read journal frame: %w", readErr)
@@ -124,8 +129,15 @@ func (s *Spool) resolveJournal(base manifest) (manifest, uint64, error) {
 		if err = json.Unmarshal(frame[:length], &tx); err != nil {
 			return manifest{}, 0, fmt.Errorf("read event spool journal transaction: %w", err)
 		}
-		if tx.Version != manifestVersion || tx.Generation != base.Generation {
+		if tx.Version != base.Version || tx.Generation != base.Generation {
 			return manifest{}, 0, errors.New("read event spool journal: transaction format mismatch")
+		}
+		if err := validateStoragePolicy(tx.Version, tx.SessionPolicy); err != nil {
+			return manifest{}, 0, err
+		}
+		if base.SessionPolicy != nil && base.SessionPolicy.Version == 2 &&
+			(tx.SessionPolicy == nil || tx.SessionPolicy.DestinationID != base.SessionPolicy.DestinationID || tx.SessionPolicy.AuthoritySPKIFingerprint != base.SessionPolicy.AuthoritySPKIFingerprint) {
+			return manifest{}, 0, ErrDestinationBinding
 		}
 		if tx.Sequence != frameSequence {
 			return manifest{}, 0, fmt.Errorf("read event spool journal: frame transaction mismatch at offset %d", offset)
@@ -190,6 +202,10 @@ func (s *Spool) resolveJournal(base manifest) (manifest, uint64, error) {
 }
 
 func (s *Spool) commit(tx transaction) (retErr error) {
+	tx.Version = s.storageVersion()
+	if tx.ResetSession && tx.SessionPolicy != nil && tx.SessionPolicy.Version == 2 {
+		tx.Version = destinationManifestVersion
+	}
 	beforeCommit := s.commitCount
 	defer func() {
 		// Maintenance may fail after the logical mutation is durable (for
@@ -243,16 +259,24 @@ func (s *Spool) commit(tx transaction) (retErr error) {
 			tx.LastEventSequence = max(tx.LastEventSequence, eventRange.GetLast())
 		}
 	}
+	if err := validateStoragePolicy(tx.Version, tx.SessionPolicy); err != nil {
+		return fmt.Errorf("commit event spool transaction policy: %w", err)
+	}
+	if tx.SessionPolicy != nil {
+		if err := s.validateDestinationTransition(*tx.SessionPolicy); err != nil {
+			return err
+		}
+	}
 	payload, err := json.Marshal(tx)
 	if err != nil {
 		return fmt.Errorf("commit event spool transaction: marshal: %w", err)
 	}
-	if len(payload) > s.config.journalFrameLimit {
+	if tx.Version != s.storageVersion() || len(payload) > s.config.journalFrameLimit {
 		return s.commitLargeTransaction(tx)
 	}
 	frame := make([]byte, journalFrameHeaderSize+len(payload)+4)
 	copy(frame[:8], journalMagic[:])
-	binary.BigEndian.PutUint32(frame[8:12], manifestVersion)
+	binary.BigEndian.PutUint32(frame[8:12], tx.Version)
 	binary.BigEndian.PutUint64(frame[12:20], tx.Generation)
 	binary.BigEndian.PutUint64(frame[20:28], tx.Sequence)
 	binary.BigEndian.PutUint32(frame[28:32], uint32(len(payload)))
@@ -313,7 +337,7 @@ func (s *Spool) commitLargeTransaction(tx transaction) error {
 	}
 	oldGeneration := s.generation
 	newGeneration := oldGeneration + 1
-	if err := s.createJournal(newGeneration); err != nil {
+	if err := s.createJournalVersion(newGeneration, tx.Version); err != nil {
 		return err
 	}
 
@@ -325,6 +349,7 @@ func (s *Spool) commitLargeTransaction(tx transaction) error {
 		identitySet, homogeneous                                   bool
 		singleSource, singleProducer                               string
 		lastEventSequence, lastBatchSequence, retiredBatchSequence uint64
+		offeredBatchSequence, lossOfferedBatchSequence             uint64
 		checkpointRecordBase                                       int
 		sessionPolicy                                              *SessionPolicy
 	}
@@ -336,6 +361,7 @@ func (s *Spool) commitLargeTransaction(tx transaction) error {
 		singleSource: s.singleSource, singleProducer: s.singleProducer,
 		lastEventSequence: s.lastEventSequence, lastBatchSequence: s.lastBatchSequence,
 		retiredBatchSequence: s.retiredBatchSequence,
+		offeredBatchSequence: s.offeredBatchSequence, lossOfferedBatchSequence: s.lossOfferedBatchSequence,
 		checkpointRecordBase: s.checkpointRecordBase,
 	}
 	if s.sessionPolicy != nil {
@@ -352,6 +378,7 @@ func (s *Spool) commitLargeTransaction(tx transaction) error {
 		s.singleSource, s.singleProducer = snapshot.singleSource, snapshot.singleProducer
 		s.lastEventSequence, s.lastBatchSequence = snapshot.lastEventSequence, snapshot.lastBatchSequence
 		s.retiredBatchSequence = snapshot.retiredBatchSequence
+		s.offeredBatchSequence, s.lossOfferedBatchSequence = snapshot.offeredBatchSequence, snapshot.lossOfferedBatchSequence
 		s.checkpointRecordBase, s.sessionPolicy = snapshot.checkpointRecordBase, snapshot.sessionPolicy
 	}
 
@@ -569,7 +596,7 @@ func (s *Spool) rotateCheckpoint() error {
 	return s.retryCleanup([]string{filepath.Base(journalPath(s.config.Directory, oldGeneration))})
 }
 func (s *Spool) publishCheckpoint() error {
-	m := manifest{Version: manifestVersion, Generation: s.generation, AppliedTransactions: s.txSequence, LogicalBytes: s.bytes, PendingLosses: cloneLosses(s.pendingLosses), SourceNodeID: s.singleSource, ProducerSessionID: s.singleProducer, LastEventSequence: s.lastEventSequence, LastBatchSequence: s.lastBatchSequence, RetiredBatchSequence: s.retiredBatchSequence, OfferedBatchSequence: s.offeredBatchSequence, LossOfferedBatchSequence: s.lossOfferedBatchSequence, SessionPolicy: s.sessionPolicy}
+	m := manifest{Version: s.storageVersion(), Generation: s.generation, AppliedTransactions: s.txSequence, LogicalBytes: s.bytes, PendingLosses: cloneLosses(s.pendingLosses), SourceNodeID: s.singleSource, ProducerSessionID: s.singleProducer, LastEventSequence: s.lastEventSequence, LastBatchSequence: s.lastBatchSequence, RetiredBatchSequence: s.retiredBatchSequence, OfferedBatchSequence: s.offeredBatchSequence, LossOfferedBatchSequence: s.lossOfferedBatchSequence, SessionPolicy: s.sessionPolicy}
 	for _, r := range s.records {
 		m.Records = append(m.Records, toManifestRecord(r))
 	}
@@ -604,6 +631,9 @@ func (s *Spool) publishCheckpoint() error {
 	return nil
 }
 func (s *Spool) createJournal(generation uint64) error {
+	return s.createJournalVersion(generation, s.storageVersion())
+}
+func (s *Spool) createJournalVersion(generation uint64, version uint32) error {
 	tmp, err := s.fs.createTemp(s.config.Directory, ".journal-*")
 	if err != nil {
 		return fmt.Errorf("create event spool journal: %w", err)
@@ -612,7 +642,7 @@ func (s *Spool) createJournal(generation uint64) error {
 	cleanup := func() error { return s.retryCleanup([]string{filepath.Base(name)}) }
 	header := make([]byte, 20)
 	copy(header, journalMagic[:])
-	binary.BigEndian.PutUint32(header[8:12], manifestVersion)
+	binary.BigEndian.PutUint32(header[8:12], version)
 	binary.BigEndian.PutUint64(header[12:20], generation)
 	if err = writeSpoolFile(tmp, header); err == nil {
 		err = tmp.Sync()

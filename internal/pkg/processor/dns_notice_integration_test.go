@@ -16,6 +16,7 @@ import (
 	eventsv1 "github.com/endorses/lippycat/api/gen/events/v1"
 	"github.com/endorses/lippycat/api/gen/management"
 	"github.com/endorses/lippycat/internal/pkg/eventconfig"
+	"github.com/endorses/lippycat/internal/pkg/eventdest"
 	"github.com/endorses/lippycat/internal/pkg/events"
 	"github.com/endorses/lippycat/internal/pkg/events/protoadapter"
 	"github.com/endorses/lippycat/internal/pkg/protocolmeta"
@@ -63,6 +64,10 @@ func startDNSNoticeIntegrationNode(t *testing.T, pki relayTestPKI, config Config
 	config.EventAnalysis = dnsNoticeIntegrationPolicy()
 	config.TLSEnabled, config.TLSClientAuth = true, true
 	config.TLSCAFile, config.TLSCertFile, config.TLSKeyFile = pki.caFile, certificate, key
+	if config.EventIngressProfile == "reliable" {
+		config.EventDestinationID = config.ProcessorID
+		config.EventIngressWALDirectory = filepath.Join(config.EventIngressWALDirectory, "custody")
+	}
 	config.GracefulShutdownTimeout = 100 * time.Millisecond
 	p, err := newTestProcessor(t, config)
 	require.NoError(t, err)
@@ -266,8 +271,20 @@ func TestDNSNoticeEventIngressRetryCannotExecuteSpoofedLocalAuthority(t *testing
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			conn := dnsNoticeIntegrationConnection(t, pki, node.address, producer.NodeID(), true)
+			var binding eventdest.Binding
+			if profile == "reliable" {
+				binding, err = eventdest.LoadBinding(node.processor.config.EventDestinationID, node.processor.config.TLSCertFile)
+				require.NoError(t, err)
+				ctx, err = eventdest.WithBinding(ctx, binding)
+				require.NoError(t, err)
+			}
 			stream, err := eventsv1.NewEventServiceClient(conn).StreamEvents(ctx)
 			require.NoError(t, err)
+			if profile == "reliable" {
+				headers, err := stream.Header()
+				require.NoError(t, err)
+				require.NoError(t, eventdest.VerifyResponse(stream.Context(), headers, binding))
+			}
 			wireProfile := eventsv1.IngressProfile_INGRESS_PROFILE_MEMORY_ONLY
 			if profile == "reliable" {
 				wireProfile = eventsv1.IngressProfile_INGRESS_PROFILE_RELIABLE

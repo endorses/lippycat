@@ -12,10 +12,12 @@ import (
 
 	"github.com/endorses/lippycat/api/gen/data"
 	eventsv1 "github.com/endorses/lippycat/api/gen/events/v1"
+	"github.com/endorses/lippycat/internal/pkg/eventdest"
 	"github.com/endorses/lippycat/internal/pkg/events/protoadapter"
 	"github.com/endorses/lippycat/internal/pkg/hunter/eventspool"
 	"github.com/endorses/lippycat/internal/pkg/hunter/pacing"
 	"github.com/endorses/lippycat/internal/pkg/logger"
+	"google.golang.org/grpc/metadata"
 )
 
 type Stream interface {
@@ -28,6 +30,7 @@ type Stream interface {
 type LossReporter func(context.Context, *eventsv1.ProtocolEventBatch) error
 
 type Config struct {
+	Destination             eventdest.Binding
 	SourceNodeID            string
 	ProducerSessionID       string
 	EventAPIMajor           uint32
@@ -70,6 +73,8 @@ const batchFetchLimit = 128
 
 func (c *Client) ProducerSessionID() string { return c.config.ProducerSessionID }
 
+func (c *Client) Destination() eventdest.Binding { return c.config.Destination }
+
 func (c *Client) IngressProfile() eventsv1.IngressProfile { return c.config.Profile }
 
 // HasPending reports whether the durable spool contains unacknowledged event
@@ -83,6 +88,17 @@ func New(config Config, spool *eventspool.Spool) (*Client, error) {
 	}
 	if config.SourceNodeID == "" || config.ProducerSessionID == "" {
 		return nil, errors.New("new event forwarding client: source node and producer session are required")
+	}
+	if config.Destination != (eventdest.Binding{}) {
+		if err := config.Destination.Validate(); err != nil {
+			return nil, err
+		}
+		policy, ok := spool.SessionPolicy()
+		if !ok || policy.Version != 2 || policy.SourceNodeID != config.SourceNodeID || policy.ProducerSessionID != config.ProducerSessionID || policy.DestinationID != config.Destination.DestinationID || policy.AuthoritySPKIFingerprint != config.Destination.AuthoritySPKIFingerprint {
+			return nil, errors.New("event forwarding destination does not match bound spool session")
+		}
+	} else if policy, ok := spool.SessionPolicy(); ok && policy.Version == 2 {
+		return nil, errors.New("bound event spool requires authenticated destination forwarding")
 	}
 	if config.EventAPIMajor == 0 {
 		config.EventAPIMajor = 1
@@ -304,6 +320,22 @@ func (c *Client) serve(ctx context.Context, stream Stream, cancelStream context.
 	defer cancelStream()
 	if stream == nil {
 		return errors.New("serve event forwarding: stream is required")
+	}
+	if c.config.Destination != (eventdest.Binding{}) {
+		authenticated, ok := stream.(interface {
+			Header() (metadata.MD, error)
+			Context() context.Context
+		})
+		if !ok {
+			return errors.New("serve event forwarding: destination authentication unavailable")
+		}
+		headers, err := authenticated.Header()
+		if err != nil {
+			return fmt.Errorf("serve event forwarding: receive destination binding: %w", err)
+		}
+		if err := eventdest.VerifyResponse(authenticated.Context(), headers, c.config.Destination); err != nil {
+			return fmt.Errorf("serve event forwarding: authenticate destination: %w", err)
+		}
 	}
 	c.kindsMu.RLock()
 	kinds := append([]eventsv1.EventKind(nil), c.eventKindsLocked()...)

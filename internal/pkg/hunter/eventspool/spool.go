@@ -23,19 +23,20 @@ import (
 )
 
 const (
-	recordExtension        = ".eventbatch"
-	policyFileName         = "session-policy.json"
-	manifestFileName       = "manifest.json"
-	journalFileName        = "journal.log"
-	recordVersion          = uint16(1)
-	manifestVersion        = uint32(1)
-	headerSize             = 30
-	defaultCheckpointEvery = uint64(128)
-	defaultRetrievalLimit  = 128
-	maxJournalFramePayload = 16 << 20
-	journalFrameHeaderSize = 36
-	MaxRecordPayloadBytes  = uint64(protoadapter.MaxEncodedBatchBytes)
-	maxCollectionEntries   = 4096
+	recordExtension            = ".eventbatch"
+	policyFileName             = "session-policy.json"
+	manifestFileName           = "manifest.json"
+	journalFileName            = "journal.log"
+	recordVersion              = uint16(1)
+	manifestVersion            = uint32(1)
+	destinationManifestVersion = uint32(2)
+	headerSize                 = 30
+	defaultCheckpointEvery     = uint64(128)
+	defaultRetrievalLimit      = 128
+	maxJournalFramePayload     = 16 << 20
+	journalFrameHeaderSize     = 36
+	MaxRecordPayloadBytes      = uint64(protoadapter.MaxEncodedBatchBytes)
+	maxCollectionEntries       = 4096
 	// maxPendingLossUnits bounds durable loss metadata independently from
 	// record storage. A unit is either one exact range or one count-only loss.
 	// The bound permits multiple receiver-sized carriers while preventing an
@@ -45,23 +46,27 @@ const (
 )
 
 var (
-	recordMagic            = [8]byte{'L', 'C', 'E', 'V', 'S', 'P', 'L', '1'}
-	journalMagic           = [8]byte{'L', 'C', 'E', 'V', 'J', 'N', 'L', '1'}
-	ErrRecordTooLarge      = errors.New("event spool record exceeds maximum payload")
-	ErrDurabilityUncertain = errors.New("event spool durability is uncertain; recovery required")
-	ErrCheckpointRequired  = errors.New("event spool checkpoint maintenance is required before further mutation")
-	ErrPendingLossCapacity = errors.New("event spool pending loss metadata capacity exhausted")
-	ErrClosed              = errors.New("event spool is closed")
+	recordMagic                 = [8]byte{'L', 'C', 'E', 'V', 'S', 'P', 'L', '1'}
+	journalMagic                = [8]byte{'L', 'C', 'E', 'V', 'J', 'N', 'L', '1'}
+	ErrRecordTooLarge           = errors.New("event spool record exceeds maximum payload")
+	ErrDurabilityUncertain      = errors.New("event spool durability is uncertain; recovery required")
+	ErrCheckpointRequired       = errors.New("event spool checkpoint maintenance is required before further mutation")
+	ErrPendingLossCapacity      = errors.New("event spool pending loss metadata capacity exhausted")
+	ErrClosed                   = errors.New("event spool is closed")
+	ErrLegacyDestinationUnbound = errors.New("legacy event spool destination is unknown; retain this directory for explicit historical recovery and use a new directory for bound delivery")
+	ErrDestinationBinding       = errors.New("event spool destination binding differs; use its original destination and authority or a separate directory")
 )
 
 type SessionPolicy struct {
-	Version             uint32 `json:"version"`
-	SourceNodeID        string `json:"source_node_id"`
-	ProducerSessionID   string `json:"producer_session_id"`
-	DeliveryProfile     string `json:"delivery_profile"`
-	IncludeHTTPHeaders  bool   `json:"include_http_headers"`
-	SemanticRevision    uint32 `json:"semantic_revision"`
-	AnalysisFingerprint string `json:"analysis_fingerprint,omitempty"`
+	Version                  uint32 `json:"version"`
+	DestinationID            string `json:"destination_id,omitempty"`
+	AuthoritySPKIFingerprint string `json:"authority_spki_fingerprint,omitempty"`
+	SourceNodeID             string `json:"source_node_id"`
+	ProducerSessionID        string `json:"producer_session_id"`
+	DeliveryProfile          string `json:"delivery_profile"`
+	IncludeHTTPHeaders       bool   `json:"include_http_headers"`
+	SemanticRevision         uint32 `json:"semantic_revision"`
+	AnalysisFingerprint      string `json:"analysis_fingerprint,omitempty"`
 }
 
 type ExhaustionPolicy string
@@ -83,12 +88,16 @@ const (
 )
 
 type Config struct {
-	Directory      string
-	MaxBytes       uint64
-	MaxRecordBytes uint64
-	MaxAge         time.Duration
-	Policy         ExhaustionPolicy
-	Clock          func() time.Time
+	Directory string
+	// DestinationID and AuthoritySPKIFingerprint qualify recovery before any
+	// journal repair or cleanup. Both must match a bound directory, even when
+	// drained. An unbound legacy backlog cannot acquire an inferred destination.
+	DestinationID, AuthoritySPKIFingerprint string
+	MaxBytes                                uint64
+	MaxRecordBytes                          uint64
+	MaxAge                                  time.Duration
+	Policy                                  ExhaustionPolicy
+	Clock                                   func() time.Time
 	// CheckpointEvery is the minimum journal-frame trigger. The active-set
 	// checkpoint base raises it so full checkpoint rewrites remain amortized linear.
 	CheckpointEvery                         uint64
@@ -169,6 +178,7 @@ type fsOps struct {
 type spoolFile interface {
 	Name() string
 	Write([]byte) (int, error)
+	Truncate(int64) error
 	Sync() error
 	Close() error
 }
@@ -207,11 +217,15 @@ type Spool struct {
 	checkpointRecordBase                                                      int
 	commitCount                                                               uint64
 	sessionPolicy                                                             *SessionPolicy
+	recoveryTailOffset                                                        *int64
 }
 
 // Open exclusively owns the directory until Close. The manifest and committed
 // journal are authoritative; record-only legacy directories are migrated.
 func Open(config Config) (_ *Spool, retErr error) {
+	if err := validateExpectedDestination(config); err != nil {
+		return nil, fmt.Errorf("open event spool: %w", err)
+	}
 	if config.MaxAge < 0 {
 		return nil, errors.New("open event spool: MaxAge must be non-negative")
 	}
@@ -288,6 +302,9 @@ func (s *Spool) load() error {
 	if err != nil {
 		return err
 	}
+	if err = s.validateRecoveredDestination(resolved.SessionPolicy, len(resolved.Records), len(resolved.PendingLosses)); err != nil {
+		return err
+	}
 	if err = s.loadManifest(resolved); err != nil {
 		return err
 	}
@@ -324,12 +341,18 @@ func readManifest(path string) (manifest, error) {
 	if err = json.Unmarshal(payload, &m); err != nil {
 		return manifest{}, fmt.Errorf("read event spool manifest %q: %w", path, err)
 	}
-	if m.Version != manifestVersion || m.Generation == 0 {
+	if (m.Version != manifestVersion && m.Version != destinationManifestVersion) || m.Generation == 0 {
 		return manifest{}, fmt.Errorf("read event spool manifest %q: unsupported version or generation", path)
+	}
+	if err := validateStoragePolicy(m.Version, m.SessionPolicy); err != nil {
+		return manifest{}, fmt.Errorf("read event spool manifest: %w", err)
 	}
 	return m, nil
 }
 func (s *Spool) loadManifest(m manifest) error {
+	if err := validateStoragePolicy(m.Version, m.SessionPolicy); err != nil {
+		return err
+	}
 	seen := map[string]bool{}
 	var total uint64
 	for _, mr := range m.Records {
@@ -479,6 +502,9 @@ func (s *Spool) migrateLegacy() error {
 		s.sessionPolicy = &legacyPolicy
 	} else if !errors.Is(policyErr, os.ErrNotExist) {
 		return fmt.Errorf("migrate event spool policy: %w", policyErr)
+	}
+	if err = s.validateRecoveredDestination(s.sessionPolicy, len(s.records), len(s.pendingLosses)); err != nil {
+		return err
 	}
 	if !reuseJournal {
 		if err = s.createJournal(s.generation); err != nil {
@@ -1098,6 +1124,7 @@ func (s *Spool) Recover() error {
 	s.offeredBatchSequence = 0
 	s.lossOfferedBatchSequence = 0
 	s.sessionPolicy = nil
+	s.recoveryTailOffset = nil
 	s.cleanupErr = nil
 	s.orphanFailures = nil
 	s.unaccountedPhysical = nil
@@ -1197,6 +1224,9 @@ func (s *Spool) BindSessionPolicy(policy SessionPolicy) error {
 	if err := s.mutable(); err != nil {
 		return err
 	}
+	if err := s.validateDestinationTransition(policy); err != nil {
+		return err
+	}
 	s.retryKnownCleanup()
 	if s.sessionPolicy != nil && *s.sessionPolicy == policy {
 		return nil
@@ -1222,6 +1252,9 @@ func (s *Spool) ResetSession(policy SessionPolicy) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.mutable(); err != nil {
+		return err
+	}
+	if err := s.validateDestinationTransition(policy); err != nil {
 		return err
 	}
 	if len(s.records) > 0 || len(s.pendingLosses) > 0 {
@@ -1262,8 +1295,20 @@ func validateSessionPolicy(policy SessionPolicy) error {
 	if len(policy.AnalysisFingerprint) > 256 {
 		return errors.New("analysis fingerprint exceeds maximum length")
 	}
-	if policy.Version != 1 {
+	if policy.Version != 1 && policy.Version != 2 {
 		return fmt.Errorf("unsupported version %d", policy.Version)
+	}
+	if policy.Version == 1 {
+		if policy.DestinationID != "" || policy.AuthoritySPKIFingerprint != "" {
+			return errors.New("legacy policy cannot carry destination binding")
+		}
+	} else {
+		if !validDestinationID(policy.DestinationID) || !validAuthorityFingerprint(policy.AuthoritySPKIFingerprint) {
+			return errors.New("destination-bound policy requires a bounded destination ID and lowercase SHA256 SPKI fingerprint")
+		}
+		if policy.DeliveryProfile != "reliable" && policy.DeliveryProfile != "memory_only" {
+			return errors.New("unsupported destination-bound event delivery profile")
+		}
 	}
 	if policy.SourceNodeID == "" || policy.ProducerSessionID == "" || policy.DeliveryProfile == "" || policy.SemanticRevision == 0 {
 		return errors.New("incomplete policy")

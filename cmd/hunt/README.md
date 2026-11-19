@@ -214,7 +214,9 @@ policy, or recover packet evidence that was not retained at the edge.
 ```bash
 sudo lc hunt --no-filter-policy allow -P processor:55555 -i eth0 --forward-mode events \
   --event-delivery-profile reliable \
-  --event-spool-dir /var/lib/lippycat/event-spool --tls-ca ca.crt
+  --event-spool-dir /var/lib/lippycat/event-spool \
+  --event-destination-id central-events --event-trusted-cert central.crt \
+  --tls-cert node.crt --tls-key node.key --tls-ca ca.crt
 ```
 
 Reliable delivery durably spools unacknowledged batches; `memory-only`
@@ -252,6 +254,32 @@ path, while events-mode hunters run analysis for their upstream event consumer.
 
 In `hunt`, inventory, DHCP, NTP, SSH and DNS analysis limits resolve from an explicit CLI flag, the documented `LIPPYCAT_EVENTS_*` environment variable, YAML, then the existing default. Counts and byte limits require positive decimal integers; durations require explicit units, with zero allowed only for DNS debounce. DNS thresholds must be finite numbers in `[0,1]`. YAML lists require string elements; flags and environment lists use CSV. An empty inventory CIDR list includes all eligible subjects, while malformed CIDRs, ports or selected values stop startup before debug listeners, capture or stores. In `hunt dns`, an explicitly supplied shared analysis-port list must agree with the dedicated capture/parser port list.
 
+### Authenticated event receiver binding
+
+Start the immediate receiver with the same logical ID advertised by its senders. The sender’s `--event-trusted-cert central.crt` must pin this receiver’s presented leaf key.
+
+```bash
+lc process --listen :55555 --id central \
+  --event-ingress-profile reliable \
+  --event-ingress-destination-id central-events \
+  --event-ingress-wal-dir /var/lib/lippycat/event-ingress \
+  --tls-cert central.crt --tls-key central.key --tls-ca ca.crt --tls-client-auth
+```
+
+Reliable event senders, processor upstream relays and reliable receivers require an explicit immediate-receiver binding and verified mutual TLS. Bound event modes reject `--event-fallback-to-packets`. Legacy unbound `memory-only` operation remains available; packet mode remains the compatibility default.
+
+Configure `--event-destination-id` and `--event-trusted-cert` together on each sender or upstream relay. The certificate must be a single PEM certificate for the receiving service. Its SHA-256 SubjectPublicKeyInfo fingerprint pins the actual TLS peer leaf key, in addition to normal certificate verification. Route addresses may change only within the same logical destination and pinned authority. IDs contain 1–256 printable ASCII characters without whitespace.
+
+On the receiver, set `--event-ingress-destination-id` to the same logical ID and enable verified client-certificate authentication with `--tls-client-auth`, `--tls-cert`, `--tls-key` and `--tls-ca`. Binding metadata and the authenticated receiver header are checked before event payload is sent or received. An ACK means the immediate receiver’s queue admission or WAL custody under the selected profile; it is not a signed central or downstream-consumer receipt.
+
+Bound sender manifests, journals and session policy use version `2`. Bound receiver checkpoints use version `3` with a destination-bearing WAL header; older readers reject these formats before replay. Sparse loss receipts retain their own custody and deduplication state. Sender destination and pinned authority, and receiver logical destination, remain immutable after all payloads drain.
+
+Wrong destination or pinned key and nonempty legacy stores without a binding are refused before recovery mutation; retained backlog is not automatically relabeled. Preserve the directory and drain with the old deployment and original configuration, or quarantine it unchanged. Empty legacy sender storage may start a new bound producer identity. Use a separate directory for an authority change. Preserve the complete directory after an uncertain commit and reopen it with the same binding for recovery.
+
+Hunter sender settings use `hunter.events.destination_id` and `hunter.events.trusted_cert`, or `LIPPYCAT_HUNTER_EVENTS_DESTINATION_ID` and `LIPPYCAT_HUNTER_EVENTS_TRUSTED_CERT`.
+
+Explicit flags override the documented environment variables, then YAML, then defaults. Both sender binding settings default to empty and must be supplied together; receiver identity also defaults to empty.
+
 ### Reliable event spool operation
 
 Hunter event-spool byte capacity defaults to `1073741824` bytes (1 GiB); `0` means unlimited logical byte capacity. An explicit `--event-spool-max-bytes` value overrides `LIPPYCAT_HUNTER_EVENTS_SPOOL_MAX_BYTES`, then the normalized selected YAML file, then the default. The YAML key is `hunter.events.spool.max_bytes`; `events.spool.max_bytes` is a file alias only, with no additional environment alias.
@@ -265,7 +293,8 @@ Use a nonnegative Go duration string such as `30m`, `1.5h`, `1h30m`, `0`, `0s`, 
 ```bash
 sudo env LIPPYCAT_HUNTER_EVENTS_SPOOL_MAX_AGE=6h \
   lc hunt --processor processor:55555 -i eth0 \
-  --tls-ca ca.crt --forward-mode events
+  --tls-ca ca.crt --tls-cert node.crt --tls-key node.key --forward-mode events \
+  --event-destination-id central-events --event-trusted-cert central.crt
 ```
 
 Before an upgrade that changes the event analysis policy fingerprint, drain
@@ -318,12 +347,7 @@ and operation: stop any competing owner first; otherwise preserve the complete
 directory for diagnosis or restore it as a unit. Move it aside and start empty
 only after explicitly accepting the reported undelivered events as loss.
 
-Event mode requires a compatible event-capable processor and negotiated
-analysis profile. Negotiation fails closed by default. Add
-`--event-fallback-to-packets` only when raw-packet fallback is acceptable; the
-fallback emits an explicit forwarding notice and fixes packet mode for that
-producer session. Older packet-only processors therefore continue to work with the
-default, while an event request without explicit fallback is rejected.
+Event capability and analysis policy are negotiated. Bound event modes fail closed and reject packet fallback. Only unbound `memory-only` compatibility mode may explicitly allow `--event-fallback-to-packets`, subject to protocol-specific restrictions. Packet mode remains the default for packet-only peers.
 
 Treat normalized metadata and spool files as sensitive evidence: use TLS/mTLS,
 restrict filesystem access, encrypt storage where required, and size retention
@@ -424,8 +448,9 @@ Regular input may occupy at most `floor(3 × total / 4)` bytes, while SIP-priori
 **Upstream Forwarding:**
 
 - `--forward-mode` - `packets` (default) or `events`
-- `--event-fallback-to-packets` - Explicitly allow packet fallback after event negotiation fails
+- `--event-fallback-to-packets` - Permit fallback only in unbound `memory-only` event mode
 - `--event-delivery-profile` - `reliable` (default) or `memory-only`
+- `--event-destination-id` / `--event-trusted-cert` - Logical receiver and certificate pin (required for reliable events)
 - `--event-spool-dir` - Recoverable event spool directory
 - `--event-spool-max-bytes` - Logical spool byte limit (default: 1073741824; 0 = unlimited)
 - `--event-spool-max-age` - Spool age limit (0 = unlimited)

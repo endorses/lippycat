@@ -26,7 +26,7 @@ func assertHunterSpoolFixture(t *testing.T, policy *eventconfig.Config, fixture 
 	for _, profile := range []string{"memory_only", "reliable"} {
 		t.Run(profile, func(t *testing.T) {
 			dir := t.TempDir()
-			h, err := New(Config{EventAnalysis: policy, ProcessorAddr: "processor:55555", HunterID: "network-hunter", ForwardMode: "events", EventSpoolDir: dir, EventDeliveryProfile: profile})
+			h, err := New(eventFixtureConfig(t, Config{EventAnalysis: policy, ProcessorAddr: "processor:55555", HunterID: "network-hunter", ForwardMode: "events", EventSpoolDir: dir, EventDeliveryProfile: profile}))
 			require.NoError(t, err)
 			h.ctx, h.cancel = context.WithCancel(context.Background())
 			defer h.cancel()
@@ -52,7 +52,7 @@ func assertHunterSpoolFixture(t *testing.T, policy *eventconfig.Config, fixture 
 			}
 			assertFixture(t, observed)
 			require.NoError(t, h.eventSpool.Close())
-			recovered, err := eventspool.Open(eventspool.Config{Directory: dir})
+			recovered, err := eventspool.Open(eventspool.Config{Directory: dir, DestinationID: h.config.EventDestination.DestinationID, AuthoritySPKIFingerprint: h.config.EventDestination.AuthoritySPKIFingerprint})
 			require.NoError(t, err)
 			defer func() { require.NoError(t, recovered.Close()) }()
 			var retried []string

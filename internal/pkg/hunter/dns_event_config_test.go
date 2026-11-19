@@ -18,7 +18,7 @@ func dnsEventHunterConfig() Config {
 func TestDNSEventConfigOwnsPortsAndBindsPolicyFingerprint(t *testing.T) {
 	original := dnsEventHunterConfig()
 	original.DNSEvents.Ports = []uint16{18054, 18053, 18053}
-	h, err := New(original)
+	h, err := New(eventFixtureConfig(t, original))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, h.Close()) })
 	require.NotNil(t, h.dnsEventSelector)
@@ -32,7 +32,7 @@ func TestDNSEventConfigOwnsPortsAndBindsPolicyFingerprint(t *testing.T) {
 	for _, change := range []func(*Config){func(c *Config) { c.DNSEvents.Ports = []uint16{28053} }, func(c *Config) { c.DNSEvents.UDPOnly = true }, func(c *Config) { c.DNSEvents.MaxSessions = 1 }, func(c *Config) { c.NoFilterPolicy = "allow" }, func(c *Config) { c.BPFFilter = "udp port 18053" }} {
 		cfg := dnsEventHunterConfig()
 		change(&cfg)
-		other, err := New(cfg)
+		other, err := New(eventFixtureConfig(t, cfg))
 		require.NoError(t, err)
 		require.NotEqual(t, (&Hunter{config: Config{DNSEvents: dnsEventConfigFixture(), NoFilterPolicy: "deny"}}).dnsEventAnalysisFingerprint("base"), other.dnsEventAnalysisFingerprint("base"))
 		require.NoError(t, other.Close())
@@ -48,7 +48,7 @@ func TestDNSEventConfigRejectsIncompatibleModesAndPolicyPorts(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			c := dnsEventHunterConfig()
 			tc.change(&c)
-			h, err := New(c)
+			h, err := New(eventFixtureConfig(t, c))
 			require.Error(t, err)
 			require.Nil(t, h)
 		})
@@ -59,7 +59,7 @@ func TestDNSEventConfigRejectsIncompatibleModesAndPolicyPorts(t *testing.T) {
 	dns.Ports = []uint16{18053, 18053}
 	policy.DNS = &dns
 	c.EventAnalysis = &policy
-	h, err := New(c)
+	h, err := New(eventFixtureConfig(t, c))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, h.Close()) })
 	require.Equal(t, []uint16{18053}, h.config.EventAnalysis.EffectiveDNS().Ports)
@@ -70,7 +70,7 @@ func TestDNSEventConfigRejectsIncompatibleModesAndPolicyPorts(t *testing.T) {
 func TestDNSEventConcreteCatalogAndCustomProcessorFence(t *testing.T) {
 	cfg := dnsEventHunterConfig()
 	cfg.SupportedFilterTypes = append(cfg.SupportedFilterTypes, "http_host", "tls_sni", "radius_username", "email_subject")
-	h, err := New(cfg)
+	h, err := New(eventFixtureConfig(t, cfg))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, h.Close()) })
 	af, err := NewApplicationFilter(nil)
@@ -95,10 +95,10 @@ func TestDNSEventRetentionValidationProjectionAndLegacyFingerprint(t *testing.T)
 	require.Equal(t, "dns-completed-selection-v1:"+hex.EncodeToString(sum[:]), legacy.dnsEventAnalysisFingerprint("base"))
 	cfg := dnsEventHunterConfig()
 	cfg.DNSEvents.MaxRetainedBytes = 1
-	_, err := New(cfg)
+	_, err := New(eventFixtureConfig(t, cfg))
 	require.ErrorContains(t, err, "below minimum")
 	cfg.DNSEvents.MaxRetainedBytes = 64 << 20
-	h, err := New(cfg)
+	h, err := New(eventFixtureConfig(t, cfg))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, h.Close()) })
 	require.Equal(t, uint64(64<<20), h.config.DNSEvents.parserConfig(nil).MaxRetainedBytes)

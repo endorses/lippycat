@@ -3,6 +3,7 @@
 package hunt
 
 import (
+	policyfixture "github.com/endorses/lippycat/internal/pkg/filterpolicy/testutil"
 	"os"
 	"path/filepath"
 	"testing"
@@ -59,6 +60,12 @@ func TestHunterFilesEventProfilesReachCobraRuntimeWithUnchangedProfile(t *testin
 				setHunterPreflightLeaf(f.settings, "hunter.offline.files", []string{path, path})
 				setHunterPreflightLeaf(f.settings, "hunter.forward_mode", "events")
 				setHunterPreflightLeaf(f.settings, "hunter.events.delivery_profile", profile)
+				if profile == "reliable" {
+					trust, _ := policyfixture.Config(t)
+					for key, value := range map[string]any{"hunter.insecure": false, "hunter.tls.ca_file": trust.TrustedCertFile, "hunter.tls.cert_file": trust.TrustedCertFile, "hunter.tls.key_file": trust.SigningKeyFile, "hunter.events.destination_id": "receiver", "hunter.events.trusted_cert": trust.TrustedCertFile} {
+						setHunterPreflightLeaf(f.settings, key, value)
+					}
+				}
 				f.load(t)
 				f.command.SetArgs(nil)
 				require.NoError(t, f.command.Execute())

@@ -4,6 +4,7 @@ package hunter
 
 import (
 	"context"
+	"crypto/tls"
 	"net"
 	"net/netip"
 	"sync"
@@ -13,11 +14,13 @@ import (
 
 	eventsv1 "github.com/endorses/lippycat/api/gen/events/v1"
 	"github.com/endorses/lippycat/api/gen/management"
+	"github.com/endorses/lippycat/internal/pkg/eventdest"
 	"github.com/endorses/lippycat/internal/pkg/events"
 	"github.com/endorses/lippycat/internal/pkg/failover"
 	"github.com/endorses/lippycat/internal/pkg/hunter/connection"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -45,15 +48,26 @@ func (p *policyReplayPeer) SubscribeFilters(_ *management.FilterRequest, stream 
 }
 func (p *policyReplayPeer) Heartbeat(stream grpc.BidiStreamingServer[management.HunterHeartbeat, management.ProcessorHeartbeat]) error {
 	for {
-		if _, err := stream.Recv(); err != nil {
+		report, err := stream.Recv()
+		if err != nil {
 			return err
 		}
-		if err := stream.Send(&management.ProcessorHeartbeat{}); err != nil {
+		if err := stream.Send(&management.ProcessorHeartbeat{TimestampNs: report.TimestampNs}); err != nil {
 			return err
 		}
 	}
 }
 func (p *policyReplayPeer) StreamEvents(stream eventsv1.EventService_StreamEventsServer) error {
+	if err := eventdest.ValidateRequest(stream.Context(), eventFixtureReceiverID); err != nil {
+		return err
+	}
+	headers, err := eventdest.ResponseHeaders(eventFixtureReceiverID)
+	if err != nil {
+		return err
+	}
+	if err := stream.SendHeader(headers); err != nil {
+		return err
+	}
 	first, err := stream.Recv()
 	if err != nil {
 		return err
@@ -110,13 +124,14 @@ func TestChangedReconnectPolicyDrainsOnlyFencedHistoricalProducer(t *testing.T) 
 	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
-	server := grpc.NewServer()
+	pair, _, _, roots := eventFixtureTLS(t)
+	server := grpc.NewServer(grpc.Creds(credentials.NewTLS(&tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{pair}, ClientCAs: roots, ClientAuth: tls.RequireAndVerifyClientCert})))
 	management.RegisterManagementServiceServer(server, peer)
 	eventsv1.RegisterEventServiceServer(server, peer)
 	serveDone := make(chan error, 1)
 	go func() { serveDone <- server.Serve(listener) }()
 	t.Cleanup(func() { server.Stop(); require.NoError(t, <-serveDone) })
-	h, err := New(Config{HunterID: "policy-replay", ProcessorAddr: listener.Addr().String(), ForwardMode: "events", EventDeliveryProfile: "reliable", EventSpoolDir: t.TempDir(), Failover: failover.Config{AttemptTimeout: time.Second, RetryInitial: time.Millisecond, RetryMax: time.Millisecond}})
+	h, err := New(eventFixtureConfig(t, Config{HunterID: "policy-replay", ProcessorAddr: listener.Addr().String(), ForwardMode: "events", EventDeliveryProfile: "reliable", EventSpoolDir: t.TempDir(), Failover: failover.Config{AttemptTimeout: time.Second, RetryInitial: time.Millisecond, RetryMax: time.Millisecond}}))
 	require.NoError(t, err)
 	h.ctx, h.cancel = context.WithCancel(context.Background())
 	require.NoError(t, h.initializeEventForwarding())
@@ -126,7 +141,7 @@ func TestChangedReconnectPolicyDrainsOnlyFencedHistoricalProducer(t *testing.T) 
 	// are absent; quiescing, producer close, spool/ACK, rotation and publication
 	// execute their production paths.
 	require.NoError(t, h.filterManager.SetInitialFilters([]*management.Filter{peer.oldFilter}))
-	h.connectionManager = connection.New(connection.Config{HunterID: h.config.HunterID, Processors: h.config.Processors, Failover: h.config.Failover, ForwardMode: "events"}, h.statsCollector, h.filterManager, h.captureManager, h, h.handleFlowControl)
+	h.connectionManager = connection.New(connection.Config{HunterID: h.config.HunterID, Processors: h.config.Processors, Failover: h.config.Failover, ForwardMode: "events", TLSEnabled: true, TLSCAFile: h.config.TLSCAFile, TLSCertFile: h.config.TLSCertFile, TLSKeyFile: h.config.TLSKeyFile}, h.statsCollector, h.filterManager, h.captureManager, h, h.handleFlowControl)
 	h.connectionManager.SetEventForwarder(h.eventForwarder)
 	h.connectionManager.Start(h.ctx, &h.wg)
 	stopped := make(chan struct{})

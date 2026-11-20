@@ -13028,3 +13028,71 @@ manual output is cleaned. CUDA and privileged live capture remain unrun.
 This verified increment brings checklist accounting to 271 checked and 108 open.
 The [HC-26 intent ledger](../research/hunter-completeness-coverage.md#hc-26-upstream-intent)
 records exact final source blobs and bounded evidence; HC-26 remains partial.
+
+
+### Hunter event access, identity admission and independent retention
+
+- [x] Wire hunter event access intent through flags, environment and file presence; persist operator blocks before analysis, enable only the exact startup block after verified accepted Open, and persist current-policy authenticated rejection before disconnect.
+- [x] Gate new hunter event identity assignment under the spool's access/policy lock, preserve exact omissions for already assigned events, and join blocked retention independently of connection setup.
+- [x] Record the raw readiness replay boundary through its real parser and reopened custody, and describe the additive fresh-authority protocol required before exposing raw re-enable controls.
+
+Hunter now accepts `--event-destination-access enabled|blocked`,
+`hunter.events.destination_access` and
+`LIPPYCAT_HUNTER_EVENTS_DESTINATION_ACCESS`. Explicit use requires a configured
+processor, bound event destination, verified mutual TLS and persistent spool.
+The enabled default does not supply explicit intent. A constructor refuses an
+ineffective explicit control before acquiring persistent state.
+
+The access owner captures one startup block. Each connection attempt captures
+its full producer policy before authentication. Accepted Open invokes the enable
+CAS only under current connection-generation and forwarder ownership. A later
+block cannot renew that request. Authenticated same-stream rejection commits its
+bounded reason through a policy-qualified block before setup exit or disconnect.
+Retired producer callbacks report stale state before inspecting replacement
+storage faults, so they cannot fault or mutate the replacement.
+
+Packet analysis checks destination eligibility. The private dispatcher assigner
+also holds the spool admission lock during identity allocation, covering timer
+expiry and runtime finalization. Blocked unassigned work receives no delivery
+identity or fabricated exact loss. Already assigned events still reach exact
+omission accounting. Storage faults remain sticky for that producer.
+
+A joined worker enforces blocked retention without a connection or accepted
+Open. It commits exact loss before removing expired payload; storage and
+loss-capacity failures preserve custody and stop the owner. It joins before
+runtime, dispatcher and spool shutdown. Cleanup-only publication errors remain
+retryable; mixed hard errors remain terminal.
+
+The raw readiness regression confirms that the same signed zero-sequence receipt
+can pass compatibility parsing after block and reopen of the same retained
+identity, without clearing the block or altering custody. It supplies no fresh
+authorization through a relay. The [fresh raw authentication design](../design/raw-destination-authentication.md)
+records an additive nonce-bound authority statement and origin/delegation checks.
+That RPC and raw command/connection integration remain unimplemented; no raw
+re-enable flag is exposed. Administrative purge and the broad phase-8 tasks also
+remain open.
+
+The required `make test` all-tag integration and dedicated LI suites pass using
+the committed event schema and untrimmed source paths. Supported non-CUDA
+`make build-matrix verify-no-li` checks pass, including package compilation, vet
+and LI exclusion. Affected `all,li` races pass hunt, cmdutil and every hunter
+package. After atomic policy/status review, hunter (47.526s), eventspool (6.550s)
+and upstream (14.436s) races pass again; focused policy/callback races pass three
+repetitions (1.041s). Real TLS hunter lifecycle tests pass race ×3 (2.505s), and
+connection hook tests pass race ×3 (1.333s).
+
+Two existing post-identity sink-fault fixtures now construct their real sink
+independently of the earlier production gate, preserving sink/heartbeat cause
+coverage. A separate production-failure regression confirms refusal before
+identity allocation. The live-expiry fixture uses a controlled clock so block
+publication deterministically precedes asynchronous emission. Ordinary and LI
+CLI contracts include the inherited flag and reviewed rendered help.
+
+Manual checks pass 47 tests; German and Catalan each translate all 6,563 current
+messages, and all three editions build with affected rendered text verified.
+Generated manual output is cleaned. CUDA and privileged live capture remain
+not-run. No dependency, signing-input or wire-format changes are introduced.
+
+This verified increment brings checklist accounting to 274 checked and 108 open.
+The [HC-26 hunter ledger](../research/hunter-completeness-coverage.md#hc-26-hunter-intent)
+records exact source blobs and bounded evidence; HC-26 remains partial.

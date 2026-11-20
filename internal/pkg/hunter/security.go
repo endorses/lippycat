@@ -49,5 +49,11 @@ func ValidateSecurityConfig(config Config) error {
 			return errors.New("authenticated event destinations require verified mutual TLS")
 		}
 	}
+	if err := config.EventDestinationAccess.Validate(); err != nil {
+		return err
+	}
+	if config.EventDestinationAccess.Explicit && (config.ForwardMode != "events" || config.EventDestination == (eventdest.Binding{}) || config.EventSpoolDir == "" || config.ProcessorAddr == "" && len(config.Processors) == 0) {
+		return errors.New("explicit event destination access requires bound event forwarding to a configured processor with a persistent spool directory")
+	}
 	return nil
 }

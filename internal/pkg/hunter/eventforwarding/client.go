@@ -88,6 +88,17 @@ const blockedRetentionInterval = 100 * time.Millisecond
 
 func (c *Client) ProducerSessionID() string { return c.config.ProducerSessionID }
 
+// SessionPolicySnapshot returns the store's current policy only while it still
+// belongs to this client's fixed producer. Owners must use the returned policy
+// in an atomic storage comparison before changing destination access.
+func (c *Client) SessionPolicySnapshot() (eventspool.SessionPolicy, bool) {
+	policy, ok := c.spool.SessionPolicy()
+	if !ok || policy.SourceNodeID != c.config.SourceNodeID || policy.ProducerSessionID != c.config.ProducerSessionID {
+		return eventspool.SessionPolicy{}, false
+	}
+	return policy, true
+}
+
 func (c *Client) Destination() eventdest.Binding { return c.config.Destination }
 
 func (c *Client) IngressProfile() eventsv1.IngressProfile { return c.config.Profile }

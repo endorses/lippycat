@@ -34,7 +34,7 @@ func TestHuntPersistentFlagContract(t *testing.T) {
 		"buffer-size": "10000", "debug-allow-non-loopback": "false", "debug-listen": "",
 		"disk-buffer": "false", "disk-buffer-dir": "/var/tmp/lippycat-buffer", "disk-buffer-max-mb": "1024",
 		"esp-heuristic": "false", "esp-icv-size": "-1", "esp-null": "false", "filter": "",
-		"event-destination-id": "", "event-trusted-cert": "",
+		"event-destination-access": "enabled", "event-destination-id": "", "event-trusted-cert": "",
 		"event-delivery-profile": "reliable", "event-fallback-to-packets": "false",
 		"event-spool-dir": "/var/tmp/lippycat-event-spool", "event-spool-exhaustion-policy": "drop_oldest",
 		"event-spool-max-age": "24h0m0s", "event-spool-max-bytes": "1073741824", "forward-mode": "packets",
@@ -84,10 +84,11 @@ func TestHuntProtocolCLIContract(t *testing.T) {
 
 func TestHuntViperBindingContract(t *testing.T) {
 	bindings := map[string]*pflag.Flag{
-		"hunter.offline.files":     HuntCmd.PersistentFlags().Lookup("read-file"),
-		"hunter.capture.snaplen":   HuntCmd.PersistentFlags().Lookup("snaplen"),
-		"hunter.api_key":           HuntCmd.PersistentFlags().Lookup("api-key"),
-		"hunter.voip.sms.keywords": voipHuntCmd.Flags().Lookup("sms-keywords"), "hunter.voip.sms.keywords_file": voipHuntCmd.Flags().Lookup("sms-keywords-file"),
+		"hunter.offline.files":             HuntCmd.PersistentFlags().Lookup("read-file"),
+		"hunter.capture.snaplen":           HuntCmd.PersistentFlags().Lookup("snaplen"),
+		"hunter.api_key":                   HuntCmd.PersistentFlags().Lookup("api-key"),
+		"hunter.events.destination_access": HuntCmd.PersistentFlags().Lookup("event-destination-access"),
+		"hunter.voip.sms.keywords":         voipHuntCmd.Flags().Lookup("sms-keywords"), "hunter.voip.sms.keywords_file": voipHuntCmd.Flags().Lookup("sms-keywords-file"),
 		"hunter.voip.signalling_policy": voipHuntCmd.Flags().Lookup("signalling-policy"), "hunter.voip.media_policy": voipHuntCmd.Flags().Lookup("media-policy"),
 		"hunter.packets.delivery_profile": HuntCmd.PersistentFlags().Lookup("packet-delivery-profile"), "hunter.packets.ack_scope": HuntCmd.PersistentFlags().Lookup("packet-ack-scope"),
 		"hunter.processor_addr": HuntCmd.PersistentFlags().Lookup("processor"), "hunter.id": HuntCmd.PersistentFlags().Lookup("id"), "hunter.hunter_id": HuntCmd.PersistentFlags().Lookup("id"),
@@ -175,12 +176,12 @@ func bindingFixture(flagType, original string) string {
 // explicit (default []) annotation for inventory-local-cidrs.
 func TestHuntRenderedHelpSnapshots(t *testing.T) {
 	want := map[string]string{
-		"hunt":  "01bf54a0110253bf46dbe13ee221339e6c5b4365bc7fe2c9be2e06ab86b47dde",
-		"dns":   "c0dd4e0f421791c4e6346d0f7770fc5bd3c72aa5a0f9185bca9ca557f8965ba8",
-		"http":  "bcd6d17c813439e042ab9d4624c7f0b7fafbef7fd74e2bb4402864dcf8b77dc6",
-		"tls":   "440b4c64fce7fe906cfc201dfd89ba1dd544b20c29f87a731570fa1b8e6a725a",
-		"email": "78537a02bf5923a55d8bbd5b3cdf30a13ecd66c1d1668f7f775cf6a8e8a669bd",
-		"voip":  "3f9ff3eda750951196cd42b929addd484ba194cebc6247023a0d42d773abebd7",
+		"hunt":  "2fd63daa264de543c9ece75cb70a2cacde8370df15fbd9114a2d0eac938f24d7",
+		"dns":   "0422ac4ebf4581f20b18d83133ed8ad70973c3cc3826c8490ae03720fc800db8",
+		"http":  "6b58fa0c07eb871d5cd7b67bdf555218f88a4e8d97313c0acd2217b56fdeea59",
+		"tls":   "618de3714239cb1216f3b72f2a720d88719f828262ff7987ea73d61bccfa579e",
+		"email": "9af26270b91fe740e043536d255aacbe1604a7eea32fcf8cdfcc83418e53c921",
+		"voip":  "e2dda73c276c288d41341239c7855e2d8e2886e21940e2aeacff12a0ccb840b0",
 	}
 	commands := map[string]*cobra.Command{"hunt": HuntCmd, "dns": dnsHuntCmd, "http": httpHuntCmd, "tls": tlsHuntCmd, "email": emailHuntCmd, "voip": voipHuntCmd}
 	for name, cmd := range commands {
@@ -192,6 +193,7 @@ func TestHuntRenderedHelpSnapshots(t *testing.T) {
 			require.NoError(t, cmd.Help())
 			require.Contains(t, output.String(), "--read-file stringArray")
 			require.Contains(t, output.String(), "--replay-count uint ")
+			require.Contains(t, output.String(), "--event-destination-access string")
 			digest := fmt.Sprintf("%x", sha256.Sum256(output.Bytes()))
 			assert.Equal(t, want[name], digest, "rendered help changed; review it before updating this snapshot")
 		})

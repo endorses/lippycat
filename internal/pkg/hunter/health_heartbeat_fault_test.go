@@ -20,6 +20,7 @@ import (
 	sharedfilter "github.com/endorses/lippycat/internal/pkg/filtering"
 	huntercapture "github.com/endorses/lippycat/internal/pkg/hunter/capture"
 	"github.com/endorses/lippycat/internal/pkg/hunter/connection"
+	"github.com/endorses/lippycat/internal/pkg/hunter/eventforwarding"
 	"github.com/endorses/lippycat/internal/pkg/hunter/eventspool"
 	"github.com/endorses/lippycat/internal/pkg/hunter/filtering"
 	"github.com/endorses/lippycat/internal/pkg/hunter/forwarding"
@@ -118,7 +119,21 @@ func testActualRuntimeFaultWithHealthyHeartbeat(t *testing.T, exhaustProducer bo
 		h.eventForwarder, h.eventDispatcher, h.eventRuntime, err = h.newEventPipeline(h.eventSpool, producer, 1)
 		require.NoError(t, err)
 	} else {
-		require.NoError(t, h.initializeEventForwarding())
+		// Exercise a durable sink fault after identity assignment. The hunter
+		// production gate correctly rejects a closed store before assigning IDs.
+		producer, producerErr := events.NewLiveProducer(h.config.HunterID)
+		require.NoError(t, producerErr)
+		h.eventSpool, err = eventspool.Open(eventFixtureSpoolConfig(t, eventspool.Config{Directory: h.config.EventSpoolDir}))
+		require.NoError(t, err)
+		require.NoError(t, h.eventSpool.BindSessionPolicy(h.eventSessionPolicy(producer.SessionID())))
+		h.eventForwarder, err = h.newEventForwarder(h.eventSpool, producer.SessionID())
+		require.NoError(t, err)
+		sink, sinkErr := eventforwarding.NewSink(h.eventForwarder, 1, 1)
+		require.NoError(t, sinkErr)
+		h.eventDispatcher, err = events.NewDispatcher(events.Config{QueueSize: 8, SinkQueueSize: 8, Producer: producer, OnTerminalError: h.failTerminal})
+		require.NoError(t, err)
+		require.NoError(t, h.eventDispatcher.Register(sink))
+		require.NoError(t, h.eventDispatcher.Start(h.ctx))
 	}
 	buffer, err := corecapture.NewPacketBufferWithConfig(ctx, corecapture.PacketBufferConfig{RegularCapacity: 1, SIPCapacity: 1, OutputCapacity: 1})
 	require.NoError(t, err)

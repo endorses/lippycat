@@ -280,6 +280,16 @@ Hunter sender settings use `hunter.events.destination_id` and `hunter.events.tru
 
 Explicit flags override the documented environment variables, then YAML, then defaults. Both sender binding settings default to empty and must be supplied together; receiver identity also defaults to empty.
 
+### Event destination access
+
+Use `--event-destination-access enabled|blocked`, `hunter.events.destination_access`, or `LIPPYCAT_HUNTER_EVENTS_DESTINATION_ACCESS` to control the bound event destination. Explicit flags override the environment, then YAML, then defaults. Values are exactly `enabled` or `blocked`. Explicit use requires event forwarding to a configured processor, a logical destination and certificate pin, verified mutual TLS, and a persistent event spool. Omitting the setting preserves a saved block even though the default is `enabled`.
+
+An explicit `blocked` request is persisted before connection workers and event analysis start. An explicit `enabled` request can clear only the exact block saved at startup, after the current producer receives an accepted Open over verified TLS from the matching logical receiver and pinned authority. Reconnect, producer replacement and delayed callbacks cannot clear a newer block; a later rejection requires another explicit request on restart.
+
+While blocked, the hunter stops packet analysis for event production and refuses new delivery-identity assignment across producer replacement. Events already assigned retain exact omission accounting; retained payload, valid receipts and loss-only delivery remain under custody. A joined maintenance worker enforces configured age retention without a connected processor or accepted Open, committing exact loss before deleting expired payload. Storage or loss-capacity failure stops forwarding instead of deleting unaccounted custody.
+
+Only `Unauthenticated` or `PermissionDenied` from the same event stream after verified destination headers and TLS binding persist `authentication_rejected` or `permission_denied`. The current connection and producer policy are checked before persistence, and the rejected stream is retired. Network failures, TLS failures, pre-header status errors and errors from separate operations cannot establish this proof.
+
 ### Reliable event spool operation
 
 Hunter event-spool byte capacity defaults to `1073741824` bytes (1 GiB); `0` means unlimited logical byte capacity. An explicit `--event-spool-max-bytes` value overrides `LIPPYCAT_HUNTER_EVENTS_SPOOL_MAX_BYTES`, then the normalized selected YAML file, then the default. The YAML key is `hunter.events.spool.max_bytes`; `events.spool.max_bytes` is a file alias only, with no additional environment alias.
@@ -451,6 +461,7 @@ Regular input may occupy at most `floor(3 × total / 4)` bytes, while SIP-priori
 - `--event-fallback-to-packets` - Permit fallback only in unbound `memory-only` event mode
 - `--event-delivery-profile` - `reliable` (default) or `memory-only`
 - `--event-destination-id` / `--event-trusted-cert` - Logical receiver and certificate pin (required for reliable events)
+- `--event-destination-access` - `enabled` (default) or `blocked`; explicit enable requires authenticated Open
 - `--event-spool-dir` - Recoverable event spool directory
 - `--event-spool-max-bytes` - Logical spool byte limit (default: 1073741824; 0 = unlimited)
 - `--event-spool-max-age` - Spool age limit (0 = unlimited)

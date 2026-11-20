@@ -157,7 +157,7 @@ An explicit `blocked` request takes effect before child routes start. An explici
 
 Only `Unauthenticated` or `PermissionDenied` returned by that same event stream after its destination headers and TLS binding have been verified cause a persisted block with the bounded reason `authentication_rejected` or `permission_denied`. The rejected channel is retired. Pre-header failures, status errors from other operations, network or TLS failures, and binding mismatches do not prove destination revocation.
 
-These controls apply to processor and tap upstream events. Hunter and raw-packet command wiring and explicit purge remain unfinished.
+Hunter event forwarding also supports explicit destination access, with a production-assignment gate and independent blocked expiry; see [Event destination access](hunt.md#event-destination-access). Raw-packet forwarding still lacks a fresh authenticated destination decision: its signed readiness receipt can be replayed and cannot clear a saved block. Explicit purge remains unfinished.
 
 ## Apply Optional LI Authority {#apply-optional-li-authority}
 

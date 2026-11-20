@@ -1,6 +1,7 @@
 package eventspool
 
 import (
+	"errors"
 	"fmt"
 
 	eventsv1 "github.com/endorses/lippycat/api/gen/events/v1"
@@ -28,6 +29,43 @@ func (s *Spool) destinationBlocked() bool {
 	return s.destinationBlockRequested || s.destinationAccess().Mode == destinationaccess.Blocked
 }
 
+// WithProductionAdmission assigns a new event identity only while its complete
+// session policy still owns this spool and destination access permits production.
+// assign must only allocate identity in memory; it must not call the spool,
+// dispatcher, or sinks. In particular, queue admission happens after this returns.
+func (s *Spool) WithProductionAdmission(expected SessionPolicy, assign func()) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	// A retired producer must not fault its replacement, even if the old spool
+	// is closed or has since encountered a storage failure.
+	if s.sessionPolicy == nil || *s.sessionPolicy != expected {
+		return destinationaccess.ErrStateChanged
+	}
+	if err := s.mutable(); err != nil {
+		return err
+	}
+	if s.destinationBlocked() {
+		return ErrDestinationBlocked
+	}
+	if assign == nil {
+		return errors.New("event production identity callback is required")
+	}
+	assign()
+	return nil
+}
+
+// CheckSessionPolicy validates ownership and storage health in one snapshot.
+// A stale connection must not report the replacement session's storage fault.
+// A healthy block is allowed: authentication and custody control continue there.
+func (s *Spool) CheckSessionPolicy(expected SessionPolicy) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.sessionPolicy == nil || *s.sessionPolicy != expected {
+		return destinationaccess.ErrStateChanged
+	}
+	return s.mutable()
+}
+
 // DestinationAccessChanges returns a broadcast notification for the next access
 // change. Obtain it before reading Status so concurrent changes cannot be missed.
 func (s *Spool) DestinationAccessChanges() <-chan struct{} {
@@ -52,6 +90,21 @@ func (s *Spool) notifyDestinationAccessChanged() {
 func (s *Spool) BlockDestination(reason destinationaccess.Reason) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.blockDestination(reason)
+}
+
+// BlockDestinationForPolicy applies authenticated rejection only to the exact
+// session that observed it. A retired connection cannot block its replacement.
+func (s *Spool) BlockDestinationForPolicy(expected SessionPolicy, reason destinationaccess.Reason) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.sessionPolicy == nil || *s.sessionPolicy != expected {
+		return destinationaccess.ErrStateChanged
+	}
+	return s.blockDestination(reason)
+}
+
+func (s *Spool) blockDestination(reason destinationaccess.Reason) error {
 	if err := s.mutable(); err != nil {
 		return err
 	}
@@ -78,14 +131,16 @@ func (s *Spool) BlockDestination(reason destinationaccess.Reason) error {
 func (s *Spool) EnableDestinationAfterAuthentication(expectedPolicy SessionPolicy, expectedState destinationaccess.State) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.mutable(); err != nil {
-		return err
-	}
 	if s.sessionPolicy == nil || s.sessionPolicy.Version != 2 {
 		return ErrDestinationBinding
 	}
 	if *s.sessionPolicy != expectedPolicy {
 		return destinationaccess.ErrStateChanged
+	}
+	// Stale authentication cannot turn a replacement owner's storage condition
+	// into a new terminal fault for the retired producer.
+	if err := s.mutable(); err != nil {
+		return err
 	}
 	if s.destinationBlockUncommitted {
 		return destinationaccess.ErrStateChanged

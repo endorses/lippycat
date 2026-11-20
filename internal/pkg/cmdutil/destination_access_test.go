@@ -11,7 +11,7 @@ import (
 )
 
 func TestEventDestinationAccessPresenceAndPrecedence(t *testing.T) {
-	for _, role := range []string{"processor", "tap"} {
+	for _, role := range []string{"hunter", "processor", "tap"} {
 		t.Run(role, func(t *testing.T) {
 			v := viper.New()
 			key := role + ".events.destination_access"

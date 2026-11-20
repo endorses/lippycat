@@ -297,6 +297,16 @@ Collector and dispatcher epochs identify independent measurement lifetimes. Miss
 
 Configure the authenticated immediate receiver before enabling reliable events. See [Event receiver binding](../part4-administration/operations.md#event-receiver-binding) for mTLS, custody scope, immutable storage identity and migration, and the [configuration reference](../appendices/config-reference.md#event-receiver-binding-settings) for flags, YAML and environment variables.
 
+### Event destination access {#event-destination-access}
+
+Use `--event-destination-access enabled|blocked`, `hunter.events.destination_access`, or `LIPPYCAT_HUNTER_EVENTS_DESTINATION_ACCESS` to control the bound event destination. Explicit flags override the environment, then YAML, then defaults. Values are exactly `enabled` or `blocked`. Explicit use requires event forwarding to a configured processor, a logical destination and certificate pin, verified mutual TLS, and a persistent event spool. Omitting the setting preserves a saved block even though the default is `enabled`.
+
+An explicit `blocked` request is persisted before connection workers and event analysis start. An explicit `enabled` request can clear only the exact block saved at startup, after the current producer receives an accepted Open over verified TLS from the matching logical receiver and pinned authority. Reconnect, producer replacement and delayed callbacks cannot clear a newer block; a later rejection requires another explicit request on restart.
+
+While blocked, the hunter stops packet analysis for event production and refuses new delivery-identity assignment across producer replacement. Events already assigned retain exact omission accounting; retained payload, valid receipts and loss-only delivery remain under custody. A joined maintenance worker enforces configured age retention without a connected processor or accepted Open, committing exact loss before deleting expired payload. Storage or loss-capacity failure stops forwarding instead of deleting unaccounted custody.
+
+Only `Unauthenticated` or `PermissionDenied` from the same event stream after verified destination headers and TLS binding persist `authentication_rejected` or `permission_denied`. The current connection and producer policy are checked before persistence, and the rejected stream is retired. Network failures, TLS failures, pre-header status errors and errors from separate operations cannot establish this proof.
+
 ### Operating the reliable event spool {#operating-the-reliable-event-spool}
 
 `--event-spool-max-bytes` defaults to `1073741824` bytes (1 GiB); `0` leaves logical byte capacity unlimited. Use `LIPPYCAT_HUNTER_EVENTS_SPOOL_MAX_BYTES` or `hunter.events.spool.max_bytes` for configuration. Values must fit an unsigned 64-bit integer; text uses decimal digits only. See [hunter configuration](../appendices/config-reference.md#hunter--hunter-node) for precedence, accepted YAML types and rejection rules.

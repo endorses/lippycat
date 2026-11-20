@@ -20,6 +20,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/constants"
 	"github.com/endorses/lippycat/internal/pkg/counterutil"
+	"github.com/endorses/lippycat/internal/pkg/destinationaccess"
 	"github.com/endorses/lippycat/internal/pkg/eventdest"
 	"github.com/endorses/lippycat/internal/pkg/eventloss"
 	"github.com/endorses/lippycat/internal/pkg/events/protoadapter"
@@ -44,6 +45,10 @@ import (
 
 // Config contains connection manager configuration
 type Config struct {
+	// PrepareEventAccess captures a producer's durable access decision before
+	// authenticating its stream. Hooks must not acquire source/policy locks or
+	// replace the forwarder; the connection owner invokes them while pinned.
+	PrepareEventAccess func(*eventforwarding.Client) (EventAccessAttempt, error)
 	// HasTerminalFault observes the run owner without mutating its state.
 	HasTerminalFault func() bool
 	// HasSourceFault reports finite input failure while accepted output drains.
@@ -98,6 +103,14 @@ type Config struct {
 	RequiredEventKinds     []eventsv1.EventKind
 	EventSpoolMaxBytes     uint64
 	EventSpoolMaxAge       time.Duration
+}
+
+// EventAccessAttempt belongs to one stream authentication attempt. Accepted runs
+// after verified Open and local setup release; Rejected receives only a sealed
+// authorization failure from that same verified stream.
+type EventAccessAttempt struct {
+	Accepted func() error
+	Rejected func(destinationaccess.Reason) error
 }
 
 // StatsCollector interface for statistics access
@@ -1191,6 +1204,25 @@ func (m *Manager) startStreamingWithSetup(setup context.Context) error {
 func (m *Manager) startEventStreaming() error {
 	ctx, cancel := context.WithCancel(m.sourceContext())
 	forwarder := m.getEventForwarder()
+	if forwarder == nil {
+		cancel()
+		return errors.New("event stream requires a producer forwarder")
+	}
+	connectionCtx := m.sourceContext()
+	generation := m.generation.Load()
+	var access EventAccessAttempt
+	if m.config.PrepareEventAccess != nil {
+		err := m.withCurrentEventProducer(connectionCtx, generation, forwarder, func() error {
+			var err error
+			access, err = m.config.PrepareEventAccess(forwarder)
+			return err
+		})
+		if err != nil {
+			cancel()
+			m.eventAccessFailure(err)
+			return fmt.Errorf("prepare event destination access: %w", err)
+		}
+	}
 	if binding := forwarder.Destination(); binding != (eventdest.Binding{}) {
 		bound, err := eventdest.WithBinding(ctx, binding)
 		if err != nil {
@@ -1213,8 +1245,6 @@ func (m *Manager) startEventStreaming() error {
 		reporter = eventloss.Reporter(m.mgmtClient, m.config.HunterID, m.registration.GetLossReportGeneration(), uint32(forwarder.IngressProfile()))
 	}
 	kinds := append([]eventsv1.EventKind(nil), m.candidateKinds...)
-	connectionCtx := m.sourceContext()
-	generation := m.generation.Load()
 	if !m.launchSourceWorker(func() {
 		err := forwarder.ServeNegotiatedWithLossReporter(ctx, stream, cancel, kinds, func() error {
 			close(ready)
@@ -1223,10 +1253,21 @@ func (m *Manager) startEventStreaming() error {
 				return ctx.Err()
 			case <-proceed:
 			}
-			err := forwarder.SetAcceptedKinds(kinds)
+			var accessErr error
+			err := m.withCurrentEventProducer(connectionCtx, generation, forwarder, func() error {
+				if access.Accepted != nil {
+					accessErr = access.Accepted()
+					if accessErr != nil {
+						return accessErr
+					}
+				}
+				return forwarder.SetAcceptedKinds(kinds)
+			})
+			m.eventAccessFailure(accessErr)
 			committed <- err
 			return err
 		}, reporter)
+		err = m.handleEventAccessRejection(connectionCtx, generation, forwarder, access, err)
 		exited <- err
 		if connectionCtx.Err() == nil {
 			m.markSourceGenerationDisconnected(generation)
@@ -1273,6 +1314,46 @@ func (m *Manager) startEventStreaming() error {
 		cancel()
 		return m.registrationContext().Err()
 	}
+}
+
+// withCurrentEventProducer pins both producer identity and connection generation
+// through a durable access decision. Hooks use their own storage locks and must
+// not enter Hunter's source or policy publication boundary.
+func (m *Manager) withCurrentEventProducer(ctx context.Context, generation uint64, forwarder *eventforwarding.Client, apply func() error) error {
+	m.eventForwarderMu.RLock()
+	defer m.eventForwarderMu.RUnlock()
+	m.reconnectMu.Lock()
+	defer m.reconnectMu.Unlock()
+	if ctx == nil || ctx.Err() != nil || m.generation.Load() != generation || m.eventForwarder != forwarder || m.reconnecting {
+		return context.Canceled
+	}
+	return apply()
+}
+
+func (m *Manager) eventAccessFailure(err error) {
+	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, destinationaccess.ErrStateChanged) {
+		return
+	}
+	m.publishTerminal(fmt.Errorf("event destination access failed: %w", err))
+}
+
+func (m *Manager) handleEventAccessRejection(ctx context.Context, generation uint64, forwarder *eventforwarding.Client, access EventAccessAttempt, streamErr error) error {
+	reason, authenticated := eventforwarding.AuthenticatedRejectionReason(streamErr)
+	if !authenticated || access.Rejected == nil {
+		return streamErr
+	}
+	invoked := false
+	err := m.withCurrentEventProducer(ctx, generation, forwarder, func() error {
+		invoked = true
+		// Serve has already canceled and joined this payload RPC. Settle its
+		// durable decision before waking setup or disconnecting the generation.
+		return access.Rejected(reason)
+	})
+	if !invoked {
+		return streamErr
+	}
+	m.eventAccessFailure(err)
+	return errors.Join(streamErr, err)
 }
 
 // handleStreamControl receives flow control messages from processor

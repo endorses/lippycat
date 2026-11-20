@@ -1190,3 +1190,67 @@ drafts remain untouched. Manual checks pass 47 tests, both translations cover al
 6,555 current messages, and all three editions build with affected prose verified.
 Generated manual output is cleaned. These checks do not complete the remaining
 hunter/raw, earlier-production or purge work.
+
+
+<a id="hc-26-hunter-intent"></a>
+
+### HC-26 follow-up: hunter event access and production identity
+
+HC-26 remains **partial**. Hunter event access now retains explicit flag,
+environment and file presence independently of the enabled default. Explicit
+controls require a configured processor, bound destination, verified mTLS and
+persistent spool. Operator blocks commit before analysis starts. Only the exact
+startup block can be cleared after verified accepted Open, under current
+connection-generation, forwarder and complete producer-policy ownership. A later
+block cannot renew that intent. Sealed same-stream rejection commits its bounded
+reason before setup exit or disconnect.
+
+Spool policy and storage health are checked under one lock. Stale authentication
+callbacks return state-changed before inspecting replacement storage faults.
+The private hunter dispatcher assigns new delivery identities under the same
+spool lock as destination blocking, including for asynchronous runtime expiry and
+finalization. Unassigned blocked work consumes no identity; an assigned prefix
+retains exact omission accounting. Producer storage failures stay terminal even
+if the spool independently recovers.
+
+A joined maintenance worker enforces blocked age retention without connection
+setup or accepted Open. Exact loss commits before deletion; bounded loss capacity
+and storage failures preserve custody. Cleanup-only errors retry, while mixed
+hard faults stop the owner. The worker joins before runtime/dispatcher/spool close.
+
+| Evidence | Executed result and scope |
+| --- | --- |
+| `TestHunterEventAccess*` | Seven groups passed race ×3 (2.505s): actual mTLS accepted Open, restart omission/explicit enable, immutable target, authenticated rejection/reconnect, stale policy, disconnected exact expiry/join, cleanup classification and terminal maintenance fault. Owner callbacks run through the real forwarding client; manager-generation ownership is tested separately. |
+| `TestEventAccess*` in connection | Eight groups passed race ×3 (1.333s); full connection race suite passed (3.520s). Preparation precedes authentication, accepted hook respects setup, rejection settles before exit, stale generation/producer cannot mutate, and local or unverified statuses cannot borrow proof. |
+| `TestEventDestinationProduction*` | Full-package focused races passed ×3 (1.283s), including a controlled clock with the actual asynchronous expiry worker, every dispatcher assignment entry, sticky fault, exhaustion, and exact assigned-prefix loss. |
+| `TestProductionAdmission*`; `TestRetiredAccessCallbacksDoNotReportReplacementStorageFault` | Focused races passed ×3 (1.041s). Block/assignment serialization, full-policy comparison, failed block latch, and exact stale-versus-current Closed/Uncertain/Checkpoint errors asserted. |
+| Full affected `all,li` races | Passed hunt, cmdutil and all hunter packages. After the atomic policy/status correction, hunter (47.526s), eventspool (6.550s) and upstream (14.436s) races passed again. |
+| Legacy raw readiness parser and reopened custody | `TestLegacySignedReadinessReplayDoesNotClearDestinationBlock` passed race ×3 (1.036s); actual compatibility parser accepts replay of the original signed readiness for the same retained identity, while block/custody stay intact. This fixture does not authenticate a hostile relay. |
+
+The [fresh raw authentication design](../design/raw-destination-authentication.md)
+records the necessary nonce-bound authority statement, authenticated origin or
+delegation and relay behavior. Its RPC, wire messages and raw connection/config
+integration remain **unimplemented**. Existing readiness is not a fresh grant;
+no raw re-enable flag is exposed. Administrative purge and broad phase-8
+qualification remain open. No receipt signing input or event/raw wire schema
+changes in this increment.
+
+| Artifact | Path | Git blob |
+| --- | --- | --- |
+| Hunter access owner | [internal/pkg/hunter/event_destination_access.go](../../internal/pkg/hunter/event_destination_access.go) | `a3a5e187426dc4abef67967df4feb4bf41ba18e2` |
+| Private producer gate | [internal/pkg/hunter/event_destination_production.go](../../internal/pkg/hunter/event_destination_production.go) | `8a20d55d4393063d9c8b387d1e2fbba7600147a5` |
+| Atomic spool policy/access operations | [internal/pkg/hunter/eventspool/destination_access.go](../../internal/pkg/hunter/eventspool/destination_access.go) | `2908338fe79c9eb59041c9adec8deb159b75def6` |
+| Connection decision ownership | [internal/pkg/hunter/connection/manager.go](../../internal/pkg/hunter/connection/manager.go) | `00da50c51e7e69cc4098245607e580638d01150d` |
+| Hunter construction and lifecycle | [internal/pkg/hunter/hunter.go](../../internal/pkg/hunter/hunter.go) | `368ec62754a970b4fcc19b376678eb05955895a4` |
+| Command presence wiring | [cmd/hunt/common_config.go](../../cmd/hunt/common_config.go) | `977804749883b48b6f1d379bd91a0f2e54558988` |
+| Actual TLS access regressions | [internal/pkg/hunter/event_destination_access_test.go](../../internal/pkg/hunter/event_destination_access_test.go) | `a7339398dd5e65c1a3ac397636f56eeff50c3c0f` |
+| Production identity regressions | [internal/pkg/hunter/event_destination_production_test.go](../../internal/pkg/hunter/event_destination_production_test.go) | `78963395ff465815774a51b626617416b6f7dc18` |
+| Raw readiness replay regression | [internal/pkg/hunter/packetforwarding/readiness_replay_test.go](../../internal/pkg/hunter/packetforwarding/readiness_replay_test.go) | `87d9a24dbfe164a945a064d9bd4dd43765060e8b` |
+
+Required `make test` (all-tag integration plus dedicated LI) and supported
+non-CUDA `make build-matrix verify-no-li` pass against the committed event schema.
+Manual checks pass 47 tests; all three editions build, with German and Catalan
+each covering all 6,563 current messages. Affected ordinary/LI CLI contracts pass.
+Generated manual output is removed. CUDA and privileged live capture remain
+**not-run**. These checks qualify this increment, not the remaining broad
+phase-8 requirements.

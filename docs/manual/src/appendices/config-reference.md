@@ -1360,6 +1360,8 @@ The root-level key `li.iri_policy_profile` selects an optional JSON fact profile
 
 Hunter sender settings use `hunter.events.destination_id` and `hunter.events.trusted_cert`, or `LIPPYCAT_HUNTER_EVENTS_DESTINATION_ID` and `LIPPYCAT_HUNTER_EVENTS_TRUSTED_CERT`.
 
+Hunter event access uses `--event-destination-access enabled|blocked`, `hunter.events.destination_access`, or `LIPPYCAT_HUNTER_EVENTS_DESTINATION_ACCESS`. Explicit use requires bound event forwarding to a configured processor and a persistent spool. Omitting the setting preserves a saved block; explicit `enabled` can clear only the startup block after authenticated accepted Open. See [Event destination access](../part3-distributed/hunt.md#event-destination-access).
+
 Processor upstream settings use `processor.events.destination_id` and `processor.events.trusted_cert`, or `LIPPYCAT_PROCESSOR_EVENTS_DESTINATION_ID` and `LIPPYCAT_PROCESSOR_EVENTS_TRUSTED_CERT`. The local receiver uses `processor.events.ingress.destination_id` or `LIPPYCAT_PROCESSOR_EVENTS_INGRESS_DESTINATION_ID`.
 
 Tap upstream settings use `tap.events.destination_id` and `tap.events.trusted_cert`, or `LIPPYCAT_TAP_EVENTS_DESTINATION_ID` and `LIPPYCAT_TAP_EVENTS_TRUSTED_CERT`. The local receiver uses `tap.events.ingress.destination_id` or `LIPPYCAT_TAP_EVENTS_INGRESS_DESTINATION_ID`.

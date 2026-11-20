@@ -34,6 +34,9 @@ func (h *Hunter) analyzeEventPacket(info capture.PacketInfo) {
 		h.statsCollector.IncrementDropped(1)
 		return
 	}
+	if !h.eventDestinationProductionAllowed() {
+		return
+	}
 	if h.eventRuntime == nil {
 		h.statsCollector.IncrementDropped(1)
 		h.statsCollector.IncrementAnalysisLoss(1)

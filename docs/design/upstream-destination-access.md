@@ -130,6 +130,34 @@ initial bound Open EOF path cancels before its sole status drain. Unbound Open
 EOF does not gain a proof drain. This preserves observed terminal status without
 granting local callbacks or separate RPCs the stream's authority.
 
-The low-level enable API remains a caller contract. Hunter/raw command wiring,
-earlier producer assignment gates and administrative purge remain open work.
-Event wire bytes, receipt inputs and child schema meanings are unchanged.
+## Hunter event access
+
+Hunter uses its existing exclusively owned event spool rather than the router's
+multi-producer root checkpoint and guard. `--event-destination-access`,
+`hunter.events.destination_access` and
+`LIPPYCAT_HUNTER_EVENTS_DESTINATION_ACCESS` retain explicit presence independently
+of the enabled default. Explicit controls require configured, bound event
+forwarding with verified mutual TLS and persistent storage. Omission preserves a
+saved block. Explicit blocked is persisted before connection workers or analysis.
+
+The owner captures one exact startup block for an explicit enable request. Each
+stream attempt captures the producer policy and access state before authentication.
+Accepted Open runs the hook before accepted-kind and connection publication;
+connection generation, current forwarder and the complete producer policy fence
+the enable CAS. Producer replacement and reconnect cannot renew the request or
+clear a later block. Sealed same-stream authenticated rejection persists through
+the policy-qualified block CAS before generation disconnect. Storage failures are
+terminal; stale callbacks cannot mutate replacement producer state.
+
+The packet-analysis gate and atomic spool/producer assignment gate prevent fresh
+event production during a block, including across producer replacement. Already
+assigned events retain exact omission coverage. A joined worker maintains blocked
+retention independently of connection setup, accepted Open or fresh production;
+loss must commit before expired payload is deleted. Capacity and storage faults
+retain custody and stop forwarding. Valid receipts and bounded loss-only delivery
+remain available during a healthy block.
+
+Raw forwarding still lacks fresh authenticated destination readiness; a replayable
+signed zero-sequence receipt cannot clear a saved block. Administrative purge also
+remains open. Event wire bytes, receipt inputs and child schema meanings are
+unchanged.

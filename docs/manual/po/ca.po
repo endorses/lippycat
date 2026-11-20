@@ -35963,15 +35963,6 @@ msgstr ""
 "d’altres operacions, els errors de xarxa o TLS i els vincles que no "
 "coincideixen no demostren la revocació de la destinació."
 
-#: src/part3-distributed/processor-failover.md:160
-msgid ""
-"These controls apply to processor and tap upstream events. Hunter and raw-"
-"packet command wiring and explicit purge remain unfinished."
-msgstr ""
-"Aquests controls s’apliquen als esdeveniments de processadors i nodes Tap "
-"cap a destinacions superiors. La integració amb les ordres de Hunter i de "
-"paquets en brut i la purga explícita encara no estan acabades."
-
 #: src/part3-distributed/processor-failover.md:122
 msgid "Apply Optional LI Authority"
 msgstr "Aplicació opcional de l’autoritat LI"
@@ -43646,3 +43637,30 @@ msgstr "`tap.events.ingress.destination_id`"
 #: src/appendices/config-reference.md
 msgid "`tap.events.trusted_cert`"
 msgstr "`tap.events.trusted_cert`"
+
+msgid "Event destination access"
+msgstr "Accés a la destinació dels esdeveniments"
+
+msgid "Use `--event-destination-access enabled|blocked`, `hunter.events.destination_access`, or `LIPPYCAT_HUNTER_EVENTS_DESTINATION_ACCESS` to control the bound event destination. Explicit flags override the environment, then YAML, then defaults. Values are exactly `enabled` or `blocked`. Explicit use requires event forwarding to a configured processor, a logical destination and certificate pin, verified mutual TLS, and a persistent event spool. Omitting the setting preserves a saved block even though the default is `enabled`."
+msgstr "Feu servir `--event-destination-access enabled|blocked`, `hunter.events.destination_access` o `LIPPYCAT_HUNTER_EVENTS_DESTINATION_ACCESS` per controlar la destinació vinculada dels esdeveniments. Els indicadors explícits tenen prioritat sobre l’entorn, seguit del YAML i dels valors per defecte. Els valors són exactament `enabled` o `blocked`. L’ús explícit requereix reenviament d’esdeveniments a un processador configurat, una destinació lògica i un certificat fixat, TLS mutu verificat i una cua persistent d’esdeveniments. Si ometeu el paràmetre, es conserva el bloqueig desat encara que el valor per defecte sigui `enabled`."
+
+msgid "An explicit `blocked` request is persisted before connection workers and event analysis start. An explicit `enabled` request can clear only the exact block saved at startup, after the current producer receives an accepted Open over verified TLS from the matching logical receiver and pinned authority. Reconnect, producer replacement and delayed callbacks cannot clear a newer block; a later rejection requires another explicit request on restart."
+msgstr "Una petició explícita de `blocked` es desa abans que s’iniciïn els treballadors de connexió i l’anàlisi d’esdeveniments. Una petició explícita de `enabled` només pot aixecar el bloqueig exacte desat a l’inici, després que el productor actual rebi un Open acceptat per TLS verificat del receptor lògic coincident i l’autoritat fixada. La reconnexió, la substitució del productor i les crides de retorn retardades no poden aixecar un bloqueig posterior; un rebuig posterior requereix una altra petició explícita en reiniciar."
+
+msgid "While blocked, the hunter stops packet analysis for event production and refuses new delivery-identity assignment across producer replacement. Events already assigned retain exact omission accounting; retained payload, valid receipts and loss-only delivery remain under custody. A joined maintenance worker enforces configured age retention without a connected processor or accepted Open, committing exact loss before deleting expired payload. Storage or loss-capacity failure stops forwarding instead of deleting unaccounted custody."
+msgstr "Durant el bloqueig, el caçador atura l’anàlisi de paquets per produir esdeveniments i refusa l’assignació de noves identitats de lliurament, també durant la substitució del productor. Els esdeveniments ja assignats conserven la comptabilització exacta de les omissions; les dades retingudes, els rebuts vàlids i el lliurament exclusiu de pèrdues continuen sota custòdia. Un treballador de manteniment, la finalització del qual s’espera en aturar, aplica la retenció per antiguitat configurada sense cap processador connectat ni Open acceptat, i confirma la pèrdua exacta abans de suprimir les dades caducades. Els errors d’emmagatzematge o l’esgotament de la capacitat de pèrdues aturen el reenviament en comptes de suprimir custòdia sense comptabilitzar."
+
+msgid "Only `Unauthenticated` or `PermissionDenied` from the same event stream after verified destination headers and TLS binding persist `authentication_rejected` or `permission_denied`. The current connection and producer policy are checked before persistence, and the rejected stream is retired. Network failures, TLS failures, pre-header status errors and errors from separate operations cannot establish this proof."
+msgstr "Només `Unauthenticated` o `PermissionDenied` del mateix flux d’esdeveniments, després de verificar les capçaleres de destinació i la vinculació TLS, desen `authentication_rejected` o `permission_denied`. Abans de desar-ho, es comproven la connexió actual i la política del productor, i es retira el flux rebutjat. Els errors de xarxa, de TLS, d’estat anteriors a les capçaleres i d’operacions separades no poden aportar aquesta prova."
+
+msgid "Hunter event forwarding also supports explicit destination access, with a production-assignment gate and independent blocked expiry; see [Event destination access](hunt.md#event-destination-access). Raw-packet forwarding still lacks a fresh authenticated destination decision: its signed readiness receipt can be replayed and cannot clear a saved block. Explicit purge remains unfinished."
+msgstr "El reenviament d’esdeveniments del caçador també admet l’accés explícit a la destinació, amb un control d’assignació de producció i una caducitat independent durant el bloqueig; vegeu [Accés a la destinació dels esdeveniments](hunt.md#event-destination-access). El reenviament de paquets en brut encara no disposa d’una decisió autenticada nova de la destinació: el rebut signat de disponibilitat es pot tornar a reproduir i no pot aixecar un bloqueig desat. La purga explícita continua pendent."
+
+msgid "`--event-destination-access`"
+msgstr "`--event-destination-access`"
+
+msgid "`enabled` or `blocked`; explicit enable requires authenticated Open"
+msgstr "`enabled` o `blocked`; l’activació explícita requereix un Open autenticat"
+
+msgid "Hunter event access uses `--event-destination-access enabled|blocked`, `hunter.events.destination_access`, or `LIPPYCAT_HUNTER_EVENTS_DESTINATION_ACCESS`. Explicit use requires bound event forwarding to a configured processor and a persistent spool. Omitting the setting preserves a saved block; explicit `enabled` can clear only the startup block after authenticated accepted Open. See [Event destination access](../part3-distributed/hunt.md#event-destination-access)."
+msgstr "L’accés als esdeveniments del caçador fa servir `--event-destination-access enabled|blocked`, `hunter.events.destination_access` o `LIPPYCAT_HUNTER_EVENTS_DESTINATION_ACCESS`. L’ús explícit requereix reenviament vinculat d’esdeveniments a un processador configurat i una cua persistent. Si ometeu el paràmetre, es conserva el bloqueig desat; `enabled` explícit només pot aixecar el bloqueig inicial després d’un Open acceptat autenticat. Vegeu [Accés a la destinació dels esdeveniments](../part3-distributed/hunt.md#event-destination-access)."

@@ -17,6 +17,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/capture/admissionintegration"
 	"github.com/endorses/lippycat/internal/pkg/capture/pcaptypes"
+	"github.com/endorses/lippycat/internal/pkg/destinationaccess"
 	"github.com/endorses/lippycat/internal/pkg/detector"
 	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
 	"github.com/endorses/lippycat/internal/pkg/eventanalysis"
@@ -152,6 +153,7 @@ type Config struct {
 	EventFallbackToPackets     bool
 	EventDeliveryProfile       string
 	EventDestination           eventdest.Binding
+	EventDestinationAccess     destinationaccess.Intent
 	EventSpoolDir              string
 	EventSpoolMaxBytes         uint64
 	EventSpoolMaxAge           time.Duration
@@ -220,6 +222,7 @@ type Hunter struct {
 	eventDispatcher        *events.Dispatcher
 	eventForwarder         *eventforwarding.Client
 	eventSpool             *eventspool.Spool
+	eventDestinationAccess *hunterEventDestinationAccess
 	eventMu                sync.RWMutex
 	eventLossMu            sync.Mutex
 	eventLossSource        *events.Dispatcher
@@ -620,6 +623,7 @@ func (h *Hunter) Start(ctx context.Context) (runErr error) {
 			return h.startError(err)
 		}
 		defer h.closeEventsWithFinalStatus(ctx, controlCancel, &controlWG)
+		defer h.startEventDestinationMaintenance()()
 	}
 
 	// Start system metrics collection (CPU/RAM monitoring)
@@ -848,6 +852,7 @@ func (h *Hunter) Start(ctx context.Context) (runErr error) {
 			MaxReconnectAttempts:  0, // 0 = infinite
 			ForwardMode:           h.config.ForwardMode, EventFallbackToPackets: h.config.EventFallbackToPackets,
 			EventSpoolMaxBytes: h.config.EventSpoolMaxBytes, EventSpoolMaxAge: h.config.EventSpoolMaxAge,
+			PrepareEventAccess: h.prepareEventAccess,
 		},
 		h.statsCollector,
 		h.filterManager,
@@ -1154,6 +1159,9 @@ func (h *Hunter) initializeEventForwarding() error {
 			if err := spool.BindSessionPolicy(policy); err != nil {
 				return err
 			}
+			if err := h.initializeEventDestinationAccess(spool); err != nil {
+				return err
+			}
 			forwarder, forwardErr := h.newEventForwarder(spool, session)
 			if forwardErr != nil {
 				return forwardErr
@@ -1172,6 +1180,9 @@ func (h *Hunter) initializeEventForwarding() error {
 	}
 	policy.ProducerSessionID = producer.SessionID()
 	if err := spool.BindSessionPolicy(policy); err != nil {
+		return err
+	}
+	if err := h.initializeEventDestinationAccess(spool); err != nil {
 		return err
 	}
 	h.eventSpool = spool
@@ -1215,7 +1226,11 @@ func (h *Hunter) newEventPipeline(spool *eventspool.Spool, producer *events.Prod
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	dispatcher, err := events.NewDispatcher(events.Config{QueueSize: 1024, SinkQueueSize: 1024, DropPolicy: events.DropNew, Producer: producer, OnTerminalError: h.failTerminal})
+	destinationProducer, err := newEventDestinationProducer(spool, producer)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	dispatcher, err := events.NewDispatcher(events.Config{QueueSize: 1024, SinkQueueSize: 1024, DropPolicy: events.DropNew, Producer: destinationProducer, OnTerminalError: h.failTerminal})
 	if err != nil {
 		return nil, nil, nil, err
 	}

@@ -8,6 +8,7 @@ import (
 
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
+	"github.com/endorses/lippycat/internal/pkg/destinationaccess"
 	"github.com/endorses/lippycat/internal/pkg/eventdest"
 	"github.com/endorses/lippycat/internal/pkg/hunter"
 	"github.com/spf13/pflag"
@@ -31,6 +32,7 @@ type hunterCommonConfig struct {
 	ForwardMode                string
 	EventDeliveryProfile       string
 	EventDestination           eventdest.Binding
+	EventDestinationAccess     destinationaccess.Intent
 	EventSpoolDir              string
 	EventSpoolExhaustionPolicy string
 	PacketDeliveryProfile      string
@@ -119,6 +121,10 @@ func resolveHunterCommonConfig(v *viper.Viper, flags *pflag.FlagSet) (hunterComm
 	}
 	var bindingErr error
 	c.EventDestination, bindingErr = cmdutil.ResolveEventDestination(v, flags, "hunter")
+	if bindingErr != nil {
+		return hunterCommonConfig{}, bindingErr
+	}
+	c.EventDestinationAccess, bindingErr = cmdutil.ResolveEventDestinationAccess(v, flags, "hunter")
 	if bindingErr != nil {
 		return hunterCommonConfig{}, bindingErr
 	}
@@ -221,6 +227,7 @@ func (c hunterCommonConfig) apply(config *hunter.Config) {
 	config.TLSCertFile, config.TLSKeyFile, config.TLSCAFile = c.TLSCertFile, c.TLSKeyFile, c.TLSCAFile
 	config.ForwardMode, config.EventDeliveryProfile = c.ForwardMode, c.EventDeliveryProfile
 	config.EventDestination = c.EventDestination
+	config.EventDestinationAccess = c.EventDestinationAccess
 	config.EventSpoolDir, config.EventSpoolExhaustionPolicy = c.EventSpoolDir, c.EventSpoolExhaustionPolicy
 	config.Packets.DeliveryProfile, config.Packets.AckScope = c.PacketDeliveryProfile, c.PacketAckScope
 }

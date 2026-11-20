@@ -236,6 +236,7 @@ func init() {
 	cmdutil.RegisterBoolFlag(HuntCmd.PersistentFlags(), &eventFallbackToPackets, eventFallbackSetting, "", "Allow an event-mode session to visibly fall back to packet forwarding when negotiation fails")
 	HuntCmd.PersistentFlags().StringVar(&eventDeliveryProfile, "event-delivery-profile", "reliable", "Event delivery profile: reliable or memory-only")
 	HuntCmd.PersistentFlags().String("event-destination-id", "", "Logical immediate receiver for event custody")
+	HuntCmd.PersistentFlags().String("event-destination-access", "enabled", "Event destination access: enabled or blocked (explicit enable requires authenticated Open)")
 	HuntCmd.PersistentFlags().String("event-trusted-cert", "", "PEM certificate pinning the event receiver public key")
 	HuntCmd.PersistentFlags().StringVar(&eventSpoolDir, "event-spool-dir", "/var/tmp/lippycat-event-spool", "Crash-recoverable event spool directory")
 	cmdutil.RegisterUint64CountFlag(HuntCmd.PersistentFlags(), &eventSpoolMaxBytes, eventSpoolBytesSetting, "", "Maximum event spool size in bytes (0 = unlimited)")
@@ -284,6 +285,7 @@ func init() {
 	_ = viper.BindPFlag("hunter.events.fallback_to_packets", HuntCmd.PersistentFlags().Lookup("event-fallback-to-packets"))
 	_ = viper.BindPFlag("hunter.events.delivery_profile", HuntCmd.PersistentFlags().Lookup("event-delivery-profile"))
 	_ = viper.BindPFlag("hunter.events.destination_id", HuntCmd.PersistentFlags().Lookup("event-destination-id"))
+	_ = viper.BindPFlag("hunter.events.destination_access", HuntCmd.PersistentFlags().Lookup("event-destination-access"))
 	_ = viper.BindPFlag("hunter.events.trusted_cert", HuntCmd.PersistentFlags().Lookup("event-trusted-cert"))
 	_ = viper.BindPFlag("hunter.events.spool.dir", HuntCmd.PersistentFlags().Lookup("event-spool-dir"))
 	if err := bindHunterEventSpoolMaxBytes(viper.GetViper(), HuntCmd.PersistentFlags()); err != nil {

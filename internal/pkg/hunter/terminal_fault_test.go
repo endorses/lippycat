@@ -20,6 +20,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/events"
 	"github.com/endorses/lippycat/internal/pkg/failover"
 	huntercapture "github.com/endorses/lippycat/internal/pkg/hunter/capture"
+	"github.com/endorses/lippycat/internal/pkg/hunter/eventforwarding"
 	"github.com/endorses/lippycat/internal/pkg/hunter/eventspool"
 	"github.com/endorses/lippycat/internal/pkg/hunter/filtering"
 	"github.com/endorses/lippycat/internal/pkg/logger"
@@ -275,7 +276,21 @@ func TestHunterTerminalActualEventSinkCallbackPreservesClosedSpoolCause(t *testi
 		}
 		require.NoError(t, h.Close())
 	})
-	require.NoError(t, h.initializeEventForwarding())
+	// Exercise the real sink's asynchronous terminal callback independently of
+	// Hunter's earlier production gate, which rejects a closed store before IDs.
+	producer, err := events.NewLiveProducer(h.config.HunterID)
+	require.NoError(t, err)
+	h.eventSpool, err = eventspool.Open(eventFixtureSpoolConfig(t, eventspool.Config{Directory: h.config.EventSpoolDir}))
+	require.NoError(t, err)
+	require.NoError(t, h.eventSpool.BindSessionPolicy(h.eventSessionPolicy(producer.SessionID())))
+	h.eventForwarder, err = h.newEventForwarder(h.eventSpool, producer.SessionID())
+	require.NoError(t, err)
+	sink, err := eventforwarding.NewSink(h.eventForwarder, 1, 1)
+	require.NoError(t, err)
+	h.eventDispatcher, err = events.NewDispatcher(events.Config{QueueSize: 8, SinkQueueSize: 8, Producer: producer, OnTerminalError: h.failTerminal})
+	require.NoError(t, err)
+	require.NoError(t, h.eventDispatcher.Register(sink))
+	require.NoError(t, h.eventDispatcher.Start(h.ctx))
 	require.NoError(t, h.eventSpool.Close())
 	require.True(t, h.eventDispatcher.Enqueue(terminalFaultDNSEvent("callback.test")))
 	select {
@@ -287,6 +302,47 @@ func TestHunterTerminalActualEventSinkCallbackPreservesClosedSpoolCause(t *testi
 	require.ErrorIs(t, h.terminalError(), eventspool.ErrClosed)
 	require.NotErrorIs(t, h.terminalError(), context.Canceled)
 	require.False(t, h.eventDispatcher.Enqueue(terminalFaultDNSEvent("after-fault.test")))
+}
+
+func TestHunterTerminalEventProductionCallbackRejectsClosedSpoolBeforeIdentity(t *testing.T) {
+	h, err := New(eventFixtureConfig(t, Config{HunterID: "production-terminal", ProcessorAddr: "processor:55555", ForwardMode: "events", EventSpoolDir: t.TempDir(), EventDeliveryProfile: "reliable"}))
+	require.NoError(t, err)
+	h.ctx, h.cancel = context.WithCancel(context.Background())
+	t.Cleanup(func() {
+		h.cancel()
+		if h.eventRuntime != nil {
+			h.eventRuntime.Close()
+		}
+		if h.eventDispatcher != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			require.NoError(t, h.eventDispatcher.Close(ctx), "pre-identity refusal never enters or faults the sink")
+		}
+		if h.eventSpool != nil {
+			require.NoError(t, h.eventSpool.Close())
+		}
+		require.NoError(t, h.Close())
+	})
+	require.NoError(t, h.initializeEventForwarding())
+	require.NoError(t, h.eventSpool.Close())
+	require.False(t, h.eventDispatcher.Enqueue(terminalFaultDNSEvent("callback.test")))
+	select {
+	case <-h.ctx.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("terminal event production callback did not cancel hunter")
+	}
+	require.True(t, h.hasTerminalFault())
+	first := h.terminalError()
+	require.ErrorIs(t, first, eventspool.ErrClosed)
+	require.NotErrorIs(t, first, context.Canceled)
+	require.False(t, h.eventDispatcher.Enqueue(terminalFaultDNSEvent("after-fault.test")))
+	require.Same(t, first, h.terminalError())
+	stats := h.eventDispatcher.Stats()
+	require.Zero(t, stats.Enqueued)
+	require.Zero(t, stats.AssignedRefusals, "closed-store refusal must not allocate delivery identity")
+	require.EqualValues(t, 2, stats.UnassignedRefusals)
+	require.Empty(t, h.eventSpool.Batches())
+	require.False(t, h.eventSpool.HasPendingLosses(), "an unassigned refusal must not fabricate exact loss coverage")
 }
 
 func TestHunterTerminalActualEventProducerExhaustionPreservesFinalDurableEvent(t *testing.T) {

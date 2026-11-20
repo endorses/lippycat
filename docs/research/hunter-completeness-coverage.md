@@ -981,3 +981,46 @@ not additional on-wire version numbers.
 | Receiver destination recovery | [internal/pkg/processor/event_destination.go](../../internal/pkg/processor/event_destination.go) | `a85514afeb250270115e0fbcd71d378a838276c4` |
 | Sender publication boundary | [internal/pkg/hunter/eventforwarding/client.go](../../internal/pkg/hunter/eventforwarding/client.go) | `99fbcd2f51e88438ecc9740f8ea2c0b46dc4a5fb` |
 | Upstream authentication | [internal/pkg/processor/upstream/manager.go](../../internal/pkg/processor/upstream/manager.go) | `c6dd50f57a5a4052dac19290cafb417cab2a2b14` |
+
+<a id="hc-26-raw-access"></a>
+
+## HC-26 follow-up — Raw access checkpoint and payload fence
+
+HC-26 remains **partial**. Raw storage now persists an enabled/blocked state,
+bounded reason and generation through private/encrypted recovery, provenance,
+retirement and epoch changes. Enqueue and final transport admission observe it;
+already admitted payload receipts, exact loss accounting and expiry retain their
+existing authority. A failed block publication closes the current owner's gate,
+and a failed reblock cannot be cleared by an older authentication callback.
+
+This is an internal foundation: the enable method requires caller-provided
+authentication and explicit local intent. Command/authentication wiring, event
+access persistence, destination-wide upstream ownership and administrative purge
+remain open. No access configuration flag is exposed. See the
+[storage and caller contract](../design/raw-destination-access.md).
+
+The optional raw checkpoint extension has its own version `1`; base checkpoint
+versions retain their existing meanings. Strict earlier readers reject the new
+field before cleanup. It remains present after enable or drain, so downgrading an
+upgraded store is unsupported. Event and receipt wire schemas are unchanged.
+
+| Boundary | Executed regression examples | Observed result |
+| --- | --- | --- |
+| Restart and failed/uncertain publication | [`TestDestinationAccessRestartCustodyAndStaleEnable`, `TestDestinationAccessPublicationOutcomes`, `TestFailedReblockCannotReleaseEarlierAuthentication`](../../internal/pkg/packetspool/destination_access_test.go) | Full raw-spool race suite, three repetitions: passed (1.881s). |
+| Malformed extension and old-reader refusal | [`TestDestinationAccessMalformedRecoveryPreservesDisk`, `TestDestinationAccessExtensionValidationCloneAndOlderReader`](../../internal/pkg/packetspool/destination_access_test.go) | Same executed raw-spool suite: passed; disk evidence remains unchanged on refusal. |
+| Receipts, loss-only progress and block during pacing | [`TestAdmittedRawReceiptCanSettleCustodyAfterDestinationBlock`, `TestBlockedRawSenderKeepsLossCustodyAndResumesSamePayload`, `TestRawDestinationBlockDuringAdmissionFencesSelectedPayload`](../../internal/pkg/hunter/packetforwarding/destination_access_test.go) | Full raw-forwarding race suite, three repetitions: passed (4.453s). |
+| State validation and stale generations | [`TestDefaultAndBlockEnableLifetime`, `TestEveryBlockFencesEarlierAuthenticatedEnable`](../../internal/pkg/destinationaccess/state_test.go) | Full model race suite, three repetitions: passed (1.013s). |
+
+Affected LI races also pass for the model, raw spool, all hunter packages and
+hunt/tap commands. `make test` passes its all-tag and dedicated LI suites;
+`make build-matrix verify-no-li` passes non-CUDA builds, vet and LI exclusion.
+This qualification uses the committed event schema; unrelated
+local API drafts are excluded through an overlay. Privileged live capture and
+CUDA remain **not-run**. There is no manual behavior change in this increment.
+
+| Artifact | Path | Git blob |
+| --- | --- | --- |
+| Access model | [internal/pkg/destinationaccess/state.go](../../internal/pkg/destinationaccess/state.go) | `e8a29baa514b585095c4247a31695073839c2d38` |
+| Raw state publication | [internal/pkg/packetspool/destination_access.go](../../internal/pkg/packetspool/destination_access.go) | `bd223930314d6d94263fc9d7af8ab08753b02acb` |
+| Raw checkpoint extension | [internal/pkg/packetspool/types.go](../../internal/pkg/packetspool/types.go) | `dd5dcca278d2cee7076226f49205cf48510b5715` |
+| Final payload admission | [internal/pkg/hunter/packetforwarding/client.go](../../internal/pkg/hunter/packetforwarding/client.go) | `0ebbade3c6035ebb439a470e76427b01d741d9ea` |

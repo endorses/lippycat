@@ -16,6 +16,10 @@ import (
 )
 
 func cloneState(current state) state {
+	if current.DestinationAccess != nil {
+		access := *current.DestinationAccess
+		current.DestinationAccess = &access
+	}
 	current.Records = append([]record(nil), current.Records...)
 	current.Losses = append([]LossRange(nil), current.Losses...)
 	return current
@@ -40,6 +44,11 @@ func logicalBytes(records []record) (uint64, error) {
 	return total, nil
 }
 func (s *Spool) validateState(next state) error {
+	if next.DestinationAccess != nil {
+		if err := next.DestinationAccess.Validate(); err != nil {
+			return fmt.Errorf("packet spool destination access: %w", err)
+		}
+	}
 	if next.Version < 4 && (next.RetirementRequested || next.RetirementConfirmed) || next.RetirementConfirmed && (!next.RetirementRequested || len(next.Records) != 0 || len(next.Losses) != 0 || next.AckedSequence != next.LastSequence) {
 		return errors.New("packet spool retirement checkpoint is invalid")
 	}
@@ -168,6 +177,9 @@ func (s *Spool) Enqueue(batch *data.PacketBatch) (Result, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.available(); err != nil {
+		return Result{}, err
+	}
+	if err := s.authorizePayload(nil); err != nil {
 		return Result{}, err
 	}
 	if s.state.RetirementRequested {
@@ -595,6 +607,9 @@ func (s *Spool) Status() Status {
 	// addLoss advances this durable version exactly once per lost batch. Receipt
 	// compaction never resets it, so confirmed gaps remain visible in diagnostics.
 	status.RetirementRequested, status.RetirementConfirmed = s.state.RetirementRequested, s.state.RetirementConfirmed
+	status.DestinationAccess = s.destinationAccess()
+	status.DestinationAccessPresent = s.state.DestinationAccess != nil
+	status.DestinationAccessPending = s.destinationBlockUncommitted
 	status.DroppedRecords = s.state.LossVersion
 	if s.cleanupErr != nil {
 		status.CleanupError = s.cleanupErr.Error()

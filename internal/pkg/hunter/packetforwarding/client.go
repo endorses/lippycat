@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/api/gen/data"
+	"github.com/endorses/lippycat/internal/pkg/destinationaccess"
 	learnedwire "github.com/endorses/lippycat/internal/pkg/learnedrules/wire"
 	"github.com/endorses/lippycat/internal/pkg/packetreceipt"
 	"github.com/endorses/lippycat/internal/pkg/packetspool"
@@ -118,6 +119,13 @@ func (s *Stream) Send(batch *data.PacketBatch) error {
 		return errors.New("raw data admission crossed session retirement")
 	}
 	if err := learnedwire.ValidateBatchEvidence(batch, s.evidenceVersions); err != nil {
+		s.mu.Unlock()
+		return err
+	}
+	// This locked store check is the payload admission boundary. A later block
+	// cannot recall this admission, but no earlier block can be bypassed by a
+	// batch retained or selected before its checkpoint committed.
+	if err := s.spool.AuthorizePayload(s.identity); err != nil {
 		s.mu.Unlock()
 		return err
 	}
@@ -344,6 +352,15 @@ func (s *Stream) SendNext(ctx context.Context, wait func(context.Context) error,
 		}
 		// Loss collection prunes expired records. A retained decoded candidate
 		// may also have been evicted while admission was blocked.
+		access := s.spool.Status()
+		if access.DestinationAccess.Mode == destinationaccess.Blocked || access.DestinationAccessPending {
+			select {
+			case <-ctx.Done():
+				return 0, ctx.Err()
+			case <-ticker.C:
+				continue
+			}
+		}
 		if pending != nil && !s.spool.Contains(pending.Sequence) {
 			pending = nil
 		}
@@ -373,6 +390,9 @@ func (s *Stream) SendNext(ctx context.Context, wait func(context.Context) error,
 				continue
 			}
 			if err := s.boundedSend(receiptTimeout, func() error { return s.Send(batch) }); err != nil {
+				if errors.Is(err, packetspool.ErrDestinationBlocked) {
+					continue
+				}
 				return 0, err
 			}
 			ackCtx, cancel := context.WithTimeout(ctx, receiptTimeout)

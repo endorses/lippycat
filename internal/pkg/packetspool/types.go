@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	data "github.com/endorses/lippycat/api/gen/data"
+	"github.com/endorses/lippycat/internal/pkg/destinationaccess"
 	"github.com/endorses/lippycat/internal/pkg/securestore"
 )
 
@@ -26,16 +27,17 @@ const (
 )
 
 var (
-	ErrNotInitialized    = errors.New("packet spool requires explicit initialization")
-	ErrClosed            = errors.New("packet spool is closed")
-	ErrUncertain         = errors.New("packet spool durability is uncertain; reopen required")
-	ErrLossCapacity      = errors.New("packet spool loss metadata capacity exhausted; confirm losses before retry")
-	ErrIdentity          = errors.New("packet spool identity or receipt binding mismatch")
-	ErrReceipt           = errors.New("packet spool receipt exceeds established coverage")
-	ErrCleanup           = errors.New("packet spool committed mutation needs cleanup")
-	ErrRetirementSealed  = errors.New("packet spool is sealed for retirement")
-	ErrRetirementPending = errors.New("packet spool retirement is not confirmed")
-	ErrEpochPending      = errors.New("packet spool capture epoch still owns unreceipted custody")
+	ErrDestinationBlocked = errors.New("packet spool destination access is blocked")
+	ErrNotInitialized     = errors.New("packet spool requires explicit initialization")
+	ErrClosed             = errors.New("packet spool is closed")
+	ErrUncertain          = errors.New("packet spool durability is uncertain; reopen required")
+	ErrLossCapacity       = errors.New("packet spool loss metadata capacity exhausted; confirm losses before retry")
+	ErrIdentity           = errors.New("packet spool identity or receipt binding mismatch")
+	ErrReceipt            = errors.New("packet spool receipt exceeds established coverage")
+	ErrCleanup            = errors.New("packet spool committed mutation needs cleanup")
+	ErrRetirementSealed   = errors.New("packet spool is sealed for retirement")
+	ErrRetirementPending  = errors.New("packet spool retirement is not confirmed")
+	ErrEpochPending       = errors.New("packet spool capture epoch still owns unreceipted custody")
 )
 
 // Config requires an explicit destination, receipt scope, and protection mode.
@@ -170,6 +172,9 @@ const (
 )
 
 type Status struct {
+	DestinationAccess                        destinationaccess.State
+	DestinationAccessPresent                 bool
+	DestinationAccessPending                 bool
 	Identity                                 Identity
 	PendingRecords, PendingLosses            int
 	LogicalBytes                             uint64
@@ -189,7 +194,9 @@ type record struct {
 	Digest   string
 }
 type state struct {
-	OfflineProvenanceVersion                 uint32 `json:",omitempty"`
+	// Optional versioned extension: strict older readers reject this field.
+	DestinationAccess                        *destinationaccess.State `json:",omitempty"`
+	OfflineProvenanceVersion                 uint32                   `json:",omitempty"`
 	Version                                  uint32
 	RetirementRequested                      bool `json:",omitempty"`
 	RetirementConfirmed                      bool `json:",omitempty"`

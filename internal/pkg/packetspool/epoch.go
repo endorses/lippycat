@@ -114,6 +114,10 @@ func (s *Spool) RotateCaptureEpoch(ctx context.Context, newEpoch string) error {
 	if s.state.Version == 4 {
 		next.Version = 4
 	}
+	if s.state.DestinationAccess != nil {
+		access := *s.state.DestinationAccess
+		next.DestinationAccess = &access
+	}
 	anchor := s.originIdentity
 	next.OriginIdentity = &anchor
 	next.Identity.SessionID, next.Identity.CaptureEpoch = session, newEpoch

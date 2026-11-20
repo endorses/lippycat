@@ -41,7 +41,11 @@ type Spool struct {
 	originIdentity    Identity // immutable identity.packetspool bootstrap anchor
 	orphans           map[string]struct{}
 	uncertain, closed bool
-	cleanupErr        error
+	// A valid block request closes admission even if its checkpoint cannot be
+	// published. It clears only after a committed, authenticated enable.
+	destinationBlockRequested   bool
+	destinationBlockUncommitted bool
+	cleanupErr                  error
 	// Only current-process committed records have elapsed-age origins. These
 	// observations never participate in expiry or persisted custody authority.
 	ageOrigins map[uint64]time.Time

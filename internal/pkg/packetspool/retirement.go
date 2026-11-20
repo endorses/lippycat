@@ -31,7 +31,7 @@ func (s *Spool) SealForRetirement(ctx context.Context, id Identity, targetLastSe
 	}
 	next := cloneState(s.state)
 	next.Version, next.RetirementRequested = 4, true
-	return s.commitRetirement(next, "seal packet spool retirement")
+	return s.commitMetadata(next, "seal packet spool retirement")
 }
 
 // ConfirmRetirement persists a previously requested, fully settled retirement.
@@ -57,7 +57,7 @@ func (s *Spool) ConfirmRetirement(id Identity) error {
 	}
 	next := cloneState(s.state)
 	next.RetirementConfirmed = true
-	return s.commitRetirement(next, "confirm packet spool retirement")
+	return s.commitMetadata(next, "confirm packet spool retirement")
 }
 
 func (s *Spool) retirementAvailable() error {
@@ -75,7 +75,7 @@ func (s *Spool) retirementAvailable() error {
 	return nil
 }
 
-func (s *Spool) commitRetirement(next state, op string) error {
+func (s *Spool) commitMetadata(next state, op string) error {
 	committed, err := s.commit(next)
 	if err == nil {
 		return nil

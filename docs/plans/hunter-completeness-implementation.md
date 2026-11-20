@@ -794,8 +794,8 @@ Primary modules: [raw packet configuration](../../internal/pkg/hunter/packetforw
 [connection selection](../../internal/pkg/hunter/connection).
 
 - [ ] Add authenticated logical destination binding to event session policy, manifests, replay, ACK authority and policy fingerprints. Preserve source/session/epoch/sequences and original destination on every retained record/loss.
-- [ ] Treat endpoint changes as routing only within the configured authenticated destination; unrelated endpoints cannot inherit backlog or acknowledge it.
-- [ ] Version the event storage change and implement explicit recovery for legacy destination-less directories. Require verifiable migration input or quarantine with an actionable error; do not guess historical authority from the current address list.
+- [x] Treat endpoint changes as routing only within the configured authenticated destination; unrelated endpoints cannot inherit backlog or acknowledge it.
+- [x] Version the event storage change and implement explicit recovery for legacy destination-less directories. Require verifiable migration input or quarantine with an actionable error; do not guess historical authority from the current address list.
 - [ ] Add persisted enabled/blocked destination state and reason. Classify authenticated revocation or destination permission failure separately from network failure and invalid/untrusted peer input.
 - [ ] Stop new reliable production for a blocked destination across endpoint failover and restart; preserve existing custody, historical identity and valid receipt processing.
 - [ ] Require explicit authenticated same-destination re-enable; omission, startup defaults and endpoint edits cannot erase a persisted block.
@@ -12758,3 +12758,70 @@ The existing mdBook/gettext version warning does not prevent the build. The
 records focused results and exact new source/storage blobs. Durable access
 blocking, authenticated re-enable, administrative purge and broader phase-8/13
 qualification remain open.
+
+
+### Raw destination-access foundation
+
+Destination access is distinct from current selection and transport reachability.
+The local access setting has enabled/blocked values, with enabled as the default;
+only an explicit enabled request plus successful current authentication/open to
+the same logical destination and custody scope may clear a persisted block.
+Transport outages and malformed/untrusted responses cannot establish revocation.
+Reasons are bounded symbolic values, never arbitrary credential-bearing server
+messages. Every block obtains a new persisted generation so an earlier successful
+authentication callback cannot clear a later rejection.
+
+Raw checkpoints use an optional version-1 destination-access extension.
+Their existing base versions 1–4 retain their epoch/provenance/retirement meaning.
+Once present, the extension remains after re-enable and epoch rotation. Earlier
+readers reject its unknown checkpoint field using their existing strict JSON
+decoder before recovery cleanup; no unsupported downgrade is permitted. The
+existing private/encrypted checkpoint transaction owns this state, preserving
+commit/uncertain outcomes and custody. Legacy stores without the extension remain
+readable with their established enabled interpretation until an access mutation.
+
+New reliable production and final payload admission must observe the block. A
+payload admitted before the block may still complete authenticated receipt
+processing. Blocked retention remains bounded by its original expiry/size policy;
+exact loss must commit before ownership release. Payload-free controls are
+permitted only on a still-authorized transport. Event persistence and command/
+authentication wiring require their own verified increments; no ineffective
+access flag is exposed while those boundaries are unfinished.
+
+The [storage and caller contract](../design/raw-destination-access.md) describes
+the internal API, publication outcomes and unsupported downgrade. This increment
+does not change manual or command behavior. The two checked phase-8 routing and
+legacy-recovery tasks are supported by `13ce481a` and its qualification above:
+the configured immediate receiver owns custody, reliable endpoints must prove
+the same destination/key, and ambiguous retained legacy state refuses unchanged.
+The broader binding/fingerprint row remains open: the complete session policy
+compares its separate binding fields, while the analysis fingerprint remains
+analysis-only. Access persistence in the event store, command/authentication
+wiring and administrative purge remain open.
+
+- [x] Persist and recover versioned raw destination-access state under the existing checkpoint owner; preserve it through epoch/provenance/retirement changes, fence enqueue and final send, and retain valid receipts and bounded expiry/loss handling.
+- [ ] Wire explicit local access intent, authenticated failure classification and same-destination re-enable through hunter/processor/tap command, producer and connection lifetimes before advertising the capability.
+
+Final focused race tests pass three repetitions for `destinationaccess` (1.013s),
+`packetspool` (1.881s) and `hunter/packetforwarding` (4.453s). Coverage includes
+private/encrypted restart and all publication outcomes, stale enable after a
+failed reblock, exact expiry/loss retention and previously admitted signed
+receipts. Sender tests prove both parking without pacing and blocking after
+candidate selection but before send; rejected payloads cannot install expected
+receipt state or increment send counters. The existing current-capture and
+learned-evidence fixtures now use a real retained spool owner, preserving their
+original digest/provenance assertions. Qualification uses the unchanged committed
+event API schema through a two-file overlay; unrelated API drafts are excluded.
+Affected LI race suites also pass for the access model, raw spool, all hunter
+packages and hunt/tap commands. `make test` passes both the all-tag integration
+suite and dedicated LI packages. `make build-matrix verify-no-li` passes all
+supported non-CUDA partitions, vet and LI exclusion. CUDA and privileged live
+capture remain unrun. No user-facing configuration or manual content changes in
+this foundation increment.
+
+The next event-access increment must use a sticky new storage version: older
+event readers accept unknown JSON fields. Access must stay outside immutable
+session policy, survive manifest/journal/reset/recovery, and gate final payload
+offer even on replay. Loss-only offers and receipts remain distinct. Expiry needs
+an explicit blocked maintenance path, and upstream destination ownership must
+cover creation of new per-session routes; a per-spool flag alone is insufficient.

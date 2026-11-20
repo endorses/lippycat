@@ -797,14 +797,14 @@ Primary modules: [raw packet configuration](../../internal/pkg/hunter/packetforw
 - [x] Treat endpoint changes as routing only within the configured authenticated destination; unrelated endpoints cannot inherit backlog or acknowledge it.
 - [x] Version the event storage change and implement explicit recovery for legacy destination-less directories. Require verifiable migration input or quarantine with an actionable error; do not guess historical authority from the current address list.
 - [ ] Add persisted enabled/blocked destination state and reason. Classify authenticated revocation or destination permission failure separately from network failure and invalid/untrusted peer input.
-- [ ] Stop new reliable production for a blocked destination across endpoint failover and restart; preserve existing custody, historical identity and valid receipt processing.
+- [x] Stop new reliable production for a blocked destination across endpoint failover and restart; preserve existing custody, historical identity and valid receipt processing.
 - [x] Require explicit authenticated same-destination re-enable; omission, startup defaults and endpoint edits cannot erase a persisted block.
 - [x] Implement administrative purge with exact committed loss coverage before deletion. Preserve uncertain state on failed commit/cleanup and prevent stale control generations from unblocking a destination.
 - [x] Document directory ownership and rollback/upgrade behavior for raw/event stores, including unsupported downgrade and independent destination namespaces.
 
 Verification:
 
-- [ ] Recover retained events/raw records across same-destination endpoint failover, unrelated destination change, blocked restart and explicit re-enable.
+- [x] Recover retained events/raw records across same-destination endpoint failover, unrelated destination change, blocked restart and explicit re-enable.
 - [x] Upgrade a legacy event directory, reject ambiguous migration, and inject failure before/after manifest publication without relabeling or deleting evidence.
 - [x] Verify block persistence, receipt handling while blocked, forged/untrusted control rejection and purge failure/uncertainty with exact loss retention.
 
@@ -814,9 +814,9 @@ saved block generation. Raw authentication requires fresh end-authority proof
 for the complete retained identity; events require the verified bound stream's
 accepted Open and full policy CAS. Address edits, default values, old readiness,
 reconnects and stale callbacks do not create another target. Actual direct and
-relayed raw tests and real event-Open restart/reblock tests provide the evidence;
-broader blocked-delivery/failover requirements remain separate below; offline
-purge is qualified in the administrative purge follow-up.
+relayed raw tests and real event-Open restart/reblock tests provide the evidence.
+Offline purge and blocked-delivery/failover qualification are recorded in their
+follow-ups below.
 
 Directory ownership and upgrade behavior are documented in
 [Store ownership and upgrades](../PROCESSOR_FAILOVER.md#store-ownership-and-upgrades)
@@ -12829,7 +12829,14 @@ analysis-only. Access persistence in the event store, command/authentication
 wiring and administrative purge remain open.
 
 - [x] Persist and recover versioned raw destination-access state under the existing checkpoint owner; preserve it through epoch/provenance/retirement changes, fence enqueue and final send, and retain valid receipts and bounded expiry/loss handling.
-- [ ] Wire explicit local access intent, authenticated failure classification and same-destination re-enable through hunter/processor/tap command, producer and connection lifetimes before advertising the capability.
+- [x] Wire explicit local access intent, authenticated failure classification and same-destination re-enable through hunter/processor/tap command, producer and connection lifetimes before advertising the capability.
+
+This follow-up is complete. The later destination-control increments wire hunter
+raw/events and processor/tap upstream events through their owned command, producer
+and stream lifetimes. Current receivers issue raw grants only; an authenticated
+denial issuer remains separate work. The preceding limitations describe the
+foundation increment at that point in time.
+
 
 Final focused race tests pass three repetitions for `destinationaccess` (1.013s),
 `packetspool` (1.881s) and `hunter/packetforwarding` (4.453s). Coverage includes
@@ -13425,3 +13432,67 @@ pass. CUDA and privileged live capture remain not-run.
 The [purge coverage ledger](../research/hunter-completeness-coverage.md#hc-26-purge)
 records source and verification evidence. Checklist accounting is now 287 checked
 and 103 open.
+
+
+### Destination failover and restart qualification
+
+Actual raw and event lifetimes now qualify the original phase-8 production-stop
+and failover recovery rows. These are integration tests of existing admission,
+identity and custody behavior; no runtime, wire or dependency changes are needed.
+The earlier command/producer/connection wiring follow-up is also complete.
+Checklist accounting is now 290 checked and 100 open.
+
+Raw tests run `Hunter.Start` against one real mTLS processor/custody store through
+two TCP fault routes. A saved block survives preferred-route failure and a real
+backup grant with omitted intent. After joined shutdown and exact custody reopen,
+fresh explicit enable replays the seed through signed receipt processing. A
+healthy backup remains sticky; later active-route failure preserves the same
+native owner, matcher, reliable producer and physical capture lifetime. Native
+forwarding carries actual immutable selection proof. A new owner-qualified block
+closes capture admission; a fresh grant cannot reuse consumed startup enable.
+A consumer drain proves rejected input does not invoke native processing or
+allocate a fourth sequence. Reopened sender state and receiver PCAP prove exact
+three-packet bytes, timestamps, order and final custody frontier.
+
+Hunter event tests use real capture queues, analysis, reliable processors and
+receiver WALs. A withheld actual ACK retains original custody before blocking.
+Endpoint failover preserves physical capture identity; omitted restart preserves
+policy, delivery session, exact batches and block while starting a new local
+physical epoch. Consumer drain and dispatcher flush prove blocked packets cannot
+allocate event/batch identities. Fresh explicit enable replays original wire
+identity/time, and a real ACK drains it. A later block survives a completed
+accepted Open on reconnect.
+
+The processor/tap upstream mirror uses actual mTLS management/Open/receipts,
+explicit relay-origin delegation and a real callback processor. A controlled
+accepted-stream retirement followed by another same-producer Open proves that
+omitted startup intent was actually processed before checking the saved block.
+A blocked assigned omission receives a real independent loss receipt while its
+pure-loss carrier and ordinary custody frontier remain retained. This receipt
+cannot cumulatively acknowledge unsent payload. Full child policy, source,
+session and exact ranges survive joined close/reopen.
+
+Unrelated raw source/destination/receipt-scope and event destination/authority-pin
+changes are refused through `New` or `Start` as appropriate. Omitted, explicit
+enabled and explicit blocked intent preserve every retained filename, mode and
+byte. A cleanup-eligible event artifact survives foreign attempts and is collected
+only when the original binding reopens; refusal releases exclusive ownership.
+
+Focused raw ordinary/LI races pass three repetitions (2.001s/2.101s). Combined
+hunter/upstream event races pass three repetitions (1.574s/15.763s), and recovery
+refusal races pass three repetitions (1.317s). Independent review corrected random
+generation ordering and a callback-completion barrier in the fixtures; no
+remaining actionable issue is found.
+
+Final-source `make test` passes all-tag integration and dedicated LI suites.
+Supported non-CUDA `make build-matrix verify-no-li` passes compilation, vet and
+LI exclusion. Full affected `all,li` races pass every hunter package,
+packetspool and processor/upstream (upstream 16.138s). The final sources are
+formatted and scoped reviews have no remaining actionable finding.
+
+The [lifecycle coverage ledger](../research/hunter-completeness-coverage.md#hc-26-lifecycle)
+records source, qualification and limits. General event physical capture-epoch
+serialization, the binding/fingerprint row and an independently authorized raw
+denial issuer remain open. Generated capture devices and TCP fault routes do not
+qualify NIC/CUDA operation, independent raw receiver stores or global exactly-once
+event analysis. No manual content changes are introduced.

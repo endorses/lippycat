@@ -1563,3 +1563,44 @@ capture remain **not-run**.
 | Complete upstream root operation  | [internal/pkg/processor/upstream/event_spool_purge.go](../../internal/pkg/processor/upstream/event_spool_purge.go)           | `4080a9db1b6a4a25b57e8f544a32c0ec03882412` |
 | Root partial-progress evidence    | [internal/pkg/processor/upstream/event_spool_purge_test.go](../../internal/pkg/processor/upstream/event_spool_purge_test.go) | `de5b9724b35fc274c332a14f47578f90e1784e7a` |
 | Actual mTLS purge settlement      | [internal/pkg/hunter/packet_purge_integration_test.go](../../internal/pkg/hunter/packet_purge_integration_test.go)           | `25ede6c24f4d0f63283b242d83595a38e214dab6` |
+
+
+<a id="hc-26-lifecycle"></a>
+
+### HC-26 follow-up: blocked failover and restart lifetimes
+
+HC-26 remains **partial**. Combined actual lifetimes now verify the original
+production-stop and failover recovery rows, with the existing storage, admission,
+crypto and receipt suites. Runtime implementation and wire/signing formats are
+unchanged. The earlier access-wiring follow-up is now checked against its
+implemented hunter raw/events and processor/tap upstream event owners.
+
+| Evidence                             | Executed result and scope                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Raw actual transport and lifetime    | Ordinary/LI focused races pass ×3 (2.001s/2.101s). One actual mTLS processor/custody store is reached through two independent TCP fault routes. Omitted saved block survives fallback and joined reopen; fresh explicit startup grant replays exact custody. Sticky backup then active-route failover preserve native owner/matcher/producer/capture epoch. The native callback carries actual selection proof. New block plus fresh grant cannot renew consumed intent; a drained fourth input is refused before native/sequence. Reopened sender frontier3 and receiver PCAP prove exact three originals, timestamps, order and EOF. |
+| Hunter event actual failover/restart | Focused race ×3 passes (1.574s). Real queue/analysis/reliable processor WAL and ACK-only gate retain original event custody. Failover preserves physical capture epoch; omitted restart preserves exact batch/session/policy/block with a new local epoch. Consumer drain + dispatcher flush prove blocked input does not advance event/batch identity. Explicit fresh enable replays original wire ID/time and actual ACK drains it; later reblock survives completed reconnect/Open. Joined receiver assertions prevent cancellation from hiding ordinary delivery.                                                                  |
+| Processor/tap upstream mirror        | Focused race ×3 passes (15.763s). Actual mTLS registration/Open, explicit relay-origin delegation, real callback processor, receiver WAL and loss service are exercised. Post-ACCEPTED retirement and next same-producer Open join the omitted-intent callback before saved-block assertions. Explicit enable drains original custody. A later blocked omission receives an observed actual independent loss receipt; reopen retains ordinary offered1/retired1, loss-offered2 and pure-loss carrier2 with unchanged full policy/source/session/ranges. The receipt does not invent a cumulative payload ACK.                          |
+| Foreign retained-store refusal       | Focused race ×3 passes (1.317s). Raw `New` rejects changed source/destination/receipt scope; event `Start` rejects changed destination/pin, for omitted/enabled/blocked intent. Complete filename/mode/byte snapshots survive. Original binding reopens under exclusive ownership and alone collects cleanup-eligible evidence.                                                                                                                                                                                                                                                                                                        |
+| Scoped review                        | No remaining actionable issue after correcting fixture comparison of random generations and adding a client-consumption retry barrier. Existing gates, admitted receipts, crypto substitution and storage publication/restart suites cover the complementary owner boundaries.                                                                                                                                                                                                                                                                                                                                                         |
+| Required final-source checks         | `make test` passes all-tag integration and dedicated LI suites. Supported non-CUDA `make build-matrix verify-no-li` passes compilation, vet and LI exclusion. Full affected `all,li` races pass all hunter packages, packetspool and processor/upstream (upstream 16.138s).                                                                                                                                                                                                                                                                                                                                                            |
+
+The original phase-8 production-stop and failover verification rows, plus the
+stale command/runtime wiring follow-up, are complete. The binding/physical-epoch
+and authenticated-revocation rows remain open: committed event wire messages do
+not project general physical capture epoch, the analysis fingerprint remains
+analysis-only with binding checked separately, and the raw receiver still issues
+grants only. Synthetic signed denial fixtures establish client handling, not a
+production permission/revocation registry.
+
+Capture devices use generated file input and queue injection. Raw fault endpoints
+terminate at one receiver store; independent raw-store failover is not claimed.
+Separate event receivers preserve delivery identity without claiming global
+exactly-once analysis across independent WALs. NIC/CUDA operation remains
+**not-run**. No dependencies or manual content change in this increment.
+
+| Artifact                       | Path                                                                                                                                                         | Git blob                                   |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------ |
+| Foreign store recovery refusal | [internal/pkg/hunter/destination_recovery_integration_test.go](../../internal/pkg/hunter/destination_recovery_integration_test.go)                           | `10e99dde49c2bd30df596df16c8dc6f83cfc42d6` |
+| Raw actual endpoint lifetime   | [internal/pkg/hunter/packet_destination_failover_integration_test.go](../../internal/pkg/hunter/packet_destination_failover_integration_test.go)             | `a8db1ffcf188239070f3ac2525f2f1c176f9e577` |
+| Hunter event actual lifetime   | [internal/pkg/hunter/event_destination_failover_integration_test.go](../../internal/pkg/hunter/event_destination_failover_integration_test.go)               | `b603cc75c82d11cfb7a0b8d5875bacf8f87d032e` |
+| Upstream event actual lifetime | [internal/pkg/processor/upstream/destination_lifecycle_integration_test.go](../../internal/pkg/processor/upstream/destination_lifecycle_integration_test.go) | `4043f1a10f7615c63200c6b1d88631a0bc1fac4e` |

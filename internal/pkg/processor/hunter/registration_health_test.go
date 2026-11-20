@@ -1,6 +1,7 @@
 package hunter
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -60,7 +61,9 @@ func TestRegistrationAwaitsFreshReportedSourceHealth(t *testing.T) {
 	require.Equal(t, management.HunterStatus_STATUS_ERROR, before.Status, "previous detached status retains its report lifetime")
 	require.True(t, before.StatsReported)
 	require.Equal(t, management.HunterStatus_STATUS_WARNING, publisher.updates[len(publisher.updates)-1].GetHunterConnected().Hunter.Status)
-	manager.UpdatePacketStats("edge", 1, time.Now().UnixNano())
+	packets, ok := manager.AdmitPacketStream("edge")
+	require.True(t, ok)
+	require.NoError(t, manager.RecordPacketReceipt(context.Background(), "edge", packets, 1))
 	require.Equal(t, management.HunterStatus_STATUS_WARNING, manager.GetAll("")[0].Status, "packet transport alone cannot prove source readiness")
 	manager.UpdateHeartbeat("edge", time.Now().UnixNano(), management.HunterStatus_STATUS_HEALTHY, nil)
 	require.Equal(t, management.HunterStatus_STATUS_HEALTHY, manager.GetAll("")[0].Status, "health is the source's reported state, independent of optional counters")

@@ -1124,6 +1124,20 @@ control that age. Last-heartbeat status timestamps are processor receipt wall
 time, initialized at registration before the first activity. Receipt freshness
 does not imply fresh counters, source activation or valid capture authority.
 
+Packet receipt ownership is independent of capture provenance. Direct packet
+streams record validated ingress under their pinned current registration before
+processing; reliable ingress records newly committed products, with accepted
+duplicates and loss controls contributing contact but zero new products. Relayed
+traffic refreshes only its exact immediate relay registration. Central proxies
+record validated downstream contact before upstream waits, with zero local
+products and no implication of central acceptance. Local custody
+replay and delayed processing retain global processing accounting but never
+refresh a hunter by claimed origin ID. Cancellation and re-registration are
+checked with receipt mutation under the owner lock. Successful durable acceptance
+still wakes its consumer if later receipt publication loses registration ownership.
+This changes no signed receipt authority, source statistics, health report,
+configured timeout, storage format or BatchStats consumption contract.
+
 Finite-source final publication uses the existing heartbeat and response wire
 messages. After the file reader joins, readiness is WARNING while accepted
 protocol output and reliable custody drain; queued originals retain their capture
@@ -1248,6 +1262,7 @@ availability and does not synthesize kernel readings or advance expiry clocks.
 
 - [x] Increment original captured records at initial hunter ownership before queue admission; synthetic reconstruction, event production and retries are not new captures.
 - [x] Publish qualified per-capture IPv4/IPv6 fragment snapshots through actual hunter heartbeat and native tap status, processor storage/status/topology, CLI JSON and remote Statistics/Nodes; preserve availability, epochs, primary reasons and rejection-only saturation without adding packet loss.
+- [x] Tie packet receipt counts and receiver contact to the exact admitted network registration; keep delayed processing, local custody replay and relayed origins from refreshing a current hunter or replacement.
 - [ ] Separate selected products, intentional policy rejection, successful best-effort handoff, unique committed custody, exact final packet loss and event losses by stage/reason.
 - [ ] Preserve cumulative capture/process counters through route and buffer replacement; reconstruct durable gauges independently after restart. Saturate counters with sticky markers rather than wrap.
 - [ ] Replace the generic-drop alias to batch-channel loss with actual stage counters and account shutdown/retirement/revocation separately. Successful SIP demotion remains nonloss.
@@ -14153,3 +14168,55 @@ exactly with the established toolchain. The scoped remote fragment publication
 task is checked: 307 plan items are checked and 97 remain open. Broader batch,
 source-counter, custody and general telemetry qualification remains open. No
 production or test source changed during final qualification.
+
+## Execution update — Network receipt ownership
+
+Validated packet ingress now updates contact and accepted packet-product counts
+under the exact admitted registration. Generic processing retains only processor
+work accounting: delayed batches, local custody recovery and same-ID relayed
+origins cannot refresh a current hunter or successor. Accepted reliable duplicates
+and loss controls prove contact with zero new products; refused custody adds none.
+Source-reported cumulative counters, statistics availability and readiness stay
+independent.
+
+Durably sealed retirement requests record contact before local consumer settlement,
+and proxies record validated downstream input before waiting for their upstream.
+Later settlement and responses do not create another contact. Successful custody
+acceptance still records duplicate observations and wakes its consumer if receipt
+publication subsequently loses ownership. Relay receipt tokens are pinned before
+contract sampling and checked afterward, including reused registration generations.
+Proxy structural validation precedes contact; it grants no central custody or
+signed authority.
+
+The [receipt-ownership follow-up](../research/hunter-completeness-coverage.md#hc-22-network-receipt-ownership)
+records semantics, implementation and concrete regressions. The deterministic
+pre-fix retained-work test failed in all three cases. Actual mTLS fixtures cover
+reliable acceptance before consumer startup, repeated reliable relay ingress,
+same-ID origin replacement, pending local retirement and a three-node proxy
+waiting for central settlement. An existing per-hunter counting test now uses
+actual ingress and separately proves local reprocessing changes only global work
+counts. A held processing lock tests receipt before work and registration
+replacement during that wait.
+
+Analysis revision remains `network-observations-v13`. No schema, retained storage,
+signature, authorization, expiry, resource bound, configured timeout, dependency
+or performance acceptance gate changes. BatchStats source-snapshot consumption
+and broader telemetry qualification remain open.
+
+Independent review closed accepted-custody wake ordering, relay contract/token
+sampling, local/upstream settlement timing and malformed proxy-envelope gaps.
+Final focused envelope/ingress ordinary and LI races pass three repetitions
+(processor 2.922s/3.197s; packetreceipt 1.075s/1.066s). Actual reliable-relay
+acceptance/duplicate/replacement races pass three repetitions in each build
+(1.120s/1.115s). Full final LI races pass processor (160.396s), packetreceipt
+(1.699s) and all processor subpackages. Supported non-CUDA build partitions, vet
+and LI exclusion pass. Manual checks and all English, German and Catalan editions
+pass with all 6,646 current messages translated. The existing gettext/mdBook
+version warning remains nonfatal. Production and test source is unchanged during
+final qualification.
+
+Final serialized `make test` passes all-tag package tests, integration (122.492s)
+and dedicated LI suites. The scoped receipt-ownership row is checked: 308 plan
+items are checked and 97 remain open. Broader source-counter, batch publication,
+custody and telemetry qualification remains open. Production and test source is
+unchanged during final qualification.

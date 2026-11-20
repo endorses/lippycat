@@ -2616,3 +2616,97 @@ exactly with the established toolchain. The scoped remote fragment publication
 task is checked: 307 plan items are checked and 97 remain open. Broader batch,
 source-counter, custody and general telemetry qualification remains open. No
 production or test source changed during final qualification.
+
+<a id="hc-22-network-receipt-ownership"></a>
+
+## Network receipt ownership and delayed processing
+
+Packet processing no longer updates a hunter by its claimed capture-source ID.
+Direct ingress records validated packet products and receiver contact under the
+exact packet-stream registration before processing. Both cancellation and current
+registration identity are checked under the manager lock. Re-registration resets
+these receiver-owned values; an already admitted stream invalidated by
+replacement cannot add traffic to its successor.
+Source-reported snapshots and readiness remain independent.
+
+Reliable ingress records newly committed, nonduplicate packet products after
+custody acceptance, before local consumption. Accepted duplicates, empty batches
+and loss-only controls prove current network contact with zero new products;
+refused custody contributes none. Durable acceptance still records duplicate
+observations and wakes its consumer before a later receipt-publication rejection.
+A registration change after commit therefore cannot strand retained work or
+redirect its contact to a replacement. The existing receipt signing, identity,
+retirement, authorization and output contracts remain authoritative. A durably
+sealed retirement request proves contact before waiting for local consumer
+settlement; completing that wait never refreshes contact again.
+
+Authenticated relays refresh only their exact immediate downstream registration,
+including its packet generation when a record is reused. Token admission precedes
+the negotiated-contract snapshot, and validation after that snapshot prevents
+pairing an old negotiated contract with a new receipt owner. Preserved capture
+origin IDs remain provenance, not local hunter contact. Central proxies add zero
+local products and record validated downstream contact before waiting for the
+upstream; that contact observation grants no central acceptance or durable
+acknowledgment authority. A pure shape check reuses the existing payload identity,
+loss-range and canonical-retirement predicates before proxy contact. Empty, mixed
+operation, mismatched identity/sequence and malformed loss messages cannot refresh
+contact; dynamic custody history and configured storage limits stay upstream.
+
+Local custody recovery, delayed batches and source adapters have no network
+receipt owner. They continue to account processor processing products and retain
+original source/session/epoch metadata, without refreshing current hunter
+liveness or receipt counts. No sender capture timestamp determines freshness.
+Existing monotonic receiver-clock stale intervals, source health, raw-loss units
+and flow-control inputs remain unchanged.
+
+Implementation: [direct ingress](../../internal/pkg/processor/processor_grpc_handlers.go),
+[reliable ingress and proxy](../../internal/pkg/processor/reliable_packets.go),
+[pure reliable-envelope validation](../../internal/pkg/packetreceipt/ingress_validation.go),
+[relay ingress](../../internal/pkg/processor/relay_ingress.go),
+[hunter receipt ownership](../../internal/pkg/processor/hunter/manager.go),
+[relay receipt ownership](../../internal/pkg/processor/downstream/packet_receipts.go),
+and [processing boundary](../../internal/pkg/processor/processor_packet_pipeline.go).
+
+Deterministic pre-fix retained-work regression execution reproduced
+mutation of current contact time and packet counts in all three cases: historical
+replay, restored work and an old queued batch after registration replacement.
+Regressions cover [retained work and delayed direct processing](../../internal/pkg/processor/packet_receipt_ownership_integration_test.go),
+[actual reliable mTLS custody before consumer startup](../../internal/pkg/processor/packet_receipt_ownership_test.go),
+[actual delegated relay with a same-ID/replaced origin](../../internal/pkg/processor/relay_packet_receipts_test.go),
+[receiver-clock and cancellation ownership](../../internal/pkg/processor/hunter/packet_receipts_test.go),
+[relay generation reuse](../../internal/pkg/processor/downstream/packet_receipts_test.go),
+[in-process source adapters](../../internal/pkg/processor/source/grpc_receipt_ownership_test.go),
+and [non-mutating envelope checks](../../internal/pkg/packetreceipt/ingress_validation_test.go).
+
+Actual local and three-node proxy retirement fixtures hold settlement while
+asserting that ingress contact is already recorded; joined signed retirement and
+EOF then preserve the exact contact snapshot. Actual reliable relay fixtures
+exercise accepted and duplicate ingress before and after same-ID origin
+replacement, preserving exact retained products with the custody consumer stopped.
+
+This closes the scoped receipt-ownership task. BatchStats consumption and ordered
+publication of historical versus current source metrics remain open. Analysis
+revision stays `network-observations-v13`; no schema, retained storage, signature,
+dependency or performance acceptance gate changes.
+
+Independent review found and closed accepted-custody wake ordering, relay
+contract/token sampling and local/upstream settlement timing gaps. Final proxy
+validation refuses malformed shapes before contact without acquiring central
+custody or ACK authority. The migrated per-hunter count test exercises actual
+network ingress, then proves that local reprocessing adds global work only.
+
+Final focused envelope and ingress races pass three times in ordinary and LI
+builds (processor 2.922s/3.197s; packetreceipt 1.075s/1.066s). Actual reliable
+relay acceptance/duplicate/replacement races also pass three times in each
+build (1.120s/1.115s). Full final LI races pass processor (160.396s),
+packetreceipt (1.699s) and all affected processor subpackages. Supported non-CUDA
+build partitions, vet and LI exclusion pass. Manual checks and all English,
+German and Catalan editions pass with all 6,646 current messages translated;
+the existing gettext/mdBook version warning remains nonfatal. Production and
+test source is unchanged during final qualification.
+
+Final serialized `make test` passes all-tag package tests, integration (122.492s)
+and dedicated LI suites. The scoped receipt-ownership task is checked: 308 plan
+items are checked and 97 remain open. BatchStats consumption and broader source,
+custody and telemetry requirements remain open. Production and test source is
+unchanged during final qualification.

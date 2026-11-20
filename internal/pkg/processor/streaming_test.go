@@ -3,6 +3,8 @@
 package processor
 
 import (
+	"context"
+	"io"
 	"sync"
 	"testing"
 	"time"
@@ -370,7 +372,8 @@ func TestHunterPacketCounting(t *testing.T) {
 	_, _, err = processor.hunterManager.Register("hunter-1", "host1", []string{"eth0"}, nil)
 	require.NoError(t, err)
 
-	// Process a batch from this hunter
+	// Admit a real network batch from this hunter. Processing provenance alone
+	// must not grant registration-owned receipt statistics.
 	batch := &data.PacketBatch{
 		HunterId:    "hunter-1",
 		Sequence:    1,
@@ -382,7 +385,13 @@ func TestHunterPacketCounting(t *testing.T) {
 		},
 	}
 
-	processor.processBatch(source.FromProtoBatch(batch))
+	for _, packet := range batch.Packets {
+		packet.LinkType = 1
+		packet.CaptureLength = uint32(len(packet.Data))
+		packet.OriginalLength = packet.CaptureLength
+	}
+	stream := &mockStreamPacketsServer{ctx: context.Background(), recvBatches: []*data.PacketBatch{batch}}
+	require.ErrorIs(t, processor.StreamPackets(stream), io.EOF)
 
 	// Verify hunter's packet count was updated
 	hunters := processor.hunterManager.GetAll("")
@@ -395,6 +404,10 @@ func TestHunterPacketCounting(t *testing.T) {
 		}
 	}
 	assert.True(t, found, "hunter-1 should be in list")
+	before := processor.hunterManager.GetAll("hunter-1")[0]
+	processor.processBatch(source.FromProtoBatch(batch))
+	assert.Equal(t, before, processor.hunterManager.GetAll("hunter-1")[0], "local reprocessing is not another network receipt")
+	assert.EqualValues(t, 6, processor.packetsReceived.Load(), "processor work counts both processing passes")
 }
 
 // TestProcessorStatsConcurrent tests concurrent stats updates

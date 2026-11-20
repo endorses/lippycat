@@ -15,7 +15,7 @@ import (
 
 func registerHeartbeatGeneration(t *testing.T, m *Manager, version uint32) *ConnectedHunter {
 	t.Helper()
-	h, _, err := m.Register("edge", "host", nil, nil, ForwardingContract{HeartbeatGenerationVersion: version})
+	h, _, err := m.Register("edge", "host", nil, nil, ForwardingContract{Mode: management.ForwardingMode_FORWARDING_MODE_PACKETS, HeartbeatGenerationVersion: version})
 	require.NoError(t, err)
 	return h
 }
@@ -118,7 +118,9 @@ func TestHeartbeatFreshnessUsesReceiverClockForReportsAndPacketTraffic(t *testin
 	now = now.Add(time.Nanosecond)
 	require.Equal(t, 1, m.MarkStale(2*time.Second), "future sender timestamp cannot pin readiness")
 	now = now.Add(time.Second)
-	m.UpdatePacketStats("edge", 1, 1<<62)
+	packets, ok := m.AdmitPacketStream("edge")
+	require.True(t, ok)
+	require.NoError(t, m.RecordPacketReceipt(context.Background(), "edge", packets, 1))
 	require.Equal(t, now.UnixNano(), m.GetAll("")[0].LastHeartbeat)
 	require.Empty(t, m.RemoveStale(2*time.Second))
 	now = now.Add(2*time.Second + time.Nanosecond)

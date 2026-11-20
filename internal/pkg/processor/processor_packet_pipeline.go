@@ -227,9 +227,9 @@ func (p *Processor) processBatchCheckedWithCalls(batch *source.PacketBatch, capt
 
 	sourceID := batch.SourceID
 	packetCount := uint64(len(batch.Envelopes))
-	if p.hunterManager != nil && sourceID != "" && sourceID != "local" {
-		p.hunterManager.UpdatePacketStats(sourceID, packetCount, batch.TimestampNs)
-	}
+	// Processing can run long after receipt, including local durable replay and
+	// batches queued under a replaced registration. Only transport ingress may
+	// update the exact current peer's contact time and accepted-product count.
 	p.packetsReceived.Add(packetCount)
 	p.observeSDPDiagnostics(batch)
 	p.processMediaControl(batch)

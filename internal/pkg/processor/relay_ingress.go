@@ -57,13 +57,22 @@ func (p *Processor) StreamRelayPackets(stream data.RelayDataService_StreamRelayP
 	if len(p.config.RelayOrigins[relayID]) == 0 {
 		return status.Error(codes.PermissionDenied, "relay has no configured origin delegation")
 	}
+	receiptContract, ok := p.downstreamManager.AdmitPacketStream(relayID)
+	if !ok {
+		return status.Error(codes.FailedPrecondition, "relay requires current processor registration")
+	}
 	registered := p.downstreamManager.Get(relayID)
 	if registered == nil {
 		return status.Error(codes.FailedPrecondition, "relay requires current processor registration")
 	}
 	contract := registered.GetForwardingContract()
-	if contract.Mode != management.ForwardingMode_FORWARDING_MODE_PACKETS {
-		return status.Error(codes.FailedPrecondition, "relay registration is not packet mode")
+	// The negotiated profile and receipt owner must describe the same exact
+	// registration even if its record was reused while taking the snapshot.
+	if err := p.downstreamManager.WithPacketStreamRegistration(stream.Context(), relayID, receiptContract, func() error { return nil }); err != nil {
+		if contextErr := stream.Context().Err(); contextErr != nil {
+			return status.FromContextError(contextErr).Err()
+		}
+		return status.Error(codes.FailedPrecondition, "relay registration was replaced")
 	}
 	bits, err := packetwire.NegotiateLinkTypeBits(open.RawLinkTypeBits, contract.RawLinkTypeBits, packetwire.FullLinkTypeBits)
 	if err != nil {
@@ -124,6 +133,15 @@ func (p *Processor) StreamRelayPackets(stream data.RelayDataService_StreamRelayP
 		internal.DetectionOwner = detectionOwner
 		internal.RADIUSSourceTrusted = true
 		internal.MediaSourceTrusted = true
+		// A valid network batch is contact with this exact immediate relay,
+		// including an empty batch. The preserved SourceID describes capture
+		// provenance and cannot refresh a local same-ID origin registration.
+		if err := p.downstreamManager.RecordPacketReceipt(stream.Context(), relayID, receiptContract); err != nil {
+			if contextErr := stream.Context().Err(); contextErr != nil {
+				return status.FromContextError(contextErr).Err()
+			}
+			return status.Error(codes.FailedPrecondition, "relay registration was replaced")
+		}
 		p.processBatch(internal)
 		if p.filterProcessingBlocked() {
 			return status.Error(codes.Unavailable, "filter policy is faulted")

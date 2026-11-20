@@ -537,16 +537,27 @@ func (m *Manager) updateHeartbeat(ctx context.Context, contract *HeartbeatStream
 	return statsChanged, nil
 }
 
-// UpdatePacketStats updates packet statistics for a hunter
-func (m *Manager) UpdatePacketStats(hunterID string, packetsReceived uint64, _ int64) {
+// RecordPacketReceipt records validated network ingress for the exact admitted
+// registration. packetsReceived counts newly accepted packet products; a reliable
+// duplicate or loss-only message contributes zero products but still proves
+// contact. Deferred processing and local custody replay must not call this method.
+func (m *Manager) RecordPacketReceipt(ctx context.Context, hunterID string, contract *PacketStreamContract, packetsReceived uint64) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-
-	if hunter, exists := m.hunters[hunterID]; exists {
-		hunter.PacketsReceived += packetsReceived
-		hunter.receivedAt = m.now()
-		hunter.LastHeartbeat = hunter.receivedAt.UnixNano()
+	if err := ctx.Err(); err != nil {
+		return err
 	}
+	registered := m.hunters[hunterID]
+	if contract == nil || registered == nil || registered != contract.hunter || registered.ForwardingMode != management.ForwardingMode_FORWARDING_MODE_PACKETS {
+		return ErrPacketStreamRegistration
+	}
+	registered.PacketsReceived += packetsReceived
+	registered.receivedAt = m.now()
+	registered.LastHeartbeat = registered.receivedAt.UnixNano()
+	return nil
 }
 
 // Get retrieves a hunter by ID

@@ -131,6 +131,14 @@ func (p *Processor) StreamPackets(stream data.DataService_StreamPacketsServer) e
 		internalBatch.DetectionOwner = detectionOwner
 		internalBatch.RADIUSSourceTrusted = radiusStreamSourceTrusted(stream.Context(), batch.HunterId)
 		internalBatch.MediaSourceTrusted = internalBatch.RADIUSSourceTrusted
+		// Receipt belongs to the exact network registration, independently of
+		// later processing or local replay of retained packet products.
+		if err := p.hunterManager.RecordPacketReceipt(stream.Context(), hunterID, forwardingContract, uint64(len(internalBatch.Envelopes))); err != nil {
+			if errors.Is(err, hunter.ErrPacketStreamRegistration) {
+				return status.Error(codes.FailedPrecondition, "packet stream registration was replaced")
+			}
+			return status.FromContextError(err).Err()
+		}
 		p.processBatch(internalBatch)
 		if p.filterProcessingBlocked() {
 			return status.Error(codes.Unavailable, "filter policy is faulted; packet processing blocked")

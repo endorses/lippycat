@@ -347,6 +347,7 @@ type Processor struct {
 	// Packet counters (shared with stats collector and flow controller)
 	packetsReceived           atomic.Uint64
 	packetsForwarded          atomic.Uint64
+	packetWork                *packetWorkCounters
 	vifInjectionErrors        atomic.Uint64 // Virtual interface injection failures
 	correlatedCallSubscribers atomic.Int64
 
@@ -536,8 +537,10 @@ func New(config Config) (_ *Processor, constructorErr error) {
 		config:         config,
 		callAggregator: voip.NewCallAggregator(), // Initialize call aggregator
 	}
+	p.packetWork = newPacketWorkCounters(&p.packetsReceived, &p.packetsForwarded)
 	// Initialize stats collector (needs to be created first as it's used by other managers)
 	p.statsCollector = stats.NewCollector(config.ProcessorID, &p.packetsReceived, &p.packetsForwarded)
+	p.statsCollector.SetPacketWorkProvider(p.packetWorkSnapshot)
 
 	// Set upstream processor address if configured (for hierarchy visualization)
 	if config.UpstreamAddr != "" {
@@ -921,6 +924,7 @@ func New(config Config) (_ *Processor, constructorErr error) {
 	if config.UpstreamAddr != "" {
 		p.upstreamManager = upstream.NewManager(
 			upstream.Config{
+				RecordPacketHandoff:    p.recordUpstreamPacketHandoff,
 				OnEndpoint:             config.PrepareUpstream,
 				InventoryEnabled:       config.EventAnalysis.Inventory.Enabled,
 				DNSNoticesEnabled:      config.EventAnalysis.EffectiveDNS().DetectTunneling,

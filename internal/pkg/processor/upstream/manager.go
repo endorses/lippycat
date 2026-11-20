@@ -12,6 +12,7 @@ import (
 	eventsv1 "github.com/endorses/lippycat/api/gen/events/v1"
 	"github.com/endorses/lippycat/api/gen/management"
 	"github.com/endorses/lippycat/internal/pkg/constants"
+	"github.com/endorses/lippycat/internal/pkg/counterutil"
 	"github.com/endorses/lippycat/internal/pkg/eventdest"
 	"github.com/endorses/lippycat/internal/pkg/eventloss"
 	"github.com/endorses/lippycat/internal/pkg/events/protoadapter"
@@ -28,16 +29,19 @@ import (
 
 // Config contains upstream connection configuration
 type Config struct {
-	OnEndpoint    func(context.Context, failover.Endpoint) error
-	Address       string // Legacy upstream processor address
-	Endpoints     []failover.Endpoint
-	Failover      failover.Config
-	TLSEnabled    bool   // Enable TLS for upstream connection
-	TLSCAFile     string // CA certificate file
-	TLSCertFile   string // Client certificate file
-	TLSKeyFile    string // Client key file
-	ProcessorID   string // This processor's ID (for registration)
-	ListenAddress string // This processor's listen address (for upstream to query back)
+	// RecordPacketHandoff observes whole-message Send success. It belongs to the
+	// processor lifetime, may span manager replacements, and must not reenter this manager.
+	RecordPacketHandoff func(uint64)
+	OnEndpoint          func(context.Context, failover.Endpoint) error
+	Address             string // Legacy upstream processor address
+	Endpoints           []failover.Endpoint
+	Failover            failover.Config
+	TLSEnabled          bool   // Enable TLS for upstream connection
+	TLSCAFile           string // CA certificate file
+	TLSCertFile         string // Client certificate file
+	TLSKeyFile          string // Client key file
+	ProcessorID         string // This processor's ID (for registration)
+	ListenAddress       string // This processor's listen address (for upstream to query back)
 	// OutboundQueueSize bounds batches waiting for the upstream connection. When
 	// full, Forward drops the new batch; because forwarded packet accounting only
 	// happens after Send succeeds, the processor flow controller observes the
@@ -814,8 +818,10 @@ func (m *Manager) sendBatches(generation *connection) {
 			}
 			generation.inFlight.Add(-1)
 			m.consecutiveFailures.Store(0)
-			if m.packetsForwarded != nil {
-				m.packetsForwarded.Add(uint64(len(batch.Packets)))
+			if m.config.RecordPacketHandoff != nil {
+				m.config.RecordPacketHandoff(uint64(len(batch.Packets)))
+			} else if m.packetsForwarded != nil {
+				counterutil.AddWithMarker(m.packetsForwarded, uint64(len(batch.Packets)), func() {})
 			}
 			logger.Debug("Forwarded batch to upstream", "hunter_id", batch.HunterId,
 				"sequence", batch.Sequence, "packets", len(batch.Packets))

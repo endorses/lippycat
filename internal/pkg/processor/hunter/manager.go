@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/api/gen/management"
+	"github.com/endorses/lippycat/internal/pkg/counterutil"
 	"github.com/endorses/lippycat/internal/pkg/heartbeat"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
@@ -23,6 +24,9 @@ type TopologyPublisher interface {
 
 // ConnectedHunter represents a connected hunter node
 type ConnectedHunter struct {
+	packetReceiptEpoch                string
+	packetReceiptSaturated            bool
+	PacketReceiptCounters             *management.PacketReceiptCounters // Detached GetAll snapshot; nil on identity-bearing manager records.
 	batchReportEpoch                  string
 	batchReportArrival                time.Time
 	batchReport                       *management.PacketBatchReport
@@ -309,6 +313,10 @@ func (m *Manager) RegisterContext(ctx context.Context, hunterID, hostname string
 		EventKinds:              append([]int32(nil), contract.EventKinds...),
 		SemanticProfileRevision: contract.SemanticProfileRevision,
 	}
+	if hunter.ForwardingMode == management.ForwardingMode_FORWARDING_MODE_PACKETS {
+		hunter.packetReceiptEpoch = rand.Text()
+	}
+	initialReceiptCounters := receiptCountersLocked(hunter)
 	m.hunters[hunterID] = hunter
 
 	// Note: We need to trigger stats callback after releasing lock to avoid deadlock
@@ -331,13 +339,14 @@ func (m *Manager) RegisterContext(ctx context.Context, hunterID, hostname string
 			Event: &management.TopologyUpdate_HunterConnected{
 				HunterConnected: &management.HunterConnectedEvent{
 					Hunter: &management.ConnectedHunter{
-						HunterId:            hunterID,
-						SourceStatsReported: proto.Bool(false),
-						Hostname:            hostname,
-						RemoteAddr:          "", // Will be set by the processor when receiving registration
-						Status:              management.HunterStatus_STATUS_WARNING,
-						Interfaces:          interfaces,
-						Capabilities:        capabilities,
+						PacketReceiptCounters: initialReceiptCounters,
+						HunterId:              hunterID,
+						SourceStatsReported:   proto.Bool(false),
+						Hostname:              hostname,
+						RemoteAddr:            "", // Will be set by the processor when receiving registration
+						Status:                management.HunterStatus_STATUS_WARNING,
+						Interfaces:            interfaces,
+						Capabilities:          capabilities,
 					},
 				},
 			},
@@ -558,7 +567,9 @@ func (m *Manager) RecordPacketReceipt(ctx context.Context, hunterID string, cont
 	if contract == nil || registered == nil || registered != contract.hunter || registered.ForwardingMode != management.ForwardingMode_FORWARDING_MODE_PACKETS {
 		return ErrPacketStreamRegistration
 	}
-	registered.PacketsReceived += packetsReceived
+	total, overflow := counterutil.Sum(registered.PacketsReceived, packetsReceived)
+	registered.PacketsReceived = total
+	registered.packetReceiptSaturated = registered.packetReceiptSaturated || overflow
 	registered.receivedAt = m.now()
 	registered.LastHeartbeat = registered.receivedAt.UnixNano()
 	return nil
@@ -612,6 +623,9 @@ func (m *Manager) GetAll(filterID string) []*ConnectedHunter {
 			continue
 		}
 		snapshot := *hunter
+		snapshot.PacketReceiptCounters = receiptCountersLocked(hunter)
+		snapshot.packetReceiptEpoch = ""
+		snapshot.packetReceiptSaturated = false
 		snapshot.batchReport = nil
 		snapshot.batchReportEpoch = ""
 		snapshot.batchReportArrival = time.Time{}

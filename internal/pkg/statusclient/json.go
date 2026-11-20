@@ -8,6 +8,7 @@ import (
 
 // StatusJSON represents processor status in JSON-friendly format
 type StatusJSON struct {
+	PacketWorkCounters *management.PacketWorkCounters     `json:"packet_work_counters,omitempty"`
 	PacketBatchReports *management.PacketBatchReportSet   `json:"packet_batch_reports,omitempty"`
 	DNSNotices         *management.DNSNoticeStats         `json:"dns_notices,omitempty"`
 	LearnedRules       *management.LearnedRuleStatus      `json:"learned_rules,omitempty"`
@@ -37,15 +38,16 @@ type StatusJSON struct {
 
 // HunterJSON represents a connected hunter in JSON-friendly format
 type HunterJSON struct {
-	SourceStatsReported *bool             `json:"source_stats_reported,omitempty"`
-	HunterID            string            `json:"hunter_id"`
-	Hostname            string            `json:"hostname"`
-	RemoteAddr          string            `json:"remote_addr"`
-	Status              string            `json:"status"`
-	ConnectedDuration   uint64            `json:"connected_duration_sec"`
-	Interfaces          []string          `json:"interfaces"`
-	Stats               *HunterStatsJSON  `json:"stats"`
-	Capabilities        *CapabilitiesJSON `json:"capabilities,omitempty"`
+	PacketReceiptCounters *management.PacketReceiptCounters `json:"packet_receipt_counters,omitempty"`
+	SourceStatsReported   *bool                             `json:"source_stats_reported,omitempty"`
+	HunterID              string                            `json:"hunter_id"`
+	Hostname              string                            `json:"hostname"`
+	RemoteAddr            string                            `json:"remote_addr"`
+	Status                string                            `json:"status"`
+	ConnectedDuration     uint64                            `json:"connected_duration_sec"`
+	Interfaces            []string                          `json:"interfaces"`
+	Stats                 *HunterStatsJSON                  `json:"stats"`
+	Capabilities          *CapabilitiesJSON                 `json:"capabilities,omitempty"`
 }
 
 // HunterStatsJSON represents hunter statistics in JSON-friendly format
@@ -112,6 +114,7 @@ type CapabilitiesJSON struct {
 
 // TopologyNodeJSON represents a processor node in the topology
 type TopologyNodeJSON struct {
+	PacketWorkCounters   *management.PacketWorkCounters   `json:"packet_work_counters,omitempty"`
 	PacketBatchReports   *management.PacketBatchReportSet `json:"packet_batch_reports,omitempty"`
 	ProcessorID          string                           `json:"processor_id"`
 	Address              string                           `json:"address"`
@@ -130,6 +133,7 @@ func StatusResponseToJSON(resp *management.StatusResponse, pretty bool) ([]byte,
 	status := &StatusJSON{}
 
 	if resp.ProcessorStats != nil {
+		status.PacketWorkCounters = types.ClonePacketWorkCounters(resp.ProcessorStats.PacketWorkCounters)
 		status.PacketBatchReports = types.ClonePacketBatchReports(resp.ProcessorStats.PacketBatchReports)
 		status.MediaRules = resp.ProcessorStats.MediaRules
 		status.DNSNotices = resp.ProcessorStats.DnsNotices
@@ -188,12 +192,13 @@ func TopologyToJSON(resp *management.TopologyResponse, pretty bool) ([]byte, err
 
 func hunterToJSON(h *management.ConnectedHunter) *HunterJSON {
 	hunter := &HunterJSON{
-		HunterID:          h.HunterId,
-		Hostname:          h.Hostname,
-		RemoteAddr:        h.RemoteAddr,
-		Status:            hunterStatusToString(h.Status),
-		ConnectedDuration: h.ConnectedDurationSec,
-		Interfaces:        h.Interfaces,
+		PacketReceiptCounters: types.ClonePacketReceiptCounters(h.PacketReceiptCounters),
+		HunterID:              h.HunterId,
+		Hostname:              h.Hostname,
+		RemoteAddr:            h.RemoteAddr,
+		Status:                hunterStatusToString(h.Status),
+		ConnectedDuration:     h.ConnectedDurationSec,
+		Interfaces:            h.Interfaces,
 	}
 
 	if h.SourceStatsReported != nil {
@@ -270,6 +275,7 @@ func hunterToJSON(h *management.ConnectedHunter) *HunterJSON {
 
 func processorNodeToJSON(node *management.ProcessorNode) *TopologyNodeJSON {
 	result := &TopologyNodeJSON{
+		PacketWorkCounters: types.ClonePacketWorkCounters(node.PacketWorkCounters),
 		PacketBatchReports: types.ClonePacketBatchReports(node.PacketBatchReports),
 		ProcessorID:        node.ProcessorId,
 		Address:            node.Address,

@@ -230,7 +230,7 @@ func (p *Processor) processBatchCheckedWithCalls(batch *source.PacketBatch, capt
 	// Processing can run long after receipt, including local durable replay and
 	// batches queued under a replaced registration. Only transport ingress may
 	// update the exact current peer's contact time and accepted-product count.
-	p.packetsReceived.Add(packetCount)
+	p.recordProcessedPacketProducts(packetCount)
 	p.observeSDPDiagnostics(batch)
 	p.processMediaControl(batch)
 

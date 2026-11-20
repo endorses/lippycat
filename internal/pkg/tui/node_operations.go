@@ -101,6 +101,7 @@ func (m *Model) getProcessorInfoList() []components.ProcessorInfo {
 		latency := m.connectionMgr.EstimateOperationLatency(addr)
 
 		procInfos = append(procInfos, components.ProcessorInfo{
+			PacketWorkCounters: types.ClonePacketWorkCounters(proc.PacketWorkCounters),
 			PacketBatchReports: types.ClonePacketBatchReports(proc.PacketBatchReports),
 			Address:            addr,
 			ProcessorID:        proc.ProcessorID,

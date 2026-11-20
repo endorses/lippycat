@@ -19,6 +19,7 @@ func CloneDetectorTelemetry(value *management.DetectorTelemetry) *management.Det
 func CloneHunterTelemetrySnapshots(hunters []HunterInfo) []HunterInfo {
 	result := append([]HunterInfo(nil), hunters...)
 	for i := range result {
+		result[i].PacketReceiptCounters = ClonePacketReceiptCounters(result[i].PacketReceiptCounters)
 		result[i].CountersSaturated = CloneOptionalBool(result[i].CountersSaturated)
 		result[i].RawPackets = CloneRawPacketStatus(result[i].RawPackets)
 		result[i].EventLossStatus = CloneEventLossStatus(result[i].EventLossStatus)

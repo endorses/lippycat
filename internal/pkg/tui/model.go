@@ -898,6 +898,8 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handleLocalCallPacketResultMsg(msg)
 	case backgroundProcessorStoppedMsg:
 		return m, nil
+	case PacketWorkCountersMsg:
+		return m.handlePacketWorkCountersMsg(msg)
 	case PacketBatchReportsMsg:
 		return m.handlePacketBatchReportsMsg(msg)
 	case MediaAdmissionStatusMsg:

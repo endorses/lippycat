@@ -496,24 +496,25 @@ func (p PacketDisplay) RecordType() string {
 // HunterInfo represents a hunter node's status information.
 // This type is shared between processor, remote capture client, and TUI.
 type HunterInfo struct {
-	Fragments          *management.FragmentTelemetry        // nil: unavailable; capture epoch is independent from counter lifetime.
-	EventLossStatus    *management.EventLossStatus          // nil: unavailable, not an observed empty loss snapshot.
-	RawPackets         *management.RawPacketStatus          // nil: unavailable, not an empty reliable queue.
-	ProcessorSelection *management.ProcessorSelectionStatus // nil: source has not supplied connection details.
-	Detector           *management.DetectorTelemetry        // nil: unavailable or older peer, not reported zero.
-	MediaAdmission     *management.MediaAdmissionStatus
-	ID                 string
-	Hostname           string
-	RemoteAddr         string
-	Status             management.HunterStatus
-	ConnectedAt        int64
-	LastHeartbeat      int64
-	PacketsCaptured    uint64
-	PacketsMatched     uint64
-	PacketsForwarded   uint64
-	PacketsDropped     uint64
-	CounterEpoch       string // Empty: source counter lifetime unknown.
-	CountersSaturated  *bool  // Nil: unknown; true: scoped cumulative counters are lower bounds.
+	PacketReceiptCounters *management.PacketReceiptCounters
+	Fragments             *management.FragmentTelemetry        // nil: unavailable; capture epoch is independent from counter lifetime.
+	EventLossStatus       *management.EventLossStatus          // nil: unavailable, not an observed empty loss snapshot.
+	RawPackets            *management.RawPacketStatus          // nil: unavailable, not an empty reliable queue.
+	ProcessorSelection    *management.ProcessorSelectionStatus // nil: source has not supplied connection details.
+	Detector              *management.DetectorTelemetry        // nil: unavailable or older peer, not reported zero.
+	MediaAdmission        *management.MediaAdmissionStatus
+	ID                    string
+	Hostname              string
+	RemoteAddr            string
+	Status                management.HunterStatus
+	ConnectedAt           int64
+	LastHeartbeat         int64
+	PacketsCaptured       uint64
+	PacketsMatched        uint64
+	PacketsForwarded      uint64
+	PacketsDropped        uint64
+	CounterEpoch          string // Empty: source counter lifetime unknown.
+	CountersSaturated     *bool  // Nil: unknown; true: scoped cumulative counters are lower bounds.
 	// Stage losses retain their reported units; they are not additive packet counts.
 	CaptureLosses                                    uint64
 	AnalysisLosses                                   uint64

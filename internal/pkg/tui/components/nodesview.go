@@ -36,6 +36,7 @@ const (
 
 // ProcessorInfo represents a processor node
 type ProcessorInfo struct {
+	PacketWorkCounters *management.PacketWorkCounters
 	PacketBatchReports *management.PacketBatchReportSet
 	Address            string
 	ProcessorID        string                     // ID of the processor
@@ -400,6 +401,7 @@ func (n *NodesView) SetProcessors(processors []ProcessorInfo) {
 	// Own slices so sorting or subsequent producer mutations cannot change our snapshot.
 	processors = append([]ProcessorInfo(nil), processors...)
 	for i := range processors {
+		processors[i].PacketWorkCounters = types.ClonePacketWorkCounters(processors[i].PacketWorkCounters)
 		processors[i].PacketBatchReports = types.ClonePacketBatchReports(processors[i].PacketBatchReports)
 		processors[i].Hunters = types.CloneHunterTelemetrySnapshots(processors[i].Hunters)
 		for j := range processors[i].Hunters {
@@ -954,6 +956,7 @@ func convertProcessorInfos(procs []ProcessorInfo) []nodesview.ProcessorInfo {
 	result := make([]nodesview.ProcessorInfo, len(procs))
 	for i, proc := range procs {
 		result[i] = nodesview.ProcessorInfo{
+			PacketWorkCounters: types.ClonePacketWorkCounters(proc.PacketWorkCounters),
 			PacketBatchReports: types.ClonePacketBatchReports(proc.PacketBatchReports),
 			Address:            proc.Address,
 			ProcessorID:        proc.ProcessorID,
@@ -1230,6 +1233,7 @@ func (n *NodesView) renderContent() string {
 
 	content := b.String()
 	content += n.renderPacketBatchReports()
+	content += n.renderProcessorCounters()
 	content += n.renderSelectionRevalidation()
 	if detail := n.renderMediaAdmission(); detail != "" {
 		content += "\n" + detail

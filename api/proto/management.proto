@@ -893,6 +893,42 @@ message ConnectedHunter {
     // the report to a transport generation. Processor-owned fields may still
     // be present in stats when false.
     optional bool source_stats_reported = 11;
+    // Processor-owned accepted packet products for this exact direct packet
+    // registration. Independent of source statistics and processing work.
+    // Absent for event-mode, native virtual hunters or older processors.
+    PacketReceiptCounters packet_receipt_counters = 12;
+}
+
+// Version 1 with a nonempty epoch qualifies measured zero and false. The epoch
+// is a nonsecret local observation lifetime, not a heartbeat/authentication token.
+// Re-registration replaces it; polling and source heartbeats do not renew it.
+message PacketReceiptCounters {
+    uint32 version = 1;
+    string counter_epoch = 2;
+    // Accepted direct packet products; reliable duplicates/loss controls add
+    // zero. Refused or stale ingress and local replay add none. This is not a
+    // globally unique captured/delivered population.
+    uint64 accepted_packet_products = 3;
+    // Sticky true after overflow: the saturated count is a lower bound.
+    bool counters_saturated = 4;
+}
+
+// Processor-owned alternative observations of existing legacy totals, not
+// additional counters to sum. Version 1 plus a nonempty epoch qualifies all
+// values, including exact zero/false. Missing/unsupported metadata is unavailable.
+message PacketWorkCounters {
+    uint32 version = 1;
+    // One processor construction, stable across upstream route/stream changes.
+    string counter_epoch = 2;
+    // Actual processing observations, including native tap and local durable
+    // replay. Mirrors total_packets_received; never refreshes source contact.
+    uint64 processed_packet_products = 3;
+    // Whole-message upstream Send successes, including repeated work. Mirrors
+    // total_packets_forwarded; not a custody receipt or unique delivery count.
+    uint64 upstream_handed_off_packet_products = 4;
+    // Independent sticky overflow markers; exact MaxUint64 is not overflow.
+    bool processed_saturated = 5;
+    bool upstream_handed_off_saturated = 6;
 }
 
 // ProcessorStats for processor node
@@ -909,7 +945,8 @@ message ProcessorStats {
     // Error hunters
     uint32 error_hunters = 4;
 
-    // Total packets received from all hunters
+    // Packet-product processing observations, including native/local replay.
+    // Not original captures or exact-registration accepted ingress products.
     uint64 total_packets_received = 5;
 
     // Total packets forwarded upstream
@@ -960,6 +997,8 @@ message ProcessorStats {
     // Receiver-owned last batch observations, never merged into heartbeat stats.
     // Absent means unsupported; version 1 with no reports means known empty.
     PacketBatchReportSet packet_batch_reports = 28;
+    // Same observations as fields 5/6, with their own lifetime/overflow metadata.
+    PacketWorkCounters packet_work_counters = 29;
 }
 
 // Alternative cumulative source snapshots, not per-batch increments. Receipt
@@ -1501,6 +1540,8 @@ message ProcessorNode {
     repeated string capture_interfaces = 11;
     // Reports belong to this receiving node; do not merge child or hunter stats.
     PacketBatchReportSet packet_batch_reports = 12;
+    // This node's processing/handoff observations; never aggregate descendants.
+    PacketWorkCounters packet_work_counters = 13;
 }
 
 // TopologySubscribeRequest to subscribe to topology updates

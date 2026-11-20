@@ -310,6 +310,7 @@ func (c *Client) convertToHunterInfo(h *management.ConnectedHunter) types.Hunter
 	}
 
 	return types.HunterInfo{
+		PacketReceiptCounters:     types.ClonePacketReceiptCounters(h.PacketReceiptCounters),
 		RawPackets:                types.CloneRawPacketStatus(stats.RawPackets),
 		EventLossStatus:           types.CloneEventLossStatus(stats.EventLossStatus),
 		ID:                        h.HunterId,

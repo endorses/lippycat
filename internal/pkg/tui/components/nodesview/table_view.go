@@ -16,6 +16,7 @@ import (
 
 // ProcessorInfo represents a processor node (local definition to avoid import cycles)
 type ProcessorInfo struct {
+	PacketWorkCounters *management.PacketWorkCounters
 	PacketBatchReports *management.PacketBatchReportSet
 	Address            string
 	ProcessorID        string

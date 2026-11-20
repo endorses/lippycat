@@ -2923,3 +2923,97 @@ cumulative-counter row open: actual processor processing, upstream handoff and
 registration-owned receipt counters still use wrapping increments. Their units
 need independent lifetime/overflow metadata; source saturation must not be reused
 for them. No additional tests or implementation are claimed by that audit.
+
+<a id="hc-22-processor-packet-counts"></a>
+
+## Processor-owned packet work and accepted ingress counts
+
+Three processor-owned packet-product counters now saturate instead of wrapping:
+actual processing observations, successful whole-message upstream handoffs and
+accepted products for each exact current direct packet registration. They retain
+their different existing meanings. Processing includes native tap and local
+retained replay; successful Send is not unique delivery or custody acceptance.
+A reliable duplicate/loss control contributes zero accepted products while still
+proving contact. Refused/stale/canceled ingress and local replay cannot update a
+current registration's count or contact.
+
+`ProcessorStats.packet_work_counters` (29) and
+`ProcessorNode.packet_work_counters` (13) expose versioned `PacketWorkCounters`.
+One processor-construction epoch survives upstream stream/manager replacement.
+Per-counter sticky overflow markers qualify processing and successful handoff
+independently. The owner barrier produces one detached observation of counts and
+markers; legacy totals mirror those exact values. Compatibility-only minimal
+owners still saturate without inventing qualified metadata.
+
+`ConnectedHunter.packet_receipt_counters` (12) exposes versioned
+`PacketReceiptCounters`. The existing registration lock protects accepted count,
+sticky overflow marker and an independent nonsecret lifetime epoch. Replacement
+creates a new epoch/count; source heartbeats cannot replace this metadata.
+Detached reads create no epoch or count. Event-mode registrations and native
+virtual hunters have no network receipt owner. Source statistics availability,
+epochs and saturation remain independent.
+
+Version 1 and a nonempty epoch qualify measured zero and false. Missing, empty
+or future-version metadata remains unavailable for interpretation. Exact
+`MaxUint64` is exact until positive overflow, after which saturation is sticky,
+including zero-product contact. Status/topology, child-connected events, CLI
+JSON, optional remote status callbacks, connection storage and all TUI topology
+projections preserve detached snapshots. Nodes and Statistics show receiver work
+and per-source registration receipts without adding them to source/fleet totals,
+loss ratios, health or flow control. Actual zero-local work-only and receipt-only
+views and narrow scrollable Nodes panes are covered.
+
+A dynamic management descriptor omitting the three additive fields represents
+older status/topology readers. Absent, zero, exact maximum, overflow, unknown
+version and empty-epoch observations preserve exact deterministic bytes through
+old-reader forwarding, including nested child topology and independent source
+statistics. No data payload, retained storage, signature, authorization, expiry,
+configured resource limit, dependency or performance gate changes. Analysis
+revision remains `network-observations-v13`.
+
+Implementation: [work owner/barrier](../../internal/pkg/processor/packet_work_counters.go),
+[actual processing](../../internal/pkg/processor/processor_packet_pipeline.go),
+[successful upstream sends](../../internal/pkg/processor/upstream/manager.go),
+[coherent legacy mirrors](../../internal/pkg/processor/stats/collector.go),
+[registration owner](../../internal/pkg/processor/hunter/manager.go),
+[server projections](../../internal/pkg/processor/processor_grpc_handlers.go),
+[shared qualification](../../internal/pkg/processorcount/snapshot.go),
+[remote callback](../../internal/pkg/remotecapture/processor_counters.go), and
+[shared rendering](../../internal/pkg/tui/components/processor_counters.go).
+
+Regressions: [work lifetime, actual processing/native tap and barriers](../../internal/pkg/processor/packet_work_counters_test.go),
+[whole-message Send and replacement](../../internal/pkg/processor/upstream/packet_work_test.go),
+[receipt ownership and saturation](../../internal/pkg/processor/hunter/receipt_counter_saturation_test.go),
+[actual mTLS ingress, duplicate/loss controls and custody replay](../../internal/pkg/processor/packet_receipt_counters_integration_test.go),
+[legacy management compatibility](../../internal/pkg/processorcount/compatibility_test.go),
+[remote conversion](../../internal/pkg/remotecapture/processor_counters_test.go),
+[JSON](../../internal/pkg/statusclient/processor_counters_test.go),
+[TUI status/topology ownership](../../internal/pkg/tui/processor_counters_test.go), and
+[actual views, availability and nonadditive ratios](../../internal/pkg/tui/components/processor_counters_test.go).
+
+The broad cumulative-counter row remains open. Read-only follow-up identified
+wrapping upstream route-drop counts, event-router loss observations and private
+virtual-interface injection errors. Their own units/lifetimes require separate
+qualification; the new work/receipt markers do not cover them. This audit adds no
+claim of newly executed tests or completion of those counter families.
+
+Focused work/receipt and consumer regressions pass three LI race repetitions,
+with receipt/consumer and old-reader compatibility tests also passing three
+ordinary race repetitions. Real mTLS ingress covers direct acceptance, reliable
+duplicates and loss controls, exact maximum/overflow, replacement and actual
+custody replay without successor receipt mutation. Native finite capture and
+actual upstream Send boundaries preserve distinct processing/handoff meaning.
+
+Full affected LI races pass processor (167.711s), processor counter compatibility
+(1.040s), remote capture (2.930s), status client (1.248s), TUI (137.977s),
+components (102.370s), and all affected processor/TUI subpackages. Supported
+non-CUDA build partitions, vet and LI implementation exclusion pass. Management
+Go generation reproduces exactly with the established toolchain. Manual checks
+and all English, German and Catalan editions pass with all 6,653 current messages
+translated; the existing gettext/mdBook version warning remains nonfatal.
+Production and test source is unchanged during final qualification.
+
+The final serialized `make test` passes all-tag unit and integration tests
+(integration 127.215s) and every dedicated LI package. This scoped item is
+complete: the plan now contains 311 checked and 97 unchecked items. The broader
+cumulative-counter item remains open.

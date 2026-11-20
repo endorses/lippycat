@@ -1325,12 +1325,42 @@ observations; no sum, rate, health or flow-control inference is introduced.
 Older protobuf peers retain the additive scalar as unknown bytes, preserving
 signed batch digests and custody without a new storage or negotiation version.
 
+Processor packet-count compatibility: `ProcessorStats.packet_work_counters`
+(field 29) and `ProcessorNode.packet_work_counters` (field 13) contain
+`PacketWorkCounters` version 1. A nonempty processor-construction epoch
+qualifies processing and successful whole-message upstream handoff counts,
+including zero, with separate sticky overflow markers. These are the same
+observations as legacy processor totals, not additional populations. Processing
+includes native and locally replayed work; successful sending is not a custody
+receipt or unique delivery. The counter owner survives upstream stream/manager
+replacement. Counts, overflow markers and legacy mirrors share one snapshot
+barrier; status reads never create an epoch.
+
+`ConnectedHunter.packet_receipt_counters` (field 12) contains
+`PacketReceiptCounters` version 1 for the exact current direct packet-mode
+registration. Its independent epoch and sticky lower-bound marker qualify
+accepted packet products without borrowing source counter metadata. Reliable
+duplicates/loss controls add zero while proving contact; refused, stale and
+canceled ingress and local replay add none. Registration replacement retires its
+lifetime. Event registrations and native virtual hunters have no network receipt
+owner. Qualified observations are detached under the existing registration lock.
+
+Exact `MaxUint64` remains exact; only a positive overflow saturates and marks a
+lower bound. Missing metadata, an empty epoch or unknown versions stay
+unavailable; version 1 qualifies measured zero/false. Status/topology, CLI JSON,
+remote Nodes/Statistics and optional callbacks preserve these domains separately
+from source reports. Epochs are diagnostic scope, never authentication tokens or
+capture authority. No fleet sums, loss rates, health or flow-control decisions
+are added. Broader route-drop, event-router loss and private error-counter
+saturation remains separate unfinished work.
+
 - [x] Increment original captured records at initial hunter ownership before queue admission; synthetic reconstruction, event production and retries are not new captures.
 - [x] Publish qualified per-capture IPv4/IPv6 fragment snapshots through actual hunter heartbeat and native tap status, processor storage/status/topology, CLI JSON and remote Statistics/Nodes; preserve availability, epochs, primary reasons and rejection-only saturation without adding packet loss.
 - [x] Tie packet receipt counts and receiver contact to the exact admitted network registration; keep delayed processing, local custody replay and relayed origins from refreshing a current hunter or replacement.
 - [x] Publish receiver-owned last received packet-batch reports through status/topology, CLI JSON and remote Nodes/Statistics, preserving source epochs, optional availability, replay/duplicate qualification and current ingress ownership without merging heartbeat counters.
 - [x] Classify terminal queued selection-revalidation refusals as a cumulative packet-product subset of legacy drops in hunter and native tap; preserve once-only accounting, source epochs, optional availability, saturation and independent heartbeat/received-batch diagnostics.
 - [ ] Separate selected products, intentional policy rejection, successful best-effort handoff, unique committed custody, exact final packet loss and event losses by stage/reason.
+- [x] Saturate processor packet-processing, successful upstream packet-handoff and exact-registration accepted-product counters; publish detached lifetime/overflow metadata through status/topology, JSON and remote diagnostics without merging source counters or changing receipt, replay, health or flow-control behavior.
 - [ ] Preserve cumulative capture/process counters through route and buffer replacement; reconstruct durable gauges independently after restart. Saturate counters with sticky markers rather than wrap.
 - [ ] Replace the generic-drop alias to batch-channel loss with actual stage counters and account shutdown/retirement/revocation separately. Successful SIP demotion remains nonloss.
 - [ ] Publish actual slot occupancy/capacity and unique owned bytes from reservation owners. Distinguish absent queues and unavailable/zero-capacity samples in local diagnostics and compatible legacy fields.
@@ -14396,3 +14426,53 @@ cumulative-counter row open: actual processor processing, upstream handoff and
 registration-owned receipt counters still use wrapping increments. Their units
 need independent lifetime/overflow metadata; source saturation must not be reused
 for them. No additional tests or implementation are claimed by that audit.
+
+## Execution update — Processor packet work and accepted ingress counts
+
+Processor packet-processing and successful whole-message upstream handoff counts
+now share one processor-construction epoch with independent sticky overflow
+markers. The owner persists across upstream stream/manager replacement. Legacy
+totals and versioned metadata come from one coherent snapshot. Native and local
+retained replay remain processing work; sending remains an observed handoff,
+without implying custody or unique delivery.
+
+Exact current packet registrations independently own accepted-product counts and
+nonsecret epochs under their existing lock. Counts saturate on positive overflow,
+while exact maximum and zero contact remain distinct. Reliable duplicates and
+loss controls add zero; refused, stale or canceled ingress adds nothing. Source
+heartbeats, event registrations, native virtual hunters and local replay cannot
+create or renew these network receipt counts. Replacement retires the epoch and
+resets the counter without changing source statistics.
+
+The [processor packet-count follow-up](../research/hunter-completeness-coverage.md#hc-22-processor-packet-counts)
+links actual ingress, processing, native tap, upstream Send, concurrency,
+replacement, old-reader compatibility and consumer regressions. Status/topology,
+JSON and remote Nodes/Statistics preserve qualified zero versus unavailable,
+separate epochs and lower bounds, detached copies and future-version messages.
+These observations do not enter source totals, rates, health or flow control.
+
+No data payload, signature, retained storage, authorization, expiry, configured
+resource limit, dependency or performance gate changes. Analysis revision stays
+`network-observations-v13`. The broader cumulative-counter row stays open for
+route-drop, event-router loss and other separately scoped error diagnostics.
+
+Focused work/receipt and consumer regressions pass three LI race repetitions,
+with receipt/consumer and old-reader compatibility tests also passing three
+ordinary race repetitions. Real mTLS ingress covers direct acceptance, reliable
+duplicates and loss controls, exact maximum/overflow, replacement and actual
+custody replay without successor receipt mutation. Native finite capture and
+actual upstream Send boundaries preserve distinct processing/handoff meaning.
+
+Full affected LI races pass processor (167.711s), processor counter compatibility
+(1.040s), remote capture (2.930s), status client (1.248s), TUI (137.977s),
+components (102.370s), and all affected processor/TUI subpackages. Supported
+non-CUDA build partitions, vet and LI implementation exclusion pass. Management
+Go generation reproduces exactly with the established toolchain. Manual checks
+and all English, German and Catalan editions pass with all 6,653 current messages
+translated; the existing gettext/mdBook version warning remains nonfatal.
+Production and test source is unchanged during final qualification.
+
+The final serialized `make test` passes all-tag unit and integration tests
+(integration 127.215s) and every dedicated LI package. This scoped item is
+complete: the plan now contains 311 checked and 97 unchecked items. The broader
+cumulative-counter item remains open.

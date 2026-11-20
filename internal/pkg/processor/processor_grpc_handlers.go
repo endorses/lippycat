@@ -59,6 +59,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/processor/proxy"
 	"github.com/endorses/lippycat/internal/pkg/processor/source"
 	"github.com/endorses/lippycat/internal/pkg/processor/upstream"
+	"github.com/endorses/lippycat/internal/pkg/processorcount"
 	"github.com/endorses/lippycat/internal/pkg/tlsutil"
 	"github.com/endorses/lippycat/internal/pkg/types"
 	"google.golang.org/grpc/codes"
@@ -639,13 +640,14 @@ func (p *Processor) GetHunterStatus(ctx context.Context, req *management.StatusR
 		durationSec := uint64(durationNs / 1e9) // #nosec G115
 
 		connectedHunters = append(connectedHunters, &management.ConnectedHunter{
-			HunterId:             h.ID,
-			SourceStatsReported:  proto.Bool(h.StatsReported),
-			Hostname:             h.Hostname,
-			RemoteAddr:           h.RemoteAddr,
-			Status:               h.Status,
-			ConnectedDurationSec: durationSec,
-			LastHeartbeatNs:      h.LastHeartbeat,
+			PacketReceiptCounters: processorcount.CloneReceipt(h.PacketReceiptCounters),
+			HunterId:              h.ID,
+			SourceStatsReported:   proto.Bool(h.StatsReported),
+			Hostname:              h.Hostname,
+			RemoteAddr:            h.RemoteAddr,
+			Status:                h.Status,
+			ConnectedDurationSec:  durationSec,
+			LastHeartbeatNs:       h.LastHeartbeat,
 			Stats: &management.HunterStats{
 				MediaRules:                        p.remoteMediaRuleStatus(h.ID),
 				LearnedRules:                      p.remoteLearnedRuleStatus(h.ID),
@@ -883,14 +885,21 @@ func (p *Processor) RegisterProcessor(ctx context.Context, req *management.Proce
 	// This is done after registration so we have a client connection to the downstream
 	var hunters []*management.ConnectedHunter
 	var childBatchReports *management.PacketBatchReportSet
+	var childWorkCounters *management.PacketWorkCounters
 	if downstream := p.downstreamManager.Get(req.ProcessorId); downstream != nil {
 		if client := downstream.GetClient(); client != nil {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			resp, err := client.GetTopology(ctx, &management.TopologyRequest{})
 			cancel()
 			if err == nil && resp.Processor != nil {
-				hunters = resp.Processor.Hunters
+				hunters = make([]*management.ConnectedHunter, len(resp.Processor.Hunters))
+				for i, hunter := range resp.Processor.Hunters {
+					if hunter != nil {
+						hunters[i] = proto.Clone(hunter).(*management.ConnectedHunter)
+					}
+				}
 				childBatchReports = batchreport.CloneSet(resp.Processor.PacketBatchReports)
+				childWorkCounters = processorcount.CloneWork(resp.Processor.PacketWorkCounters)
 				logger.Debug("Retrieved hunters from downstream processor",
 					"processor_id", req.ProcessorId,
 					"hunter_count", len(hunters))
@@ -918,6 +927,7 @@ func (p *Processor) RegisterProcessor(ctx context.Context, req *management.Proce
 					Reachable:          true,
 					Hunters:            hunters,
 					PacketBatchReports: childBatchReports,
+					PacketWorkCounters: childWorkCounters,
 				},
 			},
 		},
@@ -947,13 +957,14 @@ func (p *Processor) GetTopology(ctx context.Context, req *management.TopologyReq
 		durationSec := uint64(durationNs / 1e9) // #nosec G115
 
 		connectedHunters = append(connectedHunters, &management.ConnectedHunter{
-			HunterId:             h.ID,
-			SourceStatsReported:  proto.Bool(h.StatsReported),
-			Hostname:             h.Hostname,
-			RemoteAddr:           h.RemoteAddr,
-			Status:               h.Status,
-			ConnectedDurationSec: durationSec,
-			LastHeartbeatNs:      h.LastHeartbeat,
+			PacketReceiptCounters: processorcount.CloneReceipt(h.PacketReceiptCounters),
+			HunterId:              h.ID,
+			SourceStatsReported:   proto.Bool(h.StatsReported),
+			Hostname:              h.Hostname,
+			RemoteAddr:            h.RemoteAddr,
+			Status:                h.Status,
+			ConnectedDurationSec:  durationSec,
+			LastHeartbeatNs:       h.LastHeartbeat,
 			Stats: &management.HunterStats{
 				MediaRules:                        p.remoteMediaRuleStatus(h.ID),
 				LearnedRules:                      p.remoteLearnedRuleStatus(h.ID),
@@ -1044,6 +1055,7 @@ func (p *Processor) GetTopology(ctx context.Context, req *management.TopologyReq
 	}
 
 	node.PacketBatchReports = p.packetBatchReports()
+	node.PacketWorkCounters = p.packetWorkSnapshot()
 	return &management.TopologyResponse{
 		Processor: node,
 	}, nil

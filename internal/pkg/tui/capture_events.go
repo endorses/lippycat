@@ -871,18 +871,19 @@ func (m *Model) addHunterFromTopologyUpdate(processorAddr string, hunter *manage
 
 	// Convert to components.HunterInfo
 	hunterInfo := components.HunterInfo{
-		ID:                  hunter.HunterId,
-		Hostname:            hunter.Hostname,
-		RemoteAddr:          hunter.RemoteAddr,
-		Status:              hunter.Status,
-		ConnectedAt:         time.Now().UnixNano() - int64(hunter.ConnectedDurationSec*1e9),
-		LastHeartbeat:       hunter.LastHeartbeatNs,
-		Interfaces:          hunter.Interfaces,
-		ProcessorAddr:       processorAddr,
-		Capabilities:        hunter.Capabilities,
-		StatsUnavailable:    hunter.Stats == nil,
-		SourceStatsReported: cloneSourceStatsReported(hunter.SourceStatsReported),
-		CPUPercent:          -1,
+		PacketReceiptCounters: types.ClonePacketReceiptCounters(hunter.PacketReceiptCounters),
+		ID:                    hunter.HunterId,
+		Hostname:              hunter.Hostname,
+		RemoteAddr:            hunter.RemoteAddr,
+		Status:                hunter.Status,
+		ConnectedAt:           time.Now().UnixNano() - int64(hunter.ConnectedDurationSec*1e9),
+		LastHeartbeat:         hunter.LastHeartbeatNs,
+		Interfaces:            hunter.Interfaces,
+		ProcessorAddr:         processorAddr,
+		Capabilities:          hunter.Capabilities,
+		StatsUnavailable:      hunter.Stats == nil,
+		SourceStatsReported:   cloneSourceStatsReported(hunter.SourceStatsReported),
+		CPUPercent:            -1,
 	}
 
 	// Stats may be nil if hunter disconnected abruptly
@@ -1017,6 +1018,7 @@ func (m *Model) addProcessorFromTopologyUpdate(processor *management.ProcessorNo
 		m.connectionMgr.InvalidateRootProcessorCache("")
 	}
 
+	m.connectionMgr.Processors[nodeAddr].PacketWorkCounters = types.ClonePacketWorkCounters(processor.PacketWorkCounters)
 	m.connectionMgr.Processors[nodeAddr].PacketBatchReports = types.ClonePacketBatchReports(processor.PacketBatchReports)
 
 	// Convert and store hunters for this processor (e.g., TAP virtual hunters)
@@ -1028,18 +1030,19 @@ func (m *Model) addProcessorFromTopologyUpdate(processor *management.ProcessorNo
 			}
 			m.uiState.NodesView.NodeBaseline(nodeAddr, h.HunterId, h.HunterId)
 			hunterInfo := components.HunterInfo{
-				ID:                  h.HunterId,
-				Hostname:            h.Hostname,
-				RemoteAddr:          h.RemoteAddr,
-				Status:              h.Status,
-				ConnectedAt:         time.Now().UnixNano() - int64(h.ConnectedDurationSec*1e9),
-				LastHeartbeat:       h.LastHeartbeatNs,
-				Interfaces:          h.Interfaces,
-				ProcessorAddr:       nodeAddr,
-				Capabilities:        h.Capabilities,
-				StatsUnavailable:    h.Stats == nil,
-				SourceStatsReported: cloneSourceStatsReported(h.SourceStatsReported),
-				CPUPercent:          -1,
+				PacketReceiptCounters: types.ClonePacketReceiptCounters(h.PacketReceiptCounters),
+				ID:                    h.HunterId,
+				Hostname:              h.Hostname,
+				RemoteAddr:            h.RemoteAddr,
+				Status:                h.Status,
+				ConnectedAt:           time.Now().UnixNano() - int64(h.ConnectedDurationSec*1e9),
+				LastHeartbeat:         h.LastHeartbeatNs,
+				Interfaces:            h.Interfaces,
+				ProcessorAddr:         nodeAddr,
+				Capabilities:          h.Capabilities,
+				StatsUnavailable:      h.Stats == nil,
+				SourceStatsReported:   cloneSourceStatsReported(h.SourceStatsReported),
+				CPUPercent:            -1,
 			}
 			if h.Stats != nil {
 				hunterInfo.Fragments = types.CloneFragmentTelemetry(h.Stats.Fragments)
@@ -1174,6 +1177,7 @@ func (m Model) processTopologyNode(node *management.ProcessorNode, address strin
 		}
 	}
 
+	m.connectionMgr.Processors[nodeAddr].PacketWorkCounters = types.ClonePacketWorkCounters(node.PacketWorkCounters)
 	m.connectionMgr.Processors[nodeAddr].PacketBatchReports = types.ClonePacketBatchReports(node.PacketBatchReports)
 
 	// Convert and store hunters for this processor
@@ -1184,18 +1188,19 @@ func (m Model) processTopologyNode(node *management.ProcessorNode, address strin
 		}
 		m.uiState.NodesView.NodeBaseline(nodeAddr, h.HunterId, h.HunterId)
 		hunterInfo := components.HunterInfo{
-			ID:                  h.HunterId,
-			Hostname:            h.Hostname,
-			RemoteAddr:          h.RemoteAddr,
-			Status:              h.Status,
-			ConnectedAt:         time.Now().UnixNano() - int64(h.ConnectedDurationSec*1e9),
-			LastHeartbeat:       h.LastHeartbeatNs,
-			Interfaces:          h.Interfaces,
-			ProcessorAddr:       nodeAddr,
-			Capabilities:        h.Capabilities,
-			StatsUnavailable:    h.Stats == nil,
-			SourceStatsReported: cloneSourceStatsReported(h.SourceStatsReported),
-			CPUPercent:          -1,
+			PacketReceiptCounters: types.ClonePacketReceiptCounters(h.PacketReceiptCounters),
+			ID:                    h.HunterId,
+			Hostname:              h.Hostname,
+			RemoteAddr:            h.RemoteAddr,
+			Status:                h.Status,
+			ConnectedAt:           time.Now().UnixNano() - int64(h.ConnectedDurationSec*1e9),
+			LastHeartbeat:         h.LastHeartbeatNs,
+			Interfaces:            h.Interfaces,
+			ProcessorAddr:         nodeAddr,
+			Capabilities:          h.Capabilities,
+			StatsUnavailable:      h.Stats == nil,
+			SourceStatsReported:   cloneSourceStatsReported(h.SourceStatsReported),
+			CPUPercent:            -1,
 		}
 		// Stats may be nil if hunter disconnected abruptly
 		if h.Stats != nil {

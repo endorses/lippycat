@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/api/gen/management"
+	"github.com/endorses/lippycat/internal/pkg/processorcount"
 )
 
 // Stats contains processor statistics
@@ -16,6 +17,7 @@ type Stats struct {
 	TotalPacketsReceived  uint64
 	TotalPacketsForwarded uint64
 	TotalFilters          uint32
+	PacketWorkCounters    *management.PacketWorkCounters
 }
 
 // cachedStats holds incrementally updated statistics
@@ -26,6 +28,7 @@ type cachedStats struct {
 
 // Collector collects and caches processor statistics
 type Collector struct {
+	packetWorkProvider atomic.Value  // func() *management.PacketWorkCounters
 	lossReportProvider atomic.Value  // func() *management.EventLossReportStatus
 	noticeProvider     atomic.Value  // func() *management.DNSNoticeStats
 	learnedProvider    atomic.Value  // func() *management.LearnedRuleStatus
@@ -82,7 +85,8 @@ func (c *Collector) UpdateHealthStats(total, healthy, warning, errCount, totalFi
 	c.updates.Add(1)
 }
 
-// Get returns current statistics (lock-free read)
+// Get returns a detached observation. Qualified work counts and their legacy
+// mirrors come from the same provider snapshot, including saturation metadata.
 func (c *Collector) Get() Stats {
 	// Lock-free read from cache (hunter health stats)
 	cached := c.cache.Load().(*cachedStats)
@@ -94,6 +98,15 @@ func (c *Collector) Get() Stats {
 	}
 	if c.packetsForwarded != nil {
 		stats.TotalPacketsForwarded = c.packetsForwarded.Load()
+	}
+	if provider := c.packetWorkProvider.Load(); provider != nil {
+		if get := provider.(func() *management.PacketWorkCounters); get != nil {
+			stats.PacketWorkCounters = processorcount.CloneWork(get())
+			if processorcount.ValidWork(stats.PacketWorkCounters) {
+				stats.TotalPacketsReceived = stats.PacketWorkCounters.ProcessedPacketProducts
+				stats.TotalPacketsForwarded = stats.PacketWorkCounters.UpstreamHandedOffPacketProducts
+			}
+		}
 	}
 
 	return stats
@@ -137,6 +150,7 @@ func (c *Collector) GetProto() *management.ProcessorStats {
 	}
 
 	return &management.ProcessorStats{
+		PacketWorkCounters:    stats.PacketWorkCounters,
 		EventLossReports:      lossReports,
 		DnsNotices:            notices,
 		MediaRules:            media,
@@ -154,6 +168,12 @@ func (c *Collector) GetProto() *management.ProcessorStats {
 		ProcessorId:           c.processorID,
 		UpstreamProcessor:     c.upstreamProcessor,
 	}
+}
+
+// SetPacketWorkProvider installs the processor-lifetime work owner. A nil
+// provider leaves legacy atomic counters available without inventing metadata.
+func (c *Collector) SetPacketWorkProvider(provider func() *management.PacketWorkCounters) {
+	c.packetWorkProvider.Store(provider)
 }
 
 func (c *Collector) SetMediaRuleProvider(provider func() *management.MediaRuleStatus) {

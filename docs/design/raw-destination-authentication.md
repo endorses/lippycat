@@ -1,6 +1,6 @@
 # Fresh authentication for reliable raw destinations
 
-Status: additive authentication RPC and signing foundation implemented. Hunter destination controls are not yet connected to this RPC; no raw re-enable flag is exposed. Existing packet opens, custody receipts and their signing inputs are unchanged.
+Status: additive authentication RPC, signing, connection ownership hooks and blocked-custody retention are implemented. Hunter destination controls are not yet connected to the RPC; no raw re-enable flag is exposed. Existing packet opens, custody receipts and their signing inputs are unchanged.
 
 ## Existing trust and the replay boundary
 
@@ -92,10 +92,41 @@ authentication failures stay unsigned errors. Both denial decisions are signed
 and verified by the cryptographic contract for a future issuer that can establish
 the authenticated origin independently; the receiver must not invent that proof.
 
-Hunter startup intent, generation/pass/stream-fenced access publication,
-production quiescence and independent disconnected retention remain to be wired.
-In particular, callers must not use the new RPC result to bypass the current
-spool access state or treat legacy readiness as a fresh grant.
+The optional connection access hook captures an attempt before the readiness
+probe and authenticates it after readiness validation. Initial setup, finite-pass
+replacement and sealed retry share this boundary. Authentication runs outside
+ownership locks; publication pins the exact connection generation, connection
+context, packet pass and installed transport token. A denial cancels that payload
+pass before its publication callback. Setup context and transport are captured
+before asynchronous setup, so delayed readiness cannot adopt retired controller
+fields. A configured hook requires a bounded setup and an authenticator; nil
+preserves existing clients. These hooks do not themselves verify signatures or
+mutate a spool: the future hunter owner must supply those operations and enforce
+its full identity and startup-state CAS.
+
+Packet-spool block, enable and read-only owner checks compare the complete
+identity before reporting mutable storage faults. A retired capture epoch cannot
+block its successor or fault it through a stale callback. `MaintainRetention`
+uses existing bounded expiry and exact-loss publication before deleting retired
+records. Hunter starts an independent blocked-retention worker and joins it
+before closing the spool. Disconnected custody therefore expires without an
+accepted stream, new packet or fresh authentication result. Cleanup-only failures
+remain retryable; uncertain publication and loss-capacity exhaustion stop the run
+without inventing custody acknowledgements.
+
+Hunter startup intent, RPC-to-hook binding, durable access publication callbacks
+and production quiescence remain to be wired. The current hunter does not supply
+the optional hook. Callers must not use an RPC result to bypass the spool access
+state or treat legacy readiness as a fresh grant.
+
+Initial production gating must defer construction as well as worker activation.
+`ConfigureCaptureProtocolPass` currently invokes native factories before
+`Hunter.Start`, and `Hunter.New` separately constructs HTTP analysis. Constructors
+can create workers even when the returned `Start` callback is nil. Lazy initial
+activation must precede concrete filter-capability reconciliation, finite EOF
+validation and producer construction, then permit capture. Joined repeated-pass
+rearm must preserve its existing authority and lifetime, and reconnect must not
+create another native owner. Tap uses a separate capture-pass owner.
 
 | Area | Files and required change |
 | --- | --- |

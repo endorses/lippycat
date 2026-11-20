@@ -27,7 +27,7 @@ func (m *Manager) markPacketPassDisconnected(pass *packetPass, generation uint64
 		return
 	}
 	pass.retry.Do(func() {
-		pass.cancel()
+		m.cancelPacketPass(pass)
 		m.launchSourceWorker(func() {
 			if err := m.retryRetiringPacketPass(pass, generation); err != nil && m.sourceContext().Err() == nil {
 				m.publishTerminal(fmt.Errorf("recover retiring packet transport: %w", err))
@@ -152,7 +152,7 @@ func (m *Manager) lockPacketRetryPolicy(ctx context.Context) error {
 func (m *Manager) closeFailedPacketPass(previous *forwarding.Manager) error {
 	attempted := m.packetPassSnapshot()
 	if attempted != nil {
-		attempted.cancel()
+		m.cancelPacketPass(attempted)
 		attempted.workers.Wait()
 	}
 	if candidate := m.GetForwardingManager(); candidate != nil && candidate != previous {

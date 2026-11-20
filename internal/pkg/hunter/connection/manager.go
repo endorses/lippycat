@@ -45,6 +45,10 @@ import (
 
 // Config contains connection manager configuration
 type Config struct {
+	// PreparePacketAccess captures one raw stream's access owner before readiness.
+	// Factory/commit callbacks must not reenter manager locks or wait for workers
+	// that may need them. Authenticate runs outside ownership locks.
+	PreparePacketAccess func(data.DataService_StreamPacketsClient) (PacketAccessAttempt, error)
 	// PrepareEventAccess captures a producer's durable access decision before
 	// authenticating its stream. Hooks must not acquire source/policy locks or
 	// replace the forwarder; the connection owner invokes them while pinned.
@@ -170,6 +174,7 @@ type Manager struct {
 	packetPass              *packetPass
 	stream                  data.DataService_StreamPacketsClient
 	streamMu                sync.Mutex
+	packetStreamOwner       *packetStreamOwner
 
 	// Managers
 	statsCollector     StatsCollector
@@ -1141,20 +1146,27 @@ func validatePacketControl(control *data.StreamControl) error {
 // probe. This sends no captured traffic and never enters forwarding statistics.
 // Legacy packet peers ACK ordinary empty batches, so no new RPC is required.
 func (m *Manager) startStreaming() error {
-	return m.boundedSetup(func() error { return m.startStreamingWithSetup(m.registrationContext()) })
+	// Capture before boundedSetup can return and cleanup can clear the field.
+	conn, setup := m.dataConn, m.registrationContext()
+	return m.boundedSetup(func() error { return m.startStreamingOnConnection(setup, conn) })
 }
 
 // startStreamingWithSetup keeps a replacement operation deadline separate from
 // the accepted stream lifetime. The source registration setup context is never
 // overwritten by a subsequent finite pass.
 func (m *Manager) startStreamingWithSetup(setup context.Context) error {
+	// Replacement callers hold packetOperationMu, excluding transport cleanup.
+	return m.startStreamingOnConnection(setup, m.dataConn)
+}
+
+func (m *Manager) startStreamingOnConnection(setup context.Context, dataConn *grpc.ClientConn) error {
 	if err := setup.Err(); err != nil {
 		return err
 	}
 	var stream data.DataService_StreamPacketsClient
 	var err error
 	if m.config.OpenPacketStream != nil {
-		stream, err = m.config.OpenPacketStream(m.packetContext(), setup, m.dataConn)
+		stream, err = m.config.OpenPacketStream(m.packetContext(), setup, dataConn)
 	} else {
 		stream, err = m.dataClient.StreamPackets(m.packetContext())
 	}
@@ -1163,7 +1175,12 @@ func (m *Manager) startStreamingWithSetup(setup context.Context) error {
 	}
 	m.streamMu.Lock()
 	m.stream = stream
+	m.packetStreamOwner = &packetStreamOwner{}
 	m.streamMu.Unlock()
+	access, err := m.preparePacketAccess(setup, dataConn)
+	if err != nil {
+		return err
+	}
 	if err := stream.Send(&data.PacketBatch{HunterId: m.config.HunterID, TimestampNs: time.Now().UnixNano(), LearnedEvidenceVersions: []uint32{learnedwire.EvidenceVersion}}); err != nil {
 		return fmt.Errorf("probe packet ingress: %w", err)
 	}
@@ -1196,6 +1213,9 @@ func (m *Manager) startStreamingWithSetup(setup context.Context) error {
 		m.streamMu.Lock()
 		m.stream = learnedwire.NewPacketStream(stream, control.GetLearnedEvidenceVersions(), bits, profile)
 		m.streamMu.Unlock()
+	}
+	if err := m.authenticatePacketAccess(setup, access); err != nil {
+		return err
 	}
 	m.firstControl = control
 	return nil
@@ -1661,6 +1681,7 @@ func (m *Manager) cleanup() {
 	m.firstControl = nil
 	m.streamMu.Lock()
 	m.stream = nil
+	m.packetStreamOwner = nil
 	m.streamMu.Unlock()
 
 }

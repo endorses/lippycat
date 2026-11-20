@@ -584,6 +584,7 @@ func (h *Hunter) Start(ctx context.Context) (runErr error) {
 	defer h.cancel()
 	defer h.closeForwardingPayloads()
 	defer h.closeReliablePackets()
+	defer h.startPacketDestinationMaintenance()()
 	defer func() { runErr = errors.Join(runErr, h.CloseCaptureProtocolPass()) }()
 	defer h.closeOwnedHTTPProcessor()
 	defer h.closeRADIUSCapture()

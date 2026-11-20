@@ -1318,3 +1318,57 @@ namespace binding remain credited.
 | RPC role authorization | [internal/pkg/auth/interceptor.go](../../internal/pkg/auth/interceptor.go) | `1a7b88b9f02e05755a594c3b40b5735425f0b625` |
 | Unchanged custody signing | [internal/pkg/packetreceipt/receipt.go](../../internal/pkg/packetreceipt/receipt.go) | `49c2ba116675c324413a4682855603c8d4cd4377` |
 | Unchanged legacy vectors | [internal/pkg/packetreceipt/testdata/signature_vectors.json](../../internal/pkg/packetreceipt/testdata/signature_vectors.json) | `dd016d76cb5732bb2143196077a138944f4bc573` |
+
+
+<a id="hc-26-raw-owner"></a>
+
+### HC-26 follow-up: raw access ownership and disconnected retention
+
+HC-26 remains **partial**. Optional raw connection hooks now capture an attempt
+before readiness, authenticate after validated readiness without ownership locks,
+and publish only while the exact connection generation/context, packet pass and
+transport owner are pinned. Initial setup, finite replacement and sealed retry
+use the same boundary. Setup and transport snapshots survive delayed-worker
+cleanup. A denial cancels its exact payload pass before rejection publication;
+ordinary errors and invalid reasons cannot invoke a rejection callback. The hook
+caller must supply fresh cryptographic verification and spool identity/state CAS.
+
+The current hunter runtime leaves the hook unset. This increment does not claim
+end-to-end raw destination controls, RPC binding, startup enable intent or source
+quiescence. Native factories and the separate HTTP constructor need lazy initial
+activation before concrete capability reconciliation and producer creation. No
+raw re-enable flag is exposed. Signed denial issuance still requires an
+independently authenticated origin permission/revocation source.
+
+Raw spool block/check/enable operations compare the complete retained identity
+before mutable storage faults. Independent blocked-retention maintenance runs
+without an accepted stream or new packet and joins before spool close. Expiry
+uses the existing configured limits and exact-loss checkpoint-before-delete
+ordering. Cleanup-only failures retry; failed/uncertain publication and exhausted
+loss capacity preserve custody. Expiry supplies no destination ACK.
+
+| Evidence | Executed result and scope |
+| --- | --- |
+| Full raw identity CAS, storage faults and bounded expiry | Full packetspool race ×3 passed (1.737s). Each identity field, stale epoch, failed block latch, closed/uncertain state, checkpoint and unlink failure, and exact-loss capacity preservation asserted. |
+| Connection setup and publication owners | Focused raw hook race ×3 passed (1.380s); full connection race passed (3.506s). Initial/replacement/sealed-retry hook calls, readiness order, late setup, callback errors and both in-flight grant/denial replacement asserted. Hook callbacks are supplied by fixtures; this is not runtime RPC integration evidence. |
+| Retention without receiver or packet activity | Worker races ×3 passed ordinary/LI (1.970s/1.964s). Blocked restart expires exactly, stop joins storage work, and capacity failure cancels without changing custody. Real Hunter.Start with no ready endpoint passes race ×3 (1.427s). |
+| Final affected ordinary/LI race suites | Passed hunter (38.008s), connection (3.541s), raw client (2.166s) and packetspool (1.332s). |
+| Required final-source integration/build qualification | `make test` passes all-tag integration and dedicated LI suites; supported non-CUDA `make build-matrix verify-no-li` passes compilation, vet and LI exclusion. Scoped independent custody/locking review finds no actionable issue. |
+
+No schema, signing input, dependency or manual content changes are introduced.
+CUDA and privileged live capture remain **not-run**. Broad phase-8 requirements
+and administrative purge remain open.
+
+| Artifact | Path | Git blob |
+| --- | --- | --- |
+| Connection access owner | [internal/pkg/hunter/connection/raw_destination_access.go](../../internal/pkg/hunter/connection/raw_destination_access.go) | `b6918d26127331f40b661b27a1e73ad6754ec3aa` |
+| Readiness/setup lifecycle | [internal/pkg/hunter/connection/manager.go](../../internal/pkg/hunter/connection/manager.go) | `ac061f1e9beed5b7b5467f4c614e0bf9f56af497` |
+| Finite replacement | [internal/pkg/hunter/connection/packet_pass.go](../../internal/pkg/hunter/connection/packet_pass.go) | `a2a6082dc7de6d6a4cde77d99983db7ad5698a7a` |
+| Sealed retry | [internal/pkg/hunter/connection/packet_retry.go](../../internal/pkg/hunter/connection/packet_retry.go) | `3642ad3dd38e3a47f1e9a6081c1a0609ae695e9f` |
+| Spool identity and retention boundary | [internal/pkg/packetspool/destination_access.go](../../internal/pkg/packetspool/destination_access.go) | `f917d910ac38b6d996a1743d5e08c513bd874d06` |
+| Independent retention worker | [internal/pkg/hunter/packet_destination_maintenance.go](../../internal/pkg/hunter/packet_destination_maintenance.go) | `fdc8cb3c6133fa91990b78d1d3b1c40f87ba96ce` |
+| Run-owned maintenance join | [internal/pkg/hunter/hunter.go](../../internal/pkg/hunter/hunter.go) | `bd631f975783c460d42afe0fedd111d79f0a7680` |
+| Outstanding proof and setup regressions | [internal/pkg/hunter/connection/raw_destination_access_test.go](../../internal/pkg/hunter/connection/raw_destination_access_test.go) | `efb9fd9f51477c9a89f6ec6082d7a090a56fbea1` |
+| Storage publication regressions | [internal/pkg/packetspool/raw_destination_owner_test.go](../../internal/pkg/packetspool/raw_destination_owner_test.go) | `2e3022ef2e001d3ece54979a8800b1a02671b33e` |
+| Retention ownership regressions | [internal/pkg/hunter/packet_destination_maintenance_test.go](../../internal/pkg/hunter/packet_destination_maintenance_test.go) | `0d68ebfdefad588ee771c15278445234314aee2f` |
+| Actual hunter startup retention | [internal/pkg/hunter/packet_destination_maintenance_integration_test.go](../../internal/pkg/hunter/packet_destination_maintenance_integration_test.go) | `0a51795d30803abc40c8df588c97ca9c1f5b13aa` |

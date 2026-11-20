@@ -19,6 +19,34 @@ func (s *Spool) destinationAccess() destinationaccess.State {
 func (s *Spool) BlockDestination(reason destinationaccess.Reason) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.blockDestination(reason)
+}
+
+// BlockDestinationForIdentity applies a rejection only to the complete producer
+// identity that observed it. A stale callback never latches or publishes a block
+// against the replacement capture epoch, even when its store has since faulted.
+func (s *Spool) BlockDestinationForIdentity(expected Identity, reason destinationaccess.Reason) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.state.Identity != expected {
+		return ErrIdentity
+	}
+	return s.blockDestination(reason)
+}
+
+// CheckIdentity checks a connection attempt's complete retained owner before
+// reporting storage availability. Blocked access still permits authentication,
+// custody settlement and retention maintenance.
+func (s *Spool) CheckIdentity(expected Identity) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.state.Identity != expected {
+		return ErrIdentity
+	}
+	return s.available()
+}
+
+func (s *Spool) blockDestination(reason destinationaccess.Reason) error {
 	if err := s.available(); err != nil {
 		return err
 	}
@@ -39,6 +67,18 @@ func (s *Spool) BlockDestination(reason destinationaccess.Reason) error {
 	return err
 }
 
+// MaintainRetention expires retained packets without admitting payload. Existing
+// exact loss coverage and its checkpoint commit precede physical record removal;
+// cleanup and configured loss capacity retain their normal publication outcomes.
+func (s *Spool) MaintainRetention() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.available(); err != nil {
+		return err
+	}
+	return s.prune()
+}
+
 // EnableDestinationAfterAuthentication requires the caller to authenticate
 // current credentials against this same logical destination and receipt scope.
 // Full identity and generation checks prevent a stale connection from enabling
@@ -46,11 +86,11 @@ func (s *Spool) BlockDestination(reason destinationaccess.Reason) error {
 func (s *Spool) EnableDestinationAfterAuthentication(id Identity, expected destinationaccess.State) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.retirementAvailable(); err != nil {
-		return err
-	}
 	if id != s.state.Identity {
 		return ErrIdentity
+	}
+	if err := s.retirementAvailable(); err != nil {
+		return err
 	}
 	if s.destinationBlockUncommitted {
 		return destinationaccess.ErrStateChanged

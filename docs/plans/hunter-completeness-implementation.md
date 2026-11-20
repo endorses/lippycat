@@ -13167,3 +13167,60 @@ immutable enclosing namespace.
 This increment brings checklist accounting to 275 checked and 108 open. The
 [HC-26 raw authentication ledger](../research/hunter-completeness-coverage.md#hc-26-raw-authentication)
 records exact source and schema blobs; the broader finding remains partial.
+
+
+### Raw destination access ownership and disconnected retention foundation
+
+- [x] Add full-identity raw spool checks and block publication, with identity comparison before mutable storage faults for both block and enable callbacks.
+- [x] Add optional raw connection access hooks at the shared initial, finite-replacement and sealed-retry boundary, with bounded authentication outside locks and exact-owner publication pins.
+- [x] Maintain blocked raw custody independently of stream acceptance and packet production, joining the retention worker before spool close.
+
+The connection factory captures an attempt before the payload-free readiness
+probe. Authentication follows validated readiness and uses captured setup and
+transport values. Publication holds the connection-generation, packet-pass and
+transport-owner pins; responses belonging to a replaced owner cannot enable,
+block or cancel the successor. Only the two authenticated denial reasons reach
+the rejection callback, after cancellation of that exact payload pass. Ordinary
+errors and invalid reasons do not publish rejection. Callback failures preserve
+their original causes. The caller remains responsible for verifying fresh proof
+and applying its full retained-identity and startup-state CAS.
+
+The optional hook remains unset in the current hunter runtime. This increment
+does not expose raw access intent or invoke the challenge RPC during ordinary
+connection setup. Full raw startup gating, RPC binding and access publication
+remain open. Native protocol factories and the separate HTTP factory currently
+construct before capture; lazy initial activation must precede concrete filter
+capabilities, finite EOF validation and producer construction. Reconnect must
+reuse the active native owner, while joined finite rearm retains its original
+authority. These dependencies are recorded in the
+[fresh authentication design](../design/raw-destination-authentication.md).
+
+Raw spool owner checks compare all identity fields before Closed/Uncertain or
+other mutable storage faults. A stale epoch cannot latch a block or surface a
+replacement owner's fault. Independent retention reuses configured age and
+exact-loss limits: checkpoint publication precedes physical deletion, and
+failed/uncertain publication or loss-capacity exhaustion preserves exact custody.
+Known cleanup-only failures remain retryable. Expiry neither advances destination
+ACKs nor creates another packet sequence.
+
+Focused storage races pass three repetitions (1.737s full packetspool suite).
+Raw hook races pass three repetitions (1.380s), including grant and both denial
+responses held across generation/pass/stream replacement, callback failures,
+readiness ordering and a setup worker delayed beyond controller retirement.
+The full connection race suite passes (3.506s). Retention worker races pass three
+repetitions in ordinary (1.970s) and LI (1.964s) builds; actual Hunter.Start with
+no ready endpoint passes race ×3 (1.427s). Those tests assert preserved access,
+identity and ACK state, exact expiry, loss-capacity failure and worker join.
+
+Final frozen-source `make test` passes all-tag integration and dedicated LI
+suites. Supported non-CUDA `make build-matrix verify-no-li` passes compilation,
+vet and LI exclusion. Final affected `all,li` races pass hunter (38.008s),
+connection (3.541s), raw client (2.166s) and packetspool (1.332s). Separate scoped
+review finds no actionable custody or locking defect. No schema, signing-input,
+dependency or manual content changes are introduced. CUDA and privileged live
+capture remain not-run.
+
+Checklist accounting is now 278 checked and 108 open. The broad phase-8 tasks
+remain open; the
+[HC-26 raw ownership ledger](../research/hunter-completeness-coverage.md#hc-26-raw-owner)
+records this bounded increment.

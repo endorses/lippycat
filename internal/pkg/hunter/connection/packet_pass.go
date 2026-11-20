@@ -128,7 +128,7 @@ func (m *Manager) ReplacePacketPass(ctx context.Context, settle func(context.Con
 	if err = old.FreezeFinitePass(ctx); err != nil {
 		return nil, err
 	}
-	pass.cancel()
+	m.cancelPacketPass(pass)
 	joined := make(chan struct{})
 	go func() { old.Wait(); pass.workers.Wait(); close(joined) }()
 	select {
@@ -168,7 +168,7 @@ func (m *Manager) installPacketPass(ctx context.Context, requireAuthority bool) 
 	m.packetMu.Unlock()
 	// Cancellation of the operation interrupts ingress setup without giving its
 	// deadline ownership of the successfully installed pass lifetime.
-	unlink := context.AfterFunc(ctx, cancel)
+	unlink := context.AfterFunc(ctx, func() { m.cancelPacketPass(nextPass) })
 	defer unlink()
 	if err = m.startStreamingWithSetup(ctx); err != nil {
 		cancel()

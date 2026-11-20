@@ -99,6 +99,7 @@ func (m *Model) updateBridgeStats() {
 	stats := GetBridgeStats()
 	tcpStats := voip.GetTCPStreamMetrics()
 	m.uiState.StatisticsView.SetBridgeStats(&components.BridgeStatistics{
+		TCPDiagnostics:               stats.TCPDiagnostics.Clone(),
 		PacketsReceived:              stats.PacketsReceived,
 		PacketsDisplayed:             stats.PacketsDisplayed,
 		InvalidEnvelopes:             stats.InvalidEnvelopes,

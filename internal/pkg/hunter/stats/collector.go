@@ -16,6 +16,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/fragmenttelemetry"
 	"github.com/endorses/lippycat/internal/pkg/mediaadmission"
 	"github.com/endorses/lippycat/internal/pkg/sysmetrics"
+	"github.com/endorses/lippycat/internal/pkg/tcpsipcount"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -30,6 +31,9 @@ type Collector struct {
 	captureRegular, captureSIP, captureDemoted  atomic.Uint64
 	captureQueueRetired                         atomic.Uint64
 	eventLossProvider                           atomic.Value // func() *management.EventLossStatus
+	tcpDiagnosticsMu                            sync.Mutex
+	tcpDiagnostics                              *tcpsipcount.Owner
+	tcpDiagnosticsProvider                      atomic.Value // func() tcpsipcount.Snapshot
 	fragmentProvider                            atomic.Value // func() *management.FragmentTelemetry
 	rawProvider                                 atomic.Value // func() *management.RawPacketStatus
 	selectionProvider                           atomic.Value // func() *management.ProcessorSelectionStatus
@@ -231,6 +235,14 @@ func (c *Collector) ToProto(activeFilters uint32) *management.HunterStats {
 			eventLoss.CollectorEpoch = c.counterEpoch
 		}
 	}
+	var tcp tcpsipcount.Snapshot
+	if provider := c.tcpDiagnosticsProvider.Load(); provider != nil {
+		tcp = provider.(func() tcpsipcount.Snapshot)()
+	}
+	var tcpMetadata *management.DiagnosticCounterMetadata
+	if tcp.CounterEpoch != "" {
+		tcpMetadata = &management.DiagnosticCounterMetadata{Version: 1, CounterEpoch: tcp.CounterEpoch, CountersSaturated: tcp.CountersSaturated}
+	}
 	counts := c.CounterSnapshot()
 	var fragments *management.FragmentTelemetry
 	if provider := c.fragmentProvider.Load(); provider != nil {
@@ -243,43 +255,51 @@ func (c *Collector) ToProto(activeFilters uint32) *management.HunterStats {
 	captureRetired := counts.CaptureQueueRetired
 	selectionRejected := counts.SelectionRevalidationRejected
 	return &management.HunterStats{
-		Fragments:                         fragments,
-		EventLossStatus:                   eventLoss,
-		RawPackets:                        raw,
-		ProcessorSelection:                selection,
-		RtpEbpf:                           admission,
-		PacketsCaptured:                   counts.Captured,
-		PacketsMatched:                    counts.Matched,
-		PacketsForwarded:                  counts.Forwarded,
-		PacketsDropped:                    counts.Dropped,
-		CaptureBufferRegularDrops:         counts.RegularDropped,
-		CaptureBufferSipDrops:             counts.SIPDropped,
-		CaptureBufferSipDemotions:         counts.SIPDemoted,
-		RetirementDiscards:                &retirementDiscards,
-		BatchChannelDrops:                 batchDrops,
-		BatchQueueRefusedPacketProducts:   &queueRefused,
-		CaptureQueueRetiredPacketProducts: &captureRetired,
+		TcpCounters:                                 tcpMetadata,
+		TcpEstablishedIdleRetentions:                tcp.EstablishedIdleRetentions,
+		TcpPreRearmDiscardedChunks:                  tcp.PreRearmDiscardedChunks,
+		TcpRearmRejectedChunks:                      tcp.RearmRejectedChunks,
+		TcpRearmKeepaliveChunks:                     tcp.RearmKeepaliveChunks,
+		TcpOrphanControls:                           tcp.OrphanControls,
+		TcpAcceptRejectedControls:                   tcp.AcceptRejectedControls,
+		TcpReplacementDroppedBytes:                  tcp.ReplacementDroppedBytes,
+		Fragments:                                   fragments,
+		EventLossStatus:                             eventLoss,
+		RawPackets:                                  raw,
+		ProcessorSelection:                          selection,
+		RtpEbpf:                                     admission,
+		PacketsCaptured:                             counts.Captured,
+		PacketsMatched:                              counts.Matched,
+		PacketsForwarded:                            counts.Forwarded,
+		PacketsDropped:                              counts.Dropped,
+		CaptureBufferRegularDrops:                   counts.RegularDropped,
+		CaptureBufferSipDrops:                       counts.SIPDropped,
+		CaptureBufferSipDemotions:                   counts.SIPDemoted,
+		RetirementDiscards:                          &retirementDiscards,
+		BatchChannelDrops:                           batchDrops,
+		BatchQueueRefusedPacketProducts:             &queueRefused,
+		CaptureQueueRetiredPacketProducts:           &captureRetired,
 		SelectionRevalidationRejectedPacketProducts: &selectionRejected,
-		BufferBytes:                   c.bufferBytes.Load(),
-		ActiveFilters:                 activeFilters,
-		CpuPercent:                    float32(metrics.CPUPercent),
-		CpuCapacityCores:              metrics.CPUCapacityCores,
-		MetricsSampleTimeNs:           metrics.SampleTimeNS,
-		MemoryRssBytes:                metrics.MemoryRSSBytes,
-		MemoryLimitBytes:              metrics.MemoryLimitBytes,
-		MemoryRssAvailable:            metrics.MemoryRSSAvailable,
-		MemoryLimitState:              management.MemoryLimitState(metrics.MemoryLimitState),
-		CaptureLosses:                 counts.CaptureLoss,
-		AnalysisLosses:                counts.AnalysisLoss,
-		QueueLosses:                   counts.QueueLoss,
-		UnsupportedKindLosses:         counts.UnsupportedKindLoss,
-		TransportLosses:               counts.TransportLoss,
-		RtpOwnershipUnresolved:        counts.RTPUnresolved,
-		RtpOwnershipAmbiguous:         counts.RTPAmbiguous,
-		IdentityInheritanceSuppressed: counts.IdentityInheritanceSuppressed,
-		Detector:                      detectortelemetry.Snapshot(detector.GetDefaultIfInitialized()),
-		CounterEpoch:                  counts.Epoch,
-		CountersSaturated:             proto.Bool(counts.Saturated),
+		BufferBytes:                                 c.bufferBytes.Load(),
+		ActiveFilters:                               activeFilters,
+		CpuPercent:                                  float32(metrics.CPUPercent),
+		CpuCapacityCores:                            metrics.CPUCapacityCores,
+		MetricsSampleTimeNs:                         metrics.SampleTimeNS,
+		MemoryRssBytes:                              metrics.MemoryRSSBytes,
+		MemoryLimitBytes:                            metrics.MemoryLimitBytes,
+		MemoryRssAvailable:                          metrics.MemoryRSSAvailable,
+		MemoryLimitState:                            management.MemoryLimitState(metrics.MemoryLimitState),
+		CaptureLosses:                               counts.CaptureLoss,
+		AnalysisLosses:                              counts.AnalysisLoss,
+		QueueLosses:                                 counts.QueueLoss,
+		UnsupportedKindLosses:                       counts.UnsupportedKindLoss,
+		TransportLosses:                             counts.TransportLoss,
+		RtpOwnershipUnresolved:                      counts.RTPUnresolved,
+		RtpOwnershipAmbiguous:                       counts.RTPAmbiguous,
+		IdentityInheritanceSuppressed:               counts.IdentityInheritanceSuppressed,
+		Detector:                                    detectortelemetry.Snapshot(detector.GetDefaultIfInitialized()),
+		CounterEpoch:                                counts.Epoch,
+		CountersSaturated:                           proto.Bool(counts.Saturated),
 	}
 }
 

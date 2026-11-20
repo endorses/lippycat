@@ -21,6 +21,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/reassembly"
 	sharedsip "github.com/endorses/lippycat/internal/pkg/sip"
 	"github.com/endorses/lippycat/internal/pkg/sipretention"
+	"github.com/endorses/lippycat/internal/pkg/tcpsipcount"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 )
@@ -417,7 +418,7 @@ func (s *bufferedSIPStream) Accept(tcp *layers.TCP, ci gopacket.CaptureInfo, dir
 		return false
 	}
 	if nextSeq < 0 && tcp != nil && !tcp.SYN && len(tcp.Payload) == 0 {
-		atomic.AddInt64(&tcpStreamMetrics.acceptRejectedControls, 1)
+		s.factory.recordTCPDiagnostic(tcpsipcount.AcceptRejectedControls, 1)
 		return false
 	}
 	half := s.half(dir)
@@ -450,7 +451,7 @@ func (s *bufferedSIPStream) ReassembledSG(sg reassembly.ScatterGather, ac reasse
 	// decided this connection is not SIP): stop buffering entirely without even
 	// copying the segment. A FINISHED stream is handled below (it may re-arm).
 	if atomic.LoadInt32(&half.finished) == 0 && atomic.LoadInt32(&half.discard) != 0 {
-		IncrementPreRearmDiscardedChunk()
+		s.factory.recordTCPDiagnostic(tcpsipcount.PreRearmDiscardedChunks, 1)
 		return
 	}
 
@@ -465,7 +466,7 @@ func (s *bufferedSIPStream) ReassembledSG(sg reassembly.ScatterGather, ac reasse
 			half.releaseRange(half.rearmBegin, half.rearmBegin+int64(len(half.rearmPrefix)))
 			half.rearmPrefix = nil
 			half.clearRearmRetention()
-			IncrementRearmRejectedChunk()
+			s.factory.recordTCPDiagnostic(tcpsipcount.RearmRejectedChunks, 1)
 		}
 		half.pendingGap.merge(gap)
 		IncrementReassembledEmptyData()
@@ -524,7 +525,7 @@ func (s *bufferedSIPStream) ReassembledSG(sg reassembly.ScatterGather, ac reasse
 		if gap.reason != streamGapNone && len(half.rearmPrefix) > 0 {
 			half.releaseRange(half.rearmBegin, half.rearmBegin+int64(len(half.rearmPrefix)))
 			half.rearmPrefix = nil
-			IncrementRearmRejectedChunk()
+			s.factory.recordTCPDiagnostic(tcpsipcount.RearmRejectedChunks, 1)
 		}
 		prefixLen, prefixBegin := len(half.rearmPrefix), half.rearmBegin
 		var ready bool
@@ -1042,7 +1043,7 @@ func (r *streamChunkReader) Read(dst []byte) (int, error) {
 			// The call-aware check remains useful before SIP lock-on for streams
 			// whose detector already identified a live dialog.
 			if r.gotData && atomic.LoadInt32(&r.stream.lockedOnSIP) != 0 {
-				IncrementEstablishedIdleRetention()
+				r.stream.factory.recordTCPDiagnostic(tcpsipcount.EstablishedIdleRetentions, 1)
 				continue
 			}
 			if r.gotData && r.stream.isAssociatedCallActive() {
@@ -1854,7 +1855,7 @@ func (s *bufferedSIPStream) collectRearmStart(data []byte) ([]byte, bool) {
 	const maxRearmPrefixBytes = resyncWindowBytes
 	if len(s.rearmPrefix) == 0 && isSIPKeepaliveOnly(data) {
 		s.clearRearmRetention()
-		IncrementRearmKeepaliveChunk()
+		s.factory.recordTCPDiagnostic(tcpsipcount.RearmKeepaliveChunks, 1)
 		return nil, false
 	}
 
@@ -1869,7 +1870,7 @@ func (s *bufferedSIPStream) collectRearmStart(data []byte) ([]byte, bool) {
 	if len(start) == 0 && total <= maxRearmPrefixBytes {
 		s.rearmPrefix = nil
 		s.clearRearmRetention()
-		IncrementRearmKeepaliveChunk()
+		s.factory.recordTCPDiagnostic(tcpsipcount.RearmKeepaliveChunks, 1)
 		return nil, false
 	}
 	if newline := bytes.IndexByte(start, '\n'); newline >= 0 {
@@ -1892,13 +1893,13 @@ func (s *bufferedSIPStream) collectRearmStart(data []byte) ([]byte, bool) {
 		}
 		s.rearmPrefix = nil
 		s.clearRearmRetention()
-		IncrementRearmRejectedChunk()
+		s.factory.recordTCPDiagnostic(tcpsipcount.RearmRejectedChunks, 1)
 		return nil, false
 	}
 	if total >= maxRearmPrefixBytes {
 		s.rearmPrefix = nil
 		s.clearRearmRetention()
-		IncrementRearmRejectedChunk()
+		s.factory.recordTCPDiagnostic(tcpsipcount.RearmRejectedChunks, 1)
 		return nil, false
 	}
 	prefix, claim, err := s.copyRearmInput(data)

@@ -2,6 +2,7 @@ package types
 
 import (
 	"github.com/endorses/lippycat/api/gen/management"
+	"github.com/endorses/lippycat/internal/pkg/processorcount"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -19,6 +20,7 @@ func CloneDetectorTelemetry(value *management.DetectorTelemetry) *management.Det
 func CloneHunterTelemetrySnapshots(hunters []HunterInfo) []HunterInfo {
 	result := append([]HunterInfo(nil), hunters...)
 	for i := range result {
+		result[i].TCPCounters = processorcount.CloneMetadata(result[i].TCPCounters)
 		result[i].PacketReceiptCounters = ClonePacketReceiptCounters(result[i].PacketReceiptCounters)
 		result[i].CountersSaturated = CloneOptionalBool(result[i].CountersSaturated)
 		result[i].RawPackets = CloneRawPacketStatus(result[i].RawPackets)

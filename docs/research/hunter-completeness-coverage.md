@@ -3265,3 +3265,78 @@ and every dedicated LI package. The two scoped retry/PCAP items are complete:
 the plan now contains 315 checked and 97 unchecked items. Broader cumulative
 counter and stage-accounting work remains open. Production/test source stayed
 frozen through final validation.
+
+<a id="hc-22-tcp-diagnostic-ownership"></a>
+
+## Capture-owned TCP SIP diagnostics
+
+The seven published TCP SIP counters now use one explicit capture-run owner,
+injected through `voip.Config` before stream factories are created. Checked
+`uint64` additions and a coherent snapshot preserve exact maximum separately
+from positive overflow, with a sticky owner marker. Snapshot reads do not mint
+epochs. Retentions, chunks, controls and replacement bytes keep their existing
+observation units and parser/control boundaries.
+
+Hunter collectors and native tap sources retain that owner across domains,
+reassembly shards and joined capture-pass replacements. Distinct runtimes have
+distinct epochs even when a factory closure is reused. Local TUI reassembly
+stages own separate counters; restarting a capture no longer resets process-wide
+TCP debug metrics. Retired stages cannot overwrite the current stage snapshot.
+Legacy global debug metrics remain a separate aggregate.
+
+`HunterStats.tcp_counters` field 54 qualifies the existing seven scalar fields
+30–36 with independent diagnostic metadata. Version 1 and a nonempty epoch
+qualify measured zero; absent, empty or future metadata remains unavailable.
+The processor retains detached metadata and all seven values from actual hunter
+heartbeats through status and topology, including native tap. Health-only
+heartbeats retain observations; stats-bearing legacy reports clear availability.
+Remote conversion, CLI JSON and per-hunter Nodes/Statistics retain scope without
+changing source epochs, overflow, packet counts, rates, health or flow control.
+Unknown protobuf fields survive owned clones and older-reader wire round trips.
+
+Implementation and regression evidence:
+
+- [x] [Checked owner and passive coherent snapshots](../../internal/pkg/tcpsipcount/owner.go), with [every counter maximum, overflow, zero and concurrency](../../internal/pkg/tcpsipcount/owner_test.go).
+- [x] [Actual stream, pool, orphan/replacement, idle and rearm boundaries plus reset isolation](../../internal/pkg/voip/tcp_diagnostics_owner_test.go).
+- [x] [Hunter single/scoped pass replacement](../../cmd/hunt/voip_tcp_diagnostics_test.go), [native domains/shards/policy replacement](../../cmd/tap/voip_tcp_diagnostics_test.go), [collector publication](../../internal/pkg/hunter/stats/tcp_diagnostics_test.go) and [native source metadata isolation](../../internal/pkg/processor/source/tcp_diagnostics_test.go).
+- [x] [Detached heartbeat ownership](../../internal/pkg/processor/hunter/tcp_diagnostics_test.go), [actual processor status/topology/native/JSON publication](../../internal/pkg/processor/tcp_diagnostics_test.go) and [older-reader compatibility](../../internal/pkg/processorcount/tcp_diagnostics_compatibility_test.go).
+- [x] [Remote conversion](../../internal/pkg/remotecapture/tcp_diagnostics_test.go), [JSON](../../internal/pkg/statusclient/tcp_diagnostics_test.go), [TUI stage ownership, final-publication ordering and topology paths](../../internal/pkg/tui/tcp_diagnostics_test.go), and [actual local/remote views and source-ratio isolation](../../internal/pkg/tui/components/tcp_diagnostics_test.go).
+
+The earlier read-only TCP follow-up described the pre-change gap; this increment
+supplies its implementation evidence. Broader cumulative-counter and
+stage-accounting rows remain open for independently scoped families, including
+notice/logging, media-admission and LI diagnostics. Analysis revision remains
+`network-observations-v13`. No packet payload, signature domain, authorization,
+expiry, durability, resource limit or performance acceptance gate changes.
+
+Focused owner/leaf regressions pass ordinary tests and three LI race
+repetitions. Runtime composition, projection/compatibility and consumer checks
+pass three ordinary and LI race repetitions. Independent read-only
+reviews report no material findings after correcting same-stage TUI sample
+ordering; the deterministic regression joins a parked publication and real
+stage close. Full affected LI race suites pass VoIP (18.893s), hunt (6.814s),
+tap (15.509s), hunter (39.391s), native source (3.566s), processor (150.615s),
+receiver manager (1.070s), counter compatibility (1.141s), remote capture
+(2.911s), status client (1.222s), TUI (84.281s), components (63.224s) and every
+affected subpackage. Supported non-CUDA build partitions, vet and LI
+implementation exclusion pass. Management generation reproduces exactly.
+Manual checks and all English, German and Catalan editions pass with all 6,659
+current messages translated; the existing gettext/mdBook version warning remains
+nonfatal. Production/test source stays frozen through final qualification.
+
+Read-only follow-up identifies a narrower remaining publication gap:
+`GetNoticeStats` and `dnsNoticeStatusProto` omit the existing, independently owned
+runtime and dispatcher epochs/overflow markers. `DNSNoticeStats` mixes their
+counts with notice-command outcomes and shared logstream observations; one
+borrowed source epoch cannot qualify the message. Current publication reaches
+status JSON, without topology or TUI notice-stat diagnostics. Notice-command
+`admitted`/`finished` and deduplication identities are completion/authorization
+state; queue depths, capacities and identity counts are gauges. Logstream
+flush/stop completion controls are also independent of diagnostic totals. No
+implementation or tests for these remaining families are claimed here.
+
+The final serialized `make test` passes every all-tag package, integration
+(128.163s) and every dedicated LI package. The scoped TCP diagnostic item is
+complete: the plan now contains 316 checked and 97 unchecked items. Broader
+cumulative-counter and stage-accounting rows remain open. Production/test
+source stayed frozen through final qualification.

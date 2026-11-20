@@ -623,21 +623,10 @@ func runVoIPTap(cmd *cobra.Command, args []string) error {
 	}
 	localSource.SetSelectionPolicy(selectionPolicy)
 	reassemblyShards := cmdutil.GetIntConfig("tap.voip.tcp_reassembly_shards", tcpReassemblyShards)
+	streamConfig.TCPDiagnostics = localSource.EnsureTCPDiagnostics()
 	runtime.capturePass = func(ctx context.Context) (tapCapturePass, error) {
 		return newTapVoIPCapturePass(ctx, localSource, voipProcConfig, streamConfig, reassemblyShards, admissionSession, callCompletionMonitorConfig.GracePeriod, runtime.sourceConfig.Interfaces, tapVoIPSourcePolicy{Policies: policies, Resolver: remoteRules, InterfaceDomains: interfaceDomains})
 	}
-	localSource.SetTCPStreamTelemetryProvider(func() source.TCPStreamTelemetry {
-		metrics := voip.GetTCPStreamMetrics()
-		return source.TCPStreamTelemetry{
-			EstablishedIdleRetentions: uint64(metrics.EstablishedIdleRetentions), // #nosec G115 -- monotonic non-negative counter
-			PreRearmDiscardedChunks:   uint64(metrics.PreRearmDiscardedChunks),   // #nosec G115 -- monotonic non-negative counter
-			RearmRejectedChunks:       uint64(metrics.RearmRejectedChunks),       // #nosec G115 -- monotonic non-negative counter
-			RearmKeepaliveChunks:      uint64(metrics.RearmKeepaliveChunks),      // #nosec G115 -- monotonic non-negative counter
-			OrphanControls:            uint64(metrics.OrphanControls),            // #nosec G115 -- monotonic non-negative counter
-			AcceptRejectedControls:    uint64(metrics.AcceptRejectedControls),    // #nosec G115 -- monotonic non-negative counter
-			ReplacementDroppedBytes:   uint64(metrics.ReplacementDroppedBytes),   // #nosec G115 -- monotonic non-negative counter
-		}
-	})
 
 	logger.Info("TCP SIP reassembly enabled for tap mode",
 		"tcp_handler", "TapTCPHandler",

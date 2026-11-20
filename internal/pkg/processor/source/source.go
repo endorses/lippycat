@@ -236,6 +236,7 @@ type Stats struct {
 
 	// TCP SIP stream recovery counters are supplied by the optional local VoIP
 	// reassembly provider. They are cumulative for the capture session.
+	TCPCounters                  *management.DiagnosticCounterMetadata
 	TCPEstablishedIdleRetentions uint64
 	TCPPreRearmDiscardedChunks   uint64
 	TCPRearmRejectedChunks       uint64
@@ -278,6 +279,8 @@ type Stats struct {
 // exposed by a packet source. Keeping this contract here avoids coupling the
 // generic capture and processor packages to the VoIP implementation.
 type TCPStreamTelemetry struct {
+	CounterEpoch              string
+	CountersSaturated         bool
 	EstablishedIdleRetentions uint64
 	PreRearmDiscardedChunks   uint64
 	RearmRejectedChunks       uint64

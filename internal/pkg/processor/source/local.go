@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/api/gen/data"
+	"github.com/endorses/lippycat/api/gen/management"
 	"github.com/endorses/lippycat/internal/pkg/bpfutil"
 	"github.com/endorses/lippycat/internal/pkg/callregistry"
 	"github.com/endorses/lippycat/internal/pkg/capture"
@@ -49,6 +50,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/sipretention"
 	"github.com/endorses/lippycat/internal/pkg/smsflow"
 	"github.com/endorses/lippycat/internal/pkg/sysmetrics"
+	"github.com/endorses/lippycat/internal/pkg/tcpsipcount"
 	"github.com/endorses/lippycat/internal/pkg/voip/capturepolicy"
 	voipprocessor "github.com/endorses/lippycat/internal/pkg/voip/processor"
 	"github.com/google/gopacket"
@@ -324,6 +326,7 @@ type LocalSource struct {
 
 	// Optional bounded TCP SIP telemetry supplied by the VoIP composition root.
 	tcpStreamTelemetryProvider func() TCPStreamTelemetry
+	tcpDiagnostics             *tcpsipcount.Owner
 
 	// Stats tracking
 	stats *AtomicStats
@@ -628,6 +631,31 @@ func (s *LocalSource) SetTCPAssembler(assembler TCPAssembler) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.tcpAssembler = assembler
+}
+
+// EnsureTCPDiagnostics creates the source runtime's TCP diagnostic lifetime at
+// protocol composition. Joined pass/domain/shard replacements share this owner.
+func (s *LocalSource) EnsureTCPDiagnostics() *tcpsipcount.Owner {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.tcpDiagnostics == nil {
+		s.tcpDiagnostics = tcpsipcount.New()
+		owner := s.tcpDiagnostics
+		s.tcpStreamTelemetryProvider = func() TCPStreamTelemetry {
+			snapshot := owner.Snapshot()
+			return TCPStreamTelemetry{
+				CounterEpoch: snapshot.CounterEpoch, CountersSaturated: snapshot.CountersSaturated,
+				EstablishedIdleRetentions: snapshot.EstablishedIdleRetentions,
+				PreRearmDiscardedChunks:   snapshot.PreRearmDiscardedChunks,
+				RearmRejectedChunks:       snapshot.RearmRejectedChunks,
+				RearmKeepaliveChunks:      snapshot.RearmKeepaliveChunks,
+				OrphanControls:            snapshot.OrphanControls,
+				AcceptRejectedControls:    snapshot.AcceptRejectedControls,
+				ReplacementDroppedBytes:   snapshot.ReplacementDroppedBytes,
+			}
+		}
+	}
+	return s.tcpDiagnostics
 }
 
 // SetTCPStreamTelemetryProvider exposes bounded TCP SIP recovery counters
@@ -1791,6 +1819,9 @@ func (s *LocalSource) Batches() <-chan *PacketBatch {
 func (s *LocalSource) Stats() Stats {
 	st := s.localCounterSnapshot()
 	tcpTelemetry := s.tcpStreamTelemetry()
+	if tcpTelemetry.CounterEpoch != "" {
+		st.TCPCounters = &management.DiagnosticCounterMetadata{Version: 1, CounterEpoch: tcpTelemetry.CounterEpoch, CountersSaturated: tcpTelemetry.CountersSaturated}
+	}
 	st.TCPEstablishedIdleRetentions = tcpTelemetry.EstablishedIdleRetentions
 	st.TCPPreRearmDiscardedChunks = tcpTelemetry.PreRearmDiscardedChunks
 	st.TCPRearmRejectedChunks = tcpTelemetry.RearmRejectedChunks

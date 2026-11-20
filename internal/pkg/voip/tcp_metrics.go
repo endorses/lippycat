@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/logger"
+	"github.com/endorses/lippycat/internal/pkg/tcpsipcount"
 )
 
 // TCP stream metrics and monitoring
@@ -231,15 +232,40 @@ func IncrementPreRearmDiscardedChunk() {
 func IncrementRearmRejectedChunk()  { atomic.AddInt64(&tcpStreamMetrics.rearmRejectedChunks, 1) }
 func IncrementRearmKeepaliveChunk() { atomic.AddInt64(&tcpStreamMetrics.rearmKeepaliveChunks, 1) }
 
+// recordTCPDiagnostic mirrors the legacy process-wide debug aggregate once at
+// the existing boundary, while the optional owner retains run-scoped totals.
+// Config and its owner pointer are immutable after factory construction.
+func (f *sipStreamFactory) recordTCPDiagnostic(kind tcpsipcount.Kind, count uint64) {
+	if f != nil && f.config != nil {
+		f.config.TCPDiagnostics.Add(kind, count)
+	}
+	switch kind {
+	case tcpsipcount.EstablishedIdleRetentions:
+		atomic.AddInt64(&tcpStreamMetrics.establishedIdleRetentions, int64(count))
+	case tcpsipcount.PreRearmDiscardedChunks:
+		atomic.AddInt64(&tcpStreamMetrics.preRearmDiscardedChunks, int64(count))
+	case tcpsipcount.RearmRejectedChunks:
+		atomic.AddInt64(&tcpStreamMetrics.rearmRejectedChunks, int64(count))
+	case tcpsipcount.RearmKeepaliveChunks:
+		atomic.AddInt64(&tcpStreamMetrics.rearmKeepaliveChunks, int64(count))
+	case tcpsipcount.OrphanControls:
+		atomic.AddInt64(&tcpStreamMetrics.orphanControls, int64(count))
+	case tcpsipcount.AcceptRejectedControls:
+		atomic.AddInt64(&tcpStreamMetrics.acceptRejectedControls, int64(count))
+	case tcpsipcount.ReplacementDroppedBytes:
+		atomic.AddInt64(&tcpStreamMetrics.replacementDroppedBytes, int64(count))
+	}
+}
+
 // RecordOrphanControl aggregates pool rejections across reassembly shards.
 func (f *sipStreamFactory) RecordOrphanControl() {
-	atomic.AddInt64(&tcpStreamMetrics.orphanControls, 1)
+	f.recordTCPDiagnostic(tcpsipcount.OrphanControls, 1)
 }
 
 // RecordReplacementDrop counts queued bytes lost on TCP tuple reuse. It does
 // not imply SIP message loss: queued data may also belong to the stale session.
 func (f *sipStreamFactory) RecordReplacementDrop(bytes uint64) {
-	atomic.AddInt64(&tcpStreamMetrics.replacementDroppedBytes, int64(bytes))
+	f.recordTCPDiagnostic(tcpsipcount.ReplacementDroppedBytes, bytes)
 }
 func IncrementParserFramingDiscontinuity() {
 	atomic.AddInt64(&tcpStreamMetrics.parserFramingDiscontinuities, 1)

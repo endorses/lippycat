@@ -454,6 +454,11 @@ message HunterStats {
     // Cumulative counter_epoch lifetime, subset of batch_channel_drops and
     // packets_dropped; never add it again. Absent is unavailable, zero measured.
     optional uint64 selection_revalidation_rejected_packet_products = 53;
+    // Independent capture-run ownership for the seven TCP SIP diagnostics at
+    // fields 30-36. Shards and capture-pass replacements share this lifetime.
+    // Absent or unsupported metadata means unavailable; zero is measured.
+    // Does not qualify capture counters, gauges, loss, or source overflow.
+    DiagnosticCounterMetadata tcp_counters = 54;
 }
 
 // Versioned diagnostic metadata, independent of cumulative stage-loss totals.

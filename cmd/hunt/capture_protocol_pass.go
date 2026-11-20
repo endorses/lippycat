@@ -15,6 +15,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/hunter"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/mediaadmission"
+	"github.com/endorses/lippycat/internal/pkg/tcpsipcount"
 	tlscapture "github.com/endorses/lippycat/internal/pkg/tls"
 	"github.com/endorses/lippycat/internal/pkg/voip"
 )
@@ -80,6 +81,12 @@ func hunterVoIPProtocolPassFactory(config hunter.Config, stream voip.Config, pol
 		// Clocks and native correlation belong to this pass. The configured retention
 		// owner, authorization resolver and admission session remain run-owned.
 		pass := stream
+		if collector := h.GetStatsCollector(); collector != nil {
+			pass.TCPDiagnostics = collector.EnsureTCPDiagnostics()
+		} else if pass.TCPDiagnostics == nil {
+			// Literal test owners lack a run collector; retain local diagnostics only.
+			pass.TCPDiagnostics = tcpsipcount.New()
+		}
 		pass.ObservationClock = observationclock.NewLive(nil)
 		if h.IsOfflineCapture() {
 			pass.ObservationClock = observationclock.NewReplay()

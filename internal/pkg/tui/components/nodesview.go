@@ -1242,6 +1242,7 @@ func (n *NodesView) renderContent() string {
 	content += n.renderProcessorCounters()
 	content += n.renderForwardingCounters()
 	content += n.renderProtocolDiagnostics()
+	content += n.renderTCPDiagnostics()
 	content += n.renderSelectionRevalidation()
 	if detail := n.renderMediaAdmission(); detail != "" {
 		content += "\n" + detail

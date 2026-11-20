@@ -60,6 +60,7 @@ type tapVoIPSourcePolicy struct {
 // boundary. Shared authority, retention and output owners are borrowed by the
 // routing children and remain owned by the command for the whole run.
 func newTapVoIPCapturePass(ctx context.Context, localSource *source.LocalSource, procConfig voipprocessor.Config, streamConfig voip.Config, shards int, session *admissionintegration.Session, grace time.Duration, interfaces []string, policies tapVoIPSourcePolicy) (tapCapturePass, error) {
+	streamConfig.TCPDiagnostics = localSource.EnsureTCPDiagnostics()
 	procConfig.ObservationClock = localSource.ProtocolObservationClock()
 	procConfig.FileCorrelationIsolation = localSource.IsFiniteReplay()
 	procConfig.LiveCorrelationIsolation = !localSource.IsFiniteReplay()

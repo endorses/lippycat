@@ -14,6 +14,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/heartbeat"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
+	"github.com/endorses/lippycat/internal/pkg/processorcount"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -24,6 +25,15 @@ type TopologyPublisher interface {
 
 // ConnectedHunter represents a connected hunter node
 type ConnectedHunter struct {
+	TcpCounters                  *management.DiagnosticCounterMetadata
+	TcpEstablishedIdleRetentions uint64
+	TcpPreRearmDiscardedChunks   uint64
+	TcpRearmRejectedChunks       uint64
+	TcpRearmKeepaliveChunks      uint64
+	TcpOrphanControls            uint64
+	TcpAcceptRejectedControls    uint64
+	TcpReplacementDroppedBytes   uint64
+
 	packetReceiptEpoch                string
 	packetReceiptSaturated            bool
 	PacketReceiptCounters             *management.PacketReceiptCounters // Detached GetAll snapshot; nil on identity-bearing manager records.
@@ -459,6 +469,14 @@ func (m *Manager) updateHeartbeat(ctx context.Context, contract *HeartbeatStream
 			hunter.CaptureBufferOutputLen = stats.CaptureBufferOutputLen
 			hunter.CaptureBufferOutputCapacity = stats.CaptureBufferOutputCapacity
 			hunter.BufferBytes = stats.BufferBytes
+			hunter.TcpCounters = processorcount.CloneMetadata(stats.TcpCounters)
+			hunter.TcpEstablishedIdleRetentions = stats.TcpEstablishedIdleRetentions
+			hunter.TcpPreRearmDiscardedChunks = stats.TcpPreRearmDiscardedChunks
+			hunter.TcpRearmRejectedChunks = stats.TcpRearmRejectedChunks
+			hunter.TcpRearmKeepaliveChunks = stats.TcpRearmKeepaliveChunks
+			hunter.TcpOrphanControls = stats.TcpOrphanControls
+			hunter.TcpAcceptRejectedControls = stats.TcpAcceptRejectedControls
+			hunter.TcpReplacementDroppedBytes = stats.TcpReplacementDroppedBytes
 			hunter.RTPOwnershipUnresolved = stats.RtpOwnershipUnresolved
 			hunter.RTPOwnershipAmbiguous = stats.RtpOwnershipAmbiguous
 			hunter.IdentityInheritanceSuppressed = stats.IdentityInheritanceSuppressed
@@ -644,6 +662,7 @@ func (m *Manager) GetAll(filterID string) []*ConnectedHunter {
 		if hunter.RetirementDiscards != nil {
 			snapshot.RetirementDiscards = proto.Uint64(*hunter.RetirementDiscards)
 		}
+		snapshot.TcpCounters = processorcount.CloneMetadata(hunter.TcpCounters)
 		snapshot.Interfaces = append([]string(nil), hunter.Interfaces...)
 		snapshot.EventKinds = append([]int32(nil), hunter.EventKinds...)
 		if hunter.Capabilities != nil {

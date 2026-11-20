@@ -780,7 +780,7 @@ func (m Model) handleBridgeStats() (Model, tea.Cmd) {
 	// TCP Req+SDP/Rsp+SDP for diagnosing where SDP is
 	// RTP lookup: D=dst, S=src, F=fail (pure IP:port matching)
 	// Mrg S=MergeFromCallID set (found synthetic), A=attempts, OK=success, T=TCP handler triggered
-	msg := fmt.Sprintf("SIP:%d Mark:%d | Loss cap-gap:%d/%dB flush-gap:%d/%dB queue:%d/%dB parser:%d recovery:%d/%d | Det SDP:%d RTP Reg:%d RR:%d | TCP Req:%d+SDP:%d Rsp:%d+SDP:%d | RTP D:%d S:%d F:%d | Mrg S:%d A:%d OK:%d T:%d",
+	msg := fmt.Sprintf("Process aggregate debug | SIP:%d Mark:%d | Loss cap-gap:%d/%dB flush-gap:%d/%dB queue:%d/%dB parser:%d recovery:%d/%d | Det SDP:%d RTP Reg:%d RR:%d | TCP Req:%d+SDP:%d Rsp:%d+SDP:%d | RTP D:%d S:%d F:%d | Mrg S:%d A:%d OK:%d T:%d",
 		tcpStats.SIPMessagesDetected,
 		stats.TCPSIPFlowsMarked,
 		stats.ReassemblyNormalDiscontinuities, stats.ReassemblyNormalMissingBytes,

@@ -103,6 +103,7 @@ type ExportStatsMsg struct {
 
 // HunterContribution represents a hunter's contribution to overall traffic.
 type HunterContribution struct {
+	TCPDiagnostics                                   types.TCPDiagnostics
 	PacketReceiptCounters                            *management.PacketReceiptCounters
 	Fragments                                        *management.FragmentTelemetry
 	CounterEpoch                                     string
@@ -231,6 +232,7 @@ type Statistics struct {
 // These stats help identify backpressure issues where the TUI can't keep up
 // with packet ingestion rate.
 type BridgeStatistics struct {
+	TCPDiagnostics               types.TCPDiagnostics
 	PacketsReceived              int64 // Total packets received from capture
 	PacketsDisplayed             int64 // Deprecated compatibility alias for PacketsDelivered
 	InvalidEnvelopes             int64 // Invalid envelopes rejected before ingress acceptance
@@ -456,6 +458,11 @@ func (s *StatisticsView) protocolDistributionTitle() string {
 
 // SetBridgeStats updates the bridge statistics data
 func (s *StatisticsView) SetBridgeStats(bridgeStats *BridgeStatistics) {
+	if bridgeStats != nil {
+		copy := *bridgeStats
+		copy.TCPDiagnostics = bridgeStats.TCPDiagnostics.Clone()
+		bridgeStats = &copy
+	}
 	s.bridgeStats = bridgeStats
 	if s.dropStats != nil {
 		s.dropStats.UpdateFromBridgeStats(bridgeStats)
@@ -717,6 +724,7 @@ func (s *StatisticsView) prepareDistributedStats() {
 		}
 
 		contrib := HunterContribution{
+			TCPDiagnostics:            types.HunterTCPDiagnostics(hunter),
 			CounterEpoch:              hunter.CounterEpoch,
 			CountersSaturated:         types.CloneOptionalBool(hunter.CountersSaturated),
 			RawPackets:                types.CloneRawPacketStatus(hunter.RawPackets),
@@ -1104,7 +1112,7 @@ func (s *StatisticsView) View() string {
 		return ""
 	}
 
-	if (s.stats == nil || s.stats.TotalPackets == 0) && s.offlineGlobal == nil && !s.HasProtocolStats() && !s.hasReceiverPacketBatchReports() && !s.hasProtocolDiagnostics() && !(s.currentSubView == SubViewDistributed && s.HasDistributedData()) {
+	if (s.stats == nil || s.stats.TotalPackets == 0) && s.offlineGlobal == nil && !s.HasProtocolStats() && !s.hasReceiverPacketBatchReports() && !s.hasProtocolDiagnostics() && !s.hasLocalTCPDiagnostics() && !(s.currentSubView == SubViewDistributed && s.HasDistributedData()) {
 		emptyStyle := lipgloss.NewStyle().
 			Foreground(lipgloss.Color("240")).
 			Align(lipgloss.Center, lipgloss.Center).
@@ -1129,6 +1137,9 @@ func (s *StatisticsView) renderContent() string {
 			return s.renderSubViewHeader() + "\n\n" + s.renderDistributedSubView()
 		}
 		parts := []string{s.renderOfflineStatistics()}
+		if s.hasLocalTCPDiagnostics() {
+			parts = append(parts, s.renderLocalTCPDiagnostics())
+		}
 		if s.hasProtocolDiagnostics() {
 			parts = append(parts, s.renderProtocolDiagnostics())
 		}
@@ -1157,6 +1168,9 @@ func (s *StatisticsView) renderContent() string {
 	if diagnostics := s.renderOfflineStatistics(); diagnostics != "" {
 		result.WriteString("\n")
 		result.WriteString(diagnostics)
+	}
+	if s.currentSubView == SubViewOverview {
+		result.WriteString(s.renderLocalTCPDiagnostics())
 	}
 
 	return result.String()
@@ -2367,6 +2381,7 @@ func (s *StatisticsView) renderDistributedSubView() string {
 	result.WriteString("\n")
 	result.WriteString(s.renderHunterDetectorDiagnostics())
 	result.WriteString(s.renderHunterFragmentDiagnostics())
+	result.WriteString(s.renderHunterTCPDiagnostics())
 	result.WriteString(s.renderReceiverPacketBatchReports())
 	result.WriteString(s.renderProcessorCounters())
 	result.WriteString(s.renderForwardingCounters())

@@ -10,6 +10,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/constants"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
+	"github.com/endorses/lippycat/internal/pkg/tcpsipcount"
 	"github.com/endorses/lippycat/internal/pkg/voip"
 	"github.com/google/gopacket/layers"
 )
@@ -80,16 +81,24 @@ func samplingRatio(packetDelta int64, elapsed time.Duration) float64 {
 // it behind this small lifecycle API prevents the TUI delivery bridge from
 // owning assembler details.
 type tuiSIPReassemblyStage struct {
-	cancel    context.CancelFunc
-	assembler *pipeline.ReassemblyEngine
+	cancel      context.CancelFunc
+	assembler   *pipeline.ReassemblyEngine
+	diagnostics *tcpsipcount.Owner
 }
 
 func newTUISIPReassemblyStage(tracker *CallTracker, aggregator *LocalCallAggregator) *tuiSIPReassemblyStage {
 	ctx, cancel := context.WithCancel(context.Background())
 	handler := NewTUISIPHandler(tracker, aggregator)
-	factory := voip.NewSipStreamFactoryWithConfig(ctx, handler, *voip.GetConfig(), tracker.IsCallActive)
+	diagnostics := tcpsipcount.New()
+	config := *voip.GetConfig()
+	config.TCPDiagnostics = diagnostics
+	factory := voip.NewSipStreamFactoryWithConfig(ctx, handler, config, tracker.IsCallActive)
 	assembler := pipeline.NewReassemblyEngine(factory, pipeline.DefaultReassemblyConfig())
-	stage := &tuiSIPReassemblyStage{cancel: cancel, assembler: assembler}
+	stage := &tuiSIPReassemblyStage{cancel: cancel, assembler: assembler, diagnostics: diagnostics}
+	bridgeTCPDiagnostics.Lock()
+	bridgeTCPDiagnostics.stage = stage
+	bridgeTCPDiagnostics.value = scopedTCPDiagnostics(diagnostics.Snapshot())
+	bridgeTCPDiagnostics.Unlock()
 	go func() {
 		defer handler.Close()
 		if err := assembler.Run(ctx); err != nil {
@@ -131,11 +140,14 @@ func (s *tuiSIPReassemblyStage) process(env *pipeline.PacketEnvelope) {
 }
 
 func (s *tuiSIPReassemblyStage) publishStats() {
-	snapshot := s.assembler.LimitStats()
-	atomic.StoreInt64(&bridgeStats.ReassemblyNormalDiscontinuities, int64(snapshot.NormalDiscontinuities))               // #nosec G115 -- diagnostic counters
-	atomic.StoreInt64(&bridgeStats.ReassemblyNormalMissingBytes, int64(snapshot.NormalMissingBytes))                     // #nosec G115 -- diagnostic counters
-	atomic.StoreInt64(&bridgeStats.ReassemblyExplicitFlushDiscontinuities, int64(snapshot.ExplicitFlushDiscontinuities)) // #nosec G115 -- diagnostic counters
-	atomic.StoreInt64(&bridgeStats.ReassemblyExplicitFlushMissingBytes, int64(snapshot.ExplicitFlushMissingBytes))       // #nosec G115 -- diagnostic counters
+	withCurrentTUISIPStage(s, func() {
+		snapshot := s.assembler.LimitStats()
+		bridgeTCPDiagnostics.value = scopedTCPDiagnostics(s.diagnostics.Snapshot())
+		atomic.StoreInt64(&bridgeStats.ReassemblyNormalDiscontinuities, int64(snapshot.NormalDiscontinuities))               // #nosec G115 -- diagnostic counters
+		atomic.StoreInt64(&bridgeStats.ReassemblyNormalMissingBytes, int64(snapshot.NormalMissingBytes))                     // #nosec G115 -- diagnostic counters
+		atomic.StoreInt64(&bridgeStats.ReassemblyExplicitFlushDiscontinuities, int64(snapshot.ExplicitFlushDiscontinuities)) // #nosec G115 -- diagnostic counters
+		atomic.StoreInt64(&bridgeStats.ReassemblyExplicitFlushMissingBytes, int64(snapshot.ExplicitFlushMissingBytes))       // #nosec G115 -- diagnostic counters
+	})
 }
 
 func (s *tuiSIPReassemblyStage) close() {

@@ -645,6 +645,7 @@ func IsVoIPModeEnabled() bool {
 // These stats help identify backpressure issues where the TUI can't keep up
 // with packet ingestion rate.
 type BridgeStats struct {
+	TCPDiagnostics         types.TCPDiagnostics
 	PacketsReceived        int64 // Total packets received from capture
 	PacketsDisplayed       int64 // Deprecated compatibility alias for PacketsDelivered
 	BatchesSent            int64 // Batches successfully queued for TUI
@@ -915,6 +916,7 @@ func GetBridgeStats() BridgeStats {
 		retention = min(int64(1000), delivered*1000/validIngress)
 	}
 	return BridgeStats{
+		TCPDiagnostics:                         currentTUISIPDiagnostics(),
 		PacketsReceived:                        received,
 		PacketsDisplayed:                       atomic.LoadInt64(&bridgeStats.PacketsDisplayed),
 		BatchesSent:                            atomic.LoadInt64(&bridgeStats.BatchesSent),
@@ -957,6 +959,7 @@ func ClearPendingPackets() {
 
 // ResetBridgeStats resets bridge statistics to zero.
 func ResetBridgeStats() {
+	resetTUISIPDiagnostics()
 	resetIngressTelemetry()
 	dropTracker.reset()
 	atomic.StoreInt64(&bridgeStats.PacketsReceived, 0)

@@ -4,6 +4,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
 	"github.com/endorses/lippycat/internal/pkg/sipretention"
 	"github.com/endorses/lippycat/internal/pkg/smsflow"
+	"github.com/endorses/lippycat/internal/pkg/tcpsipcount"
 	"sync"
 	"time"
 )
@@ -27,6 +28,8 @@ func initConfigDefaults() {}
 
 // Config holds all configurable VoIP processing parameters
 type Config struct {
+	// TCPDiagnostics is composition-owned; nil leaves scoped diagnostics unavailable.
+	TCPDiagnostics *tcpsipcount.Owner `json:"-" yaml:"-" mapstructure:"-"`
 	// ObservationClock is fixed before construction and governs analysis retention only.
 	ObservationClock *observationclock.Clock `json:"-" yaml:"-" mapstructure:"-"`
 	// SIP retention limits apply across all capture-owned parser and sink handoffs.

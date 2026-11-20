@@ -1440,6 +1440,7 @@ retained storage formats, signature domains and configured limits remain valid.
 - [x] Record hunter VoIP RTP attribution outcomes directly into the source/run collector across finite-pass, scoped-domain and forwarding-manager replacement; preserve coherent source overflow and saturating leaf/native snapshots without changing attribution or packet decisions.
 - [x] Saturate SIP retry outcome counters within a constructor-owned aggregator lifetime and publish coherent epoch/overflow metadata through heartbeat, status/topology, JSON and remote diagnostics without changing retry decisions or call state.
 - [x] Saturate PCAP writer and shared-registry cumulative diagnostics within separate owner lifetimes; preserve exact gauges, identity/admission/finalization behavior, writer-replacement semantics and compatible status/heartbeat/topology/JSON/remote publication.
+- [x] Give the seven published TCP SIP diagnostics independent capture-run owners with checked counts, retain owners across domains/shards/pass replacements, isolate TUI capture resets and preserve heartbeat/status/topology/JSON/remote availability without source-loss inference.
 - [ ] Preserve cumulative capture/process counters through route and buffer replacement; reconstruct durable gauges independently after restart. Saturate counters with sticky markers rather than wrap.
 - [ ] Replace the generic-drop alias to batch-channel loss with actual stage counters and account shutdown/retirement/revocation separately. Successful SIP demotion remains nonloss.
 - [ ] Publish actual slot occupancy/capacity and unique owned bytes from reservation owners. Distinguish absent queues and unavailable/zero-capacity samples in local diagnostics and compatible legacy fields.
@@ -14679,3 +14680,45 @@ and every dedicated LI package. The two scoped retry/PCAP items are complete:
 the plan now contains 315 checked and 97 unchecked items. Broader cumulative
 counter and stage-accounting work remains open. Production/test source stayed
 frozen through final validation.
+
+## Execution update — Capture-owned TCP SIP diagnostics
+
+The seven published TCP SIP diagnostics now have independent capture-run owners
+with checked counts, constructor epochs and sticky overflow observations. Hunter
+and native tap retain owners across protocol domains, reassembly shards and
+joined pass replacements. Local TUI stages own separate counters, and capture
+reset no longer resets process-wide TCP debug metrics. A retired stage cannot
+replace the active stage's published diagnostics.
+
+The [TCP diagnostic ownership follow-up](../research/hunter-completeness-coverage.md#hc-22-tcp-diagnostic-ownership)
+links actual recording, replacement, saturation, heartbeat, native, status,
+topology, JSON and compatibility evidence. Processor heartbeat storage and both
+status/topology projections now retain all seven existing scalar values with
+independent metadata; they previously discarded those fields. Source epochs,
+source overflow, packet counts, parser/control decisions and exact gauges stay
+independent. Remote Nodes/Statistics retain per-hunter availability and units.
+
+The broader cumulative-counter and stage-accounting rows remain open. Analysis
+revision remains `network-observations-v13`; no new performance gate or dependency
+is introduced. The scoped item is verified by the final qualification below.
+
+Focused owner/leaf regressions pass ordinary tests and three LI race
+repetitions. Runtime composition, projection/compatibility and consumer checks
+pass three ordinary and LI race repetitions. Independent read-only
+reviews report no material findings after correcting same-stage TUI sample
+ordering; the deterministic regression joins a parked publication and real
+stage close. Full affected LI race suites pass VoIP (18.893s), hunt (6.814s),
+tap (15.509s), hunter (39.391s), native source (3.566s), processor (150.615s),
+receiver manager (1.070s), counter compatibility (1.141s), remote capture
+(2.911s), status client (1.222s), TUI (84.281s), components (63.224s) and every
+affected subpackage. Supported non-CUDA build partitions, vet and LI
+implementation exclusion pass. Management generation reproduces exactly.
+Manual checks and all English, German and Catalan editions pass with all 6,659
+current messages translated; the existing gettext/mdBook version warning remains
+nonfatal. Production/test source stays frozen through final qualification.
+
+The final serialized `make test` passes every all-tag package, integration
+(128.163s) and every dedicated LI package. The scoped TCP diagnostic item is
+complete: the plan now contains 316 checked and 97 unchecked items. Broader
+cumulative-counter and stage-accounting rows remain open. Production/test
+source stayed frozen through final qualification.

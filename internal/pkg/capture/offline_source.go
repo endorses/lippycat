@@ -94,6 +94,8 @@ func RunOfflineSourceOrderStream(ctx context.Context, paths []string, filter str
 			return err
 		}
 	}
+	ctx, finishFragments := beginOfflineFragmentPass(ctx, options.OnOfflineFragmentDiagnostics)
+	defer finishFragments()
 	parent := ctx
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()

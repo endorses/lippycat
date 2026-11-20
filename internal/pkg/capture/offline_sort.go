@@ -106,6 +106,8 @@ func RunOfflineSortedStream(ctx context.Context, devices []pcaptypes.PcapInterfa
 	if err != nil {
 		return nil, err
 	}
+	ctx, finishFragments := beginOfflineFragmentPass(ctx)
+	defer finishFragments()
 	files := &offlineSortFiles{}
 	defer func() {
 		if closeErr := files.Close(); closeErr != nil {

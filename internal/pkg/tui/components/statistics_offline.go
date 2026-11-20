@@ -76,6 +76,12 @@ func (s *StatisticsView) renderOfflineStatistics() string {
 			fmt.Fprintf(&out, "  Bounded cardinality estimates: %s\n", strings.Join(stats.TruncatedCardinality, ", "))
 		}
 	}
+	summary := s.GetDropSummary()
+	if fragments := fragmentDiagnosticLines(summary.IPv4Defrag, summary.IPv6Defrag); len(fragments) != 0 {
+		out.WriteString("\nPhysical input fragment diagnostics (final global scan):\n")
+		out.WriteString(strings.Join(fragments, "\n"))
+		out.WriteByte('\n')
+	}
 	if s.offlineAnalysisPending {
 		out.WriteString("\nProtocol statistics, Events and Calls pending ordered analysis.")
 	} else {

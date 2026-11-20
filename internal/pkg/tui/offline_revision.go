@@ -24,14 +24,16 @@ import (
 // datasets belong to the session, including when a completion message is lost.
 // A completed revision never overwrites fields in an already published base.
 type offlineRevisionSnapshot struct {
-	Revision      offline.AnalysisRevision
-	Dataset       offline.Dataset
-	EventDataset  offline.EventDataset
-	EventStore    *store.EventStore
-	Calls         []types.CallInfo
-	Tracker       *CallTracker
-	TLSDecryptor  *TLSDecryptor
-	AnalysisStats eventanalysis.Stats
+	Revision                 offline.AnalysisRevision
+	Dataset                  offline.Dataset
+	EventDataset             offline.EventDataset
+	EventStore               *store.EventStore
+	Calls                    []types.CallInfo
+	Tracker                  *CallTracker
+	TLSDecryptor             *TLSDecryptor
+	AnalysisStats            eventanalysis.Stats
+	FragmentDiagnostics      capture.OfflineFragmentDiagnostics
+	FragmentDiagnosticsKnown bool
 }
 
 type offlineViewCloser struct {
@@ -40,30 +42,32 @@ type offlineViewCloser struct {
 }
 
 type offlineIndexedSession struct {
-	closeMu           sync.Mutex
-	eventMu           sync.Mutex
-	eventClosed       bool
-	eventClosers      []offlineViewCloser
-	analysisMu        sync.Mutex
-	analysisCancel    context.CancelCauseFunc
-	analysisDone      chan struct{}
-	analysisCandidate *offlineIndexedSession
-	markRange         *offlineMarkRangeState
-	export            *offlineExportState
-	browser           *offlineBrowser
-	filter            *offlineFilterOwner
-	related           *offlineRelatedOwner
-	Dataset           offline.Dataset
-	EventDataset      offline.EventDataset
-	sortCleanup       io.Closer
-	builder           *offline.Builder
-	eventBuilder      *offline.EventBuilder
-	expectedPackets   uint64
-	EventStore        *store.EventStore
-	Calls             []types.CallInfo
-	Tracker           *CallTracker
-	TLSDecryptor      *TLSDecryptor
-	AnalysisStats     eventanalysis.Stats
+	closeMu                  sync.Mutex
+	eventMu                  sync.Mutex
+	eventClosed              bool
+	eventClosers             []offlineViewCloser
+	analysisMu               sync.Mutex
+	analysisCancel           context.CancelCauseFunc
+	analysisDone             chan struct{}
+	analysisCandidate        *offlineIndexedSession
+	markRange                *offlineMarkRangeState
+	export                   *offlineExportState
+	browser                  *offlineBrowser
+	filter                   *offlineFilterOwner
+	related                  *offlineRelatedOwner
+	Dataset                  offline.Dataset
+	EventDataset             offline.EventDataset
+	sortCleanup              io.Closer
+	builder                  *offline.Builder
+	eventBuilder             *offline.EventBuilder
+	expectedPackets          uint64
+	EventStore               *store.EventStore
+	Calls                    []types.CallInfo
+	Tracker                  *CallTracker
+	TLSDecryptor             *TLSDecryptor
+	AnalysisStats            eventanalysis.Stats
+	FragmentDiagnostics      capture.OfflineFragmentDiagnostics
+	FragmentDiagnosticsKnown bool
 }
 
 func snapshotOfflineRevision(s *offlineIndexedSession) *offlineRevisionSnapshot {
@@ -71,6 +75,7 @@ func snapshotOfflineRevision(s *offlineIndexedSession) *offlineRevisionSnapshot 
 		Revision: s.Dataset.Revision(), Dataset: s.Dataset, EventDataset: s.EventDataset,
 		EventStore: s.EventStore, Calls: s.Calls, Tracker: s.Tracker,
 		TLSDecryptor: s.TLSDecryptor, AnalysisStats: s.AnalysisStats,
+		FragmentDiagnostics: s.FragmentDiagnostics, FragmentDiagnosticsKnown: s.FragmentDiagnosticsKnown,
 	}
 }
 
@@ -298,6 +303,9 @@ func indexOfflineProgressiveDataset(ctx context.Context, storage *offline.Storag
 	var prepared *capture.OfflineLocatorStream
 	basePass := true
 	var prepareErr error
+	ctx = capture.WithOfflineFragmentObserver(ctx, func(summary capture.OfflineFragmentDiagnostics) {
+		session.FragmentDiagnostics, session.FragmentDiagnosticsKnown = summary, true
+	})
 	openErr := capture.StartOfflineSnifferOrdered(cfg.Inputs, cfg.BPFFilter, func(devices []pcaptypes.PcapInterface, filter string) {
 		prepared, prepareErr = capture.PrepareOfflineLocatorStream(ctx, devices, filter, storage, func(p capture.OfflineSortProgress) {
 			if !basePass {
@@ -375,6 +383,7 @@ func indexOfflineProgressiveDataset(ctx context.Context, storage *offline.Storag
 		return session, nil, err
 	}
 	candidate := &offlineIndexedSession{EventStore: store.NewEventStore(cfg.EventCapacity), Tracker: NewCallTrackerWithCapacity(cfg.MaxCalls), expectedPackets: session.Dataset.Count()}
+	candidate.FragmentDiagnostics, candidate.FragmentDiagnosticsKnown = session.FragmentDiagnostics, session.FragmentDiagnosticsKnown
 	candidate.builder, err = storage.NewCompactRevisionBuilder(session.Dataset, offline.CompletedRevision, materializeOfflinePacket)
 	if err != nil {
 		session.analysisMu.Lock()

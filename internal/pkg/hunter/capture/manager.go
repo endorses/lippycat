@@ -908,14 +908,16 @@ func (m *Manager) CaptureBoundary() time.Time {
 // captureGeneration is the local owner token, independent of optional physical
 // observation identity. All result fields are protected by Manager.resultMu.
 type captureGeneration struct {
-	cleanupMu          sync.Mutex
-	ctx                context.Context
-	done               chan struct{}
-	callback           func(error)
-	reported, finished bool
-	callbackDone       chan struct{}
-	finalError         error
-	compiler           *capture.CaptureCompilerLease
+	cleanupMu             sync.Mutex
+	ctx                   context.Context
+	done                  chan struct{}
+	callback              func(error)
+	reported, finished    bool
+	callbackDone          chan struct{}
+	finalError            error
+	compiler              *capture.CaptureCompilerLease
+	offlineFragments      capture.OfflineFragmentDiagnostics
+	offlineFragmentsKnown bool
 }
 
 // SetOriginalRecordHandler replaces the observer for future capture generations.
@@ -1006,6 +1008,25 @@ func (m *Manager) Completion() *Completion {
 		return nil
 	}
 	return &Completion{manager: m, generation: m.activeGeneration}
+}
+
+// OfflineFragmentDiagnostics returns the final detached summary of the current
+// physical pass. Availability requires an actual scan, not header preflight.
+func (m *Manager) OfflineFragmentDiagnostics() (capture.OfflineFragmentDiagnostics, bool) {
+	m.resultMu.Lock()
+	defer m.resultMu.Unlock()
+	if m.activeGeneration == nil {
+		return capture.OfflineFragmentDiagnostics{}, false
+	}
+	return m.activeGeneration.offlineFragments, m.activeGeneration.offlineFragmentsKnown
+}
+
+// OfflineFragmentDiagnostics remains attached to this completion after later
+// passes replace the manager's active generation.
+func (c *Completion) OfflineFragmentDiagnostics() (capture.OfflineFragmentDiagnostics, bool) {
+	c.manager.resultMu.Lock()
+	defer c.manager.resultMu.Unlock()
+	return c.generation.offlineFragments, c.generation.offlineFragmentsKnown
 }
 
 // Done closes after this generation and its callbacks have joined.
@@ -1162,6 +1183,11 @@ func (m *Manager) startOffline(filters []*management.Filter) error {
 		return nil
 	}
 	options.OnRuntimeError = func(err error) { m.reportGenerationError(generation, err) }
+	options.OnOfflineFragmentDiagnostics = func(summary capture.OfflineFragmentDiagnostics) {
+		m.resultMu.Lock()
+		defer m.resultMu.Unlock()
+		generation.offlineFragments, generation.offlineFragmentsKnown = summary, true
+	}
 	buffer := m.packetBuffer
 	paths := append([]string(nil), m.offlineFiles...)
 	go func() {

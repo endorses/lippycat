@@ -2,7 +2,10 @@
 
 package tui
 
-import "github.com/endorses/lippycat/internal/pkg/offline"
+import (
+	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/offline"
+)
 
 func (m *Model) publishOfflineStatistics(query offline.Query) {
 	global := m.offlineDataset().Statistics()
@@ -40,4 +43,12 @@ func (m *Model) installOfflineGlobalStatistics() {
 	// carrying capture loss or bridge health from the previous session.
 	m.uiState.StatisticsView.GetDropStats().Reset()
 	m.uiState.StatisticsView.SetBridgeStats(nil)
+	var fragments capture.OfflineFragmentDiagnostics
+	if m.offlineView != nil && m.offlineView.FragmentDiagnosticsKnown {
+		fragments = m.offlineView.FragmentDiagnostics
+	} else if m.offlineSession != nil && m.offlineSession.FragmentDiagnosticsKnown {
+		fragments = m.offlineSession.FragmentDiagnostics
+	}
+	m.uiState.StatisticsView.GetDropStats().SetIPv4Defrag(fragments.IPv4)
+	m.uiState.StatisticsView.GetDropStats().SetIPv6Defrag(fragments.IPv6)
 }

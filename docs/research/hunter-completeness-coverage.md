@@ -438,11 +438,11 @@ Focused regression pointers:
 
 - [`TestIPv4OfflineOrdinaryRecordAdvancesExpiryBeforeBPF`](../../internal/pkg/capture/defrag_safety_integration_test.go)
 
-Execution result: **not-run individually for this ledger**; see the executed
-package/suite qualification above. Complete structured operator coverage of rejection,
-expiry and eviction reasons and the broader fragment-contributor original/provenance
-contract. Optional explicit eviction behavior is not established by
-reject-without-eviction tests.
+Execution result: structured configuration and local live/offline diagnostics are
+qualified in the [physical-pass follow-up](#hc-22-ordered-fragment-diagnostics).
+The broader fragment-contributor original/provenance contract remains partial.
+Optional eviction is unsupported; incoming rejection is the sole supported
+capacity policy. Remote status propagation remains separate open telemetry work.
 
 <a id="hc-14"></a>
 
@@ -2419,3 +2419,92 @@ and dedicated LI suites. No production or test source changed during final
 qualification. The scoped local-diagnostics task is checked off: 305 plan items
 are checked and 98 remain open, including ordered-reader diagnostic publication
 in the fragment parent row.
+
+<a id="hc-22-ordered-fragment-diagnostics"></a>
+
+## Final fragment diagnostics for physical offline passes
+
+Actual source-order, timestamp-ordered and externally sorted readers now retain
+one detached final fragment summary. Locator preparation publishes the physical
+scan once; replaying that prepared index preserves its summary without counting
+normalization again. Each independently bounded IPv4 file owner contributes once
+before cleanup erases its state. IPv6 is sampled once from the shared pass pool,
+including counters from already retired sections and file arguments.
+
+These are existing reassembler counters, not a census of raw fragmented packets.
+Fragments forwarded without reconstruction do not increment reassembly attempts;
+decode failures before reassembler admission remain source errors. The final values preserve
+fragment-attempt and datagram units, primary rejection reasons and saturating
+rejection totals. Retained gauges are zero after reader
+retirement; closing a scope never invents idle expiry. Reading diagnostics does
+not advance observation time, alter packet selection or change admission. The
+existing capture-clock expiry checks still run on valid original records before
+BPF, independently of whether a resulting packet reaches a consumer.
+
+The operator log `Offline fragment diagnostics` publishes once for each physical
+pass that observes fragments, including partial failure or cancellation. Typed
+observers also receive a zero summary for an actual fragment-free scan. Header
+validation, failed source-order preflight and failed activation emit none. Other
+reader APIs can read an earlier file before a later header fails; their genuine
+partial work remains observable. No new source labels, packet contents, retained
+maps or wire fields are added.
+
+Hunter completion tokens retain their own final values after a later generation
+starts. Native tap exposes the summary with its actual activation epoch and
+rejects stale publication. Watch-file carries the physical summary through base
+and completed revisions and installs it only with the accepted session/revision;
+its Statistics card labels the values as a final global scan, independently of
+the current query. Failed unpublished sessions remain observable through the
+operator log. Remote heartbeat/batch propagation remains a separate open task.
+
+Implementation: [pass summary](../../internal/pkg/capture/offline_fragment_diagnostics.go),
+[cursor retirement](../../internal/pkg/capture/offline_cursor.go),
+[source-order runner](../../internal/pkg/capture/offline_source.go),
+[ordered runner](../../internal/pkg/capture/snifferstarter.go),
+[external sorting](../../internal/pkg/capture/offline_sort.go),
+[locator preparation](../../internal/pkg/capture/offline_locator_sort.go),
+[hunter generations](../../internal/pkg/hunter/capture/manager.go),
+[tap source](../../internal/pkg/processor/source/offline.go), and
+[watch revisions](../../internal/pkg/tui/offline_revision.go).
+
+Analysis revision remains `network-observations-v13`. Interpretation, configured
+limits, source custody, authorization, expiry, pacing and retained formats keep
+their existing meanings. Incoming fragments are rejected at capacity; optional
+eviction remains unsupported. No dependency or performance acceptance gate is
+introduced.
+
+Regressions exercise [real physical reader contracts](../../internal/pkg/capture/offline_fragment_diagnostics_contract_test.go),
+[default structured logging](../../internal/pkg/capture/offline_fragment_logging_test.go),
+[hunter completion generations](../../internal/pkg/hunter/capture/offline_fragment_diagnostics_test.go),
+[native tap epochs](../../internal/pkg/processor/source/offline_fragment_diagnostics_test.go),
+[watch preparation/revisions/publication](../../internal/pkg/tui/offline_fragment_diagnostics_test.go), and
+[offline Statistics rendering](../../internal/pkg/tui/components/offline_fragment_diagnostics_test.go).
+Mixed IPv4/IPv6 fixtures include duplicates, atomic fragments, incomplete work,
+repeated paths and PCAPNG sections. They check before-BPF expiry, fresh passes,
+prepared replay silence, real partial reads before later errors, source framing
+failure, primary rejection reasons and detached zero-gauge retirement. Active
+source-order/ordered cancellation and deterministic post-read sorted/locator
+cancellation cover their existing lifecycle boundaries without sleeps.
+
+Supported non-CUDA build partitions, vet and LI implementation exclusion pass.
+Manual checks and English, German and Catalan editions pass with all 6,644
+current messages translated; the existing gettext/mdBook version warning is
+nonfatal. Committed API overlays preserve unrelated local event protobuf drafts.
+
+Independent review finds no change to source error ordering, packet custody,
+clock advancement or scope admission. Focused physical-reader contracts pass
+ordinary and LI races repeated three times (1.183s and 1.152s). Isolated default
+logging passes ordinary and LI races (6.198s and 6.163s). Actual consumer tests
+pass normal, ordinary-race and LI-race builds.
+
+The final affected LI race suites pass capture (27.876s), TUI (126.279s),
+components (100.978s), hunter capture (6.408s), tap source (6.751s), sniff (3.855s),
+hunt (9.676s) and tap (24.511s), including affected TUI subpackages. Production
+and test sources remain unchanged during final qualification.
+
+Final serialized `make test` passes all-tag package tests, integration (128.227s)
+and dedicated LI suites. The fragment configuration/diagnostics row is checked:
+306 plan items are checked and 97 remain open. Optional eviction is not added;
+reject-incoming remains the sole supported capacity policy. Broader remote
+telemetry and fragment-contributor provenance remain open. No production or test
+source changed during final qualification.

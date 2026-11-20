@@ -31,12 +31,13 @@ type offlinePacketReader interface {
 	ReadPacketData() ([]byte, gopacket.CaptureInfo, error)
 }
 type offlineCursor struct {
-	readerReservation *offlineReaderReservation
-	inputGuard        *offlineInputGuard
-	sourceScope       observationscope.Scope
-	preserveFragments bool // Finite source runner mirrors live capture's fragment policy.
-	onOriginalRecord  func()
-	highWater         *offlineObservationClock // Shared pass clock, independent of the original record timestamp.
+	fragmentDiagnostics *offlineFragmentPass
+	readerReservation   *offlineReaderReservation
+	inputGuard          *offlineInputGuard
+	sourceScope         observationscope.Scope
+	preserveFragments   bool // Finite source runner mirrors live capture's fragment policy.
+	onOriginalRecord    func()
+	highWater           *offlineObservationClock // Shared pass clock, independent of the original record timestamp.
 
 	scanBuffer         []byte // Borrowed only by synchronous locator preparation.
 	backings           *offline.BackingRegistry
@@ -110,6 +111,7 @@ func newOfflineCursor(ctx context.Context, dev pcaptypes.PcapInterface, filter s
 	}
 	c := &offlineCursor{readerReservation: readerClaim, espConfig: espConfig, path: dev.Name(), sourceIndex: sourceIndex, ip4: ipv4Defrag, ip6: v6}
 	claimTransferred = true
+	c.fragmentDiagnostics, _ = ctx.Value(offlineFragmentPassKey{}).(*offlineFragmentPass)
 	defer func() {
 		if err != nil {
 			if report, ok := ctx.Value(offlineRuntimeErrorKey{}).(func(error)); ok {
@@ -290,6 +292,7 @@ func (c *offlineCursor) Close() error {
 		metadataErr = c.ngFraming.releaseReaderMetadata()
 		c.ngFraming = nil
 	}
+	c.fragmentDiagnostics.retireIPv4(c.ip4)
 	c.ip4 = nil
 	for _, domain := range c.ip6Domains {
 		domain.Close()
@@ -335,6 +338,7 @@ func (c *offlineCursor) next(ctx context.Context, decoder *offlinePacketDecoder)
 	if c.closed {
 		return PacketInfo{}, errors.New("offline cursor is closed")
 	}
+	c.fragmentDiagnostics.activate()
 	for {
 		if err := ctx.Err(); err != nil {
 			return PacketInfo{}, err

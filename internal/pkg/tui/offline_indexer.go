@@ -143,6 +143,9 @@ func indexOfflineDatasetPrepared(ctx context.Context, storage *offline.Storage, 
 	if preparedAnalysis != nil {
 		session = preparedAnalysis.session
 	}
+	ctx = capture.WithOfflineFragmentObserver(ctx, func(summary capture.OfflineFragmentDiagnostics) {
+		session.FragmentDiagnostics, session.FragmentDiagnosticsKnown = summary, true
+	})
 	defer func() {
 		if err != nil {
 			result = nil

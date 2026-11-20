@@ -711,9 +711,9 @@ configuration increment. The broader structured rejection-reason row remains ope
 - [x] Handle initial SYN versus SYN-ACK, FIN/RST and expiry-before-refresh correctly. Keep hinting independent of application reassembly and refresh only on qualifying traffic.
 - [x] Harden IPv4: compare duplicate/overlapping bytes, invalidate conflicts, preserve the zero-offset header, validate non-final alignment and terminal bounds, expire before use and default to rejecting incoming work at quota.
 - [x] Add IPv6 aggregate datagram/fragment/payload and per-datagram limits with early conflict invalidation and correct atomic-fragment handling. Share budgets across scoped owners rather than multiply them.
-- [ ] Expose fragment scopes, units/defaults, expiry/rejection/eviction reasons and optional explicit eviction policy through validated configuration.
+- [x] Expose fragment scopes, units/defaults, expiry/rejection/eviction reasons and optional explicit eviction policy through validated configuration.
 - [x] Resolve strict IPv4/IPv6 YAML and canonical environment limits before command side effects or checked capture/ordered-reader activation; freeze per-activation/pass values, honor explicit typed overrides and document existing scope, units and reject-without-eviction behavior.
-- [x] Publish bounded primary fragment rejection reasons with saturating totals in native shared-capture snapshots/session heartbeats and both local TUI families; preserve attempt/datagram/gauge units, raw-loss separation and existing admission order. Keep ordered-reader diagnostics open in the parent row.
+- [x] Publish bounded primary fragment rejection reasons with saturating totals in native shared-capture snapshots/session heartbeats and both local TUI families; preserve attempt/datagram/gauge units, raw-loss separation and existing admission order. Ordered-reader publication is qualified in the final offline fragment diagnostics update below.
 - [x] Reject explicit unlimited detector settings in bounded operation and retain separate flow/cache/SIP-pair pressure, expiry and eviction diagnostics.
 - [x] Refuse new general TCP connections at quota without flushing admitted streams; preserve existing bidirectional SIP quota behavior across shards without retaining refused native connections.
 - [ ] Consolidate TCP payload/metadata accounting, including application buffers, contributors and queued-page retention across the relevant shared owners.
@@ -14020,3 +14020,51 @@ and dedicated LI suites. No production or test source changed during final
 qualification. The scoped local-diagnostics task is checked off: 305 plan items
 are checked and 98 remain open, including ordered-reader diagnostic publication
 in the fragment parent row.
+
+
+## Execution update — Final offline fragment diagnostics
+
+Physical source-order, timestamp-ordered, sorted and locator-preparation passes
+publish one final detached IPv4/IPv6 summary, including failure or cancellation.
+IPv4 accumulates each retired file reader once; IPv6 samples its shared pass pool
+once. Final retained gauges are zero after cleanup, which does not count as idle
+expiry. Header validation and failed source-order readiness emit no phantom pass;
+genuine partial reads before later errors retain their observed outcomes.
+
+The default operator log covers passes with reassembly work. Optional typed
+observers also report an actual fragment-free scan. Replaying a prepared locator
+index does not observe normalization again. Hunter completion tokens retain
+historical values, tap ties publication to its actual activation epoch, and
+watch-file preserves the summary through base/completed revisions and displays
+it as final global input work. Remote heartbeat/batch propagation stays open in
+the broader telemetry tasks.
+
+The [ordered fragment follow-up](../research/hunter-completeness-coverage.md#hc-22-ordered-fragment-diagnostics)
+records lifecycle semantics, integrations and verification. Existing attempt and
+datagram units, primary reasons, rejection saturation and raw-loss separation
+remain intact. Fragments forwarded without reconstruction do not increment
+reassembly attempts; decode failures before admission remain source errors. Incoming rejection remains the
+supported capacity policy, and optional eviction remains unsupported.
+
+Analysis revision remains `network-observations-v13`. No canonical interpretation,
+configured limit, custody, authorization, expiry, pacing, retained format,
+dependency or performance acceptance gate changes.
+
+Independent review finds no change to source error ordering, packet custody,
+clock advancement or scope admission. Focused physical-reader contracts pass
+ordinary and LI races repeated three times (1.183s and 1.152s). Isolated default
+logging passes ordinary and LI races (6.198s and 6.163s). Actual consumer tests
+pass normal, ordinary-race and LI-race builds.
+
+The final affected LI race suites pass capture (27.876s), TUI (126.279s),
+components (100.978s), hunter capture (6.408s), tap source (6.751s), sniff (3.855s),
+hunt (9.676s) and tap (24.511s), including affected TUI subpackages. Supported
+non-CUDA builds, vet, LI exclusion and every manual edition pass. Production and
+test sources remain unchanged during final qualification.
+
+Final serialized `make test` passes all-tag package tests, integration (128.227s)
+and dedicated LI suites. The fragment configuration/diagnostics row is checked:
+306 plan items are checked and 97 remain open. Optional eviction is not added;
+reject-incoming remains the sole supported capacity policy. Broader remote
+telemetry and fragment-contributor provenance remain open. No production or test
+source changed during final qualification.

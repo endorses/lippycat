@@ -310,6 +310,8 @@ func PrepareOfflineLocatorStream(ctx context.Context, devices []pcaptypes.PcapIn
 	if err != nil {
 		return nil, err
 	}
+	ctx, finishFragments := beginOfflineFragmentPass(ctx)
+	defer finishFragments()
 	s := &OfflineLocatorStream{storage: storage, backings: storage.NewBackingRegistry(), devices: append([]pcaptypes.PcapInterface(nil), devices...), ordering: "direct"}
 	s.progress = progress
 	retainedBytes := uint64(8192 + len(devices)*1024)

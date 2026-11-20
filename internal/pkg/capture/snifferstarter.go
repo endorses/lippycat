@@ -198,6 +198,8 @@ func runOfflineOrderedStream(ctx context.Context, devices []pcaptypes.PcapInterf
 	if err != nil {
 		return err
 	}
+	ctx, finishFragments := beginOfflineFragmentPass(ctx)
+	defer finishFragments()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	cursors := make([]*offlineCursor, 0, len(devices))
@@ -309,6 +311,12 @@ func readAllPacketsFromDevice(dev pcaptypes.PcapInterface, filter string) ([]Pac
 }
 
 func readAllPacketsFromDeviceContext(ctx context.Context, dev pcaptypes.PcapInterface, filter string) (packets []PacketInfo, err error) {
+	ctx, err = withOfflineIPv6Pool(ctx)
+	if err != nil {
+		return nil, err
+	}
+	ctx, finishFragments := beginOfflineFragmentPass(ctx)
+	defer finishFragments()
 	cursor, err := newOfflineCursor(ctx, dev, filter, 0)
 	if err != nil {
 		return nil, err

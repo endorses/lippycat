@@ -260,6 +260,7 @@ type LocalSource struct {
 	firstCaptureEpoch          atomic.Pointer[string]
 	currentReplayPass          atomic.Uint32
 	pendingReplayPass          atomic.Uint32
+	offlineFragments           atomic.Pointer[offlineFragmentSnapshot]
 
 	// Capture state (packetBuffer is atomic: Stats() reads it concurrently with Start())
 	packetBuffer atomic.Pointer[capture.PacketBuffer]

@@ -61,7 +61,7 @@ func TestUpstreamSecurityEventRecoveryRejectsBeforeSpoolEffects(t *testing.T) {
 	t.Setenv("LIPPYCAT_PRODUCTION", "")
 	manager := NewManager(Config{ForwardMode: "events"}, nil)
 	t.Cleanup(manager.Disconnect)
-	root := filepath.Join(t.TempDir(), "must-not-exist")
+	root := filepath.Join(privateUpstreamSpoolRoot(t), "must-not-exist")
 	t.Setenv("LIPPYCAT_PRODUCTION", "TRUE")
 	router, err := NewEventRouter(manager, EventRouterConfig{SpoolDirectory: root, Profile: eventsv1.IngressProfile_INGRESS_PROFILE_MEMORY_ONLY})
 	require.Nil(t, router)
@@ -72,7 +72,7 @@ func TestUpstreamSecurityEventRecoveryRejectsBeforeSpoolEffects(t *testing.T) {
 	// A real recovered producer spool is left untouched: opening it would
 	// normalize/validate its files and could change custody state.
 	t.Setenv("LIPPYCAT_PRODUCTION", "")
-	root = t.TempDir()
+	root = privateUpstreamSpoolRoot(t)
 	router, err = NewEventRouter(manager, EventRouterConfig{SpoolDirectory: root, Policy: eventspool.DropOldest, Profile: eventsv1.IngressProfile_INGRESS_PROFILE_MEMORY_ONLY})
 	require.NoError(t, err)
 	require.NoError(t, router.HandleEvent(context.Background(), routedDNS("node", "30313233343536373839616263646566", 1)))
@@ -96,15 +96,15 @@ func TestUpstreamSecurityStopsFutureEventRouteCreation(t *testing.T) {
 	t.Setenv("LIPPYCAT_PRODUCTION", "")
 	manager := NewManager(Config{ForwardMode: "events"}, nil)
 	t.Cleanup(manager.Disconnect)
-	root := filepath.Join(t.TempDir(), "must-not-exist")
+	root := filepath.Join(privateUpstreamSpoolRoot(t), "must-not-exist")
 	router, err := NewEventRouter(manager, EventRouterConfig{SpoolDirectory: root, Profile: eventsv1.IngressProfile_INGRESS_PROFILE_MEMORY_ONLY})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, router.Close(context.Background())) })
+	before := destinationOwnerTree(t, root)
 	t.Setenv("LIPPYCAT_PRODUCTION", "TRUE")
 	require.ErrorContains(t, router.HandleEvent(context.Background(), routedDNS("node", "30313233343536373839616263646566", 1)), "plaintext")
 	require.Empty(t, router.routes)
-	_, err = os.Stat(root)
-	require.ErrorIs(t, err, os.ErrNotExist)
+	require.Equal(t, before, destinationOwnerTree(t, root), "transport rejection must not create producer children or mutate owner metadata")
 }
 
 func TestUpstreamSecurityDoesNotRequireClientCertificate(t *testing.T) {
@@ -120,7 +120,7 @@ func TestUpstreamConfiguredErrorPrecedesEventSpoolRecovery(t *testing.T) {
 	t.Cleanup(manager.Disconnect)
 	require.ErrorContains(t, manager.configErr, "tls_server_name requires TLS")
 
-	missing := filepath.Join(t.TempDir(), "must-not-exist")
+	missing := filepath.Join(privateUpstreamSpoolRoot(t), "must-not-exist")
 	router, err := NewEventRouter(manager, EventRouterConfig{SpoolDirectory: missing})
 	require.Nil(t, router)
 	require.ErrorIs(t, err, manager.configErr)
@@ -129,7 +129,7 @@ func TestUpstreamConfiguredErrorPrecedesEventSpoolRecovery(t *testing.T) {
 
 	// Keep an existing session spool locked. Entering recovery would attempt
 	// another Open and fail on its lock instead of returning the config error.
-	root := t.TempDir()
+	root := privateUpstreamSpoolRoot(t)
 	directory := filepath.Join(root, "node", "session")
 	spool, err := eventspool.Open(eventspool.Config{Directory: directory})
 	require.NoError(t, err)

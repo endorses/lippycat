@@ -486,8 +486,13 @@ valid, unambiguous legacy directory. Corruption, missing referenced records,
 unsafe manifest paths, mixed legacy sessions, and unsupported formats are
 actionable startup failures; the tap leaves the evidence in place.
 
-Give every tap instance its own spool directory. An exclusive ownership lock
-prevents concurrent recovery or mutation. A commit whose final durability is
+The upstream event spool root is owned exclusively by one process. Its versioned `destination-access.json` checkpoint binds the logical receiver, pinned authority and destination-access state across all producer sessions, including after child spools retire. The root and hashed node directories must belong to the effective user and have protected permissions such as `0700` or `0750`. Stop its owner before changing permissions or upgrading; keep the original binding when reopening it.
+
+The reserved `!destination-access-format/!owner/manifest.json` guard makes older routers refuse startup before opening producer spools. Do not edit or delete the guard or checkpoint. Missing authority files in an initialized root, or incomplete bootstrap, stop startup; preserve or quarantine the complete directory unchanged for explicit recovery. Legacy child metadata is checked without mutation before recovery, and any persisted child block is inherited by the shared destination owner before routes start.
+
+A destination block covers existing and new producer sessions: ordinary event admission and payload sending stop, while retained custody, valid receipts and bounded expiry/loss handling remain intact. Omitting settings or retiring a child spool does not clear a persisted block. Destination-access control is not yet configurable through the CLI, and authentication failures do not yet drive automatic block or re-enable actions.
+
+Give every tap instance its own spool directory. A commit whose final durability is
 uncertain blocks sending, mutation, and garbage collection; stop the tap and
 reopen the same directory so recovery can choose the visible complete state.
 Do not delete files or reuse the affected sequence while uncertainty is

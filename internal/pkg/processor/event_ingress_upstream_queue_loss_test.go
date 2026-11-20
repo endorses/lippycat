@@ -44,7 +44,7 @@ func TestEventIngressAcceptsUpstreamQueueLossBeforeRouteCreation(t *testing.T) {
 				require.NoError(t, err)
 				assigned = append(assigned, decoded[0])
 			}
-			dir := t.TempDir()
+			dir := privateUpstreamSpoolRoot(t)
 			binding := eventdest.Binding{DestinationID: "receiver", AuthoritySPKIFingerprint: strings.Repeat("0", 64)}
 			certFile, keyFile, caFile, cleanup := createTestCerts(t)
 			t.Cleanup(cleanup)
@@ -75,6 +75,13 @@ func TestEventIngressAcceptsUpstreamQueueLossBeforeRouteCreation(t *testing.T) {
 			// shutdown and remains admissible by either receiver profile.
 			routeDirs, err := filepath.Glob(filepath.Join(dir, "*", "*"))
 			require.NoError(t, err)
+			producerDirs := routeDirs[:0]
+			for _, directory := range routeDirs {
+				if filepath.Base(filepath.Dir(directory)) != "!destination-access-format" {
+					producerDirs = append(producerDirs, directory)
+				}
+			}
+			routeDirs = producerDirs
 			require.Len(t, routeDirs, 1)
 			spool, err := eventspool.Open(eventspool.Config{Directory: routeDirs[0], DestinationID: binding.DestinationID, AuthoritySPKIFingerprint: binding.AuthoritySPKIFingerprint})
 			require.NoError(t, err)

@@ -1074,3 +1074,51 @@ and hunt/process/tap commands.
 | Journal/checkpoint ownership | [internal/pkg/hunter/eventspool/storage.go](../../internal/pkg/hunter/eventspool/storage.go) | `19c5e843e7941da3297a64fa1adc4274e208542f` |
 | Forwarding park and maintenance | [internal/pkg/hunter/eventforwarding/client.go](../../internal/pkg/hunter/eventforwarding/client.go) | `d29894577d2bb157bcaf836f41b3954efe61b26b` |
 | Assigned omission and later enable | [internal/pkg/hunter/eventforwarding/sink.go](../../internal/pkg/hunter/eventforwarding/sink.go) | `cb534f6dc81d947c05c0872ea7be384ced79f50d` |
+
+<a id="hc-26-upstream-owner"></a>
+
+## HC-26 follow-up — Shared upstream destination owner
+
+HC-26 remains **partial**. A version-1 root checkpoint now retains destination,
+pinned authority and access across all upstream child sessions, restart and
+retirement. An exclusive root owner precedes child recovery and sender startup.
+Legacy metadata is inspected read-only before root publication; recovered child
+blocks are inherited. All routes use shared ordinary admission and custody gates,
+so new sessions cannot bypass a block and an uncertain/replaced root cannot write
+child receipt or loss state.
+
+The reserved first-sorted guard directory makes the established older loader
+refuse its invalid event-spool manifest before opening canonical producer
+directories. Guard/checkpoint/sidecar loss or inconsistent bootstrap refuses
+instead of silently enabling. Root and hashed node directories require private
+securestore permissions. The [ownership contract](../design/upstream-destination-access.md)
+documents layout, upgrade, downgrade, exact-loss and enable boundaries.
+
+| Boundary | Executed regression examples | Observed result |
+| --- | --- | --- |
+| Root lifetime, restart, binding and stale enable | [`TestDestinationOwnerEmptyRootRestartCASAndExclusion`, `TestDestinationOwnerEmptyRootBindingRefusalPreservesBytes`](../../internal/pkg/processor/upstream/destination_owner_integration_test.go) | Full upstream race suite, three repetitions: passed (15.075s). |
+| Actual authenticated replay and new sessions | [`TestDestinationOwnerBlockedNewProducerRetainsLossAndRestartsBeforeSend`, `TestDestinationOwnerRecoveredPayloadWaitsForAuthenticatedExplicitEnable`](../../internal/pkg/processor/upstream/destination_owner_integration_test.go) | Same executed suite: passed through real TLS, preserving exact retained payload. The explicit enable call still supplies the caller's authorization contract. |
+| Missing authority, symlinks and wrong namespace | [`TestDestinationOwnerMissingCheckpointAndGuardCannotDefaultEnable`, `TestDestinationOwnerLegacySessionSymlinkRefusesBeforeRootPublication`, `TestDestinationOwnerNewSessionSymlinkCannotMutateOutsideSpool`, `TestDestinationOwnerMovedRootFreezesLossCustodyMutation`](../../internal/pkg/processor/upstream/destination_owner_integration_test.go) | Same executed suite: passed; byte-preserving refusal and custody mutation checks cover review findings. |
+| Publication outcomes and older loader fence | [`TestDestinationOwnerPublicationOutcomes`, `TestDestinationOwnerGuardAndLifetimeLock`](../../internal/pkg/processor/upstream/destination_owner_test.go) | Same full suite: passed. Guard test exercises the established first-directory/child-open path; no older executable was run. |
+| Read-only legacy preflight | [`TestPreflightDestinationReturnsRecoveredBlockWithoutRepair`, `TestPreflightDestinationLegacyAndDrainedPolicy`](../../internal/pkg/hunter/eventspool/preflight_test.go) | Full event-spool race suite, three repetitions: passed (7.985s). |
+
+Full ordinary processor races pass (19.984s); shared forwarding and spool races
+also pass three repetitions. Updated private-directory fixtures preserve policy,
+subscription, exact-loss and ACK assertions; producer-directory counts exclude
+only the explicit guard. Manual checks pass 47 tests, German and Catalan each
+cover all 6,551 messages, and all three editions build with affected prose verified.
+Command intent, authenticated failure classification and successful-open hooks,
+earlier producer assignment gates and purge remain open. Event wire/schema and
+receipt inputs are unchanged. Privileged live capture and CUDA remain **not-run**.
+
+Final `make test`, `make build-matrix verify-no-li` and affected LI races pass.
+The latter cover all hunter packages, upstream, full processor and hunt/process/
+tap commands; qualification uses the committed event schema through the overlay.
+
+| Artifact | Path | Git blob |
+| --- | --- | --- |
+| Shared root authority | [internal/pkg/processor/upstream/destination_owner.go](../../internal/pkg/processor/upstream/destination_owner.go) | `182f4deea79c3acebfee58a94557dc58f5aa2d01` |
+| Route lifetime and enable | [internal/pkg/processor/upstream/event_router.go](../../internal/pkg/processor/upstream/event_router.go) | `7ac3b2f2feac01826392fbed59b053bdc24a2fc9` |
+| Read-only preflight | [internal/pkg/hunter/eventspool/preflight.go](../../internal/pkg/hunter/eventspool/preflight.go) | `4372e3fcdc751aaf837dc8f9bfb6c68768132643` |
+| Shared production/custody callbacks | [internal/pkg/hunter/eventforwarding/client.go](../../internal/pkg/hunter/eventforwarding/client.go) | `30b0d53f8ebcc91a60d7bd80ea529f392b97363a` |
+| Assigned-event gate | [internal/pkg/hunter/eventforwarding/sink.go](../../internal/pkg/hunter/eventforwarding/sink.go) | `c097fa0b6c1d86a60ec85bd7bda93363c21ba765` |

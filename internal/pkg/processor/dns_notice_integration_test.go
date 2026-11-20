@@ -355,7 +355,7 @@ func TestDNSNoticeHierarchyHasOneCanonicalActionOwner(t *testing.T) {
 			pki := newRelayTestPKI(t)
 			terminalOutput, edgeOutput := filepath.Join(t.TempDir(), "terminal-actions"), filepath.Join(t.TempDir(), "edge-actions")
 			terminal := startDNSNoticeIntegrationNode(t, pki, Config{ProcessorID: "notice-terminal", RelayOrigins: map[string][]string{"notice-middle": {"notice-hunter"}}, EventIngressProfile: "memory_only", CommandExecutorConfig: &CommandExecutorConfig{TunnelingCommand: "printf '%s\\n' %domain% >> " + shellEscape(terminalOutput)}}, nil)
-			config := Config{ProcessorID: "notice-middle", UpstreamAddr: terminal.address, UpstreamForwardMode: mode, UpstreamEventDeliveryProfile: "memory_only", UpstreamEventSpoolDirectory: t.TempDir()}
+			config := Config{ProcessorID: "notice-middle", UpstreamAddr: terminal.address, UpstreamForwardMode: mode, UpstreamEventDeliveryProfile: "memory_only", UpstreamEventSpoolDirectory: privateUpstreamSpoolRoot(t)}
 			if mode == "events" {
 				config.CommandExecutorConfig = &CommandExecutorConfig{TunnelingCommand: "printf '%s\\n' %domain% >> " + shellEscape(edgeOutput)}
 			}

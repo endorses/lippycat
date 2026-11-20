@@ -679,7 +679,13 @@ transactions, ignores only an incomplete final append, and fails without
 deleting evidence on corruption, missing records, unsafe paths, ambiguous
 legacy state, or unsupported formats.
 
-Only one process may own a spool directory. A sync failure that leaves
+The upstream event spool root is owned exclusively by one process. Its versioned `destination-access.json` checkpoint binds the logical receiver, pinned authority and destination-access state across all producer sessions, including after child spools retire. The root and hashed node directories must belong to the effective user and have protected permissions such as `0700` or `0750`. Stop its owner before changing permissions or upgrading; keep the original binding when reopening it.
+
+The reserved `!destination-access-format/!owner/manifest.json` guard makes older routers refuse startup before opening producer spools. Do not edit or delete the guard or checkpoint. Missing authority files in an initialized root, or incomplete bootstrap, stop startup; preserve or quarantine the complete directory unchanged for explicit recovery. Legacy child metadata is checked without mutation before recovery, and any persisted child block is inherited by the shared destination owner before routes start.
+
+A destination block covers existing and new producer sessions: ordinary event admission and payload sending stop, while retained custody, valid receipts and bounded expiry/loss handling remain intact. Omitting settings or retiring a child spool does not clear a persisted block. Destination-access control is not yet configurable through the CLI, and authentication failures do not yet drive automatic block or re-enable actions.
+
+A sync failure that leaves
 durability uncertain blocks sends, mutations, and cleanup; stop the processor
 and reopen the same directory to resolve the visible complete state. Do not
 clear the directory or reuse the affected sequence. Startup errors identify

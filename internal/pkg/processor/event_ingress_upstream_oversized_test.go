@@ -103,7 +103,7 @@ func TestUpstreamOversizedThenValidEventReachesIngressAndACKs(t *testing.T) {
 		node    = "upstream-node"
 		session = "30313233343536373839616263646566"
 	)
-	spoolRoot := t.TempDir()
+	spoolRoot := privateUpstreamSpoolRoot(t)
 	certFile, keyFile, caFile, cleanup := createTestCerts(t)
 	t.Cleanup(cleanup)
 	manager := upstream.NewManager(upstream.Config{TLSEnabled: true, TLSCertFile: certFile, TLSKeyFile: keyFile, TLSCAFile: caFile, ForwardMode: "events", ProcessorID: "relay-a", EventDestination: binding}, nil)
@@ -126,6 +126,13 @@ func TestUpstreamOversizedThenValidEventReachesIngressAndACKs(t *testing.T) {
 
 	routeDirs, err := filepath.Glob(filepath.Join(spoolRoot, "*", "*"))
 	require.NoError(t, err)
+	producerDirs := routeDirs[:0]
+	for _, dir := range routeDirs {
+		if filepath.Base(filepath.Dir(dir)) != "!destination-access-format" {
+			producerDirs = append(producerDirs, dir)
+		}
+	}
+	routeDirs = producerDirs
 	require.Len(t, routeDirs, 1)
 	spool, err := eventspool.Open(eventspool.Config{Directory: routeDirs[0], MaxRecordBytes: 1024, DestinationID: binding.DestinationID, AuthoritySPKIFingerprint: binding.AuthoritySPKIFingerprint})
 	require.NoError(t, err)

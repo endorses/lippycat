@@ -5,6 +5,7 @@ package processor
 import (
 	"context"
 	"crypto/tls"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -21,6 +22,14 @@ import (
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/protobuf/proto"
 )
+
+// privateUpstreamSpoolRoot supplies an explicitly private durable router root.
+func privateUpstreamSpoolRoot(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	require.NoError(t, os.Chmod(root, 0700))
+	return root
+}
 
 func networkGRPCProcessor(t *testing.T, pki relayTestPKI, id, profile string) (*Processor, string) {
 	t.Helper()
@@ -46,7 +55,7 @@ func networkGRPCRouter(t *testing.T, pki relayTestPKI, node, address string, rec
 	require.NoError(t, manager.Start())
 	t.Cleanup(manager.Disconnect)
 	require.Eventually(t, func() bool { return manager.GetUpstreamProcessorID() != "" }, 5*time.Second, time.Millisecond)
-	router, err := upstream.NewEventRouter(manager, upstream.EventRouterConfig{SpoolDirectory: t.TempDir(), Policy: eventspool.DropOldest, Profile: profile, Destination: binding})
+	router, err := upstream.NewEventRouter(manager, upstream.EventRouterConfig{SpoolDirectory: privateUpstreamSpoolRoot(t), Policy: eventspool.DropOldest, Profile: profile, Destination: binding})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, router.Close(context.Background())) })
 	return router

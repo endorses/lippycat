@@ -9,7 +9,6 @@ import (
 	"time"
 
 	eventsv1 "github.com/endorses/lippycat/api/gen/events/v1"
-	"github.com/endorses/lippycat/internal/pkg/destinationaccess"
 	"github.com/endorses/lippycat/internal/pkg/events"
 	"github.com/endorses/lippycat/internal/pkg/events/protoadapter"
 	"github.com/endorses/lippycat/internal/pkg/hunter/eventspool"
@@ -137,8 +136,12 @@ func (s *Sink) HandleEvent(_ context.Context, event events.Event) error {
 			return s.failLocked(errors.New("retain queued event losses: spool made no progress"))
 		}
 	}
-	access := s.client.spool.Status()
-	if access.DestinationAccess.Mode == destinationaccess.Blocked || access.DestinationAccessPending {
+	blocked, accessErr := s.client.destinationBlocked()
+	if accessErr != nil {
+		s.retainFailedEventLocked(event)
+		return s.failLocked(accessErr)
+	}
+	if blocked {
 		return s.retainBlockedEventLocked(event)
 	}
 	stats := &eventsv1.EventBatchStats{Losses: cloneLosses(s.pendingLosses)}

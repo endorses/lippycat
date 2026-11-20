@@ -12897,3 +12897,66 @@ destination revocation evidence. Event stream authentication provides a concrete
 same-route successful-open hook, while raw relay/end-authority roles require
 their own verified identity decision. These constraints leave the command and
 authentication task open.
+
+### Shared upstream destination ownership
+
+- [x] Persist an exclusive destination owner above upstream producer-session spools; preflight legacy custody read-only, inherit blocked child state before sender startup, fence existing/new routes through shared production and custody gates, and preserve root authority after drain or retirement with an explicit downgrade fence.
+
+The [shared ownership contract](../design/upstream-destination-access.md) records
+the root checkpoint, lifetime lock, downgrade guard and caller responsibilities.
+`destination-access.json` uses version `1` and retains binding plus access across
+all node/session children. Existing metadata is validated before lock creation or
+recovery publication. Every child is inspected read-only before initial shared
+authority and again under root ownership; no sender starts during preflight.
+Persisted child blocks are inherited instead of being bypassed by a fresh route.
+
+The reserved `!destination-access-format/!owner/manifest.json` has invalid
+event-spool version/generation zero. It sorts before canonical node directories,
+so the established older loader refuses before opening producer spools. Tests
+exercise that first-directory/child-open path; they do not run an older binary.
+Missing authority files, incomplete guard or residual ownership sidecar are
+refused instead of initializing enabled state. Wrong binding, malformed metadata,
+unknown layout and session symlinks preserve evidence on refusal. New route
+provisioning checks directory identity and rejects symlinks.
+
+Shared admission serializes ordinary enqueue and final durable offer against a
+block, including cached and recovered work. Healthy blocks still allow exact
+assigned omissions, loss-only carriers, expiry and earlier receipts. Separate
+custody callbacks retain root lifetime/uncertainty checks: replacing the root
+cannot write a child's loss or ACK into a different namespace. Joint enable
+checks binding/state, clears historical child blocks while the parent remains
+blocked, then commits the parent CAS last. Partial failure keeps the parent shut.
+Root ownership is released only after handlers, senders and child spools stop.
+
+Final upstream race suites pass three repetitions (15.075s), including owner
+publication outcomes, failed reblocks, empty-root restart, binding refusal,
+blocked new sessions, unchanged retained-payload replay through real TLS,
+missing authority metadata, legacy/new session symlinks and moved-root custody
+refusal. Full ordinary processor races pass (19.984s). Read-only spool preflight
+and shared forwarding race suites also pass three repetitions. Independent review
+found and resolved the missing-authority and symlink gaps and confirms the final
+callback lock order and outcome handling.
+
+Existing integration fixtures now provision private roots and preserve their
+original policy, subscription, exact-loss and ACK assertions. Layout checks
+exclude only the explicitly reserved guard before counting producer directories.
+The root and hashed node directories require existing securestore ownership and
+permission rules (`0700` or `0750`); command references and the English/German/
+Catalan manual describe the upgrade, complete-root preservation and unsupported
+downgrade. Manual checks pass 47 tests; both translations cover all 6,551 current
+messages, and every edition builds with translated content verified. Generated
+manual output is removed after qualification.
+
+Command access intent, authenticated rejection classification and successful-open
+hooks, earlier producer assignment admission and administrative purge remain open.
+No access flag or automatic status-code revocation behavior is exposed. Event wire
+schema and receipt inputs are unchanged; unrelated local API drafts are excluded
+from qualification through the committed-schema overlay.
+
+Final `make test` passes all-tag integration and dedicated LI packages.
+`make build-matrix verify-no-li` passes supported non-CUDA builds, package
+compilation, vet and LI exclusion. Final affected LI races pass all hunter
+packages, upstream (5.825s), full processor (163.493s), and hunt/process/tap
+commands. CUDA and privileged live capture remain unrun. The
+[HC-26 shared-owner ledger](../research/hunter-completeness-coverage.md#hc-26-upstream-owner)
+records exact source/storage blobs and observed checks.

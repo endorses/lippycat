@@ -35883,6 +35883,22 @@ msgstr ""
 "les identitats originals i les proves; migreu explícitament en lloc "
 "d’esborrar l’historial o restablir claus."
 
+#: src/part3-distributed/processor-failover.md:146
+msgid "Protect Upstream Event Spools"
+msgstr "Protegiu els spools d’esdeveniments cap a processadors superiors"
+
+#: src/part3-distributed/processor-failover.md:148
+msgid "The upstream event spool root is owned exclusively by one process. Its versioned `destination-access.json` checkpoint binds the logical receiver, pinned authority and destination-access state across all producer sessions, including after child spools retire. The root and hashed node directories must belong to the effective user and have protected permissions such as `0700` or `0750`. Stop its owner before changing permissions or upgrading; keep the original binding when reopening it."
+msgstr "Un únic procés té la propietat exclusiva del directori arrel de l’spool d’esdeveniments cap al processador superior. El seu punt de control versionat `destination-access.json` vincula el receptor lògic, l’autoritat fixada i l’estat d’accés al destí entre totes les sessions de productor, fins i tot després de retirar els spools fills. L’arrel i els directoris de node identificats amb hashes han de pertànyer a l’usuari efectiu i tenir permisos protegits com ara `0700` o `0750`. Atureu el procés propietari abans de canviar els permisos o actualitzar-lo; conserveu la vinculació original quan el torneu a obrir."
+
+#: src/part3-distributed/processor-failover.md:150
+msgid "The reserved `!destination-access-format/!owner/manifest.json` guard makes older routers refuse startup before opening producer spools. Do not edit or delete the guard or checkpoint. Missing authority files in an initialized root, or incomplete bootstrap, stop startup; preserve or quarantine the complete directory unchanged for explicit recovery. Legacy child metadata is checked without mutation before recovery, and any persisted child block is inherited by the shared destination owner before routes start."
+msgstr "El fitxer de protecció reservat `!destination-access-format/!owner/manifest.json` fa que els encaminadors antics rebutgin l’arrencada abans d’obrir els spools de productor. No editeu ni suprimiu el fitxer de protecció ni el punt de control. Si falten els fitxers d’autoritat en una arrel inicialitzada, o la inicialització és incompleta, l’arrencada s’atura; preserveu o poseu en quarantena el directori complet sense modificar-lo per recuperar-lo explícitament. Les metadades dels spools fills antics es comproven sense modificar-les abans de la recuperació, i el propietari compartit del destí hereta qualsevol bloqueig persistent dels fills abans d’iniciar les rutes."
+
+#: src/part3-distributed/processor-failover.md:152
+msgid "A destination block covers existing and new producer sessions: ordinary event admission and payload sending stop, while retained custody, valid receipts and bounded expiry/loss handling remain intact. Omitting settings or retiring a child spool does not clear a persisted block. Destination-access control is not yet configurable through the CLI, and authentication failures do not yet drive automatic block or re-enable actions."
+msgstr "Un bloqueig del destí afecta les sessions de productor existents i noves: s’aturen l’admissió ordinària d’esdeveniments i l’enviament de càrrega, mentre es mantenen la custòdia retinguda, els rebuts vàlids i el tractament acotat de caducitat i pèrdues. Ometre paràmetres o retirar un spool fill no elimina un bloqueig persistent. El control d’accés al destí encara no es pot configurar des de la CLI, i els errors d’autenticació encara no activen accions automàtiques de bloqueig o reactivació."
+
 #: src/part3-distributed/processor-failover.md:122
 msgid "Apply Optional LI Authority"
 msgstr "Aplicació opcional de l’autoritat LI"

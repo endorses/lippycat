@@ -78,7 +78,7 @@ func sshNegotiationCaps(withKind, production, fallback bool) *management.EventFo
 func TestSSHRequiredTerminalRelayEnforcesEveryChildProducer(t *testing.T) {
 	pki := newRelayTestPKI(t)
 	terminal := startSSHNegotiationNode(t, pki, Config{ProcessorID: "ssh-terminal", RelayOrigins: map[string][]string{"ssh-middle": {"legacy-child"}}, EventIngressProfile: "memory_only", LogConfig: &StructuredLogConfig{Enabled: true, Directory: t.TempDir(), Format: "json", Streams: []string{"ssh"}}})
-	middle := startSSHNegotiationNode(t, pki, Config{ProcessorID: "ssh-middle", UpstreamAddr: terminal.p.ListenAddr(), UpstreamForwardMode: "events", UpstreamEventDeliveryProfile: "memory_only", UpstreamEventSpoolDirectory: t.TempDir()})
+	middle := startSSHNegotiationNode(t, pki, Config{ProcessorID: "ssh-middle", UpstreamAddr: terminal.p.ListenAddr(), UpstreamForwardMode: "events", UpstreamEventDeliveryProfile: "memory_only", UpstreamEventSpoolDirectory: privateUpstreamSpoolRoot(t)})
 	require.Nil(t, middle.p.config.LogConfig, "coverage requirement must propagate without a local ssh log")
 	require.Eventually(t, middle.p.upstreamManager.IsConnected, 5*time.Second, time.Millisecond)
 	for _, processorChild := range []bool{false, true} {

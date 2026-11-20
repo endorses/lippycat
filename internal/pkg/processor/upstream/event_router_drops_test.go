@@ -21,7 +21,7 @@ type routerDropObserver interface {
 
 func TestEventRouterPreservesDispatcherDropsBeforeOlderEvents(t *testing.T) {
 	manager := boundEventManager(t)
-	router, err := NewEventRouter(manager, EventRouterConfig{SpoolDirectory: t.TempDir(), Policy: eventspool.DropOldest})
+	router, err := NewEventRouter(manager, EventRouterConfig{SpoolDirectory: privateUpstreamSpoolRoot(t), Policy: eventspool.DropOldest})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, router.Close(context.Background())) })
 	observer, ok := any(router).(routerDropObserver)
@@ -49,7 +49,7 @@ func TestEventRouterPreservesDispatcherDropsBeforeOlderEvents(t *testing.T) {
 }
 
 func TestEventRouterFlushPersistsDropsWithoutAnExistingRoute(t *testing.T) {
-	router, err := NewEventRouter(boundEventManager(t), EventRouterConfig{SpoolDirectory: t.TempDir(), Policy: eventspool.DropOldest})
+	router, err := NewEventRouter(boundEventManager(t), EventRouterConfig{SpoolDirectory: privateUpstreamSpoolRoot(t), Policy: eventspool.DropOldest})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, router.Close(context.Background())) })
 	failed, ok := any(router).(interface{ HandleFailedEvent(events.Event) })
@@ -65,18 +65,19 @@ func TestEventRouterFlushPersistsDropsWithoutAnExistingRoute(t *testing.T) {
 }
 
 func TestEventRouterRouteFailureRetainsAssignedEvents(t *testing.T) {
-	base := filepath.Join(t.TempDir(), "spool")
+	base := filepath.Join(privateUpstreamSpoolRoot(t), "spool")
 	router, err := NewEventRouter(boundEventManager(t), EventRouterConfig{SpoolDirectory: base, Policy: eventspool.DropOldest})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, router.Close(context.Background())) })
-	require.NoError(t, os.WriteFile(base, []byte("block spool creation"), 0600))
+	blockedChild := filepath.Join(base, identityPathPart("tap-node"))
+	require.NoError(t, os.WriteFile(blockedChild, []byte("block spool creation"), 0600))
 	const node, session = "tap-node", "30313233343536373839616263646566"
 	err = router.HandleEvent(context.Background(), routedDNS(node, session, 1))
 	var terminal interface{ TerminalSinkError() bool }
 	require.ErrorAs(t, err, &terminal)
 	require.True(t, terminal.TerminalSinkError())
 	router.HandleFailedEvent(routedDNS(node, session, 2))
-	require.NoError(t, os.Remove(base))
+	require.NoError(t, os.Remove(blockedChild))
 	require.NoError(t, router.Flush(context.Background()))
 	batches := router.routes[eventRouteKey{node, session}].spool.Batches()
 	require.Len(t, batches, 1)
@@ -85,7 +86,7 @@ func TestEventRouterRouteFailureRetainsAssignedEvents(t *testing.T) {
 }
 
 func TestEventRouterRetiresDropOnlySession(t *testing.T) {
-	router, err := NewEventRouter(boundEventManager(t), EventRouterConfig{SpoolDirectory: t.TempDir(), Policy: eventspool.DropOldest})
+	router, err := NewEventRouter(boundEventManager(t), EventRouterConfig{SpoolDirectory: privateUpstreamSpoolRoot(t), Policy: eventspool.DropOldest})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, router.Close(context.Background())) })
 	const node, session = "tap-node", "30313233343536373839616263646566"
@@ -102,15 +103,21 @@ func TestEventRouterRetiresDropOnlySession(t *testing.T) {
 }
 
 func TestEventRouterFlushCannotReopenRoutesAfterFailedClose(t *testing.T) {
-	base := filepath.Join(t.TempDir(), "spool")
+	base := filepath.Join(privateUpstreamSpoolRoot(t), "spool")
 	router, err := NewEventRouter(boundEventManager(t), EventRouterConfig{SpoolDirectory: base, Policy: eventspool.DropOldest})
 	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(base, []byte("block spool creation"), 0600))
+	blockedChild := filepath.Join(base, identityPathPart("tap-node"))
+	require.NoError(t, os.WriteFile(blockedChild, []byte("block spool creation"), 0600))
 	router.HandleFailedEvent(routedDNS("tap-node", "30313233343536373839616263646566", 1))
 	require.Error(t, router.Close(context.Background()))
-	require.NoError(t, os.Remove(base))
+	require.NoError(t, os.Remove(blockedChild))
 	require.ErrorContains(t, router.Flush(context.Background()), "router is closed")
 	require.Empty(t, router.routes)
-	_, err = os.Stat(base)
-	require.True(t, os.IsNotExist(err))
+	entries, err := os.ReadDir(base)
+	require.NoError(t, err)
+	for _, entry := range entries {
+		if entry.IsDir() {
+			require.Equal(t, destinationAccessGuardDirectory, entry.Name(), "closed router must not reopen producer children")
+		}
+	}
 }

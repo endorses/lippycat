@@ -143,6 +143,14 @@ Interpret `oldest_age_ns` only when `oldest_age_state` is `known`; a known age c
 
 All delivery counters saturate at their unsigned 64-bit maximum; `saturated` stays true after overflow, marking counts as lower bounds rather than allowing wraparound. A new metric epoch resets them. Compare snapshots only within the same epoch and producer/destination/receipt scope; do not sum repeated snapshots or infer unique packet loss.
 
+## Protect Upstream Event Spools {#protect-upstream-event-spools}
+
+The upstream event spool root is owned exclusively by one process. Its versioned `destination-access.json` checkpoint binds the logical receiver, pinned authority and destination-access state across all producer sessions, including after child spools retire. The root and hashed node directories must belong to the effective user and have protected permissions such as `0700` or `0750`. Stop its owner before changing permissions or upgrading; keep the original binding when reopening it.
+
+The reserved `!destination-access-format/!owner/manifest.json` guard makes older routers refuse startup before opening producer spools. Do not edit or delete the guard or checkpoint. Missing authority files in an initialized root, or incomplete bootstrap, stop startup; preserve or quarantine the complete directory unchanged for explicit recovery. Legacy child metadata is checked without mutation before recovery, and any persisted child block is inherited by the shared destination owner before routes start.
+
+A destination block covers existing and new producer sessions: ordinary event admission and payload sending stop, while retained custody, valid receipts and bounded expiry/loss handling remain intact. Omitting settings or retiring a child spool does not clear a persisted block. Destination-access control is not yet configurable through the CLI, and authentication failures do not yet drive automatic block or re-enable actions.
+
 ## Apply Optional LI Authority {#apply-optional-li-authority}
 
 LI-enabled central processors manage ADMF/MDF integration. Generic hunters can carry signed `owner: li` policy without an LI build, preserving original `li-` IDs. This profile requires verified mTLS, encrypted policy and raw stores, reliable raw packet delivery and a current signed finite capture policy. VoIP capture supports `signalling_policy: matched` or `none`; `all` is rejected because unselected signalling exceeds the capture grant. Processor media rules alone do not grant capture authority. Ordinary capture does not need an ADMF, MDF or interception lease.

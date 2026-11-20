@@ -30,8 +30,20 @@ type Stream interface {
 // must never be interpreted as an acknowledgement of ordinary event custody.
 type LossReporter func(context.Context, *eventsv1.ProtocolEventBatch) error
 
+// DestinationAccessGate owns destination-wide access independently of producer
+// sessions. The callback serializes final payload admission with block commits;
+// its owner must outlive every client that references it.
+type DestinationAccessGate interface {
+	DestinationBinding() eventdest.Binding
+	WithPayloadAdmission(func() error) error
+	WithCustodyMutation(func() error) error
+	Status() eventspool.Status
+	DestinationAccessChanges() <-chan struct{}
+}
+
 type Config struct {
 	Destination             eventdest.Binding
+	SharedDestinationAccess DestinationAccessGate
 	SourceNodeID            string
 	ProducerSessionID       string
 	EventAPIMajor           uint32
@@ -91,6 +103,9 @@ func New(config Config, spool *eventspool.Spool) (*Client, error) {
 	}
 	if config.SourceNodeID == "" || config.ProducerSessionID == "" {
 		return nil, errors.New("new event forwarding client: source node and producer session are required")
+	}
+	if config.SharedDestinationAccess != nil && config.SharedDestinationAccess.DestinationBinding() != config.Destination {
+		return nil, errors.New("shared event destination owner does not match forwarding binding")
 	}
 	if config.Destination != (eventdest.Binding{}) {
 		if err := config.Destination.Validate(); err != nil {
@@ -221,7 +236,21 @@ func (c *Client) enqueueWithReporter(batch *eventsv1.ProtocolEventBatch, report 
 	if batch.GetSourceNodeId() != c.config.SourceNodeID || batch.GetProducerSessionId() != c.config.ProducerSessionID {
 		return eventspool.EnqueueResult{}, errors.New("enqueue forwarded event batch: producer identity does not match fixed session")
 	}
-	result, err := c.spool.Enqueue(batch)
+	var result eventspool.EnqueueResult
+	var err error
+	if c.config.SharedDestinationAccess != nil && len(batch.GetEvents()) > 0 {
+		err = c.config.SharedDestinationAccess.WithPayloadAdmission(func() error {
+			var enqueueErr error
+			result, enqueueErr = c.spool.Enqueue(batch)
+			return enqueueErr
+		})
+	} else {
+		err = c.withCustodyMutation(func() error {
+			var enqueueErr error
+			result, enqueueErr = c.spool.Enqueue(batch)
+			return enqueueErr
+		})
+	}
 	c.afterEnqueueWithReporter(result, err, report)
 	return result, err
 }
@@ -231,7 +260,12 @@ func (c *Client) flushPendingLosses(batchSequence uint64, semanticProfileRevisio
 }
 
 func (c *Client) flushPendingLossesWithReporter(batchSequence uint64, semanticProfileRevision uint32, report func(eventsv1.LossKind, uint64)) (eventspool.EnqueueResult, error) {
-	result, err := c.spool.FlushPendingLosses(c.config.SourceNodeID, c.config.ProducerSessionID, batchSequence, semanticProfileRevision)
+	var result eventspool.EnqueueResult
+	err := c.withCustodyMutation(func() error {
+		var flushErr error
+		result, flushErr = c.spool.FlushPendingLosses(c.config.SourceNodeID, c.config.ProducerSessionID, batchSequence, semanticProfileRevision)
+		return flushErr
+	})
 	c.afterEnqueueWithReporter(result, err, report)
 	return result, err
 }
@@ -244,11 +278,23 @@ func (c *Client) FlushPendingLosses(batchSequence uint64, semanticProfileRevisio
 }
 
 func (c *Client) retainLosses(losses []*eventsv1.EventLoss) (eventspool.RetentionResult, error) {
-	result, err := c.spool.RetainLosses(losses)
+	var result eventspool.RetentionResult
+	err := c.withCustodyMutation(func() error {
+		var retainErr error
+		result, retainErr = c.spool.RetainLosses(losses)
+		return retainErr
+	})
 	if result.Committed {
 		logCommittedCleanup(err)
 	}
 	return result, err
+}
+
+func (c *Client) withCustodyMutation(mutate func() error) error {
+	if c.config.SharedDestinationAccess != nil {
+		return c.config.SharedDestinationAccess.WithCustodyMutation(mutate)
+	}
+	return mutate()
 }
 
 func (c *Client) pendingLossesRequireFlush(batchSequence uint64, semanticProfileRevision uint32) (bool, error) {
@@ -436,10 +482,16 @@ serveLoop:
 		// Subscribe before reading state so a concurrent access decision cannot
 		// strand an idle sender or be lost between observation and parking.
 		accessChanged := c.spool.DestinationAccessChanges()
-		access := c.spool.Status()
-		blocked := access.DestinationAccess.Mode == destinationaccess.Blocked || access.DestinationAccessPending
+		var sharedAccessChanged <-chan struct{}
+		if c.config.SharedDestinationAccess != nil {
+			sharedAccessChanged = c.config.SharedDestinationAccess.DestinationAccessChanges()
+		}
+		blocked, err := c.destinationBlocked()
+		if err != nil {
+			return fmt.Errorf("serve event forwarding: destination owner: %w", err)
+		}
 		if blocked {
-			if err := c.spool.MaintainRetention(); err != nil {
+			if err := c.withCustodyMutation(c.spool.MaintainRetention); err != nil {
 				if nonCleanupError(err) != nil {
 					return fmt.Errorf("serve event forwarding: blocked retention: %w", err)
 				}
@@ -466,7 +518,12 @@ serveLoop:
 				lossResult, lossJoined = result, joined
 				go func() {
 					defer close(joined)
-					retained, err := c.spool.MarkLossOffered(next)
+					var retained bool
+					err := c.withCustodyMutation(func() error {
+						var offerErr error
+						retained, offerErr = c.spool.MarkLossOffered(next)
+						return offerErr
+					})
 					if err == nil && retained {
 						err = reporter(lossCtx, next)
 					}
@@ -501,7 +558,14 @@ serveLoop:
 						break
 					}
 				}
-				if err := c.spool.MarkOffered(c.config.SourceNodeID, c.config.ProducerSessionID, sequence); err != nil {
+				markOffered := func() error { return c.spool.MarkOffered(c.config.SourceNodeID, c.config.ProducerSessionID, sequence) }
+				var offerErr error
+				if c.config.SharedDestinationAccess != nil {
+					offerErr = c.config.SharedDestinationAccess.WithPayloadAdmission(markOffered)
+				} else {
+					offerErr = markOffered()
+				}
+				if err := offerErr; err != nil {
 					if errors.Is(err, eventspool.ErrDestinationBlocked) {
 						continue serveLoop
 					}
@@ -549,6 +613,9 @@ serveLoop:
 		case <-accessChanged:
 			stopRetention()
 			needLossFetch = true
+		case <-sharedAccessChanged:
+			stopRetention()
+			needLossFetch = true
 		case <-retentionReady:
 			needLossFetch = true
 		case <-pacingReady:
@@ -587,6 +654,32 @@ serveLoop:
 	}
 }
 
+func (c *Client) destinationBlocked() (bool, error) {
+	blocked := false
+	check := func(status eventspool.Status) error {
+		if status.Closed {
+			return eventspool.ErrClosed
+		}
+		if status.DurabilityUncertain {
+			return eventspool.ErrDurabilityUncertain
+		}
+		if status.CheckpointRequired {
+			return eventspool.ErrCheckpointRequired
+		}
+		blocked = blocked || status.DestinationAccess.Mode == destinationaccess.Blocked || status.DestinationAccessPending
+		return nil
+	}
+	if err := check(c.spool.Status()); err != nil {
+		return false, err
+	}
+	if c.config.SharedDestinationAccess != nil {
+		if err := check(c.config.SharedDestinationAccess.Status()); err != nil {
+			return false, err
+		}
+	}
+	return blocked, nil
+}
+
 func (c *Client) handleControl(ctx context.Context, result controlResult, paused bool, highestSent uint64) (bool, uint64, bool, error) {
 	if result.err != nil {
 		if errors.Is(result.err, io.EOF) && ctx.Err() != nil {
@@ -612,7 +705,9 @@ func (c *Client) handleControl(ctx context.Context, result controlResult, paused
 	}
 	switch ctrl.GetKind() {
 	case eventsv1.EventIngressControlKind_EVENT_INGRESS_CONTROL_KIND_ACK:
-		if err := c.spool.AckOffered(c.config.SourceNodeID, c.config.ProducerSessionID, ctrl.GetCumulativeAckSequence()); err != nil {
+		if err := c.withCustodyMutation(func() error {
+			return c.spool.AckOffered(c.config.SourceNodeID, c.config.ProducerSessionID, ctrl.GetCumulativeAckSequence())
+		}); err != nil {
 			return paused, highestSent, false, err
 		}
 	case eventsv1.EventIngressControlKind_EVENT_INGRESS_CONTROL_KIND_NACK:

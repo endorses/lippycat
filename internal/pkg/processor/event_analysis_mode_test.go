@@ -34,7 +34,7 @@ func TestEventAnalysisRequiresConfiguredOutput(t *testing.T) {
 			// durable receiver custody, so use the explicit legacy memory profile.
 			cfg := Config{ListenAddr: ":0", ProcessorID: "mode-test", EventQueueSize: 16,
 				UpstreamAddr: tc.upstream, UpstreamForwardMode: tc.mode,
-				UpstreamEventSpoolDirectory: t.TempDir(), UpstreamEventDeliveryProfile: "memory_only"}
+				UpstreamEventSpoolDirectory: privateUpstreamSpoolRoot(t), UpstreamEventDeliveryProfile: "memory_only"}
 			if tc.logStage != "" {
 				cfg.LogConfig = &StructuredLogConfig{Enabled: true, Directory: t.TempDir(), EmitStage: tc.logStage, QueueSize: 16}
 			}

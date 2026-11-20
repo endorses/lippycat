@@ -12,7 +12,7 @@ import (
 
 func TestReplayCustodyJoinsLocalTailWithoutRetiringSessionOrLiveSibling(t *testing.T) {
 	manager := boundEventManager(t)
-	router, err := NewEventRouter(manager, EventRouterConfig{SpoolDirectory: t.TempDir(), Policy: eventspool.DropOldest, Profile: eventsv1.IngressProfile_INGRESS_PROFILE_RELIABLE})
+	router, err := NewEventRouter(manager, EventRouterConfig{SpoolDirectory: privateUpstreamSpoolRoot(t), Policy: eventspool.DropOldest, Profile: eventsv1.IngressProfile_INGRESS_PROFILE_RELIABLE})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, router.Close(context.Background())) })
 	const node, sibling, session = "tap-node", "remote-live", "30313233343536373839616263646566"

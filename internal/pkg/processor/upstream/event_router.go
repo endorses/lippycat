@@ -13,12 +13,14 @@ import (
 	"time"
 
 	eventsv1 "github.com/endorses/lippycat/api/gen/events/v1"
+	"github.com/endorses/lippycat/internal/pkg/destinationaccess"
 	"github.com/endorses/lippycat/internal/pkg/eventdest"
 	"github.com/endorses/lippycat/internal/pkg/eventloss"
 	"github.com/endorses/lippycat/internal/pkg/events"
 	"github.com/endorses/lippycat/internal/pkg/hunter/eventforwarding"
 	"github.com/endorses/lippycat/internal/pkg/hunter/eventspool"
 	"github.com/endorses/lippycat/internal/pkg/logger"
+	"github.com/endorses/lippycat/internal/pkg/securestore"
 )
 
 type EventRouterConfig struct {
@@ -35,6 +37,7 @@ type EventRouter struct {
 	mu           sync.Mutex
 	manager      *Manager
 	config       EventRouterConfig
+	destination  *destinationOwner
 	routes       map[eventRouteKey]*eventRoute
 	ctx          context.Context
 	cancel       context.CancelFunc
@@ -273,13 +276,80 @@ func NewEventRouter(manager *Manager, config EventRouterConfig) (*EventRouter, e
 	if config.Profile == eventsv1.IngressProfile_INGRESS_PROFILE_RELIABLE && config.Destination == (eventdest.Binding{}) {
 		return nil, fmt.Errorf("reliable upstream events require an explicit destination and authority binding")
 	}
+	if config.MaxAge < 0 || config.MaxRecordBytes > eventspool.MaxRecordPayloadBytes ||
+		config.Policy != "" && config.Policy != eventspool.DropOldest && config.Policy != eventspool.DropNew {
+		return nil, fmt.Errorf("invalid upstream event spool retention configuration")
+	}
+	// Reject incompatible historical custody before even provisioning a root
+	// ownership sidecar. This read-only check is repeated after taking ownership.
+	inspection := &EventRouter{manager: manager, config: config}
+	if _, err := inspection.preflightExisting(); err != nil {
+		return nil, err
+	}
+	owner, err := prepareDestinationOwner(config.SpoolDirectory, config.Destination)
+	if err != nil {
+		return nil, err
+	}
 	ctx, cancel := context.WithCancel(context.Background())
-	r := &EventRouter{manager: manager, config: config, routes: make(map[eventRouteKey]*eventRoute), ctx: ctx, cancel: cancel}
+	r := &EventRouter{manager: manager, config: config, destination: owner, routes: make(map[eventRouteKey]*eventRoute), ctx: ctx, cancel: cancel}
+	// Inspect every legacy child before establishing root authority or starting
+	// any sender. Child access decisions cannot be bypassed by a new session.
+	inherited, err := r.preflightExisting()
+	if err == nil {
+		if !owner.Initialized() {
+			err = owner.Initialize(inherited)
+		} else if inherited != nil && owner.Status().DestinationAccess.Mode != destinationaccess.Blocked {
+			err = owner.BlockDestination(*inherited)
+		}
+	}
+	if err != nil {
+		cancel()
+		return nil, errors.Join(err, owner.Close())
+	}
 	if err := r.loadExisting(); err != nil {
 		cancel()
 		return nil, errors.Join(err, r.closeRoutes(context.Background()))
 	}
 	return r, nil
+}
+
+// preflightExisting holds root ownership and reads children without recovery
+// writes. The configured binding must be proved before initial root publication.
+func (r *EventRouter) preflightExisting() (*destinationaccess.Reason, error) {
+	nodes, err := os.ReadDir(r.config.SpoolDirectory)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("inspect upstream event spool root: %w", err)
+	}
+	var inherited *destinationaccess.Reason
+	for _, node := range nodes {
+		if node.Type()&os.ModeSymlink != 0 {
+			return nil, fmt.Errorf("upstream event spool root contains a symlink")
+		}
+		if !node.IsDir() || node.Name() == destinationAccessGuardDirectory {
+			continue
+		}
+		sessions, err := os.ReadDir(filepath.Join(r.config.SpoolDirectory, node.Name()))
+		if err != nil {
+			return nil, err
+		}
+		for _, session := range sessions {
+			if !session.IsDir() {
+				return nil, fmt.Errorf("upstream event spool session must be a real directory")
+			}
+			access, _, err := eventspool.PreflightDestination(r.spoolConfig(filepath.Join(r.config.SpoolDirectory, node.Name(), session.Name())))
+			if err != nil {
+				return nil, fmt.Errorf("inspect upstream event producer: %w", err)
+			}
+			if inherited == nil && access.Mode == destinationaccess.Blocked {
+				reason := access.Reason
+				inherited = &reason
+			}
+		}
+	}
+	return inherited, nil
 }
 
 func (r *EventRouter) loadExisting() error {
@@ -294,7 +364,10 @@ func (r *EventRouter) loadExisting() error {
 		return fmt.Errorf("read upstream event spool: %w", err)
 	}
 	for _, node := range nodes {
-		if !node.IsDir() {
+		if node.Type()&os.ModeSymlink != 0 {
+			return fmt.Errorf("upstream event spool root contains a symlink")
+		}
+		if !node.IsDir() || node.Name() == destinationAccessGuardDirectory {
 			continue
 		}
 		sessions, err := os.ReadDir(filepath.Join(r.config.SpoolDirectory, node.Name()))
@@ -303,7 +376,7 @@ func (r *EventRouter) loadExisting() error {
 		}
 		for _, sessionDir := range sessions {
 			if !sessionDir.IsDir() {
-				continue
+				return fmt.Errorf("upstream event spool session must be a real directory")
 			}
 			dir := filepath.Join(r.config.SpoolDirectory, node.Name(), sessionDir.Name())
 			if err := r.manager.validateTransport(); err != nil {
@@ -388,7 +461,16 @@ func (r *EventRouter) newRoute(nodeID, sessionID string) (*eventRoute, error) {
 	if err := r.manager.validateTransport(); err != nil {
 		return nil, err
 	}
+	if err := r.destination.CheckOwnership(); err != nil {
+		return nil, err
+	}
 	dir := filepath.Join(r.config.SpoolDirectory, identityPathPart(nodeID), identityPathPart(sessionID))
+	if err := securestore.EnsureDir(dir); err != nil {
+		return nil, fmt.Errorf("provision upstream event producer directory: %w", err)
+	}
+	if err := r.destination.CheckOwnership(); err != nil {
+		return nil, err
+	}
 	spool, err := eventspool.Open(r.spoolConfig(dir))
 	if err != nil {
 		return nil, err
@@ -404,10 +486,13 @@ func (r *EventRouter) newRoute(nodeID, sessionID string) (*eventRoute, error) {
 }
 
 func (r *EventRouter) routeFromSpool(nodeID, sessionID string, lastBatch uint64, spool *eventspool.Spool) (*eventRoute, error) {
+	if err := r.destination.CheckOwnership(); err != nil {
+		return nil, errors.Join(err, spool.Close())
+	}
 	if err := spool.BindSessionPolicy(r.sessionPolicy(nodeID, sessionID)); err != nil {
 		return nil, errors.Join(fmt.Errorf("bind upstream event route session policy: %w", err), spool.Close())
 	}
-	client, err := eventforwarding.New(eventforwarding.Config{SourceNodeID: nodeID, ProducerSessionID: sessionID, EventAPIMajor: 1, SemanticProfileRevision: 1, EventKinds: r.manager.eventKinds(), Profile: r.config.Profile, RelayNodeID: r.manager.config.ProcessorID, OnLoss: r.recordLoss, Destination: r.config.Destination}, spool)
+	client, err := eventforwarding.New(eventforwarding.Config{SourceNodeID: nodeID, ProducerSessionID: sessionID, EventAPIMajor: 1, SemanticProfileRevision: 1, EventKinds: r.manager.eventKinds(), Profile: r.config.Profile, RelayNodeID: r.manager.config.ProcessorID, OnLoss: r.recordLoss, Destination: r.config.Destination, SharedDestinationAccess: r.destination}, spool)
 	if err != nil {
 		return nil, errors.Join(err, spool.Close())
 	}
@@ -674,8 +759,71 @@ func (r *EventRouter) closeRoutes(ctx context.Context) error {
 	}
 	r.mu.Lock()
 	r.routesClosed = len(r.routes) == 0
+	var ownerErr error
+	if r.routesClosed && r.destination != nil {
+		ownerErr = r.destination.Close()
+	}
 	r.mu.Unlock()
-	return errors.Join(errs...)
+	return errors.Join(errors.Join(errs...), ownerErr)
+}
+
+// BlockDestination retains every child producer's custody. The root gate also
+// covers sessions that are created after the block or restored on restart.
+func (r *EventRouter) BlockDestination(reason destinationaccess.Reason) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closed {
+		return eventspool.ErrClosed
+	}
+	return r.destination.BlockDestination(reason)
+}
+
+func (r *EventRouter) DestinationAccessStatus() eventspool.Status { return r.destination.Status() }
+
+// EnableDestinationAfterAuthentication requires explicit caller intent and
+// current authentication to this binding. Clear local legacy child blocks while
+// the parent gate remains closed, then compare and commit the parent last.
+func (r *EventRouter) EnableDestinationAfterAuthentication(binding eventdest.Binding, expected destinationaccess.State) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closed {
+		return eventspool.ErrClosed
+	}
+	if binding != r.config.Destination {
+		return eventspool.ErrDestinationBinding
+	}
+	status := r.destination.Status()
+	if status.Closed {
+		return eventspool.ErrClosed
+	}
+	if status.DurabilityUncertain {
+		return eventspool.ErrDurabilityUncertain
+	}
+	if status.CheckpointRequired {
+		return eventspool.ErrCheckpointRequired
+	}
+	if status.DestinationAccessPending || status.DestinationAccess != expected || expected.Mode != destinationaccess.Blocked {
+		return destinationaccess.ErrStateChanged
+	}
+	if err := r.destination.WithCustodyMutation(func() error {
+		for _, route := range r.routes {
+			child := route.spool.Status()
+			if child.DestinationAccess.Mode != destinationaccess.Blocked && !child.DestinationAccessPending {
+				continue
+			}
+			policy, ok := route.spool.SessionPolicy()
+			if !ok {
+				return eventspool.ErrDestinationBinding
+			}
+			if err := route.spool.EnableDestinationAfterAuthentication(policy, child.DestinationAccess); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	return r.destination.EnableDestinationAfterAuthentication(binding, expected)
 }
 
 func identityPathPart(value string) string {

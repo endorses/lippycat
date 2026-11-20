@@ -83,7 +83,7 @@ func TestInventoryPromiseAcrossThreeNodeRegistration(t *testing.T) {
 				centralCfg.LogConfig = &StructuredLogConfig{Enabled: true, Streams: []string{"known_hosts", "known_services"}}
 			}
 			central, centralAddress := inventoryRegistrationServer(t, centralCfg)
-			relayCfg := Config{ProcessorID: "relay", ListenAddr: "127.0.0.1:0", UpstreamAddr: centralAddress, UpstreamForwardMode: "events", UpstreamEventDeliveryProfile: "memory_only", UpstreamEventSpoolDirectory: t.TempDir()}
+			relayCfg := Config{ProcessorID: "relay", ListenAddr: "127.0.0.1:0", UpstreamAddr: centralAddress, UpstreamForwardMode: "events", UpstreamEventDeliveryProfile: "memory_only", UpstreamEventSpoolDirectory: privateUpstreamSpoolRoot(t)}
 			if scenario != "local_policy" {
 				policy := eventconfig.Default()
 				policy.Inventory.Enabled = false

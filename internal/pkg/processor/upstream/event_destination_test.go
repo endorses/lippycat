@@ -46,7 +46,7 @@ func eventDestinationConfig(t *testing.T) Config {
 	require.NoError(t, err)
 	key, err := x509.MarshalPKCS8PrivateKey(private)
 	require.NoError(t, err)
-	dir := t.TempDir()
+	dir := privateUpstreamSpoolRoot(t)
 	certPath, keyPath := filepath.Join(dir, "certificate.pem"), filepath.Join(dir, "key.pem")
 	require.NoError(t, os.WriteFile(certPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0600))
 	require.NoError(t, os.WriteFile(keyPath, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: key}), 0600))
@@ -158,7 +158,7 @@ func newDestinationEventService(t *testing.T, binding eventdest.Binding) *destin
 func TestReliableEventRouterRequiresBindingBeforeSpoolEffects(t *testing.T) {
 	for _, profile := range []eventsv1.IngressProfile{eventsv1.IngressProfile_INGRESS_PROFILE_UNSPECIFIED, eventsv1.IngressProfile_INGRESS_PROFILE_RELIABLE} {
 		m := NewManager(Config{ForwardMode: "events"}, nil)
-		directory := filepath.Join(t.TempDir(), "absent")
+		directory := filepath.Join(privateUpstreamSpoolRoot(t), "absent")
 		router, err := NewEventRouter(m, EventRouterConfig{SpoolDirectory: directory, Profile: profile})
 		require.Nil(t, router)
 		require.ErrorContains(t, err, "explicit destination")
@@ -179,7 +179,7 @@ func TestBoundEventTransportRejectsUnsafeConfigurationBeforeEffects(t *testing.T
 		change(&config)
 		m := NewManager(config, nil)
 		t.Cleanup(m.Disconnect)
-		directory := filepath.Join(t.TempDir(), "absent")
+		directory := filepath.Join(privateUpstreamSpoolRoot(t), "absent")
 		router, err := NewEventRouter(m, EventRouterConfig{SpoolDirectory: directory})
 		require.Nil(t, router)
 		require.Error(t, err)
@@ -246,7 +246,7 @@ func TestUpstreamDestinationHeadersGateReadiness(t *testing.T) {
 
 func TestBoundEventRouterRejectsChangedDestinationAndAuthorityAfterDrain(t *testing.T) {
 	manager := boundEventManager(t)
-	directory := t.TempDir()
+	directory := privateUpstreamSpoolRoot(t)
 	config := EventRouterConfig{SpoolDirectory: directory, Policy: eventspool.DropOldest}
 	router, err := NewEventRouter(manager, config)
 	require.NoError(t, err)
@@ -281,7 +281,7 @@ func TestUpstreamRouteReauthenticatesBeforeOpenAndOfferedHistory(t *testing.T) {
 	config.Failover.AttemptTimeout = 2 * time.Second
 	m := NewManager(config, nil)
 	t.Cleanup(m.Disconnect)
-	router, err := NewEventRouter(m, EventRouterConfig{SpoolDirectory: t.TempDir()})
+	router, err := NewEventRouter(m, EventRouterConfig{SpoolDirectory: privateUpstreamSpoolRoot(t)})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, router.Close(context.Background())) })
 	const node, session = "source", "30313233343536373839616263646566"
@@ -323,7 +323,7 @@ func TestUpstreamBoundReplaySurvivesEquivalentEndpointAndRouterRestart(t *testin
 	config.Failover.AttemptTimeout = 2 * time.Second
 	m := NewManager(config, nil)
 	t.Cleanup(m.Disconnect)
-	routerConfig := EventRouterConfig{SpoolDirectory: t.TempDir()}
+	routerConfig := EventRouterConfig{SpoolDirectory: privateUpstreamSpoolRoot(t)}
 	router, err := NewEventRouter(m, routerConfig)
 	require.NoError(t, err)
 	const node, session = "source", "30313233343536373839616263646566"

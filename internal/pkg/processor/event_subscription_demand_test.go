@@ -59,7 +59,7 @@ func TestEventSubscriptionReleasePreservesConfiguredOutput(t *testing.T) {
 			cfg := Config{ListenAddr: ":0", ProcessorID: "demand", UpstreamForwardMode: "events", UpstreamEventDeliveryProfile: "memory_only"}
 			if output == "upstream" {
 				cfg.UpstreamAddr = "upstream:55555"
-				cfg.UpstreamEventSpoolDirectory = t.TempDir()
+				cfg.UpstreamEventSpoolDirectory = privateUpstreamSpoolRoot(t)
 			}
 			p, err := newTestProcessor(t, cfg)
 			require.NoError(t, err)

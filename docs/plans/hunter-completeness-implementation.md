@@ -317,7 +317,7 @@ Primary modules: [capture](../../internal/pkg/capture),
 - [x] Preserve supplied live backend interface indices through capture, derived views, pipeline/wire adapters and hunter/tap conversion; keep file-domain interface IDs separate and unknown live indices uninferred. Reset each record's effective link type so a transformed predecessor cannot relabel it.
 - [ ] Carry identity through fragments, TCP streams, detector flows, SIP scheduling/predecessors, DNS/RADIUS correlation, mail buffers, media association and event generation.
 - [x] Use exact complete local observation namespaces for general event TCP reassembly and hunter SMTP, preserving original endpoints, known-zero facts and ordered encapsulation before native lookup or overlap preflight.
-- [x] Scope event flow UIDs by the canonical observed-source namespace while retaining explicit mirror equivalence, tuple-only Community ID, global identity-cache limits and existing EOF/clock lifetimes.
+- [x] Scope event flow UIDs by the canonical observed-source namespace, including explicitly known per-packet domain fallbacks, while retaining explicit mirror equivalence, tuple-only Community ID, global identity-cache limits and existing EOF/clock lifetimes.
 - [x] Carry explicitly supplied producer-session fallbacks through native envelopes and processor ordinary, duplicate-ledger and prepared event paths without replacing authoritative captured scope.
 - [ ] Preserve original and derived packet representations explicitly, including original lengths/time/link type and transformation provenance. Define the decoded view used for matching.
 - [ ] Inject a coherent monotonic live clock and a per-pass capture-time high-water clock for replay. Keep credential validity, authorization, reconnect/pacing and shutdown on their own appropriate clocks.
@@ -13643,3 +13643,34 @@ exclusion. `make manual-check manual` passes English, German and Catalan with
 6,634 current messages translated; the existing gettext/mdBook version warning
 is nonfatal. No live NIC/CUDA or complete protocol/output/restart matrix is
 qualified. No throughput, latency, CPU/RSS or soak acceptance gate is introduced.
+
+
+## Execution update — explicitly known packet observation domains
+
+Common event ingress now imports per-packet scalar observation domains when
+explicitly known and unavailable in immutable supplied scope. Other scope facts
+remain intact, and an existing supplied domain wins. Known zero and unavailable
+domains remain distinct. The existing canonical projection applies the same
+source isolation and explicit mirror-equivalence policy to ordinary transported
+captures, including native adapter round trips. Native API admission remains
+unchanged.
+
+This closes the scalar-domain import limit recorded in the preceding UID
+increment. No wire/event schema, authorization or selection policy changes are
+introduced. Revision `network-observations-v10` requires pending v9 data to
+drain under its original profile before rotation. The
+[domain import follow-up](../research/hunter-completeness-coverage.md#hc-20-domain-import)
+records evidence and the remaining all-owner scope and UID-lifetime boundaries.
+
+Focused import regressions pass races three repetitions; full event-analysis
+races pass ordinary (10.262s) and LI (8.583s). Tests reproduce pre-fix false NTP
+association, UID collapse and split TLS prefix reuse across domains, while
+preserving same-domain/mirror controls, immutable facts and the native API's
+gRPC rejection. Pending v9 preservation/refusal and drained v10 rotation pass
+focused LI recovery races. Independent review found no remaining concrete issue.
+
+`make test` passes all-tag tests, integration (118.793s) and dedicated LI suites.
+Supported non-CUDA builds, vet and LI exclusion pass through
+`make build-matrix verify-no-li`. All manual editions pass checks/build with
+6,635 current messages translated; the existing gettext/mdBook version warning
+is nonfatal. No new performance gate or live NIC/CUDA qualification is introduced.

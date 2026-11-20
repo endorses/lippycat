@@ -676,6 +676,17 @@ func (r *Runtime) observeDecodedCaptured(source Source, raw *data.CapturedPacket
 	if source.InterfaceIndex == 0 {
 		source.InterfaceIndex = raw.InterfaceIndex
 	}
+	if _, known := source.ObservationScope.ObservationDomain(); !known && raw.ObservationDomainKnown {
+		// Import an explicitly supplied packet domain without replacing any
+		// immutable source facts or overriding a known caller-supplied domain.
+		facts := source.ObservationScope.Facts()
+		facts.ObservationDomain, facts.ObservationDomainKnown = raw.ObservationDomain, true
+		observedScope, err := observationscope.New(facts)
+		if err != nil {
+			return time.Time{}, fmt.Errorf("captured observation domain: %w", err)
+		}
+		source.ObservationScope = observedScope
+	}
 	scope := source.CaptureScope
 	if scope == "" {
 		scope = events.CaptureScopeFull

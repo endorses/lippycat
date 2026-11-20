@@ -501,7 +501,9 @@ Event analysis expires connection summaries and protocol associations before eac
 
 Event flow UIDs are scoped by producer, supplied producer session, capture epoch, logical source, file identity and ordered encapsulation. Physical interfaces remain separate unless a supplied observation domain explicitly groups mirrors; known-zero facts remain distinct from unavailable facts. Community ID remains based on the normalized packet tuple, so separate sources can share a Community ID while retaining different UIDs. Invalid source identifiers retain stateless metadata and Community ID without a cached UID. Identity-cache retention and connection-summary retention remain independent.
 
-The analysis revision `network-observations-v9` changes policy fingerprints for every event profile, including non-DNS profiles. Pending records from an earlier version or an unversioned profile are preserved and refused by the new profile; drain them under their original version and profile. Once drained, the spool can rotate to the new profile.
+Ordinary transported packets supply an observation domain only when its known flag is set. Event analysis imports that domain when the supplied immutable scope has none, including domain zero, while preserving the rest of the scope. A domain already present in supplied scope takes precedence. Unknown domains do not become known zero. Explicit same-domain mirror grouping applies to these packets as it does to native capture.
+
+The analysis revision `network-observations-v10` changes policy fingerprints for every event profile, including non-DNS profiles. Pending records from an earlier version or an unversioned profile are preserved and refused by the new profile; drain them under their original version and profile. Once drained, the spool can rotate to the new profile.
 
 ### HTTP Hunter (`hunt http`) {#http-hunter-hunt-http}
 

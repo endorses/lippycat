@@ -1834,3 +1834,49 @@ messages translated. The existing gettext/mdBook version warning is nonfatal.
 Independent review found no remaining concrete source issue. The initial EOF
 integration regression was corrected without weakening its existing ICMP fixture.
 No live NIC/CUDA or complete protocol/output/restart matrix is qualified.
+
+
+<a id="hc-20-domain-import"></a>
+
+### HC-10/HC-20 follow-up: import explicitly known packet domains
+
+These findings remain **partial**. Ordinary transported captures already carry
+typed observation-domain facts through packet/envelope adapters. Common event
+ingress now imports an explicitly known scalar domain when immutable source
+scope has no domain, preserving the rest of that scope. Known zero is retained;
+an unavailable scalar domain does not become known zero. A domain already
+present in supplied scope remains authoritative.
+
+The imported fact reaches the existing canonical source projection for flow
+UIDs, associations, connection summaries and native TCP namespaces. Same-domain
+mirror equivalence retains its existing policy and physical provenance remains
+unchanged. This does not add packet-selection authority, change admission of
+gRPC envelopes to the native API, or import route, filter or ordering fields as
+source identity. No new registry, resource limit or wire/event schema is added.
+
+The v9 source-UID follow-up's scalar-domain gap is closed by this increment.
+Additional stripped-tunnel-prefix propagation, cache/connection/parser UID
+lifetime alignment and the broad all-owner identity rows remain open. The
+analysis revision advances to `network-observations-v10`; pending v9 records
+retain their policy/data and require the original profile to drain before
+rotation.
+
+Implementation: [runtime.go](../../internal/pkg/eventanalysis/runtime.go).
+The [domain import regressions](../../internal/pkg/eventanalysis/observation_domain_import_test.go)
+exercise real NTP request/reply association, DNS UID/connection accounting,
+immutable fact preservation and split TLS reconstruction through ordinary raw
+packets, a real gRPC adapter round trip and permitted native live envelopes.
+Same-domain, mirror and typed-override controls retain their expected behavior.
+The pre-fix runtime reproduces false NTP association, collapsed UIDs and
+cross-domain TLS prefix reuse.
+
+Qualification: focused domain-import races pass three repetitions. Full event
+analysis races pass ordinary (10.262s) and LI (8.583s), including native gRPC
+admission rejection without clock, cache, connection or event mutation. Focused
+LI recovery/fingerprint tests preserve and refuse pending v9 records, then permit
+drained rotation to v10. Independent review found no concrete remaining issue.
+`make test` passes all-tag tests, integration (118.793s) and dedicated LI suites.
+`make build-matrix verify-no-li` passes supported non-CUDA builds, vet and LI
+exclusion. Every manual edition passes checks/build with 6,635 current messages
+translated; the existing gettext/mdBook version warning is nonfatal. No live
+NIC/CUDA or full protocol/output/restart matrix qualification is claimed.

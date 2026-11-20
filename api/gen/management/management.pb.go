@@ -2055,9 +2055,17 @@ type HunterStats struct {
 	// Alternative cumulative fragment-work snapshot for one actual capture
 	// activation/pass, independent of counter_epoch. Absent: unavailable.
 	// Replaces prior snapshots; never add polls, topology copies or raw drops.
-	Fragments     *FragmentTelemetry `protobuf:"bytes,52,opt,name=fragments,proto3" json:"fragments,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Fragments *FragmentTelemetry `protobuf:"bytes,52,opt,name=fragments,proto3" json:"fragments,omitempty"`
+	// Queued selected packet products terminally refused by captured local
+	// selection revalidation at sealing, final send or native handoff. Includes
+	// evidence-free captured selection/association callback refusal and no
+	// surviving typed local selection; excludes malformed evidence and opaque
+	// signed/learned authority errors.
+	// Cumulative counter_epoch lifetime, subset of batch_channel_drops and
+	// packets_dropped; never add it again. Absent is unavailable, zero measured.
+	SelectionRevalidationRejectedPacketProducts *uint64 `protobuf:"varint,53,opt,name=selection_revalidation_rejected_packet_products,json=selectionRevalidationRejectedPacketProducts,proto3,oneof" json:"selection_revalidation_rejected_packet_products,omitempty"`
+	unknownFields                               protoimpl.UnknownFields
+	sizeCache                                   protoimpl.SizeCache
 }
 
 func (x *HunterStats) Reset() {
@@ -2452,6 +2460,13 @@ func (x *HunterStats) GetFragments() *FragmentTelemetry {
 		return x.Fragments
 	}
 	return nil
+}
+
+func (x *HunterStats) GetSelectionRevalidationRejectedPacketProducts() uint64 {
+	if x != nil && x.SelectionRevalidationRejectedPacketProducts != nil {
+		return *x.SelectionRevalidationRejectedPacketProducts
+	}
+	return 0
 }
 
 // Versioned diagnostic metadata, independent of cumulative stage-loss totals.
@@ -11627,7 +11642,7 @@ const file_management_proto_rawDesc = "" +
 	"\ftimestamp_ns\x18\x02 \x01(\x03R\vtimestampNs\x129\n" +
 	"\x06status\x18\x03 \x01(\x0e2!.lippycat.management.HunterStatusR\x06status\x126\n" +
 	"\x05stats\x18\x04 \x01(\v2 .lippycat.management.HunterStatsR\x05stats\x121\n" +
-	"\x14heartbeat_generation\x18\x05 \x01(\fR\x13heartbeatGeneration\"\xf0\x18\n" +
+	"\x14heartbeat_generation\x18\x05 \x01(\fR\x13heartbeatGeneration\"\x8f\x1a\n" +
 	"\vHunterStats\x12)\n" +
 	"\x10packets_captured\x18\x01 \x01(\x04R\x0fpacketsCaptured\x12'\n" +
 	"\x0fpackets_matched\x18\x02 \x01(\x04R\x0epacketsMatched\x12+\n" +
@@ -11685,11 +11700,13 @@ const file_management_proto_rawDesc = "" +
 	"\x12counters_saturated\x181 \x01(\bH\x02R\x11countersSaturated\x88\x01\x01\x12P\n" +
 	"\x11event_loss_status\x182 \x01(\v2$.lippycat.management.EventLossStatusR\x0feventLossStatus\x12U\n" +
 	"%capture_queue_retired_packet_products\x183 \x01(\x04H\x03R!captureQueueRetiredPacketProducts\x88\x01\x01\x12D\n" +
-	"\tfragments\x184 \x01(\v2&.lippycat.management.FragmentTelemetryR\tfragmentsB\x16\n" +
+	"\tfragments\x184 \x01(\v2&.lippycat.management.FragmentTelemetryR\tfragments\x12i\n" +
+	"/selection_revalidation_rejected_packet_products\x185 \x01(\x04H\x04R+selectionRevalidationRejectedPacketProducts\x88\x01\x01B\x16\n" +
 	"\x14_retirement_discardsB&\n" +
 	"$_batch_queue_refused_packet_productsB\x15\n" +
 	"\x13_counters_saturatedB(\n" +
-	"&_capture_queue_retired_packet_products\"\x95\x02\n" +
+	"&_capture_queue_retired_packet_productsB2\n" +
+	"0_selection_revalidation_rejected_packet_products\"\x95\x02\n" +
 	"\x0fEventLossStatus\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\rR\aversion\x12$\n" +
 	"\x0esource_node_id\x18\x02 \x01(\tR\fsourceNodeId\x12'\n" +

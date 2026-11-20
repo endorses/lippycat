@@ -118,6 +118,12 @@ type batchQueueRefusalStats interface {
 	GetBatchQueueRefusedPacketProducts() uint64
 }
 
+// Optional to preserve unknown availability for legacy collector implementations.
+type selectionRevalidationStats interface {
+	RecordSelectionRevalidationRejectedPacketProducts(uint64)
+	GetSelectionRevalidationRejectedPacketProducts() uint64
+}
+
 // PacketBufferProvider provides access to the packet buffer
 type PacketBufferProvider interface {
 	GetPacketBuffer() *capture.PacketBuffer
@@ -760,7 +766,11 @@ func (m *Manager) SendBatch() {
 	kept := m.currentBatch[:0]
 	for _, envelope := range m.currentBatch {
 		if envelope.CurrentCaptureSelection != nil && !envelope.CurrentCaptureSelection() {
-			m.statsCollector.IncrementDropped(1)
+			// A captured callback can include continuing association authority.
+			// Artifact authority is opaque, so proof-bearing or malformed
+			// evidence remains an unclassified validation failure.
+			local := envelope.LocalSelection
+			m.recordQueuedRevalidationRefusal(!envelope.SelectionRevalidationOpaque && !envelope.HasCaptureEvidence() && envelope.RADIUS == nil && (local == nil || local.RemoteSignalling == nil) && pipeline.ValidateCaptureEvidence(envelope) == nil)
 			envelope.ReleaseForwardingPayload()
 			continue
 		}
@@ -769,8 +779,8 @@ func (m *Manager) SendBatch() {
 			envelope.ReleaseForwardingPayload()
 			continue
 		}
-		if !m.admitLocalSelection(envelope) {
-			m.statsCollector.IncrementDropped(1)
+		if decision := m.localSelectionDecision(envelope); decision != localSelectionAdmitted {
+			m.recordQueuedRevalidationRefusal(decision == localSelectionRejected)
 			envelope.ReleaseForwardingPayload()
 			continue
 		}
@@ -793,6 +803,11 @@ func (m *Manager) SendBatch() {
 		queueRefused = queueStats.GetBatchQueueRefusedPacketProducts()
 	}
 	var captureRetired uint64
+	var selectionRejected uint64
+	selectionStats, selectionRejectedKnown := m.statsCollector.(selectionRevalidationStats)
+	if selectionRejectedKnown {
+		selectionRejected = selectionStats.GetSelectionRevalidationRejectedPacketProducts()
+	}
 	retirementStats, captureRetiredKnown := m.statsCollector.(interface{ GetCaptureQueueRetiredPacketProducts() uint64 })
 	if captureRetiredKnown {
 		captureRetired = retirementStats.GetCaptureQueueRetiredPacketProducts()
@@ -829,6 +844,7 @@ func (m *Manager) SendBatch() {
 		regularDrops, sipDrops, captureObservation.SIPDemoted = snapshot.RegularDropped, snapshot.SIPDropped, snapshot.SIPDemoted
 		captureRetired = snapshot.CaptureQueueRetired
 		captureRetiredKnown = true
+		selectionRejected = snapshot.SelectionRevalidationRejected
 		epoch, saturated, counterKnown = snapshot.Epoch, snapshot.Saturated, true
 	}
 
@@ -842,31 +858,33 @@ func (m *Manager) SendBatch() {
 		Packets:             m.currentBatch,
 		HasStats:            true,
 		Stats: pipeline.BatchStats{
-			TotalCaptured:                          captured,
-			FilteredMatched:                        matched,
-			Dropped:                                dropped,
-			CounterEpoch:                           epoch,
-			CountersSaturated:                      saturated,
-			CountersSaturatedKnown:                 counterKnown,
-			CaptureBufferRegularDrops:              regularDrops,
-			CaptureBufferSIPDrops:                  sipDrops,
-			CaptureBufferSIPDemotions:              captureObservation.SIPDemoted,
-			BatchChannelDrops:                      batchDrops,
-			CaptureQueueRetiredPacketProducts:      captureRetired,
-			CaptureQueueRetiredPacketProductsKnown: captureRetiredKnown,
-			BatchQueueRefusedPacketProducts:        queueRefused,
-			BatchQueueRefusedPacketProductsKnown:   queueRefusedKnown,
-			RetirementDiscards:                     retirementDiscards,
-			RetirementDiscardsKnown:                true,
-			QueueGaugesAvailable:                   queueAvailable,
-			QueueGaugesAvailableKnown:              true,
-			BufferUsageAvailableKnown:              true,
-			CaptureBufferRegularLen:                uint64(captureSnapshot.RegularLength),   // #nosec G115 -- channel lengths cannot be negative
-			CaptureBufferRegularCapacity:           uint64(captureSnapshot.RegularCapacity), // #nosec G115 -- channel capacities cannot be negative
-			CaptureBufferSIPLen:                    uint64(captureSnapshot.SIPLength),       // #nosec G115 -- channel lengths cannot be negative
-			CaptureBufferSIPCapacity:               uint64(captureSnapshot.SIPCapacity),     // #nosec G115 -- channel capacities cannot be negative
-			CaptureBufferOutputLen:                 uint64(captureSnapshot.OutputLength),    // #nosec G115 -- channel lengths cannot be negative
-			CaptureBufferOutputCapacity:            uint64(captureSnapshot.OutputCapacity),  // #nosec G115 -- channel capacities cannot be negative
+			TotalCaptured:                                    captured,
+			FilteredMatched:                                  matched,
+			Dropped:                                          dropped,
+			CounterEpoch:                                     epoch,
+			CountersSaturated:                                saturated,
+			CountersSaturatedKnown:                           counterKnown,
+			CaptureBufferRegularDrops:                        regularDrops,
+			CaptureBufferSIPDrops:                            sipDrops,
+			CaptureBufferSIPDemotions:                        captureObservation.SIPDemoted,
+			BatchChannelDrops:                                batchDrops,
+			CaptureQueueRetiredPacketProducts:                captureRetired,
+			CaptureQueueRetiredPacketProductsKnown:           captureRetiredKnown,
+			BatchQueueRefusedPacketProducts:                  queueRefused,
+			BatchQueueRefusedPacketProductsKnown:             queueRefusedKnown,
+			RetirementDiscards:                               retirementDiscards,
+			RetirementDiscardsKnown:                          true,
+			SelectionRevalidationRejectedPacketProducts:      selectionRejected,
+			SelectionRevalidationRejectedPacketProductsKnown: selectionRejectedKnown,
+			QueueGaugesAvailable:                             queueAvailable,
+			QueueGaugesAvailableKnown:                        true,
+			BufferUsageAvailableKnown:                        true,
+			CaptureBufferRegularLen:                          uint64(captureSnapshot.RegularLength),   // #nosec G115 -- channel lengths cannot be negative
+			CaptureBufferRegularCapacity:                     uint64(captureSnapshot.RegularCapacity), // #nosec G115 -- channel capacities cannot be negative
+			CaptureBufferSIPLen:                              uint64(captureSnapshot.SIPLength),       // #nosec G115 -- channel lengths cannot be negative
+			CaptureBufferSIPCapacity:                         uint64(captureSnapshot.SIPCapacity),     // #nosec G115 -- channel capacities cannot be negative
+			CaptureBufferOutputLen:                           uint64(captureSnapshot.OutputLength),    // #nosec G115 -- channel lengths cannot be negative
+			CaptureBufferOutputCapacity:                      uint64(captureSnapshot.OutputCapacity),  // #nosec G115 -- channel capacities cannot be negative
 		},
 	}
 
@@ -1163,8 +1181,8 @@ func (m *Manager) sendBatch(batch *pipeline.PacketBatch) bool {
 	hadPackets := len(batch.Packets) != 0
 	kept := batch.Packets[:0]
 	for _, envelope := range batch.Packets {
-		if !m.admitLocalSelection(envelope) {
-			m.statsCollector.IncrementDropped(1)
+		if decision := m.localSelectionDecision(envelope); decision != localSelectionAdmitted {
+			m.recordQueuedRevalidationRefusal(decision == localSelectionRejected)
 			envelope.ReleaseForwardingPayload()
 			continue
 		}
@@ -1219,23 +1237,42 @@ type localSelectionMatcher interface {
 }
 
 func (m *Manager) admitLocalSelection(envelope *pipeline.PacketEnvelope) bool {
+	return m.localSelectionDecision(envelope) == localSelectionAdmitted
+}
+
+type localSelectionDecision uint8
+
+const (
+	localSelectionInvalid localSelectionDecision = iota
+	localSelectionAdmitted
+	localSelectionRejected
+)
+
+// localSelectionDecision preserves the existing admission order, separating a
+// typed local proof with no surviving selection from opaque validation failure.
+func (m *Manager) localSelectionDecision(envelope *pipeline.PacketEnvelope) localSelectionDecision {
 	if pipeline.ValidateCaptureEvidence(envelope) != nil {
-		return false
+		return localSelectionInvalid
 	}
 	// A manager without an application matcher retains its existing explicit
 	// pass-through contract. Production hunters install the initialized-policy
 	// owner even for empty/absent policy; this never bypasses that owner's deny.
 	if m.applicationFilter == nil {
-		return m.validCaptureEvidence(envelope)
+		return selectionValidationDecision(m.validCaptureEvidence(envelope))
 	}
 	// Signed capture artifacts have their independent authority validator;
 	// ordinary local evidence is neither a replacement nor a server grant.
 	if envelope.LocalSelection == nil {
-		return (len(envelope.CaptureSelectionProof) != 0 || envelope.LearnedCaptureEvidence != nil) && m.validCaptureEvidence(envelope)
+		return selectionValidationDecision((len(envelope.CaptureSelectionProof) != 0 || envelope.LearnedCaptureEvidence != nil) && m.validCaptureEvidence(envelope))
 	}
 	selected := len(envelope.CaptureSelectionProof) != 0 || envelope.LearnedCaptureEvidence != nil || envelope.LocalSelection.SourcePolicy != ([32]byte{}) && envelope.LocalSelection.SourcePolicy == m.config.SignallingSelectionToken
 	var direct, inherited []string
+	ordinaryRevalidation := false
 	if matcher, ok := m.applicationFilter.(localSelectionMatcher); ok {
+		ordinaryRevalidation = len(envelope.LocalSelection.Direct) != 0
+		for _, owner := range envelope.LocalSelection.Owners {
+			ordinaryRevalidation = ordinaryRevalidation || len(owner) != 0
+		}
 		ordinary, directIDs, inheritedIDs := matcher.CurrentLocalSelection(envelope.LocalSelection)
 		selected = selected || ordinary
 		direct, inherited = directIDs, inheritedIDs
@@ -1256,7 +1293,12 @@ func (m *Manager) admitLocalSelection(envelope *pipeline.PacketEnvelope) bool {
 	}
 	selected = m.trimRADIUSSelection(envelope) || selected
 	if !selected {
-		return false
+		// A failed remote or association alternative has an opaque authority
+		// reason. Even mixed ordinary proofs cannot classify that whole refusal.
+		if ordinaryRevalidation && !envelope.SelectionRevalidationOpaque && envelope.LocalSelection.RemoteSignalling == nil && envelope.RADIUS == nil {
+			return localSelectionRejected
+		}
+		return localSelectionInvalid
 	}
 	envelope.DirectMatchedFilterIDs, envelope.InheritedMatchedFilterIDs = direct, inherited
 	ids := make(map[string]bool, len(direct)+len(inherited))
@@ -1273,7 +1315,24 @@ func (m *Manager) admitLocalSelection(envelope *pipeline.PacketEnvelope) bool {
 	sort.Strings(envelope.MatchedFilterIDs)
 	// The authority owner checks only surviving ordinary claims. Invalid
 	// artifacts still fail the entire packet, independently of local alternatives.
-	return m.validCaptureEvidence(envelope)
+	return selectionValidationDecision(m.validCaptureEvidence(envelope))
+}
+
+func selectionValidationDecision(valid bool) localSelectionDecision {
+	if valid {
+		return localSelectionAdmitted
+	}
+	return localSelectionInvalid
+}
+
+func (m *Manager) recordQueuedRevalidationRefusal(selectionRejected bool) {
+	if selectionRejected {
+		if collector, ok := m.statsCollector.(selectionRevalidationStats); ok {
+			collector.RecordSelectionRevalidationRejectedPacketProducts(1)
+			return
+		}
+	}
+	m.statsCollector.IncrementDropped(1)
 }
 
 func captureRADIUSSelection(envelope *pipeline.PacketEnvelope) {

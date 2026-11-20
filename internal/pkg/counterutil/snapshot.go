@@ -8,6 +8,7 @@ package counterutil
 // part of this lifetime.
 type Snapshot struct {
 	CaptureQueueRetired                                                      uint64
+	SelectionRevalidationRejected                                            uint64
 	Epoch                                                                    string
 	Saturated                                                                bool
 	Captured, Matched, Forwarded                                             uint64

@@ -654,6 +654,14 @@ message BatchStats {
     // Separate availability for buffer_usage: a sampled positive capacity is
     // required for its percentage. Absent means unknown from an older sender.
     optional bool buffer_usage_available = 21;
+    // Queued selected packet products terminally refused by captured local
+    // selection revalidation at sealing, final send or native handoff. Includes
+    // evidence-free captured selection/association callback refusal and no
+    // surviving typed local selection; excludes malformed evidence and opaque
+    // signed/learned authority errors.
+    // Cumulative source lifetime, subset of batch_channel_drops and dropped;
+    // never add it again. Absent is unavailable; present zero is measured.
+    optional uint64 selection_revalidation_rejected_packet_products = 22;
 }
 
 // StreamControl messages from processor to hunter

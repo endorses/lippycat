@@ -13,10 +13,10 @@ import (
 // appendEnvelopeDirect linearizes every local packet path with capture-policy grouping.
 // Empty policy is a distinct ordinary group; it cannot inherit a neighboring
 // learned packet's signed capture snapshot.
-func (s *LocalSource) appendEnvelopeDirect(envelope *pipeline.PacketEnvelope, policy []byte, after func(), check func(*pipeline.PacketEnvelope) bool) {
+func (s *LocalSource) appendEnvelopeDirect(envelope *pipeline.PacketEnvelope, policy []byte, after func(), check func(*pipeline.PacketEnvelope) bool, classification ...selectionCheckClassification) {
 	// Legacy callers receive admission failures through existing source counters
 	// and finite completion errors rather than a return value.
-	if err := s.appendEnvelopeDirectChecked(envelope, policy, after, check, true); err != nil {
+	if err := s.appendEnvelopeWithPolicyCheck(envelope, policy, after, selectionPolicyCheck(check, classification...), true); err != nil {
 		return
 	}
 }
@@ -26,6 +26,41 @@ func (s *LocalSource) appendEnvelopeDirect(envelope *pipeline.PacketEnvelope, po
 // recordDrop is false when a native owner reports the refused original through
 // RecordNativeAnalysisLoss; recording it here too would count the same loss twice.
 func (s *LocalSource) appendEnvelopeDirectChecked(envelope *pipeline.PacketEnvelope, policy []byte, after func(), check func(*pipeline.PacketEnvelope) bool, recordDrop bool) error {
+	return s.appendEnvelopeWithPolicyCheck(envelope, policy, after, selectionPolicyCheck(check), recordDrop)
+}
+
+// queuedPolicyCheck keeps the traffic decision and its diagnostic classification
+// together. A failed validity check must not masquerade as policy withdrawal.
+type queuedPolicyCheck struct {
+	evaluate func(*pipeline.PacketEnvelope) (allowed, selectionRefusal bool)
+}
+
+type selectionCheckClassification uint8
+
+const (
+	ordinarySelectionCheck selectionCheckClassification = iota
+	opaqueSelectionCheck
+)
+
+func selectionPolicyCheck(check func(*pipeline.PacketEnvelope) bool, classification ...selectionCheckClassification) queuedPolicyCheck {
+	if check == nil {
+		return queuedPolicyCheck{}
+	}
+	classify := len(classification) == 0 || classification[0] == ordinarySelectionCheck
+	return queuedPolicyCheck{evaluate: func(envelope *pipeline.PacketEnvelope) (bool, bool) {
+		allowed := check(envelope)
+		// Opaque proof validators do not expose whether false means withdrawal
+		// or invalid authority. Keep those failures in the legacy aggregate.
+		return allowed, !allowed && classify && ordinarySelectionEvidence(envelope)
+	}}
+}
+
+func ordinarySelectionEvidence(envelope *pipeline.PacketEnvelope) bool {
+	return pipeline.ValidateCaptureEvidence(envelope) == nil && !envelope.SelectionRevalidationOpaque && !envelope.HasCaptureEvidence() &&
+		envelope.RADIUS == nil && (envelope.LocalSelection == nil || envelope.LocalSelection.RemoteSignalling == nil)
+}
+
+func (s *LocalSource) appendEnvelopeWithPolicyCheck(envelope *pipeline.PacketEnvelope, policy []byte, after func(), check queuedPolicyCheck, recordDrop bool) error {
 	if envelope == nil {
 		if after != nil {
 			after()
@@ -76,9 +111,9 @@ func (s *LocalSource) appendEnvelopeDirectChecked(envelope *pipeline.PacketEnvel
 	s.batchMu.Lock()
 	s.currentBatchSignedCapturePolicy = append([]byte(nil), policy...)
 	s.currentBatch = append(s.currentBatch, envelope)
-	if check != nil {
+	if check.evaluate != nil {
 		if s.currentBatchPolicyChecks == nil {
-			s.currentBatchPolicyChecks = make(map[*pipeline.PacketEnvelope]func(*pipeline.PacketEnvelope) bool)
+			s.currentBatchPolicyChecks = make(map[*pipeline.PacketEnvelope]queuedPolicyCheck)
 		}
 		s.currentBatchPolicyChecks[envelope] = check
 	}

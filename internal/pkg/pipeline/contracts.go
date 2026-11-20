@@ -149,6 +149,10 @@ type PacketEnvelope struct {
 	// CurrentCaptureSelection rechecks continuing selection authority.
 	// It is local-only and is never decoded from a transport metadata claim.
 	CurrentCaptureSelection func() bool
+	// SelectionRevalidationOpaque suppresses diagnostic classification only;
+	// a local callback may fail opaque authority validation. It never grants
+	// selection and is never transported or restored from packet metadata.
+	SelectionRevalidationOpaque bool `json:"-" yaml:"-"`
 	// LocalSelection owns original ordinary selecting lifetimes independently
 	// of callback reservations. Sealing releases callbacks, never these values.
 	LocalSelection *LocalSelectionProof `json:"-" yaml:"-"`
@@ -246,6 +250,11 @@ type BatchStats struct {
 	// an additional loss stage. Known distinguishes measured zero from absence.
 	BatchQueueRefusedPacketProducts      uint64
 	BatchQueueRefusedPacketProductsKnown bool
+	// SelectionRevalidationRejectedPacketProducts is the nonadditive subset of
+	// queued products refused by captured local selection revalidation. Unknown
+	// availability from an older producer must not become a measured zero.
+	SelectionRevalidationRejectedPacketProducts      uint64
+	SelectionRevalidationRejectedPacketProductsKnown bool
 	// CaptureQueueRetiredPacketProducts counts abandoned queue-owned PacketInfo
 	// products before selection. It is independent of legacy drop aggregates.
 	CaptureQueueRetiredPacketProducts      uint64

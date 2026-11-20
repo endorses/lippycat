@@ -35,6 +35,7 @@ func TestActualQueueRefusalsDistinguishSuccessfulSpill(t *testing.T) {
 			}
 			require.Len(t, queue, 1)
 			heartbeat := collector.ToProto(0)
+			require.Zero(t, heartbeat.GetSelectionRevalidationRejectedPacketProducts(), "queue admission failures are not selection revalidation")
 			require.Equal(t, tc.want, heartbeat.GetBatchQueueRefusedPacketProducts())
 			require.Equal(t, tc.want, heartbeat.BatchChannelDrops)
 			require.Equal(t, tc.want, heartbeat.PacketsDropped, "queue subset is included exactly once")
@@ -67,6 +68,7 @@ func TestOverflowEncodingRefusalCountsPacketProducts(t *testing.T) {
 	require.EqualValues(t, 2, collector.GetBatchQueueRefusedPacketProducts())
 	require.EqualValues(t, 2, collector.GetDropped())
 	require.Zero(t, m.GetDiskBufferMetrics().PendingBatches)
+	require.Zero(t, collector.GetSelectionRevalidationRejectedPacketProducts())
 }
 
 func TestNonQueueFailureAndRetirementDoNotCountQueueRefusal(t *testing.T) {
@@ -80,4 +82,5 @@ func TestNonQueueFailureAndRetirementDoNotCountQueueRefusal(t *testing.T) {
 	require.EqualValues(t, 2, collector.GetDropped())
 	require.EqualValues(t, 1, collector.GetRetirementDiscards())
 	require.Zero(t, collector.GetBatchQueueRefusedPacketProducts())
+	require.Zero(t, collector.GetSelectionRevalidationRejectedPacketProducts())
 }

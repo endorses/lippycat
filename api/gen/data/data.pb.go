@@ -3147,8 +3147,16 @@ type BatchStats struct {
 	// Separate availability for buffer_usage: a sampled positive capacity is
 	// required for its percentage. Absent means unknown from an older sender.
 	BufferUsageAvailable *bool `protobuf:"varint,21,opt,name=buffer_usage_available,json=bufferUsageAvailable,proto3,oneof" json:"buffer_usage_available,omitempty"`
-	unknownFields        protoimpl.UnknownFields
-	sizeCache            protoimpl.SizeCache
+	// Queued selected packet products terminally refused by captured local
+	// selection revalidation at sealing, final send or native handoff. Includes
+	// evidence-free captured selection/association callback refusal and no
+	// surviving typed local selection; excludes malformed evidence and opaque
+	// signed/learned authority errors.
+	// Cumulative source lifetime, subset of batch_channel_drops and dropped;
+	// never add it again. Absent is unavailable; present zero is measured.
+	SelectionRevalidationRejectedPacketProducts *uint64 `protobuf:"varint,22,opt,name=selection_revalidation_rejected_packet_products,json=selectionRevalidationRejectedPacketProducts,proto3,oneof" json:"selection_revalidation_rejected_packet_products,omitempty"`
+	unknownFields                               protoimpl.UnknownFields
+	sizeCache                                   protoimpl.SizeCache
 }
 
 func (x *BatchStats) Reset() {
@@ -3326,6 +3334,13 @@ func (x *BatchStats) GetBufferUsageAvailable() bool {
 		return *x.BufferUsageAvailable
 	}
 	return false
+}
+
+func (x *BatchStats) GetSelectionRevalidationRejectedPacketProducts() uint64 {
+	if x != nil && x.SelectionRevalidationRejectedPacketProducts != nil {
+		return *x.SelectionRevalidationRejectedPacketProducts
+	}
+	return 0
 }
 
 // StreamControl messages from processor to hunter
@@ -5319,8 +5334,7 @@ const file_data_proto_rawDesc = "" +
 	"\fbody_preview\x18\x05 \x01(\tR\vbodyPreview\x12\x1b\n" +
 	"\tbody_size\x18\x06 \x01(\x05R\bbodySize\x12%\n" +
 	"\x0ebody_truncated\x18\a \x01(\bR\rbodyTruncated\x12!\n" +
-	"\fcontent_type\x18\b \x01(\tR\vcontentType\"\xe4\n" +
-	"\n" +
+	"\fcontent_type\x18\b \x01(\tR\vcontentType\"\x83\f\n" +
 	"\n" +
 	"BatchStats\x12%\n" +
 	"\x0etotal_captured\x18\x01 \x01(\x04R\rtotalCaptured\x12)\n" +
@@ -5344,13 +5358,15 @@ const file_data_proto_rawDesc = "" +
 	"\x12counters_saturated\x18\x12 \x01(\bH\x02R\x11countersSaturated\x88\x01\x01\x12U\n" +
 	"%capture_queue_retired_packet_products\x18\x13 \x01(\x04H\x03R!captureQueueRetiredPacketProducts\x88\x01\x01\x129\n" +
 	"\x16queue_gauges_available\x18\x14 \x01(\bH\x04R\x14queueGaugesAvailable\x88\x01\x01\x129\n" +
-	"\x16buffer_usage_available\x18\x15 \x01(\bH\x05R\x14bufferUsageAvailable\x88\x01\x01B\x16\n" +
+	"\x16buffer_usage_available\x18\x15 \x01(\bH\x05R\x14bufferUsageAvailable\x88\x01\x01\x12i\n" +
+	"/selection_revalidation_rejected_packet_products\x18\x16 \x01(\x04H\x06R+selectionRevalidationRejectedPacketProducts\x88\x01\x01B\x16\n" +
 	"\x14_retirement_discardsB&\n" +
 	"$_batch_queue_refused_packet_productsB\x15\n" +
 	"\x13_counters_saturatedB(\n" +
 	"&_capture_queue_retired_packet_productsB\x19\n" +
 	"\x17_queue_gauges_availableB\x19\n" +
-	"\x17_buffer_usage_available\"\xa0\x02\n" +
+	"\x17_buffer_usage_availableB2\n" +
+	"0_selection_revalidation_rejected_packet_products\"\xa0\x02\n" +
 	"\rStreamControl\x12!\n" +
 	"\fack_sequence\x18\x01 \x01(\x04R\vackSequence\x12=\n" +
 	"\fflow_control\x18\x02 \x01(\x0e2\x1a.lippycat.data.FlowControlR\vflowControl\x12\x14\n" +

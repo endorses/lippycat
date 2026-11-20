@@ -77,6 +77,7 @@ func TestBestEffortForwardedRequiresWholeMessageSuccess(t *testing.T) {
 				cancel()
 				manager.Wait()
 				require.Zero(t, collector.GetRetirementDiscards(), "handoff result is accounted once")
+				require.Zero(t, collector.GetSelectionRevalidationRejectedPacketProducts(), "transport outcomes do not classify selection refusal")
 			})
 		}
 	}

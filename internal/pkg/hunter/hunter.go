@@ -1736,12 +1736,13 @@ func (h *Hunter) convertPacket(pktInfo capture.PacketInfo) *pipeline.PacketEnvel
 
 	// Packet field conversions (safe: lengths are from pcap, LinkType is enum < 300)
 	return &pipeline.PacketEnvelope{
-		Original:       pktInfo.OriginalRecord(),
-		Data:           packetData,
-		CaptureTime:    timestamp,
-		CaptureLength:  captureLen,
-		OriginalLength: originalLen,
-		LinkType:       pktInfo.LinkType,
+		SelectionRevalidationOpaque: pktInfo.SelectionRevalidationOpaque,
+		Original:                    pktInfo.OriginalRecord(),
+		Data:                        packetData,
+		CaptureTime:                 timestamp,
+		CaptureLength:               captureLen,
+		OriginalLength:              originalLen,
+		LinkType:                    pktInfo.LinkType,
 		Source: pipeline.SourceProvenance{
 			Kind:                    pipeline.SourceLiveCapture,
 			NodeID:                  h.config.HunterID,

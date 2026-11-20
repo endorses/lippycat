@@ -114,9 +114,9 @@ func (s *LocalSource) SMSStats() smsflow.Stats {
 
 // appendEnvelope is the final local source gateway. Every eligible UDP,
 // reassembled TCP, and independent policy path passes here before any output.
-func (s *LocalSource) appendEnvelope(envelope *pipeline.PacketEnvelope, policy []byte, after func(), check func(*pipeline.PacketEnvelope) bool) {
+func (s *LocalSource) appendEnvelope(envelope *pipeline.PacketEnvelope, policy []byte, after func(), check func(*pipeline.PacketEnvelope) bool, classification ...selectionCheckClassification) {
 	if s.config.ProtocolMode != "voip" || envelope == nil {
-		s.appendEnvelopeDirect(envelope, policy, after, check)
+		s.appendEnvelopeDirect(envelope, policy, after, check, classification...)
 		return
 	}
 	scratch, reserveErr := s.reserveLocalSMSWork(envelope, policy)
@@ -134,7 +134,7 @@ func (s *LocalSource) appendEnvelope(envelope *pipeline.PacketEnvelope, policy [
 	}
 	if !ok || err != nil {
 		scratch.Release()
-		s.appendEnvelopeDirect(envelope, policy, after, check)
+		s.appendEnvelopeDirect(envelope, policy, after, check, classification...)
 		return
 	}
 	retainLocalSMSLease(envelope, scratch)
@@ -177,7 +177,7 @@ func (s *LocalSource) appendEnvelope(envelope *pipeline.PacketEnvelope, policy [
 			discardEnvelope()
 			return
 		}
-		s.appendEnvelopeDirect(envelope, policy, after, check)
+		s.appendEnvelopeDirect(envelope, policy, after, check, classification...)
 		return
 	}
 	generation := s.smsGeneration.Load()
@@ -220,7 +220,7 @@ func (s *LocalSource) appendEnvelope(envelope *pipeline.PacketEnvelope, policy [
 			completed()
 			return err
 		}
-		s.appendEnvelopeDirect(envelope, policy, completed, check)
+		s.appendEnvelopeDirect(envelope, policy, completed, check, classification...)
 		return nil
 	}})
 	if err != nil {

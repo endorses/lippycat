@@ -1300,10 +1300,36 @@ protobuf readers retain the additive scalar fields as unknown bytes, preserving
 exact signed batch digests. No new profile negotiation, storage migration or
 signature domain is required.
 
+Queued-selection diagnostic compatibility: optional
+`selection_revalidation_rejected_packet_products` is field 53 on `HunterStats`
+and field 22 on `BatchStats`. It counts already-queued selected packet products
+terminally refused at producer sealing, final sending or native consumer
+admission by a schema-valid evidence-free captured local selection callback, or
+by a qualified typed ordinary selection check with no surviving original
+selection. Continuing association authority can be part of captured callbacks.
+Malformed evidence, opaque signed/learned or remote authority failures,
+unsupported selection validators, initial selection misses, resource/queue/send
+failures and retirement are not inferred as this stage.
+
+The stage is cumulative within the existing source counter epoch and saturation
+marker. It is a classified subset of legacy post-capture drops, never an
+additional loss total or globally unique packet-loss count. Owners record the
+subset and legacy aggregate under the same snapshot barrier. Removed queue
+products cannot be revalidated and counted again. Successful partial selection
+remains admitted. Native source batches retain their existing publication-time
+snapshot; later sealing/consumer rejection changes future source observations
+without rewriting a published batch or received report. Optional absence is
+unavailable and present zero is measured. Heartbeat, native status, received
+reports, CLI JSON and remote diagnostics preserve availability and separate
+observations; no sum, rate, health or flow-control inference is introduced.
+Older protobuf peers retain the additive scalar as unknown bytes, preserving
+signed batch digests and custody without a new storage or negotiation version.
+
 - [x] Increment original captured records at initial hunter ownership before queue admission; synthetic reconstruction, event production and retries are not new captures.
 - [x] Publish qualified per-capture IPv4/IPv6 fragment snapshots through actual hunter heartbeat and native tap status, processor storage/status/topology, CLI JSON and remote Statistics/Nodes; preserve availability, epochs, primary reasons and rejection-only saturation without adding packet loss.
 - [x] Tie packet receipt counts and receiver contact to the exact admitted network registration; keep delayed processing, local custody replay and relayed origins from refreshing a current hunter or replacement.
 - [x] Publish receiver-owned last received packet-batch reports through status/topology, CLI JSON and remote Nodes/Statistics, preserving source epochs, optional availability, replay/duplicate qualification and current ingress ownership without merging heartbeat counters.
+- [x] Classify terminal queued selection-revalidation refusals as a cumulative packet-product subset of legacy drops in hunter and native tap; preserve once-only accounting, source epochs, optional availability, saturation and independent heartbeat/received-batch diagnostics.
 - [ ] Separate selected products, intentional policy rejection, successful best-effort handoff, unique committed custody, exact final packet loss and event losses by stage/reason.
 - [ ] Preserve cumulative capture/process counters through route and buffer replacement; reconstruct durable gauges independently after restart. Saturate counters with sticky markers rather than wrap.
 - [ ] Replace the generic-drop alias to batch-channel loss with actual stage counters and account shutdown/retirement/revocation separately. Successful SIP demotion remains nonloss.
@@ -14310,3 +14336,63 @@ Final serialized `make test` passes all-tag packages, integration (128.981s) and
 dedicated LI suites. The scoped received-batch report row is checked: 309 plan
 items are checked and 97 remain open. Production and test source stayed unchanged
 during final qualification; broader stage-loss and telemetry tasks remain open.
+
+## Execution update — Qualified queued selection-revalidation refusals
+
+Hunter and native tap now classify terminal refusals of already-queued selected
+packet products under the source counter epoch and sticky saturation marker.
+The new optional stage is a nonadditive subset of existing post-capture drops.
+It distinguishes qualified ordinary revalidation from initial misses, malformed
+or opaque authority failures, resource/queue/send failures and retirement.
+Rejected products are removed once; partial surviving selection and all traffic,
+authorization, expiry and release decisions retain their existing behavior.
+
+The [selection-revalidation follow-up](../research/hunter-completeness-coverage.md#hc-22-selection-revalidation)
+links collector barriers, actual sealing/sending, native consumer checks, source
+status, signed compatibility and remote presentation regressions. Source owners
+record subset and legacy aggregate together. Published batch snapshots remain
+unchanged by later consumer or sender revalidation. Heartbeat, tap status,
+received reports, CLI JSON and remote Nodes/Statistics retain optional absence
+versus measured zero without adding the stage to loss totals, ratios or health.
+
+Review found opaque remote checks without serialized evidence in both native
+policy publication and hunter RTP. Explicit local diagnostic classification
+preserves those failures in the generic aggregate. This classification is not
+transport authority and cannot alter selection. Malformed, mixed remote and
+RADIUS alternatives remain outside this qualified ordinary stage.
+
+The additive wire scalar retains exact deterministic bytes through older
+protobuf readers and actual signed-custody verification. Generation uses the
+established protobuf toolchain. No dependency, retained storage, signature,
+authorization, expiry, configured resource limit or performance acceptance gate
+changes. Analysis revision remains `network-observations-v13`. The broader
+selected-product/final-loss, generic-drop replacement, unique owned-byte,
+shutdown and general telemetry requirements remain open.
+
+Final-source full LI races pass capture (30.298s), VoIP (18.697s), hunter
+(41.966s), forwarding (7.885s), stats (2.129s), processor (156.486s), source
+(3.239s), and affected capture/VoIP/hunter/pipeline subpackages. Full consumer LI
+races pass remote capture (3.012s), status client (1.303s), TUI (162.579s),
+components (122.753s) and affected TUI subpackages. Focused hunter carrier
+races pass three ordinary and LI repetitions, including actual empty-proof
+remote RTP rule withdrawal, partial survivors and once-only release. Native
+refusal regressions pass three LI repetitions, followed by full source
+qualification after the shared carrier guard. Legacy signed compatibility and
+optional batch adapters pass three ordinary and LI race repetitions; known-field
+report projection passes three LI repetitions.
+
+Supported non-CUDA build partitions, vet and LI implementation exclusion pass
+again after the carrier addition. Exact generated data and management Go match
+the established toolchain. Manual checks and all English, German and Catalan
+editions pass with all 6,650 current messages translated. The existing
+gettext/mdBook version warning remains nonfatal. No production or test source
+changes follow final qualification.
+
+Final serialized `make test` passes all-tag packages, integration (118.897s) and
+dedicated LI suites. The scoped queued selection-revalidation row is checked:
+310 plan items are checked and 97 remain open. Production and test source stayed
+unchanged during final qualification. A read-only audit keeps the broader
+cumulative-counter row open: actual processor processing, upstream handoff and
+registration-owned receipt counters still use wrapping increments. Their units
+need independent lifetime/overflow metadata; source saturation must not be reused
+for them. No additional tests or implementation are claimed by that audit.

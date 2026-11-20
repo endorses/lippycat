@@ -103,49 +103,51 @@ type ExportStatsMsg struct {
 
 // HunterContribution represents a hunter's contribution to overall traffic.
 type HunterContribution struct {
-	Fragments                              *management.FragmentTelemetry
-	CounterEpoch                           string
-	CountersSaturated                      *bool
-	RawPackets                             *management.RawPacketStatus
-	EventLossStatus                        *management.EventLossStatus
-	ProcessorSelection                     *management.ProcessorSelectionStatus
-	Detector                               *management.DetectorTelemetry
-	StatsUnavailable                       bool
-	SourceStatsReported                    *bool
-	CaptureLosses                          uint64
-	AnalysisLosses                         uint64
-	QueueLosses                            uint64
-	UnsupportedKindLosses                  uint64
-	TransportLosses                        uint64
-	ID                                     string
-	Hostname                               string
-	ProcessorAddr                          string
-	Status                                 string // "healthy", "warning", "error"
-	PacketsCaptured                        uint64
-	PacketsForwarded                       uint64
-	PacketsDropped                         uint64
-	CaptureBufferRegularDrops              uint64
-	CaptureBufferSIPDrops                  uint64
-	CaptureBufferSIPDemotions              uint64
-	BatchQueueRefusedPacketProducts        uint64
-	CaptureQueueRetiredPacketProducts      uint64
-	BatchQueueRefusedPacketProductsKnown   bool
-	CaptureQueueRetiredPacketProductsKnown bool
-	RetirementDiscards                     uint64
-	RetirementDiscardsKnown                bool // false: unavailable from legacy or absent source statistics
-	BatchChannelDrops                      uint64
-	CaptureBufferRegularLen                uint64
-	CaptureBufferRegularCapacity           uint64
-	CaptureBufferSIPLen                    uint64
-	CaptureBufferSIPCapacity               uint64
-	CaptureBufferOutputLen                 uint64
-	CaptureBufferOutputCapacity            uint64
-	DropRate                               float64 // Legacy reported drops per captured record heuristic.
-	DropRateAvailable                      bool
-	Contribution                           float64 // Percentage of total fleet packets
-	CPUPercent                             float64
-	MemoryRSSBytes                         uint64
-	MemoryLimitBytes                       uint64
+	Fragments                                        *management.FragmentTelemetry
+	CounterEpoch                                     string
+	CountersSaturated                                *bool
+	RawPackets                                       *management.RawPacketStatus
+	EventLossStatus                                  *management.EventLossStatus
+	ProcessorSelection                               *management.ProcessorSelectionStatus
+	Detector                                         *management.DetectorTelemetry
+	StatsUnavailable                                 bool
+	SourceStatsReported                              *bool
+	CaptureLosses                                    uint64
+	AnalysisLosses                                   uint64
+	QueueLosses                                      uint64
+	UnsupportedKindLosses                            uint64
+	TransportLosses                                  uint64
+	ID                                               string
+	Hostname                                         string
+	ProcessorAddr                                    string
+	Status                                           string // "healthy", "warning", "error"
+	PacketsCaptured                                  uint64
+	PacketsForwarded                                 uint64
+	PacketsDropped                                   uint64
+	CaptureBufferRegularDrops                        uint64
+	CaptureBufferSIPDrops                            uint64
+	CaptureBufferSIPDemotions                        uint64
+	SelectionRevalidationRejectedPacketProducts      uint64
+	SelectionRevalidationRejectedPacketProductsKnown bool
+	BatchQueueRefusedPacketProducts                  uint64
+	CaptureQueueRetiredPacketProducts                uint64
+	BatchQueueRefusedPacketProductsKnown             bool
+	CaptureQueueRetiredPacketProductsKnown           bool
+	RetirementDiscards                               uint64
+	RetirementDiscardsKnown                          bool // false: unavailable from legacy or absent source statistics
+	BatchChannelDrops                                uint64
+	CaptureBufferRegularLen                          uint64
+	CaptureBufferRegularCapacity                     uint64
+	CaptureBufferSIPLen                              uint64
+	CaptureBufferSIPCapacity                         uint64
+	CaptureBufferOutputLen                           uint64
+	CaptureBufferOutputCapacity                      uint64
+	DropRate                                         float64 // Legacy reported drops per captured record heuristic.
+	DropRateAvailable                                bool
+	Contribution                                     float64 // Percentage of total fleet packets
+	CPUPercent                                       float64
+	MemoryRSSBytes                                   uint64
+	MemoryLimitBytes                                 uint64
 }
 
 // ProcessorSummary represents aggregated stats for a processor.
@@ -705,48 +707,50 @@ func (s *StatisticsView) prepareDistributedStats() {
 		}
 
 		contrib := HunterContribution{
-			CounterEpoch:                           hunter.CounterEpoch,
-			CountersSaturated:                      types.CloneOptionalBool(hunter.CountersSaturated),
-			RawPackets:                             types.CloneRawPacketStatus(hunter.RawPackets),
-			EventLossStatus:                        types.CloneEventLossStatus(hunter.EventLossStatus),
-			Fragments:                              types.CloneFragmentTelemetry(hunter.Fragments),
-			Detector:                               types.CloneDetectorTelemetry(hunter.Detector),
-			StatsUnavailable:                       hunter.StatsUnavailable,
-			SourceStatsReported:                    hunter.SourceStatsReported,
-			CaptureLosses:                          hunter.CaptureLosses,
-			AnalysisLosses:                         hunter.AnalysisLosses,
-			QueueLosses:                            hunter.QueueLosses,
-			UnsupportedKindLosses:                  hunter.UnsupportedKindLosses,
-			TransportLosses:                        hunter.TransportLosses,
-			ID:                                     hunter.ID,
-			Hostname:                               hunter.Hostname,
-			ProcessorAddr:                          hunter.ProcessorAddr,
-			Status:                                 statusStr,
-			ProcessorSelection:                     types.CloneProcessorSelection(hunter.ProcessorSelection),
-			PacketsCaptured:                        hunter.PacketsCaptured,
-			PacketsForwarded:                       hunter.PacketsForwarded,
-			PacketsDropped:                         hunter.PacketsDropped,
-			CaptureBufferRegularDrops:              hunter.CaptureBufferRegularDrops,
-			CaptureBufferSIPDrops:                  hunter.CaptureBufferSIPDrops,
-			CaptureBufferSIPDemotions:              hunter.CaptureBufferSIPDemotions,
-			BatchChannelDrops:                      hunter.BatchChannelDrops,
-			BatchQueueRefusedPacketProducts:        hunter.BatchQueueRefusedPacketProducts,
-			CaptureQueueRetiredPacketProducts:      hunter.CaptureQueueRetiredPacketProducts,
-			BatchQueueRefusedPacketProductsKnown:   hunter.BatchQueueRefusedPacketProductsKnown,
-			CaptureQueueRetiredPacketProductsKnown: hunter.CaptureQueueRetiredPacketProductsKnown,
-			RetirementDiscards:                     hunter.RetirementDiscards,
-			RetirementDiscardsKnown:                hunter.RetirementDiscardsKnown,
-			CaptureBufferRegularLen:                hunter.CaptureBufferRegularLen,
-			CaptureBufferRegularCapacity:           hunter.CaptureBufferRegularCapacity,
-			CaptureBufferSIPLen:                    hunter.CaptureBufferSIPLen,
-			CaptureBufferSIPCapacity:               hunter.CaptureBufferSIPCapacity,
-			CaptureBufferOutputLen:                 hunter.CaptureBufferOutputLen,
-			CaptureBufferOutputCapacity:            hunter.CaptureBufferOutputCapacity,
-			DropRate:                               dropRate,
-			DropRateAvailable:                      rateAvailable,
-			CPUPercent:                             hunter.CPUPercent,
-			MemoryRSSBytes:                         hunter.MemoryRSSBytes,
-			MemoryLimitBytes:                       hunter.MemoryLimitBytes,
+			CounterEpoch:              hunter.CounterEpoch,
+			CountersSaturated:         types.CloneOptionalBool(hunter.CountersSaturated),
+			RawPackets:                types.CloneRawPacketStatus(hunter.RawPackets),
+			EventLossStatus:           types.CloneEventLossStatus(hunter.EventLossStatus),
+			Fragments:                 types.CloneFragmentTelemetry(hunter.Fragments),
+			Detector:                  types.CloneDetectorTelemetry(hunter.Detector),
+			StatsUnavailable:          hunter.StatsUnavailable,
+			SourceStatsReported:       hunter.SourceStatsReported,
+			CaptureLosses:             hunter.CaptureLosses,
+			AnalysisLosses:            hunter.AnalysisLosses,
+			QueueLosses:               hunter.QueueLosses,
+			UnsupportedKindLosses:     hunter.UnsupportedKindLosses,
+			TransportLosses:           hunter.TransportLosses,
+			ID:                        hunter.ID,
+			Hostname:                  hunter.Hostname,
+			ProcessorAddr:             hunter.ProcessorAddr,
+			Status:                    statusStr,
+			ProcessorSelection:        types.CloneProcessorSelection(hunter.ProcessorSelection),
+			PacketsCaptured:           hunter.PacketsCaptured,
+			PacketsForwarded:          hunter.PacketsForwarded,
+			PacketsDropped:            hunter.PacketsDropped,
+			CaptureBufferRegularDrops: hunter.CaptureBufferRegularDrops,
+			CaptureBufferSIPDrops:     hunter.CaptureBufferSIPDrops,
+			CaptureBufferSIPDemotions: hunter.CaptureBufferSIPDemotions,
+			BatchChannelDrops:         hunter.BatchChannelDrops,
+			SelectionRevalidationRejectedPacketProducts:      hunter.SelectionRevalidationRejectedPacketProducts,
+			SelectionRevalidationRejectedPacketProductsKnown: hunter.SelectionRevalidationRejectedPacketProductsKnown,
+			BatchQueueRefusedPacketProducts:                  hunter.BatchQueueRefusedPacketProducts,
+			CaptureQueueRetiredPacketProducts:                hunter.CaptureQueueRetiredPacketProducts,
+			BatchQueueRefusedPacketProductsKnown:             hunter.BatchQueueRefusedPacketProductsKnown,
+			CaptureQueueRetiredPacketProductsKnown:           hunter.CaptureQueueRetiredPacketProductsKnown,
+			RetirementDiscards:                               hunter.RetirementDiscards,
+			RetirementDiscardsKnown:                          hunter.RetirementDiscardsKnown,
+			CaptureBufferRegularLen:                          hunter.CaptureBufferRegularLen,
+			CaptureBufferRegularCapacity:                     hunter.CaptureBufferRegularCapacity,
+			CaptureBufferSIPLen:                              hunter.CaptureBufferSIPLen,
+			CaptureBufferSIPCapacity:                         hunter.CaptureBufferSIPCapacity,
+			CaptureBufferOutputLen:                           hunter.CaptureBufferOutputLen,
+			CaptureBufferOutputCapacity:                      hunter.CaptureBufferOutputCapacity,
+			DropRate:                                         dropRate,
+			DropRateAvailable:                                rateAvailable,
+			CPUPercent:                                       hunter.CPUPercent,
+			MemoryRSSBytes:                                   hunter.MemoryRSSBytes,
+			MemoryLimitBytes:                                 hunter.MemoryLimitBytes,
 		}
 		ds.HunterContributions = append(ds.HunterContributions, contrib)
 	}
@@ -1089,7 +1093,7 @@ func (s *StatisticsView) View() string {
 		return ""
 	}
 
-	if (s.stats == nil || s.stats.TotalPackets == 0) && s.offlineGlobal == nil && !s.HasProtocolStats() && !s.hasReceiverPacketBatchReports() {
+	if (s.stats == nil || s.stats.TotalPackets == 0) && s.offlineGlobal == nil && !s.HasProtocolStats() && !s.hasReceiverPacketBatchReports() && !(s.currentSubView == SubViewDistributed && s.HasDistributedData()) {
 		emptyStyle := lipgloss.NewStyle().
 			Foreground(lipgloss.Color("240")).
 			Align(lipgloss.Center, lipgloss.Center).
@@ -1110,7 +1114,7 @@ func (s *StatisticsView) renderContent() string {
 		return s.renderOfflineStatistics() + "\n\nProtocol statistics, Events, Calls and application metadata pending ordered analysis."
 	}
 	if s.stats == nil || s.stats.TotalPackets == 0 {
-		if s.currentSubView == SubViewDistributed && s.hasReceiverPacketBatchReports() {
+		if s.currentSubView == SubViewDistributed && s.HasDistributedData() {
 			return s.renderSubViewHeader() + "\n\n" + s.renderDistributedSubView()
 		}
 		parts := []string{s.renderOfflineStatistics()}

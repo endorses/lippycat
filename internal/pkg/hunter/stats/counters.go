@@ -35,8 +35,9 @@ func (c *Collector) CounterSnapshot() counterutil.Snapshot {
 	c.counterMu.Lock()
 	defer c.counterMu.Unlock()
 	s := counterutil.Snapshot{Epoch: c.counterEpoch,
-		CaptureQueueRetired: c.captureQueueRetired.Load(),
-		Captured:            c.packetsCaptured.Load(), Matched: c.packetsMatched.Load(), Forwarded: c.packetsForwarded.Load(),
+		CaptureQueueRetired:           c.captureQueueRetired.Load(),
+		SelectionRevalidationRejected: c.selectionRevalidationRejectedPacketProducts.Load(),
+		Captured:                      c.packetsCaptured.Load(), Matched: c.packetsMatched.Load(), Forwarded: c.packetsForwarded.Load(),
 		PostCaptureDropped: c.packetsDropped.Load(), Retirement: c.retirementDiscards.Load(), QueueRefusals: c.batchQueueRefusedPacketProducts.Load(),
 		RegularDropped: c.captureRegular.Load(), SIPDropped: c.captureSIP.Load(), SIPDemoted: c.captureDemoted.Load(),
 		CaptureLoss: c.captureLosses.Load(), AnalysisLoss: c.analysisLosses.Load(), QueueLoss: c.queueLosses.Load(), UnsupportedKindLoss: c.unsupportedKindLosses.Load(), TransportLoss: c.transportLosses.Load(),

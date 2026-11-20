@@ -2820,3 +2820,106 @@ dedicated LI suites. The scoped received-batch report row is checked: 309 plan
 items are checked and 97 remain open. Production and test source stayed unchanged
 during final qualification. Broader source-stage, unique owned-byte, shutdown and
 telemetry requirements remain open.
+
+<a id="hc-22-selection-revalidation"></a>
+
+## Qualified queued selection-revalidation refusals
+
+Hunter and native tap distinguish qualified terminal revalidation refusals of
+already-queued selected packet products from the legacy mixed post-capture drop
+aggregate. Optional `selection_revalidation_rejected_packet_products` is field
+53 on `HunterStats` and field 22 on `BatchStats`. The unit is a packet-product
+envelope, cumulative within the source counter epoch. This is a nonadditive
+classified subset of existing drops, not all policy rejection or globally unique
+final packet loss. Broader stage/reason reconciliation remains open.
+
+The qualified stage covers schema-valid ordinary captured selection callbacks
+and supported typed ordinary predicate checks with no surviving original
+selection. Continuing local association checks can participate. Initial
+selection misses, malformed evidence, missing or unsupported typed validators,
+signed/learned proof errors, opaque remote/RADIUS alternatives, resource/queue
+refusal, encoding/send failure and shutdown/retirement do not enter this stage.
+Partial selection with a surviving original predicate remains admitted.
+
+Review traced actual remote-signalling and empty-proof remote-media paths.
+Absent serialized proof is insufficient to classify their callbacks. Native
+policy publication explicitly marks opaque checks through its existing enqueue
+gateways. The hunter's remote RTP source carries a local diagnostic exclusion
+through capture-to-envelope conversion, without changing interface signatures,
+selection proof, packet admission or authorization. That exclusion never grants
+selection and is not transported as authority or report payload.
+
+Owners record the new subset and legacy aggregate within one snapshot barrier;
+saturation is sticky in their existing source epoch. Rejected products are
+removed before later seal/send/consumer checks, so repeated flushes or consumer
+callbacks cannot count them again. Release/completion ownership is unchanged.
+Native batches retain the snapshot taken during publication: subsequent sealing
+or consumer refusal updates future source observations and does not rewrite a
+previous batch or receiver-owned report.
+
+Heartbeat and native virtual-hunter status, packet-batch adapters, receiver
+reports, CLI JSON and every remote topology/status projection preserve detached
+optional absence, measured zero and value. Replacing a source with an older peer
+clears availability. Nodes and Statistics label the per-source classified subset
+without adding it to fleet drops, ratios, health or flow-control decisions.
+Actual remote Statistics can show distributed source diagnostics with no local
+packets; receiver-only zero-local views remain supported.
+
+Legacy signed-custody tests remove field 22 from a dynamic protobuf descriptor
+and exercise absent, measured zero and saturated values through actual signed
+receipt verification, canonical bounds, protected-wire validation and concrete
+unknown-field replay. Exact deterministic bytes remain unchanged. No signature,
+storage, negotiated profile, dependency or configured resource bound changes.
+Analysis revision remains `network-observations-v13`.
+
+Implementation: [hunter collector](../../internal/pkg/hunter/stats/collector.go),
+[hunter decisions and publication](../../internal/pkg/hunter/forwarding/manager.go),
+[native queued checks](../../internal/pkg/processor/source/batching.go),
+[native publication](../../internal/pkg/processor/source/local.go),
+[native ordinary gateway](../../internal/pkg/processor/source/native_processor.go),
+[opaque native policy gateway](../../internal/pkg/processor/source/voip_policy.go),
+[optional batch adapters](../../internal/pkg/pipeline/grpcadapter/adapter.go),
+[known-field reports](../../internal/pkg/batchreport/snapshot.go),
+[CLI JSON](../../internal/pkg/statusclient/json.go), and
+[source rendering](../../internal/pkg/tui/components/statistics_losses.go).
+
+Regressions: [collector barriers and saturation](../../internal/pkg/hunter/stats/selection_revalidation_test.go),
+[queued sealing and sending](../../internal/pkg/hunter/forwarding/selection_revalidation_test.go),
+[native selection and opaque controls](../../internal/pkg/processor/source/selection_revalidation_test.go),
+[actual native virtual status](../../internal/pkg/processor/local_selection_revalidation_test.go),
+[wire presence](../../internal/pkg/pipeline/grpcadapter/selection_revalidation_test.go),
+[legacy signed custody](../../internal/pkg/packetreceipt/selection_revalidation_compatibility_test.go),
+[actual mTLS received reports](../../internal/pkg/processor/packet_batch_reports_integration_test.go),
+[actual empty-proof remote RTP and local-only diagnostics](../../internal/pkg/hunter/remote_selection_diagnostics_test.go),
+[remote conversion](../../internal/pkg/remotecapture/selection_revalidation_test.go),
+[CLI JSON availability](../../internal/pkg/statusclient/selection_revalidation_test.go),
+[all remote topology paths](../../internal/pkg/tui/selection_revalidation_test.go), and
+[actual views and nonadditive ratios](../../internal/pkg/tui/components/selection_revalidation_test.go).
+
+Final-source full LI races pass capture (30.298s), VoIP (18.697s), hunter
+(41.966s), forwarding (7.885s), stats (2.129s), processor (156.486s), source
+(3.239s), and affected capture/VoIP/hunter/pipeline subpackages. Full consumer LI
+races pass remote capture (3.012s), status client (1.303s), TUI (162.579s),
+components (122.753s) and affected TUI subpackages. Focused hunter carrier
+races pass three ordinary and LI repetitions, including actual empty-proof
+remote RTP rule withdrawal, partial survivors and once-only release. Native
+refusal regressions pass three LI repetitions, followed by full source
+qualification after the shared carrier guard. Legacy signed compatibility and
+optional batch adapters pass three ordinary and LI race repetitions; known-field
+report projection passes three LI repetitions.
+
+Supported non-CUDA build partitions, vet and LI implementation exclusion pass
+again after the carrier addition. Exact generated data and management Go match
+the established toolchain. Manual checks and all English, German and Catalan
+editions pass with all 6,650 current messages translated. The existing
+gettext/mdBook version warning remains nonfatal. No production or test source
+changes follow final qualification.
+
+Final serialized `make test` passes all-tag packages, integration (118.897s) and
+dedicated LI suites. The scoped queued selection-revalidation row is checked:
+310 plan items are checked and 97 remain open. Production and test source stayed
+unchanged during final qualification. A read-only audit keeps the broader
+cumulative-counter row open: actual processor processing, upstream handoff and
+registration-owned receipt counters still use wrapping increments. Their units
+need independent lifetime/overflow metadata; source saturation must not be reused
+for them. No additional tests or implementation are claimed by that audit.

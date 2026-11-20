@@ -30,6 +30,11 @@ import (
 type PacketInfo struct {
 	forwardingPayload *payloadbudget.Lease
 
+	// SelectionRevalidationOpaque suppresses deliberate-selection diagnostics
+	// when a local callback can fail opaque authority validation. It grants no
+	// selection authority and is never transported.
+	SelectionRevalidationOpaque bool `json:"-" yaml:"-"`
+
 	Original *OriginalRecord // Physical nonfragment capture; Packet/LinkType remain analysis view.
 	// ObservationScope retains supplied local capture identity. It grants no
 	// selection authority and does not change correlation domains on its own.

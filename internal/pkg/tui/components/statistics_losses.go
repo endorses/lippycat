@@ -49,6 +49,12 @@ func (s *StatisticsView) renderHunterStageLosses() string {
 		} else {
 			result.WriteString("    Counter saturation: none reported\n")
 		}
+		selectionRejected := "unavailable"
+		if hunter.SelectionRevalidationRejectedPacketProductsKnown {
+			selectionRejected = strconv.FormatUint(hunter.SelectionRevalidationRejectedPacketProducts, 10)
+		}
+		result.WriteString("    Selection-revalidation rejected packet products: " + selectionRejected + "\n")
+		result.WriteString("    Nonadditive subset of legacy post-capture dropped packet products.\n")
 		queueRefusals := "unavailable"
 		if hunter.BatchQueueRefusedPacketProductsKnown {
 			queueRefusals = strconv.FormatUint(hunter.BatchQueueRefusedPacketProducts, 10)

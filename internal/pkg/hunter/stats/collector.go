@@ -21,29 +21,30 @@ import (
 
 // Collector owns cumulative hunter counters with an explicit snapshot barrier.
 type Collector struct {
-	counterEpoch                               string
-	counterSaturated                           atomic.Bool
-	counterMu                                  sync.RWMutex
-	captureMu                                  sync.Mutex
-	captureBuffer                              *capture.PacketBuffer
-	captureLast                                capture.BufferObservation
-	captureRegular, captureSIP, captureDemoted atomic.Uint64
-	captureQueueRetired                        atomic.Uint64
-	eventLossProvider                          atomic.Value // func() *management.EventLossStatus
-	fragmentProvider                           atomic.Value // func() *management.FragmentTelemetry
-	rawProvider                                atomic.Value // func() *management.RawPacketStatus
-	selectionProvider                          atomic.Value // func() *management.ProcessorSelectionStatus
-	admissionProvider                          atomic.Value // stores func() *management.MediaAdmissionStatus
-	packetsCaptured, packetsMatched            atomic.Uint64
-	packetsForwarded, packetsDropped           atomic.Uint64
-	retirementDiscards                         atomic.Uint64
-	batchQueueRefusedPacketProducts            atomic.Uint64
-	bufferBytes                                atomic.Uint64
-	captureLosses, analysisLosses, queueLosses atomic.Uint64
-	unsupportedKindLosses, transportLosses     atomic.Uint64
-	rtpOwnershipUnresolved                     atomic.Uint64
-	rtpOwnershipAmbiguous                      atomic.Uint64
-	identityInheritanceSuppressed              atomic.Uint64
+	counterEpoch                                string
+	counterSaturated                            atomic.Bool
+	counterMu                                   sync.RWMutex
+	captureMu                                   sync.Mutex
+	captureBuffer                               *capture.PacketBuffer
+	captureLast                                 capture.BufferObservation
+	captureRegular, captureSIP, captureDemoted  atomic.Uint64
+	captureQueueRetired                         atomic.Uint64
+	eventLossProvider                           atomic.Value // func() *management.EventLossStatus
+	fragmentProvider                            atomic.Value // func() *management.FragmentTelemetry
+	rawProvider                                 atomic.Value // func() *management.RawPacketStatus
+	selectionProvider                           atomic.Value // func() *management.ProcessorSelectionStatus
+	admissionProvider                           atomic.Value // stores func() *management.MediaAdmissionStatus
+	packetsCaptured, packetsMatched             atomic.Uint64
+	packetsForwarded, packetsDropped            atomic.Uint64
+	retirementDiscards                          atomic.Uint64
+	batchQueueRefusedPacketProducts             atomic.Uint64
+	selectionRevalidationRejectedPacketProducts atomic.Uint64
+	bufferBytes                                 atomic.Uint64
+	captureLosses, analysisLosses, queueLosses  atomic.Uint64
+	unsupportedKindLosses, transportLosses      atomic.Uint64
+	rtpOwnershipUnresolved                      atomic.Uint64
+	rtpOwnershipAmbiguous                       atomic.Uint64
+	identityInheritanceSuppressed               atomic.Uint64
 
 	// System metrics (CPU/RAM)
 	systemMetrics atomic.Value // stores one immutable sysmetrics.Metrics snapshot
@@ -88,6 +89,22 @@ func (c *Collector) IncrementBatchQueueRefusedPacketProducts(count uint64) {
 
 func (c *Collector) GetBatchQueueRefusedPacketProducts() uint64 {
 	return c.batchQueueRefusedPacketProducts.Load()
+}
+
+// RecordSelectionRevalidationRejectedPacketProducts records queued products
+// refused at final selection revalidation. The stage is a nonadditive subset
+// of post-capture dropped products; publish both within one snapshot barrier.
+// Captured callbacks may include continuing association authority, so this is
+// not exclusively a count of ordinary matcher changes.
+func (c *Collector) RecordSelectionRevalidationRejectedPacketProducts(count uint64) {
+	c.counterMu.RLock()
+	defer c.counterMu.RUnlock()
+	counterutil.Add(&c.selectionRevalidationRejectedPacketProducts, count, &c.counterSaturated)
+	counterutil.Add(&c.packetsDropped, count, &c.counterSaturated)
+}
+
+func (c *Collector) GetSelectionRevalidationRejectedPacketProducts() uint64 {
+	return c.selectionRevalidationRejectedPacketProducts.Load()
 }
 
 func (c *Collector) IncrementCaptureLoss(count uint64)  { c.add(&c.captureLosses, count) }
@@ -211,6 +228,7 @@ func (c *Collector) ToProto(activeFilters uint32) *management.HunterStats {
 	batchDrops, retirementDiscards := counts.PostCaptureDropped, counts.Retirement
 	queueRefused := counts.QueueRefusals
 	captureRetired := counts.CaptureQueueRetired
+	selectionRejected := counts.SelectionRevalidationRejected
 	return &management.HunterStats{
 		Fragments:                         fragments,
 		EventLossStatus:                   eventLoss,
@@ -228,26 +246,27 @@ func (c *Collector) ToProto(activeFilters uint32) *management.HunterStats {
 		BatchChannelDrops:                 batchDrops,
 		BatchQueueRefusedPacketProducts:   &queueRefused,
 		CaptureQueueRetiredPacketProducts: &captureRetired,
-		BufferBytes:                       c.bufferBytes.Load(),
-		ActiveFilters:                     activeFilters,
-		CpuPercent:                        float32(metrics.CPUPercent),
-		CpuCapacityCores:                  metrics.CPUCapacityCores,
-		MetricsSampleTimeNs:               metrics.SampleTimeNS,
-		MemoryRssBytes:                    metrics.MemoryRSSBytes,
-		MemoryLimitBytes:                  metrics.MemoryLimitBytes,
-		MemoryRssAvailable:                metrics.MemoryRSSAvailable,
-		MemoryLimitState:                  management.MemoryLimitState(metrics.MemoryLimitState),
-		CaptureLosses:                     counts.CaptureLoss,
-		AnalysisLosses:                    counts.AnalysisLoss,
-		QueueLosses:                       counts.QueueLoss,
-		UnsupportedKindLosses:             counts.UnsupportedKindLoss,
-		TransportLosses:                   counts.TransportLoss,
-		RtpOwnershipUnresolved:            c.rtpOwnershipUnresolved.Load(),
-		RtpOwnershipAmbiguous:             c.rtpOwnershipAmbiguous.Load(),
-		IdentityInheritanceSuppressed:     c.identityInheritanceSuppressed.Load(),
-		Detector:                          detectortelemetry.Snapshot(detector.GetDefaultIfInitialized()),
-		CounterEpoch:                      counts.Epoch,
-		CountersSaturated:                 proto.Bool(counts.Saturated),
+		SelectionRevalidationRejectedPacketProducts: &selectionRejected,
+		BufferBytes:                   c.bufferBytes.Load(),
+		ActiveFilters:                 activeFilters,
+		CpuPercent:                    float32(metrics.CPUPercent),
+		CpuCapacityCores:              metrics.CPUCapacityCores,
+		MetricsSampleTimeNs:           metrics.SampleTimeNS,
+		MemoryRssBytes:                metrics.MemoryRSSBytes,
+		MemoryLimitBytes:              metrics.MemoryLimitBytes,
+		MemoryRssAvailable:            metrics.MemoryRSSAvailable,
+		MemoryLimitState:              management.MemoryLimitState(metrics.MemoryLimitState),
+		CaptureLosses:                 counts.CaptureLoss,
+		AnalysisLosses:                counts.AnalysisLoss,
+		QueueLosses:                   counts.QueueLoss,
+		UnsupportedKindLosses:         counts.UnsupportedKindLoss,
+		TransportLosses:               counts.TransportLoss,
+		RtpOwnershipUnresolved:        c.rtpOwnershipUnresolved.Load(),
+		RtpOwnershipAmbiguous:         c.rtpOwnershipAmbiguous.Load(),
+		IdentityInheritanceSuppressed: c.identityInheritanceSuppressed.Load(),
+		Detector:                      detectortelemetry.Snapshot(detector.GetDefaultIfInitialized()),
+		CounterEpoch:                  counts.Epoch,
+		CountersSaturated:             proto.Bool(counts.Saturated),
 	}
 }
 

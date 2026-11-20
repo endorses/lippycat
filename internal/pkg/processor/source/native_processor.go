@@ -120,23 +120,21 @@ func (s *LocalSource) PublishRetainedPacket(info capture.PacketInfo, metadata *d
 		return fmt.Errorf("normalize retained original: %w", err)
 	}
 	envelope.ReleaseRetainedPacket = done
-	check := func(envelope *pipeline.PacketEnvelope) bool {
-		if !validate(envelope) {
-			return false
-		}
+	check := queuedPolicyCheck{evaluate: func(envelope *pipeline.PacketEnvelope) (bool, bool) {
+		allowed := validate(envelope)
 		// Ordinary native selection cannot attach transport authority to an original.
 		if len(envelope.CaptureSelectionProof) != 0 || envelope.LearnedCaptureEvidence != nil {
-			return false
+			return false, false
 		}
-		return true
-	}
-	if !check(envelope) {
+		return allowed, !allowed && ordinarySelectionEvidence(envelope)
+	}}
+	if allowed, _ := check.evaluate(envelope); !allowed {
 		done()
 		return ErrRetainedSelectionRejected
 	}
 	// Native composition excludes VoIP/SMS routing. Its owner reports refused
 	// originals, while the checked gateway preserves finite errors and cleanup.
-	return s.appendEnvelopeDirectChecked(envelope, nil, nil, check, false)
+	return s.appendEnvelopeWithPolicyCheck(envelope, nil, nil, check, false)
 }
 
 func (s *LocalSource) advanceNativeObservation(info capture.PacketInfo) error {

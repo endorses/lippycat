@@ -289,7 +289,7 @@ type LocalSource struct {
 	// currentBatchAfterProcess is protected by batchMu and moves atomically
 	// with currentBatch into the emitted PacketBatch.
 	currentBatchAfterProcess []func()
-	currentBatchPolicyChecks map[*pipeline.PacketEnvelope]func(*pipeline.PacketEnvelope) bool
+	currentBatchPolicyChecks map[*pipeline.PacketEnvelope]queuedPolicyCheck
 	batchSeq                 uint64
 
 	// Packet batch channel for processing
@@ -1656,6 +1656,7 @@ func (s *LocalSource) publishBatch() (completion func()) {
 	retirementDiscards := counts.RetirementDiscards
 	captureQueueRetired := counts.CaptureQueueRetiredPacketProducts
 	batchQueueRefusedPacketProducts := counts.BatchQueueRefusedPacketProducts
+	selectionRevalidationRejected := counts.SelectionRevalidationRejectedPacketProducts
 	saturated := counts.CountersSaturated
 	batch := &PacketBatch{
 		SignedCapturePolicy: append([]byte(nil), s.currentBatchSignedCapturePolicy...),
@@ -1672,22 +1673,23 @@ func (s *LocalSource) publishBatch() (completion func()) {
 		Stats: &data.BatchStats{
 			CounterEpoch: counts.CounterEpoch, CountersSaturated: &saturated,
 			QueueGaugesAvailable: &queueAvailable, BufferUsageAvailable: &usageAvailable, BufferUsage: usage,
-			TotalCaptured:                     counts.PacketsCaptured,
-			FilteredMatched:                   counts.PacketsForwarded,
-			Dropped:                           counts.PacketsDropped,
-			CaptureBufferRegularDrops:         counts.CaptureBufferRegularDrops,
-			CaptureBufferSipDrops:             counts.CaptureBufferSIPDrops,
-			CaptureBufferSipDemotions:         counts.CaptureBufferSIPDemotions,
-			BatchChannelDrops:                 counts.BatchChannelDrops,
-			BatchQueueRefusedPacketProducts:   &batchQueueRefusedPacketProducts,
-			CaptureQueueRetiredPacketProducts: &captureQueueRetired,
-			RetirementDiscards:                &retirementDiscards,
-			CaptureBufferRegularLen:           counts.CaptureBufferRegularLen,
-			CaptureBufferRegularCapacity:      counts.CaptureBufferRegularCapacity,
-			CaptureBufferSipLen:               counts.CaptureBufferSIPLen,
-			CaptureBufferSipCapacity:          counts.CaptureBufferSIPCapacity,
-			CaptureBufferOutputLen:            counts.CaptureBufferOutputLen,
-			CaptureBufferOutputCapacity:       counts.CaptureBufferOutputCapacity,
+			TotalCaptured:                               counts.PacketsCaptured,
+			FilteredMatched:                             counts.PacketsForwarded,
+			Dropped:                                     counts.PacketsDropped,
+			CaptureBufferRegularDrops:                   counts.CaptureBufferRegularDrops,
+			CaptureBufferSipDrops:                       counts.CaptureBufferSIPDrops,
+			CaptureBufferSipDemotions:                   counts.CaptureBufferSIPDemotions,
+			BatchChannelDrops:                           counts.BatchChannelDrops,
+			BatchQueueRefusedPacketProducts:             &batchQueueRefusedPacketProducts,
+			SelectionRevalidationRejectedPacketProducts: &selectionRevalidationRejected,
+			CaptureQueueRetiredPacketProducts:           &captureQueueRetired,
+			RetirementDiscards:                          &retirementDiscards,
+			CaptureBufferRegularLen:                     counts.CaptureBufferRegularLen,
+			CaptureBufferRegularCapacity:                counts.CaptureBufferRegularCapacity,
+			CaptureBufferSipLen:                         counts.CaptureBufferSIPLen,
+			CaptureBufferSipCapacity:                    counts.CaptureBufferSIPCapacity,
+			CaptureBufferOutputLen:                      counts.CaptureBufferOutputLen,
+			CaptureBufferOutputCapacity:                 counts.CaptureBufferOutputCapacity,
 		},
 		AfterProcess: s.currentBatchAfterProcess,
 	}
@@ -1705,8 +1707,17 @@ func (s *LocalSource) publishBatch() (completion func()) {
 			var rejected []*pipeline.PacketEnvelope
 			retained := batch.Envelopes[:0]
 			for _, envelope := range batch.Envelopes {
-				if current := policyChecks[envelope]; current != nil && !current(envelope) {
-					s.stats.AddDropped(1)
+				if current := policyChecks[envelope]; current.evaluate != nil {
+					allowed, selectionRefusal := current.evaluate(envelope)
+					if allowed {
+						retained = append(retained, envelope)
+						continue
+					}
+					if selectionRefusal {
+						s.stats.AddSelectionRevalidationRejectedPacketProducts(1)
+					} else {
+						s.stats.AddDropped(1)
+					}
 					rejected = append(rejected, envelope)
 					continue
 				}

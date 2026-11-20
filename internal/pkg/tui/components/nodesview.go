@@ -1230,6 +1230,7 @@ func (n *NodesView) renderContent() string {
 
 	content := b.String()
 	content += n.renderPacketBatchReports()
+	content += n.renderSelectionRevalidation()
 	if detail := n.renderMediaAdmission(); detail != "" {
 		content += "\n" + detail
 	}

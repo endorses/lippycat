@@ -87,6 +87,7 @@ func batchStatsReportLines(s *data.BatchStats) []string {
 		fmt.Sprintf("Captured packets %d; matched packet products %d; legacy dropped aggregate %d", s.TotalCaptured, s.FilteredMatched, s.Dropped),
 		fmt.Sprintf("Capture-buffer drops: regular %d, SIP %d; SIP demotions %d (not loss)", s.CaptureBufferRegularDrops, s.CaptureBufferSipDrops, s.CaptureBufferSipDemotions),
 		fmt.Sprintf("Legacy post-capture drops %d; queue-refused subset %s (not additive)", s.BatchChannelDrops, batchReportCount(s.BatchQueueRefusedPacketProducts)),
+		"Selection-revalidation rejected packet products: " + batchReportCount(s.SelectionRevalidationRejectedPacketProducts) + " (nonadditive legacy dropped subset)",
 		"Selected retirement discards: " + batchReportCount(s.RetirementDiscards) + "; capture-queue retired products: " + batchReportCount(s.CaptureQueueRetiredPacketProducts),
 	}
 	if s.QueueGaugesAvailable == nil {

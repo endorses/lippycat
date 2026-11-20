@@ -446,6 +446,14 @@ message HunterStats {
     // activation/pass, independent of counter_epoch. Absent: unavailable.
     // Replaces prior snapshots; never add polls, topology copies or raw drops.
     FragmentTelemetry fragments = 52;
+    // Queued selected packet products terminally refused by captured local
+    // selection revalidation at sealing, final send or native handoff. Includes
+    // evidence-free captured selection/association callback refusal and no
+    // surviving typed local selection; excludes malformed evidence and opaque
+    // signed/learned authority errors.
+    // Cumulative counter_epoch lifetime, subset of batch_channel_drops and
+    // packets_dropped; never add it again. Absent is unavailable, zero measured.
+    optional uint64 selection_revalidation_rejected_packet_products = 53;
 }
 
 // Versioned diagnostic metadata, independent of cumulative stage-loss totals.

@@ -266,7 +266,9 @@ func (s *LocalSource) appendPolicyPacket(accepted *policyCapture, after func()) 
 		}
 	}
 	releaseTransferred = true
-	s.appendEnvelope(envelope, accepted.signedCapturePolicy, after, accepted.check)
+	// Remote resolver/proof booleans do not expose whether refusal means a
+	// withdrawn selection or invalid authority, even without serialized proof.
+	s.appendEnvelope(envelope, accepted.signedCapturePolicy, after, accepted.check, opaqueSelectionCheck)
 }
 
 // Each check lives only as long as its queued packet. A replacement rule for the

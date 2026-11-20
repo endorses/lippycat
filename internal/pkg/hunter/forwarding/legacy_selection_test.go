@@ -52,6 +52,7 @@ func TestLegacyOrdinaryQueueClaimsCannotAcquireSelection(t *testing.T) {
 			require.Eventually(t, func() bool { return collector.GetDropped() == 1 }, time.Second, time.Millisecond)
 			require.Empty(t, stream.sent)
 			require.Zero(t, collector.GetForwarded())
+			require.Zero(t, collector.GetSelectionRevalidationRejectedPacketProducts(), "missing legacy typed proof is not deliberate revalidation")
 		})
 	}
 }

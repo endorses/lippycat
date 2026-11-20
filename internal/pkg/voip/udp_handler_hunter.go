@@ -536,6 +536,9 @@ func (h *UDPPacketHandler) handleRTPPacket(pkt capture.PacketInfo, layer *layers
 			return false
 		}
 		association = association.Clone()
+		// Processor rule/session validation is opaque even when an ordinary
+		// remote association has no serialized selection-grant artifact.
+		pkt.SelectionRevalidationOpaque = true
 		h.forwardRTPPacketWithProof(association.CallID, pkt, layer, nil, association.InheritedFilterIDs, association.CaptureSelectionProof, func() bool {
 			current, valid := h.capturePolicy.remote.ResolveMedia(packet, interfaceName)
 			return valid && association.SameSelection(current)

@@ -495,9 +495,11 @@ A refused TCP workspace, session or source admission requires a fresh SYN before
 
 Canonical DNS analysis now projects the validated decoded message directly. This corrects answer offsets after multiple questions, uses distinct NS, PTR and CNAME targets, and preserves AD/CD flags. Complete strict wire validation remains required; no wire format, event schema or dependency changes are involved.
 
-Event analysis retires idle TCP parser generations before a new record can refresh or complete them. The idle deadline is inclusive, and backward records cannot recover a generation behind the selected clock domain’s expiry high-water. This prevents late SMTP DATA continuations from completing expired transactions. Physical event timestamps and the separate live and replay clocks remain unchanged.
+DNS tunneling input already outside its configured evidence window keeps stateless entropy but supplies no retained evidence, source list, debounce state or notice. A stale query cannot evict a fresh domain. DNS packet observations and raw output remain independent of this refusal.
 
-The analysis revision `network-observations-v7` changes policy fingerprints for every event profile, including non-DNS profiles. Pending records from an earlier version or an unversioned profile are preserved and refused by the new profile; drain them under their original version and profile. Once drained, the spool can rotate to the new profile.
+Event analysis expires connection summaries and protocol associations before each valid record can reuse them, including records within one transported batch. Expiry uses the selected clock domain’s monotonic high-water. Connection, TCP and DHCP/NTP deadlines are inclusive; other analyzers retain their configured age boundary. Backward records can be accounted as new observations, but cannot merge into retired summaries, recover expired DHCP/NTP associations or complete expired SMTP DATA transactions. Invalid records do not advance expiry. Physical event timestamps and the separate live and replay clocks remain unchanged; timer progress does not become capture-order progress.
+
+The analysis revision `network-observations-v8` changes policy fingerprints for every event profile, including non-DNS profiles. Pending records from an earlier version or an unversioned profile are preserved and refused by the new profile; drain them under their original version and profile. Once drained, the spool can rotate to the new profile.
 
 ### HTTP Hunter (`hunt http`) {#http-hunter-hunt-http}
 

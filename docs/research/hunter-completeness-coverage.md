@@ -1691,3 +1691,70 @@ passes supported non-CUDA builds, vet and LI exclusion. `make manual-check manua
 passes all editions with 6,632 current messages translated. The existing
 gettext/mdBook version warning is nonfatal. Hardware capture, CUDA and every
 protocol/output/restart cross-product are not qualified by these fixtures.
+
+<a id="hc-15-record-expiry"></a>
+
+### HC-15/HC-20/HC-21 follow-up: validated per-record observation expiry
+
+These findings remain **partial**. The earlier TCP-parser-only expiry increment
+is extended to the event runtime's connection summaries, inventory and protocol
+association/evidence owners. Before any valid record performs identity, connection
+or protocol lookup, the selected domain advances and existing owners expire.
+This also applies between records in one transported batch. The existing final
+batch sweeps and live maintenance timer remain intact.
+
+Packet-derived flow facts and identity normalization validate before supplied
+native observation progress can expire other state. Invalid future records do
+not mutate capture/expiry frontiers, identity cache or retained connections.
+Explicit source-progress APIs still represent independently trusted valid source
+progress. Capture ordering and watcher retirement use separate clocks; identity
+expiry uses the selected effective frontier without rewriting physical event time.
+
+After expiry, a valid backward observation may create separately bounded partial
+state. It cannot refresh the retired connection, regain DHCP/NTP correlation or
+combine retired bilateral inventory evidence. Conntrack and identity TTLs remain
+independent: distinct connection summaries may retain a UID while that cache's
+configured lifetime survives. UID source scoping is still open.
+
+DNS tunneling analysis now refuses already-expired observations before state
+allocation, eviction, source evidence, debounce or notice creation. It preserves
+the configured strict/inclusive boundary and stateless entropy, clears stale
+scores and returns an explicit stale decision. Real runtime regressions retain
+all three physical DNS observations while excluding the stale notice and keeping
+the next fresh notice's evidence to one query/source.
+
+Implementation: [runtime.go](../../internal/pkg/eventanalysis/runtime.go),
+[native.go](../../internal/pkg/eventanalysis/native.go), and
+[tunneling.go](../../internal/pkg/dns/tunneling.go).
+Focused regressions:
+[observation_expiry_test.go](../../internal/pkg/eventanalysis/observation_expiry_test.go),
+[network_preuse_expiry_test.go](../../internal/pkg/eventanalysis/network_preuse_expiry_test.go),
+[inventory_preuse_expiry_test.go](../../internal/pkg/eventanalysis/inventory_preuse_expiry_test.go),
+[dns_preuse_expiry_test.go](../../internal/pkg/eventanalysis/dns_preuse_expiry_test.go),
+and [tunneling_stale_evidence_test.go](../../internal/pkg/dns/tunneling_stale_evidence_test.go).
+
+The previous whole-batch summary fixture is deliberately replaced by exact
+separate packet counts, physical timestamps and zero-duration partial summaries;
+UID expectations still follow the independently configured cache TTL. Baselines
+reproduce old same-batch connection merging, stale DHCP/NTP and inventory reuse,
+malformed native future-progress mutation, and expired tunneling notice recreation.
+The analysis revision advances to `network-observations-v8`; previous v7 pending
+policy/data preservation, refusal and settled rotation are qualified separately.
+No schema or wire revision is changed.
+
+Per-record retirement now traverses existing bounded owners. No throughput or
+CPU/RSS target is imposed, and the previous hot-path cost is not claimed unchanged.
+The full all-owner offline/high-water task, source-scoped UIDs and every native
+protocol/output/restart combination remain open.
+
+Qualification: focused clock/connection and real DNS notice races pass three
+repetitions. DHCP/NTP/inventory regressions pass ordinary and LI races. Full
+ordinary/LI event-analysis races pass; the final affected LI suites pass DNS,
+event analysis, hunter and processor (processor 184.010s). Revision/recovery races
+verify v7 pending policy/data preservation and refusal, then rotation after drain.
+`make test` passes all-tag tests, integration and dedicated LI packages.
+`make build-matrix verify-no-li` passes supported non-CUDA compilation, vet and LI
+exclusion. All manual editions pass checks/build with 6,633 current messages
+translated. The existing gettext/mdBook version warning is nonfatal. These
+fixtures do not qualify live NIC/CUDA hardware or every protocol/output/restart
+combination.

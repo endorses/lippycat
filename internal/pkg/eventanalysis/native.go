@@ -19,6 +19,8 @@ import (
 // through signed Unix nanoseconds before native analysis.
 type nativeObservation struct {
 	at                      time.Time
+	progress                time.Time
+	progressKnown           bool
 	supplied, physicalKnown bool
 	radius                  *radius.Observation
 }
@@ -30,7 +32,7 @@ func nativeObservationForInfo(info capture.PacketInfo, at time.Time) nativeObser
 	if info.Provenance != nil && info.Provenance.Context.TimestampMissing {
 		physical = false
 	}
-	return nativeObservation{at: at, supplied: supplied, physicalKnown: physical, radius: info.RADIUS}
+	return nativeObservation{at: at, progress: info.ObservationTime, progressKnown: info.ObservationTimeKnown, supplied: supplied, physicalKnown: physical, radius: info.RADIUS}
 }
 
 // ObserveEnvelopes observes verified native capture values without a packet-wire
@@ -132,10 +134,6 @@ func (r *Runtime) observeEnvelope(source Source, e *pipeline.PacketEnvelope) err
 	if source.InterfaceIndex == 0 {
 		source.InterfaceIndex = e.Source.InterfaceIndex
 	}
-	if e.Source.ObservationTimeKnown {
-		r.advanceDNSCaptureClock(e.Source.ObservationTime)
-		r.expire(e.Source.ObservationTime)
-	}
 	hint := ""
 	if raw.Metadata == nil {
 		if r.transportOnlyProfile() {
@@ -145,7 +143,7 @@ func (r *Runtime) observeEnvelope(source Source, e *pipeline.PacketEnvelope) err
 			raw.Metadata, hint = protocolmeta.EnrichForReassembly(packet)
 		}
 	}
-	info := capture.PacketInfo{Packet: packet, SourcePath: e.Source.InputFile, Provenance: e.Source.PacketProvenance, ObservationScope: e.Source.ObservationScope, ObservationTimeKnown: e.Source.ObservationTimeKnown, RADIUS: e.RADIUS}
+	info := capture.PacketInfo{Packet: packet, SourcePath: e.Source.InputFile, Provenance: e.Source.PacketProvenance, ObservationScope: e.Source.ObservationScope, ObservationTime: e.Source.ObservationTime, ObservationTimeKnown: e.Source.ObservationTimeKnown, RADIUS: e.RADIUS}
 	native := nativeObservationForInfo(info, e.CaptureTime)
 	if e.Original != nil {
 		view, viewErr := packetview.Apply(e.Original.Data(), e.Original.LinkType(), e.Original.Recipe())

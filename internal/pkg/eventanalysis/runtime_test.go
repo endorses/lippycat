@@ -225,7 +225,7 @@ func TestObservePacketUsesNowForMissingCaptureTimestamp(t *testing.T) {
 	require.Equal(t, now, sink.events[0].Envelope().Timestamp)
 }
 
-func TestObserveCapturedExpiresAfterWholeOutOfOrderBatch(t *testing.T) {
+func TestObserveCapturedExpiresBeforeEachOutOfOrderRecord(t *testing.T) {
 	producer, err := events.NewLiveProducer("node")
 	require.NoError(t, err)
 	d, err := events.NewDispatcher(events.Config{QueueSize: 32, SinkQueueSize: 32, Producer: producer})
@@ -251,13 +251,26 @@ func TestObserveCapturedExpiresAfterWholeOutOfOrderBatch(t *testing.T) {
 
 	sink.mu.Lock()
 	defer sink.mu.Unlock()
-	originalConnections := 0
+	var connections []events.ConnEvent
 	for _, event := range sink.events {
-		if event.Kind() == events.KindConn && event.Envelope().Flow.SourcePort == 40000 {
-			originalConnections++
+		if connection, ok := event.(events.ConnEvent); ok && connection.Envelope().Flow.SourcePort == 40000 {
+			connections = append(connections, connection)
 		}
 	}
-	require.Equal(t, 1, originalConnections)
+	// The earlier record at 100s retires the first owner before the backward
+	// record at 1s is accounted independently. Batch boundaries cannot let it
+	// refresh the expired owner's counters or duration.
+	require.Len(t, connections, 2)
+	require.True(t, time.Unix(0, 1).Equal(connections[0].Envelope().Timestamp))
+	require.True(t, time.Unix(1, 0).Equal(connections[1].Envelope().Timestamp))
+	for _, connection := range connections {
+		require.EqualValues(t, 1, connection.OriginPackets)
+		require.Zero(t, connection.ResponsePackets)
+		require.Zero(t, connection.Duration)
+	}
+	// Connection retirement does not shorten the independently configured
+	// flow-identity TTL, whose default remains longer than this capture gap.
+	require.Equal(t, connections[0].Envelope().UID, connections[1].Envelope().UID)
 }
 
 func TestObserveCapturedReportsInvalidPacketsAndContinues(t *testing.T) {

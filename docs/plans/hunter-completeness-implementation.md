@@ -988,6 +988,7 @@ Primary modules: [hunter source manager](../../internal/pkg/hunter/capture/manag
 - [x] Synthesize effective timestamps for explicitly timestamp-less source-order PCAPNG records from the shared pass high-water, while retaining physical missing timestamps and explicit provenance; cover both byte orders, backward timed records, argument boundaries and fresh-pass reset.
 - [x] Wire actual hunter/tap application detectors and edge DNS analyzers to capture-owned live/replay clocks; carry ordered BPF-excluded progress and final EOF high-water, including event-only capture and synthetic-zero/pre-year-1 cases, without advancing authorization time.
 - [ ] Apply high-water expiry before each valid record; backward timestamps cannot revive state. New passes revalidate inputs, get new capture epochs and reset fragments/TCP/detector/promotions/media/SMS/mail analysis without renewing authorization.
+- [x] Expire event-runtime connections, inventory and protocol associations before validated record reuse, including within batches; separate capture/watcher clocks, refuse expired DNS tunneling evidence and preserve backward observations without merging retired state.
 - [x] Provide an explicit internal next-pass source boundary requiring successful reader completion, joined consumer and drained queues; preserve historical completion tokens and pinned capture policy, retire the old epoch only at that boundary and revalidate inputs before a fresh activation. Reset owned replay detector/cache/flow/SIP promotion clocks while retaining policy, accelerator resources and cumulative telemetry.
 - [x] Provide internal settled-custody packet epoch rotation, fresh producer sessions, delivery-attempt frontier reset and joined payload-only stream replacement on the existing authenticated registration; retain original authority deadlines and cumulative delivery counters. Keep repeat-count exposure pending full run/native/event lifecycle integration.
 - [x] Integrate a positive finite pass count into one hunter run and non-LI local tap: settle each source/native/delivery tail before rearming, recreate pass-owned native analysis and replay state, preserve run-owned policy/remote authority/event session/counters, stop on source or transition failure and publish final completion only after the final pass. Expose strict total-pass CLI/configuration counts.
@@ -13547,3 +13548,49 @@ corrected reverse-worker/parser fencing, a malformed configuration ancestor hidd
 by other environment overrides, the non-TCP summary regression and legacy replay
 clock availability; no concrete review findings remain. These checks do not
 qualify live NIC/CUDA hardware or every protocol/output/restart combination.
+
+## Execution update — validated per-record observation expiry
+
+The event runtime now retires connection summaries, TCP parsers and protocol
+association/evidence owners before each valid record can refresh them. Transported
+batches, native packets and envelopes use the same boundary. Flow facts and
+identity normalization must validate before packet-derived high-water progress
+can retire another owner. Explicit trusted source-progress APIs remain separate.
+The existing batch sweeps and maintenance interval remain in place.
+
+A valid backward record retains its physical event timestamp and may be accounted
+as a new bounded observation, but cannot merge into a retired connection summary,
+reuse expired DHCP/NTP correlation or combine old bilateral inventory evidence.
+Identity retention observes the selected expiry frontier, including watcher
+progress. Capture ordering advances only on actual capture progress; watcher
+expiry cannot relabel delayed ordered input. Existing identity-cache scope and
+its independently configured TTL are unchanged.
+
+DNS tunneling observations outside their configured evidence window cannot
+recreate state or notices, evict fresh domains, or modify source/debounce evidence.
+Stateless entropy remains available; explicit stale decisions carry no invented
+packet/event loss. The detector retains its configured strict or inclusive age
+boundary. Actual DNS observations remain visible independently of notice refusal.
+
+Analysis revision `network-observations-v8` distinguishes the changed output.
+Pending v7 records retain their original policy and bytes and require their original
+version to drain; settled storage can rotate. No wire or event schema changes are
+introduced. The [per-record expiry follow-up](../research/hunter-completeness-coverage.md#hc-15-record-expiry)
+records source and qualification. The broader all-owner replay boundary stays open,
+as do scoped UID identity and alignment of UID and connection-generation lifetimes.
+Pre-use sweeps walk existing bounded owners; this change introduces no throughput,
+CPU/RSS or soak acceptance target and makes no claim of unchanged hot-path cost.
+
+Focused clock/connection regressions and actual DNS notice regressions pass ordinary
+races three repetitions. DHCP/NTP/inventory regressions pass ordinary and LI races.
+Full event-analysis ordinary and LI races pass (7.552s/7.588s); final affected LI
+races pass DNS (2.955s), event analysis (8.664s), hunter (45.447s) and processor
+(184.010s). The v7 pending-policy preservation/refusal and drained v8 rotation
+regressions pass, as do full all-tag tests including integration (127.006s) and the
+dedicated LI suite.
+
+`make build-matrix verify-no-li` passes supported non-CUDA builds, vet and LI
+exclusion. `make manual-check manual` passes English, German and Catalan with all
+6,633 current messages translated; the existing gettext/mdBook version warning is
+nonfatal. Independent review found no remaining concrete source issue. No live NIC,
+CUDA or complete all-protocol/output/restart matrix qualification is claimed.

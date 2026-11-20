@@ -408,9 +408,9 @@ func (r *Runtime) ObserveCaptured(source Source, packets []*data.CapturedPacket)
 	return err
 }
 
-// ObserveCapturedAccepted reports per-packet analysis ownership while preserving
-// whole-batch expiry. Acceptance concerns the analysis runtime, not guaranteed
-// delivery to each optional asynchronous output sink.
+// ObserveCapturedAccepted reports per-packet analysis ownership. Each valid
+// record advances selected-domain expiry before state lookup. Acceptance does
+// not guarantee delivery to each optional asynchronous output sink.
 func (r *Runtime) ObserveCapturedAccepted(source Source, packets []*data.CapturedPacket) ([]bool, error) {
 	return r.observeCapturedBatch(source, packets, true)
 }
@@ -559,10 +559,6 @@ func (r *Runtime) observePacketLocked(source Source, info capture.PacketInfo, pr
 		native.supplied = true
 		native.physicalKnown = info.Provenance == nil || !info.Provenance.Context.TimestampMissing
 	}
-	if info.ObservationTimeKnown {
-		r.advanceDNSCaptureClock(info.ObservationTime)
-		r.expire(info.ObservationTime)
-	}
 	observedAt, err := r.observeDecodedCaptured(source, &data.CapturedPacket{
 		Data:           info.Packet.Data(),
 		TimestampNs:    0,
@@ -666,10 +662,7 @@ func (r *Runtime) observeDecodedCaptured(source Source, raw *data.CapturedPacket
 		// but their timestamps must still advance offline connection expiry.
 		// Unknown non-IP EtherTypes also produce decoder errors. Keep
 		// metadata-only inputs and failures decoding IP on the validation path.
-		if supplied {
-			r.advanceDNSCaptureClock(ts)
-		}
-		r.advanceTCPObservation(ts)
+		r.advanceObservation(ts, supplied, native)
 		return ts, nil
 	}
 	// Transported captures carry interface provenance per packet. Preserve an
@@ -688,20 +681,24 @@ func (r *Runtime) observeDecodedCaptured(source Source, raw *data.CapturedPacket
 	if len(raw.MatchedFilterIds) > 0 {
 		scope = events.CaptureScopeFiltered
 	}
+	// Validate all flow facts before a packet-derived clock can retire other
+	// owners. FlowTuple alone does not reject mixed address families or invalid
+	// ICMP tuples; identity normalization must succeed without touching its cache.
+	flow, err := FlowTuple(flowMetadata)
+	if err != nil {
+		return time.Time{}, err
+	}
+	if _, err := flowid.Normalize(flow); err != nil {
+		return time.Time{}, err
+	}
+	r.advanceObservation(ts, supplied, native)
 	env, err := r.envelope(source, flowMetadata, ts, scope, source.Partial || scope == events.CaptureScopeFiltered)
 	if err != nil {
 		return time.Time{}, err
 	}
 	r.addOwnedCounter(&r.stats.Observed, 1)
-	if supplied {
-		r.advanceDNSCaptureClock(ts)
-	}
 	truncated := raw.CaptureLength < raw.OriginalLength || packet.Metadata().Truncated
 	eligible := r.cfg.Policy.Inventory.Enabled && (!r.watermarkKnown || !ts.Before(r.watermark)) && (!r.expiryWatermarkKnown || ts.After(r.expiryWatermark.Add(-r.cfg.Connections.IdleTimeout))) && !truncated && packetEvidenceMatches(packet, env.Flow)
-	// Retire TCP parser owners before this record can refresh their last capture
-	// time or complete a pending message. Connection summaries and non-TCP
-	// associations retain their existing batch/idle maintenance boundaries.
-	r.advanceTCPObservation(ts)
 	udpEvidence := r.observeNetworkDatagram(source, env, packet, truncated)
 	if !r.transportOnlyProfile() {
 		observation, radiusErr := grpcadapter.RADIUSFromProto(raw)
@@ -985,6 +982,9 @@ func (r *Runtime) envelope(source Source, meta *data.PacketMetadata, ts time.Tim
 	if r.watermarkKnown && r.watermark.After(retentionTime) {
 		retentionTime = r.watermark
 	}
+	if r.expiryWatermarkKnown && r.expiryWatermark.After(retentionTime) {
+		retentionTime = r.expiryWatermark
+	}
 	return r.identity.EnrichObservedDomain(env, retentionTime, r.domain)
 }
 
@@ -1178,12 +1178,20 @@ func (r *Runtime) expireIdle(now time.Time) {
 	r.expireState(r.watermark.Add(elapsed), true)
 }
 
-// advanceTCPObservation runs before protocol lookup on each valid record,
-// including non-IP progress within a batch. It keeps physical record timestamps
-// separate from the selected capture domain's monotonic retirement frontier.
-func (r *Runtime) advanceTCPObservation(at time.Time) {
-	r.advanceWatermark(at)
-	r.expireTCP()
+// advanceObservation runs only after record validation, before identity,
+// connection or protocol lookup. Native supplied progress is a capture fact of
+// this validated record, rather than an independent trusted progress request.
+func (r *Runtime) advanceObservation(at time.Time, supplied bool, native *nativeObservation) {
+	if native != nil && native.progressKnown {
+		if native.progress.After(at) {
+			at = native.progress
+		}
+		supplied = true
+	}
+	if supplied {
+		r.advanceDNSCaptureClock(at)
+	}
+	r.expire(at)
 }
 
 func (r *Runtime) expireTCP() {
@@ -1205,25 +1213,27 @@ func (r *Runtime) expireState(now time.Time, idle bool) {
 	// The watcher may already have advanced expiry beyond the latest physical
 	// packet. Backward observations cannot move any owner behind that frontier.
 	now = r.expiryWatermark
-	if idle {
-		r.inventory.ExpireIdleDomain(r.domain, r.expiryWatermark)
-	} else {
-		r.inventory.AdvanceDomain(r.domain, r.expiryWatermark)
+	// Capture ordering and idle retirement are different clocks. A watcher
+	// frontier must not turn a delayed but ordered packet into out-of-order
+	// evidence when it advances the capture watermark on its next observation.
+	if !idle {
+		r.inventory.AdvanceDomain(r.domain, r.watermark)
+		r.dhcp.AdvanceDomain(r.domain, r.watermark)
+		r.ntp.AdvanceDomain(r.domain, r.watermark)
+	}
+	if idle || r.expiryWatermark.After(r.watermark) {
+		r.inventory.ExpireIdleDomain(r.domain, now)
+		r.dhcp.ExpireIdleDomain(r.domain, now)
+		r.ntp.ExpireIdleDomain(r.domain, now)
 	}
 	if r.dnsTunneling != nil {
 		r.dnsTunneling.ExpireDomain(r.domain, r.expiryWatermark)
-	}
-	if idle {
-		r.dhcp.ExpireIdleDomain(r.domain, now)
-		r.ntp.ExpireIdleDomain(r.domain, now)
-	} else {
-		r.dhcp.AdvanceDomain(r.domain, now)
-		r.ntp.AdvanceDomain(r.domain, now)
 	}
 	r.expireTCP()
 	for _, ev := range r.connections.ExpireDomain(now, r.domain) {
 		r.emitConnection(ev)
 	}
+	r.identity.ExpireDomain(now, r.domain)
 }
 func (r *Runtime) Expire(now time.Time) { r.ExpireDomain(now, clockdomain.Live) }
 

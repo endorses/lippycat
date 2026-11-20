@@ -31,7 +31,9 @@ type TunnelingAlert struct {
 
 // TunnelingDecision is the synchronous result of one DNS observation. Suppressed
 // means the score reached Threshold but observation-clock debounce withheld an
-// alert. AnalyzeAt never invokes or queues a callback.
+// alert. Stale means the observation is outside the configured evidence age;
+// stateless entropy remains available, but no evidence or alert is created.
+// AnalyzeAt never invokes or queues a callback.
 type TunnelingDecision struct {
 	Alert          *TunnelingAlert
 	Domain         string
@@ -41,6 +43,7 @@ type TunnelingDecision struct {
 	AboveThreshold bool
 	Suppressed     bool
 	Stopped        bool
+	Stale          bool
 }
 
 // TunnelingStats reports retained evidence and callback delivery pressure.
@@ -320,6 +323,13 @@ func (td *TunnelingDetector) analyzeAt(metadata *types.DNSMetadata, hunterID, sr
 		td.removeDomain(key)
 		exists = false
 	}
+	// An already-expired observation cannot recreate evidence, evict a fresh
+	// domain or revive debounce after retirement. Preserve each caller's strict
+	// or inclusive deadline contract through the same predicate used by expiry.
+	if td.expired(observedAt, td.clocks[domain].watermark) {
+		metadata.TunnelingScore = 0
+		return TunnelingDecision{Domain: baseDomain, Entropy: entropy, Stale: true}
+	}
 	if !exists {
 		if len(td.domainStats) >= td.maxDomains {
 			td.evictOldest()
@@ -337,8 +347,8 @@ func (td *TunnelingDetector) analyzeAt(metadata *types.DNSMetadata, hunterID, sr
 	// Update statistics
 	stats.QueryCount++
 	stats.TotalQueryLength += int64(len(metadata.QueryName))
-	// Late observations may contribute evidence, but must not move retention
-	// backwards or become fresh merely because replay happened later.
+	// Late observations within the evidence window may contribute, but cannot
+	// move retention backwards or become fresh merely because replay ran later.
 	if !exists || observedAt.After(stats.LastSeen) {
 		stats.LastSeen = observedAt
 	}

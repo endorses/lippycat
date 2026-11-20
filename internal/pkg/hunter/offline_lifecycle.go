@@ -54,6 +54,9 @@ func (h *Hunter) hasFiniteSourceFault() bool {
 // Readiness observes input lifetime separately from capture identity. Originals
 // queued before EOF retain their epoch and authority while downstream work drains.
 func (h *Hunter) captureReadyForStatus() bool {
+	if h.packetSpool != nil && !h.packetDestinationStateAllowed(h.packetSpool.Status()) {
+		return false
+	}
 	if h.captureManager.ActiveCaptureEpoch() == "" {
 		return false
 	}

@@ -256,6 +256,43 @@ func TestConcreteHTTPStartupCatalog(t *testing.T) {
 	}
 }
 
+func TestDeferredHTTPSetupDoesNotOwnPublishedLifetime(t *testing.T) {
+	for _, canceledFactory := range []bool{false, true} {
+		t.Run(map[bool]string{false: "published", true: "canceled_factory"}[canceledFactory], func(t *testing.T) {
+			run, stopRun := context.WithCancel(t.Context())
+			defer stopRun()
+			setup, stopSetup := context.WithCancel(t.Context())
+			defer stopSetup()
+			var ownerContext context.Context
+			h := &Hunter{ctx: run}
+			defer h.closeOwnedHTTPProcessor()
+			h.config.HTTPPacketProcessorFactory = func(ctx context.Context, got *Hunter) (*httpcapture.HTTPPacketProcessor, error) {
+				ownerContext = ctx
+				processor, err := concreteHTTPFactory(ctx, got)
+				if canceledFactory {
+					stopSetup()
+				}
+				return processor, err
+			}
+			err := h.initializeOwnedHTTPProcessor(setup)
+			if canceledFactory {
+				require.ErrorIs(t, err, context.Canceled)
+				require.Nil(t, h.ownedHTTPProcessor)
+				require.Nil(t, h.packetProcessor)
+				require.ErrorIs(t, ownerContext.Err(), context.Canceled)
+				require.NoError(t, run.Err())
+				return
+			}
+			require.NoError(t, err)
+			require.NotNil(t, h.ownedHTTPProcessor)
+			stopSetup()
+			require.NoError(t, ownerContext.Err(), "successful construction detaches setup cancellation")
+			stopRun()
+			require.ErrorIs(t, ownerContext.Err(), context.Canceled)
+		})
+	}
+}
+
 func TestConcreteHTTPStartupRejectsEventModeAndFakeClaims(t *testing.T) {
 	called := false
 	_, err := New(eventFixtureConfig(t, Config{HunterID: "edge", ProcessorAddr: "processor:55555", ForwardMode: "events", HTTPPacketProcessorFactory: func(context.Context, *Hunter) (*httpcapture.HTTPPacketProcessor, error) {

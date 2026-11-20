@@ -26,10 +26,24 @@ func (s *Spool) BlockDestination(reason destinationaccess.Reason) error {
 // identity that observed it. A stale callback never latches or publishes a block
 // against the replacement capture epoch, even when its store has since faulted.
 func (s *Spool) BlockDestinationForIdentity(expected Identity, reason destinationaccess.Reason) error {
+	return s.BlockDestinationForIdentityWithAdmission(expected, reason, nil)
+}
+
+// BlockDestinationForIdentityWithAdmission stops local production for a valid
+// same-owner rejection before attempting durable publication. stop must return
+// promptly without reentering the spool or joining workers. It also runs when
+// the same owner's storage is closed or uncertain; a stale owner never runs it.
+func (s *Spool) BlockDestinationForIdentityWithAdmission(expected Identity, reason destinationaccess.Reason, stop func()) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.state.Identity != expected {
 		return ErrIdentity
+	}
+	if err := reason.Validate(); err != nil {
+		return err
+	}
+	if stop != nil {
+		stop()
 	}
 	return s.blockDestination(reason)
 }

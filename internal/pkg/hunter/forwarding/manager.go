@@ -153,6 +153,7 @@ type Config struct {
 	// A false argument denotes transport cancellation; the owner decides whether
 	// its capture lifetime has actually ended (reconnect alone must preserve it).
 	FinishCapture            func(sourceEnded bool)
+	ProductionAllowed        func() bool
 	CaptureAllowed           func(time.Time) bool
 	RequireCaptureProvenance bool
 	InitialCapturePolicy     []byte
@@ -585,6 +586,9 @@ func (m *Manager) ForwardPackets(wg *sync.WaitGroup) {
 						measured.IncrementCaptureQueueRetiredPacketProducts(1)
 					}
 					retired = true
+					return
+				}
+				if m.config.ProductionAllowed != nil && !m.config.ProductionAllowed() {
 					return
 				}
 				// Replay admission time is stamped per accepted record; live clocks

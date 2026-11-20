@@ -120,12 +120,26 @@ func (h *Hunter) reliablePacketStreamFactory() func(context.Context, context.Con
 }
 
 func (h *Hunter) retainPacketBatch(batch *pipeline.PacketBatch) error {
+	if !h.packetDestinationProductionAllowed() {
+		// Unassigned work refused by access policy is not a transport loss and
+		// must not consume a raw sequence or fault the independent control lane.
+		return h.terminalError()
+	}
+	return h.retainAdmittedPacketBatch(batch)
+}
+
+// retainAdmittedPacketBatch owns storage errors after local production admission.
+// Storage still enforces its atomic destination gate before assigning identity.
+func (h *Hunter) retainAdmittedPacketBatch(batch *pipeline.PacketBatch) error {
 	wire, err := grpcadapter.ToPacketBatch(batch)
 	if err != nil {
 		h.failTerminal(fmt.Errorf("encode retained raw packet batch: %w", err))
 		return err
 	}
 	result, err := h.packetSpool.Enqueue(wire)
+	if errors.Is(err, packetspool.ErrDestinationBlocked) {
+		return nil
+	}
 	if err != nil && !result.Committed {
 		// An unaccounted/uncertain storage failure stops production. Enforcing a
 		// configured retention policy returns a committed drop/loss record.
@@ -265,7 +279,7 @@ func (h *Hunter) Close() error {
 }
 
 func (h *Hunter) packetForwardingConfig() forwarding.Config {
-	return forwarding.Config{ForwardingPayloadPool: h.forwardingPayloadPool, ValidateRemoteSignalling: h.remoteSignallingSelectionCurrent, SignallingSelectionToken: h.signallingSelectionToken, FinishCapture: h.finishCaptureProtocols, CaptureRADIUSProcessor: h.radiusProcessor, SlowSendInterval: h.config.SlowInterval, SendTimeout: h.config.SendTimeout, AdmissionLimiter: h.packetPacer, LearnedCapture: h.learnedCaptureEnvelope, ObservationDomain: h.captureObservationDomain, ValidateCaptureSelection: h.captureSelectionAllowed, RequireCaptureProvenance: h.config.FilterPolicy.Owner == "li", RADIUSPorts: h.config.RADIUSPorts, RADIUSScope: h.config.RADIUSScope, RADIUSOnly: h.config.RADIUSOnly, RADIUSCorrelation: h.config.RADIUSCorrelation, RADIUSMatcher: h.config.RADIUSMatcher, HunterID: h.config.HunterID, BatchSize: h.config.BatchSize, BatchTimeout: h.config.BatchTimeout, BufferSize: h.config.BufferSize, DiskBufferEnabled: h.config.DiskBufferEnabled, DiskBufferDir: h.config.DiskBufferDir, DiskBufferMaxSize: h.config.DiskBufferMaxSize, IncludeHTTPHeaders: viper.GetBool("logs.include_http_headers"), CaptureAllowed: h.filterManager.CaptureAllowed, InitialCapturePolicy: h.filterManager.EffectiveCapturePolicy()}
+	return forwarding.Config{ProductionAllowed: h.packetDestinationProductionAllowed, ForwardingPayloadPool: h.forwardingPayloadPool, ValidateRemoteSignalling: h.remoteSignallingSelectionCurrent, SignallingSelectionToken: h.signallingSelectionToken, FinishCapture: h.finishCaptureProtocols, CaptureRADIUSProcessor: h.radiusProcessor, SlowSendInterval: h.config.SlowInterval, SendTimeout: h.config.SendTimeout, AdmissionLimiter: h.packetPacer, LearnedCapture: h.learnedCaptureEnvelope, ObservationDomain: h.captureObservationDomain, ValidateCaptureSelection: h.captureSelectionAllowed, RequireCaptureProvenance: h.config.FilterPolicy.Owner == "li", RADIUSPorts: h.config.RADIUSPorts, RADIUSScope: h.config.RADIUSScope, RADIUSOnly: h.config.RADIUSOnly, RADIUSCorrelation: h.config.RADIUSCorrelation, RADIUSMatcher: h.config.RADIUSMatcher, HunterID: h.config.HunterID, BatchSize: h.config.BatchSize, BatchTimeout: h.config.BatchTimeout, BufferSize: h.config.BufferSize, DiskBufferEnabled: h.config.DiskBufferEnabled, DiskBufferDir: h.config.DiskBufferDir, DiskBufferMaxSize: h.config.DiskBufferMaxSize, IncludeHTTPHeaders: viper.GetBool("logs.include_http_headers"), CaptureAllowed: h.filterManager.CaptureAllowed, InitialCapturePolicy: h.filterManager.EffectiveCapturePolicy()}
 }
 
 // ApplyCaptureSnapshotWithHistoricalReplay preserves the event producer boundary

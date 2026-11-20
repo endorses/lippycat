@@ -3,13 +3,58 @@
 package hunter
 
 import (
+	"context"
+	"errors"
 	"fmt"
 
 	httpcapture "github.com/endorses/lippycat/internal/pkg/http"
 
 	sharedfilter "github.com/endorses/lippycat/internal/pkg/filtering"
 	"github.com/endorses/lippycat/internal/pkg/hunter/forwarding"
+	"github.com/endorses/lippycat/internal/pkg/packetspool"
 )
+
+func (h *Hunter) initializeOwnedHTTPProcessor(ctx context.Context) error {
+	if h.config.HTTPPacketProcessorFactory == nil || h.ownedHTTPProcessor != nil {
+		return nil
+	}
+	if !h.packetDestinationProductionAllowed() {
+		return packetspool.ErrDestinationBlocked
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	lifetime := h.ctx
+	if lifetime == nil {
+		lifetime = ctx
+	}
+	ownerCtx, cancel := context.WithCancel(lifetime)
+	unlink := context.AfterFunc(ctx, cancel)
+	processor, err := h.config.HTTPPacketProcessorFactory(ownerCtx, h)
+	if !unlink() {
+		err = errors.Join(err, ctx.Err())
+	}
+	err = errors.Join(err, ctx.Err(), lifetime.Err())
+	if err != nil {
+		cancel()
+		if processor != nil {
+			processor.Close()
+		}
+		return fmt.Errorf("initialize HTTP packet processor: %w", err)
+	}
+	if processor == nil {
+		cancel()
+		return errors.New("HTTP packet processor factory returned nil")
+	}
+	if !h.packetDestinationProductionAllowed() {
+		cancel()
+		processor.Close()
+		return packetspool.ErrDestinationBlocked
+	}
+	h.ownedHTTPCancel = cancel
+	h.ownedHTTPProcessor, h.packetProcessor = processor, processor
+	return nil
+}
 
 // HTTP is admitted only by a concrete retained-packet or completed-event path.
 // Provider strings alone cannot grant completed-message matching capability.
@@ -20,6 +65,9 @@ func (h *Hunter) hasConcreteHTTPSelection() bool {
 }
 
 func (h *Hunter) closeOwnedHTTPProcessor() {
+	if h.ownedHTTPCancel != nil {
+		h.ownedHTTPCancel()
+	}
 	if h.ownedHTTPProcessor != nil {
 		h.ownedHTTPProcessor.Close()
 	}

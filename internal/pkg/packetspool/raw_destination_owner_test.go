@@ -55,6 +55,7 @@ func TestRawDestinationOwnerChecksFullIdentityBeforeStateOrPublication(t *testin
 						alter(&stale)
 						require.ErrorIs(t, s.CheckIdentity(stale), ErrIdentity)
 						require.ErrorIs(t, s.BlockDestinationForIdentity(stale, destinationaccess.ReasonAuthenticationRejected), ErrIdentity)
+						require.ErrorIs(t, s.BlockDestinationForIdentityWithAdmission(stale, destinationaccess.ReasonAuthenticationRejected, func() { t.Error("stale owner stopped replacement production") }), ErrIdentity)
 						require.ErrorIs(t, s.EnableDestinationAfterAuthentication(stale, status.DestinationAccess), ErrIdentity)
 					}
 					require.Zero(t, mutations)
@@ -70,6 +71,74 @@ func TestRawDestinationOwnerChecksFullIdentityBeforeStateOrPublication(t *testin
 					}
 				})
 			}
+		})
+	}
+}
+
+func TestRawDestinationOwnerAdmissionStopsBeforePublicationAndStorageFailure(t *testing.T) {
+	for _, fault := range []string{"none", "not committed", "uncertain publication", "closed", "uncertain storage", "invalid reason"} {
+		t.Run(fault, func(t *testing.T) {
+			cfg := testConfig(t)
+			s := createSpool(t, cfg)
+			_, err := s.Enqueue(packet("preserved custody"))
+			require.NoError(t, err)
+			id := s.Identity()
+			before := cloneState(s.state)
+			disk := destinationAccessFiles(t, cfg.Directory)
+			s.closed, s.uncertain = fault == "closed", fault == "uncertain storage"
+			defer func() { s.closed, s.uncertain = false, false }()
+			stops, publications := 0, 0
+			replace := s.fs.replace
+			s.fs.replace = func(name string, raw []byte) (securestore.Outcome, error) {
+				publications++
+				require.Equal(t, 1, stops, "local admission must stop before checkpoint publication")
+				require.True(t, s.destinationBlockRequested)
+				require.True(t, s.destinationBlockUncommitted)
+				switch fault {
+				case "not committed":
+					return securestore.NotCommitted, errors.New("injected rejected checkpoint")
+				case "uncertain publication":
+					return securestore.Uncertain, errors.New("injected uncertain checkpoint")
+				default:
+					return replace(name, raw)
+				}
+			}
+			defer func() { s.fs.replace = replace }()
+			reason := destinationaccess.ReasonPermissionDenied
+			if fault == "invalid reason" {
+				reason = "unbounded remote explanation"
+			}
+			err = s.BlockDestinationForIdentityWithAdmission(id, reason, func() { stops++ })
+			if fault == "none" {
+				require.NoError(t, err)
+				require.Equal(t, 1, publications)
+				require.Equal(t, destinationaccess.Blocked, s.Status().DestinationAccess.Mode)
+				require.False(t, s.Status().DestinationAccessPending)
+			} else {
+				require.Error(t, err)
+				require.Equal(t, before, s.state)
+				require.Equal(t, disk, destinationAccessFiles(t, cfg.Directory))
+			}
+			if fault == "invalid reason" {
+				require.Zero(t, stops)
+				require.Zero(t, publications)
+			} else {
+				require.Equal(t, 1, stops)
+			}
+			if fault == "not committed" || fault == "uncertain publication" {
+				require.Equal(t, 1, publications)
+				require.True(t, s.Status().DestinationAccessPending)
+			}
+			if fault == "closed" {
+				require.ErrorIs(t, err, ErrClosed)
+				require.Zero(t, publications)
+			}
+			if fault == "uncertain storage" || fault == "uncertain publication" {
+				require.ErrorIs(t, err, ErrUncertain)
+			}
+			require.Equal(t, before.Records, s.state.Records)
+			require.Equal(t, before.Losses, s.state.Losses)
+			require.Equal(t, before.LastSequence, s.state.LastSequence)
 		})
 	}
 }

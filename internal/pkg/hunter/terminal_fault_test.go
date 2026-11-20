@@ -47,9 +47,6 @@ func TestHunterTerminalRetentionFaultReturnsAfterCaptureCleanup(t *testing.T) {
 			spool, err := packetspool.Open(config)
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, spool.Close()) })
-			if scenario == "uncommitted failure" {
-				require.NoError(t, spool.Close())
-			}
 			h, err := New(eventFixtureConfig(t, Config{HunterID: "edge", ProcessorAddr: "127.0.0.1:1", BufferSize: 8, NoFilterPolicy: "allow"}))
 			require.NoError(t, err)
 			h.packetSpool = spool
@@ -61,8 +58,11 @@ func TestHunterTerminalRetentionFaultReturnsAfterCaptureCleanup(t *testing.T) {
 			later := errors.New("later cleanup failure must not replace storage fault")
 			attachment := &lifecycleAttachment{entered: make(chan struct{}), release: make(chan struct{})}
 			attachment.cancel = func() {
+				if scenario == "uncommitted failure" {
+					require.NoError(t, spool.Close())
+				}
 				if scenario != "normal cancellation" {
-					sinkError = h.retainPacketBatch(terminalFaultBatch())
+					sinkError = h.retainAdmittedPacketBatch(terminalFaultBatch())
 				}
 				if scenario == "uncommitted failure" {
 					h.failTerminal(later)
@@ -449,7 +449,7 @@ func TestHunterTerminalFaultVisibleBeforeBlockedLogger(t *testing.T) {
 		h.cancel()
 		require.NoError(t, h.Close())
 	})
-	go func() { defer close(finished); result <- h.retainPacketBatch(terminalFaultBatch()) }()
+	go func() { defer close(finished); result <- h.retainAdmittedPacketBatch(terminalFaultBatch()) }()
 	select {
 	case <-barrier.entered:
 	case <-time.After(5 * time.Second):

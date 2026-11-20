@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/endorses/lippycat/internal/pkg/hunter/forwarding"
+	"github.com/endorses/lippycat/internal/pkg/packetspool"
 )
 
 // CaptureProtocolPass owns native protocol analysis for one capture pass. The
@@ -37,9 +38,11 @@ type captureProtocolPassState struct {
 	closed  bool
 }
 
-// ConfigureCaptureProtocolPass installs the initial native owner before Start.
-// It retains the factory so the run owner can rebuild analysis at a joined
-// finite-pass boundary. It must not be called during an active capture.
+// ConfigureCaptureProtocolPass installs the initial native owner before Start,
+// except while reliable raw destination access is blocked: then it registers
+// only the factory, since construction itself can start native workers. It
+// retains the factory for activation and joined finite-pass replacement. It
+// must not be called during an active capture.
 func (h *Hunter) ConfigureCaptureProtocolPass(ctx context.Context, factory CaptureProtocolPassFactory) error {
 	if factory == nil {
 		return errors.New("capture protocol pass factory is required")
@@ -53,11 +56,56 @@ func (h *Hunter) ConfigureCaptureProtocolPass(ctx context.Context, factory Captu
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if !h.packetDestinationProductionAllowed() {
+		state.factory = factory
+		return nil
+	}
 	owner, err := h.newCaptureProtocolPass(ctx, ctx, factory)
 	if err != nil {
 		return err
 	}
+	if !h.packetDestinationProductionAllowed() {
+		return errors.Join(packetspool.ErrDestinationBlocked, owner.Close())
+	}
 	state.factory, state.current = factory, owner
+	h.installCaptureProtocolPass(owner)
+	if owner.Start != nil {
+		owner.Start()
+	}
+	return nil
+}
+
+// activateCaptureProtocolPass constructs a deferred initial native owner after
+// destination access permits production. Reconnects reuse an installed owner;
+// only joined finite-pass replacement may construct its successor. Setup bounds
+// construction, while the successful owner belongs to the Hunter run lifetime.
+func (h *Hunter) activateCaptureProtocolPass(setup context.Context) error {
+	state := &h.captureProtocols
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	if state.closed {
+		return errors.New("capture protocol pass is closed")
+	}
+	if err := setup.Err(); err != nil {
+		return err
+	}
+	if state.factory == nil {
+		return nil
+	}
+	if !h.packetDestinationProductionAllowed() {
+		return packetspool.ErrDestinationBlocked
+	}
+	if state.current != nil {
+		return nil
+	}
+	owner, err := h.newCaptureProtocolPass(setup, h.ctx, state.factory)
+	if err != nil {
+		return err
+	}
+	if !h.packetDestinationProductionAllowed() {
+		return errors.Join(packetspool.ErrDestinationBlocked, owner.Close())
+	}
+	state.current = owner
 	h.installCaptureProtocolPass(owner)
 	if owner.Start != nil {
 		owner.Start()
@@ -127,6 +175,9 @@ func (h *Hunter) rearmCaptureProtocolPass(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if !h.packetDestinationProductionAllowed() {
+		return packetspool.ErrDestinationBlocked
+	}
 	if state.current != nil {
 		old := state.current
 		if old.Close != nil {
@@ -136,9 +187,15 @@ func (h *Hunter) rearmCaptureProtocolPass(ctx context.Context) error {
 		}
 		state.current = nil
 	}
+	if !h.packetDestinationProductionAllowed() {
+		return packetspool.ErrDestinationBlocked
+	}
 	next, err := h.newCaptureProtocolPass(ctx, h.ctx, state.factory)
 	if err != nil {
 		return err
+	}
+	if !h.packetDestinationProductionAllowed() {
+		return errors.Join(packetspool.ErrDestinationBlocked, next.Close())
 	}
 	state.current = next
 	h.installCaptureProtocolPass(next)

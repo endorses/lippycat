@@ -1,6 +1,6 @@
 # Fresh authentication for reliable raw destinations
 
-Status: additive authentication RPC, signing, connection ownership hooks and blocked-custody retention are implemented. Hunter destination controls are not yet connected to the RPC; no raw re-enable flag is exposed. Existing packet opens, custody receipts and their signing inputs are unchanged.
+Status: raw hunter runtime authentication, single-use startup intent, native activation gates and blocked-custody retention are implemented. Public command controls and full relayed hunter qualification remain pending; no raw re-enable flag is exposed. Existing packet opens, custody receipts and their signing inputs are unchanged.
 
 ## Existing trust and the replay boundary
 
@@ -114,19 +114,46 @@ accepted stream, new packet or fresh authentication result. Cleanup-only failure
 remain retryable; uncertain publication and loss-capacity exhaustion stop the run
 without inventing custody acknowledgements.
 
-Hunter startup intent, RPC-to-hook binding, durable access publication callbacks
-and production quiescence remain to be wired. The current hunter does not supply
-the optional hook. Callers must not use an RPC result to bypass the spool access
-state or treat legacy readiness as a fresh grant.
+Hunter now installs a lifetime access owner when recovering the raw spool, before
+native construction. `Config.PacketDestinationAccess` preserves explicit setting
+presence. Explicit block publishes first; explicit enable captures only the
+current blocked state and complete startup identity. The runtime supplies the
+connection hooks and performs a fresh challenge for each initial, replacement or
+sealed-retry transport. Only verified proof reaches durable callbacks. A later
+block or epoch cannot renew the startup enable target. Unsupported old peers may
+retain ordinary delivery compatibility, but cannot satisfy an explicit enable
+attempt. Bare statuses never publish a denial or clear access state.
 
-Initial production gating must defer construction as well as worker activation.
-`ConfigureCaptureProtocolPass` currently invokes native factories before
-`Hunter.Start`, and `Hunter.New` separately constructs HTTP analysis. Constructors
-can create workers even when the returned `Start` callback is nil. Lazy initial
-activation must precede concrete filter-capability reconciliation, finite EOF
-validation and producer construction, then permit capture. Joined repeated-pass
-rearm must preserve its existing authority and lifetime, and reconnect must not
-create another native owner. Tap uses a separate capture-pass owner.
+For signed denial, the spool compares complete identity and closes local
+production admission in the same critical section before block publication.
+The connection cancels that payload pass first. Input cancellation is atomic and
+does not acquire capture lifecycle locks under the spool lock. Retained custody
+and valid receipt processing keep their existing rules. A failed access
+publication stops the run; a stale identity does not fault or cancel a successor.
+
+Blocked `ConfigureCaptureProtocolPass` now registers only its factory, and
+`Hunter.New` defers its separately typed HTTP factory. This prevents constructors
+from starting native workers before access permits production. After verified
+enable, bounded local setup constructs the native owner, installs its matcher,
+validates finite EOF and confirms its concrete capability catalog before
+creating the producer. Dormant registration uses the configured catalog with
+generic RADIUS additions removed when a native selector is declared. A narrower
+concrete path fails startup; it cannot renew registration to hide the mismatch.
+Setup cancellation is rechecked before producer installation and readiness.
+Successfully deferred native and HTTP owners use the run lifetime, independently of the
+setup deadline.
+
+Every receiving source activation, including restart and endpoint refresh,
+checks destination admission. Production checks precede native observation
+advancement and packet processing; the sink refuses unassigned blocked work
+without consuming a raw sequence or manufacturing transport loss. Reconnect
+reuses an installed native owner, and joined repeated-pass rearm retains its
+existing authority. Tap uses a separate capture-pass owner.
+
+Public command presence resolution, operator documentation, a full
+hunter–relay–authority lifecycle test and an authenticated denial issuer remain
+open. The existing receiver still issues grants only; a synthetic signed-denial
+test peer does not establish a production revocation policy.
 
 | Area | Files and required change |
 | --- | --- |
@@ -146,6 +173,7 @@ Send failures require care: a gRPC `Send` can report EOF while the sole concurre
 
 - [x] Verify legacy readiness replay remains compatible but cannot clear a saved block.
 - [x] An old authority statement fails against a new nonce for the same full identity; different identity, destination, scope, version and decision substitutions fail.
+- [x] An actual direct mTLS hunter/processor path preserves blocked native and capture startup, activates explicit enable once after fresh proof, and leaves omitted or explicit-blocked intent dormant while retention continues.
 - [ ] A real hunter–relay–authority path grants explicit enable only after fresh end-authority proof; a relay with a valid unrelated TLS certificate cannot forge or replay it.
 - [ ] Unsigned errors, malformed statements, invalid origin/delegation claims, old peers and stale generation callbacks leave a persisted block intact.
 - [ ] Fresh signed denials block all new reliable production and handoff across restart/failover while admitted signed ACKs, exact expiry/loss and retention bounds remain correct.

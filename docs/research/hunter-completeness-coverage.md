@@ -1372,3 +1372,70 @@ and administrative purge remain open.
 | Storage publication regressions | [internal/pkg/packetspool/raw_destination_owner_test.go](../../internal/pkg/packetspool/raw_destination_owner_test.go) | `2e3022ef2e001d3ece54979a8800b1a02671b33e` |
 | Retention ownership regressions | [internal/pkg/hunter/packet_destination_maintenance_test.go](../../internal/pkg/hunter/packet_destination_maintenance_test.go) | `0d68ebfdefad588ee771c15278445234314aee2f` |
 | Actual hunter startup retention | [internal/pkg/hunter/packet_destination_maintenance_integration_test.go](../../internal/pkg/hunter/packet_destination_maintenance_integration_test.go) | `0a51795d30803abc40c8df588c97ca9c1f5b13aa` |
+
+
+<a id="hc-26-raw-startup"></a>
+
+### HC-26 follow-up: raw hunter startup and production access
+
+HC-26 remains **partial**. Raw hunter construction now recovers its access owner
+before native factories. Explicit startup intent can target one saved block and
+complete producer identity; omission, replacement epochs and later blocks never
+renew that target. The runtime supplies the fresh challenge hook on initial,
+finite-replacement and sealed-retry transports. Unsigned failures and old-peer
+compatibility cannot clear a saved block or publish a rejection.
+
+Blocked native pass and typed HTTP constructors stay dormant. After fresh
+explicit enable, bounded setup constructs analysis, installs matching, confirms
+its configured catalog against the concrete path, validates EOF and creates the
+producer. Setup cancellation is checked again before publication. A narrower
+concrete catalog stops startup instead of renewing registration. Deferred native
+and HTTP owners retain the run lifetime after successful setup.
+
+Full-identity raw block publication closes production admission before attempting
+the durable checkpoint. Input cancellation is nonblocking under the spool lock.
+Source activation, restart and endpoint refresh recheck admission; refused
+records cannot advance observation or enter native processing. Unassigned
+blocked work consumes no raw sequence or transport-loss record. Failed access
+publication stops the run; stale callbacks cannot stop a successor. Capture
+readiness observes a block without clearing historical capture identity or
+mutating health. Independent retention and valid custody receipts retain their
+previous contracts.
+
+| Evidence | Executed result and scope |
+| --- | --- |
+| Startup intent and fresh authority binding | Focused owner/config races pass ordinary ×3 (1.144s); hunter-tag pure preflight races pass (1.061s). Actual signed unary RPC fixtures verify explicit enable/omission, nonce freshness, state and epoch replacement, unsupported peer handling and denial latch. Invalid configuration precedes providers and stores. |
+| Native lazy activation | Ordinary and LI races ×3 pass (1.052s/1.066s): zero blocked construction, matcher before worker start, idempotent activation, unpublished cleanup, successful setup lifetime and joined rearm. |
+| Capture source admission | Ordinary and LI races ×3 pass (1.045s/1.034s). Initial live/offline denial precedes source setup, publication recheck catches a concurrent block, RequestStop does not wait on the lifecycle lock, and denied restart/endpoint refresh cannot reopen input. |
+| Local readiness and cancellation | Connection readiness races ×3 pass (1.435s). Actual registration/probe ordering precedes local setup, which precedes policy/forwarding; bounded failed setup joins before successor registration. Capability-validation cancellation races ×3 pass ordinary/LI (1.043s/1.039s) with no producer/readiness publication. Typed HTTP setup lifetime races ×3 pass with LI (1.031s). |
+| Actual direct processor mTLS startup | Startup/mismatch races ×3 pass (2.144s): explicit enable activates once after fresh grant, omission and explicit block stay dormant, pre-receiver retention progresses, full identity remains unchanged, HTTP construction defers, and a narrower native catalog stops startup with no producer or capture. |
+| Synthetic signed-denial mTLS lifecycle | Combined startup/denial races ×3 pass (2.530s). Nonce-bound denial cancels/joins input while control retries remain live, reports inactive capture, refuses queued native work and preserves raw bytes/identity/sequence through store reopen. This peer is a test issuer, not production processor authorization policy. |
+| Raw admission and failed storage publication | Full packetspool races ×3 pass (1.745s), including same-owner stop before checkpoint failure and no stale stop. Production admission races ×3 pass (1.031s), and post-admission terminal storage/blocked-logger races ×3 pass (4.182s). |
+| Required final-source qualification | `make test` passes all-tag integration and dedicated LI suites. Supported non-CUDA `make build-matrix verify-no-li` passes compilation, vet and LI exclusion. Full hunter packages, packetspool and hunt command pass `all,li` races (hunter 38.274s, connection 3.682s, hunt 5.891s). Scoped independent review finds no remaining actionable issue. |
+
+Public raw command presence resolution and operator/manual documentation remain
+open. No raw re-enable flag is exposed. Full hunter–relay–authority lifecycle
+qualification, an independently authenticated denial issuer, administrative
+purge and the broader phase-8 rows remain open. The actual processor still
+issues grants only. No schema, signing input, dependency or manual content is
+changed. CUDA and privileged live capture remain **not-run**.
+
+| Artifact | Path | Git blob |
+| --- | --- | --- |
+| Raw lifetime owner and callbacks | [internal/pkg/hunter/packet_destination_access.go](../../internal/pkg/hunter/packet_destination_access.go) | `1d35399011585fb58d2540dbe9e4ed0b0e5076b5` |
+| Deferred production setup | [internal/pkg/hunter/packet_startup.go](../../internal/pkg/hunter/packet_startup.go) | `90f9d5778948b9167d49d82f4ae9797e9294c5d0` |
+| Hunter construction and start | [internal/pkg/hunter/hunter.go](../../internal/pkg/hunter/hunter.go) | `31eb0a54b256fcc32462aa4fbdc5977ee5f6212e` |
+| Native pass ownership | [internal/pkg/hunter/capture_protocol_pass.go](../../internal/pkg/hunter/capture_protocol_pass.go) | `5ab16bad881c7e2330e8c3a5d8c54c117c29b24e` |
+| Typed HTTP construction/lifetime | [internal/pkg/hunter/filter_capabilities.go](../../internal/pkg/hunter/filter_capabilities.go) | `40794be63405bf9a9a072f59a4f4b26f24649304` |
+| Connection local setup ordering | [internal/pkg/hunter/connection/manager.go](../../internal/pkg/hunter/connection/manager.go) | `7135e964ac93aa45c21dbfb238a33df3b0cae445` |
+| Source admission and cancellation | [internal/pkg/hunter/capture/manager.go](../../internal/pkg/hunter/capture/manager.go) | `5d16a6eeb6cd7600e5fc03b976adf4f190e29085` |
+| Native processing admission | [internal/pkg/hunter/forwarding/manager.go](../../internal/pkg/hunter/forwarding/manager.go) | `053977c860db324a17ed7e8163d223ff805b0654` |
+| Raw sink admission | [internal/pkg/hunter/reliable_packets.go](../../internal/pkg/hunter/reliable_packets.go) | `8faa8e246ec15f42d9196124dc89bbe08402402e` |
+| Read-only capture readiness | [internal/pkg/hunter/offline_lifecycle.go](../../internal/pkg/hunter/offline_lifecycle.go) | `ce53fd6cd83720e4be11225e2ce332f084e152d2` |
+| Block admission CAS | [internal/pkg/packetspool/destination_access.go](../../internal/pkg/packetspool/destination_access.go) | `f7f46cecbd0ff43fac01824d2450f5f6c0616813` |
+| Owned stream identity snapshot | [internal/pkg/hunter/packetforwarding/destination_authentication.go](../../internal/pkg/hunter/packetforwarding/destination_authentication.go) | `8915317bb0eefd1a3379b305f159f968d02d3861` |
+| Pure access preflight | [internal/pkg/hunter/security.go](../../internal/pkg/hunter/security.go) | `7c59fbc6d0cbdb10b159b8cb0c089d4f1df2d473` |
+| Actual mTLS startup evidence | [internal/pkg/hunter/packet_destination_startup_integration_test.go](../../internal/pkg/hunter/packet_destination_startup_integration_test.go) | `cbd863d92dd5f6a14b38342f4e4fbb8990dfc7fe` |
+| Synthetic signed denial evidence | [internal/pkg/hunter/packet_destination_denial_integration_test.go](../../internal/pkg/hunter/packet_destination_denial_integration_test.go) | `d3c79ba79b76861364cef3ea97ef56a4ec5c4b82` |
+| Capability-boundary cancellation evidence | [internal/pkg/hunter/packet_startup_test.go](../../internal/pkg/hunter/packet_startup_test.go) | `571e61eb0a709edba6428a7247e3e95db2433803` |
+| Bounded setup ordering evidence | [internal/pkg/hunter/connection/packet_access_ready_test.go](../../internal/pkg/hunter/connection/packet_access_ready_test.go) | `e794e4ea66699913902a3a8703da972e1659c31c` |

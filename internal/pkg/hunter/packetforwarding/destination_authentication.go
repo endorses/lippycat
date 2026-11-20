@@ -25,6 +25,15 @@ type DestinationAuthentication struct {
 	decision data.RawDestinationAuthDecision
 }
 
+// DestinationAuthenticationIdentity binds a setup attempt to this transport's
+// immutable identity. Callers own the returned copy.
+func (s *Stream) DestinationAuthenticationIdentity() *data.RawPacketIdentity {
+	if s == nil || s.identity == nil {
+		return nil
+	}
+	return proto.Clone(s.identity).(*data.RawPacketIdentity)
+}
+
 func (a *DestinationAuthentication) MatchesIdentity(identity *data.RawPacketIdentity) bool {
 	return a != nil && a.identity != nil && proto.Equal(a.identity, identity)
 }

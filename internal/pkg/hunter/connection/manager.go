@@ -49,6 +49,10 @@ type Config struct {
 	// Factory/commit callbacks must not reenter manager locks or wait for workers
 	// that may need them. Authenticate runs outside ownership locks.
 	PreparePacketAccess func(data.DataService_StreamPacketsClient) (PacketAccessAttempt, error)
+	// PacketAccessReady runs after readiness and access publication, outside
+	// ownership locks and before policy or forwarding setup. It may construct
+	// deferred local analysis, but must honor the bounded setup context.
+	PacketAccessReady func(context.Context) error
 	// PrepareEventAccess captures a producer's durable access decision before
 	// authenticating its stream. Hooks must not acquire source/policy locks or
 	// replace the forwarder; the connection owner invokes them while pinned.
@@ -750,6 +754,12 @@ func (m *Manager) connectAndRegister() error {
 	if m.acceptedMode == management.ForwardingMode_FORWARDING_MODE_PACKETS {
 		if err := m.startStreaming(); err != nil {
 			return err
+		}
+		if m.config.PacketAccessReady != nil && !m.config.RetainedOutputOnly {
+			setup := m.registrationContext()
+			if err := m.boundedSetup(func() error { return m.config.PacketAccessReady(setup) }); err != nil {
+				return fmt.Errorf("prepare packet production after destination access: %w", err)
+			}
 		}
 	} else {
 		if err := m.startEventStreaming(); err != nil {

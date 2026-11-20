@@ -129,8 +129,9 @@ type Config struct {
 	PatternAlgorithm     gpuaccel.PatternAlgorithm // CPU SIP matcher algorithm; independent of accelerator enablement.
 	// Filter capabilities advertised to processor
 	SupportedFilterTypes []string // Filter types this hunter supports (overrides VoIPMode defaults)
-	// HTTPPacketProcessorFactory installs the concrete raw HTTP selector before
-	// cached policy validation. The hunter owns its lifetime, including no-start Close.
+	// HTTPPacketProcessorFactory declares the typed raw HTTP selector. A blocked
+	// destination defers construction until authenticated activation; the hunter
+	// owns its lifetime, including no-start Close.
 	HTTPPacketProcessorFactory func(context.Context, *Hunter) (*httpcapture.HTTPPacketProcessor, error)
 	HTTPEvents                 *HTTPEventConfig
 	DNSEvents                  *DNSEventConfig
@@ -154,6 +155,7 @@ type Config struct {
 	EventDeliveryProfile       string
 	EventDestination           eventdest.Binding
 	EventDestinationAccess     destinationaccess.Intent
+	PacketDestinationAccess    destinationaccess.Intent
 	EventSpoolDir              string
 	EventSpoolMaxBytes         uint64
 	EventSpoolMaxAge           time.Duration
@@ -171,6 +173,12 @@ type Hunter struct {
 	mediaRules               *hunterMediaRules
 	packetReplay             atomic.Uint64
 	packetSpool              *packetspool.Spool
+	packetDestinationAccess  *hunterPacketDestinationAccess
+	packetProductionMu       sync.Mutex
+	packetProductionPrepared atomic.Bool
+	packetProductionReady    chan struct{}
+	packetStartupFilterTypes []string
+	packetStartupClock       *observationclock.Clock
 	packetDelivery           *packetforwarding.DeliveryCounters
 	packetReceiptVerifier    *packetreceipt.Verifier
 	packetProducer           *forwarding.Manager
@@ -199,6 +207,7 @@ type Hunter struct {
 	packetProcessor      forwarding.PacketProcessor // Optional custom processor for VoIP buffering, etc.
 	captureProtocols     captureProtocolPassState
 	ownedHTTPProcessor   *httpcapture.HTTPPacketProcessor
+	ownedHTTPCancel      context.CancelFunc
 	httpEventSelector    *httpEventSelector
 	dnsEventSelector     *dnsEventSelector
 	tlsEventSelector     *tlsEventSelector
@@ -406,7 +415,9 @@ func New(config Config) (_ *Hunter, result error) {
 		admissionInstaller = config.MediaAdmission.Installer()
 	}
 	forwardingPayloadPool := payloadbudget.New(config.ForwardingPayloadBytes)
+	var h *Hunter
 	captureManager := huntercapture.New(huntercapture.Config{
+		AdmissionAllowed:      func() bool { return h == nil || h.packetDestinationProductionAllowed() },
 		HunterID:              config.HunterID,
 		OfflineFiles:          config.OfflineFiles,
 		OfflinePace:           config.OfflinePace,
@@ -437,7 +448,7 @@ func New(config Config) (_ *Hunter, result error) {
 		batchQueueSize = 1000
 	}
 
-	h := &Hunter{
+	h = &Hunter{
 		packetSpool:           recoverySpool,
 		forwardingPayloadPool: forwardingPayloadPool,
 		requestedFilterTypes:  requestedFilterTypes,
@@ -472,22 +483,8 @@ func New(config Config) (_ *Hunter, result error) {
 	}
 	h.filterManager = filtering.New(config.HunterID, policyCapture, h)
 	if config.HTTPPacketProcessorFactory != nil && recoverySpool == nil {
-		processor, err := config.HTTPPacketProcessorFactory(ctx, h)
-		if err != nil {
-			if processor != nil {
-				processor.Close()
-			}
-			return nil, fmt.Errorf("initialize HTTP packet processor: %w", err)
-		}
-		if processor == nil {
-			return nil, errors.New("HTTP packet processor factory returned nil")
-		}
-		h.ownedHTTPProcessor, h.packetProcessor = processor, processor
-		defer func() {
-			if !constructed {
-				h.closeOwnedHTTPProcessor()
-			}
-		}()
+		// Declare the typed HTTP factory's contract without constructing analysis.
+		// A blocked raw destination must authenticate before native allocation.
 		if err := h.filterManager.SetHTTPSelectionEnabled(true); err != nil {
 			return nil, err
 		}
@@ -515,7 +512,7 @@ func New(config Config) (_ *Hunter, result error) {
 	if err := h.filterManager.SetSupportedFilterTypes(config.SupportedFilterTypes); err != nil {
 		return nil, fmt.Errorf("configure hunter filter capabilities: %w", err)
 	}
-	if h.hasConcreteHTTPSelection() {
+	if h.hasConcreteHTTPSelection() || config.HTTPPacketProcessorFactory != nil {
 		h.filterManager.SetFilterValidator(validateHTTPSelectionFilters)
 	} else if h.mediaRules != nil && h.config.VoIPMode {
 		h.filterManager.SetFilterValidator(validateProcessorMediaFilters)
@@ -528,6 +525,26 @@ func New(config Config) (_ *Hunter, result error) {
 	if err := h.configureReliablePackets(); err != nil {
 		return nil, errors.Join(err, h.filterManager.CloseSharedPolicy())
 	}
+	defer func() {
+		if !constructed && h.packetSpool != nil && h.packetSpool != recoverySpool {
+			result = errors.Join(result, h.packetSpool.Close())
+		}
+	}()
+	if h.packetSpool != nil {
+		if err := h.initializePacketDestinationAccess(h.packetSpool); err != nil {
+			return nil, errors.Join(err, h.filterManager.CloseSharedPolicy())
+		}
+	}
+	if recoverySpool == nil && h.packetDestinationProductionAllowed() {
+		if err := h.initializeOwnedHTTPProcessor(ctx); err != nil {
+			return nil, errors.Join(err, h.filterManager.CloseSharedPolicy())
+		}
+	}
+	defer func() {
+		if !constructed {
+			h.closeOwnedHTTPProcessor()
+		}
+	}()
 	h.statsCollector.SetRawPacketProvider(h.rawPacketStatus)
 	h.statsCollector.SetEventLossProvider(h.eventLossStatus)
 	h.filterManager.SetPolicyChangeCoordinator(h)
@@ -570,6 +587,8 @@ func (h *Hunter) Start(ctx context.Context) (runErr error) {
 	}()
 	recoveringPackets := h.packetSpool != nil && h.packetSpool.Status().RetirementRequested
 	h.ctx, h.cancel = context.WithCancel(ctx)
+	blockedPackets := h.packetSpool != nil && !h.packetDestinationProductionAllowed()
+	h.packetProductionReady = make(chan struct{})
 	// Producer cancellation must not destroy the current registration's final
 	// diagnostic lane. Caller cancellation still stops both lifetimes immediately.
 	controlCtx, controlCancel := context.WithCancel(ctx)
@@ -609,7 +628,7 @@ func (h *Hunter) Start(ctx context.Context) (runErr error) {
 	logger.Info("Capture read timeout configuration", "requested_ms", timeoutDiagnostic.RequestedMS, "effective_configured_ms", timeoutDiagnostic.EffectiveConfiguredMS, "units", timeoutDiagnostic.Units, "scope", timeoutDiagnostic.Scope, "status", timeoutDiagnostic.Status)
 	espDiagnostic := h.CaptureESPDiagnostics()
 	logger.Info("Capture ESP normalization configuration", "enabled", espDiagnostic.Enabled, "mode", espDiagnostic.Mode, "configured_icv_bytes", espDiagnostic.ConfiguredICVBytes, "icv_policy", espDiagnostic.ICVPolicy, "units", espDiagnostic.Units, "scope", espDiagnostic.Scope, "status", espDiagnostic.Status)
-	if !recoveringPackets {
+	if !recoveringPackets && !blockedPackets {
 		if err := h.validateFiniteProcessor(); err != nil {
 			return h.startError(err)
 		}
@@ -657,6 +676,7 @@ func (h *Hunter) Start(ctx context.Context) (runErr error) {
 	if len(h.config.OfflineFiles) > 0 {
 		observationClock = observationclock.NewReplay()
 	}
+	h.packetStartupClock = observationClock
 	appFilter, err := NewApplicationFilterWithObservationClock(gpuConfig, h.detectorLimits, observationClock)
 	if err != nil {
 		if h.config.MediaAdmission != nil || h.config.FilterPolicy.Owner == "li" {
@@ -709,15 +729,26 @@ func (h *Hunter) Start(ctx context.Context) (runErr error) {
 	}()
 
 	var radiusIngress bool
-	if !recoveringPackets {
+	if !recoveringPackets && !blockedPackets {
 		radiusIngress, err = h.finalizeFilterCapabilities()
 		if err != nil {
 			return h.startError(err)
 		}
 	}
 
+	if blockedPackets {
+		// Dormant registration advertises its configured catalog. Construction
+		// must confirm it exactly before policy or production can activate.
+		radiusIngress = !h.config.VoIPMode && !h.hasCaptureProtocolPassFactory() && h.config.HTTPPacketProcessorFactory == nil
+		h.config.SupportedFilterTypes = concreteCaptureFilterCatalog(h.requestedFilterTypes, h.config.VoIPMode, radiusIngress, h.applicationFilter != nil, h.config.HTTPPacketProcessorFactory != nil)
+		if err := h.filterManager.SetSupportedFilterTypes(h.config.SupportedFilterTypes); err != nil {
+			return h.startError(fmt.Errorf("configure dormant raw capture capabilities: %w", err))
+		}
+	}
+	h.packetStartupFilterTypes = append([]string(nil), h.config.SupportedFilterTypes...)
+
 	// Initialize DNS processor if tunneling detection is enabled
-	if !recoveringPackets && h.config.EventAnalysis.EffectiveDNS().DetectTunneling {
+	if !recoveringPackets && !blockedPackets && h.config.EventAnalysis.EffectiveDNS().DetectTunneling {
 		h.dnsProcessor = NewDNSProcessorWithObservationClock(true, observationClock)
 		logger.Info("DNS tunneling detection enabled at hunter edge")
 	}
@@ -773,10 +804,14 @@ func (h *Hunter) Start(ctx context.Context) (runErr error) {
 		}
 	}()
 
-	captureStarted := !recoveringPackets && !h.captureManager.IsOffline() && h.filterManager.SharedStartupReady()
-	if !recoveringPackets {
+	captureStarted := !recoveringPackets && !blockedPackets && !h.captureManager.IsOffline() && h.filterManager.SharedStartupReady()
+	if !recoveringPackets && !blockedPackets {
 		if err := h.startReliablePacketProducer(); err != nil {
 			return h.startError(fmt.Errorf("start reliable raw producer: %w", err))
+		}
+		if h.packetSpool != nil {
+			h.packetProductionPrepared.Store(true)
+			close(h.packetProductionReady)
 		}
 	}
 	if captureStarted {
@@ -813,17 +848,19 @@ func (h *Hunter) Start(ctx context.Context) (runErr error) {
 			CaptureAuthorityAllowed: func(now time.Time) bool {
 				return h.filterManager.CaptureAuthorityStatus(now).Allowed
 			},
-			OnTerminalError:    h.failTerminal,
-			APIKey:             h.config.APIKey,
-			OpenPacketStream:   h.reliablePacketStreamFactory(),
-			OpenMediaRules:     h.openMediaRules,
-			InventoryEnabled:   h.config.EventAnalysis.Inventory.Enabled,
-			DNSNoticesEnabled:  h.config.EventAnalysis.EffectiveDNS().DetectTunneling,
-			SSHEnabled:         h.config.EventAnalysis.EffectiveSSH().Enabled,
-			RequiredEventKinds: protoadapter.RequiredDNSNoticeKinds(nil, h.config.EventAnalysis.EffectiveDNS().DetectTunneling),
-			ProcessorAddr:      "", // Processors is the normalized source of truth.
-			Processors:         append([]failover.Endpoint(nil), h.config.Processors...),
-			Failover:           h.config.Failover,
+			OnTerminalError:     h.failTerminal,
+			APIKey:              h.config.APIKey,
+			OpenPacketStream:    h.reliablePacketStreamFactory(),
+			PreparePacketAccess: h.packetAccessFactory(),
+			PacketAccessReady:   h.packetAccessPreparation(),
+			OpenMediaRules:      h.openMediaRules,
+			InventoryEnabled:    h.config.EventAnalysis.Inventory.Enabled,
+			DNSNoticesEnabled:   h.config.EventAnalysis.EffectiveDNS().DetectTunneling,
+			SSHEnabled:          h.config.EventAnalysis.EffectiveSSH().Enabled,
+			RequiredEventKinds:  protoadapter.RequiredDNSNoticeKinds(nil, h.config.EventAnalysis.EffectiveDNS().DetectTunneling),
+			ProcessorAddr:       "", // Processors is the normalized source of truth.
+			Processors:          append([]failover.Endpoint(nil), h.config.Processors...),
+			Failover:            h.config.Failover,
 			OnEndpoint: func(ctx context.Context, endpoint failover.Endpoint) error {
 				if recoveringPackets {
 					return nil
@@ -843,7 +880,7 @@ func (h *Hunter) Start(ctx context.Context) (runErr error) {
 			VoIPMode:              h.config.VoIPMode,
 			SupportedFilterTypes:  h.config.SupportedFilterTypes,
 			RADIUSIngress:         radiusIngress,
-			HTTPSelection:         h.hasConcreteHTTPSelection(),
+			HTTPSelection:         h.hasConcreteHTTPSelection() || blockedPackets && h.config.HTTPPacketProcessorFactory != nil,
 			TLSEnabled:            h.config.TLSEnabled,
 			TLSCertFile:           h.config.TLSCertFile,
 			TLSKeyFile:            h.config.TLSKeyFile,
@@ -898,6 +935,25 @@ func (h *Hunter) Start(ctx context.Context) (runErr error) {
 			return fmt.Errorf("publish recovered packet output status: %w", err)
 		}
 		return nil
+	}
+
+	if blockedPackets && !recoveringPackets {
+		select {
+		case <-h.ctx.Done():
+			if h.captureManager.IsOffline() {
+				return h.ctx.Err()
+			}
+			return nil
+		case <-h.packetProductionReady:
+		}
+		if !h.captureManager.IsOffline() {
+			if _, err := h.connectionManager.WaitAcceptedMode(h.ctx); err != nil {
+				if onlyCancellation(err) {
+					return nil
+				}
+				return h.startError(fmt.Errorf("wait for authenticated raw capture setup: %w", err))
+			}
+		}
 	}
 
 	if !captureStarted {

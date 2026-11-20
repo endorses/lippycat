@@ -23,12 +23,15 @@ import (
 	sharedfilter "github.com/endorses/lippycat/internal/pkg/filtering"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/observationscope"
+	"github.com/endorses/lippycat/internal/pkg/packetspool"
 	"github.com/endorses/lippycat/internal/pkg/payloadbudget"
 	"github.com/google/gopacket/layers"
 )
 
 // Manager handles packet capture lifecycle
 type Manager struct {
+	admissionAllowed      func() bool
+	activeCancel          atomic.Pointer[captureCancellation]
 	lifecycleMu           sync.Mutex
 	resultMu              sync.Mutex
 	activeGeneration      *captureGeneration
@@ -70,8 +73,30 @@ type Manager struct {
 	mainCtx       context.Context // Main hunter context (for buffer lifetime)
 }
 
+type captureCancellation struct{ cancel context.CancelFunc }
+
+// RequestStop cancels input without joining or acquiring lifecycle locks. It is
+// safe at an access-publication boundary that already holds the spool lock.
+func (m *Manager) RequestStop() {
+	if active := m.activeCancel.Load(); active != nil {
+		active.cancel()
+	}
+}
+
+func (m *Manager) publishCaptureCancellation() error {
+	m.activeCancel.Store(&captureCancellation{cancel: m.captureCancel})
+	if m.admissionAllowed != nil && !m.admissionAllowed() {
+		m.captureCancel()
+		return packetspool.ErrDestinationBlocked
+	}
+	return nil
+}
+
 // Config contains capture manager configuration
 type Config struct {
+	// AdmissionAllowed is checked before every source activation. It must not
+	// acquire capture lifecycle locks. Nil preserves ordinary capture behavior.
+	AdmissionAllowed func() bool
 	// OnOriginalRecord counts backend records before transformations or queue
 	// admission. It must be thread-safe and nonblocking.
 	OnOriginalRecord func()
@@ -116,6 +141,7 @@ func New(config Config, mainCtx context.Context) *Manager {
 		config.CapturePayloadBytes = capture.DefaultInputPayloadBytes
 	}
 	m := &Manager{
+		admissionAllowed:      config.AdmissionAllowed,
 		captureOptions:        (capture.CaptureOptions{OfflineReaderLimits: config.OfflineReaderLimits, OfflinePace: config.OfflinePace, OnOriginalRecord: config.OnOriginalRecord, SourceNodeID: config.HunterID, Snaplen: config.Snaplen, Promiscuous: config.Promiscuous, ReadTimeoutMS: config.ReadTimeoutMS, ESPConfig: config.ESPConfig, ReassembleIPFragments: config.ReassembleIPFragments, IPv4Defrag: config.IPv4Defrag, IPv6Defrag: config.IPv6Defrag, FilterInstaller: config.FilterInstaller}).Clone(),
 		captureInterfaces:     config.CaptureInterfaces,
 		onTerminalError:       config.OnTerminalError,
@@ -329,6 +355,9 @@ func (m *Manager) prepareBuffer() error {
 }
 
 func (m *Manager) start(dynamicFilters []*management.Filter) error {
+	if m.admissionAllowed != nil && !m.admissionAllowed() {
+		return packetspool.ErrDestinationBlocked
+	}
 	if len(m.offlineFiles) == 0 && m.captureDone != nil {
 		select {
 		case <-m.captureDone:
@@ -361,6 +390,9 @@ func (m *Manager) start(dynamicFilters []*management.Filter) error {
 
 	// Create capture context
 	m.captureCtx, m.captureCancel = context.WithCancel(m.mainCtx)
+	if err := m.publishCaptureCancellation(); err != nil {
+		return err
+	}
 
 	// Create packet buffer ONLY on first start
 	// Don't recreate on restart - forwardPackets() is already reading from it
@@ -1083,6 +1115,9 @@ func (m *Manager) validateOfflineConfig() error {
 // startOffline launches one source owner. It never implicitly rewinds a pass.
 // Requires lifecycleMu, like the live start path.
 func (m *Manager) startOffline(filters []*management.Filter) error {
+	if m.admissionAllowed != nil && !m.admissionAllowed() {
+		return packetspool.ErrDestinationBlocked
+	}
 	if m.captureDone != nil && !m.offlineNextPrepared {
 		return errors.New("finite offline capture cannot be started again")
 	}
@@ -1100,6 +1135,9 @@ func (m *Manager) startOffline(filters []*management.Filter) error {
 	m.offlineNextPrepared = false
 	m.offlineExpression = filter
 	m.captureCtx, m.captureCancel = context.WithCancel(m.mainCtx)
+	if err := m.publishCaptureCancellation(); err != nil {
+		return err
+	}
 	generation := &captureGeneration{ctx: m.captureCtx, done: make(chan struct{})}
 	m.resultMu.Lock()
 	generation.callback = m.onTerminalError

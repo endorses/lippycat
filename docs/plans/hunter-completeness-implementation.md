@@ -13224,3 +13224,72 @@ Checklist accounting is now 278 checked and 108 open. The broad phase-8 tasks
 remain open; the
 [HC-26 raw ownership ledger](../research/hunter-completeness-coverage.md#hc-26-raw-owner)
 records this bounded increment.
+
+
+### Hunter raw destination startup and production integration
+
+- [x] Recover a raw destination owner before native construction; preserve explicit startup intent and bind initial, finite-replacement and sealed-retry access callbacks to fresh proof and complete retained identity.
+- [x] Defer blocked native and typed HTTP construction, activate them through bounded local setup after fresh enable, and verify the concrete capability catalog before producer or capture activation.
+- [x] Gate source activation, restart, endpoint refresh, native observation and unassigned raw retention; cancel input without lifecycle-lock reentry when a same-owner signed denial closes production.
+- [x] Qualify direct mTLS blocked startup, explicit enable versus omission/block, native capability mismatch, setup cancellation, synthetic signed denial and custody-preserving shutdown with deterministic regressions.
+
+`Config.PacketDestinationAccess` distinguishes explicit intent from the omitted
+default. Explicit block publishes before native allocation; explicit enable
+captures one blocked startup state and full identity. The runtime now supplies
+the connection access hooks and calls the nonce-bound RPC on initial readiness,
+finite transport replacement and sealed retirement retry. Accepted proof can
+clear only that captured target. A later block, identity rotation, default or
+endpoint change cannot create another enable target. Unsupported peers preserve
+ordinary delivery compatibility only when the attempt is not enabling the saved
+block; bare statuses never supply authenticated rejection proof.
+
+Blocked native pass configuration stores only its factory. The separate typed
+HTTP constructor is deferred too. Following fresh enable, local bounded setup
+constructs analysis, installs its matcher, validates finite EOF and confirms the
+concrete catalog before installing a producer. Dormant registration derives its
+configured selector catalog without generic RADIUS additions for a declared
+native path. A narrower constructed path is a terminal configuration error, not
+permission to renew registration or silently change selectors. Successful
+deferred owners belong to the run; setup cancellation cannot publish a new
+producer or readiness after capability validation. Reconnect reuses the owner.
+
+Raw block publication checks complete identity and closes local production in
+one spool critical section. It cancels input atomically without taking capture
+lifecycle locks; the connection first cancels the exact payload pass. Receiving
+activation checks the same gate, including restart and endpoint exclusion
+refresh. Refused records cannot advance native observation or enter packet
+analysis. The sink refuses unassigned blocked work without allocating a raw
+sequence, inventing exact loss or marking an ordinary refusal as a storage fault.
+Failed access publication stops the run while preserving the local latch; stale
+callbacks cannot cancel or fault a successor. Status observes blocked input as
+inactive without changing retained capture identity or mutating health.
+
+Direct actual processor mTLS tests verify dormant startup before receiver
+availability, a single native activation after fresh explicit enable, unchanged
+full identity and no activation for omitted or explicit-blocked intent. They
+also verify disconnected expiry and typed HTTP constructor deferral. A concrete
+native catalog mismatch fails without a producer or source. A separate synthetic
+mTLS peer signs a nonce-bound denial to verify source cancellation/join, live
+control retry, refused native work and exact custody after store reopen. This
+fixture does not claim that the actual processor has a denial permission source.
+
+Public raw command presence resolution and operator/manual documentation remain
+open, as does full hunter–relay–authority lifecycle qualification. The receiver
+still issues grants only; signed-denial issuance needs an independently
+authenticated origin permission or revocation source. Administrative purge,
+physical event capture-epoch wire projection and the broad phase-8 tasks remain
+open. No raw re-enable flag is exposed in this increment.
+
+Final-source `make test` passes all-tag integration and dedicated LI suites.
+Supported non-CUDA `make build-matrix verify-no-li` passes compilation, vet and
+LI exclusion. All hunter packages, packetspool and hunt pass `all,li` races
+(hunter 38.274s, connection 3.682s, hunt 5.891s). Focused direct/synthetic mTLS
+races pass three repetitions (2.530s), and deterministic setup-cancellation,
+HTTP lifetime, source admission and storage publication regressions pass.
+Separate scoped review finds no remaining actionable issue. No schema,
+signing-input, dependency or manual content changes are introduced. CUDA and
+privileged live capture remain not-run.
+
+The [runtime coverage ledger](../research/hunter-completeness-coverage.md#hc-26-raw-startup)
+records exact source and test evidence. Checklist accounting is now 282 checked
+and 108 open.

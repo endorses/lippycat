@@ -73,22 +73,22 @@ func NewCaptureProcessorWithConfig(scope CaptureScope, config CorrelatorConfig, 
 	return p, nil
 }
 
-func (p *CaptureProcessor) Process(packet gopacket.Packet, linkType layers.LinkType, sourceID string, matcher ObservationMatcher) *Observation {
-	return p.processDomain(clockdomain.Live, packet, linkType, sourceID, matcher, false, true)
+func (p *CaptureProcessor) Process(packet gopacket.Packet, linkType layers.LinkType, sourceID string, matcher ObservationMatcher, namespace ...AssociationNamespace) *Observation {
+	return p.processDomain(clockdomain.Live, packet, linkType, sourceID, matcher, false, true, namespace...)
 }
 
 // ProcessDomain accepts an explicitly known packet timestamp, including Go-zero.
 // Source progress may be supplied separately with AdvanceDomain before selection.
-func (p *CaptureProcessor) ProcessDomain(domain clockdomain.Domain, packet gopacket.Packet, linkType layers.LinkType, sourceID string, matcher ObservationMatcher) *Observation {
-	return p.processDomain(domain, packet, linkType, sourceID, matcher, true, true)
+func (p *CaptureProcessor) ProcessDomain(domain clockdomain.Domain, packet gopacket.Packet, linkType layers.LinkType, sourceID string, matcher ObservationMatcher, namespace ...AssociationNamespace) *Observation {
+	return p.processDomain(domain, packet, linkType, sourceID, matcher, true, true, namespace...)
 }
 
 // ProcessUnclockedDomain preserves direct selection but prevents an untimed
 // packet from seeding or inheriting transaction authority.
-func (p *CaptureProcessor) ProcessUnclockedDomain(domain clockdomain.Domain, packet gopacket.Packet, linkType layers.LinkType, sourceID string, matcher ObservationMatcher) *Observation {
-	return p.processDomain(domain, packet, linkType, sourceID, matcher, true, false)
+func (p *CaptureProcessor) ProcessUnclockedDomain(domain clockdomain.Domain, packet gopacket.Packet, linkType layers.LinkType, sourceID string, matcher ObservationMatcher, namespace ...AssociationNamespace) *Observation {
+	return p.processDomain(domain, packet, linkType, sourceID, matcher, true, false, namespace...)
 }
-func (p *CaptureProcessor) processDomain(domain clockdomain.Domain, packet gopacket.Packet, linkType layers.LinkType, sourceID string, matcher ObservationMatcher, explicit, known bool) *Observation {
+func (p *CaptureProcessor) processDomain(domain clockdomain.Domain, packet gopacket.Packet, linkType layers.LinkType, sourceID string, matcher ObservationMatcher, explicit, known bool, namespace ...AssociationNamespace) *Observation {
 	if p == nil || packet == nil || !domain.Valid() {
 		return nil
 	}
@@ -133,6 +133,11 @@ func (p *CaptureProcessor) processDomain(domain clockdomain.Domain, packet gopac
 		sourceID = "unknown"
 	}
 	observation.Scope.SourceID = sourceID
+	if len(namespace) == 1 {
+		observation.associationNamespace = namespace[0]
+	} else if len(namespace) > 1 {
+		observation.associationNamespace = AssociationNamespace{explicit: true}
+	}
 	if matcher != nil {
 		_, _, observation.Direct = matcher.MatchRADIUSObservation(observation)
 	}
@@ -399,17 +404,17 @@ func (p *CaptureProcessor) AdvanceReplayOwner(owner *ReplayOwner, at time.Time) 
 // ProcessReplayOwner analyzes a known-time file record without learning task or
 // filter evidence. Retention advances only through AdvanceReplayOwner. The
 // file's observation identity survives native-domain reset.
-func (p *CaptureProcessor) ProcessReplayOwner(owner *ReplayOwner, packet gopacket.Packet, linkType layers.LinkType, sourceID string) (*Observation, error) {
-	return p.processReplayOwner(owner, packet, linkType, sourceID, true)
+func (p *CaptureProcessor) ProcessReplayOwner(owner *ReplayOwner, packet gopacket.Packet, linkType layers.LinkType, sourceID string, namespace ...AssociationNamespace) (*Observation, error) {
+	return p.processReplayOwner(owner, packet, linkType, sourceID, true, namespace...)
 }
 
 // ProcessUnclockedReplayOwner prevents an untimed record from seeding or
 // inheriting a request, while retaining truthful raw observational analysis.
-func (p *CaptureProcessor) ProcessUnclockedReplayOwner(owner *ReplayOwner, packet gopacket.Packet, linkType layers.LinkType, sourceID string) (*Observation, error) {
-	return p.processReplayOwner(owner, packet, linkType, sourceID, false)
+func (p *CaptureProcessor) ProcessUnclockedReplayOwner(owner *ReplayOwner, packet gopacket.Packet, linkType layers.LinkType, sourceID string, namespace ...AssociationNamespace) (*Observation, error) {
+	return p.processReplayOwner(owner, packet, linkType, sourceID, false, namespace...)
 }
 
-func (p *CaptureProcessor) processReplayOwner(owner *ReplayOwner, packet gopacket.Packet, linkType layers.LinkType, sourceID string, known bool) (*Observation, error) {
+func (p *CaptureProcessor) processReplayOwner(owner *ReplayOwner, packet gopacket.Packet, linkType layers.LinkType, sourceID string, known bool, namespace ...AssociationNamespace) (*Observation, error) {
 	if p == nil || owner == nil || packet == nil {
 		return nil, errors.New("RADIUS replay owner and packet are required")
 	}
@@ -431,6 +436,11 @@ func (p *CaptureProcessor) processReplayOwner(owner *ReplayOwner, packet gopacke
 		return nil, nil
 	}
 	observation.Scope.SourceID = sourceID
+	if len(namespace) == 1 {
+		observation.associationNamespace = namespace[0]
+	} else if len(namespace) > 1 {
+		observation.associationNamespace = AssociationNamespace{explicit: true}
+	}
 	return p.correlator.processReplayOwner(owner, observation, packet.Metadata().Timestamp, known, false)
 }
 

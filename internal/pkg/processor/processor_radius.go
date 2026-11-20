@@ -12,9 +12,12 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/api/gen/data"
+	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/clockdomain"
 	"github.com/endorses/lippycat/internal/pkg/logger"
+	"github.com/endorses/lippycat/internal/pkg/observationscope"
 	"github.com/endorses/lippycat/internal/pkg/offline"
+	"github.com/endorses/lippycat/internal/pkg/packetview"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
 	"github.com/endorses/lippycat/internal/pkg/processor/source"
@@ -96,6 +99,7 @@ func (p *Processor) normalizeRADIUSLegacyLocked(sourceID string, packets []*data
 // radiusFileInput borrows one validated effective view for this synchronous
 // batch. Association state remains inside the existing bounded correlator.
 type radiusFileInput struct {
+	namespace  radius.AssociationNamespace
 	packet     gopacket.Packet
 	provenance packetwire.OfflineProvenance
 	sourceKey  string
@@ -141,7 +145,27 @@ func (p *Processor) normalizeRADIUSBatch(batch *source.PacketBatch, packets []*d
 		// it with the transport epoch. Encoding preserves the exact private key in
 		// the existing UTF-8 scope field and existing charged correlation storage.
 		isolated := !batch.MediaSourceTrusted || scope.NodeID() == "" || scope.ProducerSessionID() == "" || scope.CaptureEpoch() == ""
-		files[i] = radiusFileInput{packet: decoded, provenance: value, sourceKey: base64.RawURLEncoding.EncodeToString([]byte(scope.LocalKey())), isolated: isolated}
+		// Original+recipe validation above establishes the exact effective view.
+		// Reconstruct the physical checked path before any owner clock advances;
+		// representative analysis bytes never assert an original complete path.
+		prefix := observationscope.Scope{}
+		if value.Representation == packetwire.OfflineOriginal {
+			recipe := packetview.Recipe{Version: packetview.Version}
+			if packet.PacketViewRecipe != nil {
+				recipe, err = packetwire.RecipeFromProto(packet.PacketViewRecipe)
+				if err != nil {
+					return err
+				}
+			}
+			if checked, known := capture.OriginalDataEncapsulation(packet.Data, layers.LinkType(packet.LinkType), recipe); known {
+				prefix = checked
+			}
+		}
+		if envelope.Source.NativeEncapsulationScope.Available() && envelope.Source.NativeEncapsulationScope != prefix {
+			return errors.New("file RADIUS checked path differs from original")
+		}
+		namespace := radius.NewAssociationNamespace(scope, prefix)
+		files[i] = radiusFileInput{namespace: namespace, packet: decoded, provenance: value, sourceKey: base64.RawURLEncoding.EncodeToString([]byte(scope.LocalKey())), isolated: isolated}
 	}
 	// Reserve a fallback owner only after every record validated successfully.
 	for i := range files {
@@ -206,9 +230,9 @@ func (p *Processor) normalizeRADIUSBatch(batch *source.PacketBatch, packets []*d
 		var observation *radius.Observation
 		var err error
 		if input.provenance.Packet.Context.TimestampMissing {
-			observation, err = p.radiusCapture.ProcessUnclockedReplayOwner(input.owner, input.packet, input.provenance.Packet.EffectiveLinkType, input.sourceKey)
+			observation, err = p.radiusCapture.ProcessUnclockedReplayOwner(input.owner, input.packet, input.provenance.Packet.EffectiveLinkType, input.sourceKey, input.namespace)
 		} else {
-			observation, err = p.radiusCapture.ProcessReplayOwner(input.owner, input.packet, input.provenance.Packet.EffectiveLinkType, input.sourceKey)
+			observation, err = p.radiusCapture.ProcessReplayOwner(input.owner, input.packet, input.provenance.Packet.EffectiveLinkType, input.sourceKey, input.namespace)
 		}
 		if err != nil {
 			return err

@@ -643,11 +643,11 @@ func (m *Manager) ForwardPackets(wg *sync.WaitGroup) {
 				var radiusObservation *radius.Observation
 				radiusDomain := capture.ExpiryClockDomain(pktInfo)
 				if pktInfo.Provenance != nil && pktInfo.Provenance.Context.TimestampMissing {
-					radiusObservation = m.radiusProcessor.ProcessUnclockedDomain(radiusDomain, pktInfo.Packet, pktInfo.LinkType, pktInfo.Interface, radiusMatcher)
+					radiusObservation = m.radiusProcessor.ProcessUnclockedDomain(radiusDomain, pktInfo.Packet, pktInfo.LinkType, pktInfo.Interface, radiusMatcher, capture.RADIUSAssociationNamespace(pktInfo))
 				} else if radiusDomain == clockdomain.Live && pktInfo.Packet.Metadata().Timestamp.IsZero() && !pktInfo.ObservationTimeKnown {
-					radiusObservation = m.radiusProcessor.Process(pktInfo.Packet, pktInfo.LinkType, pktInfo.Interface, radiusMatcher)
+					radiusObservation = m.radiusProcessor.Process(pktInfo.Packet, pktInfo.LinkType, pktInfo.Interface, radiusMatcher, capture.RADIUSAssociationNamespace(pktInfo))
 				} else {
-					radiusObservation = m.radiusProcessor.ProcessDomain(radiusDomain, pktInfo.Packet, pktInfo.LinkType, pktInfo.Interface, radiusMatcher)
+					radiusObservation = m.radiusProcessor.ProcessDomain(radiusDomain, pktInfo.Packet, pktInfo.LinkType, pktInfo.Interface, radiusMatcher, capture.RADIUSAssociationNamespace(pktInfo))
 				}
 				if m.config.RADIUSOnly && radiusObservation == nil {
 					return

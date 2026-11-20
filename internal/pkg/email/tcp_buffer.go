@@ -18,9 +18,13 @@ import (
 // MailSessionKey contains immutable local source facts and a canonical TCP tuple.
 // It is not a display identifier or authorization/correlation-sharing policy.
 type MailSessionKey struct {
-	Scope            observationscope.Scope
-	Flow             string
-	PolicyGeneration uint64
+	Scope                     observationscope.Scope
+	CheckedEncapsulationScope observationscope.Scope `json:"-" yaml:"-"`
+	Flow                      string
+	PolicyGeneration          uint64
+	// namespace is the immutable encoded native key shared by assembler and
+	// generation owners. Low-level store-only keys need no encoded namespace.
+	namespace string
 }
 
 type MailBufferSession struct {
@@ -204,7 +208,7 @@ func (s *MailBufferStore) ownsLocked(session *MailBufferSession) bool {
 	return session != nil && session.store == s && session.registered
 }
 func mailKeyBytes(key MailSessionKey) uint64 {
-	return uint64(len(key.Flow)) + uint64(key.Scope.RetainedTextBytes())
+	return uint64(len(key.Flow)+len(key.namespace)) + uint64(key.Scope.RetainedTextBytes()+key.CheckedEncapsulationScope.RetainedTextBytes())
 }
 
 // mailSessionBytes covers the fixed descriptor and its retained immutable key

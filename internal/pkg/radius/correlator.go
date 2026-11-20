@@ -27,6 +27,7 @@ type CorrelatorConfig struct {
 }
 
 type transactionKey struct {
+	Namespace          AssociationNamespace
 	Domain             clockdomain.Domain
 	Owner              *ReplayOwner
 	Scope              CaptureScope
@@ -332,7 +333,7 @@ func evidenceBytes(refs []AttributionReference) int64 {
 }
 func validAssociationScope(o *Observation) bool {
 	s := o.Scope
-	return s.OriginNodeID != "" && s.SourceID != "" && s.OperatorScope != "" && s.ProfileRevision != "" && s.Epoch != [16]byte{} && o.Capture.ID.Epoch == s.Epoch && o.Capture.ID.Sequence != 0 && o.Endpoints.Client.IsValid() && o.Endpoints.Server.IsValid() && (o.Endpoints.IPFamily == 4 || o.Endpoints.IPFamily == 6)
+	return (!o.associationNamespace.explicit || o.associationNamespace.known) && s.OriginNodeID != "" && s.SourceID != "" && s.OperatorScope != "" && s.ProfileRevision != "" && s.Epoch != [16]byte{} && o.Capture.ID.Epoch == s.Epoch && o.Capture.ID.Sequence != 0 && o.Endpoints.Client.IsValid() && o.Endpoints.Server.IsValid() && (o.Endpoints.IPFamily == 4 || o.Endpoints.IPFamily == 6)
 }
 
 // Process returns an owned observation. Input must be a validated ingress
@@ -408,7 +409,7 @@ func (c *Correlator) processLocked(domain clockdomain.Domain, owner *ReplayOwner
 	if !validAssociationScope(o) {
 		return finish(AssociationMissing)
 	}
-	key := transactionKey{Domain: domain, Owner: owner, Scope: o.Scope, Client: o.Endpoints.Client, Server: o.Endpoints.Server, Family: o.Endpoints.IPFamily, Identifier: m.Identifier}
+	key := transactionKey{Namespace: o.associationNamespace, Domain: domain, Owner: owner, Scope: o.Scope, Client: o.Endpoints.Client, Server: o.Endpoints.Server, Family: o.Endpoints.IPFamily, Identifier: m.Identifier}
 	if !known {
 		if clock.suppressed {
 			if clock.known {
@@ -496,7 +497,7 @@ func (c *Correlator) processLocked(domain clockdomain.Domain, owner *ReplayOwner
 	cost := int64(512+len(m.Raw)) + evidenceBytes(o.Direct)
 	entryCost := int64(0)
 	if state == nil {
-		entryCost = 1024 + scopeBytes(key.Scope)
+		entryCost = 1024 + scopeBytes(key.Scope) + key.Namespace.retainedBytes()
 	}
 	if state != nil && len(state.candidates) >= c.config.MaxPerKey || c.stats.Candidates >= c.config.MaxCandidates || cost > c.config.CandidateBytes-c.stats.CandidateBytes || cost+entryCost > c.config.TotalBytes-c.stats.RetainedBytes {
 		counters.CapacityLosses++
@@ -567,7 +568,7 @@ func (c *Correlator) remove(key transactionKey) {
 }
 func (c *Correlator) suppress(key transactionKey, status AssociationStatus, now time.Time) {
 	c.remove(key)
-	cost := int64(1024) + scopeBytes(key.Scope)
+	cost := int64(1024) + scopeBytes(key.Scope) + key.Namespace.retainedBytes()
 	if c.stats.SuppressionKeys >= c.config.MaxSuppressionKeys || cost > c.config.TotalBytes-c.stats.RetainedBytes {
 		suppressClock := func(clock *correlationClock) {
 			clock.suppressed = true

@@ -161,15 +161,16 @@ type AttributionReference struct {
 // Packet includes captured encapsulation and padding; Message.Raw contains only
 // the validated RADIUS message. Invalid outcomes have no Message, NAS or evidence.
 type Observation struct {
-	Capture     CaptureInfo
-	Scope       CaptureScope
-	Endpoints   Endpoints
-	Packet      []byte
-	Message     *Message
-	NAS         NASIdentity
-	Association Association
-	Direct      []AttributionReference
-	Inherited   []AttributionReference
+	associationNamespace AssociationNamespace
+	Capture              CaptureInfo
+	Scope                CaptureScope
+	Endpoints            Endpoints
+	Packet               []byte
+	Message              *Message
+	NAS                  NASIdentity
+	Association          Association
+	Direct               []AttributionReference
+	Inherited            []AttributionReference
 }
 
 // Clone produces independently owned bytes, attributes, NAS values and evidence.

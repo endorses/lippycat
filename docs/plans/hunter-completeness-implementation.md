@@ -323,6 +323,9 @@ Primary modules: [capture](../../internal/pkg/capture),
 - [x] Isolate detector classifications, cached results and SIP endpoint-pair promotion by explicitly supplied physical file interface index, preserving known-zero facts, display-label independence and aggregate limits.
 - [x] Preserve independently checked VLAN/tunnel paths across direct, native-envelope and original-plus-recipe event ingress, including UID, TCP and association ownership, with truthful unavailable representations and pre-use contradiction checks.
 - [x] Preserve validated physical source and checked path in native DNS packet tunneling evidence through UDP/TCP, hunter/tap callbacks and generic stamped-packet enrichment, retaining one global detector budget and independent selection-policy generations.
+- [x] Isolate native SMTP/POP3/IMAP sessions, framing and failure barriers by separately checked physical VLAN/tunnel path, retaining one aggregate budget and session-owned namespace backing.
+- [x] Isolate native hunter/tap and prepared-file RADIUS association by supplied physical source and independently checked path without relabeling public capture provenance or extending authority.
+- [x] Require source-validated DNS correlation metadata for display RTT; preserve domain counts and average only correlated response samples.
 - [ ] Preserve original and derived packet representations explicitly, including original lengths/time/link type and transformation provenance. Define the decoded view used for matching.
 - [ ] Inject a coherent monotonic live clock and a per-pass capture-time high-water clock for replay. Keep credential validity, authorization, reconnect/pacing and shutdown on their own appropriate clocks.
 - [x] Share an injectable high-water observation clock across detector results, flows, SIP pairs and state helpers; give offline classification and SIP continuation labeling independent per-pass capture-time ownership, inclusive expiry before refresh and no wall-clock cleanup workers.
@@ -13839,3 +13842,79 @@ with all 6,638 current messages translated; the existing gettext/mdBook version
 warning remains nonfatal. Tests use an overlay of the committed event API to
 preserve unrelated local protobuf drafts. No live NIC/CUDA, performance target
 or complete protocol/output/restart matrix qualification is claimed.
+
+## Execution update — Native mail and RADIUS source isolation and proven DNS RTT
+
+Compatibility decision before publication: native RADIUS associations feed
+canonical events, so correcting their source/path namespace requires analysis
+revision `network-observations-v13`. The effective policy fingerprint changes for
+every event profile. Existing pending v12 and older event records remain owned
+by their exact original profile and are preserved/refused under v13; drain them
+with their original binary/profile before rotating a drained store. No wire,
+signing-input or retained-storage format change is introduced. Native mail
+namespace changes affect local framing and selection, and the DNS view change
+affects display aggregation; neither grants additional authority or changes an
+external schema. All existing authorization, expiry and resource limits remain
+in force.
+
+Native mail now keys session, assembler, generation and failed-state ownership
+by immutable physical source facts and a separate checked path, with exact
+original/view consistency and supplied-carrier contradiction refusal. One
+existing aggregate reservation accounts identity text; queued native contexts
+share the session-owned immutable key. Retained originals and policy generations
+preserve their previous selection and expiry ownership.
+
+RADIUS capture ingress and prepared imported-file owners now use a private,
+fixed-size source/path association namespace inside the existing correlator
+limits. Public source labels and capture-origin authority remain unchanged.
+Prepared files reconstruct the path from validated originals and recipes before
+advancing owner clocks. Canonical event projection observes the corrected
+request association, which supplies the reason for revision v13.
+
+DNS display RTT now requires source-marked correlation. Same-ID, same-time or
+response-first display order cannot invent an association; uncorrelated
+responses remain counted while only correlated samples supply the mean. The
+sample counter belongs to the existing domain entry, and the pending/orphan
+maps are removed.
+
+The [native association follow-up](../research/hunter-completeness-coverage.md#hc-20-native-associations)
+records source, regression paths and remaining scope. The broad all-owner
+identity propagation and full source/output/restart matrix remain open.
+
+A bounded read-only mail-row audit leaves both broader mail-limit/integration
+rows open. Native mail and canonical SMTP already expire before reuse, but the
+general live email reader uses periodic native reassembly cleanup without a
+pre-use live idle check. A pending SMTP DATA, POP3 RETR or IMAP literal can be
+refreshed by a continuation after its configured idle deadline but before the
+next cleanup tick. The next correction belongs to the shared live reassembly
+owner; no change or complete qualification of that path is claimed here.
+
+Final affected LI race suites pass capture (25.264s), email (1.416s), RADIUS,
+hunter forwarding (7.857s), local source (3.280s), processor (174.560s), event
+analysis, event configuration, event spool, TUI (104.196s), components, hunter
+(39.712s) and tap (14.157s). Focused native mail, RADIUS ingress/prepared replay
+and display regressions also pass ordinary races. The final ordinary email race
+passes (1.410s), including the file-interface availability correction; focused
+final mail and RADIUS availability races pass three repetitions. Exact
+original-plus-recipe RADIUS paths pass with or without a redundant stamp;
+representative inputs without checked paths remain direct-only. No unsourced
+performance gate is added.
+
+The final `make build-matrix verify-no-li` passes supported non-CUDA builds, vet
+and LI implementation exclusion. Manual checks and every English, German and
+Catalan edition build pass with all 6,641 current messages translated. The
+existing gettext/mdBook version warning remains nonfatal. Qualification uses
+committed event API overlays to preserve unrelated local protobuf drafts.
+
+File-interface availability is preserved through the native key helpers as well:
+scalar zero for classic PCAP or missing file context remains unavailable, while
+a typed known interface zero or explicit PCAPNG context remains known. A supplied
+nonzero scalar can fill missing identity. Mail retains its existing authoritative
+typed-scope precedence; RADIUS refuses conflicting known scalar/context claims.
+Regressions reproduce the former unknown/known-zero alias and cover classic,
+PCAPNG zero/nonzero and fallback consistency cases under the race detector.
+
+Final serialized `make test` passes all-tag package tests, integration (124.367s)
+and dedicated LI suites on the corrected snapshot. No source or test edits
+occurred during final qualification. The three bounded source/correlation tasks
+are checked off; broader mail expiry and all-owner propagation remain open.

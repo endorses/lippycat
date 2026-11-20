@@ -389,6 +389,8 @@ sudo lc tap tls --no-filter-policy allow -i eth0 --sni "*.example.com" --insecur
 
 Native plaintext SMTP, POP3 and IMAP packet capture shares one bounded mail store and worker budget. The default protocol is `all`; plaintext ports default to SMTP `25,587`, IMAP `143` and POP3 `110`. Implicit TLS ports `465`, `993` and `995` are rejected. Successful SMTP STARTTLS, POP3 STLS or IMAP STARTTLS ends plaintext interpretation; ciphertext cannot satisfy content filters.
 
+Native mail reconstruction keeps immutable capture-source facts and the separately checked VLAN/tunnel path in its session, assembler and failed-generation keys. Identical TCP tuples on different paths cannot supply each other’s SMTP DATA bytes, POP3 terminators or IMAP tagged approvals. Same-path traffic retains normal completion and selection. Session and failed-generation identity storage remains charged to the existing shared mail limits.
+
 Local address, sender, recipient, subject and keyword filters use completed message facts. Configured filter groups are conjunctive; patterns within a group are alternatives. IMAP `--mailbox` and `--command` require `imap` or `all`; supported message commands are `FETCH` (including `UID FETCH`) and `APPEND`, not POP3 commands. A selected IMAP message needs an unambiguous supported literal and its captured tagged `OK`; mailbox context requires a captured successful `SELECT` or `EXAMINE`. Incomplete, conflicting or unavailable fields cannot satisfy a positive selector.
 
 Selected output preserves each whole original's bytes, lengths, timestamps and capture order. Configured local positive filters must hold for every message sharing an original. Original-local IP or explicit no-filter permission remains an alternative to completed management field matches; neither bypasses configured local selectors. Completed management field selection needs a captured, still-current selecting alternative for every contributing message. Pending original bytes, ownership and selection proofs stay charged until publication or discard. EOF joins pending work; each replay pass and capture-policy rearm starts fresh native mail state, so another file or lifetime cannot complete an earlier prefix. Replay expiry follows capture-time high-water progress.
@@ -420,6 +422,8 @@ Email settings resolve explicit flags, then exact `LIPPYCAT_TAP_EMAIL_*` environ
 Routine email startup diagnostics summarize content filters without logging sender, recipient, subject, mailbox, command or keyword selector text. Deliberately requested protocol stdout/JSON and structured `smtp.log` metadata retain their documented fields.
 
 ### RADIUS (`tap radius`) {#radius-tap-radius}
+
+Native hunter and tap RADIUS association keeps supplied capture-source facts and the checked VLAN/tunnel path separate from displayed source labels. Identical endpoint tuples and identifiers from different files, capture epochs, interfaces or paths cannot inherit request attribution. Explicit incomplete or contradictory native context permits direct message matching without request/response inheritance. All sources share the existing transaction and byte limits; these local namespaces add no capture-origin authority.
 
 RADIUS mode combines local authentication/accounting capture with processor
 outputs such as PCAP, structured logs, and remote TUI display:

@@ -38,7 +38,7 @@ func TestDNSPresentationDefersProjectionAndPreservesSelection(t *testing.T) {
 
 	response := query
 	response.Timestamp = query.Timestamp.Add(25 * time.Millisecond)
-	response.DNSData = &types.DNSMetadata{QueryName: "example.org", QueryType: "A", TransactionID: 1, IsResponse: true}
+	response.DNSData = &types.DNSMetadata{QueryName: "example.org", QueryType: "A", TransactionID: 1, IsResponse: true, CorrelatedQuery: true, QueryResponseTimeMs: 25}
 	view.UpdateFromPacket(&response)
 	other := query
 	other.DNSData = &types.DNSMetadata{QueryName: "active.org", QueryType: "AAAA", TransactionID: 2}
@@ -51,7 +51,7 @@ func TestDNSPresentationDefersProjectionAndPreservesSelection(t *testing.T) {
 	assert.True(t, view.IsPresentationDirty())
 	assert.Equal(t, int64(0), prepared.ResponseCount)
 	assert.Equal(t, int64(1), prepared.RecordTypes["A"], "hidden ingestion must not mutate a prepared map")
-	assert.Equal(t, int64(25), view.queryMap["example.org"].AvgResponseTimeMs, "correlation must continue while hidden")
+	assert.Equal(t, int64(25), view.queryMap["example.org"].AvgResponseTimeMs, "validated response times must update while hidden")
 
 	view.PreparePresentation()
 	assert.Equal(t, "active.org", view.queries[0].Domain)
@@ -60,7 +60,6 @@ func TestDNSPresentationDefersProjectionAndPreservesSelection(t *testing.T) {
 	assert.Equal(t, int64(2), view.GetSelected().RecordTypes["A"])
 	view.Clear()
 	assert.Zero(t, view.Count())
-	assert.Empty(t, view.pendingQueries)
 	assert.False(t, view.IsPresentationDirty())
 }
 

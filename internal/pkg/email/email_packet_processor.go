@@ -14,6 +14,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/observationscope"
+	"github.com/endorses/lippycat/internal/pkg/offline"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/captureadapter"
 	"github.com/endorses/lippycat/internal/pkg/reassembly"
@@ -128,8 +129,12 @@ func (p *EmailPacketProcessor) PreservesSelectionLifetimes() bool {
 
 func mailPacketKey(info capture.PacketInfo, tcp *layers.TCP) (MailSessionKey, error) {
 	scope := info.ObservationScope
+	stamp := capture.PacketObservationScope(info.Packet)
+	if scope.Available() && stamp.Available() && scope != stamp {
+		return MailSessionKey{}, fmt.Errorf("native mail source differs from packet stamp: %w", observationscope.ErrInvalidScope)
+	}
 	if !scope.Available() {
-		scope = capture.PacketObservationScope(info.Packet)
+		scope = stamp
 	}
 	facts := scope.Facts()
 	// Fill each missing supplied fact independently: a partial producer/epoch
@@ -146,8 +151,16 @@ func mailPacketKey(info capture.PacketInfo, tcp *layers.TCP) (MailSessionKey, er
 			facts.FileArgumentIndexKnown = true
 		}
 		if !facts.FileInterfaceIDKnown {
-			facts.FileInterfaceID = info.SourceInterfaceID
-			facts.FileInterfaceIDKnown = true
+			// The scalar is zero for classic PCAP as well as PCAPNG interface
+			// zero. Only explicit native PCAPNG context establishes known zero.
+			id, known := info.SourceInterfaceID, info.SourceInterfaceID != 0
+			if info.Provenance != nil && info.Provenance.Context.Format == offline.CaptureFormatPCAPNG {
+				if known && id != info.Provenance.Context.InterfaceID {
+					return MailSessionKey{}, fmt.Errorf("native mail file interface differs from record context: %w", observationscope.ErrInvalidScope)
+				}
+				id, known = info.Provenance.Context.InterfaceID, true
+			}
+			facts.FileInterfaceID, facts.FileInterfaceIDKnown = id, known
 		}
 	}
 	// An explicit observation domain groups physical mirror interfaces only.
@@ -161,7 +174,19 @@ func mailPacketKey(info capture.PacketInfo, tcp *layers.TCP) (MailSessionKey, er
 	if err != nil {
 		return MailSessionKey{}, err
 	}
-	return MailSessionKey{Scope: projected, Flow: createSessionID(info.Packet.NetworkLayer().NetworkFlow(), tcp.TransportFlow()), PolicyGeneration: capture.CapturePolicyGeneration(info.Packet)}, nil
+	prefix, err := mailCheckedEncapsulation(info)
+	if err != nil {
+		return MailSessionKey{}, err
+	}
+	key := MailSessionKey{Scope: projected, CheckedEncapsulationScope: prefix, Flow: createSessionID(info.Packet.NetworkLayer().NetworkFlow(), tcp.TransportFlow()), PolicyGeneration: capture.CapturePolicyGeneration(info.Packet)}
+	encoded := []byte("native-mail-source-v2\x00")
+	for _, value := range []string{key.Scope.LocalKey(), key.CheckedEncapsulationScope.LocalKey()} {
+		encoded = binary.BigEndian.AppendUint32(encoded, uint32(len(value)))
+		encoded = append(encoded, value...)
+	}
+	encoded = binary.BigEndian.AppendUint64(encoded, key.PolicyGeneration)
+	key.namespace = string(encoded)
+	return key, nil
 }
 
 type hunterMailContext struct {
@@ -180,6 +205,23 @@ func (c *hunterMailContext) OriginalCaptureTimestamp() (time.Time, bool) {
 
 func (c *hunterMailContext) ReassemblyNamespace() string          { return c.namespace }
 func (c *hunterMailContext) GetCaptureInfo() gopacket.CaptureInfo { return c.captureInfo }
+
+// useSessionKey drops per-packet namespace/source text before a native saved
+// page can retain this context. The live session's existing identity reservation
+// owns the single immutable key shared by its generation and page contexts.
+func (c *hunterMailContext) useSessionKey(session *MailBufferSession) {
+	c.key = session.Key()
+	c.namespace = c.key.namespace
+}
+
+func newHunterMailContext(info capture.PacketInfo, key MailSessionKey, now time.Time, physicalKnown bool) *hunterMailContext {
+	ac := &hunterMailContext{info: info, key: key, now: now, namespace: key.namespace, physicalKnown: physicalKnown, physicalTime: info.Packet.Metadata().Timestamp}
+	ac.captureInfo = info.Packet.Metadata().CaptureInfo
+	// Saved native pages need scalar capture facts, not another reference to
+	// original-record/source stamp backing already owned by the mail store.
+	ac.captureInfo.AncillaryData = nil
+	return ac
+}
 func (p *EmailPacketProcessor) ProcessPacket(info capture.PacketInfo) bool {
 	p.ingress.Lock()
 	defer p.ingress.Unlock()
@@ -240,11 +282,7 @@ func (p *EmailPacketProcessor) ProcessPacket(info capture.PacketInfo) bool {
 	if p.rejectFailedGeneration(key, tcp, packet.NetworkLayer().NetworkFlow(), now, packet.Metadata().Timestamp, physicalKnown) {
 		return false
 	}
-	namespaceBytes := binary.BigEndian.AppendUint64([]byte(key.Scope.LocalKey()), key.PolicyGeneration)
-	ac := &hunterMailContext{info: info, key: key, now: now, namespace: string(namespaceBytes), physicalKnown: physicalKnown, physicalTime: packet.Metadata().Timestamp}
-	if packet.Metadata() != nil {
-		ac.captureInfo = packet.Metadata().CaptureInfo
-	}
+	ac := newHunterMailContext(info, key, now, physicalKnown)
 	// This envelope/context is private to native retention. Use the selected
 	// source clock for assembler aging; immutable forwarding originals keep the
 	// physical packet CaptureInfo and are never rewritten through this sidecar.
@@ -462,6 +500,7 @@ func (f *hunterMailFactory) New(_ gopacket.Flow, _ gopacket.Flow, _ *layers.TCP,
 		p.store.Reject("session_limit", 1)
 		return nil
 	}
+	ac.useSessionKey(session)
 	if !p.store.Buffer(session, ac.info, ac.now) {
 		p.store.End(session)
 		return nil
@@ -638,6 +677,7 @@ func (g *hunterMailGeneration) Accept(tcp *layers.TCP, ci gopacket.CaptureInfo, 
 		g.processor.store.Reject("namespace_collision", 1)
 		return false
 	}
+	ac.useSessionKey(g.session)
 	first := ac == g.first
 	if first {
 		g.first = nil

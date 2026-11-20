@@ -148,6 +148,8 @@ The packet list and detail panel include decoded, credential-redacted RADIUS
 metadata received from hunters and tap nodes; RADIUS does not require a separate
 watch subcommand.
 
+The DNS queries view groups counts by domain. Response-time averages use only responses marked as correlated by source analysis; matching transaction IDs or display timestamps do not establish a pair. Uncorrelated responses still count as responses but do not contribute to the response-time average.
+
 | Key                   | Action                    |
 | --------------------- | ------------------------- |
 | `j` / `k` / `↑` / `↓` | Navigate packets          |

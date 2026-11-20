@@ -153,6 +153,8 @@ RADIUS does not have a separate aggregate view. Its decoded, credential-redacted
 metadata appears in the normal packet list and detail panel in live and file
 sessions.
 
+The DNS queries view groups counts by domain. Response-time averages use only responses marked as correlated by source analysis; matching transaction IDs or display timestamps do not establish a pair. Uncorrelated responses still count as responses but do not contribute to the response-time average.
+
 ## PCAP File Analysis {#pcap-file-analysis}
 
 ### Opening PCAP Files {#opening-pcap-files}

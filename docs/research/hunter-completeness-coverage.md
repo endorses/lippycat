@@ -2135,3 +2135,127 @@ with all 6,638 current messages translated; the existing gettext/mdBook version
 warning remains nonfatal. Tests use an overlay of the committed event API to
 preserve unrelated local protobuf drafts. No live NIC/CUDA, performance target
 or complete protocol/output/restart matrix qualification is claimed.
+
+<a id="hc-20-native-associations"></a>
+
+## HC-10/HC-19/HC-20/HC-21 follow-up — Native association source isolation
+
+Native mail session, assembler, generation and failure-barrier keys now retain
+immutable capture-source facts and a separate independently checked VLAN/tunnel
+path. Original-plus-recipe inputs reconstruct that path and verify the effective
+view; supplied carriers and existing stripped-path stamps must agree. Explicit
+native context with no complete checked path cannot establish framing. Wholly
+unstamped legacy input retains its existing compatibility path. Selection-policy
+generations, observation clocks, original publication and mirror-domain policy
+retain their prior roles.
+
+The existing mail session and aggregate limits account for checked-path text and
+the encoded namespace. Native queued contexts reuse the existing session-owned
+immutable key rather than retaining a fresh namespace allocation per packet.
+Saved capture contexts also release packet ancillary backing while preserving
+scalar capture facts. Failure barriers retire only their exact path and policy
+lifetime. No per-path store, worker budget or cleanup owner is added.
+
+Actual hunter regressions cover SMTP DATA approval, POP3 multiline completion and
+IMAP tagged approval across same versus different checked VNIs. Independent
+simultaneous sessions with identical inner tuples and sequence numbers complete
+separately. Actual tap tests read physical VXLAN originals through native file
+capture for all three protocols over two passes, verify selected PCAP bytes and
+times exactly, and assert custody is fully released. The baseline wrongly selected
+all three cross-VNI exchanges in both hunter and tap; same-path controls passed.
+
+RADIUS native hunter/tap ingress now supplies a private fixed association
+namespace from supplied physical source facts and the independently checked full
+path. File argument, section, interface, epoch and known-zero facts remain
+separate. Contradictory or explicit incomplete native context cannot seed or
+inherit request attribution, while direct matching remains available. Public
+capture-source labels and capture-origin authority retain their prior meaning.
+The existing correlator owns all sources under its transaction, candidate and
+suppression limits, including the fixed namespace charge; no scope strings or
+new per-source registry are retained.
+
+Prepared imported-file RADIUS analysis also reconstructs the checked path from
+validated original bytes and recipe before advancing its existing replay owner.
+Representative bytes do not claim a complete physical path. Replay-owner clocks,
+expiry and trust/authority restrictions remain intact. Actual forwarding and
+local-source baselines reproduced cross-file-argument inheritance; a prepared
+file baseline reproduced cross-VNI request association. Positive same-source/path
+controls pass. Canonical RADIUS projection consumes the corrected association:
+same-path responses preserve the exact request instance while cross-path replies
+remain unassociated.
+
+Canonical RADIUS interpretation therefore advances to analysis revision
+`network-observations-v13`. This changes every event profile fingerprint, with
+old pending records preserved and refused under the new profile until drained
+using their original version/profile. A recovery regression persists a v12
+policy, refuses v13 without altering its pending record or saved policy, then
+permits rotation after acknowledgement with a fresh producer session. No wire,
+signing-input, storage-format, resource-default or dependency change is made.
+
+The DNS query view now aggregates response-time samples only from source-marked
+correlated responses. Transaction IDs and display timestamps no longer fabricate
+request ownership, including response-first arrival. Domain counts still include
+all displayed responses, but uncorrelated responses cannot dilute the validated
+RTT mean. The sample count shares the existing domain entry's lifetime; the old
+pending/orphan maps are removed. Real serialized/parsed DNS regressions reproduce
+false 25 ms RTTs across nodes, interfaces and questions and use actual query
+tracker proof for valid 20/40 ms samples and a 30 ms mean.
+
+Implementation: [mail key and owner](../../internal/pkg/email/email_packet_processor.go),
+[checked mail prefix](../../internal/pkg/email/mail_checked_prefix.go),
+[mail retention](../../internal/pkg/email/tcp_buffer.go),
+[RADIUS native context](../../internal/pkg/capture/radius.go),
+[RADIUS namespace](../../internal/pkg/radius/association_namespace.go),
+[RADIUS correlator](../../internal/pkg/radius/correlator.go),
+[prepared RADIUS file ingress](../../internal/pkg/processor/processor_radius.go), and
+[DNS display](../../internal/pkg/tui/components/dnsqueriesview.go).
+Regressions: [native mail source tests](../../internal/pkg/email/native_checked_prefix_test.go),
+[hunter mail paths](../../internal/pkg/hunter/mail_encapsulation_path_test.go),
+[tap mail paths](../../cmd/tap/email_encapsulation_path_test.go),
+[forwarding RADIUS paths](../../internal/pkg/hunter/forwarding/radius_source_scope_test.go),
+[local-source RADIUS paths](../../internal/pkg/processor/source/radius_source_scope_test.go),
+[prepared RADIUS canonical projection](../../internal/pkg/processor/processor_radius_path_test.go),
+[DNS display proof](../../internal/pkg/tui/components/dns_rtt_proof_test.go), and
+[profile recovery](../../internal/pkg/hunter/eventspool/native_association_revision_test.go).
+
+The broader all-owner identity and complete source/output/restart matrix tasks
+remain open. These fixtures do not qualify live NIC/CUDA behavior, external
+interoperability or performance targets.
+
+A bounded read-only mail-row audit leaves both broader mail-limit/integration
+rows open. Native mail and canonical SMTP already expire before reuse, but the
+general live email reader uses periodic native reassembly cleanup without a
+pre-use live idle check. A pending SMTP DATA, POP3 RETR or IMAP literal can be
+refreshed by a continuation after its configured idle deadline but before the
+next cleanup tick. The next correction belongs to the shared live reassembly
+owner; no change or complete qualification of that path is claimed here.
+
+Final affected LI race suites pass capture (25.264s), email (1.416s), RADIUS,
+hunter forwarding (7.857s), local source (3.280s), processor (174.560s), event
+analysis, event configuration, event spool, TUI (104.196s), components, hunter
+(39.712s) and tap (14.157s). Focused native mail, RADIUS ingress/prepared replay
+and display regressions also pass ordinary races. The final ordinary email race
+passes (1.410s), including the file-interface availability correction; focused
+final mail and RADIUS availability races pass three repetitions. Exact
+original-plus-recipe RADIUS paths pass with or without a redundant stamp;
+representative inputs without checked paths remain direct-only. No unsourced
+performance gate is added.
+
+The final `make build-matrix verify-no-li` passes supported non-CUDA builds, vet
+and LI implementation exclusion. Manual checks and every English, German and
+Catalan edition build pass with all 6,641 current messages translated. The
+existing gettext/mdBook version warning remains nonfatal. Qualification uses
+committed event API overlays to preserve unrelated local protobuf drafts.
+
+File-interface availability is preserved through the native key helpers as well:
+scalar zero for classic PCAP or missing file context remains unavailable, while
+a typed known interface zero or explicit PCAPNG context remains known. A supplied
+nonzero scalar can fill missing identity. Mail retains its existing authoritative
+typed-scope precedence; RADIUS refuses conflicting known scalar/context claims.
+Regressions reproduce the former unknown/known-zero alias and cover classic,
+PCAPNG zero/nonzero and fallback consistency cases under the race detector.
+
+Final serialized `make test` passes all-tag package tests, integration (124.367s)
+and dedicated LI suites on the corrected snapshot. No source or test edits
+occurred during final qualification. The three bounded source/correlation tasks
+are checked off; broader mail expiry and all-owner propagation remain open.

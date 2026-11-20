@@ -1370,11 +1370,11 @@ func (s *LocalSource) processCapturedPacket(pktInfo capture.PacketInfo, tcpAssem
 	}
 	var radiusObservation *radius.Observation
 	if pktInfo.Provenance != nil && pktInfo.Provenance.Context.TimestampMissing {
-		radiusObservation = s.radiusProcessor.ProcessUnclockedDomain(radiusDomain, pktInfo.Packet, pktInfo.LinkType, pktInfo.Interface, radiusMatcher)
+		radiusObservation = s.radiusProcessor.ProcessUnclockedDomain(radiusDomain, pktInfo.Packet, pktInfo.LinkType, pktInfo.Interface, radiusMatcher, capture.RADIUSAssociationNamespace(pktInfo))
 	} else if radiusDomain == clockdomain.Live && pktInfo.Packet.Metadata().Timestamp.IsZero() && !pktInfo.ObservationTimeKnown {
-		radiusObservation = s.radiusProcessor.Process(pktInfo.Packet, pktInfo.LinkType, pktInfo.Interface, radiusMatcher)
+		radiusObservation = s.radiusProcessor.Process(pktInfo.Packet, pktInfo.LinkType, pktInfo.Interface, radiusMatcher, capture.RADIUSAssociationNamespace(pktInfo))
 	} else {
-		radiusObservation = s.radiusProcessor.ProcessDomain(radiusDomain, pktInfo.Packet, pktInfo.LinkType, pktInfo.Interface, radiusMatcher)
+		radiusObservation = s.radiusProcessor.ProcessDomain(radiusDomain, pktInfo.Packet, pktInfo.LinkType, pktInfo.Interface, radiusMatcher, capture.RADIUSAssociationNamespace(pktInfo))
 	}
 	if s.config.ProtocolMode == "radius" && radiusObservation == nil {
 		return

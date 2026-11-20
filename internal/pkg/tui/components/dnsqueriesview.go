@@ -5,6 +5,7 @@ package components
 import (
 	"fmt"
 	"maps"
+	"math"
 	"sort"
 	"strings"
 	"time"
@@ -27,18 +28,9 @@ type DNSQuery struct {
 	RecordTypes       map[string]int64
 	TunnelingScore    float64
 	LastSeen          time.Time
-}
-
-// pendingDNSQuery tracks a DNS query awaiting response for RTT correlation
-type pendingDNSQuery struct {
-	domain    string
-	timestamp time.Time
-}
-
-// orphanDNSResponse tracks a DNS response that arrived before its query
-type orphanDNSResponse struct {
-	domain    string
-	timestamp time.Time
+	// RTT samples share this domain entry's lifetime. Uncorrelated responses
+	// still contribute to ResponseCount, but never to its response-time mean.
+	rttSamples int64
 }
 
 // DNSQueriesView displays aggregated DNS queries
@@ -52,27 +44,17 @@ type DNSQueriesView struct {
 	theme       themes.Theme
 	showDetails bool
 	dirty       bool // Retained data differs from the prepared presentation
-
-	// DNS query correlation for RTT calculation
-	// Key: transaction ID (uint16), Value: pending query info
-	pendingQueries map[uint16]pendingDNSQuery
-
-	// Orphan responses (arrived before their queries) for bidirectional correlation
-	// Key: transaction ID (uint16), Value: orphan response info
-	orphanResponses map[uint16]orphanDNSResponse
 }
 
 // NewDNSQueriesView creates a new DNS queries view
 func NewDNSQueriesView() *DNSQueriesView {
 	return &DNSQueriesView{
-		queries:         make([]DNSQuery, 0),
-		queryMap:        make(map[string]*DNSQuery),
-		pendingQueries:  make(map[uint16]pendingDNSQuery),
-		orphanResponses: make(map[uint16]orphanDNSResponse),
-		selected:        0,
-		offset:          0,
-		showDetails:     false,
-		theme:           themes.Solarized(),
+		queries:     make([]DNSQuery, 0),
+		queryMap:    make(map[string]*DNSQuery),
+		selected:    0,
+		offset:      0,
+		showDetails: false,
+		theme:       themes.Solarized(),
 	}
 }
 
@@ -110,35 +92,14 @@ func (dv *DNSQueriesView) UpdateFromPacket(pkt *types.PacketDisplay) {
 		dv.queryMap[domain] = query
 	}
 
-	txID := pkt.DNSData.TransactionID
-
 	if pkt.DNSData.IsResponse {
 		query.ResponseCount++
 
-		// Try to get RTT from multiple sources:
-		// 1. Pre-calculated by processor (CorrelatedQuery + QueryResponseTimeMs)
-		// 2. Our own correlation from pendingQueries
-		// 3. Store as orphan for later correlation if query arrives after response
-		var rttMs int64
-
-		if pkt.DNSData.CorrelatedQuery && pkt.DNSData.QueryResponseTimeMs > 0 {
-			// Use pre-calculated RTT from processor/CLI
-			rttMs = pkt.DNSData.QueryResponseTimeMs
-		} else if pending, ok := dv.pendingQueries[txID]; ok {
-			// Calculate RTT from stored query timestamp
-			rttMs = pkt.Timestamp.Sub(pending.timestamp).Milliseconds()
-			// Remove from pending (response received)
-			delete(dv.pendingQueries, txID)
-		} else {
-			// Response arrived before query - store as orphan for later correlation
-			dv.orphanResponses[txID] = orphanDNSResponse{
-				domain:    domain,
-				timestamp: pkt.Timestamp,
-			}
-		}
-
-		// Update average RTT if we have a valid value
-		if rttMs > 0 && rttMs < 30000 { // Sanity check: RTT should be < 30s
+		// Only the source analysis owner can establish complete question,
+		// connection and physical-scope correlation. Display transaction IDs
+		// and timestamps cannot supply a missing proof.
+		rttMs := pkt.DNSData.QueryResponseTimeMs
+		if pkt.DNSData.CorrelatedQuery && rttMs > 0 && rttMs < 30000 {
 			dv.updateAverageRTT(query, rttMs)
 		}
 
@@ -150,30 +111,6 @@ func (dv *DNSQueriesView) UpdateFromPacket(pkt *types.PacketDisplay) {
 		}
 	} else {
 		query.QueryCount++
-
-		// Check for orphan response (response arrived before this query)
-		if orphan, ok := dv.orphanResponses[txID]; ok {
-			// Calculate RTT: response_time - query_time
-			// The capture timestamps should be correct, so RTT = response_ts - query_ts
-			rttMs := orphan.timestamp.Sub(pkt.Timestamp).Milliseconds()
-			if rttMs > 0 && rttMs < 30000 {
-				dv.updateAverageRTT(query, rttMs)
-			}
-			delete(dv.orphanResponses, txID)
-		} else {
-			// Store query for RTT correlation when response arrives
-			dv.pendingQueries[txID] = pendingDNSQuery{
-				domain:    domain,
-				timestamp: pkt.Timestamp,
-			}
-		}
-
-		// Cleanup stale entries (older than 10 seconds)
-		// Do this occasionally to prevent memory growth
-		if len(dv.pendingQueries) > 100 || len(dv.orphanResponses) > 100 {
-			dv.cleanupStalePendingQueries(pkt.Timestamp)
-			dv.cleanupStaleOrphanResponses(pkt.Timestamp)
-		}
 	}
 
 	// Normalize query type - gopacket returns "Unknown" for unrecognized types
@@ -238,33 +175,14 @@ func (dv *DNSQueriesView) PreparePresentation() {
 
 // updateAverageRTT updates the average RTT for a domain query
 func (dv *DNSQueriesView) updateAverageRTT(query *DNSQuery, rttMs int64) {
-	totalResponses := query.ResponseCount
-	if totalResponses <= 1 {
+	if query.rttSamples < math.MaxInt64 {
+		query.rttSamples++
+	}
+	if query.rttSamples == 1 {
 		query.AvgResponseTimeMs = rttMs
 	} else {
 		// Incremental average: new_avg = old_avg + (new_value - old_avg) / n
-		query.AvgResponseTimeMs = query.AvgResponseTimeMs + (rttMs-query.AvgResponseTimeMs)/totalResponses
-	}
-}
-
-// cleanupStalePendingQueries removes DNS queries older than 10 seconds
-// to prevent memory growth from unanswered queries
-func (dv *DNSQueriesView) cleanupStalePendingQueries(now time.Time) {
-	const maxAge = 10 * time.Second
-	for txID, pending := range dv.pendingQueries {
-		if now.Sub(pending.timestamp) > maxAge {
-			delete(dv.pendingQueries, txID)
-		}
-	}
-}
-
-// cleanupStaleOrphanResponses removes orphan responses older than 10 seconds
-func (dv *DNSQueriesView) cleanupStaleOrphanResponses(now time.Time) {
-	const maxAge = 10 * time.Second
-	for txID, orphan := range dv.orphanResponses {
-		if now.Sub(orphan.timestamp) > maxAge {
-			delete(dv.orphanResponses, txID)
-		}
+		query.AvgResponseTimeMs = query.AvgResponseTimeMs + (rttMs-query.AvgResponseTimeMs)/query.rttSamples
 	}
 }
 
@@ -745,8 +663,6 @@ func (dv *DNSQueriesView) Count() int {
 func (dv *DNSQueriesView) Clear() {
 	dv.queries = make([]DNSQuery, 0)
 	dv.queryMap = make(map[string]*DNSQuery)
-	dv.pendingQueries = make(map[uint16]pendingDNSQuery)
-	dv.orphanResponses = make(map[uint16]orphanDNSResponse)
 	dv.selected = 0
 	dv.offset = 0
 	dv.dirty = false

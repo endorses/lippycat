@@ -80,6 +80,7 @@ func (f *hunterMailFactory) newNativeMail(ac *hunterMailContext, protocol string
 		p.store.Reject("session_limit", 1)
 		return nil
 	}
+	ac.useSessionKey(session)
 	if !p.store.Buffer(session, ac.info, ac.now) || !p.store.WorkerStart(session) {
 		p.store.End(session)
 		return nil

@@ -509,7 +509,7 @@ Active connection summaries and native TCP generations keep their established UI
 
 Event analysis keeps the checked VLAN and tunnel path separate from immutable source facts. Decoded views retain stripped VXLAN endpoints and VNI, ESP endpoints and SPI, and visible ordered VLANs when those facts are available. Different checked paths cannot share event UIDs, TCP reconstruction or protocol associations. A known empty path differs from an unavailable path; inconsistent native or reconstructed path claims are rejected before analysis state is reused. File protocol detection also preserves an explicitly supplied physical interface index from Linux cooked capture, independently of the file’s interface-block identity and display label.
 
-The analysis revision `network-observations-v12` changes policy fingerprints for every event profile, including non-DNS profiles. Pending records from an earlier version or an unversioned profile are preserved and refused by the new profile; drain them under their original version and profile. Once drained, the spool can rotate to the new profile.
+The analysis revision `network-observations-v13` changes policy fingerprints for every event profile, including non-DNS profiles. Pending records from an earlier version or an unversioned profile are preserved and refused by the new profile; drain them under their original version and profile. Once drained, the spool can rotate to the new profile.
 
 ### HTTP Hunter (`hunt http`) {#http-hunter-hunt-http}
 
@@ -566,6 +566,8 @@ sudo lc hunt tls --no-filter-policy allow --processor processor:55555 -i eth0 \
 ### Email Hunter (`hunt email`) {#email-hunter-hunt-email}
 
 Hunter email packet mode supports plaintext `smtp`, `pop3`, `imap` and `all`. SMTP remains the default with ports `25,587`; POP3 defaults to `110` and IMAP to `143`. Combined mode requires disjoint server ports and shares one aggregate mail buffer, worker budget and observation clock across all three protocols.
+
+Native mail reconstruction keeps immutable capture-source facts and the separately checked VLAN/tunnel path in its session, assembler and failed-generation keys. Identical TCP tuples on different paths cannot supply each other’s SMTP DATA bytes, POP3 terminators or IMAP tagged approvals. Same-path traffic retains normal completion and selection. Session and failed-generation identity storage remains charged to the existing shared mail limits.
 
 Remote email-address selectors match the completed SMTP envelope sender and every recipient; subject selectors match the unfolded Subject header. Remote email and per-packet IP matches combine with OR, and local content filters must also match. The default empty-policy behavior is deny; `--no-filter-policy allow` permits an explicitly empty remote policy. Rules added or re-added after a contribution was captured cannot select its historical bytes. Selection is checked again at producer admission and batch sealing.
 
@@ -627,6 +629,8 @@ sudo lc hunt email --no-filter-policy allow --processor processor:55555 -i eth0 
 **Email-specific flags**: `--protocol` (`smtp`, `pop3`, `imap` or `all`), `--smtp-port` (default `25,587`), `--pop3-port` (default `110`), `--imap-port` (default `143`), `--sender`, `--recipient`, `--subject`, `--keywords`, `--mailbox`, `--command`, `--capture-body`, `--max-body-size`. Mailbox/command filters require `imap` or `all`. Body previews require explicit capture enablement; keywords never enable capture implicitly. The hunter preview byte limit must be from `1` through `2147483647` (default `65536`); zero is rejected. Settings resolve CLI, exact `LIPPYCAT_HUNTER_EMAIL_*` environment variables, YAML `hunter.email`, then defaults.
 
 ### RADIUS Hunter (`hunt radius`) {#radius-hunter-hunt-radius}
+
+Native hunter and tap RADIUS association keeps supplied capture-source facts and the checked VLAN/tunnel path separate from displayed source labels. Identical endpoint tuples and identifiers from different files, capture epochs, interfaces or paths cannot inherit request attribution. Explicit incomplete or contradictory native context permits direct message matching without request/response inheritance. All sources share the existing transaction and byte limits; these local namespaces add no capture-origin authority.
 
 Captures visible UDP RADIUS authentication and accounting traffic, applies
 exact identity criteria at the edge, and forwards selected packets and their

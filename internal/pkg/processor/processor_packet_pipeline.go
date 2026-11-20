@@ -584,7 +584,7 @@ func (p *Processor) processBatchCheckedWithCalls(batch *source.PacketBatch, capt
 		for index, pkt := range packets {
 			timestamp, err := packetwire.PacketAnalysisTime(pkt)
 			if err != nil {
-				p.vifInjectionErrors.Add(1)
+				p.recordVIFInjectionError()
 				logger.Warn("Refused virtual interface packet timestamp", "error", err)
 				continue
 			}
@@ -607,7 +607,7 @@ func (p *Processor) processBatchCheckedWithCalls(batch *source.PacketBatch, capt
 
 			if p.packetDuplicates != nil {
 				if err := p.injectConsumerPacket(batch, index, display); err != nil {
-					p.vifInjectionErrors.Add(1)
+					p.recordVIFInjectionError()
 					logger.Warn("Failed to inject packet to virtual interface", "error", err)
 				}
 				continue
@@ -618,7 +618,7 @@ func (p *Processor) processBatchCheckedWithCalls(batch *source.PacketBatch, capt
 		// Inject batch (non-blocking)
 		if p.packetDuplicates == nil {
 			if err := p.vifManager.InjectPacketBatch(displayPackets); err != nil {
-				p.vifInjectionErrors.Add(1)
+				p.recordVIFInjectionError()
 				logger.Warn("Failed to inject packet batch to virtual interface", "error", err)
 			}
 		}

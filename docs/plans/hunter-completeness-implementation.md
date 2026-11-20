@@ -1354,6 +1354,34 @@ capture authority. No fleet sums, loss rates, health or flow-control decisions
 are added. Broader route-drop, event-router loss and private error-counter
 saturation remains separate unfinished work.
 
+Forwarding-counter compatibility: `RouteStatus.forwarding_counters` (field 9)
+and `ProcessorNode.forwarding_counters` (field 14) publish version 1 with a
+nonempty diagnostic epoch. One processor-construction owner survives upstream
+manager, stream, child-route and event-router replacement. Standalone upstream
+managers may own independent lifetimes. Status reads never create epochs;
+restart creates a new observation lifetime rather than reconstructing counts
+from retained custody. Version 1 qualifies zero/false. Missing metadata, empty
+epochs and future versions remain unavailable while transport preserves them.
+
+Packet-route observations count rejected/discarded batch attempts and their
+packet products at existing boundaries, including empty batches and repeated
+attempts. The two legacy route drop fields mirror one coherent new snapshot.
+Event counters classify observations at capture, analysis, queue,
+unsupported-kind and transport boundaries; dispatch/buffer kinds share queue.
+Relayed loss reports can repeat observations. These are neither unique final
+packet/event losses nor captured products, successful work or custody receipts.
+Each of the seven counters has its own sticky positive-overflow marker; exact
+`MaxUint64` stays exact. Packet-drop overflow cannot mark capture counters.
+Native tap's existing event-loss projections retain event overflow and totals
+across router replacement or absence. Exact pending loss counts/ranges, durable
+gauges, authority, expiry, queues and control decisions stay independent.
+
+Private virtual-interface errors retain their existing mixed per-product or
+per-batch observation units and processor lifetime, with saturation rather than
+wrap. They are not newly published as packet losses. CLI JSON, remote Nodes and
+Statistics preserve forwarding epochs, availability, lower bounds and detached
+future messages without deriving fleet sums, loss rates, health or flow control.
+
 - [x] Increment original captured records at initial hunter ownership before queue admission; synthetic reconstruction, event production and retries are not new captures.
 - [x] Publish qualified per-capture IPv4/IPv6 fragment snapshots through actual hunter heartbeat and native tap status, processor storage/status/topology, CLI JSON and remote Statistics/Nodes; preserve availability, epochs, primary reasons and rejection-only saturation without adding packet loss.
 - [x] Tie packet receipt counts and receiver contact to the exact admitted network registration; keep delayed processing, local custody replay and relayed origins from refreshing a current hunter or replacement.
@@ -1361,6 +1389,7 @@ saturation remains separate unfinished work.
 - [x] Classify terminal queued selection-revalidation refusals as a cumulative packet-product subset of legacy drops in hunter and native tap; preserve once-only accounting, source epochs, optional availability, saturation and independent heartbeat/received-batch diagnostics.
 - [ ] Separate selected products, intentional policy rejection, successful best-effort handoff, unique committed custody, exact final packet loss and event losses by stage/reason.
 - [x] Saturate processor packet-processing, successful upstream packet-handoff and exact-registration accepted-product counters; publish detached lifetime/overflow metadata through status/topology, JSON and remote diagnostics without merging source counters or changing receipt, replay, health or flow-control behavior.
+- [x] Saturate processor-owned packet-route drop and event-router loss observations across manager/router replacement; publish independent lifetimes and overflow markers through status/topology, JSON and remote diagnostics, preserve native event overflow, and saturate private virtual-interface error observations without changing exact custody or control behavior.
 - [ ] Preserve cumulative capture/process counters through route and buffer replacement; reconstruct durable gauges independently after restart. Saturate counters with sticky markers rather than wrap.
 - [ ] Replace the generic-drop alias to batch-channel loss with actual stage counters and account shutdown/retirement/revocation separately. Successful SIP demotion remains nonloss.
 - [ ] Publish actual slot occupancy/capacity and unique owned bytes from reservation owners. Distinguish absent queues and unavailable/zero-capacity samples in local diagnostics and compatible legacy fields.
@@ -14476,3 +14505,45 @@ The final serialized `make test` passes all-tag unit and integration tests
 (integration 127.215s) and every dedicated LI package. This scoped item is
 complete: the plan now contains 311 checked and 97 unchecked items. The broader
 cumulative-counter item remains open.
+
+## Execution update — Forwarding diagnostic lifetimes and saturation
+
+Packet-route drop attempts/products and five upstream event-loss observation
+families now share a processor-owned diagnostic lifetime. Standalone managers
+get independent owners, while replacements supplied the same owner retain all
+counts and independent overflow markers. Exact maximum, positive overflow and
+zero observations remain distinct. Existing queue/send/shutdown boundaries
+record the same observations; exact pending event loss ranges and retained
+custody stay independent of saturated diagnostics.
+
+The [forwarding diagnostic follow-up](../research/hunter-completeness-coverage.md#hc-22-forwarding-counts)
+links owner, upstream boundary, native projection, legacy compatibility and
+consumer regressions. The two legacy route totals mirror one coherent snapshot.
+Status, topology, CLI JSON and remote Nodes/Statistics preserve receiver epochs,
+zero versus unavailable, per-counter lower bounds and detached future metadata.
+Native tap retains event overflow across router replacement or absence without
+borrowing packet-drop markers. Private VIF errors saturate in their existing
+mixed observation units; rejection and alternate acceptance stay unchanged.
+
+No data payload, signature, storage layout, dependency, authorization, expiry,
+configured resource limit, health, flow-control or performance gate changes.
+Analysis revision remains `network-observations-v13`. The broader cumulative
+counter and stage-accounting rows remain open pending their own evidence.
+
+Focused owner/upstream and consumer regressions pass three LI race repetitions;
+processor projection/VIF and compatibility regressions pass three ordinary race
+repetitions. Independent read-only upstream/projection and consumer reviews
+report no material findings. Full affected LI race tests pass processor
+(171.471s), upstream (19.051s), processor counter compatibility (1.088s), remote
+capture (2.992s), TUI (101.331s), components (79.079s) and every affected
+processor/TUI subpackage. Supported non-CUDA build partitions, vet and LI
+implementation exclusion pass. Management Go generation reproduces exactly.
+Manual checks and all English, German and Catalan editions pass, with all 6,655
+current messages translated; the existing gettext/mdBook version warning remains
+nonfatal. Production and test source stays unchanged during final qualification.
+
+The final serialized `make test` passes all-tag packages, integration (122.630s)
+and every dedicated LI package. The scoped forwarding item is complete: the
+plan now contains 312 checked and 97 unchecked items. The broader cumulative
+counter and stage-accounting rows remain open. Source remained frozen through
+final validation.

@@ -1542,6 +1542,8 @@ message ProcessorNode {
     PacketBatchReportSet packet_batch_reports = 12;
     // This node's processing/handoff observations; never aggregate descendants.
     PacketWorkCounters packet_work_counters = 13;
+    // Processor-lifetime forwarding observations, independent of work/receipts.
+    ForwardingCounters forwarding_counters = 14;
 }
 
 // TopologySubscribeRequest to subscribe to topology updates
@@ -1917,6 +1919,38 @@ message RouteStatus {
  uint64 dropped_batches = 6;
  uint64 dropped_packets = 7;
  bool policy_ready = 8;
+ // Versioned forwarding observations; legacy drop fields mirror this snapshot.
+ ForwardingCounters forwarding_counters = 9;
+}
+
+// Processor-local forwarding diagnostics. These count observations at existing
+// packet-drop and event-loss boundaries, not unique final losses or custody.
+// Version 1 with a nonempty epoch qualifies every scalar, including zero/false.
+// Exact MaxUint64 is exact; only positive overflow sets its sticky lower bound.
+message ForwardingCounters {
+ uint32 version = 1;
+ // One processor construction; survives manager/router/stream replacement.
+ // Standalone managers may own a separate lifetime. Never capture authority.
+ string counter_epoch = 2;
+ // Rejected/discarded packet batch attempts and their packet products. Empty
+ // batches may add one attempt and zero products; repeated attempts may repeat.
+ uint64 dropped_batch_attempts = 3;
+ uint64 dropped_packet_products = 4;
+ // Event-loss observations classified at upstream router boundaries. These may
+ // include relayed source loss reports; not original packet captures or unique
+ // final event losses. Dispatch/buffer loss kinds share the queue observation.
+ uint64 capture_event_loss_observations = 5;
+ uint64 analysis_event_loss_observations = 6;
+ uint64 queue_event_loss_observations = 7;
+ uint64 unsupported_event_loss_observations = 8;
+ uint64 transport_event_loss_observations = 9;
+ bool dropped_batch_attempts_saturated = 10;
+ bool dropped_packet_products_saturated = 11;
+ bool capture_event_loss_saturated = 12;
+ bool analysis_event_loss_saturated = 13;
+ bool queue_event_loss_saturated = 14;
+ bool unsupported_event_loss_saturated = 15;
+ bool transport_event_loss_saturated = 16;
 }
 
 message RawPacketStatus {

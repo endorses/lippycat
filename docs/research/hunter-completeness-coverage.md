@@ -3017,3 +3017,88 @@ The final serialized `make test` passes all-tag unit and integration tests
 (integration 127.215s) and every dedicated LI package. This scoped item is
 complete: the plan now contains 311 checked and 97 unchecked items. The broader
 cumulative-counter item remains open.
+
+<a id="hc-22-forwarding-counts"></a>
+
+## Forwarding diagnostic lifetimes and saturation
+
+Processor-owned forwarding diagnostics now cover two packet-route drop
+observations and five upstream event-loss boundary observations. The independent
+owner is allocated at processor construction and injected into upstream managers;
+event routers inherit that same owner. It survives stream, manager, router and
+child-route replacement. Standalone managers allocate their own owner. Legacy
+literal fixtures have a safe zero-value fallback with an empty, unqualified
+epoch; reads never construct authority or a diagnostic lifetime.
+
+`RouteStatus.forwarding_counters` (field 9) and
+`ProcessorNode.forwarding_counters` (field 14) carry version 1 metadata. Nonempty
+epochs qualify all zero/false scalars. Missing, empty-epoch and future-version
+messages remain unavailable for interpretation, while clones/forwarding preserve
+unknown fields. Counts and independent sticky overflow markers share a snapshot
+barrier. Exact maximum remains exact; only positive overflow becomes a lower
+bound, which later zero observations cannot clear.
+
+`dropped_batch_attempts` and `dropped_packet_products` observe existing rejected
+or discarded packet batch attempts and their products. Empty batches can add one
+attempt and zero products; repeated attempts can repeat observations. The legacy
+route fields mirror one snapshot rather than independently sampled counters.
+Event observations preserve capture, analysis, queue (dispatch/buffer),
+unsupported-kind and transport boundaries. They may include relayed reports and
+are not unique final losses. Diagnostic saturation never changes exact pending
+loss `Count`/ranges, identity deduplication, custody, durable recovery, admission,
+authorization, expiry, configured limits, queue pressure, health or flow control.
+
+Native tap's existing event-loss projections source counts and event overflow
+from the processor owner, including intervals without an active event router.
+Only event markers can qualify that existing parent overflow. Packet-drop
+markers cannot mark capture overflow. Source epochs, work counters and
+registration receipts remain separate. Private virtual-interface errors now
+saturate with a sticky marker within their existing processor lifetime. Their
+mixed per-product/per-batch observation units stay private and are not recast as
+packet losses.
+
+Status and hierarchical topology retain detached snapshots, including initial
+child-connected events. JSON preserves nested route metadata and separate
+receiver forwarding observations. Optional status callbacks and remote
+Nodes/Statistics preserve nil clearing for older peers, zero versus unavailable,
+future messages, per-counter lower bounds and receiver scope. Forwarding-only
+receivers with no hunters remain visible. No new fleet sums, source loss ratios,
+rates or policy decisions are inferred.
+
+Implementation and regression evidence:
+
+- [x] [Shared owner, checked additions and detached snapshot barrier](../../internal/pkg/processorcount/forwarding.go) and [all counter/marker, concurrency and restart controls](../../internal/pkg/processorcount/forwarding_test.go).
+- [x] [Actual upstream queue/send/shutdown, dispatcher drop, exact loss-range and shared-owner recovery controls](../../internal/pkg/processor/upstream/forwarding_counters_test.go).
+- [x] [Processor status/topology/JSON mirrors, native event overflow, absent route, private VIF rejection and alternate acceptance](../../internal/pkg/processor/forwarding_counters_test.go).
+- [x] [Legacy descriptor status/root/child roundtrips and unknown-field retention](../../internal/pkg/processorcount/forwarding_compatibility_test.go).
+- [x] [Remote status callback and clones](../../internal/pkg/remotecapture/forwarding_counters_test.go), [JSON](../../internal/pkg/statusclient/forwarding_counters_test.go), [TUI status/topology ownership](../../internal/pkg/tui/forwarding_counters_test.go) and [actual views, availability, viewport and nonadditive source ratios](../../internal/pkg/tui/components/forwarding_counters_test.go).
+
+The broader stage-accounting and cumulative-counter items remain open. These
+forwarding observations do not resolve other counters' units, durability or
+product-stage classification. Analysis revision stays `network-observations-v13`.
+
+Focused owner/upstream and consumer regressions pass three LI race repetitions;
+processor projection/VIF and compatibility regressions pass three ordinary race
+repetitions. Independent read-only upstream/projection and consumer reviews
+report no material findings. Full affected LI race tests pass processor
+(171.471s), upstream (19.051s), processor counter compatibility (1.088s), remote
+capture (2.992s), TUI (101.331s), components (79.079s) and every affected
+processor/TUI subpackage. Supported non-CUDA build partitions, vet and LI
+implementation exclusion pass. Management Go generation reproduces exactly.
+Manual checks and all English, German and Catalan editions pass, with all 6,655
+current messages translated; the existing gettext/mdBook version warning remains
+nonfatal. Production and test source stays unchanged during final qualification.
+
+Read-only follow-up identifies a separate RTP-attribution gap: hunter handler
+counts and scoped-domain aggregation still use wrapping additions, while
+end-of-pass polling can replace run-owned totals with a newly constructed
+handler's zero snapshot. Native source attribution increments also bypass its
+checked counter helper. An additive source/run-owned recorder with checked
+fallback snapshots is the next scoped correction; no implementation or new
+verification of that family is claimed here.
+
+The final serialized `make test` passes all-tag packages, integration (122.630s)
+and every dedicated LI package. The scoped forwarding item is complete: the
+plan now contains 312 checked and 97 unchecked items. The broader cumulative
+counter and stage-accounting rows remain open. Source remained frozen through
+final validation.

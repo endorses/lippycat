@@ -25,6 +25,7 @@ const (
 
 // ProcessorConnection represents a configured processor and its connection state
 type ProcessorConnection struct {
+	ForwardingCounters *management.ForwardingCounters
 	PacketWorkCounters *management.PacketWorkCounters
 	PacketBatchReports *management.PacketBatchReportSet
 	Address            string

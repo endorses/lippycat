@@ -73,6 +73,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/processor/stats"
 	"github.com/endorses/lippycat/internal/pkg/processor/subscriber"
 	"github.com/endorses/lippycat/internal/pkg/processor/upstream"
+	"github.com/endorses/lippycat/internal/pkg/processorcount"
 	"github.com/endorses/lippycat/internal/pkg/radius"
 	"github.com/endorses/lippycat/internal/pkg/securestore"
 	"github.com/endorses/lippycat/internal/pkg/types"
@@ -345,11 +346,13 @@ type Processor struct {
 	proxyManager       *proxy.Manager // Manages topology subscriptions and operation proxying
 
 	// Packet counters (shared with stats collector and flow controller)
-	packetsReceived           atomic.Uint64
-	packetsForwarded          atomic.Uint64
-	packetWork                *packetWorkCounters
-	vifInjectionErrors        atomic.Uint64 // Virtual interface injection failures
-	correlatedCallSubscribers atomic.Int64
+	packetsReceived             atomic.Uint64
+	packetsForwarded            atomic.Uint64
+	packetWork                  *packetWorkCounters
+	forwardingCounters          *processorcount.ForwardingCountersOwner
+	vifInjectionErrors          atomic.Uint64 // Existing error observations; may be per-product or per-batch.
+	vifInjectionErrorsSaturated atomic.Bool
+	correlatedCallSubscribers   atomic.Int64
 
 	sessionOutputManager *SessionOutputManager
 	callLifecycle        *CallLifecycleRegistry
@@ -538,6 +541,7 @@ func New(config Config) (_ *Processor, constructorErr error) {
 		callAggregator: voip.NewCallAggregator(), // Initialize call aggregator
 	}
 	p.packetWork = newPacketWorkCounters(&p.packetsReceived, &p.packetsForwarded)
+	p.forwardingCounters = processorcount.NewForwardingCounters()
 	// Initialize stats collector (needs to be created first as it's used by other managers)
 	p.statsCollector = stats.NewCollector(config.ProcessorID, &p.packetsReceived, &p.packetsForwarded)
 	p.statsCollector.SetPacketWorkProvider(p.packetWorkSnapshot)
@@ -925,6 +929,7 @@ func New(config Config) (_ *Processor, constructorErr error) {
 		p.upstreamManager = upstream.NewManager(
 			upstream.Config{
 				RecordPacketHandoff:    p.recordUpstreamPacketHandoff,
+				ForwardingCounters:     p.forwardingCounters,
 				OnEndpoint:             config.PrepareUpstream,
 				InventoryEnabled:       config.EventAnalysis.Inventory.Enabled,
 				DNSNoticesEnabled:      config.EventAnalysis.EffectiveDNS().DetectTunneling,
@@ -1032,8 +1037,14 @@ func New(config Config) (_ *Processor, constructorErr error) {
 			route.Endpoint = manager.ActiveAddress()
 			route.UpstreamProcessorId = manager.GetUpstreamProcessorID()
 			route.QueuedBatches = uint64(manager.QueueDepth())
-			route.DroppedBatches = manager.DroppedBatches()
-			route.DroppedPackets = manager.DroppedPackets()
+
+		}
+		// Counts and legacy mirrors use one detached observation. The lifetime
+		// belongs to the processor, including periods without an active route.
+		route.ForwardingCounters = p.forwardingSnapshot()
+		if processorcount.ValidForwarding(route.ForwardingCounters) {
+			route.DroppedBatches = route.ForwardingCounters.DroppedBatchAttempts
+			route.DroppedPackets = route.ForwardingCounters.DroppedPacketProducts
 		}
 		return route
 	})
@@ -1324,9 +1335,10 @@ func (p *Processor) SynthesizeVirtualHunter() *management.ConnectedHunter {
 		localSource.MarkCountersSaturated()
 		stats.CountersSaturated = true
 	}
-	var upstreamLosses upstream.LossSnapshot
-	if p.upstreamEventRouter != nil {
-		upstreamLosses = p.upstreamEventRouter.Losses()
+	upstreamLosses := p.forwardingEventLosses()
+	if upstreamLosses.CountersSaturated {
+		localSource.MarkCountersSaturated()
+		stats.CountersSaturated = true
 	}
 	sum := func(values ...uint64) uint64 {
 		total, overflow := counterutil.Sum(values...)

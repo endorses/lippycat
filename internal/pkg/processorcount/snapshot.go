@@ -34,3 +34,16 @@ func ValidWork(value *management.PacketWorkCounters) bool {
 func ValidReceipt(value *management.PacketReceiptCounters) bool {
 	return value != nil && value.Version == Version && value.CounterEpoch != ""
 }
+
+// CloneForwarding detaches forwarding diagnostics, preserving future fields.
+func CloneForwarding(value *management.ForwardingCounters) *management.ForwardingCounters {
+	if value == nil {
+		return nil
+	}
+	return proto.Clone(value).(*management.ForwardingCounters)
+}
+
+// ValidForwarding qualifies observations, not unique losses or route health.
+func ValidForwarding(value *management.ForwardingCounters) bool {
+	return value != nil && value.Version == Version && value.CounterEpoch != ""
+}

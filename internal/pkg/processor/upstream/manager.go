@@ -21,6 +21,7 @@ import (
 	learnedwire "github.com/endorses/lippycat/internal/pkg/learnedrules/wire"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
+	"github.com/endorses/lippycat/internal/pkg/processorcount"
 	"github.com/endorses/lippycat/internal/pkg/tlsutil"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
@@ -29,6 +30,8 @@ import (
 
 // Config contains upstream connection configuration
 type Config struct {
+	// ForwardingCounters may be shared by processor-owned manager replacements.
+	ForwardingCounters *processorcount.ForwardingCountersOwner
 	// RecordPacketHandoff observes whole-message Send success. It belongs to the
 	// processor lifetime, may span manager replacements, and must not reenter this manager.
 	RecordPacketHandoff func(uint64)
@@ -118,12 +121,11 @@ type Manager struct {
 	// consecutiveFailures counts failed Send calls until a batch is successfully
 	// sent. It intentionally spans connection generations: opening a replacement
 	// stream is not evidence that packet delivery has recovered.
-	consecutiveFailures  atomic.Int32
-	droppedBatches       atomic.Uint64
-	droppedPackets       atomic.Uint64
-	modeNegotiated       atomic.Bool
-	eventFallbackGuard   func() bool
-	maxReconnectAttempts int // 0 = unlimited
+	consecutiveFailures        atomic.Int32
+	fallbackForwardingCounters processorcount.ForwardingCountersOwner
+	modeNegotiated             atomic.Bool
+	eventFallbackGuard         func() bool
+	maxReconnectAttempts       int // 0 = unlimited
 
 	// Context for goroutines
 	ctx    context.Context
@@ -133,6 +135,9 @@ type Manager struct {
 
 // NewManager creates a new upstream connection manager
 func NewManager(config Config, packetsForwarded *atomic.Uint64) *Manager {
+	if config.ForwardingCounters == nil {
+		config.ForwardingCounters = processorcount.NewForwardingCounters()
+	}
 	if config.OutboundQueueSize <= 0 {
 		config.OutboundQueueSize = defaultOutboundQueueSize
 	}
@@ -729,18 +734,30 @@ func (m *Manager) TryForward(batch *data.PacketBatch) bool {
 }
 
 func (m *Manager) recordDropped(batch *data.PacketBatch, reason string) uint64 {
-	dropped := m.droppedBatches.Add(1)
-	m.droppedPackets.Add(uint64(len(batch.Packets)))
+	dropped := m.forwardingCountersOwner().RecordPacketDrops(1, uint64(len(batch.Packets)))
 	logger.Debug("Discarded upstream batch", "reason", reason,
 		"packets", len(batch.Packets), "dropped_batches", dropped)
 	return dropped
 }
 
 // DroppedBatches returns the total number of batches rejected or discarded.
-func (m *Manager) DroppedBatches() uint64 { return m.droppedBatches.Load() }
+func (m *Manager) DroppedBatches() uint64 { return m.ForwardingCounters().DroppedBatchAttempts }
 
 // DroppedPackets returns the total number of packets in rejected or discarded batches.
-func (m *Manager) DroppedPackets() uint64 { return m.droppedPackets.Load() }
+func (m *Manager) DroppedPackets() uint64 { return m.ForwardingCounters().DroppedPacketProducts }
+
+func (m *Manager) forwardingCountersOwner() *processorcount.ForwardingCountersOwner {
+	if m.config.ForwardingCounters != nil {
+		return m.config.ForwardingCounters
+	}
+	return &m.fallbackForwardingCounters
+}
+
+// ForwardingCounters returns a detached diagnostic snapshot. Minimal legacy
+// managers retain an empty epoch instead of creating a lifetime on reads.
+func (m *Manager) ForwardingCounters() *management.ForwardingCounters {
+	return m.forwardingCountersOwner().Snapshot()
+}
 
 // QueueDepth returns the current connection generation's outstanding batches.
 func (m *Manager) QueueDepth() int {

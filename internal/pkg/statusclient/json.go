@@ -8,6 +8,7 @@ import (
 
 // StatusJSON represents processor status in JSON-friendly format
 type StatusJSON struct {
+	ForwardingCounters *management.ForwardingCounters     `json:"forwarding_counters,omitempty"`
 	PacketWorkCounters *management.PacketWorkCounters     `json:"packet_work_counters,omitempty"`
 	PacketBatchReports *management.PacketBatchReportSet   `json:"packet_batch_reports,omitempty"`
 	DNSNotices         *management.DNSNoticeStats         `json:"dns_notices,omitempty"`
@@ -114,6 +115,7 @@ type CapabilitiesJSON struct {
 
 // TopologyNodeJSON represents a processor node in the topology
 type TopologyNodeJSON struct {
+	ForwardingCounters   *management.ForwardingCounters   `json:"forwarding_counters,omitempty"`
 	PacketWorkCounters   *management.PacketWorkCounters   `json:"packet_work_counters,omitempty"`
 	PacketBatchReports   *management.PacketBatchReportSet `json:"packet_batch_reports,omitempty"`
 	ProcessorID          string                           `json:"processor_id"`
@@ -140,7 +142,8 @@ func StatusResponseToJSON(resp *management.StatusResponse, pretty bool) ([]byte,
 		status.LearnedRules = resp.ProcessorStats.LearnedRules
 		status.PacketDuplicates = resp.ProcessorStats.PacketDuplicates
 		status.RawPackets = resp.ProcessorStats.RawPackets
-		status.UpstreamRoute = resp.ProcessorStats.UpstreamRoute
+		status.UpstreamRoute = types.CloneRouteStatus(resp.ProcessorStats.UpstreamRoute)
+		status.ForwardingCounters = types.CloneForwardingCounters(resp.ProcessorStats.GetUpstreamRoute().GetForwardingCounters())
 		status.ProcessorID = resp.ProcessorStats.ProcessorId
 		status.Status = processorStatusToString(resp.ProcessorStats.Status)
 		status.TotalHunters = resp.ProcessorStats.TotalHunters
@@ -275,6 +278,7 @@ func hunterToJSON(h *management.ConnectedHunter) *HunterJSON {
 
 func processorNodeToJSON(node *management.ProcessorNode) *TopologyNodeJSON {
 	result := &TopologyNodeJSON{
+		ForwardingCounters: types.CloneForwardingCounters(node.ForwardingCounters),
 		PacketWorkCounters: types.ClonePacketWorkCounters(node.PacketWorkCounters),
 		PacketBatchReports: types.ClonePacketBatchReports(node.PacketBatchReports),
 		ProcessorID:        node.ProcessorId,

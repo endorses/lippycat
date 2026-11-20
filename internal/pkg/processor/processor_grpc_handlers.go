@@ -886,6 +886,7 @@ func (p *Processor) RegisterProcessor(ctx context.Context, req *management.Proce
 	var hunters []*management.ConnectedHunter
 	var childBatchReports *management.PacketBatchReportSet
 	var childWorkCounters *management.PacketWorkCounters
+	var childForwardingCounters *management.ForwardingCounters
 	if downstream := p.downstreamManager.Get(req.ProcessorId); downstream != nil {
 		if client := downstream.GetClient(); client != nil {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -900,6 +901,7 @@ func (p *Processor) RegisterProcessor(ctx context.Context, req *management.Proce
 				}
 				childBatchReports = batchreport.CloneSet(resp.Processor.PacketBatchReports)
 				childWorkCounters = processorcount.CloneWork(resp.Processor.PacketWorkCounters)
+				childForwardingCounters = processorcount.CloneForwarding(resp.Processor.ForwardingCounters)
 				logger.Debug("Retrieved hunters from downstream processor",
 					"processor_id", req.ProcessorId,
 					"hunter_count", len(hunters))
@@ -928,6 +930,7 @@ func (p *Processor) RegisterProcessor(ctx context.Context, req *management.Proce
 					Hunters:            hunters,
 					PacketBatchReports: childBatchReports,
 					PacketWorkCounters: childWorkCounters,
+					ForwardingCounters: childForwardingCounters,
 				},
 			},
 		},
@@ -1056,6 +1059,7 @@ func (p *Processor) GetTopology(ctx context.Context, req *management.TopologyReq
 
 	node.PacketBatchReports = p.packetBatchReports()
 	node.PacketWorkCounters = p.packetWorkSnapshot()
+	node.ForwardingCounters = p.forwardingSnapshot()
 	return &management.TopologyResponse{
 		Processor: node,
 	}, nil

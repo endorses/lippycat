@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"sort"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	eventsv1 "github.com/endorses/lippycat/api/gen/events/v1"
@@ -20,6 +19,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/hunter/eventforwarding"
 	"github.com/endorses/lippycat/internal/pkg/hunter/eventspool"
 	"github.com/endorses/lippycat/internal/pkg/logger"
+	"github.com/endorses/lippycat/internal/pkg/processorcount"
 	"github.com/endorses/lippycat/internal/pkg/securestore"
 )
 
@@ -41,13 +41,13 @@ type EventRouter struct {
 	destination *destinationOwner
 	// An explicit enable request belongs only to the block observed when this
 	// router was constructed. Reconnecting cannot renew it for a later block.
-	enableTarget *destinationaccess.State
-	routes       map[eventRouteKey]*eventRoute
-	ctx          context.Context
-	cancel       context.CancelFunc
-	losses       EventLossStats
-	closed       bool
-	routesClosed bool
+	enableTarget               *destinationaccess.State
+	routes                     map[eventRouteKey]*eventRoute
+	ctx                        context.Context
+	cancel                     context.CancelFunc
+	fallbackForwardingCounters processorcount.ForwardingCountersOwner
+	closed                     bool
+	routesClosed               bool
 	// Drop callbacks never acquire mu or perform spool I/O. In particular,
 	// newRoute and a slow durable enqueue cannot block dispatcher admission.
 	dropMu       sync.Mutex
@@ -120,17 +120,28 @@ func (r *EventRouter) adoptDrops(key eventRouteKey, route *eventRoute) {
 	}
 }
 
-// EventLossStats contains cumulative event-forwarding losses by pipeline
-// boundary for tap/processor status reporting.
-type EventLossStats struct {
-	Capture, Analysis, Queue, UnsupportedKind, Transport atomic.Uint64
+// LossSnapshot contains one coherent event-boundary diagnostic observation.
+// Packet-drop saturation is independent and never marks these event counts.
+type LossSnapshot struct {
+	Capture, Analysis, Queue, UnsupportedKind, Transport uint64
+	CountersSaturated                                    bool
 }
 
-// LossSnapshot is a consistent-enough lock-free cumulative status sample.
-type LossSnapshot struct{ Capture, Analysis, Queue, UnsupportedKind, Transport uint64 }
-
 func (r *EventRouter) Losses() LossSnapshot {
-	return LossSnapshot{Capture: r.losses.Capture.Load(), Analysis: r.losses.Analysis.Load(), Queue: r.losses.Queue.Load(), UnsupportedKind: r.losses.UnsupportedKind.Load(), Transport: r.losses.Transport.Load()}
+	s := r.forwardingCountersOwner().Snapshot()
+	return LossSnapshot{
+		Capture: s.CaptureEventLossObservations, Analysis: s.AnalysisEventLossObservations,
+		Queue: s.QueueEventLossObservations, UnsupportedKind: s.UnsupportedEventLossObservations,
+		Transport:         s.TransportEventLossObservations,
+		CountersSaturated: s.CaptureEventLossSaturated || s.AnalysisEventLossSaturated || s.QueueEventLossSaturated || s.UnsupportedEventLossSaturated || s.TransportEventLossSaturated,
+	}
+}
+
+func (r *EventRouter) forwardingCountersOwner() *processorcount.ForwardingCountersOwner {
+	if r.manager != nil {
+		return r.manager.forwardingCountersOwner()
+	}
+	return &r.fallbackForwardingCounters
 }
 
 // HasPendingDurableBatches reports whether any producer route still owns
@@ -154,18 +165,7 @@ func (r *EventRouter) HasPendingDurableBatches() bool {
 }
 
 func (r *EventRouter) recordLoss(kind eventsv1.LossKind, count uint64) {
-	switch kind {
-	case eventsv1.LossKind_LOSS_KIND_CAPTURE:
-		r.losses.Capture.Add(count)
-	case eventsv1.LossKind_LOSS_KIND_ANALYSIS:
-		r.losses.Analysis.Add(count)
-	case eventsv1.LossKind_LOSS_KIND_DISPATCH, eventsv1.LossKind_LOSS_KIND_BUFFER:
-		r.losses.Queue.Add(count)
-	case eventsv1.LossKind_LOSS_KIND_UNSUPPORTED_EVENT:
-		r.losses.UnsupportedKind.Add(count)
-	case eventsv1.LossKind_LOSS_KIND_TRANSPORT:
-		r.losses.Transport.Add(count)
-	}
+	r.forwardingCountersOwner().RecordEventLoss(kind, count)
 }
 
 type eventRouteKey struct {

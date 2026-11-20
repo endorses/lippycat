@@ -14,7 +14,7 @@ import (
 
 func (h *Hunter) observeDNSPacketMessage(message dnscapture.PacketMessage) {
 	if h.dnsProcessor != nil {
-		h.dnsProcessor.AnalyzeMetadata(message.Metadata, message.CaptureInfo.Timestamp, message.TimestampKnown)
+		h.dnsProcessor.AnalyzeMessage(message)
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/observationscope"
 	"github.com/endorses/lippycat/internal/pkg/reassembly"
 	"github.com/endorses/lippycat/internal/pkg/types"
 	"github.com/google/gopacket"
@@ -29,6 +30,10 @@ type PacketMessage struct {
 	FrameBytes     int
 	CaptureInfo    gopacket.CaptureInfo
 	TimestampKnown bool
+	// These immutable values borrow the validated physical source and checked
+	// ordered path. They exclude framing/policy-generation sharing decisions.
+	ObservationScope          observationscope.Scope `json:"-" yaml:"-"`
+	CheckedEncapsulationScope observationscope.Scope `json:"-" yaml:"-"`
 }
 
 // PacketMessageProof owns the immutable result of completed-message selection.

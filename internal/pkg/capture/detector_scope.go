@@ -7,6 +7,19 @@ import (
 	"github.com/google/gopacket/layers"
 )
 
+// HasPacketEncapsulationStamp reports explicitly supplied stripped-envelope
+// context, including a known-empty prefix. It does not decode or infer facts.
+func HasPacketEncapsulationStamp(packet gopacket.Packet) bool {
+	if packet != nil && packet.Metadata() != nil {
+		for _, item := range packet.Metadata().AncillaryData {
+			if _, ok := item.(espEncapsulationStamp); ok {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // PacketEncapsulationScope returns the bounded ordered VLAN/tunnel facts visible
 // in the analysis packet, including source-owned stripped-envelope stamps. A
 // missing/unrepresentable path remains unavailable rather than known empty.

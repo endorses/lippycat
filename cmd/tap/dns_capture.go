@@ -56,33 +56,41 @@ func tapDNSProtocolPassFactory(s *source.LocalSource, af *hunter.ApplicationFilt
 		config.Native.Correlation = &owned
 	}
 	return func(ctx context.Context) (tapCapturePass, error) {
-		cfg := config.Native
-		clock := observationclock.NewLive(nil)
-		if s.IsFiniteReplay() {
-			clock = observationclock.NewReplay()
-		}
-		cfg.ObservationClock = clock
-		analysis := dns.NewAnalyzerWithObservationClock(config.DetectTunneling, clock)
-		provider := hunter.NewDNSPacketSelectionProvider(af, config.Domains, func(message dns.PacketMessage) {
-			analysis.AnalyzeMetadata(message.Metadata, message.CaptureInfo.Timestamp, message.TimestampKnown)
-		}, func(info capture.PacketInfo, metadata *data.PacketMetadata, validate func(*pipeline.PacketEnvelope) bool, release func()) error {
-			err := s.PublishRetainedPacket(info, metadata, validate, release)
-			if errors.Is(err, source.ErrRetainedSelectionRejected) {
-				return errors.Join(dns.ErrPacketSelectionRejected, err)
-			}
-			return err
-		}, s.RecordNativeAnalysisLoss)
-		processor, err := dns.NewPacketProcessor(ctx, provider, cfg)
+		owner, err := newTapDNSNativeOwner(ctx, s, af, config)
 		if err != nil {
-			analysis.Stop()
-			return tapCapturePass{}, err
-		}
-		owner := &tapDNSNativeOwner{PacketProcessor: processor, analysis: analysis, clock: clock}
-		if err := s.SetNativePacketProcessor(owner); err != nil {
-			processor.Close()
-			analysis.Stop()
 			return tapCapturePass{}, err
 		}
 		return tapCapturePass{Close: func() error { return owner.FinishCapture(context.Background()) }}, nil
 	}
+}
+
+func newTapDNSNativeOwner(ctx context.Context, s *source.LocalSource, af *hunter.ApplicationFilter, config tapDNSConfig) (*tapDNSNativeOwner, error) {
+	cfg := config.Native
+	clock := observationclock.NewLive(nil)
+	if s.IsFiniteReplay() {
+		clock = observationclock.NewReplay()
+	}
+	cfg.ObservationClock = clock
+	analysis := dns.NewAnalyzerWithObservationClock(config.DetectTunneling, clock)
+	provider := hunter.NewDNSPacketSelectionProvider(af, config.Domains, func(message dns.PacketMessage) {
+		analysis.AnalyzeMessage(message)
+	}, func(info capture.PacketInfo, metadata *data.PacketMetadata, validate func(*pipeline.PacketEnvelope) bool, release func()) error {
+		err := s.PublishRetainedPacket(info, metadata, validate, release)
+		if errors.Is(err, source.ErrRetainedSelectionRejected) {
+			return errors.Join(dns.ErrPacketSelectionRejected, err)
+		}
+		return err
+	}, s.RecordNativeAnalysisLoss)
+	processor, err := dns.NewPacketProcessor(ctx, provider, cfg)
+	if err != nil {
+		analysis.Stop()
+		return nil, err
+	}
+	owner := &tapDNSNativeOwner{PacketProcessor: processor, analysis: analysis, clock: clock}
+	if err := s.SetNativePacketProcessor(owner); err != nil {
+		processor.Close()
+		analysis.Stop()
+		return nil, err
+	}
+	return owner, nil
 }

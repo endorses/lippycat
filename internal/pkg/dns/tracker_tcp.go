@@ -555,7 +555,7 @@ func (s *dnsTCPStream) message(wire []byte, start reassembly.Sequence, ci gopack
 	metadata.CorrelatedQuery = result.Correlated
 	metadata.QueryResponseTimeMs = result.RTT.Milliseconds()
 	if s.packet != nil {
-		message := PacketMessage{Wire: wire, Metadata: metadata, Generation: s.generation, Direction: direction, StartSequence: start, FrameBytes: len(wire) + 2, CaptureInfo: ci, TimestampKnown: input.TimestampKnown}
+		message := PacketMessage{Wire: wire, Metadata: metadata, Generation: s.generation, Direction: direction, StartSequence: start, FrameBytes: len(wire) + 2, CaptureInfo: ci, TimestampKnown: input.TimestampKnown, ObservationScope: s.scope, CheckedEncapsulationScope: s.prefix}
 		if !q.packetOwner.queueFrame(s.packet, message, workspace) {
 			s.fail()
 			return

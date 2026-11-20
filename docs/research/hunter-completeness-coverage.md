@@ -2052,3 +2052,86 @@ The final serialized `make test` passes all-tag tests, integration and dedicated
 LI suites. A prior concurrent verification run encountered a transient busy
 local integration port; the complete rerun passed after the other network test
 processes had ended. No unrelated source changes were required.
+
+<a id="hc-20-dns-evidence"></a>
+
+### HC-10/HC-20 follow-up: native DNS tunneling evidence ownership
+
+These findings remain **partial**. Completed native DNS messages now carry their
+validated physical observation scope and independently checked encapsulation
+path into hunter and tap packet enrichment. UDP uses its admitted capture context;
+TCP uses its framing generation's context, including completions delivered while
+another original is being processed. The evidence key preserves both components
+without appending capture-policy generation. Framing, correlation and selecting
+policy boundaries retain their existing ownership.
+
+One existing tunneling detector retains all sources under its configured global
+domain and evidence limits. Repeated messages from one physical source still
+accumulate evidence; independent interfaces, files, epochs or checked paths do
+not supply each other's counts or scores. Native messages with unavailable or
+incomplete source context receive stateless entropy without entering the legacy
+empty namespace. Packet-only enrichment uses supplied validated captured facts;
+wholly unstamped legacy calls retain their explicit compatibility path. The
+legacy metadata-only analyzer API remains available without granting a native
+source identity.
+A generic transformed original with no retained checked path stamp remains
+stateless instead of using its shortened visible path. Recipe-only reconstruction
+for arbitrary generic callers is not qualified here; supported native capture
+normalization supplies the source-owned stamp.
+
+Borrowed message scopes remain local metadata and are omitted from JSON/YAML.
+Detached completion frames account for retained source/path text through their
+existing shared ledger. No per-source detector, registry, janitor, resource default
+or new dependency is introduced. Existing observation-clock, source-boundary,
+scoring and expiry behavior remains owned by the analyzer.
+
+This affects packet enrichment, including forwarded whole-message DNS metadata.
+It does not grant selection, create a synthetic original or emit canonical
+notices. Canonical DNS events reconstruct validated message metadata independently;
+the event runtime's separate scoped detector produces notices. The canonical
+analysis revision and stored event policy therefore remain unchanged. No wire,
+signing-input or retained-storage format changes are introduced.
+
+Implementation: [analyzer.go](../../internal/pkg/dns/analyzer.go),
+[packet_selection.go](../../internal/pkg/dns/packet_selection.go),
+[packet_scope.go](../../internal/pkg/dns/packet_scope.go),
+[packet_processor.go](../../internal/pkg/dns/packet_processor.go),
+[tracker_tcp.go](../../internal/pkg/dns/tracker_tcp.go),
+[hunter callback](../../internal/pkg/hunter/dns_selection_hunter.go), and
+[tap ownership](../../cmd/tap/dns_capture.go).
+Regressions: [analyzer_source_test.go](../../internal/pkg/dns/analyzer_source_test.go),
+[packet_message_scope_test.go](../../internal/pkg/dns/packet_message_scope_test.go),
+[hunter evidence paths](../../internal/pkg/hunter/dns_evidence_scope_test.go), and
+[tap evidence paths](../../cmd/tap/dns_evidence_scope_test.go).
+
+Baselines reproduce merged counts for two actual stamped interfaces, twelve
+hunter cross-source cases and three tap cross-file cases. Hunter checks exercise
+UDP, split TCP and coalesced TCP against interface, file, epoch and checked VNI
+changes, plus same-source and managed-policy-update controls. Tap checks use real
+file capture, processor publication and PCAP output for two passes, verifying
+per-source counts and unchanged original bytes and times. Whole-message scores
+are projected only where complete-message metadata belongs; split contributors
+and coalesced originals keep their established metadata behavior.
+
+Core tests cover supplied source facts and known-zero values, ordered VLAN,
+VXLAN and ESP paths, global detector limits, source-boundary retirement, stopped
+owners, explicit incomplete-context refusal, private JSON/YAML omission and exact
+queued-source charge/refund. A real transformed-original regression stays
+stateless without its checked stamp and accumulates exactly one query once the
+stamp is supplied. The final full DNS race suite passes (2.966s).
+
+Focused hunter/tap races pass three repetitions in ordinary (1.352s, 1.582s) and
+LI (1.362s, 2.095s) builds. Full affected LI races pass DNS (3.041s), capture
+(35.357s), hunter (40.203s), tap (14.533s) and local source (3.392s). Independent
+review found no remaining concrete supported-path issue and confirmed canonical
+event policy/output independence.
+
+Final `make test` passes all-tag tests, integration (123.323s) and dedicated LI
+suites. Affected LI race tests pass DNS, capture, hunter, tap and local source;
+focused hunter/tap races pass three repetitions in ordinary and LI builds.
+`make build-matrix verify-no-li` passes supported non-CUDA builds, vet and LI
+implementation exclusion. Manual checks and every EN/DE/CA edition build pass,
+with all 6,638 current messages translated; the existing gettext/mdBook version
+warning remains nonfatal. Tests use an overlay of the committed event API to
+preserve unrelated local protobuf drafts. No live NIC/CUDA, performance target
+or complete protocol/output/restart matrix qualification is claimed.

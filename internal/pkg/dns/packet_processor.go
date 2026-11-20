@@ -269,7 +269,7 @@ func (p *PacketProcessor) ProcessPacket(info capture.PacketInfo) bool {
 					p.currentInfo = info
 					p.tracker.ObservePacket(context.scope, packet, metadata)
 					p.currentInfo = capture.PacketInfo{}
-					p.completeUDP(original, wire, metadata)
+					p.completeUDP(original, wire, metadata, context)
 				} else {
 					original.failed = true
 				}
@@ -500,7 +500,9 @@ func packetIntervals(a reassembly.Sequence, alen int, b reassembly.Sequence, ble
 // queueFrame retains completion facts under the already configured shared
 // ledger. Providers run only after the tracker mutex has been released.
 func (p *PacketProcessor) queueFrame(s *packetStream, message PacketMessage, workspace uint64) bool {
-	cost := uint64(unsafe.Sizeof(packetFrame{})) + uint64(len(message.Wire)) + workspace
+	// A queued completion may outlive its stream. Charge its immutable source
+	// backing independently rather than relying on the stream's ownership.
+	cost := uint64(unsafe.Sizeof(packetFrame{})) + uint64(len(message.Wire)) + workspace + uint64(message.ObservationScope.RetainedTextBytes()+message.CheckedEncapsulationScope.RetainedTextBytes())
 	if !p.reserve(cost) {
 		return false
 	}
@@ -514,9 +516,9 @@ func (p *PacketProcessor) queueFrame(s *packetStream, message PacketMessage, wor
 	p.jobsTail = frame
 	return true
 }
-func (p *PacketProcessor) completeUDP(o *packetOriginal, wire []byte, m *types.DNSMetadata) {
+func (p *PacketProcessor) completeUDP(o *packetOriginal, wire []byte, m *types.DNSMetadata, context dnsTCPContext) {
 	// A UDP original supplies exactly one complete message.
-	message := PacketMessage{Wire: wire, Metadata: m, FrameBytes: len(wire), CaptureInfo: o.info.Packet.Metadata().CaptureInfo, TimestampKnown: packetPhysicalKnown(o.info)}
+	message := PacketMessage{Wire: wire, Metadata: m, FrameBytes: len(wire), CaptureInfo: context.ci, TimestampKnown: context.physicalKnown, ObservationScope: context.scope, CheckedEncapsulationScope: context.prefix}
 	p.selectFrame(nil, o, message)
 }
 func (p *PacketProcessor) drainFrames() {

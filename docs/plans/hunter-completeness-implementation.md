@@ -322,6 +322,7 @@ Primary modules: [capture](../../internal/pkg/capture),
 - [x] Preserve established event UIDs through active connection summaries and native TCP generations despite reuse-cache expiry/eviction, with bounded canonical mirror ownership, exact retirement and immutable completion identity.
 - [x] Isolate detector classifications, cached results and SIP endpoint-pair promotion by explicitly supplied physical file interface index, preserving known-zero facts, display-label independence and aggregate limits.
 - [x] Preserve independently checked VLAN/tunnel paths across direct, native-envelope and original-plus-recipe event ingress, including UID, TCP and association ownership, with truthful unavailable representations and pre-use contradiction checks.
+- [x] Preserve validated physical source and checked path in native DNS packet tunneling evidence through UDP/TCP, hunter/tap callbacks and generic stamped-packet enrichment, retaining one global detector budget and independent selection-policy generations.
 - [ ] Preserve original and derived packet representations explicitly, including original lengths/time/link type and transformation provenance. Define the decoded view used for matching.
 - [ ] Inject a coherent monotonic live clock and a per-pass capture-time high-water clock for replay. Keep credential validity, authorization, reconnect/pacing and shutdown on their own appropriate clocks.
 - [x] Share an injectable high-water observation clock across detector results, flows, SIP pairs and state helpers; give offline classification and SIP continuation labeling independent per-pass capture-time ownership, inclusive expiry before refresh and no wall-clock cleanup workers.
@@ -13797,3 +13798,44 @@ The final serialized `make test` passes all-tag tests, integration and dedicated
 LI suites. A prior concurrent verification run encountered a transient busy
 local integration port; the complete rerun passed after the other network test
 processes had ended. No unrelated source changes were required.
+
+## Execution update — DNS tunneling evidence source isolation
+
+Completed DNS packet messages now retain their validated physical observation
+scope and separate checked path through UDP admission and native TCP completion.
+Hunter and tap feed this context to the shared analyzer. Evidence keys preserve
+physical source facts without capture-policy generation, so independent sources
+cannot influence same-domain query counts or scores while repeated messages from
+one source continue to accumulate evidence. Framing and selecting policy
+lifetimes retain their existing namespaces and authority.
+
+Unavailable native context supplies stateless entropy without seeding global
+legacy evidence. Generic packet-only analysis uses supplied captured source/path
+facts; wholly unstamped legacy calls and the metadata-only analyzer API retain
+their compatibility behavior. Queued completion frames account retained scope
+text through the existing shared ledger. One configured detector continues to
+bound all sources; no per-source budget or cleanup owner is introduced.
+
+The [DNS evidence follow-up](../research/hunter-completeness-coverage.md#hc-20-dns-evidence)
+records implementation and qualification. This changes packet enrichment only.
+Canonical DNS metadata is reconstructed independently, and canonical notices use
+the event runtime's own scoped detector. No canonical analysis revision, stored
+event policy, wire/signing input, retained-storage format, resource default or
+dependency changes are introduced. Broader all-owner propagation remains open.
+
+Read-only follow-up audits leave concrete work under the open source-propagation
+and correlation tasks: native mail session/assembler keys omit separately checked
+tunnel prefixes; RADIUS hunter/tap association ingress passes only interface text;
+and the DNS TUI view still invents RTT by matching a transaction ID without
+source or question proof. These are independent of the packet tunneling-evidence
+fix and remain unimplemented in this increment.
+
+Final `make test` passes all-tag tests, integration (123.323s) and dedicated LI
+suites. Affected LI race tests pass DNS, capture, hunter, tap and local source;
+focused hunter/tap races pass three repetitions in ordinary and LI builds.
+`make build-matrix verify-no-li` passes supported non-CUDA builds, vet and LI
+implementation exclusion. Manual checks and every EN/DE/CA edition build pass,
+with all 6,638 current messages translated; the existing gettext/mdBook version
+warning remains nonfatal. Tests use an overlay of the committed event API to
+preserve unrelated local protobuf drafts. No live NIC/CUDA, performance target
+or complete protocol/output/restart matrix qualification is claimed.

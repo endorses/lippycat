@@ -40,6 +40,12 @@ func dnsPacketNamespaceScratch() uint64 {
 // authorize reconstruction or correlation. A validated UDP datagram can still
 // supply its own selection evidence when source identity is unavailable.
 func (p *PacketProcessor) captureContext(info capture.PacketInfo) (dnsTCPContext, bool) {
+	context, valid := packetCaptureContext(info)
+	context.retention, context.retentionKnown = p.now, p.nowKnown
+	return context, valid
+}
+
+func packetCaptureContext(info capture.PacketInfo) (dnsTCPContext, bool) {
 	packet := info.Packet
 	if packet == nil || packet.NetworkLayer() == nil || packet.Metadata() == nil {
 		return dnsTCPContext{}, false
@@ -108,5 +114,5 @@ func (p *PacketProcessor) captureContext(info capture.PacketInfo) (dnsTCPContext
 	}
 	ci := packet.Metadata().CaptureInfo
 	ci.AncillaryData = nil
-	return dnsTCPContext{ci: ci, scope: scope, prefix: prefix, namespace: namespace, retention: p.now, retentionKnown: p.nowKnown, physicalKnown: packetPhysicalKnown(info)}, true
+	return dnsTCPContext{ci: ci, scope: scope, prefix: prefix, namespace: namespace, physicalKnown: packetPhysicalKnown(info)}, true
 }

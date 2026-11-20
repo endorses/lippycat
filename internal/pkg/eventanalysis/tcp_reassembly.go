@@ -59,7 +59,7 @@ type reassemblyEndpoint struct {
 }
 
 func sourceReassemblyKey(source Source) (reassemblySourceKey, error) {
-	for _, text := range []string{source.NodeID, source.CaptureEpoch, source.CaptureSource, source.InterfaceName, source.InputFile} {
+	for _, text := range []string{source.NodeID, source.ProducerSessionID, source.CaptureEpoch, source.CaptureSource, source.InterfaceName, source.InputFile} {
 		if len(text) > observationscope.MaxIdentifierBytes || !utf8.ValidString(text) {
 			return reassemblySourceKey{}, observationscope.ErrInvalidScope
 		}
@@ -68,6 +68,9 @@ func sourceReassemblyKey(source Source) (reassemblySourceKey, error) {
 	physicalName := facts.InterfaceName
 	if facts.NodeID == "" {
 		facts.NodeID = source.NodeID
+	}
+	if facts.ProducerSessionID == "" {
+		facts.ProducerSessionID = source.ProducerSessionID
 	}
 	if facts.CaptureEpoch == "" {
 		facts.CaptureEpoch = source.CaptureEpoch
@@ -1069,7 +1072,7 @@ func sameCaptureMark(mark reassemblyMark, ctx reassemblyContext, ci gopacket.Cap
 }
 
 func sameSource(a, b Source) bool {
-	if a.ObservationScope != b.ObservationScope || a.NodeID != b.NodeID || a.CaptureSource != b.CaptureSource || a.InterfaceName != b.InterfaceName || a.InterfaceIndex != b.InterfaceIndex || a.InputFile != b.InputFile || a.CaptureScope != b.CaptureScope || a.Partial != b.Partial || len(a.ProcessorNodeIDs) != len(b.ProcessorNodeIDs) {
+	if a.ObservationScope != b.ObservationScope || a.NodeID != b.NodeID || a.ProducerSessionID != b.ProducerSessionID || a.CaptureSource != b.CaptureSource || a.InterfaceName != b.InterfaceName || a.InterfaceIndex != b.InterfaceIndex || a.InputFile != b.InputFile || a.CaptureScope != b.CaptureScope || a.Partial != b.Partial || len(a.ProcessorNodeIDs) != len(b.ProcessorNodeIDs) {
 		return false
 	}
 	for i := range a.ProcessorNodeIDs {
@@ -1284,7 +1287,7 @@ func (r *Runtime) observeTCP(source Source, packet gopacket.Packet, timestamp ti
 	var namespace string
 	var err error
 	if r.framingRetention() != nil {
-		for _, text := range []string{source.NodeID, source.CaptureEpoch, source.CaptureSource, source.InterfaceName, source.InputFile} {
+		for _, text := range []string{source.NodeID, source.ProducerSessionID, source.CaptureEpoch, source.CaptureSource, source.InterfaceName, source.InputFile} {
 			if len(text) > observationscope.MaxIdentifierBytes || !utf8.ValidString(text) {
 				r.addOwnedCounter(&r.stats.Invalid, 1)
 				return

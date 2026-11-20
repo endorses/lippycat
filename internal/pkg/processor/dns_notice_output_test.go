@@ -36,7 +36,7 @@ func TestDNSNoticeSlowSubscriberAndFailedLogAreIndependent(t *testing.T) {
 			require.NoError(t, p.eventDispatcher.Start(context.Background()))
 			flow := p.flowController.Determine()
 			for i := range 8 {
-				p.emitProtocolEventsWithScope("origin", fmt.Sprint(i), []*data.CapturedPacket{dnsNoticeIntegrationPacket(t, time.Duration(i)*time.Second)})
+				p.emitProtocolEventsWithScope("origin", "", fmt.Sprint(i), []*data.CapturedPacket{dnsNoticeIntegrationPacket(t, time.Duration(i)*time.Second)})
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()

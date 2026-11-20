@@ -317,6 +317,8 @@ Primary modules: [capture](../../internal/pkg/capture),
 - [x] Preserve supplied live backend interface indices through capture, derived views, pipeline/wire adapters and hunter/tap conversion; keep file-domain interface IDs separate and unknown live indices uninferred. Reset each record's effective link type so a transformed predecessor cannot relabel it.
 - [ ] Carry identity through fragments, TCP streams, detector flows, SIP scheduling/predecessors, DNS/RADIUS correlation, mail buffers, media association and event generation.
 - [x] Use exact complete local observation namespaces for general event TCP reassembly and hunter SMTP, preserving original endpoints, known-zero facts and ordered encapsulation before native lookup or overlap preflight.
+- [x] Scope event flow UIDs by the canonical observed-source namespace while retaining explicit mirror equivalence, tuple-only Community ID, global identity-cache limits and existing EOF/clock lifetimes.
+- [x] Carry explicitly supplied producer-session fallbacks through native envelopes and processor ordinary, duplicate-ledger and prepared event paths without replacing authoritative captured scope.
 - [ ] Preserve original and derived packet representations explicitly, including original lengths/time/link type and transformation provenance. Define the decoded view used for matching.
 - [ ] Inject a coherent monotonic live clock and a per-pass capture-time high-water clock for replay. Keep credential validity, authorization, reconnect/pacing and shutdown on their own appropriate clocks.
 - [x] Share an injectable high-water observation clock across detector results, flows, SIP pairs and state helpers; give offline classification and SIP continuation labeling independent per-pass capture-time ownership, inclusive expiry before refresh and no wall-clock cleanup workers.
@@ -13594,3 +13596,50 @@ exclusion. `make manual-check manual` passes English, German and Catalan with al
 6,633 current messages translated; the existing gettext/mdBook version warning is
 nonfatal. Independent review found no remaining concrete source issue. No live NIC,
 CUDA or complete all-protocol/output/restart matrix qualification is claimed.
+
+
+## Execution update — source-scoped event flow UIDs
+
+Event identity lookup now uses a private fixed-size digest of the canonical
+observed-source namespace. Supplied producer/session/epoch, physical source/file
+identities, known-zero facts, IP version and ordered encapsulation remain
+distinct. Explicit mirror domains retain their existing interface equivalence;
+physical event provenance and connection-summary keys are preserved. Community
+ID continues to identify the normalized tuple independently of observation source.
+
+Legacy cache callers retain a separate namespace. All sources share the configured
+capacity and LRU; selected-domain expiry and identity TTL remain unchanged. EOF
+continues to flush summaries while retaining cached identities, explicit domain
+closure retires only its own identities, and runtime reset creates fresh state.
+Invalid source identifiers retain stateless metadata and Community ID without
+looking up or admitting a cached UID. Their existing clock behavior is unchanged.
+
+Explicit producer-session fallbacks now survive native envelopes and processor
+ordinary, duplicate-ledger, native and prepared event entrypoints. Captured scope
+and caller overrides retain authority; missing sessions are not manufactured.
+Retained fallback text is validated, owned and charged to native analysis limits.
+No wire or event schema changes are introduced. Analysis revision
+`network-observations-v9` distinguishes the changed output and requires pending
+v8 records to drain under their original profile before storage rotation.
+
+The [source UID follow-up](../research/hunter-completeness-coverage.md#hc-20-source-uids)
+records the bounded claim and remaining gaps. Alignment of UID/cache and
+connection-generation lifetimes remains open, as do the broad all-owner source
+propagation and cross-scope verification rows. Additional raw domain and stripped
+tunnel-prefix imports are not claimed by these supplied-scope fixtures.
+
+Focused UID/ICMP races pass three repetitions, and full event-analysis races pass
+ordinary (9.114s) and LI (9.400s). Final affected LI races pass flowid, eventconfig,
+hunter (40.101s) and processor (154.535s). Explicit session propagation and v8
+pending-policy/data preservation, refusal and drained rotation also pass focused
+LI races. The pre-fix runtime reproduces cross-source UID reuse. Full-suite
+verification caught an initial EOF lifetime regression; it was corrected while
+preserving the unchanged ICMP identity fixture. Independent final review found
+no remaining concrete source finding.
+
+`make test` passes all-tag tests, integration (119.911s) and dedicated LI suites.
+`make build-matrix verify-no-li` passes supported non-CUDA builds, vet and LI
+exclusion. `make manual-check manual` passes English, German and Catalan with
+6,634 current messages translated; the existing gettext/mdBook version warning
+is nonfatal. No live NIC/CUDA or complete protocol/output/restart matrix is
+qualified. No throughput, latency, CPU/RSS or soak acceptance gate is introduced.

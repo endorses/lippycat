@@ -1758,3 +1758,79 @@ exclusion. All manual editions pass checks/build with 6,633 current messages
 translated. The existing gettext/mdBook version warning is nonfatal. These
 fixtures do not qualify live NIC/CUDA hardware or every protocol/output/restart
 combination.
+
+
+<a id="hc-20-source-uids"></a>
+
+### HC-10/HC-20 follow-up: source-scoped event flow identities
+
+These findings remain **partial**. The event runtime now keys cached flow UIDs
+by the same canonical observed-source projection used for native TCP namespaces.
+It preserves supplied producer/session/epoch, file argument/section/interface,
+IP version, known-zero distinctions and ordered VLAN/VXLAN/ESP facts. Physical
+interfaces remain separate unless an explicit observation domain groups mirrors.
+Mirror equivalence does not rewrite physical event provenance or change
+conntrack's existing physical summary keys. Community ID remains tuple-based.
+
+The cache retains a fixed-size private digest per key, with an explicit
+scoped/unscoped discriminator. Existing callers retain the legacy namespace;
+even the all-zero scoped digest cannot collide with it. All sources and clock
+domains share the existing aggregate capacity and LRU. Selected-domain expiry,
+identity TTL and physical event timestamps keep their existing behavior.
+Legacy EOF flushes summaries while retaining cached identity; explicit domain
+closure retires only that domain, and runtime reset creates a fresh cache.
+
+Explicit producer-session fallbacks now reach event analysis through native
+envelopes and processor ordinary, duplicate-ledger, native and prepared entry
+points. An authoritative session already present in immutable observation scope
+wins over a fallback; transport reconnect does not replace captured identity.
+Missing sessions stay unavailable. Retained fallback text is validated, cloned
+and charged to native analysis retention. The fallback is used only in the local analysis namespace; existing event
+producers still assign public delivery identity. No event or wire schema changes
+are introduced.
+
+Invalid source identifiers continue to permit stateless protocol observations.
+They retain tuple-only Community ID with an empty UID and cannot look up,
+refresh or admit an identity-cache entry. This increment does not change their
+existing observation-clock behavior or claim to qualify every source admission
+boundary. Raw scalar observation-domain import and additional stripped-tunnel
+prefix propagation remain outside this increment; explicitly supplied immutable
+scope facts are preserved.
+
+The independently configured identity-cache and connection-summary lifetimes
+still differ. Cache eviction or earlier UID expiry can create a later application
+UID while an existing summary retains its initial UID. The broad identity and
+all-owner propagation rows remain open; this increment does not qualify every
+fragment, detector, SIP, RADIUS, mail or media consumer.
+
+Implementation: [flowid.go](../../internal/pkg/flowid/flowid.go),
+[runtime.go](../../internal/pkg/eventanalysis/runtime.go),
+[tcp_reassembly.go](../../internal/pkg/eventanalysis/tcp_reassembly.go),
+[native.go](../../internal/pkg/eventanalysis/native.go), and
+[protocol_events.go](../../internal/pkg/processor/protocol_events.go).
+Regressions: [scope_test.go](../../internal/pkg/flowid/scope_test.go),
+[uid_scope_test.go](../../internal/pkg/eventanalysis/uid_scope_test.go),
+[producer_session_test.go](../../internal/pkg/eventanalysis/producer_session_test.go),
+and [producer_session_events_test.go](../../internal/pkg/processor/producer_session_events_test.go).
+
+Analysis revision `network-observations-v9` distinguishes the new UID behavior.
+Pending previous-revision records require their original profile to drain;
+recovery tests preserve v8 policy/data, refuse incompatible pending records and
+permit rotation after drain. No throughput, latency, CPU/RSS or soak target is
+introduced.
+
+Qualification: the pre-fix runtime reproduces cross-source UID reuse. Focused UID
+and unchanged ICMP regressions pass races three repetitions, including supplied
+scope variants, tunnel endpoints, mirror sharing, reverse tuples, protocol/conn
+UID agreement, invalid-source cache refusal and EOF/domain/reset lifetimes. Full
+event-analysis races pass ordinary (9.114s) and LI (9.400s). Final affected LI
+races pass flowid, eventconfig, hunter (40.101s) and processor (154.535s). Producer
+session and v8 recovery regressions also pass focused LI races.
+
+`make test` passes all-tag tests, integration (119.911s) and dedicated LI suites.
+`make build-matrix verify-no-li` passes supported non-CUDA builds, vet and LI
+exclusion. `make manual-check manual` passes all editions with 6,634 current
+messages translated. The existing gettext/mdBook version warning is nonfatal.
+Independent review found no remaining concrete source issue. The initial EOF
+integration regression was corrected without weakening its existing ICMP fixture.
+No live NIC/CUDA or complete protocol/output/restart matrix is qualified.

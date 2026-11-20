@@ -184,6 +184,10 @@ type Identity struct {
 	CommunityID string
 }
 
+// Scope is a caller-owned digest of a validated observation namespace. The
+// cache retains no source identifiers. Community ID remains tuple-based.
+type Scope [32]byte
+
 type Config struct {
 	MaxEntries  int
 	IdleTimeout time.Duration
@@ -203,6 +207,8 @@ type Stats struct {
 type cacheKey struct {
 	flow   Key
 	domain clockdomain.Domain
+	scope  Scope
+	scoped bool
 }
 
 type entry struct {
@@ -246,6 +252,17 @@ func (c *Cache) LookupObserved(flow events.FlowTuple, now time.Time) (Identity, 
 
 // LookupObservedDomain isolates clock expiry while sharing global capacity and LRU pressure.
 func (c *Cache) LookupObservedDomain(flow events.FlowTuple, now time.Time, domain clockdomain.Domain) (Identity, error) {
+	return c.lookupObservedDomain(flow, now, domain, Scope{}, false)
+}
+
+// LookupObservedDomainScoped isolates identities by observation namespace. Every
+// scope, including zero, is distinct from the legacy unscoped APIs. All scopes
+// share the configured capacity, LRU and selected-domain expiry.
+func (c *Cache) LookupObservedDomainScoped(flow events.FlowTuple, now time.Time, domain clockdomain.Domain, scope Scope) (Identity, error) {
+	return c.lookupObservedDomain(flow, now, domain, scope, true)
+}
+
+func (c *Cache) lookupObservedDomain(flow events.FlowTuple, now time.Time, domain clockdomain.Domain, scope Scope, scoped bool) (Identity, error) {
 	if !domain.Valid() {
 		return Identity{}, fmt.Errorf("invalid clock domain")
 	}
@@ -257,8 +274,8 @@ func (c *Cache) LookupObservedDomain(flow events.FlowTuple, now time.Time, domai
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.expireLocked(now, domain)
-	scoped := cacheKey{flow: key, domain: domain}
-	if elem, ok := c.entries[scoped]; ok {
+	scopedKey := cacheKey{flow: key, domain: domain, scope: scope, scoped: scoped}
+	if elem, ok := c.entries[scopedKey]; ok {
 		item := elem.Value.(*entry)
 		item.lastSeen = now
 		c.lru.MoveToFront(elem)
@@ -272,8 +289,8 @@ func (c *Cache) LookupObservedDomain(flow events.FlowTuple, now time.Time, domai
 		return Identity{}, fmt.Errorf("generate flow UID: %w", err)
 	}
 	identity := Identity{UID: uid, CommunityID: communityID}
-	elem := c.lru.PushFront(&entry{key: scoped, identity: identity, lastSeen: now})
-	c.entries[scoped] = elem
+	elem := c.lru.PushFront(&entry{key: scopedKey, identity: identity, lastSeen: now})
+	c.entries[scopedKey] = elem
 	if c.lru.Len() > c.cfg.MaxEntries {
 		c.removeLocked(c.lru.Back())
 		c.evictions.Add(1)
@@ -300,6 +317,17 @@ func (c *Cache) EnrichObserved(env events.Envelope, retentionTime time.Time) (ev
 // EnrichObservedDomain preserves event time and isolates retention clock ownership.
 func (c *Cache) EnrichObservedDomain(env events.Envelope, retentionTime time.Time, domain clockdomain.Domain) (events.Envelope, error) {
 	identity, err := c.LookupObservedDomain(env.Flow, retentionTime, domain)
+	if err != nil {
+		return env, err
+	}
+	env.UID, env.CommunityID = identity.UID, identity.CommunityID
+	return env, nil
+}
+
+// EnrichObservedDomainScoped preserves physical event time and attaches identity
+// in a validated caller-supplied observation namespace.
+func (c *Cache) EnrichObservedDomainScoped(env events.Envelope, retentionTime time.Time, domain clockdomain.Domain, scope Scope) (events.Envelope, error) {
+	identity, err := c.LookupObservedDomainScoped(env.Flow, retentionTime, domain, scope)
 	if err != nil {
 		return env, err
 	}

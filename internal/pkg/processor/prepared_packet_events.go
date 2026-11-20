@@ -170,7 +170,7 @@ func (p *Processor) emitPreparedProtocolEvents(batch *source.PacketBatch, packet
 		return err
 	}
 	producer, provenance := p.eventSource(batch.SourceID)
-	base := eventanalysis.Source{NodeID: producer, CaptureSource: provenance.CaptureSource, CaptureEpoch: batch.CaptureEpoch, ProcessorNodeIDs: provenance.ProcessorNodeIDs}
+	base := eventanalysis.Source{NodeID: producer, CaptureSource: provenance.CaptureSource, ProducerSessionID: batch.ProducerSessionID, CaptureEpoch: batch.CaptureEpoch, ProcessorNodeIDs: provenance.ProcessorNodeIDs}
 	var firstErr error
 	for i, packet := range packets {
 		claim, include := p.beginPacketConsumer(batch, i, "analysis/events")

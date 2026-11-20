@@ -123,7 +123,7 @@ func (p *Processor) emitConsumerProtocolEvents(batch *source.PacketBatch, packet
 		return
 	}
 	if p.packetDuplicates == nil {
-		p.emitProtocolEventsWithScope(batch.SourceID, batch.CaptureEpoch, packets)
+		p.emitProtocolEventsWithScope(batch.SourceID, batch.ProducerSessionID, batch.CaptureEpoch, packets)
 		return
 	}
 	p.eventAnalysisMu.RLock()
@@ -136,7 +136,7 @@ func (p *Processor) emitConsumerProtocolEvents(batch *source.PacketBatch, packet
 		return
 	}
 	producer, provenance := p.eventSource(batch.SourceID)
-	accepted, err := p.eventRuntime.ObserveCapturedAccepted(eventanalysis.Source{NodeID: producer, CaptureSource: provenance.CaptureSource, CaptureEpoch: batch.CaptureEpoch, ProcessorNodeIDs: provenance.ProcessorNodeIDs}, selected.packets)
+	accepted, err := p.eventRuntime.ObserveCapturedAccepted(eventanalysis.Source{NodeID: producer, CaptureSource: provenance.CaptureSource, ProducerSessionID: batch.ProducerSessionID, CaptureEpoch: batch.CaptureEpoch, ProcessorNodeIDs: provenance.ProcessorNodeIDs}, selected.packets)
 	for index, claim := range selected.claims {
 		finishPacketConsumer(claim, index < len(accepted) && accepted[index])
 	}

@@ -5,6 +5,7 @@ package eventanalysis
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -46,6 +47,7 @@ type Source struct {
 	// or a replacement for the analysis runtime's current correlation keys.
 	ObservationScope                                observationscope.Scope
 	NodeID, CaptureSource, InterfaceName, InputFile string
+	ProducerSessionID                               string
 	CaptureEpoch                                    string
 	InterfaceIndex                                  uint32
 	ProcessorNodeIDs                                []string
@@ -978,6 +980,13 @@ func (r *Runtime) envelope(source Source, meta *data.PacketMetadata, ts time.Tim
 		nodeID = source.CaptureSource
 	}
 	env := events.Envelope{Timestamp: ts, NodeID: nodeID, Flow: flow, CaptureScope: scope, Partial: partial, Provenance: events.SourceProvenance{ObservationScope: source.ObservationScope, CaptureSource: source.CaptureSource, InterfaceName: source.InterfaceName, InterfaceIndex: source.InterfaceIndex, InputFile: source.InputFile, ProcessorNodeIDs: append([]string(nil), source.ProcessorNodeIDs...)}}
+	namespace, namespaceErr := r.cachedSourceNamespace(effectiveAssociationSource(source, env))
+	if namespaceErr != nil {
+		// Unrepresentable source facts may still produce stateless protocol
+		// observations. They cannot borrow a cached identity from another source.
+		env.CommunityID, err = flowid.CommunityID(flow, r.cfg.Flow.Seed)
+		return env, err
+	}
 	retentionTime := ts
 	if r.watermarkKnown && r.watermark.After(retentionTime) {
 		retentionTime = r.watermark
@@ -985,7 +994,11 @@ func (r *Runtime) envelope(source Source, meta *data.PacketMetadata, ts time.Tim
 	if r.expiryWatermarkKnown && r.expiryWatermark.After(retentionTime) {
 		retentionTime = r.expiryWatermark
 	}
-	return r.identity.EnrichObservedDomain(env, retentionTime, r.domain)
+	// Source equivalence follows native stream policy, but identity retention
+	// does not inherit the association owner's reset/EOF generations. EOF may
+	// flush summaries while intentionally retaining the configured identity TTL.
+	identityScope := sha256.Sum256([]byte("event-analysis-uid-scope-v1\x00" + namespace))
+	return r.identity.EnrichObservedDomainScoped(env, retentionTime, r.domain, flowid.Scope(identityScope))
 }
 
 func (r *Runtime) emit(ev events.Event) {

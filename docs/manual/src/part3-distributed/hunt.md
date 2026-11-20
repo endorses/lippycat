@@ -499,7 +499,9 @@ DNS tunneling input already outside its configured evidence window keeps statele
 
 Event analysis expires connection summaries and protocol associations before each valid record can reuse them, including records within one transported batch. Expiry uses the selected clock domain’s monotonic high-water. Connection, TCP and DHCP/NTP deadlines are inclusive; other analyzers retain their configured age boundary. Backward records can be accounted as new observations, but cannot merge into retired summaries, recover expired DHCP/NTP associations or complete expired SMTP DATA transactions. Invalid records do not advance expiry. Physical event timestamps and the separate live and replay clocks remain unchanged; timer progress does not become capture-order progress.
 
-The analysis revision `network-observations-v8` changes policy fingerprints for every event profile, including non-DNS profiles. Pending records from an earlier version or an unversioned profile are preserved and refused by the new profile; drain them under their original version and profile. Once drained, the spool can rotate to the new profile.
+Event flow UIDs are scoped by producer, supplied producer session, capture epoch, logical source, file identity and ordered encapsulation. Physical interfaces remain separate unless a supplied observation domain explicitly groups mirrors; known-zero facts remain distinct from unavailable facts. Community ID remains based on the normalized packet tuple, so separate sources can share a Community ID while retaining different UIDs. Invalid source identifiers retain stateless metadata and Community ID without a cached UID. Identity-cache retention and connection-summary retention remain independent.
+
+The analysis revision `network-observations-v9` changes policy fingerprints for every event profile, including non-DNS profiles. Pending records from an earlier version or an unversioned profile are preserved and refused by the new profile; drain them under their original version and profile. Once drained, the spool can rotate to the new profile.
 
 ### HTTP Hunter (`hunt http`) {#http-hunter-hunt-http}
 

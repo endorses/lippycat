@@ -73,7 +73,7 @@ func (p *Processor) emitConsumerNativeProtocolEvents(batch *source.PacketBatch) 
 		return
 	}
 	producer, provenance := p.eventSource(batch.SourceID)
-	eventSource := eventanalysis.Source{NodeID: producer, CaptureSource: provenance.CaptureSource, CaptureEpoch: batch.CaptureEpoch, ProcessorNodeIDs: provenance.ProcessorNodeIDs}
+	eventSource := eventanalysis.Source{NodeID: producer, CaptureSource: provenance.CaptureSource, ProducerSessionID: batch.ProducerSessionID, CaptureEpoch: batch.CaptureEpoch, ProcessorNodeIDs: provenance.ProcessorNodeIDs}
 	if p.packetDuplicates == nil {
 		if err := p.eventRuntime.ObserveEnvelopes(eventSource, batch.Envelopes); err != nil {
 			logger.Warn("Failed to analyze native protocol events", "source_id", batch.SourceID, "error", err)

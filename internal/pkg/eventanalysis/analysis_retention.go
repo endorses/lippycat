@@ -115,7 +115,7 @@ func (r *Runtime) ReassemblyRetentionStats() AnalysisRetentionStats {
 
 func contextRetentionBytes(c reassemblyContext) uint64 {
 	s := c.source
-	n := uint64(2*unsafe.Sizeof(c)+unsafe.Sizeof(any(nil))) + uint64(len(c.namespace)+len(c.protocolHint)+len(s.NodeID)+len(s.CaptureEpoch)+len(s.CaptureSource)+len(s.InterfaceName)+len(s.InputFile)+len(s.CaptureScope)+len(c.scope)+s.ObservationScope.RetainedTextBytes())
+	n := uint64(2*unsafe.Sizeof(c)+unsafe.Sizeof(any(nil))) + uint64(len(c.namespace)+len(c.protocolHint)+len(s.NodeID)+len(s.ProducerSessionID)+len(s.CaptureEpoch)+len(s.CaptureSource)+len(s.InterfaceName)+len(s.InputFile)+len(s.CaptureScope)+len(c.scope)+s.ObservationScope.RetainedTextBytes())
 	n += uint64(len(s.ProcessorNodeIDs)) * uint64(unsafe.Sizeof(""))
 	for _, v := range s.ProcessorNodeIDs {
 		n += uint64(len(v))
@@ -130,7 +130,7 @@ func contextRetentionBytes(c reassemblyContext) uint64 {
 func sourceContextReservation(source Source, hint string) uint64 {
 	c := reassemblyContext{source: source, protocolHint: hint}
 	base := contextRetentionBytes(c)
-	text := uint64(source.ObservationScope.RetainedTextBytes() + len(source.NodeID) + len(source.CaptureEpoch) + len(source.CaptureSource) + len(source.InterfaceName) + len(source.InputFile))
+	text := uint64(source.ObservationScope.RetainedTextBytes() + len(source.NodeID) + len(source.ProducerSessionID) + len(source.CaptureEpoch) + len(source.CaptureSource) + len(source.InterfaceName) + len(source.InputFile))
 	scopeKey := uint64(len("observation-scope-v1\x00")+6*4+5*5+2) + text
 	namespace := uint64(1+len("event-analysis-scope-v1\x00")+4*4) + scopeKey + uint64(len(source.NodeID)+len(source.CaptureEpoch)+len(source.CaptureSource))
 	// Encoding append growth and temporary conversions coexist with final text.
@@ -138,6 +138,7 @@ func sourceContextReservation(source Source, hint string) uint64 {
 }
 func ownedAnalysisSource(s Source) Source {
 	s.NodeID = strings.Clone(s.NodeID)
+	s.ProducerSessionID = strings.Clone(s.ProducerSessionID)
 	s.CaptureEpoch = strings.Clone(s.CaptureEpoch)
 	s.CaptureSource = strings.Clone(s.CaptureSource)
 	s.InterfaceName = strings.Clone(s.InterfaceName)

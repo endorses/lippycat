@@ -139,7 +139,7 @@ func TestReassemblyPolicyFingerprintIncludesEffectiveLimit(t *testing.T) {
 	require.NoError(t, err)
 	oldDigest := sha256.Sum256(append([]byte(AnalysisRevision+"\x00"), oldPayload...))
 	require.NotEqual(t, a.Fingerprint(), AnalysisRevision+":"+hex.EncodeToString(oldDigest[:]))
-	require.Equal(t, "network-observations-v8", AnalysisRevision)
-	previousDigest := sha256.Sum256(append([]byte("network-observations-v7\x00"), payload...))
-	require.NotEqual(t, a.Fingerprint(), "network-observations-v7:"+hex.EncodeToString(previousDigest[:]))
+	require.Equal(t, "network-observations-v9", AnalysisRevision)
+	previousDigest := sha256.Sum256(append([]byte("network-observations-v8\x00"), payload...))
+	require.NotEqual(t, a.Fingerprint(), "network-observations-v8:"+hex.EncodeToString(previousDigest[:]))
 }

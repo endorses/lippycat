@@ -116,6 +116,9 @@ func (r *Runtime) observeEnvelope(source Source, e *pipeline.PacketEnvelope) err
 	if source.NodeID == "" {
 		source.NodeID = e.Source.NodeID
 	}
+	if source.ProducerSessionID == "" {
+		source.ProducerSessionID = e.Source.ProducerSessionID
+	}
 	if source.CaptureSource == "" {
 		source.CaptureSource = e.Source.NodeID
 	}

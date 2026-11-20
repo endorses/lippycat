@@ -60,8 +60,8 @@ func TestRecoveredEventAnalysisPolicy(t *testing.T) {
 				// normalized DNS/SSH defaults serialized by the previous revision.
 				encoded, err := json.Marshal(old.Clone())
 				require.NoError(t, err)
-				digest := sha256.Sum256(append([]byte("network-observations-v7\x00"), encoded...))
-				policy.AnalysisFingerprint = fmt.Sprintf("network-observations-v7:%x", digest)
+				digest := sha256.Sum256(append([]byte("network-observations-v8\x00"), encoded...))
+				policy.AnalysisFingerprint = fmt.Sprintf("network-observations-v8:%x", digest)
 			}
 			if tc.legacy {
 				policy.AnalysisFingerprint = ""

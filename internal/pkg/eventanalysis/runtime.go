@@ -45,7 +45,10 @@ import (
 type Source struct {
 	// ObservationScope is a supplied local capture fact, never an authorization
 	// or a replacement for the analysis runtime's current correlation keys.
-	ObservationScope                                observationscope.Scope
+	ObservationScope observationscope.Scope
+	// CheckedEncapsulationScope is the independently checked complete packet
+	// path. It never rewrites supplied immutable observation facts.
+	CheckedEncapsulationScope                       observationscope.Scope `json:"-"`
 	NodeID, CaptureSource, InterfaceName, InputFile string
 	ProducerSessionID                               string
 	CaptureEpoch                                    string
@@ -519,6 +522,11 @@ func (r *Runtime) observePacketLocked(source Source, info capture.PacketInfo, pr
 			source.ObservationScope = capture.PacketObservationScope(info.Packet)
 		}
 	}
+	var prefixErr error
+	source, prefixErr = sourceWithCheckedEncapsulation(source, info.NativeEncapsulationScope, info.Packet, info.LinkType, info.OriginalRecord(), info.Provenance != nil && info.Provenance.Derived)
+	if prefixErr != nil {
+		return prefixErr
+	}
 	domain := infoDomain(source, info)
 	if domain == clockdomain.Replay && !prepared {
 		if err := r.admitNativeReplay(); err != nil {
@@ -656,6 +664,31 @@ func (r *Runtime) observeDecodedCaptured(source Source, raw *data.CapturedPacket
 			decoder = transportOnlyDecoder{decoder}
 		}
 		packet = gopacket.NewPacket(raw.Data, decoder, gopacket.NoCopy)
+	}
+	if raw.PacketViewRecipe != nil {
+		recipe, err := packetwire.RecipeFromProto(raw.PacketViewRecipe)
+		if err != nil {
+			return time.Time{}, err
+		}
+		prefix, known := capture.OriginalDataEncapsulation(raw.Data, layers.LinkType(raw.LinkType), recipe)
+		if !known {
+			return time.Time{}, fmt.Errorf("transported original encapsulation unavailable: %w", observationscope.ErrInvalidScope)
+		}
+		var errScope error
+		if errScope = validateCheckedEncapsulation(source.CheckedEncapsulationScope); errScope == nil && source.CheckedEncapsulationScope.Available() && source.CheckedEncapsulationScope != prefix {
+			errScope = fmt.Errorf("source packet encapsulation differs from transported original: %w", observationscope.ErrInvalidScope)
+		}
+		if errScope != nil {
+			return time.Time{}, errScope
+		}
+		source.CheckedEncapsulationScope = prefix
+	} else if native == nil {
+		var errScope error
+		representative := raw.OfflineProvenance != nil && raw.OfflineProvenance.Representation == uint32(packetwire.OfflineDerivedRepresentative)
+		source, errScope = sourceWithCheckedEncapsulation(source, observationscope.Scope{}, packet, layers.LinkType(raw.LinkType), nil, representative)
+		if errScope != nil {
+			return time.Time{}, errScope
+		}
 	}
 	flowMetadata, supported := capturedFlowMetadata(packet, inputMetadata)
 	if len(raw.Data) > 0 && !supported && (packet.ErrorLayer() == nil || capturedNonIPFrame(packet)) {

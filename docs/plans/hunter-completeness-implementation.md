@@ -320,6 +320,8 @@ Primary modules: [capture](../../internal/pkg/capture),
 - [x] Scope event flow UIDs by the canonical observed-source namespace, including explicitly known per-packet domain fallbacks, while retaining explicit mirror equivalence, tuple-only Community ID, global identity-cache limits and existing EOF/clock lifetimes.
 - [x] Carry explicitly supplied producer-session fallbacks through native envelopes and processor ordinary, duplicate-ledger and prepared event paths without replacing authoritative captured scope.
 - [x] Preserve established event UIDs through active connection summaries and native TCP generations despite reuse-cache expiry/eviction, with bounded canonical mirror ownership, exact retirement and immutable completion identity.
+- [x] Isolate detector classifications, cached results and SIP endpoint-pair promotion by explicitly supplied physical file interface index, preserving known-zero facts, display-label independence and aggregate limits.
+- [x] Preserve independently checked VLAN/tunnel paths across direct, native-envelope and original-plus-recipe event ingress, including UID, TCP and association ownership, with truthful unavailable representations and pre-use contradiction checks.
 - [ ] Preserve original and derived packet representations explicitly, including original lengths/time/link type and transformation provenance. Define the decoded view used for matching.
 - [ ] Inject a coherent monotonic live clock and a per-pass capture-time high-water clock for replay. Keep credential validity, authorization, reconnect/pacing and shutdown on their own appropriate clocks.
 - [x] Share an injectable high-water observation clock across detector results, flows, SIP pairs and state helpers; give offline classification and SIP continuation labeling independent per-pass capture-time ownership, inclusive expiry before refresh and no wall-clock cleanup workers.
@@ -13734,3 +13736,64 @@ suites. Supported non-CUDA builds, vet and LI exclusion pass through
 nonfatal. Independent final review found no remaining concrete issue. No live
 NIC/CUDA, performance target or complete protocol/output/restart matrix is
 qualified.
+
+## Execution update — checked event paths and cooked-file detector isolation
+
+Event analysis now retains a checked VLAN/tunnel path independently of immutable
+observation scope. Exact namespace encoding includes both axes, so actual stripped
+VXLAN or ESP context cannot disappear when the inner tuple reaches UID,
+connection, native TCP or association owners. Source equality and retained-context
+accounting include the private path; configured aggregate limits remain shared.
+Original-plus-recipe replay reconstructs the path through the existing bounded
+transform owner instead of copying an original solely to recover its scope.
+Native dedicated-profile decoding also retains stripped-path stamps when no
+original is retained, through an immutable ancillary snapshot that never starts
+an application decoder or creates another metadata backing array.
+
+Detector file namespaces now qualify the existing file stream key with an
+explicitly supplied physical capture-host interface index. Known zero differs
+from unknown. The real cooked SLL2 header supplies this index; PCAPNG
+interface-description identity and display names remain separate. The global
+file stream/correlation helpers, live namespaces, clock and resource limits are
+unchanged. Classification, cached results and SIP endpoint-pair promotion cannot
+cross these physical file interfaces.
+
+The [checked-path follow-up](../research/hunter-completeness-coverage.md#hc-20-checked-paths)
+records source and qualification. Analysis revision `network-observations-v12`
+preserves/refuses pending v11 data under its old profile and permits drained
+rotation. No wire/event schema, signing input, retained storage format,
+dependency or product default changes are introduced. The broader source
+propagation and full isolation-matrix tasks remain open.
+
+A separate read-only audit identified the next source-propagation gap: native DNS
+completed-message callbacks in hunter and tap still call tunneling analysis
+without the message's validated source namespace, sharing same-domain evidence
+across capture sources. This remains covered by the open all-owner identity task;
+no DNS analysis or selection change is included in this increment.
+
+Baseline verification reproduces cross-tunnel TLS completion across VXLAN and
+ESP through each ingress, cross-VNI NTP association, and SLL2 cross-index
+classification inheritance through actual file capture and hunter selection.
+Positive controls retain same-path and same-interface behavior. Separate
+stamp-only tests reproduce the dedicated/native metadata-transfer omission;
+general and direct controls pass. The final fix preserves lazy-decoder admission
+and existing contradictory-carrier refusal.
+
+Focused final stamp-path races pass three repetitions. Full event-analysis races
+pass ordinary (12.366s) and LI (10.343s), with full pipeline races passing as well.
+Detector/hunter ordinary races pass (2.204s and 40.097s). Final affected LI races
+pass pipeline, capture adapters, gRPC adapters, PCAP sink, capture, eventconfig,
+hunter (41.503s) and processor (177.403s). Independent source review closes the
+original/effective contradiction, unavailable representation and decoder-free
+stamp-transfer findings with no remaining concrete supported-path issue.
+
+`make build-matrix verify-no-li` passes supported non-CUDA builds, vet and LI
+implementation exclusion. Every manual edition passes checks/build with 6,637
+current messages translated; the existing gettext/mdBook version warning is
+nonfatal. No live NIC/CUDA, performance target, fragment-contributor identity or
+complete protocol/output/restart matrix qualification is claimed.
+
+The final serialized `make test` passes all-tag tests, integration and dedicated
+LI suites. A prior concurrent verification run encountered a transient busy
+local integration port; the complete rerun passed after the other network test
+processes had ended. No unrelated source changes were required.

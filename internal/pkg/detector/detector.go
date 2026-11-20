@@ -348,6 +348,16 @@ func detectorScopedNamespace(scope observationscope.Scope) (string, error) {
 		if err != nil {
 			return "", err
 		}
+		if index, known := scope.InterfaceIndex(); known {
+			// File interface-description IDs already belong to FileStreamKey.
+			// A separately supplied physical capture-host index (for example,
+			// an SLL2 header) must also separate detector state. Keep display
+			// names ignored and the shared file stream projection unchanged.
+			key := binary.BigEndian.AppendUint32([]byte("file-detector-physical-interface-v1\x00"), uint32(len(namespace)))
+			key = append(key, namespace...)
+			key = binary.BigEndian.AppendUint32(key, index)
+			namespace = string(key)
+		}
 	} else {
 		_, argumentKnown := scope.FileArgumentIndex()
 		_, sectionKnown := scope.FileSectionID()

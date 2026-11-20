@@ -106,7 +106,7 @@ func (r *Runtime) observeEnvelope(source Source, e *pipeline.PacketEnvelope) err
 		// Dedicated profiles own application admission. Re-decode only transport,
 		// rather than forcing a caller's lazy application decoder before reservation.
 		packet = gopacket.NewPacket(e.Data, transportOnlyDecoder{e.LinkType}, gopacket.NoCopy)
-		packet.Metadata().CaptureInfo = gopacket.CaptureInfo{Timestamp: e.CaptureTime, CaptureLength: e.CaptureLength, Length: e.OriginalLength, InterfaceIndex: int(e.Source.InterfaceIndex)}
+		packet.Metadata().CaptureInfo = gopacket.CaptureInfo{Timestamp: e.CaptureTime, CaptureLength: e.CaptureLength, Length: e.OriginalLength, InterfaceIndex: int(e.Source.InterfaceIndex), AncillaryData: e.NativePacketAncillaryData()}
 	} else {
 		packet = e.Packet()
 	}
@@ -136,6 +136,10 @@ func (r *Runtime) observeEnvelope(source Source, e *pipeline.PacketEnvelope) err
 	}
 	if source.InterfaceIndex == 0 {
 		source.InterfaceIndex = e.Source.InterfaceIndex
+	}
+	source, err = sourceWithCheckedEncapsulation(source, e.Source.NativeEncapsulationScope, packet, e.LinkType, e.Original, e.Source.PacketProvenance != nil && e.Source.PacketProvenance.Derived)
+	if err != nil {
+		return err
 	}
 	hint := ""
 	if raw.Metadata == nil {

@@ -1965,3 +1965,90 @@ builds, vet and LI exclusion. Every manual edition passes checks/build with
 nonfatal. Independent final review found no remaining concrete source finding.
 No live NIC/CUDA or complete protocol/output/restart matrix qualification is
 claimed.
+
+<a id="hc-20-checked-paths"></a>
+
+### HC-10/HC-20 follow-up: checked tunnel paths and cooked file interfaces
+
+These findings remain **partial**. Event analysis now carries checked packet
+encapsulation separately from immutable observation scope. The source namespace
+includes both components with exact length delimiters. Native TCP generations,
+event UID ownership, connection summaries and protocol association keys use that
+same source projection. Known-empty paths remain distinct from unavailable paths;
+explicit mirror policy does not erase independently checked tunnel facts.
+
+Local observations recover the ordered path from original bytes and their
+validated transform recipe, or from visible layers and source-owned stripped-path
+stamps. Native envelopes preserve the checked carrier; transported
+original-plus-recipe observations reconstruct the same path when the complete
+representation is available. Representative-derived bytes and unfinished opaque
+envelopes cannot assert a complete original path. Prefix-only validation prevents a path carrier from injecting producer, file, domain or
+interface facts. Contradictory path claims are refused before analysis state is
+reused. The private path participates in context retention and mark equality;
+existing shared connection, parser and identity limits remain in force.
+
+Dedicated event-profile re-decoding retains source-owned ancillary stamps even
+when no original record is retained. The envelope snapshots the immutable
+ancillary slice at native ingress without allocating another backing array. Its
+borrowed accessor never initializes a packet decoder; reset clears the snapshot.
+The fixed descriptor follows existing envelope-size accounting. Lazy application
+decoding remains behind the profile's admission boundary.
+
+Detector file namespaces separately retain a supplied physical capture-host
+interface index, including explicitly known zero. The cooked SLL2 header supplies
+that fact independently of PCAPNG interface-description identity. Display labels
+remain irrelevant, unknown indices keep their previous namespace, and the shared
+file stream/correlation helpers are unchanged. Detector flow/cache/SIP-promotion
+state remains under one set of configured limits and the existing clock.
+
+Analysis revision `network-observations-v12` distinguishes the changed event
+output. Pending v11 records remain bound to their original profile and must drain
+there before rotation; no event schema, packet wire, signing input, storage format,
+new setting or dependency changes are introduced. Broad all-owner propagation and
+the full protocol/output/restart matrix remain open.
+
+Implementation: [checked_encapsulation.go](../../internal/pkg/eventanalysis/checked_encapsulation.go),
+[runtime.go](../../internal/pkg/eventanalysis/runtime.go),
+[native.go](../../internal/pkg/eventanalysis/native.go),
+[tcp_reassembly.go](../../internal/pkg/eventanalysis/tcp_reassembly.go),
+[analysis_retention.go](../../internal/pkg/eventanalysis/analysis_retention.go),
+[capture path reconstruction](../../internal/pkg/capture/detector_scope.go), and
+[detector namespaces](../../internal/pkg/detector/detector.go).
+Regressions: [tunnel_scope_test.go](../../internal/pkg/eventanalysis/tunnel_scope_test.go),
+[checked_encapsulation_test.go](../../internal/pkg/eventanalysis/checked_encapsulation_test.go),
+[stamped_tunnel_scope_test.go](../../internal/pkg/eventanalysis/stamped_tunnel_scope_test.go),
+[native_ancillary_test.go](../../internal/pkg/pipeline/native_ancillary_test.go),
+[file_interface_scope_test.go](../../internal/pkg/detector/file_interface_scope_test.go),
+and [actual cooked-file hunter selection](../../internal/pkg/hunter/application_cooked_file_detector_test.go).
+
+Baseline checks reproduce six cross-tunnel TLS completion failures (VXLAN and
+ESP through direct, native and transported ingress) and three cross-VNI NTP
+association failures. Same-path controls pass. Directed ESP security associations
+remain separate across reverse traffic; no SPI-only pairing or contributor
+identity is invented. The detector baseline reproduces cross-index classification
+inheritance through an actual SLL2 PCAP and the real hunter selection path.
+
+Boundary regressions distinguish known-empty/unavailable paths, refuse hidden
+source facts and contradictions before observation progress or cache mutation,
+check original/effective byte and link agreement, preserve representative and
+opaque availability, account retained path text, omit private paths from JSON,
+and prevent unknown metadata from borrowing a known-path native owner. A separate
+pre-fix baseline reproduces only dedicated/native stamp-only rejection while
+general/native and both direct controls pass. Final stamp-path races pass three
+repetitions (event analysis 1.482s, pipeline 1.020s). Full event-analysis races
+pass ordinary (12.366s) and LI (10.343s); the full pipeline race suite also passes.
+Full detector/hunter ordinary races pass (2.204s and 40.097s). Independent final
+review found no remaining concrete supported-path finding.
+
+Final affected LI races pass the pipeline and its capture/gRPC adapters and PCAP
+sink, capture, eventconfig, hunter (41.503s) and processor (177.403s).
+`make build-matrix verify-no-li` passes supported non-CUDA builds, vet and LI
+exclusion. Every manual edition passes checks/build with 6,637 current messages
+translated; the existing gettext/mdBook version warning remains nonfatal.
+No live NIC/CUDA, performance target, fragment-contributor identity or complete
+protocol/output/restart matrix qualification is claimed.
+
+The final serialized `make test` passes all-tag tests, integration and dedicated
+LI suites. A prior concurrent verification run encountered a transient busy
+local integration port; the complete rerun passed after the other network test
+processes had ended. No unrelated source changes were required.

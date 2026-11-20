@@ -16,7 +16,7 @@ import (
 	"github.com/spf13/viper"
 )
 
-const AnalysisRevision = "network-observations-v11"
+const AnalysisRevision = "network-observations-v12"
 
 type Inventory struct {
 	Enabled                        bool

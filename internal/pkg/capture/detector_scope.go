@@ -37,8 +37,18 @@ func OriginalPacketEncapsulation(record *OriginalRecord) (observationscope.Scope
 	if record == nil {
 		return observationscope.Scope{}, false
 	}
-	recipe := record.Recipe()
-	current := packetview.DecodeOuter(record.Data(), record.LinkType())
+	return OriginalDataEncapsulation(record.Data(), record.LinkType(), record.Recipe())
+}
+
+// OriginalDataEncapsulation borrows original bytes and a validated observation
+// recipe for this call only. It reconstructs the same bounded complete path as
+// OriginalPacketEncapsulation without copying or retaining the physical data.
+func OriginalDataEncapsulation(data []byte, link layers.LinkType, recipe packetview.Recipe) (observationscope.Scope, bool) {
+	if err := recipe.Validate(); err != nil {
+		return observationscope.Scope{}, false
+	}
+	current := packetview.DecodeOuter(data, link)
+	status := current.Status
 	for _, step := range recipe.Steps {
 		var prefix observationscope.Scope
 		var known bool
@@ -69,12 +79,16 @@ func OriginalPacketEncapsulation(record *OriginalRecord) (observationscope.Scope
 		if err != nil {
 			return observationscope.Scope{}, false
 		}
+		status = next.Status
 		// A partial recipe fences any remaining outer envelope. This helper is
 		// the transformation owner, so reopen exactly that current envelope for
 		// the next already validated step; semantic consumers keep the fence.
 		next = packetview.DecodeOuter(next.Packet.Data(), next.LinkType)
 		stampESPEncapsulation(next.Packet, prefix, retained)
 		current = next
+	}
+	if status != packetview.Terminal {
+		return observationscope.Scope{}, false
 	}
 	return PacketEncapsulationScope(current.Packet)
 }

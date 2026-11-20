@@ -115,7 +115,7 @@ func (r *Runtime) ReassemblyRetentionStats() AnalysisRetentionStats {
 
 func contextRetentionBytes(c reassemblyContext) uint64 {
 	s := c.source
-	n := uint64(2*unsafe.Sizeof(c)+unsafe.Sizeof(any(nil))) + uint64(len(c.identity.UID)+len(c.identity.CommunityID)+len(c.namespace)+len(c.protocolHint)+len(s.NodeID)+len(s.ProducerSessionID)+len(s.CaptureEpoch)+len(s.CaptureSource)+len(s.InterfaceName)+len(s.InputFile)+len(s.CaptureScope)+len(c.scope)+s.ObservationScope.RetainedTextBytes())
+	n := uint64(2*unsafe.Sizeof(c)+unsafe.Sizeof(any(nil))) + uint64(len(c.identity.UID)+len(c.identity.CommunityID)+len(c.namespace)+len(c.protocolHint)+len(s.NodeID)+len(s.ProducerSessionID)+len(s.CaptureEpoch)+len(s.CaptureSource)+len(s.InterfaceName)+len(s.InputFile)+len(s.CaptureScope)+len(c.scope)+s.ObservationScope.RetainedTextBytes()+s.CheckedEncapsulationScope.RetainedTextBytes())
 	n += uint64(len(s.ProcessorNodeIDs)) * uint64(unsafe.Sizeof(""))
 	for _, v := range s.ProcessorNodeIDs {
 		n += uint64(len(v))
@@ -130,9 +130,10 @@ func contextRetentionBytes(c reassemblyContext) uint64 {
 func sourceContextReservation(source Source, hint string) uint64 {
 	c := reassemblyContext{source: source, protocolHint: hint}
 	base := contextRetentionBytes(c)
-	text := uint64(source.ObservationScope.RetainedTextBytes() + len(source.NodeID) + len(source.ProducerSessionID) + len(source.CaptureEpoch) + len(source.CaptureSource) + len(source.InterfaceName) + len(source.InputFile))
+	text := uint64(source.ObservationScope.RetainedTextBytes() + source.CheckedEncapsulationScope.RetainedTextBytes() + len(source.NodeID) + len(source.ProducerSessionID) + len(source.CaptureEpoch) + len(source.CaptureSource) + len(source.InterfaceName) + len(source.InputFile))
 	scopeKey := uint64(len("observation-scope-v1\x00")+6*4+5*5+2) + text
-	namespace := uint64(1+len("event-analysis-scope-v1\x00")+4*4) + scopeKey + uint64(len(source.NodeID)+len(source.CaptureEpoch)+len(source.CaptureSource))
+	prefixKey := uint64(len("observation-scope-v1\x00")+6*4+5*5+2) + uint64(source.CheckedEncapsulationScope.RetainedTextBytes())
+	namespace := uint64(1+len("event-analysis-scope-v1\x00")+5*4) + scopeKey + prefixKey + uint64(len(source.NodeID)+len(source.CaptureEpoch)+len(source.CaptureSource))
 	// Encoding append growth and temporary conversions coexist with final text.
 	return base + 4*(text+scopeKey+namespace) + uint64(2*observationscope.MaxEncapsulationLayers)*uint64(unsafe.Sizeof(observationscope.Layer{})) + uint64(reassembly.ConnectionRetentionBytes()) + uint64(capture.ObservedStreamRetentionBytes())
 }

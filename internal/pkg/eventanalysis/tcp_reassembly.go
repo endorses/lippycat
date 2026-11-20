@@ -48,6 +48,7 @@ func (c reassemblyContext) ReassemblyNamespace() string          { return c.name
 type reassemblySourceKey struct {
 	nodeID, captureEpoch, captureSource string
 	observationScope                    observationscope.Scope
+	checkedEncapsulationScope           observationscope.Scope
 }
 
 type reassemblyFlowKey struct {
@@ -62,6 +63,9 @@ type reassemblyEndpoint struct {
 }
 
 func sourceReassemblyKey(source Source) (reassemblySourceKey, error) {
+	if err := validateCheckedEncapsulation(source.CheckedEncapsulationScope); err != nil {
+		return reassemblySourceKey{}, err
+	}
 	for _, text := range []string{source.NodeID, source.ProducerSessionID, source.CaptureEpoch, source.CaptureSource, source.InterfaceName, source.InputFile} {
 		if len(text) > observationscope.MaxIdentifierBytes || !utf8.ValidString(text) {
 			return reassemblySourceKey{}, observationscope.ErrInvalidScope
@@ -100,7 +104,7 @@ func sourceReassemblyKey(source Source) (reassemblySourceKey, error) {
 	if err != nil {
 		return reassemblySourceKey{}, err
 	}
-	return reassemblySourceKey{nodeID: source.NodeID, captureEpoch: source.CaptureEpoch, captureSource: captureSource, observationScope: scope}, nil
+	return reassemblySourceKey{nodeID: source.NodeID, captureEpoch: source.CaptureEpoch, captureSource: captureSource, observationScope: scope, checkedEncapsulationScope: source.CheckedEncapsulationScope}, nil
 }
 
 type applicationFactory struct{ runtime *Runtime }
@@ -1084,7 +1088,7 @@ func sameCaptureMark(mark reassemblyMark, ctx reassemblyContext, ci gopacket.Cap
 }
 
 func sameSource(a, b Source) bool {
-	if a.ObservationScope != b.ObservationScope || a.NodeID != b.NodeID || a.ProducerSessionID != b.ProducerSessionID || a.CaptureSource != b.CaptureSource || a.InterfaceName != b.InterfaceName || a.InterfaceIndex != b.InterfaceIndex || a.InputFile != b.InputFile || a.CaptureScope != b.CaptureScope || a.Partial != b.Partial || len(a.ProcessorNodeIDs) != len(b.ProcessorNodeIDs) {
+	if a.ObservationScope != b.ObservationScope || a.CheckedEncapsulationScope != b.CheckedEncapsulationScope || a.NodeID != b.NodeID || a.ProducerSessionID != b.ProducerSessionID || a.CaptureSource != b.CaptureSource || a.InterfaceName != b.InterfaceName || a.InterfaceIndex != b.InterfaceIndex || a.InputFile != b.InputFile || a.CaptureScope != b.CaptureScope || a.Partial != b.Partial || len(a.ProcessorNodeIDs) != len(b.ProcessorNodeIDs) {
 		return false
 	}
 	for i := range a.ProcessorNodeIDs {
@@ -1411,7 +1415,7 @@ func (r *Runtime) nativeFlowIdentity(namespace string, flow events.FlowTuple, pa
 // exact local namespace. Scope.LocalKey includes private encapsulation identity.
 func encodeSourceNamespace(key reassemblySourceKey) string {
 	encoded := []byte("event-analysis-scope-v1\x00")
-	for _, value := range []string{key.nodeID, key.captureEpoch, key.captureSource, key.observationScope.LocalKey()} {
+	for _, value := range []string{key.nodeID, key.captureEpoch, key.captureSource, key.observationScope.LocalKey(), key.checkedEncapsulationScope.LocalKey()} {
 		encoded = binary.BigEndian.AppendUint32(encoded, uint32(len(value)))
 		encoded = append(encoded, value...)
 	}

@@ -179,6 +179,9 @@ type PacketEnvelope struct {
 	decodeOnce               sync.Once
 	selectionReleaseOnce     sync.Once
 	packet                   gopacket.Packet
+	// nativeAncillaryData borrows immutable producer metadata captured before
+	// publication; reading it never initializes or advances a packet decoder.
+	nativeAncillaryData []any
 }
 
 // SetCaptureSelectionChecks separates analysis expiry only when original owner
@@ -278,6 +281,7 @@ func (e *PacketEnvelope) ResetDecodedPacket(packet gopacket.Packet, linkType lay
 
 	e.Data = packet.Data()
 	if metadata := packet.Metadata(); metadata != nil {
+		e.nativeAncillaryData = metadata.AncillaryData
 		e.CaptureTime = metadata.Timestamp
 		e.CaptureLength = metadata.CaptureLength
 		e.OriginalLength = metadata.Length
@@ -286,6 +290,17 @@ func (e *PacketEnvelope) ResetDecodedPacket(packet gopacket.Packet, linkType lay
 		e.packet = packet
 	})
 	e.Stages = e.Stages.With(StageDecoded)
+}
+
+// NativePacketAncillaryData borrows the immutable metadata supplied at decoded
+// native ingress. Callers must not modify its slice or referents. Bare envelopes
+// return nil without creating or advancing a decoder; ResetDecodedPacket clears
+// the snapshot before accepting another exclusively owned observation.
+func (e *PacketEnvelope) NativePacketAncillaryData() []any {
+	if e == nil {
+		return nil
+	}
+	return e.nativeAncillaryData
 }
 
 // Packet lazily decodes the captured bytes and returns the same packet thereafter.

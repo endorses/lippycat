@@ -12,6 +12,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/eventconfig"
 	"github.com/endorses/lippycat/internal/pkg/events"
 	"github.com/endorses/lippycat/internal/pkg/flowid"
+	"github.com/endorses/lippycat/internal/pkg/observationscope"
 	"github.com/endorses/lippycat/internal/testutil/eventfixture"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
@@ -314,7 +315,7 @@ func TestParserIdentityMetadataOnlyContinuationCannotRelabelActiveGeneration(t *
 	} {
 		t.Run(spelling.name, func(t *testing.T) {
 			r, dispatcher, sink := parserIdentityRuntime(t, false)
-			source := Source{NodeID: "node", ProducerSessionID: "producer", CaptureEpoch: "capture", CaptureSource: "physical"}
+			source := Source{NodeID: "node", ProducerSessionID: "producer", CaptureEpoch: "capture", CaptureSource: "physical", CheckedEncapsulationScope: associationObservationScope(t, observationscope.Facts{EncapsulationKnown: true})}
 			at := time.Unix(55000, 0)
 			hello := testClientHello()
 			split := 5

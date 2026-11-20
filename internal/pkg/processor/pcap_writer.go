@@ -4,6 +4,7 @@ package processor
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/constants"
+	"github.com/endorses/lippycat/internal/pkg/counterutil"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	pcaputil "github.com/endorses/lippycat/internal/pkg/pcap"
 	"github.com/google/gopacket"
@@ -70,6 +72,10 @@ type CallFinalizationResult struct {
 // PcapWriterTelemetry is a snapshot of per-call output lifecycle state.
 // Gauges are current values; counters are monotonic for the manager lifetime.
 type PcapWriterTelemetry struct {
+	CounterEpoch               string
+	CountersSaturated          bool
+	LifecycleCounterEpoch      string
+	LifecycleCountersSaturated bool
 	ActiveWriters              uint64
 	Tombstones                 uint64
 	ProtocolFinalizations      uint64
@@ -180,6 +186,9 @@ type PcapWriterManager struct {
 	finalizationWG      sync.WaitGroup
 	finalizingWriters   map[*CallPcapWriter]struct{}
 
+	counterMu              sync.Mutex
+	counterEpoch           string
+	countersSaturated      atomic.Bool
 	suppressedLatePackets  atomic.Uint64
 	lastLateWarning        atomic.Int64
 	lastCapacityWarning    atomic.Int64
@@ -309,6 +318,7 @@ func NewPcapWriterManagerWithLifecycle(config *PcapWriterConfig, lifecycle *Call
 		})
 	}
 	manager := &PcapWriterManager{
+		counterEpoch:        rand.Text(),
 		config:              config,
 		writers:             make(map[string]*CallPcapWriter),
 		lifecycle:           lifecycle,
@@ -474,7 +484,13 @@ func (pwm *PcapWriterManager) Telemetry() PcapWriterTelemetry {
 	activeWriters := len(pwm.writers)
 	pwm.mu.RUnlock()
 	lifecycleTelemetry := pwm.lifecycle.Telemetry()
+	pwm.counterMu.Lock()
+	defer pwm.counterMu.Unlock()
 	return PcapWriterTelemetry{
+		CounterEpoch:               pwm.counterEpoch,
+		CountersSaturated:          pwm.countersSaturated.Load(),
+		LifecycleCounterEpoch:      lifecycleTelemetry.CounterEpoch,
+		LifecycleCountersSaturated: lifecycleTelemetry.CountersSaturated,
 		ActiveWriters:              uint64(activeWriters), // #nosec G115 -- map sizes cannot be negative
 		Tombstones:                 lifecycleTelemetry.Tombstones,
 		ProtocolFinalizations:      pwm.protocolFinalizations.Load(),
@@ -488,8 +504,16 @@ func (pwm *PcapWriterManager) Telemetry() PcapWriterTelemetry {
 	}
 }
 
+// addCounter records diagnostics only; it never holds the barrier across callbacks.
+func (pwm *PcapWriterManager) addCounter(value *atomic.Uint64, delta uint64) uint64 {
+	pwm.counterMu.Lock()
+	defer pwm.counterMu.Unlock()
+	counterutil.Add(value, delta, &pwm.countersSaturated)
+	return value.Load()
+}
+
 func (pwm *PcapWriterManager) recordSuppressedLatePacket(callID string, finalizedAt time.Time) {
-	total := pwm.suppressedLatePackets.Add(1)
+	total := pwm.addCounter(&pwm.suppressedLatePackets, 1)
 	now := time.Now().UnixNano()
 	last := pwm.lastLateWarning.Load()
 	if now-last < latePacketWarningInterval.Nanoseconds() ||
@@ -797,7 +821,7 @@ func (writer *CallPcapWriter) openCallPcapFile(filePath string) (*os.File, *pcap
 			return nil, nil, "", err
 		}
 		if writer.manager != nil {
-			writer.manager.filenameCollisions.Add(1)
+			writer.manager.addCounter(&writer.manager.filenameCollisions, 1)
 		}
 		actualPath = generationFilePath(filePath, time.Now().UnixNano(), attempt)
 	}
@@ -957,7 +981,7 @@ func (writer *CallPcapWriter) notifyFileClosed(path string) {
 		if invokeCallback("per-call PCAP file-close", func() {
 			writer.config.OnFileClose(path)
 		}, "call_id", writer.callID, "file", path) && writer.manager != nil {
-			writer.manager.callbackFailures.Add(1)
+			writer.manager.addCounter(&writer.manager.callbackFailures, 1)
 		}
 	}
 }
@@ -1112,7 +1136,7 @@ func (writer *CallPcapWriter) finalizeWithBeforeCallbacks(reason CallFinalizatio
 		if invokeCallback("per-call completion", func() {
 			writer.config.OnCallComplete(meta)
 		}, "call_id", writer.callID) && writer.manager != nil {
-			writer.manager.callbackFailures.Add(1)
+			writer.manager.addCounter(&writer.manager.callbackFailures, 1)
 		}
 	}
 
@@ -1248,18 +1272,18 @@ func (pwm *PcapWriterManager) completeFinalization(result CallFinalizationResult
 		if invokeCallback("per-call pre-finalization", func() {
 			hook(callID, reason)
 		}, "call_id", callID, "reason", reason) {
-			pwm.callbackFailures.Add(1)
+			pwm.addCounter(&pwm.callbackFailures, 1)
 		}
 	}
 	switch reason {
 	case CallFinalizationProtocolComplete:
-		pwm.protocolFinalizations.Add(1)
+		pwm.addCounter(&pwm.protocolFinalizations, 1)
 	case CallFinalizationIdleTimeout:
-		pwm.idleFinalizations.Add(1)
+		pwm.addCounter(&pwm.idleFinalizations, 1)
 	case CallFinalizationCapacityEviction:
-		pwm.capacityFinalizations.Add(1)
+		pwm.addCounter(&pwm.capacityFinalizations, 1)
 	case CallFinalizationManual:
-		pwm.manualFinalizations.Add(1)
+		pwm.addCounter(&pwm.manualFinalizations, 1)
 	}
 	if writer == nil {
 		return result, nil

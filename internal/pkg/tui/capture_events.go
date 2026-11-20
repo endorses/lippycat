@@ -1018,6 +1018,7 @@ func (m *Model) addProcessorFromTopologyUpdate(processor *management.ProcessorNo
 		m.connectionMgr.InvalidateRootProcessorCache("")
 	}
 
+	m.connectionMgr.Processors[nodeAddr].ProtocolDiagnostics = (types.ProtocolDiagnostics{SIPRetry: processor.SipRetry, PCAPWriter: processor.PcapWriter}).Clone()
 	m.connectionMgr.Processors[nodeAddr].ForwardingCounters = types.CloneForwardingCounters(processor.ForwardingCounters)
 	m.connectionMgr.Processors[nodeAddr].PacketWorkCounters = types.ClonePacketWorkCounters(processor.PacketWorkCounters)
 	m.connectionMgr.Processors[nodeAddr].PacketBatchReports = types.ClonePacketBatchReports(processor.PacketBatchReports)
@@ -1178,6 +1179,7 @@ func (m Model) processTopologyNode(node *management.ProcessorNode, address strin
 		}
 	}
 
+	m.connectionMgr.Processors[nodeAddr].ProtocolDiagnostics = (types.ProtocolDiagnostics{SIPRetry: node.SipRetry, PCAPWriter: node.PcapWriter}).Clone()
 	m.connectionMgr.Processors[nodeAddr].ForwardingCounters = types.CloneForwardingCounters(node.ForwardingCounters)
 	m.connectionMgr.Processors[nodeAddr].PacketWorkCounters = types.ClonePacketWorkCounters(node.PacketWorkCounters)
 	m.connectionMgr.Processors[nodeAddr].PacketBatchReports = types.ClonePacketBatchReports(node.PacketBatchReports)

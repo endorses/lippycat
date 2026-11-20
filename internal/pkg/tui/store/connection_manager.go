@@ -25,28 +25,29 @@ const (
 
 // ProcessorConnection represents a configured processor and its connection state
 type ProcessorConnection struct {
-	ForwardingCounters *management.ForwardingCounters
-	PacketWorkCounters *management.PacketWorkCounters
-	PacketBatchReports *management.PacketBatchReportSet
-	Address            string
-	ProcessorID        string                     // ID of the processor (from ProcessorHeartbeat)
-	Status             management.ProcessorStatus // Status of the processor
-	State              ProcessorState
-	IsConnected        bool
-	Client             interface{ Close() }
-	LastAttempt        time.Time
-	LastDisconnectedAt time.Time // Time when processor was last disconnected (for cleanup)
-	FailureCount       int
-	ReconnectTimer     *time.Timer
-	SubscribedHunters  []string            // Hunter IDs we're subscribed to (empty = all hunters)
-	TLSInsecure        bool                // True if connection is insecure (no TLS)
-	UpstreamAddr       string              // Address of upstream processor (if this processor forwards to another)
-	Reachable          bool                // Whether this processor is reachable for management operations
-	UnreachableReason  string              // Reason why processor is unreachable (empty if reachable)
-	NodeType           management.NodeType // TAP captures locally, PROCESSOR receives from hunters
-	CaptureInterfaces  []string            // Interfaces being captured (TAP only)
-	EventStreamID      string              // Last validated event stream, retained across reconnects
-	EventDeliverySeq   uint64              // Last validated event delivery sequence
+	ProtocolDiagnostics types.ProtocolDiagnostics
+	ForwardingCounters  *management.ForwardingCounters
+	PacketWorkCounters  *management.PacketWorkCounters
+	PacketBatchReports  *management.PacketBatchReportSet
+	Address             string
+	ProcessorID         string                     // ID of the processor (from ProcessorHeartbeat)
+	Status              management.ProcessorStatus // Status of the processor
+	State               ProcessorState
+	IsConnected         bool
+	Client              interface{ Close() }
+	LastAttempt         time.Time
+	LastDisconnectedAt  time.Time // Time when processor was last disconnected (for cleanup)
+	FailureCount        int
+	ReconnectTimer      *time.Timer
+	SubscribedHunters   []string            // Hunter IDs we're subscribed to (empty = all hunters)
+	TLSInsecure         bool                // True if connection is insecure (no TLS)
+	UpstreamAddr        string              // Address of upstream processor (if this processor forwards to another)
+	Reachable           bool                // Whether this processor is reachable for management operations
+	UnreachableReason   string              // Reason why processor is unreachable (empty if reachable)
+	NodeType            management.NodeType // TAP captures locally, PROCESSOR receives from hunters
+	CaptureInterfaces   []string            // Interfaces being captured (TAP only)
+	EventStreamID       string              // Last validated event stream, retained across reconnects
+	EventDeliverySeq    uint64              // Last validated event delivery sequence
 }
 
 // ConnectionManager manages remote processor connections

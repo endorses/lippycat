@@ -352,8 +352,8 @@ message HunterStats {
     // cumulative for the detector lifetime. Last-batch values are snapshots.
     DetectorTelemetry detector = 13;
 
-    // Per-call PCAP lifecycle telemetry. Gauges are current values and counters
-    // are cumulative for the writer-manager lifetime.
+    // Per-call PCAP gauges and cumulative observations. Writer and shared registry
+    // lifetimes are independently qualified by nested diagnostic metadata.
     PcapWriterTelemetry pcap_writer = 14;
 
     // Bounded-cardinality RTP attribution outcomes for VoIP hunters.
@@ -999,6 +999,7 @@ message ProcessorStats {
     PacketBatchReportSet packet_batch_reports = 28;
     // Same observations as fields 5/6, with their own lifetime/overflow metadata.
     PacketWorkCounters packet_work_counters = 29;
+    PcapWriterTelemetry pcap_writer = 30;
 }
 
 // Alternative cumulative source snapshots, not per-batch increments. Receipt
@@ -1319,6 +1320,8 @@ message SIPRetryTelemetry {
     uint64 window_expiries = 3;
     uint64 rejected_attempts = 4;
     uint64 rejected_media = 5;
+    // Qualifies cumulative retry observations; never call state or authority.
+    DiagnosticCounterMetadata counters = 6;
 }
 
 // Writes mean local TLS write completion, not receiver acceptance. Counters
@@ -1544,6 +1547,8 @@ message ProcessorNode {
     PacketWorkCounters packet_work_counters = 13;
     // Processor-lifetime forwarding observations, independent of work/receipts.
     ForwardingCounters forwarding_counters = 14;
+    SIPRetryTelemetry sip_retry = 15;
+    PcapWriterTelemetry pcap_writer = 16;
 }
 
 // TopologySubscribeRequest to subscribe to topology updates
@@ -1727,6 +1732,21 @@ message PcapWriterTelemetry {
     uint64 tombstone_capacity_evictions = 8;
     uint64 filename_collisions = 9;
     uint64 callback_failures = 10;
+    // Writer-manager lifetime: finalization reasons, suppressed packet products,
+    // filename collisions and callback failures. Does not qualify gauges.
+    DiagnosticCounterMetadata writer_counters = 11;
+    // Separate registry lifetime: tombstone_capacity_evictions only.
+    DiagnosticCounterMetadata lifecycle_counters = 12;
+}
+
+// One diagnostic owner's cumulative observations. Version 1 plus a nonempty
+// epoch qualifies zero/false; absent/empty/future metadata is unavailable.
+// Exact MaxUint64 alone is exact; positive overflow sets a sticky lower bound.
+// This does not qualify gauges, identity generations, authority or custody.
+message DiagnosticCounterMetadata {
+    uint32 version = 1;
+    string counter_epoch = 2;
+    bool counters_saturated = 3;
 }
 
 // Bounded admission snapshots; absent means an older peer or unavailable data.

@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/endorses/lippycat/internal/pkg/counterutil"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/google/uuid"
 )
@@ -103,6 +104,8 @@ type CallFinalizationEvent struct {
 
 // CallLifecycleTelemetry is a snapshot of shared lifecycle state.
 type CallLifecycleTelemetry struct {
+	CounterEpoch               string
+	CountersSaturated          bool
 	ActiveCalls                uint64
 	Tombstones                 uint64
 	TombstoneCapacityEvictions uint64
@@ -175,6 +178,8 @@ type CallLifecycleRegistry struct {
 	totalFinalizing    uint64
 	shutdownDrain      chan struct{}
 	shutdownClosed     bool
+	counterEpoch       string
+	countersSaturated  atomic.Bool
 	tombstoneEvictions atomic.Uint64
 }
 
@@ -195,6 +200,7 @@ func NewCallLifecycleRegistry(config CallLifecycleConfig) *CallLifecycleRegistry
 		config.TombstoneLimit = completedCallTombstoneLimit
 	}
 	return &CallLifecycleRegistry{
+		counterEpoch:   rand.Text(),
 		active:         make(map[string]*lifecycleCall),
 		finalizing:     make(map[string]*lifecycleTombstone),
 		tombstones:     make(map[string]*lifecycleTombstone),
@@ -544,8 +550,10 @@ func (r *CallLifecycleRegistry) Telemetry() CallLifecycleTelemetry {
 	r.mu.Lock()
 	activeCalls := len(r.active)
 	tombstones := len(r.tombstones)
-	r.mu.Unlock()
+	defer r.mu.Unlock()
 	return CallLifecycleTelemetry{
+		CounterEpoch:               r.counterEpoch,
+		CountersSaturated:          r.countersSaturated.Load(),
 		ActiveCalls:                uint64(activeCalls), // #nosec G115 -- map sizes cannot be negative
 		Tombstones:                 uint64(tombstones),  // #nosec G115 -- map sizes cannot be negative
 		TombstoneCapacityEvictions: r.tombstoneEvictions.Load(),
@@ -616,7 +624,7 @@ func (r *CallLifecycleRegistry) addTombstoneLocked(callID string, generation uin
 	r.pruneExpiredLocked(finalizedAt)
 	if len(r.tombstones) >= r.tombstoneLimit {
 		r.removeTombstoneLocked(r.tombstoneQueue[0].callID)
-		r.tombstoneEvictions.Add(1)
+		counterutil.Add(&r.tombstoneEvictions, 1, &r.countersSaturated)
 	}
 	entry := &lifecycleTombstone{callID: callID, generation: generation, incarnation: incarnation, finalizedAt: finalizedAt}
 	r.tombstones[callID] = entry

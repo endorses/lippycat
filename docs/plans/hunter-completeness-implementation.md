@@ -1402,6 +1402,33 @@ sticky. Attribution observations do not become packet loss, source captures,
 selection authority, custody, rates, health or flow control. The existing wire/storage formats, signature domain and configured limits
 remain valid.
 
+Component-counter compatibility: `DiagnosticCounterMetadata` version 1 with a
+nonempty `counter_epoch` qualifies cumulative observations, including zero and a
+false overflow marker. Exact maximum stays exact; positive overflow clamps with
+a sticky owner marker. Missing, empty-epoch and future metadata remain unavailable
+for interpretation, while transport preserves unknown fields. Metadata never
+qualifies gauges, identity generations, authorization, deadlines or custody.
+
+`SIPRetryTelemetry.counters` (field 6) belongs to one call aggregator, independent
+of call removal/reset, retry attempts and capture source lifetimes. All five
+existing outcome families saturate at their original observation boundaries,
+with one separate snapshot barrier that never takes the call-state lock.
+`PcapWriterTelemetry.writer_counters` (field 11) belongs to a writer manager and
+qualifies four finalization-reason counts, suppressed late packet products,
+filename collisions and callback failures. `lifecycle_counters` (field 12)
+belongs independently to its shared registry and qualifies tombstone capacity
+evictions only. Writer replacement sharing a registry replaces only the writer
+epoch. Active writers and tombstones stay exact current gauges.
+
+Status adds `ProcessorStats.pcap_writer` (field 30), while topology adds
+`ProcessorNode.sip_retry` (field 15) and `pcap_writer` (field 16). Existing
+heartbeat and native virtual-hunter PCAP projections retain both owner metadata.
+CLI JSON, remote status callbacks and receiver-scoped Nodes/Statistics preserve
+detached snapshots, measured zero, nil clearing, future versions and independent
+owner overflow without fleet sums, packet-loss/rate inference or control changes.
+Capture overflow cannot be inferred from component diagnostics. Analysis and
+retained storage formats, signature domains and configured limits remain valid.
+
 - [x] Increment original captured records at initial hunter ownership before queue admission; synthetic reconstruction, event production and retries are not new captures.
 - [x] Publish qualified per-capture IPv4/IPv6 fragment snapshots through actual hunter heartbeat and native tap status, processor storage/status/topology, CLI JSON and remote Statistics/Nodes; preserve availability, epochs, primary reasons and rejection-only saturation without adding packet loss.
 - [x] Tie packet receipt counts and receiver contact to the exact admitted network registration; keep delayed processing, local custody replay and relayed origins from refreshing a current hunter or replacement.
@@ -1411,6 +1438,8 @@ remain valid.
 - [x] Saturate processor packet-processing, successful upstream packet-handoff and exact-registration accepted-product counters; publish detached lifetime/overflow metadata through status/topology, JSON and remote diagnostics without merging source counters or changing receipt, replay, health or flow-control behavior.
 - [x] Saturate processor-owned packet-route drop and event-router loss observations across manager/router replacement; publish independent lifetimes and overflow markers through status/topology, JSON and remote diagnostics, preserve native event overflow, and saturate private virtual-interface error observations without changing exact custody or control behavior.
 - [x] Record hunter VoIP RTP attribution outcomes directly into the source/run collector across finite-pass, scoped-domain and forwarding-manager replacement; preserve coherent source overflow and saturating leaf/native snapshots without changing attribution or packet decisions.
+- [x] Saturate SIP retry outcome counters within a constructor-owned aggregator lifetime and publish coherent epoch/overflow metadata through heartbeat, status/topology, JSON and remote diagnostics without changing retry decisions or call state.
+- [x] Saturate PCAP writer and shared-registry cumulative diagnostics within separate owner lifetimes; preserve exact gauges, identity/admission/finalization behavior, writer-replacement semantics and compatible status/heartbeat/topology/JSON/remote publication.
 - [ ] Preserve cumulative capture/process counters through route and buffer replacement; reconstruct durable gauges independently after restart. Saturate counters with sticky markers rather than wrap.
 - [ ] Replace the generic-drop alias to batch-channel loss with actual stage counters and account shutdown/retirement/revocation separately. Successful SIP demotion remains nonloss.
 - [ ] Publish actual slot occupancy/capacity and unique owned bytes from reservation owners. Distinguish absent queues and unavailable/zero-capacity samples in local diagnostics and compatible legacy fields.
@@ -14606,5 +14635,47 @@ unchanged during final qualification.
 The final serialized `make test` passes every all-tag package, integration
 (128.229s) and every dedicated LI package. This scoped RTP attribution item is
 complete: the plan now has 313 checked and 97 unchecked items. Broader cumulative
+counter and stage-accounting work remains open. Production/test source stayed
+frozen through final validation.
+
+## Execution update — SIP retry and PCAP owner diagnostics
+
+SIP retry and PCAP lifecycle counter families now use constructor-owned epochs,
+checked additions and sticky overflow observations. The retry aggregator retains
+counts across call cleanup/reset. Writer-manager counters remain independent of
+the shared registry's eviction count; replacing a writer does not reset that
+registry. Diagnostic snapshots do not create epochs or modify gauges, attempt
+identity, call admission, retry deadlines, callbacks or finalization decisions.
+
+The [call diagnostic follow-up](../research/hunter-completeness-coverage.md#hc-22-call-diagnostics)
+links actual retry/recovery/rejection and writer finalization/collision/callback/
+late-product/eviction boundaries, coherent snapshots, status/native/topology and
+legacy-reader regressions. Additive management fields carry existing observations
+with separate metadata. JSON and remote Nodes/Statistics preserve availability,
+owner epochs, overflow, future messages, nil clearing and receiver scope without
+source sums, rates, health, flow-control or capture-overflow inference.
+
+The broader cumulative-counter and stage-accounting items remain open for
+separately owned TCP, notice/logging, media-admission and LI diagnostics. Analysis
+revision remains `network-observations-v13`. No new performance gate, dependency,
+packet payload, signature domain, retained storage format or configured limit is
+introduced by this diagnostic publication.
+
+Focused writer/registry and consumer regressions pass three ordinary and LI race
+repetitions. Retry-owner, projection and old-reader regressions pass three LI
+race repetitions; projection checks also retain existing 503 retry/restart PCAP
+and LI behavior. Independent owner/projection and consumer reviews report no
+material findings. Full affected LI races pass processor (157.839s), VoIP
+(20.303s), counter compatibility (1.115s), status client (1.247s), remote capture
+(2.942s), TUI (87.990s), components (65.956s), and every affected processor/VoIP/TUI
+subpackage. Supported non-CUDA build partitions, vet and LI implementation
+exclusion pass. Management generation reproduces exactly. Manual checks and all
+English, German and Catalan editions pass with all 6,658 current messages
+translated; the existing gettext/mdBook version warning remains nonfatal.
+Production/test source is frozen during the final race/project qualification.
+
+The final serialized `make test` passes all-tag packages, integration (128.977s)
+and every dedicated LI package. The two scoped retry/PCAP items are complete:
+the plan now contains 315 checked and 97 unchecked items. Broader cumulative
 counter and stage-accounting work remains open. Production/test source stayed
 frozen through final validation.

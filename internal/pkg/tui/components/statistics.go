@@ -153,18 +153,19 @@ type HunterContribution struct {
 
 // ProcessorSummary represents aggregated stats for a processor.
 type ProcessorSummary struct {
-	ForwardingCounters *management.ForwardingCounters
-	PacketWorkCounters *management.PacketWorkCounters
-	PacketBatchReports *management.PacketBatchReportSet
-	Address            string
-	ProcessorID        string
-	Status             string // "healthy", "warning", "error", "disconnected"
-	HunterCount        int
-	TotalPackets       uint64
-	TotalDropped       uint64
-	AvgCPUPercent      float64
-	TotalMemoryRSS     uint64
-	TotalMemoryLimit   uint64
+	ProtocolDiagnostics types.ProtocolDiagnostics
+	ForwardingCounters  *management.ForwardingCounters
+	PacketWorkCounters  *management.PacketWorkCounters
+	PacketBatchReports  *management.PacketBatchReportSet
+	Address             string
+	ProcessorID         string
+	Status              string // "healthy", "warning", "error", "disconnected"
+	HunterCount         int
+	TotalPackets        uint64
+	TotalDropped        uint64
+	AvgCPUPercent       float64
+	TotalMemoryRSS      uint64
+	TotalMemoryLimit    uint64
 }
 
 // DistributedStats holds aggregated statistics from distributed nodes.
@@ -549,6 +550,7 @@ func (s *StatisticsView) UpdateDistributedStats(hunters []HunterInfo, processors
 	s.pendingHunters = statisticsHunterSnapshot(hunters)
 	s.pendingProcessors = append([]ProcessorInfo(nil), processors...)
 	for i := range s.pendingProcessors {
+		s.pendingProcessors[i].ProtocolDiagnostics = processors[i].ProtocolDiagnostics.Clone()
 		s.pendingProcessors[i].ForwardingCounters = types.CloneForwardingCounters(processors[i].ForwardingCounters)
 		s.pendingProcessors[i].PacketWorkCounters = types.ClonePacketWorkCounters(processors[i].PacketWorkCounters)
 		s.pendingProcessors[i].PacketBatchReports = types.ClonePacketBatchReports(processors[i].PacketBatchReports)
@@ -613,12 +615,13 @@ func (s *StatisticsView) prepareDistributedStats() {
 	ds.ProcessorSummaries = make([]ProcessorSummary, 0, len(processors))
 	for _, proc := range processors {
 		summary := ProcessorSummary{
-			ForwardingCounters: types.CloneForwardingCounters(proc.ForwardingCounters),
-			PacketWorkCounters: types.ClonePacketWorkCounters(proc.PacketWorkCounters),
-			PacketBatchReports: types.ClonePacketBatchReports(proc.PacketBatchReports),
-			Address:            proc.Address,
-			ProcessorID:        proc.ProcessorID,
-			HunterCount:        len(proc.Hunters),
+			ProtocolDiagnostics: proc.ProtocolDiagnostics.Clone(),
+			ForwardingCounters:  types.CloneForwardingCounters(proc.ForwardingCounters),
+			PacketWorkCounters:  types.ClonePacketWorkCounters(proc.PacketWorkCounters),
+			PacketBatchReports:  types.ClonePacketBatchReports(proc.PacketBatchReports),
+			Address:             proc.Address,
+			ProcessorID:         proc.ProcessorID,
+			HunterCount:         len(proc.Hunters),
 		}
 
 		// Map processor status
@@ -794,9 +797,9 @@ func (s *StatisticsView) prepareDistributedStats() {
 // HasDistributedData returns true if there is distributed data available.
 func (s *StatisticsView) HasDistributedData() bool {
 	if s.distributedDirty {
-		return len(s.pendingHunters) > 0 || s.hasReceiverPacketBatchReports() || s.hasProcessorWorkCounters() || s.hasForwardingCounters()
+		return len(s.pendingHunters) > 0 || s.hasReceiverPacketBatchReports() || s.hasProcessorWorkCounters() || s.hasForwardingCounters() || s.hasProtocolDiagnostics()
 	}
-	return s.distributedStats != nil && s.distributedStats.TotalHunters > 0 || s.hasReceiverPacketBatchReports() || s.hasProcessorWorkCounters() || s.hasForwardingCounters()
+	return s.distributedStats != nil && s.distributedStats.TotalHunters > 0 || s.hasReceiverPacketBatchReports() || s.hasProcessorWorkCounters() || s.hasForwardingCounters() || s.hasProtocolDiagnostics()
 }
 
 // UpdateVoIPCalls updates the VoIP stats provider with current call data.
@@ -1101,7 +1104,7 @@ func (s *StatisticsView) View() string {
 		return ""
 	}
 
-	if (s.stats == nil || s.stats.TotalPackets == 0) && s.offlineGlobal == nil && !s.HasProtocolStats() && !s.hasReceiverPacketBatchReports() && !(s.currentSubView == SubViewDistributed && s.HasDistributedData()) {
+	if (s.stats == nil || s.stats.TotalPackets == 0) && s.offlineGlobal == nil && !s.HasProtocolStats() && !s.hasReceiverPacketBatchReports() && !s.hasProtocolDiagnostics() && !(s.currentSubView == SubViewDistributed && s.HasDistributedData()) {
 		emptyStyle := lipgloss.NewStyle().
 			Foreground(lipgloss.Color("240")).
 			Align(lipgloss.Center, lipgloss.Center).
@@ -1126,6 +1129,9 @@ func (s *StatisticsView) renderContent() string {
 			return s.renderSubViewHeader() + "\n\n" + s.renderDistributedSubView()
 		}
 		parts := []string{s.renderOfflineStatistics()}
+		if s.hasProtocolDiagnostics() {
+			parts = append(parts, s.renderProtocolDiagnostics())
+		}
 		if s.hasReceiverPacketBatchReports() {
 			parts = append(parts, s.renderReceiverPacketBatchReports())
 		}
@@ -2196,10 +2202,11 @@ func (s *StatisticsView) renderDistributedSubView() string {
 
 	// Check if we have distributed data
 	if s.distributedStats == nil || s.distributedStats.TotalHunters == 0 {
-		if s.hasReceiverPacketBatchReports() || s.hasProcessorWorkCounters() || s.hasForwardingCounters() {
+		if s.hasReceiverPacketBatchReports() || s.hasProcessorWorkCounters() || s.hasForwardingCounters() || s.hasProtocolDiagnostics() {
 			result.WriteString(s.renderReceiverPacketBatchReports())
 			result.WriteString(s.renderProcessorCounters())
 			result.WriteString(s.renderForwardingCounters())
+			result.WriteString(s.renderProtocolDiagnostics())
 			return result.String()
 		}
 		result.WriteString(valueStyle.Render("  No distributed nodes connected.\n"))
@@ -2363,6 +2370,7 @@ func (s *StatisticsView) renderDistributedSubView() string {
 	result.WriteString(s.renderReceiverPacketBatchReports())
 	result.WriteString(s.renderProcessorCounters())
 	result.WriteString(s.renderForwardingCounters())
+	result.WriteString(s.renderProtocolDiagnostics())
 	result.WriteString("\n")
 
 	// Load Distribution Section (horizontal bar chart)

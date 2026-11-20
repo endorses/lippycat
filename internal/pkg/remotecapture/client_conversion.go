@@ -315,6 +315,7 @@ func (c *Client) convertToHunterInfo(h *management.ConnectedHunter) types.Hunter
 		EventLossStatus:           types.CloneEventLossStatus(stats.EventLossStatus),
 		ID:                        h.HunterId,
 		MediaAdmission:            cloneMediaAdmissionStatus(stats.RtpEbpf),
+		PCAPWriter:                types.ClonePCAPWriterTelemetry(stats.PcapWriter),
 		Fragments:                 types.CloneFragmentTelemetry(stats.Fragments),
 		Detector:                  types.CloneDetectorTelemetry(stats.Detector),
 		Hostname:                  h.Hostname,

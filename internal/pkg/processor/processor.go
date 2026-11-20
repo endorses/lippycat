@@ -1118,6 +1118,7 @@ func (p *Processor) sipRetryTelemetryProto() *management.SIPRetryTelemetry {
 		RetriesSeen: stats.RetriesSeen, RecoveredCalls: stats.RecoveredCalls,
 		WindowExpiries: stats.WindowExpiries, RejectedAttempts: stats.RejectedAttempts,
 		RejectedMedia: stats.RejectedMedia,
+		Counters:      diagnosticMetadata(stats.CounterEpoch, stats.CountersSaturated),
 	}
 }
 
@@ -1450,18 +1451,7 @@ func (p *Processor) SynthesizeVirtualHunter() *management.ConnectedHunter {
 			TcpReplacementDroppedBytes:                  stats.TCPReplacementDroppedBytes,
 			Fragments:                                   types.CloneFragmentTelemetry(stats.Fragments),
 			Detector:                                    detectortelemetry.Snapshot(p.detector),
-			PcapWriter: &management.PcapWriterTelemetry{
-				ActiveWriters:              pcapStats.ActiveWriters,
-				Tombstones:                 pcapStats.Tombstones,
-				ProtocolFinalizations:      pcapStats.ProtocolFinalizations,
-				IdleFinalizations:          pcapStats.IdleFinalizations,
-				CapacityFinalizations:      pcapStats.CapacityFinalizations,
-				ManualFinalizations:        pcapStats.ManualFinalizations,
-				SuppressedLatePackets:      pcapStats.SuppressedLatePackets,
-				TombstoneCapacityEvictions: pcapStats.TombstoneCapacityEvictions,
-				FilenameCollisions:         pcapStats.FilenameCollisions,
-				CallbackFailures:           pcapStats.CallbackFailures,
-			},
+			PcapWriter:                                  pcapTelemetryProto(pcapStats),
 		},
 		Interfaces:   localSource.Interfaces(),
 		Capabilities: caps,
@@ -1469,7 +1459,10 @@ func (p *Processor) SynthesizeVirtualHunter() *management.ConnectedHunter {
 }
 
 func (p *Processor) pcapWriterTelemetryProto() *management.PcapWriterTelemetry {
-	stats := p.sessionOutputManager.Telemetry()
+	return pcapTelemetryProto(p.sessionOutputManager.Telemetry())
+}
+
+func pcapTelemetryProto(stats PcapWriterTelemetry) *management.PcapWriterTelemetry {
 	return &management.PcapWriterTelemetry{
 		ActiveWriters:              stats.ActiveWriters,
 		Tombstones:                 stats.Tombstones,
@@ -1481,5 +1474,7 @@ func (p *Processor) pcapWriterTelemetryProto() *management.PcapWriterTelemetry {
 		TombstoneCapacityEvictions: stats.TombstoneCapacityEvictions,
 		FilenameCollisions:         stats.FilenameCollisions,
 		CallbackFailures:           stats.CallbackFailures,
+		WriterCounters:             diagnosticMetadata(stats.CounterEpoch, stats.CountersSaturated),
+		LifecycleCounters:          diagnosticMetadata(stats.LifecycleCounterEpoch, stats.LifecycleCountersSaturated),
 	}
 }

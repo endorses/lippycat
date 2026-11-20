@@ -2,6 +2,7 @@ package voip
 
 import (
 	"container/list"
+	"crypto/rand"
 	"fmt"
 	"sort"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/api/gen/data"
+	"github.com/endorses/lippycat/internal/pkg/counterutil"
 	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
@@ -204,38 +206,59 @@ type CallAggregator struct {
 	retryWindow        time.Duration
 	nextAttemptVersion uint64
 	now                func() time.Time
-	retriesSeen        atomic.Uint64
-	recoveredCalls     atomic.Uint64
-	retryExpiries      atomic.Uint64
-	rejectedAttempts   atomic.Uint64
-	rejectedMedia      atomic.Uint64
-	mu                 sync.RWMutex
-	cachedCalls        []AggregatedCall // Cached sorted copy of calls
-	callsDirty         bool             // True if cache needs rebuild
+	// Retry diagnostics have a separate barrier: recording commonly occurs
+	// while mu owns call state; passive snapshots must never acquire mu.
+	retryCounterMu         sync.Mutex
+	retryCounterEpoch      string
+	retryCountersSaturated atomic.Bool
+	retriesSeen            atomic.Uint64
+	recoveredCalls         atomic.Uint64
+	retryExpiries          atomic.Uint64
+	rejectedAttempts       atomic.Uint64
+	rejectedMedia          atomic.Uint64
+	mu                     sync.RWMutex
+	cachedCalls            []AggregatedCall // Cached sorted copy of calls
+	callsDirty             bool             // True if cache needs rebuild
 }
 
-// SIPRetryTelemetry contains bounded, process-lifetime retry diagnostics.
+// SIPRetryTelemetry contains bounded, aggregator-lifetime retry diagnostics.
+// A nonempty CounterEpoch qualifies measured zero; literal owners remain unknown.
 type SIPRetryTelemetry struct {
-	RetriesSeen      uint64
-	RecoveredCalls   uint64
-	WindowExpiries   uint64
-	RejectedAttempts uint64
-	RejectedMedia    uint64
+	CounterEpoch      string
+	CountersSaturated bool
+	RetriesSeen       uint64
+	RecoveredCalls    uint64
+	WindowExpiries    uint64
+	RejectedAttempts  uint64
+	RejectedMedia     uint64
 }
 
 func (ca *CallAggregator) RetryTelemetry() SIPRetryTelemetry {
 	if ca == nil {
 		return SIPRetryTelemetry{}
 	}
+	ca.retryCounterMu.Lock()
+	defer ca.retryCounterMu.Unlock()
 	return SIPRetryTelemetry{
+		CounterEpoch: ca.retryCounterEpoch, CountersSaturated: ca.retryCountersSaturated.Load(),
 		RetriesSeen: ca.retriesSeen.Load(), RecoveredCalls: ca.recoveredCalls.Load(),
 		WindowExpiries: ca.retryExpiries.Load(), RejectedAttempts: ca.rejectedAttempts.Load(),
 		RejectedMedia: ca.rejectedMedia.Load(),
 	}
 }
 
+func (ca *CallAggregator) addRetryCounter(counter *atomic.Uint64, count uint64) {
+	ca.retryCounterMu.Lock()
+	defer ca.retryCounterMu.Unlock()
+	counterutil.Add(counter, count, &ca.retryCountersSaturated)
+}
+
 // RecordRetryExpiry counts an actual failure finalization after its retry window.
-func (ca *CallAggregator) RecordRetryExpiry() { ca.retryExpiries.Add(1) }
+func (ca *CallAggregator) RecordRetryExpiry() {
+	if ca != nil {
+		ca.addRetryCounter(&ca.retryExpiries, 1)
+	}
+}
 
 // NewCallAggregator creates a new call aggregator with default capacity (1000 calls)
 func NewCallAggregator() *CallAggregator {
@@ -249,22 +272,23 @@ func NewCallAggregatorWithCapacity(maxCalls int) *CallAggregator {
 		maxCalls = 1000
 	}
 	return &CallAggregator{
-		calls:            make(map[string]*AggregatedCall),
-		retired:          make(map[string]map[inviteAttempt]struct{}),
-		retiredSSRC:      make(map[string]map[uint32]struct{}),
-		retiredPorts:     make(map[string]map[uint32]struct{}),
-		retiredRTPPairs:  make(map[string]map[rtpPortPair]struct{}),
-		retiredFromTags:  make(map[string]map[string]struct{}),
-		retiredTagBlock:  make(map[string]bool),
-		retiredPortBlock: make(map[string]bool),
-		lruList:          list.New(),
-		lruIndex:         make(map[string]*list.Element),
-		maxCalls:         maxCalls,
-		byeTimewait:      DefaultBYETimewait,
-		retryWindow:      2 * time.Minute,
-		now:              observationclock.NewLive(nil).Now,
-		analysisClocks:   make(map[string]*observationclock.Clock),
-		callsDirty:       true, // Start dirty so first GetCalls builds cache
+		retryCounterEpoch: rand.Text(),
+		calls:             make(map[string]*AggregatedCall),
+		retired:           make(map[string]map[inviteAttempt]struct{}),
+		retiredSSRC:       make(map[string]map[uint32]struct{}),
+		retiredPorts:      make(map[string]map[uint32]struct{}),
+		retiredRTPPairs:   make(map[string]map[rtpPortPair]struct{}),
+		retiredFromTags:   make(map[string]map[string]struct{}),
+		retiredTagBlock:   make(map[string]bool),
+		retiredPortBlock:  make(map[string]bool),
+		lruList:           list.New(),
+		lruIndex:          make(map[string]*list.Element),
+		maxCalls:          maxCalls,
+		byeTimewait:       DefaultBYETimewait,
+		retryWindow:       2 * time.Minute,
+		now:               observationclock.NewLive(nil).Now,
+		analysisClocks:    make(map[string]*observationclock.Clock),
+		callsDirty:        true, // Start dirty so first GetCalls builds cache
 	}
 }
 
@@ -437,29 +461,29 @@ func (ca *CallAggregator) AcceptSIP(sip *data.SIPMetadata) bool {
 	attempt, identified := inviteAttemptFromSIP(sip)
 	if call.State == CallStateFailed {
 		if sip.ResponseCode >= 200 {
-			ca.rejectedAttempts.Add(1)
+			ca.addRetryCounter(&ca.rejectedAttempts, 1)
 			return false
 		}
 		if sip.Method == "INVITE" {
 			if !identified || !callRetryDeadlineKnown(call) || !ca.decisionTimeLocked(call).Before(call.RetryDeadline) {
-				ca.rejectedAttempts.Add(1)
+				ca.addRetryCounter(&ca.rejectedAttempts, 1)
 				return false
 			}
 			if _, seen := call.attempts[attempt]; seen {
-				ca.rejectedAttempts.Add(1)
+				ca.addRetryCounter(&ca.rejectedAttempts, 1)
 				return false
 			}
 		}
 	}
 	if sip.Method == "INVITE" && identified && len(call.attempts) >= 8 {
 		if _, seen := call.attempts[attempt]; !seen {
-			ca.rejectedAttempts.Add(1)
+			ca.addRetryCounter(&ca.rejectedAttempts, 1)
 			return false
 		}
 	}
 	if identified {
 		if _, old := ca.retired[sip.CallId][attempt]; old {
-			ca.rejectedAttempts.Add(1)
+			ca.addRetryCounter(&ca.rejectedAttempts, 1)
 			return false
 		}
 	}
@@ -471,7 +495,7 @@ func (ca *CallAggregator) AcceptSIP(sip *data.SIPMetadata) bool {
 		_, failed := call.failedAttempts[attempt]
 		accepted := identified && known && !failed
 		if !accepted {
-			ca.rejectedAttempts.Add(1)
+			ca.addRetryCounter(&ca.rejectedAttempts, 1)
 		}
 		return accepted
 	}
@@ -481,7 +505,7 @@ func (ca *CallAggregator) AcceptSIP(sip *data.SIPMetadata) bool {
 			accepted = accepted && call.fromTag != "" && call.toTag != "" && sip.FromTag == call.fromTag && sip.ToTag == call.toTag
 		}
 		if !accepted {
-			ca.rejectedAttempts.Add(1)
+			ca.addRetryCounter(&ca.rejectedAttempts, 1)
 		}
 		return accepted
 	}
@@ -497,7 +521,7 @@ func (ca *CallAggregator) AcceptSIP(sip *data.SIPMetadata) bool {
 			accepted = accepted && sip.CseqNumber == call.currentAttempt.cseq && sip.ViaBranch == call.currentAttempt.branch
 		}
 		if !accepted {
-			ca.rejectedAttempts.Add(1)
+			ca.addRetryCounter(&ca.rejectedAttempts, 1)
 		}
 		return accepted
 	}
@@ -518,37 +542,37 @@ func (ca *CallAggregator) AcceptRTP(packet *data.CapturedPacket) bool {
 		return true
 	}
 	if ca.retiredPortBlock[callID] {
-		ca.rejectedMedia.Add(1)
+		ca.addRetryCounter(&ca.rejectedMedia, 1)
 		return false
 	}
 	retired := ca.retiredSSRC[callID]
 	if _, reused := ca.retiredPorts[callID][packet.Metadata.SrcPort]; reused {
-		ca.rejectedMedia.Add(1)
+		ca.addRetryCounter(&ca.rejectedMedia, 1)
 		return false
 	}
 	if _, reused := ca.retiredPorts[callID][packet.Metadata.DstPort]; reused {
-		ca.rejectedMedia.Add(1)
+		ca.addRetryCounter(&ca.rejectedMedia, 1)
 		return false
 	}
 	if pair, ok := rtpPortPairFromPacket(packet); ok {
 		if _, reused := ca.retiredRTPPairs[callID][pair]; reused {
-			ca.rejectedMedia.Add(1)
+			ca.addRetryCounter(&ca.rejectedMedia, 1)
 			return false
 		}
 	}
 	if _, old := retired[packet.Metadata.Rtp.Ssrc]; old {
-		ca.rejectedMedia.Add(1)
+		ca.addRetryCounter(&ca.rejectedMedia, 1)
 		return false
 	}
 	call := ca.calls[callID]
 	if call == nil || call.State != CallStateActive || len(call.mediaPorts) == 0 {
-		ca.rejectedMedia.Add(1)
+		ca.addRetryCounter(&ca.rejectedMedia, 1)
 		return false
 	}
 	_, source := call.mediaPorts[packet.Metadata.SrcPort]
 	_, destination := call.mediaPorts[packet.Metadata.DstPort]
 	if !source && !destination {
-		ca.rejectedMedia.Add(1)
+		ca.addRetryCounter(&ca.rejectedMedia, 1)
 	}
 	return source || destination
 }
@@ -1131,14 +1155,14 @@ func (ca *CallAggregator) processSIPPacketFromDomainAt(packet *data.CapturedPack
 		}
 		if _, seen := call.attempts[attempt]; !seen {
 			if len(call.attempts) >= 8 {
-				ca.rejectedAttempts.Add(1)
+				ca.addRetryCounter(&ca.rejectedAttempts, 1)
 				return true
 			}
 			call.attempts[attempt] = struct{}{}
 			if call.State == CallStateFailed && callRetryDeadlineKnown(call) && ca.decisionTimeLocked(call).Before(call.RetryDeadline) {
 				call.State = CallStateTrying
 				call.retrying = true
-				ca.retriesSeen.Add(1)
+				ca.addRetryCounter(&ca.retriesSeen, 1)
 				call.EndTime = time.Time{}
 				call.LastResponseCode = 0
 				call.RetryDeadline = time.Time{}
@@ -1206,7 +1230,7 @@ func (ca *CallAggregator) processSIPPacketFromDomainAt(packet *data.CapturedPack
 	ca.updateCallState(call, sip.Method, sip.CseqMethod, sip.ResponseCode, timestamp)
 	if call.retrying && call.State == CallStateActive {
 		call.retrying = false
-		ca.recoveredCalls.Add(1)
+		ca.addRetryCounter(&ca.recoveredCalls, 1)
 	}
 	call.PacketCount++
 	return true

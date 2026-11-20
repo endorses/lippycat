@@ -496,6 +496,7 @@ func (p PacketDisplay) RecordType() string {
 // HunterInfo represents a hunter node's status information.
 // This type is shared between processor, remote capture client, and TUI.
 type HunterInfo struct {
+	PCAPWriter            *management.PcapWriterTelemetry
 	PacketReceiptCounters *management.PacketReceiptCounters
 	Fragments             *management.FragmentTelemetry        // nil: unavailable; capture epoch is independent from counter lifetime.
 	EventLossStatus       *management.EventLossStatus          // nil: unavailable, not an observed empty loss snapshot.

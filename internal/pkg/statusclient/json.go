@@ -8,6 +8,8 @@ import (
 
 // StatusJSON represents processor status in JSON-friendly format
 type StatusJSON struct {
+	SIPRetry           *management.SIPRetryTelemetry      `json:"sip_retry,omitempty"`
+	PCAPWriter         *management.PcapWriterTelemetry    `json:"pcap_writer,omitempty"`
 	ForwardingCounters *management.ForwardingCounters     `json:"forwarding_counters,omitempty"`
 	PacketWorkCounters *management.PacketWorkCounters     `json:"packet_work_counters,omitempty"`
 	PacketBatchReports *management.PacketBatchReportSet   `json:"packet_batch_reports,omitempty"`
@@ -53,6 +55,7 @@ type HunterJSON struct {
 
 // HunterStatsJSON represents hunter statistics in JSON-friendly format
 type HunterStatsJSON struct {
+	PCAPWriter                                  *management.PcapWriterTelemetry      `json:"pcap_writer,omitempty"`
 	Fragments                                   *management.FragmentTelemetry        `json:"fragments,omitempty"`
 	CounterEpoch                                string                               `json:"counter_epoch,omitempty"`
 	CountersSaturated                           *bool                                `json:"counters_saturated,omitempty"`
@@ -115,6 +118,8 @@ type CapabilitiesJSON struct {
 
 // TopologyNodeJSON represents a processor node in the topology
 type TopologyNodeJSON struct {
+	SIPRetry             *management.SIPRetryTelemetry    `json:"sip_retry,omitempty"`
+	PCAPWriter           *management.PcapWriterTelemetry  `json:"pcap_writer,omitempty"`
 	ForwardingCounters   *management.ForwardingCounters   `json:"forwarding_counters,omitempty"`
 	PacketWorkCounters   *management.PacketWorkCounters   `json:"packet_work_counters,omitempty"`
 	PacketBatchReports   *management.PacketBatchReportSet `json:"packet_batch_reports,omitempty"`
@@ -135,6 +140,8 @@ func StatusResponseToJSON(resp *management.StatusResponse, pretty bool) ([]byte,
 	status := &StatusJSON{}
 
 	if resp.ProcessorStats != nil {
+		status.SIPRetry = types.CloneSIPRetryTelemetry(resp.ProcessorStats.SipRetry)
+		status.PCAPWriter = types.ClonePCAPWriterTelemetry(resp.ProcessorStats.PcapWriter)
 		status.PacketWorkCounters = types.ClonePacketWorkCounters(resp.ProcessorStats.PacketWorkCounters)
 		status.PacketBatchReports = types.ClonePacketBatchReports(resp.ProcessorStats.PacketBatchReports)
 		status.MediaRules = resp.ProcessorStats.MediaRules
@@ -211,6 +218,7 @@ func hunterToJSON(h *management.ConnectedHunter) *HunterJSON {
 
 	if h.Stats != nil {
 		hunter.Stats = &HunterStatsJSON{
+			PCAPWriter:                types.ClonePCAPWriterTelemetry(h.Stats.PcapWriter),
 			MediaRules:                h.Stats.MediaRules,
 			LearnedRules:              h.Stats.LearnedRules,
 			RawPackets:                h.Stats.RawPackets,
@@ -278,6 +286,8 @@ func hunterToJSON(h *management.ConnectedHunter) *HunterJSON {
 
 func processorNodeToJSON(node *management.ProcessorNode) *TopologyNodeJSON {
 	result := &TopologyNodeJSON{
+		SIPRetry:           types.CloneSIPRetryTelemetry(node.SipRetry),
+		PCAPWriter:         types.ClonePCAPWriterTelemetry(node.PcapWriter),
 		ForwardingCounters: types.CloneForwardingCounters(node.ForwardingCounters),
 		PacketWorkCounters: types.ClonePacketWorkCounters(node.PacketWorkCounters),
 		PacketBatchReports: types.ClonePacketBatchReports(node.PacketBatchReports),

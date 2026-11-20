@@ -3181,3 +3181,87 @@ The final serialized `make test` passes every all-tag package, integration
 complete: the plan now has 313 checked and 97 unchecked items. Broader cumulative
 counter and stage-accounting work remains open. Production/test source stayed
 frozen through final validation.
+
+<a id="hc-22-call-diagnostics"></a>
+
+## SIP retry and PCAP owner diagnostics
+
+Three independent diagnostic owners now retain their existing cumulative
+observation units with checked additions and sticky overflow markers. Their
+constructor-only epochs never authorize capture, retries, call admission or
+output. Status reads create detached observations without allocating lifetimes.
+Nil/literal owners have unavailable metadata rather than fabricated measured
+zero. Exact `MaxUint64` remains exact; positive overflow clamps and sticks.
+
+The SIP retry aggregator owns retries seen, recovered calls, retry-window
+expiries, rejected attempts and rejected media. Its diagnostic barrier is
+separate from call-state locking, preserving call removal/reset, attempt version,
+retry deadlines, selection and recovery behavior. New aggregators start new
+epochs; ordinary retry/call transitions keep the existing one.
+
+The PCAP writer manager independently owns four finalization-reason counts,
+suppressed late packet products, filename collisions and callback failures. The
+shared call-lifecycle registry owns tombstone capacity evictions under its own
+lock/epoch. Writer replacement sharing a registry replaces only writer metadata.
+Active writers, active calls and tombstones remain exact gauges. Identity
+generations/incarnations, in-flight accounting, callback completion, admission,
+tombstone expiry and shutdown authority remain unchanged. Callbacks do not run
+under the diagnostic lock; reentry preserves existing completion semantics.
+
+`DiagnosticCounterMetadata` version 1 plus nonempty epoch qualifies cumulative
+counts and a false marker, including measured zero. Absent, empty-epoch and
+future metadata remain unavailable for interpretation. Additive fields are
+`SIPRetryTelemetry.counters` 6, `PcapWriterTelemetry.writer_counters` 11 and
+`lifecycle_counters` 12. Processor status publishes PCAP in field 30; topology
+adds retry 15 and PCAP 16. Existing heartbeat and native virtual-hunter PCAP
+projections carry the same independent owner metadata. No source saturation is
+borrowed, and component overflow does not mark capture counters.
+
+Protocol clones and optional remote callbacks retain whole messages and unknown
+future protobuf fields, with nil clearing for older peers. CLI JSON retains
+known field values and future-version metadata without interpreting it. Root/child topology and initial
+child-connected publication preserve owner domains. Nodes and Statistics show
+per-receiver diagnostics, including qualified zero-only receivers without
+hunters. Native hunter PCAP is retained as an alias, never summed with receiver
+observations. No new fleet sums, packet-loss totals, rates, health, custody or
+flow-control decisions are derived from these counters.
+
+Implementation and regression evidence:
+
+- [x] [SIP retry owner and coherent counter boundary](../../internal/pkg/voip/call_aggregator.go), with [actual recovery/rejection, exact maximum/overflow, lifetime and concurrency tests](../../internal/pkg/voip/sip_retry_counters_test.go).
+- [x] [Writer counter barrier](../../internal/pkg/processor/pcap_writer.go), [independent registry eviction lifetime](../../internal/pkg/processor/call_lifecycle.go) and [actual finalization, callback, collision, suppression, shared replacement and gauge controls](../../internal/pkg/processor/pcap_counter_qualification_test.go).
+- [x] [Actual processor status/topology/JSON/native projection](../../internal/pkg/processor/call_diagnostics_test.go) and [old-reader heartbeat/status/root/child compatibility](../../internal/pkg/processorcount/call_diagnostics_compatibility_test.go).
+- [x] [Remote callback](../../internal/pkg/remotecapture/protocol_diagnostics_test.go), [JSON](../../internal/pkg/statusclient/protocol_diagnostics_test.go), [TUI ownership](../../internal/pkg/tui/protocol_diagnostics_test.go) and [actual views, availability, viewport and independent source ratios](../../internal/pkg/tui/components/protocol_diagnostics_test.go).
+
+The broad cumulative-counter and stage-accounting rows remain incomplete for
+other independently scoped families. Analysis revision remains
+`network-observations-v13`; management metadata does not change retained packet
+formats, signature domains, authority, expiry or configured resource limits.
+
+Focused writer/registry and consumer regressions pass three ordinary and LI race
+repetitions. Retry-owner, projection and old-reader regressions pass three LI
+race repetitions; projection checks also retain existing 503 retry/restart PCAP
+and LI behavior. Independent owner/projection and consumer reviews report no
+material findings. Full affected LI races pass processor (157.839s), VoIP
+(20.303s), counter compatibility (1.115s), status client (1.247s), remote capture
+(2.942s), TUI (87.990s), components (65.956s), and every affected processor/VoIP/TUI
+subpackage. Supported non-CUDA build partitions, vet and LI implementation
+exclusion pass. Management generation reproduces exactly. Manual checks and all
+English, German and Catalan editions pass with all 6,658 current messages
+translated; the existing gettext/mdBook version warning remains nonfatal.
+Production/test source is frozen during the final race/project qualification.
+
+Read-only TCP follow-up confirms that a cast-only correction would not repair
+ownership: tap reads process-global metrics that TUI can reset. A capture/run
+diagnostic owner should be injected through `voip.Config` into factories and
+streams above domain/shard/replay-pass creation, retained across joined
+replacements, and published with independent metadata. TUI capture reset must
+not reset another capture's observations; legacy process-global diagnostics
+remain separate. This is proposed next work, with no implementation or tests
+claimed in this increment.
+
+The final serialized `make test` passes all-tag packages, integration (128.977s)
+and every dedicated LI package. The two scoped retry/PCAP items are complete:
+the plan now contains 315 checked and 97 unchecked items. Broader cumulative
+counter and stage-accounting work remains open. Production/test source stayed
+frozen through final validation.

@@ -47,3 +47,16 @@ func CloneForwarding(value *management.ForwardingCounters) *management.Forwardin
 func ValidForwarding(value *management.ForwardingCounters) bool {
 	return value != nil && value.Version == Version && value.CounterEpoch != ""
 }
+
+// CloneMetadata preserves diagnostic qualification and unknown future fields.
+func CloneMetadata(value *management.DiagnosticCounterMetadata) *management.DiagnosticCounterMetadata {
+	if value == nil {
+		return nil
+	}
+	return proto.Clone(value).(*management.DiagnosticCounterMetadata)
+}
+
+// ValidMetadata qualifies cumulative diagnostics, never gauges or authority.
+func ValidMetadata(value *management.DiagnosticCounterMetadata) bool {
+	return value != nil && value.Version == Version && value.CounterEpoch != ""
+}

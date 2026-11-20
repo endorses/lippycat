@@ -900,6 +900,8 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case ForwardingCountersMsg:
 		return m.handleForwardingCountersMsg(msg)
+	case ProtocolDiagnosticsMsg:
+		return m.handleProtocolDiagnosticsMsg(msg)
 	case PacketWorkCountersMsg:
 		return m.handlePacketWorkCountersMsg(msg)
 	case PacketBatchReportsMsg:

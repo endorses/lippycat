@@ -498,10 +498,12 @@ domains once and separates reassembled and atomic packets from rejected
 fragments, expired entries and retained state. A conflict barrier occupies a
 datagram slot until its existing deadline but releases payload immediately;
 rejected traffic cannot renew it. Quota rejection preserves other admitted
-datagrams. CLI capture currently uses the documented aggregate defaults; these
-IPv6 limits do not yet have dedicated CLI/environment/YAML controls. The
+datagrams. Common `ipv6_defrag` YAML keys and canonical environment overrides
+are validated before activation; no dedicated flags are provided. The
 [manual](manual/src/part5-advanced/performance.md#ipv6-fragment-reassembly)
 describes scope, units, atomic processing and typed embedding overrides.
+
+Inspect the session heartbeat `ipv4_rejection_reasons` and `ipv6_rejection_reasons` to separate malformed input and overlap/header/terminal conflicts from datagram, fragment, payload and per-datagram fragment capacity. Rejections count attempts; expired entries count datagrams, including IPv6 conflict barriers. A `saturated` flag makes rejection totals and reasons lower bounds. The local Statistics view includes both families without adding these attempts to raw packet loss. Ordered-reader and remote hunter status do not yet expose this breakdown. Fragment admission rejects incoming work; it has no configurable eviction mode.
 
 ## Contact Information
 

@@ -2344,3 +2344,78 @@ and dedicated LI suites. The two supported mail session/cleanup integration rows
 are checked off, bringing the plan to 304 checked and 98 open items. Broader
 producer-wide ownership, shutdown, telemetry and source/output/restart coverage
 remain open. No production or test source changed during final qualification.
+
+<a id="hc-22-fragment-rejection-reasons"></a>
+
+## Fragment rejection reasons and local display
+
+IPv4 and IPv6 reassembly snapshots now retain a fixed set of primary rejection
+counters. Every previously counted rejected attempt increments exactly one
+reason in the existing validation/admission order. Malformed input, overlap,
+first-header and terminal-bound conflicts, IPv6 invalidation barriers and each
+configured quota remain distinct. Conflict checks still precede quota admission;
+duplicates, successful completion, expiry and scope retirement keep their prior
+units and behavior. Error text and capacity rejection without eviction are
+unchanged.
+
+Rejection totals and reasons saturate instead of wrapping, with a sticky
+lower-bound marker. One fixed value structure belongs to each existing owner;
+no source labels, dynamic reason maps or new retention allowances are introduced.
+IPv4 aggregation saturates across distinct capture-domain owners. IPv6 owner and
+shared-pool snapshots update once under the existing lock, and telemetry samples
+the pool once. Published values cannot mutate source counters. Raw kernel,
+interface and capture-buffer loss totals do not include rejection attempts.
+
+The shared capture loop publishes nested `ipv4_rejection_reasons` and
+`ipv6_rejection_reasons` in its existing session heartbeats. Local Statistics now
+carries IPv6 alongside IPv4, showing datagram outcomes, retained gauges and
+nonzero reason counts; saturated rejection counts are explicitly lower bounds.
+This preserves their separation from raw packet loss.
+
+Implementation: [reason counters](../../internal/pkg/capture/fragment_rejections.go),
+[IPv4 admission](../../internal/pkg/capture/defrag.go),
+[IPv6 admission](../../internal/pkg/capture/ipv6defrag.go),
+[domain aggregation](../../internal/pkg/capture/admission_scope.go),
+[capture heartbeats](../../internal/pkg/capture/capture.go), and
+[local Statistics](../../internal/pkg/tui/components/statistics.go).
+Regressions exercise [IPv4 reasons](../../internal/pkg/capture/ipv4_rejection_reasons_test.go),
+[IPv6 reasons](../../internal/pkg/capture/ipv6_rejection_reasons_test.go),
+[saturation and telemetry](../../internal/pkg/capture/fragment_rejections_test.go),
+[model propagation](../../internal/pkg/tui/fragment_diagnostics_test.go), and
+[actual Statistics rendering](../../internal/pkg/tui/components/fragment_diagnostics_test.go).
+
+The broad fragment configuration/diagnostics row remains open. Hunter offline
+capture uses the ordered reader, whose private cursor reassemblers expose no
+telemetry callback. Rejection errors propagate, but completion, expiry and reason
+snapshots are not published before cursor retirement. See
+[ordered hunter capture](../../internal/pkg/hunter/capture/manager.go) and
+[private cursor accounting](../../internal/pkg/capture/offline_cursor.go).
+Remote hunter heartbeat and batch status also do not carry this breakdown;
+broader remote telemetry remains separate work. No eviction mode is added.
+
+Analysis revision remains `network-observations-v13`: these counters do not
+change canonical interpretation, selection, authorization, retained formats or
+wire negotiation. Configured limits, source scopes and supported admission
+policies retain their existing meaning. No dependency or performance gate is
+introduced.
+
+Affected LI races pass capture (31.418s), TUI (173.644s), components (131.826s),
+hunter capture (6.266s), local source (3.758s), hunt (7.998s) and tap (19.234s).
+Focused IPv4 and IPv6 reason/ordering regressions also pass repeated ordinary
+races; IPv4 passes repeated LI races, and common saturation/telemetry and TUI
+model/rendering checks pass under the race detector. Independent review finds
+no change to admission policies, error text or existing counter units.
+
+`make build-matrix verify-no-li` passes supported non-CUDA builds, vet and LI
+implementation exclusion. Manual checks and all English, German and Catalan
+editions pass with all 6,644 current messages translated; the existing
+gettext/mdBook version warning remains nonfatal. Qualification uses committed
+API overlays to preserve unrelated local event protobuf drafts. No live NIC,
+CUDA, complete remote/ordered-source parity or performance qualification is
+claimed.
+
+Final serialized `make test` passes all-tag package tests, integration (128.656s)
+and dedicated LI suites. No production or test source changed during final
+qualification. The scoped local-diagnostics task is checked off: 305 plan items
+are checked and 98 remain open, including ordered-reader diagnostic publication
+in the fragment parent row.

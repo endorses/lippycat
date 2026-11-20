@@ -967,6 +967,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			msg.PacketBufferSIPLength, msg.PacketBufferSIPCap,
 			msg.PacketBufferOutputLength, msg.PacketBufferOutputCap)
 		stats.SetIPv4Defrag(msg.IPv4Defrag)
+		stats.SetIPv6Defrag(msg.IPv6Defrag)
 		return m, nil
 	}
 

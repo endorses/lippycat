@@ -13,6 +13,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/endorses/lippycat/api/gen/management"
+	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/offline"
 	"github.com/endorses/lippycat/internal/pkg/tui/components/dashboard"
 	"github.com/endorses/lippycat/internal/pkg/tui/responsive"
@@ -3035,11 +3036,8 @@ func (s *StatisticsView) buildHealthContent(contentWidth int) string {
 					dropSummary.BufferSIPLength, dropSummary.BufferSIPCapacity,
 					dropSummary.BufferOutputLength, dropSummary.BufferOutputCapacity)))
 		}
-		if ip4 := dropSummary.IPv4Defrag; ip4.ObservedFragments > 0 {
-			rightLines = append(rightLines, labelStyle.Render("IPv4 defrag: ")+
-				valueStyle.Render(fmt.Sprintf("%d fragments, %d complete, %d rejected, %d expired, %d evicted, %d in flight",
-					ip4.ObservedFragments, ip4.CompletedDatagrams, ip4.RejectedFragments,
-					ip4.ExpiredDatagrams, ip4.CapacityEvictions, ip4.InFlightDatagrams)))
+		for _, line := range fragmentDiagnosticLines(dropSummary.IPv4Defrag, dropSummary.IPv6Defrag) {
+			rightLines = append(rightLines, valueStyle.Render(line))
 		}
 
 		// Detail feed retention is packet-based and includes every local shedding stage.
@@ -3204,6 +3202,59 @@ func (s *StatisticsView) buildHealthContent(contentWidth int) string {
 	rightStyled := lipgloss.NewStyle().Width(rightWidth).Render(rightColumn)
 
 	return lipgloss.JoinHorizontal(lipgloss.Top, leftStyled, strings.Repeat(" ", gap), rightStyled)
+}
+
+// Fragment counters have different units from packet-drop statistics. Keep
+// attempts, datagram outcomes and retained gauges explicitly separate.
+func fragmentDiagnosticLines(ip4 capture.IPv4DefragSnapshot, ip6 capture.IPv6DefragSnapshot) []string {
+	var lines []string
+	if ip4 != (capture.IPv4DefragSnapshot{}) {
+		lines = append(lines,
+			fmt.Sprintf("IPv4: %d fragment attempts; %s rejected attempts", ip4.ObservedFragments, fragmentRejectionCount(ip4.RejectedFragments, ip4.Rejections.Saturated)),
+			fmt.Sprintf("IPv4 datagrams: %d complete, %d expired, %d evicted", ip4.CompletedDatagrams, ip4.ExpiredDatagrams, ip4.CapacityEvictions),
+			fmt.Sprintf("IPv4 retained: %d datagrams, %d fragments, %d bytes", ip4.InFlightDatagrams, ip4.InFlightFragments, ip4.InFlightPayloadBytes))
+		lines = appendFragmentRejectionLines(lines, "IPv4", ip4.Rejections)
+	}
+	if ip6 != (capture.IPv6DefragSnapshot{}) {
+		lines = append(lines,
+			fmt.Sprintf("IPv6: %d fragment attempts; %s rejected attempts", ip6.ObservedFragments, fragmentRejectionCount(ip6.RejectedFragments, ip6.Rejections.Saturated)),
+			fmt.Sprintf("IPv6 datagrams: %d complete, %d atomic, %d expired", ip6.CompletedDatagrams, ip6.AtomicDatagrams, ip6.ExpiredDatagrams),
+			fmt.Sprintf("IPv6 retained: %d slots (%d invalidated), %d fragments, %d bytes", ip6.RetainedDatagrams, ip6.PoisonedDatagrams, ip6.InFlightFragments, ip6.InFlightPayloadBytes))
+		lines = appendFragmentRejectionLines(lines, "IPv6", ip6.Rejections)
+	}
+	return lines
+}
+
+func fragmentRejectionCount(count uint64, saturated bool) string {
+	if saturated {
+		return fmt.Sprintf("at least %d", count)
+	}
+	return fmt.Sprintf("%d", count)
+}
+
+func appendFragmentRejectionLines(lines []string, family string, counts capture.FragmentRejectionCounts) []string {
+	if counts.Saturated {
+		lines = append(lines, family+" rejections: saturated; counts are lower bounds")
+	}
+	for _, reason := range []struct {
+		name  string
+		count uint64
+	}{
+		{"malformed", counts.Malformed},
+		{"overlap_conflict", counts.OverlapConflict},
+		{"header_conflict", counts.HeaderConflict},
+		{"terminal_conflict", counts.TerminalConflict},
+		{"invalidated", counts.Invalidated},
+		{"datagram_limit", counts.DatagramLimit},
+		{"fragment_limit", counts.FragmentLimit},
+		{"payload_limit", counts.PayloadLimit},
+		{"datagram_fragment_limit", counts.DatagramFragmentLimit},
+	} {
+		if reason.count != 0 {
+			lines = append(lines, fmt.Sprintf("%s rejection %s: %s attempts", family, reason.name, fragmentRejectionCount(reason.count, counts.Saturated)))
+		}
+	}
+	return lines
 }
 
 // renderTUIMetrics renders the TUI process CPU and memory metrics with sparkline.

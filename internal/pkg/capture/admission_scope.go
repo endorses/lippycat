@@ -52,7 +52,7 @@ func sumIPv4Defrag(states []*IPv4Defragmenter) IPv4DefragSnapshot {
 		s := state.Snapshot()
 		out.ObservedFragments += s.ObservedFragments
 		out.CompletedDatagrams += s.CompletedDatagrams
-		out.RejectedFragments += s.RejectedFragments
+		addFragmentRejections(&out.RejectedFragments, &out.Rejections, s.RejectedFragments, s.Rejections)
 		out.ExpiredDatagrams += s.ExpiredDatagrams
 		out.CapacityEvictions += s.CapacityEvictions
 		out.InFlightDatagrams += s.InFlightDatagrams

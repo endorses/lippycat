@@ -89,6 +89,7 @@ type IPv4DefragSnapshot struct {
 	ObservedFragments    uint64
 	CompletedDatagrams   uint64
 	RejectedFragments    uint64
+	Rejections           FragmentRejectionCounts
 	ExpiredDatagrams     uint64
 	CapacityEvictions    uint64
 	InFlightDatagrams    int
@@ -227,7 +228,7 @@ func (d *IPv4Defragmenter) DefragIPv4ScopedWithTimestamp(in *layers.IPv4, t time
 	}
 	if err := d.securityChecks(in); err != nil {
 		if fragmented {
-			d.stats.RejectedFragments++
+			recordFragmentRejection(&d.stats.RejectedFragments, &d.stats.Rejections, fragmentMalformed)
 		}
 		if fl := d.ipFlows[key]; keyed && fl != nil {
 			d.removeLocked(fl)
@@ -246,7 +247,7 @@ func (d *IPv4Defragmenter) DefragIPv4ScopedWithTimestamp(in *layers.IPv4, t time
 	if exists {
 		duplicate, err := fl.validate(in)
 		if err != nil {
-			d.stats.RejectedFragments++
+			recordFragmentRejection(&d.stats.RejectedFragments, &d.stats.Rejections, fragmentReason(err))
 			d.removeLocked(fl)
 			return nil, err
 		}
@@ -257,21 +258,33 @@ func (d *IPv4Defragmenter) DefragIPv4ScopedWithTimestamp(in *layers.IPv4, t time
 	}
 	fragBytes := len(in.Payload)
 	if fragBytes > d.config.MaxPayloadBytes {
-		d.stats.RejectedFragments++
+		recordFragmentRejection(&d.stats.RejectedFragments, &d.stats.Rejections, fragmentPayloadLimit)
 		return nil, fmt.Errorf("defrag: fragment exceeds retained payload limit (%d)", d.config.MaxPayloadBytes)
 	}
 	if exists && fl.List.Len() >= d.config.MaxFragmentsPerDatagram {
-		d.stats.RejectedFragments++
+		recordFragmentRejection(&d.stats.RejectedFragments, &d.stats.Rejections, fragmentDatagramFragmentLimit)
 		return nil, fmt.Errorf("defrag: fragment list exceeded maximum size (%d)", d.config.MaxFragmentsPerDatagram)
 	}
-	if exists && (fl.List.Len() >= d.config.MaxFragments || fragBytes > d.config.MaxPayloadBytes-fl.payloadBytes) {
-		d.stats.RejectedFragments++
+	if exists && fl.List.Len() >= d.config.MaxFragments {
+		recordFragmentRejection(&d.stats.RejectedFragments, &d.stats.Rejections, fragmentFragmentLimit)
+		return nil, errors.New("defrag: protected datagram exceeds capacity")
+	}
+	if exists && fragBytes > d.config.MaxPayloadBytes-fl.payloadBytes {
+		recordFragmentRejection(&d.stats.RejectedFragments, &d.stats.Rejections, fragmentPayloadLimit)
 		return nil, errors.New("defrag: protected datagram exceeds capacity")
 	}
 	// Admission pressure cannot discard another admitted datagram. Subtraction
 	// checks also avoid overflow with large explicitly configured byte limits.
-	if (!exists && len(d.ipFlows) >= d.config.MaxDatagrams) || d.stats.InFlightFragments >= d.config.MaxFragments || fragBytes > d.config.MaxPayloadBytes-d.stats.InFlightPayloadBytes {
-		d.stats.RejectedFragments++
+	if !exists && len(d.ipFlows) >= d.config.MaxDatagrams {
+		recordFragmentRejection(&d.stats.RejectedFragments, &d.stats.Rejections, fragmentDatagramLimit)
+		return nil, errors.New("defrag: capacity exhausted")
+	}
+	if d.stats.InFlightFragments >= d.config.MaxFragments {
+		recordFragmentRejection(&d.stats.RejectedFragments, &d.stats.Rejections, fragmentFragmentLimit)
+		return nil, errors.New("defrag: capacity exhausted")
+	}
+	if fragBytes > d.config.MaxPayloadBytes-d.stats.InFlightPayloadBytes {
+		recordFragmentRejection(&d.stats.RejectedFragments, &d.stats.Rejections, fragmentPayloadLimit)
 		return nil, errors.New("defrag: capacity exhausted")
 	}
 	if !exists {
@@ -286,7 +299,7 @@ func (d *IPv4Defragmenter) DefragIPv4ScopedWithTimestamp(in *layers.IPv4, t time
 	fl.payloadBytes += fragBytes
 	out, err := fl.insert(cloneIPv4Fragment(in))
 	if err != nil {
-		d.stats.RejectedFragments++
+		recordFragmentRejection(&d.stats.RejectedFragments, &d.stats.Rejections, fragmentMalformed)
 		d.removeLocked(fl)
 		return nil, err
 	}
@@ -427,7 +440,7 @@ func (fl *fragmentList) validate(in *layers.IPv4) (bool, error) {
 	start, end := int(in.FragOffset)*8, int(in.FragOffset)*8+len(in.Payload)
 	final := in.Flags&layers.IPv4MoreFragments == 0
 	if fl.FinalReceived && (end > int(fl.finalEnd) || (!final && end >= int(fl.finalEnd)) || (final && end != int(fl.finalEnd))) {
-		return false, errors.New("defrag: conflicting IPv4 terminal bounds")
+		return false, fragmentRejected(fragmentTerminalConflict, errors.New("defrag: conflicting IPv4 terminal bounds"))
 	}
 	firstHeader := 20
 	if in.FragOffset == 0 {
@@ -441,15 +454,15 @@ func (fl *fragmentList) validate(in *layers.IPv4) (bool, error) {
 		if frag.FragOffset == 0 {
 			firstHeader = int(frag.IHL) * 4
 			if in.FragOffset == 0 && !sameIPv4Options(in, frag) {
-				return false, errors.New("defrag: conflicting IPv4 first header")
+				return false, fragmentRejected(fragmentHeaderConflict, errors.New("defrag: conflicting IPv4 first header"))
 			}
 		}
 		if final && (otherEnd > end || (frag.Flags&layers.IPv4MoreFragments != 0 && otherEnd >= end)) {
-			return false, errors.New("defrag: conflicting IPv4 terminal bounds")
+			return false, fragmentRejected(fragmentTerminalConflict, errors.New("defrag: conflicting IPv4 terminal bounds"))
 		}
 		lo, hi := max(start, otherStart), min(end, otherEnd)
 		if lo < hi && !bytes.Equal(in.Payload[lo-start:hi-start], frag.Payload[lo-otherStart:hi-otherStart]) {
-			return false, errors.New("defrag: conflicting IPv4 fragment overlap")
+			return false, fragmentRejected(fragmentOverlapConflict, errors.New("defrag: conflicting IPv4 fragment overlap"))
 		}
 		if start == otherStart && end == otherEnd && in.Flags&layers.IPv4MoreFragments == frag.Flags&layers.IPv4MoreFragments {
 			duplicate = true

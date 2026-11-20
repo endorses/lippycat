@@ -64,6 +64,7 @@ func (c IPv6DefragConfig) Resolve() (IPv6DefragConfig, error) {
 type IPv6DefragSnapshot struct {
 	ObservedFragments, CompletedDatagrams, AtomicDatagrams, RejectedFragments, ExpiredDatagrams uint64
 	RetainedDatagrams, InFlightFragments, InFlightPayloadBytes, PoisonedDatagrams               int
+	Rejections                                                                                  FragmentRejectionCounts
 }
 
 type ipv6Pool struct {
@@ -178,13 +179,13 @@ func (d *IPv6Defragmenter) DefragIPv6ScopedWithTimestamp(ip *layers.IPv6, frag *
 	p.advanceLocked(t)
 	d.stats.ObservedFragments++
 	p.stats.ObservedFragments++
-	reject := func(err error) (*layers.IPv6, error) {
-		d.stats.RejectedFragments++
-		p.stats.RejectedFragments++
+	reject := func(reason fragmentRejectionReason, err error) (*layers.IPv6, error) {
+		recordFragmentRejection(&d.stats.RejectedFragments, &d.stats.Rejections, reason)
+		recordFragmentRejection(&p.stats.RejectedFragments, &p.stats.Rejections, reason)
 		return nil, err
 	}
 	if ip == nil || frag == nil {
-		return reject(errors.New("defrag6: nil IPv6 or fragment layer"))
+		return reject(fragmentMalformed, errors.New("defrag6: nil IPv6 or fragment layer"))
 	}
 	atomic := frag.FragmentOffset == 0 && !frag.MoreFragments
 	keyed := ip.SrcIP.To16() != nil && ip.DstIP.To16() != nil
@@ -193,23 +194,23 @@ func (d *IPv6Defragmenter) DefragIPv6ScopedWithTimestamp(ip *layers.IPv6, frag *
 		key = ipv6FlowKey{namespace: namespace, flow: gopacket.NewFlow(layers.EndpointIPv6, ip.SrcIP.To16(), ip.DstIP.To16()), id: frag.Identification}
 	}
 	fl := d.ipFlows[key]
-	malformed := func(err error) (*layers.IPv6, error) {
+	invalidate := func(reason fragmentRejectionReason, err error) (*layers.IPv6, error) {
 		// Atomic fragments are independent even when an ID collides (RFC 6946).
 		if keyed && !atomic && fl != nil {
 			p.poisonLocked(fl)
 		}
-		return reject(err)
+		return reject(reason, err)
 	}
 	payload, prefix, next, err := ipv6FragmentView(ip, frag)
 	if err != nil {
-		return malformed(err)
+		return invalidate(fragmentMalformed, err)
 	}
 	start := int(frag.FragmentOffset) * 8
 	if frag.FragmentOffset > IPv6MaximumFragmentOffset || len(payload) > IPv6MaximumPayloadSize-start {
-		return malformed(errors.New("defrag6: fragment would exceed maximum IPv6 payload size or offset"))
+		return invalidate(fragmentMalformed, errors.New("defrag6: fragment would exceed maximum IPv6 payload size or offset"))
 	}
 	if !atomic && (len(payload) == 0 || (frag.MoreFragments && len(payload)%8 != 0)) {
-		return malformed(errors.New("defrag6: empty or non-aligned IPv6 fragment payload"))
+		return invalidate(fragmentMalformed, errors.New("defrag6: empty or non-aligned IPv6 fragment payload"))
 	}
 	if atomic {
 		out := ipv6HeaderCopy(ip)
@@ -221,28 +222,28 @@ func (d *IPv6Defragmenter) DefragIPv6ScopedWithTimestamp(ip *layers.IPv6, frag *
 		return out, nil
 	}
 	if fl != nil && fl.poisoned {
-		return reject(errors.New("defrag6: datagram invalidated until expiry"))
+		return reject(fragmentInvalidated, errors.New("defrag6: datagram invalidated until expiry"))
 	}
 	end := start + len(payload)
 	final := !frag.MoreFragments
 	if fl != nil {
 		if fl.finalReceived && (end > fl.totalLen || (!final && end >= fl.totalLen) || (final && end != fl.totalLen)) {
-			return malformed(errors.New("defrag6: conflicting final bounds"))
+			return invalidate(fragmentTerminalConflict, errors.New("defrag6: conflicting final bounds"))
 		}
 		duplicate := false
 		for _, piece := range fl.pieces {
 			otherStart, otherEnd := int(piece.offset), int(piece.offset)+len(piece.data)
 			if final && (otherEnd > end || (piece.more && otherEnd >= end)) {
-				return malformed(errors.New("defrag6: conflicting final bounds"))
+				return invalidate(fragmentTerminalConflict, errors.New("defrag6: conflicting final bounds"))
 			}
 			if start == otherStart && end == otherEnd && frag.MoreFragments == piece.more && bytes.Equal(payload, piece.data) {
 				duplicate = true
 			} else if max(start, otherStart) < min(end, otherEnd) {
-				return malformed(errors.New("defrag6: overlapping IPv6 fragments"))
+				return invalidate(fragmentOverlapConflict, errors.New("defrag6: overlapping IPv6 fragments"))
 			}
 		}
 		if start == 0 && fl.first != nil && (next != fl.first.NextHeader || !bytes.Equal(prefix, fl.prefix) || frag.NextHeader != fl.nextHeader) {
-			return malformed(errors.New("defrag6: conflicting first-fragment headers"))
+			return invalidate(fragmentHeaderConflict, errors.New("defrag6: conflicting first-fragment headers"))
 		}
 		if duplicate {
 			return nil, nil
@@ -260,14 +261,23 @@ func (d *IPv6Defragmenter) DefragIPv6ScopedWithTimestamp(ip *layers.IPv6, frag *
 		highest = max(highest, fl.highest)
 	}
 	if prefixSize > IPv6MaximumPayloadSize-highest {
-		return malformed(errors.New("defrag6: reassembled IPv6 payload exceeds maximum length"))
+		return invalidate(fragmentMalformed, errors.New("defrag6: reassembled IPv6 payload exceeds maximum length"))
 	}
 	addBytes := len(payload)
 	if start == 0 && (fl == nil || fl.first == nil) {
 		addBytes += len(prefix)
 	}
-	if (fl == nil && p.stats.RetainedDatagrams >= p.config.MaxDatagrams) || p.stats.InFlightFragments >= p.config.MaxFragments || addBytes > p.config.MaxPayloadBytes-p.stats.InFlightPayloadBytes || (fl != nil && len(fl.pieces) >= p.config.MaxFragmentsPerDatagram) {
-		return reject(errors.New("defrag6: reassembly capacity exhausted"))
+	if fl == nil && p.stats.RetainedDatagrams >= p.config.MaxDatagrams {
+		return reject(fragmentDatagramLimit, errors.New("defrag6: reassembly capacity exhausted"))
+	}
+	if p.stats.InFlightFragments >= p.config.MaxFragments {
+		return reject(fragmentFragmentLimit, errors.New("defrag6: reassembly capacity exhausted"))
+	}
+	if addBytes > p.config.MaxPayloadBytes-p.stats.InFlightPayloadBytes {
+		return reject(fragmentPayloadLimit, errors.New("defrag6: reassembly capacity exhausted"))
+	}
+	if fl != nil && len(fl.pieces) >= p.config.MaxFragmentsPerDatagram {
+		return reject(fragmentDatagramFragmentLimit, errors.New("defrag6: reassembly capacity exhausted"))
 	}
 	if fl == nil {
 		key.namespace = strings.Clone(namespace)

@@ -29,6 +29,7 @@ type DropStats struct {
 	BufferOutputLength    int
 	BufferOutputCapacity  int
 	IPv4Defrag            capture.IPv4DefragSnapshot
+	IPv6Defrag            capture.IPv6DefragSnapshot
 	QueueDrops            int64 // TCP assembler queue full
 	FilterDrops           int64 // Filtered out (intentional, not counted in total)
 
@@ -105,6 +106,14 @@ func (ds *DropStats) SetIPv4Defrag(snapshot capture.IPv4DefragSnapshot) {
 	ds.IPv4Defrag = snapshot
 }
 
+// SetIPv6Defrag replaces the cumulative shared-pool snapshot. Fragment attempts
+// and expired datagrams are diagnostics, not additional dropped raw packets.
+func (ds *DropStats) SetIPv6Defrag(snapshot capture.IPv6DefragSnapshot) {
+	ds.mu.Lock()
+	defer ds.mu.Unlock()
+	ds.IPv6Defrag = snapshot
+}
+
 // AddQueueDrops adds to the queue drop counter.
 func (ds *DropStats) AddQueueDrops(count int64) {
 	ds.mu.Lock()
@@ -176,6 +185,7 @@ type DropSummary struct {
 	BufferOutputLength       int
 	BufferOutputCapacity     int
 	IPv4Defrag               capture.IPv4DefragSnapshot
+	IPv6Defrag               capture.IPv6DefragSnapshot
 	BufferDropRate           float64
 	QueueDrops               int64
 	QueueDropRate            float64
@@ -222,6 +232,7 @@ func (ds *DropStats) GetSummary() DropSummary {
 		BufferOutputLength:    ds.BufferOutputLength,
 		BufferOutputCapacity:  ds.BufferOutputCapacity,
 		IPv4Defrag:            ds.IPv4Defrag,
+		IPv6Defrag:            ds.IPv6Defrag,
 		QueueDrops:            ds.QueueDrops,
 		HunterDrops:           ds.HunterDrops,
 		NetworkDrops:          ds.NetworkDrops,

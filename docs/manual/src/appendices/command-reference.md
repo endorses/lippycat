@@ -771,6 +771,7 @@ lc hunt [flags]
 | `--event-delivery-profile`        |       | string   | `reliable`                      | `reliable` or `memory-only` event delivery                         |
 | `--event-destination-id`          |       | string   |                                 | Logical immediate receiver for event custody                       |
 | `--event-trusted-cert`            |       | string   |                                 | PEM certificate pinning the receiver leaf public key               |
+| `--destination-access`            |       | string   | `enabled`                       | Reliable raw destination: `enabled` or `blocked`; explicit enable requires a fresh signed grant |
 | `--event-destination-access`      |       | string   | `enabled`                       | `enabled` or `blocked`; explicit enable requires authenticated Open |
 | `--event-spool-dir`               |       | string   | `/var/tmp/lippycat-event-spool` | Recoverable event spool                                            |
 | `--event-spool-max-bytes`         |       | uint     | `1073741824`                    | Spool byte limit (0 = unlimited)                                   |

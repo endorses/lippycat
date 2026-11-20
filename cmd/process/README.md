@@ -691,7 +691,7 @@ An explicit `blocked` request takes effect before child routes start. An explici
 
 Only `Unauthenticated` or `PermissionDenied` returned by that same event stream after its destination headers and TLS binding have been verified cause a persisted block with the bounded reason `authentication_rejected` or `permission_denied`. The rejected channel is retired. Pre-header failures, status errors from other operations, network or TLS failures, and binding mismatches do not prove destination revocation.
 
-These controls apply to processor and tap upstream events. Hunter and raw-packet command wiring and explicit purge remain unfinished.
+These controls apply to processor and tap upstream events. Hunters also support [event and reliable raw-packet destination access](../hunt/README.md#raw-packet-destination-access). Explicit purge remains unavailable.
 
 A sync failure that leaves
 durability uncertain blocks sends, mutations, and cleanup; stop the processor

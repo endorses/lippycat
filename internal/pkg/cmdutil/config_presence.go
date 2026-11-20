@@ -10,14 +10,15 @@ import (
 )
 
 type selectedConfigPresence struct {
-	path          string
-	nulls         map[string]struct{}
-	securityBools map[string]securityBoolState
+	path              string
+	nulls             map[string]struct{}
+	securityBools     map[string]securityBoolState
+	destinationAccess map[string]destinationAccessState
 }
 
 // Metadata belongs to the live configuration owner without keeping temporary
-// Vipers alive. Only null key names, validated fixed-list boolean states, and the
-// selected path are retained; raw values and credentials never enter the registry.
+// Vipers alive. Only null key names, parsed fixed-list boolean/access states, and
+// the selected path are retained; raw values and credentials never enter the registry.
 var selectedConfigSources = struct {
 	sync.Mutex
 	byOwner map[weak.Pointer[viper.Viper]]selectedConfigPresence
@@ -30,16 +31,13 @@ func rememberSelectedConfigNulls(owner, source *viper.Viper, path string) {
 			nulls[strings.ToLower(key)] = struct{}{}
 		}
 	}
+	access := destinationAccessSnapshot(source, nulls)
 	selectedConfigSources.Lock()
 	defer selectedConfigSources.Unlock()
 	pruneSelectedConfigSourcesLocked()
 	key := weak.Make(owner)
 	securityBools := securityBoolSnapshot(source)
-	if len(nulls) == 0 && len(securityBools) == 0 {
-		delete(selectedConfigSources.byOwner, key)
-	} else {
-		selectedConfigSources.byOwner[key] = selectedConfigPresence{path: path, nulls: nulls, securityBools: securityBools}
-	}
+	selectedConfigSources.byOwner[key] = selectedConfigPresence{path: path, nulls: nulls, securityBools: securityBools, destinationAccess: access}
 	runtime.KeepAlive(owner)
 }
 

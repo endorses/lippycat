@@ -43664,3 +43664,68 @@ msgstr "`enabled` o `blocked`; l’activació explícita requereix un Open auten
 
 msgid "Hunter event access uses `--event-destination-access enabled|blocked`, `hunter.events.destination_access`, or `LIPPYCAT_HUNTER_EVENTS_DESTINATION_ACCESS`. Explicit use requires bound event forwarding to a configured processor and a persistent spool. Omitting the setting preserves a saved block; explicit `enabled` can clear only the startup block after authenticated accepted Open. See [Event destination access](../part3-distributed/hunt.md#event-destination-access)."
 msgstr "L’accés als esdeveniments del caçador fa servir `--event-destination-access enabled|blocked`, `hunter.events.destination_access` o `LIPPYCAT_HUNTER_EVENTS_DESTINATION_ACCESS`. L’ús explícit requereix reenviament vinculat d’esdeveniments a un processador configurat i una cua persistent. Si ometeu el paràmetre, es conserva el bloqueig desat; `enabled` explícit només pot aixecar el bloqueig inicial després d’un Open acceptat autenticat. Vegeu [Accés a la destinació dels esdeveniments](../part3-distributed/hunt.md#event-destination-access)."
+
+#: src/part3-distributed/hunt.md:240
+msgid "Raw packet destination access"
+msgstr "Accés a la destinació de paquets en brut"
+
+#: src/part3-distributed/hunt.md:242
+msgid "Use `--destination-access enabled|blocked`, YAML `hunter.destination_access`, or `LIPPYCAT_HUNTER_DESTINATION_ACCESS` to control the reliable raw-packet destination. Explicit flags override the exact environment variable, then the selected configuration file, then the `enabled` default. Only the strings `enabled` and `blocked` are accepted; empty, differently cased, whitespace-padded and non-string values are rejected."
+msgstr "Utilitzeu `--destination-access enabled|blocked`, el YAML `hunter.destination_access` o `LIPPYCAT_HUNTER_DESTINATION_ACCESS` per controlar la destinació de la transmissió fiable de paquets en brut. Els indicadors explícits prevalen sobre la variable d’entorn exacta, seguida del fitxer de configuració seleccionat i del valor predeterminat `enabled`. Només s’accepten les cadenes `enabled` i `blocked`; es rebutgen els valors buits, amb majúscules o minúscules diferents, amb espais als extrems o que no siguin cadenes."
+
+#: src/part3-distributed/hunt.md:244
+msgid "Explicit use requires reliable raw packet delivery, packet forwarding without event fallback, a persistent packet spool, a configured receiver and verified mutual TLS. It does not configure event destination access."
+msgstr "L’ús explícit requereix transmissió fiable de paquets en brut, reenviament de paquets sense alternativa d’esdeveniments, una cua persistent de paquets, un receptor configurat i TLS mutu verificat. No configura l’accés a la destinació d’esdeveniments."
+
+#: src/part3-distributed/hunt.md:246
+msgid "Omitting the setting preserves a saved block. Explicit `blocked` is persisted before connection workers or native protocol analysis start. Explicit `enabled` can clear only the exact startup block for the complete producer identity after a fresh, nonce-bound signed grant from the same logical destination and pinned receipt authority. A readiness receipt or an older peer cannot enable a saved block. Reconnect, capture-epoch replacement and delayed callbacks cannot clear a newer block; a later authenticated denial requires another explicit request on restart."
+msgstr "Ometre la configuració conserva un bloqueig desat. Un `blocked` explícit es desa de manera persistent abans d’iniciar els treballadors de connexió o l’anàlisi nativa de protocols. Un `enabled` explícit només pot aixecar el bloqueig exacte de l’inici per a la identitat completa del productor després d’una concessió signada nova, vinculada a un nonce, de la mateixa destinació lògica i de l’autoritat de rebuts fixada. Un rebut de disponibilitat o un interlocutor antic no pot aixecar un bloqueig desat. La reconnexió, la substitució de l’època de captura i les crides de retorn retardades no poden aixecar un bloqueig més recent; una denegació autenticada posterior requereix una altra petició explícita en reiniciar."
+
+#: src/part3-distributed/hunt.md:248
+msgid "On blocked startup, the hunter runs its control connection and retention maintenance, but defers native protocol constructors, packet capture and the raw producer. Existing retained custody and valid receipts remain effective. Configured retention commits exact loss coverage before deleting expired payload, including while disconnected. Blocking does not purge the spool; no CLI purge is available."
+msgstr "En iniciar-se bloquejat, el Hunter manté la connexió de control i el manteniment de retenció, però ajorna els constructors natius de protocols, la captura de paquets i el productor de paquets en brut. La custòdia retinguda existent i els rebuts vàlids continuen sent efectius. La retenció configurada confirma la cobertura exacta de pèrdues abans de suprimir les dades caducades, també sense connexió. El bloqueig no purga la cua; no hi ha cap purga disponible a la CLI."
+
+#: src/part3-distributed/hunt.md:250
+msgid "Bare RPC status errors, network failures and TLS failures do not persist a block. A denial must be a fresh signed decision for the exact source and destination, issued after source authentication. The current processor issues signed grants only; it does not yet issue signed denial decisions. A verified denial received from a compatible peer stops local production before durable block publication."
+msgstr "Els errors d’estat RPC per si sols, els errors de xarxa i els errors TLS no desen cap bloqueig. Una denegació ha de ser una decisió signada nova per a l’origen i la destinació exactes, emesa després d’autenticar l’origen. El processador actual només emet concessions signades; encara no emet decisions de denegació signades. Una denegació verificada rebuda d’un interlocutor compatible atura la producció local abans de publicar el bloqueig de manera durable."
+
+#: src/part3-distributed/processor-failover.md:160
+msgid "Hunter event forwarding supports [Event destination access](hunt.md#event-destination-access). Reliable raw hunters support [Raw packet destination access](hunt.md#raw-packet-destination-access), including a fresh signed challenge before enabling a saved block. A signed readiness receipt alone cannot clear it. Blocked custody retains receipt and retention handling; explicit purge remains unavailable."
+msgstr "El reenviament d’esdeveniments del Hunter admet l’[accés a la destinació d’esdeveniments](hunt.md#event-destination-access). Els Hunters de paquets en brut fiables admeten l’[accés a la destinació de paquets en brut](hunt.md#raw-packet-destination-access), inclòs un repte signat nou abans d’aixecar un bloqueig desat. Un rebut de disponibilitat signat per si sol no el pot aixecar. La custòdia bloquejada manté la gestió de rebuts i de retenció; la purga explícita continua sense estar disponible."
+
+#: src/part3-distributed/processor-failover.md:170
+msgid "Store ownership and upgrades"
+msgstr "Propietat dels magatzems i actualitzacions"
+
+#: src/part3-distributed/processor-failover.md:172
+msgid "Give each raw-packet or event destination its own directory with one process owner. Stop and join the owner before backup or restore. Preserve the complete directory, journals, encryption usage ledgers, original IDs, certificate pins and key references together. Changing an endpoint does not relabel retained output. Do not edit or remove identity, access or version fields, or initialize over a store that failed to open."
+msgstr "Assigneu a cada destinació de paquets en brut o d’esdeveniments un directori propi amb un únic procés propietari. Atureu el propietari i espereu que finalitzi completament abans de fer una còpia de seguretat o una restauració. Conserveu junts el directori complet, els diaris, els registres d’ús del xifratge, els identificadors originals, els certificats fixats i les referències de claus. Canviar un punt de connexió no reetiqueta la sortida retinguda. No editeu ni suprimiu camps d’identitat, d’accés o de versió, ni reinicialitzeu un magatzem que no s’ha pogut obrir."
+
+#: src/part3-distributed/processor-failover.md:174
+msgid "A bound configuration refuses an unbound version-1 event backlog before mutation. Drain it with a matching older release and its original configuration, or retain/quarantine the complete directory; there is no trusted automatic migration. An empty version-1 event store may bind as version 2. Any destination-access mutation selects event storage version 3 permanently, including after re-enabling the destination."
+msgstr "Una configuració vinculada rebutja una cua pendent d’esdeveniments no vinculada de la versió 1 abans de modificar-la. Buideu-la mitjançant una versió antiga compatible i la configuració original, o conserveu el directori complet, si cal en quarantena; no hi ha cap migració automàtica de confiança. Un magatzem d’esdeveniments buit de la versió 1 es pot vincular com a versió 2. Qualsevol modificació de l’accés a la destinació selecciona permanentment la versió 3 del magatzem d’esdeveniments, també després de tornar a activar la destinació."
+
+#: src/part3-distributed/processor-failover.md:176
+msgid "Raw packet stores preserve their immutable initialization anchor. Checkpoints start at version 1; capture-epoch rotation selects version 2, offline provenance version 3, and sender retirement version 4. Higher versions retain earlier applicable features. The destination-access extension remains present across enable and epoch rotation; older strict readers that do not support it reject the store. Roll back the binary only before an incompatible format mutation or to a release supporting the exact store. No downgrade utility is available."
+msgstr "Els magatzems de paquets en brut conserven l’ancoratge d’inicialització immutable. Els punts de control comencen amb la versió 1; la rotació de l’època de captura selecciona la versió 2, la procedència fora de línia la versió 3 i la retirada de l’emissor la versió 4. Les versions superiors conserven les funcions anteriors aplicables. L’extensió d’accés a la destinació es manté després de l’activació i de la rotació d’època; els lectors estrictes antics que no l’admeten rebutgen el magatzem. Torneu a un binari anterior només abans d’una modificació de format incompatible o a una versió que admeti el magatzem exacte. No hi ha cap utilitat de retorn a versions anteriors."
+
+#: src/appendices/command-reference.md:774
+#: src/appendices/config-reference.md:555
+msgid "`--destination-access`"
+msgstr "`--destination-access`"
+
+#: src/appendices/command-reference.md:774
+msgid "Reliable raw destination: `enabled` or `blocked`; explicit enable requires a fresh signed grant"
+msgstr "Destinació fiable de paquets en brut: `enabled` o `blocked`; l’activació explícita requereix una concessió signada nova"
+
+#: src/appendices/config-reference.md:555
+msgid "`hunter.destination_access`"
+msgstr "`hunter.destination_access`"
+
+#: src/appendices/config-reference.md:555
+msgid "`LIPPYCAT_HUNTER_DESTINATION_ACCESS`"
+msgstr "`LIPPYCAT_HUNTER_DESTINATION_ACCESS`"
+
+#: src/appendices/config-reference.md:1307
+msgid "Hunter raw destination access uses `--destination-access`, `LIPPYCAT_HUNTER_DESTINATION_ACCESS`, or `hunter.destination_access`, in that precedence order, followed by the `enabled` default. Values must be exactly the strings `enabled` or `blocked`. Omission preserves a saved block; explicit use requires reliable packet forwarding without event fallback, a persistent spool, a configured receiver and verified mutual TLS. See [Raw packet destination access](../part3-distributed/hunt.md#raw-packet-destination-access) for startup, fresh-grant and retention behavior."
+msgstr "L’accés a la destinació de paquets en brut del Hunter utilitza `--destination-access`, `LIPPYCAT_HUNTER_DESTINATION_ACCESS` o `hunter.destination_access`, en aquest ordre de precedència, seguits del valor predeterminat `enabled`. Els valors han de ser exactament les cadenes `enabled` o `blocked`. Ometre la configuració conserva un bloqueig desat; l’ús explícit requereix reenviament fiable de paquets sense alternativa d’esdeveniments, una cua persistent, un receptor configurat i TLS mutu verificat. Consulteu [Accés a la destinació de paquets en brut](../part3-distributed/hunt.md#raw-packet-destination-access) per al comportament d’inici, de concessió nova i de retenció."

@@ -33,6 +33,7 @@ type hunterCommonConfig struct {
 	EventDeliveryProfile       string
 	EventDestination           eventdest.Binding
 	EventDestinationAccess     destinationaccess.Intent
+	PacketDestinationAccess    destinationaccess.Intent
 	EventSpoolDir              string
 	EventSpoolExhaustionPolicy string
 	PacketDeliveryProfile      string
@@ -125,6 +126,10 @@ func resolveHunterCommonConfig(v *viper.Viper, flags *pflag.FlagSet) (hunterComm
 		return hunterCommonConfig{}, bindingErr
 	}
 	c.EventDestinationAccess, bindingErr = cmdutil.ResolveEventDestinationAccess(v, flags, "hunter")
+	if bindingErr != nil {
+		return hunterCommonConfig{}, bindingErr
+	}
+	c.PacketDestinationAccess, bindingErr = cmdutil.ResolvePacketDestinationAccess(v, flags, "hunter")
 	if bindingErr != nil {
 		return hunterCommonConfig{}, bindingErr
 	}
@@ -228,6 +233,7 @@ func (c hunterCommonConfig) apply(config *hunter.Config) {
 	config.ForwardMode, config.EventDeliveryProfile = c.ForwardMode, c.EventDeliveryProfile
 	config.EventDestination = c.EventDestination
 	config.EventDestinationAccess = c.EventDestinationAccess
+	config.PacketDestinationAccess = c.PacketDestinationAccess
 	config.EventSpoolDir, config.EventSpoolExhaustionPolicy = c.EventSpoolDir, c.EventSpoolExhaustionPolicy
 	config.Packets.DeliveryProfile, config.Packets.AckScope = c.PacketDeliveryProfile, c.PacketAckScope
 }

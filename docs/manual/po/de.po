@@ -43835,3 +43835,68 @@ msgstr "`enabled` oder `blocked`; explizites Aktivieren erfordert authentifizier
 
 msgid "Hunter event access uses `--event-destination-access enabled|blocked`, `hunter.events.destination_access`, or `LIPPYCAT_HUNTER_EVENTS_DESTINATION_ACCESS`. Explicit use requires bound event forwarding to a configured processor and a persistent spool. Omitting the setting preserves a saved block; explicit `enabled` can clear only the startup block after authenticated accepted Open. See [Event destination access](../part3-distributed/hunt.md#event-destination-access)."
 msgstr "Der Zielzugriff für Hunter-Ereignisse verwendet `--event-destination-access enabled|blocked`, `hunter.events.destination_access` oder `LIPPYCAT_HUNTER_EVENTS_DESTINATION_ACCESS`. Die explizite Verwendung erfordert gebundene Ereignisweiterleitung an einen konfigurierten Prozessor und einen persistenten Spool. Ohne die Einstellung bleibt eine gespeicherte Sperre erhalten; explizites `enabled` kann nur die Startsperre nach einem authentifizierten angenommenen Open aufheben. Siehe [Zielzugriff für Ereignisse](../part3-distributed/hunt.md#event-destination-access)."
+
+#: src/part3-distributed/hunt.md:240
+msgid "Raw packet destination access"
+msgstr "Zielzugriff für Rohpakete"
+
+#: src/part3-distributed/hunt.md:242
+msgid "Use `--destination-access enabled|blocked`, YAML `hunter.destination_access`, or `LIPPYCAT_HUNTER_DESTINATION_ACCESS` to control the reliable raw-packet destination. Explicit flags override the exact environment variable, then the selected configuration file, then the `enabled` default. Only the strings `enabled` and `blocked` are accepted; empty, differently cased, whitespace-padded and non-string values are rejected."
+msgstr "Verwenden Sie `--destination-access enabled|blocked`, YAML `hunter.destination_access` oder `LIPPYCAT_HUNTER_DESTINATION_ACCESS`, um den Zielzugriff für zuverlässige Rohpaketübermittlung zu steuern. Explizite Flags haben Vorrang vor der exakten Umgebungsvariablen, danach folgen die ausgewählte Konfigurationsdatei und der Standard `enabled`. Nur die Zeichenfolgen `enabled` und `blocked` sind zulässig; leere Werte, abweichende Groß-/Kleinschreibung, umgebende Leerzeichen und andere Datentypen werden abgelehnt."
+
+#: src/part3-distributed/hunt.md:244
+msgid "Explicit use requires reliable raw packet delivery, packet forwarding without event fallback, a persistent packet spool, a configured receiver and verified mutual TLS. It does not configure event destination access."
+msgstr "Die explizite Verwendung erfordert zuverlässige Rohpaketübermittlung, Paketweiterleitung ohne Ereignis-Fallback, einen persistenten Paket-Spool, einen konfigurierten Empfänger und verifiziertes gegenseitiges TLS. Sie konfiguriert nicht den Zielzugriff für Ereignisse."
+
+#: src/part3-distributed/hunt.md:246
+msgid "Omitting the setting preserves a saved block. Explicit `blocked` is persisted before connection workers or native protocol analysis start. Explicit `enabled` can clear only the exact startup block for the complete producer identity after a fresh, nonce-bound signed grant from the same logical destination and pinned receipt authority. A readiness receipt or an older peer cannot enable a saved block. Reconnect, capture-epoch replacement and delayed callbacks cannot clear a newer block; a later authenticated denial requires another explicit request on restart."
+msgstr "Wird die Einstellung weggelassen, bleibt eine gespeicherte Sperre erhalten. Explizites `blocked` wird vor dem Start von Verbindungs-Workern oder nativer Protokollanalyse persistent gespeichert. Explizites `enabled` kann nur die exakte Startsperre für die vollständige Produzentenidentität aufheben, nachdem eine frische, an eine Nonce gebundene signierte Freigabe desselben logischen Ziels und der festgelegten Belegautorität vorliegt. Ein Bereitschaftsbeleg oder ein älterer Peer kann eine gespeicherte Sperre nicht aufheben. Wiederverbindung, Austausch der Erfassungsepoche und verzögerte Rückrufe können keine neuere Sperre aufheben; eine spätere authentifizierte Ablehnung erfordert beim Neustart eine weitere explizite Anforderung."
+
+#: src/part3-distributed/hunt.md:248
+msgid "On blocked startup, the hunter runs its control connection and retention maintenance, but defers native protocol constructors, packet capture and the raw producer. Existing retained custody and valid receipts remain effective. Configured retention commits exact loss coverage before deleting expired payload, including while disconnected. Blocking does not purge the spool; no CLI purge is available."
+msgstr "Bei gesperrtem Start betreibt der Hunter seine Steuerverbindung und Aufbewahrungswartung, verschiebt jedoch native Protokollkonstruktoren, Paketerfassung und den Rohpaketproduzenten. Bereits übernommene persistente Verwahrung und gültige Belege bleiben wirksam. Die konfigurierte Aufbewahrung schreibt eine exakte Verlustabdeckung fest, bevor abgelaufene Nutzdaten gelöscht werden, auch ohne Verbindung. Eine Sperre leert den Spool nicht; eine CLI-Funktion zum Verwerfen ist nicht verfügbar."
+
+#: src/part3-distributed/hunt.md:250
+msgid "Bare RPC status errors, network failures and TLS failures do not persist a block. A denial must be a fresh signed decision for the exact source and destination, issued after source authentication. The current processor issues signed grants only; it does not yet issue signed denial decisions. A verified denial received from a compatible peer stops local production before durable block publication."
+msgstr "Reine RPC-Statusfehler sowie Netzwerk- und TLS-Fehler speichern keine Sperre. Eine Ablehnung muss eine frische signierte Entscheidung für die exakte Quelle und das exakte Ziel sein, die nach der Quellauthentifizierung ausgestellt wurde. Der aktuelle Prozessor stellt nur signierte Freigaben aus; signierte Ablehnungen stellt er noch nicht aus. Eine von einem kompatiblen Peer empfangene verifizierte Ablehnung stoppt die lokale Produktion vor der dauerhaften Veröffentlichung der Sperre."
+
+#: src/part3-distributed/processor-failover.md:160
+msgid "Hunter event forwarding supports [Event destination access](hunt.md#event-destination-access). Reliable raw hunters support [Raw packet destination access](hunt.md#raw-packet-destination-access), including a fresh signed challenge before enabling a saved block. A signed readiness receipt alone cannot clear it. Blocked custody retains receipt and retention handling; explicit purge remains unavailable."
+msgstr "Die Ereignisweiterleitung des Hunters unterstützt [Zielzugriff für Ereignisse](hunt.md#event-destination-access). Hunter mit zuverlässiger Rohpaketübermittlung unterstützen [Zielzugriff für Rohpakete](hunt.md#raw-packet-destination-access), einschließlich einer frischen signierten Challenge vor dem Aufheben einer gespeicherten Sperre. Ein signierter Bereitschaftsbeleg allein kann sie nicht aufheben. Bei gesperrter Verwahrung bleiben Belegverarbeitung und Aufbewahrung aktiv; explizites Verwerfen bleibt nicht verfügbar."
+
+#: src/part3-distributed/processor-failover.md:170
+msgid "Store ownership and upgrades"
+msgstr "Speicherbesitz und Upgrades"
+
+#: src/part3-distributed/processor-failover.md:172
+msgid "Give each raw-packet or event destination its own directory with one process owner. Stop and join the owner before backup or restore. Preserve the complete directory, journals, encryption usage ledgers, original IDs, certificate pins and key references together. Changing an endpoint does not relabel retained output. Do not edit or remove identity, access or version fields, or initialize over a store that failed to open."
+msgstr "Geben Sie jedem Rohpaket- oder Ereignisziel ein eigenes Verzeichnis mit genau einem besitzenden Prozess. Stoppen Sie den Besitzer und warten Sie auf dessen vollständige Beendigung, bevor Sie sichern oder wiederherstellen. Bewahren Sie das vollständige Verzeichnis, Journale, Verschlüsselungsnutzungsprotokolle, ursprüngliche IDs, Zertifikat-Pins und Schlüsselreferenzen gemeinsam auf. Eine Endpunktänderung ordnet gespeicherte Ausgabe keinem anderen Ziel zu. Bearbeiten oder entfernen Sie keine Identitäts-, Zugriffs- oder Versionsfelder, und initialisieren Sie keinen Speicher neu, dessen Öffnen fehlgeschlagen ist."
+
+#: src/part3-distributed/processor-failover.md:174
+msgid "A bound configuration refuses an unbound version-1 event backlog before mutation. Drain it with a matching older release and its original configuration, or retain/quarantine the complete directory; there is no trusted automatic migration. An empty version-1 event store may bind as version 2. Any destination-access mutation selects event storage version 3 permanently, including after re-enabling the destination."
+msgstr "Eine gebundene Konfiguration lehnt einen ungebundenen Ereignisrückstau der Version 1 vor jeder Änderung ab. Übermitteln Sie ihn vollständig mit einer passenden älteren Version und seiner ursprünglichen Konfiguration, oder bewahren Sie das vollständige Verzeichnis auf beziehungsweise isolieren Sie es; es gibt keine vertrauenswürdige automatische Migration. Ein leerer Ereignisspeicher der Version 1 kann als Version 2 gebunden werden. Jede Änderung des Zielzugriffs wählt dauerhaft Ereignisspeicherversion 3, auch nach erneutem Aktivieren des Ziels."
+
+#: src/part3-distributed/processor-failover.md:176
+msgid "Raw packet stores preserve their immutable initialization anchor. Checkpoints start at version 1; capture-epoch rotation selects version 2, offline provenance version 3, and sender retirement version 4. Higher versions retain earlier applicable features. The destination-access extension remains present across enable and epoch rotation; older strict readers that do not support it reject the store. Roll back the binary only before an incompatible format mutation or to a release supporting the exact store. No downgrade utility is available."
+msgstr "Rohpaketspeicher bewahren ihren unveränderlichen Initialisierungsanker. Prüfpunkte beginnen mit Version 1; die Rotation der Erfassungsepoche wählt Version 2, Offline-Provenienz Version 3 und der Abschluss der Senderverwahrung Version 4. Höhere Versionen behalten zuvor geltende Funktionen bei. Die Zielzugriffserweiterung bleibt beim Aktivieren und bei Epochenrotation erhalten; ältere strikte Leser ohne deren Unterstützung lehnen den Speicher ab. Kehren Sie nur vor einer inkompatiblen Formatänderung zu einer älteren Binärversion zurück oder verwenden Sie eine Version, die den exakten Speicher unterstützt. Ein Werkzeug zum Herabstufen ist nicht verfügbar."
+
+#: src/appendices/command-reference.md:774
+#: src/appendices/config-reference.md:555
+msgid "`--destination-access`"
+msgstr "`--destination-access`"
+
+#: src/appendices/command-reference.md:774
+msgid "Reliable raw destination: `enabled` or `blocked`; explicit enable requires a fresh signed grant"
+msgstr "Ziel der zuverlässigen Rohpaketübermittlung: `enabled` oder `blocked`; explizites Aktivieren erfordert eine frische signierte Freigabe"
+
+#: src/appendices/config-reference.md:555
+msgid "`hunter.destination_access`"
+msgstr "`hunter.destination_access`"
+
+#: src/appendices/config-reference.md:555
+msgid "`LIPPYCAT_HUNTER_DESTINATION_ACCESS`"
+msgstr "`LIPPYCAT_HUNTER_DESTINATION_ACCESS`"
+
+#: src/appendices/config-reference.md:1307
+msgid "Hunter raw destination access uses `--destination-access`, `LIPPYCAT_HUNTER_DESTINATION_ACCESS`, or `hunter.destination_access`, in that precedence order, followed by the `enabled` default. Values must be exactly the strings `enabled` or `blocked`. Omission preserves a saved block; explicit use requires reliable packet forwarding without event fallback, a persistent spool, a configured receiver and verified mutual TLS. See [Raw packet destination access](../part3-distributed/hunt.md#raw-packet-destination-access) for startup, fresh-grant and retention behavior."
+msgstr "Der Zielzugriff für Rohpakete des Hunters verwendet `--destination-access`, `LIPPYCAT_HUNTER_DESTINATION_ACCESS` oder `hunter.destination_access` in dieser Rangfolge, gefolgt vom Standard `enabled`. Werte müssen exakt die Zeichenfolgen `enabled` oder `blocked` sein. Weglassen erhält eine gespeicherte Sperre; explizite Verwendung erfordert zuverlässige Paketweiterleitung ohne Ereignis-Fallback, einen persistenten Spool, einen konfigurierten Empfänger und verifiziertes gegenseitiges TLS. Siehe [Zielzugriff für Rohpakete](../part3-distributed/hunt.md#raw-packet-destination-access) zu Start, frischer Freigabe und Aufbewahrung."

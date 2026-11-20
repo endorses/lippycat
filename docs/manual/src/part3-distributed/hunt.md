@@ -237,6 +237,18 @@ Nonfragment packet capture uses an explicitly negotiated original-packet view pr
 
 The representation stays fixed for each registration and stream, including relays and monitoring subscriptions. A peer that selects legacy profile `0` cannot receive original-plus-recipe products: best-effort forwarding rejects and counts the whole batch, reliable delivery retains custody, and an incompatible monitoring subscription fails explicitly. Existing retained packets without a recipe keep their historical interpretation. Reconstructed fragment products remain on the legacy representation until their original contributor chain can be preserved; a completing fragment is not presented as the original of a reconstructed packet.
 
+### Raw packet destination access {#raw-packet-destination-access}
+
+Use `--destination-access enabled|blocked`, YAML `hunter.destination_access`, or `LIPPYCAT_HUNTER_DESTINATION_ACCESS` to control the reliable raw-packet destination. Explicit flags override the exact environment variable, then the selected configuration file, then the `enabled` default. Only the strings `enabled` and `blocked` are accepted; empty, differently cased, whitespace-padded and non-string values are rejected.
+
+Explicit use requires reliable raw packet delivery, packet forwarding without event fallback, a persistent packet spool, a configured receiver and verified mutual TLS. It does not configure event destination access.
+
+Omitting the setting preserves a saved block. Explicit `blocked` is persisted before connection workers or native protocol analysis start. Explicit `enabled` can clear only the exact startup block for the complete producer identity after a fresh, nonce-bound signed grant from the same logical destination and pinned receipt authority. A readiness receipt or an older peer cannot enable a saved block. Reconnect, capture-epoch replacement and delayed callbacks cannot clear a newer block; a later authenticated denial requires another explicit request on restart.
+
+On blocked startup, the hunter runs its control connection and retention maintenance, but defers native protocol constructors, packet capture and the raw producer. Existing retained custody and valid receipts remain effective. Configured retention commits exact loss coverage before deleting expired payload, including while disconnected. Blocking does not purge the spool; no CLI purge is available.
+
+Bare RPC status errors, network failures and TLS failures do not persist a block. A denial must be a fresh signed decision for the exact source and destination, issued after source authentication. The current processor issues signed grants only; it does not yet issue signed denial decisions. A verified denial received from a compatible peer stops local production before durable block publication.
+
 ### Terminal Failures {#terminal-failures}
 
 A terminal hunter capture, producer, storage or setup failure preserves its first cause before shutdown begins. The hunter returns that cause after capture, workers and stores finish cleanup. Later failures or healthy processor acknowledgements do not clear it. Any heartbeat still sent reports `ERROR` ahead of `STOPPING` or queue/drop warnings.

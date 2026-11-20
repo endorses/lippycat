@@ -157,7 +157,7 @@ An explicit `blocked` request takes effect before child routes start. An explici
 
 Only `Unauthenticated` or `PermissionDenied` returned by that same event stream after its destination headers and TLS binding have been verified cause a persisted block with the bounded reason `authentication_rejected` or `permission_denied`. The rejected channel is retired. Pre-header failures, status errors from other operations, network or TLS failures, and binding mismatches do not prove destination revocation.
 
-Hunter event forwarding also supports explicit destination access, with a production-assignment gate and independent blocked expiry; see [Event destination access](hunt.md#event-destination-access). Raw-packet forwarding still lacks a fresh authenticated destination decision: its signed readiness receipt can be replayed and cannot clear a saved block. Explicit purge remains unfinished.
+Hunter event forwarding supports [Event destination access](hunt.md#event-destination-access). Reliable raw hunters support [Raw packet destination access](hunt.md#raw-packet-destination-access), including a fresh signed challenge before enabling a saved block. A signed readiness receipt alone cannot clear it. Blocked custody retains receipt and retention handling; explicit purge remains unavailable.
 
 ## Apply Optional LI Authority {#apply-optional-li-authority}
 
@@ -166,6 +166,14 @@ LI-enabled central processors manage ADMF/MDF integration. Generic hunters can c
 Root-level `li.handover` configures `enabled`, positive `lease_duration`, `allow_offline` (default false), bounded `clock_uncertainty` and explicit `source_ids`. Signed grants bind authority incarnation, activation/filter revisions, source and validity. Offline capture, when explicitly allowed, remains bounded by the signed lease; contact loss, clock rollback or reboot cannot renew it. A disconnected source cannot receive immediate revocation.
 
 Task `ImplicitDeactivationAllowed`, central activity/revocation checks, finalized-call boundaries and X3 admission-age limits remain authoritative. Earlier capture does not authorize delivery after task expiry, and central durable receipt is separate from MDF delivery.
+
+## Store ownership and upgrades {#store-ownership-and-upgrades}
+
+Give each raw-packet or event destination its own directory with one process owner. Stop and join the owner before backup or restore. Preserve the complete directory, journals, encryption usage ledgers, original IDs, certificate pins and key references together. Changing an endpoint does not relabel retained output. Do not edit or remove identity, access or version fields, or initialize over a store that failed to open.
+
+A bound configuration refuses an unbound version-1 event backlog before mutation. Drain it with a matching older release and its original configuration, or retain/quarantine the complete directory; there is no trusted automatic migration. An empty version-1 event store may bind as version 2. Any destination-access mutation selects event storage version 3 permanently, including after re-enabling the destination.
+
+Raw packet stores preserve their immutable initialization anchor. Checkpoints start at version 1; capture-epoch rotation selects version 2, offline provenance version 3, and sender retirement version 4. Higher versions retain earlier applicable features. The destination-access extension remains present across enable and epoch rotation; older strict readers that do not support it reject the store. Roll back the binary only before an incompatible format mutation or to a release supporting the exact store. No downgrade utility is available.
 
 ## Observe and Recover {#observe-and-recover}
 

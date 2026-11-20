@@ -1,6 +1,6 @@
 # Fresh authentication for reliable raw destinations
 
-Status: raw hunter runtime authentication, single-use startup intent, native activation gates and blocked-custody retention are implemented. Public command controls and full relayed hunter qualification remain pending; no raw re-enable flag is exposed. Existing packet opens, custody receipts and their signing inputs are unchanged.
+Status: raw hunter runtime authentication, explicit command controls, single-use startup intent, native activation gates and blocked-custody retention are implemented. Direct and relayed fresh-proof startup are qualified. Production signed-denial issuance and broader lifecycle qualification remain open. Existing packet opens, custody receipts and their signing inputs are unchanged.
 
 ## Existing trust and the replay boundary
 
@@ -101,8 +101,8 @@ pass before its publication callback. Setup context and transport are captured
 before asynchronous setup, so delayed readiness cannot adopt retired controller
 fields. A configured hook requires a bounded setup and an authenticator; nil
 preserves existing clients. These hooks do not themselves verify signatures or
-mutate a spool: the future hunter owner must supply those operations and enforce
-its full identity and startup-state CAS.
+mutate a spool: the hunter owner supplies those operations and enforces its full
+identity and startup-state CAS.
 
 Packet-spool block, enable and read-only owner checks compare the complete
 identity before reporting mutable storage faults. A retired capture epoch cannot
@@ -140,8 +140,8 @@ creating the producer. Dormant registration uses the configured catalog with
 generic RADIUS additions removed when a native selector is declared. A narrower
 concrete path fails startup; it cannot renew registration to hide the mismatch.
 Setup cancellation is rechecked before producer installation and readiness.
-Successfully deferred native and HTTP owners use the run lifetime, independently of the
-setup deadline.
+Successfully deferred native and HTTP owners use the run lifetime, independently
+of the setup deadline.
 
 Every receiving source activation, including restart and endpoint refresh,
 checks destination admission. Production checks precede native observation
@@ -150,10 +150,29 @@ without consuming a raw sequence or manufacturing transport loss. Reconnect
 reuses an installed native owner, and joined repeated-pass rearm retains its
 existing authority. Tap uses a separate capture-pass owner.
 
-Public command presence resolution, operator documentation, a full
-hunter–relay–authority lifecycle test and an authenticated denial issuer remain
-open. The existing receiver still issues grants only; a synthetic signed-denial
-test peer does not establish a production revocation policy.
+The persistent `--destination-access` flag, exact
+`LIPPYCAT_HUNTER_DESTINATION_ACCESS` environment variable and selected-file
+`hunter.destination_access` setting resolve in that order before the implicit
+`enabled` default. Selected-file mode and presence are snapshotted together;
+unchanged flag defaults and later Viper overrides cannot manufacture explicit
+enable intent. Values must be exactly `enabled` or `blocked`. Explicit use
+requires reliable packet mode, a persistent spool, a receiver and verified mTLS.
+Operator guidance and the English, German and Catalan manual describe recovery
+and the independent raw/event store namespaces and downgrade boundaries.
+
+An actual mTLS hunter–relay–authority test verifies fresh explicit enable,
+matcher/native activation and central custody settlement. The relay has a
+distinct CA-valid key; re-signing a grant with it cannot substitute for the
+configured end authority. Valid old-nonce replay, unsigned status errors, an old
+peer, malformed proof and replaced origin registration leave the exact saved
+block and retained bytes intact. Negative tests wait for the next fresh client
+attempt before cancellation and check that the authority accepted no custody.
+Omitted intent remains blocked after an accepted real authority grant.
+
+Additional failover/retirement lifecycle qualification and an authenticated
+denial issuer remain open. The existing receiver still issues grants only; a
+synthetic signed-denial test peer does not establish a production revocation
+policy. Administrative purge is not exposed.
 
 | Area | Files and required change |
 | --- | --- |
@@ -174,7 +193,7 @@ Send failures require care: a gRPC `Send` can report EOF while the sole concurre
 - [x] Verify legacy readiness replay remains compatible but cannot clear a saved block.
 - [x] An old authority statement fails against a new nonce for the same full identity; different identity, destination, scope, version and decision substitutions fail.
 - [x] An actual direct mTLS hunter/processor path preserves blocked native and capture startup, activates explicit enable once after fresh proof, and leaves omitted or explicit-blocked intent dormant while retention continues.
-- [ ] A real hunter–relay–authority path grants explicit enable only after fresh end-authority proof; a relay with a valid unrelated TLS certificate cannot forge or replay it.
+- [x] A real hunter–relay–authority path grants explicit enable only after fresh end-authority proof; a relay with a valid unrelated TLS certificate cannot forge or replay it.
 - [ ] Unsigned errors, malformed statements, invalid origin/delegation claims, old peers and stale generation callbacks leave a persisted block intact.
 - [ ] Fresh signed denials block all new reliable production and handoff across restart/failover while admitted signed ACKs, exact expiry/loss and retention bounds remain correct.
 - [ ] Direct pinned-authority status classification, if implemented, fails closed for different TLS keys and never lends proof to local callbacks or unrelated RPC failures.

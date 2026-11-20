@@ -34,6 +34,7 @@ func TestHuntPersistentFlagContract(t *testing.T) {
 		"buffer-size": "10000", "debug-allow-non-loopback": "false", "debug-listen": "",
 		"disk-buffer": "false", "disk-buffer-dir": "/var/tmp/lippycat-buffer", "disk-buffer-max-mb": "1024",
 		"esp-heuristic": "false", "esp-icv-size": "-1", "esp-null": "false", "filter": "",
+		"destination-access":       "enabled",
 		"event-destination-access": "enabled", "event-destination-id": "", "event-trusted-cert": "",
 		"event-delivery-profile": "reliable", "event-fallback-to-packets": "false",
 		"event-spool-dir": "/var/tmp/lippycat-event-spool", "event-spool-exhaustion-policy": "drop_oldest",
@@ -87,6 +88,7 @@ func TestHuntViperBindingContract(t *testing.T) {
 		"hunter.offline.files":             HuntCmd.PersistentFlags().Lookup("read-file"),
 		"hunter.capture.snaplen":           HuntCmd.PersistentFlags().Lookup("snaplen"),
 		"hunter.api_key":                   HuntCmd.PersistentFlags().Lookup("api-key"),
+		"hunter.destination_access":        HuntCmd.PersistentFlags().Lookup("destination-access"),
 		"hunter.events.destination_access": HuntCmd.PersistentFlags().Lookup("event-destination-access"),
 		"hunter.voip.sms.keywords":         voipHuntCmd.Flags().Lookup("sms-keywords"), "hunter.voip.sms.keywords_file": voipHuntCmd.Flags().Lookup("sms-keywords-file"),
 		"hunter.voip.signalling_policy": voipHuntCmd.Flags().Lookup("signalling-policy"), "hunter.voip.media_policy": voipHuntCmd.Flags().Lookup("media-policy"),
@@ -176,12 +178,12 @@ func bindingFixture(flagType, original string) string {
 // explicit (default []) annotation for inventory-local-cidrs.
 func TestHuntRenderedHelpSnapshots(t *testing.T) {
 	want := map[string]string{
-		"hunt":  "2fd63daa264de543c9ece75cb70a2cacde8370df15fbd9114a2d0eac938f24d7",
-		"dns":   "0422ac4ebf4581f20b18d83133ed8ad70973c3cc3826c8490ae03720fc800db8",
-		"http":  "6b58fa0c07eb871d5cd7b67bdf555218f88a4e8d97313c0acd2217b56fdeea59",
-		"tls":   "618de3714239cb1216f3b72f2a720d88719f828262ff7987ea73d61bccfa579e",
-		"email": "9af26270b91fe740e043536d255aacbe1604a7eea32fcf8cdfcc83418e53c921",
-		"voip":  "e2dda73c276c288d41341239c7855e2d8e2886e21940e2aeacff12a0ccb840b0",
+		"hunt":  "171cac1ea2f17beb9a3e3bdbb2bd3780c77e9c090cdf4c10ee0bf8ef2c0aacc7",
+		"dns":   "d2a6b509fd6f3ec696291c105afd52da3f58745a22207c9e7a44a892e9374705",
+		"http":  "64da3c9676a302ab55a0ab9f0dc29088d4caf32a0987f2b7499c03b5647d575d",
+		"tls":   "ea37ae0b3d50aff09b0ea168762cf03491bb41ac05598894cd9610f9b5854889",
+		"email": "bf87ed2c744490618da178895a76483e8f30e3162dd77b2b1fa1fe602b06b1fd",
+		"voip":  "80ff4c00802b39853579f804a16f1b4a84deba8dfb188f6feb7f70b0ce24345d",
 	}
 	commands := map[string]*cobra.Command{"hunt": HuntCmd, "dns": dnsHuntCmd, "http": httpHuntCmd, "tls": tlsHuntCmd, "email": emailHuntCmd, "voip": voipHuntCmd}
 	for name, cmd := range commands {
@@ -194,6 +196,7 @@ func TestHuntRenderedHelpSnapshots(t *testing.T) {
 			require.Contains(t, output.String(), "--read-file stringArray")
 			require.Contains(t, output.String(), "--replay-count uint ")
 			require.Contains(t, output.String(), "--event-destination-access string")
+			require.Contains(t, output.String(), "--destination-access string")
 			digest := fmt.Sprintf("%x", sha256.Sum256(output.Bytes()))
 			assert.Equal(t, want[name], digest, "rendered help changed; review it before updating this snapshot")
 		})

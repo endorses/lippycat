@@ -183,6 +183,8 @@ requires an explicit migration; deleting files or resetting keys is not recovery
 
 Raw link-layer code width is negotiated independently of relay and learned-evidence versions. Missing capability information limits a hop to 8-bit codes (`0..255`); a selected 32-bit contract preserves wider codes without promising a decoder. Registration and stream readiness fix the usable width for that connection. Central reliable relays intersect downstream offers with actual upstream support. The legacy direct-stream fallback remains 8-bit because it has no width readiness exchange. Rejection leaves reliable origin batches pending under their retention policy; ordinary forwarding reports packet loss.
 
+Reliable raw hunters support `--destination-access enabled|blocked`, YAML `hunter.destination_access`, and `LIPPYCAT_HUNTER_DESTINATION_ACCESS`. A saved block survives omission; explicit enable requires fresh signed authentication of the same logical destination and pinned receipt authority. Blocked startup keeps control and retention active while deferring native construction, capture and the producer. Retained custody, valid receipts and configured retention remain effective. See [Raw packet destination access](../cmd/hunt/README.md#raw-packet-destination-access) for prerequisites, precedence and compatibility. No CLI purge is available.
+
 ## Reliable raw packet setup
 
 Choose a stable source ID, logical destination and receipt signer. Every route used
@@ -338,6 +340,14 @@ contact loss or reboot cannot renew authority. A disconnected source cannot rece
 immediate revocation. Task `ImplicitDeactivationAllowed` and existing central admission,
 revocation, finalized-call and X3-age checks remain authoritative. Earlier capture does
 not grant historical delivery after task expiry, and a central receipt is not MDF delivery.
+
+## Store ownership and upgrades
+
+Give each raw-packet or event destination its own directory with one process owner. Stop and join the owner before backup or restore. Preserve the complete directory, journals, encryption usage ledgers, original IDs, certificate pins and key references together. Changing an endpoint does not relabel retained output. Do not edit or remove identity, access or version fields, or initialize over a store that failed to open.
+
+A bound configuration refuses an unbound version-1 event backlog before mutation. Drain it with a matching older release and its original configuration, or retain/quarantine the complete directory; there is no trusted automatic migration. An empty version-1 event store may bind as version 2. Any destination-access mutation selects event storage version 3 permanently, including after re-enabling the destination.
+
+Raw packet stores preserve their immutable initialization anchor. Checkpoints start at version 1; capture-epoch rotation selects version 2, offline provenance version 3, and sender retirement version 4. Higher versions retain earlier applicable features. The destination-access extension remains present across enable and epoch rotation; older strict readers that do not support it reject the store. Roll back the binary only before an incompatible format mutation or to a release supporting the exact store. No downgrade utility is available.
 
 ## Operate and recover
 

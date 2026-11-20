@@ -1439,3 +1439,59 @@ changed. CUDA and privileged live capture remain **not-run**.
 | Synthetic signed denial evidence | [internal/pkg/hunter/packet_destination_denial_integration_test.go](../../internal/pkg/hunter/packet_destination_denial_integration_test.go) | `d3c79ba79b76861364cef3ea97ef56a4ec5c4b82` |
 | Capability-boundary cancellation evidence | [internal/pkg/hunter/packet_startup_test.go](../../internal/pkg/hunter/packet_startup_test.go) | `571e61eb0a709edba6428a7247e3e95db2433803` |
 | Bounded setup ordering evidence | [internal/pkg/hunter/connection/packet_access_ready_test.go](../../internal/pkg/hunter/connection/packet_access_ready_test.go) | `e794e4ea66699913902a3a8703da972e1659c31c` |
+
+
+<a id="hc-26-controls-relay"></a>
+
+### HC-26 follow-up: public controls and real relayed authentication
+
+HC-26 remains **partial**. Raw command intent is wired through the common
+configuration to the existing runtime. `--destination-access`, exact
+`LIPPYCAT_HUNTER_DESTINATION_ACCESS` and selected-file
+`hunter.destination_access` resolve before the implicit default. Selected-file
+mode and presence are retained together as parsed fixed-key states; later Viper
+merges cannot manufacture administrative enable intent. This protection also
+covers hunter, processor and tap event controls. Explicit flag/environment
+selection still overrides malformed lower values. Direct programmatic
+`ReadConfig` compatibility is outside the selected-file provenance guarantee.
+
+Actual mTLS Hunter.Start→relay→authority tests qualify explicit fresh enable and
+central custody receipt, omitted intent, relay-key forgery, old-nonce replay,
+unsigned permission/authentication errors, old peers, malformed proof and origin
+registration replacement. The authority and relay have distinct CA-valid keys.
+Negative tests observe the next fresh client attempt before cancellation, then
+join the hunter and reopen the store to compare full identity, block, sequence
+and original retained bytes. No negative case creates authority custody.
+
+The original phase-8 re-enable, legacy-upgrade verification and directory-ownership
+requirements are now checked against full storage recovery suites and operator
+references in all three manual editions. Event binding refuses ambiguous
+unbound backlog without repair; empty/drained state upgrades through a versioned
+checkpoint. Faults before/after publication preserve the recoverable owner.
+Raw access extensions and event access versions retain their downgrade fences.
+
+| Evidence | Executed result and scope |
+| --- | --- |
+| Public intent and early validation | Full cmdutil race passes (1.179s); all/hunter command races pass (5.400s/5.283s). Strict precedence/types, omission, inherited protocol projection, early side-effect rejection, opposing Viper overrides, absent/invalid source states and snapshot replacement/reload are covered. |
+| Real relay grant and untrusted reply handling | Focused actual hunter topology and origin/delegation ownership regressions pass race ×3 (3.971s). Client rejection barriers, zero negative authority custody and exact reopened spool state are asserted. |
+| Store upgrade and ownership | Full raw/event spool races pass ×3 (1.940s/6.504s), including legacy ambiguity, publication/cleanup faults, exact custody, exclusive ownership and sticky format fences. |
+| Operator/manual references | `make manual-check` passes its 47 tests; DE/CA each translate 6578/6578 current messages. `make manual` builds EN/DE/CA and its edition invariant checker passes. Rendered text and both new anchors are verified across four affected pages in every edition. |
+| Required final-source qualification | `make test` passes all-tag integration and dedicated LI suites. Supported non-CUDA `make build-matrix verify-no-li` passes compilation, vet and LI exclusion. Full affected `all,li` races pass cmdutil, hunt/process/tap, all hunter packages, processor/upstream and packetspool (hunter 41.254s, processor 193.801s). |
+| Independent configuration review | No actionable issue remains after the selected-source fix; public command propagation, preflight ordering and shared event compatibility are reviewed. |
+
+The current processor still issues signed grants only. An independently
+authenticated permission or revocation source for signed denials, administrative
+purge, the event physical-capture-epoch wire projection and broader lifecycle
+qualification remain open. No wire or signing format changes are introduced.
+CUDA and privileged live capture remain **not-run**.
+
+| Artifact | Path | Git blob |
+| --- | --- | --- |
+| Inherited command controls | [cmd/hunt/hunt.go](../../cmd/hunt/hunt.go) | `00ba93939f29fc7562f2a0370408bdbb34fed44b` |
+| Owned common configuration | [cmd/hunt/common_config.go](../../cmd/hunt/common_config.go) | `3a9afb9bff5272af8504fff759daac4654cc4c82` |
+| Parsed access-source snapshots | [internal/pkg/cmdutil/destination_access.go](../../internal/pkg/cmdutil/destination_access.go) | `80797ad0f029e6f4024368544a14964caf72d288` |
+| Selected-file metadata lifetime | [internal/pkg/cmdutil/config_presence.go](../../internal/pkg/cmdutil/config_presence.go) | `11971c02f14b0369657b82cc5b77c53786cd4d53` |
+| Access mode/presence regressions | [internal/pkg/cmdutil/destination_access_test.go](../../internal/pkg/cmdutil/destination_access_test.go) | `a568be05bb1f4f6c56ad32cfb96a86a79ca28243` |
+| Raw strict resolver regressions | [internal/pkg/cmdutil/packet_destination_access_test.go](../../internal/pkg/cmdutil/packet_destination_access_test.go) | `a025306fcb29eadc6508c4658c90701b30b95b8b` |
+| Protocol and preflight regressions | [cmd/hunt/packet_destination_config_test.go](../../cmd/hunt/packet_destination_config_test.go) | `1a72b1fc7590e84019b9d7aac81d070e1b404d8f` |
+| Actual relayed hunter qualification | [internal/pkg/processor/raw_destination_hunter_relay_integration_test.go](../../internal/pkg/processor/raw_destination_hunter_relay_integration_test.go) | `c0dea3c28b2054d7f705c0653fd020824b20073f` |

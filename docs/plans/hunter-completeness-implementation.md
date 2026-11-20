@@ -798,15 +798,43 @@ Primary modules: [raw packet configuration](../../internal/pkg/hunter/packetforw
 - [x] Version the event storage change and implement explicit recovery for legacy destination-less directories. Require verifiable migration input or quarantine with an actionable error; do not guess historical authority from the current address list.
 - [ ] Add persisted enabled/blocked destination state and reason. Classify authenticated revocation or destination permission failure separately from network failure and invalid/untrusted peer input.
 - [ ] Stop new reliable production for a blocked destination across endpoint failover and restart; preserve existing custody, historical identity and valid receipt processing.
-- [ ] Require explicit authenticated same-destination re-enable; omission, startup defaults and endpoint edits cannot erase a persisted block.
+- [x] Require explicit authenticated same-destination re-enable; omission, startup defaults and endpoint edits cannot erase a persisted block.
 - [ ] Implement administrative purge with exact committed loss coverage before deletion. Preserve uncertain state on failed commit/cleanup and prevent stale control generations from unblocking a destination.
-- [ ] Document directory ownership and rollback/upgrade behavior for raw/event stores, including unsupported downgrade and independent destination namespaces.
+- [x] Document directory ownership and rollback/upgrade behavior for raw/event stores, including unsupported downgrade and independent destination namespaces.
 
 Verification:
 
 - [ ] Recover retained events/raw records across same-destination endpoint failover, unrelated destination change, blocked restart and explicit re-enable.
-- [ ] Upgrade a legacy event directory, reject ambiguous migration, and inject failure before/after manifest publication without relabeling or deleting evidence.
+- [x] Upgrade a legacy event directory, reject ambiguous migration, and inject failure before/after manifest publication without relabeling or deleting evidence.
 - [ ] Verify block persistence, receipt handling while blocked, forged/untrusted control rejection and purge failure/uncertainty with exact loss retention.
+
+Re-enable is qualified for hunter packets/events and the shared processor/tap
+event router. Each owner captures only explicit startup intent and its exact
+saved block generation. Raw authentication requires fresh end-authority proof
+for the complete retained identity; events require the verified bound stream's
+accepted Open and full policy CAS. Address edits, default values, old readiness,
+reconnects and stale callbacks do not create another target. Actual direct and
+relayed raw tests and real event-Open restart/reblock tests provide the evidence;
+broader blocked-delivery/failover and purge requirements remain separate below.
+
+Directory ownership and upgrade behavior are documented in
+[Store ownership and upgrades](../PROCESSOR_FAILOVER.md#store-ownership-and-upgrades)
+and the matching English, German and Catalan manual section. The guidance covers
+independent destination directories, complete stopped-owner backups, preserved
+identity/pins/keys and encryption usage ledgers, unbound backlog quarantine,
+sticky access formats and unsupported downgrade. `make manual-check` and
+`make manual` pass for every configured edition; current translated messages
+are complete in both catalogs.
+
+Legacy upgrade verification is covered by the current event-spool recovery
+suite: drained legacy state binds through a versioned checkpoint; retained
+unbound records or losses are refused byte-for-byte before repair. Rename failure
+preserves the old owner, directory-sync uncertainty requires reopen, and the
+published destination remains immutable after recovery. Record-only migration
+also rejects ambiguous journals and malformed identity. The complete raw and
+event spool race suites pass three repetitions (1.940s and 6.504s respectively).
+See `destination_test.go`, `destination_access_test.go`, `failure_test.go` and
+`durability_test.go` in `internal/pkg/hunter/eventspool`.
 
 ## Phase 9 — Validate signed wire bytes and coordinate peer compatibility
 
@@ -13293,3 +13321,59 @@ privileged live capture remain not-run.
 The [runtime coverage ledger](../research/hunter-completeness-coverage.md#hc-26-raw-startup)
 records exact source and test evidence. Checklist accounting is now 282 checked
 and 108 open.
+
+
+### Destination controls and relayed startup qualification
+
+Raw hunter access is now exposed as inherited `--destination-access`, exact
+`LIPPYCAT_HUNTER_DESTINATION_ACCESS` and selected-file
+`hunter.destination_access`, followed by the implicit `enabled` default.
+Strict values and explicit presence reach every hunter protocol through its
+owned common configuration. Ineffective settings fail before debug listeners,
+stores or capture. Event controls keep their separate names and destination.
+
+The access resolver snapshots parsed mode and presence together for the four
+supported raw/event keys at selected-file load. This fixes a merged-Viper edge
+where a later programmatic override could replace a configured block while
+borrowing its explicit presence. Absent and invalid states are recorded too;
+no raw rejected values or credentials are retained. Changed flags and exact
+environment variables still override lower invalid file values. Successful
+reload replaces the snapshot; replacing the file on disk alone does not.
+Direct `ReadConfig` callers retain their documented merged-value compatibility;
+programmatic owners can provide an explicit typed intent directly.
+
+Actual mTLS hunter–relay–authority qualification verifies fresh explicit enable,
+single native/matcher activation and central signed settlement of pre-existing
+custody. A distinct CA-valid relay cannot substitute its own signing key or a
+valid earlier challenge response. Unsigned permission/authentication errors,
+unsupported RPC, malformed proof and replaced origin registration leave the
+exact saved block, identity, sequence and retained bytes unchanged. Negative
+cases wait for a subsequent fresh client attempt before shutdown, so cancellation
+cannot mask incorrect acceptance; the authority accepts no custody. Omission
+also preserves the block after a real grant. These tests add no production
+permission or revocation policy; the current processor still issues grants only.
+
+The operator references and English, German and Catalan manual now describe the
+raw control, its prerequisites and compatibility, retention during a block,
+independent store ownership and supported upgrade/downgrade boundaries. Both
+catalogs translate every current message; all editions build and affected
+rendered text and anchors were verified. Administrative purge and broader
+failover/retirement/denial lifecycle qualification remain open.
+
+Focused full cmdutil and all/hunter command race suites pass (1.179s,
+5.400s/5.283s). Actual relay qualification plus origin/delegation ownership
+regressions pass race three times (3.971s). Full raw/event store race suites pass
+three times (1.940s/6.504s). Separate configuration review finds no actionable
+issue after the selected-source fix. No wire schema, signature input or
+dependency changes are introduced.
+
+Final-source `make test` passes all-tag integration and the dedicated LI suite.
+Supported non-CUDA `make build-matrix verify-no-li` passes compilation, vet and
+LI exclusion. Full affected `all,li` races pass cmdutil, hunt/process/tap,
+all hunter packages, processor/upstream and packetspool (hunter 41.254s,
+processor 193.801s). Configuration and re-enable scope reviews find no remaining
+actionable issue. CUDA and privileged live capture remain not-run.
+
+The [controls and relay coverage ledger](../research/hunter-completeness-coverage.md#hc-26-controls-relay)
+records current source and test evidence. Three original phase-8 rows are now
+complete; checklist accounting is 285 checked and 105 open.

@@ -103,6 +103,7 @@ type ExportStatsMsg struct {
 
 // HunterContribution represents a hunter's contribution to overall traffic.
 type HunterContribution struct {
+	Fragments                              *management.FragmentTelemetry
 	CounterEpoch                           string
 	CountersSaturated                      *bool
 	RawPackets                             *management.RawPacketStatus
@@ -705,6 +706,7 @@ func (s *StatisticsView) prepareDistributedStats() {
 			CountersSaturated:                      types.CloneOptionalBool(hunter.CountersSaturated),
 			RawPackets:                             types.CloneRawPacketStatus(hunter.RawPackets),
 			EventLossStatus:                        types.CloneEventLossStatus(hunter.EventLossStatus),
+			Fragments:                              types.CloneFragmentTelemetry(hunter.Fragments),
 			Detector:                               types.CloneDetectorTelemetry(hunter.Detector),
 			StatsUnavailable:                       hunter.StatsUnavailable,
 			SourceStatsReported:                    hunter.SourceStatsReported,
@@ -2330,6 +2332,7 @@ func (s *StatisticsView) renderDistributedSubView() string {
 	result.WriteString(s.renderHunterStageLosses())
 	result.WriteString("\n")
 	result.WriteString(s.renderHunterDetectorDiagnostics())
+	result.WriteString(s.renderHunterFragmentDiagnostics())
 	result.WriteString("\n")
 
 	// Load Distribution Section (horizontal bar chart)

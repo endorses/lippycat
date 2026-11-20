@@ -49,6 +49,7 @@ type HunterJSON struct {
 
 // HunterStatsJSON represents hunter statistics in JSON-friendly format
 type HunterStatsJSON struct {
+	Fragments                         *management.FragmentTelemetry        `json:"fragments,omitempty"`
 	CounterEpoch                      string                               `json:"counter_epoch,omitempty"`
 	CountersSaturated                 *bool                                `json:"counters_saturated,omitempty"`
 	LearnedRules                      *management.LearnedRuleStatus        `json:"learned_rules,omitempty"`
@@ -201,6 +202,7 @@ func hunterToJSON(h *management.ConnectedHunter) *HunterJSON {
 			MediaRules:                        h.Stats.MediaRules,
 			LearnedRules:                      h.Stats.LearnedRules,
 			RawPackets:                        h.Stats.RawPackets,
+			Fragments:                         types.CloneFragmentTelemetry(h.Stats.Fragments),
 			EventLossStatus:                   types.CloneEventLossStatus(h.Stats.EventLossStatus),
 			ProcessorSelection:                h.Stats.ProcessorSelection,
 			RTPEBPF:                           h.Stats.RtpEbpf,

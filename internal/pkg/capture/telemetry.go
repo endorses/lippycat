@@ -52,17 +52,50 @@ type FragmentIngress struct {
 // promptly because capture statistics are collected on a background goroutine.
 type TelemetryCallback func(Telemetry)
 
+// FragmentDiagnostics is an observational snapshot of existing fragment owners.
+// It does not advance their clocks. Offline final summaries retire owners first;
+// a final live sample describes their last state before retirement.
+type FragmentDiagnostics struct {
+	IPv4 IPv4DefragSnapshot `json:"ipv4"`
+	IPv6 IPv6DefragSnapshot `json:"ipv6"`
+}
+
 type telemetryCollector struct {
-	startupDiscards atomic.Uint64
-	admission       mediaadmission.StatusProvider
-	mu              sync.Mutex
-	callbackMu      sync.Mutex
-	interfaces      map[string]interfaceTelemetry
-	callback        TelemetryCallback
-	fragmentIngress map[string]FragmentIngress
-	ipv4            *IPv4Defragmenter
-	ipv4Domains     []*IPv4Defragmenter
-	ipv6            *IPv6Defragmenter
+	startupDiscards    atomic.Uint64
+	admission          mediaadmission.StatusProvider
+	mu                 sync.Mutex
+	callbackMu         sync.Mutex
+	fragmentCallbackMu sync.Mutex
+	fragmentObserver   func(FragmentDiagnostics)
+	interfaces         map[string]interfaceTelemetry
+	callback           TelemetryCallback
+	fragmentIngress    map[string]FragmentIngress
+	ipv4               *IPv4Defragmenter
+	ipv4Domains        []*IPv4Defragmenter
+	ipv6               *IPv6Defragmenter
+}
+
+// reportFragments is independent of kernel statistics availability. Subscribers
+// receive only detached scalar values, never owner pointers or source labels.
+func (c *telemetryCollector) reportFragments() {
+	if c == nil || c.fragmentObserver == nil {
+		return
+	}
+	c.fragmentCallbackMu.Lock()
+	defer c.fragmentCallbackMu.Unlock()
+	c.mu.Lock()
+	states, ipv4, ipv6 := c.ipv4Domains, c.ipv4, c.ipv6
+	c.mu.Unlock()
+	var snapshot FragmentDiagnostics
+	if len(states) != 0 {
+		snapshot.IPv4 = sumIPv4Defrag(states)
+	} else if ipv4 != nil {
+		snapshot.IPv4 = ipv4.Snapshot()
+	}
+	if ipv6 != nil {
+		snapshot.IPv6 = ipv6.AggregateSnapshot()
+	}
+	c.fragmentObserver(snapshot)
 }
 
 type interfaceTelemetry struct {

@@ -75,6 +75,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/processor/upstream"
 	"github.com/endorses/lippycat/internal/pkg/radius"
 	"github.com/endorses/lippycat/internal/pkg/securestore"
+	"github.com/endorses/lippycat/internal/pkg/types"
 	"github.com/endorses/lippycat/internal/pkg/vinterface"
 	"github.com/endorses/lippycat/internal/pkg/voip"
 	"google.golang.org/grpc"
@@ -1422,6 +1423,7 @@ func (p *Processor) SynthesizeVirtualHunter() *management.ConnectedHunter {
 			TcpOrphanControls:                 stats.TCPOrphanControls,
 			TcpAcceptRejectedControls:         stats.TCPAcceptRejectedControls,
 			TcpReplacementDroppedBytes:        stats.TCPReplacementDroppedBytes,
+			Fragments:                         types.CloneFragmentTelemetry(stats.Fragments),
 			Detector:                          detectortelemetry.Snapshot(p.detector),
 			PcapWriter: &management.PcapWriterTelemetry{
 				ActiveWriters:              pcapStats.ActiveWriters,

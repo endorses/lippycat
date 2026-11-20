@@ -9,6 +9,7 @@ import (
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	sharedfilter "github.com/endorses/lippycat/internal/pkg/filtering"
+	"github.com/endorses/lippycat/internal/pkg/fragmenttelemetry"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/captureadapter"
@@ -170,7 +171,7 @@ func (s *LocalSource) captureOfflinePackets(ctx context.Context, filter string, 
 	buffer := s.packetBuffer.Load()
 	defer buffer.CloseInputs()
 	activated := false
-	var fragments *offlineFragmentSnapshot
+	var fragments *sourceFragmentOwner
 	err := capture.RunOfflineSourceOrderStream(ctx, s.config.OfflineFiles, filter, capture.CaptureOptions{
 		OfflineReaderLimits:          s.config.OfflineReaderLimits,
 		OnOfflineObservationComplete: s.recordFinalObservation,
@@ -178,8 +179,7 @@ func (s *LocalSource) captureOfflinePackets(ctx context.Context, filter string, 
 		SourceNodeID:                 s.SourceID(), ESPConfig: s.config.ESPConfig, IPv4Defrag: s.config.IPv4Defrag, IPv6Defrag: s.config.IPv6Defrag,
 		ReassembleIPFragments: s.config.ProtocolMode == "voip", OnOriginalRecord: s.stats.AddCaptured,
 		OnCaptureActivation: func(epoch string) error {
-			fragments = &offlineFragmentSnapshot{epoch: epoch}
-			s.offlineFragments.Store(fragments)
+			fragments = s.beginFragmentDiagnostics(epoch, fragmenttelemetry.ModeOfflineFinal)
 			s.firstCaptureEpoch.CompareAndSwap(nil, &epoch)
 			s.captureEpoch.Store(&epoch)
 			s.currentReplayPass.Store(s.pendingReplayPass.Load())
@@ -188,9 +188,7 @@ func (s *LocalSource) captureOfflinePackets(ctx context.Context, filter string, 
 			return nil
 		},
 		OnOfflineFragmentDiagnostics: func(summary capture.OfflineFragmentDiagnostics) {
-			if fragments != nil {
-				s.offlineFragments.CompareAndSwap(fragments, &offlineFragmentSnapshot{epoch: fragments.epoch, summary: summary, known: true})
-			}
+			s.recordFragmentDiagnostics(fragments, summary)
 		},
 		OnRuntimeError: s.recordOfflineError,
 	}, func(ctx context.Context, packets <-chan capture.PacketInfo) error {
@@ -214,17 +212,14 @@ func (s *LocalSource) captureOfflinePackets(ctx context.Context, filter string, 
 	}
 }
 
-type offlineFragmentSnapshot struct {
-	epoch   string
-	summary capture.OfflineFragmentDiagnostics
-	known   bool
-}
-
 // OfflineFragmentDiagnostics returns a detached final physical-pass summary and
 // its actual capture epoch. Header validation alone does not make it available.
 func (s *LocalSource) OfflineFragmentDiagnostics() (string, capture.OfflineFragmentDiagnostics, bool) {
-	if snapshot := s.offlineFragments.Load(); snapshot != nil {
-		return snapshot.epoch, snapshot.summary, snapshot.known
+	if owner := s.fragmentOwner.Load(); owner != nil && owner.mode == fragmenttelemetry.ModeOfflineFinal {
+		if summary := owner.summary.Load(); summary != nil {
+			return owner.epoch, *summary, true
+		}
+		return owner.epoch, capture.OfflineFragmentDiagnostics{}, false
 	}
 	return "", capture.OfflineFragmentDiagnostics{}, false
 }

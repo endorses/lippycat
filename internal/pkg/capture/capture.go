@@ -714,6 +714,12 @@ type CaptureOptions struct {
 	// retries. Calls from different sources may run concurrently; it must be
 	// thread-safe, nonblocking, and must not wait for capture shutdown.
 	OnOriginalRecord func()
+	// OnFragmentDiagnostics observes existing fragment owners after successful
+	// activation, periodically and once after readers join, before live owner
+	// retirement. It is independent of backend kernel-statistics availability and
+	// does not replace the full TelemetryCallback. Calls are serialized; the
+	// observer must not block or wait for capture shutdown.
+	OnFragmentDiagnostics func(FragmentDiagnostics)
 	// OnOfflineObservationComplete records the final finite-pass high-water.
 	// It runs on the reader before closing handoff. Consumers must only record
 	// this value, then apply it after their accepted input drains, before EOF.
@@ -963,6 +969,9 @@ func initWithBufferAndTelemetryReady(ctx context.Context, ifaces []pcaptypes.Pca
 	installer := captureFilterInstaller(options)
 	packetBuffer := buffer
 	telemetry := newTelemetryCollector(telemetryCallback)
+	if len(options) > 0 {
+		telemetry.fragmentObserver = options[len(options)-1].OnFragmentDiagnostics
+	}
 	telemetry.admission = captureAdmissionStatus(options)
 
 	var wg sync.WaitGroup
@@ -1029,7 +1038,13 @@ func initWithBufferAndTelemetryReady(ctx context.Context, ifaces []pcaptypes.Pca
 	// Start a single cleanup goroutine for stale fragments (shared across all interfaces)
 	cleanupCtx, stopCleanup := context.WithCancel(ctx)
 	cleanupDone := make(chan struct{})
-	defer func() { stopCleanup(); <-cleanupDone }()
+	defer func() {
+		stopCleanup()
+		<-cleanupDone
+		if activatedGeneration.Load() {
+			telemetry.reportFragments()
+		}
+	}()
 	go func() {
 		defer close(cleanupDone)
 		ticker := time.NewTicker(sharedDefragmenter.config.SweepInterval)
@@ -1353,6 +1368,7 @@ func initWithBufferAndTelemetryReady(ctx context.Context, ifaces []pcaptypes.Pca
 	}
 	reportReady(links, nil)
 	activatedGeneration.Store(true)
+	telemetry.reportFragments()
 	close(startGate)
 
 	// If packetProcessor is provided, start it in a goroutine
@@ -1577,6 +1593,7 @@ func captureFromPreparedReader(ctx context.Context, iface pcaptypes.PcapInterfac
 				logger.Debug("Stats goroutine received context cancellation", "interface", iface.Name())
 				return
 			case tickTime := <-statsTicker.C:
+				telemetry.reportFragments()
 				// Note: stale fragment cleanup is handled by a single shared goroutine
 				// in InitWithBuffer to avoid duplicate cleanup across interfaces
 

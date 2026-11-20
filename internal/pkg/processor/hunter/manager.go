@@ -23,6 +23,7 @@ type TopologyPublisher interface {
 
 // ConnectedHunter represents a connected hunter node
 type ConnectedHunter struct {
+	Fragments                         *management.FragmentTelemetry // nil: unavailable in latest stats-bearing report.
 	lossReportVersion                 uint32
 	lossReportGeneration              []byte
 	lossReportPeerFingerprint         []byte
@@ -466,6 +467,10 @@ func (m *Manager) updateHeartbeat(ctx context.Context, contract *HeartbeatStream
 			if stats.EventLossStatus != nil {
 				hunter.EventLossStatus = proto.Clone(stats.EventLossStatus).(*management.EventLossStatus)
 			}
+			hunter.Fragments = nil
+			if stats.Fragments != nil {
+				hunter.Fragments = proto.Clone(stats.Fragments).(*management.FragmentTelemetry)
+			}
 			hunter.RawPackets = nil
 			if stats.RawPackets != nil {
 				hunter.RawPackets = proto.Clone(stats.RawPackets).(*management.RawPacketStatus)
@@ -614,6 +619,9 @@ func (m *Manager) GetAll(filterID string) []*ConnectedHunter {
 		}
 		if hunter.EventLossStatus != nil {
 			snapshot.EventLossStatus = proto.Clone(hunter.EventLossStatus).(*management.EventLossStatus)
+		}
+		if hunter.Fragments != nil {
+			snapshot.Fragments = proto.Clone(hunter.Fragments).(*management.FragmentTelemetry)
 		}
 		if hunter.RawPackets != nil {
 			snapshot.RawPackets = proto.Clone(hunter.RawPackets).(*management.RawPacketStatus)

@@ -12,10 +12,7 @@ import (
 // IPv6 counters come from their single shared pass pool. Terminal gauges are
 // zero after reader retirement. Retirement does not count as idle expiry.
 // No source identity or packet contents are retained in this value.
-type OfflineFragmentDiagnostics struct {
-	IPv4 IPv4DefragSnapshot `json:"ipv4"`
-	IPv6 IPv6DefragSnapshot `json:"ipv6"`
-}
+type OfflineFragmentDiagnostics = FragmentDiagnostics
 
 // OfflineFragmentObserver receives at most one terminal summary per read pass
 // including a scan with no fragments. It runs after reader cleanup, outside owner locks,

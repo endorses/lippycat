@@ -442,7 +442,9 @@ Execution result: structured configuration and local live/offline diagnostics ar
 qualified in the [physical-pass follow-up](#hc-22-ordered-fragment-diagnostics).
 The broader fragment-contributor original/provenance contract remains partial.
 Optional eviction is unsupported; incoming rejection is the sole supported
-capacity policy. Remote status propagation remains separate open telemetry work.
+capacity policy. Remote management snapshots are qualified in the
+[remote publication follow-up](#hc-22-remote-fragment-telemetry); broader batch
+and counter telemetry remains open.
 
 <a id="hc-14"></a>
 
@@ -2508,3 +2510,109 @@ and dedicated LI suites. The fragment configuration/diagnostics row is checked:
 reject-incoming remains the sole supported capacity policy. Broader remote
 telemetry and fragment-contributor provenance remain open. No production or test
 source changed during final qualification.
+
+
+<a id="hc-22-remote-fragment-telemetry"></a>
+
+## Remote fragment snapshots through processor status
+
+Hunter fragment measurements now reach the processor through the sole
+registration-owned management heartbeat sender. The processor replaces one
+snapshot per hunter under the existing registration fence, detaches nested
+messages, and projects them into status and topology responses. CLI JSON,
+remote conversion, Statistics and all Nodes layouts consume the same values.
+Native tap exposes the equivalent snapshot through its virtual hunter. This is
+operator diagnostics; the counters do not enter raw packet-loss totals or
+processor flow-control decisions.
+
+`HunterStats.fragments` is additive field 52. Version 1 identifies the actual
+physical capture epoch and mode, separately from the longer-lived collector
+counter epoch and connection lifetime. Both families and primary-reason messages
+qualify measured zeros. An absent measurement, unknown version/mode, empty epoch
+or unrepresentable gauge remains unavailable for interpretation. Public status
+clones preserve unknown data. Older processors ignore the new field; older
+hunters produce unavailable data. Stats-bearing reports replace or clear the
+fragment snapshot, while reports without stats preserve the previous values.
+Registration replacement resets the owner, and late streams cannot overwrite it.
+
+Live measurements are collected after activation, periodically and after readers
+join, independently of kernel statistics availability. A dedicated fragment-only
+observer leaves full telemetry callback timing and kernel readings unchanged.
+It reads existing owner values without advancing clocks or expiry. The final
+live snapshot precedes owner retirement and remains last-sampled state, not a
+freshness or readiness guarantee. Offline summaries remain unavailable until the
+actual scan completes, then publish cumulative pass outcomes with retired zero
+gauges, including empty or zero-product passes. Reconstruction attempts remain
+distinct from raw fragmented packets forwarded without reconstruction.
+
+The live tap batch identity retains its existing empty legacy epoch. Fragment
+telemetry observes the physical scope already stamped on source packets; it does
+not relabel packets, renew authorization or change retained-data interpretation.
+Capture replacement changes the fragment epoch without resetting source-lifetime
+counters. Polling, heartbeat responses, topology copies and families are never
+summed into another fragment measurement. Rejection lower-bound markers qualify
+only rejection totals/reasons; other legacy counters and exact gauges retain
+their existing meanings.
+
+Packet-batch statistics are not a second fragment reporting path. The current
+processor batch path updates received packet counts without consuming subsystem
+snapshots; historical/replayed batches also lack ordering semantics for replacing
+current capture status. Management heartbeats report even when no packets are
+forwarded and use the established acknowledged finite-source final report.
+Broader batch/counter telemetry remains open.
+
+Implementation: [wire schema](../../api/proto/management.proto),
+[qualification/encoding](../../internal/pkg/fragmenttelemetry),
+[fragment-only sampling](../../internal/pkg/capture/telemetry.go),
+[hunter capture generations](../../internal/pkg/hunter/capture/manager.go),
+[collector projection](../../internal/pkg/hunter/stats/collector.go),
+[tap source](../../internal/pkg/processor/source/fragment_telemetry.go),
+[receiver ownership](../../internal/pkg/processor/hunter/manager.go),
+[status/topology](../../internal/pkg/processor/processor_grpc_handlers.go),
+[CLI JSON](../../internal/pkg/statusclient/json.go),
+[remote conversion](../../internal/pkg/remotecapture/client_conversion.go), and
+[remote rendering](../../internal/pkg/tui/components/nodesview/fragments.go).
+
+Regressions cover [wire qualification](../../internal/pkg/fragmenttelemetry/fragmenttelemetry_test.go),
+[read-only observer behavior](../../internal/pkg/capture/fragment_observer_test.go),
+[actual live hunter capture](../../internal/pkg/hunter/capture/fragment_telemetry_test.go),
+[empty offline heartbeat](../../internal/pkg/hunter/connection/fragment_telemetry_test.go),
+[actual live/offline tap source](../../internal/pkg/processor/source/fragment_telemetry_test.go),
+[actual authenticated RPC/status/JSON and virtual tap](../../internal/pkg/processor/fragment_telemetry_rpc_test.go),
+[remote conversion](../../internal/pkg/remotecapture/fragment_telemetry_test.go),
+[remote Statistics](../../internal/pkg/tui/components/statistics_fragments_test.go), and
+[Nodes layouts](../../internal/pkg/tui/components/nodesview/fragments_test.go).
+The existing narrow-terminal regression caught the new footer overflow; wrapping
+at the supplied width fixes it while preserving mapped rows and click positions.
+
+Analysis revision remains `network-observations-v13`. No packet/event payload,
+retained storage, signature, source custody, configured limit, authorization,
+expiry, dependency or performance acceptance gate changes. Management code is
+regenerated with the established project tooling; unrelated event API drafts are
+preserved through committed overlays during qualification.
+
+Independent review finds no new owner/clock mutation, registration-fence change
+or raw-loss addition. Focused producer and consumer contracts pass ordinary and
+LI race repetitions. The actual authenticated heartbeat/status/topology/JSON and
+virtual-tap tests pass three repetitions in each race build (1.217s and 1.243s).
+Full capture/adapter LI races pass (30.512s and cached adapter result).
+The final narrow Nodes layout tests pass repeated ordinary/LI races after the
+footer-width correction.
+
+Supported non-CUDA build partitions, vet and LI implementation exclusion pass.
+Manual checks and all English, German and Catalan editions pass with all 6,645
+current messages translated. The existing gettext/mdBook version warning is
+nonfatal. Production and test sources are frozen for final qualification.
+
+Full affected LI races pass hunter (45.341s), processor (168.966s), TUI
+(113.991s), components (90.373s), source (4.017s), remote capture (3.306s), status
+client (1.438s), hunt (8.775s), tap (22.967s), show and list, together with all
+affected hunter/processor/TUI subpackages. No production or test source changes
+follow these results.
+
+Final serialized `make test` passes all-tag packages, integration (126.041s) and
+dedicated LI suites. Management Go generation reproduces the committed candidate
+exactly with the established toolchain. The scoped remote fragment publication
+task is checked: 307 plan items are checked and 97 remain open. Broader batch,
+source-counter, custody and general telemetry qualification remains open. No
+production or test source changed during final qualification.

@@ -1378,6 +1378,7 @@ func (n *NodesView) handleMouseClick(msg tea.MouseMsg) tea.Cmd {
 // AddHunter incrementally adds a hunter to a specific processor
 // This is more efficient than rebuilding the entire processor list
 func (n *NodesView) AddHunter(processorAddr string, hunter HunterInfo) {
+	hunter.Fragments = types.CloneFragmentTelemetry(hunter.Fragments)
 	hunter.Detector = types.CloneDetectorTelemetry(hunter.Detector)
 	// Find the processor and add/update the hunter
 	found := false

@@ -887,6 +887,7 @@ func (m *Model) addHunterFromTopologyUpdate(processorAddr string, hunter *manage
 
 	// Stats may be nil if hunter disconnected abruptly
 	if hunter.Stats != nil {
+		hunterInfo.Fragments = types.CloneFragmentTelemetry(hunter.Stats.Fragments)
 		hunterInfo.Detector = types.CloneDetectorTelemetry(hunter.Stats.Detector)
 		hunterInfo.ProcessorSelection = types.CloneProcessorSelection(hunter.Stats.ProcessorSelection)
 		hunterInfo.RawPackets = types.CloneRawPacketStatus(hunter.Stats.RawPackets)
@@ -1037,6 +1038,7 @@ func (m *Model) addProcessorFromTopologyUpdate(processor *management.ProcessorNo
 				CPUPercent:          -1,
 			}
 			if h.Stats != nil {
+				hunterInfo.Fragments = types.CloneFragmentTelemetry(h.Stats.Fragments)
 				hunterInfo.Detector = types.CloneDetectorTelemetry(h.Stats.Detector)
 				hunterInfo.ProcessorSelection = types.CloneProcessorSelection(h.Stats.ProcessorSelection)
 				hunterInfo.RawPackets = types.CloneRawPacketStatus(h.Stats.RawPackets)
@@ -1189,6 +1191,7 @@ func (m Model) processTopologyNode(node *management.ProcessorNode, address strin
 		}
 		// Stats may be nil if hunter disconnected abruptly
 		if h.Stats != nil {
+			hunterInfo.Fragments = types.CloneFragmentTelemetry(h.Stats.Fragments)
 			hunterInfo.Detector = types.CloneDetectorTelemetry(h.Stats.Detector)
 			hunterInfo.ProcessorSelection = types.CloneProcessorSelection(h.Stats.ProcessorSelection)
 			hunterInfo.RawPackets = types.CloneRawPacketStatus(h.Stats.RawPackets)

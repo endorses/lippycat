@@ -22,6 +22,7 @@ func CloneHunterTelemetrySnapshots(hunters []HunterInfo) []HunterInfo {
 		result[i].CountersSaturated = CloneOptionalBool(result[i].CountersSaturated)
 		result[i].RawPackets = CloneRawPacketStatus(result[i].RawPackets)
 		result[i].EventLossStatus = CloneEventLossStatus(result[i].EventLossStatus)
+		result[i].Fragments = CloneFragmentTelemetry(result[i].Fragments)
 		result[i].Detector = CloneDetectorTelemetry(result[i].Detector)
 		result[i].ProcessorSelection = CloneProcessorSelection(result[i].ProcessorSelection)
 	}

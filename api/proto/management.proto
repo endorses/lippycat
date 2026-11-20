@@ -440,6 +440,10 @@ message HunterStats {
     // Cumulative source lifetime; independent of selected retirement_discards
     // and legacy dropped totals. Absent means unavailable, zero is measured.
     optional uint64 capture_queue_retired_packet_products = 51;
+    // Alternative cumulative fragment-work snapshot for one actual capture
+    // activation/pass, independent of counter_epoch. Absent: unavailable.
+    // Replaces prior snapshots; never add polls, topology copies or raw drops.
+    FragmentTelemetry fragments = 52;
 }
 
 // Versioned diagnostic metadata, independent of cumulative stage-loss totals.
@@ -1526,6 +1530,59 @@ message HunterStatusChangedEvent {
 
     // New status
     HunterStatus new_status = 3;
+}
+
+// FragmentTelemetry observes existing reconstruction owners without changing
+// capture, expiry or admission. Unknown version/mode or empty capture_epoch is
+// unqualified data. Preserve unknown fields in transport/status projections.
+message FragmentTelemetry {
+    string capture_epoch = 1; // Actual physical activation; independent of counter_epoch.
+    string mode = 2; // "live" or "offline_final". Final gauges are retired zeros.
+    IPv4FragmentTelemetry ipv4 = 3; // Sum distinct file/domain owners once.
+    IPv6FragmentTelemetry ipv6 = 4; // Sample the shared activation/pass pool once.
+    uint32 version = 5; // Currently 1. Both families and reason messages are required.
+}
+
+// Each counted rejected fragment attempt has one primary reason according to
+// the existing validation order. Duplicates, completion and expiry are separate.
+message FragmentRejectionReasons {
+    uint64 malformed = 1;
+    uint64 overlap_conflict = 2;
+    uint64 header_conflict = 3;
+    uint64 terminal_conflict = 4;
+    uint64 invalidated = 5;
+    uint64 datagram_limit = 6;
+    uint64 fragment_limit = 7;
+    uint64 payload_limit = 8;
+    uint64 datagram_fragment_limit = 9;
+    // Sticky lower bound for rejection total and reasons only, not legacy
+    // observed/completed/expired counters or exact retained gauges.
+    bool saturated = 10;
+}
+
+message IPv4FragmentTelemetry {
+    uint64 observed_fragments = 1; // Attempts reaching the reassembler, including duplicates.
+    uint64 completed_datagrams = 2;
+    uint64 rejected_fragments = 3; // Rejected attempts; never raw packet loss.
+    uint64 expired_datagrams = 4; // Idle expiry, not scope cleanup.
+    uint64 capacity_evictions = 5; // Zero under the supported reject-incoming policy.
+    uint64 in_flight_datagrams = 6; // Retained gauge.
+    uint64 in_flight_fragments = 7; // Retained gauge.
+    uint64 in_flight_payload_bytes = 8; // Retained gauge in bytes.
+    FragmentRejectionReasons rejection_reasons = 9;
+}
+
+message IPv6FragmentTelemetry {
+    uint64 observed_fragments = 1;
+    uint64 completed_datagrams = 2;
+    uint64 atomic_datagrams = 3;
+    uint64 rejected_fragments = 4;
+    uint64 expired_datagrams = 5; // Includes expired invalidation barriers, not cleanup.
+    uint64 retained_datagrams = 6; // Slots including invalidation barriers.
+    uint64 in_flight_fragments = 7;
+    uint64 in_flight_payload_bytes = 8;
+    uint64 poisoned_datagrams = 9; // Retained invalidation barriers.
+    FragmentRejectionReasons rejection_reasons = 10;
 }
 
 // DetectorTelemetry reports bounded detector flow, cache, and SIP IP pair behavior.

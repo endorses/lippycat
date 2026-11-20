@@ -21,11 +21,13 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/capture/pcaptypes"
 	"github.com/endorses/lippycat/internal/pkg/failover"
 	sharedfilter "github.com/endorses/lippycat/internal/pkg/filtering"
+	"github.com/endorses/lippycat/internal/pkg/fragmenttelemetry"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/observationscope"
 	"github.com/endorses/lippycat/internal/pkg/packetspool"
 	"github.com/endorses/lippycat/internal/pkg/payloadbudget"
 	"github.com/google/gopacket/layers"
+	"google.golang.org/protobuf/proto"
 )
 
 // Manager handles packet capture lifecycle
@@ -447,10 +449,14 @@ func (m *Manager) start(dynamicFilters []*management.Filter) error {
 				return errors.New("capture activation generation is no longer current")
 			}
 			m.activeCaptureEpoch.Store(&epoch)
+			generation.fragmentEpoch = epoch
 			return nil
 		}
 	}
 	options.OnRuntimeError = func(err error) { m.reportGenerationError(generation, err) }
+	options.OnFragmentDiagnostics = func(snapshot capture.FragmentDiagnostics) {
+		m.recordFragmentGeneration(generation, fragmenttelemetry.ModeLive, snapshot)
+	}
 	buffer := m.packetBuffer
 	// Bind ownership at launch; never close a later generation's channel or read
 	// replacement context/buffer fields from this goroutine.
@@ -918,6 +924,8 @@ type captureGeneration struct {
 	compiler              *capture.CaptureCompilerLease
 	offlineFragments      capture.OfflineFragmentDiagnostics
 	offlineFragmentsKnown bool
+	fragmentEpoch         string
+	fragments             *management.FragmentTelemetry
 }
 
 // SetOriginalRecordHandler replaces the observer for future capture generations.
@@ -1019,6 +1027,25 @@ func (m *Manager) OfflineFragmentDiagnostics() (capture.OfflineFragmentDiagnosti
 		return capture.OfflineFragmentDiagnostics{}, false
 	}
 	return m.activeGeneration.offlineFragments, m.activeGeneration.offlineFragmentsKnown
+}
+
+// FragmentTelemetry snapshots the active physical capture owner. Its epoch is
+// independent of the longer-lived source counters and delivery registration.
+func (m *Manager) FragmentTelemetry() *management.FragmentTelemetry {
+	m.resultMu.Lock()
+	defer m.resultMu.Unlock()
+	if m.activeGeneration == nil || m.activeGeneration.fragments == nil {
+		return nil
+	}
+	return proto.Clone(m.activeGeneration.fragments).(*management.FragmentTelemetry)
+}
+
+func (m *Manager) recordFragmentGeneration(generation *captureGeneration, mode string, summary capture.FragmentDiagnostics) {
+	m.resultMu.Lock()
+	defer m.resultMu.Unlock()
+	if m.activeGeneration == generation && !generation.finished {
+		generation.fragments = fragmenttelemetry.ToProto(generation.fragmentEpoch, mode, summary)
+	}
 }
 
 // OfflineFragmentDiagnostics remains attached to this completion after later
@@ -1178,6 +1205,7 @@ func (m *Manager) startOffline(filters []*management.Filter) error {
 			return errors.New("capture activation generation is no longer current")
 		}
 		m.activeCaptureEpoch.Store(&epoch)
+		generation.fragmentEpoch = epoch
 		m.resultMu.Unlock()
 		ready <- nil
 		return nil
@@ -1187,6 +1215,7 @@ func (m *Manager) startOffline(filters []*management.Filter) error {
 		m.resultMu.Lock()
 		defer m.resultMu.Unlock()
 		generation.offlineFragments, generation.offlineFragmentsKnown = summary, true
+		generation.fragments = fragmenttelemetry.ToProto(generation.fragmentEpoch, fragmenttelemetry.ModeOfflineFinal, summary)
 	}
 	buffer := m.packetBuffer
 	paths := append([]string(nil), m.offlineFiles...)

@@ -632,6 +632,7 @@ func RenderGraphView(params GraphViewParams) GraphViewResult {
 		}
 	}
 
+	b.WriteString(renderFragmentSnapshots(fragmentHunters(params.Processors, params.Hunters), params.Width))
 	result.Content = b.String()
 	return result
 }

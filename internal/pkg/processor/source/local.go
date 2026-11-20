@@ -35,6 +35,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/detector"
 	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
 	sharedfilter "github.com/endorses/lippycat/internal/pkg/filtering"
+	"github.com/endorses/lippycat/internal/pkg/fragmenttelemetry"
 	core "github.com/endorses/lippycat/internal/pkg/learnedrules"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/mediaadmission"
@@ -260,7 +261,7 @@ type LocalSource struct {
 	firstCaptureEpoch          atomic.Pointer[string]
 	currentReplayPass          atomic.Uint32
 	pendingReplayPass          atomic.Uint32
-	offlineFragments           atomic.Pointer[offlineFragmentSnapshot]
+	fragmentOwner              atomic.Pointer[sourceFragmentOwner]
 
 	// Capture state (packetBuffer is atomic: Stats() reads it concurrently with Start())
 	packetBuffer atomic.Pointer[capture.PacketBuffer]
@@ -907,10 +908,17 @@ func (s *LocalSource) capturePackets(ctx context.Context, filter string, done ch
 		}
 	}
 	started := false
+	var fragments *sourceFragmentOwner
 	err := capture.InitWithBufferReadyChecked(ctx, devices, filter, s.packetBuffer.Load(), func(links []layers.LinkType, err error) {
 		started = err == nil
 		ready <- captureStartResult{links: links, err: err}
-	}, capture.CaptureOptions{SourceNodeID: s.SourceID(), Snaplen: s.config.Snaplen, ReassembleIPFragments: s.config.ProtocolMode == "voip", FilterInstaller: s.config.FilterInstaller, OnRuntimeError: reportFault, OnOriginalRecord: s.stats.AddCaptured})
+	}, capture.CaptureOptions{SourceNodeID: s.SourceID(), Snaplen: s.config.Snaplen, ReassembleIPFragments: s.config.ProtocolMode == "voip", FilterInstaller: s.config.FilterInstaller, OnRuntimeError: reportFault, OnOriginalRecord: s.stats.AddCaptured,
+		OnCaptureActivation: func(epoch string) error {
+			fragments = s.beginFragmentDiagnostics(epoch, fragmenttelemetry.ModeLive)
+			return nil
+		},
+		OnFragmentDiagnostics: func(snapshot capture.FragmentDiagnostics) { s.recordFragmentDiagnostics(fragments, snapshot) },
+	})
 	if !started {
 		return
 	} // Startup owner receives the checked, redacted cause.
@@ -1773,6 +1781,7 @@ func (s *LocalSource) Stats() Stats {
 	st.TCPAcceptRejectedControls = tcpTelemetry.AcceptRejectedControls
 	st.TCPReplacementDroppedBytes = tcpTelemetry.ReplacementDroppedBytes
 	st.MediaAdmission = s.MediaAdmissionStatus()
+	st.Fragments = s.FragmentTelemetry()
 	return st
 }
 

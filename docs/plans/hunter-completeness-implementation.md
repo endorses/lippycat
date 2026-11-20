@@ -1214,7 +1214,40 @@ Snapshots copy counters and spool state under a consistent lock order without
 advancing custody, expiring work or writing storage. Broader event-profile,
 legacy-counter, shutdown and tap qualifications remain separate open tasks.
 
+Fragment status compatibility: `HunterStats.fragments` (field 52) carries a
+versioned optional `FragmentTelemetry`. Version 1 has actual `capture_epoch`,
+mode `live` or `offline_final`, IPv4/IPv6 messages and fixed primary rejection
+reasons. Absence from an older source is unavailable; both families and their
+reason messages must be present to qualify a measured zero. Unknown version,
+mode, empty epoch or unrepresentable gauges remain unqualified for display but
+are preserved in detached public status messages. Offline-final gauges must be
+retired zeros. Rejection saturation qualifies only rejected-attempt totals and
+reasons, not legacy observed/completed/expired counters or exact gauges.
+
+The capture epoch is independent of the source collector epoch, connection and
+heartbeat registration. Each current stats-bearing heartbeat replaces the
+previous fragment snapshot; nil fragment data clears availability. A heartbeat
+without stats preserves the previous report. Registration replacement resets
+reported values and retains existing exact-registration fencing. Tap virtual
+hunter status uses the same detached message. Processor status/topology, CLI
+JSON and remote conversion preserve availability; Statistics and Nodes display
+per-hunter snapshots without adding polls, families, topology copies or epochs.
+Live mode is last-sampled owner state, including a final pre-retirement sample,
+not a freshness or readiness guarantee. Offline mode publishes the one final
+physical pass summary after retirement, including zero-product passes. Capture
+modes preserving raw fragments need not perform reconstruction.
+
+This increment uses management heartbeats, including the existing acknowledged
+finite-source final report. Packet-batch metrics are not a second fragment
+publication path: historical/replayed batches lack ordering semantics for
+replacing current management snapshots. Older processors ignore the additive
+field; newer processors receiving older hunters retain unavailable data. No
+packet/event payload, retained storage, signature, authorization or flow-control
+contract changes. Live fragment sampling does not depend on kernel statistics
+availability and does not synthesize kernel readings or advance expiry clocks.
+
 - [x] Increment original captured records at initial hunter ownership before queue admission; synthetic reconstruction, event production and retries are not new captures.
+- [x] Publish qualified per-capture IPv4/IPv6 fragment snapshots through actual hunter heartbeat and native tap status, processor storage/status/topology, CLI JSON and remote Statistics/Nodes; preserve availability, epochs, primary reasons and rejection-only saturation without adding packet loss.
 - [ ] Separate selected products, intentional policy rejection, successful best-effort handoff, unique committed custody, exact final packet loss and event losses by stage/reason.
 - [ ] Preserve cumulative capture/process counters through route and buffer replacement; reconstruct durable gauges independently after restart. Saturate counters with sticky markers rather than wrap.
 - [ ] Replace the generic-drop alias to batch-channel loss with actual stage counters and account shutdown/retirement/revocation separately. Successful SIP demotion remains nonloss.
@@ -14068,3 +14101,55 @@ and dedicated LI suites. The fragment configuration/diagnostics row is checked:
 reject-incoming remains the sole supported capacity policy. Broader remote
 telemetry and fragment-contributor provenance remain open. No production or test
 source changed during final qualification.
+
+
+## Execution update — Remote fragment snapshot publication
+
+Qualified IPv4/IPv6 snapshots now flow from actual hunter and tap capture owners
+through heartbeat/virtual-hunter status, processor registration-owned storage,
+status/topology, CLI JSON and remote Statistics/Nodes. The additive version-1
+message preserves unavailable versus measured zero, actual capture epoch,
+live versus retired offline mode, primary reasons and rejection-only saturation.
+Snapshots replace prior values; they never add raw packet loss or flow control.
+
+Live fragment-only observers run after activation, independently of kernel stats
+and at final reader join before owner retirement. Offline final values retain
+retired zero gauges, including scans that produce no packets. Capture replacement
+changes the metric capture epoch while collector counters survive. Existing live
+tap batch identity stays unchanged; tests compare telemetry with the actual
+source packet scope. Stats-free heartbeat preservation, stats-bearing nil clearing
+and stale-registration refusal keep their existing ownership rules.
+
+The [remote fragment follow-up](../research/hunter-completeness-coverage.md#hc-22-remote-fragment-telemetry)
+records producer/consumer integration, compatibility and tests. Historical packet
+batches do not overwrite current fragment status; broader batch and metric
+publication requirements remain open. Existing incoming rejection, expiry,
+source custody, authorization and retained formats are unchanged. Analysis
+revision remains `network-observations-v13`; no dependency or performance
+acceptance gate is introduced.
+
+Independent review finds no new owner/clock mutation, registration-fence change
+or raw-loss addition. Focused producer and consumer contracts pass ordinary and
+LI race repetitions. The actual authenticated heartbeat/status/topology/JSON and
+virtual-tap tests pass three repetitions in each race build (1.217s and 1.243s).
+Full capture/adapter LI races pass (30.512s and cached adapter result).
+The final narrow Nodes layout tests pass repeated ordinary/LI races after the
+footer-width correction.
+
+Supported non-CUDA build partitions, vet and LI implementation exclusion pass.
+Manual checks and all English, German and Catalan editions pass with all 6,645
+current messages translated. The existing gettext/mdBook version warning is
+nonfatal. Production and test sources are frozen for final qualification.
+
+Full affected LI races pass hunter (45.341s), processor (168.966s), TUI
+(113.991s), components (90.373s), source (4.017s), remote capture (3.306s), status
+client (1.438s), hunt (8.775s), tap (22.967s), show and list, together with all
+affected hunter/processor/TUI subpackages. No production or test source changes
+follow these results.
+
+Final serialized `make test` passes all-tag packages, integration (126.041s) and
+dedicated LI suites. Management Go generation reproduces the committed candidate
+exactly with the established toolchain. The scoped remote fragment publication
+task is checked: 307 plan items are checked and 97 remain open. Broader batch,
+source-counter, custody and general telemetry qualification remains open. No
+production or test source changed during final qualification.

@@ -492,6 +492,7 @@ func RenderTreeView(params TableViewParams) (string, int) {
 		}
 	}
 
+	b.WriteString(renderFragmentSnapshots(fragmentHunters(params.Processors, params.Hunters), params.Width))
 	return b.String(), selectedNodeLine
 }
 
@@ -583,6 +584,7 @@ func RenderFlatView(params TableViewParams) (string, int) {
 		}
 	}
 
+	b.WriteString(renderFragmentSnapshots(params.Hunters, params.Width))
 	return b.String(), selectedNodeLine
 }
 

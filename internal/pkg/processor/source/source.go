@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/api/gen/data"
+	"github.com/endorses/lippycat/api/gen/management"
 	"github.com/endorses/lippycat/internal/pkg/callregistry"
 	"github.com/endorses/lippycat/internal/pkg/counterutil"
 	"github.com/endorses/lippycat/internal/pkg/mediaadmission"
@@ -176,6 +177,7 @@ type Stats struct {
 	CountersSaturated      bool
 	CountersSaturatedKnown bool
 	MediaAdmission         *mediaadmission.Snapshot
+	Fragments              *management.FragmentTelemetry
 	// PacketsCaptured counts original backend records for LocalSource, before
 	// transforms and queue admission. Synthetic reconstruction adds no records.
 	// GRPCSource instead counts packets received from remote producers.

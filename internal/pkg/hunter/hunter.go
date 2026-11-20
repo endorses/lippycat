@@ -546,6 +546,7 @@ func New(config Config) (_ *Hunter, result error) {
 		}
 	}()
 	h.statsCollector.SetRawPacketProvider(h.rawPacketStatus)
+	h.statsCollector.SetFragmentProvider(h.captureManager.FragmentTelemetry)
 	h.statsCollector.SetEventLossProvider(h.eventLossStatus)
 	h.filterManager.SetPolicyChangeCoordinator(h)
 

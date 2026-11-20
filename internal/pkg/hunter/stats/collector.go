@@ -13,6 +13,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/admissiontelemetry"
 	"github.com/endorses/lippycat/internal/pkg/detector"
 	"github.com/endorses/lippycat/internal/pkg/detectortelemetry"
+	"github.com/endorses/lippycat/internal/pkg/fragmenttelemetry"
 	"github.com/endorses/lippycat/internal/pkg/mediaadmission"
 	"github.com/endorses/lippycat/internal/pkg/sysmetrics"
 	"google.golang.org/protobuf/proto"
@@ -29,6 +30,7 @@ type Collector struct {
 	captureRegular, captureSIP, captureDemoted atomic.Uint64
 	captureQueueRetired                        atomic.Uint64
 	eventLossProvider                          atomic.Value // func() *management.EventLossStatus
+	fragmentProvider                           atomic.Value // func() *management.FragmentTelemetry
 	rawProvider                                atomic.Value // func() *management.RawPacketStatus
 	selectionProvider                          atomic.Value // func() *management.ProcessorSelectionStatus
 	admissionProvider                          atomic.Value // stores func() *management.MediaAdmissionStatus
@@ -200,10 +202,17 @@ func (c *Collector) ToProto(activeFilters uint32) *management.HunterStats {
 		}
 	}
 	counts := c.CounterSnapshot()
+	var fragments *management.FragmentTelemetry
+	if provider := c.fragmentProvider.Load(); provider != nil {
+		if snapshot := provider.(func() *management.FragmentTelemetry)(); fragmenttelemetry.Valid(snapshot) {
+			fragments = proto.Clone(snapshot).(*management.FragmentTelemetry)
+		}
+	}
 	batchDrops, retirementDiscards := counts.PostCaptureDropped, counts.Retirement
 	queueRefused := counts.QueueRefusals
 	captureRetired := counts.CaptureQueueRetired
 	return &management.HunterStats{
+		Fragments:                         fragments,
 		EventLossStatus:                   eventLoss,
 		RawPackets:                        raw,
 		ProcessorSelection:                selection,
@@ -240,6 +249,15 @@ func (c *Collector) ToProto(activeFilters uint32) *management.HunterStats {
 		CounterEpoch:                      counts.Epoch,
 		CountersSaturated:                 proto.Bool(counts.Saturated),
 	}
+}
+
+// SetFragmentProvider replaces the observational provider for physical-capture
+// snapshots. Returning nil preserves unavailable rather than measured zero.
+func (c *Collector) SetFragmentProvider(provider func() *management.FragmentTelemetry) {
+	if provider == nil {
+		provider = func() *management.FragmentTelemetry { return nil }
+	}
+	c.fragmentProvider.Store(provider)
 }
 
 func (c *Collector) SetRawPacketProvider(provider func() *management.RawPacketStatus) {

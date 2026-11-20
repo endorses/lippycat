@@ -336,6 +336,8 @@ Body preview capture is opt-in and requires `--protocol smtp` or `--protocol pop
 
 Native SMTP and POP3 previews are bounded by their UTF-8 encoded byte length after sanitization, preserve empty lines, and reset preview content, truncation and size accounting for each message. A preview never ends inside a UTF-8 character. Keyword matching can use only captured preview content within that limit; keywords never enable body capture implicitly.
 
+Standalone live email analysis retires idle TCP parser state before accepting a continuation, even between periodic cleanup ticks. The default idle timeout is two minutes. Live expiry uses the local observation clock; captured timestamps and raw PCAP bytes remain unchanged. A later continuation cannot complete an expired partial SMTP DATA message, POP3 RETR response or IMAP literal.
+
 Routine email startup diagnostics summarize content filters without logging sender, recipient, subject, mailbox, command or keyword selector text. Deliberately requested protocol stdout/JSON and structured `smtp.log` metadata retain their documented fields.
 
 ### RADIUS Authentication and Accounting {#radius-authentication-and-accounting}

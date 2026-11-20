@@ -118,6 +118,12 @@ func TestProcessorSIPEmissionCoverageAndContentAdmission(t *testing.T) {
 			require.NoError(t, p.liManager.DeactivateTask(xid))
 			process(valid, []string{filterID})
 			require.Equal(t, before.X2Encoded+expected, p.getLIEncodingStats().X2Encoded, "revoked filter cannot authorize encoding")
+			// MDF receipt can precede the sender's post-write queue accounting.
+			// Join that existing completion observable before asserting no work
+			// remains; receiving a product alone is not this accounting barrier.
+			require.Eventually(t, func() bool {
+				return liDeliveryClient.QueueDepth() == 0
+			}, 5*time.Second, time.Millisecond, "sender must settle the delivered products")
 			require.Zero(t, liDeliveryClient.QueueDepth(), "every expected product was delivered and no forbidden product was queued")
 			select {
 			case product := <-products:

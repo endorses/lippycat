@@ -189,8 +189,10 @@ func (e *ReassemblyEngine) flushOlder() {
 		e.flushReplayOlder()
 		return
 	}
-	cutoff := e.cfg.Clock.Now().Add(-e.cfg.IdleTimeout)
-	e.flushOlderThan(cutoff)
+	at := e.cfg.Clock.Now()
+	for _, shard := range e.shards {
+		shard.FlushObservedAt(at, e.cfg.IdleTimeout)
+	}
 }
 
 // The native API compares strictly before its cutoff. Advance by one nanosecond
@@ -322,10 +324,17 @@ func (e *ReassemblyEngine) AssembleWithContext(env *PacketEnvelope, ac reassembl
 	}
 	netFlow := packet.NetworkLayer().NetworkFlow()
 	shard := e.shards[FlowShard(netFlow, tcp.TransportFlow(), len(e.shards))]
-	if ac == nil {
-		shard.Assemble(netFlow, tcp, env.CaptureTime)
+	if env.Source.Kind == SourcePCAPReplay {
+		if ac == nil {
+			shard.Assemble(netFlow, tcp, env.CaptureTime)
+		} else {
+			shard.AssembleWithContext(netFlow, tcp, ac)
+		}
 	} else {
-		shard.AssembleWithContext(netFlow, tcp, ac)
+		if ac == nil {
+			ac = reassemblyTimestampContext{info: gopacket.CaptureInfo{Timestamp: env.CaptureTime}}
+		}
+		shard.AssembleWithContextObserved(netFlow, tcp, ac, e.cfg.Clock.Now(), e.cfg.IdleTimeout)
 	}
 	env.Stages = env.Stages.With(StageReassembled)
 	return nil
@@ -342,9 +351,27 @@ func (e *ReassemblyEngine) AssembleTCP(netFlow gopacket.Flow, tcp *layers.TCP, t
 	if e.closed {
 		return ErrReassemblyClosed
 	}
-	e.shards[FlowShard(netFlow, tcp.TransportFlow(), len(e.shards))].Assemble(netFlow, tcp, ts)
+	shard := e.shards[FlowShard(netFlow, tcp.TransportFlow(), len(e.shards))]
+	// The transition adapter carries no source kind. Once replay was selected
+	// by an envelope, keep its capture-time domain rather than substituting wall time.
+	e.agingMu.Lock()
+	if e.captureTimeAging {
+		defer e.agingMu.Unlock()
+		if !e.captureTimeKnown || ts.After(e.latestCaptureTime) {
+			e.latestCaptureTime, e.captureTimeKnown = ts, true
+		}
+		e.flushReplayOlder()
+		shard.Assemble(netFlow, tcp, ts)
+	} else {
+		e.agingMu.Unlock()
+		shard.AssembleWithContextObserved(netFlow, tcp, reassemblyTimestampContext{info: gopacket.CaptureInfo{Timestamp: ts}}, e.cfg.Clock.Now(), e.cfg.IdleTimeout)
+	}
 	return nil
 }
+
+type reassemblyTimestampContext struct{ info gopacket.CaptureInfo }
+
+func (c reassemblyTimestampContext) GetCaptureInfo() gopacket.CaptureInfo { return c.info }
 
 func (e *ReassemblyEngine) LimitStats() capture.ReassemblyLimitSnapshot {
 	var total capture.ReassemblyLimitSnapshot

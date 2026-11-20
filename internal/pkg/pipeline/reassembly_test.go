@@ -292,6 +292,8 @@ func TestReassemblyEnginePeriodicFlushVisitsEveryShard(t *testing.T) {
 		netFlow, tcp := flowForShard(t, shard, engine.ShardCount())
 		require.NoError(t, engine.AssembleTCP(netFlow, tcp, time.Unix(1, 0)))
 	}
+	// Live admission is stamped on the selected observation clock.
+	clock.now = clock.now.Add(time.Minute)
 	clock.Ticker().ch <- clock.now
 	require.Eventually(t, func() bool { return factory.completed.Load() == 4 }, time.Second, time.Millisecond)
 	cancel()

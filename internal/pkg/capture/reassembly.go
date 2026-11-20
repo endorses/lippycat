@@ -36,6 +36,8 @@ const (
 // Stream instead of having its bytes appended to the stale one. This is what
 // fixes SIP-over-TCP port reuse dropping whole connections (RTP-only calls).
 type TCPAssembler struct {
+	observedAt    time.Time
+	observedKnown bool
 	mu            sync.Mutex
 	pool          *reassembly.StreamPool
 	asm           *reassembly.Assembler
@@ -231,6 +233,31 @@ func (a *TCPAssembler) AssembleWithContext(netFlow gopacket.Flow, tcp *layers.TC
 	a.asm.AssembleWithContext(netFlow, tcp, ac)
 }
 
+// AssembleWithContextObserved expires idle state before live admission under
+// the selected assembler lock. Retention uses a monotonic observation frontier;
+// callbacks retain the original context, CaptureInfo and physical freshness.
+func (a *TCPAssembler) AssembleWithContextObserved(netFlow gopacket.Flow, tcp *layers.TCP, ac reassembly.AssemblerContext, at time.Time, idle time.Duration) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	at = a.advanceObservationLocked(at)
+	a.flushCloseMatchingLocked(at.Add(-idle), nil, true)
+	a.asm.AssembleWithContextObserved(netFlow, tcp, ac, at)
+}
+
+// FlushObservedAt shares live maintenance ordering with observed admission.
+func (a *TCPAssembler) FlushObservedAt(at time.Time, idle time.Duration) (int, int) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	at = a.advanceObservationLocked(at)
+	return a.flushCloseMatchingLocked(at.Add(-idle), nil, true)
+}
+func (a *TCPAssembler) advanceObservationLocked(at time.Time) time.Time {
+	if !a.observedKnown || at.After(a.observedAt) {
+		a.observedAt, a.observedKnown = at, true
+	}
+	return a.observedAt
+}
+
 // CloseStream synchronously retires an exact native tuple and namespace without
 // flushing queued bytes or affecting another connection. Fault owners must fence
 // their interpretation before calling it; callbacks must not reenter this API.
@@ -281,6 +308,9 @@ func (a *TCPAssembler) FlushCloseAtOrBeforeMatching(cutoff time.Time, match func
 func (a *TCPAssembler) flushCloseMatching(cutoff time.Time, match func(string) bool, inclusive bool) (flushed, closed int) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	return a.flushCloseMatchingLocked(cutoff, match, inclusive)
+}
+func (a *TCPAssembler) flushCloseMatchingLocked(cutoff time.Time, match func(string) bool, inclusive bool) (flushed, closed int) {
 	a.explicitFlush.Store(true)
 	defer a.explicitFlush.Store(false)
 	defer func() {

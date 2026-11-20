@@ -92,6 +92,30 @@ type countingSIPAdmissionStream struct {
 	factory *countingSIPAdmissionFactory
 }
 
+type sipAdmissionClock struct {
+	mu  sync.Mutex
+	now time.Time
+}
+
+func (c *sipAdmissionClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+func (c *sipAdmissionClock) advance(duration time.Duration) {
+	c.mu.Lock()
+	c.now = c.now.Add(duration)
+	c.mu.Unlock()
+}
+func (*sipAdmissionClock) NewTicker(time.Duration) pipeline.Ticker {
+	return sipAdmissionTicker(make(chan time.Time))
+}
+
+type sipAdmissionTicker <-chan time.Time
+
+func (t sipAdmissionTicker) C() <-chan time.Time { return t }
+func (sipAdmissionTicker) Stop()                 {}
+
 func (s *countingSIPAdmissionStream) ReassemblyComplete(context reassembly.AssemblerContext) bool {
 	closed := s.Stream.ReassemblyComplete(context)
 	s.factory.mu.Lock()
@@ -105,10 +129,11 @@ func TestTCPSIPQuotaRefusalAcrossShardedPipeline(t *testing.T) {
 	cfg.MaxStreams = 1
 	factory := NewSipStreamFactoryWithConfig(t.Context(), &directionMessageHandler{}, *cfg, nil).(*sipStreamFactory)
 	counting := &countingSIPAdmissionFactory{factory: factory}
-	engine := pipeline.NewReassemblyEngine(counting, pipeline.ReassemblyConfig{ShardCount: 4})
+	at := time.Unix(200, 0)
+	clock := &sipAdmissionClock{now: at}
+	engine := pipeline.NewReassemblyEngine(counting, pipeline.ReassemblyConfig{ShardCount: 4, Clock: clock})
 	t.Cleanup(func() { require.NoError(t, engine.Close()) })
 	network := testNetFlow(t, "10.0.0.1", "10.0.0.2")
-	at := time.Unix(200, 0)
 	require.NoError(t, engine.AssembleTCP(network, sipAdmissionTCP(52000, false), at))
 	require.NoError(t, engine.AssembleTCP(network.Reverse(), sipAdmissionTCP(52000, true), at))
 	shards := map[int]bool{}
@@ -127,6 +152,7 @@ func TestTCPSIPQuotaRefusalAcrossShardedPipeline(t *testing.T) {
 	created, closed = counting.counts()
 	require.Equal(t, 1, created)
 	require.Equal(t, 1, closed)
+	clock.advance(time.Hour)
 	require.NoError(t, engine.AssembleTCP(network, sipAdmissionTCP(52001, false), at.Add(time.Hour)))
 	created, closed = counting.counts()
 	require.Equal(t, 2, created, "a formerly refused tuple must be admitted when capacity returns")

@@ -351,6 +351,7 @@ func (p *page) String() string {
 
 /* livePacket: implements a byteContainer */
 type livePacket struct {
+	observedAt       time.Time
 	retention        PageRetention
 	retentionContext AssemblerContext
 	reservedPages    int
@@ -394,7 +395,7 @@ func (lp *livePacket) convertToPages(pc *pageCache, skip int, ac AssemblerContex
 	}
 	retention, retentionContext := lp.retention, lp.retentionContext
 	lp.retention, lp.retentionContext, lp.reservedPages = nil, nil, 0
-	ts := lp.captureInfo().Timestamp
+	ts := lp.observedAt
 	first := pc.next(ts)
 	first.retention, first.retentionContext = retention, retentionContext
 	current := first
@@ -736,6 +737,12 @@ func originalCaptureTimestamp(ac AssemblerContext, retention time.Time) (time.Ti
 	if original, ok := ac.(OriginalCaptureTimestampProvider); ok {
 		return original.OriginalCaptureTimestamp()
 	}
+	// StreamPool also has direct callers with no packet context. For an
+	// observed assembly, a present context still owns the physical fallback;
+	// the separately supplied retention time must never replace it.
+	if ac != nil {
+		retention = ac.GetCaptureInfo().Timestamp
+	}
 	return retention, !retention.IsZero()
 }
 
@@ -887,7 +894,7 @@ func newSYNGeneration(t *layers.TCP, half, rev *halfconnection, timestamp time.T
 	// arrive late from another capture lane. Missing timestamps supply no such
 	// evidence; an unmatched SYN after data establishes fresh ownership.
 	if !timestampExplicit && !rev.originalTimestampExplicit {
-		return timestamp.IsZero() || !timestamp.Before(rev.created)
+		return timestamp.IsZero() || !timestamp.Before(rev.originalCreated)
 	}
 	return !timestampKnown || !rev.originalCreatedKnown || !timestamp.Before(rev.originalCreated)
 }
@@ -931,6 +938,17 @@ func (a *Assembler) retireForReplacement(conn *connection) {
 //	zero or one call to ReassembledSG on a single stream
 //	zero or one call to ReassemblyComplete on the same stream
 func (a *Assembler) AssembleWithContext(netFlow gopacket.Flow, t *layers.TCP, ac AssemblerContext) {
+	a.assembleWithContext(netFlow, t, ac, time.Time{}, false)
+}
+
+// AssembleWithContextObserved separates the selected retention clock from all
+// caller context/capture timestamps. The context's concrete type is preserved.
+// Like AssembleWithContext, the caller serializes assembler operations.
+func (a *Assembler) AssembleWithContextObserved(netFlow gopacket.Flow, t *layers.TCP, ac AssemblerContext, observedAt time.Time) {
+	a.assembleWithContext(netFlow, t, ac, observedAt, true)
+}
+
+func (a *Assembler) assembleWithContext(netFlow gopacket.Flow, t *layers.TCP, ac AssemblerContext, observedAt time.Time, explicit bool) {
 	defer a.clearScratch()
 	var conn *connection
 	var half *halfconnection
@@ -944,6 +962,10 @@ func (a *Assembler) AssembleWithContext(netFlow gopacket.Flow, t *layers.TCP, ac
 	a.pc.retention = a.PageRetention
 	ci := ac.GetCaptureInfo()
 	timestamp := ci.Timestamp
+	if explicit {
+		timestamp = observedAt
+	}
+	a.cacheLP.observedAt = timestamp
 
 	conn, half, rev = a.connectionForPacket(key, t, timestamp, ac)
 	if conn == nil {

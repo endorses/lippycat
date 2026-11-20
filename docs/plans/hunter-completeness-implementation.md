@@ -725,7 +725,7 @@ configuration increment. The broader structured rejection-reason row remains ope
 - [x] Retain general SMTP transaction command/header/body evidence and conservative capture provenance inside the shared framing envelope; release metadata and evidence on transaction reset/completion and reject unrepresentable body counts before mutation.
 - [x] Adopt tracked directional ownership, serialized worker admission, joined shutdown and bounded pending SMTP/IMAP/POP3 framing in standalone and multiprotocol email factories; preserve raw transaction/literal authority and capture-order POP3 correlation.
 - [ ] Complete ownership comparison for pending derived metadata, SMTP previews, SSH parser internals, reader pipelines and SIP worker/parser buffers; include their metadata reservations in the shared envelope.
-- [ ] Bound scoped mail sessions, total retained bytes and per-session content/contributors; implement stale-session cleanup and explicit loss instead of silent oldest-packet discard.
+- [x] Bound scoped mail sessions, total retained bytes and per-session content/contributors; implement stale-session cleanup and explicit loss instead of silent oldest-packet discard.
 - [x] Cancel and join each legacy SMTP, IMAP and POP3 session tracker cleanup worker at Stop; reject post-stop session creation, release retained session maps and keep repeated/concurrent Stop idempotent across file-pass instances.
 - [x] Replace global hunter SMTP packet buffers with per-capture, scoped native-generation owners; bound session/packet/raw-byte/content retention, count detached leases, expire before refresh and report loss without silent oldest-packet removal.
 - [x] Share standalone SMTP/IMAP/POP3 reader session and byte ownership across both directions and multiprotocol capture; reserve parser/literal/preview backing before allocation, retain charges through callbacks, expose refusal diagnostics and validate settings before capture/output setup.
@@ -950,7 +950,7 @@ Primary modules: [hunter protocol setup](../../cmd/hunt),
 - [x] Preserve empty SMTP body lines within the encoded preview bound, reset each transaction and qualify actual body-keyword selection against the retained preview.
 - [x] Detach local email filter pattern arrays at construction so caller configuration edits cannot change installed selection without explicit replacement.
 - [x] Honor body-capture opt-in and content limits; remove default sender/recipient/subject diagnostic disclosure or require an explicit sensitive-output setting.
-- [ ] Integrate bounded scoped mail sessions and stale cleanup from phase 5 into both command and event paths.
+- [x] Integrate bounded scoped mail sessions and stale cleanup from phase 5 into both command and event paths.
 
 Continue shared-original work using the detailed
 [SMTP ownership plan](smtp-shared-original-ownership.md). Its native range
@@ -13918,3 +13918,57 @@ Final serialized `make test` passes all-tag package tests, integration (124.367s
 and dedicated LI suites on the corrected snapshot. No source or test edits
 occurred during final qualification. The three bounded source/correlation tasks
 are checked off; broader mail expiry and all-owner propagation remain open.
+
+## Execution update — Pre-use live mail expiry
+
+The shared live reassembly owner now retires idle state at the inclusive deadline
+before a packet can refresh or complete it. The existing selected-shard mutex
+orders retirement and feed; periodic maintenance shares that shard's monotonic
+observation frontier. Native connection and queued-page retention use the live
+observation clock while callbacks, original capture timestamps and generation
+freshness preserve their existing authority. Replay retains capture-time aging.
+
+Real standalone SMTP DATA, POP3 RETR and IMAP literal regressions reproduce the
+former late completion with maintenance ticks withheld. Just-before controls
+still complete; exact-deadline and later continuations cannot finish stale state.
+Raw PCAP bytes/timestamps remain exact and terminal readers release all session
+and retained-byte ownership.
+
+The [mail integration follow-up](../research/hunter-completeness-coverage.md#hc-21-live-mail-expiry)
+traces the two broad mail rows to existing native, standalone and canonical SMTP
+limits, contributor/content ownership, explicit refusal and stale cleanup. The
+unsupported POP3/IMAP canonical event modes retain their existing rejection.
+Broader producer-wide accounting and full source/output/restart coverage remain
+open. Analysis revision stays `network-observations-v13`: canonical event owners
+already enforce pre-use expiry, and replay interpretation is unchanged.
+
+The LI emission fixture now waits for the sender's existing queue-accounting
+completion observable after receiving expected MDF products. Receipt can precede
+post-write accounting; it is not that accounting barrier. All content,
+authorization, sequence, encoded-count and forbidden-product assertions remain
+intact. No production delivery behavior changes.
+
+The standalone mail fixture uses command-supported protocol and body-capture
+settings: SMTP and POP3 preview capture may be enabled, while IMAP literal
+framing is tested without unsupported body previews. Its before/deadline/after
+controls and raw-output/resource-release assertions remain unchanged.
+
+Affected LI race checks pass native reassembly, capture, pipeline, email, HTTP,
+VoIP, TUI, hunter, tap, event analysis and processor subpackages. Supported build
+matrix, vet and LI exclusion checks pass on the unchanged production snapshot.
+Manual checks and all English, German and Catalan editions pass with all 6,642
+current messages translated. Committed event API overlays preserve unrelated
+local protobuf drafts during qualification.
+
+The complete processor LI race suite passes (153.617s), and the changed LI test
+passes thirty focused race repetitions. The final command-supported mail fixture
+passes all nine cases with ordinary races repeated three times and in the LI
+build. Against committed pre-fix reassembly sources, the same fixture reproduces
+all six exact-deadline/late failures while retaining the three just-before
+positive controls. No production or test source changes follow these results.
+
+Final serialized `make test` passes all-tag package tests, integration (127.290s)
+and dedicated LI suites. The two supported mail session/cleanup integration rows
+are checked off, bringing the plan to 304 checked and 98 open items. Broader
+producer-wide ownership, shutdown, telemetry and source/output/restart coverage
+remain open. No production or test source changed during final qualification.

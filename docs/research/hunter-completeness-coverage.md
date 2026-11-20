@@ -2259,3 +2259,88 @@ Final serialized `make test` passes all-tag package tests, integration (124.367s
 and dedicated LI suites on the corrected snapshot. No source or test edits
 occurred during final qualification. The three bounded source/correlation tasks
 are checked off; broader mail expiry and all-owner propagation remain open.
+
+<a id="hc-21-live-mail-expiry"></a>
+
+## Standalone live mail expiry and bounded mail integration
+
+Standalone live TCP reassembly now retires idle connections before admitting a
+packet at the inclusive idle deadline. The selected shard performs retirement
+and feed under the same existing mutex. Periodic maintenance and admission share
+a fixed observation-time frontier per shard, so an older sampled clock value
+cannot move retention backward. Physical capture timestamps, callback context
+types, generation freshness and raw packet output retain their existing meaning.
+Queued native pages use the selected retention clock as well as connection state.
+Replay keeps its capture-observation clock and unknown-time handling. Direct native pool callers without a packet context retain their supplied timestamp fallback; explicit original-time providers remain authoritative.
+
+The actual standalone mail path previously allowed a pending SMTP DATA message,
+POP3 RETR response or IMAP literal to finish after the deadline but before a
+cleanup tick. The regression drives `processEmailEnvelope`, the checked
+multiprotocol factory, real parsers, the running reassembly engine and raw PCAP
+output. With maintenance ticks withheld, all three protocols retain valid
+just-before-deadline completion and reject stale completion at and after the
+deadline. Readers join and retained session/byte ownership returns to zero;
+physical packet bytes and timestamps remain exact.
+
+The two broad mail session/cleanup rows are supported by the following combined
+evidence. Their scope includes the supported native/standalone mail paths and
+canonical SMTP events. POP3 and IMAP canonical event streams remain explicitly
+unsupported.
+
+| Requirement                           | Implementation and regression evidence                                                                                                                                                                                                                  |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Scoped sessions and shared admission  | Native `MailSessionKey` and `MailBufferStore`; one multiprotocol reader owner; scoped event TCP generations. Native ownership, assembly-context, shared-session and multiprotocol reader-limit regressions cover independent sources and shared limits. |
+| Aggregate and per-session retention   | Native mail reservations and detached leases; standalone `ReaderResourceConfig` reservations for queued/parser/literal/preview backing; shared event reassembly and SMTP application retention. Refusal preserves admitted unrelated work.              |
+| Content and contributor bounds        | Native packet/contributor graph limits, reader consumption/handler custody, and canonical SMTP evidence/range/metadata reservations. Resources remain charged through asynchronous and detached ownership.                                              |
+| Stale cleanup before reuse            | Native mail and canonical SMTP already enforce inclusive pre-use expiry. Standalone live admission now does too; replay continues to use capture observation time. Legacy tracker workers are canceled and joined.                                      |
+| Explicit refusal and terminal release | Native abort/loss diagnostics, reader refusal counters and event retention outcomes preserve their separate units. Parser errors, EOF, cancellation, timeout and shutdown release the existing owners without silent oldest-packet discard.             |
+
+Implementation: [live engine](../../internal/pkg/pipeline/reassembly.go),
+[serialized native wrapper](../../internal/pkg/capture/reassembly.go),
+[native retention clock](../../internal/pkg/reassembly/tcpassembly.go),
+[standalone mail runtime](../../internal/pkg/email/core.go),
+[reader resources](../../internal/pkg/email/reader_resource.go), and
+[native mail retention](../../internal/pkg/email/tcp_buffer.go).
+Regressions: [live reassembly](../../internal/pkg/pipeline/reassembly_live_test.go),
+[actual standalone mail expiry](../../internal/pkg/email/standalone_live_expiry_test.go),
+[reader resource limits](../../internal/pkg/email/reader_resource_test.go),
+[mail ownership](../../internal/pkg/email/email_packet_processor_ownership_test.go), and
+[SMTP event expiry](../../internal/pkg/eventanalysis/smtp_idle_expiry_test.go).
+
+Analysis revision remains `network-observations-v13`. Canonical event analysis
+uses its own TCP assembler and already expires idle state before reuse; offline
+canonical interpretation is unchanged. This correction closes standalone live
+reuse between cleanup ticks. No wire, policy fingerprint or retained-storage
+format change is introduced. Broader producer-wide accounting, conflict coverage
+and complete source/output/restart matrix work remain open.
+
+The LI emission fixture now waits for the sender's existing queue-accounting
+completion observable after receiving expected MDF products. Receipt can precede
+post-write accounting; it is not that accounting barrier. All content,
+authorization, sequence, encoded-count and forbidden-product assertions remain
+intact. No production delivery behavior changes.
+
+The standalone mail fixture uses command-supported protocol and body-capture
+settings: SMTP and POP3 preview capture may be enabled, while IMAP literal
+framing is tested without unsupported body previews. Its before/deadline/after
+controls and raw-output/resource-release assertions remain unchanged.
+
+Affected LI race checks pass native reassembly, capture, pipeline, email, HTTP,
+VoIP, TUI, hunter, tap, event analysis and processor subpackages. Supported build
+matrix, vet and LI exclusion checks pass on the unchanged production snapshot.
+Manual checks and all English, German and Catalan editions pass with all 6,642
+current messages translated. Committed event API overlays preserve unrelated
+local protobuf drafts during qualification.
+
+The complete processor LI race suite passes (153.617s), and the changed LI test
+passes thirty focused race repetitions. The final command-supported mail fixture
+passes all nine cases with ordinary races repeated three times and in the LI
+build. Against committed pre-fix reassembly sources, the same fixture reproduces
+all six exact-deadline/late failures while retaining the three just-before
+positive controls. No production or test source changes follow these results.
+
+Final serialized `make test` passes all-tag package tests, integration (127.290s)
+and dedicated LI suites. The two supported mail session/cleanup integration rows
+are checked off, bringing the plan to 304 checked and 98 open items. Broader
+producer-wide ownership, shutdown, telemetry and source/output/restart coverage
+remain open. No production or test source changed during final qualification.

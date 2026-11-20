@@ -147,6 +147,9 @@ Examples:
 		if err := validateTapSecurity(cmd); err != nil {
 			return err
 		}
+		if err := validateEventAccessIntent(cmd); err != nil {
+			return err
+		}
 		if err := debugserver.StartPprofFromConfig(
 			cmdutil.GetStringConfig("tap.debug_listen", debugListen),
 			cmdutil.GetBoolConfig("tap.debug_allow_non_loopback", debugAllowNonLoopback),
@@ -334,6 +337,7 @@ func init() {
 	TapCmd.PersistentFlags().BoolVar(&eventFallbackToPackets, "event-fallback-to-packets", false, "Allow an event-mode upstream session to visibly fall back to packet forwarding when negotiation fails")
 	TapCmd.PersistentFlags().StringVar(&eventDeliveryProfile, "event-delivery-profile", "reliable", "Upstream event delivery profile: reliable or memory-only")
 	TapCmd.PersistentFlags().String("event-destination-id", "", "Logical immediate receiver for event custody")
+	TapCmd.PersistentFlags().String("event-destination-access", "enabled", "Upstream event destination access: enabled or blocked (explicit enable requires authenticated Open)")
 	TapCmd.PersistentFlags().String("event-trusted-cert", "", "PEM certificate pinning the event receiver public key")
 	TapCmd.PersistentFlags().String("event-ingress-destination-id", "", "Logical event custody identity served by this node")
 	TapCmd.PersistentFlags().StringVar(&eventSpoolDir, "event-spool-dir", "/var/tmp/lippycat-tap-event-spool", "Crash-recoverable upstream event spool directory")
@@ -460,6 +464,7 @@ func init() {
 	_ = viper.BindPFlag("tap.events.fallback_to_packets", TapCmd.PersistentFlags().Lookup("event-fallback-to-packets"))
 	_ = viper.BindPFlag("tap.events.delivery_profile", TapCmd.PersistentFlags().Lookup("event-delivery-profile"))
 	_ = viper.BindPFlag("tap.events.destination_id", TapCmd.PersistentFlags().Lookup("event-destination-id"))
+	_ = viper.BindPFlag("tap.events.destination_access", TapCmd.PersistentFlags().Lookup("event-destination-access"))
 	_ = viper.BindPFlag("tap.events.trusted_cert", TapCmd.PersistentFlags().Lookup("event-trusted-cert"))
 	_ = viper.BindPFlag("tap.events.ingress.destination_id", TapCmd.PersistentFlags().Lookup("event-ingress-destination-id"))
 	_ = viper.BindPFlag("tap.events.spool.dir", TapCmd.PersistentFlags().Lookup("event-spool-dir"))

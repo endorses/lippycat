@@ -41,6 +41,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/auth"
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/counterutil"
+	"github.com/endorses/lippycat/internal/pkg/destinationaccess"
 	"github.com/endorses/lippycat/internal/pkg/detector"
 	"github.com/endorses/lippycat/internal/pkg/detectortelemetry"
 	"github.com/endorses/lippycat/internal/pkg/dns"
@@ -111,6 +112,7 @@ type Config struct {
 	UpstreamEventSpoolMaxAge           time.Duration
 	UpstreamEventSpoolExhaustionPolicy string
 	UpstreamEventDestination           eventdest.Binding
+	UpstreamEventDestinationAccess     destinationaccess.Intent
 	MaxHunters                         int  // Maximum concurrent hunter connections (0 = unlimited)
 	MaxSubscribers                     int  // Maximum concurrent TUI/monitoring subscribers (0 = unlimited)
 	EventAllowSensitiveFields          bool // Permit authenticated event subscribers to request sensitive fields
@@ -245,8 +247,14 @@ func ValidateEventDestinationConfig(config Config) error {
 			return fmt.Errorf("bound event ingress requires verified mutual TLS")
 		}
 	}
+	if err := config.UpstreamEventDestinationAccess.Validate(); err != nil {
+		return err
+	}
 	bound := config.UpstreamEventDestination != (eventdest.Binding{})
 	hasUpstream := config.UpstreamAddr != "" || len(config.UpstreamProcessors) != 0
+	if config.UpstreamEventDestinationAccess.Explicit && (!bound || !hasUpstream || config.UpstreamForwardMode != "events" || config.UpstreamEventSpoolDirectory == "") {
+		return fmt.Errorf("explicit event destination access requires bound event forwarding to a configured upstream with a persistent spool directory")
+	}
 	if hasUpstream && config.UpstreamForwardMode == "events" && config.UpstreamEventDeliveryProfile != "memory_only" && !bound {
 		return fmt.Errorf("reliable upstream events require destination_id and trusted_cert")
 	}
@@ -937,12 +945,13 @@ func New(config Config) (_ *Processor, constructorErr error) {
 				profile = eventsv1.IngressProfile_INGRESS_PROFILE_MEMORY_ONLY
 			}
 			router, routerErr := upstream.NewEventRouter(p.upstreamManager, upstream.EventRouterConfig{
-				SpoolDirectory: config.UpstreamEventSpoolDirectory,
-				MaxBytes:       config.UpstreamEventSpoolMaxBytes,
-				MaxAge:         config.UpstreamEventSpoolMaxAge,
-				Policy:         eventspool.ExhaustionPolicy(config.UpstreamEventSpoolExhaustionPolicy),
-				Profile:        profile,
-				Destination:    config.UpstreamEventDestination,
+				SpoolDirectory:    config.UpstreamEventSpoolDirectory,
+				MaxBytes:          config.UpstreamEventSpoolMaxBytes,
+				MaxAge:            config.UpstreamEventSpoolMaxAge,
+				Policy:            eventspool.ExhaustionPolicy(config.UpstreamEventSpoolExhaustionPolicy),
+				Profile:           profile,
+				Destination:       config.UpstreamEventDestination,
+				DestinationAccess: config.UpstreamEventDestinationAccess,
 			})
 			if routerErr != nil {
 				return nil, fmt.Errorf("initialize upstream event router: %w", routerErr)

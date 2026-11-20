@@ -490,7 +490,15 @@ The upstream event spool root is owned exclusively by one process. Its versioned
 
 The reserved `!destination-access-format/!owner/manifest.json` guard makes older routers refuse startup before opening producer spools. Do not edit or delete the guard or checkpoint. Missing authority files in an initialized root, or incomplete bootstrap, stop startup; preserve or quarantine the complete directory unchanged for explicit recovery. Legacy child metadata is checked without mutation before recovery, and any persisted child block is inherited by the shared destination owner before routes start.
 
-A destination block covers existing and new producer sessions: ordinary event admission and payload sending stop, while retained custody, valid receipts and bounded expiry/loss handling remain intact. Omitting settings or retiring a child spool does not clear a persisted block. Destination-access control is not yet configurable through the CLI, and authentication failures do not yet drive automatic block or re-enable actions.
+A destination block covers existing and new producer sessions: ordinary event admission and payload sending stop, while retained custody, valid receipts and bounded expiry/loss handling remain intact. Work admitted before the block may finish. Omitting settings or retiring a child spool does not clear a persisted block.
+
+For `lc tap`, use `--event-destination-access enabled|blocked`, `tap.events.destination_access`, or `LIPPYCAT_TAP_EVENTS_DESTINATION_ACCESS`. Explicit use requires a configured event upstream, its logical destination and pinned authority, and a persistent event spool root; ineffective modes are rejected. The omitted default is `enabled`, which never clears a saved block.
+
+An explicit `blocked` request takes effect before child routes start. An explicit `enabled` request can clear only the saved startup block, after verified TLS, the matching logical receiver and pinned authority, and an accepted event Open. This request applies once per router construction; it cannot automatically clear a later rejection or repeated block.
+
+Only `Unauthenticated` or `PermissionDenied` returned by that same event stream after its destination headers and TLS binding have been verified cause a persisted block with the bounded reason `authentication_rejected` or `permission_denied`. The rejected channel is retired. Pre-header failures, status errors from other operations, network or TLS failures, and binding mismatches do not prove destination revocation.
+
+These controls apply to processor and tap upstream events. Hunter and raw-packet command wiring and explicit purge remain unfinished.
 
 Give every tap instance its own spool directory. A commit whose final durability is
 uncertain blocks sending, mutation, and garbage collection; stop the tap and

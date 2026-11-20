@@ -12960,3 +12960,71 @@ packages, upstream (5.825s), full processor (163.493s), and hunt/process/tap
 commands. CUDA and privileged live capture remain unrun. The
 [HC-26 shared-owner ledger](../research/hunter-completeness-coverage.md#hc-26-upstream-owner)
 records exact source/storage blobs and observed checks.
+
+
+### Upstream event access intent and authenticated connection decisions
+
+- [x] Wire explicit process/tap upstream event destination access through command/config/environment presence, apply operator blocks before recovered senders start, bind a one-time enable request to the startup block and verified accepted Open, persist only authenticated same-stream rejection, and qualify blocked retention independently of successful Open.
+
+`--event-destination-access enabled|blocked` applies to process/tap upstream event
+forwarding. The role keys are `processor.events.destination_access` and
+`tap.events.destination_access`; the exact environment variables follow those
+keys. Explicit controls require a configured, bound event upstream and persistent
+spool root. Omitted/default enabled is distinct from an explicit request. Viper
+fallback alone supplies no explicit presence; trusted programmatic callers own
+any overrides and can construct an intent directly.
+
+Explicit blocked is committed before recovered routes start. Explicit enabled
+captures only the startup block. A route observes that same state before its
+attempt, then requires actual-stream verified TLS, pinned SPKI, logical receiver
+and accepted Open before the current-generation callback can perform joint
+child/parent enable. Delayed callbacks, replacement generations and later blocks
+cannot renew the request. Recovery registers the complete route set under router
+serialization, including with an already connected manager.
+
+Only Send/Recv errors from that verified stream can carry the sealed rejection
+marker. `Unauthenticated` and `PermissionDenied` map to bounded persisted reasons;
+pre-header errors, bad TLS/binding, other statuses, local callback errors and
+independent loss RPC errors do not. A current authenticated rejection cancels the
+rejected generation, blocks the shared owner and requests reconnect after the
+block attempt. Already admitted sends are canceled with their generation; their
+earlier valid custody remains valid.
+
+Send EOF alone is not proof. Cancellation and the joined sole receive owner
+preserve an actual verified terminal rejection behind buffered controls; initial
+bound Open EOF drains only after cancellation. Unbound Open EOF retains its
+compatibility path, and local callback or independent RPC errors cannot borrow
+stream authority.
+
+Each route has a joined blocked-retention worker independent of successful Open.
+Expiry commits exact pending loss before deleting payload, including while an
+authenticated receiver stalls acceptance. Full loss ledgers and publication
+failures preserve retained records. Cleanup-only errors retry; fatal faults close
+route admission, retain terminal status, account later assigned omissions and
+surface through flush, close and retirement. Worker and sender join before child
+and parent ownership are released.
+
+This increment does not complete hunter/raw connection wiring, admission before
+producer identity assignment, administrative purge or the broader phase-8
+verification rows. The [upstream ownership contract](../design/upstream-destination-access.md)
+and process/tap references document the implemented scope.
+
+
+Final `make test` passes the standard all-tag integration and dedicated LI suites.
+`make build-matrix verify-no-li` passes supported non-CUDA builds, package
+compilation, vet and LI exclusion. Tests use the committed-schema two-file overlay
+without `-trimpath`, preserving source/schema lookup by source-inspection fixtures;
+the unrelated API drafts remain unchanged.
+
+Full upstream races pass three repetitions (32.861s), and full forwarding races
+pass three repetitions (5.801s). Final affected `all,li` races pass all hunter
+packages, processor (156.530s), upstream (11.555s), hunt/process/tap commands,
+cmdutil and destinationaccess. Independent review covers generation fencing,
+route publication, background fault accounting, cancellation and proof provenance.
+Manual checks pass 47 tests; both translations cover all 6,555 current messages,
+and all three editions build with affected translated prose verified. Generated
+manual output is cleaned. CUDA and privileged live capture remain unrun.
+
+This verified increment brings checklist accounting to 271 checked and 108 open.
+The [HC-26 intent ledger](../research/hunter-completeness-coverage.md#hc-26-upstream-intent)
+records exact final source blobs and bounded evidence; HC-26 remains partial.

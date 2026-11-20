@@ -232,6 +232,10 @@ func newTapRuntime(config processor.Config, effectiveBPF string, protocol protoc
 
 func applyTapEventTransportConfig(config *processor.Config) error {
 	var err error
+	config.UpstreamEventDestinationAccess, err = cmdutil.ResolveEventDestinationAccess(viper.GetViper(), eventTransportFlags, "tap")
+	if err != nil {
+		return err
+	}
 	config.UpstreamEventDestination, err = cmdutil.ResolveEventDestination(viper.GetViper(), eventTransportFlags, "tap")
 	if err != nil {
 		return err

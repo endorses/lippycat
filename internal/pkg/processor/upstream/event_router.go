@@ -24,20 +24,24 @@ import (
 )
 
 type EventRouterConfig struct {
-	SpoolDirectory string
-	MaxBytes       uint64
-	MaxRecordBytes uint64
-	MaxAge         time.Duration
-	Policy         eventspool.ExhaustionPolicy
-	Profile        eventsv1.IngressProfile
-	Destination    eventdest.Binding
+	SpoolDirectory    string
+	MaxBytes          uint64
+	MaxRecordBytes    uint64
+	MaxAge            time.Duration
+	Policy            eventspool.ExhaustionPolicy
+	Profile           eventsv1.IngressProfile
+	Destination       eventdest.Binding
+	DestinationAccess destinationaccess.Intent
 }
 
 type EventRouter struct {
-	mu           sync.Mutex
-	manager      *Manager
-	config       EventRouterConfig
-	destination  *destinationOwner
+	mu          sync.Mutex
+	manager     *Manager
+	config      EventRouterConfig
+	destination *destinationOwner
+	// An explicit enable request belongs only to the block observed when this
+	// router was constructed. Reconnecting cannot renew it for a later block.
+	enableTarget *destinationaccess.State
 	routes       map[eventRouteKey]*eventRoute
 	ctx          context.Context
 	cancel       context.CancelFunc
@@ -180,6 +184,7 @@ type eventRoute struct {
 	admissionMu  sync.Mutex
 	accepting    bool
 	active       int
+	terminalErr  error
 	beforeHandle func()
 }
 
@@ -206,6 +211,11 @@ func (r *eventRoute) endHandle() {
 
 func (r *eventRoute) stopAdmission() {
 	r.admissionMu.Lock()
+	r.stopAdmissionLocked()
+	r.admissionMu.Unlock()
+}
+
+func (r *eventRoute) stopAdmissionLocked() {
 	if !r.retiring {
 		r.accepting = false
 		r.retiring = true
@@ -213,7 +223,22 @@ func (r *eventRoute) stopAdmission() {
 			close(r.drained)
 		}
 	}
+}
+
+func (r *eventRoute) fail(err error) {
+	r.admissionMu.Lock()
+	if r.terminalErr == nil {
+		r.terminalErr = err
+	}
+	r.stopAdmissionLocked()
 	r.admissionMu.Unlock()
+	r.cancel()
+}
+
+func (r *eventRoute) failure() error {
+	r.admissionMu.Lock()
+	defer r.admissionMu.Unlock()
+	return r.terminalErr
 }
 
 func (r *eventRoute) waitForHandlers(ctx context.Context) error {
@@ -267,6 +292,13 @@ func NewEventRouter(manager *Manager, config EventRouterConfig) (*EventRouter, e
 	if config.Destination != manager.config.EventDestination {
 		return nil, fmt.Errorf("upstream event router destination differs from its transport")
 	}
+	if err := config.DestinationAccess.Validate(); err != nil {
+		return nil, fmt.Errorf("upstream event destination access: %w", err)
+	}
+	if config.DestinationAccess.Explicit && config.Destination == (eventdest.Binding{}) {
+		return nil, fmt.Errorf("upstream event destination access requires an authenticated destination binding")
+	}
+	blockRequested := config.DestinationAccess.Explicit && config.DestinationAccess.EffectiveMode() == destinationaccess.Blocked
 	if config.Profile == eventsv1.IngressProfile_INGRESS_PROFILE_UNSPECIFIED {
 		config.Profile = eventsv1.IngressProfile_INGRESS_PROFILE_RELIABLE
 	}
@@ -296,9 +328,13 @@ func NewEventRouter(manager *Manager, config EventRouterConfig) (*EventRouter, e
 	// any sender. Child access decisions cannot be bypassed by a new session.
 	inherited, err := r.preflightExisting()
 	if err == nil {
+		if blockRequested {
+			reason := destinationaccess.ReasonOperatorBlock
+			inherited = &reason
+		}
 		if !owner.Initialized() {
 			err = owner.Initialize(inherited)
-		} else if inherited != nil && owner.Status().DestinationAccess.Mode != destinationaccess.Blocked {
+		} else if inherited != nil && (blockRequested || owner.Status().DestinationAccess.Mode != destinationaccess.Blocked) {
 			err = owner.BlockDestination(*inherited)
 		}
 	}
@@ -306,9 +342,22 @@ func NewEventRouter(manager *Manager, config EventRouterConfig) (*EventRouter, e
 		cancel()
 		return nil, errors.Join(err, owner.Close())
 	}
-	if err := r.loadExisting(); err != nil {
+	if config.DestinationAccess.Explicit && config.DestinationAccess.EffectiveMode() == destinationaccess.Enabled {
+		status := owner.Status()
+		if status.DestinationAccess.Mode == destinationaccess.Blocked && !status.DestinationAccessPending {
+			target := status.DestinationAccess
+			r.enableTarget = &target
+		}
+	}
+	// A connected manager can authenticate the first recovered route before
+	// later children have been registered. Publish the complete route set before
+	// any accepted callback can inspect or enable those children.
+	r.mu.Lock()
+	loadErr := r.loadExisting()
+	r.mu.Unlock()
+	if loadErr != nil {
 		cancel()
-		return nil, errors.Join(err, r.closeRoutes(context.Background()))
+		return nil, errors.Join(loadErr, r.closeRoutes(context.Background()))
 	}
 	return r, nil
 }
@@ -443,6 +492,10 @@ func (r *EventRouter) HandleEvent(ctx context.Context, event events.Event) error
 	}
 	if !route.beginHandle() {
 		r.mu.Unlock()
+		if err := route.failure(); err != nil {
+			r.HandleFailedEvent(event)
+			return &terminalRouteError{err}
+		}
 		return fmt.Errorf("route upstream event: producer session is retiring")
 	}
 	r.adoptDrops(key, route)
@@ -510,12 +563,92 @@ func (r *EventRouter) routeFromSpool(nodeID, sessionID string, lastBatch uint64,
 	}
 	routeCtx, cancel := context.WithCancel(r.ctx)
 	done := make(chan struct{})
+	route := &eventRoute{sink: sink, spool: spool, cancel: cancel, done: done, drained: make(chan struct{}), accepting: accepting}
 	go func() {
 		defer close(done)
+		ticker := time.NewTicker(100 * time.Millisecond)
+		defer ticker.Stop()
+		maintenanceDone := make(chan struct{})
+		go func() {
+			defer close(maintenanceDone)
+			r.maintainBlockedRoute(routeCtx, route, ticker.C)
+		}()
 		r.serve(routeCtx, client)
+		cancel()
+		<-maintenanceDone
 	}()
-	route := &eventRoute{sink: sink, spool: spool, cancel: cancel, done: done, drained: make(chan struct{}), accepting: accepting}
 	return route, nil
+}
+
+// maintainBlockedRoute is joined into route.done, including when authentication
+// never reaches Open or no upstream generation is available. It never sends.
+func (r *EventRouter) maintainBlockedRoute(ctx context.Context, route *eventRoute, ticks <-chan time.Time) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case _, open := <-ticks:
+			if !open {
+				return
+			}
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		if err := r.maintainBlockedSpool(route.spool); err != nil {
+			if retentionCleanupOnly(err) {
+				logger.Warn("Upstream blocked event retention cleanup pending", "error", err)
+				continue
+			}
+			logger.Error("Upstream blocked event retention stopped", "error", err)
+			route.fail(err)
+			return
+		}
+	}
+}
+
+func retentionCleanupOnly(err error) bool {
+	if err == nil || errors.Is(err, eventspool.ErrDurabilityUncertain) || errors.Is(err, eventspool.ErrCheckpointRequired) || securestore.OutcomeOf(err) == securestore.Uncertain {
+		return false
+	}
+	if _, ok := err.(*eventspool.CleanupError); ok {
+		return true
+	}
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		children := joined.Unwrap()
+		if len(children) == 0 {
+			return false
+		}
+		for _, child := range children {
+			if !retentionCleanupOnly(child) {
+				return false
+			}
+		}
+		return true
+	}
+	if wrapped, ok := err.(interface{ Unwrap() error }); ok {
+		return retentionCleanupOnly(wrapped.Unwrap())
+	}
+	return false
+}
+
+func (r *EventRouter) maintainBlockedSpool(spool *eventspool.Spool) error {
+	parent, child := r.destination.Status(), spool.Status()
+	for _, status := range []eventspool.Status{parent, child} {
+		if status.Closed {
+			return eventspool.ErrClosed
+		}
+		if status.DurabilityUncertain {
+			return eventspool.ErrDurabilityUncertain
+		}
+		if status.CheckpointRequired {
+			return eventspool.ErrCheckpointRequired
+		}
+	}
+	if parent.DestinationAccess.Mode != destinationaccess.Blocked && !parent.DestinationAccessPending && child.DestinationAccess.Mode != destinationaccess.Blocked && !child.DestinationAccessPending {
+		return nil
+	}
+	return r.destination.WithCustodyMutation(spool.MaintainRetention)
 }
 
 func (r *EventRouter) sessionPolicy(nodeID, sessionID string) eventspool.SessionPolicy {
@@ -566,6 +699,9 @@ func (r *EventRouter) serve(ctx context.Context, client *eventforwarding.Client)
 		}
 		attemptCtx, cancelAttempt := context.WithCancel(ctx)
 		stopGeneration := context.AfterFunc(generation.ctx, cancelAttempt)
+		// This observation precedes authentication of the candidate stream. The
+		// constructor target additionally fences later blocks across reconnects.
+		expectedAccess := r.destination.Status().DestinationAccess
 		if r.config.Destination != (eventdest.Binding{}) {
 			var bindingErr error
 			attemptCtx, bindingErr = eventdest.WithBinding(attemptCtx, r.config.Destination)
@@ -582,13 +718,16 @@ func (r *EventRouter) serve(ctx context.Context, client *eventforwarding.Client)
 				if len(generation.lossReportGeneration) == eventloss.GenerationBytes {
 					reporter = eventloss.Reporter(generation.lossReportClient, r.manager.config.ProcessorID, generation.lossReportGeneration, uint32(r.config.Profile))
 				}
-				err = client.ServeNegotiatedWithLossReporter(attemptCtx, stream, cancelAttempt, r.manager.eventKinds(), func() error { return nil }, reporter)
+				err = client.ServeNegotiatedWithLossReporter(attemptCtx, stream, cancelAttempt, r.manager.eventKinds(), func() error {
+					return r.enableAfterAcceptedOpen(ctx, generation, expectedAccess)
+				}, reporter)
 			} else {
 				cancelAttempt()
 			}
 		} else {
 			cancelAttempt()
 		}
+		err = r.persistAuthenticatedRejection(ctx, generation, err)
 		stopGeneration()
 		cancelAttempt()
 		if err != nil && ctx.Err() == nil && generation.ctx.Err() == nil {
@@ -630,14 +769,17 @@ func (r *EventRouter) Flush(ctx context.Context) error {
 		}
 		r.adoptDrops(key, route)
 	}
-	routes := make([]*eventforwarding.Sink, 0, len(r.routes))
+	routes := make([]*eventRoute, 0, len(r.routes))
 	for _, route := range r.routes {
-		routes = append(routes, route.sink)
+		routes = append(routes, route)
 	}
 	r.mu.Unlock()
 
-	for _, sink := range routes {
-		if err := sink.Flush(ctx); err != nil {
+	for _, route := range routes {
+		if err := route.sink.Flush(ctx); err != nil {
+			errs = append(errs, err)
+		}
+		if err := route.failure(); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -676,12 +818,16 @@ func (r *EventRouter) DrainAndRetire(ctx context.Context, nodeID, sessionID stri
 	r.mu.Lock()
 	r.adoptDrops(key, route)
 	r.mu.Unlock()
-	if err := route.sink.Flush(ctx); err != nil {
+	flushErr := route.sink.Flush(ctx)
+	if err := errors.Join(flushErr, route.failure()); err != nil {
 		return fmt.Errorf("flush retiring upstream event route: %w", err)
 	}
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
 	for route.spool.HasPending() {
+		if err := route.failure(); err != nil {
+			return fmt.Errorf("drain retiring upstream event route: %w", err)
+		}
 		select {
 		case <-ctx.Done():
 			return fmt.Errorf("drain retiring upstream event route: %w", ctx.Err())
@@ -691,6 +837,9 @@ func (r *EventRouter) DrainAndRetire(ctx context.Context, nodeID, sessionID stri
 	route.cancel()
 	if err := waitForRoute(ctx, route.done); err != nil {
 		return fmt.Errorf("stop retiring upstream event route: %w", err)
+	}
+	if err := route.failure(); err != nil {
+		return fmt.Errorf("retire upstream event route: %w", err)
 	}
 	closeErr := route.spool.Close()
 	r.mu.Lock()
@@ -748,6 +897,9 @@ func (r *EventRouter) closeRoutes(ctx context.Context) error {
 		if err := route.spool.Close(); err != nil {
 			errs = append(errs, err)
 		}
+		if err := route.failure(); err != nil {
+			errs = append(errs, err)
+		}
 		r.mu.Lock()
 		for key, registered := range r.routes {
 			if registered == route {
@@ -786,6 +938,11 @@ func (r *EventRouter) DestinationAccessStatus() eventspool.Status { return r.des
 func (r *EventRouter) EnableDestinationAfterAuthentication(binding eventdest.Binding, expected destinationaccess.State) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	return r.enableDestinationAfterAuthentication(binding, expected)
+}
+
+// enableDestinationAfterAuthentication is called with mu held.
+func (r *EventRouter) enableDestinationAfterAuthentication(binding eventdest.Binding, expected destinationaccess.State) error {
 	if r.closed {
 		return eventspool.ErrClosed
 	}
@@ -824,6 +981,56 @@ func (r *EventRouter) EnableDestinationAfterAuthentication(binding eventdest.Bin
 		return err
 	}
 	return r.destination.EnableDestinationAfterAuthentication(binding, expected)
+}
+
+// enableAfterAcceptedOpen is invoked only by the forwarding client's callback
+// after it verifies this stream's TLS peer, receiver binding and accepted Open.
+func (r *EventRouter) enableAfterAcceptedOpen(ctx context.Context, generation *connection, expected destinationaccess.State) error {
+	if r.enableTarget == nil || *r.enableTarget != expected {
+		return nil
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.manager.mu.Lock()
+	defer r.manager.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if generation == nil || r.manager.generation != generation || generation.ctx.Err() != nil || !generation.accepting.Load() {
+		return context.Canceled
+	}
+	err := r.enableDestinationAfterAuthentication(r.config.Destination, expected)
+	if errors.Is(err, destinationaccess.ErrStateChanged) {
+		// Another route may have enabled the same block, or a newer block may
+		// have superseded this request. Neither invalidates the healthy peer.
+		return nil
+	}
+	return err
+}
+
+func (r *EventRouter) persistAuthenticatedRejection(ctx context.Context, generation *connection, streamErr error) error {
+	reason, authenticated := eventforwarding.AuthenticatedRejectionReason(streamErr)
+	if !authenticated {
+		return streamErr
+	}
+	r.mu.Lock()
+	r.manager.mu.Lock()
+	if r.closed || ctx.Err() != nil || generation == nil || r.manager.generation != generation || generation.ctx.Err() != nil || !generation.accepting.Load() {
+		r.manager.mu.Unlock()
+		r.mu.Unlock()
+		return streamErr
+	}
+	// Retire every stream as soon as this peer's rejection is proved. Keep
+	// generation publication fenced until the durable block attempt completes.
+	generation.enqueueMu.Lock()
+	generation.accepting.Store(false)
+	generation.enqueueMu.Unlock()
+	generation.cancel()
+	blockErr := r.destination.BlockDestination(reason)
+	r.manager.mu.Unlock()
+	r.mu.Unlock()
+	r.manager.disconnectGeneration(generation)
+	return errors.Join(streamErr, blockErr)
 }
 
 func identityPathPart(value string) string {

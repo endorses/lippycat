@@ -362,11 +362,33 @@ func (c *Client) ServeNegotiatedWithLossReporter(ctx context.Context, stream Str
 	return c.serve(ctx, stream, cancelStream, kinds, accepted, reporter)
 }
 
-func (c *Client) serve(ctx context.Context, stream Stream, cancelStream context.CancelFunc, candidateKinds []eventsv1.EventKind, acceptedCallback func() error, reporter LossReporter) error {
+func (c *Client) serve(ctx context.Context, stream Stream, cancelStream context.CancelFunc, candidateKinds []eventsv1.EventKind, acceptedCallback func() error, reporter LossReporter) (retErr error) {
 	if cancelStream == nil {
 		return errors.New("serve event forwarding: stream cancel is required")
 	}
-	defer cancelStream()
+	var cancelOnce sync.Once
+	cancelRPC := func() { cancelOnce.Do(cancelStream) }
+	var receiverDone chan struct{}
+	var cancelControls context.CancelFunc
+	var terminalReceiveErr error // Published before receiverDone closes.
+	preserveReceiveRejection := false
+	defer func() {
+		cancelRPC()
+		if cancelControls != nil {
+			cancelControls()
+		}
+		if receiverDone != nil {
+			<-receiverDone
+		}
+		// A failed Send may expose only EOF while Recv holds the RPC status.
+		// Preserve proof actually observed on this verified stream; unrelated
+		// callback or independent-RPC failures cannot borrow that proof.
+		if preserveReceiveRejection {
+			if _, trusted := AuthenticatedRejectionReason(terminalReceiveErr); trusted {
+				retErr = errors.Join(retErr, terminalReceiveErr)
+			}
+		}
+	}()
 	if stream == nil {
 		return errors.New("serve event forwarding: stream is required")
 	}
@@ -385,6 +407,7 @@ func (c *Client) serve(ctx context.Context, stream Stream, cancelStream context.
 		if err := eventdest.VerifyResponse(authenticated.Context(), headers, c.config.Destination); err != nil {
 			return fmt.Errorf("serve event forwarding: authenticate destination: %w", err)
 		}
+		stream = authenticatedRejectionStream{Stream: stream}
 	}
 	c.kindsMu.RLock()
 	kinds := append([]eventsv1.EventKind(nil), c.eventKindsLocked()...)
@@ -394,6 +417,15 @@ func (c *Client) serve(ctx context.Context, stream Stream, cancelStream context.
 	}
 	open := &eventsv1.EventIngressOpen{SourceNodeId: c.config.SourceNodeID, ProducerSessionId: c.config.ProducerSessionID, EventApiMajor: c.config.EventAPIMajor, SemanticProfileRevision: c.config.SemanticProfileRevision, EventKinds: kinds, Profile: c.config.Profile, RelayNodeId: c.config.RelayNodeID}
 	if err := stream.Send(&eventsv1.EventIngressMessage{Message: &eventsv1.EventIngressMessage_Open{Open: open}}); err != nil {
+		if errors.Is(err, io.EOF) {
+			if _, verified := stream.(authenticatedRejectionStream); verified {
+				// No receive owner exists yet. Cancel before draining buffered
+				// controls so shutdown never requires another remote response.
+				cancelRPC()
+				terminalReceiveErr = receiveTerminalStatus(stream)
+				preserveReceiveRejection = true
+			}
+		}
 		return fmt.Errorf("serve event forwarding: send open: %w", err)
 	}
 	accepted, err := stream.Recv()
@@ -417,9 +449,13 @@ func (c *Client) serve(ctx context.Context, stream Stream, cancelStream context.
 	}
 
 	serveCtx, cancelServe := context.WithCancel(ctx)
-	defer cancelServe()
+	cancelControls = cancelServe
 	controls := make(chan controlResult, 1)
-	go receiveControls(serveCtx, stream, controls, c.controlReceived, c.controlReceiverExited)
+	receiverDone = make(chan struct{})
+	go func() {
+		defer close(receiverDone)
+		terminalReceiveErr = receiveControls(serveCtx, stream, controls, c.controlReceived, c.controlReceiverExited)
+	}()
 	// The initial retrieval observes everything committed before Serve starts;
 	// discard the coalesced historical wake so an empty suffix does not cause a
 	// redundant fetch. A concurrent enqueue is still visible in that retrieval.
@@ -577,6 +613,7 @@ serveLoop:
 					c.pacer.Admit()
 				}
 				if err := stream.Send(&eventsv1.EventIngressMessage{Message: &eventsv1.EventIngressMessage_Batch{Batch: next}}); err != nil {
+					preserveReceiveRejection = errors.Is(err, io.EOF)
 					return fmt.Errorf("serve event forwarding: send batch %d: %w", sequence, err)
 				}
 				highestSent = sequence
@@ -769,7 +806,7 @@ type controlResult struct {
 	err     error
 }
 
-func receiveControls(ctx context.Context, stream Stream, output chan<- controlResult, received, exited func()) {
+func receiveControls(ctx context.Context, stream Stream, output chan<- controlResult, received, exited func()) error {
 	if exited != nil {
 		defer exited()
 	}
@@ -781,10 +818,29 @@ func receiveControls(ctx context.Context, stream Stream, output chan<- controlRe
 				received()
 			}
 		case <-ctx.Done():
-			return
+			if err != nil {
+				return err
+			}
+			if _, verified := stream.(authenticatedRejectionStream); verified {
+				// Cancellation may meet a buffered nonterminal control while
+				// the final status is still unread. This remains the sole Recv
+				// owner; the canceled RPC bounds draining its buffered controls.
+				return receiveTerminalStatus(stream)
+			}
+			return ctx.Err()
 		}
 		if err != nil {
-			return
+			return err
+		}
+	}
+}
+
+// receiveTerminalStatus is called only by the sole receive owner after RPC
+// cancellation. Buffered controls cannot hide the actual observed final status.
+func receiveTerminalStatus(stream Stream) error {
+	for {
+		if _, err := stream.Recv(); err != nil {
+			return err
 		}
 	}
 }

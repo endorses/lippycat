@@ -75,7 +75,16 @@ Ordinary sender parking and bounded expiry observe both local child and shared
 access broadcasts. Independent loss reporting never advances ordinary cumulative
 custody or retires an unsent payload prefix.
 
-## Enable and remaining integration
+A route also owns a joined blocked-retention worker, independent of connection
+availability or successful Open. It commits exact pending loss before deleting
+expired payload and refuses deletion when the loss ledger is full or publication
+fails. Concurrent sender maintenance uses the same parent/child serialization.
+Cleanup-only failures remain retryable; mixed or storage failures stop route
+admission, retain a terminal error and cancel its sender. Later assigned events
+retain omission coverage and signal terminal sink failure. Flush, close and
+retirement report the fault. The worker joins before child storage closes.
+
+## Local intent and authenticated connections
 
 Each block obtains a fresh generation. Known failed publication closes the current
 owner's gate, and a failed reblock cannot be cleared by an older callback. Enable
@@ -85,8 +94,42 @@ legacy child blocks are cleared while the parent remains blocked; the parent CAS
 commits last. Any failure leaves the parent closed. An unbound legacy owner cannot
 authorize enable.
 
-The router APIs do not authenticate. CLI intent, verified rejection classification,
-connection-generation hooks, earlier producer assignment gates and administrative
-purge remain open work. The implementation exposes no destination-access flag and
-does not turn an arbitrary RPC status into revocation authority. Event wire bytes,
-receipt inputs and child schema meanings are unchanged.
+Process and tap expose `--event-destination-access enabled|blocked`, role
+`events.destination_access` configuration and the exact
+`LIPPYCAT_PROCESSOR_EVENTS_DESTINATION_ACCESS` or
+`LIPPYCAT_TAP_EVENTS_DESTINATION_ACCESS` environment variable. Explicit controls
+require bound event forwarding to a configured upstream and a persistent spool
+root; invalid or ineffective settings fail before debug listeners or stores open.
+Flag, environment and file presence are retained separately from the enabled
+default. Omission never requests enable.
+
+An explicit block is committed before child recovery starts senders. An explicit
+enable request captures only the exact blocked state present at construction.
+Each route also observes access before its authentication attempt. The forwarding
+client verifies the actual stream's TLS chain, pinned leaf SPKI and logical
+receiver, then validates accepted Open before invoking the enable callback. The
+callback fences the live connection generation and commits the joint child/parent
+CAS under router serialization. A newer block cannot be cleared by delayed Open
+or reconnect. Later rejection requires another explicit request on restart.
+Recovery publishes the complete child-route set under that same serialization,
+including when a manager is already connected.
+
+Only `Unauthenticated` or `PermissionDenied` returned by Send/Recv on that verified
+stream carries authenticated rejection proof. Header failures, untrusted or
+mismatched peers, arbitrary statuses, local callbacks and independent loss RPCs
+cannot borrow it. The router verifies the connection is still current, cancels
+its streams to release already admitted sends, persists a bounded block reason,
+then requests reconnect. Generation replacement stays fenced during that attempt;
+storage failure leaves the process-local block latch closed. No arbitrary error
+text is stored as the reason.
+
+Send EOF itself supplies no authorization evidence. On EOF, cancellation and the
+sole receive owner preserve any actual verified terminal rejection, including
+trailers after buffered controls. That reader joins before Serve returns; the
+initial bound Open EOF path cancels before its sole status drain. Unbound Open
+EOF does not gain a proof drain. This preserves observed terminal status without
+granting local callbacks or separate RPCs the stream's authority.
+
+The low-level enable API remains a caller contract. Hunter/raw command wiring,
+earlier producer assignment gates and administrative purge remain open work.
+Event wire bytes, receipt inputs and child schema meanings are unchanged.

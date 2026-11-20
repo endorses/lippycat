@@ -1122,3 +1122,71 @@ tap commands; qualification uses the committed event schema through the overlay.
 | Read-only preflight | [internal/pkg/hunter/eventspool/preflight.go](../../internal/pkg/hunter/eventspool/preflight.go) | `4372e3fcdc751aaf837dc8f9bfb6c68768132643` |
 | Shared production/custody callbacks | [internal/pkg/hunter/eventforwarding/client.go](../../internal/pkg/hunter/eventforwarding/client.go) | `30b0d53f8ebcc91a60d7bd80ea529f392b97363a` |
 | Assigned-event gate | [internal/pkg/hunter/eventforwarding/sink.go](../../internal/pkg/hunter/eventforwarding/sink.go) | `c097fa0b6c1d86a60ec85bd7bda93363c21ba765` |
+
+
+<a id="hc-26-upstream-intent"></a>
+
+### HC-26 follow-up: upstream event intent and authenticated decisions
+
+HC-26 remains **partial**. Process/tap upstream event controls now retain explicit
+flag/environment/file presence independently of the enabled default. Explicit
+controls require a bound event upstream and persistent root. A block is committed
+before children start; an explicit enable request belongs only to the exact
+startup block and succeeds only after the current generation verifies the actual
+stream's TLS chain, pinned leaf SPKI, logical receiver and accepted Open. Complete
+recovered-route publication is serialized before callbacks, including with an
+already connected manager. New blocks cannot renew an earlier enable request.
+
+Only verified same-stream Send/Recv `Unauthenticated` or `PermissionDenied` errors
+carry rejection proof. Pre-header failures, untrusted/mismatched binding, arbitrary
+statuses, callbacks and independent RPCs cannot borrow it. Current-generation
+rejection cancels the generation, persists a bounded block reason and requests
+reconnect after that attempt. Send EOF is not proof: the sole canceled receive
+owner preserves an actual observed terminal rejection behind buffered controls
+and joins before return. The initial bound Open EOF drain also starts only after
+cancellation; unbound Open EOF does not acquire an extra proof read.
+
+Joined blocked-retention workers continue without connection or accepted Open.
+Exact loss commits precede payload deletion. Full loss ledgers and failed or
+uncertain publication preserve retained payload. Cleanup-only errors retry;
+compound/storage errors retain a terminal route fault, stop admission, account
+later assigned omissions and surface through flush, close and retirement.
+
+| Evidence | Executed result |
+| --- | --- |
+| Real TLS omission/explicit enable, fresh operator block, stale Open, pre-header versus verified rejection, later rejection and two-child connected recovery | Full upstream race suite, three repetitions: passed (32.861s). |
+| Real TLS accepted-Open stall with configured expiry and no new production | Same full suite passed; isolated retention race, three repetitions: passed (4.107s). Exact loss, zero ordinary offer, joined shutdown and reopen recovery asserted. |
+| Manual-clock offline expiry, full loss ledger, journal failure, cleanup retry, mixed errors and terminal route accounting | Focused runtime/retention races, three repetitions: passed (8.284s). |
+| Verified stream proof and Send EOF with buffered controls, single receive ownership, local/independent error isolation | Full forwarding race suite, three repetitions: passed (5.801s); focused proof/EOF races passed (1.845s). Peer-state unit fixtures supplement the actual gRPC/TLS integration cases. |
+| Command/config/default presence and constructor refusal before stores | Affected command, cmdutil and intent race suites passed. Ordinary and LI help contracts include the new flag. |
+
+Independent review found and resolved incomplete recovered-route publication,
+background-fault loss accounting, mixed cleanup classification and buffered
+terminal-status preservation. No new event wire fields, receipt inputs,
+dependencies or performance gates are introduced. Hunter/raw command and
+connection integration, earlier producer assignment admission and administrative
+purge remain open; the broad phase-8 tasks are not checked off by these tests.
+CUDA and privileged live capture remain **not-run**.
+
+| Artifact | Path | Git blob |
+| --- | --- | --- |
+| Operator intent | [internal/pkg/destinationaccess/intent.go](../../internal/pkg/destinationaccess/intent.go) | `7d13f5b9191033fa0920a37e6be410aca3c01680` |
+| Typed presence resolution | [internal/pkg/cmdutil/destination_access.go](../../internal/pkg/cmdutil/destination_access.go) | `f0e48f9d97ff12aa4f3edc2eda1d221412bef399` |
+| Processor construction | [internal/pkg/processor/processor.go](../../internal/pkg/processor/processor.go) | `0af3509f2571f166c829ad16b6081267adb501ef` |
+| Shared runtime and maintenance | [internal/pkg/processor/upstream/event_router.go](../../internal/pkg/processor/upstream/event_router.go) | `e2892ca27d51cfaf4cd3af5adce95ff16f16c4c0` |
+| Verified rejection provenance | [internal/pkg/hunter/eventforwarding/authenticated_rejection.go](../../internal/pkg/hunter/eventforwarding/authenticated_rejection.go) | `379addf67b69ab4add7b9e0e72914df6d45fd652` |
+| Stream cancellation and EOF handling | [internal/pkg/hunter/eventforwarding/client.go](../../internal/pkg/hunter/eventforwarding/client.go) | `02f993d24de4fd430852a7c1e27b575d87a39db1` |
+| Actual TLS lifecycle regressions | [internal/pkg/processor/upstream/destination_intent_integration_test.go](../../internal/pkg/processor/upstream/destination_intent_integration_test.go) | `5344a3190f0798a43fccee286cb966f16c81d543` |
+| Storage-fault and retention regressions | [internal/pkg/processor/upstream/destination_retention_test.go](../../internal/pkg/processor/upstream/destination_retention_test.go) | `b72f717ae9746b9467d213e603f85412abde5ed3` |
+
+
+Final `make test` passes all-tag integration and the dedicated LI suites.
+`make build-matrix verify-no-li` passes supported non-CUDA builds, compilation,
+vet and LI exclusion. Final affected `all,li` races pass all hunter packages,
+processor (156.530s), upstream (11.555s), hunt/process/tap commands, cmdutil and
+destinationaccess. Qualification uses the committed event schema through the
+two-file overlay; source-inspection tests run without `-trimpath`. Existing API
+drafts remain untouched. Manual checks pass 47 tests, both translations cover all
+6,555 current messages, and all three editions build with affected prose verified.
+Generated manual output is cleaned. These checks do not complete the remaining
+hunter/raw, earlier-production or purge work.

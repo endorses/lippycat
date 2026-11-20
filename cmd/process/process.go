@@ -69,6 +69,9 @@ Examples:
 		if _, err := cmdutil.ResolveSecurityTransport(viper.GetViper(), filterStoreFlags, "processor", true); err != nil {
 			return err
 		}
+		if err := validateEventAccessIntent(cmd); err != nil {
+			return err
+		}
 		if err := debugserver.StartPprofFromConfig(
 			cmdutil.GetStringConfig("processor.debug_listen", debugListen),
 			cmdutil.GetBoolConfig("processor.debug_allow_non_loopback", debugAllowNonLoopback),
@@ -193,6 +196,7 @@ func init() {
 	ProcessCmd.Flags().BoolVar(&eventFallbackToPackets, "event-fallback-to-packets", false, "Allow an event-mode upstream session to visibly fall back to packet forwarding when negotiation fails")
 	ProcessCmd.Flags().StringVar(&eventDeliveryProfile, "event-delivery-profile", "reliable", "Upstream event delivery profile: reliable or memory-only")
 	ProcessCmd.Flags().String("event-destination-id", "", "Logical immediate receiver for event custody")
+	ProcessCmd.Flags().String("event-destination-access", "enabled", "Upstream event destination access: enabled or blocked (explicit enable requires authenticated Open)")
 	ProcessCmd.Flags().String("event-trusted-cert", "", "PEM certificate pinning the event receiver public key")
 	ProcessCmd.Flags().String("event-ingress-destination-id", "", "Logical event custody identity served by this node")
 	ProcessCmd.Flags().StringVar(&eventSpoolDir, "event-spool-dir", "/var/tmp/lippycat-processor-event-spool", "Crash-recoverable upstream event spool directory")
@@ -283,6 +287,7 @@ func init() {
 	_ = viper.BindPFlag("processor.events.fallback_to_packets", ProcessCmd.Flags().Lookup("event-fallback-to-packets"))
 	_ = viper.BindPFlag("processor.events.delivery_profile", ProcessCmd.Flags().Lookup("event-delivery-profile"))
 	_ = viper.BindPFlag("processor.events.destination_id", ProcessCmd.Flags().Lookup("event-destination-id"))
+	_ = viper.BindPFlag("processor.events.destination_access", ProcessCmd.Flags().Lookup("event-destination-access"))
 	_ = viper.BindPFlag("processor.events.trusted_cert", ProcessCmd.Flags().Lookup("event-trusted-cert"))
 	_ = viper.BindPFlag("processor.events.ingress.destination_id", ProcessCmd.Flags().Lookup("event-ingress-destination-id"))
 	_ = viper.BindPFlag("processor.events.spool.dir", ProcessCmd.Flags().Lookup("event-spool-dir"))
@@ -756,6 +761,10 @@ func normalizeEventProfile(profile string) string {
 
 func applyProcessEventTransportConfig(config *processor.Config) error {
 	var err error
+	config.UpstreamEventDestinationAccess, err = cmdutil.ResolveEventDestinationAccess(viper.GetViper(), eventTransportFlags, "processor")
+	if err != nil {
+		return err
+	}
 	config.UpstreamEventDestination, err = cmdutil.ResolveEventDestination(viper.GetViper(), eventTransportFlags, "processor")
 	if err != nil {
 		return err

@@ -1880,3 +1880,88 @@ drained rotation to v10. Independent review found no concrete remaining issue.
 exclusion. Every manual edition passes checks/build with 6,635 current messages
 translated; the existing gettext/mdBook version warning is nonfatal. No live
 NIC/CUDA or full protocol/output/restart matrix qualification is claimed.
+
+
+<a id="hc-20-active-uids"></a>
+
+### HC-10/HC-20 follow-up: active connection and parser UID ownership
+
+These findings remain **partial**. Active connection summaries and native TCP
+generations now retain their established UID independently of reuse-cache
+capacity or TTL. Connection ownership uses a fixed-size canonical scope, normalized
+tuple and clock domain. Explicit mirror summaries retain their physical keys
+while sharing a reference-counted identity group. The index never exceeds the
+configured connection capacity; expiry, eviction, selected-domain close and full
+close release every reference. A lookup is a nonmutating snapshot, not a lease;
+the runtime serializes lookup/use with observation and retirement. Legacy tracker
+callers retain their existing behavior.
+
+Native parser identity is copied at admission and retained in the existing bounded
+generation/context. Completion explicitly uses that snapshot after the active map
+entry is removed. Both stream directions, close-delimited HTTP and SSH EOF keep
+the original identity. Exact identity string lengths are charged to native and
+context reservations, descriptors are included in existing size accounting, and
+identity text is released after completion callbacks before workspace uncharge.
+No unbounded identity history, new cap or pinned cache entry is added.
+
+Ingress prefers connection ownership, then applicable native ownership, then the
+scoped reuse cache. Native lookup preserves the actual parser's raw source
+namespace even when the public node falls back to a logical capture source.
+Metadata-only compatibility supports normalized IPv4-mapped spellings as tuple
+labels without granting framing, selection or inventory evidence. Byte-backed
+TCP still requires exact directed endpoints and the existing native generation
+classifier; snapshots do not create, refresh, retire or deliver streams.
+
+A new bare SYN follows the existing retransmission/late-handshake/replacement
+classifier. Old protocol completion still emits its saved identity, while a
+superseded native owner cannot label or query current connection service/proof
+state. Scoped service/proof APIs also compare UID and Community ID with the
+current physical summary. This matters when a successor can reuse the same cache
+UID; UID equality alone is insufficient to establish native generation ownership.
+Ordinary EOF completion and matching SYN retransmissions keep valid own-summary
+service updates.
+
+After the last summary/parser owner retires, the configured cache TTL/LRU again
+governs reuse. An unexpired cache entry may intentionally supply the same UID to
+a later generation. Selected clock domains, physical timestamps, independent
+connection/parser timeouts, legacy EOF cache retention and explicit domain/reset
+retirement remain unchanged. No new producer/public delivery identity, event
+schema or wire format is introduced. Analysis revision `network-observations-v11`
+requires pending v10 records to drain under their original profile before rotation.
+
+Implementation: [identity.go](../../internal/pkg/conntrack/identity.go),
+[tracker.go](../../internal/pkg/conntrack/tracker.go),
+[runtime.go](../../internal/pkg/eventanalysis/runtime.go),
+[tcp_reassembly.go](../../internal/pkg/eventanalysis/tcp_reassembly.go),
+[ssh_reassembly.go](../../internal/pkg/eventanalysis/ssh_reassembly.go), and
+[tcpassembly.go](../../internal/pkg/reassembly/tcpassembly.go).
+Regressions: [identity_test.go](../../internal/pkg/conntrack/identity_test.go),
+[connection_identity_test.go](../../internal/pkg/eventanalysis/connection_identity_test.go),
+[parser_identity_test.go](../../internal/pkg/eventanalysis/parser_identity_test.go),
+and [generation_snapshot_test.go](../../internal/pkg/reassembly/generation_snapshot_test.go).
+
+The earlier cache/active-owner alignment gap is closed for this event runtime.
+Broad all-owner source propagation, detector/SIP/media identity and every
+protocol/output/restart combination remain open. No throughput, latency, CPU/RSS
+or soak acceptance target is introduced.
+
+Qualification: baseline overlays reproduce direct UID drift under cache pressure
+and expiry, mirror drift, close-delimited HTTP/SSH EOF drift, normalized metadata
+alias lookup misses, and actual IPv6-mapped endpoint lookup misses. A separate
+pre-guard baseline reproduces HTTP service relabeling of a same-cache-UID SYN
+successor; ordinary EOF and matching retransmission controls remain valid.
+Focused connection/generation races pass three repetitions; final parser races
+also pass three repetitions. Full final event-analysis races pass ordinary
+(10.526s) and LI (10.015s). Scoped stale-completion and concurrent bounded-index
+races pass the full conntrack suite.
+
+Final affected LI races pass conntrack (1.158s), native reassembly (1.587s),
+capture (26.571s), flowid, eventconfig, hunter (40.262s) and processor (158.440s).
+Hunter recovery covers v10 pending-policy/data preservation/refusal and drained
+v11 rotation. `make test` passes all-tag tests, integration (124.235s) and
+dedicated LI suites. `make build-matrix verify-no-li` passes supported non-CUDA
+builds, vet and LI exclusion. Every manual edition passes checks/build with
+6,636 current messages translated; the existing gettext/mdBook warning is
+nonfatal. Independent final review found no remaining concrete source finding.
+No live NIC/CUDA or complete protocol/output/restart matrix qualification is
+claimed.

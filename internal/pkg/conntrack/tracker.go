@@ -2,6 +2,7 @@
 package conntrack
 
 import (
+	"bytes"
 	"fmt"
 	"hash/maphash"
 	"sort"
@@ -27,6 +28,10 @@ type Config struct {
 // Observation is the accounting information available for one IP packet.
 type Observation struct {
 	ClockDomain clockdomain.Domain
+	// IdentityScopeKnown opts into canonical identity ownership. A known zero
+	// scope remains separate from legacy observations and other supplied scopes.
+	IdentityScope      flowid.Scope
+	IdentityScopeKnown bool
 	// TimestampKnown distinguishes explicitly supplied Go-zero from legacy missing time.
 	TimestampKnown        bool
 	Envelope              events.Envelope
@@ -50,21 +55,24 @@ type TCPFlags struct {
 	SequenceValid            bool
 }
 
-// Stats is a lock-free snapshot apart from the current depth calculation.
+// Stats snapshots counters and current canonical identity ownership.
 type Stats struct {
 	Depth, Capacity                  int
+	IdentityGroups                   int
 	Observations, Expired, Evictions uint64
 }
 
 type trackerKey struct {
-	ClockDomain    clockdomain.Domain
-	AnalysisScope  string
-	Flow           flowid.Key
-	NodeID         string
-	CaptureSource  string
-	InterfaceName  string
-	InterfaceIndex uint32
-	InputFile      string
+	ClockDomain        clockdomain.Domain
+	IdentityScope      flowid.Scope
+	IdentityScopeKnown bool
+	AnalysisScope      string
+	Flow               flowid.Key
+	NodeID             string
+	CaptureSource      string
+	InterfaceName      string
+	InterfaceIndex     uint32
+	InputFile          string
 }
 type direction uint8
 
@@ -74,6 +82,7 @@ const (
 )
 
 type flow struct {
+	identityBound                      bool
 	inventory                          *inventoryProof
 	key                                trackerKey
 	touch                              uint64
@@ -95,6 +104,11 @@ type shard struct {
 	flows map[trackerKey]*flow
 }
 type Tracker struct {
+	// New physical rows serialize their admission/eviction, while existing
+	// rows retain independent shard updates. Identity locks never acquire shards.
+	admissionMu                      sync.Mutex
+	identityMu                       sync.Mutex
+	identities                       map[identityKey]*identityGroup
 	cfg                              Config
 	seed                             maphash.Seed
 	touches                          atomic.Uint64
@@ -113,7 +127,7 @@ func New(cfg Config) (*Tracker, error) {
 	if cfg.Shards <= 0 {
 		cfg.Shards = defaultShards
 	}
-	t := &Tracker{cfg: cfg, seed: maphash.MakeSeed(), shards: make([]shard, cfg.Shards)}
+	t := &Tracker{cfg: cfg, seed: maphash.MakeSeed(), shards: make([]shard, cfg.Shards), identities: make(map[identityKey]*identityGroup)}
 	for i := range t.shards {
 		t.shards[i].flows = make(map[trackerKey]*flow)
 	}
@@ -140,6 +154,12 @@ func (t *Tracker) observe(o Observation, inventory bool) ([]events.ConnEvent, *e
 	if err != nil {
 		return nil, nil, err
 	}
+	if !o.IdentityScopeKnown && o.IdentityScope != (flowid.Scope{}) {
+		return nil, nil, fmt.Errorf("connection identity scope is unavailable")
+	}
+	if o.IdentityScopeKnown && (o.Envelope.UID == "" || o.Envelope.CommunityID == "") {
+		return nil, nil, fmt.Errorf("canonical connection identity requires UID and Community ID")
+	}
 	now := o.Envelope.Timestamp
 	if now.IsZero() && !o.TimestampKnown {
 		now = time.Now()
@@ -148,13 +168,25 @@ func (t *Tracker) observe(o Observation, inventory bool) ([]events.ConnEvent, *e
 	t.observations.Add(1)
 	tk := trackerKeyForEnvelope(key, o.Envelope, o.AnalysisScope)
 	tk.ClockDomain = o.ClockDomain
+	tk.IdentityScope, tk.IdentityScopeKnown = o.IdentityScope, o.IdentityScopeKnown
 	s := t.shardFor(tk)
 	s.Lock()
+	if s.flows[tk] == nil {
+		s.Unlock()
+		t.admissionMu.Lock()
+		defer t.admissionMu.Unlock()
+		s.Lock()
+	}
 	f := s.flows[tk]
+	created := f == nil
 	if f == nil {
 		f = newFlow(tk, o, now)
 		s.flows[tk] = f
 		t.depth.Add(1)
+		// Existing mirror groups attach before eviction, preserving their
+		// identity while one physical row replaces another at capacity. New
+		// groups defer attachment when the group cap is already full.
+		t.bindIdentityLocked(f)
 	} else {
 		f.update(o, now)
 	}
@@ -169,14 +201,22 @@ func (t *Tracker) observe(o Observation, inventory bool) ([]events.ConnEvent, *e
 		proof = f.inventoryObservation()
 	}
 	s.Unlock()
-	if int(t.depth.Load()) <= t.cfg.MaxFlows {
+	if !created {
 		return nil, proof, nil
 	}
-	if ev, ok := t.evictOldest(); ok {
-		t.evictions.Add(1)
-		return []events.ConnEvent{ev}, proof, nil
+	var evicted []events.ConnEvent
+	if int(t.depth.Load()) > t.cfg.MaxFlows {
+		if ev, ok := t.evictOldest(); ok {
+			t.evictions.Add(1)
+			evicted = append(evicted, ev)
+		}
 	}
-	return nil, proof, nil
+	s.Lock()
+	if s.flows[tk] == f {
+		t.bindIdentityLocked(f)
+	}
+	s.Unlock()
+	return evicted, proof, nil
 }
 
 // SetService records a protocol service discovered after packet accounting,
@@ -188,6 +228,16 @@ func (t *Tracker) SetService(env events.Envelope, service string, scope ...strin
 
 // SetServiceDomain updates service within one clock domain.
 func (t *Tracker) SetServiceDomain(env events.Envelope, service string, domain clockdomain.Domain, scope ...string) error {
+	return t.setServiceDomain(env, service, domain, flowid.Scope{}, false, scope...)
+}
+
+// SetServiceDomainScoped labels only the opted-in physical summary with the
+// supplied identity. A retired parser completion cannot label its successor.
+func (t *Tracker) SetServiceDomainScoped(env events.Envelope, service string, domain clockdomain.Domain, identityScope flowid.Scope, scope ...string) error {
+	return t.setServiceDomain(env, service, domain, identityScope, true, scope...)
+}
+
+func (t *Tracker) setServiceDomain(env events.Envelope, service string, domain clockdomain.Domain, identityScope flowid.Scope, known bool, scope ...string) error {
 	if !domain.Valid() {
 		return fmt.Errorf("invalid clock domain")
 	}
@@ -200,9 +250,10 @@ func (t *Tracker) SetServiceDomain(env events.Envelope, service string, domain c
 	}
 	tk := trackerKeyForEnvelope(key, env, scope...)
 	tk.ClockDomain = domain
+	tk.IdentityScope, tk.IdentityScopeKnown = identityScope, known
 	s := t.shardFor(tk)
 	s.Lock()
-	if f := s.flows[tk]; f != nil {
+	if f := s.flows[tk]; f != nil && (!known || sameIdentity(env, f.env)) {
 		f.service = service
 	}
 	s.Unlock()
@@ -349,6 +400,7 @@ func (t *Tracker) ExpireDomain(now time.Time, domain clockdomain.Domain) []event
 			}
 			if !f.last.Add(timeout).After(now) {
 				out = append(out, f.event())
+				t.releaseIdentityLocked(f)
 				delete(s.flows, k)
 				t.depth.Add(-1)
 				t.expired.Add(1)
@@ -380,6 +432,7 @@ func (t *Tracker) closeMatching(domain *clockdomain.Domain) []events.ConnEvent {
 				continue
 			}
 			out = append(out, f.event())
+			t.releaseIdentityLocked(f)
 			delete(s.flows, k)
 			t.depth.Add(-1)
 		}
@@ -401,7 +454,16 @@ func sortConnEvents(out []events.ConnEvent) {
 		if a.Flow != b.Flow {
 			return flowTupleLess(a.Flow, b.Flow)
 		}
-		return sourceProvenanceLess(a.Provenance, b.Provenance)
+		if sourceProvenanceLess(a.Provenance, b.Provenance) {
+			return true
+		}
+		if sourceProvenanceLess(b.Provenance, a.Provenance) {
+			return false
+		}
+		if a.UID != b.UID {
+			return a.UID < b.UID
+		}
+		return a.CommunityID < b.CommunityID
 	})
 }
 
@@ -439,6 +501,12 @@ func flowTupleLess(a, b events.FlowTuple) bool {
 func trackerKeyLess(a, b trackerKey) bool {
 	if a.ClockDomain != b.ClockDomain {
 		return a.ClockDomain < b.ClockDomain
+	}
+	if a.IdentityScopeKnown != b.IdentityScopeKnown {
+		return !a.IdentityScopeKnown
+	}
+	if a.IdentityScope != b.IdentityScope {
+		return bytes.Compare(a.IdentityScope[:], b.IdentityScope[:]) < 0
 	}
 	if a.AnalysisScope != b.AnalysisScope {
 		return a.AnalysisScope < b.AnalysisScope
@@ -528,6 +596,12 @@ func (t *Tracker) shardFor(k trackerKey) *shard {
 	var h maphash.Hash
 	h.SetSeed(t.seed)
 	h.WriteByte(byte(k.ClockDomain))
+	if k.IdentityScopeKnown {
+		h.WriteByte(1)
+		h.Write(k.IdentityScope[:])
+	} else {
+		h.WriteByte(0)
+	}
 	h.WriteString(k.NodeID)
 	h.WriteString(k.AnalysisScope)
 	h.WriteByte(k.Flow.Protocol)
@@ -588,7 +662,10 @@ func (t *Tracker) evictOldest() (events.ConnEvent, bool) {
 	}
 	candidate.shard.Lock()
 	f, ok := candidate.shard.flows[candidate.key]
+	var event events.ConnEvent
 	if ok {
+		event = f.event()
+		t.releaseIdentityLocked(f)
 		delete(candidate.shard.flows, candidate.key)
 		t.depth.Add(-1)
 	}
@@ -596,9 +673,12 @@ func (t *Tracker) evictOldest() (events.ConnEvent, bool) {
 	if !ok {
 		return t.evictOldest()
 	}
-	return f.event(), true
+	return event, true
 }
 
 func (t *Tracker) Stats() Stats {
-	return Stats{Depth: int(t.depth.Load()), Capacity: t.cfg.MaxFlows, Observations: t.observations.Load(), Expired: t.expired.Load(), Evictions: t.evictions.Load()}
+	t.identityMu.Lock()
+	groups := len(t.identities)
+	t.identityMu.Unlock()
+	return Stats{Depth: int(t.depth.Load()), Capacity: t.cfg.MaxFlows, IdentityGroups: groups, Observations: t.observations.Load(), Expired: t.expired.Load(), Evictions: t.evictions.Load()}
 }

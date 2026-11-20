@@ -208,6 +208,16 @@ func (t *Tracker) SetAnalyzedService(env events.Envelope, scope, service string,
 
 // SetAnalyzedServiceDomain records parser evidence only in its owning domain.
 func (t *Tracker) SetAnalyzedServiceDomain(env events.Envelope, scope, service string, eligible bool, domain clockdomain.Domain) error {
+	return t.setAnalyzedServiceDomain(env, scope, service, eligible, domain, flowid.Scope{}, false)
+}
+
+// SetAnalyzedServiceDomainScoped updates only an opted-in physical summary with
+// the supplied UID and Community ID; retired completions are harmless no-ops.
+func (t *Tracker) SetAnalyzedServiceDomainScoped(env events.Envelope, scope, service string, eligible bool, domain clockdomain.Domain, identityScope flowid.Scope) error {
+	return t.setAnalyzedServiceDomain(env, scope, service, eligible, domain, identityScope, true)
+}
+
+func (t *Tracker) setAnalyzedServiceDomain(env events.Envelope, scope, service string, eligible bool, domain clockdomain.Domain, identityScope flowid.Scope, known bool) error {
 	if !domain.Valid() {
 		return fmt.Errorf("invalid clock domain")
 	}
@@ -217,11 +227,12 @@ func (t *Tracker) SetAnalyzedServiceDomain(env events.Envelope, scope, service s
 	}
 	tk := trackerKeyForEnvelope(key, env, scope)
 	tk.ClockDomain = domain
+	tk.IdentityScope, tk.IdentityScopeKnown = identityScope, known
 	s := t.shardFor(tk)
 	s.Lock()
 	defer s.Unlock()
 	f := s.flows[tk]
-	if f == nil {
+	if f == nil || known && !sameIdentity(env, f.env) {
 		return nil
 	}
 	f.service = service
@@ -244,6 +255,16 @@ func (t *Tracker) InventoryObservation(env events.Envelope, scope string) (*even
 
 // InventoryObservationDomain snapshots proof only in its owning domain.
 func (t *Tracker) InventoryObservationDomain(env events.Envelope, scope string, domain clockdomain.Domain) (*events.ConnEvent, error) {
+	return t.inventoryObservationDomain(env, scope, domain, flowid.Scope{}, false)
+}
+
+// InventoryObservationDomainScoped snapshots only an opted-in physical summary
+// with the supplied UID and Community ID. A retired identity yields no proof.
+func (t *Tracker) InventoryObservationDomainScoped(env events.Envelope, scope string, domain clockdomain.Domain, identityScope flowid.Scope) (*events.ConnEvent, error) {
+	return t.inventoryObservationDomain(env, scope, domain, identityScope, true)
+}
+
+func (t *Tracker) inventoryObservationDomain(env events.Envelope, scope string, domain clockdomain.Domain, identityScope flowid.Scope, known bool) (*events.ConnEvent, error) {
 	if !domain.Valid() {
 		return nil, fmt.Errorf("invalid clock domain")
 	}
@@ -253,10 +274,11 @@ func (t *Tracker) InventoryObservationDomain(env events.Envelope, scope string, 
 	}
 	tk := trackerKeyForEnvelope(key, env, scope)
 	tk.ClockDomain = domain
+	tk.IdentityScope, tk.IdentityScopeKnown = identityScope, known
 	s := t.shardFor(tk)
 	s.Lock()
 	defer s.Unlock()
-	if f := s.flows[tk]; f != nil {
+	if f := s.flows[tk]; f != nil && (!known || sameIdentity(env, f.env)) {
 		return f.inventoryObservation(), nil
 	}
 	return nil, nil

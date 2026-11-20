@@ -503,7 +503,9 @@ Event flow UIDs are scoped by producer, supplied producer session, capture epoch
 
 Ordinary transported packets supply an observation domain only when its known flag is set. Event analysis imports that domain when the supplied immutable scope has none, including domain zero, while preserving the rest of the scope. A domain already present in supplied scope takes precedence. Unknown domains do not become known zero. Explicit same-domain mirror grouping applies to these packets as it does to native capture.
 
-The analysis revision `network-observations-v10` changes policy fingerprints for every event profile, including non-DNS profiles. Pending records from an earlier version or an unversioned profile are preserved and refused by the new profile; drain them under their original version and profile. Once drained, the spool can rotate to the new profile.
+Active connection summaries and native TCP generations keep their established UID when the reuse cache expires or evicts an entry. Explicit mirrors share that identity while retaining separate physical summaries. Completed messages keep their originating generation’s UID during EOF or replacement. Identity lookups leave observation clocks and connection deadlines unchanged. Once every summary and parser owner retires, configured cache retention again governs reuse; an unexpired cache entry can supply the same UID to a later observation. A replacement TCP generation cannot borrow identity from its retired parser, while an active summary or cache entry can still supply an existing UID.
+
+The analysis revision `network-observations-v11` changes policy fingerprints for every event profile, including non-DNS profiles. Pending records from an earlier version or an unversioned profile are preserved and refused by the new profile; drain them under their original version and profile. Once drained, the spool can rotate to the new profile.
 
 ### HTTP Hunter (`hunt http`) {#http-hunter-hunt-http}
 

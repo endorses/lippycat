@@ -240,6 +240,14 @@ func (a *TCPAssembler) CloseStream(netFlow, transportFlow gopacket.Flow, namespa
 	return a.asm.CloseStream(netFlow, transportFlow, namespace)
 }
 
+// MatchesCurrentGeneration snapshots native generation membership without
+// changing capture clocks, page ownership or stream lifetime.
+func (a *TCPAssembler) MatchesCurrentGeneration(netFlow gopacket.Flow, tcp *layers.TCP, ac reassembly.AssemblerContext) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.asm.MatchesCurrentGeneration(netFlow, tcp, ac)
+}
+
 // AssembleTCP implements the transitional packet-assembler contract used while
 // production composition roots migrate to pipeline.ReassemblyEngine.
 func (a *TCPAssembler) AssembleTCP(netFlow gopacket.Flow, tcp *layers.TCP, ts time.Time) error {

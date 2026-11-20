@@ -115,7 +115,7 @@ func (r *Runtime) ReassemblyRetentionStats() AnalysisRetentionStats {
 
 func contextRetentionBytes(c reassemblyContext) uint64 {
 	s := c.source
-	n := uint64(2*unsafe.Sizeof(c)+unsafe.Sizeof(any(nil))) + uint64(len(c.namespace)+len(c.protocolHint)+len(s.NodeID)+len(s.ProducerSessionID)+len(s.CaptureEpoch)+len(s.CaptureSource)+len(s.InterfaceName)+len(s.InputFile)+len(s.CaptureScope)+len(c.scope)+s.ObservationScope.RetainedTextBytes())
+	n := uint64(2*unsafe.Sizeof(c)+unsafe.Sizeof(any(nil))) + uint64(len(c.identity.UID)+len(c.identity.CommunityID)+len(c.namespace)+len(c.protocolHint)+len(s.NodeID)+len(s.ProducerSessionID)+len(s.CaptureEpoch)+len(s.CaptureSource)+len(s.InterfaceName)+len(s.InputFile)+len(s.CaptureScope)+len(c.scope)+s.ObservationScope.RetainedTextBytes())
 	n += uint64(len(s.ProcessorNodeIDs)) * uint64(unsafe.Sizeof(""))
 	for _, v := range s.ProcessorNodeIDs {
 		n += uint64(len(v))

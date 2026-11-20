@@ -705,7 +705,7 @@ func (r *Runtime) observeDecodedCaptured(source Source, raw *data.CapturedPacket
 		return time.Time{}, err
 	}
 	r.advanceObservation(ts, supplied, native)
-	env, err := r.envelope(source, flowMetadata, ts, scope, source.Partial || scope == events.CaptureScopeFiltered)
+	env, err := r.envelope(source, flowMetadata, ts, scope, source.Partial || scope == events.CaptureScopeFiltered, packet)
 	if err != nil {
 		return time.Time{}, err
 	}
@@ -740,6 +740,11 @@ func (r *Runtime) observeDecodedCaptured(source Source, raw *data.CapturedPacket
 	// Empty scope means source normalization failed, not a default namespace.
 	// Preserve stateless metadata while refusing correlation and inventory state.
 	if connObservation.AnalysisScope != "" {
+		identityScope, err := r.observationIdentityScope(source, env)
+		if err != nil {
+			return time.Time{}, fmt.Errorf("connection identity scope: %w", err)
+		}
+		connObservation.IdentityScope, connObservation.IdentityScopeKnown = identityScope, true
 		connObservation.InventoryEligible = eligible
 		connObservation.UDP = udpEvidence
 		connEvents, inventoryProof, err := r.connections.ObserveWithInventory(connObservation)
@@ -777,7 +782,7 @@ func (r *Runtime) observeDecodedCaptured(source Source, raw *data.CapturedPacket
 		}
 		metadata.Tls, metadata.Http, metadata.Email, metadata.Dns = nil, nil, nil, nil
 		r.emitMetadata(env, metadata, r.associationScope(source, env))
-		r.observeTCP(source, packet, ts, scope, source.Partial || scope == events.CaptureScopeFiltered, protocolHint, !physicalKnown)
+		r.observeTCP(source, packet, ts, scope, source.Partial || scope == events.CaptureScopeFiltered, protocolHint, !physicalKnown, flowid.Identity{UID: env.UID, CommunityID: env.CommunityID})
 	} else {
 		// Keep compatibility with metadata-only captured packets.
 		metadata := inputMetadata
@@ -981,22 +986,68 @@ func (r *Runtime) expireAfterBatch(newest time.Time) {
 	}
 }
 
-func (r *Runtime) envelope(source Source, meta *data.PacketMetadata, ts time.Time, scope events.CaptureScope, partial bool) (events.Envelope, error) {
+// baseEnvelope preserves physical event facts without consulting identity owners.
+func baseEnvelope(source Source, meta *data.PacketMetadata, ts time.Time, scope events.CaptureScope, partial bool) (events.Envelope, error) {
 	flow, err := FlowTuple(meta)
 	if err != nil {
+		return events.Envelope{}, err
+	}
+	if _, err := flowid.Normalize(flow); err != nil {
 		return events.Envelope{}, err
 	}
 	nodeID := source.NodeID
 	if nodeID == "" {
 		nodeID = source.CaptureSource
 	}
-	env := events.Envelope{Timestamp: ts, NodeID: nodeID, Flow: flow, CaptureScope: scope, Partial: partial, Provenance: events.SourceProvenance{ObservationScope: source.ObservationScope, CaptureSource: source.CaptureSource, InterfaceName: source.InterfaceName, InterfaceIndex: source.InterfaceIndex, InputFile: source.InputFile, ProcessorNodeIDs: append([]string(nil), source.ProcessorNodeIDs...)}}
+	return events.Envelope{Timestamp: ts, NodeID: nodeID, Flow: flow, CaptureScope: scope, Partial: partial, Provenance: events.SourceProvenance{ObservationScope: source.ObservationScope, CaptureSource: source.CaptureSource, InterfaceName: source.InterfaceName, InterfaceIndex: source.InterfaceIndex, InputFile: source.InputFile, ProcessorNodeIDs: append([]string(nil), source.ProcessorNodeIDs...)}}, nil
+}
+
+func identityScopeForNamespace(namespace string) flowid.Scope {
+	return flowid.Scope(sha256.Sum256([]byte("event-analysis-uid-scope-v1\x00" + namespace)))
+}
+
+func (r *Runtime) observationIdentityScope(source Source, env events.Envelope) (flowid.Scope, error) {
+	namespace, err := r.cachedSourceNamespace(effectiveAssociationSource(source, env))
+	if err != nil {
+		return flowid.Scope{}, err
+	}
+	return identityScopeForNamespace(namespace), nil
+}
+
+func (r *Runtime) envelope(source Source, meta *data.PacketMetadata, ts time.Time, scope events.CaptureScope, partial bool, packets ...gopacket.Packet) (events.Envelope, error) {
+	env, err := baseEnvelope(source, meta, ts, scope, partial)
+	if err != nil {
+		return events.Envelope{}, err
+	}
 	namespace, namespaceErr := r.cachedSourceNamespace(effectiveAssociationSource(source, env))
 	if namespaceErr != nil {
-		// Unrepresentable source facts may still produce stateless protocol
-		// observations. They cannot borrow a cached identity from another source.
-		env.CommunityID, err = flowid.CommunityID(flow, r.cfg.Flow.Seed)
+		// Unrepresentable source facts may still produce stateless observations,
+		// but cannot borrow identity from either cache or retained owners.
+		env.CommunityID, err = flowid.CommunityID(env.Flow, r.cfg.Flow.Seed)
 		return env, err
+	}
+	identityScope := identityScopeForNamespace(namespace)
+	identity, held, err := r.connections.LookupIdentity(env.Flow, r.domain, identityScope)
+	if err != nil {
+		return env, err
+	}
+	if !held {
+		var packet gopacket.Packet
+		if len(packets) > 0 {
+			packet = packets[0]
+		}
+		// The native parser retains its original Source projection. In
+		// particular, an absent analysis node stays absent in its namespace even
+		// when the public event node falls back to CaptureSource.
+		nativeNamespace, err := r.cachedSourceNamespace(source)
+		if err != nil {
+			return env, err
+		}
+		identity, held = r.nativeFlowIdentity(domainNamespace(r.domain, nativeNamespace), env.Flow, packet, ts)
+	}
+	if held {
+		env.UID, env.CommunityID = identity.UID, identity.CommunityID
+		return env, nil
 	}
 	retentionTime := ts
 	if r.watermarkKnown && r.watermark.After(retentionTime) {
@@ -1005,11 +1056,25 @@ func (r *Runtime) envelope(source Source, meta *data.PacketMetadata, ts time.Tim
 	if r.expiryWatermarkKnown && r.expiryWatermark.After(retentionTime) {
 		retentionTime = r.expiryWatermark
 	}
-	// Source equivalence follows native stream policy, but identity retention
-	// does not inherit the association owner's reset/EOF generations. EOF may
-	// flush summaries while intentionally retaining the configured identity TTL.
-	identityScope := sha256.Sum256([]byte("event-analysis-uid-scope-v1\x00" + namespace))
-	return r.identity.EnrichObservedDomainScoped(env, retentionTime, r.domain, flowid.Scope(identityScope))
+	return r.identity.EnrichObservedDomainScoped(env, retentionTime, r.domain, identityScope)
+}
+
+// envelopeWithIdentity uses the native generation's immutable identity even
+// after its map entry has retired. Completion never re-enters the reuse cache or
+// the native assembler while that assembler is delivering its callbacks.
+func (r *Runtime) envelopeWithIdentity(source Source, meta *data.PacketMetadata, ts time.Time, scope events.CaptureScope, partial bool, identity flowid.Identity) (events.Envelope, error) {
+	env, err := baseEnvelope(source, meta, ts, scope, partial)
+	if err != nil {
+		return events.Envelope{}, err
+	}
+	if _, err := r.observationIdentityScope(source, env); err != nil {
+		return env, fmt.Errorf("native identity scope: %w", err)
+	}
+	if identity.UID == "" || identity.CommunityID == "" {
+		return env, fmt.Errorf("native generation has no flow identity")
+	}
+	env.UID, env.CommunityID = identity.UID, identity.CommunityID
+	return env, nil
 }
 
 func (r *Runtime) emit(ev events.Event) {

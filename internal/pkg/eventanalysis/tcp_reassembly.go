@@ -3,6 +3,7 @@ package eventanalysis
 import (
 	"bytes"
 	"encoding/binary"
+	"net/netip"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -12,6 +13,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/clockdomain"
 	emailparser "github.com/endorses/lippycat/internal/pkg/email"
 	"github.com/endorses/lippycat/internal/pkg/events"
+	"github.com/endorses/lippycat/internal/pkg/flowid"
 	httpparser "github.com/endorses/lippycat/internal/pkg/http"
 	"github.com/endorses/lippycat/internal/pkg/observationscope"
 	"github.com/endorses/lippycat/internal/pkg/reassembly"
@@ -24,6 +26,7 @@ import (
 const maxReassembledApplicationBytes = MaxReassembledApplicationBytes
 
 type reassemblyContext struct {
+	identity             flowid.Identity
 	domain               clockdomain.Domain
 	captureInfo          gopacket.CaptureInfo
 	namespace            string
@@ -105,10 +108,12 @@ type applicationFactory struct{ runtime *Runtime }
 func (f *applicationFactory) New(netFlow, tcpFlow gopacket.Flow, tcp *layers.TCP, ac reassembly.AssemblerContext) reassembly.Stream {
 	ci := ac.GetCaptureInfo()
 	var flowKey reassemblyFlowKey
+	var identity flowid.Identity
 	if len(ci.AncillaryData) != 0 {
 		if ctx, ok := ci.AncillaryData[0].(reassemblyContext); ok {
 			netFlow, tcpFlow = ctx.netFlow, ctx.tcpFlow
 			flowKey = ctx.flowKey
+			identity = ctx.identity
 		}
 	}
 	// Runtime serializes assembler callbacks under its mutex. Reserve only
@@ -134,7 +139,7 @@ func (f *applicationFactory) New(netFlow, tcpFlow gopacket.Flow, tcp *layers.TCP
 			f.runtime.addOwnedCounter(&f.runtime.stats.ReassemblyRejected, 1)
 			return nil
 		}
-		reservation = f.runtime.framingWorkspace() + fixedConnectionBytes() + uint64(len(flowKey.namespace))
+		reservation = f.runtime.framingWorkspace() + fixedConnectionBytes() + uint64(len(flowKey.namespace)+len(identity.UID)+len(identity.CommunityID))
 		if !f.runtime.framingRetention().reserve(reservation, "workspace") {
 			f.runtime.refuseFramingContinuity()
 			f.runtime.addOwnedCounter(&f.runtime.stats.ReassemblyRejected, 1)
@@ -153,7 +158,7 @@ func (f *applicationFactory) New(netFlow, tcpFlow gopacket.Flow, tcp *layers.TCP
 		f.runtime.nextDNSGeneration++
 		dnsGeneration = f.runtime.nextDNSGeneration
 	}
-	stream := &applicationStream{domain: f.runtime.domain, dnsGeneration: dnsGeneration, retainedWorkspace: reservation, runtime: f.runtime, netFlow: netFlow, tcpFlow: tcpFlow, flowKey: flowKey, partial: tcp == nil || !tcp.SYN}
+	stream := &applicationStream{domain: f.runtime.domain, flowIdentity: identity, dnsGeneration: dnsGeneration, retainedWorkspace: reservation, runtime: f.runtime, netFlow: netFlow, tcpFlow: tcpFlow, flowKey: flowKey, partial: tcp == nil || !tcp.SYN}
 	if tcp != nil && tcp.SYN {
 		stream.smtpRoleKnown = true
 		stream.smtpFirstIsServer = tcp.ACK
@@ -164,6 +169,12 @@ func (f *applicationFactory) New(netFlow, tcpFlow gopacket.Flow, tcp *layers.TCP
 
 type applicationStream struct {
 	domain clockdomain.Domain
+	// The bounded native generation retains this immutable identity even after
+	// cache/connection retirement and removal from activeTCPFlows at completion.
+	flowIdentity flowid.Identity
+	// A replacement generation may retain the same cache UID. Its predecessor
+	// can still emit protocol products, but no longer labels the current summary.
+	summarySuperseded bool
 	smtpRetentionState
 	smtpApplicationRetention
 	tlsFramer     tlsparser.StreamFramer[reassemblyMark]
@@ -643,6 +654,7 @@ func (s *applicationStream) ReassemblyComplete(reassembly.AssemblerContext) bool
 		return true
 	}
 	s.completed = true
+	defer func() { s.flowIdentity = flowid.Identity{} }()
 	if s.runtime.activeTCPFlows[s.flowKey] == s {
 		delete(s.runtime.activeTCPFlows, s.flowKey)
 	}
@@ -1184,7 +1196,7 @@ func (s *applicationStream) emitApplicationCompletion(ctx reassemblyContext, ci 
 	if scope == "" {
 		scope = events.CaptureScopeFull
 	}
-	env, err := s.runtime.envelope(ctx.source, metadata, ci.Timestamp, scope, ctx.partial || s.partial)
+	env, err := s.runtime.envelopeWithIdentity(ctx.source, metadata, ci.Timestamp, scope, ctx.partial || s.partial, s.savedFlowIdentity())
 	if err != nil {
 		s.runtime.addOwnedCounter(&s.runtime.stats.Invalid, 1)
 		return
@@ -1208,12 +1220,13 @@ func (s *applicationStream) emitApplicationCompletion(ctx reassemblyContext, ci 
 		s.framedProtocol = strings.ToLower(service)
 	}
 	analysisScope := s.runtime.associationScope(ctx.source, env)
+	identityScope, identityScopeErr := s.runtime.observationIdentityScope(ctx.source, env)
 	eligible := s.runtime.cfg.Policy.Inventory.Enabled && (!s.runtime.watermarkKnown || !ci.Timestamp.Before(s.runtime.watermark)) && (!s.runtime.expiryWatermarkKnown || ci.Timestamp.After(s.runtime.expiryWatermark.Add(-s.runtime.cfg.Connections.IdleTimeout)))
-	if analysisScope != "" {
-		if err := s.runtime.connections.SetAnalyzedServiceDomain(env, analysisScope, service, eligible, s.domain); err != nil {
+	if analysisScope != "" && identityScopeErr == nil && !s.summaryOwnerSuperseded() {
+		if err := s.runtime.connections.SetAnalyzedServiceDomainScoped(env, analysisScope, service, eligible, s.domain, identityScope); err != nil {
 			s.runtime.addOwnedCounter(&s.runtime.stats.Invalid, 1)
 		} else if eligible {
-			proof, err := s.runtime.connections.InventoryObservationDomain(env, analysisScope, s.domain)
+			proof, err := s.runtime.connections.InventoryObservationDomainScoped(env, analysisScope, s.domain, identityScope)
 			if err != nil {
 				s.runtime.addOwnedCounter(&s.runtime.stats.Invalid, 1)
 			} else {
@@ -1223,6 +1236,20 @@ func (s *applicationStream) emitApplicationCompletion(ctx reassemblyContext, ci 
 	}
 	s.runtime.emitNativeMetadata(env, metadata, completed, completedDNS, nativeTLS, completedSMTP, analysisScope)
 	s.partial = false
+}
+
+func (s *applicationStream) savedFlowIdentity() flowid.Identity {
+	if s.owner != nil {
+		return s.owner.flowIdentity
+	}
+	return s.flowIdentity
+}
+
+func (s *applicationStream) summaryOwnerSuperseded() bool {
+	if s.owner != nil {
+		return s.owner.summarySuperseded
+	}
+	return s.summarySuperseded
 }
 
 func flowPort(endpoint gopacket.Endpoint) uint16 {
@@ -1267,7 +1294,7 @@ func (r *Runtime) resetReassembly() {
 	r.namespaceValid = false
 }
 
-func (r *Runtime) observeTCP(source Source, packet gopacket.Packet, timestamp time.Time, scope events.CaptureScope, partial bool, protocolHint string, timestampUnavailable bool) {
+func (r *Runtime) observeTCP(source Source, packet gopacket.Packet, timestamp time.Time, scope events.CaptureScope, partial bool, protocolHint string, timestampUnavailable bool, identity flowid.Identity) {
 	tcp, ok := packet.TransportLayer().(*layers.TCP)
 	if !ok || packet.NetworkLayer() == nil {
 		return
@@ -1321,11 +1348,63 @@ func (r *Runtime) observeTCP(source Source, packet gopacket.Packet, timestamp ti
 	netFlow := packet.NetworkLayer().NetworkFlow()
 	portFlow := tcp.TransportFlow()
 	flowKey := canonicalReassemblyFlowKey(namespace, netFlow, portFlow)
-	context := reassemblyContext{domain: r.domain, namespace: namespace, source: source, scope: scope, partial: partial, timestampUnavailable: timestampUnavailable, protocolHint: protocolHint, netFlow: netFlow, tcpFlow: portFlow, flowKey: flowKey}
+	context := reassemblyContext{identity: identity, domain: r.domain, namespace: namespace, source: source, scope: scope, partial: partial, timestampUnavailable: timestampUnavailable, protocolHint: protocolHint, netFlow: netFlow, tcpFlow: portFlow, flowKey: flowKey}
 	// Keep the existing immutable ancillary capture marks while providing the
 	// exact native namespace before connection lookup and overlap comparison.
 	context.captureInfo = gopacket.CaptureInfo{Timestamp: timestamp, AncillaryData: []interface{}{context}}
+	if tcp.SYN && !tcp.ACK {
+		if previous := r.activeTCPFlows[flowKey]; previous != nil && !r.tcpAssembler.MatchesCurrentGeneration(netFlow, tcp, context) {
+			previous.summarySuperseded = true
+		}
+	}
 	r.tcpAssembler.AssembleWithContext(netFlow, tcp, context)
+}
+
+// nativeFlowIdentity looks up an existing bounded generation. The namespace is
+// the complete native source namespace, including its clock-domain prefix.
+// Runtime.mu serializes this lookup with assembler admission and retirement.
+func (r *Runtime) nativeFlowIdentity(namespace string, flow events.FlowTuple, packet gopacket.Packet, timestamp time.Time) (flowid.Identity, bool) {
+	if flow.Protocol != flowid.ProtocolTCP || namespace == "" || r.tcpAssembler == nil {
+		return flowid.Identity{}, false
+	}
+	if _, err := flowid.Normalize(flow); err != nil {
+		return flowid.Identity{}, false
+	}
+	var network, transport gopacket.Flow
+	if packet == nil || len(packet.Data()) == 0 {
+		// Legacy metadata-only observations can keep an existing tuple label;
+		// this neither admits bytes nor supplies framing or selection authority.
+		source, destination := flow.SourceAddress.Unmap(), flow.DestinationAddress.Unmap()
+		networkType := layers.EndpointIPv6
+		if source.Is4() {
+			networkType = layers.EndpointIPv4
+		}
+		network = gopacket.NewFlow(networkType, source.AsSlice(), destination.AsSlice())
+		var sourcePort, destinationPort [2]byte
+		binary.BigEndian.PutUint16(sourcePort[:], flow.SourcePort)
+		binary.BigEndian.PutUint16(destinationPort[:], flow.DestinationPort)
+		transport = gopacket.NewFlow(layers.EndpointTCPPort, sourcePort[:], destinationPort[:])
+	} else {
+		tcp, ok := packet.TransportLayer().(*layers.TCP)
+		if !ok || packet.NetworkLayer() == nil {
+			return flowid.Identity{}, false
+		}
+		network, transport = packet.NetworkLayer().NetworkFlow(), tcp.TransportFlow()
+		source, sourceKnown := netip.AddrFromSlice(network.Src().Raw())
+		destination, destinationKnown := netip.AddrFromSlice(network.Dst().Raw())
+		if !sourceKnown || !destinationKnown || source.Unmap() != flow.SourceAddress.Unmap() || destination.Unmap() != flow.DestinationAddress.Unmap() || uint16(tcp.SrcPort) != flow.SourcePort || uint16(tcp.DstPort) != flow.DestinationPort {
+			return flowid.Identity{}, false
+		}
+		context := reassemblyContext{namespace: namespace, captureInfo: gopacket.CaptureInfo{Timestamp: timestamp}}
+		if !r.tcpAssembler.MatchesCurrentGeneration(network, tcp, context) {
+			return flowid.Identity{}, false
+		}
+	}
+	stream := r.activeTCPFlows[canonicalReassemblyFlowKey(namespace, network, transport)]
+	if stream == nil || stream.completed || stream.integrityFailed || stream.flowIdentity.UID == "" {
+		return flowid.Identity{}, false
+	}
+	return stream.flowIdentity, true
 }
 
 // encodeSourceNamespace combines complete scope and logical source facts in an

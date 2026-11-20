@@ -791,6 +791,38 @@ func (a *Assembler) CloseStream(netFlow, transportFlow gopacket.Flow, namespace 
 	return true
 }
 
+// MatchesCurrentGeneration reports whether a packet belongs to a retained,
+// usable native generation. It applies the same SYN classifier as assembly,
+// without creating, refreshing, retiring or delivering a stream. Callers must
+// serialize it with other operations on this assembler.
+func (a *Assembler) MatchesCurrentGeneration(netFlow gopacket.Flow, tcp *layers.TCP, ac AssemblerContext) bool {
+	if tcp == nil || ac == nil {
+		return false
+	}
+	k := key{network: netFlow, transport: tcp.TransportFlow()}
+	if scoped, ok := ac.(StreamNamespaceProvider); ok {
+		k.namespace = scoped.ReassemblyNamespace()
+	}
+	a.connPool.mu.Lock()
+	conn, half, rev := a.connPool.getHalf(k)
+	if conn == nil {
+		a.connPool.mu.Unlock()
+		return false
+	}
+	conn.pins++
+	a.connPool.mu.Unlock()
+	conn.mu.Lock()
+	defer a.connPool.release(conn)
+	defer conn.mu.Unlock()
+	if a.connPool.isRetired(conn) || conn.failed {
+		return false
+	}
+	retention := ac.GetCaptureInfo().Timestamp
+	original, known := originalCaptureTimestamp(ac, retention)
+	_, explicit := ac.(OriginalCaptureTimestampProvider)
+	return !newSYNGeneration(tcp, half, rev, original, known, explicit)
+}
+
 type assemblerAction struct {
 	retentionFailed bool
 	nextSeq         Sequence

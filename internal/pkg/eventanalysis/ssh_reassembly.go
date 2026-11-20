@@ -407,7 +407,7 @@ func (s *applicationStream) emitSSH(index int, status events.SSHStatus, reason e
 	if half.filtered {
 		scope = events.CaptureScopeFiltered
 	}
-	env, err := s.runtime.envelope(mark.ctx.source, metadata, mark.ci.Timestamp, scope, half.partial || status == events.SSHStatusPartial)
+	env, err := s.runtime.envelopeWithIdentity(mark.ctx.source, metadata, mark.ci.Timestamp, scope, half.partial || status == events.SSHStatusPartial, s.savedFlowIdentity())
 	if err != nil {
 		s.runtime.addOwnedCounter(&s.runtime.stats.Invalid, 1)
 		return
@@ -428,8 +428,9 @@ func (s *applicationStream) emitSSH(index int, status events.SSHStatus, reason e
 		// A validated identification is positive service evidence. The existing
 		// inventory tracker deliberately supports its own separate proof set;
 		// this call labels the connection without extending that policy.
-		if scope := s.runtime.associationScope(mark.ctx.source, env); scope != "" {
-			if err := s.runtime.connections.SetAnalyzedServiceDomain(env, scope, "SSH", false, s.domain); err != nil {
+		identityScope, scopeErr := s.runtime.observationIdentityScope(mark.ctx.source, env)
+		if scope := s.runtime.associationScope(mark.ctx.source, env); scope != "" && scopeErr == nil && !s.summaryOwnerSuperseded() {
+			if err := s.runtime.connections.SetAnalyzedServiceDomainScoped(env, scope, "SSH", false, s.domain, identityScope); err != nil {
 				s.runtime.addOwnedCounter(&s.runtime.stats.Invalid, 1)
 			}
 		}

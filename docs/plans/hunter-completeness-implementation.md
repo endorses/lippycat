@@ -319,6 +319,7 @@ Primary modules: [capture](../../internal/pkg/capture),
 - [x] Use exact complete local observation namespaces for general event TCP reassembly and hunter SMTP, preserving original endpoints, known-zero facts and ordered encapsulation before native lookup or overlap preflight.
 - [x] Scope event flow UIDs by the canonical observed-source namespace, including explicitly known per-packet domain fallbacks, while retaining explicit mirror equivalence, tuple-only Community ID, global identity-cache limits and existing EOF/clock lifetimes.
 - [x] Carry explicitly supplied producer-session fallbacks through native envelopes and processor ordinary, duplicate-ledger and prepared event paths without replacing authoritative captured scope.
+- [x] Preserve established event UIDs through active connection summaries and native TCP generations despite reuse-cache expiry/eviction, with bounded canonical mirror ownership, exact retirement and immutable completion identity.
 - [ ] Preserve original and derived packet representations explicitly, including original lengths/time/link type and transformation provenance. Define the decoded view used for matching.
 - [ ] Inject a coherent monotonic live clock and a per-pass capture-time high-water clock for replay. Keep credential validity, authorization, reconnect/pacing and shutdown on their own appropriate clocks.
 - [x] Share an injectable high-water observation clock across detector results, flows, SIP pairs and state helpers; give offline classification and SIP continuation labeling independent per-pass capture-time ownership, inclusive expiry before refresh and no wall-clock cleanup workers.
@@ -13674,3 +13675,62 @@ Supported non-CUDA builds, vet and LI exclusion pass through
 `make build-matrix verify-no-li`. All manual editions pass checks/build with
 6,635 current messages translated; the existing gettext/mdBook version warning
 is nonfatal. No new performance gate or live NIC/CUDA qualification is introduced.
+
+
+## Execution update — active flow identity ownership
+
+Active connection summaries now retain a canonical observed-source identity
+independently of the evictable reuse cache. Explicit opt-in tracker observations
+carry a fixed-size scope digest; separate physical mirror summaries share a
+reference-counted identity group. Group cardinality stays within the configured
+connection cap, and every expiry, capacity eviction and close releases its
+reference. Legacy tracker calls and service lookup keep their previous namespace.
+Scoped service/proof access additionally checks the current UID and Community ID.
+
+Native TCP generations retain the resolved ingress identity through completion,
+including close-delimited HTTP, both stream directions and SSH EOF. Immutable
+completion identity survives removal from the active map. Its text and descriptors
+are charged to existing native/context retention, and completion releases them
+after callbacks. No extra native registry or pinned cache entry is introduced.
+
+Ingress resolves an active connection owner, then an applicable native owner,
+then the existing scoped cache. Metadata-only compatibility observations may
+reuse an exact native tuple label, including accepted IPv4-mapped spelling,
+without supplying framing/selection authority. Actual TCP packets use exact
+endpoints and the assembler's existing generation classifier; a new SYN cannot
+borrow an obsolete parser's identity. Generation snapshots never admit, refresh
+or retire streams. Matching retransmissions and late handshakes retain their
+existing classification.
+
+Completed products retain the originating generation's UID even during
+replacement. Once a new SYN supersedes a native owner, its completion cannot
+update current connection service/inventory state, including when the reuse cache
+gives the successor the same UID. Existing summary/cache lifetime policy stays
+independent of TCP replacement; this does not require a fresh UID per generation.
+After all owners retire, configured cache TTL/LRU again governs reuse. Legacy
+EOF still retains cache identity, and explicit domain closure/reset keep their
+existing ownership. No physical timestamps or observation clocks are rewritten.
+
+The [active UID follow-up](../research/hunter-completeness-coverage.md#hc-20-active-uids)
+records source and evidence. Revision `network-observations-v11` distinguishes
+the changed output; pending v10 data requires its original profile to drain
+before rotation. No wire/event schema or dependency changes are introduced.
+The broad source/identity propagation rows remain open for other owners.
+
+Baseline overlays reproduce cache/expiry/mirror UID drift, HTTP/SSH EOF identity
+drift, and metadata-only or actual IPv6-mapped address lookup misses. A separate
+pre-guard baseline reproduces a completed old HTTP generation relabeling a new
+SYN summary with the same cached UID. EOF/retransmission controls remain valid.
+Focused connection/generation and final parser races pass three repetitions.
+Full final event-analysis races pass ordinary (10.526s) and LI (10.015s).
+
+Final affected LI races pass conntrack (1.158s), native reassembly (1.587s),
+capture (26.571s), flowid, eventconfig, hunter (40.262s) and processor (158.440s).
+The hunter suite verifies pending v10 preservation/refusal and drained v11
+rotation. `make test` passes all-tag tests, integration (124.235s) and dedicated LI
+suites. Supported non-CUDA builds, vet and LI exclusion pass through
+`make build-matrix verify-no-li`. Every manual edition passes checks/build with
+6,636 current messages translated; the existing gettext/mdBook warning is
+nonfatal. Independent final review found no remaining concrete issue. No live
+NIC/CUDA, performance target or complete protocol/output/restart matrix is
+qualified.

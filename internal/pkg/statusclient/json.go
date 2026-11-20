@@ -8,30 +8,31 @@ import (
 
 // StatusJSON represents processor status in JSON-friendly format
 type StatusJSON struct {
-	DNSNotices        *management.DNSNoticeStats         `json:"dns_notices,omitempty"`
-	LearnedRules      *management.LearnedRuleStatus      `json:"learned_rules,omitempty"`
-	MediaRules        *management.MediaRuleStatus        `json:"media_rules,omitempty"`
-	PacketDuplicates  *management.PacketDuplicateStatus  `json:"packet_duplicates,omitempty"`
-	RawPackets        *management.RawPacketStatus        `json:"raw_packets,omitempty"`
-	UpstreamRoute     *management.RouteStatus            `json:"upstream_route,omitempty"`
-	LICallCorrelation *management.LICallCorrelationStats `json:"li_call_correlation,omitempty"`
-	RTPEBPF           *management.MediaAdmissionStatus   `json:"rtp_ebpf,omitempty"`
-	Storage           *management.ProcessorStorageStats  `json:"storage,omitempty"`
-	ProcessorID       string                             `json:"processor_id"`
-	Status            string                             `json:"status"`
-	TotalHunters      uint32                             `json:"total_hunters"`
-	HealthyHunters    uint32                             `json:"healthy_hunters"`
-	WarningHunters    uint32                             `json:"warning_hunters"`
-	ErrorHunters      uint32                             `json:"error_hunters"`
-	TotalPackets      uint64                             `json:"total_packets_received"`
-	PacketsForwarded  uint64                             `json:"total_packets_forwarded"`
-	TotalFilters      uint32                             `json:"total_filters"`
-	UpstreamProcessor string                             `json:"upstream_processor,omitempty"`
-	LIEncoding        *management.LIEncodingStats        `json:"li_encoding,omitempty"`
-	LIDefinitions     *management.LIDefinitionStats      `json:"li_definitions,omitempty"`
-	LIStartupSync     *management.LIStartupSyncStats     `json:"li_startup_sync,omitempty"`
-	LIReconciliation  *management.LIReconciliationStats  `json:"li_reconciliation,omitempty"`
-	LIDelivery        *management.LIDeliveryStats        `json:"li_delivery,omitempty"`
+	PacketBatchReports *management.PacketBatchReportSet   `json:"packet_batch_reports,omitempty"`
+	DNSNotices         *management.DNSNoticeStats         `json:"dns_notices,omitempty"`
+	LearnedRules       *management.LearnedRuleStatus      `json:"learned_rules,omitempty"`
+	MediaRules         *management.MediaRuleStatus        `json:"media_rules,omitempty"`
+	PacketDuplicates   *management.PacketDuplicateStatus  `json:"packet_duplicates,omitempty"`
+	RawPackets         *management.RawPacketStatus        `json:"raw_packets,omitempty"`
+	UpstreamRoute      *management.RouteStatus            `json:"upstream_route,omitempty"`
+	LICallCorrelation  *management.LICallCorrelationStats `json:"li_call_correlation,omitempty"`
+	RTPEBPF            *management.MediaAdmissionStatus   `json:"rtp_ebpf,omitempty"`
+	Storage            *management.ProcessorStorageStats  `json:"storage,omitempty"`
+	ProcessorID        string                             `json:"processor_id"`
+	Status             string                             `json:"status"`
+	TotalHunters       uint32                             `json:"total_hunters"`
+	HealthyHunters     uint32                             `json:"healthy_hunters"`
+	WarningHunters     uint32                             `json:"warning_hunters"`
+	ErrorHunters       uint32                             `json:"error_hunters"`
+	TotalPackets       uint64                             `json:"total_packets_received"`
+	PacketsForwarded   uint64                             `json:"total_packets_forwarded"`
+	TotalFilters       uint32                             `json:"total_filters"`
+	UpstreamProcessor  string                             `json:"upstream_processor,omitempty"`
+	LIEncoding         *management.LIEncodingStats        `json:"li_encoding,omitempty"`
+	LIDefinitions      *management.LIDefinitionStats      `json:"li_definitions,omitempty"`
+	LIStartupSync      *management.LIStartupSyncStats     `json:"li_startup_sync,omitempty"`
+	LIReconciliation   *management.LIReconciliationStats  `json:"li_reconciliation,omitempty"`
+	LIDelivery         *management.LIDeliveryStats        `json:"li_delivery,omitempty"`
 }
 
 // HunterJSON represents a connected hunter in JSON-friendly format
@@ -110,15 +111,16 @@ type CapabilitiesJSON struct {
 
 // TopologyNodeJSON represents a processor node in the topology
 type TopologyNodeJSON struct {
-	ProcessorID          string              `json:"processor_id"`
-	Address              string              `json:"address"`
-	Status               string              `json:"status"`
-	UpstreamProcessor    string              `json:"upstream_processor,omitempty"`
-	HierarchyDepth       uint32              `json:"hierarchy_depth"`
-	Reachable            bool                `json:"reachable"`
-	UnreachableReason    string              `json:"unreachable_reason,omitempty"`
-	Hunters              []*HunterJSON       `json:"hunters,omitempty"`
-	DownstreamProcessors []*TopologyNodeJSON `json:"downstream_processors,omitempty"`
+	PacketBatchReports   *management.PacketBatchReportSet `json:"packet_batch_reports,omitempty"`
+	ProcessorID          string                           `json:"processor_id"`
+	Address              string                           `json:"address"`
+	Status               string                           `json:"status"`
+	UpstreamProcessor    string                           `json:"upstream_processor,omitempty"`
+	HierarchyDepth       uint32                           `json:"hierarchy_depth"`
+	Reachable            bool                             `json:"reachable"`
+	UnreachableReason    string                           `json:"unreachable_reason,omitempty"`
+	Hunters              []*HunterJSON                    `json:"hunters,omitempty"`
+	DownstreamProcessors []*TopologyNodeJSON              `json:"downstream_processors,omitempty"`
 }
 
 // StatusResponseToJSON converts a StatusResponse to JSON bytes.
@@ -127,6 +129,7 @@ func StatusResponseToJSON(resp *management.StatusResponse, pretty bool) ([]byte,
 	status := &StatusJSON{}
 
 	if resp.ProcessorStats != nil {
+		status.PacketBatchReports = types.ClonePacketBatchReports(resp.ProcessorStats.PacketBatchReports)
 		status.MediaRules = resp.ProcessorStats.MediaRules
 		status.DNSNotices = resp.ProcessorStats.DnsNotices
 		status.LearnedRules = resp.ProcessorStats.LearnedRules
@@ -265,13 +268,14 @@ func hunterToJSON(h *management.ConnectedHunter) *HunterJSON {
 
 func processorNodeToJSON(node *management.ProcessorNode) *TopologyNodeJSON {
 	result := &TopologyNodeJSON{
-		ProcessorID:       node.ProcessorId,
-		Address:           node.Address,
-		Status:            processorStatusToString(node.Status),
-		UpstreamProcessor: node.UpstreamProcessor,
-		HierarchyDepth:    node.HierarchyDepth,
-		Reachable:         node.Reachable,
-		UnreachableReason: node.UnreachableReason,
+		PacketBatchReports: types.ClonePacketBatchReports(node.PacketBatchReports),
+		ProcessorID:        node.ProcessorId,
+		Address:            node.Address,
+		Status:             processorStatusToString(node.Status),
+		UpstreamProcessor:  node.UpstreamProcessor,
+		HierarchyDepth:     node.HierarchyDepth,
+		Reachable:          node.Reachable,
+		UnreachableReason:  node.UnreachableReason,
 	}
 
 	if len(node.Hunters) > 0 {

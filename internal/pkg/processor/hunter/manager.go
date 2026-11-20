@@ -23,6 +23,9 @@ type TopologyPublisher interface {
 
 // ConnectedHunter represents a connected hunter node
 type ConnectedHunter struct {
+	batchReportEpoch                  string
+	batchReportArrival                time.Time
+	batchReport                       *management.PacketBatchReport
 	Fragments                         *management.FragmentTelemetry // nil: unavailable in latest stats-bearing report.
 	lossReportVersion                 uint32
 	lossReportGeneration              []byte
@@ -286,6 +289,7 @@ func (m *Manager) RegisterContext(ctx context.Context, hunterID, hostname string
 		return nil, false, err
 	}
 	hunter := &ConnectedHunter{
+		batchReportEpoch:  rand.Text(),
 		heartbeatVersion:  contract.HeartbeatGenerationVersion,
 		lossReportVersion: contract.LossReportVersion, lossReportGeneration: append([]byte(nil), contract.LossReportGeneration...), lossReportPeerFingerprint: append([]byte(nil), contract.LossReportPeerFingerprint...),
 		heartbeatGeneration:     generation,
@@ -608,6 +612,9 @@ func (m *Manager) GetAll(filterID string) []*ConnectedHunter {
 			continue
 		}
 		snapshot := *hunter
+		snapshot.batchReport = nil
+		snapshot.batchReportEpoch = ""
+		snapshot.batchReportArrival = time.Time{}
 		snapshot.heartbeatGeneration = nil
 		snapshot.heartbeatVersion = 0
 		snapshot.heartbeatStream = nil

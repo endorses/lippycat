@@ -46,6 +46,7 @@ import (
 	"github.com/endorses/lippycat/api/gen/data"
 	eventsv1 "github.com/endorses/lippycat/api/gen/events/v1"
 	"github.com/endorses/lippycat/api/gen/management"
+	"github.com/endorses/lippycat/internal/pkg/batchreport"
 	"github.com/endorses/lippycat/internal/pkg/constants"
 	"github.com/endorses/lippycat/internal/pkg/events/protoadapter"
 	sharedfilter "github.com/endorses/lippycat/internal/pkg/filtering"
@@ -83,6 +84,7 @@ func (p *Processor) StreamPackets(stream data.DataService_StreamPacketsServer) e
 
 	for {
 		batch, err := stream.Recv()
+		receivedAt := time.Now()
 		if err != nil {
 			logger.Debug("Stream ended", "error", err, "hunter_id", hunterID)
 			return err
@@ -139,6 +141,7 @@ func (p *Processor) StreamPackets(stream data.DataService_StreamPacketsServer) e
 			}
 			return status.FromContextError(err).Err()
 		}
+		reportPacketBatchError(p.hunterManager.RecordPacketBatchReport(stream.Context(), hunterID, forwardingContract, batchreport.New(batch, management.PacketBatchIngress_PACKET_BATCH_INGRESS_DIRECT, hunterID, receivedAt, management.PacketBatchReplay_PACKET_BATCH_REPLAY_UNKNOWN, nil), receivedAt))
 		p.processBatch(internalBatch)
 		if p.filterProcessingBlocked() {
 			return status.Error(codes.Unavailable, "filter policy is faulted; packet processing blocked")
@@ -879,6 +882,7 @@ func (p *Processor) RegisterProcessor(ctx context.Context, req *management.Proce
 	// Query the downstream's topology to get its hunters (including virtual hunter for TAPs)
 	// This is done after registration so we have a client connection to the downstream
 	var hunters []*management.ConnectedHunter
+	var childBatchReports *management.PacketBatchReportSet
 	if downstream := p.downstreamManager.Get(req.ProcessorId); downstream != nil {
 		if client := downstream.GetClient(); client != nil {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -886,6 +890,7 @@ func (p *Processor) RegisterProcessor(ctx context.Context, req *management.Proce
 			cancel()
 			if err == nil && resp.Processor != nil {
 				hunters = resp.Processor.Hunters
+				childBatchReports = batchreport.CloneSet(resp.Processor.PacketBatchReports)
 				logger.Debug("Retrieved hunters from downstream processor",
 					"processor_id", req.ProcessorId,
 					"hunter_count", len(hunters))
@@ -905,13 +910,14 @@ func (p *Processor) RegisterProcessor(ctx context.Context, req *management.Proce
 		Event: &management.TopologyUpdate_ProcessorConnected{
 			ProcessorConnected: &management.ProcessorConnectedEvent{
 				Processor: &management.ProcessorNode{
-					ProcessorId:       req.ProcessorId,
-					Address:           req.ListenAddress,
-					Status:            management.ProcessorStatus_PROCESSOR_HEALTHY,
-					UpstreamProcessor: p.config.ProcessorID,
-					HierarchyDepth:    uint32(hierarchyDepth),
-					Reachable:         true,
-					Hunters:           hunters,
+					ProcessorId:        req.ProcessorId,
+					Address:            req.ListenAddress,
+					Status:             management.ProcessorStatus_PROCESSOR_HEALTHY,
+					UpstreamProcessor:  p.config.ProcessorID,
+					HierarchyDepth:     uint32(hierarchyDepth),
+					Reachable:          true,
+					Hunters:            hunters,
+					PacketBatchReports: childBatchReports,
 				},
 			},
 		},
@@ -1037,6 +1043,7 @@ func (p *Processor) GetTopology(ctx context.Context, req *management.TopologyReq
 		return nil, err
 	}
 
+	node.PacketBatchReports = p.packetBatchReports()
 	return &management.TopologyResponse{
 		Processor: node,
 	}, nil

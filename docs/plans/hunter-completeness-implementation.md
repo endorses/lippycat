@@ -1260,9 +1260,50 @@ packet/event payload, retained storage, signature, authorization or flow-control
 contract changes. Live fragment sampling does not depend on kernel statistics
 availability and does not synthesize kernel readings or advance expiry clocks.
 
+Received-batch compatibility: `ProcessorStats.packet_batch_reports` (field 28)
+and `ProcessorNode.packet_batch_reports` (field 12) carry a receiver-owned
+`PacketBatchReportSet` version 1. Absence means unsupported/unavailable; a
+supported empty set means no current report cells. One direct-registration cell,
+one configured delegated-origin cell per current relay registration, and one
+actual local activation cell bound storage; source sessions are metadata rather
+than history keys. Registration/activation replacement retires old cells. A
+nonsecret local owner epoch identifies that observation lifetime independently
+of source counter and capture epochs.
+
+Each report retains original source/session/capture identity, route-local batch
+sequence, sender creation time, actual receiver arrival time, ingress kind and
+immediate peer, replay qualification and optional duplicate knowledge. Monotonic
+arrival ordering refuses an older delayed validation result without using sender
+time or sequence to infer freshness. Best-effort replay is unknown; reliable
+`current_capture` remains a sender declaration, and native offline handoff is
+historical. Only successful local reliable acceptance knows duplicate status.
+Proxies report validated inbound batches before upstream waits, without implying
+central custody. Loss/retirement controls and restored local custody work do not
+publish a new packet-batch report.
+
+`data.BatchStats` retains its existing cumulative counter units and optional
+presence. Optional `queue_gauges_available` (field 20) and
+`buffer_usage_available` (field 21) qualify approximate sampled gauges and usage:
+absent is legacy unknown, false is unavailable, and true is measured, including
+zero-capacity queue gauges. Usage additionally requires consistent gauges and
+positive total capacity. Queue owner and gauge capture share one producer
+snapshot; percentages use checked arithmetic. Native tap computes actual usage
+instead of leaving an unexplained numeric zero.
+
+Receivers retain known scalar fields only, without packet payload, policy proofs
+or opaque unknown statistics. A latest batch without stats replaces the cell
+with unavailable source statistics. Reports never merge into heartbeat counters,
+`source_stats_reported`, contact time, readiness, loss rates or flow control.
+Status/topology, CLI JSON and receiver-scoped remote Nodes/Statistics preserve
+availability and separate epochs; polling never refreshes arrival time. Older
+protobuf readers retain the additive scalar fields as unknown bytes, preserving
+exact signed batch digests. No new profile negotiation, storage migration or
+signature domain is required.
+
 - [x] Increment original captured records at initial hunter ownership before queue admission; synthetic reconstruction, event production and retries are not new captures.
 - [x] Publish qualified per-capture IPv4/IPv6 fragment snapshots through actual hunter heartbeat and native tap status, processor storage/status/topology, CLI JSON and remote Statistics/Nodes; preserve availability, epochs, primary reasons and rejection-only saturation without adding packet loss.
 - [x] Tie packet receipt counts and receiver contact to the exact admitted network registration; keep delayed processing, local custody replay and relayed origins from refreshing a current hunter or replacement.
+- [x] Publish receiver-owned last received packet-batch reports through status/topology, CLI JSON and remote Nodes/Statistics, preserving source epochs, optional availability, replay/duplicate qualification and current ingress ownership without merging heartbeat counters.
 - [ ] Separate selected products, intentional policy rejection, successful best-effort handoff, unique committed custody, exact final packet loss and event losses by stage/reason.
 - [ ] Preserve cumulative capture/process counters through route and buffer replacement; reconstruct durable gauges independently after restart. Saturate counters with sticky markers rather than wrap.
 - [ ] Replace the generic-drop alias to batch-channel loss with actual stage counters and account shutdown/retirement/revocation separately. Successful SIP demotion remains nonloss.
@@ -14220,3 +14261,52 @@ and dedicated LI suites. The scoped receipt-ownership row is checked: 308 plan
 items are checked and 97 remain open. Broader source-counter, batch publication,
 custody and telemetry qualification remains open. Production and test source is
 unchanged during final qualification.
+
+## Execution update — Receiver-owned packet-batch reports
+
+Processors now expose the last validated packet-batch observation for each
+current direct registration, configured relay/origin pair and native capture
+activation. Status, topology, CLI JSON and remote Nodes/Statistics carry detached
+versioned snapshots. These reports retain source counter and capture epochs,
+actual receipt or handoff time, ingress ownership, replay qualification and
+optional duplicate knowledge. They do not change heartbeat counters, contact,
+health, capture readiness, flow control or custody. Restored custody processing
+does not publish another received report.
+
+Optional queue and usage availability distinguish older senders, unavailable
+owners and measured zero. Producer owner presence and queue gauges share the
+same sample; native tap computes checked usage from actual gauges. Known-field
+projection excludes opaque unknown statistics, payload and policy proofs. The
+dynamic legacy protobuf test proves all nine availability-presence combinations
+retain exact bytes and signed receipt compatibility without a new negotiation,
+signature or storage version.
+
+The [received-batch follow-up](../research/hunter-completeness-coverage.md#hc-22-received-batch-reports)
+links implementation and regressions. Actual mTLS and native integrations cover
+registration replacement, delayed validation, sender sequence resets, absent
+stats, relayed source collisions, duplicate reliable acceptance and local custody
+recovery. Consumer tests cover detached snapshots, optional availability,
+unsupported versions, narrow scrollable Nodes views and real Statistics views
+with zero local packets or hunters. Qualified empty receiver sets remain visible
+without synthesizing fleet counters.
+
+Focused regressions pass three times under ordinary and LI race builds. Full
+affected LI races pass processor (175.023s), hunter forwarding (7.900s), source
+(3.518s), remote capture (2.973s), status client (1.264s), and all affected
+batch-report, receipt, pipeline, hunter/processor/TUI subpackages. After the last
+Statistics visibility fix, final full TUI LI races pass TUI (85.004s), components
+(64.118s) and all TUI subpackages. Supported
+non-CUDA partitions, vet, LI implementation exclusion and exact protobuf
+generation pass. Manual checks and every configured edition pass with all 6,649
+current messages translated; the existing gettext/mdBook version warning is
+nonfatal.
+
+Analysis revision remains `network-observations-v13`. Broader stage-loss,
+unique owned-byte, shutdown and general telemetry rows remain open. No selection,
+authorization, expiry, configured resource limit, dependency or performance
+acceptance gate changes.
+
+Final serialized `make test` passes all-tag packages, integration (128.981s) and
+dedicated LI suites. The scoped received-batch report row is checked: 309 plan
+items are checked and 97 remain open. Production and test source stayed unchanged
+during final qualification; broader stage-loss and telemetry tasks remain open.

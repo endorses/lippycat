@@ -253,12 +253,16 @@ type BatchStats struct {
 	RetirementDiscards                     uint64
 	RetirementDiscardsKnown                bool
 	BufferUsage                            uint32
-	CaptureBufferRegularLen                uint64
-	CaptureBufferRegularCapacity           uint64
-	CaptureBufferSIPLen                    uint64
-	CaptureBufferSIPCapacity               uint64
-	CaptureBufferOutputLen                 uint64
-	CaptureBufferOutputCapacity            uint64
+	// Availability is independent of a numeric zero. Unknown preserves legacy
+	// producers that did not report whether a queue owner was sampled.
+	QueueGaugesAvailable, QueueGaugesAvailableKnown bool
+	BufferUsageAvailable, BufferUsageAvailableKnown bool
+	CaptureBufferRegularLen                         uint64
+	CaptureBufferRegularCapacity                    uint64
+	CaptureBufferSIPLen                             uint64
+	CaptureBufferSIPCapacity                        uint64
+	CaptureBufferOutputLen                          uint64
+	CaptureBufferOutputCapacity                     uint64
 }
 
 // NewDecodedPacketEnvelope creates an envelope that retains an already-decoded

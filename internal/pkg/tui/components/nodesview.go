@@ -36,21 +36,22 @@ const (
 
 // ProcessorInfo represents a processor node
 type ProcessorInfo struct {
-	Address           string
-	ProcessorID       string                     // ID of the processor
-	Status            management.ProcessorStatus // Status of the processor (when connected)
-	ConnectionState   ProcessorConnectionState   // Connection state (disconnected, connecting, connected, failed)
-	TLSInsecure       bool                       // True if connection is insecure (no TLS)
-	UpstreamAddr      string                     // Address of upstream processor (if hierarchical)
-	Hunters           []HunterInfo               // Hunters subscribed to by this TUI client (filtered)
-	TotalHunters      int                        // Total hunters connected to this processor (all hunters)
-	HierarchyDepth    int                        // Depth in hierarchy (0 = root, 1 = first level downstream, etc., -1 = unknown)
-	ProcessorPath     []string                   // Full path from root to this processor
-	EstimatedLatency  int                        // Estimated operation latency in ms (-1 if unknown)
-	Reachable         bool                       // Whether this processor is reachable for management operations
-	UnreachableReason string                     // Reason why processor is unreachable (empty if reachable)
-	NodeType          management.NodeType        // TAP captures locally, PROCESSOR receives from hunters
-	CaptureInterfaces []string                   // Interfaces being captured (TAP only)
+	PacketBatchReports *management.PacketBatchReportSet
+	Address            string
+	ProcessorID        string                     // ID of the processor
+	Status             management.ProcessorStatus // Status of the processor (when connected)
+	ConnectionState    ProcessorConnectionState   // Connection state (disconnected, connecting, connected, failed)
+	TLSInsecure        bool                       // True if connection is insecure (no TLS)
+	UpstreamAddr       string                     // Address of upstream processor (if hierarchical)
+	Hunters            []HunterInfo               // Hunters subscribed to by this TUI client (filtered)
+	TotalHunters       int                        // Total hunters connected to this processor (all hunters)
+	HierarchyDepth     int                        // Depth in hierarchy (0 = root, 1 = first level downstream, etc., -1 = unknown)
+	ProcessorPath      []string                   // Full path from root to this processor
+	EstimatedLatency   int                        // Estimated operation latency in ms (-1 if unknown)
+	Reachable          bool                       // Whether this processor is reachable for management operations
+	UnreachableReason  string                     // Reason why processor is unreachable (empty if reachable)
+	NodeType           management.NodeType        // TAP captures locally, PROCESSOR receives from hunters
+	CaptureInterfaces  []string                   // Interfaces being captured (TAP only)
 }
 
 // AddNodeMsg is sent when user wants to add a node
@@ -399,6 +400,7 @@ func (n *NodesView) SetProcessors(processors []ProcessorInfo) {
 	// Own slices so sorting or subsequent producer mutations cannot change our snapshot.
 	processors = append([]ProcessorInfo(nil), processors...)
 	for i := range processors {
+		processors[i].PacketBatchReports = types.ClonePacketBatchReports(processors[i].PacketBatchReports)
 		processors[i].Hunters = types.CloneHunterTelemetrySnapshots(processors[i].Hunters)
 		for j := range processors[i].Hunters {
 			processors[i].Hunters[j].ProcessorAddr = processors[i].Address
@@ -952,16 +954,17 @@ func convertProcessorInfos(procs []ProcessorInfo) []nodesview.ProcessorInfo {
 	result := make([]nodesview.ProcessorInfo, len(procs))
 	for i, proc := range procs {
 		result[i] = nodesview.ProcessorInfo{
-			Address:           proc.Address,
-			ProcessorID:       proc.ProcessorID,
-			Status:            proc.Status,
-			ConnectionState:   proc.ConnectionState,
-			TLSInsecure:       proc.TLSInsecure,  // Preserve TLS security status
-			UpstreamAddr:      proc.UpstreamAddr, // Preserve upstream processor address
-			Hunters:           proc.Hunters,
-			TotalHunters:      proc.TotalHunters,
-			NodeType:          proc.NodeType,          // TAP or PROCESSOR
-			CaptureInterfaces: proc.CaptureInterfaces, // Interfaces being captured (TAP only)
+			PacketBatchReports: types.ClonePacketBatchReports(proc.PacketBatchReports),
+			Address:            proc.Address,
+			ProcessorID:        proc.ProcessorID,
+			Status:             proc.Status,
+			ConnectionState:    proc.ConnectionState,
+			TLSInsecure:        proc.TLSInsecure,  // Preserve TLS security status
+			UpstreamAddr:       proc.UpstreamAddr, // Preserve upstream processor address
+			Hunters:            proc.Hunters,
+			TotalHunters:       proc.TotalHunters,
+			NodeType:           proc.NodeType,          // TAP or PROCESSOR
+			CaptureInterfaces:  proc.CaptureInterfaces, // Interfaces being captured (TAP only)
 		}
 	}
 	return result
@@ -1226,6 +1229,7 @@ func (n *NodesView) renderContent() string {
 	}
 
 	content := b.String()
+	content += n.renderPacketBatchReports()
 	if detail := n.renderMediaAdmission(); detail != "" {
 		content += "\n" + detail
 	}

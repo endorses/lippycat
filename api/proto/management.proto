@@ -2,6 +2,8 @@ syntax = "proto3";
 
 package lippycat.management;
 
+import "data.proto";
+
 option go_package = "github.com/endorses/lippycat/api/gen/management";
 
 // ManagementService handles monitoring, configuration, and filter distribution
@@ -947,6 +949,58 @@ message ProcessorStats {
     // Received unique loss carriers, independent of source heartbeat snapshots
     // and ordinary event payload delivery/cumulative acknowledgements.
     EventLossReportStatus event_loss_reports = 27;
+    // Receiver-owned last batch observations, never merged into heartbeat stats.
+    // Absent means unsupported; version 1 with no reports means known empty.
+    PacketBatchReportSet packet_batch_reports = 28;
+}
+
+// Alternative cumulative source snapshots, not per-batch increments. Receipt
+// time proves neither sample freshness nor capture readiness. Cells replace
+// within a current ingress owner, not a producer/session history or fleet sum.
+message PacketBatchReportSet {
+    uint32 version = 1;
+    string receiver_id = 2;
+    repeated PacketBatchReport reports = 3;
+}
+
+enum PacketBatchIngress {
+    PACKET_BATCH_INGRESS_UNSPECIFIED = 0;
+    PACKET_BATCH_INGRESS_DIRECT = 1;
+    PACKET_BATCH_INGRESS_RELAY = 2;
+    // Native tap handoff, not network receipt.
+    PACKET_BATCH_INGRESS_LOCAL = 3;
+}
+
+enum PacketBatchReplay {
+    PACKET_BATCH_REPLAY_UNKNOWN = 0;
+    PACKET_BATCH_REPLAY_HISTORICAL = 1;
+    // A reliable sender claim, not renewed selection or authorization.
+    PACKET_BATCH_REPLAY_DECLARED_CURRENT = 2;
+}
+
+message PacketBatchReport {
+    // Nonsecret local observation lifetime, not an authentication token. Changes
+    // on registration/source activation replacement, independent of source stats.
+    string owner_epoch = 1;
+    PacketBatchIngress ingress = 2;
+    string peer_id = 3;
+    // Original batch provenance, which does not identify an immediate relay.
+    string source_id = 4;
+    string producer_session_id = 5;
+    string capture_epoch = 6;
+    // Route-local sequence and sender creation time; neither orders heartbeats.
+    uint64 batch_sequence = 7;
+    int64 batch_created_ns = 8;
+    // Receiver wall time at actual Recv completion or native handoff. Stored
+    // ordering uses the receiver's monotonic clock; polling never refreshes it.
+    int64 received_at_ns = 9;
+    PacketBatchReplay replay = 10;
+    // Known only after local reliable custody acceptance. A proxy has no such
+    // knowledge. False is known nonduplicate; absence is unknown.
+    optional bool duplicate = 11;
+    // Known scalar fields only, no opaque unknown payload. Absence means this
+    // latest batch had no source snapshot; optional field availability survives.
+    lippycat.data.BatchStats stats = 12;
 }
 
 // Counts are reported loss observations across unique immutable carriers. Their
@@ -1437,6 +1491,8 @@ message ProcessorNode {
 
     // Interfaces being captured (only populated for TAP nodes)
     repeated string capture_interfaces = 11;
+    // Reports belong to this receiving node; do not merge child or hunter stats.
+    PacketBatchReportSet packet_batch_reports = 12;
 }
 
 // TopologySubscribeRequest to subscribe to topology updates

@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/api/gen/management"
+	"github.com/endorses/lippycat/internal/pkg/batchreport"
 	learnedwire "github.com/endorses/lippycat/internal/pkg/learnedrules/wire"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/processor/source"
@@ -88,6 +90,7 @@ func (p *Processor) StreamRelayPackets(stream data.RelayDataService_StreamRelayP
 	}
 	for {
 		message, err := stream.Recv()
+		receivedAt := time.Now()
 		if err == io.EOF {
 			return nil
 		}
@@ -142,6 +145,7 @@ func (p *Processor) StreamRelayPackets(stream data.RelayDataService_StreamRelayP
 			}
 			return status.Error(codes.FailedPrecondition, "relay registration was replaced")
 		}
+		reportPacketBatchError(p.downstreamManager.RecordPacketBatchReport(stream.Context(), relayID, receiptContract, batchreport.New(batch, management.PacketBatchIngress_PACKET_BATCH_INGRESS_RELAY, relayID, receivedAt, management.PacketBatchReplay_PACKET_BATCH_REPLAY_UNKNOWN, nil), receivedAt))
 		p.processBatch(internal)
 		if p.filterProcessingBlocked() {
 			return status.Error(codes.Unavailable, "filter policy is faulted")

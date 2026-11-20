@@ -330,17 +330,19 @@ type Processor struct {
 	filterReconcileFault error // protected by filterMutationMu
 
 	// Extracted managers
-	hunterManager     *hunter.Manager
-	hunterMonitor     *hunter.Monitor
-	filterManager     *filtering.Manager
-	pcapWriter        *pcap.Writer
-	flowController    *flow.Controller
-	statsCollector    *stats.Collector
-	subscriberManager *subscriber.Manager
-	upstreamManager   *upstream.Manager
-	downstreamManager *downstream.Manager
-	enricher          *enrichment.Enricher
-	proxyManager      *proxy.Manager // Manages topology subscriptions and operation proxying
+	hunterManager      *hunter.Manager
+	hunterMonitor      *hunter.Monitor
+	filterManager      *filtering.Manager
+	pcapWriter         *pcap.Writer
+	flowController     *flow.Controller
+	localBatchReportMu sync.Mutex
+	localBatchReport   localPacketBatchReport
+	statsCollector     *stats.Collector
+	subscriberManager  *subscriber.Manager
+	upstreamManager    *upstream.Manager
+	downstreamManager  *downstream.Manager
+	enricher           *enrichment.Enricher
+	proxyManager       *proxy.Manager // Manages topology subscriptions and operation proxying
 
 	// Packet counters (shared with stats collector and flow controller)
 	packetsReceived           atomic.Uint64
@@ -974,6 +976,8 @@ func New(config Config) (_ *Processor, constructorErr error) {
 		false, // tlsSkipVerify
 		"",    // tlsServerName
 	)
+
+	p.downstreamManager.ConfigurePacketBatchReportOrigins(config.RelayOrigins)
 
 	// Initialize proxy manager for topology subscriptions and operation proxying
 	proxyLogger := slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{

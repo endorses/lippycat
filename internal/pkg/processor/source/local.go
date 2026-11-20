@@ -1646,7 +1646,13 @@ func (s *LocalSource) publishBatch() (completion func()) {
 		envelope.Source.BatchSequence = s.batchSeq
 		envelope.Source.BatchTimestamp = batchTime
 	}
-	counts := s.localCounterSnapshot()
+	counts, queueAvailable := s.localCounterSnapshotWithQueue()
+	usage, usageAvailable := (pipeline.BatchStats{
+		CaptureBufferRegularLen: counts.CaptureBufferRegularLen, CaptureBufferRegularCapacity: counts.CaptureBufferRegularCapacity,
+		CaptureBufferSIPLen: counts.CaptureBufferSIPLen, CaptureBufferSIPCapacity: counts.CaptureBufferSIPCapacity,
+		CaptureBufferOutputLen: counts.CaptureBufferOutputLen, CaptureBufferOutputCapacity: counts.CaptureBufferOutputCapacity,
+	}).CaptureBufferUsage()
+	usageAvailable = queueAvailable && usageAvailable
 	retirementDiscards := counts.RetirementDiscards
 	captureQueueRetired := counts.CaptureQueueRetiredPacketProducts
 	batchQueueRefusedPacketProducts := counts.BatchQueueRefusedPacketProducts
@@ -1665,6 +1671,7 @@ func (s *LocalSource) publishBatch() (completion func()) {
 		TimestampNs:         batchTime.UnixNano(),
 		Stats: &data.BatchStats{
 			CounterEpoch: counts.CounterEpoch, CountersSaturated: &saturated,
+			QueueGaugesAvailable: &queueAvailable, BufferUsageAvailable: &usageAvailable, BufferUsage: usage,
 			TotalCaptured:                     counts.PacketsCaptured,
 			FilteredMatched:                   counts.PacketsForwarded,
 			Dropped:                           counts.PacketsDropped,

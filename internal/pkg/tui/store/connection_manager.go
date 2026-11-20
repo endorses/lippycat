@@ -25,6 +25,7 @@ const (
 
 // ProcessorConnection represents a configured processor and its connection state
 type ProcessorConnection struct {
+	PacketBatchReports *management.PacketBatchReportSet
 	Address            string
 	ProcessorID        string                     // ID of the processor (from ProcessorHeartbeat)
 	Status             management.ProcessorStatus // Status of the processor

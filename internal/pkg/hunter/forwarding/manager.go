@@ -798,8 +798,13 @@ func (m *Manager) SendBatch() {
 		captureRetired = retirementStats.GetCaptureQueueRetiredPacketProducts()
 	}
 	var captureObservation capture.BufferObservation
+	queueAvailable := false
 	if m.packetBufferProv != nil {
-		captureObservation = capture.ObserveBufferFor(m.statsCollector, m.packetBufferProv.GetPacketBuffer)
+		captureObservation = capture.ObserveBufferFor(m.statsCollector, func() *capture.PacketBuffer {
+			buffer := m.packetBufferProv.GetPacketBuffer()
+			queueAvailable = buffer != nil
+			return buffer
+		})
 	}
 	captureSnapshot := captureObservation.Queue
 	regularDrops, sipDrops := captureObservation.RegularDropped, captureObservation.SIPDropped
@@ -825,11 +830,6 @@ func (m *Manager) SendBatch() {
 		captureRetired = snapshot.CaptureQueueRetired
 		captureRetiredKnown = true
 		epoch, saturated, counterKnown = snapshot.Epoch, snapshot.Saturated, true
-	}
-
-	var bufferUsage uint32
-	if capacity := captureSnapshot.TotalCapacity(); capacity > 0 {
-		bufferUsage = uint32(captureSnapshot.TotalLength() * 100 / capacity) // #nosec G115 -- bounded percentage
 	}
 
 	// Create batch message
@@ -858,7 +858,9 @@ func (m *Manager) SendBatch() {
 			BatchQueueRefusedPacketProductsKnown:   queueRefusedKnown,
 			RetirementDiscards:                     retirementDiscards,
 			RetirementDiscardsKnown:                true,
-			BufferUsage:                            bufferUsage,
+			QueueGaugesAvailable:                   queueAvailable,
+			QueueGaugesAvailableKnown:              true,
+			BufferUsageAvailableKnown:              true,
 			CaptureBufferRegularLen:                uint64(captureSnapshot.RegularLength),   // #nosec G115 -- channel lengths cannot be negative
 			CaptureBufferRegularCapacity:           uint64(captureSnapshot.RegularCapacity), // #nosec G115 -- channel capacities cannot be negative
 			CaptureBufferSIPLen:                    uint64(captureSnapshot.SIPLength),       // #nosec G115 -- channel lengths cannot be negative
@@ -867,6 +869,9 @@ func (m *Manager) SendBatch() {
 			CaptureBufferOutputCapacity:            uint64(captureSnapshot.OutputCapacity),  // #nosec G115 -- channel capacities cannot be negative
 		},
 	}
+
+	batch.Stats.BufferUsage, batch.Stats.BufferUsageAvailable = batch.Stats.CaptureBufferUsage()
+	batch.Stats.BufferUsageAvailable = queueAvailable && batch.Stats.BufferUsageAvailable
 
 	// Reset batch
 	m.currentBatch = make([]*pipeline.PacketEnvelope, 0, m.config.BatchSize)

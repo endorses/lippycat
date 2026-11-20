@@ -2,6 +2,7 @@ package downstream
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/subtle"
 	"errors"
 	"fmt"
@@ -32,6 +33,8 @@ type ProcessorInfo struct {
 	// mu protects all fields below from concurrent access
 	mu sync.Mutex
 
+	batchReportEpoch        string
+	batchReports            map[string]packetBatchReportCell
 	RawLinkTypeBits         uint32
 	PacketViewProfile       uint32
 	PacketGeneration        uint64
@@ -118,14 +121,15 @@ type TopologyPublisher interface {
 
 // Manager tracks downstream processors that forward packets to this processor
 type Manager struct {
-	mu            sync.RWMutex
-	downstreams   map[string]*ProcessorInfo // processorID -> info
-	tlsInsecure   bool                      // TLS mode for downstream connections
-	tlsCertFile   string
-	tlsKeyFile    string
-	tlsCAFile     string
-	tlsSkipVerify bool
-	tlsServerName string
+	batchReportOrigins map[string]map[string]struct{}
+	mu                 sync.RWMutex
+	downstreams        map[string]*ProcessorInfo // processorID -> info
+	tlsInsecure        bool                      // TLS mode for downstream connections
+	tlsCertFile        string
+	tlsKeyFile         string
+	tlsCAFile          string
+	tlsSkipVerify      bool
+	tlsServerName      string
 
 	// Connection pooling
 	connPool *grpcpool.ConnectionPool
@@ -215,6 +219,8 @@ func (m *Manager) Register(processorID, listenAddress, version string, contracts
 		existing.Version = version
 		existing.mu.Lock()
 		existing.PacketGeneration++
+		existing.batchReportEpoch = rand.Text()
+		existing.batchReports = nil
 		existing.lossReportVersion = contract.LossReportVersion
 		existing.lossReportGeneration = append([]byte(nil), contract.LossReportGeneration...)
 		existing.lossReportPeerFingerprint = append([]byte(nil), contract.LossReportPeerFingerprint...)
@@ -287,6 +293,7 @@ func (m *Manager) Register(processorID, listenAddress, version string, contracts
 	client := management.NewManagementServiceClient(conn)
 
 	proc := &ProcessorInfo{
+		batchReportEpoch:  rand.Text(),
 		lossReportVersion: contract.LossReportVersion, lossReportGeneration: append([]byte(nil), contract.LossReportGeneration...), lossReportPeerFingerprint: append([]byte(nil), contract.LossReportPeerFingerprint...),
 		RawLinkTypeBits:         contract.RawLinkTypeBits,
 		PacketViewProfile:       contract.PacketViewProfile,

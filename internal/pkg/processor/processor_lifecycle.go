@@ -379,6 +379,8 @@ func (p *Processor) Start(ctx context.Context) (startErr error) {
 func (p *Processor) consumeLocalSourceBatches(local *source.LocalSource) {
 	receivedBoundary := false
 	for batch := range local.Batches() {
+		receivedAt := time.Now()
+		p.recordLocalPacketBatchReport(local, batch, receivedAt)
 		if boundary := batch.ReplayPassBoundary; boundary != nil {
 			ctx := p.ctx
 			if ctx == nil {

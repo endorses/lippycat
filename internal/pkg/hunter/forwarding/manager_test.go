@@ -161,6 +161,10 @@ func TestSendBatchPropagatesSIPDemotionAndLaneGauges(t *testing.T) {
 	require.Equal(t, uint64(snapshot.OutputLength), batch.Stats.CaptureBufferOutputLen)
 	require.Equal(t, uint64(snapshot.OutputCapacity), batch.Stats.CaptureBufferOutputCapacity)
 	require.Equal(t, uint32(100), batch.Stats.BufferUsage)
+	require.True(t, batch.Stats.QueueGaugesAvailableKnown)
+	require.True(t, batch.Stats.QueueGaugesAvailable)
+	require.True(t, batch.Stats.BufferUsageAvailableKnown)
+	require.True(t, batch.Stats.BufferUsageAvailable)
 
 	cancel()
 	m.Wait()

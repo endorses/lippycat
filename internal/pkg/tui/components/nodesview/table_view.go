@@ -16,21 +16,22 @@ import (
 
 // ProcessorInfo represents a processor node (local definition to avoid import cycles)
 type ProcessorInfo struct {
-	Address           string
-	ProcessorID       string
-	Status            management.ProcessorStatus
-	ConnectionState   ProcessorConnectionState
-	TLSInsecure       bool   // True if connection is insecure (no TLS)
-	UpstreamAddr      string // Address of upstream processor (if hierarchical)
-	Hunters           []types.HunterInfo
-	TotalHunters      int                 // Total hunters connected to this processor (all hunters)
-	HierarchyDepth    int                 // Depth in hierarchy (0 = root, 1 = first level downstream, etc., -1 = unknown)
-	ProcessorPath     []string            // Full path from root to this processor
-	EstimatedLatency  int                 // Estimated operation latency in ms (-1 if unknown)
-	Reachable         bool                // Whether this processor is reachable for management operations
-	UnreachableReason string              // Reason why processor is unreachable (empty if reachable)
-	NodeType          management.NodeType // TAP captures locally, PROCESSOR receives from hunters
-	CaptureInterfaces []string            // Interfaces being captured (TAP only)
+	PacketBatchReports *management.PacketBatchReportSet
+	Address            string
+	ProcessorID        string
+	Status             management.ProcessorStatus
+	ConnectionState    ProcessorConnectionState
+	TLSInsecure        bool   // True if connection is insecure (no TLS)
+	UpstreamAddr       string // Address of upstream processor (if hierarchical)
+	Hunters            []types.HunterInfo
+	TotalHunters       int                 // Total hunters connected to this processor (all hunters)
+	HierarchyDepth     int                 // Depth in hierarchy (0 = root, 1 = first level downstream, etc., -1 = unknown)
+	ProcessorPath      []string            // Full path from root to this processor
+	EstimatedLatency   int                 // Estimated operation latency in ms (-1 if unknown)
+	Reachable          bool                // Whether this processor is reachable for management operations
+	UnreachableReason  string              // Reason why processor is unreachable (empty if reachable)
+	NodeType           management.NodeType // TAP captures locally, PROCESSOR receives from hunters
+	CaptureInterfaces  []string            // Interfaces being captured (TAP only)
 }
 
 // TableViewParams contains all parameters needed for rendering table views

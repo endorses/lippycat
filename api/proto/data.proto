@@ -647,6 +647,13 @@ message BatchStats {
     // Cumulative source lifetime; independent of selected retirement_discards
     // and legacy dropped totals. Absent means unavailable, zero is measured.
     optional uint64 capture_queue_retired_packet_products = 19;
+    // Presence qualifies the six approximate queue gauges. Absent means legacy
+    // availability is unknown; false means no queue owner was sampled; true
+    // includes measured zero capacities. Never infer availability from values.
+    optional bool queue_gauges_available = 20;
+    // Separate availability for buffer_usage: a sampled positive capacity is
+    // required for its percentage. Absent means unknown from an older sender.
+    optional bool buffer_usage_available = 21;
 }
 
 // StreamControl messages from processor to hunter

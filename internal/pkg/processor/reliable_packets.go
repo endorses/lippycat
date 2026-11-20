@@ -13,6 +13,7 @@ import (
 
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/api/gen/management"
+	"github.com/endorses/lippycat/internal/pkg/batchreport"
 	learnedwire "github.com/endorses/lippycat/internal/pkg/learnedrules/wire"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/packetreceipt"
@@ -339,10 +340,20 @@ func (p *Processor) StreamReliablePackets(stream data.ReliablePacketService_Stre
 		}
 		return nil
 	}
+	recordReport := func(batch *data.PacketBatch, receivedAt time.Time, current bool, duplicate *bool) {
+		if batch == nil {
+			return // Loss and retirement controls are not packet batches.
+		}
+		if contract != nil {
+			reportPacketBatchError(p.hunterManager.RecordPacketBatchReport(stream.Context(), id.SourceId, contract, batchreport.New(batch, management.PacketBatchIngress_PACKET_BATCH_INGRESS_DIRECT, id.SourceId, receivedAt, reportBatchReplay(current), duplicate), receivedAt))
+			return
+		}
+		reportPacketBatchError(p.downstreamManager.RecordPacketBatchReport(stream.Context(), open.RelayId, relayReceiptContract, batchreport.New(batch, management.PacketBatchIngress_PACKET_BATCH_INGRESS_RELAY, open.RelayId, receivedAt, reportBatchReplay(current), duplicate), receivedAt))
+	}
 	// Central scope traverses relays without claiming local custody. Only the
 	// configured destination can sign the receipt that retires origin data.
 	if id.AckScope == "central" && (p.packetCustody == nil || p.config.PacketCustody.Store.DestinationID != id.DestinationId) {
-		return p.proxyReliablePacketsWithReceipt(stream, open, validateGeneration, recordReceipt, bits, profile)
+		return p.proxyReliablePacketsWithReport(stream, open, validateGeneration, recordReceipt, recordReport, bits, profile)
 	}
 	if p.packetCustody == nil || p.config.PacketCustody.Store.DestinationID != id.DestinationId {
 		return status.Error(codes.FailedPrecondition, "requested durable raw destination unavailable")
@@ -360,6 +371,7 @@ func (p *Processor) StreamReliablePackets(stream data.ReliablePacketService_Stre
 	}
 	for {
 		message, err := stream.Recv()
+		receivedAt := time.Now()
 		if err == io.EOF {
 			return nil
 		}
@@ -431,6 +443,7 @@ func (p *Processor) StreamReliablePackets(stream data.ReliablePacketService_Stre
 				return err
 			}
 		}
+		recordReport(message.Batch, receivedAt, message.CurrentCapture, &duplicate)
 		if receipt.Retired && retirementVersion != 0 {
 			// A retained tombstone may have been written by a legacy receiver. Never
 			// upgrade its guarantee without joining this receiver's configured outputs.
@@ -474,6 +487,10 @@ func (p *Processor) proxyReliablePackets(stream data.ReliablePacketService_Strea
 }
 
 func (p *Processor) proxyReliablePacketsWithReceipt(stream data.ReliablePacketService_StreamReliablePacketsServer, open *data.ReliablePacketMessage, validateGeneration func() bool, recordReceipt func(uint64) error, limits ...uint32) error {
+	return p.proxyReliablePacketsWithReport(stream, open, validateGeneration, recordReceipt, nil, limits...)
+}
+
+func (p *Processor) proxyReliablePacketsWithReport(stream data.ReliablePacketService_StreamReliablePacketsServer, open *data.ReliablePacketMessage, validateGeneration func() bool, recordReceipt func(uint64) error, recordReport func(*data.PacketBatch, time.Time, bool, *bool), limits ...uint32) error {
 	limit := packetwire.LegacyLinkTypeBits
 	if len(limits) > 0 {
 		limit = limits[0]
@@ -544,6 +561,7 @@ func (p *Processor) proxyReliablePacketsWithReceipt(stream data.ReliablePacketSe
 	}
 	for {
 		message, err := stream.Recv()
+		receivedAt := time.Now()
 		if err == io.EOF {
 			return nil
 		}
@@ -582,6 +600,9 @@ func (p *Processor) proxyReliablePacketsWithReceipt(stream data.ReliablePacketSe
 			if err := recordReceipt(0); err != nil {
 				return err
 			}
+		}
+		if recordReport != nil {
+			recordReport(message.Batch, receivedAt, message.CurrentCapture, nil)
 		}
 		message = proto.Clone(message).(*data.ReliablePacketMessage)
 		message.RelayId = p.config.ProcessorID

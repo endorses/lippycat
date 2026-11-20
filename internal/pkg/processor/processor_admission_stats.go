@@ -8,6 +8,7 @@ import (
 )
 
 func (p *Processor) populateAdmissionStats(stats *management.ProcessorStats) {
+	stats.PacketBatchReports = p.packetBatchReports()
 	if p.packetSource != nil {
 		stats.RtpEbpf = admissiontelemetry.ToProtoPointer(p.packetSource.Stats().MediaAdmission)
 	}

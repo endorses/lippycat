@@ -11,11 +11,19 @@ import (
 // counter barrier excludes native updates while the cumulative observation is
 // built. Queue lengths remain approximate instantaneous gauges.
 func (s *LocalSource) localCounterSnapshot() Stats {
+	st, _ := s.localCounterSnapshotWithQueue()
+	return st
+}
+
+// localCounterSnapshotWithQueue reports owner availability from the same read
+// that supplies the gauges, without changing the established counter barrier.
+func (s *LocalSource) localCounterSnapshotWithQueue() (Stats, bool) {
 	s.captureTelemetryMu.Lock()
 	defer s.captureTelemetryMu.Unlock()
 	s.stats.counterMu.Lock()
 	defer s.stats.counterMu.Unlock()
-	observed := s.observeCaptureLocked(s.packetBuffer.Load())
+	buffer := s.packetBuffer.Load()
+	observed := s.observeCaptureLocked(buffer)
 	st := s.stats.snapshotLocked()
 	st.CaptureQueueRetiredPacketProducts = s.stats.captureQueueRetired.Load()
 	st.CaptureQueueRetiredPacketProductsKnown = true
@@ -30,7 +38,7 @@ func (s *LocalSource) localCounterSnapshot() Stats {
 	st.CaptureBufferSIPCapacity = uint64(observed.SIPCapacity)
 	st.CaptureBufferOutputLen = uint64(observed.OutputLength)
 	st.CaptureBufferOutputCapacity = uint64(observed.OutputCapacity)
-	return st
+	return st, buffer != nil
 }
 
 // At most one old buffer is retained; no historical generation map grows with

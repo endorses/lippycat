@@ -3140,8 +3140,15 @@ type BatchStats struct {
 	// Cumulative source lifetime; independent of selected retirement_discards
 	// and legacy dropped totals. Absent means unavailable, zero is measured.
 	CaptureQueueRetiredPacketProducts *uint64 `protobuf:"varint,19,opt,name=capture_queue_retired_packet_products,json=captureQueueRetiredPacketProducts,proto3,oneof" json:"capture_queue_retired_packet_products,omitempty"`
-	unknownFields                     protoimpl.UnknownFields
-	sizeCache                         protoimpl.SizeCache
+	// Presence qualifies the six approximate queue gauges. Absent means legacy
+	// availability is unknown; false means no queue owner was sampled; true
+	// includes measured zero capacities. Never infer availability from values.
+	QueueGaugesAvailable *bool `protobuf:"varint,20,opt,name=queue_gauges_available,json=queueGaugesAvailable,proto3,oneof" json:"queue_gauges_available,omitempty"`
+	// Separate availability for buffer_usage: a sampled positive capacity is
+	// required for its percentage. Absent means unknown from an older sender.
+	BufferUsageAvailable *bool `protobuf:"varint,21,opt,name=buffer_usage_available,json=bufferUsageAvailable,proto3,oneof" json:"buffer_usage_available,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *BatchStats) Reset() {
@@ -3305,6 +3312,20 @@ func (x *BatchStats) GetCaptureQueueRetiredPacketProducts() uint64 {
 		return *x.CaptureQueueRetiredPacketProducts
 	}
 	return 0
+}
+
+func (x *BatchStats) GetQueueGaugesAvailable() bool {
+	if x != nil && x.QueueGaugesAvailable != nil {
+		return *x.QueueGaugesAvailable
+	}
+	return false
+}
+
+func (x *BatchStats) GetBufferUsageAvailable() bool {
+	if x != nil && x.BufferUsageAvailable != nil {
+		return *x.BufferUsageAvailable
+	}
+	return false
 }
 
 // StreamControl messages from processor to hunter
@@ -5298,7 +5319,8 @@ const file_data_proto_rawDesc = "" +
 	"\fbody_preview\x18\x05 \x01(\tR\vbodyPreview\x12\x1b\n" +
 	"\tbody_size\x18\x06 \x01(\x05R\bbodySize\x12%\n" +
 	"\x0ebody_truncated\x18\a \x01(\bR\rbodyTruncated\x12!\n" +
-	"\fcontent_type\x18\b \x01(\tR\vcontentType\"\xb8\t\n" +
+	"\fcontent_type\x18\b \x01(\tR\vcontentType\"\xe4\n" +
+	"\n" +
 	"\n" +
 	"BatchStats\x12%\n" +
 	"\x0etotal_captured\x18\x01 \x01(\x04R\rtotalCaptured\x12)\n" +
@@ -5320,11 +5342,15 @@ const file_data_proto_rawDesc = "" +
 	"#batch_queue_refused_packet_products\x18\x10 \x01(\x04H\x01R\x1fbatchQueueRefusedPacketProducts\x88\x01\x01\x12#\n" +
 	"\rcounter_epoch\x18\x11 \x01(\tR\fcounterEpoch\x122\n" +
 	"\x12counters_saturated\x18\x12 \x01(\bH\x02R\x11countersSaturated\x88\x01\x01\x12U\n" +
-	"%capture_queue_retired_packet_products\x18\x13 \x01(\x04H\x03R!captureQueueRetiredPacketProducts\x88\x01\x01B\x16\n" +
+	"%capture_queue_retired_packet_products\x18\x13 \x01(\x04H\x03R!captureQueueRetiredPacketProducts\x88\x01\x01\x129\n" +
+	"\x16queue_gauges_available\x18\x14 \x01(\bH\x04R\x14queueGaugesAvailable\x88\x01\x01\x129\n" +
+	"\x16buffer_usage_available\x18\x15 \x01(\bH\x05R\x14bufferUsageAvailable\x88\x01\x01B\x16\n" +
 	"\x14_retirement_discardsB&\n" +
 	"$_batch_queue_refused_packet_productsB\x15\n" +
 	"\x13_counters_saturatedB(\n" +
-	"&_capture_queue_retired_packet_products\"\xa0\x02\n" +
+	"&_capture_queue_retired_packet_productsB\x19\n" +
+	"\x17_queue_gauges_availableB\x19\n" +
+	"\x17_buffer_usage_available\"\xa0\x02\n" +
 	"\rStreamControl\x12!\n" +
 	"\fack_sequence\x18\x01 \x01(\x04R\vackSequence\x12=\n" +
 	"\fflow_control\x18\x02 \x01(\x0e2\x1a.lippycat.data.FlowControlR\vflowControl\x12\x14\n" +

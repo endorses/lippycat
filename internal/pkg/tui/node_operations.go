@@ -15,6 +15,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/tui/components"
 	"github.com/endorses/lippycat/internal/pkg/tui/config"
 	"github.com/endorses/lippycat/internal/pkg/tui/store"
+	"github.com/endorses/lippycat/internal/pkg/types"
 )
 
 // NodesLoadedMsg is sent when nodes are loaded successfully from YAML
@@ -100,21 +101,22 @@ func (m *Model) getProcessorInfoList() []components.ProcessorInfo {
 		latency := m.connectionMgr.EstimateOperationLatency(addr)
 
 		procInfos = append(procInfos, components.ProcessorInfo{
-			Address:           addr,
-			ProcessorID:       proc.ProcessorID,
-			Status:            proc.Status,
-			ConnectionState:   connState,
-			TLSInsecure:       proc.TLSInsecure,
-			UpstreamAddr:      m.nodeProcessorAddress(proc.UpstreamAddr), // Upstream processor (for hierarchy display)
-			Hunters:           displayHunters,
-			TotalHunters:      len(allHunters),        // Total hunters connected to processor
-			HierarchyDepth:    depth,                  // Hierarchy depth (0 = root, -1 = unknown)
-			ProcessorPath:     path,                   // Full path from root to this processor
-			EstimatedLatency:  latency,                // Estimated operation latency in ms
-			Reachable:         proc.Reachable,         // Whether processor is reachable for management operations
-			UnreachableReason: proc.UnreachableReason, // Reason why processor is unreachable
-			NodeType:          proc.NodeType,          // TAP or PROCESSOR
-			CaptureInterfaces: proc.CaptureInterfaces, // Interfaces being captured (TAP only)
+			PacketBatchReports: types.ClonePacketBatchReports(proc.PacketBatchReports),
+			Address:            addr,
+			ProcessorID:        proc.ProcessorID,
+			Status:             proc.Status,
+			ConnectionState:    connState,
+			TLSInsecure:        proc.TLSInsecure,
+			UpstreamAddr:       m.nodeProcessorAddress(proc.UpstreamAddr), // Upstream processor (for hierarchy display)
+			Hunters:            displayHunters,
+			TotalHunters:       len(allHunters),        // Total hunters connected to processor
+			HierarchyDepth:     depth,                  // Hierarchy depth (0 = root, -1 = unknown)
+			ProcessorPath:      path,                   // Full path from root to this processor
+			EstimatedLatency:   latency,                // Estimated operation latency in ms
+			Reachable:          proc.Reachable,         // Whether processor is reachable for management operations
+			UnreachableReason:  proc.UnreachableReason, // Reason why processor is unreachable
+			NodeType:           proc.NodeType,          // TAP or PROCESSOR
+			CaptureInterfaces:  proc.CaptureInterfaces, // Interfaces being captured (TAP only)
 		})
 	}
 	return procInfos

@@ -315,6 +315,11 @@ func TestLocalSourceStatsAndBatchExposeSIPPressureWithoutCountingItAsLoss(t *tes
 	assert.Equal(t, uint64(2), batch.Stats.CaptureBufferRegularCapacity)
 	assert.Equal(t, uint64(1), batch.Stats.CaptureBufferSipCapacity)
 	assert.Equal(t, uint64(1), batch.Stats.CaptureBufferOutputCapacity)
+	require.NotNil(t, batch.Stats.QueueGaugesAvailable)
+	require.NotNil(t, batch.Stats.BufferUsageAvailable)
+	assert.True(t, batch.Stats.GetQueueGaugesAvailable())
+	assert.True(t, batch.Stats.GetBufferUsageAvailable())
+	assert.Positive(t, batch.Stats.BufferUsage)
 	assert.Equal(t, batch.Stats.CaptureBufferRegularDrops+batch.Stats.CaptureBufferSipDrops+batch.Stats.BatchChannelDrops, batch.Stats.Dropped)
 }
 

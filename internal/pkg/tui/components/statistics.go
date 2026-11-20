@@ -150,15 +150,16 @@ type HunterContribution struct {
 
 // ProcessorSummary represents aggregated stats for a processor.
 type ProcessorSummary struct {
-	Address          string
-	ProcessorID      string
-	Status           string // "healthy", "warning", "error", "disconnected"
-	HunterCount      int
-	TotalPackets     uint64
-	TotalDropped     uint64
-	AvgCPUPercent    float64
-	TotalMemoryRSS   uint64
-	TotalMemoryLimit uint64
+	PacketBatchReports *management.PacketBatchReportSet
+	Address            string
+	ProcessorID        string
+	Status             string // "healthy", "warning", "error", "disconnected"
+	HunterCount        int
+	TotalPackets       uint64
+	TotalDropped       uint64
+	AvgCPUPercent      float64
+	TotalMemoryRSS     uint64
+	TotalMemoryLimit   uint64
 }
 
 // DistributedStats holds aggregated statistics from distributed nodes.
@@ -543,6 +544,7 @@ func (s *StatisticsView) UpdateDistributedStats(hunters []HunterInfo, processors
 	s.pendingHunters = statisticsHunterSnapshot(hunters)
 	s.pendingProcessors = append([]ProcessorInfo(nil), processors...)
 	for i := range s.pendingProcessors {
+		s.pendingProcessors[i].PacketBatchReports = types.ClonePacketBatchReports(processors[i].PacketBatchReports)
 		s.pendingProcessors[i].Hunters = statisticsHunterSnapshot(processors[i].Hunters)
 		s.pendingProcessors[i].ProcessorPath = nil
 		s.pendingProcessors[i].CaptureInterfaces = nil
@@ -604,9 +606,10 @@ func (s *StatisticsView) prepareDistributedStats() {
 	ds.ProcessorSummaries = make([]ProcessorSummary, 0, len(processors))
 	for _, proc := range processors {
 		summary := ProcessorSummary{
-			Address:     proc.Address,
-			ProcessorID: proc.ProcessorID,
-			HunterCount: len(proc.Hunters),
+			PacketBatchReports: types.ClonePacketBatchReports(proc.PacketBatchReports),
+			Address:            proc.Address,
+			ProcessorID:        proc.ProcessorID,
+			HunterCount:        len(proc.Hunters),
 		}
 
 		// Map processor status
@@ -779,9 +782,9 @@ func (s *StatisticsView) prepareDistributedStats() {
 // HasDistributedData returns true if there is distributed data available.
 func (s *StatisticsView) HasDistributedData() bool {
 	if s.distributedDirty {
-		return len(s.pendingHunters) > 0
+		return len(s.pendingHunters) > 0 || s.hasReceiverPacketBatchReports()
 	}
-	return s.distributedStats != nil && s.distributedStats.TotalHunters > 0
+	return s.distributedStats != nil && s.distributedStats.TotalHunters > 0 || s.hasReceiverPacketBatchReports()
 }
 
 // UpdateVoIPCalls updates the VoIP stats provider with current call data.
@@ -1086,7 +1089,7 @@ func (s *StatisticsView) View() string {
 		return ""
 	}
 
-	if (s.stats == nil || s.stats.TotalPackets == 0) && s.offlineGlobal == nil && !s.HasProtocolStats() {
+	if (s.stats == nil || s.stats.TotalPackets == 0) && s.offlineGlobal == nil && !s.HasProtocolStats() && !s.hasReceiverPacketBatchReports() {
 		emptyStyle := lipgloss.NewStyle().
 			Foreground(lipgloss.Color("240")).
 			Align(lipgloss.Center, lipgloss.Center).
@@ -1107,7 +1110,13 @@ func (s *StatisticsView) renderContent() string {
 		return s.renderOfflineStatistics() + "\n\nProtocol statistics, Events, Calls and application metadata pending ordered analysis."
 	}
 	if s.stats == nil || s.stats.TotalPackets == 0 {
+		if s.currentSubView == SubViewDistributed && s.hasReceiverPacketBatchReports() {
+			return s.renderSubViewHeader() + "\n\n" + s.renderDistributedSubView()
+		}
 		parts := []string{s.renderOfflineStatistics()}
+		if s.hasReceiverPacketBatchReports() {
+			parts = append(parts, s.renderReceiverPacketBatchReports())
+		}
 		if s.HasProtocolStats() {
 			parts = append(parts, s.renderProtocolStats())
 		}
@@ -2175,6 +2184,10 @@ func (s *StatisticsView) renderDistributedSubView() string {
 
 	// Check if we have distributed data
 	if s.distributedStats == nil || s.distributedStats.TotalHunters == 0 {
+		if s.hasReceiverPacketBatchReports() {
+			result.WriteString(s.renderReceiverPacketBatchReports())
+			return result.String()
+		}
 		result.WriteString(valueStyle.Render("  No distributed nodes connected.\n"))
 		result.WriteString(valueStyle.Render("  Connect to a processor node to see:\n"))
 		result.WriteString(dimStyle.Render("    • Fleet overview (hunters/processors)\n"))
@@ -2333,6 +2346,7 @@ func (s *StatisticsView) renderDistributedSubView() string {
 	result.WriteString("\n")
 	result.WriteString(s.renderHunterDetectorDiagnostics())
 	result.WriteString(s.renderHunterFragmentDiagnostics())
+	result.WriteString(s.renderReceiverPacketBatchReports())
 	result.WriteString("\n")
 
 	// Load Distribution Section (horizontal bar chart)

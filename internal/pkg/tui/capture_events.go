@@ -1015,6 +1015,8 @@ func (m *Model) addProcessorFromTopologyUpdate(processor *management.ProcessorNo
 		m.connectionMgr.InvalidateRootProcessorCache("")
 	}
 
+	m.connectionMgr.Processors[nodeAddr].PacketBatchReports = types.ClonePacketBatchReports(processor.PacketBatchReports)
+
 	// Convert and store hunters for this processor (e.g., TAP virtual hunters)
 	if len(processor.Hunters) > 0 {
 		hunters := make([]components.HunterInfo, 0, len(processor.Hunters))
@@ -1167,6 +1169,8 @@ func (m Model) processTopologyNode(node *management.ProcessorNode, address strin
 			proc.TLSInsecure = tlsInsecure
 		}
 	}
+
+	m.connectionMgr.Processors[nodeAddr].PacketBatchReports = types.ClonePacketBatchReports(node.PacketBatchReports)
 
 	// Convert and store hunters for this processor
 	hunters := make([]components.HunterInfo, 0, len(node.Hunters))

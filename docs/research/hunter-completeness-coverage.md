@@ -2710,3 +2710,113 @@ and dedicated LI suites. The scoped receipt-ownership task is checked: 308 plan
 items are checked and 97 remain open. BatchStats consumption and broader source,
 custody and telemetry requirements remain open. Production and test source is
 unchanged during final qualification.
+
+<a id="hc-22-received-batch-reports"></a>
+
+## Receiver-owned packet-batch reports
+
+Version-1 `packet_batch_reports` is published by receiving processors in status
+and each topology node, CLI JSON and remote Nodes/Statistics. It is separate
+from current hunter heartbeats. An absent set is unsupported/unavailable; a
+qualified empty set has no current reports. Latest batches without source stats
+retain metadata and show source statistics unavailable.
+
+Report cells belong to exact direct registrations, configured delegated
+relay/origin pairs under current relay registrations, or one actual native
+capture activation. Source session IDs and epochs are metadata, not unbounded
+history keys. Replacement retires prior cells and changes a nonsecret local
+owner epoch. Report publication cannot change source counters, heartbeat
+statistics availability, contact time, health, raw loss, flow control or custody.
+
+Stored headers retain immediate peer and original source/session/capture identity,
+route-local sequence, sender creation time and actual arrival at network receipt
+or native handoff. Private monotonic arrival ordering rejects an older validation
+result after a newer received report, independent of sender clocks and sequence
+resets. Replay is unknown for best effort, historical or sender-declared current
+for reliable ingress, and historical for native offline handoff. Only terminal
+local reliable acceptance knows whether a batch is duplicate; proxies do not.
+Proxies record valid downstream input before upstream waits. Loss/retirement
+controls and locally restored custody processing do not publish packet reports.
+
+Known BatchStats scalars are copied without opaque unknown fields, packets or
+policy proofs. Optional counts, source counter epoch and saturation remain
+independent of ingress ownership. Fields 20/21 separately qualify queue gauges
+and buffer usage: missing is legacy unknown, false unavailable, true measured.
+Measured zero capacity is preserved, while percentage availability requires a
+consistent positive-capacity sample. Producer owner/gauge sampling is coherent;
+checked arithmetic computes native tap usage instead of silently reporting zero.
+Counters remain cumulative snapshots with their existing distinct units and
+legacy subset relationships. Neither reports nor repeated polls are increments,
+unique loss totals, derived rates or readiness evidence.
+
+All consumer boundaries detach nested snapshots. Nodes shows the selected
+receiver in its existing scrollable viewport; Statistics shows each receiver
+without adding reports to fleet totals, including when local packet and hunter
+counts are zero. Qualified empty report sets remain visible. Rendering sanitizes text, preserves
+absolute UTC arrival zero, handles small terminal dimensions and rejects an
+out-of-range reported percentage for display while preserving the JSON claim.
+Unknown report versions stay unqualified rather than guessed.
+
+The additive availability fields need no new delivery negotiation. A dynamic
+legacy protobuf descriptor removes fields 20/21 and tests all nine absent/false/
+true combinations. Deterministic bytes, batch digest, retained optional counters,
+canonical bounds and actual signed receipt verification remain identical through
+unknown-field decoding. No retained payload is rewritten and no new storage or
+signature version is introduced.
+
+Implementation: [wire contract](../../api/proto/management.proto),
+[source availability](../../api/proto/data.proto),
+[known-field projection](../../internal/pkg/batchreport/snapshot.go),
+[producer queue sampling](../../internal/pkg/hunter/forwarding/manager.go),
+[checked usage](../../internal/pkg/pipeline/queue_usage.go),
+[native counters](../../internal/pkg/processor/source/local_counters.go),
+[direct owner cells](../../internal/pkg/processor/hunter/packet_batch_reports.go),
+[relay owner cells](../../internal/pkg/processor/downstream/packet_batch_reports.go),
+[native handoff and publication](../../internal/pkg/processor/packet_batch_reports.go),
+[remote callback](../../internal/pkg/remotecapture/packet_batch_reports.go),
+[CLI JSON](../../internal/pkg/statusclient/json.go), and
+[shared remote rendering](../../internal/pkg/tui/components/packet_batch_reports.go).
+
+Regressions cover [payload exclusion and optional projection](../../internal/pkg/batchreport/snapshot_test.go),
+[legacy signed compatibility](../../internal/pkg/packetreceipt/batch_stats_compatibility_test.go),
+[producer sampled owners](../../internal/pkg/hunter/forwarding/queue_availability_test.go),
+[native sampled usage](../../internal/pkg/processor/source/queue_availability_test.go),
+[direct ownership/order](../../internal/pkg/processor/hunter/packet_batch_reports_test.go),
+[bounded relay cells](../../internal/pkg/processor/downstream/packet_batch_reports_test.go),
+[actual mTLS and native integrations](../../internal/pkg/processor/packet_batch_reports_integration_test.go),
+[JSON availability](../../internal/pkg/statusclient/packet_batch_reports_test.go),
+[remote callback](../../internal/pkg/remotecapture/packet_batch_reports_test.go),
+[TUI projection](../../internal/pkg/tui/packet_batch_reports_test.go), and
+[receiver rendering and dimensions](../../internal/pkg/tui/components/packet_batch_reports_test.go).
+
+Analysis revision remains `network-observations-v13`. No selection, authorization,
+expiry, resource bound, dependency or performance acceptance gate changes. Broader
+stage-loss, unique owned-byte, shutdown and general telemetry tasks remain open.
+
+Focused producer, receiver, compatibility and presentation regressions pass three
+times under the race detector in ordinary and LI builds. Actual mTLS ingress
+tests carry direct, relayed and reliable reports through status, topology and
+JSON, while native handoff and restored custody tests establish their different
+publication behavior. Review found a zero-local-packet Statistics empty-state
+guard; actual `PreparePresentation`/`View` regressions now cover both populated
+and qualified empty receiver sets without changing packet or hunter totals.
+
+Full affected LI races pass processor (175.023s), hunter forwarding (7.900s),
+source (3.518s), remote capture (2.973s), status client (1.264s), TUI (143.980s),
+components (106.035s), and all affected batch-report, receipt, pipeline,
+hunter/processor/TUI subpackages. After the Statistics visibility fix, the final
+full TUI LI race run passes TUI (85.004s), components (64.118s) and all TUI
+subpackages. Supported non-CUDA build
+partitions, vet and LI implementation exclusion pass. Generated data and
+management Go reproduce exactly with the established protobuf toolchain.
+
+Manual checks and all English, German and Catalan editions pass with all 6,649
+current messages translated. The existing gettext/mdBook version warning remains
+nonfatal. The additive BatchStats fields preserve legacy signed bytes, optional
+presence and retained custody without negotiation or migration.
+
+Final serialized `make test` passes all-tag packages, integration (128.981s) and
+dedicated LI suites. The scoped received-batch report row is checked: 309 plan
+items are checked and 97 remain open. Production and test source stayed unchanged
+during final qualification. Broader source-stage, unique owned-byte, shutdown and
+telemetry requirements remain open.

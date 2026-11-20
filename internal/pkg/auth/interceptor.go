@@ -25,6 +25,7 @@ var methodRoles = map[string]Role{
 	"/lippycat.events.v1.EventService/SubscribeEvents":               RoleSubscriber,
 	"/lippycat.data.RelayDataService/StreamRelayPackets":             RoleHunter,
 	"/lippycat.data.ReliablePacketService/StreamReliablePackets":     RoleHunter,
+	"/lippycat.data.ReliablePacketService/AuthenticateDestination":   RoleHunter,
 	"/lippycat.management.FilterPolicyService/GetSnapshot":           RoleHunter,
 	"/lippycat.management.FilterPolicyService/SubscribeSnapshots":    RoleHunter,
 	"/lippycat.management.FilterPolicyService/ApplySnapshot":         RoleAdmin,

@@ -19,6 +19,7 @@ func TestFailoverMethodsAuthorizeNodeAndPolicyAdministrationSeparately(t *testin
 	}{
 		{"/lippycat.data.RelayDataService/StreamRelayPackets", true, false},
 		{"/lippycat.data.ReliablePacketService/StreamReliablePackets", true, false},
+		{"/lippycat.data.ReliablePacketService/AuthenticateDestination", false, false},
 		{"/lippycat.management.FilterPolicyService/GetSnapshot", false, false},
 		{"/lippycat.management.FilterPolicyService/SubscribeSnapshots", true, false},
 		{"/lippycat.management.FilterPolicyService/ApplySnapshot", false, true},

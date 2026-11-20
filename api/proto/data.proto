@@ -31,6 +31,8 @@ service RelayDataService {
 // Reliable raw transport has an explicit custody boundary. Ordinary packet ACKs
 // never imply support for this service or permit deleting durable origin data.
 service ReliablePacketService {
+    // Fresh end-authority authentication; it grants no packet custody.
+    rpc AuthenticateDestination(RawDestinationAuthRequest) returns (RawDestinationAuthStatement);
     rpc StreamReliablePackets(stream ReliablePacketMessage) returns (stream ReliablePacketControl);
 }
 
@@ -40,6 +42,33 @@ message RawPacketIdentity {
     string capture_epoch = 3;
     string destination_id = 4;
     string ack_scope = 5;
+}
+
+// Additive control RPC: existing packet/receipt wire and signing input stay fixed.
+enum RawDestinationAuthDecision {
+    RAW_DESTINATION_AUTH_DECISION_UNSPECIFIED = 0;
+    RAW_DESTINATION_AUTH_DECISION_GRANTED = 1;
+    RAW_DESTINATION_AUTH_DECISION_PERMISSION_DENIED = 2;
+    RAW_DESTINATION_AUTH_DECISION_AUTHENTICATION_REJECTED = 3;
+}
+
+message RawDestinationAuthRequest {
+    repeated uint32 supported_versions = 1;
+    RawPacketIdentity identity = 2;
+    // Exactly 32 fresh cryptographically random bytes per request attempt.
+    bytes challenge = 3;
+    // Routing/delegation only; relays preserve identity, versions and challenge.
+    string relay_id = 4;
+}
+
+message RawDestinationAuthStatement {
+    uint32 version = 1;
+    RawPacketIdentity identity = 2;
+    bytes challenge = 3;
+    RawDestinationAuthDecision decision = 4;
+    string authority_id = 5;
+    // Domain-separated deterministic protobuf with signature cleared.
+    bytes signature = 6;
 }
 
 message RawPacketLossRange {

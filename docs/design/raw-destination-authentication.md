@@ -1,6 +1,6 @@
 # Fresh authentication for reliable raw destinations
 
-Status: proposed protocol design. This document does not enable raw destination controls or change the wire format.
+Status: additive authentication RPC and signing foundation implemented. Hunter destination controls are not yet connected to this RPC; no raw re-enable flag is exposed. Existing packet opens, custody receipts and their signing inputs are unchanged.
 
 ## Existing trust and the replay boundary
 
@@ -12,16 +12,16 @@ The first `ReliablePacketControl` can carry a signed `RawPacketReceipt` with zer
 
 A CA-valid relay's registration response, gRPC status, flow control or forwarded old signature cannot prove the current decision of the final receipt authority. Invalid signatures, malformed controls, EOF, TLS failures, timeouts and unavailable routes must not create or clear a durable access decision.
 
-## Proposed additive authority RPC
+## Additive authority RPC
 
-Add a separate unary method to `ReliablePacketService` in `api/proto/data.proto`:
+A separate unary method belongs to `ReliablePacketService` in `api/proto/data.proto`:
 
 ```protobuf
 rpc AuthenticateDestination(RawDestinationAuthRequest)
     returns (RawDestinationAuthStatement);
 ```
 
-Use new messages rather than adding fields to existing packet opens or custody receipts. Existing raw parsers reject unknown fields. An additive method keeps their strict packet contract and all existing receipt signing bytes intact. An older server returns `Unimplemented`; this means fresh authentication is unsupported, never permission to downgrade an explicit re-enable request. Ordinary legacy delivery and signed custody processing remain available under their existing authorization rules.
+New messages avoid adding fields to existing packet opens or custody receipts. Existing raw parsers reject unknown fields. The additive method keeps their strict packet contract and all existing receipt signing bytes intact. An older server returns `Unimplemented`; this means fresh authentication is unsupported, never permission to downgrade an explicit re-enable request. Ordinary legacy delivery and signed custody processing remain available under their existing authorization rules.
 
 The request contains:
 
@@ -68,6 +68,35 @@ A direct endpoint can additionally prove that its verified TLS leaf public key e
 
 ## Integration points and ownership
 
+The wire messages, bounded `packetreceipt` signer/verifier and
+`packetforwarding.RequestDestinationAuthentication` are implemented. The client
+creates a fresh challenge for every call, privately snapshots request and response,
+checks cancellation and verifies the configured authority before returning an
+immutable typed decision. Bare RPC statuses and zero-valued decisions carry no
+proof. Returning a verified decision does not mutate a spool or authorize a later
+generation to reuse it.
+
+The processor authenticates a direct source through its verified TLS identity and
+current packet-mode registration, or a relay through its verified TLS identity,
+current packet-mode registration and configured origin delegation. Final local
+signing pins the exact registration. Relays release registration locks during the
+bounded upstream call, preserve identity/challenge/version and return the opaque
+statement only after checking their local registration and selected upstream
+generation again. Authentication never opens a producer store or accepts custody.
+
+The current receiver issues `GRANTED` only. Existing authorization has no separate
+identity-preserving revoked-credential registry or mutable destination permission
+source from which to issue a signed denial. Missing registration, invalid
+delegation, unavailable destination, internal policy faults and interceptor
+authentication failures stay unsigned errors. Both denial decisions are signed
+and verified by the cryptographic contract for a future issuer that can establish
+the authenticated origin independently; the receiver must not invent that proof.
+
+Hunter startup intent, generation/pass/stream-fenced access publication,
+production quiescence and independent disconnected retention remain to be wired.
+In particular, callers must not use the new RPC result to bypass the current
+spool access state or treat legacy readiness as a fresh grant.
+
 | Area | Files and required change |
 | --- | --- |
 | Wire contract | `api/proto/data.proto`, `api/gen/data/`: additive RPC and new messages only; regenerated descriptors; old-method and old-peer compatibility tests. |
@@ -85,7 +114,7 @@ Send failures require care: a gRPC `Send` can report EOF while the sole concurre
 ## Required correctness evidence
 
 - [x] Verify legacy readiness replay remains compatible but cannot clear a saved block.
-- [ ] An old authority statement fails against a new nonce for the same full identity; different identity, destination, scope, version and decision substitutions fail.
+- [x] An old authority statement fails against a new nonce for the same full identity; different identity, destination, scope, version and decision substitutions fail.
 - [ ] A real hunter–relay–authority path grants explicit enable only after fresh end-authority proof; a relay with a valid unrelated TLS certificate cannot forge or replay it.
 - [ ] Unsigned errors, malformed statements, invalid origin/delegation claims, old peers and stale generation callbacks leave a persisted block intact.
 - [ ] Fresh signed denials block all new reliable production and handoff across restart/failover while admitted signed ACKs, exact expiry/loss and retention bounds remain correct.

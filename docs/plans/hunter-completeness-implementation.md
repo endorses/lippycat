@@ -13096,3 +13096,74 @@ not-run. No dependency, signing-input or wire-format changes are introduced.
 This verified increment brings checklist accounting to 274 checked and 108 open.
 The [HC-26 hunter ledger](../research/hunter-completeness-coverage.md#hc-26-hunter-intent)
 records exact source blobs and bounded evidence; HC-26 remains partial.
+
+
+### Fresh raw destination authentication protocol foundation
+
+- [x] Add an additive bounded nonce-bound raw authentication RPC, domain-separated authority signing and verification, an immutable verified client decision, and registration/generation-fenced receiver and opaque relay transport without changing existing custody signing inputs.
+
+`ReliablePacketService.AuthenticateDestination` uses new request/statement types.
+The request offers version 1 and a fresh 32-byte cryptographic challenge bound to
+the full retained raw identity, destination and ACK scope. Version, decision,
+identity, challenge and authority are signed under a separate domain. Existing
+raw open, packet, receipt and retirement fields and their signing inputs stay
+unchanged. Unknown fields, malformed identities, oversized input, unsupported
+versions, invalid decisions, a different challenge and other authority keys fail
+closed. The client bounds RPC messages, privately snapshots values and rejects
+canceled responses; unsigned statuses never become typed rejection proof.
+
+The receiver requires the existing verified mTLS source identity and exact
+packet-mode hunter registration, or verified relay identity plus configured
+origin delegation and current packet registration. Local signing pins that exact
+registration. A relay changes only `relay_id`, does not claim custody, and checks
+local registration and upstream generation after its bounded network call.
+Authentication creates no producer session or retained packet record.
+
+The current receiver issues fresh grants only. It has no separate authenticated
+revocation record or destination-permission source that justifies signed denial
+issuance. Bad delegation, missing registration, unavailable destination, temporary
+policy readiness and API-key interceptor failures remain unsigned errors;
+a valid relay cannot obtain a durable denial for an arbitrary victim. The crypto
+and client contracts verify both bounded denial decisions, but those tests do not
+claim that the receiver already has an issuer for them.
+
+Raw hunter startup intent, atomic generation/pass/stream/identity access-state
+publication, protocol/capture quiescence before production, disconnected blocked
+retention and explicit command controls remain unimplemented. Initial setup,
+finite-pass replacement and sealed retry all need that integration; performing a
+challenge in only one stream factory would be incomplete. Administrative purge
+and the broad phase-8 rows remain open. The
+[fresh authentication design](../design/raw-destination-authentication.md) records
+these implemented contracts and remaining ownership requirements.
+
+Focused crypto races pass three repetitions (full packetreceipt suite: 2.322s),
+including unchanged legacy receipt vectors, separate signing domains, canonical
+encoding and Ed25519/P-256/RSA-2048. The client and authorization regressions pass
+race ×3 (1.075s and 1.015s): fresh nonce, replay rejection, exact identity, typed
+denial proof, canceled response/entropy, request isolation and bounded calls.
+
+Receiver/relay races pass three repetitions across processor (1.298s), hunter
+registration (1.028s), downstream registration (1.028s) and upstream (1.064s).
+Actual mTLS direct and relay-to-authority fixtures verify signed grants, origin
+proof, victim refusal without a signed denial, unchanged custody files/counters
+and local registration replacement while proof is outstanding. Separate upstream
+fixtures cover generation replacement, cancellation, opaque response preservation,
+response bounds and unsupported peers.
+
+Required `make test` passes the all-tag integration and dedicated LI suites.
+`make build-matrix verify-no-li` passes supported non-CUDA builds, compilation,
+vet and LI exclusion. Affected `all,li` races pass packetreceipt, auth, raw client,
+processor (199.969s), hunter/downstream registrations and upstream. Existing raw
+receipt signing input/vectors and event schema remain unchanged. Generated data
+code uses protoc 36.1, protoc-gen-go 1.36.12 and protoc-gen-go-grpc 1.6.2; no
+runtime dependency is added or updated. CUDA and privileged live capture remain
+not-run. No manual content changes in this increment.
+
+A targeted recheck leaves the first broad phase-8 event-binding task unchecked:
+ordinary event wire envelopes/losses do not yet project the physical capture epoch.
+Destination and SPKI are already part of full session-policy comparison and the
+immutable enclosing namespace.
+
+This increment brings checklist accounting to 275 checked and 108 open. The
+[HC-26 raw authentication ledger](../research/hunter-completeness-coverage.md#hc-26-raw-authentication)
+records exact source and schema blobs; the broader finding remains partial.

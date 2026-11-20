@@ -1254,3 +1254,67 @@ each covering all 6,563 current messages. Affected ordinary/LI CLI contracts pas
 Generated manual output is removed. CUDA and privileged live capture remain
 **not-run**. These checks qualify this increment, not the remaining broad
 phase-8 requirements.
+
+
+<a id="hc-26-raw-authentication"></a>
+
+### HC-26 follow-up: fresh raw authentication protocol foundation
+
+HC-26 remains **partial**. The additive
+`ReliablePacketService.AuthenticateDestination` RPC carries a fresh 32-byte nonce
+and complete raw identity, destination and ACK scope. New statements sign exact
+version, identity, nonce, decision and configured authority under
+`lippycat/raw-destination-authentication/v1` with its terminating zero byte.
+Existing packet opens, custody/retirement receipts, their signing input and
+legacy signature vectors are unchanged. Request/response limits and strict
+shape/version/unknown-field checks bound control work.
+
+The hunter client returns an immutable verified decision only for its private
+request/response snapshots and current uncanceled call. A zero value, unsigned
+RPC status, replayed statement or compatibility readiness supplies no proof. The
+receiver authenticates the mTLS origin or delegated relay and pins its exact
+packet-mode registration during local signing. Relay forwarding preserves all
+signed inputs and opaque output, changes only routing identity, bounds the call
+and rechecks local registration and selected upstream generation before return.
+No authentication call creates custody or a producer session.
+
+The receiver issues grants only. Signed denial issuance still needs an
+independently authenticated origin permission/revocation source. Bad delegation,
+missing registration and temporary route/policy failures stay unsigned; a relay
+cannot obtain a signed denial for an arbitrary victim. The wire/crypto/client
+contracts support verification of both denial decisions without claiming an
+implemented receiver policy for issuing them.
+
+| Evidence | Executed result and scope |
+| --- | --- |
+| Crypto binding, replay/substitution, bounds, canonical encoding, separate domains and existing vectors | Full packetreceipt race suite ×3 passed (2.322s); Ed25519, P-256 and RSA-2048 exercised. Generated unimplemented-service fixture confirms unsupported RPC behavior, not arbitrary old-binary interoperability. |
+| Client challenge, typed proof and auth role | Focused client/auth races ×3 passed (1.075s / 1.015s). Fresh nonce, old nonce rejection, full identity, unsigned statuses, zero proof, request isolation, cancellation and message limits asserted. |
+| Actual mTLS direct and relay-to-authority request | Processor focused races ×3 passed (1.298s). Verified signed grant, victim/forged-origin refusal with no statement, no custody file/counter changes, and local registration replacement while authority proof is outstanding. |
+| Registration pins and opaque upstream route | Focused races ×3 passed hunter/downstream (1.028s each), upstream (1.064s); replacement, cancellation, size limit, unsupported peer and unchanged forwarded fields asserted. |
+| Required integration/build qualification | `make test` and supported non-CUDA `make build-matrix verify-no-li` passed against the committed event schema. |
+| Affected `all,li` races | Passed packetreceipt, auth, hunter raw client, processor (199.969s), hunter/downstream registrations and upstream. |
+
+Raw startup intent, current generation/pass/stream/identity CAS, protocol and
+capture quiescence, independent blocked retention, command controls and
+administrative purge remain open. The new RPC is not yet invoked by raw hunter
+connection setup. No raw re-enable flag is exposed. CUDA, privileged live capture
+and arbitrary external peers remain **not-run**. Manual content is unchanged.
+
+The targeted event-binding audit also leaves physical capture-epoch wire
+projection open. Existing full-policy destination/SPKI comparisons and immutable
+namespace binding remain credited.
+
+| Artifact | Path | Git blob |
+| --- | --- | --- |
+| Additive raw data schema | [api/proto/data.proto](../../api/proto/data.proto) | `be2326b3474739db362cb0279637c96e9651e7dc` |
+| Generated data messages | [api/gen/data/data.pb.go](../../api/gen/data/data.pb.go) | `630c54ff7f8482c68272d72c49d92f54e724b8a1` |
+| Generated service | [api/gen/data/data_grpc.pb.go](../../api/gen/data/data_grpc.pb.go) | `2e6cbbca5f2a5ad92ce32b235b1dc45d4f71fe87` |
+| Authority signing and validation | [internal/pkg/packetreceipt/destination_authentication.go](../../internal/pkg/packetreceipt/destination_authentication.go) | `a4243b946ce7efe718e600658c3813fa0d2e3862` |
+| Immutable client decision | [internal/pkg/hunter/packetforwarding/destination_authentication.go](../../internal/pkg/hunter/packetforwarding/destination_authentication.go) | `7ecbe298475e764ce9ed6f2e70e54bdca2792b63` |
+| Final receiver and relay admission | [internal/pkg/processor/raw_destination_authentication.go](../../internal/pkg/processor/raw_destination_authentication.go) | `e2c8704009003ee9f8c5c2643e8d2e6e5e6f7d74` |
+| Hunter registration pin | [internal/pkg/processor/hunter/raw_destination_authentication.go](../../internal/pkg/processor/hunter/raw_destination_authentication.go) | `c62199747e3814c9f52ac37a14bcbfacdfbf159f` |
+| Relay registration pin | [internal/pkg/processor/downstream/raw_destination_authentication.go](../../internal/pkg/processor/downstream/raw_destination_authentication.go) | `9ae84909663ea0d2af4174903b68ac55b520093f` |
+| Selected upstream route | [internal/pkg/processor/upstream/raw_destination_authentication.go](../../internal/pkg/processor/upstream/raw_destination_authentication.go) | `d18da84cab64f05539eafe50c4140ceff9304646` |
+| RPC role authorization | [internal/pkg/auth/interceptor.go](../../internal/pkg/auth/interceptor.go) | `1a7b88b9f02e05755a594c3b40b5735425f0b625` |
+| Unchanged custody signing | [internal/pkg/packetreceipt/receipt.go](../../internal/pkg/packetreceipt/receipt.go) | `49c2ba116675c324413a4682855603c8d4cd4377` |
+| Unchanged legacy vectors | [internal/pkg/packetreceipt/testdata/signature_vectors.json](../../internal/pkg/packetreceipt/testdata/signature_vectors.json) | `dd016d76cb5732bb2143196077a138944f4bc573` |

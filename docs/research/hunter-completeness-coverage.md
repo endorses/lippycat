@@ -1024,3 +1024,53 @@ CUDA remain **not-run**. There is no manual behavior change in this increment.
 | Raw state publication | [internal/pkg/packetspool/destination_access.go](../../internal/pkg/packetspool/destination_access.go) | `bd223930314d6d94263fc9d7af8ab08753b02acb` |
 | Raw checkpoint extension | [internal/pkg/packetspool/types.go](../../internal/pkg/packetspool/types.go) | `dd5dcca278d2cee7076226f49205cf48510b5715` |
 | Final payload admission | [internal/pkg/hunter/packetforwarding/client.go](../../internal/pkg/hunter/packetforwarding/client.go) | `0ebbade3c6035ebb439a470e76427b01d741d9ea` |
+
+<a id="hc-26-event-access"></a>
+
+## HC-26 follow-up — Event access storage and final offer fence
+
+HC-26 remains **partial**. Event-spool access state now survives journal and
+checkpoint recovery and drained session reset. Ordinary production and replay
+observe the gate; exact loss, valid earlier receipts and independent loss offers
+retain their separate authority. Blocked retention expires records without a new
+enqueue, committing exact omission coverage before file deletion. An already
+assigned event becomes an exact omission without permanently disabling the sink.
+
+First access mutation publishes sticky sender storage version `3`; older readers
+reject that version. The new format requires access state and strict JSON grammar,
+while legacy metadata cannot hide an access field. Access stays separate from
+immutable session policy, and an upgraded unbound backlog cannot silently acquire
+a destination. Unbound sessions cannot re-enable. Full current policy and blocked
+generation comparisons reject stale callbacks, including after failed reblock
+and same-handle recovery. See the [internal contract](../design/event-destination-access.md).
+
+| Boundary | Executed regression examples | Observed result |
+| --- | --- | --- |
+| Restart, session reset and failed reblock | [`TestEventDestinationAccessRestartReceiptAndSessionReset`, `TestEventDestinationAccessFailedReblockCannotReleaseEarlierAuthentication`](../../internal/pkg/hunter/eventspool/destination_access_test.go) | Full spool race suite, three repetitions: passed (13.312s). |
+| Upgrade/journal publication and retention custody | [`TestEventDestinationAccessUpgradePublicationOutcomes`, `TestEventDestinationAccessJournalPublicationOutcomes`, `TestEventDestinationAccessRetentionCommitsExactLossBeforeDeleting`](../../internal/pkg/hunter/eventspool/destination_access_test.go) | Same full executed suite: passed; includes known failure, uncertainty and committed-error cases. |
+| Cumulative versus independent loss offers | [`TestEventDestinationAccessLossOfferCannotAdmitEarlierBlockedPayload`](../../internal/pkg/hunter/eventspool/destination_access_test.go), [`TestBlockedEventSenderReportsLossWithoutCustodyAdvanceAndResumes`](../../internal/pkg/hunter/eventforwarding/destination_access_test.go) | Spool and forwarding race suites, three repetitions: passed; later loss-only offer cannot retire unsent ordinary payload. |
+| Block during pacing, sink resume and idle expiry | [`TestEventBlockDuringPacingPreservesOfferAndAdmittedReceipt`, `TestBlockedEventSinkRetainsExactOmissionAndCanEnable`, `TestIdleEventBlockWakesRetentionWithoutNewEnqueue`](../../internal/pkg/hunter/eventforwarding/destination_access_test.go) | Full forwarding race suite, three repetitions: passed (10.171s). |
+| Malformed metadata and downgrade | [`TestEventDestinationAccessMalformedRecoveryPreservesDisk`, `TestEventDestinationAccessStorageDowngradeFenceAndLegacyBinding`](../../internal/pkg/hunter/eventspool/destination_access_test.go) | Same executed spool suite: passed. Downgrade test reproduces baseline version predicates and reads actual headers; an older executable was not run. |
+
+The bound forwarding fixture uses real verified TLS peer state to exercise the
+internal sender check. It does not qualify end-to-end command/gRPC authorization.
+Command/authentication wiring, shared destination ownership across new upstream
+routes and administrative purge remain open. Pending loss-carrier creation stays
+with its producer owner. Event wire/schema, receipt inputs and receiver storage
+are unchanged; qualification uses the committed event API. No manual behavior
+changes in this increment. Privileged live capture and CUDA remain **not-run**.
+
+`make test` passes all-tag integration and dedicated LI packages.
+`make build-matrix verify-no-li` passes supported non-CUDA builds, package
+compilation, vet and LI exclusion.
+Affected LI races pass for all hunter packages, processor/upstream, full processor
+and hunt/process/tap commands.
+
+| Artifact | Path | Git blob |
+| --- | --- | --- |
+| Access and retention owner | [internal/pkg/hunter/eventspool/destination_access.go](../../internal/pkg/hunter/eventspool/destination_access.go) | `94ef136ec0a4a68e258706c0baf5747bba183ecd` |
+| Version and binding validation | [internal/pkg/hunter/eventspool/destination.go](../../internal/pkg/hunter/eventspool/destination.go) | `45ea0cd982ff276e1196cce445915c1f9fa18967` |
+| Enqueue and final offer boundary | [internal/pkg/hunter/eventspool/spool.go](../../internal/pkg/hunter/eventspool/spool.go) | `5dd7f011a7db84079e4a3abe60f2ac1dbde0b7ad` |
+| Journal/checkpoint ownership | [internal/pkg/hunter/eventspool/storage.go](../../internal/pkg/hunter/eventspool/storage.go) | `19c5e843e7941da3297a64fa1adc4274e208542f` |
+| Forwarding park and maintenance | [internal/pkg/hunter/eventforwarding/client.go](../../internal/pkg/hunter/eventforwarding/client.go) | `d29894577d2bb157bcaf836f41b3954efe61b26b` |
+| Assigned omission and later enable | [internal/pkg/hunter/eventforwarding/sink.go](../../internal/pkg/hunter/eventforwarding/sink.go) | `cb534f6dc81d947c05c0872ea7be384ced79f50d` |

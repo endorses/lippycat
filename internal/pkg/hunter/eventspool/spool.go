@@ -18,6 +18,7 @@ import (
 	"time"
 
 	eventsv1 "github.com/endorses/lippycat/api/gen/events/v1"
+	"github.com/endorses/lippycat/internal/pkg/destinationaccess"
 	"github.com/endorses/lippycat/internal/pkg/events/protoadapter"
 	"google.golang.org/protobuf/proto"
 )
@@ -30,6 +31,7 @@ const (
 	recordVersion              = uint16(1)
 	manifestVersion            = uint32(1)
 	destinationManifestVersion = uint32(2)
+	accessManifestVersion      = uint32(3)
 	headerSize                 = 30
 	defaultCheckpointEvery     = uint64(128)
 	defaultRetrievalLimit      = 128
@@ -54,6 +56,7 @@ var (
 	ErrPendingLossCapacity      = errors.New("event spool pending loss metadata capacity exhausted")
 	ErrClosed                   = errors.New("event spool is closed")
 	ErrLegacyDestinationUnbound = errors.New("legacy event spool destination is unknown; retain this directory for explicit historical recovery and use a new directory for bound delivery")
+	ErrDestinationBlocked       = errors.New("event spool destination access is blocked")
 	ErrDestinationBinding       = errors.New("event spool destination binding differs; use its original destination and authority or a separate directory")
 )
 
@@ -127,9 +130,10 @@ type manifest struct {
 	PendingLosses                                              []*eventsv1.EventLoss `json:"pending_losses,omitempty"`
 	SourceNodeID, ProducerSessionID                            string
 	LastEventSequence, LastBatchSequence, RetiredBatchSequence uint64
-	OfferedBatchSequence                                       uint64         `json:"offered_batch_sequence,omitempty"`
-	LossOfferedBatchSequence                                   uint64         `json:"loss_offered_batch_sequence,omitempty"`
-	SessionPolicy                                              *SessionPolicy `json:"session_policy,omitempty"`
+	OfferedBatchSequence                                       uint64                   `json:"offered_batch_sequence,omitempty"`
+	LossOfferedBatchSequence                                   uint64                   `json:"loss_offered_batch_sequence,omitempty"`
+	SessionPolicy                                              *SessionPolicy           `json:"session_policy,omitempty"`
+	DestinationAccess                                          *destinationaccess.State `json:"destination_access,omitempty"`
 }
 type transaction struct {
 	Version                                                    uint32 `json:"version"`
@@ -139,10 +143,11 @@ type transaction struct {
 	PendingLosses                                              []*eventsv1.EventLoss `json:"pending_losses,omitempty"`
 	SourceNodeID, ProducerSessionID                            string
 	LastEventSequence, LastBatchSequence, RetiredBatchSequence uint64
-	OfferedBatchSequence                                       uint64         `json:"offered_batch_sequence,omitempty"`
-	LossOfferedBatchSequence                                   uint64         `json:"loss_offered_batch_sequence,omitempty"`
-	SessionPolicy                                              *SessionPolicy `json:"session_policy,omitempty"`
-	ResetSession                                               bool           `json:"reset_session,omitempty"`
+	OfferedBatchSequence                                       uint64                   `json:"offered_batch_sequence,omitempty"`
+	LossOfferedBatchSequence                                   uint64                   `json:"loss_offered_batch_sequence,omitempty"`
+	SessionPolicy                                              *SessionPolicy           `json:"session_policy,omitempty"`
+	DestinationAccess                                          *destinationaccess.State `json:"destination_access,omitempty"`
+	ResetSession                                               bool                     `json:"reset_session,omitempty"`
 }
 
 type EnqueueResult struct {
@@ -152,10 +157,12 @@ type EnqueueResult struct {
 }
 type RetentionResult struct{ Committed bool }
 type Status struct {
-	LogicalBytes, PhysicalBytes                     uint64
-	PendingRecords, PendingLosses                   int
-	DurabilityUncertain, CheckpointRequired, Closed bool
-	CleanupError                                    string
+	LogicalBytes, PhysicalBytes                        uint64
+	PendingRecords, PendingLosses                      int
+	DurabilityUncertain, CheckpointRequired, Closed    bool
+	CleanupError                                       string
+	DestinationAccess                                  destinationaccess.State
+	DestinationAccessPresent, DestinationAccessPending bool
 }
 type Metrics struct{ TransactionRecordVisits, ReplayRecordVisits, RetrievalCalls, RetrievalClones, RetrievalVisits, ACKRemovalVisits, MetadataBytes, Syncs, Checkpoints, Rotations, JournalFrames, MaxJournalFrames uint64 }
 type CleanupError struct {
@@ -217,6 +224,9 @@ type Spool struct {
 	checkpointRecordBase                                                      int
 	commitCount                                                               uint64
 	sessionPolicy                                                             *SessionPolicy
+	destinationAccessState                                                    *destinationaccess.State
+	destinationBlockRequested, destinationBlockUncommitted                    bool
+	destinationAccessChanged                                                  chan struct{}
 	recoveryTailOffset                                                        *int64
 }
 
@@ -338,19 +348,19 @@ func readManifest(path string) (manifest, error) {
 		return manifest{}, fmt.Errorf("read event spool manifest %q: %w", path, err)
 	}
 	var m manifest
-	if err = json.Unmarshal(payload, &m); err != nil {
+	if err = decodeStorageMetadata(payload, &m); err != nil {
 		return manifest{}, fmt.Errorf("read event spool manifest %q: %w", path, err)
 	}
-	if (m.Version != manifestVersion && m.Version != destinationManifestVersion) || m.Generation == 0 {
+	if (m.Version != manifestVersion && m.Version != destinationManifestVersion && m.Version != accessManifestVersion) || m.Generation == 0 {
 		return manifest{}, fmt.Errorf("read event spool manifest %q: unsupported version or generation", path)
 	}
-	if err := validateStoragePolicy(m.Version, m.SessionPolicy); err != nil {
+	if err := validateStorageState(m.Version, m.SessionPolicy, m.DestinationAccess); err != nil {
 		return manifest{}, fmt.Errorf("read event spool manifest: %w", err)
 	}
 	return m, nil
 }
 func (s *Spool) loadManifest(m manifest) error {
-	if err := validateStoragePolicy(m.Version, m.SessionPolicy); err != nil {
+	if err := validateStorageState(m.Version, m.SessionPolicy, m.DestinationAccess); err != nil {
 		return err
 	}
 	seen := map[string]bool{}
@@ -432,6 +442,7 @@ func (s *Spool) loadManifest(m manifest) error {
 	if expectedBatch := max(observedBatch, m.RetiredBatchSequence); m.LastBatchSequence != expectedBatch {
 		return fmt.Errorf("read event spool manifest: batch high-water mark %d differs from active and retired state %d", m.LastBatchSequence, expectedBatch)
 	}
+	s.destinationAccessState = cloneAccess(m.DestinationAccess)
 	s.bytes = total
 	s.pendingLosses = normalizeLosses(m.PendingLosses)
 	s.generation = m.Generation
@@ -583,6 +594,14 @@ func (s *Spool) Enqueue(batch *eventsv1.ProtocolEventBatch) (EnqueueResult, erro
 	defer s.mu.Unlock()
 	if err := s.mutable(); err != nil {
 		return EnqueueResult{}, err
+	}
+	if s.destinationBlocked() {
+		if !isLossOnlyBatch(batch) {
+			return EnqueueResult{}, ErrDestinationBlocked
+		}
+		if _, err := marshalAndValidate(batch, s.config.MaxRecordBytes); err != nil {
+			return EnqueueResult{}, fmt.Errorf("enqueue blocked destination loss carrier: %w", err)
+		}
 	}
 	s.retryKnownCleanup()
 	if s.identitySet && (batch.GetSourceNodeId() != s.singleSource || batch.GetProducerSessionId() != s.singleProducer) {
@@ -793,6 +812,26 @@ func (s *Spool) MarkOffered(source, session string, sequence uint64) error {
 	}
 	if !s.singleSession(source, session) || sequence == 0 || sequence > s.lastBatchSequence {
 		return errors.New("mark offered event batch: invalid session or sequence")
+	}
+	if s.destinationBlocked() {
+		lossOnly := false
+		for _, r := range s.records {
+			if r.batch.GetSourceNodeId() != source || r.batch.GetProducerSessionId() != session {
+				continue
+			}
+			retainedSequence := r.batch.GetBatchSequence()
+			// The offered frontier is cumulative. A loss carrier cannot offer
+			// an earlier retained payload that this block prevented sending.
+			if retainedSequence > s.offeredBatchSequence && retainedSequence <= sequence && !isLossOnlyBatch(r.batch) {
+				return ErrDestinationBlocked
+			}
+			if retainedSequence == sequence {
+				lossOnly = isLossOnlyBatch(r.batch)
+			}
+		}
+		if !lossOnly {
+			return ErrDestinationBlocked
+		}
 	}
 	if sequence <= s.offeredBatchSequence {
 		return nil
@@ -1096,7 +1135,7 @@ func (s *Spool) FlushPendingLosses(source, session string, batchSequence uint64,
 func (s *Spool) Status() Status {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	st := Status{LogicalBytes: s.bytes, PhysicalBytes: s.physicalBytes, PendingRecords: len(s.records), PendingLosses: len(s.pendingLosses), DurabilityUncertain: s.uncertain, CheckpointRequired: s.checkpointRequired, Closed: s.closed}
+	st := Status{DestinationAccess: s.destinationAccess(), DestinationAccessPresent: s.destinationAccessState != nil, DestinationAccessPending: s.destinationBlockUncommitted, LogicalBytes: s.bytes, PhysicalBytes: s.physicalBytes, PendingRecords: len(s.records), PendingLosses: len(s.pendingLosses), DurabilityUncertain: s.uncertain, CheckpointRequired: s.checkpointRequired, Closed: s.closed}
 	if s.cleanupErr != nil {
 		st.CleanupError = s.cleanupErr.Error()
 	}
@@ -1124,6 +1163,7 @@ func (s *Spool) Recover() error {
 	s.offeredBatchSequence = 0
 	s.lossOfferedBatchSequence = 0
 	s.sessionPolicy = nil
+	s.destinationAccessState = nil
 	s.recoveryTailOffset = nil
 	s.cleanupErr = nil
 	s.orphanFailures = nil
@@ -1136,6 +1176,10 @@ func (s *Spool) Recover() error {
 		return fmt.Errorf("recover event spool: %w", err)
 	}
 	s.checkpointRecordBase = len(s.records)
+	if !s.destinationBlockUncommitted {
+		s.destinationBlockRequested = s.destinationAccess().Mode == destinationaccess.Blocked
+	}
+	s.notifyDestinationAccessChanged()
 	s.diagnosticUnavailable = false
 	return nil
 }

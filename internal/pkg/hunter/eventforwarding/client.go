@@ -12,6 +12,7 @@ import (
 
 	"github.com/endorses/lippycat/api/gen/data"
 	eventsv1 "github.com/endorses/lippycat/api/gen/events/v1"
+	"github.com/endorses/lippycat/internal/pkg/destinationaccess"
 	"github.com/endorses/lippycat/internal/pkg/eventdest"
 	"github.com/endorses/lippycat/internal/pkg/events/protoadapter"
 	"github.com/endorses/lippycat/internal/pkg/hunter/eventspool"
@@ -70,6 +71,8 @@ type Client struct {
 }
 
 const batchFetchLimit = 128
+
+const blockedRetentionInterval = 100 * time.Millisecond
 
 func (c *Client) ProducerSessionID() string { return c.config.ProducerSessionID }
 
@@ -430,9 +433,22 @@ serveLoop:
 			continue
 		default:
 		}
+		// Subscribe before reading state so a concurrent access decision cannot
+		// strand an idle sender or be lost between observation and parking.
+		accessChanged := c.spool.DestinationAccessChanges()
+		access := c.spool.Status()
+		blocked := access.DestinationAccess.Mode == destinationaccess.Blocked || access.DestinationAccessPending
+		if blocked {
+			if err := c.spool.MaintainRetention(); err != nil {
+				if nonCleanupError(err) != nil {
+					return fmt.Errorf("serve event forwarding: blocked retention: %w", err)
+				}
+				logCommittedCleanup(err)
+			}
+		}
 		var pacingTimer pacing.Timer
 		var pacingReady <-chan time.Time
-		if paused && reporter != nil && lossResult == nil {
+		if (paused || blocked) && reporter != nil && lossResult == nil {
 			if len(lossCached) == 0 && needLossFetch {
 				var err error
 				lossCached, lossScanAfter, err = c.spool.LossBatchesAfter(c.config.SourceNodeID, c.config.ProducerSessionID, lossScanAfter, batchFetchLimit)
@@ -460,7 +476,7 @@ serveLoop:
 				continue serveLoop
 			}
 		}
-		if !paused {
+		if !paused && !blocked {
 			if len(cached) == 0 && needFetch {
 				var err error
 				cached, err = c.spool.BatchesAfter(c.config.SourceNodeID, c.config.ProducerSessionID, highestSent, batchFetchLimit)
@@ -485,11 +501,14 @@ serveLoop:
 						break
 					}
 				}
-				cached[0] = nil
-				cached = cached[1:]
 				if err := c.spool.MarkOffered(c.config.SourceNodeID, c.config.ProducerSessionID, sequence); err != nil {
+					if errors.Is(err, eventspool.ErrDestinationBlocked) {
+						continue serveLoop
+					}
 					return fmt.Errorf("serve event forwarding: record offer %d: %w", sequence, err)
 				}
+				cached[0] = nil
+				cached = cached[1:]
 				if len(next.Events) > 0 {
 					c.pacer.Admit()
 				}
@@ -508,17 +527,38 @@ serveLoop:
 			}
 		}
 
+		var retentionTimer *time.Timer
+		var retentionReady <-chan time.Time
+		if blocked {
+			retentionTimer = time.NewTimer(blockedRetentionInterval)
+			retentionReady = retentionTimer.C
+		}
+		// Timers are stopped before control processing, including its error paths.
+		stopRetention := func() {
+			if retentionTimer != nil {
+				retentionTimer.Stop()
+			}
+		}
 		select {
 		case <-ctx.Done():
+			stopRetention()
 			if pacingTimer != nil {
 				pacingTimer.Stop()
 			}
 			return ctx.Err()
+		case <-accessChanged:
+			stopRetention()
+			needLossFetch = true
+		case <-retentionReady:
+			needLossFetch = true
 		case <-pacingReady:
+			stopRetention()
 		case <-c.wake:
+			stopRetention()
 			needFetch = true
 			needLossFetch = true
 		case err := <-lossResult:
+			stopRetention()
 			if err := finishLoss(err); err != nil {
 				if pacingTimer != nil {
 					pacingTimer.Stop()
@@ -526,6 +566,7 @@ serveLoop:
 				return err
 			}
 		case result := <-controls:
+			stopRetention()
 			var handleErr error
 			var rewind bool
 			paused, highestSent, rewind, handleErr = c.handleControl(ctx, result, paused, highestSent)

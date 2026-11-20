@@ -14,6 +14,7 @@ import (
 	"time"
 
 	eventsv1 "github.com/endorses/lippycat/api/gen/events/v1"
+	"github.com/endorses/lippycat/internal/pkg/destinationaccess"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -126,13 +127,13 @@ func (s *Spool) resolveJournal(base manifest) (manifest, uint64, error) {
 			return manifest{}, 0, fmt.Errorf("read event spool journal: checksum mismatch at offset %d", offset)
 		}
 		var tx transaction
-		if err = json.Unmarshal(frame[:length], &tx); err != nil {
+		if err = decodeStorageMetadata(frame[:length], &tx); err != nil {
 			return manifest{}, 0, fmt.Errorf("read event spool journal transaction: %w", err)
 		}
 		if tx.Version != base.Version || tx.Generation != base.Generation {
 			return manifest{}, 0, errors.New("read event spool journal: transaction format mismatch")
 		}
-		if err := validateStoragePolicy(tx.Version, tx.SessionPolicy); err != nil {
+		if err := validateStorageState(tx.Version, tx.SessionPolicy, tx.DestinationAccess); err != nil {
 			return manifest{}, 0, err
 		}
 		if base.SessionPolicy != nil && base.SessionPolicy.Version == 2 &&
@@ -181,6 +182,7 @@ func (s *Spool) resolveJournal(base manifest) (manifest, uint64, error) {
 			base.OfferedBatchSequence = tx.OfferedBatchSequence
 			base.LossOfferedBatchSequence = tx.LossOfferedBatchSequence
 			base.SessionPolicy = tx.SessionPolicy
+			base.DestinationAccess = cloneAccess(tx.DestinationAccess)
 			replayed++
 		}
 		offset += int64(journalFrameHeaderSize+4) + int64(length)
@@ -203,7 +205,13 @@ func (s *Spool) resolveJournal(base manifest) (manifest, uint64, error) {
 
 func (s *Spool) commit(tx transaction) (retErr error) {
 	tx.Version = s.storageVersion()
-	if tx.ResetSession && tx.SessionPolicy != nil && tx.SessionPolicy.Version == 2 {
+	if tx.DestinationAccess == nil {
+		tx.DestinationAccess = cloneAccess(s.destinationAccessState)
+	}
+	if tx.DestinationAccess != nil {
+		tx.Version = accessManifestVersion
+	}
+	if tx.Version != accessManifestVersion && tx.ResetSession && tx.SessionPolicy != nil && tx.SessionPolicy.Version == 2 {
 		tx.Version = destinationManifestVersion
 	}
 	beforeCommit := s.commitCount
@@ -259,7 +267,7 @@ func (s *Spool) commit(tx transaction) (retErr error) {
 			tx.LastEventSequence = max(tx.LastEventSequence, eventRange.GetLast())
 		}
 	}
-	if err := validateStoragePolicy(tx.Version, tx.SessionPolicy); err != nil {
+	if err := validateStorageState(tx.Version, tx.SessionPolicy, tx.DestinationAccess); err != nil {
 		return fmt.Errorf("commit event spool transaction policy: %w", err)
 	}
 	if tx.SessionPolicy != nil {
@@ -352,6 +360,7 @@ func (s *Spool) commitLargeTransaction(tx transaction) error {
 		offeredBatchSequence, lossOfferedBatchSequence             uint64
 		checkpointRecordBase                                       int
 		sessionPolicy                                              *SessionPolicy
+		destinationAccess                                          *destinationaccess.State
 	}
 	snapshot := stateSnapshot{
 		records: append([]record(nil), s.records...), bytes: s.bytes,
@@ -363,6 +372,7 @@ func (s *Spool) commitLargeTransaction(tx transaction) error {
 		retiredBatchSequence: s.retiredBatchSequence,
 		offeredBatchSequence: s.offeredBatchSequence, lossOfferedBatchSequence: s.lossOfferedBatchSequence,
 		checkpointRecordBase: s.checkpointRecordBase,
+		destinationAccess:    cloneAccess(s.destinationAccessState),
 	}
 	if s.sessionPolicy != nil {
 		copyPolicy := *s.sessionPolicy
@@ -380,6 +390,7 @@ func (s *Spool) commitLargeTransaction(tx transaction) error {
 		s.retiredBatchSequence = snapshot.retiredBatchSequence
 		s.offeredBatchSequence, s.lossOfferedBatchSequence = snapshot.offeredBatchSequence, snapshot.lossOfferedBatchSequence
 		s.checkpointRecordBase, s.sessionPolicy = snapshot.checkpointRecordBase, snapshot.sessionPolicy
+		s.destinationAccessState = snapshot.destinationAccess
 	}
 
 	if err := s.applyTransaction(tx); err != nil {
@@ -426,6 +437,9 @@ func (s *Spool) shouldCheckpoint() bool {
 }
 
 func (s *Spool) applyTransaction(tx transaction) error {
+	if err := validateStorageState(tx.Version, tx.SessionPolicy, tx.DestinationAccess); err != nil {
+		return err
+	}
 	if err := validatePendingLossCapacity(tx.PendingLosses, s.config.pendingLossLimit, s.config.pendingLossBytesLimit); err != nil {
 		return fmt.Errorf("event spool transaction: %w", err)
 	}
@@ -553,6 +567,7 @@ func (s *Spool) applyTransaction(tx transaction) error {
 	s.bytes = total
 	s.pendingLosses = normalizeLosses(tx.PendingLosses)
 	s.txSequence = tx.Sequence
+	s.destinationAccessState = cloneAccess(tx.DestinationAccess)
 	s.commitCount++
 	s.singleSource, s.singleProducer = tx.SourceNodeID, tx.ProducerSessionID
 	s.lastEventSequence, s.lastBatchSequence = tx.LastEventSequence, tx.LastBatchSequence
@@ -596,7 +611,7 @@ func (s *Spool) rotateCheckpoint() error {
 	return s.retryCleanup([]string{filepath.Base(journalPath(s.config.Directory, oldGeneration))})
 }
 func (s *Spool) publishCheckpoint() error {
-	m := manifest{Version: s.storageVersion(), Generation: s.generation, AppliedTransactions: s.txSequence, LogicalBytes: s.bytes, PendingLosses: cloneLosses(s.pendingLosses), SourceNodeID: s.singleSource, ProducerSessionID: s.singleProducer, LastEventSequence: s.lastEventSequence, LastBatchSequence: s.lastBatchSequence, RetiredBatchSequence: s.retiredBatchSequence, OfferedBatchSequence: s.offeredBatchSequence, LossOfferedBatchSequence: s.lossOfferedBatchSequence, SessionPolicy: s.sessionPolicy}
+	m := manifest{Version: s.storageVersion(), Generation: s.generation, AppliedTransactions: s.txSequence, LogicalBytes: s.bytes, PendingLosses: cloneLosses(s.pendingLosses), SourceNodeID: s.singleSource, ProducerSessionID: s.singleProducer, LastEventSequence: s.lastEventSequence, LastBatchSequence: s.lastBatchSequence, RetiredBatchSequence: s.retiredBatchSequence, OfferedBatchSequence: s.offeredBatchSequence, LossOfferedBatchSequence: s.lossOfferedBatchSequence, SessionPolicy: s.sessionPolicy, DestinationAccess: cloneAccess(s.destinationAccessState)}
 	for _, r := range s.records {
 		m.Records = append(m.Records, toManifestRecord(r))
 	}

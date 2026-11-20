@@ -12825,3 +12825,75 @@ session policy, survive manifest/journal/reset/recovery, and gate final payload
 offer even on replay. Loss-only offers and receipts remain distinct. Expiry needs
 an explicit blocked maintenance path, and upstream destination ownership must
 cover creation of new per-session routes; a per-spool flag alone is insufficient.
+
+### Event destination-access foundation
+
+- [x] Persist versioned event destination-access state outside immutable session policy; preserve it through journal/checkpoint recovery and drained session reset, fence ordinary enqueue and final offer including replay, retain valid receipts and exact losses, and maintain expiry without new production.
+
+The [storage and offer contract](../design/event-destination-access.md) documents
+the internal behavior. The first access mutation atomically establishes sticky
+sender storage version `3` and a new journal/checkpoint generation. An optional
+field would be unsafe because earlier event readers ignore unknown JSON members.
+Version `3` requires a valid version-1 access value and strict metadata grammar;
+older formats cannot hide an access field. Binding remains a property of policy,
+so an upgraded unbound backlog cannot acquire a guessed destination. Full policy
+and exact state comparison reject stale enable; unbound sessions cannot enable.
+
+Block requests close the local gate before publication, including known failed
+writes. Failed reblocks retain their latch through same-handle recovery. The
+access value survives every transaction, large-publication rollback, checkpoint,
+recovery and session reset. Sender version `3` does not change event wire bytes,
+receipt inputs or receiver checkpoint storage.
+
+Review found and resolved a cumulative-frontier issue: a blocked loss-only ordered
+offer must not cross unoffered retained payload. The regression proves refusal
+without disk mutation, independent loss admission without ordinary retirement,
+and valid loss-only progress after an already admitted prefix. The forwarding
+loop parks payload without pacing, checks final durable offer admission, keeps
+independent loss reporting separate and accepts valid earlier receipts.
+
+Broadcast access notifications wake idle senders without missed transitions.
+Explicit blocked retention atomically commits exact loss before deletion and
+continues on a bounded periodic wake without new enqueue. Already assigned
+dispatcher events retain exact omission coverage without permanently failing the
+sink, allowing authenticated enable to resume its batch sequence. Pending loss
+carrier construction still belongs to its existing producer owner; a client
+without that owner does not invent identities.
+
+These are internal caller-contract tests, including a real verified TLS peer
+state for the bound forwarding unit fixture; they do not establish complete
+command/gRPC authentication integration. Downgrade tests reproduce the committed
+older reader's version predicates and inspect actual v3 manifest/journal headers;
+they do not run an older executable. Command/authentication wiring, shared
+destination ownership across upstream route creation and purge remain open.
+No ineffective access flag is exposed and no manual behavior changes here.
+
+Final full spool and forwarding race suites pass three repetitions (13.312s and
+10.171s respectively), including the idle broadcast/periodic-retention regression
+and cumulative loss-offer fix. Focused new storage regressions independently pass
+three race repetitions. The [HC-26 event-access ledger](../research/hunter-completeness-coverage.md#hc-26-event-access)
+records exact source/storage blobs and qualification boundaries.
+
+`make test` passes its all-tag integration and dedicated LI suites;
+`make build-matrix verify-no-li` passes supported non-CUDA builds, package
+compilation, vet and LI exclusion. CUDA and privileged live capture remain unrun.
+Qualification uses the unchanged committed event schema through the existing
+two-file overlay.
+
+Affected LI races pass for all hunter packages, processor/upstream, full processor
+(174.902s), and hunt/process/tap commands. Independent review confirms the
+cumulative-frontier fix and bounded caller-contract claims. No new wire fields,
+dependencies or command/manual behavior are introduced.
+
+Next integration constraints are concrete: upstream's per-session child spools
+do not own the shared root, and earlier routers ignore regular root metadata.
+Shared destination access needs a persistent exclusive parent owner and a
+downgrade fence before child recovery or sender startup; new routes must inherit
+its block. Hunter raw production starts before connection setup, and dispatcher
+identity assignment precedes sink handling. Gate those owners and preserve
+already assigned omissions. Registration currently retains no per-call peer
+proof on failures; a bare `Unauthenticated`/`PermissionDenied` status is not
+destination revocation evidence. Event stream authentication provides a concrete
+same-route successful-open hook, while raw relay/end-authority roles require
+their own verified identity decision. These constraints leave the command and
+authentication task open.

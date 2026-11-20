@@ -9,6 +9,7 @@ import (
 	"time"
 
 	eventsv1 "github.com/endorses/lippycat/api/gen/events/v1"
+	"github.com/endorses/lippycat/internal/pkg/destinationaccess"
 	"github.com/endorses/lippycat/internal/pkg/events"
 	"github.com/endorses/lippycat/internal/pkg/events/protoadapter"
 	"github.com/endorses/lippycat/internal/pkg/hunter/eventspool"
@@ -136,6 +137,10 @@ func (s *Sink) HandleEvent(_ context.Context, event events.Event) error {
 			return s.failLocked(errors.New("retain queued event losses: spool made no progress"))
 		}
 	}
+	access := s.client.spool.Status()
+	if access.DestinationAccess.Mode == destinationaccess.Blocked || access.DestinationAccessPending {
+		return s.retainBlockedEventLocked(event)
+	}
 	stats := &eventsv1.EventBatchStats{Losses: cloneLosses(s.pendingLosses)}
 	batch, err := protoadapter.ToProtoBatch(env.NodeID, env.ProducerSessionID, s.nextBatchSequence, []events.Event{event}, stats, s.semanticProfileRevision)
 	if err == nil {
@@ -174,6 +179,9 @@ func (s *Sink) HandleEvent(_ context.Context, event events.Event) error {
 	}
 	for {
 		result, enqueueErr := s.client.enqueueWithReporter(batch, s.queueLossNotification)
+		if errors.Is(enqueueErr, eventspool.ErrDestinationBlocked) {
+			return s.retainBlockedEventLocked(event)
+		}
 		if result.Rejection == eventspool.RejectionPendingLossFlush {
 			terminalCoverageRetained := false
 			if s.nextBatchSequence == ^uint64(0) {
@@ -239,6 +247,26 @@ func (s *Sink) HandleEvent(_ context.Context, event events.Event) error {
 		}
 		return nil
 	}
+}
+
+// A dispatcher may have assigned an event before access was blocked. Retain its
+// exact omission without poisoning this sink's later authenticated re-enable.
+func (s *Sink) retainBlockedEventLocked(event events.Event) error {
+	s.retainFailedEventLocked(event)
+	retention, err := s.client.retainLosses(s.pendingLosses)
+	if retention.Committed {
+		s.pendingLosses = nil
+	}
+	if err = nonCleanupError(err); err != nil {
+		return s.failLocked(err)
+	}
+	if !retention.Committed {
+		return s.failLocked(errors.New("retain blocked event loss: spool made no progress"))
+	}
+	if s.failed != nil {
+		return &fatalForwardingError{err: s.failed}
+	}
+	return nil
 }
 
 func (s *Sink) flushRequiredPendingLossesLocked() error {

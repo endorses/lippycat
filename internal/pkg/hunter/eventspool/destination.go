@@ -1,10 +1,14 @@
 package eventspool
 
 import (
+	"bytes"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"io"
 	"strings"
 
+	"github.com/endorses/lippycat/internal/pkg/destinationaccess"
 	"github.com/endorses/lippycat/internal/pkg/eventdest"
 )
 
@@ -45,13 +49,16 @@ func (s *Spool) validateRecoveredDestination(policy *SessionPolicy, records, los
 	return nil
 }
 func (s *Spool) storageVersion() uint32 {
+	if s.destinationAccessState != nil {
+		return accessManifestVersion
+	}
 	if s.sessionPolicy != nil && s.sessionPolicy.Version == 2 {
 		return destinationManifestVersion
 	}
 	return manifestVersion
 }
 func validateStoragePolicy(version uint32, policy *SessionPolicy) error {
-	if version != manifestVersion && version != destinationManifestVersion {
+	if version != manifestVersion && version != destinationManifestVersion && version != accessManifestVersion {
 		return errors.New("unsupported event spool storage version")
 	}
 	if policy != nil {
@@ -76,8 +83,55 @@ func (s *Spool) validateDestinationTransition(policy SessionPolicy) error {
 			return ErrDestinationBinding
 		}
 	}
-	if policy.Version == 2 && s.storageVersion() == manifestVersion && (len(s.records) > 0 || len(s.pendingLosses) > 0) {
+	if policy.Version == 2 && (s.sessionPolicy == nil || s.sessionPolicy.Version != 2) && (len(s.records) > 0 || len(s.pendingLosses) > 0) {
 		return ErrLegacyDestinationUnbound
+	}
+	return nil
+}
+
+func validateStorageState(version uint32, policy *SessionPolicy, access *destinationaccess.State) error {
+	if err := validateStoragePolicy(version, policy); err != nil {
+		return err
+	}
+	if version == accessManifestVersion {
+		if access == nil {
+			return errors.New("event spool access storage requires destination access state")
+		}
+		if err := access.Validate(); err != nil {
+			return err
+		}
+	} else if access != nil {
+		return errors.New("event spool destination access is hidden in legacy storage")
+	}
+	return nil
+}
+
+// decodeStorageMetadata gives the access-bearing format a closed grammar. Legacy
+// formats retain their historical decoder but cannot hide an access extension.
+func decodeStorageMetadata(payload []byte, target any) error {
+	var format struct {
+		Version           uint32          `json:"version"`
+		DestinationAccess json.RawMessage `json:"destination_access"`
+	}
+	if err := json.Unmarshal(payload, &format); err != nil {
+		return err
+	}
+	if format.Version != accessManifestVersion {
+		if format.DestinationAccess != nil {
+			return errors.New("event spool destination access is hidden in legacy storage")
+		}
+		return json.Unmarshal(payload, target)
+	}
+	decoder := json.NewDecoder(bytes.NewReader(payload))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(target); err != nil {
+		return err
+	}
+	if err := decoder.Decode(new(any)); err != io.EOF {
+		if err != nil {
+			return err
+		}
+		return errors.New("event spool metadata has trailing JSON")
 	}
 	return nil
 }
